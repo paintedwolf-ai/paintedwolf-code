@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 
 	"github.com/lycaon/lycaon/internal/branchgen"
 	"github.com/lycaon/lycaon/internal/branchretention"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workercontext"
+	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workertopology"
@@ -38,10 +40,7 @@ type Runtime struct {
 	Records         *workerrecords.Store
 	Plan            *workerplan.Service
 	Topology        *workertopology.Runtime
-	// LaneRoots lists every open worker's current lane, which branch
-	// reconciliation keeps.
-	LaneRoots func(context.Context) ([]string, error)
-	deps      Dependencies
+	deps            Dependencies
 }
 
 // SetRepoProvider binds the repo provider to the worker context loader.
@@ -136,27 +135,42 @@ func (r *Runtime) reportLocalDataInventory(ctx context.Context) {
 		"disposable_bytes", bytesByBucket[recovery.BucketDisposableRuntimeCache])
 }
 
+// EndedBranches returns which of the named trees belong to a job the store
+// removed or are lanes their worker has left.
+func (r *Runtime) EndedBranches(ctx context.Context, names []string) (map[string]struct{}, error) {
+	ended, err := workerlane.EndedViews(ctx, r.Records, names)
+	if err != nil {
+		return nil, err
+	}
+	removed, err := r.Queue.Branches.RemovedJobs(ctx, names)
+	if err != nil {
+		return nil, err
+	}
+	maps.Copy(ended, removed)
+	return ended, nil
+}
+
 // ReconcileWorkerSandboxes preserves durable job references even when their captured root is detached.
 func (r *Runtime) ReconcileWorkerSandboxes(ctx context.Context, roots []string) (int, error) {
 	if r.BranchRoot == "" || r.Queue == nil {
 		return 0, nil
 	}
-	loadRetainedJobs := func(c context.Context) (map[string]struct{}, error) {
+	endedDetached := func(c context.Context, names []string) (map[string]struct{}, error) {
+		ended, err := r.EndedBranches(c, names)
+		if err != nil {
+			return nil, err
+		}
 		jobs, err := r.Queue.Branches.ListBranchJobs(c)
 		if err != nil {
 			return nil, err
 		}
-		retained := make(map[string]struct{}, len(jobs))
 		for _, job := range jobs {
-			retained[job.ID] = struct{}{}
-			if job.Branch != "" {
-				retained[job.Branch] = struct{}{}
-			}
+			delete(ended, job.Branch)
 		}
-		return retained, worker.RetainLanes(c, retained, r.LaneRoots)
+		return ended, nil
 	}
 	settle := r.SandboxSettler()
-	removed, err := workspace.ReconcileSandboxRoots(ctx, r.BranchRoot, roots, settle, loadRetainedJobs)
+	removed, err := workspace.ReconcileSandboxRoots(ctx, r.BranchRoot, roots, settle, endedDetached)
 	var errs []error
 	if err != nil {
 		errs = append(errs, err)
@@ -164,7 +178,7 @@ func (r *Runtime) ReconcileWorkerSandboxes(ctx context.Context, roots []string) 
 	for _, root := range roots {
 		removedJobs, jobErr := worker.ReconcileProjectSandboxes(ctx, r.BranchRoot, root, settle, func(c context.Context) ([]wire.WorkerTask, error) {
 			return r.Queue.ListByWorkspacePath(c, root)
-		}, r.LaneRoots)
+		}, r.EndedBranches)
 		removed += removedJobs
 		if jobErr != nil {
 			errs = append(errs, jobErr)

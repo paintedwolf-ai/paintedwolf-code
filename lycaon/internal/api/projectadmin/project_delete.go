@@ -109,10 +109,6 @@ func (s *Removal) finishProjectDeletion(ctx context.Context, p *project.Project,
 	s.Roots.forgetRemovedEditorDocuments(dependents)
 	s.sourceViews.InvalidateProjectSourceViews(id)
 	s.Roots.releaseUnattachedSourceRoots(ctx, removedRootPaths)
-	// Project deletion removes only engine-managed storage.
-	if err := project.RemoveDraftScratch(s.DataDir, id); err != nil {
-		slog.WarnContext(ctx, "remove project draft scratch", "project_id", id, "err", err)
-	}
 	for _, root := range p.Roots {
 		if err := s.Roots.removeRootCheckpoints(ctx, id, root.Path); err != nil {
 			slog.WarnContext(ctx, "remove session checkpoints on project delete", "path", root.Path, "err", err)

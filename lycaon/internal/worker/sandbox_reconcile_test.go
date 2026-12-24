@@ -3,13 +3,27 @@ package worker_test
 import (
 	"context"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+func endedBranches(ended ...string) workspace.EndedBranches {
+	return func(_ context.Context, names []string) (map[string]struct{}, error) {
+		out := map[string]struct{}{}
+		for _, name := range names {
+			if slices.Contains(ended, name) {
+				out[name] = struct{}{}
+			}
+		}
+		return out, nil
+	}
+}
 
 func loadTasks(tasks []api.WorkerTask) func(context.Context) ([]api.WorkerTask, error) {
 	return func(context.Context) ([]api.WorkerTask, error) { return tasks, nil }
@@ -31,7 +45,7 @@ func TestReconcileProjectSandboxesRetainsActiveWriteSandboxes(t *testing.T) {
 		{ID: "merged", Status: api.WorkerStatusComplete, WorkspaceRoot: merged, Scope: writeScope(), MergeStatus: api.WorkerMergeStatusMerged},
 	}
 
-	removed, err := worker.ReconcileProjectSandboxes(context.Background(), sandboxRoot, primary, nil, loadTasks(tasks), nil)
+	removed, err := worker.ReconcileProjectSandboxes(context.Background(), sandboxRoot, primary, nil, loadTasks(tasks), endedBranches())
 	testutil.FailErr(t, "ReconcileProjectSandboxes", err)
 	if removed != 1 {
 		t.Fatalf("removed = %d want 1 terminal sandbox", removed)
@@ -61,7 +75,7 @@ func TestReconcileProjectSandboxesRetainsWorkersFromOtherProjectID(t *testing.T)
 		Scope:         writeScope(),
 	}}
 
-	removed, err := worker.ReconcileProjectSandboxes(context.Background(), sandboxRoot, primary, nil, loadTasks(tasks), nil)
+	removed, err := worker.ReconcileProjectSandboxes(context.Background(), sandboxRoot, primary, nil, loadTasks(tasks), endedBranches())
 	testutil.FailErr(t, "ReconcileProjectSandboxes", err)
 	if removed != 0 {
 		t.Fatalf("removed = %d want 0 when active write worker retains sandbox", removed)
@@ -71,9 +85,8 @@ func TestReconcileProjectSandboxesRetainsWorkersFromOtherProjectID(t *testing.T)
 	}
 }
 
-// An open worker's current lane and the lane a pending result names survive
-// reconciliation although no job is named for them; a lane no state names is
-// removed.
+// Only a lane its worker left is removed. It stays while a pending result names
+// it, and so does a lane nothing is known of.
 func TestReconcileProjectSandboxesRetainsWorkerLanes(t *testing.T) {
 	sandboxRoot := t.TempDir()
 	primary := t.TempDir()
@@ -86,12 +99,11 @@ func TestReconcileProjectSandboxesRetainsWorkerLanes(t *testing.T) {
 	tasks := []api.WorkerTask{{
 		ID: "job-1", Status: api.WorkerStatusComplete, WorkspaceRoot: pending, Scope: writeScope(), MergeStatus: api.WorkerMergeStatusPending,
 	}}
-	lanes := func(context.Context) ([]string, error) { return []string{current}, nil }
 
-	removed, err := worker.ReconcileProjectSandboxes(context.Background(), sandboxRoot, primary, nil, loadTasks(tasks), lanes)
+	removed, err := worker.ReconcileProjectSandboxes(context.Background(), sandboxRoot, primary, nil, loadTasks(tasks), endedBranches("worker-a.1", "worker-b.1"))
 	testutil.FailErr(t, "ReconcileProjectSandboxes", err)
 	if removed != 1 {
-		t.Fatalf("removed = %d want only the unnamed lane", removed)
+		t.Fatalf("removed = %d want only the lane left behind", removed)
 	}
 	for _, kept := range []string{current, pending} {
 		if _, err := os.Stat(kept); err != nil {
@@ -99,6 +111,6 @@ func TestReconcileProjectSandboxesRetainsWorkerLanes(t *testing.T) {
 		}
 	}
 	if _, err := os.Stat(stale); !os.IsNotExist(err) {
-		t.Fatal("a lane no state names should be removed")
+		t.Fatal("a lane left behind should be removed")
 	}
 }

@@ -18,6 +18,8 @@ Large bytes are content-addressed objects beside SQLite, not table rows. A rebui
 
 The claim (`internal/hostlock`) records the identity of the engine's lock file and store file. A job that judges files by database rows is only correct while the store path still names the same files; a renamed or replaced data directory breaks that pairing. The serve loop stops the engine when the claim is lost, and destructive maintenance (blob reclaim, orphan sweep, source object maintenance, store-coupled reconcile) verifies the claim first and refuses without it.
 
+A missing row proves nothing about a file: the store may be new, or an older copy than the files beside it. Files kept outside the store are therefore removed only when the store records that their subject ended, or holds a `removed_records` row for it. Triggers write that row whenever a session, worker job, worker or scan is deleted, cascades included. A file whose subject the store has never held stays.
+
 ## Driver and connection policy
 
 The repository uses one SQLite driver and one store handle, so pragmas do not vary by package. No package opens its own connection to the store: a second opener would bypass transaction composition, schema checks and maintenance coordination.
@@ -31,6 +33,8 @@ The writer runs `synchronous=FULL`: each commit is synced before it is acknowled
 Startup checks schema and recorded health without scanning history; SQLite recovers committed transactions from its WAL, so a force quit alone does not establish corruption. After an unclean shutdown, integrity and foreign-key checks run in the background once serving starts. An interrupted audit stays pending; it never counts as a pass.
 
 Confirmed damage writes a quarantine record bound to the physical database file, so it survives restart and a replaced store does not inherit it, and the app restarts into the recovery surface. The tradeoff is deliberate: the app serves before a whole-file audit completes, relying on SQLite's crash guarantees rather than treating a full scan as crash recovery.
+
+A missing database is damage too when the work it described is still there. If `store.db` is missing or empty while a store-coupled directory holds files, or a journal remains without its store, startup refuses to create a new database and opens the same recovery surface. A new installation, or one that holds only device configuration, starts normally.
 
 ## Schema
 
@@ -159,4 +163,5 @@ Generated query code (`./task db:sqlc`) serves static SQL that maps cleanly to d
 - Store shape, not the marker, decides whether a store is served; unknown shapes are refused without mutation.
 - Durable facts and rebuildable projections stay distinguishable; deletes follow declared lifetimes.
 - Files are deleted on the strength of database rows only while the store claim verifies.
+- A project's files and drafts are deleted only by its recorded removal. A project the database does not list proves nothing, because the database may be new or older than the files.
 - Maintenance and in-process filtering are bounded before reading user-scale data.

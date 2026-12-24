@@ -84,6 +84,9 @@ func OpenWithOptions(ctx context.Context, dbPath string, hooks UpgradeHooks, opt
 		if !os.IsNotExist(err) {
 			return nil, fmt.Errorf("inspect database: %w", err)
 		}
+		if storeJournalRemains(dbPath) {
+			return nil, storeIncompatible(RecoveryReasonIntegrityFailed, 0, "store file is missing beside its journal")
+		}
 		created = true
 	} else if info.Size() == 0 {
 		if emptyStoreHasRecoveryArtifacts(dbPath) {
@@ -178,6 +181,17 @@ const UpgradeRecoveryDirName = "upgrade-recovery"
 func emptyStoreHasRecoveryArtifacts(dbPath string) bool {
 	for _, artifact := range []string{dbPath + "-wal", dbPath + "-shm", filepath.Join(filepath.Dir(dbPath), UpgradeRecoveryDirName)} {
 		if _, err := os.Stat(artifact); err == nil || !os.IsNotExist(err) { // #nosec G703
+			return true
+		}
+	}
+	return false
+}
+
+// A journal without its store may hold commits the store never received.
+func storeJournalRemains(dbPath string) bool {
+	for _, suffix := range []string{"-wal", "-journal"} {
+		info, err := os.Stat(dbPath + suffix) // #nosec G703 -- local SQLite store path
+		if err == nil && info.Size() > 0 || err != nil && !os.IsNotExist(err) {
 			return true
 		}
 	}

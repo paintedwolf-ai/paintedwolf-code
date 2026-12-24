@@ -59,7 +59,7 @@ func (s *Sandboxes) ScheduleProjectSandboxReconcile(projectID, workspacePath str
 }
 
 func (s *Sandboxes) reconcileProjectSandboxes(ctx context.Context, projectID, workspacePath string) int {
-	if s.Workers == nil {
+	if s.Workers == nil || s.EndedBranches == nil {
 		return 0
 	}
 	projectID = strings.TrimSpace(projectID)
@@ -69,16 +69,13 @@ func (s *Sandboxes) reconcileProjectSandboxes(ctx context.Context, projectID, wo
 	}
 	removed, err := worker.ReconcileProjectSandboxes(ctx, s.WorkerBranchRoot, workspacePath, s.SettleWorker, func(ctx context.Context) ([]wire.WorkerTask, error) {
 		return s.Workers.ListByWorkspacePath(ctx, workspacePath)
-	}, s.LaneRoots)
+	}, s.EndedBranches)
 	if err != nil {
 		slog.WarnContext(ctx, "reconcile worker sandboxes", "project_id", projectID, "workspace_path", workspacePath, "err", err)
 		return removed
 	}
 	if removed > 0 && s.Board != nil && s.Board.Repo != nil {
 		s.Board.Repo.Changed(ctx, workspacePath)
-	}
-	if removedCheckpoints := s.Sessions.Chats.Captures.RemoveOrphanCheckpoints(ctx, workspacePath); removedCheckpoints > 0 {
-		slog.InfoContext(ctx, "removed orphan session checkpoints", "workspace_path", workspacePath, "removed", removedCheckpoints)
 	}
 	return removed
 }

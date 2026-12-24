@@ -25,8 +25,17 @@ func seedSandbox(t *testing.T, sandboxRoot, primary, jobID string) string {
 	return dir
 }
 
-func retainedJobIDs(ids map[string]struct{}) func(context.Context) (map[string]struct{}, error) {
-	return func(context.Context) (map[string]struct{}, error) { return ids, nil }
+// endedExcept reports every branch but those in kept as ended.
+func endedExcept(kept map[string]struct{}) workspace.EndedBranches {
+	return func(_ context.Context, names []string) (map[string]struct{}, error) {
+		ended := make(map[string]struct{}, len(names))
+		for _, name := range names {
+			if _, keep := kept[name]; !keep {
+				ended[name] = struct{}{}
+			}
+		}
+		return ended, nil
+	}
 }
 
 func TestReconcileStaleSandboxesRemovesOrphans(t *testing.T) {
@@ -36,7 +45,7 @@ func TestReconcileStaleSandboxesRemovesOrphans(t *testing.T) {
 	keep := seedSandbox(t, sandboxRoot, primary, "keep-id")
 
 	retain := map[string]struct{}{"keep-id": {}}
-	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, retainedJobIDs(retain))
+	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, endedExcept(retain))
 	testutil.FailErr(t, "ReconcileStaleSandboxes", err)
 	if removed != 1 {
 		t.Fatalf("removed = %d want 1", removed)
@@ -57,9 +66,9 @@ func TestReconcileStaleSandboxesIgnoresConcurrentCreate(t *testing.T) {
 
 	removed, err := workspace.ReconcileStaleSandboxes(
 		context.Background(), sandboxRoot, primary, nil,
-		func(context.Context) (map[string]struct{}, error) {
+		func(ctx context.Context, names []string) (map[string]struct{}, error) {
 			created = seedSandbox(t, sandboxRoot, primary, "new-id")
-			return nil, nil
+			return endedExcept(nil)(ctx, names)
 		},
 	)
 	testutil.FailErr(t, "ReconcileStaleSandboxes", err)
@@ -81,7 +90,7 @@ func TestReconcileStaleSandboxesScopedPerProject(t *testing.T) {
 	other := seedSandbox(t, sandboxRoot, projB, "b-job")
 	seedSandbox(t, sandboxRoot, projA, "a-job")
 
-	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, projA, nil, retainedJobIDs(nil))
+	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, projA, nil, endedExcept(nil))
 	testutil.FailErr(t, "ReconcileStaleSandboxes", err)
 	if removed != 1 {
 		t.Fatalf("removed = %d want 1 (project A only)", removed)
@@ -110,7 +119,7 @@ func TestReconcileStaleSandboxesRemovesJobAndMetaTogether(t *testing.T) {
 	staleJob, staleMeta := seedSandboxPair(t, sandboxRoot, primary, "stale-id")
 	keepJob, keepMeta := seedSandboxPair(t, sandboxRoot, primary, "keep-id")
 
-	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, retainedJobIDs(map[string]struct{}{"keep-id": {}}))
+	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, endedExcept(map[string]struct{}{"keep-id": {}}))
 	testutil.FailErr(t, "ReconcileStaleSandboxes", err)
 	if removed != 1 {
 		t.Fatalf("removed = %d want 1", removed)
@@ -134,7 +143,7 @@ func TestReconcileStaleSandboxesDoesNotTreatMetaAsJob(t *testing.T) {
 	primary := t.TempDir()
 	job, meta := seedSandboxPair(t, sandboxRoot, primary, "81157094-653f-4496-b675-dcf887c2d4b4")
 
-	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, retainedJobIDs(map[string]struct{}{
+	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, endedExcept(map[string]struct{}{
 		"81157094-653f-4496-b675-dcf887c2d4b4": {},
 	}))
 	testutil.FailErr(t, "ReconcileStaleSandboxes", err)
@@ -161,7 +170,7 @@ func TestReconcileStaleSandboxesRemovesOrphanMeta(t *testing.T) {
 		testutil.FailErr(t, "remove job tree", err)
 	}
 
-	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, retainedJobIDs(nil))
+	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, endedExcept(nil))
 	testutil.FailErr(t, "ReconcileStaleSandboxes", err)
 	if removed != 1 {
 		t.Fatalf("removed = %d want 1 orphan meta", removed)

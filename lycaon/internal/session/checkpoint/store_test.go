@@ -153,27 +153,6 @@ func TestCheckpointWritesNothingIntoTheProjectTree(t *testing.T) {
 	}
 }
 
-func TestReconcileCheckpointRootsKeepsAttachedRoots(t *testing.T) {
-	stateRoot := t.TempDir()
-	liveRoot := t.TempDir()
-	orphanRoot := t.TempDir()
-	for _, projectDir := range []string{liveRoot, orphanRoot} {
-		store := New(stateRoot, projectDir, storetest.New(t, testdbseed.DefaultProjectID).Checkpoints)
-		testutil.FailErr(t, "seed checkpoint root", os.MkdirAll(store.root, 0o700))
-	}
-	removed, err := ReconcileRoots(stateRoot, []string{liveRoot})
-	testutil.FailErr(t, "reconcile checkpoint roots", err)
-	if removed != 1 {
-		t.Fatalf("removed = %d, want 1", removed)
-	}
-	if _, err := os.Stat(New(stateRoot, liveRoot, storetest.New(t, testdbseed.DefaultProjectID).Checkpoints).root); err != nil {
-		t.Fatalf("live checkpoint root removed: %v", err)
-	}
-	if _, err := os.Stat(New(stateRoot, orphanRoot, storetest.New(t, testdbseed.DefaultProjectID).Checkpoints).root); !os.IsNotExist(err) {
-		t.Fatalf("orphan checkpoint root survived: %v", err)
-	}
-}
-
 func projectTreeSnapshot(t *testing.T, root string) string {
 	t.Helper()
 	var paths []string

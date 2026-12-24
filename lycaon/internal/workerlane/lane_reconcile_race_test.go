@@ -57,6 +57,7 @@ type realReconcileFixture struct {
 	workerID    string
 	siblingID   string
 	siblingRoot string
+	staleID     string
 	staleRoot   string
 	staleMeta   string
 }
@@ -97,8 +98,15 @@ func newRealReconcileFixture(t *testing.T) *realReconcileFixture {
 	})
 	testutil.FailErr(t, "create target worker", err)
 
-	// Seed one genuinely stale sandbox (both tree and metadata).
-	staleRoot := enginepaths.JobBranchDir(sandboxRoot, primaryDir, "stale-worker.1")
+	// Seed the lane of a closed worker (both tree and metadata).
+	stale, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "create-stale"}, workerrecords.WorkerSpec{
+		AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
+	})
+	testutil.FailErr(t, "create stale worker", err)
+	_, err = records.Close(t.Context(), actor, workerrecords.Op{ID: "close-stale"}, stale.WorkerID, "withdrawn")
+	testutil.FailErr(t, "close stale worker", err)
+	staleID := laneViewID(stale.WorkerID, 1)
+	staleRoot := enginepaths.JobBranchDir(sandboxRoot, primaryDir, staleID)
 	staleMeta := enginepaths.MetaDirForBranchRoot(staleRoot)
 	testutil.FailErr(t, "mkdir stale tree", os.MkdirAll(staleRoot, 0o755))
 	testutil.FailErr(t, "write stale file", os.WriteFile(filepath.Join(staleRoot, "old.txt"), []byte("stale"), 0o644))
@@ -117,21 +125,14 @@ func newRealReconcileFixture(t *testing.T) *realReconcileFixture {
 		workerID:    target.WorkerID,
 		siblingID:   sibling.WorkerID,
 		siblingRoot: siblingBinding.Root,
+		staleID:     staleID,
 		staleRoot:   staleRoot,
 		staleMeta:   staleMeta,
 	}
 }
 
-func (f *realReconcileFixture) loadRetainedBranches(ctx context.Context) (map[string]struct{}, error) {
-	roots, err := f.records.OpenLaneRoots(ctx)
-	if err != nil {
-		return nil, err
-	}
-	retained := make(map[string]struct{}, len(roots))
-	for _, root := range roots {
-		retained[filepath.Base(filepath.Clean(root))] = struct{}{}
-	}
-	return retained, nil
+func (f *realReconcileFixture) endedLanes(ctx context.Context, names []string) (map[string]struct{}, error) {
+	return EndedViews(ctx, f.records, names)
 }
 
 // TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch verifies that
@@ -187,8 +188,8 @@ func TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch(t *testing.T) {
 				settledMu.Unlock()
 				return nil
 			},
-			func(ctx context.Context) (map[string]struct{}, error) {
-				res, err := f.loadRetainedBranches(ctx)
+			func(ctx context.Context, names []string) (map[string]struct{}, error) {
+				res, err := f.endedLanes(ctx, names)
 				if snapshotCalls.Add(1) == 1 {
 					close(snapshotTaken)
 				}
@@ -233,8 +234,8 @@ func TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch(t *testing.T) {
 	if settled[wantViewID] != 0 {
 		t.Fatalf("in-flight lane %s was settled %d times, want 0", wantViewID, settled[wantViewID])
 	}
-	if settled["stale-worker.1"] != 1 {
-		t.Fatalf("stale candidate settled %d times, want 1", settled["stale-worker.1"])
+	if settled[f.staleID] != 1 {
+		t.Fatalf("stale candidate settled %d times, want 1", settled[f.staleID])
 	}
 }
 
@@ -297,8 +298,8 @@ func TestSwitchLaneProtectsIntervalBetweenCreateReturnAndRecordPreparation(t *te
 				settledMu.Unlock()
 				return nil
 			},
-			func(ctx context.Context) (map[string]struct{}, error) {
-				res, err := f.loadRetainedBranches(ctx)
+			func(ctx context.Context, names []string) (map[string]struct{}, error) {
+				res, err := f.endedLanes(ctx, names)
 				if snapshotCalls.Add(1) == 1 {
 					close(snapshotTaken)
 				}
@@ -352,9 +353,9 @@ func TestSwitchLaneProtectsIntervalBetweenCreateReturnAndRecordPreparation(t *te
 }
 
 // TestSwitchLaneInterruptedPreparationIsReclaimedByReconcile verifies that
-// when a lane preparation fails after creating a branch (or the worker closes
-// before durable publication), releasing the guard allows reconcile to reclaim
-// both the orphaned tree and its metadata while preserving live siblings.
+// a branch whose preparation failed before it was recorded stays while its
+// worker may still use that lane, and is reclaimed with its metadata once the
+// worker closes. Live siblings survive both.
 func TestSwitchLaneInterruptedPreparationIsReclaimedByReconcile(t *testing.T) {
 	f := newRealReconcileFixture(t)
 	wantViewID := laneViewID(f.workerID, 1)
@@ -390,8 +391,8 @@ func TestSwitchLaneInterruptedPreparationIsReclaimedByReconcile(t *testing.T) {
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), f.sandboxRoot, f.primaryDir, nil,
-			func(ctx context.Context) (map[string]struct{}, error) {
-				res, err := f.loadRetainedBranches(ctx)
+			func(ctx context.Context, names []string) (map[string]struct{}, error) {
+				res, err := f.endedLanes(ctx, names)
 				if snapshotCalls.Add(1) == 1 {
 					close(snapshotTaken)
 				}
@@ -410,9 +411,18 @@ func TestSwitchLaneInterruptedPreparationIsReclaimedByReconcile(t *testing.T) {
 	<-reconcileDone
 	testutil.FailErr(t, "ReconcileStaleSandboxes", reconcileErr)
 
-	// Both the stale candidate AND the interrupted preparation should be reclaimed.
-	if removed != 2 {
-		t.Fatalf("removed = %d, want 2 (stale + interrupted preparation)", removed)
+	if removed != 1 {
+		t.Fatalf("removed = %d, want 1 (only stale candidate)", removed)
+	}
+	if _, err := os.Stat(createdRoot); err != nil {
+		t.Fatalf("branch of an open worker was removed: %v", err)
+	}
+	_, err := f.records.Close(t.Context(), f.actor, workerrecords.Op{ID: "close-target"}, f.workerID, "withdrawn")
+	testutil.FailErr(t, "close interrupted worker", err)
+	removed, err = workspace.ReconcileStaleSandboxes(t.Context(), f.sandboxRoot, f.primaryDir, nil, f.endedLanes)
+	testutil.FailErr(t, "reconcile after close", err)
+	if removed != 1 {
+		t.Fatalf("removed = %d, want 1 (interrupted preparation)", removed)
 	}
 	for _, gone := range []string{
 		createdRoot,
