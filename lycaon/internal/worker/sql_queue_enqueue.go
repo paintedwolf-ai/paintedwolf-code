@@ -355,17 +355,36 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 	return err
 }
 
+// finishCanceledTransition settles a stopped round. What it changed is published while its view is
+// held, so the changes stay with its result; then the runtime is released and the result recorded.
 func finishCanceledTransition(ctx context.Context, q *SQLQueue, jobID string, result *api.WorkerResult) (bool, error) {
-	if err := q.Branches.settleCanceledRuntime(ctx, jobID); err != nil {
+	task, ok := q.reads.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
+	if !ok {
+		return false, fmt.Errorf("job not found: %s", jobID)
+	}
+	if task.Status.IsTerminal() {
+		return false, nil
+	}
+	kept, err := q.Branches.keepStoppedChanges(ctx, task)
+	if err != nil {
 		return false, err
 	}
+	q.mu.Lock()
+	deps := q.cancelReports
+	q.mu.Unlock()
 	if result == nil {
-		q.mu.Lock()
-		deps := q.cancelReports
-		q.mu.Unlock()
 		result = cancellationResultForJob(ctx, q.reads, jobID, deps)
+	} else if result.ChangeReport == nil {
+		report := BuildChangeReport(ctx, *task, deps)
+		result.ChangeReport = &report
 	}
-	return finalizeCanceled(ctx, q, jobID, result)
+	q.Branches.recordStoppedChanges(ctx, task, kept, result)
+	recovered, err := q.Branches.releaseStoppedRuntime(ctx, task, kept)
+	if err != nil {
+		return false, err
+	}
+	q.Branches.recordRecoveredChanges(ctx, task, recovered, result)
+	return commitCanceled(ctx, q, task, result, kept.checkpointID)
 }
 
 // ReleaseAdmitted makes a job enqueued held claimable once its worker round
@@ -399,21 +418,11 @@ func (q *SQLQueue) Hold(ctx context.Context, jobID string) error {
 	return nil
 }
 
-func finalizeCanceled(ctx context.Context, q *SQLQueue, jobID string, result *api.WorkerResult) (bool, error) {
-	// Read the workspace before the cancel clears it.
-	task, ok := q.reads.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
-	if !ok {
-		return false, fmt.Errorf("job not found: %s", jobID)
-	}
-	if task.Status.IsTerminal() {
-		return false, nil
-	}
-	kept := q.Branches.keptCheckpoint(ctx, task)
-	q.Branches.recordStoppedChanges(ctx, task, kept, result)
+func commitCanceled(ctx context.Context, q *SQLQueue, task *api.WorkerTask, result *api.WorkerResult, checkpointID string) (bool, error) {
 	var won bool
 	var next settlementOutcome
 	if err := q.Branches.retryOnFullDisk(func() (err error) {
-		won, next, err = q.store.cancelJob(ctx, jobID, result, kept)
+		won, next, err = q.store.cancelJob(ctx, task.ID, result, checkpointID)
 		return err
 	}); err != nil {
 		return false, err
@@ -421,10 +430,10 @@ func finalizeCanceled(ctx context.Context, q *SQLQueue, jobID string, result *ap
 	if !won {
 		return false, nil
 	}
-	if kept == "" {
+	if checkpointID == "" {
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
-	q.changes.byID(ctx, jobID)
+	q.changes.byID(ctx, task.ID)
 	if next.nextJobID != "" {
 		q.changes.byID(ctx, next.nextJobID)
 	}

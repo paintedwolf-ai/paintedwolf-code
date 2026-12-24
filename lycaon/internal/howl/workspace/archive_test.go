@@ -50,7 +50,7 @@ func TestArchiveAuthorityAndRecovery(t *testing.T) {
 		}
 		return buf.String()
 	}
-	query(source, "seed", "BEGIN;CREATE TABLE todos(i INTEGER PRIMARY KEY,value BLOB);INSERT INTO todos VALUES (42,x'0001ff');CREATE TABLE secret AS SELECT 'omitted' AS v;COMMIT")
+	query(source, "seed", "BEGIN;CREATE TABLE tasks(i INTEGER PRIMARY KEY,value BLOB);INSERT INTO tasks VALUES (42,x'0001ff');CREATE TABLE secret AS SELECT 'omitted' AS v;COMMIT")
 	transfer := func(e workspace.Entry, req workspace.ArchiveRequest, ok bool) workspace.ArchiveReview {
 		t.Helper()
 		got, err := f.Archive(ctx, e, budget, req)
@@ -67,14 +67,14 @@ func TestArchiveAuthorityAndRecovery(t *testing.T) {
 		}
 		return got
 	}
-	export := workspace.ArchiveRequest{Action: "export", Mode: "inspect", OperationID: "first", Table: "todos", Generation: 1}
+	export := workspace.ArchiveRequest{Action: "export", Mode: "inspect", OperationID: "first", Table: "tasks", Generation: 1}
 	budget.held = 256 << 20
 	if got, err := f.Archive(ctx, source, budget, export); err == nil || len(got.Image) > 0 || budget.held != 256<<20 {
 		t.Fatal("unbudgeted export", err, budget.held)
 	}
 	budget.held = 0
 	preview := transfer(source, export, true)
-	if len(preview.Image) > 0 || len(preview.Tables) != 1 || preview.Tables[0] != "todos" {
+	if len(preview.Image) > 0 || len(preview.Tables) != 1 || preview.Tables[0] != "tasks" {
 		t.Fatal("unapproved export")
 	}
 	export.Mode, export.Digest = "apply", preview.Digest
@@ -86,7 +86,7 @@ func TestArchiveAuthorityAndRecovery(t *testing.T) {
 	testutil.FailErr(t, "open", err)
 	var value string
 	var hidden int
-	err = db.QueryRow("SELECT hex(value),(SELECT count(*) FROM sqlite_schema WHERE name='secret') FROM todos WHERE i=42").Scan(&value, &hidden)
+	err = db.QueryRow("SELECT hex(value),(SELECT count(*) FROM sqlite_schema WHERE name='secret') FROM tasks WHERE i=42").Scan(&value, &hidden)
 	if err != nil || hidden != 0 || value != "0001FF" {
 		t.Fatal(err, value, hidden)
 	}
@@ -117,17 +117,17 @@ func TestArchiveAuthorityAndRecovery(t *testing.T) {
 	if transfer(dest, load, true).Generation != 1 {
 		t.Fatal("receipt generation")
 	}
-	if query(dest, "read", "SELECT i,hex(value) FROM todos") != "42|0001FF\n" {
+	if query(dest, "read", "SELECT i,hex(value) FROM tasks") != "42|0001FF\n" {
 		t.Fatal("round trip")
 	}
-	query(dest, "drop", "DROP TABLE todos")
+	query(dest, "drop", "DROP TABLE tasks")
 	restore := workspace.ArchiveRequest{Action: "restore", Mode: "inspect", OperationID: "recover", Generation: 2}
 	preview = transfer(dest, restore, true)
 	restore.Mode, restore.Digest = "apply", preview.Digest
 	r.Roots[0].Visible = false
 	transfer(dest, restore, false)
 	r.Roots[0].Visible = true
-	if transfer(dest, restore, true).Generation != 3 || query(dest, "recovered", "SELECT i,hex(value) FROM todos") != "42|0001FF\n" {
+	if transfer(dest, restore, true).Generation != 3 || query(dest, "recovered", "SELECT i,hex(value) FROM tasks") != "42|0001FF\n" {
 		t.Fatal("recovery")
 	}
 	if err = d.Close(); err != nil {

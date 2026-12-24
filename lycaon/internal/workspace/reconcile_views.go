@@ -111,8 +111,9 @@ func connectionMountPaths(connections []adapter.RecordedConnection) []string {
 	return paths
 }
 
-// recordedViewForBranch reports a branch's mounted view from its job metadata. Materialized
-// trees need no settlement: nothing but their own tree holds their state.
+// recordedViewForBranch reads a branch's mounted view from its job metadata, and reports whether the
+// view is still held: a released one stays on record until the branch is rebuilt, and must not be
+// settled again. Materialized trees need no settlement: nothing but their own tree holds their state.
 func recordedViewForBranch(branchRoot, jobID, root string) (recovery.RecordedView, bool, error) {
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
 	if errors.Is(err, os.ErrNotExist) {
@@ -142,7 +143,7 @@ func recordedViewForBranch(branchRoot, jobID, root string) (recovery.RecordedVie
 		WorkerID: jobID, ViewID: meta.ViewID, TaskID: jobID, ProjectID: projectKey,
 		AdapterID: meta.AdapterID, Mounted: true, BackingDir: backing, RuntimeViewDir: runtimeViewDir,
 		MountPaths: mountPaths, Connections: connections,
-	}, true, nil
+	}, meta.SnapshotComplete, nil
 }
 
 func (m *Manager) recoveryCoordinator() *recovery.Coordinator {
@@ -247,36 +248,87 @@ func markBranchNeedsRebuild(root string) error {
 	return WriteJobMeta(metaDir, meta)
 }
 
-// SettleBranchRuntime proves a worker's runtime is gone before its data may be deleted. A view
-// this process serves releases through its adapter; anything else settles by recorded identity.
-func (m *Manager) SettleBranchRuntime(ctx context.Context, jobID, root string) error {
-	if m.recovery == nil {
+// EndBranchWriters stops the recorded writers of a branch's view and leaves the view held.
+func (m *Manager) EndBranchWriters(ctx context.Context, root string) error {
+	if m.recovery == nil || isMaterializedBranch(root) {
 		return nil
 	}
-	if isMaterializedBranch(root) {
-		return m.settleMaterializedRuntime(ctx, root)
-	}
-	view, recorded, err := recordedViewForBranch(m.branchRoot, jobID, root)
+	owner := jobIDForBranch(root)
+	idents, err := m.recovery.ListMountIdentities(owner)
 	if err != nil {
-		return &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
-			WorkerID: jobID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
+		return err
+	}
+	for _, ident := range idents {
+		if err := m.recovery.SettleRecordedWriters(ctx, owner, ident.ViewID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SettleBranchRuntime proves a worker's runtime is gone before its data may be deleted. A view
+// this engine still serves is released through its adapter; one an earlier engine left is settled
+// from its recorded identity. A materialized branch holds its state in the tree alone, so its
+// claim is simply dropped.
+func (m *Manager) SettleBranchRuntime(ctx context.Context, _, root string) error {
+	_, err := m.settleBranchRuntime(ctx, root)
+	return err
+}
+
+// settleBranchRuntime also returns the record of work no checkpoint holds, which it moved to the
+// recovery folder. Its records are filed under the branch, because a lane outlives the job in it.
+func (m *Manager) settleBranchRuntime(ctx context.Context, root string) (*recovery.InterruptedWorkingRecord, error) {
+	if m.recovery == nil {
+		return nil, nil
+	}
+	if isMaterializedBranch(root) {
+		return nil, m.settleMaterializedRuntime(ctx, root)
+	}
+	owner := jobIDForBranch(root)
+	view, held, err := recordedViewForBranch(m.branchRoot, owner, root)
+	if err != nil {
+		return nil, &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
+			WorkerID: owner, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
 		}}
 	}
-	if recorded {
+	if held {
 		if err := m.recovery.AdoptRecordedView(view); err != nil {
-			return &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
-				WorkerID: jobID, ViewID: view.ViewID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
+			return nil, &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
+				WorkerID: owner, ViewID: view.ViewID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
 			}}
 		}
 	}
-	if err := m.releaseLiveJournaledViews(ctx, jobID, root); err != nil {
-		return err
+	if err := m.releaseLiveJournaledViews(ctx, owner, root); err != nil {
+		return nil, err
 	}
-	report := m.recovery.RecoverWorkerRuntime(ctx, jobID)
+	report := m.recovery.RecoverWorkerRuntime(ctx, owner)
 	if !report.Deletable() {
-		return &recovery.RuntimeBlockedError{Report: report}
+		return nil, &recovery.RuntimeBlockedError{Report: report}
 	}
-	return nil
+	if held {
+		// The content left with the view, so whoever uses the branch next rebuilds it.
+		if err := markBranchNeedsRebuild(root); err != nil {
+			return nil, err
+		}
+	}
+	if report.Interrupted == nil && view.ViewID != "" {
+		// An engine that started after the view was lost moved its work there already.
+		return m.interruptedWorkOf(owner, view.ViewID)
+	}
+	return report.Interrupted, nil
+}
+
+func (m *Manager) interruptedWorkOf(workerID, viewID string) (*recovery.InterruptedWorkingRecord, error) {
+	records, err := m.recovery.ListInterruptedRecords(workerID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range records {
+		if records[i].ViewID == viewID {
+			return &records[i], nil
+		}
+	}
+	return nil, nil
 }
 
 func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root string) error {

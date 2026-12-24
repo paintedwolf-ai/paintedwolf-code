@@ -25,7 +25,7 @@ func TestWorkerCopyBranchCoverageAndMissingFacts(t *testing.T) {
 	renderer := prompts.NewInjectRenderer(engine)
 
 	roundBranches := map[string]bool{}
-	for _, ws := range []string{"", "refreshed", "reset", "retained"} {
+	for _, ws := range []string{"", "refreshed", "reset", "restarted", "retained"} {
 		for _, prior := range []string{"", "shelved", "open"} {
 			for _, withInst := range []bool{false, true} {
 				var inst []inject.WorkerMessageLine

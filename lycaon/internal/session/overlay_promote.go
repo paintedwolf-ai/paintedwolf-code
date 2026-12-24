@@ -266,30 +266,35 @@ func OverlayAwaitingPromote(ctx context.Context, task *api.WorkerTask) bool {
 }
 
 // OverlayWorkspaceDivergencePaths compares the overlay or published checkpoint with the live project.
-func OverlayWorkspaceDivergencePaths(task *api.WorkerTask, roots []projectroot.RootRef) []string {
+func OverlayWorkspaceDivergencePaths(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]string, error) {
 	if task == nil || !task.EffectiveScope().IsWrite() {
-		return nil
+		return nil, nil
 	}
-	if _, manifest, hasCheckpoint, err := OpenTaskCheckpointStore(task, ""); err == nil && hasCheckpoint {
-		return CheckpointManifestChangedPaths(manifest, roots)
+	if _, manifest, hasCheckpoint, err := OpenTaskCheckpointStore(task, ""); err != nil {
+		return nil, err
+	} else if hasCheckpoint {
+		return CheckpointManifestChangedPaths(manifest, roots), nil
 	}
 	overlay := strings.TrimSpace(task.WorkspaceRoot)
 	if overlay == "" || !OverlayWorkspaceAvailable(task) {
-		return nil
+		return nil, nil
 	}
-	if paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(context.Background(), overlay); handled && err == nil {
-		if len(roots) > 1 {
-			return FilterOverlayPromoteCandidatePathsForRoots(roots, paths)
+	if paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(ctx, overlay); handled {
+		if err != nil {
+			return nil, err
 		}
-		return promotionstate.FilterOverlayPromoteCandidatePaths(paths)
+		if len(roots) > 1 {
+			return FilterOverlayPromoteCandidatePathsForRoots(roots, paths), nil
+		}
+		return promotionstate.FilterOverlayPromoteCandidatePaths(paths), nil
 	}
 	if len(roots) > 1 {
 		projSnap, err := SnapshotWorkspaceFromRoots(roots)
 		if err != nil {
-			return nil
+			return nil, err
 		}
 		changed := DiffBranchWorkspaceSnapshot(roots, overlay, projSnap)
-		return FilterOverlayPromoteCandidatePathsForRoots(roots, changed)
+		return FilterOverlayPromoteCandidatePathsForRoots(roots, changed), nil
 	}
 	projDir := task.WorkspacePath
 	if len(roots) == 1 {
@@ -297,13 +302,13 @@ func OverlayWorkspaceDivergencePaths(task *api.WorkerTask, roots []projectroot.R
 	}
 	projSnap, err := SnapshotWorkspace(projDir)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var changed []string
 	if len(projSnap) == 0 {
 		overlaySnap, err := SnapshotWorkspace(overlay)
 		if err != nil {
-			return nil
+			return nil, err
 		}
 		changed = make([]string, 0, len(overlaySnap))
 		for rel := range overlaySnap {
@@ -312,7 +317,7 @@ func OverlayWorkspaceDivergencePaths(task *api.WorkerTask, roots []projectroot.R
 	} else {
 		changed = DiffWorkspaceSnapshot(overlay, projSnap)
 	}
-	return promotionstate.FilterOverlayPromoteCandidatePaths(changed)
+	return promotionstate.FilterOverlayPromoteCandidatePaths(changed), nil
 }
 
 // ResolveWorkerSummaryStatus keeps completed work open until its overlay is resolved.
@@ -355,6 +360,11 @@ func InspectOverlayChangedEntries(ctx context.Context, task *api.WorkerTask, roo
 	} else if hasCheckpoint {
 		return CheckpointManifestChangedEntries(manifest, roots), nil
 	}
+	return LiveOverlayChangedEntries(ctx, task, roots)
+}
+
+// LiveOverlayChangedEntries returns the changes a worker's workspace holds now, published or not.
+func LiveOverlayChangedEntries(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]workercompletion.ChangedEntry, error) {
 	if task.WorkspaceRoot == "" {
 		return nil, errors.New("worker checkpoint unavailable")
 	}
