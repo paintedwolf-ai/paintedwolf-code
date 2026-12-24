@@ -65,7 +65,7 @@ components:
       additionalProperties: false
       required: [worker_id, round, seq, state]
       properties:
-        worker_id: {type: string}
+        worker_id: {type: string, format: uuid}
         round: {type: integer, format: int64, minimum: 1}
         seq: {type: integer, format: int64, minimum: 1}
         state: {type: string, enum: [read_complete, read_incomplete, read_blocked], description: "Whether the message body arrived whole, was cut, or had text replaced by a screening notice."}

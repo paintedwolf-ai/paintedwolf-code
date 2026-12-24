@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -52,7 +53,11 @@ func TestCoordinatorReadsAWorkerMessageByQuery(t *testing.T) {
 	)
 	rows := func(result *wire.ToolResult) [][]string {
 		var out command.ProgramOutcome
-		testutil.FailErr(t, "decode query", json.Unmarshal([]byte(result.Content), &out))
+		_, body, _, ok := hostmarker.SplitToolJSONBody(result.Content)
+		if !ok {
+			t.Fatalf("query result = %s", result.Content)
+		}
+		testutil.FailErr(t, "decode query", json.Unmarshal([]byte(body), &out))
 		var rows [][]string
 		for line := range strings.Lines(out.Stdout) {
 			rows = append(rows, strings.Split(strings.TrimSpace(line), "|"))

@@ -1,8 +1,8 @@
 package recordrelations
 
 import (
-	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -17,16 +17,17 @@ func ReadRowCommand(rel Relation, identity ...any) string {
 	for i, value := range identity {
 		switch v := value.(type) {
 		case int64:
-			where[i] = fmt.Sprintf("%s = %d", rel.ReadColumns.Identity[i], v)
+			where[i] = rel.ReadColumns.Identity[i] + " = " + strconv.FormatInt(v, 10)
 		case string:
 			if v == "" || strings.ContainsAny(v, "'\"\\$`\x00") {
 				return ""
 			}
-			where[i] = fmt.Sprintf("%s = '%s'", rel.ReadColumns.Identity[i], v)
+			where[i] = rel.ReadColumns.Identity[i] + " = '" + v + "'"
 		default:
 			return ""
 		}
 	}
 	columns := slices.Concat(rel.ReadColumns.Identity, rel.ReadColumns.Content)
-	return fmt.Sprintf(`sqlite3 -readonly "$db/records.db" "SELECT %s FROM %s WHERE %s"`, strings.Join(columns, ", "), rel.Name, strings.Join(where, " AND "))
+	query := "SELECT " + strings.Join(columns, ", ") + " FROM " + string(rel.Name) + " WHERE " + strings.Join(where, " AND ")
+	return `sqlite3 -readonly "$db/records.db" "` + query + `"`
 }
