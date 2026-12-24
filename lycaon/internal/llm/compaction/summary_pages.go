@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sort"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -13,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SummaryBudget resolves the utility model independently of the receiver.
@@ -38,25 +36,33 @@ func (c *SimpleCompactor) summaryBudget(ctx context.Context) SummaryBudget {
 }
 
 // summarizePrefix accounts for every source even when synthesis is unavailable.
-func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo, prefix []ContextMessage, beforeCall func(context.Context) error) (compactionSummary, []messageview.ContinuationSource, error) {
+// The returned prefixGapState records the lowest unread gap Ord (0 when sources
+// covers every outstanding row) and any verified-empty/excluded prefix scanned.
+func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo, prefix []ContextMessage, beforeCall func(context.Context) error) (compactionSummary, []messageview.ContinuationSource, prefixGapState, error) {
 	summary := priorSummary(info.PriorContinuation)
-	prefix, err := synthesisPrefix(ctx, info, prefix)
+	scan, err := prepareSynthesisPrefix(ctx, info, prefix, c.cfg)
 	if err != nil {
-		return summary, nil, err
+		return summary, nil, scan.gap, err
 	}
-	sources, rows, sourceErr := prepareContinuationSources(prefix)
+	sources, rows, sourceErr := prepareContinuationSources(scan.prefix)
+	combinedSources := func() []messageview.ContinuationSource {
+		if len(scan.terminal) == 0 {
+			return sources
+		}
+		return append(append([]messageview.ContinuationSource(nil), scan.terminal...), sources...)
+	}
 	if sourceErr != nil {
-		return summary, sources, sourceErr
+		return summary, combinedSources(), scan.gap, sourceErr
 	}
 	if len(rows) == 0 {
-		return summary, sources, nil
+		return summary, combinedSources(), scan.gap, nil
 	}
 	if c.summary == nil {
-		return summary, sources, fmt.Errorf("summarizer unavailable")
+		return summary, combinedSources(), scan.gap, fmt.Errorf("summarizer unavailable")
 	}
 	system, err := guidance.RenderCompactionSystemPrompt(ctx, guidance.CompactionSessionSummarySystemRef)
 	if err != nil {
-		return summary, sources, err
+		return summary, combinedSources(), scan.gap, err
 	}
 	budget := c.summaryBudget(ctx)
 	calls := 0
@@ -74,7 +80,7 @@ func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo,
 			}
 			if beforeCall != nil {
 				if err := beforeCall(ctx); err != nil {
-					return compactionSummary{}, nil, err
+					return compactionSummary{}, nil, scan.gap, err
 				}
 			}
 			calls++
@@ -88,10 +94,10 @@ func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo,
 			callCtx = modelcall.WithSessionProducerKind(callCtx, kind)
 			raw, callErr := c.summary.Summarize(callCtx, system, page.Text, budget.Output)
 			if ctx.Err() != nil {
-				return summary, sources, ctx.Err()
+				return summary, combinedSources(), scan.gap, ctx.Err()
 			}
 			if callErr != nil && !retryCompactionProviderError(callErr) {
-				return summary, sources, callErr
+				return summary, combinedSources(), scan.gap, callErr
 			}
 			var next compactionSummary
 			if callErr == nil {
@@ -128,62 +134,7 @@ func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo,
 	if cursor.rowIndex < len(rows) && err == nil {
 		err = fmt.Errorf("summary work budget exhausted; remaining sources are referenced")
 	}
-	return summary, sources, err
-}
-
-// synthesisPrefix offers the prior record's referenced sources, oldest first,
-// ahead of the rows this pass removed, so a bounded pass closes gaps first.
-func synthesisPrefix(ctx context.Context, info SessionInfo, removed []ContextMessage) ([]ContextMessage, error) {
-	if info.PriorContinuation == nil || info.ReadSource == nil {
-		return removed, nil
-	}
-	offered := make(map[string]bool, len(removed))
-	for _, row := range removed {
-		offered[row.ID] = true
-	}
-	var pending []messageview.ContinuationSource
-	for _, source := range info.PriorContinuation.Sources {
-		if source.IsPendingReference() && !offered[source.MessageID] {
-			pending = append(pending, source)
-		}
-	}
-	sort.SliceStable(pending, func(i, j int) bool { return pending[i].Ord < pending[j].Ord })
-	var rows []api.Message
-	for _, source := range pending {
-		row, ok, err := info.ReadSource(ctx, source.MessageID)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			rows = append(rows, row)
-		}
-	}
-	if len(rows) == 0 {
-		return removed, nil
-	}
-	return append(ContextMessagesFromAPI(api.DropDerivedMidTurnNotes(rows)), removed...), nil
-}
-
-// summarizedThrough returns the highest ordinal covered by a retained summary source.
-func summarizedThrough(sources []messageview.ContinuationSource) int64 {
-	var through int64
-	for _, source := range sources {
-		if source.Disposition != messageview.ContinuationSourceReference && source.Ord > through {
-			through = source.Ord
-		}
-	}
-	return through
-}
-
-// hasPendingReferenceSource reports whether any reference-only source was never
-// summarized and evicted.
-func hasPendingReferenceSource(sources []messageview.ContinuationSource) bool {
-	for _, source := range sources {
-		if source.IsPendingReference() {
-			return true
-		}
-	}
-	return false
+	return summary, combinedSources(), scan.gap, err
 }
 
 func pageOrdRange(parts []summaryPagePart) summaryOrdRange {
