@@ -2,10 +2,13 @@ package search
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 )
@@ -32,7 +35,11 @@ func codeIndexSelections(ctx context.Context, catalog *sourcecatalog.Catalog, ro
 			continue
 		}
 		info, err := os.Stat(filepath.Join(root.Path, filepath.FromSlash(clean)))
-		if err != nil || catalog.BoundaryPath(ctx, root.Path, clean, info.IsDir()) == "" {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			continue
+		}
+		// The listing of a target that cannot be inspected reports the gap.
+		if catalog.BoundaryPath(ctx, root.Path, clean, err == nil && info.IsDir()) == "" {
 			continue
 		}
 		selected = append(selected, clean)

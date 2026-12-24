@@ -2,6 +2,7 @@ package repoinfo
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -394,6 +395,7 @@ func TestBriefPacingScalesWithMeasurementCost(t *testing.T) {
 type refinementCatalog struct {
 	repositoryIndex
 	status sourcecatalog.TreeStatus
+	err    error
 	gate   *sync.Mutex
 }
 
@@ -408,7 +410,30 @@ func (c refinementCatalog) PeekIndexStatus(context.Context, string, sourcecatalo
 }
 
 func (c refinementCatalog) IndexStatus(context.Context, string, sourcecatalog.Root) (sourcecatalog.TreeStatus, error) {
-	return c.status, nil
+	return c.status, c.err
+}
+
+// An index state that cannot be read does not say that the brief still holds.
+func TestChangeWithAnUnreadableIndexMeasuresAgain(t *testing.T) {
+	measured := make(chan struct{}, 1)
+	p := newProviderWithAnalyze(func(context.Context, string) (*Brief, error) {
+		select {
+		case measured <- struct{}{}:
+		default:
+		}
+		return &Brief{}, nil
+	})
+	t.Cleanup(func() { testutil.FailErr(t, "close provider", p.Close()) })
+	p.resolveCatalogRoot = func(context.Context, string) (CatalogRoot, bool, error) {
+		return CatalogRoot{ProjectID: "p", RootID: "r"}, true, nil
+	}
+	p.catalog = refinementCatalog{err: errors.New("index unreadable")}
+	root := t.TempDir()
+	key, err := cacheKey(root)
+	testutil.FailErr(t, "resolve cache key", err)
+	p.store(key, &Brief{Materialized: true, Generation: 7, GeneratedAt: time.Now().Add(-time.Hour)})
+	p.Changed(t.Context(), root)
+	testutil.Receive(t, "the change measures again", measured)
 }
 
 func TestRefinementConvergesWithoutRemeasuringSameGeneration(t *testing.T) {
