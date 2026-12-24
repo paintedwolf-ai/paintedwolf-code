@@ -1,10 +1,9 @@
 package filerelations_test
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"io/fs"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -165,9 +164,10 @@ func TestReadsAnnouncePathsFirst(t *testing.T) {
 func TestFollowerRefusalEndsTheRead(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "a.txt", "x")
-	ctx := recordrelations.WithFollower(t.Context(), func(string) error { return context.DeadlineExceeded })
+	refused := errors.New("too many")
+	ctx := recordrelations.WithFollower(t.Context(), func(string) error { return refused })
 	for _, req := range []recordrelations.Request{{}, {Equal: map[string]any{"path": "a.txt"}}} {
-		if _, _, err := bind(dir, everything).ObservedFiles(ctx, req); err == nil || err == fs.ErrNotExist {
+		if _, _, err := bind(dir, everything).ObservedFiles(ctx, req); !errors.Is(err, refused) {
 			t.Errorf("read went on without following: %v", err)
 		}
 	}

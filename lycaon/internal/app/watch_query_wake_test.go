@@ -235,6 +235,26 @@ func TestSubscriptionsFollowNamedFiles(t *testing.T) {
 	}
 }
 
+// A subscription that would follow more paths than subscriptions may is
+// refused, and what it had begun to follow is free for the next one.
+func TestSubscriptionsOnTooManyFoldersAreRefused(t *testing.T) {
+	a := newWatchApp(t)
+	for i := range 130 {
+		testutil.FailErr(t, "folder", os.MkdirAll(filepath.Join(a.dir, "many", fmt.Sprint(i)), 0o755))
+	}
+	for range 2 {
+		output := a.run(t, `subscribe --deliver collect "$db/watched.db" "SELECT path FROM observed_files WHERE path LIKE 'many/%/none'" || echo refused`)
+		if !strings.HasSuffix(output, "refused") {
+			t.Fatalf("output = %q", output)
+		}
+	}
+	handle := a.subscribe(t, `"$db/watched.db" "SELECT path FROM observed_files WHERE path='made.txt'"`)
+	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(a.dir, "made.txt"), nil, 0o644))
+	if delivery := a.wait(t, handle); delivery.Reason != queryengine.DeliverySatisfied {
+		t.Errorf("delivery = %+v", delivery)
+	}
+}
+
 // Commits that change two root databases together are seen whole: a
 // subscription that joins them never finds one changed without the other.
 func TestSubscriptionsReadAttachedDatabasesTogether(t *testing.T) {
