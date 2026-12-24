@@ -38,8 +38,11 @@ type Relation struct {
 	Untrusted           []string
 	Persistable         bool
 	Completeness        Completeness
-	Requires            []Require
-	Disambiguates       []Require
+	// Subject is the word a list of databases uses for what the relation holds,
+	// or empty for a root relation and for one that only qualifies others.
+	Subject       string
+	Requires      []Require
+	Disambiguates []Require
 	// Columns are the visible DDL columns in order; Arguments are the hidden
 	// columns that carry table-valued arguments, after them.
 	Columns   []string
@@ -50,6 +53,18 @@ type Relation struct {
 func All() []Relation {
 	out := make([]Relation, len(compiled))
 	copy(out, compiled)
+	return out
+}
+
+// Subjects lists what the named relations hold, each once, in word order.
+func Subjects(names []Name) []string {
+	var out []string
+	for _, r := range compiled {
+		if r.Subject != "" && slices.Contains(names, r.Name) && !slices.Contains(out, r.Subject) {
+			out = append(out, r.Subject)
+		}
+	}
+	slices.Sort(out)
 	return out
 }
 

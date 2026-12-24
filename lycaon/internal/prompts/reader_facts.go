@@ -270,12 +270,6 @@ func buildReaderFacts(
 	}
 
 	catalog := host.Catalog
-	if catalog == nil {
-		var err error
-		if catalog, err = extpacks.CatalogForConsumers(); err != nil {
-			return nil, nil, nil, nil, fmt.Errorf("reader catalog: %w", err)
-		}
-	}
 	readerBindings, err := HostReaderBindings(catalog)
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("reader bindings: %w", err)

@@ -80,6 +80,9 @@ const (
 
 var completenessRules = []Completeness{DeliveryOnly, RetainedBody, LedgerWindow, GitHistory, InventoryRevision, HostSnapshot}
 
+// NoSubject marks a records relation that only qualifies what others hold.
+const NoSubject = "none"
+
 // NoEvidence marks a relation whose rows ground no citation.
 const NoEvidence = "none"
 
@@ -179,6 +182,7 @@ type Entry struct {
 	Untrusted           []string            `yaml:"untrusted"`
 	Persistable         *bool               `yaml:"persistable"`
 	Completeness        Completeness        `yaml:"completeness"`
+	Subject             string              `yaml:"subject,omitempty"`
 	Requires            []Require           `yaml:"requires,omitempty"`
 	// Disambiguates lists columns a reader asks for only when the required
 	// values name more than one record.
@@ -265,6 +269,9 @@ func (e Entry) validate() error {
 	if e.Owner == "" {
 		return errors.New("owner is required")
 	}
+	if (e.Subject != "") != (e.Database == RecordsDatabase) {
+		return errors.New("a records relation states its subject or none, and a root relation states no subject")
+	}
 	if e.Persistable == nil {
 		return errors.New("persistable is required")
 	}
@@ -307,6 +314,13 @@ func (e Entry) validate() error {
 		seen[f.Field] = true
 	}
 	return nil
+}
+
+func (e Entry) compiledSubject() string {
+	if e.Subject == NoSubject {
+		return ""
+	}
+	return e.Subject
 }
 
 func btoi(b bool) int {

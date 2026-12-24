@@ -1,3 +1,3 @@
 {% for r in folders %}  • ${{ r.variable }}{% if r.label != r.variable %} — {{ r.label }}{% endif %}{% if r.is_active %} (session folder){% endif %}{% if r.requires_exact_approval %} (exact item access requires approval){% endif %}{% if r.python_folder %} · Python `os.environ[{{ r.python_folder }}]`{% endif %}{% if r.database %}
-    {% if r.database.Index %}Source index · `sqlite3 {{ r.database.Operand }} '.tables'`{% else %}`{{ r.database.Operand }}`{% endif %}{% if r.database.Writable %} (session saves){% else %} (read only){% endif %}{% endif %}
+    {% if r.database.Index %}Source index · {% endif %}{% include "partials/database-operand.md" with database=r.database %}{% endif %}
 {% endfor %}

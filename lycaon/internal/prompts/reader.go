@@ -69,19 +69,28 @@ type TurnProjection struct {
 }
 
 // Reader is an immutable projection of a prompt reader's tool reach and facts.
-// Rendering reads only its view; host and turn serve to derive other readers.
+// A render reads only its view, and bindings that follow from the view's
+// catalog and host.
 type Reader struct {
-	host        HostFacts
-	turn        TurnProjection
+	origin      readerOrigin
 	bindings    *ReaderBindingSet
 	role        string
 	view        readerView
 	fingerprint string
 }
 
+// readerOrigin is what a reader was built from. It serves only to derive other
+// readers: the fingerprint does not cover it.
+type readerOrigin struct {
+	host HostFacts
+	turn TurnProjection
+}
+
 // readerView is everything a render can learn from a reader. Its fields are
 // exported so that the fingerprint covers each of them.
 type readerView struct {
+	// Catalog is the revision whose vocabulary the bindings carry.
+	Catalog         string
 	ProfileID       string
 	SurfaceID       string
 	Host            promptunit.Host
@@ -90,12 +99,15 @@ type readerView struct {
 	Requestable     []string
 	Effects         toolcontract.CommandEffects
 	ReadableRecords []recordrelations.Name
-	Held            map[string]bool
-	Reachable       map[string]bool
-	Mints           map[string]bool
-	Facts           map[string]any
-	FactTools       map[string][]string
-	Schemas         map[string]map[string]any
+	RecordsDatabase string
+	// PythonRuntime reports a Python runtime that can open the databases.
+	PythonRuntime bool
+	Held          map[string]bool
+	Reachable     map[string]bool
+	Mints         map[string]bool
+	Facts         map[string]any
+	FactTools     map[string][]string
+	Schemas       map[string]map[string]any
 }
 
 func (v readerView) fingerprint() (string, error) {
@@ -144,6 +156,11 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		return Reader{}, err
 	}
 	host.SessionMode = string(sessionMode)
+	if host.Catalog == nil {
+		if host.Catalog, err = extpacks.CatalogForConsumers(); err != nil {
+			return Reader{}, fmt.Errorf("reader catalog: %w", err)
+		}
+	}
 	if turn.Declared && host.RecordsDatabase == "" {
 		host.RecordsDatabase = workspace.QuotedOperand(workspace.DefaultNamespace, workspace.RecordsName)
 	}
@@ -186,6 +203,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	retained := resolved
 	retained.ProjectedSchemas = nil
 	view := readerView{
+		Catalog:         catalogRevisionKey(host.Catalog),
 		ProfileID:       profileID,
 		SurfaceID:       surfaceID,
 		Host:            hostKind,
@@ -194,6 +212,8 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		Requestable:     requestable,
 		Effects:         effects,
 		ReadableRecords: recordReach.Readable(),
+		RecordsDatabase: host.RecordsDatabase,
+		PythonRuntime:   host.PythonServices.Runtime,
 		Held:            held,
 		Reachable:       reachable,
 		Mints:           evidenceMints(held),
@@ -206,8 +226,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		return Reader{}, err
 	}
 	return Reader{
-		host:        host,
-		turn:        retained,
+		origin:      readerOrigin{host: host, turn: retained},
 		bindings:    readerBindings,
 		role:        role,
 		view:        view,
@@ -223,11 +242,11 @@ func (r Reader) Restricted(names []string) (Reader, error) {
 	}
 	kept := make([]string, 0, len(names))
 	for _, name := range names {
-		if r.turn.Plan.Immediate(name) {
+		if r.origin.turn.Plan.Immediate(name) {
 			kept = append(kept, name)
 		}
 	}
-	turn := r.turn
+	turn := r.origin.turn
 	turn.Plan = toolsurface.Compile(kept, nil)
 	turn.Offered = kept
 	turn.Declared = false
@@ -237,7 +256,7 @@ func (r Reader) Restricted(names []string) (Reader, error) {
 			turn.ProjectedSchemas[name] = schema
 		}
 	}
-	return NewReader(r.host, turn)
+	return NewReader(r.origin.host, turn)
 }
 
 // WithoutOfferedTool derives the Reader of the same turn projection with name
@@ -254,7 +273,7 @@ func (r Reader) WithoutOfferedTool(name string) (Reader, error) {
 			kept = append(kept, offered)
 		}
 	}
-	turn := r.turn
+	turn := r.origin.turn
 	turn.Offered = kept
 	turn.Declared = false
 	turn.ProjectedSchemas = make(map[string]map[string]any, len(kept))
@@ -263,7 +282,7 @@ func (r Reader) WithoutOfferedTool(name string) (Reader, error) {
 			turn.ProjectedSchemas[offered] = schema
 		}
 	}
-	derived, err := NewReader(r.host, turn)
+	derived, err := NewReader(r.origin.host, turn)
 	if err != nil {
 		return Reader{}, err
 	}
