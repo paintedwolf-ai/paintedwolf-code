@@ -87,6 +87,7 @@ var (
 	CommandDatabaseStateUnverified              = Code{"COMMAND_DATABASE_STATE_UNVERIFIED", api.ToolResultUiVisibilityNormal}
 	CommandDatabaseStopped                      = Code{"COMMAND_DATABASE_STOPPED", api.ToolResultUiVisibilityBenign}
 	CommandDuplicateRunning                     = Code{"COMMAND_DUPLICATE_RUNNING", api.ToolResultUiVisibilityBenign}
+	CommandEditRequestRefused                   = Code{"COMMAND_EDIT_REQUEST_REFUSED", api.ToolResultUiVisibilityBenign}
 	CommandEffectNotAllowed                     = Code{"COMMAND_EFFECT_NOT_ALLOWED", api.ToolResultUiVisibilityBenign}
 	CommandExecDenied                           = Code{"COMMAND_EXEC_DENIED", api.ToolResultUiVisibilityBenign}
 	CommandExternalHidden                       = Code{"COMMAND_EXTERNAL_HIDDEN", api.ToolResultUiVisibilityBenign}

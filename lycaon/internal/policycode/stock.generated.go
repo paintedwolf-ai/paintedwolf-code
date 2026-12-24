@@ -96,6 +96,7 @@ var stock = map[string]Code{
 	"COMMAND_DATABASE_STATE_UNVERIFIED":                {"COMMAND_DATABASE_STATE_UNVERIFIED", api.ToolResultUiVisibilityNormal},
 	"COMMAND_DATABASE_STOPPED":                         {"COMMAND_DATABASE_STOPPED", api.ToolResultUiVisibilityBenign},
 	"COMMAND_DUPLICATE_RUNNING":                        {"COMMAND_DUPLICATE_RUNNING", api.ToolResultUiVisibilityBenign},
+	"COMMAND_EDIT_REQUEST_REFUSED":                     {"COMMAND_EDIT_REQUEST_REFUSED", api.ToolResultUiVisibilityBenign},
 	"COMMAND_EFFECT_NOT_ALLOWED":                       {"COMMAND_EFFECT_NOT_ALLOWED", api.ToolResultUiVisibilityBenign},
 	"COMMAND_EXEC_DENIED":                              {"COMMAND_EXEC_DENIED", api.ToolResultUiVisibilityBenign},
 	"COMMAND_EXTERNAL_HIDDEN":                          {"COMMAND_EXTERNAL_HIDDEN", api.ToolResultUiVisibilityBenign},
