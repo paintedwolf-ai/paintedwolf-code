@@ -33,6 +33,9 @@ func (inv *invocation) children(dir projectpaths.BoundPath, opts lsOptions, visi
 	scoped := inv.name() == "ls" && inv.paths.HasReadScope(inv.ctx)
 	metadata := inv.name() != "ls" || opts.needsMetadata() || scoped
 	inv.directoryWork.directories++
+	if inv.name() == "ls" && dir.Resolved.Abs != "" && dir.Resolved.Abs == projectpaths.DatabaseDir(inv.paths.ToolContext()) {
+		return inv.databaseChildren(opts, visited, maximum)
+	}
 	opened, err := dir.OpenDir()
 	var names []string
 	if err == nil {

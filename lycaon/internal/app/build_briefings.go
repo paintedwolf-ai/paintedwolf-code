@@ -45,8 +45,8 @@ func registerBriefingProfiles(b *serveBuilder) error {
 	if err := b.providers.Briefings.Registry.Register(activitybriefing.New(b.storage.Sessions.Sessions, programs, cause)); err != nil {
 		return err
 	}
-	if b.workerRuntime != nil && b.workerRuntime.Queue != nil {
-		if err := b.providers.Briefings.Registry.Register(workerbriefing.New(b.workerRuntime.Queue, cause)); err != nil {
+	if b.workerRuntime != nil && b.workerRuntime.Tasks != nil {
+		if err := b.providers.Briefings.Registry.Register(workerbriefing.New(b.workerRuntime.Tasks, cause)); err != nil {
 			return err
 		}
 	}

@@ -77,11 +77,7 @@ type SessionLoopbackGrant func(ctx context.Context, sessionID, parentSessionID s
 
 // SandboxScopeContext attaches session id and scope template tokens for path-scope checks.
 func SandboxScopeContext(ctx context.Context, tc ToolContext) context.Context {
-	ctx = sandbox.WithSessionID(ctx, tc.Identity.SessionID)
-	ctx = sandbox.WithScopeTokens(ctx, sandbox.ScopeTokens{
-		Self: tc.Identity.Agent,
-		Job:  tc.Identity.WorkerJobID,
-	})
+	ctx = sandbox.WithActorScope(ctx, tc.Identity.SessionID, tc.ProfileID(), tc.Identity.WorkerJobID)
 	if len(tc.Turn.TurnWritePinGlobs) > 0 {
 		pin := sandbox.TurnWritePin{Globs: append([]string(nil), tc.Turn.TurnWritePinGlobs...)}
 		for _, root := range tc.Source.Roots {

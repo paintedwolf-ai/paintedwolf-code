@@ -95,7 +95,7 @@ func submitBatch(t *testing.T, h *wiring.Harness, sess *api.Session, rec *llmtes
 	testutil.FailErr(t, "wait lease", err)
 	sleep, armed := h.Sessions.Manager.Runner.Coordinator.CoordinatorLoop().Waits.ActiveSleepRecord(sess.ID)
 	if promptErr != nil || len(requests) != 2 {
-		jobs, jobErr := h.Workers.Queue.ListBySession(t.Context(), sess.ProjectID, sess.ID, api.WorkerStatusPending)
+		jobs, jobErr := h.Workers.Tasks.ListBySession(t.Context(), sess.ProjectID, sess.ID, api.WorkerStatusPending)
 		t.Fatalf("want batch then wait, got %d requests, err=%v, lease=%+v sleep=%+v pending=%d jobErr=%v", len(requests), promptErr, lease, sleep, len(jobs), jobErr)
 	}
 	if !ok || lease.SessionID != sess.ID || lease.ToolCallID != "await-workers" || len(lease.Conditions) != 1 || lease.Conditions[0].Kind != "all_workers_idle" {
@@ -109,7 +109,7 @@ func submitBatch(t *testing.T, h *wiring.Harness, sess *api.Session, rec *llmtes
 
 func requireBatchJobs(t *testing.T, h *wiring.Harness, sess *api.Session, msgs []api.Message, roles ...string) []api.WorkerTask {
 	t.Helper()
-	jobs, err := h.Workers.Queue.ListBySession(t.Context(), sess.ProjectID, sess.ID, api.WorkerStatusPending)
+	jobs, err := h.Workers.Tasks.ListBySession(t.Context(), sess.ProjectID, sess.ID, api.WorkerStatusPending)
 	testutil.FailErr(t, "pending jobs", err)
 	if len(jobs) != len(roles) {
 		t.Fatalf("pending jobs = %d, want %d", len(jobs), len(roles))
@@ -261,7 +261,7 @@ func TestCoordinatorBatchOverCapRejectedInSameTurnE2E(t *testing.T) {
 	h.SeedProgress(t, ctx, sess.ID)
 
 	msgs := submitBatch(t, h, sess, rec, "BATCH_OVER_CAP")
-	inFlight, err := h.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID, api.WorkerStatusPending, api.WorkerStatusRunning)
+	inFlight, err := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID, api.WorkerStatusPending, api.WorkerStatusRunning)
 	testutil.FailErr(t, "ListBySession", err)
 	if len(inFlight) != spawn.MaxInFlightTaskWorkers {
 		t.Fatalf("queue in-flight = %d want cap %d", len(inFlight), spawn.MaxInFlightTaskWorkers)
@@ -291,7 +291,7 @@ func TestCoordinatorPackBoardShowsInFlightRosterE2E(t *testing.T) {
 	testutil.FailErr(t, "pack_board", err)
 	var board api.BoardView
 	testutil.FailErr(t, "decode pack_board", json.Unmarshal([]byte(raw), &board))
-	jobs, err := h.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID, api.WorkerStatusPending)
+	jobs, err := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID, api.WorkerStatusPending)
 	testutil.FailErr(t, "pending jobs", err)
 	if len(jobs) != 3 || len(board.Workers) != len(jobs) || board.WorkersOmitted != 0 {
 		t.Fatalf("pending jobs = %d, board workers = %+v, omitted = %d", len(jobs), board.Workers, board.WorkersOmitted)

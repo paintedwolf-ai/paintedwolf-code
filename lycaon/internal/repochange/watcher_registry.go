@@ -279,7 +279,7 @@ func (r *watcherRegistry) ensure(ctx context.Context, projectDir string, require
 	if requireAttached || r.attachments.isReleased(key) {
 		fence := r.addFenceLocked(key)
 		r.mu.Unlock()
-		allowed, err := allowsRootWatch(ctx, r.attachments.snapshot(), key)
+		allowed, err := attachedByAny(ctx, r.attachments.snapshot(), key)
 		r.mu.Lock()
 		r.removeFenceLocked(key, fence)
 		if !allowed || r.closed || fence.retired || r.byDir[key] != nil {

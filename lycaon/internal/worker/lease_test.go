@@ -55,7 +55,7 @@ func TestExpiredWorkerClaimRetriesAvailableAttempt(t *testing.T) {
 	if len(recovered) != 0 {
 		t.Fatalf("recovered = %+v", recovered)
 	}
-	retried, ok := queue.Get(claimed.ID)
+	retried, ok := queue.reads.Get(claimed.ID)
 	if !ok || retried.Status != api.WorkerStatusPending || retried.ClaimToken != "" ||
 		retried.ChildSessionID != "child-1" || retried.WorkspaceRoot != branchRoot {
 		t.Fatalf("retried = %+v", retried)
@@ -119,7 +119,7 @@ func TestLivePollerRescuesItsClaimBeforeExpirySweep(t *testing.T) {
 	_, err = sqlDB.ExecContext(t.Context(), `UPDATE worker_jobs SET lease_expires_at = ? WHERE id = ?`, timelayout.Format(time.Now().Add(-time.Minute)), claimed.ID)
 	testutil.FailErr(t, "expire", err)
 
-	poller := NewLocalWorkerPoller(queue, nil, WorkersConfig{}, discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(queue, queue.reads, nil, WorkersConfig{}, discardOutcomeRecorder{})
 	_, execution := poller.registerExecution(t.Context(), claimed)
 	defer poller.unregisterExecution(claimed.ID, execution)
 	poller.renewActiveClaims(t.Context())
@@ -144,7 +144,7 @@ func TestExpiredClaimRetryWakesClaimer(t *testing.T) {
 	claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "poller"})
 	testutil.FailErr(t, "claim", err)
 	past := time.Now().Add(-time.Minute)
-	_, err = queue.db.ExecContext(t.Context(), "UPDATE worker_jobs SET lease_expires_at=? WHERE id=?", past.UTC().Format(time.RFC3339Nano), jobID)
+	_, err = queue.store.db.ExecContext(t.Context(), "UPDATE worker_jobs SET lease_expires_at=? WHERE id=?", past.UTC().Format(time.RFC3339Nano), jobID)
 	testutil.FailErr(t, "expire claim", err)
 
 	recovered, err := queue.RecoverExpiredClaims(t.Context())
@@ -152,7 +152,7 @@ func TestExpiredClaimRetryWakesClaimer(t *testing.T) {
 	if len(recovered) != 0 {
 		t.Fatalf("recovered = %+v", recovered)
 	}
-	retried, ok := queue.Get(claimed.ID)
+	retried, ok := queue.reads.Get(claimed.ID)
 	if !ok || retried.Status != api.WorkerStatusPending || retried.Error != workerClaimExpiredError {
 		t.Fatalf("retried = %+v", retried)
 	}
@@ -217,7 +217,7 @@ func TestProviderOutageDelaysWorkerClaimsAcrossRestart(t *testing.T) {
 		if !won {
 			t.Fatal("lost retry transition")
 		}
-		got, _ := q.Get(task.ID)
+		got, _ := q.reads.Get(task.ID)
 		if got.Failure == nil || got.Failure.UpstreamStatus != 502 || strings.Contains(got.Error, "<html>") {
 			t.Fatalf("unsafe or missing failure: %+v", got)
 		}
@@ -236,7 +236,7 @@ func TestProviderOutageDelaysWorkerClaimsAcrossRestart(t *testing.T) {
 		t.Fatalf("short outage sent %d", sends.Load())
 	}
 	for _, id := range ids {
-		job, _ := q.Get(id)
+		job, _ := q.reads.Get(id)
 		if job.Attempt != 1 {
 			t.Fatalf("budget spent: %+v", job)
 		}

@@ -35,6 +35,7 @@ import (
 // program reach, and prompt Reader for one coordinator or worker turn.
 // Schema trees can be shared across turns. Treat them as read-only.
 type TurnAuthority struct {
+	PythonRuntime   bool
 	Metas           []tools.ToolMeta
 	Schemas         map[string]map[string]any
 	PostLoadSchemas map[string]map[string]any
@@ -593,6 +594,7 @@ func FreezeTurnAuthorityWithResources(
 	reader = reader.WithVision(state.Vision)
 
 	assembled := assembleTurnAuthorityFromEntry(proj, reader)
+	assembled.PythonRuntime = host.PythonServices.Runtime
 	if fullKey != "" {
 		store.frozenMu.Lock()
 		if len(store.frozenTurns) < 2048 {

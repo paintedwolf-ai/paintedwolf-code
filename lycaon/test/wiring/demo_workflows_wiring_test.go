@@ -93,7 +93,7 @@ func TestSecuritySurveyFanOutWorkflowEndToEnd(t *testing.T) {
 	}
 	required := map[string]string{skepticChild: "skeptic", researcherChild: "web-researcher"}
 	for _, id := range out.AcceptedWorkerJobs {
-		job, ok := h.Workers.Queue.Lookup(ctx, id)
+		job, ok := h.Workers.Tasks.Lookup(ctx, id)
 		if !ok || job.ParentSessionID != sess.ID || job.ResultHandle == "" || job.ResultDisposition != api.WorkerResultAccounted {
 			t.Fatalf("accepted result %q not accounted for: %+v", id, job)
 		}

@@ -76,11 +76,11 @@ func TestWorkerReaderChecksLatestSettledResultReadiness(t *testing.T) {
 		VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
 	testutil.FailErr(t, "insert child", err)
 	records := workerrecords.New(database)
-	queue := worker.NewSQLServices(database, 1).Queue
+	services := worker.NewSQLServices(database, 1)
 	rt := &Runtime{
 		WorkerRecords: records,
 		deps: Dependencies{
-			Workers:  &workerruntime.Runtime{Queue: queue},
+			Workers:  &workerruntime.Runtime{Queue: services.Queue, Tasks: services.Tasks},
 			Sessions: &sessions.Runtime{},
 		},
 	}

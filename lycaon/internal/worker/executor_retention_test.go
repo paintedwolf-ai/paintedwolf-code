@@ -13,14 +13,14 @@ import (
 
 type cycleDeliverySessions struct {
 	*proofCountSessions
-	queue            WorkerQueue
+	tasks            WorkerTasks
 	notified         bool
 	pendingAtRelease int
 	readError        error
 }
 
 func (s *cycleDeliverySessions) Terminal(ctx context.Context, _, _ string) {
-	items, err := s.queue.ListPendingOutcomes(ctx)
+	items, err := s.tasks.ListPendingOutcomes(ctx)
 	s.pendingAtRelease, s.readError = len(items), err
 	s.notified = true
 }
@@ -41,13 +41,13 @@ func TestWorkerBridgeReleasesParentAfterQueueAcknowledgement(t *testing.T) {
 	if !completed {
 		t.Fatal("worker completion lost its claim")
 	}
-	task, ok := queue.Get(id)
+	task, ok := queue.reads.Get(id)
 	if !ok {
 		t.Fatal("completed worker missing")
 	}
-	sessions := &cycleDeliverySessions{proofCountSessions: &proofCountSessions{}, queue: queue}
+	sessions := &cycleDeliverySessions{proofCountSessions: &proofCountSessions{}, tasks: queue.reads}
 	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions}
-	poller := NewLocalWorkerPoller(queue, panicExecutor{}, DefaultWorkersConfig(), bridge)
+	poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), bridge)
 	testutil.FailErr(t, "deliver committed outcome", poller.deliverOutcome(t.Context(), *task))
 	testutil.FailErr(t, "read outcomes during parent release", sessions.readError)
 	if !sessions.notified || sessions.pendingAtRelease != 0 {
@@ -89,7 +89,7 @@ func TestExecuteRetainsChildSessionForDenTranscript(t *testing.T) {
 		AgentType:       "implementer",
 	})
 	testutil.FailErr(t, "enqueue worker", err)
-	task, ok := queue.Get(jobID)
+	task, ok := queue.reads.Get(jobID)
 	if !ok {
 		t.Fatal("enqueued worker missing")
 	}

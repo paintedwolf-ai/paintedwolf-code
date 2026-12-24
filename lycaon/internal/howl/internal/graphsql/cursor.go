@@ -1,0 +1,145 @@
+package graphsql
+
+import (
+	"errors"
+	"modernc.org/sqlite/vtab"
+)
+
+var indexedColumns = [...]string{"callee_id", "caller_id", "callee", "path"}
+
+type table struct {
+	m   *Module
+	key tableKey
+	obj interface{ Position(string) int }
+}
+
+func (t *table) BestIndex(info *vtab.IndexInfo) error {
+	info.EstimatedRows = 50000
+	info.EstimatedCost = 50000
+	for _, name := range indexedColumns {
+		col := t.obj.Position(name)
+		if col < 0 {
+			continue
+		}
+		for i, c := range info.Constraints {
+			if c.Column != col || !c.Usable || c.Op != vtab.OpEQ || c.Collation != "BINARY" {
+				continue
+			}
+			info.Constraints[i].ArgIndex = 0
+			info.IdxNum = int64(col + 1)
+			info.EstimatedCost = 32
+			info.EstimatedRows = 32
+			return nil
+		}
+	}
+	return nil
+}
+func (t *table) Open() (vtab.Cursor, error) {
+	s := t.m.scans[t.key]
+	if s == nil || t.m.statement == nil {
+		return nil, errors.New("graph read was not prepared")
+	}
+	return &cursor{t: t, s: s}, nil
+}
+func (t *table) Disconnect() error { return nil }
+func (t *table) Destroy() error    { return errors.New("protected graph table") }
+
+type cursor struct {
+	t       *table
+	s       *scan
+	subset  []int
+	indexed bool
+	offset  int
+}
+
+func (c *cursor) Filter(n int, _ string, args []vtab.Value) error {
+	ctx := c.t.m.statement
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	c.offset, c.indexed, c.subset = 0, false, nil
+	if n == 0 {
+		return c.position()
+	}
+	if len(args) != 1 {
+		return errors.New("invalid graph filter")
+	}
+	value, ok := args[0].(string)
+	if !ok {
+		return c.position()
+	} // Let SQLite apply its own NULL and affinity semantics.
+	col := n - 1
+	if c.s.indexes == nil {
+		c.s.indexes = make(map[int]map[string][]int)
+	}
+	idx := c.s.indexes[col]
+	if idx == nil {
+		idx = make(map[string][]int)
+		for i, row := range c.s.rows {
+			c.t.m.work.Indexed++
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if col < 0 || col >= len(row) {
+				return errors.New("invalid filter column")
+			}
+			if k, ok := row[col].(string); ok {
+				idx[k] = append(idx[k], i)
+			}
+		}
+		c.s.indexes[col] = idx
+	}
+	c.indexed = true
+	c.subset = idx[value]
+	return c.position()
+}
+func (c *cursor) Next() error {
+	c.offset++
+	return c.position()
+}
+
+// Count the first candidate as soon as it is exposed to SQLite. A query
+// ending at LIMIT 1 or EXISTS need never call Next.
+func (c *cursor) position() error {
+	if err := c.t.m.statement.Err(); err != nil {
+		return err
+	}
+	if !c.Eof() {
+		c.t.m.work.Visited++
+	}
+	return nil
+}
+func (c *cursor) Eof() bool {
+	if c.indexed {
+		return c.offset >= len(c.subset)
+	}
+	return c.offset >= len(c.s.rows)
+}
+func (c *cursor) index() (int, error) {
+	if err := c.t.m.statement.Err(); err != nil {
+		return 0, err
+	}
+	if c.Eof() {
+		return 0, errors.New("exhausted cursor")
+	}
+	if c.indexed {
+		return c.subset[c.offset], nil
+	}
+	return c.offset, nil
+}
+func (c *cursor) Column(col int) (vtab.Value, error) {
+	i, err := c.index()
+	if err != nil {
+		return nil, err
+	}
+	row := c.s.rows[i]
+	if col < 0 || col >= len(row) {
+		return nil, errors.New("invalid graph column")
+	}
+	return row[col], nil
+}
+func (c *cursor) Rowid() (int64, error) {
+	i, err := c.index()
+	return int64(i + 1), err
+}
+func (c *cursor) Close() error { c.s = nil; c.subset = nil; return nil }

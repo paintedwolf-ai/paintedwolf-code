@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/editoroutbox"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/localdata"
 )
@@ -31,7 +30,7 @@ func captureRecoveryDirectory(ctx context.Context, opts CreateOpts, destination 
 			_ = os.RemoveAll(destination)
 		}
 	}()
-	if err := captureEditorOutbox(ctx, opts.ConfigDir, destination, &usage); err != nil {
+	if err := captureOpenDirectories(ctx, opts.ConfigDir, destination, &usage); err != nil {
 		return Manifest{}, usage, err
 	}
 	storePath := filepath.Join(destination, storeRelPath)
@@ -90,7 +89,7 @@ func captureRecoveryDirectory(ctx context.Context, opts CreateOpts, destination 
 	branches := branchCapture{all: true, roots: map[string]bool{}}
 	for _, dir := range manifest.ReplaceRelDirs {
 		base := opts.ConfigDir
-		if dir == editoroutbox.Directory() {
+		if capturedWhileOpen(dir) {
 			base = destination
 		}
 		if err := collectDurableDir(ctx, base, dir, files, branches, math.MaxInt); err != nil {

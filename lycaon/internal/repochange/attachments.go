@@ -68,9 +68,9 @@ func (a *attachmentRegistry) snapshot() []*attachmentRegistration {
 	return slices.Clone(a.registrations)
 }
 
-// allowsRootWatch fails when no authority reports root attached and one of them
+// attachedByAny fails when no authority reports root attached and one of them
 // could not tell.
-func allowsRootWatch(ctx context.Context, registrations []*attachmentRegistration, root string) (bool, error) {
+func attachedByAny(ctx context.Context, registrations []*attachmentRegistration, root string) (bool, error) {
 	if len(registrations) == 0 {
 		return true, nil
 	}
@@ -90,6 +90,13 @@ func allowsRootWatch(ctx context.Context, registrations []*attachmentRegistratio
 // watched again only when one of them reports it attached.
 func SetAttachments(attached Attachments) func() {
 	return watcherLifetimes.attachments.set(attached)
+}
+
+// RootAttached reports whether a project attaches root. A process with no
+// registered authority treats every root as attached. An error means that the
+// attachment is unknown.
+func RootAttached(ctx context.Context, root string) (bool, error) {
+	return attachedByAny(ctx, watcherLifetimes.attachments.snapshot(), canonicalDir(root))
 }
 
 // EnsureAttachedRoot starts watching a root only while a project attaches it.

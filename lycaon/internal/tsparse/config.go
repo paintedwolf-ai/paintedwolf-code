@@ -16,6 +16,12 @@ const (
 	Validation Purpose = "validation"
 )
 
+// Limits on one operation's parse trees held at once, and on each file's source.
+const (
+	MaxAnalysisFiles = 4
+	MaxAnalysisBytes = 4 << 20
+)
+
 type Config struct {
 	Version             int   `yaml:"version"`
 	ValidationTimeoutMS int64 `yaml:"validation_timeout_ms"`

@@ -11,12 +11,12 @@ import (
 )
 
 // DispatchAndSettle drives a topology job through an isolated fixture queue.
-func DispatchAndSettle(ctx context.Context, topology orchestration.TopologyWorkers, queue worker.WorkerQueue, batchID, unitID string, result api.WorkerResult) (*orchestration.TopologyUnit, error) {
+func DispatchAndSettle(ctx context.Context, topology orchestration.TopologyWorkers, queue worker.WorkerQueue, tasks worker.WorkerTasks, batchID, unitID string, result api.WorkerResult) (*orchestration.TopologyUnit, error) {
 	unit, err := topology.DispatchUnit(ctx, batchID, unitID)
 	if err != nil {
 		return nil, err
 	}
-	task, ok := queue.Get(unit.JobID)
+	task, ok := tasks.Get(unit.JobID)
 	if !ok || task == nil {
 		return nil, fmt.Errorf("dispatched job %q missing from fixture queue", unit.JobID)
 	}

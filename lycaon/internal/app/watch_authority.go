@@ -39,11 +39,11 @@ func checkWatchAuthority(b *serveBuilder, ctx context.Context, reg watch.Registr
 	}
 	var task *api.WorkerTask
 	if owner.Kind == watch.OwnerJob {
-		if !sess.IsWorkerChild() || b.workerRuntime == nil || b.workerRuntime.Queue == nil {
+		if !sess.IsWorkerChild() || b.workerRuntime == nil || b.workerRuntime.Tasks == nil {
 			return false, watch.AuthorityReasonJobUnavailable, nil
 		}
 		var found bool
-		task, found, err = b.workerRuntime.Queue.ReadTask(ctx, owner.WorkerJobID)
+		task, found, err = b.workerRuntime.Tasks.ReadTask(ctx, owner.WorkerJobID)
 		if err != nil || !found || task == nil || task.Status.IsTerminal() || task.ProjectID != owner.ProjectID || task.ChildSessionID != sess.ID || task.ParentSessionID != sess.ParentSessionID {
 			return false, watch.AuthorityReasonJobUnavailable, err
 		}

@@ -46,7 +46,7 @@ func TestExploreLegToolsMatchExploreProfile(t *testing.T) {
 			testutil.FailErr(t, "claim worker", err)
 			_, err = WiringWorkerExecutor(h).Execute(ctx, *claimed, worker.RunContextForTask(*claimed, dir))
 			testutil.FailErr(t, "worker Execute", err)
-			stored, ok := h.Workers.Queue.Get(task.ID)
+			stored, ok := h.Workers.Tasks.Get(task.ID)
 			if !ok || stored == nil || stored.ChildSessionID == "" {
 				t.Fatal("worker child session missing")
 			}

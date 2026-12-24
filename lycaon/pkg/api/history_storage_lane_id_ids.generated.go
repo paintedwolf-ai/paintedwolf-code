@@ -67,8 +67,10 @@ const (
 	HistoryStorageLaneDebugLogs HistoryStorageLaneId = "debug_logs"
 	// HistoryStorageLaneScanScratch temporary scan files.
 	HistoryStorageLaneScanScratch HistoryStorageLaneId = "scan_scratch"
-	// HistoryStorageLaneSessionScratch session scratch files.
+	// HistoryStorageLaneSessionScratch scratch files and command output copies.
 	HistoryStorageLaneSessionScratch HistoryStorageLaneId = "session_scratch"
+	// HistoryStorageLaneInvestigations databases saved in chats.
+	HistoryStorageLaneInvestigations HistoryStorageLaneId = "investigations"
 )
 
 var allHistoryStorageLaneIdValues = []HistoryStorageLaneId{
@@ -102,6 +104,7 @@ var allHistoryStorageLaneIdValues = []HistoryStorageLaneId{
 	HistoryStorageLaneDebugLogs,
 	HistoryStorageLaneScanScratch,
 	HistoryStorageLaneSessionScratch,
+	HistoryStorageLaneInvestigations,
 }
 
 // AllHistoryStorageLaneIdValues returns every HistoryStorageLaneId in vocab order.

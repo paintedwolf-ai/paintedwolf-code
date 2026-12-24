@@ -154,7 +154,7 @@ func TestRealMountKilledEngineRecoversThroughStartup(t *testing.T) {
 		if _, err := os.ReadDir(w.Root); err != nil {
 			t.Fatalf("branch does not answer after recovery: %v", err)
 		}
-		if resumed, ok := next.Queue.Get(w.Task); !ok || resumed.Status.IsTerminal() {
+		if resumed, ok := next.Tasks.Get(w.Task); !ok || resumed.Status.IsTerminal() {
 			t.Fatalf("worker did not resume: %+v", resumed)
 		}
 		records, err := next.Recovery.ListInterruptedRecords(w.Task)

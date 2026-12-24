@@ -108,13 +108,7 @@ func (e *promptSurface) workspaceRootsForTurn(ctx context.Context, sess *api.Ses
 // mergeWorkspaceRootTurnVars applies the turn's workspace root snapshot to
 // prompt vars for workspace-roots.md and the root-aware surfaces.
 func mergeWorkspaceRootTurnVars(vars map[string]any, roots []map[string]any, activePath string, omittedCount int) {
-	vars["workspace_roots"] = roots
-	vars["workspace_roots_omitted_count"] = omittedCount
-	if sibling := prompts.SiblingRootVariable(roots); sibling != "" {
-		vars["sibling_root_variable"] = sibling
-	} else {
-		delete(vars, "sibling_root_variable")
-	}
+	prompts.SetWorkspaceRootRows(vars, roots, omittedCount)
 	if activePath != "" {
 		vars["project_dir"] = activePath
 	}

@@ -1,6 +1,7 @@
 package toolrejection
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -19,6 +20,7 @@ import (
 
 // ToolReject carries a structured tool-failure observation.
 type ToolReject struct {
+	DatabaseDiscovery func(context.Context, string, string) (operand, relation string) `json:"-"`
 	// FindingBreakerBlocked is set only by the finding audit on a blocking escalation.
 	FindingBreakerBlocked bool                                 `json:"-"`
 	SecretRequestPosition string                               `json:"-"`

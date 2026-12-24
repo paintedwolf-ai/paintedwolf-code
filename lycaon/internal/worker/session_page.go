@@ -75,7 +75,7 @@ func (q SessionPageQuery) page(tasks []api.WorkerTask, p sessionWorkerPosition) 
 	return page, err
 }
 
-func (q *SQLQueue) ListSessionPage(ctx context.Context, query SessionPageQuery) (SessionPage, error) {
+func (r *TaskReads) ListSessionPage(ctx context.Context, query SessionPageQuery) (SessionPage, error) {
 	if query.Limit < 1 || query.Limit > MaxSessionPageSize {
 		return SessionPage{}, ErrInvalidPageLimit
 	}
@@ -88,17 +88,17 @@ func (q *SQLQueue) ListSessionPage(ctx context.Context, query SessionPageQuery) 
 		rootSessionID string
 	)
 	if query.Family {
-		rootSessionID, err = resolveRootSessionID(ctx, q.store.queries, query.SessionID)
+		rootSessionID, err = resolveRootSessionID(ctx, r.store.queries, query.SessionID)
 		if err != nil {
 			return SessionPage{}, err
 		}
-		rows, err = q.store.queries.ListSessionFamilyWorkerPage(ctx, db.ListSessionFamilyWorkerPageParams{
+		rows, err = r.store.queries.ListSessionFamilyWorkerPage(ctx, db.ListSessionFamilyWorkerPageParams{
 			ProjectID: query.ProjectID, RootSessionID: rootSessionID,
 			Status: string(query.Status), BeforeCreatedAt: timelayout.Format(p.Before),
 			AfterCreatedAt: timelayout.Format(p.CreatedAt), AfterID: p.ID, PageLimit: int64(query.Limit + 1),
 		})
 	} else {
-		rows, err = q.store.queries.ListSessionWorkerPage(ctx, db.ListSessionWorkerPageParams{
+		rows, err = r.store.queries.ListSessionWorkerPage(ctx, db.ListSessionWorkerPageParams{
 			ProjectID: query.ProjectID, ParentSessionID: db.NullString(query.SessionID),
 			Status: string(query.Status), BeforeCreatedAt: timelayout.Format(p.Before),
 			AfterCreatedAt: timelayout.Format(p.CreatedAt), AfterID: p.ID, PageLimit: int64(query.Limit + 1),
@@ -110,7 +110,7 @@ func (q *SQLQueue) ListSessionPage(ctx context.Context, query SessionPageQuery) 
 	tasks := make([]api.WorkerTask, 0, len(rows))
 	var parentNames map[string]string
 	for _, row := range rows {
-		task, err := q.store.jobs.FromRow(ctx, q.store.db, row)
+		task, err := r.store.jobs.FromRow(ctx, r.store.db, row)
 		if err != nil {
 			return SessionPage{}, err
 		}
@@ -120,7 +120,7 @@ func (q *SQLQueue) ListSessionPage(ctx context.Context, query SessionPageQuery) 
 			}
 			name, ok := parentNames[task.ParentSessionID]
 			if !ok {
-				name, err = lookupParentWorkerName(ctx, q.store.queries, task.ParentSessionID)
+				name, err = lookupParentWorkerName(ctx, r.store.queries, task.ParentSessionID)
 				if err != nil {
 					return SessionPage{}, err
 				}
@@ -130,7 +130,7 @@ func (q *SQLQueue) ListSessionPage(ctx context.Context, query SessionPageQuery) 
 		}
 		tasks = append(tasks, *task)
 	}
-	q.Branches.decorateWorkspacePreparations(tasks)
+	r.branches.decorateWorkspacePreparations(tasks)
 	return query.page(tasks, p)
 }
 
