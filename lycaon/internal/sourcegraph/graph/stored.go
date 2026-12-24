@@ -102,7 +102,7 @@ func NewStored(ctx context.Context, facts *filefacts.Reader, id Identity, versio
 	for _, file := range s.files {
 		s.place(file)
 		if file.unread {
-			unread[file.Lang] = append(unread[file.Lang], file.Path)
+			unread[file.searchSet()] = append(unread[file.searchSet()], file.Path)
 		}
 	}
 	if err := facts.Changed(func(id int64, m filefacts.Module) {
@@ -125,7 +125,7 @@ func NewStored(ctx context.Context, facts *filefacts.Reader, id Identity, versio
 			o.reason = "parse_recovery"
 		}
 		if file.unread {
-			o.loss = s.unreadLoss(file, unread[file.Lang])
+			o.loss = s.unreadLoss(file, unread)
 		} else {
 			s.omitted = append(s.omitted, o)
 		}
@@ -137,32 +137,52 @@ func NewStored(ctx context.Context, facts *filefacts.Reader, id Identity, versio
 	return s, nil
 }
 
+// searchSet names the files that are searched together for one that is not
+// read. It is empty where the path says what the file is called, and then only
+// that file is asked for.
+func (file *storedFile) searchSet() string {
+	switch moduleIdentityOf(file.Lang) {
+	case pathModule:
+		return ""
+	case goDirectory:
+		return file.Lang + "/" + path.Dir(file.Path)
+	default:
+		return file.Lang
+	}
+}
+
 // unreadLoss knows of a file that is not read what the search of its text told.
-// Where the path says what a file is called, the file itself is asked for.
-func (s *Stored) unreadLoss(file *storedFile, beside []string) *loss {
-	unread, lang := s.facts.Unread, file.Lang
-	byPath := moduleIdentityOf(lang) == pathModule || moduleIdentityOf(lang) == goDirectory
+func (s *Stored) unreadLoss(file *storedFile, unread map[string][]string) *loss {
+	set, dir := file.searchSet(), moduleIdentityOf(file.Lang) == goDirectory
 	return &loss{unread: func(name, module string) bool {
-		// A file that decides what a name in a module is says both.
-		name = strings.TrimSpace(name + " " + lastSegment(module))
-		if !byPath && unread.Settled(lang, name) {
+		if set == "" {
+			return s.asked(file)
+		}
+		if !dir {
+			// A file that decides what a name in a module is says both.
+			name = strings.TrimSpace(name + " " + lastSegment(module))
+		}
+		if s.facts.Unread.Settled(set, name) {
 			return false
 		}
-		if s.asks && byPath {
-			unread.Read(file.Path)
-		} else if s.asks {
-			unread.Search(lang, name, beside)
+		if s.asks {
+			s.facts.Unread.Search(set, name, unread[set])
 		}
 		return true
 	}}
 }
 
-// asked reports whether a file is not read, and asks for it when that is allowed.
-func (s *Stored) asked(file *storedFile) bool {
-	if file.unread && s.asks {
-		s.facts.Unread.Read(file.Path)
+// asked reports whether one of these files is not read, and asks for all such
+// when that is allowed.
+func (s *Stored) asked(files ...*storedFile) bool {
+	found := false
+	for _, file := range files {
+		found = found || file.unread
+		if file.unread && s.asks {
+			s.facts.Unread.Read(file.Path)
+		}
 	}
-	return file.unread
+	return found
 }
 
 func (s *Stored) place(file *storedFile) {
@@ -227,16 +247,18 @@ func (s *Stored) moduleOrigins(lang, module, name string) ([]decl, certainty, st
 	if set, leftOut := s.leftOut.moduleLeftOut(lang, module, name); leftOut {
 		return nil, uncertainLeftOut, set
 	}
+	files := s.modules[moduleKey(lang, module)]
+	files = files[:min(len(files), MaxCandidates+1)]
+	if s.asked(files...) {
+		return nil, uncertainLeftOut, module
+	}
 	var matched []decl
-	for _, file := range s.modules[moduleKey(lang, module)] {
-		if s.asked(file) || file.head.Broken && file.loss.rebinds() {
+	for _, file := range files {
+		if file.head.Broken && file.loss.rebinds() {
 			return nil, uncertainLeftOut, module
 		}
 		// The first declaration of a file is the module itself.
 		matched = append(matched, decl{file: file.Path})
-		if len(matched) > MaxCandidates {
-			break
-		}
 	}
 	if len(matched) > 1 {
 		return nil, uncertainAmbiguous, ""
