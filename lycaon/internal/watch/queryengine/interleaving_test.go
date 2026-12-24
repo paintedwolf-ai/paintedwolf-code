@@ -265,17 +265,18 @@ func (j *journey) run() {
 		j.settle,
 		func() { j.at("between"); j.write() },
 		j.settle,
+		// Whatever came last is read once more.
+		j.settle,
 	} {
 		if stopped(part) {
 			if !j.registered {
 				return
 			}
+			// The host stops once, so nothing interrupts this.
 			j.boot()
 			j.settle()
 		}
 	}
-	// Whatever came last has been read once more.
-	j.settle()
 }
 
 func (j *journey) check() {
