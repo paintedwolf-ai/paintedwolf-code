@@ -75,12 +75,20 @@ func (req Request) deliveryOf(ctx context.Context, s *Store, root Root) repochan
 	case req.Verify == VerifyContentOnLag:
 		return repochange.SettleQuiet
 	}
-	return s.settle(ctx, root.Path, QuietWait)
+	return s.watcher.settle(ctx, root.Path, QuietWait)
 }
 
-func (s *Store) settle(ctx context.Context, root string, maxWait time.Duration) repochange.SettleStatus {
-	if s.settleRoot != nil {
-		return s.settleRoot(ctx, root, maxWait)
+// sourceWatcher is what captures ask of the file watcher.
+type sourceWatcher struct {
+	ensure   func(ctx context.Context, root string)
+	settle   func(ctx context.Context, root string, maxWait time.Duration) repochange.SettleStatus
+	complete func(root string) bool
+}
+
+func processWatcher() *sourceWatcher {
+	return &sourceWatcher{
+		ensure:   repochange.EnsureRoot,
+		settle:   repochange.SettleRootStatus,
+		complete: func(root string) bool { return repochange.Coverage(root).Complete },
 	}
-	return repochange.SettleRootStatus(ctx, root, maxWait)
 }
