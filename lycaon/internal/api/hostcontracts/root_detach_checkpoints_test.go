@@ -80,11 +80,7 @@ func (f *movedFolder) saveState(t *testing.T, p *project.Project) (checkpoint fu
 	testutil.FailErr(t, "create session", err)
 	key := enginepaths.ProjectKey(f.path)
 	testutil.FailErr(t, "save checkpoint", f.sessions.Checkpoints.PutCheckpoint(t.Context(), key, session.ID, "anchor", "2026-01-01T00:00:00Z", "{}", nil))
-	now := time.Now().UTC()
-	testutil.FailErr(t, "save scan demand", f.scans.Series.UpsertSeries(t.Context(), scan.SeriesRow{
-		CanonicalPath: f.path, ScannerID: "test-scanner", DesiredPaths: []string{"main.go"},
-		DesiredTrigger: wire.ScanTriggerWriteBurst, DueAt: now, UpdatedAt: now,
-	}))
+	f.demandScan(t, f.path)
 	checkpoint = func() (bool, bool) {
 		_, statErr := os.Stat(files)
 		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
@@ -101,6 +97,15 @@ func (f *movedFolder) saveState(t *testing.T, p *project.Project) (checkpoint fu
 		testutil.FailErr(t, "read scan demand", err)
 		return len(rows)
 	}
+}
+
+func (f *movedFolder) demandScan(t *testing.T, folder string) {
+	t.Helper()
+	now := time.Now().UTC()
+	testutil.FailErr(t, "save scan demand", f.scans.Series.UpsertSeries(t.Context(), scan.SeriesRow{
+		CanonicalPath: folder, ScannerID: "test-scanner", DesiredPaths: []string{"main.go"},
+		DesiredTrigger: wire.ScanTriggerWriteBurst, DueAt: now, UpdatedAt: now,
+	}))
 }
 
 func (f *movedFolder) detach(t *testing.T, p *project.Project, path string) {
@@ -151,7 +156,8 @@ func TestFolderStateOutlivesTheFirstOfTwoPaths(t *testing.T) {
 }
 
 // While a root cannot be read nobody knows which folder it names, so the folder
-// keeps its state. The catalog still opens folders that no project attaches.
+// keeps its state. The catalog still opens folders that no project attaches, and
+// the host still starts while the scans of a saved draft are left over.
 func TestUnreadableRootKeepsTheFolderItNames(t *testing.T) {
 	f := newMovedFolder(t)
 	second := f.create(t, "second", f.path)
@@ -164,6 +170,10 @@ func TestUnreadableRootKeepsTheFolderItNames(t *testing.T) {
 	f.detach(t, second, f.path)
 	linked := t.TempDir()
 	testutil.FailErr(t, "catalog linked worktree", sourcecatalog.Process().Directories.WarmNavigation(t.Context(), f.first.ID, sourcecatalog.Root{ID: "linked", Path: linked}))
+	drafts, err := filepath.EvalSymlinks(f.dataDir)
+	testutil.FailErr(t, "resolve data folder", err)
+	f.demandScan(t, filepath.Join(enginepaths.DraftsRootUnder(drafts), "saved"))
+	testutil.FailErr(t, "recover at startup", f.srv.Admin.Project.Promotion.RecoverPromotions(t.Context()))
 	readable()
 	if files, rewind := checkpoint(); !files || !rewind || scans() != 1 {
 		t.Fatalf("the folder of an unreadable root lost its state: files %v, rewind %v, scans %d", files, rewind, scans())
