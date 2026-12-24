@@ -2,11 +2,14 @@ package projectadmin
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/repochange"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
@@ -16,8 +19,7 @@ import (
 
 // releaseUnattachedSourceRoots gives up per-root source state for candidates
 // no project attaches any more. Call it after the registry write, so the
-// attachment picture excludes what was just removed. Source snapshots and scan
-// demand for a root another project still holds are left alone.
+// attachment picture excludes what was just removed.
 func (s *Roots) releaseUnattachedSourceRoots(ctx context.Context, candidates []string) {
 	for _, candidate := range candidates {
 		path := filepath.Clean(strings.TrimSpace(candidate))
@@ -36,24 +38,24 @@ func (s *Roots) releaseUnattachedSourceRoot(ctx context.Context, path string) er
 		return err
 	}
 	defer unlock()
-	attached, err := s.rootStillAttached(ctx, path)
-	if err != nil || attached {
+	projects, err := s.Registry.List(ctx)
+	if err != nil {
 		return err
 	}
-	if err := s.ScanCadence.RetireRoot(ctx, path, s.rootStillAttached); err != nil {
-		return err
+	// Scans belong to the folder. Stores, watch and snapshots are kept by the
+	// stored path, so another path to the same folder holds its own.
+	retireErr := s.ScanCadence.RetireRoot(ctx, path, s.rootStillAttached)
+	if project.HasPath(projects, path) {
+		return retireErr
 	}
 	// Releasing the stores first waits out any catalog call that opened the
 	// watch while the root was attached; closing the watch then covers it.
 	releaseErr := sourcecatalog.Process().Trees.ReleaseTreeRoot(ctx, path)
 	repochange.CloseRoot(path)
-	if releaseErr != nil {
-		return releaseErr
+	if releaseErr != nil || s.sourceWorkspace.SourceLedger == nil || s.sourceWorkspace.SourceLedger.Snapshots == nil {
+		return errors.Join(retireErr, releaseErr)
 	}
-	if s.sourceWorkspace.SourceLedger == nil || s.sourceWorkspace.SourceLedger.Snapshots == nil {
-		return nil
-	}
-	return s.sourceWorkspace.SourceLedger.Snapshots.ReleaseRoots(ctx, []sourcesnapshot.Root{{Path: path}})
+	return errors.Join(retireErr, s.sourceWorkspace.SourceLedger.Snapshots.ReleaseRoots(ctx, []sourcesnapshot.Root{{Path: path}}))
 }
 
 func (s *Roots) rootStillAttached(ctx context.Context, root string) (bool, error) {
@@ -78,17 +80,31 @@ type RootCheckpoints interface {
 	DropRootCheckpoints(ctx context.Context, projectID, root string) error
 }
 
+// removeRootCheckpoints drops what a detached root saved: the project's
+// references once it has the folder under no other root, and the files once no
+// project has it.
 func (s *Roots) removeRootCheckpoints(ctx context.Context, projectID, root string) error {
-	if err := s.Checkpoints.DropRootCheckpoints(ctx, projectID, enginepaths.ProjectKey(root)); err != nil {
-		return err
-	}
 	unlock, err := project.LockAttachmentPaths(ctx, root)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	attached, err := s.rootStillAttached(ctx, root)
-	if err != nil || attached {
+	projects, err := s.Registry.List(ctx)
+	if err != nil {
+		return err
+	}
+	own := slices.DeleteFunc(slices.Clone(projects), func(p project.Project) bool { return p.ID != projectID })
+	if attached, err := project.HasFolder(own, root); err != nil || attached {
+		return err
+	}
+	// A link still names its folder while the disk behind it is away.
+	if folder, resolved := fspath.CanonicalPathOrMissing(root); resolved {
+		root = folder
+	}
+	if err := s.Checkpoints.DropRootCheckpoints(ctx, projectID, enginepaths.ProjectKey(root)); err != nil {
+		return err
+	}
+	if attached, err := project.HasFolder(projects, root); err != nil || attached {
 		return err
 	}
 	return sessioncheckpoint.RemoveProjectCheckpoints(s.DataDir, root)

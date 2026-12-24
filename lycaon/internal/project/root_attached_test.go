@@ -55,3 +55,34 @@ func TestRootAttachedKnowsAFolderByEverySpelling(t *testing.T) {
 		t.Fatalf("unreadable registry was answered with %v", err)
 	}
 }
+
+// A denied root may name any folder: it hides a no, never a yes.
+func TestDeniedRootLeavesAttachmentUnknown(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve base", err)
+	folder, link, file := filepath.Join(base, "folder"), filepath.Join(base, "link"), filepath.Join(base, "file")
+	testutil.FailErr(t, "create folder", os.Mkdir(folder, 0o700))
+	testutil.FailErr(t, "link folder", os.Symlink(folder, link))
+	testutil.FailErr(t, "create file", os.WriteFile(file, nil, 0o600))
+	// Nothing resolves below a file, whoever asks.
+	denied := filepath.Join(file, "root")
+
+	for _, tc := range []struct {
+		name           string
+		roots          []string
+		asked          string
+		want, answered bool
+	}{
+		{"another root is denied", []string{denied}, folder, false, false},
+		{"found after a denied root", []string{denied, link}, folder, true, true},
+		{"found before a denied root", []string{link, denied}, folder, true, true},
+		{"the denied root itself", []string{denied}, denied, true, true},
+		{"asked for a denied folder", []string{folder}, denied, false, false},
+		{"asked for a denied folder without roots", nil, denied, false, true},
+	} {
+		attached, err := HasFolder([]Project{projectWithRoots("p", tc.roots...)}, tc.asked)
+		if attached != tc.want || (err == nil) != tc.answered {
+			t.Errorf("%s: attached = %v, err = %v", tc.name, attached, err)
+		}
+	}
+}

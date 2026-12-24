@@ -2,6 +2,7 @@ package project
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -43,8 +44,8 @@ func LockAttachmentPaths(ctx context.Context, paths ...string) (func(), error) {
 	return release, nil
 }
 
-// attachmentKey names the folder at path, however a link spells it. A path that
-// cannot be resolved keeps its own spelling.
+// attachmentKey names the folder at path for a lock, however a link spells it.
+// A path that cannot be resolved keeps its own spelling.
 func attachmentKey(path string) (string, error) {
 	abs, err := filepath.Abs(strings.TrimSpace(path))
 	if err != nil {
@@ -64,27 +65,52 @@ type ProjectLister interface {
 // RootAttached reports whether some project has the folder at path as a root.
 // An error means that this is unknown, not that the root is detached.
 func RootAttached(ctx context.Context, projects ProjectLister, path string) (bool, error) {
-	want, err := attachmentKey(path)
-	if err != nil {
-		return false, err
-	}
 	list, err := projects.List(ctx)
 	if err != nil {
 		return false, err
 	}
-	for i := range list {
-		for _, root := range list[i].Roots {
-			if strings.TrimSpace(root.Path) == "" {
+	return HasFolder(list, path)
+}
+
+// HasPath reports whether one of projects stores path itself as a root.
+func HasPath(projects []Project, path string) bool {
+	path = filepath.Clean(strings.TrimSpace(path))
+	return slices.ContainsFunc(projects, func(p Project) bool {
+		return slices.ContainsFunc(p.Roots, func(root Root) bool {
+			stored := strings.TrimSpace(root.Path)
+			return stored != "" && filepath.Clean(stored) == path
+		})
+	})
+}
+
+// HasFolder reports whether one of projects has the folder at path as a root,
+// however links spell either. A path that is denied may name any folder, so
+// without a match elsewhere it leaves the answer unknown.
+func HasFolder(projects []Project, path string) (bool, error) {
+	if HasPath(projects, path) {
+		return true, nil
+	}
+	want, resolved := fspath.CanonicalPathOrMissing(filepath.Clean(strings.TrimSpace(path)))
+	var unknown string
+	for i := range projects {
+		for _, root := range projects[i].Roots {
+			stored := strings.TrimSpace(root.Path)
+			if stored == "" {
 				continue
 			}
-			key, err := attachmentKey(root.Path)
-			if err != nil {
-				return false, err
-			}
-			if key == want {
+			folder, ok := fspath.CanonicalPathOrMissing(filepath.Clean(stored))
+			switch {
+			case !ok:
+				unknown = stored
+			case !resolved:
+				unknown = path
+			case folder == want:
 				return true, nil
 			}
 		}
+	}
+	if unknown != "" {
+		return false, fmt.Errorf("the folder at %q could not be resolved", unknown)
 	}
 	return false, nil
 }
