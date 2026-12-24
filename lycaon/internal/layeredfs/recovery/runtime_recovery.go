@@ -74,8 +74,8 @@ func (c *Coordinator) AdoptRecordedView(v RecordedView) error {
 	return c.RecordMountIdentity(ident)
 }
 
-// ViewReleased reports that the journal records the view's release and nothing after it. Adopting such a
-// view again would report its work as interrupted.
+// ViewReleased reports that the journal records the view's release and no new preparation of it. Adopting
+// such a view again would report its work as interrupted.
 func (c *Coordinator) ViewReleased(workerID, viewID string) (bool, error) {
 	j, err := c.LoadWorkerJournal(workerID)
 	if errors.Is(err, os.ErrNotExist) {
@@ -86,7 +86,8 @@ func (c *Coordinator) ViewReleased(workerID, viewID string) (bool, error) {
 
 func (j WorkerLifecycleJournal) released(viewID string) bool {
 	for _, transition := range slices.Backward(j.Transitions) {
-		if transition.ViewID == viewID {
+		// What was salvaged of the view can be noted after its release.
+		if transition.ViewID == viewID && (transition.Phase == PhaseRelease || transition.Phase == PhasePreparation) {
 			return transition.Phase == PhaseRelease && transition.State == StateCommitted
 		}
 	}
