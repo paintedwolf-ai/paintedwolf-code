@@ -87,9 +87,10 @@ func vocabulary() (recordrelations.Vocabulary, error) {
 	if err != nil {
 		return recordrelations.Vocabulary{}, err
 	}
-	v := recordrelations.Vocabulary{Owners: map[string]bool{}, EvidenceKinds: map[string]bool{}}
-	for _, owner := range tools.Owner {
+	v := recordrelations.Vocabulary{Owners: map[string]bool{}, Tools: map[string]bool{}, EvidenceKinds: map[string]bool{}}
+	for tool, owner := range tools.Owner {
 		v.Owners[owner] = true
+		v.Tools[tool] = true
 	}
 	for kind := range binding.KindShapeMap() {
 		v.EvidenceKinds[kind] = true
@@ -185,8 +186,8 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 	}
 	b.WriteString(")\n\nvar compiled = []Relation{\n")
 	for _, r := range relations {
-		fmt.Fprintf(&b, "\t{Name: %s, Database: %q, Kind: %q, Owner: %q, ExecutionCapability: %q, Evidence: Evidence{Kind: %q, Identity: %s, Content: %s}, Untrusted: %s, Persistable: %t, Completeness: %q, Subject: %q, Requires: %s, Disambiguates: %s, Columns: %s, Arguments: %s},\n",
-			ident(string(r.Name)), r.Database, r.Kind, r.Owner, r.ExecutionCapability, r.Evidence.Kind, strs(r.Evidence.Identity), strs(r.Evidence.Content),
+		fmt.Fprintf(&b, "\t{Name: %s, Database: %q, Kind: %q, Owner: %q, ExecutionCapability: %q, RequiresTool: %q, Evidence: Evidence{Kind: %q, Identity: %s, Content: %s}, Untrusted: %s, Persistable: %t, Completeness: %q, Subject: %q, Requires: %s, Disambiguates: %s, Columns: %s, Arguments: %s},\n",
+			ident(string(r.Name)), r.Database, r.Kind, r.Owner, r.ExecutionCapability, r.RequiresTool, r.Evidence.Kind, strs(r.Evidence.Identity), strs(r.Evidence.Content),
 			strs(r.Untrusted), r.Persistable, r.Completeness, r.Subject, requires(r.Requires), requires(r.Disambiguates), strs(r.Columns), strs(r.Arguments))
 	}
 	b.WriteString("}\n")

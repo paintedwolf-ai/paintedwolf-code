@@ -29,7 +29,9 @@ func RecordRead(name recordrelations.Name, where map[string]string) string {
 	if err != nil {
 		return ""
 	}
-	at := slices.IndexFunc(objects, func(o Object) bool { return o.Name == string(name) })
+	at := slices.IndexFunc(objects, func(o Object) bool {
+		return o.Name == string(name) && o.Records == (rel.Database == recordrelations.RecordsDatabase)
+	})
 	if at < 0 {
 		return ""
 	}

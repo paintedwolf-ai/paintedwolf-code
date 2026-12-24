@@ -178,12 +178,14 @@ type Entry struct {
 	Kind                Kind                `yaml:"kind"`
 	Owner               string              `yaml:"owner"`
 	ExecutionCapability ExecutionCapability `yaml:"execution_capability,omitempty"`
-	Evidence            Evidence            `yaml:"evidence"`
-	Untrusted           []string            `yaml:"untrusted"`
-	Persistable         *bool               `yaml:"persistable"`
-	Completeness        Completeness        `yaml:"completeness"`
-	Subject             string              `yaml:"subject,omitempty"`
-	Requires            []Require           `yaml:"requires,omitempty"`
+	// RequiresTool is a native tool the reader's profile must allow besides the kind.
+	RequiresTool string       `yaml:"requires_tool,omitempty"`
+	Evidence     Evidence     `yaml:"evidence"`
+	Untrusted    []string     `yaml:"untrusted"`
+	Persistable  *bool        `yaml:"persistable"`
+	Completeness Completeness `yaml:"completeness"`
+	Subject      string       `yaml:"subject,omitempty"`
+	Requires     []Require    `yaml:"requires,omitempty"`
 	// Disambiguates lists columns a reader asks for only when the required
 	// values name more than one record.
 	Disambiguates []Require `yaml:"disambiguates,omitempty"`

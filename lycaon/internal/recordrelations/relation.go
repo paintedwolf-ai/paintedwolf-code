@@ -34,6 +34,7 @@ type Relation struct {
 	Kind                Kind
 	Owner               string
 	ExecutionCapability ExecutionCapability
+	RequiresTool        string
 	Evidence            Evidence
 	Untrusted           []string
 	Persistable         bool

@@ -508,13 +508,13 @@ with sqlite3.connect(dbdir / "records.db") as rec:
         rec.execute("ATTACH DATABASE ? AS peer", (str(dbdir / "peer.db"),))
         raise AssertionError("narrowed guest attached peer.db")
     except sqlite3.DatabaseError as err:
-        assert getattr(err, "host_code", "") == "COMMAND_DATABASE_STOPPED", repr(err)
+        assert getattr(err, "host_code", "") == "COMMAND_DATABASE_NAME_UNKNOWN", repr(err)
 try:
     with sqlite3.connect(dbdir / "peer.db") as pdb:
         pdb.execute("SELECT count(*) FROM files").fetchall()
     raise AssertionError("narrowed guest reached peer.db")
 except sqlite3.DatabaseError as err:
-    assert getattr(err, "host_code", "") == "COMMAND_DATABASE_STOPPED", repr(err)
+    assert getattr(err, "host_code", "") == "COMMAND_DATABASE_NAME_UNKNOWN", repr(err)
 print("narrow-ok")
 `
 	if out := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": narrowCode}); out.Stdout != "narrow-ok\n" || out.Workspace.Partial != 0 || out.Workspace.Refused != 5 {

@@ -120,9 +120,10 @@ func compiledTables() map[Name]Table {
 }
 
 func compiledVocabulary() Vocabulary {
-	v := Vocabulary{Owners: map[string]bool{}, EvidenceKinds: map[string]bool{}}
+	v := Vocabulary{Owners: map[string]bool{}, Tools: map[string]bool{}, EvidenceKinds: map[string]bool{}}
 	for _, r := range compiled {
 		v.Owners[r.Owner] = true
+		v.Tools[r.RequiresTool] = true
 		v.EvidenceKinds[r.Evidence.Kind] = true
 	}
 	return v
@@ -171,6 +172,14 @@ func TestCatalogDDLAndGenerationClose(t *testing.T) {
 		delete(vocab.Owners, r.Owner)
 		if _, err := Close(catalog, compiledTables(), vocab); err == nil {
 			t.Errorf("closed %s with an unknown owner", r.Name)
+		}
+		if r.RequiresTool == "" {
+			continue
+		}
+		vocab = compiledVocabulary()
+		delete(vocab.Tools, r.RequiresTool)
+		if _, err := Close(catalog, compiledTables(), vocab); err == nil {
+			t.Errorf("closed %s with an unknown required tool", r.Name)
 		}
 	}
 	tables := compiledTables()
