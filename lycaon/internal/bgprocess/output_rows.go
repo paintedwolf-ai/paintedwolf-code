@@ -93,9 +93,9 @@ func (o OutputRows) ByNumber() OutputRows {
 // value stays back, with everything after it from its job, until the value is
 // complete or the job ends, because a delivered row cannot be screened again.
 func (r *Output) Rows(ctx context.Context, sessionID string, handles ...string) (OutputRows, error) {
-	jobs := r.jobs.outputJobs(sessionID, handles)
+	// The number comes first: a job that starts after it writes later ones.
 	out := OutputRows{Epoch: r.epoch, Through: r.jobs.sessionSequence(sessionID).current()}
-	for _, job := range jobs {
+	for _, job := range r.jobs.outputJobs(sessionID, handles) {
 		rows, err := r.jobRows(ctx, job.proc, &job.OutputTask)
 		if err != nil {
 			return OutputRows{}, fmt.Errorf("read output of %s: %w", job.ID, err)
