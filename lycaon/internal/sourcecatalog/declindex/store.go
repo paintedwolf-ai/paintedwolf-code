@@ -501,6 +501,9 @@ type coverageSnapshot struct {
 	// verifiedSeq is the invalidationSeq from before the files were checked.
 	verifiedSeq   uint64
 	verifiedScope int
+	// retry says that a file failed for a reason that may pass. Its failure is
+	// not settled, so only a lookup that cannot scan may answer from here.
+	retry bool
 }
 
 func (s *Store) recordCoverage(ws coverageSnapshot) {
@@ -527,7 +530,7 @@ func (s *Store) matchesCoverage(proof coverageProof, meta metaRecord, req Query)
 	ws := s.coverage
 	if s.retired || ws == nil || !proof.valid() || ws.proof != proof ||
 		ws.parserVersion != meta.parserVersion || ws.revision != meta.revision ||
-		req.Scope.Mask()&^ws.verifiedScope != 0 {
+		req.Scope.Mask()&^ws.verifiedScope != 0 || ws.retry && !req.WarmOnly {
 		return 0, false
 	}
 	return ws.verifiedSeq, true

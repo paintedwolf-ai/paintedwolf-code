@@ -99,7 +99,10 @@ type DeclarationResult struct {
 	Errors []DeclarationFileError
 	// Unscanned means that files were left out because no scan has settled them
 	// yet, so another scan would find more. Errors do not need one.
-	Unscanned         bool
+	Unscanned bool
+	// Retry means that a failure among Errors may pass: another scan tries those
+	// files again, whether or not they changed.
+	Retry             bool
 	Incomplete        bool
 	IncompleteReasons []string
 	Limited           bool

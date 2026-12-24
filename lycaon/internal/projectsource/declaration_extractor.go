@@ -70,11 +70,10 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 	if !e.Provides(ctx, relPath, content) {
 		return declindex.DeclarationExtraction{Err: ctx.Err()}
 	}
-	analysis := fileoutline.AnalyzeText(ctx, relPath, content)
+	symbols, broken, err := contentDeclarations(ctx, relPath, content)
 	if err := ctx.Err(); err != nil {
 		return declindex.DeclarationExtraction{Err: err}
 	}
-	symbols, err := sourceSymbolsFromAnalysis(analysis)
 	if err != nil {
 		return declindex.DeclarationExtraction{Supported: true, Err: err}
 	}
@@ -90,10 +89,19 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 			Ordinal: len(out.Declarations),
 		})
 	}
-	if analysis.Parses != nil && !*analysis.Parses {
-		out.SyntaxError, out.Err = true, syntaxError(analysis.Errors)
-	}
+	out.SyntaxError, out.Err = broken != nil, broken
 	return out
+}
+
+// contentDeclarations lists the declarations of one file. broken is its syntax
+// error, with which more of them can be missing.
+func contentDeclarations(ctx context.Context, relPath string, content []byte) (symbols []SourceSymbol, broken, err error) {
+	analysis := fileoutline.AnalyzeText(ctx, relPath, content)
+	symbols, err = sourceSymbolsFromAnalysis(analysis)
+	if err == nil && analysis.Parses != nil && !*analysis.Parses {
+		broken = syntaxError(analysis.Errors)
+	}
+	return symbols, broken, err
 }
 
 func syntaxError(diagnostics []fileoutline.SyntaxDiagnostic) error {
