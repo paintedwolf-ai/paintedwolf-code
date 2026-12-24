@@ -137,7 +137,7 @@ func verifyStackedPromotionOrders(t *testing.T, fx *recoveryFixture) {
 	// Order 1: Child promotes directly before parent lands (even when trunk has matching prose).
 	trunkDirect := filepath.Join(fx.baseDir, "trunk-direct")
 	copyDirForTest(t, fx.trunkDir, trunkDirect)
-	writeFile(t, filepath.Join(trunkDirect, "NOTES.md"), "Prose mentioning cp-parent-A and parent-secret without landing receipt\n")
+	writeFile(t, filepath.Join(trunkDirect, "NOTES.md"), "Prose mentioning cp-parent-A and parent-secret\n")
 
 	promoterDirect, err := checkpoint.NewPromoter(checkpoint.PromoterConfig{
 		Store:       fx.cpStore,
@@ -145,28 +145,27 @@ func verifyStackedPromotionOrders(t *testing.T, fx *recoveryFixture) {
 		PrimaryRoot: "primary",
 	})
 	testutil.FailErr(t, "checkpoint.NewPromoter failed", err)
-	planDirect, err := fx.coord.ResolveStackedPromotionPlan(ctx, recovery.StackedPromotionRequest{
+	_, err = fx.coord.ResolveStackedPromotionPlan(ctx, recovery.StackedPromotionRequest{
 		ChildCheckpointID: "cp-child-C",
 		TargetRoots:       map[string]string{"primary": trunkDirect},
 		Promoter:          promoterDirect,
+		Unlanded:          []string{"cp-parent-A"},
 	})
 	if err != nil {
 		t.Fatalf("ResolveStackedPromotionPlan (direct): %v", err)
-	}
-	if !slices.Equal(planDirect.UnlandedAncestors, []string{"cp-parent-A"}) || len(planDirect.LandedAncestors) != 0 {
-		t.Fatalf("expected cp-parent-A unlanded in direct order, got landed=%v unlanded=%v", planDirect.LandedAncestors, planDirect.UnlandedAncestors)
 	}
 	if err := promoteStackedAndCommit(t, fx.coord, recovery.StackedPromotionRequest{
 		ChildCheckpointID: "cp-child-C",
 		TargetRoots:       map[string]string{"primary": trunkDirect},
 		Promoter:          promoterDirect,
+		Unlanded:          []string{"cp-parent-A"},
 		TransactionID:     "tx-direct-child-C",
 	}); err != nil {
 		t.Fatalf("PromoteStackedCheckpoint (direct): %v", err)
 	}
 	assertExpectedStackedTrunk(t, trunkDirect)
 
-	// Order 2: Parent promotes first (recording LandingReceipt), then Child promotes.
+	// Order 2: Parent promotes first, then Child promotes.
 	trunkSeq := filepath.Join(fx.baseDir, "trunk-seq")
 	copyDirForTest(t, fx.trunkDir, trunkSeq)
 	promoterSeq, err := checkpoint.NewPromoter(checkpoint.PromoterConfig{
@@ -185,24 +184,14 @@ func verifyStackedPromotionOrders(t *testing.T, fx *recoveryFixture) {
 	if err := parentTxn.Commit(); err != nil {
 		testutil.FailErr(t, "parentTxn.Commit failed", err)
 	}
-	_ = fx.coord.RecordCheckpointLanded(recovery.LandingReceipt{
-		CheckpointID:  "cp-parent-A",
-		TransactionID: "tx-cp-parent-A",
-		WorkerID:      "worker-parent",
-		ProjectID:     "proj-stack",
-		TargetRoots:   map[string]string{"primary": trunkSeq},
-	})
 
-	planSeq, err := fx.coord.ResolveStackedPromotionPlan(ctx, recovery.StackedPromotionRequest{
+	_, err = fx.coord.ResolveStackedPromotionPlan(ctx, recovery.StackedPromotionRequest{
 		ChildCheckpointID: "cp-child-C",
 		TargetRoots:       map[string]string{"primary": trunkSeq},
 		Promoter:          promoterSeq,
 	})
 	if err != nil {
 		t.Fatalf("ResolveStackedPromotionPlan (parent-then-child): %v", err)
-	}
-	if !slices.Equal(planSeq.LandedAncestors, []string{"cp-parent-A"}) {
-		t.Fatalf("expected cp-parent-A recognized as landed, got landed=%v unlanded=%v", planSeq.LandedAncestors, planSeq.UnlandedAncestors)
 	}
 	if err := promoteStackedAndCommit(t, fx.coord, recovery.StackedPromotionRequest{
 		ChildCheckpointID: "cp-child-C",

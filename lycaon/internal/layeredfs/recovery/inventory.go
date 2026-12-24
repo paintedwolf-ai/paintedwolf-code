@@ -2,7 +2,6 @@ package recovery
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -10,49 +9,6 @@ import (
 	"strings"
 	"time"
 )
-
-// RecordCheckpointLanded persists explicit ancestry and target digest facts when a checkpoint promotes to trunk.
-func (c *Coordinator) RecordCheckpointLanded(receipt LandingReceipt) error {
-	return recordCheckpointLanded(c, receipt)
-}
-
-func recordCheckpointLanded(c *Coordinator, receipt LandingReceipt) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if strings.TrimSpace(receipt.CheckpointID) == "" || strings.TrimSpace(receipt.WorkerID) == "" {
-		return fmt.Errorf("%w: checkpoint_id and worker_id are required", ErrCorruptRecoveryMetadata)
-	}
-	receipt.FormatVersion = FormatVersion
-	if receipt.LandedAt.IsZero() {
-		receipt.LandedAt = time.Now().UTC()
-	}
-	return writeAtomicJSON(c, c.landingsDir, receipt.CheckpointID+".json", receipt)
-}
-
-// LoadLandingReceipt loads the recorded landing receipt for a checkpoint, if present.
-func (c *Coordinator) LoadLandingReceipt(checkpointID string) (LandingReceipt, bool, error) {
-	return loadLandingReceipt(c, checkpointID)
-}
-
-func loadLandingReceipt(c *Coordinator, checkpointID string) (LandingReceipt, bool, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	raw, err := os.ReadFile(filepath.Join(c.landingsDir, checkpointID+".json"))
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return LandingReceipt{}, false, nil
-		}
-		return LandingReceipt{}, false, err
-	}
-	var receipt LandingReceipt
-	if err := decodeVersionedJSON(raw, &receipt); err != nil {
-		return LandingReceipt{}, false, err
-	}
-	if receipt.CheckpointID != checkpointID {
-		return LandingReceipt{}, false, fmt.Errorf("%w: landing receipt id mismatch", ErrCorruptRecoveryMetadata)
-	}
-	return receipt, true, nil
-}
 
 // LoadInventory reads and validates the local-data inventory across all three buckets.
 func (c *Coordinator) LoadInventory() (LocalDataInventory, error) {

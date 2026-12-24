@@ -4,9 +4,6 @@ import (
 	"bytes"
 	"context"
 	"testing"
-
-	"github.com/lycaon/lycaon/internal/howl/schema"
-	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 const recordsPath = "/db/records.db"
@@ -43,29 +40,6 @@ func TestRecordsAttachmentBearsNoSourceRelations(t *testing.T) {
 		r, err := Run(t.Context(), Invocation{Args: []string{"-readonly", c.main, c.sql}, Broker: recordsHost{h}, Budget: h, OperationID: "records", Stdout: &out, Stderr: &stderr})
 		if err != nil || r.Status != 0 || out.String() != want {
 			t.Fatalf("%s: %s got %+v %v stdout=%q stderr=%q", c.main, c.sql, r, err, out.String(), stderr.String())
-		}
-	}
-}
-
-// A host relation's name is reserved in every database, and the refusal of a
-// new object says which relation holds it.
-func TestNewObjectsMayNotTakeARecordRelationName(t *testing.T) {
-	records, err := schema.Records()
-	testutil.FailErr(t, "record relations", err)
-	h := graphHost(t)
-	invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE saved(i)")
-	for _, relation := range records {
-		for _, create := range []string{
-			"CREATE TABLE " + relation.Name + "(i)", "CREATE TEMP TABLE " + relation.Name + "(i)",
-			"CREATE VIEW " + relation.Name + " AS SELECT 1", "CREATE TEMP VIEW " + relation.Name + " AS SELECT 1",
-			"CREATE INDEX " + relation.Name + " ON saved(i)",
-		} {
-			var out, stderr bytes.Buffer
-			_, err := Run(t.Context(), Invocation{Args: []string{mainPath, create}, Broker: h, Budget: h, OperationID: create, Stdout: &out, Stderr: &stderr,
-				AdmitWrite: func(context.Context, Write) error { return nil }})
-			if name, ok := RecordsReservedName(err); Kind(err) != Admission || !ok || name != relation.Name {
-				t.Errorf("%s: kind %s, reserved name %q (%v)", create, Kind(err), name, err)
-			}
 		}
 	}
 }

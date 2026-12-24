@@ -468,7 +468,7 @@ func TestCancelPersistenceFailClosedRestoreAndDeliveryAck(t *testing.T) {
 		}
 	}
 
-	// 1. Register with typed integer param and delivery failure -> presentation NOT committed.
+	// 1. A delivery that fails at registration keeps the watch and its fire, uncommitted.
 	deliveryErr := errors.New("delivery transport unavailable")
 	eng1 := NewEngine(Config{
 		BootID: "b1", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(false),
@@ -483,8 +483,11 @@ func TestCancelPersistenceFailClosedRestoreAndDeliveryAck(t *testing.T) {
 			Params: []sqlshape.ParamValue{sqlshape.IntParam(1)},
 		},
 	})
-	if ref != nil || !errors.Is(err, deliveryErr) {
-		t.Fatalf("Register with failing delivery got ref=%+v err=%v, want deliveryErr", ref, err)
+	if ref != nil || err != nil {
+		t.Fatalf("Register with failing delivery: ref=%+v err=%v", ref, err)
+	}
+	if kept, ok := eng1.Subscription("w-ack"); !ok || kept.PresentationCommittedID != "" || len(kept.ParkedEnvelopes) != 1 {
+		t.Fatalf("failed delivery left %+v, want its fire kept and uncommitted", kept)
 	}
 
 	// 2. RestoreFromStore without evaluator/catalog fails closed with ErrAuthorityUnavailable.

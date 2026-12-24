@@ -75,7 +75,7 @@ func (b *BranchService) resultChangedPaths(ctx context.Context, task *api.Worker
 		return session.CheckpointChangedPaths(task, roots, checkpointID)
 	}
 	if strings.TrimSpace(overlayPath) != "" {
-		return session.OverlayWorkspaceChangedPaths(ctx, task, roots, ""), nil
+		return session.InspectOverlayChanges(ctx, task, roots, "")
 	}
 	return nil, nil
 }
@@ -114,16 +114,23 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 			task = loaded
 		}
 	}
-	kept := q.Branches.keptCheckpoint(ctx, task)
+	kept, err := q.Branches.keepChanges(ctx, task)
+	if err != nil {
+		return false, err
+	}
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, false, "", nil)
-	won, err := q.store.FailJob(ctx, claimed, msg, failure, kept, criteriaJSON)
+	recovered, err := q.Branches.recoverFailedChanges(ctx, task, kept)
+	if err != nil {
+		return false, err
+	}
+	won, err := q.store.FailJob(ctx, claimed, msg, failure, recovered, kept.checkpointID, criteriaJSON)
 	if err != nil {
 		return false, err
 	}
 	if !won {
 		return false, nil
 	}
-	if task != nil && kept == "" {
+	if task != nil && kept.checkpointID == "" {
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
 	q.changes.byID(ctx, claimed.ID)
@@ -212,13 +219,13 @@ func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 }
 
 // hasLayeredOverlayDivergence answers from a branch's view when it has one: whether the worker changed
-// anything since its previous published checkpoint (or lane base), whether a previous checkpoint exists
+// anything since the last checkpoint a result holds (or lane base), whether a previous checkpoint exists
 // on the lane, and whether the view could answer.
-func hasLayeredOverlayDivergence(ctx context.Context, task *api.WorkerTask) (diverges, hasPrevCP, handled bool) {
+func hasLayeredOverlayDivergence(ctx context.Context, task *api.WorkerTask, settled workspace.SettledCheckpoint) (diverges, hasPrevCP, handled bool) {
 	if task == nil || strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return false, false, false
 	}
-	if changed, prev, ok, err := workspace.HasBranchChangesSinceCheckpoint(ctx, task.WorkspaceRoot); ok {
+	if changed, prev, ok, err := workspace.HasBranchChangesSinceCheckpoint(ctx, task.WorkspaceRoot, settled); ok {
 		return err != nil || changed, prev, true
 	}
 	paths, ok, err := workspace.OverlayWorkspaceDivergencePaths(ctx, task.WorkspaceRoot)
@@ -251,11 +258,15 @@ func (q *SQLQueue) evaluateRoundCriteria(
 	roots := q.Branches.rootRefs(ctx, task)
 	var diverged []string
 	if strings.TrimSpace(task.WorkspaceRoot) != "" {
-		if paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(ctx, task.WorkspaceRoot); handled && err == nil {
-			diverged = paths
-		} else {
-			diverged = session.OverlayWorkspaceDivergencePaths(task, roots) //nolint:contextcheck // Divergence summary inspects baseline snapshots synchronously.
+		paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(ctx, task.WorkspaceRoot)
+		if !handled {
+			paths, err = session.OverlayWorkspaceDivergencePaths(ctx, task, roots)
 		}
+		if err != nil {
+			workerWorkspaceLog.Warn("round settles without criteria outcomes", "job_id", task.ID, "error", err)
+			return ""
+		}
+		diverged = paths
 	}
 	projectDir := strings.TrimSpace(task.WorkspacePath)
 	if projectDir == "" {

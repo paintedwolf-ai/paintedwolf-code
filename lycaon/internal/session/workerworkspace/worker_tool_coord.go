@@ -42,7 +42,11 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	if err != nil || task == nil {
 		return tctx, err
 	}
-	if m.claimsBranch(ctx, task) {
+	claims, err := m.claimsBranch(ctx, task)
+	if err != nil {
+		return tctx, err
+	}
+	if claims {
 		if m.branches == nil {
 			return tctx, fmt.Errorf("worker branch claim not available")
 		}
@@ -77,7 +81,11 @@ func (m *Service) Observe(ctx context.Context, sess *api.Session, tctx tools.Too
 	if task.Status.IsTerminal() {
 		return tctx, ErrWorkerFinished
 	}
-	if m.claimsBranch(ctx, task) {
+	claims, err := m.claimsBranch(ctx, task)
+	if err != nil {
+		return tctx, err
+	}
+	if claims {
 		return tctx, ErrBranchUnclaimed
 	}
 	return m.bindTask(ctx, sess, tctx, task)
@@ -85,8 +93,18 @@ func (m *Service) Observe(ctx context.Context, sess *api.Session, tctx tools.Too
 
 // claimsBranch reports a write worker without its branch, or a reviewer
 // without its view of the subject.
-func (m *Service) claimsBranch(ctx context.Context, task *api.WorkerTask) bool {
-	return strings.TrimSpace(task.WorkspaceRoot) == "" && (task.EffectiveScope().IsWrite() || (m.branches != nil && m.branches.ReviewsWorker(ctx, task)))
+func (m *Service) claimsBranch(ctx context.Context, task *api.WorkerTask) (bool, error) {
+	if strings.TrimSpace(task.WorkspaceRoot) != "" {
+		return false, nil
+	}
+	if task.EffectiveScope().IsWrite() || m.branches == nil {
+		return task.EffectiveScope().IsWrite(), nil
+	}
+	reviews, err := m.branches.ReviewsWorker(ctx, task)
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrTaskUnavailable, err)
+	}
+	return reviews, nil
 }
 
 // workerTask reads the job a worker session runs. It is nil outside a worker.
