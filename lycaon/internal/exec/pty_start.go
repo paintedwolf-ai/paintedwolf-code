@@ -41,7 +41,7 @@ func StartPTY(ctx context.Context, name string, args []string, opts PTYOpts) (PT
 	// The program holds the terminal itself once it has started.
 	defer func() { _ = terminal.Close() }()
 
-	cmd, cleanup, err := prepareNativeCommand(ctx, name, args, execOpts, nil, true)
+	cmd, cleanup, err := prepareNativeCommand(ctx, name, args, execOpts, nil, terminal.Name())
 	if err != nil {
 		_ = main.Close()
 		guard.release()
