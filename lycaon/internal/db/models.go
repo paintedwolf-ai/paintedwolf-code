@@ -3030,6 +3030,7 @@ type Workers struct {
 	StoppedByCoordinator int64          `json:"stopped_by_coordinator"`
 	StopReason           string         `json:"stop_reason"`
 	StopWithdraws        int64          `json:"stop_withdraws"`
+	TextCopied           int64          `json:"text_copied"`
 }
 
 type WorkflowCommands struct {

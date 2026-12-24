@@ -50,7 +50,8 @@ func WorkerReplyRequests() Part { return sqlPart(workerReplyRequestsSQL, 0) }
 // readers.
 func WorkerAssignmentState() Part { return sqlPart(workerAssignmentStateSQL, 0) }
 
-// WorkerStartSources lets one tool call start several workers.
+// WorkerStartSources lets one tool call start several workers, and records for
+// each whether its assignment holds copied text.
 func WorkerStartSources() Part {
 	part := sqlPart(workerStartSourcesSQL, 0)
 	// The rebuilt index holds a few short keys of each job.

@@ -44,6 +44,8 @@ type Bench struct {
 	// Owed sees what each validation is told that earlier commits still owe.
 	Owed  func(service string, owed recordcommits.Owed)
 	Store *recordcommits.Store
+	// Untrusted marks every saved finding as text this app did not author.
+	Untrusted bool
 
 	t      testing.TB
 	path   string
@@ -223,7 +225,7 @@ func (b *Bench) Readers() *recordrelations.Readers {
 			defer func() { _ = rows.Close() }()
 			var out []recordrelations.SharedFindingsRow
 			for rows.Next() {
-				r := recordrelations.SharedFindingsRow{Seq: int64(len(out) + 1), CreatedAt: "2026-12-22T00:00:00Z"}
+				r := recordrelations.SharedFindingsRow{Seq: int64(len(out) + 1), CreatedAt: "2026-12-22T00:00:00Z", RowUntrusted: b.Untrusted}
 				if err := rows.Scan(&r.FindingId, &r.Summary, &r.Body, &r.Ref); err != nil {
 					return nil, err
 				}
@@ -307,4 +309,11 @@ func Expired(time.Duration) (<-chan time.Time, func()) {
 	c := make(chan time.Time, 1)
 	c <- time.Time{}
 	return c, func() {}
+}
+
+// Admit admits every commit and prepares its rows by these.
+func Admit(preparers map[string]recordcommits.Preparer) recordcommits.Admission {
+	return func(context.Context, []recordrelations.WriteRequest) (map[string]recordcommits.Preparer, error) {
+		return preparers, nil
+	}
 }

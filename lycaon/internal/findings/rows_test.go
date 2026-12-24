@@ -37,7 +37,7 @@ func newRowsFixture(t *testing.T) *rowsFixture {
 	f.store.SetEventOutbox(eventoutbox.New(b.DB(), events.NewMemoryHub()))
 	b.Services = map[string]recordcommits.Service{findingRows: &findings.RowService{Store: f.store}}
 	b.Open()
-	f.preparer = findings.RowPreparer{RootSession: rowSession, Author: "coordinator", Ground: func(context.Context, findings.Note) error { return nil }}
+	f.preparer = findings.RowPreparer{RootSession: rowSession, Author: "coordinator", Ground: func(context.Context, findings.Note, bool) error { return nil }}
 	return f
 }
 
@@ -53,7 +53,7 @@ func (f *rowsFixture) commit(t *testing.T, requests ...recordrelations.WriteRequ
 	f.ops++
 	op := "op-" + strings.Repeat("i", f.ops)
 	call := f.bench.Store.Begin(rowSession, "call-"+op, "coordinator")
-	p, err := call.Propose(t.Context(), op, requests, map[string]recordcommits.Preparer{findingRows: f.preparer})
+	p, err := call.Propose(t.Context(), op, requests, recordcommitstest.Admit(map[string]recordcommits.Preparer{findingRows: f.preparer}))
 	if err != nil {
 		return recordcommits.Record{}, err
 	}
@@ -153,5 +153,25 @@ func TestEveryFindingOfACommitIsAuditedOnce(t *testing.T) {
 	}
 	if want := []string{"seen", "first", "second"}; !slices.Equal(audited, want) {
 		t.Fatalf("audited %v, want %v", audited, want)
+	}
+}
+
+// A row that waited for a person is judged by what is true then, as one that was
+// judged before.
+func TestARowIsJudgedAgainAfterItsApproval(t *testing.T) {
+	f := newRowsFixture(t)
+	var judged []bool
+	f.preparer.Ground = func(_ context.Context, _ findings.Note, again bool) error {
+		judged = append(judged, again)
+		return nil
+	}
+	call := f.bench.Store.Begin(rowSession, "call", "coordinator")
+	p, err := call.Propose(t.Context(), "op", []recordrelations.WriteRequest{finding("new", "", "a.go")}, recordcommitstest.Admit(map[string]recordcommits.Preparer{findingRows: f.preparer}))
+	testutil.FailErr(t, "propose", err)
+	p.Approved("approval")
+	record, err := call.Commit(t.Context(), p)
+	testutil.FailErr(t, "commit", errors.Join(err, record.Err()))
+	if !slices.Equal(judged, []bool{false, true}) {
+		t.Errorf("judged again = %v", judged)
 	}
 }

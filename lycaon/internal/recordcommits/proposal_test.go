@@ -60,6 +60,12 @@ func (o *observed) Committed(_ context.Context, _ recordcommits.Commit, rows []r
 	o.woken = append(o.woken, rows...)
 }
 
+func preparedBy(p recordcommits.Preparer) recordcommits.Admission {
+	return func(context.Context, []recordrelations.WriteRequest) (map[string]recordcommits.Preparer, error) {
+		return map[string]recordcommits.Preparer{recordcommitstest.Findings: p}, nil
+	}
+}
+
 // sized prepares one value of a given size.
 type sized int
 
@@ -75,9 +81,9 @@ func TestPreparedValueHasALimit(t *testing.T) {
 	b := recordcommitstest.New(t, "s")
 	call := b.Store.Begin("s", "call", "worker")
 	two := slices.Concat(finding("one"), finding("two"))
-	_, err := call.Propose(t.Context(), "fits", two, map[string]recordcommits.Preparer{recordcommitstest.Findings: sized(recordcommits.MaxPrepared)})
+	_, err := call.Propose(t.Context(), "fits", two, preparedBy(sized(recordcommits.MaxPrepared)))
 	testutil.FailErr(t, "at the limit", err)
-	_, err = call.Propose(t.Context(), "op", two, map[string]recordcommits.Preparer{recordcommitstest.Findings: sized(recordcommits.MaxPrepared + 1)})
+	_, err = call.Propose(t.Context(), "op", two, preparedBy(sized(recordcommits.MaxPrepared+1)))
 	var refused *recordrelations.RequestRefusedError
 	if !errors.As(err, &refused) || refused.Position != 2 || refused.Data["limit_bytes"] != int64(recordcommits.MaxPrepared) {
 		t.Fatalf("past the limit: %v", err)
@@ -124,9 +130,9 @@ func committedRoot(context.Context) (recordcommits.RootVerdict, error) {
 	return recordcommits.RootCommitted, nil
 }
 
-// On every route a service applies exactly what the approval was shown, inside
-// its gate, learns which approval it was, and is woken once for the rows that
-// changed.
+// On every route a service applies the rows that the approval was shown, in the
+// form that was prepared after it, inside its gate. It learns which approval it
+// was, and is woken once for the rows that changed.
 func TestWhatIsApprovedIsWhatIsApplied(t *testing.T) {
 	for name, route := range routes {
 		t.Run(name, func(t *testing.T) {
@@ -145,13 +151,16 @@ func TestWhatIsApprovedIsWhatIsApplied(t *testing.T) {
 			}
 			b.Open()
 			call := b.Store.Begin("s", "call", "worker")
-			p, err := call.Propose(t.Context(), "op", slices.Concat(finding("one"), finding("two")), map[string]recordcommits.Preparer{recordcommitstest.Findings: &numbering{}})
+			p, err := call.Propose(t.Context(), "op", slices.Concat(finding("one"), finding("two")), preparedBy(&numbering{}))
 			testutil.FailErr(t, "propose", err)
 			shown := p.Requests()
 			p.Approved("approval-1")
 			testutil.FailErr(t, name, route(t, b, call, p))
-			if !reflect.DeepEqual(seen.applied, shown) || string(shown[0].Prepared) == string(shown[1].Prepared) {
-				t.Fatalf("applied %+v, approved %+v", seen.applied, shown)
+			for i, prepared := range []string{"3", "4"} {
+				shown[i].Prepared = json.RawMessage(prepared)
+			}
+			if !reflect.DeepEqual(seen.applied, shown) {
+				t.Fatalf("applied %+v, want %+v", seen.applied, shown)
 			}
 			if seen.approval != "approval-1" {
 				t.Fatalf("applied under approval %q", seen.approval)

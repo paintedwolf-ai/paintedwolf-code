@@ -488,6 +488,8 @@ func (r *continuationTrackingRunner) PromptWorkerContinuation(ctx context.Contex
 
 type stubSettlementRounds map[string]api.WorkerRoundStartedBy
 
+func (stubSettlementRounds) TextCopied(context.Context, string) (bool, error) { return false, nil }
+
 func (m stubSettlementRounds) SettlementRoundStartedBy(_ context.Context, jobID string) (api.WorkerRoundStartedBy, bool, error) {
 	sb, ok := m[jobID]
 	return sb, ok, nil

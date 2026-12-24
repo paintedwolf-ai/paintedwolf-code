@@ -11,7 +11,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws, text_copied
 FROM workers WHERE id = ?;
 
 -- name: ResolveHistoryWorkerID :one
@@ -31,7 +31,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws, text_copied
 FROM workers WHERE session_id = ? AND name = ?;
 
 -- name: ListSessionWorkers :many
@@ -39,7 +39,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws, text_copied
 FROM workers WHERE session_id = ? ORDER BY created_at, id;
 
 -- name: ListWorkflowRunWorkers :many
@@ -47,7 +47,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws, text_copied
 FROM workers WHERE workflow_run_id = ? ORDER BY created_at, id;
 
 -- name: ListSessionBlueprintWorkers :many
@@ -55,7 +55,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws, text_copied
 FROM workers WHERE session_id = ? AND blueprint_path = ? ORDER BY created_at, id;
 
 -- name: UpdatePlannedWorker :execrows
@@ -307,7 +307,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws, text_copied
 FROM workers WHERE child_session_id = ?;
 
 -- name: ListSessionWriteResults :many
@@ -664,6 +664,13 @@ UPDATE workers
 SET results_ahead = sqlc.arg(results_ahead),
     updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id);
+
+-- name: SetWorkerTextCopied :execrows
+UPDATE workers SET text_copied = 1, updated_at = sqlc.arg(updated_at) WHERE id = sqlc.arg(id);
+
+-- name: WorkerTextCopied :one
+SELECT w.text_copied FROM worker_rounds r JOIN workers w ON w.id = r.worker_id
+WHERE r.job_id = sqlc.arg(job_id);
 
 -- name: SetWorkerStopRequested :execrows
 -- Host fencing records a stop only if none is recorded yet, preserving any

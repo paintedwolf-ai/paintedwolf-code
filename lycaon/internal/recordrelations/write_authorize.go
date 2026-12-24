@@ -247,6 +247,27 @@ func (r Reach) MayState(rel Relation, form WriteFormKind, cols []string, mode Wr
 	})
 }
 
+// Refuses decides again whether a row that was admitted as one operation of rel
+// is open to this actor in mode.
+func (r Reach) Refuses(rel Relation, request WriteRequest, mode WriteMode) error {
+	reason := ReasonUnknownOperation
+	if rel.Write != nil {
+		for _, op := range rel.Write.Operations {
+			if op.ID != request.Operation {
+				continue
+			}
+			if reason = r.operationRefusal(rel, op); reason == "" && !mode.admits(op) {
+				reason = ReasonReadOnlyMode
+			}
+		}
+	}
+	if reason == "" {
+		return nil
+	}
+	id, _ := request.ID.(string)
+	return &RequestInvalidError{Table: string(rel.Name), Reason: string(reason), RowID: id}
+}
+
 func (r Reach) opens(rel Relation, op WriteOperation, mode WriteMode, serves func(service string) bool) bool {
 	return mode.admits(op) && serves(op.Service) && r.operationRefusal(rel, op) == ""
 }

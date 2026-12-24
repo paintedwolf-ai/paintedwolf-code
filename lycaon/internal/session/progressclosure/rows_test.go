@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -33,9 +34,9 @@ func (f *ackFixture) commitRows(t *testing.T, op string, requests ...recordrelat
 		"plan":             &planrows.Service{Plans: f.store},
 	}})
 	call := store.Begin("session", "call-"+op, "session")
-	p, err := call.Propose(t.Context(), op, requests, map[string]recordcommits.Preparer{
+	p, err := call.Propose(t.Context(), op, requests, recordcommitstest.Admit(map[string]recordcommits.Preparer{
 		"plan": planrows.Preparer{TurnID: "turn"}, "acknowledgements": progressclosure.AcknowledgementPreparer{Closure: f.closure, Database: f.sqlDB},
-	})
+	}))
 	if err != nil {
 		_, endErr := call.End(t.Context())
 		return recordcommits.Record{}, errors.Join(err, endErr)

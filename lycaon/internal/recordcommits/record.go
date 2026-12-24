@@ -150,6 +150,13 @@ func (r Record) requests() []recordrelations.WriteRequest {
 
 func newRecord(c Commit, requests []recordrelations.WriteRequest) Record {
 	r := Record{Commit: c}
+	r.place(requests)
+	return r
+}
+
+// place gives each request to the half of the record that settles it.
+func (r *Record) place(requests []recordrelations.WriteRequest) {
+	r.CommitRequests, r.EndRequests = nil, nil
 	for _, q := range requests {
 		if q.Settles == recordrelations.SettleInvocationEnd {
 			r.EndRequests = append(r.EndRequests, q.Clone())
@@ -158,7 +165,6 @@ func newRecord(c Commit, requests []recordrelations.WriteRequest) Record {
 		}
 	}
 	r.commitPart, r.endPart = len(r.CommitRequests) > 0, len(r.EndRequests) > 0
-	return r
 }
 
 func readRecord(row db.RecordCommits) Record {

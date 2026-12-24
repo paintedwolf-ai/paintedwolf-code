@@ -41,6 +41,8 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 	}
 	writes := toolexecution.RecordWrites{
 		Store:     b.sessions.Records,
+		Profiles:  b.execution.Host.Boundary,
+		Current:   b.sessions.Manager.ToolContext.Current,
 		Preparers: map[string]func(tools.ToolContext) recordcommits.Preparer{},
 		Minters: map[recordrelations.Name]func(context.Context, string) (int64, error){
 			recordrelations.Plan:       b.boards.Progress.MintItem,
@@ -70,8 +72,8 @@ func planRowPreparer(tc tools.ToolContext) recordcommits.Preparer {
 func (b *serveBuilder) findingRowPreparer(tc tools.ToolContext) recordcommits.Preparer {
 	return findings.RowPreparer{
 		RootSession: tc.ChatSessionID(), Author: reporting.FindingAuthor(tc),
-		Ground: func(ctx context.Context, n findings.Note) error {
-			err := b.boards.Grounding.AuditFindingRow(ctx, n.Summary, n.Ref, tc)
+		Ground: func(ctx context.Context, n findings.Note, again bool) error {
+			err := b.boards.Grounding.AuditFindingRow(ctx, n.Summary, n.Ref, again, tc)
 			var reject *toolrejection.ToolReject
 			if errors.As(err, &reject) {
 				return &findings.InvalidError{Code: reject.Code, Data: reject.Data}

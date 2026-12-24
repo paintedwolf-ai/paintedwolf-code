@@ -153,10 +153,10 @@ func TestAFindingRowNeedsAnObservedReferenceInEveryMode(t *testing.T) {
 			Config: grounding.GroundingConfig{Write: grounding.GroundingModeConfig{Mode: mode}},
 			Ledger: &stubEvidenceLedgerReader{ledger: seen},
 		}
-		if err := svc.AuditFindingRow(t.Context(), "The handler returns 404.", "src/handler.go:10", tctx); err != nil {
+		if err := svc.AuditFindingRow(t.Context(), "The handler returns 404.", "src/handler.go:10", false, tctx); err != nil {
 			t.Errorf("%s: an observed reference is refused: %v", mode, err)
 		}
-		err := svc.AuditFindingRow(t.Context(), "The handler returns 404.", "src/unseen.go:10", tctx)
+		err := svc.AuditFindingRow(t.Context(), "The handler returns 404.", "src/unseen.go:10", false, tctx)
 		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.FindingUngrounded {
 			t.Errorf("%s: an unseen reference: %v", mode, err)
 		}
@@ -192,10 +192,14 @@ func TestAFindingRowCountsTowardTheBreakerAsTheToolsDo(t *testing.T) {
 			tool, row := service(), service()
 			for i, ref := range refs {
 				_ = tool.AuditFinding(t.Context(), "The handler returns 404.", ref, tctx)
-				err := row.AuditFindingRow(t.Context(), "The handler returns 404.", ref, tctx)
+				err := row.AuditFindingRow(t.Context(), "The handler returns 404.", ref, false, tctx)
 				want, got := tool.State.Get("session-grounding"), row.State.Get("session-grounding")
 				if got != want {
 					t.Errorf("%s %s, finding %d: the row counts %+v, the tool %+v", mode, escalate, i+1, got, want)
+				}
+				_ = row.AuditFindingRow(t.Context(), "The handler returns 404.", ref, true, tctx)
+				if again := row.State.Get("session-grounding"); again != want {
+					t.Errorf("%s %s, finding %d counts again after a wait: %+v", mode, escalate, i+1, again)
 				}
 				if reject := toolrejection.AsToolReject(err); reject != nil && reject.FindingBreakerBlocked != (want.Escalated && mode != grounding.ModeOff) {
 					t.Errorf("%s %s, finding %d: blocked by the breaker = %t", mode, escalate, i+1, reject.FindingBreakerBlocked)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 )
 
 // RecordWrites is what the calls of an executor make record relations writable with.
@@ -26,6 +28,11 @@ type RecordWrites struct {
 	// Minters allocate the IDs of the relations whose service numbers its own
 	// rows. The others get a UUID.
 	Minters map[recordrelations.Name]func(ctx context.Context, sessionID string) (int64, error)
+	// Profiles says what the call's profile may write.
+	Profiles recordaccess.Profiles
+	// Current brings a tool call's context to the mode and the folders that its
+	// session has now.
+	Current func(context.Context, tools.ToolContext) (tools.ToolContext, error)
 	// Relations replaces the compiled catalog. Production leaves it nil.
 	Relations []recordrelations.Relation
 }
@@ -41,7 +48,7 @@ func (r *Records) requests(tc tools.ToolContext) *shell.RecordRequestHost {
 		return nil
 	}
 	host := &shell.RecordRequestHost{
-		Store: r.writes.Store, Relations: r.writes.Relations, SessionID: session, Principal: session, Mode: recordrelations.WriteModeNormal,
+		Store: r.writes.Store, Relations: r.writes.Relations, SessionID: session, Principal: session, Mode: writeMode(tc),
 		IDMinter: func(ctx context.Context, relation, _ string) (any, error) {
 			if mint := r.writes.Minters[recordrelations.Name(relation)]; mint != nil {
 				return mint(ctx, session)
@@ -49,18 +56,13 @@ func (r *Records) requests(tc tools.ToolContext) *shell.RecordRequestHost {
 			id, err := uuid.NewV7()
 			return id.String(), err
 		},
-		Preparers: make(map[string]recordcommits.Preparer, len(r.writes.Preparers)),
+		Admit: func(ctx context.Context, requests []recordrelations.WriteRequest) (map[string]recordcommits.Preparer, error) {
+			return r.admit(ctx, tc, requests)
+		},
 		Approve: func(ctx context.Context, requests []recordrelations.WriteRequest) (string, error) {
 			return r.approve(ctx, tc, requests)
 		},
 		Applied: func(record recordcommits.Record) { notePlanProgress(tc.Effects.Out, record) },
-	}
-	// A read scope is about files. A worker that has one still writes its records.
-	if tc.Source.AskMode {
-		host.Mode = recordrelations.WriteModeAsk
-	}
-	for service, preparer := range r.writes.Preparers {
-		host.Preparers[service] = preparer(tc)
 	}
 	return host
 }
@@ -87,6 +89,46 @@ func notePlanProgress(out *tools.ToolInvocationOut, record recordcommits.Record)
 		advanced := true
 		out.Facts.WorkflowAdvanced = &advanced
 	}
+}
+
+// writeMode is the mode for record writes. A read scope is about files. A worker
+// that has one still writes its records.
+func writeMode(tc tools.ToolContext) recordrelations.WriteMode {
+	if tc.Source.AskMode {
+		return recordrelations.WriteModeAsk
+	}
+	return recordrelations.WriteModeNormal
+}
+
+// admit judges a commit by the mode, folders, profile and rules that hold when
+// it is asked, and returns preparers that work by the same ones.
+func (r *Records) admit(ctx context.Context, tc tools.ToolContext, requests []recordrelations.WriteRequest) (map[string]recordcommits.Preparer, error) {
+	tc, err := r.writes.Current(ctx, tc)
+	if err != nil {
+		return nil, err
+	}
+	reach, err := recordaccess.Reach(ctx, tc, r.writes.Profiles)
+	if err != nil {
+		return nil, err
+	}
+	relations := r.writes.Relations
+	if relations == nil {
+		relations = recordrelations.All()
+	}
+	for _, request := range requests {
+		i := slices.IndexFunc(relations, func(rel recordrelations.Relation) bool { return rel.Name == request.Relation })
+		if i < 0 {
+			return nil, fmt.Errorf("record write names unknown relation %q", request.Relation)
+		}
+		if err := reach.Refuses(relations[i], request, writeMode(tc)); err != nil {
+			return nil, err
+		}
+	}
+	preparers := make(map[string]recordcommits.Preparer, len(r.writes.Preparers))
+	for service, preparer := range r.writes.Preparers {
+		preparers[service] = preparer(tc)
+	}
+	return preparers, nil
 }
 
 // approve applies the person's approval rules to each request as the tool call

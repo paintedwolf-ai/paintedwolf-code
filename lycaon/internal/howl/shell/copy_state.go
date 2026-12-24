@@ -24,12 +24,9 @@ func (e *CopyRefusedError) Error() string {
 	return fmt.Sprintf("refused persistent copy to %s after reading %s", e.Target, strings.Join(e.Relations, ", "))
 }
 
-// HostRequest represents a staged host-owned request (such as a plan edit,
-// acknowledgement, or shared finding) inside an open transaction. Requests
-// persist in main.howl_outbox in the committing SQLite transaction with a
-// stable deterministic ID and are discarded on rollback or refusal.
+// HostRequest is one row that a statement writes to a record relation, as the
+// saved-copy rule judges it.
 type HostRequest struct {
-	ID      string
 	Table   string
 	Columns []string
 	Payload map[string]any
@@ -309,33 +306,10 @@ func freezeHostRequest(req HostRequest) (HostRequest, bool) {
 		return HostRequest{}, false
 	}
 	return HostRequest{
-		ID:      req.ID,
 		Table:   admit.Fold(req.Table),
 		Columns: foldedCols,
 		Payload: frozenPayload,
 	}, true
-}
-
-func cloneHostRequests(reqs []HostRequest) []HostRequest {
-	if len(reqs) == 0 {
-		return nil
-	}
-	out := make([]HostRequest, len(reqs))
-	for i, r := range reqs {
-		cp := HostRequest{
-			ID:      r.ID,
-			Table:   r.Table,
-			Columns: slices.Clone(r.Columns),
-			Payload: make(map[string]any, len(r.Payload)),
-		}
-		for k, v := range r.Payload {
-			if cloned, ok := cloneScalarValue(v); ok {
-				cp.Payload[k] = cloned
-			}
-		}
-		out[i] = cp
-	}
-	return out
 }
 
 func isContentFreeFrozenRequest(frozen HostRequest) bool {

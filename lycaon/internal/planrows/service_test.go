@@ -104,7 +104,7 @@ func (f *fixture) propose(requests ...recordrelations.WriteRequest) (*recordcomm
 	f.ops++
 	op := fmt.Sprintf("op-%d", f.ops)
 	call := f.bench.Store.Begin(f.session, "call-"+op, f.session)
-	p, err := call.Propose(f.t.Context(), op, requests, map[string]recordcommits.Preparer{planService: planrows.Preparer{TurnID: f.turn, ReportTurn: progress.OnReportTurn(f.surface)}})
+	p, err := call.Propose(f.t.Context(), op, requests, recordcommitstest.Admit(map[string]recordcommits.Preparer{planService: planrows.Preparer{TurnID: f.turn, ReportTurn: progress.OnReportTurn(f.surface)}}))
 	testutil.FailErr(f.t, "propose", err)
 	return call, p
 }

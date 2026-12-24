@@ -31,8 +31,9 @@ type RowPreparer struct {
 	// RootSession has the findings and Author records them.
 	RootSession, Author string
 	// Ground checks a note's reference against what its author has observed. It
-	// refuses the note with an InvalidError.
-	Ground func(ctx context.Context, n Note) error
+	// refuses the note with an InvalidError. again says that the same row was
+	// judged before, and waited since.
+	Ground func(ctx context.Context, n Note, again bool) error
 }
 
 type preparedRow struct {
@@ -56,7 +57,7 @@ func (p RowPreparer) Prepare(ctx context.Context, _ recordcommits.Commit, reques
 		ref, _ := r.Values["ref"].(string)
 		note, err := NewNote(summary, body, ref)
 		if err == nil {
-			err = p.Ground(ctx, note)
+			err = p.Ground(ctx, note, len(r.Prepared) > 0)
 		}
 		if err != nil {
 			var invalid *InvalidError

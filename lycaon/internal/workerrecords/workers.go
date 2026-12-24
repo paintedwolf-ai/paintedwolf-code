@@ -469,6 +469,30 @@ func (s *Store) SetResultsAhead(ctx context.Context, actor Actor, op Op, workerI
 	})
 }
 
+// MarkTextCopied records that a worker's assignment holds text that its
+// coordinator copied, from saved rows or from text this app did not author.
+func (s *Store) MarkTextCopied(ctx context.Context, actor Actor, op Op, workerID string) error {
+	_, err := run(ctx, s, actor, op, "mark_text_copied", workerID, func(q *db.Queries, _ *sql.Tx) (string, error) {
+		w, err := coordinatorWorkerAnyState(ctx, q, actor, workerID)
+		if err != nil {
+			return "", err
+		}
+		_, err = q.SetWorkerTextCopied(ctx, db.SetWorkerTextCopiedParams{UpdatedAt: s.stamp(), ID: w.ID})
+		return w.ID, err
+	})
+	return err
+}
+
+// TextCopied reports whether the worker that jobID runs was assigned copied
+// text.
+func (s *Store) TextCopied(ctx context.Context, jobID string) (bool, error) {
+	copied, err := s.q.WorkerTextCopied(ctx, jobID)
+	if db.IsNoRows(err) {
+		return false, nil
+	}
+	return copied != 0, err
+}
+
 // RequestStop records a stop request and its reason on the worker's row and
 // returns the job ID of its unsettled round as read in the same transaction, or
 // empty when the worker currently has no unsettled round. A running round reads

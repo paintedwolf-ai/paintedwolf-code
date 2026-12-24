@@ -200,45 +200,27 @@ func (w *WorkerRows) Act(r recordrelations.WriteRequest) (recordcommits.Act, err
 	return recordcommits.Act{Unjudged: "no tool changes how far a worker runs ahead"}, nil
 }
 
-// Enter admits the commit against a stop of the session. A person may have taken
-// any time to approve it, so each start is judged again by all that judged it
-// when it was prepared.
+// Enter admits the commit against a stop of the session, and checks what the
+// queue decides about each start.
 func (w *WorkerRows) Enter(ctx context.Context, c recordcommits.Commit, requests []recordrelations.WriteRequest) (func(), error) {
 	leave, err := w.queue.AdmitSession(ctx, c.SessionID)
 	if err != nil {
 		return nil, rowRefusal(requests[0], err)
 	}
-	var earlier []api.WorkerTask
 	for _, r := range requests {
 		if r.Op != recordrelations.RequestInsert {
 			continue
 		}
-		start, err := w.admitAgain(ctx, c, r, earlier)
+		start, err := decodeStart(r)
+		if err == nil {
+			err = w.queue.CheckStart(ctx, start.Task)
+		}
 		if err != nil {
 			leave()
 			return nil, rowRefusal(r, err)
 		}
-		earlier = append(earlier, start.Task)
 	}
 	return leave, nil
-}
-
-func (w *WorkerRows) admitAgain(ctx context.Context, c recordcommits.Commit, r recordrelations.WriteRequest, earlier []api.WorkerTask) (PreparedStart, error) {
-	start, err := decodeStart(r)
-	if err != nil {
-		return start, err
-	}
-	args, err := startArgs(r.Values)
-	if err != nil {
-		return start, err
-	}
-	if err := w.guard(ctx, c.SessionID, args, earlier); err != nil {
-		return start, err
-	}
-	if err := w.starts.StillAdmitted(ctx, start, args); err != nil {
-		return start, err
-	}
-	return start, w.queue.CheckStart(ctx, start.Task)
 }
 
 // Validate refuses a start that was never completed. What the records decide is
@@ -279,6 +261,7 @@ func (w *WorkerRows) start(ctx context.Context, tx *sql.Tx, r recordrelations.Wr
 	if err != nil {
 		return recordcommits.RowResult{}, err
 	}
+	start.Copied = r.Copied
 	round, err := w.starts.StartTx(ctx, tx, start)
 	if err != nil {
 		return recordcommits.RowResult{}, err
@@ -323,7 +306,7 @@ func (w *WorkerRows) update(ctx context.Context, tx *sql.Tx, c recordcommits.Com
 
 // rowActor is the coordinator whose command made the commit.
 func rowActor(c recordcommits.Commit) workerrecords.Actor {
-	return workerrecords.Actor{SessionID: c.SessionID, Role: workerrecords.RoleCoordinator, PrincipalID: c.SessionID}
+	return sessionCoordinator(c.SessionID)
 }
 
 // Committed carries out what the rows recorded. Whatever it does not reach is
@@ -388,8 +371,6 @@ type storedStart struct {
 	Replaces string                       `json:"replaces,omitempty"`
 	Subject  *workerrecords.ReviewSubject `json:"subject,omitempty"`
 	Review   *storedReview                `json:"review,omitempty"`
-	Caller   startCaller                  `json:"caller"`
-	Terms    string                       `json:"terms"`
 	OpID     string                       `json:"op_id"`
 }
 
@@ -412,7 +393,6 @@ func (p PreparedStart) MarshalJSON() ([]byte, error) {
 	t := p.Task
 	out := storedStart{
 		Task: t, Planned: p.Planned, New: p.New, Replaces: p.Replaces, Subject: p.Subject, OpID: p.opID,
-		Caller: p.caller, Terms: p.terms,
 		Host: storedTaskHost{
 			Prompt: t.Prompt, ToolCallID: t.SourceToolCallID, ArgsDigest: t.SourceArgsDigest,
 			Root: t.WorkspaceRoot, BaselinePath: t.WorkspaceBaselinePath, OverlayPath: t.WorkspaceOverlayPath,
@@ -433,7 +413,7 @@ func (p *PreparedStart) UnmarshalJSON(raw []byte) error {
 	if err := dec.Decode(&in); err != nil {
 		return err
 	}
-	if in.Task.ID == "" || strings.TrimSpace(in.OpID) == "" || in.Terms == "" {
+	if in.Task.ID == "" || strings.TrimSpace(in.OpID) == "" {
 		return errors.New("prepared worker start is incomplete")
 	}
 	t := in.Task
@@ -441,7 +421,6 @@ func (p *PreparedStart) UnmarshalJSON(raw []byte) error {
 	t.WorkspaceRoot, t.WorkspaceBaselinePath, t.WorkspaceOverlayPath = in.Host.Root, in.Host.BaselinePath, in.Host.OverlayPath
 	*p = PreparedStart{
 		Task: t, Planned: in.Planned, New: in.New, Replaces: in.Replaces, Subject: in.Subject, opID: in.OpID,
-		caller: in.Caller, terms: in.Terms,
 	}
 	if in.Review != nil {
 		p.Review = &reviewcoverage.Reservation{Binding: in.Review.Binding, RunRevision: in.Review.RunRevision}

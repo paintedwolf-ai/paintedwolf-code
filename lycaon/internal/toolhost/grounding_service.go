@@ -64,8 +64,9 @@ func (s *GroundingService) AuditFinding(ctx context.Context, summary, ref string
 
 // AuditFindingRow grounds a finding written as a row. Its reference must be one
 // the author has observed in every grounding mode. Outside mode off it counts
-// toward the breaker as the tool's findings do, refused or not.
-func (s *GroundingService) AuditFindingRow(ctx context.Context, summary, ref string, tctx tools.ToolContext) error {
+// toward the breaker as the tool's findings do, refused or not, but once: not
+// again when the same row is judged after a wait.
+func (s *GroundingService) AuditFindingRow(ctx context.Context, summary, ref string, again bool, tctx tools.ToolContext) error {
 	if s == nil || s.Ledger == nil {
 		return errors.New("the evidence of this session is not available")
 	}
@@ -78,7 +79,7 @@ func (s *GroundingService) AuditFindingRow(ctx context.Context, summary, ref str
 	if err != nil {
 		return err
 	}
-	blocked := counted && s.countFinding(sessionID, eval.Grounded)
+	blocked := counted && !again && s.countFinding(sessionID, eval.Grounded)
 	if eval.Grounded {
 		return nil
 	}

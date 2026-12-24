@@ -56,12 +56,20 @@ func (c *Call) next(operationID string) (Commit, error) {
 	return Commit{Key: Key{c.sessionID, operationID, c.positions[operationID]}, ToolCallID: c.id, Principal: c.principal}, nil
 }
 
-// Proposal is a commit whose requests are complete and wait for approval. What
-// is approved is what the store applies.
+// Proposal is a commit whose requests are complete and wait for approval. The
+// rows that are approved are the rows that the store applies.
 type Proposal struct {
 	commit   Commit
 	requests []recordrelations.WriteRequest
+	admit    Admission
+	// waited means that time passed since the requests were prepared.
+	waited bool
 }
+
+// Admission judges a commit's requests by what the host's state is now, and
+// returns the preparers of their services for that state. A typed refusal
+// refuses the commit.
+type Admission func(ctx context.Context, requests []recordrelations.WriteRequest) (map[string]Preparer, error)
 
 // Requests returns a copy of the proposal's requests for the approval to show.
 func (p *Proposal) Requests() []recordrelations.WriteRequest {
@@ -72,11 +80,14 @@ func (p *Proposal) Requests() []recordrelations.WriteRequest {
 	return out
 }
 
-// Approved names the approval that a person resolved for the proposal.
-func (p *Proposal) Approved(approvalID string) { p.commit.Approval = approvalID }
+// Approved names the approval that a person resolved for the proposal. A person
+// takes time, so the requests are prepared again before they are applied.
+func (p *Proposal) Approved(approvalID string) {
+	p.commit.Approval, p.waited = approvalID, approvalID != ""
+}
 
 // MaxPrepared bounds the bytes of one prepared value. A record keeps it until
-// the commit settles and the approval shows it.
+// the commit settles.
 const MaxPrepared = 256 << 10
 
 // running fails once the call has ended or its session was stopped.
@@ -96,15 +107,28 @@ func (c *Call) running() error {
 // Propose gives a commit its identity and completes its requests. It runs
 // outside every main transaction. A service without a preparer takes its
 // requests as the statements left them.
-func (c *Call) Propose(ctx context.Context, operationID string, requests []recordrelations.WriteRequest, preparers map[string]Preparer) (*Proposal, error) {
+func (c *Call) Propose(ctx context.Context, operationID string, requests []recordrelations.WriteRequest, admit Admission) (*Proposal, error) {
 	commit, err := c.next(operationID)
 	if err != nil {
 		return nil, err
 	}
-	p := &Proposal{commit: commit, requests: make([]recordrelations.WriteRequest, len(requests))}
+	p := &Proposal{commit: commit, requests: make([]recordrelations.WriteRequest, len(requests)), admit: admit}
 	for i, r := range requests {
 		p.requests[i] = r.Clone()
 		p.requests[i].Position = i + 1
+	}
+	return p, p.prepare(ctx)
+}
+
+// prepare admits the requests and completes them for the state the host is in.
+func (p *Proposal) prepare(ctx context.Context) error {
+	p.waited = false
+	if p.admit == nil {
+		return nil
+	}
+	preparers, err := p.admit(ctx, p.Requests())
+	if err != nil {
+		return err
 	}
 	for _, name := range servicesOf(p.requests) {
 		preparer := preparers[name]
@@ -112,16 +136,16 @@ func (c *Call) Propose(ctx context.Context, operationID string, requests []recor
 			continue
 		}
 		own := ofService(p.requests, name)
-		prepared, err := preparer.Prepare(ctx, commit, own)
+		prepared, err := preparer.Prepare(ctx, p.commit, own)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if len(prepared) != len(own) {
-			return nil, fmt.Errorf("record service %q prepared %d of %d requests", name, len(prepared), len(own))
+			return fmt.Errorf("record service %q prepared %d of %d requests", name, len(prepared), len(own))
 		}
 		for i, r := range own {
 			if size := len(prepared[i]); size > MaxPrepared {
-				return nil, &recordrelations.RequestRefusedError{
+				return &recordrelations.RequestRefusedError{
 					Relation: r.Relation, Position: r.Position, Code: policycode.ToolArgsInvalid,
 					Data: map[string]any{"limit_bytes": int64(MaxPrepared), "bytes": int64(size)},
 				}
@@ -129,7 +153,7 @@ func (c *Call) Propose(ctx context.Context, operationID string, requests []recor
 			p.requests[r.Position-1].Prepared = bytes.Clone(prepared[i])
 		}
 	}
-	return p, nil
+	return nil
 }
 
 func ofService(requests []recordrelations.WriteRequest, name string) []recordrelations.WriteRequest {
@@ -149,7 +173,7 @@ func (c *Call) Commit(ctx context.Context, p *Proposal) (Record, error) {
 	s := c.store
 	r := newRecord(commit, p.requests)
 	r.holder, r.fence = s.holder, 1
-	leave, answered, err := s.whenFree(ctx, r, func(q *db.Queries, tx *sql.Tx) error {
+	leave, answered, err := s.whenFree(ctx, p, &r, func(q *db.Queries, tx *sql.Tx) error {
 		if err := c.running(); err != nil {
 			return err
 		}
@@ -217,7 +241,7 @@ func (c *Call) Prepare(ctx context.Context, p *Proposal, rootID string, generati
 	s := c.store
 	r := newRecord(commit, p.requests)
 	r.State, r.RootID, r.RootGeneration, r.holder, r.fence = Prepared, rootID, generation, s.holder, 1
-	leave, answered, err := s.whenFree(ctx, r, func(q *db.Queries, tx *sql.Tx) error {
+	leave, answered, err := s.whenFree(ctx, p, &r, func(q *db.Queries, tx *sql.Tx) error {
 		if err := c.running(); err != nil {
 			return err
 		}
@@ -548,13 +572,22 @@ func servicesOf(requests []recordrelations.WriteRequest) []string {
 // a record to move and then looks again. HoldWait is only its deadline. Each
 // attempt takes the gates of the commit part and opens them before it waits. On
 // success they stay closed until the caller calls leave.
-func (s *Store) whenFree(ctx context.Context, r Record, fn func(q *db.Queries, tx *sql.Tx) error) (leave func(), answered bool, err error) {
+//
+// Requests that waited, for an approval or for a record, are prepared again
+// before the attempt, so nothing is applied by what was true before the wait.
+func (s *Store) whenFree(ctx context.Context, p *Proposal, r *Record, fn func(q *db.Queries, tx *sql.Tx) error) (leave func(), answered bool, err error) {
 	services := servicesOf(r.requests())
 	expired, stop := s.after(HoldWait)
 	defer stop()
 	for {
 		moved := s.movement()
-		leave, answered, err = s.attempt(ctx, r, func(q *db.Queries, tx *sql.Tx) error {
+		if p.waited {
+			if err := p.prepare(ctx); err != nil {
+				return func() {}, true, err
+			}
+			r.place(p.requests)
+		}
+		leave, answered, err = s.attempt(ctx, *r, func(q *db.Queries, tx *sql.Tx) error {
 			if _, found, err := fetch(ctx, q, r.Key); err != nil {
 				return err
 			} else if found {
@@ -581,6 +614,7 @@ func (s *Store) whenFree(ctx context.Context, r Record, fn func(q *db.Queries, t
 		case <-ctx.Done():
 			return leave, true, ctx.Err()
 		}
+		p.waited = true
 	}
 }
 

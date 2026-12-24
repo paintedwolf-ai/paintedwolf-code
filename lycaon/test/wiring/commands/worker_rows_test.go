@@ -2,6 +2,8 @@ package commands
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptinput"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/turnkind"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -181,6 +184,44 @@ func TestAnEditorActionWritesNoWorkersAndNoPlan(t *testing.T) {
 	}
 	if got := s.plan(t); !slices.Equal(got, []string{seededPlan}) {
 		t.Errorf("plan = %v, want the chat's own", got)
+	}
+}
+
+// What the person changes while the card is open holds for the start that they
+// then approve.
+func TestAnApprovedStartFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
+	p := newProgramHost(t)
+	for name, c := range map[string]struct {
+		change func(*testing.T, *commandProgramSession)
+		code   string
+	}{
+		"the chat turns to Ask": {
+			change: func(t *testing.T, s *commandProgramSession) {
+				_, err := s.h.Store.Sessions.SetMode(t.Context(), s.session, wire.SessionModeAsk)
+				testutil.FailErr(t, "turn to Ask", err)
+			},
+			code: policycode.SessionAskModeActive.String(),
+		},
+		"the project denies the tool": {
+			change: func(t *testing.T, s *commandProgramSession) {
+				testutil.FailErr(t, "write overlay", os.WriteFile(filepath.Join(settingsoverlay.Dir(s.dir), settingsoverlay.BasenameRecordsOverlay), []byte("deny_tools: [task]\n"), 0o600))
+			},
+			code: string(recordrelations.ReasonOperationDenied),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := p.startsWorkers(t, insertsWorkers("implementer", `{"mode":"write","paths":["notes.txt"]}`, "one"), wire.CreateSessionRequest{}, askForTask)
+			checkpoint, done := s.promptUntilApproval(t)
+			c.change(t, s)
+			approveCard(t, s, checkpoint)
+			testutil.FailErr(t, "prompt", <-done)
+			if got := s.startedWorkers(t); len(got) != 0 {
+				t.Errorf("started %v", got)
+			}
+			if got := s.toolText(t); !strings.Contains(got, c.code) {
+				t.Errorf("result does not carry %s: %s", c.code, got)
+			}
+		})
 	}
 }
 

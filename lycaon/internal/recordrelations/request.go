@@ -25,7 +25,9 @@ type WriteRequest struct {
 	Relation Name
 	// Service is the host service the relation's write declaration names.
 	Service string
-	Op      RequestOp
+	// Operation is the declared write that the row was admitted as.
+	Operation string
+	Op        RequestOp
 	// Columns are the columns the statements set, including to an explicit NULL.
 	Columns []string
 	// Values is the row after the statement and Before the row it read.
@@ -40,8 +42,12 @@ type WriteRequest struct {
 	Tool string
 	// Position is the request's place among the requests of its commit, from 1.
 	Position int
-	// Prepared is the complete form its service gave the request before it was
-	// approved. The approval shows it and the service applies it unchanged.
+	// Copied says that the row's text may come from saved rows, or from text that
+	// this app did not author, rather than from the agent's own words. The service
+	// keeps that with what it stores.
+	Copied bool
+	// Prepared is the complete form its service gave the request. The service
+	// applies it unchanged.
 	Prepared json.RawMessage
 }
 
@@ -65,25 +71,27 @@ func CloneRow(in map[string]any) map[string]any {
 }
 
 type storedRequest struct {
-	Relation Name              `json:"relation"`
-	Service  string            `json:"service"`
-	Op       RequestOp         `json:"op"`
-	Columns  []string          `json:"columns,omitempty"`
-	Values   map[string]Scalar `json:"values,omitempty"`
-	Before   map[string]Scalar `json:"before,omitempty"`
-	ID       *Scalar           `json:"id,omitempty"`
-	Settles  SettlePoint       `json:"settles"`
-	Effect   EffectClass       `json:"effect,omitempty"`
-	Tool     string            `json:"tool,omitempty"`
-	Position int               `json:"position"`
-	Prepared json.RawMessage   `json:"prepared,omitempty"`
+	Relation  Name              `json:"relation"`
+	Service   string            `json:"service"`
+	Operation string            `json:"operation"`
+	Op        RequestOp         `json:"op"`
+	Columns   []string          `json:"columns,omitempty"`
+	Values    map[string]Scalar `json:"values,omitempty"`
+	Before    map[string]Scalar `json:"before,omitempty"`
+	ID        *Scalar           `json:"id,omitempty"`
+	Settles   SettlePoint       `json:"settles"`
+	Effect    EffectClass       `json:"effect,omitempty"`
+	Tool      string            `json:"tool,omitempty"`
+	Position  int               `json:"position"`
+	Copied    bool              `json:"copied,omitempty"`
+	Prepared  json.RawMessage   `json:"prepared,omitempty"`
 }
 
 // EncodeRequests stores requests in the order the statements ran.
 func EncodeRequests(reqs []WriteRequest) ([]byte, error) {
 	stored := make([]storedRequest, len(reqs))
 	for i, r := range reqs {
-		s := storedRequest{Relation: r.Relation, Service: r.Service, Op: r.Op, Columns: r.Columns, Settles: r.Settles, Effect: r.Effect, Tool: r.Tool, Position: r.Position, Prepared: r.Prepared}
+		s := storedRequest{Relation: r.Relation, Service: r.Service, Operation: r.Operation, Op: r.Op, Columns: r.Columns, Settles: r.Settles, Effect: r.Effect, Tool: r.Tool, Position: r.Position, Copied: r.Copied, Prepared: r.Prepared}
 		var err error
 		if s.Values, err = encodeRow(r.Values); err != nil {
 			return nil, fmt.Errorf("%s: %w", r.Relation, err)
@@ -122,7 +130,7 @@ func DecodeRequests(raw []byte) ([]WriteRequest, error) {
 		default:
 			return nil, fmt.Errorf("unknown request operation %q", s.Op)
 		}
-		r := WriteRequest{Relation: s.Relation, Service: s.Service, Op: s.Op, Columns: s.Columns, Settles: s.Settles, Effect: s.Effect, Tool: s.Tool, Position: s.Position, Prepared: s.Prepared}
+		r := WriteRequest{Relation: s.Relation, Service: s.Service, Operation: s.Operation, Op: s.Op, Columns: s.Columns, Settles: s.Settles, Effect: s.Effect, Tool: s.Tool, Position: s.Position, Copied: s.Copied, Prepared: s.Prepared}
 		var err error
 		if r.Values, err = decodeRow(s.Values); err != nil {
 			return nil, err
