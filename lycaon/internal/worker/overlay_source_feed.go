@@ -31,6 +31,7 @@ type promoteTarget struct {
 	relPath   string
 	abs       string
 	existed   bool
+	kind      string
 	before    []byte
 	beforeSHA string
 }
@@ -58,15 +59,15 @@ func (s *MergeService) snapshotPromoteTargets(
 		}
 		abs := filepath.Join(root.Path, filepath.FromSlash(scopeRel))
 		t := promoteTarget{rootID: root.ID, relPath: scopeRel, abs: abs}
-		info, statErr := os.Stat(abs)
+		info, statErr := os.Lstat(abs)
 		switch {
 		case statErr == nil && !info.IsDir():
 			t.existed = true
-			before, beforeSHA, readErr := readForLedger(abs)
+			kind, before, beforeSHA, readErr := readForLedger(abs)
 			if readErr != nil {
 				return nil, fmt.Errorf("read promotion pre-image %s: %w", t.relPath, readErr)
 			}
-			t.before = before
+			t.kind, t.before = kind, before
 			t.beforeSHA = beforeSHA
 		case statErr != nil && !os.IsNotExist(statErr) && !errors.Is(statErr, syscall.ENOTDIR):
 			return nil, fmt.Errorf("stat promotion target %s: %w", t.relPath, statErr)
@@ -190,8 +191,8 @@ func (s *MergeService) promotedSourceFacts(
 		if !ok || target.abs == "" {
 			continue
 		}
-		after, afterSHA, err := readForLedger(target.abs)
-		if err == nil && target.existed && afterSHA == target.beforeSHA && (target.before == nil || after == nil || bytes.Equal(after, target.before)) {
+		kind, after, afterSHA, err := readForLedger(target.abs)
+		if err == nil && target.existed && kind == target.kind && afterSHA == target.beforeSHA && (target.before == nil || after == nil || bytes.Equal(after, target.before)) {
 			continue
 		}
 		if os.IsNotExist(err) && !target.existed {
@@ -208,8 +209,11 @@ func (s *MergeService) promotedSourceFacts(
 			op = api.SourceChangeOpDelete
 			after, afterSHA = nil, ""
 		}
+		if target.kind == sourceledger.EntryKindLink {
+			kind = target.kind
+		}
 		record := sourceledger.RecordInput{
-			RecordLocation: sourceledger.RecordLocation{RootID: target.rootID, Path: target.relPath, EntryKind: sourceledger.EntryKindFile},
+			RecordLocation: sourceledger.RecordLocation{RootID: target.rootID, Path: target.relPath, EntryKind: kind},
 			ProjectID:      projectID,
 			Op:             op, Origin: api.SourceChangeOriginAgent,
 			SessionID: sessionID, JobID: task.ID, ToolCallID: toolCallID,
@@ -236,8 +240,10 @@ func (s *MergeService) promotedSourceFacts(
 			}
 			facts.records = append(facts.records, record)
 		}
-		if snapshot := promotedFileSnapshot(target, after, afterSHA, op); snapshot != nil {
-			facts.recordFile(*snapshot)
+		if kind == sourceledger.EntryKindFile {
+			if snapshot := promotedFileSnapshot(target, after, afterSHA, op); snapshot != nil {
+				facts.recordFile(*snapshot)
+			}
 		}
 		facts.changes = append(facts.changes, promotedChange(record, workspaceID, target.abs))
 	}
@@ -330,33 +336,41 @@ func orderAppliedByFirstWrite(
 }
 
 // readForLedger hashes large files without retaining their content.
-func readForLedger(abs string) (content []byte, sha string, err error) {
-	info, err := os.Stat(abs)
+func readForLedger(abs string) (kind string, content []byte, sha string, err error) {
+	kind = sourceledger.EntryKindFile
+	info, err := os.Lstat(abs)
 	if err != nil {
 		if errors.Is(err, syscall.ENOTDIR) {
-			return nil, "", os.ErrNotExist
+			return kind, nil, "", os.ErrNotExist
 		}
-		return nil, "", err
+		return kind, nil, "", err
 	}
 	if info.IsDir() {
-		return nil, "", os.ErrNotExist
+		return kind, nil, "", os.ErrNotExist
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, readErr := os.Readlink(abs)
+		if readErr != nil {
+			return kind, nil, "", readErr
+		}
+		return sourceledger.EntryKindLink, []byte(target), sourceblob.ContentSHA([]byte(target)), nil
 	}
 	if info.Size() <= sourceblob.MaxRevisionContentBytes {
 		b, readErr := os.ReadFile(abs)
 		if readErr != nil {
-			return nil, "", readErr
+			return kind, nil, "", readErr
 		}
 		sum := sha256.Sum256(b)
-		return b, hex.EncodeToString(sum[:]), nil
+		return kind, b, hex.EncodeToString(sum[:]), nil
 	}
 	f, err := os.Open(abs)
 	if err != nil {
-		return nil, "", err
+		return kind, nil, "", err
 	}
 	defer func() { _ = f.Close() }()
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
-		return nil, "", err
+		return kind, nil, "", err
 	}
-	return nil, hex.EncodeToString(h.Sum(nil)), nil
+	return kind, nil, hex.EncodeToString(h.Sum(nil)), nil
 }

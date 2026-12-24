@@ -40,8 +40,8 @@ func projectConflictForOutput(c PromoteConflict, detail string) api.WorkerMergeC
 		Summary:          append([]string(nil), c.Summary...),
 		Hunks:            append([]api.WorkerMergeHunk(nil), c.Hunks...),
 		OverlapWorkerIDs: append([]string(nil), c.OverlapJobIDs...),
-		BranchDelta:      BranchDelta(c.Primary, c.Branch),
-		BaseDelta:        BranchDelta(c.Base, c.Branch),
+		BranchDelta:      c.branchDelta(),
+		BaseDelta:        c.baseDelta(),
 		ConflictTier:     ClassifyConflictTier(c),
 	}
 	if normalizePromoteDetail(detail) == PromoteDetailFull {

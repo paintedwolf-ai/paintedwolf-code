@@ -4,8 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -76,11 +76,14 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, roots 
 	}
 	switch action {
 	case api.WorkerPromoteResolutionActionKeepTheirs:
-		if raw, ok, cpErr := readSealedCheckpointFile(task, roots, checkpointID, path); ok || cpErr != nil {
-			plan.target, err = raw, cpErr
-		} else {
-			plan.target, err = readPromoteFile(identity.Branch)
+		theirs, ok, cpErr := readSealedCheckpointFile(task, roots, checkpointID, path)
+		if err = cpErr; !ok && err == nil {
+			if !session.OverlayWorkspaceAvailable(task) {
+				return promoteMutation{}, false, fmt.Errorf("the worker's workspace with %q is gone", path)
+			}
+			theirs.Body, theirs.Exists, _, err = readOptionalPromoteFile(identity.Branch)
 		}
+		plan.target, plan.targetExists = theirs.Body, theirs.Exists
 	case "", api.WorkerPromoteResolutionActionKeepBoth:
 		plan.target, err = resolvedPrimaryBytes(original, originalExists, path, res, versions)
 	default:
@@ -92,12 +95,13 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, roots 
 	return plan, true, nil
 }
 
-// readSealedCheckpointFile reads a regular file's bytes from the task's immutable checkpoint
-// chain (newest first) without touching the worker's live workspace.
-func readSealedCheckpointFile(task *api.WorkerTask, roots []projectroot.RootRef, checkpointID, relPath string) ([]byte, bool, error) {
+// readSealedCheckpointFile reads a file as the task's immutable checkpoint chain
+// leaves it (newest first), without touching the worker's live workspace.
+func readSealedCheckpointFile(task *api.WorkerTask, roots []projectroot.RootRef, checkpointID, relPath string) (checkpoint.FileVersion, bool, error) {
+	none := checkpoint.FileVersion{}
 	store, manifest, ok, err := session.OpenTaskCheckpointStore(task, checkpointID)
 	if err != nil || !ok {
-		return nil, ok, err
+		return none, ok, err
 	}
 	want := strings.TrimSpace(relPath)
 	seen := map[string]bool{}
@@ -113,7 +117,7 @@ func readSealedCheckpointFile(task *api.WorkerTask, roots []projectroot.RootRef,
 		if id != manifest.CheckpointID {
 			loaded, lErr := store.LoadManifest(id)
 			if lErr != nil {
-				return nil, true, lErr
+				return none, true, lErr
 			}
 			m = loaded
 		}
@@ -122,17 +126,17 @@ func readSealedCheckpointFile(task *api.WorkerTask, roots []projectroot.RootRef,
 				continue
 			}
 			if entry.Deleted || entry.Kind == layeredfs.EntryAbsent {
-				return nil, true, os.ErrNotExist
+				return none, true, nil
 			}
 			if entry.Kind != layeredfs.EntryRegular {
-				return nil, true, fmt.Errorf("checkpoint entry %q is not a regular file", want)
+				return none, true, fmt.Errorf("checkpoint entry %q is not a regular file", want)
 			}
 			raw, rErr := store.ReadBlob(entry.Final.SHA256)
-			return raw, true, rErr
+			return checkpoint.FileVersion{Exists: rErr == nil, Body: raw}, true, rErr
 		}
 		queue = append(queue, m.ParentCheckpoints...)
 	}
-	return nil, true, fmt.Errorf("checkpoint %s does not contain path %q: %w", manifest.CheckpointID, want, os.ErrNotExist)
+	return none, true, fmt.Errorf("checkpoint %s does not contain path %q: %w", manifest.CheckpointID, want, os.ErrNotExist)
 }
 
 func resolvedPrimaryBytes(original []byte, originalExists bool, path string, res api.WorkerPromoteResolution, versions versionsOf) ([]byte, error) {
@@ -148,13 +152,19 @@ func resolvedPrimaryBytes(original []byte, originalExists bool, path string, res
 	}
 	encoding := textfile.UTF8
 	if originalExists {
-		doc, _, err := textfile.Open(original, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
+		doc, _, err := textfile.Open(original, resolvedTextLimits(original))
 		if err != nil {
 			return nil, err
 		}
 		encoding = doc.Encoding()
 	}
-	return textfile.EncodeBounded(res.Content, encoding, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
+	return textfile.EncodeBounded(res.Content, encoding, resolvedTextLimits(original))
+}
+
+// resolvedTextLimits leaves room for the project's file, whatever its size, and
+// for what a resolution adds to it.
+func resolvedTextLimits(original []byte) textfile.Limits {
+	return textfile.LimitsForRaw(int64(len(original)) + promoteConflictMaxFileBytes)
 }
 
 func applyHunkResolutions(base, project, left checkpoint.FileVersion, path string, hunks []api.WorkerPromoteHunkResolution) ([]byte, error) {
@@ -169,12 +179,24 @@ func applyHunkResolutions(base, project, left checkpoint.FileVersion, path strin
 	return body, nil
 }
 
+// readOptionalPromoteFile reads a file, or finds that there is none. It does not
+// follow a link at the path itself.
 func readOptionalPromoteFile(path string) ([]byte, bool, os.FileMode, error) {
-	f, err := os.Open(path)
+	found, err := os.Lstat(path)
 	if err != nil {
 		if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
 			return nil, false, 0, nil
 		}
+		return nil, false, 0, err
+	}
+	if found.IsDir() {
+		return nil, false, 0, os.ErrNotExist
+	}
+	if !found.Mode().IsRegular() {
+		return nil, false, 0, fmt.Errorf("%s: %w", filepath.Base(path), errNotAFile)
+	}
+	f, err := os.Open(path)
+	if err != nil {
 		return nil, false, 0, err
 	}
 	defer func() { _ = f.Close() }()
@@ -182,18 +204,12 @@ func readOptionalPromoteFile(path string) ([]byte, bool, os.FileMode, error) {
 	if err != nil {
 		return nil, false, 0, err
 	}
-	if info.IsDir() {
-		return nil, false, 0, os.ErrNotExist
+	if !os.SameFile(found, info) {
+		return nil, false, 0, fmt.Errorf("%s was replaced while it was read", filepath.Base(path))
 	}
-	if info.Size() > promoteConflictMaxFileBytes {
-		return nil, false, 0, fs.ErrPermission
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, promoteConflictMaxFileBytes+1))
+	raw, err := io.ReadAll(f)
 	if err != nil {
 		return nil, false, 0, err
-	}
-	if len(raw) > promoteConflictMaxFileBytes {
-		return nil, false, 0, fs.ErrPermission
 	}
 	return raw, true, info.Mode().Perm(), nil
 }

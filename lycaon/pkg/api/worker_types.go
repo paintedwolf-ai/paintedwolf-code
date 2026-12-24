@@ -170,6 +170,8 @@ const (
 	WorkerPromoteReasonBranchMissing      = "overlay_branch_missing"
 	WorkerPromoteReasonArtifact           = "artifact_opaque"
 	WorkerPromoteReasonEncodingChanged    = "encoding_changed"
+	WorkerPromoteReasonUnreadable         = "unreadable"
+	WorkerPromoteReasonTooLarge           = "too_large_to_show"
 )
 
 // WorkerPromoteOrderKind classifies how a clean overlay path relates to pending siblings.

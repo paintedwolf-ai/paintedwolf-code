@@ -273,7 +273,7 @@ func applyPathOrderToStatus(row api.WorkerPromotePathStatus, order PromotePathOr
 	return row
 }
 
-var errNotAFile = errors.New("not a regular file with one known base")
+var errNotAFile = errors.New("not a regular file")
 
 // resultFiles reads the files a result changes, however the host stores it.
 type resultFiles interface {
@@ -378,7 +378,10 @@ func (f storedFiles) versions(_ context.Context, rel string) (base, left checkpo
 	if !ok {
 		return base, left, fmt.Errorf("the result does not change %s", rel)
 	}
-	if len(entry.CandidateBases) > 0 || entry.DirectoryReplaced {
+	if len(entry.CandidateBases) > 0 {
+		return base, left, fmt.Errorf("%s has more than one possible earlier version", rel)
+	}
+	if entry.DirectoryReplaced {
 		return base, left, fmt.Errorf("%s: %w", rel, errNotAFile)
 	}
 	if base, err = f.version(rel, entry.Base.Kind, entry.Base.SHA256); err != nil || entry.Deleted {

@@ -33,7 +33,7 @@ func readyResolutionForConflict(c PromoteConflict) api.WorkerReadyResolution {
 			ConflictTier: tier,
 			Action:       api.WorkerPromoteResolutionActionDrop,
 			NeedsReview:  true,
-			Advisory:     "Binary/opaque path — keep_ours or drop skips the worker's bytes.",
+			Advisory:     "Binary file, link, folder or unreadable version — keep_ours or drop skips the worker's change.",
 		}
 	}
 	return api.WorkerReadyResolution{
@@ -50,7 +50,7 @@ const maxInlineBranchDeltaLines = 10
 
 // ClassifyConflictTier labels conflict paths without language-aware parsing.
 func ClassifyConflictTier(c PromoteConflict) api.WorkerPromoteConflictTier {
-	if c.Reason == api.WorkerPromoteReasonArtifact {
+	if c.Reason == api.WorkerPromoteReasonArtifact || c.notFiles {
 		return api.WorkerPromoteConflictTierArtifact
 	}
 	return api.WorkerPromoteConflictTierOverlappingEdit

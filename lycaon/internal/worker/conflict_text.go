@@ -2,6 +2,7 @@ package worker
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -33,7 +34,7 @@ func BranchDelta(primary, branch string) string {
 }
 
 func buildConflictSummary(c PromoteConflict) []string {
-	var out []string
+	out := slices.Clone(c.notes)
 	maxLines := tooloutput.MaxInlineConflictSummaryLines
 	for i, h := range c.Hunks {
 		if i >= maxLines {
@@ -45,7 +46,7 @@ func buildConflictSummary(c PromoteConflict) []string {
 		}
 	}
 	if len(out) == 0 {
-		if delta := strings.TrimSpace(BranchDelta(c.Primary, c.Branch)); delta != "" {
+		if delta := strings.TrimSpace(c.branchDelta()); delta != "" {
 			for i, line := range strings.Split(delta, "\n") {
 				if i >= maxLines-1 {
 					out = append(out, "…")

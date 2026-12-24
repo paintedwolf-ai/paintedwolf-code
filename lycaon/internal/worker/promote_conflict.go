@@ -17,6 +17,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// promoteConflictMaxFileBytes bounds the text that a conflict compares and
+// shows. A larger file still lands.
 const promoteConflictMaxFileBytes = 2 << 20 // 2 MiB
 
 // PromoteConflict explains why a path needs coordinator reconcile.
@@ -29,6 +31,28 @@ type PromoteConflict struct {
 	Hunks         []api.WorkerMergeHunk
 	OverlapJobIDs []string `json:"overlap_job_ids,omitempty"`
 	Summary       []string `json:"summary,omitempty"`
+	// A side is known when it was read as a file, or as there being none. The
+	// empty text of any other side stands for no version at all.
+	baseKnown, projectKnown, workerKnown bool
+	// notFiles means the project or the worker has a link, a folder or an unread
+	// file there, so that neither version can take the other's place.
+	notFiles bool
+	// notes say what the text alone does not, ahead of what differs.
+	notes []string
+}
+
+// baseDelta is what the worker changed since the base, and branchDelta what it
+// has that the project does not. Against a side that is not known, the whole
+// file would look added.
+func (c PromoteConflict) baseDelta() string { return knownDelta(c.baseKnown, c.Base, c) }
+
+func (c PromoteConflict) branchDelta() string { return knownDelta(c.projectKnown, c.Primary, c) }
+
+func knownDelta(known bool, from string, c PromoteConflict) string {
+	if !known || !c.workerKnown {
+		return ""
+	}
+	return BranchDelta(from, c.Branch)
 }
 
 // PromoteMergeResult is what the project's file holds once the result has landed.
@@ -41,6 +65,8 @@ type promotePrimarySnapshot struct {
 	content []byte
 	exists  bool
 	mode    os.FileMode
+	// unread means the file could not be read, so the other fields say nothing.
+	unread bool
 }
 
 // PromoteAssessment classifies every path as clean or conflicting.
@@ -182,17 +208,11 @@ func expandOverlayPromoteFilesMultiRoot(promote PromoteRoots, roots []string) ([
 }
 
 func readPromoteFile(path string) ([]byte, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, err
+	body, exists, _, err := readOptionalPromoteFile(path)
+	if err == nil && !exists {
+		err = os.ErrNotExist
 	}
-	if info.IsDir() {
-		return nil, os.ErrNotExist
-	}
-	if info.Size() > promoteConflictMaxFileBytes {
-		return nil, fs.ErrPermission
-	}
-	return os.ReadFile(path)
+	return body, err
 }
 
 func fillMergeResult(out *api.WorkerMergeResult, assessment PromoteAssessment, opts promoteOutputOpts) {
@@ -224,14 +244,12 @@ func buildConflictDigest(conflicts []PromoteConflict) []api.WorkerPromoteConflic
 	out := make([]api.WorkerPromoteConflictDigest, 0, len(conflicts))
 	for _, c := range conflicts {
 		tier := ClassifyConflictTier(c)
-		branchDelta := BranchDelta(c.Primary, c.Branch)
-		baseDelta := BranchDelta(c.Base, c.Branch)
 		out = append(out, tooloutput.BuildConflictDigestRow(
 			c.Path,
 			buildConflictSummary(c),
 			c.Hunks,
-			shortenDeltaForInline(branchDelta),
-			shortenDeltaForInline(baseDelta),
+			shortenDeltaForInline(c.branchDelta()),
+			shortenDeltaForInline(c.baseDelta()),
 			tier,
 		))
 	}

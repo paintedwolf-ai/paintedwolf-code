@@ -94,6 +94,10 @@ func recoverShippedPromoteJournal(dataDir, jobID string, promote PromoteRoots, t
 			return true, err
 		}
 		current, exists, mode, err := readOptionalPromoteFile(identity.Primary)
+		if errors.Is(err, errNotAFile) {
+			// The shipped build puts a file in a link's place, so it had not come here.
+			continue
+		}
 		if err != nil {
 			return true, err
 		}

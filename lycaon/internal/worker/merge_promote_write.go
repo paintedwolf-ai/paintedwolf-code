@@ -271,8 +271,8 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, chat ChatResul
 	out := PromoteAssessment{checkpointID: manifest.CheckpointID, checkpointPreview: cpPreview, primary: make(map[string]promotePrimarySnapshot, len(mergePaths))}
 	for _, rel := range mergePaths {
 		if identity, fErr := promote.locateIdentity(task, rel); fErr == nil {
-			b, ex, mode, _ := readOptionalPromoteFile(identity.Primary)
-			out.primary[rel] = promotePrimarySnapshot{content: b, exists: ex, mode: mode}
+			b, ex, mode, readErr := readOptionalPromoteFile(identity.Primary)
+			out.primary[rel] = promotePrimarySnapshot{content: b, exists: ex, mode: mode, unread: readErr != nil}
 		}
 	}
 	seen := make(map[string]bool, len(mergePaths))
@@ -309,7 +309,9 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, chat ChatResul
 			}
 		}
 		seen[rel] = true
-		pc := convertCheckpointConflict(store, out.primary[rel], conf, rel)
+		primary, located := out.primary[rel]
+		primary.unread = primary.unread || !located
+		pc := convertCheckpointConflict(store, primary, conf, rel)
 		if svc != nil {
 			pc.OverlapJobIDs = svc.overlapJobsForPath(ctx, chat, rel, task.ID)
 			out.OverlapJobIDs = idset.UnionSorted(out.OverlapJobIDs, pc.OverlapJobIDs)
@@ -328,17 +330,36 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, chat ChatResul
 }
 
 func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnapshot, conf checkpoint.PromotionConflict, rel string) PromoteConflict {
-	stored := func(kind layeredfs.EntryKind, sha string) checkpoint.FileVersion {
-		if kind != layeredfs.EntryRegular || sha == "" {
-			return checkpoint.FileVersion{}
-		}
+	stored := func(sha string) conflictSide {
 		body, err := store.ReadBlob(sha)
 		if err != nil {
 			slog.Warn("read a version to show a conflict", "path", rel, "error", err)
 		}
-		return checkpoint.FileVersion{Exists: true, Body: body}
+		return conflictSide{checkpoint.FileVersion{Exists: err == nil, Body: body}, err == nil, err != nil}
 	}
-	out := conflictOn(rel, conf.Kind, conf.Hunks, stored(conf.Base.Kind, conf.Base.SHA256), prim.version(), stored(layeredfs.EntryRegular, conf.WorkerFinal.SHA256))
+	var base, project, worker conflictSide
+	switch {
+	case conf.Base.Kind == layeredfs.EntryAbsent:
+		base.known = true
+	case conf.Base.Kind == layeredfs.EntryRegular && conf.Base.SHA256 != "":
+		base = stored(conf.Base.SHA256)
+	}
+	switch conf.TargetObservation.Kind {
+	case layeredfs.EntryAbsent:
+		project.known = true
+	case layeredfs.EntryRegular:
+		// The text is shown only if it is what the preview merged.
+		same := !prim.unread && prim.exists && contentSHA256(prim.content) == conf.TargetObservation.SHA256
+		project = conflictSide{prim.version(), same, !same}
+	}
+	// A deleted path, a folder and a link have no content digest.
+	switch {
+	case conf.WorkerFinal.SHA256 != "":
+		worker = stored(conf.WorkerFinal.SHA256)
+	case conf.Kind == checkpoint.ConflictModifyDelete:
+		worker.known = true
+	}
+	out := conflictOn(rel, conf.Kind, conf.Hunks, base, project, worker)
 	out.Summary = append([]string{fmt.Sprintf("%s: %s", conf.Kind, conf.Message)}, out.Summary...)
 	return out
 }

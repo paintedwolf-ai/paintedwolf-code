@@ -16,48 +16,86 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const reasonUnreadable = "unreadable merge inputs"
+// conflictSide is one version of a conflicting file: known when it was read or
+// is known to be no file, unread when there is a file that could not be read,
+// and neither for a link, a folder and a version nobody recorded.
+type conflictSide struct {
+	checkpoint.FileVersion
+	known, unread bool
+}
 
 func (p promotePrimarySnapshot) version() checkpoint.FileVersion {
 	return checkpoint.FileVersion{Exists: p.exists, Body: p.content}
 }
 
 // conflictOn describes why a file does not land, from the merge that found it.
-func conflictOn(rel string, kind checkpoint.ConflictKind, hunks []checkpoint.MergeHunk, base, project, left checkpoint.FileVersion) PromoteConflict {
-	out := PromoteConflict{
-		Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved,
-		Base: shownText(base), Primary: shownText(project), Branch: shownText(left),
-	}
-	line := func(text string) string { return strings.TrimRight(text, "\r\n") }
-	for _, h := range hunks {
-		out.Hunks = append(out.Hunks, api.WorkerMergeHunk{
-			StartLine: h.StartLine, EndLine: h.EndLine, Base: line(h.Base), Primary: line(h.Target), Branch: line(h.Worker),
-		})
-	}
-	switch {
-	case kind == checkpoint.ConflictNotText:
+func conflictOn(rel string, kind checkpoint.ConflictKind, hunks []checkpoint.MergeHunk, base, project, worker conflictSide) PromoteConflict {
+	if kind == checkpoint.ConflictNotText {
 		return artifactConflict(rel)
-	case kind == checkpoint.ConflictEncodingChanged:
-		out.Reason = api.WorkerPromoteReasonEncodingChanged
-		out.Summary = []string{
-			"on-disk encoding changed from " + textfile.Classify(project.Body).Encoding + " to " + textfile.Classify(left.Body).Encoding +
-				" — choose the representation explicitly",
+	}
+	out := PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved, notFiles: !project.known || !worker.known}
+	var unread, tooLarge []string
+	for _, side := range []struct {
+		name string
+		conflictSide
+	}{{"base", base}, {"project", project}, {"worker", worker}} {
+		if side.unread {
+			unread = append(unread, side.name)
+		} else if len(side.Body) > promoteConflictMaxFileBytes {
+			tooLarge = append(tooLarge, side.name)
 		}
-		return out
-	case kind == checkpoint.ConflictModifyDelete && !left.Exists:
-		out.Reason = api.WorkerPromoteReasonBranchMissing
+	}
+	if len(tooLarge) > 0 {
+		out.Reason, out.notes = api.WorkerPromoteReasonTooLarge, []string{"too large to show: " + strings.Join(tooLarge, ", ")}
+	}
+	if len(unread) > 0 {
+		out.Reason, out.notes = api.WorkerPromoteReasonUnreadable, append(out.notes, "could not read: "+strings.Join(unread, ", "))
+	}
+	if len(out.notes) == 0 {
+		out.Base, out.baseKnown = base.shown()
+		out.Primary, out.projectKnown = project.shown()
+		out.Branch, out.workerKnown = worker.shown()
+		switch {
+		case kind == checkpoint.ConflictEncodingChanged:
+			out.Reason = api.WorkerPromoteReasonEncodingChanged
+			out.notes = []string{
+				"on-disk encoding changed from " + textfile.Classify(project.Body).Encoding + " to " + textfile.Classify(worker.Body).Encoding +
+					" — choose the representation explicitly",
+			}
+		case kind == checkpoint.ConflictModifyDelete && worker.known && !worker.Exists:
+			out.Reason = api.WorkerPromoteReasonBranchMissing
+		}
+	}
+	if len(unread) == 0 {
+		out.Hunks = shownHunks(hunks)
 	}
 	out.Summary = buildConflictSummary(out)
 	return out
 }
 
-// shownText is a version's text, empty when it is none.
-func shownText(version checkpoint.FileVersion) string {
-	text, _, err := textfile.Decode(version.Body, textfile.LimitsForRaw(int64(len(version.Body))+1))
-	if err != nil {
-		return ""
+// shown is a version's text, and whether that is what the file holds.
+func (s conflictSide) shown() (string, bool) {
+	if !s.known {
+		return "", false
 	}
-	return text
+	text, _, err := textfile.Decode(s.Body, textfile.LimitsForRaw(int64(len(s.Body))+1))
+	return text, err == nil
+}
+
+// shownHunks is where two versions conflict, or nothing when that is too much to show.
+func shownHunks(hunks []checkpoint.MergeHunk) []api.WorkerMergeHunk {
+	line := func(text string) string { return strings.TrimRight(text, "\r\n") }
+	var out []api.WorkerMergeHunk
+	size := 0
+	for _, h := range hunks {
+		if size += len(h.Base) + len(h.Target) + len(h.Worker); size > promoteConflictMaxFileBytes {
+			return nil
+		}
+		out = append(out, api.WorkerMergeHunk{
+			StartLine: h.StartLine, EndLine: h.EndLine, Base: line(h.Base), Primary: line(h.Target), Branch: line(h.Worker),
+		})
+	}
+	return out
 }
 
 func truncateMergeText(s string) string {
@@ -141,7 +179,7 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, chat ChatRes
 		}
 		if err != nil {
 			slog.WarnContext(ctx, "read a file to merge it", "job_id", task.ID, "path", rel, "error", err)
-			conflict(PromoteConflict{Path: rel, Reason: reasonUnreadable})
+			conflict(PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonUnreadable, notFiles: true})
 			continue
 		}
 		if merge.Conflict != "" {
@@ -149,7 +187,8 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, chat ChatRes
 			if err != nil {
 				return PromoteAssessment{}, err
 			}
-			conflict(conflictOn(rel, merge.Conflict, merge.Hunks, base, project.version(), left))
+			conflict(conflictOn(rel, merge.Conflict, merge.Hunks,
+				conflictSide{base, true, false}, conflictSide{project.version(), true, false}, conflictSide{left, true, false}))
 			continue
 		}
 		// A file that landing leaves as it is stays visible, without a write.
