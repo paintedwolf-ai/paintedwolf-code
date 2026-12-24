@@ -23,3 +23,9 @@ func BuildSeatbeltProfile(c Confinement) (string, error) {
 	}
 	return renderSeatbeltProfile(c, socketref.Platform())
 }
+
+// BuildFilesystemRules builds the rules a confined command starts under.
+func BuildFilesystemRules(c Confinement) error {
+	_, err := filesystemRules(c)
+	return err
+}

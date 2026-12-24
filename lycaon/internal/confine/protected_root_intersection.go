@@ -12,7 +12,11 @@ import (
 // underSecretReadDeny reports whether path sits in the control-plane read floor.
 // Comparison folds case where the filesystem does — see path_case.go.
 func underSecretReadDeny(path string) bool {
-	return underAny(path, SecretReadDenyRoots()) && !underSecretReadAllowBack(path)
+	if secretReadDenyDisabled() {
+		return false
+	}
+	return (CurrentControlPlane().Covers(path) || underAny(path, resolveEach(configuredReadDenyRoots()))) &&
+		!underSecretReadAllowBack(path)
 }
 
 func underSecretReadAllowBack(path string) bool {
@@ -68,7 +72,7 @@ func WriteRootContainsControlPlane(path string) bool {
 }
 
 func writeRootContainsStateTree(path string) bool {
-	for _, state := range controlPlaneReadDenyRootsResolved() {
+	for _, state := range CurrentControlPlane().Tops {
 		if PathAtOrUnder(state, path) {
 			return true
 		}

@@ -166,7 +166,7 @@ func (s ControlPlaneAccessScope) classify(resolved string, access FilesystemAcce
 	if !current.Contains(resolved) {
 		return ""
 	}
-	if len(current.Tops) > 1 && underAny(resolved, current.Tops[1:]) {
+	if !PathAtOrUnder(resolved, current.Tops[0]) {
 		return ControlPlanePlacement
 	}
 	return ControlPlaneStateTree
@@ -295,7 +295,7 @@ func (c *Confinement) prepareControlPlaneEntries() error {
 }
 
 // addControlPlaneAccess opens exact reviewed entries after the path floors.
-func addControlPlaneAccess(rules *FilesystemRules, c Confinement) {
+func addControlPlaneAccess(rules *FilesystemRules, c Confinement, denied []string) {
 	if len(c.controlPlaneAccess) == 0 {
 		return
 	}
@@ -322,7 +322,7 @@ func addControlPlaneAccess(rules *FilesystemRules, c Confinement) {
 		return
 	}
 	parents := traversalAncestors(
-		append(controlPlaneReadDenyRootsResolved(), resolveEach(c.View.DeniedPaths)...),
+		slices.Concat(denied, resolveEach(c.View.DeniedPaths)),
 		readPaths,
 	)
 	rules.add(fsRule{op: opReadMetadata, allow: true, matches: literalMatches(parents, "")})

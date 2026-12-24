@@ -214,7 +214,7 @@ func NativeFilesystemRootForPath(roots, granted []string, sessionScratch, path s
 // UnrecordedRoots are the host folders whose changes source history never
 // records outside a project: caches, tool data and the host's own state.
 func UnrecordedRoots() []string {
-	roots := controlPlaneReadDenyRootsResolved()
+	roots := CurrentControlPlane().Tops
 	for _, root := range osDefaultWriteRoots() {
 		if canonical := fspath.CanonicalPath(root); canonical != "" {
 			roots = append(roots, canonical)

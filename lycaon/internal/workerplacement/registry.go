@@ -235,6 +235,23 @@ func Reachable(folder Folder) bool {
 	return err == nil && marker.ID == folder.ID
 }
 
+// PresentFolders lists the registered folders whose volume is there. Unlike
+// AvailableFolders it keeps a folder whose marker cannot be read or used, so
+// whoever guards the folders does not lose one.
+func PresentFolders(stateRoot string) ([]Folder, error) {
+	registry, err := Load(stateRoot)
+	if err != nil {
+		return nil, err
+	}
+	var out []Folder
+	for _, folder := range registry.Folders {
+		if _, err := readMarker(folder.Path); !errors.Is(err, os.ErrNotExist) {
+			out = append(out, folder)
+		}
+	}
+	return out, nil
+}
+
 // AvailableFolders lists the registered folders reachable right now.
 func AvailableFolders(stateRoot string) ([]Folder, error) {
 	registry, err := Load(stateRoot)
