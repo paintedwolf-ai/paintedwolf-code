@@ -38,8 +38,8 @@ func (*dispatchPolicy) Evaluate(context.Context, platform.PolicyContext) (*platf
 func (*dispatchPolicy) CommandOperationAllowed(context.Context, string, string, string) (bool, error) {
 	return true, nil
 }
-func (p *dispatchPolicy) FreezeCommandProfile(ctx context.Context, _ string) (context.Context, toolcontract.CommandEffects, error) {
-	return ctx, p.effects, nil
+func (p *dispatchPolicy) FreezeCommandProfile(ctx context.Context, _ string) (context.Context, sandbox.CommandAuthority, error) {
+	return ctx, sandbox.CommandAuthority{Effects: p.effects}, nil
 }
 
 type dispatchProgress struct{ openSteps int }

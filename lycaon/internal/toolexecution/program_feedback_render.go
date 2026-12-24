@@ -98,12 +98,6 @@ func validateFeedbackScope(facts programFrameFacts, scope toolcontract.Operation
 	if scope.Kind == toolcontract.SessionOperationScope {
 		return nil
 	}
-	if facts.scratch != "" {
-		if scope.RootID != "" || scope.BranchID != "" || !confine.WithinSessionDirectory(scope.Directory, facts.scratch) {
-			return fmt.Errorf("program feedback root attribution changed")
-		}
-		return nil
-	}
 	if facts.databaseDir != "" {
 		if scope.RootID != "" || scope.BranchID != "" || scope.Directory != facts.databaseDir {
 			return fmt.Errorf("program feedback root attribution changed")

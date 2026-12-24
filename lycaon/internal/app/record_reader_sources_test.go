@@ -612,7 +612,7 @@ func TestBoundCommandReaderWorkerMissingIDAndMultiRoot(t *testing.T) {
 		t.Helper()
 		readers := &recordrelations.Readers{}
 		b.recordReaders().bindCoordination(ctx, tctx, readers)
-		reach, ok := boundary.RecordsReach(ctx, tctx.Identity.SessionID, workerProfile.ID, nil, nil, recordaccess.Topology(tctx))
+		reach, ok := boundary.RecordsReach(ctx, tctx.Identity.SessionID, workerProfile.ID, recordrelations.CommandScopeUnscoped, nil, nil, recordaccess.Topology(tctx))
 		if !ok {
 			t.Fatalf("RecordsReach returned ok=false for %s", tctx.Identity.SessionID)
 		}

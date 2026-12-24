@@ -21,6 +21,6 @@ func (m *Service) SessionRecordsReadable(ctx context.Context, sess *api.Session)
 	if !ok || !profile.ToolAllowed(toolcontract.ToolCommand) {
 		return false
 	}
-	return sandbox.ProfileReach(profile, nil, m.DeniedRecordKinds(ctx, sess), nil,
+	return sandbox.ProfileReach(profile, nil, recordrelations.CommandScopeUnscoped, m.DeniedRecordKinds(ctx, sess), nil,
 		recordrelations.Topology{IsWorker: sess.IsWorkerChild()}).CanRead(recordrelations.Messages)
 }

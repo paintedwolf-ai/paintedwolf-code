@@ -518,41 +518,41 @@ var (
 
 // resolvePythonAllowedEffects computes the effective command_effects posture
 // from the active profile (via sandbox.Boundary) and turn surface (via
-// surfacecatalog.RestrictCommandEffects). The shared request policy applies
+// surfacecatalog.RestrictCommandAuthority). The shared request policy applies
 // the invocation workspace and root mode to these effects.
 func resolvePythonAllowedEffects(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext) (toolcontract.CommandEffects, bool) {
 	hasProfile := boundary != nil
 	hasSurface := tc.Turn.TurnSurfaceID != ""
 	hasProfileOrSurface := hasProfile || hasSurface
-	var allowed toolcontract.CommandEffects
+	var allowed sandbox.CommandAuthority
 	unresolvedProfile := false
 	if hasProfile {
-		if profileEffects, err := boundary.CommandEffects(ctx, tc.ProfileID()); err == nil {
-			allowed = profileEffects
+		if authority, err := boundary.CommandAuthority(ctx, tc.ProfileID()); err == nil {
+			allowed = authority
 		} else {
 			// Fail closed: an unresolved required profile MUST NEVER widen
 			// effective permissions to pyEffectAll even when a surface is present.
-			allowed = pyEffectReadOnly
+			allowed.Effects = pyEffectReadOnly
 			unresolvedProfile = true
 		}
 	} else if hasSurface {
 		// No profile configured, but a surface was explicitly named: start
-		// from full effects and let RestrictCommandEffects intersect.
-		allowed = pyEffectAll
+		// from full effects and let RestrictCommandAuthority intersect.
+		allowed.Effects = pyEffectAll
 	}
 	if hasSurface {
-		if restricted, err := surfacecatalog.RestrictCommandEffects(allowed, tc.Turn.TurnSurfaceID); err == nil {
+		if restricted, err := surfacecatalog.RestrictCommandAuthority(allowed, tc.Turn.TurnSurfaceID, tc.Source.Rootless()); err == nil {
 			allowed = restricted
 		} else {
 			// Unknown or invalid surface fails closed to read-only.
-			allowed = pyEffectReadOnly
+			allowed.Effects = pyEffectReadOnly
 		}
 	}
 
 	if !hasProfileOrSurface {
 		return pyEffectMutation, false
 	}
-	return allowed, unresolvedProfile
+	return allowed.Effects, unresolvedProfile
 }
 
 // formTools are callable tools that run through their native command form.

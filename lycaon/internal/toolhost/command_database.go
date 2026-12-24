@@ -85,16 +85,12 @@ func selectDatabaseOperationMode(ctx context.Context, boundary *sandbox.Boundary
 		return "", false
 	}
 	tc := root.ToolContext()
-	effects, err := boundary.CommandEffects(ctx, tc.ProfileID())
+	authority, err := boundary.CommandAuthority(ctx, tc.ProfileID())
 	if err != nil {
 		return "", false
 	}
 	mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-	recordsScoped := false
-	if reach, ok := boundary.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), recordrelations.Topology{}); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
-		recordsScoped = true
-	}
-	return commandmode.SelectModeUnder(spec, bound, entry.Records() || recordsScoped || tc.Source.AskMode || tc.Source.ReadOnly || !effects.Allows(mutation))
+	return commandmode.SelectModeUnder(spec, bound, entry.Records() || tc.Source.AskMode || tc.Source.ReadOnly || !authority.Effects.Allows(mutation))
 }
 
 func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths) command.NativeOperation {
@@ -130,13 +126,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 			return command.NativePrepared{}, err
 		}
 		scope := command.DatabaseScopeFor(dispatch, request)
-		recordsScoped := false
-		if tc := paths.ToolContext(); boundary != nil {
-			if reach, ok := boundary.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), recordrelations.Topology{}); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
-				recordsScoped = true
-			}
-		}
-		mode, known := commandmode.SelectModeUnder(spec, bound, entry.Records() || recordsScoped || !scope.Writable)
+		mode, known := commandmode.SelectModeUnder(spec, bound, entry.Records() || paths.ToolContext().Source.RecordsOnly() || !scope.Writable)
 		if !known {
 			return command.NativePrepared{}, workspace.ErrUnavailable
 		}
@@ -170,7 +160,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				execution := request.Invocation.Identity.ExecutionID
 				// A session mutation uses the profile effect ceiling and live
 				// root lease. Product-file scopes apply at source publication.
-				allow := mode == "session" && !recordsScoped && !tc.Source.ReadOnly && !tc.Source.AskMode
+				allow := mode == "session" && !tc.Source.ReadOnly && !tc.Source.AskMode
 				broker, err := databaseBroker(ctx, tc, boundary, catalog, memory, frame, parser, budget, execution, allow)
 				if err != nil {
 					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))

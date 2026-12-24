@@ -78,7 +78,7 @@ type Reader struct {
 	surfaceID   string
 	offered     []string
 	requestable []string
-	effects     toolcontract.CommandEffects
+	authority   sandbox.CommandAuthority
 	recordReach recordrelations.Reach
 	held        map[string]bool
 	reachable   map[string]bool
@@ -137,7 +137,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	if profileID == CoordinatorProfileID || surfaceID != "" {
 		hostKind = promptunit.HostCoordinator
 	}
-	effects, err := surfacecatalog.AdmittedCommandEffects(host.Profiles, profileID, surfaceID)
+	authority, err := surfacecatalog.AdmittedCommandAuthority(host.Profiles, profileID, surfaceID, host.RootCount == 0)
 	if err != nil {
 		return Reader{}, err
 	}
@@ -149,15 +149,15 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 
 	// A requestable tool is not held until it loads: copy that names it would
 	// name a tool the request does not offer.
-	held := readerProfileHeldSet(profile, toolNameSet(offered), effects, host.CommandExternalHidden)
+	held := readerProfileHeldSet(profile, toolNameSet(offered), authority, host.CommandExternalHidden)
 	reachable := held
 	if len(requestable) > 0 {
-		reachable = readerProfileHeldSet(profile, toolNameSet(slices.Concat(offered, requestable)), effects, host.CommandExternalHidden)
+		reachable = readerProfileHeldSet(profile, toolNameSet(slices.Concat(offered, requestable)), authority, host.CommandExternalHidden)
 	}
-	recordReach := sandbox.ProfileReach(profile, nil, host.DeniedRecordKinds, nil,
+	recordReach := sandbox.ProfileReach(profile, nil, authority.Scope, host.DeniedRecordKinds, nil,
 		recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker})
 	mode := surfacecatalog.ExecutionMode(surfaceID)
-	facts, factTools, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects, recordReach)
+	facts, factTools, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, authority, recordReach)
 	if err != nil {
 		return Reader{}, err
 	}
@@ -177,7 +177,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		surfaceID:   surfaceID,
 		offered:     offered,
 		requestable: requestable,
-		effects:     effects,
+		authority:   authority,
 		recordReach: recordReach,
 		held:        held,
 		reachable:   reachable,
@@ -190,7 +190,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		facts:       facts,
 		factTools:   factTools,
 		schemas:     effectiveSchemas,
-		fingerprint: computeReaderFingerprint(hostKind, profile, mode, offered, requestable, commandOnFloor, effects, effectiveSchemas, host, resolved),
+		fingerprint: computeReaderFingerprint(hostKind, profile, mode, offered, requestable, commandOnFloor, authority, effectiveSchemas, host, resolved),
 	}, nil
 }
 
@@ -338,7 +338,7 @@ func readerSessionMode(raw string) (api.SessionMode, error) {
 func readerProfileHeldSet(
 	profile sandbox.ToolProfile,
 	tools map[string]bool,
-	effects toolcontract.CommandEffects,
+	authority sandbox.CommandAuthority,
 	externalHidden bool,
 ) map[string]bool {
 	held := make(map[string]bool, len(tools)+4)
@@ -347,16 +347,19 @@ func readerProfileHeldSet(
 			held[name] = true
 		}
 	}
-	for mark, ok := range toolcontract.ReachMarks(held["command"], effects) {
+	for mark, ok := range toolcontract.ReachMarks(held["command"], authority.Effects) {
 		if ok {
 			held[mark] = true
 		}
+	}
+	if held["command"] && authority.Scope == recordrelations.CommandScopeRecords {
+		held[toolcontract.ReachCommandRecordsOnly] = true
 	}
 	if externalHidden {
 		delete(held, toolcontract.ReachCommandExternalExecSelector)
 	}
 	if len(profile.DenyTools) > 0 {
-		for mark, ok := range toolcontract.DeniedCommandMarks(held, effects, profile.ToolDenied) {
+		for mark, ok := range toolcontract.DeniedCommandMarks(held, authority.Effects, profile.ToolDenied) {
 			if ok {
 				held[mark] = true
 			}
@@ -417,7 +420,7 @@ func (r Reader) Offered() []string { return slices.Clone(r.offered) }
 func (r Reader) Requestable() []string { return slices.Clone(r.requestable) }
 
 // Effects returns the command effects admitted for this reader.
-func (r Reader) Effects() toolcontract.CommandEffects { return r.effects }
+func (r Reader) Effects() toolcontract.CommandEffects { return r.authority.Effects }
 
 // Held returns the tool and command reach set currently held by this reader.
 func (r Reader) Held() map[string]bool { return maps.Clone(r.held) }
@@ -481,7 +484,7 @@ func computeReaderFingerprint(
 	mode string,
 	offered, requestable []string,
 	commandOnFloor bool,
-	effects toolcontract.CommandEffects,
+	authority sandbox.CommandAuthority,
 	effectiveSchemas map[string]map[string]any,
 	host HostFacts,
 	turn TurnProjection,
@@ -500,6 +503,7 @@ func computeReaderFingerprint(
 		ProjectedSchemasDigest map[string]string
 		CommandOnFloor         bool
 		Effects                uint8
+		CommandScope           recordrelations.CommandScope
 		RootCount              int
 		HasGit                 bool
 		HasAnyGitRoot          bool
@@ -524,7 +528,8 @@ func computeReaderFingerprint(
 		ExplicitProjected:      turn.ProjectedSchemas != nil,
 		ProjectedSchemasDigest: projectedSchemasDigest(offered, effectiveSchemas),
 		CommandOnFloor:         commandOnFloor,
-		Effects:                uint8(effects),
+		Effects:                uint8(authority.Effects),
+		CommandScope:           authority.Scope,
 		RootCount:              host.RootCount,
 		HasGit:                 host.HasGit,
 		HasAnyGitRoot:          host.HasGit || host.HasAnyGitRoot,

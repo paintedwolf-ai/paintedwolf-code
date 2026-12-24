@@ -728,6 +728,9 @@ host_facts:
  - name: paintedwolf.records_read
    type: list<string>
    diagnostic: true
+ - name: paintedwolf.records_outside
+   type: string
+   diagnostic: true
  - name: paintedwolf.records_reader
    type: string
    diagnostic: true

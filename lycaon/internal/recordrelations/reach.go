@@ -22,6 +22,14 @@ func ValidCommandScope(s CommandScope) bool {
 	return s == CommandScopeUnscoped || s == CommandScopeRecords
 }
 
+// Narrow combines two limits on one command surface; the tighter one holds.
+func (s CommandScope) Narrow(other CommandScope) CommandScope {
+	if s == CommandScopeRecords || other == CommandScopeRecords {
+		return CommandScopeRecords
+	}
+	return CommandScopeUnscoped
+}
+
 // NotAvailableError reports a relation or scope request outside the actor's reach.
 type NotAvailableError struct {
 	Relation Name

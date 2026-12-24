@@ -176,8 +176,8 @@ func DatabaseRecovery(tc tools.ToolContext, boundary *sandbox.Boundary, entry *w
 		}
 		if boundary != nil {
 			mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-			effects, err := boundary.CommandEffects(ctx, profile)
-			out.Save = err == nil && effects.Allows(mutation) && !tc.Source.AskMode && !tc.Source.ReadOnly
+			authority, err := boundary.CommandAuthority(ctx, profile)
+			out.Save = err == nil && authority.Effects.Allows(mutation) && !tc.Source.AskMode && !tc.Source.ReadOnly
 			out.Writable = out.Save && out.Discovery != "" && !readOnly
 			if out.Save {
 				if entryMatched && !readOnly && out.Discovery != "" {

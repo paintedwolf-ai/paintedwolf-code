@@ -23,8 +23,8 @@ type programEffectPolicy struct{ effects toolcontract.CommandEffects }
 func (p programEffectPolicy) Evaluate(context.Context, platform.PolicyContext) (*platform.PolicyDecision, error) {
 	return &platform.PolicyDecision{Allowed: true}, nil
 }
-func (p programEffectPolicy) FreezeCommandProfile(ctx context.Context, _ string) (context.Context, toolcontract.CommandEffects, error) {
-	return ctx, p.effects, nil
+func (p programEffectPolicy) FreezeCommandProfile(ctx context.Context, _ string) (context.Context, sandbox.CommandAuthority, error) {
+	return ctx, sandbox.CommandAuthority{Effects: p.effects}, nil
 }
 
 func (programEffectPolicy) CommandOperationAllowed(context.Context, string, string, string) (bool, error) {
@@ -292,8 +292,8 @@ func (faultProgramEffectPolicy) Evaluate(context.Context, platform.PolicyContext
 	return &platform.PolicyDecision{Allowed: true}, nil
 }
 
-func (p faultProgramEffectPolicy) FreezeCommandProfile(ctx context.Context, _ string) (context.Context, toolcontract.CommandEffects, error) {
-	return ctx, p.effects, p.freezeErr
+func (p faultProgramEffectPolicy) FreezeCommandProfile(ctx context.Context, _ string) (context.Context, sandbox.CommandAuthority, error) {
+	return ctx, sandbox.CommandAuthority{Effects: p.effects}, p.freezeErr
 }
 
 func (p faultProgramEffectPolicy) CommandOperationAllowed(_ context.Context, _, identity, _ string) (bool, error) {

@@ -258,7 +258,7 @@ func buildReaderFacts(
 	mode string,
 	offered, requestable []string,
 	commandOnFloor bool,
-	effects toolcontract.CommandEffects,
+	authority sandbox.CommandAuthority,
 	records recordrelations.Reach,
 ) (map[string]any, map[string][]string, map[string]map[string]any, *ReaderBindingSet, error) {
 	loadNativeToolFamilies()
@@ -288,8 +288,8 @@ func buildReaderFacts(
 	offeredSet := toolNameSet(offered)
 	pub.allowOfferedTools(offeredSet)
 	deps := newFactToolRecorder(offeredSet)
-	command := commandEffectFlags(offeredSet["command"], effects)
-	reachHeld := readerProfileHeldSet(profile, offeredSet, effects, host.CommandExternalHidden)
+	command := commandEffectFlags(offeredSet["command"], authority.Effects)
+	reachHeld := readerProfileHeldSet(profile, offeredSet, authority, host.CommandExternalHidden)
 	rawCanRequest := requestableToolSet(offered, requestable)
 	schemas, effectiveSchemas := resolveReaderToolSchemas(host, turn, profile, offered, catalog, command.externalExec)
 
@@ -313,7 +313,7 @@ func buildReaderFacts(
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	if err := publishTurnReaderScalars(buildPub, host, turn, profile, mode, isCoordinator, offered, requestable, offeredSet, rawCanRequest, commandOnFloor, effects, command, reachHeld, effectiveSchemas, catalog, records, deps); err != nil {
+	if err := publishTurnReaderScalars(buildPub, host, turn, profile, mode, isCoordinator, offered, requestable, offeredSet, rawCanRequest, commandOnFloor, authority, command, reachHeld, effectiveSchemas, catalog, records, deps); err != nil {
 		return nil, nil, nil, nil, err
 	}
 
@@ -364,7 +364,7 @@ func publishTurnReaderScalars(
 	offered, requestable []string,
 	offeredSet, rawCanRequest map[string]bool,
 	commandOnFloor bool,
-	effects toolcontract.CommandEffects,
+	authority sandbox.CommandAuthority,
 	command commandFlags,
 	reachHeld map[string]bool,
 	effectiveSchemas map[string]map[string]any,
@@ -372,9 +372,9 @@ func publishTurnReaderScalars(
 	records recordrelations.Reach,
 	deps *factToolRecorder,
 ) error {
-	loadableCommand := commandEffectFlags(rawCanRequest["command"], effects)
+	loadableCommand := commandEffectFlags(rawCanRequest["command"], authority.Effects)
 	loadableToolSet := toolNameSet(append(slices.Clone(offered), requestable...))
-	loadableHeld := readerProfileHeldSet(profile, loadableToolSet, effects, host.CommandExternalHidden)
+	loadableHeld := readerProfileHeldSet(profile, loadableToolSet, authority, host.CommandExternalHidden)
 	hasAnyGit := host.HasGit || host.HasAnyGitRoot
 	canSpawnImpl, canSpawnWeb, canSpawnWorkers, err := deriveSpawnFactFlags(host, turn.SurfaceID, catalog)
 	if err != nil {
@@ -438,7 +438,7 @@ func publishTurnReaderScalars(
 		return err
 	}
 
-	return publishProfileAndRunnerScalars(buildPub, host, turn.ProjectedSchemas != nil, offered, requestable, offeredSet, effects, command, reachHeld, effectiveSchemas, runnerSecretVariableTools, secretProcessEnvAdmitted, deps)
+	return publishProfileAndRunnerScalars(buildPub, host, turn.ProjectedSchemas != nil, offered, requestable, offeredSet, authority.Effects, command, reachHeld, effectiveSchemas, runnerSecretVariableTools, secretProcessEnvAdmitted, deps)
 }
 
 func publishProfileAndRunnerScalars(

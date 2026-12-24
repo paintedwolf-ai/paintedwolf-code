@@ -4,33 +4,59 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// ProfileCommandEffects returns the command effects declared for profileID in profiles.
-func ProfileCommandEffects(profiles []ToolProfile, profileID string) (toolcontract.CommandEffects, error) {
+// CommandAuthority is what a reader may do through command: which effects its
+// programs may have, and whether they reach anything besides host records.
+type CommandAuthority struct {
+	Effects toolcontract.CommandEffects
+	Scope   recordrelations.CommandScope
+}
+
+// Narrow keeps what both limits admit. A reader of records alone only reads.
+func (a CommandAuthority) Narrow(effects toolcontract.CommandEffects, scope recordrelations.CommandScope) CommandAuthority {
+	a.Effects &= effects
+	a.Scope = a.Scope.Narrow(scope)
+	if a.Scope == recordrelations.CommandScopeRecords {
+		a.Effects &= readOnlyCommands
+	}
+	return a
+}
+
+var readOnlyCommands = func() toolcontract.CommandEffects {
+	effects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	if err != nil {
+		panic(err)
+	}
+	return effects
+}()
+
+// ProfileCommandAuthority returns the command authority declared for profileID in profiles.
+func ProfileCommandAuthority(profiles []ToolProfile, profileID string) (CommandAuthority, error) {
 	if profileID == "" {
-		return 0, fmt.Errorf("explicit command profile required")
+		return CommandAuthority{}, fmt.Errorf("explicit command profile required")
 	}
 	for _, p := range profiles {
 		if p.ID == profileID {
-			return p.CommandEffects, nil
+			return CommandAuthority{Effects: p.CommandEffects}.Narrow(p.CommandEffects, p.CommandScope), nil
 		}
 	}
-	return 0, fmt.Errorf("unknown tool profile %q", profileID)
+	return CommandAuthority{}, fmt.Errorf("unknown tool profile %q", profileID)
 }
 
-// CommandEffects reads the same effective profile snapshot as tool and path
+// CommandAuthority reads the same effective profile snapshot as tool and path
 // checks. An absent declaration admits no program operation.
-func (b *Boundary) CommandEffects(ctx context.Context, profileID string) (toolcontract.CommandEffects, error) {
+func (b *Boundary) CommandAuthority(ctx context.Context, profileID string) (CommandAuthority, error) {
 	if b == nil || profileID == "" {
-		return 0, fmt.Errorf("explicit command profile required")
+		return CommandAuthority{}, fmt.Errorf("explicit command profile required")
 	}
 	profile, ok := b.lookupProfile(ctx, profileID)
 	if !ok {
-		return 0, fmt.Errorf("unknown tool profile %q", profileID)
+		return CommandAuthority{}, fmt.Errorf("unknown tool profile %q", profileID)
 	}
-	return ProfileCommandEffects([]ToolProfile{profile}, profileID)
+	return ProfileCommandAuthority([]ToolProfile{profile}, profileID)
 }
 
 // CommandOperationAllowed preserves explicit profile denies across both retained

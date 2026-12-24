@@ -6,48 +6,30 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// CommandEffects delegates to the executor's profile boundary, retaining its
+// CommandAuthority delegates to the executor's profile boundary, retaining its
 // invocation snapshot and worker overlays rather than inventing another map.
-func (p *ProfilePolicyEngine) CommandEffects(ctx context.Context, profileID string) (toolcontract.CommandEffects, error) {
+func (p *ProfilePolicyEngine) CommandAuthority(ctx context.Context, profileID string) (sandbox.CommandAuthority, error) {
 	if p == nil {
-		return 0, fmt.Errorf("command profile policy required")
+		return sandbox.CommandAuthority{}, fmt.Errorf("command profile policy required")
 	}
 	source, ok := p.boundary.(interface {
-		CommandEffects(context.Context, string) (toolcontract.CommandEffects, error)
+		CommandAuthority(context.Context, string) (sandbox.CommandAuthority, error)
 	})
 	if !ok {
-		return 0, fmt.Errorf("profile boundary has no command effect contract")
+		return sandbox.CommandAuthority{}, fmt.Errorf("profile boundary has no command authority contract")
 	}
-	return source.CommandEffects(ctx, profileID)
-}
-
-// ProfileRecordsReach delegates to the executor's profile boundary to compute
-// the effective records reach for profileID.
-func (p *ProfilePolicyEngine) ProfileRecordsReach(
-	ctx context.Context,
-	sessionID string,
-	profileID string,
-	topology recordrelations.Topology,
-) (recordrelations.Reach, bool) {
-	if p == nil {
-		return recordrelations.Reach{}, false
-	}
-	source, ok := p.boundary.(interface {
-		ProfileRecordsReach(context.Context, string, string, recordrelations.Topology) (recordrelations.Reach, bool)
-	})
-	if !ok {
-		return recordrelations.Reach{}, false
-	}
-	return source.ProfileRecordsReach(ctx, sessionID, profileID, topology)
+	return source.CommandAuthority(ctx, profileID)
 }
 
 // RecordsReach is the profile's records reach under the denied and asked kinds.
 func (p *ProfilePolicyEngine) RecordsReach(
 	ctx context.Context,
 	sessionID, profileID string,
+	scope recordrelations.CommandScope,
 	denied, asked map[recordrelations.Kind]bool,
 	topology recordrelations.Topology,
 ) (recordrelations.Reach, bool) {
@@ -55,37 +37,37 @@ func (p *ProfilePolicyEngine) RecordsReach(
 		return recordrelations.Reach{}, false
 	}
 	source, ok := p.boundary.(interface {
-		RecordsReach(context.Context, string, string, map[recordrelations.Kind]bool, map[recordrelations.Kind]bool, recordrelations.Topology) (recordrelations.Reach, bool)
+		RecordsReach(context.Context, string, string, recordrelations.CommandScope, map[recordrelations.Kind]bool, map[recordrelations.Kind]bool, recordrelations.Topology) (recordrelations.Reach, bool)
 	})
 	if !ok {
 		return recordrelations.Reach{}, false
 	}
-	return source.RecordsReach(ctx, sessionID, profileID, denied, asked, topology)
+	return source.RecordsReach(ctx, sessionID, profileID, scope, denied, asked, topology)
 }
 
 // TurnRecordsReach withholds host records: a profile alone names no approval rules.
-func (p *ProfilePolicyEngine) TurnRecordsReach(context.Context, string, hitl.ActionScope) (recordrelations.Reach, error) {
+func (p *ProfilePolicyEngine) TurnRecordsReach(context.Context, string, recordrelations.CommandScope, hitl.ActionScope) (recordrelations.Reach, error) {
 	return recordrelations.Reach{}, recordrelations.ErrUnavailable
 }
 
 // FreezeCommandProfile captures the same complete effective profile for effect
 // declarations and operation visibility, including session worker overlays.
-func (p *ProfilePolicyEngine) FreezeCommandProfile(ctx context.Context, profileID string) (context.Context, toolcontract.CommandEffects, error) {
+func (p *ProfilePolicyEngine) FreezeCommandProfile(ctx context.Context, profileID string) (context.Context, sandbox.CommandAuthority, error) {
 	if p == nil {
-		return ctx, 0, fmt.Errorf("command profile policy required")
+		return ctx, sandbox.CommandAuthority{}, fmt.Errorf("command profile policy required")
 	}
 	snapshots, ok := p.boundary.(interface {
 		WithToolProfileSnapshot(context.Context, string) (context.Context, error)
 	})
 	if !ok {
-		return ctx, 0, fmt.Errorf("command profile snapshot boundary required")
+		return ctx, sandbox.CommandAuthority{}, fmt.Errorf("command profile snapshot boundary required")
 	}
 	frozen, err := snapshots.WithToolProfileSnapshot(ctx, profileID)
 	if err != nil {
-		return ctx, 0, err
+		return ctx, sandbox.CommandAuthority{}, err
 	}
-	effects, err := p.CommandEffects(frozen, profileID)
-	return frozen, effects, err
+	authority, err := p.CommandAuthority(frozen, profileID)
+	return frozen, authority, err
 }
 
 // CommandOperationAllowed retains host and profile exclusions for a native

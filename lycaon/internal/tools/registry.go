@@ -286,6 +286,17 @@ type EmittedRecordPin struct {
 	Pipe     any
 }
 
+// RecordsOnly reports an invocation whose programs reach host records and skill
+// files and nothing else.
+func (s InvocationSource) RecordsOnly() bool {
+	return s.CommandScope == recordrelations.CommandScopeRecords
+}
+
+// Rootless reports an invocation in a project without a folder.
+func (s InvocationSource) Rootless() bool {
+	return len(s.Roots) == 0 && strings.TrimSpace(s.WorkerBranchRoot) == ""
+}
+
 // InvocationSource carries the source workspace and mutation services.
 type InvocationSource struct {
 	// AskMode is the root authority captured for the model round.
@@ -309,6 +320,9 @@ type InvocationSource struct {
 	// resolution refuses writes and its processes may write only the session
 	// scratch. A reviewer reads its sealed subject's view this way.
 	ReadOnly bool
+	// CommandScope limits what this invocation's programs reach. Path
+	// resolution, jobs and program dispatch refuse everything outside it.
+	CommandScope recordrelations.CommandScope
 	// RecordViewProcess durably names a process started in the worker's view, so recovery can settle it.
 	RecordViewProcess func(pid int) error
 	// WorkerViewBoundary reads what a process of this worker must not reach, as of its launch.

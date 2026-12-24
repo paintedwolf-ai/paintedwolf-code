@@ -26,7 +26,6 @@ type programFrameFacts struct {
 	identity    tools.InvocationIdentity
 	roots       map[string]programRoot
 	workerRoot  string
-	scratch     string
 	databaseDir string
 	databases   *workspace.Frame
 	surfaceID   string
@@ -75,12 +74,10 @@ func FreezeProgramFrame(ctx context.Context, parent toolcontract.OperationInvoca
 		}
 	}()
 	lifetime.facts = programFrameFacts{parent: parent, identity: tc.Identity, roots: map[string]programRoot{}, workerRoot: tc.Source.WorkerBranchRoot, surfaceID: tc.Turn.TurnSurfaceID}
-	if parent.Scope.RootID == "" && len(tc.Source.Roots) == 0 && tc.Source.WorkerBranchRoot == "" {
+	if parent.Scope.RootID == "" && tc.Source.Rootless() {
 		if dbDir := canonicalVirtualDatabaseDir(tc); dbDir != "" && parent.Scope.Directory == dbDir {
 			lifetime.facts.databaseDir = dbDir
 			lifetime.facts.databases = tc.Host.Databases
-		} else if tc.Files.ResolveProtectedAttachment != nil && tc.Host.SessionScratchDir != "" {
-			lifetime.facts.scratch = tc.Host.SessionScratchDir
 		}
 	}
 	frame := ProgramFrame{lifetime: lifetime}
@@ -118,13 +115,6 @@ func (f ProgramFrame) validateScope(scope toolcontract.OperationScope, tc tools.
 	}
 	if scope.Kind == toolcontract.SessionOperationScope {
 		return nil
-	}
-	if scratch := f.lifetime.facts.scratch; scratch != "" {
-		if scope.RootID == "" && scope.BranchID == "" && tc.Host.SessionScratchDir == scratch &&
-			confine.WithinSessionDirectory(scope.Directory, scratch) {
-			return nil
-		}
-		return fmt.Errorf("program scratch directory changed")
 	}
 	if dbDir := f.lifetime.facts.databaseDir; dbDir != "" {
 		if scope.RootID == "" && scope.BranchID == "" &&

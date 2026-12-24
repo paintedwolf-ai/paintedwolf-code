@@ -135,9 +135,12 @@ func NewProgramPaths(ctx context.Context, boundary *sandbox.Boundary, tc tools.T
 		return nil, err
 	}
 	tc.Source.Roots = append([]projectroot.RootRef(nil), tc.Source.Roots...)
-	p := &ProgramPaths{boundary: boundary, context: tc, specs: facts.specs, argumentLimit: facts.argumentLimit, outputLimit: facts.outputLimit, rootParents: rootParentChains(actionRootPaths(tc))}
+	p := &ProgramPaths{boundary: boundary, context: tc, specs: facts.specs, argumentLimit: facts.argumentLimit, outputLimit: facts.outputLimit}
+	if !tc.Source.RecordsOnly() {
+		p.rootParents = rootParentChains(actionRootPaths(tc))
+	}
 	if cwd == "" {
-		if len(tc.Source.Roots) == 0 && tc.Host.Databases != nil {
+		if (len(tc.Source.Roots) == 0 || tc.Source.RecordsOnly()) && tc.Host.Databases != nil {
 			cwd = DatabaseDir(tc)
 		} else {
 			cwd = "."
@@ -230,7 +233,7 @@ func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, obs
 	if IsNullOperand(operand) {
 		return BoundPath{Null: true}, nil
 	}
-	if spill, ok := p.spillReference(operand); ok && !write && spillExists(spill) {
+	if spill, ok := p.spillReference(operand); ok && !write && !p.context.Source.RecordsOnly() && spillExists(spill) {
 		operand = spill
 	}
 	addressed := operand
@@ -249,7 +252,7 @@ func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, obs
 	modelPath := p.rootAddress(addressed)
 	if write {
 		resolved, err = resolveMutationScope(ctx, p.boundary, p.context, modelPath)
-	} else if observeEntry != nil {
+	} else if observeEntry != nil && !p.context.Source.RecordsOnly() {
 		if reject := tools.ValidateAttachedRootsForAction(actionRootPaths(p.context)); reject != nil {
 			return BoundPath{}, reject
 		}

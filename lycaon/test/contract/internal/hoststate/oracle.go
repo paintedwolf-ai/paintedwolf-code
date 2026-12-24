@@ -546,6 +546,7 @@ func FreezeTurnAuthorityWithResources(
 			ProfileID:        prompts.CoordinatorProfileID,
 			SurfaceID:        resolvedSurfaceID,
 			ProjectRootCount: state.RootCount,
+			Rootless:         state.RootCount == 0,
 			RecordsDatabase:  recordsOperand,
 		}
 		progReach, rErr := bundle.programReach(ctx, filter)

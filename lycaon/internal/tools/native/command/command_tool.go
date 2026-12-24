@@ -47,12 +47,6 @@ func CaptureInvocation(args map[string]any) bool {
 
 // Run executes a v1 program through the program entry, or one retained capture.
 func (t *CommandTool) Run(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-	if tctx.Source.AskMode {
-		if reject := tools.AskModeCommandFieldReject("command", args); reject != nil {
-			return "", reject
-		}
-		tctx.Source.ReadOnly = true
-	}
 	if _, _, err := objective.ValidateCommandArgs(args); err != nil {
 		return "", err
 	}
@@ -75,6 +69,10 @@ func (t *CommandTool) Run(ctx context.Context, args map[string]any, tctx tools.T
 			t.Programs.FailureTracker = t.FailureTracker
 		}
 		return t.Programs.Run(ctx, "command", args, tctx)
+	}
+	tctx, err := t.Programs.bindCallAuthority(ctx, "command", args, tctx)
+	if err != nil {
+		return "", err
 	}
 	res, outcome, err := t.confined().Run(ctx, args, tctx)
 	if err != nil {

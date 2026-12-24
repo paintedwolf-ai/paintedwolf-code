@@ -201,7 +201,7 @@ func ResolveCoordinatorTurnAuthority(ctx context.Context, spec CoordinatorTurnSp
 		return ActorAuthority{}, err
 	}
 	metas, surfaceID := turn.Metas, turn.SurfaceID
-	filter := platform.ToolFilter{ProfileID: prompts.CoordinatorProfileID, SurfaceID: surfaceID, ProjectRootCount: spec.RootCount, RecordsDatabase: recordsOperand}
+	filter := platform.ToolFilter{ProfileID: prompts.CoordinatorProfileID, SurfaceID: surfaceID, ProjectRootCount: spec.RootCount, Rootless: spec.RootCount == 0, RecordsDatabase: recordsOperand}
 	progReach, err := exec.Metadata.ProgramReach(ctx, filter)
 	if err != nil {
 		return ActorAuthority{}, err
@@ -279,7 +279,7 @@ func ResolveWorkerAuthorityForSession(
 		return ActorAuthority{}, err
 	}
 	metas := turn.Metas
-	filter := platform.ToolFilter{ProfileID: target.ToolProfile, ProjectRootCount: rc, RecordsDatabase: recordsOperand}
+	filter := platform.ToolFilter{ProfileID: target.ToolProfile, ProjectRootCount: rc, Rootless: rc == 0, RecordsDatabase: recordsOperand}
 	progReach, err := exec.Metadata.ProgramReach(ctx, filter)
 	if err != nil {
 		return ActorAuthority{}, err

@@ -8,22 +8,14 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// ProfileRecordsReach computes the pinned effective record reach for
-// session/profile without caller-supplied approval rule overrides.
-func (b *Boundary) ProfileRecordsReach(
-	ctx context.Context,
-	session, profile string,
-	topology recordrelations.Topology,
-) (recordrelations.Reach, bool) {
-	return b.RecordsReach(ctx, session, profile, nil, nil, topology)
-}
-
 // RecordsReach computes the pinned effective record reach for session/profile
 // from the intersection of the live and frozen profile (so neither can widen
-// access lost by the other), further tightened by denied/asked record-kind rules.
+// access lost by the other), further tightened by the invocation's own command
+// scope and denied/asked record-kind rules.
 func (b *Boundary) RecordsReach(
 	ctx context.Context,
 	session, profile string,
+	scope recordrelations.CommandScope,
 	denied, asked map[recordrelations.Kind]bool,
 	topology recordrelations.Topology,
 ) (recordrelations.Reach, bool) {
@@ -31,14 +23,15 @@ func (b *Boundary) RecordsReach(
 	if !ok {
 		return recordrelations.Reach{}, false
 	}
-	return ProfileReach(live, frozen, denied, asked, topology), true
+	return ProfileReach(live, frozen, scope, denied, asked, topology), true
 }
 
 // ProfileReach is what a profile may read of the host records under the denied
-// and asked kinds. A frozen profile only narrows the live one.
+// and asked kinds. A frozen profile and a command scope only narrow the live one.
 func ProfileReach(
 	live ToolProfile,
 	frozen *ToolProfile,
+	scope recordrelations.CommandScope,
 	denied, asked map[recordrelations.Kind]bool,
 	topology recordrelations.Topology,
 ) recordrelations.Reach {
@@ -71,7 +64,7 @@ func ProfileReach(
 		}
 	}
 
-	scope := live.CommandScope
+	scope = scope.Narrow(live.CommandScope)
 	rootRelations := slices.Clone(live.RootRelations)
 	if frozen != nil {
 		if frozen.CommandScope == recordrelations.CommandScopeRecords {

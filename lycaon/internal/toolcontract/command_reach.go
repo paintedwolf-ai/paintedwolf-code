@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"slices"
 	"sync"
+
+	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
 // Reach marks represent command effect axes and profile operation exclusions in
@@ -15,6 +17,8 @@ const (
 	ReachCommandExternalExecSelector = "command_external_exec_selector"
 	ReachCommandNetworkEgress        = "command_network_egress"
 	ReachCommandDeniedPrefix         = "command_denied:"
+	// ReachCommandRecordsOnly leaves only the forms a reader of host records runs.
+	ReachCommandRecordsOnly = "command_records_only"
 )
 
 // ReachCommandMarks returns every synthetic command effect-axis mark.
@@ -246,6 +250,9 @@ func (t *CommandReach) Reachable(name string, held map[string]bool) bool {
 			continue
 		}
 		if t.formDenied(form, held) {
+			continue
+		}
+		if _, records := recordrelations.LookupRecordsCommandForm(form); held[ReachCommandRecordsOnly] && !records {
 			continue
 		}
 		if spec, found := t.specs[form]; found && specAllowsEffects(spec, allowed) {

@@ -25,11 +25,11 @@ func (p *ProfilePolicyEngine) evaluateNativeOperation(ctx context.Context, profi
 	}
 	code := policycode.CommandOperationNotAllowed
 	if allowed {
-		effects, err := p.CommandEffects(ctx, profileID)
+		authority, err := p.CommandAuthority(ctx, profileID)
 		if err != nil {
 			return nil, err
 		}
-		if effects.Allows(bound.Effects()) {
+		if authority.Effects.Allows(bound.Effects()) {
 			return &platform.PolicyDecision{Allowed: true}, nil
 		}
 		code = policycode.CommandEffectNotAllowed

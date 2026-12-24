@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 )
 
 // ProgramInterrupter is the receipt owner's host-loss reconciliation.
@@ -117,6 +118,9 @@ type runSupervision struct {
 }
 
 func (s runSupervision) StartJob(ctx context.Context, invocation toolcontract.OperationInvocation, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.StartedJob, error) {
+	if s.run.tc.Source.RecordsOnly() {
+		return commandprogram.StartedJob{}, recordaccess.OutsideRecords(s.run.tc, "&")
+	}
 	return s.ProgramSupervisor.StartJob(ctx, invocation, jobCommandLine(s.run.sourceText(invocation.SourceUnitID), invocation.Span), run)
 }
 

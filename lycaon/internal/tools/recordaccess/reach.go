@@ -5,7 +5,9 @@ import (
 	"context"
 
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -15,7 +17,7 @@ var ErrUnavailable = recordrelations.ErrUnavailable
 
 // Profiles narrows record kinds by the invocation's effective profile.
 type Profiles interface {
-	RecordsReach(ctx context.Context, sessionID, profileID string, denied, asked map[recordrelations.Kind]bool, top recordrelations.Topology) (recordrelations.Reach, bool)
+	RecordsReach(ctx context.Context, sessionID, profileID string, scope recordrelations.CommandScope, denied, asked map[recordrelations.Kind]bool, top recordrelations.Topology) (recordrelations.Reach, bool)
 }
 
 // KindRules is what the approval rules in scope say about each record kind.
@@ -61,9 +63,22 @@ func Reach(ctx context.Context, tc tools.ToolContext, profiles Profiles) (record
 	if err != nil {
 		return recordrelations.Reach{}, err
 	}
-	reach, ok := profiles.RecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), denied, asked, Topology(tc))
+	reach, ok := profiles.RecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), tc.Source.CommandScope, denied, asked, Topology(tc))
 	if !ok {
 		return recordrelations.Reach{}, ErrUnavailable
 	}
 	return reach, nil
+}
+
+// OutsideRecords refuses request, a part of a program whose reader reaches only
+// host records and skill files.
+func OutsideRecords(tc tools.ToolContext, request string) *toolrejection.ToolReject {
+	return &toolrejection.ToolReject{
+		Code: policycode.CommandRecordsNotAvailable,
+		Data: map[string]any{
+			"records_outside": request,
+			"records_reader":  recordrelations.Reach{Topology: Topology(tc)}.ReaderRole(),
+		},
+		NoFallback: true,
+	}
 }
