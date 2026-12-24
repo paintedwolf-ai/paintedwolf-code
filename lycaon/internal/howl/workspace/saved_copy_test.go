@@ -145,6 +145,16 @@ func TestCopyAndWriteExcludeEachOther(t *testing.T) {
 	}()
 	free()
 	testutil.FailErr(t, "write after a copy", <-acquired)
+
+	free, err = claimFile(t.Context(), filepath.Join(chat, ledgerName), true)
+	testutil.FailErr(t, "ledger copy in progress", err)
+	defer free()
+	for mode, want := range map[string]error{"ro": nil, "rw": context.Canceled, "rwc": context.Canceled} {
+		ran := false
+		if err := d.inTurn(canceled, mode, func() error { ran = true; return nil }); !errors.Is(err, want) || ran != (want == nil) {
+			t.Errorf("%s during a copy of the ledger: ran %t, %v", mode, ran, err)
+		}
+	}
 }
 
 func TestCopyKeepsDamagedFiles(t *testing.T) {
