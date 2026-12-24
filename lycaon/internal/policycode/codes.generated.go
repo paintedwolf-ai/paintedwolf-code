@@ -338,6 +338,7 @@ var (
 	PageNotRunning                              = Code{"PAGE_NOT_RUNNING", api.ToolResultUiVisibilityBenign}
 	PendingUserInputTaskForbidden               = Code{"PENDING_USER_INPUT_TASK_FORBIDDEN", api.ToolResultUiVisibilityBenign}
 	PlanFinalItemCoverage                       = Code{"PLAN_FINAL_ITEM_COVERAGE", api.ToolResultUiVisibilityBenign}
+	PlanMoveUnfinished                          = Code{"PLAN_MOVE_UNFINISHED", api.ToolResultUiVisibilityNormal}
 	PlanOutcomeCoverage                         = Code{"PLAN_OUTCOME_COVERAGE", api.ToolResultUiVisibilityBenign}
 	PolicyContextChanged                        = Code{"POLICY_CONTEXT_CHANGED", api.ToolResultUiVisibilityBenign}
 	PolicyContextUnavailable                    = Code{"POLICY_CONTEXT_UNAVAILABLE", api.ToolResultUiVisibilityBenign}

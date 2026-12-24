@@ -350,6 +350,9 @@ const (
 	// ApiErrorCodeBlueprintPathTaken a blueprint already exists at the minted
 	// path; create never replaces
 	ApiErrorCodeBlueprintPathTaken ApiErrorCode = "blueprint_path_taken"
+	// ApiErrorCodeBlueprintMoveUnfinished the plan could not finish moving to its
+	// new path; every later use tries again
+	ApiErrorCodeBlueprintMoveUnfinished ApiErrorCode = "blueprint_move_unfinished"
 	// ApiErrorCodeBlueprintRunActive blueprint delete refused while a workflow run
 	// is bound to it
 	ApiErrorCodeBlueprintRunActive ApiErrorCode = "blueprint_run_active"
@@ -1186,6 +1189,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeBlueprintNotEditable,
 	ApiErrorCodeBlueprintNotFound,
 	ApiErrorCodeBlueprintPathTaken,
+	ApiErrorCodeBlueprintMoveUnfinished,
 	ApiErrorCodeBlueprintRunActive,
 	ApiErrorCodeDetectionPackNotRemovable,
 	ApiErrorCodeDetectionPackIdCollision,
@@ -2106,6 +2110,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeBlueprintNotDraft,
 		ApiErrorCodeBlueprintNotEditable,
 		ApiErrorCodeBlueprintPathTaken,
+		ApiErrorCodeBlueprintMoveUnfinished,
 		ApiErrorCodeBlueprintRunActive,
 		ApiErrorCodeDetectionPackNotRemovable,
 		ApiErrorCodeDetectionPackIdCollision,

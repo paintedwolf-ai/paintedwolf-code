@@ -10,6 +10,10 @@ const (
 	// NoticeActionOpenAiProviders navigates to Settings → AI providers so the
 	// user can reconfigure or select a different model.
 	NoticeActionOpenAiProviders NoticeAction = "open_ai_providers"
+	// NoticeActionShowInFileManager shows the project file named by
+	// details.reveal_path in the desktop's file manager; offered only where the
+	// desktop can.
+	NoticeActionShowInFileManager NoticeAction = "show_in_file_manager"
 	// NoticeActionRetryContributionFrame re-fetches the active contribution frame
 	// from the host.
 	NoticeActionRetryContributionFrame NoticeAction = "retry_contribution_frame"
@@ -26,6 +30,7 @@ const (
 
 var allNoticeActionValues = []NoticeAction{
 	NoticeActionOpenAiProviders,
+	NoticeActionShowInFileManager,
 	NoticeActionRetryContributionFrame,
 	NoticeActionPromptRetry,
 	NoticeActionPromptKeepGoing,

@@ -167,6 +167,7 @@ export const API_ERROR_CODE_GROUPS = {
   blueprint_not_editable: [],
   blueprint_not_found: [],
   blueprint_path_taken: [],
+  blueprint_move_unfinished: [],
   blueprint_run_active: [],
   detection_pack_not_removable: [],
   detection_pack_id_collision: [],

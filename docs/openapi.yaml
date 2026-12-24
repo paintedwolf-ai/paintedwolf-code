@@ -31481,6 +31481,7 @@ components:
         - blueprint_not_editable
         - blueprint_not_found
         - blueprint_path_taken
+        - blueprint_move_unfinished
         - blueprint_run_active
         - detection_pack_not_removable
         - detection_pack_id_collision
@@ -31754,6 +31755,7 @@ components:
       type: string
       enum:
         - open_ai_providers
+        - show_in_file_manager
         - retry_contribution_frame
         - prompt_retry
         - prompt_keep_going
