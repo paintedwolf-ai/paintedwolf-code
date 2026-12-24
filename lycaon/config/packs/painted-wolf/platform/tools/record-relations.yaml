@@ -329,6 +329,8 @@ relations:
         - { store: main, table: worker_messages, contract: transactional }
         - { store: main, table: worker_message_replies, contract: transactional }
         - { store: main, table: worker_reply_requests, contract: transactional }
+        - { store: main, table: worker_results, contract: transactional }
+        - { store: main, table: workers, contract: transactional }
         - { store: main, table: worker_jobs, contract: transactional }
       keys:
         - { columns: [worker_id, round], stability: stable, disclosure: retained }

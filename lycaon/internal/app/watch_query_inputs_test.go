@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -27,8 +28,9 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// tableReads collects the host store tables that statements read while it is
-// on. SQLite names every table a statement reads when it compiles it.
+// tableReads collects the host store tables that the test's own statements read
+// while it is on. SQLite names every table a statement reads when it compiles
+// it, on the goroutine that asked; the app's other work compiles on its own.
 type tableReads struct {
 	mu     sync.Mutex
 	on     bool
@@ -42,7 +44,7 @@ func (r *tableReads) observe(t *testing.T, databasePath string) {
 			return nil
 		}
 		return conn.(sqlite.AuthorizerRegisterer).RegisterAuthorizer(func(action sqlite.AuthorizerActionCode, table, _, _, _ string) sqlite.AuthorizerReturnCode {
-			if action == sqlite.AuthRead {
+			if action == sqlite.AuthRead && calledByThisTest() {
 				r.mu.Lock()
 				if r.on {
 					r.tables[table] = true
@@ -52,6 +54,20 @@ func (r *tableReads) observe(t *testing.T, databasePath string) {
 			return sqlite.AuthorizerOK
 		})
 	})
+}
+
+func calledByThisTest() bool {
+	pcs := make([]uintptr, 256)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(1, pcs)])
+	for {
+		frame, more := frames.Next()
+		if strings.HasSuffix(frame.Function, ".TestWatchedRelationsDeclareTheTablesTheyRead") {
+			return true
+		}
+		if !more {
+			return false
+		}
+	}
 }
 
 func (r *tableReads) set(on bool) {
@@ -117,7 +133,14 @@ func TestWatchedRelationsDeclareTheTablesTheyRead(t *testing.T) {
 			declared[input.Table] = true
 			transactional = transactional || input.Contract == recordrelations.WatchContractTransactional
 		}
-		if transactional && len(rows) == 0 {
+		if !transactional {
+			// The store's own events announce its changes.
+			continue
+		}
+		if len(reads.tables) == 0 {
+			t.Errorf("%s: its reader compiled no statement here", relation.Name)
+		}
+		if len(rows) == 0 {
 			t.Errorf("%s: no rows; its reader did not reach everything it reads", relation.Name)
 		}
 		for _, table := range slices.Sorted(maps.Keys(reads.tables)) {
@@ -163,7 +186,7 @@ func seedWatchedRows(t *testing.T, app *ServeApp, sess *wire.Session, root strin
 		VALUES ('watched-next', ?1, ?2, 'watched-child', 'implementer', 'waiting', '', '', ?3)`, sess.ProjectID, sess.ID, at)
 	exec(`INSERT INTO worker_rounds (worker_id, ordinal, job_id, execution_target, operation_id, created_at, brief)
 		VALUES ('worker-watched-job', 2, 'watched-next', 'local', 'round-watched-next', ?1, 'work')`, at)
-	exec(`INSERT INTO worker_decisions (child_session_id, job_id, decision_json, created_at) VALUES ('watched-child', 'watched-next', '{"decision_id":"d-1","question":"which?"}', ?1)`, at)
+	exec(`INSERT INTO worker_decisions (child_session_id, job_id, decision_json, created_at) VALUES ('watched-child', 'watched-next', '{"decision_id":"d-1","worker_id":"watched-next","child_session_id":"watched-child","question":"which?"}', ?1)`, at)
 	for seq, role := range []string{"coordinator", "worker"} {
 		exec(`INSERT INTO worker_messages (id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal, body, needs_reply, operation_id, created_at)
 			VALUES ('watched-message-' || ?1, 'worker-watched-job', ?1, ?2, 'sender', ?3, 2, 'text', 0, 'message-' || ?1, ?4)`,
