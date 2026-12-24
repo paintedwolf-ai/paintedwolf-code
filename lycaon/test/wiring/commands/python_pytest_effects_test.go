@@ -23,9 +23,9 @@ func TestPytestReportsWhatItChanged(t *testing.T) {
 		{name: "reads", body: "    assert open('data.txt').read() == 'v1'\n"},
 		{name: "writes", body: "    open('writes.txt', 'w').write('x')\n", effects: 1, saved: true},
 		{name: "discarded", body: "    open('discarded.txt', 'w').write('x')\n    assert False\n", status: 1},
-		{name: "scratch", body: "    open(os.environ['scratch'] + '/left.txt', 'w').write('x')\n    assert False\n", status: 1, effects: 1},
+		{name: "scratch", body: "    open(tempfile.gettempdir() + '/left.txt', 'w').write('x')\n    assert False\n", status: 1, effects: 1},
 	} {
-		run.seed(t, "test_"+tc.name+".py", "import os\ndef test_it():\n"+tc.body)
+		run.seed(t, "test_"+tc.name+".py", "import tempfile\ndef test_it():\n"+tc.body)
 		run.script.Steps = append(run.script.Steps, wiring.CitableStep{Command: "pytest -q test_" + tc.name + ".py"})
 		promptAnsweringCards(t, session, "run the "+tc.name+" test")
 		got := session.outcome(t, "call-"+string(rune('b'+i)))
