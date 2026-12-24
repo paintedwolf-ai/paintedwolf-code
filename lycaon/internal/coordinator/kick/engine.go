@@ -258,10 +258,6 @@ func (k *KickEngine) RenderPendingNudgeParts(
 	if item == nil {
 		return RenderedKick{}, 0, false, nil
 	}
-	if item.observed() {
-		queue.dropStaged(item)
-		return RenderedKick{}, 0, false, nil
-	}
 	if !item.deferred {
 		if item.nudge == "" {
 			return RenderedKick{}, item.lease, false, nil

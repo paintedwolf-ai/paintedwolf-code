@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -177,7 +178,18 @@ func TestQuietStagesScheduleNoRefusalNotice(t *testing.T) {
 	}
 }
 
-func TestStoppedJobCompletionCountsRefusalsNothingShowed(t *testing.T) {
+// lastEnd keeps the end a job was recorded with.
+type lastEnd struct {
+	processruns.Recorder
+	end processruns.End
+}
+
+func (l *lastEnd) End(ctx context.Context, run processruns.Run, end processruns.End) (bool, error) {
+	l.end = end
+	return l.Recorder.End(ctx, run, end)
+}
+
+func TestStoppedJobRecordCountsRefusalsNothingShowed(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		refuse  bool
@@ -187,8 +199,8 @@ func TestStoppedJobCompletionCountsRefusalsNothingShowed(t *testing.T) {
 		{"quiet", false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			completions := make(chan Completion, 1)
-			r := NewRegistry(DefaultConfig(), Hooks{Complete: func(_ context.Context, completion Completion) { completions <- completion }})
+			completions, runs := make(chan Completion, 1), &lastEnd{Recorder: processruns.Discard}
+			r := NewRegistry(DefaultConfig(), Hooks{Runs: runs, Complete: func(_ context.Context, completion Completion) { completions <- completion }})
 			handle, _ := runningProgram(t, r, ProgramHistory{Boundary: confine.Boundary{Applied: true}})
 			lease := &recordingLease{}
 			settle := r.AttachProgramStage(t.Context(), "session", handle, appliedStage(lease))
@@ -202,8 +214,8 @@ func TestStoppedJobCompletionCountsRefusalsNothingShowed(t *testing.T) {
 			_, err := r.Lifecycle.Stop("session", handle, TerminationStoppedByAgent)
 			testutil.FailErr(t, "stop program job", err)
 			completion := <-completions
-			if completion.TerminationReason != TerminationStoppedByAgent || completion.UnshownRefusals != tc.unshown {
-				t.Fatalf("completion termination=%s unshown=%d, want stopped_by_agent/%d", completion.TerminationReason, completion.UnshownRefusals, tc.unshown)
+			if completion.TerminationReason != TerminationStoppedByAgent || runs.end.UnshownRefusals != tc.unshown {
+				t.Fatalf("completion termination=%s unshown=%d, want stopped_by_agent/%d", completion.TerminationReason, runs.end.UnshownRefusals, tc.unshown)
 			}
 		})
 	}

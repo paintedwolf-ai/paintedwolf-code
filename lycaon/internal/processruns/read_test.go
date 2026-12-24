@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/processruns"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -57,7 +58,7 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 						Handle: handle, SessionID: "session", Mode: mode, Command: "make " + handle, StartedAt: started, Running: true,
 					})
 					testutil.FailErr(t, "record start", err)
-					task := processruns.Task{ID: handle, State: processruns.TaskRunning, CurrentAttempt: 1}
+					task := processruns.Task{ID: handle, State: questionledgers.TaskRunning, CurrentAttempt: 1}
 					detail := processruns.Details{ID: handle, Incarnation: "boot-1", Mode: mode, Command: "make " + handle, StartedAt: started}
 					if tracked {
 						known := processruns.Live{Refusals: 5}
@@ -78,7 +79,7 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 							known.End = &final
 							live[handle] = known
 						}
-						task.State, task.SubState, task.Outcome, task.Reason = processruns.TaskDone, final.SubState, final.Outcome, final.Reason
+						task.State, task.SubState, task.Outcome, task.Reason = questionledgers.TaskDone, final.SubState, final.Outcome, final.Reason
 						detail.EndedAt, detail.Refusals = new(final.At), new(2)
 						detail.ExitCode, detail.Signal, detail.Reason, detail.Failure = final.ExitCode, final.Signal, final.Reason, final.Failure
 					}
@@ -117,7 +118,7 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 		INSERT INTO process_runs (handle, attempt, session_id, incarnation, mode, command, started_at, phase)
 		SELECT handle, 2, session_id, 'boot-2', mode, command, started_at, 'running' FROM process_runs WHERE handle = 'run-05'`)
 	testutil.FailErr(t, "record second attempt", err)
-	wantTasks[4] = processruns.Task{ID: "run-05", State: processruns.TaskRunning, CurrentAttempt: 2}
+	wantTasks[4] = processruns.Task{ID: "run-05", State: questionledgers.TaskRunning, CurrentAttempt: 2}
 	wantDetails[4] = processruns.Details{ID: "run-05", Incarnation: "boot-2", Mode: "background", Command: "make run-05", StartedAt: wantDetails[4].StartedAt}
 	check("second attempt")
 
@@ -127,8 +128,8 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 	for i, task := range inTransaction(t, database, func(tx *sql.Tx) ([]processruns.Task, error) {
 		return processruns.Tasks(t.Context(), tx, "session", nil)
 	}) {
-		unrecorded := wantTasks[i].State == processruns.TaskRunning || live[task.ID].End != nil
-		if task.State != processruns.TaskDone || unrecorded != (task.Outcome == processruns.OutcomeLost) {
+		unrecorded := wantTasks[i].State == questionledgers.TaskRunning || live[task.ID].End != nil
+		if task.State != questionledgers.TaskDone || unrecorded != (task.Outcome == processruns.OutcomeLost) {
 			t.Fatalf("after a restart %+v, want it lost: %t", task, unrecorded)
 		}
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/processruns"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/timelayout"
 )
@@ -103,7 +104,7 @@ func (s Source) notRetained(ctx context.Context, req recordrelations.Request, re
 	wanted := pinned(req, "task_id")
 	gone := recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory}
 	for _, task := range tasks {
-		if task.State != processruns.TaskDone || task.SubState == processruns.SubStateUnavailable ||
+		if task.State != questionledgers.TaskDone || task.SubState == processruns.SubStateUnavailable ||
 			slices.Contains(retained, task.ID) || len(wanted) > 0 && !slices.Contains(wanted, task.ID) {
 			continue
 		}
