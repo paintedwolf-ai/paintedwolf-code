@@ -105,7 +105,7 @@ func outputGaps(req recordrelations.Request, task bgprocess.OutputTask) []record
 	if oneNumber {
 		number, fromNumber = one-1, true
 	}
-	if fromNumber {
+	if fromNumber && number > 0 {
 		// What has no number yet comes with a later one.
 		last = task.End
 	}
@@ -115,6 +115,8 @@ func outputGaps(req recordrelations.Request, task bgprocess.OutputTask) []record
 	if start, one := req.Equal["offset"].(int64); one {
 		first, last = max(first, start), min(last, start+1)
 	}
+	// A bound may lie before the first byte, where nothing can be missing.
+	first = max(first, 0)
 	dropped, kept := task.Head, task.Held
 	if fromNumber && number >= int64(task.Evicted) { //nolint:gosec // A count of chunks fits.
 		dropped = 0
