@@ -2,6 +2,7 @@ package linuxsandbox
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -58,17 +59,18 @@ func newCreationFloors(fs Filesystem) creationFloors {
 	return f
 }
 
-// mayRefuseCreate reports whether creating an entry named base could be
-// refused. An entry is refused only where it would be a protected location, a
-// protected name, or below a protected location. The first two end in a
-// sensitive name. The last needs that location to exist as a directory: one
-// that existed at launch is covered by a read-only or empty mount, which the
-// kernel refuses to create in except where a grant restores a subtree, which
-// the floors admit too; and one that did not can come to exist only by
-// creating, linking or moving an entry with its name, which the floors decide.
-// So any other name is created as the caller asked.
-func (f creationFloors) mayRefuseCreate(base string) bool {
-	return f.sensitive[strings.ToLower(base)]
+// mayRefuse reports whether a change to the entry base of the directory dir
+// could be refused: the entry would be a protected location or carry a
+// protected name, both of which end in a sensitive name, or dir is at or below
+// a protected location. A mount covers such a dir only if it existed at launch;
+// one that another process has created since is held here. Any other entry is
+// changed as the caller asked.
+func (f creationFloors) mayRefuse(dir, base string) bool {
+	if f.sensitive[strings.ToLower(base)] {
+		return true
+	}
+	dir = strings.TrimSuffix(dir, " (deleted)")
+	return slices.ContainsFunc(f.protected, func(p string) bool { return atOrUnderFold(dir, p) })
 }
 
 // creation is one name a call would create, link, or move.
