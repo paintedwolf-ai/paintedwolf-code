@@ -66,7 +66,7 @@ func compact(f File, src []byte, syn Syntax) (*unit, error) {
 		u.first[v.Parent] = i
 	}
 	u.readLoss(syn.Unread)
-	u.generated = f.Generated || u.hasGeneratorDirective()
+	u.generated = f.Generated || commentReader{u}.hasGeneratorDirective()
 	return u, nil
 }
 

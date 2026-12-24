@@ -56,22 +56,25 @@ func (u *unit) formSite(i int) bool {
 			return false
 		}
 	}
-	return callform.IsCall(u.file.Lang, u, i)
+	return callform.IsCall(u.file.Lang, formTree{u}, i)
 }
 
-// These methods make a unit a callform.Tree.
+// formTree is a unit as a callform.Tree.
+type formTree struct{ *unit }
 
-func (u *unit) Kind(i int) string { return u.nodes[i].Kind }
-func (u *unit) Parent(i int) int  { return u.nodes[i].Parent }
-func (u *unit) First(i int) int   { return u.first[i] }
-func (u *unit) Next(i int) int    { return u.next[i] }
-func (u *unit) Text(i int) string { return u.raw(i) }
+func (u formTree) Kind(i int) string { return u.nodes[i].Kind }
+func (u formTree) Parent(i int) int  { return u.nodes[i].Parent }
+func (u formTree) First(i int) int   { return u.first[i] }
+func (u formTree) Next(i int) int    { return u.next[i] }
+func (u formTree) Text(i int) string { return u.raw(i) }
 
-func (u *unit) quoted(i int) bool { return callform.Quoted(u, i) }
+func (u *unit) quoted(i int) bool { return callform.Quoted(formTree{u}, i) }
 
-func (u *unit) recursiveBinding(i int) bool { return callform.RecursiveBinding(u.file.Lang, u, i) }
+func (u *unit) recursiveBinding(i int) bool {
+	return callform.RecursiveBinding(u.file.Lang, formTree{u}, i)
+}
 
-func (u *unit) formHead(i int) string { return callform.Head(u.file.Lang, u, i) }
+func (u *unit) formHead(i int) string { return callform.Head(u.file.Lang, formTree{u}, i) }
 
 func (d *document) formDefinition(i int, tag Declaration) (Declaration, bool) {
 	n := d.unit.nodes[i]
