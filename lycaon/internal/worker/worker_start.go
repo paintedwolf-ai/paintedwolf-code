@@ -185,7 +185,10 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 	if err := s.completeTask(ctx, req, brief, home, &p); err != nil {
 		return PreparedStart{}, err
 	}
-	return p, s.completeWorker(ctx, req, name, brief, planned, &p)
+	if err := s.completeWorker(ctx, req, name, brief, planned, &p); err != nil {
+		return PreparedStart{}, err
+	}
+	return p, nil
 }
 
 // identify resolves the agent and scope a request names, and refuses what the
