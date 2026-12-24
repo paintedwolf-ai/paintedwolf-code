@@ -1,5 +1,7 @@
 import "../../test/document-outbox-fixture.ts";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { clientIdentity } from "../../platform/connection/client-identity.ts";
+import { documentOutbox } from "./document-outbox.ts";
 import { EMPTY_APP_STATE_V1 } from "../../../shared/app-state-types.ts";
 import {
   getAppStateSnapshot,
@@ -7,7 +9,7 @@ import {
 } from "../../store/app-state-snapshot.ts";
 import { scheduleSessionFidelityPersist } from "../editor/editor-session-fidelity.ts";
 import { fileVersionFromSnapshot } from "../history/file-version.ts";
-import { openFilesBuffer, resetProjectFilesForTests } from "./project-files-buffer-lifecycle.ts";
+import { closeFilesBuffer, openFilesBuffer, resetProjectFilesForTests } from "./project-files-buffer-lifecycle.ts";
 import { applyFilesBufferLoad } from "./project-files-buffer-io.ts";
 import { focusedFilesBufferKey, setFilesActiveBuffer } from "./project-files-buffers.ts";
 import { projectFilesState } from "./files-buffer-state.ts";
@@ -226,5 +228,36 @@ describe("Files hot exit", () => {
     resetProjectFilesForTests();
     restoreFilesHotExitForProject(projectId, roots);
     expect(projectFilesState(projectId).order).toHaveLength(1);
+  });
+
+  it("holds the undo history of every file that is open or committed, whenever its tab opened or closed", async () => {
+    const outbox = documentOutbox();
+    const open = (documentId: string) => openFilesBuffer(projectId, {
+      rootId: "root-1", rootLabel: "repo", path: `${documentId}.txt`, intent: "permanent", documentId,
+    });
+    const tabs = [false, true].flatMap((before) => [false, true].map((after) => ({ before, after, id: `${before}-${after}` })));
+    for (const { id, before } of tabs) {
+      const document = { documentId: id, projectId, rootId: "root-1", fileId: id, path: `${id}.txt` };
+      await outbox.commit([{ ...document, kind: "checkpoint", clientId: clientIdentity(), epoch: 1, replicaId: 1, state: "", stateVector: "", history: null, savedAt: 1 } as never], [],
+        { document, clientId: clientIdentity(), retained: true });
+      if (before) open(id);
+    }
+    scheduleFilesHotExitPersist(projectId);
+    const list = outbox.list;
+    const listing = vi.spyOn(outbox, "list").mockImplementationOnce(async (project) => {
+      const entries = await list(project);
+      // The person goes on opening and closing files while the state is written.
+      for (const { id, before, after } of tabs) {
+        const key = Object.values(projectFilesState(projectId).byKey).find((buffer) => buffer.documentId === id)?.key;
+        if (after && !before) open(id);
+        else if (before && !after && key) void closeFilesBuffer(projectId, key);
+      }
+      return entries;
+    });
+    await flushFilesHotExitToDisk();
+    listing.mockRestore();
+    const held = (await outbox.list(projectId)).filter((entry) => entry.retainedClients?.includes(clientIdentity()));
+    expect(held.map((entry) => entry.documentId).sort()).toEqual(
+      tabs.filter(({ before, after }) => after || before).map(({ id }) => id).sort());
   });
 });
