@@ -220,7 +220,7 @@ var (
 	KeyDatabaseLimitedPrefix                    = NewFactKey[bool]("paintedwolf.database_limited_prefix", oarcore.TypeBool)
 	KeyDatabaseLine                             = NewFactKey[int64]("paintedwolf.database_line", oarcore.TypeInt)
 	KeyDatabaseLostAttachments                  = NewFactKey[bool]("paintedwolf.database_lost_attachments", oarcore.TypeBool)
-	KeyDatabaseLostFunctions                    = NewFactKey[string]("paintedwolf.database_lost_functions", oarcore.TypeString)
+	KeyDatabaseLostFunctions                    = NewFactKey[[]string]("paintedwolf.database_lost_functions", oarcore.TypeListString)
 	KeyDatabaseLostParameters                   = NewFactKey[bool]("paintedwolf.database_lost_parameters", oarcore.TypeBool)
 	KeyDatabaseLostRows                         = NewFactKey[bool]("paintedwolf.database_lost_rows", oarcore.TypeBool)
 	KeyDatabaseLostTemporary                    = NewFactKey[bool]("paintedwolf.database_lost_temporary", oarcore.TypeBool)
