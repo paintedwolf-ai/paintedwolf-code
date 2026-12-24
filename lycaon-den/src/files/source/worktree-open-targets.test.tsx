@@ -778,7 +778,8 @@ describe("worktree and revision open targets", () => {
         onCommit={async () => true}
         onStash={() => {}}
         onDraftMessage={noop}
-        onDiscard={() => {}}
+        onReviewDiscard={async () => undefined}
+        onDiscard={async () => true}
         onPush={() => {}}
         onPull={() => {}}
         onCheckout={async () => {}}
