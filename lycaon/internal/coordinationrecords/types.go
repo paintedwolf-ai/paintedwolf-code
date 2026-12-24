@@ -79,7 +79,6 @@ type ReviewSubjectRecord struct {
 	Revision         string
 	Facts            []ReviewSubjectFact
 	Candidate        ReviewSubjectCandidate
-	RenderSubject    func(facts []ReviewSubjectFact, candidate ReviewSubjectCandidate) string
 }
 
 // WorkflowPhaseRecord is one phase of a workflow run's resolved manifest.

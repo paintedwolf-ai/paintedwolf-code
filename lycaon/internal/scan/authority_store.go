@@ -235,10 +235,11 @@ func (s *RunStore) ensureAssessmentForScan(ctx context.Context, scan api.CodeSca
 		// canonical path and source snapshot while sharing the pass's
 		// assessment_id and target kind. Both root membership and snapshot
 		// consistency must match the pass's frozen membership.
-		if identity.CanonicalPath != scan.CanonicalPath &&
-			identity.TargetKind == string(scan.TargetKind) &&
-			s.matchesMultiRootPassMember(ctx, scan) {
-			return nil
+		if identity.CanonicalPath != scan.CanonicalPath && identity.TargetKind == string(scan.TargetKind) {
+			matches, err := s.matchesMultiRootPassMember(ctx, scan)
+			if err != nil || matches {
+				return err
+			}
 		}
 		return fmt.Errorf("security assessment %s does not match scan", scan.AssessmentID)
 	}
@@ -254,33 +255,25 @@ func (s *RunStore) ensureAssessmentForScan(ctx context.Context, scan api.CodeSca
 	return err
 }
 
-func (s *RunStore) matchesMultiRootPassMember(ctx context.Context, scan api.CodeScan) bool {
+func (s *RunStore) matchesMultiRootPassMember(ctx context.Context, scan api.CodeScan) (bool, error) {
 	passID := strings.TrimSpace(scan.AssessmentID)
 	canonical := strings.TrimSpace(scan.CanonicalPath)
 	snapshotID := strings.TrimSpace(scan.SourceSnapshotID)
 	if s == nil || s.tx.db == nil || passID == "" || canonical == "" || snapshotID == "" {
-		return false
+		return false, nil
 	}
-	rawRoots, err := s.tx.queries.GetFullPassRequiredRoots(ctx, passID)
-	if err != nil {
-		return false
-	}
-	var parsed []RequiredRoot
-	if err := json.Unmarshal([]byte(rawRoots), &parsed); err != nil {
-		return false
-	}
-	validated, err := ValidateRequiredRoots(parsed)
+	validated, err := frozenRoots(ctx, s.tx.queries, passID)
 	if err != nil || len(validated) <= 1 {
-		return false
+		return false, err
 	}
 	// Verify authoritative membership and dispatch-bound snapshot directly from
 	// the pass's frozen required_roots_json rather than mutable scan_series rows.
 	for _, r := range validated {
 		if r.CanonicalPath == canonical {
-			return r.SnapshotID != "" && r.SnapshotID == snapshotID
+			return r.SnapshotID != "" && r.SnapshotID == snapshotID, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 func insertRunFactsTx(ctx context.Context, tx *sql.Tx, scan api.CodeScan, baseSnapshotID string) error {

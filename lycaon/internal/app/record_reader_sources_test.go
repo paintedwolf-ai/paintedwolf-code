@@ -289,13 +289,21 @@ func TestBoundCommandReaderWorkerMissingIDAndMultiRoot(t *testing.T) {
 			t.Fatalf("insert job %s: %v", job.id, err)
 		}
 	}
-	for _, round := range []struct{ workerID, jobID, message string }{
-		{w1.WorkerID, "job-1", "round one for w1"},
-		{w2.WorkerID, "job-2", "round one for w2"},
+	// The first worker's conversation is longer than a page.
+	for _, round := range []struct {
+		workerID, jobID, message string
+		more                     int
+	}{
+		{w1.WorkerID, "job-1", "round one for w1", workerrecords.MaxPageMessages + 5},
+		{w2.WorkerID, "job-2", "round one for w2", 0},
 	} {
 		admitRunningRound(t, recStore, coord, round.workerID, round.jobID)
 		if _, err := recStore.AppendMessage(ctx, coord, workerrecords.Op{ID: "message-" + round.jobID}, round.workerID, workerrecords.MessageSpec{Body: round.message}); err != nil {
 			t.Fatalf("AppendMessage for %s: %v", round.jobID, err)
+		}
+		for i := range round.more {
+			_, err := recStore.AppendMessage(ctx, coord, workerrecords.Op{ID: fmt.Sprintf("more-%s-%d", round.jobID, i)}, round.workerID, workerrecords.MessageSpec{Body: "more"})
+			testutil.FailErr(t, fmt.Sprintf("append message %d for %s", i, round.jobID), err)
 		}
 		endRunningRound(t, sqlDB, round.jobID, "", now)
 	}
@@ -436,12 +444,6 @@ func TestBoundCommandReaderWorkerMissingIDAndMultiRoot(t *testing.T) {
 	}
 
 	// A long conversation keeps its first message.
-	for i := range workerrecords.MaxPageMessages + 5 {
-		_, err := recStore.AppendMessage(ctx, coord, workerrecords.Op{ID: fmt.Sprintf("op-long-%d", i)}, w1.WorkerID, workerrecords.MessageSpec{Body: "more"})
-		if err != nil {
-			t.Fatalf("append message %d: %v", i, err)
-		}
-	}
 	_, history, err := b.recordReaders().newWorkerRosterSource(testdbseed.DefaultProjectID, "sess-coord").WorkerRounds(ctx, w1.WorkerID)
 	if err != nil || len(history) != workerrecords.MaxPageMessages+6 || history[len(history)-1].Body != "round one for w1" {
 		t.Fatalf("history has %d messages (%v), want every one back to the first", len(history), err)

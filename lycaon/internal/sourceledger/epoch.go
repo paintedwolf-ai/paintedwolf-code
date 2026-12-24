@@ -471,23 +471,29 @@ func (s *History) IsVersionVisibleOnBranch(
 	case strings.TrimSpace(baselinePath) != "":
 		reader, openErr := workspacebaseline.Open(ctx, baselinePath, workspacebaseline.ContentStore(baselinePath))
 		if openErr != nil {
-			return false, nil
+			return false, openErr
 		}
 		defer func() { _ = reader.Close() }()
 
 		entry, exists, lookupErr := reader.LookupIdentity(ctx, roots, rootID, relPath)
-		if lookupErr != nil || !exists || entry.Deleted || entry.Opaque || entry.SHA256 == "" {
+		if lookupErr != nil {
+			return false, fmt.Errorf("look up baseline file: %w", lookupErr)
+		}
+		if !exists || entry.Deleted || entry.Opaque || entry.SHA256 == "" {
 			return false, nil
 		}
 		a, anchored, anchorErr := reader.LookupSourceVersion(ctx, rootID, relPath)
-		if anchorErr != nil || !anchored || !strings.EqualFold(a.SHA256, entry.SHA256) {
+		if anchorErr != nil {
+			return false, fmt.Errorf("look up baseline version: %w", anchorErr)
+		}
+		if !anchored || !strings.EqualFold(a.SHA256, entry.SHA256) {
 			return false, nil
 		}
 		anchor = a
 	case strings.TrimSpace(branchRoot) != "":
 		snap, ok, loadErr := workspacebaseline.LoadBranchSourceSnapshot(branchRoot)
 		if loadErr != nil || !ok {
-			return false, nil
+			return false, loadErr
 		}
 		a, ok := snap.Lookup(rootID, relPath)
 		if !ok {

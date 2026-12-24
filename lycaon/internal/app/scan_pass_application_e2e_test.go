@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
@@ -49,14 +50,28 @@ func TestApplicationScanPassMembershipVisibilityAndDatabaseFrame(t *testing.T) {
 		t.Fatalf("app.DB = %T, want *db.Store", app.DB)
 	}
 
+	projects, ok := app.projects.(*project.SQLRegistry)
+	if !ok {
+		t.Fatalf("app.projects = %T, want *project.SQLRegistry", app.projects)
+	}
+	obligation, ok := app.Workflows.Manager.Obligations.Kinds[scanbase.WorkflowObligationKind].(*scanbase.WorkflowObligation)
+	if !ok {
+		t.Fatal("the application registered no scan obligation")
+	}
+	cadence, ok := obligation.Full.(*scancadence.Service)
+	if !ok {
+		t.Fatalf("obligation.Full = %T, want *cadence.Service", obligation.Full)
+	}
+	scans := scanbase.NewSQLStore(store)
+
 	// Replace only the external scanner binary registry with an in-process mock
 	// scanner so cadence dispatches without external scanner executables.
 	mockReg := &scantest.MockRegistry{Scanners: []scanbase.CodeScanner{
 		&scantest.MockScanner{IDVal: "lycaon-sast", CategoryList: []wire.ScanCategory{wire.ScanCategorySAST, wire.ScanCategorySecurity}},
 	}}
-	app.scanning.Cadence.Registry = mockReg
-	app.scanning.Obligation.Triggers.Registry = mockReg
-	app.scanning.Obligation.Params = func(_ context.Context, _, _, _ string) (map[string]any, error) {
+	cadence.Registry = mockReg
+	obligation.Triggers.Registry = mockReg
+	obligation.Params = func(_ context.Context, _, _, _ string) (map[string]any, error) {
 		return map[string]any{"categories": []any{"sast"}, "full": true, "gate": "complete"}, nil
 	}
 
@@ -68,14 +83,14 @@ func TestApplicationScanPassMembershipVisibilityAndDatabaseFrame(t *testing.T) {
 	// Create two overlapping projects in the real SQLRegistry:
 	//   proj1 owns dirShared (primary) + dirApp (secondary).
 	//   proj2 owns dirShared (primary).
-	proj1, err := app.projectRegistry.Create(ctx, project.CreateParams{
+	proj1, err := projects.Create(ctx, project.CreateParams{
 		Name:  "proj-one",
 		Roots: []project.AttachRootParams{{Path: dirShared, Label: "shared"}},
 	})
 	testutil.FailErr(t, "create proj1", err)
-	_, err = app.projectRegistry.AttachRoot(ctx, proj1.ID, project.AttachRootParams{Path: dirApp, Label: "app"})
+	_, err = projects.AttachRoot(ctx, proj1.ID, project.AttachRootParams{Path: dirApp, Label: "app"})
 	testutil.FailErr(t, "attach dirApp to proj1", err)
-	proj1, err = app.projectRegistry.Get(ctx, proj1.ID)
+	proj1, err = projects.Get(ctx, proj1.ID)
 	testutil.FailErr(t, "reload proj1", err)
 	if len(proj1.Roots) != 2 {
 		t.Fatalf("proj1 roots = %d, want 2", len(proj1.Roots))
@@ -83,7 +98,7 @@ func TestApplicationScanPassMembershipVisibilityAndDatabaseFrame(t *testing.T) {
 	rootP1Shared := proj1.Roots[0].ID
 	rootP1App := proj1.Roots[1].ID
 
-	proj2, err := app.projectRegistry.Create(ctx, project.CreateParams{
+	proj2, err := projects.Create(ctx, project.CreateParams{
 		Name:  "proj-two",
 		Roots: []project.AttachRootParams{{Path: dirShared, Label: "shared"}},
 	})
@@ -115,16 +130,16 @@ func TestApplicationScanPassMembershipVisibilityAndDatabaseFrame(t *testing.T) {
 	testdbseed.InsertWorkflowRun(t, store, "wf-app-p2", sessP2.ID, proj2.ID)
 
 	params := map[string]any{"categories": []any{"sast"}, "full": true, "gate": "complete"}
-	testutil.FailErr(t, "OnPhaseEnter wf-p1-a", app.scanning.Obligation.OnPhaseEnter(ctx, &wire.WorkflowRun{ID: "wf-app-p1-a", SessionID: sessA.ID, ProjectID: proj1.ID}, dirShared, params))
-	testutil.FailErr(t, "OnPhaseEnter wf-p1-b", app.scanning.Obligation.OnPhaseEnter(ctx, &wire.WorkflowRun{ID: "wf-app-p1-b", SessionID: sessB.ID, ProjectID: proj1.ID}, dirShared, params))
-	testutil.FailErr(t, "OnPhaseEnter wf-p2", app.scanning.Obligation.OnPhaseEnter(ctx, &wire.WorkflowRun{ID: "wf-app-p2", SessionID: sessP2.ID, ProjectID: proj2.ID}, dirShared, params))
+	testutil.FailErr(t, "OnPhaseEnter wf-p1-a", obligation.OnPhaseEnter(ctx, &wire.WorkflowRun{ID: "wf-app-p1-a", SessionID: sessA.ID, ProjectID: proj1.ID}, dirShared, params))
+	testutil.FailErr(t, "OnPhaseEnter wf-p1-b", obligation.OnPhaseEnter(ctx, &wire.WorkflowRun{ID: "wf-app-p1-b", SessionID: sessB.ID, ProjectID: proj1.ID}, dirShared, params))
+	testutil.FailErr(t, "OnPhaseEnter wf-p2", obligation.OnPhaseEnter(ctx, &wire.WorkflowRun{ID: "wf-app-p2", SessionID: sessP2.ID, ProjectID: proj2.ID}, dirShared, params))
 
-	p1Passes, err := app.scanning.Store.FullPasses.ListPassesForProject(ctx, proj1.ID)
+	p1Passes, err := scans.FullPasses.ListPassesForProject(ctx, proj1.ID)
 	testutil.FailErr(t, "ListPassesForProject proj1", err)
 	if len(p1Passes) != 1 || len(p1Passes[0].RequiredRoots) != 2 {
 		t.Fatalf("proj1 passes = %+v, want 1 pass with 2 frozen roots", p1Passes)
 	}
-	p2Passes, err := app.scanning.Store.FullPasses.ListPassesForProject(ctx, proj2.ID)
+	p2Passes, err := scans.FullPasses.ListPassesForProject(ctx, proj2.ID)
 	testutil.FailErr(t, "ListPassesForProject proj2", err)
 	if len(p2Passes) != 1 || len(p2Passes[0].RequiredRoots) != 1 || p2Passes[0].PassID == p1Passes[0].PassID {
 		t.Fatalf("proj2 passes = %+v, want 1 distinct pass with 1 frozen root", p2Passes)
@@ -143,7 +158,7 @@ func TestApplicationScanPassMembershipVisibilityAndDatabaseFrame(t *testing.T) {
 
 	// Claim and complete both proj1 scans.
 	for i := 0; i < 2; i++ {
-		claimed, cErr := app.scanning.Store.Runs.ClaimNext(ctx)
+		claimed, cErr := scans.Runs.ClaimNext(ctx)
 		testutil.FailErr(t, "ClaimNext proj1", cErr)
 		if claimed.AssessmentID != p1Passes[0].PassID {
 			t.Fatalf("claimed %q, want proj1 pass %q", claimed.AssessmentID, p1Passes[0].PassID)
@@ -152,14 +167,14 @@ func TestApplicationScanPassMembershipVisibilityAndDatabaseFrame(t *testing.T) {
 		if claimed.CanonicalPath == scanRootPath(dirApp) {
 			files = appFiles
 		}
-		won, mErr := app.scanning.Store.Runs.MarkComplete(ctx, claimed, makeFindings(files...))
+		won, mErr := scans.Runs.MarkComplete(ctx, claimed, makeFindings(files...))
 		testutil.FailErr(t, "MarkComplete proj1", mErr)
 		if !won {
 			t.Fatal("MarkComplete proj1 lost")
 		}
-		done, gErr := app.scanning.Store.Reads.Get(ctx, claimed.ID)
+		done, gErr := scans.Reads.Get(ctx, claimed.ID)
 		testutil.FailErr(t, "Get proj1 done", gErr)
-		app.scanning.Cadence.OnTerminal(ctx, *done)
+		cadence.OnTerminal(ctx, *done)
 	}
 
 	// Production RootVisible + WorkflowObligation:
@@ -167,17 +182,17 @@ func TestApplicationScanPassMembershipVisibilityAndDatabaseFrame(t *testing.T) {
 	// - sessB (pinned to rootP1Shared) fails closed with structured withheld
 	//   proof evidence on rootP1App (never matching prose error text).
 	// - proj2 does not cross-claim proj1's settled scan.
-	statusA, err := app.scanning.Obligation.Status(ctx, "wf-app-p1-a", "verify")
+	statusA, err := obligation.Status(ctx, "wf-app-p1-a", "verify")
 	testutil.FailErr(t, "Status sessA", err)
 	if statusA.Status != wire.ObligationStatusComplete {
 		t.Fatalf("sessA status = %q (err=%q), want complete", statusA.Status, statusA.Error)
 	}
-	statusB, err := app.scanning.Obligation.Status(ctx, "wf-app-p1-b", "verify")
+	statusB, err := obligation.Status(ctx, "wf-app-p1-b", "verify")
 	testutil.FailErr(t, "Status sessB", err)
 	if statusB.Status != wire.ObligationStatusFailed {
 		t.Fatalf("sessB status = %q (err=%q), want failed", statusB.Status, statusB.Error)
 	}
-	storedP1Proofs, err := app.scanning.Store.FullPasses.ListPassRootProofs(ctx, p1Passes[0].PassID)
+	storedP1Proofs, err := scans.FullPasses.ListPassRootProofs(ctx, p1Passes[0].PassID)
 	testutil.FailErr(t, "ListPassRootProofs proj1", err)
 	sessBAudience := scanbase.SessionProofAudience(sessB.ID)
 	var sessBSharedProof, sessBAppProof *scanbase.PassRootProof
@@ -199,14 +214,14 @@ func TestApplicationScanPassMembershipVisibilityAndDatabaseFrame(t *testing.T) {
 	if sessBAppProof == nil || !sessBAppProof.Withheld || sessBAppProof.Complete {
 		t.Fatalf("sessB app proof = %+v, want withheld incomplete", sessBAppProof)
 	}
-	statusP2Before, err := app.scanning.Obligation.Status(ctx, "wf-app-p2", "verify")
+	statusP2Before, err := obligation.Status(ctx, "wf-app-p2", "verify")
 	testutil.FailErr(t, "Status sessP2 before", err)
 	if statusP2Before.Status == wire.ObligationStatusComplete {
 		t.Fatal("proj2 completed using proj1's scan on shared path")
 	}
 
 	// Host-level completion proof is independent of recipient authority.
-	p1After, err := app.scanning.Store.FullPasses.ListPassesForProject(ctx, proj1.ID)
+	p1After, err := scans.FullPasses.ListPassesForProject(ctx, proj1.ID)
 	testutil.FailErr(t, "ListPassesForProject proj1 after", err)
 	if len(p1After) != 1 || p1After[0].State != "settled" || !p1After[0].Complete {
 		t.Fatalf("proj1 host pass state = %+v, want settled complete", p1After)
@@ -251,7 +266,7 @@ func TestApplicationScanPassMembershipVisibilityAndDatabaseFrame(t *testing.T) {
 
 	// Attaching another root moves the project to a new root set, but the roots
 	// it already had are still the ones the pass covered.
-	_, err = app.projectRegistry.AttachRoot(ctx, proj1.ID, project.AttachRootParams{Path: t.TempDir(), Label: "later"})
+	_, err = projects.AttachRoot(ctx, proj1.ID, project.AttachRootParams{Path: t.TempDir(), Label: "later"})
 	testutil.FailErr(t, "attach later root", err)
 	tcA, err = app.Sessions.Manager.ToolContext.Build(ctx, sessA, "coordinator", inject.Machine{})
 	testutil.FailErr(t, "ToolContext.Build after attach", err)
@@ -262,7 +277,7 @@ func TestApplicationScanPassMembershipVisibilityAndDatabaseFrame(t *testing.T) {
 		t.Fatal("attaching a root did not move the frame epoch")
 	}
 	assertRootScanAnswers(t, app, tcA, frame.Epoch(), rootP1Shared, rootP1App, p1Passes[0].PassID, storedP1Proofs)
-	statusA, err = app.scanning.Obligation.Status(ctx, "wf-app-p1-a", "verify")
+	statusA, err = obligation.Status(ctx, "wf-app-p1-a", "verify")
 	testutil.FailErr(t, "Status sessA after attach", err)
 	if statusA.Status != wire.ObligationStatusComplete {
 		t.Fatalf("sessA status after attach = %q (err=%q), want complete", statusA.Status, statusA.Error)
@@ -285,7 +300,7 @@ func TestApplicationScanPassMembershipVisibilityAndDatabaseFrame(t *testing.T) {
 
 	// Detach rootP1App (advancing proj1.RootsGeneration): the old frame's epoch
 	// and detached root must fail closed and return no rows.
-	_, err = app.projectRegistry.DetachRoot(ctx, proj1.ID, rootP1App)
+	_, err = projects.DetachRoot(ctx, proj1.ID, rootP1App)
 	testutil.FailErr(t, "DetachRoot rootP1App", err)
 	staleReaders := tcA.Host.RootRecordReaders(rootP1App, strconv.FormatInt(frame.Epoch(), 10))
 	if staleReaders != nil && staleReaders.ScanPasses != nil {

@@ -309,6 +309,11 @@ func (h *lineageHistory) reject(t *testing.T, id string) {
 	for _, other := range orphaned {
 		h.jobs[other].status = api.WorkerMergeStatusOrphaned
 	}
+	for _, refused := range slices.Concat([]string{id}, later, orphaned) {
+		if _, err := h.merge.PromoteOverlay(t.Context(), "coord", refused, api.PromoteOverlayInput{}); err == nil {
+			h.fail(t, "%s landed after it was refused", refused)
+		}
+	}
 	slices.Sort(later)
 	slices.Sort(orphaned)
 	if got := slices.Sorted(slices.Values(out.Later)); !slices.Equal(got, later) || !slices.Equal(out.Orphaned, orphaned) {
