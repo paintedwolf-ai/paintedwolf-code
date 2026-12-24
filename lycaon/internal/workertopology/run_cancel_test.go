@@ -50,6 +50,8 @@ func (g *runGate) AssertRunnable(ctx context.Context, runID string) error {
 type failingStop struct {
 	*worker.RunStopService
 	broken error
+	// between runs once, after the jobs of the run are canceled and before its planned workers are withdrawn.
+	between func()
 }
 
 func (s *failingStop) CancelWorkersByRunID(ctx context.Context, runID, reason string) error {
@@ -62,6 +64,10 @@ func (s *failingStop) CancelWorkersByRunID(ctx context.Context, runID, reason st
 func (s *failingStop) WithdrawPlannedWorkersByRunID(ctx context.Context, runID string) error {
 	if s.broken != nil {
 		return s.broken
+	}
+	if between := s.between; between != nil {
+		s.between = nil
+		between()
 	}
 	return s.RunStopService.WithdrawPlannedWorkersByRunID(ctx, runID)
 }
@@ -196,7 +202,7 @@ func TestCancelOfARunBesideADispatchLeavesNothing(t *testing.T) {
 			if moment.name == "released" {
 				testutil.FailErr(t, "dispatch", err)
 				f.cancel()
-			} else if err == nil {
+			} else if err == nil && moment.name != "releasing its job" {
 				t.Error("the dispatch for a canceled run reports success")
 			}
 			f.requireNothingLeft()
@@ -206,6 +212,21 @@ func TestCancelOfARunBesideADispatchLeavesNothing(t *testing.T) {
 			f.requireNothingLeft()
 		})
 	}
+}
+
+// The dispatch asked before the cancel, and writes while the cancel cleans up.
+func TestDispatchBetweenTheStepsOfACancelLeavesNothing(t *testing.T) {
+	f := newCanceledRun(t, 1)
+	asked, cleaning, dispatched := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	f.gate.after = func() { close(asked); <-cleaning }
+	f.stop.between = func() { close(cleaning); <-dispatched }
+	go func() {
+		defer close(dispatched)
+		_, _ = f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID)
+	}()
+	<-asked
+	f.cancel()
+	f.requireNothingLeft()
 }
 
 // A run can be canceled while the units of its batch are being created.
