@@ -157,10 +157,12 @@ func writeSpill(ctx context.Context, out WireSpillOutcome, hostDataDir, body, pa
 	}
 	out.SpillCapped = capped
 	out.SpillBytes = len(spillPayload)
-	relPath := ToolOutputSpillRelPath(body)
-	if capped {
-		// A partial rendering gets its own address, so it cannot replace a retained full body.
-		relPath = ToolOutputSpillRelPath(spillPayload)
+	// The address names what is stored, so a rendering cannot replace another one.
+	relPath := ToolOutputSpillRelPath(spillPayload)
+	// A file that is there holds this text, or the same text masked since then.
+	if _, err := readSpill(hostDataDir, relPath); err == nil && RenewSpillGrace(hostDataDir, relPath, time.Now()) == nil {
+		out.SpillPath = relPath
+		return out
 	}
 
 	// Spill writes are streamed, atomic, and mode 0600.
@@ -187,24 +189,28 @@ func RemoveSpillBefore(hostDataDir, wireRel string, cutoff time.Time) (bool, err
 	return (blobstore.Store{Root: strings.TrimSpace(hostDataDir)}).RemoveAtBefore(wireRel, cutoff)
 }
 
+func readSpill(hostDataDir, wireRel string) (string, error) {
+	compressed, err := os.ReadFile(DiskPath(hostDataDir, wireRel))
+	if err != nil {
+		return "", err
+	}
+	raw, err := zstdcodec.Decompress(compressed)
+	return string(raw), err
+}
+
 // RewriteSpill replaces a settled tool-output body in place when rewrite changes
 // it. The address stays: it names the body as it was first written.
 func RewriteSpill(ctx context.Context, hostDataDir, wireRel string, rewrite func(string) string) (bool, error) {
 	if !IsContentAddressedToolOutputSpillRel(wireRel) {
 		return false, nil
 	}
-	compressed, err := os.ReadFile(DiskPath(hostDataDir, wireRel))
+	body, err := readSpill(hostDataDir, wireRel)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	raw, err := zstdcodec.Decompress(compressed)
-	if err != nil {
-		return false, err
-	}
-	body := string(raw)
 	rewritten := rewrite(body)
 	if rewritten == body {
 		return false, nil

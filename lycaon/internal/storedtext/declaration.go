@@ -45,11 +45,23 @@ type Unscreened struct {
 // Rows are the columns to screen in the rows a session holds.
 type Rows struct {
 	// Where selects them; ?1 is the session.
-	Where string   `yaml:"rows"`
-	Text  []string `yaml:"text"`
-	JSON  []string `yaml:"json"`
+	Where string `yaml:"rows"`
+	// Session and Settled take its place for rows the host acts on until the
+	// Settled time is set.
+	Session string   `yaml:"session"`
+	Settled string   `yaml:"settled"`
+	Text    []string `yaml:"text"`
+	JSON    []string `yaml:"json"`
 	// SHA256 maps a digest column to the column it covers.
 	SHA256 map[string]string `yaml:"sha256"`
+}
+
+// where selects the rows a sweep may change now.
+func (r Rows) where() string {
+	if r.Settled == "" {
+		return r.Where
+	}
+	return `"` + r.Session + `" = ?1 AND "` + r.Settled + `" IS NOT NULL`
 }
 
 // Columns lists every column the table declares, repeats included.

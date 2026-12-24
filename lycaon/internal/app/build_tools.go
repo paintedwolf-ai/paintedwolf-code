@@ -453,7 +453,9 @@ func (b *serveBuilder) wireMCP() error {
 		if unbound := stored.Unbound(); len(unbound) > 0 {
 			return fmt.Errorf("stored text has no store to screen it: %v", unbound)
 		}
-		b.security.BindTranscript(matcher, b.sessions.Manager.Runner.Transcript)
+		if err := b.security.BindTranscript(matcher, b.sessions.Manager.Runner.Transcript); err != nil {
+			return err
+		}
 		if b.providers.Service != nil && b.providers.Service.Registry != nil {
 			screen := llm.NewModelSecretScreen(matcher, b.security.Ask(b.execution.Host.Executor.Secrets, b.execution.Host.Authority.ApprovalsDisabled))
 			if capabilities != nil {

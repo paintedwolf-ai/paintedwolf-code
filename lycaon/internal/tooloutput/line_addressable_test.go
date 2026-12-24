@@ -50,8 +50,8 @@ func TestWireSpillToolOutputWritesLineAddressableJSON(t *testing.T) {
 	if out.SpillPath == "" || !out.Truncated || out.OriginalBytes != len(body) || out.Preview != "" {
 		t.Fatalf("outcome = %+v", out)
 	}
-	if out.SpillPath != ToolOutputSpillRelPath(body) {
-		t.Fatal("the spill is addressed by the wire body, not by its rendering")
+	if other := SpillWholeRaw(t.Context(), dir, Screened(body), 0); readSpill(t, dir, other.SpillPath) != body {
+		t.Fatal("the raw body is not stored byte-exact")
 	}
 	got := readSpill(t, dir, out.SpillPath)
 	if strings.Count(got, "\n") < 40 {

@@ -3,6 +3,7 @@ package secretmatch
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -22,12 +23,13 @@ func (m *Matcher) numberedMatches(ctx context.Context, s string) []Match {
 	}
 	var plain strings.Builder
 	// cuts are the places of the numbers, in runes of the text without them.
-	cuts, widths := make([]int, len(numbers)), make([]int, len(numbers))
+	// removed[i] is how many runes the numbers before cut i take in s.
+	cuts, removed := make([]int, len(numbers)), make([]int, len(numbers)+1)
 	at, runes := 0, 0
 	for i, number := range numbers {
 		plain.WriteString(s[at:number[0]])
 		runes += utf8.RuneCountInString(s[at:number[0]])
-		cuts[i], widths[i] = runes, utf8.RuneCountInString(s[number[0]:number[1]])
+		cuts[i], removed[i+1] = runes, removed[i]+utf8.RuneCountInString(s[number[0]:number[1]])
 		at = number[1]
 	}
 	plain.WriteString(s[at:])
@@ -39,22 +41,14 @@ func (m *Matcher) numberedMatches(ctx context.Context, s string) []Match {
 	source := []rune(text)
 	var out []Match
 	for _, hit := range hits {
-		start, removed, crosses := hit.Start, 0, false
-		for i, cut := range cuts {
-			if cut <= start {
-				removed += widths[i]
-				continue
-			}
-			if cut >= hit.End {
-				break
-			}
-			crosses = true
-			out = appendLine(out, hit, source, start, cut, removed)
-			start = cut
-			removed += widths[i]
+		first, _ := slices.BinarySearch(cuts, hit.Start+1)
+		start, next := hit.Start, first
+		for ; next < len(cuts) && cuts[next] < hit.End; next++ {
+			out = appendLine(out, hit, source, start, cuts[next], removed[next])
+			start = cuts[next]
 		}
-		if crosses {
-			out = appendLine(out, hit, source, start, hit.End, removed)
+		if next > first {
+			out = appendLine(out, hit, source, start, hit.End, removed[next])
 		}
 	}
 	return out

@@ -42,7 +42,7 @@ func managedScreeningFixture(t *testing.T) (*Runtime, *secretmatch.Matcher, *ses
 	matcher.SetFingerprinter(fp)
 	b.InstallEvidence(t.Context(), matcher, fp)
 	b.capabilities.Store(secretcap.NewWithStore(database, values, func(root string, values []secretmatch.Remembered) { b.Harvest.Remember(root, values...) }))
-	b.BindTranscript(matcher, nil)
+	testutil.FailErr(t, "bind the transcript", b.BindTranscript(matcher, nil))
 	t.Cleanup(b.ReleaseRedactors)
 	return b, matcher, sessionstore.NewSQL(database), values
 }
@@ -126,7 +126,7 @@ func TestMarkingAProjectSecretRescreensExistingTaskHistory(t *testing.T) {
 				b.Capabilities().AddScreeningInvalidationObserver(func(context.Context, string) { cancel() })
 			}
 			mgr := session.NewHost(store, session.Models{Client: nil, Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
-			b.BindTranscript(matcher, mgr.Runner.Transcript)
+			testutil.FailErr(t, "bind the transcript", b.BindTranscript(matcher, mgr.Runner.Transcript))
 			put, err := b.Capabilities().Put(requestCtx, secretcap.PutRequest{
 				ProjectID: testdbseed.DefaultProjectID, OperationID: "late-mark", Name: "Late token", Purpose: "screen earlier reads",
 				Scope: secretcap.ScopeProject, Origin: secretcap.OriginFileMarked, PersonID: testdbseed.OwnerID(t, store.DB()), Value: raw,
@@ -194,7 +194,7 @@ func TestTranscriptSweepUsesTheCapabilityVisibleToItsTree(t *testing.T) {
 func TestRuntimeRedactorRebindingRetainsManagedScreening(t *testing.T) {
 	b, matcher, store, _ := managedScreeningFixture(t)
 	b.InstallEvidence(t.Context(), matcher, b.Fingerprinter)
-	b.BindTranscript(matcher, nil)
+	testutil.FailErr(t, "bind the transcript", b.BindTranscript(matcher, nil))
 	raw := "orchard-rebound-secret-synthetic-only"
 	_, err := b.Capabilities().Put(t.Context(), secretcap.PutRequest{
 		ProjectID: testdbseed.DefaultProjectID, OperationID: "rebound-screen", Name: "Rebound token", Purpose: "owner replacement screening",

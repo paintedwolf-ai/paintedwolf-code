@@ -38,6 +38,7 @@ type Store struct {
 	dataDir string
 	writer  *sql.DB
 	reader  *sql.DB
+	settled *settledRule
 
 	closeOnce       sync.Once
 	closeErr        error

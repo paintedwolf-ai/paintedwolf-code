@@ -17,7 +17,7 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func (b *Runtime) BindTranscript(matcher *secretmatch.Matcher, service *transcript.Service) {
+func (b *Runtime) BindTranscript(matcher *secretmatch.Matcher, service *transcript.Service) error {
 	// Store and pre-spill projection share the same evidence and field walker.
 	redact := func(ctx context.Context, msg wire.Message) (wire.Message, bool) {
 		return llm.RedactMessageForStorage(ctx, matcher, msg)
@@ -28,10 +28,12 @@ func (b *Runtime) BindTranscript(matcher *secretmatch.Matcher, service *transcri
 	b.releaseMessageRedactor = sessionstore.SetMessageRedactor(redact, storedTextRedactor(matcher))
 	if service == nil {
 		b.transcript.Store(nil)
-		return
+		return nil
 	}
 	service.SetRedactor(redact)
-	service.SetScreener(b.storedTextScreening(matcher))
+	if err := service.SetScreener(b.ctx, b.storedTextScreening(matcher)); err != nil {
+		return err
+	}
 	capabilities := b.Capabilities()
 	if capabilities != nil {
 		service.SetSweepEvidence(capabilities.ScreeningValues)
@@ -44,6 +46,7 @@ func (b *Runtime) BindTranscript(matcher *secretmatch.Matcher, service *transcri
 		})
 		b.sweepManagedSecretTrees(b.ctx, "")
 	}
+	return nil
 }
 
 func (b *Runtime) sweepManagedSecretTrees(ctx context.Context, projectID string) {

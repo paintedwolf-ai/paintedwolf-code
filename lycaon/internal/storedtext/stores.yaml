@@ -3,8 +3,9 @@
 # known as a secret.
 #
 # screened: columns the sweep rewrites, for the rows of one chat session (?1).
-#   Rows the host still acts on are left until they have settled. sha256 names a
-#   column that holds the digest of another one.
+#   Rows the host acts on until they end name their session column and, as
+#   settled, the time column that is empty until then. The write that sets it
+#   screens them. sha256 names a column that holds the digest of another one.
 # owner, owned: columns their own store rewrites, with files and other tables.
 # The other keys say why a column is not screened again:
 #  record: An identifier, digest, time, state or name the host writes itself.
@@ -18,7 +19,8 @@
 tables:
   approval_operations:
     screened:
-      - rows: session_id = ?1 AND committed_at IS NOT NULL
+      - session: session_id
+        settled: committed_at
         json: [option_json]
     exact: [authority_body]
     record: [option_id, created_at, committed_at, rolled_back_at, authority_digest]
@@ -84,7 +86,8 @@ tables:
     place: [path]
   checkpoints:
     screened:
-      - rows: session_id = ?1 AND resolved_at IS NOT NULL
+      - session: session_id
+        settled: resolved_at
         text: [title, description, path]
         json: [args_json, files_json, payload_json, result_json]
     exact: [authority_body]
@@ -592,7 +595,8 @@ tables:
       source_revision, source_root_digest, detail_ref, refusal_code, settled_at]
   wait_leases:
     screened:
-      - rows: session_id = ?1 AND resolved_at IS NOT NULL
+      - session: session_id
+        settled: resolved_at
         text: [reason]
         json: [conditions_json, winner_json]
     place: [project_dir]
@@ -616,7 +620,8 @@ tables:
     screened:
       - rows: session_id = ?1
         json: [overflow_summary_json, final_receipt_json]
-      - rows: session_id = ?1 AND ended_at IS NOT NULL
+      - session: session_id
+        settled: ended_at
         json: [standing_draft, conditions_json, cursors_json]
     exact: [authority_json]
     record: [watch_id, handle, derived_command_handle, creating_invocation_id, expires_at, final_receipt_id,
@@ -629,7 +634,8 @@ tables:
     record: [job_id]
   watch_runs:
     screened:
-      - rows: session_id = ?1 AND ended_at IS NOT NULL
+      - session: session_id
+        settled: ended_at
         text: [watch_name, prompt_snapshot]
         json: [condition_detail_json, gate_snapshot_json]
     exact: [execution_json]
@@ -665,7 +671,8 @@ tables:
       - rows: parent_session_id = ?1
         text: [prompt, brief, error]
         json: [result_json, failure_json, budget_request_json]
-      - rows: parent_session_id = ?1 AND completed_at IS NOT NULL
+      - session: parent_session_id
+        settled: completed_at
         json: [files_json, scope_json]
     place: [workspace_path, workspace_relpath]
     record: [id, workspace_key, delegation_id, leg_id, source_tool_call_id, source_args_digest, workflow_run_id,
@@ -713,7 +720,8 @@ tables:
       - rows: session_id = ?1
         text: [closed_reason]
         json: [charter_json, criteria_json]
-      - rows: session_id = ?1 AND closed_at IS NOT NULL
+      - session: session_id
+        settled: closed_at
         json: [files_json]
     place: [blueprint_path]
     record: [id, name, agent_type, delegation_id, leg_id, workflow_phase, workflow_work_id, blueprint_revision,

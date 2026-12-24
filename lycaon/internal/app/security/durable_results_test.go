@@ -61,7 +61,7 @@ func newRecordedResults(t *testing.T) *recordedResults {
 		return llm.RedactMessageForStorage(ctx, matcher, message)
 	})
 	service.SetSweepEvidence(b.Capabilities().ScreeningValues)
-	service.SetScreener(b.storedTextScreening(matcher))
+	testutil.FailErr(t, "install the screening", service.SetScreener(t.Context(), b.storedTextScreening(matcher)))
 	store.StoredText.Bind("command outputs", noCopies)
 	return &recordedResults{t: t, runtime: b, store: store, service: service, matcher: matcher, dataDir: dataDir, guard: testdbfixture.ClaimStore(t, path)}
 }

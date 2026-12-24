@@ -219,7 +219,7 @@ func TestARediscoveredSecretIsScreenedAgain(t *testing.T) {
 	restarted.SetDataDir(r.dataDir)
 	restarted.StoredText.Bind("messages", noCopies)
 	restarted.StoredText.Bind("command outputs", noCopies)
-	restarted.StoredText.SetScreener(r.runtime.storedTextScreening(r.matcher))
+	testutil.FailErr(t, "install the screening", restarted.StoredText.SetScreener(ctx, r.runtime.storedTextScreening(r.matcher)))
 	screened := secretmatch.WithAskAttribution(ctx, secretmatch.AskAttribution{RootSessionID: "root-1", SessionID: "root-1", ProjectID: testdbseed.DefaultProjectID})
 	_, err := restarted.StoredText.Sweep(screened, "root-1", 1)
 	testutil.FailErr(t, "sweep without the value", err)

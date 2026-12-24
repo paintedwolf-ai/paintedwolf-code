@@ -56,11 +56,35 @@ func New(database db.ReadHandle) *Sweeper {
 	return &Sweeper{database: database, owners: map[string]Owner{}, keys: map[string][]string{}, passing: map[string]string{}}
 }
 
-// SetScreener installs the policy. Without one only the owners run.
-func (s *Sweeper) SetScreener(screen Screener) {
+// SetScreener installs the policy for sweeps and for the writes that settle a
+// row. Without one only the owners run.
+func (s *Sweeper) SetScreener(ctx context.Context, screen Screener) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.screen = screen
+	s.mu.Unlock()
+	store, ok := s.database.(*db.Store)
+	if !ok {
+		return nil
+	}
+	var settled []db.SettledText
+	for name, table := range Declared().Tables {
+		for _, rows := range table.Screened {
+			if rows.Settled != "" {
+				settled = append(settled, db.SettledText{Table: name, Session: rows.Session, Settled: rows.Settled, Text: rows.Text, JSON: rows.JSON})
+			}
+		}
+	}
+	return store.ScreenSettledText(ctx, settled, func(projectID, sessionID, value string, isJSON bool) string {
+		redact := screen(context.WithoutCancel(ctx), projectID, sessionID).Redact
+		switch {
+		case redact == nil:
+			return value
+		case isJSON:
+			return ScreenJSON(value, redact)
+		default:
+			return redact(value)
+		}
+	})
 }
 
 // Bind installs the store that owns the columns declared under name.
@@ -78,7 +102,8 @@ func (s *Sweeper) Unbound() []string {
 }
 
 // Sweep screens every copy the session holds and returns how many it rewrote.
-// A failed or stopped pass stays recorded as owed.
+// A failed or stopped pass stays recorded as owed. Recording that takes the
+// writer, so a row that ended without this evidence is there to be read.
 func (s *Sweeper) Sweep(ctx context.Context, sessionID string, generation uint64) (int, error) {
 	began, err := s.begin(ctx, sessionID)
 	if err != nil || began.current {
@@ -129,7 +154,7 @@ func (s *Sweeper) sweepRows(ctx context.Context, table string, rows Rows, pass P
 	if err != nil {
 		return 0, err
 	}
-	columns := append(slices.Clone(rows.Text), rows.JSON...)
+	columns := rows.columns()
 	found, err := s.hits(ctx, table, keys, columns, rows, pass)
 	if err != nil {
 		return 0, err
@@ -157,7 +182,7 @@ func (s *Sweeper) hits(ctx context.Context, table string, keys, columns []string
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	result, err := tx.QueryContext(ctx, `SELECT `+quoted(append(slices.Clone(keys), columns...))+` FROM "`+table+`" WHERE `+rows.Where, pass.SessionID) //nolint:gosec // Only declared identifiers form the statement.
+	result, err := tx.QueryContext(ctx, `SELECT `+quoted(append(slices.Clone(keys), columns...))+` FROM "`+table+`" WHERE `+rows.where(), pass.SessionID) //nolint:gosec // Only declared identifiers form the statement.
 	if err != nil {
 		return nil, err
 	}
@@ -188,6 +213,9 @@ func (s *Sweeper) hits(ctx context.Context, table string, keys, columns []string
 	}
 	return found, result.Err()
 }
+
+// columns are the ones to screen, texts first.
+func (r Rows) columns() []string { return slices.Concat(r.Text, r.JSON) }
 
 // screen masks one value of the i-th column, texts first.
 func (r Rows) screen(i int, value string, redact func(string) string) string {

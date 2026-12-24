@@ -130,9 +130,9 @@ Requests the host makes for itself (compaction, titles, summaries) never need a 
 
 Outbound rewriting acts on the provider-bound copy; durable redaction is the commit rule for every stored copy, card or not. Redaction precedes truncation, so a cap cannot cut a value into an unrecognized fragment. Den renders masks only from host metadata, never from marker text. Captures are screened by their owners before publication: terminal grids and browser pixels are masked in place without changing geometry, and a projection that cannot complete suppresses output rather than claiming redaction it did not perform.
 
-A value can become known after text that holds it was stored. A sweep then screens every stored copy of the chat and its workers again. `lycaon/internal/storedtext/stores.yaml` lists each text column with how it is rewritten or why it is not. One matcher screens all copies, so `recall` and a retained output file show what the transcript shows. A mask keeps its line breaks, and in output files its length, so citations and byte ranges still hold.
+When a value becomes known after text holding it was stored, a sweep screens every copy of the chat and its workers again. `lycaon/internal/storedtext/stores.yaml` says for each text column how it is rewritten or why not. One matcher screens all copies, so `recall` shows what the transcript shows. Masks keep line breaks, and in output files their length, so citations and byte ranges still hold. Work still open, such as a pending approval or a watch, is screened by the write that ends it.
 
-A chat is recorded as owed before a sweep changes anything. A failed or interrupted sweep is finished by the next one or at the next start, and a chat whose turn was running is swept again when that turn ends.
+A chat is recorded as owed before its sweep. The next sweep or start finishes a failed or interrupted one; a chat with a running turn is swept again when that turn ends.
 
 Not screened again: the user's own files and history, text a person approved or the host will run, permission records and backups.
 
@@ -162,7 +162,7 @@ Extension packs can add recognition through credential-slot units; the [example 
 
 - Agent-visible records carry variables, references or redaction markers, never managed plaintext; only the execution owner and the outbound screen hold resolved bytes.
 - Durable redaction precedes truncation and every persistence fan-out.
-- After a sweep, no listed copy the chat holds contains a value the sweep masks.
+- After a sweep, no listed copy the chat holds contains a value the sweep masks, except in work still open.
 - Plaintext of a person-held value leaves only under a reviewed release while its chat is unlocked, and both rest on fresh native presence.
 - Custody and unlocks never rest on storage a same-user process can rewrite.
 - Vault contents never leave this host; references resolve only where their vault is.

@@ -49,7 +49,7 @@ type StoredText interface {
 	Sweep(ctx context.Context, sessionID string, generation uint64) (int, error)
 	OwedNow(ctx context.Context, sessionID string) (string, bool, error)
 	Owed(ctx context.Context) ([]string, error)
-	SetScreener(screen storedtext.Screener)
+	SetScreener(ctx context.Context, screen storedtext.Screener) error
 }
 
 type Turns interface {
@@ -133,7 +133,9 @@ func (m *Service) SetStoredText(stored StoredText) {
 }
 
 // SetScreener installs the screening of all stored copies.
-func (m *Service) SetScreener(screen storedtext.Screener) { m.storedText.SetScreener(screen) }
+func (m *Service) SetScreener(ctx context.Context, screen storedtext.Screener) error {
+	return m.storedText.SetScreener(ctx, screen)
+}
 
 // OwedSweeps lists the chats whose last sweep did not finish.
 func (m *Service) OwedSweeps(ctx context.Context) ([]string, error) { return m.storedText.Owed(ctx) }
