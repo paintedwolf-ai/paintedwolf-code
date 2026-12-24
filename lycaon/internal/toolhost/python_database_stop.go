@@ -59,7 +59,7 @@ func PythonDatabaseSettlementStop(ds *portablepython.DatabaseSettlement, fileRep
 		ds.Outcome == portablepython.DatabasePartialSettlement ||
 		uncertain
 	if code == policycode.CommandDatabaseShapeUnsupported {
-		data["database_shape_reason"] = reason
+		noteDatabaseShape(data, shell.UnsupportedShapeReason(reason))
 		if !hasConfirmedOrUncertain {
 			return &toolrejection.ToolReject{Code: policycode.CommandDatabaseShapeUnsupported, Data: data, NoFallback: true}
 		}

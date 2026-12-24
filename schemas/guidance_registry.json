@@ -434,7 +434,7 @@
     "COMMAND_DATABASE_SHAPE_UNSUPPORTED": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
-      "summary": "The staged database change could not be published because its SQLite shape is unsupported."
+      "summary": "The change to {% if paintedwolf.database_objects %}table {{ paintedwolf.database_objects }}{% else %}one of the tables{% endif %} cannot be saved."
     },
     "COMMAND_DATABASE_STATE_UNVERIFIED": {
       "category": "recoverable",
