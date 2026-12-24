@@ -136,7 +136,7 @@ def replay(trace):
             if job["capture"] and (not eligible or job["ticket"] != eligible[0]["compatibility"]):
                 continue
             records = running + reservations
-            candidate = resources.allocated(job, records, limit)
+            candidate = resources.allocated(job, records, limit, now)
             if resources.blocked_reason(candidate, records, now) is not None:
                 continue
             job.update(candidate)

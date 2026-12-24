@@ -11,7 +11,7 @@ from unittest.mock import patch
 import verification_batch as batch
 import verification_plan as plan
 import verification_resources as resources
-from verification_lifecycle.grants import allocated, minimum
+from verification_lifecycle.grants import minimum
 from verification_tests.support import BatchFixture
 
 
@@ -223,12 +223,12 @@ class CoverageFloorAdmissionTests(unittest.TestCase):
             profile = resources.stage_profile(None, stage, catalog, 12, {})
             self.assertEqual(profile["floor"], 2)
             flexible = {**first, "floor": profile["floor"]}
-            granted = allocated(flexible, others, RECORDED_D["cap"])
+            granted = resources.allocated(flexible, others, RECORDED_D["cap"])
             self.assertEqual(granted["workers"], 2)
             self.assertIsNone(granted["estimate"])
             self.assertIsNone(resources.blocked_reason(granted, others, RECORDED_D["now"]))
             held11 = [{**others[0], "workers": 5}, others[1]]
-            blocked = allocated(flexible, held11, RECORDED_D["cap"])
+            blocked = resources.allocated(flexible, held11, RECORDED_D["cap"])
             self.assertEqual(blocked["workers"], 6)
             self.assertEqual(blocked["estimate"], first["estimate"])
             self.assertEqual(resources.blocked_reason(blocked, held11, RECORDED_D["now"]), "worker capacity")
@@ -307,7 +307,7 @@ class CoverageFloorAdmissionTests(unittest.TestCase):
                             compatible = ([{"ticket": "run", "name": "peer", "state": "running",
                                             "locks": ["__unrelated__"], "shared_locks": [],
                                             "workers": held, "order": 1}] if held else [])
-                            chosen = allocated(candidate, compatible, cap)
+                            chosen = resources.allocated(candidate, compatible, cap)
                             reason = resources.blocked_reason(candidate, compatible, 100.0)
                             with self.subTest(recipe=name, capacity=cap, requested=requested, free=free):
                                 self.assertLessEqual(chosen["workers"], nominal)

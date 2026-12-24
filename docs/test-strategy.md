@@ -271,9 +271,10 @@ Local verification shares one queue across checkouts and agents
   its own digest and silently end sharing. Nothing is reused across batches, and
   Go runs with `-count=1`, because Go's result cache cannot see what a test's
   child processes read.
-- **First in, first out per conflict.** Later work passes an earlier waiter only
-  when its estimated completion falls before that waiter could start. Work
-  without a history of completed runs backfills nothing.
+- **First in, first out per conflict.** Later work passes an earlier waiter when
+  it leaves that waiter its workers and locks; a stage with a `floor` narrows to
+  the workers that remain. Otherwise it passes only when its estimated completion
+  falls before that waiter could start, which needs a history of completed runs.
 - **Declared resources, not guesses.** Every stage declares its locks and
   worker reservation; a `"shared"` resource may declare an integer `ceiling`
   (>= 2) to cap its grant on larger hosts. Undeclared operations hold the host,
