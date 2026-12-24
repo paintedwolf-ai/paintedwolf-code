@@ -82,6 +82,10 @@ func taskStore(t *testing.T, dir string, sessions ...string) *db.Store {
 	return sqlDB
 }
 
+func promptIsGoal(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
+	return brief.Goal, nil
+}
+
 // taskTool registers the task tool over sqlDB's queue and worker records;
 // wrap observes the queue.
 func taskTool(t *testing.T, sqlDB *db.Store, wrap func(worker.WorkerQueue) worker.WorkerQueue, deps worker.TaskToolDeps) *tools.DefaultRegistry {
@@ -104,9 +108,7 @@ func taskTool(t *testing.T, sqlDB *db.Store, wrap func(worker.WorkerQueue) worke
 		deps.CoordinationGate = admissiontest.Allow()
 	}
 	if deps.ComposePrompt == nil {
-		deps.ComposePrompt = func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
-			return brief.Goal, nil
-		}
+		deps.ComposePrompt = promptIsGoal
 	}
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register task tool", worker.RegisterTaskTool(reg, deps))
@@ -361,13 +363,15 @@ func newCoordinationGateHarness(t *testing.T) *coordinationGateHarness {
 		Reviews:          ops,
 		Plan:             plan,
 		CoordinationGate: gate,
+		ComposePrompt:    promptIsGoal,
 	}))
 	testutil.FailErr(t, "register worker tools", worker.RegisterWorkerTools(h.reg, worker.WorkerToolDeps{
-		Ops:     ops,
-		Queue:   h.services.Queue,
-		Tasks:   h.services.Tasks,
-		Workers: worker.DefaultWorkersConfig(),
-		Plan:    plan,
+		Ops:           ops,
+		Queue:         h.services.Queue,
+		Tasks:         h.services.Tasks,
+		Workers:       worker.DefaultWorkersConfig(),
+		Plan:          plan,
+		ComposePrompt: promptIsGoal,
 	}))
 	return h
 }
