@@ -85,7 +85,6 @@ export type AppBootStores = {
 function bootSessionSwitchDeps(
   shell: ShellStore,
   appStore: AppStore,
-  projects: ProjectsStore,
 ): SessionSwitchDeps {
   return {
     returnToHome: () => shell.clearToHome({ preservePersistedSelection: true }),
@@ -266,7 +265,7 @@ async function restoreLastActiveProject(stores: AppBootStores, signal?: AbortSig
     (row) => row.projectId === projectId,
   );
   const targetSessionId = savedSessionId ?? recent?.sessionId;
-  const deps = bootSessionSwitchDeps(stores.shell, stores.appStore, stores.projects);
+  const deps = bootSessionSwitchDeps(stores.shell, stores.appStore);
 
   if (targetSessionId) {
     const scope = { projectId, sessionId: targetSessionId };
@@ -341,7 +340,7 @@ async function restoreRequestedSession(
 ): Promise<void> {
   const client = getLycaonClient();
   if (!client || !stores.projects.byId(scope.projectId)) return;
-  const deps = bootSessionSwitchDeps(stores.shell, stores.appStore, stores.projects);
+  const deps = bootSessionSwitchDeps(stores.shell, stores.appStore);
   await runResumeSession({
     generation: shellSessionSwitchGeneration,
     scope,

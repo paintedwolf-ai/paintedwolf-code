@@ -4,7 +4,6 @@ import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { LycaonApiError } from "../../api/http.ts";
 import { NoticeReporterProvider } from "../../notices/notice-reporter.tsx";
 import { createAppStore } from "../../store/app-state.ts";
-import { mockProjectsStore } from "../../test/projects-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.ts";
@@ -22,7 +21,6 @@ function mountCards(cards: PendingCheckpoint[], client: LycaonClient) {
     created_at: "t", activity_at: "t", updated_at: "t",
   });
   appStore.actions.setPendingCheckpoints("session-1", appStore.state.sessionViewEpoch, appStore.state.checkpointEventEpoch, cards);
-  const projects = mockProjectsStore([{ id: "project", roots: [{ id: "root", path: "/fixture", is_primary: true }] }] as never);
   render(() => (
     <NoticeReporterProvider reporter={{ reportError: vi.fn(), publish: vi.fn() }}>
       <CheckpointCards appStore={appStore} client={client} sessionId="session-1" projectId="project" />
