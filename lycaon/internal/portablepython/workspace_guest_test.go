@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"sync/atomic"
 	"testing"
 
@@ -31,6 +32,10 @@ type guestAuthority struct {
 	cancelOnLoad               context.CancelFunc
 	held                       int64
 	leases                     int
+	// stored is the file behind private-a, which is otherwise empty and in
+	// memory. attached runs while the guest attaches private-b.
+	stored   string
+	attached func()
 }
 
 func (a *guestAuthority) Reserve(ctx context.Context, _ string, n int64) (func(), error) {
@@ -55,8 +60,16 @@ func (a *guestAuthority) Open(ctx context.Context, operand string, ro bool) (*sh
 	if !ro || operand != "private-a" && operand != "private-b" {
 		return nil, errors.New("invalid open")
 	}
+	if operand == "private-b" && a.attached != nil {
+		a.attached()
+	}
 	a.leases++
-	return &shell.Lease{RootID: operand, New: true, Memory: true, ReadOnly: true, Source: a,
+	stored := operand == "private-a" && a.stored != ""
+	path := ""
+	if stored {
+		path = a.stored
+	}
+	return &shell.Lease{RootID: operand, Path: path, New: !stored, Memory: !stored, ReadOnly: true, Source: a,
 		Validate: func(ctx context.Context) error { return ctx.Err() }, Authorize: func(ctx context.Context, id string) error {
 			return a.Guard(ctx, []string{id}, func() error { return nil })
 		},
@@ -424,5 +437,127 @@ assert sorted(os.listdir(".")) == sorted(before + ["plain.db"])
 	}
 	if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Workspace.Requests != 6 || resp.Workspace.Refused != 6 || !slices.Equal(names, []string{"plain.db"}) {
 		t.Fatalf("exit=%d stderr=%q stop=%+v usage=%+v files=%v", resp.ExitCode, resp.Stderr, resp.Stop, resp.Workspace, names)
+	}
+}
+
+// A row factory that raises costs its own row and nothing else, wherever the
+// row stands in a page the host sent. CPython's own cursor is the reference.
+func TestWorkspaceGuestKeepsRowsWhenAFactoryRaises(t *testing.T) {
+	resp := runWorkspaceGuest(t, t.TempDir(), `
+import sqlite3
+QUERY = "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x < 70) SELECT x FROM n"
+class Refused(Exception):
+    pass
+def trace(db, bad, fetch, error):
+    def factory(cursor, row):
+        if row[0] == bad:
+            raise error(bad)
+        return row[0]
+    cursor = db.execute(QUERY)
+    cursor.row_factory = factory
+    seen = []
+    while True:
+        try:
+            got = fetch(cursor)
+        except error as e:
+            seen.append((type(e).__name__, e.args))
+            seen.append(cursor.fetchone())
+            continue
+        seen.append(got)
+        if not got:
+            return seen
+def step(cursor):
+    for row in cursor:
+        return row
+fetches = {"one": lambda c: c.fetchone(), "many": lambda c: c.fetchmany(40), "all": lambda c: c.fetchall(), "iteration": step}
+with sqlite3.connect(":memory:") as plain, sqlite3.connect("$db/src.db") as managed:
+    for name, fetch in fetches.items():
+        # The host sends pages of 32 and 8 for 40 rows, and of 32, 32 and 6 for all.
+        for bad in (1, 2, 32, 33, 40, 41, 65, 69, 70):
+            want = trace(plain, bad, fetch, Refused)
+            assert trace(managed, bad, fetch, Refused) == want, (name, bad)
+    want = trace(plain, 2, fetches["one"], StopIteration)
+    assert trace(managed, 2, fetches["one"], StopIteration) == want
+`)
+	if !resp.CleanCompletion || resp.ExitCode != 0 {
+		t.Fatalf("exit=%d stop=%+v stderr=%q usage=%+v", resp.ExitCode, resp.Stop, resp.Stderr, resp.Workspace)
+	}
+}
+
+// storedWriter is another program's write access to private-a.
+type storedWriter struct {
+	*guestAuthority
+	path   string
+	create bool
+}
+
+func (w storedWriter) Open(context.Context, string, bool) (*shell.Lease, error) {
+	return &shell.Lease{RootID: "private-a", Path: w.path, New: w.create, Source: w,
+		Initialized: func(context.Context) error { return nil },
+		Validate:    func(ctx context.Context) error { return ctx.Err() },
+		Authorize:   func(ctx context.Context, _ string) error { return ctx.Err() },
+		Acquire:     func(ctx context.Context) (func(), error) { return func() {}, ctx.Err() },
+		Publish:     func(_ context.Context, _ int64, commit func() error) error { return commit() },
+		Close:       func() error { return nil }}, nil
+}
+
+func (w storedWriter) run(ctx context.Context, operation, sql string) error {
+	_, err := shell.Run(ctx, shell.Invocation{Args: []string{"private-a", sql}, Broker: w, Budget: w, OperationID: operation,
+		AdmitWrite: func(context.Context, shell.Write) error { return nil }})
+	return err
+}
+
+// A query that fails ends its own transaction: another program can write, and
+// the connection is as usable as one whose queries all succeeded.
+func TestWorkspaceGuestFailedQueryHoldsNothing(t *testing.T) {
+	for name, query := range map[string]string{
+		"error":      "SELECT abs(-9223372036854775807 - 1)",
+		"row limit":  "SELECT zeroblob(1 << 20)",
+		"work limit": "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n) SELECT count(*) FROM n",
+		"schema":     "SELECT abs(-9223372036854775807 - 1) FROM sqlite_schema",
+	} {
+		t.Run(name, func(t *testing.T) {
+			writer := storedWriter{guestAuthority: &guestAuthority{}, path: filepath.Join(t.TempDir(), "stored.db"), create: true}
+			testutil.FailErr(t, "create the database", writer.run(t.Context(), "create", "CREATE TABLE saved(n); INSERT INTO saved VALUES(1)"))
+			writer.create = false
+			written := errors.New("no other program wrote")
+			h := &guestAuthority{stored: writer.path, attached: func() {
+				written = writer.run(t.Context(), "add", "INSERT INTO saved VALUES(2)")
+			}}
+			resp := runAuthorizedGuest(t, t.TempDir(), `
+import sqlite3
+QUERY = `+strconv.Quote(query)+`
+def fails(db):
+    try:
+        db.execute(QUERY).fetchall()
+    except sqlite3.DatabaseError:
+        return
+    raise AssertionError("the query succeeded")
+db = sqlite3.connect("$db/src.db")
+db.execute("CREATE TEMP TABLE kept(n)")
+fails(db)
+db.execute("BEGIN")
+db.execute("INSERT INTO kept VALUES(1)")
+fails(db)
+assert db.execute("SELECT n FROM kept").fetchall() == [(1,)]
+db.rollback()
+assert db.execute("SELECT n FROM kept").fetchall() == []
+assert db.execute("SELECT n FROM saved").fetchall() == [(1,)]
+fails(db)
+db.execute("ATTACH DATABASE ? AS peer", ("$db/other.db",))
+# A connection reads one state of the database. It says so when that has passed.
+try:
+    db.execute("SELECT n FROM saved").fetchall()
+    raise AssertionError("read a state that has passed")
+except sqlite3.DatabaseError as e:
+    assert e.args == ("stale",), e
+db.close()
+with sqlite3.connect("$db/src.db") as db:
+    assert db.execute("SELECT n FROM saved ORDER BY n").fetchall() == [(1,), (2,)]
+`, h)
+			if !resp.CleanCompletion || resp.ExitCode != 0 || written != nil {
+				t.Fatalf("other program: %v; exit=%d stop=%+v stderr=%q usage=%+v", written, resp.ExitCode, resp.Stop, resp.Stderr, resp.Workspace)
+			}
+		})
 	}
 }

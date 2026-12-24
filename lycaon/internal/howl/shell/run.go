@@ -237,7 +237,7 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	nonPersistable := nonPersistableRelations(s.store.policy, p, deps)
 	if p.Persistent() {
 		if copyErr := s.copyState.CheckWrite(persistentTarget(p), nonPersistable); copyErr != nil {
-			return s.rollbackAfter(ctx, classify(RecordsCopyRefused, copyErr))
+			return s.takeBack(ctx, classify(RecordsCopyRefused, copyErr))
 		}
 	} else if !metadataOnly {
 		for _, rel := range nonPersistable {
@@ -247,60 +247,34 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	if s.reader != nil && deps.incomplete() {
 		return ErrPartial
 	}
-	auto, err := s.beginWrite(ctx, p, deps)
-	if err != nil {
+	if err := s.transact(ctx, func(own bool) error {
+		if err := s.admitWrite(ctx, p, deps, own); err != nil {
+			return err
+		}
+		if p.Intent != "" && deps.incomplete() {
+			return errors.New("incomplete edit selection")
+		}
+		if err := s.executeReporting(ctx, p, deps); err != nil {
+			return err
+		}
+		if p.Persistent() && p.Intent == "" {
+			// The gaps a read reported while it ran belong to the commit too.
+			s.store.tx.mark(deps)
+			if !p.DDL {
+				s.store.tx.affected += s.changes
+			}
+		}
+		if p.Intent != "" {
+			if err := s.stageIntent(ctx, p.Intent, deps); err != nil {
+				return err
+			}
+		}
+		if p.Explain == 0 && len(p.Writes) != 0 {
+			return s.store.record(ctx, p, deps)
+		}
+		return nil
+	}); err != nil {
 		return err
-	}
-	if p.Intent != "" && deps.incomplete() {
-		return errors.New("incomplete edit selection")
-	}
-	if err := s.execute(ctx, p, deps); err != nil {
-		if s.records.Untrusted() {
-			s.result.Untrusted = true
-			s.copyState.MarkUntrusted()
-		}
-		if cause := s.records.Failure(); cause != nil {
-			return errors.Join(cause, err)
-		}
-		return err
-	}
-	if s.records.Untrusted() {
-		s.result.Untrusted = true
-		s.copyState.MarkUntrusted()
-	}
-	for _, cov := range s.records.StatementCoverage() {
-		deps.add(Source{Root: cov.RootID, Snapshot: cov.Snapshot, Relation: string(cov.Entry.Relation), Reason: string(cov.Entry.Reason)})
-		s.result.Coverage = append(s.result.Coverage, cov.Entry)
-	}
-	if len(s.records.StatementCoverageReads()) > 0 {
-		if err := deps.addCoverage(s.records.StatementCoverageReads()); err != nil {
-			return err
-		}
-		if err := s.store.authorize(ctx, deps); err != nil {
-			return err
-		}
-	}
-	if p.Persistent() && p.Intent == "" {
-		// The gaps a read reported while it ran belong to the commit too.
-		s.store.tx.mark(deps)
-		if !p.DDL {
-			s.store.tx.affected += s.changes
-		}
-	}
-	if p.Intent != "" {
-		if err := s.stageIntent(ctx, p.Intent, deps); err != nil {
-			return err
-		}
-	}
-	if p.Explain == 0 && len(p.Writes) != 0 {
-		if err := s.store.record(ctx, p, deps); err != nil {
-			return err
-		}
-	}
-	if auto {
-		if err := s.finish(ctx, "COMMIT"); err != nil {
-			return err
-		}
 	}
 	s.store.retainViews()
 	stmt := StatementResult{Index: s.statements}
@@ -317,6 +291,33 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	}
 	s.result.Statements = append(s.result.Statements, stmt)
 	return nil
+}
+
+// executeReporting runs p and adds what its record reads reported to deps and
+// to the result.
+func (s *session) executeReporting(ctx context.Context, p *admit.Plan, deps proof) error {
+	err := s.execute(ctx, p, deps)
+	if s.records.Untrusted() {
+		s.result.Untrusted = true
+		s.copyState.MarkUntrusted()
+	}
+	if err != nil {
+		if cause := s.records.Failure(); cause != nil {
+			return errors.Join(cause, err)
+		}
+		return err
+	}
+	for _, cov := range s.records.StatementCoverage() {
+		deps.add(Source{Root: cov.RootID, Snapshot: cov.Snapshot, Relation: string(cov.Entry.Relation), Reason: string(cov.Entry.Reason)})
+		s.result.Coverage = append(s.result.Coverage, cov.Entry)
+	}
+	if len(s.records.StatementCoverageReads()) == 0 {
+		return nil
+	}
+	if err := deps.addCoverage(s.records.StatementCoverageReads()); err != nil {
+		return err
+	}
+	return s.store.authorize(ctx, deps)
 }
 
 func recordReadColumns(policy admit.Policy, p *admit.Plan) map[string]map[string]bool {

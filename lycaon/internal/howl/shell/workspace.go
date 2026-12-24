@@ -214,10 +214,7 @@ func (s *session) closeConnection(ctx context.Context) error {
 	defer s.store.releaseWriter()
 	var err error
 	if s.store.c != nil {
-		if !s.store.autocommit() {
-			_, err = s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
-		}
-		err = errors.Join(err, s.store.c.Close(), s.store.db.Close())
+		err = errors.Join(s.store.rollback(ctx), s.store.c.Close(), s.store.db.Close())
 	}
 	s.store.driver.ReleasePrivateModules()
 	if s.module != nil {
@@ -324,7 +321,7 @@ func (s *workspaceStore) create(ctx context.Context, objects []schema.Object) (e
 			}
 		}()
 	}
-	if _, err := s.c.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+	if err := s.boundary(ctx, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
 	var n int
@@ -332,14 +329,13 @@ func (s *workspaceStore) create(ctx context.Context, objects []schema.Object) (e
 		return err
 	}
 	if n != 0 {
-		_, err := s.c.ExecContext(ctx, "ROLLBACK")
-		return err
+		return s.rollback(ctx)
 	}
 	if err := s.createLayout(ctx, "main", objects); err != nil {
 		return err
 	}
 	root := s.leases["main"].RootID
-	return s.publish(ctx, []string{root}, func() error { _, err := s.c.ExecContext(ctx, "COMMIT"); return err })
+	return s.publish(ctx, []string{root}, func() error { return s.boundary(ctx, "COMMIT") })
 }
 
 // createLayout is shared between the durable owner and transient read-only

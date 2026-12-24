@@ -432,3 +432,48 @@ func TestReaderRowCeiling(t *testing.T) {
 		}
 	}
 }
+
+// After a query that failed, a reader stands where one stands whose queries
+// all succeeded: nothing is locked, and it can open a transaction of its own.
+func TestReaderEndsTheTransactionOfAFailedQuery(t *testing.T) {
+	const overflow = "SELECT abs(-9223372036854775807 - 1)"
+	for name, query := range map[string]string{
+		"none":       "",
+		"error":      overflow,
+		"schema":     overflow + " FROM sqlite_schema",
+		"value size": fmt.Sprintf("SELECT zeroblob(%d)", 2*ReaderRowLimit),
+		"work limit": "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n) SELECT count(*) FROM n",
+		"row count":  "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n) SELECT x FROM n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := graphHost(t)
+			invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE saved(n); INSERT INTO saved VALUES(1)")
+			r, err := OpenReader(t.Context(), Invocation{Broker: h, Budget: h, Args: []string{mainPath}})
+			testutil.FailErr(t, "open reader", err)
+			defer r.Close()
+			read := func(query string) error {
+				c, err := r.Execute(query, Parameters{})
+				if err != nil {
+					return err
+				}
+				for {
+					if row, err := c.Next(); err != nil || row == nil {
+						return err
+					}
+				}
+			}
+			if query != "" && read(query) == nil {
+				t.Fatal("the query succeeded")
+			}
+			testutil.FailErr(t, "begin", read("BEGIN"))
+			testutil.FailErr(t, "roll back", r.Rollback())
+			if query != "" && read(query) == nil {
+				t.Fatal("the query succeeded")
+			}
+			invoke(t, h, "add", 0, "", mainPath, "INSERT INTO saved VALUES(2)")
+			if err := read("SELECT n FROM saved"); Kind(err) != Stale {
+				t.Fatalf("read after another write: %v, want %v", err, Stale)
+			}
+		})
+	}
+}
