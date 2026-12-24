@@ -112,6 +112,7 @@ func effectSinkTable(module string) map[effectOpKey]recordrelations.EffectClass 
 var pureExternalPackages = map[string]bool{
 	"bytes":                  true,
 	"cmp":                    true,
+	"container/list":         true,
 	"context":                true,
 	"crypto/rand":            true,
 	"crypto/sha256":          true,
@@ -149,19 +150,27 @@ var pureExternalPackages = map[string]bool{
 	"gopkg.in/yaml.v3":       true,
 }
 
-// pureExternalOps lists specific pure helpers in effectful stdlib packages
-// (such as net/http.StatusText or os.Getenv).
+// pureExternalOps lists operations of effectful stdlib packages that change
+// nothing (such as net/http.StatusText or os.Stat).
 var pureExternalOps = map[effectOpKey]bool{
-	{pkg: "net/http", name: "StatusText"}:            true,
-	{pkg: "net/http", name: "NewRequest"}:            true,
-	{pkg: "net/http", name: "NewRequestWithContext"}: true,
-	{pkg: "net/http", name: "CanonicalHeaderKey"}:    true,
-	{pkg: "os", name: "Getenv"}:                      true,
-	{pkg: "os", name: "LookupEnv"}:                   true,
-	{pkg: "os", name: "IsNotExist"}:                  true,
-	{pkg: "os", name: "IsExist"}:                     true,
-	{pkg: "os", name: "IsPermission"}:                true,
-	{pkg: "os", name: "IsTimeout"}:                   true,
+	{pkg: "net/http", name: "StatusText"}:               true,
+	{pkg: "net/http", name: "NewRequest"}:               true,
+	{pkg: "net/http", name: "NewRequestWithContext"}:    true,
+	{pkg: "net/http", name: "CanonicalHeaderKey"}:       true,
+	{pkg: "io/fs", recv: "FileMode", name: "IsDir"}:     true,
+	{pkg: "io/fs", recv: "FileMode", name: "IsRegular"}: true,
+	{pkg: "io/fs", recv: "FileMode", name: "Type"}:      true,
+	{pkg: "os", name: "Getenv"}:                         true,
+	{pkg: "os", name: "LookupEnv"}:                      true,
+	{pkg: "os", name: "IsNotExist"}:                     true,
+	{pkg: "os", name: "IsExist"}:                        true,
+	{pkg: "os", name: "IsPermission"}:                   true,
+	{pkg: "os", name: "IsTimeout"}:                      true,
+	{pkg: "os", name: "Lstat"}:                          true,
+	{pkg: "os", name: "ReadFile"}:                       true,
+	{pkg: "os", name: "Readlink"}:                       true,
+	{pkg: "os", name: "SameFile"}:                       true,
+	{pkg: "os", name: "Stat"}:                           true,
 }
 
 // safeStdlibInterfaces lists stdlib interfaces whose methods are pure/host-state
@@ -197,9 +206,11 @@ func isSafeStdlibInterface(iface *types.Interface, methodName string) bool {
 }
 
 type callableTarget struct {
-	fn       *types.Func
-	lit      *ast.FuncLit
-	litPkg   *invariants.TypedPackage
+	fn     *types.Func
+	lit    *ast.FuncLit
+	litPkg *invariants.TypedPackage
+	// env holds the callbacks that lit captured where it was written.
+	env      map[*types.Var][]callableTarget
 	unproved bool
 }
 
@@ -227,9 +238,21 @@ func CheckServiceEffectClass(
 
 	visitedFn := map[*types.Func]bool{}
 	visitedLit := map[*ast.FuncLit]bool{}
+	activeLit := map[*ast.FuncLit]bool{}
 
 	var walkBody func(pkg *invariants.TypedPackage, body *ast.BlockStmt, bindings map[*types.Var][]callableTarget, chain []string)
 	var walkFunc func(fn *types.Func, bindings map[*types.Var][]callableTarget, chain []string)
+
+	// walkLit follows a literal once, and again for each set of callbacks that it
+	// captured.
+	walkLit := func(pkg *invariants.TypedPackage, lit *ast.FuncLit, env map[*types.Var][]callableTarget, chain []string) {
+		if activeLit[lit] || (visitedLit[lit] && len(env) == 0) {
+			return
+		}
+		visitedLit[lit], activeLit[lit] = true, true
+		walkBody(pkg, lit.Body, env, chain)
+		activeLit[lit] = false
+	}
 
 	checkFuncRef := func(pos ast.Node, callee *types.Func, argBindings map[*types.Var][]callableTarget, chain []string) {
 		if callee == nil {
@@ -266,10 +289,12 @@ func CheckServiceEffectClass(
 			case *types.Func:
 				return []callableTarget{{fn: obj}}
 			case *types.Var:
-				if t, ok := bindings[obj]; ok && len(t) > 0 {
+				if t, ok := bindings[obj]; ok {
 					return t
 				}
 				return []callableTarget{{unproved: true}}
+			case *types.Nil:
+				return nil
 			}
 		case *ast.SelectorExpr:
 			if sel, ok := pkg.Info.Selections[e]; ok {
@@ -287,7 +312,7 @@ func CheckServiceEffectClass(
 				return []callableTarget{{fn: fn}}
 			}
 		case *ast.FuncLit:
-			return []callableTarget{{lit: e, litPkg: pkg}}
+			return []callableTarget{{lit: e, litPkg: pkg, env: bindings}}
 		}
 		return []callableTarget{{unproved: true}}
 	}
@@ -389,10 +414,7 @@ func CheckServiceEffectClass(
 
 		ast.Inspect(body, func(n ast.Node) bool {
 			if lit, isLit := n.(*ast.FuncLit); isLit {
-				if !visitedLit[lit] {
-					visitedLit[lit] = true
-					walkBody(pkg, lit.Body, localBindings, chain)
-				}
+				walkLit(pkg, lit, localBindings, chain)
 				return false
 			}
 			call, ok := n.(*ast.CallExpr)
@@ -404,10 +426,7 @@ func CheckServiceEffectClass(
 			}
 			switch fun := unwrapExpr(call.Fun).(type) {
 			case *ast.FuncLit:
-				if !visitedLit[fun] {
-					visitedLit[fun] = true
-					walkBody(pkg, fun.Body, localBindings, chain)
-				}
+				walkLit(pkg, fun, localBindings, chain)
 			case *ast.Ident:
 				switch obj := pkg.Info.Uses[fun].(type) {
 				case *types.Func:
@@ -416,8 +435,11 @@ func CheckServiceEffectClass(
 				case *types.Builtin:
 					// Builtins carry no external effects.
 				case *types.Var:
-					targets := localBindings[obj]
-					if len(targets) == 0 {
+					if cancelsContext(obj) {
+						return true
+					}
+					targets, bound := localBindings[obj]
+					if !bound {
 						r.ReportAt(call.Pos(), "record write service %s (relation %s) invokes unproved callback %s via %s",
 							service, relName, obj.Name(), strings.Join(chain, " -> "))
 						return true
@@ -431,9 +453,8 @@ func CheckServiceEffectClass(
 						if t.fn != nil {
 							argBindings := bindCallArgs(pkg, t.fn, call.Args, localBindings)
 							checkFuncRef(call, t.fn, argBindings, chain)
-						} else if t.lit != nil && !visitedLit[t.lit] {
-							visitedLit[t.lit] = true
-							walkBody(t.litPkg, t.lit.Body, localBindings, chain)
+						} else if t.lit != nil {
+							walkLit(t.litPkg, t.lit, t.env, chain)
 						}
 					}
 				default:
@@ -486,9 +507,8 @@ func CheckServiceEffectClass(
 							if t.fn != nil {
 								argBindings := bindCallArgs(pkg, t.fn, call.Args, localBindings)
 								checkFuncRef(call, t.fn, argBindings, chain)
-							} else if t.lit != nil && !visitedLit[t.lit] {
-								visitedLit[t.lit] = true
-								walkBody(t.litPkg, t.lit.Body, localBindings, chain)
+							} else if t.lit != nil {
+								walkLit(t.litPkg, t.lit, t.env, chain)
 							}
 						}
 						return true

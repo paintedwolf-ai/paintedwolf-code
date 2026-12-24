@@ -613,7 +613,7 @@ func (s *Service) recordStop(ctx context.Context, records *workerrecords.Store, 
 	if err != nil {
 		return Stop{}, err
 	}
-	snap, err := s.Reader.Read(ctx, actor, w)
+	snap, err := s.Reader.readWithin(ctx, records, actor, w)
 	if err != nil {
 		return Stop{}, err
 	}

@@ -79,6 +79,36 @@ func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
 			effect: recordrelations.EffectHostState,
 			want:   invariantstest.Violates,
 		},
+		"host_state_permits_reading_a_file": {
+			body:   "package fx\n\nimport \"os\"\n\nfunc Apply() error { _, err := os.Stat(\"x\"); return err }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Passes,
+		},
+		"host_state_follows_a_callback_captured_by_a_literal": {
+			body:   "package fx\n\nfunc tx(fn func() error) error { return fn() }\nfunc run(fn func() error) error { return tx(func() error { return fn() }) }\nfunc Apply() error { return run(func() error { return nil }) }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Passes,
+		},
+		"host_state_reaches_workspace_via_captured_callback_of_a_later_call": {
+			body:   "package fx\n\nimport \"os\"\n\nfunc tx(fn func() error) error { return fn() }\nfunc run(fn func() error) error { return tx(func() error { return fn() }) }\nfunc clean() error { return nil }\nfunc writer() error { return os.WriteFile(\"x\", nil, 0o600) }\nfunc Apply() error { if err := run(clean); err != nil { return err }; return run(writer) }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_follows_a_copied_function_field": {
+			body:   "package fx\n\ntype svc struct { now func() int }\nfunc open() svc { now := func() int { return 1 }; return svc{now: now} }\nfunc (s svc) bound() svc { return svc{now: s.now} }\nfunc Apply() error { _ = open().bound().now(); return nil }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Passes,
+		},
+		"host_state_reaches_workspace_via_copied_function_field": {
+			body:   "package fx\n\nimport \"os\"\n\ntype source struct { write func() error }\ntype svc struct { write func() error }\nfunc writer() error { return os.WriteFile(\"x\", nil, 0o600) }\nfunc open() source { return source{write: writer} }\nfunc Apply() error { s := svc{write: open().write}; return s.write() }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_permits_absent_callback_and_context_cancel": {
+			body:   "package fx\n\nimport \"context\"\n\nfunc run(done func()) { if done != nil { done() } }\nfunc Apply() error { _, cancel := context.WithCancel(context.Background()); defer cancel(); run(nil); return nil }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Passes,
+		},
 		"workspace_allows_write": {
 			body:   "package fx\n\nimport \"os\"\n\nfunc Apply() error { return os.WriteFile(\"x\", nil, 0o600) }\n",
 			effect: recordrelations.EffectWorkspace,

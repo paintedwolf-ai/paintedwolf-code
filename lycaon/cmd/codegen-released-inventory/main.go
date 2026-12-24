@@ -10,10 +10,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -102,7 +102,11 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 
 	repoRoot := strings.TrimSpace(*repo)
 	if repoRoot == "" {
-		raw, err := gitOutput(ctx, "", "rev-parse", "--show-toplevel")
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		raw, err := gitOutput(ctx, cwd, "rev-parse", "--show-toplevel")
 		if err != nil {
 			return &SourceUnavailableError{Ref: releaseTag, Err: err}
 		}
@@ -166,15 +170,13 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 }
 
 func gitOutput(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	cmdArgs := make([]string, 0, len(args)+2)
-	if dir != "" {
-		cmdArgs = append(cmdArgs, "-C", dir)
-	}
-	cmdArgs = append(cmdArgs, args...)
-	cmd := exec.CommandContext(ctx, "git", cmdArgs...) // #nosec G204 -- fixed git binary with repository arguments
-	out, err := cmd.Output()
+	var out bytes.Buffer
+	diagnostics, code, err := gitexec.RunTo(ctx, dir, args, gitexec.Opts{Profile: gitexec.ProfileHermetic}, &out)
 	if err != nil {
 		return nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
-	return out, nil
+	if code != 0 {
+		return nil, fmt.Errorf("git %s exited %d: %s", strings.Join(args, " "), code, bytes.TrimSpace(diagnostics))
+	}
+	return out.Bytes(), nil
 }

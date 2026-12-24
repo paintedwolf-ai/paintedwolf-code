@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/internal/recordsql"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -213,7 +214,7 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 	defer s.module.End()
 	s.records.BeginStatement(ctx, s.statements)
 	defer s.records.End()
-	s.records.SetReadColumns(recordReadColumns(p))
+	s.records.SetReadColumns(recordReadColumns(s.records, p))
 	defer func() { s.store.tracing = nil }()
 	if len(p.Writes) != 0 {
 		// Any write may add temp pages: its own, or the evidence the
@@ -234,7 +235,7 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 		return err
 	}
 	metadataOnly := p.Explain != 0 || (len(p.Tokens) > 0 && strings.EqualFold(p.Tokens[0], "pragma"))
-	nonPersistable := nonPersistableRelations(p, deps)
+	nonPersistable := nonPersistableRelations(s.records, p, deps)
 	var deferredRecordReads []string
 	if p.Persistent() {
 		if copyErr := s.copyState.CheckWrite(persistentTarget(p), nonPersistable); copyErr != nil {
@@ -341,10 +342,23 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	return nil
 }
 
-func recordReadColumns(p *admit.Plan) map[string]map[string]bool {
+// boundRecord returns the record relation a statement read as o. Saved and TEMP
+// tables may share its name.
+func boundRecord(records *recordsql.Module, o admit.Object) (recordrelations.Relation, bool) {
+	bound := records.HasBoundTable(o.DB, o.Name)
+	if o.DB == "" {
+		bound = len(records.BoundTableAliases(o.Name)) > 0
+	}
+	if !bound {
+		return recordrelations.Relation{}, false
+	}
+	return recordrelations.Lookup(o.Name)
+}
+
+func recordReadColumns(records *recordsql.Module, p *admit.Plan) map[string]map[string]bool {
 	out := map[string]map[string]bool{}
 	for o, cols := range p.Reads {
-		if _, ok := recordrelations.Lookup(o.Name); !ok {
+		if _, ok := boundRecord(records, o); !ok {
 			continue
 		}
 		dst := out[o.Name]
@@ -359,26 +373,21 @@ func recordReadColumns(p *admit.Plan) map[string]map[string]bool {
 	return out
 }
 
-func nonPersistableRelations(p *admit.Plan, deps proof) []string {
-	seen := map[string]bool{}
+func nonPersistableRelations(records *recordsql.Module, p *admit.Plan, deps proof) []string {
 	var out []string
-	add := func(name string) {
-		if seen[name] {
-			return
-		}
-		if rel, ok := recordrelations.Lookup(name); ok && !rel.Persistable {
-			seen[name] = true
+	add := func(rel recordrelations.Relation, ok bool) {
+		if ok && !rel.Persistable {
 			out = append(out, string(rel.Name))
 		}
 	}
 	for o := range p.Reads {
-		add(o.Name)
+		add(boundRecord(records, o))
 	}
 	for _, src := range deps {
-		add(src.Relation)
+		add(recordrelations.Lookup(src.Relation))
 	}
 	slices.Sort(out)
-	return out
+	return slices.Compact(out)
 }
 
 func nonPersistableExcludingTargets(rels []string, targets map[admit.Object]bool) []string {

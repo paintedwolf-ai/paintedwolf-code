@@ -48,10 +48,10 @@ func (p Parts) Statements(schema, row string, extra ...string) []string {
 	}
 	out := append([]string{begin}, extra...)
 	if p.Commit {
-		out = append(out, fmt.Sprintf("INSERT INTO %sshared_findings(summary, body) VALUES ('%s', 'b')", schema, row))
+		out = append(out, "INSERT INTO "+schema+"shared_findings(summary, body) VALUES ('"+row+"', 'b')")
 	}
 	if p.End {
-		out = append(out, fmt.Sprintf("INSERT INTO %shost_resources(name) VALUES ('%s')", schema, row))
+		out = append(out, "INSERT INTO "+schema+"host_resources(name) VALUES ('"+row+"')")
 	}
 	return append(out, end)
 }

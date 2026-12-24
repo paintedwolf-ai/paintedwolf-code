@@ -3,6 +3,7 @@ package forbiddencalls
 import (
 	"go/ast"
 	"go/types"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -49,11 +50,20 @@ func indexFuncDecls(prog *invariants.Program) map[*types.Func]funcDeclInfo {
 	return out
 }
 
+// cancelsContext reports a function that only ends a context.
+func cancelsContext(v *types.Var) bool {
+	named, ok := types.Unalias(v.Type()).(*types.Named)
+	return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "context" &&
+		(named.Obj().Name() == "CancelFunc" || named.Obj().Name() == "CancelCauseFunc")
+}
+
 // indexFieldFuncTargets collects all concrete function values assigned to
 // function-typed struct fields across the program (both composite literals and
-// field assignments).
+// field assignments), through a local variable or a copy of another field too.
 func indexFieldFuncTargets(prog *invariants.Program) map[*types.Var][]callableTarget {
 	out := map[*types.Var][]callableTarget{}
+	copies := map[*types.Var][]*types.Var{}
+	locals := indexLocalFuncs(prog)
 	recordTarget := func(pkg *invariants.TypedPackage, fieldVar *types.Var, rhs ast.Expr) {
 		if fieldVar == nil {
 			return
@@ -70,8 +80,16 @@ func indexFieldFuncTargets(prog *invariants.Program) map[*types.Var][]callableTa
 				out[fieldVar] = append(out[fieldVar], callableTarget{fn: fn})
 				return
 			}
+			if v, ok := pkg.Info.Uses[e].(*types.Var); ok && len(locals[v]) > 0 {
+				out[fieldVar] = append(out[fieldVar], locals[v]...)
+				return
+			}
 		case *ast.SelectorExpr:
 			if sel, ok := pkg.Info.Selections[e]; ok {
+				if from, ok := sel.Obj().(*types.Var); ok && from.IsField() {
+					copies[fieldVar] = append(copies[fieldVar], from)
+					return
+				}
 				if fn, ok := sel.Obj().(*types.Func); ok {
 					out[fieldVar] = append(out[fieldVar], callableTarget{fn: fn})
 					return
@@ -117,6 +135,84 @@ func indexFieldFuncTargets(prog *invariants.Program) map[*types.Var][]callableTa
 							if fv, ok := sel.Obj().(*types.Var); ok && fv.IsField() {
 								recordTarget(pkg, fv, node.Rhs[i])
 							}
+						}
+					}
+				}
+				return true
+			})
+		}
+	}
+	return withCopiedFields(out, copies)
+}
+
+// withCopiedFields gives each field the targets of the fields it is copied from.
+func withCopiedFields(direct map[*types.Var][]callableTarget, copies map[*types.Var][]*types.Var) map[*types.Var][]callableTarget {
+	out := make(map[*types.Var][]callableTarget, len(direct))
+	for field, targets := range direct {
+		out[field] = targets
+	}
+	for field := range copies {
+		seen := map[*types.Var]bool{field: true}
+		targets := append([]callableTarget(nil), direct[field]...)
+		for next := slices.Clone(copies[field]); len(next) > 0; next = next[1:] {
+			from := next[0]
+			if seen[from] {
+				continue
+			}
+			seen[from] = true
+			targets = append(targets, direct[from]...)
+			next = append(next, copies[from]...)
+			if len(direct[from]) == 0 && len(copies[from]) == 0 {
+				targets = append(targets, callableTarget{unproved: true})
+			}
+		}
+		out[field] = targets
+	}
+	return out
+}
+
+// indexLocalFuncs collects the function literals and declared functions assigned
+// to variables. A variable that also takes anything else is unproved.
+func indexLocalFuncs(prog *invariants.Program) map[*types.Var][]callableTarget {
+	out := map[*types.Var][]callableTarget{}
+	record := func(pkg *invariants.TypedPackage, name *ast.Ident, value ast.Expr) {
+		v, ok := pkg.Info.ObjectOf(name).(*types.Var)
+		if !ok {
+			return
+		}
+		if _, isFunc := v.Type().Underlying().(*types.Signature); !isFunc {
+			return
+		}
+		target := callableTarget{unproved: true}
+		switch e := unwrapExpr(value).(type) {
+		case *ast.FuncLit:
+			target = callableTarget{lit: e, litPkg: pkg}
+		case *ast.Ident:
+			if fn, ok := pkg.Info.Uses[e].(*types.Func); ok {
+				target = callableTarget{fn: fn}
+			}
+		}
+		out[v] = append(out[v], target)
+	}
+	for _, path := range prog.Order {
+		pkg := prog.Packages[path]
+		for _, f := range pkg.Syntax() {
+			ast.Inspect(f, func(n ast.Node) bool {
+				switch node := n.(type) {
+				case *ast.AssignStmt:
+					for i, lhs := range node.Lhs {
+						if name, ok := lhs.(*ast.Ident); ok {
+							if len(node.Rhs) == len(node.Lhs) {
+								record(pkg, name, node.Rhs[i])
+							} else {
+								record(pkg, name, node.Rhs[0])
+							}
+						}
+					}
+				case *ast.ValueSpec:
+					for i, name := range node.Names {
+						if i < len(node.Values) {
+							record(pkg, name, node.Values[i])
 						}
 					}
 				}

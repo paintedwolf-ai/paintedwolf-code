@@ -120,6 +120,8 @@ func rowOf(t *testing.T, args map[string]any) map[string]any {
 var (
 	generatedID   = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	generatedTime = regexp.MustCompile(`\d{4}-\d\d-\d\dT[0-9:.]+Z`)
+	generatedKey  = regexp.MustCompile(`workspace_key=[0-9a-f]{16}`)
+	rowRequest    = regexp.MustCompile(`op-call-\d+/1/1:`)
 	generatedHash = regexp.MustCompile(`[0-9a-f]{64}`)
 )
 
@@ -150,6 +152,9 @@ func (f *rowsFixture) started(t *testing.T) []string {
 				fmt.Fprintf(&line, "%s=%v|", columns[i], cell)
 			}
 			text := strings.ReplaceAll(line.String(), f.root, "ROOT")
+			text = generatedKey.ReplaceAllString(text, "workspace_key=KEY")
+			// A row's operation also names its request.
+			text = rowRequest.ReplaceAllString(text, "")
 			text = generatedTime.ReplaceAllString(generatedHash.ReplaceAllString(text, "HASH"), "TIME")
 			out = append(out, generatedID.ReplaceAllStringFunc(text, func(id string) string {
 				if ids[id] == "" {

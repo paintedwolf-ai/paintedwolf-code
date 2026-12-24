@@ -204,6 +204,7 @@ var tableLifetimes = map[string]tableLifetime{
 	"sessions":                        cascadeOwnedBy("projects"),
 	"source_agent_presentations":      cascadeOwnedBy("projects"),
 	"source_checkpoint_git_states":    cascadeOwnedBy("source_checkpoints"),
+	"record_commits":                  cascadeOwnedBy("sessions"),
 	"session_delete_reclamations":     cascadeOwnedBy("projects"),
 	"source_chat_files":               cascadeOwnedBy("source_files"),
 	"source_chat_locations":           cascadeOwnedBy("sessions"),
