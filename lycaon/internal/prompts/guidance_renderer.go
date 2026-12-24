@@ -10,22 +10,26 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/pongoplain"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
-var declaredReachGuidanceFacts = map[string]bool{
-	"can_sed_read":              true,
-	"can_recall_history":        true,
-	"can_recall_history_record": true,
-	"can_recall_query":          true,
-	"can_preview_overlay":       true,
-	"can_promote_overlay":       true,
-	"can_instruct_worker":       true,
-	"session_records":           true,
-}
+var declaredReachGuidanceFacts = func() map[string]bool {
+	facts := map[string]bool{
+		"can_sed_read":              true,
+		"can_recall_history":        true,
+		"can_recall_history_record": true,
+		"can_recall_query":          true,
+		"can_preview_overlay":       true,
+		"can_promote_overlay":       true,
+		"can_instruct_worker":       true,
+	}
+	for _, fact := range recordDatabaseFacts {
+		facts[fact.key.Name] = true
+	}
+	return facts
+}()
 
 var stockDeclaredToolSetOnce = sync.OnceValue(func() map[string]bool {
 	if vocab, err := BuildReaderFactVocabulary(nil); err == nil {
@@ -222,7 +226,7 @@ func (r *GuidanceRenderer) RenderWithReach(ctx context.Context, req toolreach.Re
 		return req.Status(tool) == toolreach.Callable && req.AcceptsField(tool, field)
 	}
 	canRecallHistory := callableField("recall", "history.after_ord") && callableField("recall", "history.through_ord")
-	merged := make(map[string]any, len(occurrence)+7)
+	merged := make(map[string]any, len(occurrence)+len(declaredReachGuidanceFacts))
 	maps.Copy(merged, occurrence)
 	merged["can_sed_read"] = callableField(toolreach.ProgramTool, "command") && req.ProgramInvocation(ctx, "sed", "-n", "1,1p", "FILE")
 	merged["can_recall_history"] = canRecallHistory
@@ -232,7 +236,9 @@ func (r *GuidanceRenderer) RenderWithReach(ctx context.Context, req toolreach.Re
 		callableField("recall", "history.offset") &&
 		explicitEnumAccepted(req, "recall", "history.format", "record")
 	merged["can_recall_query"] = callableField("recall", "query")
-	merged["session_records"] = req.RecordsDatabase(recordrelations.Messages)
+	for _, fact := range recordDatabaseFacts {
+		merged[fact.key.Name] = req.RecordsDatabase(fact.relation)
+	}
 	merged["can_preview_overlay"] = callableField("preview_overlay", "overlay_id")
 	merged["can_promote_overlay"] = callableField("promote_overlay", "overlay_id") &&
 		callableField("promote_overlay", "resolutions.path") &&

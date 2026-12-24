@@ -344,6 +344,16 @@ func resolveReaderToolSchemas(
 	return schemas, effectiveSchemas
 }
 
+// recordDatabaseFacts names the relation whose reach decides each fact that
+// addresses the session records.
+var recordDatabaseFacts = []struct {
+	key      ReaderScalarKey[string]
+	relation recordrelations.Name
+}{
+	{ReaderFactSessionRecords, recordrelations.Messages},
+	{ReaderFactCoordinationRecords, recordrelations.Workers},
+}
+
 func publishTurnReaderScalars(
 	buildPub *ReaderSourcePublisher,
 	host HostFacts,
@@ -379,11 +389,15 @@ func publishTurnReaderScalars(
 	)
 	projectFileTools := offeredProjectFileTools(offeredSet)
 	orientTools := orderedEnabledTools([]string{"list_dir"}, offeredSet)
-	recordsOperand := func(relation recordrelations.Name) string {
-		if !offeredSet["command"] || !toolcontract.CommandLanguageReachable("sqlite3", reachHeld) || !records.CanRead(relation) {
-			return ""
+	canQueryRecords := offeredSet["command"] && toolcontract.CommandLanguageReachable("sqlite3", reachHeld)
+	for _, fact := range recordDatabaseFacts {
+		operand := ""
+		if canQueryRecords && records.CanRead(fact.relation) {
+			operand = host.RecordsDatabase
 		}
-		return host.RecordsDatabase
+		if err := PublishReaderScalar(buildPub, fact.key, operand); err != nil {
+			return err
+		}
 	}
 	if offeredSet["command"] && records.CanRead(recordrelations.Workers) {
 		orientTools = append(orientTools, "command")
@@ -404,8 +418,6 @@ func publishTurnReaderScalars(
 		PublishReaderScalar(buildPub, ReaderFactHasFileTools, deps.bool("has_file_tools", host.RootCount > 0 && len(projectFileTools) > 0, projectFileTools...)),
 		PublishReaderScalar(buildPub, ReaderFactMoreToolsLoadable, len(requestable) > 0),
 		PublishReaderScalar(buildPub, ReaderFactRecallMayWiden, isCoordinator),
-		PublishReaderScalar(buildPub, ReaderFactSessionRecords, recordsOperand(recordrelations.Messages)),
-		PublishReaderScalar(buildPub, ReaderFactCoordinationRecords, recordsOperand(recordrelations.Workers)),
 		PublishReaderScalar(buildPub, ReaderFactCanOrient, deps.bool("can_orient", len(orientTools) > 0, orientTools...)),
 		PublishReaderScalar(buildPub, ReaderFactCanAskUserSecret, deps.bool("can_ask_user_secret", offeredSet["ask_user"] && toolschema.AskUserAcceptsSecret(effectiveSchemas["ask_user"]), "ask_user")),
 		PublishReaderScalar(buildPub, ReaderFactCanNameSecretVariable, deps.bool("can_name_secret_variable", len(canNameSecretVariableContributors) > 0, canNameSecretVariableContributors...)),
