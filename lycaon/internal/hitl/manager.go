@@ -94,8 +94,13 @@ func ReviewedFiles(action ProposedAction) []NativePathTarget {
 		}
 	}
 	var files []NativePathTarget
-	for _, target := range targets {
-		target.Path = pathgrant.Canonical(target.Path)
+	for i, target := range targets {
+		if i < len(action.Invocation.ResolvedFiles) && action.Invocation.ResolvedFiles[i] != "" {
+			target.Path = action.Invocation.ResolvedFiles[i]
+		}
+		if canonical := pathgrant.Canonical(target.Path); canonical != "" {
+			target.Path = canonical
+		}
 		if !slices.Contains(files, target) {
 			files = append(files, target)
 		}
@@ -105,11 +110,8 @@ func ReviewedFiles(action ProposedAction) []NativePathTarget {
 
 // ActionKeyForCurrentReview returns the action identity for current-call review
 // matching; ExecutionBoundaryDigest is verified separately against confine.Request.
-// Files the call prepares later belong to the reviewed call; each reason they
-// raise is still matched on its own.
 func ActionKeyForCurrentReview(action ProposedAction) string {
 	action.Execution.ExecutionBoundaryDigest = ""
-	action.Mutations.FileChanges = nil
 	return GrantKey(action).String()
 }
 
@@ -172,7 +174,16 @@ func CurrentActionReviewCovers(
 		}
 	}
 	for _, file := range ReviewedFiles(action) {
-		if !slices.Contains(review.Files, file) {
+		named := file
+		named.Folder = ""
+		if slices.Contains(review.Files, named) {
+			continue
+		}
+		// The approval named the folder, not this file. It holds for the file
+		// only when nothing is asked about the file itself.
+		folder := NativePathTarget{Path: pathgrant.Canonical(file.Folder), Write: file.Write}
+		if file.Folder == "" || !slices.Contains(review.Files, folder) || citation != nil ||
+			slices.ContainsFunc(matchedRules, func(m ApprovalRuleMatch) bool { return m.Category == string(ApprovalGrantCategoryPath) }) {
 			return false
 		}
 	}

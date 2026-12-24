@@ -4,9 +4,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/browser"
+	"github.com/lycaon/lycaon/internal/bundledhint"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -55,38 +57,63 @@ func resolveCaptureDownloadDir(ctx context.Context, tctx tools.ToolContext, mode
 	return resolved, nil
 }
 
-// downloadAdmission reviews each attachment as an ordinary file change at the path
-// it is about to take, then records it as a turn mutation. The page suggests the
-// name, so the folder's approval alone never covers a path with its own rules.
-func downloadAdmission(tctx tools.ToolContext, dir projectpaths.Resolved) browser.AdmitDownload {
+// downloadAdmission reviews the attachments of one call as ordinary file changes at
+// the paths they are about to take, then records the admitted ones as turn
+// mutations. The page suggests the names, so the folder's approval alone never
+// covers a path with its own rules.
+func downloadAdmission(tctx tools.ToolContext, dir projectpaths.Resolved) browser.AdmitDownloads {
 	if dir.Abs == "" {
 		return nil
 	}
-	return func(ctx context.Context, file browser.DownloadCandidate) error {
-		target := projectpaths.ChildResolved(tctx, dir, filepath.Base(file.Path))
-		preview := api.ApprovalFileChange{
-			Path: target.Abs, Operation: string(api.SourceChangeOpCreate),
-			AfterSHA256: file.SHA256, AfterBytes: file.Bytes,
+	return func(ctx context.Context, files []browser.DownloadCandidate) []error {
+		changes := make([]tools.FileChange, len(files))
+		targets := make([]projectpaths.Resolved, len(files))
+		for i, file := range files {
+			target := projectpaths.ChildResolved(tctx, dir, filepath.Base(file.Path))
+			preview := api.ApprovalFileChange{
+				Path: target.Abs, Operation: string(api.SourceChangeOpCreate),
+				AfterSHA256: file.SHA256, AfterBytes: file.Bytes,
+			}
+			if !target.External {
+				preview.RootID, preview.Path = target.Root.ID, target.ScopeRel
+			}
+			preview.After, preview.PreviewNote = tools.FileChangeText(file.Content, file.Bytes)
+			targets[i] = target
+			changes[i] = tools.FileChange{Preview: preview, Path: target.Abs, Folder: dir.Abs}
 		}
-		if !target.External {
-			preview.RootID, preview.Path = target.Root.ID, target.ScopeRel
+		outcomes := tctx.ReviewSeparateFileChanges(ctx, changes)
+		for i, refusal := range outcomes {
+			if refusal == nil {
+				projectpaths.RecordResolvedMutation(ctx, tctx, targets[i])
+			}
 		}
-		preview.After, preview.PreviewNote = tools.FileChangeText(file.Content, file.Bytes)
-		if err := tctx.ReviewFileChanges(ctx, tools.FileChange{Preview: preview, Path: target.Abs, Folder: dir.Abs}); err != nil {
-			return err
-		}
-		projectpaths.RecordResolvedMutation(ctx, tctx, target)
-		return nil
+		return outcomes
 	}
 }
 
-// refusedDownload returns why the first attachment left out of the destination
-// was refused, so the call reports the refusal beside the capture.
-func refusedDownload(downloads []browser.DownloadRecord) error {
-	for _, download := range downloads {
-		if download.Refusal != nil {
-			return download.Refusal
+// capturedDownload states why an attachment was refused, by the code its refusal carries.
+type capturedDownload struct {
+	browser.DownloadRecord
+	Refusal string `json:"refusal,omitempty"`
+}
+
+func capturedDownloads(downloads []browser.DownloadRecord) []capturedDownload {
+	out := make([]capturedDownload, len(downloads))
+	for i, download := range downloads {
+		out[i].DownloadRecord = download
+		if reject := toolrejection.AsToolReject(download.Refusal); reject != nil {
+			out[i].Refusal = reject.Code.String()
+		} else if download.Refusal != nil {
+			out[i].Refusal = download.Refusal.Error()
 		}
 	}
-	return nil
+	return out
+}
+
+// refusedDownloadHint says what a refused attachment means for a completed capture.
+func refusedDownloadHint(ctx context.Context, downloads []browser.DownloadRecord) string {
+	if !slices.ContainsFunc(downloads, func(d browser.DownloadRecord) bool { return d.Refusal != nil }) {
+		return ""
+	}
+	return bundledhint.Message(ctx, policycode.CaptureDownloadRefused.String(), nil)
 }

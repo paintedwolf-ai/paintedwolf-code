@@ -41,9 +41,9 @@ type CaptureRequest struct {
 	Loopback     LoopbackPolicy
 	// DownloadDir is the user-chosen attachment destination; empty denies downloads.
 	DownloadDir string
-	// AdmitDownload reviews each attachment at its final path before the file
-	// appears there. An error leaves the file out of the destination.
-	AdmitDownload AdmitDownload
+	// AdmitDownloads reviews the attachments at their final paths before any
+	// file appears there.
+	AdmitDownloads AdmitDownloads
 }
 
 // CapturePreview binds a one-shot capture drive to the live preview stream.

@@ -70,10 +70,12 @@ type capturePageResult struct {
 	ActionResults []json.RawMessage `json:"action_results,omitempty"`
 	Capture       string            `json:"capture,omitempty"`
 	// Coverage tells the reader whether the frame's text was fully screened.
-	Coverage  *browser.MaskCoverage    `json:"coverage,omitempty"`
-	Frames    []capturePageFrame       `json:"frames,omitempty"`
-	Timeline  *timelinearchive.Report  `json:"timeline,omitempty"`
-	Downloads []browser.DownloadRecord `json:"downloads,omitempty"`
+	Coverage  *browser.MaskCoverage   `json:"coverage,omitempty"`
+	Frames    []capturePageFrame      `json:"frames,omitempty"`
+	Timeline  *timelinearchive.Report `json:"timeline,omitempty"`
+	Downloads []capturedDownload      `json:"downloads,omitempty"`
+	// Hint says what a refused attachment means for the capture.
+	Hint string `json:"hint,omitempty"`
 }
 
 // CaptureHandler builds the capture_page handler for driving a user's web app.
@@ -114,21 +116,21 @@ func CaptureHandler(pool *browser.Pool, bg *bgprocess.Registry, live LivePreview
 			height = in.Viewport.Height
 		}
 		req := browser.CaptureRequest{
-			URL:           in.URL,
-			ProjectDir:    in.ProjectDir,
-			Path:          in.Path,
-			Actions:       in.Actions,
-			Selector:      in.Selector,
-			Width:         width,
-			Height:        height,
-			Wait:          in.Wait,
-			Caption:       in.Caption,
-			Mode:          in.Capture,
-			Routes:        in.Routes,
-			CaptureScope:  captureScope(tctx),
-			Loopback:      loopbackPolicy(tctx),
-			DownloadDir:   downloadDir.Abs,
-			AdmitDownload: downloadAdmission(tctx, downloadDir),
+			URL:            in.URL,
+			ProjectDir:     in.ProjectDir,
+			Path:           in.Path,
+			Actions:        in.Actions,
+			Selector:       in.Selector,
+			Width:          width,
+			Height:         height,
+			Wait:           in.Wait,
+			Caption:        in.Caption,
+			Mode:           in.Capture,
+			Routes:         in.Routes,
+			CaptureScope:   captureScope(tctx),
+			Loopback:       loopbackPolicy(tctx),
+			DownloadDir:    downloadDir.Abs,
+			AdmitDownloads: downloadAdmission(tctx, downloadDir),
 		}
 		if in.Record != nil {
 			req.Record = *in.Record
@@ -188,9 +190,10 @@ func CaptureHandler(pool *browser.Pool, bg *bgprocess.Registry, live LivePreview
 			Coverage:      out.Coverage,
 			Frames:        frames,
 			Timeline:      out.Timeline,
-			Downloads:     out.Downloads,
+			Downloads:     capturedDownloads(out.Downloads),
+			Hint:          refusedDownloadHint(ctx, out.Downloads),
 		})
-		return string(payload), refusedDownload(out.Downloads)
+		return string(payload), nil
 	}
 }
 
