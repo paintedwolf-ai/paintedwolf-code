@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcenav"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -23,12 +24,14 @@ import (
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -229,8 +232,8 @@ func TestCollectBoundedAreaReadControlsAndDeliveredRange(t *testing.T) {
 	testutil.FailErr(t, "symlink neighbor", os.Symlink(outsideTarget, filepath.Join(sub, "link.go")))
 	testutil.FailErr(t, "symlink guide", os.Symlink(outsideTarget, filepath.Join(sub, "README.md")))
 
-	allowRead := func(_ context.Context, abs string, _ bool) bool {
-		return filepath.Clean(abs) != filepath.Clean(deniedPath)
+	allowRead := func(_ context.Context, abs string, _ bool) (bool, error) {
+		return filepath.Clean(abs) != filepath.Clean(deniedPath), nil
 	}
 
 	area, _ := collectBoundedAreaRead(ctx, areaReadInput{
@@ -365,7 +368,7 @@ func checkRecordSourceNavReadDeliveryPassesPolicyContext(t *testing.T) {
 		policyChecked = true
 		for _, tgt := range targets {
 			if filepath.Clean(tgt.Path) == filepath.Clean(secretPath) {
-				return errors.New("denied secret path")
+				return &toolrejection.ToolReject{Code: policycode.PolicyContextChanged}
 			}
 		}
 		return nil
@@ -661,32 +664,42 @@ func collectBoundedAreaRead(ctx context.Context, in areaReadInput) (listedAreaRe
 	return area, nav.Reads[0].ParsedUnits
 }
 
-// Wherever a call ends in a listing, its counts are the folder's or unknown.
-func TestAreaCountsAreExactOrUnknown(t *testing.T) {
+// Wherever a check goes unanswered, a listing says nothing about the folder
+// instead of a count that is too low or a guide left out.
+func TestAnAreaListingIsWholeOrEmpty(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	const files = 3
-	for i := range files {
-		testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(root, fmt.Sprintf("file_%d.txt", i)), []byte("text\n"), 0o600))
+	for _, name := range []string{"pkg/a.txt", "pkg/b.txt", "pkg/README.md", "AGENTS.md"} {
+		path := filepath.Join(root, name)
+		testutil.FailErr(t, "make folder", os.MkdirAll(filepath.Dir(path), 0o755))
+		testutil.FailErr(t, "write file", os.WriteFile(path, []byte("text\n"), 0o600))
 	}
-	for stopAt := 1; stopAt <= files+1; stopAt++ {
-		t.Run(fmt.Sprintf("call ends in check %d", stopAt), func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			checks := 0
-			list := directoryListing(t.Context(), areaReadInput{viewRoot: root, dirRel: ".", allowDiskMetadata: true, allowRead: func(ctx context.Context, _ string, _ bool) bool {
-				if checks++; checks == stopAt {
-					cancel()
-					<-ctx.Done()
-				}
-				return ctx.Err() == nil
-			}})
-			directory := list(ctx)
-			if complete := stopAt > files; directory.Known != complete {
-				t.Fatalf("counts known = %t with the listing complete = %t", directory.Known, complete)
+	for name, unanswered := range map[string]func(cancel func()) error{
+		"call ends":    func(cancel func()) error { cancel(); return context.Canceled },
+		"check failed": func(func()) error { return errors.New("the policy could not be read") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			list := func(stopAt int) (guidance.SourceNavDirectory, int) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				checks := 0
+				return directoryListing(t.Context(), areaReadInput{viewRoot: root, dirRel: "pkg", allowDiskMetadata: true,
+					allowRead: func(context.Context, string, bool) (bool, error) {
+						if checks++; checks == stopAt {
+							return false, unanswered(cancel)
+						}
+						return true, nil
+					}})(ctx), checks
 			}
-			if directory.Known && directory.Files != files || !directory.Known && (directory.Files != 0 || len(directory.SampleNames) != 0) {
-				t.Fatalf("a folder of %d files is reported as %+v", files, directory)
+			whole, checks := list(0)
+			if !whole.Known || whole.Files != files || !slices.Equal(whole.NearestGuides, []string{"pkg/README.md", "AGENTS.md"}) {
+				t.Fatalf("whole listing = %+v", whole)
+			}
+			for stopAt := 1; stopAt <= checks; stopAt++ {
+				if got, _ := list(stopAt); !reflect.DeepEqual(got, guidance.SourceNavDirectory{}) {
+					t.Fatalf("check %d of %d went unanswered: %+v", stopAt, checks, got)
+				}
 			}
 		})
 	}
