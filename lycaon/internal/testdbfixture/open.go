@@ -3,6 +3,7 @@ package testdbfixture
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"sync"
@@ -81,4 +82,23 @@ func ClaimStore(t testing.TB, path string) *hostlock.Claim {
 	t.Cleanup(claim.Release)
 	testutil.FailErr(t, "bind store claim", claim.BindStore())
 	return claim
+}
+
+// BeforeWrite runs commit once, just before the handle's next write
+// transaction begins, so that another writer's change lands there.
+func BeforeWrite(handle db.ReadHandle, commit func()) db.ReadHandle {
+	return &interposedHandle{ReadHandle: handle, commit: commit}
+}
+
+type interposedHandle struct {
+	db.ReadHandle
+	commit func()
+}
+
+func (h *interposedHandle) BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error) {
+	if commit := h.commit; commit != nil {
+		h.commit = nil
+		commit()
+	}
+	return h.ReadHandle.BeginTx(ctx, opts)
 }
