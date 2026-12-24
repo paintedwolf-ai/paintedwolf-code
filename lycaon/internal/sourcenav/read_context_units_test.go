@@ -13,7 +13,7 @@ func TestReadContextSelectsQualifiedJSONKeyAndSuppressesTruncatedUnits(t *testin
 	t.Run("selects_qualified_nested_key_over_bare_name", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			src := []byte("{\n  \"alpha\": {\n    \"nested\": {\n      \"v1\": 1,\n      \"v2\": 2\n    }\n  },\n  \"beta\": {\n    \"nested\": {\n      \"v1\": 3,\n      \"v2\": 4\n    }\n  }\n}\n")
-			svc := NewService(nil, nil, nil)
+			svc := NewService()
 			svc.BeginTurn("sess-qual", "turn-1")
 			in := EvaluateInput{
 				SessionID: "sess-qual",
@@ -48,7 +48,7 @@ func TestReadContextSelectsQualifiedJSONKeyAndSuppressesTruncatedUnits(t *testin
 				Kind: "function", Name: "target", NameLine: 2, FirstLine: 2, LastLine: 6, StartByte: 10, EndByte: len(src) - 1, Named: true,
 			}}
 
-			svc := NewService(nil, nil, nil)
+			svc := NewService()
 			svc.BeginTurn("sess-trunc", "turn-1")
 			inNormal := EvaluateInput{
 				SessionID: "sess-trunc",
