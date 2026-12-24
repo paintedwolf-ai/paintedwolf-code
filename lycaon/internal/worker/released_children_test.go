@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -20,9 +21,7 @@ func TestReleasedChildChatsHaveAWorker(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "store.db")
 	testutil.FailErr(t, "copy released store", os.WriteFile(path, raw, 0o600))
 	testutil.FailErr(t, "upgrade released store", db.UpgradeStaged(t.Context(), path))
-	opened, err := db.Open(path)
-	testutil.FailErr(t, "open released store", err)
-	t.Cleanup(func() { testutil.FailErr(t, "close released store", opened.Close()) })
+	opened := testdbfixture.OpenPath(t, path)
 	rows, err := opened.QueryContext(t.Context(), `SELECT id, parent_session_id, project_id FROM sessions WHERE parent_session_id IS NOT NULL`)
 	testutil.FailErr(t, "list child chats", err)
 	defer func() { _ = rows.Close() }()

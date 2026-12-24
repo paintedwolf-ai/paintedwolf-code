@@ -115,7 +115,7 @@ func readSessionResults(ctx context.Context, handle db.ReadHandle, sessionID str
 	defer func() { _ = tx.Rollback() }()
 	err = eachRow(ctx, tx, `SELECT m.evidence_handles_json, `+deliveryColumns+`
 		FROM (SELECT *, NULLIF(tool_result_json,'') AS result FROM messages WHERE session_id = ? AND role = 'tool' AND search_visible) m
-		WHERE COALESCE(m.evidence_handles_json,'') NOT IN ('','null') ORDER BY m.ord`, []any{sessionID}, func(rows *sql.Rows) error {
+		WHERE json_type(NULLIF(m.evidence_handles_json,'')) = 'array' ORDER BY m.ord`, []any{sessionID}, func(rows *sql.Rows) error {
 		var by delivery
 		var listed string
 		if err := rows.Scan(append([]any{&listed}, by.columns()...)...); err != nil {
