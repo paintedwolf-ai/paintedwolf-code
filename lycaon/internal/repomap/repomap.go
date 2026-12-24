@@ -176,7 +176,8 @@ func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []b
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
 	raw, err := tagWithRecover(slot.tg, func() (*gotreesitter.Tree, error) {
-		return tsparse.Parse(ctx, entry.Language(), src, tsparse.Analysis)
+		lang := entry.Language()
+		return tsparse.Parse(ctx, lang, tsparse.GrammarText(lang, src), tsparse.Analysis)
 	})
 	if err != nil {
 		var failure *tsparse.Failure

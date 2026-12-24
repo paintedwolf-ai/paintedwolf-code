@@ -2,9 +2,13 @@ package repomap_test
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/repomap"
+	"github.com/lycaon/lycaon/internal/syntaxhealth"
+	"github.com/lycaon/lycaon/internal/tsparse"
 )
 
 func TestTagsFromBytesCSSSelectors(t *testing.T) {
@@ -34,5 +38,43 @@ func TestTagsFromBytesCSSSelectors(t *testing.T) {
 		if got.Kind != w.kind || got.Name != w.name || got.Line != w.line {
 			t.Fatalf("tag[%d] = %+v, want %+v", i, got, w)
 		}
+	}
+}
+
+// Health and definitions read the same text, so a stylesheet that counts as
+// clean lists every selector.
+func TestCleanStylesheetListsItsSelectors(t *testing.T) {
+	const rules = " {\n  .card { gap: 1rem; }\n  #board { gap: 1rem; }\n}\n.after { gap: 1rem; }\n"
+	for name, header := range map[string]string{
+		"older media query":     "@media (min-width: 600px)",
+		"range":                 "@media (width >= 600px)",
+		"reversed range":        "@media (600px <= width)",
+		"bounded range":         "@media (100px <= width <= 600px)",
+		"ratio":                 "@media (aspect-ratio >= 16 / 9)",
+		"combined ranges":       "@media screen and (width >= 48rem) and (height < 90rem)",
+		"container range":       "@container (width >= 400px)",
+		"named container range": "@container sidebar (inline-size > 30em)",
+		"dotted layer":          "@layer framework.base",
+		"comment token":         "<!-- -->\n@media screen",
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := header + rules
+			if report := syntaxhealth.Analyze(t.Context(), "css", "", []byte(src), tsparse.Analysis); report.Status != syntaxhealth.StatusClean {
+				t.Fatalf("health = %+v, want clean", report)
+			}
+			outcome := repomap.TagsFromBytes(t.Context(), "style.css", []byte(src))
+			var got []string
+			for _, tag := range outcome.Tags {
+				got = append(got, tag.Name)
+			}
+			for _, span := range outcome.Definitions {
+				if text := src[span.StartByte:span.EndByte]; !strings.HasPrefix(text, span.Name+" {") {
+					t.Errorf("%s spans %q", span.Name, text)
+				}
+			}
+			if want := []string{".card", "#board", ".after"}; !slices.Equal(got, want) {
+				t.Fatalf("selectors = %v, want %v", got, want)
+			}
+		})
 	}
 }
