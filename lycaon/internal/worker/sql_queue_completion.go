@@ -125,6 +125,15 @@ func (q *SQLQueue) retryAdmitted(ctx context.Context, claimed *api.WorkerTask, r
 	return true, nil
 }
 
+func (q *SQLQueue) AttemptsSpent(ctx context.Context, jobID string) (int, bool, error) {
+	report, acceptedAt, err := latestAcceptedReport(ctx, q.store.queries, jobID)
+	if err != nil {
+		return 0, false, err
+	}
+	spent, err := q.store.queries.CountWorkerAttemptsAfter(ctx, db.CountWorkerAttemptsAfterParams{WorkerJobID: jobID, After: acceptedAt})
+	return int(spent), report != nil, err
+}
+
 func (q *SQLQueue) Park(ctx context.Context, claimed *api.WorkerTask) (bool, error) {
 	return admitWorkerTransition(ctx, q, claimed, func() (bool, error) {
 		return q.parkAdmitted(ctx, claimed)
