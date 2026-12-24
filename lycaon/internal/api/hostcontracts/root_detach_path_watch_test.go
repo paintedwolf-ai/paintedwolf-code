@@ -37,7 +37,7 @@ func TestDetachedPathGivesUpItsOwnWatch(t *testing.T) {
 func TestCatalogOpensALinkedWorktreeBesideAnUnreadableRoot(t *testing.T) {
 	f := newMovedFolder(t)
 	parent := filepath.Dir(f.oldPath)
-	t.Cleanup(func() { testutil.FailErr(t, "allow reading", os.Chmod(parent, 0o700)) }) //nolint:gosec // A folder needs its search bit.
+	t.Cleanup(func() { testutil.FailErr(t, "allow reading", os.Chmod(parent, 0o700)) })
 	testutil.FailErr(t, "deny reading", os.Chmod(parent, 0))
 	root := sourcecatalog.Root{ID: "linked", Path: t.TempDir()}
 	testutil.FailErr(t, "catalog linked worktree", sourcecatalog.Process().Directories.WarmNavigation(t.Context(), f.first.ID, root))
