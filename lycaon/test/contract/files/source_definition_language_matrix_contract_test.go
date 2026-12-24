@@ -5,12 +5,14 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/filekind"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/repomap"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -20,6 +22,15 @@ import (
 type definitionLanguageFixture struct {
 	language string
 	source   string
+}
+
+// fixtureProject is a project with one root at this path.
+type fixtureProject string
+
+func (fixtureProject) SourceID() string    { return "project" }
+func (fixtureProject) WorkspaceID() string { return "workspace" }
+func (p fixtureProject) SourceRoots() []projectroot.RootRef {
+	return []projectroot.RootRef{{ID: "root", Path: string(p)}}
 }
 
 // Serial fixtures avoid competing grammar initialization within parser deadlines.
@@ -36,7 +47,6 @@ func TestSourceDefinitionSupportedLanguageMatrix(t *testing.T) {
 		t.Fatalf("definition fixtures = %d, supported languages = %d", len(fixtures), len(filekind.SupportedLanguages()))
 	}
 
-	extractor := projectsource.DefaultDeclarationExtractor()
 	for _, fixture := range fixtures {
 		t.Run(fixture.language, func(t *testing.T) {
 			spans, _, ok, err := repomap.DefinitionSpans(t.Context(), fixture.language, "", []byte(fixture.source))
@@ -44,14 +54,16 @@ func TestSourceDefinitionSupportedLanguageMatrix(t *testing.T) {
 			if !ok || len(spans) == 0 {
 				t.Fatalf("shared definition spans are empty for supported language %q", fixture.language)
 			}
-			extraction := extractor.ExtractDeclarations(t.Context(),
-				definitionFixtureFilename(t, fixture.language),
-				[]byte(fixture.source),
-			)
-			contractcheck.FailErr(t, "extract supported-language declarations", extraction.Err)
-			got := make(map[string]struct{}, len(extraction.Declarations))
-			for _, declaration := range extraction.Declarations {
-				got[definitionLocationKey(declaration.Name, declaration.Line)] = struct{}{}
+			project := fixtureProject(t.TempDir())
+			name := definitionFixtureFilename(t, fixture.language)
+			contractcheck.FailErr(t, "write fixture", os.WriteFile(filepath.Join(string(project), name), []byte(fixture.source), 0o600))
+			declared := projectsource.ReadSourceDeclarations(t.Context(), project, project.SourceRoots()[0].ID, name)
+			if declared.Problem != "" {
+				t.Fatalf("read supported-language declarations: %s", declared.Problem)
+			}
+			got := make(map[string]struct{}, len(declared.Symbols))
+			for _, symbol := range declared.Symbols {
+				got[definitionLocationKey(symbol.Name, symbol.Line)] = struct{}{}
 			}
 			for _, span := range spans {
 				key := definitionLocationKey(span.Name, span.StartRow+1)

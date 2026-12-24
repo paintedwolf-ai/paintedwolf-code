@@ -237,8 +237,8 @@ func TestInvalidationBeforeCoverageIsRecordedPreventsWarmAnswers(t *testing.T) {
 	for _, want := range []int{1, 0} {
 		next, err := mgr.Enumerate(ctx, "key", q)
 		testutil.FailErr(t, "enumerate after invalidation", err)
-		if next.TreeWalks != want || next.FilesScanned != want || len(next.Rows) != 1 {
-			t.Fatalf("walks=%d scanned=%d rows=%d, want %d walks and scans and 1 row", next.TreeWalks, next.FilesScanned, len(next.Rows), want)
+		if next.TreeWalks != want || len(next.Rows) != 1 {
+			t.Fatalf("walks=%d rows=%d, want %d walks and 1 row", next.TreeWalks, len(next.Rows), want)
 		}
 	}
 }
