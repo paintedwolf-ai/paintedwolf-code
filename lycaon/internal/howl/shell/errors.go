@@ -131,6 +131,9 @@ func decidedKind(err error) ErrorKind {
 	if errors.Is(err, graphsql.ErrGeneration) {
 		return Stale
 	}
+	if errors.Is(err, graph.ErrRevoked) {
+		return SourceChanged
+	}
 	if errors.Is(err, ErrUnknownName) {
 		return UnknownName
 	}
