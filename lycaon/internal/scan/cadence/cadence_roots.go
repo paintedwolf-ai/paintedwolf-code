@@ -3,7 +3,6 @@ package cadence
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"strings"
 	"sync"
 
@@ -75,7 +74,11 @@ func (c *Service) RetireRoot(ctx context.Context, root string, attached func(con
 	if c == nil || c.series == nil || strings.TrimSpace(root) == "" {
 		return nil
 	}
-	canonical := fspath.CanonicalPath(root)
+	return c.retire(ctx, fspath.CanonicalPath(root), attached)
+}
+
+// retire forgets the demand stored under canonical unless attached keeps it.
+func (c *Service) retire(ctx context.Context, canonical string, attached func(context.Context, string) (bool, error)) error {
 	// Terminal callbacks take the cadence lock. Cancel exact scan IDs after
 	// deleting their series and releasing the lock.
 	var active []string
@@ -109,9 +112,10 @@ func (c *Service) RetireRoot(ctx context.Context, root string, attached func(con
 	return nil
 }
 
-// ReconcileDraftRoots retires persisted demand left by a completed promotion
-// even when its intent and original workspace have already been removed.
-func (c *Service) ReconcileDraftRoots(ctx context.Context, parent string, attached func(context.Context, string) (bool, error)) error {
+// ReconcileRoots retires the stored demand of folders that no project has any
+// more: one detached while that could not be told, one that moved behind a link
+// and is known by its new place, and a draft whose promotion was interrupted.
+func (c *Service) ReconcileRoots(ctx context.Context, attached func(context.Context, string) (bool, error)) error {
 	if c == nil || c.series == nil {
 		return nil
 	}
@@ -119,11 +123,12 @@ func (c *Service) ReconcileDraftRoots(ctx context.Context, parent string, attach
 	if err != nil {
 		return err
 	}
-	parent = fspath.CanonicalPath(parent)
 	for _, path := range paths {
-		if filepath.Dir(path) == parent {
-			err = errors.Join(err, c.RetireRoot(ctx, path, attached))
+		if folder, resolved := fspath.CanonicalPathOrMissing(path); resolved && folder != path {
+			err = errors.Join(err, c.retire(ctx, path, nil))
+			continue
 		}
+		err = errors.Join(err, c.retire(ctx, path, attached))
 	}
 	return err
 }

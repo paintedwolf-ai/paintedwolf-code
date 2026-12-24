@@ -59,12 +59,7 @@ func (s *Roots) releaseUnattachedSourceRoot(ctx context.Context, path string) er
 // rootStillAttached keeps the scans of a folder while an unresolved root may be
 // that folder. Promotion recovery asks too, and must not stop the start for it.
 func (s *Roots) rootStillAttached(ctx context.Context, root string) (bool, error) {
-	attached, err := project.RootAttached(ctx, s.Registry, root)
-	if errors.Is(err, project.ErrFolderUnknown) {
-		slog.WarnContext(ctx, "scan demand kept: a project root cannot be resolved", "path", root, "err", err)
-		return true, nil
-	}
-	return attached, err
+	return project.RootMayBeAttached(ctx, s.Registry, root)
 }
 
 func rootPathsOf(p *project.Project) []string {

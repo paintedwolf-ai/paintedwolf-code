@@ -176,6 +176,9 @@ func reconcileStoreCoupledStorage(b *serveBuilder, ctx context.Context) error {
 	if b.workerRuntime != nil {
 		removedSandboxes, sandboxErr = b.workerRuntime.ReconcileWorkerSandboxes(ctx, roots)
 	}
+	scanErr := b.scanning.Cadence.ReconcileRoots(ctx, func(ctx context.Context, root string) (bool, error) {
+		return project.RootMayBeAttached(ctx, b.storage.Projects, root)
+	})
 	removedSpills, spillErr := scan.ReconcileSpills(ctx, b.storage.Directory, b.scanning.Store)
 	if removedHost+removedCheckpoints+removedCatalogs+removedSandboxes+removedSpills > 0 {
 		slog.InfoContext(ctx, "reconciled orphan store-coupled storage",
@@ -183,7 +186,7 @@ func reconcileStoreCoupledStorage(b *serveBuilder, ctx context.Context) error {
 			"catalog_generations", removedCatalogs, "worker_sandboxes", removedSandboxes,
 			"scan_spills", removedSpills)
 	}
-	return errors.Join(hostErr, checkpointErr, catalogErr, sandboxErr, spillErr)
+	return errors.Join(hostErr, checkpointErr, catalogErr, sandboxErr, scanErr, spillErr)
 }
 
 func (b *serveBuilder) registerRecovery(e bootrecovery.Entry) error {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -74,6 +75,17 @@ func RootAttached(ctx context.Context, projects ProjectLister, path string) (boo
 		return false, err
 	}
 	return HasFolder(list, path)
+}
+
+// RootMayBeAttached is RootAttached for a caller that keeps what a folder holds
+// while an unresolved root may be that folder.
+func RootMayBeAttached(ctx context.Context, projects ProjectLister, path string) (bool, error) {
+	attached, err := RootAttached(ctx, projects, path)
+	if errors.Is(err, ErrFolderUnknown) {
+		slog.WarnContext(ctx, "folder counts as attached: a project root cannot be resolved", "path", path, "err", err)
+		return true, nil
+	}
+	return attached, err
 }
 
 // HasPath reports whether one of projects stores path itself as a root.
