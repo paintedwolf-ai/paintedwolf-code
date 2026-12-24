@@ -50,6 +50,9 @@ func TestPromotionLandsWhatMergeFileSays(t *testing.T) {
 			entry.Base.Kind, entry.Base.SHA256 = stored(base)
 			entry.Kind, entry.Final.SHA256 = stored(worker)
 			entry.Final.Size, entry.Final.Mode = int64(len(worker.Body)), 0o644
+			result := fmt.Sprintf("cp-%d-%d", b, w)
+			testutil.FailErr(t, "stage result", store.stageManifest(Manifest{CheckpointID: result, FormatVersion: FormatVersion, Entries: []ManifestEntry{entry}}, nil))
+			testutil.FailErr(t, "store result", store.commitManifestAndLatest(result))
 			for p, target := range versions {
 				name := fmt.Sprintf("base %d, project %d, result %d", b, p, w)
 				testutil.FailErr(t, "clear", os.RemoveAll(file))
@@ -58,7 +61,7 @@ func TestPromotionLandsWhatMergeFileSays(t *testing.T) {
 				}
 				promoter, err := NewPromoter(PromoterConfig{Store: store, TargetRoots: map[string]string{"primary": project}, PrimaryRoot: "primary"})
 				testutil.FailErr(t, "promoter", err)
-				preview, err := promoter.PreviewManifest(Manifest{CheckpointID: "cp", Entries: []ManifestEntry{entry}}, nil)
+				preview, err := promoter.Preview(t.Context(), PreviewRequest{CheckpointID: result})
 				testutil.FailErr(t, "preview "+name, err)
 				merge := MergeFile(base, target, worker)
 				seen[merge.Conflict]++

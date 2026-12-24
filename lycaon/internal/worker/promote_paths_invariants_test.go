@@ -809,8 +809,8 @@ func TestRemainingPromoteWorkInvariants_appliedPathsDropOut(t *testing.T) {
 	assessment := PromoteAssessment{
 		CleanPaths: []string{"safe.go", "also.go"},
 		MergeResults: []PromoteMergeResult{
-			{Path: "safe.go", Content: "safe\n"},
-			{Path: "also.go", Content: "also\n"},
+			{Path: "safe.go", Body: []byte("safe\n")},
+			{Path: "also.go", Body: []byte("also\n")},
 		},
 		Conflicts: []PromoteConflict{
 			{Path: "conflict.go", Reason: api.WorkerPromoteReasonThreeWayUnresolved},
