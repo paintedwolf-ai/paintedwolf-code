@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	catalogdb "github.com/lycaon/lycaon/internal/db"
@@ -186,37 +187,43 @@ func TestAnswersWithoutGapsMissNothing(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	complete := 0
-	for _, fx := range originRouteFixtures {
-		for _, files := range []workspace{fx.files, fx.aliasFiles, fx.memberFiles} {
-			whole := openStored(t, files)
-			var names []string
-			for _, row := range answer(t, whole, relation.Question{}, "definitions")["definitions"] {
-				names = append(names, reqString(t, row, defs, "qualified_name"))
-			}
-			for path, text := range files {
-				for _, damaged := range []string{text[:len(text)/2], text + "\n)(\n", "\x00"} {
+	var complete atomic.Int64
+	t.Cleanup(func() {
+		if complete.Load() == 0 {
+			t.Error("no answer was complete")
+		}
+	})
+	check := func(t *testing.T, files workspace) {
+		whole := openStored(t, files)
+		want := map[string][][]any{}
+		for _, row := range answer(t, whole, relation.Question{}, "definitions")["definitions"] {
+			name := reqString(t, row, defs, "qualified_name")
+			want[name] = answer(t, whole, relation.Question{Callee: name}, "calls")["calls"]
+		}
+		for path, text := range files {
+			for i, damaged := range []string{text[:len(text)/2], text + "\n)(\n", "\x00"} {
+				t.Run(fmt.Sprint(path, i), func(t *testing.T) {
 					changed := maps.Clone(files)
 					changed[path] = damaged
 					part := openStored(t, changed)
-					for _, name := range names {
-						q := relation.Question{Callee: name}
-						got := answer(t, part, q, "calls")
+					for name, rows := range want {
+						got := answer(t, part, relation.Question{Callee: name}, "calls")
 						if slices.ContainsFunc(got["diagnostics"], func(d []any) bool { return d[2] == "calls" && d[0] != "unknown_result_use" }) {
 							continue
 						}
-						complete++
-						want := places(answer(t, whole, q, "calls")["calls"], path)
-						if found := places(got["calls"], path); !slices.Equal(found, want) {
-							t.Errorf("%s/%s with %s as %q: calls to %s are %q, want %q", fx.route, fx.lang, path, damaged, name, found, want)
+						complete.Add(1)
+						if a, b := places(rows, path), places(got["calls"], path); !slices.Equal(a, b) {
+							t.Errorf("calls to %s are %q, want %q", name, b, a)
 						}
 					}
-				}
+				})
 			}
 		}
 	}
-	if complete == 0 {
-		t.Fatal("no answer was complete")
+	for _, fx := range originRouteFixtures {
+		for form, files := range map[string]workspace{"files": fx.files, "alias": fx.aliasFiles, "member": fx.memberFiles} {
+			t.Run(fx.route+"/"+fx.lang+"/"+form, func(t *testing.T) { check(t, files) })
+		}
 	}
 }
 
