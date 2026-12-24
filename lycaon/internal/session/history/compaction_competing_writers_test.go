@@ -564,4 +564,40 @@ func TestForceCompactPreservesCoverageAcrossCoveredPasses(t *testing.T) {
 		t.Fatalf("ForceCompact Load->ApplyView vs Project mismatch:\n applied=%v (%v)\n project=%v (%v)",
 			appliedIDs, appliedOrds, projIDs, projOrds)
 	}
+
+	// Deliberate hold controls: an unsettled live draft or unanswered in-flight
+	// tool call after a covered view must hold ForceCompact instead of bypassing
+	// the loader to publish a new generation over the raw prior boundary.
+	genBeforeHold := view.Generation
+	testutil.FailErr(t, "append unsettled live draft", h.store.Transcript.AppendMessages(t.Context(), sess.ID, api.Message{
+		ID:          "unsettled-live-draft",
+		Role:        api.MessageRoleAssistant,
+		DraftStatus: api.DraftStatusLive,
+		Content:     "in-flight draft " + strings.Repeat("token ", 600),
+	}))
+	if _, err := h.svc.ForceCompact(t.Context(), sess.ID); err != nil {
+		t.Fatalf("ForceCompact with unsettled draft: %v", err)
+	}
+	afterDraft, ok, err := h.store.Compaction.GetCompactionView(t.Context(), sess.ID)
+	testutil.FailErr(t, "read view after unsettled draft ForceCompact", err)
+	if !ok || afterDraft.Generation != genBeforeHold || afterDraft.CoveredThroughOrd != wantCovered {
+		t.Fatalf("ForceCompact bypassed unsettled draft hold: gen=%d covered=%d, want gen=%d covered=%d",
+			afterDraft.Generation, afterDraft.CoveredThroughOrd, genBeforeHold, wantCovered)
+	}
+
+	testutil.FailErr(t, "append unanswered in-flight tool call", h.store.Transcript.AppendMessages(t.Context(), sess.ID, api.Message{
+		ID:        "inflight-call-asst",
+		Role:      api.MessageRoleAssistant,
+		Content:   "calling tool",
+		ToolCalls: []api.ToolCall{{ID: "inflight-call-1", Name: "command", Args: map[string]any{"command": "pwd"}}},
+	}))
+	if _, err := h.svc.ForceCompact(t.Context(), sess.ID); err != nil {
+		t.Fatalf("ForceCompact with in-flight tool call: %v", err)
+	}
+	afterInFlight, ok, err := h.store.Compaction.GetCompactionView(t.Context(), sess.ID)
+	testutil.FailErr(t, "read view after in-flight tool call ForceCompact", err)
+	if !ok || afterInFlight.Generation != genBeforeHold || afterInFlight.CoveredThroughOrd != wantCovered {
+		t.Fatalf("ForceCompact bypassed in-flight tool call hold: gen=%d covered=%d, want gen=%d covered=%d",
+			afterInFlight.Generation, afterInFlight.CoveredThroughOrd, genBeforeHold, wantCovered)
+	}
 }

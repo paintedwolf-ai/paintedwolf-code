@@ -42,22 +42,19 @@ func (m *Service) forceCompact(ctx context.Context, sessionID string) (compactio
 	if err != nil {
 		return compaction.CompactionReport{}, err
 	}
-	originals, coveredThroughOrd, coveredThroughID, sourceSeq, _, err := m.loadCompactionPage(ctx, sess)
+	originals, coveredThroughOrd, coveredThroughID, sourceSeq, _, err := m.loadCompactionPage(ctx, sess, true)
 	if err != nil {
 		return compaction.CompactionReport{}, err
+	}
+	if m.Compactor == nil {
+		return compaction.CompactionReport{TokensBefore: compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(api.DropDerivedMidTurnNotes(originals)))}, fmt.Errorf("compactor not configured")
 	}
 	priorView, priorPending, priorOK, err := m.currentCompactionView(ctx, sess)
 	if err != nil {
 		return compaction.CompactionReport{}, err
 	}
-	if len(originals) == 0 && priorOK {
-		originals = priorView.Messages
-		coveredThroughOrd = priorView.CoveredThroughOrd
-		coveredThroughID = priorView.CoveredThroughID
-		sourceSeq = priorView.SourceSeq
-	}
-	if m.Compactor == nil {
-		return compaction.CompactionReport{TokensBefore: compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(api.DropDerivedMidTurnNotes(originals)))}, fmt.Errorf("compactor not configured")
+	if len(originals) == 0 {
+		return compaction.CompactionReport{CompactionGeneration: sess.CompactionGeneration}, nil
 	}
 	cfg := m.compactionConfig(ctx, sess)
 	base := api.DropDerivedMidTurnNotes(api.FilterPromptHistory(promptassembly.MarkContextPins(sess, originals, min(8192, max(256, cfg.HardCeilingTokens/5)))))

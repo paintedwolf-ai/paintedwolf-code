@@ -64,7 +64,7 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 	if err != nil {
 		return false, false, nil
 	}
-	originals, coveredThroughOrd, coveredThroughID, sourceSeq, hasMore, err := m.loadCompactionPage(ctx, sess)
+	originals, coveredThroughOrd, coveredThroughID, sourceSeq, hasMore, err := m.loadCompactionPage(ctx, sess, false)
 	if err != nil {
 		return false, false, nil
 	}
@@ -261,12 +261,13 @@ func replaceCarriedCompactionSummary(dst, prior, pending []api.Message) ([]api.M
 	return out, true
 }
 
-func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]api.Message, int64, string, int64, bool, error) {
+func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session, includeCoveredBase bool) ([]api.Message, int64, string, int64, bool, error) {
 	var base []api.Message
 	var coveredThroughOrd int64
 	var coveredThroughID string
 	var viewCheckOrd, viewCheckSeq int64
 	var viewCheckID string
+	repaired := false
 	view, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID)
 	if err != nil {
 		return nil, 0, "", 0, false, err
@@ -288,6 +289,7 @@ func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]
 				viewCheckOrd = view.CoveredThroughOrd
 				viewCheckID = view.CoveredThroughID
 				viewCheckSeq = view.SourceSeq
+				repaired = true
 			} else if effective > 0 && effective == view.CoveredThroughOrd {
 				base = append(base, view.Messages...)
 				coveredThroughOrd = view.CoveredThroughOrd
@@ -313,18 +315,24 @@ func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]
 		base = trimmedBase
 		coveredThroughOrd = repairOrd
 		coveredThroughID = ""
+		repaired = true
 		suffix, hasMore, err = m.readBoundedSuffix(ctx, sess.ID, coveredThroughOrd, bounds)
 		if err != nil {
 			return nil, 0, "", 0, false, err
 		}
 	}
+	trimmed := false
 	for {
 		var trimmedUnsettled, trimmedIncomplete bool
 		suffix, trimmedUnsettled = trimUnsettledCompactionSuffix(suffix)
 		if trimmedUnsettled {
 			hasMore = false
+			trimmed = true
 		}
 		suffix, trimmedIncomplete = trimIncompleteCompactionSuffix(suffix)
+		if trimmedIncomplete {
+			trimmed = true
+		}
 		if !trimmedUnsettled && !trimmedIncomplete {
 			break
 		}
@@ -340,7 +348,9 @@ func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]
 		}
 	}
 	if len(suffix) == 0 && len(base) > 0 {
-		return nil, 0, "", 0, false, nil
+		if !includeCoveredBase || trimmed || repaired {
+			return nil, 0, "", 0, false, nil
+		}
 	}
 	if len(base) > 0 {
 		// Recheck after reading the suffix: its newer rows would otherwise mask
