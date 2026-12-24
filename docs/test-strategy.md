@@ -99,23 +99,12 @@ Repository-wide source assertions read one corpus snapshot
 (`lycaon/pkg/testcorpus`, and `lycaon-den/src/test/source-corpus.ts` for Den)
 instead of each test walking and parsing the tree. The invariants contract,
 `lycaon/test/contract/invariants/`, loads the Go tree, its type-checked program,
-`schema.sql` and the catalogs once. Run each family against that snapshot with
-`snibtest.Check`. Each invariant states one repository property and why it
-matters. Name the anchors it requires and report violations at their source.
-Give each allowed use a key and a reason. Missing anchors, stale exemptions,
-unresolved references, invalid targets, unreadable inputs, empty required
-selections and repository paths that do not exist fail the check.
-
-Each rule carries an example that violates it and one that passes; no other
-test may have tests as its subject. How the engine loads, matches and fails is
-tested in [snib](https://github.com/paintedwolf-ai/snib), not here.
-
-To write the examples, select the rule with `snibtest.Rule` and build the smallest
-fixture that violates its claim. Declare the local targets it queries. Assert
-the violation and its file, line and key, then change one thing and check the
-passing control. Enroll each family with `snibtest.Run` in the fixture
-package's `TestMain` so a rule without a demonstrated violation fails the
-full suite. Unit and behavior tests belong with the code they exercise.
+`schema.sql` and the catalogs once. Each invariant states one repository
+property, names its anchors and reports violations at source. Exemptions have a
+key and a reason. A missing anchor or path, stale exemption, unresolved
+reference, empty selection or unreadable input fails the contract. Each rule
+needs an example that violates it beside one that passes; a full run fails
+without them. The engine is tested in [snib](https://github.com/paintedwolf-ai/snib).
 
 ### Contract organization
 
