@@ -880,7 +880,7 @@ func TestCommandReportsUnsettledEndOfCallRequests(t *testing.T) {
 	bench.Faults.Arm(2, recordcommitstest.FailBefore)
 	_, err := f.Call(t, t.Context(), insertResource("late"))
 	var stop *toolrejection.ToolReject
-	if !errors.As(err, &stop) || stop.Code != DatabaseStateUnverifiedCode {
+	if !errors.As(err, &stop) || stop.Code != policycode.CommandDatabaseStateUnverified {
 		t.Fatalf("command result %v", err)
 	}
 	if applied := bench.Effects(recordcommitstest.Resources, ""); len(applied) != 0 || !slices.Equal(bench.Unsettled(), []string{"committed:"}) {
