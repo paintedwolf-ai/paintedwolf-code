@@ -35,7 +35,7 @@ func TestEnqueueReplaysSourceToolCallAndRejectsDifferentArguments(t *testing.T) 
 	if _, err := queue.Enqueue(ctx, task); err == nil {
 		t.Fatal("expected source tool-call conflict")
 	}
-	jobs, err := queue.ListBySession(ctx, testdbseed.DefaultProjectID, "parent-1")
+	jobs, err := queue.reads.ListBySession(ctx, testdbseed.DefaultProjectID, "parent-1")
 	testutil.FailErr(t, "list jobs", err)
 	if len(jobs) != 1 {
 		t.Fatalf("jobs = %d want 1", len(jobs))

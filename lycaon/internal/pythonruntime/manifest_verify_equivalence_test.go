@@ -506,3 +506,30 @@ func hashRelativeFiles(root string, rels []string) (string, error) {
 	}
 	return hex.EncodeToString(outer.Sum(nil)), nil
 }
+
+func TestExtensionLayoutUsesVerifiedReleaseWithoutShadowing(t *testing.T) {
+	for _, v := range []struct{ release, dir string }{
+		{"3.12.0", "python3.12"}, {"3.14", "python3.14"}, {"4.9.7", "python4.9"},
+		{"", ""}, {"../3.14", ""}, {"3.12/../other", ""},
+	} {
+		cfg := RuntimeConfig{ImageDir: t.TempDir(), Manifest: &ImageManifest{Interpreter: InterpreterSpec{Version: v.release, StdlibPath: "alternate"}}}
+		folder := filepath.Join(cfg.ImageDir, "alternate", v.dir)
+		testutil.FailErr(t, "stage stdlib", os.MkdirAll(folder, 0700))
+		got := missingExtensionMount(cfg)
+		if v.dir == "" {
+			if got != "" {
+				t.Fatalf("unexpected mount %q for %q", got, v.release)
+			}
+			continue
+		}
+		if got != "/usr/local/lib/"+v.dir+"/lib-dynload" {
+			t.Fatalf("wrong extension mount %q for %q", got, v.release)
+		}
+		dynamic := filepath.Join(folder, "lib-dynload")
+		testutil.FailErr(t, "include extension directory", os.Mkdir(dynamic, 0700))
+		testutil.FailErr(t, "supply contents", os.WriteFile(filepath.Join(dynamic, "asset"), []byte("owned"), 0600))
+		if got := missingExtensionMount(cfg); got != "" {
+			t.Fatalf("would shadow %s with %s", dynamic, got)
+		}
+	}
+}

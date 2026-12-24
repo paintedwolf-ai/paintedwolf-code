@@ -68,14 +68,14 @@ func newSourceHandlerFixture(t *testing.T, opts ...func(*Deps)) *Handler {
 		Store: deps.SessionStore, Projects: deps.ProjectRegistry, EditorDocuments: deps.EditorDocuments,
 		FileBriefings: deps.Briefings.Files, ManagedSecrets: deps.ManagedSecrets, MutationGate: deps.MutationGate,
 		SourceLedger: deps.SourceLedger, SourceMutations: deps.SourceMutations, FileOperations: deps.FileOperations,
-		Workers: deps.Workers,
+		Tasks: deps.Tasks,
 	}
 	apitestdeps.Fill(t, &required)
 	deps.ProjectRegistry = required.Projects
 	deps.EditorDocuments, deps.Briefings.Files, deps.ManagedSecrets = required.EditorDocuments, required.FileBriefings, required.ManagedSecrets
 	deps.MutationGate, deps.SourceLedger = required.MutationGate, required.SourceLedger
 	deps.SourceMutations, deps.FileOperations = required.SourceMutations, required.FileOperations
-	deps.Workers = required.Workers
+	deps.Tasks = required.Tasks
 	if deps.Branches == nil {
 		deps.Branches = required.Branches
 	}

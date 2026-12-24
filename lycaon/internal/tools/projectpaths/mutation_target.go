@@ -29,5 +29,9 @@ func (p BoundPath) MutationTarget() (Resolved, error) {
 	if err != nil {
 		return Resolved{}, PathOperationError(p.Resolved.DisplayPath, err)
 	}
-	return p.admitMutation(filepath.Join(actual, name))
+	resolved, err := p.admitMutation(filepath.Join(actual, name))
+	if err == nil {
+		err = p.checkDatabaseLink(root)
+	}
+	return resolved, err
 }

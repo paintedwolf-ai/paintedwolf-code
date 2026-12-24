@@ -55,7 +55,7 @@ func TestSandboxReconciliationPreservesDetachedDurableWorker(t *testing.T) {
 			t.Fatalf("detached orphan remains at %s: %v", dir, err)
 		}
 	}
-	if task, ok := runtime.Queue.Lookup(t.Context(), id); !ok || task.ID != id {
+	if task, ok := runtime.Tasks.Lookup(t.Context(), id); !ok || task.ID != id {
 		t.Fatal("sandbox cleanup discarded durable worker identity")
 	}
 	removed, err = runtime.ReconcileWorkerSandboxes(t.Context(), []string{current})

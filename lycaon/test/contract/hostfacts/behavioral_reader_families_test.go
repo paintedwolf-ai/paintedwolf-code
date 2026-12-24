@@ -182,6 +182,12 @@ func TestReaderGitAndCommandAvailableRequestableAbsentMatrix(t *testing.T) {
 			assertScalar(t, tc.name, vars, prompts.ReaderFactCanCommandVerify, tc.wantCanVerify)
 			assertScalar(t, tc.name, vars, prompts.ReaderFactCanRequestCommandVerify, tc.wantReqVerify)
 			assertScalar(t, tc.name, vars, prompts.ReaderFactCommandOnFloor, tc.wantCommandFloor)
+			// Only a command surface that cannot change files gives each
+			// Portable Python program its own temporary folder.
+			private, _ := vars[prompts.ReaderFactPrivateTmpPrograms.Name].([]string)
+			if want := tc.wantCommandFloor && !tc.wantCanGitCommit; (len(private) > 0) != want {
+				t.Errorf("%s: private_tmp_programs = %v, want any = %t", tc.name, private, want)
+			}
 		})
 	}
 }

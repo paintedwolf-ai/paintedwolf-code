@@ -49,6 +49,7 @@ var Family = invariants.Family{Name: "forbidden-calls", Invariants: slices.Conca
 	toolOutcomes,
 	gitDoor,
 	commandImports,
+	sourceAnalysisImports,
 	gitArgv,
 	overlayDir,
 	projectFiles,

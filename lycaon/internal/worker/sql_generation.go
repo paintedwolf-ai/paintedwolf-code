@@ -14,14 +14,14 @@ type ParentReadStore struct {
 	store *SQLStore
 }
 
-// BoundedParentReads exposes the queue's parent-scoped bounded read store so
+// BoundedParentReads exposes the parent-scoped bounded read store so
 // ledger-only callers (workeroutcomes, workeradmission, observation) resolve
 // bounded queries and parent generation fencing without silent global fallback.
-func (q *SQLQueue) BoundedParentReads() any {
-	if q == nil {
+func (r *TaskReads) BoundedParentReads() any {
+	if r == nil {
 		return nil
 	}
-	return q.ParentReads
+	return r.ParentReads
 }
 
 // ParentGeneration returns the durable monotonic worker-state generation for

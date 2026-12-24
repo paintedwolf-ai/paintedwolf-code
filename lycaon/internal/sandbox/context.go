@@ -12,6 +12,7 @@ type sessionIDKey struct{}
 type toolProfileSnapshotKey struct{}
 
 type toolProfileSnapshot struct {
+	session  string
 	boundary *Boundary
 	profile  ToolProfile
 	missing  bool
@@ -30,6 +31,12 @@ func toolProfileSnapshotFromContext(ctx context.Context) (toolProfileSnapshot, b
 	}
 	snapshot, ok := ctx.Value(toolProfileSnapshotKey{}).(toolProfileSnapshot)
 	return snapshot, ok
+}
+
+// WithActorScope binds the actor and both template inputs together. Database
+// leases use the same projection as an ordinary invocation.
+func WithActorScope(ctx context.Context, session, self, job string) context.Context {
+	return WithScopeTokens(WithSessionID(ctx, session), ScopeTokens{Self: self, Job: job})
 }
 
 // WithScopeTokens attaches scope template values for glob substitution at check time.

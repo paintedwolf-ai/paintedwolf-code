@@ -37,11 +37,11 @@ func TestParentSessionWorkerCycleIdleWithoutQueue(t *testing.T) {
 
 func TestParentSessionWorkerCycleIdle(t *testing.T) {
 	ctx := context.Background()
-	q := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "parent-1")
+	q, qReads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "parent-1")
 	dir := t.TempDir()
 	parent := "parent-1"
 
-	idle, err := workeroutcomes.ParentSessionWorkerCycleIdle(ctx, q, testdbseed.DefaultProjectID, parent, "")
+	idle, err := workeroutcomes.ParentSessionWorkerCycleIdle(ctx, qReads, testdbseed.DefaultProjectID, parent, "")
 	testutil.FailErr(t, "workeroutcomes.ParentSessionWorkerCycleIdle", err)
 	if !idle {
 		t.Fatal("expected idle with no jobs")
@@ -57,13 +57,13 @@ func TestParentSessionWorkerCycleIdle(t *testing.T) {
 	})
 	testutil.FailErr(t, "Enqueue", err)
 
-	idle, err = workeroutcomes.ParentSessionWorkerCycleIdle(ctx, q, testdbseed.DefaultProjectID, parent, "")
+	idle, err = workeroutcomes.ParentSessionWorkerCycleIdle(ctx, qReads, testdbseed.DefaultProjectID, parent, "")
 	testutil.FailErr(t, "workeroutcomes.ParentSessionWorkerCycleIdle with pending", err)
 	if idle {
 		t.Fatal("expected not idle with pending job")
 	}
 
-	idle, err = workeroutcomes.ParentSessionWorkerCycleIdle(ctx, q, testdbseed.DefaultProjectID, parent, jobID)
+	idle, err = workeroutcomes.ParentSessionWorkerCycleIdle(ctx, qReads, testdbseed.DefaultProjectID, parent, jobID)
 	testutil.FailErr(t, "workeroutcomes.ParentSessionWorkerCycleIdle excluding non-terminal job", err)
 	if idle {
 		t.Fatal("expected not idle when excluding a non-terminal pending job")
@@ -77,13 +77,13 @@ func TestParentSessionWorkerCycleIdle(t *testing.T) {
 		t.Fatal("expected completion to win its claim")
 	}
 
-	idle, err = workeroutcomes.ParentSessionWorkerCycleIdle(ctx, q, testdbseed.DefaultProjectID, parent, "")
+	idle, err = workeroutcomes.ParentSessionWorkerCycleIdle(ctx, qReads, testdbseed.DefaultProjectID, parent, "")
 	testutil.FailErr(t, "workeroutcomes.ParentSessionWorkerCycleIdle with pending terminal delivery", err)
 	if idle {
 		t.Fatal("expected not idle while terminal delivery is pending")
 	}
 
-	idle, err = workeroutcomes.ParentSessionWorkerCycleIdle(ctx, q, testdbseed.DefaultProjectID, parent, jobID)
+	idle, err = workeroutcomes.ParentSessionWorkerCycleIdle(ctx, qReads, testdbseed.DefaultProjectID, parent, jobID)
 	testutil.FailErr(t, "workeroutcomes.ParentSessionWorkerCycleIdle excluding publishing terminal job", err)
 	if !idle {
 		t.Fatal("expected idle when excluding the exact publishing terminal job")
@@ -92,7 +92,7 @@ func TestParentSessionWorkerCycleIdle(t *testing.T) {
 
 func TestParentSessionWorkerCycleWaitsForTerminalOutcomeDelivery(t *testing.T) {
 	ctx := context.Background()
-	q := workertest.NewQueue(t, 1, testdbseed.DefaultProjectID, "parent-outcome")
+	q, qReads := workertest.NewQueue(t, 1, testdbseed.DefaultProjectID, "parent-outcome")
 	parent := "parent-outcome"
 	jobID, err := q.Enqueue(ctx, api.WorkerTask{
 		AgentType:       "implementer",
@@ -107,13 +107,13 @@ func TestParentSessionWorkerCycleWaitsForTerminalOutcomeDelivery(t *testing.T) {
 	if !completed {
 		t.Fatal("completion lost its claim")
 	}
-	idle, err := workeroutcomes.ParentSessionWorkerCycleIdle(ctx, q, testdbseed.DefaultProjectID, parent, "")
+	idle, err := workeroutcomes.ParentSessionWorkerCycleIdle(ctx, qReads, testdbseed.DefaultProjectID, parent, "")
 	testutil.FailErr(t, "idle before delivery", err)
 	if idle {
 		t.Fatal("terminal result became idle before its parent projection was delivered")
 	}
 	testutil.FailErr(t, "mark delivered", q.MarkOutcomeDelivered(ctx, jobID))
-	idle, err = workeroutcomes.ParentSessionWorkerCycleIdle(ctx, q, testdbseed.DefaultProjectID, parent, "")
+	idle, err = workeroutcomes.ParentSessionWorkerCycleIdle(ctx, qReads, testdbseed.DefaultProjectID, parent, "")
 	testutil.FailErr(t, "idle after delivery", err)
 	if !idle {
 		t.Fatal("delivered terminal result still held the worker cycle")
@@ -122,7 +122,7 @@ func TestParentSessionWorkerCycleWaitsForTerminalOutcomeDelivery(t *testing.T) {
 
 func TestObserveTaskDispatchParallelCap(t *testing.T) {
 	ctx := context.Background()
-	q := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "parent-1")
+	q, qReads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "parent-1")
 	dir := t.TempDir()
 	sess := &api.Session{
 		ID:            "parent-1",
@@ -132,7 +132,7 @@ func TestObserveTaskDispatchParallelCap(t *testing.T) {
 		AgentType:     "coordinator",
 	}
 
-	deps := workeradmission.WorkerCycleGuardDeps{Workers: q}
+	deps := workeradmission.WorkerCycleGuardDeps{Workers: qReads}
 	readScoutArgs := map[string]any{
 		"agent_type": "path-explorer",
 		"brief":      testTaskBrief("read scout"),
@@ -169,7 +169,7 @@ func TestObserveTaskDispatchParallelCap(t *testing.T) {
 
 func TestObserveTaskDispatch(t *testing.T) {
 	ctx := context.Background()
-	q := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "parent-1")
+	q, qReads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "parent-1")
 	dir := t.TempDir()
 	sess := &api.Session{
 		ID:            "parent-1",
@@ -182,7 +182,7 @@ func TestObserveTaskDispatch(t *testing.T) {
 	testutil.FailErr(t, "LoadHintConfig", err)
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	deps := workeradmission.WorkerCycleGuardDeps{
-		Workers: q,
+		Workers: qReads,
 	}
 
 	gc := oartest.ToolCallContext("task", nil)
@@ -226,7 +226,7 @@ func TestObserveTaskDispatch(t *testing.T) {
 
 func TestObserveTaskDispatchAllowsUnderCap(t *testing.T) {
 	ctx := context.Background()
-	q := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "parent-1")
+	q, qReads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "parent-1")
 	dir := t.TempDir()
 	sess := &api.Session{
 		ID:            "parent-1",
@@ -235,7 +235,7 @@ func TestObserveTaskDispatchAllowsUnderCap(t *testing.T) {
 		Posture:       api.SessionPostureBuild,
 		AgentType:     "coordinator",
 	}
-	deps := workeradmission.WorkerCycleGuardDeps{Workers: q}
+	deps := workeradmission.WorkerCycleGuardDeps{Workers: qReads}
 
 	_, err := q.Enqueue(ctx, api.WorkerTask{
 		ParentSessionID: sess.ID,
@@ -257,11 +257,11 @@ func TestObserveTaskDispatchAllowsUnderCap(t *testing.T) {
 
 func TestShouldNudgeCoordinatorLoopAfterWorkerTask(t *testing.T) {
 	ctx := context.Background()
-	q := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "parent-1")
+	q, qReads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "parent-1")
 	dir := t.TempDir()
 	parent := "parent-1"
 	mgr := session.NewHost(storetest.New(t, testdbseed.DefaultProjectID), session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
-	mgr.SetWorkerQueue(q, q.Branches)
+	mgr.SetWorkerQueue(qReads, q, nil, q.Branches)
 
 	if !mgr.Workers.State.ShouldNudge(ctx, parent, testdbseed.DefaultProjectID, "") {
 		t.Fatal("expected true when worker cycle is idle")
@@ -286,11 +286,11 @@ func TestShouldNudgeCoordinatorLoopAfterWorkerTask(t *testing.T) {
 
 func TestShouldNudgeCoordinatorLoopAfterWorkerTaskWriteDefersUntilIdle(t *testing.T) {
 	ctx := context.Background()
-	q := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "parent-1")
+	q, qReads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "parent-1")
 	dir := t.TempDir()
 	parent := "parent-1"
 	mgr := session.NewHost(storetest.New(t, testdbseed.DefaultProjectID), session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
-	mgr.SetWorkerQueue(q, q.Branches)
+	mgr.SetWorkerQueue(qReads, q, nil, q.Branches)
 
 	writeA, err := q.Enqueue(ctx, api.WorkerTask{
 		ParentSessionID: parent,
@@ -318,11 +318,11 @@ func TestShouldNudgeCoordinatorLoopAfterWorkerTaskWriteDefersUntilIdle(t *testin
 
 func TestShouldNudgeCoordinatorLoopAfterWorkerTaskPerJobWakeWhileSiblingsInFlight(t *testing.T) {
 	ctx := context.Background()
-	q := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "parent-1")
+	q, qReads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "parent-1")
 	dir := t.TempDir()
 	parent := "parent-1"
 	mgr := session.NewHost(storetest.New(t, testdbseed.DefaultProjectID), session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
-	mgr.SetWorkerQueue(q, q.Branches)
+	mgr.SetWorkerQueue(qReads, q, nil, q.Branches)
 
 	jobA, err := q.Enqueue(ctx, api.WorkerTask{
 		ParentSessionID: parent,
@@ -353,7 +353,7 @@ func TestBuildImplementSessionStateLedgerOverridesStaleEnvelope(t *testing.T) {
 	parent, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "Create parent", err)
 
-	q := workertest.NewQueue(t, 4, testdbseed.DefaultProjectID, parent.ID)
+	q, qReads := workertest.NewQueue(t, 4, testdbseed.DefaultProjectID, parent.ID)
 	_, err = q.Enqueue(ctx, api.WorkerTask{
 		ParentSessionID: parent.ID,
 		ProjectID:       testdbseed.DefaultProjectID, WorkspacePath: dir,
@@ -376,7 +376,7 @@ func TestBuildImplementSessionStateLedgerOverridesStaleEnvelope(t *testing.T) {
 	}
 
 	mgr := session.NewHost(store, session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
-	mgr.SetWorkerQueue(q, q.Branches)
+	mgr.SetWorkerQueue(qReads, q, nil, q.Branches)
 	state := mgr.Workers.State.ForSession(ctx, parent)
 	if len(state.PendingOverlayIDs) != 0 {
 		t.Fatalf("pending = %v want empty when ledger has no pending merges", state.PendingOverlayIDs)

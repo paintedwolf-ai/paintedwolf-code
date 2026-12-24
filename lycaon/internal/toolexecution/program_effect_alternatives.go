@@ -229,104 +229,16 @@ func candidateReadOnlyForm(bound toolcontract.BoundOperation, effect NativeEffec
 	stageArgv := effect.Stage.Argv
 	switch {
 	case len(alt.DropOptions) > 0:
-		argv = dropOptions(spec, stageArgv, alt.DropOptions)
+		argv, ok = commandprogram.DropOptions(spec, stageArgv, alt.DropOptions)
 	case alt.AddOption != "":
-		argv = addOption(spec, stageArgv, alt.AddOption)
+		argv, ok = commandprogram.AddOption(spec, stageArgv, alt.AddOption)
 	case len(alt.Command) > 0:
 		argv = replacementCommand(alt, effect)
 	}
-	if len(argv) == 0 {
+	if !ok || len(argv) == 0 {
 		return nil, ""
 	}
 	return argv, alt.NextAction
-}
-
-// dropOptions removes every spelling of the dropped forms before "--",
-// with the value an optional-attached form carries, and refuses a result
-// that still binds one of them.
-func dropOptions(spec toolcontract.CommandSpecification, argv []string, keys []string) []string {
-	words := strings.Fields(spec.Name)
-	if len(argv) <= len(words) {
-		return nil
-	}
-	var forms []toolcontract.OptionForm
-	for _, form := range spec.Forms {
-		if slices.Contains(keys, form.Spellings[0]) {
-			forms = append(forms, form)
-		}
-	}
-	out := slices.Clone(argv[:1])
-	removed := false
-	for i := 1; i < len(argv); i++ {
-		w := argv[i]
-		if w == "--" {
-			out = append(out, argv[i:]...)
-			break
-		}
-		form, exact, attached := matchDroppedForm(forms, w)
-		if !exact && !attached {
-			out = append(out, w)
-			continue
-		}
-		removed = true
-		if exact && form.Consumption == "optional-attached-or-empty" && i+1 < len(argv) && argv[i+1] == "" {
-			i++
-		}
-	}
-	if !removed {
-		return nil
-	}
-	fields := make(commandprogram.Fields, len(out))
-	for i, w := range out {
-		fields[i] = commandprogram.Field{Value: w}
-	}
-	rebound, err := (commandprogram.CatalogBinder{}).Bind(spec, fields)
-	if err != nil {
-		return nil
-	}
-	for _, key := range keys {
-		if _, still := rebound.Last(key); still {
-			return nil
-		}
-	}
-	return out
-}
-
-// matchDroppedForm reports a word that is a dropped form's spelling, or that
-// spelling with an attached value when the form takes one.
-func matchDroppedForm(forms []toolcontract.OptionForm, word string) (toolcontract.OptionForm, bool, bool) {
-	for _, form := range forms {
-		for _, spelling := range form.Spellings {
-			if word == spelling {
-				return form, true, false
-			}
-			if form.Arity == 0 {
-				continue
-			}
-			long := strings.HasPrefix(spelling, "--")
-			if (long && strings.HasPrefix(word, spelling+"=")) || (!long && len(spelling) == 2 && strings.HasPrefix(word, spelling)) {
-				return form, false, true
-			}
-		}
-	}
-	return toolcontract.OptionForm{}, false, false
-}
-
-// addOption appends the option to a one-word command and places it after the
-// subcommand of a subcommand form, past the global options before it.
-func addOption(spec toolcontract.CommandSpecification, argv []string, option string) []string {
-	words := strings.Fields(spec.Name)
-	if len(argv) <= len(words) || slices.Contains(argv, option) {
-		return nil
-	}
-	if len(words) == 1 {
-		return append(slices.Clone(argv), option)
-	}
-	idx := 1 + spec.GlobalOptionWords(argv[1:]) + len(words) - 1
-	if idx > len(argv) {
-		idx = len(argv)
-	}
-	return slices.Concat(argv[:idx], []string{option}, argv[idx:])
 }
 
 // replacementCommand runs the declared command over the bound operands or the

@@ -17,7 +17,7 @@ type Props = {
   client: LycaonClient | null | undefined;
 };
 
-/** Advanced → Cache: rebuildable bucket clear UI. */
+/** Advanced → Cache: measures and clears the storage groups the host lists. */
 export function CacheSettingsPanel(props: Props) {
   const query = createSurfaceQuery({
     name: "local-data",
@@ -46,16 +46,13 @@ export function CacheSettingsPanel(props: Props) {
 
   const clearTargets = async (
     bucketIds: LocalDataBucketStatus["id"][],
+    title: string,
     okLabel: string,
     confirmMsg: string,
   ) => {
     const c = props.client;
     const targetCount = bucketIds.length;
     if (!c || targetCount === 0) return;
-    const title =
-      targetCount > 1
-        ? CACHE_SETTINGS_COPY.clearAllConfirmTitle
-        : CACHE_SETTINGS_COPY.clearBucketTitle;
     if (!(await confirmClear(title, confirmMsg, okLabel))) return;
 
     const busyKey = targetCount > 1 ? "__all__" : (bucketIds[0] ?? "__all__");
@@ -88,17 +85,18 @@ export function CacheSettingsPanel(props: Props) {
     void clearTargets(
       [bucket.id],
       copy.clearLabel,
-      cacheClearBucketConfirm(bucket.id),
+      CACHE_SETTINGS_COPY.clearAction,
+      cacheClearBucketConfirm(bucket),
     );
   };
 
   const onClearAll = () => {
     const buckets = status()?.buckets ?? [];
-    const labels = buckets.map((b) => cacheBucketCopy(b.id).label);
     void clearTargets(
       buckets.map((bucket) => bucket.id),
+      CACHE_SETTINGS_COPY.clearAllLabel,
       CACHE_SETTINGS_COPY.clearAll,
-      cacheClearAllConfirm(labels),
+      cacheClearAllConfirm(buckets),
     );
   };
 

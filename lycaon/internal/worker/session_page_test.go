@@ -14,7 +14,7 @@ import (
 
 func TestSessionWorkerPagesPreserveScopeAndHistoryBoundary(t *testing.T) {
 
-	queue := newMatrixQueue(t)
+	queue, tasks := newMatrixQueue(t)
 	enqueue := func(created time.Time) string {
 		id, err := queue.Enqueue(t.Context(), api.WorkerTask{
 			ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer",
@@ -29,7 +29,7 @@ func TestSessionWorkerPagesPreserveScopeAndHistoryBoundary(t *testing.T) {
 		expected[enqueue(created)] = true
 	}
 	query := worker.SessionPageQuery{ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-1", Limit: 2}
-	first, err := queue.ListSessionPage(t.Context(), query)
+	first, err := tasks.ListSessionPage(t.Context(), query)
 	testutil.FailErr(t, "first worker page", err)
 	if len(first.Workers) != 2 || first.NextCursor == "" {
 		t.Fatalf("first page = %+v", first)
@@ -48,7 +48,7 @@ func TestSessionWorkerPagesPreserveScopeAndHistoryBoundary(t *testing.T) {
 			break
 		}
 		query.Cursor = page.NextCursor
-		page, err = queue.ListSessionPage(t.Context(), query)
+		page, err = tasks.ListSessionPage(t.Context(), query)
 		testutil.FailErr(t, "next worker page", err)
 	}
 	if len(seen) != len(expected) {
@@ -59,7 +59,7 @@ func TestSessionWorkerPagesPreserveScopeAndHistoryBoundary(t *testing.T) {
 		{ProjectID: query.ProjectID, SessionID: "different", Limit: 2, Cursor: first.NextCursor},
 		{ProjectID: query.ProjectID, SessionID: query.SessionID, Status: api.WorkerStatusPending, Limit: 2, Cursor: first.NextCursor},
 	} {
-		_, err := queue.ListSessionPage(t.Context(), scope)
+		_, err := tasks.ListSessionPage(t.Context(), scope)
 		if !errors.Is(err, pagecursor.ErrInvalid) {
 			t.Fatalf("foreign cursor error=%v", err)
 		}
@@ -69,14 +69,14 @@ func TestSessionWorkerPagesPreserveScopeAndHistoryBoundary(t *testing.T) {
 
 func TestSessionWorkerPageLimitContract(t *testing.T) {
 
-	queue := newMatrixQueue(t)
+	queue, tasks := newMatrixQueue(t)
 	_, err := queue.Enqueue(t.Context(), api.WorkerTask{
 		ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer",
 		Prompt: "page fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal,
 	})
 	testutil.FailErr(t, "enqueue worker", err)
 	for _, limit := range []int{-1, 0, worker.MaxSessionPageSize + 1, int(^uint(0) >> 1)} {
-		_, err := queue.ListSessionPage(t.Context(), worker.SessionPageQuery{
+		_, err := tasks.ListSessionPage(t.Context(), worker.SessionPageQuery{
 			ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-1", Limit: limit,
 		})
 		if !errors.Is(err, worker.ErrInvalidPageLimit) {
@@ -84,7 +84,7 @@ func TestSessionWorkerPageLimitContract(t *testing.T) {
 		}
 	}
 	for _, limit := range []int{1, worker.MaxSessionPageSize} {
-		page, err := queue.ListSessionPage(t.Context(), worker.SessionPageQuery{
+		page, err := tasks.ListSessionPage(t.Context(), worker.SessionPageQuery{
 			ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-1", Limit: limit,
 		})
 		testutil.FailErr(t, "valid boundary worker page", err)
@@ -95,7 +95,7 @@ func TestSessionWorkerPageLimitContract(t *testing.T) {
 }
 
 func TestSessionWorkerPageFamilyScopeIncludesGrandchildrenAndRejectsMismatchedCursor(t *testing.T) {
-	queue := newMatrixQueue(t)
+	queue, tasks := newMatrixQueue(t)
 	ctx := t.Context()
 	base := time.Now().UTC().Add(-time.Minute)
 
@@ -112,7 +112,7 @@ func TestSessionWorkerPageFamilyScopeIncludesGrandchildrenAndRejectsMismatchedCu
 	})
 	testutil.FailErr(t, "enqueue grandchild", err)
 
-	direct, err := queue.ListSessionPage(ctx, worker.SessionPageQuery{
+	direct, err := tasks.ListSessionPage(ctx, worker.SessionPageQuery{
 		ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-1", Limit: 10,
 	})
 	testutil.FailErr(t, "direct page", err)
@@ -120,19 +120,19 @@ func TestSessionWorkerPageFamilyScopeIncludesGrandchildrenAndRejectsMismatchedCu
 		t.Fatalf("direct page = %+v, want only %s", direct.Workers, firstID)
 	}
 
-	family, err := queue.ListSessionPage(ctx, worker.SessionPageQuery{
+	family, err := tasks.ListSessionPage(ctx, worker.SessionPageQuery{
 		ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-1", Family: true, Limit: 1,
 	})
 	testutil.FailErr(t, "family page 1", err)
 	if len(family.Workers) != 1 || family.Workers[0].ID != firstID || family.NextCursor == "" {
 		t.Fatalf("family page 1 = %+v", family)
 	}
-	if _, err := queue.ListSessionPage(ctx, worker.SessionPageQuery{
+	if _, err := tasks.ListSessionPage(ctx, worker.SessionPageQuery{
 		ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-1", Family: false, Limit: 1, Cursor: family.NextCursor,
 	}); !errors.Is(err, pagecursor.ErrInvalid) {
 		t.Fatalf("cross-scope cursor error = %v, want ErrInvalid", err)
 	}
-	family2, err := queue.ListSessionPage(ctx, worker.SessionPageQuery{
+	family2, err := tasks.ListSessionPage(ctx, worker.SessionPageQuery{
 		ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-1", Family: true, Limit: 1, Cursor: family.NextCursor,
 	})
 	testutil.FailErr(t, "family page 2", err)

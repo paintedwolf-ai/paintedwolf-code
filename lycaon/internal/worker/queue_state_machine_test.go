@@ -38,6 +38,7 @@ type queueMachine struct {
 	path   string
 	store  *db.Store
 	queue  *worker.SQLQueue
+	tasks  *worker.TaskReads
 	jobs   []*modelJob
 	held   []api.WorkerTask
 	nextAt time.Time
@@ -51,7 +52,8 @@ func newQueueMachine(t *testing.T, path string) *queueMachine {
 	}
 	m.store = testdbfixture.OpenPath(t, path)
 	testdbseed.InsertSession(t, m.store, "parent", testdbseed.DefaultProjectID)
-	m.queue = worker.NewSQLServices(m.store, queueMachineMaxRunning).Queue
+	services := worker.NewSQLServices(m.store, queueMachineMaxRunning)
+	m.queue, m.tasks = services.Queue, services.Tasks
 	return m
 }
 
@@ -244,13 +246,14 @@ func (m *queueMachine) restart(rt *rapid.T) {
 		rt.Fatalf("close database: %v", err)
 	}
 	m.store = testdbfixture.OpenPath(m.t, m.path)
-	m.queue = worker.NewSQLServices(m.store, queueMachineMaxRunning).Queue
+	services := worker.NewSQLServices(m.store, queueMachineMaxRunning)
+	m.queue, m.tasks = services.Queue, services.Tasks
 }
 
 func (m *queueMachine) check(rt *rapid.T) {
 	running := 0
 	for _, job := range m.jobs {
-		got, ok := m.queue.Get(job.id)
+		got, ok := m.tasks.Get(job.id)
 		if !ok {
 			rt.Fatalf("job %s missing", job.id)
 		}

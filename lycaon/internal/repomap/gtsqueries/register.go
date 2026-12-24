@@ -15,8 +15,19 @@ func init() {
 	}
 }
 
-func registerAll() {
+func allCuratedQueries() map[string]string {
+	merged := make(map[string]string, len(tagsQueries)+len(generalTagsQueries))
 	for name, query := range tagsQueries {
+		merged[name] = query
+	}
+	for name, query := range generalTagsQueries {
+		merged[name] = query
+	}
+	return merged
+}
+
+func registerAll() {
+	for name, query := range allCuratedQueries() {
 		registerTagsQuery(name, query)
 	}
 }

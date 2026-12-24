@@ -88,12 +88,12 @@ func (o *evaluatorOperation) execute(ctx context.Context, f *frame) (signal, err
 	name := fields[0].Value
 	if len(assigns) > 0 {
 		g := *f
-		g.prefix = make(map[string]string, len(f.prefix)+len(assigns))
+		g.prefix = make(map[string]scalarAssignment, len(f.prefix)+len(assigns))
 		for name, value := range f.prefix {
 			g.prefix[name] = value
 		}
 		for _, a := range assigns {
-			g.prefix[a.name] = a.value
+			g.prefix[a.name] = a.scalar()
 		}
 		f = &g
 	}
