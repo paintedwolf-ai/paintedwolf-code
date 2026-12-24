@@ -1,6 +1,12 @@
-# Discovery copy for the fixed Portable Python image's distributions. This
-# file defines it; internal/pythoncatalog embeds and validates it at load.
-# summaries: task phrase per normalized distribution name.
+# Discovery copy for the fixed Portable Python image's distributions.
+# internal/pythoncatalog validates it at load.
+# summaries: task phrase per normalized distribution name. A phrase names no
+#   other distribution, since that one may be absent; summary_remarks add such a
+#   phrase and are shown only while the image ships the distribution they are with.
+# highlights: the groups the short summary lists, by normalized distribution
+#   name. The host drops what the image lacks and adds import names and phrases.
+# example_queries: suggested queries; only those that find an example are shown.
+# pages: help pages as templates over the facts the host passes.
 # guidance: help printed when a query names the distribution or its import;
 #   managed_request_guidance follows it when managed secret references apply.
 # import_aliases: wrong or legacy import spellings and the import that ships.
@@ -13,7 +19,7 @@ summaries:
   "openpyxl": "read, edit and chart Excel workbooks (.xlsx)"
   "pytest": "run Python tests"
   "tomlkit": "edit TOML files preserving formatting"
-  "ruamel-yaml": "round-trip YAML preserving comments and anchors"
+  "ruamel-yaml": "round-trip YAML preserving comments and anchors, or refuse duplicate keys with their line numbers"
   "packaging": "parse PEP 440 versions, specifiers and markers"
   "jsonschema": "validate JSON against Draft 2020-12 schemas"
   "asttokens": "map Python AST nodes to source token ranges"
@@ -46,12 +52,12 @@ summaries:
   "jmespath": "query and project nested JSON structures"
   "toml": "parse and dump TOML (compatibility import)"
   "tomli": "parse TOML (stdlib tomllib compatibility import)"
-  "pytest-mock": "mock and spy calls in pytest via mocker fixture"
+  "pytest-mock": "mock and spy calls in tests via the mocker fixture"
   "freezegun": "freeze and restore datetime inside tests"
   "faker": "generate repeatable seeded synthetic test data"
   "markdown": "render Markdown to HTML"
   "markdownify": "convert HTML fragments to Markdown"
-  "html5lib": "parse malformed HTML5 (and BeautifulSoup html5lib builder)"
+  "html5lib": "parse malformed HTML5"
   "xlrd": "read legacy binary Excel (.xls) spreadsheets"
   "filetype": "identify file formats by magic bytes regardless of extension"
   "pytz": "legacy Olson timezone compatibility (prefer stdlib zoneinfo)"
@@ -72,13 +78,95 @@ summaries:
   "python-hcl2": "read Terraform blocks and HCL2 configurations as structured data"
   "jc": "parse saved diagnostic command output (ss, netstat, dig, clf) with explicit parser names"
   "dpkt": "reconstruct offline network timelines from saved pcap and pcapng captures"
-  "dnspython": "decode saved DNS wire messages and zone text offline (allow_include=False)"
+  "dnspython": "decode saved DNS wire messages and zone text offline"
   "asn1crypto": "inspect PEM/DER X.509 certificate metadata, SANs and SPKI fingerprints offline"
-  "drain3": "compare before/after unstructured log templates in memory (persistence_handler=None)"
+  "drain3": "compare before/after unstructured log templates in memory"
   "parse": "extract typed fields from repeated text log layouts and count unmatched lines"
   "pyelftools": "inspect saved ELF headers, architecture, DT_NEEDED and build ID cross-platform"
-  "numpy": "vectorized numerical arrays, linear algebra (lapack_lite) and FFT"
+  "numpy": "vectorized numerical arrays, linear algebra and FFT"
   "pandas": "typed CSV/tabular DataFrame joins, group-by aggregations and time-series analysis"
+summary_remarks:
+  html5lib: {with: beautifulsoup4, text: "and serve as the html5lib builder of BeautifulSoup"}
+highlights:
+  - title: Documents
+    distributions: [python-docx, python-pptx, openpyxl, reportlab, fpdf2, pypdf]
+  - title: Charts and images
+    distributions: [pygal, pillow]
+  - title: Data formats and versions
+    distributions: [xlrd, jproperties, license-expression, univers, graphql-core, tinycss2]
+  - title: Calendars and time zones
+    distributions: [icalendar, tzdata, croniter]
+  - title: Text, code and tokens
+    distributions: [ftfy, pyjwt, pathspec, networkx, unidiff, sqlparse, ruamel-yaml]
+  - title: Saved captures, logs and binaries
+    distributions: [jc, dpkt, dnspython, asn1crypto, drain3, parse, pyelftools]
+  - title: Numbers and tables
+    distributions: [numpy, pandas]
+example_queries: [jwt, repair text, read .xls, saved captures, diagnostic output, log comparison, har, rotated logs, elf]
+pages:
+  inventory: |
+    Portable Python {{ version }} ({{ interpreter }} / {{ target }})
+    Image: {{ image_id }}
+
+    Public packages (fixed immutable image):
+    {%- for p in packages %}
+    - {{ p.name }} {{ p.version }} (import {{ p.imports }}){% if p.backend %} [backend: {{ p.backend }}]{% endif %}{% if p.task %} — {{ p.task }}{% endif %}
+    {%- endfor %}
+    {%- if fonts %}
+
+    Bundled Unicode fonts (for PDF layout):
+    {%- for f in fonts %}
+    - {{ f.family }} {{ f.style }}: {{ f.path }} ({{ f.license }})
+    {%- endfor %}
+    {%- endif %}
+    {%- if scripts %}
+
+    Managed console scripts:
+    {%- for s in scripts %}
+    - {{ s }}
+    {%- endfor %}
+    {%- endif %}
+    {%- if stdlib %}
+
+    Standard-library capabilities:
+    - {{ stdlib }}
+    {%- endif %}
+
+    Discovery and project-environment routes:
+    - Read-only inventory: python -m pip list | list --format=json | show NAME | freeze
+    - Task and import help: python -m portablepython.help QUERY
+    - Packages cannot be added to this image; use `{{ external_route }}` or an explicit project interpreter path for system or project environments.
+  summary: |
+    Portable Python {{ version }} ({{ interpreter }} / {{ target }}) — {{ package_count }} public packages
+    {%- if highlights %}
+    Packages worth knowing, by import name:
+    {%- for h in highlights %}
+    - {{ h.title }}: {% for p in h.packages %}{{ p.import }} — {{ p.task }}{% if not forloop.Last %}; {% endif %}{% endfor %}.
+    {%- endfor %}
+    {%- endif %}
+    {%- if font_families %}
+    Bundled Unicode fonts for PDF layout: {{ font_families }}.
+    {%- endif %}
+    Ask for more:
+    - Examples for a task, package or import: python -m portablepython.help QUERY{% if queries %} (e.g. {{ queries }}){% endif %}.
+    - Full inventory with imports, fonts and console scripts: python -m pip help. Names and versions: python -m pip list.
+    - Project environments: `{{ external_route }}`.
+  no_match: |
+    No matching Portable Python package or example. Run `python -m pip list` for the full inventory.
+  packages: |
+    Matching packages:
+    {%- for p in packages %}
+    - {{ p.name }} {{ p.version }} (import {{ p.imports }}){% if p.task %} — {{ p.task }}{% endif %}
+    {%- endfor %}
+  example: |
+    ### {{ title }} ({{ id }})
+    Tasks: {{ tasks }}
+    {%- if remark %}
+    Note: {{ remark }}
+    {%- endif %}
+    ```python
+    {{ snippet }}
+    ```
 guidance:
   "requests":
     text: "With stream=True, response bytes arrive decoded as the server sends them. timeout= bounds each wait for more bytes. The whole response can take longer. Read a generator or file into bytes before sending it as an upload body.\n"
