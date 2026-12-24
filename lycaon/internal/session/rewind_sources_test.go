@@ -612,3 +612,36 @@ func TestRootDetachIdleAndArchivedChatsInventoryAndStopBackgroundCommands(t *tes
 		t.Fatal("expected idleHandleB under rootB to remain running")
 	}
 }
+
+// A chat with a rewind that could not be settled takes no prompt before that rewind is settled.
+func TestPromptWaitsForAnOpenRewind(t *testing.T) {
+	mgr, id, root, repositories := newCheckpointTestSession(t)
+	ctx := checkpointCaller(t, mgr, repositories)
+	anchor := appendRewindAsk(t, mgr, repositories, id)
+	testutil.FailErr(t, "create file", os.WriteFile(filepath.Join(root, "file.txt"), []byte("agent"), 0o644))
+	recordRewindTestEffect(t, mgr, repositories, id, "file.txt", nil, []byte("agent"), api.SourceChangeOpCreate)
+	database := repositories.DB()
+	_, err := database.ExecContext(ctx, `CREATE TRIGGER refuse_rewind BEFORE UPDATE ON rewind_operations BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+	testutil.FailErr(t, "refuse rewind writes", err)
+	operation := uuid.NewString()
+	if _, err := rewindTest(t, mgr, repositories, ctx, operation, id, anchor); err == nil {
+		t.Fatal("a rewind that could not be stored succeeded")
+	}
+	for _, refused := range []bool{true, false} {
+		if !refused {
+			_, err := database.ExecContext(ctx, `DROP TRIGGER refuse_rewind`)
+			testutil.FailErr(t, "accept rewind writes", err)
+		}
+		_, err := mgr.Submissions.Prompt(ctx, id, "go on")
+		row, readErr := repositories.Rewind.GetRewindOperation(ctx, operation)
+		testutil.FailErr(t, "read rewind row", readErr)
+		messages, readErr := mgr.Runner.Transcript.GetMessages(ctx, id)
+		testutil.FailErr(t, "read chat", readErr)
+		if refused && (err == nil || row.Status != sessionstore.RewindPrepared || len(messages) != 1) {
+			t.Fatalf("open rewind: prompt returned %v, row is %s, chat has %d messages", err, row.Status, len(messages))
+		}
+		if !refused && (err != nil || row.Status != sessionstore.RewindRolledBack || len(messages) < 2) {
+			t.Fatalf("settled rewind: prompt returned %v, row is %s, chat has %d messages", err, row.Status, len(messages))
+		}
+	}
+}
