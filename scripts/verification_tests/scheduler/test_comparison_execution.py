@@ -194,12 +194,21 @@ class ComparisonExecutionTests(support.BatchFixture):
         self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                  "commit", "-qm", "Stage gitengine fixture")
         staged_receipt, staged_ref, _, _ = self.complete_receipt("test:digest", "--", "./good")
-        (self.repo / "lycaon-den" / "src-tauri" / "engine-root" / "gitengine" / "bin" / "extra").write_text("changed\n")
+        extra = self.repo / "lycaon-den" / "src-tauri" / "engine-root" / "gitengine" / "bin" / "extra"
+        extra.write_text("changed\n")
         code, payload, _ = self.run_compare(staged_ref, "test:digest", "--", "./good")
         self.assertEqual(code, 1, payload)
         self.assertIn("staged_worktree_inputs", payload["differences"])
         self.assertEqual(payload["prior_tree"], staged_receipt["source_tree"])
         self.assertEqual(payload["current_tree"], staged_receipt["source_tree"])
+
+        # Escaping symlink inside staged worktree input returns 2 (unverified).
+        extra.unlink()
+        extra.symlink_to(self.repo / "source.txt")
+        code, payload, _ = self.run_compare(staged_ref, "test:digest", "--", "./good")
+        self.assertEqual(code, 2, payload)
+        self.assertIn("escaping symlink", payload["reason"])
+        extra.unlink()
 
         # Confirm ordinary execution still runs fresh after comparison.
         fresh, fresh_ref, _, _ = self.complete_receipt("test:digest", "--", "./good")

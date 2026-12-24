@@ -22,7 +22,6 @@ from verification_plan import (
     execution_environment,
     flag_tags,
     host_glibc,
-    matching_consumers,
 )
 from verification_resources import capacity, profile, worker_budget
 
@@ -145,53 +144,14 @@ def _resolved_file_sha256(path):
     return str(target), file_sha256(target)
 
 
-def _python_suite_names(root):
-    if not (Path(root) / "scripts" / "coverage-policy.json").is_file():
-        return {}
-    import coverage_policy
-    return coverage_policy.python_suites()
-
-
 def authoritative_tool_spec(stages, root):
-    """Authoritatively resolve tools for supported comparison stages; decline all others."""
-    suites = _python_suite_names(root)
-    tools = ["git"]
-    python_suites = []
+    """Authoritatively resolve tools for unbundled Go stages; decline all other stages."""
     for stage in stages:
-        kind = stage.get("kind")
-        name = stage.get("name")
-        if kind == "go":
-            if stage.get("bundled"):
-                raise ValueError(f"bundled Go stage {name} uses external scanners unsupported for comparison")
-            if "go" not in tools:
-                tools.append("go")
-        elif kind == "task" and name in suites:
-            if name not in python_suites:
-                python_suites.append(name)
-        else:
-            raise ValueError(f"stage {name} has no authoritative tool declaration for comparison")
-    return sorted(tools), sorted(python_suites)
-
-
-def _prepared_python_suites(root, suite_names):
-    if not suite_names:
-        return {}
-    from toolchain import python_tools
-    suites = _python_suite_names(root)
-    resolved = {}
-    for name in suite_names:
-        suite = suites.get(name)
-        if not suite or not suite.get("requirements"):
-            raise ValueError(f"python suite {name} has no authoritative requirements declaration")
-        req_path = Path(root) / suite["requirements"]
-        if not req_path.is_file():
-            raise ValueError(f"missing requirements declaration for {name}: {req_path}")
-        packages_dir = python_tools.prepared(req_path)
-        resolved[name] = {
-            "requirements_sha256": file_sha256(req_path),
-            "packages_dir": str(Path(packages_dir).resolve(strict=True)),
-        }
-    return resolved
+        if stage.get("kind") != "go":
+            raise ValueError(f"stage {stage.get('name')} has no authoritative tool declaration for comparison")
+        if stage.get("bundled"):
+            raise ValueError(f"bundled Go stage {stage.get('name')} uses external scanners unsupported for comparison")
+    return ["git", "go"]
 
 
 def pinned_tools(root, tool_names):
@@ -203,19 +163,10 @@ def pinned_tools(root, tool_names):
             match = re.search(r"^go\s+(\S+)", gomod.read_text(encoding="utf-8", errors="replace"), re.M)
             if match:
                 pins["go"] = match.group(1)
-    if "bun" in tool_names and (root / ".bun-version").is_file():
-        pins["bun"] = (root / ".bun-version").read_text(encoding="utf-8", errors="replace").strip()
-    if "node" in tool_names and (root / ".node-version").is_file():
-        pins["node"] = (root / ".node-version").read_text(encoding="utf-8", errors="replace").strip()
-    if "rustc" in tool_names and (root / "rust-toolchain.toml").is_file():
-        match = re.search(r'channel\s*=\s*"([^"]+)"',
-                          (root / "rust-toolchain.toml").read_text(encoding="utf-8", errors="replace"))
-        if match:
-            pins["rust"] = match.group(1)
     return pins
 
 
-def actual_tools(root, binary, environment, tool_names, python_suites=()):
+def actual_tools(root, binary, environment, tool_names):
     tools = {
         "python": {"path": str(Path(sys.executable).resolve(strict=True)), "version": sys.version},
     }
@@ -233,17 +184,33 @@ def actual_tools(root, binary, environment, tool_names, python_suites=()):
         except OSError as error:
             raise ValueError(f"tool {name} at {found} cannot be represented safely: {error}") from error
         tools[name] = {"path": tool_path, "sha256": tool_sha}
-    if python_suites:
-        tools["python_suites"] = _prepared_python_suites(root, python_suites)
     return tools
 
 
+def _raise_walk_error(error):
+    raise ValueError(f"unreadable entry in staged input: {error}") from error
+
+
+def _verified_internal_symlink(entry, base):
+    try:
+        resolved = entry.resolve(strict=True)
+    except OSError as error:
+        raise ValueError(f"broken or unreadable symlink in staged input: {entry}") from error
+    if not resolved.is_relative_to(base):
+        raise ValueError(f"escaping symlink in staged input: {entry}")
+    return [entry.relative_to(base).as_posix(), "symlink", os.readlink(entry), resolved.relative_to(base).as_posix()]
+
+
 def _directory_digest(directory):
-    base = Path(directory).resolve(strict=True)
-    if not base.is_dir():
+    top = Path(directory)
+    top_stat = os.lstat(top)
+    if stat.S_ISLNK(top_stat.st_mode):
+        raise ValueError(f"staged input root cannot be a symlink: {directory}")
+    if not stat.S_ISDIR(top_stat.st_mode):
         raise ValueError(f"staged input is not a directory: {directory}")
+    base = top.resolve(strict=True)
     records = []
-    for current, dirs, files in os.walk(base, followlinks=False):
+    for current, dirs, files in os.walk(base, followlinks=False, onerror=_raise_walk_error):
         dirs.sort()
         files.sort()
         current_path = Path(current)
@@ -252,7 +219,7 @@ def _directory_digest(directory):
             rel = entry.relative_to(base).as_posix()
             st = os.lstat(entry)
             if stat.S_ISLNK(st.st_mode):
-                records.append([rel, "symlink", os.readlink(entry)])
+                records.append(_verified_internal_symlink(entry, base))
             elif stat.S_ISDIR(st.st_mode):
                 records.append([rel, "dir", st.st_mode & 0o777])
             else:
@@ -262,7 +229,7 @@ def _directory_digest(directory):
             rel = entry.relative_to(base).as_posix()
             st = os.lstat(entry)
             if stat.S_ISLNK(st.st_mode):
-                records.append([rel, "symlink", os.readlink(entry)])
+                records.append(_verified_internal_symlink(entry, base))
             elif stat.S_ISREG(st.st_mode):
                 records.append([rel, "file", st.st_mode & 0o777, file_sha256(entry)])
             else:
@@ -270,61 +237,18 @@ def _directory_digest(directory):
     return canonical_digest(records)
 
 
-def _node_modules_identity(root, spec, scope):
-    modules = Path(root) / "lycaon-den" / "node_modules"
-    resolved_modules = modules.resolve(strict=True)
-    if not resolved_modules.is_dir():
-        raise ValueError("lycaon-den/node_modules is not a directory")
-    records = {}
-    bins, packages = [], []
-    for _, req in matching_consumers(spec, scope):
-        bins.extend(t for t in req.get("bins", []) if t not in bins)
-        packages.extend(p for p in req.get("packages", []) if p not in packages)
-    suffix = ".cmd" if os.name == "nt" else ""
-    for tool in sorted(bins):
-        tool_bin = resolved_modules / ".bin" / f"{tool}{suffix}"
-        if not tool_bin.exists():
-            raise ValueError(f"missing staged frontend bin {tool}")
-        target, sha = _resolved_file_sha256(tool_bin)
-        records[f"bin:{tool}"] = {"target": target, "sha256": sha}
-    for pkg in sorted(packages):
-        pkg_json = resolved_modules / Path(pkg) / "package.json"
-        if not pkg_json.is_file():
-            raise ValueError(f"missing staged frontend package {pkg}")
-        _, sha = _resolved_file_sha256(pkg_json)
-        records[f"pkg:{pkg}"] = sha
-    return canonical_digest(records)
-
-
 def staged_worktree_identities(root, names, cli=(), data=None):
-    """Hash only the staged worktree inputs declared required by the catalog for this scope."""
+    """Hash only fully representable staged worktree inputs required by the catalog; decline others."""
     root = Path(root)
     data = data if data is not None else catalog()
-    needed, scope = required_worktree_inputs(names, cli, data=data)
+    needed, _ = required_worktree_inputs(names, cli, data=data)
     identities = {"required": sorted(needed)}
-    worktree_inputs = data.get("worktree_inputs", {})
     for input_name in sorted(needed):
         if input_name == "gitengine":
             target = root / "lycaon-den" / "src-tauri" / "engine-root" / "gitengine"
             identities["gitengine"] = _directory_digest(target)
-        elif input_name == "shell_resources":
-            shell_hash = None
-            for candidate in (
-                root / "lycaon-den" / "src-tauri" / "THIRD-PARTY-NOTICES.md",
-                root / "THIRD-PARTY-NOTICES.md",
-            ):
-                if candidate.is_symlink():
-                    raise ValueError(f"shell resource cannot be a symlink: {candidate}")
-                if candidate.is_file() and candidate.stat().st_size > 0:
-                    shell_hash = file_sha256(candidate)
-                    break
-            if shell_hash is None:
-                raise ValueError("missing required shell_resources")
-            identities["shell_resources"] = shell_hash
-        elif input_name == "node_modules":
-            identities["node_modules"] = _node_modules_identity(root, worktree_inputs["node_modules"], scope)
         else:
-            raise ValueError(f"unsupported worktree input declaration: {input_name}")
+            raise ValueError(f"staged worktree input {input_name} is unsupported for comparison")
     return identities
 
 
@@ -360,7 +284,7 @@ def collect_comparison_facts(root, binary, plan, selection, environment, data=No
     """Single fact collector shared by submission and comparison."""
     data = data if data is not None else catalog()
     root_path = Path(root).resolve()
-    tool_names, python_suites = authoritative_tool_spec(plan["stages"], root_path)
+    tool_names = authoritative_tool_spec(plan["stages"], root_path)
     revision = resolve_revision_and_base(root_path, environment, strict=strict)
     effective_env = execution_environment(environment, data["environment"])
     facts = {
@@ -375,7 +299,7 @@ def collect_comparison_facts(root, binary, plan, selection, environment, data=No
         "capacity": capacity(),
         "platform": platform_identity(),
         "tool_names": tool_names,
-        "actual_tools": actual_tools(root_path, binary, environment, tool_names, python_suites),
+        "actual_tools": actual_tools(root_path, binary, environment, tool_names),
         "environment": safe_environment_summary(environment, data["environment"]),
         "stages": stage_identities(plan["stages"], data, effective_env),
         **revision,
@@ -414,7 +338,7 @@ def receipt_metadata(request, data, source_commit, source_tree, selections, snap
         prov = dict(base)
         prov["source_commit"] = source_commit
         prov["source_tree"] = source_tree
-        tool_names, _ = authoritative_tool_spec(request["plan"]["stages"], snapshot_root)
+        tool_names = authoritative_tool_spec(request["plan"]["stages"], snapshot_root)
         prov["tool_names"] = tool_names
         prov["pinned_tools"] = pinned_tools(snapshot_root, tool_names)
         prov["staged_worktree_inputs"] = staged_worktree_identities(
