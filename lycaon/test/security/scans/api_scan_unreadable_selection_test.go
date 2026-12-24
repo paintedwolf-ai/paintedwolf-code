@@ -19,7 +19,7 @@ import (
 // A broken scanner file in a project is no selection: a new project scans
 // nothing and says why, and a known one goes on with the scanners it had.
 func TestAPIUnreadableScannerSelection(t *testing.T) {
-	h := wiring.BuildForTest(t)
+	h := wiring.BuildForTest(t, wiring.WithBundledScanners())
 	projectDir := t.TempDir()
 	settings := scancatalog.ProjectScannersPath(projectDir)
 	testutil.FailErr(t, "create settings folder", os.MkdirAll(filepath.Dir(settings), 0o755))

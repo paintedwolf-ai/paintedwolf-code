@@ -234,12 +234,13 @@ func TestScannerTurnedOffWhileItsScanRunsStaysOff(t *testing.T) {
 		cadence.OnTerminal(t.Context(), scan)
 	}
 
-	testutil.FailErr(t, "note change", noteCadenceWrites(t.Context(), cadence, dir, []string{"main.go"}))
+	testutil.FailErr(t, "write change", os.WriteFile(filepath.Join(dir, "next.go"), []byte("package main\n"), 0o600))
+	testutil.FailErr(t, "note change", noteCadenceWrites(t.Context(), cadence, dir, []string{"next.go"}))
 	clock.Advance(time.Minute)
 	cadence.Tick(t.Context())
 	canonical, err := scanbase.CanonicalPath(dir)
 	testutil.FailErr(t, "canonical root", err)
-	requireScannedBy(t, store, canonical, "main.go", left)
+	requireScannedBy(t, store, canonical, "next.go", left)
 }
 
 // A project opened while its selection can't be read has none from before.
