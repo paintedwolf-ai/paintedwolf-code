@@ -3,6 +3,8 @@
 package api
 
 const (
+	NoticeCodeSettingsFileUnreadable NoticeCode = "settings_file_unreadable"
+	NoticeCodeSettingsChanged NoticeCode = "settings_changed"
 	NoticeCodeAttachmentScannedNoText      NoticeCode = "attachment_scanned_no_text"
 	NoticeCodeCoordinatorNotContinued      NoticeCode = "coordinator_not_continued"
 	NoticeCodeGroundingEscalated           NoticeCode = "grounding_escalated"

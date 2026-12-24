@@ -3,7 +3,6 @@ package workeroutcomes
 import (
 	"context"
 	"log/slog"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/verification"
