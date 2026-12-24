@@ -1,6 +1,7 @@
 package loopwake
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -338,13 +339,14 @@ func (l *WaitSubscriptions) processCycleOpen(sessionID string, handles []string)
 	return deps.ProcessRunning(sessionID, handles)
 }
 
-// workerName names the worker a wake's job belongs to.
-func (l *WaitSubscriptions) workerName(ctx context.Context, completingJobID, _ string) string {
+// workerName names the worker a wake is about. A wake about a running worker
+// completes no job: its subject is the job.
+func (l *WaitSubscriptions) workerName(ctx context.Context, completingJobID, subject string) string {
 	deps := l.loopDeps()
 	if deps.WorkerName == nil {
 		return ""
 	}
-	job := strings.TrimSpace(completingJobID)
+	job := cmp.Or(strings.TrimSpace(completingJobID), strings.TrimSpace(subject))
 	if job == "" {
 		return ""
 	}
