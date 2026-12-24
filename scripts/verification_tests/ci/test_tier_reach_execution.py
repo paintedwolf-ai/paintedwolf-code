@@ -11,8 +11,8 @@ from ci_policy import tier_reach
 from ci_policy.tier_reach import runs as tier_runs
 from ci_policy.tier_reach.conditions import Index
 from ci_policy.tier_reach.expression import Expression, evaluate
-from ci_policy.tier_reach.workflow_values import Values
 from ci_policy.tier_reach.source import name_matches, parse_file, satisfied, tokens
+from ci_policy.tier_reach.workflow_values import Values
 import verification_plan as planning
 
 MODULE = "example.test/module"
