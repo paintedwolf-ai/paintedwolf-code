@@ -276,7 +276,7 @@ func (r commandRule) registryFlag(added bool) string {
 // fromPrivateRegistry records a package the host asks nobody about.
 func (p *Package) fromPrivateRegistry(address string) {
 	p.Registry = address
-	p.Status = api.PackageIdentityUnsupported
+	p.Status = api.PackageIdentityPrivateRegistry
 	p.StatusDetail = "This package comes from a private registry. There are no public facts about it, and its name was not looked up."
 	p.ResolutionNonce = resolutionNonce()
 }

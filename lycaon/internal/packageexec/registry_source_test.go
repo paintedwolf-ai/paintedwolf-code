@@ -210,7 +210,7 @@ func TestOnlyPublicPackagesAreLookedUp(t *testing.T) {
 			if got.RegistryRefusal != nil {
 				t.Fatalf("refused: %+v", got.RegistryRefusal)
 			}
-			if test.registry != "" && (got.Packages[0].Registry != test.registry || got.Packages[0].Status != api.PackageIdentityUnsupported) {
+			if test.registry != "" && (got.Packages[0].Registry != test.registry || got.Packages[0].Status != api.PackageIdentityPrivateRegistry) {
 				t.Errorf("package = %+v, want registry %s without public facts", got.Packages[0], test.registry)
 			}
 			if test.home == scoped && !slices.Contains(got.Environment, "npm_config_@acme:registry="+privateRegistry) {
