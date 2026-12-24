@@ -200,30 +200,48 @@ func joinName(dir, base string) string {
 // maxSymlinkHops matches the kernel's bound on followed links.
 const maxSymlinkHops = 40
 
-// followFinal resolves a final component that is a symlink, as an open that
-// creates would follow it, so the floors see the name it would create.
-func followFinal(p parent) (parent, error) {
-	for hops := 0; hops < maxSymlinkHops; hops++ {
-		if !isSymlinkAt(p.fd, p.base) {
-			return p, nil
+// followFinal resolves a call's path like resolveParent, and a final component
+// that is a symlink as an open that creates would follow it, so the floors see
+// the name it would create. Each step resolves the rest of the path from where
+// the caller began, so the caller's limits hold for the links too.
+func followFinal(dirfd int, path string, resolve uint64) (parent, error) {
+	for hops := 0; hops <= maxSymlinkHops; hops++ {
+		p, err := resolveParent(dirfd, path, resolve)
+		if hops > 0 && errors.Is(err, errPlainName) {
+			// The caller's own path may be handed on as it is, never through a link.
+			return p, unix.EISDIR
 		}
-		target, err := readlinkat(p.fd, p.base)
-		if err != nil {
+		if err != nil || !isSymlinkAt(p.fd, p.base) {
 			return p, err
 		}
-		from := p.fd
-		if strings.HasPrefix(target, "/") {
-			from = unix.AT_FDCWD
-		}
-		next, err := resolveParent(from, target, 0)
+		target, err := followable(p, resolve)
 		p.close()
 		if err != nil {
 			return parent{fd: -1}, err
 		}
-		p = next
+		if !strings.HasPrefix(target, "/") {
+			target = path[:strings.LastIndexByte(strings.TrimRight(path, "/"), '/')+1] + target
+		}
+		path = target
 	}
-	p.close()
 	return parent{fd: -1}, unix.ELOOP
+}
+
+// followable reads the link at p, unless the caller's limits forbid it.
+func followable(p parent, resolve uint64) (string, error) {
+	if resolve&unix.RESOLVE_NO_SYMLINKS != 0 {
+		return "", unix.ELOOP
+	}
+	if resolve&unix.RESOLVE_NO_MAGICLINKS != 0 {
+		fd, err := unix.Openat2(p.fd, p.base, &unix.OpenHow{Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_MAGICLINKS})
+		if errors.Is(err, unix.ELOOP) {
+			return "", err
+		}
+		if err == nil {
+			_ = unix.Close(fd)
+		}
+	}
+	return readlinkat(p.fd, p.base)
 }
 
 func isSymlinkAt(dirfd int, name string) bool {
@@ -287,7 +305,11 @@ func (f creationFloors) open(dirfd int, call pathCall) (pathResult, int) {
 		fd, err := unix.Openat2(dirfd, call.Path, &how)
 		return errnoResult(err), fd
 	}
-	p, err := resolveParent(dirfd, call.Path, call.Resolve)
+	resolveName := resolveParent
+	if call.Flags&(unix.O_NOFOLLOW|unix.O_EXCL) == 0 {
+		resolveName = followFinal
+	}
+	p, err := resolveName(dirfd, call.Path, call.Resolve)
 	if errors.Is(err, errPlainName) || (err == nil && strings.HasSuffix(call.Path, "/")) {
 		if err == nil && f.refuses(createEntry, p.path) {
 			defer p.close()
@@ -299,11 +321,6 @@ func (f creationFloors) open(dirfd int, call pathCall) (pathResult, int) {
 	}
 	if err != nil {
 		return errnoResult(err), -1
-	}
-	if call.Flags&(unix.O_NOFOLLOW|unix.O_EXCL) == 0 && call.Resolve&unix.RESOLVE_NO_SYMLINKS == 0 {
-		if p, err = followFinal(p); err != nil {
-			return errnoResult(err), -1
-		}
 	}
 	defer p.close()
 	var st unix.Stat_t
@@ -377,7 +394,7 @@ func (f creationFloors) link(olddir, newdir int, call pathCall) pathResult {
 		}
 		linkDir, linkName = old.fd, old.base
 		if call.Flags&unix.AT_SYMLINK_FOLLOW != 0 && isSymlinkAt(old.fd, old.base) {
-			resolved, err := followFinal(old)
+			resolved, err := followFinal(olddir, call.Path, 0)
 			if err != nil {
 				return errnoResult(err)
 			}
@@ -538,14 +555,11 @@ func (f creationFloors) unlink(dirfd int, call pathCall) pathResult {
 }
 
 func (f creationFloors) truncate(dirfd int, call pathCall) pathResult {
-	p, err := resolveParent(dirfd, call.Path, 0)
+	p, err := followFinal(dirfd, call.Path, 0)
 	if errors.Is(err, errPlainName) {
 		return pathResult{Errno: int(unix.EISDIR)}
 	}
 	if err != nil {
-		return errnoResult(err)
-	}
-	if p, err = followFinal(p); err != nil {
 		return errnoResult(err)
 	}
 	defer p.close()
