@@ -106,27 +106,30 @@ func (r *SQLRegistry) createPromotionLocked(ctx context.Context, projectID, fold
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, p); err != nil {
 		return nil, err
 	}
+	// An outcome left by an earlier promotion must not show on this one.
+	r.SetPromotionOutcome(projectID, PromotionOutcome{})
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	r.SetPromotionInterrupted(projectID, false)
 	r.databases.advanceEpoch(root.ID)
 	lock.changes.Add(1)
 	return promotion, nil
 }
 
-// SetPromotionInterrupted records whether the project's last promotion run ended
-// on a store failure, so that the project does not claim to be saving.
-func (r *SQLRegistry) SetPromotionInterrupted(projectID string, interrupted bool) {
-	if interrupted {
-		r.interrupted.Store(projectID, struct{}{})
+// SetPromotionOutcome records how the project's last promotion run ended, so that
+// the project does not claim to be saving.
+func (r *SQLRegistry) SetPromotionOutcome(projectID string, outcome PromotionOutcome) {
+	if outcome == (PromotionOutcome{}) {
+		r.promotionOutcomes.Delete(projectID)
 		return
 	}
-	r.interrupted.Delete(projectID)
+	r.promotionOutcomes.Store(projectID, outcome)
 }
 
-func (r *SQLRegistry) showInterruption(promotion *Promotion) {
-	_, promotion.Interrupted = r.interrupted.Load(promotion.ProjectID)
+func (r *SQLRegistry) promotionOutcome(projectID string) PromotionOutcome {
+	outcome, _ := r.promotionOutcomes.Load(projectID)
+	known, _ := outcome.(PromotionOutcome)
+	return known
 }
 
 func (r *SQLRegistry) GetPromotion(ctx context.Context, projectID string) (*Promotion, error) {

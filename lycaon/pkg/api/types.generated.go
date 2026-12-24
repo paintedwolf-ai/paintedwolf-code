@@ -7543,8 +7543,10 @@ type ProjectPromotion struct {
 	InitGit         bool   `json:"init_git"`
 	Phase           string `json:"phase"`
 	// Typed reason why the promotion stopped and kept its phase.
-	RecoveryCode string    `json:"recovery_code,omitempty"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	RecoveryCode string `json:"recovery_code,omitempty"`
+	// What the save waits for while the project is in use.
+	WaitingFor string    `json:"waiting_for,omitempty"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 // ProjectRemovalAssessment

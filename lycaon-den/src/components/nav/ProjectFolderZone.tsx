@@ -24,9 +24,10 @@ type Props = {
 
 function PromotionStatus(props: Props) {
   const status = () => promotionStatusView(props.promotion);
-  const stopped = () => {
+  const canRetry = () => status()?.kind === "stopped";
+  const canCancel = () => {
     const view = status();
-    return view?.kind === "stopped" ? view : null;
+    return view != null && view.kind !== "saving" && view.canCancel;
   };
   return (
     <>
@@ -40,19 +41,19 @@ function PromotionStatus(props: Props) {
           </p>
         )}
       </Show>
-      <Show when={stopped()}>
-        {(view) => (
-          <div class="project-folders__promotion-actions">
+      <Show when={canRetry() || canCancel()}>
+        <div class="project-folders__promotion-actions">
+          <Show when={canRetry()}>
             <button data-testid="retry" type="button" onClick={() => props.onRetryPromotion?.()}>
               Retry
             </button>
-            <Show when={view().canCancel}>
-              <button data-testid="cancel" type="button" onClick={() => props.onCancelPromotion?.()}>
-                Cancel
-              </button>
-            </Show>
-          </div>
-        )}
+          </Show>
+          <Show when={canCancel()}>
+            <button data-testid="cancel" type="button" onClick={() => props.onCancelPromotion?.()}>
+              Cancel
+            </button>
+          </Show>
+        </div>
       </Show>
       <Show when={props.leftoverDraftPath}>
         {(path) => (

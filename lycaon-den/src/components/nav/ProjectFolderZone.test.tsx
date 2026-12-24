@@ -201,6 +201,16 @@ describe("ProjectFolderZone", () => {
       expect(calls.onCancelPromotion).toHaveBeenCalledTimes(isDraft ? 1 : 0);
     });
 
+    it(`lets a save that waits while ${phase} be undone only before the folder is in use`, () => {
+      const isDraft = phase !== "committed";
+      const calls = zone({ isDraft, promotion: promotion({ phase, waiting_for: "command" }) });
+      expect(screen.queryByTestId("retry")).toBeNull();
+      const cancel = screen.queryByTestId("cancel");
+      expect(cancel !== null).toBe(isDraft);
+      if (cancel) fireEvent.click(assertNamedControl(cancel, "button"));
+      expect(calls.onCancelPromotion).toHaveBeenCalledTimes(isDraft ? 1 : 0);
+    });
+
     it(`asks for nothing while a save that is ${phase} runs`, () => {
       zone({ isDraft: phase !== "committed", promotion: promotion({ phase }) });
       expect(screen.queryByTestId("retry")).toBeNull();

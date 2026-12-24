@@ -183,6 +183,10 @@ func (e *PromotionEngine) Run(ctx context.Context, projectID string) (*Project, 
 			}
 		}
 		if err != nil {
+			if ctx.Err() != nil {
+				// The engine ends. The step itself has not failed.
+				err = errors.Join(ctx.Err(), err)
+			}
 			if isPromotionStoreFailure(err) {
 				return nil, err
 			}
