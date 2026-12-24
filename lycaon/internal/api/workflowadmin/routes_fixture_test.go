@@ -189,10 +189,6 @@ func (o *recordingOrchestrator) Status(context.Context, string) (*orchestration.
 	return nil, nil
 }
 
-func (o *recordingOrchestrator) Cancel(context.Context, string, orchestration.TerminationReason) error {
-	return nil
-}
-
 func (o *recordingOrchestrator) started() int {
 	o.mu.Lock()
 	defer o.mu.Unlock()

@@ -1,39 +1,9 @@
 package orchestration
 
 import (
-	"context"
-	"sync"
 	"testing"
 	"time"
 )
-
-func TestOrchestratorStatusRaceWithCancel(t *testing.T) {
-	orch := NewOrchestratorImpl(OrchestratorDeps{})
-	const runID = "race-run"
-	orch.registerRun(runID, &runState{runID: runID, phase: "pipeline", active: true})
-
-	// The work is counted, so the detector sees the same interleavings on any host.
-	const rounds = 2000
-	ctx := context.Background()
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		for range rounds {
-			_ = orch.Cancel(ctx, runID, TerminationReasonHumanAbort)
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		for range rounds {
-			if _, err := orch.Status(ctx, runID); err != nil {
-				t.Errorf("Status: %v", err)
-				return
-			}
-		}
-	}()
-	wg.Wait()
-}
 
 // TestOrchestratorRegisterRunPrunesOldCompletedRuns guards the retention
 // policy for OrchestratorImpl.runs: entries must stay queryable for a bounded
