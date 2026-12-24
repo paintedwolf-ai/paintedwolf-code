@@ -226,8 +226,10 @@ func TestRequiredValuesAndHostExamples(t *testing.T) {
 func argumentType(t *testing.T, rel recordrelations.Relation, name string) string {
 	t.Helper()
 	objects, err := schema.Records()
-	testutil.FailErr(t, "read the declared relations", err)
-	for _, object := range objects {
+	testutil.FailErr(t, "read the relations of the records database", err)
+	inRoots, err := schema.Objects()
+	testutil.FailErr(t, "read the relations of a root database", err)
+	for _, object := range append(objects, inRoots...) {
 		if object.Name == string(rel.Name) {
 			return object.Columns[object.Position(name)].Type
 		}
