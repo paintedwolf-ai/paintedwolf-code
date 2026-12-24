@@ -10,7 +10,6 @@ const (
 	CostPricing           Name = "cost_pricing"
 	Costs                 Name = "costs"
 	Coverage              Name = "coverage"
-	Diagnostics           Name = "diagnostics"
 	EndpointReadiness     Name = "endpoint_readiness"
 	GitCommitFiles        Name = "git_commit_files"
 	GitCommits            Name = "git_commits"
@@ -65,7 +64,6 @@ var compiled = []Relation{
 	{Name: CostPricing, Database: "records", Kind: "session", Owner: "board", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"source", "priced_at"}, Arguments: nil},
 	{Name: Costs, Database: "records", Kind: "session", Owner: "board", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"part", "estimated_nano_usd", "prompt_tokens", "completion_tokens", "cache_read_tokens", "cache_write_tokens", "cache_savings_nano_usd", "cache_unpriced_tokens", "task_count", "estimate_coverage", "unpriced_tokens", "unknown_calls", "unknown_charged_calls", "host_measured_tokens"}, Arguments: nil},
 	{Name: Coverage, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"relation", "reason", "subject", "count"}, Arguments: nil},
-	{Name: Diagnostics, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"reason", "stage", "relation", "lang", "path", "line", "col", "entity_id", "detail"}, Arguments: nil},
 	{Name: EndpointReadiness, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "loopback_probe", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"target"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"target", "protocol", "method", "probe_generation", "ready", "status", "observed_at"}, Arguments: nil},
 	{Name: GitCommitFiles, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "git_history", Requires: nil, Columns: []string{"root_id", "sha", "path", "status", "old_path", "added", "deleted"}, Arguments: nil},
 	{Name: GitCommits, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"subject"}, Persistable: true, Completeness: "git_history", Requires: nil, Columns: []string{"root_id", "sha", "author_time", "commit_time", "subject", "parent_count", "first_parent"}, Arguments: nil},
@@ -176,24 +174,6 @@ type CoverageRow struct {
 
 func (r CoverageRow) values() []any     { return []any{r.Relation, r.Reason, text(r.Subject), r.Count} }
 func (r CoverageRow) isUntrusted() bool { return false }
-
-// DiagnosticsRow is one row of diagnostics.
-type DiagnosticsRow struct {
-	Reason   string
-	Stage    string
-	Relation string
-	Lang     *string
-	Path     *string
-	Line     *int64
-	Col      *int64
-	EntityId *string
-	Detail   *string
-}
-
-func (r DiagnosticsRow) values() []any {
-	return []any{r.Reason, r.Stage, r.Relation, text(r.Lang), text(r.Path), integer(r.Line), integer(r.Col), text(r.EntityId), text(r.Detail)}
-}
-func (r DiagnosticsRow) isUntrusted() bool { return false }
 
 // EndpointReadinessRow is one row of endpoint_readiness.
 type EndpointReadinessRow struct {
@@ -1135,7 +1115,6 @@ type Readers struct {
 	CostPricing           func(context.Context, Request) ([]CostPricingRow, []Incomplete, error)
 	Costs                 func(context.Context, Request) ([]CostsRow, []Incomplete, error)
 	Coverage              func(context.Context, Request) ([]CoverageRow, []Incomplete, error)
-	Diagnostics           func(context.Context, Request) ([]DiagnosticsRow, []Incomplete, error)
 	EndpointReadiness     func(context.Context, Request) ([]EndpointReadinessRow, []Incomplete, error)
 	GitCommitFiles        func(context.Context, Request) ([]GitCommitFilesRow, []Incomplete, error)
 	GitCommits            func(context.Context, Request) ([]GitCommitsRow, []Incomplete, error)
@@ -1195,8 +1174,6 @@ func (r *Readers) reader(name Name) reader {
 		return adapt(Costs, r.Costs)
 	case Coverage:
 		return adapt(Coverage, r.Coverage)
-	case Diagnostics:
-		return adapt(Diagnostics, r.Diagnostics)
 	case EndpointReadiness:
 		return adapt(EndpointReadiness, r.EndpointReadiness)
 	case GitCommitFiles:
