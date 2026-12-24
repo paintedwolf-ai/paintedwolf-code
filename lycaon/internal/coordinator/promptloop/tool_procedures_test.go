@@ -455,14 +455,15 @@ func TestBuildTurnRequestCarriesStandingStateWithoutMutatingAcrossDiscardedPlans
 	if !reflect.DeepEqual(discarded.Req.Provenance.Standing.Activations, activations) || !reflect.DeepEqual(rebuilt.Req.Provenance.Standing.Activations, activations) {
 		t.Fatalf("activations mutated across discarded/rebuilt plans: discarded=%+v rebuilt=%+v", discarded.Req.Provenance.Standing.Activations, rebuilt.Req.Provenance.Standing.Activations)
 	}
-	if !slices.Equal(rebuilt.Req.Provenance.Standing.ProcedureTools, []string{"task"}) {
-		t.Fatalf("ProcedureTools = %v, want [task]", rebuilt.Req.Provenance.Standing.ProcedureTools)
+	if got := rebuilt.Req.Provenance.Standing.ProcedureTools([]string{"task"}); !slices.Equal(got, []string{"task"}) {
+		t.Fatalf("ProcedureTools = %v, want [task]", got)
 	}
 }
 
-func TestRequestJudgesProceduresOnlyForActivatedTools(t *testing.T) {
-	var activations []modelcall.StandingActivation
-	var judged [][]string
+// Building a request judges no procedures. The one judgment a later change needs
+// reads the tools that request offered, also after its turn was canceled.
+func TestBuiltRequestJudgesProceduresOnlyWhenAsked(t *testing.T) {
+	judged := 0
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
 			Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}}},
@@ -472,39 +473,29 @@ func TestRequestJudgesProceduresOnlyForActivatedTools(t *testing.T) {
 			ImplementSessionState: func(context.Context, *api.Session) surface.ImplementSessionState {
 				return surface.ImplementSessionState{WorkersInFlight: 2}
 			},
-			StandingActivations: func(string) []modelcall.StandingActivation { return activations },
+			StandingActivations: func(string) []modelcall.StandingActivation {
+				return []modelcall.StandingActivation{{ID: 1, Authority: modelcall.StandingAuthorityRequestTools, Tools: []string{"command"}}}
+			},
 			ContextSurfaceDeps: ContextSurfaceDeps{
-				ToolProcedureInputs: func(_ context.Context, _ prompts.Reader, activated []string) ([]string, error) {
-					judged = append(judged, activated)
-					return activated, nil
+				ToolProcedureInputs: func(ctx context.Context, reader prompts.Reader, asked []string) ([]string, error) {
+					judged++
+					if !slices.Contains(reader.Offered(), "command") {
+						t.Errorf("reader offers %v", reader.Offered())
+					}
+					return asked, ctx.Err()
 				},
 			},
 		},
 	})
 	sess := &api.Session{ID: "judged-tools", AgentType: prompts.CoordinatorProfileID, Posture: api.SessionPostureBuild, WorkspacePath: t.TempDir()}
-	build := func() modelcall.StandingState {
-		t.Helper()
-		req, err := loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, []api.Message{{Role: api.MessageRoleUser, Content: "investigate"}}, prompts.CoordinatorProfileID, 0, 10, false, &promptLoopTurnState{})
-		testutil.FailErr(t, "build request", err)
-		return req.Req.Provenance.Standing
+	ctx, cancel := context.WithCancel(t.Context())
+	req, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, []api.Message{{Role: api.MessageRoleUser, Content: "investigate"}}, prompts.CoordinatorProfileID, 0, 10, false, &promptLoopTurnState{})
+	cancel()
+	testutil.FailErr(t, "build request", err)
+	if judged != 0 {
+		t.Fatalf("building a request judged procedures %d times", judged)
 	}
-
-	plain := build()
-	if len(judged) != 0 {
-		t.Fatalf("a request without activations judged %v", judged)
-	}
-	if !slices.Contains(plain.Offered, "command") {
-		t.Fatalf("offered = %v, want the request's tools", plain.Offered)
-	}
-
-	activations = []modelcall.StandingActivation{{ID: 1, Tools: []string{"command"}}, {ID: 2, Tools: []string{"verify"}}}
-	loaded := build()
-	if len(judged) != 1 || !slices.Equal(judged[0], []string{"command", "verify"}) {
-		t.Fatalf("judged = %v, want the activated tools once", judged)
-	}
-	// The previous request already offered command, so its activation brought nothing.
-	eligible := loaded.EligibleActivationsSince(plain)
-	if len(eligible) != 1 || eligible[0].ID != 2 {
-		t.Fatalf("eligible = %+v, want only the activation that added a tool", eligible)
+	if got := req.Req.Provenance.Standing.ProcedureTools([]string{"command"}); !slices.Equal(got, []string{"command"}) || judged != 1 {
+		t.Fatalf("judged %d times: %v", judged, got)
 	}
 }

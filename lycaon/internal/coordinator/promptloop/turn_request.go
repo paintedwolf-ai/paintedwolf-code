@@ -121,14 +121,17 @@ func (l *modelTurn) projectRequestReader(
 		slog.WarnContext(ctx, "request reader unavailable; reader-gated copy omitted", "session_id", sessionID, "error", readerErr)
 		return reader, standing, messages, nil
 	}
-	standing.Offered = reader.Offered()
 	messages, err := l.Tools.appendToolProcedures(readerCtx, sess, reader, messages)
-	if err == nil && len(standing.Activations) > 0 && l.Context.Deps.ToolProcedureInputs != nil {
-		var activated []string
-		for _, act := range standing.Activations {
-			activated = append(activated, act.Tools...)
+	if inputs := l.Context.Deps.ToolProcedureInputs; inputs != nil {
+		// Asked about once the request was sent, when its own context may be over.
+		judgeCtx := context.WithoutCancel(ctx)
+		standing.ProcedureTools = func(tools []string) []string {
+			participating, err := inputs(judgeCtx, reader, tools)
+			if err != nil {
+				slog.WarnContext(judgeCtx, "tool procedure change left unexplained", "session_id", sessionID, "error", err)
+			}
+			return participating
 		}
-		standing.ProcedureTools, err = l.Context.Deps.ToolProcedureInputs(readerCtx, reader, activated)
 	}
 	readerSpan.End(err)
 	if err != nil {

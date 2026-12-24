@@ -65,8 +65,7 @@ type ContextDeps struct {
 	// OfferOrder preserves the relative order of surviving tools across
 	// membership changes and appends newly offered tools deterministically.
 	OfferOrder func(sessionID string, present []string) []string
-	// StandingActivations returns active request_tools activations bound to
-	// current standing membership without mutating or consuming them.
+	// StandingActivations returns the loads whose tools still stand in the session.
 	StandingActivations func(sessionID string) []modelcall.StandingActivation
 	// WorkerAffordances derives transient worker-control tools and observed
 	// worker round ordinals from the coordinator session's current workers.

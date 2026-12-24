@@ -19,10 +19,7 @@ import (
 // transitionReceipts asks the production selection which tool changes the
 // decisions of two adjacent sends authorize.
 func transitionReceipts(previous, current sentLayout) []sentLayoutReceipt {
-	before := make(map[string]modelcall.PromptSourceEntry)
-	for _, src := range previous.tools {
-		before[src.SourceID] = src
-	}
+	before := sentSources(previous)
 	var out []sentLayoutReceipt
 	for _, r := range current.selection.TransitionReceipts(previous.selection, before, current.tools) {
 		receipt := sentLayoutReceipt{
@@ -39,17 +36,13 @@ func transitionReceipts(previous, current sentLayout) []sentLayoutReceipt {
 		}
 		out = append(out, receipt)
 	}
-	beforeStanding := make(map[string]modelcall.PromptSourceEntry, len(previous.standingEntries))
-	for _, src := range previous.standingEntries {
-		beforeStanding[src.SourceID] = src
-	}
-	for _, r := range current.standing.TransitionReceipts(previous.standing, beforeStanding, current.standingEntries) {
+	for _, r := range current.standing.TransitionReceipts(previous.standing, before, current.standingEntries) {
 		receipt := sentLayoutReceipt{
 			Kind: string(r.Kind), Tier: string(r.Tier), Source: r.SourceID, Reason: r.Reason,
 			Revision: r.Revision, RequestID: r.RequestID,
 			Previous: previous.call, Current: current.call,
 		}
-		if src, ok := beforeStanding[r.SourceID]; ok {
+		if src, ok := before[r.SourceID]; ok {
 			receipt.Before = hex.EncodeToString(src.ContentDigest[:])
 		}
 		for _, src := range current.standingEntries {
@@ -60,6 +53,22 @@ func transitionReceipts(previous, current sentLayout) []sentLayoutReceipt {
 		out = append(out, receipt)
 	}
 	return out
+}
+
+// sentSources are the tools and standing messages one send carried.
+func sentSources(layout sentLayout) map[string]modelcall.PromptSourceEntry {
+	out := make(map[string]modelcall.PromptSourceEntry, len(layout.tools)+len(layout.standingEntries))
+	for _, src := range slices.Concat(layout.tools, layout.standingEntries) {
+		out[src.SourceID] = src
+	}
+	return out
+}
+
+// takingPart is a request in whose procedures exactly these tools take part.
+func takingPart(participating ...string) func([]string) []string {
+	return func(tools []string) []string {
+		return slices.DeleteFunc(slices.Clone(tools), func(tool string) bool { return !slices.Contains(participating, tool) })
+	}
 }
 
 func toolInventory(layout sentLayout) (map[string]string, []string, error) {
@@ -175,8 +184,10 @@ func validateStandingTransitions(previous, current sentLayout) error {
 		return err
 	}
 	eligibleActs := make(map[string]bool)
-	for _, act := range current.standing.EligibleActivationsSince(previous.standing) {
-		eligibleActs[modelcall.StandingRequestID(act.ID)] = true
+	if before[modelcall.StandingToolProceduresSourceID] != after[modelcall.StandingToolProceduresSourceID] {
+		for _, act := range current.standing.EligibleActivationsSince(previous.standing, sentSources(previous)) {
+			eligibleActs[act.RequestID()] = true
+		}
 	}
 	surfaceTransitioned := previous.standing.SurfaceID != "" && current.standing.SurfaceID != "" && previous.standing.SurfaceID != current.standing.SurfaceID
 
@@ -196,12 +207,12 @@ func validateStandingTransitions(previous, current sentLayout) error {
 			return fmt.Errorf("stale standing transition revision %q for %q (want %q)", r.Revision, r.Source, revision)
 		}
 		switch modelcall.StandingDecisionAuthority(r.Reason) {
-		case modelcall.StandingAuthorityRequestTools:
+		case modelcall.StandingAuthorityRequestTools, modelcall.StandingAuthorityTurnLoad:
 			if r.Source != modelcall.StandingToolProceduresSourceID {
-				return fmt.Errorf("request_tools standing receipt cannot authorize %q", r.Source)
+				return fmt.Errorf("%s standing receipt cannot authorize %q", r.Reason, r.Source)
 			}
 			if r.RequestID == "" || !eligibleActs[r.RequestID] || seenReqIDs[r.RequestID] {
-				return fmt.Errorf("invalid, unrelated, or duplicate request_tools standing receipt %q", r.RequestID)
+				return fmt.Errorf("invalid, unrelated, or duplicate standing receipt %q", r.RequestID)
 			}
 			seenReqIDs[r.RequestID] = true
 		case modelcall.StandingAuthorityWorkflowSurface:
@@ -220,13 +231,11 @@ func validateStandingTransitions(previous, current sentLayout) error {
 		}
 		covered[r.Source] = true
 	}
-	// Require every eligible request_tools expansion to carry its own receipt
-	// even when a concurrent workflow surface transition receipt is present.
-	if before[modelcall.StandingToolProceduresSourceID] != after[modelcall.StandingToolProceduresSourceID] {
-		for reqID := range eligibleActs {
-			if !seenReqIDs[reqID] {
-				return fmt.Errorf("missing request_tools standing receipt %q masked by concurrent transition", reqID)
-			}
+	// Require every eligible load to carry its own receipt even when a
+	// concurrent workflow surface transition receipt is present.
+	for reqID := range eligibleActs {
+		if !seenReqIDs[reqID] {
+			return fmt.Errorf("missing standing receipt %q masked by concurrent transition", reqID)
 		}
 	}
 	for _, id := range slices.Concat(oldOrder, newOrder) {
@@ -346,10 +355,10 @@ func TestValidateStandingTransitionsDispatchBoundContract(t *testing.T) {
 	s1 := send("send-1", "gen:0", "sys-v1", "proc-task-verify", "", modelcall.StandingState{
 		SurfaceID: "implement_investigate",
 		Activations: []modelcall.StandingActivation{
-			{ID: 1, Tools: []string{"task"}},
-			{ID: 2, Tools: []string{"verify"}},
+			{ID: 1, Authority: modelcall.StandingAuthorityRequestTools, Tools: []string{"task"}},
+			{ID: 2, Authority: modelcall.StandingAuthorityRequestTools, Tools: []string{"verify"}},
 		},
-		ProcedureTools: []string{"task", "verify"},
+		ProcedureTools: takingPart("task", "verify"),
 	})
 	s1.Receipts = transitionReceipts(s0, s1)
 	if err := validateAppendOnly(s0, s1); err != nil {
@@ -368,8 +377,8 @@ func TestValidateStandingTransitionsDispatchBoundContract(t *testing.T) {
 	// An activation unrelated to participating procedure inputs must not authorize a procedure edit.
 	unrelatedAct := send("send-unrelated-act", "gen:0", "sys-v1", "proc-unrelated-edit", "", modelcall.StandingState{
 		SurfaceID:      "implement_investigate",
-		Activations:    []modelcall.StandingActivation{{ID: 9, Tools: []string{"no_procedure_tool"}}},
-		ProcedureTools: nil,
+		Activations:    []modelcall.StandingActivation{{ID: 9, Authority: modelcall.StandingAuthorityRequestTools, Tools: []string{"no_procedure_tool"}}},
+		ProcedureTools: takingPart(),
 	})
 	unrelatedAct.Receipts = transitionReceipts(s0, unrelatedAct)
 	if err := validateAppendOnly(s0, unrelatedAct); err == nil {
@@ -421,11 +430,11 @@ func TestValidateStandingTransitionsDispatchBoundContract(t *testing.T) {
 	s2 := send("send-2", "gen:0", "sys-park", "proc-park-web", "", modelcall.StandingState{
 		SurfaceID: "implement_park",
 		Activations: []modelcall.StandingActivation{
-			{ID: 1, Tools: []string{"task"}},
-			{ID: 2, Tools: []string{"verify"}},
-			{ID: 3, Tools: []string{"web_search"}},
+			{ID: 1, Authority: modelcall.StandingAuthorityRequestTools, Tools: []string{"task"}},
+			{ID: 2, Authority: modelcall.StandingAuthorityRequestTools, Tools: []string{"verify"}},
+			{ID: 3, Authority: modelcall.StandingAuthorityRequestTools, Tools: []string{"web_search"}},
 		},
-		ProcedureTools: []string{"task", "verify", "web_search"},
+		ProcedureTools: takingPart("task", "verify", "web_search"),
 	})
 	s2.Receipts = transitionReceipts(s1, s2)
 	if err := validateAppendOnly(s1, s2); err != nil {
@@ -444,7 +453,7 @@ func TestValidateStandingTransitionsDispatchBoundContract(t *testing.T) {
 	unrelated := send("send-3", "gen:0", "sys-synth", "proc-synth", "rogue-standing", modelcall.StandingState{
 		SurfaceID:      "implement_synthesis",
 		Activations:    s2.standing.Activations,
-		ProcedureTools: []string{"task", "verify", "web_search"},
+		ProcedureTools: takingPart("task", "verify", "web_search"),
 	})
 	unrelated.Receipts = transitionReceipts(s2, unrelated)
 	if err := validateAppendOnly(s2, unrelated); err == nil {

@@ -35,6 +35,8 @@ const (
 	// StandingAuthorityRequestTools is an explicit successful request_tools
 	// activation that expands standing tool procedures once for that request.
 	StandingAuthorityRequestTools StandingDecisionAuthority = "request_tools"
+	// StandingAuthorityTurnLoad is the host's own load of tools for a turn.
+	StandingAuthorityTurnLoad StandingDecisionAuthority = "turn_load"
 	// StandingAuthorityWorkflowSurface is a mandatory coordinator surface
 	// transition declared by the workflow definition.
 	StandingAuthorityWorkflowSurface StandingDecisionAuthority = "workflow_surface_transition"
@@ -182,7 +184,7 @@ func (r PromptChangeReceipt) Covers(entry PromptSourceEntry) bool {
 	}
 	if r.Kind == ReceiptStandingDecision {
 		switch StandingDecisionAuthority(r.Reason) {
-		case StandingAuthorityRequestTools:
+		case StandingAuthorityRequestTools, StandingAuthorityTurnLoad:
 			if entry.SourceID != StandingToolProceduresSourceID || strings.TrimSpace(r.RequestID) == "" {
 				return false
 			}
