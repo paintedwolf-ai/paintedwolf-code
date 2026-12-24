@@ -43,6 +43,7 @@ var memberSyntax = map[string]memberForm{
 	"scala":      {members: "field_expression"},
 	"solidity":   {members: "member_expression"},
 	"swift":      {members: "navigation_expression"},
+	"tsx":        {members: "member_expression"},
 	"typescript": {members: "member_expression"},
 	"vue":        {members: "member_expression"},
 }

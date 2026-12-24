@@ -107,7 +107,7 @@ func (u *unit) target(i int) string {
 // left out: its classes and functions share one namespace, so the name of the
 // type binds as any other callee does.
 func (u *unit) constructs(i int) bool {
-	if has("javascript typescript vue", u.file.Lang) {
+	if has("javascript typescript tsx vue", u.file.Lang) {
 		return false
 	}
 	const kinds = "object_creation_expression new_expression instance_expression"

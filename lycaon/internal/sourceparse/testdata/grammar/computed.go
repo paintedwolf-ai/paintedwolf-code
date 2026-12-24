@@ -24,6 +24,7 @@ var Computed = map[string]struct{ Path, Text, At, Site string }{
 	"rust":       {"a.rs", "fn f() -> fn() -> i32 { || 1 }\nfn g() -> i32 { f()() }\n", "f()()", "f()()"},
 	"scala":      {"A.scala", "object A { def f(): () => Int = () => 1\n def g() = f()() }\n", "f()()", "f()()"},
 	"swift":      {"a.swift", "func f() -> () -> Int { { 1 } }\nfunc g() -> Int { f()() }\n", "f()()", "f()()"},
+	"tsx":        {"a.tsx", "function f(): () => number { return () => 1 }\nfunction g() { return <b>{f()()}</b> }\n", "f()()", "f()()"},
 	"typescript": {"a.ts", "function f(): () => number { return () => 1 }\nfunction g(): number { return f()() }\n", "f()()", "f()()"},
 	"vue":        {"a.vue", "<template><b>x</b></template><script setup>function f(){ return () => 1 }\nfunction g(){ return f()() }</script>", "f()()", "f()()"},
 	"bash":       {"a.sh", "f() { echo g; }\ng() { $(f); }\n", "$(f)", "$(f)"},
@@ -67,6 +68,7 @@ var Punctuated = map[string]struct{ Path, Text, Name string }{
 	"scala":      {"a.scala", "object A {\n  def `is ok`() = 1\n  def g() = `is ok`()\n}\n", "is ok"},
 	"scheme":     {"a.scm", "(define (ok?) #t)\n(define (g) (ok?))\n", "ok?"},
 	"swift":      {"a.swift", "func `default`() {}\nfunc g() { `default`() }\n", "default"},
+	"tsx":        {"a.tsx", "function $ok() {}\nfunction g() { return <b>{$ok()}</b>; }\n", "$ok"},
 	"typescript": {"a.ts", "function $ok() {}\nfunction g() { $ok(); }\n", "$ok"},
 }
 

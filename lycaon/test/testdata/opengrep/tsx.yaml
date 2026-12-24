@@ -1,0 +1,31 @@
+language: tsx
+comment:
+- //
+limits: The TypeScript rules and engine read these files. Markup in the same file must neither hide a finding nor make one.
+cases:
+- name: command-injection-beside-markup-vulnerable
+  file: sample.tsx
+  source: |
+    import _pw_fixture_express from "express";
+    const _pw_fixture_app = _pw_fixture_express();
+    import { exec } from "node:child_process";
+    function Page(props: {text: string}) { return <main title="page">{props.text}</main>; }
+    function route(req: any,res: any) { exec(req.query.command); res.send(<Page text="done" />); }
+
+    _pw_fixture_app.get("/fixture", route);
+  want:
+  - lycaon.javascript.command-injection
+  covers: []
+- name: command-injection-beside-markup-safe
+  file: sample.tsx
+  source: |
+    import _pw_fixture_express from "express";
+    const _pw_fixture_app = _pw_fixture_express();
+    import { execFile } from "node:child_process";
+    function Page(props: {text: string}) { return <main title="page">{props.text}</main>; }
+    function route(req: any,res: any) { execFile("printf", ["%s",req.query.text]); res.send(<Page text="done" />); }
+
+    _pw_fixture_app.get("/fixture", route);
+  want: []
+  covers:
+  - lycaon.javascript.command-injection

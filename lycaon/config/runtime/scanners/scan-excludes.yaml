@@ -14,7 +14,7 @@ groups:
 
   - id: node
     why: npm / yarn / pnpm / bower dependency trees, and bundler output.
-    languages: [javascript, typescript, vue, html, solidity, circom]
+    languages: [javascript, typescript, tsx, vue, html, solidity, circom]
     patterns:
       - node_modules
       - bower_components

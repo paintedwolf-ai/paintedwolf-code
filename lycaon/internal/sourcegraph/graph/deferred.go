@@ -244,7 +244,7 @@ func bindOrigin(o origins, noteLeftOut func(lang, set string), callerModule stri
 // importedMember selects the exported declarations an import's origins give
 // name. Syntax and stored facts both decide through it.
 func importedMember(o origins, noteLeftOut func(lang, set string), lang, runs string, matched []decl, cert certainty, leftOutSet, name string) ([]decl, relation.UnresolvedCallReason) {
-	if has("javascript typescript", lang) {
+	if has("javascript typescript tsx", lang) {
 		return resolveWebOrigin(o, noteLeftOut, lang, matched, cert, leftOutSet, name)
 	}
 	switch cert {
