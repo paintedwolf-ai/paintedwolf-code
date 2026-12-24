@@ -1,5 +1,5 @@
 import type {
-  DatabaseReviewOperation, DatabaseReviewReason, DatabaseReviewState, DatabaseWriteEffect,
+  DatabasePlan, DatabaseReviewOperation, DatabaseReviewReason, DatabaseReviewState, DatabaseWriteEffect,
 } from "../../api/types.ts";
 
 /** What a proposal would do. */
@@ -9,22 +9,22 @@ export const databaseReviewOperationCopy: Record<DatabaseReviewOperation, string
   sql: "Run an SQL command again",
 };
 
-/** How far a proposal has come. */
-export const databaseReviewStateCopy: Record<DatabaseReviewState, string> = {
+/** How far a proposal has come. databaseReviewNextStep says what can be done. */
+const databaseReviewStateCopy: Record<DatabaseReviewState, string> = {
   pending: "Not prepared yet.",
-  ready: "Ready to review.",
+  ready: "Ready.",
   refused: "Not possible.",
   canceled: "Canceled.",
-  applying: "Applying. Check file history if it does not finish.",
+  applying: "Applying.",
   applied: "Applied.",
-  partial: "Some source changes may have applied. Check file history before retrying.",
-  failed: "Source changes failed. Review current files before preparing another proposal.",
+  partial: "Some source changes may have applied.",
+  failed: "Source changes failed.",
   awaiting_approval: "Waiting for your decision.",
   authorized: "Authorized for one matching retry.",
   declined: "Declined.",
 };
 
-/** Why a proposal came to nothing, or to less than it proposed. */
+/** What is wrong with a proposal. databaseReviewNextStep says what can be done. */
 export const databaseReviewReasonCopy: Record<DatabaseReviewReason, string> = {
   stale_snapshot: "The request came from an earlier reading of the source.",
   incomplete_inventory: "Not every file in the source folder could be listed.",
@@ -37,13 +37,27 @@ export const databaseReviewReasonCopy: Record<DatabaseReviewReason, string> = {
   preview_too_large: "The change is too large to review.",
   cannot_validate_source: "The source changed or could not be read while the proposal was made.",
   destination_scope: "This chat may not change one of the files.",
-  destination_read_only: "One of the files is read-only. Make it writable, then apply the proposal again.",
+  destination_read_only: "One of the files is read-only.",
   destination_too_large: "One of the files is larger than the editing limit.",
   destination_unavailable: "One of the files is not available to this chat.",
   source_changed: "A file changed after the proposal was made.",
   no_publication: "No file was changed.",
   inspect_source_ledger: "Not every file could be confirmed.",
 };
+
+/** What a person can do next with a source proposal, from its state and the actions the host accepts. */
+export function databaseReviewNextStep({ state, allowed_actions: actions }: Pick<DatabasePlan, "state" | "allowed_actions">): string {
+  if (actions.includes("apply")) return "Review the changes, then apply them.";
+  if (actions.includes("reconcile")) return "Check file history to see which files changed.";
+  if (state === "refused" || state === "failed" || actions.includes("cancel")) return "Ask the chat for a new proposal.";
+  return "";
+}
+
+/** Says how a proposal stands, why, and what can be done next. */
+export function databaseReviewCopy(plan: Pick<DatabasePlan, "state" | "reason" | "allowed_actions">): string {
+  return [databaseReviewStateCopy[plan.state], plan.reason && databaseReviewReasonCopy[plan.reason], databaseReviewNextStep(plan)]
+    .filter(Boolean).join(" ");
+}
 
 /** What a statement does to one table. */
 export const databaseWriteEffectCopy: Record<DatabaseWriteEffect, string> = {
