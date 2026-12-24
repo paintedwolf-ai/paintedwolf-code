@@ -2,7 +2,11 @@ package sourceparse
 
 import (
 	"maps"
+	"slices"
+	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/repomap"
 )
 
 // writtenFact is a call or a function by where it is written.
@@ -41,7 +45,6 @@ func TestVueScriptsHaveTheFactsOfAScriptFile(t *testing.T) {
 		"ordinary":                `<script>` + code + `</script>`,
 		"ordinary typescript":     `<script lang="ts">` + code + `</script>`,
 		"setup":                   `<script setup>` + code + `</script>`,
-		"beside a broken script":  `<script>` + code + `</script><script setup>function (</script>`,
 		"beside another language": `<script setup>` + code + `</script><script lang="coffee">f = 1</script>`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -52,6 +55,58 @@ func TestVueScriptsHaveTheFactsOfAScriptFile(t *testing.T) {
 				if got := writtenFacts(factsAt(t, snap, "a.vue")); !maps.Equal(got, want) {
 					t.Errorf("%s: got %v, want %v", mode, got, want)
 				}
+			}
+		})
+	}
+}
+
+// A script with a syntax error keeps what is whole in it, and what it lost can
+// be what another script calls.
+func TestVueScriptWithASyntaxError(t *testing.T) {
+	t.Parallel()
+	files := workspace{"a.vue": "<script>\nfunction f(){ return 1 }\nfunction g(){ return f() }\nlet = = lost(;\n</script>\n<script setup>\nfunction h(){ return lost() }\nfunction k(){ return f() }\n</script>\n"}
+	want := []string{
+		"a.vue:3 function a.vue:2",
+		"a.vue:7 parse_recovery",
+		"a.vue:8 function a.vue:2",
+	}
+	if got := callTargets(t, files); !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	assertStoredRows(t, files)
+}
+
+// A region that is not read is one gap. Data and styles hold no code.
+func TestVueRegionsWithoutFactsAreGaps(t *testing.T) {
+	t.Parallel()
+	const sibling = "<script>function f(){ return 1 }\nfunction g(){ return f() }</script>\n"
+	for name, tc := range map[string]struct {
+		text string
+		gaps []string
+	}{
+		"data":             {`<script type="application/ld+json">{"a": 1}</script>`, nil},
+		"import map":       {`<script type=importmap>{}</script>`, nil},
+		"style":            {`<style lang="scss">$a: 1;</style>`, nil},
+		"other language":   {`<script lang="coffee">f = -> 1</script>`, []string{regionLanguage}},
+		"unknown type":     {`<script type="text/x-other">f</script>`, []string{regionLanguage}},
+		"up to the limit":  {strings.Repeat("<script>1</script>", repomap.MaxEmbeddedRegions-1), nil},
+		"beyond the limit": {strings.Repeat("<script>1</script>", repomap.MaxEmbeddedRegions+1), []string{regionLimit}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			snap := loadTables(t, workspace{"a.vue": sibling + tc.text}, "calls", "diagnostics")
+			if n := len(snap.Tables["calls"]); n != 1 {
+				t.Errorf("%d calls beside the region, want 1", n)
+			}
+			var gaps []string
+			cols := schemaCols(t, "diagnostics")
+			for _, row := range snap.Tables["diagnostics"] {
+				if reason := reqString(t, row, cols, "reason"); reqString(t, row, cols, "relation") == "calls" && (reason == regionLanguage || reason == regionLimit) {
+					gaps = append(gaps, reason)
+				}
+			}
+			if !slices.Equal(gaps, tc.gaps) {
+				t.Errorf("gaps %q, want %q", gaps, tc.gaps)
 			}
 		})
 	}

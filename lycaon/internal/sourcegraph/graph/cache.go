@@ -17,15 +17,7 @@ type key struct {
 	file                     File
 }
 
-// summaryKey names a file summary: its syntax and the context fingerprint
-// (all module names, import root, and language options) that shaped its payload.
-type summaryKey struct {
-	key
-	context string
-}
-
 type entry struct {
-	module  *fileSummary
 	summary *declarationSummary
 	key     key
 	data    *unit
@@ -44,30 +36,25 @@ type work struct {
 // Cache shares immutable syntax only. Import bindings, negative lookups and
 // evidence coverage are derived independently for each pinned inventory.
 type Cache struct {
-	residentSyntax int64
-	modules        map[summaryKey]*list.Element
-	compact        list.List
-	mu             sync.Mutex
-	lru            list.List
-	byKey          map[key]*list.Element
-	pending        map[key]*work
-	retired        map[string]bool
-	closed         bool
-	memory         budget
-	slots          chan struct{}
-	stats          Stats
+	mu      sync.Mutex
+	lru     list.List
+	byKey   map[key]*list.Element
+	pending map[key]*work
+	retired map[string]bool
+	closed  bool
+	memory  budget
+	slots   chan struct{}
+	stats   Stats
 }
 
 type Stats struct {
-	ModuleHits, ModuleMisses, ModuleEvicted, ModuleRebuilds, SyntaxVisited, InputBytes, GraphVisited uint64
-	ModulePinned, ModulePinnedPeak                                                                   int64
-	DeclarationHits                                                                                  uint64
-	Hits, Misses, Joined, Evicted                                                                    uint64
-	Bytes, HighWater                                                                                 int64
+	DeclarationHits               uint64
+	Hits, Misses, Joined, Evicted uint64
+	Bytes, HighWater              int64
 }
 
 func NewCacheWithBudget(b relation.Budget) *Cache {
-	return &Cache{modules: make(map[summaryKey]*list.Element),
+	return &Cache{
 		byKey: make(map[key]*list.Element), pending: make(map[key]*work),
 		retired: make(map[string]bool), memory: budget{external: b, roots: make(map[string]int64)}, slots: make(chan struct{}, MaxWorkers),
 	}
@@ -97,9 +84,6 @@ func (c *Cache) pin(k key) *entry {
 func (c *Cache) unpin(e *entry) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if e.module != nil {
-		c.stats.ModulePinned--
-	}
 	e.drop()
 }
 
@@ -319,13 +303,11 @@ func (c *Cache) run(ctx context.Context, k key, w *work, p Parser, data []byte, 
 	if err == nil {
 		w.item = &entry{key: k, data: u, refs: w.users + 1, release: release}
 		c.byKey[k] = c.lru.PushFront(w.item)
-		c.residentSyntax += u.bytes()
 	}
 }
 
 func (c *Cache) drop(e *list.Element) {
 	item := c.lru.Remove(e).(*entry)
-	c.residentSyntax -= item.data.bytes()
 	item.drop()
 	delete(c.byKey, item.key)
 	c.stats.Evicted++
@@ -352,11 +334,6 @@ func (c *Cache) discard(root string) {
 	for k, e := range c.byKey {
 		if c.closed || k.root == root {
 			c.drop(e)
-		}
-	}
-	for k, e := range c.modules {
-		if c.closed || k.root == root {
-			c.dropModule(e)
 		}
 	}
 	for k, w := range c.pending {

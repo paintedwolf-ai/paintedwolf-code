@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
@@ -13,7 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourceparse/testdata/grammar"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
 	ts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
@@ -22,6 +21,7 @@ var embeddedSpans = map[string]string{"event_handler": "f()", "script_setup": "f
 
 func TestGrammarRoutingAndOwnedRanges(t *testing.T) {
 	p := New()
+	ctx, parses := countParses(t.Context())
 	seen := []string{}
 	for _, tc := range grammar.Samples {
 		seen = append(seen, tc.Lang)
@@ -30,7 +30,7 @@ func TestGrammarRoutingAndOwnedRanges(t *testing.T) {
 				t.Fatalf("path routes to %q", got)
 			}
 			src := []byte(tc.Text)
-			syn, err := p.Parse(t.Context(), graph.File{Path: tc.Path, Lang: tc.Lang}, src)
+			syn, err := p.Parse(ctx, graph.File{Path: tc.Path, Lang: tc.Lang}, src)
 			if err != nil {
 				testutil.FailErr(t, "project syntax", err)
 			}
@@ -61,27 +61,28 @@ func TestGrammarRoutingAndOwnedRanges(t *testing.T) {
 	if !slices.Equal(seen, filekind.SupportedLanguages()) {
 		t.Errorf("grammar inventory differs: %v", seen)
 	}
-	if p.ParseCount() != uint64(len(seen)+len(embeddedSpans)) {
-		t.Errorf("parse count %d for %d inputs", p.ParseCount(), len(seen))
+	if parses.Load() != uint64(len(seen)+len(embeddedSpans)) {
+		t.Errorf("parse count %d for %d inputs", parses.Load(), len(seen))
 	}
 }
 
 func TestSingleParseForDefinitionAndBody(t *testing.T) {
 	p := New()
+	counted, parses := countParses(t.Context())
 	f := graph.File{Path: "sample.py", Lang: "python"}
 	src := []byte("def greet(x):\n    return say(x)\n")
-	syn, err := p.Parse(t.Context(), f, src)
+	syn, err := p.Parse(counted, f, src)
 	if err != nil {
 		testutil.FailErr(t, "project syntax", err)
 	}
 	call := slices.ContainsFunc(syn.Nodes, func(n graph.Node) bool { return n.Kind == "call" && string(src[n.Start:n.End]) == "say(x)" })
 	tag := slices.ContainsFunc(syn.Declarations, func(d graph.Declaration) bool { return d.Name == "greet" && d.Start == 0 && d.End >= len(src)-1 })
-	if !call || !tag || p.ParseCount() != 1 {
+	if !call || !tag || parses.Load() != 1 {
 		t.Fatalf("expected one shared definition and body parse: %+v", syn)
 	}
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithCancel(counted)
 	cancel()
-	if _, err := p.Parse(ctx, f, src); !errors.Is(err, context.Canceled) || p.ParseCount() != 1 {
+	if _, err := p.Parse(ctx, f, src); !errors.Is(err, context.Canceled) || parses.Load() != 1 {
 		t.Fatalf("canceled work parsed: %v", err)
 	}
 }
@@ -89,18 +90,18 @@ func TestSingleParseForDefinitionAndBody(t *testing.T) {
 func TestConcurrentTagReaderAndGraphShareOneTree(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := New()
+		entry := grammars.DetectLanguageByName("python")
 		release := make(chan struct{})
-		var parses atomic.Int32
-		ctx := p.Scope(tsparse.WithParseObserver(t.Context(), func(*ts.Language, []byte) { parses.Add(1); <-release }))
+		tsparsetest.AtStart(t, entry.Language(), func() { <-release })
+		counted, parses := countParses(t.Context())
+		ctx := p.Scope(counted)
 		f := graph.File{Path: "sample.py", Lang: "python"}
 		src := []byte("def one():\n    return 1\n")
 		var tags repomap.FileTagOutcome
 		var syn graph.Syntax
 		var err, tagErr error
-		entry := grammars.DetectLanguageByName("python")
-		// A scoped navigation borrower: the non-retaining reader the graph shares.
 		go func() {
-			tagErr = repomap.BorrowFacts(ctx, *entry, src, repomap.NavigationFacts, func(_ *ts.Tree, facts repomap.TreeFacts) error {
+			tagErr = repomap.BorrowFacts(ctx, *entry, src, func(_ *ts.Tree, facts repomap.TreeFacts) error {
 				tags = facts.FileTags(f.Path, entry.Name, src)
 				return nil
 			})
@@ -110,18 +111,22 @@ func TestConcurrentTagReaderAndGraphShareOneTree(t *testing.T) {
 		close(release)
 		synctest.Wait()
 		testutil.FailErr(t, "project graph", err)
-		testutil.FailErr(t, "borrow navigation", tagErr)
+		testutil.FailErr(t, "borrow tags", tagErr)
 		if parses.Load() != 1 || len(syn.Declarations) != 1 || len(tags.Tags) != 1 || tags.Tags[0].Name != "one" {
 			t.Fatalf("wanted a single shared parse with definition: %d %+v %+v", parses.Load(), syn, tags)
 		}
 	})
 }
 
-func TestRejectConflictingRouting(t *testing.T) {
-	p := New()
-	_, err := p.Parse(t.Context(), graph.File{Path: "sample.ts", Lang: "python"}, []byte("pass"))
-	if err == nil || p.ParseCount() != 0 {
-		t.Fatalf("accepted conflicting grammar: %v", err)
+// The listing decides a file's language. A grammar outside the supported ones
+// parses nothing.
+func TestUnsupportedLanguageIsNotParsed(t *testing.T) {
+	ctx, parses := countParses(t.Context())
+	for _, lang := range []string{"", "tsx", "unknown"} {
+		_, err := New().Parse(ctx, graph.File{Path: "app.tsx", Lang: lang}, []byte("const a = 1"))
+		if err == nil || parses.Load() != 0 {
+			t.Errorf("%q: parsed with error %v", lang, err)
+		}
 	}
 }
 
@@ -147,9 +152,6 @@ func TestJSXAndUnsupportedTSXRouting(t *testing.T) {
 	if filekind.LanguageForPath("app.tsx") != "" {
 		t.Fatal("TSX needs a registered provider and independent grammar cases")
 	}
-	if _, err := p.Parse(t.Context(), graph.File{Path: "app.tsx", Lang: "typescript"}, []byte(code)); err == nil || p.ParseCount() != 0 {
-		t.Fatal("accepted TSX as TypeScript")
-	}
 	for _, path := range []string{"app.jsx", "app.js"} {
 		syn, err := p.Parse(t.Context(), graph.File{Path: path, Lang: "javascript"}, []byte(code))
 		testutil.FailErr(t, "parse JSX", err)
@@ -161,12 +163,11 @@ func TestJSXAndUnsupportedTSXRouting(t *testing.T) {
 
 func TestFreshScopeCountsEachParseOnce(t *testing.T) {
 	p := New()
-	var independent atomic.Int32
-	ctx := tsparse.WithParseObserver(t.Context(), func(*ts.Language, []byte) { independent.Add(1) })
+	ctx, parses := countParses(t.Context())
 	ctx = p.FreshScope(p.FreshScope(p.Scope(ctx)))
 	_, err := p.Parse(ctx, graph.File{Path: "fresh.py", Lang: "python"}, []byte("a=1\n"))
 	testutil.FailErr(t, "fresh projection", err)
-	if p.ParseCount() != 1 || independent.Load() != 1 {
-		t.Fatalf("parser=%d independent=%d", p.ParseCount(), independent.Load())
+	if parses.Load() != 1 {
+		t.Fatalf("parses=%d", parses.Load())
 	}
 }

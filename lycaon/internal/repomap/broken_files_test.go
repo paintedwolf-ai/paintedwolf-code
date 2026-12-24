@@ -2,6 +2,8 @@ package repomap_test
 
 import (
 	"cmp"
+	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -85,22 +87,33 @@ func definitionsAt(tags []gotreesitter.Tag) map[place]gotreesitter.Tag {
 	return out
 }
 
+// fieldName is the label of a child in a query.
+var fieldName = regexp.MustCompile(`\b[a-z_]+: `)
+
 // The correct file says what is true of the broken one. A definition that the
-// parser still finds counts when no edit touched its header, and a name that
-// the correct file does not have never counts.
+// tree still holds counts when no edit touched its header, also where recovery
+// dropped the field names, and a name that the correct file does not have never
+// counts.
 func TestBrokenFilesKeepTrueNames(t *testing.T) {
-	for _, fx := range a4LanguageFixtures {
+	for _, fx := range languageFixtures {
 		t.Run(fx.lang, func(t *testing.T) {
 			entry := filekind.Detect(t.Context(), filekind.DetectReq{Filename: fx.filename, HeadSample: []byte(fx.src), Mode: filekind.DepthDeep}).Grammar
-			tagger, err := gotreesitter.NewTagger(entry.Language(), grammars.ResolveTagsQuery(*entry))
+			query := grammars.ResolveTagsQuery(*entry)
+			tagger, err := gotreesitter.NewTagger(entry.Language(), query)
 			testutil.FailErr(t, "compile query", err)
+			unnamed, err := gotreesitter.NewTagger(entry.Language(), fieldName.ReplaceAllString(query, ""))
+			testutil.FailErr(t, "compile query without field names", err)
 			read := func(text string) (found, counted map[place]gotreesitter.Tag, broken bool) {
 				tree, err := tsparse.Parse(t.Context(), entry.Language(), []byte(text), tsparse.Analysis)
 				testutil.FailErr(t, "parse", err)
 				defer tree.Release()
-				facts, err := repomap.AnalyzeTree(t.Context(), *entry, tree, repomap.DefinitionFacts)
+				facts, err := repomap.AnalyzeTree(t.Context(), *entry, tree)
 				testutil.FailErr(t, "read definitions", err)
-				return definitionsAt(tagger.TagTree(tree)), definitionsAt(facts.Tags), tree.RootNode().HasErrorOrMissing()
+				found = definitionsAt(tagger.TagTree(tree))
+				if tree.RootNode().HasErrorOrMissing() {
+					maps.Copy(found, definitionsAt(unnamed.TagTree(tree)))
+				}
+				return found, definitionsAt(facts.Tags), tree.RootNode().HasErrorOrMissing()
 			}
 			clean, _, broken := read(fx.src)
 			if broken {
@@ -145,12 +158,18 @@ func TestBrokenFilesKeepTrueNames(t *testing.T) {
 	}
 }
 
-// written reports a name in the broken text that an edit wrote or cut.
+// written reports a name in the broken text that an edit wrote or cut. A cut
+// between a definition's start and its name also makes the text say something
+// new: a Scheme define then names the next list.
 func written(edits []textEdit, tag gotreesitter.Tag) bool {
 	shift := 0
 	for _, e := range edits {
 		start := e.at + shift
-		if int(tag.NameRange.EndByte) >= start && int(tag.NameRange.StartByte) <= start+len(e.put) {
+		from := int(tag.NameRange.StartByte)
+		if e.cut > 0 {
+			from = int(tag.Range.StartByte)
+		}
+		if int(tag.NameRange.EndByte) >= start && from <= start+len(e.put) {
 			return true
 		}
 		shift += len(e.put) - e.cut

@@ -40,10 +40,9 @@ const (
 	// ReasonOriginLeftOut means the module, package or directory set is uncertain
 	// because the inventory is partial or files were left out.
 	ReasonOriginLeftOut UnresolvedCallReason = "origin_left_out"
-	// ReasonOutsideScope means the module, package or directory set could include
-	// files outside the path prefix, and no whole-inventory export index was
-	// available.
-	ReasonOutsideScope UnresolvedCallReason = "outside_scope"
+	// ReasonParseRecovery means a syntax error in the caller's file may hide a
+	// declaration or import of the name.
+	ReasonParseRecovery UnresolvedCallReason = "parse_recovery"
 	// ReasonConflictingExport means a module on the reexport chain also declares
 	// the name directly.
 	ReasonConflictingExport UnresolvedCallReason = "conflicting_export"
@@ -66,6 +65,14 @@ const (
 	// ReasonConstructorCall means the call constructs an object of the named type.
 	// A function with the name of the type is not its constructor.
 	ReasonConstructorCall UnresolvedCallReason = "constructor_call"
+	// ReasonUndeclaredMacro means a macro call whose macro is not proven to be in
+	// scope. call_candidates lists the project's macros of that name, never a
+	// function.
+	ReasonUndeclaredMacro UnresolvedCallReason = "undeclared_macro"
+	// ReasonUndeclaredEvent means an emitted event whose declaration is not proven
+	// to be in scope. call_candidates lists the project's events of that name,
+	// never a function.
+	ReasonUndeclaredEvent UnresolvedCallReason = "undeclared_event"
 	// ReasonUnknownCallable means the only candidate is not a function.
 	ReasonUnknownCallable UnresolvedCallReason = "unknown_callable"
 	// ReasonAmbiguousTarget means several candidates remain, all listed in
@@ -91,7 +98,7 @@ var allUnresolvedCallReasonValues = []UnresolvedCallReason{
 	ReasonAmbiguousImport,
 	ReasonAmbiguousModule,
 	ReasonOriginLeftOut,
-	ReasonOutsideScope,
+	ReasonParseRecovery,
 	ReasonConflictingExport,
 	ReasonReexportLimit,
 	ReasonUnprovenSubmodule,
@@ -99,6 +106,8 @@ var allUnresolvedCallReasonValues = []UnresolvedCallReason{
 	ReasonStaticMember,
 	ReasonTemplateScope,
 	ReasonConstructorCall,
+	ReasonUndeclaredMacro,
+	ReasonUndeclaredEvent,
 	ReasonUnknownCallable,
 	ReasonAmbiguousTarget,
 	ReasonCandidateOverflow,

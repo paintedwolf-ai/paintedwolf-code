@@ -2,18 +2,27 @@ package sourceparse
 
 import (
 	"context"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
+// Reasons for a region without facts.
+const (
+	regionLanguage = "unsupported_embedded_language"
+	// regionLimit marks the first region past the limit. Later ones have no
+	// facts either.
+	regionLimit = "embedded_region_limit"
+)
+
 // regionField names how a region binds its names.
 func regionField(r repomap.EmbeddedRegion) string {
 	switch {
-	case r.Element == repomap.EmbedHandler && r.Scoped:
+	case r.Handler && r.Scoped:
 		return "scoped_event"
-	case r.Element == repomap.EmbedHandler:
+	case r.Handler:
 		return "event_handler"
 	case r.Setup:
 		return "script_setup"
@@ -24,20 +33,16 @@ func regionField(r repomap.EmbeddedRegion) string {
 
 // regions parses the scripts and event handlers of a Vue file. The original
 // nodes stay, and parsed children are inserted with parent and file
-// coordinates. A region that cannot be read is a gap and keeps its siblings.
-func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax, listed []repomap.EmbeddedRegion, children *childSyntax) (graph.Syntax, error) {
-	held := cap(outer.Nodes) + cap(outer.Comments) + cap(outer.Declarations)
-	if children != nil {
-		held += children.cost
-	}
-	if err := graph.AdmitSyntax(ctx, held+len(outer.Nodes)); err != nil {
+// coordinates. A syntax error in a region is one of the file. A region without
+// a parser is a gap and keeps its siblings.
+func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax, listed []repomap.EmbeddedRegion, held *repomap.Document) (graph.Syntax, error) {
+	size := cap(outer.Nodes) + cap(outer.Comments) + cap(outer.Declarations)
+	if err := graph.AdmitSyntax(ctx, size+len(outer.Nodes)); err != nil {
 		return graph.Syntax{}, err
 	}
 	bySpan := map[[2]int]repomap.EmbeddedRegion{}
 	for _, r := range listed {
-		if r.Element != repomap.EmbedStyle {
-			bySpan[[2]int{r.Start, r.End}] = r
-		}
+		bySpan[[2]int{r.Start, r.End}] = r
 	}
 	leaves := map[int]repomap.EmbeddedRegion{}
 	for i, n := range outer.Nodes {
@@ -51,10 +56,8 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax, li
 	if len(leaves) == 0 {
 		return outer, nil
 	}
-	if len(leaves) > repomap.MaxEmbeddedRegions {
-		return graph.Syntax{}, graph.ErrLimit
-	}
 	var gaps []graph.SyntaxGap
+	parses := 0
 	parsedLeaves := make(map[int]graph.Syntax, len(leaves))
 	nodes, decls := len(outer.Nodes), len(outer.Declarations)
 	for i, n := range outer.Nodes {
@@ -62,23 +65,30 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax, li
 		if !ok {
 			continue
 		}
-		parsed, reason, err := p.region(ctx, src[n.Start:n.End], region, children, held+len(outer.Nodes))
+		if region.Language != "" {
+			if parses == repomap.MaxEmbeddedRegions {
+				gaps = append(gaps, graph.SyntaxGap{Reason: regionLimit, Line: n.Line, Column: n.Column})
+				break
+			}
+			parses++
+		}
+		parsed, reason, err := p.region(ctx, src[n.Start:n.End], region, size+len(outer.Nodes), script(held, region))
 		if err != nil {
 			return graph.Syntax{}, err
 		}
 		if reason != "" {
-			gaps = append(gaps, graph.SyntaxGap{Reason: string(reason), Line: n.Line, Column: n.Column})
+			gaps = append(gaps, graph.SyntaxGap{Reason: reason, Line: n.Line, Column: n.Column})
 			continue
 		}
-		held += cap(parsed.Nodes) + cap(parsed.Comments) + cap(parsed.Declarations)
+		size += cap(parsed.Nodes) + cap(parsed.Comments) + cap(parsed.Declarations)
 		parsedLeaves[i] = parsed
 		nodes += len(parsed.Nodes)
 		decls += len(parsed.Declarations)
 	}
-	if err := graph.AdmitSyntax(ctx, held+len(outer.Nodes)+nodes+decls); err != nil {
+	if err := graph.AdmitSyntax(ctx, size+len(outer.Nodes)+nodes+decls); err != nil {
 		return graph.Syntax{}, err
 	}
-	out := graph.Syntax{Malformed: outer.Malformed, Gaps: gaps, Nodes: make([]graph.Node, 0, nodes), Declarations: make([]graph.Declaration, len(outer.Declarations), decls)}
+	out := graph.Syntax{Malformed: outer.Malformed, Unread: slices.Clone(outer.Unread), Gaps: gaps, Nodes: make([]graph.Node, 0, nodes), Declarations: make([]graph.Declaration, len(outer.Declarations), decls)}
 	copy(out.Declarations, outer.Declarations)
 	positions := make([]int, len(outer.Nodes))
 	for i, n := range outer.Nodes {
@@ -108,6 +118,10 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax, li
 			child.Line += n.Line - 1
 			out.Nodes = append(out.Nodes, child)
 		}
+		out.Malformed = out.Malformed || parsed.Malformed
+		for _, span := range parsed.Unread {
+			out.Unread = append(out.Unread, [2]int{span[0] + n.Start, span[1] + n.Start})
+		}
 		for _, decl := range parsed.Declarations {
 			decl.Start += n.Start
 			decl.End += n.Start
@@ -117,24 +131,31 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax, li
 	return out, nil
 }
 
+// script is the parse of a region that comes with the file's, or nil.
+func script(held *repomap.Document, region repomap.EmbeddedRegion) *repomap.Document {
+	if held == nil {
+		return nil
+	}
+	for _, script := range held.Scripts {
+		if script.Region.Start == region.Start {
+			return script.Document
+		}
+	}
+	return nil
+}
+
 // region parses one region, or says why it has no facts.
-func (p *Parser) region(ctx context.Context, src []byte, r repomap.EmbeddedRegion, children *childSyntax, held int) (graph.Syntax, repomap.EmbedGapReason, error) {
+func (p *Parser) region(ctx context.Context, src []byte, r repomap.EmbeddedRegion, size int, held *repomap.Document) (graph.Syntax, string, error) {
 	if r.Language == "" {
-		return graph.Syntax{}, repomap.EmbedUnsupported, nil
+		return graph.Syntax{}, regionLanguage, nil
 	}
 	grammar := grammars.DetectLanguageByName(r.Language)
 	if grammar == nil {
-		return graph.Syntax{}, repomap.EmbedUnsupported, nil
+		return graph.Syntax{}, regionLanguage, nil
 	}
-	parsed, ok := children.take(r.Start, r.End, grammar.Name)
-	if !ok {
-		var err error
-		if parsed, err = p.project(ctx, *grammar, src, held, nil); err != nil {
-			return graph.Syntax{}, "", err
-		}
-	}
-	if parsed.Malformed {
-		return graph.Syntax{}, repomap.EmbedMalformed, nil
+	parsed, err := p.project(ctx, *grammar, src, size, held, nil)
+	if err != nil {
+		return graph.Syntax{}, "", err
 	}
 	return parsed, "", nil
 }

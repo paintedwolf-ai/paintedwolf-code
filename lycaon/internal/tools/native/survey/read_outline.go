@@ -57,9 +57,9 @@ type ReadResponse struct {
 	LogDigest         *logoutline.Digest             `json:"log_digest,omitempty"`
 	Parses            *bool                          `json:"parses,omitempty"`
 	Errors            []fileoutline.SyntaxDiagnostic `json:"errors,omitempty"`
+	UnreadScripts     []int                          `json:"unread_scripts,omitempty"`
 	ParseFailure      *tsparse.Failure               `json:"parse_failure,omitempty"`
 	Diagnostics       *repomap.Diagnostics           `json:"diagnostics,omitempty"`
-	EmbeddedGaps      []repomap.EmbeddedGap          `json:"embedded_gaps,omitempty"`
 	SurveyRecommended bool                           `json:"survey_recommended,omitempty"`
 }
 
@@ -85,8 +85,8 @@ func OutlineResponse(path string, outline fileoutline.Result) (ReadResponse, err
 		}
 		resp.Parses = outline.Parses
 		resp.Errors = outline.Errors
+		resp.UnreadScripts = outline.UnreadScripts
 		resp.Diagnostics = outline.Diagnostics
-		resp.EmbeddedGaps = outline.EmbeddedGaps
 		resp.ParseFailure = outline.ParseFailure
 		resp.TruncationBanner = toolkit.OutlineBanner(symbolOutlineSummary(path, outline, large))
 	case api.OutlineKindLogDigest:

@@ -119,7 +119,7 @@ func TestNamedFilesAreNeverLeftOutSilently(t *testing.T) {
 	}
 	for _, name := range names {
 		_, src, _ := scopedSource(t, root, tc)
-		got, err := src.LoadPath(t.Context(), []string{"definitions", "coverage", "diagnostics"}, name)
+		got, err := src.LoadPrefix(t.Context(), []string{"definitions", "coverage", "diagnostics"}, name)
 		testutil.FailErr(t, "load "+name, err)
 		if len(got.Tables["definitions"]) == 0 && len(got.Tables["diagnostics"]) == 0 {
 			t.Errorf("%s: no definitions and no reason: %v", name, got.Tables)

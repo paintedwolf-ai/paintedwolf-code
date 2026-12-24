@@ -2,16 +2,15 @@ package repomap
 
 import "strings"
 
-// EmbedAttributes consumes complete CST attributes from a single script or
-// style start tag. A data attribute containing language-like text is not a
-// selector.
-type EmbedAttributes struct {
+// ScriptAttributes consumes complete CST attributes from a single script
+// start tag. A data attribute containing language-like text is not a selector.
+type ScriptAttributes struct {
 	language, mime     string
 	setup, unsupported bool
 }
 
 // Add accepts the source slice for one attribute or directive_attribute.
-func (a *EmbedAttributes) Add(raw string) {
+func (a *ScriptAttributes) Add(raw string) {
 	key, value, assigned := strings.Cut(raw, "=")
 	key = strings.ToLower(strings.TrimSpace(key))
 	switch key {
@@ -47,15 +46,7 @@ func (a *EmbedAttributes) Add(raw string) {
 	}
 }
 
-func (a EmbedAttributes) Setup() bool { return a.setup }
-
-// Declared returns the language or type written on the element, for reporting.
-func (a EmbedAttributes) Declared() string {
-	if a.language != "" {
-		return a.language
-	}
-	return a.mime
-}
+func (a ScriptAttributes) Setup() bool { return a.setup }
 
 // scriptDataTypes are the script types that hold data or templates. Every
 // other type that names no supported language could be code.
@@ -66,23 +57,14 @@ var scriptDataTypes = map[string]bool{
 }
 
 // Data reports a script element that holds data instead of code.
-func (a EmbedAttributes) Data() bool {
+func (a ScriptAttributes) Data() bool {
 	return !a.unsupported && a.language == "" && scriptDataTypes[a.mime]
 }
 
-// StyleLanguage returns the registered grammar name of a style element. Empty
-// means a preprocessor, dynamic or conflicting language declaration.
-func (a EmbedAttributes) StyleLanguage() string {
-	if a.unsupported || a.language != "" && a.language != "css" || a.mime != "" && a.mime != "text/css" {
-		return ""
-	}
-	return "css"
-}
-
-// ScriptLanguage returns the registered grammar name of a script element, or
-// undeclared for one that names none. Empty means it holds data or has an unsupported, dynamic or conflicting
-// language declaration.
-func (a EmbedAttributes) ScriptLanguage(undeclared string) string {
+// Language returns the registered grammar name, or undeclared for a script that
+// names none. Empty means that the declaration is unsupported, dynamic or
+// conflicting.
+func (a ScriptAttributes) Language(undeclared string) string {
 	if a.unsupported {
 		return ""
 	}

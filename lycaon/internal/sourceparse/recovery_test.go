@@ -1,7 +1,6 @@
 package sourceparse
 
 import (
-	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"testing"
 )
 
@@ -26,18 +25,10 @@ func TestYAMLScalarEvidence(t *testing.T) {
 					t.Fatalf("lost syntax %q", got)
 				}
 			}
-			if c.p.ParseCount() != 1 {
-				t.Fatalf("reparsed %d", c.p.ParseCount())
+			if c.parses.Load() != 1 {
+				t.Fatalf("reparsed %d", c.parses.Load())
 			}
 		})
-	}
-}
-
-func TestYAMLInvalidTerminalRange(t *testing.T) {
-	for _, span := range [][2]int{{-1, 1}, {1, 0}, {0, 2}} {
-		if !yamlLostScalar([]graph.Node{{Kind: "plain_scalar", End: 1}, {Start: span[0], End: span[1]}}, []byte("x")) {
-			t.Fatalf("accepted invalid scalar span %v", span)
-		}
 	}
 }
 

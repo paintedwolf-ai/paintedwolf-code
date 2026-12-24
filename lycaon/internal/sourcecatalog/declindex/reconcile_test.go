@@ -24,15 +24,21 @@ type recordingExtractor struct {
 
 func (*recordingExtractor) ParserVersion() string { return "v" }
 
+func (*recordingExtractor) Provides(context.Context, string, []byte) bool { return true }
+
 func (e *recordingExtractor) ExtractDeclarations(_ context.Context, rel string, content []byte) DeclarationExtraction {
 	e.mu.Lock()
 	e.read = append(e.read, rel)
 	e.mu.Unlock()
 	switch text := string(content); {
 	case strings.HasPrefix(text, "broken"):
-		return DeclarationExtraction{Supported: true, Partial: true, Err: errors.New("broken"), SyntaxError: true}
+		out := DeclarationExtraction{Supported: true, Err: errors.New("broken"), SyntaxError: true}
+		for _, name := range strings.Fields(text)[1:] {
+			out.Declarations = append(out.Declarations, ExtractedDeclaration{Name: name, Kind: "function", Line: 1})
+		}
+		return out
 	case strings.HasPrefix(text, "retry"):
-		return DeclarationExtraction{Supported: true, Partial: true, Err: errors.New("out of time")}
+		return DeclarationExtraction{Supported: true, Err: errors.New("out of time")}
 	default:
 		return DeclarationExtraction{Supported: true, Declarations: []ExtractedDeclaration{{Name: strings.TrimSpace(text), Kind: "function", Line: 1}}}
 	}
@@ -42,9 +48,8 @@ func (e *recordingExtractor) ExtractDeclarations(_ context.Context, rel string, 
 // the revision advances exactly when an answer did change, whether the
 // earlier answer was declarations, a parse error or a size refusal.
 func TestReconcileWorkAndRevisionFollowRealChange(t *testing.T) {
-	const limit = 64
-	big := strings.Repeat("x", limit+1)
-	contents := map[string]string{"ok.go": "Alpha", "broken.go": "broken one", "retry.go": "retry", "big.go": big}
+	big := strings.Repeat("x", int(MaxFileBytes)+1)
+	contents := map[string]string{"ok.go": "Alpha", "broken.go": "broken one", "hopeless.go": "broken", "retry.go": "retry", "big.go": big}
 	for _, step := range []struct {
 		name    string
 		write   map[string]string // replaces content
@@ -52,12 +57,13 @@ func TestReconcileWorkAndRevisionFollowRealChange(t *testing.T) {
 		changed bool
 	}{
 		{"nothing", nil, []string{"retry.go"}, false},
-		{"error rewritten with the same bytes", map[string]string{"broken.go": "broken one"}, []string{"broken.go", "retry.go"}, false},
+		{"error rewritten with the same bytes", map[string]string{"hopeless.go": "broken"}, []string{"hopeless.go", "retry.go"}, false},
+		{"broken file gains a new file revision", map[string]string{"broken.go": "broken one"}, []string{"broken.go", "retry.go"}, true},
 		{"declarations gain a new file revision", map[string]string{"ok.go": "Alpha"}, []string{"ok.go", "retry.go"}, true},
 		{"error fixed", map[string]string{"broken.go": "Beta"}, []string{"broken.go", "retry.go"}, true},
 		{"oversized shrinks", map[string]string{"big.go": "Gamma"}, []string{"big.go", "retry.go"}, true},
 		{"declarations break", map[string]string{"ok.go": "broken now"}, []string{"ok.go", "retry.go"}, true},
-		{"grows too large", map[string]string{"ok.go": big + "y"}, []string{"retry.go"}, true},
+		{"grows too large", map[string]string{"ok.go": big + "y"}, []string{"ok.go", "retry.go"}, true},
 	} {
 		// A second manager over the same database is a restarted process.
 		for _, restart := range []bool{false, true} {
@@ -79,7 +85,7 @@ func TestReconcileWorkAndRevisionFollowRealChange(t *testing.T) {
 				mgr, ext := NewManager(host), &recordingExtractor{}
 				enumerate := func() DeclarationResult {
 					ext.read = nil
-					res, err := mgr.Enumerate(t.Context(), "k", Query{ProjectID: "p", RootID: "r", RootPath: root, Extractor: ext, MaxFileBytes: limit})
+					res, err := mgr.Enumerate(t.Context(), "k", Query{ProjectID: "p", RootID: "r", RootPath: root, Extractor: ext})
 					testutil.FailErr(t, "enumerate", err)
 					slices.Sort(ext.read)
 					return res
@@ -96,7 +102,7 @@ func TestReconcileWorkAndRevisionFollowRealChange(t *testing.T) {
 				if restart {
 					mgr.Clear(t.Context())
 					mgr = NewManager(host)
-					_, err := mgr.StoreFor("k", "p", "r", root)
+					_, err := mgr.StoreFor(Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: root})
 					testutil.FailErr(t, "reopen store", err)
 				}
 				write(step.write, time.Unix(2, 0))
@@ -109,7 +115,7 @@ func TestReconcileWorkAndRevisionFollowRealChange(t *testing.T) {
 					t.Errorf("revision %d after %d, want a change: %v", got.Revision, first.Revision, step.changed)
 				}
 				fresh := NewManager(Host{DirPath: func() (string, error) { return t.TempDir(), nil }})
-				want, err := fresh.Enumerate(t.Context(), "k", Query{ProjectID: "p", RootID: "r", RootPath: root, Extractor: ext, MaxFileBytes: limit})
+				want, err := fresh.Enumerate(t.Context(), "k", Query{ProjectID: "p", RootID: "r", RootPath: root, Extractor: ext})
 				testutil.FailErr(t, "enumerate from nothing", err)
 				names := func(res DeclarationResult) (out []string) {
 					for _, row := range res.Rows {

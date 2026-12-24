@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pagedview"
 )
@@ -93,8 +96,33 @@ func (m *Manager) pathAllowed(rel string, scope Scope) bool {
 	return true
 }
 
-// StoreFor returns or creates the declaration Store for a canonical root key.
-func (m *Manager) StoreFor(key, projectID, rootID, rootPath string) (*Store, error) {
+// AttachmentOf is the part of a store's file name that every store of one
+// attached root shares, so a file still says whose it is after a restart.
+func AttachmentOf(attachedRoot string) string {
+	sum := sha256.Sum256([]byte(filepath.Clean(attachedRoot)))
+	return hex.EncodeToString(sum[:16])
+}
+
+// FileAttachment returns the AttachmentOf part of a store's file name.
+func FileAttachment(name string) string {
+	attachment, _, _ := strings.Cut(name, "-")
+	return attachment
+}
+
+// Files returns the files of the registered stores, open or not.
+func (m *Manager) Files() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	files := make([]string, 0, len(m.stores))
+	for _, s := range m.stores {
+		files = append(files, s.file)
+	}
+	return files
+}
+
+// StoreFor returns or creates the declaration Store of tree.
+func (m *Manager) StoreFor(tree Tree) (*Store, error) {
+	key := tree.Key
 	m.mu.Lock()
 	if m.stores == nil {
 		m.stores = make(map[string]*Store)
@@ -120,7 +148,7 @@ func (m *Manager) StoreFor(key, projectID, rootID, rootPath string) (*Store, err
 		return nil, err
 	}
 	sum := sha256.Sum256([]byte(schema + "\x00" + key))
-	file := filepath.Join(dir, hex.EncodeToString(sum[:])+declarationFileSuffix)
+	file := filepath.Join(dir, AttachmentOf(tree.attached())+"-"+hex.EncodeToString(sum[:])+declarationFileSuffix)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -138,9 +166,10 @@ func (m *Manager) StoreFor(key, projectID, rootID, rootPath string) (*Store, err
 	}
 	s := &Store{
 		manager:   m,
-		projectID: projectID,
-		rootID:    rootID,
-		rootPath:  rootPath,
+		projectID: tree.ProjectID,
+		rootID:    tree.RootID,
+		rootPath:  tree.RootPath,
+		attached:  tree.attached(),
 		file:      file,
 	}
 	s.lastUsedNano.Store(time.Now().UnixNano())
@@ -252,11 +281,13 @@ func (m *Manager) closeIdleDBs() {
 }
 
 // retire stops warming, closes pooled DBs, optionally unlinks DB files, and
-// removes matching stores from the registry.
-func (m *Manager) retire(match func(*Store) bool, unlinkFiles bool) {
+// removes matching stores from the registry. A file it could not unlink stays
+// for the next maintenance pass.
+func (m *Manager) retire(match func(*Store) bool, unlinkFiles bool) error {
 	if m == nil {
-		return
+		return nil
 	}
+	var errs []error
 	type retiringEntry struct {
 		key   string
 		store *Store
@@ -305,9 +336,11 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles bool) {
 			doUnlink := e.store.retireUnlink && !unlinked
 			e.store.mu.Unlock()
 			if doUnlink {
-				_ = os.Remove(e.store.file)
-				_ = os.Remove(e.store.file + "-wal")
-				_ = os.Remove(e.store.file + "-shm")
+				for _, file := range enginepaths.SQLiteFiles(e.store.file) {
+					if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
+						errs = append(errs, err)
+					}
+				}
 				unlinked = true
 			}
 
@@ -336,24 +369,25 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles bool) {
 	for _, done := range waitRetiring {
 		<-done
 	}
+	return errors.Join(errs...)
 }
 
 // Clear retires all registered stores without deleting DB files.
 func (m *Manager) Clear(_ context.Context) {
-	m.retire(func(*Store) bool { return true }, false)
+	_ = m.retire(func(*Store) bool { return true }, false)
 }
 
-// ReleaseRoot retires and unlinks all stores for rootPath.
-func (m *Manager) ReleaseRoot(_ context.Context, rootPath string) {
+// ReleaseRoot retires and unlinks all stores of the attached root rootPath.
+func (m *Manager) ReleaseRoot(_ context.Context, rootPath string) error {
 	rootPath = filepath.Clean(strings.TrimSpace(rootPath))
-	m.retire(func(s *Store) bool {
-		return filepath.Clean(s.rootPath) == rootPath
+	return m.retire(func(s *Store) bool {
+		return s.attached == rootPath
 	}, true)
 }
 
 // SuspendProject retires all stores belonging to projectID without unlinking DB files.
 func (m *Manager) SuspendProject(projectID string) {
-	m.retire(func(s *Store) bool {
+	_ = m.retire(func(s *Store) bool {
 		return s.projectID == projectID
 	}, false)
 }
@@ -365,6 +399,7 @@ type Store struct {
 	projectID    string
 	rootID       string
 	rootPath     string
+	attached     string
 	file         string
 	lastUsedNano atomic.Int64
 
@@ -398,33 +433,12 @@ type Store struct {
 	warming         bool
 	warmDone        chan struct{}
 	warmCancel      context.CancelFunc
-	coverage        *coverageSnapshot
-
-	// summaryMu guards cachedSummary for O(1) warm summary reuse on unchanged
-	// complete snapshots.
-	summaryMu     sync.Mutex
-	cachedSummary *declWarmSummaryCache
-
-	// test-only hooks.
-	beforePublish       func(paths []string)
-	beforeRecordWatched func()
+	// coverage holds one snapshot for each set of callers, by its admission key.
+	coverage map[string]coverageSnapshot
 }
 
 // File returns the SQLite file path for this store.
 func (s *Store) File() string { return s.file }
-
-// SetBeforePublish installs a test hook invoked right before pre-publish recheck & commit.
-func (s *Store) SetBeforePublish(fn func(paths []string)) {
-	s.beforePublish = fn
-}
-
-// SetBeforeRecordWatched installs a test hook invoked right before
-// recordCoverage acquires s.mu.
-func (s *Store) SetBeforeRecordWatched(fn func()) {
-	s.mu.Lock()
-	s.beforeRecordWatched = fn
-	s.mu.Unlock()
-}
 
 // IsRetired reports whether the store has been retired.
 func (s *Store) IsRetired() bool {
@@ -504,43 +518,50 @@ type coverageSnapshot struct {
 	parserVersion string
 	revision      uint64
 	// verifiedSeq is the invalidationSeq from before the files were checked.
-	verifiedSeq    uint64
-	verifiedScope  int
-	completeRoot   bool
-	admitsCacheKey string
+	verifiedSeq   uint64
+	verifiedScope int
+	admitsKey     string
+	// complete means that no file was left out for the caller's sake.
+	complete bool
+	// bounded marks a lookup that left out the lazy directories.
+	bounded bool
+	// retry says that a file failed for a reason that may pass. Its failure is
+	// not settled, so only a lookup that cannot scan may answer from here.
+	retry bool
 }
 
 func (s *Store) recordCoverage(ws coverageSnapshot) {
-	if !ws.proof.catalog {
-		s.mu.Lock()
-		hook := s.beforeRecordWatched
-		s.mu.Unlock()
-		if hook != nil {
-			hook()
-		}
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.retired || s.invalidationSeq != ws.verifiedSeq {
 		return
 	}
+	maps.DeleteFunc(s.coverage, func(_ string, old coverageSnapshot) bool {
+		return old.proof != ws.proof || old.parserVersion != ws.parserVersion || old.revision != ws.revision
+	})
+	if s.coverage == nil {
+		s.coverage = map[string]coverageSnapshot{}
+	}
 	// Independent scopes do not prove their union.
-	s.coverage = &ws
+	s.coverage[ws.admitsKey] = ws
 }
 
 func (s *Store) matchesCoverage(proof coverageProof, meta metaRecord, req Query) (uint64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ws := s.coverage
-	if s.retired || ws == nil || !proof.valid() || ws.proof != proof ||
-		ws.parserVersion != meta.parserVersion || ws.revision != meta.revision ||
-		req.Scope.Mask()&^ws.verifiedScope != 0 {
+	if s.retired || !proof.valid() {
 		return 0, false
 	}
-	if !ws.completeRoot && (ws.admitsCacheKey == "" || ws.admitsCacheKey != req.AdmitsCacheKey) {
-		return 0, false
+	for _, ws := range s.coverage {
+		if ws.proof != proof || ws.parserVersion != meta.parserVersion || ws.revision != meta.revision ||
+			req.Scope.Mask()&^ws.verifiedScope != 0 || ws.bounded && req.Boundary == nil || ws.retry && !req.WarmOnly {
+			continue
+		}
+		if ws.complete || ws.admitsKey != "" && ws.admitsKey == req.facts.AdmitsKey {
+			return ws.verifiedSeq, true
+		}
 	}
-	return ws.verifiedSeq, true
+	return 0, false
 }
 
 func (s *Store) waitIdleLocked() <-chan struct{} {
@@ -646,6 +667,21 @@ func (s *Store) releaseDB() {
 	}
 }
 
+// openFile opens the store's file and stamps its use for retention.
+func (s *Store) openFile(ctx context.Context) (*sql.DB, error) {
+	if s.manager != nil && s.manager.host.AwaitFile != nil {
+		if err := s.manager.host.AwaitFile(ctx, s.file); err != nil {
+			return nil, err
+		}
+	}
+	db, err := openDB(ctx, s.file)
+	if err == nil {
+		now := time.Now()
+		_ = os.Chtimes(s.file, now, now)
+	}
+	return db, err
+}
+
 // acquireDB acquires a leased *sql.DB handle verified for parserVersion.
 func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, metaRecord, func(), error) {
 	for {
@@ -708,7 +744,7 @@ func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, m
 		db := existingDB
 		var openErr error
 		if db == nil {
-			db, openErr = openDB(ctx, s.file)
+			db, openErr = s.openFile(ctx)
 			if openErr == nil {
 				s.bindDatabaseFile(ctx, db)
 			}
@@ -773,13 +809,21 @@ func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, m
 func (s *Store) hasCoverage(parser string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !s.retired && s.coverage != nil && s.coverage.parserVersion == parser
+	if s.retired {
+		return false
+	}
+	for _, ws := range s.coverage {
+		if ws.parserVersion == parser {
+			return true
+		}
+	}
+	return false
 }
 
 // bindDatabaseFile runs during an exclusive switch with no live DB leases.
 // Idle handle eviction preserves the same owner's proof. Replacing the file
 // discards it, even when parser and revision numbers coincide.
-func (s *Store) bindDatabaseFile(ctx context.Context, db *sql.DB) bool {
+func (s *Store) bindDatabaseFile(ctx context.Context, db *sql.DB) {
 	info, err := os.Stat(s.file)
 	var incarnation string
 	if err == nil {
@@ -789,13 +833,9 @@ func (s *Store) bindDatabaseFile(ctx context.Context, db *sql.DB) bool {
 	s.dbIdentity = info
 	s.dbIncarnation = incarnation
 	if same {
-		return true
+		return
 	}
 	s.mu.Lock()
 	s.coverage = nil
 	s.mu.Unlock()
-	s.summaryMu.Lock()
-	s.cachedSummary = nil
-	s.summaryMu.Unlock()
-	return false
 }

@@ -22,6 +22,9 @@ func (u *unit) staticExported(i int, name string) bool {
 		}
 		return false
 	case "rust":
+		if u.nodes[i].Kind == "macro_definition" {
+			return u.rustMacroExported(i, name)
+		}
 		return strings.HasPrefix(strings.TrimSpace(u.raw(i)), "pub ")
 	case "typescript", "javascript":
 		parent := u.nodes[i].Parent

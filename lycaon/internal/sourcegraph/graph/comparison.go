@@ -54,19 +54,12 @@ func (s *Source) compare(ctx context.Context, out rows) error {
 		}
 	}
 	before, after := declarationSets(base.live), declarationSets(s.live)
-	complete := true
-	for _, facts := range []rows{s.live.rows, snapshot.Tables} {
-		for _, row := range facts["coverage"] {
-			if row[2] == int64(0) && has("definitions files", row[1].(string)) {
-				complete = false
-			}
-		}
-	}
+	complete := !s.live.partial("definitions", "files") && !base.live.partial("definitions", "files")
 	moduleChanges(out, base.live, s.live, complete)
 	complete = compareDeclarations(out, before, after, complete)
 	valuesComplete := seedChanges(out, base.live, s.live)
 	if !complete {
-		out.add("diagnostics", "uncertain_declarations", "comparison", "changes", nil, nil, nil, nil, nil, nil)
+		out.add("diagnostics", "uncertain_declarations", "comparison", "changes", nil, nil, nil, nil, nil, nil, int64(1))
 	}
 	out.add("comparison", id.SnapshotID, s.id.SnapshotID, s.id.Label, bit(complete))
 	for _, name := range historical {
@@ -75,11 +68,7 @@ func (s *Source) compare(ctx context.Context, out rows) error {
 			certain = certain && valuesComplete
 		}
 		if name == "base_calls" {
-			for _, r := range snapshot.Tables["coverage"] {
-				if r[1] == "calls" && r[2] == int64(0) {
-					certain = false
-				}
-			}
+			certain = certain && !base.live.partial("calls")
 		}
 		out.add("coverage", "", name, bit(certain), int64(len(out[name])), nil)
 	}
@@ -94,7 +83,7 @@ func (s *Source) compare(ctx context.Context, out rows) error {
 func missingBase(r rows) error {
 	for _, name := range historical {
 		r.add("coverage", "", name, int64(0), int64(0), nil)
-		r.add("diagnostics", "history_unavailable", "comparison", name, nil, nil, nil, nil, nil, nil)
+		r.add("diagnostics", "history_unavailable", "comparison", name, nil, nil, nil, nil, nil, nil, int64(1))
 	}
 	return nil
 }
@@ -242,15 +231,10 @@ func signatures(groups map[string][]binding, kind string, paired map[string]bool
 		n := d.unit.nodes[b.index]
 		key := fingerprint(d.unit.file.Lang, n.Kind, b.name, d.unit.raw(b.index))
 		if kind == "renamed" {
-			j := d.unit.declarationName(b.index)
-			if j <= 0 || d.unit.raw(j) != b.name {
+			if b.at.node == 0 || b.at.start < n.Start || b.at.end > n.End {
 				continue
 			}
-			name := d.unit.nodes[j]
-			if name.Start < n.Start || name.End > n.End {
-				continue
-			}
-			key = fingerprint(d.unit.file.Lang, d.unit.file.Path, d.definitions[owner].qualified, n.Kind, d.unit.text[n.Start:name.Start], d.unit.text[name.End:n.End])
+			key = fingerprint(d.unit.file.Lang, d.unit.file.Path, d.definitions[owner].qualified, n.Kind, d.unit.text[n.Start:b.at.start], d.unit.text[b.at.end:n.End])
 		}
 		result[key] = append(result[key], k)
 	}

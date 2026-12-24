@@ -99,24 +99,24 @@ func seedChanges(out rows, old, current *analysis) bool {
 	before, after := seeds(old), seeds(current)
 	complete := true
 	for _, c := range out["changes"] {
-		if c[1] == "moved" || c[1] == "renamed" {
+		if c[changeKind] == "moved" || c[changeKind] == "renamed" {
 			continue
 		}
-		if c[1] == "uncertain" {
+		if c[changeKind] == "uncertain" {
 			complete = false
 			continue
 		}
-		base, _ := c[5].(string)
-		live, _ := c[6].(string)
+		base, _ := c[changeBefore].(string)
+		live, _ := c[changeAfter].(string)
 		left, right := before[base], after[live]
 		if right == nil {
 			complete = false
-			out.add("diagnostics", "no_live_value", "comparison", "changed_values", nil, c[8], c[9], nil, nil, nil)
+			out.add("diagnostics", "no_live_value", "comparison", "changed_values", nil, c[changeOldPath], c[changeOldLine], nil, nil, nil, int64(1))
 			continue
 		}
-		if c[1] == "modified" && left != nil {
+		if c[changeKind] == "modified" && left != nil {
 			if span, ok := commentEdit(left.owner, right.owner); ok {
-				out.add("diagnostics", "documentation_only", "comparison", "changes", right.owner.doc.unit.file.Lang, c[3], int64(span.Line), int64(span.Column), c[0], "Only existing line-comment prose changed within the compared span")
+				out.add("diagnostics", "documentation_only", "comparison", "changes", right.owner.doc.unit.file.Lang, c[changePath], int64(span.Line), int64(span.Column), c[changeID], "Only existing line-comment prose changed within the compared span", int64(1))
 				continue
 			}
 		}
@@ -136,12 +136,12 @@ func seedChanges(out rows, old, current *analysis) bool {
 			if next[key] > 1 && left != nil {
 				mapped = false
 			}
-			out.add("changed_values", c[0], right.owner.doc.ids[v.index], v.role)
+			out.add("changed_values", c[changeID], right.owner.doc.ids[v.index], v.role)
 			published++
 		}
 		if !mapped || published == 0 {
 			complete = false
-			out.add("diagnostics", "unmapped_edit", "comparison", "changed_values", nil, c[3], c[4], nil, live, nil)
+			out.add("diagnostics", "unmapped_edit", "comparison", "changed_values", nil, c[changePath], c[changeLine], nil, live, nil, int64(1))
 		}
 	}
 	return complete

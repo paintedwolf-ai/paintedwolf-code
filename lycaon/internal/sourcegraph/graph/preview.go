@@ -58,12 +58,12 @@ func selectNodes(a *analysis) *selection {
 		}
 	}
 	for _, r := range a.rows["calls"] {
-		q.calls[r[5].(string)] = q.defs[r[7].(string)]
-		q.refs[r[5].(string)] = q.nodes[r[7].(string)]
+		q.calls[r[callSite].(string)] = q.defs[r[callCalleeID].(string)]
+		q.refs[r[callSite].(string)] = q.nodes[r[callCalleeID].(string)]
 	}
 	for _, r := range a.rows["refs"] {
-		if target, ok := r[2].(string); ok {
-			q.refs[r[0].(string)] = q.nodes[target]
+		if target, ok := r[refTarget].(string); ok {
+			q.refs[r[refID].(string)] = q.nodes[target]
 		}
 	}
 	return q
@@ -96,7 +96,6 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 	}
 	s.dropSubset()
 	s.dropLive()
-	s.dropIndex()
 	before := NewSourceWithBudget(s.cache, overlay{View: s.view, files: s.inventory}, s.parser, s.transient)
 	defer func() { _ = before.Close() }()
 	required := []string{"calls", "imports"}
@@ -188,8 +187,8 @@ func (a *analysis) editable() bool {
 	if len(a.omissions) > 0 || len(a.rows["unresolved_calls"]) > 0 {
 		return false
 	}
-	for _, r := range a.rows["coverage"] {
-		if r[2] != int64(1) {
+	for _, c := range a.counts {
+		if c.partial {
 			return false
 		}
 	}

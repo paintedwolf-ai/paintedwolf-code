@@ -1,27 +1,54 @@
 package declindex
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 )
 
-// DeclarationState records whether a file's persisted declarations are complete.
+// DeclarationState records what is known of one file's declarations.
 type DeclarationState string
 
 const (
-	DeclarationStateComplete  DeclarationState = "complete"
-	DeclarationStateEmpty     DeclarationState = "empty"
+	DeclarationStateComplete DeclarationState = "complete"
+	// DeclarationStateEmpty also covers a file whose language has no
+	// declarations, whatever its size.
+	DeclarationStateEmpty DeclarationState = "empty"
+	// DeclarationStatePartial has the declarations that were recognised in a
+	// file with a syntax error. Others can be missing.
+	DeclarationStatePartial   DeclarationState = "partial"
 	DeclarationStateError     DeclarationState = "error"
 	DeclarationStateOversized DeclarationState = "oversized"
+)
+
+// IncompleteReason names why a result may leave out declarations.
+type IncompleteReason string
+
+const (
+	// ReasonWarming, ReasonUncovered and ReasonUnproven answer a warm-only
+	// query: a scan is running, some files have none, or nothing shows whether
+	// the stored declarations still match the folder.
+	ReasonWarming   IncompleteReason = "warm_only_warming"
+	ReasonUncovered IncompleteReason = "warm_only_uncovered"
+	ReasonUnproven  IncompleteReason = "warm_only_unproven"
+
+	ReasonDiscoveryError         IncompleteReason = "discovery_error"
+	ReasonPermissionDenied       IncompleteReason = "permission_denied"
+	ReasonAuthorityRevoked       IncompleteReason = "authority_revoked"
+	ReasonNotRegular             IncompleteReason = "symlink_or_nonregular"
+	ReasonConcurrentModification IncompleteReason = "concurrent_modification"
+	ReasonFileOversized          IncompleteReason = "file_oversized"
+	ReasonUncoveredFile          IncompleteReason = "uncovered_file"
+	ReasonParseOrReadError       IncompleteReason = "parse_or_read_error"
+	ReasonSyntaxError            IncompleteReason = "syntax_error"
 )
 
 // ExtractedDeclaration is one verified declaration returned by a DeclarationExtractor.
@@ -37,24 +64,28 @@ type DeclarationExtraction struct {
 	Declarations []ExtractedDeclaration
 	// Supported is false when the file format has no declaration provider.
 	Supported bool
-	// Partial reports that Declarations can lack some of the file's, so the
-	// file is not complete.
-	Partial bool
 	// SyntaxError reports that the bytes themselves do not parse, so unchanged
-	// bytes fail again. Other failures, such as a parse timeout, are retried.
+	// bytes give the same declarations and the same error again. After any other
+	// failure, such as a parse timeout, there are none and the file is retried.
 	SyntaxError bool
 	Err         error
+	// Facts are stored even for bytes that do not parse. It is nil when
+	// nothing is known of the file.
+	Facts *filefacts.File
 }
 
-// failure says why the extraction has no usable declarations, if it does not.
-func (e DeclarationExtraction) failure() string {
+// outcome names the state these declarations leave a file in, and why some are
+// missing.
+func (e DeclarationExtraction) outcome() (DeclarationState, string) {
 	switch {
+	case e.SyntaxError && e.Err == nil:
+		return DeclarationStatePartial, "syntax error"
+	case e.SyntaxError:
+		return DeclarationStatePartial, e.Err.Error()
 	case e.Err != nil:
-		return e.Err.Error()
-	case e.Partial:
-		return "partial or failed parse"
+		return DeclarationStateError, e.Err.Error()
 	}
-	return ""
+	return DeclarationStateComplete, ""
 }
 
 // DeclarationExtractor extracts verified source declarations from file bytes.
@@ -62,13 +93,11 @@ func (e DeclarationExtraction) failure() string {
 // ExtractDeclarations is called from several goroutines at once.
 type DeclarationExtractor interface {
 	ParserVersion() string
+	// Provides reports whether files in this file's language have declarations.
+	// The first bytes of a file that is too large to analyze are enough.
+	Provides(ctx context.Context, relPath string, content []byte) bool
 	ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction
 }
-
-// DeclarationDraftOverlay maps root-relative slash paths to live unsaved
-// document bytes for a single session. Drafts shadow all persisted disk rows
-// for those paths without writing to the shared persistent store.
-type DeclarationDraftOverlay map[string][]byte
 
 // DeclarationRow is one persisted or draft-overlaid source declaration.
 type DeclarationRow struct {
@@ -79,21 +108,31 @@ type DeclarationRow struct {
 	Line        int // 1-based
 	Ordinal     int
 	RevisionKey string
-	FromDraft   bool
 }
 
-// DeclarationFileError reports a read, parse, or discovery error for an admitted file or directory.
+// DeclarationFileError names an admitted file or directory whose declarations
+// are not all known. The message does not repeat the path.
 type DeclarationFileError struct {
-	Path  string
+	Path string
+	// State is partial when the file's recognised declarations are among the
+	// rows, and otherwise says why it has none.
+	State DeclarationState
 	Error string
 }
 
-// DeclarationResult is the output of Enumerate.
+// DeclarationResult is the output of Enumerate. A file that cannot be used takes
+// away its own declarations only: Rows has those of every other file.
 type DeclarationResult struct {
-	Rows              []DeclarationRow
-	Errors            []DeclarationFileError
+	Rows   []DeclarationRow
+	Errors []DeclarationFileError
+	// Unscanned means that files were left out because no scan has settled them
+	// yet, so another scan would find more. Errors do not need one.
+	Unscanned bool
+	// Retry means that a failure among Errors may pass: another scan tries those
+	// files again, whether or not they changed.
+	Retry             bool
 	Incomplete        bool
-	IncompleteReasons []string
+	IncompleteReasons []IncompleteReason
 	Limited           bool
 	FilesScanned      int
 	FilesReused       int
@@ -160,7 +199,7 @@ type CleanIndex interface {
 	Instance() uint64
 	Revision() uint64
 	ValidateCoverage(ctx context.Context) (instance uint64, revision uint64, clean bool)
-	DiscoverFiles(ctx context.Context, subtree string) ([]DiscoveredFile, error)
+	DiscoverFiles(ctx context.Context) ([]DiscoveredFile, error)
 	Close() error
 }
 
@@ -172,6 +211,8 @@ type Host struct {
 	StampOf         func(os.FileInfo) FileStamp
 	PathAllowed     func(rel string, scope Scope) bool
 	MaxOpenStores   int
+	// AwaitFile waits until no maintenance is about to remove the store file.
+	AwaitFile func(ctx context.Context, file string) error
 	// YieldBackground gives up the scan's admission and waits to be admitted
 	// again, so that more urgent work goes first.
 	YieldBackground func(ctx context.Context) error
@@ -180,31 +221,40 @@ type Host struct {
 	ChangeFloor func(*os.File) ChangeFloor
 }
 
+// Tree names the files one store holds the declarations of.
+type Tree struct {
+	Key       string
+	ProjectID string
+	RootID    string
+	RootPath  string
+	// Within is the attached root that holds RootPath. Empty means RootPath.
+	Within string
+}
+
+func (t Tree) attached() string {
+	return filepath.Clean(cmp.Or(t.Within, t.RootPath))
+}
+
 // Query selects declarations from a root's declaration inventory.
 type Query struct {
-	ProjectID        string
-	RootID           string
-	RootPath         string
-	Scope            Scope
-	SubtreePrefix    string
-	Name             string
-	Prefix           string
-	Subseq           string
-	FoldCase         bool
-	Drafts           DeclarationDraftOverlay
-	Extractor        DeclarationExtractor
-	Admits           func(relPath string) bool
-	AdmitsDir        func(relPath string) bool
-	AdmitsCacheKey   string
-	Boundary         BoundaryFunc
-	OpenCleanIndex   func(ctx context.Context) (CleanIndex, bool)
-	WatchState       func(ctx context.Context) WatchProof
-	MaxFilesPerBatch int
-	MaxFileBytes     int64
-	WarmOnly         bool
-	Limit            int
-	RowBudget        func(rowBytes int64) error
-	BackgroundWarm   bool
+	ProjectID      string
+	RootID         string
+	RootPath       string
+	Within         string
+	Scope          Scope
+	Name           string
+	Prefix         string
+	Subseq         string
+	FoldCase       bool
+	Extractor      DeclarationExtractor
+	Admits         func(relPath string) bool
+	Boundary       BoundaryFunc
+	OpenCleanIndex func(ctx context.Context) (CleanIndex, bool)
+	WatchState     func(ctx context.Context) WatchProof
+	WarmOnly       bool
+	Limit          int
+	BackgroundWarm bool
+	facts          FactQuery
 }
 
 // metaRecord holds one row from decl_meta.
@@ -239,6 +289,7 @@ type fileUpdate struct {
 	errorMsg      string
 	writeGen      uint64
 	rows          []DeclarationRow
+	facts         *filefacts.File
 	// openedInfo and readBytes are held for pre-publish identity/revision recheck.
 	openedInfo os.FileInfo
 	readBytes  int64
@@ -248,25 +299,17 @@ type fileUpdate struct {
 type DiscoveredFile struct {
 	Path        string
 	RevisionKey string
-	// ContentSHA256 optionally carries a proven content digest for the file
-	// when discovery already verified bytes (empty for stat/catalog discovery).
-	ContentSHA256 string
 	// CatalogMetaOnly is true when discovered from an index (size:mtime prefix)
 	// rather than live os.Lstat (size:mtime:ctime:mode:dev:ino).
 	CatalogMetaOnly bool
 	Size            int64
 }
 
-// fileIssue records an errored or oversized file entry from decl_files_issues.
+// fileIssue is an entry of decl_files_issues.
 type fileIssue struct {
 	path     string
 	state    DeclarationState
 	errorMsg string
-}
-
-// DeclarationRowBytes estimates the working-memory footprint of one DeclarationRow.
-func DeclarationRowBytes(r DeclarationRow) int64 {
-	return 96 + int64(len(r.Name)+len(r.FoldKey)+len(r.Kind)+len(r.Path)+len(r.RevisionKey))
 }
 
 // CompareDeclarationOrder compares two declarations by the canonical readtags
@@ -312,72 +355,7 @@ func CatalogMetaPrefix(size int64, modTime time.Time) string {
 	return fmt.Sprintf("%d:%d:", size, modTime.UnixNano())
 }
 
-// PathInSubtree reports whether rel is equal to or nested under subtree.
-func PathInSubtree(rel, subtree string) bool {
-	if subtree == "" || subtree == "." {
-		return true
-	}
-	return rel == subtree || strings.HasPrefix(rel, subtree+"/")
-}
-
-func normalizeRelPath(raw string) string {
-	cleaned := path.Clean(strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/")))
-	cleaned = strings.TrimPrefix(cleaned, "./")
-	if cleaned == "" || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") {
-		return ""
-	}
-	return cleaned
-}
-
-func normalizeDir(dir string) string {
-	dir = strings.TrimSpace(filepath.ToSlash(dir))
-	if dir == "" {
-		return "."
-	}
-	if fs.ValidPath(dir) {
-		return dir
-	}
-	return strings.TrimPrefix(path.Clean("/"+dir), "/")
-}
-
-func normalizeDraftOverlay(drafts DeclarationDraftOverlay) map[string][]byte {
-	if len(drafts) == 0 {
-		return nil
-	}
-	out := make(map[string][]byte, len(drafts))
-	for raw, data := range drafts {
-		rel := normalizeRelPath(raw)
-		if rel == "" {
-			continue
-		}
-		out[rel] = data
-	}
-	return out
-}
-
-func matchesFilter(row DeclarationRow, req Query) bool {
-	if req.Name != "" {
-		if req.FoldCase {
-			return row.FoldKey == strings.ToLower(req.Name)
-		}
-		return row.Name == req.Name
-	}
-	if req.Prefix != "" {
-		if req.FoldCase {
-			return strings.HasPrefix(row.FoldKey, strings.ToLower(req.Prefix))
-		}
-		return strings.HasPrefix(row.Name, req.Prefix)
-	}
-	if req.Subseq != "" {
-		if req.FoldCase {
-			return runeSubseqMatch(row.FoldKey, strings.ToLower(req.Subseq))
-		}
-		return runeSubseqMatch(row.Name, req.Subseq)
-	}
-	return true
-}
-
-func appendUniqueReason(reasons []string, reason string) []string {
+func appendUniqueReason(reasons []IncompleteReason, reason IncompleteReason) []IncompleteReason {
 	if reason == "" || slices.Contains(reasons, reason) {
 		return reasons
 	}

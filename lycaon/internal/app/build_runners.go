@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"path/filepath"
 	"sync"
@@ -170,19 +169,8 @@ func reconcileStoreCoupledStorage(b *serveBuilder, ctx context.Context) error {
 		}
 	}
 	removedHost, hostErr := project.ReconcileHostStorage(b.storage.Directory, ids)
-	var residualErr error
-	for i := range projects {
-		if projects[i].Promotion != nil || projects[i].PromotionResidual == nil {
-			continue
-		}
-		if _, _, err := b.storage.Projects.ClearPromotionResidual(ctx, projects[i].ID); errors.Is(err, project.ErrPromotionResidualUnverified) {
-			slog.WarnContext(ctx, "project promotion residual could not be verified", "project_id", projects[i].ID, "err", err)
-		} else if err != nil {
-			residualErr = errors.Join(residualErr, fmt.Errorf("reconcile promotion residual %s: %w", projects[i].ID, err))
-		}
-	}
 	removedCheckpoints, checkpointErr := sessioncheckpoint.ReconcileRoots(b.storage.Directory, roots)
-	removedCatalogs, catalogErr := sourcecatalog.Process().Trees.ReconcileTreeStores(ctx)
+	removedCatalogs, catalogErr := sourcecatalog.Process().Trees.ReconcileTreeStores(ctx, roots)
 	var removedSandboxes int
 	var sandboxErr error
 	if b.workerRuntime != nil {
@@ -199,7 +187,7 @@ func reconcileStoreCoupledStorage(b *serveBuilder, ctx context.Context) error {
 			"catalog_generations", removedCatalogs, "worker_sandboxes", removedSandboxes,
 			"scan_spills", removedSpills)
 	}
-	return errors.Join(hostErr, residualErr, checkpointErr, catalogErr, sandboxErr, spillErr)
+	return errors.Join(hostErr, checkpointErr, catalogErr, sandboxErr, spillErr)
 }
 
 func (b *serveBuilder) registerRecovery(e bootrecovery.Entry) error {

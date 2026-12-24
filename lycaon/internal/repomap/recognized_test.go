@@ -38,12 +38,25 @@ func TestBrokenFileKeepsWhatWasRecognized(t *testing.T) {
 			[]string{"before", "after"}, nil,
 		},
 		"TypeScript with a block just opened": {
+			// Inside the open method, two() followed by a block is a call.
 			"a.ts", "class Whole {\n  one() {\n    if (x) {\n  }\n  two() { return 2; }\n}\nfunction after() {}\n",
-			[]string{"two", "after"}, nil,
+			[]string{"Whole", "one", "after"}, nil,
 		},
 		"Go with an argument list just opened": {
 			"a.go", "package p\n\nfunc before() {}\n\nfunc open() {\n\trun(value, \n}\n\nfunc after() {}\n",
 			[]string{"before", "after"}, nil,
+		},
+		"SQL column option that the grammar does not know": {
+			"a.sql", "CREATE TABLE whole (\n  id INTEGER PRIMARY KEY AUTOINCREMENT\n);\n\nCREATE VIEW IF NOT EXISTS later AS SELECT 1;\n",
+			[]string{"whole"}, []string{"IF"},
+		},
+		"C++ references in a header read as C": {
+			"a.h", "static bool whole(const Ref &left, const Ref &right) {\n  return true;\n}\n",
+			[]string{"whole"}, nil,
+		},
+		"Rust signature without a body": {
+			"a.rs", "trait Whole {\n    fn broken(a: u8, ;\n    fn after();\n}\n",
+			[]string{"after"}, []string{"broken"},
 		},
 		"Rust body": {
 			"a.rs", "fn before() {}\n\nfn broken() { let = ; }\n\nfn after() {}\n",
@@ -51,12 +64,12 @@ func TestBrokenFileKeepsWhatWasRecognized(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			outcome, tree := DocumentTags(t.Context(), tc.file, []byte(tc.source), *filekind.GrammarForPath(tc.file))
-			if tree == nil {
+			outcome, doc := DocumentTags(t.Context(), tc.file, []byte(tc.source), filekind.GrammarForPath(tc.file))
+			if doc == nil {
 				t.Fatalf("analysis failed: %v", outcome.Failure)
 			}
-			defer tree.Release()
-			if !tree.RootNode().HasErrorOrMissing() {
+			defer doc.Release()
+			if !doc.Tree.RootNode().HasErrorOrMissing() {
 				t.Fatal("the source must have a parse error")
 			}
 			var names []string

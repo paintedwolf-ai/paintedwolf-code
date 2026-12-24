@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 // Symbol is one structural entry with a 1-based line number.
@@ -29,26 +30,22 @@ type Symbol struct {
 // Result is one file's structural outline and parse health.
 type Result struct {
 	// Kind is the outline form; readers branch on it alone.
-	Kind         api.OutlineKind      `json:"kind"`
-	Path         string               `json:"path"`
-	TotalLines   int                  `json:"total_lines"`
-	SizeBytes    int64                `json:"size_bytes"`
-	Source       string               `json:"source"` // tree_sitter | markdown | regex | log | diff
-	Language     string               `json:"language,omitempty"`
-	Symbols      []Symbol             `json:"symbols"`
-	LogDigest    *logoutline.Digest   `json:"log_digest,omitempty"`
-	Parses       *bool                `json:"parses,omitempty"`
-	Errors       []SyntaxDiagnostic   `json:"errors,omitempty"`
-	ParseFailure *tsparse.Failure     `json:"parse_failure,omitempty"`
-	Diagnostics  *repomap.Diagnostics `json:"diagnostics,omitempty"`
-	// EmbeddedGaps are the script and style regions this outline does not cover.
-	EmbeddedGaps []repomap.EmbeddedGap `json:"embedded_gaps,omitempty"`
-	// Definitions, Calls, Units, and Callables retain internal source facts for
-	// navigation consumers and never appear on published wire or briefing payloads.
+	Kind       api.OutlineKind    `json:"kind"`
+	Path       string             `json:"path"`
+	TotalLines int                `json:"total_lines"`
+	SizeBytes  int64              `json:"size_bytes"`
+	Source     string             `json:"source"` // tree_sitter | markdown | regex | log | diff
+	Language   string             `json:"language,omitempty"`
+	Symbols    []Symbol           `json:"symbols"`
+	LogDigest  *logoutline.Digest `json:"log_digest,omitempty"`
+	Parses     *bool              `json:"parses,omitempty"`
+	Errors     []SyntaxDiagnostic `json:"errors,omitempty"`
+	// UnreadScripts are the lines of scripts that no grammar reads.
+	UnreadScripts []int                `json:"unread_scripts,omitempty"`
+	ParseFailure  *tsparse.Failure     `json:"parse_failure,omitempty"`
+	Diagnostics   *repomap.Diagnostics `json:"diagnostics,omitempty"`
+	// Definitions carry source spans for callers in the process, not the wire.
 	Definitions []repomap.DefinitionSpan `json:"-"`
-	Calls       []repomap.CallReference  `json:"-"`
-	Units       []repomap.StructuralUnit `json:"-"`
-	Callables   []repomap.CallableFact   `json:"-"`
 }
 
 var regexOutlinePatterns = []struct {
@@ -116,11 +113,49 @@ func BuildContent(ctx context.Context, relPath string, data []byte, sizeBytes in
 // AnalyzeText returns cached structural analysis for source bytes.
 func AnalyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 	return processAnalysisCache.analyze(ctx, filenameHint, src, func() Result {
-		return analyzeText(ctx, filenameHint, src)
+		return analyzeText(ctx, filenameHint, src, nil)
 	})
 }
 
-func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
+// DocumentVisitor borrows the parse of an outlined file. It must not keep or
+// release it.
+type DocumentVisitor func(doc *repomap.Document)
+
+// AnalyzeDeclarations is AnalyzeText for a reader of whole projects. It uses
+// no cache and lends the file's one parse to visit. A file without one has
+// no visit.
+func AnalyzeDeclarations(ctx context.Context, filenameHint string, src []byte, visit DocumentVisitor) Result {
+	return analyzeText(ctx, filenameHint, src, visit)
+}
+
+// StatesFormat reports whether the name or first line of a file says what it
+// is. A walk over a project outlines only such files. AnalyzeText goes further
+// for a single file and parses it as every language that it could be.
+func StatesFormat(ctx context.Context, filenameHint string, src []byte) bool {
+	found, diff := detect(ctx, filepath.Base(strings.TrimSpace(filenameHint)), src, filekind.DepthShallow)
+	return diff || found.Grammar != nil
+}
+
+// DeclarationGrammar returns the grammar whose definitions a file is listed
+// with. It is nil for a diff, a Markdown document and a file that does not say
+// what it is. The first bytes of a larger file are enough.
+func DeclarationGrammar(ctx context.Context, filenameHint string, src []byte) *grammars.LangEntry {
+	found, diff := detect(ctx, filepath.Base(strings.TrimSpace(filenameHint)), src, filekind.DepthShallow)
+	if diff || found.Grammar == nil || found.Grammar.Name == "markdown" {
+		return nil
+	}
+	return found.Grammar
+}
+
+func detect(ctx context.Context, base string, src []byte, depth filekind.DepthMode) (found filekind.DetectResult, diff bool) {
+	if ext := strings.ToLower(filepath.Ext(base)); ext == ".diff" || ext == ".patch" {
+		return filekind.DetectResult{}, true
+	}
+	found = filekind.Detect(ctx, filekind.DetectReq{Filename: base, HeadSample: src, Mode: depth})
+	return found, found.Grammar != nil && found.Grammar.Name == "diff"
+}
+
+func analyzeText(ctx context.Context, filenameHint string, src []byte, visit DocumentVisitor) Result {
 	text := string(src)
 	res := Result{
 		Kind:       api.OutlineKindSymbols,
@@ -129,16 +164,8 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 		Symbols:    []Symbol{},
 	}
 	base := filepath.Base(strings.TrimSpace(filenameHint))
-	if ext := strings.ToLower(filepath.Ext(base)); ext == ".diff" || ext == ".patch" {
-		outlineDiff(&res, text)
-		return res
-	}
-	detectRes := filekind.Detect(ctx, filekind.DetectReq{
-		Filename:   base,
-		HeadSample: src,
-		Mode:       filekind.DepthDeep,
-	})
-	if detectRes.Grammar != nil && detectRes.Grammar.Name == "diff" {
+	detectRes, diff := detect(ctx, base, src, filekind.DepthDeep)
+	if diff {
 		outlineDiff(&res, text)
 		return res
 	}
@@ -154,18 +181,12 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 	if hint == "" {
 		hint = strings.TrimSpace(filenameHint)
 	}
-	tags, tree := repomap.TagsFromBytesWithGrammar(ctx, hint, src, detectRes.Grammar, repomap.NavigationFacts)
-	if tree != nil {
-		defer tree.Release()
+	tags, doc := repomap.DocumentTags(ctx, hint, src, detectRes.Grammar)
+	defer doc.Release()
+	fillFromTags(ctx, &res, text, src, tags, doc)
+	if visit != nil && doc != nil {
+		visit(doc)
 	}
-	// Direct document analysis exceeds the repository-map size cap.
-	if tags.Skip.Oversized != 0 && detectRes.Grammar != nil {
-		tags, tree = repomap.DocumentTags(ctx, hint, src, *detectRes.Grammar)
-		if tree != nil {
-			defer tree.Release()
-		}
-	}
-	fillFromTags(ctx, &res, text, src, tags, tree)
 	if isConfigLanguage(res.Language, base) {
 		enrichConfigOutline(&res, text)
 	}
@@ -173,14 +194,10 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 }
 
 // fillFromTags projects parse health and symbols.
-func fillFromTags(ctx context.Context, res *Result, text string, src []byte, outcome repomap.FileTagOutcome, tree *gotreesitter.Tree) {
+func fillFromTags(ctx context.Context, res *Result, text string, src []byte, outcome repomap.FileTagOutcome, doc *repomap.Document) {
 	res.Language = outcome.Language
 	res.ParseFailure = outcome.Failure
 	res.Definitions = append([]repomap.DefinitionSpan(nil), outcome.Definitions...)
-	res.Calls = append([]repomap.CallReference(nil), outcome.Calls...)
-	res.Units = append([]repomap.StructuralUnit(nil), outcome.Units...)
-	res.Callables = append([]repomap.CallableFact(nil), outcome.Callables...)
-	res.EmbeddedGaps = append([]repomap.EmbeddedGap(nil), outcome.Gaps...)
 	if outcome.Language == "markdown" {
 		res.Source = "markdown"
 		for _, definition := range outcome.Definitions {
@@ -191,15 +208,7 @@ func fillFromTags(ctx context.Context, res *Result, text string, src []byte, out
 	}
 	// Empty language means parse health is unknown.
 	if outcome.Language != "" && outcome.Failure == nil {
-		report := syntaxhealth.AnalyzeWithTree(ctx, outcome.Language, "", src, tsparse.Analysis, tree)
-		if report.Failure != nil {
-			res.ParseFailure = report.Failure
-		}
-		if report.Status == syntaxhealth.StatusClean || report.Status == syntaxhealth.StatusBroken {
-			ok := report.Status == syntaxhealth.StatusClean
-			res.Parses = &ok
-			res.Errors = outlineSyntaxDiagnostics(report.Diagnostics)
-		}
+		fillHealth(ctx, res, outcome.Language, src, doc)
 	}
 	// Patterns stand in only where no grammar answered.
 	if outcome.Language != "" && outcome.Failure == nil && outcome.Skip.NoTagger == 0 {
@@ -216,6 +225,41 @@ func fillFromTags(ctx context.Context, res *Result, text string, src []byte, out
 	res.Source = "regex"
 	res.Symbols = regexSymbols(text)
 	res.Diagnostics = outlineDiagnostics(res.Source, outcome.Skip)
+}
+
+// fillHealth judges a file with its scripts: it parses when each of them does.
+func fillHealth(ctx context.Context, res *Result, language string, src []byte, doc *repomap.Document) {
+	var tree *gotreesitter.Tree
+	var scripts []repomap.Script
+	if doc != nil {
+		tree, scripts = doc.Tree, doc.Scripts
+	}
+	judge := func(language string, src []byte, tree *gotreesitter.Tree, at repomap.EmbeddedRegion) {
+		report := syntaxhealth.AnalyzeWithTree(ctx, language, "", src, tsparse.Analysis, tree)
+		if report.Failure != nil {
+			res.ParseFailure = report.Failure
+		}
+		if report.Status != syntaxhealth.StatusClean && report.Status != syntaxhealth.StatusBroken {
+			return
+		}
+		clean := report.Status == syntaxhealth.StatusClean && (res.Parses == nil || *res.Parses)
+		res.Parses = &clean
+		for _, diagnostic := range outlineSyntaxDiagnostics(report.Diagnostics) {
+			if diagnostic.Row == 1 {
+				diagnostic.Col += at.Column
+			}
+			diagnostic.Row += at.Row
+			res.Errors = append(res.Errors, diagnostic)
+		}
+	}
+	judge(language, src, tree, repomap.EmbeddedRegion{})
+	for _, script := range scripts {
+		if script.Document == nil {
+			res.UnreadScripts = append(res.UnreadScripts, script.Region.Row+1)
+			continue
+		}
+		judge(script.Region.Language, src[script.Region.Start:script.Region.End], script.Document.Tree, script.Region)
+	}
 }
 
 func regexSymbols(text string) []Symbol {

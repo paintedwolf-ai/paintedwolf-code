@@ -125,7 +125,7 @@ var providers = map[string]descriptor{
 	"javascript": web,
 	"json":       {construct: "json_pointer", scope: structural, names: nameSyntaxOnly},
 	"jsonnet":    {"bind", "functioncall", "", true, "local_function", specialized, nameSyntaxOnly, pathModule},
-	"julia":      {"function_definition short_function_definition", "call_expression", "module_definition", true, "module_method", specialized, nameSyntaxOnly, declaredPackage},
+	"julia":      {"function_definition short_function_definition", "call_expression macrocall_expression", "module_definition", true, "module_method", specialized, nameSyntaxOnly, declaredPackage},
 	"kotlin":     {"function_declaration lambda_literal", "call_expression", "class_declaration object_declaration", false, "import_alias", specialized, nameSyntaxOnly, headerPackage},
 	"lua":        {"function_declaration function_definition", "function_call", "", false, "captured_function", specialized, nameSyntaxOnly, pathModule},
 	"move":       {"function_declaration", "call_expression dot_expression indirect_call_expression", "module_declaration", true, "module_address", specialized, nameSyntaxOnly, declaredPackage},
@@ -139,10 +139,10 @@ var providers = map[string]descriptor{
 	"ql":         {"classlessPredicate predicateDefinition", "call_or_unqual_agg_expr qualified_expr", "class", false, "predicate_arity", specialized, nameSyntaxOnly, pathModule},
 	"r":          {"function_definition", "call", "", true, "closure", specialized, nameSyntaxOnly, pathModule},
 	"ruby":       {"method singleton_method lambda", "call", "class module", true, "singleton", specialized, nameFirstCase, pathModule},
-	"rust":       {"function_item closure_expression", "call_expression", "mod_item impl_item", true, "module_use", lexical, nameSyntaxOnly, pathModule},
+	"rust":       {"function_item closure_expression", "call_expression macro_invocation", "mod_item impl_item", true, "module_use", lexical, nameSyntaxOnly, pathModule},
 	"scala":      {"function_definition lambda_expression", "call_expression instance_expression", "class_definition object_definition", true, "renamed_import", specialized, nameSyntaxOnly, declaredPackage},
 	"scheme":     {"", "list", "", true, "letrec", specialized, nameSyntaxOnly, declaredPackage},
-	"solidity":   {"function_definition constructor_definition", "call_expression", "contract_declaration library_declaration", false, "library_call", specialized, nameSyntaxOnly, pathModule},
+	"solidity":   {"function_definition constructor_definition", "call_expression emit_statement", "contract_declaration library_declaration interface_declaration", false, "library_call", specialized, nameSyntaxOnly, pathModule},
 	"swift":      {"function_declaration lambda_literal", "call_expression", "class_declaration", true, "argument_label", specialized, nameSyntaxOnly, declaredPackage},
 	"typescript": web,
 	"vue":        {functions: web.functions, calls: web.calls, containers: web.containers, construct: "script", scope: specialized, names: web.names},
@@ -244,6 +244,22 @@ func capabilities(r rows) {
 		}
 	}
 }
+
+// scoped reports whether recordScope has something to say.
+func (a *analysis) scoped(lang string, direct, directImports bool) bool {
+	return slices.ContainsFunc(semantic, func(rel string) bool {
+		return (!directImports || rel != "imports") && a.partlyRead(lang, rel, direct)
+	})
+}
+
+func (a *analysis) partlyRead(lang, rel string, direct bool) bool {
+	if direct && has("definitions calls imports unresolved_calls call_candidates", rel) {
+		return false
+	}
+	_, status, _ := enumerated(lang, rel)
+	return status == relation.SupportPartial && a.request[rel]
+}
+
 func (a *analysis) recordScope(file File, root Node, id string, direct, directImports bool) {
 	for _, rel := range semantic {
 		if directImports && rel == "imports" {
@@ -254,12 +270,9 @@ func (a *analysis) recordScope(file File, root Node, id string, direct, directIm
 }
 
 func (a *analysis) recordScopeFor(file File, rel string, root Node, id string, direct bool) {
-	if direct && has("definitions calls imports unresolved_calls call_candidates", rel) {
-		return
-	}
 	// A call through an unbound import form is recorded in
 	// unresolved_calls, so those forms need no file-wide gap.
-	if _, status, _ := enumerated(file.Lang, rel); status == relation.SupportPartial && a.request[rel] {
+	if a.partlyRead(file.Lang, rel, direct) {
 		a.gap(file, rel, "partial_provider", "resolution", int64(root.Line), int64(root.Column), id)
 	}
 }

@@ -105,57 +105,6 @@ func (u *unit) isJSModule() bool {
 	return false
 }
 
-func (u *unit) hasGeneratorDirective() bool {
-	if u.malformed {
-		return false
-	}
-	for _, c := range u.comments {
-		if !u.beforeFirstNode(c) {
-			break
-		}
-		if c.Column != 1 {
-			continue
-		}
-		raw := u.text[c.Start:c.End]
-		switch u.file.Lang {
-		case "go":
-			if isGoGeneratedDirective(raw) {
-				return true
-			}
-		case "python":
-			if isPythonGeneratedDirective(raw) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func (u *unit) beforeFirstNode(c CommentSpan) bool {
-	if first := u.first[0]; first > 0 {
-		return c.End <= u.nodes[first].Start
-	}
-	return true
-}
-
-func isGoGeneratedDirective(raw string) bool {
-	raw = strings.TrimSuffix(raw, "\r")
-	rest, ok := strings.CutPrefix(raw, "// Code generated ")
-	if !ok {
-		return false
-	}
-	return rest == "DO NOT EDIT." || strings.HasSuffix(rest, " DO NOT EDIT.")
-}
-
-func isPythonGeneratedDirective(raw string) bool {
-	raw = strings.TrimSuffix(raw, "\r")
-	body, ok := strings.CutPrefix(raw, "#")
-	if !ok {
-		return false
-	}
-	body = strings.TrimSpace(body)
-	return body == "@generated" || strings.HasPrefix(body, "@generated ") || strings.HasPrefix(body, "@generated:")
-}
 func (u *unit) declarationName(i int) int {
 	switch u.file.Lang {
 	case "cairo":

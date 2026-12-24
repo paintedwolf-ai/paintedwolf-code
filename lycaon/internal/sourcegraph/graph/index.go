@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/callform"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -26,8 +27,12 @@ type document struct {
 	analysis      *analysis
 	provider      descriptor
 	module        string
-	ids           []string
-	owner         []int
+	// bound lists the imports of a file that is analyzed alone, and those of
+	// a Protocol Buffers file.
+	bound []boundImport
+	ids   []string
+	owner []int
+	part  []int
 
 	flowRemaining      int
 	candidateRemaining int
@@ -46,6 +51,35 @@ type binding struct {
 	doc                   *document
 	index                 int
 	kind, name, qualified string
+	at                    place
+}
+
+// place is where a name is spelled: bytes of one syntax node. The zero place
+// belongs to a name that the source does not spell on its own.
+type place struct{ node, start, end int }
+
+func (u *unit) whole(i int) place {
+	if i <= 0 {
+		return place{}
+	}
+	return place{i, u.nodes[i].Start, u.nodes[i].End}
+}
+
+// spelled finds a name that fills a node, alone, quoted or after a fixed lead.
+func (u *unit) spelled(i int, name, lead string) place {
+	at := u.whole(i)
+	switch raw := u.raw(i); {
+	case at.node == 0 || name == "":
+		return place{}
+	case raw == name:
+	case raw == `"`+name+`"` || raw == "'"+name+"'" || raw == "`"+name+"`":
+		at.start, at.end = at.start+1, at.end-1
+	case lead != "" && raw == lead+name:
+		at.start += len(lead)
+	default:
+		return place{}
+	}
+	return at
 }
 
 func (b binding) id() string { return b.doc.ids[b.index] }
@@ -77,15 +111,17 @@ func dotted(f File, p string) string {
 
 func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	n := len(u.nodes)
-	d := &document{py: u.pythonModule(), unit: u, analysis: a, provider: providers[u.file.Lang], ids: make([]string, n), owner: make([]int, n),
+	d := &document{py: u.pythonModule(), unit: u, analysis: a, provider: providers[u.file.Lang], ids: make([]string, n), owner: make([]int, n), part: make([]int, n),
 		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, decls: map[int]decl{}, symbols: map[symbol][]binding{}, imports: map[symbol]imported{}, masks: map[symbol][]int{}, parameters: map[int][]int{}, returns: map[int][]int{}}
 	a.docs = append(a.docs, d)
 	a.docByPath[u.file.Path] = d
-	names := a.layout.moduleNames(u.file)
-	d.module = names[0]
-	for _, name := range names {
-		key := moduleKey(u.file.Lang, name)
-		a.modules[key] = append(a.modules[key], d)
+	if !a.alone {
+		names := a.layout.moduleNames(u.file)
+		d.module = names[0]
+		for _, name := range names {
+			key := moduleKey(u.file.Lang, name)
+			a.modules[key] = append(a.modules[key], d)
+		}
 	}
 	for _, rel := range semantic {
 		if !a.request[rel] {
@@ -96,6 +132,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 
 	if u.malformed {
 		a.omit(u.file, "parse_recovery")
+		a.omissions[len(a.omissions)-1].loss = u.loss
 	}
 	a.unread(u.file, u.gaps)
 	prefix := filePrefix(root, u.file)
@@ -116,10 +153,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 			return err
 		}
 		if i != 0 {
-			d.owner[i] = d.owner[v.Parent]
-			if def, ok := d.definitions[v.Parent]; ok && has("function class", def.kind) {
-				d.owner[i] = v.Parent
-			}
+			d.place(i)
 		}
 		if root != "" {
 			d.ids[i] = nodeID(prefix, i, v)
@@ -128,7 +162,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 			dartBodies[d.unit.next[i]] = i
 		}
 		if d.unit.file.Lang == "dart" && dartBodies[i] != 0 {
-			d.owner[i] = dartBodies[i]
+			d.owner[i], d.part[i] = dartBodies[i], 0
 		}
 		if d.identify(i, tags[[2]int{v.Start, v.End}]) && i != 0 {
 			delete(tags, [2]int{v.Start, v.End})
@@ -171,6 +205,10 @@ func (d *document) edge(from, to int, kind, certainty string) {
 	d.analysis.emit("edges", d.ids[from], d.ids[to], kind, certainty, d.ids[to])
 }
 func (d *document) gap(i int, rel, reason string) {
+	if d.analysis.alone && rel == "imports" {
+		d.bound = append(d.bound, boundImport{node: i, problem: reason})
+		return
+	}
 	n := d.unit.nodes[i]
 	d.analysis.gap(d.unit.file, rel, reason, "resolution", int64(n.Line), int64(n.Column), d.ids[i])
 }
@@ -178,19 +216,19 @@ func (d *document) gap(i int, rel, reason string) {
 func (d *document) identify(i int, tag Declaration) bool {
 	v := d.unit.nodes[i]
 	if i == 0 {
-		owner := d.module
-		if owner == "" {
-			owner = d.unit.file.Path
-		}
-		d.define(0, "module", owner, owner)
+		owner := qualify(d.unit.file, d.module, 0, "")
+		d.define(0, "module", owner, owner, place{})
 		return false
 	}
 	if d.analysis.request["nodes"] && isName(v.Kind) {
 		d.names[i] = d.unit.name(i)
 	}
-	if d.unit.malformed {
+	if d.unit.fault(i) {
 		return false
 	}
+	// A function whose header is broken still holds what is inside it. Its name
+	// is not known.
+	unnamed := tag.Name == "" && v.Damage&callform.Header != 0
 	// Taggers may span transparent wrappers such as a QL module member,
 	// Ruby body_statement, Common Lisp list_lit around defun, or Jsonnet
 	// member around field. Let the concrete declaration own that range.
@@ -205,7 +243,14 @@ func (d *document) identify(i int, tag Declaration) bool {
 	if !keep {
 		return false
 	}
+	if unnamed {
+		tag.Name = ""
+	}
 	kind, name := tag.Kind, strings.TrimSpace(tag.Name)
+	if d.provider.scope != structural {
+		// The quotes around a name are not part of it.
+		name = unquoted(name)
+	}
 	switch {
 	case d.provider.scope == structural:
 		if k, text := d.documentName(i); k != "" {
@@ -222,18 +267,18 @@ func (d *document) identify(i int, tag Declaration) bool {
 	case kind == "":
 		return false
 	}
-	if name == "" {
-		j := d.unit.field(i, "name", "declarator", "operator")
-		if j < 0 {
-			j = d.unit.firstName(i)
-		}
-		if j >= 0 && d.unit.nodes[j].Kind == "function_declarator" {
-			j = d.unit.field(j, "declarator")
+	named := d.unit.declarationName(i)
+	if name == "" && !unnamed {
+		j := named
+		if d.unit.field(i, "name", "declarator") < 0 {
+			if j = d.unit.field(i, "operator"); j < 0 && !has(functionValues, v.Kind) {
+				j = d.unit.firstName(i)
+			}
 		}
 		name = d.unit.name(j)
 	}
 	if name == "" && kind == "function" {
-		name = "<anonymous@" + strconv.Itoa(v.Start) + ">"
+		name = anonymousName + strconv.Itoa(v.Start) + ">"
 	}
 	if name == "" {
 		return false
@@ -246,11 +291,17 @@ func (d *document) identify(i int, tag Declaration) bool {
 	if prefix != "" {
 		prefix += "."
 	}
-	d.define(i, kind, name, prefix+name)
+	var at place
+	if d.provider.scope == structural {
+		at = d.labelPlace(i, name)
+	} else {
+		at = d.unit.spelled(named, name, "")
+	}
+	d.define(i, kind, name, prefix+name, at)
 	return true
 }
-func (d *document) define(i int, kind, name, qualified string) {
-	b := binding{d, i, kind, name, qualified}
+func (d *document) define(i int, kind, name, qualified string, at place) {
+	b := binding{d, i, kind, name, qualified, at}
 	d.definitions[i] = b
 	v := d.unit.nodes[i]
 	d.decls[i] = decl{
@@ -273,9 +324,13 @@ func (d *document) define(i int, kind, name, qualified string) {
 	}
 	d.analysis.definition(d.ids[i], name, qualified, kind, d.unit.file, v)
 }
+
+// functionValues are the functions that are written without a name.
+const functionValues = "lambda lambda_expression lambda_literal arrow_function function_expression func_literal anonymous_function closure_expression fun_expression"
+
 func (u *unit) firstName(i int) int {
 	for j := u.first[i]; j != 0; j = u.next[j] {
-		if isName(u.nodes[j].Kind) {
+		if isName(u.nodes[j].Kind) && u.nodes[j].Field != "body" {
 			return j
 		}
 	}

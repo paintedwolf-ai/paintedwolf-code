@@ -79,8 +79,6 @@ var tagsQueries = map[string]string{
 	"jsonnet": `
 (field (fieldname) @name) @definition.field
 (bind (id) @name (params)) @definition.function
-(functioncall (id) @name) @reference.call
-(functioncall (fieldaccess (id) @name .)) @reference.call
 `,
 	"ini": `
 (section (section_name) @name) @definition.section
@@ -214,8 +212,6 @@ var tagsQueries = map[string]string{
   name: (word) @name) @definition.function
 (variable_assignment
   name: (variable_name) @name) @definition.variable
-(command
-  name: (command_name (word) @name)) @reference.call
 `,
 	"fish": `
 (function_definition (word) @name) @definition.function
@@ -232,9 +228,6 @@ var tagsQueries = map[string]string{
 (class_statement (type_identifier) @name) @definition.class
 (class_method_definition (function_name) @name) @definition.method
 (enum_statement (type_identifier) @name) @definition.type
-(command (command_name) @name) @reference.call
-(invokation_expression (member_name (simple_name) @name)) @reference.call
-(command (command_name_expr (command_name) @name)) @reference.call
 `,
 	"tcl": `
 (procedure (simple_word) @name) @definition.function
@@ -243,16 +236,11 @@ var tagsQueries = map[string]string{
 (subroutine_declaration_statement (bareword) @name) @definition.function
 (package_statement (package) @name) @definition.module
 (method_declaration_statement (bareword) @name) @definition.method
-(ambiguous_function_call_expression function: (function) @name) @reference.call
-(function_call_expression function: (function) @name) @reference.call
-(method_call_expression method: (method) @name) @reference.call
 `,
 	"groovy": `
 (function_definition function: (identifier) @name) @definition.function
 (function_declaration function: (identifier) @name) @definition.function
 (class_definition name: (identifier) @name) @definition.class
-(function_call function: (identifier) @name) @reference.call
-(function_call function: (dotted_identifier (identifier) @name .)) @reference.call
 `,
 	"php": `
 (function_definition (name) @name) @definition.function
@@ -261,13 +249,6 @@ var tagsQueries = map[string]string{
 (interface_declaration (name) @name) @definition.interface
 (trait_declaration (name) @name) @definition.type
 (enum_declaration (name) @name) @definition.type
-(function_call_expression function: (name) @name) @reference.call
-(member_call_expression name: (name) @name) @reference.call
-(scoped_call_expression name: (name) @name) @reference.call
-(function_call_expression function: (qualified_name (name) @name .)) @reference.call
-(nullsafe_member_call_expression name: (name) @name) @reference.call
-(object_creation_expression (name) @name) @reference.call
-(object_creation_expression (qualified_name (name) @name .)) @reference.call
 `,
 	"twig": `
 (macro_statement (method) @name) @definition.function
@@ -293,11 +274,6 @@ var tagsQueries = map[string]string{
 (module_definition (module_binding (module_name) @name)) @definition.module
 (class_definition (class_binding (class_name) @name)) @definition.class
 (method_definition (method_name) @name) @definition.method
-(application_expression function: (value_path (value_name) @name)) @reference.call
-(application_expression
-  function: (new_expression (class_path (class_name) @name .))) @reference.call
-(application_expression
-  function: (method_invocation (method_name) @name)) @reference.call
 `,
 	"elm": `
 (value_declaration (function_declaration_left (lower_case_identifier) @name)) @definition.function
@@ -323,18 +299,14 @@ var tagsQueries = map[string]string{
 `,
 	"clojure": `
 (list_lit
-  (sym_lit) @_def
-  (sym_lit) @name
-  (#match? @_def "^(def|defn|defn-|defmacro|defmulti|defprotocol|defrecord|deftype|ns)$")) @definition.function
-(list_lit
   .
-  (sym_lit name: (sym_name) @name)) @reference.call
+  (sym_lit) @_def
+  .
+  (sym_lit (sym_name) @name)
+  (#match? @_def "^(def|defn|defn-|defmacro|defmulti|defprotocol|defrecord|deftype|ns)$")) @definition.function
 `,
 	"commonlisp": `
 (defun (defun_header (sym_lit) @name)) @definition.function
-(list_lit
-  .
-  (sym_lit) @name) @reference.call
 `,
 	"elisp": `
 (function_definition (symbol) @name) @definition.function
@@ -342,7 +314,9 @@ var tagsQueries = map[string]string{
 `,
 	"janet": `
 (par_tup_lit
+  .
   (sym_lit) @_def
+  .
   (sym_lit) @name
   (#match? @_def "^(def|defn|defn-|def-|defmacro|defglobal|varfn|var)$")) @definition.function
 `,
@@ -480,8 +454,6 @@ var tagsQueries = map[string]string{
 (classlessPredicate (predicateName) @name) @definition.function
 (dataclass (className) @name) @definition.class
 (module (moduleName) @name) @definition.module
-(call_or_unqual_agg_expr (aritylessPredicateExpr (literalId) @name)) @reference.call
-(qualified_expr (qualifiedRhs (predicateName) @name)) @reference.call
 `,
 	"sql": `
 (create_function_statement (identifier) @name) @definition.function
@@ -536,7 +508,6 @@ var tagsQueries = map[string]string{
 	"circom": `
 (template_definition name: (identifier) @name) @definition.class
 (function_definition name: (identifier) @name) @definition.function
-(call_expression (identifier) @name) @reference.call
 `,
 	"nix": `
 (binding (attrpath (identifier) @name)) @definition.field
@@ -614,7 +585,9 @@ var tagsQueries = map[string]string{
 `,
 	"bass": `
 (list
+  .
   (symbol) @_def
+  .
   (symbol) @name
   (#match? @_def "^(def|defn|defop|defattrs|defmacro)$")) @definition.function
 `,
@@ -645,11 +618,13 @@ var tagsQueries = map[string]string{
 (list
   .
   (symbol) @_def
-  (list (symbol) @name)
+  .
+  (list . (symbol) @name)
   (#match? @_def "^define$")) @definition.function
 (list
   .
   (symbol) @_def
+  .
   (symbol) @name
   (#match? @_def "^(define|define-syntax|struct)$")) @definition.variable
 `,
@@ -666,9 +641,6 @@ var tagsQueries = map[string]string{
   .
   (symbol) @name
   (#match? @_def "^(define|define-syntax)$")) @definition.variable
-(list
-  .
-  (symbol) @name) @reference.call
 `,
 	"requirements": `
 (requirement (package) @name) @definition.field
@@ -677,6 +649,7 @@ var tagsQueries = map[string]string{
 (list
   .
   (symbol) @_def
+  .
   (symbol) @name
   (#match? @_def "^(defwidget|defvar|defpoll|deflisten|defwindow)$")) @definition.function
 `,

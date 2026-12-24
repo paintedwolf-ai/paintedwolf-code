@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/symbolsearch"
 )
 
@@ -225,7 +226,6 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 			Count:  deferredFiles,
 			Limit:  int(symbolRevalidateByteLimit),
 		})
-		result.Incomplete = true
 	}
 	if !symbolEpochsCurrent(entry.stamp) {
 		entry.reset("", nil)
@@ -253,9 +253,10 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 	if e.beforeRetain != nil {
 		e.beforeRetain()
 	}
-	if !result.Incomplete {
-		// Completed searches do not retain disposable resume state; subsequent
-		// requests re-validate live file bytes instead of replaying stale hits.
+	if !result.Incomplete() || entry.state.Complete() {
+		// A finished search leaves nothing to resume, even when files are missing
+		// from its answer. The next request searches again, so that it reads live
+		// bytes and can use the declaration index.
 		entry.reset("", nil)
 	}
 	if !entry.retained {
@@ -332,7 +333,7 @@ func logSymbolSearchDone(projectID string, result symbolsearch.Result, started t
 		"project_id", projectID,
 		"symbols", len(result.Symbols),
 		"limited", result.Limited,
-		"incomplete", result.Incomplete,
+		"incomplete", result.Incomplete(),
 		"passes", strings.Join(passes, " "),
 	)
 }
@@ -364,12 +365,13 @@ func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileSco
 			}
 		}
 	}
-	return func(ctx context.Context, roots []projectsource.DeclarationSearchRoot, query string, exact, caseSensitive bool) ([]symbolsearch.IndexedDeclaration, bool, error) {
+	return func(ctx context.Context, roots []projectsource.DeclarationSearchRoot, query string, exact, caseSensitive bool) (symbolsearch.IndexedDeclarations, bool, error) {
+		var found symbolsearch.IndexedDeclarations
 		trees := sourcecatalog.Process().Trees
 		if trees == nil {
-			return nil, false, nil
+			return found, false, nil
 		}
-		var out []symbolsearch.IndexedDeclaration
+		skipped := map[projectsource.DeclarationFileKey]string{}
 		for _, root := range roots {
 			catRoot := sourcecatalog.Root{ID: root.ID, Path: root.Path}
 			q := sourcecatalog.DeclarationQuery{
@@ -389,16 +391,23 @@ func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileSco
 			}
 			res, err := trees.EnumerateDeclarations(ctx, q)
 			if err != nil {
-				return nil, false, err
+				return found, false, err
 			}
-			if res.Incomplete {
-				if onColdRoot != nil && !slices.Contains(res.IncompleteReasons, "warm_only_warming") {
+			if res.Unscanned {
+				// Scanning again helps neither a running scan nor an unproven folder.
+				if onColdRoot != nil && !slices.Contains(res.IncompleteReasons, declindex.ReasonWarming) && !slices.Contains(res.IncompleteReasons, declindex.ReasonUnproven) {
 					onColdRoot(catRoot)
 				}
-				return nil, false, nil
+				return found, false, nil
+			}
+			if res.Retry && onColdRoot != nil {
+				onColdRoot(catRoot)
+			}
+			for _, file := range res.Errors {
+				skipped[projectsource.DeclarationFileKey{RootID: root.ID, Path: file.Path}] = file.Error
 			}
 			for _, row := range res.Rows {
-				out = append(out, symbolsearch.IndexedDeclaration{
+				found.Rows = append(found.Rows, symbolsearch.IndexedDeclaration{
 					RootID:      root.ID,
 					Path:        row.Path,
 					Line:        row.Line,
@@ -408,6 +417,9 @@ func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileSco
 				})
 			}
 		}
-		return out, true, nil
+		if len(skipped) > 0 {
+			found.Coverage.Gaps = []projectsource.DeclarationGap{projectsource.SkippedFilesGap(skipped)}
+		}
+		return found, true, nil
 	}
 }

@@ -1,25 +1,23 @@
-import type { LocalDataBucketId } from "../../api/types.ts";
+import type { LocalDataBucketId, LocalDataBucketStatus } from "../../api/types.ts";
 import { formatBytes } from "../../format/format-bytes.ts";
 
 /** Advanced → Cache copy; it never names the engine. */
 export const CACHE_SETTINGS_COPY = {
   intro:
-    "Clear caches and session work areas on this device. Chats, API keys, projects, and project overlays are not removed.",
+    "Clear caches and saved work on this device. Chats, API keys, projects, and project overlays are not removed.",
   loadError: "Could not load cache status.",
   clearError: "Could not clear cache.",
   clearing: "Clearing…",
   cleared: "Cleared",
   clearAction: "Clear",
   clearAll: "Clear all",
-  clearAllLabel: "Clear all rebuildable data",
-  clearAllHint: "Removes every cache and session work area listed above.",
-  clearAllConfirmTitle: "Clear all rebuildable data",
-  clearBucketTitle: "Clear cache",
+  clearAllLabel: "Clear all caches and saved work",
+  clearAllHint: "Clears everything listed above.",
   cancel: "Cancel",
   empty: "Empty",
   present: "Present",
   connectHint: "Connect to the backend to manage cache.",
-  unknownBucketLabel: "Cache",
+  unknownBucketLabel: "Other data",
   durableKeepNote: "Chats, keys, and projects are kept.",
 } as const;
 
@@ -33,12 +31,12 @@ const KNOWN_BUCKET_COPY: Record<LocalDataBucketId, BucketCopy> = {
   },
   source_observations: {
     label: "Project file observations",
-    hint: "Rebuildable file timestamps and digests used to accelerate project refresh.",
+    hint: "File timestamps and digests used to accelerate project refresh.",
     clearLabel: "Clear project file observations",
   },
   source_catalog: {
     label: "Project file index",
-    hint: "Rebuildable file tree, search, and file picker data. Open views keep the data they need until closed. Repository files are kept.",
+    hint: "File tree, search, and file picker data. Open views keep the data they need until closed. Repository files are kept.",
     clearLabel: "Clear project file index",
   },
   fetch_cache: {
@@ -83,20 +81,28 @@ const KNOWN_BUCKET_COPY: Record<LocalDataBucketId, BucketCopy> = {
   },
   worker_branches: {
     label: "Worker branches",
-    hint: "Working copies kept for completed worker changes awaiting review. Cleared copies are rebuilt when needed; running work is kept.",
+    hint: "Working copies kept for completed worker changes awaiting review. Running work is kept.",
     clearLabel: "Clear worker branches",
   },
   session_scratch: {
-    label: "Session work areas",
-    hint: "Deletes scratch files and saved SQL investigations. Clearing in the running app also removes idle chats’ command output copies. Running chats are kept. Deleted files can’t be restored.",
-    clearLabel: "Clear session work areas",
+    label: "Chat work files",
+    hint: "Scratch files and command output copies. Running chats are kept.",
+    clearLabel: "Clear chat work files",
+  },
+  investigations: {
+    label: "Saved SQL investigations",
+    hint: "Tables and views saved in chats. Running chats are kept.",
+    clearLabel: "Clear saved SQL investigations",
   },
 };
 
+export function isCacheBucket(id: string): id is LocalDataBucketId {
+  return Object.hasOwn(KNOWN_BUCKET_COPY, id);
+}
+
 /** Label/hint for a host bucket id. Unknown ids get a generic label (no path). */
 export function cacheBucketCopy(id: string): BucketCopy {
-  const known = KNOWN_BUCKET_COPY[id as LocalDataBucketId];
-  if (known) return known;
+  if (isCacheBucket(id)) return KNOWN_BUCKET_COPY[id];
   return {
     label: CACHE_SETTINGS_COPY.unknownBucketLabel,
     hint: id,
@@ -104,17 +110,24 @@ export function cacheBucketCopy(id: string): BucketCopy {
   };
 }
 
-export function cacheClearBucketConfirm(id: string): string {
-  const { label } = cacheBucketCopy(id);
-  return `Clear “${label}”? ${CACHE_SETTINGS_COPY.durableKeepNote} It can be rebuilt later.`;
+type ClearTarget = Pick<LocalDataBucketStatus, "id" | "rebuildable">;
+
+export function cacheClearBucketConfirm(bucket: ClearTarget): string {
+  const after = bucket.rebuildable ? "This can be rebuilt later." : "This can’t be rebuilt.";
+  return `Clear “${cacheBucketCopy(bucket.id).label}”? ${CACHE_SETTINGS_COPY.durableKeepNote} ${after}`;
 }
 
-export function cacheClearAllConfirm(labels: string[]): string {
-  const list =
-    labels.length === 0
-      ? "all rebuildable buckets"
-      : labels.map((l) => `• ${l}`).join("\n");
-  return `Clear all caches and session work areas?\n\n${list}\n\n${CACHE_SETTINGS_COPY.durableKeepNote}`;
+export function cacheClearAllConfirm(buckets: readonly ClearTarget[]): string {
+  const section = (heading: string, rebuildable: boolean) => {
+    const labels = buckets.filter((b) => b.rebuildable === rebuildable).map((b) => `• ${cacheBucketCopy(b.id).label}`);
+    return labels.length > 0 ? [heading, ...labels].join("\n") : "";
+  };
+  return [
+    `${CACHE_SETTINGS_COPY.clearAllLabel}?`,
+    section("Can be rebuilt later:", true),
+    section("Can’t be rebuilt:", false),
+    CACHE_SETTINGS_COPY.durableKeepNote,
+  ].filter(Boolean).join("\n\n");
 }
 
 export function cachePresenceLabel(

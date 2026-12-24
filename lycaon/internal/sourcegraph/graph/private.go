@@ -16,14 +16,13 @@ func (q *selection) privateTarget(a *analysis, b binding) bool {
 	if owner <= 0 || d.unit.nodes[owner].Kind != "class_declaration" || d.unit.nodes[owner].Parent != 0 || !d.decls[b.index].static {
 		return false
 	}
-	name := d.unit.declarationName(b.index)
-	if name <= 0 || d.unit.nodes[name].Start < d.unit.nodes[b.index].Start || !has(d.unit.text[d.unit.nodes[b.index].Start:d.unit.nodes[name].Start], "private") {
+	if start := d.unit.nodes[b.index].Start; b.at.node == 0 || b.at.start < start || !has(d.unit.text[start:b.at.start], "private") {
 		return false
 	}
 	if len(d.symbols[symbol{owner, b.name}]) != 1 {
 		return false
 	}
-	proven := map[int]bool{name: true}
+	proven := map[int]bool{b.at.node: true}
 	for id, target := range q.calls {
 		if target.id() != b.id() {
 			continue

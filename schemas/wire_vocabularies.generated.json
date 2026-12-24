@@ -1739,7 +1739,8 @@
         "extension_cache",
         "debug_logs",
         "scan_scratch",
-        "session_scratch"
+        "session_scratch",
+        "investigations"
       ]
     },
     "HomeStartDisposition": {
@@ -2101,8 +2102,24 @@
         "debug_logs",
         "scan_scratch",
         "worker_branches",
-        "session_scratch"
-      ]
+        "session_scratch",
+        "investigations"
+      ],
+      "groups": {
+        "rebuildable": [
+          "web_index",
+          "source_observations",
+          "source_catalog",
+          "fetch_cache",
+          "osv_cache",
+          "modelfeed",
+          "pricing_cache",
+          "browser_cache",
+          "extension_cache",
+          "scan_scratch",
+          "worker_branches"
+        ]
+      }
     },
     "LocalModelSelectionState": {
       "values": [
@@ -3301,7 +3318,7 @@
         "ambiguous_import",
         "ambiguous_module",
         "origin_left_out",
-        "outside_scope",
+        "parse_recovery",
         "conflicting_export",
         "reexport_limit",
         "unproven_submodule",
@@ -3309,6 +3326,8 @@
         "static_member",
         "template_scope",
         "constructor_call",
+        "undeclared_macro",
+        "undeclared_event",
         "unknown_callable",
         "ambiguous_target",
         "candidate_overflow",

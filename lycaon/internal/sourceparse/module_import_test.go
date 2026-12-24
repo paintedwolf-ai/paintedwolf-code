@@ -130,7 +130,7 @@ func importBinds(t *testing.T, m grammar.ImportForm) bool {
 	return false
 }
 
-// diagnostics columns are (reason, stage, relation, lang, path, line, col, id, detail).
+// diagnostics columns are (reason, stage, relation, lang, path, line, col, id, detail, sites).
 // Compare every catalogued import form's file-wide partial_provider imports gap
 // count against its true import-free baseline from the catalog, with zero
 // language-list or unbound-form exemptions.
@@ -909,4 +909,33 @@ func applyRenameHunks(t *testing.T, w workspace, hunks []relation.Hunk) workspac
 		out[p] = b.String()
 	}
 	return out
+}
+
+// A path that names a module names it whatever is known of the file, so an
+// import never falls back to a member of the module above.
+func TestImportSaysWhatIsKnownOfItsModule(t *testing.T) {
+	t.Parallel()
+	cols := schemaCols(t, "imports")
+	for ext, text := range map[string]string{".rs": "pub fn f() {}\n", ".cairo": "pub fn f() {}\n"} {
+		for resolution, module := range map[string]workspace{
+			"resolved":   {"src/a/b" + ext: text},
+			"ambiguous":  {"src/a/b" + ext: text, "src/a/b/mod" + ext: text},
+			"unresolved": {"src/a/b" + ext: text + "use crate::) ] = } ;\n"},
+		} {
+			t.Run(resolution+ext, func(t *testing.T) {
+				t.Parallel()
+				files := maps.Clone(module)
+				files["src/lib"+ext] = "mod a;\nmod user;\n"
+				files["src/a"+ext] = "pub mod b;\n"
+				files["src/user"+ext] = "use crate::a::b;\nfn g() { b::f(); }\n"
+				rows := loadTables(t, files, "imports").Tables["imports"]
+				if len(rows) != 1 {
+					t.Fatalf("imports are %v", rows)
+				}
+				if name, got := reqString(t, rows[0], cols, "module"), reqString(t, rows[0], cols, "resolution"); name != "src.a.b" || got != resolution {
+					t.Errorf("module %q is %s, want src.a.b %s", name, got, resolution)
+				}
+			})
+		}
+	}
 }

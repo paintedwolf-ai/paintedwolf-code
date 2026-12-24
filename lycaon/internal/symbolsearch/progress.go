@@ -18,11 +18,18 @@ type Progress struct {
 	phase         int
 	pending       []projectsource.DeclarationSearchHit
 	discoveryDone bool
+	live          bool // the inventory ran out of time for this query
 	matches       []Match
 	fileDigests   map[projectsource.DeclarationFileKey]string
 	gaps          []projectsource.DeclarationGap
 	discoveryGaps []projectsource.DeclarationGap
+	// skipped says what is wrong with the files whose declarations are not all
+	// known. Both passes can meet one.
+	skipped map[projectsource.DeclarationFileKey]string
 }
+
+// Complete reports whether every pass has finished.
+func (p *Progress) Complete() bool { return p != nil && p.phase >= 2 }
 
 // RetainedFileDigests returns the raw content SHA-256 digests observed at the
 // exact source reads that produced the currently retained matches.
@@ -128,7 +135,6 @@ func (r *symbolSearchRun) advance(ctx context.Context, query string, limit int, 
 					r.coverage.Gaps = mergeDeclarationGap(r.coverage.Gaps, gap)
 				}
 				r.coverage.Gaps = append(r.coverage.Gaps, state.discoveryGaps...)
-				r.incomplete = r.coverage.Incomplete()
 				return true, nil
 			}
 			match, pattern = projectsource.DeclarationMatchRegexp, hump
@@ -191,14 +197,18 @@ func (r *symbolSearchRun) advance(ctx context.Context, query string, limit int, 
 		r.coverage.Gaps = mergeDeclarationGap(r.coverage.Gaps, projectsource.DeclarationGap{Reason: projectsource.DeclarationTimeBudget})
 	}
 	if state.phase < 2 {
-		reason := projectsource.DeclarationPending
-		if !resume {
-			reason = projectsource.DeclarationSymbolBudget
-		}
-		r.coverage.Gaps = mergeDeclarationGap(r.coverage.Gaps, projectsource.DeclarationGap{Reason: reason})
+		r.coverage.Gaps = mergeDeclarationGap(r.coverage.Gaps, unfinishedGap(resume))
 	}
-	r.incomplete = r.coverage.Incomplete()
 	return false, nil
+}
+
+// unfinishedGap is the gap left when time ran out: pending when another request
+// can resume the search, otherwise a spent budget.
+func unfinishedGap(resume bool) projectsource.DeclarationGap {
+	if resume {
+		return projectsource.DeclarationGap{Reason: projectsource.DeclarationPending}
+	}
+	return projectsource.DeclarationGap{Reason: projectsource.DeclarationSymbolBudget}
 }
 
 func (r *symbolSearchRun) discoveryRoots() []projectsource.DeclarationSearchRoot {
@@ -216,7 +226,7 @@ func (r *symbolSearchRun) outlinePending(ctx context.Context, state *Progress) {
 		if r.filesLeft <= 0 || ctx.Err() != nil {
 			break
 		}
-		symbols, content, digest, ok := projectsource.ReadSourceDeclarationsVersioned(ctx, r.p, file.RootID, file.Path)
+		found := projectsource.ReadSourceDeclarations(ctx, r.p, file.RootID, file.Path)
 		if ctx.Err() != nil {
 			break
 		}
@@ -226,23 +236,22 @@ func (r *symbolSearchRun) outlinePending(ctx context.Context, state *Progress) {
 		if n := len(r.passes); n > 0 {
 			r.passes[n-1].Files++
 		}
-		if !ok {
-			count := 1
-			for _, gap := range state.gaps {
-				if gap.Reason == projectsource.DeclarationFilesSkipped {
-					count += gap.Count
-				}
+		if found.Problem != "" {
+			if state.skipped == nil {
+				state.skipped = map[projectsource.DeclarationFileKey]string{}
 			}
-			state.gaps = mergeDeclarationGap(state.gaps, projectsource.DeclarationGap{Reason: projectsource.DeclarationFilesSkipped, Count: count})
-			continue
+			state.skipped[key] = found.Problem
 		}
-		picked := r.pick(file, symbols, content)
+		picked := r.pick(file, found.Symbols, found.Content)
 		if len(picked) > 0 {
-			r.fileDigests[key] = digest
+			r.fileDigests[key] = found.SHA256
 			r.matches = append(r.matches, picked...)
 			// Keep only the strongest results plus one probe, independent of tree size.
 			r.trimMatches()
 		}
+	}
+	if len(state.skipped) > 0 {
+		state.gaps = mergeDeclarationGap(state.gaps, projectsource.SkippedFilesGap(state.skipped))
 	}
 	pending := state.pending[:0]
 	for _, hit := range state.pending {
@@ -304,7 +313,9 @@ func (r *symbolSearchRun) saveProgress(state *Progress) {
 func mergeDeclarationGap(gaps []projectsource.DeclarationGap, gap projectsource.DeclarationGap) []projectsource.DeclarationGap {
 	for i := range gaps {
 		if gaps[i].Reason == gap.Reason {
-			gaps[i].Count = max(gaps[i].Count, gap.Count)
+			if gap.Count > gaps[i].Count {
+				gaps[i].Count, gaps[i].Message = gap.Count, gap.Message
+			}
 			return gaps
 		}
 	}

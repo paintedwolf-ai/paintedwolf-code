@@ -1,0 +1,371 @@
+### apex D.cls
+public class DeclClass {
+  public DeclClass() { callFn(); }
+  public void declMethod() { this.callMember(); new CallType(); }
+  interface DeclInterface { void declAbstract(); }
+  enum DeclEnum { X }
+}
+### bash d.sh
+decl_fn() { call_fn; }
+function decl_other { call_other 1; }
+### c d.c
+#define DECL_CONST 1
+#define DECL_MACRO(x) (x)
+struct decl_struct { int x; };
+union decl_union { int x; };
+enum decl_enum { X };
+typedef int decl_type;
+int decl_fn(void) { return call_fn(1); }
+int *decl_pointer(void) { p->call_member(2); return 0; }
+### c_sharp d.cs
+namespace DeclSpace {
+  delegate void DeclDelegate();
+  interface DeclInterface { void DeclAbstract(); }
+  struct DeclStruct { int x; }
+  record DeclRecord(int X);
+  record struct DeclRecordStruct(int X);
+  enum DeclEnum { X }
+  class DeclClass<T> {
+    int DeclProperty { get; set; }
+    DeclClass() { CallFn(); }
+    void DeclMethod() {
+      void DeclLocal() { CallLocal(); }
+      a.CallMember(); a?.CallMaybe(); CallGeneric<int>(); a.CallMemberGeneric<int>(); new CallType();
+    }
+  }
+}
+### c_sharp split.cs
+public partial class DeclSplit : B {
+  void M() {
+#if X
+    if (a) { b(); }
+#else
+    if (c) { d(); }
+#endif
+    else { e(); }
+  }
+}
+### cairo d.cairo
+mod decl_mod {
+  struct DeclStruct { x: felt252 }
+  enum DeclEnum { X: felt252 }
+  trait DeclTrait { fn decl_abstract(); }
+  impl DeclImpl of T { fn decl_method() { call_fn(); } }
+  fn decl_fn() { a::call_path(); b.call_member(); }
+}
+### circom d.circom
+template DeclTemplate() { signal input a; }
+function declFn(x) { return callFn(x); }
+### clojure d.clj
+(ns decl-ns)
+(def decl-value 1)
+(defn decl-fn [x] (call-fn x))
+(defn- decl-private [x] (a/call-path x))
+(defmacro decl-macro [x] x)
+(defmulti decl-multi :k)
+(defprotocol DeclProtocol (m [this]))
+(defrecord DeclRecord [a])
+(deftype DeclType [a])
+### commonlisp d.lisp
+(defun decl-fn (x) (call-fn x))
+(defun decl-user (x) (pkg:call-exported x) (pkg::call-internal x))
+(defmacro decl-macro (x) x)
+(defgeneric decl-generic (x))
+(defmethod decl-method ((x t)) (call-other x))
+(defvar decl-var 1)
+(defparameter decl-param 1)
+(defconstant decl-const 1)
+(defclass decl-class () ())
+(defstruct decl-struct a)
+### cpp d.cpp
+#define DECL_MACRO(x) (x)
+namespace decl_space { int x; }
+namespace decl_outer::decl_inner { int x; }
+using decl_alias = int;
+typedef int decl_type;
+template <class T> concept decl_concept = true;
+union decl_union { int x; };
+enum class decl_enum { X };
+class decl_class { decl_class() { call_fn(); } ~decl_class() {} bool operator==(int) { return a.call_member(); } };
+struct decl_struct { };
+template <class T> T decl_template(T x) { return call_template<T>(x); }
+int A::decl_method() { return b::call_path(); }
+int **decl_double() { p->call_arrow(); return 0; }
+### dart d.dart
+typedef DeclAlias = int;
+class DeclClass { DeclClass(); DeclClass.declNamed(); void declMethod() { callFn(); a.callMember(); } int get declGetter => 1; set declSetter(int x) { } }
+abstract class DeclAbstract { void declAbstract(); }
+mixin DeclMixin { }
+enum DeclEnum { x }
+extension DeclExtension on int { }
+extension type DeclExtensionType(int i) { }
+void declFn() { }
+### dockerfile Dockerfile
+FROM image AS decl_stage
+### elixir d.ex
+defmodule DeclModule do
+  def decl_fn(x) do
+    call_fn(x)
+  end
+  defp decl_private(x), do: A.call_path(x)
+  defmacro decl_macro(x), do: x
+  defguard decl_guard(x) when x > 1
+end
+defprotocol DeclProtocol do
+  def decl_abstract(x)
+end
+### go d.go
+package p
+type DeclStruct struct{}
+type DeclInterface interface{ DeclAbstract() }
+type DeclAlias = int
+type DeclGeneric[T any] struct{}
+const DeclConst = 1
+var DeclVar = 2
+func DeclFn[T any]() { callFn(); a.CallMember(); callGeneric[int]() }
+func (DeclStruct) DeclMethod() {}
+### groovy d.groovy
+class DeclClass {
+  DeclClass() { }
+  def declMethod() { callFn(); a.callMember() }
+  void declTyped(int x) { }
+}
+def declFn() { callOther(1) }
+### hack d.hack
+namespace DeclSpace;
+type DeclAlias = int;
+newtype DeclNewtype = int;
+const int DECL_CONST = 1;
+function decl_fn(): void { call_fn(); $a->call_member(); A::call_static(); }
+interface DeclInterface { }
+trait DeclTrait { }
+enum DeclEnum: int { X = 1; }
+class DeclClass { public function declMethod(): void { new CallType(); } }
+### hcl d.tf
+variable "decl_var" { }
+resource "aws_instance" "decl_resource" { }
+module "decl_module" { }
+output "decl_output" { }
+locals { decl_local = 1 }
+### html d.html
+<h1>x</h1>
+<div id="decl_id"></div>
+### java D.java
+package p;
+interface DeclInterface { void declAbstract(); }
+@interface DeclAnnotation { int declElement(); }
+enum DeclEnum { X }
+record DeclRecord(int x) { DeclRecord { callCompact(); } }
+class DeclClass<T> {
+  DeclClass() { callFn(); }
+  void declMethod() { a.callMember(); new CallType(); new p.CallPath(); }
+}
+### javascript d.js
+function declFn() { callFn(); a.callMember(); a?.callMaybe(); new CallType(); callTagged`x`; }
+function* declGenerator() { }
+class DeclClass { declMethod() { this.#call(); } #hidden() { } declField = () => { callArrow(); }; static declStatic() { } }
+const DeclExpression = class { };
+const declArrow = () => { };
+const declFunction = function () { };
+### json d.json
+{"decl_key": 1, "a": {"decl_nested": 2}}
+### jsonnet d.jsonnet
+local declFn(x) = callFn(x);
+local declValue = 1;
+{ declField: a.callMember(1), declMethod(x): 1 }
+### julia d.jl
+module DeclModule
+abstract type DeclAbstract end
+primitive type DeclPrimitive 8 end
+struct DeclStruct
+  x
+end
+mutable struct DeclMutable{T} <: A
+  x
+end
+const DECL_CONST = 1
+macro decl_macro(x)
+  x
+end
+function decl_fn(x)
+  call_fn(x)
+  A.call_path(x)
+  @call_macro x
+end
+decl_short(x) = call_short(x)
+function Base.decl_method(x)
+  x
+end
+end
+### kotlin d.kt
+interface DeclInterface { fun declAbstract() }
+data class DeclData(val x: Int)
+class DeclEmpty
+open class DeclClass<T>(x: Int) : A() { fun declMethod() { callFn(); a.callMember(); a?.callMaybe() } }
+enum class DeclEnum { X }
+object DeclObject { }
+sealed interface DeclSealed
+annotation class DeclAnnotation
+typealias DeclAlias = Int
+fun <T> A.declExtension() { callGeneric<Int>() }
+val declValue = 1
+### lua d.lua
+function declFn() callFn() end
+local function declLocal() a.callMember() end
+function A.declField() end
+function A:declMethod() a:callMethod() end
+declAssigned = function() end
+local declValue = function() end
+local T = { declEntry = function() end }
+### move d.move
+module 0x1::decl_module {
+  const DECL_CONST: u64 = 1;
+  struct DeclStruct has key { x: u64 }
+  enum DeclEnum { X }
+  public fun decl_fn() { call_fn(); a::call_path(); }
+}
+### ocaml d.ml
+module DeclModule = struct end
+module type DECL_SIGNATURE = sig val x : int end
+type decl_type = int
+type decl_variant = A | B
+exception Decl_exception
+class decl_class = object method decl_method x = call_fn x end
+let decl_fn x = A.call_path x
+let decl_value = 1
+external decl_external : int -> int = "x"
+### perl d.pl
+package DeclPackage;
+use constant DECL_CONST => 1;
+sub decl_sub { call_fn(1); $a->call_member(); }
+class DeclClass { method decl_method { } }
+### php d.php
+<?php
+namespace DeclSpace;
+const DECL_CONST = 1;
+function decl_fn() { call_fn(); $a->call_member(); $a?->call_maybe(); A::call_static(); new CallType(); }
+interface DeclInterface { function declAbstract(); }
+trait DeclTrait { }
+enum DeclEnum { case DeclMember; }
+class DeclClass { const DECL_MEMBER = 1; function declMethod() { } }
+### powershell d.ps1
+function Decl-Fn { Call-Fn }
+filter Decl-Filter { }
+class DeclClass { [void] DeclMethod() { $a.CallMember() } DeclClass() { } }
+enum DeclEnum { X }
+### promql d.promql
+decl_metric{a="b"}
+### proto d.proto
+syntax = "proto3";
+package p;
+message DeclMessage { string decl_field = 1; map<string, int32> decl_map = 2; oneof decl_oneof { int32 decl_choice = 3; } message DeclNested { } }
+enum DeclEnum { X = 0; }
+service DeclService { rpc DeclRpc(A) returns (B); }
+### python d.py
+type DeclAlias = int
+def decl_fn():
+    call_fn()
+    a.call_member()
+async def decl_async():
+    pass
+class DeclClass:
+    def decl_method(self):
+        pass
+### ql d.ql
+module DeclModule { predicate declInner() { callFn() } }
+class DeclClass extends A { DeclClass() { any() } predicate declMember() { this.callMember() } int declResult() { result = callResult(1) } }
+predicate declPredicate(int x) { A::callPath(x) }
+newtype DeclNewtype = DeclBranch()
+### r d.r
+decl_fn <- function(x) { call_fn(x); pkg::call_path(x); a$call_member(x) }
+decl_equals = function(x) x
+decl_super <<- function(x) x
+### ruby d.rb
+module DeclModule
+  DECL_CONST = 1
+  class DeclClass
+    def decl_method
+      call_fn(1)
+      a.call_member
+      A.call_path(1)
+    end
+    def self.decl_singleton
+    end
+    def decl_predicate
+    end
+    def value=(x)
+    end
+  end
+  class A::DeclScoped
+  end
+end
+### rust d.rs
+mod decl_mod { }
+const DECL_CONST: i32 = 1;
+static DECL_STATIC: i32 = 1;
+type DeclAlias = i32;
+struct DeclStruct;
+struct DeclTuple(i32);
+enum DeclEnum { X }
+union DeclUnion { x: i32 }
+trait DeclTrait { type DeclAssociated; fn decl_abstract(); }
+macro_rules! decl_macro { () => { } }
+fn decl_fn() { call_fn(); a.call_member(); b::call_path(); call_generic::<i32>(); a.call_member_generic::<i32>(); call_macro!(1); c::call_path_macro!(1); }
+impl DeclStruct { fn decl_method() { } }
+### scala d.scala
+package object declPackage { }
+trait DeclTrait { def declAbstract(): Int }
+class DeclClass { def declMethod() = { callFn(); a.callMember(); new CallType() } }
+case class DeclCase(x: Int)
+object DeclObject { }
+enum DeclEnum { case X }
+type DeclAlias = Int
+val declValue = callGeneric[Int](1)
+### scheme d.scm
+(define (decl-fn x) (call-fn x))
+(define decl-value 1)
+(define-syntax decl-syntax (syntax-rules ()))
+(define-record-type decl-record (make x) pred)
+### solidity d.sol
+interface DeclInterface { function declAbstract() external; }
+library DeclLibrary { }
+struct DeclFree { uint x; }
+error DeclError();
+type DeclValue is uint;
+contract DeclContract {
+  struct DeclStruct { uint x; }
+  enum DeclEnum { X }
+  event DeclEvent();
+  modifier declModifier() { _; }
+  constructor() { callFn(); }
+  function declFn() public { a.callMember(); emit CallEvent(); }
+}
+function declTop() { }
+### swift d.swift
+typealias DeclAlias = Int
+protocol DeclProtocol { func declAbstract() }
+struct DeclStruct { func declMethod() { callFn(); a.callMember(); a?.callMaybe() } }
+class DeclClass { }
+actor DeclActor { }
+enum DeclEnum { case declMember }
+func declFn<T>() { }
+### typescript d.ts
+namespace DeclSpace { }
+type DeclAlias = number;
+interface DeclInterface { declSignature(): void }
+enum DeclEnum { X }
+const enum DeclConstEnum { X }
+abstract class DeclAbstract { abstract declAbstract(): void; }
+class DeclClass { declMethod() { callFn(); a.callMember(); a?.callMaybe(); new CallType(); callGeneric<number>(); } declField = () => { }; #hidden() { } }
+function declFn() { }
+function* declGenerator() { }
+declare function DeclAmbient(): void;
+const declArrow = () => { };
+### vue d.vue
+<template><decl-part></decl-part></template>
+### xml d.xml
+<DeclRoot><DeclChild/></DeclRoot>
+### yaml d.yaml
+decl_key: 1
+a:
+  decl_nested: 2

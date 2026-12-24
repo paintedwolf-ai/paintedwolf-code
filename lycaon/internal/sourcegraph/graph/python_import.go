@@ -20,12 +20,15 @@ const (
 )
 
 func (u *unit) pythonModule() pythonModule {
-	if u.file.Lang != "python" || u.malformed || !strings.HasSuffix(u.file.Path, ".py") ||
+	if u.file.Lang != "python" || !strings.HasSuffix(u.file.Path, ".py") ||
 		strings.Contains(strings.TrimSuffix(u.file.Path, ".py"), ".") {
 		return pythonUnknown
 	}
 	if !strings.HasSuffix(u.file.Path, "/__init__.py") {
 		return pythonSource
+	}
+	if u.malformed {
+		return pythonUnknown
 	}
 	for i := u.first[0]; i != 0; i = u.next[i] {
 		// A bare literal may be the direct child or the sole child of
@@ -108,7 +111,7 @@ func (d *document) fromChild(imp imported, i int, suffix string) (deferredRef, b
 	return deferredRef{
 		kind:     deferPythonChild,
 		lang:     "python",
-		module:   imp.module + "." + imp.name,
+		module:   imp.module.member(imp.name),
 		name:     suffix,
 		relative: rel,
 	}, true
@@ -198,8 +201,12 @@ func (u *unit) pythonTarget(i int) bool {
 // tree references. Rebind these facts when constructing each snapshot.
 type pythonMutations map[string]bool
 
-func (p *pythonMutations) include(modules []string) {
-	for _, name := range modules {
+func (p *pythonMutations) include(l sourceLayout, f File, modules []moduleRef) {
+	for _, ref := range modules {
+		name, ok := l.place(f, ref)
+		if !ok {
+			continue
+		}
 		if *p == nil {
 			*p = pythonMutations{}
 		}
@@ -216,20 +223,15 @@ func (u *unit) mutatorArgument(i int) bool {
 	return call >= 0 && has("setattr delattr builtins.setattr builtins.delattr", u.name(u.field(call, "function")))
 }
 
-func (d *document) modifiedModules() []string {
+func (d *document) modifiedModules() []moduleRef {
 	if len(d.receivers) == 0 {
 		return nil
 	}
-	var names []string
+	var refs []moduleRef
 	for k, imp := range d.imports {
-		if !d.receivers[k.name] || imp.module == "" {
-			continue
+		if d.receivers[k.name] && imp.module.name != "" {
+			refs = append(refs, imp.module.member(imp.name))
 		}
-		name := strings.Clone(imp.module)
-		if imp.name != "" {
-			name += "." + imp.name
-		}
-		names = append(names, name)
 	}
-	return names
+	return refs
 }

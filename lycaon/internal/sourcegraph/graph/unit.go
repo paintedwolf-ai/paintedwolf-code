@@ -15,6 +15,8 @@ type unit struct {
 	first, next []int
 	decls       []Declaration
 	malformed   bool
+	damaged     bool // some node has damage
+	loss        *loss
 	gaps        []SyntaxGap
 	// scratch is the parse reservation that admitted this unit.
 	scratch int64
@@ -35,9 +37,15 @@ func compact(f File, src []byte, syn Syntax) (*unit, error) {
 		}
 		end = c.End
 	}
+	for _, span := range syn.Unread {
+		if span[0] < 0 || span[1] < span[0] || span[1] > len(src) {
+			return nil, ErrSyntax
+		}
+	}
 	u := &unit{comments: syn.Comments, file: f, text: string(src), nodes: syn.Nodes, first: make([]int, n), next: make([]int, n), decls: syn.Declarations, malformed: syn.Malformed, gaps: syn.Gaps}
 	for i := n - 1; i >= 0; i-- {
 		v := u.nodes[i]
+		u.damaged = u.damaged || v.Damage != 0
 		if v.Start < 0 || v.End > len(src) || v.Start > v.End || v.Kind == "" || v.Line < 1 || v.Column < 1 {
 			return nil, ErrSyntax
 		}
@@ -57,23 +65,17 @@ func compact(f File, src []byte, syn Syntax) (*unit, error) {
 		u.next[i] = u.first[v.Parent]
 		u.first[v.Parent] = i
 	}
-	u.generated = f.Generated || u.hasGeneratorDirective()
+	u.readLoss(syn.Unread)
+	u.generated = f.Generated || commentReader{u}.hasGeneratorDirective()
 	return u, nil
 }
 
-// RetainedBytes charges detached syntax only. Source data, navigation facts
-// and any host index are separate reservations.
-func (s Syntax) RetainedBytes() int64 {
-	n := int64(512 + cap(s.Comments)*32 + cap(s.Nodes)*80 + cap(s.Declarations)*48 + cap(s.Gaps)*32)
-	for _, d := range s.Declarations {
+func (u *unit) bytes() int64 {
+	n := int64(512 + cap(u.comments)*32 + cap(u.nodes)*80 + cap(u.decls)*48)
+	for _, d := range u.decls {
 		n += int64(len(d.Kind) + len(d.Name))
 	}
-	return n
-}
-
-func (u *unit) bytes() int64 {
-	s := Syntax{Comments: u.comments, Nodes: u.nodes, Declarations: u.decls}
-	return s.RetainedBytes() + int64(len(u.file.Path)+len(u.text)+len(u.first)*16)
+	return n + int64(len(u.file.Path)+len(u.text)+len(u.first)*16) + u.loss.bytes()
 }
 
 func (u *unit) raw(i int) string {
@@ -108,5 +110,7 @@ func (u *unit) name(i int) string {
 	if len(text) > 1024 {
 		return ""
 	}
-	return strings.Trim(text, " `'\"\t\n")
+	return unquoted(text)
 }
+
+func unquoted(name string) string { return strings.Trim(name, " `'\"\t\n") }

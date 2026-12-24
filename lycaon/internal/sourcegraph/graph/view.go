@@ -5,16 +5,19 @@ import (
 	"context"
 	"errors"
 
+	"github.com/lycaon/lycaon/internal/callform"
+	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/tsparse"
 )
 
 const (
 	MaxFiles       = 50000
-	MaxFileBytes   = tsparse.MaxSourceBytes
+	MaxFileBytes   = tsparse.MaxAnalysisBytes
 	MaxHeaderBytes = 64 << 10
 	MaxNodes       = 200000
 	MaxCandidates  = 64
-	MaxWorkers     = 4
+	MaxWorkers     = tsparse.MaxAnalysisFiles
 )
 
 var (
@@ -78,6 +81,15 @@ func validateFile(ctx context.Context, v View, f File) error {
 	return v.Validate(ctx)
 }
 
+// FactView keeps what each file says by itself. ReadFacts gives read the files
+// that a listing holds and one state of what is stored of them. It can call
+// read twice, and only the last call counts. It reports false when the stored
+// facts cannot answer the question.
+type FactView interface {
+	View
+	ReadFacts(ctx context.Context, q relation.Question, read func(files []File, partial bool, facts *filefacts.Reader) error) (bool, error)
+}
+
 // History supplies an independently authorized base without changing live scope.
 type History interface {
 	Base(context.Context) (View, error)
@@ -100,7 +112,9 @@ type Syntax struct {
 	Nodes        []Node
 	Declarations []Declaration
 	Malformed    bool
-	Gaps         []SyntaxGap
+	// Unread are the byte ranges of faults that no error node holds.
+	Unread [][2]int
+	Gaps   []SyntaxGap
 }
 
 // SyntaxGap is an embedded region without nodes. The rest of the file is read.
@@ -114,6 +128,7 @@ type Node struct {
 	Kind, Field        string
 	Start, End, Parent int
 	Line, Column       int
+	Damage             callform.Damage
 }
 
 // Declaration captures a host definition tag sharing the same parse.

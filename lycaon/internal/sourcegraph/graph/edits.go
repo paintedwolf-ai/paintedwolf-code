@@ -19,12 +19,11 @@ func identifier(s string) bool {
 	return true
 }
 
-func (q *selection) edit(d *document, index int, original, next, evidence string) bool {
-	if len(q.hunks) >= 4096 || index <= 0 || d.unit.generated || d.unit.raw(index) != original || original == next || !identifier(next) {
+func (q *selection) edit(d *document, at place, original, next, evidence string) bool {
+	if len(q.hunks) >= 4096 || at.node == 0 || d.unit.generated || d.unit.text[at.start:at.end] != original || original == next || !identifier(next) {
 		return false
 	}
-	n := d.unit.nodes[index]
-	q.hunks = append(q.hunks, relation.Hunk{Path: d.unit.file.Path, EvidenceID: evidence, Original: original, Replacement: next, Digest: d.unit.file.Digest, Start: n.Start, End: n.End})
+	q.hunks = append(q.hunks, relation.Hunk{Path: d.unit.file.Path, EvidenceID: evidence, Original: original, Replacement: next, Digest: d.unit.file.Digest, Start: at.start, End: at.end})
 	return true
 }
 
@@ -51,11 +50,10 @@ func (q *selection) rename(a *analysis, req relation.Rename) bool {
 		return false
 	}
 	spans := map[location]string{}
-	name := b.doc.unit.declarationName(b.index)
-	if name <= 0 || b.doc.unit.raw(name) != b.name {
+	if b.at.node == 0 {
 		return false
 	}
-	spans[location{b.doc.unit.file.Path, name}] = b.id()
+	spans[location{b.doc.unit.file.Path, b.at.node}] = b.id()
 	for site, target := range q.calls {
 		if target.id() != b.id() {
 			continue
@@ -102,7 +100,7 @@ func (q *selection) rename(a *analysis, req relation.Rename) bool {
 				}
 				evidence = d.ids[i]
 			}
-			if !q.edit(d, i, b.name, req.NewName, evidence) {
+			if !q.edit(d, d.unit.whole(i), b.name, req.NewName, evidence) {
 				return false
 			}
 			delete(spans, key)
@@ -113,14 +111,15 @@ func (q *selection) rename(a *analysis, req relation.Rename) bool {
 }
 
 func importedAlias(d *document, site int, alias string, target binding) bool {
-	for owner := d.owner[site]; ; owner = d.owner[owner] {
-		if imp, ok := d.imports[symbol{owner, alias}]; ok {
-			return imp.name == target.name && len(imp.origins) == 1 && imp.origins[0].file == target.doc.unit.file.Path
-		}
-		if owner == 0 {
+	for f := range d.frames(site) {
+		if f.unsettled(alias) {
 			return false
 		}
+		if imp, ok := f.imported(alias); ok {
+			return imp.name == target.name && len(imp.origins) == 1 && imp.origins[0].file == target.doc.unit.file.Path
+		}
 	}
+	return false
 }
 
 func (d *document) importsDefinition(i int, target binding) bool {
@@ -200,7 +199,7 @@ func (q *selection) retarget(req relation.Retarget) bool {
 		return false
 	}
 	q.replace[site.location()] = next.location()
-	return q.edit(d, field, old.name, next.name, req.SiteID)
+	return q.edit(d, d.unit.whole(field), old.name, next.name, req.SiteID)
 }
 
 // Require identical declaration headers apart from the name, preserving
@@ -210,11 +209,11 @@ func (d *document) sameSignature(left, right int) bool {
 		return false
 	}
 	header := func(i int) (string, bool) {
-		name, body := d.unit.declarationName(i), d.unit.functionBody(i)
-		if name <= 0 || body <= 0 || d.unit.nodes[name].Start < d.unit.nodes[i].Start || d.unit.nodes[name].End > d.unit.nodes[body].Start {
+		name, body := d.definitions[i].at, d.unit.functionBody(i)
+		if name.node == 0 || body <= 0 || name.start < d.unit.nodes[i].Start || name.end > d.unit.nodes[body].Start {
 			return "", false
 		}
-		return strings.TrimSpace(d.unit.text[d.unit.nodes[i].Start:d.unit.nodes[name].Start] + "#" + d.unit.text[d.unit.nodes[name].End:d.unit.nodes[body].Start]), true
+		return strings.TrimSpace(d.unit.text[d.unit.nodes[i].Start:name.start] + "#" + d.unit.text[name.end:d.unit.nodes[body].Start]), true
 	}
 	before, ok := header(left)
 	after, valid := header(right)

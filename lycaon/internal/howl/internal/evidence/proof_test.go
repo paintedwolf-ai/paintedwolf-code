@@ -47,7 +47,7 @@ func TestNarrowingRequiresBoundCallColumn(t *testing.T) {
 		{"SELECT * FROM calls WHERE path LIKE 'v4/core/'", Scope{}},
 		{"SELECT * FROM calls WHERE path LIKE '%'", Scope{}},
 		{"SELECT * FROM calls WHERE path LIKE 'a%b%'", Scope{}},
-		{"SELECT * FROM calls WHERE path LIKE 'a_b%'", Scope{}},
+		{"SELECT * FROM calls WHERE path LIKE 'a_b%'", Scope{Prefix: "a_b"}},
 		{"SELECT * FROM calls WHERE path LIKE 'a\\%' ESCAPE '\\'", Scope{}},
 		{"SELECT * FROM calls WHERE path NOT LIKE 'a%'", Scope{}},
 		{"SELECT * FROM calls WHERE callee LIKE 'a%'", Scope{}},
@@ -71,7 +71,7 @@ func TestEvidence(t *testing.T) {
 	s := relation.Snapshot{ID: "x", Tables: map[string][][]any{
 		"coverage":         {{"file", "calls", int64(0), int64(1), nil}},
 		"unresolved_calls": {{"site", "caller", "f", "file", int64(1), int64(1), "ambiguous", int64(1)}},
-		"diagnostics":      {{"ambiguous", "resolution", "calls", "go", "file", nil, nil, "site", nil}},
+		"diagnostics":      {{"ambiguous", "resolution", "calls", "go", "file", nil, nil, "site", nil, int64(1)}},
 		"call_candidates":  {{"site", "b", "lexical"}},
 	}}
 	check := func(target string, partial bool) {
@@ -84,44 +84,53 @@ func TestEvidence(t *testing.T) {
 	check("a", false)
 	check("b", true)
 	check("", true)
+	candidates := s.Tables["call_candidates"]
 	s.Tables["call_candidates"] = nil
 	check("a", true)
-	s.Tables["unresolved_calls"][0][6] = "proven_empty"
-	check("a", false)
-	s.Tables["unresolved_calls"][0][7] = int64(0)
+	s.Tables["call_candidates"] = candidates
+	s.Tables["unresolved_calls"][0][columns().siteBounded] = int64(0)
 	check("a", true)
 	s.Tables["coverage"] = nil
 	check("a", true)
 }
 
-// The unresolved count is the call sites a calls read in that scope omits:
-// one per resolution diagnostic of an unresolved site, and one per site a
-// compact projection records without its identity.
+// The unresolved count is the call sites that may belong to the answer: one per
+// resolution diagnostic of an unresolved site, and one per site a compact
+// projection records without its identity. A site whose candidates are all
+// known and exclude the wanted callee is not one of them.
 func TestUnresolvedCountsSitesInScope(t *testing.T) {
 	site := func(id, caller, path, reason string) []any {
 		return []any{id, caller, "f", path, int64(1), int64(1), reason, int64(0)}
 	}
 	diagnostic := func(reason, path string, entity any) []any {
-		return []any{reason, "resolution", "calls", "python", path, nil, nil, entity, nil}
+		return []any{reason, "resolution", "calls", "python", path, nil, nil, entity, nil, int64(1)}
 	}
+	bounded := site("s4", "c4", "e.py", "ambiguous_target")
+	bounded[7] = int64(1)
 	s := relation.Snapshot{ID: "x", Tables: map[string][][]any{
-		"unresolved_calls": {site("s1", "c1", "a.py", "dynamic_receiver"), site("s2", "c2", "a.py", "shadowed_binding"), site("s3", "c1", "b.py", "unresolved_target")},
+		"call_candidates":  {{"s4", "t1", "lexical_binding"}, {"s4", "t2", "lexical_binding"}},
+		"unresolved_calls": {bounded, site("s1", "c1", "a.py", "dynamic_receiver"), site("s2", "c2", "a.py", "shadowed_binding"), site("s3", "c1", "b.py", "unresolved_target")},
 		"diagnostics": {
 			diagnostic("dynamic_receiver", "a.py", "s1"), diagnostic("shadowed_binding", "a.py", "s2"), diagnostic("unresolved_target", "b.py", "s3"),
+			diagnostic("ambiguous_target", "e.py", "s4"),
 			// A gap on a resolved site and a gap on another relation omit no site.
 			diagnostic("unknown_result_use", "a.py", "resolved"),
-			{"dynamic_receiver", "resolution", "refs", "python", "a.py", nil, nil, "s1", nil},
-			diagnostic("dynamic_receiver", "c.py", nil), diagnostic("import_binding", "c.py", nil),
+			{"dynamic_receiver", "resolution", "refs", "python", "a.py", nil, nil, "s1", nil, int64(1)},
+			diagnostic("dynamic_receiver", "c.py", nil), {"import_binding", "resolution", "calls", "python", "c.py", nil, nil, nil, nil, int64(3)},
 		},
 	}}
 	for _, tc := range []struct {
 		scope Scope
 		want  int64
 	}{
-		{Scope{}, 5},
+		{Scope{}, 8},
+		{Scope{CalleeID: "t1"}, 8},
+		{Scope{CalleeID: "t3"}, 7},
+		{Scope{Path: "e.py", CalleeID: "t2"}, 1},
+		{Scope{Path: "e.py", CalleeID: "t3"}, 0},
 		{Scope{Path: "a.py"}, 2},
 		{Scope{Path: "a.py", CallerID: "c1"}, 1},
-		{Scope{Path: "c.py"}, 2},
+		{Scope{Path: "c.py"}, 4},
 		{Scope{Path: "d.py"}, 0},
 	} {
 		if got := Unresolved(s, tc.scope); got != tc.want {
@@ -134,12 +143,12 @@ func TestUnresolvedCountsSitesInScope(t *testing.T) {
 // number of relations they were left out of, and only within a path scope.
 func TestLimitedFilesCountsEachOmittedFileInScope(t *testing.T) {
 	gap := func(reason, rel, path string) []any {
-		return []any{reason, "parse", rel, "go", path, nil, nil, nil, nil}
+		return []any{reason, "parse", rel, "go", path, nil, nil, nil, nil, int64(1)}
 	}
 	s := relation.Snapshot{ID: "x", Tables: map[string][][]any{"diagnostics": {
 		gap("resource_limit", "calls", "a.go"), gap("resource_limit", "definitions", "a.go"),
 		gap("resource_limit", "calls", "b.go"), gap("parse_error", "calls", "c.go"),
-		{"inventory_partial", "inventory", "files", nil, nil, nil, nil, nil, nil},
+		{"inventory_partial", "inventory", "files", nil, nil, nil, nil, nil, nil, int64(1)},
 	}}}
 	for _, tc := range []struct {
 		scope Scope

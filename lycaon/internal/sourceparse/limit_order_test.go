@@ -2,6 +2,7 @@ package sourceparse
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -10,7 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
@@ -63,13 +64,21 @@ func (s *sizes) Reserve(ctx context.Context, root string, n int64) (func(), erro
 
 func openSession(t *testing.T, w workspace) *session {
 	t.Helper()
+	return openSessionOver(t, 0, func(key string) graph.View { return leased{w, key, 1} })
+}
+
+// openSessionOver is openSession over any view. With maxFiles above zero, a
+// listing holds no more files.
+func openSessionOver(t *testing.T, maxFiles int, view func(key string) graph.View) *session {
+	t.Helper()
 	s := &session{t: t, cache: graph.NewCacheWithBudget(&capped{limit: 1 << 40}), parser: New()}
 	r := inventory{area.Inventory{Scope: area.Scope{Project: "app", Session: "session", Actor: "owner"}, Roots: []area.Root{{ID: "fixture", Label: "sample", Visible: true, Authority: "visible"}}}}
 	directory := area.NewDirectory(filepath.Join(t.TempDir(), "private"), func() error { t.Error("attempted persistence"); return graph.ErrRevoked })
 	f, err := directory.Capture(t.Context(), r, r.Scope)
 	testutil.FailErr(t, "capture inventory", err)
 	s.broker, err = f.StoredBroker("/db", false, func(ctx context.Context, key, id string) (relation.Source, io.Closer, error) {
-		src := graph.NewSourceWithBudget(s.cache, leased{w, key, 1}, s.parser, s.sizes)
+		src := graph.NewSourceWithBudget(s.cache, view(key), s.parser, s.sizes)
+		src.MaxFiles = cmp.Or(maxFiles, src.MaxFiles)
 		return src, src, nil
 	})
 	testutil.FailErr(t, "workspace broker", err)
@@ -106,12 +115,7 @@ func (s *session) run(limit int64, statements ...string) statement {
 	s.budget = &capped{limit: limit}
 	s.sizes = &sizes{account: s.budget, live: map[int64]int{}, seen: map[int64]int{}}
 	var out, diagnostics bytes.Buffer
-	// Drive the statement deadline from a manual clock so memory-budget
-	// narrowing does not race wall-clock parse speed under -race.
-	manualDeadline := func(time.Duration) (<-chan time.Time, func()) {
-		return make(chan time.Time), func() {}
-	}
-	res, err := shell.Run(s.t.Context(), shell.Invocation{Args: []string{"/db/sample.db", strings.Join(statements, mark)}, Stdout: &out, Stderr: &diagnostics, Broker: s.broker, Budget: s.budget, OperationID: "1", DeadlineAfter: manualDeadline})
+	res, err := shell.Run(s.t.Context(), shell.Invocation{Args: []string{"/db/sample.db", strings.Join(statements, mark)}, Stdout: &out, Stderr: &diagnostics, Broker: s.broker, Budget: s.budget, OperationID: "1"})
 	if s.budget.held != 0 {
 		s.t.Fatalf("invocation left %d bytes charged", s.budget.held)
 	}
@@ -138,6 +142,12 @@ func (s *session) run(limit int64, statements ...string) statement {
 		answer.rows = answer.perStatement[len(answer.perStatement)-1]
 	}
 	return answer
+}
+
+// offClock runs check on a clock that stands still while it works, so only
+// the memory account can stop a statement, never its wall deadline.
+func offClock(check func(*testing.T)) func(*testing.T) {
+	return func(t *testing.T) { synctest.Test(t, check) }
 }
 
 func project(lang, path, text string, files, repeat int) workspace {
@@ -275,7 +285,7 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 	const candidates = "SELECT count(*) FROM call_candidates;"
 	var narrowed, unscoped int
 	for _, s := range grammar.Samples {
-		t.Run(s.Lang, func(t *testing.T) {
+		t.Run(s.Lang, offClock(func(t *testing.T) {
 			w := project(s.Lang, s.Path, s.Text, files, 1)
 			probe := openSession(t, w)
 			defer probe.close()
@@ -347,53 +357,13 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 				last = kept
 				narrowed++
 			}
-		})
+		}))
 	}
 	if narrowed == 0 {
 		t.Error("no grammar narrowed calls to the files that fit")
 	}
 	if unscoped == 0 {
 		t.Error("no grammar left files out of call_candidates")
-	}
-}
-
-// A Python callee lookup over more source than any fixed summary total is
-// bounded by the invocation account alone. Each file's parse reservation
-// fills most of the summary stream's scratch window, so files are summarized
-// one at a time and the account's peak does not depend on scheduling. At
-// that measured need and above, the answer is complete; one byte below it a
-// file is left out at the resource limit or the statement stops, and the
-// account is never exceeded.
-func TestPythonSummariesAnswerAtTheirMeasuredNeed(t *testing.T) {
-	const files = 33
-	data := strings.Repeat("x", 800<<10)
-	w := workspace{"lib.py": "def f():\n    return 1\n"}
-	for i := range files {
-		w[fmt.Sprintf("m%02d.py", i)] = "from lib import f\ndef g():\n    return f()\nDATA = \"" + data + "\"\n"
-	}
-	const tally = "SELECT count(*), count(DISTINCT path) FROM calls WHERE callee='lib.f';"
-	want := []string{fmt.Sprintf("%d|%d", files, files)}
-	probe := openSession(t, w)
-	need := probe.run(1<<40, tally)
-	probe.close()
-	if need.kind != "" || need.status != 0 || !slices.Equal(need.rows, want) {
-		t.Fatalf("unbounded account answered %+v", need)
-	}
-	for _, limit := range []int64{need.peak - 1, need.peak, need.peak + 1} {
-		s := openSession(t, w)
-		got := s.run(limit, tally)
-		s.close()
-		switch {
-		case got.peak > limit:
-			t.Fatalf("limit %d: account held %d", limit, got.peak)
-		case limit >= need.peak:
-			if got.kind != "" || got.status != 0 || !slices.Equal(got.rows, want) {
-				t.Fatalf("limit %d at or above the measured need %d: %+v", limit, need.peak, got)
-			}
-		case got.kind == shell.BudgetExceeded:
-		case got.kind != "" || got.status != 3 || !got.incomplete || got.limitedFiles == 0:
-			t.Fatalf("limit %d below the measured need %d: %+v", limit, need.peak, got)
-		}
 	}
 }
 

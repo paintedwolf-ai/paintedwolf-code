@@ -254,10 +254,10 @@ bundled-or-absent rule ([dependencies](dependencies.md)).
 - **Closed wire enums:** edit `docs/openapi/vocab/<Enum>.yaml` →
   `./task codegen:wire-enums`, then bundle and generate as above. Never hand-write
   an `enum:` list or a constant block for a generated enum.
-- **Workspace database reference:** edit `schema.sql` in
-  [`howl/schema`](../lycaon/internal/howl/schema/README.md), or for the reasons
-  in `unresolved_calls` their vocabulary, `UnresolvedCallReason.yaml` →
-  `./task codegen:wire-enums` → `./task codegen:workspace-schema`.
+- **Workspace database reference:**
+  [`howl/schema`](../lycaon/internal/howl/schema/README.md) →
+  `./task codegen:workspace-schema`; for `UnresolvedCallReason.yaml`,
+  `codegen:wire-enums` first.
 - **Browser page driver:** edit `lycaon-den/src/platform/semantic-driver/` →
   `./task codegen:browser-driver`, and commit the generated bundle the host injects.
 

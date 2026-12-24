@@ -1,6 +1,6 @@
 // Package callform says which nodes that look like calls are calls. A grammar
 // can parse a special form, a binding or quoted data with the node kind of a
-// call. The source graph and the navigation notes both ask here.
+// call. Every reader of calls asks here.
 package callform
 
 import (
@@ -18,6 +18,39 @@ type Tree interface {
 	Text(i int) string
 }
 
+// The kinds of declaration that a call runs.
+const (
+	Function = "function"
+	Macro    = "macro"
+	Event    = "event"
+)
+
+// runs names, per grammar, the call nodes that never run a function.
+var runs = map[string]map[string]string{
+	"julia":    {"macrocall_expression": Macro},
+	"rust":     {"macro_invocation": Macro},
+	"solidity": {"emit_statement": Event},
+}
+
+// Runs is the kind of declaration that a call node of a grammar runs.
+func Runs(lang, node string) string {
+	if kind := runs[lang][node]; kind != "" {
+		return kind
+	}
+	return Function
+}
+
+// Apart reports a kind that has a call node of its own. Its names are apart
+// from those of functions. A C macro is called as a function is.
+func Apart(lang, kind string) bool {
+	for _, own := range runs[lang] {
+		if own == kind {
+			return true
+		}
+	}
+	return false
+}
+
 // special names, per grammar, the forms that parse as a call and are syntax.
 var special = map[string]string{
 	"clojure":    ". .. -> ->> and as-> binding case catch comment cond cond-> cond->> condp declare def definterface defmacro defmethod defmulti defn defn- defonce defprotocol defrecord deftype delay do doseq dosync dotimes doto extend-protocol extend-type finally fn for future if if-let if-not if-some import lazy-seq let letfn locking loop new ns or proxy quote recur reify set! some-> some->> throw try var when when-first when-let when-not when-some while with-open with-redefs",
@@ -31,7 +64,14 @@ var special = map[string]string{
 // Special lists a grammar's special forms.
 func Special(lang string) iter.Seq[string] { return strings.FieldsSeq(special[lang]) }
 
-func isSpecial(lang, name string) bool { return name != "" && has(special[lang], name) }
+func isSpecial(lang, name string) bool {
+	for form := range Special(lang) {
+		if form == name {
+			return true
+		}
+	}
+	return false
+}
 
 func has(list, name string) bool {
 	for item := range strings.FieldsSeq(list) {
@@ -44,7 +84,7 @@ func has(list, name string) bool {
 
 // Judges reports whether some call nodes of a grammar are not calls.
 func Judges(lang string) bool {
-	return special[lang] != "" || has("bash julia swift javascript typescript tsx", lang)
+	return special[lang] != "" || has("bash groovy julia ocaml swift javascript typescript tsx", lang)
 }
 
 // IsCall reports whether node i, which has a call's node kind, is a call.
@@ -53,8 +93,15 @@ func IsCall(lang string, t Tree, i int) bool {
 	switch lang {
 	case "bash":
 		return !arithmetic(t, i)
+	case "groovy":
+		// A class body holds only members, so this is a constructor's head.
+		body := t.Parent(i)
+		return body <= 0 || t.Kind(body) != "closure" || t.Parent(body) <= 0 || t.Kind(t.Parent(body)) != "class_definition"
 	case "julia":
 		return !juliaHead(t, i)
+	case "ocaml":
+		// A constructor builds a value.
+		return !has("constructor_path tag", t.Kind(first))
 	case "swift":
 		// The grammar can parse a trailing closure as a second call of the
 		// call it completes.
@@ -64,7 +111,7 @@ func IsCall(lang string, t Tree, i int) bool {
 		if first == 0 || Quoted(t, i) || RecursiveBinding(lang, t, i) || formSyntax(lang, t, i) {
 			return false
 		}
-		if !has("symbol sym_lit", t.Kind(first)) {
+		if !has("symbol sym_lit package_lit", t.Kind(first)) {
 			return computedHead(lang, t, i)
 		}
 		return !isSpecial(lang, Head(lang, t, i))
@@ -208,7 +255,10 @@ func Head(lang string, t Tree, list int) string {
 	}
 	head := t.Text(t.First(list))
 	if lang == "commonlisp" {
-		return strings.ToLower(head)
+		head = strings.ToLower(head)
+		for _, standard := range []string{"cl:", "common-lisp:"} {
+			head = strings.TrimPrefix(head, standard)
+		}
 	}
 	return head
 }

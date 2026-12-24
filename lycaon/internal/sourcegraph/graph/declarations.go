@@ -103,6 +103,10 @@ func (a *analysis) projectDeclarations(root string, u *unit, summary *declaratio
 		a.definition(nodeID(prefix, v.index, n), v.name, v.qualified, v.kind, u.file, n)
 	}
 }
+
+// anonymousName starts the name that a function without one is listed by.
+const anonymousName = "<anonymous@"
+
 func (a *analysis) definition(id, name, qualified, kind string, f File, n Node) {
 	a.emit("definitions", id, name, qualified, kind, f.Path, int64(n.Line), int64(n.Column), f.Lang)
 }

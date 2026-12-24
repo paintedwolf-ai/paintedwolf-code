@@ -24,7 +24,7 @@ type goFuncSlot struct {
 
 // extractDocNamespaces extracts the declared package/namespace name, all
 // package/static-container exports, and Go top-level function slots for one
-// non-malformed document. Shared by full analysis and file summarization.
+// document. Shared by the analysis and the stored facts.
 func extractDocNamespaces(d *document) (string, []packageExport, []goFuncSlot) {
 	pkg := ""
 	for i := d.unit.first[0]; i != 0; i = d.unit.next[i] {
@@ -89,6 +89,7 @@ func extractDocNamespaces(d *document) (string, []packageExport, []goFuncSlot) {
 	if has("kotlin scala php clojure hack scheme commonlisp", d.unit.file.Lang) {
 		add(pkg, 0)
 	}
+	d.namedExports(add)
 	for i := 1; i < len(d.unit.nodes); i++ {
 		b, ok := d.definitions[i]
 		if !ok || b.kind != "class" || d.owner[i] != 0 {
@@ -114,9 +115,6 @@ func (a *analysis) namespaces() {
 	a.goFunctions = map[goFunction][]decl{}
 	a.packages = map[namespace][]decl{}
 	for _, d := range a.docs {
-		if d.unit.malformed {
-			continue
-		}
 		pkg, pkgs, goFns := extractDocNamespaces(d)
 		if d.unit.file.Lang == "go" && pkg != "" {
 			d.packageName = pkg
@@ -132,27 +130,37 @@ func (a *analysis) namespaces() {
 	}
 }
 
-func (d *document) importOrigins(module string) ([]decl, certainty) {
-	if module == "" {
-		return nil, certain
+func (d *document) importOrigins(ref moduleRef) ([]decl, certainty, string) {
+	if local := d.localModule(ref); local != nil {
+		return local, certain, ""
 	}
-	if local := d.localModule(module); local != nil {
-		return local, certain
+	if d.analysis.alone {
+		return nil, certain, ""
+	}
+	module, _ := d.analysis.layout.place(d.unit.file, ref)
+	if module == "" {
+		return nil, certain, ""
 	}
 	lookup := d.analysis.origins.moduleOrigins
 	if d.provider.module.declared() {
 		lookup = d.analysis.origins.packageOrigins
 	}
-	matched, cert, _ := lookup(d.unit.file.Lang, module)
-	return matched, cert
+	return lookup(d.unit.file.Lang, module, "")
+}
+
+// namesModule reports whether a lookup found that a path names a module, even
+// when it cannot tell which file that is. The set that a lookup left out is "*"
+// when nothing is known of the module.
+func namesModule(matched []decl, cert certainty, leftOut string) bool {
+	return len(matched) > 0 || cert == uncertainAmbiguous || cert == uncertainLeftOut && leftOut != "*"
 }
 
 // localModule is the Rust module of that name written inline in this file.
-func (d *document) localModule(module string) []decl {
-	if d.unit.file.Lang != "rust" {
+func (d *document) localModule(ref moduleRef) []decl {
+	if d.unit.file.Lang != "rust" || ref.from != asWritten && !(ref.from == fromCrate && isCrateEntry(d.unit.file)) {
 		return nil
 	}
-	mods := d.symbols[symbol{0, module}]
+	mods := d.symbols[symbol{0, ref.name}]
 	if len(mods) != 1 || d.unit.nodes[mods[0].index].Kind != "mod_item" || d.unit.field(mods[0].index, "body") <= 0 {
 		return nil
 	}

@@ -12,7 +12,7 @@ type DatabaseBatch struct{ digest [32]byte }
 // BoundDatabaseBatch seals one reached execution and its already decoded argv.
 // Only the managed owner can issue this, after binding an authorized lease.
 func BoundDatabaseBatch(execution string, argv []string) DatabaseBatch {
-	if execution == "" || len(argv) < 3 || argv[0] != "sqlite3" {
+	if execution == "" || len(argv) < 3 || !IsSessionDatabaseCommand(argv[0]) {
 		return DatabaseBatch{}
 	}
 	h := sha256.New()
@@ -33,5 +33,5 @@ func BoundDatabaseBatch(execution string, argv []string) DatabaseBatch {
 
 // SessionDatabase reports proof only for the exact operation this batch reached.
 func (s ExecutionStage) SessionDatabase() bool {
-	return s.OperationID == "sqlite3" && s.DatabaseBatch != (DatabaseBatch{}) && s.DatabaseBatch == BoundDatabaseBatch(s.ExecutionID, s.Argv)
+	return IsSessionDatabaseCommand(s.OperationID) && s.DatabaseBatch != (DatabaseBatch{}) && s.DatabaseBatch == BoundDatabaseBatch(s.ExecutionID, s.Argv)
 }

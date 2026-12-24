@@ -110,8 +110,8 @@ func TestRootFileOpenerRevokedPermissionAndSameInodeEdit(t *testing.T) {
 			state:      DeclarationStateComplete,
 			openedInfo: permInfo,
 			readBytes:  int64(len(permContent)),
-		}, mgr.stampOf, maxDeclarationFileBytes)
-		if reason != "permission_denied" || !errors.Is(recErr, os.ErrPermission) {
+		}, mgr.stampOf)
+		if reason != ReasonPermissionDenied || !errors.Is(recErr, os.ErrPermission) {
 			t.Fatalf("recheckFileBeforePublish(chmod 0000) = (%q, %v), want (permission_denied, os.ErrPermission)", reason, recErr)
 		}
 	} else {
@@ -129,7 +129,7 @@ func TestRootFileOpenerRevokedPermissionAndSameInodeEdit(t *testing.T) {
 			state:      DeclarationStateComplete,
 			openedInfo: permInfo,
 			readBytes:  int64(len(permContent)),
-		}, mgr.stampOf, maxDeclarationFileBytes)
+		}, mgr.stampOf)
 		opener.beforeOpen = nil
 		if reason != "permission_denied" || !errors.Is(recErr, os.ErrPermission) {
 			t.Fatalf("recheckFileBeforePublish(injected permission) = (%q, %v), want (permission_denied, os.ErrPermission)", reason, recErr)
@@ -148,8 +148,8 @@ func TestRootFileOpenerRevokedPermissionAndSameInodeEdit(t *testing.T) {
 		state:      DeclarationStateComplete,
 		openedInfo: editInfo,
 		readBytes:  int64(len(editContent)),
-	}, mgr.stampOf, maxDeclarationFileBytes)
-	if reason != "concurrent_modification" || recErr == nil {
+	}, mgr.stampOf)
+	if reason != ReasonConcurrentModification || recErr == nil {
 		t.Fatalf("recheckFileBeforePublish(same-inode chtimes) = (%q, %v), want (concurrent_modification, non-nil)", reason, recErr)
 	}
 }
@@ -263,11 +263,11 @@ func TestRootFileOpenerParityAndFallbackModes(t *testing.T) {
 			// End-to-end scanOneFile + recheckFileBeforePublish under each mode.
 			mgr := NewManager(Host{})
 			ext := &testVersionedExtractor{version: "v1"}
-			u := scanOneFile(context.Background(), persistedRows{osRoot: osRoot, opener: tc.opener, stampOf: mgr.stampOf, floorOf: mgr.changeFloor, maxBytes: maxDeclarationFileBytes}, DiscoveredFile{Path: regRel}, ext, 1)
+			u := scanOneFile(context.Background(), persistedRows{osRoot: osRoot, opener: tc.opener, stampOf: mgr.stampOf, floorOf: mgr.changeFloor}, DiscoveredFile{Path: regRel}, ext, 1)
 			if u.state != DeclarationStateComplete || len(u.rows) != 1 || u.rows[0].Name != "Parity" {
 				t.Fatalf("scanOneFile(%s) = %+v", tc.name, u)
 			}
-			if reason, recErr := recheckFileBeforePublish(osRoot, tc.opener, u, mgr.stampOf, maxDeclarationFileBytes); reason != "" || recErr != nil {
+			if reason, recErr := recheckFileBeforePublish(osRoot, tc.opener, u, mgr.stampOf); reason != "" || recErr != nil {
 				t.Fatalf("recheckFileBeforePublish(%s) = (%q, %v), want (\"\", nil)", tc.name, reason, recErr)
 			}
 		})

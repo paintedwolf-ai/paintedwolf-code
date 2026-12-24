@@ -9,6 +9,10 @@ import (
 var semantic = []string{"nodes", "definitions", "refs", "imports", packageRelation, "calls", "unresolved_calls", "call_candidates", "parameters", "arguments", "returns", "edges"}
 var historical = []string{"comparison", "changes", "base_calls", "definition_pairs", "changed_values"}
 
+// diagnosticSites is the column that says how many call sites a diagnostic
+// stands for.
+const diagnosticSites = 9
+
 type scope struct{ path, relation string }
 type tally struct {
 	count   int64
@@ -16,27 +20,26 @@ type tally struct {
 }
 
 type analysis struct {
-	// prefix limits analysis to files a path LIKE prefix||'%' can match.
-	prefix   string
-	extIndex *summaryView
 	// room is what its statement had to leave free.
 	room         int64
-	navigation   *callIndex
 	writes       pythonMutations
 	requirements GoRequirements
 	origins      origins
 	leftOut      leftOutIndex
 	goFunctions  map[goFunction][]decl
 	incomplete   bool
-	packages     map[namespace][]decl
-	omissions    []omission
-	request      demand
-	rows         rows
-	counts       map[scope]tally
-	docs         []*document
-	docByPath    map[string]*document
-	modules      map[namespace][]*document
-	layout       sourceLayout
+	// alone marks the analysis of one file for its summary, which leaves every
+	// name that other files decide as it is written.
+	alone     bool
+	packages  map[namespace][]decl
+	omissions []omission
+	request   demand
+	rows      rows
+	counts    map[scope]tally
+	docs      []*document
+	docByPath map[string]*document
+	modules   map[namespace][]*document
+	layout    sourceLayout
 }
 
 func newAnalysis(r rows, request demand) *analysis {
@@ -60,13 +63,13 @@ func (a *analysis) files(files []File, partial bool) {
 	}
 	if partial {
 		a.incomplete = true
-		a.rows.add("diagnostics", "inventory_partial", "inventory", "files", nil, nil, nil, nil, nil, nil)
+		a.rows.add("diagnostics", "inventory_partial", "inventory", "files", nil, nil, nil, nil, nil, nil, int64(1))
 		a.omit(File{}, "inventory_partial")
 	}
 }
 
 func (a *analysis) omit(f File, reason string) {
-	a.omissions = append(a.omissions, omission{f, reason})
+	a.omissions = append(a.omissions, omission{file: f, reason: reason})
 	for _, r := range semantic {
 		a.gap(f, r, reason, "parse", nil, nil, nil)
 	}
@@ -89,7 +92,17 @@ func (a *analysis) gap(f File, rel, reason, stage string, line, col, id any) {
 	old := a.counts[k]
 	old.partial = true
 	a.counts[k] = old
-	a.rows.add("diagnostics", reason, stage, rel, nullable(f.Lang), nullable(f.Path), line, col, id, nil)
+	a.rows.add("diagnostics", reason, stage, rel, nullable(f.Lang), nullable(f.Path), line, col, id, nil, int64(1))
+}
+
+// partial reports whether any of the relations is incomplete for some path.
+func (a *analysis) partial(relations ...string) bool {
+	for k, c := range a.counts {
+		if c.partial && slices.Contains(relations, k.relation) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *analysis) finish() {

@@ -66,7 +66,7 @@ func TestRootFileOpenerAncestorAndLeafSymlinkRefused(t *testing.T) {
 
 	// scanOneFile must refuse both ancestor-symlink and leaf-symlink paths.
 	for _, rel := range []string{"link_in/a.go", "leaf_in.go", "link_out/secret.go", "leaf_out.go"} {
-		u := scanOneFile(context.Background(), persistedRows{osRoot: osRoot, opener: opener, stampOf: mgr.stampOf, floorOf: mgr.changeFloor, maxBytes: maxDeclarationFileBytes}, DiscoveredFile{Path: rel}, ext, 1)
+		u := scanOneFile(context.Background(), persistedRows{osRoot: osRoot, opener: opener, stampOf: mgr.stampOf, floorOf: mgr.changeFloor}, DiscoveredFile{Path: rel}, ext, 1)
 		if u.state != DeclarationStateError {
 			t.Fatalf("scanOneFile(%q) state = %q, want %q", rel, u.state, DeclarationStateError)
 		}
@@ -82,7 +82,7 @@ func TestRootFileOpenerAncestorAndLeafSymlinkRefused(t *testing.T) {
 		openedInfo: realInfo,
 		readBytes:  int64(len(content)),
 	}
-	reason, recErr := recheckFileBeforePublish(osRoot, opener, ancestorUpdate, mgr.stampOf, maxDeclarationFileBytes)
+	reason, recErr := recheckFileBeforePublish(osRoot, opener, ancestorUpdate, mgr.stampOf)
 	if reason != "symlink_or_nonregular" || recErr == nil {
 		t.Fatalf("recheckFileBeforePublish(ancestor symlink) = (%q, %v), want (symlink_or_nonregular, non-nil)", reason, recErr)
 	}
@@ -95,7 +95,7 @@ func TestRootFileOpenerAncestorAndLeafSymlinkRefused(t *testing.T) {
 		openedInfo: realInfo,
 		readBytes:  int64(len(content)),
 	}
-	reason, recErr = recheckFileBeforePublish(osRoot, opener, leafUpdate, mgr.stampOf, maxDeclarationFileBytes)
+	reason, recErr = recheckFileBeforePublish(osRoot, opener, leafUpdate, mgr.stampOf)
 	if reason != "symlink_or_nonregular" || recErr == nil {
 		t.Fatalf("recheckFileBeforePublish(leaf symlink) = (%q, %v), want (symlink_or_nonregular, non-nil)", reason, recErr)
 	}

@@ -13,9 +13,28 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+// watchedCatalog returns a catalog whose watch of root can prove its inventory.
+func watchedCatalog(t *testing.T, root string) *sourcecatalog.Catalog {
+	t.Helper()
+	cfgDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	t.Setenv("HOME", cfgDir)
+	cat := sourcecatalog.New()
+	t.Cleanup(func() { _ = cat.Drain(context.Background()) })
+	repochangetest.ControlStream(t, root, repochange.SettleQuiet)
+	repochangetest.Watch(t, root)
+	testutil.WaitFor(t, "watcher coverage complete", func() bool {
+		cov := repochange.Coverage(root)
+		return cov.Watching && cov.Complete && !cov.Faulted
+	})
+	return cat
+}
 
 func TestSymbolSearchUsesIndexedDeclarationsAndPreservesCapsAndRanking(t *testing.T) {
 	// Build >60 files with >250 matching declarations to verify that:
@@ -38,12 +57,7 @@ func TestSymbolSearchUsesIndexedDeclarationsAndPreservesCapsAndRanking(t *testin
 	}
 	p := symbolSearchFixture(t, files)
 
-	cfgDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfgDir)
-	t.Setenv("HOME", cfgDir)
-	cat := sourcecatalog.New()
-	t.Cleanup(func() { _ = cat.Drain(context.Background()) })
-
+	cat := watchedCatalog(t, p.Roots[0].Path)
 	ctx := context.Background()
 	ext := projectsource.DefaultDeclarationExtractor()
 	catRoot := sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}
@@ -66,15 +80,15 @@ func TestSymbolSearchUsesIndexedDeclarationsAndPreservesCapsAndRanking(t *testin
 		liveCalls++
 		return testDeclarationSearch(ctx, q)
 	}
-	indexedLookup := func(ctx context.Context, roots []projectsource.DeclarationSearchRoot, query string, exact, caseSensitive bool) ([]IndexedDeclaration, bool, error) {
+	indexedLookup := func(ctx context.Context, roots []projectsource.DeclarationSearchRoot, query string, exact, caseSensitive bool) (IndexedDeclarations, bool, error) {
 		res, err := cat.Trees.EnumerateDeclarations(ctx, sourcecatalog.DeclarationQuery{
 			ProjectID: p.ID,
 			Root:      catRoot,
 			Extractor: ext,
 			WarmOnly:  true,
 		})
-		if err != nil || res.Incomplete {
-			return nil, false, err
+		if err != nil || res.Unscanned {
+			return IndexedDeclarations{}, false, err
 		}
 		out := make([]IndexedDeclaration, 0, len(res.Rows))
 		for _, r := range res.Rows {
@@ -86,7 +100,7 @@ func TestSymbolSearchUsesIndexedDeclarationsAndPreservesCapsAndRanking(t *testin
 				Kind:   projectsource.SourceSymbolKind(r.Kind),
 			})
 		}
-		return out, true, nil
+		return IndexedDeclarations{Rows: out}, true, nil
 	}
 
 	got, err := Run(ctx, p, Request{
@@ -98,19 +112,15 @@ func TestSymbolSearchUsesIndexedDeclarationsAndPreservesCapsAndRanking(t *testin
 	if liveCalls != 0 {
 		t.Fatalf("live discovery called %d times, want 0 when inventory is warm", liveCalls)
 	}
-	if len(got.Symbols) != MaxLimit || !got.Limited || got.Incomplete {
+	if len(got.Symbols) != MaxLimit || !got.Limited || got.Incomplete() {
 		t.Fatalf("symbols=%d limited=%v incomplete=%v, want %d limited=true incomplete=false",
-			len(got.Symbols), got.Limited, got.Incomplete, MaxLimit)
+			len(got.Symbols), got.Limited, got.Incomplete(), MaxLimit)
 	}
-	// Verify OutlineFileCap (48) bounded signature file reads.
-	sigFiles := map[string]bool{}
+	// Every match was read, so each one carries its source line.
 	for _, m := range got.Symbols {
-		if m.Signature != "" {
-			sigFiles[m.Path] = true
+		if m.Signature == "" {
+			t.Fatalf("%s in %s has no source line", m.Name, m.Path)
 		}
-	}
-	if len(sigFiles) > OutlineFileCap {
-		t.Fatalf("signature reads touched %d files, exceeds OutlineFileCap=%d", len(sigFiles), OutlineFileCap)
 	}
 }
 
@@ -120,7 +130,7 @@ func TestSymbolSearchIndexedRankingMatchesLiveAndFallsBackWhenCold(t *testing.T)
 	})
 	ctx := context.Background()
 
-	// 1) Cold fallback: IndexedDeclarations returns complete=false -> live discovery runs.
+	// 1) Cold fallback: IndexedDeclarations reports files left to scan -> live discovery runs.
 	liveCalls := 0
 	liveSearch := func(ctx context.Context, q projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
 		liveCalls++
@@ -130,8 +140,8 @@ func TestSymbolSearchIndexedRankingMatchesLiveAndFallsBackWhenCold(t *testing.T)
 		Query:            "cfg",
 		Wall:             testSymbolWall,
 		AbbreviationWall: testSymbolWall,
-		IndexedDeclarations: func(ctx context.Context, roots []projectsource.DeclarationSearchRoot, query string, exact, caseSensitive bool) ([]IndexedDeclaration, bool, error) {
-			return nil, false, nil
+		IndexedDeclarations: func(ctx context.Context, roots []projectsource.DeclarationSearchRoot, query string, exact, caseSensitive bool) (IndexedDeclarations, bool, error) {
+			return IndexedDeclarations{}, false, nil
 		},
 	}, liveSearch)
 	testutil.FailErr(t, "cold fallback", err)
@@ -140,11 +150,7 @@ func TestSymbolSearchIndexedRankingMatchesLiveAndFallsBackWhenCold(t *testing.T)
 	}
 
 	// 2) Warm indexed lookup: ranking, highlights, and signatures must match live discovery identically.
-	cfgDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfgDir)
-	t.Setenv("HOME", cfgDir)
-	cat := sourcecatalog.New()
-	t.Cleanup(func() { _ = cat.Drain(context.Background()) })
+	cat := watchedCatalog(t, p.Roots[0].Path)
 	ext := projectsource.DefaultDeclarationExtractor()
 	catRoot := sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}
 	_, err = cat.Trees.EnumerateDeclarations(ctx, sourcecatalog.DeclarationQuery{
@@ -156,15 +162,15 @@ func TestSymbolSearchIndexedRankingMatchesLiveAndFallsBackWhenCold(t *testing.T)
 
 	indexedRes, err := Run(ctx, p, Request{
 		Query: "cfg",
-		IndexedDeclarations: func(ctx context.Context, roots []projectsource.DeclarationSearchRoot, query string, exact, caseSensitive bool) ([]IndexedDeclaration, bool, error) {
+		IndexedDeclarations: func(ctx context.Context, roots []projectsource.DeclarationSearchRoot, query string, exact, caseSensitive bool) (IndexedDeclarations, bool, error) {
 			res, err := cat.Trees.EnumerateDeclarations(ctx, sourcecatalog.DeclarationQuery{
 				ProjectID: p.ID,
 				Root:      catRoot,
 				Extractor: ext,
 				WarmOnly:  true,
 			})
-			if err != nil || res.Incomplete {
-				return nil, false, err
+			if err != nil || res.Unscanned {
+				return IndexedDeclarations{}, false, err
 			}
 			out := make([]IndexedDeclaration, 0, len(res.Rows))
 			for _, r := range res.Rows {
@@ -176,7 +182,7 @@ func TestSymbolSearchIndexedRankingMatchesLiveAndFallsBackWhenCold(t *testing.T)
 					Kind:   projectsource.SourceSymbolKind(r.Kind),
 				})
 			}
-			return out, true, nil
+			return IndexedDeclarations{Rows: out}, true, nil
 		},
 	}, testDeclarationSearch)
 	testutil.FailErr(t, "indexed names.go", err)
@@ -199,12 +205,12 @@ func TestSymbolSearchIndexedCancellationWallTruncationAndStaleFallback(t *testin
 		"a.go": "package main\n\nfunc Foo() {}\nfunc FooTwo() {}\nfunc FooThree() {}\n",
 	})
 	root := p.SourceRoots()[0]
-	liveLookup := func(_ context.Context, _ []projectsource.DeclarationSearchRoot, _ string, _, _ bool) ([]IndexedDeclaration, bool, error) {
-		return []IndexedDeclaration{
+	liveLookup := func(_ context.Context, _ []projectsource.DeclarationSearchRoot, _ string, _, _ bool) (IndexedDeclarations, bool, error) {
+		return IndexedDeclarations{Rows: []IndexedDeclaration{
 			{RootID: root.ID, Path: "a.go", Line: 3, Name: "Foo", Kind: projectsource.SourceSymbolKindFunction},
 			{RootID: root.ID, Path: "a.go", Line: 4, Name: "FooTwo", Kind: projectsource.SourceSymbolKindFunction},
 			{RootID: root.ID, Path: "a.go", Line: 5, Name: "FooThree", Kind: projectsource.SourceSymbolKindFunction},
-		}, true, nil
+		}}, true, nil
 	}
 
 	// 1. Truncation: Limit=1 must return Limited=true and 1 symbol.
@@ -214,16 +220,16 @@ func TestSymbolSearchIndexedCancellationWallTruncationAndStaleFallback(t *testin
 		IndexedDeclarations: liveLookup,
 	}, testDeclarationSearch)
 	testutil.FailErr(t, "truncation run", err)
-	if !truncRes.Limited || len(truncRes.Symbols) != 1 || truncRes.Incomplete {
+	if !truncRes.Limited || len(truncRes.Symbols) != 1 || truncRes.Incomplete() {
 		t.Fatalf("truncation = limited=%v len=%d incomplete=%v, want limited=true len=1 incomplete=false",
-			truncRes.Limited, len(truncRes.Symbols), truncRes.Incomplete)
+			truncRes.Limited, len(truncRes.Symbols), truncRes.Incomplete())
 	}
 
 	// 2. Cancellation after lookup during hydration must propagate context.Canceled (never Incomplete=false).
 	ctxCancel, cancel := context.WithCancel(context.Background())
 	_, cancelErr := Run(ctxCancel, p, Request{
 		Query: "Foo",
-		IndexedDeclarations: func(lCtx context.Context, roots []projectsource.DeclarationSearchRoot, q string, exact, cs bool) ([]IndexedDeclaration, bool, error) {
+		IndexedDeclarations: func(lCtx context.Context, roots []projectsource.DeclarationSearchRoot, q string, exact, cs bool) (IndexedDeclarations, bool, error) {
 			rows, ok, lErr := liveLookup(lCtx, roots, q, exact, cs)
 			cancel()
 			return rows, ok, lErr
@@ -233,18 +239,29 @@ func TestSymbolSearchIndexedCancellationWallTruncationAndStaleFallback(t *testin
 		t.Fatalf("post-lookup cancel err = %v, want context.Canceled", cancelErr)
 	}
 
-	// 3. Actual wall exhaustion during lookup must return Incomplete=true.
-	wallRes, err := Run(context.Background(), p, Request{
-		Query: "Foo",
-		Wall:  10 * time.Millisecond,
-		IndexedDeclarations: func(lCtx context.Context, _ []projectsource.DeclarationSearchRoot, _ string, _, _ bool) ([]IndexedDeclaration, bool, error) {
+	// 3. A lookup that spends the wall leaves an incomplete answer, and the next
+	// request continues with live discovery instead of the same lookup.
+	lookups := 0
+	cutOff := Request{
+		Query:    "Foo",
+		Wall:     10 * time.Millisecond,
+		Progress: &Progress{},
+		IndexedDeclarations: func(lCtx context.Context, _ []projectsource.DeclarationSearchRoot, _ string, _, _ bool) (IndexedDeclarations, bool, error) {
+			lookups++
 			<-lCtx.Done()
-			return nil, false, lCtx.Err()
+			return IndexedDeclarations{}, false, lCtx.Err()
 		},
-	}, testDeclarationSearch)
+	}
+	wallRes, err := Run(context.Background(), p, cutOff, testDeclarationSearch)
 	testutil.FailErr(t, "wall exhaustion run", err)
-	if !wallRes.Incomplete || len(wallRes.Symbols) != 0 {
-		t.Fatalf("wall exhaustion = incomplete=%v len=%d, want incomplete=true len=0", wallRes.Incomplete, len(wallRes.Symbols))
+	if !wallRes.Incomplete() || len(wallRes.Symbols) != 0 {
+		t.Fatalf("wall exhaustion = incomplete=%v len=%d, want incomplete=true len=0", wallRes.Incomplete(), len(wallRes.Symbols))
+	}
+	cutOff.Wall, cutOff.AbbreviationWall = testSymbolWall, testSymbolWall
+	resumed, err := Run(context.Background(), p, cutOff, testDeclarationSearch)
+	testutil.FailErr(t, "resume after a cut off lookup", err)
+	if lookups != 1 || resumed.Incomplete() || len(resumed.Symbols) != 3 {
+		t.Fatalf("resumed = %+v after %d lookups, want 3 symbols from live discovery", resumed, lookups)
 	}
 
 	// 4. Same-line rename Foo -> FooBar before watcher delivery: whole-identifier
@@ -282,11 +299,11 @@ func TestSymbolSearchIndexedCancellationWallTruncationAndStaleFallback(t *testin
 	})
 	root2 := p2.SourceRoots()[0]
 	var verifyCalls int
-	wallTwoLookup := func(_ context.Context, _ []projectsource.DeclarationSearchRoot, _ string, _, _ bool) ([]IndexedDeclaration, bool, error) {
-		return []IndexedDeclaration{
+	wallTwoLookup := func(_ context.Context, _ []projectsource.DeclarationSearchRoot, _ string, _, _ bool) (IndexedDeclarations, bool, error) {
+		return IndexedDeclarations{Rows: []IndexedDeclaration{
 			{RootID: root2.ID, Path: "a.go", Line: 3, Name: "WallHitOne", Kind: projectsource.SourceSymbolKindFunction, RevisionKey: "rev-a"},
 			{RootID: root2.ID, Path: "b.go", Line: 3, Name: "WallHitStaleTwo", Kind: projectsource.SourceSymbolKindFunction, RevisionKey: "rev-b-stale"},
-		}, true, nil
+		}}, true, nil
 	}
 	synctest.Test(t, func(t *testing.T) {
 		exhaustRes, err := Run(context.Background(), p2, Request{
@@ -303,9 +320,9 @@ func TestSymbolSearchIndexedCancellationWallTruncationAndStaleFallback(t *testin
 			},
 		}, testDeclarationSearch)
 		testutil.FailErr(t, "outline wall exhaustion before stale second hit", err)
-		if verifyCalls != 1 || !exhaustRes.Incomplete || len(exhaustRes.Symbols) != 1 || exhaustRes.Symbols[0].Name != "WallHitOne" {
+		if verifyCalls != 1 || !exhaustRes.Incomplete() || len(exhaustRes.Symbols) != 1 || exhaustRes.Symbols[0].Name != "WallHitOne" {
 			t.Fatalf("outline wall exhaustion = incomplete=%v syms=%+v, want incomplete=true with only WallHitOne",
-				exhaustRes.Incomplete, exhaustRes.Symbols)
+				exhaustRes.Incomplete(), exhaustRes.Symbols)
 		}
 
 	})

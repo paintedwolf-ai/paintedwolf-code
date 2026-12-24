@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse/testdata/grammar"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
 )
 
 type inventory struct{ area.Inventory }
@@ -33,10 +34,16 @@ type command struct {
 	baseReads  int
 	incomplete bool
 	p          *Parser
+	parses     tsparsetest.Counter
 	cache      *graph.Cache
 	bytes      atomic.Int64
 	broker     shell.Broker
 	generation int
+}
+
+// context counts the parses run for this command's statements.
+func (c *command) context(t *testing.T) context.Context {
+	return c.parses.Count(t.Context())
 }
 
 func (c *command) Reserve(ctx context.Context, root string, n int64) (func(), error) {
@@ -108,7 +115,7 @@ func (c *command) query(t *testing.T, sql string, status int) string {
 	t.Helper()
 	c.generation++
 	var out, stderr bytes.Buffer
-	res, err := shell.Run(t.Context(), shell.Invocation{Args: []string{"/db/sample.db", sql}, Stdout: &out, Stderr: &stderr, Broker: c.broker, Budget: c, OperationID: fmt.Sprint(c.generation)})
+	res, err := shell.Run(c.context(t), shell.Invocation{Args: []string{"/db/sample.db", sql}, Stdout: &out, Stderr: &stderr, Broker: c.broker, Budget: c, OperationID: fmt.Sprint(c.generation)})
 	if err != nil || res.Status != status || res.Partial() != (status == 3) {
 		t.Fatalf("SQL %s: status %d partial=%t, want %d; err=%v stderr=%s", sql, res.Status, res.Partial(), status, err, &stderr)
 	}
@@ -133,8 +140,8 @@ func TestManagedDependenciesRefresh(t *testing.T) {
 	} {
 		w["b.py"] = step.source
 		got := c.query(t, query, step.status)
-		if got != step.want || int(c.p.ParseCount()) != step.parses {
-			t.Errorf("got %q (%d parses), want %q (%d parses)", got, c.p.ParseCount(), step.want, step.parses)
+		if got != step.want || int(c.parses.Load()) != step.parses {
+			t.Errorf("got %q (%d parses), want %q (%d parses)", got, c.parses.Load(), step.want, step.parses)
 		}
 		if fresh := managed(t, w).query(t, query, step.status); fresh != got {
 			t.Errorf("stale result %q versus %q", got, fresh)
@@ -175,8 +182,8 @@ func TestCapabilityMatrixAndOriginalSpans(t *testing.T) {
 		}
 		delete(required, key)
 	}
-	if len(required) != 0 || c.p.ParseCount() != 0 {
-		t.Fatalf("uncovered=%v, metadata parsed %d trees", required, c.p.ParseCount())
+	if len(required) != 0 || c.parses.Load() != 0 {
+		t.Fatalf("uncovered=%v, metadata parsed %d trees", required, c.parses.Load())
 	}
 	want := map[string]bool{}
 	for _, s := range grammar.Samples {
@@ -201,8 +208,8 @@ func TestCapabilityMatrixAndOriginalSpans(t *testing.T) {
 				t.Errorf("%q found %d times", expected, seen[expected])
 			}
 		}
-		if int(c.p.ParseCount()) != len(grammar.Samples)+len(embeddedSpans) {
-			t.Fatalf("parses=%d files=%d", c.p.ParseCount(), len(grammar.Samples))
+		if int(c.parses.Load()) != len(grammar.Samples)+len(embeddedSpans) {
+			t.Fatalf("parses=%d files=%d", c.parses.Load(), len(grammar.Samples))
 		}
 	}
 }
@@ -235,8 +242,8 @@ func TestPathDemandThroughReadOnlyCommand(t *testing.T) {
 		{"SELECT DISTINCT path FROM nodes ORDER BY path;", "A.py\na.py\nunrelated.py\n", 3},
 	} {
 		got := c.query(t, step.sql, 0)
-		if got != step.want || c.p.ParseCount() != step.parses {
-			t.Fatalf("%s yielded %q, parsed=%d", step.sql, got, c.p.ParseCount())
+		if got != step.want || c.parses.Load() != step.parses {
+			t.Fatalf("%s yielded %q, parsed=%d", step.sql, got, c.parses.Load())
 		}
 	}
 }
@@ -249,15 +256,15 @@ func TestDeclarationSummaryAcrossAllGrammars(t *testing.T) {
 	c := managed(t, w)
 	const projection = "SELECT path,name,qualified_name,kind,line,col,lang FROM definitions ORDER BY 1,2,3,4,5,6,7;"
 	cold := c.query(t, projection, 3)
-	initial := c.p.ParseCount()
+	initial := c.parses.Load()
 	warm := c.query(t, projection, 3)
-	if cold != warm || c.cache.Stats().DeclarationHits+c.cache.Stats().ModuleHits != uint64(len(grammar.Samples)) || c.p.ParseCount() != initial {
+	if cold != warm || c.cache.Stats().DeclarationHits != uint64(len(grammar.Samples)) || c.parses.Load() != initial {
 		t.Fatalf("inconsistent projection: cold=%q warm=%q stats=%+v", cold, warm, c.cache.Stats())
 	}
 	// Require exact generation-specific IDs both during enrichment and
 	// when the enriched relations are materialized by the first statement.
 	const missing = "SELECT count(*) FROM definitions d LEFT JOIN nodes n ON d.id=n.id WHERE n.id IS NULL OR n.path!=d.path OR n.line!=d.line OR n.col!=d.col;"
-	if got := c.query(t, "SELECT count(DISTINCT path) FROM definitions; "+missing, 3); got != fmt.Sprintf("%d\n0\n", len(grammar.Samples)) || c.p.ParseCount() != initial {
+	if got := c.query(t, "SELECT count(DISTINCT path) FROM definitions; "+missing, 3); got != fmt.Sprintf("%d\n0\n", len(grammar.Samples)) || c.parses.Load() != initial {
 		t.Fatalf("summary/enrichment disagreement: %q", got)
 	}
 	w["invalid.py"] = "def broken(: pass\n"
@@ -266,8 +273,8 @@ func TestDeclarationSummaryAcrossAllGrammars(t *testing.T) {
 			t.Fatalf("lost recovered module: %q", got)
 		}
 	}
-	if c.p.ParseCount() != initial+1 || c.cache.Stats().DeclarationHits+c.cache.Stats().ModuleHits < uint64(4*len(grammar.Samples)) {
-		t.Fatalf("cached incomplete declarations or reparsed: %+v parses=%d", c.cache.Stats(), c.p.ParseCount())
+	if c.parses.Load() != initial+1 || c.cache.Stats().DeclarationHits < uint64(4*len(grammar.Samples)) {
+		t.Fatalf("cached incomplete declarations or reparsed: %+v parses=%d", c.cache.Stats(), c.parses.Load())
 	}
 }
 
@@ -292,8 +299,8 @@ func TestSummaryFollowsVisibleDeclarations(t *testing.T) {
 			w[step.path] = step.text
 		}
 		for range 2 {
-			if out := c.query(t, sql, 0); out != step.want || c.p.ParseCount() != step.parses {
-				t.Fatalf("after changing %s got %q parses=%d want %q parses=%d", step.path, out, c.p.ParseCount(), step.want, step.parses)
+			if out := c.query(t, sql, 0); out != step.want || c.parses.Load() != step.parses {
+				t.Fatalf("after changing %s got %q parses=%d want %q parses=%d", step.path, out, c.parses.Load(), step.want, step.parses)
 			}
 		}
 	}
@@ -318,7 +325,7 @@ func TestContainmentAcrossEditedGrammars(t *testing.T) {
 			if got := c.query(t, query, 0); got != want {
 				t.Fatalf("containment recursive=%t pass=%d got %q want %q", recursive, pass, got, want)
 			}
-			if got := int(c.p.ParseCount()); got != 1+(pass+1)*(len(grammar.Samples)+len(embeddedSpans)) {
+			if got := int(c.parses.Load()); got != 1+(pass+1)*(len(grammar.Samples)+len(embeddedSpans)) {
 				t.Fatalf("containment reread %d trees", got)
 			}
 		}

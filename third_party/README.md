@@ -12,7 +12,9 @@ The upstream license and source notices remain in the module directory.
 The upstream Git ignore files are omitted so all module files remain visible
 to this repository.
 
-The source modifications are recorded in [gotreesitter.patch](gotreesitter.patch).
+Every source modification is recorded in [gotreesitter.patch](gotreesitter.patch);
+only the Cairo grammar blob below is left out. Applied with `git apply` to the
+verified module without its ignore files, the patch gives this directory.
 Swift recovery must inspect erroneous `if_statement` and `while_statement`
 parents even when those statement nodes exist. Otherwise, an optional-binding
 condition can absorb its body as a trailing closure and prevent recovery of the
@@ -30,6 +32,10 @@ errors. Regression cases live in
 TypeScript and TSX finalization stays inside the active parse whenever a timeout
 or cancellation flag is set. The upstream lazy finalizer creates a new parser
 without those limits, so deferring it would escape the caller's budget.
+
+C# recovery parses a statement or member again inside a synthetic class. An
+unfinished block then takes the closing brace of that class, and the recovered
+node ends past the source. Such a node is refused, so the text stays an error.
 
 The Cairo grammar blob (`grammars/grammar_blobs/cairo.bin`) and highlight query
 are repinned from `https://github.com/amaanq/tree-sitter-cairo`

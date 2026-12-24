@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/callform"
@@ -55,22 +56,25 @@ func (u *unit) formSite(i int) bool {
 			return false
 		}
 	}
-	return callform.IsCall(u.file.Lang, u, i)
+	return callform.IsCall(u.file.Lang, formTree{u}, i)
 }
 
-// These methods make a unit a callform.Tree.
+// formTree is a unit as a callform.Tree.
+type formTree struct{ unit *unit }
 
-func (u *unit) Kind(i int) string { return u.nodes[i].Kind }
-func (u *unit) Parent(i int) int  { return u.nodes[i].Parent }
-func (u *unit) First(i int) int   { return u.first[i] }
-func (u *unit) Next(i int) int    { return u.next[i] }
-func (u *unit) Text(i int) string { return u.raw(i) }
+func (t formTree) Kind(i int) string { return t.unit.nodes[i].Kind }
+func (t formTree) Parent(i int) int  { return t.unit.nodes[i].Parent }
+func (t formTree) First(i int) int   { return t.unit.first[i] }
+func (t formTree) Next(i int) int    { return t.unit.next[i] }
+func (t formTree) Text(i int) string { return t.unit.raw(i) }
 
-func (u *unit) quoted(i int) bool { return callform.Quoted(u, i) }
+func (u *unit) quoted(i int) bool { return callform.Quoted(formTree{u}, i) }
 
-func (u *unit) recursiveBinding(i int) bool { return callform.RecursiveBinding(u.file.Lang, u, i) }
+func (u *unit) recursiveBinding(i int) bool {
+	return callform.RecursiveBinding(u.file.Lang, formTree{u}, i)
+}
 
-func (u *unit) formHead(i int) string { return callform.Head(u.file.Lang, u, i) }
+func (u *unit) formHead(i int) string { return callform.Head(u.file.Lang, formTree{u}, i) }
 
 func (d *document) formDefinition(i int, tag Declaration) (Declaration, bool) {
 	n := d.unit.nodes[i]
@@ -145,6 +149,9 @@ func (d *document) formLookup(i int, target string) (string, bool) {
 	if d.unit.file.Lang == "clojure" {
 		return strings.ReplaceAll(target, "/", "."), true
 	}
+	if d.unit.file.Lang == "commonlisp" {
+		target = strings.ReplaceAll(target, ":", ".")
+	}
 	head, tail, qualified := strings.Cut(target, ".")
 	if !qualified {
 		return target, true
@@ -212,6 +219,11 @@ func (d *document) formImport(i int) {
 				keyNode := d.unit.field(p, "key")
 				name := strings.TrimSuffix(strings.TrimSpace(d.unit.raw(keyNode)), ":")
 				bindNamed(d, p, keyNode, mod, name, name)
+				key := symbol{d.owner[p], name}
+				imp := d.imports[key]
+				arity, err := strconv.Atoi(d.unit.raw(d.unit.field(p, "value")))
+				imp.arity, imp.counted, imp.invalid = arity, true, imp.invalid || err != nil
+				d.imports[key] = imp
 			}
 			return
 		}

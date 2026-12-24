@@ -305,7 +305,7 @@ func TestFinalWaiterReturnsOnlyAfterCancellationCleanup(t *testing.T) {
 					finished := make(chan error, 1)
 					go func() {
 						s := NewSourceWithBudget(c, v, p, host)
-						_, err := s.LoadCallee(ctx, []string{"calls"}, "mod0.f")
+						_, err := s.Load(ctx, []string{"calls"})
 						s.Close()
 						finished <- err
 					}()
@@ -332,7 +332,7 @@ func TestFinalWaiterReturnsOnlyAfterCancellationCleanup(t *testing.T) {
 						t.Fatalf("cancellation: %v", err)
 					}
 					stats := c.Stats()
-					if p.calls.Load() != admitted || v.reads.Load() != admitted || host.bytes.Load() != 0 || stats.Bytes != 0 || stats.HighWater < charged || stats.HighWater > MaxRootBytes || stats.ModuleMisses != 0 {
+					if p.calls.Load() != admitted || v.reads.Load() != admitted || host.bytes.Load() != 0 || stats.Bytes != 0 || stats.HighWater < charged || stats.HighWater > MaxRootBytes {
 						t.Fatalf("work after cancellation: reads=%d parses=%d charged=%d stats=%+v", v.reads.Load(), p.calls.Load(), host.bytes.Load(), stats)
 					}
 				})
@@ -363,7 +363,7 @@ func TestFailedParsesLeaveLaterFilesToTheBudget(t *testing.T) {
 	p := &refusedParser{}
 	src := NewSourceWithBudget(cache, fixture(files), p, cache.memory.external)
 	for range 2 {
-		snap, err := src.LoadCallee(t.Context(), []string{"calls"}, "lib.f")
+		snap, err := src.Load(t.Context(), []string{"calls"})
 		if err != nil {
 			t.Fatalf("partial scan: %v", err)
 		}

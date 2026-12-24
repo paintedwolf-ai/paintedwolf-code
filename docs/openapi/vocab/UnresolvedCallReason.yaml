@@ -45,10 +45,10 @@ values:
     comment: >-
       means the module, package or directory set is uncertain because the
       inventory is partial or files were left out.
-  - id: outside_scope
+  - id: parse_recovery
     comment: >-
-      means the module, package or directory set could include files outside the
-      path prefix, and no whole-inventory export index was available.
+      means a syntax error in the caller's file may hide a declaration or import
+      of the name.
   - id: conflicting_export
     comment: >-
       means a module on the reexport chain also declares the name directly.
@@ -75,6 +75,14 @@ values:
     comment: >-
       means the call constructs an object of the named type. A function with the
       name of the type is not its constructor.
+  - id: undeclared_macro
+    comment: >-
+      means a macro call whose macro is not proven to be in scope.
+      call_candidates lists the project's macros of that name, never a function.
+  - id: undeclared_event
+    comment: >-
+      means an emitted event whose declaration is not proven to be in scope.
+      call_candidates lists the project's events of that name, never a function.
   - id: unknown_callable
     comment: >-
       means the only candidate is not a function.

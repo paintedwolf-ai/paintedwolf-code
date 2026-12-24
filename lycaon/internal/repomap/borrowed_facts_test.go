@@ -5,98 +5,69 @@ import (
 	"context"
 	"errors"
 	"reflect"
-	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
-// The A4 inventory already asserts exact source witnesses for all supported
-// languages plus TSX. Compare each independent acquisition with both orders of
-// borrowing the same live tree. The parser observer is below every consumer.
+// Facts borrowed from a live tree match an independent acquisition in every
+// language, need no further parse, and outlive the tree and its source.
 func TestBorrowedTreeParity(t *testing.T) {
-	for _, fx := range a4LanguageFixtures {
+	for _, fx := range languageFixtures {
 		t.Run(fx.lang, func(t *testing.T) {
-			entry := filekind.Detect(t.Context(), filekind.DetectReq{Filename: fx.filename, HeadSample: []byte(fx.src), Mode: filekind.DepthDeep}).Grammar
-			if entry == nil || entry.Name != fx.lang {
-				t.Fatalf("unexpected routing for %s: %v", fx.filename, entry)
+			src := []byte(fx.src)
+			detected := filekind.Detect(t.Context(), filekind.DetectReq{Filename: fx.filename, HeadSample: src, Mode: filekind.DepthDeep}).Grammar
+			if detected == nil || detected.Name != fx.lang {
+				t.Fatalf("unexpected routing for %s: %v", fx.filename, detected)
 			}
-			want := repomap.NavigationTags(t.Context(), fx.filename, []byte(fx.src))
-			if want.Failure != nil || len(want.Units) == 0 {
-				t.Fatalf("missing independent navigation evidence: %+v", want)
+			entry := *detected
+			want := repomap.SourceTags(t.Context(), fx.filename, src)
+			if want.Failure != nil || len(want.Definitions) == 0 {
+				t.Fatalf("missing independent definitions: %+v", want)
 			}
-			for _, first := range []repomap.FactScope{repomap.DefinitionFacts, repomap.NavigationFacts} {
-				borrowAndCompare(t, fx, *entry, want, first)
+			var parses tsparsetest.Counter
+			ctx := parses.Count(t.Context())
+			owned, err := tsparse.Parse(ctx, entry.Language(), src, tsparse.Analysis)
+			testutil.FailErr(t, "parse independent host", err)
+			facts := borrowTwice(t, ctx, entry, owned, want.Definitions)
+			if parses.Load() != 1 {
+				t.Fatalf("borrowing parsed again: %d parses", parses.Load())
+			}
+			clear(src)
+			if !reflect.DeepEqual(facts.Definitions, want.Definitions) {
+				t.Fatalf("detached definitions changed: %+v", facts.Definitions)
 			}
 		})
 	}
 }
 
-func borrowAndCompare(t *testing.T, fx a4LanguageFixture, entry grammars.LangEntry, want repomap.FileTagOutcome, first repomap.FactScope) {
+// borrowTwice releases owned after checking that two borrowers read the same
+// facts from it and leave it intact.
+func borrowTwice(t *testing.T, ctx context.Context, entry grammars.LangEntry, owned *gotreesitter.Tree, want []repomap.DefinitionSpan) repomap.TreeFacts {
 	t.Helper()
-	src := []byte(fx.src)
-	hosts, embedded := 0, 0
-	ctx := tsparse.WithParseObserver(t.Context(), func(lang *gotreesitter.Language, body []byte) {
-		if lang == entry.Language() && bytes.Equal(body, src) {
-			hosts++
-		} else {
-			embedded++
-			if len(body) == 0 || len(body) >= len(src) || !bytes.Contains(src, body) {
-				t.Errorf("unmapped region of %d bytes", len(body))
-			}
+	defer owned.Release()
+	src := bytes.Clone(owned.Source())
+	tagger, err := gotreesitter.NewTagger(entry.Language(), grammars.ResolveTagsQuery(entry))
+	testutil.FailErr(t, "compile independent query", err)
+	raw := tagger.TagTree(owned)
+	var facts repomap.TreeFacts
+	for range 2 {
+		facts, err = repomap.AnalyzeTree(ctx, entry, owned)
+		testutil.FailErr(t, "borrow host", err)
+		if !facts.HasTagger || !reflect.DeepEqual(facts.Tags, raw) || !reflect.DeepEqual(facts.Definitions, want) {
+			t.Fatalf("tag or definition disagreement: %+v", facts)
 		}
-	})
-	owned, err := tsparse.Parse(ctx, entry.Language(), src, tsparse.Analysis)
-	testutil.FailErr(t, "parse independent host", err)
-	nav, decl := func() (repomap.TreeFacts, repomap.TreeFacts) {
-		defer owned.Release()
-		tagger, err := gotreesitter.NewTagger(entry.Language(), grammars.ResolveTagsQuery(entry))
-		testutil.FailErr(t, "compile independent query", err)
-		raw := tagger.TagTree(owned)
-		scopes := []repomap.FactScope{repomap.DefinitionFacts, repomap.NavigationFacts}
-		if first == repomap.NavigationFacts {
-			slices.Reverse(scopes)
+		if owned.RootNode() == nil || !bytes.Equal(owned.Source(), src) {
+			t.Fatal("borrow changed owner tree")
 		}
-		var nav, decl repomap.TreeFacts
-		for _, scope := range scopes {
-			before := embedded
-			f, err := repomap.AnalyzeTree(ctx, entry, owned, scope)
-			testutil.FailErr(t, "borrow host", err)
-			if !f.HasTagger || !reflect.DeepEqual(f.Tags, raw) {
-				t.Fatalf("tag disagreement in scope %d: %+v", scope, f)
-			}
-			if owned.RootNode() == nil || !bytes.Equal(owned.Source(), src) {
-				t.Fatal("borrow changed owner tree")
-			}
-			if scope == repomap.DefinitionFacts {
-				decl = f
-				if before != embedded || len(f.Units)+len(f.Calls)+len(f.Callables) != 0 {
-					t.Fatalf("declaration-only performed navigation work: %+v", f)
-				}
-			} else {
-				nav = f
-			}
-		}
-		return nav, decl
-	}()
-	expected := 0
-	if fx.lang == "html" || fx.lang == "vue" {
-		expected = 1
 	}
-	if hosts != 1 || embedded != expected {
-		t.Fatalf("parsers host=%d embedded=%d want 1 and %d", hosts, embedded, expected)
-	}
-	all := nav.FileTags(fx.filename, entry.Name, src).Definitions
-	// Both projections must remain independent after release and source reuse.
-	clear(src)
-	if !reflect.DeepEqual(nav.Units, want.Units) || !reflect.DeepEqual(nav.Calls, want.Calls) || !reflect.DeepEqual(nav.Callables, want.Callables) || !reflect.DeepEqual(decl.Definitions, nav.Definitions) || !reflect.DeepEqual(all, want.Definitions) {
-		t.Fatalf("detached projections changed: %+v / %+v", nav, decl)
-	}
+	return facts
 }
 
 func TestBorrowBoundaryFailures(t *testing.T) {
@@ -107,17 +78,17 @@ func TestBorrowBoundaryFailures(t *testing.T) {
 	defer tree.Release()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	f, err := repomap.AnalyzeTree(ctx, entry, tree, repomap.NavigationFacts)
+	f, err := repomap.AnalyzeTree(ctx, entry, tree)
 	if !errors.Is(err, context.Canceled) || !reflect.DeepEqual(f, repomap.TreeFacts{}) {
 		t.Fatalf("canceled borrow: %+v, %v", f, err)
 	}
 	for _, wrong := range []grammars.LangEntry{*filekind.GrammarForPath("sample.py"), {Name: "panic", Language: func() *gotreesitter.Language { panic("invalid grammar") }}} {
-		f, err = repomap.AnalyzeTree(t.Context(), wrong, tree, repomap.NavigationFacts)
+		f, err = repomap.AnalyzeTree(t.Context(), wrong, tree)
 		if err == nil || !reflect.DeepEqual(f, repomap.TreeFacts{}) {
 			t.Fatalf("invalid grammar: %+v, %v", f, err)
 		}
 	}
-	f, err = repomap.AnalyzeTree(t.Context(), entry, tree, repomap.DefinitionFacts)
+	f, err = repomap.AnalyzeTree(t.Context(), entry, tree)
 	testutil.FailErr(t, "read original after failed borrowers", err)
 	if !f.HasTagger || !tree.RootNode().HasErrorOrMissing() || !bytes.Equal(tree.Source(), src) {
 		t.Fatalf("lost source ownership or recovery evidence: %+v", f)

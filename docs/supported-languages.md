@@ -162,8 +162,12 @@ commands that add, install, or run a named package.
 ## Adding a language
 
 A language needs a gotreesitter grammar and either native engine support or
-path-filtered generic rules. Adding it to `supportedLanguages` makes tests
-require a shape row in
+path-filtered generic rules. Add an entry with `structural_navigation: true` to
+[`grammars.yaml`](../lycaon/config/runtime/source/grammars.yaml), which puts the
+grammar in the supported list. Add `embedded_scripts: true` when its documents
+carry inline scripts, as HTML and Vue do.
+
+A supported grammar makes tests require a shape row in
 [`language_matrix_test.go`](../lycaon/internal/structrewrite/language_matrix_test.go),
 a security corpus, and a registry entry. Also name it in `scan-excludes.yaml`
 and the

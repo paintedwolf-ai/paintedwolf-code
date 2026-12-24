@@ -2,32 +2,27 @@
 package sourceparse
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"sync/atomic"
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	ts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
-type Parser struct {
-	parses atomic.Uint64
-}
+type Parser struct{}
 
 func New() *Parser { return &Parser{} }
 
 func (p *Parser) Version() string {
 	return fmt.Sprintf("analysis/comments/%d", config.SourceGeneration())
 }
-
-func (p *Parser) ParseCount() uint64 { return p.parses.Load() }
 
 func grammarFor(f graph.File, src []byte) (*grammars.LangEntry, error) {
 	if len(src) > graph.MaxFileBytes {
@@ -41,20 +36,26 @@ func grammarFor(f graph.File, src []byte) (*grammars.LangEntry, error) {
 }
 
 func (p *Parser) Parse(ctx context.Context, f graph.File, src []byte) (graph.Syntax, error) {
+	return p.parse(ctx, f, src, nil)
+}
+
+// parse uses held, a parse of the whole file that the caller releases, or
+// reads src itself when it is nil.
+func (p *Parser) parse(ctx context.Context, f graph.File, src []byte, held *repomap.Document) (graph.Syntax, error) {
 	entry, err := grammarFor(f, src)
 	if err != nil {
 		return graph.Syntax{}, err
 	}
 	ctx = p.Scope(ctx)
 	if f.Lang != "vue" {
-		return p.project(ctx, *entry, src, 0, nil)
+		return p.project(ctx, *entry, src, 0, held, nil)
 	}
 	var listed []repomap.EmbeddedRegion
-	r, err := p.project(ctx, *entry, src, 0, func(tree *ts.Tree) { listed = repomap.EmbeddedRegions(f.Lang, tree) })
+	r, err := p.project(ctx, *entry, src, 0, held, func(tree *ts.Tree) { listed = repomap.EmbeddedRegions(ctx, f.Lang, tree) })
 	if err != nil {
 		return graph.Syntax{}, err
 	}
-	return p.regions(ctx, src, r, listed, nil)
+	return p.regions(ctx, src, r, listed, held)
 }
 
 // Scope coalesces overlapping parses for readers sharing an authorized scope.
@@ -65,25 +66,25 @@ func (p *Parser) Scope(ctx context.Context) context.Context {
 	return p.FreshScope(ctx)
 }
 
-type observerKey struct{ parser *Parser }
-
 // FreshScope starts an independent acquisition for a new authorized generation.
 func (p *Parser) FreshScope(ctx context.Context) context.Context {
-	if ctx.Value(observerKey{p}) == nil {
-		ctx = tsparse.WithParseObserver(ctx, func(*ts.Language, []byte) { p.parses.Add(1) })
-		ctx = context.WithValue(ctx, observerKey{p}, true)
-	}
 	return repomap.WithAnalysisScope(ctx, p.Version())
 }
 
-func (p *Parser) project(ctx context.Context, entry grammars.LangEntry, src []byte, base int, inspect func(*ts.Tree)) (graph.Syntax, error) {
+func (p *Parser) project(ctx context.Context, entry grammars.LangEntry, src []byte, base int, held *repomap.Document, inspect func(*ts.Tree)) (graph.Syntax, error) {
 	var out graph.Syntax
-	err := repomap.BorrowFacts(ctx, entry, src, repomap.DefinitionFacts, func(tree *ts.Tree, facts repomap.TreeFacts) error {
+	visit := func(tree *ts.Tree, facts repomap.TreeFacts) error {
 		if inspect != nil {
 			inspect(tree)
 		}
 		return projectTree(ctx, &out, entry.Name, tree, facts, base)
-	})
+	}
+	var err error
+	if held != nil && held.Tree.Language() == entry.Language() {
+		err = repomap.VisitTree(entry.Name, held.Tree, repomap.TreeFacts{Definitions: held.Definitions}, visit)
+	} else {
+		err = repomap.BorrowFacts(ctx, entry, src, visit)
+	}
 	if err != nil {
 		return graph.Syntax{}, err
 	}
@@ -95,17 +96,25 @@ func projectTree(ctx context.Context, out *graph.Syntax, name string, tree *ts.T
 	if root == nil {
 		return graph.ErrSyntax
 	}
-	lang, src := tree.Language(), tree.Source()
-	out.Malformed = root.HasErrorOrMissing()
+	src := tree.Source()
+	health := syntaxhealth.AnalyzeWithTree(ctx, name, "", src, tsparse.Analysis, tree)
+	out.Malformed = health.Status != syntaxhealth.StatusClean
+	switch {
+	case health.DiagnosticsTruncated || out.Malformed && len(health.Diagnostics) == 0:
+		out.Unread = [][2]int{{0, len(src)}}
+	default:
+		for _, d := range health.Diagnostics {
+			if start, end := max(d.StartByte, 0), min(d.EndByte, len(src)); start < end {
+				out.Unread = append(out.Unread, [2]int{start, end})
+			}
+		}
+	}
 	base += len(facts.Definitions)
 	if err := graph.AdmitSyntax(ctx, base+1); err != nil {
 		return err
 	}
-	if err := walk(ctx, out, root, lang, name == "go" || name == "python", base); err != nil {
+	if err := walk(ctx, out, tree, name == "go" || name == "python", base); err != nil {
 		return err
-	}
-	if name == "yaml" && yamlLostScalar(out.Nodes, src) {
-		out.Malformed = true
 	}
 	out.Declarations = make([]graph.Declaration, 0, len(facts.Definitions))
 	for _, d := range facts.Definitions {
@@ -115,19 +124,25 @@ func projectTree(ctx context.Context, out *graph.Syntax, name string, tree *ts.T
 }
 
 // Keep stack growth proportional to depth, even for very wide lists.
-func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Language, comments bool, base int) error {
+func walk(ctx context.Context, out *graph.Syntax, tree *ts.Tree, comments bool, base int) error {
+	root, lang, src := tree.RootNode(), tree.Language(), tree.Source()
+	// A cursor over a hidden rule has the graph node above it and its depth.
 	type cursor struct {
-		n         *ts.Node
-		next, idx int
+		n                *ts.Node
+		next, idx, depth int
 	}
-	add := func(n *ts.Node, field string, parent int) cursor {
+	faulty := root.HasErrorOrMissing()
+	add := func(n *ts.Node, field string, parent, depth int) cursor {
 		pt := n.StartPoint()
 		idx := len(out.Nodes)
 		out.Nodes = append(out.Nodes, graph.Node{Kind: n.Type(lang), Field: field, Parent: parent,
 			Start: int(n.StartByte()), End: int(n.EndByte()), Line: int(pt.Row) + 1, Column: int(pt.Column) + 1})
-		return cursor{n: n, idx: idx}
+		if faulty {
+			out.Nodes[idx].Damage = repomap.DamageOf(n, lang, src)
+		}
+		return cursor{n: n, idx: idx, depth: depth}
 	}
-	stack := []cursor{add(root, "", -1)}
+	stack := []cursor{add(root, "", -1, 1)}
 	for len(stack) > 0 {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -140,7 +155,7 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 		i := top.next
 		top.next++
 		child := top.n.Child(i)
-		if child == nil || !child.IsNamed() {
+		if child == nil {
 			continue
 		}
 		if comments && child.Type(lang) == "comment" {
@@ -156,10 +171,15 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 			at := child.StartPoint()
 			out.Comments = append(out.Comments, graph.CommentSpan{Start: int(child.StartByte()), End: int(child.EndByte()), Line: int(at.Row) + 1, Column: int(at.Column) + 1})
 		}
-		if child.IsExtra() {
+		place := repomap.PlaceOf(child, lang)
+		if place == repomap.Leave {
 			continue
 		}
-		if len(out.Nodes) >= graph.MaxNodes || len(stack) >= 1024 {
+		if place == repomap.Open {
+			stack = append(stack, cursor{n: child, idx: top.idx, depth: top.depth})
+			continue
+		}
+		if len(out.Nodes) >= graph.MaxNodes || top.depth >= 1024 {
 			return graph.ErrLimit
 		}
 		if len(out.Nodes) == cap(out.Nodes) {
@@ -171,28 +191,7 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 			copy(grown, out.Nodes)
 			out.Nodes = grown
 		}
-		stack = append(stack, add(child, top.n.FieldNameForChild(i, lang), top.idx))
+		stack = append(stack, add(child, top.n.FieldNameForChild(i, lang), top.idx, top.depth+1))
 	}
 	return nil
-}
-
-// The grammar normalizes recovered documents into apparently clean plain
-// scalars. A single terminal must account for the scalar's entire payload.
-func yamlLostScalar(nodes []graph.Node, src []byte) bool {
-	for i, n := range nodes {
-		if n.Kind != "plain_scalar" || i+1 >= len(nodes) || nodes[i+1].Parent != i {
-			continue
-		}
-		terminal := nodes[i+1]
-		if i+2 < len(nodes) && nodes[i+2].Parent == i {
-			continue
-		}
-		if n.Start < 0 || n.Start > terminal.Start || terminal.Start > terminal.End || terminal.End > n.End || n.End > len(src) {
-			return true
-		}
-		if len(bytes.TrimSpace(src[n.Start:terminal.Start])) != 0 || len(bytes.TrimSpace(src[terminal.End:n.End])) != 0 {
-			return true
-		}
-	}
-	return false
 }
