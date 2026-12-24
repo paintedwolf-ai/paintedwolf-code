@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workscope"
 )
 
 var (
@@ -112,7 +113,7 @@ type Inventory struct {
 	git       Lister
 	inspector Inspector
 	now       func() time.Time
-	baseCtx   context.Context
+	work      workscope.Group
 
 	mu        sync.Mutex
 	slots     map[repoKey]*repoSlot
@@ -162,11 +163,16 @@ func New(database db.Handle, opts Options) *Inventory {
 		git:       gitLister,
 		inspector: inspector,
 		now:       nowFn,
-		baseCtx:   context.Background(),
 		slots:     make(map[repoKey]*repoSlot),
 		witnesses: make(map[repoKey]map[string]liveWitness),
 		moves:     make(map[repoKey][]MoveReceipt),
 	}
+}
+
+// Close refuses new refreshes, cancels running ones and waits for them to end.
+func (inv *Inventory) Close(ctx context.Context) error {
+	inv.work.Stop()
+	return inv.work.Wait(ctx)
 }
 
 // RecordVerifiedMove registers a verified move receipt for the next reconciliation.

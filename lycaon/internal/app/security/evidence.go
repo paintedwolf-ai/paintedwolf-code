@@ -151,7 +151,14 @@ func (b *Runtime) InstallEvidence(ctx context.Context, m *secretmatch.Matcher, f
 	// New evidence invalidates earlier screens.
 	harvest.OnGrowth(func(rootSessionID string, generation uint64) {
 		if service := b.transcript.Load(); service != nil {
-			go service.SweepSessionTree(context.WithoutCancel(ctx), rootSessionID, generation)
+			work, finish, err := b.sweeps.Begin(context.WithoutCancel(ctx))
+			if err != nil {
+				return
+			}
+			go func() {
+				defer finish()
+				service.SweepSessionTree(work, rootSessionID, generation)
+			}()
 		}
 	})
 	// Capture tags correlate redacted occurrences.

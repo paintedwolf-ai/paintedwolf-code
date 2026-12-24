@@ -358,6 +358,7 @@ func (r *Runtime) wireApprovalRationaleAttacher() {
 		Progress:    r.Progress,
 		Root:        sessionRootResolver{store: r.deps.Storage.Sessions.Sessions},
 		Engine:      briefings.Engine,
+		Scheduler:   briefings.Scheduler,
 		Router:      briefings.Router,
 		Pins:        briefings.Store,
 		Checkpoints: r.deps.Sessions.Checkpoints,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolapproval"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -22,11 +24,15 @@ import (
 type memCause struct {
 	read briefing.CausalRead
 	refs chan briefing.ActionRef
+	hold func(context.Context)
 }
 
-func (m memCause) ReadActionCause(_ context.Context, ref briefing.ActionRef) (briefing.CausalRead, error) {
+func (m memCause) ReadActionCause(ctx context.Context, ref briefing.ActionRef) (briefing.CausalRead, error) {
 	if m.refs != nil {
 		m.refs <- ref
+	}
+	if m.hold != nil {
+		m.hold(ctx)
 	}
 	return m.read, nil
 }
@@ -150,7 +156,8 @@ func newHarness(t *testing.T, generator briefing.Generator) harness {
 	h := harness{scheduler: scheduler, caps: newPatchCapture(), pins: pinLog{pins: make(chan string, 4)}}
 	h.deps = toolhost.ApprovalRationaleDeps{
 		Cause: memCause{read: cause()}, Engine: briefing.NewEngine(scheduler, briefingstore.NewStore(database, t.TempDir()), generator, router, nil),
-		Router: router, Pins: h.pins, Checkpoints: h.caps,
+		Scheduler: scheduler,
+		Router:    router, Pins: h.pins, Checkpoints: h.caps,
 	}
 	return h
 }
@@ -260,5 +267,32 @@ func TestApprovalRationaleDisabledTouchesNothing(t *testing.T) {
 func TestApprovalRationaleNeedsTheEngine(t *testing.T) {
 	if toolhost.NewApprovalRationaleAttacher(toolhost.ApprovalRationaleDeps{Cause: memCause{}, Checkpoints: newPatchCapture()}) != nil {
 		t.Fatal("an attacher without an engine reserves slots it cannot fill")
+	}
+}
+
+func TestStoppingBriefingsEndsAnApprovalEvidenceRead(t *testing.T) {
+	generator := &scriptedGenerator{out: "Unused."}
+	h := newHarness(t, generator)
+	entered := make(chan struct{})
+	var ended atomic.Bool
+	h.deps.Cause = memCause{read: cause(), hold: func(ctx context.Context) {
+		close(entered)
+		<-ctx.Done()
+		ended.Store(true)
+	}}
+	attacher := toolhost.NewApprovalRationaleAttacher(h.deps)
+	attacher.AttachAsync(t.Context(), attachRequest("chk"))
+	testutil.Receive(t, "the evidence read starts", entered)
+	h.scheduler.Stop()
+	h.scheduler.Wait(t.Context())
+	if !ended.Load() {
+		t.Fatal("the evidence read was still running when the briefings had stopped")
+	}
+	if event := h.caps.next(t); event.text != "" {
+		t.Fatalf("a stopped read explained the card: %q", event.text)
+	}
+	attacher.AttachAsync(t.Context(), attachRequest("later"))
+	if event := h.caps.next(t); event.text != "" || len(generator.calls()) != 0 {
+		t.Fatalf("a card raised after the stop kept its slot: %+v", event)
 	}
 }
