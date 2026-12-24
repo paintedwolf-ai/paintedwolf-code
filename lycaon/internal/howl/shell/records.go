@@ -44,7 +44,8 @@ type RecordRequestHost struct {
 // AdmitsWrites reports whether the session's mode and the kind of call allow
 // record writes. The actor's Reach decides which.
 func (h *RecordRequestHost) AdmitsWrites() bool {
-	return h != nil && h.Store != nil && h.Context.AdmitsWrite() && recordrelations.ValidWriteMode(h.Mode)
+	return h != nil && h.Store != nil && h.Context.AdmitsWrite() &&
+		(h.Mode == recordrelations.WriteModeNormal || h.Mode == recordrelations.WriteModeAsk)
 }
 
 // writable returns the relations an actor with reach may write, by name.

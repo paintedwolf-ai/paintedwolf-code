@@ -53,19 +53,6 @@ const (
 	WriteFormDelete       WriteFormKind = "delete"
 )
 
-// allWriteForms lists every form in the write-form catalog.
-var allWriteForms = []WriteFormKind{
-	WriteFormInsert,
-	WriteFormInsertSelect,
-	WriteFormUpdate,
-	WriteFormDelete,
-}
-
-// WriteForms returns a copy of every form in the write-form catalog.
-func WriteForms() []WriteFormKind {
-	return slices.Clone(allWriteForms)
-}
-
 // WriteFormSpec is one admitted write form on a relation. For WriteFormUpdate,
 // Columns lists the exact agent-writable columns that may be updated.
 type WriteFormSpec struct {
@@ -152,7 +139,9 @@ var validColumnShapes = []ColumnShape{ShapeText, ShapeInteger, ShapeJSON}
 // WriteColumnSpec declares one column's authority and optional semantic shape.
 type WriteColumnSpec struct {
 	Authority ColumnAuthority `yaml:"authority"`
-	Shape     ColumnShape     `yaml:"shape,omitempty"`
+	// Shape is checked when the catalog is generated: one column name has one
+	// shape in every relation.
+	Shape ColumnShape `yaml:"shape,omitempty" archlint:"unread"`
 	// References names the existing row that a value of this column stands for.
 	// The value is refused unless the actor can read that row.
 	References *ColumnReference `yaml:"references,omitempty"`
@@ -517,13 +506,6 @@ var rowIdentityColumns = map[string]bool{
 	"result_handle": true,
 	"finding_id":    true,
 	"held_id":       true,
-}
-
-// IsAlwaysHostColumn reports whether col is a host-authority column. An agent
-// may write it at most as a reference to an existing row, or as a state with
-// closed values.
-func IsAlwaysHostColumn(col string) bool {
-	return alwaysHostColumns[col]
 }
 
 // opens reports whether the declaration lets an agent write an always-host
