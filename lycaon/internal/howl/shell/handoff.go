@@ -44,7 +44,7 @@ func CopyInvestigation(ctx context.Context, from, to Invocation, h Handoff) (out
 		return out, fail(UnknownObject, "unavailable input")
 	}
 	err = sqlconn.Meter(ctx, source.store.c, sqlconn.StorageDeadline, func(ctx context.Context) error {
-		if e := source.store.boundary(ctx, "BEGIN"); e != nil {
+		if e := source.store.transition(ctx, "BEGIN"); e != nil {
 			return e
 		}
 		if e := source.store.pin(ctx); e != nil {

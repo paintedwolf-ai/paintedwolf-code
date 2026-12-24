@@ -38,7 +38,7 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 		if len(tokens) != 1 || s.store.leases[alias] == nil {
 			return fail(Missing, "unknown peer")
 		}
-		if _, err := s.store.c.ExecContext(ctx, "DETACH DATABASE \""+alias+"\""); err != nil {
+		if err := s.store.transition(ctx, "DETACH DATABASE \""+alias+"\""); err != nil {
 			return err
 		}
 		s.module.Unbind(alias)
@@ -86,7 +86,7 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 		}
 		if attached {
 			// A failed schema check must never leave a queryable peer in a long-lived reader.
-			if _, drop := s.store.c.ExecContext(context.WithoutCancel(ctx), "DETACH DATABASE \""+alias+"\""); drop != nil {
+			if drop := s.store.transition(context.WithoutCancel(ctx), "DETACH DATABASE \""+alias+"\""); drop != nil {
 				err = errors.Join(err, drop)
 				// Keep the lease until teardown and poison the reader. Even a
 				// subsequent query of main must not run with an untrusted peer.
@@ -125,7 +125,7 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 	if err := s.module.Bind(alias, l.RootID, l.Source, s.store.in.Budget); err != nil {
 		return err
 	}
-	if _, err := s.store.c.ExecContext(ctx, "ATTACH DATABASE ? AS \""+alias+"\"", uri); err != nil {
+	if err := s.store.transition(ctx, "ATTACH DATABASE ? AS \""+alias+"\"", uri); err != nil {
 		return fail(Admission, "cannot open authorized peer")
 	}
 	attached = true
