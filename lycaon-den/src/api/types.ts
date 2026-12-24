@@ -11307,13 +11307,13 @@ export interface components {
         WorkerPromoteOrderKind: "independent" | "sequential" | "clean_if_first" | "clean_after";
         /**
          * @description Language-agnostic conflict classification on preview_overlay /
-         *     promote_overlay path_status and conflict_digest. line_shift — high
-         *     hunk_count from offset drift after siblings landed. overlapping_edit —
-         *     few hunks with distinct primary vs branch bodies. artifact — binary or
-         *     opaque bytes; host proposes drop.
+         *     promote_overlay path_status and conflict_digest. overlapping_edit —
+         *     both sides changed the same lines. artifact — binary bytes, a link, a folder
+         *     or a version that cannot be read, so that neither version can take the
+         *     other's place; host proposes drop.
          * @enum {string}
          */
-        WorkerPromoteConflictTier: "line_shift" | "overlapping_edit" | "artifact";
+        WorkerPromoteConflictTier: "overlapping_edit" | "artifact";
         /**
          * @description Host-resolved merge intent for promote_overlay resolutions and
          *     ready_resolutions entries.
@@ -11331,12 +11331,10 @@ export interface components {
             path_class?: string;
             conflict_tier?: components["schemas"]["WorkerPromoteConflictTier"];
             action?: components["schemas"]["WorkerPromoteResolutionAction"];
-            proposed_content?: string;
-            proposed_reconciled?: boolean;
-            suggested_hunks?: components["schemas"]["WorkerPromoteHunkResolution"][];
             needs_review?: boolean;
             advisory?: string;
         };
+        /** @description One place where both sides changed the same lines. Lines are numbered as the project has them now, as resolutions name them. */
         WorkerMergeHunk: {
             start_line: number;
             end_line: number;
