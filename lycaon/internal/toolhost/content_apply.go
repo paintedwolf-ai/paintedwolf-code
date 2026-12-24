@@ -110,7 +110,7 @@ type reviewPolicy struct {
 // policy reads the review in force. A skip list that cannot be read skips
 // nothing.
 func (s *ContentApplyService) policy(ctx context.Context, tctx tools.ToolContext) reviewPolicy {
-	folders := tools.AttachedFolders(tctx)
+	folders := tools.ProjectFolders(tctx)
 	policy := reviewPolicy{placer: tools.NewFilePlacer(tctx), rules: s.Review.RulesFor(folders)}
 	if s.Workflow != nil {
 		name, review, err := s.Workflow.ContentReview(ctx, tctx.Identity.SessionID)

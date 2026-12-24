@@ -27,7 +27,7 @@ func NewFilePlacer(tc ToolContext) FilePlacer {
 	placer := FilePlacer{areas: projectroot.SessionAreas{
 		Scratch: fspath.CanonicalPath(tc.Host.SessionScratchDir), Output: fspath.CanonicalPath(tc.Host.SessionOutputDir),
 	}}
-	for _, root := range AttachedFolders(tc) {
+	for _, root := range ProjectFolders(tc) {
 		dir, err := CallerRootDir(tc, root)
 		if err != nil {
 			continue
@@ -37,9 +37,9 @@ func NewFilePlacer(tc ToolContext) FilePlacer {
 	return placer
 }
 
-// AttachedFolders are the project's folders, without the host's namespaces and
+// ProjectFolders are the project's folders, without the host's namespaces and
 // the approved folders outside the project.
-func AttachedFolders(tc ToolContext) []projectroot.RootRef {
+func ProjectFolders(tc ToolContext) []projectroot.RootRef {
 	return slices.DeleteFunc(slices.Clone(tc.Source.Roots), func(root projectroot.RootRef) bool {
 		return root.External || root.Outside || root.Path == ""
 	})

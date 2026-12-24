@@ -2841,6 +2841,8 @@ type ContentApplyPayload struct {
 	After      string  `json:"after"`
 	// Name of the workflow whose content review asks. Absent when no workflow is known to ask.
 	Workflow string `json:"workflow,omitempty"`
+	// The review asks because the review settings that may cover the file, or the workflow's, cannot be read.
+	PolicyUnread bool `json:"policy_unread,omitempty"`
 	// Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition.
 	Hunks []ContentApplyHunk `json:"hunks"`
 }
