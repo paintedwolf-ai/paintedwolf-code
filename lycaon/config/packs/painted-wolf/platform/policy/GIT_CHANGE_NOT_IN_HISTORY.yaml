@@ -11,7 +11,7 @@ x-paintedwolf-emit: guard:git_change_unrecorded
 message: A Git change succeeded, but the source history could not record who made it
 what: '{{ paintedwolf.detail }} succeeded and changed the repository. The source history could not record this chat as its author.'
 cause: Writing the history entry failed after the change.
-why: 'The change stands. Running {{ paintedwolf.detail }} again would make a second change.'
+why: 'The change stands, so another {{ paintedwolf.detail }} would act on the repository it already changed.'
 fix: Continue from the changed repository.
 instead: 'Do not repeat {{ paintedwolf.detail }} for the missing history entry'
 x-paintedwolf-scenarios:

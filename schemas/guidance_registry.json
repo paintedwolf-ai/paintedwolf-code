@@ -1061,6 +1061,12 @@
       "emit": "guard:git_bisect_dirty_tree",
       "summary": "git bisect start needs a working tree without tracked changes."
     },
+    "GIT_CHANGE_NOT_IN_HISTORY": {
+      "branch_instruction": "Do not repeat {{ paintedwolf.detail }} for the missing history entry",
+      "category": "advisory",
+      "emit": "guard:git_change_unrecorded",
+      "summary": "{{ paintedwolf.detail }} succeeded and changed the repository. The source history could not record this chat as its author."
+    },
     "GIT_COMMIT_BULK_DENIED": {
       "branch_instruction": "Resolve staging scope and commit intent before retrying",
       "category": "recoverable",

@@ -210,6 +210,7 @@ var stock = map[string]Code{
 	"FIND_OVERFLOW_NARROW":                             {"FIND_OVERFLOW_NARROW", api.ToolResultUiVisibilityBenign},
 	"FIND_PATH_NOT_FOUND":                              {"FIND_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign},
 	"GIT_BISECT_DIRTY_TREE":                            {"GIT_BISECT_DIRTY_TREE", api.ToolResultUiVisibilityBenign},
+	"GIT_CHANGE_NOT_IN_HISTORY":                        {"GIT_CHANGE_NOT_IN_HISTORY", api.ToolResultUiVisibilityBenign},
 	"GIT_COMMIT_BULK_DENIED":                           {"GIT_COMMIT_BULK_DENIED", api.ToolResultUiVisibilityBenign},
 	"GIT_COMMIT_NO_SESSION_AUTHORSHIP":                 {"GIT_COMMIT_NO_SESSION_AUTHORSHIP", api.ToolResultUiVisibilityBenign},
 	"GIT_COMMIT_PATH_DENIED":                           {"GIT_COMMIT_PATH_DENIED", api.ToolResultUiVisibilityBenign},
