@@ -94,7 +94,8 @@ func (c interruptedContext) Done() <-chan struct{} {
 }
 
 // A request may be canceled at any point while a chat's names are saved. The
-// databases stay open for the next one.
+// databases stay open for the next one. With many names a statement is still
+// running when the request ends.
 func TestCanceledRequestLeavesDatabasesOpen(t *testing.T) {
 	d := NewDirectory(t.TempDir(), nil)
 	r := retirementInventory{Inventory{
@@ -103,6 +104,8 @@ func TestCanceledRequestLeavesDatabasesOpen(t *testing.T) {
 	}}
 	_, err := d.Capture(t.Context(), r, r.Scope)
 	testutil.FailErr(t, "capture", err)
+	_, err = d.ledger.db.ExecContext(t.Context(), "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<5000) INSERT INTO generations SELECT 'scope '||i,i FROM n")
+	testutil.FailErr(t, "fill the ledger", err)
 	save := func(checks int64) (int64, error) {
 		parent, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -121,7 +124,7 @@ func TestCanceledRequestLeavesDatabasesOpen(t *testing.T) {
 	if checks <= 0 {
 		t.Fatal("saving never asks whether it was canceled")
 	}
-	for round := range int64(20) {
+	for round := range 2 {
 		for cut := range checks {
 			_, canceled := save(cut)
 			if _, err := save(plenty); err != nil {
