@@ -114,9 +114,100 @@
       "aliases": [],
       "family": "process",
       "owner": "processes",
-      "argv": "wait [JOB ...]",
-      "forms": [],
-      "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. wait [JOB ...]",
+      "argv": "wait [-n] [-p VAR] [JOB ...] | wait HANDLE | wait [--new | --change [--on TRANSITIONS] [--key COLUMNS]] [--since start|retained|open] [--param LITERAL]... [--attach ALIAS=DATABASE]... [--preview] [DATABASE] \"SELECT\"",
+      "forms": [
+        {
+          "spellings": [
+            "--new"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "wait-option-new",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--change"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "wait-option-change",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--on"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "wait-option-on",
+          "consumption": "fixed",
+          "sample_values": [
+            "added"
+          ]
+        },
+        {
+          "spellings": [
+            "--key"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "wait-option-key",
+          "consumption": "fixed",
+          "sample_values": [
+            "task_id"
+          ]
+        },
+        {
+          "spellings": [
+            "--since"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "wait-option-since",
+          "consumption": "fixed",
+          "sample_values": [
+            "start"
+          ]
+        },
+        {
+          "spellings": [
+            "--param"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "wait-option-param",
+          "consumption": "fixed",
+          "sample_values": [
+            "'open'"
+          ]
+        },
+        {
+          "spellings": [
+            "--attach"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "wait-option-attach",
+          "consumption": "fixed",
+          "sample_values": [
+            "app=$db/app.db"
+          ]
+        },
+        {
+          "spellings": [
+            "--preview"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "wait-option-preview",
+          "consumption": "fixed",
+          "sample_values": []
+        }
+      ],
+      "operands": "JOB is a session job (%1 or its number); HANDLE is what subscribe printed. SELECT is one read-only statement; DATABASE defaults to $db/records.db.",
       "encoding": "Exact bytes for streams; captured saved-file encoding/BOM/newline representation for native document inputs; UTF-8 LF for generated text unless stated.",
       "statuses": {
         "0": "complete result",
@@ -184,13 +275,291 @@
       },
       "fixture_ids": [
         "wait-operands-valid",
-        "wait-rejection"
+        "wait-rejection",
+        "wait-option-new",
+        "wait-option-change",
+        "wait-option-on",
+        "wait-option-key",
+        "wait-option-since",
+        "wait-option-param",
+        "wait-option-attach",
+        "wait-option-preview"
       ],
       "activity": [
         {
           "when": "otherwise",
           "group": "Controlling processes",
           "label": "Wait for process",
+          "phase": "execute"
+        }
+      ]
+    },
+    {
+      "name": "subscribe",
+      "aliases": [],
+      "family": "process",
+      "owner": "processes",
+      "argv": "subscribe [--new | --change [--on TRANSITIONS] [--key COLUMNS]] [--since start|retained|open] [--param LITERAL]... [--attach ALIAS=DATABASE]... [--preview] [--repeat] [--deliver collect|wake] [--expires TIME] [--standing] DATABASE \"SELECT\" | subscribe --stop|--pause|--resume HANDLE | subscribe --deliver collect|wake HANDLE",
+      "forms": [
+        {
+          "spellings": [
+            "--new"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "subscribe-option-new",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--change"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "subscribe-option-change",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--on"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "subscribe-option-on",
+          "consumption": "fixed",
+          "sample_values": [
+            "added"
+          ]
+        },
+        {
+          "spellings": [
+            "--key"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "subscribe-option-key",
+          "consumption": "fixed",
+          "sample_values": [
+            "task_id"
+          ]
+        },
+        {
+          "spellings": [
+            "--since"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "subscribe-option-since",
+          "consumption": "fixed",
+          "sample_values": [
+            "start"
+          ]
+        },
+        {
+          "spellings": [
+            "--param"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "subscribe-option-param",
+          "consumption": "fixed",
+          "sample_values": [
+            "'open'"
+          ]
+        },
+        {
+          "spellings": [
+            "--attach"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "subscribe-option-attach",
+          "consumption": "fixed",
+          "sample_values": [
+            "app=$db/app.db"
+          ]
+        },
+        {
+          "spellings": [
+            "--preview"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "subscribe-option-preview",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--repeat"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "subscribe-option-repeat",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--deliver"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "subscribe-option-deliver",
+          "consumption": "fixed",
+          "sample_values": [
+            "collect"
+          ]
+        },
+        {
+          "spellings": [
+            "--expires"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "subscribe-option-expires",
+          "consumption": "fixed",
+          "sample_values": [
+            "2h"
+          ]
+        },
+        {
+          "spellings": [
+            "--standing"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "subscribe-option-standing",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--stop"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "subscribe-option-stop",
+          "consumption": "fixed",
+          "sample_values": [
+            "w_1"
+          ]
+        },
+        {
+          "spellings": [
+            "--pause"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "subscribe-option-pause",
+          "consumption": "fixed",
+          "sample_values": [
+            "w_1"
+          ]
+        },
+        {
+          "spellings": [
+            "--resume"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "subscribe-option-resume",
+          "consumption": "fixed",
+          "sample_values": [
+            "w_1"
+          ]
+        }
+      ],
+      "operands": "DATABASE is a listed $db path. SELECT is one read-only statement. HANDLE is what subscribe printed.",
+      "encoding": "Exact bytes for streams; captured saved-file encoding/BOM/newline representation for native document inputs; UTF-8 LF for generated text unless stated.",
+      "statuses": {
+        "0": "The query is being watched, or the change to HANDLE is stored.",
+        "2": "Usage error, or a query that cannot be watched."
+      },
+      "effects": [
+        {
+          "mode": "default",
+          "requires": [
+            "session-resource-read"
+          ]
+        }
+      ],
+      "platform_capabilities": [
+        "macos",
+        "linux",
+        "windows-contract-pending-native-qualification"
+      ],
+      "limits": [
+        "argv_bytes",
+        "argument_bytes",
+        "stream_bytes",
+        "statement_visits",
+        "child_executions"
+      ],
+      "example": {
+        "program": "subscribe --preview \"$db/records.db\" \"SELECT task_id FROM tasks\"",
+        "stdout": "",
+        "status": 0,
+        "kind": "documented-output-example; setup defined by fixture corpus; metadata/job identities synthetic",
+        "setup": {
+          "input": "alpha\nbeta",
+          "empty": "",
+          "same-a": "same\n",
+          "same-b": "same\n",
+          "script.sh": "printf 'alpha\\n'\n",
+          "settings.json": "{\"enabled\":false}\n",
+          "main.go": "package main\nimport \"fmt\"\nfunc main() { fmt.Println(\"a\") }\n",
+          "link": {
+            "symlink": "input"
+          },
+          "empty-dir": {
+            "directory": true
+          }
+        }
+      },
+      "notes": "Registers and returns at once, and prints the handle that wait takes. It reads only what the session may read, and changes nothing but the session's own subscriptions.",
+      "reuse": {
+        "implementation": "lycaon/internal/tools/native/command/program_watch_builtins.go",
+        "tests": [
+          "lycaon/internal/tools/native/command/program_watch_builtins_test.go"
+        ],
+        "extension": "Registers a query on the shared subscription engine.",
+        "evidence_kind": "Engine tests with an injected clock"
+      },
+      "unsupported": {
+        "code": "COMMAND_OPTION_UNSUPPORTED",
+        "fallback": false,
+        "kind": "option-fragment",
+        "words": [
+          "--not-a-version-1-option"
+        ]
+      },
+      "fixture_ids": [
+        "subscribe-operands-valid",
+        "subscribe-rejection",
+        "subscribe-option-new",
+        "subscribe-option-change",
+        "subscribe-option-on",
+        "subscribe-option-key",
+        "subscribe-option-since",
+        "subscribe-option-param",
+        "subscribe-option-attach",
+        "subscribe-option-preview",
+        "subscribe-option-repeat",
+        "subscribe-option-deliver",
+        "subscribe-option-expires",
+        "subscribe-option-standing",
+        "subscribe-option-stop",
+        "subscribe-option-pause",
+        "subscribe-option-resume"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Controlling processes",
+          "label": "Watch query",
           "phase": "execute"
         }
       ]
