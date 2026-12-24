@@ -311,6 +311,26 @@ func (t *table) checkCopy(cols []string, values map[string]any) error {
 	return nil
 }
 
+// checkReferences refuses a value that stands for a row the actor cannot read.
+func (t *table) checkReferences(rel recordrelations.Relation, cols []string, values map[string]any) error {
+	for _, col := range cols {
+		ref := rel.Write.Columns[col].References
+		if ref == nil || values[col] == nil {
+			continue
+		}
+		found, err := t.m.readsRow(t.m.statement, t.alias, *ref, values[col])
+		if err != nil {
+			return t.refuse(err)
+		}
+		if !found {
+			return t.refuse(&recordrelations.RequestInvalidError{
+				Table: t.rel.object.Name, Reason: string(recordrelations.ReasonReferenceNotFound), RowID: fmt.Sprint(values[col]),
+			})
+		}
+	}
+	return nil
+}
+
 // Insert implements vtab.Updater for writable record relations.
 func (t *table) Insert(cols []vtab.Value, rowid *int64) error {
 	rel, named, err := t.beginRow()
@@ -357,6 +377,9 @@ func (t *table) Insert(cols []vtab.Value, rowid *int64) error {
 	if err := t.checkCopy(named, values); err != nil {
 		return err
 	}
+	if err := t.checkReferences(rel, named, values); err != nil {
+		return err
+	}
 	// Assign staging rowid: use minted int64 when IDColumn is INTEGER, else monotonic staging ID.
 	var rid int64
 	if intID, ok := minted.(int64); ok && intID > 0 {
@@ -399,6 +422,9 @@ func (t *table) Update(oldRowid int64, cols []vtab.Value, newRowid *int64) error
 		return err
 	}
 	if err := t.checkCopy(changed, after); err != nil {
+		return err
+	}
+	if err := t.checkReferences(rel, changed, after); err != nil {
 		return err
 	}
 	if newRowid != nil {
