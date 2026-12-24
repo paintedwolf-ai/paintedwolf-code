@@ -105,6 +105,8 @@ func rowOf(t *testing.T, args map[string]any) map[string]any {
 var (
 	generatedID   = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	generatedTime = regexp.MustCompile(`\d{4}-\d\d-\d\dT[0-9:.]+Z`)
+	generatedKey  = regexp.MustCompile(`workspace_key=[0-9a-f]{16}`)
+	rowRequest    = regexp.MustCompile(`op-call-\d+/1/1:`)
 	generatedHash = regexp.MustCompile(`[0-9a-f]{64}`)
 )
 
@@ -135,6 +137,9 @@ func (f *rowsFixture) started(t *testing.T) []string {
 				fmt.Fprintf(&line, "%s=%v|", columns[i], cell)
 			}
 			text := strings.ReplaceAll(line.String(), f.root, "ROOT")
+			text = generatedKey.ReplaceAllString(text, "workspace_key=KEY")
+			// A row's operation also names its request.
+			text = rowRequest.ReplaceAllString(text, "")
 			text = generatedTime.ReplaceAllString(generatedHash.ReplaceAllString(text, "HASH"), "TIME")
 			out = append(out, generatedID.ReplaceAllStringFunc(text, func(id string) string {
 				if ids[id] == "" {
@@ -232,6 +237,7 @@ func TestInsertedWorkerIsTheTaskToolsWorker(t *testing.T) {
 				}
 				if toolErr == nil && rowErr == nil {
 					accepted++
+					byRow.keptCriteria(t, args)
 				} else {
 					refused++
 					sameRefusal(t, args, toolErr, rowErr)
@@ -244,6 +250,23 @@ func TestInsertedWorkerIsTheTaskToolsWorker(t *testing.T) {
 				t.Fatalf("generated %d accepted and %d refused starts", accepted, refused)
 			}
 		})
+	}
+}
+
+// keptCriteria compares the newest worker's stored done_when with the row's.
+// Only the white space around an item may go.
+func (f *rowsFixture) keptCriteria(t *testing.T, args map[string]any) {
+	t.Helper()
+	var raw string
+	testutil.FailErr(t, "read charter", f.db.QueryRowContext(t.Context(), `SELECT charter_json FROM workers ORDER BY rowid DESC LIMIT 1`).Scan(&raw))
+	var charter api.WorkerTaskCharter
+	testutil.FailErr(t, "decode charter", json.Unmarshal([]byte(raw), &charter))
+	var want []string
+	for _, item := range args["brief"].(map[string]any)["done_when"].([]any) {
+		want = append(want, strings.TrimSpace(item.(string)))
+	}
+	if !slices.Equal(charter.DoneWhen, want) {
+		t.Fatalf("stored done_when %q, want %q", charter.DoneWhen, want)
 	}
 }
 

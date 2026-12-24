@@ -36,6 +36,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -509,13 +510,13 @@ with sqlite3.connect(dbdir / "records.db") as rec:
         rec.execute("ATTACH DATABASE ? AS peer", (str(dbdir / "peer.db"),))
         raise AssertionError("narrowed guest attached peer.db")
     except sqlite3.DatabaseError as err:
-        assert getattr(err, "host_code", "") == "COMMAND_DATABASE_STOPPED", repr(err)
+        assert getattr(err, "host_code", "") == "COMMAND_DATABASE_NAME_UNKNOWN", repr(err)
 try:
     with sqlite3.connect(dbdir / "peer.db") as pdb:
         pdb.execute("SELECT count(*) FROM files").fetchall()
     raise AssertionError("narrowed guest reached peer.db")
 except sqlite3.DatabaseError as err:
-    assert getattr(err, "host_code", "") == "COMMAND_DATABASE_STOPPED", repr(err)
+    assert getattr(err, "host_code", "") == "COMMAND_DATABASE_NAME_UNKNOWN", repr(err)
 print("narrow-ok")
 `
 	if out := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": narrowCode}); out.Stdout != "narrow-ok\n" || out.Workspace.Partial != 0 || out.Workspace.Refused != 5 {
@@ -843,8 +844,8 @@ func recordWriteFixture(t *testing.T) (*programtest.Fixture, *recordcommitstest.
 	f.Configure = func(tc *tools.ToolContext) {
 		configure(tc)
 		tc.Host.RecordReaders = bench.Readers()
-		tc.Host.RecordRequests = &shell.RecordRequestHost{Store: bench.Store, SessionID: f.Session, Principal: "worker", Context: recordrelations.WriteContextForegroundSQLite, Mode: recordrelations.WriteModeNormal, Relations: recordcommitstest.Relations(), IDMinter: bench.Mint}
 	}
+	f.Runtime.Executor.SetRecordWrites(toolexecution.RecordWrites{Store: bench.Store, Relations: recordcommitstest.Relations()})
 	return f, bench
 }
 
@@ -861,7 +862,7 @@ func TestCommandSettlesEndOfCallRequestsAfterItsLastProgram(t *testing.T) {
 		t.Fatalf("the trailing false succeeded: %+v", got)
 	}
 	if applied := bench.Effects(recordcommitstest.Resources, ""); !slices.Equal(applied, []string{"one", "two"}) || len(bench.Unsettled()) != 0 {
-		t.Fatalf("applied %v, unsettled %v", applied, bench.Unsettled())
+		t.Fatalf("applied %v, unsettled %v: %+v", applied, bench.Unsettled(), got)
 	}
 }
 
@@ -871,10 +872,10 @@ func TestCommandReportsUnsettledEndOfCallRequests(t *testing.T) {
 	f, bench := recordWriteFixture(t)
 	// The commit is the first durable step and the end of the call the second.
 	bench.Faults.Arm(2, recordcommitstest.FailBefore)
-	_, err := f.Call(t, t.Context(), insertResource("late"))
+	out, err := f.Call(t, t.Context(), insertResource("late"))
 	var stop *toolrejection.ToolReject
 	if !errors.As(err, &stop) || stop.Code != policycode.CommandDatabaseStateUnverified {
-		t.Fatalf("command result %v", err)
+		t.Fatalf("command result %v: %v", err, out)
 	}
 	if applied := bench.Effects(recordcommitstest.Resources, ""); len(applied) != 0 || !slices.Equal(bench.Unsettled(), []string{"committed:"}) {
 		t.Fatalf("applied %v, unsettled %v", applied, bench.Unsettled())

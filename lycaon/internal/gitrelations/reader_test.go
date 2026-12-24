@@ -234,9 +234,6 @@ func TestFixtureRepositoryDemonstrations(t *testing.T) {
 				return 1, errors.New("unexpected git invocation")
 			},
 		})
-		if r.IsRepository() {
-			t.Fatal("expected IsRepository() == false for non-repo directory")
-		}
 		commits, gaps, err := r.Commits(t.Context(), recordrelations.Request{})
 		testutil.FailErr(t, "non-repo commits", err)
 		files, _, err := r.CommitFiles(t.Context(), recordrelations.Request{})

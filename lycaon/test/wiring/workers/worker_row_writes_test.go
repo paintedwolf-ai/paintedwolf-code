@@ -45,7 +45,7 @@ func (r *rowRecorder) Apply(_ context.Context, _ *sql.Tx, c recordcommits.Commit
 func TestEveryWorkerWritesItsOwnRows(t *testing.T) {
 	f := newWorkerFlow(t, "own-rows")
 	f.seed("main.go", "package main\n")
-	profiles := map[string]string{"code-explorer": "explore_readonly", "implementer": "implement"}
+	profiles := map[string]string{"path-explorer": "explore_readonly", "implementer": "implement"}
 
 	canWrite := func(session, profile string, name recordrelations.Name, columns ...string) bool {
 		t.Helper()

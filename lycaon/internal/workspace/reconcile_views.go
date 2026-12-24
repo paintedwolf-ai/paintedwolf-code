@@ -270,14 +270,10 @@ func (m *Manager) EndBranchWriters(ctx context.Context, root string) error {
 // this engine still serves is released through its adapter; one an earlier engine left is settled
 // from its recorded identity. A materialized branch holds its state in the tree alone, so its
 // claim is simply dropped.
-func (m *Manager) SettleBranchRuntime(ctx context.Context, _, root string) error {
-	_, err := m.settleBranchRuntime(ctx, root)
-	return err
-}
-
-// settleBranchRuntime also returns the record of work no checkpoint holds, which it moved to the
-// recovery folder. Its records are filed under the branch, because a lane outlives the job in it.
-func (m *Manager) settleBranchRuntime(ctx context.Context, root string) (*recovery.InterruptedWorkingRecord, error) {
+//
+// It returns the record of work no checkpoint holds, which it moved to the recovery folder. Its
+// records are filed under the branch, because a lane outlives the job in it.
+func (m *Manager) SettleBranchRuntime(ctx context.Context, root string) (*recovery.InterruptedWorkingRecord, error) {
 	if m.recovery == nil {
 		return nil, nil
 	}
@@ -313,22 +309,9 @@ func (m *Manager) settleBranchRuntime(ctx context.Context, root string) (*recove
 	}
 	if report.Interrupted == nil && view.ViewID != "" {
 		// An engine that started after the view was lost moved its work there already.
-		return m.interruptedWorkOf(owner, view.ViewID)
+		return m.recovery.InterruptedRecordOfView(owner, view.ViewID)
 	}
 	return report.Interrupted, nil
-}
-
-func (m *Manager) interruptedWorkOf(workerID, viewID string) (*recovery.InterruptedWorkingRecord, error) {
-	records, err := m.recovery.ListInterruptedRecords(workerID)
-	if err != nil {
-		return nil, err
-	}
-	for i := range records {
-		if records[i].ViewID == viewID {
-			return &records[i], nil
-		}
-	}
-	return nil, nil
 }
 
 func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root string) error {

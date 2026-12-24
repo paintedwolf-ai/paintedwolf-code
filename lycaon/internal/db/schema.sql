@@ -6987,8 +6987,14 @@ CREATE TABLE IF NOT EXISTS record_commits (
     position INTEGER NOT NULL CHECK (position > 0),
     tool_call_id TEXT NOT NULL CHECK (tool_call_id != ''),
     principal TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('prepared','committed','settled')),
-    set_aside TEXT NOT NULL DEFAULT '' CHECK (set_aside IN ('','root_unavailable','root_replaced','apply_unavailable','requests_unreadable')),
+    state TEXT NOT NULL CHECK (state IN (
+        -- values:internal/recordcommits.State
+        'prepared', 'committed', 'settled'
+    )),
+    set_aside TEXT NOT NULL DEFAULT '' CHECK (set_aside IN ('',
+        -- values:internal/recordcommits.SetAside
+        'root_unavailable', 'root_replaced', 'apply_unavailable', 'requests_unreadable'
+    )),
     commit_requests TEXT CHECK (commit_requests IS NULL OR json_valid(commit_requests)),
     end_requests TEXT CHECK (end_requests IS NULL OR json_valid(end_requests)),
     commit_outcome TEXT CHECK (commit_outcome IS NULL OR json_valid(commit_outcome)),

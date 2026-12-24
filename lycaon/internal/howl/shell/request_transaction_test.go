@@ -77,7 +77,8 @@ func (h *writableRecordsHost) run(op string, relations []recordrelations.Relatio
 func (h *writableRecordsHost) runWith(op string, reqs *RecordRequestHost, args ...string) (Result, string, error) {
 	records := reqs.Begin("call-" + op)
 	var out bytes.Buffer
-	res, err := Run(context.Background(), Invocation{Args: args, Broker: h, Budget: h.testHost, OperationID: op, Records: records, Stdout: &out})
+	res, err := Run(context.Background(), Invocation{Args: args, Broker: h, Budget: h.testHost, OperationID: op, Records: records, Stdout: &out,
+		AdmitWrite: func(context.Context, Write) error { return nil }})
 	if _, endErr := records.End(context.Background()); err == nil {
 		err = endErr
 	}

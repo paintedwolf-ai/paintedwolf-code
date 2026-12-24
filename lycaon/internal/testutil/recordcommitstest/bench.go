@@ -42,8 +42,8 @@ type Bench struct {
 	// Services are more services the host has.
 	Services map[string]recordcommits.Service
 	// Owed sees what each validation is told that earlier commits still owe.
-	Owed func(service string, owed recordcommits.Owed)
-	Store   *recordcommits.Store
+	Owed  func(service string, owed recordcommits.Owed)
+	Store *recordcommits.Store
 
 	t      testing.TB
 	path   string

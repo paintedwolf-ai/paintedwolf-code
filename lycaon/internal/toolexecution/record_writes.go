@@ -26,6 +26,8 @@ type RecordWrites struct {
 	// Minters allocate the IDs of the relations whose service numbers its own
 	// rows. The others get a UUID.
 	Minters map[recordrelations.Name]func(ctx context.Context, sessionID string) (int64, error)
+	// Relations replaces the compiled catalog. Production leaves it nil.
+	Relations []recordrelations.Relation
 }
 
 // SetRecordWrites makes record relations writable for the calls that run here.
@@ -39,7 +41,7 @@ func (e *Executor) recordRequests(tc tools.ToolContext) *shell.RecordRequestHost
 		return nil
 	}
 	host := &shell.RecordRequestHost{
-		Store: e.recordWrites.Store, SessionID: session, Principal: session, Mode: recordrelations.WriteModeNormal,
+		Store: e.recordWrites.Store, Relations: e.recordWrites.Relations, SessionID: session, Principal: session, Mode: recordrelations.WriteModeNormal,
 		IDMinter: func(ctx context.Context, relation, _ string) (any, error) {
 			if mint := e.recordWrites.Minters[recordrelations.Name(relation)]; mint != nil {
 				return mint(ctx, session)

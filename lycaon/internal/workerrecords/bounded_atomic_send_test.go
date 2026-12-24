@@ -1,8 +1,6 @@
 package workerrecords_test
 
 import (
-	"context"
-	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -236,24 +234,4 @@ func TestAppendMessageBriefChangeIsAtomicAndIdempotent(t *testing.T) {
 		Goal: "Different goal",
 	})
 	wantErr(t, "conflicting replay", err, workerrecords.ErrOperationConflict)
-
-	// Hook failure rolls back both brief and message.
-	hookErr := errors.New("hook failed")
-	_, err = f.store.AppendMessage(t.Context(), f.coord, workerrecords.Op{
-		ID: "hook-fail-op",
-		Hook: func(context.Context, *sql.Tx, any) error {
-			return hookErr
-		},
-	}, w.WorkerID, workerrecords.MessageSpec{Body: "second", Goal: "Rolled back brief"})
-	if !errors.Is(err, hookErr) {
-		t.Fatalf("err = %v, want hookErr", err)
-	}
-	gotWorker, err = f.store.Worker(t.Context(), f.coord, w.WorkerID)
-	testutil.FailErr(t, "worker after hook fail", err)
-	if gotWorker.Charter.Goal != "Use the streaming parser" {
-		t.Fatalf("brief leaked after hook fail: %q", gotWorker.Charter.Goal)
-	}
-	if n := countRows(t, f.db, `SELECT COUNT(*) FROM worker_messages WHERE worker_id = ?`, w.WorkerID); n != 1 {
-		t.Fatalf("message leaked after hook fail: count=%d", n)
-	}
 }

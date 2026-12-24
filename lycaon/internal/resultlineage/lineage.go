@@ -4,12 +4,20 @@
 package resultlineage
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// ErrNotStored reports open changes that no checkpoint holds.
+var ErrNotStored = errors.New("the result's changes are not stored")
+
+// ErrUnaccounted reports a checkpoint that no result accounts for, so nobody
+// can say whether its changes are still wanted.
+var ErrUnaccounted = errors.New("a checkpoint belongs to no result")
 
 // Result is one round's stored changes.
 type Result struct {
@@ -187,16 +195,20 @@ func (l *Lineage) Landings(jobID string) ([]string, error) {
 
 // BuildOn returns the newest checkpoint, from jobID's result down, that holds no
 // rejected work. It is empty when the project already holds that point, or there
-// is none.
+// is none. It passes over rejected work only: a result whose changes no checkpoint
+// holds is ErrNotStored, and a checkpoint of no result is ErrUnaccounted.
 func (l *Lineage) BuildOn(jobID string) (string, error) {
 	r, err := l.result(jobID)
 	if err != nil {
 		return "", err
 	}
-	if r.CheckpointID == "" {
-		return l.wanted(r.StartsFrom, r.Unread)
+	if r.CheckpointID != "" {
+		return l.wanted([]string{r.CheckpointID}, nil)
 	}
-	return l.wanted([]string{r.CheckpointID}, nil)
+	if r.Status == "" || r.Status.IsInFlight() {
+		return "", fmt.Errorf("%w: job %s", ErrNotStored, jobID)
+	}
+	return l.wanted(r.StartsFrom, r.Unread)
 }
 
 // RestartPoint is BuildOn for a recorded checkpoint. refused reports that
@@ -215,7 +227,10 @@ func (l *Lineage) wanted(starts []string, unread error) (string, error) {
 	}
 	found := ""
 	err := l.visit(starts, func(checkpointID string, carried Result, known bool) (step, error) {
-		if !known || carried.Status.IsRefused() {
+		if !known {
+			return finish, fmt.Errorf("%w: %s", ErrUnaccounted, checkpointID)
+		}
+		if carried.Status.IsRefused() {
 			return toParents, nil
 		}
 		if carried.Status == api.WorkerMergeStatusMerged {
@@ -225,8 +240,11 @@ func (l *Lineage) wanted(starts []string, unread error) (string, error) {
 		if err != nil {
 			return finish, err
 		}
-		if line.Obstacle != nil && line.Obstacle.Block != BlockLanding {
+		if line.Obstacle != nil && line.Obstacle.Block == BlockRefused {
 			return toParents, nil
+		}
+		if line.Obstacle != nil && line.Obstacle.Block == BlockUnknown {
+			return finish, fmt.Errorf("%w: %s", ErrUnaccounted, line.Obstacle.CheckpointID)
 		}
 		found = checkpointID
 		return finish, nil

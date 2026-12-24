@@ -80,7 +80,6 @@ type ReviewSubjectRecord struct {
 	Revision         string
 	Facts            []ReviewSubjectFact
 	Candidate        ReviewSubjectCandidate
-	RenderSubject    func(facts []ReviewSubjectFact, candidate ReviewSubjectCandidate) string
 }
 
 // OverlayPathEntry is one root-resolved overlay path from the overlay plan owner.

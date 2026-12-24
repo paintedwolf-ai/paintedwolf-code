@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 
@@ -83,9 +84,7 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 					err = fail(BudgetExceeded, "script exceeds input limit")
 				}
 				if err == nil {
-					err = preflightAsk(ctx, s, []string{string(buf)})
-				}
-				if err == nil {
+					s.scripts = []string{string(buf)}
 					err = s.script(ctx, bytes.NewReader(buf))
 				}
 			} else {
@@ -93,14 +92,10 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 			}
 		}
 	} else {
-		if s.records.HasAnyAsk() {
-			err = preflightAsk(ctx, s, opts.Statements)
-		}
-		if err == nil {
-			for _, text := range opts.Statements {
-				if err = s.script(ctx, strings.NewReader(text)); err != nil {
-					break
-				}
+		s.scripts = opts.Statements
+		for _, text := range opts.Statements {
+			if err = s.script(ctx, strings.NewReader(text)); err != nil {
+				break
 			}
 		}
 	}
@@ -161,6 +156,9 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return fail(BudgetExceeded, "statement count exceeded")
 	}
 	if err := s.store.leases["main"].Validate(ctx); err != nil {
+		return err
+	}
+	if err := s.askAhead(ctx, text, toks); err != nil {
 		return err
 	}
 	start := len(s.result.Evidence)
@@ -229,6 +227,9 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 
 // evaluate runs one admitted statement and records what it wrote.
 func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
+	if err := s.requireApproval(p); err != nil {
+		return err
+	}
 	deps, left, err := sourceDiscovery{store: &s.store, module: s.module, records: s.records, bindings: s.bindings}.find(ctx, p)
 	if err != nil {
 		return err
@@ -261,11 +262,6 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	}
 	if p.Intent != "" && deps.incomplete() {
 		return errors.New("incomplete edit selection")
-	}
-	var ask askDemand
-	ask.add(s.records, p)
-	if err := ask.check(ctx); err != nil {
-		return s.endRequests(ctx, p, auto, err)
 	}
 	s.inStep = true
 	execErr := s.execute(ctx, p, deps)
@@ -348,42 +344,30 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 
 func recordReadColumns(p *admit.Plan) map[string]map[string]bool {
 	out := map[string]map[string]bool{}
-	for o, cols := range p.Reads {
-		if _, ok := recordrelations.Lookup(o.Name); !ok {
-			continue
+	for o := range p.Records {
+		if out[o.Name] == nil {
+			out[o.Name] = map[string]bool{}
 		}
-		dst := out[o.Name]
-		if dst == nil {
-			dst = map[string]bool{}
-			out[o.Name] = dst
-		}
-		for c := range cols {
-			dst[c] = true
-		}
+		maps.Copy(out[o.Name], p.Reads[o])
 	}
 	return out
 }
 
+// nonPersistableRelations names the host relations whose rows may not be saved
+// that p reads itself or through the lineage of saved work.
 func nonPersistableRelations(p *admit.Plan, deps proof) []string {
 	seen := map[string]bool{}
-	var out []string
-	add := func(name string) {
-		if seen[name] {
-			return
+	for _, rel := range p.Records {
+		if !rel.Persistable {
+			seen[string(rel.Name)] = true
 		}
-		if rel, ok := recordrelations.Lookup(name); ok && !rel.Persistable {
-			seen[name] = true
-			out = append(out, string(rel.Name))
-		}
-	}
-	for o := range p.Reads {
-		add(o.Name)
 	}
 	for _, src := range deps {
-		add(src.Relation)
+		if rel, ok := recordrelations.Lookup(src.Relation); ok && !rel.Persistable {
+			seen[string(rel.Name)] = true
+		}
 	}
-	slices.Sort(out)
-	return out
+	return slices.Sorted(maps.Keys(seen))
 }
 
 func nonPersistableExcludingTargets(rels []string, targets map[admit.Object]bool) []string {
@@ -508,26 +492,19 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []too
 	if err == nil && n != len(b) {
 		return io.ErrShortWrite
 	}
-	if len(mappings) > 0 {
-		if err == nil {
-			if recorder, ok := s.store.in.Stdout.(sourceMappingRecorder); ok {
-				for _, m := range mappings {
-					m.OutputStartByte += chunkBase
-					m.OutputEndByte += chunkBase
-					if m.OutputStartByte >= 0 && m.OutputEndByte > m.OutputStartByte && m.OutputEndByte <= int64(s.bytes) {
-						_ = recorder.RecordSourceMapping(m)
-					}
-				}
-			}
-		} else if pinRecorder, ok := s.store.in.Stdout.(interface {
-			RecordEmittedPin(toolcontract.SourcePin)
-		}); ok {
-			for _, m := range mappings {
-				pinRecorder.RecordEmittedPin(m.Source)
+	if err != nil {
+		return err
+	}
+	if recorder, ok := s.store.in.Stdout.(sourceMappingRecorder); ok {
+		for _, m := range mappings {
+			m.OutputStartByte += chunkBase
+			m.OutputEndByte += chunkBase
+			if m.OutputStartByte >= 0 && m.OutputEndByte > m.OutputStartByte && m.OutputEndByte <= int64(s.bytes) {
+				_ = recorder.RecordSourceMapping(m)
 			}
 		}
 	}
-	return err
+	return nil
 }
 
 func (s *session) bind(p *admit.Plan) error {

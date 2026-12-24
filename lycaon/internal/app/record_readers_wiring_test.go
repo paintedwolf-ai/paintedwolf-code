@@ -97,7 +97,7 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 			},
 		},
 		workerRuntime: &workerruntime.Runtime{
-			Tasks:   &worker.TaskReads{},
+			Tasks:   worker.NewSQLServices(sqlDB, 1).Tasks,
 			Records: workerrecords.New(sqlDB),
 		},
 		workflows: &workflows.Runtime{
@@ -163,7 +163,7 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 		t.Fatalf("workflow_phases = (%v, %v), want (2, plan)", phaseRow[0], phaseRow[1])
 	}
 
-	// 3. Real DeniedRecordKinds supplier from settings.ApprovalStore → profiles.Service → readerfacts.Derive → prompts.Reader + boundary.RecordsReach.
+	// 3. The stored approval rules decide both what the prompt says and what SQL may read.
 	approvals, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.json"))
 	if err != nil {
 		t.Fatalf("NewApprovalStoreAt: %v", err)
@@ -215,7 +215,6 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 		t.Fatalf("authorized SQL workers = (%v, %v), want ([w-stable-1], nil)", workerRow, err)
 	}
 
-	// Narrower recipient: deny coordination in real ApprovalStore -> DeniedRecordKinds flows to CanOrient=false AND SQL refuses workers!
 	if err := approvals.PutGlobal(settings.ApprovalConfig{
 		Rules: []settings.ApprovalRule{{
 			Category: settings.ApprovalCategoryRecords,
