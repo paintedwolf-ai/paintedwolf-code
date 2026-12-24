@@ -586,6 +586,9 @@ func (f creationFloors) metadata(dir int, call pathCall) pathResult {
 		fd = handle
 	}
 	path, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
+	if errors.Is(err, unix.ENAMETOOLONG) {
+		path, err = deepEntryPath(dir, call, fd)
+	}
 	if err != nil {
 		return pathResult{Errno: int(unix.EACCES)}
 	}
@@ -602,4 +605,32 @@ func (f creationFloors) metadata(dir int, call pathCall) pathResult {
 		result.Refusal = &Refusal{Operation: change.Operation, Target: path}
 	}
 	return result
+}
+
+// deepEntryPath names what an attribute change pinned where the kernel cannot
+// spell its path. A directory is asked itself, a file through the name the call
+// gave it; a file held only by a descriptor has no name to ask for.
+func deepEntryPath(dir int, call pathCall, fd int) (string, error) {
+	var pinned, named unix.Stat_t
+	if err := unix.Fstat(fd, &pinned); err != nil {
+		return "", err
+	}
+	if pinned.Mode&unix.S_IFMT == unix.S_IFDIR {
+		return folderPath(fd)
+	}
+	p, err := resolveParent(dir, call.Path, 0)
+	if err == nil && call.Flags&unix.O_NOFOLLOW == 0 {
+		p, err = followFinal(p)
+	}
+	if err != nil {
+		return "", err
+	}
+	defer p.close()
+	if err := unix.Fstatat(p.fd, p.base, &named, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return "", err
+	}
+	if pinned.Dev != named.Dev || pinned.Ino != named.Ino {
+		return "", unix.ESTALE
+	}
+	return p.path, nil
 }

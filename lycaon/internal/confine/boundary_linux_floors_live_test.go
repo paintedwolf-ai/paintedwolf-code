@@ -512,7 +512,7 @@ func TestLinuxProtectedFolderCreatedDuringTheCommandStaysClosed(t *testing.T) {
 var deepSegment = strings.Repeat("d", 200)
 
 // deepFolder makes folders below dir until the kernel can no longer spell the
-// path of the last one.
+// path of the last one, which holds a file with a protected name.
 func deepFolder(t *testing.T, dir string) {
 	t.Helper()
 	testutil.FailErr(t, "make "+dir, os.MkdirAll(dir, 0o755))
@@ -525,6 +525,9 @@ func deepFolder(t *testing.T, dir string) {
 		_ = unix.Close(at)
 		at = below
 	}
+	file, err := unix.Openat(at, "AGENTS.md", unix.O_CREAT|unix.O_WRONLY|unix.O_CLOEXEC, 0o644)
+	testutil.FailErr(t, "make the protected file", err)
+	_ = unix.Close(file)
 	_ = unix.Close(at)
 }
 
@@ -546,10 +549,18 @@ func TestLinuxFoldersTooDeepToSpellAreDecided(t *testing.T) {
 		{"create plain", "ok"},
 		{"mkdir folder", "ok"},
 		{"create folder/below", "ok"},
+		{"chmod plain", "ok"},
+		{"chmod folder", "ok"},
+		{"symlink AGENTS.md pointer", "ok"},
 		{"create AGENTS.md", "EACCES"},
+		{"chmod AGENTS.md", "EACCES"},
+		{"chmod pointer", "EACCES"},
+		{"fchmod AGENTS.md", "EACCES"},
 		{"chdir " + root + "/store", "ok"},
 		{"descend", "ok"},
 		{"create held", "EACCES"},
+		{"chmod AGENTS.md", "EACCES"},
+		{"chmod .", "EACCES"},
 		{"mkdir held-folder", "EACCES"},
 		{"create ../held-beside", "EACCES"},
 	})
@@ -650,8 +661,8 @@ func TestLinuxNamedFilesHoldEveryChange(t *testing.T) {
 	}
 }
 
-// Late live-trunk AGENTS.md creations and renames remain readable inside the installed sandbox while every write,
-// openat2 write, truncate, unlink, rename, relative-dirfd mutation, symlink
+// Late live-trunk AGENTS.md creations and renames remain readable inside the
+// installed sandbox while every write, openat2 write, truncate, unlink, rename, relative-dirfd mutation, symlink
 // alias, hardlink alias, /proc/self/fd descriptor escalation, and writable
 // shared mmap is refused at enforcement time, and routine project writes run
 // at full speed.
