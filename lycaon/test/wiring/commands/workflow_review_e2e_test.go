@@ -37,6 +37,8 @@ func startReviewedWorkflow(t *testing.T, host *programHost, review, phaseReview 
 		WorkflowID: id, WorkflowVersion: "1.0.0", Request: "Change the sources.",
 	})
 	testutil.FailErr(t, "start workflow", err)
+	// A checklist lets the chat's changes reach the review.
+	s.h.SeedProgress(t, t.Context(), s.session)
 	return s, run
 }
 
@@ -91,10 +93,29 @@ func writeAsks(t *testing.T, host *programHost, s *commandProgramSession, path s
 
 func (s *commandProgramSession) chatWriteAsks(t *testing.T, host *programHost, path string) bool {
 	t.Helper()
-	return writeAsks(t, host, s, path, func() string { return s.session }, func() error {
+	asked := writeAsks(t, host, s, path, func() string { return s.session }, func() error {
 		_, err := s.h.Sessions.Manager.Submissions.Prompt(t.Context(), s.session, "write the file")
 		return err
 	})
+	_, err := os.Stat(filepath.Join(s.dir, path))
+	if landed := err == nil; landed == asked {
+		t.Fatalf("asked = %v and landed = %v for %s; the results say %v", asked, landed, path, s.codes(t, s.session))
+	}
+	return asked
+}
+
+// codes lists what the results of a session's calls say.
+func (s *commandProgramSession) codes(t *testing.T, session string) []string {
+	t.Helper()
+	messages, err := s.h.Store.Transcript.GetMessages(t.Context(), session)
+	testutil.FailErr(t, "read transcript", err)
+	var codes []string
+	for _, m := range messages {
+		if m.ToolResult != nil {
+			codes = append(codes, m.ToolResult.Codes...)
+		}
+	}
+	return codes
 }
 
 // worker claims one task to write the file. It returns the worker's session,
@@ -146,6 +167,7 @@ func TestWorkflowReviewReachesEveryWriteOfTheWorkflow(t *testing.T) {
 		}
 	}
 	chat := host.program(t, "true", "")
+	chat.h.SeedProgress(t, t.Context(), chat.session)
 	if chat.chatWriteAsks(t, host, "src/chat.go") {
 		t.Error("an ordinary chat asked for a review")
 	}
@@ -194,15 +216,19 @@ func TestUnreadWorkflowReviewHoldsTheTurn(t *testing.T) {
 	runs := &unreadCaller{RunsRepository: manager.Policy.Runs, run: caller.ID}
 	manager.Policy.Runs = runs
 
+	const before = "package a\n\nfunc Old() {}\n"
 	calls := map[string]func(path string) map[string]any{
-		"write":   func(path string) map[string]any { return map[string]any{"path": path, "content": "package a\n"} },
-		"command": func(path string) map[string]any { return map[string]any{"command": "printf 'package a\\n' > " + path} },
+		"code_rewrite": func(path string) map[string]any {
+			return map[string]any{"pattern": "Old", "rewrite": "New", "path": path}
+		},
+		"command": func(path string) map[string]any { return map[string]any{"command": "printf 'package b\\n' > " + path} },
 	}
 	for tool, args := range calls {
 		for _, who := range []string{"chat", "worker"} {
 			t.Run(who+"/"+tool, func(t *testing.T) {
 				runs.armed.Store(true)
 				path := who + "-" + tool + ".go"
+				testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(s.dir, path), []byte(before), 0o644))
 				host.models.use(s.session, llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
 					Pattern: "write the file", ToolCalls: []llm.MockToolCall{{ID: uuid.NewString(), Name: tool, Args: args(path)}}, FollowUpText: "Finished.",
 				}}}))
@@ -211,7 +237,7 @@ func TestUnreadWorkflowReviewHoldsTheTurn(t *testing.T) {
 					held, err := s.h.Sessions.Manager.Submissions.Prompt(t.Context(), s.session, "write the file")
 					testutil.FailErr(t, "run the turn", err)
 					if !held.IsCloseoutBlocked() || held.CloseoutBlocked.Code != turnsettlement.WorkflowUnreadCode {
-						t.Errorf("turn = %+v, want it held", held)
+						t.Errorf("turn ended %q, blocked by %+v, want it held", held.Outcome, held.CloseoutBlocked)
 					}
 				} else {
 					session, run := s.worker(t)
@@ -220,15 +246,13 @@ func TestUnreadWorkflowReviewHoldsTheTurn(t *testing.T) {
 					}
 					changing = session
 				}
-				if _, err := os.Stat(filepath.Join(s.dir, path)); !errors.Is(err, os.ErrNotExist) {
-					t.Errorf("the change landed: %v", err)
+				content, err := os.ReadFile(filepath.Join(s.dir, path))
+				testutil.FailErr(t, "read source", err)
+				if string(content) != before {
+					t.Errorf("the change landed: %q", content)
 				}
-				messages, err := s.h.Store.Transcript.GetMessages(t.Context(), changing())
-				testutil.FailErr(t, "read transcript", err)
-				if !slices.ContainsFunc(messages, func(m wire.Message) bool {
-					return m.ToolResult != nil && slices.Contains(m.ToolResult.Codes, policycode.WorkflowReviewUnread.String())
-				}) {
-					t.Error("no result says that the review could not be read")
+				if codes := s.codes(t, changing()); !slices.Contains(codes, policycode.WorkflowReviewUnread.String()) {
+					t.Errorf("the results say %v, none that the review could not be read", codes)
 				}
 				pending, err := s.h.Sessions.Checkpoints.ListPending(t.Context(), changing(), nil)
 				testutil.FailErr(t, "list questions", err)
@@ -236,7 +260,7 @@ func TestUnreadWorkflowReviewHoldsTheTurn(t *testing.T) {
 					t.Errorf("a person was asked: %+v", pending)
 				}
 				runs.armed.Store(false)
-				if who == "chat" && !s.chatWriteAsks(t, host, path) {
+				if who == "chat" && !s.chatWriteAsks(t, host, "next-"+path) {
 					t.Error("the next turn wrote and nobody was asked")
 				}
 			})
