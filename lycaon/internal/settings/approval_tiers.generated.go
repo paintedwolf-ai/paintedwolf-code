@@ -62,7 +62,6 @@ var (
 	recoverableTools = []string{
 		"capture_page",
 		"command",
-		"command_stop",
 		"fetch_url",
 		"instruct_worker",
 		"measure_page",
@@ -112,6 +111,7 @@ var (
 	recoverableOperations = []string{
 		"chmod",
 		"chown",
+		"command_stop",
 		"copy",
 		"delete",
 		"extract_archive",
