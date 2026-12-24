@@ -321,11 +321,14 @@ func TestARestartEndsTheRoundOfALostLane(t *testing.T) {
 
 // The first attempt to end a failed round releases its view. The next one still finds the changes.
 func TestARetriedFailureNamesTheRecoveryFolder(t *testing.T) {
-	f := newLaneWorker(t)
-	f.startRound("job-1", "")
-	task, _ := f.engine.Queue.Get("job-1")
+	f := newEngineFixture(t)
+	task := f.claimMountedWorker()
+	// Only a job with a parent session has a result.
+	testdbseed.InsertSession(t, f.database, "coord", testdbseed.DefaultProjectID)
+	_, err := f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET parent_session_id = 'coord' WHERE id = ?`, task.ID)
+	testutil.FailErr(t, "give the job a parent session", err)
 	mutate(t, f.liveView(task.WorkspaceRoot), "edit\n")
-	_, err := f.database.ExecContext(t.Context(), `CREATE TRIGGER refuse_result BEFORE INSERT ON worker_results BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+	_, err = f.database.ExecContext(t.Context(), `CREATE TRIGGER refuse_result BEFORE INSERT ON worker_results BEGIN SELECT RAISE(ABORT, 'refused'); END`)
 	testutil.FailErr(t, "refuse results", err)
 	reopen := f.closeStore()
 	if _, err := f.engine.Queue.Fail(t.Context(), task, errors.New("provider failed")); err == nil {
