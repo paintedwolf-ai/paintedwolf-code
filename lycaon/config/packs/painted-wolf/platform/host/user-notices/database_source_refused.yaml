@@ -1,0 +1,10 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+title: File cannot be changed
+message: >-
+  A source file in this proposal cannot be changed or checked as it is. The
+  proposal stays open.
+suggested_action: Check the file, then apply the proposal again.
+scenarios:
+  - id: default
+    vars: {}
