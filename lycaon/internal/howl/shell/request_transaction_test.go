@@ -29,6 +29,7 @@ func (h *writableRecordsHost) Open(ctx context.Context, op string, ro bool) (*Le
 		if h.forceReadOnlyMain {
 			l.ReadOnly = true
 		}
+		l.Reach = h.reach
 		return l, nil
 	}
 	h.holds++
