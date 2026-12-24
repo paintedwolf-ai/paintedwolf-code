@@ -10,6 +10,34 @@ import (
 	"database/sql"
 )
 
+const amendWorkerJobResult = `-- name: AmendWorkerJobResult :exec
+UPDATE worker_jobs SET result_json = ? WHERE id = ? AND status IN ('complete', 'failed', 'canceled')
+`
+
+type AmendWorkerJobResultParams struct {
+	ResultJson sql.NullString `json:"result_json"`
+	ID         string         `json:"id"`
+}
+
+func (q *Queries) AmendWorkerJobResult(ctx context.Context, arg AmendWorkerJobResultParams) error {
+	_, err := q.db.ExecContext(ctx, amendWorkerJobResult, arg.ResultJson, arg.ID)
+	return err
+}
+
+const amendWorkerResult = `-- name: AmendWorkerResult :exec
+UPDATE worker_results SET result_json = ? WHERE worker_job_id = ?
+`
+
+type AmendWorkerResultParams struct {
+	ResultJson  sql.NullString `json:"result_json"`
+	WorkerJobID string         `json:"worker_job_id"`
+}
+
+func (q *Queries) AmendWorkerResult(ctx context.Context, arg AmendWorkerResultParams) error {
+	_, err := q.db.ExecContext(ctx, amendWorkerResult, arg.ResultJson, arg.WorkerJobID)
+	return err
+}
+
 const beginWorkerJobMergeApply = `-- name: BeginWorkerJobMergeApply :execrows
 UPDATE worker_jobs SET merge_status = 'applying',
     merge_claim_token = ?1, merge_heartbeat_at = ?2,
