@@ -171,9 +171,9 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 				return rec || hold, err
 			},
 		},
-		Agents:     prompts.AgentMutationCapable,
-		WakeParked: func(context.Context, string) error { return nil },
-		Release:    queue.ReleaseAdmitted,
+		Agents:           prompts.AgentMutationCapable,
+		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
+		Release:          queue.ReleaseAdmitted,
 	}
 
 	cfg, err := guidance.LoadHintConfigStock()
@@ -763,4 +763,8 @@ func assertCollaborationSchemasExcludeInternalTokens(t *testing.T) {
 			}
 		}
 	}
+}
+
+func (w *faultWorkspaces) BranchUsable(branchRoot string) (bool, error) {
+	return w.inner.BranchUsable(branchRoot)
 }

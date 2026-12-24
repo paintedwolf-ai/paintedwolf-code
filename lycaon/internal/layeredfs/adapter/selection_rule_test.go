@@ -38,9 +38,10 @@ func writeSizedTree(t *testing.T, entries int, bytes int) string {
 }
 
 type mountOutcome struct {
-	name   string
-	reason adapter.ReasonCode
-	absent bool
+	name    string
+	reason  adapter.ReasonCode
+	refused bool
+	absent  bool
 }
 
 func ruleMount(outcome mountOutcome, calls *atomic.Int32) adapter.Adapter {
@@ -54,6 +55,9 @@ func ruleMount(outcome mountOutcome, calls *atomic.Int32) adapter.Adapter {
 			if outcome.reason == adapter.ReasonNone {
 				return adapter.ReasonNone, "", nil
 			}
+			if outcome.refused {
+				return outcome.reason, "fixture", adapter.ErrRefused
+			}
 			return outcome.reason, "fixture", errors.New("fixture")
 		},
 	})
@@ -62,7 +66,8 @@ func ruleMount(outcome mountOutcome, calls *atomic.Int32) adapter.Adapter {
 func TestSelectionTableEveryCombination(t *testing.T) {
 	mounts := []mountOutcome{
 		{name: "mount-works"},
-		{name: "mount-lasting-denial", reason: adapter.ReasonMountDenied},
+		{name: "mount-refused", reason: adapter.ReasonMountDenied, refused: true},
+		{name: "mount-failed", reason: adapter.ReasonMountDenied},
 		{name: "mount-confinement-unavailable", reason: adapter.ReasonConfinementUnavailable},
 		{name: "mount-transient", reason: adapter.ReasonTransientStartupFailure},
 		{name: "no-mount-here", absent: true},
@@ -103,30 +108,28 @@ func assertSelectionRow(t *testing.T, entries, fileBytes int, clonable bool, mou
 		if calls.Load() != 0 {
 			t.Fatalf("under budget probed the mount %d times", calls.Load())
 		}
-	case mount.absent || adapter.IsLastingMountReason(mount.reason):
+	case mount.reason == adapter.ReasonNone && !mount.absent:
+		testutil.FailErr(t, "Choose", err)
+		if choice.Adapter.ID() != adapter.AdapterFUSELinux || choice.Facts.Reason != adapter.SelectionOverBudgetMounted || choice.CopyBudget != nil {
+			t.Fatalf("over budget with a working mount must mount: %+v", choice)
+		}
+	default:
 		wantReason := mount.reason
 		if mount.absent {
 			wantReason = adapter.ReasonUnsupportedPlatform
 		}
 		var aErr *adapter.AdapterError
 		if !errors.As(err, &aErr) || aErr.ReasonCode != wantReason || choice.Adapter != nil {
-			t.Fatalf("an unavailable mount must refuse over-limit work: choice=%+v err=%v", choice, err)
+			t.Fatalf("an unavailable mount must start no over-limit work: choice=%+v err=%v", choice, err)
+		}
+		if refused := errors.Is(err, adapter.ErrRefused); refused != (mount.refused || mount.absent) {
+			t.Fatalf("refused=%v for %+v: %v", refused, mount, err)
+		}
+		if want := map[bool]int32{true: 2, false: 1}[mount.reason == adapter.ReasonTransientStartupFailure]; !mount.absent && calls.Load() != want {
+			t.Fatalf("only a transient failure is tried again: %d probes, want %d", calls.Load(), want)
 		}
 		if !choice.Facts.DeclaredCost.Partial {
 			t.Fatalf("bounded survey must not be replaced by a full fallback scan: %+v", choice.Facts.DeclaredCost)
-		}
-	case mount.reason == adapter.ReasonNone:
-		testutil.FailErr(t, "Choose", err)
-		if choice.Adapter.ID() != adapter.AdapterFUSELinux || choice.Facts.Reason != adapter.SelectionOverBudgetMounted || choice.CopyBudget != nil {
-			t.Fatalf("over budget with a working mount must mount: %+v", choice)
-		}
-	default:
-		var aErr *adapter.AdapterError
-		if !errors.As(err, &aErr) || aErr.ReasonCode != adapter.ReasonTransientStartupFailure || choice.Adapter != nil {
-			t.Fatalf("a transient failure must start no copy: choice=%+v err=%v", choice, err)
-		}
-		if calls.Load() != 2 {
-			t.Fatalf("a transient failure retries once: %d probes", calls.Load())
 		}
 	}
 }
@@ -268,3 +271,44 @@ func TestRebuildKeepsAMountedWorkerMounted(t *testing.T) {
 		}
 	}
 }
+
+// A step that fails is no refusal, in the enforcer and in the look at a subfolder alike.
+func TestOnlyACheckedConditionRefusesASelection(t *testing.T) {
+	source := writeSizedTree(t, 60, 10)
+	testutil.FailErr(t, "link in a circle", os.Symlink("circle", filepath.Join(source, "circle")))
+	works := func() adapter.Adapter { var calls atomic.Int32; return ruleMount(mountOutcome{}, &calls) }
+	for name, c := range map[string]struct {
+		enforcer adapter.ConfinementEnforcer
+		subroot  string
+		refused  bool
+	}{
+		"no enforcer":              {refused: true},
+		"enforcer that failed":     {enforcer: failingEnforcer{errors.New("too many open files")}},
+		"enforcer that says no":    {enforcer: failingEnforcer{adapter.ErrRefused}, refused: true},
+		"subfolder that is gone":   {subroot: "missing", refused: true},
+		"subfolder that is a file": {subroot: "f001", refused: true},
+		"subfolder not read":       {subroot: "circle/inner"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sel := adapter.NewSelector("linux", works(), nil, adapter.NewEagerCopyAdapter())
+			sel.BudgetFor, sel.RequireConfinement, sel.Confinement = ruleBudgetFor, true, c.enforcer
+			grant := adapter.RootGrant{RootID: "r", SourcePath: source, Subroot: c.subroot, IsPrimary: true}
+			var err error
+			if c.subroot != "" {
+				_, err = adapter.ValidateWorkspaceSelection([]adapter.RootGrant{grant}, adapter.WorkspaceSelection{})
+			} else {
+				_, err = sel.Choose(t.Context(), adapter.ChooseRequest{
+					Probe: adapter.ProbeConfig{RuntimeDir: t.TempDir()}, Grants: []adapter.RootGrant{grant},
+				})
+			}
+			if err == nil || errors.Is(err, adapter.ErrRefused) != c.refused {
+				t.Fatalf("refused want %v: %v", c.refused, err)
+			}
+		})
+	}
+}
+
+type failingEnforcer struct{ err error }
+
+func (e failingEnforcer) Available(context.Context, adapter.ProbeConfig) error    { return e.err }
+func (e failingEnforcer) VerifyView(context.Context, *adapter.PreparedView) error { return e.err }

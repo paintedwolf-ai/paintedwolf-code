@@ -209,7 +209,7 @@ func normalizeRegisterRequest(req RegisterRequest, now time.Time) (RegisterReque
 	hasTimer := false
 	for i, cond := range req.Conditions {
 		kind := strings.TrimSpace(cond.Kind)
-		if kind == "" || kind == ConditionWatchMatch || kind == "program_done" {
+		if kind == "" || kind == ConditionWatchMatch || kind == awaitstore.ConditionProgramDone {
 			return RegisterRequest{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: fmt.Sprintf("conditions.%d.kind", i), Message: fmt.Sprintf("condition kind %q is not allowed on watch", kind)}
 		}
 		if kind == "timer" {

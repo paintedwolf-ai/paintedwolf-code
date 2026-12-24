@@ -99,7 +99,7 @@ const (
 type SelectionFacts struct {
 	Provider AdapterID       `json:"provider"`
 	Reason   SelectionReason `json:"reason"`
-	// MountUnavailable is the lasting reason a mount could not serve an over-budget worker.
+	// MountUnavailable is the reason a mount could not serve an over-budget worker.
 	MountUnavailable ReasonCode      `json:"mount_unavailable,omitempty"`
 	CloneAvailable   bool            `json:"clone_available"`
 	DeclaredCost     MaterializeCost `json:"declared_cost"`
@@ -160,22 +160,3 @@ func (e *WorkspaceCapacityError) Error() string {
 
 // CloneAvailability says whether a root's trees can be cloned where this worker's branch is placed.
 type CloneAvailability func(ctx context.Context, grant RootGrant) (bool, error)
-
-// lastingMountReasons are failures a retry would not change, so selection refuses at once instead of
-// retrying the probe.
-var lastingMountReasons = map[ReasonCode]bool{
-	ReasonUnsupportedKernel:        true,
-	ReasonUnsupportedPlatform:      true,
-	ReasonMountDenied:              true,
-	ReasonFUSEDeviceUnavailable:    true,
-	ReasonFUSEHelperUnavailable:    true,
-	ReasonFUSEMountDenied:          true,
-	ReasonConfinementUnavailable:   true,
-	ReasonHelperMissing:            true,
-	ReasonMountHelperUnavailable:   true,
-	ReasonBackingConfinementFailed: true,
-	ReasonProbeReadWriteFailed:     true,
-}
-
-// IsLastingMountReason reports whether reason means the mount stays unavailable for this worker.
-func IsLastingMountReason(reason ReasonCode) bool { return lastingMountReasons[reason] }

@@ -406,15 +406,7 @@ func (s *Store) NotApplied(ctx context.Context, actor Actor, workerID string, or
 	if !r.SettledAt.Valid {
 		return nil, nil
 	}
-	delivered := int64(0)
-	if w.ChildSessionID.Valid {
-		if delivered, err = s.q.GetWorkerDeliveredThrough(ctx, db.GetWorkerDeliveredThroughParams{WorkerID: w.ID, RecipientSessionID: w.ChildSessionID.String}); err != nil {
-			return nil, err
-		}
-	}
-	rows, err := s.q.ListRoundInstructionsAfter(ctx, db.ListRoundInstructionsAfterParams{
-		WorkerID: w.ID, RoundOrdinal: sql.NullInt64{Int64: ordinal, Valid: true}, AfterSeq: max(delivered, r.InstructionLastSeq.Int64),
-	})
+	rows, err := s.q.ListUnreadRoundInstructions(ctx, r.JobID)
 	if err != nil {
 		return nil, err
 	}

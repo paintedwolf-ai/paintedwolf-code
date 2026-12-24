@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,52 +20,56 @@ import (
 
 var errNoRecoveryCoordinator = errors.New("no recovery coordinator to retain work in")
 
-// RetainCanceledWork keeps the bytes of a canceled materialized worker's changed paths before
-// its tree may be deleted. A mounted view is skipped: settlement already salvaged its delta.
-// A tree whose changes cannot be listed is kept whole with unknown scope, because a baseline
-// that may never return must not stop the cancel. A failure to retain leaves the tree in place
-// and reports the worker unresolved. primary is the task's root, which qualifies changed paths
-// when the branch recorded no layout.
-func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselinePath string, primary projectroot.RootRef) error {
-	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	viewID := jobID
-	primary.IsPrimary = true
-	roots := []projectroot.RootRef{primary}
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-	case err != nil:
-		return unresolvedRetention(jobID, viewID, root, err)
-	case meta.PreparationKind == adapter.PreparationMounted:
-		return nil
-	default:
-		if strings.TrimSpace(meta.ViewID) != "" {
-			viewID = meta.ViewID
+// ReleaseStoppedBranch proves that a stopped worker's view and programs are gone. Files that cannot be
+// read or moved do not hold up the stop: they stay in the branch, and its removal asks again. The view
+// is gone then, so a branch that stays is offered to its next round, which could not publish otherwise.
+func (m *Manager) ReleaseStoppedBranch(ctx context.Context, jobID, root string, stays bool) error {
+	if err := m.SettleBranchRuntime(ctx, jobID, root); err != nil {
+		var blocked *recovery.RuntimeBlockedError
+		if !errors.As(err, &blocked) || !blocked.Report.OnlyFilesUnsettled() {
+			return err
 		}
-		layout, err := layoutFromJobMeta(meta)
-		if err != nil {
-			return unresolvedRetention(jobID, viewID, root, err)
-		}
-		roots = layout.Roots
+		slog.WarnContext(ctx, "a stopped round's files stay in its workspace", "job_id", jobID, "workspace", root, "err", err)
+		return RefuseMountedBranch(root)
 	}
-	if m.recovery == nil {
-		return unresolvedRetention(jobID, viewID, root, errNoRecoveryCoordinator)
+	if err := RefuseMountedBranch(root); err != nil {
+		return err
 	}
-	changed, err := m.changedWorkingFilesOf(ctx, root, baselinePath, roots)
+	if stays && adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root)) {
+		return m.offerMaterializedBranch(filepath.Clean(root))
+	}
+	return nil
+}
+
+// keepTree moves a tree's changes to the recovery folder, or the whole tree if they could not be listed.
+func (m *Manager) keepTree(ctx context.Context, jobID, root string, delta treeDelta) error {
+	coord, err := m.keepingCoordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	if err != nil {
+		return unresolvedRetention(jobID, delta.viewID, root, err)
+	}
+	err = delta.unlisted
 	switch {
-	case err == nil:
-		_, err = m.recovery.PreserveChangedWorkingFiles(jobID, viewID, "changed paths of a canceled worker", changed)
+	case delta.unlisted == nil:
+		_, err = coord.PreserveChangedWorkingFiles(jobID, delta.viewID, "changed paths of a worker's workspace that was removed", delta.changed)
 	case ctx.Err() != nil:
 		// The caller gave up; this says nothing about the baseline.
 	default:
-		_, err = m.recovery.PreserveWholeWorkingTree(jobID, viewID, fmt.Sprintf("changes of a canceled worker could not be listed: %v", err), root)
+		_, err = coord.PreserveWholeWorkingTree(jobID, delta.viewID, fmt.Sprintf("changes of a worker's workspace that was removed could not be listed: %v", delta.unlisted), root)
 	}
 	if err != nil {
-		return unresolvedRetention(jobID, viewID, root, err)
+		return unresolvedRetention(jobID, delta.viewID, root, err)
 	}
 	return nil
+}
+
+func (m *Manager) keepingCoordinator() (*recovery.Coordinator, error) {
+	if m.recovery != nil {
+		return m.recovery, nil
+	}
+	if strings.TrimSpace(m.branchRoot) == "" {
+		return nil, errNoRecoveryCoordinator
+	}
+	return m.CheckpointCoordinator()
 }
 
 // ReleaseSpaceReserve frees the room set aside for finishing a cancel on a full volume.
@@ -72,13 +77,19 @@ func (m *Manager) ReleaseSpaceReserve() bool {
 	return m.recovery != nil && m.recovery.ReleaseSpaceReserve()
 }
 
-// changedWorkingFilesOf uses the stat manifest of a branch that has one; an earlier format's branch
-// still carries the baseline that lists its changes.
-func (m *Manager) changedWorkingFilesOf(ctx context.Context, root, baselinePath string, roots []projectroot.RootRef) ([]recovery.ChangedWorkingFile, error) {
-	if adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root)) {
-		return materializedChangedWorkingFiles(ctx, root)
+// changedSinceBaseline lists the changes of a tree of an earlier format.
+func changedSinceBaseline(ctx context.Context, root string, meta JobMeta, unsealed UnsealedBaseline) ([]recovery.ChangedWorkingFile, error) {
+	primary := unsealed.Primary
+	primary.IsPrimary = true
+	roots := []projectroot.RootRef{primary}
+	if len(meta.Roots) > 0 {
+		layout, err := layoutFromJobMeta(meta)
+		if err != nil {
+			return nil, err
+		}
+		roots = layout.Roots
 	}
-	return changedWorkingFiles(ctx, root, baselinePath, roots)
+	return changedWorkingFiles(ctx, root, unsealed.Path, roots)
 }
 
 func changedWorkingFiles(ctx context.Context, root, baselinePath string, roots []projectroot.RootRef) ([]recovery.ChangedWorkingFile, error) {
@@ -148,7 +159,7 @@ func unresolvedRetention(jobID, viewID, root string, err error) error {
 		WorkerID: jobID, ViewID: viewID, Disposition: recovery.RuntimeUnresolved, Reason: recovery.ReasonSalvageFailed,
 		Err: &recovery.UnresolvedSettlementError{
 			WorkerID: jobID, ViewID: viewID, RetainedCustody: true, RetainedStorageRefs: []string{root},
-			Reason: fmt.Sprintf("retain changed paths of canceled worker: %v", err), Cause: err,
+			Reason: fmt.Sprintf("keep the changed paths of a worker's workspace: %v", err), Cause: err,
 		},
 	}}
 }

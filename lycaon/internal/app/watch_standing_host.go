@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
+	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -399,6 +400,7 @@ func dispatchStandingWatchRun(
 			runErr = dispatch(turnCtx)
 		}
 		var daily *watch.DailyCapReachedError
+		var unbegun *loopwake.UnbegunTurnError
 		switch {
 		case errors.Is(runErr, watch.ErrStandingBusy):
 			_ = finish(watch.RunPending)
@@ -410,6 +412,9 @@ func dispatchStandingWatchRun(
 			_ = finish(watch.RunFenced)
 		case errors.Is(runErr, lifecycle.ErrStopping):
 			_ = finish(watch.RunCanceled)
+		case admitted && errors.As(runErr, &unbegun):
+			// The run settles with the turn that its receipt still owes.
+			slog.WarnContext(runCtx, "standing watch run waits for its turn", "run_id", runID, "session_id", sid, "err", runErr)
 		case runErr != nil:
 			slog.WarnContext(runCtx, "standing watch run turn failed", "run_id", runID, "session_id", sid, "err", runErr)
 			_ = finish(watch.RunFailed)

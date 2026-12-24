@@ -478,8 +478,8 @@ func (b *serveBuilder) quietRounds() *worker.QuietRounds {
 		Notify: b.sessions.Manager.Coordinator.Workers.RoundNotice,
 		After:  b.worker.cfg.RoundPolicy().QuietNoticeAfter,
 		Waiting: func(ctx context.Context, task *wire.WorkerTask) bool {
-			pending, err := workerops.PrerequisitePending(ctx, queries.LatestRoundJobForJob, b.workerRuntime.Queue.Get, *task)
-			return err == nil && pending
+			pending, err := workerops.PrerequisitePending(ctx, queries.LatestRoundJobForJob, b.workerRuntime.Queue.ReadTask, *task)
+			return err != nil || pending
 		},
 	}
 	if checkpoints, ok := b.sessions.Checkpoints.(*hitl.Checkpoints); ok {

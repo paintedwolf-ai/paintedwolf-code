@@ -44,6 +44,7 @@ type SQLQueue struct {
 	mu                sync.Mutex
 	cancelReports     ChangeReportDeps
 	runnable          *runnableSignal
+	waitLoop          WaitLoop
 	changes           *jobChanges
 }
 

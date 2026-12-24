@@ -135,6 +135,16 @@ export function workerDispositionPresentation(
   }
 }
 
+/** Where a round's changes still are, and why they could not be saved for landing. */
+export function workerKeptChangesLine(
+  worker?: Pick<WorkerTask, "kept_workspace" | "result">,
+): string | undefined {
+  if (!worker?.kept_workspace) return undefined;
+  const reason = clipOneLine(worker.result?.unsaved_changes, 160);
+  const line = `Changes are still in ${worker.kept_workspace}`;
+  return reason ? `${line} · ${reason}` : line;
+}
+
 /** Unread worker messages awaiting coordinator turn delivery. */
 export function workerUnreadPresentation(
   boardWorker?: BoardWorker,

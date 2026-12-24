@@ -188,8 +188,10 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 		refused[report.WorkerID] = struct{}{}
 	}
 	roots := make(map[string]string, len(discovered))
+	released := make(map[string]bool, len(discovered))
 	for _, found := range discovered {
-		if err := coord.AdoptRecordedView(found.view); err != nil {
+		gone, err := adoptUnlessReleased(coord, found.view)
+		if err != nil {
 			reports = append(reports, recovery.WorkerRuntimeReport{
 				WorkerID: found.view.WorkerID, ViewID: found.view.ViewID, Disposition: recovery.RuntimeRefused,
 				Reason: recovery.ReasonInvalidMetadata, Err: err,
@@ -197,6 +199,7 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 			refused[found.view.WorkerID] = struct{}{}
 			continue
 		}
+		released[found.view.WorkerID] = gone
 		if found.root != "" {
 			roots[found.view.WorkerID] = found.root
 		}
@@ -210,6 +213,7 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 			continue
 		}
 		report := coord.RecoverWorkerRuntime(ctx, workerID)
+		report.HadRuntime = report.HadRuntime || released[workerID]
 		if report.Deletable() && report.HadRuntime {
 			if root, ok := roots[workerID]; ok {
 				if err := markBranchNeedsRebuild(root); err != nil {
@@ -221,6 +225,15 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 		reports = append(reports, report)
 	}
 	return reports, m.offerMaterializedBranchesForRecovery(ctx)
+}
+
+// adoptUnlessReleased hands recovery a view that may still be there, and reports one whose release is on
+// record. The branch's own record does not say that its view was released.
+func adoptUnlessReleased(coord *recovery.Coordinator, view recovery.RecordedView) (released bool, err error) {
+	if released, err = coord.ViewReleased(view.WorkerID, view.ViewID); released || err != nil {
+		return released, err
+	}
+	return false, coord.AdoptRecordedView(view)
 }
 
 func logWorkerRecovery(ctx context.Context, report recovery.WorkerRuntimeReport) {
@@ -247,13 +260,31 @@ func markBranchNeedsRebuild(root string) error {
 	return WriteJobMeta(metaDir, meta)
 }
 
+// EndBranchWriters stops the recorded writers of a branch's view and leaves the view held.
+func (m *Manager) EndBranchWriters(ctx context.Context, root string) error {
+	if m.recovery == nil || IsMaterializedBranch(root) {
+		return nil
+	}
+	owner := jobIDForBranch(root)
+	idents, err := m.recovery.ListMountIdentities(owner)
+	if err != nil {
+		return err
+	}
+	for _, ident := range idents {
+		if err := m.recovery.SettleRecordedWriters(ctx, owner, ident.ViewID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // SettleBranchRuntime proves a worker's runtime is gone before its data may be deleted. A view
 // this process serves releases through its adapter; anything else settles by recorded identity.
 func (m *Manager) SettleBranchRuntime(ctx context.Context, jobID, root string) error {
 	if m.recovery == nil {
 		return nil
 	}
-	if isMaterializedBranch(root) {
+	if IsMaterializedBranch(root) {
 		return m.settleMaterializedRuntime(ctx, root)
 	}
 	view, recorded, err := recordedViewForBranch(m.branchRoot, jobID, root)
@@ -263,7 +294,7 @@ func (m *Manager) SettleBranchRuntime(ctx context.Context, jobID, root string) e
 		}}
 	}
 	if recorded {
-		if err := m.recovery.AdoptRecordedView(view); err != nil {
+		if _, err := adoptUnlessReleased(m.recovery, view); err != nil {
 			return &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
 				WorkerID: jobID, ViewID: view.ViewID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
 			}}
@@ -310,9 +341,31 @@ func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root str
 	return nil
 }
 
-// RebuildRecoveredBranch reconstructs a branch from its worker's last published checkpoint on
-// whichever adapter selection now chooses. It reports false when no checkpoint could apply, so
-// the caller's other rebuild source still gets its turn.
+// rebuildCheckpoint is the checkpoint a lost view is rebuilt from: the last one it published, else
+// the sealed one it started on, which a reviewer's view never leaves.
+func rebuildCheckpoint(journal recovery.WorkerLifecycleJournal) string {
+	if journal.LastPublishedCheckpointID == "" && len(journal.ParentCheckpointIDs) > 0 {
+		return journal.ParentCheckpointIDs[0]
+	}
+	return journal.LastPublishedCheckpointID
+}
+
+// BranchUsable reports whether a branch's tree is there or can be rebuilt from a checkpoint.
+func (m *Manager) BranchUsable(root string) (bool, error) {
+	present, err := BranchTreePresent(root)
+	if err != nil || present {
+		return present, err
+	}
+	coord, journal, err := m.recoveryCoordinatorForJob(filepath.Base(filepath.Clean(root)))
+	if errors.Is(err, os.ErrNotExist) || coord == nil {
+		return false, nil
+	}
+	return err == nil && rebuildCheckpoint(journal) != "", err
+}
+
+// RebuildRecoveredBranch reconstructs a branch from its checkpoint on whichever adapter selection
+// now chooses. It reports false when no checkpoint could apply, so the caller's other rebuild
+// source still gets its turn.
 func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string) (bool, error) {
 	coord, journal, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if errors.Is(err, os.ErrNotExist) || coord == nil {
@@ -321,7 +374,7 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 	if err != nil {
 		return false, err
 	}
-	if journal.LastPublishedCheckpointID == "" {
+	if rebuildCheckpoint(journal) == "" {
 		return false, nil
 	}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
@@ -355,7 +408,7 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 		}
 		result, _, err := m.RebuildWorkerWorkspaceFromCheckpoint(ctx, root, coord, recovery.RecoverRequest{
 			WorkerID: jobID, ExpectedTaskID: journal.TaskID, ExpectedProjectID: journal.ProjectID, NewViewID: viewID,
-			Adapter: choice.Adapter, PrepareReq: req,
+			FallbackCheckpointID: rebuildCheckpoint(journal), Adapter: choice.Adapter, PrepareReq: req,
 		})
 		if errors.As(err, &overrun) && choice.CopyBudget != nil {
 			continue

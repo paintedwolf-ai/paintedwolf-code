@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/sourceblob"
@@ -17,13 +19,12 @@ import (
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 )
 
-// NewBranch reserves a branch inside the fixture's installation.
+// NewBranch reserves a branch inside the fixture's installation. A branch carries the name of its
+// job, so the job is enqueued with the branch's base name as its ID.
 func NewBranch(t testing.TB, database db.Handle) string {
 	t.Helper()
-	root := enginepaths.WorkerBranchesRootUnder(db.DataDir(database))
-	testutil.FailErr(t, "create worker branches", os.MkdirAll(root, 0700))
-	branch, err := os.MkdirTemp(root, "fixture-") //nolint:usetesting // a branch lives inside the installation's branch root
-	testutil.FailErr(t, "create worker branch", err)
+	branch := filepath.Join(enginepaths.WorkerBranchesRootUnder(db.DataDir(database)), "project", uuid.NewString())
+	testutil.FailErr(t, "create worker branch", os.MkdirAll(branch, 0700))
 	return branch
 }
 

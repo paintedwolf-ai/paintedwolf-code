@@ -88,6 +88,7 @@ func TestDescriptorsMembershipAndExclusions(t *testing.T) {
 	branchA := workertest.NewBranch(t, database)
 	writeBranchMeta(t, branchA, p, true)
 	jobA, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		ID:        filepath.Base(branchA),
 		AgentType: "implementer",
 		Prompt:    "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
@@ -126,6 +127,7 @@ func TestDescriptorsMembershipAndExclusions(t *testing.T) {
 	branchOther := workertest.NewBranch(t, database)
 	writeBranchMeta(t, branchOther, p, true)
 	jobOther, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		ID:        filepath.Base(branchOther),
 		AgentType: "implementer",
 		Prompt:    "other", Brief: "other", ProjectID: p.ID, ParentSessionID: otherSess.ID, WorkspacePath: primary,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
@@ -178,6 +180,7 @@ func TestLiveReadsDoNotRenewRetentionAfter50Reads(t *testing.T) {
 	writeBranchMeta(t, branch, p, true)
 	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(branch, "a.txt"), []byte("hello"), 0o600))
 	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		ID:        filepath.Base(branch),
 		AgentType: "implementer",
 		Prompt:    "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
@@ -223,9 +226,9 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	b, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-sf")
 	testutil.FailErr(t, "create branch", err)
 	testutil.FailErr(t, "write worker edit", os.WriteFile(filepath.Join(b.Root, "a.go"), []byte("package worker\n"), 0o600))
-	handled, err := workspace.PublishBranchCheckpoint(t.Context(), b.Root)
+	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), b.Root)
 	testutil.FailErr(t, "publish checkpoint", err)
-	if !handled {
+	if publishedID == "" {
 		t.Fatal("expected PublishBranchCheckpoint to handle materialized branch")
 	}
 
@@ -303,9 +306,9 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	bCancel, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-sf-cancel")
 	testutil.FailErr(t, "create cancel branch", err)
 	testutil.FailErr(t, "write cancel edit", os.WriteFile(filepath.Join(bCancel.Root, "a.go"), []byte("package cancel\n"), 0o600))
-	handled, err = workspace.PublishBranchCheckpoint(t.Context(), bCancel.Root)
+	publishedID, err = workspace.PublishBranchCheckpoint(t.Context(), bCancel.Root)
 	testutil.FailErr(t, "publish cancel checkpoint", err)
-	if !handled {
+	if publishedID == "" {
 		t.Fatal("expected PublishBranchCheckpoint to handle cancel branch")
 	}
 	cancelJobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
@@ -393,9 +396,9 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 
 	// Publish a checkpoint so we can test stacked create, recovered rebuild, and Restore.
 	testutil.FailErr(t, "write worker edit", os.WriteFile(filepath.Join(b.Root, "a.go"), []byte("package worker\n"), 0o600))
-	handled, err := workspace.PublishBranchCheckpoint(t.Context(), b.Root)
+	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), b.Root)
 	testutil.FailErr(t, "publish checkpoint", err)
-	if !handled {
+	if publishedID == "" {
 		t.Fatal("expected PublishBranchCheckpoint to handle materialized branch")
 	}
 	_, cpID, hasCP := workspace.BranchCheckpoint(b.Root)
@@ -590,6 +593,7 @@ func TestMembershipFailsClosedOnPerson(t *testing.T) {
 	branch := workertest.NewBranch(t, database)
 	writeBranchMeta(t, branch, p, true)
 	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		ID:        filepath.Base(branch),
 		AgentType: "implementer",
 		Prompt:    "a", Brief: "secret-brief", WorkerName: "secret-worker",
 		ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
@@ -667,6 +671,7 @@ func TestStoreFailuresReturnUnavailableNotNotFound(t *testing.T) {
 	branch := workertest.NewBranch(t, database)
 	writeBranchMeta(t, branch, p, true)
 	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		ID:        filepath.Base(branch),
 		AgentType: "implementer",
 		Prompt:    "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
@@ -768,6 +773,7 @@ func TestFamilyReadScansOnlyFamilyJobsV2(t *testing.T) {
 		branch := workertest.NewBranch(t, database)
 		writeBranchMeta(t, branch, p, true)
 		jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+			ID:        filepath.Base(branch),
 			AgentType: "implementer",
 			Prompt:    "fam", Brief: "fam", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
 			Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
@@ -838,9 +844,9 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	b, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-close")
 	testutil.FailErr(t, "create branch", err)
 	testutil.FailErr(t, "write edit", os.WriteFile(filepath.Join(b.Root, "a.go"), []byte("package close\n"), 0o600))
-	handled, err := workspace.PublishBranchCheckpoint(t.Context(), b.Root)
+	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), b.Root)
 	testutil.FailErr(t, "publish checkpoint", err)
-	if !handled {
+	if publishedID == "" {
 		t.Fatal("expected PublishBranchCheckpoint to handle materialized branch")
 	}
 
@@ -931,5 +937,60 @@ func TestDescriptorLabelNamesTheWorkspaceForPeople(t *testing.T) {
 		if got := tc.desc.Label(); got != tc.want {
 			t.Fatalf("%+v.Label() = %q, want %q", tc.desc, got, tc.want)
 		}
+	}
+}
+
+// A branch whose record cannot be read is reported neither ready, cleared nor
+// gone, and its files are the same once the record is readable.
+func TestAnUnreadBranchIsNotReportedGone(t *testing.T) {
+	database, repos, projects, q, p, primary, sess := newTestEnv(t)
+	branch := workertest.NewBranch(t, database)
+	writeBranchMeta(t, branch, p, true)
+	id, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		ID:        filepath.Base(branch),
+		AgentType: "implementer", Prompt: "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
+		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue", err)
+	workertest.BindBranch(t, database, id, branch)
+	edited := filepath.Join(branch, "edited.txt")
+	testutil.FailErr(t, "worker edit", os.WriteFile(edited, []byte("edited\n"), 0o600))
+	svc := workerworkspace.New(workerworkspace.Dependencies{
+		Database: database, Sessions: repos.Sessions, Workers: q, Branches: q.Branches, Projects: projects, Incarnations: branchgen.New(),
+	})
+	owner := people.Person{ID: sess.OwnerPersonID}
+	state := func() workerworkspace.State {
+		t.Helper()
+		d, err := svc.DescriptorForJob(t.Context(), owner, p.ID, sess.ID, id)
+		testutil.FailErr(t, "descriptor", err)
+		return d.State
+	}
+
+	meta := enginepaths.MetaDirForBranchRoot(branch)
+	records, err := os.ReadDir(meta)
+	testutil.FailErr(t, "list the branch record", err)
+	for _, record := range records {
+		testutil.FailErr(t, "damage the branch record", os.WriteFile(filepath.Join(meta, record.Name()), []byte("{"), 0o600))
+	}
+	if got := state(); got != workerworkspace.StateRecovering {
+		t.Fatalf("an unread branch is reported %s", got)
+	}
+	task, _ := q.Get(id)
+	_, leaseErr := worker.LeaseExistingBranch(t.Context(), task, worker.BranchLeaseOptions{})
+	_, _, _, ensureErr := q.Branches.EnsureWorkerBranch(t.Context(), id)
+	for _, err := range []error{leaseErr, ensureErr} {
+		if err == nil || errors.Is(err, worker.ErrWorkerBranchUnavailable) {
+			t.Fatalf("an unread branch was answered with %v", err)
+		}
+	}
+
+	writeBranchMeta(t, branch, p, true)
+	if got := state(); got != workerworkspace.StateReady {
+		t.Fatalf("the readable branch is reported %s", got)
+	}
+	body, err := os.ReadFile(edited)
+	testutil.FailErr(t, "read the worker's edit", err)
+	if string(body) != "edited\n" {
+		t.Fatalf("the worker's edit is %q", body)
 	}
 }

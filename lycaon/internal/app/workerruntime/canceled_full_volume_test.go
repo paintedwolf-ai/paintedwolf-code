@@ -49,7 +49,7 @@ func TestCancelFinishesOnAFullVolume(t *testing.T) {
 		mountSmallVolume(t, volume)
 		f.stateRoot = filepath.Join(volume, "state")
 		f.boot()
-		assertCanceledAndRetained(t, f, claimAndFill(t, f, volume))
+		assertCanceledAndKept(t, f, claimAndFill(t, f, volume))
 	})
 	t.Run("database_on_the_volume", func(t *testing.T) {
 		volume := filepath.Join(t.TempDir(), "volume")
@@ -66,7 +66,7 @@ func TestCancelFinishesOnAFullVolume(t *testing.T) {
 		if !db.IsDiskFull(err) {
 			t.Fatalf("database write on the full volume: %v", err)
 		}
-		assertCanceledAndRetained(t, f, task)
+		assertCanceledAndKept(t, f, task)
 	})
 	t.Run("database_on_the_volume_with_no_reserve_left", func(t *testing.T) {
 		volume := filepath.Join(t.TempDir(), "volume")
@@ -106,7 +106,7 @@ func claimAndFill(t *testing.T, f *engineFixture, volume string) *api.WorkerTask
 	return task
 }
 
-func assertCanceledAndRetained(t *testing.T, f *engineFixture, task *api.WorkerTask) {
+func assertCanceledAndKept(t *testing.T, f *engineFixture, task *api.WorkerTask) {
 	t.Helper()
 	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 
@@ -114,16 +114,15 @@ func assertCanceledAndRetained(t *testing.T, f *engineFixture, task *api.WorkerT
 	if !ok || got.Status != api.WorkerStatusCanceled || got.Result == nil || got.Result.ChangeReport == nil {
 		t.Fatalf("cancel: %+v", got)
 	}
-	if _, err := os.Lstat(task.WorkspaceRoot); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("tree survives cancellation: %v", err)
-	}
-	if got := retainedFile(t, onlyRecord(t, f.engine, task.ID), "app.txt"); got != "unpromoted edit\n" {
-		t.Fatalf("retained %q", got)
+	if got := f.readBranch(task.WorkspaceRoot, "app.txt"); got != "unpromoted edit\n" {
+		t.Fatalf("tree lost work: %q", got)
 	}
 
-	// The next engine finds the room gone and takes back only what is free.
-	f.boot()
-	if records, err := f.engine.Recovery.ListInterruptedRecords(task.ID); err != nil || len(records) != 1 {
-		t.Fatalf("records after restart %+v err=%v", records, err)
+	// With room again the changes can be decided on.
+	testutil.FailErr(t, "free the volume", os.RemoveAll(filepath.Join(task.WorkspaceRoot, "filled")))
+	engine := f.boot()
+	testutil.FailErr(t, "start again", engine.RecoverWorkerViews(t.Context()))
+	if got, _ := engine.Queue.Get(task.ID); got.MergeStatus != api.WorkerMergeStatusPending {
+		t.Fatalf("the changes do not wait for a decision: %+v", got)
 	}
 }

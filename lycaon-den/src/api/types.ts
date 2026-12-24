@@ -11059,6 +11059,8 @@ export interface components {
             policy_feedback?: components["schemas"]["WorkerPolicyFeedback"];
             /** @description The host evaluated the worker report at closeout; delivery evaluates a result that was not. */
             report_evaluated?: boolean;
+            /** @description Why the changes of this round could not be saved for landing when it ended. */
+            unsaved_changes?: string;
         };
         /**
          * @description Where a worker job runs.
@@ -11290,6 +11292,8 @@ export interface components {
             workspace_path?: string;
             /** @description Lifecycle of this write overlay; every transition is an explicit event */
             merge_status?: components["schemas"]["WorkerMergeStatus"];
+            /** @description Folder that still has the changes of this ended round, because they could not be saved for landing yet. */
+            kept_workspace?: string;
             /**
              * @description Stable identifier for this write overlay; other dispatches may stack
              *     on it by setting scope.base_overlay_id to this value. Empty for read
@@ -11361,6 +11365,8 @@ export interface components {
             review_of?: string;
             /** @description The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded. */
             brief?: string;
+            /** @description Folder that still has the changes of this ended round, because they could not be saved for landing yet. */
+            kept_workspace?: string;
             result?: components["schemas"]["WorkerResult"];
             failure?: components["schemas"]["WorkerFailure"];
             worker_summary?: components["schemas"]["WorkerSummaryMeta"];

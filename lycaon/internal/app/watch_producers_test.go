@@ -123,7 +123,7 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 	_, err = database.ExecContext(t.Context(), "UPDATE worker_jobs SET status='running' WHERE id='job-p1'")
 	testutil.FailErr(t, "activate job", err)
 	checkSource(reg, "")
-	branchRel := filepath.Join(enginepaths.WorkerBranchesDirName, "job-p1")
+	branchRel := filepath.Join(enginepaths.WorkerBranchesDirName, "project", "job-p1")
 	branch := filepath.Join(db.DataDir(database), branchRel)
 	testutil.FailErr(t, "create branch", os.MkdirAll(branch, 0700))
 	_, err = database.ExecContext(t.Context(), "UPDATE worker_jobs SET workspace_relpath=? WHERE id='job-p1'", branchRel)
@@ -167,7 +167,8 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 		t.Fatalf("coordinator watch state = %+v", snap)
 	}
 	assertWorkerWatchSettlement(t, b, ws, parent.ID)
-	gotParent, _, gotJob := resolveChildWorkerIdentity(b, t.Context(), "child-prod-1")
+	gotParent, _, gotJob, err := resolveChildWorkerIdentity(b, t.Context(), "child-prod-1")
+	testutil.FailErr(t, "resolve the worker", err)
 	if gotParent != parent.ID || gotJob != "job-p1" {
 		t.Fatalf("resolveChildWorkerIdentity = (%q, %q), want (%q, job-p1)", gotParent, gotJob, parent.ID)
 	}
@@ -289,7 +290,7 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 
 	mgr := b.sessions.Manager
 	mgr.Coordinator.Workers.OnWatchTerminal(t.Context(), parent.ID, "job-1")
-	mgr.Coordinator.Workers.OnWatchRunning(t.Context(), parent.ID, "job-1", "fixer", "notice", "notice", "occ-1", "working")
+	mgr.Coordinator.Workers.OnWatchRunning(t.Context(), parent.ID, "job-1", "notice", "notice", "occ-1", "working")
 	_ = mgr.Coordinator.Scans.OnWatchScanFinished(t.Context(), parent.ID, api.CodeScan{
 		ID:            "scan-1",
 		Status:        api.CodeScanStatusComplete,

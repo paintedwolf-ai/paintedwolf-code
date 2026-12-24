@@ -46,6 +46,11 @@ type WorkerQueue interface {
 	Complete(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error)
 	// Retry closes the current attempt and returns the semantic job to pending.
 	Retry(ctx context.Context, claimed *api.WorkerTask, err error) (bool, error)
+	// AttemptsSpent counts the attempts that weigh against the job's budget. One
+	// that ended in a wait or a question did what it should and does not.
+	// An accepted report leaves only settling, which has a budget of its own:
+	// reported says so, and only later attempts count.
+	AttemptsSpent(ctx context.Context, jobID string) (spent int, reported bool, err error)
 	Park(ctx context.Context, claimed *api.WorkerTask) (bool, error)
 	ResumeReadyWaits(ctx context.Context) (int, error)
 	Fail(ctx context.Context, claimed *api.WorkerTask, err error) (bool, error)
@@ -62,10 +67,12 @@ type WorkerQueue interface {
 	List(ctx context.Context, projectID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 	ListSessionPage(ctx context.Context, query SessionPageQuery) (SessionPage, error)
 	ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
+	// ListReadable lists jobs to show or stop them: a damaged one appears with its readable part.
+	ListReadable(ctx context.Context, scope JobScope, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 	ListByWorkflowRunID(ctx context.Context, runID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
-	ListCancellationRequestsByRunID(ctx context.Context, runID string) ([]api.WorkerTask, error)
 	ListByWorkspacePath(ctx context.Context, workspacePath string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 	Get(jobID string) (*api.WorkerTask, bool)
+	ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
 	GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool)
 	SetChildSessionID(ctx context.Context, jobID, childSessionID string) error
 	PublishWorkerProgress(ctx context.Context, workerJobID string, snap workerprogress.Snapshot, checkpoint bool) error
@@ -152,7 +159,8 @@ func ExecuteFailureCode(err error) string {
 	if errors.Is(err, workspace.ErrWorkspaceStorageExhausted) {
 		return "worker_workspace_disk_full"
 	}
-	if errors.Is(err, ErrWorkerBranchClaimFailed) || errors.Is(err, workerworkspace.ErrTaskUnavailable) {
+	if errors.Is(err, ErrWorkerBranchClaimFailed) || errors.Is(err, ErrWorkerBranchUnread) ||
+		errors.Is(err, workerworkspace.ErrTaskUnavailable) || errors.Is(err, workerworkspace.ErrTaskUnread) {
 		return "worker_workspace_unavailable"
 	}
 	if errors.Is(err, promptloop.ErrOwnerUnsettled) {
@@ -217,10 +225,23 @@ func (e *PermanentExecutionError) Unwrap() error {
 	return e.Err
 }
 
-func workerAttemptRetryable(task *api.WorkerTask, err error) bool {
-	if task == nil || task.Attempt >= maxWorkerExecutionAttempts || err == nil {
-		return false
+// settleFailedClaim returns a claim that ended in runErr to the queue, or
+// fails its job. What stopped the model no longer matters once its report was
+// accepted: the next attempt settles the job without it.
+func settleFailedClaim(ctx context.Context, queue WorkerQueue, claimed *api.WorkerTask, runErr error) (won, returned bool, err error) {
+	spent, reported, err := queue.AttemptsSpent(ctx, claimed.ID)
+	if err != nil {
+		return false, false, err
 	}
+	if spent < maxWorkerExecutionAttempts && (reported || executionErrorRetryable(runErr)) {
+		won, err = queue.Retry(ctx, claimed, runErr)
+		return won, true, err
+	}
+	won, err = queue.Fail(ctx, claimed, runErr)
+	return won, false, err
+}
+
+func executionErrorRetryable(err error) bool {
 	var permanent *PermanentExecutionError
 	var thinking *llm.ThinkingOverrideError
 	if errors.As(err, &thinking) {

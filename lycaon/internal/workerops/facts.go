@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -19,6 +20,7 @@ import (
 // Jobs reads worker jobs.
 type Jobs interface {
 	Get(jobID string) (*api.WorkerTask, bool)
+	ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
 }
 
 // Decisions reads a child session's pending decision.
@@ -37,6 +39,34 @@ type Reader struct {
 	Readiness Readiness
 	// ApprovalWait reports a tool approval pending in the child session.
 	ApprovalWait func(ctx context.Context, childSessionID string) bool
+}
+
+// readableJobs also gives the readable part of a damaged job, which no other read makes whole.
+type readableJobs struct{ Jobs }
+
+func (j readableJobs) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
+	task, _, err := j.Jobs.ReadTask(ctx, jobID)
+	readable, err := jobstate.Readable(task, err)
+	return readable, readable != nil, err
+}
+
+// forStop reads a worker to stop it. That needs to know which round runs, not what its result or
+// an earlier landing says, so a damaged job does not hide it.
+func (r Reader) forStop() Reader {
+	if r.Jobs != nil {
+		r.Jobs = readableJobs{r.Jobs}
+	}
+	if readiness := r.Readiness; readiness != nil {
+		r.Readiness = func(ctx context.Context, actor workerrecords.Actor, workerID string) (bool, error) {
+			recovery, err := readiness(ctx, actor, workerID)
+			var damaged *jobstate.DamagedError
+			if errors.As(err, &damaged) {
+				return false, nil
+			}
+			return recovery, err
+		}
+	}
+	return r
 }
 
 // Snapshot is one worker with its rounds, dispositions and derived state.
@@ -114,7 +144,10 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 		if round.SettledAt == "" || round.ResultID == "" {
 			continue
 		}
-		job, _ := r.job(round.JobID)
+		job, _, err := r.readJob(ctx, round.JobID)
+		if err != nil {
+			return Snapshot{}, err
+		}
 		d := snap.Dispositions[round.ResultID]
 		if api.WorkerTaskLegStatus(job) == string(api.CompletionLegStatusComplete) && d.AccountedAt == "" {
 			f.UnaccountedComplete = true
@@ -196,7 +229,10 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 		f.Role = workerstate.RoleReviewer
 	}
 	for _, jobID := range summary.UnaccountedJobs {
-		job, _ := r.job(jobID)
+		job, _, err := r.readJob(ctx, jobID)
+		if err != nil {
+			return Snapshot{}, err
+		}
 		if api.WorkerTaskLegStatus(job) == string(api.CompletionLegStatusComplete) {
 			f.UnaccountedComplete = true
 			break
@@ -284,16 +320,30 @@ func (r Reader) job(jobID string) (api.WorkerTask, bool) {
 	return *job, true
 }
 
+func (r Reader) readJob(ctx context.Context, jobID string) (api.WorkerTask, bool, error) {
+	if r.Jobs == nil {
+		return api.WorkerTask{}, false, nil
+	}
+	job, ok, err := jobstate.Ended(r.Jobs.ReadTask(ctx, jobID))
+	if err != nil || !ok || job == nil {
+		return api.WorkerTask{}, false, err
+	}
+	return *job, true, nil
+}
+
 // PrerequisitePending reports a job one of whose producers has no ready
 // output yet. A long-lived producer is judged on its latest round, which
 // latestRoundJob names for the job a prerequisite was given as.
-func PrerequisitePending(ctx context.Context, latestRoundJob func(context.Context, string) (string, error), lookup func(string) (*api.WorkerTask, bool), job api.WorkerTask) (bool, error) {
+func PrerequisitePending(ctx context.Context, latestRoundJob func(context.Context, string) (string, error), lookup func(context.Context, string) (*api.WorkerTask, bool, error), job api.WorkerTask) (bool, error) {
 	for _, id := range job.AfterWorkers {
 		latest, err := latestRoundJob(ctx, id)
 		if err != nil {
 			return false, err
 		}
-		upstream, _ := lookup(latest)
+		upstream, _, err := lookup(ctx, latest)
+		if err != nil {
+			return false, err
+		}
 		if !api.WorkerOutputReady(upstream) {
 			return true, nil
 		}
@@ -302,7 +352,10 @@ func PrerequisitePending(ctx context.Context, latestRoundJob func(context.Contex
 }
 
 func (r Reader) round(ctx context.Context, w workerrecords.Worker, latest workerrecords.Round) (*workerstate.Round, error) {
-	job, found := r.job(latest.JobID)
+	job, found, err := r.readJob(ctx, latest.JobID)
+	if err != nil {
+		return nil, err
+	}
 	out := &workerstate.Round{Settled: latest.SettledAt != ""}
 	if out.Settled {
 		out.Reported = slices.Contains(api.AllCompletionLegStatusValues(), api.CompletionLegStatus(api.WorkerTaskLegStatus(job)))
@@ -324,7 +377,7 @@ func (r Reader) round(ctx context.Context, w workerrecords.Worker, latest worker
 			out.Held = !out.DecisionPending
 		case api.WorkerStatusPending:
 			// A job waits on its prerequisites before it queues for a slot.
-			waiting, err := PrerequisitePending(ctx, r.Records.LatestRoundJob, r.Jobs.Get, job)
+			waiting, err := PrerequisitePending(ctx, r.Records.LatestRoundJob, r.Jobs.ReadTask, job)
 			if err != nil {
 				return nil, err
 			}

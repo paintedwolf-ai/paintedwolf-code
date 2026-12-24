@@ -36,22 +36,28 @@ func (m *Service) HandleHeldCallSettled(sessionID, handle string) {
 		Outcome:      awaitstore.Outcome(status.Settled.Outcome),
 		Report:       digest,
 	}
-	if _, err := m.recordReport(context.Background(), sessionID, fact, status.SettledAt, publishedAt, false); err != nil {
-		return
-	}
+	m.recordOrHold(context.Background(), sessionID, func(ctx context.Context) error {
+		if _, err := m.recordReport(ctx, sessionID, fact, status.SettledAt, publishedAt, false); err != nil {
+			return err
+		}
+		m.announceHeldCall(ctx, sessionID, status.Tool, fact, publishedAt, env)
+		return nil
+	})
+}
+
+// announceHeldCall tells the watches and waits on a held call that its report is stored.
+func (m *Service) announceHeldCall(ctx context.Context, sessionID, tool string, fact watch.ProcessCompletionFact, publishedAt time.Time, env anchor.Envelope) {
 	observeProcessReportDelivery(sessionID, fact.Handle, fact.OccurrenceID, "held:"+fact.Handle, publishedAt)
-	if m.watches != nil {
-		_, _ = m.watches.RecordProcessDone(context.Background(), sessionID, fact)
-	}
-	awaitstore.EmitPhaseRecord(context.Background(), awaitstore.PhaseRecord{
+	m.recordWatched(ctx, sessionID, fact)
+	awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
 		SessionID:  sessionID,
-		Handle:     strings.TrimSpace(handle),
-		Tool:       status.Tool,
+		Handle:     fact.Handle,
+		Tool:       tool,
 		Phase:      "process_report_published",
-		Outcome:    string(status.Settled.Outcome),
+		Outcome:    string(fact.Outcome),
 		RecordedAt: publishedAt,
 	})
-	m.nudgeProcessWait(context.Background(), sessionID, handle, anchor.ProcessFinished, env)
+	m.nudgeProcessWait(ctx, sessionID, fact.Handle, anchor.ProcessFinished, env)
 }
 
 // HandleState answers for a background handle of either kind.

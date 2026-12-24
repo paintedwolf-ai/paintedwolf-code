@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/sourceblob"
@@ -44,12 +45,9 @@ func sessionBranchWorker(ctx context.Context, s *conformanceSweep, chat string) 
 	}
 	primary := s.fixture.project.Roots[0]
 	dataDir := db.DataDir(s.host.DB)
-	branches := enginepaths.WorkerBranchesRootUnder(dataDir)
-	if err := os.MkdirAll(branches, 0o700); err != nil {
-		return "", err
-	}
-	branch, err := os.MkdirTemp(branches, "conformance-")
-	if err != nil {
+	jobID := uuid.NewString()
+	branch := enginepaths.JobBranchDir(enginepaths.WorkerBranchesRootUnder(dataDir), s.fixture.projectDir, jobID)
+	if err := os.MkdirAll(branch, 0o700); err != nil {
 		return "", err
 	}
 	meta := workspace.JobMeta{
@@ -60,7 +58,7 @@ func sessionBranchWorker(ctx context.Context, s *conformanceSweep, chat string) 
 		return "", err
 	}
 	id, err := s.host.Workers.Queue.Enqueue(ctx, wire.WorkerTask{
-		Prompt: "conformance", Brief: "conformance", ParentSessionID: chat, ProjectID: s.fixture.project.ID,
+		ID: jobID, Prompt: "conformance", Brief: "conformance", ParentSessionID: chat, ProjectID: s.fixture.project.ID,
 		WorkspaceRootID: primary.ID, WorkspacePath: s.fixture.projectDir, WorkspaceRoot: branch, AgentType: "implementer",
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})

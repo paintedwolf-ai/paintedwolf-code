@@ -17,10 +17,12 @@ import (
 const FormatVersion = 1
 
 var (
-	ErrUnsupportedFormatVersion  = errors.New("recovery: unsupported metadata format version")
-	ErrCorruptRecoveryMetadata   = errors.New("recovery: corrupt or inconsistent recovery metadata")
-	ErrWorkerIdentityMismatch    = errors.New("recovery: worker identity or ownership mismatch")
-	ErrIncompleteCheckpoint      = errors.New("recovery: checkpoint is incomplete or missing required objects")
+	ErrUnsupportedFormatVersion = errors.New("recovery: unsupported metadata format version")
+	ErrCorruptRecoveryMetadata  = errors.New("recovery: corrupt or inconsistent recovery metadata")
+	ErrWorkerIdentityMismatch   = errors.New("recovery: worker identity or ownership mismatch")
+	ErrIncompleteCheckpoint     = errors.New("recovery: checkpoint is incomplete or missing required objects")
+	// ErrCheckpointUnread leaves it unknown whether a checkpoint can be used: a read of it failed.
+	ErrCheckpointUnread          = errors.New("recovery: checkpoint could not be read")
 	ErrMissingRetainedObject     = errors.New("recovery: required blob or git object is missing from retention")
 	ErrUnresolvedSettlement      = errors.New("recovery: worker processes or mounts did not settle within bounds")
 	ErrEvictUnsealedWorkRefused  = errors.New("recovery: cannot evict working material with unsealed mutations")

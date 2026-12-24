@@ -81,6 +81,7 @@ func TestMessageNavigationUsesWorkerTree(t *testing.T) {
 		Roots: []workspace.JobMetaRoot{{ID: rootID, Label: proj.Roots[0].Label, Path: primary, IsPrimary: true}}, SnapshotComplete: true,
 	}))
 	jobID, err := queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
+		ID:        filepath.Base(branch),
 		AgentType: "implementer",
 		Prompt:    "fixture", Brief: "fixture", ProjectID: proj.ID, ParentSessionID: sess.ID,
 		WorkspacePath: primary, WorkspaceRoot: branch,
@@ -158,6 +159,7 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 	}))
 
 	jobID, err := queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
+		ID:        filepath.Base(branch),
 		AgentType: "implementer",
 		Prompt:    "w", Brief: "w", ProjectID: proj.ID, ParentSessionID: sess.ID,
 		WorkspacePath: primary, WorkspaceRoot: branch,
@@ -168,6 +170,7 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 	expectedKey := workeridentity.WorkspaceKey(proj.ID, "", jobID)
 
 	goneJobID, err := queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
+		ID:        filepath.Base(goneBranch),
 		AgentType: "implementer",
 		Prompt:    "g", Brief: "g", ProjectID: proj.ID, ParentSessionID: sess.ID,
 		WorkspacePath: primary, WorkspaceRoot: goneBranch,

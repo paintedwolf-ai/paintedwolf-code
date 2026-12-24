@@ -25,6 +25,7 @@ import {
   workerRoundDisposition,
   type WorkerHistoryFocusTarget,
 } from "../../chat/worker/worker-history-model.ts";
+import { workerKeptChangesLine } from "../../chat/worker/worker-state-presentation.ts";
 import { workerHistorySubject } from "../../chat/worker/worker-identity.ts";
 import { formatSentenceCase } from "../../format/format-sentence-case.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
@@ -321,6 +322,11 @@ export function WorkerHistorySection(props: {
                           </button>
                         </Show>
                       </div>
+                      <Show when={workerKeptChangesLine(round)}>
+                        {(line) => (
+                          <p class="den-worker-reviewed-subject" data-testid="worker-round-kept-changes">{line()}</p>
+                        )}
+                      </Show>
                       <Show when={round.review_of}>
                         {(reviewHandle) => (
                           <p class="den-worker-reviewed-subject" data-testid="worker-round-reviewed-subject">

@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
@@ -88,7 +89,7 @@ func newRealReconcileFixture(t *testing.T) *realReconcileFixture {
 	})
 	testutil.FailErr(t, "admit sibling", err)
 	t.Cleanup(func() {
-		_ = mgr.DestroyWorkerWorkspace(context.Background(), &workspace.Binding{ID: laneViewID(sibling.WorkerID, siblingBinding.Generation), Root: siblingBinding.Root})
+		_ = mgr.DestroyWorkerWorkspace(context.Background(), &workspace.Binding{ID: workeridentity.LaneName(sibling.WorkerID, siblingBinding.Generation), Root: siblingBinding.Root})
 	})
 
 	// Create the target worker whose preparation will race with reconcile.
@@ -140,7 +141,7 @@ func (f *realReconcileFixture) loadRetainedBranches(ctx context.Context) (map[st
 // and still cleans up a genuinely stale candidate.
 func TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch(t *testing.T) {
 	f := newRealReconcileFixture(t)
-	wantViewID := laneViewID(f.workerID, 1)
+	wantViewID := workeridentity.LaneName(f.workerID, 1)
 
 	inCreate := make(chan string, 1)
 	releaseCreate := make(chan struct{})
@@ -246,7 +247,7 @@ func TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch(t *testing.T) {
 // commits, and preserves the new lane while cleaning the stale candidate.
 func TestSwitchLaneProtectsIntervalBetweenCreateReturnAndRecordPreparation(t *testing.T) {
 	f := newRealReconcileFixture(t)
-	wantViewID := laneViewID(f.workerID, 1)
+	wantViewID := workeridentity.LaneName(f.workerID, 1)
 
 	inInterval := make(chan string, 1)
 	releaseInterval := make(chan struct{})
@@ -357,7 +358,7 @@ func TestSwitchLaneProtectsIntervalBetweenCreateReturnAndRecordPreparation(t *te
 // both the orphaned tree and its metadata while preserving live siblings.
 func TestSwitchLaneInterruptedPreparationIsReclaimedByReconcile(t *testing.T) {
 	f := newRealReconcileFixture(t)
-	wantViewID := laneViewID(f.workerID, 1)
+	wantViewID := workeridentity.LaneName(f.workerID, 1)
 
 	inCreate := make(chan string, 1)
 	releaseCreate := make(chan struct{})
@@ -429,4 +430,8 @@ func TestSwitchLaneInterruptedPreparationIsReclaimedByReconcile(t *testing.T) {
 			t.Fatalf("expected live sibling %s to survive: %v", kept, err)
 		}
 	}
+}
+
+func (w *barrierWorkspaces) BranchUsable(branchRoot string) (bool, error) {
+	return w.inner.BranchUsable(branchRoot)
 }

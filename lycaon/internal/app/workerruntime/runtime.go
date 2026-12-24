@@ -92,12 +92,18 @@ func (r *Runtime) BranchRetentionDeps() branchretention.Deps {
 	}
 }
 
-// SandboxSettler settles a worker's runtime before any path deletes its sandbox.
+// SandboxSettler settles a worker's runtime and keeps its work before any path deletes its sandbox.
 func (r *Runtime) SandboxSettler() workspace.SandboxSettler {
 	if r.Workspace == nil {
 		return nil
 	}
-	return r.Workspace.SettleBranchRuntime
+	return func(ctx context.Context, jobID, root string) error {
+		task, _, err := r.Queue.ReadTask(ctx, jobID)
+		if err != nil {
+			return err
+		}
+		return r.Workspace.SettleForRemoval(ctx, jobID, root, worker.UnsealedBaselineOf(task))
+	}
 }
 
 // RegisterPlanTools registers coordinator blueprint planning tools.
@@ -112,6 +118,9 @@ func (r *Runtime) RecoverWorkerViews(ctx context.Context) error {
 		return nil
 	}
 	err := worker.SettleWorkerViewsAtStartup(ctx, r.Queue, r.Queue.Branches, r.Workspace)
+	if keepErr := r.Queue.Branches.KeepAllEndedChanges(ctx); keepErr != nil {
+		slog.WarnContext(ctx, "keep changes that ended worker rounds left in their workspaces", "err", keepErr)
+	}
 	if _, gcErr := r.Recovery.CollectGarbage(ctx); gcErr != nil {
 		slog.WarnContext(ctx, "collect retained worker checkpoints", "err", gcErr)
 	}

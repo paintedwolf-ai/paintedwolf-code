@@ -226,18 +226,10 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	if err := b.workerRuntime.RegisterPlanTools(b.execution.Host.Registry); err != nil {
 		return fmt.Errorf("blueprint worker plan tools: %w", err)
 	}
-	waits := &awaitstore.Store{DB: b.storage.Database}
 	workerOps := &workerops.Service{
 		Reader: b.boards.WorkerReader(), Agents: prompts.AgentMutationCapable,
 		Accounted: b.boards.ReleaseAccounted, Release: b.workerRuntime.Queue.ReleaseAdmitted,
-		WakeParked: func(ctx context.Context, jobID string) error {
-			settled, err := waits.SettleWorkerWait(ctx, jobID, awaitstore.Condition{Kind: "instruction", Outcome: "received"})
-			if err != nil || !settled {
-				return err
-			}
-			_, err = b.workerRuntime.Queue.ResumeReadyWaits(ctx)
-			return err
-		},
+		ResumeReadyWaits: b.workerRuntime.Queue.ResumeReadyWaits,
 	}
 	taskDeps := taskToolDeps(b)
 	taskDeps.Reviews = workerOps
