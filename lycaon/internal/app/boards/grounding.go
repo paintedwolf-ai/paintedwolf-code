@@ -42,7 +42,7 @@ import (
 
 // WireGroundingAndFindings wires grounding coordinators, progress, visual, and decision tools.
 func (r *Runtime) WireGroundingAndFindings(ctx context.Context) error {
-	r.deps.Sessions.Manager.Coordinator.Guards.SetRules(r.deps.Workflows.Rules)
+	r.deps.Sessions.Manager.Coordinator.Guards.SetRules(r.deps.Workflows.Rules, r.deps.Workflows.ProjectSettingsApply)
 	r.WorkerRecords = r.deps.Sessions.Manager.WorkerRecords
 	if err := r.wireGroundingCoordinators(); err != nil {
 		return err

@@ -56,16 +56,15 @@ func NewProjectOverlayTestServer(t *testing.T, opts ...TestDeps) (*hostapi.Serve
 	overlay := rules.NewProjectRulesOverlay(conditionRegistry, &mgr.Catalog)
 	engine.Overlay = overlay
 	mgr.Profiles.SetPostureRegistry(postures)
-	mgr.Coordinator.Guards.SetRules(engine)
 	mgr.SetProjectRegistry(projects)
 
 	surfaces, err := settings.NewTrustSurfacesStoreAt(filepath.Join(t.TempDir(), "trust-surfaces.yaml"))
 	testutil.FailErr(t, "build trust surfaces store", err)
-	engine.ProjectSettingsApply = (&settings.ProjectSurfaceGate{
+	mgr.Coordinator.Guards.SetRules(engine, (&settings.ProjectSurfaceGate{
 		Surface:  projectcontrib.SurfaceProjectSettings,
 		Surfaces: surfaces,
 		Projects: projects,
-	}).Applies
+	}).Applies)
 
 	gate := project.NewMutationGate()
 	mgr.Runner.Execution.SetMutationGate(gate)

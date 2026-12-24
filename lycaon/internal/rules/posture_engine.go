@@ -24,8 +24,6 @@ type PostureRuleEngine struct {
 	RulesByPath map[string]*RulesConfig
 	Registry    *conditions.ConditionRegistry
 	Overlay     *ProjectRulesOverlay
-	// ProjectSettingsApply controls project rules. Nil is closed.
-	ProjectSettingsApply func(ctx context.Context, projectID string) bool
 }
 
 // NewPostureRuleEngine wires posture-scoped rule evaluation for Prompt tool gating.
@@ -120,7 +118,7 @@ func (e *PostureRuleEngine) Evaluate(ctx context.Context, eval EvalContext) (*Ru
 	if outcome != nil && !outcome.Allowed {
 		return outcome, nil
 	}
-	if e.Overlay != nil && e.projectSettingsApply(ctx, eval) {
+	if e.Overlay != nil && eval.ProjectSettingsApply {
 		hasOverlay := len(eval.OverlayRootPaths) > 0 || strings.TrimSpace(eval.ProjectDir) != ""
 		if hasOverlay {
 			overlayOutcome, err := e.Overlay.Evaluate(e.Registry, eval)
@@ -146,17 +144,6 @@ func (e *PostureRuleEngine) rulesForPaths(paths []string) ([]RuleEntry, error) {
 		out = append(out, cfg.Rules...)
 	}
 	return out, nil
-}
-
-func (e *PostureRuleEngine) projectSettingsApply(ctx context.Context, eval EvalContext) bool {
-	if e == nil || e.ProjectSettingsApply == nil {
-		return false
-	}
-	projectID := strings.TrimSpace(eval.ProjectID)
-	if projectID == "" {
-		return false
-	}
-	return e.ProjectSettingsApply(ctx, projectID)
 }
 
 // NormalizeRulesPath canonicalizes a declared rule path to its config-relative

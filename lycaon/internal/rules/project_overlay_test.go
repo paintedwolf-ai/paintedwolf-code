@@ -59,20 +59,19 @@ rules:
 		testutil.FailErr(t, "warm overlay", err)
 	}
 	engine.Overlay = overlay
-	engine.ProjectSettingsApply = func(context.Context, string) bool { return true }
 
 	ctx := context.Background()
 	// A session whose catalog declares the code keeps it; one whose catalog
 	// does not raises the generic rule denial.
 	for session, want := range map[string]policycode.Code{"declares": declared, "undeclared": policycode.ApprovalRuleDenied} {
-		deny, err := engine.Evaluate(ctx, rules.EvalContext{EvalContext: conditions.EvalContext{SessionID: session, SessionPosture: api.SessionPostureBuild, ToolName: "write", ProjectDir: dir, ProjectID: "p1"}})
+		deny, err := engine.Evaluate(ctx, rules.EvalContext{EvalContext: conditions.EvalContext{SessionID: session, SessionPosture: api.SessionPostureBuild, ToolName: "write", ProjectDir: dir, ProjectID: "p1"}, ProjectSettingsApply: true})
 		testutil.FailErr(t, "engine.Evaluate failed", err)
 		if deny.Allowed || deny.Code != want || deny.Message != "project blocks write" {
 			t.Fatalf("session %s: outcome = %+v, want code %v", session, deny, want)
 		}
 	}
 
-	stillAllow, err := engine.Evaluate(ctx, rules.EvalContext{EvalContext: conditions.EvalContext{SessionID: "declares", SessionPosture: api.SessionPostureBuild, ToolName: "plan_from_blueprint", ProjectDir: dir, ProjectID: "p1"}})
+	stillAllow, err := engine.Evaluate(ctx, rules.EvalContext{EvalContext: conditions.EvalContext{SessionID: "declares", SessionPosture: api.SessionPostureBuild, ToolName: "plan_from_blueprint", ProjectDir: dir, ProjectID: "p1"}, ProjectSettingsApply: true})
 	testutil.FailErr(t, "engine.Evaluate failed", err)
 	if !stillAllow.Allowed {
 		t.Fatalf("expected bundled allow for delegation, got %q", stillAllow.Code)
@@ -97,10 +96,9 @@ func TestRulesActiveRootWinsOnTie(t *testing.T) {
 		testutil.FailErr(t, "overlay.WarmOverlays failed", err)
 	}
 	engine.Overlay = overlay
-	engine.ProjectSettingsApply = func(context.Context, string) bool { return true }
 
 	ctx := context.Background()
-	outcome, err := engine.Evaluate(ctx, rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureBuild, ToolName: "write", ProjectID: "p1"}, OverlayRootPaths: paths})
+	outcome, err := engine.Evaluate(ctx, rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureBuild, ToolName: "write", ProjectID: "p1"}, OverlayRootPaths: paths, ProjectSettingsApply: true})
 	testutil.FailErr(t, "engine.Evaluate failed", err)
 	if outcome.Allowed {
 		t.Fatal("expected active root deny on write")

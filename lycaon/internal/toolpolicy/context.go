@@ -15,8 +15,11 @@ import (
 
 // policyFacts lives for one listing or invocation, never across requests.
 type policyFacts struct {
-	workflow         WorkflowSnapshot
-	postureRules     []string
+	workflow     WorkflowSnapshot
+	postureRules []string
+	// projectSettingsApply is read for each listing or invocation, so a trust
+	// change holds from the next one even within a turn.
+	projectSettingsApply bool
 	projectRootCount int
 	overlayRootPaths []string
 	planProgress     guidance.PlanProgress
@@ -50,6 +53,9 @@ func capturePolicyFacts(ctx context.Context, deps EngineDeps, sess *api.Session)
 		if deps.OverlayRootPaths != nil && sess != nil {
 			facts.overlayRootPaths = deps.OverlayRootPaths(ctx, sess)
 		}
+	}
+	if deps.ProjectSettingsApply != nil && sess != nil {
+		facts.projectSettingsApply = deps.ProjectSettingsApply(ctx, sess.ProjectID)
 	}
 	if agents, ok := TaskSpawnAllowlistFromContext(ctx); ok {
 		facts.workflow.AllowedAgents = agents
@@ -120,6 +126,7 @@ func (f policyFacts) forTool(sess *api.Session, tool string, args map[string]any
 	eval.Vars = jsonvalue.CloneMap(state.Vars)
 	eval.ProjectRootCount = f.projectRootCount
 	eval.OverlayRootPaths = slices.Clone(f.overlayRootPaths)
+	eval.ProjectSettingsApply = f.projectSettingsApply
 	eval.PlanProgress = f.planProgress
 	eval.PlanProgress.SkippedPhases = slices.Clone(f.planProgress.SkippedPhases)
 	return eval

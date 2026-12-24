@@ -43,13 +43,17 @@ func (p *Projector) Value(ctx context.Context, scope Scope, label string, value 
 	if ctx == nil || options.MaximumNodes <= 0 || options.MaximumDepth <= 0 || b.InputBytes <= 0 || b.OutputBytes <= 0 || b.MemoryBytes <= 0 || b.DetectorWork <= 0 {
 		return nil, Metadata{}, nil, ErrUnavailable
 	}
-	ctx = toolcontract.WithMemoryPhase(ctx, toolcontract.InputScreening)
+	ctx = scopeContext(toolcontract.WithMemoryPhase(ctx, toolcontract.InputScreening), scope)
+	if err := p.prepare(ctx, scope); err != nil {
+		return nil, Metadata{}, nil, err
+	}
+	ctx, settle := p.matcher.BindClassifications(ctx)
 	storage := &valueStorage{ctx: ctx, state: options.State}
 	if _, err := storage.reserve(128); err != nil {
 		return nil, Metadata{}, nil, err
 	}
 	metadata := Metadata{StructuredCoverage: true}
-	screener := valueScreen{projector: p, scope: scope, options: options, storage: storage, metadata: &metadata}
+	screener := valueScreen{projector: p, options: options, storage: storage, metadata: &metadata}
 	walk := valueWalk{
 		screen:    screener.text,
 		admit:     func(_ context.Context, n int64) error { _, err := storage.reserve(n); return err },
@@ -78,8 +82,8 @@ func (p *Projector) Value(ctx context.Context, scope Scope, label string, value 
 		_, err := storage.reserve(128)
 		return err
 	}
-	// A first and final empty stream also freeze/check classification for trees
-	// without strings. Every intervening scalar must use that same generation.
+	// A first and final empty stream also hold the generation for trees without
+	// strings. Every intervening scalar must use that same generation.
 	_, err := screener.text(label, "")
 	var projected any
 	if err == nil {
@@ -87,6 +91,9 @@ func (p *Projector) Value(ctx context.Context, scope Scope, label string, value 
 	}
 	if err == nil {
 		_, err = screener.text(label, "")
+	}
+	if err == nil {
+		err = settle()
 	}
 	if err != nil {
 		storage.close()
@@ -137,7 +144,6 @@ func (s *valueStorage) close() {
 
 type valueScreen struct {
 	projector     *Projector
-	scope         Scope
 	options       ValueOptions
 	storage       *valueStorage
 	metadata      *Metadata
@@ -203,14 +209,14 @@ func (s *valueScreen) text(label, value string) (string, error) {
 	output := s.buffer
 	output.bytes = output.bytes[:0]
 	output.maximum = s.options.Stream.Bounds.OutputBytes - s.output
-	metadata, err := s.projector.ScreenStream(s.storage.ctx, s.scope, label, strings.NewReader(value), output, options)
+	metadata, err := s.projector.screenStream(s.storage.ctx, label, strings.NewReader(value), output, options)
 	if err != nil {
 		return "", err
 	}
 	if s.initial == nil {
 		s.initial = &metadata
-	} else if s.initial.ManagedGeneration != metadata.ManagedGeneration || s.initial.ClassificationRevision != metadata.ClassificationRevision || s.initial.CatalogVersion != metadata.CatalogVersion {
-		return "", &secretmatch.StreamChangedError{Resource: "capture_value_classification"}
+	} else if s.initial.ManagedGeneration != metadata.ManagedGeneration || s.initial.CatalogVersion != metadata.CatalogVersion {
+		return "", &secretmatch.StreamChangedError{Resource: "capture_value_generation"}
 	}
 	s.metadata.CatalogVersion = metadata.CatalogVersion
 	s.output += metadata.EmittedBytes

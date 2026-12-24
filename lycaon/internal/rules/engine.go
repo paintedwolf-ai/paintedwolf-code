@@ -49,7 +49,9 @@ type EvalContext struct {
 	conditions.EvalContext
 
 	OverlayRootPaths []string
-	PlanProgress     guidance.PlanProgress
+	// ProjectSettingsApply admits project rules; the zero value is closed.
+	ProjectSettingsApply bool
+	PlanProgress         guidance.PlanProgress
 	PostureRules     []string
 	ManifestRules    []string
 }

@@ -195,10 +195,7 @@ func TestScreenStreamTerminalControls(t *testing.T) {
 			case "classifications":
 				p.matcher.SetIgnoredSource(func(context.Context) map[secretmatch.SecretFingerprint]bool {
 					calls++
-					if calls > 1 {
-						return map[secretmatch.SecretFingerprint]bool{"changed": true}
-					}
-					return nil
+					return map[secretmatch.SecretFingerprint]bool{"withdrawn": calls == 1}
 				})
 			case "observer":
 				options.Observe = func(context.Context, secretmatch.StreamSpan) error { return io.ErrClosedPipe }
@@ -246,29 +243,72 @@ func (w revisionWriter) Write(p []byte) (int, error) {
 	w.change()
 	return n, err
 }
-func TestScreenStreamRevisionChangesAfterScreenedPrefix(t *testing.T) {
-	for _, mode := range []string{"generation", "classifications"} {
-		t.Run(mode, func(t *testing.T) {
-			p := testProjector(t, nil)
-			revision := uint64(1)
-			ignored := map[secretmatch.SecretFingerprint]bool{}
-			p.SetManagedSecretGeneration(func() uint64 { return revision })
-			p.matcher.SetIgnoredSource(func(context.Context) map[secretmatch.SecretFingerprint]bool { return ignored })
+func TestScreenStreamGenerationChangesAfterScreenedPrefix(t *testing.T) {
+	p := testProjector(t, nil)
+	revision := uint64(1)
+	p.SetManagedSecretGeneration(func() uint64 { return revision })
+	var out bytes.Buffer
+	raw := strings.Repeat("safe plain\n", 300000)
+	metadata, err := p.ScreenStream(t.Context(), Scope{}, "", strings.NewReader(raw), revisionWriter{target: &out, change: func() { revision++ }}, streamOptionsFixture(&streamMemoryFixture{}))
+	var changed *secretmatch.StreamChangedError
+	if !errors.As(err, &changed) || metadata.Complete || out.Len() != 65536 || metadata.EmittedBytes != int64(out.Len()) || metadata.EmittedSHA256 != digestFixture(out.Bytes()) || out.String() != raw[:out.Len()] {
+		t.Fatalf("revision boundary lost exact prefix: %+v err=%v length=%d", metadata, err, out.Len())
+	}
+}
+
+// Whatever is screened, the exceptions are read at its start and once more at
+// its release: withdrawing one while it runs refuses the release, and adding one
+// leaves it standing.
+func TestExceptionsAreReadOnceAndSettledAtRelease(t *testing.T) {
+	stream := func(size int) func(*Projector, func()) error {
+		return func(p *Projector, change func()) error {
 			var out bytes.Buffer
-			dst := revisionWriter{target: &out, change: func() {
-				if mode == "generation" {
-					revision++
-				} else {
-					ignored = map[secretmatch.SecretFingerprint]bool{"revision": true}
-				}
-			}}
-			raw := strings.Repeat("safe plain\n", 300000)
-			metadata, err := p.ScreenStream(t.Context(), Scope{}, "", strings.NewReader(raw), dst, streamOptionsFixture(&streamMemoryFixture{}))
-			var changed *secretmatch.StreamChangedError
-			if !errors.As(err, &changed) || metadata.Complete || out.Len() != 65536 || metadata.EmittedBytes != int64(out.Len()) || metadata.EmittedSHA256 != digestFixture(out.Bytes()) || out.String() != raw[:out.Len()] {
-				t.Fatalf("revision boundary lost exact prefix: %+v err=%v length=%d", metadata, err, out.Len())
+			metadata, err := p.ScreenStream(t.Context(), Scope{}, "", strings.NewReader(strings.Repeat("safe plain\n", size)), revisionWriter{target: &out, change: change}, streamOptionsFixture(&streamMemoryFixture{}))
+			if metadata.Complete != (err == nil) {
+				t.Errorf("complete = %v with error %v", metadata.Complete, err)
 			}
-		})
+			return err
+		}
+	}
+	value := func(count int) func(*Projector, func()) error {
+		return func(p *Projector, change func()) error {
+			options, _, _ := valueOptionsFixture()
+			options.Stream.Observe = func(context.Context, secretmatch.StreamSpan) error { change(); return nil }
+			texts := make([]any, count)
+			for i := range texts {
+				texts[i] = testSecret
+			}
+			_, _, release, err := p.Value(t.Context(), Scope{}, "", texts, options)
+			if err == nil {
+				release()
+			}
+			return err
+		}
+	}
+	withdrawn := map[secretmatch.SecretFingerprint]bool{}
+	standing := map[secretmatch.SecretFingerprint]bool{"standing": true}
+	added := map[secretmatch.SecretFingerprint]bool{"standing": true, "added": true}
+	for name, screen := range map[string]func(*Projector, func()) error{
+		"short stream": stream(1), "long stream": stream(300000), "one text": value(1), "many texts": value(200),
+	} {
+		for change, after := range map[string]map[secretmatch.SecretFingerprint]bool{"unchanged": standing, "added": added, "withdrawn": withdrawn} {
+			t.Run(name+"/"+change, func(t *testing.T) {
+				p := testProjector(t, nil)
+				readings, current := 0, standing
+				p.matcher.SetIgnoredSource(func(context.Context) map[secretmatch.SecretFingerprint]bool {
+					readings++
+					return current
+				})
+				err := screen(p, func() { current = after })
+				var changed *secretmatch.StreamChangedError
+				if refused := errors.As(err, &changed); refused != (change == "withdrawn") || (err != nil && !refused) {
+					t.Errorf("release after %s: %v", change, err)
+				}
+				if readings != 2 {
+					t.Errorf("exceptions read %d times, want at the start and at release", readings)
+				}
+			})
+		}
 	}
 }
 
