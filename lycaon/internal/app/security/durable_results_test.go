@@ -65,22 +65,29 @@ func (r *recordedResults) host(store *sessionstore.Repositories) {
 	r.t.Helper()
 	r.store = store
 	r.service = session.NewHost(store, session.Models{Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry()).Runner.Transcript
-	r.service.SetRedactor(func(ctx context.Context, message wire.Message) (wire.Message, bool) {
-		return llm.RedactMessageForStorage(ctx, r.matcher, message)
-	})
+	r.service.SetRedactor(r.redactMessage)
 	r.service.SetSweepEvidence(r.runtime.Capabilities().ScreeningValues)
 	testutil.FailErr(r.t, "install the screening", r.service.SetScreener(r.t.Context(), r.runtime.storedTextScreening(r.matcher)))
-	store.StoredText.Bind("command outputs", noCopies)
+	store.StoredText.Bind("command outputs", r.rescreenOutputs)
+}
+
+func (r *recordedResults) redactMessage(ctx context.Context, message wire.Message) (wire.Message, bool) {
+	return llm.RedactMessageForStorage(ctx, r.matcher, message)
 }
 
 // restart loses what only memory knew and starts a host on the same store.
 func (r *recordedResults) restart() {
 	r.t.Helper()
 	r.runtime.Harvest.Forget("root-1")
-	store := sessionstore.NewSQL(r.store.DB().(db.ReadHandle))
+	r.startOn(r.runtime.database)
+	r.runtime.transcript.Store(r.service)
+}
+
+func (r *recordedResults) startOn(database db.ReadHandle) {
+	r.t.Helper()
+	store := sessionstore.NewSQL(database)
 	store.SetDataDir(r.dataDir)
 	r.host(store)
-	r.runtime.transcript.Store(r.service)
 }
 
 // resume does what the start of the app does about unfinished sweeps.
@@ -96,8 +103,6 @@ func (r *recordedResults) find(values ...string) {
 		r.runtime.Harvest.Remember("root-1", secretmatch.Remembered{Name: "found", Secret: value, RuleID: "harvest", Title: "Found value"})
 	}
 }
-
-func noCopies(context.Context, storedtext.Pass) (int, error) { return 0, nil }
 
 // deliver records a result and stores the message that cites it, as a turn does.
 func (r *recordedResults) deliver(sessionID, tool string, args map[string]any, content string) string {

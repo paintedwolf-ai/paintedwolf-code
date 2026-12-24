@@ -149,6 +149,15 @@ func (ev *sqlEvidence) rescreenEvidence(ctx context.Context, pass storedtext.Pas
 	})
 }
 
+// replacedOnce reports a copy that changed after it was read. Its session stays
+// owed, and the next pass reads the newer text.
+func replacedOnce(n int64, err error) error {
+	if err == nil && n != 1 {
+		return errors.New("the copy changed during screening")
+	}
+	return err
+}
+
 // eachCopy screens copies one by one and goes on after a failure.
 func eachCopy[T any](ctx context.Context, copies []T, screen func(T) (bool, error)) (int, error) {
 	rewritten := 0

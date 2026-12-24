@@ -3,13 +3,10 @@ package storedtext
 import (
 	"context"
 	"errors"
-	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -112,7 +109,7 @@ func TestTheWriteThatEndsARowScreensIt(t *testing.T) {
 	insert := func(table string, values map[string]any) {
 		t.Helper()
 		inserted++
-		insertRow(t, database, table, inserted, values)
+		testdbseed.InsertRow(t, database, table, inserted, values)
 	}
 	for table, entry := range Declared().Tables {
 		for _, rows := range entry.Screened {
@@ -197,20 +194,4 @@ func TestTheWriteThatEndsARowScreensIt(t *testing.T) {
 	if settling == 0 {
 		t.Fatal("no table declares rows that end")
 	}
-}
-
-// insertRow fills the other required columns with a number no earlier row had.
-func insertRow(t *testing.T, database *db.Store, table string, number int, values map[string]any) {
-	t.Helper()
-	for _, column := range texts(t, database, `SELECT name FROM pragma_table_info(?) WHERE "notnull" = 1 AND dflt_value IS NULL`, table) {
-		if _, set := values[column]; !set {
-			values[column] = strconv.Itoa(number)
-		}
-	}
-	columns, args := slices.Sorted(maps.Keys(values)), []any{}
-	for _, column := range columns {
-		args = append(args, values[column])
-	}
-	_, err := database.ExecContext(t.Context(), `INSERT INTO "`+table+`" (`+quoted(columns)+`) VALUES (?`+strings.Repeat(", ?", len(columns)-1)+`)`, args...)
-	testutil.FailErr(t, "insert into "+table, err)
 }

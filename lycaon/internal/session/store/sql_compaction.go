@@ -556,10 +556,10 @@ func (s *sqlCore) rescreenCompactedViews(ctx context.Context, pass storedtext.Pa
 	}
 	if screened := screenProjection(ctx, view.ViewJson, pass.Redact); screened != view.ViewJson {
 		n, err := s.queries.ReplaceCompactionViewText(ctx, db.ReplaceCompactionViewTextParams{Screened: screened, SessionID: pass.SessionID, Stored: view.ViewJson})
-		if err != nil {
+		if err := replacedOnce(n, err); err != nil {
 			return rewritten, err
 		}
-		rewritten += int(n)
+		rewritten++
 	}
 	staged, err := s.queries.GetPendingCompactionEnrichment(ctx, pass.SessionID)
 	if err != nil && !db.IsNoRows(err) {
@@ -567,10 +567,10 @@ func (s *sqlCore) rescreenCompactedViews(ctx context.Context, pass storedtext.Pa
 	}
 	if screened := screenProjection(ctx, staged.ViewJson, pass.Redact); screened != staged.ViewJson {
 		n, err := s.queries.ReplacePendingCompactionViewText(ctx, db.ReplacePendingCompactionViewTextParams{Screened: screened, SessionID: pass.SessionID, Stored: staged.ViewJson})
-		if err != nil {
+		if err := replacedOnce(n, err); err != nil {
 			return rewritten, err
 		}
-		rewritten += int(n)
+		rewritten++
 	}
 	return rewritten, nil
 }

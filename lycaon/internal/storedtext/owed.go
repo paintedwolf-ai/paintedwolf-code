@@ -260,7 +260,7 @@ func (w *sweep) finishChat(ctx context.Context, session db.ListChatScreeningsRow
 			return err
 		}
 		// The rows may have ended since they were read.
-		if database, ok := w.database.(*db.Store); ok {
+		if database, ok := w.database.(writer); ok {
 			return database.ReleaseFindings(ctx, tx)
 		}
 		return nil

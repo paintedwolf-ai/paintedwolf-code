@@ -65,6 +65,13 @@ type Pass struct {
 // Owner screens the copies its store keeps and returns how many it rewrote.
 type Owner func(ctx context.Context, pass Pass) (int, error)
 
+// writer is the part of the store that holds rules for every write.
+type writer interface {
+	ScreenSettledText(ctx context.Context, tables []db.SettledText, screen db.TextScreen) error
+	ReleaseFindings(ctx context.Context, tx *sql.Tx) error
+	RequestWALTruncation()
+}
+
 // Sweeper screens a session's stored copies as the declaration says.
 type Sweeper struct {
 	database db.ReadHandle
@@ -88,7 +95,7 @@ func (s *Sweeper) SetScreener(ctx context.Context, screen Screener) error {
 	s.mu.Lock()
 	s.screen = screen
 	s.mu.Unlock()
-	store, ok := s.database.(*db.Store)
+	store, ok := s.database.(writer)
 	if !ok {
 		return nil
 	}
@@ -165,7 +172,7 @@ func (s *Sweeper) screenCopies(ctx context.Context, pass Pass) (int, error) {
 
 // dropOldPages retires the page images that still hold replaced text.
 func (s *Sweeper) dropOldPages() {
-	if database, ok := s.database.(*db.Store); ok {
+	if database, ok := s.database.(writer); ok {
 		database.RequestWALTruncation()
 	}
 }

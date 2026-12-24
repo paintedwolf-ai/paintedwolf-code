@@ -85,7 +85,7 @@ func (r *recordedResults) leaveCopies() turnCopies {
 	reasoning := jsonText(t, wire.ModelReasoning{Text: "use " + token, Details: []json.RawMessage{json.RawMessage(`{"signature":"signed","text":"use ` + token + `"}`)}})
 	output, err := r.store.Turns.SettleModelOutput(ctx, sessionstore.ModelOutput{
 		ID: "output-1", TurnAttemptID: turn.Attempt.ID, SessionID: "root-1", Iteration: 1, MessageID: "answer-1",
-		Content: "The token is " + token, ReasoningJSON: reasoning,
+		Content: "The token is " + token + " in model_outputs", ReasoningJSON: reasoning,
 		ToolCallsJSON: jsonText(t, []wire.ToolCall{{ID: "call-1", Name: "command", Args: map[string]any{"command": "echo " + token}}}),
 	})
 	testutil.FailErr(t, "settle model output", err)

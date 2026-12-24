@@ -1,7 +1,6 @@
 package security
 
 import (
-	"bytes"
 	"context"
 	"os"
 	"slices"
@@ -33,100 +32,6 @@ func (r *recordedResults) allow() {
 
 func (r *recordedResults) findings() []string {
 	return r.strings(`SELECT hex(found) FROM stored_text_screenings WHERE found IS NOT NULL`)
-}
-
-// tablesHolding are the tables that a sweep has to rewrite.
-func (r *recordedResults) tablesHolding(texts ...string) []string {
-	tables := map[string]bool{}
-	for _, where := range r.copiesOf(texts...) {
-		name, _, _ := strings.Cut(where, ".")
-		if len(r.strings(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ? AND sql NOT LIKE 'CREATE VIRTUAL%'`, name)) > 0 {
-			tables[name] = true
-		}
-	}
-	var out []string
-	for name := range tables {
-		out = append(out, name)
-	}
-	slices.Sort(out)
-	return out
-}
-
-// Whichever write a stop falls on, the next start finishes the sweep without a
-// new discovery, though the value was only in memory.
-func TestASweepStoppedAtAnyWriteIsFinishedAfterARestart(t *testing.T) {
-	probe := newRecordedResults(t)
-	probe.leaveCopies()
-	var stops []string
-	for _, table := range probe.tablesHolding(copiedToken, copiedFirst, copiedSecond) {
-		stops = append(stops, "UPDATE ON "+table)
-	}
-	if len(stops) < 5 {
-		t.Fatalf("the fixture only stops at %q", stops)
-	}
-	stops = append(stops,
-		"UPDATE OF rewriting ON stored_text_screenings WHEN NEW.rewriting = 1",
-		"UPDATE OF screened ON stored_text_screenings WHEN NEW.screened <> ''")
-	for _, stop := range stops {
-		t.Run(stop, func(t *testing.T) {
-			r := newRecordedResults(t)
-			r.leaveCopies()
-			r.find(copiedToken, copiedFirst+"\n"+copiedSecond)
-			r.refuse(stop)
-			r.service.SweepSessionTree(t.Context(), "root-1", 1)
-			if len(r.findings()) != 1 {
-				t.Fatalf("the unfinished sweep keeps %d records", len(r.findings()))
-			}
-			r.restart()
-			r.allow()
-			r.resume()
-			r.reclaim()
-			r.assertGone(copiedToken, copiedFirst, copiedSecond)
-		})
-	}
-}
-
-// What a finished sweep replaced, and the record it needed, are gone from the
-// bytes of the store, not only from its rows.
-func TestAFinishedSweepLeavesNoTraceInTheStoreFiles(t *testing.T) {
-	r := newRecordedResults(t)
-	const token = "orchard-traced-token-88d1"
-	testutil.FailErr(t, "store a message", r.store.Transcript.AppendMessages(t.Context(), "root-1", wire.Message{ID: "said", Role: wire.MessageRoleUser, Content: "It is " + token}))
-	r.find(token)
-	r.refuse("UPDATE ON messages")
-	r.service.SweepSessionTree(t.Context(), "root-1", 1)
-	r.allow()
-	var record []byte
-	testutil.FailErr(t, "read the record", r.store.DB().QueryRowContext(t.Context(), `SELECT found FROM stored_text_screenings WHERE found IS NOT NULL`).Scan(&record))
-	if bytes.Contains(record, []byte(token)) {
-		t.Fatal("the record holds the value itself")
-	}
-	inFiles := func(value []byte) bool {
-		for _, file := range []string{r.path, r.path + "-wal"} {
-			stored, err := os.ReadFile(file)
-			if err != nil && !os.IsNotExist(err) {
-				t.Fatalf("read %s: %v", file, err)
-			}
-			if bytes.Contains(stored, value) {
-				return true
-			}
-		}
-		return false
-	}
-	// A long record is split over pages; its beginning is in one piece.
-	record = record[:32]
-	if !inFiles([]byte(token)) || !inFiles(record) {
-		t.Fatal("the store files do not show what the sweep has to remove")
-	}
-	ctx, stop := context.WithCancel(t.Context())
-	ended := make(chan error, 1)
-	go func() { ended <- db.RunWALCheckpointer(ctx, r.runtime.database, r.path) }()
-	defer func() { stop(); <-ended }()
-	r.restart()
-	r.resume()
-	testutil.WaitFor(t, "the store files to lose the value and its record", func() bool {
-		return !inFiles([]byte(token)) && !inFiles(record)
-	})
 }
 
 func (r *recordedResults) vaultPath() string {

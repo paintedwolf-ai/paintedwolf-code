@@ -179,7 +179,7 @@ func (s *sqlCore) rescreenModelOutput(ctx context.Context, row db.ModelOutputs, 
 		return false, err
 	}
 	n, err := q.ReplaceModelOutputBody(ctx, db.ReplaceModelOutputBodyParams{ScreenedSha256: sha, ID: row.ID, StoredSha256: row.ContentBlobSha256})
-	if err != nil || n == 0 {
+	if err := replacedOnce(n, err); err != nil {
 		return false, err
 	}
 	if err := q.QueueContentBlobReclaim(ctx, db.QueueContentBlobReclaimParams{ProjectID: row.ProjectID, Sha256: row.ContentBlobSha256}); err != nil {
