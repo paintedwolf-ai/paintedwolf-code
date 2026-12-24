@@ -150,7 +150,7 @@ func (s *RunStopService) withdrawPlannedRunWorkers(ctx context.Context, runID st
 			continue
 		}
 		op := workerrecords.Op{ID: "run_stop:" + runID + ":withdraw:" + w.ID}
-		if _, cErr := s.Records.Close(ctx, actor, op, w.ID, workerrecords.CloseWithdrawn); cErr != nil {
+		if _, cErr := s.Records.Withdraw(ctx, actor, op, w.ID); cErr != nil {
 			errs = append(errs, cErr)
 		}
 	}
@@ -171,7 +171,11 @@ func (s *RunStopService) cancelTask(ctx context.Context, task api.WorkerTask, re
 		return err
 	}
 	settleCtx := context.WithoutCancel(ctx)
-	if current, ok := s.Tasks.Get(jobID); ok {
+	current, ok, err := s.Tasks.ReadTask(settleCtx, jobID)
+	if err != nil {
+		return err
+	}
+	if ok {
 		task = *current
 	}
 	if task.Status.IsTerminal() {

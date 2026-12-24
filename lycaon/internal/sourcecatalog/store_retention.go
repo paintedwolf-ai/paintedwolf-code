@@ -551,7 +551,7 @@ type TreeStores struct {
 	gates  treeGates
 	broker *backgroundwork.Broker
 	// watch opens a root's change watch; nil leaves roots unwatched.
-	watch           func(context.Context, string)
+	watch           func(context.Context, string) error
 	Directories     *Directories
 	scopesMu        sync.RWMutex
 	scopes          ScopeProvider

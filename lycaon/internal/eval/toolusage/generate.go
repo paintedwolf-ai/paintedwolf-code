@@ -87,8 +87,11 @@ func RunGenerate(ctx context.Context, opts GenerateOptions) error {
 			return err
 		}
 	}
-	client := newLiveClient(strings.TrimRight(strings.TrimSpace(opts.BaseURL), "/"), opts.Token)
-	proj, err := client.createProject(ctx, opts.ProjectDir, opts.ProjectName)
+	return newLiveClient(strings.TrimRight(strings.TrimSpace(opts.BaseURL), "/"), opts.Token).generate(ctx, opts)
+}
+
+func (c *liveClient) generate(ctx context.Context, opts GenerateOptions) error {
+	proj, err := c.createProject(ctx, opts.ProjectDir, opts.ProjectName)
 	if err != nil {
 		return fmt.Errorf("create project: %w", err)
 	}
@@ -98,7 +101,7 @@ func RunGenerate(ctx context.Context, opts GenerateOptions) error {
 		if task.Workflow == "" || enabled[identity] {
 			continue
 		}
-		if err := client.enableWorkflowFixture(ctx, proj.ID, task.Workflow, task.WorkflowVersion); err != nil {
+		if err := c.enableWorkflowFixture(ctx, proj.ID, task.Workflow, task.WorkflowVersion); err != nil {
 			return fmt.Errorf("enable workflow %s: %w", task.Workflow, err)
 		}
 		enabled[identity] = true
@@ -108,7 +111,7 @@ func RunGenerate(ctx context.Context, opts GenerateOptions) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		entry, err := client.generateOne(ctx, proj.ID, task, opts)
+		entry, err := c.generateOne(ctx, proj.ID, task, opts)
 		if err != nil {
 			return fmt.Errorf("task %q: %w", task.ID, err)
 		}
