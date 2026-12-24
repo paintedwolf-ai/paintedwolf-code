@@ -177,37 +177,18 @@ func (r *Registry) release(ctx context.Context, scope Scope, terminal bool) erro
 	}
 	state := r.acquireScope(scope)
 	state.gate.Lock()
-	defer func() {
-		removable := state.forgotten || (!state.disposed && len(state.tracked) == 0)
-		state.gate.Unlock()
-		r.releaseScope(scope, state, removable)
-	}()
-	r.mu.Lock()
-	entries := make([]entry, 0, len(r.kinds[scope.Kind])+len(state.tracked))
-	for _, candidate := range r.kinds[scope.Kind] {
-		if candidate.disposalOnly && !terminal {
-			continue
-		}
-		entries = append(entries, candidate)
-	}
-	r.mu.Unlock()
+	defer r.leaveScope(scope, state)
 	if state.disposed {
 		return nil
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	for _, candidate := range state.tracked {
-		entries = append(entries, candidate)
-	}
-	state.tracked = nil
-
-	sortEntries(entries)
+	entries := r.takeEntries(scope, state, terminal)
 	var errs []error
 	failedTracked := make([]entry, 0)
 	for index, candidate := range entries {
-		// A context that ends midway stops nothing by itself: each cleanup says whether it drained.
-		err := candidate.cleanup(ctx, scope)
+		err := ctx.Err()
+		if err == nil {
+			err = candidate.cleanup(ctx, scope)
+		}
 		if err == nil {
 			continue
 		}
@@ -226,18 +207,46 @@ func (r *Registry) release(ctx context.Context, scope Scope, terminal bool) erro
 			failedTracked = append(failedTracked, candidate)
 		}
 	}
+	return state.settle(terminal, failedTracked, errs)
+}
+
+// takeEntries returns the cleanups that apply to a release of scope, in order.
+func (r *Registry) takeEntries(scope Scope, state *scopeState, terminal bool) []entry {
+	r.mu.Lock()
+	entries := make([]entry, 0, len(r.kinds[scope.Kind])+len(state.tracked))
+	for _, candidate := range r.kinds[scope.Kind] {
+		if candidate.disposalOnly && !terminal {
+			continue
+		}
+		entries = append(entries, candidate)
+	}
+	r.mu.Unlock()
+	for _, candidate := range state.tracked {
+		entries = append(entries, candidate)
+	}
+	state.tracked = nil
+	sortEntries(entries)
+	return entries
+}
+
+// settle keeps what a release could not end for its retry.
+func (state *scopeState) settle(terminal bool, unreleased []entry, errs []error) error {
 	if len(errs) == 0 && terminal {
 		state.disposed = true
 	}
-	if len(failedTracked) > 0 {
-		if state.tracked == nil {
-			state.tracked = make(map[string]entry)
-		}
-		for _, candidate := range failedTracked {
+	if len(unreleased) > 0 {
+		state.tracked = make(map[string]entry, len(unreleased))
+		for _, candidate := range unreleased {
 			state.tracked[candidate.name] = candidate
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (r *Registry) leaveScope(scope Scope, state *scopeState) {
+	removable := state.forgotten || (!state.disposed && len(state.tracked) == 0)
+	state.gate.Unlock()
+	r.releaseScope(scope, state, removable)
 }
 
 func (r *Registry) acquireScope(scope Scope) *scopeState {

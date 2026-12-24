@@ -136,6 +136,7 @@ func TestDescriptorsMembershipAndExclusions(t *testing.T) {
 	reg := branchgen.New()
 	svc := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database, Sessions: repos.Sessions, Workers: q, Branches: q.Branches, Projects: projects, Incarnations: reg,
+		Background: newBackground(t),
 	})
 	descs, err := svc.Descriptors(t.Context(), people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID)
 	testutil.FailErr(t, "descriptors", err)
@@ -194,6 +195,7 @@ func TestLiveReadsDoNotRenewRetentionAfter50Reads(t *testing.T) {
 	reg := branchgen.New()
 	svc := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database, Sessions: repos.Sessions, Workers: q, Branches: q.Branches, Projects: projects, Incarnations: reg,
+		Background: newBackground(t),
 	})
 	key := workeridentity.WorkspaceKey(p.ID, "", jobID)
 	for i := range 50 {
@@ -249,6 +251,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	counter1 := &countingBranches{inner: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
 	svc1 := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database, Sessions: repos.Sessions, Workers: q, Branches: counter1, Projects: projects, Incarnations: reg,
+		Background: newBackground(t),
 	})
 	joined1 := make(chan struct{}, 1)
 	svc1.SetRestoreJoinHookForTest(func() { joined1 <- struct{}{} })
@@ -322,6 +325,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	counter2 := &countingBranches{inner: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
 	svc2 := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database, Sessions: repos.Sessions, Workers: q, Branches: counter2, Projects: projects, Incarnations: reg,
+		Background: newBackground(t),
 	})
 	joined2 := make(chan struct{}, 1)
 	svc2.SetRestoreJoinHookForTest(func() { joined2 <- struct{}{} })
@@ -475,6 +479,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 	tokEvict3 := reg.Token(bRestore.Root)
 	svc := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database, Sessions: repos.Sessions, Workers: q, Branches: q.Branches, Projects: projects, Incarnations: reg,
+		Background: newBackground(t),
 	})
 	key := workeridentity.WorkspaceKey(p.ID, "", jobID)
 	restored, err := svc.Resolve(t.Context(), people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID, key, "", workerworkspace.IntentRestore)
@@ -601,6 +606,7 @@ func TestMembershipFailsClosedOnPerson(t *testing.T) {
 
 	svc := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database, Sessions: repos.Sessions, Workers: q, Branches: q.Branches, Projects: projects, Incarnations: branchgen.New(),
+		Background: newBackground(t),
 	})
 
 	// 1. A second person gets no descriptors and FaultNotFound on Resolve.
@@ -641,6 +647,7 @@ func TestMembershipFailsClosedOnPerson(t *testing.T) {
 	}
 	unownedSvc := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database, Sessions: unownedSessions, Workers: q, Branches: q.Branches, Projects: projects, Incarnations: branchgen.New(),
+		Background: newBackground(t),
 	})
 	for _, caller := range []people.Person{{ID: sess.OwnerPersonID}, {}} {
 		descs, err = unownedSvc.Descriptors(t.Context(), caller, p.ID, sess.ID)
@@ -701,6 +708,7 @@ func TestStoreFailuresReturnUnavailableNotNotFound(t *testing.T) {
 			Branches:     q.Branches,
 			Projects:     projects,
 			Incarnations: branchgen.New(),
+			Background:   newBackground(t),
 		})
 		assertUnavailable(t, svc)
 	})
@@ -713,6 +721,7 @@ func TestStoreFailuresReturnUnavailableNotNotFound(t *testing.T) {
 			Branches:     q.Branches,
 			Projects:     projects,
 			Incarnations: branchgen.New(),
+			Background:   newBackground(t),
 		})
 		var fault *workerworkspace.Fault
 		if _, err := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentLive); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
@@ -728,6 +737,7 @@ func TestStoreFailuresReturnUnavailableNotNotFound(t *testing.T) {
 			Branches:     q.Branches,
 			Projects:     projects,
 			Incarnations: branchgen.New(),
+			Background:   newBackground(t),
 		})
 		assertUnavailable(t, svc)
 	})
@@ -740,6 +750,7 @@ func TestStoreFailuresReturnUnavailableNotNotFound(t *testing.T) {
 			Branches:     q.Branches,
 			Projects:     projects,
 			Incarnations: branchgen.New(),
+			Background:   newBackground(t),
 		})
 		assertUnavailable(t, svc)
 	})
@@ -752,6 +763,7 @@ func TestStoreFailuresReturnUnavailableNotNotFound(t *testing.T) {
 			Branches:     q.Branches,
 			Projects:     projects,
 			Incarnations: branchgen.New(),
+			Background:   newBackground(t),
 		})
 		assertUnavailable(t, svc)
 	})
@@ -792,6 +804,7 @@ func TestFamilyReadScansOnlyFamilyJobsV2(t *testing.T) {
 	cq := &countingQueue{WorkerQueue: q}
 	svc := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database, Sessions: repos.Sessions, Workers: cq, Branches: q.Branches, Projects: projects, Incarnations: branchgen.New(),
+		Background: newBackground(t),
 	})
 	owner := people.Person{ID: sess.OwnerPersonID}
 	key := workeridentity.WorkspaceKey(p.ID, "", targetJobID)
@@ -812,20 +825,30 @@ func TestFamilyReadScansOnlyFamilyJobsV2(t *testing.T) {
 	}
 }
 
-type testBackgroundRunner struct {
-	ctx context.Context
-	wg  sync.WaitGroup
+// background runs restores until its owner closes it.
+type background struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
 }
 
-func (r *testBackgroundRunner) Go(_ context.Context, fn func(ctx context.Context)) {
-	r.wg.Add(1)
-	go func() {
-		defer r.wg.Done()
-		fn(r.ctx)
-	}()
+func newBackground(t *testing.T) *background {
+	b := &background{}
+	b.ctx, b.cancel = context.WithCancel(t.Context())
+	t.Cleanup(b.Close)
+	return b
 }
 
-func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
+func (b *background) Go(_ context.Context, fn func(ctx context.Context)) {
+	b.wg.Go(func() { fn(b.ctx) })
+}
+
+func (b *background) Close() {
+	b.cancel()
+	b.wg.Wait()
+}
+
+func TestAClosedOwnerEndsARunningRestoreAndItsLease(t *testing.T) {
 	database, repos, projects, q, p, primary, sess := newTestEnv(t)
 	testutil.FailErr(t, "write primary file", os.WriteFile(filepath.Join(primary, "a.go"), []byte("package primary\n"), 0o600))
 
@@ -856,16 +879,14 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	owner := people.Person{ID: sess.OwnerPersonID}
 	testutil.FailErr(t, "evict branch", mgr.EvictWorkerBranch(t.Context(), b.Root))
 
-	// 1. Closing the service while a gated Restore flight is blocked cancels
+	// 1. Closing the owner while a gated Restore flight is blocked cancels
 	// the flight, returns context.Canceled to all waiters, waits for exit,
 	// and leaves no lease.
-	bgCtx, bgCancel := context.WithCancel(t.Context())
-	defer bgCancel()
-	bg := &testBackgroundRunner{ctx: bgCtx}
+	owned := newBackground(t)
 	counter := &countingBranches{inner: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
 	svc := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database, Sessions: repos.Sessions, Workers: q, Branches: counter,
-		Projects: projects, Incarnations: reg, Background: bg,
+		Projects: projects, Incarnations: reg, Background: owned,
 	})
 	joined := make(chan struct{}, 1)
 	svc.SetRestoreJoinHookForTest(func() { joined <- struct{}{} })
@@ -892,12 +913,11 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	}()
 	<-joined
 
-	svc.Close()
+	owned.Close()
 	if !counter.exited.Load() {
 		t.Fatal("Close returned before in-flight EnsureWorkerBranch exited")
 	}
 	wg.Wait()
-	bg.wg.Wait()
 
 	for i, rErr := range errs {
 		if !errors.Is(rErr, context.Canceled) {

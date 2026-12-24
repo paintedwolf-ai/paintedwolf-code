@@ -194,6 +194,11 @@ func (b *serveBuilder) wireServer() error {
 		return err
 	}
 	b.server.Server = api.NewServer(deps, b.startup.logger, b.identity.Token)
+	server := b.server.Server
+	b.startup.resources.Track(apiWork, 5, func(ctx context.Context) error {
+		server.StopBackground(ctx)
+		return server.WaitForBackground(ctx)
+	})
 	b.startup.resources.Track("contribution-frames", 160, func(context.Context) error {
 		b.server.Server.Admin.Extensions.Contributions.ReleaseFrames()
 		return nil
@@ -298,6 +303,7 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 		deps.Source.SourceLedger, deps.Source.SourceInventory = b.storage.SourceLedger, b.storage.SourceLedger.Inventory
 	}
 	sourceMutations := projectsource.NewSourceMutationService(b.storage.Database, b.storage.SourceLedger)
+	b.startup.resources.trackReads("source-reclamation", sourceMutations)
 	if err := b.registerRecovery(bootrecovery.Entry{
 		Name: "source-mutations", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
 		Run: sourceMutations.Recover,

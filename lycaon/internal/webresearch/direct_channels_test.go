@@ -145,7 +145,7 @@ func TestProviderSeedChannelDedupesURL(t *testing.T) {
 
 	store, err := webindex.Open(t.Context(), filepath.Join(t.TempDir(), "web-index.db"))
 	testutil.FailErr(t, "open index", err)
-	t.Cleanup(func() { _ = store.Close() })
+	t.Cleanup(func() { _ = store.Close(context.Background()) })
 	store.QueuePage(t.Context(), webindex.Page{URL: pageURL + "/", Title: "Widget frobnicator review", Verified: true})
 	store.Flush()
 
@@ -251,7 +251,7 @@ func TestProviderHitIngestedToIndex(t *testing.T) {
 
 	store, err := webindex.Open(t.Context(), filepath.Join(t.TempDir(), "web-index.db"))
 	testutil.FailErr(t, "open index", err)
-	t.Cleanup(func() { _ = store.Close() })
+	t.Cleanup(func() { _ = store.Close(context.Background()) })
 
 	d := &directDiscoverer{discovery: discovery,
 		index:      store,

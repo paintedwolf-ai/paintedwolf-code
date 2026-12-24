@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -67,9 +66,15 @@ type Store struct {
 	db     *sql.DB // single-connection handle used by the writer goroutine
 	readDB *sql.DB // read-only pool for all query paths
 	ops    chan queuedWrite
-	wg     sync.WaitGroup
-	close  sync.Once
-	writes int
+
+	// writes ends when the index closes, and writerEnded once the writer has
+	// returned.
+	writes      context.Context
+	endWrites   context.CancelFunc
+	writerEnded chan struct{}
+
+	// sinceEviction counts page writes and belongs to the writer.
+	sinceEviction int
 
 	// Writer and search metrics are updated concurrently.
 	writesApplied  atomic.Int64
@@ -111,32 +116,74 @@ type Doc struct {
 	Origin string
 }
 
-// Close drains pending writes and closes both database handles.
-func (s *Store) Close() error {
+// errClosed refuses a required write once the index closes.
+var errClosed = errors.New("web index is closed")
+
+// Close takes no new writes, cancels the one that runs, and drops the queued
+// ones: every entry can be rebuilt. It returns with ctx when the running write
+// has not ended by then; a later call finishes the close.
+func (s *Store) Close(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
-	s.close.Do(func() {
-		close(s.ops)
-	})
-	s.wg.Wait()
+	s.endWrites()
+	select {
+	case <-s.writerEnded:
+	case <-ctx.Done():
+		return fmt.Errorf("end the running web index write: %w", ctx.Err())
+	}
 	return errors.Join(s.db.Close(), s.readDB.Close())
 }
 
 // queuedWrite reports its cache-write error to the writer goroutine.
-type queuedWrite func(*sql.DB) error
+type queuedWrite struct {
+	ctx   context.Context
+	apply func(context.Context, *sql.DB) error
+}
 
-// enqueue drops cache writes when the backlog is full.
-func (s *Store) enqueue(op queuedWrite) {
-	if s == nil {
+// writeQueued applies queued writes until the index closes.
+func (s *Store) writeQueued() {
+	defer close(s.writerEnded)
+	for {
+		select {
+		case <-s.writes.Done():
+			return
+		case op := <-s.ops:
+			if s.writes.Err() != nil {
+				return
+			}
+			s.apply(op)
+		}
+	}
+}
+
+func (s *Store) apply(op queuedWrite) {
+	start := time.Now()
+	ctx, cancel := context.WithCancel(op.ctx)
+	defer cancel()
+	defer context.AfterFunc(s.writes, cancel)()
+	err := op.apply(ctx, s.db)
+	if err != nil && s.writes.Err() == nil {
+		s.writesFailed.Add(1)
+		// Report the first write failure from the rebuildable queue.
+		if s.failWarned.CompareAndSwap(false, true) {
+			logger.Warn("web index write failed; search data is degraded until it succeeds again", "error", err)
+		}
+	}
+	s.writesApplied.Add(1)
+	if d := time.Since(start); d > slowThreshold {
+		logger.Debug("slow web index writer op", "duration_ms", d.Milliseconds())
+	}
+}
+
+// enqueue drops cache writes when the backlog is full or the index is closed.
+// A queued write outlives its caller.
+func (s *Store) enqueue(ctx context.Context, op func(context.Context, *sql.DB) error) {
+	if s == nil || s.writes.Err() != nil {
 		return
 	}
-	defer func() {
-		// Closing the queue may race with enqueue.
-		_ = recover()
-	}()
 	select {
-	case s.ops <- op:
+	case s.ops <- queuedWrite{context.WithoutCancel(ctx), op}:
 		raiseMax(&s.queueHighWater, int64(len(s.ops)))
 	default:
 		s.writesDropped.Add(1)
@@ -157,28 +204,31 @@ func raiseMax(a *atomic.Int64, n int64) {
 	}
 }
 
-// Flush blocks until every write queued before the call has been applied.
+// Flush blocks until every write queued before the call has been applied, or
+// the index closes.
 func (s *Store) Flush() {
-	if s == nil {
-		return
-	}
-	done := make(chan struct{})
-	s.enqueue(func(*sql.DB) error { close(done); return nil })
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-	}
+	_ = s.syncWrite(context.Background(), func(context.Context, *sql.DB) error { return nil })
 }
 
-// syncWrite waits for a required writer operation.
-func (s *Store) syncWrite(ctx context.Context, op func(*sql.DB) error) error {
+// syncWrite waits for a required writer operation, which ends with the caller
+// or with the index.
+func (s *Store) syncWrite(ctx context.Context, op func(context.Context, *sql.DB) error) error {
 	if s == nil {
 		return nil
 	}
+	if s.writes.Err() != nil {
+		return errClosed
+	}
 	done := make(chan error, 1)
+	write := queuedWrite{ctx, func(ctx context.Context, db *sql.DB) error {
+		done <- op(ctx, db)
+		return nil
+	}}
 	select {
-	case s.ops <- func(db *sql.DB) error { done <- op(db); return nil }:
+	case s.ops <- write:
 		raiseMax(&s.queueHighWater, int64(len(s.ops)))
+	case <-s.writes.Done():
+		return errClosed
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -187,6 +237,13 @@ func (s *Store) syncWrite(ctx context.Context, op func(*sql.DB) error) error {
 		return err
 	case <-ctx.Done():
 		return ctx.Err()
+	case <-s.writerEnded:
+	}
+	select {
+	case err := <-done:
+		return err
+	default:
+		return errClosed
 	}
 }
 
@@ -203,8 +260,7 @@ func (s *Store) QueuePage(ctx context.Context, p Page) {
 	p.Description = NormalizeWebTextForStorage(p.Description, 0)
 	now := time.Now().Unix()
 	origin := normalizeOrigin(p.Origin)
-	ctx = context.WithoutCancel(ctx)
-	s.enqueue(func(db *sql.DB) error {
+	s.enqueue(ctx, func(ctx context.Context, db *sql.DB) error {
 		var published any
 		if !p.Published.IsZero() {
 			published = p.Published.Unix()
@@ -253,8 +309,7 @@ func (s *Store) QueueAnchors(ctx context.Context, target string, texts []string,
 	host := hostOf(target)
 	now := time.Now().Unix()
 	org := normalizeOrigin(origin)
-	ctx = context.WithoutCancel(ctx)
-	s.enqueue(func(db *sql.DB) error {
+	s.enqueue(ctx, func(ctx context.Context, db *sql.DB) error {
 		if _, err := db.ExecContext(ctx, `
 			INSERT INTO docs (url, host, origin, updated_at) VALUES (?, ?, ?, ?)
 			ON CONFLICT(url) DO UPDATE SET
@@ -312,8 +367,7 @@ func (s *Store) QueueDelete(ctx context.Context, url string) {
 	if url == "" {
 		return
 	}
-	ctx = context.WithoutCancel(ctx)
-	s.enqueue(func(db *sql.DB) error {
+	s.enqueue(ctx, func(ctx context.Context, db *sql.DB) error {
 		if _, err := db.ExecContext(ctx, `DELETE FROM docs_fts WHERE url = ?`, url); err != nil {
 			return fmt.Errorf("delete fts row: %w", err)
 		}

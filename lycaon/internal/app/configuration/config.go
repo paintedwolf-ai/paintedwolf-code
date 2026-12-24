@@ -66,6 +66,9 @@ type Config struct {
 	// TestFileOperationHold runs before each file operation's work, while it
 	// is still cancelable.
 	TestFileOperationHold func(context.Context, fileops.Request)
+	// TestReleaseHold runs before each resource's cleanup when the engine
+	// closes; its error stands for a cleanup that did not end.
+	TestReleaseHold func(name string) error
 	// TestProgramClock overrides the clock used for program inline wait budgets.
 	TestProgramClock commandprogram.Clock
 	// TestPresenceClock overrides the clock editor presence expires on.

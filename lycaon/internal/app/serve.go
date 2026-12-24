@@ -108,18 +108,9 @@ func (a *ServeApp) Close() error {
 	}
 	cancelDrain()
 
-	// Resource release has its own budget; rejoin API work if the serve drain expired.
+	// Resource release has its own budget and joins API work again if the serve drain expired.
 	// Store shutdown retains its reserved cleanup floor.
-	err := a.resources.Release(context.Background(), func(ctx context.Context) error {
-		if a.Server == nil {
-			return nil
-		}
-		err := a.Server.WaitForBackground(ctx)
-		if err != nil {
-			slog.WarnContext(ctx, "background work did not reach a fixed point before resource release", "err", err)
-		}
-		return err
-	})
+	err := a.resources.Release(context.Background())
 	a.runners.profileWG.Wait()
 	if err == nil {
 		a.DB = nil

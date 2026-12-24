@@ -182,33 +182,6 @@ func TestCanceledCleanupPreservesTrackedResourcesAndRegisteredRulesForRetry(t *t
 	}
 }
 
-func TestAContextThatEndsMidwayStopsOnlyAtACleanupThatDidNotDrain(t *testing.T) {
-	registry, scope := New(), DeviceScope()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	var calls []string
-	for order, cleanup := range []struct {
-		name string
-		run  func(context.Context) error
-	}{
-		{"uses the time", func(context.Context) error { cancel(); return nil }},
-		{"needs no time", func(context.Context) error { return nil }},
-		{"undrained", func(ctx context.Context) error { return ctx.Err() }},
-		{"supports the undrained", func(context.Context) error { return nil }},
-	} {
-		testutil.FailErr(t, "track", registry.Track(scope, cleanup.name, order, func(ctx context.Context, _ Scope) error {
-			calls = append(calls, cleanup.name)
-			return cleanup.run(ctx)
-		}))
-	}
-	if err := registry.Dispose(ctx, scope); !errors.Is(err, context.Canceled) {
-		t.Fatalf("disposal = %v, want context.Canceled", err)
-	}
-	if want := []string{"uses the time", "needs no time", "undrained"}; !reflect.DeepEqual(calls, want) {
-		t.Fatalf("cleanups run = %v, want %v", calls, want)
-	}
-}
-
 func TestRegistryTrackedListsReleaseOrder(t *testing.T) {
 	registry := New()
 	scope := DeviceScope()

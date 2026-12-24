@@ -263,7 +263,9 @@ func (r *ConnectionPool) closeSessionsNotRunnable(catalog []MergedMCPProviderEnt
 	}
 }
 
-func (r *ConnectionPool) Close() error {
+// Close ends every session. A local server that does not end by itself is killed when ctx ends.
+func (r *ConnectionPool) Close(ctx context.Context) error {
+	defer context.AfterFunc(ctx, r.lifeCancel)()
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()

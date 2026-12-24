@@ -16,7 +16,7 @@ func TestSchemaVersionBumpWipes(t *testing.T) {
 	testutil.FailErr(t, "open store", err)
 	s.QueuePage(t.Context(), Page{URL: "https://a.example/p", Title: "steam machine"})
 	s.Flush()
-	testutil.FailErr(t, "close store", s.Close())
+	testutil.FailErr(t, "close store", s.Close(context.Background()))
 
 	db, err := openFile(t.Context(), path)
 	testutil.FailErr(t, "reopen raw", err)
@@ -26,7 +26,7 @@ func TestSchemaVersionBumpWipes(t *testing.T) {
 
 	s2, err := Open(t.Context(), path)
 	testutil.FailErr(t, "reopen store", err)
-	t.Cleanup(func() { _ = s2.Close() })
+	t.Cleanup(func() { _ = s2.Close(context.Background()) })
 	docs, err := s2.Search(context.Background(), "steam machine", 10)
 	testutil.FailErr(t, "search", err)
 	if len(docs) != 0 {
@@ -40,7 +40,7 @@ func TestCanceledOpenPreservesMismatchedCache(t *testing.T) {
 	testutil.FailErr(t, "open cache", err)
 	store.QueuePage(t.Context(), Page{URL: "https://a.example/retained", Title: "retained evidence"})
 	store.Flush()
-	testutil.FailErr(t, "close cache", store.Close())
+	testutil.FailErr(t, "close cache", store.Close(context.Background()))
 	database, err := sql.Open("sqlite", "file:"+path)
 	testutil.FailErr(t, "inspect cache", err)
 	_, err = database.ExecContext(t.Context(), "PRAGMA user_version = 99")
@@ -81,10 +81,10 @@ func TestOpenDoesNotReplaceBlockingParentFile(t *testing.T) {
 func TestWriterFailureDoesNotDiscardRetainedPagesOrStopLaterWrites(t *testing.T) {
 	store, err := Open(t.Context(), filepath.Join(t.TempDir(), "web-index.db"))
 	testutil.FailErr(t, "open writer fixture", err)
-	t.Cleanup(func() { testutil.FailErr(t, "close writer fixture", store.Close()) })
+	t.Cleanup(func() { testutil.FailErr(t, "close writer fixture", store.Close(context.Background())) })
 	store.QueuePage(t.Context(), Page{URL: "https://a.example/retained", Title: "retained evidence"})
 	store.Flush()
-	testutil.FailErr(t, "install write refusal", store.syncWrite(t.Context(), func(database *sql.DB) error {
+	testutil.FailErr(t, "install write refusal", store.syncWrite(t.Context(), func(_ context.Context, database *sql.DB) error {
 		_, err := database.ExecContext(t.Context(), `CREATE TRIGGER refuse_selected_page BEFORE INSERT ON docs
    WHEN NEW.url = 'https://a.example/refused' BEGIN SELECT RAISE(ABORT, 'fixture write refusal'); END`)
 		return err

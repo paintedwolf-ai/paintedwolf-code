@@ -19,7 +19,7 @@ func (s *Store) ReserveProviderQuota(ctx context.Context, providerID, utcDay str
 	}
 	key := providerQuotaKey(providerID, utcDay)
 	var reserved bool
-	err := s.syncWrite(ctx, func(sqlDB *sql.DB) error {
+	err := s.syncWrite(ctx, func(ctx context.Context, sqlDB *sql.DB) error {
 		var count int
 		err := sqlDB.QueryRowContext(ctx, `SELECT value FROM provider_quota WHERE key = ?`, key).Scan(&count)
 		if err != nil && !db.IsNoRows(err) {

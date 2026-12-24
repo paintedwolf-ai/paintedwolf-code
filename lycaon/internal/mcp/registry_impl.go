@@ -537,7 +537,7 @@ func (r *Runtime) Close(ctx context.Context) error {
 	if r == nil {
 		return nil
 	}
-	err := r.Connections.Close()
+	err := r.Connections.Close(ctx)
 	r.Credentials.oauth.Close(ctx)
 	return err
 }

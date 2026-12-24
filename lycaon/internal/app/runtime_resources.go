@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/resourcelifecycle"
-	"log/slog"
 	"net"
 	"net/http"
 	"time"
@@ -24,6 +23,32 @@ type runtimeResources struct {
 	profileServer *http.Server
 	mcpRegistry   *mcp.Runtime
 	db            *db.Store
+
+	// hold is configuration.Config.TestReleaseHold.
+	hold func(name string) error
+}
+
+// apiWork is the background work of the API, turns included.
+const apiWork = "api-work"
+
+// resourceUsers names the users of each resource that must stay open for them. A resource that is
+// not listed refuses use after its close, the database included.
+var resourceUsers = map[string][]string{
+	// The lock says that no engine has the store open.
+	"instance-lock": {"database"},
+	// A closed editor engine would be opened again.
+	"editor-documents": {apiWork, "session-host"},
+	// A running turn asks these, and would run without the answer.
+	"owned-loopback-observation":  {apiWork, "session-host"},
+	"protected-observation-paths": {apiWork, "session-host"},
+	"round-checkpoints":           {apiWork, "session-host"},
+	"session-anchor-resolver":     {apiWork, "session-host"},
+	"source-catalog-scope":        {apiWork, "session-host"},
+	"visual-bytes-resolver":       {apiWork, "session-host"},
+	// These protect whatever still runs.
+	"agent-policy-roots": {resourcelifecycle.AnyResource},
+	"egress-policy":      {resourcelifecycle.AnyResource},
+	"secret-redactors":   {resourcelifecycle.AnyResource},
 }
 
 func newRuntimeResources() *runtimeResources {
@@ -39,24 +64,24 @@ func (r *runtimeResources) Track(name string, order int, cleanup func(context.Co
 		return
 	}
 	_ = r.lifecycle.Track(resourcelifecycle.DeviceScope(), name, order, func(ctx context.Context, _ resourcelifecycle.Scope) error {
+		if r.hold != nil {
+			if err := r.hold(name); err != nil {
+				return err
+			}
+		}
 		return cleanup(ctx)
 	})
 }
 
 // trackReads cancels background reads early and joins them after the sweeps, just before the
-// store closes. A read stuck in the filesystem cannot be cancelled. It holds nothing back: once
-// its context has ended it starts no program and no transaction.
+// store closes. A read stuck in the filesystem cannot be cancelled. Once its context has ended it
+// starts no program and no transaction, so it holds nothing back.
 func (r *runtimeResources) trackReads(name string, reads interface {
 	Stop()
 	Close(context.Context) error
 }) {
 	r.Track(name, 22, func(context.Context) error { reads.Stop(); return nil })
-	r.Track(name+"-join", 127, func(ctx context.Context) error {
-		if err := reads.Close(ctx); err != nil {
-			slog.WarnContext(ctx, "a cancelled read has not returned at shutdown", "reads", name, "err", err)
-		}
-		return nil
-	})
+	r.Track(name+"-join", 127, reads.Close)
 }
 
 func (r *runtimeResources) setMCP(registry *mcp.Runtime) {
@@ -80,11 +105,7 @@ func (r *runtimeResources) setHTTPServer(server *http.Server) {
 	r.Track("http-server", 20, func(ctx context.Context) error {
 		shutdownCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		err := server.Shutdown(shutdownCtx)
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return err
+		return endHTTPServer(shutdownCtx, server)
 	})
 }
 
@@ -96,12 +117,17 @@ func (r *runtimeResources) setProfileServer(server *http.Server, listener net.Li
 	r.Track("profile-server", 15, func(ctx context.Context) error {
 		shutdownCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		err := server.Shutdown(shutdownCtx)
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return err
+		return endHTTPServer(shutdownCtx, server)
 	})
+}
+
+// endHTTPServer waits for the active requests and, when ctx ends first, closes their connections.
+func endHTTPServer(ctx context.Context, server *http.Server) error {
+	err := server.Shutdown(ctx)
+	if err == nil || errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return errors.Join(err, server.Close())
 }
 
 func (r *runtimeResources) SetDB(database *db.Store) {
@@ -112,24 +138,25 @@ func (r *runtimeResources) SetDB(database *db.Store) {
 	r.Track("database", 130, database.Shutdown)
 }
 
-// Release ends everything within resourceReleaseTimeout, for a quit and for a start that did not
-// finish. drain, when given, first joins work that still uses the resources.
-func (r *runtimeResources) Release(parent context.Context, drain func(context.Context) error) error {
+// Release ends everything within resourceReleaseTimeout and the store's floor, for a quit and for
+// a start that did not finish.
+func (r *runtimeResources) Release(parent context.Context) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), resourceReleaseTimeout)
 	defer cancel()
-	if drain != nil {
-		if err := drain(ctx); err != nil {
-			return err
-		}
-	}
 	return r.Close(ctx)
 }
 
+// Close releases every resource, within ctx and the store's floor.
 func (r *runtimeResources) Close(ctx context.Context) error {
 	if r == nil || r.lifecycle == nil {
 		return nil
 	}
-	return r.lifecycle.Dispose(ctx, resourcelifecycle.DeviceScope())
+	return r.lifecycle.Shutdown(ctx, resourcelifecycle.DeviceScope(), resourcelifecycle.Shutdown{
+		Users: resourceUsers,
+		Reserve: func() (context.Context, context.CancelFunc) {
+			return context.WithTimeout(context.WithoutCancel(ctx), db.StoreShutdownFloor)
+		},
+	})
 }
 
 func (r *runtimeResources) performanceGauges() map[string]int64 {

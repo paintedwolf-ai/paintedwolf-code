@@ -77,6 +77,7 @@ func Build(ctx context.Context, cfg configuration.Config) (*ServeApp, error) {
 	buildOutcome := "error"
 	defer func() { buildPerf.End(buildOutcome) }()
 	resources := newRuntimeResources()
+	resources.hold = cfg.TestReleaseHold
 	if cfg.TestChangeDebounce > 0 {
 		restore := repochange.UseDebounce(ctx, cfg.TestChangeDebounce)
 		resources.Track("change-debounce", 95, func(context.Context) error { restore(); return nil })

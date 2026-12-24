@@ -5,10 +5,14 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math/bits"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -97,6 +101,7 @@ func requireStoreReleased(t *testing.T, path string) {
 }
 
 func TestQuitReleasesEverythingWhileWorkIsHeld(t *testing.T) {
+	const stuckRead = "read that cannot be cancelled"
 	storeManagedSecret := func(t *testing.T, app *ServeApp) {
 		body := `{"name":"release token","purpose":"release test","secret_value":"` + releaseValue +
 			`","operation_id":"00000000-0000-4000-8000-0000000000d1"}`
@@ -123,7 +128,7 @@ func TestQuitReleasesEverythingWhileWorkIsHeld(t *testing.T) {
 			testutil.Receive(t, "the sweep screens the message", held.entered)
 			return held.ended.Load
 		},
-		"read that cannot be cancelled": func(t *testing.T, app *ServeApp, _ *secretmatch.Matcher) func() bool {
+		stuckRead: func(t *testing.T, app *ServeApp, _ *secretmatch.Matcher) func() bool {
 			repository := t.TempDir()
 			pipe := filepath.Join(repository, ".git", "commondir")
 			testutil.FailErr(t, "create git directory", os.Mkdir(filepath.Dir(pipe), 0o700))
@@ -145,16 +150,152 @@ func TestQuitReleasesEverythingWhileWorkIsHeld(t *testing.T) {
 			t.Cleanup(func() { _ = app.Close() })
 			ended := start(t, app, cfg.TestSecretMatcher)
 
-			testutil.FailErr(t, "close", app.Close())
+			var open []string
+			if name == stuckRead {
+				open = []string{"worktree-inventory-join"}
+			}
+			if err := app.Close(); (err != nil) != (len(open) != 0) {
+				t.Errorf("close = %v, want an error only for %v", err, open)
+			}
 			if !ended() {
 				t.Error("the sweep was still running after the close")
 			}
-			if left := app.resources.lifecycle.Tracked(resourcelifecycle.DeviceScope()); len(left) != 0 {
-				t.Errorf("resources left unreleased: %v", left)
+			if left := app.resources.lifecycle.Tracked(resourcelifecycle.DeviceScope()); !slices.Equal(left, open) {
+				t.Errorf("resources left unreleased: %v, want %v", left, open)
 			}
 			requireStoreReleased(t, cfg.DBPath)
 		})
 	}
+}
+
+// buildWithServers builds an app that also tracks the servers a started one has.
+func buildWithServers(t *testing.T, cfg configuration.Config) *ServeApp {
+	t.Helper()
+	app, err := Build(t.Context(), cfg)
+	testutil.FailErr(t, "build", err)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	testutil.FailErr(t, "listen", err)
+	t.Cleanup(func() { _ = listener.Close() })
+	app.resources.setHTTPServer(&http.Server{})
+	app.resources.setProfileServer(&http.Server{}, listener)
+	return app
+}
+
+// A resource that does not end holds back what names it as a user and nothing else. The resources
+// come from the built app, so one added later is covered. Each release holds the half of them
+// whose position has one bit set, or has it clear: every two resources differ in some bit, so each
+// is released once while the other is held.
+func TestAnOpenResourceHoldsBackOnlyWhatItUses(t *testing.T) {
+	cfg := releaseConfig(t)
+	first := buildWithServers(t, cfg)
+	names := first.resources.lifecycle.Tracked(resourcelifecycle.DeviceScope())
+	testutil.FailErr(t, "close", first.Close())
+	for name, users := range resourceUsers {
+		if !slices.Contains(names, name) {
+			t.Errorf("resourceUsers lists %s, which the app does not track", name)
+		}
+		for _, user := range users {
+			if user != resourcelifecycle.AnyResource && (!slices.Contains(names, user) || slices.Index(names, user) > slices.Index(names, name)) {
+				t.Errorf("%s does not close before %s, which it uses", user, name)
+			}
+		}
+	}
+	if !slices.Contains(names, apiWork) {
+		t.Fatalf("the app does not track %s: %v", apiWork, names)
+	}
+	for bit := range bits.Len(uint(len(names) - 1)) {
+		for _, set := range []int{0, 1} {
+			var held []string
+			for position, name := range names {
+				if position>>bit&1 == set {
+					held = append(held, name)
+				}
+			}
+			t.Run(fmt.Sprintf("bit %d is %d", bit, set), func(t *testing.T) { releaseWhileHeld(t, cfg, names, held) })
+		}
+	}
+}
+
+// The first resource uses up the release's time and still ends. The others close all the same, and
+// the close reports nothing.
+func TestALateResourceCostsNoOtherItsRelease(t *testing.T) {
+	cfg := releaseConfig(t)
+	releaseCtx, end := context.WithCancel(t.Context())
+	defer end()
+	cfg.TestReleaseHold = func(string) error { end(); return nil }
+	app := buildWithServers(t, cfg)
+	testutil.FailErr(t, "close", app.resources.Close(releaseCtx))
+	if left := app.resources.lifecycle.Tracked(resourcelifecycle.DeviceScope()); len(left) != 0 {
+		t.Errorf("left open: %v", left)
+	}
+	requireStoreReleased(t, cfg.DBPath)
+	testutil.FailErr(t, "close again", app.Close())
+}
+
+func releaseWhileHeld(t *testing.T, cfg configuration.Config, names, held []string) {
+	releaseCtx, end := context.WithCancel(t.Context())
+	defer end()
+	holding := atomic.Bool{}
+	holding.Store(true)
+	cfg.TestReleaseHold = func(name string) error {
+		if !holding.Load() || !slices.Contains(held, name) {
+			return nil
+		}
+		end()
+		return context.Canceled
+	}
+	app := buildWithServers(t, cfg)
+	defer func() { _ = app.Close() }()
+
+	var want []string
+	for _, name := range names {
+		users := resourceUsers[name]
+		if slices.Contains(held, name) || slices.ContainsFunc(want, func(open string) bool {
+			return slices.Contains(users, open) || slices.Contains(users, resourcelifecycle.AnyResource)
+		}) {
+			want = append(want, name)
+		}
+	}
+	if err := app.resources.Close(releaseCtx); err == nil {
+		t.Error("the release hid the open resources")
+	}
+	if left := app.resources.lifecycle.Tracked(resourcelifecycle.DeviceScope()); !slices.Equal(left, want) {
+		t.Errorf("left open %v\nwant %v", left, want)
+	}
+	if !slices.Contains(want, "instance-lock") {
+		requireStoreReleased(t, cfg.DBPath)
+	}
+
+	holding.Store(false)
+	testutil.FailErr(t, "close again once the resources end", app.Close())
+	if left := app.resources.lifecycle.Tracked(resourcelifecycle.DeviceScope()); len(left) != 0 {
+		t.Errorf("still open after the second close: %v", left)
+	}
+	requireStoreReleased(t, cfg.DBPath)
+}
+
+func TestHTTPServerEndsItsRequestsWhenTimeIsOver(t *testing.T) {
+	entered, ended := make(chan struct{}, 1), make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		entered <- struct{}{}
+		<-r.Context().Done()
+		ended <- struct{}{}
+	}))
+	t.Cleanup(server.Close)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, http.NoBody)
+	testutil.FailErr(t, "build request", err)
+	go func() {
+		if response, err := server.Client().Do(request); err == nil {
+			_ = response.Body.Close()
+		}
+	}()
+	testutil.Receive(t, "the request is active", entered)
+	over, end := context.WithCancel(t.Context())
+	end()
+	if err := endHTTPServer(over, server.Config); !errors.Is(err, context.Canceled) {
+		t.Errorf("end = %v, want the time's end", err)
+	}
+	testutil.Receive(t, "the request has ended", ended)
 }
 
 // phaseHook runs once when a start enters its phase.

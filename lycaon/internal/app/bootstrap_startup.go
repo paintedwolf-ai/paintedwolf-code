@@ -18,7 +18,7 @@ type startupBootstrap struct {
 }
 
 func (b *startupBootstrap) closeFailedBuild(ctx context.Context) {
-	_ = b.resources.Release(ctx, nil)
+	_ = b.resources.Release(ctx)
 }
 
 func (b *startupBootstrap) initObservability() error {

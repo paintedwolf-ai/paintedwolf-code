@@ -25,8 +25,7 @@ func (s *Store) QueueSearchOutcome(ctx context.Context, query, projectID, projec
 		return
 	}
 	at := time.Now().Unix()
-	ctx = context.WithoutCancel(ctx)
-	s.enqueue(func(db *sql.DB) error {
+	s.enqueue(ctx, func(ctx context.Context, db *sql.DB) error {
 		if _, err := db.ExecContext(ctx, `INSERT INTO search_outcomes (at, query, project_id, project_dir, strong_hits, max_results)
 			VALUES (?, ?, ?, ?, ?, ?)`, at, query, projectID, projectDir, strongHits, maxResults); err != nil {
 			return fmt.Errorf("record search outcome: %w", err)
@@ -78,8 +77,7 @@ func (s *Store) MarkQueryRewarmed(ctx context.Context, query, projectID string) 
 	if s == nil || strings.TrimSpace(query) == "" {
 		return
 	}
-	ctx = context.WithoutCancel(ctx)
-	s.enqueue(func(db *sql.DB) error {
+	s.enqueue(ctx, func(ctx context.Context, db *sql.DB) error {
 		if _, err := db.ExecContext(ctx,
 			`UPDATE search_outcomes SET rewarmed = 1 WHERE query = ? AND project_id = ?`,
 			query, strings.TrimSpace(projectID)); err != nil {
