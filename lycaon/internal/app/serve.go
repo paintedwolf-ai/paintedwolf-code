@@ -116,7 +116,7 @@ func (a *ServeApp) Close() error {
 		}
 		err := a.Server.WaitForBackground(ctx)
 		if err != nil {
-			slog.Warn("background work did not reach a fixed point before resource release", "err", err)
+			slog.WarnContext(ctx, "background work did not reach a fixed point before resource release", "err", err)
 		}
 		return err
 	})
