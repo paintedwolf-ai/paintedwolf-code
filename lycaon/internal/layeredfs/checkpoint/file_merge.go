@@ -96,6 +96,7 @@ func ResolveFile(base, target, worker FileVersion, replacements []LineReplacemen
 	if err != nil {
 		return nil, err
 	}
+	edits := slices.Clone(decided)
 	for _, patch := range merge.patches {
 		from, to := patch.startIdx, patch.endIdx
 		if patch.conflict {
@@ -111,11 +112,11 @@ func ResolveFile(base, target, worker FileVersion, replacements []LineReplacemen
 		if patch.conflict {
 			return nil, fmt.Errorf("%w: lines %d-%d", ErrUnresolvedLines, from+1, to)
 		}
-		decided = append(decided, patch.lineEdit)
+		edits = append(edits, patch.lineEdit)
 	}
-	slices.SortFunc(decided, func(a, b lineEdit) int { return cmp.Or(a.startIdx-b.startIdx, a.endIdx-b.endIdx) })
-	patches := make([]linePatch, len(decided))
-	for i, edit := range decided {
+	slices.SortFunc(edits, func(a, b lineEdit) int { return cmp.Or(a.startIdx-b.startIdx, a.endIdx-b.endIdx) })
+	patches := make([]linePatch, len(edits))
+	for i, edit := range edits {
 		patches[i] = linePatch{lineEdit: edit}
 	}
 	return merge.encode(patches)
