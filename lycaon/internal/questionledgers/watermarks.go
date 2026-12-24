@@ -105,8 +105,8 @@ func RecordTaskSettledTx(ctx context.Context, tx *sql.Tx, taskKind, taskID strin
 				return err
 			}
 		}
-		// Pruning can remove the newest events, so the highest one left may be
-		// older than the task's start.
+		// The newest events can go with another session, so the highest one left
+		// may be older than the task's start.
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO task_event_watermarks (task_id, task_kind, session_id, ledger_epoch, started_global_seq, settled_global_seq)
 			VALUES (?, ?, ?, ?, 0, ?)
@@ -147,7 +147,7 @@ type TaskBounds struct {
 }
 
 // ReadTaskBoundsTx reads a task's bounds for one reader. It reports false when
-// none were recorded in this ledger epoch. Pruning never moves a bound.
+// none were recorded in this ledger epoch.
 func ReadTaskBoundsTx(ctx context.Context, tx *sql.Tx, taskID, sessionID, ledgerEpoch, basisKey string) (TaskBounds, bool, error) {
 	if tx == nil || ledgerEpoch == "" || basisKey == "" {
 		return TaskBounds{}, false, nil
