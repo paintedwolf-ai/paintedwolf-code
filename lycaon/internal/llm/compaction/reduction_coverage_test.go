@@ -670,7 +670,8 @@ func TestSparseCaptureWithoutRangeReaderPreservesGapAfterReload(t *testing.T) {
 func TestReductionCoveragePreservesEvidenceAndZeroReplayCallsAfterReload(t *testing.T) {
 	// Keep bundled call and source limits unchanged; derive fixture size from them.
 	defaults := DefaultCompactionConfig()
-	rowCount := defaults.MaxContinuationSources + 80
+	rowsPerPage := max(1, defaults.SummaryInputTokens/defaults.SummaryMessageTokens)
+	rowCount := max(defaults.MaxContinuationSources+40, (defaults.ChunkMaxPerPass+3)*rowsPerPage+defaults.KeepRecentMessages)
 	var rows []ContextMessage
 	for i := range rowCount {
 		ord := int64(i + 1)
@@ -678,7 +679,7 @@ func TestReductionCoveragePreservesEvidenceAndZeroReplayCallsAfterReload(t *test
 			ID:      fmt.Sprintf("cov-%03d", i+1),
 			Ord:     ord,
 			Role:    "assistant",
-			Content: fmt.Sprintf("Coverage observation %03d: %s", i+1, strings.Repeat("module invariant detail ", 180)),
+			Content: fmt.Sprintf("Coverage observation %03d: %s", i+1, strings.Repeat("module invariant detail ", 260)),
 		}
 		if i >= rowCount-defaults.MaxContinuationSources {
 			msg.EvidenceHandles = []string{fmt.Sprintf("command#cov-%03d", i+1)}
