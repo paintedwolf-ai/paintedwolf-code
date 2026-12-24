@@ -50,8 +50,14 @@ func (m *Commands) StopSession(ctx context.Context, sessionID, reason string) er
 	return nil
 }
 
+// stopSessionRunsLocked ends what runs in the session. Another write to a run
+// may come between reading and ending it; the stop then reads again.
 func (m *Commands) stopSessionRunsLocked(ctx context.Context, sessionID, reason string) (bool, error) {
+	ctx = runstate.WithoutExpectedRevision(ctx)
 	for {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
 		active, err := m.Runs.ActiveBySession(ctx, sessionID)
 		if err != nil {
 			return false, err
@@ -65,6 +71,9 @@ func (m *Commands) stopSessionRunsLocked(ctx context.Context, sessionID, reason 
 		root := m.RootRun(ctx, active)
 		if runstate.IsAmbientRun(root) {
 			canceled, err := m.CancelRun(ctx, active.ID, active.Revision, reason, true)
+			if m.writtenMeanwhile(ctx, active, err) {
+				continue
+			}
 			if err != nil {
 				return false, err
 			}
@@ -80,6 +89,9 @@ func (m *Commands) stopSessionRunsLocked(ctx context.Context, sessionID, reason 
 			return false, err
 		}
 		runs, err := m.Trees.CancelActiveTree(ctx, root, reason, posture, teardowns)
+		if m.writtenMeanwhile(ctx, root, err) {
+			continue
+		}
 		if err != nil {
 			return false, err
 		}
@@ -88,4 +100,14 @@ func (m *Commands) stopSessionRunsLocked(ctx context.Context, sessionID, reason 
 		}
 		return true, nil
 	}
+}
+
+// writtenMeanwhile reports whether ending the run failed because another write
+// to it came after it was read.
+func (m *Commands) writtenMeanwhile(ctx context.Context, read *api.WorkflowRun, err error) bool {
+	if !errors.Is(err, runstate.ErrRevisionConflict) {
+		return false
+	}
+	current, getErr := m.Runs.Get(ctx, read.ID)
+	return getErr == nil && current.Revision != read.Revision
 }

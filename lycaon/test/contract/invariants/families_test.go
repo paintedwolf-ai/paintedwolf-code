@@ -34,6 +34,7 @@ var coreFamilies = []invariants.Family{
 	specsync.Family,
 	sqlschema.Family,
 	outbox.Family,
+	outbox.RunFamily,
 	surfacematrix.Family,
 	vendorpin.Family,
 	enumclosure.Family,

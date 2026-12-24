@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -49,10 +51,21 @@ type fixture struct {
 	enqueued       []workerops.RoundJob
 	woken          []string
 	released       []string
+	canceled       []string
 	observedRounds map[string]int64
 }
 
 func now() string { return timelayout.Format(time.Now().UTC()) }
+
+func (f *fixture) ReleaseAdmitted(_ context.Context, jobID string) error {
+	f.released = append(f.released, jobID)
+	return nil
+}
+
+func (f *fixture) Cancel(_ context.Context, jobID string, _ *api.WorkerResult) error {
+	f.canceled = append(f.canceled, jobID)
+	return nil
+}
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
@@ -70,10 +83,7 @@ func newFixture(t *testing.T) *fixture {
 			f.woken = append(f.woken, jobID)
 			return nil
 		},
-		Release: func(_ context.Context, jobID string) error {
-			f.released = append(f.released, jobID)
-			return nil
-		},
+		Held: f,
 		Agents: func(agent string) (bool, bool) {
 			switch agent {
 			case "implementer":
@@ -92,8 +102,8 @@ func newFixture(t *testing.T) *fixture {
 
 func (f *fixture) job(t *testing.T, id string, status api.WorkerStatus, legStatus string) {
 	t.Helper()
-	_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-		VALUES (?, ?, 'coord', 'child', 'repo-researcher', ?, 'p', 'b', ?)`, id, testdbseed.DefaultProjectID, string(status), now())
+	_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, hold_reason, prompt, brief, created_at)
+		VALUES (?1, ?2, 'coord', 'child', 'repo-researcher', ?3, iif(?3 = 'held', 'decision', ''), 'p', 'b', ?4)`, id, testdbseed.DefaultProjectID, string(status), now())
 	testutil.FailErr(t, "insert job "+id, err)
 	task := &api.WorkerTask{ID: id, Status: status}
 	if legStatus != "" {
@@ -616,5 +626,30 @@ func TestReadBoundedParityAndHistoryPagedBounds(t *testing.T) {
 	testutil.FailErr(t, "unread after history", err)
 	if len(unread.Messages) != 5 {
 		t.Fatalf("unread messages cleared by HistoryPaged: got %d", len(unread.Messages))
+	}
+}
+
+// A run can end between the job and the round: the job must not stay behind.
+func TestInstructCancelsTheJobOfARefusedRound(t *testing.T) {
+	f := newFixture(t)
+	f.round(t, "job-1", "complete", "")
+	testdbseed.InsertWorkflowRun(t, f.db, "run-1", "coord", testdbseed.DefaultProjectID)
+	enqueue := f.enqueue("job-2")
+	_, err := f.instruct(t, "instruct-1", workerops.Instruction{Worker: "surveyor", Instructions: "go on"}, func(ctx context.Context, job workerops.RoundJob) (string, string, error) {
+		id, target, err := enqueue(ctx, job)
+		if err != nil {
+			return "", "", err
+		}
+		_, err = f.db.ExecContext(ctx, `UPDATE worker_jobs SET workflow_run_id = 'run-1' WHERE id = ?`, id)
+		testutil.FailErr(t, "bind the job", err)
+		_, err = f.db.ExecContext(ctx, `UPDATE workflow_runs SET status = 'canceled', completed_at = updated_at WHERE id = 'run-1'`)
+		testutil.FailErr(t, "end the run", err)
+		return id, target, nil
+	})
+	if stopped, ok := runstate.IsNotRunnable(err); !ok || stopped.RunID != "run-1" {
+		t.Fatalf("instruction for an ended run = %v, want it refused as ended", err)
+	}
+	if len(f.released) != 0 || !slices.Equal(f.canceled, []string{"job-2"}) {
+		t.Fatalf("released %v and canceled %v, want only job-2 canceled", f.released, f.canceled)
 	}
 }

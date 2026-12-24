@@ -159,7 +159,7 @@ func (f *lifecycleFixture) enqueueAndAdmit(t *testing.T, w workerrecords.Worker,
 	})
 	testutil.FailErr(t, "enqueue "+jobID, err)
 	if status != api.WorkerStatusPending {
-		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = ? WHERE id = ?`, string(status), id)
+		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = ?1, hold_reason = iif(?1 = 'held', 'decision', '') WHERE id = ?2`, string(status), id)
 		testutil.FailErr(t, "set status "+jobID, err)
 	}
 	if workspaceRoot != "" {
@@ -191,7 +191,7 @@ func (f *lifecycleFixture) settleJob(t *testing.T, w workerrecords.Worker, ordin
 		resJSON = &s
 	}
 	_, err := f.db.ExecContext(t.Context(),
-		`UPDATE worker_jobs SET status = ?, merge_status = ?, result_json = ?, completed_at = ? WHERE id = ?`,
+		`UPDATE worker_jobs SET status = ?, hold_reason = '', merge_status = ?, result_json = ?, completed_at = ? WHERE id = ?`,
 		string(status), string(mergeStatus), resJSON, now, jobID)
 	testutil.FailErr(t, "update worker_jobs terminal "+jobID, err)
 

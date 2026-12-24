@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"maps"
 	"sort"
 	"strings"
 
@@ -43,6 +44,8 @@ type outboxFunc struct {
 	key    string
 	pkg    string
 	tables map[string]bool
+	// queries names the mutating sqlc queries the function runs.
+	queries map[string]bool
 	// queryLayer marks functions of the sqlc package: they are queries, and
 	// their callers answer for announcing what they write.
 	queryLayer bool
@@ -82,6 +85,7 @@ type enqueueSite struct {
 
 type outboxScan struct {
 	funcs           []*outboxFunc
+	byObj           map[*types.Func]*outboxFunc
 	announces       map[*outboxFunc]bool
 	callerAnnounces map[*outboxFunc]bool
 	eventTables     map[string]bool
@@ -140,16 +144,14 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 	}
 	prog := tree.program(r.Types())
 	scan := &outboxScan{
-		announces:       map[*outboxFunc]bool{},
-		callerAnnounces: map[*outboxFunc]bool{},
-		eventTables:     map[string]bool{},
-		writers:         map[string][]string{},
+		eventTables: map[string]bool{},
+		writers:     map[string][]string{},
 	}
 	for _, table := range tree.floor {
 		scan.eventTables[table] = true
 	}
 	byObj := map[*types.Func]*outboxFunc{}
-	direct := map[*outboxFunc]bool{}
+	scan.byObj = byObj
 	for _, pkg := range prog.scanned {
 		syntax := pkg.Syntax()
 		for i, file := range pkg.Files {
@@ -167,7 +169,7 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 					return nil, fmt.Errorf("%s: %s has no function object", rel, fn.Name.Name)
 				}
 				info := &outboxFunc{
-					key: rel + ":" + fn.Name.Name, pkg: obj.Pkg().Path(), tables: map[string]bool{},
+					key: rel + ":" + fn.Name.Name, pkg: obj.Pkg().Path(), tables: map[string]bool{}, queries: map[string]bool{},
 					queryLayer: obj.Pkg().Path() == tree.dbPackage,
 					txScoped:   tree.takesTransaction(obj),
 				}
@@ -181,12 +183,12 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 					for _, target := range prog.callTargets(r, file, pkg.Info, call) {
 						info.targets = append(info.targets, target)
 						if tree.enqueue[target.FullName()] {
-							direct[info] = true
 							scan.enqueueSites = append(scan.enqueueSites, enqueueTxSite(prog.fset, rel, call, held))
 						}
 						if tree.isQuery(target) {
 							for _, table := range queries[target.Name()] {
 								info.tables[table] = true
+								info.queries[target.Name()] = true
 							}
 						}
 					}
@@ -201,34 +203,12 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 	for _, fn := range scan.funcs {
 		for _, target := range fn.targets {
 			if callee := byObj[target]; callee != nil && callee.queryLayer && tree.isQuery(target) {
-				for table := range callee.tables {
-					fn.tables[table] = true
-				}
+				maps.Copy(fn.tables, callee.tables)
+				maps.Copy(fn.queries, callee.queries)
 			}
 		}
 	}
-	// A function announces when it enqueues, or when it calls an announcing
-	// function of its own package or hands its transaction to one. Reaching an
-	// enqueue anywhere else does not put that event in this function's
-	// transaction.
-	for fn := range direct {
-		scan.announces[fn] = true
-	}
-	for changed := true; changed; {
-		changed = false
-		for _, fn := range scan.funcs {
-			if scan.announces[fn] {
-				continue
-			}
-			for _, target := range fn.targets {
-				if callee := byObj[target]; callee != nil && scan.announces[callee] && fn.shares(callee) {
-					scan.announces[fn] = true
-					changed = true
-					break
-				}
-			}
-		}
-	}
+	scan.announces, scan.callerAnnounces = scan.scopes(tree.enqueue)
 	for _, fn := range scan.funcs {
 		if !scan.announces[fn] {
 			continue
@@ -238,27 +218,51 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 			scan.writers[table] = append(scan.writers[table], fn.key)
 		}
 	}
-	// An announcing function covers its own package's helpers, and a covered
-	// function covers the helpers it hands its transaction to.
+	return scan, nil
+}
+
+// scopes finds whose transactions include a call to one of doors, named as
+// types.Func.FullName reports them. A function reaches a door when it calls
+// one, or calls a reaching function of its own package or hands it its
+// transaction; reaching a door anywhere else does not put it in this
+// function's transaction. A reaching function covers its own package's
+// helpers, and a covered function covers the helpers it hands its transaction.
+func (scan *outboxScan) scopes(doors map[string]bool) (reaches, covered map[*outboxFunc]bool) {
+	reaches, covered = map[*outboxFunc]bool{}, map[*outboxFunc]bool{}
 	for changed := true; changed; {
 		changed = false
 		for _, fn := range scan.funcs {
-			if !scan.announces[fn] && !scan.callerAnnounces[fn] {
+			if reaches[fn] {
 				continue
 			}
 			for _, target := range fn.targets {
-				callee := byObj[target]
-				if callee == nil || scan.callerAnnounces[callee] {
+				if callee := scan.byObj[target]; doors[target.FullName()] || callee != nil && reaches[callee] && fn.shares(callee) {
+					reaches[fn] = true
+					changed = true
+					break
+				}
+			}
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, fn := range scan.funcs {
+			if !reaches[fn] && !covered[fn] {
+				continue
+			}
+			for _, target := range fn.targets {
+				callee := scan.byObj[target]
+				if callee == nil || covered[callee] {
 					continue
 				}
-				if callee.txScoped || scan.announces[fn] && callee.pkg == fn.pkg {
-					scan.callerAnnounces[callee] = true
+				if callee.txScoped || reaches[fn] && callee.pkg == fn.pkg {
+					covered[callee] = true
 					changed = true
 				}
 			}
 		}
 	}
-	return scan, nil
+	return reaches, covered
 }
 
 // shares reports whether a call to callee runs in fn's transaction scope: the

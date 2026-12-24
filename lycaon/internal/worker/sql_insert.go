@@ -62,6 +62,9 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) e
 	default:
 		return fmt.Errorf("worker task: unknown status %q", task.Status)
 	}
+	if task.Status == api.WorkerStatusHeld && task.HoldReason == "" {
+		task.HoldReason = api.WorkerHoldRound
+	}
 	filesJSON, err := db.MarshalJSON(task.Files)
 	if err != nil {
 		return err
@@ -102,6 +105,7 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) e
 		LeaseExpiresAt:   db.NullTimePtr(task.LeaseExpiresAt),
 		AgentType:        task.AgentType,
 		Status:           string(task.Status),
+		HoldReason:       string(task.HoldReason),
 		SpawnReason:      db.NullString(string(task.SpawnReason)),
 		Prompt:           task.Prompt,
 		Brief:            task.Brief,

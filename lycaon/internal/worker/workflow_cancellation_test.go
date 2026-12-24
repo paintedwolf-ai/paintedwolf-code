@@ -13,6 +13,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+func pauseHold(status api.WorkerStatus) api.WorkerHoldReason {
+	if status == api.WorkerStatusHeld {
+		return api.WorkerHoldPause
+	}
+	return ""
+}
+
 func TestWorkflowCancellationPreservesClaimsUntilRuntimeSettlement(t *testing.T) {
 	for _, scope := range []string{"all", "running"} {
 		t.Run(scope, func(t *testing.T) {
@@ -22,7 +29,12 @@ func TestWorkflowCancellationPreservesClaimsUntilRuntimeSettlement(t *testing.T)
 			q.SetWorkflowDomains(&WorkflowDomains{Runs: allowAllWorkflowRuns{}, Tasks: allowAllWorkflowRuns{}})
 			ids := make([]string, 4)
 			for i := range ids {
+				status := api.WorkerStatusPending
+				if i == 2 {
+					status = api.WorkerStatusHeld
+				}
 				id, err := q.Enqueue(t.Context(), api.WorkerTask{
+					Status: status, HoldReason: pauseHold(status),
 					ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkflowRunID: "run",
 					AgentType: "implementer", Prompt: "fixture", Brief: "fixture",
 				})
@@ -33,7 +45,6 @@ func TestWorkflowCancellationPreservesClaimsUntilRuntimeSettlement(t *testing.T)
 			waiting := claimCancellationWorker(t, q)
 			_, err := q.Park(t.Context(), waiting)
 			testutil.FailErr(t, "park workflow worker", err)
-			testutil.FailErr(t, "hold workflow worker", q.Hold(t.Context(), ids[2]))
 			queries := db.New(database)
 			if scope == "all" {
 				err = queries.RequestWorkflowWorkerCancellation(t.Context(), db.RequestWorkflowWorkerCancellationParams{
