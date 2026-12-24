@@ -85,7 +85,9 @@ func TestReapedSessionReuseNeverSignalsStandInProcess(t *testing.T) {
 
 		// Simulate the emptied session ID being reused by bystander after reap.
 		var groupSignals []osprocess.Incarnation
-		g.ops.sessionMembers = func(int) []int { return []int{bystander.Process.Pid} }
+		g.ops.sessionMembers = func(int) ([]osprocess.Incarnation, error) {
+			return []osprocess.Incarnation{bystanderInc}, nil
+		}
 		g.ops.signalGroup = func(leader osprocess.Incarnation, sig syscall.Signal) error {
 			groupSignals = append(groupSignals, leader)
 			return osprocess.SignalGroup(leader, sig)
@@ -144,12 +146,12 @@ func TestReapedSessionReuseNeverSignalsStandInProcess(t *testing.T) {
 			close(stage0Reaped)
 			return exited
 		}
-		g0.ops.sessionMembers = func(int) []int {
+		g0.ops.sessionMembers = func(int) ([]osprocess.Incarnation, error) {
 			select {
 			case <-stage0Reaped:
-				return []int{bystander.Process.Pid}
+				return []osprocess.Incarnation{bystanderInc}, nil
 			default:
-				return nil
+				return nil, nil
 			}
 		}
 
@@ -213,12 +215,8 @@ func TestMemberReplacedBetweenScanAndSignalReceivesNoSignal(t *testing.T) {
 
 	// During the pre-reap snapshot, the member PID was observed with an earlier
 	// start timestamp; before signal delivery it exited and bystander took its PID.
-	g.ops.sessionMembers = func(int) []int { return []int{bystander.Process.Pid} }
-	g.ops.incarnationOf = func(pid int) (osprocess.Incarnation, bool) {
-		if pid == bystander.Process.Pid {
-			return osprocess.Incarnation{PID: pid, Start: bystanderInc.Start - 1}, true
-		}
-		return osprocess.IncarnationOf(pid)
+	g.ops.sessionMembers = func(int) ([]osprocess.Incarnation, error) {
+		return []osprocess.Incarnation{{PID: bystanderInc.PID, Start: bystanderInc.Start - 1}}, nil
 	}
 
 	testutil.FailErr(t, "guard wait", g.wait(cmd))
@@ -437,7 +435,7 @@ func unobservedExit(_ *testing.T, s *ptySession, g *unixGuard) func() {
 	var once sync.Once
 	members := g.ops.sessionMembers
 	g.ops.awaitExit = func(int) bool { return false }
-	g.ops.sessionMembers = func(pid int) []int {
+	g.ops.sessionMembers = func(pid int) ([]osprocess.Incarnation, error) {
 		// The waiter's snapshot holds the guard lock, so Close signals after it.
 		once.Do(func() { close(snapshotted) })
 		return members(pid)

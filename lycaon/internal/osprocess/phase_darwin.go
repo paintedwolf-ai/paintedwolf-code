@@ -2,7 +2,11 @@
 
 package osprocess
 
-import "golang.org/x/sys/unix"
+import (
+	"errors"
+
+	"golang.org/x/sys/unix"
+)
 
 // XNU's SSTOP and SZOMB in kinfo_proc.kp_proc.p_stat.
 const (
@@ -16,7 +20,11 @@ func (inc Incarnation) Phase() Phase {
 		return PhaseGone
 	}
 	info, err := unix.SysctlKinfoProc("kern.proc.pid", inc.PID)
-	if err != nil || info == nil || int(info.Proc.P_pid) != inc.PID || darwinStart(info) != inc.Start {
+	// EIO is an empty answer: no process has the PID.
+	if err != nil && !errors.Is(err, unix.EIO) {
+		return PhaseUnknown
+	}
+	if err != nil || int(info.Proc.P_pid) != inc.PID || darwinStart(info) != inc.Start {
 		return PhaseGone
 	}
 	switch info.Proc.P_stat {

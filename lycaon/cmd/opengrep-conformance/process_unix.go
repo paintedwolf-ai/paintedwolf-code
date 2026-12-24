@@ -71,12 +71,9 @@ func (p *evaluationProcess) sample() (processMemorySample, error) {
 }
 
 func (p *evaluationProcess) snapshotSessionLocked() {
-	for _, pid := range osprocess.SessionMembers(p.leader.PID) {
-		if pid <= 0 || pid == p.leader.PID {
-			continue
-		}
-		inc, ok := osprocess.IncarnationOf(pid)
-		if !ok {
+	members, _ := osprocess.SessionMembers(p.leader.PID)
+	for _, inc := range members {
+		if inc.PID == p.leader.PID {
 			continue
 		}
 		seen := false

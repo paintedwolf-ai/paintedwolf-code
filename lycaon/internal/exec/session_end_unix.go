@@ -19,11 +19,12 @@ import (
 const sessionEndLimit = 2 * time.Second
 
 type sessionOps struct {
-	sessionMembers   func(int) []int
+	sessionMembers   func(int) ([]osprocess.Incarnation, error)
 	incarnationOf    func(int) (osprocess.Incarnation, bool)
 	incarnationAlive func(osprocess.Incarnation) bool
 	phase            func(osprocess.Incarnation) osprocess.Phase
 	signalProcess    func(osprocess.Incarnation, syscall.Signal) error
+	endLimit         time.Duration
 }
 
 func defaultSessionOps() sessionOps {
@@ -33,6 +34,7 @@ func defaultSessionOps() sessionOps {
 		incarnationAlive: osprocess.Incarnation.Alive,
 		phase:            osprocess.Incarnation.Phase,
 		signalProcess:    osprocess.Signal,
+		endLimit:         sessionEndLimit,
 	}
 }
 
@@ -47,7 +49,7 @@ func defaultSessionOps() sessionOps {
 // the ID cannot pass to another session in between.
 func (ops sessionOps) end(sid int, held bool, known []osprocess.Incarnation) []osprocess.Incarnation {
 	e := &sessionEnd{ops: ops, sid: sid, held: held, known: slices.Clone(known), refused: map[osprocess.Incarnation]bool{}}
-	deadline := time.Now().Add(sessionEndLimit)
+	deadline := time.Now().Add(ops.endLimit)
 	for !e.step() {
 		if time.Now().After(deadline) {
 			members := e.live()
@@ -114,22 +116,16 @@ func (e *sessionEnd) live() []osprocess.Incarnation {
 // list adds the session's members, unless a keeper that reserved the session ID
 // was gone by the end of the listing.
 func (e *sessionEnd) list(keepers ...osprocess.Incarnation) {
-	var members []osprocess.Incarnation
-	for _, pid := range e.ops.sessionMembers(e.sid) {
-		if pid <= 0 || pid == e.sid {
-			continue
-		}
-		if inc, ok := e.ops.incarnationOf(pid); ok {
-			members = append(members, inc)
-		}
-	}
+	members, _ := e.ops.sessionMembers(e.sid)
 	for _, keeper := range keepers {
 		if !e.ops.incarnationAlive(keeper) {
 			return
 		}
 	}
 	for _, inc := range members {
-		e.known = appendIncarnation(e.known, inc)
+		if inc.PID != e.sid {
+			e.known = appendIncarnation(e.known, inc)
+		}
 	}
 }
 

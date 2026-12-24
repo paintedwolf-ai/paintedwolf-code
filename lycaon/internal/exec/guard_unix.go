@@ -5,6 +5,7 @@ package exec
 import (
 	"errors"
 	"os/exec"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -232,11 +233,9 @@ func (g *unixGuard) snapshotMembersLocked() {
 		return
 	}
 	if g.leader.PID > 0 && !g.supervised {
-		for _, pid := range g.ops.sessionMembers(g.leader.PID) {
-			if pid <= 0 || pid == g.leader.PID {
-				continue
-			}
-			if inc, ok := g.ops.incarnationOf(pid); ok {
+		members, _ := g.ops.sessionMembers(g.leader.PID)
+		for _, inc := range members {
+			if inc.PID != g.leader.PID {
 				g.snapshot = appendIncarnation(g.snapshot, inc)
 			}
 		}
@@ -472,20 +471,11 @@ func (g *unixGuard) scanSessionLocked(witness osprocess.Incarnation) []osprocess
 	if !g.ops.incarnationAlive(witness) {
 		return nil
 	}
-	pids := g.ops.sessionMembers(g.leader.PID)
-	var members []osprocess.Incarnation
-	for _, pid := range pids {
-		if pid <= 0 || pid == g.leader.PID {
-			continue
-		}
-		if inc, ok := g.ops.incarnationOf(pid); ok {
-			members = appendIncarnation(members, inc)
-		}
-	}
+	members, _ := g.ops.sessionMembers(g.leader.PID)
 	if !g.ops.incarnationAlive(witness) {
 		return nil
 	}
-	return members
+	return slices.DeleteFunc(members, func(inc osprocess.Incarnation) bool { return inc.PID == g.leader.PID })
 }
 
 func (g *unixGuard) aliveSnapshotMemberLocked() (osprocess.Incarnation, bool) {

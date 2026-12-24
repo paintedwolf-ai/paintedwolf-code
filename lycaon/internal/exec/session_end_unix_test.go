@@ -50,9 +50,9 @@ func (m *startingMember) ready() {
 }
 
 // members lists the session, then lets the member start one more program.
-func (m *startingMember) members(list func(int) []int) func(int) []int {
-	return func(sid int) []int {
-		found := list(sid)
+func (m *startingMember) members(list func(int) ([]osprocess.Incarnation, error)) func(int) ([]osprocess.Incarnation, error) {
+	return func(sid int) ([]osprocess.Incarnation, error) {
+		found, err := list(sid)
 		if !m.stopped && osprocess.Alive(m.pid) {
 			name := fmt.Sprintf("started-%d", len(m.started))
 			requests, err := os.OpenFile(filepath.Join(m.dir, "requests"), os.O_WRONLY, 0)
@@ -62,7 +62,7 @@ func (m *startingMember) members(list func(int) []int) func(int) []int {
 			testutil.FailErr(m.t, "close request pipe", requests.Close())
 			m.started = append(m.started, waitForPIDFile(m.t, filepath.Join(m.dir, name)))
 		}
-		return found
+		return found, err
 	}
 }
 

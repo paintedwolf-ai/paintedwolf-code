@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"errors"
 	"os/exec"
 	"syscall"
 	"time"
@@ -9,6 +10,10 @@ import (
 // TerminateGrace is how long a terminated process tree has to exit on its
 // termination signal before the guard kills it outright.
 const TerminateGrace = 2 * time.Second
+
+// ErrStopIncomplete marks a stop that could not end every program of a command,
+// or could not find out whether it did.
+var ErrStopIncomplete = errors.New("a program of the stopped command may still be running")
 
 // runGuard configures subprocess isolation and tears down process trees on cancel/timeout.
 type runGuard interface {
