@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
@@ -124,6 +125,8 @@ func (p productInsert) statement() string {
 func (p productInsert) host(t *testing.T) *writableRecordsHost {
 	t.Helper()
 	h := newRecordsHost(t)
+	h.bench.Services = map[string]recordcommits.Service{p.op.Service: h.bench.Service(recordcommitstest.Findings)}
+	h.bench.Open()
 	h.more = func(r *recordrelations.Readers) {
 		r.Workers = recordrelations.CompleteReader(func(context.Context, recordrelations.Request) ([]recordrelations.WorkersRow, error) { return nil, nil })
 		r.Plan = recordrelations.CompleteReader(func(context.Context, recordrelations.Request) ([]recordrelations.PlanRow, error) { return nil, nil })
