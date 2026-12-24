@@ -137,12 +137,6 @@ func (s *Scanner) runTarget(ctx context.Context, projectDir, target string) (*sc
 	}
 
 	parserID := strings.TrimSpace(s.entry.OutputParser)
-	if !s.entry.ExitCodeAllowed(exitCode) {
-		return nil, fmt.Errorf("%s: exit %d is outside the declared success codes %v; "+
-			"the report it produced cannot be trusted to mean the project is clean: %s%s",
-			s.entry.ID, exitCode, s.entry.OkExitCodes, s.reportExcerpt(out), s.stderrSuffix(errOut))
-	}
-
 	var parsed *scanoutput.Result
 	var perr error
 	if s.mapParser != nil {
@@ -156,6 +150,18 @@ func (s *Scanner) runTarget(ctx context.Context, projectDir, target string) (*sc
 				s.entry.ID, exitCode, perr, s.reportExcerpt(out), s.stderrSuffix(errOut))
 		}
 		return nil, fmt.Errorf("%s: parse: %w%s", s.entry.ID, perr, s.stderrSuffix(errOut))
+	}
+	for i := range parsed.Warnings {
+		parsed.Warnings[i].Message = scan.DiagnosticExcerpt(s.diagnosticSubject(scan.DiagnosticConsole), []byte(parsed.Warnings[i].Message))
+	}
+	if !s.entry.ExitCodeAllowed(exitCode) {
+		gap := ""
+		if target != projectDir {
+			gap = target
+		}
+		if err := parsed.RetainUnfinished(gap, fmt.Sprintf("exit %d does not mark a completed run", exitCode)); err != nil {
+			return nil, fmt.Errorf("%s: %w: %s%s", s.entry.ID, err, s.reportExcerpt(out), s.stderrSuffix(errOut))
+		}
 	}
 	prefixRuleIDs(s.entry.ID, parsed)
 	classifyExternalFindings(parsed, s.Categories())

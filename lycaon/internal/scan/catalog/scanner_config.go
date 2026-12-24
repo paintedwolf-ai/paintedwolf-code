@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -106,7 +107,7 @@ type ScannerEntry struct {
 	Env                 []string      `yaml:"env,omitempty"`
 	Label               string        `yaml:"label,omitempty"`
 	Description         string        `yaml:"description,omitempty"`
-	// OkExitCodes lists completed-run exit codes. Empty accepts every code.
+	// OkExitCodes lists completed-run exit codes. Empty declares only zero.
 	OkExitCodes []int `yaml:"ok_exit_codes,omitempty"`
 	// ClaimLast queues this scanner's pending jobs after every other
 	// scanner's. Only the bundled catalog may set it.
@@ -134,14 +135,9 @@ func (e ScannerEntry) SkipIfBinaryMissingOrDefault() bool {
 // ExitCodeAllowed reports whether an exit code denotes a completed run.
 func (e ScannerEntry) ExitCodeAllowed(code int) bool {
 	if len(e.OkExitCodes) == 0 {
-		return true
+		return code == 0
 	}
-	for _, ok := range e.OkExitCodes {
-		if ok == code {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(e.OkExitCodes, code)
 }
 
 // WorkdirOrDefault returns project when workdir is empty.

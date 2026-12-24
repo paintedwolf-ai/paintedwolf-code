@@ -2,7 +2,8 @@
 # Commands use fixed argv and must consume {{scan_target}}.
 # {{project_dir}} names the publication root; {{report_path}} names a host-managed file.
 # output_parser is limited to the user-layer parser allowlist.
-# Empty ok_exit_codes accepts every exit code.
+# ok_exit_codes lists the exits of a completed run; empty means zero alone. A run
+# that ends otherwise keeps its findings, but proves nothing absent.
 # Empty install uses docs_url alone.
 
 scanners:
@@ -13,7 +14,7 @@ scanners:
     engine: trivy
     scope_kind: dependencies
     categories: [sca, security]
-    command: [trivy, fs, --quiet, --format, sarif, --scanners, vuln, "{{scan_target}}"]
+    command: [trivy, fs, --quiet, --format, sarif, --exit-code, "0", --scanners, vuln, "{{scan_target}}"]
     output_parser: sarif
     probe: [trivy, --version]
     install: brew install trivy
@@ -29,6 +30,7 @@ scanners:
     command: [osv-scanner, scan, source, --format, sarif, --recursive, "{{scan_target}}"]
     output_parser: sarif
     probe: [osv-scanner, --version]
+    ok_exit_codes: [0, 1] # 1 reports vulnerabilities
     install: brew install osv-scanner
     docs_url: https://google.github.io/osv-scanner/
     hint: Google's OSV CLI — the same advisory database as the built-in OSV-Scalibr, a different tool around it. Reads lockfiles; writes the report to stdout.
@@ -42,6 +44,7 @@ scanners:
     command: [grype, "dir:{{scan_target}}", -o, sarif, -q]
     output_parser: sarif
     probe: [grype, version]
+    ok_exit_codes: [0, 2] # 2 reports a severity at the configured fail-on level
     install: brew install anchore/grype/grype
     docs_url: https://github.com/anchore/grype
     hint: Anchore's vulnerability scanner. Accepts directories or SBOMs.
@@ -56,7 +59,6 @@ scanners:
     command: [opengrep, scan, --quiet, --sarif, --config, "{{project_dir}}/.opengrep", "{{scan_target}}"]
     output_parser: sarif
     probe: [opengrep, --version]
-    ok_exit_codes: [0]
     docs_url: https://opengrep.dev/
     hint: The same engine as the built-in code scanner, running your rules from .opengrep/ instead of ours. Create that directory before selecting this.
 
@@ -69,7 +71,6 @@ scanners:
     command: [semgrep, scan, --quiet, --sarif, --config, "{{project_dir}}/.semgrep", "{{scan_target}}"]
     output_parser: sarif
     probe: [semgrep, --version]
-    ok_exit_codes: [0]
     install: brew install semgrep
     docs_url: https://semgrep.dev/docs/cli-reference
     hint: Reads your rules from .semgrep/. Registry rulesets (p/default and friends) work if you point --config at them.
@@ -107,7 +108,7 @@ scanners:
     engine: trivy
     scope_kind: secrets
     categories: [secret, security]
-    command: [trivy, fs, --quiet, --format, sarif, --scanners, secret, "{{scan_target}}"]
+    command: [trivy, fs, --quiet, --format, sarif, --exit-code, "0", --scanners, secret, "{{scan_target}}"]
     output_parser: sarif
     probe: [trivy, --version]
     install: brew install trivy

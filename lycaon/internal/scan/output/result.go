@@ -1,6 +1,7 @@
 package output
 
 import (
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -40,6 +41,19 @@ func SecurityCategories(primary api.ScanCategory) []api.ScanCategory {
 		return nil
 	}
 	return []api.ScanCategory{primary, api.ScanCategorySecurity}
+}
+
+// RetainUnfinished keeps what an unfinished run found as partial evidence. A
+// run that neither finished nor found anything is a failure. An empty target
+// stands for the whole scan.
+func (r *Result) RetainUnfinished(target, reason string) error {
+	if len(r.Findings) == 0 {
+		return errors.New(reason)
+	}
+	r.Warnings = append(r.Warnings, api.ScanWarning{
+		Kind: api.ScanWarningTargetUnscanned, File: target, Message: reason,
+	})
+	return nil
 }
 
 // CoverageForResult combines engine gaps with the structured source admission facts.

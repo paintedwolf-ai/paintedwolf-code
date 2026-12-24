@@ -57,7 +57,7 @@ A workflow phase declares the categories it needs, whether it wants a full pass,
 
 ## Security scanners
 
-External scanner processes are device resources configured in Settings. A slot names the executable, parser, trust, limits, and probe. Extension packs may require a known scanner id but cannot install, enable, or redefine the process, and projects can only enable admitted ids or set fields the slot marks project-scoped. A failed probe blocks only the contribution that needs that scanner. The host starts a process only for an admitted run and never discovers or kills a daemon by name.
+External scanner processes are device resources configured in Settings. A slot names the executable, parser, trust, limits, and probe. Extension packs may require a known scanner id but cannot install, enable, or redefine the process, and projects can only enable admitted ids or set fields the slot marks project-scoped. A failed probe blocks only the contribution that needs that scanner. A scanner declares the exit codes of a completed run (`ok_exit_codes`; zero when it declares none). A run that ends with another code, or whose report says it failed or may be incomplete, keeps its findings with partial coverage and proves no finding fixed; if it failed without finding anything, the scan fails. The host starts a process only for an admitted run and never discovers or kills a daemon by name.
 
 ## Ignores and project overlay
 
