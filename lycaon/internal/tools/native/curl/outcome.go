@@ -51,10 +51,10 @@ func (inv *invocation) classify(err error) *curlFailure {
 }
 
 // describe maps the owner's exchange facts to curl's exit codes: 2 failed
-// before a request started, 6 DNS,
-// 7 connect, 18 partial body, 28 timeout, 47 redirects, 52 no reply, 56
-// receive failure (including a peer's TLS alert, such as a refused client
-// certificate), 60 peer certificate verification, 63 size ceiling.
+// before a request started, 6 DNS, 7 connect, 18 partial body, 28 timeout, 47
+// redirects, 52 no reply, 56 receive failure (including a peer's TLS alert, such
+// as a refused client certificate), 60 peer certificate verification, 63 size
+// ceiling.
 func describe(cause error) *curlFailure {
 	var transport *httpaction.TransportFailure
 	if errors.As(cause, &transport) {
