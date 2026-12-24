@@ -364,7 +364,7 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 		return err
 	}
 	if isDir {
-		if _, err := mkdirAgentPath(s.ctx, s.tctx, target, 0o755); err != nil {
+		if _, err := mkdirAgentPath(s.ctx, s.tctx, target, nil); err != nil {
 			return fmt.Errorf("mkdir %s: %w", rel, err)
 		}
 		budget.addEntry(rel, 0)
@@ -376,7 +376,7 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 			return nil
 		}
 	}
-	if _, err := mkdirAgentPath(s.ctx, s.tctx, s.target(filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))), 0o755); err != nil {
+	if _, err := mkdirAgentPath(s.ctx, s.tctx, s.target(filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))), nil); err != nil {
 		return fmt.Errorf("mkdir parent %s: %w", rel, err)
 	}
 	rc, err := open()
