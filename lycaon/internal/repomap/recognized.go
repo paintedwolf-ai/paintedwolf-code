@@ -49,7 +49,9 @@ func brokenBetween(name, definition *gotreesitter.Node) bool {
 // signatureBroken looks from the name to the last parameter list before the
 // body. A skipped word directly behind them, or behind a name without them,
 // makes the text something else than the grammar found. Before a known body it
-// can only be a macro. Skipped punctuation takes nothing away.
+// can only be a macro, unless the skipped text ends a statement or opens a
+// block: then the body is not this header's. Skipped punctuation alone takes
+// nothing away.
 func signatureBroken(definition, name *gotreesitter.Node, w *treeWalk) bool {
 	end := definition.EndByte()
 	start, _, hasBody := findBodySpan(w, definition)
@@ -68,6 +70,11 @@ func signatureBroken(definition, name *gotreesitter.Node, w *treeWalk) bool {
 			}
 			header = append(header, next)
 		}
+	}
+	if last >= 0 && slices.ContainsFunc(header[last+1:], func(node *gotreesitter.Node) bool {
+		return node.IsError() && bytes.ContainsAny(w.src[node.StartByte():node.EndByte()], ";{")
+	}) {
+		return true
 	}
 	behind := last + 1
 	for last >= 0 && behind < len(header) && header[behind].Type(w.lang) == ")" {
@@ -90,9 +97,10 @@ func isWordRune(r rune) bool {
 }
 
 // isParameters excludes the columns of an SQL table, which are its content.
+// Jsonnet calls its list params.
 func isParameters(node *gotreesitter.Node, w *treeWalk) bool {
 	kind := node.Type(w.lang)
-	return kind != "table_parameters" && strings.Contains(kind, "parameter")
+	return kind == "params" || kind != "table_parameters" && strings.Contains(kind, "parameter")
 }
 
 // unreadable reports skipped text or a missing token. A missing named node is an
