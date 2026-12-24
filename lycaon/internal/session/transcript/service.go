@@ -42,6 +42,11 @@ type Transcript interface {
 	UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
 }
 
+// Results are the recorded tool results that messages cite.
+type Results interface {
+	RescreenEvidence(ctx context.Context, sessionID string) (int, error)
+}
+
 type Turns interface {
 	ListPendingModelOutputProjections(ctx context.Context) ([]store.PendingModelOutputProjection, error)
 	ListTurnLoadReceiptsForTurns(ctx context.Context, openingMessageIDs []string) ([]store.TurnLoadReceipt, error)
@@ -89,6 +94,7 @@ type Service struct {
 	visibleLocations        VisibleLocationProvider
 	sessionStore            Sessions
 	transcriptStore         Transcript
+	results                 Results
 	turnStore               Turns
 	people                  People
 	projects                Projects
@@ -107,6 +113,7 @@ type Service struct {
 func New(sessionStore Sessions, transcriptStore Transcript, turnStore Turns, people People, workspace Workspace) *Service {
 	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, turnStore: turnStore, people: people, Workspace: workspace, Streams: stream.New(transcriptStore)}
 }
+func (m *Service) SetResults(results Results)               { m.results = results }
 func (m *Service) SetProjects(projects Projects)            { m.projects = projects }
 func (m *Service) SetScratch(folders *scratch.Folders)      { m.scratch = folders }
 func (m *Service) SetWorkers(workers Workers)               { m.workerQueue = workers }
