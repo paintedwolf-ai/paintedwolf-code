@@ -80,6 +80,10 @@ func prepareOperation(ctx context.Context, repo gitrepo.Repo, plan operationPlan
 		p.close()
 		return nil, err
 	}
+	if err = p.markUnsaved(); err != nil {
+		p.close()
+		return nil, err
+	}
 	if err = p.validate(ctx, repo); err != nil {
 		p.close()
 		return nil, err

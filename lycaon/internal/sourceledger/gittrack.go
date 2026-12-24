@@ -284,6 +284,7 @@ type gitCommandsPort interface {
 }
 
 type gitInventoryPort interface {
+	keepsText(ctx context.Context, projectID string, ref PathRef, size int64) bool
 	followPaths(ctx context.Context, projectID string, roots []RootSpec, refs []PathRef) error
 	observePaths(ctx context.Context, projectID string, roots []RootSpec, refs []PathRef, transitionByRoot map[string]string, actor *Contributor) (int, error)
 }

@@ -136,7 +136,7 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 			return err
 		}
 	}
-	changed := opts.Paths
+	changed, unsaved := opts.Paths, opts.Paths
 	if opts.Review != nil {
 		prepared, err := prepareRestoreReview(ctx, dir, source, staged, worktree, opts.Paths)
 		if err != nil {
@@ -155,9 +155,12 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 			return err
 		}
 		source = prepared.source
-		changed = make([]string, 0, len(prepared.files))
+		changed, unsaved = make([]string, 0, len(prepared.files)), nil
 		for _, file := range prepared.files {
 			changed = append(changed, file.Path)
+			if file.Unsaved {
+				unsaved = append(unsaved, file.Path)
+			}
 		}
 	} else {
 		release, err := gitlease.Repository(ctx, dir)
@@ -180,7 +183,7 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 	args = append(args, opts.Paths...)
 	mutation := gitstate.Mutation{Dir: dir}
 	if worktree {
-		mutation.Paths, mutation.Unsaved = changed, changed
+		mutation.Paths, mutation.Unsaved = changed, unsaved
 	}
 	finish, err := gitstate.BeginMutation(ctx, mutation)
 	if err != nil {

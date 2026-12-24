@@ -154,3 +154,23 @@ func (p *preparedOperation) unsavedPaths() ([]string, error) {
 	}
 	return unsaved, nil
 }
+
+// markUnsaved names the reviewed files whose present text Git keeps nowhere. A
+// stash holds the text of the changes it takes away.
+func (p *preparedOperation) markUnsaved() error {
+	if p.request.Kind == "stash" {
+		return nil
+	}
+	unsaved, err := p.unsavedPaths()
+	if err != nil {
+		return err
+	}
+	keptNowhere := make(map[string]bool, len(unsaved))
+	for _, path := range unsaved {
+		keptNowhere[path] = true
+	}
+	for i := range p.files {
+		p.files[i].Unsaved = keptNowhere[p.files[i].Path]
+	}
+	return nil
+}

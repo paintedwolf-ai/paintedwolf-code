@@ -28,6 +28,16 @@ func (s *Git) GitMutationContext(ctx context.Context, projectID string, roots []
 	})
 }
 
+// KeepsText reports whether history stores the text of a file in the repository
+// at dir before a Git effect replaces or removes it.
+func (s *Git) KeepsText(ctx context.Context, projectID string, roots []RootSpec, dir, path string, size int64) bool {
+	if s == nil || s.gitReader == nil {
+		return false
+	}
+	_, refs, _ := mutationScope(roots, gitstate.Mutation{Dir: dir, Paths: []string{path}})
+	return slices.ContainsFunc(refs, func(ref PathRef) bool { return s.inventory.keepsText(ctx, projectID, ref, size) })
+}
+
 // mutationScope addresses a repository effect by the attached roots that see
 // it: the repository itself, folders inside it, or the folder that contains it.
 func mutationScope(roots []RootSpec, mutation gitstate.Mutation) (affected []RootSpec, paths, unsaved []PathRef) {

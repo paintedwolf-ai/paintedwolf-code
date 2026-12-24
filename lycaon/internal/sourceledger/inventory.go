@@ -488,6 +488,7 @@ type observationRecorder interface {
 	prepare(context.Context, []RecordInput) (*preparedRecording, error)
 	mutationObservationScope(context.Context, *sql.Tx, string) (MutationObservationScope, error)
 	trackFiles(context.Context, []TrackInput) error
+	contentWithheld(ctx context.Context, projectID, rootID, rel string) bool
 }
 
 type inventoryCommandsPort interface {

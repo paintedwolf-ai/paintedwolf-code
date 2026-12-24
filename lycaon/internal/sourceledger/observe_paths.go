@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 )
 
@@ -132,6 +133,11 @@ func (s *Inventory) followPaths(ctx context.Context, projectID string, roots []R
 		}
 	}
 	return nil
+}
+
+// keepsText reports whether a version of this file would hold its content.
+func (s *Inventory) keepsText(ctx context.Context, projectID string, ref PathRef, size int64) bool {
+	return size <= sourceblob.MaxRevisionContentBytes && !s.writer.contentWithheld(ctx, projectID, ref.RootID, ref.Path)
 }
 
 // observedNow reads the file or link at a path; nil when there is neither.

@@ -94,4 +94,5 @@ type SourceGitHistory interface {
 
 type SourceGitMutations interface {
 	GitMutationContext(context.Context, string, []sourceledger.RootSpec, sourceledger.Contributor) context.Context
+	KeepsText(ctx context.Context, projectID string, roots []sourceledger.RootSpec, dir, path string, size int64) bool
 }
