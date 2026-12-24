@@ -60,6 +60,17 @@ values:
     comment: >-
       fires on an ask authored by the user or project.
     label: A rule you wrote asks about this
+  - id: content_review
+    comment: >-
+      fires on a change to a file that a review rule or the running workflow
+      asks a person to review. It asks at every posture and also while approval
+      questions are turned off.
+    label: Changes to this file need your review
+  - id: review_unread
+    comment: >-
+      fires on a change to a file while the review rules or the workflow that
+      may cover it cannot be read. It asks as content_review does.
+    label: The review settings for this file can't be read
   - id: outside_roots_write
     comment: >-
       fires on a filesystem write or mutation outside the attached roots.

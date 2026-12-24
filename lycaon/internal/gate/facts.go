@@ -214,6 +214,16 @@ type MCPCall struct {
 	Tool string
 }
 
+// ContentReview is a prepared change that review rules or the running workflow
+// ask about.
+type ContentReview struct {
+	Path string
+	// Workflow names the workflow that asks, when one does.
+	Workflow string
+	// Unread says that the rules that may cover the path cannot be read.
+	Unread bool
+}
+
 // UserRule carries an ask rule; deny rules are enforced before gate evaluation.
 type UserRule struct {
 	Category string
@@ -263,6 +273,10 @@ type PackageIdentity struct {
 type Facts struct {
 	ProcessAccess             ProcessAccess
 	ExecutionCapabilityLeased bool
+	// PromptsDisabled leaves only the gates that hold without approval questions.
+	PromptsDisabled bool
+	// ContentReviews are the prepared changes a person has to review.
+	ContentReviews []ContentReview
 	// AgentPolicyPaths are resolved agent-policy files a prepared write changes.
 	AgentPolicyPaths []string
 	// AgentPolicyLeased records chat authority covering every agent-policy path.

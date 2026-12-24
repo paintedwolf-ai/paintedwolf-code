@@ -1,0 +1,117 @@
+package settings
+
+import (
+	"path"
+	"path/filepath"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/pkg/pathglob"
+)
+
+// PathRule is a path pattern of a person's rule or a workflow, bound to the
+// folders it holds in.
+//
+// `*` and `**` cover every file. A path covers itself and everything below it,
+// and a glob covers the paths it matches. Both are read from the folder unless
+// they are absolute or start with a folder's @label. A pattern without a slash
+// also covers files of that name in any folder.
+type PathRule struct {
+	// within limits the rule to the files of one folder; empty holds everywhere.
+	within  string
+	all     bool
+	name    string
+	anchors []pathAnchor
+}
+
+// pathAnchor is the pattern as it reads from one folder.
+type pathAnchor struct {
+	rootID   string
+	rel, abs string
+}
+
+// PathRuleEverywhere binds pattern to every attached folder.
+func PathRuleEverywhere(pattern string, folders []projectroot.RootRef) PathRule {
+	return newPathRule(pattern, folders)
+}
+
+// PathRuleIn binds pattern to the files of one folder.
+func PathRuleIn(pattern string, folder projectroot.RootRef) PathRule {
+	rule := newPathRule(pattern, []projectroot.RootRef{folder})
+	rule.within = folder.ID
+	return rule
+}
+
+func newPathRule(pattern string, folders []projectroot.RootRef) PathRule {
+	pattern = strings.TrimSpace(pattern)
+	if pattern == "" {
+		return PathRule{}
+	}
+	pattern = path.Clean(filepath.ToSlash(pattern))
+	if pattern == "*" || pattern == "**" || pattern == "/" {
+		return PathRule{all: true}
+	}
+	if path.IsAbs(pattern) {
+		return PathRule{anchors: []pathAnchor{{abs: resolvePattern(pattern)}}}
+	}
+	if label, rest, _ := strings.Cut(pattern, "/"); strings.HasPrefix(label, "@") {
+		for _, folder := range folders {
+			if folder.Label != "" && strings.EqualFold(label[1:], folder.Label) {
+				return PathRule{anchors: []pathAnchor{anchorIn(folder, path.Clean(rest))}}
+			}
+		}
+	}
+	var rule PathRule
+	if !strings.Contains(pattern, "/") {
+		rule.name = pattern
+	}
+	// A place in no folder carries the session address the pattern may name.
+	rule.anchors = append(rule.anchors, pathAnchor{rel: pattern})
+	for _, folder := range folders {
+		rule.anchors = append(rule.anchors, anchorIn(folder, pattern))
+	}
+	return rule
+}
+
+func anchorIn(folder projectroot.RootRef, pattern string) pathAnchor {
+	return pathAnchor{rootID: folder.ID, rel: pattern, abs: resolvePattern(path.Join(filepath.ToSlash(folder.Path), pattern))}
+}
+
+// resolvePattern follows the links a pattern names before its first wildcard.
+func resolvePattern(pattern string) string {
+	literal, wild := pattern, ""
+	if at := strings.IndexAny(pattern, "*?["); at >= 0 {
+		slash := strings.LastIndexByte(pattern[:at], '/')
+		literal, wild = pattern[:slash+1], pattern[slash+1:]
+	}
+	return path.Join(filepath.ToSlash(fspath.CanonicalPath(filepath.FromSlash(literal))), wild)
+}
+
+// Covers reports whether the rule covers the file at place.
+func (r PathRule) Covers(place projectroot.Place) bool {
+	if r.within != "" && place.Root.ID != r.within {
+		return false
+	}
+	if r.all {
+		return true
+	}
+	fold := func(s string) string {
+		if place.FoldsCase {
+			return strings.ToLower(s)
+		}
+		return s
+	}
+	if r.name != "" && pathglob.Match(fold(r.name), fold(path.Base(place.Abs))) {
+		return true
+	}
+	for _, anchor := range r.anchors {
+		if anchor.rel != "" && anchor.rootID == place.Root.ID && pathglob.Covers(fold(anchor.rel), fold(place.Rel)) {
+			return true
+		}
+		if anchor.abs != "" && pathglob.Covers(fold(anchor.abs), fold(place.Abs)) {
+			return true
+		}
+	}
+	return false
+}

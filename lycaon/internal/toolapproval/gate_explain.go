@@ -36,6 +36,15 @@ func ExplainGate(base ApprovalExplanation, decision *gate.Decision) ApprovalExpl
 		base.What = "Change project instructions, skills, prompts, or settings that agents follow."
 		base.IfWrong = "Later work would follow the changed files."
 		base.AllowLine = "this action"
+	case api.GateContentReview:
+		base.What = "Change " + CitedValue(decision, "file.path") + "."
+		if workflow := CitedValue(decision, "workflow.name"); workflow != "" {
+			base.What = withDetail(base.What, "required by "+workflow)
+		}
+		base.AllowLine = "this change"
+	case api.GateReviewUnread:
+		base.What = withDetail("Change "+CitedValue(decision, "file.path")+".", "the review settings for this file can't be read")
+		base.AllowLine = "this change"
 	case api.GateSensitiveLocation:
 		base.What = withDetail(base.What, firstNonEmptyCopy(
 			CitedValue(decision, "location.catalog"),

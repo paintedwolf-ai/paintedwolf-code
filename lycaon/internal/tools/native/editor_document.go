@@ -139,7 +139,7 @@ func landEditedText(ctx context.Context, tctx tools.ToolContext, tool string, re
 		return landing{}, err
 	}
 	preview := previews[0]
-	change := editorFileChange(tctx, resolved, preview)
+	change := editorFileChange(tctx, resolved, preview, newContent)
 	if err := tctx.ReviewFileChanges(ctx, change); err != nil {
 		tctx.WithholdFileDelivery(ctx)
 		return landing{}, err
@@ -191,8 +191,9 @@ func retryEditorOperation[T any](ctx context.Context, path string, body func() (
 	}
 }
 
-func editorFileChange(tctx tools.ToolContext, resolved projectpaths.Resolved, preview tools.EditorDocumentPreview) tools.FileChange {
-	return tools.FileChange{Path: resolved.Abs, Preview: api.ApprovalFileChange{
+func editorFileChange(tctx tools.ToolContext, resolved projectpaths.Resolved, preview tools.EditorDocumentPreview, proposed string) tools.FileChange {
+	authored := tctx.Effects.Secrets.ReferenceEchoes(proposed)
+	return tools.FileChange{Path: resolved.Abs, Authored: &authored, Preview: api.ApprovalFileChange{
 		Path: resolved.DisplayPath, RootID: resolved.Root.ID, Operation: string(api.SourceChangeOpWrite),
 		// The review carries the reference the call named, never the value it resolves.
 		Before: tctx.Effects.Secrets.ReferenceEchoes(preview.Before.Text), After: tctx.Effects.Secrets.ReferenceEchoes(preview.After),

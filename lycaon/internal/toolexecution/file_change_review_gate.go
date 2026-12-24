@@ -4,15 +4,42 @@ import (
 	"context"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"slices"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
+
+// ContentReview returns what a person has to review in prepared changes.
+type ContentReview func(ctx context.Context, tool string, changes []tools.FileChange, tc tools.ToolContext) []gate.ContentReview
+
+// SetContentReview supplies the review every prepared change is held to.
+func (e *Boundary) SetContentReview(review ContentReview) {
+	if e != nil {
+		e.contentReview = review
+	}
+}
+
+// contentReviews lists what a person has to review in changes and has not
+// approved in this invocation.
+func (e *Boundary) contentReviews(ctx context.Context, tool string, changes []tools.FileChange, tc tools.ToolContext) []gate.ContentReview {
+	if e.contentReview == nil {
+		return nil
+	}
+	open := slices.DeleteFunc(slices.Clone(changes), func(change tools.FileChange) bool {
+		return !change.ChangesFiles() || tc.AuthoredContentApproved(change)
+	})
+	if len(open) == 0 {
+		return nil
+	}
+	return e.contentReview(ctx, tool, open, tc)
+}
 
 func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools.ToolContext) tools.FileChangeReviewer {
 	var classifyOnce sync.Once
@@ -43,6 +70,12 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 						return &toolrejection.ToolReject{Code: policycode.FileChangeApprovalUnavailable, Data: map[string]any{"path": path}}
 					}
 				}
+			}
+			if tc.ConsumeContentApproval(changes) {
+				return nil
+			}
+			if reviews := e.contentReviews(ctx, tool, changes, tc); len(reviews) > 0 {
+				return &toolrejection.ToolReject{Code: policycode.FileChangeApprovalUnavailable, Data: map[string]any{"path": reviews[0].Path}}
 			}
 			return nil
 		}
@@ -91,6 +124,7 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 			}
 			action.Mutations.FileChanges = append(action.Mutations.FileChanges, change.Preview)
 		}
+		action.Mutations.ContentReviews = e.contentReviews(ctx, tool, changes, tc)
 		result, err := e.Approvals.approvalGate.Evaluate(ctx, action)
 		if err != nil {
 			return err

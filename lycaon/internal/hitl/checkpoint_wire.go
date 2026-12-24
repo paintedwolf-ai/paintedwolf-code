@@ -221,6 +221,9 @@ func savedOptionElevatedEffects(options []ApprovalOption) []api.ElevatedAccessEf
 // contentApplyWorkflowKey sits beside the plan, whose identity covers the edit alone.
 const contentApplyWorkflowKey = "content_apply_workflow"
 
+// contentApplyUnreadKey marks a review that asks because its policy cannot be read.
+const contentApplyUnreadKey = "content_apply_policy_unread"
+
 func contentApplyFromPayload(row StoredCheckpoint) *api.ContentApplyPayload {
 	raw, _ := row.Payload["content_apply_plan"].(map[string]any)
 	plan, err := contentApplyPlanFromMap(raw)
@@ -228,6 +231,7 @@ func contentApplyFromPayload(row StoredCheckpoint) *api.ContentApplyPayload {
 		return nil
 	}
 	before := cloneStringPointer(plan.Before)
+	unread, _ := row.Payload[contentApplyUnreadKey].(bool)
 	if before != nil {
 		redacted := observability.RedactCaptureText(*before)
 		before = &redacted
@@ -242,7 +246,7 @@ func contentApplyFromPayload(row StoredCheckpoint) *api.ContentApplyPayload {
 		Tool: observability.RedactCaptureText(plan.Tool), ToolCallID: plan.ToolCallID,
 		Path: observability.RedactCaptureText(plan.Path), Before: before,
 		After: observability.RedactCaptureText(plan.After), Hunks: hunks,
-		Workflow: stringField(row.Payload, contentApplyWorkflowKey),
+		Workflow: stringField(row.Payload, contentApplyWorkflowKey), PolicyUnread: unread,
 	}
 }
 

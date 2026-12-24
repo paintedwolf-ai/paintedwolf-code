@@ -237,6 +237,9 @@ func (m *Checkpoints) RequestCheckpoint(ctx context.Context, req CheckpointReque
 		if req.ContentApply.Workflow != "" {
 			row.Payload[contentApplyWorkflowKey] = req.ContentApply.Workflow
 		}
+		if req.ContentApply.Unread {
+			row.Payload[contentApplyUnreadKey] = true
+		}
 	default:
 		return nil, fmt.Errorf("unsupported checkpoint kind %q", req.Kind)
 	}

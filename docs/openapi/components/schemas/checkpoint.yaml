@@ -63,6 +63,9 @@ components:
         workflow:
           type: string
           description: Name of the workflow whose content review asks. Absent when no workflow is known to ask.
+        policy_unread:
+          type: boolean
+          description: The review asks because the review settings that may cover the file, or the workflow's, cannot be read.
         hunks:
           type: array
           minItems: 1

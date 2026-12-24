@@ -169,13 +169,12 @@ func (b *serveBuilder) wireWorkflowConditions() error {
 	}
 
 	if b.settings.Service != nil && b.settings.Service.Review != nil {
-		contentApply := &toolhost.ContentApplyService{
+		b.execution.Host.SetContentReview(&toolhost.ContentApplyService{
 			Mgr:      b.sessions.Checkpoints,
 			Review:   b.settings.Service.Review,
 			Skips:    b.sessions.ReviewSkips,
 			Workflow: b.workflows.Manager.Policy,
-		}
-		b.execution.Host.Mutations.SetContentApply(contentApply)
+		})
 	}
 	if b.execution.Host != nil && b.workflows.Manager != nil {
 		releaseBlueprintObserver := b.execution.Host.Mutations.SetBlueprintWriteObserver(b.workflows.Manager.Blueprints)

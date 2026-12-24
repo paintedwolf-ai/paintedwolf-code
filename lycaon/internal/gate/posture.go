@@ -192,6 +192,8 @@ var gateFloor = map[api.ApprovalGate]Posture{
 	api.GateOutsideRootsRead:        PostureLight,
 	api.GateUnobservedChannel:       PostureLight,
 	api.GateUserRule:                PostureLight,
+	api.GateContentReview:           PostureLight,
+	api.GateReviewUnread:            PostureLight,
 	api.GateExplicitApprovalRequest: PostureLight,
 
 	api.GateAgentPolicyChange:           PostureBalanced,

@@ -215,7 +215,7 @@ func ParseReasonSegment(segment string) (Reason, bool) {
 			r.RuleCategory = category
 			r.RulePattern = pattern
 		}
-	case api.GateAgentPolicyChange, api.GateSecretOutbound, api.GateConsentDrift,
+	case api.GateAgentPolicyChange, api.GateContentReview, api.GateReviewUnread, api.GateSecretOutbound, api.GateConsentDrift,
 		api.GateRemotePackageExecution, api.GateRemotePackageExecutionKnown,
 		api.GateAuthorityMisuse, api.GateSensitiveLocation, api.GateSecretExposedOutbound,
 		api.GateAgentChosenOutbound, api.GateFirstHost, api.GateMCPUnleased,

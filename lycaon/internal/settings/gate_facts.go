@@ -66,6 +66,7 @@ func (g *RuleApprovalGate) factsForAction(
 		facts.Recoverable = false
 	}
 	facts.ExecutionCapabilityLeased = g.executionCapabilityCovers(action)
+	facts.ContentReviews = action.Mutations.ContentReviews
 	facts.AgentPolicyPaths = hitl.AgentPolicyPaths(action.Mutations.AgentPolicy)
 	// Preserve the distinction between absent and empty detection results.
 	var detections DetectionSource

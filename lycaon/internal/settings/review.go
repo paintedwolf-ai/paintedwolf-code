@@ -128,6 +128,8 @@ type InheritedReviewRule struct {
 type ReviewLayers struct {
 	Own       ReviewConfig
 	Inherited []InheritedReviewRule
+	// Rejected reports a project file the host could not read.
+	Rejected []ProjectRejection
 }
 
 func (l ReviewLayers) effective() ReviewConfig {
@@ -171,6 +173,7 @@ func (s *ReviewStore) Layers(scope llm.SettingsScope, projectDir string) ReviewL
 	case ok:
 		layers.Own = proj
 	case rejected != nil:
+		layers.Rejected = rejections(rejected)
 		layers.Own = ReviewConfig{ReviewPaths: []ContentReviewRule{reviewEverythingRule(*rejected)}}
 	}
 	return layers
@@ -248,25 +251,6 @@ func (s *ReviewStore) PutProject(projectDir string, cfg ReviewConfig) error {
 	s.projectCache[projectDir] = cfg
 	s.mu.Unlock()
 	return nil
-}
-
-// MatchesReviewPath reports whether a change by tool to path, in the folder
-// root, requires human edit review. A rule paused by DisabledUntil is inert
-// until that instant passes.
-func (cfg ReviewConfig) MatchesReviewPath(tool, root, path string) bool {
-	now := time.Now()
-	for _, r := range cfg.ReviewPaths {
-		if r.Tool != "" && r.Tool != tool {
-			continue
-		}
-		if r.DisabledUntil != nil && r.DisabledUntil.After(now) {
-			continue
-		}
-		if PathPatternCovers(root, r.Path, path) {
-			return true
-		}
-	}
-	return false
 }
 
 func userReviewPath() (string, error) {

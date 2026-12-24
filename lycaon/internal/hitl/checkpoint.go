@@ -19,6 +19,9 @@ type ContentApplyPayload struct {
 	Target     ContentReviewTarget
 	// Workflow names the workflow whose review asks, if one does.
 	Workflow string
+	// Unread says that the review settings that may cover the file, or the
+	// workflow's, cannot be read.
+	Unread bool
 }
 
 // ContentApplyResolve captures human resolution for content_apply.

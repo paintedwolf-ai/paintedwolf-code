@@ -216,6 +216,8 @@ type ActionMutations struct {
 	RecoveryLoss bool `json:"recovery_loss,omitempty"`
 	FileChanges  []api.ApprovalFileChange
 	AgentPolicy  []AgentPolicyTarget
+	// ContentReviews are the changes a person has to review and has not.
+	ContentReviews []gate.ContentReview
 }
 
 // ActionPresentation captures card presentation facts.
