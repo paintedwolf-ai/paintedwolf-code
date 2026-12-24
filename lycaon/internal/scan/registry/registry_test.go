@@ -2,6 +2,7 @@ package registry_test
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
@@ -122,5 +123,22 @@ func TestListForProjectAppliesSlotOverrideWithoutChangingDeviceSelection(t *test
 	testutil.FailErr(t, "ListForProject", err)
 	if len(projectSelection) != 1 || projectSelection[0].ID != "custom-sca" {
 		t.Fatalf("project SCA selection = %+v, want custom-sca", projectSelection)
+	}
+
+	// While the project's file can't be read, the device's scanner still runs, and
+	// the error says that the project may select another.
+	overlay := scancatalog.ProjectScannersPath(projectDir)
+	saved, err := os.ReadFile(overlay)
+	testutil.FailErr(t, "read project scanners", err)
+	testutil.FailErr(t, "break project scanners", os.WriteFile(overlay, []byte("scanners:\n\t- id: custom-sca\n"), 0o600))
+	projectSelection, err = reg.ListForProject(t.Context(), projectDir, api.ScanCategorySCA)
+	if err == nil || len(projectSelection) != 1 || projectSelection[0].ID != "lycaon-sca" {
+		t.Fatalf("selection with unreadable project scanners = %+v, %v; want lycaon-sca and an error", projectSelection, err)
+	}
+	testutil.FailErr(t, "restore project scanners", os.WriteFile(overlay, saved, 0o600))
+	projectSelection, err = reg.ListForProject(t.Context(), projectDir, api.ScanCategorySCA)
+	testutil.FailErr(t, "ListForProject after the repair", err)
+	if len(projectSelection) != 1 || projectSelection[0].ID != "custom-sca" {
+		t.Fatalf("project SCA selection after the repair = %+v, want custom-sca", projectSelection)
 	}
 }

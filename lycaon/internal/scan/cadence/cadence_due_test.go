@@ -126,45 +126,74 @@ func TestChangeHeldForAnUnusableScannerIsScannedAfterARestart(t *testing.T) {
 }
 
 // unreadableRegistry stands for scanner settings that can't be read for a while.
+// Meanwhile it returns the readable scanners.
 type unreadableRegistry struct {
 	*scantest.MockRegistry
-	unreadable bool
+	unread   error
+	readable []string
 }
 
 func (r *unreadableRegistry) ListForProject(_ context.Context, _ string, categories ...api.ScanCategory) ([]scanbase.ScannerMeta, error) {
-	if r.unreadable {
-		return nil, errors.New("scanner settings can't be read")
+	scanners, err := r.List(categories...)
+	if r.unread == nil {
+		return scanners, err
 	}
-	return r.List(categories...)
+	return slices.DeleteFunc(scanners, func(scanner scanbase.ScannerMeta) bool {
+		return !slices.Contains(r.readable, scanner.ID)
+	}), r.unread
 }
 
+// While the settings can't be read, no scanner is retired and those that can be
+// read go on. Afterwards every scanner has scanned the change.
 func TestUnreadableScannerSettingsRetireNothing(t *testing.T) {
-	clock := newTestClock()
-	cadence, store := newTestCadence(t, clock)
-	registry := &unreadableRegistry{MockRegistry: cadence.Registry.(*scantest.MockRegistry)}
-	cadence.Registry = registry
-	dir := t.TempDir()
-	testutil.FailErr(t, "attach", cadence.BaselineRoot(t.Context(), dir))
-	canonical, err := scanbase.CanonicalPath(dir)
-	testutil.FailErr(t, "canonical root", err)
-	before, err := store.Series.ListSeriesForPath(t.Context(), canonical)
-	testutil.FailErr(t, "read scanners", err)
+	for name, readable := range map[string][]string{"none readable": nil, "one readable": {"lycaon-sast"}} {
+		t.Run(name, func(t *testing.T) {
+			clock := newTestClock()
+			cadence, store := newTestCadence(t, clock)
+			registry := &unreadableRegistry{MockRegistry: cadence.Registry.(*scantest.MockRegistry), readable: readable}
+			cadence.Registry = registry
+			dir := t.TempDir()
+			testutil.FailErr(t, "attach", cadence.BaselineRoot(t.Context(), dir))
+			canonical, err := scanbase.CanonicalPath(dir)
+			testutil.FailErr(t, "canonical root", err)
+			before, err := store.Series.ListSeriesForPath(t.Context(), canonical)
+			testutil.FailErr(t, "read scanners", err)
 
-	registry.unreadable = true
-	seedNonEmptyProject(t, dir)
-	testutil.FailErr(t, "note change", noteCadenceWrites(t.Context(), cadence, dir, []string{"main.go"}))
-	clock.Advance(time.Minute)
-	cadence.Tick(t.Context())
-	after, err := store.Series.ListSeriesForPath(t.Context(), canonical)
-	testutil.FailErr(t, "read scanners again", err)
-	if len(after) != len(before) {
-		t.Fatalf("%d of %d scanners are left while the settings can't be read", len(after), len(before))
+			registry.unread = errors.New("scanner settings can't be read")
+			seedNonEmptyProject(t, dir)
+			testutil.FailErr(t, "note change", noteCadenceWrites(t.Context(), cadence, dir, []string{"main.go"}))
+			clock.Advance(time.Minute)
+			cadence.Tick(t.Context())
+			requireScannedBy(t, store, canonical, "main.go", readable)
+			for _, scan := range endOpenScans(t, store, api.CodeScanStatusComplete) {
+				cadence.OnTerminal(t.Context(), scan)
+			}
+			after, err := store.Series.ListSeriesForPath(t.Context(), canonical)
+			testutil.FailErr(t, "read scanners again", err)
+			if len(after) != len(before) {
+				t.Fatalf("%d of %d scanners are left while the settings can't be read", len(after), len(before))
+			}
+
+			registry.unread = nil
+			clock.Advance(time.Minute)
+			cadence.Tick(t.Context())
+			requireScannedByAll(t, cadence, store, canonical, "main.go")
+		})
 	}
+}
 
-	registry.unreadable = false
-	clock.Advance(time.Minute)
-	cadence.Tick(t.Context())
-	requireScannedByAll(t, cadence, store, canonical, "main.go")
+// A folder first seen while nothing can be read is not taken for one without scanners.
+func TestAttachReportsUnreadableScannerSettings(t *testing.T) {
+	cadence, _ := newTestCadence(t, newTestClock())
+	unread := errors.New("scanner settings can't be read")
+	cadence.Registry = &unreadableRegistry{MockRegistry: cadence.Registry.(*scantest.MockRegistry), unread: unread}
+	dir := t.TempDir()
+	if err := cadence.BaselineRoot(t.Context(), dir); !errors.Is(err, unread) {
+		t.Fatalf("attach error = %v, want %v", err, unread)
+	}
+	if _, err := cadence.SecurityOverview(t.Context(), dir, nil); !errors.Is(err, unread) {
+		t.Fatalf("overview error = %v, want %v", err, unread)
+	}
 }
 
 func requireWorkDue(t *testing.T, store *scanbase.SQLStore, canonical, after string) {
@@ -232,6 +261,17 @@ func requireNextChangeScanned(t *testing.T, cadence *Service, store *scanbase.SQ
 
 func requireScannedByAll(t *testing.T, cadence *Service, store *scanbase.SQLStore, canonical, path string) {
 	t.Helper()
+	scanners, err := scanbase.ListSelectedScanners(t.Context(), cadence.Registry, canonical)
+	testutil.FailErr(t, "read selected scanners", err)
+	var selected []string
+	for _, scanner := range scanners {
+		selected = append(selected, scanner.ID)
+	}
+	requireScannedBy(t, store, canonical, path, selected)
+}
+
+func requireScannedBy(t *testing.T, store *scanbase.SQLStore, canonical, path string, want []string) {
+	t.Helper()
 	scans, err := store.Reads.ListByCanonicalPath(t.Context(), canonical)
 	testutil.FailErr(t, "read scans", err)
 	var scanned []string
@@ -241,14 +281,7 @@ func requireScannedByAll(t *testing.T, cadence *Service, store *scanbase.SQLStor
 		}
 	}
 	slices.Sort(scanned)
-	scanners, err := scanbase.ListSelectedScanners(t.Context(), cadence.Registry, canonical)
-	testutil.FailErr(t, "read selected scanners", err)
-	var selected []string
-	for _, scanner := range scanners {
-		selected = append(selected, scanner.ID)
-	}
-	slices.Sort(selected)
-	if !slices.Equal(scanned, selected) {
-		t.Fatalf("%s was scanned by %v, want %v", path, scanned, selected)
+	if want = slices.Sorted(slices.Values(want)); !slices.Equal(scanned, want) {
+		t.Fatalf("%s was scanned by %v, want %v", path, scanned, want)
 	}
 }

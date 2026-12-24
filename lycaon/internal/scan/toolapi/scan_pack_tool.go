@@ -3,7 +3,6 @@ package toolapi
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -41,7 +40,7 @@ func (v ResultViews) runScanPack(
 		return "", err
 	}
 	selected, err := scanbase.ListSelectedScanners(ctx, scannerReg, projectDir)
-	if err != nil {
+	if err != nil && len(selected) == 0 {
 		return "", err
 	}
 	categories, err := scanbase.ParseScanCategoryArgs(args["categories"])
@@ -54,11 +53,11 @@ func (v ResultViews) runScanPack(
 			},
 		}, rejectFmt)
 	}
-	matching, err := scanbase.ListSelectedScanners(ctx, scannerReg, projectDir, categories...)
-	if err != nil {
+	_, err = scanbase.RequireSelectedScanners(ctx, scannerReg, projectDir, categories...)
+	if err != nil && !errors.Is(err, scancatalog.ErrNoScannerForCategories) {
 		return "", err
 	}
-	if len(matching) == 0 {
+	if err != nil {
 		return "", scanbase.FormatPackReject(&scanbase.PackReject{
 			Code: policycode.ScanPackNoHostEngine,
 			Data: map[string]any{
@@ -190,12 +189,9 @@ func enqueuePathScanPack(ctx context.Context, coord scanbase.ScanCoordinator, sc
 
 // requestScanPackPass asks the cadence for a full pass by every selected scanner of the categories.
 func requestScanPackPass(ctx context.Context, scannerReg scanbase.CodeScannerRegistry, full scanbase.FullScanRequester, projectDir string, categories []api.ScanCategory, sessionID string) (scanbase.FullPass, error) {
-	scanners, err := scanbase.ListSelectedScanners(ctx, scannerReg, projectDir, categories...)
+	scanners, err := scanbase.RequireSelectedScanners(ctx, scannerReg, projectDir, categories...)
 	if err != nil {
 		return scanbase.FullPass{}, err
-	}
-	if len(scanners) == 0 {
-		return scanbase.FullPass{}, fmt.Errorf("%w %v", scancatalog.ErrNoScannerForCategories, categories)
 	}
 	scannerIDs := make([]string, 0, len(scanners))
 	for _, meta := range scanners {
