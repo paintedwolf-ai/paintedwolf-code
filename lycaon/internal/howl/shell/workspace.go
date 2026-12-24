@@ -61,9 +61,13 @@ type session struct {
 	copyState                    *CopyState
 	unregister                   func()
 	deadlineAfter                sqlconn.After
-	release                      func()
-	inStep                       bool
-	pendingRollback              bool
+	// scripts holds the invocation's whole input, when it is known.
+	scripts []string
+	// askPlanned is the last statement whose approvals were requested.
+	askPlanned      int
+	release         func()
+	inStep          bool
+	pendingRollback bool
 }
 
 func privatePath(path string, readonly, create bool) (string, error) {

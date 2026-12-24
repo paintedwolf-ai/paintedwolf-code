@@ -84,9 +84,8 @@ func (p PreparedStart) op(part string) workerrecords.Op {
 type StartedWorker struct {
 	Task   api.WorkerTask
 	Worker string
-	// ReviewedStoppedWorker is the worker whose result is reviewed, when it was
-	// stopped with work left.
-	ReviewedStoppedWorker string
+	// Reviewed is the state of the worker whose result is reviewed.
+	Reviewed api.ResultWorkerState
 }
 
 // Replay returns the worker an earlier delivery of this request started.
@@ -300,7 +299,7 @@ func (s *WorkerStarts) Start(ctx context.Context, p PreparedStart) (StartedWorke
 	}
 	if p.Subject != nil {
 		s.deps.Reviews.ReviewStarted(p.actor, *p.Subject)
-		started.ReviewedStoppedWorker = s.stoppedReviewed(ctx, p)
+		started.Reviewed = resultWorkerState(ctx, s.deps.Reviews, p.actor, p.Subject.ResultID)
 	}
 	return started, nil
 }
@@ -377,19 +376,4 @@ func startingWorker(ctx context.Context, records *workerrecords.Store, p Prepare
 		return w, &toolrejection.ToolReject{Code: policycode.TaskWorkerNameTaken, Data: map[string]any{"tool": "task", "worker": p.New.Name}}
 	}
 	return w, err
-}
-
-// stoppedReviewed names the reviewed worker when it was stopped with work left.
-func (s *WorkerStarts) stoppedReviewed(ctx context.Context, p PreparedStart) string {
-	checker, ok := s.deps.Reviews.(interface {
-		WorkerStoppedWithWorkLeft(context.Context, workerrecords.Actor, string) (string, bool, error)
-	})
-	if !ok {
-		return ""
-	}
-	name, stopped, err := checker.WorkerStoppedWithWorkLeft(ctx, p.actor, p.Subject.ResultID)
-	if err != nil || !stopped {
-		return ""
-	}
-	return name
 }

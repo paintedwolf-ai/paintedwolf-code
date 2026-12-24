@@ -173,8 +173,8 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 		deps.Findings = r.boards.Findings
 	}
 	if r.security != nil {
-		if service := r.security.Capabilities(); service != nil {
-			deps.Secrets = service
+		if capabilities := r.security.Capabilities(); capabilities != nil {
+			deps.Secrets = capabilities
 		}
 	}
 	if roster := r.newWorkerRosterSource(tctx.Identity.ProjectID, rootSession); roster != nil {

@@ -60,6 +60,7 @@ type ReviewBinder interface {
 	Review(ctx context.Context, actor workerrecords.Actor, resultID string) (workerrecords.ReviewSubject, error)
 	AccountReviewedTx(ctx context.Context, tx *sql.Tx, actor workerrecords.Actor, op workerrecords.Op, subject workerrecords.ReviewSubject) error
 	ReviewStarted(actor workerrecords.Actor, subject workerrecords.ReviewSubject)
+	stoppedWorkerReader
 }
 
 // IdentityResolver supplies the same plan source to task admission and execution.
@@ -131,7 +132,7 @@ func taskIncludesLinkedCheckout(tctx tools.ToolContext, scope project.ProjectSco
 }
 
 func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, started StartedWorker) (string, error) {
-	task, worker, reviewedStoppedWorker := started.Task, started.Worker, started.ReviewedStoppedWorker
+	task, worker, reviewed := started.Task, started.Worker, started.Reviewed
 	jobID, childSessionID, agentType := task.ID, task.ChildSessionID, task.AgentType
 	if tctx.Effects.Out != nil {
 		tctx.Effects.Out.OwnerRef = jobID
@@ -155,9 +156,12 @@ func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, start
 		"scope_mode":         task.EffectiveScope().Mode,
 		"sibling_files_live": false,
 	}
-	if reviewedStoppedWorker != "" {
-		out["reviewed_worker"] = reviewedStoppedWorker
+	if reviewed.WorkerStoppedWithWorkLeft {
+		out["reviewed_worker"] = reviewed.Worker
 		out["worker_stopped_with_work_left"] = true
+	}
+	if reviewed.WorkerStateUnavailable {
+		out["worker_state_unavailable"] = true
 	}
 	if task.EffectiveScope().IsWrite() {
 		out["workspace_kind"] = "private_snapshot"
