@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -59,6 +60,11 @@ func (c *Coordinator) AdoptRecordedView(v RecordedView) error {
 		ident.Connections = v.Connections
 		ident.Mounted = ident.Mounted || v.Mounted
 	} else {
+		if j.released(v.ViewID) {
+			if err := c.RecordTransition(v.WorkerID, v.ViewID, PhasePreparation, StateCommitted, "", "adopt_view", nil, false); err != nil {
+				return err
+			}
+		}
 		ident = MountIdentityRecord{
 			ViewID: v.ViewID, WorkerID: v.WorkerID, AdapterID: v.AdapterID, Mounted: v.Mounted,
 			Connections: v.Connections, MountPaths: v.MountPaths, RuntimeViewDir: v.RuntimeViewDir,
@@ -66,6 +72,25 @@ func (c *Coordinator) AdoptRecordedView(v RecordedView) error {
 		}
 	}
 	return c.RecordMountIdentity(ident)
+}
+
+// ViewReleased reports that the journal records the view's release and nothing after it. Adopting such a
+// view again would report its work as interrupted.
+func (c *Coordinator) ViewReleased(workerID, viewID string) (bool, error) {
+	j, err := c.LoadWorkerJournal(workerID)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil && j.released(viewID), err
+}
+
+func (j WorkerLifecycleJournal) released(viewID string) bool {
+	for _, transition := range slices.Backward(j.Transitions) {
+		if transition.ViewID == viewID {
+			return transition.Phase == PhaseRelease && transition.State == StateCommitted
+		}
+	}
+	return false
 }
 
 // AdoptMaterializedView gives a materialized worker a journal, so its checkpoints have a record and

@@ -189,8 +189,10 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 		refused[report.WorkerID] = struct{}{}
 	}
 	roots := make(map[string]string, len(discovered))
+	released := make(map[string]bool, len(discovered))
 	for _, found := range discovered {
-		if err := coord.AdoptRecordedView(found.view); err != nil {
+		gone, err := adoptUnlessReleased(coord, found.view)
+		if err != nil {
 			reports = append(reports, recovery.WorkerRuntimeReport{
 				WorkerID: found.view.WorkerID, ViewID: found.view.ViewID, Disposition: recovery.RuntimeRefused,
 				Reason: recovery.ReasonInvalidMetadata, Err: err,
@@ -198,6 +200,7 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 			refused[found.view.WorkerID] = struct{}{}
 			continue
 		}
+		released[found.view.WorkerID] = gone
 		if found.root != "" {
 			roots[found.view.WorkerID] = found.root
 		}
@@ -211,6 +214,7 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 			continue
 		}
 		report := coord.RecoverWorkerRuntime(ctx, workerID)
+		report.HadRuntime = report.HadRuntime || released[workerID]
 		if report.Deletable() && report.HadRuntime {
 			if root, ok := roots[workerID]; ok {
 				if err := markBranchNeedsRebuild(root); err != nil {
@@ -222,6 +226,15 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 		reports = append(reports, report)
 	}
 	return reports, m.offerMaterializedBranchesForRecovery(ctx)
+}
+
+// adoptUnlessReleased hands recovery a view that may still be there, and reports one whose release is on
+// record. The branch's own record does not say that its view was released.
+func adoptUnlessReleased(coord *recovery.Coordinator, view recovery.RecordedView) (released bool, err error) {
+	if released, err = coord.ViewReleased(view.WorkerID, view.ViewID); released || err != nil {
+		return released, err
+	}
+	return false, coord.AdoptRecordedView(view)
 }
 
 func logWorkerRecovery(ctx context.Context, report recovery.WorkerRuntimeReport) {
@@ -288,7 +301,7 @@ func (m *Manager) SettleBranchRuntime(ctx context.Context, root string) (*recove
 		}}
 	}
 	if held {
-		if err := m.recovery.AdoptRecordedView(view); err != nil {
+		if _, err := adoptUnlessReleased(m.recovery, view); err != nil {
 			return nil, &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
 				WorkerID: owner, ViewID: view.ViewID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
 			}}
