@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -17,7 +18,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func fileMoved() error { return nil }
+func planMove(from, to string) blueprint.Move {
+	return blueprint.Move{ProjectID: testdbseed.DefaultProjectID, From: from, To: to}
+}
 
 func relocationStore(database db.Handle) *runstate.Repository {
 	repositories, sessions := persistence.New(database), store.NewSQL(database)
@@ -50,7 +53,7 @@ func TestBlueprintRelocationAnnouncesEveryCommittedRevision(t *testing.T) {
 		testutil.FailErr(t, "seed review acceptance epoch", err)
 	}
 	store.Transactions.SetEventOutbox(eventoutbox.New(db, nil))
-	relocation, err := store.Blueprints.RelocateBlueprintPath(ctx, testdbseed.DefaultProjectID, "blueprints/old.md", "blueprints/new.md", fileMoved)
+	relocation, err := store.Blueprints.CommitMove(ctx, planMove("blueprints/old.md", "blueprints/new.md"))
 	testutil.FailErr(t, "relocate blueprint", err)
 	sessions := relocation.SessionIDs
 	if !slices.Equal(sessions, []string{"session-a", "session-b"}) {
@@ -91,17 +94,15 @@ func TestBlueprintRelocationAnnouncesEveryCommittedRevision(t *testing.T) {
 			t.Fatalf("unmatched run changed: before=%+v after=%+v", prior, current)
 		}
 	}
-	for _, from := range []string{"blueprints/old.md", "blueprints/new.md"} {
-		relocation, err := store.Blueprints.RelocateBlueprintPath(ctx, testdbseed.DefaultProjectID, from, "blueprints/new.md", fileMoved)
-		testutil.FailErr(t, "no-op relocation", err)
-		if len(relocation.SessionIDs) != 0 {
-			t.Fatalf("no-op affected sessions: %v", relocation.SessionIDs)
-		}
+	relocation, err = store.Blueprints.CommitMove(ctx, planMove("blueprints/old.md", "blueprints/new.md"))
+	testutil.FailErr(t, "repeated relocation", err)
+	if len(relocation.SessionIDs) != 0 {
+		t.Fatalf("repeated relocation affected sessions: %v", relocation.SessionIDs)
 	}
 	var count int
 	testutil.FailErr(t, "count final events", db.QueryRowContext(ctx, "SELECT COUNT(*) FROM event_outbox").Scan(&count))
 	if count != 3 {
-		t.Fatalf("no-op relocation added events: %d", count)
+		t.Fatalf("repeated relocation added events: %d", count)
 	}
 }
 
@@ -114,7 +115,7 @@ func TestBlueprintRelocationRollsBackWhenEventCannotCommit(t *testing.T) {
 	store.Transactions.SetEventOutbox(eventoutbox.New(db, nil))
 	_, err := db.ExecContext(t.Context(), "CREATE TRIGGER reject_relocation_event BEFORE INSERT ON event_outbox BEGIN SELECT RAISE(ABORT, 'fixture event failure'); END")
 	testutil.FailErr(t, "install event failure", err)
-	if _, err := store.Blueprints.RelocateBlueprintPath(t.Context(), run.ProjectID, run.BlueprintPath, "blueprints/new.md", fileMoved); err == nil {
+	if _, err := store.Blueprints.CommitMove(t.Context(), planMove(run.BlueprintPath, "blueprints/new.md")); err == nil {
 		t.Fatal("relocation committed without its event")
 	}
 	current, err := store.Runs.Get(t.Context(), run.ID)
@@ -151,14 +152,14 @@ func TestBlueprintRelocationMovesRunAndWaitingLaunchTogether(t *testing.T) {
 	}
 	for _, reading := range []bool{true, false} {
 		restore := testdbfixture.RejectScaffoldChange(t, db, reading)
-		_, err := store.Blueprints.RelocateBlueprintPath(t.Context(), run.ProjectID, from, to, fileMoved)
+		_, err := store.Blueprints.CommitMove(t.Context(), planMove(from, to))
 		restore()
 		if err == nil {
 			t.Fatalf("relocation hid a failure (reading = %t)", reading)
 		}
 		requirePaths(from)
 	}
-	_, err := store.Blueprints.RelocateBlueprintPath(t.Context(), run.ProjectID, from, to, fileMoved)
+	_, err := store.Blueprints.CommitMove(t.Context(), planMove(from, to))
 	testutil.FailErr(t, "relocate", err)
 	requirePaths(to)
 }
@@ -184,7 +185,7 @@ func TestBlueprintRelocationFindsWaitingChatsByProjectAndPath(t *testing.T) {
 	testdbseed.InsertSession(t, db, "nothing-waiting", testdbseed.DefaultProjectID)
 	want["nothing-waiting"] = ""
 
-	moved, err := store.Blueprints.RelocateBlueprintPath(t.Context(), testdbseed.DefaultProjectID, from, to, fileMoved)
+	moved, err := store.Blueprints.CommitMove(t.Context(), planMove(from, to))
 	testutil.FailErr(t, "relocate", err)
 	if !slices.Equal(moved.SessionIDs, []string{"waiting", "waiting-too"}) {
 		t.Fatalf("moved chats = %v", moved.SessionIDs)

@@ -114,7 +114,7 @@ func receiptManager(t *testing.T) (*workflow.RunManager, *blueprint.Manager, db.
 	blueprintMgr.Approvals = blueprint.NewApprovalStore(sqlDB, authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(sqlDB)}})
 	mgr := workflow.NewManager(testRunStore(t, sqlDB), sessStore, manifestRegistry, nil)
 	mgr.Blueprints.Scaffold.Store = workflowpersistence.NewSessionScaffoldSQLStore(sqlDB)
-	blueprintMgr.MoveRecords = mgr.Blueprints.RebindBlueprintPath
+	blueprintMgr.Moves = mgr.Blueprints
 	mgr.Blueprints.Creator = blueprint.WorkflowBlueprintCreator{Manager: blueprintMgr}
 	mgr.Blueprints.Getter = blueprintMgr
 	mgr.Presentation.BlueprintGetter = blueprintMgr

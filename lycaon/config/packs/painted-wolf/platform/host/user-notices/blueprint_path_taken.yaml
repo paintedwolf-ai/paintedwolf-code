@@ -1,3 +1,23 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: project }
-use_defaults: true
+context_schema:
+  optional:
+    - plan_path
+    - expected_path
+title: >-
+  {% if plan_path %}Another file is in this plan's place{% else %}This path is already used{% endif %}
+message: >-
+  {% if plan_path -%}
+  The plan is at {{ plan_path }}. The project expects it at {{ expected_path }}, where another file is now.
+  {%- else -%}
+  Another file is already at the plan's path.
+  {%- endif %}
+suggested_action: >-
+  {% if plan_path %}Move the file at {{ expected_path }} away, then try again.{% else %}Choose another name, then try again.{% endif %}
+scenarios:
+  - id: default
+    vars: {}
+  - id: plan_moved
+    vars:
+      plan_path: .paintedwolf/blueprints/workspace-layout.md
+      expected_path: .paintedwolf/blueprints/2026-01-05-plan.md

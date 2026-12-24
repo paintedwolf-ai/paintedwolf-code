@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -98,27 +100,49 @@ func (s *Blueprints) BlueprintApprovalMatches(ctx context.Context, projectID, pa
 	return count == 1, err
 }
 
-// RelocateBlueprintPath moves everything that names the plan at from: its runs
-// and their approval, the chats whose next start waits for it, its workers and
-// its cards. All of it is one transaction, and move, which moves the file, is
-// its last step.
-func (s *Blueprints) RelocateBlueprintPath(ctx context.Context, projectID, from, to string, move func() error) (runstate.BlueprintRelocation, error) {
-	projectID = strings.TrimSpace(projectID)
-	from = strings.TrimSpace(from)
-	to = strings.TrimSpace(to)
-	if projectID == "" || from == "" || to == "" || from == to {
-		return runstate.BlueprintRelocation{}, nil
+// NoteMove stores the note of a plan file that is about to move.
+func (s *Blueprints) NoteMove(ctx context.Context, move blueprint.Move) error {
+	return s.transactions.queries.InsertBlueprintMove(ctx, db.InsertBlueprintMoveParams{
+		ProjectID: move.ProjectID, FromPath: move.From, ToPath: move.To,
+		PlanID: move.PlanID, FileEntry: move.Entry, CreatedAt: timelayout.Format(time.Now().UTC()),
+	})
+}
+
+func (s *Blueprints) OpenMove(ctx context.Context, projectID string) (blueprint.Move, bool, error) {
+	row, err := s.transactions.queries.GetBlueprintMove(ctx, projectID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return blueprint.Move{}, false, nil
 	}
+	if err != nil {
+		return blueprint.Move{}, false, err
+	}
+	return blueprint.Move{
+		ProjectID: row.ProjectID, From: row.FromPath, To: row.ToPath, PlanID: row.PlanID, Entry: row.FileEntry,
+	}, true, nil
+}
+
+func (s *Blueprints) MovingProjects(ctx context.Context) ([]string, error) {
+	return s.transactions.queries.ListBlueprintMoveProjects(ctx)
+}
+
+func (s *Blueprints) DropMove(ctx context.Context, projectID string) error {
+	return s.transactions.queries.DeleteBlueprintMove(ctx, projectID)
+}
+
+// CommitMove changes everything that names the moved plan and removes the note
+// of its move: the plan's runs and their approval, the chats whose next start
+// waits for it, its workers and its cards. All of it is one transaction.
+func (s *Blueprints) CommitMove(ctx context.Context, move blueprint.Move) (runstate.BlueprintRelocation, error) {
 	tx, err := s.transactions.db.BeginTx(ctx, nil)
 	if err != nil {
 		return runstate.BlueprintRelocation{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	moved, err := s.relocateRecordsTx(ctx, tx, projectID, from, to)
+	moved, err := s.relocateRecordsTx(ctx, tx, move.ProjectID, move.From, move.To)
 	if err != nil {
 		return runstate.BlueprintRelocation{}, err
 	}
-	if err := move(); err != nil {
+	if err := s.transactions.queries.WithTx(tx).DeleteBlueprintMove(ctx, move.ProjectID); err != nil {
 		return runstate.BlueprintRelocation{}, err
 	}
 	if err := tx.Commit(); err != nil {

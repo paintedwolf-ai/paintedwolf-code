@@ -26,7 +26,7 @@ type RegistryDeps struct {
 	// Delegate/subroutine gates.
 	WorkerCycleIdle  func(projectID, sessionID, completingJobID string) (bool, error)
 	ChildRunStatus   ChildRunStatusReader
-	BlueprintContent func(ctx context.Context, projectDir, relPath string) (string, error)
+	BlueprintContent func(ctx context.Context, projectID, projectDir, relPath string) (string, error)
 }
 
 // NewDefaultRegistry registers bundled workflow and rule conditions.

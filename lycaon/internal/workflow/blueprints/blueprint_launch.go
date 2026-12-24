@@ -148,7 +148,7 @@ func (m *Service) LaunchFromBlueprint(
 	}
 
 	// Materialize into the session workspace when it differs from the blueprint store root.
-	if err := workflowblueprintfiles.WriteBlueprintFile(projectDir, seed.Path, seed.Content); err != nil {
+	if err := workflowblueprintfiles.WriteBlueprintFile(ctx, m, source.ProjectID, projectDir, seed.Path, seed.Content); err != nil {
 		return nil, nil, fmt.Errorf("materialize blueprint file: %w", err)
 	}
 

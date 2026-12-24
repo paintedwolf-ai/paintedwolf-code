@@ -98,7 +98,7 @@ func NewManager(store *runstate.Repository, sessions *sessionstore.Repositories,
 
 	scaffold := &workflowinputs.Scaffold{}
 	manager.Blueprints = &workflowblueprints.Service{Runs: store.Runs, Bindings: store.Blueprints, Vars: vars, TranscriptStore: sessions.Transcript, Scaffold: scaffold, Starts: manager.Starts, Controls: manager.Controls, Phases: manager.Phases, Publication: manager.Publication, Transcript: manager.Transcript}
-	manager.Approvals = &Approvals{Runs: store.Runs, State: store.State, Records: store.Blueprints, Vars: vars, Resolver: &manager.Resolver, Sessions: sessions.Sessions, Phases: manager.Phases}
+	manager.Approvals = &Approvals{Runs: store.Runs, State: store.State, Records: store.Blueprints, Vars: vars, Resolver: &manager.Resolver, Sessions: sessions.Sessions, Phases: manager.Phases, Plans: manager.Blueprints}
 	cards := &workflowinputs.Cards{SessionStore: sessions.Sessions, TranscriptStore: sessions.Transcript, Transcript: manager.Transcript}
 	manager.Requests = &workflowinputs.Requests{Runs: store.Runs, SessionStore: sessions.Sessions, TranscriptStore: sessions.Transcript, Resolver: &manager.Resolver, Vars: vars, Phases: manager.Phases, Publication: manager.Publication, Cards: cards, Approvals: manager.Approvals}
 	manager.Feedback = &workflowinputs.Feedback{Runs: store.Runs, Resolver: &manager.Resolver, Vars: vars, Phases: manager.Phases, Cards: cards, Requests: manager.Requests, Controls: manager.Controls, Publication: manager.Publication}
@@ -138,7 +138,7 @@ func NewManager(store *runstate.Repository, sessions *sessionstore.Repositories,
 	if sessions.Sessions != nil {
 		manager.Policy.ResolveEffectiveMode = sessions.Sessions.ResolveEffectiveMode
 	}
-	manager.Snapshots = &workflowruntime.Snapshots{Sessions: sessions.Sessions, Registry: nil, Approvals: manager.Approvals, Coverage: manager.Coverage, Verdicts: manager.Verdicts}
+	manager.Snapshots = &workflowruntime.Snapshots{Sessions: sessions.Sessions, Registry: nil, Approvals: manager.Approvals, Coverage: manager.Coverage, Verdicts: manager.Verdicts, Plans: manager.Blueprints}
 	manager.Presentation = &workflowpresentation.Runs{Reader: store.Runs, Resolver: &manager.Resolver, Asks: manager.Asks, Scaffold: scaffold, Obligations: manager.Obligations, Choices: manager.Phases}
 	manager.Fanout.Policy = manager.Policy
 	manager.Publication.Projector = manager.Presentation

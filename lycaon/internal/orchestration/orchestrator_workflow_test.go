@@ -77,8 +77,8 @@ func newWorkflowOrchestrator(t *testing.T, rec *recordingWorkers, spy *spyWorkfl
 	blueprintMgr := workflowtest.WireBlueprintDeps(wfMgr, projectDir)
 	blueprintMgr.Approvals = blueprint.NewApprovalStore(sqlDB, authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(sqlDB)}})
 	deps := conditionstest.Dependencies()
-	deps.BlueprintContent = func(_ context.Context, projectDir, relPath string) (string, error) {
-		return workflowblueprintfiles.ReadBlueprintFile(projectDir, relPath)
+	deps.BlueprintContent = func(ctx context.Context, projectID, projectDir, relPath string) (string, error) {
+		return workflowblueprintfiles.ReadBlueprintFile(ctx, blueprintMgr, projectID, projectDir, relPath)
 	}
 	reg, err := conditions.NewDefaultRegistry(deps)
 	testutil.FailErr(t, "conditions.NewDefaultRegistry failed", err)

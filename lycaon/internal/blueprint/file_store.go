@@ -2,6 +2,7 @@ package blueprint
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -22,6 +24,8 @@ type RootResolver func(ctx context.Context, projectID string) (string, error)
 // FileStore implements Store against `<overlay>/blueprints/**/*.md` on disk.
 type FileStore struct {
 	ResolveRoot RootResolver
+	// settle runs before every use of a project's plan files.
+	settle func(ctx context.Context, projectID string) error
 }
 
 // NewFileStore creates a convention filesystem blueprint store.
@@ -29,7 +33,21 @@ func NewFileStore(resolve RootResolver) *FileStore {
 	return &FileStore{ResolveRoot: resolve}
 }
 
+// root settles the project's plan files before it hands out their folder.
 func (s *FileStore) root(ctx context.Context, projectID string) (string, error) {
+	root, err := s.resolveRoot(ctx, projectID)
+	if err != nil {
+		return "", err
+	}
+	if s.settle != nil {
+		if err := s.settle(ctx, strings.TrimSpace(projectID)); err != nil {
+			return "", err
+		}
+	}
+	return root, nil
+}
+
+func (s *FileStore) resolveRoot(ctx context.Context, projectID string) (string, error) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return "", fmt.Errorf("project_id required")
@@ -212,35 +230,81 @@ func (s *FileStore) mintPath(root, title, except string) string {
 	})
 }
 
-// Rename moves a convention file to a free destination.
-func (s *FileStore) Rename(ctx context.Context, projectID, from, to string) error {
-	from = filepath.ToSlash(strings.TrimSpace(from))
-	to = filepath.ToSlash(strings.TrimSpace(to))
-	if err := ValidateConventionPath(from); err != nil {
-		return err
+// identify returns the declared id and the identity of the plan file at path.
+func (s *FileStore) identify(ctx context.Context, projectID, path string) (planID, entry string, err error) {
+	path = filepath.ToSlash(strings.TrimSpace(path))
+	if err := ValidateConventionPath(path); err != nil {
+		return "", "", err
 	}
-	if err := ValidateConventionPath(to); err != nil {
-		return err
+	root, err := s.resolveRoot(ctx, projectID)
+	if err != nil {
+		return "", "", err
 	}
-	if from == to {
-		return nil
+	readRoot, err := fseffect.OpenReadRoot(root)
+	if err != nil {
+		return "", "", err
 	}
-	root, err := s.root(ctx, projectID)
+	defer func() { _ = readRoot.Close() }()
+	data, err := readBlueprintFile(readRoot, path)
+	if err != nil {
+		return "", "", err
+	}
+	entry, err = fspath.EntryIdentity(filepath.Join(root, filepath.FromSlash(path)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", "", ErrNotFound
+	}
+	return ParseIDFrontmatter(string(data)), entry, err
+}
+
+// locate returns which of the two paths of a move holds its file, or no path.
+// Saving an edit can replace the file itself, and the edit can drop the id; it
+// is the same plan as long as one of the two matches or nothing else could.
+func (s *FileStore) locate(ctx context.Context, move Move) (path, entry string, err error) {
+	type found struct{ planID, entry string }
+	var at [2]*found
+	paths := [2]string{move.To, move.From}
+	for i, path := range paths {
+		planID, entry, err := s.identify(ctx, move.ProjectID, path)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return "", "", err
+		}
+		at[i] = &found{planID: planID, entry: entry}
+	}
+	for i, file := range at {
+		if file != nil && fspath.SameEntryAcrossRestart(move.Entry, file.entry) {
+			return paths[i], file.entry, nil
+		}
+	}
+	for i, file := range at {
+		if file != nil && move.PlanID != "" && file.planID == move.PlanID {
+			return paths[i], file.entry, nil
+		}
+	}
+	if to := at[0]; to != nil && at[1] == nil && to.planID == "" {
+		return move.To, to.entry, nil
+	}
+	return "", "", nil
+}
+
+// move renames the identified file and never replaces another one.
+func (s *FileStore) move(ctx context.Context, projectID, from, to, entry string) error {
+	for _, path := range []string{from, to} {
+		if err := ValidateConventionPath(path); err != nil {
+			return err
+		}
+	}
+	root, err := s.resolveRoot(ctx, projectID)
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(from))); err != nil {
-		if os.IsNotExist(err) {
-			return ErrNotFound
-		}
-		return err
-	}
-	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(to))); err == nil {
+	err = fseffect.RenameGuarded(root, filepath.FromSlash(from), filepath.FromSlash(to), entry)
+	if errors.Is(err, fs.ErrExist) {
 		return ErrPathTaken
-	} else if !os.IsNotExist(err) {
-		return err
 	}
-	return fseffect.Rename(root, filepath.FromSlash(from), filepath.FromSlash(to))
+	return err
 }
 
 // requireDigest refuses the commit unless the destination still holds want.

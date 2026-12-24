@@ -12,7 +12,7 @@ func WireBlueprintDepsForTest(mgr *RunManager, projectDir string) *blueprint.Man
 	}
 	blueprintStore := blueprinttest.NewFileStore(projectDir)
 	blueprintMgr := blueprint.NewManager(blueprintStore)
-	blueprintMgr.MoveRecords = mgr.Blueprints.RebindBlueprintPath
+	blueprintMgr.Moves = mgr.Blueprints
 	mgr.Blueprints.Creator = blueprint.WorkflowBlueprintCreator{Manager: blueprintMgr}
 	mgr.Blueprints.Getter = blueprintMgr
 	mgr.Presentation.BlueprintGetter = blueprintMgr

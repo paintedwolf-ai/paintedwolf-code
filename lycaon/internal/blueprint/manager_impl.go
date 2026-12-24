@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/blueprintfile"
+	"github.com/lycaon/lycaon/internal/keylock"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -14,19 +15,23 @@ import (
 // Manager handles blueprint CRUD and approval.
 type Manager struct {
 	Store     Store
+	files     *FileStore
 	Projects  project.Registry
 	Approvals *ApprovalStore
 	// ActiveRun avoids a workflow import cycle.
 	ActiveRun func(ctx context.Context, projectID, path string) (string, bool, error)
 	// BeforeRetarget captures rewind pre-images before a provisional file moves.
 	BeforeRetarget BeforeRetarget
-	// MoveRecords moves the records that name a provisional file with the file.
-	MoveRecords MoveRecords
+	// Moves notes a file's move and changes the records that name it.
+	Moves  MoveJournal
+	moving keylock.Group
 }
 
 // NewManager creates a blueprint manager.
-func NewManager(store Store) *Manager {
-	return &Manager{Store: store}
+func NewManager(files *FileStore) *Manager {
+	m := &Manager{Store: files, files: files}
+	files.settle = m.Settle
+	return m
 }
 
 // SetProjects wires project root lookup for path-keyed ops that only have a path.

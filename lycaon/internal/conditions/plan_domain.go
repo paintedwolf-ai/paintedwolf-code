@@ -117,7 +117,7 @@ func planContent(ctx EvalContext, deps RegistryDeps) (string, bool) {
 	}
 	path := strings.TrimSpace(ctx.BlueprintPath)
 	if path != "" && deps.BlueprintContent != nil && strings.TrimSpace(ctx.ProjectDir) != "" {
-		c, err := deps.BlueprintContent(ctx.Ctx, ctx.ProjectDir, path)
+		c, err := deps.BlueprintContent(ctx.Ctx, ctx.ProjectID, ctx.ProjectDir, path)
 		if err == nil && strings.TrimSpace(c) != "" {
 			return c, true
 		}

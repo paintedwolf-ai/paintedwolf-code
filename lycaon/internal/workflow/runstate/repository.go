@@ -5,6 +5,7 @@ import (
 	"database/sql"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -65,7 +66,11 @@ type BlueprintRelocation struct {
 }
 
 type BlueprintsRepository interface {
-	RelocateBlueprintPath(ctx context.Context, projectID, from, to string, move func() error) (BlueprintRelocation, error)
+	NoteMove(ctx context.Context, move blueprint.Move) error
+	OpenMove(ctx context.Context, projectID string) (blueprint.Move, bool, error)
+	MovingProjects(ctx context.Context) ([]string, error)
+	DropMove(ctx context.Context, projectID string) error
+	CommitMove(ctx context.Context, move blueprint.Move) (BlueprintRelocation, error)
 	CommitBlueprintApproval(ctx context.Context, run *api.WorkflowRun, projectDir string, vars map[string]any, digest, channel string) error
 	BlueprintApprovalMatches(ctx context.Context, projectID, path, runID string, revision int64, digest string) (bool, error)
 }

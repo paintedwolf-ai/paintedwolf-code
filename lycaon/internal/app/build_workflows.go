@@ -180,6 +180,7 @@ func (b *serveBuilder) wireWorkflowConditions() error {
 		b.execution.Host.Mutations.SetContentApply(contentApply)
 	}
 	if b.execution.Host != nil && b.workflows.Manager != nil {
+		b.execution.Host.Executor.Boundary.SetPlanSettlement(b.workflows.Blueprints.Settle)
 		releaseBlueprintObserver := b.execution.Host.Mutations.SetBlueprintWriteObserver(b.workflows.Manager.Blueprints)
 		b.startup.resources.Track("blueprint-write-observer", 22, releaseBlueprintObserver)
 	}

@@ -24,14 +24,14 @@ func TestReadBlueprintFileEnforcesConfinementAndSizeCap(t *testing.T) {
 	testutil.FailErr(t, "write oversized blueprint", os.WriteFile(filepath.Join(bpDir, "big.md"), []byte(strings.Repeat("a", 128)), 0o644))
 	testutil.FailErr(t, "symlink outside blueprint", os.Symlink(outside, filepath.Join(bpDir, "escape.md")))
 
-	got, err := ReadBlueprintFile(projectDir, ".paintedwolf/blueprints/plan.md")
+	got, err := ReadBlueprintFile(t.Context(), settled{}, "project", projectDir, ".paintedwolf/blueprints/plan.md")
 	testutil.FailErr(t, "read valid blueprint", err)
 	if got != "# Plan\n" {
 		t.Fatalf("got %q, want %q", got, "# Plan\n")
 	}
 
 	for _, bad := range []string{"../secret.md", "/etc/passwd", ".paintedwolf/blueprints/escape.md", ".paintedwolf/blueprints/big.md"} {
-		if _, err := ReadBlueprintFile(projectDir, bad); err == nil {
+		if _, err := ReadBlueprintFile(t.Context(), settled{}, "project", projectDir, bad); err == nil {
 			t.Fatalf("ReadBlueprintFile(%q) succeeded, want error", bad)
 		}
 	}

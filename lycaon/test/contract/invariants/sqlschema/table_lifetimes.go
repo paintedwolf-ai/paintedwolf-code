@@ -38,6 +38,7 @@ var tableLifetimes = map[string]tableLifetime{
 	"managed_secrets":       {Class: lifetimeForever, Reason: "secret credential identity records"},
 	"home_starts":           {Class: lifetimeForever, Reason: "Home submission identity and retirement prevent replay after project or session removal"},
 	"home_start_operations": cascadeOwnedBy("home_starts"),
+	"blueprint_moves":       cascadeOwnedBy("projects"),
 	"recovery_storage":      {Class: lifetimeForever, Reason: "recovery storage format and conversion markers"},
 	"person_actions":        {Class: lifetimeForever, Reason: "record of API operations people invoked"},
 

@@ -36,12 +36,12 @@ func (m *Snapshots) Project(
 			fields := map[string]string{}
 			rel := strings.TrimSpace(active.BlueprintPath)
 			if rel != "" && sess.WorkspacePath != "" {
-				if content, err := workflowblueprintfiles.ReadBlueprintFile(sess.WorkspacePath, rel); err == nil {
+				if content, err := workflowblueprintfiles.ReadBlueprintFile(ctx, m.Plans, active.ProjectID, sess.WorkspacePath, rel); err == nil {
 					fields = workflowblueprintfiles.ParsePlanBlueprintFrontmatter(content, frontmatter)
 					snap.BlueprintBody = content
 				}
 			} else if rel != "" {
-				if loaded, err := workflowblueprintfiles.LoadBlueprintView(sess.WorkspacePath, &workflowdef.BlueprintDef{
+				if loaded, err := workflowblueprintfiles.LoadBlueprintView(ctx, m.Plans, active.ProjectID, sess.WorkspacePath, &workflowdef.BlueprintDef{
 					ID:          blueprintID,
 					Path:        rel,
 					Frontmatter: frontmatter,
@@ -208,4 +208,5 @@ type Snapshots struct {
 	Approvals ApprovalState
 	Coverage  CoverageFacts
 	Verdicts  workflowpresentation.ReviewEvidenceLister
+	Plans     workflowblueprintfiles.Settler
 }

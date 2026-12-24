@@ -153,7 +153,7 @@ func newBundledPlanWorkflowManager(t *testing.T) (context.Context, *workflow.Run
 	// recorder the sidecar wires.
 	runStore.Transactions.SetAuthzRecorder(authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(sqlDB)}})
 	mgr := workflow.NewManager(runStore, sessStore, manifestRegistry, nil)
-	blueprintMgr.MoveRecords = mgr.Blueprints.RebindBlueprintPath
+	blueprintMgr.Moves = mgr.Blueprints
 	mgr.Blueprints.Creator = blueprint.WorkflowBlueprintCreator{Manager: blueprintMgr}
 	mgr.Blueprints.Getter = blueprintMgr
 	mgr.Presentation.BlueprintGetter = blueprintMgr
@@ -162,8 +162,8 @@ func newBundledPlanWorkflowManager(t *testing.T) (context.Context, *workflow.Run
 		BlueprintGet: func(ctx context.Context, path string) (*api.Blueprint, error) {
 			return blueprintMgr.Get(ctx, testdbseed.DefaultProjectID, path)
 		},
-		BlueprintContent: func(_ context.Context, projectDir, relPath string) (string, error) {
-			return workflowblueprintfiles.ReadBlueprintFile(projectDir, relPath)
+		BlueprintContent: func(ctx context.Context, projectID, projectDir, relPath string) (string, error) {
+			return workflowblueprintfiles.ReadBlueprintFile(ctx, blueprintMgr, projectID, projectDir, relPath)
 		},
 	})
 	testutil.FailErr(t, "conditions.NewDefaultRegistry failed", err)

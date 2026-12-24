@@ -3,6 +3,7 @@ package blueprints_test
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -35,7 +36,7 @@ func TestMovedPlanKeepsTheProposalTextStoredMeanwhile(t *testing.T) {
 		SessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID, WorkflowID: "plan", WorkflowVersion: "1.0.1",
 		Status: api.WorkflowRunStatusRunning, CurrentPhase: "research", BlueprintPath: "plans/old.md",
 	}, "", nil))
-	_, err = runs.Blueprints.RelocateBlueprintPath(ctx, testdbseed.DefaultProjectID, "plans/old.md", "plans/new.md", func() error { return nil })
+	_, err = runs.Blueprints.CommitMove(ctx, blueprint.Move{ProjectID: testdbseed.DefaultProjectID, From: "plans/old.md", To: "plans/new.md"})
 	testutil.FailErr(t, "move plan", err)
 
 	proposal, err := repos.Transcript.GetMessage(ctx, sess.ID, "proposal")

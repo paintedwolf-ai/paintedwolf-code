@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/blueprintfile"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -49,27 +50,50 @@ func (m *Service) maybeRetargetBoundBlueprint(ctx context.Context, run *api.Work
 	return next
 }
 
-// RebindBlueprintPath moves every record that names from together with the
-// file, which move moves.
-func (m *Service) RebindBlueprintPath(ctx context.Context, projectID, from, to string, move func() error) error {
-	projectID = strings.TrimSpace(projectID)
-	from = filepath.ToSlash(strings.TrimSpace(from))
-	to = filepath.ToSlash(strings.TrimSpace(to))
-	moved, err := m.Bindings.RelocateBlueprintPath(ctx, projectID, from, to, move)
-	if err != nil {
-		return err
-	}
-	// The move is stored; what follows only announces it.
+// The service is the journal of the moves that rename a plan by its title.
+var _ blueprint.MoveJournal = (*Service)(nil)
+
+func (m *Service) NoteMove(ctx context.Context, move blueprint.Move) error {
+	return m.Bindings.NoteMove(ctx, move)
+}
+
+func (m *Service) OpenMove(ctx context.Context, projectID string) (blueprint.Move, bool, error) {
+	return m.Bindings.OpenMove(ctx, projectID)
+}
+
+func (m *Service) MovingProjects(ctx context.Context) ([]string, error) {
+	return m.Bindings.MovingProjects(ctx)
+}
+
+func (m *Service) DropMove(ctx context.Context, projectID string) error {
+	return m.Bindings.DropMove(ctx, projectID)
+}
+
+// CommitMove gives every record of the plan its new path. The returned function
+// announces the stored change.
+func (m *Service) CommitMove(ctx context.Context, move blueprint.Move) (func(context.Context), error) {
+	moved, err := m.Bindings.CommitMove(ctx, move)
+	return func(ctx context.Context) { m.announceMove(ctx, move, moved) }, err
+}
+
+func (m *Service) announceMove(ctx context.Context, move blueprint.Move, moved runstate.BlueprintRelocation) {
 	for sessionID, cards := range moved.Cards {
 		for _, card := range cards {
 			m.Transcript.PublishPatch(ctx, sessionID, card)
 		}
 	}
-	run, err := m.Runs.ActiveByProjectForBlueprint(ctx, projectID, to)
+	run, err := m.Runs.ActiveByProjectForBlueprint(ctx, move.ProjectID, move.To)
 	if err != nil {
-		slog.WarnContext(ctx, "read the run of a moved plan", "project_id", projectID, "path", to, "error", err)
+		slog.WarnContext(ctx, "read the run of a moved plan", "project_id", move.ProjectID, "path", move.To, "error", err)
 	} else if run != nil {
 		m.Publication.Publish(ctx, nil, run)
 	}
-	return nil
+}
+
+// Settle carries out an open move of the project's plan before its files are used.
+func (m *Service) Settle(ctx context.Context, projectID string) error {
+	if m == nil || m.Getter == nil {
+		return nil
+	}
+	return m.Getter.Settle(ctx, projectID)
 }

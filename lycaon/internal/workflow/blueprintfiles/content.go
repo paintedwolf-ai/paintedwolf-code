@@ -1,6 +1,7 @@
 package blueprintfiles
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -16,8 +17,8 @@ import (
 
 // ParseBlueprintFrontmatter reads YAML frontmatter from a markdown file and returns selected keys.
 // Missing or corrupt frontmatter yields an empty map (not an error).
-func ParseBlueprintFrontmatter(projectDir, relPath string, keys []string) (map[string]string, error) {
-	content, err := ReadBlueprintFile(projectDir, relPath)
+func ParseBlueprintFrontmatter(ctx context.Context, plans Settler, projectID, projectDir, relPath string, keys []string) (map[string]string, error) {
+	content, err := ReadBlueprintFile(ctx, plans, projectID, projectDir, relPath)
 	if err != nil {
 		return nil, err
 	}
@@ -39,17 +40,20 @@ func ParseBlueprintFrontmatter(projectDir, relPath string, keys []string) (map[s
 }
 
 // LoadBlueprintView loads manifest blueprint frontmatter for inject.
-func LoadBlueprintView(projectDir string, bp *workflowdef.BlueprintDef) (map[string]string, error) {
+func LoadBlueprintView(ctx context.Context, plans Settler, projectID, projectDir string, bp *workflowdef.BlueprintDef) (map[string]string, error) {
 	if bp == nil {
 		return nil, nil
 	}
-	return ParseBlueprintFrontmatter(projectDir, bp.Path, bp.Frontmatter)
+	return ParseBlueprintFrontmatter(ctx, plans, projectID, projectDir, bp.Path, bp.Frontmatter)
 }
 
 // WriteBlueprintFile writes governing markdown to a project-relative convention
 // path, creating the convention directory and refusing symlink traversal at any
 // component beneath projectDir.
-func WriteBlueprintFile(projectDir, relPath, content string) error {
+func WriteBlueprintFile(ctx context.Context, plans Settler, projectID, projectDir, relPath, content string) error {
+	if err := plans.Settle(ctx, projectID); err != nil {
+		return err
+	}
 	projectDir = strings.TrimSpace(projectDir)
 	relPath = strings.TrimSpace(relPath)
 	if projectDir == "" || relPath == "" || !filepath.IsAbs(projectDir) {
@@ -87,7 +91,10 @@ func ParsePlanBlueprintFrontmatter(content string, keys []string) map[string]str
 var maxBlueprintFileBytes int64 = 4 << 20
 
 // ReadBlueprintFile reads a project-relative blueprint path confined to projectDir.
-func ReadBlueprintFile(projectDir, relPath string) (string, error) {
+func ReadBlueprintFile(ctx context.Context, plans Settler, projectID, projectDir, relPath string) (string, error) {
+	if err := plans.Settle(ctx, projectID); err != nil {
+		return "", err
+	}
 	projectDir = strings.TrimSpace(projectDir)
 	cleanRel, ok := workflowvalidation.ProjectRelativePath(relPath)
 	if projectDir == "" || !ok {

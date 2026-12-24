@@ -37,7 +37,7 @@ func humanApprovalSatisfied(ec EvalContext, deps RegistryDeps) (bool, error) {
 	if deps.BlueprintContent == nil {
 		return false, nil
 	}
-	content, err := deps.BlueprintContent(ec.Ctx, ec.ProjectDir, blueprintPath)
+	content, err := deps.BlueprintContent(ec.Ctx, ec.ProjectID, ec.ProjectDir, blueprintPath)
 	if err != nil || strings.TrimSpace(content) == "" {
 		return false, err
 	}

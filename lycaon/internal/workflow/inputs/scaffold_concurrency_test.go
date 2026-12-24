@@ -3,6 +3,7 @@ package inputs
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -36,7 +37,7 @@ func TestScaffoldWritersKeepEachOthersChanges(t *testing.T) {
 		"move": {want: moved, write: func(database db.Handle) error {
 			repositories, sessions := workflowpersistence.New(database), store.NewSQL(database)
 			repositories.Transactions.SetSessionPersistence(sessions.Sessions, sessions.Transcript)
-			_, err := repositories.Blueprints.RelocateBlueprintPath(t.Context(), testdbseed.DefaultProjectID, seeded, moved, func() error { return nil })
+			_, err := repositories.Blueprints.CommitMove(t.Context(), blueprint.Move{ProjectID: testdbseed.DefaultProjectID, From: seeded, To: moved})
 			return err
 		}},
 	}

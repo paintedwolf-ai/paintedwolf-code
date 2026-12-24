@@ -48,6 +48,23 @@ func (e *Boundary) SetReadPathPreflight(fn ReadPathPreflight) {
 	}
 }
 
+// PlanSettlement finishes an open move of a project's plan before a call can
+// use the project's files.
+type PlanSettlement func(ctx context.Context, projectID string) error
+
+func (e *Boundary) SetPlanSettlement(fn PlanSettlement) {
+	if e != nil {
+		e.settlePlans = fn
+	}
+}
+
+func (e *Boundary) settleProjectPlans(ctx context.Context, tc tools.ToolContext) error {
+	if e == nil || e.settlePlans == nil || tc.Identity.ProjectID == "" {
+		return nil
+	}
+	return e.settlePlans(ctx, tc.Identity.ProjectID)
+}
+
 // SessionReadPathOverlay returns the session tree's live protected-read leases.
 type SessionReadPathOverlay func(ctx context.Context, sessionID, parentSessionID string) []string
 

@@ -58,13 +58,13 @@ func ApplyPhaseOnEnter(ctx context.Context, req PhaseEnterRequest) (map[string]a
 	}
 	if def.HumanApproval != nil {
 		vars = runstate.StampHumanApprovalPhase(vars, def.HumanApproval, req.BlueprintPath)
-		projectDir := ""
+		projectID, projectDir := "", ""
 		if req.Sessions != nil && strings.TrimSpace(req.SessionID) != "" {
 			if sess, err := req.Sessions.Get(ctx, req.SessionID); err == nil && sess != nil {
-				projectDir = strings.TrimSpace(sess.WorkspacePath)
+				projectID, projectDir = sess.ProjectID, strings.TrimSpace(sess.WorkspacePath)
 			}
 		}
-		vars = RefreshHumanApprovalReady(ctx, req.Registry, def, vars, req.BlueprintPath, projectDir)
+		vars = RefreshHumanApprovalReady(ctx, req.Registry, def, vars, req.BlueprintPath, projectID, projectDir)
 	}
 	if def.ReviewLoop != nil && len(def.ReviewLoop.IfSpawnable) > 0 {
 		roster := append([]string(nil), def.ReviewLoop.IfSpawnable...)
@@ -84,7 +84,7 @@ func applyIntakeOnEnter(def workflowdef.PhaseDef, enter workflowdef.PhaseOnEnter
 	return applyMultiIntakeOnEnter(def, enter, phaseID, vars)
 }
 
-func RefreshHumanApprovalReady(ctx context.Context, reg *conditions.ConditionRegistry, def workflowdef.PhaseDef, vars map[string]any, blueprintPath, projectDir string) map[string]any {
+func RefreshHumanApprovalReady(ctx context.Context, reg *conditions.ConditionRegistry, def workflowdef.PhaseDef, vars map[string]any, blueprintPath, projectID, projectDir string) map[string]any {
 	cfg := def.HumanApproval
 	if cfg == nil {
 		return vars
@@ -98,6 +98,7 @@ func RefreshHumanApprovalReady(ctx context.Context, reg *conditions.ConditionReg
 		Phase:                      def.ID,
 		PhaseDeclaresHumanApproval: true,
 		BlueprintPath:              strings.TrimSpace(blueprintPath),
+		ProjectID:                  strings.TrimSpace(projectID),
 		ProjectDir:                 strings.TrimSpace(projectDir),
 	}
 	materialized, err := reg.Evaluate("blueprint_materialized", ec)
