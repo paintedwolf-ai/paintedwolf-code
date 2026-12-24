@@ -36,7 +36,7 @@ func (r *processTable) sessionSequence(sessionID string) *outputSequence {
 }
 
 func (r *Output) newBuffer(sessionID string) *RingBuffer {
-	return newSessionBuffer(r.ringBufferBytes, r.jobs.sessionSequence(sessionID), r.mono)
+	return newRingBuffer(r.ringBufferBytes, r.jobs.sessionSequence(sessionID), r.mono)
 }
 
 // OutputRow is one retained chunk. Offsets count source bytes, so they stay

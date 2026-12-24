@@ -239,59 +239,31 @@ func TestOutputRowsMissNothingWhileJobsWrite(t *testing.T) {
 	}
 }
 
-// Over generated writes, host text, eviction and time, activity dates the last
-// program write, and an armed reader hears only the first write it had not seen.
-func TestOutputActivityFollowsTheProgram(t *testing.T) {
+// Over generated writes, host text, eviction and time, a live job's last write
+// is the program's, whatever the buffer still retains.
+func TestLastWriteFollowsTheProgram(t *testing.T) {
 	for seed := range uint64(200) {
 		random := rand.New(rand.NewPCG(seed, 32))
 		now := time.Duration(0)
 		reg := outputRegistry(t, 16, func() time.Duration { return now })
 		proc := outputProcess(t, reg, "a")
-		var want OutputActivity
-		notified, expected, armed := 0, 0, false
+		var want *time.Duration
 		for range 40 {
-			switch random.IntN(5) {
+			switch random.IntN(4) {
 			case 0:
 				now += time.Duration(1+random.IntN(5)) * time.Second
 			case 1:
 				proc.buffer.AppendWithOrigin("stderr", []byte("host line\n"), true)
 			case 2, 3:
 				proc.buffer.Append("stdout", []byte("program line\n"))
-				want = OutputActivity{Writes: want.Writes + 1, LastAt: now}
-				if armed {
-					expected, armed = expected+1, false
-				}
-			case 4:
-				if armed {
-					continue
-				}
-				stale := OutputActivity{Writes: want.Writes + 1, LastAt: now}
-				if _, took, err := reg.Output.OnNextWrite("s1", "a", stale, func() { notified += 1000 }); err != nil || took {
-					t.Fatalf("seed %d: armed on activity the job never had: %v %v", seed, took, err)
-				}
-				seen, err := reg.Output.OutputActivity("s1", "a")
-				if err != nil {
-					t.Fatalf("read activity: %v", err)
-				}
-				cancel, took, err := reg.Output.OnNextWrite("s1", "a", seen, func() { notified++ })
-				if err != nil || !took {
-					t.Fatalf("seed %d: arm next write: %v %v", seed, took, err)
-				}
-				if armed = random.IntN(3) > 0; !armed {
-					cancel()
-				}
+				at := now
+				want = &at
 			}
 			reg.Output.publishStream(t.Context(), proc, "stdout", 0)
-			got, err := reg.Output.OutputActivity("s1", "a")
-			if err != nil || got != want {
-				t.Fatalf("seed %d: activity = %+v (%v), want %+v", seed, got, err, want)
-			}
-			if notified != expected {
-				t.Fatalf("seed %d: heard %d writes, want %d", seed, notified, expected)
-			}
-			live := reg.LiveRuns("s1")["a"].LastWrite
-			if (live != nil) != (want.Writes > 0) || live != nil && *live != want.LastAt {
-				t.Fatalf("seed %d: live last write = %v, want %+v", seed, live, want)
+			live, _ := reg.LiveRuns("s1")
+			got := live["a"].LastWrite
+			if (got == nil) != (want == nil) || got != nil && *got != *want {
+				t.Fatalf("seed %d: last write = %v, want %v", seed, got, want)
 			}
 		}
 	}

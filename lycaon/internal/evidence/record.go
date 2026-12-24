@@ -61,13 +61,6 @@ type Origin struct {
 	ProgramID string `json:",omitempty"`
 }
 
-// HoldsResult reports whether Body has everything the result said. The record
-// of a summary keeps only its task line.
-func (rec Record) HoldsResult() bool {
-	partial := rec.SourceTool == "summarize" && rec.Origin.Handle == ""
-	return len(rec.Body) > 0 && !rec.Truncated && !partial
-}
-
 // recordPaths holds the paths a record is indexed under.
 type recordPaths struct {
 	touched []string          // additional normalized paths for ByPath index

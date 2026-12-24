@@ -131,6 +131,8 @@ type EgressHost struct {
 	Attempts  int
 	// DialError is the latest upstream failure after policy allowed the dial.
 	DialError string `json:",omitempty"`
+	// Detection is the rule that held the connection for review, if one did.
+	Detection *EgressDetectionCitation `json:"-"`
 }
 
 // EgressDetectionCitation identifies the rule that held a connection.
@@ -418,7 +420,7 @@ func (b *egressBrokerT) forgetVerdictsLocked(scope string) {
 	}
 }
 
-func (b *egressBrokerT) observeEndpoint(token string, ep egressproxy.Endpoint, allowed bool) {
+func (b *egressBrokerT) observeEndpoint(token string, ep egressproxy.Endpoint, allowed bool, detection *EgressDetectionCitation) {
 	host := ep.Host
 	if token == "" || host == "" {
 		return
@@ -433,6 +435,9 @@ func (b *egressBrokerT) observeEndpoint(token string, ep egressproxy.Endpoint, a
 		h := &b.egress[token][i]
 		if sameEgressEndpoint(*h, ep) && h.Allowed == allowed {
 			h.Attempts++
+			if detection != nil {
+				h.Detection = detection
+			}
 			return
 		}
 	}
@@ -445,6 +450,7 @@ func (b *egressBrokerT) observeEndpoint(token string, ep egressproxy.Endpoint, a
 		Allowed:       allowed,
 		Inherited:     ep.Inherited,
 		Attempts:      1,
+		Detection:     detection,
 	}
 	if len(b.egress[token]) >= maxEgressEndpointsPerCommand {
 		if allowed {
@@ -568,8 +574,8 @@ func (b *egressBrokerT) decideEndpoint(ctx context.Context, token string, ep egr
 }
 
 func (b *egressBrokerT) decideEndpointDecision(ctx context.Context, token string, ep egressproxy.Endpoint) egressproxy.EndpointDecision {
-	decision := b.decideVerdictEndpoint(ctx, token, ep)
-	b.observeEndpoint(token, ep, decision.Allowed)
+	decision, detection := b.decideVerdictEndpoint(ctx, token, ep)
+	b.observeEndpoint(token, ep, decision.Allowed, detection)
 	b.mu.Lock()
 	cmd, attributed := b.tokens[token]
 	b.mu.Unlock()
@@ -612,30 +618,30 @@ func (b *egressBrokerT) decideAttributedEndpoint(ctx context.Context, cmd Egress
 	return b.askOrCache(ctx, cmd, true, cmd.EffectActionID(), ep, det)
 }
 
-func (b *egressBrokerT) decideVerdictEndpoint(ctx context.Context, token string, ep egressproxy.Endpoint) egressproxy.EndpointDecision {
+func (b *egressBrokerT) decideVerdictEndpoint(ctx context.Context, token string, ep egressproxy.Endpoint) (egressproxy.EndpointDecision, *EgressDetectionCitation) {
 	b.mu.Lock()
 	cmd, attributed := b.tokens[token]
 	b.mu.Unlock()
 	allow, decided, reason, rule, det := b.ruleOrPosture(ctx, cmd, ep, EgressOriginConfinedProxy)
 	if decided {
-		return egressproxy.EndpointDecision{Allowed: allow, Reason: reason}
+		return egressproxy.EndpointDecision{Allowed: allow, Reason: reason}, det
 	}
 	cmd.UserRule = rule
 	if attributed {
 		if allow, taken := b.actionVerdict(cmd, ep, det); taken {
 			if allow {
-				return egressproxy.EndpointDecision{Allowed: true}
+				return egressproxy.EndpointDecision{Allowed: true}, det
 			}
-			return egressproxy.EndpointDecision{Allowed: false, Reason: policycode.ApprovalDenied.String()}
+			return egressproxy.EndpointDecision{Allowed: false, Reason: policycode.ApprovalDenied.String()}, det
 		}
 	}
 	if b.askOrCache(ctx, cmd, attributed, token, ep, det) {
-		return egressproxy.EndpointDecision{Allowed: true}
+		return egressproxy.EndpointDecision{Allowed: true}, det
 	}
 	if !attributed {
-		return egressproxy.EndpointDecision{Allowed: false, Reason: "unattributed_posture_deny"}
+		return egressproxy.EndpointDecision{Allowed: false, Reason: "unattributed_posture_deny"}, det
 	}
-	return egressproxy.EndpointDecision{Allowed: false, Reason: policycode.ApprovalDenied.String()}
+	return egressproxy.EndpointDecision{Allowed: false, Reason: policycode.ApprovalDenied.String()}, det
 }
 
 // actionVerdict is a decision the host already took for this endpoint on the
