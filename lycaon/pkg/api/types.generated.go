@@ -562,7 +562,7 @@ type ApprovalConfigResponse struct {
 	FieldSources *ApprovalFieldSources `json:"field_sources,omitempty"`
 	// Present on project scope. Device-global effective values for the following-Settings summary when the project override is disabled.
 	Defaults *ApprovalDefaults `json:"defaults,omitempty"`
-	// Present on project scope. Parts of the project's approvals.yaml the host did not apply. Repository policy can only tighten, so an unreadable file or posture applies as strict with approvals on, and the project's settings cannot be saved until the file is fixed.
+	// Parts of the scope's approvals.yaml the host did not apply. On project scope, repository policy can only tighten, so an unreadable file or posture applies as strict with approvals on, and the project's settings cannot be saved until the file is fixed. On global scope, saved rules whose host pattern names no host; they stay in the file and do not stop a save.
 	Rejected []ApprovalOverlayRejectedRow `json:"rejected,omitempty"`
 }
 
