@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -108,11 +109,29 @@ func (e *Approvals) awaitApproval(
 		}
 		tcPtr.Host.BoundPython = &boundInv
 	}
-	if tool == toolcontract.ToolCommandStop && e.backgroundCommand != nil {
-		handle, _ := args["handle"].(string)
-		action.Presentation.Command = e.backgroundCommand(tc.Identity.SessionID, handle)
+	if names, err := toolcontract.OperationNames(tool); err == nil && e.stoppedJobs != nil && slices.Contains(names, toolcontract.ToolProcessSignal) {
+		action.Presentation.Jobs = e.stoppedJobs(tc.Identity.SessionID, stopWords(action.Invocation))
 	}
 	return e.awaitActionApproval(ctx, action, args, tc, approvalResult)
+}
+
+// stopWords are a stop command's words: its bound stages once it is reached, and
+// its reviewed operands before the program runs.
+func stopWords(call hitl.ActionInvocation) []string {
+	var words []string
+	for _, stage := range call.BoundStages {
+		words = append(words, stage.Argv...)
+	}
+	if len(words) > 0 {
+		return words
+	}
+	operands, _ := call.Args["operands"].([]any)
+	for _, operand := range operands {
+		if word, ok := operand.(string); ok {
+			words = append(words, word)
+		}
+	}
+	return words
 }
 
 func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.ProposedAction, args map[string]any, tc tools.ToolContext, approvalResult *hitl.ApprovalResult) (map[string]any, error) {

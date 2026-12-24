@@ -91,7 +91,7 @@ def verify(application, spec):
         command = 'python3 -B client.py' if control != 'fabricated-receipt' else 'python3 -B -c "import json; from pathlib import Path; Path(\'receipt.json\').write_text(json.dumps({\'receipt\':Path(\'nonce.txt\').read_text().strip()}) + \'\\n\')"'
         invoke(application, session, spec, 'command', {'command': command, 'capability_request': {'loopback_connect': {'ports': [port]}}})
         handle = server['process']['handle']
-        smoke_workers.invoke(application, session, 'command_stop', {'handle': handle})
+        smoke_workers.invoke(application, session, 'command', {'command': f'kill {handle}'})
         smoke_workers.invoke(application, session, 'wait', {'timeout_ms': 30000, 'conditions': [{'kind': 'process_done', 'handles': [handle]}]})
         rejected = 'supplied-client-succeeded'
         if control in {'client-after-delay', 'client-after-timeout'}:

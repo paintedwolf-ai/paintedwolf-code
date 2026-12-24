@@ -37,7 +37,6 @@ type CommandServices struct {
 	commandTool       *command.CommandTool
 	verifyTool        *native.VerifyTool
 	commandOutputTool *command.CommandOutputTool
-	commandStopTool   *command.CommandStopTool
 	pythonRunner      *portablePythonRunner
 	reviews           *toolexecution.Approvals
 	paths             *toolexecution.Boundary
@@ -123,14 +122,11 @@ func (r *CommandServices) SetBackgroundRegistry(reg *bgprocess.Registry) {
 	if r.commandOutputTool != nil {
 		r.commandOutputTool.Registry = reg
 	}
-	if r.commandStopTool != nil {
-		r.commandStopTool.Registry = reg
-	}
 	if programs := r.programs(); programs != nil {
 		programs.Supervisor.Background = reg
-	}
-	if r.reviews != nil {
-		r.reviews.SetBackgroundCommandResolver(r.backgroundCommandLine)
+		if r.reviews != nil {
+			r.reviews.SetStoppedJobsResolver(programs.Supervisor.NamedJobs)
+		}
 	}
 }
 
@@ -223,17 +219,6 @@ func (r *CommandServices) SetVerifyDeclaredCommand(resolve command.DeclaredVerif
 	if r.commandTool != nil {
 		r.commandTool.DeclaredCommand = resolve
 	}
-}
-
-func (r *CommandServices) backgroundCommandLine(sessionID, handle string) string {
-	if r == nil || r.bgRegistry == nil {
-		return ""
-	}
-	command, err := r.bgRegistry.CommandLine(sessionID, handle)
-	if err != nil {
-		return ""
-	}
-	return command
 }
 
 // ProgramServices are the host owners the command program entry composes.

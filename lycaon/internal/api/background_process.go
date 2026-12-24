@@ -50,7 +50,7 @@ func (s *Conversation) handleGetBackgroundProcessOutput(w http.ResponseWriter, r
 	httpio.WriteJSON(w, http.StatusOK, output)
 }
 
-// handleStopBackgroundProcess uses the same process registry as the command_stop tool.
+// handleStopBackgroundProcess uses the same process registry as kill.
 func (s *Conversation) handleStopBackgroundProcess(w http.ResponseWriter, r *http.Request) {
 	id, ok := s.requireBackgroundProcessSession(w, r)
 	if !ok {

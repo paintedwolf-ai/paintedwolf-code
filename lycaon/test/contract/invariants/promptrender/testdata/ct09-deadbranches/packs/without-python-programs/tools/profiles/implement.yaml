@@ -1,6 +1,7 @@
 id: implement
 description: Implementer with Portable Python command programs denied
 command_effects: [read_only, mutation, external_exec, network_egress]
+command_tokens: [session-owned-process-control]
 tools:
   code_rewrite: sticky
   survey_repo: sticky
@@ -47,7 +48,6 @@ tools:
   terminal_snapshot: true
   terminal_close: sticky
   command_output: sticky
-  command_stop: sticky
   held_result: true
   held_stop: true
   wait: sticky

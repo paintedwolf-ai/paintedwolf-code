@@ -1,6 +1,7 @@
 package surfacecatalog
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -183,7 +184,7 @@ func TestPublishingSurfaces(t *testing.T) {
 	}
 }
 
-func TestCommandSurfacesCanInspectAndStopContinuations(t *testing.T) {
+func TestCommandSurfacesCanInspectContinuations(t *testing.T) {
 	catalog, err := Load()
 	testutil.FailErr(t, "load command surfaces", err)
 	for _, id := range catalog.SurfaceIDs() {
@@ -192,10 +193,33 @@ func TestCommandSurfacesCanInspectAndStopContinuations(t *testing.T) {
 		if !contains(row.FloorTools(), "command") && !contains(row.LoadableTools(), "command") {
 			continue
 		}
-		for _, name := range []string{"command_output", "command_stop"} {
-			if !contains(row.FloorTools(), name) && !contains(row.LoadableTools(), name) {
-				t.Errorf("%s cannot access %s for a running program", id, name)
-			}
+		if !contains(row.FloorTools(), "command_output") && !contains(row.LoadableTools(), "command_output") {
+			t.Errorf("%s cannot read a running program's output", id)
+		}
+	}
+}
+
+// Every coordinator surface that runs commands lets the reader stop its own
+// jobs, whatever effect classes the surface withholds.
+func TestCommandSurfacesCanStopTheirJobs(t *testing.T) {
+	catalog, err := Load()
+	testutil.FailErr(t, "load command surfaces", err)
+	profile := toolcontract.AllCommandEffects() | toolcontract.AllCommandTokens()
+	language, err := toolcontract.LanguageV1()
+	testutil.FailErr(t, "load command language", err)
+	kill := slices.IndexFunc(language.Commands, func(spec toolcontract.CommandSpecification) bool { return spec.Name == "kill" })
+	stop, err := language.Commands[kill].Effects[0].CommandEffects(nil)
+	testutil.FailErr(t, "compile kill effects", err)
+	for _, id := range catalog.SurfaceIDs() {
+		row, err := catalog.Surface(id)
+		testutil.FailErr(t, "read command surface", err)
+		if !contains(row.FloorTools(), "command") && !contains(row.LoadableTools(), "command") {
+			continue
+		}
+		effects, err := RestrictCommandEffects(profile, id)
+		testutil.FailErr(t, "restrict "+id, err)
+		if !effects.Allows(stop) {
+			t.Errorf("%s cannot stop its own job: %v", id, effects.Names())
 		}
 	}
 }

@@ -21,9 +21,8 @@ func TestProcessOperationsAreNotCallableTools(t *testing.T) {
 	var cmd *command.CommandTool
 	var verify *native.VerifyTool
 	var output *command.CommandOutputTool
-	var stop *command.CommandStopTool
-	testutil.FailErr(t, "register command tools", registerCommandTools(reg, nil, sandbox.NewBoundary(sandbox.Config{}, nil), &cmd, &verify, &output, &stop))
-	for _, name := range []string{"process_list", "process_signal"} {
+	testutil.FailErr(t, "register command tools", registerCommandTools(reg, nil, sandbox.NewBoundary(sandbox.Config{}, nil), &cmd, &verify, &output))
+	for _, name := range []string{"process_list", "process_signal", "command_stop"} {
 		if _, found := reg.Definition(name); found {
 			t.Fatalf("command operation %s is callable", name)
 		}
@@ -31,7 +30,7 @@ func TestProcessOperationsAreNotCallableTools(t *testing.T) {
 }
 
 func TestCommandRegistrationRefusesUndeclaredToolAtCatalogBoundary(t *testing.T) {
-	names := []string{"command", "python", "verify", "command_output", "command_stop"}
+	names := []string{"command", "python", "verify", "command_output"}
 	for missing, name := range names {
 		t.Run(name, func(t *testing.T) {
 			entries := map[string]toolschema.Entry{}
@@ -45,8 +44,7 @@ func TestCommandRegistrationRefusesUndeclaredToolAtCatalogBoundary(t *testing.T)
 			var cmd *command.CommandTool
 			var verify *native.VerifyTool
 			var output *command.CommandOutputTool
-			var stop *command.CommandStopTool
-			if err := registerCommandTools(reg, nil, sandbox.NewBoundary(sandbox.Config{}, nil), &cmd, &verify, &output, &stop); err == nil {
+			if err := registerCommandTools(reg, nil, sandbox.NewBoundary(sandbox.Config{}, nil), &cmd, &verify, &output); err == nil {
 				t.Fatal("undeclared command tool registered")
 			}
 			if len(reg.List()) != missing {
@@ -98,8 +96,7 @@ func registerCommandTools(
 	commandTool **command.CommandTool,
 	verifyTool **native.VerifyTool,
 	commandOutputTool **command.CommandOutputTool,
-	commandStopTool **command.CommandStopTool,
 ) error {
 	var pyRunner *portablePythonRunner
-	return registerCommandToolsWithPython(reg, runner, boundary, nil, commandTool, verifyTool, commandOutputTool, commandStopTool, &pyRunner)
+	return registerCommandToolsWithPython(reg, runner, boundary, nil, commandTool, verifyTool, commandOutputTool, &pyRunner)
 }

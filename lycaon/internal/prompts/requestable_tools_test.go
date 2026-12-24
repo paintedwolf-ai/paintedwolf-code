@@ -28,7 +28,7 @@ func capabilityIDsOf(present map[string]bool) []string {
 }
 
 func TestRequestableCapabilitiesFollowLaunchersNotControls(t *testing.T) {
-	controls := []string{"command_output", "command_stop", "terminal_send", "terminal_read", "terminal_snapshot", "terminal_close"}
+	controls := []string{"command_output", "terminal_send", "terminal_read", "terminal_snapshot", "terminal_close"}
 	for _, tc := range []struct {
 		name      string
 		launchers []string

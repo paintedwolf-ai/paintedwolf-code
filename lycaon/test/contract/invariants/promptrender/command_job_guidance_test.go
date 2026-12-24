@@ -223,8 +223,8 @@ func TestCommandJobGuidanceFollowsOutputRouteAndWaitAdmission(t *testing.T) {
 			surface = "worker:" + rep.workerState.AgentID
 		}
 		runBlock := inject.RenderCommandJobsBlock(t.Context(), injR, rep.auth.Reader, rep.auth.Schemas["wait"], "sess-stop", fixedJobSnapshots(occRunning, jobClock), nil, jobClock, surface)
-		if got, want := len(parsedCallsForTool(s.Names, []string{runBlock}, "command_stop")) > 0, slices.Contains(rep.auth.Offered, "command_stop"); got != want {
-			t.Errorf("%s: command_stop call=%t, offered=%t", rep.label, got, want)
+		if got, want := strings.Contains(runBlock, "kill <handle>"), rep.auth.Reader.Facts()["token_session_owned_process_control"] == true; got != want {
+			t.Errorf("%s: stop call=%t, allowed=%t", rep.label, got, want)
 		}
 		heldBlock := inject.RenderCommandJobsBlock(t.Context(), injR, rep.auth.Reader, rep.auth.Schemas["wait"], "sess-held", nil, held, jobClock, surface)
 		if got, want := len(parsedCallsForTool(s.Names, []string{heldBlock}, "held_result")) > 0, slices.Contains(rep.auth.Offered, "held_result"); got != want {

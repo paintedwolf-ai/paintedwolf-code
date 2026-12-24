@@ -1,6 +1,7 @@
 id: implement
 description: Implementer whose commands may only read and reach the network, with a terminal snapshot and no recall
 command_effects: [read_only, network_egress]
+command_tokens: [session-owned-process-control]
 tools:
   survey_repo: sticky
   summarize: sticky
@@ -20,7 +21,6 @@ tools:
   skills_read: sticky
   terminal_snapshot: sticky
   command_output: sticky
-  command_stop: sticky
   held_result: true
   held_stop: true
   wait: sticky

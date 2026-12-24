@@ -39,6 +39,7 @@ operations:
   processes:
     - process_list
     - process_signal
+    - command_stop
   network:
     - http_request
 
@@ -87,6 +88,7 @@ multi_root:
   none:
     - process_list
     - process_signal
+    - command_stop
     - http_request
 
 requires_worker_branch:
@@ -178,6 +180,7 @@ families:
   processes:
     - process_list
     - process_signal
+    - command_stop
 
 grant_identity_neutral_args:
   grep:
@@ -254,6 +257,7 @@ session_scope:
 approval_reversibility:
   process_list: reversible
   process_signal: recoverable
+  command_stop: recoverable
   chmod: recoverable
   chown: recoverable
   copy: recoverable
@@ -292,6 +296,7 @@ approval_reversibility:
 owner:
   process_list: processes
   process_signal: processes
+  command_stop: processes
   chmod: filesystem
   chown: filesystem
   copy: filesystem
@@ -330,6 +335,7 @@ owner:
 batch_policy:
   process_list: serial
   process_signal: serial
+  command_stop: serial
   chmod: serial
   chown: serial
   copy: serial
@@ -368,6 +374,7 @@ batch_policy:
 lifecycle:
   process_list: read_only
   process_signal: effect_attempt
+  command_stop: ephemeral_control
   chmod: effect_attempt
   chown: effect_attempt
   copy: effect_attempt

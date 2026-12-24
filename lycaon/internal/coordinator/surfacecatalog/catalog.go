@@ -285,8 +285,8 @@ func CommandEffects(surfaceID string) (toolcontract.CommandEffects, error) {
 	return cat.CommandEffects(surfaceID)
 }
 
-// RestrictCommandEffects narrows profileEffects by the surface's declared
-// command effects when surfaceID is set.
+// RestrictCommandEffects narrows profileEffects to the surface's declared
+// effect classes when surfaceID is set; the profile's tokens stand.
 func RestrictCommandEffects(profileEffects toolcontract.CommandEffects, surfaceID string) (toolcontract.CommandEffects, error) {
 	if strings.TrimSpace(surfaceID) == "" {
 		return profileEffects, nil
@@ -295,7 +295,7 @@ func RestrictCommandEffects(profileEffects toolcontract.CommandEffects, surfaceI
 	if err != nil {
 		return 0, err
 	}
-	return profileEffects & restriction, nil
+	return profileEffects.RestrictClasses(restriction), nil
 }
 
 // AdmittedCommandEffects resolves the command effects admitted for profileID

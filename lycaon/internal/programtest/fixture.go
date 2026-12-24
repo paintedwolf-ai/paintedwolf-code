@@ -55,6 +55,9 @@ type Options struct {
 	Context     func(dir string, tc *tools.ToolContext)
 	Owners      func(OwnerPorts) func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error)
 	Tools       []string
+	// Effects are the profile's command effects and tokens; zero allows every
+	// token and every class but network egress.
+	Effects toolcontract.CommandEffects
 }
 
 // OwnerPorts are the fixture's shared dependencies for composed owners.
@@ -157,7 +160,11 @@ func New(t testing.TB, options Options) *Fixture {
 	}
 	classes, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec)
 	testutil.FailErr(t, "compile profile effects", err)
-	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"command": true, "verify": true, "summarize": true, "survey_repo": true, "code_rewrite": true, "wait": true}, WaitConditions: []string{"process_done"}, CommandEffects: classes}})
+	effects := options.Effects
+	if effects == 0 {
+		effects = classes | toolcontract.AllCommandTokens()
+	}
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"command": true, "verify": true, "summarize": true, "survey_repo": true, "code_rewrite": true, "wait": true}, WaitConditions: []string{"process_done"}, CommandEffects: effects}})
 	executor := toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(boundary), registry, "fixture")
 	owner := progress.NewSQLStore(database)
 	_, err = owner.Apply(context.Background(), session, progress.Mutation{

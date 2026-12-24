@@ -354,7 +354,7 @@ func (e *Executor) applyPreInvokePolicy(
 		}
 		return args, nil
 	}
-	// Process operations review their resolved instances inside the owner.
+	// A host process listing is reviewed inside its owner.
 	if toolcontract.IsClass(tool, toolcontract.ClassProcessControl) {
 		return args, nil
 	}

@@ -35,7 +35,6 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       process_running: true
-      can_command_stop: true
       can_command_output: true
       ordinary_write_paths:
         - /Users/person/.colima/default/colima.yaml

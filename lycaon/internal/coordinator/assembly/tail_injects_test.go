@@ -314,7 +314,6 @@ func configureCoordinatorTestProfiles(base []sandbox.ToolProfile, waitConds []st
 				clonedTools[k] = v
 			}
 			delete(clonedTools, "command_output")
-			delete(clonedTools, "command_stop")
 			profiles[i].Tools = clonedTools
 		}
 	}
@@ -343,8 +342,8 @@ func assertCommandJobsInjectMatchesTarget(
 		strings.Contains(liveBlock, "command_output(handle=") != wantPromoted {
 		t.Fatalf("rendered command_output mismatch vs targetOffered=%v:\n%s", targetOffered, liveBlock)
 	}
-	if strings.Contains(liveBlock, "command_stop(handle=") != slices.Contains(targetOffered, "command_stop") {
-		t.Fatalf("rendered command_stop mismatch vs targetOffered=%v:\n%s", targetOffered, liveBlock)
+	if strings.Contains(liveBlock, "kill <handle>") != slices.Contains(targetOffered, "command") {
+		t.Fatalf("rendered stop mismatch vs targetOffered=%v:\n%s", targetOffered, liveBlock)
 	}
 	wantWaitLine := slices.Contains(targetOffered, "wait") && inject.WaitSchemaAllowsProcessDone(targetWaitSchema)
 	if strings.Contains(liveBlock, `"kind":"process_done"`) != wantWaitLine {

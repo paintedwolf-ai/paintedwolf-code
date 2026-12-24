@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
@@ -210,41 +209,6 @@ func observeBackgroundOutput(
 		}
 	}
 	return commandOutputResult{commandOutput: out, SettledProcesses: settledProcesses, Network: network, Report: report.WithSandboxRefusals(refusals)}
-}
-
-type CommandStopTool struct {
-	Registry *bgprocess.Registry
-}
-
-func (t *CommandStopTool) Run(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-	if t.Registry == nil {
-		return "", fmt.Errorf("background registry not configured")
-	}
-	handle, _ := args["handle"].(string)
-	if handle == "" {
-		return "", &toolrejection.ToolReject{Code: policycode.BackgroundHandleRequired, Data: map[string]any{}}
-	}
-	subject, _ := t.Registry.CommandLine(tctx.Identity.SessionID, handle)
-	tctx.SetDisplaySubject(subject)
-	out, err := t.Registry.Lifecycle.Stop(tctx.Identity.SessionID, handle, bgprocess.TerminationStoppedByAgent)
-	if err != nil {
-		if errors.Is(err, bgprocess.ErrProcessNotFound) {
-			return "", missingCommandHandleReject(t.Registry, tctx.Identity.SessionID, handle)
-		}
-		return "", err
-	}
-	encoded, err := literaljson.Marshal(toolkit.ProcessStopResult{
-		Handle: handle, StopRequested: out.StopRequested, Running: out.Running, Liveness: out.Liveness, ExitCode: out.ExitCode,
-		TerminationReason: string(out.TerminationReason),
-	})
-	if err != nil {
-		return "", fmt.Errorf("command_stop encode: %w", err)
-	}
-	// The job's completion still delivers refusals this result does not show.
-	if out.ExitCode != nil {
-		t.Registry.ObserveStopResult(tctx.Identity.SessionID, handle)
-	}
-	return string(encoded), nil
 }
 
 // missingCommandHandleReject picks COMMAND_OUTPUT_NO_LIVE_JOB when nothing is running.

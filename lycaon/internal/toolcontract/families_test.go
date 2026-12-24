@@ -83,7 +83,7 @@ func TestAppendImpliedAddsWaitForLiveCommand(t *testing.T) {
 	for _, name := range got {
 		found[name] = true
 	}
-	for _, name := range []string{"command_output", "command_stop", "wait"} {
+	for _, name := range []string{"command_output", "wait"} {
 		if !found[name] {
 			t.Fatalf("implied command controls missing %s: %v", name, got)
 		}

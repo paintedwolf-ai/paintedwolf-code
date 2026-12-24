@@ -26,7 +26,8 @@ type ToolProfile struct {
 	WriteGlobs      []string
 	WaitConditions  []string
 	WatchConditions []string
-	CommandEffects  toolcontract.CommandEffects
+	// CommandEffects holds the effect classes and the tokens the profile allows.
+	CommandEffects toolcontract.CommandEffects
 	// MergeReconcileWrites lets the profile write the paths an overlay
 	// promotion registered as conflicts for its session, outside WriteGlobs.
 	MergeReconcileWrites bool
@@ -128,6 +129,7 @@ type toolProfileFile struct {
 	WaitConditions       []string                          `yaml:"wait_conditions"`
 	WatchConditions      []string                          `yaml:"watch_conditions"`
 	CommandEffects       []toolcontract.CommandEffectClass `yaml:"command_effects"`
+	CommandTokens        []toolcontract.CommandToken       `yaml:"command_tokens"`
 	MergeReconcileWrites bool                              `yaml:"merge_reconcile_writes"`
 	Records              []recordrelations.Kind            `yaml:"records"`
 	CommandScope         recordrelations.CommandScope      `yaml:"command_scope"`
@@ -146,6 +148,13 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 	effects, err := toolcontract.NewCommandEffects(raw.CommandEffects...)
 	if err != nil {
 		return ToolProfile{}, fmt.Errorf("profile %q command effects: %w", raw.ID, err)
+	}
+	tokens, err := toolcontract.NewCommandTokens(raw.CommandTokens...)
+	if err != nil {
+		return ToolProfile{}, fmt.Errorf("profile %q command tokens: %w", raw.ID, err)
+	}
+	if tokens != 0 && effects == 0 {
+		return ToolProfile{}, fmt.Errorf("profile %q allows command tokens but declares no command_effects", raw.ID)
 	}
 	readGlobs, writeGlobs, err := resolveProfileScopes(raw, scopes)
 	if err != nil {
@@ -203,7 +212,7 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 		WriteGlobs:           writeGlobs,
 		WaitConditions:       append([]string(nil), raw.WaitConditions...),
 		WatchConditions:      append([]string(nil), raw.WatchConditions...),
-		CommandEffects:       effects,
+		CommandEffects:       effects | tokens,
 		MergeReconcileWrites: raw.MergeReconcileWrites,
 		Records:              records,
 		CommandScope:         raw.CommandScope,

@@ -30,8 +30,10 @@ type ProgramSurface struct {
 	table     *frozenProgramTable
 }
 
-func (s ProgramSurface) effectNotAllowedCode() policycode.Code {
-	if s.profile == toolcontract.CoordinatorProfileID && surfacecatalog.ExecutionMode(s.surfaceID) == surfacecatalog.ExecutionModeOrchestrate {
+// effectNotAllowedCode names a refusal of effects: a coordinating surface's own
+// code when it withholds an effect class, not when the profile lacks a token.
+func (s ProgramSurface) effectNotAllowedCode(effects toolcontract.CommandEffects) policycode.Code {
+	if len((effects&^s.allowed).Classes()) > 0 && s.profile == toolcontract.CoordinatorProfileID && surfacecatalog.ExecutionMode(s.surfaceID) == surfacecatalog.ExecutionModeOrchestrate {
 		return policycode.CoordinatorOrchestrateWriteDenied
 	}
 	return policycode.CommandEffectNotAllowed
@@ -42,10 +44,11 @@ func (s ProgramSurface) Effects() toolcontract.CommandEffects {
 	return s.allowed
 }
 
-// ReadOnly retains the subset of the surface permitted to inspect sources.
+// ReadOnly retains the subset of the surface permitted to inspect sources and
+// use the profile's tokens.
 func (s ProgramSurface) ReadOnly() ProgramSurface {
 	read, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
-	s.allowed &= read
+	s.allowed = s.allowed.RestrictClasses(read)
 	return s
 }
 
@@ -90,7 +93,7 @@ func (s ProgramSurface) ValidateOperation(bound toolcontract.BoundOperation) err
 		return s.boundEffectReject(policycode.CommandOperationNotAllowed, facts, invocation, bound)
 	}
 	if !s.allowed.Allows(bound.Effects()) {
-		return s.boundEffectReject(s.effectNotAllowedCode(), facts, invocation, bound)
+		return s.boundEffectReject(s.effectNotAllowedCode(bound.Effects()), facts, invocation, bound)
 	}
 	return nil
 }
@@ -326,7 +329,7 @@ func (s ProgramSurface) ValidateBound(definition toolcontract.OperationDefinitio
 	if s.allowed.Allows(bound.Effects()) {
 		return nil
 	}
-	return s.boundEffectReject(s.effectNotAllowedCode(), facts, invocation, bound)
+	return s.boundEffectReject(s.effectNotAllowedCode(bound.Effects()), facts, invocation, bound)
 }
 
 func (s ProgramSurface) boundEffectReject(code policycode.Code, facts toolcontract.OperationFacts, invocation toolcontract.OperationInvocation, bound toolcontract.BoundOperation) *toolrejection.ToolReject {
@@ -346,11 +349,7 @@ func (s ProgramSurface) boundEffectReject(code policycode.Code, facts toolcontra
 		rejected.Data["mode"] = mode
 	}
 	denied := bound.Effects() &^ s.allowed
-	if classes := denied.Classes(); len(classes) > 0 {
-		names := make([]string, len(classes))
-		for i, c := range classes {
-			names[i] = string(c)
-		}
+	if names := denied.Names(); len(names) > 0 {
 		rejected.Data["class"] = strings.Join(names, ", ")
 	}
 	if bound.Publication() == toolcontract.RedirectPublication {

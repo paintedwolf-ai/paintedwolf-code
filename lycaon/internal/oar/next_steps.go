@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/conditions"
@@ -63,7 +64,8 @@ type NextStep struct {
 	// word the host already quoted, such as a database operand; it is shown
 	// verbatim so its variable expands.
 	Operands []int `yaml:"operands,omitempty"`
-	// Pick maps dotted argument paths to list facts; the reader needs one entry.
+	// Pick maps dotted argument paths, or a Program's word positions, to list
+	// facts; the reader needs one entry.
 	Pick map[string]string `yaml:"pick,omitempty"`
 	// Complete says Args is the whole call rather than a shape to finish.
 	Complete bool `yaml:"complete,omitempty"`
@@ -148,8 +150,13 @@ func (l *Loader) validateNextStep(step NextStep, known map[string]bool, selector
 		return err
 	}
 	if len(step.Program) > 0 {
-		if step.Tool != "" || len(step.Args) > 0 || len(step.Pick) > 0 {
-			return fmt.Errorf("%s: program stands alone; it cannot combine with tool, args or pick", where)
+		if step.Tool != "" || len(step.Args) > 0 {
+			return fmt.Errorf("%s: program stands alone; it cannot combine with tool or args", where)
+		}
+		for position := range step.Pick {
+			if i, err := strconv.Atoi(position); err != nil || i < 1 || i >= len(step.Program) {
+				return fmt.Errorf("%s: pick %q is not a word position of the program", where, position)
+			}
 		}
 		if !nativeProgramKnown(step.Program[0]) {
 			return fmt.Errorf("%s: %q is not a native program", where, step.Program[0])
@@ -241,7 +248,7 @@ func checkStepSayBindings(say, where string) error {
 // tool that will receive it. Schemas the host did not load skip the check; the
 // production catalog view always loads them.
 func (l *Loader) checkStepArgPaths(step NextStep, selectors []string, where string) error {
-	if l.toolSchemas == nil {
+	if l.toolSchemas == nil || len(step.Program) > 0 {
 		return nil
 	}
 	paths := make([]string, 0, len(step.Args)+len(step.Pick))
@@ -636,6 +643,12 @@ func stepCall(step NextStep, gc *GuardContext, facts map[string]any) (toolreach.
 		words, ok := renderProgramWords(step.Program, facts)
 		if !ok {
 			return toolreach.Call{}, false
+		}
+		for position, fact := range step.Pick {
+			i, err := strconv.Atoi(position)
+			if value, ok := firstListValue(facts[fact]); err == nil && ok {
+				words[i] = fmt.Sprint(value)
+			}
 		}
 		call, ok := toolreach.ProgramCallWithOperands(words, step.Operands)
 		if !ok {
