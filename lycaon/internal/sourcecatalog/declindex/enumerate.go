@@ -117,11 +117,10 @@ func (m *Manager) Enumerate(ctx context.Context, key string, req Query) (Declara
 	if m == nil {
 		return DeclarationResult{}, errors.New("sourcecatalog: tree stores unavailable")
 	}
-	extractor := req.Extractor
-	if extractor == nil {
-		extractor = m.DefaultExtractor()
+	if req.Extractor == nil {
+		req.Extractor = m.DefaultExtractor()
 	}
-	if extractor == nil {
+	if req.Extractor == nil {
 		return DeclarationResult{}, errors.New("sourcecatalog: declaration extractor is required")
 	}
 	store, err := m.StoreFor(Tree{Key: key, ProjectID: req.ProjectID, RootID: req.RootID, RootPath: req.RootPath, Within: req.Within})
@@ -132,15 +131,15 @@ func (m *Manager) Enumerate(ctx context.Context, key string, req Query) (Declara
 		return DeclarationResult{}, pagedview.ErrExpired
 	}
 
-	parserVersion := extractor.ParserVersion()
+	parserVersion := req.Extractor.ParserVersion()
 	if res, stop := checkWarmOnlyEarly(store, req, parserVersion); stop {
 		return res, nil
 	}
 
-	return m.enumerateStore(ctx, store, req, extractor, parserVersion)
+	return m.enumerateStore(ctx, store, req, parserVersion)
 }
 
-func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, extractor DeclarationExtractor, parserVersion string) (DeclarationResult, error) {
+func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, parserVersion string) (DeclarationResult, error) {
 	db, meta, releaseDB, err := store.acquireDB(ctx, parserVersion)
 	if err != nil {
 		return DeclarationResult{}, err
@@ -166,7 +165,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 
 	proof := currentProof(ctx, req, cleanIdx)
 	if seq, ok := store.matchesCoverage(proof, meta, req); ok {
-		res, err := finalizeResult(ctx, db, store, req, extractor, parserVersion, reconciled{revision: meta.revision}, meta.totalFiles, nil, nil, true, admit)
+		res, err := finalizeResult(ctx, db, store, req, parserVersion, reconciled{revision: meta.revision}, meta.totalFiles, nil, nil, true, admit)
 		if err != nil {
 			return res, err
 		}
@@ -262,7 +261,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	state := reconciled{revision: meta.revision, incomplete: discoveryIncomplete, reasons: incompleteReasons}
 	var scan scanFiles
 	state, scan, err = m.reconcileStore(
-		ctx, db, store, osRoot, opener, req, extractor, parserVersion,
+		ctx, db, store, osRoot, opener, req, parserVersion,
 		admit, catalogClean, restrictedCaller,
 		broadFiles, broadSet, admittedSet, state,
 	)
@@ -285,7 +284,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	var res DeclarationResult
 	for {
 		res, err = finalizeResult(
-			ctx, db, store, req, extractor, parserVersion, state, len(broadFiles),
+			ctx, db, store, req, parserVersion, state, len(broadFiles),
 			admittedSet, discoveryErrors, false, admit,
 		)
 		if !errors.Is(err, filefacts.ErrUnread) {
@@ -384,7 +383,6 @@ func (m *Manager) reconcileStore(
 	osRoot *os.Root,
 	opener *rootFileOpener,
 	req Query,
-	extractor DeclarationExtractor,
 	parserVersion string,
 	admit admission,
 	catalogClean bool,
@@ -445,7 +443,7 @@ func (m *Manager) reconcileStore(
 		}
 		scanned, rev, pubErrs, pubReasons, err := scanBatches(
 			ctx, m, store, db, rows, admit, parserVersion, scanGen, fresh,
-			extractor, files, batchSize, req.BackgroundWarm,
+			req.Extractor, files, batchSize, req.BackgroundWarm,
 		)
 		fresh = false
 		state.scanned += scanned
@@ -586,7 +584,6 @@ func finalizeResult(
 	db *sql.DB,
 	store *Store,
 	req Query,
-	extractor DeclarationExtractor,
 	parserVersion string,
 	state reconciled,
 	metaTotalFiles int,
@@ -654,7 +651,7 @@ func finalizeResult(
 		return !old && admit.file(relPath)
 	}
 	if req.facts.read != nil {
-		return result, readFacts(ctx, db, req.facts, extractor, state.incomplete || len(discoveryErrors) > 0, func(relPath string) bool {
+		return result, readFacts(ctx, db, req.facts, req.Extractor, state.incomplete || len(discoveryErrors) > 0, func(relPath string) bool {
 			_, listed := admittedSet[relPath]
 			return (admittedSet == nil || listed) && keep(relPath)
 		}, admit.file)
