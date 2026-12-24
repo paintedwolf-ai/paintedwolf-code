@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"modernc.org/sqlite"
@@ -18,46 +19,61 @@ type scope struct {
 	saved  map[Object]bool // the user's tables and views; true for a view
 }
 
-func (a Policy) scope(c *sql.Conn) (s scope, err error) {
-	s = scope{policy: a, order: []string{"temp"}, saved: map[Object]bool{}}
-	rows, err := c.QueryContext(context.Background(), "SELECT name FROM pragma_database_list ORDER BY seq")
+func (a Policy) scope(ctx context.Context, c *sql.Conn) (scope, error) {
+	s := scope{policy: a, order: []string{"temp"}, saved: map[Object]bool{}}
+	attached, err := attachedSchemas(ctx, c)
 	if err != nil {
 		return s, err
 	}
-	for rows.Next() {
-		var alias string
-		if err := rows.Scan(&alias); err != nil {
-			return s, errors.Join(err, rows.Close())
-		}
-		if alias = Fold(alias); alias != "temp" && alias != schema.CatalogSchema && a.Schemas[alias] {
+	for _, alias := range attached {
+		if alias != "temp" && alias != schema.CatalogSchema && a.Schemas[alias] {
 			s.order = append(s.order, alias)
 		}
 	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return s, err
-	}
 	for _, alias := range s.order {
-		if err := s.load(c, alias); err != nil {
+		if err := s.load(ctx, c, alias); err != nil {
 			return s, err
 		}
 	}
 	return s, nil
 }
 
-func (s scope) load(c *sql.Conn, alias string) error {
-	rows, err := c.QueryContext(context.Background(), `SELECT name, type='view' FROM "`+alias+`".sqlite_schema WHERE type IN ('table','view')`)
+func attachedSchemas(ctx context.Context, c *sql.Conn) (aliases []string, err error) {
+	rows, err := c.QueryContext(ctx, "SELECT name FROM pragma_database_list ORDER BY seq")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	for rows.Next() {
+		var alias string
+		if err := rows.Scan(&alias); err != nil {
+			return nil, err
+		}
+		aliases = append(aliases, Fold(alias))
+	}
+	return aliases, rows.Err()
+}
+
+func (s scope) load(ctx context.Context, c *sql.Conn, alias string) (err error) {
+	// #nosec G202 -- the alias is one of the connection's own schemas, quoted.
+	rows, err := c.QueryContext(ctx, `SELECT name, type FROM "`+strings.ReplaceAll(alias, `"`, `""`)+`".sqlite_schema`)
 	if err != nil {
 		return err
 	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
 	for rows.Next() {
-		var name string
-		var view bool
-		if err := rows.Scan(&name, &view); err != nil {
-			return errors.Join(err, rows.Close())
+		var name, kind string
+		if err := rows.Scan(&name, &kind); err != nil {
+			return err
 		}
-		s.saved[Object{alias, Fold(name)}] = view
+		switch kind {
+		case "table":
+			s.saved[Object{alias, Fold(name)}] = false
+		case "view":
+			s.saved[Object{alias, Fold(name)}] = true
+		}
 	}
-	return errors.Join(rows.Err(), rows.Close())
+	return rows.Err()
 }
 
 func (s scope) holds(alias, name string) bool {
@@ -79,8 +95,8 @@ func (s scope) find(name string) string {
 }
 
 // Holder returns the schema that an unqualified name means, or "".
-func (a Policy) Holder(c *sql.Conn, name string) (string, error) {
-	s, err := a.scope(c)
+func (a Policy) Holder(ctx context.Context, c *sql.Conn, name string) (string, error) {
+	s, err := a.scope(ctx, c)
 	if err != nil {
 		return "", err
 	}
@@ -91,11 +107,11 @@ func (a Policy) Holder(c *sql.Conn, name string) (string, error) {
 // as those of count(*), under the schema that each name means. A saved view
 // means its own schema. A common table expression inside a view hides which view
 // it is in, so the name then also counts for the schema of every view read.
-func (a Policy) readUnqualified(c *sql.Conn, p *Plan, reads []Action) error {
+func (a Policy) readUnqualified(ctx context.Context, c *sql.Conn, p *Plan, reads []Action) error {
 	if len(reads) == 0 {
 		return nil
 	}
-	s, err := a.scope(c)
+	s, err := a.scope(ctx, c)
 	if err != nil {
 		return err
 	}
