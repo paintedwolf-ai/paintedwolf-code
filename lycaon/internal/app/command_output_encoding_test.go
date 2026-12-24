@@ -178,6 +178,7 @@ func TestCommandsReadAndExtendUnsavedTextAsItsSavedFile(t *testing.T) {
 
 // What cat shows of an open file is a read, so the agent may edit the file, and
 // the lines it leaves keep their endings. No line end is added to the last one.
+// UTF-16 is shown as the text it holds, UTF-8 also as its bytes.
 func TestAFileShownByACommandCanBeEdited(t *testing.T) {
 	limits, err := toolcontract.CatalogProgramMemoryLimits()
 	testutil.FailErr(t, "limits", err)
@@ -190,20 +191,33 @@ func TestAFileShownByACommandCanBeEdited(t *testing.T) {
 						f.personReplaces(t, "a.txt", "two", "TWO")
 						text = strings.Replace(text, "two", "TWO", 1)
 					}
-					shown, err := f.revisions.CaptureBytes(t.Context(), f.tctx, "a.txt", 1<<20)
-					testutil.FailErr(t, "show the file", err)
-					defer shown.Close()
-					if string(shown.Bytes) != string(testutil.EncodeTextFixture(t, text, encoding)) {
-						t.Fatalf("shown as %q", shown.Bytes)
+					shown, revision := []byte(text), toolcontract.ExecutionRevision{}
+					if encoding == textfile.UTF16LEBOM || encoding == textfile.UTF16BEBOM {
+						source, err := f.revisions.CaptureSource(t.Context(), f.tctx, "a.txt")
+						testutil.FailErr(t, "show the text", err)
+						defer source.Close()
+						if source.Content != text {
+							t.Fatalf("shown as %q", source.Content)
+						}
+						revision = source.Revision
+					} else {
+						source, err := f.revisions.CaptureBytes(t.Context(), f.tctx, "a.txt", 1<<20)
+						testutil.FailErr(t, "show the bytes", err)
+						defer source.Close()
+						shown = testutil.EncodeTextFixture(t, text, encoding)
+						if string(source.Bytes) != string(shown) {
+							t.Fatalf("shown as %q", source.Bytes)
+						}
+						revision = source.Revision
 					}
-					pin, ok := shown.Revision.SourcePin()
+					pin, ok := revision.SourcePin()
 					if !ok {
 						t.Fatal("what was shown has no source")
 					}
 					memory, err := toolcontract.NewProgramMemory(limits)
 					testutil.FailErr(t, "memory", err)
-					size := int64(len(shown.Bytes))
-					tools.RememberCommandSourceDelivery(t.Context(), f.tctx, memory, toolcontract.StreamSourceMapping{Source: pin, SourceEndByte: size, OutputEndByte: size}, shown.Bytes)
+					size := int64(len(shown))
+					tools.RememberCommandSourceDelivery(t.Context(), f.tctx, memory, toolcontract.StreamSourceMapping{Source: pin, SourceEndByte: size, OutputEndByte: size}, shown)
 					edited := strings.ReplaceAll(strings.Replace(text, "one", "ONE", 1), "\r\n", "\n")
 					_, err = f.write.Run(t.Context(), map[string]any{"path": "a.txt", "content": edited}, f.tctx)
 					testutil.FailErr(t, "edit what was shown", err)

@@ -1,6 +1,7 @@
 package native
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -156,7 +157,7 @@ func (f *fakeEditorDocuments) DraftFile(_ context.Context, _, documentID string,
 	for _, doc := range f.docs {
 		if doc.ID == documentID && (revision == 0 || doc.Revision == revision) {
 			content := textfile.SerializeEOL(doc.Text, doc.EOL)
-			raw, err := textfile.EncodeBounded(content, doc.Encoding, textfile.LimitsForRaw(readcaps.MaxFileBytes))
+			raw, err := textfile.EncodeBounded(content, cmp.Or(doc.Encoding, textfile.UTF8), textfile.LimitsForRaw(readcaps.MaxFileBytes))
 			return tools.EditorDraftFile{Document: *doc, Content: content, Bytes: raw}, err
 		}
 	}
