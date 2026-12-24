@@ -106,46 +106,10 @@ func writeLostResults(t *testing.T, steps []scriptStep, facts map[string]any) []
 }
 
 // Following a stop saves exactly what the uninterrupted script would have:
-// no write is skipped and none is repeated, wherever the script failed.
+// no write is skipped and none is repeated, wherever the script failed. Every
+// run has a table of its own, and one database holds at most 256 objects.
 func TestDatabaseStopContinuesWithoutSkippingOrRepeatingAWrite(t *testing.T) {
-	n := newNamespaceFixture(t)
-	n.setMode(t, api.SessionModeAgent)
-	call := func(steps []scriptStep, inline bool, table string) command.ProgramOutcome {
-		t.Helper()
-		end := ";\n"
-		if inline {
-			end = "; "
-		}
-		var script strings.Builder
-		for _, step := range steps {
-			script.WriteString(strings.ReplaceAll(step.text, "kept", table))
-			if strings.HasPrefix(step.text, ".") {
-				script.WriteString("\n")
-				continue
-			}
-			script.WriteString(end)
-		}
-		raw, err := n.f.Call(t, n.ctx, "sqlite3 \"$db/django.db\" <<'SQL'\n"+script.String()+"\nSQL")
-		testutil.FailErr(t, "call", err)
-		var out command.ProgramOutcome
-		testutil.FailErr(t, "decode", json.Unmarshal([]byte(raw), &out))
-		return out
-	}
-	saved := func(table string) string {
-		t.Helper()
-		out := call([]scriptStep{{text: "SELECT group_concat(i) FROM (SELECT i FROM kept ORDER BY rowid)"}}, false, table)
-		if out.Status != 0 {
-			t.Fatalf("read %s: %+v", table, out)
-		}
-		return strings.TrimSpace(out.Stdout)
-	}
 	const attached, temporary, parameter = "database_lost_attachments", "database_lost_temporary", "database_lost_parameters"
-	if out := call([]scriptStep{{text: "CREATE TABLE seeds(i)"}, {text: "INSERT INTO seeds VALUES(31)"}}, false, "kept"); out.Status != 0 {
-		t.Fatalf("seed %+v", out)
-	}
-	if raw, err := n.f.Call(t, n.ctx, `sqlite3 "$db/peer.db" "CREATE TABLE facts(i); INSERT INTO facts VALUES(41)"`); err != nil || strings.Contains(raw, "COMMAND_DATABASE") {
-		t.Fatalf("seed peer %s %v", raw, err)
-	}
 	insert := func(v int) scriptStep { return scriptStep{text: fmt.Sprintf("INSERT INTO kept VALUES(%d)", v)} }
 	begin, commit := scriptStep{text: "BEGIN"}, scriptStep{text: "COMMIT"}
 	scripts := map[string][]scriptStep{
@@ -168,65 +132,104 @@ func TestDatabaseStopContinuesWithoutSkippingOrRepeatingAWrite(t *testing.T) {
 	scripts["temporary from saved"] = []scriptStep{insert(1), insert(2), {text: "CREATE TEMP TABLE held AS SELECT i FROM kept", carries: temporary}, insert(7), {text: "INSERT INTO kept SELECT i+10 FROM held"}, begin, {text: "INSERT INTO held SELECT i FROM kept", carries: temporary}, {text: "INSERT INTO kept SELECT i+20 FROM held"}, commit, insert(3)}
 	scripts["temporary first"] = []scriptStep{{text: "CREATE TEMP TABLE held(i)", carries: temporary}, {text: "INSERT INTO held SELECT i FROM seeds", carries: temporary}, {text: "INSERT INTO kept SELECT i FROM held"}, {text: "DROP TABLE held", carries: temporary}, insert(1), insert(2)}
 	scripts["backquotes"] = []scriptStep{insert(1), {text: "INSERT INTO kept SELECT length('``')"}, {text: "INSERT INTO kept SELECT length('`')"}, insert(2)}
-	table := 0
-	prepare := func() string {
-		t.Helper()
-		table++
-		name := fmt.Sprintf("kept%d", table)
-		if out := call([]scriptStep{{text: "CREATE TABLE kept(i)"}}, false, name); out.Status != 0 {
-			t.Fatalf("prepare %s: %+v %+v", name, out, out.Refusal)
-		}
-		return name
-	}
 	for name, steps := range scripts {
-		for _, inline := range []bool{false, true} {
-			if inline && name == "dot commands" {
-				continue
+		t.Run(name, func(t *testing.T) {
+			n := newNamespaceFixture(t)
+			n.setMode(t, api.SessionModeAgent)
+			call := func(steps []scriptStep, inline bool, table string) command.ProgramOutcome {
+				t.Helper()
+				end := ";\n"
+				if inline {
+					end = "; "
+				}
+				var script strings.Builder
+				for _, step := range steps {
+					script.WriteString(strings.ReplaceAll(step.text, "kept", table))
+					if strings.HasPrefix(step.text, ".") {
+						script.WriteString("\n")
+						continue
+					}
+					script.WriteString(end)
+				}
+				raw, err := n.f.Call(t, n.ctx, "sqlite3 \"$db/django.db\" <<'SQL'\n"+script.String()+"\nSQL")
+				testutil.FailErr(t, "call", err)
+				var out command.ProgramOutcome
+				testutil.FailErr(t, "decode", json.Unmarshal([]byte(raw), &out))
+				return out
 			}
-			whole := prepare()
-			if out := call(steps, inline, whole); out.Status != 0 {
-				t.Fatalf("%s: uninterrupted %+v", name, out)
+			saved := func(table string) string {
+				t.Helper()
+				out := call([]scriptStep{{text: "SELECT group_concat(i) FROM (SELECT i FROM kept ORDER BY rowid)"}}, false, table)
+				if out.Status != 0 {
+					t.Fatalf("read %s: %+v", table, out)
+				}
+				return strings.TrimSpace(out.Stdout)
 			}
-			want := saved(whole)
-			for at := range len(steps) + 1 {
-				broken := slices.Insert(slices.Clone(steps), at, scriptStep{text: missing})
-				lines, line := make([]int, len(broken)), 1
-				for i := range broken {
-					lines[i] = line
-					if !inline {
-						line++
+			if out := call([]scriptStep{{text: "CREATE TABLE seeds(i)"}, {text: "INSERT INTO seeds VALUES(31)"}}, false, "kept"); out.Status != 0 {
+				t.Fatalf("seed %+v", out)
+			}
+			if raw, err := n.f.Call(t, n.ctx, `sqlite3 "$db/peer.db" "CREATE TABLE facts(i); INSERT INTO facts VALUES(41)"`); err != nil || strings.Contains(raw, "COMMAND_DATABASE") {
+				t.Fatalf("seed peer %s %v", raw, err)
+			}
+			table := 0
+			prepare := func() string {
+				t.Helper()
+				table++
+				name := fmt.Sprintf("kept%d", table)
+				if out := call([]scriptStep{{text: "CREATE TABLE kept(i)"}}, false, name); out.Status != 0 {
+					t.Fatalf("prepare %s: %+v %+v", name, out, out.Refusal)
+				}
+				return name
+			}
+			for _, inline := range []bool{false, true} {
+				if inline && name == "dot commands" {
+					continue
+				}
+				whole := prepare()
+				if out := call(steps, inline, whole); out.Status != 0 {
+					t.Fatalf("%s: uninterrupted %+v", name, out)
+				}
+				want := saved(whole)
+				for at := range len(steps) + 1 {
+					broken := slices.Insert(slices.Clone(steps), at, scriptStep{text: missing})
+					lines, line := make([]int, len(broken)), 1
+					for i := range broken {
+						lines[i] = line
+						if !inline {
+							line++
+						}
 					}
-				}
-				target := prepare()
-				out := call(broken, inline, target)
-				if out.Refusal == nil {
-					t.Fatalf("%s inline=%t at %d: %+v", name, inline, at, out)
-				}
-				for i := range broken {
-					broken[i].text = strings.ReplaceAll(broken[i].text, "kept", target)
-				}
-				rest, kept := continueScript(t, broken, lines, out.Refusal.Details)
-				rest = slices.DeleteFunc(rest, func(s scriptStep) bool { return s.text == missing })
-				if len(rest) > 0 {
-					if again := call(rest, inline, "kept"); again.Status != 0 {
-						t.Errorf("%s inline=%t at %d: continuation %+v %+v", name, inline, at, again, again.Refusal)
+					target := prepare()
+					out := call(broken, inline, target)
+					if out.Refusal == nil {
+						t.Fatalf("%s inline=%t at %d: %+v", name, inline, at, out)
 					}
-				}
-				want := want
-				if kept < len(broken) {
-					if kept > at {
-						kept--
+					for i := range broken {
+						broken[i].text = strings.ReplaceAll(broken[i].text, "kept", target)
 					}
-					partial := prepare()
-					if out := call(steps[:kept], inline, partial); out.Status != 0 {
-						t.Fatalf("%s: first %d statements %+v", name, kept, out)
+					rest, kept := continueScript(t, broken, lines, out.Refusal.Details)
+					rest = slices.DeleteFunc(rest, func(s scriptStep) bool { return s.text == missing })
+					if len(rest) > 0 {
+						if again := call(rest, inline, "kept"); again.Status != 0 {
+							t.Errorf("%s inline=%t at %d: continuation %+v %+v", name, inline, at, again, again.Refusal)
+						}
 					}
-					want = saved(partial)
-				}
-				if got := saved(target); got != want {
-					t.Errorf("%s inline=%t at %d: saved %q, want %q; facts %v", name, inline, at, got, want, out.Refusal.Details)
+					want := want
+					if kept < len(broken) {
+						if kept > at {
+							kept--
+						}
+						partial := prepare()
+						if out := call(steps[:kept], inline, partial); out.Status != 0 {
+							t.Fatalf("%s: first %d statements %+v", name, kept, out)
+						}
+						want = saved(partial)
+					}
+					if got := saved(target); got != want {
+						t.Errorf("%s inline=%t at %d: saved %q, want %q; facts %v", name, inline, at, got, want, out.Refusal.Details)
+					}
 				}
 			}
-		}
+		})
 	}
 }
