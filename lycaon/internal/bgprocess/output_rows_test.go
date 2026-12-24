@@ -38,7 +38,7 @@ func outputProcess(t *testing.T, reg *Registry, handle string) *Process {
 func endOutput(reg *Registry, proc *Process) {
 	proc.buffer.Flush()
 	reg.jobs.mu.Lock()
-	proc.running, proc.hasExit, proc.ended = false, true, true
+	proc.running, proc.hasExit = false, true
 	reg.jobs.mu.Unlock()
 }
 
