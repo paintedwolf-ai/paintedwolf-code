@@ -4,7 +4,6 @@ import (
 	"maps"
 	"path"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -34,7 +33,7 @@ func (e originEntries) nearest(file string) (originEntry, bool) {
 }
 
 func (e originEntries) folderAbove(file string) (originEntry, bool) {
-	for dir := path.Dir(file); dir != "." && dir != "/"; dir = path.Dir(dir) {
+	for dir := evidence.FolderOfKey(file); dir != ""; dir = evidence.FolderOfKey(dir) {
 		if entry := e[dir]; entry.folder {
 			return entry, true
 		}
@@ -82,13 +81,13 @@ func (e originEntries) within(folder string, stored evidence.RecordedOrigins) []
 		inside[origin.Path] = inside[origin.Path] || origin.Folder
 	}
 	for file, entry := range e {
-		if name, ok := strings.CutPrefix(file, folder+"/"); ok {
+		if name, ok := evidence.KeyInFolder(folder, file); ok {
 			inside[name] = entry.folder
 		}
 	}
 	origins := make([]evidence.FileOrigin, 0, len(inside))
 	for _, name := range slices.Sorted(maps.Keys(inside)) {
-		origins = append(origins, evidence.FileOrigin{Path: name, Folder: inside[name], URLs: e.of(folder+"/"+name, stored)})
+		origins = append(origins, evidence.FileOrigin{Path: name, Folder: inside[name], URLs: e.of(path.Join(folder, name), stored)})
 	}
 	return origins
 }
@@ -122,7 +121,10 @@ func (o *fileOrigins) replace(file string, urls []string, folder bool) {
 
 func (o *fileOrigins) replaceLocked(file string, urls []string, folder bool) {
 	if folder {
-		maps.DeleteFunc(o.entries, func(other string, _ originEntry) bool { return strings.HasPrefix(other, file+"/") })
+		maps.DeleteFunc(o.entries, func(other string, _ originEntry) bool {
+			_, inside := evidence.KeyInFolder(file, other)
+			return inside
+		})
 	}
 	o.setLocked(file, originEntry{urls: slices.Clone(urls), folder: folder})
 }
@@ -143,7 +145,7 @@ func (o *fileOrigins) move(from, to string, folder bool, stored evidence.Recorde
 	o.replaceLocked(from, nil, folder)
 	o.replaceLocked(to, urls, folder)
 	for _, origin := range inside {
-		if file := to + "/" + origin.Path; !slices.Equal(o.entries.of(file, stored), origin.URLs) {
+		if file := path.Join(to, origin.Path); !slices.Equal(o.entries.of(file, stored), origin.URLs) {
 			o.replaceLocked(file, origin.URLs, origin.Folder)
 		}
 	}
@@ -183,7 +185,7 @@ func (o *fileOrigins) changes(readStored func() (evidence.RecordedOrigins, error
 		}
 		// The new record of the folder would hide what was stored about its files.
 		for _, inside := range stored.Within(file) {
-			name := file + "/" + inside.Path
+			name := path.Join(file, inside.Path)
 			if _, own := entries[name]; own {
 				continue
 			}

@@ -1,7 +1,6 @@
 package evidence
 
 import (
-	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -376,7 +375,7 @@ func ExternalCustodyURLs(ev Ledger, paths []string) []string {
 		}
 		decisive, found := ev.latestCustody(p, false)
 		// A tree covers the directory itself (its listing names what arrived) and every path below it.
-		for dir := p; dir != "." && dir != "/"; dir = path.Dir(dir) {
+		for dir := p; dir != ""; dir = FolderOfKey(dir) {
 			if tree, ok := ev.latestCustody(dir, true); ok && (!found || tree.Custody.Seq > decisive.Custody.Seq) {
 				decisive, found = tree, true
 			}
