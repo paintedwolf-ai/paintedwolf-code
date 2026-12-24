@@ -6,15 +6,13 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/app/interactions"
 	"github.com/lycaon/lycaon/internal/app/persistence"
-	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretmatch"
-	"github.com/lycaon/lycaon/internal/session"
-	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -43,8 +41,8 @@ func TestACommandReadsItsOwnSessionsJobsFromTheAppsState(t *testing.T) {
 	testutil.FailErr(t, "wait", err)
 
 	host := &serveBuilder{
-		sessions: &sessions.Runtime{Manager: &session.Host{Processes: &processcontrol.Service{Background: jobs}}},
-		storage:  persistence.Runtime{Database: database},
+		interactions: interactions.Runtime{Processes: jobs},
+		storage:      persistence.Runtime{Database: database},
 	}
 	for sessionID, want := range map[string][]string{"session": {"make|3|built\n"}, "other": nil} {
 		readers := &recordrelations.Readers{}
