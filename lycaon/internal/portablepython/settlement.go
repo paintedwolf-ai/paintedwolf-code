@@ -53,12 +53,12 @@ type stagedRoot struct {
 	image    shell.PreparedImage
 }
 
-func (p *settlementPlan) release(keepImages bool) {
+func (p *settlementPlan) release(ctx context.Context, keepImages bool) {
 	for i := range p.roots {
 		p.roots[i].prepared.Release()
 	}
 	if p.held != nil {
-		p.held.Release(keepImages)
+		p.held.Release(ctx, keepImages)
 		p.held = nil
 	}
 }
@@ -85,7 +85,7 @@ func (s *settlement) settle(ctx context.Context, clean bool) (*DatabaseSettlemen
 	}
 	err := s.ask(ctx, plan)
 	if err == nil && len(plan.roots) == 0 && len(plan.files) == 0 {
-		plan.release(false)
+		plan.release(ctx, false)
 		return s.unchanged()
 	}
 	if err == nil {
@@ -97,7 +97,7 @@ func (s *settlement) settle(ctx context.Context, clean bool) (*DatabaseSettlemen
 		err = s.store.Decide(ctx, record, plan.files)
 	}
 	if err != nil {
-		plan.release(false)
+		plan.release(ctx, false)
 		return s.refuse(ctx, plan, err)
 	}
 	return s.carryOut(ctx, plan, record)
@@ -213,7 +213,7 @@ func (s *settlement) carryOut(ctx context.Context, plan *settlementPlan, record 
 	}
 	err := work.finish(ctx, &record, newSettlementSteps(plan.files))
 	s.overlay.ClearOverlay()
-	plan.release(err != nil || record.Outcome == DatabaseDecided)
+	plan.release(ctx, err != nil || record.Outcome == DatabaseDecided)
 	databases := record.Databases()
 	if s.session != nil && databases != nil {
 		s.session.deliverReviews(ctx, databases)

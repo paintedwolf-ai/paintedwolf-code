@@ -115,7 +115,7 @@ func TestPreparedImagesChangeNoDatabaseUntilTheyArePlaced(t *testing.T) {
 	for _, image := range images {
 		testutil.FailErr(t, "place", held.Place(t.Context(), image))
 	}
-	held.Release(false)
+	held.Release(t.Context(), false)
 	if got, want := fx.rows(), repeated("2\n", count, "1\n"); !slices.Equal(got, want) {
 		t.Fatalf("placed databases show %q, want %q", got, want)
 	}
@@ -160,11 +160,11 @@ func TestOtherWorkIsNoticedBeforeAnyDatabaseChanges(t *testing.T) {
 			free := occupy(fx)
 			held, err := fx.broker.Hold(t.Context(), fx.stages)
 			if err == nil {
-				held.Release(false)
+				held.Release(t.Context(), false)
 				var operations map[string]string
 				held, operations = fx.hold()
 				_, err = held.Seal(t.Context(), operations)
-				held.Release(false)
+				held.Release(t.Context(), false)
 			}
 			if !errors.Is(err, ErrBusy) {
 				t.Fatalf("other work gave %v", err)
@@ -227,7 +227,7 @@ func TestDecidedChangesArePlacedBeforeADatabaseIsRead(t *testing.T) {
 			for _, image := range images[:placed] {
 				testutil.FailErr(t, "place", held.Place(t.Context(), image))
 			}
-			held.Release(true)
+			held.Release(t.Context(), true)
 			record := &waitingImages{images: slices.Clone(images)}
 			fx.reopen(record)
 			if got, want := fx.rows(), repeated("2\n", count, "1\n"); !slices.Equal(got, want) || len(record.images) != 0 {
@@ -254,7 +254,7 @@ func TestADecidedChangeNeverReplacesAnotherDatabase(t *testing.T) {
 			held, operations := fx.hold()
 			images, err := held.Seal(t.Context(), operations)
 			testutil.FailErr(t, "seal", err)
-			held.Release(true)
+			held.Release(t.Context(), true)
 			replace(fx, images[0])
 			before, _ := os.ReadFile(fx.databases[0].committed)
 			fx.reopen(&waitingImages{images: images})

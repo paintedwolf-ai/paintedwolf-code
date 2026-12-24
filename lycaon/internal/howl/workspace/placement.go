@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -38,7 +39,7 @@ func (b *broker) Hold(ctx context.Context, stages []shell.Staging) (_ shell.Held
 	h := &held{b: b}
 	defer func() {
 		if err != nil {
-			h.Release(false)
+			h.Release(ctx, false)
 		}
 	}()
 	for _, staging := range stages {
@@ -204,10 +205,10 @@ func (h *held) Place(ctx context.Context, image shell.PreparedImage) error {
 	return d.place(ctx, db.live, image)
 }
 
-func (h *held) Release(keepImages bool) {
+func (h *held) Release(ctx context.Context, keepImages bool) {
 	d := h.b.frame.area.directory
 	for _, db := range slices.Backward(h.databases) {
-		db.live.close()
+		db.live.close(ctx)
 		if db.image.Image != "" {
 			if keepImages {
 				liveStages.Delete(d.imagePath(db.image.Image))
@@ -253,7 +254,7 @@ func (d *Directory) PlaceDecided(ctx context.Context, image shell.PreparedImage)
 	if err != nil {
 		return err
 	}
-	defer live.close()
+	defer live.close(ctx)
 	return d.place(ctx, live, image)
 }
 
@@ -326,7 +327,7 @@ func (d *Directory) seize(ctx context.Context, key, mode string) (_ *liveFile, e
 	live := &liveFile{}
 	defer func() {
 		if err != nil {
-			live.close()
+			live.close(ctx)
 			if locked(err) {
 				err = ErrBusy
 			}
@@ -382,12 +383,14 @@ func (l *liveFile) restore(image string) error {
 
 // close removes the journal that exclusive locking keeps beside the file, which
 // readers would take for an unfinished save, and gives the lock back.
-func (l *liveFile) close() {
+func (l *liveFile) close(ctx context.Context) {
 	if l == nil {
 		return
 	}
 	if l.conn != nil {
-		_, _ = l.conn.ExecContext(context.Background(), "PRAGMA main.locking_mode=NORMAL; PRAGMA main.journal_mode=PERSIST; PRAGMA main.journal_mode=DELETE")
+		if _, err := l.conn.ExecContext(context.WithoutCancel(ctx), "PRAGMA main.locking_mode=NORMAL; PRAGMA main.journal_mode=PERSIST; PRAGMA main.journal_mode=DELETE"); err != nil {
+			slog.WarnContext(ctx, "a session database keeps a finished journal until its next writer", "error", err)
+		}
 		_ = l.conn.Close()
 	}
 	if l.db != nil {

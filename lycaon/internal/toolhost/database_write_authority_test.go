@@ -178,6 +178,7 @@ func TestPythonApprovalAcrossExecutions(t *testing.T) {
 					continue
 				}
 				if err := dbs.AdmitWrite(fx.ctx, e.Name, w); err != nil {
+					dbs.RestoreApprovals(fx.ctx)
 					return err
 				}
 			}

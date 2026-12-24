@@ -232,7 +232,7 @@ func TestClosedEditorCommittedAndRejectedReceipts(t *testing.T) {
 		draft: pythondocuments.EditorDraft{DocumentID: "doc-A", Revision: 2, Bytes: []byte("v2")},
 		onPublish: func(_ string, base pythondocuments.DocumentVersion, _ []byte, _ func()) (pythondocuments.DocumentRevision, bool, error) {
 			return pythondocuments.DocumentRevision{}, true, &pythondocuments.RevisionConflictError{
-				Conflict: pythonruntime.RevisionConflict{Target: target, ExpectedRevision: strconv.FormatInt(base.Revision(), 10), ActualRevision: 3},
+				Conflict: pythonruntime.RevisionConflict{Target: target, ExpectedRevision: strconv.FormatInt(base.Revision(), 10), ActualRevision: "3"},
 			}
 		},
 	}

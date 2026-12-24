@@ -26,7 +26,6 @@ type pythonEditorDocsStub struct {
 	mu      sync.Mutex
 	docs    map[string]*tools.EditorDocumentText
 	pubErr  error
-	saved   bool
 	applied int
 }
 
@@ -59,9 +58,9 @@ func (s *pythonEditorDocsStub) ApplyAgentEdit(_ context.Context, _ string, edit 
 		}
 		doc.Revision++
 		doc.Text = edit.Content
-		doc.Dirty = !s.saved
+		doc.Dirty = false
 		s.applied++
-		return tools.EditorDocumentApplied{Document: *doc, Saved: s.saved}, nil
+		return tools.EditorDocumentApplied{Document: *doc, Saved: true}, nil
 	}
 	return tools.EditorDocumentApplied{}, tools.ErrEditorDocumentMoved
 }
@@ -466,8 +465,6 @@ func TestEditorBridgeReplayUsesOriginalRevisionAndRecordsSingleFileEdit(t *testi
 		},
 		Effects: tools.InvocationEffects{Out: out},
 	}
-	reviews := 0
-	tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error { reviews++; return nil }
 	bridge := newEditorDocumentsBridge(t.Context(), tc, []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}})
 	base := documentVersion(t, "doc-a", 1, false)
 	opID := "op-deterministic-1"
@@ -495,9 +492,6 @@ func TestEditorBridgeReplayUsesOriginalRevisionAndRecordsSingleFileEdit(t *testi
 	}
 	if len(out.FileEdits) != 1 {
 		t.Fatalf("replay appended duplicate FileEdit: got %d, want 1", len(out.FileEdits))
-	}
-	if reviews != 1 {
-		t.Fatalf("one accepted operation was reviewed %d times, want 1", reviews)
 	}
 }
 

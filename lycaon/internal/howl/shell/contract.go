@@ -94,7 +94,7 @@ type Held interface {
 	Seal(ctx context.Context, operations map[string]string) ([]PreparedImage, error)
 	Place(ctx context.Context, image PreparedImage) error
 	// Release gives the writers back. Images stay if a decided change needs them.
-	Release(keepImages bool)
+	Release(ctx context.Context, keepImages bool)
 }
 
 // PreparedImage is a database as one program leaves it. Prior is the

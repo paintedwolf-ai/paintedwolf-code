@@ -6490,7 +6490,10 @@ CREATE TABLE IF NOT EXISTS python_settlements (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     -- The tool call that ran the program, or empty.
     tool_call_id TEXT NOT NULL,
-    outcome TEXT NOT NULL CHECK (outcome IN ('decided', 'published', 'incomplete')),
+    outcome TEXT NOT NULL CHECK (outcome IN (
+        -- values:internal/portablepython.DatabaseOutcome
+        'decided', 'published', 'incomplete', 'refused', 'discarded'
+    )),
     record_json TEXT NOT NULL CHECK (json_valid(record_json))
 ) STRICT;
 
