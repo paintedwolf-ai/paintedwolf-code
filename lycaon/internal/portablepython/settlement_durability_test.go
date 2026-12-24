@@ -3,7 +3,6 @@ package portablepython_test
 import (
 	"context"
 	"errors"
-	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
