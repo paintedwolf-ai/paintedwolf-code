@@ -49,3 +49,6 @@ phases:
     complete_when: orchestration_complete
 controls:
   phase_advance: host
+  content_review:
+    tools: [write, edit, replace_lines, restore_version]
+    paths: ["**"]

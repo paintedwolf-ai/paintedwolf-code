@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -55,7 +56,7 @@ func requireReview(t *testing.T, mgr *workflow.RunManager, sessions *store.Repos
 		for who, session := range map[string]string{"chat": chat.ID, "worker": worker.ID} {
 			name, got, err := policy.Policy.ContentReview(t.Context(), session)
 			testutil.FailErr(t, "read review", err)
-			if diff := cmp.Diff(want, got); diff != "" || name != asks {
+			if diff := cmp.Diff(want, got, cmpopts.EquateEmpty()); diff != "" || name != asks {
 				t.Errorf("%s host, %s: %q asks, want %q; review differs:\n%s", host, who, name, asks, diff)
 			}
 		}
