@@ -124,8 +124,24 @@ CREATE TABLE records.workflow_run_details(id TEXT NOT NULL PRIMARY KEY, workflow
 CREATE TABLE records.workflow_phases(run_id TEXT NOT NULL, phase_id TEXT NOT NULL, ordinal INTEGER NOT NULL, is_current INTEGER NOT NULL, terminal INTEGER NOT NULL, next_phase TEXT, human_approval INTEGER NOT NULL, advances_automatically INTEGER NOT NULL, PRIMARY KEY(run_id,phase_id));
 CREATE TABLE records.secrets(reference TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, variable TEXT, purpose TEXT, scope TEXT NOT NULL, chat_title TEXT, chat_deleted INTEGER NOT NULL, origin TEXT NOT NULL, custody TEXT, format TEXT, entropy_bits INTEGER, state TEXT NOT NULL, version INTEGER NOT NULL, created_at TEXT NOT NULL, agent_use_ends_at TEXT, value_replaced_at TEXT, last_used_at TEXT, use_count INTEGER NOT NULL, last_revealed_at TEXT, reveal_count INTEGER NOT NULL);
 CREATE TABLE records.tasks(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, parent_id TEXT, state TEXT NOT NULL, sub_state TEXT, outcome TEXT, result_ref TEXT, accounted INTEGER, started_seq INTEGER, settled_seq INTEGER, current_attempt INTEGER, running_ms INTEGER);
-CREATE TABLE records.plan(id INTEGER NOT NULL PRIMARY KEY, label TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','done','na','optional')), position INTEGER);
-CREATE TABLE records.plan_checks(id INTEGER NOT NULL PRIMARY KEY, plan_id INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('page_count','transition','suite','exit_status')), artifact_kind TEXT NOT NULL CHECK(artifact_kind IN ('file','source_tree','deployment')), artifact_identity TEXT NOT NULL, artifact_version TEXT NOT NULL, selector TEXT, checker TEXT, action_selector TEXT, expected TEXT, minimum INTEGER, maximum INTEGER, superseded_by INTEGER, decision TEXT NOT NULL DEFAULT 'unverified' CHECK(decision IN ('unverified','skipped','failed','verified')), reason TEXT, receipt_id TEXT);
+CREATE TABLE records.plan(id INTEGER NOT NULL PRIMARY KEY, label TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN (
+-- codegen:ProgressItemState:start
+'pending', 'done', 'na', 'optional'
+-- codegen:ProgressItemState:end
+)), position INTEGER);
+CREATE TABLE records.plan_checks(id INTEGER NOT NULL PRIMARY KEY, plan_id INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN (
+-- codegen:VerificationPredicateKind:start
+'page_count', 'transition', 'suite', 'exit_status'
+-- codegen:VerificationPredicateKind:end
+)), artifact_kind TEXT NOT NULL CHECK(artifact_kind IN (
+-- codegen:VerificationArtifactKind:start
+'file', 'source_tree', 'deployment'
+-- codegen:VerificationArtifactKind:end
+)), artifact_identity TEXT NOT NULL, artifact_version TEXT NOT NULL, selector TEXT, checker TEXT, action_selector TEXT, expected TEXT, minimum INTEGER, maximum INTEGER, superseded_by INTEGER, decision TEXT NOT NULL DEFAULT 'unverified' CHECK(decision IN (
+-- codegen:VerificationDecision:start
+'verified', 'failed', 'unverified', 'skipped'
+-- codegen:VerificationDecision:end
+)), reason TEXT, receipt_id TEXT);
 CREATE TABLE records.result_acknowledgements(task_id TEXT NOT NULL PRIMARY KEY);
 CREATE TABLE records.events(seq INTEGER NOT NULL, epoch TEXT NOT NULL, kind TEXT NOT NULL, task_id TEXT, requirement_id TEXT, task_outcome TEXT, requirement_state TEXT, reason TEXT, PRIMARY KEY(epoch,seq));
 CREATE TABLE records.requirements(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, parent_id TEXT, subject TEXT, target TEXT, state TEXT NOT NULL, reason TEXT, same_generation INTEGER);

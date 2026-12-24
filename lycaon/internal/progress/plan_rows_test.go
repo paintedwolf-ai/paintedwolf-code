@@ -32,7 +32,7 @@ func TestPlanRowsTakeThePlansVocabulary(t *testing.T) {
 	for kind := range verificationPredicates {
 		kinds = append(kinds, string(kind))
 	}
-	for _, kind := range verificationArtifactKinds {
+	for _, kind := range AllVerificationArtifactKindValues() {
 		artifacts = append(artifacts, string(kind))
 	}
 	slices.Sort(kinds)

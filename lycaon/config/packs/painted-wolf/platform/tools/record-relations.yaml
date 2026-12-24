@@ -915,7 +915,9 @@ relations:
       columns:
         id: host
         label: agent
-        state: { authority: agent, values: [pending, done, na, optional] }
+        state:
+          authority: agent
+          values: [pending, done, na, optional]  # codegen:ProgressItemState
         position: agent
       operations:
         - id: plan.insert
@@ -956,8 +958,12 @@ relations:
       columns:
         id: host
         plan_id: agent
-        kind: { authority: agent, values: [page_count, transition, suite, exit_status] }
-        artifact_kind: { authority: agent, values: [file, source_tree, deployment] }
+        kind:
+          authority: agent
+          values: [page_count, transition, suite, exit_status]  # codegen:VerificationPredicateKind
+        artifact_kind:
+          authority: agent
+          values: [file, source_tree, deployment]  # codegen:VerificationArtifactKind
         artifact_identity: agent
         artifact_version: agent
         selector: agent

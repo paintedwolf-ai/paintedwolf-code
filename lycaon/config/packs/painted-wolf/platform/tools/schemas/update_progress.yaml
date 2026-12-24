@@ -18,7 +18,7 @@ schema:
           additionalProperties: false
           required: [kind, identity, version]
           properties:
-            kind: {type: string, enum: [file, source_tree, deployment], description: Artifact kind.}
+            kind: {type: string, enum: [file, source_tree, deployment], description: Artifact kind.}  # codegen:VerificationArtifactKind
             identity: {type: string, minLength: 1, maxLength: 512, description: Stable artifact ID.}
             version: {type: string, minLength: 1, maxLength: 128, description: Exact artifact version.}
         predicate:
@@ -27,7 +27,7 @@ schema:
           additionalProperties: false
           required: [kind]
           properties:
-            kind: {type: string, enum: [page_count, transition, suite, exit_status], description: Check kind.}
+            kind: {type: string, enum: [page_count, transition, suite, exit_status], description: Check kind.}  # codegen:VerificationPredicateKind
             checker: {type: string, maxLength: 512, description: Predeclared command.}
             action_selector: {type: string, maxLength: 512, description: Browser action.}
             selector: {type: string, maxLength: 512, description: Exact result selector.}

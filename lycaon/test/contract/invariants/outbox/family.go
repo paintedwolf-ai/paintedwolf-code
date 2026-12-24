@@ -27,7 +27,6 @@ var silentMutators = []invariants.Exemption{
 	{Key: "internal/workerrecords/workers.go:SetResultsAhead", Reason: "changes how many results a worker may deliver ahead; the roster reads worker records on each request and no event payload carries the setting"},
 	{Key: "internal/workerrecords/workers.go:requestStop", Reason: "records the stop that keeps a worker from starting another round; the round's job announces its own cancellation"},
 	{Key: "internal/workerrecords/messages.go:AppendMessage", Reason: "stores a message and advances its worker's sequence; recipients read their page on their next request"},
-	{Key: "internal/workerrecords/dispositions.go:AccountJobsTx", Reason: "marks results accounted inside the caller's transaction; the roster reads dispositions on each request and no event payload carries one"},
 	{Key: "internal/workerrecords/dispositions.go:AccountResult", Reason: "marks one result accounted; the roster reads dispositions on each request and no event payload carries one"},
 	{Key: "internal/workerrecords/dispositions.go:SetChange", Reason: "records a result's change state; the roster reads dispositions on each request and no event payload carries one"},
 	{Key: "internal/worker/sql_query.go:MarkOutcomeDelivered", Reason: "acknowledges that an outcome its job already announced reached the coordinator; no event payload carries the acknowledgement, the next claim is woken through NotifyRunnable, and the coordinator's reading sees its generation move"},
@@ -45,7 +44,8 @@ var silentMutators = []invariants.Exemption{
 
 	// The session plan is published through progress write observers.
 
-	{Key: "internal/progress/sql_transition.go:writeRowsTransition", Reason: "runs inside AppendMessagesWith; its returned transition rows enqueue message events in the same transaction, and post-commit observers invalidate the progress projection"},
+	{Key: "internal/progress/plan_rows.go:MintItem", Reason: "gives out an item number for a row that may still be withdrawn; no event payload carries the counter"},
+	{Key: "internal/progress/plan_rows.go:MintCheck", Reason: "gives out a check number for a row that may still be withdrawn; no event payload carries the counter"},
 	{Key: "internal/progress/sql_transition.go:Clear", Reason: "clears visible rows while preserving next_item_seq; rewind announces through commitRewindSQL and post-commit observers invalidate the progress projection"},
 
 	// Security scan bookkeeping; the scans announce through emitScanTx.

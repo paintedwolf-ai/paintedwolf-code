@@ -15,30 +15,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// VerificationArtifactKind names what a verification objective is about.
-type VerificationArtifactKind string
-
-const (
-	VerificationArtifactFile       VerificationArtifactKind = "file"
-	VerificationArtifactSourceTree VerificationArtifactKind = "source_tree"
-	VerificationArtifactDeployment VerificationArtifactKind = "deployment"
-)
-
-var verificationArtifactKinds = []VerificationArtifactKind{
-	VerificationArtifactFile, VerificationArtifactSourceTree, VerificationArtifactDeployment,
-}
-
-// VerificationPredicateKind names an objective's check.
-type VerificationPredicateKind string
-
-// Predicate kinds name the check an objective passes by.
-const (
-	VerificationPredicatePageCount  VerificationPredicateKind = "page_count"
-	VerificationPredicateTransition VerificationPredicateKind = "transition"
-	VerificationPredicateSuite      VerificationPredicateKind = "suite"
-	VerificationPredicateExitStatus VerificationPredicateKind = "exit_status"
-)
-
 // VerificationMethod names the host adapter that produced an observation.
 type VerificationMethod string
 
@@ -156,7 +132,7 @@ func (o VerificationObjective) Validate() error {
 	if o.SessionID == "" || o.TurnID == "" || !IsValidRowID(o.ItemID) || o.Artifact.Identity == "" || o.Artifact.Version == "" {
 		return errors.New("verification requires scoped item and versioned artifact")
 	}
-	if !slices.Contains(verificationArtifactKinds, o.Artifact.Kind) {
+	if !slices.Contains(AllVerificationArtifactKindValues(), o.Artifact.Kind) {
 		return errors.New("unknown verification artifact kind")
 	}
 	p := o.Predicate

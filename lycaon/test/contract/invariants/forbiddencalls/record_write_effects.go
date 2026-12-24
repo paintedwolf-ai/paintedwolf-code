@@ -98,6 +98,10 @@ func effectSinkTable(module string) map[effectOpKey]recordrelations.EffectClass 
 		{pkg: module + "/internal/httpclient", name: "Streaming"}:   recordrelations.EffectEgress,
 		{pkg: module + "/internal/httpclient", name: "Download"}:    recordrelations.EffectEgress,
 
+		// A stored message is host state. Its event is described by presenters
+		// that are registered while the program starts.
+		{pkg: module + "/internal/session/store", recv: "Repositories", name: "AppendMessagesTx"}: recordrelations.EffectHostState,
+
 		// Credential operations.
 		{pkg: module + "/internal/secretcap", name: "Resolve"}:            recordrelations.EffectCredential,
 		{pkg: module + "/internal/secretcap", recv: "Vault", name: "Get"}: recordrelations.EffectCredential,

@@ -3320,6 +3320,13 @@
         ]
       }
     },
+    "VerificationArtifactKind": {
+      "values": [
+        "file",
+        "source_tree",
+        "deployment"
+      ]
+    },
     "VerificationCoverage": {
       "values": [
         "declared_objective",
@@ -3350,6 +3357,14 @@
         "failed",
         "unverifiable",
         "skipped"
+      ]
+    },
+    "VerificationPredicateKind": {
+      "values": [
+        "page_count",
+        "transition",
+        "suite",
+        "exit_status"
       ]
     },
     "VerificationRunDisposition": {

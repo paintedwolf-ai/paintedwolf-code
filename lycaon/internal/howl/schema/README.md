@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 0e5ee0866919d5e7347e4784cc75b1aaa6a09619a0137d59ab269e99042cdb7c
+DDL SHA-256 d3d9f78fc0afc07323a0404293b3e813f5bea9f9d8648da6ec1612f6a07e2574
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -618,13 +618,13 @@ CREATE TABLE tasks(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, parent_id T
 ## records.plan
 
 ```sql
-CREATE TABLE plan(id INTEGER NOT NULL PRIMARY KEY, label TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','done','na','optional')), position INTEGER);
+CREATE TABLE plan(id INTEGER NOT NULL PRIMARY KEY, label TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending', 'done', 'na', 'optional')), position INTEGER);
 ```
 
 ## records.plan_checks
 
 ```sql
-CREATE TABLE plan_checks(id INTEGER NOT NULL PRIMARY KEY, plan_id INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('page_count','transition','suite','exit_status')), artifact_kind TEXT NOT NULL CHECK(artifact_kind IN ('file','source_tree','deployment')), artifact_identity TEXT NOT NULL, artifact_version TEXT NOT NULL, selector TEXT, checker TEXT, action_selector TEXT, expected TEXT, minimum INTEGER, maximum INTEGER, superseded_by INTEGER, decision TEXT NOT NULL DEFAULT 'unverified' CHECK(decision IN ('unverified','skipped','failed','verified')), reason TEXT, receipt_id TEXT);
+CREATE TABLE plan_checks(id INTEGER NOT NULL PRIMARY KEY, plan_id INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('page_count', 'transition', 'suite', 'exit_status')), artifact_kind TEXT NOT NULL CHECK(artifact_kind IN ('file', 'source_tree', 'deployment')), artifact_identity TEXT NOT NULL, artifact_version TEXT NOT NULL, selector TEXT, checker TEXT, action_selector TEXT, expected TEXT, minimum INTEGER, maximum INTEGER, superseded_by INTEGER, decision TEXT NOT NULL DEFAULT 'unverified' CHECK(decision IN ('verified', 'failed', 'unverified', 'skipped')), reason TEXT, receipt_id TEXT);
 ```
 
 ## records.result_acknowledgements
