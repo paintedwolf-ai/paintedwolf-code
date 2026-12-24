@@ -1,6 +1,7 @@
 package survey
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -18,7 +19,9 @@ func prepareBriefingCatalog(t *testing.T, dir string, tool *SummarizeTool) {
 	if tool.Catalog == nil {
 		tool.Catalog = sourcecatalog.New()
 	}
-	t.Cleanup(func() { testutil.FailErr(t, "drain briefing index", tool.Catalog.Drain(t.Context())) })
+	t.Cleanup(func() {
+		testutil.FailErr(t, "drain briefing index", tool.Catalog.Drain(context.WithoutCancel(t.Context())))
+	})
 	tctx := nativefixture.Context(dir)
 	resolved, err := projectpaths.ResolveRead(t.Context(), tool.Boundary, tctx, ".")
 	testutil.FailErr(t, "resolve briefing root", err)
