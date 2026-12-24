@@ -126,7 +126,7 @@ var compiled = []Relation{
 	{Name: SourceLines, Database: "root", Kind: "root", Owner: "source_ledger", ExecutionCapability: "", Evidence: Evidence{Kind: "provenance", Identity: []string{"root_id", "path", "start_line"}, Content: []string{"actor"}}, Untrusted: nil, Persistable: true, Completeness: "ledger_window", Requires: nil, Columns: []string{"root_id", "path", "start_line", "end_line", "actor", "detail", "turn", "at"}, Arguments: nil, Write: nil},
 	{Name: SystemInfo, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"os", "arch", "os_version", "cpu_count", "memory_bytes"}, Arguments: nil, Write: nil},
 	{Name: Tasks, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"id", "kind", "parent_id", "state", "sub_state", "outcome", "result_ref", "accounted", "carries_on", "started_seq", "settled_seq", "current_attempt", "running_ms"}, Arguments: nil, Write: nil},
-	{Name: VerificationDetails, Database: "records", Kind: "session", Owner: "progress", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"observed", "note"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"id", "check_id", "receipt_id", "method", "executed", "observed", "count", "decision", "reason", "refusal_code", "note", "same_content"}, Arguments: nil, Write: nil},
+	{Name: VerificationDetails, Database: "records", Kind: "session", Owner: "progress", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"observed", "note"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"id", "check_id", "tool_call_id", "disposition", "exit_status", "receipt_id", "method", "executed", "observed", "count", "decision", "reason", "refusal_code", "note", "same_content"}, Arguments: nil, Write: nil},
 	{Name: WorkerDetails, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"worker", "brief", "shelve_reason"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"id", "worker_id", "worker", "round", "brief", "review_of", "root_id", "workflow_run_id", "workflow_phase", "workflow_work_id", "spawn_reason", "execution_target", "disposition", "shelve_reason", "turns", "tool_calls", "started_at", "completed_at"}, Arguments: nil, Write: nil},
 	{Name: WorkerPaths, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"path"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"task_id", "root_id", "path", "kind"}, Arguments: nil, Write: nil},
 	{Name: WorkerReports, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"brief", "suggested_next_task", "objectives_met", "remaining_risk", "findings", "coverage_gaps", "error"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"task_id", "leg_status", "declared_leg_status", "report_evaluated", "hint_code", "brief", "suggested_next_task", "objectives_met", "remaining_risk", "findings", "finding_dispositions", "coverage_gaps", "coverage_review", "cited_urls", "cited_results", "evidence_obligations", "verification", "grounding", "policy_feedback", "workspace_dirty", "mutation_tools", "survey_tools", "receipt_count", "failure", "error"}, Arguments: nil, Write: nil},
@@ -1119,12 +1119,15 @@ func (r TasksRow) isUntrusted() bool { return false }
 type VerificationDetailsRow struct {
 	Id          string
 	CheckId     int64
-	ReceiptId   string
-	Method      string
-	Executed    int64
+	ToolCallId  *string
+	Disposition *string
+	ExitStatus  *int64
+	ReceiptId   *string
+	Method      *string
+	Executed    *int64
 	Observed    *string
 	Count       *int64
-	Decision    string
+	Decision    *string
 	Reason      *string
 	RefusalCode *string
 	Note        *string
@@ -1134,7 +1137,7 @@ type VerificationDetailsRow struct {
 }
 
 func (r VerificationDetailsRow) values() []any {
-	return []any{r.Id, r.CheckId, r.ReceiptId, r.Method, r.Executed, text(r.Observed), integer(r.Count), r.Decision, text(r.Reason), text(r.RefusalCode), text(r.Note), integer(r.SameContent)}
+	return []any{r.Id, r.CheckId, text(r.ToolCallId), text(r.Disposition), integer(r.ExitStatus), text(r.ReceiptId), text(r.Method), integer(r.Executed), text(r.Observed), integer(r.Count), text(r.Decision), text(r.Reason), text(r.RefusalCode), text(r.Note), integer(r.SameContent)}
 }
 func (r VerificationDetailsRow) isUntrusted() bool { return r.RowUntrusted }
 

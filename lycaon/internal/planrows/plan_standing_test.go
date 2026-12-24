@@ -210,7 +210,7 @@ func (m *standingModel) readRuns(rc questionrelations.ReaderContext) map[string]
 		if detail.SameContent != nil {
 			same = fmt.Sprint(*detail.SameContent)
 		}
-		got[detail.ReceiptId] = [2]string{outcomes[detail.Id], same}
+		got[*detail.ReceiptId] = [2]string{outcomes[detail.Id], same}
 	}
 	return got
 }
