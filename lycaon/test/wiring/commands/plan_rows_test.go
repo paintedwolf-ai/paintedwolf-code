@@ -76,7 +76,7 @@ func TestAPythonProgramEditsThePlanInOneCommit(t *testing.T) {
 	run, _ := newSecretSinkRun(t)
 	requirePythonHTTPRuntime(t, run)
 	s := &commandProgramSession{h: run.h, session: run.session}
-	run.h.SeedProgress(t, t.Context(), run.session)
+	before := s.plan(t)
 	results := runRecordSteps(t, run, recordScript(`import os, sqlite3
 con = sqlite3.connect(os.environ["db"] + "/records.db")
 
@@ -85,18 +85,20 @@ def add(label):
     con.execute("INSERT INTO plan_checks(plan_id, kind, artifact_kind, artifact_identity, artifact_version, selector, expected) VALUES (?, 'suite', 'source_tree', 'tree', '1', './...', 'pass')", (item,))
     return item
 
+con.execute("BEGIN")
 add("withdrawn")
 con.rollback()
+con.execute("BEGIN")
 kept = add("check the notes")
 con.execute("UPDATE plan SET state = 'done' WHERE id = 1")
-con.commit()
+con.execute("COMMIT")
 for row in con.execute("SELECT p.id = ?, c.decision FROM plan p JOIN plan_checks c ON c.plan_id = p.id", (kept,)):
     print("read back", *row)
 `))
 	if got := results[0].Content; !strings.Contains(got, "read back 1 unverified") {
 		t.Errorf("the program printed %s", got)
 	}
-	want := []string{"p1 done wiring test plan", "p3 pending check the notes"}
+	want := []string{"p1 done " + strings.TrimPrefix(before[0], "p1 pending "), "p3 pending check the notes"}
 	if got := s.plan(t); !slices.Equal(got, want) {
 		t.Errorf("plan %v, want %v", got, want)
 	}

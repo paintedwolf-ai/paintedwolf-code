@@ -422,7 +422,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 			return nil
 		}))
 	}()
-	rows, err := s.store.c.QueryContext(ctx, p.SQL, s.arguments...)
+	rows, err := s.query(ctx, p)
 	if err != nil {
 		return err
 	}

@@ -92,8 +92,8 @@ func (h *writableRecordsHost) session(t *testing.T, op string, records *RecordRe
 	return conn
 }
 
-func executeAll(conn *Reader, sql string) ([][]any, error) {
-	cur, err := conn.Execute(sql, Parameters{})
+func executeAll(conn *Reader, sql string, params ...any) ([][]any, error) {
+	cur, err := conn.Execute(sql, Parameters{Positional: params})
 	if err != nil {
 		return nil, err
 	}
