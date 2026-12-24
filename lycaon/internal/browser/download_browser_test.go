@@ -11,6 +11,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/browserengine/browsertest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -84,9 +85,11 @@ func TestCaptureDownloadsPersistOnlyIntoChosenDestination(t *testing.T) {
 		out, err := (&CapturePool{Pool: pool}).Capture(t.Context(), CaptureRequest{
 			ProjectDir: site, Path: "index.html", Actions: click, Width: 400, Height: 300,
 			Loopback:    NewLoopbackPolicy(false, nil),
-			DownloadDir: dest, AdmitDownload: func(_ context.Context, file DownloadCandidate) error {
-				reviewed = append(reviewed, file.Path)
-				return nil
+			DownloadDir: dest, AdmitDownloads: func(_ context.Context, files []DownloadCandidate) []error {
+				for _, file := range files {
+					reviewed = append(reviewed, file.Path)
+				}
+				return make([]error, len(files))
 			},
 		})
 		testutil.FailErr(t, "capture", err)
@@ -111,6 +114,32 @@ func TestCaptureDownloadsPersistOnlyIntoChosenDestination(t *testing.T) {
 		}
 		if names := entries(t, dest); len(names) != 2 {
 			t.Fatalf("destination entries = %v", names)
+		}
+	})
+
+	t.Run("failed drive names its files", func(t *testing.T) {
+		site, _ := downloadFixture(t)
+		dest := t.TempDir()
+		out, err := (&CapturePool{Pool: pool}).Capture(t.Context(), CaptureRequest{
+			ProjectDir: site, Path: "index.html", Width: 400, Height: 300, Loopback: NewLoopbackPolicy(false, nil),
+			Actions:     append(slices.Clone(click), CaptureAction{Type: "click", ActionLocator: ActionLocator{Selector: "#missing"}}),
+			DownloadDir: dest, AdmitDownloads: func(_ context.Context, files []DownloadCandidate) []error {
+				pageContexts.Range(func(target, _ any) bool {
+					t.Errorf("page %v is still open during the review", target)
+					return true
+				})
+				return make([]error, len(files))
+			},
+		})
+		if rejected := new(browserengine.RejectError); !errors.As(err, &rejected) {
+			t.Fatalf("drive err = %v, want its rejection", err)
+		}
+		var named []string
+		for _, download := range out.Downloads {
+			named = append(named, filepath.Base(download.Path))
+		}
+		if saved := entries(t, dest); len(saved) != 1 || !slices.Equal(named, saved) {
+			t.Fatalf("destination holds %v, the result names %v", saved, named)
 		}
 	})
 }

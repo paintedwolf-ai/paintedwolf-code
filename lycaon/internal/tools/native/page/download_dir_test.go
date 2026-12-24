@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/browser"
+	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -72,16 +73,13 @@ func TestCaptureDownloadDirAdmitsProjectFolderAndRecordsSavedFiles(t *testing.T)
 		}
 		return nil
 	}
-	admit := downloadAdmission(tctx, resolved)
-	if err := admit(t.Context(), browser.DownloadCandidate{Path: filepath.Join(resolved.Abs, "refused.txt")}); !errors.Is(err, refusal) {
-		t.Fatalf("refused file err = %v", err)
+	outcomes := downloadAdmission(tctx, resolved)(t.Context(), []browser.DownloadCandidate{
+		{Path: filepath.Join(resolved.Abs, "refused.txt")},
+		{Path: filepath.Join(resolved.Abs, "report.txt"), Bytes: 4, SHA256: "hash", Content: []byte("text")},
+	})
+	if len(outcomes) != 2 || !errors.Is(outcomes[0], refusal) || outcomes[1] != nil {
+		t.Fatalf("outcomes = %v, want only the first file refused", outcomes)
 	}
-	if len(recorder.paths) != 0 {
-		t.Fatalf("recorded a refused file: %+v", recorder.paths)
-	}
-	testutil.FailErr(t, "admit report", admit(t.Context(), browser.DownloadCandidate{
-		Path: filepath.Join(resolved.Abs, "report.txt"), Bytes: 4, SHA256: "hash", Content: []byte("text"),
-	}))
 	got := reviewed[len(reviewed)-1]
 	wantPreview := api.ApprovalFileChange{RootID: "project", Path: "downloads/report.txt", Operation: "create", After: "text", AfterSHA256: "hash", AfterBytes: 4}
 	if got.Path != filepath.Join(resolved.Abs, "report.txt") || got.Folder != resolved.Abs || got.Preview != wantPreview {
@@ -106,23 +104,41 @@ func TestCaptureDownloadDirRefusesFoldersTheUserDidNotChoose(t *testing.T) {
 	requireDownloadDirReject(t, err, "not_a_directory")
 }
 
-// A capture reports the first file a person or rule refused. One that only failed
-// to arrive is told by its state.
-func TestCaptureReportsTheFirstRefusedDownload(t *testing.T) {
-	saved := browser.DownloadRecord{State: browser.DownloadCompleted}
-	lost := browser.DownloadRecord{State: browser.DownloadCanceled}
-	first := browser.DownloadRecord{State: browser.DownloadDenied, Refusal: &toolrejection.ToolReject{Code: policycode.ApprovalRuleDenied}}
-	second := browser.DownloadRecord{State: browser.DownloadDenied, Refusal: &toolrejection.ToolReject{Code: policycode.ApprovalDenied}}
+// The caller reads why each file was left out. One that only failed to arrive is
+// told by its state.
+func TestCaptureStatesWhyEachDownloadWasRefused(t *testing.T) {
+	refused := func(err error) browser.DownloadRecord {
+		return browser.DownloadRecord{State: browser.DownloadDenied, Path: "/saved/file", Refusal: err}
+	}
 	for _, tc := range []struct {
-		downloads []browser.DownloadRecord
-		want      error
+		record browser.DownloadRecord
+		want   string
 	}{
-		{nil, nil},
-		{[]browser.DownloadRecord{saved, lost}, nil},
-		{[]browser.DownloadRecord{saved, lost, first, second}, first.Refusal},
+		{browser.DownloadRecord{State: browser.DownloadCompleted}, ""},
+		{browser.DownloadRecord{State: browser.DownloadCanceled}, ""},
+		{refused(&toolrejection.ToolReject{Code: policycode.ApprovalRuleDenied}), policycode.ApprovalRuleDenied.String()},
+		{refused(errors.New("review unavailable")), "review unavailable"},
 	} {
-		if got := refusedDownload(tc.downloads); !errors.Is(got, tc.want) {
-			t.Errorf("refusal of %+v = %v, want %v", tc.downloads, got, tc.want)
+		downloads := []browser.DownloadRecord{tc.record}
+		if got := capturedDownloads(downloads); got[0].Refusal != tc.want || got[0].Path != tc.record.Path {
+			t.Errorf("%+v reported as %+v, want refusal %q", tc.record, got[0], tc.want)
 		}
+		if hint := refusedDownloadHint(t.Context(), downloads); (hint != "") != (tc.want != "") {
+			t.Errorf("%+v has the hint %q", tc.record, hint)
+		}
+	}
+}
+
+// A drive that fails still names the files it left, with or without a recording.
+func TestFailedDriveNamesItsDownloads(t *testing.T) {
+	failed := &browserengine.RejectError{Code: policycode.CaptureActionFailed, Data: map[string]any{"index": 1}}
+	out := browser.CaptureResult{Downloads: []browser.DownloadRecord{{State: browser.DownloadCompleted, Path: "/saved/report.txt"}}}
+	reject := toolrejection.AsToolReject(recordedFailure(tools.ToolContext{}, out, failed))
+	if reject == nil || reject.Code != failed.Code {
+		t.Fatalf("rejection = %v", reject)
+	}
+	files, _ := reject.Data["downloads"].([]capturedDownload)
+	if len(files) != 1 || files[0].Path != "/saved/report.txt" || reject.Data["recorded"] != nil || reject.Data["index"] != 1 {
+		t.Fatalf("rejection data = %+v", reject.Data)
 	}
 }

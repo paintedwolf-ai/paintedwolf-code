@@ -303,6 +303,7 @@ func (e *Executor) applyPreInvokePolicy(
 			}
 			fileAccess = append(fileAccess, preApproved.approval.FileAccess...)
 			tc.Files.ApprovedFileAccess = fileAccess
+			confReq = e.approvedConfineRequest(ctx, *tc, confReq)
 			priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
 			tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), preApproved.approval)
 			final = preApproved.final
@@ -366,6 +367,7 @@ func (e *Executor) applyPreInvokePolicy(
 		if e.Boundary.pathGrantsSource != nil {
 			tc.Files.PathGrants = e.Boundary.pathGrants(*tc)
 		}
+		confReq = e.approvedConfineRequest(ctx, *tc, confReq)
 		policyEval = e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
 		tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(policyEval), reviewedApproval)
 		policyEval.CurrentActionReview = tc.CurrentActionReview(args, confReq)
@@ -382,6 +384,16 @@ func (e *Executor) applyPreInvokePolicy(
 		}
 	}
 	return args, nil
+}
+
+// approvedConfineRequest is the boundary the action runs under once an approval
+// opened its files, so the approval's receipt still matches at the launch and at
+// the write. An execution permit already fixed its own boundary.
+func (e *Executor) approvedConfineRequest(ctx context.Context, tc tools.ToolContext, reviewed confine.Request) confine.Request {
+	if tc.HasExecutionApproval() {
+		return reviewed
+	}
+	return e.Boundary.actionConfineRequest(ctx, tc)
 }
 
 func (b *Boundary) preflightFileAccess(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext) error {

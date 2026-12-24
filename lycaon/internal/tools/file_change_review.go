@@ -34,18 +34,16 @@ type FileChange struct {
 // FileChangeReviewer runs the ordinary approval gate with prepared file evidence.
 type FileChangeReviewer func(context.Context, []FileChange) error
 
+// FileChangeAsks reports whether a prepared change needs a person's answer. An
+// error means the change is refused without asking.
+type FileChangeAsks func(context.Context, FileChange) (bool, error)
+
 // ReviewFileChanges authorizes prepared changes before they reach their destinations.
 func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChange) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	var targets []agentpolicy.Target
-	for _, change := range changes {
-		for _, path := range []string{change.Path, change.FromPath} {
-			targets = append(targets, agentpolicy.Target{Path: path, Mutation: true})
-		}
-	}
-	if err := tc.CheckPolicyTargets(ctx, targets); err != nil {
+	if err := tc.checkChangeTargets(ctx, changes...); err != nil {
 		return err
 	}
 	if tc.Files.FileChangeReview != nil {
@@ -71,6 +69,51 @@ func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChan
 		}
 	}
 	return nil
+}
+
+func (tc ToolContext) checkChangeTargets(ctx context.Context, changes ...FileChange) error {
+	var targets []agentpolicy.Target
+	for _, change := range changes {
+		for _, path := range []string{change.Path, change.FromPath} {
+			targets = append(targets, agentpolicy.Target{Path: path, Mutation: true})
+		}
+	}
+	return tc.CheckPolicyTargets(ctx, targets)
+}
+
+// ReviewSeparateFileChanges authorizes prepared changes that stand on their own,
+// and returns the outcome of each. Refusing one leaves the others. All that need
+// a person are shown in one request, and its answer holds for all of them.
+func (tc ToolContext) ReviewSeparateFileChanges(ctx context.Context, changes []FileChange) []error {
+	outcomes := make([]error, len(changes))
+	var asked []FileChange
+	var positions []int
+	for i, change := range changes {
+		if tc.Files.FileChangeAsks != nil {
+			err := tc.checkChangeTargets(ctx, change)
+			asks := false
+			if err == nil {
+				asks, err = tc.Files.FileChangeAsks(ctx, change)
+			}
+			if err != nil {
+				outcomes[i] = err
+				continue
+			}
+			if asks {
+				asked, positions = append(asked, change), append(positions, i)
+				continue
+			}
+		}
+		outcomes[i] = tc.ReviewFileChanges(ctx, change)
+	}
+	if len(asked) == 0 {
+		return outcomes
+	}
+	answer := tc.ReviewFileChanges(ctx, asked...)
+	for _, i := range positions {
+		outcomes[i] = answer
+	}
+	return outcomes
 }
 
 // AgentPolicyTarget classifies a change against this invocation's project roots.

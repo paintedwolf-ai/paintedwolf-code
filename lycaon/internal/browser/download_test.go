@@ -5,10 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,9 +26,25 @@ func shortDownloadWaits(t *testing.T) {
 	t.Cleanup(func() { downloadSettle, downloadFinish = settle, finish })
 }
 
-func admitAny(context.Context, DownloadCandidate) error { return nil }
+func admitAny(_ context.Context, files []DownloadCandidate) []error { return make([]error, len(files)) }
 
-func newTestDownloads(staging, dir string, admit AdmitDownload) *pageDownloads {
+// finishDownloads ends the drive, then publishes under the call.
+func finishDownloads(d *pageDownloads, drive, call context.Context) []DownloadRecord {
+	d.wait(drive)
+	taken := d.take()
+	defer taken.close()
+	return taken.publish(call)
+}
+
+// completeDownload stages one attachment the page finished.
+func completeDownload(t *testing.T, d *pageDownloads, guid, name string, data []byte) {
+	t.Helper()
+	d.begin(&proto.BrowserDownloadWillBegin{FrameID: testDownloadFrame, GUID: guid, SuggestedFilename: name})
+	stage(t, d.staging, guid, data)
+	d.progress(&proto.BrowserDownloadProgress{GUID: guid, State: proto.BrowserDownloadProgressStateCompleted})
+}
+
+func newTestDownloads(staging, dir string, admit AdmitDownloads) *pageDownloads {
 	return &pageDownloads{staging: staging, dir: dir, admit: admit, frame: testDownloadFrame, changed: make(chan struct{}, 1)}
 }
 
@@ -42,17 +58,10 @@ func TestDownloadsWithoutDestinationAreDenied(t *testing.T) {
 	d := newTestDownloads("", "", nil)
 	d.begin(&proto.BrowserDownloadWillBegin{FrameID: "other-frame", GUID: "ignored"})
 	d.begin(&proto.BrowserDownloadWillBegin{FrameID: testDownloadFrame, GUID: "g1", URL: "http://x/a.txt", SuggestedFilename: "a.txt"})
-	got := d.finish(t.Context(), t.Context())
+	got := finishDownloads(d, t.Context(), t.Context())
 	want := []DownloadRecord{{URL: "http://x/a.txt", SuggestedFilename: "a.txt", State: DownloadDenied}}
 	if !slices.Equal(got, want) {
 		t.Fatalf("downloads = %+v, want %+v", got, want)
-	}
-	if again := d.finish(t.Context(), t.Context()); !slices.Equal(again, got) {
-		t.Fatalf("second finish = %+v", again)
-	}
-	var none *pageDownloads
-	if none.finish(t.Context(), t.Context()) != nil {
-		t.Fatal("nil downloads reported records")
 	}
 }
 
@@ -62,12 +71,12 @@ func TestCompletedDownloadPublishesExactBytesWithoutReplacing(t *testing.T) {
 	payload := []byte("attachment bytes\n")
 	testutil.FailErr(t, "seed existing", os.WriteFile(filepath.Join(dir, "report.txt"), []byte("keep"), 0o600))
 	var reviewed []DownloadCandidate
-	d := newTestDownloads(staging, dir, func(_ context.Context, file DownloadCandidate) error {
-		if _, err := os.Lstat(file.Path); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("%s was reviewed after it appeared: %v", file.Path, err)
+	d := newTestDownloads(staging, dir, func(_ context.Context, files []DownloadCandidate) []error {
+		if names := entries(t, dir); !slices.Equal(names, []string{"report.txt"}) {
+			t.Errorf("destination holds %v while the review waits", names)
 		}
-		reviewed = append(reviewed, file)
-		return nil
+		reviewed = append(reviewed, files...)
+		return make([]error, len(files))
 	})
 	d.begin(&proto.BrowserDownloadWillBegin{FrameID: testDownloadFrame, GUID: "g1", SuggestedFilename: "../report.txt"})
 	stage(t, staging, "g1", payload)
@@ -75,7 +84,7 @@ func TestCompletedDownloadPublishesExactBytesWithoutReplacing(t *testing.T) {
 	d.progress(&proto.BrowserDownloadProgress{GUID: "g1", State: proto.BrowserDownloadProgressStateInProgress})
 	d.progress(&proto.BrowserDownloadProgress{GUID: "g1", State: proto.BrowserDownloadProgressStateCompleted})
 
-	got := d.finish(t.Context(), t.Context())
+	got := finishDownloads(d, t.Context(), t.Context())
 	sum := sha256.Sum256(payload)
 	want := filepath.Join(dir, "report (1).txt")
 	if len(got) != 1 || got[0].State != DownloadCompleted || got[0].Path != want ||
@@ -112,7 +121,7 @@ func TestCanceledAndUnfinishedDownloadsLeaveNoStagedFile(t *testing.T) {
 	stage(t, staging, "other-page", []byte("not this page"))
 	d.progress(&proto.BrowserDownloadProgress{GUID: "canceled", State: proto.BrowserDownloadProgressStateCanceled})
 
-	got := d.finish(t.Context(), t.Context())
+	got := finishDownloads(d, t.Context(), t.Context())
 	if len(got) != 2 || got[0].State != DownloadCanceled || got[1].State != DownloadPending || got[0].Path != "" || got[1].Path != "" {
 		t.Fatalf("downloads = %+v", got)
 	}
@@ -130,7 +139,7 @@ func TestDownloadWaitEndsWithContext(t *testing.T) {
 	d := newTestDownloads(t.TempDir(), t.TempDir(), admitAny)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if got := d.finish(ctx, t.Context()); len(got) != 0 {
+	if got := finishDownloads(d, ctx, t.Context()); len(got) != 0 {
 		t.Fatalf("downloads = %+v", got)
 	}
 }
@@ -141,7 +150,7 @@ func TestFailedPublishReportsCanceled(t *testing.T) {
 	d := newTestDownloads(t.TempDir(), dir, admitAny)
 	d.begin(&proto.BrowserDownloadWillBegin{FrameID: testDownloadFrame, GUID: "missing", SuggestedFilename: "a.txt"})
 	d.progress(&proto.BrowserDownloadProgress{GUID: "missing", State: proto.BrowserDownloadProgressStateCompleted})
-	got := d.finish(t.Context(), t.Context())
+	got := finishDownloads(d, t.Context(), t.Context())
 	if len(got) != 1 || got[0].State != DownloadCanceled || got[0].Path != "" {
 		t.Fatalf("downloads = %+v", got)
 	}
@@ -149,61 +158,139 @@ func TestFailedPublishReportsCanceled(t *testing.T) {
 
 func TestRefusedDownloadNeverAppearsAndLeavesOthersIntact(t *testing.T) {
 	shortDownloadWaits(t)
-	dir, staging := t.TempDir(), t.TempDir()
+	dir := t.TempDir()
 	refusal := errors.New("refused by review")
-	d := newTestDownloads(staging, dir, func(_ context.Context, file DownloadCandidate) error {
-		if filepath.Base(file.Path) == "refused.txt" {
-			return refusal
+	d := newTestDownloads(t.TempDir(), dir, func(_ context.Context, files []DownloadCandidate) []error {
+		outcomes := make([]error, len(files))
+		for i, file := range files {
+			if filepath.Base(file.Path) == "refused.txt" {
+				outcomes[i] = refusal
+			}
 		}
-		return nil
+		return outcomes
 	})
-	for guid, name := range map[string]string{"g1": "refused.txt", "g2": "kept.txt"} {
-		d.begin(&proto.BrowserDownloadWillBegin{FrameID: testDownloadFrame, GUID: guid, SuggestedFilename: name})
-		stage(t, staging, guid, []byte(name))
-		d.progress(&proto.BrowserDownloadProgress{GUID: guid, State: proto.BrowserDownloadProgressStateCompleted})
+	completeDownload(t, d, "g1", "refused.txt", []byte("refused"))
+	completeDownload(t, d, "g2", "kept.txt", []byte("kept"))
+	got := finishDownloads(d, t.Context(), t.Context())
+	if got[0].State != DownloadDenied || got[0].Path != filepath.Join(dir, "refused.txt") || !errors.Is(got[0].Refusal, refusal) {
+		t.Fatalf("refused download = %+v", got[0])
 	}
-	byName := map[string]DownloadRecord{}
-	for _, record := range d.finish(t.Context(), t.Context()) {
-		byName[record.SuggestedFilename] = record
-	}
-	if got := byName["refused.txt"]; got.State != DownloadDenied || got.Path != "" || !errors.Is(got.Refusal, refusal) {
-		t.Fatalf("refused download = %+v", got)
-	}
-	if got := byName["kept.txt"]; got.State != DownloadCompleted {
-		t.Fatalf("admitted download = %+v", got)
+	if got[1].State != DownloadCompleted {
+		t.Fatalf("admitted download = %+v", got[1])
 	}
 	if names := entries(t, dir); !slices.Equal(names, []string{"kept.txt"}) {
-		t.Fatalf("destination entries = %v, want only the admitted file and no staged remains", names)
+		t.Fatalf("destination entries = %v, want only the admitted file", names)
 	}
-	if left := entries(t, staging); len(left) != 0 {
-		t.Fatalf("staging kept %v", left)
+}
+
+// All attachments of a call are reviewed in one request, at distinct names, and
+// share the content one request can show.
+func TestDownloadsAreReviewedTogether(t *testing.T) {
+	shortDownloadWaits(t)
+	dir := t.TempDir()
+	var requests [][]DownloadCandidate
+	d := newTestDownloads(t.TempDir(), dir, func(_ context.Context, files []DownloadCandidate) []error {
+		requests = append(requests, files)
+		return make([]error, len(files))
+	})
+	large := make([]byte, sourceblob.MaxRevisionContentBytes-1)
+	completeDownload(t, d, "g1", "a.txt", []byte("1"))
+	completeDownload(t, d, "g2", "large.bin", large)
+	completeDownload(t, d, "g3", "A.txt", []byte("3"))
+	got := finishDownloads(d, t.Context(), t.Context())
+	if len(requests) != 1 || len(requests[0]) != len(got) {
+		t.Fatalf("requests = %d, want one that names all %d files", len(requests), len(got))
+	}
+	paths, shown := map[string]bool{}, 0
+	for i, file := range requests[0] {
+		paths[strings.ToLower(file.Path)] = true
+		shown += len(file.Content)
+		if got[i].State != DownloadCompleted || got[i].Path != file.Path || got[i].SHA256 != file.SHA256 {
+			t.Errorf("saved %+v, reviewed %s", got[i], file.Path)
+		}
+	}
+	if len(paths) != len(got) {
+		t.Errorf("reviewed paths = %v, want one for each file", paths)
+	}
+	if shown > sourceblob.MaxRevisionContentBytes || requests[0][1].Bytes != int64(len(large)) {
+		t.Errorf("the request shows %d bytes", shown)
+	}
+	if string(requests[0][0].Content) != "1" || len(requests[0][2].Content) != 0 {
+		t.Error("content is shown in order while there is room")
+	}
+}
+
+// What a person approved is a path in a folder. When another program changes
+// either during the review, nothing lands anywhere else unreviewed.
+func TestDownloadFollowsItsReview(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(t *testing.T, dir string)
+		state  string
+		saved  string
+		names  []string
+	}{
+		"name taken": {
+			change: func(t *testing.T, dir string) {
+				testutil.FailErr(t, "take the name", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("other"), 0o600))
+			},
+			state: DownloadCompleted, saved: "a (1).txt", names: []string{"a (1).txt", "a.txt"},
+		},
+		"folder replaced": {
+			change: func(t *testing.T, dir string) {
+				testutil.FailErr(t, "move the folder", os.Rename(dir, dir+"-moved"))
+				testutil.FailErr(t, "put another in its place", os.Mkdir(dir, 0o750))
+			},
+			state: DownloadCanceled,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			shortDownloadWaits(t)
+			dir := filepath.Join(t.TempDir(), "saved")
+			testutil.FailErr(t, "create destination", os.Mkdir(dir, 0o750))
+			var reviewed []string
+			d := newTestDownloads(t.TempDir(), dir, func(_ context.Context, files []DownloadCandidate) []error {
+				if len(reviewed) == 0 {
+					tc.change(t, dir)
+				}
+				for _, file := range files {
+					reviewed = append(reviewed, filepath.Base(file.Path))
+				}
+				return make([]error, len(files))
+			})
+			completeDownload(t, d, "g1", "a.txt", []byte("bytes"))
+			got := finishDownloads(d, t.Context(), t.Context())
+			if len(got) != 1 || got[0].State != tc.state {
+				t.Fatalf("downloads = %+v, want %s", got, tc.state)
+			}
+			if tc.saved != "" && (filepath.Base(got[0].Path) != tc.saved || reviewed[len(reviewed)-1] != tc.saved) {
+				t.Fatalf("saved %s after reviews of %v", got[0].Path, reviewed)
+			}
+			if names := entries(t, dir); !slices.Equal(names, tc.names) {
+				t.Fatalf("destination entries = %v, want %v", names, tc.names)
+			}
+		})
 	}
 }
 
 // The drive's budget covers browser work; a review belongs to the call.
 func TestDownloadReviewOutlivesTheDrive(t *testing.T) {
 	shortDownloadWaits(t)
-	dir, staging := t.TempDir(), t.TempDir()
 	drive, endDrive := context.WithCancel(t.Context())
+	call, stop := context.WithCancel(t.Context())
+	defer stop()
 	endDrive()
-	d := newTestDownloads(staging, dir, func(ctx context.Context, _ DownloadCandidate) error { return ctx.Err() })
-	d.begin(&proto.BrowserDownloadWillBegin{FrameID: testDownloadFrame, GUID: "g1", SuggestedFilename: "a.txt"})
-	stage(t, staging, "g1", []byte("a"))
-	d.progress(&proto.BrowserDownloadProgress{GUID: "g1", State: proto.BrowserDownloadProgressStateCompleted})
-	if got := d.finish(drive, t.Context()); len(got) != 1 || got[0].State != DownloadCompleted {
+	dir := t.TempDir()
+	d := newTestDownloads(t.TempDir(), dir, admitAny)
+	completeDownload(t, d, "g1", "a.txt", []byte("a"))
+	if got := finishDownloads(d, drive, call); len(got) != 1 || got[0].State != DownloadCompleted {
 		t.Fatalf("downloads = %+v", got)
 	}
-}
-
-func TestReviewContentOmitsAFileTooLargeToShow(t *testing.T) {
-	content := &reviewContent{}
-	chunk := make([]byte, sourceblob.MaxRevisionContentBytes)
-	for _, part := range [][]byte{chunk, {1}, {2}} {
-		if n, err := content.Write(part); err != nil || n != len(part) {
-			t.Fatalf("write = %d, %v", n, err)
-		}
-	}
-	if len(content.bytes) != 0 {
-		t.Fatalf("kept %d bytes of an oversized file", len(content.bytes))
+	d = newTestDownloads(t.TempDir(), dir, func(_ context.Context, files []DownloadCandidate) []error {
+		stop()
+		return make([]error, len(files))
+	})
+	completeDownload(t, d, "g1", "stopped.txt", []byte("a"))
+	if got := finishDownloads(d, t.Context(), call); len(got) != 1 || got[0].State != DownloadCanceled || len(entries(t, dir)) != 1 {
+		t.Fatalf("a stopped call saved %+v", got)
 	}
 }

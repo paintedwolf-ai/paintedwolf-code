@@ -14,7 +14,9 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools.ToolContext) tools.FileChangeReviewer {
+// fileChangeReviews builds the review of prepared changes for one call, and the
+// question whether a change needs a person at all.
+func (e *Boundary) fileChangeReviews(tool string, args map[string]any, tc tools.ToolContext) (tools.FileChangeReviewer, tools.FileChangeAsks) {
 	var classifyOnce sync.Once
 	var classifyPolicy func(string) (hitl.AgentPolicyTarget, bool)
 	policyTarget := func(path string) (hitl.AgentPolicyTarget, bool) {
@@ -23,33 +25,11 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 		})
 		return classifyPolicy(path)
 	}
-	return func(ctx context.Context, changes []tools.FileChange) error {
+	evaluate := func(ctx context.Context, changes []tools.FileChange) (hitl.ProposedAction, *hitl.ApprovalResult, error) {
 		if e.Approvals.approvalGate == nil {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			for _, change := range changes {
-				if change.RecoveryLoss {
-					return &toolrejection.ToolReject{Code: policycode.SourceRecoveryApprovalUnavailable, Data: map[string]any{"path": change.Path}}
-				}
-				if change.Preview.Target == tools.FileChangeTargetIndex {
-					continue
-				}
-				for _, path := range []string{change.Path, change.FromPath} {
-					if path == "" {
-						continue
-					}
-					if _, policy := policyTarget(path); policy {
-						return &toolrejection.ToolReject{Code: policycode.FileChangeApprovalUnavailable, Data: map[string]any{"path": path}}
-					}
-				}
-			}
-			return nil
+			return hitl.ProposedAction{}, nil, refuseUngatedChanges(ctx, changes, policyTarget)
 		}
 		confReq := e.actionConfineRequest(ctx, tc)
-		// The person reviewed the call before its approval granted this file access.
-		reviewed := tc
-		reviewed.Files.ApprovedFileAccess = nil
 		action := hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{
 				NativeInputs: tc.Invocation.NativeInputs,
@@ -60,8 +40,6 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 				Args:               args,
 				ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 				ActionID:           tc.EffectActionID(),
-				// A reason already answered for this call is not asked again for its files.
-				CurrentActionReview: reviewed.CurrentActionReview(args, e.actionConfineRequest(ctx, reviewed)),
 			},
 			Scope: hitl.ActionScope{
 				ProjectID:          tc.Identity.ProjectID,
@@ -96,18 +74,23 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 			}
 			action.Mutations.FileChanges = append(action.Mutations.FileChanges, change.Preview)
 		}
+		// The tool call's receipt already matches this invocation, its arguments
+		// and its boundary. The changes are part of that action, so its approval
+		// holds for them as far as it named their files and reasons.
+		if review := tc.CurrentActionReview(args, confReq); review != nil {
+			review.ActionKey = hitl.ActionKeyForCurrentReview(action)
+			action.Invocation.CurrentActionReview = review
+		}
 		result, err := e.Approvals.approvalGate.Evaluate(ctx, action)
-		if err != nil {
+		if err == nil && result != nil && result.Denied {
+			err = &toolrejection.ToolReject{Code: result.DenyCode, Data: map[string]any{"path": result.DenySubject, "tool": tool}}
+		}
+		return action, result, err
+	}
+	review := func(ctx context.Context, changes []tools.FileChange) error {
+		action, result, err := evaluate(ctx, changes)
+		if err != nil || !result.Required() || tc.ConsumeContentApproval(changes) {
 			return err
-		}
-		if result != nil && result.Denied {
-			return &toolrejection.ToolReject{Code: result.DenyCode, Data: map[string]any{"path": result.DenySubject, "tool": tool}}
-		}
-		if !result.Required() {
-			return nil
-		}
-		if tc.ConsumeContentApproval(changes) {
-			return nil
 		}
 		if e.Approvals.checkpointMgr == nil {
 			return fmt.Errorf("file change approval checkpoints not configured")
@@ -115,4 +98,33 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 		_, err = e.Approvals.awaitActionApproval(ctx, action, args, tc, result)
 		return err
 	}
+	asks := func(ctx context.Context, change tools.FileChange) (bool, error) {
+		_, result, err := evaluate(ctx, []tools.FileChange{change})
+		return err == nil && result.Required(), err
+	}
+	return review, asks
+}
+
+// refuseUngatedChanges refuses what only a person can allow when no approval gate exists.
+func refuseUngatedChanges(ctx context.Context, changes []tools.FileChange, policyTarget func(string) (hitl.AgentPolicyTarget, bool)) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for _, change := range changes {
+		if change.RecoveryLoss {
+			return &toolrejection.ToolReject{Code: policycode.SourceRecoveryApprovalUnavailable, Data: map[string]any{"path": change.Path}}
+		}
+		if change.Preview.Target == tools.FileChangeTargetIndex {
+			continue
+		}
+		for _, path := range []string{change.Path, change.FromPath} {
+			if path == "" {
+				continue
+			}
+			if _, policy := policyTarget(path); policy {
+				return &toolrejection.ToolReject{Code: policycode.FileChangeApprovalUnavailable, Data: map[string]any{"path": path}}
+			}
+		}
+	}
+	return nil
 }

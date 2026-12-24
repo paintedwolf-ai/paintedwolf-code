@@ -61,12 +61,11 @@ func (g *RuleApprovalGate) Evaluate(ctx context.Context, action hitl.ProposedAct
 		return &hitl.ApprovalResult{}, nil
 	}
 	uncovered := withoutReviewedControlPlaneReads(ctx, action)
-	facts, citation, matchedRules := g.factsForAction(uncovered, cfg, layers)
+	facts, detections, matchedRules := g.factsForAction(uncovered, cfg, layers)
 	verdict, decision := gate.Evaluate(facts, cfg.Posture)
-	res := &hitl.ApprovalResult{DetectionCitation: citation}
+	res := &hitl.ApprovalResult{Detections: detections}
 	matches := approvalRuleMatches(matchedRules, commandTextForAction(action))
-	reviewed := hitl.CurrentActionReviewCovers(action, decision, citation, matches) && !pathRuleAsksAboutChange(layers, action)
-	if verdict != gate.Ask || reviewed {
+	if verdict != gate.Ask || hitl.CurrentActionReviewCovers(action, decision, detections, matches) {
 		return res, nil
 	}
 	res.Decision = decision
@@ -103,18 +102,6 @@ func approvalRuleMatches(rules []ApprovalRule, command string) []hitl.ApprovalRu
 		out = append(out, match)
 	}
 	return out
-}
-
-// pathRuleAsksAboutChange reports a path ask rule matching a prepared file
-// change. Approval of the call that prepared it did not name this file.
-func pathRuleAsksAboutChange(layers ApprovalRuleLayers, action hitl.ProposedAction) bool {
-	if len(action.Mutations.FileChanges) == 0 {
-		return false
-	}
-	asks := func(rule ApprovalRule) bool {
-		return rule.Category == ApprovalCategoryPath && rule.Effect == ApprovalEffectAsk && ruleMatches(rule, action)
-	}
-	return slices.ContainsFunc(layers.Device, asks) || slices.ContainsFunc(layers.Project, asks)
 }
 
 // hostResourceAskPending reports an uncovered host-resource ask.
@@ -367,12 +354,12 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 		}
 		return false
 	case ApprovalCategoryPath:
-		for _, f := range action.Invocation.Files {
-			if matchGlob(r.Pattern, f) || matchGlob(r.Pattern, filepath.Base(f)) {
-				return true
-			}
+		matches := func(f string) bool { return matchGlob(r.Pattern, f) }
+		if slices.ContainsFunc(action.Invocation.Files, func(f string) bool { return matches(f) || matches(filepath.Base(f)) }) {
+			return true
 		}
-		return false
+		// A pattern without a folder already met every base name.
+		return strings.Contains(r.Pattern, "/") && slices.ContainsFunc(filesInRoots(action), matches)
 	case ApprovalCategoryHostResource:
 		for _, id := range append(append([]string(nil), action.Resources.HostResources...), action.Resources.HostResourceFamilies...) {
 			if matchGlob(r.Pattern, id) {
@@ -383,6 +370,25 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 	default:
 		return false
 	}
+}
+
+// filesInRoots returns each file's path inside the folders the action works in,
+// so a rule on such a path holds however the tool spells the file.
+func filesInRoots(action hitl.ProposedAction) []string {
+	files := action.Invocation.Files
+	if len(action.Invocation.ResolvedFiles) == len(files) {
+		files = action.Invocation.ResolvedFiles
+	}
+	var inside []string
+	for _, root := range workspaceRoots(action) {
+		root = canonicalApprovalPath(root)
+		for _, file := range files {
+			if file = canonicalApprovalPath(file); file != root && pathUnder(file, root) {
+				inside = append(inside, strings.TrimPrefix(file, root+"/"))
+			}
+		}
+	}
+	return inside
 }
 
 func matchToolPattern(pattern, tool string) bool {

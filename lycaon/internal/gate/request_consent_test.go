@@ -20,7 +20,7 @@ func TestReviewedHTTPHandoffDoesNotAskAgainForItsConnection(t *testing.T) {
 		t.Fatal("handoff consent suppressed a user rule")
 	}
 	facts.UserRule = nil
-	facts.Detection = &Match{PackID: "pack", RuleID: "rule", Level: "critical", External: true, Unrecoverable: true}
+	facts.Detections = []Match{{PackID: "pack", RuleID: "rule", Level: "critical", External: true, Unrecoverable: true}}
 	verdict, decision = Evaluate(facts, PostureBalanced)
 	if verdict != Ask || decision.Primary != api.GateAuthorityMisuse {
 		t.Fatal("handoff consent suppressed detection")
