@@ -505,12 +505,14 @@ func findBodySpan(langName string, lang *gotreesitter.Language, node *gotreesitt
 			return int(first.StartByte()), int(last.EndByte()), true
 		}
 	case "jsonnet":
-		// (bind (id) (params) <body_expr>)
-		for i := 0; i < int(node.NamedChildCount()); i++ {
-			if node.NamedChild(i).Type(lang) == "params" && i+1 < int(node.NamedChildCount()) {
-				body := node.NamedChild(i + 1)
-				return int(body.StartByte()), int(body.EndByte()), true
+		// (bind (id) (params) <body_expr>) and (field (fieldname) (params) <body_expr>)
+		for i, params := 0, false; i < int(node.NamedChildCount()); i++ {
+			child := node.NamedChild(i)
+			// Comments and what recovery skipped are extra.
+			if params && !child.IsExtra() {
+				return int(child.StartByte()), int(child.EndByte()), true
 			}
+			params = params || child.Type(lang) == "params"
 		}
 	case "julia":
 		// Short-form assignment definitions bind the body as the final child.

@@ -145,12 +145,18 @@ func TestBrokenFilesKeepTrueNames(t *testing.T) {
 	}
 }
 
-// written reports a name in the broken text that an edit wrote or cut.
+// written reports a name in the broken text that an edit wrote or cut. A cut
+// between a definition's start and its name also makes the text say something
+// new: a Scheme define then names the next list.
 func written(edits []textEdit, tag gotreesitter.Tag) bool {
 	shift := 0
 	for _, e := range edits {
 		start := e.at + shift
-		if int(tag.NameRange.EndByte) >= start && int(tag.NameRange.StartByte) <= start+len(e.put) {
+		from := int(tag.NameRange.StartByte)
+		if e.cut > 0 {
+			from = int(tag.Range.StartByte)
+		}
+		if int(tag.NameRange.EndByte) >= start && from <= start+len(e.put) {
 			return true
 		}
 		shift += len(e.put) - e.cut

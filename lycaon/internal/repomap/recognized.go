@@ -43,18 +43,18 @@ func brokenBetween(name, definition *gotreesitter.Node) bool {
 }
 
 // headerBroken looks from the definition's start to its body, or to the end
-// of its name where the grammar marks no body.
+// of its name where no body is known.
 func headerBroken(definition, name *gotreesitter.Node, lang *gotreesitter.Language) bool {
-	body := definition.ChildByFieldName("body", lang)
 	end := name.EndByte()
-	if body != nil {
-		end = body.StartByte()
+	start, _, hasBody := findBodySpan(lang.Name, lang, definition)
+	if hasBody {
+		end = uint32(start)
 	}
 	var broken func(node *gotreesitter.Node) bool
 	broken = func(node *gotreesitter.Node) bool {
 		for i := range node.ChildCount() {
 			child := node.Child(i)
-			if child == nil || child == body {
+			if child == nil {
 				continue
 			}
 			if child.StartByte() > end {
@@ -62,9 +62,9 @@ func headerBroken(definition, name *gotreesitter.Node, lang *gotreesitter.Langua
 			}
 			// A missing token has no width, so one directly before the body
 			// starts where the header ends.
+			before := child.StartByte() < end || hasBody && child.IsMissing()
 			fault := child.IsError() || child.IsMissing()
-			before := child.StartByte() < end || body != nil && child.IsMissing()
-			if fault && before || broken(child) {
+			if before && (fault || broken(child)) {
 				return true
 			}
 		}
