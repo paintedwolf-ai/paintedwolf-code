@@ -54,8 +54,10 @@ type scaffoldFixture struct{ vars map[string]any }
 func (s *scaffoldFixture) GetVars(context.Context, string) (map[string]any, error) {
 	return s.vars, nil
 }
-func (s *scaffoldFixture) UpsertVars(_ context.Context, _ string, vars map[string]any) error {
-	s.vars = vars
+func (s *scaffoldFixture) ChangeVars(_ context.Context, _ string, change func(map[string]any) map[string]any) error {
+	if vars := change(s.vars); vars != nil {
+		s.vars = vars
+	}
 	return nil
 }
 func TestDeferredBlueprintLaunchIsConsumedOnceWithoutLosingScaffold(t *testing.T) {
