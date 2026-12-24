@@ -405,7 +405,7 @@ func (v *summaryView) originReexport(origin decl, name string) (reexport, bool) 
 }
 
 func (v *summaryView) pythonModuleKind(module string) (pythonModule, certainty, string) {
-	if set, leftOut := v.leftOut.pythonLeftOut(lastSegment(module)); leftOut {
+	if set, leftOut := v.leftOut.pythonLeftOut(lastSegment(module), module); leftOut {
 		return pythonUnknown, uncertainLeftOut, set
 	}
 	candidates := v.modules[moduleKey("python", module)]

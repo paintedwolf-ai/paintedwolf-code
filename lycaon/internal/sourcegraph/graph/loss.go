@@ -17,8 +17,9 @@ type loss struct {
 	words map[string]bool
 	// imports is set when the lost text can bring in names it does not spell.
 	imports bool
-	// unread stands in for the text of a file that is not read yet.
-	unread func(name string) bool
+	// unread stands in for the text of a file that is not read yet. It is asked
+	// for the names of a declaration and of what the declaration is in.
+	unread func(name, module string) bool
 }
 
 // importWords begin the forms that bind names from elsewhere.
@@ -52,9 +53,6 @@ func recordedLoss(words []string, imports bool) *loss {
 // hides reports whether the lost text can declare a name. Only a name it does
 // not spell is certain. A nil loss is a file with nothing known about it.
 func (l *loss) hides(name string) bool {
-	if l != nil && l.unread != nil {
-		return l.unread(name)
-	}
 	if l == nil || name == "" {
 		return true
 	}

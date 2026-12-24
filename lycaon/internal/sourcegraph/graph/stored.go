@@ -7,6 +7,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -141,7 +142,9 @@ func NewStored(ctx context.Context, facts *filefacts.Reader, id Identity, versio
 func (s *Stored) unreadLoss(file *storedFile, beside []string) *loss {
 	unread, lang := s.facts.Unread, file.Lang
 	byPath := moduleIdentityOf(lang) == pathModule || moduleIdentityOf(lang) == goDirectory
-	return &loss{unread: func(name string) bool {
+	return &loss{unread: func(name, module string) bool {
+		// A file that decides what a name in a module is says both.
+		name = strings.TrimSpace(name + " " + lastSegment(module))
 		if !byPath && unread.Settled(lang, name) {
 			return false
 		}
@@ -329,7 +332,7 @@ func (s *Stored) originReexport(origin decl, name string) (reexport, bool) {
 }
 
 func (s *Stored) pythonModuleKind(module string) (pythonModule, certainty, string) {
-	if set, leftOut := s.leftOut.pythonLeftOut(lastSegment(module)); leftOut {
+	if set, leftOut := s.leftOut.pythonLeftOut(lastSegment(module), module); leftOut {
 		return pythonUnknown, uncertainLeftOut, set
 	}
 	candidates := s.modules[moduleKey("python", module)]

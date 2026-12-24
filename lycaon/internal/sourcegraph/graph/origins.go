@@ -198,14 +198,20 @@ func (l *leftOutIndex) addTracked(ctx context.Context, s *Source, layout sourceL
 	return undo, nil
 }
 
-// uncertain reports whether a left-out file could declare name.
-func uncertain(list []omission, name string) bool {
-	return slices.ContainsFunc(list, func(o omission) bool { return o.loss.hides(name) })
+// uncertain reports whether a left-out file could declare name in a module, or
+// change what it means there.
+func uncertain(list []omission, name, module string) bool {
+	return slices.ContainsFunc(list, func(o omission) bool {
+		if o.loss != nil && o.loss.unread != nil {
+			return o.loss.unread(name, module)
+		}
+		return o.loss.hides(name)
+	})
 }
 
 func (l *leftOutIndex) moduleLeftOut(lang, module, name string) (string, bool) {
 	if moduleIdentityOf(lang) == pythonLayout {
-		return l.pythonLeftOut(cmp.Or(name, module))
+		return l.pythonLeftOut(cmp.Or(name, module), module)
 	}
 	k := moduleKey(lang, module)
 	om := l.byModule[k]
@@ -215,7 +221,7 @@ func (l *leftOutIndex) moduleLeftOut(lang, module, name string) (string, bool) {
 		}
 		return "*", true
 	}
-	if uncertain(om, name) {
+	if uncertain(om, name, module) {
 		return module, true
 	}
 	return "", false
@@ -224,21 +230,21 @@ func (l *leftOutIndex) moduleLeftOut(lang, module, name string) (string, bool) {
 func (l *leftOutIndex) packageLeftOut(lang, pkg, name string) (string, bool) {
 	name = cmp.Or(name, pkg)
 	if moduleIdentityOf(lang) == headerPackage {
-		if l.partial || uncertain(l.byLang[lang], name) {
+		if l.partial || uncertain(l.byLang[lang], name, pkg) {
 			return "*", true
 		}
-		if om := l.byPackage[namespace{lang, pkg}]; uncertain(om, name) {
+		if om := l.byPackage[namespace{lang, pkg}]; uncertain(om, name, pkg) {
 			return pkg, true
 		}
 		if dot := strings.LastIndexByte(pkg, '.'); dot > 0 {
 			parent := pkg[:dot]
-			if om := l.byPackage[namespace{lang, parent}]; uncertain(om, name) {
+			if om := l.byPackage[namespace{lang, parent}]; uncertain(om, name, pkg) {
 				return parent, true
 			}
 		}
 		return "", false
 	}
-	if l.partial || uncertain(l.byLang[lang], name) {
+	if l.partial || uncertain(l.byLang[lang], name, pkg) {
 		return "*", true
 	}
 	return "", false
@@ -252,14 +258,14 @@ func (l *leftOutIndex) goDirLeftOut(dir, name string) (string, bool) {
 		}
 		return "*", true
 	}
-	if uncertain(om, name) {
+	if uncertain(om, name, "") {
 		return dir, true
 	}
 	return "", false
 }
 
-func (l *leftOutIndex) pythonLeftOut(name string) (string, bool) {
-	if l.partial || uncertain(l.byLang["python"], name) {
+func (l *leftOutIndex) pythonLeftOut(name, module string) (string, bool) {
+	if l.partial || uncertain(l.byLang["python"], name, module) {
 		return "*", true
 	}
 	return "", false
@@ -465,7 +471,7 @@ func (a *analysis) originReexport(origin decl, name string) (reexport, bool) {
 }
 
 func (a *analysis) pythonModuleKind(module string) (pythonModule, certainty, string) {
-	if set, leftOut := a.leftOut.pythonLeftOut(lastSegment(module)); leftOut {
+	if set, leftOut := a.leftOut.pythonLeftOut(lastSegment(module), module); leftOut {
 		return pythonUnknown, uncertainLeftOut, set
 	}
 	k := moduleKey("python", module)

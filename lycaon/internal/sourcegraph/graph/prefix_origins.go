@@ -145,7 +145,7 @@ func (c *combinedOrigins) originReexport(origin decl, name string) (reexport, bo
 }
 
 func (c *combinedOrigins) pythonModuleKind(module string) (pythonModule, certainty, string) {
-	if set, leftOut := c.local.leftOut.pythonLeftOut(lastSegment(module)); leftOut {
+	if set, leftOut := c.local.leftOut.pythonLeftOut(lastSegment(module), module); leftOut {
 		return pythonUnknown, uncertainLeftOut, set
 	}
 	if c.index == nil {
