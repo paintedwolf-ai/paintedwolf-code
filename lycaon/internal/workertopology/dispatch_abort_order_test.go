@@ -429,6 +429,7 @@ func TestRestartedHostTellsAnAbortedUnitFromOneEndedElsewhere(t *testing.T) {
 						f.closeWorker(1)
 					}
 
+					time.Sleep(time.Hour)
 					expireReceipts(t, f.sqlDB)
 					restarted, batchID := f.restart()
 					if _, err := restarted.DispatchUnit(t.Context(), batchID, f.units[1].ID); err == nil {
@@ -438,7 +439,9 @@ func TestRestartedHostTellsAnAbortedUnitFromOneEndedElsewhere(t *testing.T) {
 					f.requireEnded()
 					f.requireOutcome(want)
 
+					time.Sleep(time.Hour)
 					expireReceipts(t, f.sqlDB)
+					time.Sleep(time.Hour)
 					expireReceipts(t, f.sqlDB)
 					for _, u := range f.units {
 						if _, found, err := f.records.AbortedBatchOfWorker(t.Context(), f.actor, u.WorkerID); err != nil || found {
@@ -451,10 +454,9 @@ func TestRestartedHostTellsAnAbortedUnitFromOneEndedElsewhere(t *testing.T) {
 	}
 }
 
-// expireReceipts runs a cleanup long after everything recorded so far.
+// expireReceipts runs a cleanup that keeps receipts for a minute.
 func expireReceipts(t *testing.T, sqlDB *db.Store) {
 	t.Helper()
-	time.Sleep(time.Hour)
 	cfg := db.DefaultRetention()
 	cfg.OperationJournals = time.Minute
 	_, err := db.RunMaintenancePass(t.Context(), sqlDB, cfg, true)
