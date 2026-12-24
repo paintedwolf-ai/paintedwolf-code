@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestGeneratedCatalogMatchesCommitted(t *testing.T) {
@@ -16,9 +17,7 @@ func TestGeneratedCatalogMatchesCommitted(t *testing.T) {
 		t.Fatalf("run codegen: %v", err)
 	}
 	generated, err := os.ReadFile(outGo) // #nosec G304 -- test temp path
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "read file", err)
 	committed, err := os.ReadFile(filepath.Join("..", "..", "internal", "recordrelations", "relations.generated.go"))
 	if err != nil || !bytes.Equal(generated, committed) {
 		t.Fatalf("committed generation is stale: %v", err)
@@ -27,7 +26,7 @@ func TestGeneratedCatalogMatchesCommitted(t *testing.T) {
 		t.Fatalf("check: %v", err)
 	}
 	if err := os.WriteFile(outGo, []byte("stale"), 0o600); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	if run([]string{"--out-go", outGo, "--check"}, &bytes.Buffer{}) == nil {
 		t.Fatal("stale output passed the check")
@@ -41,13 +40,9 @@ func TestGeneratedCatalogMatchesCommitted(t *testing.T) {
 // stops generation.
 func TestGenerationRequiresClosure(t *testing.T) {
 	catalog, err := recordrelations.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "recordrelations.Load failed", err)
 	vocab, err := vocabulary()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "vocabulary failed", err)
 	for name, ddl := range map[string]string{
 		"undeclared table": schema.Reference() + "\nCREATE TABLE records.unlisted(x TEXT);",
 		"missing table":    schema.Reference() + "\nDROP TABLE records.system_info;",
@@ -61,9 +56,7 @@ func TestGenerationRequiresClosure(t *testing.T) {
 		}
 	}
 	tables, err := readTables(schema.Reference(), catalog)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "readTables failed", err)
 	if _, err := recordrelations.Close(catalog, tables, vocab); err != nil {
 		t.Fatalf("product DDL does not close: %v", err)
 	}
