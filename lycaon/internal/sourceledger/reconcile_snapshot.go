@@ -353,11 +353,11 @@ func (s *Inventory) windowAdmissions(
 	if !ok {
 		return nil, nil
 	}
-	comparison := compareSnapshots(start, snapshot)
+	comparison := sourcesnapshot.Compare(start, snapshot)
 	var inputs []RecordInput
 	now := time.Now().UTC()
 	err := s.snapshots.Diff(ctx, start.ID, snapshot.ID, func(change sourcesnapshot.Change) error {
-		if !comparison.observed(change) {
+		if !comparison.Observed(change) {
 			return nil
 		}
 		rootID, known := rootIDs[change.RootPath()]

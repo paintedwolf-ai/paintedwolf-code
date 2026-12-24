@@ -283,9 +283,9 @@ func (s *Commands) compareAbsentOutside(ctx context.Context, w *openCommandWindo
 	if err != nil {
 		return gap(err, api.SourceWindowGapSettlementFailed)
 	}
-	comparison := compareSnapshots(sourcesnapshot.Snapshot{}, end)
-	invalidateLinkedChanges(resolver, liveSpec.Path, changedAbs, comparison.boundaries())
-	return observedCoverage(w.outside.rootID, folder.rel, liveSpec.Path, comparison.boundaries())
+	boundaries := mergeBoundaries(end.Boundaries)
+	invalidateLinkedChanges(resolver, liveSpec.Path, changedAbs, boundaries)
+	return observedCoverage(w.outside.rootID, folder.rel, liveSpec.Path, boundaries)
 }
 
 func (s *Inventory) recordOutsideCreatedTree(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, end sourcesnapshot.Snapshot) ([]string, error) {
