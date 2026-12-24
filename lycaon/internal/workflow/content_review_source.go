@@ -2,6 +2,9 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/toolhost"
 )
@@ -25,27 +28,20 @@ func (s *PhaseContentReviewSource) PhaseContentReview(ctx context.Context, sessi
 	if err != nil || vars == nil {
 		return nil, err
 	}
-	raw, ok := vars["content_review"].(map[string]any)
-	if !ok || raw == nil {
+	declared := vars["content_review"]
+	if declared == nil {
 		return nil, nil
 	}
-	out := &toolhost.PhaseContentReview{}
-	if tools, ok := raw["tools"].([]any); ok {
-		for _, t := range tools {
-			if s, ok := t.(string); ok && s != "" {
-				out.Tools = append(out.Tools, s)
-			}
-		}
+	raw, err := json.Marshal(declared)
+	if err != nil {
+		return nil, err
 	}
-	if paths, ok := raw["paths"].([]any); ok {
-		for _, p := range paths {
-			if s, ok := p.(string); ok && s != "" {
-				out.Paths = append(out.Paths, s)
-			}
-		}
+	var out toolhost.PhaseContentReview
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("decode content_review: %w", err)
 	}
-	if len(out.Tools) == 0 && len(out.Paths) == 0 {
-		return &toolhost.PhaseContentReview{}, nil
-	}
-	return out, nil
+	blank := func(name string) bool { return name == "" }
+	out.Tools = slices.DeleteFunc(out.Tools, blank)
+	out.Paths = slices.DeleteFunc(out.Paths, blank)
+	return &out, nil
 }
