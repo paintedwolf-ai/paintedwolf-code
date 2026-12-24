@@ -296,7 +296,7 @@ func writePlanHTTP(t *testing.T, h *wiring.Harness, runID, content string) wire.
 	if w.Code != http.StatusOK {
 		t.Fatalf("save plan = %d %s", w.Code, w.Body.String())
 	}
-	saved, err := h.Workflows.Blueprints.Get(t.Context(), run.ProjectID, plan.ID)
+	saved, err := h.Workflows.Blueprints.Get(t.Context(), run.ProjectID, run.BlueprintPath)
 	testutil.FailErr(t, "read saved plan", err)
 	for {
 		select {

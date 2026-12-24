@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -66,6 +67,12 @@ func hideTables(h *Harness) func(*testing.T) func() {
 		}
 		testutil.FailErr(t, "list tables", rows.Err())
 		testutil.FailErr(t, "close table list", rows.Close())
+		// The names in views and references stay as they are, for when the tables return.
+		keepNames := func(on string) {
+			_, err := h.DB.ExecContext(ctx, `PRAGMA legacy_alter_table=`+on)
+			testutil.FailErr(t, "keep names in references", err)
+		}
+		keepNames("ON")
 		rename := func(from, to string) {
 			_, err := h.DB.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %q RENAME TO %q`, from, to))
 			testutil.FailErr(t, "rename "+from, err)
@@ -77,6 +84,7 @@ func hideTables(h *Harness) func(*testing.T) func() {
 			for _, name := range tables {
 				rename(name+"_away", name)
 			}
+			keepNames("OFF")
 		}
 	}
 }
@@ -253,7 +261,7 @@ func declaredConditions(registry *conditions.ConditionRegistry) map[string][]str
 }
 
 // seedConditionSources gives a session a plan, a run whose phase waits on a
-// scan, and a landed change with its finished scan, so that every condition
+// scan, that phase's report, and a landed change with its finished scan, so that every condition
 // goes as far as the source it reads.
 func seedConditionSources(t *testing.T, h *Harness, dir string) rules.EvalContext {
 	t.Helper()
@@ -278,6 +286,12 @@ func seedConditionSources(t *testing.T, h *Harness, dir string) rules.EvalContex
 	}, nil, ""))
 	_, err = h.DB.ExecContext(ctx, `INSERT INTO landed_changes (id, worker_job_id, canonical_path, scan_required, scan_id, created_at) VALUES ('reads-landed', 'reads-job', ?, 1, 'reads-scan', ?)`, dir, now)
 	testutil.FailErr(t, "insert landed change", err)
+
+	testutil.FailErr(t, "deliver the phase's report", h.Store.Transcript.AppendMessages(ctx, sess.ID, api.Message{
+		ID: uuid.NewString(), Role: api.MessageRoleAssistant, Kind: api.MessageKindCompletionReport,
+		Content: "Reviewed.", CreatedAt: time.Now().UTC(), WorkflowRunID: run.ID, Visibility: api.MessageVisibilityTranscript,
+		CompletionReport: &api.CompletionReportMeta{Scope: api.CompletionReportScopePhase, Phase: run.CurrentPhase},
+	}))
 
 	return rules.EvalContext{EvalContext: conditions.EvalContext{
 		Ctx: context.WithoutCancel(ctx), SessionID: sess.ID, SessionPosture: sess.Posture, ProjectID: run.ProjectID, ProjectDir: dir,
