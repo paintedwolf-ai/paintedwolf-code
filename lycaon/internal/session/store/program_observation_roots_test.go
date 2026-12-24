@@ -31,9 +31,8 @@ func TestProgramCustodyKeepsRootIdentityOutsideSessionFolder(t *testing.T) {
 
 	const url = "https://downloads.example/payload.tar"
 	handle, err := sessions.Evidence.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: session}, evidence.ProgramHTTPProvenance{
-		ProgramID:    "program:custody",
-		ObservedURLs: []string{url},
-		CustodyPaths: []string{"@vendor/payload.tar"},
+		ProgramID: "program:custody",
+		Origins:   []evidence.FileOrigin{{Path: "@vendor/payload.tar", URLs: []string{url}}},
 	})
 	testutil.FailErr(t, "commit program custody", err)
 

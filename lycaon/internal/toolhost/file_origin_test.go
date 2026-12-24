@@ -20,32 +20,41 @@ import (
 const (
 	pageURL  = "https://pages.example.test/spec"
 	otherURL = "https://other.example.test/notes"
+	repoURL  = "https://code.example.test/repo.git"
 )
 
 // originFixture has two project files from outside, page.txt and other.txt,
 // and local.txt, beside the folders sub and shelf. sub/page.txt is local too.
+// The folder repo came from outside as a whole.
 func originFixture(t *testing.T) *programtest.Fixture {
 	t.Helper()
 	gittestsetup.Enable()
 	f := newComposedProgramFixture(t)
-	for _, dir := range []string{"sub", "shelf"} {
+	for _, dir := range []string{"sub", "shelf", "repo"} {
 		testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(f.Dir, dir), 0o700))
 	}
-	for _, name := range []string{"page.txt", "other.txt", "local.txt", "sub/page.txt"} {
+	for _, name := range []string{"page.txt", "other.txt", "local.txt", "sub/page.txt", "repo/code.txt"} {
 		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(f.Dir, name), []byte("words of "+name+"\n"), 0o600))
 	}
-	for name, url := range map[string]string{"page.txt": pageURL, "other.txt": otherURL} {
-		_, err := sessionstore.NewSQL(f.Database).Evidence.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{
-			SessionID: f.Session, ChatSessionID: f.Session, ProjectDir: f.Dir,
-		}, evidence.ProgramHTTPProvenance{ObservedURLs: []string{url}, CustodyPaths: []string{name}})
-		testutil.FailErr(t, "record the origin", err)
-	}
+	recordOrigin(t, f, "page.txt", pageURL, false)
+	recordOrigin(t, f, "other.txt", otherURL, false)
+	recordOrigin(t, f, "repo", repoURL, true)
 	return f
+}
+
+// recordOrigin leaves what an earlier download, or for a folder a clone, recorded.
+func recordOrigin(t *testing.T, f *programtest.Fixture, path, url string, folder bool) {
+	t.Helper()
+	_, err := sessionstore.NewSQL(f.Database).Evidence.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{
+		SessionID: f.Session, ChatSessionID: f.Session, ProjectDir: f.Dir,
+	}, evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{Path: path, Folder: folder, URLs: []string{url}}}})
+	testutil.FailErr(t, "record the origin of "+path, err)
 }
 
 // A file's origin follows the file to the exact place where an operation puts
 // it, however the command names that place and whichever tool moves the file.
-// An operation that ends early is recorded as far as it came.
+// An operation that ends early is recorded as far as it came. Each line of a
+// source is a command of its own.
 func TestCopiedMovedAndRemovedFilesHaveTheRightOrigin(t *testing.T) {
 	type origins map[string]string
 	const local = ""
@@ -75,16 +84,39 @@ func TestCopiedMovedAndRemovedFilesHaveTheRightOrigin(t *testing.T) {
 		`cp page.txt local.txt shelf; cp -r shelf rack`:           {0, origins{"shelf/page.txt": pageURL, "rack/page.txt": pageURL, "rack/local.txt": local}},
 		`cp page.txt local.txt shelf; mv shelf "$scratch"`:        {0, origins{"shelf/page.txt": local, "@scratch/shelf/page.txt": pageURL, "@scratch/shelf/local.txt": local}},
 		`mv page.txt shelf; rm -r shelf`:                          {0, origins{"shelf/page.txt": local}},
+		`cp page.txt other.txt shelf`:                             {0, origins{"shelf/page.txt": pageURL, "shelf/other.txt": otherURL}},
+		`cp page.txt other.txt shelf; cp -r repo twin`:            {0, origins{"shelf/page.txt": pageURL, "shelf/other.txt": otherURL, "twin/code.txt": repoURL}},
+		"cp page.txt other.txt shelf\nmv shelf rack":              {0, origins{"shelf/page.txt": local, "rack/page.txt": pageURL, "rack/other.txt": otherURL}},
+		`cat repo/code.txt > copy.txt`:                            {0, origins{"copy.txt": repoURL}},
+		`rm -r repo`:                                              {0, origins{"repo": local, "repo/code.txt": local, "repo/new.txt": local}},
+		`rm repo/code.txt`:                                        {0, origins{"repo/code.txt": local, "repo/new.txt": repoURL}},
+		`mv repo moved`:                                           {0, origins{"repo/new.txt": local, "moved/code.txt": repoURL}},
+		`rm -r repo; mkdir repo; cp page.txt local.txt repo`:      {0, origins{"repo/page.txt": pageURL, "repo/local.txt": local, "repo/new.txt": local}},
+		"rm -r repo\nmkdir repo; cp page.txt local.txt repo":      {0, origins{"repo/page.txt": pageURL, "repo/local.txt": local, "repo/new.txt": local}},
+		`cp page.txt repo; rm -r repo`:                            {0, origins{"repo/page.txt": local}},
+		"cp page.txt repo\nrm -r repo":                            {0, origins{"repo/page.txt": local}},
+		`cp -r repo twin; cp local.txt twin`:                      {0, origins{"twin/code.txt": repoURL, "twin/local.txt": local}},
+		"cp -r repo twin\ncp local.txt twin; cp -r twin third":    {0, origins{"twin/code.txt": repoURL, "third/code.txt": repoURL, "third/local.txt": local}},
+		`cp local.txt repo; cp -r repo twin`:                      {0, origins{"repo/local.txt": local, "twin/code.txt": repoURL, "twin/local.txt": local}},
+		"cp local.txt repo\ncp -r repo twin":                      {0, origins{"repo/local.txt": local, "twin/code.txt": repoURL, "twin/local.txt": local}},
+		"cp local.txt page.txt repo\nmv repo moved":               {0, origins{"repo/page.txt": local, "moved/code.txt": repoURL, "moved/page.txt": pageURL, "moved/local.txt": local}},
+		"cp local.txt repo\nmv repo moved\nmv moved repo":         {0, origins{"moved/code.txt": local, "repo/code.txt": repoURL, "repo/local.txt": local}},
+		`cp local.txt repo; mv repo moved; mv moved repo`:         {0, origins{"moved/code.txt": local, "repo/code.txt": repoURL, "repo/local.txt": local}},
+		"mv repo shelf\nmv shelf rack":                            {0, origins{"repo/code.txt": local, "shelf/repo/code.txt": local, "rack/repo/code.txt": repoURL, "rack/new.txt": local}},
+		`mv repo shelf; cp -r shelf rack`:                         {0, origins{"shelf/repo/code.txt": repoURL, "rack/repo/code.txt": repoURL, "rack/new.txt": local}},
+		"cp -r sub repo\nmv repo rack":                            {0, origins{"rack/code.txt": repoURL, "rack/sub/page.txt": local, "rack/sub/new.txt": local}},
 		`cp page.txt missing.txt shelf`:                           {1, origins{"shelf/page.txt": pageURL, "shelf/missing.txt": local}},
 		`mv missing.txt page.txt shelf`:                           {1, origins{"page.txt": local, "shelf/page.txt": pageURL, "shelf/missing.txt": local}},
 		`mv page.txt sub/page.txt/inside`:                         {1, origins{"page.txt": pageURL, "sub/page.txt": local}},
 	} {
 		t.Run(source, func(t *testing.T) {
 			f := originFixture(t)
-			raw, err := f.Call(t, t.Context(), source)
-			testutil.FailErr(t, "run "+source, err)
-			if out := decodeProgramOutcome(t, raw); (out.Status != 0) != (want.status != 0) {
-				t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
+			for line := range strings.SplitSeq(source, "\n") {
+				raw, err := f.Call(t, t.Context(), line)
+				testutil.FailErr(t, "run "+line, err)
+				if out := decodeProgramOutcome(t, raw); (out.Status != 0) != (want.status != 0) {
+					t.Fatalf("%s: status %d, stderr %q", line, out.Status, out.Stderr)
+				}
 			}
 			assertFileOrigins(t, f, want.origins)
 		})
@@ -109,6 +141,64 @@ func TestAMoveThatOnlyCopiedLeavesBothOrigins(t *testing.T) {
 		testutil.FailErr(t, "find "+path, err)
 	}
 	assertFileOrigins(t, f, map[string]string{"locked/page.txt": pageURL, "@scratch/moved.txt": pageURL})
+}
+
+// What stays when an operation stops half-way keeps its origin, and only what
+// is gone or arrived changes.
+func TestAFolderOperationThatStopsLeavesTheRightOrigins(t *testing.T) {
+	const local = ""
+	for source, want := range map[string]map[string]string{
+		`rm -r repo`:      {"repo/keep/page.txt": pageURL, "repo/keep/new.txt": repoURL},
+		`cp -r repo twin`: {"repo/code.txt": repoURL, "repo/keep/page.txt": pageURL, "twin/code.txt": repoURL, "twin/local.txt": local},
+	} {
+		t.Run(source, func(t *testing.T) {
+			f := originFixture(t)
+			raw, err := f.Call(t, t.Context(), `mkdir repo/keep; cp page.txt repo/keep; cp local.txt repo`)
+			testutil.FailErr(t, "fill the folder", err)
+			if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+				t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
+			}
+			keep := filepath.Join(f.Dir, "repo", "keep")
+			unreadable := filepath.Join(f.Dir, "repo", "z.txt")
+			testutil.FailErr(t, "write an unreadable file", os.WriteFile(unreadable, nil, 0))
+			testutil.FailErr(t, "lock the folder", os.Chmod(keep, 0o500))
+			t.Cleanup(func() { _ = os.Chmod(keep, 0o700) })
+			raw, err = f.Call(t, t.Context(), source)
+			if err == nil && decodeProgramOutcome(t, raw).Status == 0 {
+				t.Fatal("the operation did not stop")
+			}
+			_, err = os.Stat(filepath.Join(keep, "page.txt"))
+			testutil.FailErr(t, "find the file that stays", err)
+			assertFileOrigins(t, f, want)
+		})
+	}
+}
+
+type stoppedPublication struct{ command.ProgramProvenance }
+
+func (stoppedPublication) CommitProgramPublication(context.Context, string, string) error {
+	return errors.New("the host stopped")
+}
+
+// A command whose origins were staged when the host stopped has recorded them
+// after the restart, for whole folders too.
+func TestOriginsStagedBeforeARestartAreRecorded(t *testing.T) {
+	f := originFixture(t)
+	f.Runtime.Provenance = stoppedPublication{f.Runtime.Provenance}
+	if _, err := f.Call(t, t.Context(), `mv repo moved; cp page.txt local.txt moved; mkdir repo; cp other.txt repo`); err == nil {
+		t.Fatal("the host did not stop")
+	}
+	assertFileOrigins(t, f, map[string]string{"repo/code.txt": repoURL, "moved/code.txt": ""})
+	f.Runtime.Provenance = sessionstore.NewSQL(f.Database).Evidence
+	testutil.FailErr(t, "recover publications", f.Runtime.RecoverProgramPublications(t.Context(), func(context.Context, string) (string, error) { return f.OutputDir, nil }))
+	want := map[string]string{"repo/new.txt": "", "repo/other.txt": otherURL, "moved/code.txt": repoURL, "moved/page.txt": pageURL, "moved/local.txt": ""}
+	assertFileOrigins(t, f, want)
+	raw, err := f.Call(t, t.Context(), `cat moved/code.txt > copy.txt`)
+	testutil.FailErr(t, "read a moved file", err)
+	if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+		t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
+	}
+	assertFileOrigins(t, f, map[string]string{"copy.txt": repoURL})
 }
 
 func assertFileOrigins(t *testing.T, f *programtest.Fixture, want map[string]string) {

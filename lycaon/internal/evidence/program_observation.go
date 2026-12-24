@@ -219,82 +219,73 @@ type ProgramProvenanceTarget struct {
 type ProgramHTTPProvenance struct {
 	ProgramID        string
 	UntrustedContent bool
-	ObservedURLs     []string
-	CustodyPaths     []string
-	CustodyTrees     []string
-	ClearedPaths     []string
+	ObservedURLs     []string // where the content in the output came from
+	Origins          []FileOrigin
 }
 
-// BuildProgramHTTPRecord constructs an http_response ledger record for a command
-// program that observed external HTTP traffic or wrote external custody files.
-func BuildProgramHTTPRecord(roots CitationRoots, prov ProgramHTTPProvenance) Record {
-	if !prov.UntrustedContent && len(prov.ObservedURLs) == 0 && len(prov.CustodyPaths) == 0 {
-		return Record{}
-	}
-	rec := Record{
-		Kind:             "http_response",
-		Shape:            ShapeSurfaceSnapshot,
-		Fidelity:         FidelityStructured,
-		Surface:          SurfaceHTTP,
-		SourceTool:       "command",
-		UntrustedContent: prov.UntrustedContent,
-		Custody:          FileCustody{External: len(prov.CustodyPaths) > 0},
-	}
-	for _, u := range prov.ObservedURLs {
-		rec.touchURL(u)
-	}
-	for _, p := range prov.CustodyPaths {
-		addRecordPath(roots, &rec, p, FidelityStructured)
-	}
-	if strings.TrimSpace(prov.ProgramID) != "" {
-		captureRecordBody(&rec, "program_id: "+strings.TrimSpace(prov.ProgramID))
-	}
-	return rec
+// FileOrigin states where the content at Path came from: the addresses in URLs,
+// or nowhere outside when that list is empty.
+type FileOrigin struct {
+	Path string
+	// Folder extends the origin to everything in the folder that has no nearer one.
+	Folder bool
+	URLs   []string
 }
 
-// BuildProgramTreeRecord constructs the custody record for directories a
-// command program filled from the network, such as a clone.
-func BuildProgramTreeRecord(roots CitationRoots, prov ProgramHTTPProvenance) Record {
-	if len(prov.CustodyTrees) == 0 {
-		return Record{}
+// BuildProgramProvenanceRecords constructs the ledger records of one command
+// program: what its output received from outside, and one record for all files,
+// or all folders, that share an origin.
+func BuildProgramProvenanceRecords(roots CitationRoots, prov ProgramHTTPProvenance) []Record {
+	var recs []Record
+	if prov.UntrustedContent || len(prov.ObservedURLs) > 0 {
+		rec := programHTTPRecord(prov.ProgramID, prov.ObservedURLs)
+		rec.UntrustedContent = prov.UntrustedContent
+		recs = append(recs, rec)
 	}
+	shared := map[string]int{}
+	for _, origin := range prov.Origins {
+		key := strconv.FormatBool(origin.Folder) + "\n" + strings.Join(origin.URLs, "\n")
+		at, ok := shared[key]
+		if !ok {
+			rec := programLocalRecord(prov.ProgramID)
+			if len(origin.URLs) > 0 {
+				rec = programHTTPRecord(prov.ProgramID, origin.URLs)
+				rec.Custody.External = true
+			}
+			rec.Custody.Tree = origin.Folder
+			at = len(recs)
+			shared[key] = at
+			recs = append(recs, rec)
+		}
+		addRecordPath(roots, &recs[at], origin.Path, FidelityStructured)
+	}
+	return recs
+}
+
+func programHTTPRecord(programID string, urls []string) Record {
 	rec := Record{
 		Kind:       "http_response",
 		Shape:      ShapeSurfaceSnapshot,
 		Fidelity:   FidelityStructured,
 		Surface:    SurfaceHTTP,
 		SourceTool: "command",
-		Custody:    FileCustody{External: true, Tree: true},
 	}
-	for _, u := range prov.ObservedURLs {
+	for _, u := range urls {
 		rec.touchURL(u)
 	}
-	for _, p := range prov.CustodyTrees {
-		addRecordPath(roots, &rec, p, FidelityStructured)
-	}
-	if strings.TrimSpace(prov.ProgramID) != "" {
-		captureRecordBody(&rec, "program_id: "+strings.TrimSpace(prov.ProgramID))
-	}
+	captureProgramID(&rec, programID)
 	return rec
 }
 
-// BuildProgramCustodyReplacementRecord constructs a whole-file local write record
-// when a command program overwrites or removes paths that previously held external custody.
-func BuildProgramCustodyReplacementRecord(roots CitationRoots, prov ProgramHTTPProvenance) Record {
-	if len(prov.ClearedPaths) == 0 {
-		return Record{}
-	}
-	rec := Record{
-		Kind:       "write",
-		Shape:      ShapeStructuredEvent,
-		Fidelity:   FidelityStructured,
-		SourceTool: "command",
-	}
-	for _, p := range prov.ClearedPaths {
-		addRecordPath(roots, &rec, p, FidelityStructured)
-	}
-	if strings.TrimSpace(prov.ProgramID) != "" {
-		captureRecordBody(&rec, "program_id: "+strings.TrimSpace(prov.ProgramID))
-	}
+// programLocalRecord replaces whatever origin its paths had with none.
+func programLocalRecord(programID string) Record {
+	rec := Record{Kind: "write", Shape: ShapeStructuredEvent, Fidelity: FidelityStructured, SourceTool: "command"}
+	captureProgramID(&rec, programID)
 	return rec
+}
+
+func captureProgramID(rec *Record, programID string) {
+	if id := strings.TrimSpace(programID); id != "" {
+		captureRecordBody(rec, programIDField+id)
+	}
 }

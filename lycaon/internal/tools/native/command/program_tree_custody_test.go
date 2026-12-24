@@ -28,7 +28,7 @@ func TestProgramTreeCustodyReachesLaterReads(t *testing.T) {
 	if urls := mustLookupCustody(t, run, []string{outside}); len(urls) != 0 {
 		t.Fatalf("file outside the tree held custody %v", urls)
 	}
-	run.clearCustodyFile(inside)
+	run.provenance.origins.replace(inside, nil, false)
 	if urls := mustLookupCustody(t, run, []string{inside}); len(urls) != 0 {
 		t.Fatalf("replaced file kept the tree's custody %v", urls)
 	}
