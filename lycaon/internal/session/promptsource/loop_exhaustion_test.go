@@ -310,12 +310,12 @@ func TestFreshLoopRecoveryRetriesTransientLatestTurnStatus(t *testing.T) {
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		ParentWorkerReading:  unaccountedRecoveryReading,
 		WorkflowSource:       &loopwake.WorkflowDomains{Runs: wf, Approvals: noOpApprovals{}, Obligations: noOpObligations{}},
-		OwedResults:          owed.list,
 		RunPrompt: func(ctx context.Context, in loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			prompts.Add(1)
 			return &promptresult.Result{}, owed.show(ctx, in.SessionID)
 		},
 		LoopWakeSignalDeps: loopwake.LoopWakeSignalDeps{
+			OwedResults:           owed.list,
 			HostTurnBlocked:       journal.HostTurnBlocked,
 			HostTurnBlockedStatus: journal.HostTurnBlockedStatus,
 		},
@@ -348,12 +348,12 @@ func TestFreshLoopRecoveryRetriesTransientBatchLookupThenRefusesClosed(t *testin
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		ParentWorkerReading:  unaccountedRecoveryReading,
 		WorkflowSource:       &loopwake.WorkflowDomains{Runs: wf, Approvals: noOpApprovals{}, Obligations: noOpObligations{}},
-		OwedResults:          owed.list,
 		RunPrompt: func(ctx context.Context, in loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			prompts.Add(1)
 			return &promptresult.Result{}, owed.show(ctx, in.SessionID)
 		},
 		LoopWakeSignalDeps: loopwake.LoopWakeSignalDeps{
+			OwedResults:           owed.list,
 			HostTurnBlocked:       journal.HostTurnBlocked,
 			HostTurnBlockedStatus: journal.HostTurnBlockedStatus,
 		},
@@ -406,12 +406,12 @@ func TestFreshLoopRecoveryExhaustsPersistentLatestTurnStatusIntoSettleBlocked(t 
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		ParentWorkerReading:  unaccountedRecoveryReading,
-		OwedResults:          owed.list,
 		RunPrompt: func(ctx context.Context, in loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			prompts.Add(1)
 			return &promptresult.Result{}, owed.show(ctx, in.SessionID)
 		},
 		LoopWakeSignalDeps: loopwake.LoopWakeSignalDeps{
+			OwedResults:             owed.list,
 			HostTurnBlocked:         prodDeps.HostTurnBlocked,
 			HostTurnBlockedStatus:   prodDeps.HostTurnBlockedStatus,
 			OnReadRecoveryExhausted: prodDeps.OnReadRecoveryExhausted,
