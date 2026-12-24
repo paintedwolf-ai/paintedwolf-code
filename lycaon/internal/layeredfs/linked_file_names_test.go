@@ -1,8 +1,10 @@
 package layeredfs
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -168,6 +170,63 @@ func keepWorkingFiles(t *testing.T, backing string) func() {
 				testutil.FailErr(t, "put a working file back", err)
 			}
 		}
+	}
+}
+
+// A stop while the record is being written leaves the log without it, so the working file the step
+// did away with has to be there still. The record goes through a pipe that cannot hold all of it.
+func TestAWorkingFileStaysUntilTheLogHasTheStep(t *testing.T) {
+	f := newLogFixture(t, nil)
+	c := f.open(t)
+	t.Cleanup(func() { _ = c.ReleaseView() })
+	for file, content := range map[string]string{"first": "one", "other": "two"} {
+		_, err := c.WriteFile(primary(file), []byte(content), 0o644)
+		testutil.FailErr(t, "write", err)
+	}
+	const recordAtLeast = 1 << 20
+	testutil.FailErr(t, "set attribute", c.SetXattr(primary("other"), "user.large", make([]byte, recordAtLeast), true))
+	working := func() (names []string) {
+		t.Helper()
+		entries, err := os.ReadDir(filepath.Join(f.backing, "working"))
+		testutil.FailErr(t, "list working files", err)
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		return names
+	}
+	before := working()
+
+	record, log, err := os.Pipe()
+	testutil.FailErr(t, "pipe", err)
+	defer func() { _ = record.Close() }()
+	c.wal.close()
+	c.wal.mu.Lock()
+	c.wal.file = log
+	c.wal.mu.Unlock()
+	replaced := make(chan error, 1)
+	go func() {
+		err := c.Rename(primary("other"), primary("first"))
+		if err != nil {
+			_ = log.Close()
+		}
+		replaced <- err
+	}()
+
+	header := make([]byte, workingRecordHeader)
+	_, err = io.ReadFull(record, header)
+	testutil.FailErr(t, "read the record's start", err)
+	size := int64(binary.BigEndian.Uint32(header))
+	if size < recordAtLeast {
+		t.Fatalf("a record of %d bytes fits into the pipe", size)
+	}
+	if got := working(); !reflect.DeepEqual(got, before) {
+		t.Errorf("working files while the record is written: %v, before the step %v", got, before)
+	}
+	_, err = io.CopyN(io.Discard, record, size)
+	testutil.FailErr(t, "read the record", err)
+	testutil.FailErr(t, "replace", <-replaced)
+	if got := working(); len(got) != len(before)-1 {
+		t.Errorf("working files after the step: %v, before it %v", got, before)
 	}
 }
 
