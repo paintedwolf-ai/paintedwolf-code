@@ -56,7 +56,8 @@ func TrackScratchDir(path string) (remove func()) {
 
 // RemoveEndedWork removes the action directories and sandbox marks of earlier
 // boots and returns how many. The reaper keeps them while a process it could not
-// identify may still use them, and never sees those of a power loss.
+// identify may still use them, and never sees those of a power loss. Two kernels
+// that share a state folder take each other's work for ended.
 func RemoveEndedWork() (int, error) {
 	root, err := configdir.Root()
 	if err != nil {

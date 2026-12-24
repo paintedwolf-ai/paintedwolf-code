@@ -47,6 +47,7 @@ type Service struct {
 	progress             progress.Store
 	turnReleaseTimeout   time.Duration
 	workerReleaseTimeout time.Duration
+	stopped              func(ctx context.Context, rootSessionID string)
 }
 
 func New(sessionStore Sessions, submissionStore Submissions, gate *lifecycle.State, execution *execution.Lifetime, chats *chats.Service, queue *queue.Store, drafts *draftqueue.Service, interruptions *execution.Recovery, status *execution.Status) *Service {
@@ -63,11 +64,14 @@ func New(sessionStore Sessions, submissionStore Submissions, gate *lifecycle.Sta
 		workerReleaseTimeout: DefaultWorkerReleaseTimeout,
 	}
 }
-func (m *Service) SetWorkers(workers WorkerAbort)                { m.Workers = workers }
-func (m *Service) SetCoordinator(runtime *coordinator.Runtime)   { m.runtime = runtime }
-func (m *Service) SetProgress(progress progress.Store)           { m.progress = progress }
-func (m *Service) SetTurnReleaseTimeout(timeout time.Duration)   { m.turnReleaseTimeout = timeout }
-func (m *Service) SetWorkerReleaseTimeout(timeout time.Duration) { m.workerReleaseTimeout = timeout }
+func (m *Service) SetWorkers(workers WorkerAbort)              { m.Workers = workers }
+func (m *Service) SetCoordinator(runtime *coordinator.Runtime) { m.runtime = runtime }
+
+// SetStopped sets what hears a chat whose stop has ended.
+func (m *Service) SetStopped(fn func(ctx context.Context, rootSessionID string)) { m.stopped = fn }
+func (m *Service) SetProgress(progress progress.Store)                           { m.progress = progress }
+func (m *Service) SetTurnReleaseTimeout(timeout time.Duration)                   { m.turnReleaseTimeout = timeout }
+func (m *Service) SetWorkerReleaseTimeout(timeout time.Duration)                 { m.workerReleaseTimeout = timeout }
 func (m *Service) QueueChecklistReconcileNudge(ctx context.Context, id string) {
 	if m == nil || m.progress == nil || m.runtime == nil {
 		return

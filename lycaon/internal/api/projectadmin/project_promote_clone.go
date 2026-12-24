@@ -58,27 +58,33 @@ func (s *Promotion) HandlePromoteProject(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	p, promoteErr := s.executeDraftPromote(ctx, id, req.RootPath, req.InitGit)
-	if promoteErr == nil {
-		s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, p)
-		httpio.WriteJSON(w, http.StatusCreated, project.ToAPI(p))
+	type result struct {
+		project *project.Project
+		err     error
+	}
+	done := make(chan result, 1)
+	s.background.Go(ctx, func(ctx context.Context) {
+		defer close(done)
+		p, err := s.runPromotion(ctx, id)
+		done <- result{p, err}
+	})
+	var saved result
+	select {
+	case saved = <-done:
+	case <-r.Context().Done():
 		return
 	}
-	current, err := s.Registry.Get(ctx, id)
-	if err == nil {
-		s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, current)
-	}
 	switch {
-	case errors.Is(promoteErr, project.ErrPromotionDestinationNotEmpty):
+	case saved.project == nil && saved.err == nil:
+		s.responses.InternalError(w, r, errors.New("project promotion ended without a result"))
+	case saved.err == nil:
+		httpio.WriteJSON(w, http.StatusCreated, project.ToAPI(saved.project))
+	case errors.Is(saved.err, project.ErrPromotionDestinationNotEmpty):
 		s.responses.Fail(w, wire.ApiErrorCodeFolderNotEmpty, "the folder must be empty — choose an empty folder or create a new one")
-	case errors.Is(promoteErr, project.ErrMutationInProgress) || errors.Is(promoteErr, project.ErrProjectBusy):
-		if err != nil {
-			s.responses.ProjectRegistryError(w, r, err)
-			return
-		}
-		httpio.WriteJSON(w, http.StatusAccepted, project.ToAPI(current))
+	case saved.project != nil && (errors.Is(saved.err, project.ErrMutationInProgress) || errors.Is(saved.err, project.ErrProjectBusy)):
+		httpio.WriteJSON(w, http.StatusAccepted, project.ToAPI(saved.project))
 	default:
-		s.responses.ProjectRegistryError(w, r, promoteErr)
+		s.responses.ProjectRegistryError(w, r, saved.err)
 	}
 }
 

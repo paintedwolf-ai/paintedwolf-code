@@ -50,6 +50,9 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		defer completion.ReleaseNotices()
 	}
 	defer completion.IndexWatch.Release()
+	if m != nil && m.commandEnded != nil {
+		defer m.commandEnded(ctx, completion.ProjectID)
+	}
 	if m == nil || strings.TrimSpace(completion.SessionID) == "" {
 		return
 	}

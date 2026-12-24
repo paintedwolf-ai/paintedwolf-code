@@ -28,9 +28,8 @@ type SQLRegistry struct {
 	retiredMu            sync.Mutex // guards rootHistory and retiredVars
 	rootHistory          *projectroot.History
 	retiredVars          map[string]map[string]struct{}
-	// interrupted holds the projects whose last promotion run ended on a store
-	// failure. It is not stored: the store just failed, and a start resumes them.
-	interrupted sync.Map
+	// promotionOutcomes maps a project ID to its PromotionOutcome.
+	promotionOutcomes sync.Map
 }
 
 // SetRootHistory binds the engine's in-memory root history so new attaches and
@@ -291,7 +290,7 @@ func (r *SQLRegistry) List(ctx context.Context) ([]Project, error) {
 		if parseErr != nil {
 			return nil, parseErr
 		}
-		r.showInterruption(promotion)
+		promotion.Outcome = r.promotionOutcome(promotion.ProjectID)
 		promotions[promotion.ProjectID] = promotion
 	}
 	out := make([]Project, 0, len(rows))

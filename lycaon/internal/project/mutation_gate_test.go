@@ -93,7 +93,7 @@ func TestRefusedMutationRunsOnceTheProjectIsFree(t *testing.T) {
 		}
 		ran := 0
 		for range 2 {
-			if err := gate.BeginMutationOrLater("p1", func() { ran++ }); err == nil {
+			if err := gate.BeginMutationOrLater("p1", func(error) func() { return func() { ran++ } }); err == nil {
 				t.Fatalf("%v: a busy project was admitted", order)
 			}
 		}
@@ -107,7 +107,10 @@ func TestRefusedMutationRunsOnceTheProjectIsFree(t *testing.T) {
 		if ran != 1 {
 			t.Fatalf("%v: ran %d times want once", order, ran)
 		}
-		testutil.FailErr(t, "the project is free", gate.BeginMutationOrLater("p1", func() { t.Error("an admitted mutation ran again") }))
+		testutil.FailErr(t, "the project is free", gate.BeginMutationOrLater("p1", func(error) func() {
+			t.Error("an admitted mutation was refused")
+			return func() {}
+		}))
 		gate.EndMutation("p1")
 	}
 }

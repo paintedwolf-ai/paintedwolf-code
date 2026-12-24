@@ -43,8 +43,9 @@ func (g *MutationGate) BeginMutation(projectID string) error {
 }
 
 // BeginMutationOrLater is BeginMutation for work that must not be forgotten:
-// when it is refused, later runs once the project is free. It must not block.
-func (g *MutationGate) BeginMutationOrLater(projectID string, later func()) error {
+// when it is refused, what refused returns runs once the project is free. Neither
+// may block; refused runs while the project cannot become free.
+func (g *MutationGate) BeginMutationOrLater(projectID string, refused func(error) (later func())) error {
 	if g == nil {
 		return nil
 	}
@@ -52,7 +53,7 @@ func (g *MutationGate) BeginMutationOrLater(projectID string, later func()) erro
 	defer g.mu.Unlock()
 	err := g.beginMutationLocked(projectID)
 	if err != nil {
-		g.waiting[projectID] = later
+		g.waiting[projectID] = refused(err)
 	}
 	return err
 }

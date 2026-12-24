@@ -81,7 +81,30 @@ const (
 	PromotionRecoveryDestinationNotEmpty PromotionRecoveryCode = "destination_not_empty"
 	PromotionRecoveryCleanupFailed       PromotionRecoveryCode = "cleanup_failed"
 	PromotionRecoveryStepFailed          PromotionRecoveryCode = "step_failed"
+	// PromotionRecoveryStoreFailed is reported and never stored: the store is what
+	// failed.
+	PromotionRecoveryStoreFailed PromotionRecoveryCode = "store_failed"
 )
+
+// PromotionWait is what a promotion waits for while its project is in use.
+type PromotionWait string
+
+const (
+	PromotionWaitNone    PromotionWait = ""
+	PromotionWaitChat    PromotionWait = "chat"
+	PromotionWaitWorker  PromotionWait = "worker"
+	PromotionWaitChanges PromotionWait = "changes"
+	PromotionWaitCommand PromotionWait = "command"
+	// PromotionWaitInUse is a use that the refusal does not name.
+	PromotionWaitInUse PromotionWait = "in_use"
+)
+
+// PromotionOutcome is how the last run of a promotion ended without a stored
+// step. It lasts as long as the engine, whose next start runs every promotion.
+type PromotionOutcome struct {
+	StoreFailed bool
+	WaitingFor  PromotionWait
+}
 
 // Promotion is a restart-safe draft-to-folder transition intent.
 type Promotion struct {
@@ -99,11 +122,9 @@ type Promotion struct {
 	// only copy once the draft is gone.
 	DestinationIdentity string
 	RecoveryCode        PromotionRecoveryCode
-	// Interrupted says that the last run in this engine ended on a store failure.
-	// It is not stored: the store is what failed.
-	Interrupted bool
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	Outcome             PromotionOutcome
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
 }
 
 // Project is a materialized chat workspace.
@@ -176,7 +197,7 @@ type Registry interface {
 	GetPromotion(ctx context.Context, projectID string) (*Promotion, error)
 	ListPromotions(ctx context.Context) ([]Promotion, error)
 	AdvancePromotion(ctx context.Context, projectID string, from, to PromotionPhase, sourceSHA256, manifestSHA256 string, recoveryCode PromotionRecoveryCode) (*Promotion, error)
-	SetPromotionInterrupted(projectID string, interrupted bool)
+	SetPromotionOutcome(projectID string, outcome PromotionOutcome)
 	CommitPromotion(ctx context.Context, projectID, destinationIdentity string) (*Project, error)
 	DeletePromotion(ctx context.Context, projectID string) error
 	CancelPromotion(ctx context.Context, projectID string) (*Project, error)
