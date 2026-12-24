@@ -32,7 +32,7 @@ func (e *Boundary) continueTypedLine(args map[string]any, tc *tools.ToolContext)
 	if typed.Next.Line.TooLong() {
 		return &toolrejection.ToolReject{
 			Code: policycode.TerminalCommandTooLong,
-			Data: map[string]any{"limit_kb": commandsurface.MaxTypedCommandBytes >> 10},
+			Data: map[string]any{"max_bytes": commandsurface.MaxTypedCommandBytes},
 		}
 	}
 	tc.Invocation.Typed = &typed

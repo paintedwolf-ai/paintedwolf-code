@@ -800,12 +800,14 @@ type ApprovalPlanPresentation struct {
 	Action            string               `json:"action"`
 	Tool              string               `json:"tool,omitempty"`
 	// Argv attributed to this card. When the subject is that same command (ordinary action approvals), it is the reviewed subject. When the subject is a write root, destination, socket, or secret, it is the causing command Den shows under the grant subject. Empty when no argv is known. Secret command cards carry a host-redacted argv here so From can name the send without leaking the match.
-	Command   string                  `json:"command,omitempty"`
-	Location  *ApprovalSecretLocation `json:"location,omitempty"`
-	Impact    string                  `json:"impact"`
-	Who       string                  `json:"who,omitempty"`
-	IfWrong   string                  `json:"if_wrong,omitempty"`
-	AllowLine string                  `json:"allow_line,omitempty"`
+	Command string `json:"command,omitempty"`
+	// The end of command that this call adds to a line earlier calls typed into the same terminal. Absent when the whole command is new.
+	CommandAdded string                  `json:"command_added,omitempty"`
+	Location     *ApprovalSecretLocation `json:"location,omitempty"`
+	Impact       string                  `json:"impact"`
+	Who          string                  `json:"who,omitempty"`
+	IfWrong      string                  `json:"if_wrong,omitempty"`
+	AllowLine    string                  `json:"allow_line,omitempty"`
 	// The one distinguishing fact the card leads with — first contact with this host, what the chat has already read — lifted by the host from the primary gate's citations. Absent when the gate cited no such fact.
 	Lead string `json:"lead,omitempty"`
 	// The primary reason this card exists. Other gates that fired on the same action are listed in the plan reasons.
