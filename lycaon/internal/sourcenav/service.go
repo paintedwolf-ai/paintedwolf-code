@@ -66,12 +66,11 @@ func (p PendingNote) HasNote() bool {
 	return strings.TrimSpace(p.Note.Policy) != "" && strings.TrimSpace(p.Note.Summary) != ""
 }
 
-// Service selects source navigation notes. Which
-// note a result gets follows from what was read, written and indexed: sizes and
-// counts bound the work, never elapsed time, so one history has one set of
-// notes on every machine. Parsing, reach and publication run without locks:
-// a generation taken before them tells afterwards whether the session and turn
-// are still the ones the note was made for.
+// Service selects source navigation notes. Which note a result gets follows
+// from what was read: sizes and counts bound the work, never elapsed time, so
+// one history has one set of notes on every machine. Parsing and listing run
+// without locks: a generation taken before them tells afterwards whether the
+// session and turn are still the ones the note was made for.
 type Service struct {
 	mu            sync.Mutex
 	nextGen       uint64
@@ -154,7 +153,7 @@ func (s *Service) deliveredOnlyPending(in EvaluateInput, deliveredReads []delive
 }
 
 // Prepare evaluates the winning navigation candidate without holding the shared
-// service mutex across parsing, manifest reads, reach queries, or publication.
+// service mutex across parsing or listing a folder.
 // Returns (pending, true) whenever either a winning note or delivered read
 // lines require settlement via Settle after OAR evaluation and delivery.
 func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, bool) {
@@ -437,9 +436,9 @@ func collectDeliveredReads(in EvaluateInput) []deliveredReadRecord {
 	return out
 }
 
-// finalize fences cancellation, session, and turn changes that raced
-// publication or a claim. Failed optional work still records any delivered source lines
-// for the still-active turn.
+// finalize fences cancellation, session, and turn changes that raced a claim.
+// Failed optional work still records the delivered source lines of a turn that
+// is still active.
 func (s *Service) finalize(ctx context.Context, p PendingNote) (PendingNote, bool) {
 	s.mu.Lock()
 	active := s.sessionGen[p.sessionID] == p.sessionGen
