@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 type workerCheckpointMeta struct {
@@ -22,9 +23,19 @@ type workerCheckpointMeta struct {
 	ParentCheckpointIDs       []string `json:"parent_checkpoint_ids"`
 }
 
-func branchTreeExistsOnDisk(configDir, branchRel string) bool {
-	info, err := os.Lstat(filepath.Join(configDir, filepath.FromSlash(branchRel)))
-	return err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0
+// branchTreeKept reports a branch whose tree was not evicted. A tree this
+// device's registry places on another volume is kept even while that is absent.
+func branchTreeKept(configDir, branchRel string) (bool, error) {
+	physical, err := workerplacement.PhysicalFromLogical(configDir, branchRel)
+	if err != nil {
+		return false, err
+	}
+	logical := filepath.Join(configDir, filepath.FromSlash(branchRel))
+	if physical != logical {
+		return true, nil
+	}
+	info, err := os.Lstat(logical)
+	return err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0, nil
 }
 
 func readWorkerCheckpointMetaOnDisk(configDir, branchRel string) (workerCheckpointMeta, bool) {

@@ -20,68 +20,89 @@ type branchCapture struct {
 	roots map[string]bool
 }
 
+// unsealedBranch is a worker branch a job without a captured overlay names.
+type unsealedBranch struct {
+	root string
+	// open means a round on the branch has not completed. Its work is only in
+	// the tree: a published checkpoint may belong to an earlier round.
+	open bool
+}
+
+func unsealedBranches(ctx context.Context, database db.DBTX) ([]unsealedBranch, error) {
+	rows, err := database.QueryContext(ctx, `
+		SELECT workspace_relpath, MAX(status != 'complete') FROM worker_jobs
+		WHERE workspace_relpath IS NOT NULL AND workspace_relpath != ''
+		  AND (workspace_overlay_id IS NULL OR workspace_overlay_id = '')
+		GROUP BY workspace_relpath`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var branches []unsealedBranch
+	for rows.Next() {
+		var branch unsealedBranch
+		if err := rows.Scan(&branch.root, &branch.open); err != nil {
+			return nil, err
+		}
+		if branchTreeRoot(branch.root) != branch.root {
+			return nil, fmt.Errorf("invalid retained worker branch root")
+		}
+		branches = append(branches, branch)
+	}
+	return branches, rows.Err()
+}
+
 func unsealedBranchTrees(ctx context.Context, configDir string, database db.DBTX) (branchCapture, error) {
 	ctx, closeClosureSession := ensureGitClosureSession(ctx)
 	defer closeClosureSession()
 	selection := branchCapture{roots: map[string]bool{}}
-	rows, err := database.QueryContext(ctx, `SELECT DISTINCT workspace_relpath FROM worker_jobs WHERE workspace_relpath IS NOT NULL AND workspace_relpath != '' AND (workspace_overlay_id IS NULL OR workspace_overlay_id = '')`)
+	branches, err := unsealedBranches(ctx, database)
 	if err != nil {
 		return selection, err
 	}
-	defer func() { _ = rows.Close() }()
 	visitState := make(map[string]uint8)
-	for rows.Next() {
-		var root string
-		if err := rows.Scan(&root); err != nil {
-			return selection, err
-		}
-		if branchTreeRoot(root) != root {
-			return selection, fmt.Errorf("invalid retained worker branch root")
-		}
+	for _, branch := range branches {
 		if configDir != "" {
-			if hasVerifiedPublishedCheckpointWithState(ctx, configDir, root, visitState) {
+			kept, err := branchTreeKept(configDir, branch.root)
+			if err != nil {
+				return selection, err
+			}
+			if !kept && branchDeclaresPublishedCheckpoint(configDir, branch.root) {
 				continue
 			}
-			if !branchTreeExistsOnDisk(configDir, root) && branchDeclaresPublishedCheckpoint(configDir, root) {
+			if !branch.open && hasVerifiedPublishedCheckpointWithState(ctx, configDir, branch.root, visitState) {
 				continue
 			}
 		}
-		selection.roots[root] = true
+		selection.roots[branch.root] = true
 	}
-	return selection, rows.Err()
+	return selection, nil
 }
 
 func unsealedBranchTreesInFiles(ctx context.Context, configDir string, database db.DBTX, files map[string]archiveSource) (branchCapture, error) {
 	ctx, closeClosureSession := ensureGitClosureSession(ctx)
 	defer closeClosureSession()
 	selection := branchCapture{roots: map[string]bool{}}
-	rows, err := database.QueryContext(ctx, `SELECT DISTINCT workspace_relpath FROM worker_jobs WHERE workspace_relpath IS NOT NULL AND workspace_relpath != '' AND (workspace_overlay_id IS NULL OR workspace_overlay_id = '')`)
+	branches, err := unsealedBranches(ctx, database)
 	if err != nil {
 		return selection, err
 	}
-	defer func() { _ = rows.Close() }()
 	visitState := sessionFileVisitState(ctx)
-	for rows.Next() {
-		var root string
-		if err := rows.Scan(&root); err != nil {
-			return selection, err
-		}
-		if branchTreeRoot(root) != root {
-			return selection, fmt.Errorf("invalid retained worker branch root")
-		}
+	for _, branch := range branches {
 		if configDir != "" {
-			if cid := readBranchPublishedCheckpointIDInFiles(root, files); cid != "" {
-				if verifyCheckpointChainInFiles(ctx, root, cid, files, visitState) == nil {
-					continue
+			if cid := readBranchPublishedCheckpointIDInFiles(branch.root, files); cid != "" {
+				kept, err := branchTreeKept(configDir, branch.root)
+				if err != nil {
+					return selection, err
 				}
-				if !branchTreeExistsOnDisk(configDir, root) {
+				if !kept || !branch.open && verifyCheckpointChainInFiles(ctx, branch.root, cid, files, visitState) == nil {
 					continue
 				}
 			}
 		}
-		selection.roots[root] = true
+		selection.roots[branch.root] = true
 	}
-	return selection, rows.Err()
+	return selection, nil
 }
 
 func readBranchPublishedCheckpointIDInFiles(branchRel string, files map[string]archiveSource) string {
