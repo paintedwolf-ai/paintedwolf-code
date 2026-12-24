@@ -4,7 +4,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { DatabaseArchiveRequest, SessionDatabase } from "../../api/types.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { DatabaseArchiveActions } from "./DatabaseArchiveActions.tsx";
-import { PendingRequests } from "./pending-requests.ts";
+import { requestKey } from "./pending-requests.ts";
+import { noteHostInfo } from "../../platform/connection/host-identity.ts";
+import { testHostInfo } from "../../platform/connection/host-identity-test.ts";
 
 afterEach(cleanup);
 
@@ -27,7 +29,9 @@ function mount() {
     image: req.mode === "apply" && req.action === "export" ? "AAH/" : "",
   }));
   const client = stubClient({ reviewSessionDatabaseArchive: review });
-  render(() => <DatabaseArchiveActions pending={new PendingRequests()} projectId={session} client={client} sessionId={session} row={row} />);
+  noteHostInfo(testHostInfo(), client);
+  const key = requestKey(client, crypto.randomUUID(), session, row.root_id)!;
+  render(() => <DatabaseArchiveActions requestKey={key} client={client} sessionId={session} row={row} />);
   fireEvent.click(screen.getByRole("button", { name: "Files and recovery" }));
   flush();
   return review;
