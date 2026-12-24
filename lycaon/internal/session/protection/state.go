@@ -47,7 +47,7 @@ func BuildProtectionState(sessionID string, reg Jobs) *api.SessionProtectionStat
 		}
 		for _, job := range reg.ActiveDirectIPJobs(sessionID) {
 			status := api.SessionBackgroundDirectStatusActive
-			if job.Status == bgprocess.JobLivenessUnknown {
+			if job.Status == api.JobLivenessUnknown {
 				status = api.SessionBackgroundDirectStatusUnknown
 			}
 			prot.BackgroundDirect = append(prot.BackgroundDirect, api.SessionBackgroundDirectJob{

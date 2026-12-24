@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 
-from .queue_dispatch import context
+from .queue_dispatch import certification_started, context
 
 
 def event(repository, ref, sha, pull_request=''):
@@ -19,8 +19,11 @@ def event(repository, ref, sha, pull_request=''):
                             'base_sha': base, 'head_sha': sha}}
 
 
-def run(repository, ref, sha, checker, pull_request=''):
+def run(repository, ref, sha, checker, pull_request='', *, automatic=False):
     payload = event(repository, ref, sha, pull_request)
+    if automatic and certification_started(repository, sha):
+        print('Exact group already has native certification evidence')
+        return 0
     with tempfile.TemporaryDirectory(prefix='queue-certification-') as directory:
         path = Path(directory) / 'event.json'
         path.write_text(json.dumps(payload))
@@ -33,4 +36,5 @@ def run(repository, ref, sha, checker, pull_request=''):
 if __name__ == '__main__':
     raise SystemExit(run(os.environ['GITHUB_REPOSITORY'], os.environ.get('QUEUE_REF', ''),
                          os.environ.get('QUEUE_SHA', ''), sys.argv[1],
-                         os.environ.get('PULL_REQUEST', '')))
+                         os.environ.get('PULL_REQUEST', ''),
+                         automatic=os.environ.get('AUTOMATIC_RECOVERY') == 'true'))
