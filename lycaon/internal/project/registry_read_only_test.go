@@ -40,8 +40,8 @@ func TestReadingProjectsLeavesTheConfigurationFolderAlone(t *testing.T) {
 	})
 	t.Run("read-only", func(t *testing.T) {
 		dir := t.TempDir()
-		testutil.FailErr(t, "make the folder read-only", os.Chmod(dir, 0o500)) //nolint:gosec // A directory needs its search bit.
-		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })                         //nolint:gosec // Restores the fixture for removal.
+		testutil.FailErr(t, "make the folder read-only", os.Chmod(dir, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 		t.Setenv(configdir.EnvConfigDir, dir)
 		read(t)
 		info, err := os.Stat(dir)
