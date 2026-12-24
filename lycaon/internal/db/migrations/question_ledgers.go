@@ -155,8 +155,6 @@ func announceReleasedDecisionsTx(ctx context.Context, tx *sql.Tx) error {
 			       COALESCE((SELECT r.ordinal FROM worker_rounds r WHERE r.job_id = d.job_id LIMIT 1), 0),
 			       d.decision_id, 'open', d.created_at
 			FROM worker_decision_log d ORDER BY d.created_at, d.decision_id`, []any{epoch}},
-		{`INSERT INTO event_log_seen (epoch, kind, task_id_key, round, source_record_id, global_seq)
-			SELECT epoch, kind, task_id, round, source_record_id, global_seq FROM event_log`, nil},
 		{`INSERT INTO event_log_audience (global_seq, session_id)
 			SELECT e.global_seq, d.parent_session_id FROM event_log e JOIN worker_decision_log d ON d.decision_id = e.requirement_id
 			UNION
