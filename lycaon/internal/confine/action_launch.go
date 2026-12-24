@@ -21,6 +21,7 @@ type actionLaunchIdentity struct {
 
 func cloneEgressCommand(command EgressCommand) EgressCommand {
 	command.DeclaredHosts = slices.Clone(command.DeclaredHosts)
+	command.UnexplainedRegistryHosts = slices.Clone(command.UnexplainedRegistryHosts)
 	command.OwnedLoopbackPorts = slices.Clone(command.OwnedLoopbackPorts)
 	if command.UserRule != nil {
 		rule := *command.UserRule

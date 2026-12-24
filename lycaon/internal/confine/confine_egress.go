@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -47,6 +48,9 @@ type EgressCommand struct {
 	NamedHosts []string
 	// ReducedPackageExecution restricts egress to reviewed registries.
 	ReducedPackageExecution bool
+	// UnexplainedRegistryHosts are public package registries the host can't tie
+	// to what this launch was recognized as.
+	UnexplainedRegistryHosts []string
 	// UserRule is the matching ask-rule citation.
 	UserRule *EgressUserRule
 }
@@ -105,6 +109,12 @@ func (c EgressCommand) DeclaresHost(host string) bool {
 	return false
 }
 
+// UnexplainedDownload reports whether reaching host downloads packages by a
+// launch the host recognized neither as a package run nor as dependency work.
+func (c EgressCommand) UnexplainedDownload(host string) bool {
+	return slices.Contains(c.UnexplainedRegistryHosts, strings.ToLower(strings.TrimSpace(host)))
+}
+
 // DeclaredHostsDigest identifies a declared destination set without exposing it.
 func DeclaredHostsDigest(hosts []string) (string, int) {
 	normalized := NormalizeDeclaredHosts(hosts)
@@ -128,7 +138,9 @@ type EgressHost struct {
 	// Inherited marks a destination reached by a process an earlier command left
 	// running. This action answered for it; it did not make the request.
 	Inherited bool `json:",omitempty"`
-	Attempts  int
+	// UnexplainedDownload marks a package registry this launch was not recognized to use.
+	UnexplainedDownload bool `json:",omitempty"`
+	Attempts            int
 	// DialError is the latest upstream failure after policy allowed the dial.
 	DialError string `json:",omitempty"`
 }
@@ -445,6 +457,8 @@ func (b *egressBrokerT) observeEndpoint(token string, ep egressproxy.Endpoint, a
 		Allowed:       allowed,
 		Inherited:     ep.Inherited,
 		Attempts:      1,
+
+		UnexplainedDownload: command.UnexplainedDownload(host),
 	}
 	if len(b.egress[token]) >= maxEgressEndpointsPerCommand {
 		if allowed {

@@ -7,7 +7,7 @@ selector:
     - {class: program_execution}
     - {family: command_job, class: polls_work}
     - {native: terminal}
-requires_facts: [paintedwolf.confine_applied, paintedwolf.confine_signals, paintedwolf.destination, paintedwolf.failed_stages, paintedwolf.git_transport_outside_sandbox, paintedwolf.process_running, paintedwolf.refused_capability_families, paintedwolf.ssh_failure_outside_sandbox, paintedwolf.tool_is_program]
+requires_facts: [paintedwolf.confine_applied, paintedwolf.confine_signals, paintedwolf.denial_subject, paintedwolf.destination, paintedwolf.failed_stages, paintedwolf.git_transport_outside_sandbox, paintedwolf.process_running, paintedwolf.refused_capability_families, paintedwolf.ssh_failure_outside_sandbox, paintedwolf.tool_is_program]
 when: >-
   paintedwolf.confine_applied && "boundary_refused" in paintedwolf.confine_signals && !("remote_package_destination_denied" in paintedwolf.confine_signals) && !paintedwolf.git_transport_outside_sandbox && !paintedwolf.ssh_failure_outside_sandbox && tool != "verify" && !((size(paintedwolf.failed_stages) > 0 || paintedwolf.process_running) && paintedwolf.tool_is_program && paintedwolf.refused_capability_families > 0)
 effect: warn
@@ -18,13 +18,18 @@ message: egress broker refused an observed destination
 what: The egress broker refused a connection from `{{ tool }}`{% if paintedwolf.destination %} to `{{ paintedwolf.destination }}`{% endif %}.
 cause: The observed destination was not allowed by the invocation's egress policy.
 why: This refusal identifies a connection; it does not determine the outcome of the entire command.
-fix: ''
+fix: '{% if paintedwolf.denial_subject == "unexplained_download" %}`{{ paintedwolf.destination }}` serves packages, and the host did not recognize this command as package work. Start the package manager or package runner by its own command, with the package named, instead of through another program. A recognized package action runs in its own boundary and reaches its registry there.{% endif %}'
 instead: ''
 x-paintedwolf-scenarios:
   - id: command_broker_denial
     vars:
       tool: command
       destination: service.example:8443
+  - id: package_download_through_another_program
+    vars:
+      tool: command
+      destination: registry.npmjs.org
+      denial_subject: unexplained_download
   - id: background_broker_denial
     vars:
       tool: command_output

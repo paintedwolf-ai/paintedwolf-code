@@ -16,6 +16,8 @@ type catalogFile struct {
 	Version  int       `yaml:"version"`
 	Managers []manager `yaml:"managers"`
 	Wrappers []wrapper `yaml:"wrappers"`
+	// DependencyWork lists launches that restore or build what a project names.
+	DependencyWork []dependencyWork `yaml:"dependency_work"`
 }
 
 type wrapper struct {
@@ -53,6 +55,8 @@ type commandRule struct {
 type catalog struct {
 	byExecutable map[string][]compiledRule
 	wrappers     map[string]wrapper
+	work         map[string][]dependencyWork
+	registries   *pkgregistry.Catalog
 }
 
 type compiledRule struct {
@@ -76,7 +80,10 @@ func loadCatalog() (*catalog, error) {
 	if parsed.Version != 1 || len(parsed.Managers) == 0 {
 		return nil, fmt.Errorf("package execution catalog: unsupported or empty version")
 	}
-	out := &catalog{byExecutable: map[string][]compiledRule{}, wrappers: map[string]wrapper{}}
+	out := &catalog{byExecutable: map[string][]compiledRule{}, wrappers: map[string]wrapper{}, registries: registries}
+	if out.work, err = compileDependencyWork(parsed.DependencyWork, registries); err != nil {
+		return nil, err
+	}
 	seenManager := map[string]struct{}{}
 	for i := range parsed.Managers {
 		m := parsed.Managers[i]
@@ -173,8 +180,9 @@ func (c *catalog) classifyStages(stages []exec.Stage, depth int) []classified {
 	for _, stage := range stages {
 		executable := filepath.Base(strings.TrimSpace(stage.Name))
 		matched := false
+		args := c.afterLeadingOptions(executable, stage.Args)
 		for _, candidate := range c.byExecutable[executable] {
-			if found, ok := classifyRule(candidate, stage.Args); ok {
+			if found, ok := classifyRule(candidate, args); ok {
 				matches = append(matches, found)
 				matched = true
 				break

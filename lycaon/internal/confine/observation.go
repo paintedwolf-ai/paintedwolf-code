@@ -10,6 +10,9 @@ const (
 	SignalBoundaryRefused                = "boundary_refused"
 	SignalRemotePackageDestinationDenied = "remote_package_destination_denied"
 	DenialSubjectPackageHost             = "remote_package_destination"
+	// DenialSubjectUnexplainedDownload is a package registry refused to a launch
+	// the host did not recognize as package work.
+	DenialSubjectUnexplainedDownload = "unexplained_download"
 )
 
 // TerminationExited is the termination reason of a command that exited on its own.

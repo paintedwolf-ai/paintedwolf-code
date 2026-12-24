@@ -41,6 +41,126 @@ wrappers:
     mode: shell_command
     command_flags: [-Command, -c]
 
+# Work that restores or builds what the project already names. Its contact with
+# the listed registries needs no question; a launch that is not listed here asks
+# before it reaches one, so a missing entry costs a question and hides nothing.
+#   verbs            the subcommands. Whatever names a package under them is a
+#                    package action of its manager and runs in its boundary.
+#   without_verb     the bare command does the same work.
+#   goals            operands are the tool's own goals or tasks.
+#   operand_suffix   the first operand must end like this, because the tool
+#                    would otherwise start any program.
+#   leading_value_flags, leading_switches
+#                    options allowed before the subcommand. An unknown one leaves
+#                    the command unrecognized.
+dependency_work:
+  - executable: npm
+    registries: [npm]
+    verbs: [[ci], [install], [i], [update]]
+    leading_value_flags: [--prefix, -C, --workspace, -w]
+    leading_switches: [--workspaces, -ws, --silent, -s]
+  - executable: pnpm
+    registries: [npm]
+    verbs: [[install], [i], [update], [fetch]]
+    leading_value_flags: [--dir, -C, --filter, -F]
+    leading_switches: [--recursive, -r, --workspace-root, -w, --silent, -s]
+  - executable: yarn
+    registries: [npm]
+    verbs: [[install]]
+    without_verb: true
+    leading_value_flags: [--cwd]
+    leading_switches: [--silent, -s]
+  - executable: bun
+    registries: [npm]
+    verbs: [[install], [i], [update]]
+    leading_value_flags: [--cwd]
+  - executable: pip
+    registries: [pypi]
+    verbs: [[install]]
+  - executable: pip3
+    registries: [pypi]
+    verbs: [[install]]
+  - executable: uv
+    registries: [pypi]
+    verbs: [[sync], [lock], [build], [pip, sync], [pip, install]]
+    leading_value_flags: [--directory, --project]
+    leading_switches: [--quiet, -q]
+  - executable: uv
+    registries: [pypi]
+    verbs: [[run]]
+    operand_suffix: .py
+    leading_value_flags: [--directory, --project]
+    leading_switches: [--quiet, -q]
+  - executable: poetry
+    registries: [pypi]
+    verbs: [[install], [sync], [lock], [update], [build]]
+    leading_value_flags: [--directory, -C, --project, -P]
+  - executable: pdm
+    registries: [pypi]
+    verbs: [[install], [sync], [lock], [update], [build]]
+  - executable: cargo
+    registries: [crates]
+    verbs: [[build], [b], [check], [c], [test], [t], [run], [r], [clippy], [doc], [bench], [fetch], [update], [metadata], [tree], [vendor]]
+    leading_value_flags: [--config, --color, -C, -Z]
+    leading_switches: [--locked, --offline, --frozen, --quiet, -q]
+  - executable: go
+    registries: [go]
+    verbs: [[build], [test], [run], [vet], [list], [install], [get], [mod], [work]]
+    leading_value_flags: [-C]
+  - executable: dotnet
+    registries: [nuget]
+    verbs: [[restore], [build], [test], [run], [publish], [pack], [add, reference]]
+  - executable: bundle
+    registries: [rubygems]
+    verbs: [[install], [update], [lock]]
+    without_verb: true
+  - executable: mvn
+    registries: [maven-central]
+    goals: true
+  - executable: ./mvnw
+    registries: [maven-central]
+    goals: true
+  - executable: gradle
+    registries: [gradle, maven-central]
+    goals: true
+  - executable: ./gradlew
+    registries: [gradle, maven-central]
+    goals: true
+  - executable: sbt
+    registries: [sbt, maven-central]
+    goals: true
+  - executable: lein
+    registries: [clojars, maven-central]
+    goals: true
+  - executable: composer
+    registries: [packagist]
+    verbs: [[install], [update]]
+    leading_value_flags: [--working-dir, -d]
+  - executable: dart
+    registries: [pub]
+    verbs: [[pub, get], [pub, upgrade]]
+  - executable: flutter
+    registries: [pub, gradle, maven-central]
+    verbs: [[pub, get], [pub, upgrade], [build], [run], [test]]
+  - executable: mix
+    registries: [hex]
+    verbs: [[deps.get], [deps.update], [deps.compile], [compile], [test]]
+  - executable: cpanm
+    registries: [cpan]
+    verbs: [[--installdeps]]
+  - executable: luarocks
+    registries: [luarocks]
+    verbs: [[make]]
+  - executable: opam
+    registries: [opam]
+    verbs: [[install]]
+  - executable: conan
+    registries: [conan]
+    verbs: [[install], [build], [create]]
+  - executable: scarb
+    registries: [scarbs]
+    verbs: [[build], [check], [test], [fetch]]
+
 # `registry` names an entry in package-registries.yaml. download_hosts are
 # general-purpose sites a manager also fetches from; only a recognized package
 # action's boundary allows them.

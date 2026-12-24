@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -88,7 +89,8 @@ func TestCatalogLeavesOrdinaryDependencyWorkQuiet(t *testing.T) {
 	testutil.FailErr(t, "load package execution catalog", err)
 	service := offlineService(cat)
 	for _, command := range []string{
-		"npm ci", "npm install", "pnpm install --frozen-lockfile",
+		"npm ci", "npm install", "npm --prefix web ci", "yarn", "yarn --cwd web install", "poetry install", "gradle build", "./gradlew build",
+		"env CI=1 npm ci", "bash -lc 'npm ci'", "python -m pip install -r requirements.txt", "pnpm install --frozen-lockfile",
 		"pip install -r requirements.txt", "uv sync --frozen", "bundle install",
 		"cargo build --locked", "go mod download", "dotnet restore", "mvn package",
 		"go run ./cmd/local-tool", "uv run script.py",
@@ -101,7 +103,54 @@ func TestCatalogLeavesOrdinaryDependencyWorkQuiet(t *testing.T) {
 		if execution != nil {
 			t.Errorf("%q classified as %#v", command, execution)
 		}
+		if len(explainedBy(t, service, command)) == 0 {
+			t.Errorf("%q would ask before it restores the project's dependencies", command)
+		}
 	}
+}
+
+// A package run started through anything else is recognized as a package run or
+// explains no registry, so it asks. It never passes for dependency work.
+func TestNoWayOfStartingAPackageRunPassesForDependencyWork(t *testing.T) {
+	cat, err := loadCatalog()
+	testutil.FailErr(t, "load package execution catalog", err)
+	service := offlineService(cat)
+	for _, run := range []string{"npx cowsay@1.6.0", "npm --prefix web install cowsay", "uvx ruff", "pip install black", "luarocks install luasocket"} {
+		for _, start := range []string{
+			"%s", "nice %s", "nice -n 5 %s", "xargs %s", "time %s", "nohup %s", "timeout 60 %s", "uv run %s", "npm run %s",
+			"env -S '%s' npm ci", "env -S'%s' npm ci", "bash -c '%s'", "bash -xc '%s'", "bash -c 'npm ci && %s'",
+			"bash --init-file '%s' -ic 'npm ci'", "python -c '%s' -m pip install -r requirements.txt", "npm --script-shell ci '%s'",
+			"./npm ci '%s'", "find . -exec %s {} +",
+		} {
+			command := fmt.Sprintf(start, run)
+			execution, err := service.Preflight(t.Context(), map[string]any{"command": command}, "")
+			testutil.FailErr(t, "preflight package command", err)
+			if explained := explainedBy(t, service, command); execution == nil && len(explained) > 0 {
+				t.Errorf("%q passes for dependency work of %v", command, explained)
+			}
+		}
+	}
+	for _, run := range []string{"npm --prefix web install cowsay", "npm --prefix=web install cowsay", "pnpm -C web add cowsay"} {
+		if execution, err := service.Preflight(t.Context(), map[string]any{"command": run}, ""); err != nil || execution == nil {
+			t.Errorf("%q names a package and is no package run: %v", run, err)
+		}
+	}
+}
+
+func explainedBy(t *testing.T, service *Service, command string) []string {
+	t.Helper()
+	plan, err := commandsurface.ParsePlan(map[string]any{"command": command})
+	if err != nil {
+		return nil
+	}
+	unexplained := service.UnexplainedRegistryHosts(plan.Stages)
+	var out []string
+	for _, registry := range service.catalog.registries.Registries() {
+		if !slices.Contains(unexplained, registry.Hosts[0]) {
+			out = append(out, registry.ID)
+		}
+	}
+	return out
 }
 
 func TestCampaignStyleUnclaimedInstallStillGetsTheBoundary(t *testing.T) {

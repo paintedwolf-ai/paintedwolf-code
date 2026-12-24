@@ -98,7 +98,7 @@ func (e *Network) evaluateEgress(ctx context.Context, cmd confine.EgressCommand,
 	facts := gate.Facts{
 		Stage: gate.StagePreDial,
 		Ran: gate.ProducerContainment | gate.ProducerDestination |
-			gate.ProducerLease | gate.ProducerRule | gate.ProducerDetection,
+			gate.ProducerLease | gate.ProducerRule | gate.ProducerDetection | gate.ProducerPackageExecution,
 		Containment: gate.Containment{FSJailed: true, Egress: gate.EgressProxy},
 		// First use waits on the chat's exposure and ingestion, read below.
 		Destination: destinationFact(cmd, ep, e.configuredBy(cmd.ProjectDir, ep.Host), e.publicRegistry(ep.Host)),
