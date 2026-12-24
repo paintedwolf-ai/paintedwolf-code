@@ -239,52 +239,6 @@ var writableColumnRegistry = []WritableColumnSpec{
 	{Table: "shared_findings", Column: "ref", Domain: CopyDomainProtected},
 }
 
-var hostOwnedColumnRegistry = map[string]map[string]bool{
-	"plan": {
-		"id": true,
-	},
-	"plan_checks": {
-		"id":              true,
-		"superseded_by":   true,
-		"decision":        true,
-		"reason":          true,
-		"receipt_id":      true,
-		"subject_kind":    true,
-		"same_generation": true,
-	},
-	"shared_findings": {
-		"finding_id": true,
-		"seq":        true,
-		"worker_id":  true,
-		"created_at": true,
-	},
-}
-
-// FoldIdentifier applies SQLite's ASCII case-folding to an identifier.
-func FoldIdentifier(s string) string {
-	return schema.Fold(s)
-}
-
-// IsHostOwnedColumn reports whether (table, column) is a host-owned column
-// that agent statements may never specify.
-func IsHostOwnedColumn(table, column string) bool {
-	cols := hostOwnedColumnRegistry[schema.Fold(table)]
-	return cols != nil && cols[schema.Fold(column)]
-}
-
-// IsKnownWritableColumn reports whether (table, column) is declared in the
-// authoritative writable column contract.
-func IsKnownWritableColumn(table, column string) bool {
-	t := schema.Fold(table)
-	c := schema.Fold(column)
-	for _, s := range writableColumnRegistry {
-		if s.Table == t && s.Column == c {
-			return true
-		}
-	}
-	return false
-}
-
 // LookupWritableColumn returns the authoritative copy-protection contract for
 // (table, column) using the shared SQLite ASCII fold. Unknown tables or
 // columns default to CopyDomainProtected. The returned Allowed slice is a

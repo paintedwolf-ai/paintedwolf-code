@@ -85,9 +85,7 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 					err = fail(BudgetExceeded, "script exceeds input limit")
 				}
 				if err == nil {
-					err = preflightAsk(ctx, s, []string{string(buf)})
-				}
-				if err == nil {
+					s.scripts = []string{string(buf)}
 					err = s.script(ctx, bytes.NewReader(buf))
 				}
 			} else {
@@ -95,14 +93,10 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 			}
 		}
 	} else {
-		if s.records.HasAnyAsk() {
-			err = preflightAsk(ctx, s, opts.Statements)
-		}
-		if err == nil {
-			for _, text := range opts.Statements {
-				if err = s.script(ctx, strings.NewReader(text)); err != nil {
-					break
-				}
+		s.scripts = opts.Statements
+		for _, text := range opts.Statements {
+			if err = s.script(ctx, strings.NewReader(text)); err != nil {
+				break
 			}
 		}
 	}
@@ -165,6 +159,9 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 	if err := s.store.leases["main"].Validate(ctx); err != nil {
 		return err
 	}
+	if err := s.askAhead(ctx, text, toks); err != nil {
+		return err
+	}
 	start := len(s.result.Evidence)
 	err := s.meter(ctx, func(ctx context.Context) error {
 		d, err := s.classifyStatement(toks)
@@ -177,6 +174,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 			return s.executeAttach(ctx, d.attach)
 		case stmtMetadata:
 			return s.withTemp(ctx, func() error { return s.metadata(ctx, d.metaDB, d.metaSQL) })
+		case stmtEmpty, stmtSQL:
 		}
 		p, err := s.compile(ctx, text, toks)
 		if err != nil {
@@ -250,8 +248,11 @@ func (s *session) step(ctx context.Context, p *admit.Plan, fn func(context.Conte
 	return fn(ctx)
 }
 
-// sources finds what one statement's answer rests on.
+// sources finds what one statement's answer rests on, once its reads are approved.
 func (s *session) sources(ctx context.Context, p *admit.Plan) (proof, omissions, error) {
+	if err := s.requireApproval(p); err != nil {
+		return nil, omissions{}, err
+	}
 	return sourceDiscovery{store: &s.store, module: s.module, records: s.records, bindings: s.bindings}.find(ctx, p)
 }
 
@@ -337,11 +338,6 @@ func (s *session) settleWrite(ctx context.Context, p *admit.Plan, deps proof, co
 // deferred names the writable record relations it reads, which count as read
 // only when a row came from the host.
 func (s *session) write(ctx context.Context, p *admit.Plan, deps proof, deferred []string) (err error) {
-	var ask askDemand
-	ask.add(s.records, p)
-	if err := ask.check(ctx); err != nil {
-		return err
-	}
 	if s.store.isStaged() && p.Persistent() {
 		if err := s.store.openStatement(ctx); err != nil {
 			return err
@@ -576,26 +572,19 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []too
 	if err == nil && n != len(b) {
 		return io.ErrShortWrite
 	}
-	if len(mappings) > 0 {
-		if err == nil {
-			if recorder, ok := s.store.in.Stdout.(sourceMappingRecorder); ok {
-				for _, m := range mappings {
-					m.OutputStartByte += chunkBase
-					m.OutputEndByte += chunkBase
-					if m.OutputStartByte >= 0 && m.OutputEndByte > m.OutputStartByte && m.OutputEndByte <= int64(s.bytes) {
-						_ = recorder.RecordSourceMapping(m)
-					}
-				}
-			}
-		} else if pinRecorder, ok := s.store.in.Stdout.(interface {
-			RecordEmittedPin(toolcontract.SourcePin)
-		}); ok {
-			for _, m := range mappings {
-				pinRecorder.RecordEmittedPin(m.Source)
+	if err != nil {
+		return err
+	}
+	if recorder, ok := s.store.in.Stdout.(sourceMappingRecorder); ok {
+		for _, m := range mappings {
+			m.OutputStartByte += chunkBase
+			m.OutputEndByte += chunkBase
+			if m.OutputStartByte >= 0 && m.OutputEndByte > m.OutputStartByte && m.OutputEndByte <= int64(s.bytes) {
+				_ = recorder.RecordSourceMapping(m)
 			}
 		}
 	}
-	return err
+	return nil
 }
 
 func (s *session) bind(p *admit.Plan) error {

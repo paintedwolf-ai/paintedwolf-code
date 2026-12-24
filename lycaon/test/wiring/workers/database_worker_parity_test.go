@@ -97,15 +97,13 @@ func readPersistedCommandReceipt(t *testing.T, f *workerFlow, callID string) com
 	return delivery
 }
 
-// investigationCalls uses a pattern that leaves out records.db, which every
-// session has.
 func investigationCalls() (api.ToolCall, api.ToolCall) {
-	saveSQL := `sqlite3 "$db"/[!r]*.db "CREATE TABLE review_queue(name TEXT PRIMARY KEY, note TEXT NOT NULL); ` +
+	saveSQL := `sqlite3 "$db"/????????-*.db "CREATE TABLE review_queue(name TEXT PRIMARY KEY, note TEXT NOT NULL); ` +
 		`INSERT INTO review_queue SELECT name, 'check-'||lower(name) FROM definitions WHERE kind='function'; ` +
 		`CREATE VIEW queue_view AS SELECT d.name AS name, q.name IS NOT NULL AS queued FROM definitions d ` +
 		`LEFT JOIN review_queue q ON q.name=d.name WHERE d.kind='function'; ` +
 		`SELECT 'queued='||count(*) FROM review_queue;"`
-	readSQL := `sqlite3 -readonly "$db"/[!r]*.db "` +
+	readSQL := `sqlite3 -readonly "$db"/????????-*.db "` +
 		`SELECT 'queue='||group_concat(item, ',') FROM (` +
 		`SELECT q.name||':'||q.note||':'||EXISTS(SELECT 1 FROM definitions d WHERE d.kind='function' AND d.name=q.name) AS item ` +
 		`FROM review_queue q ORDER BY q.name); ` +

@@ -18,6 +18,8 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
+	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -361,5 +363,22 @@ except sqlite3.DatabaseError:
 				recordsTurn(t, r.run, wiring.CitableStep{Command: `sqlite3 "$db/alpha.db" "DROP TABLE before_copy; DROP TABLE after_copy"; rm made.txt`})
 			}
 		})
+	}
+}
+
+func TestApplicationRecordsListWorkflowTemplates(t *testing.T) {
+	run, _ := newSecretSinkRun(t)
+	templates, err := workflowcomposition.LoadTemplatesEffective(extpackstest.StockCatalog(t))
+	testutil.FailErr(t, "load templates", err)
+	var want []string
+	for _, template := range templates.List() {
+		want = append(want, "template~"+template.ID)
+	}
+	if len(want) == 0 {
+		t.Fatal("the stock catalog has no workflow template")
+	}
+	results := recordsTurn(t, run, wiring.CitableStep{Command: `sqlite3 -separator '~' "$db/records.db" "SELECT source, id FROM workflows WHERE source = 'template' AND parameters IS NOT NULL ORDER BY id"`})
+	if got := strings.Fields(completedProbeStdout(t, results[0], "command")); !slices.Equal(got, sorted(want)) {
+		t.Fatalf("templates = %q, want %q", got, sorted(want))
 	}
 }

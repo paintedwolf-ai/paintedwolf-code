@@ -73,6 +73,9 @@ func openReader(ctx context.Context, in Invocation, readonly, staged bool) (*Rea
 	if staged && !s.store.isStaged() {
 		return nil, &diagnostic{errors.Join(fail(Admission, errNotStaged.Error()), s.close(ctx))}
 	}
+	if err = sqlconn.LimitRows(s.store.c, ReaderRowLimit); err != nil {
+		return nil, &diagnostic{errors.Join(err, s.close(ctx))}
+	}
 	if !readonly {
 		if err := s.store.deliverIntents(ctx); err != nil {
 			if !IsDurableOutcome(err) {
@@ -81,12 +84,7 @@ func openReader(ctx context.Context, in Invocation, readonly, staged bool) (*Rea
 		}
 	}
 	child, cancel := context.WithCancel(ctx)
-	r := &Reader{ctx: child, cancel: cancel, parent: ctx, s: s}
-	if err = sqlconn.LimitRows(r.Conn(), ReaderRowLimit); err != nil {
-		cancel()
-		return nil, &diagnostic{errors.Join(err, s.close(ctx))}
-	}
-	return r, nil
+	return &Reader{ctx: child, cancel: cancel, parent: ctx, s: s}, nil
 }
 
 // Conn returns the reader's pinned SQLite connection.
@@ -189,7 +187,10 @@ func (p *Prepared) Execute(params Parameters) (*Cursor, error) {
 			return err
 		}
 		start := len(s.result.Evidence)
-		err := s.meter(r.ctx, func(ctx context.Context) error { return s.executePlan(ctx, p.plan) })
+		err := s.askPlan(r.ctx, p.plan)
+		if err == nil {
+			err = s.meter(r.ctx, func(ctx context.Context) error { return s.executePlan(ctx, p.plan) })
+		}
 		if err == nil {
 			err = s.advancePrefix("sql", p.text, s.result.Evidence[start:])
 		}

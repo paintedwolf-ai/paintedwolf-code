@@ -209,8 +209,8 @@ func (b *rootBinder) workerUnrecordedFileRows(
 	branchStr := b.cfg.Branch.String()
 	var out []recordrelations.SourceFilesRow
 	for _, ch := range changes {
-		rootID, rel, ok := splitBaselineKey(b.cfg.AllRoots, b.cfg.Root, ch.Path)
-		if !ok || rootID != b.cfg.Root.ID {
+		rootID, rel := splitBaselineKey(b.cfg.AllRoots, b.cfg.Root, ch.Path)
+		if rootID != b.cfg.Root.ID {
 			continue
 		}
 		if recordedPaths[rel] {
@@ -237,22 +237,22 @@ func (b *rootBinder) workerUnrecordedFileRows(
 	return out, nil
 }
 
-func splitBaselineKey(roots []projectroot.RootRef, thisRoot projectroot.RootRef, key string) (string, string, bool) {
+func splitBaselineKey(roots []projectroot.RootRef, thisRoot projectroot.RootRef, key string) (string, string) {
 	for _, r := range roots {
 		if r.IsPrimary || r.Label == "" {
 			continue
 		}
 		if rest, ok := strings.CutPrefix(key, "@"+r.Label+"/"); ok {
-			return r.ID, rest, true
+			return r.ID, rest
 		}
 	}
 	if thisRoot.IsPrimary {
-		return thisRoot.ID, key, true
+		return thisRoot.ID, key
 	}
 	for _, r := range roots {
 		if r.IsPrimary {
-			return r.ID, key, true
+			return r.ID, key
 		}
 	}
-	return thisRoot.ID, key, true
+	return thisRoot.ID, key
 }
