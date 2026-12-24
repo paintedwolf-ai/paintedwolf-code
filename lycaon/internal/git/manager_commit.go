@@ -14,10 +14,12 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
-// GitCommitOpts selects the message, staged paths, signing, and whether to replace HEAD.
+// GitCommitOpts selects the message, content, signing, and whether to replace HEAD.
 type GitCommitOpts struct {
-	Message    string
-	Paths      []string
+	Message string
+	// Paths limits the commit to these files; empty means every change.
+	Paths []string
+	// StagedOnly takes content from the index instead of the work tree.
 	StagedOnly bool
 	Amend      bool
 	// Sign explicitly requests a cryptographic commit signature using the
@@ -60,8 +62,9 @@ func (m *gitCommitManager) Commit(ctx context.Context, projectDir string, opts G
 			paths = append(paths, path)
 		}
 	}
+	opts.Paths = paths
 	if len(paths) > 0 {
-		return commitSelected(ctx, dir, opts, paths)
+		return commitSelected(ctx, dir, opts)
 	}
 	if !opts.Amend && !opts.StagedOnly {
 		if _, code, err := gitexec.Run(ctx, dir, []string{"add", "-A"}, hermeticOpts(0)); err != nil {
@@ -70,10 +73,10 @@ func (m *gitCommitManager) Commit(ctx context.Context, projectDir string, opts G
 			return "", fmt.Errorf("git add failed")
 		}
 	}
-	return createCommit(ctx, dir, commitArgs(opts), hermeticOpts(0), opts)
+	return createCommit(ctx, dir, hermeticOpts(0), opts)
 }
 
-func createCommit(ctx context.Context, dir string, args []string, run gitexec.Opts, opts GitCommitOpts) (string, error) {
+func createCommit(ctx context.Context, dir string, run gitexec.Opts, opts GitCommitOpts) (string, error) {
 	identity := commitIdentity(ctx, dir)
 	if opts.IdentityName != "" {
 		identity.Name = opts.IdentityName
@@ -84,8 +87,7 @@ func createCommit(ctx context.Context, dir string, args []string, run gitexec.Op
 	run.Profile = gitexec.ProfileHermetic
 	run.Identity = &identity
 	run.HostSign = opts.Sign
-	out, code, err := gitexec.Run(ctx, dir, args, run)
-
+	out, code, err := gitexec.Run(ctx, dir, commitArgs(opts), run)
 	if err != nil {
 		return "", err
 	}
@@ -98,11 +100,10 @@ func createCommit(ctx context.Context, dir string, args []string, run gitexec.Op
 }
 
 // commitSelected builds the commit in a private index seeded from HEAD, so
-// unrelated staged work stays staged and out of the commit. Selected paths
-// take their working-tree content, except a staged deletion, which wins even
-// when the file remains on disk. After the commit only the selected paths of
-// the live index are updated to the committed entries.
-func commitSelected(ctx context.Context, dir string, opts GitCommitOpts, paths []string) (string, error) {
+// unrelated staged work stays staged and out of the commit. After the commit
+// only the selected paths of the live index are updated to the committed entries.
+func commitSelected(ctx context.Context, dir string, opts GitCommitOpts) (string, error) {
+	paths := opts.Paths
 	scratch, err := gitexec.MakeScratch(ctx, "git-commit-index-*")
 	if err != nil {
 		return "", err
@@ -119,22 +120,70 @@ func commitSelected(ctx context.Context, dir string, opts GitCommitOpts, paths [
 			return "", err
 		}
 	}
+	if opts.StagedOnly {
+		// The live index already holds what this commits.
+		if err := selectStaged(ctx, dir, private, paths); err != nil {
+			return "", err
+		}
+		return createCommit(ctx, dir, private, opts)
+	}
 	live, err := readOperationIndex(ctx, dir, hermeticOpts(0), paths...)
 	if err != nil {
 		return "", err
 	}
-	headEntries, err := readOperationIndex(ctx, dir, private, paths...)
+	selected, err := selectWorkTree(ctx, dir, private, live, paths)
 	if err != nil {
 		return "", err
 	}
-	if out, code, err := gitexec.Run(ctx, dir, append([]string{"--literal-pathspecs", "add", "--"}, paths...), private); err != nil {
+	hash, err := createCommit(ctx, dir, private, opts)
+	if err != nil {
 		return "", err
-	} else if code != 0 {
-		return "", fmt.Errorf("git add failed: %s", strings.TrimSpace(string(out)))
+	}
+	if err := publishIndexDelta(ctx, dir, hermeticOpts(0), live, selected); err != nil {
+		return hash, fmt.Errorf("update index after commit %s: %w", hash, err)
+	}
+	return hash, nil
+}
+
+// selectStaged gives paths in the private index their live index content. The
+// tree Git writes from the live index leaves out files only marked for adding,
+// and an unresolved conflict has none.
+func selectStaged(ctx context.Context, dir string, private gitexec.Opts, paths []string) error {
+	tree, code, err := gitexec.Run(ctx, dir, []string{"write-tree"}, hermeticOpts(0))
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("read staged changes: %s", strings.TrimSpace(string(tree)))
+	}
+	args := append([]string{"--literal-pathspecs", "restore", "--staged", "--source=" + strings.TrimSpace(string(tree)), "--"}, paths...)
+	out, code, err := gitexec.Run(ctx, dir, args, private)
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("select staged changes: %s", strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// selectWorkTree gives paths in the private index their work tree content,
+// except a staged deletion, which wins even when the file remains on disk.
+func selectWorkTree(ctx context.Context, dir string, private gitexec.Opts, live operationIndex, paths []string) (operationIndex, error) {
+	headEntries, err := readOperationIndex(ctx, dir, private, paths...)
+	if err != nil {
+		return nil, err
+	}
+	out, code, err := gitexec.Run(ctx, dir, append([]string{"--literal-pathspecs", "add", "--"}, paths...), private)
+	if err != nil {
+		return nil, err
+	}
+	if code != 0 {
+		return nil, fmt.Errorf("git add failed: %s", strings.TrimSpace(string(out)))
 	}
 	added, err := readOperationIndex(ctx, dir, private, paths...)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	selected := operationIndex{}
 	for key, entry := range added {
@@ -143,24 +192,7 @@ func commitSelected(ctx context.Context, dir string, opts GitCommitOpts, paths [
 		}
 		selected[key] = entry
 	}
-	if err := publishIndexDelta(ctx, dir, private, added, selected); err != nil {
-		return "", err
-	}
-	args := []string{"commit", "-m", opts.Message}
-	if opts.Sign {
-		args = append(args, "-S")
-	}
-	if opts.Amend {
-		args = append(args, "--amend")
-	}
-	hash, err := createCommit(ctx, dir, args, private, opts)
-	if err != nil {
-		return "", err
-	}
-	if err := publishIndexDelta(ctx, dir, hermeticOpts(0), live, selected); err != nil {
-		return hash, fmt.Errorf("update index after commit %s: %w", hash, err)
-	}
-	return hash, nil
+	return selected, publishIndexDelta(ctx, dir, private, added, selected)
 }
 
 func indexHasPath(index operationIndex, path string) bool {
@@ -172,14 +204,17 @@ func indexHasPath(index operationIndex, path string) bool {
 	return false
 }
 
-// A message-only amend keeps HEAD's tree rather than the live index.
+// An amend that names no content changes the message only and keeps HEAD's tree.
 func commitArgs(opts GitCommitOpts) []string {
 	args := []string{"commit", "-m", opts.Message}
 	if opts.Sign {
 		args = append(args, "-S")
 	}
 	if opts.Amend {
-		args = append(args, "--amend", "--only")
+		args = append(args, "--amend")
+		if !opts.StagedOnly && len(opts.Paths) == 0 {
+			args = append(args, "--only")
+		}
 	}
 	return args
 }
