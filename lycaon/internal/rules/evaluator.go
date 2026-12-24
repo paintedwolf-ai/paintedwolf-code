@@ -1,6 +1,8 @@
 package rules
 
 import (
+	"cmp"
+
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/policycode/registered"
 )
@@ -41,7 +43,7 @@ func outcomeFromThen(rule RuleEntry) *RuleOutcome {
 		Message:           deny.Message,
 		PhaseRequired:     deny.PhaseRequired,
 		PhaseRequiredName: deny.PhaseRequiredName,
-		MinRequired:       deny.MinRequired,
+		MinRequired:       cmp.Or(deny.MinRequired, deny.Message),
 		MaxPlaybook:       deny.MaxPlaybook,
 	}
 }

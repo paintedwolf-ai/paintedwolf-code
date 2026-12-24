@@ -37,7 +37,7 @@ func CanonicalWhenLeaves(when map[string]any) ([]WhenLeaf, error) {
 			if !ok || strings.TrimSpace(val) == "" {
 				return nil, fmt.Errorf("posture_is takes a posture name, got %s", describeWhenValue(raw))
 			}
-			leaves = append(leaves, WhenLeaf{Name: "posture_is_" + strings.TrimSpace(val)})
+			leaves = append(leaves, WhenLeaf{Name: "posture_is:" + strings.TrimSpace(val)})
 			continue
 		}
 		if vocabulary.IsHostOnlyCondition(key) {

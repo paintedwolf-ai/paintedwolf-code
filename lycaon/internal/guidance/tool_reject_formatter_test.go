@@ -97,7 +97,7 @@ func (o denyOutcome) GetMaxPlaybook() string       { return o.max }
 func TestToolRejectFormatterRetainsFrozenRecovery(t *testing.T) {
 	setTestRenderer(t)
 	f := NewToolRejectFormatter(NewFeedbackDeduper())
-	out := denyOutcome{rejectCode: "SPEC_POSTURE_SCOPE_REQUIRED", phase: "0", phaseName: "Infer"}
+	out := denyOutcome{rejectCode: "SPEC_POSTURE_STUB_REQUIRED", phase: "0", phaseName: "Infer"}
 	block, err := f.FormatBlock(t.Context(), "s1", "task", out, PlanProgress{NextAction: "add scope"}, phaseFixtureCopy())
 	testutil.FailErr(t, "f.FormatBlock failed", err)
 	if !strings.Contains(block, "Fix: recover {{ literal.path }}") {

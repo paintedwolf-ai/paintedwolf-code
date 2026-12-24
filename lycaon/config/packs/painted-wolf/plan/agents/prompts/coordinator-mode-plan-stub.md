@@ -16,7 +16,7 @@ Approval status is host-set. Never write `approved`, `implementing`, or `done`.
 
 `none` when every fact the approach needs is already in hand, `light` for one or two specific questions with the files already named, `thorough` when finding the shape of the change is what research is for. Anything else leaves the field unanswered and the gate closed.
 
-**REQUIRED exact `##` headings** (literal titles — inventing `## Scope` / `## API design` / etc. fails the gate):
+**REQUIRED exact `##` headings** (literal titles, each with a body):
 
 1. `## Goal`
 2. `## Assumptions`

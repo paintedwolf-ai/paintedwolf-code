@@ -21,7 +21,7 @@ workflows:
     - id: review_depth
       label: Review depth
       skipped_by: review
-      next: "add ## Plan review depth to the plan file"
+      next: "add {{ review_depth_heading }} to the plan file"
     - id: critics
       label: Critics
       skipped_by: review

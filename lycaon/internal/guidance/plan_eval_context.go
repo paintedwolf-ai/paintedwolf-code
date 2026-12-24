@@ -67,9 +67,9 @@ func ComputePlanProgress(ctx context.Context, milestones PlanMilestones, markdow
 		ChecklistHash:     hex.EncodeToString(sum[:]),
 		NextAction:        next,
 		ResearchDepth:     declaredResearchDepth(text),
-		ReviewDepth:       reviewDepthSection(text),
-		ScopeDisplay:      sectionSnippet(text, "## Scope", "## Plan implementation scope"),
-		BreakingDisplay:   sectionSnippet(text, "## Breaking changes", "## Breaking", "## Plan breaking changes"),
+		ReviewDepth:       conditions.PlanReviewDepth.Content(text),
+		ScopeDisplay:      conditions.PlanScope.Content(text),
+		BreakingDisplay:   conditions.PlanBreaking.Content(text),
 		SkippedPhases:     milestones.skippedIDs(skipped),
 	}, nil
 }
@@ -114,11 +114,6 @@ func formatChecklist(items []checkItem) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func scopeOrBreakingMissing(text string) bool {
-	return conditions.PlanSectionMissing(text, "## Scope", "## Plan implementation scope") ||
-		conditions.PlanSectionMissing(text, "## Breaking changes", "## Breaking", "## Plan breaking changes")
-}
-
 // declaredResearchDepth returns the vocabulary member the blueprint declares, or
 // "" when it declares none. Display only, read from the field the gate reads.
 func declaredResearchDepth(text string) string {
@@ -127,19 +122,6 @@ func declaredResearchDepth(text string) string {
 		return ""
 	}
 	return declared.ID
-}
-
-func reviewDepthSection(text string) string {
-	return sectionSnippet(text, "## Plan review depth")
-}
-
-func sectionSnippet(text string, headings ...string) string {
-	for _, h := range headings {
-		if body := conditions.PlanSectionContent(text, h); body != "" {
-			return body
-		}
-	}
-	return ""
 }
 
 func (d PlanMilestones) skippedIDs(skipped SkippedPhases) []string {
@@ -158,7 +140,7 @@ func (d PlanMilestones) nextAction(ctx context.Context, phase int, skipped Skipp
 	if m.SkippedNext != "" && skipped.has(m.SkippedBy) {
 		text = m.SkippedNext
 	}
-	next, err := renderPlanCopy(ctx, text)
+	next, err := conditions.RenderPlanCopy(ctx, text)
 	if err != nil {
 		return "", fmt.Errorf("plan milestone %q: %w", m.ID, err)
 	}

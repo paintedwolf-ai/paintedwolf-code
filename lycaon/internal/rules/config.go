@@ -1,11 +1,13 @@
 package rules
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/conditions"
 )
 
 // RulesConfig is the on-disk rules YAML shape.
@@ -25,7 +27,8 @@ type RuleAction struct {
 	Deny RuleDenial `yaml:"deny"`
 }
 
-// RuleDenial contains the guidance for a denied action.
+// RuleDenial contains the guidance for a denied action. MinRequired is the
+// required action when it differs from the message.
 type RuleDenial struct {
 	Code              string `yaml:"code"`
 	Message           string `yaml:"message"`
@@ -51,17 +54,36 @@ func LoadRulesConfig(rel config.Rel) (*RulesConfig, error) {
 	return DecodeRulesConfig(data)
 }
 
-// DecodeRulesConfig validates each posture rule before evaluation.
+// fillCopy fills the denial's text with what evaluation reads from a plan.
+func (d *RuleDenial) fillCopy() error {
+	for _, text := range []*string{&d.Message, &d.MinRequired} {
+		if err := conditions.ValidatePlanCopy(*text); err != nil {
+			return err
+		}
+		filled, err := conditions.RenderPlanCopy(context.Background(), *text)
+		if err != nil {
+			return err
+		}
+		*text = filled
+	}
+	return nil
+}
+
+// DecodeRulesConfig validates each posture rule and fills its denial's text.
 func DecodeRulesConfig(data []byte) (*RulesConfig, error) {
 	var cfg RulesConfig
 	if err := config.DecodeYAML(data, &cfg); err != nil {
 		return nil, err
 	}
-	for _, rule := range cfg.Rules {
+	for i := range cfg.Rules {
+		rule := &cfg.Rules[i]
 		if _, err := CanonicalWhenLeaves(rule.When); err != nil {
 			return nil, fmt.Errorf("rule %s: %w", rule.ID, err)
 		}
 		if err := rule.Then.Deny.validate(); err != nil {
+			return nil, fmt.Errorf("rule %s: %w", rule.ID, err)
+		}
+		if err := rule.Then.Deny.fillCopy(); err != nil {
 			return nil, fmt.Errorf("rule %s: %w", rule.ID, err)
 		}
 	}
