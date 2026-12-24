@@ -10,12 +10,12 @@ when: paintedwolf.rejection_code == "WATCH_QUERY_EVALUATION_FAILED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:watch
-message: '{% if paintedwolf.rejection_reason == "unsettled_inputs" %}The records kept changing while the query was read{% else %}Query evaluation failed ({{ paintedwolf.rejection_reason }}){% endif %}'
-what: '{% if paintedwolf.rejection_reason == "unsettled_inputs" %}Nothing was started, because the records of this query changed during every read of its first answer.{% else %}Evaluating the query failed with reason {{ paintedwolf.rejection_reason }}.{% endif %}'
-cause: '{% if paintedwolf.rejection_reason == "unsettled_inputs" %}Later changes are compared with the first answer, so it must come from records that stand still while they are read.{% else %}The query exceeded an evaluation limit, or failed with repeated runtime SQL errors.{% endif %}'
-why: '{% if paintedwolf.rejection_reason == "unsettled_inputs" %}Without a settled first answer, a change could be missed.{% else %}A query over a limit or with repeated errors is stopped to protect other work.{% endif %}'
-fix: '{% if paintedwolf.rejection_reason == "unsettled_inputs" %}Run the same command again. If the records stay busy, read fewer of them in the query.{% else %}Narrow the query predicate or projection so it stays within the row and instruction limits, then run the command again.{% endif %}'
-instead: '{% if paintedwolf.rejection_reason == "unsettled_inputs" %}Do not assume that the query is being watched{% else %}Do not retry a query over a limit unchanged{% endif %}'
+message: The query has no first answer ({{ paintedwolf.rejection_reason }})
+what: Nothing was started, because the first answer of the query could not be read ({{ paintedwolf.rejection_reason }}).
+cause: budget means the query went over the limit on rows or work. unsettled_inputs means its records changed during every read of the first answer.
+why: Later changes are compared with the first answer, so without one a change could be missed.
+fix: Narrow the query so that it reads fewer records. After unsettled_inputs, running the same command again can be enough.
+instead: Do not assume that the query is being watched
 x-paintedwolf-scenarios:
   - id: default
     vars:
