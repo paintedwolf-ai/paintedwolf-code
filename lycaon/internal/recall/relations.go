@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/contentblob"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
@@ -18,8 +19,9 @@ type RelationCaller struct {
 }
 
 type relationReader struct {
-	*Service
-	caller RelationCaller
+	db      db.Handle
+	dataDir string
+	caller  RelationCaller
 }
 
 // BindRelations attaches the transcript relations of one invocation.
@@ -27,7 +29,7 @@ func (s *Service) BindRelations(readers *recordrelations.Readers, caller Relatio
 	if s == nil || s.db == nil || readers == nil || caller.Topology.SessionID == "" {
 		return
 	}
-	r := relationReader{Service: s, caller: caller}
+	r := relationReader{db: s.db, dataDir: s.dataDir, caller: caller}
 	readers.Messages = r.messages
 	readers.MessageParts = r.messageParts
 	readers.Observations = recordrelations.CompleteReader(r.observations)
