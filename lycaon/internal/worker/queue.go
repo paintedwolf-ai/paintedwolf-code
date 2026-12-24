@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerprogress"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -55,8 +56,9 @@ type WorkerQueue interface {
 	StopExecution(ctx context.Context, id string) error
 	Cancel(ctx context.Context, id string, result *api.WorkerResult) error
 	// CancelTransition aborts or settles a canceled worker and reports whether
-	// this call won the cancellation transition.
-	CancelTransition(ctx context.Context, id string, result *api.WorkerResult) (bool, error)
+	// this call won the cancellation transition. A win for a batch abort is
+	// recorded with it; abort is nil for every other cancellation.
+	CancelTransition(ctx context.Context, id string, result *api.WorkerResult, abort *workerrecords.JobAbort) (bool, error)
 	FinishCanceled(ctx context.Context, id string, result *api.WorkerResult) error
 	Hold(ctx context.Context, id string) error
 	// ReleaseAdmitted makes a job enqueued held claimable once its worker
@@ -78,6 +80,7 @@ type WorkerTasks interface {
 	ListCancellationRequestsByRunID(ctx context.Context, runID string) ([]api.WorkerTask, error)
 	ListByWorkspacePath(ctx context.Context, workspacePath string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 	Get(jobID string) (*api.WorkerTask, bool)
+	ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
 	GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool)
 	ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error)
 }
