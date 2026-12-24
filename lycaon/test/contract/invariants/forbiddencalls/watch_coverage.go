@@ -179,8 +179,7 @@ func inspectUnbuiltEpochFunc(r *invariants.Run, f *invariants.GoFile, fn *ast.Fu
 				out.worktree.trusts = n.Pos()
 			}
 		}
-		switch node := n.(type) {
-		case *ast.CallExpr:
+		if node, ok := n.(*ast.CallExpr); ok {
 			switch fun := ast.Unparen(node.Fun).(type) {
 			case *ast.Ident:
 				out.visitCall(invariants.Identity{Pkg: f.Pkg, Name: fun.Name}, node.Pos())
