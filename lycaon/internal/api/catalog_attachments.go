@@ -11,6 +11,7 @@ import (
 // project registry, so a caller holding a detached root opens no watch on it.
 func registerWatchAttachments(projects project.Registry) func() {
 	return repochange.SetAttachments(func(ctx context.Context, root string) (bool, error) {
-		return project.RootAttached(ctx, projects, root)
+		list, err := projects.List(ctx)
+		return project.PathAttached(list, root), err
 	})
 }

@@ -2,6 +2,8 @@ package project
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,7 +21,12 @@ var attachmentLifecycle keylock.Group
 func LockAttachmentPaths(ctx context.Context, paths ...string) (func(), error) {
 	keys := make([]string, 0, len(paths))
 	for _, path := range paths {
-		key, err := attachmentKey(path)
+		key, err := folderKey(path)
+		if errors.Is(err, ErrRootUnresolved) {
+			// What is kept for this folder stays, so its path is enough to
+			// order the callers that name it the same way.
+			key, err = filepath.Abs(strings.TrimSpace(path))
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -43,50 +50,79 @@ func LockAttachmentPaths(ctx context.Context, paths ...string) (func(), error) {
 	return release, nil
 }
 
-// attachmentKey names the folder at path, however a link spells it. A path that
-// cannot be resolved keeps its own spelling.
-func attachmentKey(path string) (string, error) {
-	abs, err := filepath.Abs(strings.TrimSpace(path))
+// ErrRootUnresolved means that a path cannot be followed to the folder it names,
+// for example because a folder above it cannot be read.
+var ErrRootUnresolved = errors.New("root folder cannot be resolved")
+
+// folderKey names the folder at path, however a link spells it. A missing folder
+// keeps its name.
+func folderKey(path string) (string, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return "", ErrInvalidPath
+	}
+	abs, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
 	}
-	if canonical := fspath.CanonicalPath(abs); canonical != "" {
-		return canonical, nil
+	folder, ok := fspath.CanonicalPathOrMissing(abs)
+	if !ok {
+		return "", fmt.Errorf("%w: %s", ErrRootUnresolved, abs)
 	}
-	return abs, nil
+	return folder, nil
 }
 
-// ProjectLister reads every registered project.
-type ProjectLister interface {
-	List(ctx context.Context) ([]Project, error)
-}
-
-// RootAttached reports whether some project has the folder at path as a root.
-// An error means that this is unknown, not that the root is detached.
-func RootAttached(ctx context.Context, projects ProjectLister, path string) (bool, error) {
-	want, err := attachmentKey(path)
-	if err != nil {
-		return false, err
-	}
-	list, err := projects.List(ctx)
-	if err != nil {
-		return false, err
-	}
-	for i := range list {
-		for _, root := range list[i].Roots {
-			if strings.TrimSpace(root.Path) == "" {
-				continue
-			}
-			key, err := attachmentKey(root.Path)
-			if err != nil {
-				return false, err
-			}
-			if key == want {
-				return true, nil
+// PathAttached reports whether some project has a root stored at exactly path.
+// It decides for what the host keeps by path: watches, catalogs and snapshots.
+func PathAttached(projects []Project, path string) bool {
+	path = filepath.Clean(strings.TrimSpace(path))
+	for i := range projects {
+		for _, root := range projects[i].Roots {
+			if stored := strings.TrimSpace(root.Path); stored != "" && filepath.Clean(stored) == path {
+				return true
 			}
 		}
 	}
-	return false, nil
+	return false
+}
+
+// RootAttached reports whether some project has the folder at path as a root,
+// by whatever path. It decides for what the host keeps by folder: scans and
+// checkpoints. ErrRootUnresolved means that this is unknown.
+func RootAttached(projects []Project, path string) (bool, error) {
+	if PathAttached(projects, path) {
+		return true, nil
+	}
+	want, err := folderKey(path)
+	if err != nil {
+		return false, err
+	}
+	folders, err := RootFolders(projects)
+	if slices.Contains(folders, want) {
+		return true, nil
+	}
+	return false, err
+}
+
+// RootFolders resolves the folder of every root. The error names the roots that
+// cannot be resolved; the folders of the others are still returned.
+func RootFolders(projects []Project) ([]string, error) {
+	var folders []string
+	var unresolved error
+	for i := range projects {
+		for _, root := range projects[i].Roots {
+			if strings.TrimSpace(root.Path) == "" {
+				continue
+			}
+			folder, err := folderKey(root.Path)
+			if err != nil {
+				unresolved = errors.Join(unresolved, err)
+				continue
+			}
+			folders = append(folders, folder)
+		}
+	}
+	return folders, unresolved
 }
 
 func lockCreationRoots(ctx context.Context, id string, params CreateParams) (func(), error) {
