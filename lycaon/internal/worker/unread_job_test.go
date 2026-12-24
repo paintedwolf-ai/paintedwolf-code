@@ -113,14 +113,14 @@ func TestAStopIsRefusedWhileItsWorkerCannotBeRead(t *testing.T) {
 	}
 }
 
-// scriptedExecutor runs one step in place of a worker.
-type scriptedExecutor struct {
+// steppedExecutor runs one step in place of a worker.
+type steppedExecutor struct {
 	parkedRuntimeExecutor
 	runs int
 	step func()
 }
 
-func (e *scriptedExecutor) Execute(context.Context, api.WorkerTask, WorkerRunContext) (api.WorkerResult, error) {
+func (e *steppedExecutor) Execute(context.Context, api.WorkerTask, WorkerRunContext) (api.WorkerResult, error) {
 	e.runs++
 	e.step()
 	return api.WorkerResult{Status: "complete", Summary: "done"}, nil
@@ -151,7 +151,7 @@ func TestAFailedReadDoesNotChangeHowARoundEnds(t *testing.T) {
 				id := enqueueCancellationWorker(t, q)
 				testutil.FailErr(t, "bind child", q.SetChildSessionID(t.Context(), id, "child"))
 				task := claimCancellationWorker(t, q)
-				executor := &scriptedExecutor{step: func() {
+				executor := &steppedExecutor{step: func() {
 					if c.stopped {
 						_, err := q.RequestCancellation(t.Context(), id)
 						testutil.FailErr(t, "request stop", err)
@@ -256,7 +256,7 @@ func TestARoundWhoseClaimCannotBeRenewedAtItsStartIsNotEnded(t *testing.T) {
 	q, database := queueThatFailsOnce(t)
 	id := enqueueCancellationWorker(t, q)
 	task := claimCancellationWorker(t, q)
-	executor := &scriptedExecutor{step: func() {}}
+	executor := &steppedExecutor{step: func() {}}
 	poller := NewLocalWorkerPoller(q, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
 
 	database.Arm(claimRenewal, 1)

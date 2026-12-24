@@ -91,6 +91,7 @@ var queueMethodsWithoutStatusWrites = map[string]string{
 	"PublishWorkerProgress":           "progress snapshot only",
 	"RenewClaim":                      "extends a running lease only",
 	"ListPendingOutcomes":             "read",
+	"AttemptsSpent":                   "read",
 	"MarkOutcomeDelivered":            "delivery ledger only",
 }
 

@@ -19,7 +19,7 @@ func surveyRegistry(t *testing.T) *toolstest.Registry {
 		return "", nil
 	}
 	// Catalog contracts supply the lifecycles and survey neutrality judged here.
-	for _, name := range []string{"git_diff", "read", "edit", "update_progress", "request_tools"} {
+	for _, name := range []string{"git_diff", "read", "edit", "command", "update_progress", "request_tools"} {
 		testutil.FailErr(t, "register "+name, reg.Register(name, handler))
 	}
 	return reg
@@ -29,6 +29,35 @@ func toolRow(assistantID, tool string, outcome api.ToolResultOutcome) api.Messag
 	return api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
 		Tool: tool, AssistantMessageID: assistantID, Outcome: outcome,
 	}}
+}
+
+func TestCommandsCountByWhatTheyDid(t *testing.T) {
+	reg := surveyRegistry(t)
+	judge := func(outcomes ...string) batchSurvey {
+		history := []api.Message{toolRow("a1", "read", api.ToolResultOutcomeCompleted)}
+		for _, outcome := range outcomes {
+			row := toolRow("a1", "command", api.ToolResultOutcomeCompleted)
+			row.ToolResult.Content = outcome
+			history = append(history, row)
+		}
+		verdict, _, _ := judgeBatch(reg, history, "a1")
+		return verdict
+	}
+	const observed = `{"state":"completed","status":0,"completed_effects":0,"uncertain_effects":0}`
+	if judge(observed, observed) != batchReadOnly {
+		t.Fatal("commands that only observed ended the streak")
+	}
+	for name, outcome := range map[string]string{
+		"changed something":    `{"state":"completed","status":0,"completed_effects":1,"uncertain_effects":0}`,
+		"may have changed":     `{"state":"completed","status":0,"completed_effects":0,"uncertain_effects":1}`,
+		"still running":        `{"state":"running","completed_effects":0,"uncertain_effects":0}`,
+		"outcome not reported": `{"state":"completed","status":0}`,
+		"outcome not readable": `package x`,
+	} {
+		if judge(observed, outcome) != batchActed {
+			t.Errorf("%s: counted as reading only", name)
+		}
+	}
 }
 
 func TestJudgeBatchByCompletedCallContracts(t *testing.T) {
