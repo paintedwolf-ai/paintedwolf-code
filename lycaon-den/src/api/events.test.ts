@@ -17,7 +17,6 @@ import { isBackendReachable } from "../platform/connection/sidecar-status.ts";
 import {
   buildEventsUrl,
   parseEventEnvelope,
-  parseSSEBuffer,
 } from "./events-sse.ts";
 import { createAppStore } from "../store/app-state.ts";
 import { createNoticeStore, registerNoticePublisher } from "../notices/notice-store.ts";
@@ -94,18 +93,6 @@ describe("reconnectStatus", () => {
 describe("isHeartbeatComment", () => {
   it("detects ping comments", () => {
     expect(isHeartbeatComment(": ping")).toBe(true);
-  });
-});
-
-describe("parseSSEBuffer", () => {
-  it("parses data and comment events", () => {
-    const { messages, rest } = parseSSEBuffer(
-      ": connected\n\ndata: {\"v\":1,\"topic\":\"session\",\"published_at\":\"t\",\"data\":{\"id\":\"s1\",\"status\":\"idle\"}}\n\n",
-    );
-    expect(rest).toBe("");
-    expect(messages).toHaveLength(2);
-    expect(messages[0]?.comment).toBe("connected");
-    expect(messages[1]?.data).toContain("session");
   });
 });
 

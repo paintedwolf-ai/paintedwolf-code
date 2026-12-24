@@ -13,28 +13,68 @@ export type ParsedSSEMessage = {
 /** Three missed host heartbeat intervals also bound a stalled stream open. */
 export const SSE_IDLE_TIMEOUT_MS = 60_000;
 
-/** Split an SSE byte buffer into complete events. */
-export function parseSSEBuffer(buffer: string): {
-  messages: ParsedSSEMessage[];
-  rest: string;
-} {
-  const messages: ParsedSSEMessage[] = [];
-  const parts = buffer.split("\n\n");
-  const rest = parts.pop() ?? "";
-  for (const block of parts) {
-    if (!block.trim()) continue;
-    let data: string | undefined;
-    let comment: string | undefined;
-    for (const line of block.split("\n")) {
-      if (line.startsWith("data:")) {
-        data = line.slice(5).trimStart();
-      } else if (line.startsWith(":")) {
-        comment = line.slice(1).trimStart();
-      }
+/** Event-stream bytes to events; lines may end in any of the three ways the format allows. */
+function createSSEDecoder() {
+  const utf8 = new TextDecoder();
+  let line = "";
+  let endedWithCarriageReturn = false;
+  let data: string[] = [];
+  let comment: string | undefined;
+
+  const endEvent = (): ParsedSSEMessage[] => {
+    if (data.length === 0 && comment === undefined) return [];
+    const message = { data: data.length > 0 ? data.join("\n") : undefined, comment };
+    data = [];
+    comment = undefined;
+    return [message];
+  };
+  const endLine = (): ParsedSSEMessage[] => {
+    const ended = line;
+    line = "";
+    if (ended === "") return endEvent();
+    if (ended.startsWith(":")) comment = ended.slice(1).trimStart();
+    else if (ended === "data" || ended.startsWith("data:")) data.push(ended.slice(5).replace(/^ /, ""));
+    return [];
+  };
+  const read = (text: string): ParsedSSEMessage[] => {
+    if (text === "") return [];
+    // A line end can be split between two reads.
+    const rest = endedWithCarriageReturn && text.startsWith("\n") ? text.slice(1) : text;
+    endedWithCarriageReturn = text.endsWith("\r");
+    const [first = "", ...lines] = rest.split(/\r\n|\n|\r/);
+    line += first;
+    return lines.flatMap((next) => {
+      const messages = endLine();
+      line = next;
+      return messages;
+    });
+  };
+  return {
+    read: (bytes: Uint8Array) => read(utf8.decode(bytes, { stream: true })),
+    /** The last event counts even when the stream ends without its blank line. */
+    end: () => [...read(utf8.decode()), ...endLine(), ...endEvent()],
+  };
+}
+
+/** Every event of a response body. Leaving the loop cancels the body. */
+export async function* readSSE(
+  body: ReadableStream<Uint8Array>,
+  onTraffic?: () => void,
+): AsyncGenerator<ParsedSSEMessage> {
+  const reader = body.getReader();
+  const decoder = createSSEDecoder();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      onTraffic?.();
+      yield* decoder.read(value);
     }
-    messages.push({ data, comment });
+    yield* decoder.end();
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
   }
-  return { messages, rest };
 }
 
 export function buildEventsUrl(
@@ -81,27 +121,7 @@ export async function* readAuthenticatedSSE(
     });
     await requireSuccessfulResponse(res);
     if (!res.body) throw new Error("SSE response missing body");
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        armDeadline();
-        buffer += decoder.decode(value, { stream: true });
-        const parsed = parseSSEBuffer(buffer);
-        buffer = parsed.rest;
-        for (const msg of parsed.messages) yield msg;
-      }
-      if (buffer.trim()) {
-        const parsed = parseSSEBuffer(`${buffer}\n\n`);
-        for (const msg of parsed.messages) yield msg;
-      }
-    } finally {
-      await reader.cancel().catch(() => undefined);
-      reader.releaseLock();
-    }
+    yield* readSSE(res.body, armDeadline);
   } finally {
     clearTimeout(idleTimer);
     signal.removeEventListener("abort", abort);
