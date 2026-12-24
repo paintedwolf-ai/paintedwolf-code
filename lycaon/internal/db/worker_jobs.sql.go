@@ -408,22 +408,33 @@ func (q *Queries) GetLatestWorkerJobByChildSession(ctx context.Context, childSes
 	return i, err
 }
 
-const getSettledAttemptResultID = `-- name: GetSettledAttemptResultID :one
-SELECT r.id FROM worker_results r
-JOIN worker_attempts a ON a.id = r.worker_attempt_id AND a.worker_job_id = r.worker_job_id
-WHERE r.worker_job_id = ?1 AND r.status = 'complete'
-  AND a.attempt = ?2 AND a.status = 'succeeded'
+const getWorkerAttemptResultID = `-- name: GetWorkerAttemptResultID :one
+SELECT worker_results.id
+FROM worker_results
+JOIN worker_attempts ON worker_attempts.id = worker_results.worker_attempt_id
+  AND worker_attempts.worker_job_id = worker_results.worker_job_id
+WHERE worker_results.worker_job_id = ?1
+  AND worker_results.status = ?2
+  AND worker_attempts.attempt = ?3
+  AND worker_attempts.status = ?4
 `
 
-type GetSettledAttemptResultIDParams struct {
-	WorkerJobID string `json:"worker_job_id"`
-	Attempt     int64  `json:"attempt"`
+type GetWorkerAttemptResultIDParams struct {
+	WorkerJobID   string `json:"worker_job_id"`
+	ResultStatus  string `json:"result_status"`
+	Attempt       int64  `json:"attempt"`
+	AttemptStatus string `json:"attempt_status"`
 }
 
-// The assignment and successful attempt own settlement. Round cards are
-// optional projections and may not exist when delivery is lost.
-func (q *Queries) GetSettledAttemptResultID(ctx context.Context, arg GetSettledAttemptResultIDParams) (string, error) {
-	row := q.db.QueryRowContext(ctx, getSettledAttemptResultID, arg.WorkerJobID, arg.Attempt)
+// The assignment and its attempt own settlement. Round cards are optional
+// projections and may not exist when delivery is lost.
+func (q *Queries) GetWorkerAttemptResultID(ctx context.Context, arg GetWorkerAttemptResultIDParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, getWorkerAttemptResultID,
+		arg.WorkerJobID,
+		arg.ResultStatus,
+		arg.Attempt,
+		arg.AttemptStatus,
+	)
 	var id string
 	err := row.Scan(&id)
 	return id, err

@@ -1,5 +1,6 @@
 import { createEffect, createSignal, onCleanup, Show } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
+import { SCHEMA_BOUNDS } from "../../api/schema-bounds.generated.ts";
 import type { InvestigationOffer, InvestigationTransfer } from "../../api/types.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { DenInput } from "../primitives/DenInput.tsx";
@@ -158,7 +159,7 @@ export function InvestigationActions(props: Props) {
               aria-label="New table name"
               disabled={busy() || !!retry()}
               value={name()}
-              maxlength={256}
+              maxlength={SCHEMA_BOUNDS.InvestigationTransfer.destination.maxLength}
               onInput={(event) => setName(event.currentTarget.value)}
             />
             <DenButton variant="primary" disabled={busy() || !name().trim()} onClick={() => void (retry() ? reconcile() : copy(item))}>

@@ -202,6 +202,18 @@ WHERE worker_attempts.worker_job_id = sqlc.arg(worker_job_id)
   AND worker_attempts.claim_token = sqlc.arg(claim_token)
 ON CONFLICT(worker_job_id) DO NOTHING;
 
+-- The assignment and its attempt own settlement. Round cards are optional
+-- projections and may not exist when delivery is lost.
+-- name: GetWorkerAttemptResultID :one
+SELECT worker_results.id
+FROM worker_results
+JOIN worker_attempts ON worker_attempts.id = worker_results.worker_attempt_id
+  AND worker_attempts.worker_job_id = worker_results.worker_job_id
+WHERE worker_results.worker_job_id = sqlc.arg(worker_job_id)
+  AND worker_results.status = sqlc.arg(result_status)
+  AND worker_attempts.attempt = sqlc.arg(attempt)
+  AND worker_attempts.status = sqlc.arg(attempt_status);
+
 -- Terminal transitions use status and claim predicates.
 
 -- name: CompleteWorkerJob :execrows
@@ -732,11 +744,3 @@ WHERE w.id = sqlc.arg(job_id) AND m.role = 'tool'
   AND json_extract(m.tool_result_json, '$.outcome') = 'completed'
   AND json_extract(m.tool_result_json, '$.worker_report.worker_id') = w.id
 ORDER BY m.ord DESC LIMIT 1;
-
--- The assignment and successful attempt own settlement. Round cards are
--- optional projections and may not exist when delivery is lost.
--- name: GetSettledAttemptResultID :one
-SELECT r.id FROM worker_results r
-JOIN worker_attempts a ON a.id = r.worker_attempt_id AND a.worker_job_id = r.worker_job_id
-WHERE r.worker_job_id = sqlc.arg(worker_job_id) AND r.status = 'complete'
-  AND a.attempt = sqlc.arg(attempt) AND a.status = 'succeeded';

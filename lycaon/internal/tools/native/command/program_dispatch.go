@@ -521,7 +521,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		}
 	}()
 	stage := toolcontract.ExecutionStage{ExecutionID: request.Invocation.Identity.ExecutionID, OperationID: operationDef.Facts().Identity, Argv: request.Argv.Values(), DatabaseBatch: prepared.DatabaseBatch}
-	if stage.OperationID == "sqlite3" {
+	if spec.SessionDatabases {
 		stage.CommandLine = (lycexec.Stage{Name: stage.Argv[0], Args: stage.Argv[1:]}).CommandLine()
 		stage.PipelineCommandLine = stage.CommandLine
 	}

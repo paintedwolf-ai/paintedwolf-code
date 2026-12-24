@@ -24,6 +24,46 @@ func TestProgramSelectorIsDeclaredNotInferred(t *testing.T) {
 	checkProgramSelector(t, language)
 }
 
+// In the shipped catalog exactly one command declares session_databases.
+// Moving the declaration to any other command moves the reach tables' answer
+// with it, and a second declaration is refused by validation and by the reach
+// tables.
+func TestSessionDatabaseCommandIsDeclared(t *testing.T) {
+	t.Parallel()
+	language, err := toolcontract.LanguageV1()
+	contractcheck.FailErr(t, "load command catalog", err)
+	declared := slices.IndexFunc(language.Commands, func(spec toolcontract.CommandSpecification) bool { return spec.SessionDatabases })
+	if declared < 0 {
+		t.Fatal("no command declares session_databases")
+	}
+	for i, spec := range language.Commands {
+		if got := toolcontract.IsSessionDatabaseCommand(spec.Name); got != (i == declared) {
+			t.Errorf("%q is the session database command: %v", spec.Name, got)
+		}
+		if i == declared {
+			continue
+		}
+		changed := withCommands(language)
+		changed.Commands[i].SessionDatabases = true
+		if changed.ValidateDeclarations() == nil {
+			t.Errorf("a second session database command %q validates", spec.Name)
+		}
+		var refusal *toolcontract.CommandReachCatalogError
+		if _, err := toolcontract.BuildCommandReach(changed); !errors.As(err, &refusal) {
+			t.Errorf("a second session database command %q builds reach tables: %v", spec.Name, err)
+		}
+		changed.Commands[declared].SessionDatabases = false
+		reach, err := toolcontract.BuildCommandReach(changed)
+		if err != nil {
+			t.Errorf("moving session_databases to %q refuses reach: %v", spec.Name, err)
+			continue
+		}
+		if got := reach.SessionDatabaseCommand(); got != spec.Name {
+			t.Errorf("session_databases moved to %q but reach names %q", spec.Name, got)
+		}
+	}
+}
+
 func checkProgramSelector(t *testing.T, language toolcontract.LanguageCatalog) {
 	t.Helper()
 	declared := 0

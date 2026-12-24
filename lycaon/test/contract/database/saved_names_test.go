@@ -38,11 +38,11 @@ func TestChatRecoversDatabasesAfterAnUnreadableStart(t *testing.T) {
 	t.Cleanup(func() { testutil.FailErr(t, "close database views", service.CloseDatabases()) })
 	sess, err := sessions.Get(ctx, f.Session)
 	testutil.FailErr(t, "session", err)
-	if service.DatabaseFrame(ctx, sess, "") != nil {
-		t.Fatal("databases served without the chat's saved names")
+	if frame, err := service.DatabaseFrame(ctx, sess, ""); err == nil || frame != nil {
+		t.Fatal("unread saved names were not reported", frame, err)
 	}
 	testutil.FailErr(t, "remove damage", os.Remove(names))
-	if service.DatabaseFrame(ctx, sess, "") == nil {
-		t.Fatal("the chat's databases stayed unavailable after its saved names became readable")
+	if frame, err := service.DatabaseFrame(ctx, sess, ""); err != nil || frame == nil {
+		t.Fatal("the chat's databases stayed unavailable after its saved names became readable", err)
 	}
 }

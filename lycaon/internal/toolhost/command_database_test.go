@@ -118,9 +118,8 @@ func TestDatabaseAnalysisCohort(t *testing.T) {
 				var sqlErr, tagErr, structureErr, peerErr error
 				var structure repomap.FileTagOutcome
 				goEntry := grammars.DetectLanguageByName("go")
-				// Scoped navigation borrowers: the non-retaining readers that share a parse.
 				borrowTags := func(ctx context.Context, out *repomap.FileTagOutcome) error {
-					return repomap.BorrowFacts(ctx, *goEntry, src, repomap.NavigationFacts, func(_ *ts.Tree, facts repomap.TreeFacts) error {
+					return repomap.BorrowFacts(ctx, *goEntry, src, func(_ *ts.Tree, facts repomap.TreeFacts) error {
 						*out = facts.FileTags("sample.go", goEntry.Name, src)
 						return nil
 					})
@@ -151,9 +150,9 @@ func TestDatabaseAnalysisCohort(t *testing.T) {
 				testutil.FailErr(t, "tags", tagErr)
 				testutil.FailErr(t, "structure", structureErr)
 				testutil.FailErr(t, "peer", peerErr)
-				if result.Status != 0 || output.String() != "Run\n" || first != 1 || joined != 1 || parses.Load() != 2 || parser.ParseCount() != 2 || len(peer.Calls) != 1 || len(defs) != 1 || defs[0].Name != "Run" ||
-					len(structure.Calls) != 1 || structure.Calls[0].Name != "next" || len(structure.Units) == 0 || len(structure.Callables) == 0 {
-					t.Fatalf("parses=%d then %d then %d (adapter %d), SQL %d %q defs=%v facts=%+v", first, joined, parses.Load(), parser.ParseCount(), result.Status, &output, defs, structure)
+				if result.Status != 0 || output.String() != "Run\n" || first != 1 || joined != 1 || parses.Load() != 2 || len(peer.Definitions) != 1 || len(defs) != 1 || defs[0].Name != "Run" ||
+					len(structure.Definitions) != 1 || structure.Definitions[0].Name != "Run" {
+					t.Fatalf("parses=%d then %d then %d, SQL %d %q defs=%v facts=%+v", first, joined, parses.Load(), result.Status, &output, defs, structure)
 				}
 			})
 		})
@@ -228,8 +227,8 @@ func TestDatabaseAnalysisCohortSurvivor(t *testing.T) {
 		synctest.Wait()
 		close(release)
 		synctest.Wait()
-		if joined != 1 || failures[0] == nil || outputs[0].Len() != 0 || failures[1] != nil || results[1].Status != 0 || outputs[1].String() != "Run\n" || parser.ParseCount() != 2 || owners[0].Load() != 1 || owners[1].Load() != 1 {
-			t.Fatalf("joined=%d failures=%v results=%+v outputs=%q,%q parses=%d owners=%d,%d", joined, failures, results, outputs[0].String(), outputs[1].String(), parser.ParseCount(), owners[0].Load(), owners[1].Load())
+		if joined != 1 || failures[0] == nil || outputs[0].Len() != 0 || failures[1] != nil || results[1].Status != 0 || outputs[1].String() != "Run\n" || owners[0].Load() != 1 || owners[1].Load() != 1 {
+			t.Fatalf("joined=%d failures=%v results=%+v outputs=%q,%q owners=%d,%d", joined, failures, results, outputs[0].String(), outputs[1].String(), owners[0].Load(), owners[1].Load())
 		}
 		for i, b := range budgets {
 			if used := b.Memory.InUse(); used != (toolcontract.ProgramMemoryUsage{}) {

@@ -3,6 +3,7 @@ import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { DatabasePlan, DatabaseReviewResult, SessionDatabase } from "../../api/types.ts";
 import { ApprovalFileChanges } from "../checkpoint/ApprovalFileChanges.tsx";
+import { formatBytes } from "../../format/format-bytes.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { InvestigationActions, type InvestigationReceipts } from "./InvestigationActions.tsx";
 import { PendingRequests } from "./pending-requests.ts";
@@ -117,7 +118,7 @@ export function SessionDatabasesPanel(props: Props) {
         <For each={entries()}>{(row) => (
           <section class="mb-2 wrap-break-word">
             <strong>{row.name}</strong> · {row.label}
-            <p>Generation {row.generation} · {row.bytes.toLocaleString()} bytes{row.read_only ? " · Read only" : ""}</p>
+            <p>Generation {row.generation}{row.bytes ? ` · ${formatBytes(row.bytes)}` : ""}{row.read_only ? " · Read only" : ""}</p>
             <Show when={row.last_commit}><p>Last saved {new Date(row.last_commit).toLocaleString()}</p></Show>
             <Show when={!props.review && !row.read_only}>
               <DatabaseArchiveActions pending={pendingArchives} projectId={props.projectId} client={props.client} sessionId={props.sessionId} row={row} />

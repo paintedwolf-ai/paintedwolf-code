@@ -8,19 +8,35 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // Uploads and downloads share one bounded transport account. SQLite has its
 // own shared working account. Neither limit multiplies by concurrent requests.
-var archiveWire = sync.OnceValues(databaseBudget)
-var archiveSQLite = sync.OnceValues(databaseBudget)
+var archiveWire, archiveSQLite sharedBudget
+
+// sharedBudget opens one database budget on first use and keeps the result.
+type sharedBudget struct {
+	once   sync.Once
+	budget projectpaths.DatabaseBudget
+	err    error
+}
+
+func (b *sharedBudget) open() (projectpaths.DatabaseBudget, error) {
+	b.once.Do(func() { b.budget, b.err = databaseBudget() })
+	return b.budget, b.err
+}
+
+// The wire bound is the base64 length of the largest transfer image.
+var _ [wire.DatabaseArchiveRequestImageMaxLength]struct{} = [(shell.ImageBytes + 2) / 3 * 4]struct{}{}
 
 func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -29,6 +45,13 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		return
 	}
 	deny := func() { s.responses.InvalidField(w, "digest", "database transfer unavailable or changed") }
+	fail := func(err error) {
+		if databaseRefused(err) {
+			deny()
+			return
+		}
+		s.responses.InternalError(w, r, err)
+	}
 	if sess.Mode == wire.SessionModeAsk {
 		deny()
 		return
@@ -39,16 +62,16 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 	if n < 0 || n > maxWire {
 		n = maxWire
 	}
-	wireBudget, err := archiveWire()
+	wireBudget, err := archiveWire.open()
 	if err != nil {
-		deny()
+		fail(err)
 		return
 	}
 	// JSON decoder growth, decoded strings and base64 bytes. Retain the
 	// request charge until the last use of its operation and review identity.
 	release, err := wireBudget.Reserve(ctx, sess.ID, 5*n+8192)
 	if err != nil {
-		deny()
+		fail(err)
 		return
 	}
 	defer release()
@@ -57,7 +80,7 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		s.responses.DecodeError(w, r, err)
 		return
 	}
-	if uuid.Validate(req.OperationID) != nil || len(req.RootID) > 256 || len(req.Table) > 256 || len(req.Digest) > 64 || len(req.Image) > base64.StdEncoding.EncodedLen(shell.ImageBytes) {
+	if uuid.Validate(req.OperationID) != nil || len(req.RootID) > 256 || utf8.RuneCountInString(req.Table) > wire.DatabaseArchiveRequestTableMaxLength || len(req.Digest) > wire.DatabaseArchiveRequestDigestMaxLength || len(req.Image) > wire.DatabaseArchiveRequestImageMaxLength {
 		deny()
 		return
 	}
@@ -66,12 +89,16 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		deny()
 		return
 	}
-	budget, err := archiveSQLite()
+	budget, err := archiveSQLite.open()
 	if err != nil {
-		deny()
+		fail(err)
 		return
 	}
-	f := s.Sessions.Workspace.DatabaseFrame(ctx, sess, profile)
+	f, err := s.Sessions.Workspace.DatabaseFrame(ctx, sess, profile)
+	if err != nil {
+		fail(err)
+		return
+	}
 	if f == nil {
 		deny()
 		return
@@ -101,7 +128,7 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 	}
 	deliver, err := wireBudget.Reserve(ctx, sess.ID, responseBytes)
 	if err != nil {
-		deny()
+		fail(err)
 		return
 	}
 	defer deliver()
@@ -114,7 +141,7 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 			s.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "operation_id was already used for a different database transfer")
 			return
 		}
-		deny()
+		fail(err)
 		return
 	}
 	defer result.Close()
@@ -138,7 +165,7 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		keys = []string{entry.Key}
 	}
 	if err := f.Guard(ctx, keys, ctx.Err); err != nil {
-		deny()
+		fail(err)
 		return
 	}
 	httpio.WriteJSON(&archiveDelivery{ResponseWriter: w, ctx: ctx, f: f, keys: keys}, http.StatusOK, out)

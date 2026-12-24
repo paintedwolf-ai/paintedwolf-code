@@ -7,7 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 )
 
-// Version 1 shipped before configured command programs and worker recovery joined the backup set.
+// Version 1 shipped before configured command programs, worker recovery and saved investigations joined the backup set.
 var archiveV1Files = []string{
 	"approvals.yaml", "file-summaries.yaml", "history-retention.json", "limits.yaml",
 	"logview.yaml", "model-policy.yaml", "power.yaml", "pricing.yaml", "providers.local.yaml",
@@ -49,10 +49,12 @@ func upgradeArchiveScope(manifest Manifest) Manifest {
 	if manifest.FormatVersion == 1 && !slices.Contains(manifest.ReplaceRelPaths, "command-programs.yaml") {
 		manifest.ReplaceRelPaths = append(manifest.ReplaceRelPaths, "command-programs.yaml")
 	}
-	if !slices.Contains(manifest.ReplaceRelDirs, enginepaths.WorkerRecoveryDirName) {
-		manifest.ReplaceRelDirs = append(manifest.ReplaceRelDirs, enginepaths.WorkerRecoveryDirName)
-		slices.Sort(manifest.ReplaceRelDirs)
+	for _, dir := range []string{enginepaths.WorkerRecoveryDirName, enginepaths.SessionDatabaseDirName} {
+		if !slices.Contains(manifest.ReplaceRelDirs, dir) {
+			manifest.ReplaceRelDirs = append(manifest.ReplaceRelDirs, dir)
+		}
 	}
+	slices.Sort(manifest.ReplaceRelDirs)
 	manifest.FormatVersion = FormatVersion
 	return manifest
 }
