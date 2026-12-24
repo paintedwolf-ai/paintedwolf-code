@@ -16,22 +16,20 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 )
 
 func requireLiveNativeEngineEnv(t *testing.T) (imageDir, engineDir string) {
 	t.Helper()
-	engineDir = strings.TrimSpace(os.Getenv(pythonruntime.EnvEngineDir))
-	if engineDir == "" {
-		t.Skipf("skipping live native engine test: %s not set", pythonruntime.EnvEngineDir)
-	}
+	engineDir = bundledpython.EngineDir(t)
 	imageDir = strings.TrimSpace(os.Getenv(portablepython.EnvImageDir))
 	if imageDir == "" {
 		var err error
 		imageDir, err = portablepython.DiscoverImageDir()
 		if err != nil {
-			t.Skipf("skipping live native engine test: %v", err)
+			bundledpython.Missing(t, false, err)
 		}
 	}
 	return imageDir, engineDir
