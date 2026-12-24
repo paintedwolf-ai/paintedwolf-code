@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -38,6 +39,8 @@ func TestPreparedOverlaysUseRealQueueAndConflict(t *testing.T) {
 	queue.Branches.SetBaselineStore(ledger.Baselines)
 	queue.Branches.SetProjectStore(projects)
 	queue.Branches.SetWorkerWorkspaceManager(manager)
+	lanes := &worker.WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(services.Tasks)}
+	queue.Branches.SetWorkerLanes(lanes)
 	setup := Setup{Overlays: []Overlay{
 		{Label: "Filter", Files: map[string]string{"catalog.py": "value = 'filter'\n"}},
 		{Label: "Page", ResultStatus: "partial", Files: map[string]string{"catalog.py": "value = 'page'\n"}},
@@ -72,13 +75,19 @@ func TestPreparedOverlaysUseRealQueueAndConflict(t *testing.T) {
 		if !held {
 			t.Fatalf("job %s belongs to no worker", prepared.JobID)
 		}
-		recorded, err := records.Worker(t.Context(), workerrecords.Actor{SessionID: parent.ID, Role: workerrecords.RoleCoordinator, PrincipalID: parent.ID}, round.WorkerID)
+		coordinator := workerrecords.Actor{SessionID: parent.ID, Role: workerrecords.RoleCoordinator, PrincipalID: parent.ID}
+		recorded, err := records.Worker(t.Context(), coordinator, round.WorkerID)
 		testutil.FailErr(t, "read the worker of a prepared job", err)
 		if recorded.ChildSessionID != task.ChildSessionID || recorded.AgentType != task.AgentType {
 			t.Fatalf("worker %+v does not hold child chat %s", recorded, task.ChildSessionID)
 		}
+		settled, result, found, err := records.LatestSettledResult(t.Context(), coordinator, round.WorkerID)
+		testutil.FailErr(t, "read the settled result of a prepared worker", err)
+		if !found || settled.JobID != prepared.JobID || result.AccountedAt != "" {
+			t.Fatalf("result of %s does not await the coordinator: settled %+v, result %+v", prepared.JobID, settled, result)
+		}
 	}
-	service := &worker.MergeService{Queue: queue, Branches: queue.Branches, Store: worker.NewSQLStore(database), Projects: projects, Workspace: manager, DataDir: t.TempDir(), SourceLedger: ledger, SourceHistory: ledger.Walk}
+	service := &worker.MergeService{Lanes: lanes, Queue: queue, Branches: queue.Branches, Store: worker.NewSQLStore(database), Projects: projects, Workspace: manager, DataDir: t.TempDir(), SourceLedger: ledger, SourceHistory: ledger.Walk}
 	first := evidence.Overlays[0].JobID
 	landed, err := service.PromoteOverlay(t.Context(), parent.ID, first, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "promote first overlay", err)

@@ -254,28 +254,27 @@ func appendSucceededReviewAgent(t *testing.T, h *Harness, ctx context.Context, s
 	t.Helper()
 	task := api.WorkerTask{
 		ID: uuid.NewString(), ParentSessionID: sess.ID, AgentType: agent, Prompt: "review " + agent, Brief: "review " + agent,
-		Status: api.WorkerStatusHeld, SpawnReason: api.SpawnReasonHumanRequest, Scope: &api.TaskScope{Mode: "read"},
+		SpawnReason: api.SpawnReasonHumanRequest, Scope: &api.TaskScope{Mode: "read"},
 	}
 	testutil.FailErr(t, "bind reviewer "+agent, h.Workflows.Manager.Fanout.BindWorkflowTask(ctx, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}}, workID, &task))
 	testutil.FailErr(t, "enqueue defaults "+agent, worker.ApplyEnqueueDefaults(&task,
 		project.ProjectScope{ProjectID: sess.ProjectID, WorkspacePath: sess.WorkspacePath}, worker.DefaultWorkersConfig()))
-	jobID, err := h.Workers.Queue.Enqueue(ctx, task)
-	testutil.FailErr(t, "enqueue "+agent, err)
-	child, err := h.Store.Sessions.CreateChild(ctx, sess, api.SpawnChildRequest{AgentType: agent, Prompt: "review " + agent})
-	testutil.FailErr(t, "CreateChild "+agent, err)
-	testutil.FailErr(t, "link "+agent, h.Workers.Queue.SetChildSessionID(ctx, jobID, child.ID))
 	actor := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
-	reviewer, err := h.Workers.Records.CreateWorker(ctx, actor, workerrecords.Op{ID: "review-worker:" + jobID}, workerrecords.WorkerSpec{
-		AgentType: agent, ScopeMode: workerrecords.ScopeRead, ChildSessionID: child.ID,
+	reviewer, err := h.Workers.Records.CreateWorker(ctx, actor, workerrecords.Op{ID: "review-worker:" + task.ID}, workerrecords.WorkerSpec{
+		AgentType: agent, ScopeMode: workerrecords.ScopeRead,
 		Charter:       api.WorkerTaskCharter{Goal: task.Brief},
 		WorkflowRunID: task.WorkflowRunID, WorkflowPhase: task.WorkflowPhase, WorkflowWorkID: task.WorkflowWorkID,
 	})
 	testutil.FailErr(t, "record reviewer "+agent, err)
-	_, err = h.Workers.Records.AdmitRound(ctx, actor, workerrecords.Op{ID: "review-round:" + jobID}, reviewer.WorkerID, workerrecords.RoundSpec{
-		JobID: jobID, ExecutionTarget: string(api.ExecutionTargetLocal),
-	})
-	testutil.FailErr(t, "admit review round "+agent, err)
-	testutil.FailErr(t, "release review round "+agent, h.Workers.Queue.ReleaseAdmitted(ctx, jobID))
+	sent, err := worker.SendRound(ctx, h.Workers.Queue, h.Workers.Records, task, worker.RoundAdmission{
+		Actor: actor, Op: workerrecords.Op{ID: "review-round:" + task.ID}, WorkerID: reviewer.WorkerID,
+		Spec: workerrecords.RoundSpec{ExecutionTarget: string(api.ExecutionTargetLocal)},
+	}, nil)
+	testutil.FailErr(t, "send reviewer "+agent, err)
+	jobID := sent.JobID
+	child, err := h.Store.Sessions.CreateChild(ctx, sess, api.SpawnChildRequest{AgentType: agent, Prompt: "review " + agent, WorkerJobID: jobID})
+	testutil.FailErr(t, "CreateChild "+agent, err)
+	testutil.FailErr(t, "link "+agent, h.Workers.Queue.SetChildSessionID(ctx, jobID, child.ID))
 	completeQueuedFixtureWork(t, h, ctx, sess.ProjectID, jobID)
 	testutil.FailErr(t, "AppendMessages "+agent, h.Store.Transcript.AppendMessages(ctx, sess.ID, api.Message{
 		Role: api.MessageRoleTool,

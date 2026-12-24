@@ -29,7 +29,7 @@ func replayTaskCall(ctx context.Context, deps TaskToolDeps, tctx tools.ToolConte
 		return "", true, err
 	}
 	scope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
-	name, err := startWorkerRound(ctx, deps, tctx, *prior, nil, nil)
+	name, err := finishWorkerRound(ctx, deps, tctx, *prior)
 	if err != nil {
 		return "", true, err
 	}
@@ -163,45 +163,47 @@ func createTaskWorker(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCon
 	return receipt, err
 }
 
-// startWorkerRound admits the task's job as its worker's first round, bound
-// to subject for a reviewer, and returns the worker's name. A replayed task
-// call finds the worker and round its first call created.
-func startWorkerRound(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask, created *workerrecords.WorkerReceipt, subject *workerrecords.ReviewSubject) (string, error) {
-	actor := coordinatorActor(tctx)
-	if round, admitted, err := deps.WorkerRecords.RoundByJob(ctx, task.ID); err != nil {
-		return "", err
-	} else if admitted {
-		if created != nil && created.Name != "" {
-			return created.Name, nil
-		}
-		w, wErr := deps.WorkerRecords.Worker(ctx, actor, round.WorkerID)
-		if wErr != nil {
-			return "", wErr
-		}
-		return w.Name, nil
-	}
-	var receipt workerrecords.WorkerReceipt
-	if created != nil && created.WorkerID != "" {
-		receipt = *created
-	} else {
-		var err error
-		receipt, err = resolveReplayedWorkerReceipt(ctx, deps, actor, tctx, task)
-		if err != nil {
-			return "", err
-		}
-	}
+// taskRoundAdmission opens the first round of a task's worker, bound to subject
+// for a reviewer.
+func taskRoundAdmission(tctx tools.ToolContext, task api.WorkerTask, workerID string, subject *workerrecords.ReviewSubject) (RoundAdmission, error) {
 	target := string(task.ExecutionTarget)
 	if target == "" {
 		target = string(api.ExecutionTargetLocal)
 	}
-	spec := workerrecords.RoundSpec{JobID: task.ID, ExecutionTarget: target}
-	if subject != nil {
-		var err error
-		if spec.ReviewSubject, err = json.Marshal(subject); err != nil {
+	admission := RoundAdmission{
+		Actor: coordinatorActor(tctx), Op: taskWorkerOp(tctx, "round"), WorkerID: workerID,
+		Spec: workerrecords.RoundSpec{JobID: task.ID, ExecutionTarget: target},
+	}
+	if subject == nil {
+		return admission, nil
+	}
+	var err error
+	admission.Spec.ReviewSubject, err = json.Marshal(subject)
+	return admission, err
+}
+
+// finishWorkerRound admits the round of a job an earlier call left held, or
+// finds the one it admitted, and returns the worker's name.
+func finishWorkerRound(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask) (string, error) {
+	actor := coordinatorActor(tctx)
+	if round, admitted, err := deps.WorkerRecords.RoundByJob(ctx, task.ID); err != nil {
+		return "", err
+	} else if admitted {
+		w, err := deps.WorkerRecords.Worker(ctx, actor, round.WorkerID)
+		if err != nil {
 			return "", err
 		}
+		return w.Name, nil
 	}
-	if _, err := deps.WorkerRecords.AdmitRound(ctx, actor, taskWorkerOp(tctx, "round"), receipt.WorkerID, spec); err != nil {
+	receipt, err := resolveReplayedWorkerReceipt(ctx, deps, actor, tctx, task)
+	if err != nil {
+		return "", err
+	}
+	admission, err := taskRoundAdmission(tctx, task, receipt.WorkerID, nil)
+	if err != nil {
+		return "", err
+	}
+	if _, err := deps.WorkerRecords.AdmitRound(ctx, admission.Actor, admission.Op, admission.WorkerID, admission.Spec); err != nil {
 		return "", err
 	}
 	return receipt.Name, nil
