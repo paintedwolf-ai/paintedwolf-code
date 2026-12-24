@@ -97,38 +97,62 @@ func startFailureReason(stopped TerminationReason, cause error) processruns.Reas
 	}
 }
 
-// recordSettled writes a finished job's terminal record once. The caller holds
-// endMu and has published the final output, and publishes the completion after
-// it: a reader that finds the job ended has all of it, and a woken reader finds
-// it ended.
-func (r *Output) recordSettled(ctx context.Context, proc *Process) {
+// jobExit is what the host saw when a job ended.
+type jobExit struct {
+	code     int
+	signal   string
+	timedOut bool
+	stopCode string
+	failure  *hostcmd.ExecFailure
+	at       time.Time
+	// publish sets the facts that only this kind of job has.
+	publish func()
+}
+
+// settle records a job's end and then, in one step, lets every reader find it
+// ended. The caller has written all of its output, and announces the end after.
+func (r *Output) settle(ctx context.Context, proc *Process, exit jobExit) {
 	r.jobs.mu.Lock()
-	if proc.kind == processKindPTY || !proc.hasExit || proc.ended {
+	if proc.settling {
 		r.jobs.mu.Unlock()
 		return
 	}
-	end := processruns.Exited(proc.exitCode == 0 && proc.failure == nil)
-	failure := ""
-	if proc.reason != TerminationExited {
-		end = processruns.Stopped(proc.reason.RunReason())
-	} else {
-		end.Reason, failure = exitReason(proc.programStopCode, proc.failure)
+	// A stop from here on finds nothing to stop, so the recorded reason stands.
+	proc.settling = true
+	reason := proc.reason
+	if exit.timedOut {
+		reason = TerminationTimedOut
+	} else if !proc.stopped || reason == "" {
+		reason = TerminationExited
 	}
-	if code := proc.exitCode; code >= 0 {
-		end.ExitCode = &code
-	}
-	end.Signal, end.At = proc.exitSignal, proc.finishedAt
 	confinement := proc.confinementLocked()
 	r.jobs.mu.Unlock()
+
+	end := processruns.Exited(exit.code == 0 && exit.failure == nil)
+	failure := ""
+	if reason != TerminationExited {
+		end = processruns.Stopped(reason.RunReason())
+	} else {
+		end.Reason, failure = exitReason(exit.stopCode, exit.failure)
+	}
+	if exit.code >= 0 {
+		end.ExitCode = &exit.code
+	}
+	end.Signal, end.At = exit.signal, exit.at
 	refusals := confinement.SettledRefusals(ctx)
 	end.Refusals = len(refusals.Refusals) + refusals.Omitted
 	if failure != "" {
 		end.Failure = r.ScreenCommand(ctx, processCaptureScope(proc), failure)
 	}
-	r.jobs.mu.Lock()
-	proc.ended = true
-	r.jobs.mu.Unlock()
 	r.recordEnd(ctx, proc, end)
+
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	proc.running, proc.hasExit = false, true
+	proc.exitCode, proc.reason = exit.code, reason
+	proc.failure, proc.programStopCode, proc.finishedAt = exit.failure, exit.stopCode, exit.at
+	exit.publish()
+	r.jobs.pruneCompletedLocked(proc.SessionID)
 }
 
 // exitReason is what an exit status does not say about a run that ended by
