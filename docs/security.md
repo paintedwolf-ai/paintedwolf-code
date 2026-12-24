@@ -32,9 +32,18 @@ Each quiet is a decision with an accepted cost; changing one means revisiting it
 - **Unobserved authority asks, once per chat.** Direct network, unowned services, OS credential store reads, process control and host execution ask at every posture.
 - **Local development is contained.** The chat's own servers stay quiet; other services ask to guard against local SSRF.
 - **Default roots follow OS conventions.** Ecosystem lists lag behind; tool homes stay out so caches cannot hold programs that later run.
-- **Light keeps only non-droppable gates:** outbound secrets, changed tools, critical detections, unobserved channels. **With approvals off**, every capability is granted and the sandbox is the floor.
+- **Light keeps the gates that must not be dropped:** outbound secrets, changed tools, newly fetched packages, critical detections, unobserved channels, reads and writes outside the attached folders, rules the person wrote, and explicit requests for approval.
+- **With approvals off, no approval card appears**, not even from an ask rule the person wrote. Every capability is granted; the sandbox, deny rules and refusals hold. What must never happen belongs in a deny rule.
+- **Reviews are not approvals.** A review of content that the person, the project or a workflow set up is a step of the work, not a question about authority. It comes at every posture, and with approvals off too.
 - **Detections protect the quiet.** No capability approval silences a detection or a person's ask rule.
 - **Without the sandbox, launch fails.** A host that cannot apply the sandbox refuses rather than falling back to asking.
+
+### What the host cannot see beforehand
+
+Two effects start without a question because the host learns of them only while they happen:
+
+- **Files a started program reads or writes.** The host knows the program, not the files it will open. The sandbox bounds them, and the control plane and the key and credential stores stay closed. Afterwards the person sees which project files changed and can restore them; reads inside the attached folders are not reported.
+- **Packages a script fetches.** A script that restores dependencies looks like one that fetches a new package. Asking about each would interrupt mostly ordinary restores, so the download stays quiet and contained. Its destinations are recorded; the package itself is not named.
 
 ## Name vs place
 

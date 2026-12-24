@@ -55,11 +55,19 @@ A pending plan changes only by escalating to the [high-risk band](#high-risk-app
 
 ### Approval modes
 
-Posture chooses which eligible gates ask. **Light** keeps fewer judgement asks, **Balanced** (the default) leaves bounded work silent and asks about exceptional effects, and **Strict** asks about more declared risks. Each gate's quietest posture is its row in `gateFloor` ([`gate/posture.go`](../lycaon/internal/gate/posture.go)), so every posture runs the gates of the quieter ones by construction. Missing facts ask at every posture; an unknown posture never quiets anything. Posture never changes the control-plane floor, deny rules, confinement or observed and unobserved reporting. What Light leaves quiet, and why: [What stays quiet](security.md#what-stays-quiet-and-why).
+Posture chooses which eligible gates ask. **Light** keeps fewer judgement asks, **Balanced** (the default) leaves bounded work silent and asks about exceptional effects, and **Strict** asks about more declared risks. Each gate's quietest posture is its row in `gateFloor` ([`gate/posture.go`](../lycaon/internal/gate/posture.go)), so every posture runs the gates of the quieter ones by construction. A fact the host could not read asks at every posture when the person can supply or judge it; otherwise the host holds the work, or refuses it with a next step, because an answer would not repair the failed read. An unknown posture never quiets anything. Posture never changes the control-plane floor, deny rules, confinement or observed and unobserved reporting. What Light leaves quiet, and why: [What stays quiet](security.md#what-stays-quiet-and-why).
 
 ### Approvals off
 
-Turning approvals off (Settings → Advanced → Approvals, `never_ask`) suppresses eligible asks and grants requested capabilities without a card. Commands still start sandboxed, deny rules and unsupported-capability refusals still apply, and the sealed context records the posture and grants.
+Turning approvals off (Settings → Advanced → Approvals, `never_ask`) suppresses every approval card, including those from ask rules the person wrote, and grants requested capabilities without one. Commands still start sandboxed, deny rules and unsupported-capability refusals still apply, and the sealed context records the posture and grants. Reviews of content still come ([What stays quiet](security.md#what-stays-quiet-and-why)).
+
+### Unanswered cards
+
+A card waits 24 hours (`DefaultCheckpointTimeout`) and then expires. Nothing was done, and the agent learns that the question expired, not that a person declined it, so it may ask again. For work nobody watches, choose the posture and grants beforehand, and put what must not happen into deny rules.
+
+### Content that cannot be shown
+
+A card about content without viewable text, such as a binary file, says the path, the size, the kind of file, where the bytes came from, and whether the change can be undone.
 
 ### Gates
 
