@@ -50,6 +50,6 @@ func quote(text string) string {
 	var buffer bytes.Buffer
 	encoder := json.NewEncoder(&buffer)
 	encoder.SetEscapeHTML(false)
-	_ = encoder.Encode(text) // A string always encodes.
+	_ = encoder.Encode(text) //nolint:errchkjson // A string always encodes.
 	return strings.TrimSuffix(buffer.String(), "\n")
 }

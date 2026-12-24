@@ -157,7 +157,7 @@ func (s *Sweeper) hits(ctx context.Context, table string, keys, columns []string
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	result, err := tx.QueryContext(ctx, `SELECT `+quoted(append(slices.Clone(keys), columns...))+` FROM "`+table+`" WHERE `+rows.Where, pass.SessionID)
+	result, err := tx.QueryContext(ctx, `SELECT `+quoted(append(slices.Clone(keys), columns...))+` FROM "`+table+`" WHERE `+rows.Where, pass.SessionID) //nolint:gosec // Only declared identifiers form the statement.
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +253,7 @@ func replace(ctx context.Context, tx *sql.Tx, table, column, value, where string
 			set, args = set+`, "`+digest+`" = ?`, append(args, hex.EncodeToString(sum[:]))
 		}
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE "`+table+`" SET `+set+where, append(args, key...)...)
+	_, err := tx.ExecContext(ctx, `UPDATE "`+table+`" SET `+set+where, append(args, key...)...) //nolint:gosec // Only declared identifiers form the statement.
 	return err
 }
 
