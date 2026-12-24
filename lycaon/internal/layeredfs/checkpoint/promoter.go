@@ -123,10 +123,11 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 	if err := validatePreviewOwnership(m, req); err != nil {
 		return nil, err
 	}
-	return pr.previewManifest(m, req.Resolutions)
+	return pr.PreviewManifest(m, req.Resolutions)
 }
 
-func (pr *Promoter) previewManifest(m Manifest, resolutions map[layeredfs.QualifiedPath]ConflictResolution) (*PromotionPreview, error) {
+// PreviewManifest is Preview for a manifest that the store does not hold.
+func (pr *Promoter) PreviewManifest(m Manifest, resolutions map[layeredfs.QualifiedPath]ConflictResolution) (*PromotionPreview, error) {
 	pr.targets.holdRoots()
 	defer pr.targets.releaseRoots()
 	targetObs := make(map[string]TargetObservation, len(m.Entries))

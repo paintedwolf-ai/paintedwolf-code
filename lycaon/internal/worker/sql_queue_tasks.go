@@ -75,20 +75,7 @@ func (r *TaskReads) ListPendingOverlayPromote(ctx context.Context, sessionID str
 	for _, id := range shelvedIDs {
 		shelved[id] = struct{}{}
 	}
-	var pending []api.WorkerTask
-	for _, task := range tasks {
-		if !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" {
-			continue
-		}
-		if task.MergeStatus != api.WorkerMergeStatusPending {
-			continue
-		}
-		if _, ok := shelved[task.ID]; ok {
-			continue
-		}
-		pending = append(pending, task)
-	}
-	return pending, nil
+	return awaitingPromotion(tasks, func(jobID string) bool { _, ok := shelved[jobID]; return ok }), nil
 }
 
 // ListLiveOverlaysForSession returns actionable write overlays.

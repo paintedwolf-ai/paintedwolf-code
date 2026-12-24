@@ -186,10 +186,6 @@ func TestBuildBoardSummary(t *testing.T) {
 				{ID: "a", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}, MergeStatus: api.WorkerMergeStatusPending},
 				{ID: "b", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}, MergeStatus: api.WorkerMergeStatusPending},
 			},
-			"promote_paths": []api.WorkerPromoteJobPathStatus{{
-				WorkerID: "a",
-				Paths:    []api.WorkerPromotePathStatus{{Path: "x.go", Status: api.WorkerPromotePathOutcomeApplied}},
-			}},
 		},
 	}
 	got := BuildBoardSummary(snap)
@@ -199,7 +195,7 @@ func TestBuildBoardSummary(t *testing.T) {
 	if !strings.Contains(got, "2 overlay(s) pending merge") {
 		t.Fatalf("summary = %q", got)
 	}
-	if !strings.Contains(got, "no preview conflicts cached") {
+	if !strings.Contains(got, "promote or reject pending overlays") {
 		t.Fatalf("summary = %q", got)
 	}
 }
@@ -210,18 +206,11 @@ func TestBuildBoardSummaryConflictPreview(t *testing.T) {
 			"tasks": []api.WorkerTask{
 				{ID: "a", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
 			},
-			"promote_paths": []api.WorkerPromoteJobPathStatus{{
-				WorkerID: "a",
-				Paths: []api.WorkerPromotePathStatus{{
-					Path:      "shellsim/builtins.py",
-					Status:    api.WorkerPromotePathOutcomeConflict,
-					HunkCount: 84,
-				}},
-			}},
+			"overlay_merge_plan": &api.OverlayMergePlan{PendingCount: 1, Entries: []api.OverlayMergePlanEntry{{ConflictPaths: []string{"shellsim/builtins.py"}}}},
 		},
 	}
 	got := BuildBoardSummary(snap)
-	if !strings.Contains(got, "1 path(s) in conflict (preview)") {
+	if !strings.Contains(got, "1 path(s) in conflict") {
 		t.Fatalf("summary = %q", got)
 	}
 }

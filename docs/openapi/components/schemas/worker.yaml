@@ -404,20 +404,6 @@ components:
           type: string
         conflict_tier:
           $ref: worker.yaml#/components/schemas/WorkerPromoteConflictTier
-    WorkerPromoteJobPathStatus:
-      x-go-generate: true
-      type: object
-      required:
-      - worker_id
-      additionalProperties: false
-      properties:
-        worker_id:
-          type: string
-          format: uuid
-        paths:
-          type: array
-          items:
-            $ref: worker.yaml#/components/schemas/WorkerPromotePathStatus
     TaskScopeMode:
       $ref: task-scope-mode.generated.yaml#/components/schemas/TaskScopeMode
     TaskScope:

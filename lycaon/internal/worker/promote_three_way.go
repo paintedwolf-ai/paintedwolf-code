@@ -153,11 +153,9 @@ func truncateMergeText(s string) string {
 }
 
 func (s *MergeService) overlapJobsForPath(ctx context.Context, chat ChatResults, path string, skipJobID string) []string {
-	if s == nil || s.Sessions == nil {
-		return nil
-	}
-	tasks, err := s.Sessions.ListPendingOverlayPromote(ctx, chat.SessionID)
+	tasks, err := s.openTasks(ctx, chat)
 	if err != nil {
+		slog.WarnContext(ctx, "list the results a file is shared with", "session_id", chat.SessionID, "error", err)
 		return nil
 	}
 	path = filepath.ToSlash(strings.TrimSpace(path))
@@ -166,7 +164,7 @@ func (s *MergeService) overlapJobsForPath(ctx context.Context, chat ChatResults,
 		if task.ID == skipJobID {
 			continue
 		}
-		files, err := s.jobPromoteFiles(ctx, chat, &task)
+		files, err := s.openFiles(ctx, chat, &task)
 		if err != nil {
 			slog.WarnContext(ctx, "read what another result changes", "job_id", task.ID, "error", err)
 			continue

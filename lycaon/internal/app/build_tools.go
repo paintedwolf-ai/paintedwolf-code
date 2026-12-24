@@ -261,7 +261,6 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	}); err != nil {
 		return fmt.Errorf("worker tools: %w", err)
 	}
-	b.execution.Host.Boundary.SetMergeReconcileAllowlister(b.sessions.Manager.Promotion)
 	lanes := &worker.WorkerLanes{
 		Lanes:   workerlane.New(b.workerRuntime.Workspace, b.boards.WorkerRecords),
 		Records: b.boards.WorkerRecords,
@@ -274,7 +273,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	workerMergeSvc := &worker.MergeService{
 		Lanes: lanes, Queue: b.workerRuntime.Tasks, Branches: b.workerRuntime.Queue.Branches, Store: b.workerRuntime.Promotions, Workspace: b.workerRuntime.Workspace,
 		Reject: b.execution.Rejections, Names: b.boards.WorkerRecords, Sessions: b.workerRuntime.Tasks,
-		Reconcile: b.sessions.Manager.Promotion, Captures: b.sessions.Manager.Chats.Captures,
+		Captures:   b.sessions.Manager.Chats.Captures,
 		Coord:      b.sessions.Manager.Workers.Workspaces,
 		OnPromoted: b.workerRuntime.NotifyPromotedTask, Projects: b.storage.Projects, Scans: b.scanning.Triggers,
 		SourceLedger: b.storage.SourceLedger, SourceHistory: b.storage.SourceLedger.Walk,
@@ -297,6 +296,8 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		},
 	}
 	b.worker.merge = workerMergeSvc
+	b.execution.Host.Boundary.SetMergeReconcileAllowlister(workerMergeSvc)
+	b.sessions.Manager.Promotion.SetJudge(workerMergeSvc.Judge)
 	if err := b.registerRecovery(bootrecovery.Entry{
 		// Reconcile database and worktree state under the lease after graph wiring.
 		Name: "worker-merge-applies", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,

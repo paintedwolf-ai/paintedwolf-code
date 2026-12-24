@@ -27,11 +27,8 @@ type PromotePathOrder struct {
 	PromoteOrderNote string
 }
 
-func (s *MergeService) pendingOverlayByID(ctx context.Context, sessionID, jobID string) *api.WorkerTask {
-	if s == nil || s.Sessions == nil {
-		return nil
-	}
-	tasks, err := s.Sessions.ListPendingOverlayPromote(ctx, sessionID)
+func (s *MergeService) pendingOverlayByID(ctx context.Context, chat ChatResults, jobID string) *api.WorkerTask {
+	tasks, err := s.openTasks(ctx, chat)
 	if err != nil {
 		return nil
 	}
@@ -105,7 +102,7 @@ func computePathPromoteOrder(
 	var blockedBy []string
 	inconclusive := false
 	for _, sibID := range siblingIDs {
-		sibTask := svc.pendingOverlayByID(ctx, chat.SessionID, sibID)
+		sibTask := svc.pendingOverlayByID(ctx, chat, sibID)
 		sibVerdict, ok := siblingVerdictForPath(ctx, svc, chat, sibTask, rel)
 		if !ok {
 			inconclusive = true
@@ -163,7 +160,7 @@ func simulateCleanAfter(
 	}
 	var promoteAfter []string
 	for _, sibID := range siblingIDs {
-		sibTask := svc.pendingOverlayByID(ctx, chat.SessionID, sibID)
+		sibTask := svc.pendingOverlayByID(ctx, chat, sibID)
 		sibVerdict, ok := siblingVerdictForPath(ctx, svc, chat, sibTask, rel)
 		if !ok || sibVerdict.noop || sibVerdict.isConflict {
 			continue

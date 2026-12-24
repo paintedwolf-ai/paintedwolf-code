@@ -313,12 +313,6 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 				}}, nil
 			},
 		},
-		PromotePaths: func(_ string) []api.WorkerPromoteJobPathStatus {
-			return []api.WorkerPromoteJobPathStatus{{
-				WorkerID: "job-old",
-				Paths:    []api.WorkerPromotePathStatus{{Path: longPaths[0], Status: api.WorkerPromotePathOutcomeClean}},
-			}}
-		},
 		OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) *api.OverlayMergePlan {
 			return &api.OverlayMergePlan{
 				PendingCount:    1,
@@ -359,8 +353,7 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 	testutil.FailErr(t, "pack_board run", err)
 
 	var decoded struct {
-		PromotePaths any `json:"promote_paths"`
-		Plan         struct {
+		Plan struct {
 			SharedPaths        []api.OverlayMergeSharedPath `json:"shared_paths"`
 			SharedPathsOmitted int                          `json:"shared_paths_omitted"`
 			Entries            []struct {
@@ -374,9 +367,6 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 		} `json:"overlay_merge_plan"`
 	}
 	testutil.FailErr(t, "decode pack_board", json.Unmarshal([]byte(raw), &decoded))
-	if decoded.PromotePaths != nil {
-		t.Fatalf("pack_board leaked promote_paths: %v", decoded.PromotePaths)
-	}
 	if len(decoded.Plan.SharedPaths)+decoded.Plan.SharedPathsOmitted != 200 || len(decoded.Plan.SharedPaths) > workercompletion.MaxChangedPathSample {
 		t.Fatalf("shared paths not bounded properly: len=%d omitted=%d", len(decoded.Plan.SharedPaths), decoded.Plan.SharedPathsOmitted)
 	}

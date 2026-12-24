@@ -247,9 +247,9 @@ func TestLandingAChildSettlesItsBases(t *testing.T) {
 	}
 }
 
-// What a preview puts after a result is never what holds that result back, and
-// counts only while the project is as the preview read it.
-func TestAPreviewOrdersWithoutBlocking(t *testing.T) {
+// A result that only merges cleanly first is ordered before the other without
+// holding it back, whether or not anyone looked, and by the project as it is.
+func TestHowResultsMergeOrdersWithoutBlocking(t *testing.T) {
 	h := newHost(t)
 	one, two := h.hire(t, "one"), h.hire(t, "two")
 	for _, w := range []*hired{one, two} {
@@ -257,32 +257,30 @@ func TestAPreviewOrdersWithoutBlocking(t *testing.T) {
 		write(t, h.edit(t, w, "root-a", "main.go"), "package main // "+w.session+"\n")
 		h.finish(t, w)
 	}
-	_, err := h.merge.PreviewForSession(t.Context(), coordinator, two.task.ID, "", nil)
-	testutil.FailErr(t, "preview", err)
 	order := h.order(t)
-	first, second := order[h.handle(t, two)], order[h.handle(t, one)]
-	if text(first.Before) != `["`+second.OverlayId+`"]` || text(first.After) != "[]" {
-		t.Fatalf("the previewed result reads %+v", first)
-	}
-	if first.Position == nil || second.Position == nil || *first.Position >= *second.Position {
-		t.Fatalf("the preview gives no order: %+v then %+v", first, second)
-	}
-	for _, row := range order {
-		if text(row.BlockedBy) != "[]" || row.Reason != nil || row.Promotable != 1 {
-			t.Fatalf("nothing holds back %+v", row)
+	for _, pair := range [][2]*hired{{one, two}, {two, one}} {
+		row, rival := order[h.handle(t, pair[0])], h.handle(t, pair[1])
+		if text(row.OrderKind) != string(api.WorkerPromoteOrderCleanIfFirst) || text(row.Before) != `["`+rival+`"]` || text(row.After) != "[]" {
+			t.Fatalf("%s reads %+v", pair[0].session, row)
+		}
+		if row.Position == nil || text(row.BlockedBy) != "[]" || row.Reason != nil || row.Promotable != 1 {
+			t.Fatalf("something holds back %+v", row)
 		}
 	}
-	// Once the project moved on, what the preview found orders nothing.
+	_, err := h.merge.PreviewForSession(t.Context(), coordinator, two.task.ID, "", nil)
+	testutil.FailErr(t, "preview", err)
+	if looked := h.order(t); !reflect.DeepEqual(looked, order) {
+		t.Fatalf("a preview changed the order from %+v to %+v", order, looked)
+	}
 	write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
-	stale := h.order(t)[h.handle(t, two)]
-	if first.OrderKind == nil || stale.OrderKind != nil || text(stale.Before) != "[]" || stale.Preview != string(overlayplan.PreviewStale) {
-		t.Fatalf("the result reads %+v from a current preview and %+v from a stale one", first, stale)
+	if now := h.order(t)[h.handle(t, two)]; text(now.OrderKind) == string(api.WorkerPromoteOrderCleanIfFirst) || text(now.Before) != "[]" {
+		t.Fatalf("the project moved on and the result still reads %+v", now)
 	}
 }
 
 // A result that rewrites what it was built on still lands after it, and never
 // competes with its worker's own earlier round.
-func TestAPreviewNeverPutsAResultBeforeWhatItCarries(t *testing.T) {
+func TestAResultNeverLandsBeforeWhatItCarries(t *testing.T) {
 	h := newHost(t)
 	base, child := h.hire(t, "base"), h.hire(t, "child")
 	edit := func(w, on *hired, text string) {
@@ -300,53 +298,6 @@ func TestAPreviewNeverPutsAResultBeforeWhatItCarries(t *testing.T) {
 	if len(out.BlockedBy)+len(out.PromoteAfter) != 0 || text(row.Before) != "[]" || text(row.After) != `["`+h.handle(t, base)+`"]` || row.Position == nil || *row.Position != 2 {
 		t.Fatalf("the child reads %+v from a preview with blocked_by %v and promote_after %v", row, out.BlockedBy, out.PromoteAfter)
 	}
-}
-
-// A preview of a whole result counts until the project or a result it was
-// compared with changes; a preview of some of its files changes nothing.
-func TestAPreviewCountsWhileWhatItReadHolds(t *testing.T) {
-	h := newHost(t)
-	edit := func(name string, files ...string) *hired {
-		t.Helper()
-		w := h.hire(t, name)
-		h.start(t, w, nil)
-		for _, file := range files {
-			write(t, h.edit(t, w, "root-a", file), "package main // "+name+"\n")
-		}
-		h.finish(t, w)
-		return w
-	}
-	preview := func(w *hired, paths ...string) {
-		t.Helper()
-		_, err := h.merge.PreviewForSession(t.Context(), coordinator, w.task.ID, "", paths)
-		testutil.FailErr(t, "preview", err)
-	}
-	one := edit("one", "main.go", "one.go")
-	want := func(when string, state overlayplan.PreviewState) *string {
-		t.Helper()
-		if row := h.order(t)[h.handle(t, one)]; row.Preview != string(state) {
-			t.Fatalf("%s: %+v, want a %s preview", when, row, state)
-		}
-		row := rows(t, h.readers(one.session).OverlayConflicts)[0]
-		return row.PreviewId
-	}
-	preview(one, "one.go")
-	want("part of a result", overlayplan.PreviewNeverComputed)
-	preview(one)
-	first := want("the whole result", overlayplan.PreviewCurrent)
-	preview(one, "one.go")
-	if again := want("part of it later", overlayplan.PreviewCurrent); first == nil || again == nil || *first != *again {
-		t.Fatalf("a preview of part of a result replaced %v with %v", first, again)
-	}
-	edit("apart", "apart.go")
-	want("an unrelated result arrived", overlayplan.PreviewCurrent)
-	rival := edit("rival", "main.go")
-	want("a rival arrived", overlayplan.PreviewStale)
-	preview(one)
-	want("previewed against the rival", overlayplan.PreviewCurrent)
-	_, err := h.merge.RejectOverlay(t.Context(), coordinator, rival.task.ID, "no")
-	testutil.FailErr(t, "reject", err)
-	want("the rival was rejected", overlayplan.PreviewStale)
 }
 
 // A worker reads the results it was built on by name, and of any other only
@@ -372,8 +323,6 @@ func TestAWorkerNamesOnlyItsOwnLineage(t *testing.T) {
 	if row := own(); text(row.After) != `["`+h.handle(t, base)+`"]` {
 		t.Fatalf("a stacked worker reads %+v", row)
 	}
-	_, err := h.merge.PreviewForSession(t.Context(), coordinator, child.task.ID, "", nil)
-	testutil.FailErr(t, "preview", err)
 	if row, whole := own(), h.order(t)[h.handle(t, child)]; row.Before != nil || text(whole.Before) != `["`+h.handle(t, rival)+`"]` {
 		t.Fatalf("a worker reads %+v where the coordinator reads %+v", row, whole)
 	}

@@ -63,7 +63,6 @@ func BuildBoardView(snapshot *api.BoardSnapshot, sessionID string, level api.Boa
 	}
 	if level.IsListsWorkers() {
 		view.Workers = attachWorkerReservations(packboard.NamedWorkersFromSnapshot(snap), packboard.ReservationsFromSnapshot(snap))
-		view.PromotePaths = packboard.PromotePathsFromSnapshot(snap)
 		view.ActiveWorkflowRun = snap.ActiveWorkflowRun
 	}
 	if level == api.BoardDetailLevelForensic && len(tasks) > 0 {

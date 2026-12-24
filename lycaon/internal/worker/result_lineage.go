@@ -20,10 +20,13 @@ import (
 type ChatResults struct {
 	SessionID string
 	*resultlineage.Lineage
+	// open holds what was read of the other open results. Without it, they are
+	// read again for every comparison.
+	open *openResults
 }
 
 func (c ChatResults) landed(jobIDs ...string) ChatResults {
-	c.Lineage = c.Landed(jobIDs...)
+	c.Lineage, c.open = c.Landed(jobIDs...), &openResults{}
 	return c
 }
 
@@ -125,7 +128,7 @@ func (s *MergeService) readResults(ctx context.Context, task *api.WorkerTask) (C
 		return ChatResults{}, errors.New("merge service has no worker branches")
 	}
 	lineage, err := s.Branches.Lineage(ctx, task.ProjectID, task.ParentSessionID)
-	return ChatResults{SessionID: task.ParentSessionID, Lineage: lineage}, err
+	return ChatResults{SessionID: task.ParentSessionID, Lineage: lineage, open: &openResults{}}, err
 }
 
 // settledResults reads the chat's results once no landing that shares changes

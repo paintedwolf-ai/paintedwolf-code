@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -105,7 +104,6 @@ type MergeService struct {
 	// Results names the worker and result a refused job belongs to.
 	Names         JobNamer
 	Sessions      MergeSessionLister
-	Reconcile     MergeReconcileRegistrar
 	Captures      PromoteCapture
 	Coord         WorkerCoordinationCleanup
 	OnPromoted    func(ctx context.Context, task api.WorkerTask)
@@ -209,7 +207,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	}
 	fillMergeResult(&out, assessment, opts)
 	s.attachPromoteSpill(out.SpillHostDir, jobID, &out, assessment)
-	s.registerReconcilePaths(sessionID, assessment)
+	s.reviews.replace(jobID, assessment.checkpointPreview)
 	enrichMergeChangedPaths(&out, *task, s.reports(), ctx)
 	EnrichOverlayIntent(&out, task)
 	out.Status = api.WorkerMergeStatusPending
@@ -218,8 +216,6 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	} else {
 		s.attachSourceEvidence(ctx, task, &out, entries)
 	}
-	s.reviews.replace(jobID, assessment.checkpointPreview)
-	s.recordPreview(ctx, chat, task, &out, assessment, len(paths) == 0)
 	return out, nil
 }
 
@@ -376,13 +372,6 @@ func (s *MergeService) taskRootRefs(ctx context.Context, task *api.WorkerTask) [
 	return TaskRootRefs(ctx, task, projects)
 }
 
-type MergeReconcileRegistrar interface {
-	SetMergeReconcilePaths(sessionID string, paths []string)
-	ClearMergeReconcilePaths(sessionID string)
-	RecordPromotePathStatus(sessionID, jobID string, statuses []api.WorkerPromotePathStatus, whole bool)
-	RecordPreview(sessionID, jobID string, found overlayplan.PreviewSnapshot, unchanged func(context.Context) bool)
-	ClearPromotePathStatus(sessionID, jobID string)
-}
 type PromoteCapture interface {
 	RecordPromotedPrimaryPaths(context.Context, string, []tools.PrimaryMutation)
 }

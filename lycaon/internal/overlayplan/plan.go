@@ -13,27 +13,16 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// PreviewSnapshot is overlay-level fields from the latest preview_overlay / promote_overlay.
-type PreviewSnapshot struct {
-	ID string
-	// Current reports that the project files and the other results the preview
-	// read are unchanged.
-	Current       bool
-	PromoteOrder  api.WorkerPromoteOrderKind
-	PromoteAfter  []string
-	BlockedBy     []string
-	CleanPaths    []string
-	ConflictPaths []string
+// Judgement is how a result merges with the project and with the other open
+// results, as they are when it is asked for.
+type Judgement struct {
+	Order api.WorkerPromoteOrderKind
+	// After names the jobs the result merges cleanly only after, and Before
+	// those it no longer merges cleanly after.
+	After, Before []string
+	// CleanPaths and ConflictPaths sort the files that were judged.
+	CleanPaths, ConflictPaths []string
 }
-
-// PreviewState is whether a result's latest preview still holds.
-type PreviewState string
-
-const (
-	PreviewCurrent       PreviewState = "current"
-	PreviewStale         PreviewState = "stale"
-	PreviewNeverComputed PreviewState = "never_computed"
-)
 
 // Result is what a worker's records say about one job's result.
 type Result struct {
@@ -48,8 +37,12 @@ type Result struct {
 
 // Sources are the host facts a plan reads.
 type Sources struct {
-	// Preview is the job's latest preview, if one ran.
-	Preview func(jobID string) (PreviewSnapshot, bool)
+	// Judge says how a result the host would land merges now. When it is nil,
+	// only what results build on orders them.
+	Judge func(task api.WorkerTask) (Judgement, error)
+	// JudgeUnshared also judges results that share no file with another. How
+	// they merge changes no order.
+	JudgeUnshared bool
 	// Results maps each job with unlanded changes to its result.
 	Results map[string]Result
 	// Roots are the roots a job's paths are spelled against.
@@ -86,14 +79,13 @@ type SharedPath struct {
 type Entry struct {
 	JobID, Handle, Worker, AgentType string
 	Paths                            []Path
-	// Preview says whether the result's latest preview still holds, and
-	// PreviewID names it. Only a current one orders results and sorts paths.
-	Preview                   PreviewState
-	PreviewID                 string
+	// Order, CleanPaths and ConflictPaths are the result's Judgement. They are
+	// empty when it was not judged, and Unjudged is why it could not be.
 	Order                     api.WorkerPromoteOrderKind
 	CleanPaths, ConflictPaths []string
+	Unjudged                  error
 	// After must land before this result: the results it builds on, and those
-	// its preview puts first. Before are those its preview puts after it.
+	// it merges cleanly only after. Before no longer merge cleanly once it landed.
 	After, Before []string
 	// Promotable reports that the host would land the result now.
 	Promotable bool
@@ -166,6 +158,9 @@ func Build(sessionID string, tasks []api.WorkerTask, src Sources) Plan {
 
 	plan := Plan{Entries: make([]Entry, 0, len(open))}
 	bases := map[string][]string{}
+	// merges says of each entry whether how it merges can matter: a superseded
+	// round lands with a later one.
+	var merges []bool
 	for _, task := range open {
 		named := src.Results[task.ID]
 		entry := Entry{
@@ -177,17 +172,9 @@ func Build(sessionID string, tasks []api.WorkerTask, src Sources) Plan {
 		line := holds[task.ID]
 		bases[named.Handle] = carriers(line.jobs, named)
 		entry.After = slices.Clone(bases[named.Handle])
-		if snap := src.preview(&entry); snap.Current {
-			entry.Order = snap.PromoteOrder
-			entry.After = appendMissing(entry.After, carriers(snap.PromoteAfter, named), named.Handle)
-			// A result never lands before what it builds on, whatever a preview of one round found.
-			entry.Before = slices.DeleteFunc(carriers(snap.BlockedBy, named), func(id string) bool {
-				return slices.Contains(bases[named.Handle], id)
-			})
-			entry.ConflictPaths, entry.CleanPaths = slices.Clone(snap.ConflictPaths), slices.Clone(snap.CleanPaths)
-		}
 		entry.Reason = refuse(task.MergeStatus, named.Refused, line.refusal)
 		entry.Promotable = entry.Reason == ""
+		merges = append(merges, entry.Promotable && entry.current && entry.finished)
 		switch carrier := last[task.ID]; {
 		case entry.Reason == ReasonBaseLanding:
 			for _, id := range line.landings {
@@ -207,9 +194,31 @@ func Build(sessionID string, tasks []api.WorkerTask, src Sources) Plan {
 	for _, e := range plan.listed(func(e Entry) bool { return e.current && !e.whole }) {
 		plan.Partial = append(plan.Partial, e.Handle)
 	}
+	for i := range plan.Entries {
+		e, named := &plan.Entries[i], src.Results[open[i].ID]
+		if src.Judge == nil || !merges[i] {
+			continue
+		}
+		if !src.JudgeUnshared && len(plan.Partial) == 0 && !plan.shares(e.Handle) {
+			e.Order = api.WorkerPromoteOrderIndependent
+			continue
+		}
+		var judged Judgement
+		judged, e.Unjudged = src.Judge(open[i])
+		e.Order, e.CleanPaths, e.ConflictPaths = judged.Order, judged.CleanPaths, judged.ConflictPaths
+		e.After = appendMissing(e.After, carriers(judged.After, named), e.Handle)
+		// A result never lands before what it builds on, whatever judging one round found.
+		e.Before = slices.DeleteFunc(carriers(judged.Before, named), func(id string) bool {
+			return slices.Contains(bases[e.Handle], id)
+		})
+	}
 	withholdOnBases(plan.Entries, bases)
 	plan.Sequence = place(plan.Entries, bases, plan.Shared)
 	return plan
+}
+
+func (p Plan) shares(handle string) bool {
+	return slices.ContainsFunc(p.Shared, func(s SharedPath) bool { return slices.Contains(s.Handles, handle) })
 }
 
 func (p Plan) listed(keep func(Entry) bool) []Entry {
@@ -232,7 +241,7 @@ func (p Plan) Wire() api.OverlayMergePlan {
 		out.Entries = append(out.Entries, api.OverlayMergePlanEntry{
 			OverlayID: e.Handle, Worker: e.Worker, AgentType: e.AgentType, ChangedPaths: changed,
 			CleanPaths: e.CleanPaths, ConflictPaths: e.ConflictPaths, PromoteOrder: e.Order,
-			PromoteAfter: e.After, BlockedBy: e.Before, PreviewStale: e.Preview != PreviewCurrent,
+			PromoteAfter: e.After, BlockedBy: e.Before, MergeUnknown: e.Unjudged != nil,
 		})
 	}
 	return out
@@ -261,25 +270,6 @@ func promotableOverlayLeg(task api.WorkerTask) bool {
 	}
 	status, declared := task.Result.DeclaredStatus()
 	return declared && status.IsSucceeded()
-}
-
-// preview reads the entry's latest preview and records its state.
-func (src Sources) preview(e *Entry) PreviewSnapshot {
-	e.Preview = PreviewNeverComputed
-	if src.Preview == nil {
-		return PreviewSnapshot{}
-	}
-	snap, ok := src.Preview(e.JobID)
-	switch {
-	case !ok:
-		return PreviewSnapshot{}
-	case snap.Current:
-		e.Preview = PreviewCurrent
-	default:
-		e.Preview = PreviewStale
-	}
-	e.PreviewID = snap.ID
-	return snap
 }
 
 // paths lists what a result changes. whole reports that the host stored the

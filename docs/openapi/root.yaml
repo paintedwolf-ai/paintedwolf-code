@@ -1707,8 +1707,6 @@ components:
       $ref: components/schemas/worker.yaml#/components/schemas/WorkerSourceEvidence
     WorkerPromotePathStatus:
       $ref: components/schemas/worker.yaml#/components/schemas/WorkerPromotePathStatus
-    WorkerPromoteJobPathStatus:
-      $ref: components/schemas/worker.yaml#/components/schemas/WorkerPromoteJobPathStatus
     WorkerTask:
       $ref: components/schemas/worker.yaml#/components/schemas/WorkerTask
     WorkerMessageSenderRole:

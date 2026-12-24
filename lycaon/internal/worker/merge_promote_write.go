@@ -23,26 +23,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (s *MergeService) registerReconcilePaths(sessionID string, assessment PromoteAssessment) {
-	if s == nil || s.Reconcile == nil {
-		return
-	}
-	var paths []string
-	for _, c := range assessment.Conflicts {
-		paths = append(paths, c.Path)
-	}
-	if len(paths) > 0 {
-		s.Reconcile.SetMergeReconcilePaths(sessionID, paths)
-	}
-}
-
-func (s *MergeService) clearReconcilePaths(sessionID string) {
-	if s == nil || s.Reconcile == nil {
-		return
-	}
-	s.Reconcile.ClearMergeReconcilePaths(sessionID)
-}
-
 func prepareMergeMutations(assessment PromoteAssessment) ([]promoteMutation, error) {
 	byPath := map[string]PromoteMergeResult{}
 	for _, mr := range assessment.MergeResults {
@@ -174,7 +154,6 @@ func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishI
 	if mergeComplete(remaining) {
 		return s.commitCompletedPromotion(ctx, in)
 	}
-	s.registerReconcilePaths(in.sessionID, remaining)
 	if err := s.releaseMergeClaim(ctx, in.claim); err != nil {
 		return fmt.Errorf("persist pending overlay: %w", err)
 	}
@@ -212,7 +191,6 @@ func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteF
 		in.out.CarriedResults = overlayHandles(postCtx, s.Names, in.carried)
 	}
 	in.facts.documents.release(postCtx, true)
-	s.clearReconcilePaths(in.sessionID)
 	s.finalizeMergedOverlay(postCtx, in.task, in.jobID, plan)
 	for _, carried := range in.carried {
 		s.finalizeCarriedOverlay(postCtx, carried)
@@ -247,7 +225,7 @@ func (s *MergeService) finalizeCarriedOverlay(ctx context.Context, jobID string)
 	if !ok || task == nil {
 		return
 	}
-	s.forgetPreview(task.ParentSessionID, jobID)
+	s.reviews.replace(jobID, nil)
 	if s.Coord != nil {
 		_ = s.Coord.ReleaseReservations(ctx, task.ParentSessionID, jobID)
 	}

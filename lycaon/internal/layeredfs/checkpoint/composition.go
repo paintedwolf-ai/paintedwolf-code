@@ -62,7 +62,7 @@ func (c *Composition) Add(m Manifest) (*PromotionPreview, error) {
 	if files > c.limits.Files || bytes > c.limits.Bytes {
 		return nil, &CompositionTooLargeError{Files: files, Bytes: bytes, Limit: c.limits}
 	}
-	preview, err := c.previewer.previewManifest(m, nil)
+	preview, err := c.previewer.PreviewManifest(m, nil)
 	if err != nil || len(preview.Conflicts) > 0 {
 		return preview, err
 	}

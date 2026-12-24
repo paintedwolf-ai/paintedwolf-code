@@ -1,7 +1,7 @@
 // Package resultrelations answers what workers' results change, contain and
 // wait for: the overlay relations over pending and settled results, and the
 // workspace relations over each worker's current lane. Every reader observes;
-// none prepares a workspace or runs a preview.
+// none prepares a workspace or changes a file.
 package resultrelations
 
 import (
@@ -29,7 +29,7 @@ type Tasks interface {
 // Promotion plans landings.
 type Promotion interface {
 	PlanSources() promotionstate.PlanSources
-	Plan(ctx context.Context, sessionID string, tasks []api.WorkerTask, from promotionstate.PlanSources) (plan overlayplan.Plan, unread, err error)
+	Plan(ctx context.Context, sessionID string, tasks []api.WorkerTask, from promotionstate.PlanSources, files promotionstate.JudgedFiles) (plan overlayplan.Plan, unread, err error)
 }
 
 // Sources are the host services the relations read.

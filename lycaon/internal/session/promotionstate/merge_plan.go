@@ -14,7 +14,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// PlanSources are the host facts a merge plan reads beyond the previews kept here.
+// PlanSources are the host facts a merge plan reads.
 type PlanSources struct {
 	// Results maps each job with unlanded changes to its result.
 	Results func(ctx context.Context, sessionID string) (map[string]overlayplan.Result, error)
@@ -25,7 +25,38 @@ type PlanSources struct {
 	Stored func(ctx context.Context, task *api.WorkerTask) (paths []overlayplan.Path, ok bool, err error)
 	// Lineage reads what each result of a chat carries.
 	Lineage func(ctx context.Context, projectID, sessionID string) (*resultlineage.Lineage, error)
+	// Judge says how the results of one plan merge now.
+	Judge Judge
 }
+
+// Judge reads how each of a chat's open results merges with the project and
+// with the others.
+type Judge func(OpenResults) JudgeResult
+
+// JudgeResult reads how one of them merges.
+type JudgeResult func(ctx context.Context, task *api.WorkerTask) (overlayplan.Judgement, error)
+
+// OpenResults are the results of one plan.
+type OpenResults struct {
+	SessionID string
+	Lineage   *resultlineage.Lineage
+	Tasks     []api.WorkerTask
+	Shelved   func(jobID string) bool
+	Files     JudgedFiles
+}
+
+// JudgedFiles is which files of a result a plan has judged.
+type JudgedFiles int
+
+const (
+	// NoFiles leaves the order to what results build on.
+	NoFiles JudgedFiles = iota
+	// SharedFiles are those another open result changes too. They alone decide
+	// the order, so a result that shares none costs no merge.
+	SharedFiles
+	// AllFiles adds which files of a result merge cleanly.
+	AllFiles
+)
 
 // storedKey names one settlement of a job. What the host stored for it never
 // changes, so a session's plans read each pending result's files once.
@@ -46,12 +77,19 @@ func settlementOf(task api.WorkerTask) storedKey {
 func (m *Service) SetPlanSources(s PlanSources) { m.planSources = s }
 
 // PlanSources returns the facts merge plans read.
-func (m *Service) PlanSources() PlanSources { return m.planSources }
+func (m *Service) PlanSources() PlanSources {
+	from := m.planSources
+	from.Judge = m.judge
+	return from
+}
+
+// SetJudge names what says how results merge.
+func (m *Service) SetJudge(judge Judge) { m.judge = judge }
 
 // Plan plans the landing of the unlanded results among tasks. unread joins the
 // stored results the host could not read; the plan holds what their workers
 // reported instead.
-func (m *Service) Plan(ctx context.Context, sessionID string, tasks []api.WorkerTask, from PlanSources) (plan overlayplan.Plan, unread, err error) {
+func (m *Service) Plan(ctx context.Context, sessionID string, tasks []api.WorkerTask, from PlanSources, files JudgedFiles) (plan overlayplan.Plan, unread, err error) {
 	if from.Results == nil {
 		return overlayplan.Plan{}, nil, nil
 	}
@@ -59,10 +97,7 @@ func (m *Service) Plan(ctx context.Context, sessionID string, tasks []api.Worker
 	if err != nil {
 		return overlayplan.Plan{}, nil, err
 	}
-	src := overlayplan.Sources{
-		Results: results,
-		Preview: func(jobID string) (overlayplan.PreviewSnapshot, bool) { return m.Preview(ctx, sessionID, jobID) },
-	}
+	src := overlayplan.Sources{Results: results}
 	if roots := from.Roots; roots != nil {
 		src.Roots = func(task api.WorkerTask) []projectroot.RootRef { return roots(ctx, &task) }
 	}
@@ -93,20 +128,33 @@ func (m *Service) Plan(ctx context.Context, sessionID string, tasks []api.Worker
 			return overlayplan.Plan{}, nil, err
 		}
 	}
+	if files != NoFiles && from.Judge != nil && src.Lineage != nil {
+		judge := from.Judge(OpenResults{
+			SessionID: sessionID, Lineage: src.Lineage, Tasks: tasks, Files: files,
+			Shelved: func(jobID string) bool { return results[jobID].Shelved },
+		})
+		src.JudgeUnshared = files == AllFiles
+		src.Judge = func(task api.WorkerTask) (overlayplan.Judgement, error) { return judge(ctx, &task) }
+	}
 	plan = overlayplan.Build(sessionID, tasks, src)
 	return plan, unread, nil
 }
 
 // MergePlan is the landing plan as clients and the board read it.
-func (m *Service) MergePlan() func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan {
+func (m *Service) MergePlan(files JudgedFiles) func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan {
 	return func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan {
-		plan, unread, err := m.Plan(ctx, sessionID, tasks, m.planSources)
+		plan, unread, err := m.Plan(ctx, sessionID, tasks, m.PlanSources(), files)
 		if err != nil {
 			slog.WarnContext(ctx, "name results for the merge plan", "session_id", sessionID, "error", err)
 			return nil
 		}
 		if unread != nil {
 			slog.WarnContext(ctx, "plan from reported paths", "session_id", sessionID, "error", unread)
+		}
+		for _, e := range plan.Entries {
+			if e.Unjudged != nil {
+				slog.WarnContext(ctx, "judge how a result merges", "session_id", sessionID, "job_id", e.JobID, "error", e.Unjudged)
+			}
 		}
 		wire := plan.Wire()
 		if len(wire.Entries) == 0 {

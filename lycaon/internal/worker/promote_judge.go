@@ -1,0 +1,180 @@
+package worker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/overlayplan"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session/promotionstate"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// maxJudgedFiles bounds the files of one result a plan merges.
+const maxJudgedFiles = 10_000
+
+// TooManyFilesError reports a result too large for a plan to judge.
+type TooManyFilesError struct{ Files, Limit int }
+
+func (e *TooManyFilesError) Error() string {
+	return fmt.Sprintf("the result changes %d files, more than the %d that a plan judges", e.Files, e.Limit)
+}
+
+// Judge says how each open result of a chat would merge now. It writes nothing,
+// waits for no landing and rebuilds no branch.
+func (s *MergeService) Judge(of promotionstate.OpenResults) promotionstate.JudgeResult {
+	open := awaitingPromotion(of.Tasks, of.Shelved)
+	chat := ChatResults{SessionID: of.SessionID, Lineage: of.Lineage, open: &openResults{read: true, tasks: open}}
+	return func(ctx context.Context, task *api.WorkerTask) (overlayplan.Judgement, error) {
+		ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
+		assessment, err := s.assessOpen(ctx, chat, task, func(files []string) ([]string, error) {
+			if len(files) > maxJudgedFiles {
+				return nil, &TooManyFilesError{Files: len(files), Limit: maxJudgedFiles}
+			}
+			if of.Files == promotionstate.AllFiles {
+				return files, nil
+			}
+			return slices.DeleteFunc(slices.Clone(files), func(file string) bool {
+				return len(chat.apart(ctx, task.ID, s.overlapJobsForPath(ctx, chat, file, task.ID))) == 0
+			}), nil
+		})
+		if err != nil {
+			return overlayplan.Judgement{}, err
+		}
+		out := overlayplan.Judgement{CleanPaths: assessment.CleanPaths, ConflictPaths: conflictPaths(assessment)}
+		out.Order, out.After, out.Before, _ = aggregateOverlayPromoteOrder(assessment.PathOrders)
+		return out, nil
+	}
+}
+
+// Allowed reports whether an open result of the chat conflicts on a project
+// file, so that the coordinator may edit it to settle the conflict.
+func (s *MergeService) Allowed(ctx context.Context, sessionID, rootDir, relPath string) (bool, error) {
+	if s == nil || s.Sessions == nil {
+		return false, nil
+	}
+	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
+	tasks, err := s.Sessions.ListPendingOverlayPromote(ctx, strings.TrimSpace(sessionID))
+	if err != nil || len(tasks) == 0 {
+		return false, err
+	}
+	chat, err := s.readResults(ctx, &tasks[0])
+	if err != nil {
+		return false, err
+	}
+	chat.open = &openResults{read: true, tasks: tasks}
+	var unread error
+	for _, task := range tasks {
+		file, ok := projectFile(s.taskRootRefs(ctx, &task), &task, rootDir, relPath)
+		if !ok {
+			continue
+		}
+		assessment, err := s.assessOpen(ctx, chat, &task, func(files []string) ([]string, error) {
+			return slices.DeleteFunc(slices.Clone(files), func(at string) bool { return at != file }), nil
+		})
+		if err != nil {
+			unread = errors.Join(unread, fmt.Errorf("read what job %s conflicts on: %w", task.ID, err))
+			continue
+		}
+		if slices.Contains(conflictPaths(assessment), file) {
+			return true, nil
+		}
+	}
+	return false, unread
+}
+
+// projectFile spells a file under one of the project's roots as results do.
+func projectFile(roots []projectroot.RootRef, task *api.WorkerTask, rootDir, rel string) (string, bool) {
+	rel, rootDir = filepath.ToSlash(filepath.Clean(rel)), filepath.Clean(rootDir)
+	for _, root := range roots {
+		if filepath.Clean(root.Path) == rootDir {
+			return projectroot.BaselineDisplayPath(roots, root.ID, rel), true
+		}
+	}
+	return rel, len(roots) == 0 && filepath.Clean(task.WorkspacePath) == rootDir
+}
+
+func conflictPaths(assessment PromoteAssessment) []string {
+	var out []string
+	for _, conflict := range assessment.Conflicts {
+		out = append(out, conflict.Path)
+	}
+	return out
+}
+
+// assessOpen merges the files of an open result that among keeps with the
+// project as it is now. Without one, it merges nothing.
+func (s *MergeService) assessOpen(ctx context.Context, chat ChatResults, task *api.WorkerTask, among func(files []string) ([]string, error)) (PromoteAssessment, error) {
+	checkpointID, err := promotionCheckpointID(task, nil)
+	if err != nil {
+		return PromoteAssessment{}, err
+	}
+	if checkpointID == "" {
+		lease, err := LeaseExistingBranch(ctx, task, BranchLeaseOptions{})
+		if err != nil {
+			return PromoteAssessment{}, err
+		}
+		defer lease.Release()
+	}
+	files, err := s.openFiles(ctx, chat, task)
+	if err != nil {
+		return PromoteAssessment{}, err
+	}
+	if files, err = among(files); err != nil || len(files) == 0 {
+		return PromoteAssessment{}, err
+	}
+	return s.assessMerge(ctx, chat, task, files, checkpointID)
+}
+
+// awaitingPromotion keeps the finished write results that wait to land. Shelved
+// changes stay unlanded on purpose.
+func awaitingPromotion(tasks []api.WorkerTask, shelved func(jobID string) bool) []api.WorkerTask {
+	return slices.DeleteFunc(slices.Clone(tasks), func(task api.WorkerTask) bool {
+		return task.Status != api.WorkerStatusComplete || task.MergeStatus != api.WorkerMergeStatusPending ||
+			!task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" || shelved(task.ID)
+	})
+}
+
+// openResults is the chat's results that have yet to land, with the files each
+// changes, read once however often they are compared.
+type openResults struct {
+	read  bool
+	tasks []api.WorkerTask
+	files map[string][]string
+}
+
+func (s *MergeService) openTasks(ctx context.Context, chat ChatResults) ([]api.WorkerTask, error) {
+	if chat.open != nil && chat.open.read {
+		return chat.open.tasks, nil
+	}
+	if s == nil || s.Sessions == nil {
+		return nil, nil
+	}
+	tasks, err := s.Sessions.ListPendingOverlayPromote(ctx, chat.SessionID)
+	if err == nil && chat.open != nil {
+		chat.open.read, chat.open.tasks = true, tasks
+	}
+	return tasks, err
+}
+
+// openFiles lists the files an open result changes.
+func (s *MergeService) openFiles(ctx context.Context, chat ChatResults, task *api.WorkerTask) ([]string, error) {
+	if chat.open != nil {
+		if files, ok := chat.open.files[task.ID]; ok {
+			return files, nil
+		}
+	}
+	files, err := s.jobPromoteFiles(ctx, chat, task)
+	if err == nil && chat.open != nil {
+		if chat.open.files == nil {
+			chat.open.files = map[string][]string{}
+		}
+		chat.open.files[task.ID] = files
+	}
+	return files, err
+}

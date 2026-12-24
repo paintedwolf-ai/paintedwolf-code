@@ -168,10 +168,6 @@ components:
         workers_omitted:
           type: integer
           minimum: 0
-        promote_paths:
-          type: array
-          items:
-            $ref: worker.yaml#/components/schemas/WorkerPromoteJobPathStatus
         overlay_merge_plan:
           x-go-pointer: true
           $ref: board.yaml#/components/schemas/OverlayMergePlan
@@ -556,7 +552,8 @@ components:
           items:
             type: string
             format: uuid
-        preview_stale:
+        merge_unknown:
+          description: The host could not work out how this result merges.
           type: boolean
     OverlayMergePlan:
       x-go-generate: true

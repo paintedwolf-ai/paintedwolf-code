@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/session"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
+	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
@@ -720,26 +721,14 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 
 		t1, _ := f.svcs.Queue.reads.Get("overlay-plan-1")
 		t2, _ := f.svcs.Queue.reads.Get("overlay-plan-2")
-		p1, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-plan-1", "summary", nil)
-		testutil.FailErr(t, "preview plan-1", err)
-		p2, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-plan-2", "summary", nil)
-		testutil.FailErr(t, "preview plan-2", err)
 
-		previews := map[string]overlayplan.PreviewSnapshot{
-			"overlay-plan-1": {Current: true, PromoteOrder: p1.PromoteOrder, PromoteAfter: p1.PromoteAfter, BlockedBy: p1.BlockedBy, CleanPaths: p1.CleanPaths},
-			"overlay-plan-2": {Current: true, PromoteOrder: p2.PromoteOrder, PromoteAfter: p2.PromoteAfter, BlockedBy: p2.BlockedBy, CleanPaths: p2.CleanPaths},
-		}
 		handleToJob := map[string]string{"r-plan-1": "overlay-plan-1", "r-plan-2": "overlay-plan-2"}
 		results := map[string]overlayplan.Result{
 			"overlay-plan-1": {WorkerID: "w-one", Worker: "w-one", Handle: "r-plan-1"},
 			"overlay-plan-2": {WorkerID: "w-two", Worker: "w-two", Handle: "r-plan-2"},
 		}
 		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, overlayplan.Sources{
-			Preview: func(jobID string) (overlayplan.PreviewSnapshot, bool) {
-				snap, ok := previews[jobID]
-				return snap, ok
-			},
-			Results: results,
+			Judge: f.judge(t, t1, t2), Results: results,
 		}).Wire()
 		if plan.PendingCount != 2 || len(plan.PromoteSequence) != 2 {
 			t.Fatalf("disjoint overlay_merge_plan = %+v, want 2 pending in promote_sequence", plan)
@@ -785,27 +774,17 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 		t2, _ := f.svcs.Queue.reads.Get("overlay-ov-2")
 		p1, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-ov-1", "summary", nil)
 		testutil.FailErr(t, "preview ov-1", err)
-		p2, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-ov-2", "summary", nil)
-		testutil.FailErr(t, "preview ov-2", err)
 		if p1.PromoteOrder != api.WorkerPromoteOrderCleanIfFirst || len(p1.BlockedBy) != 1 || p1.BlockedBy[0] != "r-ov-2" {
 			t.Fatalf("ov-1 preview order = (%q, blocked_by=%v), want clean_if_first blocked_by [r-ov-2]", p1.PromoteOrder, p1.BlockedBy)
 		}
 
-		previews := map[string]overlayplan.PreviewSnapshot{
-			"overlay-ov-1": {Current: true, PromoteOrder: p1.PromoteOrder, PromoteAfter: p1.PromoteAfter, BlockedBy: []string{"overlay-ov-2"}, CleanPaths: p1.CleanPaths},
-			"overlay-ov-2": {Current: true, PromoteOrder: p2.PromoteOrder, PromoteAfter: p2.PromoteAfter, BlockedBy: []string{"overlay-ov-1"}, CleanPaths: p2.CleanPaths},
-		}
 		handleToJob := map[string]string{"r-ov-1": "overlay-ov-1", "r-ov-2": "overlay-ov-2"}
 		results := map[string]overlayplan.Result{
 			"overlay-ov-1": {WorkerID: "w-ov-1", Worker: "w-ov-1", Handle: "r-ov-1"},
 			"overlay-ov-2": {WorkerID: "w-ov-2", Worker: "w-ov-2", Handle: "r-ov-2"},
 		}
 		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, overlayplan.Sources{
-			Preview: func(jobID string) (overlayplan.PreviewSnapshot, bool) {
-				snap, ok := previews[jobID]
-				return snap, ok
-			},
-			Results: results,
+			Judge: f.judge(t, t1, t2), Results: results,
 		}).Wire()
 		if plan.PendingCount != 2 || len(plan.PromoteSequence) != 2 {
 			t.Fatalf("overlapping overlay_merge_plan = %+v, want 2 pending in promote_sequence", plan)
@@ -849,4 +828,17 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 			t.Fatalf("primary tree after resolved sequence = %s, want %s", got, want)
 		}
 	})
+}
+
+// judge reads how the open results of one chat merge, as a plan does.
+func (f *overlaySQLFixture) judge(t *testing.T, tasks ...*api.WorkerTask) func(api.WorkerTask) (overlayplan.Judgement, error) {
+	t.Helper()
+	chat, err := f.merge.readResults(t.Context(), tasks[0])
+	testutil.FailErr(t, "read results", err)
+	open := promotionstate.OpenResults{SessionID: f.parent, Lineage: chat.Lineage, Shelved: func(string) bool { return false }, Files: promotionstate.AllFiles}
+	for _, task := range tasks {
+		open.Tasks = append(open.Tasks, *task)
+	}
+	judge := f.merge.Judge(open)
+	return func(task api.WorkerTask) (overlayplan.Judgement, error) { return judge(t.Context(), &task) }
 }

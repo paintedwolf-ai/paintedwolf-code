@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -108,7 +109,7 @@ func (p planned) gaps() (out []recordrelations.Incomplete) {
 }
 
 // plan reads the landing plan. A coordinator sees every entry, a worker its own.
-func (r reader) plan(ctx context.Context) (planned, error) {
+func (r reader) plan(ctx context.Context, files promotionstate.JudgedFiles) (planned, error) {
 	c, err := r.chat(ctx)
 	if err != nil || c.coordinator == "" {
 		return planned{}, err
@@ -126,7 +127,7 @@ func (r reader) plan(ctx context.Context) (planned, error) {
 	from.Results = func(ctx context.Context, sessionID string) (map[string]overlayplan.Result, error) {
 		return workerroster.Results(ctx, r.src.Workers(r.tx), sessionID)
 	}
-	plan, unread, err := r.src.Promotion.Plan(ctx, c.coordinator, tasks, from)
+	plan, unread, err := r.src.Promotion.Plan(ctx, c.coordinator, tasks, from, files)
 	if err != nil {
 		return planned{}, err
 	}
@@ -137,7 +138,7 @@ func (r reader) plan(ctx context.Context) (planned, error) {
 }
 
 func (r reader) overlayOverlaps(ctx context.Context, _ recordrelations.Request) (out []recordrelations.OverlayOverlapsRow, gaps []recordrelations.Incomplete, err error) {
-	plan, err := r.plan(ctx)
+	plan, err := r.plan(ctx, promotionstate.NoFiles)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -153,7 +154,7 @@ func (r reader) overlayOverlaps(ctx context.Context, _ recordrelations.Request) 
 }
 
 func (r reader) promotionOrder(ctx context.Context, req recordrelations.Request) (out []recordrelations.PromotionOrderRow, gaps []recordrelations.Incomplete, err error) {
-	plan, err := r.plan(ctx)
+	plan, err := r.plan(ctx, promotionstate.SharedFiles)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -164,7 +165,7 @@ func (r reader) promotionOrder(ctx context.Context, req recordrelations.Request)
 		}
 		row := recordrelations.PromotionOrderRow{
 			OverlayId: e.Handle, TaskId: stringPtr(e.JobID), OrderKind: stringPtr(string(e.Order)),
-			Promotable: flag(e.Promotable), Reason: stringPtr(string(e.Reason)), Preview: string(e.Preview),
+			Promotable: flag(e.Promotable), Reason: stringPtr(string(e.Reason)),
 		}
 		if e.Position > 0 {
 			position := int64(e.Position)
@@ -175,13 +176,16 @@ func (r reader) promotionOrder(ctx context.Context, req recordrelations.Request)
 				return nil, nil, err
 			}
 		}
+		if !r.judged(ctx, e) {
+			gaps = append(gaps, unlisted(e.Handle, 1))
+		}
 		out = append(out, row)
 	}
-	return out, plan.gaps(), nil
+	return out, append(gaps, plan.gaps()...), nil
 }
 
 func (r reader) overlayConflicts(ctx context.Context, req recordrelations.Request) (out []recordrelations.OverlayConflictsRow, gaps []recordrelations.Incomplete, err error) {
-	plan, err := r.plan(ctx)
+	plan, err := r.plan(ctx, promotionstate.AllFiles)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -202,8 +206,16 @@ func (r reader) overlayConflicts(ctx context.Context, req recordrelations.Reques
 	return out, gaps, nil
 }
 
-// conflicts is what a result's latest preview says of each path it changes. A
-// path the preview judged has a row even when the result's list lacks it.
+// judged reports whether the host could work out how a result merges.
+func (r reader) judged(ctx context.Context, e overlayplan.Entry) bool {
+	if e.Unjudged != nil {
+		slog.WarnContext(ctx, "judge how a result merges", "job_id", e.JobID, "error", e.Unjudged)
+	}
+	return e.Unjudged == nil
+}
+
+// conflicts is how each path a result changes merges now. A path that was
+// judged has a row even when the result's list lacks it.
 func (r reader) conflicts(ctx context.Context, e overlayplan.Entry) (out []recordrelations.OverlayConflictsRow, complete bool, err error) {
 	task, err := r.task(ctx, e.JobID)
 	if err != nil {
@@ -218,7 +230,7 @@ func (r reader) conflicts(ctx context.Context, e overlayplan.Entry) (out []recor
 	roots := r.src.Roots(ctx, task)
 	clean, cleanPlaced := rooted(roots, e.CleanPaths)
 	conflicting, conflictsPlaced := rooted(roots, e.ConflictPaths)
-	complete = complete && cleanPlaced && conflictsPlaced
+	complete = complete && cleanPlaced && conflictsPlaced && r.judged(ctx, e)
 	for _, p := range clean {
 		status[path{p.RootID, p.Rel}] = StatusClean
 	}
@@ -231,7 +243,7 @@ func (r reader) conflicts(ctx context.Context, e overlayplan.Entry) (out []recor
 	for _, p := range at {
 		out = append(out, recordrelations.OverlayConflictsRow{
 			OverlayId: e.Handle, RootId: p.root, Path: p.rel, Status: status[p],
-			Preview: string(e.Preview), PreviewId: stringPtr(e.PreviewID), Complete: flag(complete), RowUntrusted: true,
+			Complete: flag(complete), RowUntrusted: true,
 		})
 	}
 	return out, complete, nil

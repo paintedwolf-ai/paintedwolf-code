@@ -66,17 +66,7 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 
 	childManifest := chain[len(chain)-1]
 	effective := composeEffectiveStackedManifest(childManifest, chain, landedSet)
-	if err := saveManifestToCheckpointStore(c, effective); err != nil {
-		return nil, err
-	}
-
-	preview, err := req.Promoter.Preview(ctx, checkpoint.PreviewRequest{
-		CheckpointID:      effective.CheckpointID,
-		ExpectedWorkerID:  effective.WorkerID,
-		ExpectedTaskID:    effective.TaskID,
-		ExpectedProjectID: effective.ProjectID,
-		Resolutions:       req.Resolutions,
-	})
+	preview, err := req.Promoter.PreviewManifest(effective, req.Resolutions)
 	if err != nil {
 		return nil, err
 	}
@@ -100,6 +90,10 @@ func (c *Coordinator) PromoteStackedCheckpoint(ctx context.Context, req StackedP
 	}
 	plan, err := c.ResolveStackedPromotionPlan(ctx, req)
 	if err != nil {
+		return nil, errors.Join(err, req.Transaction.Rollback(context.WithoutCancel(ctx)))
+	}
+	// Applying reads the manifest from the store. A plan alone stores nothing.
+	if err := saveManifestToCheckpointStore(c, plan.EffectiveManifest); err != nil {
 		return nil, errors.Join(err, req.Transaction.Rollback(context.WithoutCancel(ctx)))
 	}
 	workerID := plan.EffectiveManifest.WorkerID

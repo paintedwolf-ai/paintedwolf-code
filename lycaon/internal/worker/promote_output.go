@@ -213,9 +213,8 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 		}
 	}
 	for _, update := range updates {
-		s.forgetPreview(sessionID, update.JobID)
+		s.reviews.replace(update.JobID, nil)
 	}
-	s.clearReconcilePaths(sessionID)
 	if err := s.teardownBranch(ctx, task); err != nil {
 		slog.WarnContext(ctx, "rejected overlay cleanup deferred", "overlay_id", overlayID, "err", err)
 	} else if s.Store != nil {

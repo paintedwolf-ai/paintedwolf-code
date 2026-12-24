@@ -81,7 +81,7 @@ func PulseFingerprint(snap api.BoardSnapshot, now time.Time) string {
 		OrientationDayKey(now),
 		WorkerPulseSig(WorkerTasksFromSnapshot(snap), now),
 		NamedWorkerPulseSig(NamedWorkersFromSnapshot(snap)),
-		PromotePathPulseSig(PromotePathsFromSnapshot(snap)),
+		FormatOverlayMergePlanLine(OverlayMergePlanFromSnapshot(snap)),
 		ScanPulseSig(snap.Scans),
 		StandingFlagsPulseSig(StandingFlagsFromSnapshot(snap)),
 		ReservationPulseSig(ReservationsFromSnapshot(snap)),
@@ -106,24 +106,6 @@ func NamedWorkerPulseSig(workers []api.BoardWorker) string {
 		parts = append(parts, fmt.Sprintf("omitted:%d", len(workers)-MaxOrientationWorkers))
 	}
 	return strings.Join(parts, ",")
-}
-
-// PromotePathPulseSig hashes cached promote path_status for inject dedup.
-func PromotePathPulseSig(rows []api.WorkerPromoteJobPathStatus) string {
-	if len(rows) == 0 {
-		return ""
-	}
-	parts := make([]string, 0, len(rows))
-	for _, job := range rows {
-		pathParts := make([]string, 0, len(job.Paths))
-		for _, p := range job.Paths {
-			pathParts = append(pathParts, fmt.Sprintf("%s:%s:%d", p.Path, p.Status, p.HunkCount))
-		}
-		sort.Strings(pathParts)
-		parts = append(parts, WorkerJobIDPrefix(job.WorkerID)+":"+strings.Join(pathParts, ","))
-	}
-	sort.Strings(parts)
-	return strings.Join(parts, ";")
 }
 
 // ScanPulseSig returns latest-scan id:status:findings or empty.

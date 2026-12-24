@@ -100,7 +100,7 @@ func newHost(t *testing.T) *host {
 	promotion := promotionstate.New()
 	h.merge = &worker.MergeService{
 		Queue: h.services.Tasks, Branches: branches, Store: h.services.Promotions, DataDir: data,
-		Workspace: manager, Projects: store, Lanes: lanes, Names: h.records, Sessions: h.services.Tasks, Reconcile: promotion,
+		Workspace: manager, Projects: store, Lanes: lanes, Names: h.records, Sessions: h.services.Tasks,
 	}
 	roots := func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
 		return worker.TaskRootRefs(ctx, task, store)
@@ -112,6 +112,7 @@ func newHost(t *testing.T) *host {
 			return session.StoredPaths(ctx, task, roots(ctx, task))
 		},
 	})
+	promotion.SetJudge(h.merge.Judge)
 	h.source = resultrelations.Sources{
 		Snapshot: func(ctx context.Context) (*sql.Tx, func(), error) {
 			tx, err := h.db.BeginReadTx(ctx)
@@ -407,7 +408,7 @@ func TestOverlayRelationsKeepRootsApartAndNeverPreview(t *testing.T) {
 
 	tasks, err := h.services.Tasks.ListBySession(t.Context(), "", coordinator)
 	testutil.FailErr(t, "list tasks", err)
-	plan, unread, err := h.source.Promotion.Plan(t.Context(), coordinator, tasks, h.source.Promotion.PlanSources())
+	plan, unread, err := h.source.Promotion.Plan(t.Context(), coordinator, tasks, h.source.Promotion.PlanSources(), promotionstate.SharedFiles)
 	testutil.FailErr(t, "plan", errors.Join(unread, err))
 	order := rows(t, h.readers(coordinator).PromotionOrder)
 	if len(order) != 3 || len(plan.Entries) != 3 {
@@ -424,36 +425,18 @@ func TestOverlayRelationsKeepRootsApartAndNeverPreview(t *testing.T) {
 		t.Fatalf("a worker reads %+v", mine)
 	}
 
-	conflicts := func(status string, preview overlayplan.PreviewState) *string {
+	conflicts := func(when, status string) {
 		t.Helper()
-		found := rows(t, h.readers(two.session).OverlayConflicts)
-		if len(found) != 1 || found[0].Status != status || found[0].Preview != string(preview) {
-			t.Fatalf("conflicts = %+v, want %s from a %s preview", found, status, preview)
+		if found := rows(t, h.readers(two.session).OverlayConflicts); len(found) != 1 || found[0].Status != status {
+			t.Fatalf("%s: conflicts = %+v, want %s", when, found, status)
 		}
-		if placed := rows(t, h.readers(two.session).PromotionOrder); len(placed) != 1 || placed[0].Preview != string(preview) || (placed[0].OrderKind != nil) != (preview == overlayplan.PreviewCurrent) {
-			t.Fatalf("promotion order = %+v from a %s preview", placed, preview)
-		}
-		return found[0].PreviewId
 	}
-	if id := conflicts(resultrelations.StatusUnknown, overlayplan.PreviewNeverComputed); id != nil {
-		t.Fatalf("no preview has id %s", *id)
-	}
-	conflicts(resultrelations.StatusUnknown, overlayplan.PreviewNeverComputed)
-	preview := func() {
-		t.Helper()
-		_, err := h.merge.PreviewForSession(t.Context(), coordinator, two.task.ID, "", nil)
-		testutil.FailErr(t, "preview", err)
-	}
-	preview()
-	first := conflicts(resultrelations.StatusClean, overlayplan.PreviewCurrent)
+	// Each look answers for the project as it is then.
+	conflicts("the project is unchanged", resultrelations.StatusClean)
 	write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
-	if again := conflicts(resultrelations.StatusUnknown, overlayplan.PreviewStale); first == nil || again == nil || *first != *again {
-		t.Fatalf("reading a stale preview ran another: %v then %v", first, again)
-	}
-	preview()
-	if second := conflicts(resultrelations.StatusConflict, overlayplan.PreviewCurrent); second == nil || *second == *first {
-		t.Fatalf("a new preview kept id %v", second)
-	}
+	conflicts("someone else changed it", resultrelations.StatusConflict)
+	write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main\n")
+	conflicts("the change was undone", resultrelations.StatusClean)
 }
 
 // A result whose stored changes are gone still names what its worker

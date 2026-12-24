@@ -89,7 +89,7 @@ type boardToolOverlayMergePlanEntry struct {
 	PromoteOrder         api.WorkerPromoteOrderKind `json:"promote_order,omitempty"`
 	PromoteAfter         []string                   `json:"promote_after,omitempty"`
 	BlockedBy            []string                   `json:"blocked_by,omitempty"`
-	PreviewStale         bool                       `json:"preview_stale,omitempty"`
+	MergeUnknown         bool                       `json:"merge_unknown,omitempty"`
 }
 
 func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardToolView {
@@ -188,7 +188,7 @@ func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardTo
 					PromoteOrder:         e.PromoteOrder,
 					PromoteAfter:         e.PromoteAfter,
 					BlockedBy:            e.BlockedBy,
-					PreviewStale:         e.PreviewStale,
+					MergeUnknown:         e.MergeUnknown,
 				})
 			}
 		}

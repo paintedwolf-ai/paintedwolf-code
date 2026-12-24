@@ -166,9 +166,9 @@ func TestEffectiveScopeTokensAcrossBoundaries(t *testing.T) {
 
 type reconcileWrites struct{ calls int }
 
-func (r *reconcileWrites) Allowed(sessionID, path string) bool {
+func (r *reconcileWrites) Allowed(_ context.Context, sessionID, _, path string) (bool, error) {
 	r.calls++
-	return sessionID == "session" && path == "merge/file.go"
+	return sessionID == "session" && path == "merge/file.go", nil
 }
 
 func TestCoordinatorScopeRequiresIndependentTurnPin(t *testing.T) {
