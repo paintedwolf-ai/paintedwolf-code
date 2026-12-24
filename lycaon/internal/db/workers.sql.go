@@ -630,19 +630,21 @@ func (q *Queries) GetWorkerDeliveredThrough(ctx context.Context, arg GetWorkerDe
 }
 
 const getWorkerJobBinding = `-- name: GetWorkerJobBinding :one
-SELECT COALESCE(parent_session_id, '') AS parent_session_id, COALESCE(child_session_id, '') AS child_session_id
+SELECT COALESCE(parent_session_id, '') AS parent_session_id, COALESCE(child_session_id, '') AS child_session_id,
+       COALESCE(workflow_run_id, '') AS workflow_run_id
 FROM worker_jobs WHERE id = ?
 `
 
 type GetWorkerJobBindingRow struct {
 	ParentSessionID string `json:"parent_session_id"`
 	ChildSessionID  string `json:"child_session_id"`
+	WorkflowRunID   string `json:"workflow_run_id"`
 }
 
 func (q *Queries) GetWorkerJobBinding(ctx context.Context, id string) (GetWorkerJobBindingRow, error) {
 	row := q.db.QueryRowContext(ctx, getWorkerJobBinding, id)
 	var i GetWorkerJobBindingRow
-	err := row.Scan(&i.ParentSessionID, &i.ChildSessionID)
+	err := row.Scan(&i.ParentSessionID, &i.ChildSessionID, &i.WorkflowRunID)
 	return i, err
 }
 
