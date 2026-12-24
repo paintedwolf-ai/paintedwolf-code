@@ -81,6 +81,26 @@ type CurrentActionReview struct {
 	Detection      *DetectionMatch
 	MatchedRules   []ApprovalRuleMatch
 	AgentPolicy    []AgentPolicyTarget
+	// Files are the files the card named and what it said happens to them.
+	Files []NativePathTarget
+}
+
+// ReviewedFiles returns the files an action names, each once and canonical.
+func ReviewedFiles(action ProposedAction) []NativePathTarget {
+	targets := action.Invocation.NativePathTargets
+	if targets == nil {
+		for _, path := range action.Invocation.Files {
+			targets = append(targets, NativePathTarget{Path: path})
+		}
+	}
+	var files []NativePathTarget
+	for _, target := range targets {
+		target.Path = pathgrant.Canonical(target.Path)
+		if !slices.Contains(files, target) {
+			files = append(files, target)
+		}
+	}
+	return files
 }
 
 // ActionKeyForCurrentReview returns the action identity for current-call review
@@ -148,6 +168,11 @@ func CurrentActionReviewCovers(
 	}
 	for _, match := range matchedRules {
 		if !slices.Contains(review.MatchedRules, match) {
+			return false
+		}
+	}
+	for _, file := range ReviewedFiles(action) {
+		if !slices.Contains(review.Files, file) {
 			return false
 		}
 	}

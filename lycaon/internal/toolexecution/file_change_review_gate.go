@@ -96,6 +96,13 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 			}
 			action.Mutations.FileChanges = append(action.Mutations.FileChanges, change.Preview)
 		}
+		// The tool call's receipt already matches this invocation, its arguments
+		// and its boundary. The changes are part of that action, so its approval
+		// holds for them as far as it named their files and reasons.
+		if review := tc.CurrentActionReview(args, confReq); review != nil {
+			review.ActionKey = hitl.ActionKeyForCurrentReview(action)
+			action.Invocation.CurrentActionReview = review
+		}
 		result, err := e.Approvals.approvalGate.Evaluate(ctx, action)
 		if err != nil {
 			return err
