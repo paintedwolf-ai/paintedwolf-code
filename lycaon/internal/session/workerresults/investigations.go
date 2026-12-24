@@ -2,6 +2,7 @@ package workerresults
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -17,15 +18,9 @@ type InvestigationReview struct {
 	ParentGeneration, ChildGeneration   int64
 }
 
-// InvestigationTasks reads the persisted task an investigation transfer names.
-type InvestigationTasks interface {
-	ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
-}
-
-// SetInvestigations wires reviewed investigation transfers and the task reads
-// that verify each one against durable worker state.
-func (m *Cards) SetInvestigations(tasks InvestigationTasks, assignments InvestigationAssignments) {
-	m.investigationTasks, m.investigations = tasks, assignments
+// SetInvestigations wires reviewed investigation transfers.
+func (m *Cards) SetInvestigations(assignments InvestigationAssignments) {
+	m.investigations = assignments
 }
 
 // InvestigationAssignments publishes and lists parent-reviewed transfers.
@@ -57,11 +52,14 @@ func (m *Cards) transferInvestigation(ctx context.Context, parentID string, r In
 	if m == nil || parentID == "" || r.JobID == "" || r.ChildSessionID == "" || r.Attempt <= 0 {
 		return denied, workspace.ErrUnavailable
 	}
-	if m.investigationTasks == nil || m.investigations == nil {
+	if m.tasks == nil || m.investigations == nil {
 		return denied, workspace.ErrUnavailable
 	}
-	task, ok, err := m.investigationTasks.ReadTask(ctx, r.JobID)
-	if err != nil || !ok || task == nil || task.ParentSessionID != parentID || task.ChildSessionID != r.ChildSessionID || task.Attempt != r.Attempt {
+	task, ok, err := m.tasks.ReadTask(ctx, r.JobID)
+	if err != nil {
+		return denied, fmt.Errorf("read worker job %s for its investigation: %w", r.JobID, err)
+	}
+	if !ok || task == nil || task.ParentSessionID != parentID || task.ChildSessionID != r.ChildSessionID || task.Attempt != r.Attempt {
 		return denied, workspace.ErrStale
 	}
 	a := workspace.Assignment{From: r.ParentKey, To: r.ChildKey, Input: r.ParentGeneration, Output: r.ChildGeneration, Table: r.Table, As: r.As}
