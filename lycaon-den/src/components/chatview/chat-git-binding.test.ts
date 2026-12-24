@@ -393,7 +393,7 @@ describe("chat Git binding", () => {
     const appStore = createAppStore();
     appStore.actions.setCurrentSession(catalogSession("session-1", project.id));
     appStore.actions.setGitRepos([repo], REPO_ID);
-    appStore.actions.setGitWorktreeTarget(project.id, "", REPO_ID, "wt-pin");
+    appStore.actions.setGitWorktreeTarget(project.id, "session-1", REPO_ID, "wt-pin");
     const reportError = vi.fn();
 
     const binding = bindingFor(client, appStore, reportError);
