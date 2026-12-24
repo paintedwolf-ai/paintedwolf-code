@@ -437,4 +437,3 @@ func (s *scanner) carries(table string, typ types.Type) bool {
 	}
 	return false
 }
-
