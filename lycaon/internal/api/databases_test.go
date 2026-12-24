@@ -49,7 +49,7 @@ func TestDatabaseWriteReviewRoute(t *testing.T) {
 	}
 	pending := func() wire.DatabasePlan {
 		t.Helper()
-		if _, err := exec(e.sessionID, "DELETE FROM todos", true); err == nil {
+		if _, err := exec(e.sessionID, "DELETE FROM tasks", true); err == nil {
 			t.Fatal("destructive statement ran without review")
 		}
 		plans := list().Plans
@@ -57,7 +57,7 @@ func TestDatabaseWriteReviewRoute(t *testing.T) {
 			t.Fatalf("plans = %+v, want one pending write", plans)
 		}
 		p := plans[0]
-		if p.Operation != "SQL" || p.State != "approval" || len(p.Impacts) != 1 || p.Impacts[0].Table != "todos" || p.Impacts[0].ExistingRows != 1 {
+		if p.Operation != "SQL" || p.State != "approval" || len(p.Impacts) != 1 || p.Impacts[0].Table != "tasks" || p.Impacts[0].ExistingRows != 1 {
 			t.Fatalf("pending plan = %+v", p)
 		}
 		return p
@@ -95,16 +95,16 @@ func TestDatabaseWriteReviewRoute(t *testing.T) {
 	if status, out := review(e.sessionID, decide(authorized, "authorize")); status != http.StatusOK || out.Plan.State != "Authorized one matching retry" || len(out.Plan.Impacts) != 1 {
 		t.Fatalf("authorize = %d %+v", status, out.Plan)
 	}
-	if _, err := exec(e.sessionID, "DELETE FROM todos", true); err != nil {
+	if _, err := exec(e.sessionID, "DELETE FROM tasks", true); err != nil {
 		t.Fatalf("authorized retry refused: %v", err)
 	}
-	if out, err := exec(e.sessionID, "SELECT count(*) FROM todos", false); err != nil || out != "0\n" {
+	if out, err := exec(e.sessionID, "SELECT count(*) FROM tasks", false); err != nil || out != "0\n" {
 		t.Fatalf("rows after authorized delete = %q, %v", out, err)
 	}
-	if _, err := exec(e.sessionID, "INSERT INTO todos VALUES(1)", false); err != nil {
+	if _, err := exec(e.sessionID, "INSERT INTO tasks VALUES(1)", false); err != nil {
 		t.Fatalf("reseed: %v", err)
 	}
-	if _, err := exec(e.sessionID, "DELETE FROM todos", true); err == nil {
+	if _, err := exec(e.sessionID, "DELETE FROM tasks", true); err == nil {
 		t.Fatal("one authorization admitted a second write")
 	}
 }
@@ -113,7 +113,7 @@ func TestDatabaseWriteReviewRoute(t *testing.T) {
 // the database, and never accepts a file with an export.
 func TestArchiveRouteRefusesUnboundTransfers(t *testing.T) {
 	e, root, _ := investigationFixture(t)
-	valid := wire.DatabaseArchiveRequest{RootID: root, Action: "export", Mode: "inspect", Generation: 1, Table: "todos", OperationID: "4f1c1c2e-8b55-4b8e-9f37-1b6c7f2a9d10"}
+	valid := wire.DatabaseArchiveRequest{RootID: root, Action: "export", Mode: "inspect", Generation: 1, Table: "tasks", OperationID: "4f1c1c2e-8b55-4b8e-9f37-1b6c7f2a9d10"}
 	send := func(body []byte) int {
 		t.Helper()
 		w := httptest.NewRecorder()

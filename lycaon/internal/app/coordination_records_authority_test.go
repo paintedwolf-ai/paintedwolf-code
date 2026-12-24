@@ -89,7 +89,7 @@ func TestCoordinationRecordsAuthorityWiringClosures(t *testing.T) {
 	boundary := sandbox.NewBoundary(sandbox.Config{}, nil)
 	boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
 		return []sandbox.ToolProfile{
-			{ID: "coordinator", Tools: map[string]bool{"task": true}, Records: recordrelations.Kinds},
+			{ID: "coordinator", Tools: map[string]bool{"task": true}, Records: recordrelations.Kinds()},
 			{ID: "no_coord", Tools: map[string]bool{"task": true}, Records: []recordrelations.Kind{recordrelations.SessionKind}},
 		}
 	})

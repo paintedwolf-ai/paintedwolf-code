@@ -111,6 +111,14 @@ func (s *mutableLaneState) Readiness(ctx context.Context, root string) (bool, bo
 	return s.inner.Readiness(ctx, root)
 }
 
+func (s *mutableLaneState) Origin(ctx context.Context, root string) (workspace.BranchOrigin, error) {
+	return s.inner.Origin(ctx, root)
+}
+
+func (s *mutableLaneState) Holds(ctx context.Context, root string, settled workspace.SettledCheckpoint) ([]string, error) {
+	return s.inner.Holds(ctx, root, settled)
+}
+
 type raceQualificationEnv struct {
 	sqlDB      *db.Store
 	primary    string
@@ -649,7 +657,7 @@ func TestPromotionRefreshFailureHoldAndClosedWorkerCallback(t *testing.T) {
 	testutil.FailErr(t, "latest prep before", err)
 	_, refreshed, err := e.lanes.Lanes.RefreshIdle(t.Context(), workerlane.Request{
 		Actor: e.coord, Op: workerrecords.Op{ID: "late-prep"}, WorkerID: w.ID,
-		Facts: workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded},
+		Facts: workerlane.Facts{Write: true, HasLane: true, LaneLanded: true, Generation: prepBefore.BindingGeneration},
 		Roots: e.roots, ActiveRootID: "root-id",
 	})
 	if err != nil || refreshed {
@@ -657,7 +665,7 @@ func TestPromotionRefreshFailureHoldAndClosedWorkerCallback(t *testing.T) {
 	}
 	_, admitErr := e.lanes.Lanes.Admit(t.Context(), workerlane.Request{
 		Actor: e.coord, Op: workerrecords.Op{ID: "late-admit"}, WorkerID: w.ID,
-		Facts: workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded},
+		Facts: workerlane.Facts{Write: true, HasLane: true, LaneLanded: true, Generation: prepBefore.BindingGeneration},
 		Roots: e.roots, ActiveRootID: "root-id",
 	})
 	if !errors.Is(admitErr, workerlane.ErrClosed) {

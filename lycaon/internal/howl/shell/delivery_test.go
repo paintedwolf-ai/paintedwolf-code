@@ -74,7 +74,7 @@ func TestPublicationOwnsClaimOutput(t *testing.T) {
 func TestCompetingClaims(t *testing.T) {
 	h := fixtureHost(t)
 	ctx := t.Context()
-	invoke(t, h, "seed", 0, "", mainPath, "BEGIN;CREATE TABLE todos(id INTEGER PRIMARY KEY,owner TEXT);INSERT INTO todos VALUES(99,NULL);COMMIT")
+	invoke(t, h, "seed", 0, "", mainPath, "BEGIN;CREATE TABLE tasks(id INTEGER PRIMARY KEY,owner TEXT);INSERT INTO tasks VALUES(99,NULL);COMMIT")
 	open := func(id string, out *bytes.Buffer) *session {
 		t.Helper()
 		s, err := openWorkspace(ctx, Invocation{Broker: h, Budget: h, OperationID: id, Stdout: out, Stderr: io.Discard, AdmitWrite: func(context.Context, Write) error { return nil }}, mainPath, false)
@@ -94,7 +94,7 @@ func TestCompetingClaims(t *testing.T) {
 		t.Fatal("different bases")
 	}
 	claim := func(id string) string {
-		return "UPDATE todos SET owner='" + id + "' WHERE owner IS NULL RETURNING id,owner;"
+		return "UPDATE tasks SET owner='" + id + "' WHERE owner IS NULL RETURNING id,owner;"
 	}
 	if err := winner.script(ctx, strings.NewReader("BEGIN;"+claim("a"))); err != nil || a.Len() != 0 {
 		t.Fatalf("premature claim %q %v", a.String(), err)
@@ -108,7 +108,7 @@ func TestCompetingClaims(t *testing.T) {
 	if receipt := winner.result.Commits[0]; !receipt.AffectedKnown || receipt.Affected != 1 || receipt.Generation != 2 {
 		t.Fatal(receipt)
 	}
-	retry := invoke(t, h, "b-retry", 0, "0\na\n", mainPath, claim("b")+" SELECT changes(); SELECT owner FROM todos;")
+	retry := invoke(t, h, "b-retry", 0, "0\na\n", mainPath, claim("b")+" SELECT changes(); SELECT owner FROM tasks;")
 	if len(retry.Commits) != 1 || !retry.Commits[0].AffectedKnown || retry.Commits[0].Affected != 0 || retry.Commits[0].Generation != 3 {
 		t.Fatal(retry)
 	}

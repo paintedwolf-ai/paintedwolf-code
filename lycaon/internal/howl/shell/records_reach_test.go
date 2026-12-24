@@ -988,9 +988,9 @@ func TestCoordinationReadFailureReportsAndEmitsNoFallback(t *testing.T) {
 	storeErr := errors.New("worker_rounds store unavailable")
 	var readCalls int
 	readers := &recordrelations.Readers{
-		WorkerRounds: func(context.Context, recordrelations.Request) ([]recordrelations.WorkerRoundsRow, error) {
+		WorkerRounds: func(context.Context, recordrelations.Request) ([]recordrelations.WorkerRoundsRow, []recordrelations.Incomplete, error) {
 			readCalls++
-			return nil, storeErr
+			return nil, nil, storeErr
 		},
 	}
 	reach := recordrelations.Reach{

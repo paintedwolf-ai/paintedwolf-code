@@ -356,27 +356,34 @@ func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) erro
 			continue
 		}
 		clean := filepath.Clean(tree.Root)
-		branchClaimsMu.Lock()
-		if _, known := branchClaimStates[clean]; !known {
-			meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean))
-			if err != nil {
-				branchClaimsMu.Unlock()
-				slog.WarnContext(ctx, "materialized branch metadata unreadable", "job_id", tree.JobID, "err", err)
-				continue
-			}
-			root, jobID := clean, tree.JobID
-			branchClaimStates[clean] = branchClaimRecord{
-				state: snapshotFromJobMeta(clean, meta),
-				reopen: func(c context.Context) (*branchLayeredView, error) {
-					return m.reopenMaterializedBranch(c, root, jobID)
-				},
-			}
+		if err := m.offerMaterializedBranch(clean); err != nil {
+			slog.WarnContext(ctx, "materialized branch metadata unreadable", "job_id", tree.JobID, "err", err)
+			continue
 		}
-		branchClaimsMu.Unlock()
 		if err := m.republishLostCheckpoint(ctx, clean); err != nil {
 			slog.WarnContext(ctx, "republish materialized checkpoint", "job_id", tree.JobID, "err", err)
 			return err
 		}
+	}
+	return nil
+}
+
+// offerMaterializedBranch lets the next capture of a materialized branch with no live view reopen it.
+func (m *Manager) offerMaterializedBranch(root string) error {
+	branchClaimsMu.Lock()
+	defer branchClaimsMu.Unlock()
+	if _, known := branchClaimStates[root]; known {
+		return nil
+	}
+	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+	if err != nil {
+		return err
+	}
+	branchClaimStates[root] = branchClaimRecord{
+		state: snapshotFromJobMeta(root, meta),
+		reopen: func(c context.Context) (*branchLayeredView, error) {
+			return m.reopenMaterializedBranch(c, root, jobIDForBranch(root))
+		},
 	}
 	return nil
 }

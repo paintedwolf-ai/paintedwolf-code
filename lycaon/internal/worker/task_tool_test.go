@@ -304,7 +304,7 @@ func newCoordinationGateHarness(t *testing.T) *coordinationGateHarness {
 			workerRecords = []recordrelations.Kind{recordrelations.SessionKind, recordrelations.CoordinationKind}
 		}
 		return []sandbox.ToolProfile{
-			{ID: "coordinator", Tools: map[string]bool{"task": true, "instruct_worker": true}, Records: recordrelations.Kinds},
+			{ID: "coordinator", Tools: map[string]bool{"task": true, "instruct_worker": true}, Records: recordrelations.Kinds()},
 			{ID: "coord_no_records", Tools: map[string]bool{"task": true, "instruct_worker": true}, Records: []recordrelations.Kind{recordrelations.SessionKind}},
 			{ID: "explore_readonly", Tools: map[string]bool{"command": true}, Records: workerRecords},
 		}
@@ -467,7 +467,7 @@ func TestTaskAndInstructWorkerRefusedUnderCoordinationDenyRuleAndProfileOmission
 	if len(running) != 1 {
 		t.Fatalf("running tasks after deny rule = %d, want 1 untouched running round", len(running))
 	}
-	msgs, err := h.records.History(ctx, coordActor, wRec.ID, 0, 100)
+	msgs, err := h.records.Messages.History(ctx, coordActor, wRec.ID, 0, 100)
 	testutil.FailErr(t, "list worker messages", err)
 	foundWorkerMsg := false
 	for _, m := range msgs {

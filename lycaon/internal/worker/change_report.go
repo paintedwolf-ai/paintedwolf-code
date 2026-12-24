@@ -43,6 +43,14 @@ func cancellationResultForJob(ctx context.Context, tasks WorkerTasks, jobID stri
 	return &result
 }
 
+// reportedPaths are the paths a worker was given, which its change summary groups by.
+func reportedPaths(task *api.WorkerTask) []string {
+	if paths := task.EffectiveScope().Paths; len(paths) > 0 {
+		return paths
+	}
+	return task.Files
+}
+
 // BuildChangeReport compiles a worker's host-observed changes.
 func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeReportDeps) api.WorkerChangeReport {
 	var childMessages []api.Message
@@ -53,16 +61,10 @@ func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeRepo
 	}
 	revision, rootDigest := invocation.SourceRevisionForRoot(task.WorkspaceRoot)
 	entries, inspectErr := session.InspectOverlayChangedEntries(ctx, &task, nil, "")
-	var suggested []string
-	if paths := task.EffectiveScope().Paths; len(paths) > 0 {
-		suggested = paths
-	} else {
-		suggested = task.Files
-	}
 	proof, summaryErr := workercompletion.BuildWorkerCompletionProofWithEntries(
 		childMessages,
 		entries,
-		suggested,
+		reportedPaths(&task),
 		workercompletion.SourceRevision{Revision: revision, RootDigest: rootDigest},
 	)
 	if summaryErr != nil {

@@ -603,7 +603,6 @@ var (
 	KeyRecordsRead                              = NewFactKey[[]string]("paintedwolf.records_read", oarcore.TypeListString)
 	KeyRecordsReader                            = NewFactKey[string]("paintedwolf.records_reader", oarcore.TypeString)
 	KeyRecordsRequired                          = NewFactKey[string]("paintedwolf.records_required", oarcore.TypeString)
-	KeyRecordsReservedName                      = NewFactKey[string]("paintedwolf.records_reserved_name", oarcore.TypeString)
 	KeyRecordsSaveTarget                        = NewFactKey[string]("paintedwolf.records_save_target", oarcore.TypeString)
 	KeyRecordsScope                             = NewFactKey[string]("paintedwolf.records_scope", oarcore.TypeString)
 	KeyRecordsWriteTarget                       = NewFactKey[string]("paintedwolf.records_write_target", oarcore.TypeString)

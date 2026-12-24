@@ -344,7 +344,9 @@ func TestStopRemovesTheWorkersQuestion(t *testing.T) {
 func TestSettledRoundsEventsPrecedeTheNextRound(t *testing.T) {
 	f := newSettlementFixture(t, 4)
 	f.startReadRound(t)
-	f.instruct(t, "carry-on", "do this next")
+	f.requestStop(t)
+	f.fence(t)
+	f.instruct(t, "after-stop", "do this next")
 	f.settleStopped(t)
 
 	marks := func(jobID string) (started, settled int64) {
