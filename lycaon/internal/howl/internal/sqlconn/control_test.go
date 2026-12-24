@@ -228,3 +228,17 @@ func TestMeterStopsAtItsDeadline(t *testing.T) {
 		checkUnmetered(t, c)
 	})
 }
+
+// A limit that passes while the work completes does not turn it into a failure:
+// its effects are there.
+func TestMeterKeepsFinishedWork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := connection(t, sqlite.NewPrivateDriver())
+		testutil.FailErr(t, "finished work", Meter(t.Context(), c, StatementDeadline, func(ctx context.Context) error {
+			_, err := c.ExecContext(ctx, "BEGIN")
+			<-ctx.Done()
+			return err
+		}))
+		checkUnmetered(t, c)
+	})
+}
