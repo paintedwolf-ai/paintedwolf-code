@@ -184,7 +184,6 @@ var unboundImports = map[string][]string{
 	"scheme":     {"module", "wildcard"},
 	"solidity":   {"module", "wildcard"},
 	"swift":      {"module", "wildcard"},
-	"vue":        {"module", "named"},
 }
 
 // ImportReason is the registry reason for imports in a grammar whose
@@ -192,6 +191,9 @@ var unboundImports = map[string][]string{
 func ImportReason(forms []string) string {
 	return "unbound import forms: " + strings.Join(forms, " ")
 }
+
+// packagedLanguages are those whose package manifests the graph reads.
+const packagedLanguages = "go javascript typescript vue rust cairo"
 
 // Every observable capability and coverage fallback comes from this registry.
 func capability(lang, rel string) (string, string, string) {
@@ -206,12 +208,6 @@ func capability(lang, rel string) (string, string, string) {
 // enumeration alone, before unbound import forms are counted.
 func enumerated(lang, rel string) (string, string, string) {
 	d := providers[lang]
-	if rel == packageRelation {
-		if p, ok := packageProviders[lang]; ok {
-			return p.construct, relation.SupportPartial, p.scope
-		}
-		return "package_identity", relation.SupportPartial, "no package evidence provider"
-	}
 	if rel == "nodes" {
 		return "syntax", relation.SupportSupported, ""
 	}
@@ -223,6 +219,15 @@ func enumerated(lang, rel string) (string, string, string) {
 	}
 	if d.labelEdits() && rel == "imports" {
 		return d.construct, relation.SupportInapplicable, "no imports"
+	}
+	if has("packages exports", rel) {
+		switch {
+		case has(packagedLanguages, lang):
+			return "package_manifest", relation.SupportSupported, ""
+		case d.scope == structural:
+			return "package_manifest", relation.SupportInapplicable, "no packages of its own"
+		}
+		return "package_manifest", relation.SupportPartial, "package manifests are not read"
 	}
 	if d.scope == structural && has("calls unresolved_calls call_candidates parameters arguments returns", rel) {
 		return d.construct, relation.SupportInapplicable, "no ordinary callable model"
@@ -254,6 +259,9 @@ func (a *analysis) recordScope(file File, root Node, id string, direct, directIm
 }
 
 func (a *analysis) recordScopeFor(file File, rel string, root Node, id string, direct bool) {
+	if rel == "packages" {
+		return
+	}
 	if direct && has("definitions calls imports unresolved_calls call_candidates", rel) {
 		return
 	}

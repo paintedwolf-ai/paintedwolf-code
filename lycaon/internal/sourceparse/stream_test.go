@@ -42,7 +42,7 @@ func TestStreamedCallsRebindImports(t *testing.T) {
 		w[step.path] = step.text
 		var relinked uint64
 		for repeat := range 2 {
-			files, err := w.Files(t.Context())
+			files, err := w.Files(t.Context(), graph.ReadsPath)
 			testutil.FailErr(t, "work oracle inventory", err)
 			var input, syntax, parses uint64
 			for _, file := range files {

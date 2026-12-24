@@ -119,6 +119,31 @@ share their names. Two languages differ on purpose: notes show the calls in HTML
 scripts and the database does not, and the database lists PromQL functions while
 notes do not, since PromQL cannot declare one.
 
+## What an import refers to
+
+The workspace database binds a call in one file to a declaration in another
+through the import between them. Each language has one rule for that, in
+[`sourcegraph/graph`](../lycaon/internal/sourcegraph/graph). The rule reads the
+files that the language's own tools read, and never guesses from the name of a
+folder. A manifest that cannot be read is reported in `coverage`, and the
+imports that it decides stay open.
+
+| Languages | What decides the module | What is not followed |
+|-----------|-------------------------|----------------------|
+| Go | `go.mod`, `go.work`, local `replace`, `vendor`, `internal`, and the package clause | Build tags; packages outside the project |
+| JavaScript, TypeScript, Vue | The relative path; `package.json` with `exports`, `imports` and workspaces; `tsconfig.json` and `jsconfig.json`; `require` and `module.exports` | Installed packages; aliases in the configuration of a bundler |
+| Rust, Cairo | The crate and its module path; `Cargo.toml` or `Scarb.toml` with path and workspace dependencies; `pub use` | Names that a private `use a::*` brings in; `#[path]`; the crate path of a `#[macro_export]` macro |
+| Python | The package layout with `__init__.py`, relative imports, and names that a module imports itself | `sys.path`, import roots set in `pyproject.toml`, `import *` |
+| Dart | The relative path; `pubspec.yaml` with path dependencies and workspaces; `export` | An import without `show` or `as`; `export … hide` |
+| Swift | The target directory of a Swift package | Targets with a `path` of their own; Xcode projects |
+| Java, Kotlin, Groovy, Scala, C#, C++, PHP, Hack, Perl, Julia, Elixir, Clojure, Common Lisp, Scheme, Move | The package, namespace or module that the source declares | Whether the build of the calling project includes the declaring one. Two declarations of one name stay open |
+| Solidity | The relative path | Remappings |
+| Bash, C, Circom, Jsonnet, Lua, OCaml, PowerShell, QL, R, Ruby | Nothing: files are not linked through their imports | Every import; calls bind within a file only |
+
+`capabilities` in the database names the import forms that bind no names, per
+language. `packages` and `exports` have rows for the first three lines of the
+table.
+
 ## Which files the workspace database reads
 
 A listing takes the files that are neither hidden nor ignored and whose name or

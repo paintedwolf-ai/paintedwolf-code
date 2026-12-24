@@ -77,7 +77,7 @@ func TestDatabaseViewPrefixAndPathBeyondFileCap(t *testing.T) {
 			return origCapture(ctx, path)
 		}
 
-		underFirst, err := viewBefore.FilesUnder(ctx, "c/")
+		underFirst, err := viewBefore.FilesUnder(ctx, graph.ReadsPath, "c/")
 		testutil.FailErr(t, "FilesUnder before full listing", err)
 		if got := sortedFilePaths(underFirst); !slices.Equal(got, wantC) {
 			t.Fatalf("FilesUnder(c/) before full listing = %v, want %v", got, wantC)
@@ -88,12 +88,12 @@ func TestDatabaseViewPrefixAndPathBeyondFileCap(t *testing.T) {
 			}
 		}
 
-		full, err := viewBefore.Files(ctx)
+		full, err := viewBefore.Files(ctx, graph.ReadsPath)
 		if !errors.Is(err, graph.ErrInventoryPartial) || len(full) != capN {
 			t.Fatalf("Files() = (%d files, %v), want (%d, ErrInventoryPartial)", len(full), err, capN)
 		}
 
-		underAgain, err := viewBefore.FilesUnder(ctx, "C/")
+		underAgain, err := viewBefore.FilesUnder(ctx, graph.ReadsPath, "C/")
 		testutil.FailErr(t, "FilesUnder cached case-folded", err)
 		if !slices.Equal(sortGraphFiles(underAgain), sortGraphFiles(underFirst)) {
 			t.Fatalf("cached FilesUnder(C/) diverged from FilesUnder(c/)")
@@ -101,11 +101,11 @@ func TestDatabaseViewPrefixAndPathBeyondFileCap(t *testing.T) {
 
 		viewAfter, _, _ := scopedSource(t, root, tc)
 		viewAfter.MaxFiles = capN
-		fullAfter, err := viewAfter.Files(ctx)
+		fullAfter, err := viewAfter.Files(ctx, graph.ReadsPath)
 		if !errors.Is(err, graph.ErrInventoryPartial) || len(fullAfter) != capN {
 			t.Fatalf("viewAfter.Files() = (%d files, %v), want (%d, ErrInventoryPartial)", len(fullAfter), err, capN)
 		}
-		underAfter, err := viewAfter.FilesUnder(ctx, "c/")
+		underAfter, err := viewAfter.FilesUnder(ctx, graph.ReadsPath, "c/")
 		testutil.FailErr(t, "FilesUnder after partial full listing", err)
 		if !slices.Equal(sortGraphFiles(underAfter), sortGraphFiles(underFirst)) {
 			t.Fatalf("FilesUnder(c/) after full listing = %v, want %v", sortedFilePaths(underAfter), wantC)
@@ -113,11 +113,11 @@ func TestDatabaseViewPrefixAndPathBeyondFileCap(t *testing.T) {
 
 		viewPath, _, _ := scopedSource(t, root, tc)
 		viewPath.MaxFiles = capN
-		if _, err := viewPath.Files(ctx); !errors.Is(err, graph.ErrInventoryPartial) {
+		if _, err := viewPath.Files(ctx, graph.ReadsPath); !errors.Is(err, graph.ErrInventoryPartial) {
 			t.Fatalf("viewPath.Files() err = %v, want ErrInventoryPartial", err)
 		}
 		target := "c/02.py"
-		exact, err := viewPath.FilesAt(ctx, target)
+		exact, err := viewPath.FilesAt(ctx, graph.ReadsPath, target)
 		testutil.FailErr(t, "FilesAt beyond cap after partial full listing", err)
 		if len(exact) != 1 || exact[0].Path != target {
 			t.Fatalf("FilesAt(%q) = %+v, want single %s", target, exact, target)
@@ -146,18 +146,18 @@ func TestDatabaseViewPrefixAndPathBeyondFileCap(t *testing.T) {
 		v, _, _ := scopedSource(t, capRoot, tcCap)
 		v.MaxFiles = capN
 
-		exactFiles, err := v.FilesUnder(ctx, "exact/")
+		exactFiles, err := v.FilesUnder(ctx, graph.ReadsPath, "exact/")
 		testutil.FailErr(t, "FilesUnder exact cap", err)
 		if len(exactFiles) != capN {
 			t.Fatalf("FilesUnder(exact/) = %d files, want %d", len(exactFiles), capN)
 		}
 
-		overFiles, err := v.FilesUnder(ctx, "over/")
+		overFiles, err := v.FilesUnder(ctx, graph.ReadsPath, "over/")
 		if !errors.Is(err, graph.ErrInventoryPartial) || len(overFiles) != capN {
 			t.Fatalf("FilesUnder(over/) = (%d files, %v), want (%d, ErrInventoryPartial)", len(overFiles), err, capN)
 		}
 
-		draftOverFiles, err := v.FilesUnder(ctx, "draftover/")
+		draftOverFiles, err := v.FilesUnder(ctx, graph.ReadsPath, "draftover/")
 		if !errors.Is(err, graph.ErrInventoryPartial) || len(draftOverFiles) != capN {
 			t.Fatalf("FilesUnder(draftover/) = (%d files, %v), want (%d, ErrInventoryPartial)", len(draftOverFiles), err, capN)
 		}
@@ -180,7 +180,7 @@ func TestDatabaseViewPrefixAndPathBeyondFileCap(t *testing.T) {
 			}
 			return origFilter == nil || origFilter(rel, dir)
 		}
-		files, err := v.FilesUnder(ctx, "src/")
+		files, err := v.FilesUnder(ctx, graph.ReadsPath, "src/")
 		testutil.FailErr(t, "FilesUnder(src/)", err)
 		if got := sortedFilePaths(files); !slices.Equal(got, []string{"src/a.py", "src/sub/b.py"}) {
 			t.Fatalf("FilesUnder(src/) = %v", got)
@@ -243,7 +243,7 @@ func TestDatabaseViewPrefixMatchesSQLPrefixSemantics(t *testing.T) {
 	}
 
 	oracleView := newView()
-	fullFiles, err := oracleView.Files(ctx)
+	fullFiles, err := oracleView.Files(ctx, graph.ReadsPath)
 	testutil.FailErr(t, "full oracle listing", err)
 	fullFiles = sortGraphFiles(fullFiles)
 
@@ -278,13 +278,13 @@ func TestDatabaseViewPrefixMatchesSQLPrefixSemantics(t *testing.T) {
 			// Verify both on a cold view (direct prefix scan) and on a view
 			// where full listing already completed.
 			coldView := newView()
-			gotCold, err := coldView.FilesUnder(ctx, prefix)
+			gotCold, err := coldView.FilesUnder(ctx, graph.ReadsPath, prefix)
 			testutil.FailErr(t, "cold FilesUnder", err)
 			if !slices.Equal(sortGraphFiles(gotCold), want) {
 				t.Fatalf("cold FilesUnder(%q) = %v, want %v", prefix, sortedFilePaths(gotCold), sortedFilePaths(want))
 			}
 
-			warmGot, err := oracleView.FilesUnder(ctx, prefix)
+			warmGot, err := oracleView.FilesUnder(ctx, graph.ReadsPath, prefix)
 			testutil.FailErr(t, "warm FilesUnder", err)
 			if !slices.Equal(sortGraphFiles(warmGot), want) {
 				t.Fatalf("warm FilesUnder(%q) = %v, want %v", prefix, sortedFilePaths(warmGot), sortedFilePaths(want))

@@ -97,7 +97,7 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 	s.dropSubset()
 	s.dropLive()
 	s.dropIndex()
-	before := NewSourceWithBudget(s.cache, overlay{View: s.view, files: s.inventory}, s.parser, s.transient)
+	before := NewSourceWithBudget(s.cache, overlay{View: s.view, files: s.listed}, s.parser, s.transient)
 	defer func() { _ = before.Close() }()
 	required := []string{"calls", "imports"}
 	for _, f := range s.inventory {
@@ -141,7 +141,7 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 	slices.SortFunc(q.hunks, func(a, b relation.Hunk) int {
 		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Start, b.Start))
 	})
-	staged := overlay{View: s.view, files: slices.Clone(before.inventory), content: map[string]string{}}
+	staged := overlay{View: s.view, files: slices.Clone(before.listed), content: map[string]string{}}
 	if !staged.apply(before.live, q.hunks) {
 		return refusal("overlapping_or_stale")
 	}
@@ -210,7 +210,7 @@ type overlay struct {
 	content map[string]string
 }
 
-func (o overlay) Files(context.Context) ([]File, error) {
+func (o overlay) Files(_ context.Context, _ Reads) ([]File, error) {
 	if o.partial {
 		return o.files, ErrInventoryPartial
 	}

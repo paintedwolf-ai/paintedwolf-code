@@ -10,9 +10,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/sourceparse/testdata/grammar"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -34,6 +36,8 @@ type routeFixture struct {
 	unrelatedCaller string
 	duplicate       workspace // second file claiming the same module name (A15 control)
 }
+
+var goManifest = grammar.Manifests["go"].Text
 
 var originRouteFixtures = []routeFixture{
 	{
@@ -191,30 +195,33 @@ var originRouteFixtures = []routeFixture{
 		route:           "module_import",
 		lang:            "go",
 		scoped:          true,
-		ambiguousReason: "ambiguous_import",
-		expectedSet:     "example.b",
-		declaringFile:   "example/b/lib.go",
+		ambiguousReason: "ambiguous_target",
+		expectedSet:     "b",
+		declaringFile:   "b/lib.go",
 		callerFile:      "m.go",
 		malformedDecl:   "package b\nfunc F( {\n",
 		files: workspace{
-			"example/b/lib.go": "package b\nfunc F() int { return 1 }\n",
-			"m.go":             "package m\nimport \"example/b\"\nfunc g() int { return b.F() }\n",
+			"go.mod":   goManifest,
+			"b/lib.go": "package b\nfunc F() int { return 1 }\n",
+			"m.go":     "package m\nimport \"example/b\"\nfunc g() int { return b.F() }\n",
 		},
 		aliasFiles: workspace{
-			"example/b/lib.go": "package b\nfunc F() int { return 1 }\n",
-			"m.go":             "package m\nimport alias \"example/b\"\nfunc g() int { return alias.F() }\n",
+			"go.mod":   goManifest,
+			"b/lib.go": "package b\nfunc F() int { return 1 }\n",
+			"m.go":     "package m\nimport alias \"example/b\"\nfunc g() int { return alias.F() }\n",
 		},
 		nonExportFiles: workspace{
-			"example/b/lib.go": "package b\nfunc f() int { return 1 }\n",
-			"m.go":             "package m\nimport b \"example/b\"\nfunc g() int { return b.f() }\n",
+			"go.mod":   goManifest,
+			"b/lib.go": "package b\nfunc f() int { return 1 }\n",
+			"m.go":     "package m\nimport b \"example/b\"\nfunc g() int { return b.f() }\n",
 		},
 		unrelated: workspace{
-			"example/u/lib.go": "package u\nfunc U() int { return 2 }\n",
-			"v.go":             "package v\nimport u \"example/u\"\nfunc w() int { return u.U() }\n",
+			"u/lib.go": "package u\nfunc U() int { return 2 }\n",
+			"v.go":     "package v\nimport u \"example/u\"\nfunc w() int { return u.U() }\n",
 		},
 		unrelatedCaller: "v.go",
 		duplicate: workspace{
-			"example/b/extra.go": "package b\nfunc F() int { return 2 }\n",
+			"b/extra.go": "package b\nfunc F() int { return 2 }\n",
 		},
 	},
 	{
@@ -765,8 +772,8 @@ type cappedInventoryView struct {
 	cap int
 }
 
-func (c cappedInventoryView) Files(ctx context.Context) ([]graph.File, error) {
-	files, err := c.workspace.Files(ctx)
+func (c cappedInventoryView) Files(ctx context.Context, reads graph.Reads) ([]graph.File, error) {
+	files, err := c.workspace.Files(ctx, reads)
 	if err != nil {
 		return nil, err
 	}
@@ -809,7 +816,11 @@ func (b *targetedBudget) Reserve(_ context.Context, _ string, n int64) (func(), 
 	return func() {}, nil
 }
 
-func parseBudgetBytes(size int64) int64 {
+// readBudgetBytes is the reservation that reading one file takes.
+func readBudgetBytes(name string, size int64) int64 {
+	if filekind.LanguageForPath(name) == "" {
+		return 4096 + 48*size
+	}
 	const nodeBatch = 1024
 	const nodeBytes = 160
 	nodes := min(graph.MaxNodes, (int(size)/(2*nodeBatch)+1)*nodeBatch)
@@ -830,7 +841,7 @@ func padUniqueSize(w workspace, target string) (workspace, int64) {
 	if need > 0 {
 		out[target] = out[target] + "\n" + strings.Repeat(" ", need)
 	}
-	return out, parseBudgetBytes(int64(len(out[target])))
+	return out, readBudgetBytes(target, int64(len(out[target])))
 }
 
 type visibilityView struct {
@@ -1088,7 +1099,7 @@ func TestParameterShapeNarrowingAndCrossFileStatus(t *testing.T) {
 			secondOrder: workspace{"a.swift": "func f(other x: Int) -> Int { x }\nfunc f(label x: Int) -> Int { x }\nfunc g() -> Int { f(label: 1) }\n"},
 			secondLine:  2,
 			ambiguous:   workspace{"a.swift": "func f(label x: Int) -> Int { x }\nfunc f(label y: Int) -> Int { y }\nfunc g() -> Int { f(label: 1) }\n"},
-			crossFile:   workspace{"B/b.swift": "public func f(label x: Int) -> Int { x }\n", "m.swift": "import B\nfunc g() -> Int { B.f(label: 1) }\n"},
+			crossFile:   workspace{"Package.swift": "import PackageDescription\n", "Sources/B/b.swift": "public func f(label x: Int) -> Int { x }\n", "m.swift": "import B\nfunc g() -> Int { B.f(label: 1) }\n"},
 		},
 		{
 			lang:        "cpp",

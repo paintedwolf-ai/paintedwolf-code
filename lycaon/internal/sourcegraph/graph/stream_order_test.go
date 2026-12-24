@@ -220,7 +220,7 @@ type historyLease struct {
 	base *lease
 }
 
-func (l *historyLease) Base(context.Context) (View, error) { return l.base, nil }
+func (l *historyLease) Base(_ context.Context, _ Reads) (View, error) { return l.base, nil }
 
 // Whatever a source keeps from earlier queries, and whichever they were, the
 // next query answers as it would have alone, with room for any number of files.

@@ -115,17 +115,21 @@ type SummaryBindOut struct {
 // SummarizeAndBindForTest exercises Cache.readSummary + summaryView + bindDeferred
 // directly for any language without enabling production non-Python streaming.
 func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Parser) (SummaryBindOut, error) {
-	files, err := view.Files(ctx)
+	files, err := view.Files(ctx, ReadsPath)
 	if err != nil {
 		return SummaryBindOut{}, err
 	}
 	sorted := slices.Clone(files)
 	slices.SortFunc(sorted, func(a, b File) int { return strings.Compare(a.Path, b.Path) })
-	layout := layoutOf(sorted)
 	id := view.Identity()
 	s := NewSourceWithBudget(cache, view, p, nil)
 	defer func() { _ = s.Close() }()
 	root := fingerprint(id.RootID, id.Visibility, id.SnapshotID, p.Version())
+	layout, err := s.layoutFrom(ctx, sorted, true, &s.releases)
+	if err != nil {
+		return SummaryBindOut{}, err
+	}
+	sorted = slices.DeleteFunc(sorted, func(f File) bool { return f.Lang == "" })
 	v := &summaryView{
 		root:       root,
 		charge:     s.chargeTo,
@@ -133,9 +137,10 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 		modules:    map[namespace][]*exportFile{},
 		pkgEntries: map[namespace][]pkgDeclEntry{},
 		goFuncs:    map[goFunction][]pkgDeclEntry{},
+		goFiles:    map[string][]goFile{},
 		layout:     layout,
 	}
-	v.leftOut.init(false, nil)
+	v.leftOut.init(false, nil, layout.unread)
 	var releases []func()
 	defer rollbackSlice(&releases, 0)
 	for _, f := range sorted {
@@ -184,7 +189,7 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 				resolved = true
 			} else if site.deferred.kind != deferNone {
 				out.DeferredCount++
-				opts, basis := bindDeferred(v, note, m.exports.module, site.deferred)
+				opts, basis := bindDeferred(v, note, m.caller(), site.deferred)
 				if proven(opts, basis) {
 					target = opts[0]
 					resolved = true

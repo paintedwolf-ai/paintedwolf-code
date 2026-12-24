@@ -9,9 +9,9 @@ type goFunction struct{ dir, pkg, name string }
 
 type namespace struct{ lang, name string }
 
-// Only JavaScript and TypeScript share a source-module namespace.
+// JavaScript, TypeScript and Vue share a source-module namespace.
 func moduleKey(lang, module string) namespace {
-	if lang == "typescript" {
+	if has("typescript vue", lang) {
 		lang = "javascript"
 	}
 	return namespace{lang, module}
@@ -79,9 +79,7 @@ func extractDocNamespaces(d *document) (string, []packageExport, []goFuncSlot) {
 		}
 	}
 	if d.unit.file.Lang == "swift" {
-		if dir := path.Dir(d.unit.file.Path); dir != "." {
-			add(path.Base(dir), 0)
-		}
+		add(d.analysis.layout.swiftTarget(d.unit.file.Path), 0)
 	}
 	if d.unit.file.Lang == "perl" && d.packageName != "" && d.packageName != "?" {
 		add(d.packageName, 0)
@@ -113,13 +111,16 @@ func extractDocNamespaces(d *document) (string, []packageExport, []goFuncSlot) {
 // The index is scoped to this immutable inventory and cannot outlive a lease.
 func (a *analysis) namespaces() {
 	a.goFunctions = map[goFunction][]decl{}
+	a.goFiles = map[string][]goFile{}
 	a.packages = map[namespace][]decl{}
 	for _, d := range a.docs {
 		pkg, pkgs, goFns := extractDocNamespaces(d)
 		if d.unit.file.Lang == "go" && pkg != "" {
 			d.packageName = pkg
+			dir := path.Dir(d.unit.file.Path)
+			a.goFiles[dir] = append(a.goFiles[dir], goFile{d.unit.file.Path, pkg, d.ids[0]})
 			for _, g := range goFns {
-				key := goFunction{path.Dir(d.unit.file.Path), pkg, g.name}
+				key := goFunction{dir, pkg, g.name}
 				a.goFunctions[key] = append(a.goFunctions[key], d.decls[g.index])
 			}
 		}
@@ -130,25 +131,45 @@ func (a *analysis) namespaces() {
 	}
 }
 
-func (d *document) importOrigins(module string) ([]decl, certainty) {
+// importOrigins finds what an import of module refers to, and the requirement
+// that decides it. The module is named as its package names it.
+func (d *document) importOrigins(module string) ([]decl, certainty, importTarget) {
 	if module == "" {
-		return nil, certain
+		return nil, certain, importTarget{}
 	}
 	if local := d.localModule(module); local != nil {
-		return local, certain
+		return local, certain, importTarget{}
+	}
+	to := importTarget{place: placeHere, name: module}
+	if has(webLanguages+" "+crateLanguages+" dart", d.unit.file.Lang) {
+		to = d.analysis.origins.locate(d.importLang(), d.unit.file.Path, module)
+		if to.place != placeHere {
+			return nil, certain, to
+		}
 	}
 	lookup := d.analysis.origins.moduleOrigins
 	if d.provider.module.declared() {
 		lookup = d.analysis.origins.packageOrigins
 	}
-	matched, cert, _ := lookup(d.unit.file.Lang, module, "")
-	return matched, cert
+	matched, cert, _ := lookup(d.importLang(), to.name, "")
+	return matched, cert, to
+}
+
+// importLang is the language whose modules this file's imports name.
+func (d *document) importLang() string {
+	if d.unit.file.Lang == "vue" {
+		return "javascript"
+	}
+	return d.unit.file.Lang
 }
 
 // localModule is the Rust module of that name written inline in this file.
 func (d *document) localModule(module string) []decl {
 	if d.unit.file.Lang != "rust" {
 		return nil
+	}
+	if d.analysis.layout.startsCrate(d.unit.file) {
+		module = strings.TrimPrefix(module, "crate.")
 	}
 	mods := d.symbols[symbol{0, module}]
 	if len(mods) != 1 || d.unit.nodes[mods[0].index].Kind != "mod_item" || d.unit.field(mods[0].index, "body") <= 0 {
@@ -176,8 +197,7 @@ func loadLanguageImport(d *document, i int) bool {
 			d.gap(i, "imports", "unsupported_import")
 			return true
 		}
-		target := d.unit.name(children[0])
-		module := strings.ReplaceAll(path.Join(path.Dir(d.unit.file.Path), strings.TrimSuffix(target, ".dart")), "/", ".")
+		module := dartModule(d.unit.file.Path, d.unit.name(children[0]))
 		switch c := children[1]; {
 		case d.unit.nodes[c].Kind == "identifier":
 			d.bind(i, module, "", d.unit.name(c))
@@ -189,6 +209,11 @@ func loadLanguageImport(d *document, i int) bool {
 		default:
 			d.gap(i, "imports", "unsupported_import")
 		}
+	case "library_export":
+		if d.unit.file.Lang != "dart" {
+			return false
+		}
+		d.dartExport(i)
 	case "arrow_renamed_identifier":
 		if d.unit.file.Lang != "scala" {
 			return false

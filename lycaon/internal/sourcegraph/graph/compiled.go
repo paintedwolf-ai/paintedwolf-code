@@ -7,8 +7,7 @@ import (
 )
 
 // staticExported reports whether a declaration is exported using only the
-// declaring file's syntax. Python exports are finalized after imports and
-// writes are collected.
+// declaring file's syntax.
 func (u *unit) staticExported(i int, name string) bool {
 	switch u.file.Lang {
 	case "go":
@@ -25,12 +24,23 @@ func (u *unit) staticExported(i int, name string) bool {
 		if u.nodes[i].Kind == "macro_definition" {
 			return u.rustMacroExported(i, name)
 		}
-		return strings.HasPrefix(strings.TrimSpace(u.raw(i)), "pub ")
+		text := strings.TrimSpace(u.raw(i))
+		return strings.HasPrefix(text, "pub ") || strings.HasPrefix(text, "pub(") && !strings.HasPrefix(text, "pub(self)")
 	case "typescript", "javascript":
-		parent := u.nodes[i].Parent
-		return parent >= 0 && u.nodes[parent].Kind == "export_statement" && !strings.HasPrefix(u.raw(parent), "export default")
+		return u.webExported(i)
 	}
 	return true
+}
+
+// finalizeExports settles what a module exports once all of its imports and
+// writes are known.
+func (d *document) finalizeExports() {
+	switch d.unit.file.Lang {
+	case "python":
+		d.finalizePythonExports()
+	case "javascript", "typescript":
+		d.finalizeWebExports()
+	}
 }
 
 func (d *document) finalizePythonExports() {
@@ -43,6 +53,14 @@ func (d *document) finalizePythonExports() {
 		_, wildcard := d.imports[symbol{k.scope, "*"}]
 		dec.exported = !competing && !wildcard && !d.pyWrites[k] && len(d.masks[k]) == 0
 		d.decls[i] = dec
+	}
+	// A name that a module imports can be imported from it in turn.
+	for k, imp := range d.imports {
+		if k.scope != 0 || imp.name == "" || k.name == "*" {
+			continue
+		}
+		imp.invalid = imp.invalid || len(d.symbols[k]) > 0 || d.pyWrites[k] || len(d.masks[k]) > 0
+		d.forward(imp.node, k.name, imp)
 	}
 }
 

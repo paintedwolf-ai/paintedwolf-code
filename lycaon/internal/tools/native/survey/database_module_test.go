@@ -5,8 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -16,128 +14,101 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 )
 
-func TestModuleEvidence(t *testing.T) {
-	const prefix = "module example.org/shop\ngo 1.25.0\n"
-	const manifest = prefix + "require example.org/lib v1.2.3\n"
-	const file = "package shop\nimport \"example.org/lib\"\nfunc Total(){ lib.Price() }\n"
-	for _, test := range []struct{ name, mod, code, extra, version string }{
-		{"release", manifest, file, "", "v1.2.3"},
-		{"draft", manifest, file, "", "v1.2.4"},
-		{"missing", "", file, "", ""},
-		{"workspace", manifest, file, "go.work", ""},
-		{"alias", manifest, strings.Replace(file, "import ", "import lib ", 1), "", ""},
-		{"subpath", manifest, strings.Replace(file, "/lib", "/lib/other", 1), "", ""},
-		{"replacement", manifest + "replace example.org/lib => ../untrusted\n", file, "", ""},
-		{"excluded", manifest + "exclude example.org/lib v1.2.3\n", file, "", ""},
-		{"indirect", prefix + "require example.org/lib v1.2.3 // indirect\n", file, "", ""},
-		{"duplicate", manifest + "require example.org/lib v1.2.4\n", file, "", ""},
-		{"broken source", manifest, file + "func bad(\n", "", ""},
-		{"malformed", manifest + "require (\n", file, "", ""},
-		{"pseudo", prefix + "require example.org/lib v0.0.0-20231212121212-123456789abc\n", file, "", ""},
-		{"build", prefix + "require example.org/lib v1.2.3+build\n", file, "", ""},
-		{"test", manifest, file, "app_test.go", ""},
-		{"tool", manifest + "tool example.org/lib\n", file, "", ""},
-		{"ignored", manifest, file, ".gitignore", ""},
+// The manifest that decides what an import names is captured, pinned and
+// revoked like the source that uses it.
+func TestManifestIsPinnedWithItsSource(t *testing.T) {
+	const named, renamed = "module example.org/shop\n", "module example.org/other\n"
+	for _, test := range []struct {
+		name, disk, draft, ignored string
+		calls                      int
+	}{
+		{"disk", named, "", "", 1},
+		{"draft", renamed, named, "", 1},
+		{"missing", "", "", "", 0},
+		{"ignored", named, "", "go.mod\n", 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := t.TempDir()
 			write := func(name, text string) {
-				testutil.FailErr(t, "fixture", os.WriteFile(filepath.Join(root, name), []byte(text), 0600))
+				full := filepath.Join(root, name)
+				testutil.FailErr(t, "directory", os.MkdirAll(filepath.Dir(full), 0700))
+				testutil.FailErr(t, "fixture", os.WriteFile(full, []byte(text), 0600))
 			}
-			if test.mod != "" {
-				write("go.mod", test.mod)
+			if test.disk != "" {
+				write("go.mod", test.disk)
 			}
-			switch test.extra {
-			case "go.work":
-				write(test.extra, "go 1.25.0\nuse .\n")
-			case ".gitignore":
-				write(test.extra, "go.mod\n")
+			if test.ignored != "" {
+				write(".gitignore", test.ignored)
 			}
-			if test.name == "test" {
-				write(test.extra, test.code)
-			} else {
-				write("app.go", test.code)
-			}
+			write("app.go", "package shop\n\nimport \"example.org/shop/price\"\n\nfunc Total() int { return price.Of() }\n")
+			write("price/price.go", "package price\n\nfunc Of() int { return 1 }\n")
 			tc := testfixture.Context(root)
 			tc.Identity.ProjectID = "p"
-			if test.name == "draft" {
-				tc.Source.EditorDocuments = &databaseDrafts{drafts: map[string]tools.EditorDocumentText{
-					"go.mod": {ID: "mod", Path: "go.mod", RootID: "r1", Revision: 1, Text: strings.Replace(manifest, "v1.2.3", test.version, 1), Dirty: true},
-				}}
+			docs := &databaseDrafts{drafts: map[string]tools.EditorDocumentText{}}
+			edit := func(revision int64, text string) {
+				docs.drafts["go.mod"] = tools.EditorDocumentText{ID: "mod", Path: "go.mod", RootID: "r1", Revision: revision, Text: text, Dirty: true}
 			}
+			if test.draft != "" {
+				edit(1, test.draft)
+				tc.Source.EditorDocuments = docs
+			}
+			calls := func(source *graph.Source) int {
+				t.Helper()
+				got, err := source.Load(t.Context(), []string{"calls"})
+				testutil.FailErr(t, "calls", err)
+				return len(got.Tables["calls"])
+			}
+
 			view, src, _ := scopedSource(t, root, tc)
-			before := view.Capture
-			opened := 0
+			capture, opened := view.Capture, 0
 			view.Capture = func(ctx context.Context, p string) (sourceview.InventoryCapture, error) {
 				if filepath.Base(p) == "go.mod" {
 					opened++
 				}
-				return before(ctx, p)
+				return capture(ctx, p)
 			}
 			_, err := src.Load(t.Context(), []string{"capabilities"})
-			testutil.FailErr(t, "metadata", err)
-			if opened != 0 || view.module.release != nil {
-				t.Fatal("metadata read opened a module")
+			testutil.FailErr(t, "capabilities", err)
+			if opened != 0 {
+				t.Fatal("a read without files opened the manifest")
 			}
-			got, err := src.Load(t.Context(), []string{"package_evidence"})
-			testutil.FailErr(t, "module witnesses", err)
-			rows := got.Tables["package_evidence"]
-			if test.version == "" {
-				if len(rows) > 0 {
-					t.Fatalf("inferred %v", rows)
-				}
+			if got := calls(src); got != test.calls {
+				t.Fatalf("calls %d, want %d", got, test.calls)
+			}
+			if test.calls == 0 {
 				return
 			}
-			if len(rows) != 1 || rows[0][0] != "go" || rows[0][1] != "example.org/lib" || rows[0][2] != test.version || rows[0][3] != "" || rows[0][4] != "require" || rows[0][5] != "app.go" || rows[0][6] != int64(2) || rows[0][10] != "go.mod" || rows[0][11] != int64(3) || rows[0][13] != databaseFile(t.Context(), "go.mod", strings.Replace(manifest, "v1.2.3", test.version, 1)).Digest {
-				t.Fatalf("missing direct witness %v diagnostics=%v", rows, got.Tables["diagnostics"])
-			}
-			second, ordered, _ := scopedSource(t, root, tc)
-			files, err := ordered.Load(t.Context(), []string{"files"})
-			testutil.FailErr(t, "prior inventory", err)
-			if len(files.Tables["files"]) != 1 || second.module.release != nil {
-				t.Fatal("manifest leaked or was parsed eagerly")
-			}
-			checkWitness := func(source *graph.Source, revoked bool) {
-				t.Helper()
-				result, err := source.Load(t.Context(), []string{"package_evidence"})
-				if revoked {
-					if !errors.Is(err, graph.ErrRevoked) || result.Tables != nil {
-						t.Fatalf("manifest delivered after editor change: %+v %v", result, err)
-					}
-					return
-				}
-				testutil.FailErr(t, "ordered witnesses", err)
-				if !reflect.DeepEqual(got, result) {
-					t.Fatalf("query order changed witness %v %v", got, result)
-				}
-			}
-			checkWitness(ordered, false)
-			// Keep a separate pin where the manifest has not been parsed yet.
-			// Disk bytes stay pinned. An editor generation change revokes both
-			// the unparsed manifest and a previously delivered witness.
+
 			_, pending, _ := scopedSource(t, root, tc)
-			_, err = pending.Load(t.Context(), []string{"files"})
-			testutil.FailErr(t, "deferred module", err)
-			next := strings.Replace(manifest, "v1.2.3", "v1.2.5", 1)
-			if test.name == "draft" {
-				docs := tc.Source.EditorDocuments.(*databaseDrafts)
-				draft := docs.drafts["go.mod"]
-				draft.Revision++
-				draft.Text = next
-				docs.drafts["go.mod"] = draft
+			files, err := pending.Load(t.Context(), []string{"files"})
+			testutil.FailErr(t, "files", err)
+			if len(files.Tables["files"]) != 2 {
+				t.Fatalf("files %v, want the two sources", files.Tables["files"])
+			}
+			if test.draft != "" {
+				edit(2, renamed)
 			} else {
-				write("go.mod", next)
+				write("go.mod", renamed)
 			}
-			checkWitness(pending, test.name == "draft")
+			for name, source := range map[string]*graph.Source{"read": src, "listed": pending} {
+				got, err := source.Load(t.Context(), []string{"calls"})
+				if test.draft != "" {
+					if !errors.Is(err, graph.ErrRevoked) || got.Tables != nil {
+						t.Fatalf("%s: answered after its manifest was edited: %v %v", name, got.Tables, err)
+					}
+					continue
+				}
+				testutil.FailErr(t, name, err)
+				if len(got.Tables["calls"]) != test.calls {
+					t.Fatalf("%s: pinned calls changed: %v", name, got.Tables["calls"])
+				}
+			}
 			_, fresh, _ := scopedSource(t, root, tc)
-			changed, err := fresh.Load(t.Context(), []string{"package_evidence"})
-			testutil.FailErr(t, "fresh module", err)
-			if updated := changed.Tables["package_evidence"]; len(updated) != 1 || updated[0][2] != "v1.2.5" || changed.ContentDigest == got.ContentDigest {
-				t.Fatalf("stale requirement %v", updated)
+			if got := calls(fresh); got != 0 {
+				t.Fatalf("calls %d after the module was renamed, want none", got)
 			}
-			checkWitness(src, test.name == "draft")
-			if opened > 1 || test.name == "draft" && opened != 0 {
-				t.Fatalf("pin violated opens=%d", opened)
+			if opened > 1 {
+				t.Fatalf("one snapshot opened the manifest %d times", opened)
 			}
 		})
 	}

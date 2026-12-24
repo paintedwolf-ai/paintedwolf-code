@@ -169,7 +169,7 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 			for _, denied := range []string{"pkg/private/hidden.py", "pkg/private/new.py", "pkg/off.py"} {
 				probe, _, _ := scopedSource(t, root, tc)
 				probe.Scope.Filter, probe.Catalog, probe.Capture = v.Scope.Filter, catalog, excludedCapture
-				selected, err := probe.FilesAt(ctx, denied)
+				selected, err := probe.FilesAt(ctx, graph.ReadsPath, denied)
 				probe.Close()
 				if !errors.Is(err, graph.ErrInventoryPartial) || len(selected) != 0 || len(excludedDisk) != 0 || len(docs.opened) != 0 {
 					t.Fatalf("excluded selection %s reached a source owner: files=%v err=%v disk=%v editor=%v", denied, selected, err, excludedDisk, docs.opened)
@@ -178,7 +178,7 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 			tr := attachScanTracker(v, docs, nil)
 			var attemptsAfterPin, editorAfterPin int
 			for iter := range 2 {
-				files, err := v.Files(ctx)
+				files, err := v.Files(ctx, graph.ReadsPath)
 				testutil.FailErr(t, "authorized inventory", err)
 				var paths []string
 				for _, f := range files {
@@ -278,7 +278,7 @@ func TestDatabaseInventoryScanAttemptAccountingAndRetry(t *testing.T) {
 	t.Run("stable_single_attempt", func(t *testing.T) {
 		_, v, docs := setup(t)
 		tr := attachScanTracker(v, docs, nil)
-		files, err := v.Files(ctx)
+		files, err := v.Files(ctx, graph.ReadsPath)
 		testutil.FailErr(t, "first Files", err)
 		if len(tr.attempts) != 1 || !tr.attempts[0].committed || tr.attempts[0].discarded {
 			t.Fatalf("stable scan attempts = %+v, want 1 committed attempt", tr.attempts)
@@ -289,7 +289,7 @@ func TestDatabaseInventoryScanAttemptAccountingAndRetry(t *testing.T) {
 			t.Fatalf("stable captures editor=%v disk=%v", ed, tr.attempts[0].disk)
 		}
 		// Reuse delivered pin: zero additional captures or attempts.
-		again, err := v.Files(ctx)
+		again, err := v.Files(ctx, graph.ReadsPath)
 		testutil.FailErr(t, "second Files", err)
 		if !slices.Equal(again, files) || len(tr.attempts) != 1 || len(docs.opened) != 2 {
 			t.Fatalf("pin reuse caused extra work: attempts=%d editor=%v", len(tr.attempts), docs.opened)
@@ -317,7 +317,7 @@ func TestDatabaseInventoryScanAttemptAccountingAndRetry(t *testing.T) {
 			origHook(attempt, phase)
 		}
 
-		files, err := v.Files(ctx)
+		files, err := v.Files(ctx, graph.ReadsPath)
 		testutil.FailErr(t, "Files after controlled epoch change", err)
 		if len(tr.attempts) != 2 || !tr.attempts[0].discarded || !tr.attempts[1].committed {
 			t.Fatalf("attempts = %+v, want [discarded, committed]", tr.attempts)
@@ -342,7 +342,7 @@ func TestDatabaseInventoryScanAttemptAccountingAndRetry(t *testing.T) {
 			}
 		}
 		// Reuse delivered pin: zero additional attempts or captures.
-		again, err := v.Files(ctx)
+		again, err := v.Files(ctx, graph.ReadsPath)
 		testutil.FailErr(t, "repeat Files", err)
 		if !slices.Equal(again, files) || len(tr.attempts) != 2 || len(docs.opened) != 4 {
 			t.Fatalf("delivered pin reuse performed extra work: attempts=%d editor=%v", len(tr.attempts), docs.opened)
@@ -360,7 +360,7 @@ func TestDatabaseInventoryScanAttemptAccountingAndRetry(t *testing.T) {
 				repochangetest.Touch(t, root)
 			}
 		})
-		if _, err := v.Files(ctx); !errors.Is(err, graph.ErrRevoked) {
+		if _, err := v.Files(ctx, graph.ReadsPath); !errors.Is(err, graph.ErrRevoked) {
 			t.Fatalf("Files under continued epoch change = %v, want ErrRevoked", err)
 		}
 		tr.finalizeUncommitted()
@@ -418,7 +418,7 @@ func TestDatabaseInventoryFreshnessUnderWithheldDelivery(t *testing.T) {
 	pinned, _, _ := scopedSource(t, root, tc)
 	defer pinned.Close()
 	pinned.Catalog = warmCatalog
-	pinnedFiles, err := pinned.Files(ctx)
+	pinnedFiles, err := pinned.Files(ctx, graph.ReadsPath)
 	testutil.FailErr(t, "pin active reader", err)
 	if len(pinnedFiles) != 1 || pinnedFiles[0].Path != "base.go" {
 		t.Fatalf("initial pinned files = %+v, want [base.go]", pinnedFiles)
@@ -442,7 +442,7 @@ func TestDatabaseInventoryFreshnessUnderWithheldDelivery(t *testing.T) {
 		v, _, _ := scopedSource(t, root, tc)
 		defer v.Close()
 		v.Catalog = cat
-		files, err := v.Files(ctx)
+		files, err := v.Files(ctx, graph.ReadsPath)
 		testutil.FailErr(t, label+": Files", err)
 		out := make(map[string]string, len(files))
 		for _, f := range files {
@@ -495,7 +495,7 @@ func TestDatabaseInventoryFreshnessUnderWithheldDelivery(t *testing.T) {
 	assertMatchesLive("unlink", []string{"base.go"}, map[string]string{"base.go": "package p\n\nfunc Target() {}\n"})
 
 	// 5. Already active pinned reader retains its original pin intact.
-	stillPinned, err := pinned.Files(ctx)
+	stillPinned, err := pinned.Files(ctx, graph.ReadsPath)
 	testutil.FailErr(t, "pinned reader repeat Files", err)
 	if !slices.Equal(stillPinned, pinnedFiles) {
 		t.Fatalf("active pinned reader drifted: got %+v want %+v", stillPinned, pinnedFiles)
@@ -512,7 +512,7 @@ func TestDatabaseInventoryFreshnessUnderWithheldDelivery(t *testing.T) {
 	canceledView, _, _ := scopedSource(t, root, tc)
 	defer canceledView.Close()
 	canceledView.Catalog = warmCatalog
-	if _, err := canceledView.Files(cancelCtx); !errors.Is(err, context.Canceled) {
+	if _, err := canceledView.Files(cancelCtx, graph.ReadsPath); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled Files err = %v, want context.Canceled", err)
 	}
 }
@@ -546,22 +546,22 @@ func TestDatabaseInventoryContinuationUnderUnprovenDelivery(t *testing.T) {
 		v.Catalog = cat
 		v.settleWatch = unproven
 
-		gotA, err := v.FilesAt(ctx, "base.go")
+		gotA, err := v.FilesAt(ctx, graph.ReadsPath, "base.go")
 		testutil.FailErr(t, "FilesAt(base.go)", err)
 		if len(gotA) != 1 || gotA[0].Path != "base.go" {
 			t.Fatalf("FilesAt(base.go) = %+v", gotA)
 		}
-		gotMissing, err := v.FilesAt(ctx, "absent.go")
+		gotMissing, err := v.FilesAt(ctx, graph.ReadsPath, "absent.go")
 		testutil.FailErr(t, "FilesAt(absent.go)", err)
 		if len(gotMissing) != 0 {
 			t.Fatalf("FilesAt(absent.go) = %+v, want empty", gotMissing)
 		}
-		gotB, err := v.FilesAt(ctx, "usage.go")
+		gotB, err := v.FilesAt(ctx, graph.ReadsPath, "usage.go")
 		testutil.FailErr(t, "FilesAt(usage.go)", err)
 		if len(gotB) != 1 || gotB[0].Path != "usage.go" {
 			t.Fatalf("FilesAt(usage.go) = %+v", gotB)
 		}
-		all, err := v.Files(ctx)
+		all, err := v.Files(ctx, graph.ReadsPath)
 		testutil.FailErr(t, "Files() after FilesAt", err)
 		var paths []string
 		for _, f := range all {
@@ -587,14 +587,14 @@ func TestDatabaseInventoryContinuationUnderUnprovenDelivery(t *testing.T) {
 		v.Catalog = sourcecatalog.New()
 		v.settleWatch = unproven
 
-		gotA, err := v.FilesAt(ctx, "base.go")
+		gotA, err := v.FilesAt(ctx, graph.ReadsPath, "base.go")
 		testutil.FailErr(t, "pin base.go", err)
 		testutil.FailErr(t, "mutate base.go", os.WriteFile(filepath.Join(subRoot, "base.go"), []byte(baseV2), 0o600))
 
-		if _, err := v.FilesAt(ctx, "usage.go"); !errors.Is(err, graph.ErrRevoked) {
+		if _, err := v.FilesAt(ctx, graph.ReadsPath, "usage.go"); !errors.Is(err, graph.ErrRevoked) {
 			t.Fatalf("FilesAt(usage.go) after base.go mutation = %v, want ErrRevoked", err)
 		}
-		if _, err := v.Files(ctx); !errors.Is(err, graph.ErrRevoked) {
+		if _, err := v.Files(ctx, graph.ReadsPath); !errors.Is(err, graph.ErrRevoked) {
 			t.Fatalf("Files() after base.go mutation = %v, want ErrRevoked", err)
 		}
 		// Already-pinned base.go bytes remain intact on the view.
@@ -615,17 +615,17 @@ func TestDatabaseInventoryContinuationUnderUnprovenDelivery(t *testing.T) {
 		v.Catalog = sourcecatalog.New()
 		v.settleWatch = unproven
 
-		gotMissing, err := v.FilesAt(ctx, "added.go")
+		gotMissing, err := v.FilesAt(ctx, graph.ReadsPath, "added.go")
 		testutil.FailErr(t, "negative lookup added.go", err)
 		if len(gotMissing) != 0 {
 			t.Fatalf("expected absent added.go, got %+v", gotMissing)
 		}
 		testutil.FailErr(t, "create added.go", os.WriteFile(filepath.Join(subRoot, "added.go"), []byte(usageV1), 0o600))
 
-		if _, err := v.FilesAt(ctx, "base.go"); !errors.Is(err, graph.ErrRevoked) {
+		if _, err := v.FilesAt(ctx, graph.ReadsPath, "base.go"); !errors.Is(err, graph.ErrRevoked) {
 			t.Fatalf("FilesAt(base.go) after prior negative appeared = %v, want ErrRevoked", err)
 		}
-		if _, err := v.Files(ctx); !errors.Is(err, graph.ErrRevoked) {
+		if _, err := v.Files(ctx, graph.ReadsPath); !errors.Is(err, graph.ErrRevoked) {
 			t.Fatalf("Files() after prior negative appeared = %v, want ErrRevoked", err)
 		}
 	})
@@ -666,13 +666,13 @@ func TestDatabaseInventoryPrefixListingStaysComplete(t *testing.T) {
 			v.settleWatch = func(context.Context, string, time.Duration) repochange.SettleStatus {
 				return repochange.SettleUnproven
 			}
-			listed, err := v.FilesUnder(t.Context(), "in")
+			listed, err := v.FilesUnder(t.Context(), graph.ReadsPath, "in")
 			testutil.FailErr(t, "list prefix", err)
 			if len(listed) != 1 {
 				t.Fatalf("listed %+v, want in/a.go", listed)
 			}
 			write(tc.joins, tc.content)
-			if _, err := v.FilesAt(t.Context(), "other.go"); errors.Is(err, graph.ErrRevoked) != tc.revokes {
+			if _, err := v.FilesAt(t.Context(), graph.ReadsPath, "other.go"); errors.Is(err, graph.ErrRevoked) != tc.revokes {
 				t.Fatalf("next statement after %s joined: %v, want revoked %v", tc.joins, err, tc.revokes)
 			}
 		})
@@ -693,12 +693,12 @@ func TestDatabaseInventoryPathLookupAfterPartialListing(t *testing.T) {
 	defer v.Close()
 	v.Catalog = sourcecatalog.New()
 	v.MaxFiles = len(names) - 1
-	all, err := v.Files(t.Context())
+	all, err := v.Files(t.Context(), graph.ReadsPath)
 	if !errors.Is(err, graph.ErrInventoryPartial) || len(all) != v.MaxFiles {
 		t.Fatalf("listed %d files: %v, want a partial listing of %d", len(all), err, v.MaxFiles)
 	}
 	for _, name := range names {
-		got, err := v.FilesAt(t.Context(), name)
+		got, err := v.FilesAt(t.Context(), graph.ReadsPath, name)
 		if len(got) == 1 && err == nil {
 			continue
 		}
@@ -706,7 +706,7 @@ func TestDatabaseInventoryPathLookupAfterPartialListing(t *testing.T) {
 			t.Errorf("present %s: %+v, %v", name, got, err)
 		}
 	}
-	got, err := v.FilesAt(t.Context(), "absent.go")
+	got, err := v.FilesAt(t.Context(), graph.ReadsPath, "absent.go")
 	testutil.FailErr(t, "look up an absent path", err)
 	if len(got) != 0 {
 		t.Errorf("absent path listed %+v", got)
@@ -763,18 +763,18 @@ func TestAbsentPathsNeverProbeLinkTargets(t *testing.T) {
 				"linkdir/secret.go": graph.ErrInventoryPartial,
 				"linkfile.go":       graph.ErrInventoryPartial,
 			} {
-				got, err := v.FilesAt(ctx, neg)
+				got, err := v.FilesAt(ctx, graph.ReadsPath, neg)
 				if len(got) != 0 || !errors.Is(err, want) {
 					t.Fatalf("FilesAt(%s) = %+v, %v; want no file and %v", neg, got, err, want)
 				}
 			}
 
-			gotBase, err := v.FilesAt(ctx, "base.go")
+			gotBase, err := v.FilesAt(ctx, graph.ReadsPath, "base.go")
 			testutil.FailErr(t, "FilesAt(base.go) after confined negatives", err)
 			if len(gotBase) != 1 || gotBase[0].Path != "base.go" {
 				t.Fatalf("FilesAt(base.go) = %+v", gotBase)
 			}
-			all, err := v.Files(ctx)
+			all, err := v.Files(ctx, graph.ReadsPath)
 			testutil.FailErr(t, "Files() after confined negatives", err)
 			var paths []string
 			for _, f := range all {
@@ -814,7 +814,7 @@ func TestAbsentPathCheckStaysInOpenedDirectory(t *testing.T) {
 
 			v := continuationView(t, root)
 
-			got, err := v.FilesAt(ctx, "sub/inner/target.go")
+			got, err := v.FilesAt(ctx, graph.ReadsPath, "sub/inner/target.go")
 			testutil.FailErr(t, "FilesAt(sub/inner/target.go)", err)
 			if len(got) != 0 {
 				t.Fatalf("expected absent sub/inner/target.go, got %+v", got)
@@ -829,7 +829,7 @@ func TestAbsentPathCheckStaysInOpenedDirectory(t *testing.T) {
 				}
 			}
 
-			gotBase, err := v.FilesAt(ctx, "base.go")
+			gotBase, err := v.FilesAt(ctx, graph.ReadsPath, "base.go")
 			testutil.FailErr(t, "FilesAt(base.go) during ancestor replacement", err)
 			if !swapped {
 				t.Fatal("expected controlled ancestor swap to run during verifyNegativePath")
@@ -867,7 +867,7 @@ func TestAbsentPathCheckRefusesReplacedRoot(t *testing.T) {
 
 			v := continuationView(t, root)
 
-			got, err := v.FilesAt(ctx, "sub/inner/target.go")
+			got, err := v.FilesAt(ctx, graph.ReadsPath, "sub/inner/target.go")
 			testutil.FailErr(t, "FilesAt(sub/inner/target.go)", err)
 			if len(got) != 0 {
 				t.Fatalf("expected absent sub/inner/target.go, got %+v", got)
@@ -886,7 +886,7 @@ func TestAbsentPathCheckRefusesReplacedRoot(t *testing.T) {
 				walkedChild = true
 			}
 
-			if _, err := v.FilesAt(ctx, "base.go"); !errors.Is(err, graph.ErrRevoked) {
+			if _, err := v.FilesAt(ctx, graph.ReadsPath, "base.go"); !errors.Is(err, graph.ErrRevoked) {
 				t.Fatalf("FilesAt(base.go) after root replacement (%s) = %v, want ErrRevoked", outsideMode, err)
 			}
 			if !swapped {
@@ -907,14 +907,14 @@ func TestCreatedPathRevokesItsAbsence(t *testing.T) {
 	testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(root, "base.go"), []byte(continuationBase), 0o600))
 	v := continuationView(t, root)
 
-	got, err := v.FilesAt(ctx, "sub/new.go")
+	got, err := v.FilesAt(ctx, graph.ReadsPath, "sub/new.go")
 	testutil.FailErr(t, "FilesAt(sub/new.go)", err)
 	if len(got) != 0 {
 		t.Fatalf("expected absent sub/new.go, got %+v", got)
 	}
 	testutil.FailErr(t, "mkdir sub", os.MkdirAll(filepath.Join(root, "sub"), 0o700))
 	testutil.FailErr(t, "write sub/new.go", os.WriteFile(filepath.Join(root, "sub", "new.go"), []byte(continuationUsage), 0o600))
-	if _, err := v.FilesAt(ctx, "base.go"); !errors.Is(err, graph.ErrRevoked) {
+	if _, err := v.FilesAt(ctx, graph.ReadsPath, "base.go"); !errors.Is(err, graph.ErrRevoked) {
 		t.Fatalf("FilesAt(base.go) after visible creation = %v, want ErrRevoked", err)
 	}
 }
@@ -974,7 +974,7 @@ func TestDatabaseInventoryDelayedEpochAdvanceRetriesOnceThenRevokes(t *testing.T
 		}
 		return baseCapture(c, p)
 	}
-	files, err := v.Files(ctx)
+	files, err := v.Files(ctx, graph.ReadsPath)
 	testutil.FailErr(t, "single delayed epoch advance should confirm on retry", err)
 	if len(files) != 1 || files[0].Path != "a.go" || passes != 2 {
 		t.Fatalf("files=%+v passes=%d, want [a.go] and 2 passes", files, passes)
@@ -992,7 +992,7 @@ func TestDatabaseInventoryDelayedEpochAdvanceRetriesOnceThenRevokes(t *testing.T
 		repochange.Notify(c, repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher})
 		return baseCapture2(c, p)
 	}
-	if _, err := v2.Files(ctx); err == nil {
+	if _, err := v2.Files(ctx, graph.ReadsPath); err == nil {
 		t.Fatal("expected continuous epoch advances to fail closed with ErrRevoked")
 	}
 }

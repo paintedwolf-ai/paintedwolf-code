@@ -1,6 +1,8 @@
 package graph
 
 import (
+	"path"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -97,6 +99,40 @@ func (c *combinedOrigins) packageOrigins(lang, pkg, name string) ([]decl, certai
 	return out, certain, ""
 }
 
+// locate cannot tell without the index which files outside the prefix a
+// script's import could name.
+func (c *combinedOrigins) locate(lang, from, written string) importTarget {
+	to := c.local.locate(lang, from, written)
+	if c.index != nil || !has(webLanguages, lang) || to.place == placeUnread {
+		return to
+	}
+	if webRelative(written) {
+		if target, ok := within(path.Dir(from), written); ok && relation.MatchesPrefix(target, c.prefix) {
+			return to
+		}
+	}
+	return importTarget{place: placeOutsideScope, requirement: to.requirement, module: to.module}
+}
+
+func (c *combinedOrigins) goPackage(dir string) ([]goFile, certainty, string) {
+	if set, leftOut := c.local.leftOut.goDirLeftOut(dir, goClause); leftOut {
+		return nil, uncertainLeftOut, set
+	}
+	if c.index == nil {
+		if !goDirConfinedToPrefix(dir, c.prefix) {
+			return nil, uncertainOutsideScope, dir
+		}
+		return c.local.goFiles[dir], certain, ""
+	}
+	files := slices.Clone(c.local.goFiles[dir])
+	for _, f := range c.index.goFiles[dir] {
+		if !relation.MatchesPrefix(f.path, c.prefix) {
+			files = append(files, f)
+		}
+	}
+	return files, certain, ""
+}
+
 func (c *combinedOrigins) goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string) {
 	if set, leftOut := c.local.leftOut.goDirLeftOut(dir, name); leftOut {
 		return nil, uncertainLeftOut, set
@@ -144,6 +180,16 @@ func (c *combinedOrigins) originReexport(origin decl, name string) (reexport, bo
 	return reexport{}, false
 }
 
+func (c *combinedOrigins) originStars(origin decl) []string {
+	if c.local.docByPath[origin.file] != nil {
+		return c.local.originStars(origin)
+	}
+	if c.index != nil {
+		return c.index.originStars(origin)
+	}
+	return nil
+}
+
 func (c *combinedOrigins) pythonModuleKind(module string) (pythonModule, certainty, string) {
 	if set, leftOut := c.local.leftOut.pythonLeftOut(lastSegment(module)); leftOut {
 		return pythonUnknown, uncertainLeftOut, set
@@ -182,16 +228,14 @@ func (c *combinedOrigins) pythonModuleKind(module string) (pythonModule, certain
 // confinement across a '.' boundary. Python is never confined because an unread
 // file outside prefix can mutate any imported module or define a package root.
 func moduleConfinedToPrefix(lang, module, prefix string) bool {
-	identity := moduleIdentityOf(lang)
-	if identity == pythonLayout || module == "" || prefix == "" {
+	if moduleIdentityOf(lang) == pythonLayout || module == "" || prefix == "" {
 		return false
 	}
+	if has(webLanguages, lang) {
+		return relation.MatchesPrefix(module, prefix)
+	}
 	if len(prefix) > len(module) {
-		if identity == goDirectory && len(prefix) == len(module)+1 && prefix[len(module)] == '/' {
-			prefix = prefix[:len(module)]
-		} else {
-			return false
-		}
+		return false
 	}
 	return !strings.Contains(module[:len(prefix)], ".") && relation.MatchesPrefix(module, prefix)
 }

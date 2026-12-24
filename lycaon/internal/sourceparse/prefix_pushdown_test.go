@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	area "github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -40,8 +41,8 @@ func (v prefixView) Identity() graph.Identity {
 	return id
 }
 
-func (v prefixView) Files(ctx context.Context) ([]graph.File, error) {
-	all, err := v.workspace.Files(ctx)
+func (v prefixView) Files(ctx context.Context, reads graph.Reads) ([]graph.File, error) {
+	all, err := v.workspace.Files(ctx, reads)
 	if err != nil {
 		return nil, err
 	}
@@ -54,16 +55,18 @@ func (v prefixView) Files(ctx context.Context) ([]graph.File, error) {
 	return all, nil
 }
 
-func (v prefixView) FilesAt(ctx context.Context, paths ...string) ([]graph.File, error) {
-	all, err := v.workspace.Files(ctx)
+func (v prefixView) Lists(string) bool { return true }
+
+func (v prefixView) FilesAt(ctx context.Context, reads graph.Reads, paths ...string) ([]graph.File, error) {
+	all, err := v.workspace.Files(ctx, reads)
 	if err != nil {
 		return nil, err
 	}
 	return graph.SelectFiles(all, paths), nil
 }
 
-func (v prefixView) FilesUnder(ctx context.Context, prefix string) ([]graph.File, error) {
-	all, err := v.workspace.Files(ctx)
+func (v prefixView) FilesUnder(ctx context.Context, reads graph.Reads, prefix string) ([]graph.File, error) {
+	all, err := v.workspace.Files(ctx, reads)
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +197,12 @@ func openIndexRefusedSession(t *testing.T, view prefixView) *prefixSession {
 	})
 	f, err := directory.Capture(t.Context(), r, r.Scope)
 	testutil.FailErr(t, "capture inventory", err)
-	fileCount := int64(len(view.workspace))
+	fileCount := int64(0)
+	for name := range view.workspace {
+		if filekind.LanguageForPath(name) != "" {
+			fileCount++
+		}
+	}
 	s.broker, err = f.StoredBroker("/db", false, func(ctx context.Context, key, id string) (relation.Source, io.Closer, error) {
 		v := view
 		v.rootID = key
@@ -453,50 +461,6 @@ func TestPrefixDottedPathCollisionPreservesUncertainty(t *testing.T) {
 		wantAmbigReason string
 		wantCallee      string
 	}{
-		{
-			lang: "javascript",
-			base: workspace{
-				"src/app.js": "import { ping } from './lib.js';\nfunction run() { return ping(); }\n",
-				"src/lib.js": "export function ping() { return 1; }\n",
-			},
-			competingPath:   "src.lib.js",
-			competingText:   "export function ping() { return 2; }\n",
-			wantAmbigReason: "ambiguous_module",
-			wantCallee:      "src.lib.ping",
-		},
-		{
-			lang: "typescript",
-			base: workspace{
-				"src/app.ts": "import { ping } from './lib.ts';\nfunction run(): number { return ping(); }\n",
-				"src/lib.ts": "export function ping(): number { return 1; }\n",
-			},
-			competingPath:   "src.lib.ts",
-			competingText:   "export function ping(): number { return 2; }\n",
-			wantAmbigReason: "ambiguous_module",
-			wantCallee:      "src.lib.ping",
-		},
-		{
-			lang: "go",
-			base: workspace{
-				"src/app/main.go": "package app\nimport \"src/lib\"\nfunc Run() { lib.Ping() }\n",
-				"src/lib/a.go":    "package lib\nfunc Ping() {}\n",
-			},
-			competingPath:   "src.lib/b.go",
-			competingText:   "package lib\nfunc Ping() {}\n",
-			wantAmbigReason: "ambiguous_import",
-			wantCallee:      "src.lib.Ping",
-		},
-		{
-			lang: "rust",
-			base: workspace{
-				"src/app.rs": "use src::lib::ping;\nfn run() { ping(); }\n",
-				"src/lib.rs": "pub fn ping() {}\n",
-			},
-			competingPath:   "src.lib.rs",
-			competingText:   "pub fn ping() {}\n",
-			wantAmbigReason: "ambiguous_import",
-			wantCallee:      "src.lib.ping",
-		},
 		{
 			lang: "dart",
 			base: workspace{

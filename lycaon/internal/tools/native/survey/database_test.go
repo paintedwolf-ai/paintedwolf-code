@@ -65,7 +65,7 @@ func TestDatabaseDraftInventory(t *testing.T) {
 		return sourceview.InventoryCapture{}, nil
 	}}
 	for range 2 {
-		selected, err := probe.FilesAt(t.Context(), "draft.py")
+		selected, err := probe.FilesAt(t.Context(), graph.ReadsPath, "draft.py")
 		testutil.FailErr(t, "path selection", err)
 		if len(selected) != 1 || selected[0].Path != "draft.py" || len(docs.opened) != 1 || docs.opened[0] != "draft.py" {
 			t.Fatalf("unrequested capture: %v %v", selected, docs.opened)
@@ -78,7 +78,7 @@ func TestDatabaseDraftInventory(t *testing.T) {
 			t.Fatal("draft was read from disk")
 			return sourceview.InventoryCapture{}, nil
 		}}
-		files, err := view.Files(t.Context())
+		files, err := view.Files(t.Context(), graph.ReadsPath)
 		testutil.FailErr(t, "inventory", err)
 		if len(files) != 2 || len(docs.opened) != 2 || !slices.Contains(docs.opened, "saved.py") || !slices.Contains(docs.opened, "draft.py") {
 			t.Fatalf("unexpected inventory %v opens %v", files, docs.opened)
@@ -91,7 +91,7 @@ func TestDatabaseDraftInventory(t *testing.T) {
 			}
 			docs.drafts[name] = doc
 		}
-		again, err := view.Files(t.Context())
+		again, err := view.Files(t.Context(), graph.ReadsPath)
 		testutil.FailErr(t, "repeat inventory", err)
 		if !slices.Equal(files, again) || len(docs.opened) != 2 {
 			t.Fatal("repeat inventory did not preserve pinned revisions")
@@ -187,7 +187,7 @@ func TestDatabaseInventoryWorkAndAuthority(t *testing.T) {
 			view := &DatabaseView{Root: tc.Source.Roots[0], Tools: tc, Scope: scope, Boundary: boundary, Memory: m, Capture: source.Capture}
 			defer view.Close()
 			for range 2 {
-				files, err := view.Files(ctx)
+				files, err := view.Files(ctx, graph.ReadsPath)
 				testutil.FailErr(t, "inventory", err)
 				if profiles != 1 {
 					t.Fatalf("%d files used %d effective profile resolutions", n, profiles)

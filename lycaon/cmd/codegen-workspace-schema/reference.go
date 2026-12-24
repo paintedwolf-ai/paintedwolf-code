@@ -21,10 +21,17 @@ func reference(reasons vocabulary) (string, error) {
 	b.WriteString("Catalog rows describe authorized investigations and edit previews. Request tables accept reviewed intent inputs. Neither table family grants permission to change project files.\n")
 	for _, o := range objects {
 		fmt.Fprintf(&b, "\n## %s\n\n```sql\n%s;\n```\n", o.Qualified(), o.SQL)
-		if o.Qualified() == "package_evidence" {
-			b.WriteString("\nPackage rows describe declarations in one authorized snapshot. A static named ES module import with an exact scoped npm dependency and a direct named function export at the declared entry point supply independent source and manifest witnesses. Match only across authorized roots with a unique package identity. An absent row, an ambiguous package or incomplete coverage cannot disprove a dependency. A Go require row pairs a static module-root import and a direct exact go.mod requirement. It has an empty member and supplies no local exporter version. Omitted or inaccessible manifests provide no proof. This does not inspect installed artifacts or establish runtime dispatch.\n\n```sql\nSELECT i.path, i.line, e.path, e.line, i.package_name, i.version, i.member\nFROM main.package_evidence i JOIN peer.package_evidence e\n  USING (ecosystem, package_name, version, member)\nWHERE i.role='import' AND e.role='export';\n```\n")
+		if o.Qualified() == "packages" {
+			b.WriteString("\nOne row for each package that a manifest declares or requires, with the version as the manifest writes it. local_path is set when the package is taken from a directory. capabilities says for which languages manifests are read.\n")
+		}
+		if o.Qualified() == "exports" {
+			b.WriteString("\nOne row for each name that other projects can import, under the module path they write. package_id is the declaring row of packages. definition_id is NULL when the name does not stand for one declaration of this project. path and line then give the statement that exports it. package_name is the name in the package clause of a Go package, which an import without an alias goes by. An npm package without an exports field has only its main module here.\n")
+		}
+		if o.Qualified() == "imports" {
+			b.WriteString("\nmodule is the imported module and name the imported member, empty when the module itself is imported. For Go, JavaScript and TypeScript, module is the text of the import. For other languages its parts are joined by dots, and in Rust and Cairo a path into another package begins with the name of that package. local_name is the name the import has in its file. It is NULL when the import binds none, and for a Go import without an alias whose package is not in this project. package_id is the requires row of packages that decides the import.\n")
 		}
 		if o.Qualified() == "unresolved_calls" {
+			b.WriteString("\nA call through an import has its import_id, and in member the name it reaches in the imported module. A Go import without an alias takes its name from the package it imports. When that package is not in this project, import_id is NULL and qualifier has the name written in the call. It belongs to the import with a NULL local_name, in the same file, whose exports have that package_name in the project that declares them.\n")
 			b.WriteString("\nEvery call site without a unique proven callee is listed here instead of in calls, with exactly one reason. When an incomplete read of calls leaves sites out, its diagnostic ends with `unresolved_calls=N`, the number of such sites that may belong to the statement's answer.\n\n")
 			for _, r := range reasons.Values {
 				fmt.Fprintf(&b, "- `%s` %s\n", r.ID, strings.TrimSpace(r.Comment))

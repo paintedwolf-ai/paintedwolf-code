@@ -17,10 +17,10 @@ func TestSummaryStructSizeBounds(t *testing.T) {
 		{"string", unsafe.Sizeof(""), 16},
 		{"packageExport", unsafe.Sizeof(packageExport{}), 24},
 		{"goFuncExport", unsafe.Sizeof(goFuncExport{}), 56},
-		{"summaryDecl", unsafe.Sizeof(summaryDecl{}), 208},
+		{"summaryDecl", unsafe.Sizeof(summaryDecl{}), 216},
 		{"reexportEntry", unsafe.Sizeof(reexportEntry{}), 72},
-		{"invocation", unsafe.Sizeof(invocation{}), 304},
-		{"exportFile", unsafe.Sizeof(exportFile{}), 448},
+		{"invocation", unsafe.Sizeof(invocation{}), 312},
+		{"exportFile", unsafe.Sizeof(exportFile{}), 456},
 	}
 	for _, c := range checks {
 		if c.got > c.bound {
@@ -90,7 +90,7 @@ func TestSummaryOriginsAndDeferredBinding(t *testing.T) {
 			file:      jsReexp,
 			modules:   []string{"index"},
 			decls:     []summaryDecl{jsReMod},
-			reexports: []reexportEntry{{scope: 0, alias: "run", module: "real", name: "run"}},
+			reexports: []reexportEntry{{scope: 0, alias: "run", module: "./real", name: "run"}},
 		},
 		sites: fileSites{
 			calls: []invocation{{
@@ -106,7 +106,8 @@ func TestSummaryOriginsAndDeferredBinding(t *testing.T) {
 	}
 
 	v := &summaryView{
-		root: "test-root",
+		root:   "test-root",
+		layout: layoutOf([]File{goFile, javaFile, jsTarget, jsReexp}),
 		byPath: map[string]*exportFile{
 			javaFile.Path: {
 				file:  javaFile,
@@ -122,7 +123,7 @@ func TestSummaryOriginsAndDeferredBinding(t *testing.T) {
 				file:      jsReexp,
 				hasRoot:   true,
 				rootDecl:  jsReMod,
-				reexports: []reexportEntry{{scope: 0, alias: "run", module: "real", name: "run"}},
+				reexports: []reexportEntry{{scope: 0, alias: "run", module: "./real", name: "run"}},
 			},
 		},
 		modules: map[namespace][]*exportFile{
@@ -136,7 +137,7 @@ func TestSummaryOriginsAndDeferredBinding(t *testing.T) {
 				file:      jsReexp,
 				hasRoot:   true,
 				rootDecl:  jsReMod,
-				reexports: []reexportEntry{{scope: 0, alias: "run", module: "real", name: "run"}},
+				reexports: []reexportEntry{{scope: 0, alias: "run", module: "./real", name: "run"}},
 			}},
 		},
 		pkgEntries: map[namespace][]pkgDeclEntry{
@@ -146,26 +147,26 @@ func TestSummaryOriginsAndDeferredBinding(t *testing.T) {
 			{dir: "pkg", pkg: "pkg", name: "Helper"}: {{file: goFile, decl: goFn}},
 		},
 	}
-	v.leftOut.init(false, nil)
+	v.leftOut.init(false, nil, nil)
 	noted := 0
 	note := func(string, string) { noted++ }
 
-	if got, reason := bindDeferred(v, note, "", deferredRef{kind: deferNone}); len(got) != 0 || reason != relation.ReasonUnresolvedTarget {
+	if got, reason := bindDeferred(v, note, caller{}, deferredRef{kind: deferNone}); len(got) != 0 || reason != relation.ReasonUnresolvedTarget {
 		t.Fatalf("deferNone got (%+v, %q)", got, reason)
 	}
-	if got, reason := bindDeferred(v, note, "", deferredRef{kind: deferGoPackage, lang: "go", dir: "pkg", pkg: "pkg", name: "Helper"}); len(got) != 1 || got[0].name != "Helper" || reason != relation.ReasonLexicalBinding {
+	if got, reason := bindDeferred(v, note, caller{}, deferredRef{kind: deferGoPackage, lang: "go", dir: "pkg", pkg: "pkg", name: "Helper"}); len(got) != 1 || got[0].name != "Helper" || reason != relation.ReasonLexicalBinding {
 		t.Fatalf("deferGoPackage got (%+v, %q)", got, reason)
 	}
-	if got, reason := bindDeferred(v, note, "", deferredRef{kind: deferImport, lang: "java", module: "pkg.B", name: "f"}); len(got) != 1 || got[0].qualified != "pkg.B.f" || reason != relation.ReasonImportBinding {
+	if got, reason := bindDeferred(v, note, caller{}, deferredRef{kind: deferImport, lang: "java", module: "pkg.B", name: "f"}); len(got) != 1 || got[0].qualified != "pkg.B.f" || reason != relation.ReasonImportBinding {
 		t.Fatalf("java deferImport got (%+v, %q)", got, reason)
 	}
-	if got, reason := bindDeferred(v, note, "", deferredRef{kind: deferImport, lang: "javascript", module: "index", name: "run"}); len(got) != 1 || got[0].qualified != "real.run" || reason != relation.ReasonImportBinding {
+	if got, reason := bindDeferred(v, note, caller{path: "app.js"}, deferredRef{kind: deferImport, lang: "javascript", module: "./index", name: "run"}); len(got) != 1 || got[0].qualified != "real.run" || reason != relation.ReasonImportBinding {
 		t.Fatalf("js reexport deferImport got (%+v, %q)", got, reason)
 	}
 
 	// 3. Left-out uncertainty propagates through summaryView origins.
 	v.leftOut.byGoDir["pkg"] = []omission{{file: File{Path: "pkg/other.go", Lang: "go"}, reason: "oversized"}}
-	if got, reason := bindDeferred(v, note, "", deferredRef{kind: deferGoPackage, lang: "go", dir: "pkg", pkg: "pkg", name: "Helper"}); len(got) != 0 || reason != relation.ReasonOriginLeftOut || noted == 0 {
+	if got, reason := bindDeferred(v, note, caller{}, deferredRef{kind: deferGoPackage, lang: "go", dir: "pkg", pkg: "pkg", name: "Helper"}); len(got) != 0 || reason != relation.ReasonOriginLeftOut || noted == 0 {
 		t.Fatalf("left-out go dir got (%+v, %q, noted=%d)", got, reason, noted)
 	}
 }

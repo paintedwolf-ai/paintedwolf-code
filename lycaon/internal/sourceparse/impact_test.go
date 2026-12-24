@@ -19,14 +19,14 @@ type comparisonFixture struct {
 	incomplete bool
 }
 
-func (c comparisonFixture) Files(ctx context.Context) ([]graph.File, error) {
-	files, err := c.leased.Files(ctx)
+func (c comparisonFixture) Files(ctx context.Context, reads graph.Reads) ([]graph.File, error) {
+	files, err := c.leased.Files(ctx, reads)
 	if c.incomplete {
 		return files, graph.ErrInventoryPartial
 	}
 	return files, err
 }
-func (h historyFixture) Base(context.Context) (graph.View, error) {
+func (h historyFixture) Base(_ context.Context, _ graph.Reads) (graph.View, error) {
 	h.command.baseReads++
 	if h.command.base == nil {
 		return nil, errors.New("no authorized comparison")

@@ -58,13 +58,24 @@ func identityFixtures() map[string]identityFixture {
 		"top/pkg/app.py":      "from pkg.lib import f\ndef g():\n    return f()\n",
 	}
 	out := map[string]identityFixture{
-		"rust binary":          {rust, "src/bin/tool.rs", []string{"src/bin/helper.rs"}},
-		"rust library":         {rust, "src/user.rs", []string{"src/helper.rs"}},
-		"cairo member":         {cairo, "src/member.cairo", []string{"src/a.cairo"}},
-		"cairo module":         {cairo, "src/module.cairo", []string{"src/a/b.cairo"}},
-		"rust member":          {both, "src/member.rs", []string{"src/a.rs"}},
-		"rust module":          {both, "src/module.rs", []string{"src/a/b.rs"}},
-		"python package":       {python, "top/pkg/app.py", nil},
+		"rust binary":    {rust, "src/bin/tool.rs", []string{"src/bin/helper.rs"}},
+		"rust library":   {rust, "src/user.rs", []string{"src/helper.rs"}},
+		"cairo member":   {cairo, "src/member.cairo", []string{"src/a.cairo"}},
+		"cairo module":   {cairo, "src/module.cairo", []string{"src/a/b.cairo"}},
+		"rust member":    {both, "src/member.rs", []string{"src/a.rs"}},
+		"rust module":    {both, "src/module.rs", []string{"src/a/b.rs"}},
+		"python package": {python, "top/pkg/app.py", nil},
+		"python stub": {workspace{
+			"door.py":  "def open():\n    return 1\n",
+			"door.pyi": "def open() -> int: ...\n",
+			"other.py": "def open():\n    return 2\n",
+			"main.py":  "from door import open\ndef run():\n    return open()\n",
+		}, "main.py", []string{"door.py"}},
+		"python stub alone": {workspace{
+			"door.pyi": "def open() -> int: ...\n",
+			"other.py": "def open():\n    return 2\n",
+			"main.py":  "from door import open\ndef run():\n    return open()\n",
+		}, "main.py", []string{"door.pyi"}},
 		"perl large package":   {perl, "m.pl", nil},
 		"go bare name":         {workspace{"p/a.go": "package p\nfunc f() int { return 1 }\n", "p/b.go": goCaller}, "p/b.go", []string{"p/a.go"}},
 		"go missing bare name": {workspace{"p/a.go": "package p\nfunc u() int { return 1 }\n", "p/b.go": goCaller}, "p/b.go", nil},
@@ -74,7 +85,7 @@ func identityFixtures() map[string]identityFixture {
 	out["vue script imports"] = identityFixture{workspace{"b.js": "export function f(){ return 1 }\n",
 		"m.vue": "<script>import { f } from './b.js'\nfunction g(){ return f() }</script><script setup>function (</script>"}, "m.vue", nil}
 	for _, form := range grammar.ImportForms {
-		out[form.Lang+" "+form.Form+" import"] = identityFixture{workspace{form.Provider: form.ProviderText, form.Caller: form.CallerText}, form.Caller, nil}
+		out[form.Lang+" "+form.Form+" import"] = identityFixture{form.Files(), form.Caller, nil}
 	}
 	routes := map[string]identityFixture{}
 	for _, fx := range originRouteFixtures {
@@ -85,6 +96,11 @@ func identityFixtures() map[string]identityFixture {
 		}
 	}
 	maps.Copy(out, routes)
+	maps.Copy(out, goLayouts())
+	maps.Copy(out, webLayouts())
+	maps.Copy(out, crateLayouts())
+	maps.Copy(out, dartLayouts())
+	maps.Copy(out, swiftLayouts())
 	// Module names turn separators into dots, so src/lib.x and src.lib.x can
 	// share one. The second copy lies outside the caller's prefix.
 	for name, fx := range routes {
@@ -219,8 +235,10 @@ func TestPathAnalysisKeepsDefinitionIdentity(t *testing.T) {
 // pathView lists single paths, but has no listing of its own for a prefix.
 type pathView struct{ workspace }
 
-func (v pathView) FilesAt(ctx context.Context, paths ...string) ([]graph.File, error) {
-	all, err := v.Files(ctx)
+func (v pathView) Lists(string) bool { return true }
+
+func (v pathView) FilesAt(ctx context.Context, reads graph.Reads, paths ...string) ([]graph.File, error) {
+	all, err := v.Files(ctx, reads)
 	return graph.SelectFiles(all, paths), err
 }
 

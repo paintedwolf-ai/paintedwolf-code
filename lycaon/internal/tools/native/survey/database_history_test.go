@@ -62,15 +62,12 @@ func TestDatabaseDraftHistoryPinsBothSides(t *testing.T) {
 	}
 	var base graph.View
 	for range 2 {
-		base, err = v.Base(t.Context())
+		base, err = v.Base(t.Context(), graph.ReadsPath)
 		testutil.FailErr(t, "pinned base", err)
 		if _, ok := base.(graph.History); ok {
 			t.Fatal("historical view acquired nested history authority")
 		}
-		if _, ok := base.(graph.GoModuleView); ok {
-			t.Fatal("historical view exposed the live module manifest")
-		}
-		files, err := base.Files(t.Context())
+		files, err := base.Files(t.Context(), graph.ReadsPath)
 		testutil.FailErr(t, "history inventory", err)
 		if len(files) != 1 || files[0] != databaseFile(t.Context(), "tracked.py", "def base(): return 1\n") {
 			t.Fatalf("historical inventory: %v", files)
@@ -86,7 +83,7 @@ func TestDatabaseDraftHistoryPinsBothSides(t *testing.T) {
 		}
 	}
 	gittest.CommitAll(t, root, "advance")
-	if _, err := base.Files(t.Context()); !errors.Is(err, graph.ErrRevoked) {
+	if _, err := base.Files(t.Context(), graph.ReadsPath); !errors.Is(err, graph.ErrRevoked) {
 		t.Fatalf("historical inventory escaped a changed HEAD: %v", err)
 	}
 	if _, err := src.Load(t.Context(), []string{"changes"}); !errors.Is(err, graph.ErrRevoked) {
@@ -107,9 +104,9 @@ func TestHistoryLeavesWorkingMemory(t *testing.T) {
 	tc.Identity.ProjectID = "p"
 	v, _, _ := scopedSource(t, root, tc)
 	before := v.Memory.InUse().Working
-	base, err := v.Base(t.Context())
+	base, err := v.Base(t.Context(), graph.ReadsPath)
 	testutil.FailErr(t, "base", err)
-	files, err := base.Files(t.Context())
+	files, err := base.Files(t.Context(), graph.ReadsPath)
 	testutil.FailErr(t, "history inventory", err)
 	if len(files) != 1 {
 		t.Fatalf("history lists %v", files)

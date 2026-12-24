@@ -2,6 +2,7 @@ package graph
 
 import (
 	"context"
+	"path"
 	"strings"
 )
 
@@ -34,6 +35,7 @@ type exportFile struct {
 	rootDecl    summaryDecl
 	decls       []summaryDecl
 	reexports   []reexportEntry
+	stars       []string
 }
 
 type pass1DefCapture struct {
@@ -128,6 +130,7 @@ type exportCopyTx struct {
 	addedModules []namespace
 	addedPkgs    []namespace
 	addedGoFuncs []goFunction
+	addedGoFile  bool
 	addedWrites  []string
 	leftOutUndo  leftOutUndo
 	defMark      int
@@ -173,6 +176,14 @@ func (tx *exportCopyTx) rollback() {
 			tx.v.goFuncs[k] = sl
 		}
 	}
+	if tx.addedGoFile {
+		dir := path.Dir(tx.file.Path)
+		if sl := tx.v.goFiles[dir]; len(sl) == 1 {
+			delete(tx.v.goFiles, dir)
+		} else {
+			tx.v.goFiles[dir] = sl[:len(sl)-1]
+		}
+	}
 	for _, mod := range tx.addedWrites {
 		delete(tx.v.writes, mod)
 	}
@@ -186,15 +197,21 @@ func (tx *exportCopyTx) rollback() {
 
 func (tx *exportCopyTx) copyDecls(ctx context.Context, m *fileSummary, ef *exportFile) error {
 	f := m.exports.file
+	// Besides what is exported, keep what a re-export competes with or names.
 	var reexportKeys map[symbol]bool
-	if has("javascript typescript", f.Lang) && len(m.exports.reexports) > 0 {
-		reexportKeys = make(map[symbol]bool, len(m.exports.reexports))
+	if len(m.exports.reexports) > 0 {
+		reexportKeys = make(map[symbol]bool, 2*len(m.exports.reexports))
 		for _, r := range m.exports.reexports {
 			reexportKeys[symbol{r.scope, r.alias}] = true
+			if r.module == "" {
+				reexportKeys[symbol{r.scope, r.name}] = true
+			}
 		}
 	}
 	for _, d := range m.exports.decls {
-		if d.index == 0 || (!d.exported && !reexportKeys[symbol{d.scope, d.name}]) {
+		// A private Rust function can be called from the modules below it.
+		within := f.Lang == "rust" && d.kind == "function"
+		if d.index == 0 || (!d.exported && !within && !reexportKeys[symbol{d.scope, d.name}]) {
 			continue
 		}
 		copied := cloneSummaryDecl(d)
@@ -222,6 +239,14 @@ func (tx *exportCopyTx) copyDecls(ctx context.Context, m *fileSummary, ef *expor
 			tx.addedPkgs = append(tx.addedPkgs, k)
 		}
 	}
+	if pkg := m.exports.goPackage; pkg != "" {
+		if err := tx.v.charge(ctx, tx.chargeDst, exportAliasBaseBytes+int64(len(pkg))); err != nil {
+			return err
+		}
+		dir := path.Dir(f.Path)
+		tx.v.goFiles[dir] = append(tx.v.goFiles[dir], goFile{f.Path, strings.Clone(pkg), tx.v.declFrom(f, m.exports.decls[0]).id})
+		tx.addedGoFile = true
+	}
 	for _, g := range m.exports.goFunctions {
 		if g.slot < 0 || g.slot >= len(m.exports.decls) {
 			continue
@@ -240,6 +265,12 @@ func (tx *exportCopyTx) copyDecls(ctx context.Context, m *fileSummary, ef *expor
 			return err
 		}
 		ef.reexports = append(ef.reexports, copied)
+	}
+	for _, module := range m.exports.stars {
+		if err := tx.v.charge(ctx, tx.chargeDst, exportAliasBaseBytes+int64(len(module))); err != nil {
+			return err
+		}
+		ef.stars = append(ef.stars, strings.Clone(module))
 	}
 	return nil
 }

@@ -1,12 +1,14 @@
 package sourceparse
 
 import (
+	"cmp"
 	"maps"
 	"path"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse/testdata/grammar"
@@ -71,7 +73,7 @@ func TestImportFormsFollowTheRegistry(t *testing.T) {
 // unresolved; any other outcome fails.
 func importBinds(t *testing.T, m grammar.ImportForm) bool {
 	t.Helper()
-	files := workspace{m.Provider: m.ProviderText, m.Caller: m.CallerText}
+	files := workspace(m.Files())
 	requireWellFormed(t, files)
 	r := files.inspect(t, graph.NewCacheWithBudget(nil), New())
 	// A grammar may record more than one definition row for a name.
@@ -139,7 +141,8 @@ func checkImportGaps(t *testing.T, m grammar.ImportForm, r relation.Snapshot) {
 	if m.BaselineCaller == "" || m.BaselineCaller == m.CallerText {
 		t.Fatalf("%s/%s: missing distinct import-free baseline caller in catalog", m.Lang, m.Form)
 	}
-	baseFiles := workspace{m.Provider: m.ProviderText, m.Caller: m.BaselineCaller}
+	baseFiles := workspace(m.Files())
+	baseFiles[m.Caller] = m.BaselineCaller
 	requireWellFormed(t, baseFiles)
 	base := baseFiles.inspect(t, graph.NewCacheWithBudget(nil), New())
 	count := func(s relation.Snapshot, p, rel string) int {
@@ -473,6 +476,7 @@ func TestRustAndCairoLexicalModulePaths(t *testing.T) {
 type namedRenameFixture struct {
 	provider, providerText string
 	caller, callerText     string
+	manifestText           string
 	exportMarker           string
 	alias                  string
 }
@@ -483,6 +487,10 @@ var namedRenameFixtures = map[string]namedRenameFixture{
 	"javascript": {
 		provider: "lib/b.js", providerText: "export function f() { return 1 }\n",
 		caller: "lib/m.js", callerText: "import { f } from './b.js';\nexport function g() { return f() }\nexport function keep() { return 2 }\n",
+	},
+	"vue": {
+		provider: "lib/b.js", providerText: "export function f() { return 1 }\n",
+		caller: "lib/m.vue", callerText: "<script setup>import { f } from './b.js'\nfunction g() { return f() }\nfunction keep() { return 2 }</script>\n",
 	},
 	"typescript": {
 		provider: "lib/b.ts", providerText: "export function f(): number { return 1 }\n",
@@ -529,8 +537,10 @@ var namedRenameFixtures = map[string]namedRenameFixture{
 		caller: "m.cpp", callerText: "using B::f;\nint g() { return f(); }\nint keep() { return 2; }\n",
 	},
 	"swift": {
-		provider: "B/b.swift", providerText: "public func f() -> Int { 1 }\n",
-		caller: "m.swift", callerText: "import func B.f\nfunc g() -> Int { f() }\nfunc keep() -> Int { 2 }\n",
+		provider: "Sources/B/b.swift", providerText: "public func f() -> Int { 1 }\n",
+		// A rename needs every Swift file read in full, and the manifest is one.
+		manifestText: "func version() -> Int { 6 }\n",
+		caller:       "Sources/M/m.swift", callerText: "import func B.f\nfunc g() -> Int { f() }\nfunc keep() -> Int { 2 }\n",
 	},
 	"julia": {
 		provider: "b.jl", providerText: "module B\nf() = 1\nend\n",
@@ -810,6 +820,9 @@ func TestDirectImportScopeRejectsUnsupportedLeaves(t *testing.T) {
 func verifyNamedImportRename(t *testing.T, tc namedRenameFixture) {
 	t.Helper()
 	w := workspace{tc.provider: tc.providerText, tc.caller: tc.callerText}
+	if m, ok := grammar.Manifests[filekind.LanguageForPath(tc.provider)]; ok {
+		w[m.Path] = cmp.Or(tc.manifestText, m.Text)
+	}
 	src := graph.NewSourceWithBudget(graph.NewCacheWithBudget(nil), w, New(), nil)
 	defer src.Close()
 	facts, err := src.Load(t.Context(), []string{"calls", "imports"})
@@ -865,7 +878,7 @@ func verifyNamedImportRename(t *testing.T, tc namedRenameFixture) {
 	}
 	importOK := false
 	for _, imp := range after.Tables["imports"] {
-		if imp[1] == tc.caller && imp[4] == wantImportAlias && imp[5] == tc.provider && imp[6] == "resolved" {
+		if imp[1] == tc.caller && imp[5] == wantImportAlias && imp[6] == tc.provider && imp[8] == "resolved" {
 			importOK = true
 		}
 	}

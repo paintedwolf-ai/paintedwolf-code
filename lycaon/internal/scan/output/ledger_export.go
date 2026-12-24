@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/ecosystem"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/owenrumney/go-sarif/v2/sarif"
@@ -212,11 +213,11 @@ func vexProductFor(advisory *api.AdvisoryRef) string {
 	if name == "" {
 		return ""
 	}
-	ecosystem := scanfindings.NormalizePackageEcosystem(advisory.Package.Ecosystem)
-	if ecosystem == "" {
+	system := ecosystem.Normalize(advisory.Package.Ecosystem)
+	if system == "" {
 		return ""
 	}
-	purl := fmt.Sprintf("pkg:%s/%s", strings.ToLower(ecosystem), name)
+	purl := fmt.Sprintf("pkg:%s/%s", strings.ToLower(system), name)
 	if version := strings.TrimSpace(advisory.Package.Version); version != "" {
 		purl += "@" + version
 	}

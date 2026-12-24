@@ -1,8 +1,8 @@
 package graph
 
 import (
+	"cmp"
 	"path"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -34,7 +34,7 @@ func (d *document) loadImport(i int) {
 			d.bind(j, d.relative(d.unit.name(module)), name, alias)
 		}
 	case "export_statement":
-		if has("javascript typescript", d.unit.file.Lang) {
+		if has(webLanguages, d.unit.file.Lang) {
 			d.webImport(i)
 		}
 	case "import_statement":
@@ -43,21 +43,28 @@ func (d *document) loadImport(i int) {
 				name, alias := d.importName(j)
 				d.bind(j, name, "", alias)
 			}
-		} else if has("javascript typescript", d.unit.file.Lang) {
+		} else if has(webLanguages, d.unit.file.Lang) {
 			d.webImport(i)
 		}
-	case "import_spec":
-		m := d.unit.name(d.unit.field(i, "path"))
-		alias := d.unit.name(d.unit.field(i, "name"))
-		if alias == "" {
-			alias = path.Base(m)
+	case "call_expression", "variable_declarator":
+		if has(webLanguages, d.unit.file.Lang) {
+			d.webLoad(i)
 		}
-		d.bind(i, strings.ReplaceAll(m, "/", "."), "", alias)
+	case "assignment_expression":
+		if has(webLanguages, d.unit.file.Lang) {
+			d.commonExports(i)
+		}
+	case "import_spec":
+		d.goImport(i)
 	case "use_declaration":
-		if !has("rust cairo", d.unit.file.Lang) {
+		if !has(crateLanguages, d.unit.file.Lang) {
 			return
 		}
-		bindRustCairoUse(d, i)
+		if j := d.unit.field(i, "argument"); j >= 0 {
+			d.useTree(i, j, "")
+		} else {
+			d.gap(i, "imports", "unsupported_import")
+		}
 	case "import_declaration", "import_header":
 		if !has("java kotlin", d.unit.file.Lang) {
 			return
@@ -81,53 +88,6 @@ func (d *document) loadImport(i int) {
 		}
 		bindNamed(d, i, lastNamedLeaf(d.unit, i, name[k+1:]), name[:k], name[k+1:], alias)
 	}
-}
-
-func (d *document) webImport(i int) {
-	source := d.unit.field(i, "source")
-	if source < 0 {
-		return
-	}
-	name := d.unit.name(source)
-	if strings.HasPrefix(name, ".") {
-		name = path.Clean(path.Join(path.Dir(d.unit.file.Path), name))
-		if ext := path.Ext(name); has(".js .ts .tsx .jsx", ext) {
-			name = strings.TrimSuffix(name, ext)
-		}
-	}
-	name = strings.ReplaceAll(name, "/", ".")
-	typeOnly := strings.HasPrefix(strings.TrimSpace(d.unit.raw(i)), "export type ") || strings.HasPrefix(strings.TrimSpace(d.unit.raw(i)), "import type ")
-	for j := i + 1; j < len(d.unit.nodes) && d.unit.nodes[j].Start < d.unit.nodes[i].End; j++ {
-		var symbol, alias string
-		switch d.unit.nodes[j].Kind {
-		case "import_specifier", "export_specifier":
-			symbol, alias = d.importName(j)
-		case "namespace_import":
-			// The module itself is bound; a member call resolves through
-			// the module's own exports.
-			alias = d.namespaceAlias(j)
-		default:
-			continue
-		}
-		if typeOnly || strings.HasPrefix(d.unit.raw(j), "type ") {
-			d.mask(j, alias)
-			continue
-		}
-		nameNode := -1
-		if symbol != "" {
-			nameNode = lastNamedLeaf(d.unit, j, symbol)
-		}
-		bindNamed(d, j, nameNode, name, symbol, alias)
-	}
-}
-
-func (d *document) namespaceAlias(j int) string {
-	for k := d.unit.first[j]; k != 0; k = d.unit.next[k] {
-		if d.unit.nodes[k].Kind == "identifier" {
-			return d.unit.name(k)
-		}
-	}
-	return ""
 }
 
 func (d *document) importName(j int) (string, string) {
@@ -168,25 +128,31 @@ func (d *document) bind(i int, module, name, alias string) {
 }
 
 func bindNamed(d *document, i, nameNode int, module, name, alias string) {
-	matched, cert := d.importOrigins(module)
+	matched := d.importRow(i, module, name, alias)
 	invalid := module == "" || alias == "" || alias == "*"
 	if invalid {
 		matched = nil
 	}
-	key := symbol{d.owner[i], alias}
-	table := d.imports
-	if d.unit.nodes[i].Kind == "export_specifier" {
-		if d.reexports == nil {
-			d.reexports = map[symbol]imported{}
-		}
-		table = d.reexports
+	imp := imported{i, nameNode, invalid, module, name, matched}
+	if has("export_specifier namespace_export", d.unit.nodes[i].Kind) {
+		d.forward(i, alias, imp)
+		return
 	}
-	if _, ok := table[key]; ok {
-		invalid = true
-		matched = nil
+	if d.unit.file.Lang == "rust" && d.unit.reexports(i) {
+		d.forward(i, alias, imp)
+	}
+	key := symbol{d.owner[i], alias}
+	if _, ok := d.imports[key]; ok {
+		imp.invalid, imp.origins = true, nil
 		d.gap(i, "imports", "duplicate_binding")
 	}
-	table[key] = imported{i, nameNode, invalid, module, name, matched}
+	d.imports[key] = imp
+}
+
+// importRow reports an import of a module, or of the member name in it, and
+// returns the module's origins.
+func (d *document) importRow(i int, module, name, alias string) []decl {
+	matched, cert, to := d.importOrigins(module)
 	var target any
 	resolution := "unresolved"
 	if cert == certain && len(matched) == 1 {
@@ -199,7 +165,8 @@ func bindNamed(d *document, i, nameNode int, module, name, alias string) {
 	} else {
 		d.gap(i, "imports", "unresolved_import")
 	}
-	d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(d.unit.nodes[i].Line), module, nullable(alias), target, resolution)
+	d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(d.unit.nodes[i].Line), cmp.Or(to.module, module), name, nullable(alias), target, nullable(to.requirement), resolution)
+	return matched
 }
 
 func (d *document) mask(i int, name string) {
@@ -208,92 +175,6 @@ func (d *document) mask(i int, name string) {
 	}
 	key := symbol{d.owner[i], name}
 	d.masks[key] = append(d.masks[key], i)
-}
-
-// Follow only explicit one-to-one value reexports. Never choose an origin
-// through a cycle, an unresolved module, an omitted file that could define
-// the same module, or a competing local declaration.
-func resolveWebOrigin(o origins, noteLeftOut func(lang, set string), lang string, matched []decl, cert certainty, leftOutSet, name string) ([]decl, relation.UnresolvedCallReason) {
-	for range MaxCandidates {
-		if cert == uncertainLeftOut {
-			noteLeftOut(lang, leftOutSet)
-			return nil, relation.ReasonOriginLeftOut
-		}
-		if cert == uncertainOutsideScope {
-			return nil, relation.ReasonOutsideScope
-		}
-		if cert != certain || len(matched) != 1 {
-			return nil, relation.ReasonAmbiguousModule
-		}
-		origin := matched[0]
-		direct := o.originDecls(origin, name)
-		forwarding, ok := o.originReexport(origin, name)
-		if !ok {
-			var visible []decl
-			for _, dec := range direct {
-				if dec.exported {
-					visible = append(visible, dec)
-					if len(visible) > MaxCandidates {
-						break
-					}
-				}
-			}
-			return visible, relation.ReasonImportBinding
-		}
-		if len(direct) > 0 {
-			return nil, relation.ReasonConflictingExport
-		}
-		if forwarding.invalid {
-			return nil, relation.ReasonAmbiguousModule
-		}
-		matched, cert, leftOutSet = o.moduleOrigins(lang, forwarding.module, forwarding.name)
-		name = forwarding.name
-	}
-	return nil, relation.ReasonReexportLimit
-}
-
-func bindRustCairoUse(d *document, i int) {
-	j := d.unit.field(i, "argument")
-	if j < 0 {
-		d.gap(i, "imports", "unsupported_import")
-		return
-	}
-	if d.unit.nodes[j].Kind == "use_wildcard" {
-		return
-	}
-	pathNode, alias := j, ""
-	if d.unit.nodes[j].Kind == "use_as_clause" {
-		pathNode = d.unit.field(j, "path")
-		alias = d.unit.name(d.unit.field(j, "alias"))
-	}
-	if pathNode < 0 || d.unit.nodes[pathNode].Kind != "scoped_identifier" {
-		d.gap(i, "imports", "unsupported_import")
-		return
-	}
-	segs := rustModulePath(d, i, d.unit.name(pathNode))
-	if len(segs) == 0 {
-		return
-	}
-	full := strings.Join(segs, ".")
-	if matched, _ := d.importOrigins(full); len(matched) > 0 {
-		if alias == "" {
-			alias = segs[len(segs)-1]
-		}
-		d.bind(i, full, "", alias)
-		return
-	}
-	if len(segs) >= 2 {
-		member := segs[len(segs)-1]
-		if alias == "" {
-			alias = member
-		}
-		bindNamed(d, i, d.unit.field(pathNode, "name"), strings.Join(segs[:len(segs)-1], "."), member, alias)
-		return
-	}
-	if alias == "" {
-		alias = segs[0]
-	}
-	d.bind(i, full, "", alias)
 }
 
 func lastNamedLeaf(u *unit, root int, want string) int {
@@ -310,48 +191,4 @@ func lastNamedLeaf(u *unit, root int, want string) int {
 		}
 	}
 	return found
-}
-
-func isCrateEntry(f File) bool {
-	base := path.Base(f.Path)
-	if f.Lang == "rust" {
-		return base == "lib.rs" || base == "main.rs"
-	}
-	return f.Lang == "cairo" && base == "lib.cairo"
-}
-
-func rustModulePath(d *document, i int, raw string) []string {
-	segs := strings.Split(raw, "::")
-	if len(segs) == 0 {
-		return nil
-	}
-	root := d.analysis.layout.crateRoot(d.unit.file)
-	if segs[0] == "crate" {
-		return append(slices.Clone(root), segs[1:]...)
-	}
-	if segs[0] != "super" {
-		return segs
-	}
-	up := 0
-	for up < len(segs) && segs[up] == "super" {
-		up++
-	}
-	var cur []string
-	if isCrateEntry(d.unit.file) {
-		cur = slices.Clone(root)
-	} else if d.module != "" {
-		cur = strings.Split(d.module, ".")
-	}
-	var mods []string
-	for owner := d.owner[i]; owner != 0; owner = d.owner[owner] {
-		if d.unit.nodes[owner].Kind == "mod_item" {
-			mods = append(mods, d.definitions[owner].name)
-		}
-	}
-	slices.Reverse(mods)
-	cur = append(cur, mods...)
-	if len(cur)-up < len(root) {
-		return nil
-	}
-	return append(slices.Clone(cur[:len(cur)-up]), segs[up:]...)
 }

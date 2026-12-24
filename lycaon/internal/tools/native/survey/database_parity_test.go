@@ -24,7 +24,7 @@ type memorySource struct {
 
 func (v memorySource) Identity() graph.Identity           { return v.id }
 func (v memorySource) Validate(ctx context.Context) error { return ctx.Err() }
-func (v memorySource) Files(ctx context.Context) ([]graph.File, error) {
+func (v memorySource) Files(ctx context.Context, reads graph.Reads) ([]graph.File, error) {
 	var files []graph.File
 	for path, text := range v.content {
 		files = append(files, databaseFile(ctx, path, text))

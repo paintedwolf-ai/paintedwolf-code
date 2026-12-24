@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/callform"
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/tsparse"
 )
 
@@ -40,11 +41,22 @@ type File struct {
 	Generated          bool
 }
 
+// Reads reports whether the graph uses the file at a path, as far as the path
+// tells. The graph gives it to every listing. A view can also list files whose
+// text states a supported language.
+type Reads func(path string) bool
+
+// ReadsPath accepts the source files that have a grammar, and the manifests
+// that decide how such files name each other.
+func ReadsPath(name string) bool {
+	return isManifest(name) || filekind.LanguageForPath(name) != "" && filekind.GrammarForPath(name) != nil
+}
+
 // View is pinned for the whole invocation. Reads of different files may run
 // concurrently. Validate rechecks authority, including transitive inputs.
 type View interface {
 	Identity() Identity
-	Files(context.Context) ([]File, error)
+	Files(context.Context, Reads) ([]File, error)
 	Read(context.Context, File) ([]byte, error)
 	Validate(context.Context) error
 }
@@ -81,7 +93,7 @@ func validateFile(ctx context.Context, v View, f File) error {
 
 // History supplies an independently authorized base without changing live scope.
 type History interface {
-	Base(context.Context) (View, error)
+	Base(context.Context, Reads) (View, error)
 }
 
 // Parser returns a bounded, owned projection of one live syntax tree. Version

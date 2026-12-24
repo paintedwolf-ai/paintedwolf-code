@@ -20,9 +20,9 @@ type pinnedCapture struct {
 	revokeAt             int
 }
 
-func (v *pinnedCapture) Files(ctx context.Context) ([]graph.File, error) {
+func (v *pinnedCapture) Files(ctx context.Context, reads graph.Reads) ([]graph.File, error) {
 	v.lists++
-	files, err := v.workspace.Files(ctx)
+	files, err := v.workspace.Files(ctx, reads)
 	if v.partial {
 		return files, graph.ErrInventoryPartial
 	}

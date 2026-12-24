@@ -79,6 +79,8 @@ func (d *document) formDefinition(i int, tag Declaration) (Declaration, bool) {
 		if d.unit.recursiveBinding(i) && !d.unit.quoted(i) {
 			return Declaration{Name: d.unit.name(d.unit.first[i]), Kind: "function"}, true
 		}
+	case "javascript", "typescript", "vue":
+		return d.unit.webDefinition(i, tag)
 	case "clojure":
 		if n.Kind == "list_lit" && (d.unit.quoted(i) || d.unit.raw(d.unit.first[i]) == "ns") {
 			return Declaration{}, false

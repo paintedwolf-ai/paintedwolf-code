@@ -168,7 +168,7 @@ func (d *document) settle(i int, c callReference) callReference {
 		return c
 	}
 	if c.basis == relation.ReasonUnresolvedTarget || u.loss.rebinds() || u.argumentsUnread(i) || slices.ContainsFunc(strings.Split(c.target, "."), u.loss.hides) {
-		return callReference{target: c.target, args: c.args, basis: relation.ReasonParseRecovery}
+		return callReference{target: c.target, args: c.args, basis: relation.ReasonParseRecovery, through: -1}
 	}
 	return c
 }

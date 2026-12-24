@@ -14,7 +14,10 @@ import (
 // expansion cannot replace an earlier input or resurrect negative evidence.
 type PathInventory interface {
 	View
-	FilesAt(ctx context.Context, paths ...string) ([]File, error)
+	FilesAt(ctx context.Context, reads Reads, paths ...string) ([]File, error)
+	// Lists reports whether Files would return a file at the path. FilesAt can
+	// return more, because it answers for whatever a query spells out.
+	Lists(path string) bool
 }
 
 // SelectFiles returns the listed files at the given paths.
@@ -32,7 +35,7 @@ func SelectFiles(files []File, paths []string) []File {
 // prefix within the same invocation, up to the view's file cap.
 type PrefixInventory interface {
 	View
-	FilesUnder(ctx context.Context, prefix string) ([]File, error)
+	FilesUnder(ctx context.Context, reads Reads, prefix string) ([]File, error)
 }
 
 var _ relation.PathSource = (*Source)(nil)
@@ -71,7 +74,7 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 	var partial bool
 	if narrow {
 		var err error
-		files, err = view.FilesAt(ctx, path)
+		files, err = view.FilesAt(ctx, ReadsPath, path)
 		if err != nil && !errors.Is(err, ErrInventoryPartial) {
 			return relation.Snapshot{}, err
 		}
@@ -85,15 +88,16 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 			files = s.inventory[i : i+1]
 		}
 	}
-	outer, known, err := s.outerLayout(ctx, files)
+	naming, known, err := s.namingFiles(ctx, files, false)
 	if err != nil {
 		return relation.Snapshot{}, err
 	}
-	return s.loadSubset(ctx, key, tables, files, partial || !known, outer, nil)
+	return s.loadSubset(ctx, key, tables, files, partial || !known, naming, nil)
 }
 
 // loadSubset answers from a source over files alone and keeps it under key.
-func (s *Source) loadSubset(ctx context.Context, key string, tables []string, files []File, partial bool, outer sourceLayout, bind *prefixBinding) (relation.Snapshot, error) {
+// The naming files decide what its modules and imports are called.
+func (s *Source) loadSubset(ctx context.Context, key string, tables []string, files []File, partial bool, naming []File, bind *prefixBinding) (relation.Snapshot, error) {
 	subset := NewSourceWithBudget(s.cache, overlay{View: s.view, files: files, partial: partial}, s.parser, s.transient)
 	defer func() {
 		if s.subset != subset {
@@ -101,11 +105,15 @@ func (s *Source) loadSubset(ctx context.Context, key string, tables []string, fi
 		}
 	}()
 	subset.MaxFiles = s.MaxFiles
-	subset.outer = outer
 	subset.prefixBind = bind
 	if err := subset.charge(ctx, int64(1024+len(key))); err != nil {
 		return relation.Snapshot{}, err
 	}
+	layout, err := s.layoutFrom(ctx, naming, closure(tables).bindings(), &subset.releases)
+	if err != nil {
+		return relation.Snapshot{}, err
+	}
+	subset.named = &layout
 	result, err := subset.Load(ctx, tables)
 	s.callRowsBuilt += subset.CallRowsBuilt()
 	if err != nil {
@@ -151,6 +159,9 @@ func (s *Source) LoadPrefix(ctx context.Context, tables []string, prefix string)
 func (s *Source) loadPrefixSubset(ctx context.Context, view PrefixInventory, tables []string, prefix string) (relation.Snapshot, error) {
 	want := closure(tables)
 	key := "prefix\x00" + asciiLower(prefix)
+	if want.bindings() {
+		key += "\x00imports"
+	}
 	s.dropLive()
 	var ext *summaryView
 	if want.bindings() {
@@ -178,7 +189,7 @@ func (s *Source) loadPrefixSubset(ctx context.Context, view PrefixInventory, tab
 		return result, nil
 	}
 	s.dropSubset()
-	files, err := view.FilesUnder(ctx, prefix)
+	files, err := view.FilesUnder(ctx, ReadsPath, prefix)
 	if err != nil && !errors.Is(err, ErrInventoryPartial) {
 		return relation.Snapshot{}, err
 	}
@@ -191,23 +202,24 @@ func (s *Source) loadPrefixSubset(ctx context.Context, view PrefixInventory, tab
 			return relation.Snapshot{}, ErrRevoked
 		}
 	}
-	outer, known, err := s.outerLayout(ctx, files)
+	naming, known, err := s.namingFiles(ctx, files, want.bindings())
 	if err != nil {
 		return relation.Snapshot{}, err
 	}
-	return s.loadSubset(ctx, key, tables, files, partial || !known, outer, bind)
+	return s.loadSubset(ctx, key, tables, sources(files), partial || !known, naming, bind)
 }
 
-// outerLayout finds the layout markers outside files that decide how they are
-// named, so a scoped analysis gives them the names a whole-inventory one does.
-// It reports false when some of those markers could not be looked up.
-func (s *Source) outerLayout(ctx context.Context, files []File) (sourceLayout, bool, error) {
+// namingFiles lists files together with the markers and manifests outside them
+// that decide their names and, with bindings, those of their imports, so a
+// scoped analysis reads them as a whole-inventory one does. It reports false
+// when some of those could not be looked up.
+func (s *Source) namingFiles(ctx context.Context, files []File, bindings bool) ([]File, bool, error) {
 	if s.loaded && !s.partial {
-		return layoutOf(s.inventory), true, nil
+		return s.listed, true, nil
 	}
 	view, ok := s.view.(PathInventory)
 	if !ok {
-		return layoutOf(s.inventory), !s.partial, nil
+		return s.listed, !s.partial, nil
 	}
 	listed := make(map[string]bool, len(files))
 	for _, f := range files {
@@ -215,19 +227,19 @@ func (s *Source) outerLayout(ctx context.Context, files []File) (sourceLayout, b
 	}
 	var above []string
 	for _, f := range files {
-		for _, marker := range markersAbove(f) {
-			if !listed[marker] {
+		for _, marker := range markersAbove(f, bindings) {
+			if !listed[marker] && view.Lists(marker) {
 				listed[marker] = true
 				above = append(above, marker)
 			}
 		}
 	}
 	if len(above) == 0 {
-		return nil, true, nil
+		return files, true, nil
 	}
-	found, err := view.FilesAt(ctx, above...)
+	found, err := view.FilesAt(ctx, ReadsPath, above...)
 	if err != nil && !errors.Is(err, ErrInventoryPartial) {
 		return nil, false, err
 	}
-	return layoutOf(found), err == nil, nil
+	return slices.Concat(files, found), err == nil, nil
 }
