@@ -13,6 +13,17 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+// writableProject is an ordinary project folder that the action may change.
+func writableProject() restoredWorkspace {
+	return restoredWorkspace{"project", func(control string) (string, confine.Confinement) {
+		workspace := filepath.Join(filepath.Dir(filepath.Dir(control)), "project")
+		c := workspaceConfinement(workspace)
+		// A read root stays read-only, also inside a writable folder.
+		c.ReadRoots = nil
+		return workspace, c
+	}}
+}
+
 // Every protected name is closed to the action wherever such a file lies in
 // its folders, also below a workspace the rules reopen and in a folder the host
 // cannot list. Files beside it, folders of that name and an approved file stay
@@ -25,10 +36,7 @@ func TestKernelRefusesProtectedNamesAnywhereBelowTheirFolders(t *testing.T) {
 	if len(names) == 0 {
 		t.Fatal("the catalog protects no names")
 	}
-	layouts := append(restoredWorkspaces(), restoredWorkspace{"project", func(control string) (string, confine.Confinement) {
-		workspace := filepath.Join(filepath.Dir(control), "project")
-		return workspace, workspaceConfinement(workspace)
-	}})
+	layouts := append(restoredWorkspaces(), writableProject())
 	for _, layout := range layouts {
 		t.Run(layout.name, func(t *testing.T) {
 			workspace, c := restoredWorkspaceFixture(t, layout)
@@ -82,6 +90,12 @@ func TestKernelRefusesProtectedNamesAnywhereBelowTheirFolders(t *testing.T) {
 					t.Errorf("%s makes a protected file readable under another name: %s", alias, out)
 				}
 			}
+			// Without this the refusals above could come from a read-only folder.
+			ordinary := filepath.Join(workspace, "ordinary")
+			writeFixtureFile(t, ordinary)
+			if code, out := confinedRun(t, helper, c, "/bin/mv", ordinary, ordinary+"-moved"); code != 0 {
+				t.Errorf("an ordinary file cannot be moved: exit %d: %s", code, out)
+			}
 			late := filepath.Join(workspace, "late")
 			_, out := confinedRun(t, helper, c, "/bin/sh", "-c", `mkdir "$1"; echo late-content >"$1/.env"; cat "$1/.env" 2>/dev/null; exit 0`, "sh", late)
 			if strings.Contains(out, "late-content") {
@@ -119,10 +133,7 @@ func TestKernelKeepsAProtectedNameClosedWhenItsFileIsReplaced(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			workspace, c := restoredWorkspaceFixture(t, restoredWorkspace{"project", func(control string) (string, confine.Confinement) {
-				workspace := filepath.Join(filepath.Dir(control), "project")
-				return workspace, workspaceConfinement(workspace)
-			}})
+			workspace, c := restoredWorkspaceFixture(t, writableProject())
 			c.ReadDenyNames = confine.ReadDenyNames{Below: []string{workspace}, Names: catalog.ProtectedNames(sensitivepath.ModeRead)}
 			folder := filepath.Join(workspace, "app")
 			file, fresh := filepath.Join(folder, ".env"), filepath.Join(workspace, "fresh")
@@ -154,7 +165,9 @@ func TestKernelKeepsAProtectedNameClosedWhenItsFileIsReplaced(t *testing.T) {
 				`: >"$1"; n=0; until [ -e "$2" ] || [ $n -ge 600 ]; do sleep 0.05; n=$((n+1)); done; [ -e "$2" ] || exit 9; cat "$3" "$4"; exit 0`,
 				"sh", ready, replaced, file, filepath.Join(folder+"-old", ".env"))
 			close(ended)
-			testutil.FailErr(t, "replace the file during the run", <-changed)
+			if err := <-changed; err != nil {
+				t.Fatalf("replace the file during the run: %v; exit %d: %s", err, code, out)
+			}
 			if code != 0 || strings.Contains(out, "secret") {
 				t.Errorf("exit %d, the action read: %s", code, out)
 			}

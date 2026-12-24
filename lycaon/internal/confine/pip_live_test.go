@@ -25,10 +25,9 @@ func TestPipWorksWhileProtectedNamesAreClosed(t *testing.T) {
 	}
 	catalog, err := sensitivepath.Load(sensitivepath.Bundled())
 	testutil.FailErr(t, "load protected names", err)
-	workspace, c := restoredWorkspaceFixture(t, restoredWorkspace{"project", func(control string) (string, confine.Confinement) {
-		workspace := filepath.Join(filepath.Dir(control), "project")
-		return workspace, workspaceConfinement(workspace)
-	}})
+	workspace, c := restoredWorkspaceFixture(t, writableProject())
+	c.Workspaces.SessionScratch = filepath.Join(workspace, "scratch")
+	testutil.FailErr(t, "create scratch folder", os.MkdirAll(c.Workspaces.SessionScratch, 0o700))
 	index, environment := filepath.Join(workspace, "index"), filepath.Join(workspace, ".venv")
 	testutil.FailErr(t, "create package index", os.MkdirAll(index, 0o700))
 	writeWheel(t, index, "demo", "1.0", map[string]string{"demo/__init__.py": ""})
