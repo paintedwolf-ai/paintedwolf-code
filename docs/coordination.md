@@ -100,7 +100,7 @@ Each write result has an explicit disposition:
 - A result that carries rejected work cannot land. Rejecting a result also rejects its worker's later results that carry it, and sets aside other workers' results that do.
 - A worker whose changes were rejected goes on from the newest point that holds no rejected work, or from the project if there is none. If that happens to the result a stacked worker was to start on, its round is told so.
 - A result that shares changes with an unfinished landing waits for it. A landing that was interrupted is undone first.
-- A result whose record cannot be read, or that contains work belonging to no result, cannot land.
+- A result whose record cannot be read, or that contains work belonging to no result, cannot land, and no worker starts on it. Only rejected work is ever left out of what a worker starts with.
 
 ---
 

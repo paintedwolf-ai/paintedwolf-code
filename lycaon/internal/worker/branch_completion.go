@@ -95,7 +95,7 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) (
 		}
 		return keptChanges{}, nil
 	}
-	if reserve, ok := b.spaceReserve(); ok && !reserve.HoldSpaceReserve() {
+	if ws := b.workspaces(); ws != nil && !ws.HoldSpaceReserve() {
 		// Even asking what changed copies files into the view, and ending the round needs that room.
 		return keptChanges{unpublished: true}, nil
 	}

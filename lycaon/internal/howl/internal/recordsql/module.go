@@ -197,6 +197,18 @@ func (m *Module) Unbind(alias string) {
 	delete(m.boundTables, strings.ToLower(alias))
 }
 
+// Reference returns what a column of a writable relation refers to, or nil.
+func (m *Module) Reference(alias, relation, column string) *recordrelations.ColumnReference {
+	if m.staging == nil {
+		return nil
+	}
+	rel, ok := m.staging.writable[strings.ToLower(alias)][strings.ToLower(relation)]
+	if !ok {
+		return nil
+	}
+	return rel.Write.Columns[column].References
+}
+
 // readsRow reports whether the actor behind alias can read the row that value
 // stands for.
 func (m *Module) readsRow(ctx context.Context, alias string, ref recordrelations.ColumnReference, value any) (bool, error) {
@@ -209,7 +221,7 @@ func (m *Module) readsRow(ctx context.Context, alias string, ref recordrelations
 		if allowed, _ := reach.CanReadObject(string(target.Name), target.Database == recordrelations.RootDatabase); !allowed {
 			return false, nil
 		}
-		if err := reach.CheckAsk(ctx, target.Kind, target.Name); err != nil {
+		if err := reach.RequireApproval(target.Kind, target.Name, recordrelations.ApprovalRequired); err != nil {
 			return false, err
 		}
 	}
@@ -500,7 +512,7 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 		if denyErr := reach.CheckWidening(t.rel.catalog.Name, scopeVal); denyErr != nil {
 			return denyErr
 		}
-		if askErr := reach.CheckAsk(ctx, t.rel.catalog.Kind, t.rel.catalog.Name); askErr != nil {
+		if askErr := reach.RequireApproval(t.rel.catalog.Kind, t.rel.catalog.Name, recordrelations.ApprovalRequired); askErr != nil {
 			return askErr
 		}
 	}

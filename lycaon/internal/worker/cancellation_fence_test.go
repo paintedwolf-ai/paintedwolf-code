@@ -527,4 +527,11 @@ func TestInvestigationAssignmentTransaction(t *testing.T) {
 	stale = current
 	stale.Attempt++
 	require(stale, result, false)
+	// The worker goes on with the same session. Its finished round keeps its
+	// result, and the assignment that ended cannot be provisioned again.
+	next := enqueue()
+	require(current, result, true)
+	require(current, "", false)
+	require(next, "", true)
+	require(next, result, false)
 }
