@@ -12709,6 +12709,7 @@ export interface components {
             limit?: components["schemas"]["CommandProgramOutputLimit"];
         };
         CommandMessageRead: {
+            /** Format: uuid */
             worker_id: string;
             /** Format: int64 */
             round: number;

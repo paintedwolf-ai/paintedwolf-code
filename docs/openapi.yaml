@@ -33376,6 +33376,7 @@ components:
       properties:
         worker_id:
           type: string
+          format: uuid
         round:
           type: integer
           format: int64
