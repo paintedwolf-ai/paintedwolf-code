@@ -312,7 +312,7 @@ func (s *MergeService) openResultText(ctx context.Context, chat ChatResults, tas
 		return workspaceText{Reader: baseline, promote: promote, task: task}, func() { _ = baseline.Close() }, nil
 	}
 	if len(manifest.ParentCheckpoints) > 0 {
-		plan, _, err := s.stackedPromotionPlan(ctx, chat, task, roots, manifest, promoter)
+		plan, err := s.stackedPromotionPlan(ctx, chat, task, roots, manifest, promoter)
 		if err != nil {
 			return nil, nil, err
 		}

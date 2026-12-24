@@ -25,8 +25,9 @@ type promotePathSessionStore struct {
 	previewJob map[string]heldPreview                   // jobID -> latest preview
 }
 
-// RecordPromotePathStatus caches path status for board injection.
-func (m *Service) RecordPromotePathStatus(sessionID, jobID string, statuses []api.WorkerPromotePathStatus) {
+// RecordPromotePathStatus caches path status for board injection. When statuses
+// are not of the whole result, the other paths keep theirs.
+func (m *Service) RecordPromotePathStatus(sessionID, jobID string, statuses []api.WorkerPromotePathStatus, whole bool) {
 	if m == nil {
 		return
 	}
@@ -51,7 +52,11 @@ func (m *Service) RecordPromotePathStatus(sessionID, jobID string, statuses []ap
 	if store.previewJob == nil {
 		store.previewJob = map[string]heldPreview{}
 	}
-	store.byJob[jobID] = append([]api.WorkerPromotePathStatus(nil), statuses...)
+	statuses = slices.Clone(statuses)
+	if !whole {
+		statuses = NormalizePromotePathStatusRows(append(statuses, store.byJob[jobID]...))
+	}
+	store.byJob[jobID] = statuses
 	m.promotePathStatus.Store(sessionID, store)
 }
 

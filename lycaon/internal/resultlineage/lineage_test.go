@@ -1,6 +1,7 @@
 package resultlineage_test
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"math/rand/v2"
@@ -289,6 +290,7 @@ func TestAnUnaccountedStartIsNeverIgnored(t *testing.T) {
 		{JobID: "b", CheckpointID: "cp-b", Status: api.WorkerMergeStatusPending},
 		{JobID: "c", StartsFrom: []string{"cp-a"}},
 		{JobID: "d", CheckpointID: "cp-d", Status: api.WorkerMergeStatusApplying},
+		{JobID: "e", Status: api.WorkerMergeStatusPending},
 	}, func(id string) (resultlineage.Checkpoint, error) {
 		parents, ok := stored[id]
 		if !ok {
@@ -300,6 +302,11 @@ func TestAnUnaccountedStartIsNeverIgnored(t *testing.T) {
 		line, err := lineage.Of(job)
 		if err != nil || line.Obstacle == nil || line.Obstacle.Block != resultlineage.BlockUnknown {
 			t.Errorf("%s: %+v, %v", job, line, err)
+		}
+	}
+	for _, job := range []string{"c", "e"} {
+		if start, err := lineage.BuildOn(job); !errors.Is(err, resultlineage.ErrNotStored) {
+			t.Errorf("building on %s, whose changes are not stored, starts from %q: %v", job, start, err)
 		}
 	}
 	if line, err := lineage.Of("b"); err == nil {

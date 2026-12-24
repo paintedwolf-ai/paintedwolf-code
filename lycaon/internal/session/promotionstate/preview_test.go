@@ -15,7 +15,7 @@ func TestPreviewRetainsConflictsAndClearsCompletedJobs(t *testing.T) {
 	if len(rows) != 2 || rows[0].Path != "a.go" {
 		t.Fatalf("normalized rows = %+v", rows)
 	}
-	s.RecordPromotePathStatus("session", "job", rows)
+	s.RecordPromotePathStatus("session", "job", rows, true)
 	unchanged := true
 	want := overlayplan.PreviewSnapshot{ID: "p", Current: true, CleanPaths: []string{"b.go"}, ConflictPaths: []string{"a.go"}}
 	s.RecordPreview("session", "job", want, func(context.Context) bool { return unchanged })
