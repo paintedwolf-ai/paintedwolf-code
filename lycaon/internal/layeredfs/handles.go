@@ -282,13 +282,7 @@ func openMutableTarget(c *Core, targetPath QualifiedPath, flags OpenFlags, mode 
 			_ = wf.Close()
 			return 0, EntryAttr{}, tErr
 		}
-		node.size = 0
-		node.mtime = time.Now()
-		node.ctime = node.mtime
-		node.flags.contentChanged = true
-		if node.flags.backingPath != "" {
-			markDirtyBackingFileLocked(c, node.flags.backingPath)
-		}
+		contentWrittenLocked(c, node, 0)
 		recordJournalLocked(c, JournalOpTruncate, effPath, nil, node, 0)
 	}
 

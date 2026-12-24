@@ -145,12 +145,7 @@ func (c *Core) SetAttrNode(nodeID NodeID, gen Generation, req SetAttrRequest) (E
 		if tErr != nil {
 			return EntryAttr{}, tErr
 		}
-		now := time.Now()
-		node.size, node.mtime, node.ctime = *req.Size, now, now
-		node.flags.contentChanged = true
-		if node.flags.backingPath != "" {
-			markDirtyBackingFileLocked(c, node.flags.backingPath)
-		}
+		contentWrittenLocked(c, node, *req.Size)
 		recordJournalLocked(c, JournalOpTruncate, qpath, nil, node, *req.Size)
 	}
 	if err := applyAttrChangesLocked(c, node, qpath, req); err != nil {

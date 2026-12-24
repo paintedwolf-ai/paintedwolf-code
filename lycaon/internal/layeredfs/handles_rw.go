@@ -115,20 +115,22 @@ func writeHandleAdmitted(c *Core, hid HandleID, data []byte, offset int64) (int,
 	n, wErr := writeBackingAt(c, qpath, file, data, writeOffset)
 	if n > 0 {
 		c.mu.Lock()
-		if writeOffset+int64(n) > node.size {
-			node.size = writeOffset + int64(n)
-		}
-		now := time.Now()
-		node.mtime = now
-		node.ctime = now
-		node.flags.contentChanged = true
-		if node.flags.backingPath != "" {
-			markDirtyBackingFileLocked(c, node.flags.backingPath)
-		}
+		contentWrittenLocked(c, node, max(node.size, writeOffset+int64(n)))
 		recordJournalLocked(c, JournalOpWrite, h.qpath, nil, node, int64(n))
 		c.mu.Unlock()
 	}
 	return n, wErr
+}
+
+// contentWrittenLocked records new content. Setuid and setgid were granted to the content before it.
+func contentWrittenLocked(c *Core, node *privateNode, size int64) {
+	now := time.Now()
+	node.size, node.mtime, node.ctime = size, now, now
+	node.mode &^= os.ModeSetuid | os.ModeSetgid
+	node.flags.contentChanged = true
+	if node.flags.backingPath != "" {
+		markDirtyBackingFileLocked(c, node.flags.backingPath)
+	}
 }
 
 func writeBackingAt(c *Core, qpath QualifiedPath, file *os.File, data []byte, offset int64) (int, error) {
