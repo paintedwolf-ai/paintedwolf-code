@@ -104,6 +104,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	}
 
 	req, layout := buildPortablePythonRequest(ctx, boundary, http, secrets, tc, "python", false)
+	req.ExecutionID = pythonExecutionID(tc.Identity)
 
 	resolvedArgs := make(map[string]any, len(args))
 	for k, v := range args {
@@ -234,6 +235,7 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	}
 
 	req, layout := buildPortablePythonRequest(ctx, boundary, http, secrets, cmdReq.ToolCtx, "command", cmdReq.ReadOnly)
+	req.ExecutionID = cmdReq.ExecutionID
 	req.Mode = cmdReq.Mode
 	req.Code = cmdReq.Code
 	req.Script = cmdReq.Script
@@ -386,19 +388,15 @@ func buildPortablePythonRequest(
 	layout := projectpaths.BuildPythonLayout(tc, readOnly)
 	roots, rootSpecs := buildPythonRoots(ctx, boundary, tc, layout)
 
-	var mutationDoor pythondocuments.MutationDoor
-	if len(roots) > 0 {
-		mutationDoor = native.NewPythonMutationDoor(tc, roots)
-	}
-	editorBridge := newEditorDocumentsBridge(tc, roots)
+	door := native.NewPythonMutationDoor(tc, roots)
+	editorBridge := newEditorDocumentsBridge(ctx, tc, roots)
 
 	http.Tool = tc
 	return portablepython.ToolRequest{
 		Databases:          portablepython.DatabaseAccess{Open: pythonDatabases(ctx, boundary, tc, roots, initiatingTool, !readOnly && runnerEffects.AllowMutation), Help: renderWorkspaceHelp},
-		Settlement:         portablepython.SettlementOptions{ProjectID: tc.Identity.ProjectID},
+		Settlement:         pythonSettlement(tc, door, editorBridge),
 		ManagedRequestHelp: authority.ResolvesSecrets,
 		HTTP:               http,
-		ExecutionID:        pythonExecutionID(tc.Identity),
 		CallID:             tc.Identity.ToolCallID,
 		SessionID:          tc.Identity.SessionID,
 		Actor:              tc.Identity.Agent,
@@ -415,12 +413,12 @@ func buildPortablePythonRequest(
 			SharedTempDir:   layout.SharedTempDir,
 			AllowSharedTemp: !readOnly && runnerEffects.AllowMutation && layout.SharedTempDir != "",
 		},
-		Editor:       editorBridge,
-		MutationDoor: mutationDoor,
+		Editor:       editorBridge.bridge(),
+		MutationDoor: door,
 	}, layout
 }
 
-// pythonExecutionID identifies one call for as long as its settlement is kept.
+// pythonExecutionID identifies one call of the direct tool for as long as its settlement is kept.
 // Providers reuse call IDs in other sessions, so the session is part of it.
 func pythonExecutionID(id tools.InvocationIdentity) string {
 	call := strings.TrimSpace(id.ToolCallID)

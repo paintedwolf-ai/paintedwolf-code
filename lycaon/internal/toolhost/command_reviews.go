@@ -41,6 +41,9 @@ func databaseReviews(tc tools.ToolContext, entry workspace.Entry, broker shell.B
 				return preview, nil, err
 			}
 			bases, err := revisions.DatabaseBases(ctx, tc, entry, preview)
+			if ctx.Err() != nil {
+				return relation.Preview{}, nil, ctx.Err()
+			}
 			if err != nil {
 				reason := "destination_unavailable"
 				switch {

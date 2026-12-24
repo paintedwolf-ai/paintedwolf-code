@@ -4,41 +4,36 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// TestCommandSharesOneDeadline observes the time each statement is offered. A
-// command's statements draw on one allowance; a program's each get their own.
+// TestCommandSharesOneDeadline runs two statements that each fit the deadline
+// and together do not. A command's statements draw on one allowance; a
+// program's each get their own.
 func TestCommandSharesOneDeadline(t *testing.T) {
-	h := fixtureHost(t)
-	var offered []time.Duration
-	clock := func(limit time.Duration) (<-chan time.Time, func()) {
-		offered = append(offered, limit)
-		return make(chan time.Time), func() {}
-	}
-	_, err := Run(t.Context(), Invocation{Broker: h, Budget: h, Args: []string{mainPath}, Stdin: strings.NewReader("SELECT 1; SELECT 2; SELECT 3;"), DeadlineAfter: clock})
-	testutil.FailErr(t, "run", err)
-	if len(offered) != 3 || offered[0] != sqlconn.StatementDeadline || offered[1] >= offered[0] || offered[2] >= offered[1] {
-		t.Fatalf("command statements were offered %v", offered)
-	}
-	offered = nil
-	reader, err := OpenReader(t.Context(), Invocation{Broker: h, Budget: h, Args: []string{mainPath}, DeadlineAfter: clock})
-	testutil.FailErr(t, "open reader", err)
-	for range 3 {
-		cursor, err := reader.Execute("SELECT 1", Parameters{})
-		testutil.FailErr(t, "execute", err)
-		testutil.FailErr(t, "close cursor", cursor.Close())
-	}
-	testutil.FailErr(t, "close reader", reader.Close())
-	if len(offered) != 3 || slices.Min(offered) != sqlconn.StatementDeadline {
-		t.Fatalf("program statements were offered %v", offered)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		_, h, _ := measuredSession(t)
+		h.pause = sqlconn.StatementDeadline * 3 / 5
+		statements := []string{"SELECT count(*) FROM calls", "SELECT count(*) FROM definitions"}
+		in := Invocation{Broker: h, Budget: h, Args: []string{"-readonly", mainPath}, Stdin: strings.NewReader(strings.Join(statements, ";"))}
+		if _, err := Run(t.Context(), in); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("a command outlived its deadline: %v", err)
+		}
+		in.Args, in.Stdin = []string{mainPath}, nil
+		reader, err := OpenReader(t.Context(), in)
+		testutil.FailErr(t, "open reader", err)
+		for _, statement := range statements {
+			cursor, err := reader.Execute(statement, Parameters{})
+			testutil.FailErr(t, "execute", err)
+			testutil.FailErr(t, "close cursor", cursor.Close())
+		}
+		testutil.FailErr(t, "close reader", reader.Close())
+	})
 }
 
 func TestDotCommandArguments(t *testing.T) {

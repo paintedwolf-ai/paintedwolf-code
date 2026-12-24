@@ -51,6 +51,7 @@ func (e *ExpectedRevisions) base(target pythonruntime.CanonicalTarget, pinned Do
 type Landing struct {
 	expected *ExpectedRevisions
 	target   pythonruntime.CanonicalTarget
+	source   *pythonruntime.CanonicalTarget
 	parents  map[string]DocumentRevision
 }
 
@@ -76,7 +77,7 @@ func (e *ExpectedRevisions) Begin(ctx context.Context, m StagedFileMutation) (St
 			}
 		}
 	}
-	return m, &Landing{expected: e, target: m.Target, parents: parents}
+	return m, &Landing{expected: e, target: m.Target, source: m.Source, parents: parents}
 }
 
 // Folders returns the folders whose time the step has just moved. Call it
@@ -93,11 +94,16 @@ func (l *Landing) Folders(ctx context.Context) map[string]DocumentRevision {
 	return moved
 }
 
-// Target returns the step's own target at the revision it committed.
-func (l *Landing) Target(committed DocumentRevision) map[string]DocumentRevision {
-	key := l.expected.key(l.target)
-	l.expected.known[key] = committed
-	return map[string]DocumentRevision{key: committed}
+// Entries returns the step's own target at the revision it committed. The entry
+// that a whole move took away is absent: the program may make another there.
+func (l *Landing) Entries(committed DocumentRevision, whole bool) map[string]DocumentRevision {
+	entries := make(map[string]DocumentRevision, 2)
+	if whole && l.source != nil {
+		entries[l.expected.key(*l.source)] = absentDocumentRevision(*l.source)
+	}
+	entries[l.expected.key(l.target)] = committed
+	maps.Copy(l.expected.known, entries)
+	return entries
 }
 
 func (e *ExpectedRevisions) directoryTime(ctx context.Context, target pythonruntime.CanonicalTarget, want DocumentRevision) (int64, bool) {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	_ "modernc.org/sqlite"
@@ -82,6 +83,7 @@ type Directory struct {
 	publishMu    sync.Mutex
 	usage        diskUsage
 	mu           sync.Mutex
+	ledgerMu     sync.Mutex
 	dir          string
 	create       func() error
 	info, stored os.FileInfo
@@ -90,10 +92,36 @@ type Directory struct {
 	holds        int
 	closed       bool
 	releaseErr   error
+	decisions    Decisions
 }
 
 func NewDirectory(dir string, create func() error) *Directory {
 	return &Directory{dir: dir, create: create}
+}
+
+// Decisions knows the changes that are decided and not in their databases yet.
+type Decisions interface {
+	// Waiting reports whether a decided change still needs image.
+	Waiting(ctx context.Context, image string) (bool, error)
+	// Finish places the decided changes to database key.
+	Finish(ctx context.Context, key string, databases Placer) error
+}
+
+// Placer puts prepared images in place once their program is gone.
+type Placer interface {
+	PlaceDecided(ctx context.Context, image shell.PreparedImage) error
+	DropImage(image shell.PreparedImage) error
+}
+
+// Decide makes d finish decided changes before it opens a database. It must be
+// called before the first use of d.
+func (d *Directory) Decide(decisions Decisions) { d.decisions = decisions }
+
+func (d *Directory) finishDecided(ctx context.Context, key string) error {
+	if d.decisions == nil {
+		return nil
+	}
+	return d.decisions.Finish(ctx, key, d)
 }
 
 func (d *Directory) Capture(ctx context.Context, r Registry, scope Scope) (*Frame, error) {
@@ -129,7 +157,7 @@ func (d *Directory) open(ctx context.Context) error {
 		}
 		// A leftover that cannot be removed yet is retried on the next open.
 		// It never blocks committed work.
-		_ = sweepStaged(d.dir)
+		_ = d.sweepStaged(ctx)
 	}
 	d.info = info
 	db, err := sql.Open("sqlite", ":memory:?_pragma=trusted_schema(0)&_pragma=temp_store(2)")
@@ -247,6 +275,11 @@ func (d *Directory) pin(ctx context.Context, write bool) (func(), error) {
 			}
 			d.info = info
 		}
+		free, err := d.claimLedger(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer free()
 		if d.stored == nil {
 			db, err := privateDB(d.dir, "rwc")
 			if err != nil {

@@ -53,7 +53,7 @@ func Export(ctx context.Context, in Invocation, table string, output io.Writer, 
 		return t, errors.New("missing export authority")
 	}
 	_, err := runTransfer(ctx, in, func(ctx context.Context, s *session) error {
-		if _, err := s.store.c.ExecContext(ctx, "BEGIN"); err != nil {
+		if err := s.store.boundary(ctx, "BEGIN"); err != nil {
 			return err
 		}
 		if err := s.store.pin(ctx); err != nil {
@@ -68,7 +68,7 @@ func Export(ctx context.Context, in Invocation, table string, output io.Writer, 
 		if err != nil {
 			return err
 		}
-		if _, err := s.store.c.ExecContext(ctx, "COMMIT"); err != nil {
+		if err := s.store.boundary(ctx, "COMMIT"); err != nil {
 			return err
 		}
 		t = Transfer{Sources: deps.ordered(), RootID: s.store.leases["main"].RootID, Table: table, Generation: s.store.generations["main"]}
@@ -112,7 +112,7 @@ func Import(ctx context.Context, in Invocation, input io.Reader, key [32]byte, t
 			return err
 		}
 		if s.store.generations["main"] != expectedGeneration {
-			return errors.New("stale import generation")
+			return fail(Stale, "stale import generation")
 		}
 		release, err := in.Budget.Reserve(ctx, s.store.leases["main"].RootID, ImageBytes+1)
 		if err != nil {
@@ -126,10 +126,10 @@ func Import(ctx context.Context, in Invocation, input io.Reader, key [32]byte, t
 		}
 		b = b[:n]
 		if !t.Verified(b, key) {
-			return errors.New("unverified transfer")
+			return fail(Admission, "unverified transfer")
 		}
 		if s.store.policy.Reserved(t.Table) {
-			return errors.New("reserved destination")
+			return fail(Unsupported, "reserved destination")
 		}
 		p := &admit.Plan{SQL: "IMPORT " + quote(t.Table) + " " + t.Tag, Writes: map[admit.Object]bool{{DB: "main", Name: schema.Fold(t.Table)}: true}}
 		releaseImage, err := in.Budget.Reserve(ctx, s.store.leases["main"].RootID, int64(2*len(b)))
@@ -137,29 +137,28 @@ func Import(ctx context.Context, in Invocation, input io.Reader, key [32]byte, t
 			return err
 		}
 		defer releaseImage()
-		if err := s.store.withImage(ctx, b, func(ctx context.Context, c *sql.Conn) error {
-			m, deps, err := s.store.readManifest(ctx, c)
-			if err != nil {
-				return err
-			}
-			if m.RootID != t.RootID || m.Generation != t.Generation || schema.Fold(m.Table) != schema.Fold(t.Table) {
-				return errors.New("transfer scope mismatch")
-			}
-			var collision bool
-			if err := s.store.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name=? COLLATE NOCASE)", m.Table).Scan(&collision); err != nil {
-				return err
-			}
-			if collision {
-				return errors.New("transfer destination unavailable")
-			}
-			if _, err := s.beginWrite(ctx, p, deps); err != nil {
-				return err
-			}
-			return s.restoreImage(ctx, c, m, deps)
-		}); err != nil {
-			return err
-		}
-		return s.finish(ctx, "COMMIT")
+		return s.transact(ctx, func(own bool) error {
+			return s.store.withImage(ctx, b, func(ctx context.Context, c *sql.Conn) error {
+				m, deps, err := s.store.readManifest(ctx, c)
+				if err != nil {
+					return err
+				}
+				if m.RootID != t.RootID || m.Generation != t.Generation || schema.Fold(m.Table) != schema.Fold(t.Table) {
+					return fail(Stale, "transfer scope mismatch")
+				}
+				var collision bool
+				if err := s.store.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name=? COLLATE NOCASE)", m.Table).Scan(&collision); err != nil {
+					return err
+				}
+				if collision {
+					return fail(Unsupported, "transfer destination unavailable")
+				}
+				if err := s.admitWrite(ctx, p, deps, own); err != nil {
+					return err
+				}
+				return s.restoreImage(ctx, c, m, deps)
+			})
+		})
 	})
 }
 
@@ -213,7 +212,7 @@ func runTransfer(ctx context.Context, in Invocation, fn func(context.Context, *s
 	}
 	defer func() { err = errors.Join(err, s.close(ctx)) }()
 	if s.store.policy.ReadOnly {
-		return result, errors.New("read-only database")
+		return result, fail(ReadOnly, "read-only database")
 	}
 	err = sqlconn.Meter(ctx, s.store.c, sqlconn.StorageDeadline, func(ctx context.Context) error { return fn(ctx, s) })
 	return s.result, err

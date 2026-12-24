@@ -10,6 +10,7 @@ import math as _math
 import os as _os
 import re as _re
 import weakref as _weakref
+from collections import deque as _deque
 
 from _sqlite3 import (
     DatabaseError,
@@ -41,7 +42,6 @@ class QuotaExceededError(_HostOperationalError):
 
 
 _device = "/.pw_workspace/query"
-_reserved = _re.compile(r"^[@$]db(?:_[0-9]+)?(?:$|[/\\])")
 _isolation_levels = {"": "", "DEFERRED": "DEFERRED", "IMMEDIATE": "IMMEDIATE", "EXCLUSIVE": "EXCLUSIVE"}
 
 
@@ -62,6 +62,8 @@ def _validate_autocommit(value):
     if type(value) is int and value == LEGACY_TRANSACTION_CONTROL:
         return LEGACY_TRANSACTION_CONTROL
     raise ValueError("autocommit must be True, False, or sqlite3.LEGACY_TRANSACTION_CONTROL")
+# Assembly defines _namespace above from the host's own grammar.
+_reserved = _re.compile(rf"[@$](?:{_namespace})(?:\Z|[/\\])")
 
 
 def connect(database, *args, **kwargs):
@@ -70,7 +72,8 @@ def connect(database, *args, **kwargs):
     if name.startswith("file:"):
         from urllib.parse import unquote
         path = unquote(name[5:].split("?", 1)[0].split("#", 1)[0])
-        if path.lower().startswith("//localhost/"):
+        path = path.split("\0", 1)[0].replace("\\", "/")
+        if path.startswith("//localhost/"):
             path = path[len("//localhost"):]
         if _reserved.match(path.lstrip("/")):
             raise ProgrammingError("managed databases do not accept URIs")
@@ -342,6 +345,7 @@ class _Cursor(_Resource):
         self.row_factory = connection.row_factory
         self._id = None
         self._closed = False
+        self._received = _deque()
         self.description = None
         self.rowcount = -1
         self.lastrowid = None
@@ -361,6 +365,7 @@ class _Cursor(_Resource):
         args = _encode_params(parameters)
         self.connection._retire()
         self._closed = False
+        self._received.clear()
         self.description = None
         self.rowcount = -1
         result = self.connection._call(
@@ -388,6 +393,7 @@ class _Cursor(_Resource):
         it = iter(seq_of_parameters)
         self.connection._retire()
         self._closed = False
+        self._received.clear()
         self.description = None
         self.rowcount = -1
         begin_fields = self.connection._begin_fields()
@@ -409,6 +415,7 @@ class _Cursor(_Resource):
 
     def close(self):
         self._closed = True
+        self._received.clear()
         if self.connection._live_cursor() is self:
             self.connection._cursor_ref = None
         if self._id:
@@ -420,47 +427,56 @@ class _Cursor(_Resource):
         return self
 
     def __next__(self):
-        row = self.fetchone()
-        if row is None:
+        if not self._receive(1):
             raise StopIteration
-        return row
+        return self._take()
 
-    def fetchone(self):
-        rows = self.fetchmany(1)
-        return rows[0] if rows else None
-
-    def fetchmany(self, size=None):
+    def _check(self):
         if self._closed or not self.connection._id:
             raise ProgrammingError("cursor closed")
+
+    def _finish(self):
+        self._id = None
+        if self.connection._live_cursor() is self:
+            self.connection._cursor_ref = None
+
+    def _receive(self, count):
+        """Holds the next rows, asking the host for up to count. False after the last."""
+        self._check()
+        while self._id and not self._received:
+            try:
+                reply = self.connection._call(
+                    "fetch", connection=self.connection._id, cursor=self._id, count=min(32, count)
+                )
+            except Exception:
+                self._closed = True
+                self._finish()
+                raise
+            self._received.extend(reply.get("rows", ()))
+            if reply.get("done"):
+                self._finish()
+                self.rowcount = reply.get("rowcount", self.rowcount)
+                self.lastrowid = reply.get("lastrowid", self.lastrowid)
+        return bool(self._received)
+
+    def _take(self):
+        # As in CPython, a row leaves before its factory runs: a factory that
+        # raises loses that row and no other.
+        values = tuple(map(_decode, self._received.popleft()))
+        factory = _Row if self.row_factory is Row else self.row_factory
+        return values if factory is None else factory(self, values)
+
+    def fetchone(self):
+        return self._take() if self._receive(1) else None
+
+    def fetchmany(self, size=None):
+        self._check()
         size = self.arraysize if size is None else size
         if type(size) is not int or size < 0:
             raise ValueError("expected nonnegative batch size")
         out = []
-        while self._id and len(out) < size:
-            try:
-                reply = self.connection._call(
-                    "fetch",
-                    connection=self.connection._id,
-                    cursor=self._id,
-                    count=min(32, size - len(out)),
-                )
-            except Exception:
-                self._closed, self._id = True, None
-                if self.connection._live_cursor() is self:
-                    self.connection._cursor_ref = None
-                raise
-            factory = _Row if self.row_factory is Row else self.row_factory
-            for row in reply.get("rows", ()):
-                values = tuple(map(_decode, row))
-                out.append(values if factory is None else factory(self, values))
-            if reply.get("done"):
-                self._id = None
-                if self.connection._live_cursor() is self:
-                    self.connection._cursor_ref = None
-                if "rowcount" in reply:
-                    self.rowcount = reply["rowcount"]
-                if "lastrowid" in reply:
-                    self.lastrowid = reply["lastrowid"]
+        while len(out) < size and self._receive(size - len(out)):
+            out.append(self._take())
         return out
 
     def fetchall(self):

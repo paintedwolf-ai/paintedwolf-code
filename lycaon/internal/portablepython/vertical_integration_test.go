@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -65,7 +66,7 @@ func newFakeEditorBridge() *fakeEditorBridge {
 	}
 }
 
-func (e *fakeEditorBridge) SetDraft(relPath, docID, rev string, content []byte, dirty bool) {
+func (e *fakeEditorBridge) SetDraft(relPath, docID string, rev int64, content []byte, dirty bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.drafts[relPath] = pythondocuments.EditorDraft{
@@ -100,10 +101,14 @@ func (e *fakeEditorBridge) CaptureDraft(_ context.Context, _, _, relPath string)
 	return d, true, nil
 }
 
+func (*fakeEditorBridge) UnreadVersion(_ context.Context, _ string, current int64) (int64, error) {
+	return current, nil
+}
+
 func (e *fakeEditorBridge) PublishDraft(
 	_ context.Context,
 	_, rootID, branch, relPath string,
-	baseRev pythondocuments.DocumentRevision,
+	base pythondocuments.DocumentVersion,
 	data []byte,
 	begin func(),
 ) (pythondocuments.DocumentRevision, bool, error) {
@@ -113,17 +118,17 @@ func (e *fakeEditorBridge) PublishDraft(
 	if !ok {
 		return pythondocuments.DocumentRevision{}, false, nil
 	}
-	if baseRev.DocumentRevision != "" && baseRev.DocumentRevision != d.Revision {
+	if base.Revision() != d.Revision {
 		return pythondocuments.DocumentRevision{}, true, &pythondocuments.RevisionConflictError{
 			Conflict: pythonruntime.RevisionConflict{
 				Target:           pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: rootID, Branch: branch, RelPath: relPath},
-				ExpectedRevision: baseRev.Identity(),
-				ActualRevision:   d.Revision,
+				ExpectedRevision: fmt.Sprint(base.Revision()),
+				ActualRevision:   fmt.Sprint(d.Revision),
 			},
 		}
 	}
 	begin()
-	nextRev := d.Revision + "+1"
+	nextRev := d.Revision + 1
 	d.Revision = nextRev
 	d.Bytes = append([]byte(nil), data...)
 	d.BaseSHA256 = pythondocuments.SHA256Hex(data)
@@ -131,12 +136,12 @@ func (e *fakeEditorBridge) PublishDraft(
 	e.drafts[relPath] = d
 	e.publishCount++
 	return pythondocuments.DocumentRevision{
-		RootID:           rootID,
-		Branch:           branch,
-		DocumentID:       d.DocumentID,
-		DocumentRevision: nextRev,
-		DiskSHA256:       d.BaseSHA256,
-		UnsavedDraft:     true,
+		RootID:       rootID,
+		Branch:       branch,
+		DocumentID:   d.DocumentID,
+		Version:      nextRev,
+		DiskSHA256:   d.BaseSHA256,
+		UnsavedDraft: true,
 	}, true, nil
 }
 
@@ -167,7 +172,7 @@ func TestEndToEndCPythonWASI_DirectToolReadTransformWrite(t *testing.T) {
 	wantContent := strings.Replace(draftContent, "'httpx==0.27.0'", "'httpx==0.28.1'", 1)
 
 	editor := newFakeEditorBridge()
-	editor.SetDraft("pyproject.toml", "doc-pyproject", "editor-rev-7", []byte(draftContent), true)
+	editor.SetDraft("pyproject.toml", "doc-pyproject", 7, []byte(draftContent), true)
 
 	roots := []pythondocuments.HostRootConfig{
 		{ID: "ws-main", Dir: wsDir},

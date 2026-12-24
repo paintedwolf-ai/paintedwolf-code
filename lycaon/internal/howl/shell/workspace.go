@@ -65,14 +65,13 @@ type session struct {
 	// limited counts files the current statement's reads left out at the
 	// resource limit; unscoped marks such a read of a relation a path prefix
 	// does not narrow.
-	limited       int64
-	unscoped      bool
-	retired       map[string]bool
-	result        Result
-	module        *graphsql.Module
-	deadlineAfter sqlconn.After
-	spent         time.Duration
-	release       func()
+	limited  int64
+	unscoped bool
+	retired  map[string]bool
+	result   Result
+	module   *graphsql.Module
+	spent    time.Duration
+	release  func()
 }
 
 func privatePath(path string, readonly, create bool) (string, error) {
@@ -214,9 +213,7 @@ func (s *session) closeConnection(ctx context.Context) error {
 	defer s.store.releaseWriter()
 	var err error
 	if s.store.c != nil {
-		if !s.store.autocommit() {
-			_, err = s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
-		}
+		err = s.store.rollback(ctx)
 		if s.store.staged != nil {
 			err = errors.Join(err, s.store.settleStaged(context.WithoutCancel(ctx), err == nil))
 		}
@@ -246,9 +243,9 @@ CREATE TABLE howl_outbox(id TEXT NOT NULL PRIMARY KEY,payload TEXT NOT NULL);
 CREATE TABLE howl_commits(operation TEXT NOT NULL,ordinal INTEGER NOT NULL,generation INTEGER NOT NULL,partial INTEGER NOT NULL,binding TEXT NOT NULL,inputs TEXT NOT NULL,PRIMARY KEY(operation,ordinal));
 CREATE TABLE howl_objects(name TEXT COLLATE NOCASE NOT NULL PRIMARY KEY,kind TEXT NOT NULL,generation INTEGER NOT NULL,evidence TEXT NOT NULL);`
 
-const sessionSetup = `PRAGMA trusted_schema=OFF;PRAGMA temp_store=MEMORY;PRAGMA foreign_keys=ON;
- PRAGMA synchronous=FULL;PRAGMA cache_size=-2048;
- ATTACH DATABASE ':memory:' AS ` + schema.CatalogSchema + `; CREATE TEMP TABLE howl_metadata(type TEXT,name TEXT,tbl_name TEXT,rootpage INTEGER,sql TEXT); CREATE TEMP TABLE howl_objects(name TEXT COLLATE NOCASE PRIMARY KEY,kind TEXT,generation INTEGER,evidence TEXT);`
+var sessionSetup = fmt.Sprintf(`PRAGMA trusted_schema=OFF;PRAGMA temp_store=MEMORY;PRAGMA foreign_keys=ON;
+ PRAGMA synchronous=FULL;PRAGMA cache_size=-%d;
+ ATTACH DATABASE ':memory:' AS %s; CREATE TEMP TABLE howl_metadata(type TEXT,name TEXT,tbl_name TEXT,rootpage INTEGER,sql TEXT); CREATE TEMP TABLE howl_objects(name TEXT COLLATE NOCASE PRIMARY KEY,kind TEXT,generation INTEGER,evidence TEXT);`, mainCacheBytes>>10, schema.CatalogSchema)
 
 func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 	if err := sqlconn.Limits(s.c); err != nil {
@@ -316,7 +313,7 @@ func (s *workspaceStore) create(ctx context.Context, objects []schema.Object) (e
 			}
 		}()
 	}
-	if _, err := s.c.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+	if err := s.boundary(ctx, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
 	var n int
@@ -324,14 +321,13 @@ func (s *workspaceStore) create(ctx context.Context, objects []schema.Object) (e
 		return err
 	}
 	if n != 0 {
-		_, err := s.c.ExecContext(ctx, "ROLLBACK")
-		return err
+		return s.rollback(ctx)
 	}
 	if err := s.createLayout(ctx, "main", objects); err != nil {
 		return err
 	}
 	root := s.leases["main"].RootID
-	return s.publish(ctx, []string{root}, func() error { _, err := s.c.ExecContext(ctx, "COMMIT"); return err })
+	return s.publish(ctx, []string{root}, func() error { return s.boundary(ctx, "COMMIT") })
 }
 
 // createLayout is shared between the durable owner and transient read-only

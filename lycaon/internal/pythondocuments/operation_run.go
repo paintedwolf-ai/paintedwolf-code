@@ -5,13 +5,12 @@ import (
 	"errors"
 )
 
-// RunOperation applies one publication step at most once. A repeated step
-// returns its recorded answer, and a step that is recorded as begun without a
-// result is never applied again: only an open document recognizes the
-// operation ID, so only it may be asked a second time. apply calls began
-// immediately before its first effect. An error before that call leaves the
-// step free to run later.
-func RunOperation(ctx context.Context, ops OperationLedger, want OperationRecord, apply func(began func()) (PublishResult, error)) (PublishResult, error) {
+// RunOperation makes one publication step and records it: that it begins, and
+// then its result. A step that began before a stop is not made twice. The editor
+// recognizes it by its operation ID, and landed reports whether the disk already
+// is what the step makes it. apply calls began immediately before its first
+// effect. An error before that call leaves the step free to run later.
+func RunOperation(ctx context.Context, ops OperationLedger, want OperationRecord, landed func() (PublishResult, bool), apply func(began func()) (PublishResult, error)) (PublishResult, error) {
 	prior, answered, err := priorOperation(ctx, ops, want)
 	if answered {
 		return prior.Result, err
@@ -27,6 +26,11 @@ func RunOperation(ctx context.Context, ops OperationLedger, want OperationRecord
 	if prior.Status == OperationPending {
 		if !prior.recognizedBy(want) {
 			return PublishResult{}, &OperationOutcomeUnresolvedError{OperationID: want.OperationID}
+		}
+		if landed != nil {
+			if res, ok := landed(); ok {
+				return res, record(OperationCommitted, res)
+			}
 		}
 	} else if err := record(OperationPending, PublishResult{}); err != nil {
 		return PublishResult{}, err
@@ -80,8 +84,7 @@ func priorOperation(ctx context.Context, ops OperationLedger, want OperationReco
 }
 
 func (r OperationRecord) recognizedBy(want OperationRecord) bool {
-	return r.Owner == OperationOwnerEditor && want.Owner == OperationOwnerEditor &&
-		(r.DocumentID == "" || r.DocumentID == want.DocumentID)
+	return r.Owner == want.Owner && (r.DocumentID == "" || r.DocumentID == want.DocumentID)
 }
 
 func diskOperation(id, operation, target, digest string) OperationRecord {

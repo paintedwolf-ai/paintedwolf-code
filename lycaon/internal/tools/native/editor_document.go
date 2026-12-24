@@ -231,6 +231,29 @@ func ApplyReviewedDocumentEdit(ctx context.Context, tctx tools.ToolContext, docu
 	return preview, applied, nil
 }
 
+// PublishReviewedDocumentEdit is ApplyReviewedDocumentEdit for a caller whose
+// edit succeeds only on disk. An UnpublishedWrite comes with the applied edit.
+func PublishReviewedDocumentEdit(ctx context.Context, tctx tools.ToolContext, documents tools.EditorDocuments, target DocumentEditTarget, edit tools.EditorDocumentEdit, admit func() error) (tools.EditorDocumentApplied, error) {
+	_, applied, err := ApplyReviewedDocumentEdit(ctx, tctx, documents, target, edit, admit)
+	if err != nil {
+		return applied, err
+	}
+	_, err = requirePublished(WriteResult{Path: target.Path, Accepted: true, Saved: applied.Saved, HeldVersionID: applied.HeldVersionID,
+		PublicationError: applied.PublicationError, DocumentID: applied.Document.ID, AcceptedRevision: applied.CommittedRevision}, nil)
+	return applied, err
+}
+
+// PreviewDocumentEdit describes an edit of an open document for a review that
+// covers more than this edit. The edit applies only to the revision it is
+// pinned to.
+func PreviewDocumentEdit(ctx context.Context, tctx tools.ToolContext, documents tools.EditorDocuments, target DocumentEditTarget, edit tools.EditorDocumentEdit) (tools.FileChange, error) {
+	previews, err := documents.PreviewAgentEdits(ctx, tctx.Identity.ProjectID, []tools.EditorDocumentEdit{edit})
+	if err != nil {
+		return tools.FileChange{}, err
+	}
+	return editorFileChange(tctx, target, previews[0]), nil
+}
+
 func editorFileChange(tctx tools.ToolContext, target DocumentEditTarget, preview tools.EditorDocumentPreview) tools.FileChange {
 	return tools.FileChange{Path: target.Abs, Preview: api.ApprovalFileChange{
 		Path: target.Path, RootID: target.RootID, Operation: string(api.SourceChangeOpWrite),

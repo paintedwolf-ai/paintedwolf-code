@@ -642,8 +642,8 @@ func TestOversizedReviewIsALimit(t *testing.T) {
 	gate := h.frame.StagedGate("python")
 	entry, err := h.frame.Lookup(filepath.Base(h.operand))
 	testutil.FailErr(t, "entry", err)
-	prepared, err := shell.PreflightStaged(t.Context(), h.publishRequest(st, "large", func(ctx context.Context, w shell.Write) error { return gate.Admit(ctx, entry, w) }))
-	if shell.Kind(err) != shell.BudgetExceeded || prepared.Summary.Review.Decision != shell.ReviewDecisionRequired {
-		t.Fatalf("kind=%q decision=%q err=%v", shell.Kind(err), prepared.Summary.Review.Decision, err)
+	_, err = shell.PreflightStaged(t.Context(), h.publishRequest(st, "large", func(ctx context.Context, w shell.Write) error { return gate.Admit(ctx, entry, w) }))
+	if shell.Kind(err) != shell.BudgetExceeded || errors.Is(err, shell.ErrReviewPending) {
+		t.Fatalf("kind=%q err=%v", shell.Kind(err), err)
 	}
 }

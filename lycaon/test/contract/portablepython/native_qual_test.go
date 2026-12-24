@@ -126,8 +126,12 @@ func (e *qualEditorBridge) CaptureDraft(_ context.Context, _, _, relPath string)
 	return d, true, nil
 }
 
+func (*qualEditorBridge) UnreadVersion(_ context.Context, _ string, current int64) (int64, error) {
+	return current, nil
+}
+
 func (e *qualEditorBridge) PublishDraft(
-	_ context.Context, _, rootID, branch, relPath string, baseRev pythondocuments.DocumentRevision, data []byte, begin func(),
+	_ context.Context, _, rootID, branch, relPath string, _ pythondocuments.DocumentVersion, data []byte, begin func(),
 ) (pythondocuments.DocumentRevision, bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -137,11 +141,11 @@ func (e *qualEditorBridge) PublishDraft(
 	}
 	begin()
 	d.Bytes = append([]byte(nil), data...)
-	d.Revision += "+1"
+	d.Revision++
 	e.drafts[relPath] = d
 	return pythondocuments.DocumentRevision{
 		RootID: rootID, Branch: branch, DocumentID: d.DocumentID,
-		DocumentRevision: d.Revision, DiskSHA256: d.BaseSHA256, UnsavedDraft: true,
+		Version: d.Revision, DiskSHA256: d.BaseSHA256, UnsavedDraft: true,
 	}, true, nil
 }
 
@@ -270,7 +274,7 @@ func TestNativeQual_SixFrozenWorkloads(t *testing.T) {
 		wsDir := t.TempDir()
 		contractcheck.FailErr(t, "write disk sentinel", os.WriteFile(filepath.Join(wsDir, "draft.txt"), []byte("DISK_STALE"), 0o644))
 		editor := &qualEditorBridge{drafts: map[string]pythondocuments.EditorDraft{
-			"draft.txt": {DocumentID: "doc-1", Revision: "rev-3", Bytes: []byte("UNSAVED_DRAFT_42"), BaseSHA256: pythondocuments.SHA256Hex([]byte("UNSAVED_DRAFT_42")), Dirty: true},
+			"draft.txt": {DocumentID: "doc-1", Revision: 3, Bytes: []byte("UNSAVED_DRAFT_42"), BaseSHA256: pythondocuments.SHA256Hex([]byte("UNSAVED_DRAFT_42")), Dirty: true},
 		}}
 		roots := []pythondocuments.HostRootConfig{{ID: "ws-worker", Branch: "worker-qual-1", Dir: wsDir}}
 		resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{

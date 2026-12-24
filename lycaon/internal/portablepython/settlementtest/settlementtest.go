@@ -38,12 +38,3 @@ func Open(t testing.TB, dir string) *portablepython.SettlementStore {
 	t.Helper()
 	return portablepython.NewSettlementStore(Database(t, dir))
 }
-
-// Contents counts the file changes of executionID that still hold content.
-func Contents(t testing.TB, dir, executionID string) int {
-	t.Helper()
-	var n int
-	testutil.FailErr(t, "count contents", Database(t, dir).QueryRowContext(t.Context(),
-		`SELECT count(content) FROM python_settlement_steps WHERE execution_id = ?`, executionID).Scan(&n))
-	return n
-}

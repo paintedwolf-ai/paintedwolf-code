@@ -135,9 +135,9 @@ func openPythonHardeningRoute(t *testing.T, onExecute func(hardening.RouteID)) h
 			}
 			reply, _, err := sess.handle(workspaceRequestFrame{Action: "connect", Root: publicRoot})
 			if err != nil {
-				_, _, settleErr := sess.settleAll(context.WithoutCancel(ctx), false, nil)
+				sess.closeStages()
 				sess.cancel()
-				_ = errors.Join(settleErr, dir.Close())
+				_ = dir.Close()
 				return nil, err
 			}
 			connID := reply.Connection
@@ -197,9 +197,9 @@ func openPythonHardeningRoute(t *testing.T, onExecute func(hardening.RouteID)) h
 				VerifyMissing:     verifyPythonMissingOrAdmissionError,
 				Close: func() error {
 					closeErr := sess.closeConnections()
-					_, _, stageErr := sess.settleAll(context.WithoutCancel(ctx), false, nil)
+					sess.closeStages()
 					sess.cancel()
-					return errors.Join(closeErr, stageErr, dir.Close())
+					return errors.Join(closeErr, dir.Close())
 				},
 			}, nil
 		},

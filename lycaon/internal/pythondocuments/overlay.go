@@ -243,7 +243,7 @@ func (a *OverlayAdapter) pinHostStateLocked(ctx context.Context, target pythonru
 	}
 	if a.store == nil {
 		rev := absentDocumentRevision(target)
-		a.pins.PinEarliest(target, rev, origin)
+		a.pins.PinEarliest(target, rev, PinOriginAbsence)
 		return DocumentSnapshot{Target: target, Revision: rev}, pythonruntime.ErrnoENOENT
 	}
 	snap, errno := a.store.ReadDocument(ctx, target)
@@ -256,13 +256,42 @@ func (a *OverlayAdapter) pinHostStateLocked(ctx context.Context, target pythonru
 		if rev.Branch == "" {
 			rev.Branch = target.Branch
 		}
-		a.pins.PinEarliest(target, rev, origin)
+		a.pins.PinEarliest(target, rev, PinOriginAbsence)
 		return DocumentSnapshot{Target: target, Revision: rev}, pythonruntime.ErrnoENOENT
 	}
 	if errno == pythonruntime.ErrnoSuccess {
 		a.pins.PinEarliest(snap.Target, snap.Revision, origin)
 	}
 	return snap, errno
+}
+
+// lookedLocked records what the program learned by looking for a file it has not
+// changed. If it found nothing and another program then makes the file, the
+// program may not replace that file.
+func (a *OverlayAdapter) lookedLocked(target pythonruntime.CanonicalTarget, errno pythonruntime.Errno) {
+	if _, changed := a.overlay[a.canonicalKey(target)]; changed || target.Namespace != pythonruntime.NamespaceWorkspace {
+		return
+	}
+	if errno == pythonruntime.ErrnoENOENT {
+		a.pins.PinEarliest(target, absentDocumentRevision(target), PinOriginAbsence)
+	} else if errno == pythonruntime.ErrnoSuccess {
+		a.pins.forgetAbsence(target)
+	}
+}
+
+// dropTextLocked is called before a change that drops the text of target. If the
+// program never read that text, the change is based on the state at its start.
+func (a *OverlayAdapter) dropTextLocked(ctx context.Context, target pythonruntime.CanonicalTarget) pythonruntime.Errno {
+	found, unread := a.pins.unread(target)
+	if !unread || a.store == nil {
+		return pythonruntime.ErrnoSuccess
+	}
+	base, err := a.store.UnreadRevision(ctx, found)
+	if err != nil {
+		return pythonruntime.ErrnoEIO
+	}
+	a.pins.rebase(target, base)
+	return pythonruntime.ErrnoSuccess
 }
 
 func (a *OverlayAdapter) existedInHostLocked(ctx context.Context, target pythonruntime.CanonicalTarget) bool {

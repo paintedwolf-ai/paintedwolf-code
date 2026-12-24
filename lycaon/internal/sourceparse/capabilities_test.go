@@ -15,10 +15,10 @@ import (
 var editable = grammar.Editable
 
 func TestExecutableEditObligations(t *testing.T) {
-	p := New()
-	s := graph.NewSourceWithBudget(graph.NewCacheWithBudget(nil), workspace{}, p, nil)
+	ctx, parses := countParses(t.Context())
+	s := graph.NewSourceWithBudget(graph.NewCacheWithBudget(nil), workspace{}, New(), nil)
 	defer s.Close()
-	capabilities, err := s.EditCapabilities(t.Context())
+	capabilities, err := s.EditCapabilities(ctx)
 	testutil.FailErr(t, "edit capabilities", err)
 	missing := map[string]bool{}
 	for _, lang := range filekind.SupportedLanguages() {
@@ -116,8 +116,8 @@ func TestExecutableEditObligations(t *testing.T) {
 			}
 		})
 	}
-	if len(missing) > 0 || p.ParseCount() != 0 {
-		t.Fatalf("missing=%v parses=%d", missing, p.ParseCount())
+	if len(missing) > 0 || parses.Load() != 0 {
+		t.Fatalf("missing=%v parses=%d", missing, parses.Load())
 	}
 }
 

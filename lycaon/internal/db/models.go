@@ -1342,7 +1342,6 @@ type ProjectPromotions struct {
 	Phase           string `json:"phase"`
 	SourceSha256    string `json:"source_sha256"`
 	ManifestSha256  string `json:"manifest_sha256"`
-	LastError       string `json:"last_error"`
 	CreatedAt       string `json:"created_at"`
 	UpdatedAt       string `json:"updated_at"`
 	DraftIdentity   string `json:"draft_identity"`
@@ -1393,8 +1392,6 @@ type Projects struct {
 	TrustEnabled          string         `json:"trust_enabled"`
 	TrustReadBaseline     string         `json:"trust_read_baseline"`
 	StorageTier           string         `json:"storage_tier"`
-	PromotionResidualCode string         `json:"promotion_residual_code"`
-	PromotionResidualPath string         `json:"promotion_residual_path"`
 }
 
 type PromptAttachmentAdmissions struct {
@@ -1450,14 +1447,16 @@ type PythonSettlementSteps struct {
 	OperationsJson string         `json:"operations_json"`
 	ExpectedJson   string         `json:"expected_json"`
 	PublishedJson  sql.NullString `json:"published_json"`
+	FailureJson    sql.NullString `json:"failure_json"`
 	Finished       int64          `json:"finished"`
 }
 
 type PythonSettlements struct {
-	ExecutionID  string `json:"execution_id"`
-	SessionID    string `json:"session_id"`
-	Outcome      string `json:"outcome"`
-	DecisionJson string `json:"decision_json"`
+	ExecutionID string `json:"execution_id"`
+	SessionID   string `json:"session_id"`
+	ToolCallID  string `json:"tool_call_id"`
+	Outcome     string `json:"outcome"`
+	RecordJson  string `json:"record_json"`
 }
 
 type RecoveryStorage struct {

@@ -61,7 +61,6 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 	}
 	s.opts = opts
 	s.bindings = map[string]any{}
-	s.deadlineAfter = in.DeadlineAfter
 	if len(opts.Statements) == 0 {
 		if in.Stdin != nil {
 			err = s.script(ctx, in.Stdin)
@@ -157,7 +156,7 @@ func (s *session) meter(ctx context.Context, fn func(context.Context) error) err
 		start := time.Now()
 		defer func() { s.spent += time.Since(start) }()
 	}
-	return sqlconn.MeterWithClock(ctx, s.store.c, limit, s.deadlineAfter, fn)
+	return sqlconn.Meter(ctx, s.store.c, limit, fn)
 }
 
 // evaluate runs one admitted statement and records what it wrote.
@@ -169,7 +168,7 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	if s.reader != nil && deps.incomplete() {
 		return ErrPartial
 	}
-	if err := s.settleWrite(ctx, p, deps); err != nil {
+	if err := s.perform(ctx, p, deps); err != nil {
 		return err
 	}
 	s.store.retainViews()
@@ -189,29 +188,18 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	return nil
 }
 
-// settleWrite runs one statement inside the transaction it needs, committing
-// an implicit one. A failed staged statement also gives up the implicit
-// transaction it opened.
-func (s *session) settleWrite(ctx context.Context, p *admit.Plan, deps proof) error {
-	auto, err := s.beginWrite(ctx, p, deps)
-	if err != nil {
-		return err
-	}
-	if p.Intent != "" && deps.incomplete() {
-		return errors.New("incomplete edit selection")
-	}
-	if err := s.write(ctx, p, deps); err != nil {
-		if auto {
-			return errors.Join(err, s.abandonStaged(ctx))
+// perform runs one admitted statement in the open transaction, or in one of its
+// own.
+func (s *session) perform(ctx context.Context, p *admit.Plan, deps proof) error {
+	return s.transact(ctx, func(own bool) error {
+		if err := s.admitWrite(ctx, p, deps, own); err != nil {
+			return err
 		}
-		return err
-	}
-	if auto {
-		if err := s.finish(ctx, "COMMIT"); err != nil {
-			return errors.Join(err, s.abandonStaged(ctx))
+		if p.Intent != "" && deps.incomplete() {
+			return errors.New("incomplete edit selection")
 		}
-	}
-	return nil
+		return s.write(ctx, p, deps)
+	})
 }
 
 // write runs one statement and its bookkeeping. A staged write also runs

@@ -243,7 +243,7 @@ resource "aws_s3_bucket" "logs" {
 			drafts: map[string]pythondocuments.EditorDraft{
 				"main.tf": {
 					DocumentID: "doc-main-tf",
-					Revision:   "rev-draft-1",
+					Revision:   1,
 					Bytes:      draftTF,
 					BaseSHA256: pythondocuments.SHA256Hex(draftTF),
 					Dirty:      true,

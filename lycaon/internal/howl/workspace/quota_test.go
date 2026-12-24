@@ -102,8 +102,8 @@ func TestRetiredBytesAndJournalChurn(t *testing.T) {
 			testutil.FailErr(t, "publish", err)
 		}
 		release()
-		if d.usage.total != 128*4096+n || d.usage.reserved != 0 || d.usage.audits != 1 {
-			t.Fatalf("size=%d reservations=%d audits=%d", d.usage.total, d.usage.reserved, d.usage.audits)
+		if d.usage.total != 128*4096+n || d.usage.reserved != 0 {
+			t.Fatalf("size=%d reservations=%d", d.usage.total, d.usage.reserved)
 		}
 	}
 	var active []func()

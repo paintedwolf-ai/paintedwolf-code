@@ -23,7 +23,7 @@ type testEditorBridge struct {
 	rootDir    string
 	drafts     map[string]EditorDraft
 	captureErr error
-	revSeq     int
+	revSeq     int64
 }
 
 func newTestEditorBridge(rootDir string) *testEditorBridge {
@@ -39,7 +39,7 @@ func (b *testEditorBridge) setDraft(rel string, data []byte) EditorDraft {
 	b.revSeq++
 	d := EditorDraft{
 		DocumentID: "ed-" + rel,
-		Revision:   fmt.Sprintf("ed-r%d", b.revSeq),
+		Revision:   b.revSeq,
 		Bytes:      append([]byte(nil), data...),
 		Dirty:      true,
 	}
@@ -57,7 +57,11 @@ func (b *testEditorBridge) CaptureDraft(_ context.Context, _, _, rel string) (Ed
 	return d, ok, nil
 }
 
-func (b *testEditorBridge) PublishDraft(_ context.Context, _, rootID, branch, rel string, baseRev DocumentRevision, data []byte, begin func()) (DocumentRevision, bool, error) {
+func (*testEditorBridge) UnreadVersion(_ context.Context, _ string, current int64) (int64, error) {
+	return current, nil
+}
+
+func (b *testEditorBridge) PublishDraft(_ context.Context, _, rootID, branch, rel string, base DocumentVersion, data []byte, begin func()) (DocumentRevision, bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	cur, ok := b.drafts[rel]
@@ -65,14 +69,14 @@ func (b *testEditorBridge) PublishDraft(_ context.Context, _, rootID, branch, re
 		return DocumentRevision{}, false, nil
 	}
 	curRev := DocumentRevision{
-		RootID:           rootID,
-		Branch:           branch,
-		DocumentID:       cur.DocumentID,
-		DocumentRevision: cur.Revision,
-		DiskSHA256:       SHA256Hex(cur.Bytes),
-		UnsavedDraft:     cur.Dirty,
+		RootID:       rootID,
+		Branch:       branch,
+		DocumentID:   cur.DocumentID,
+		Version:      cur.Revision,
+		DiskSHA256:   SHA256Hex(cur.Bytes),
+		UnsavedDraft: cur.Dirty,
 	}
-	if !baseRev.Matches(curRev) {
+	if base.ID() != cur.DocumentID || base.Revision() != cur.Revision {
 		return DocumentRevision{}, true, &RevisionConflictError{
 			Conflict: pythonruntime.RevisionConflict{
 				Target: pythonruntime.CanonicalTarget{
@@ -82,7 +86,7 @@ func (b *testEditorBridge) PublishDraft(_ context.Context, _, rootID, branch, re
 					RelPath:    rel,
 					DocumentID: cur.DocumentID,
 				},
-				ExpectedRevision: baseRev.Identity(),
+				ExpectedRevision: fmt.Sprint(base.Revision()),
 				ActualRevision:   curRev.Identity(),
 			},
 		}
@@ -100,17 +104,17 @@ func (b *testEditorBridge) PublishDraft(_ context.Context, _, rootID, branch, re
 	b.revSeq++
 	updated := EditorDraft{
 		DocumentID: cur.DocumentID,
-		Revision:   fmt.Sprintf("ed-r%d", b.revSeq),
+		Revision:   b.revSeq,
 		Bytes:      append([]byte(nil), data...),
 		Dirty:      false,
 	}
 	b.drafts[rel] = updated
 	return DocumentRevision{
-		RootID:           rootID,
-		Branch:           branch,
-		DocumentID:       updated.DocumentID,
-		DocumentRevision: updated.Revision,
-		DiskSHA256:       res.SHA256,
+		RootID:     rootID,
+		Branch:     branch,
+		DocumentID: updated.DocumentID,
+		Version:    updated.Revision,
+		DiskSHA256: res.SHA256,
 	}, true, nil
 }
 
@@ -124,6 +128,10 @@ type testMutationDoor struct {
 }
 
 func (*testMutationDoor) SetOperationLedger(OperationLedger) {}
+
+func (*testMutationDoor) WriteLanded(PublishWriteRequest) (PublishResult, bool) {
+	return PublishResult{}, false
+}
 
 func (d *testMutationDoor) ApplyFile(_ context.Context, req PublishWriteRequest) (PublishResult, error) {
 	rel := cleanRelPath(req.Target.RelPath)
@@ -166,7 +174,7 @@ func (d *testMutationDoor) ApplyFile(_ context.Context, req PublishWriteRequest)
 				conflict = &pythonruntime.RevisionConflict{
 					Target:           req.Target,
 					ExpectedRevision: req.BaseRevision.Identity(),
-					ActualRevision:   "rev=disk:" + actualSHA + "|sha256=" + actualSHA,
+					ActualRevision:   "sha256=" + actualSHA,
 				}
 				return &RevisionConflictError{Conflict: *conflict}
 			}
@@ -181,10 +189,9 @@ func (d *testMutationDoor) ApplyFile(_ context.Context, req PublishWriteRequest)
 	d.mu.Unlock()
 	return PublishResult{
 		CommittedRevision: DocumentRevision{
-			RootID:           req.Target.RootID,
-			Branch:           req.Target.Branch,
-			DocumentRevision: "disk:" + res.SHA256,
-			DiskSHA256:       res.SHA256,
+			RootID:     req.Target.RootID,
+			Branch:     req.Target.Branch,
+			DiskSHA256: res.SHA256,
 		},
 		BytesWritten: res.Bytes,
 	}, nil
@@ -218,7 +225,7 @@ func (d *testMutationDoor) MkdirPath(_ context.Context, req PublishMkdirRequest)
 	d.mu.Lock()
 	d.recorded = append(d.recorded, "mkdir:"+rel)
 	d.mu.Unlock()
-	return PublishResult{CommittedRevision: DocumentRevision{RootID: req.Target.RootID, Branch: req.Target.Branch, DocumentRevision: "dir:created"}}, nil
+	return PublishResult{CommittedRevision: DocumentRevision{RootID: req.Target.RootID, Branch: req.Target.Branch}}, nil
 }
 
 func (d *testMutationDoor) SetTimesPath(_ context.Context, req PublishSetTimesRequest) (PublishResult, error) {
@@ -235,7 +242,7 @@ func (d *testMutationDoor) SetTimesPath(_ context.Context, req PublishSetTimesRe
 	d.mu.Unlock()
 	rev := req.BaseRevision
 	if !rev.HasIdentity() {
-		rev = DocumentRevision{RootID: req.Target.RootID, Branch: req.Target.Branch, DocumentRevision: "meta:set_times"}
+		rev = DocumentRevision{RootID: req.Target.RootID, Branch: req.Target.Branch}
 	}
 	return PublishResult{CommittedRevision: rev, BytesWritten: 0}, nil
 }
@@ -301,7 +308,7 @@ func TestHostDocumentStoreRealDiskAndEditorDraftLifecycle(t *testing.T) {
 	_, _ = nf.Write([]byte("hello real disk"))
 	_ = nf.Close()
 
-	report, err := adapter.Settle(ctx, true)
+	report, err := publishChanges(ctx, adapter)
 	testutil.FailErr(t, "Settle real host store", err)
 	if len(report.Published) != 2 {
 		t.Fatalf("published %d changes, want 2: %+v", len(report.Published), report.Published)
@@ -380,7 +387,7 @@ func TestHostDocumentStoreConcurrentDiskModificationConflicts(t *testing.T) {
 	_, _ = wf.Write([]byte("stale-agent-write"))
 	_ = wf.Close()
 
-	report, err := adapter.Settle(ctx, true)
+	report, err := publishChanges(ctx, adapter)
 	if !errors.Is(err, ErrRevisionConflict) {
 		t.Fatalf("expected ErrRevisionConflict on concurrent disk edit, got %v", err)
 	}
@@ -465,7 +472,7 @@ func TestHostDocumentStoreFailsClosedWithoutMutationDoor(t *testing.T) {
 	_, _ = wf.Write([]byte("must not bypass mutation door"))
 	_ = wf.Close()
 
-	_, err := adapter.Settle(ctx, true)
+	_, err := publishChanges(ctx, adapter)
 	if !errors.Is(err, ErrMutationDoorUnavailable) {
 		t.Fatalf("Settle without MutationDoor err = %v, want ErrMutationDoorUnavailable", err)
 	}

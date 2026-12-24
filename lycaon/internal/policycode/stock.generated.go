@@ -90,6 +90,7 @@ var stock = map[string]Code{
 	"CODE_REWRITE_PATTERN_TOO_BROAD":                   {"CODE_REWRITE_PATTERN_TOO_BROAD", api.ToolResultUiVisibilityBenign},
 	"COMMAND_ARGV_CONFLICT":                            {"COMMAND_ARGV_CONFLICT", api.ToolResultUiVisibilityBenign},
 	"COMMAND_ARGV_REQUIRED":                            {"COMMAND_ARGV_REQUIRED", api.ToolResultUiVisibilityBenign},
+	"COMMAND_CHANGES_INCOMPLETE":                       {"COMMAND_CHANGES_INCOMPLETE", api.ToolResultUiVisibilityBenign},
 	"COMMAND_CONCURRENCY_CAP_REACHED":                  {"COMMAND_CONCURRENCY_CAP_REACHED", api.ToolResultUiVisibilityBenign},
 	"COMMAND_DATABASE_LIMITED_FILES":                   {"COMMAND_DATABASE_LIMITED_FILES", api.ToolResultUiVisibilityBenign},
 	"COMMAND_DATABASE_SHAPE_UNSUPPORTED":               {"COMMAND_DATABASE_SHAPE_UNSUPPORTED", api.ToolResultUiVisibilityBenign},

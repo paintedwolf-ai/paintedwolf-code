@@ -95,26 +95,29 @@ func (s *session) metadata(ctx context.Context, db, text string) error {
 	if err := s.bind(p); err != nil {
 		return err
 	}
-	auto := s.store.autocommit()
-	if auto {
-		if _, err = s.store.c.ExecContext(ctx, "BEGIN"); err != nil {
+	return s.transact(ctx, func(bool) error {
+		deps, err := s.listObjects(ctx, db)
+		if err != nil {
 			return err
 		}
-	}
-	if err := s.store.pin(ctx); err != nil {
-		return err
-	}
+		return s.execute(ctx, p, deps)
+	})
+}
+
+// listObjects fills temp.howl_metadata with the objects of db that the caller
+// may see, and returns what the list depends on.
+func (s *session) listObjects(ctx context.Context, db string) (proof, error) {
 	deps := proof{}
 	if lease := s.store.leases[db]; lease != nil {
 		deps.add(Source{Root: lease.RootID, Relation: "workspace"})
 	}
-	if _, err = s.store.c.ExecContext(ctx, "DELETE FROM temp.howl_metadata"); err != nil {
-		return err
+	if _, err := s.store.c.ExecContext(ctx, "DELETE FROM temp.howl_metadata"); err != nil {
+		return nil, err
 	}
 	// #nosec G202 -- Only the quoted schema alias varies.
 	rows, err := s.store.c.QueryContext(ctx, "SELECT type,name,tbl_name,rootpage,sql FROM "+quote(db)+".sqlite_schema ORDER BY rowid")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
@@ -122,7 +125,7 @@ func (s *session) metadata(ctx context.Context, db, text string) error {
 		var rootpage int64
 		var ddl sql.NullString
 		if err := rows.Scan(&kind, &name, &table, &rootpage, &ddl); err != nil {
-			return err
+			return nil, err
 		}
 		if strings.HasPrefix(schema.Fold(table), "howl_") || strings.HasPrefix(schema.Fold(table), "sqlite_") {
 			continue
@@ -132,7 +135,7 @@ func (s *session) metadata(ctx context.Context, db, text string) error {
 			if kind == "view" {
 				continue
 			}
-			return err
+			return nil, err
 		}
 		if err := s.store.authorize(ctx, visible); err != nil {
 			continue
@@ -141,17 +144,11 @@ func (s *session) metadata(ctx context.Context, db, text string) error {
 			deps.add(Source{Root: src.Root, Relation: "workspace"})
 		}
 		if _, err = s.store.c.ExecContext(ctx, "INSERT INTO temp.howl_metadata VALUES(?,?,?,?,?)", kind, name, table, rootpage, ddl); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return err
+		return nil, err
 	}
-	if err := s.execute(ctx, p, deps); err != nil {
-		return err
-	}
-	if auto {
-		return s.finish(ctx, "COMMIT")
-	}
-	return nil
+	return deps, nil
 }

@@ -48,13 +48,12 @@ func (s StagedChangeSummary) AllObjects() []string {
 type PublishStagedRequest struct {
 	Invocation            Invocation
 	Stage                 Staging
-	FileEffects           []StagedFileEffect
+	FileEffects           []StagedFileEffect // bound by the review digest
+	FileChanges           []ReviewFileChange // shown to the person who decides
 	InvocationBases       map[string]int64
 	InvocationRootDigests map[string]string
 	Screen                func(string) (string, int)
 	ScreenKey             []byte
-	Preflight             func(ctx context.Context, summary StagedChangeSummary) error
-	BeforeStep            func(ctx context.Context, step string) error
 }
 
 // PreparedStagedPublish is the verified, approved plan produced by
@@ -151,9 +150,6 @@ func PreflightStaged(ctx context.Context, req PublishStagedRequest) (*PreparedSt
 	}
 	var prepared PreparedStagedPublish
 	_, err = runTransfer(ctx, req.Invocation, func(ctx context.Context, s *session) error {
-		if err := callStepHook(ctx, req.BeforeStep, "revalidate"); err != nil {
-			return err
-		}
 		if err := s.checkDelivery(ctx); err != nil {
 			return err
 		}
@@ -163,9 +159,6 @@ func PreflightStaged(ctx context.Context, req PublishStagedRequest) (*PreparedSt
 		}
 		defer func() { _ = errors.Join(stagedConn.Close(), stagedDB.Close()) }()
 
-		if err := callStepHook(ctx, req.BeforeStep, "compute"); err != nil {
-			return err
-		}
 		pub := &stagedPublisher{s: s, changes: changes}
 		if err := pub.verifyBase(ctx, nil); err != nil {
 			return err
@@ -185,9 +178,6 @@ func PreflightStaged(ctx context.Context, req PublishStagedRequest) (*PreparedSt
 		prepared.reviewRelease = reviewRelease
 		prepared.Summary = summary
 
-		if err := callStepHook(ctx, req.BeforeStep, "preflight"); err != nil {
-			return err
-		}
 		if err := in.checkShapes(ctx); err != nil {
 			return err
 		}
@@ -195,25 +185,15 @@ func PreflightStaged(ctx context.Context, req PublishStagedRequest) (*PreparedSt
 			prepared.Empty = true
 			return nil
 		}
-		if req.Preflight != nil {
-			if err := req.Preflight(ctx, summary); err != nil {
-				return err
-			}
-		}
 
 		if summary.Destructive {
-			release, err := reserveDestructiveCheckpoint(ctx, s, &summary)
+			release, err := reserveDestructiveCheckpoint(ctx, s, summary)
 			if err != nil {
-				prepared.Summary = summary
 				return err
 			}
 			prepared.checkpointRelease = release
-			prepared.Summary = summary
 		}
 
-		if err := callStepHook(ctx, req.BeforeStep, "approve"); err != nil {
-			return err
-		}
 		s.store.stagedInputs = changes.Inputs
 		if err := s.store.authorize(ctx, summary.sources); err != nil {
 			return err
@@ -221,33 +201,14 @@ func PreflightStaged(ctx context.Context, req PublishStagedRequest) (*PreparedSt
 		w := buildStagedWrite(summary)
 		if s.store.in.AdmitWrite == nil {
 			if summary.Destructive {
-				summary.Review.Decision = ReviewDecisionRequired
-				prepared.Summary = summary
 				return fail(Admission, "missing analytical write admission")
 			}
-			summary.Review.Decision = ReviewDecisionUnnecessary
-			prepared.Summary = summary
 			prepared.Write = w
 			return nil
 		}
 		if err := s.approve(ctx, w); err != nil {
-			switch {
-			case errors.Is(err, ErrReviewPending):
-				summary.Review.Decision = ReviewDecisionPending
-			case Kind(err) == ReviewDenied:
-				summary.Review.Decision = ReviewDecisionDenied
-			default:
-				summary.Review.Decision = ReviewDecisionRequired
-			}
-			prepared.Summary = summary
 			return err
 		}
-		if summary.Destructive {
-			summary.Review.Decision = ReviewDecisionGranted
-		} else {
-			summary.Review.Decision = ReviewDecisionUnnecessary
-		}
-		prepared.Summary = summary
 		prepared.Write = w
 		return nil
 	})
@@ -320,10 +281,7 @@ func CommitStaged(ctx context.Context, req PublishStagedRequest, prepared *Prepa
 		}
 		pub.in = in
 		s.store.stagedInputs = changes.Inputs
-		if err := callStepHook(ctx, req.BeforeStep, "import"); err != nil {
-			return err
-		}
-		return pub.importStaged(ctx, prepared.Write, req.BeforeStep)
+		return pub.importStaged(ctx, prepared.Write)
 	})
 	return res, summary, err
 }
@@ -335,13 +293,6 @@ type stagedPublisher struct {
 	in      *stagedInspect
 	changes StagedChanges
 	summary StagedChangeSummary
-}
-
-func callStepHook(ctx context.Context, hook func(context.Context, string) error, step string) error {
-	if hook == nil {
-		return nil
-	}
-	return hook(ctx, step)
 }
 
 func openStagedReadOnly(ctx context.Context, path string) (*sql.DB, *sql.Conn, error) {
@@ -583,16 +534,15 @@ func buildStagedWrite(summary StagedChangeSummary) Write {
 	}
 }
 
-func (p *stagedPublisher) importStaged(
-	ctx context.Context,
-	w Write,
-	beforeStep func(context.Context, string) error,
-) error {
+func (p *stagedPublisher) importStaged(ctx context.Context, w Write) error {
 	s := p.s
 	if err := s.store.acquireWriter(ctx); err != nil {
 		return err
 	}
-	if _, err := s.store.c.ExecContext(ctx, "PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE"); err != nil {
+	if _, err := s.store.c.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
+		return err
+	}
+	if err := s.store.boundary(ctx, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
 	if err := s.store.pin(ctx); err != nil {
@@ -627,9 +577,6 @@ func (p *stagedPublisher) importStaged(
 	}
 	s.store.tx.mark(p.summary.sources)
 	s.result.recordSources(p.summary.sources)
-	if err := callStepHook(ctx, beforeStep, "commit"); err != nil {
-		return err
-	}
 	return s.finish(ctx, "COMMIT")
 }
 
@@ -810,26 +757,4 @@ func (p *stagedPublisher) reconcileSequences(ctx context.Context) error {
 		}
 	}
 	return nil
-}
-
-// ReadCommitReceipt inspects main.howl_commits for an operation's committed
-// generation so crash recovery can verify whether a root transaction landed.
-func ReadCommitReceipt(ctx context.Context, in Invocation, operationID string) (int64, bool, error) {
-	if strings.TrimSpace(operationID) == "" {
-		return 0, false, fail(Admission, "missing operation id")
-	}
-	var gen int64
-	var found bool
-	_, err := runTransfer(ctx, in, func(ctx context.Context, s *session) error {
-		err := s.store.c.QueryRowContext(ctx, "SELECT generation FROM main.howl_commits WHERE operation=? ORDER BY ordinal DESC LIMIT 1", operationID).Scan(&gen)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		found = true
-		return nil
-	})
-	return gen, found, err
 }

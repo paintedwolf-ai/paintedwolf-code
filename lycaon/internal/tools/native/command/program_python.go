@@ -21,6 +21,9 @@ import (
 // PythonExecutionRequest carries a managed Portable Python command invocation
 // from the command evaluator to the Portable Python runtime service.
 type PythonExecutionRequest struct {
+	// ExecutionID is the child invocation's own; one command can run several.
+	ExecutionID string
+
 	Mode     pythonruntime.ExecutionMode
 	Code     string
 	Script   string
@@ -148,6 +151,8 @@ func runManagedPython(
 		}
 	}
 	req := PythonExecutionRequest{
+		ExecutionID: request.Invocation.Identity.ExecutionID,
+
 		ReadOnly: readOnly || tc.Source.ReadOnly || tc.Source.AskMode,
 		RootPath: cwd.Root.Path,
 		RootID:   rootID,

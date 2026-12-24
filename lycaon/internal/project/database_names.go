@@ -3,6 +3,8 @@ package project
 import (
 	"context"
 	"database/sql"
+	"slices"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -10,11 +12,15 @@ import (
 
 // databaseNames keeps the names chats use for their databases, and the folder
 // names a chat has already seen, so neither is given a second meaning. The
-// registry's rootVarMu guards it.
+// project's folder lock orders its changes; mu only guards the maps, and is
+// never held while waiting for the store.
 type databaseNames struct {
+	mu         sync.Mutex
 	history    map[string]databaseHistory   // by session
 	namespaces map[string]map[string]string // by project, then session
 	epochs     map[string]uint64            // by root
+	// unnamed holds restored chats by project until its folders are first read.
+	unnamed map[string]map[string]struct{}
 }
 
 // authorityPrefix keys each root's authority epoch. It is saved with the
@@ -32,6 +38,8 @@ func (d *databaseNames) advanceEpoch(ctx context.Context, tx *sql.Tx, rootID str
 		return nil, err
 	}
 	return func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
 		if d.epochs == nil {
 			d.epochs = make(map[string]uint64)
 		}
@@ -57,11 +65,55 @@ func (d *databaseNames) restoreEpochs(ctx context.Context, conn db.Handle) error
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.epochs = epochs
 	return nil
 }
 
+func (d *databaseNames) epoch(rootID string) uint64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.epochs[rootID]
+}
+
+type sessionNames struct {
+	namespace string
+	changes   []workspace.NameChange
+	blocked   bool // unreadable history, or history that belongs to another project
+}
+
+func (d *databaseNames) session(project, session string) sessionNames {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	state := d.history[session]
+	return sessionNames{
+		namespace: d.namespaces[project][session],
+		changes:   state.Changes,
+		blocked:   state.Blocked || state.Project != "" && state.Project != project,
+	}
+}
+
+// projects lists the projects that hold a name for session, in a fixed order.
+func (d *databaseNames) projects(session string) []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var ids []string
+	if state := d.history[session]; state.Project != "" {
+		ids = append(ids, state.Project)
+	}
+	for project, names := range d.namespaces {
+		if _, ok := names[session]; ok {
+			ids = append(ids, project)
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
 func (d *databaseNames) labels(project string) []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	var labels []string
 	for _, name := range d.namespaces[project] {
 		labels = append(labels, name)
@@ -71,6 +123,8 @@ func (d *databaseNames) labels(project string) []string {
 
 // reserved adds the project's database names to its retired variables.
 func (d *databaseNames) reserved(project string, retired map[string]struct{}) map[string]struct{} {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	for _, name := range d.namespaces[project] {
 		if retired == nil {
 			retired = make(map[string]struct{})
@@ -81,6 +135,12 @@ func (d *databaseNames) reserved(project string, retired map[string]struct{}) ma
 }
 
 func (d *databaseNames) reserve(project, session, name string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.reserveLocked(project, session, name)
+}
+
+func (d *databaseNames) reserveLocked(project, session, name string) {
 	if d.namespaces == nil {
 		d.namespaces = make(map[string]map[string]string)
 	}
@@ -88,22 +148,25 @@ func (d *databaseNames) reserve(project, session, name string) {
 		d.namespaces[project] = make(map[string]string)
 	}
 	d.namespaces[project][session] = name
+	delete(d.unnamed[project], session)
 }
 
 // restore reserves a stored name, or blocks the session when its recorded
 // history names another one.
 func (d *databaseNames) restore(project, session, name string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if state := d.history[session]; state.Namespace != "" && state.Namespace != name {
 		state.Blocked = true
 		d.history[session] = state
 		return
 	}
-	d.reserve(project, session, name)
+	d.reserveLocked(project, session, name)
 }
 
-// restoreSessions reloads authority epochs and every chat's history and reserves its name, even
-// when the previous process served only reads and no folder ever changed.
-func (d *databaseNames) restoreSessions(ctx context.Context, conn db.Handle, inventory func(project string) (workspace.Inventory, error)) error {
+// restoreSessions reloads authority epochs and every chat's history. A chat
+// whose history records no name gets one from nameChats.
+func (d *databaseNames) restoreSessions(ctx context.Context, conn db.Handle) error {
 	if err := d.restoreEpochs(ctx, conn); err != nil {
 		return err
 	}
@@ -111,38 +174,49 @@ func (d *databaseNames) restoreSessions(ctx context.Context, conn db.Handle, inv
 	if err != nil {
 		return err
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.history = records
-	projects := map[string]string{}
+	d.unnamed = make(map[string]map[string]struct{})
 	for session, record := range records {
-		if record.Blocked {
-			continue
-		}
-		name := record.Namespace
-		if name == "" {
-			name = projects[record.Project]
-		}
-		if name == "" {
-			inv, err := inventory(record.Project)
-			if err != nil {
-				record.Blocked = true
-				records[session] = record
-				continue
+		switch {
+		case record.Blocked:
+		case record.Namespace != "":
+			d.reserveLocked(record.Project, session, record.Namespace)
+		default:
+			if d.unnamed[record.Project] == nil {
+				d.unnamed[record.Project] = make(map[string]struct{})
 			}
-			name = inv.AvailableNamespace()
-			projects[record.Project] = name
+			d.unnamed[record.Project][session] = struct{}{}
 		}
-		d.reserve(record.Project, session, name)
 	}
 	return nil
 }
 
+// nameChats reserves name for the project's restored chats that have none.
+func (d *databaseNames) nameChats(project, name string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for session := range d.unnamed[project] {
+		d.reserveLocked(project, session, name)
+	}
+}
+
 func (d *databaseNames) release(ctx context.Context, conn db.Handle, session string) error {
-	if _, ok := d.history[session]; ok {
+	d.mu.Lock()
+	_, stored := d.history[session]
+	d.mu.Unlock()
+	if stored {
 		key := historyPrefix + session
 		if _, err := conn.ExecContext(ctx, `DELETE FROM store_meta WHERE key=? OR (key>=? AND key<?)`, key, key+"/", key+"0"); err != nil {
 			return err
 		}
-		delete(d.history, session)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.history, session)
+	for _, sessions := range d.unnamed {
+		delete(sessions, session)
 	}
 	for project, names := range d.namespaces {
 		delete(names, session)
@@ -156,13 +230,22 @@ func (d *databaseNames) release(ctx context.Context, conn db.Handle, session str
 // record stores what a folder change does to each chat's names in the change's
 // own transaction. Call the returned function after that transaction commits.
 func (d *databaseNames) record(ctx context.Context, q *db.Queries, before, after *Project) (func(), error) {
-	pending := map[string]databaseHistory{}
+	type current struct {
+		name  string
+		state databaseHistory
+	}
+	d.mu.Lock()
+	sessions := make(map[string]current, len(d.namespaces[before.ID]))
 	for session, name := range d.namespaces[before.ID] {
-		state := d.history[session]
-		if state.Blocked {
+		sessions[session] = current{name, d.history[session]}
+	}
+	d.mu.Unlock()
+	pending := map[string]databaseHistory{}
+	for session, now := range sessions {
+		if now.state.Blocked {
 			continue
 		}
-		next, dirty, err := persistDatabaseHistoryChanges(ctx, q, state, name, before, after, session)
+		next, dirty, err := persistDatabaseHistoryChanges(ctx, q, now.state, now.name, before, after, session)
 		if err != nil {
 			return nil, err
 		}
@@ -171,6 +254,8 @@ func (d *databaseNames) record(ctx context.Context, q *db.Queries, before, after
 		}
 	}
 	return func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
 		if d.history == nil {
 			d.history = map[string]databaseHistory{}
 		}

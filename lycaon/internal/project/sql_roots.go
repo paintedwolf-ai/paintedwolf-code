@@ -48,8 +48,8 @@ func (r *SQLRegistry) AttachRoot(ctx context.Context, id string, params AttachRo
 }
 
 func (r *SQLRegistry) attachRootLocked(ctx context.Context, id string, params AttachRootParams) (*RootChange, error) {
-	r.rootVarMu.Lock()
-	defer r.rootVarMu.Unlock()
+	lock := r.folders.acquire(id)
+	defer lock.Unlock()
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -60,6 +60,7 @@ func (r *SQLRegistry) attachRootLocked(ctx context.Context, id string, params At
 	if err != nil {
 		return nil, err
 	}
+	r.nameChats(before)
 	if before.IsDraft {
 		return nil, ErrDraftRootImmutable
 	}
@@ -70,7 +71,7 @@ func (r *SQLRegistry) attachRootLocked(ctx context.Context, id string, params At
 	if blockers > 0 {
 		return nil, ErrProjectBusy
 	}
-	added, err := attachRootTx(ctx, q, id, before.Roots, r.assignmentReservedLocked(id), r.databases.labels(id), params, RootKindAttached)
+	added, err := attachRootTx(ctx, q, id, before.Roots, r.assignmentReserved(id), r.databases.labels(id), params, RootKindAttached)
 	if err != nil {
 		return nil, err
 	}
@@ -92,6 +93,7 @@ func (r *SQLRegistry) attachRootLocked(ctx context.Context, id string, params At
 		return nil, err
 	}
 	publish()
+	lock.changes.Add(1)
 	return &RootChange{
 		Before: before, After: after, Added: &added, Changed: true, RootContextChanged: true,
 	}, nil
@@ -110,8 +112,8 @@ func (r *SQLRegistry) DetachRoot(ctx context.Context, id, rootID string) (*RootC
 }
 
 func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (*RootChange, error) {
-	r.rootVarMu.Lock()
-	defer r.rootVarMu.Unlock()
+	lock := r.folders.acquire(id)
+	defer lock.Unlock()
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -122,6 +124,7 @@ func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (
 	if err != nil {
 		return nil, err
 	}
+	r.nameChats(before)
 	if before.IsDraft {
 		return nil, ErrDraftRootImmutable
 	}
@@ -235,7 +238,8 @@ func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (
 		return nil, err
 	}
 	publish()
-	r.recordRetiredVariableLocked(id, removed.Variable)
+	lock.changes.Add(1)
+	r.recordRetiredVariable(id, removed.Variable)
 	return &RootChange{
 		Before: before, After: after, Removed: &removed, Changed: true, RootContextChanged: true,
 	}, nil
@@ -266,8 +270,8 @@ func (r *SQLRegistry) PatchRoot(ctx context.Context, id, rootID string, params P
 }
 
 func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, params PatchRootParams) (*RootChange, error) {
-	r.rootVarMu.Lock()
-	defer r.rootVarMu.Unlock()
+	lock := r.folders.acquire(id)
+	defer lock.Unlock()
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -278,6 +282,7 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 	if err != nil {
 		return nil, err
 	}
+	r.nameChats(before)
 	if before.IsDraft {
 		return nil, ErrDraftRootImmutable
 	}
@@ -325,7 +330,7 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 					occupied[row.Variable] = struct{}{}
 				}
 			}
-			retired := r.assignmentReservedLocked(id)
+			retired := r.assignmentReserved(id)
 			if current.Variable != "" {
 				if retired == nil {
 					retired = map[string]struct{}{}
@@ -395,8 +400,9 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 	}
 	publish()
 	advance()
+	lock.changes.Add(1)
 	if retiredVar != "" {
-		r.recordRetiredVariableLocked(id, retiredVar)
+		r.recordRetiredVariable(id, retiredVar)
 	}
 	return &RootChange{
 		Before: before, After: after, Changed: true, RootContextChanged: rootContextChanged,

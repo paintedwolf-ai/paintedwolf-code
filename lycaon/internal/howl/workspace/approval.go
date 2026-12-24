@@ -53,8 +53,8 @@ func (f *Frame) withWrites(ctx context.Context, e Entry, peers map[string]int64,
 	if f == nil || f.area.directory == nil || e.root.ReadOnly {
 		return ErrUnavailable
 	}
-	if current, err := f.Lookup(e.Name); err != nil || current != e {
-		return ErrStale
+	if err := f.holds(e); err != nil {
+		return err
 	}
 	keys := append(slices.Sorted(maps.Keys(peers)), e.Key)
 	return f.Guard(ctx, keys, func() error {
@@ -86,31 +86,41 @@ func (f *Frame) peerStamp(peers map[string]int64) string {
 // No SQLite access while holding a queue or registry lock. Reopen peers in
 // read-only mode, revalidate their saved dependencies and compare the exact
 // generations. Historical-only inputs still require current root authority.
-func (f *Frame) currentPeers(ctx context.Context, c WriteChallenge, budget relation.Budget) bool {
+// A peer that could not be read is an error, because the approval still waits.
+func (f *Frame) currentPeers(ctx context.Context, c WriteChallenge, budget relation.Budget) (bool, error) {
 	if len(c.peers) == 0 {
-		return true
+		return true, nil
 	}
 	if c.peerAuthority == "" || f.peerStamp(c.peers) != c.peerAuthority {
-		return false
+		return false, nil
 	}
+	err := f.Guard(ctx, slices.Sorted(maps.Keys(c.peers)), func() error { return nil })
 	for _, e := range f.entries {
+		if err != nil {
+			break
+		}
 		generation, needed := c.peers[e.Key]
 		if !needed || generation < 0 {
 			continue
 		}
-		in, err := f.ReviewOperand(e, budget, false)
-		if err != nil {
-			return false
+		var in shell.Invocation
+		if in, err = f.ReviewOperand(e, budget, false); err != nil {
+			break
 		}
-		meta, err := shell.Inspect(ctx, in)
-		if err != nil || generation != meta.Generation {
-			return false
+		var meta shell.Metadata
+		if meta, err = shell.Inspect(ctx, in); err == nil && generation != meta.Generation {
+			return false, nil
 		}
 	}
-	return true
+	if Withdrawn(err) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
-func (f *Frame) PendingWrites(ctx context.Context, e Entry, generation int64, budget relation.Budget) ([]WriteChallenge, error) {
+// waiting lists the undecided challenges at one generation, before their peers
+// are checked.
+func (f *Frame) waiting(ctx context.Context, e Entry, generation int64) ([]WriteChallenge, error) {
 	var items []WriteChallenge
 	err := f.withWrites(ctx, e, nil, func(q *writeQueue) error {
 		for _, c := range q.items {
@@ -121,13 +131,22 @@ func (f *Frame) PendingWrites(ctx context.Context, e Entry, generation int64, bu
 		}
 		return nil
 	})
+	return items, err
+}
+
+func (f *Frame) PendingWrites(ctx context.Context, e Entry, generation int64, budget relation.Budget) ([]WriteChallenge, error) {
+	items, err := f.waiting(ctx, e, generation)
 	if err != nil {
 		return nil, err
 	}
 	live := items[:0]
 	keys := map[string]int64{}
 	for _, c := range items {
-		if f.currentPeers(ctx, c, budget) {
+		current, err := f.currentPeers(ctx, c, budget)
+		if err != nil {
+			return nil, err
+		}
+		if current {
 			live = append(live, c)
 			maps.Copy(keys, c.peers)
 		}
@@ -143,18 +162,20 @@ func (f *Frame) PendingWrites(ctx context.Context, e Entry, generation int64, bu
 
 func (f *Frame) DecideWrite(ctx context.Context, e Entry, generation int64, id, digest string, allow bool, budget relation.Budget) (WriteChallenge, error) {
 	var out WriteChallenge
-	live, err := f.PendingWrites(ctx, e, generation, budget)
+	items, err := f.waiting(ctx, e, generation)
 	if err != nil {
 		return out, err
 	}
-	var selected *WriteChallenge
-	for i, c := range live {
-		if c.ID == id && c.Digest == digest {
-			selected = &live[i]
-			break
-		}
+	i := slices.IndexFunc(items, func(c WriteChallenge) bool { return c.ID == id && c.Digest == digest })
+	if i < 0 {
+		return out, ErrUnavailable
 	}
-	if selected == nil {
+	selected := items[i]
+	current, err := f.currentPeers(ctx, selected, budget)
+	if err != nil {
+		return out, err
+	}
+	if !current {
 		return out, ErrUnavailable
 	}
 	err = f.withWrites(ctx, e, selected.peers, func(q *writeQueue) error {
@@ -177,8 +198,7 @@ func (f *Frame) DecideWrite(ctx context.Context, e Entry, generation int64, id, 
 }
 
 // One gate per shell invocation. Bind to argv, ordered writes (including
-// stdin), typed parameters and the pre-write generation. A prefix is eligible
-// to retry only if a later challenge rolled back the entire transaction.
+// stdin), typed parameters and the pre-write generation.
 type WriteGate struct {
 	frame   *Frame
 	entry   Entry
@@ -269,14 +289,14 @@ func (q *writeQueue) add(c WriteChallenge) {
 // not whether it is still pending when the rejection is delivered.
 func (g *WriteGate) Challenged() bool { return g.stopped }
 
+// Finish gives an approval back when the change it was for did not happen.
 func (g *WriteGate) Finish(ctx context.Context, result shell.Result, runErr error) {
-	if !g.stopped || len(result.Commits) > 0 || shell.Kind(runErr) != shell.ReviewDenied {
+	if len(result.Commits) > 0 || shell.Kind(runErr) == shell.Uncertain {
 		return
 	}
-	g.restore(ctx)
+	g.restore(context.WithoutCancel(ctx))
 }
 
-// restore returns grants this gate claimed for a change that never happened.
 func (g *WriteGate) restore(ctx context.Context) {
 	if len(g.claimed) == 0 {
 		return
@@ -300,8 +320,7 @@ func (g *WriteGate) restore(ctx context.Context) {
 }
 
 // StagedGate admits the staged changes of one program, which may span
-// databases. Every database is admitted before any is changed, so when one
-// still needs a person, grants already claimed for the others go back.
+// databases. Every database is admitted before any is changed.
 type StagedGate struct {
 	frame   *Frame
 	program string
@@ -321,13 +340,14 @@ func (s *StagedGate) Admit(ctx context.Context, e Entry, w shell.Write) error {
 		g = s.frame.WriteGate(e, []string{s.program})
 		s.gates[e.Key] = g
 	}
-	err := g.Admit(ctx, w)
-	if g.Challenged() {
-		for _, claimed := range s.gates {
-			claimed.restore(ctx)
-		}
+	return g.Admit(ctx, w)
+}
+
+// Restore gives every approval back. Call it when the program saves nothing.
+func (s *StagedGate) Restore(ctx context.Context) {
+	for _, g := range s.gates {
+		g.restore(context.WithoutCancel(ctx))
 	}
-	return err
 }
 
 func (q *writeQueue) refresh(f *Frame) {

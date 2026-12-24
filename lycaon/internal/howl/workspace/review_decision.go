@@ -107,9 +107,9 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 	}
 	defer r.f.area.directory.deciding.Delete(id)
 	defer r.Close()
-	item, err := r.get(ctx, id)
-	if err != nil || item.Digest != digest {
-		return Review{}, ErrUnavailable
+	item, err := r.stored(ctx, id, digest)
+	if err != nil {
+		return Review{}, err
 	}
 	if !apply {
 		if item.State == "canceled" {
@@ -168,19 +168,17 @@ func (r *Reviews) decideClaimed(ctx context.Context, item Review, digest string,
 
 func (r *Reviews) decideLocked(ctx context.Context, item Review, digest, from string, publish Publish) (Review, error) {
 	fresh, err := r.proposal(ctx, item.Intent)
-	if err != nil || fresh.Digest != digest || fresh.State != "ready" {
-		item.State = "failed"
+	if err != nil {
+		return Review{}, err
+	}
+	if fresh.Digest != digest || fresh.State != "ready" {
+		item.State, item.Reason = "failed", "source_changed"
 		item.MovedSources = slices.Clone(fresh.MovedSources)
 		item.RefusedTargets = slices.Clone(fresh.RefusedTargets)
 		if len(item.MovedSources) > 0 {
 			item.Reason = "stale_source:" + strings.Join(item.MovedSources, ",")
-		} else {
-			item.Reason = "source_changed"
 		}
-		if saveErr := r.save(ctx, item, from); saveErr != nil {
-			return Review{}, saveErr
-		}
-		return item, ErrStale
+		return item, errors.Join(ErrStale, r.save(ctx, item, from))
 	}
 	if from == "ready" {
 		item.State = "applying"
@@ -221,12 +219,18 @@ func (r *Reviews) decideLocked(ctx context.Context, item Review, digest, from st
 // Inspect requires both the stored immutable digest and a newly derived,
 // matching resolution. It produces no acceptance or reusable edit authority.
 func (r *Reviews) Inspect(ctx context.Context, id, digest string) (Review, error) {
-	item, err := r.get(ctx, id)
-	if err != nil || item.State != "ready" || item.Digest != digest || digest == "" {
+	item, err := r.stored(ctx, id, digest)
+	if err != nil {
+		return Review{}, err
+	}
+	if item.State != "ready" || digest == "" {
 		return Review{}, ErrUnavailable
 	}
 	current, err := r.proposal(ctx, item.Intent)
-	if err != nil || current.State != "ready" || current.Digest != digest {
+	if err != nil {
+		return Review{}, err
+	}
+	if current.State != "ready" || current.Digest != digest {
 		return Review{}, ErrStale
 	}
 	return current, nil

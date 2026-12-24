@@ -29,10 +29,10 @@ func TestSettlementStateIsNotQueryable(t *testing.T) {
 	testutil.FailErr(t, "capture", err)
 	f.Configure = func(tc *tools.ToolContext) { tc.Host.Databases = area }
 
-	testutil.FailErr(t, "save settlement", portablepython.NewSettlementStore(f.Database).Begin(ctx, portablepython.SettlementDecision{
+	testutil.FailErr(t, "save settlement", portablepython.NewSettlementStore(f.Database).Decide(ctx, portablepython.SettlementRecord{
 		ExecutionID: "under-way",
 		Scope:       portablepython.SettlementScope{SessionID: f.Session},
-		Decision:    portablepython.DatabaseCommitting,
+		Outcome:     portablepython.DatabaseDecided,
 	}, []pythondocuments.StagedFileMutation{{
 		Operation: "write",
 		Target:    pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "a.txt"},

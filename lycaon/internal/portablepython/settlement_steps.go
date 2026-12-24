@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -20,7 +21,38 @@ type settlementStep struct {
 	// expected is what later steps must find because of this one.
 	expected  map[string]pythondocuments.DocumentRevision
 	published *pythonruntime.PublishedChange
-	finished  bool
+	// failure is why the change, or the rest of it, is not on disk.
+	failure  *stepFailure
+	finished bool
+}
+
+type stepFailure struct {
+	Reason   pythonruntime.FileChangeFailure `json:"reason"`
+	Conflict *pythonruntime.RevisionConflict `json:"conflict,omitempty"`
+}
+
+// reportSteps tells what became of each file change that has an end.
+func reportSteps(steps []settlementStep) *pythonruntime.SettlementReport {
+	report := &pythonruntime.SettlementReport{CleanCompletion: true}
+	for _, step := range steps {
+		if step.published != nil {
+			report.Published = append(report.Published, *step.published)
+		}
+		if step.failure != nil {
+			report.CleanCompletion = false
+			report.Failed = append(report.Failed, pythonruntime.FailedChange{
+				Target: step.change.Target, Operation: step.change.Operation, Reason: step.failure.Reason, Conflict: step.failure.Conflict,
+			})
+		} else if !step.finished {
+			report.CleanCompletion = false
+			report.Waiting = append(report.Waiting, step.change.Target)
+		}
+	}
+	return report
+}
+
+func openSteps(steps []settlementStep) bool {
+	return slices.ContainsFunc(steps, func(step settlementStep) bool { return !step.finished })
 }
 
 func newSettlementSteps(changes []pythondocuments.StagedFileMutation) []settlementStep {
@@ -34,9 +66,9 @@ func newSettlementSteps(changes []pythondocuments.StagedFileMutation) []settleme
 func (s *SettlementStore) steps(ctx context.Context, executionID string) ([]settlementStep, error) {
 	return queryAll(ctx, s.db, func(rows *sql.Rows) (step settlementStep, err error) {
 		var change, operations, expected string
-		var published sql.NullString
+		var published, failure sql.NullString
 		var content []byte
-		if err := rows.Scan(&change, &content, &operations, &expected, &published, &step.finished); err != nil {
+		if err := rows.Scan(&change, &content, &operations, &expected, &published, &failure, &step.finished); err != nil {
 			return step, err
 		}
 		err = errors.Join(json.Unmarshal([]byte(change), &step.change), json.Unmarshal([]byte(operations), &step.operations),
@@ -44,9 +76,12 @@ func (s *SettlementStore) steps(ctx context.Context, executionID string) ([]sett
 		if published.Valid {
 			err = errors.Join(err, json.Unmarshal([]byte(published.String), &step.published))
 		}
+		if failure.Valid {
+			err = errors.Join(err, json.Unmarshal([]byte(failure.String), &step.failure))
+		}
 		step.change.Data = content
 		return step, err
-	}, `SELECT change_json, content, operations_json, expected_json, published_json, finished
+	}, `SELECT change_json, content, operations_json, expected_json, published_json, failure_json, finished
 		FROM python_settlement_steps WHERE execution_id = ? ORDER BY position`, executionID)
 }
 
@@ -64,19 +99,19 @@ func (s *SettlementStore) saveStep(ctx context.Context, executionID string, posi
 	if err != nil {
 		return err
 	}
-	var published any
-	if step.published != nil {
-		raw, err := json.Marshal(step.published)
-		if err != nil {
-			return err
-		}
-		published = string(raw)
+	published, err := optionalJSON(step.published)
+	if err != nil {
+		return err
+	}
+	failure, err := optionalJSON(step.failure)
+	if err != nil {
+		return err
 	}
 	res, err := s.db.ExecContext(context.WithoutCancel(ctx), `
 		UPDATE python_settlement_steps
-		SET operations_json = ?, expected_json = ?, published_json = ?, finished = ?, content = CASE WHEN ? THEN NULL ELSE content END
+		SET operations_json = ?, expected_json = ?, published_json = ?, failure_json = ?, finished = ?, content = CASE WHEN ? THEN NULL ELSE content END
 		WHERE execution_id = ? AND position = ?`,
-		string(operations), string(expected), published, step.finished, step.finished, executionID, position)
+		string(operations), string(expected), published, failure, step.finished, step.finished, executionID, position)
 	if err != nil {
 		return fmt.Errorf("save file change %d of settlement %s: %w", position, executionID, err)
 	}
@@ -84,6 +119,14 @@ func (s *SettlementStore) saveStep(ctx context.Context, executionID string, posi
 		return errors.Join(fmt.Errorf("file change %d of settlement %s has no record", position, executionID), err)
 	}
 	return nil
+}
+
+func optionalJSON[T any](v *T) (any, error) {
+	if v == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(v)
+	return string(raw), err
 }
 
 // cloned returns a copy of m that is never nil.
@@ -100,6 +143,8 @@ type stepLedger struct {
 	position    int
 	step        *settlementStep
 	landing     *pythondocuments.Landing
+	// unsaved is why the record could not be written.
+	unsaved error
 }
 
 var _ pythondocuments.OperationLedger = (*stepLedger)(nil)
@@ -121,6 +166,7 @@ func (l *stepLedger) SaveOperation(ctx context.Context, rec pythondocuments.Oper
 
 func (l *stepLedger) save(ctx context.Context, next settlementStep) error {
 	if err := l.store.saveStep(ctx, l.executionID, l.position, next); err != nil {
+		l.unsaved = err
 		return err
 	}
 	if next.finished {

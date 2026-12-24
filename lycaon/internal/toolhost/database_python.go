@@ -26,11 +26,16 @@ import (
 func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext, roots []pythondocuments.HostRootConfig, initiatingTool string, pythonWrites bool) func(context.Context, string) (portablepython.Databases, error) {
 	f := tc.Host.Databases
 	reach := toolreach.FromContext(ctx)
-	if f == nil || !reach.ProgramMode("sqlite3", "query") || reach.Status("command") != toolreach.Callable {
+	if f == nil && tc.Host.DatabasesUnread == nil || !reach.ProgramMode(toolcontract.SessionDatabaseCommand(), "query") || reach.Status("command") != toolreach.Callable {
 		return nil
 	}
 	if initiatingTool != "python" || reach.Status("python") != toolreach.Callable || !projectpaths.WorkspaceImportAvailable(ctx, tc, b) {
 		return nil
+	}
+	if f == nil {
+		return func(context.Context, string) (portablepython.Databases, error) {
+			return portablepython.Databases{}, tc.Host.DatabasesUnread
+		}
 	}
 	write := pythonWrites && databaseWrites(ctx, b, tc)
 	bindings := map[string]string{}
@@ -151,7 +156,8 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 					c.Close()
 				}
 			},
-			AdmitWrite: admitWrite,
+			AdmitWrite:       admitWrite,
+			RestoreApprovals: gate.Restore,
 		}, nil
 	}
 }

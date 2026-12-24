@@ -420,6 +420,11 @@
       "emit": "guard:command_composition_redirect",
       "summary": "`{{ tool }}` requires explicit `command` text."
     },
+    "COMMAND_CHANGES_INCOMPLETE": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "The program finished, but {% if paintedwolf.changes_saved %}only part of its changes is saved. Files and databases saved: {{ paintedwolf.changes_saved }}.{% else %}none of its changes is saved.{% endif %}"
+    },
     "COMMAND_CONCURRENCY_CAP_REACHED": {
       "branch_instruction": "Wait for an active command to finish or stop unneeded work before launching another",
       "category": "recoverable",
@@ -429,7 +434,7 @@
     "COMMAND_DATABASE_LIMITED_FILES": {
       "category": "informational",
       "emit": "guard:command_database_limited_files",
-      "summary": "sqlite3 statements left {{ paintedwolf.database_limited_files }} files out at the resource limit."
+      "summary": "Files that sqlite3 left out at the resource limit: {{ paintedwolf.database_limited_files }}."
     },
     "COMMAND_DATABASE_SHAPE_UNSUPPORTED": {
       "category": "recoverable",
@@ -3507,7 +3512,7 @@
     "TOOL_OWNER_INTERRUPTED": {
       "category": "recoverable",
       "emit": "guard:tool_owner",
-      "summary": "The operation was interrupted.{% if paintedwolf.jobs_stopped %} Background jobs it started ended with it: {{ paintedwolf.jobs_stopped }}.{% endif %}"
+      "summary": "{% if paintedwolf.changes_saved %}The operation was interrupted after a program in it had saved its changes. Files and databases saved: {{ paintedwolf.changes_saved }}.{% else %}The operation was interrupted.{% endif %}{% if paintedwolf.jobs_stopped %} Background jobs it started ended with it: {{ paintedwolf.jobs_stopped }}.{% endif %}"
     },
     "TOOL_PROFILE_DENIED": {
       "branch_instruction": "Preserve the profile boundary and report unavailable work",

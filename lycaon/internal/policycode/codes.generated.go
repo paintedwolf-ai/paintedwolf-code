@@ -81,6 +81,7 @@ var (
 	CodeRewritePatternTooBroad                  = Code{"CODE_REWRITE_PATTERN_TOO_BROAD", api.ToolResultUiVisibilityBenign}
 	CommandArgvConflict                         = Code{"COMMAND_ARGV_CONFLICT", api.ToolResultUiVisibilityBenign}
 	CommandArgvRequired                         = Code{"COMMAND_ARGV_REQUIRED", api.ToolResultUiVisibilityBenign}
+	CommandChangesIncomplete                    = Code{"COMMAND_CHANGES_INCOMPLETE", api.ToolResultUiVisibilityBenign}
 	CommandConcurrencyCapReached                = Code{"COMMAND_CONCURRENCY_CAP_REACHED", api.ToolResultUiVisibilityBenign}
 	CommandDatabaseLimitedFiles                 = Code{"COMMAND_DATABASE_LIMITED_FILES", api.ToolResultUiVisibilityBenign}
 	CommandDatabaseShapeUnsupported             = Code{"COMMAND_DATABASE_SHAPE_UNSUPPORTED", api.ToolResultUiVisibilityBenign}

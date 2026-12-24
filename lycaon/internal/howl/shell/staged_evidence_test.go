@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"slices"
@@ -138,21 +139,17 @@ func TestPublishedEvidenceMatchesShell(t *testing.T) {
 // Revoking a contributing root at any point before the review must refuse
 // before a person is asked to approve it and before anything is saved.
 func TestPublicationRequiresContributingRoots(t *testing.T) {
-	for _, revokedAt := range []string{"", "approve"} {
-		t.Run("before "+revokedAt, func(t *testing.T) {
+	for _, during := range []bool{false, true} {
+		t.Run(fmt.Sprintf("during the review %t", during), func(t *testing.T) {
 			own, peer := evidencePair(t)
 			st := stagePeer(t, own, peer, "INSERT INTO own(v) SELECT v FROM peer.facts")
 			before := own.generation(t)
 			asked := false
 			req := own.publishRequest(st, "revoked", func(context.Context, shell.Write) error { asked = true; return nil })
-			if revokedAt == "" {
+			own.registry.setVisible("root-B", during)
+			req.Screen = func(text string) (string, int) {
 				own.registry.setVisible("root-B", false)
-			}
-			req.BeforeStep = func(_ context.Context, step string) error {
-				if step == revokedAt {
-					own.registry.setVisible("root-B", false)
-				}
-				return nil
+				return text, 0
 			}
 			if _, _, err := publishStaged(t.Context(), req); err == nil || asked {
 				t.Fatalf("published rows from a revoked root: asked=%t err=%v", asked, err)

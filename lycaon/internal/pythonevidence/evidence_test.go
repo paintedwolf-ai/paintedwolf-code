@@ -251,10 +251,10 @@ func TestWriteOriginFlushCloseAndHostPublicationCarriedSeparately(t *testing.T) 
 			OperationID:  "op-pub-1",
 			Target:       target,
 			Operation:    "write",
-			BaseRevision: pythondocuments.DocumentRevision{DocumentID: "doc-1", DocumentRevision: "rev-1"},
+			BaseRevision: pythondocuments.DocumentRevision{DocumentID: "doc-1", Version: 1},
 			CommittedRevision: &pythondocuments.DocumentRevision{
-				DocumentID:       "doc-1",
-				DocumentRevision: "rev-2",
+				DocumentID: "doc-1",
+				Version:    2,
 			},
 			BytesWritten:     42,
 			WriteOriginFrame: &pythonruntime.DeclaredFrame{File: "helper.py", Line: 10, Function: "write_patch"},
@@ -322,7 +322,7 @@ func TestDeliveredBytesStrictWitnessRule(t *testing.T) {
 	}, nil, fixedClock())
 
 	target := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "root-1", RelPath: "README.md"}
-	rev := pythondocuments.DocumentRevision{DocumentID: "doc-readme", DocumentRevision: "rev-1", DiskSHA256: "sha256:111"}
+	rev := pythondocuments.DocumentRevision{DocumentID: "doc-readme", Version: 1, DiskSHA256: "sha256:111"}
 
 	testutil.FailErr(t, "open+close 0 bytes", ledger.RecordDocumentRead(pythondocuments.DocumentReadRecord{
 		ExecutionID: "exec-bytes-1", OperationID: "op-open-close", Target: target, Revision: rev, BytesDeliveredToGuest: 0,

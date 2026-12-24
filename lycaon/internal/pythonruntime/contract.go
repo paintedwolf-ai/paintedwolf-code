@@ -118,7 +118,7 @@ type Invocation struct {
 	Stdout            io.Writer
 	Stderr            io.Writer
 	Limits            ResourceLimits
-	Workspace         WorkspaceAdapter
+	Workspace         SettledWorkspace
 	Mounts            []MountSpec
 	ViewGate          *ViewGate
 	TempGuestPath     string
@@ -283,9 +283,11 @@ func ResolveImagePaths(imageDir string, m *ImageManifest) (wasmPath, stdlibPath,
 	return wasmPath, stdlibPath, packagesPath, nil
 }
 
-func settlePythonWorkspace(ctx context.Context, workspace WorkspaceAdapter, res *ExecutionResult, latch *StopLatch) {
+// settlePythonWorkspace settles under the caller's context: the time limit of a
+// program does not count while its changes wait for an answer.
+func settlePythonWorkspace(ctx context.Context, workspace SettledWorkspace, res *ExecutionResult, latch *StopLatch) {
 	if workspace != nil {
-		report, settleErr := workspace.Settle(context.WithoutCancel(ctx), res.CleanCompletion)
+		report, settleErr := workspace.Settle(ctx, res.CleanCompletion)
 		res.Settlement = report
 		if settleErr != nil {
 			res.CleanCompletion = false

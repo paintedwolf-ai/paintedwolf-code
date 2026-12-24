@@ -442,7 +442,7 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 		res.Diagnostics = append(res.Diagnostics, fmt.Sprintf("guest exited with %d unclosed workspace write descriptor(s)", unclosedWriteDescs))
 	}
 
-	settlePythonWorkspace(execCtx, inv.Workspace, res, latch)
+	settlePythonWorkspace(ctx, inv.Workspace, res, latch)
 
 	return res, nil
 }

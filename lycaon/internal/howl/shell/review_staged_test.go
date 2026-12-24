@@ -93,8 +93,8 @@ func TestStagedReviewBindsEveryEffect(t *testing.T) {
 		if sample.SampledRows != shell.ReviewSampleLimit || sample.TotalRows != totalRows || !sample.Truncated {
 			t.Fatalf("sample = %+v, want sampled=%d total=%d truncated=true", sample, shell.ReviewSampleLimit, totalRows)
 		}
-		if prep.Summary.Review.Decision != shell.ReviewDecisionUnnecessary {
-			t.Fatalf("review decision = %q, want unnecessary for non-destructive write", prep.Summary.Review.Decision)
+		if prep.Summary.Destructive {
+			t.Fatal("inserted rows are reported as destructive")
 		}
 		return h, stage, req, prep
 	}
@@ -315,6 +315,7 @@ func TestStagedReviewScreenedValues(t *testing.T) {
 			FileEffects: []shell.StagedFileEffect{
 				{Op: "write", RootID: "visible", Path: "cfg.env", Content: []byte("API_KEY=" + secret)},
 			},
+			FileChanges: []shell.ReviewFileChange{{Op: "write", RootID: "visible", Path: "cfg.env", After: "API_KEY=" + secret}},
 		}
 		prep, err := shell.PreflightStaged(t.Context(), req)
 		testutil.FailErr(t, "preflight", err)
@@ -411,11 +412,8 @@ func TestStagedReviewDestructiveCheckpointReservedBeforeApproval(t *testing.T) {
 	prep, err := shell.PreflightStaged(t.Context(), okReq)
 	testutil.FailErr(t, "preflight with sufficient budget", err)
 	defer prep.Release()
-	if !prep.Summary.Destructive || !prep.Summary.Review.CheckpointReserved {
-		t.Fatalf("expected destructive=true checkpoint_reserved=true, got %+v", prep.Summary.Review)
-	}
-	if prep.Summary.Review.Decision != shell.ReviewDecisionGranted {
-		t.Fatalf("destructive decision = %q, want granted", prep.Summary.Review.Decision)
+	if !prep.Summary.Destructive {
+		t.Fatalf("deleted rows are not reported as destructive: %+v", prep.Summary.Review)
 	}
 	if admitCalls != 1 {
 		t.Fatalf("AdmitWrite calls = %d, want 1", admitCalls)
@@ -867,15 +865,14 @@ func TestStagedReviewRealWriteGateFlow(t *testing.T) {
 		return text, 0
 	}
 
-	// Missing AdmitWrite on a destructive write reports ReviewDecisionRequired.
+	// Without a gate, a destructive write is not admitted.
 	noGateReq := shell.PublishStagedRequest{
 		Invocation: shell.Invocation{Args: []string{h.operand}, Broker: h.broker, Budget: h.budget, OperationID: "no-gate"},
 		Stage:      stage,
 		Screen:     screener,
 	}
-	noGatePrep, err := shell.PreflightStaged(t.Context(), noGateReq)
-	if err == nil || noGatePrep.Summary.Review.Decision != shell.ReviewDecisionRequired {
-		t.Fatalf("missing gate on destructive write: err=%v decision=%q, want required", err, noGatePrep.Summary.Review.Decision)
+	if _, err = shell.PreflightStaged(t.Context(), noGateReq); shell.Kind(err) != shell.Admission {
+		t.Fatalf("missing gate on destructive write: %v", err)
 	}
 
 	// First attempt through real WriteGate posts a pending challenge carrying the screened review.
@@ -890,10 +887,14 @@ func TestStagedReviewRealWriteGateFlow(t *testing.T) {
 		FileEffects: []shell.StagedFileEffect{
 			{Op: "write", RootID: "visible", Path: "out.txt", Content: []byte("k=" + secret)},
 		},
+		FileChanges: []shell.ReviewFileChange{
+			{Op: "write", RootID: "visible", Path: "out.txt", Before: "old " + secret, After: "k=" + secret, BeforeBytes: int64(len("old " + secret)), AfterBytes: int64(len("k=" + secret))},
+			{Op: "write", RootID: "visible", Path: "large.txt", After: strings.Repeat("x", shell.ReviewFilesMaxBytes), AfterBytes: shell.ReviewFilesMaxBytes},
+		},
 	}
 	pendPrep, err := shell.PreflightStaged(t.Context(), gateReq)
-	if err == nil || pendPrep.Summary.Review.Decision != shell.ReviewDecisionPending {
-		t.Fatalf("first gate preflight: err=%v decision=%q, want pending", err, pendPrep.Summary.Review.Decision)
+	if !errors.Is(err, shell.ErrReviewPending) {
+		t.Fatalf("first gate preflight: %v, want a pending review", err)
 	}
 
 	pending, err := frame.PendingWrites(t.Context(), e, pendPrep.Summary.BaseGeneration, h.budget)
@@ -902,8 +903,14 @@ func TestStagedReviewRealWriteGateFlow(t *testing.T) {
 		t.Fatalf("pending challenges = %+v, want 1 with screened Review", pending)
 	}
 	ch := pending[0]
-	if ch.Impacts[0].Rows != 2 || ch.Impacts[0].ResultingRows != 2 || len(ch.Review.FileEffects) != 1 || len(ch.Review.Sample) != 1 {
+	if ch.Impacts[0].Rows != 2 || ch.Impacts[0].ResultingRows != 2 || len(ch.Review.FileChanges) != 2 || len(ch.Review.Sample) != 1 {
 		t.Fatalf("challenge missing screened review details: impacts=%+v review=%+v", ch.Impacts, ch.Review)
+	}
+	if change := ch.Review.FileChanges[0]; change.Before != "old [REDACTED]" || change.After != "k=[REDACTED]" || change.Omitted {
+		t.Errorf("shown file change = %+v", change)
+	}
+	if change := ch.Review.FileChanges[1]; change.After != "" || !change.Omitted || change.AfterBytes != shell.ReviewFilesMaxBytes {
+		t.Errorf("a text beyond the limit is not named as left out: %d bytes, omitted=%t", len(change.After), change.Omitted)
 	}
 	raw, err := json.Marshal(ch.Review)
 	testutil.FailErr(t, "marshal challenge review", err)
@@ -918,9 +925,6 @@ func TestStagedReviewRealWriteGateFlow(t *testing.T) {
 	gateReq.Invocation.AdmitWrite = func(ctx context.Context, w shell.Write) error { return gate2.Admit(ctx, e, w) }
 	grantedPrep, err := shell.PreflightStaged(t.Context(), gateReq)
 	testutil.FailErr(t, "preflight after grant", err)
-	if grantedPrep.Summary.Review.Decision != shell.ReviewDecisionGranted {
-		t.Fatalf("decision after grant = %q, want granted", grantedPrep.Summary.Review.Decision)
-	}
 	_, _, err = shell.CommitStaged(t.Context(), gateReq, grantedPrep)
 	testutil.FailErr(t, "commit after grant", err)
 	if got := countRows(t, h.committed, "docs"); got != 2 {

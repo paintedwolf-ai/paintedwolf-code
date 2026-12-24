@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
@@ -50,7 +51,7 @@ const (
 	defaultExecutionTimeout = 120 * time.Second
 )
 
-var defaultProtectedPaths = []string{
+var protectedPaths = []string{
 	".git/hooks",
 	".git/config",
 	".git/HEAD",
@@ -61,8 +62,24 @@ var defaultProtectedPaths = []string{
 	".kube",
 }
 
-// DefaultProtectedPaths returns the workspace paths protected against guest access.
-func DefaultProtectedPaths() []string { return slices.Clone(defaultProtectedPaths) }
+// ProtectedPath reports whether path is an entry below root that a program may
+// not use, however its volume compares names.
+func ProtectedPath(root, path string) bool {
+	return slices.ContainsFunc(protectedPaths, func(protected string) bool {
+		return confine.PathAtOrUnder(path, filepath.Join(root, filepath.FromSlash(protected)))
+	})
+}
+
+// protectedTarget finds an entry through the folder of its root.
+func protectedTarget(roots []pythondocuments.HostRootConfig) func(pythonruntime.CanonicalTarget) bool {
+	return func(target pythonruntime.CanonicalTarget) bool {
+		dir := string(filepath.Separator)
+		if at := slices.IndexFunc(roots, func(r pythondocuments.HostRootConfig) bool { return r.ID == target.RootID && r.Branch == target.Branch }); at >= 0 {
+			dir = roots[at].Dir
+		}
+		return ProtectedPath(dir, filepath.Join(dir, filepath.FromSlash(target.RelPath)))
+	}
+}
 
 // DiscoverImageDir resolves the Portable Python image directory from
 // PW_PORTABLE_PYTHON_IMAGE_DIR or standard Painted Wolf app data locations.
@@ -381,12 +398,12 @@ func (s *Service) SetSettlementStore(store *SettlementStore) {
 	s.receiptStoreMu.Unlock()
 }
 
+// Settlements returns where settlements are kept. It is nil without a store.
+func (s *Service) Settlements() *SettlementStore { return s.settlements() }
+
 // StopSettlements ends what is left to do for sessions that are being deleted.
 func (s *Service) StopSettlements(ctx context.Context, sessionIDs []string) error {
-	s.receiptStoreMu.RLock()
-	settlements := s.settlementStore
-	s.receiptStoreMu.RUnlock()
-	return settlements.Stop(ctx, sessionIDs)
+	return s.settlements().Stop(ctx, sessionIDs)
 }
 
 // SecretScreener returns the active secret screener used by this Service.
@@ -444,22 +461,14 @@ func (s *Service) StopPreviewJob(ctx context.Context, jobID string) error {
 	return pl.Stop(ctx)
 }
 
-// AdmissionOptions configures optional per-invocation admission and evidence
-// overrides for one ToolRequest.
-type AdmissionOptions struct {
-	AllowedRoots      []string
-	ProtectedPaths    []string
-	JobRegistry       pythonadmission.SessionJobRegistry
-	AdmissionEvidence pythonadmission.EvidenceSink
-	DocumentEvidence  pythondocuments.EvidenceSink
-}
-
-// SettlementOptions says whose settlement a request makes and where its receipt
-// is kept. StepHook runs before each step, and its error stops the settlement.
+// SettlementOptions says for whom a request saves what its program changes, and
+// who answers for the changes to files.
 type SettlementOptions struct {
 	ProjectID string
-	Store     *SettlementStore
-	StepHook  func(context.Context, string) error
+	Call      SettlementCall
+	// ReviewFiles describes all file changes of a program and asks for them
+	// together. Without it, no answer is needed.
+	ReviewFiles func(ctx context.Context, changes []pythondocuments.StagedFileMutation) (FileReview, error)
 }
 
 // ToolRequest configures one invocation of Service.ExecuteTool.
@@ -505,7 +514,6 @@ type ToolRequest struct {
 	// Admission & authority configuration.
 	AllowedEffects *pythonadmission.AllowedEffects
 	Policy         pythonadmission.PolicyEvaluator
-	Admission      AdmissionOptions
 
 	// Host-mediated HTTP configuration for requests.Session.
 	HTTP pythonhttp.HTTPAuthority
@@ -558,7 +566,7 @@ func (s *Service) packageHelp(ctx context.Context, req ToolRequest, execID strin
 		return s.PackageHelp(), ctx.Err()
 	}
 	ordinary := pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "), req.ManagedRequestHelp)
-	if len(req.Args) != 1 || !strings.EqualFold(req.Args[0], "sqlite3") || req.Databases.Open == nil || req.Databases.Help == nil || !s.WorkspaceAvailable() {
+	if len(req.Args) != 1 || !strings.EqualFold(req.Args[0], pythonruntime.DatabaseModule) || req.Databases.Open == nil || req.Databases.Help == nil || !s.WorkspaceAvailable() {
 		return ordinary, ctx.Err()
 	}
 	// A refused or revoked optional frame must not suppress ordinary
@@ -650,34 +658,12 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 	return s.executeToolInvocation(ctx, req, execID, consoleEntry)
 }
 
-func resolveEvidenceSinks(req ToolRequest) (
-	pythonadmission.EvidenceSink,
-	*pythonadmission.MemoryEvidenceStore,
-	pythondocuments.EvidenceSink,
-	*pythondocuments.EvidenceLog,
-) {
-	var memAdm *pythonadmission.MemoryEvidenceStore
-	admEvidence := req.Admission.AdmissionEvidence
-	if admEvidence == nil {
-		memAdm = pythonadmission.NewMemoryEvidenceStore()
-		admEvidence = memAdm
-	}
-	var memDoc *pythondocuments.EvidenceLog
-	docEvidence := req.Admission.DocumentEvidence
-	if docEvidence == nil {
-		memDoc = pythondocuments.NewEvidenceLog()
-		docEvidence = memDoc
-	}
-	return admEvidence, memAdm, docEvidence, memDoc
-}
-
 func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, execID, consoleEntry string) (*ToolResponse, error) {
-	admEvidence, memAdm, docEvidence, memDoc := resolveEvidenceSinks(req)
+	memAdm, memDoc := pythonadmission.NewMemoryEvidenceStore(), pythondocuments.NewEvidenceLog()
 
 	// Apply production default limits whenever any limit field is unset.
 	limits := applyDefaultLimits(req.Limits)
 
-	settlements := s.resolveSettlementStore(req)
 	store, rootSpecs := buildDocumentStore(req)
 	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
 		ExecutionID:    execID,
@@ -686,18 +672,25 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		CWD:            req.CWD,
 		BlockedPaths:   req.TempLayout.BlockedPaths,
 		SharedTempPath: req.TempLayout.SharedTempDir,
-		Evidence:       docEvidence,
+		Evidence:       memDoc,
 		Now:            s.clock.Now,
 	})
-	releaseExec, prior, err := s.acquireAndReplaySettlement(ctx, req, execID, settlements, store, overlay, rootSpecs)
+	settlements := s.settlements()
+	// The program must see what an earlier one of its chat decided.
+	if err := settlements.Resume(ctx, req.SessionID); err != nil {
+		return nil, fmt.Errorf("finish earlier Python changes: %w", err)
+	}
+	releaseExec, err := settlements.Acquire(ctx, execID)
 	if err != nil {
 		return nil, err
 	}
 	defer releaseExec()
+	prior, err := replaySettlement(ctx, req, execID, settlements, rootSpecs)
+	if err != nil {
+		return nil, err
+	}
 	if prior != nil {
-		if prior.DocumentEvidence == nil {
-			prior.DocumentEvidence = memDoc
-		}
+		prior.DocumentEvidence = memDoc
 		return prior, nil
 	}
 
@@ -705,7 +698,6 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	defer cancel()
 	stopLatch := pythonruntime.NewStopLatch(cancel)
 
-	protectedPaths := mergeProtectedPaths(defaultProtectedPaths, req.Admission.ProtectedPaths)
 	observer := pythonadmission.NewAdmissionObserver(pythonadmission.ObserverConfig{
 		ExecutionID:    execID,
 		CallID:         req.CallID,
@@ -714,20 +706,19 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		Surface:        req.Surface,
 		ReadOnly:       req.ReadOnly,
 		AllowedEffects: req.AllowedEffects,
-		AllowedRoots:   req.Admission.AllowedRoots,
-		ProtectedPaths: protectedPaths,
+		Protected:      protectedTarget(req.Roots),
 		MaxHostWork:    limits.MaxHostWork,
 		StopLatch:      stopLatch,
 		Clock:          s.clock,
 		Policy:         req.Policy,
-		Evidence:       admEvidence,
+		Evidence:       memAdm,
 	})
 
 	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "http.server" {
 		selected, _ := pythonadmission.CheckStdlibHTTPServerSelected(execCtx, overlay, req.CWD)
 		if selected {
 			startedAt := s.clock.Now().UTC()
-			resp, err := s.executePreview(execCtx, req, execID, overlay, observer, stopLatch, admEvidence, memAdm, memDoc)
+			resp, err := s.executePreview(execCtx, req, execID, overlay, observer, stopLatch, memAdm, memDoc)
 			if err == nil {
 				s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
 			}
@@ -743,7 +734,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	if timer := s.httpReadTimer.Load(); timer != nil {
 		req.HTTP.NewIdleTimer = *timer
 	}
-	guestHTTPAdapter := pythonhttp.NewGuestHTTPAdapter(req.HTTP, execID, req.CallID, observer, admEvidence, stopLatch)
+	guestHTTPAdapter := pythonhttp.NewGuestHTTPAdapter(req.HTTP, execID, req.CallID, observer, memAdm, stopLatch)
 	httpBridgeFS := NewGuestHTTPBridgeFS(execCtx, guestHTTPAdapter, stopLatch)
 
 	guestCWD := resolveGuestCWD(req.CWD, rootSpecs)
@@ -774,7 +765,6 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		Stdout:        &stdoutBuf,
 		Stderr:        &stderrBuf,
 		Limits:        limits,
-		Workspace:     overlay,
 		Mounts:        mounts,
 		TempGuestPath: tempGuestPath,
 		Observer:      observer,
@@ -787,14 +777,14 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	if tempHostFS != nil {
 		inv.TempHostFS = tempHostFS
 	}
-	workspace, fileOnly, err := s.attachWorkspaceSettlement(execCtx, req, execID, settlements, rootSpecs, overlay, stopLatch, observer, &inv)
+	workspace, err := s.settledWorkspaceFor(execCtx, req, rootSpecs, overlay, observer, &inv)
 	if err != nil {
 		return nil, err
 	}
 	startedAt := s.clock.Now().UTC()
 	res, err := func() (*pythonruntime.ExecutionResult, error) {
 		defer guestHTTPAdapter.CloseAll()
-		return s.runWithWorkspace(ctx, execCtx, inv, workspace)
+		return workspace.run(ctx, execCtx, s.runtime, inv)
 	}()
 	if err != nil {
 		return nil, err
@@ -821,11 +811,9 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		AdmissionEvidence:  memAdm,
 		DocumentEvidence:   memDoc,
 	}
-	if workspace != nil {
-		resp.Workspace = workspace.session.usage
-		resp.Databases = workspace.databases
-	} else if fileOnly != nil && fileOnly.decision != nil {
-		resp.Databases = fileOnly.decision.ToDatabaseSettlement()
+	resp.Databases = workspace.databases
+	if workspace.device != nil {
+		resp.Workspace = workspace.device.session.usage
 	}
 	s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
 	return resp, nil

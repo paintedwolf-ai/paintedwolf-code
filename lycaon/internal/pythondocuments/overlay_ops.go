@@ -113,6 +113,11 @@ func (a *OverlayAdapter) openScratchLocked(ctx context.Context, parentOpID strin
 func (a *OverlayAdapter) openWorkspaceLocked(ctx context.Context, parentOpID string, target pythonruntime.CanonicalTarget, req pythonruntime.OpenRequest, isWrite bool) (pythonruntime.GuestFile, pythonruntime.Errno) {
 	k := a.canonicalKey(target)
 	if ov, inOverlay := a.overlay[k]; inOverlay && ov.kind != nodeTombstone {
+		if req.Flags&pythonruntime.OpenTruncate != 0 {
+			if errno := a.dropTextLocked(ctx, target); errno != pythonruntime.ErrnoSuccess {
+				return nil, errno
+			}
+		}
 		return a.openExistingOverlayNodeLocked(parentOpID, ov, req, isWrite)
 	}
 
@@ -120,8 +125,12 @@ func (a *OverlayAdapter) openWorkspaceLocked(ctx context.Context, parentOpID str
 	var snap DocumentSnapshot
 	if _, isTombstone := a.overlay[k]; !isTombstone {
 		origin := PinOriginRead
-		if isWrite && req.Flags&pythonruntime.OpenRead == 0 {
+		truncate := req.Flags&pythonruntime.OpenTruncate != 0
+		if truncate || isWrite && req.Flags&pythonruntime.OpenRead == 0 {
 			origin = PinOriginBlindWrite
+		}
+		if !truncate {
+			a.pins.forgetAbsence(target)
 		}
 		var snapErrno pythonruntime.Errno
 		snap, snapErrno = a.pinHostStateLocked(ctx, target, origin)
@@ -129,6 +138,11 @@ func (a *OverlayAdapter) openWorkspaceLocked(ctx context.Context, parentOpID str
 			hostExists = true
 		} else if snapErrno != pythonruntime.ErrnoENOENT {
 			return nil, snapErrno
+		}
+		if truncate {
+			if errno := a.dropTextLocked(ctx, target); errno != pythonruntime.ErrnoSuccess {
+				return nil, errno
+			}
 		}
 	}
 
@@ -351,7 +365,9 @@ func (a *OverlayAdapter) statImpl(ctx context.Context, rawPath string, follow bo
 	if symErrno != pythonruntime.ErrnoSuccess {
 		return pythonruntime.StatInfo{}, symErrno
 	}
-	return a.statTargetLocked(ctx, resolved)
+	info, errno := a.statTargetLocked(ctx, resolved)
+	a.lookedLocked(resolved, errno)
+	return info, errno
 }
 
 func (a *OverlayAdapter) ReadDir(ctx context.Context, rawPath string) ([]pythonruntime.DirEntry, pythonruntime.Errno) {
@@ -506,6 +522,9 @@ func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonrunti
 	markKeyUnlinked(a.readObjects, a.overlay, k)
 	if a.existedInHostLocked(ctx, target) {
 		_, _ = a.pinHostStateLocked(ctx, target, PinOriginBlindWrite)
+		if errno := a.dropTextLocked(ctx, target); errno != pythonruntime.ErrnoSuccess {
+			return errno
+		}
 		a.overlay[k] = &overlayNode{
 			kind:        nodeTombstone,
 			target:      target,
@@ -670,6 +689,9 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 	}
 
 	_, _ = a.pinHostStateLocked(ctx, newTarget, PinOriginBlindWrite)
+	if errno := a.dropTextLocked(ctx, newTarget); errno != pythonruntime.ErrnoSuccess {
+		return errno
+	}
 	if roDst, hasRO := a.readObjects[newKey]; hasRO {
 		roDst.mu.Lock()
 		roDst.unlinked = true

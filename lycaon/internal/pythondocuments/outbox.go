@@ -258,6 +258,9 @@ type StagedFileMutation struct {
 	ParentOperationID  string                         `json:"parent_operation_id,omitempty"`
 	WriteOriginFrame   *pythonruntime.DeclaredFrame   `json:"write_origin_frame,omitempty"`
 	FlushCloseFrame    *pythonruntime.DeclaredFrame   `json:"flush_close_frame,omitempty"`
+	// Unrecoverable says that a person accepted the loss of what the change
+	// replaces or removes.
+	Unrecoverable bool `json:"unrecoverable,omitempty"`
 }
 
 // SnapshotMutations returns the program's net file changes, each with the
@@ -451,25 +454,28 @@ func publishMutation(ctx context.Context, store DocumentStore, m StagedFileMutat
 	switch m.Operation {
 	case pythonruntime.WorkspaceCreate, pythonruntime.WorkspaceWrite:
 		return store.PublishWrite(ctx, PublishWriteRequest{
-			OperationID:  m.OperationID,
-			Target:       m.Target,
-			BaseRevision: m.BaseRevision,
-			Bytes:        m.Data,
-			Mode:         m.Mode,
-			Create:       m.Operation == pythonruntime.WorkspaceCreate,
+			Unrecoverable: m.Unrecoverable,
+			OperationID:   m.OperationID,
+			Target:        m.Target,
+			BaseRevision:  m.BaseRevision,
+			Bytes:         m.Data,
+			Mode:          m.Mode,
+			Create:        m.Operation == pythonruntime.WorkspaceCreate,
 		})
 	case pythonruntime.WorkspaceDelete:
 		return store.PublishDelete(ctx, PublishDeleteRequest{
-			OperationID:  m.OperationID,
-			Target:       m.Target,
-			BaseRevision: m.BaseRevision,
-			IsDir:        m.IsDir,
+			Unrecoverable: m.Unrecoverable,
+			OperationID:   m.OperationID,
+			Target:        m.Target,
+			BaseRevision:  m.BaseRevision,
+			IsDir:         m.IsDir,
 		})
 	case pythonruntime.WorkspaceMove:
 		if m.Source == nil || m.SourceBaseRevision == nil {
 			return PublishResult{}, errors.New("missing move source in outbox mutation")
 		}
 		return store.PublishMove(ctx, PublishMoveRequest{
+			Unrecoverable:      m.Unrecoverable,
 			OperationID:        m.OperationID,
 			Source:             *m.Source,
 			SourceBaseRevision: *m.SourceBaseRevision,

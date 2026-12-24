@@ -23,14 +23,9 @@ func (s *Service) executePreview(
 	overlay *pythondocuments.OverlayAdapter,
 	observer *pythonadmission.AdmissionObserver,
 	stopLatch *pythonruntime.StopLatch,
-	admEvidence pythonadmission.EvidenceSink,
 	memAdm *pythonadmission.MemoryEvidenceStore,
 	memDoc *pythondocuments.EvidenceLog,
 ) (*ToolResponse, error) {
-	jobReg := req.Admission.JobRegistry
-	if jobReg == nil {
-		jobReg = s.jobRegistry
-	}
 	var screenDisplay func(string) string
 	if s.screener != nil {
 		screenDisplay = func(raw string) string {
@@ -45,10 +40,10 @@ func (s *Service) executePreview(
 		Args:          req.Args,
 		Workspace:     overlay,
 		Observer:      observer,
-		JobRegistry:   jobReg,
+		JobRegistry:   s.jobRegistry,
 		StopLatch:     stopLatch,
 		Clock:         s.clock,
-		Evidence:      admEvidence,
+		Evidence:      memAdm,
 		ScreenDisplay: screenDisplay,
 	})
 	if err != nil {
@@ -110,30 +105,6 @@ func applyDefaultLimits(in pythonruntime.ResourceLimits) pythonruntime.ResourceL
 	return out
 }
 
-func mergeProtectedPaths(defaults, extra []string) []string {
-	seen := make(map[string]struct{}, len(defaults)+len(extra))
-	out := make([]string, 0, len(defaults)+len(extra))
-	for _, p := range defaults {
-		if p == "" {
-			continue
-		}
-		if _, ok := seen[p]; !ok {
-			seen[p] = struct{}{}
-			out = append(out, p)
-		}
-	}
-	for _, p := range extra {
-		if p == "" {
-			continue
-		}
-		if _, ok := seen[p]; !ok {
-			seen[p] = struct{}{}
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
 func (s *Service) executePipModule(execID string, args []string, managedRequestHelp bool) (*ToolResponse, error) {
 	if len(args) > 0 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help") {
 		return &ToolResponse{
@@ -155,6 +126,12 @@ func (s *Service) executePipModule(execID string, args []string, managedRequestH
 		Stderr:          pipRes.Stderr,
 		Diagnostic:      pipRes.Diagnostic,
 	}, nil
+}
+
+// DocumentStore returns the store in which the changes of req are made.
+func (req ToolRequest) DocumentStore() pythondocuments.DocumentStore {
+	store, _ := buildDocumentStore(req)
+	return store
 }
 
 func buildDocumentStore(req ToolRequest) (pythondocuments.DocumentStore, []pythondocuments.RootSpec) {

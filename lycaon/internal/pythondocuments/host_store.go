@@ -3,6 +3,7 @@ package pythondocuments
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -28,20 +29,26 @@ var ErrMutationDoorUnavailable = errors.New("host mutation door not configured")
 // Painted Wolf's editor subsystem.
 type EditorDraft struct {
 	DocumentID string
-	Revision   string
+	Revision   int64
 	Bytes      []byte
 	BaseSHA256 string
 	Dirty      bool
 	Absent     bool
 }
 
+func (d EditorDraft) identity() string { return fmt.Sprintf("doc=%s|rev=%d", d.DocumentID, d.Revision) }
+
 // EditorBridge reads and changes open documents. When CaptureDraft fails, the
 // text is unknown: the file on disk may be older and is no substitute.
 type EditorBridge interface {
 	CaptureDraft(ctx context.Context, rootID, branch, relPath string) (EditorDraft, bool, error)
 	// PublishDraft calls begin immediately before the edit reaches the document.
-	// An error before begin leaves the document unchanged.
-	PublishDraft(ctx context.Context, opID, rootID, branch, relPath string, baseRev DocumentRevision, data []byte, begin func()) (DocumentRevision, bool, error)
+	// An error before begin leaves the document unchanged. An UnsavedEditError
+	// comes with the revision that the document now has.
+	PublishDraft(ctx context.Context, opID, rootID, branch, relPath string, base DocumentVersion, data []byte, begin func()) (DocumentRevision, bool, error)
+	// UnreadVersion returns the last revision of a document, found at current,
+	// before anybody but this program wrote in it since the program started.
+	UnreadVersion(ctx context.Context, documentID string, current int64) (int64, error)
 }
 
 // MutationDoor is the only way HostDocumentStore changes files. Its methods run
@@ -53,6 +60,8 @@ type MutationDoor interface {
 	RenamePath(ctx context.Context, req PublishMoveRequest) (PublishResult, error)
 	MkdirPath(ctx context.Context, req PublishMkdirRequest) (PublishResult, error)
 	SetTimesPath(ctx context.Context, req PublishSetTimesRequest) (PublishResult, error)
+	// WriteLanded reports whether the file already is what req makes it.
+	WriteLanded(req PublishWriteRequest) (PublishResult, bool)
 }
 
 // HostRootConfig maps one logical RootID/Branch to a physical directory on the
@@ -228,14 +237,13 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 		Dev:        dev,
 		Inode:      ino,
 		Revision: DocumentRevision{
-			RootID:           target.RootID,
-			Branch:           target.Branch,
-			DocumentID:       target.DocumentID,
-			DocumentRevision: "disk:" + sha,
-			DiskSHA256:       sha,
-			BackingIdentity:  backingID,
-			ModTimeUnixNano:  linfo.ModTime().UnixNano(),
-			HasModTime:       true,
+			RootID:          target.RootID,
+			Branch:          target.Branch,
+			DocumentID:      target.DocumentID,
+			DiskSHA256:      sha,
+			BackingIdentity: backingID,
+			ModTimeUnixNano: linfo.ModTime().UnixNano(),
+			HasModTime:      true,
 		},
 	}, pythonruntime.ErrnoSuccess
 }
@@ -261,13 +269,13 @@ func snapshotFromEditorDraft(target pythonruntime.CanonicalTarget, draft EditorD
 	resolved := target
 	resolved.DocumentID = draft.DocumentID
 	rev := DocumentRevision{
-		RootID:           target.RootID,
-		Branch:           target.Branch,
-		DocumentID:       draft.DocumentID,
-		DocumentRevision: draft.Revision,
-		DiskSHA256:       diskSHA,
-		UnsavedDraft:     draft.Dirty,
-		Absent:           draft.Absent,
+		RootID:       target.RootID,
+		Branch:       target.Branch,
+		DocumentID:   draft.DocumentID,
+		Version:      draft.Revision,
+		DiskSHA256:   diskSHA,
+		UnsavedDraft: draft.Dirty,
+		Absent:       draft.Absent,
 	}
 	var mode fs.FileMode = 0o644
 	var dev, ino uint64
@@ -383,6 +391,20 @@ func (s *HostDocumentStore) ListDir(ctx context.Context, target pythonruntime.Ca
 	return out, pythonruntime.ErrnoSuccess
 }
 
+// UnreadRevision implements DocumentStore.
+func (s *HostDocumentStore) UnreadRevision(ctx context.Context, found DocumentRevision) (DocumentRevision, error) {
+	document, ok := found.Document()
+	if !ok || s.editor == nil {
+		return found, nil
+	}
+	version, err := s.editor.UnreadVersion(ctx, document.ID(), document.Revision())
+	if err != nil {
+		return DocumentRevision{}, err
+	}
+	found.Version = version
+	return found, nil
+}
+
 func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRequest) (PublishResult, error) {
 	root, errno := s.rootFor(req.Target)
 	if errno != pythonruntime.ErrnoSuccess {
@@ -410,7 +432,8 @@ func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRe
 			return PublishResult{}, capErr
 		}
 		if open {
-			return s.dispatchEditorWrite(ctx, want, req, rel, draft.DocumentID, false)
+			// The program found a file or nothing here, so it has not seen this text.
+			return s.rejectEditorUnavailable(ctx, want, req, draft.identity())
 		}
 	}
 	return s.dispatchDiskWrite(ctx, req)
@@ -432,8 +455,13 @@ func (s *HostDocumentStore) resumePriorWrite(
 	unresolved := &OperationOutcomeUnresolvedError{OperationID: req.OperationID}
 	switch prior.Owner {
 	case OperationOwnerDisk:
-		res, err := s.dispatchDiskWrite(ctx, req)
-		return res, true, err
+		if s.door != nil {
+			if res, ok := s.door.WriteLanded(req); ok {
+				prior.Status, prior.Result = OperationCommitted, res
+				return res, true, s.operationLedger().SaveOperation(ctx, prior)
+			}
+		}
+		return PublishResult{}, false, nil
 	case OperationOwnerEditor:
 		pinnedDocID := prior.DocumentID
 		if s.editor == nil || req.BaseRevision.DocumentID != "" && pinnedDocID != "" && req.BaseRevision.DocumentID != pinnedDocID {
@@ -446,7 +474,10 @@ func (s *HostDocumentStore) resumePriorWrite(
 		if !open || (pinnedDocID != "" && draft.DocumentID != pinnedDocID) {
 			return PublishResult{}, true, unresolved
 		}
-		res, err := s.dispatchEditorWrite(ctx, want, req, rel, draft.DocumentID, true)
+		if req.BaseRevision.DocumentID != draft.DocumentID {
+			return PublishResult{}, true, unresolved
+		}
+		res, err := s.dispatchEditorWrite(ctx, want, req, rel, true)
 		return res, true, err
 	default:
 		return PublishResult{}, true, unresolved
@@ -472,10 +503,9 @@ func (s *HostDocumentStore) publishPinnedEditorWrite(
 		return s.rejectEditorUnavailable(ctx, want, req, "absent")
 	}
 	if draft.DocumentID != stagedDocID {
-		actual := draft.DocumentID + ":" + draft.Revision
-		return s.rejectEditorUnavailable(ctx, want, req, actual)
+		return s.rejectEditorUnavailable(ctx, want, req, draft.identity())
 	}
-	return s.dispatchEditorWrite(ctx, want, req, rel, stagedDocID, false)
+	return s.dispatchEditorWrite(ctx, want, req, rel, false)
 }
 
 func (s *HostDocumentStore) rejectEditorUnavailable(
@@ -489,7 +519,7 @@ func (s *HostDocumentStore) rejectEditorUnavailable(
 		ExpectedRevision: req.BaseRevision.Identity(),
 		ActualRevision:   actualRev,
 	}
-	return RunOperation(ctx, s.operationLedger(), want, func(func()) (PublishResult, error) {
+	return RunOperation(ctx, s.operationLedger(), want, nil, func(func()) (PublishResult, error) {
 		return PublishResult{Conflict: &c}, &RevisionConflictError{Conflict: c}
 	})
 }
@@ -498,20 +528,26 @@ func (s *HostDocumentStore) dispatchEditorWrite(
 	ctx context.Context,
 	want OperationRecord,
 	req PublishWriteRequest,
-	rel, pinnedDocID string,
+	rel string,
 	pendingReplay bool,
 ) (PublishResult, error) {
+	base, ok := req.BaseRevision.Document()
+	if !ok {
+		return s.rejectEditorUnavailable(ctx, want, req, "open")
+	}
 	want.Owner = OperationOwnerEditor
-	want.DocumentID = pinnedDocID
-	pinnedBase := req.BaseRevision
-	pinnedBase.DocumentID = pinnedDocID
-	return RunOperation(ctx, s.operationLedger(), want, func(markEffectStarted func()) (PublishResult, error) {
-		rev, handled, err := s.editor.PublishDraft(ctx, req.OperationID, req.Target.RootID, req.Target.Branch, rel, pinnedBase, req.Bytes, markEffectStarted)
+	want.DocumentID = base.ID()
+	return RunOperation(ctx, s.operationLedger(), want, nil, func(markEffectStarted func()) (PublishResult, error) {
+		rev, handled, err := s.editor.PublishDraft(ctx, req.OperationID, req.Target.RootID, req.Target.Branch, rel, base, req.Bytes, markEffectStarted)
 		if err != nil {
 			var conflictErr *RevisionConflictError
 			if errors.As(err, &conflictErr) {
 				c := conflictErr.Conflict
 				return PublishResult{Conflict: &c}, err
+			}
+			var unsaved *UnsavedEditError
+			if errors.As(err, &unsaved) {
+				return PublishResult{CommittedRevision: rev, BytesWritten: int64(len(req.Bytes))}, err
 			}
 			return PublishResult{}, err
 		}
@@ -521,7 +557,7 @@ func (s *HostDocumentStore) dispatchEditorWrite(
 			}
 			c := pythonruntime.RevisionConflict{
 				Target:           req.Target,
-				ExpectedRevision: pinnedBase.Identity(),
+				ExpectedRevision: req.BaseRevision.Identity(),
 				ActualRevision:   "editor_unavailable",
 			}
 			return PublishResult{Conflict: &c}, &RevisionConflictError{Conflict: c}

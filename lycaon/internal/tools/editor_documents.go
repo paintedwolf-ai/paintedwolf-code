@@ -192,6 +192,12 @@ type EditorDocuments interface {
 	// VisitUnsavedDocuments streams accepted metadata for an exact path or subtree.
 	// Empty path selects the root; no document is opened or reconciled.
 	VisitUnsavedDocuments(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string, descendants bool, visit func(EditorDocumentState) error) error
+	// DocumentRevisions returns the present revision of each of the project's
+	// documents by its ID.
+	DocumentRevisions(ctx context.Context, projectID string) (map[string]int64, error)
+	// FirstTextSince returns the first revision after since in which a person or
+	// another tool call wrote in the document.
+	FirstTextSince(ctx context.Context, projectID, documentID string, since int64, toolCallID string) (revision int64, written bool, err error)
 	// RetainRevision keeps a document revision so a program edit prepared
 	// against it anchors there after later typing. A revision already passed
 	// and not retained returns ErrEditorDocumentMoved.

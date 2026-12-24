@@ -28,23 +28,11 @@ components:
         total_rows: {type: integer, format: int64}
         sampled_rows: {type: integer}
         truncated: {type: boolean}
-    DatabaseReviewFileEffect:
-      type: object
-      x-go-generate: true
-      additionalProperties: false
-      required: [op, root_id, path, bytes, screened]
-      properties:
-        op: {type: string}
-        root_id: {type: string, pattern: '^\S+$', x-go-name: RootID}
-        path: {type: string}
-        old_path: {type: string}
-        bytes: {type: integer}
-        screened: {type: boolean}
     DatabaseStagedReview:
       type: object
       x-go-generate: true
       additionalProperties: false
-      required: [root_id, base_generation, destructive, digest, screened_count, sample, file_effects]
+      required: [root_id, base_generation, destructive, digest, screened_count, sample, file_changes]
       properties:
         root_id:
           type: string
@@ -61,9 +49,9 @@ components:
         sample:
           type: array
           items: {$ref: '#/components/schemas/DatabaseReviewSampleTable'}
-        file_effects:
+        file_changes:
           type: array
-          items: {$ref: '#/components/schemas/DatabaseReviewFileEffect'}
+          items: {$ref: '../checkpoint.yaml#/components/schemas/ApprovalFileChange'}
     DatabasePlan:
       type: object
       x-go-generate: true

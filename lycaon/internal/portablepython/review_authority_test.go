@@ -10,23 +10,25 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/portablepython"
-	"github.com/lycaon/lycaon/internal/portablepython/settlementtest"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // TestStagedReviewPythonTransactionShapesAndTypedReceipt exercises F4 Python
 // transaction shapes (context manager commit, exception inside context manager,
 // executemany failing midway, destructive approval denial, and mixed DB+file
-// with screened secrets) and verifies the typed review receipt on each outcome.
+// with screened secrets) and verifies what each review shows.
 func TestStagedReviewPythonTransactionShapesAndTypedReceipt(t *testing.T) {
 	seed := "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT UNIQUE, val TEXT); INSERT INTO items VALUES(1,'seed','v0')"
 
-	t.Run("context manager commit exposes approved typed review receipt", func(t *testing.T) {
+	t.Run("a commit through the context manager is reviewed", func(t *testing.T) {
 		s := newStagedDatabase(t, true, seed)
-		receipts := settlementtest.Open(t, t.TempDir())
-		s.databases.SettlementStore = receipts
-		s.databases.AdmitWrite = func(context.Context, string, shell.Write) error { return nil }
+		var rev *shell.StagedReviewRecord
+		s.databases.AdmitWrite = func(_ context.Context, _ string, w shell.Write) error {
+			rev = w.Review
+			return nil
+		}
 
 		svc := newRealPortablePythonService(t)
 		name := s.databases.Order[0]
@@ -53,17 +55,8 @@ conn.close()
 		if resp.ExitCode != 0 || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePublished {
 			t.Fatalf("unexpected settlement: exit=%d stderr=%q db=%+v", resp.ExitCode, resp.Stderr, resp.Databases)
 		}
-		if len(resp.Databases.RootOutcomes) != 1 || resp.Databases.RootOutcomes[0].Review == nil {
-			t.Fatalf("missing typed review receipt: %+v", resp.Databases)
-		}
-		rev := resp.Databases.RootOutcomes[0].Review
-		if rev.Decision != shell.ReviewDecisionUnnecessary || rev.Digest == "" || rev.PriorRows["items"] != 1 || rev.ResultingRows["items"] != 2 {
+		if rev == nil || rev.Destructive || rev.Digest == "" || rev.PriorRows["items"] != 1 || rev.ResultingRows["items"] != 2 {
 			t.Fatalf("unexpected review receipt: %+v", rev)
-		}
-		replayed, ok, err := receipts.Load(t.Context(), "pw03-ctx-commit")
-		testutil.FailErr(t, "load replay receipt", err)
-		if !ok || len(replayed.RootOutcomes) != 1 || replayed.RootOutcomes[0].Review == nil || replayed.RootOutcomes[0].Review.Decision != shell.ReviewDecisionUnnecessary {
-			t.Fatalf("replay did not preserve unnecessary decision: %+v", replayed)
 		}
 		if got := queryInt64(t, s.committed, "SELECT count(*) FROM items"); got != 2 {
 			t.Fatalf("committed rows = %d, want 2", got)
@@ -72,8 +65,6 @@ conn.close()
 
 	t.Run("exception inside context manager rolls back and publishes nothing", func(t *testing.T) {
 		s := newStagedDatabase(t, true, seed)
-		receipts := settlementtest.Open(t, t.TempDir())
-		s.databases.SettlementStore = receipts
 		var admitCalls int
 		s.databases.AdmitWrite = func(context.Context, string, shell.Write) error {
 			admitCalls++
@@ -118,9 +109,11 @@ conn.close()
 
 	t.Run("executemany failing midway with committed prefix publishes exact prefix", func(t *testing.T) {
 		s := newStagedDatabase(t, true, seed)
-		receipts := settlementtest.Open(t, t.TempDir())
-		s.databases.SettlementStore = receipts
-		s.databases.AdmitWrite = func(context.Context, string, shell.Write) error { return nil }
+		var rev *shell.StagedReviewRecord
+		s.databases.AdmitWrite = func(_ context.Context, _ string, w shell.Write) error {
+			rev = w.Review
+			return nil
+		}
 
 		svc := newRealPortablePythonService(t)
 		name := s.databases.Order[0]
@@ -151,8 +144,7 @@ conn.close()
 		if resp.ExitCode != 0 || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePublished {
 			t.Fatalf("unexpected settlement: exit=%d stderr=%q db=%+v", resp.ExitCode, resp.Stderr, resp.Databases)
 		}
-		rev := resp.Databases.RootOutcomes[0].Review
-		if rev == nil || rev.Decision != shell.ReviewDecisionUnnecessary || rev.ResultingRows["items"] != 2 {
+		if rev == nil || rev.Destructive || rev.ResultingRows["items"] != 2 {
 			t.Fatalf("unexpected review receipt: %+v", rev)
 		}
 		if rev.PriorRows["items"] != 1 || rev.Digest == "" {
@@ -167,17 +159,17 @@ conn.close()
 	})
 }
 
-// TestStagedReviewDestructiveDenialAndMixedScreening verifies destructive
-// denial receipts (with checkpoint reservation) and secret screening across
-// mixed database and file-overlay settlement.
+// TestStagedReviewDestructiveDenialAndMixedScreening verifies that a refused
+// deletion saves nothing, and that a review of rows and files together shows
+// neither a secret.
 func TestStagedReviewDestructiveDenialAndMixedScreening(t *testing.T) {
 	seed := "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT UNIQUE, val TEXT); INSERT INTO items VALUES(1,'seed','v0')"
 
-	t.Run("destructive denial exposes denied review receipt with checkpoint reserved", func(t *testing.T) {
+	t.Run("a refused deletion saves nothing", func(t *testing.T) {
 		s := newStagedDatabase(t, true, seed)
-		receipts := settlementtest.Open(t, t.TempDir())
-		s.databases.SettlementStore = receipts
-		s.databases.AdmitWrite = func(context.Context, string, shell.Write) error {
+		var rev *shell.StagedReviewRecord
+		s.databases.AdmitWrite = func(_ context.Context, _ string, w shell.Write) error {
+			rev = w.Review
 			return errors.New("human denied destructive write")
 		}
 
@@ -205,14 +197,8 @@ conn.close()
 		if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseRefused {
 			t.Fatalf("expected refused settlement, got %+v", resp.Databases)
 		}
-		rev := resp.Databases.RootOutcomes[0].Review
-		if rev == nil || !rev.Destructive || !rev.CheckpointReserved || rev.Decision != shell.ReviewDecisionDenied {
+		if rev == nil || !rev.Destructive || resp.Databases.RootOutcomes[0].ReviewPending {
 			t.Fatalf("unexpected denied review receipt: %+v", rev)
-		}
-		replayed, ok, err := receipts.Load(t.Context(), "pw03-destructive-deny")
-		testutil.FailErr(t, "load denied replay receipt", err)
-		if !ok || len(replayed.RootOutcomes) != 1 || replayed.RootOutcomes[0].Review == nil || replayed.RootOutcomes[0].Review.Decision != shell.ReviewDecisionDenied {
-			t.Fatalf("replay did not preserve denied decision: %+v", replayed)
 		}
 		if got := queryInt64(t, s.committed, "SELECT count(*) FROM items"); got != 1 {
 			t.Fatalf("committed rows = %d after denied destructive write, want 1", got)
@@ -221,10 +207,12 @@ conn.close()
 
 	t.Run("mixed db and file overlay screens secrets in review receipt", func(t *testing.T) {
 		s := newStagedDatabase(t, true, seed)
-		receipts := settlementtest.Open(t, t.TempDir())
 		memStore := pythondocuments.NewMemoryDocumentStore()
-		s.databases.SettlementStore = receipts
-		s.databases.AdmitWrite = func(context.Context, string, shell.Write) error { return nil }
+		var rev *shell.StagedReviewRecord
+		s.databases.AdmitWrite = func(_ context.Context, _ string, w shell.Write) error {
+			rev = w.Review
+			return nil
+		}
 
 		secretToken := "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
 		svc := newRealPortablePythonService(t)
@@ -248,18 +236,27 @@ with open("/workspace/secret_note.txt", "w") as f:
 			Surface:   "agent",
 			Store:     memStore,
 			RootSpecs: []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
+			Settlement: portablepython.SettlementOptions{ReviewFiles: func(_ context.Context, changes []pythondocuments.StagedFileMutation) (portablepython.FileReview, error) {
+				var review portablepython.FileReview
+				for _, change := range changes {
+					review.Changes = append(review.Changes, api.ApprovalFileChange{Path: change.Target.RelPath, Operation: change.Operation, After: string(change.Data)})
+				}
+				return review, nil
+			}},
 			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil }},
 		})
 		testutil.FailErr(t, "execute", err)
 		if resp.ExitCode != 0 || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePublished {
 			t.Fatalf("unexpected mixed settlement: exit=%d stderr=%q db=%+v", resp.ExitCode, resp.Stderr, resp.Databases)
 		}
-		rev := resp.Databases.RootOutcomes[0].Review
-		if rev == nil || rev.ScreenedCount < 2 || len(rev.FileEffects) != 1 {
-			t.Fatalf("expected screened review with 1 file effect, got %+v", rev)
+		if rev == nil || rev.ScreenedCount < 2 || len(rev.FileChanges) != 1 {
+			t.Fatalf("expected a screened review with one file change, got %+v", rev)
 		}
-		raw, err := json.Marshal(resp.Databases)
-		testutil.FailErr(t, "marshal settlement", err)
+		if after := rev.FileChanges[0].After; !strings.HasPrefix(after, "token=") {
+			t.Fatalf("the review shows %q as the new text", after)
+		}
+		raw, err := json.Marshal([]any{rev, resp.Databases})
+		testutil.FailErr(t, "marshal the review and the settlement", err)
 		if strings.Contains(string(raw), secretToken) {
 			t.Fatalf("DatabaseSettlement JSON leaked raw secret: %s", string(raw))
 		}
@@ -267,14 +264,11 @@ with open("/workspace/secret_note.txt", "w") as f:
 }
 
 // TestStagedReviewGrantNarrowedBetweenReviewAndCommit verifies that narrowing
-// Validate between approval and commit refuses publication before mutating the
+// the grant between approval and commit refuses publication before mutating the
 // destination database.
 func TestStagedReviewGrantNarrowedBetweenReviewAndCommit(t *testing.T) {
 	seed := "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO items VALUES(1,'seed')"
 	s := newStagedDatabase(t, true, seed)
-	receipts := settlementtest.Open(t, t.TempDir())
-	s.databases.SettlementStore = receipts
-	s.databases.AdmitWrite = func(context.Context, string, shell.Write) error { return nil }
 
 	var revoked atomic.Bool
 	origValidate := s.databases.Validate
@@ -284,11 +278,8 @@ func TestStagedReviewGrantNarrowedBetweenReviewAndCommit(t *testing.T) {
 		}
 		return origValidate(ctx, roots...)
 	}
-	s.databases.StepHook = func(_ context.Context, step string) error {
-		if step == "approve" {
-			// Narrow grant right after preflight approval, before CommitStaged runs.
-			revoked.Store(true)
-		}
+	s.databases.AdmitWrite = func(context.Context, string, shell.Write) error {
+		revoked.Store(true)
 		return nil
 	}
 

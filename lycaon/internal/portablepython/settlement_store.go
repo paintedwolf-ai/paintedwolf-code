@@ -4,10 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"strings"
+	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -17,7 +17,6 @@ import (
 type SettlementDB interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 	BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error)
 }
 
@@ -26,15 +25,15 @@ type inflightSlot struct {
 	refs int
 }
 
-// SettlementStore keeps settlements and their file changes in the session
-// database and lets one call at a time work on an execution. A nil store
-// records nothing. Writes ignore cancellation: what a call already changed is
-// recorded even when that call has been stopped.
+// SettlementStore keeps the changes that go through in the session database, and
+// lets one call at a time work on an execution. A nil store records nothing.
+// Writes ignore cancellation: what a call already changed is recorded even when
+// that call has been stopped.
 type SettlementStore struct {
-	db         SettlementDB
-	mu         sync.Mutex
-	inflight   map[string]*inflightSlot
-	BeforeSave func(decision SettlementDecision) error
+	db       SettlementDB
+	mu       sync.Mutex
+	inflight map[string]*inflightSlot
+	places   atomic.Pointer[SettlementPlaces]
 }
 
 // NewSettlementStore returns a store over the session database.
@@ -71,19 +70,6 @@ func (s *SettlementStore) Acquire(ctx context.Context, executionID string) (func
 	}
 }
 
-// claim takes an execution that no running call holds.
-func (s *SettlementStore) claim(executionID string) (func(), bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.inflight[executionID] != nil {
-		return nil, false
-	}
-	slot := &inflightSlot{ch: make(chan struct{}, 1), refs: 1}
-	slot.ch <- struct{}{}
-	s.inflight[executionID] = slot
-	return func() { s.releaseSlot(executionID, slot) }, true
-}
-
 func (s *SettlementStore) releaseSlot(executionID string, slot *inflightSlot) {
 	<-slot.ch
 	s.mu.Lock()
@@ -94,10 +80,14 @@ func (s *SettlementStore) releaseSlot(executionID string, slot *inflightSlot) {
 	}
 }
 
-// Begin saves a settlement with the file changes it is about to make.
-func (s *SettlementStore) Begin(ctx context.Context, decision SettlementDecision, changes []pythondocuments.StagedFileMutation) error {
+// Decide records that a settlement goes through, with the file changes it is
+// about to make.
+func (s *SettlementStore) Decide(ctx context.Context, record SettlementRecord, changes []pythondocuments.StagedFileMutation) error {
+	if s == nil {
+		return nil
+	}
 	ctx = context.WithoutCancel(ctx)
-	return s.save(ctx, decision, func(tx *sql.Tx) error {
+	err := s.save(ctx, record, func(tx *sql.Tx) error {
 		for i, change := range changes {
 			content := change.Data
 			change.Data = nil
@@ -107,61 +97,58 @@ func (s *SettlementStore) Begin(ctx context.Context, decision SettlementDecision
 			}
 			if _, err := tx.ExecContext(ctx,
 				`INSERT INTO python_settlement_steps (execution_id, position, change_json, content) VALUES (?, ?, ?, ?)`,
-				decision.ExecutionID, i, string(raw), content); err != nil {
+				record.ExecutionID, i, string(raw), content); err != nil {
 				return fmt.Errorf("insert file change %d: %w", i, err)
 			}
 		}
 		return nil
 	})
-}
-
-// Save replaces the decision of an execution. A decision that leaves no work
-// also clears the content of the file changes that were not made.
-func (s *SettlementStore) Save(ctx context.Context, decision SettlementDecision) error {
-	ctx = context.WithoutCancel(ctx)
-	return s.save(ctx, decision, func(tx *sql.Tx) error {
-		if decision.unfinished() {
+	if err != nil {
+		// A commit can be saved and still report a failure.
+		if _, saved, readErr := s.Load(ctx, record.ExecutionID); readErr == nil && saved {
 			return nil
 		}
-		_, err := tx.ExecContext(ctx,
-			`UPDATE python_settlement_steps SET content = NULL WHERE execution_id = ? AND content IS NOT NULL`, decision.ExecutionID)
+	}
+	return err
+}
+
+// Save replaces what a record says. A record that ends also ends the file
+// changes that were not made.
+func (s *SettlementStore) Save(ctx context.Context, record SettlementRecord) error {
+	if s == nil {
+		return nil
+	}
+	ctx = context.WithoutCancel(ctx)
+	return s.save(ctx, record, func(tx *sql.Tx) error {
+		if record.Outcome == DatabaseDecided {
+			return nil
+		}
+		_, err := tx.ExecContext(ctx, `
+			UPDATE python_settlement_steps SET finished = 1, content = NULL, failure_json = json_object('reason', ?)
+			WHERE execution_id = ? AND finished = 0`, string(pythonruntime.FileChangeStopped), record.ExecutionID)
 		return err
 	})
 }
 
-func (s *SettlementStore) save(ctx context.Context, decision SettlementDecision, steps func(*sql.Tx) error) error {
-	if s == nil {
-		return nil
-	}
-	if s.BeforeSave != nil {
-		if err := s.BeforeSave(decision); err != nil {
-			return err
-		}
-	}
-	stored := decision
+func (s *SettlementStore) save(ctx context.Context, record SettlementRecord, steps func(*sql.Tx) error) error {
+	stored := record
 	stored.Scope = stored.Scope.Normalized()
 	sessionID := stored.Scope.SessionID
 	stored.Scope.SessionID = ""
-	if stored.FileReport != nil {
-		// Load reads the changes that were made from their steps.
-		report := *stored.FileReport
-		report.Published = nil
-		stored.FileReport = &report
-	}
 	raw, err := json.Marshal(stored)
 	if err != nil {
 		return err
 	}
-	fail := func(err error) error { return fmt.Errorf("save settlement %s: %w", decision.ExecutionID, err) }
+	fail := func(err error) error { return fmt.Errorf("save settlement %s: %w", record.ExecutionID, err) }
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fail(err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO python_settlements (execution_id, session_id, outcome, decision_json) VALUES (?, ?, ?, ?)
-		ON CONFLICT (execution_id) DO UPDATE SET outcome = excluded.outcome, decision_json = excluded.decision_json`,
-		decision.ExecutionID, sessionID, string(decision.Decision), string(raw)); err != nil {
+		INSERT INTO python_settlements (execution_id, session_id, tool_call_id, outcome, record_json) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT (execution_id) DO UPDATE SET outcome = excluded.outcome, record_json = excluded.record_json`,
+		record.ExecutionID, sessionID, record.Call.ToolCallID, string(record.Outcome), string(raw)); err != nil {
 		return fail(err)
 	}
 	if err := steps(tx); err != nil {
@@ -173,95 +160,103 @@ func (s *SettlementStore) save(ctx context.Context, decision SettlementDecision,
 	return nil
 }
 
-// Load reads the settlement of an execution, with the file changes it made.
-func (s *SettlementStore) Load(ctx context.Context, executionID string) (*SettlementDecision, bool, error) {
+const recordColumns = `SELECT execution_id, session_id, outcome, record_json FROM python_settlements `
+
+func scanRecord(rows *sql.Rows) (r SettlementRecord, err error) {
+	var id, sessionID, outcome, raw string
+	if err := rows.Scan(&id, &sessionID, &outcome, &raw); err != nil {
+		return r, err
+	}
+	if err := json.Unmarshal([]byte(raw), &r); err != nil {
+		return r, fmt.Errorf("decode settlement %s: %w", id, err)
+	}
+	r.ExecutionID, r.Scope.SessionID, r.Outcome = id, sessionID, DatabaseOutcome(outcome)
+	return r, nil
+}
+
+// Load reads the record of an execution, with what became of its file changes.
+func (s *SettlementStore) Load(ctx context.Context, executionID string) (*SettlementRecord, bool, error) {
 	if s == nil || executionID == "" {
 		return nil, false, nil
 	}
-	var sessionID, outcome, raw string
-	err := s.db.QueryRowContext(ctx,
-		`SELECT session_id, outcome, decision_json FROM python_settlements WHERE execution_id = ?`, executionID).Scan(&sessionID, &outcome, &raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, false, nil
+	records, err := queryAll(ctx, s.db, scanRecord, recordColumns+`WHERE execution_id = ?`, executionID)
+	if err != nil || len(records) == 0 {
+		return nil, false, err
 	}
-	if err != nil {
-		return nil, false, fmt.Errorf("load settlement %s: %w", executionID, err)
-	}
-	var d SettlementDecision
-	if err := json.Unmarshal([]byte(raw), &d); err != nil {
-		return nil, false, fmt.Errorf("decode settlement %s: %w", executionID, err)
-	}
-	d.ExecutionID, d.Scope.SessionID, d.Decision = executionID, sessionID, DatabaseOutcome(outcome)
-	published, err := s.published(ctx, executionID)
+	record := records[0]
+	steps, err := s.steps(ctx, executionID)
 	if err != nil {
 		return nil, false, err
 	}
-	if len(published) > 0 {
-		if d.FileReport == nil {
-			d.FileReport = &pythonruntime.SettlementReport{}
-		}
-		d.FileReport.Published = published
+	record.Files = reportSteps(steps)
+	return &record, true, nil
+}
+
+// ForCall reads what became of the changes of one tool call. A command can run
+// several programs.
+func (s *SettlementStore) ForCall(ctx context.Context, sessionID, toolCallID string) ([]SettlementRecord, error) {
+	if s == nil || toolCallID == "" {
+		return nil, nil
 	}
-	return &d, true, nil
-}
-
-func (s *SettlementStore) published(ctx context.Context, executionID string) ([]pythonruntime.PublishedChange, error) {
-	return queryAll(ctx, s.db, func(rows *sql.Rows) (change pythonruntime.PublishedChange, err error) {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
-			return change, err
+	records, err := queryAll(ctx, s.db, scanRecord, recordColumns+`WHERE session_id = ? AND tool_call_id = ? ORDER BY rowid`, sessionID, toolCallID)
+	for i := range records {
+		steps, stepsErr := s.steps(ctx, records[i].ExecutionID)
+		if stepsErr != nil {
+			return nil, stepsErr
 		}
-		err = json.Unmarshal([]byte(raw), &change)
-		return change, err
-	}, `SELECT published_json FROM python_settlement_steps
-		WHERE execution_id = ? AND published_json IS NOT NULL ORDER BY position`, executionID)
+		records[i].Files = reportSteps(steps)
+	}
+	return records, err
 }
 
-// unfinished lists a session's settlements that still have work, oldest first.
-func (s *SettlementStore) unfinished(ctx context.Context, sessionID string) ([]string, error) {
+// decided lists the records that still have work, oldest first.
+func (s *SettlementStore) decided(ctx context.Context) ([]SettlementRecord, error) {
 	if s == nil {
 		return nil, nil
 	}
-	args := []any{strings.TrimSpace(sessionID)}
-	for _, outcome := range unfinishedOutcomes {
-		args = append(args, string(outcome))
-	}
-	return queryAll(ctx, s.db, func(rows *sql.Rows) (id string, err error) {
-		err = rows.Scan(&id)
-		return id, err
-	}, `SELECT execution_id FROM python_settlements WHERE session_id = ? AND outcome IN (?, ?) ORDER BY rowid`, args...)
+	return queryAll(ctx, s.db, scanRecord, recordColumns+`WHERE outcome = 'decided' ORDER BY rowid`)
 }
 
 // Stop ends the unfinished settlements of sessions, so that nothing changes a
 // file for them any more. A settlement that a call is working on finishes
 // first. Changes already made stay in the file and database history.
 func (s *SettlementStore) Stop(ctx context.Context, sessionIDs []string) error {
-	for _, sessionID := range sessionIDs {
-		ids, err := s.unfinished(ctx, sessionID)
-		if err != nil {
-			return err
+	records, err := s.decided(ctx)
+	if err != nil {
+		return err
+	}
+	for _, record := range records {
+		if !slices.Contains(sessionIDs, record.Scope.SessionID) {
+			continue
 		}
-		for _, id := range ids {
-			if err := s.stop(ctx, id); err != nil {
-				return err
+		if err := s.work(ctx, record.ExecutionID, func(record *SettlementRecord) error {
+			for i := range record.Roots {
+				if record.Roots[i].Outcome == DatabaseDecided {
+					record.Roots[i].Outcome = DatabaseIncomplete
+				}
 			}
+			record.Outcome = DatabaseIncomplete
+			return s.Save(ctx, *record)
+		}); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func (s *SettlementStore) stop(ctx context.Context, executionID string) error {
+// work calls do with a record that still has work, once no other call works on
+// it.
+func (s *SettlementStore) work(ctx context.Context, executionID string, do func(*SettlementRecord) error) error {
 	release, err := s.Acquire(ctx, executionID)
 	if err != nil {
 		return err
 	}
 	defer release()
-	dec, ok, err := s.Load(ctx, executionID)
-	if err != nil || !ok || !dec.unfinished() {
+	record, ok, err := s.Load(ctx, executionID)
+	if err != nil || !ok || record.Outcome != DatabaseDecided {
 		return err
 	}
-	dec.Decision, dec.Reason = DatabaseInterrupted, "interrupted"
-	return s.Save(ctx, *dec)
+	return do(record)
 }
 
 func queryAll[T any](ctx context.Context, db SettlementDB, scan func(*sql.Rows) (T, error), query string, args ...any) ([]T, error) {

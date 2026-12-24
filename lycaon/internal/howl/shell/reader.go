@@ -58,7 +58,6 @@ func openReader(ctx context.Context, in Invocation, readonly bool) (*Reader, err
 	if err != nil {
 		return nil, &diagnostic{err}
 	}
-	s.deadlineAfter = in.DeadlineAfter
 	if !readonly && !s.store.isStaged() {
 		return nil, &diagnostic{errors.Join(fail(Admission, errNotStaged.Error()), s.close(ctx))}
 	}
