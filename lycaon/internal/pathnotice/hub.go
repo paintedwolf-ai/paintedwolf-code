@@ -8,14 +8,16 @@ import (
 	"github.com/lycaon/lycaon/internal/descriptors"
 )
 
-// process is the one place that follows paths for the whole app, so Limit
-// holds across every caller.
+// process is the one place that follows paths for the whole app, so the limits
+// hold across every caller.
 var process = &hub{entries: make(map[string]*entry), byID: make(map[int]map[*entry]struct{})}
 
 type hub struct {
 	mu      sync.Mutex
 	kernel  *kernel
 	entries map[string]*entry
+	// used counts the entries that each share follows.
+	used [shareCount]int
 	// byID groups the entries that share a kernel registration: Linux gives
 	// two paths of one file the same one.
 	byID map[int]map[*entry]struct{}
@@ -27,6 +29,15 @@ type entry struct {
 	info  fs.FileInfo
 	lease *descriptors.Lease
 	sets  map[*Set]struct{}
+}
+
+func (e *entry) heldBy(share Share) bool {
+	for set := range e.sets {
+		if set.share == share {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *hub) arm(s *Set, path string, info fs.FileInfo) (added bool, err error) {
@@ -43,13 +54,17 @@ func (h *hub) arm(s *Set, path string, info fs.FileInfo) (added bool, err error)
 		h.drop(e)
 		e = nil
 	}
+	counted := e != nil && e.heldBy(s.share)
+	if !counted && h.used[s.share] >= limits[s.share] {
+		return false, ErrLimit
+	}
 	if e == nil {
-		if len(h.entries) >= Limit {
-			return false, ErrLimit
-		}
 		if e, err = h.open(path); err != nil {
 			return false, err
 		}
+	}
+	if !counted {
+		h.used[s.share]++
 	}
 	_, followed := e.sets[s]
 	e.sets[s] = struct{}{}
@@ -80,11 +95,20 @@ func (h *hub) open(path string) (*entry, error) {
 	return e, nil
 }
 
+// leave ends s's interest in e. It requires h.mu.
+func (h *hub) leave(s *Set, e *entry) {
+	delete(s.paths, e.path)
+	delete(e.sets, s)
+	if !e.heldBy(s.share) {
+		h.used[s.share]--
+	}
+}
+
 // drop forgets e for every set. It requires h.mu.
 func (h *hub) drop(e *entry) {
 	delete(h.entries, e.path)
 	for set := range e.sets {
-		delete(set.paths, e.path)
+		h.leave(set, e)
 	}
 	delete(h.byID[e.id], e)
 	if len(h.byID[e.id]) == 0 {
@@ -119,12 +143,10 @@ func (h *hub) release(s *Set, keep func(round uint64) bool) {
 		if keep(round) {
 			continue
 		}
-		delete(s.paths, path)
-		if e := h.entries[path]; e != nil {
-			delete(e.sets, s)
-			if len(e.sets) == 0 {
-				h.drop(e)
-			}
+		e := h.entries[path]
+		h.leave(s, e)
+		if len(e.sets) == 0 {
+			h.drop(e)
 		}
 	}
 }
