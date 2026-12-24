@@ -23,7 +23,6 @@ func TestProjectWriteRuleHoldsForCoordinatorChanges(t *testing.T) {
 	f.run("workflow_compose", map[string]any{"manifest_yaml": `id: hotfix
 version: 1.0.0
 extends: plan@1.0.0
-trigger: /hotfix
 initial_posture: spec
 agents:
   - { id: plan-writer, tools: profile }
