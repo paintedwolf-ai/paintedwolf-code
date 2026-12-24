@@ -40,12 +40,12 @@ func (g *RuleApprovalGate) declaredFileTarget(cfg ApprovalConfig, action hitl.Pr
 		pool = targets
 	}
 	worst := worstFileTarget(pool)
-	if len(targets) == 1 {
+	if len(pool) == 1 {
 		return worst
 	}
-	// Copy the target before adding the rest of the batch.
+	// Copy the target before adding the rest that needs an answer.
 	batch := *worst
-	for _, target := range targets {
+	for _, target := range pool {
 		if target != worst {
 			batch.Others = append(batch.Others, *target)
 		}
