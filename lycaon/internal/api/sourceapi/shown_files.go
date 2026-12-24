@@ -37,7 +37,7 @@ type shownFile struct{ root, rel string }
 
 func newShownFiles(documents *editordoc.Service, projects project.Registry, views *viewstate.Service, background *taskgroup.Group) *shownFiles {
 	s := &shownFiles{documents: documents, projects: projects, views: views, background: background, changed: make(map[string]struct{})}
-	s.set = pathnotice.New(s.heard)
+	s.set = pathnotice.New(pathnotice.Shown, s.heard)
 	context.AfterFunc(background.Context(), func() {
 		s.following.Lock()
 		defer s.following.Unlock()

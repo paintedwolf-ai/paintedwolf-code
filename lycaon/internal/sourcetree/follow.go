@@ -40,7 +40,7 @@ func (v *View) Follow(ctx context.Context, pane string, shown *Presentation, sta
 	current := v.live.panes[pane]
 	if current == nil {
 		current = &paneFolders{}
-		current.set = pathnotice.New(func(path string) { v.folderChanged(current, path) })
+		current.set = pathnotice.New(pathnotice.Shown, func(path string) { v.folderChanged(current, path) })
 		v.live.panes[pane] = current
 	}
 	folders := make([]shownFolder, 0, len(addresses))

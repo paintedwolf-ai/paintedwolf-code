@@ -12,9 +12,21 @@ import (
 	"path/filepath"
 )
 
-// Limit is how many files and folders the app follows this way at once. On
-// macOS each takes one descriptor from the watch share of descriptors.Process.
-const Limit = 512
+// Share is a use that has its own limit, so that no use takes the paths another
+// one needs.
+type Share int
+
+const (
+	// Shown is the files and folders on someone's screen.
+	Shown Share = iota
+	// Subscribed is the files and folders that queries name.
+	Subscribed
+	shareCount
+)
+
+// limits is how many paths each share follows at once. On macOS each path takes
+// one descriptor from the watch share of descriptors.Process.
+var limits = [shareCount]int{Shown: 512, Subscribed: 128}
 
 // ErrLimit means that the path is not followed, so no notice will come for it.
 var ErrLimit = errors.New("too many files and folders are being followed at once")
@@ -24,6 +36,7 @@ var ErrLimit = errors.New("too many files and folders are being followed at once
 // a notice.
 type Set struct {
 	hub    *hub
+	share  Share
 	notify func(path string)
 	// paths and round are guarded by the hub. A path armed in an earlier round
 	// is dropped by Keep.
@@ -31,10 +44,10 @@ type Set struct {
 	round uint64
 }
 
-// New returns an empty set. notify runs on the goroutine that reads every
+// New returns an empty set that counts against share. notify runs on the goroutine that reads every
 // notice, so it must return at once and must not call the set.
-func New(notify func(path string)) *Set {
-	return &Set{hub: process, notify: notify, paths: make(map[string]uint64)}
+func New(share Share, notify func(path string)) *Set {
+	return &Set{hub: process, share: share, notify: notify, paths: make(map[string]uint64)}
 }
 
 // Arm follows one regular file or folder, through a link if path is one. A

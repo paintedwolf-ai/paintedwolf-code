@@ -49,7 +49,7 @@ func follow(t *testing.T, s *Set, path string, wantAdded bool) {
 func newSet(t *testing.T) (*Set, *heard) {
 	t.Helper()
 	h := &heard{}
-	s := New(h.notify)
+	s := New(Shown, h.notify)
 	t.Cleanup(s.Close)
 	return s, h
 }
@@ -123,33 +123,49 @@ func TestArmFollowsWhateverHasTheNameNow(t *testing.T) {
 	}
 }
 
-// Sets share what they follow: closing one keeps the path for the other, a full
-// limit still admits a path that is already followed, and a path that is not
-// armed again is given back.
-func TestSetsShareFollowedPaths(t *testing.T) {
+// Sets share what they follow: closing one keeps the path for the other, and a
+// path that is not armed again is given back. Each share has its own limit; a
+// full one still admits a path that it already follows, and takes nothing from
+// another.
+func TestSetsShareFollowedPathsWithinTheirShare(t *testing.T) {
 	root := t.TempDir()
 	h := &hub{entries: make(map[string]*entry), byID: make(map[int]map[*entry]struct{})}
-	set := func() *Set {
-		return &Set{hub: h, notify: func(string) {}, paths: make(map[string]uint64)}
+	set := func(share Share) *Set {
+		return &Set{hub: h, share: share, notify: func(string) {}, paths: make(map[string]uint64)}
 	}
-	first, second := set(), set()
+	first, second, shown := set(Subscribed), set(Subscribed), set(Shown)
 	follow(t, first, root, true)
-	for n := len(h.entries); n < Limit; n++ {
-		h.entries[fmt.Sprintf("held-%d", n)] = &entry{}
+	for n := h.used[Subscribed]; n < limits[Subscribed]; n++ {
+		path := filepath.Join(root, fmt.Sprint(n))
+		testutil.FailErr(t, "create folder", os.Mkdir(path, 0o700))
+		follow(t, first, path, true)
 	}
-	if _, err := second.Arm(t.TempDir()); !errors.Is(err, ErrLimit) {
+	beyond := t.TempDir()
+	if _, err := second.Arm(beyond); !errors.Is(err, ErrLimit) {
 		t.Fatalf("a new path past the limit = %v, want ErrLimit", err)
+	}
+	follow(t, shown, beyond, true)
+	if _, err := second.Arm(beyond); !errors.Is(err, ErrLimit) {
+		t.Fatalf("a path that only another share follows = %v, want ErrLimit", err)
 	}
 	follow(t, second, root, true)
 	first.Close()
 	if h.entries[root] == nil {
 		t.Fatal("closing one set stopped the notices of another")
 	}
+	follow(t, second, beyond, true)
 	second.Keep()
 	second.Keep()
-	if h.entries[root] != nil || len(h.entries) != Limit-1 {
+	if h.entries[root] != nil || h.used[Subscribed] != 0 {
 		t.Fatal("a path that was not armed again is still followed")
 	}
-	clear(h.entries)
-	h.stopIfIdle()
+	if h.entries[beyond] == nil || h.used[Shown] != 1 {
+		t.Fatal("one share gave back what another follows")
+	}
+	testutil.FailErr(t, "remove folder", os.Remove(beyond))
+	testutil.WaitFor(t, "the removed folder is given back", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.used[Shown] == 0 && len(h.entries) == 0 && h.kernel == nil
+	})
 }
