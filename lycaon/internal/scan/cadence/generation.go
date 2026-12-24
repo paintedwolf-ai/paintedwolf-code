@@ -106,7 +106,6 @@ func (b claimBook) finishBaselineDispatches(ctx context.Context, rows []scanbase
 	b.c.mu.Lock()
 	defer b.c.mu.Unlock()
 	planner := seriesPlanner(b)
-	now := nowUTC(b.c)
 	for _, frozen := range rows {
 		row, err := b.c.series.GetSeries(ctx, frozen.CanonicalPath, frozen.ScannerID)
 		if err != nil || row == nil || row.DispatchToken != frozen.DispatchToken {
@@ -119,8 +118,7 @@ func (b claimBook) finishBaselineDispatches(ctx context.Context, rows []scanbase
 		row.LastCoveredExecutionFingerprint = executions[row.ScannerID].Fingerprint
 		row.LastFileCount = snapshot.FileCount
 		planner.rearmHeldDesireLocked(row)
-		row.UpdatedAt = now
-		if err := b.c.series.UpsertSeries(ctx, *row); err != nil {
+		if err := planner.storeLocked(ctx, row); err != nil {
 			slog.WarnContext(ctx, "record scan series base", "scanner_id", row.ScannerID, "error", err)
 		}
 	}
@@ -161,7 +159,6 @@ func (b claimBook) finishNoopDispatches(ctx context.Context, claimed []scanbase.
 	b.c.mu.Lock()
 	defer b.c.mu.Unlock()
 	planner := seriesPlanner(b)
-	now := nowUTC(b.c)
 	for _, frozen := range claimed {
 		row, err := b.c.series.GetSeries(ctx, frozen.CanonicalPath, frozen.ScannerID)
 		if err != nil || row == nil || row.DispatchToken != frozen.DispatchToken {
@@ -171,8 +168,7 @@ func (b claimBook) finishNoopDispatches(ctx context.Context, claimed []scanbase.
 		row.ConsecutiveFailures = 0
 		row.ClearUnavailable()
 		planner.rearmHeldDesireLocked(row)
-		row.UpdatedAt = now
-		if err := b.c.series.UpsertSeries(ctx, *row); err != nil {
+		if err := planner.storeLocked(ctx, row); err != nil {
 			slog.WarnContext(ctx, "settle unchanged scan generation", "scanner_id", row.ScannerID, "error", err)
 		}
 	}

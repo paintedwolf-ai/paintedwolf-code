@@ -182,7 +182,10 @@ func enqueuePathScanPack(ctx context.Context, coord scanbase.ScanCoordinator, sc
 
 // requestScanPackPass asks the cadence for a full pass by every selected scanner of the categories.
 func requestScanPackPass(ctx context.Context, scannerReg scanbase.CodeScannerRegistry, full scanbase.FullScanRequester, projectDir string, categories []api.ScanCategory, sessionID string) (scanbase.FullPass, error) {
-	scanners := scanbase.ListSelectedScanners(ctx, scannerReg, projectDir, categories...)
+	scanners, err := scanbase.ListSelectedScanners(ctx, scannerReg, projectDir, categories...)
+	if err != nil {
+		return scanbase.FullPass{}, err
+	}
 	if len(scanners) == 0 {
 		return scanbase.FullPass{}, fmt.Errorf("%w %v", scancatalog.ErrNoScannerForCategories, categories)
 	}

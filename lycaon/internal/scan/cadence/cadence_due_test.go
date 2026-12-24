@@ -131,11 +131,11 @@ type unreadableRegistry struct {
 	unreadable bool
 }
 
-func (r *unreadableRegistry) ListForProject(_ context.Context, _ string, categories ...api.ScanCategory) []scanbase.ScannerMeta {
+func (r *unreadableRegistry) ListForProject(_ context.Context, _ string, categories ...api.ScanCategory) ([]scanbase.ScannerMeta, error) {
 	if r.unreadable {
-		return nil
+		return nil, errors.New("scanner settings can't be read")
 	}
-	return r.List(categories...)
+	return r.List(categories...), nil
 }
 
 func TestUnreadableScannerSettingsRetireNothing(t *testing.T) {
@@ -241,8 +241,10 @@ func requireScannedByAll(t *testing.T, cadence *Service, store *scanbase.SQLStor
 		}
 	}
 	slices.Sort(scanned)
+	scanners, err := scanbase.ListSelectedScanners(t.Context(), cadence.Registry, canonical)
+	testutil.FailErr(t, "read selected scanners", err)
 	var selected []string
-	for _, scanner := range scanbase.ListSelectedScanners(t.Context(), cadence.Registry, canonical) {
+	for _, scanner := range scanners {
 		selected = append(selected, scanner.ID)
 	}
 	slices.Sort(selected)

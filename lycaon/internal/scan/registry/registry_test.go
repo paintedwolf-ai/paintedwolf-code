@@ -114,7 +114,8 @@ func TestListForProjectAppliesSlotOverrideWithoutChangingDeviceSelection(t *test
 	if len(device) != 1 || device[0].ID != "lycaon-sca" {
 		t.Fatalf("device SCA selection = %+v, want lycaon-sca", device)
 	}
-	projectSelection := reg.ListForProject(t.Context(), projectDir, api.ScanCategorySCA)
+	projectSelection, err := reg.ListForProject(t.Context(), projectDir, api.ScanCategorySCA)
+	testutil.FailErr(t, "ListForProject", err)
 	if len(projectSelection) != 1 || projectSelection[0].ID != "custom-sca" {
 		t.Fatalf("project SCA selection = %+v, want custom-sca", projectSelection)
 	}

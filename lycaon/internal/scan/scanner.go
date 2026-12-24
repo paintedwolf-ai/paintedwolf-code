@@ -49,21 +49,24 @@ type CodeScannerRegistry interface {
 // ProjectScannerRegistry resolves project scanner selection.
 type ProjectScannerRegistry interface {
 	CodeScannerRegistry
-	ListForProject(ctx context.Context, projectDir string, categories ...api.ScanCategory) []ScannerMeta
+	ListForProject(ctx context.Context, projectDir string, categories ...api.ScanCategory) ([]ScannerMeta, error)
 }
 
 // Project-aware registries resolve project selection; other registries use device selection.
-func ListSelectedScanners(ctx context.Context, registry CodeScannerRegistry, projectDir string, categories ...api.ScanCategory) []ScannerMeta {
+func ListSelectedScanners(ctx context.Context, registry CodeScannerRegistry, projectDir string, categories ...api.ScanCategory) ([]ScannerMeta, error) {
 	if projectRegistry, ok := registry.(ProjectScannerRegistry); ok {
 		return projectRegistry.ListForProject(ctx, projectDir, categories...)
 	}
-	return registry.List(categories...)
+	return registry.List(categories...), nil
 }
 
 // SelectedScannerContract resolves the selected scanner definition.
 func SelectedScannerContract(ctx context.Context, registry CodeScannerRegistry, projectDir, scannerID string, categories ...api.ScanCategory) (scancatalog.ScannerContract, error) {
 	id := strings.TrimSpace(scannerID)
-	selected := ListSelectedScanners(ctx, registry, projectDir, categories...)
+	selected, err := ListSelectedScanners(ctx, registry, projectDir, categories...)
+	if err != nil {
+		return scancatalog.ScannerContract{}, err
+	}
 	if id == "" && len(selected) == 1 {
 		id = selected[0].ID
 	}

@@ -32,8 +32,9 @@ type Service struct {
 	// Preempt stops a scan a full pass makes redundant; nil leaves it to finish.
 	Preempt func(ctx context.Context, scanID, reason string)
 
-	mu    sync.Mutex
-	roots rootTracker
+	mu      sync.Mutex
+	roots   rootTracker
+	resumed bool
 }
 
 func New(store *scanbase.SQLStore, coord scanbase.ScanCoordinator, registry scanbase.CodeScannerRegistry, settingsStore *settings.SecurityScannersStore, gates scancfg.GatesConfig, triggers *scanbase.TriggerService) *Service {
@@ -165,8 +166,7 @@ func (c *Service) NoteTree(ctx context.Context, projectDir string, fileCount int
 		row := &series[i]
 		previous := row.LastFileCount
 		row.LastFileCount = fileCount
-		row.UpdatedAt = nowUTC(c)
-		if err := c.series.UpsertSeries(ctx, *row); err != nil {
+		if err := planner.storeLocked(ctx, row); err != nil {
 			return err
 		}
 		if fileCount <= 0 {

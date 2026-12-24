@@ -28,7 +28,10 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 	if err != nil {
 		return nil, err
 	}
-	selected := scanbase.ListSelectedScanners(ctx, b.c.Registry, canonical)
+	selected, err := scanbase.ListSelectedScanners(ctx, b.c.Registry, canonical)
+	if err != nil {
+		return nil, err
+	}
 	selectedIDs := make(map[string]struct{}, len(selected))
 	for _, scanner := range selected {
 		selectedIDs[scanner.ID] = struct{}{}
@@ -51,7 +54,7 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 	for i := range rows {
 		row := &rows[i]
 		if _, ok := selectedIDs[row.ScannerID]; !ok {
-			if err := planner.retireLocked(ctx, row, now); err != nil {
+			if err := planner.retireLocked(ctx, row); err != nil {
 				return nil, err
 			}
 			continue
@@ -66,7 +69,7 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 			slog.WarnContext(ctx, "scan dispatch claim recovered", "component", "scan_cadence",
 				"path", canonical, "scanner_id", row.ScannerID, "last_heartbeat_at", row.ClaimHeartbeatAt)
 			restoreFrozenDispatch(row, now)
-			if err := b.c.series.UpsertSeries(ctx, *row); err != nil {
+			if err := planner.storeLocked(ctx, row); err != nil {
 				return nil, err
 			}
 		}
@@ -79,8 +82,7 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 		if active, found := openByScanner[row.ScannerID]; found {
 			if row.ActiveScanID == "" && scanbase.ProactiveTrigger(active.Trigger) {
 				row.ActiveScanID = active.ID
-				row.UpdatedAt = now
-				if err := b.c.series.UpsertSeries(ctx, *row); err != nil {
+				if err := planner.storeLocked(ctx, row); err != nil {
 					return nil, err
 				}
 			}
@@ -107,8 +109,7 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 		row.DirtySinceAt = time.Time{}
 		row.DueAt = time.Time{}
 		row.MaxDueAt = time.Time{}
-		row.UpdatedAt = now
-		if err := b.c.series.UpsertSeries(ctx, *row); err != nil {
+		if err := planner.storeLocked(ctx, row); err != nil {
 			return claimed, err
 		}
 		claimed = append(claimed, *row)
@@ -175,7 +176,6 @@ func restoreFrozenDispatch(row *scanbase.SeriesRow, now time.Time) {
 		row.DirtySinceAt = now
 	}
 	row.DueAt = now
-	row.UpdatedAt = now
 }
 
 func (b claimBook) finishDispatch(ctx context.Context, claimed scanbase.SeriesRow, record *api.CodeScan) error {
@@ -200,8 +200,7 @@ func (b claimBook) finishDispatch(ctx context.Context, claimed scanbase.SeriesRo
 	row.LastStartedAt = now
 	row.ActiveScanID = record.ID
 	planner.rearmHeldDesireLocked(row)
-	row.UpdatedAt = now
-	err = b.c.series.UpsertSeries(ctx, *row)
+	err = planner.storeLocked(ctx, row)
 	b.c.mu.Unlock()
 	if err != nil {
 		return err
@@ -272,8 +271,7 @@ func (b claimBook) requeueDispatch(ctx context.Context, claimed scanbase.SeriesR
 	}
 	row.DueAt = now.Add(delay)
 	row.MaxDueAt = maxTime(row.DirtySinceAt.Add(cfg.MaxDefer()), row.DueAt)
-	row.UpdatedAt = now
-	if err := b.c.series.UpsertSeries(ctx, *row); err != nil {
+	if err := seriesPlanner(b).storeLocked(ctx, row); err != nil {
 		slog.WarnContext(ctx, "requeue scan series dispatch", "scanner_id", row.ScannerID, "error", err)
 	}
 }
@@ -287,9 +285,9 @@ func (b claimBook) leavePass(ctx context.Context, claimed scanbase.SeriesRow) {
 		return
 	}
 	releaseClaim(row)
-	seriesPlanner(b).rearmHeldDesireLocked(row)
-	row.UpdatedAt = nowUTC(b.c)
-	if err := b.c.series.UpsertSeries(ctx, *row); err != nil {
+	planner := seriesPlanner(b)
+	planner.rearmHeldDesireLocked(row)
+	if err := planner.storeLocked(ctx, row); err != nil {
 		slog.WarnContext(ctx, "release full pass member", "scanner_id", row.ScannerID, "error", err)
 	}
 }

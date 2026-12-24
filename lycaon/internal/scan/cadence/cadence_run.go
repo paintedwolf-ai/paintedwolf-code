@@ -74,6 +74,9 @@ func (c *Service) Run(ctx context.Context) error {
 }
 
 func (d rootDispatcher) dueRoots(ctx context.Context) []string {
+	if err := seriesPlanner(d).resume(ctx); err != nil {
+		slog.WarnContext(ctx, "resume stored scan work", "error", err)
+	}
 	reconcileUnavailable(ctx, d.c)
 	due, err := d.c.series.ListDueSeries(ctx, nowUTC(d.c))
 	if err != nil {

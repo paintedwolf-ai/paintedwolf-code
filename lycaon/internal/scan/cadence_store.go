@@ -199,17 +199,8 @@ func (s *SeriesStore) DeleteSeries(ctx context.Context, canonicalPath, scannerID
 	return finishDeleteSeries(s, canonicalPath, scannerID, err)
 }
 
-func (s *SeriesStore) UpsertSeries(ctx context.Context, row SeriesRow) error {
-	params, err := seriesParams(row)
-	if err != nil {
-		return err
-	}
-	err = s.tx.queries.UpsertScanSeries(ctx, params)
-	return finishUpsertSeries(s, row, err)
-}
-
-// UpsertSeriesTogether stores every row or none.
-func (s *SeriesStore) UpsertSeriesTogether(ctx context.Context, rows []SeriesRow) error {
+// UpsertSeries stores every row or none.
+func (s *SeriesStore) UpsertSeries(ctx context.Context, rows ...SeriesRow) error {
 	if len(rows) == 0 {
 		return nil
 	}

@@ -41,23 +41,27 @@ func maxTime(a, b time.Time) time.Time {
 	return a
 }
 
-func currentScannerFaultIdentity(ctx context.Context, registry scanbase.CodeScannerRegistry, canonical, scannerID string, categories ...api.ScanCategory) string {
+func currentScannerFaultIdentity(ctx context.Context, registry scanbase.CodeScannerRegistry, canonical, scannerID string, categories ...api.ScanCategory) (string, error) {
 	if registry == nil {
-		return ""
+		return "", nil
 	}
 	contract, err := scanbase.SelectedScannerContract(ctx, registry, canonical, scannerID, categories...)
 	if err == nil {
 		if _, fingerprint, manifestErr := scancatalog.ExecutionManifest(contract); manifestErr == nil {
-			return "manifest:" + fingerprint
+			return "manifest:" + fingerprint, nil
 		}
-		return "contract:" + contract.IdentityDigest()
+		return "contract:" + contract.IdentityDigest(), nil
 	}
-	for _, meta := range scanbase.ListSelectedScanners(ctx, registry, canonical, categories...) {
+	selected, err := scanbase.ListSelectedScanners(ctx, registry, canonical, categories...)
+	if err != nil {
+		return "", err
+	}
+	for _, meta := range selected {
 		if meta.ID == scannerID {
-			return "contract:" + meta.Contract.IdentityDigest()
+			return "contract:" + meta.Contract.IdentityDigest(), nil
 		}
 	}
-	return "unselected:" + strings.TrimSpace(scannerID)
+	return "unselected:" + strings.TrimSpace(scannerID), nil
 }
 
 func scannerFaultCleared(row scanbase.SeriesRow, currentIdentity string) bool {
@@ -92,9 +96,12 @@ func markUnavailableDispatch(ctx context.Context, c *Service, claimed scanbase.S
 	row.ConsecutiveFailures = 0
 	row.UnavailableReason = fault.Reason
 	row.UnavailableDetail = fault.Error()
-	row.UnavailableContractIdentity = currentScannerFaultIdentity(ctx, c.Registry, row.CanonicalPath, row.ScannerID, row.Categories...)
-	row.UpdatedAt = nowUTC(c)
-	if err := c.series.UpsertSeries(ctx, *row); err != nil {
+	// Without an identity the fault lasts until the scanner is runnable.
+	row.UnavailableContractIdentity, err = currentScannerFaultIdentity(ctx, c.Registry, row.CanonicalPath, row.ScannerID, row.Categories...)
+	if err != nil {
+		slog.WarnContext(ctx, "read scanner identity for unavailable mark", "scanner_id", row.ScannerID, "error", err)
+	}
+	if err := (seriesPlanner{c: c}).storeLocked(ctx, row); err != nil {
 		slog.WarnContext(ctx, "mark scan series unavailable", "scanner_id", row.ScannerID, "error", err)
 	}
 }
@@ -103,19 +110,13 @@ func refreshAvailabilityLocked(ctx context.Context, c *Service, row *scanbase.Se
 	if row == nil || !row.Unavailable() {
 		return false, nil
 	}
-	currentIdentity := currentScannerFaultIdentity(ctx, c.Registry, row.CanonicalPath, row.ScannerID, row.Categories...)
-	if !scannerFaultCleared(*row, currentIdentity) {
-		return false, nil
+	currentIdentity, err := currentScannerFaultIdentity(ctx, c.Registry, row.CanonicalPath, row.ScannerID, row.Categories...)
+	if err != nil || !scannerFaultCleared(*row, currentIdentity) {
+		return false, err
 	}
-	now := nowUTC(c)
 	row.ClearUnavailable()
 	row.ConsecutiveFailures = 0
-	planner := seriesPlanner{c: c}
-	if !planner.oweBaseline(row, now) && row.WantsDispatch() {
-		planner.arm(row, now, 0)
-	}
-	row.UpdatedAt = now
-	if err := c.series.UpsertSeries(ctx, *row); err != nil {
+	if err := (seriesPlanner{c: c}).storeLocked(ctx, row); err != nil {
 		return false, err
 	}
 	return true, nil
