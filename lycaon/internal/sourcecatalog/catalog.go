@@ -30,9 +30,10 @@ const detachedRefreshMaxWait = 30 * time.Second
 // without settling a current generation.
 var ErrRefreshUnresolved = errors.New("source catalog refresh unresolved")
 
+// buildAttempt is one build. err holds its failure once done is closed.
 type buildAttempt struct {
-	done          chan struct{}
-	unresolvedErr error
+	done chan struct{}
+	err  error
 }
 
 type record struct {
@@ -61,11 +62,11 @@ type record struct {
 
 // settle ends the record's build. The build context carries its caller's
 // values, such as an HTTP request and the host serving it; the record outlives both.
-func (r *record) settle(unresolvedErr error) {
+func (r *record) settle(err error) {
 	r.building = false
 	r.cancel()
 	r.cancel = nil
-	r.attempt.unresolvedErr = unresolvedErr
+	r.attempt.err = err
 	close(r.attempt.done)
 }
 

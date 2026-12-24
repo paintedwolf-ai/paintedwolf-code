@@ -3,7 +3,6 @@ package survey
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -40,7 +39,7 @@ type sourceInventory struct {
 	base string
 	// rebased marks a scoped generation whose paths start at base.
 	rebased bool
-	// stale marks the last complete generation served while a newer one builds.
+	// stale marks a complete generation that is not settled; the disk completes it.
 	stale bool
 	// live is used when no complete generation can answer this scope yet.
 	live bool
@@ -253,7 +252,7 @@ func snapshotInventory(
 	scope sourceInventory,
 ) (sourceInventory, error) {
 	roots := []sourcecatalog.Root{root}
-	snapshot, fresh, err := catalog.ObserveWithin(ctx, projectID, roots, safecmd.SurveyCatalogJoin)
+	snapshot, settled, err := catalog.ObserveWithin(ctx, projectID, roots, safecmd.SurveyCatalogJoin)
 	if err != nil {
 		if ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, sourcecatalog.ErrRefreshUnresolved)) {
 			// Serve the last complete generation as stale under continuous write churn.
@@ -266,14 +265,7 @@ func snapshotInventory(
 		}
 		return sourceInventory{}, err
 	}
-	if snapshot.State != sourcecatalog.StateReady {
-		current := catalog.Current(ctx, projectID, roots)
-		if current.State == sourcecatalog.StateReady {
-			return reportedInventory(scope, current, true), nil
-		}
-		return sourceInventory{}, fmt.Errorf("source catalog state %q", snapshot.State)
-	}
-	return reportedInventory(scope, snapshot, !fresh), nil
+	return reportedInventory(scope, snapshot, !settled), nil
 }
 
 func reportedInventory(scope sourceInventory, snapshot sourcecatalog.Snapshot, stale bool) sourceInventory {
