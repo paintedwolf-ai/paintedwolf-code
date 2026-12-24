@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/native/search"
 )
 
 // oracleAnswer is all that a run gives its caller. A long output is known by
@@ -174,9 +175,7 @@ func oracleShellQuote(s string) string {
 // list of accepted differences states our answer and the reason, and an entry
 // that is no longer true fails like any other wrong answer.
 func TestUpstreamOracleDifferentialReplay(t *testing.T) {
-	// No installed program can answer in place of ours.
-	t.Setenv("PATH", "")
-
+	t.Parallel()
 	suite, err := programtest.LoadUpstreamOracles()
 	testutil.FailErr(t, "load reference runs", err)
 	groups, err := programtest.LoadAcceptedDifferences()
@@ -194,27 +193,57 @@ func TestUpstreamOracleDifferentialReplay(t *testing.T) {
 		}
 	}
 
-	workspace := newOracleWorkspace(t, suite.ReplayEnv)
+	var runs []programtest.UpstreamOracleCase
 	for _, run := range suite.Oracles {
 		if run.Interactive() {
 			continue
 		}
-		reference := recordedOracleAnswer(t, run)
-		want := reference
+		runs = append(runs, run)
 		if difference, ok := accepted[run.ID]; ok {
-			want = reference.withDifference(t, run, difference)
-			if want == reference {
+			if reference := recordedOracleAnswer(t, run); reference.withDifference(t, run, difference) == reference {
 				t.Errorf("%s: the accepted difference equals the reference", run.ID)
 			}
-			delete(accepted, run.ID)
-		}
-		outcome := workspace.run(t, run)
-		if got := hostOracleAnswer(outcome); got != want {
-			t.Errorf("%s: %s %q\n got %+v\nwant %+v\nas an accepted difference: %s", run.ID, run.Command, run.Argv, got, want, describeOracleDifference(t, run, reference, outcome))
 		}
 	}
 	for id := range accepted {
-		t.Errorf("%s: accepted difference of a run that is not replayed", id)
+		if !slices.ContainsFunc(runs, func(run programtest.UpstreamOracleCase) bool { return run.ID == id }) {
+			t.Errorf("%s: accepted difference of a run that is not replayed", id)
+		}
+	}
+
+	// Runs share a workspace, so each group has its own.
+	for group := range slices.Chunk(runs, len(runs)/8+1) {
+		t.Run(group[0].ID, func(t *testing.T) {
+			t.Parallel()
+			workspace := newOracleWorkspace(t, suite.ReplayEnv)
+			for _, run := range group {
+				reference := recordedOracleAnswer(t, run)
+				want := reference
+				if difference, ok := accepted[run.ID]; ok {
+					want = reference.withDifference(t, run, difference)
+				}
+				outcome := workspace.run(t, run)
+				if got := hostOracleAnswer(outcome); got != want {
+					t.Errorf("%s: %s %q\n got %+v\nwant %+v\nas an accepted difference: %s", run.ID, run.Command, run.Argv, got, want, describeOracleDifference(t, run, reference, outcome))
+				}
+			}
+		})
+	}
+}
+
+// No installed program answers in place of ours.
+func TestSearchCommandsNeedNothingOnPath(t *testing.T) {
+	t.Setenv("PATH", "")
+	env, _ := newIndexedPipelineEnv(t, search.PlanModeAuto, 0, nil)
+	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(env.Dir, "crossbar.go"), []byte("package p\n\nfunc Crossbar() {}\n"), 0o600))
+	for program, want := range map[string]string{
+		"rg --files | fzf -f crsbr":                     "crossbar.go\n",
+		"find . -name '*.go'":                           "./crossbar.go\n",
+		"readtags --project-tags -F '$name' - Crossbar": "Crossbar",
+	} {
+		if out := runOracleScript(t, env, program); out.Status != 0 || out.Stdout != want {
+			t.Errorf("%s: status %d, output %q, error %q", program, out.Status, out.Stdout, out.Stderr)
+		}
 	}
 }
 
@@ -240,6 +269,7 @@ func describeOracleDifference(t *testing.T, run programtest.UpstreamOracleCase, 
 }
 
 func TestUpstreamOracleOptionFileSemantics(t *testing.T) {
+	t.Parallel()
 	suite, err := programtest.LoadUpstreamOracles()
 	if err != nil {
 		t.Fatalf("LoadUpstreamOracles: %v", err)
