@@ -81,13 +81,6 @@ func TestLastingFailureStartsOneAnalysisPerChange(t *testing.T) {
 					t.Fatalf("%s: %d analyses, want %d", step, got, want)
 				}
 			}
-			gone, cancel := context.WithCancel(t.Context())
-			cancel()
-			_, err := p.Brief(gone, dir)
-			testutil.FailErr(t, "read summary for a canceled caller", err)
-			if p.Epoch() != 0 {
-				t.Fatal("a canceled caller started an analysis")
-			}
 			readers("unread", 1)
 			p.Changed(t.Context(), dir)
 			testutil.FailErr(t, "wait for the analysis", p.Wait(t.Context()))
@@ -95,6 +88,23 @@ func TestLastingFailureStartsOneAnalysisPerChange(t *testing.T) {
 			registry = nil
 			readers("read again", 3)
 		})
+	}
+}
+
+// A canceled caller learned nothing about the index.
+func TestCanceledReaderStartsNoAnalysis(t *testing.T) {
+	p := newProviderWithAnalyze(func(context.Context, string) (*Brief, error) { return &Brief{}, nil })
+	t.Cleanup(func() { _ = p.Close() })
+	p.catalog = generationIndex(2)
+	p.resolveCatalogRoot = func(context.Context, string) (CatalogRoot, bool, error) {
+		return CatalogRoot{ProjectID: "p", RootID: "r"}, true, nil
+	}
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := p.Brief(gone, t.TempDir())
+	testutil.FailErr(t, "read summary for a canceled caller", err)
+	if got := p.Epoch(); got != 0 {
+		t.Fatalf("a canceled caller started %d analyses", got)
 	}
 }
 
