@@ -288,7 +288,7 @@ func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]
 				viewCheckOrd = view.CoveredThroughOrd
 				viewCheckID = view.CoveredThroughID
 				viewCheckSeq = view.SourceSeq
-			} else if effective == view.CoveredThroughOrd {
+			} else if effective > 0 && effective == view.CoveredThroughOrd {
 				base = append(base, view.Messages...)
 				coveredThroughOrd = view.CoveredThroughOrd
 				coveredThroughID = view.CoveredThroughID

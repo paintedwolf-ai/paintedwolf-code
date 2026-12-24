@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -518,5 +519,49 @@ func TestCompactionPendingReadErrorAndMismatchedSummarySafety(t *testing.T) {
 	if !ok || published.Generation != 4 || published.Continuation == nil ||
 		published.Continuation.SummaryThroughOrd != last.Ord || published.Messages[0].Content != newerSummaryText {
 		t.Fatalf("staged pending overwrote newer compaction content: %+v", published)
+	}
+}
+
+// TestForceCompactPreservesCoverageAcrossCoveredPasses verifies repeated
+// ForceCompact on an already-covered session preserves CoveredThroughOrd and
+// keeps Load->ApplyView and Project strictly ordered without duplicate rows.
+func TestForceCompactPreservesCoverageAcrossCoveredPasses(t *testing.T) {
+	cfg := compaction.DefaultCompactionConfig()
+	dir := t.TempDir()
+	h := openDurableHistoryHarness(t, dir, filepath.Join(dir, "force-covered.db"), t.TempDir(), cfg, true)
+	defer h.close(t)
+
+	sess, canonical := seedMultiPassCompactionSession(t, h, 100)
+	wantCovered := canonical[len(canonical)-1].Ord
+	buildMultiPassReferencesBaseline(t, h, sess.ID, 140)
+
+	view, ok, err := h.store.Compaction.GetCompactionView(t.Context(), sess.ID)
+	testutil.FailErr(t, "read view after multi-pass ForceCompact", err)
+	if !ok || view == nil || view.CoveredThroughOrd != wantCovered {
+		t.Fatalf("CoveredThroughOrd = %v, want %d", view, wantCovered)
+	}
+	openerCount := 0
+	for _, msg := range view.Messages {
+		if msg.ID == canonical[0].ID {
+			openerCount++
+		}
+	}
+	if openerCount > 1 {
+		t.Fatalf("opener %q duplicated %d times in view.Messages", canonical[0].ID, openerCount)
+	}
+
+	reloaded, err := h.store.Sessions.Get(t.Context(), sess.ID)
+	testutil.FailErr(t, "reload session", err)
+	loaded, err := h.svc.Load(t.Context(), reloaded)
+	testutil.FailErr(t, "load after ForceCompact", err)
+	applied := h.svc.ApplyView(t.Context(), reloaded, loaded)
+	projected, err := h.svc.Project(t.Context(), reloaded)
+	testutil.FailErr(t, "project after ForceCompact", err)
+
+	appliedIDs, appliedOrds := assertOrderedPromptProjection(t, "ForceCompact Load->ApplyView", applied)
+	projIDs, projOrds := assertOrderedPromptProjection(t, "ForceCompact Project", projected)
+	if !slices.Equal(appliedIDs, projIDs) || !slices.Equal(appliedOrds, projOrds) {
+		t.Fatalf("ForceCompact Load->ApplyView vs Project mismatch:\n applied=%v (%v)\n project=%v (%v)",
+			appliedIDs, appliedOrds, projIDs, projOrds)
 	}
 }

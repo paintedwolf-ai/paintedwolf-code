@@ -215,14 +215,15 @@ func capturePublicOutcome(t *testing.T, h *durableHistoryHarness, sessionID stri
 	sess, err := h.store.Sessions.Get(ctx, sessionID)
 	testutil.FailErr(t, "reload session for outcome", err)
 	callsBeforeCapture := h.summarizer.synthCalls()
-	_, err = h.svc.Load(ctx, sess)
+	loaded, err := h.svc.Load(ctx, sess)
 	testutil.FailErr(t, "load session for outcome", err)
 	h.svc.Wait()
 	testutil.FailErr(t, "wait after outcome load", h.svc.Runner.WaitContext(ctx))
 	if gotCalls := h.summarizer.synthCalls(); gotCalls != callsBeforeCapture {
 		t.Fatalf("outcome Load scheduled %d unexpected synthesis calls", gotCalls-callsBeforeCapture)
 	}
-	applied, err := h.svc.Project(ctx, sess)
+	applied := h.svc.ApplyView(ctx, sess, loaded)
+	projected, err := h.svc.Project(ctx, sess)
 	testutil.FailErr(t, "project session for outcome", err)
 
 	view, ok, err := h.store.Compaction.GetCompactionView(ctx, sessionID)
@@ -235,34 +236,13 @@ func capturePublicOutcome(t *testing.T, h *durableHistoryHarness, sessionID stri
 		t.Fatalf("continuation sources = %d, exceeds limit %d", len(cont.Sources), cfg.MaxContinuationSources)
 	}
 
-	// Verify ordered canonical tail rows represented once without holes or duplicates.
-	seenIDs := make(map[string]bool, len(applied))
-	summaryCount := 0
-	var tailIDs []string
-	var tailOrds []int64
-	var lastOrd int64
-	for _, msg := range applied {
-		if messageview.IsCompactionSummary(msg.ContentParts) {
-			summaryCount++
-			continue
-		}
-		if msg.ID != "" {
-			if seenIDs[msg.ID] {
-				t.Fatalf("duplicate canonical message %q in public outcome", msg.ID)
-			}
-			seenIDs[msg.ID] = true
-		}
-		if msg.Ord > 0 {
-			if msg.Ord <= lastOrd {
-				t.Fatalf("out-of-order canonical ordinal %d after %d in public outcome", msg.Ord, lastOrd)
-			}
-			lastOrd = msg.Ord
-			tailIDs = append(tailIDs, msg.ID)
-			tailOrds = append(tailOrds, msg.Ord)
-		}
-	}
-	if summaryCount != 1 {
-		t.Fatalf("compaction summary count in public outcome = %d, want 1", summaryCount)
+	// Verify both the production Load->ApplyView path and Project emit ordered
+	// canonical rows represented once with one summary and matching tails.
+	tailIDs, tailOrds := assertOrderedPromptProjection(t, "Load->ApplyView", applied)
+	projIDs, projOrds := assertOrderedPromptProjection(t, "Project", projected)
+	if !slices.Equal(tailIDs, projIDs) || !slices.Equal(tailOrds, projOrds) {
+		t.Fatalf("Load->ApplyView vs Project canonical tail mismatch:\n Load->ApplyView ids=%v ords=%v\n Project         ids=%v ords=%v",
+			tailIDs, tailOrds, projIDs, projOrds)
 	}
 
 	retainedHandles := make(map[string][]string)
@@ -284,6 +264,39 @@ func capturePublicOutcome(t *testing.T, h *durableHistoryHarness, sessionID stri
 		tailMessageIDs:    tailIDs,
 		tailOrdinals:      tailOrds,
 	}
+}
+
+func assertOrderedPromptProjection(t *testing.T, label string, msgs []api.Message) ([]string, []int64) {
+	t.Helper()
+	seenIDs := make(map[string]bool, len(msgs))
+	summaryCount := 0
+	var tailIDs []string
+	var tailOrds []int64
+	var lastOrd int64
+	for _, msg := range msgs {
+		if messageview.IsCompactionSummary(msg.ContentParts) {
+			summaryCount++
+			continue
+		}
+		if msg.ID != "" {
+			if seenIDs[msg.ID] {
+				t.Fatalf("%s: duplicate canonical message %q in public outcome", label, msg.ID)
+			}
+			seenIDs[msg.ID] = true
+		}
+		if msg.Ord > 0 {
+			if msg.Ord <= lastOrd {
+				t.Fatalf("%s: out-of-order canonical ordinal %d after %d in public outcome", label, msg.Ord, lastOrd)
+			}
+			lastOrd = msg.Ord
+			tailIDs = append(tailIDs, msg.ID)
+			tailOrds = append(tailOrds, msg.Ord)
+		}
+	}
+	if summaryCount != 1 {
+		t.Fatalf("%s: compaction summary count = %d, want 1", label, summaryCount)
+	}
+	return tailIDs, tailOrds
 }
 
 func assertEquivalentPublicOutcome(t *testing.T, label string, got, want stagingPublicOutcome) {
@@ -554,6 +567,9 @@ func (f stagingRecoveryFixture) testInterruptAfterStagingNewCanonicalRows(t *tes
 	for pass := 0; pass < f.maxPasses; pass++ {
 		runPassAndWait(t, h.svc, sessID)
 		_, cont, _ := effectiveViewContinuation(t, h.store, sessID)
+		if pass == 0 && cont.SummaryThroughOrd < stagedCont.SummaryThroughOrd {
+			t.Fatalf("pressure append retreated summary watermark: staged %d -> %d", stagedCont.SummaryThroughOrd, cont.SummaryThroughOrd)
+		}
 		if pass > 0 && cont.SummaryThroughOrd <= prevSummary && cont.Reason != messageview.ContinuationReasonSummarized {
 			t.Fatalf("pass %d made no coverage progress: summary %d -> %d reason=%q", pass, prevSummary, cont.SummaryThroughOrd, cont.Reason)
 		}
