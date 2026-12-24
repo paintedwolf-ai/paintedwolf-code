@@ -3,6 +3,7 @@ package workertopology_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 	"testing"
 
@@ -283,5 +284,21 @@ func TestCancelOfARunEndsAWorkerThatWaitsForADecision(t *testing.T) {
 	testutil.FailErr(t, "count decisions", f.sqlDB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM worker_decisions`).Scan(&decisions))
 	if decisions != 0 {
 		t.Errorf("%d decisions are left for a canceled run", decisions)
+	}
+}
+
+// A pack whose run was canceled half way must not store the half it has as the result.
+func TestCanceledRunTakesNoStageResult(t *testing.T) {
+	f := newCanceledRun(t, 1)
+	f.cancel()
+	before, err := f.mgr.Store.Runs.GetScaffoldVars(t.Context(), f.run.ID)
+	testutil.FailErr(t, "read the run", err)
+	if err := f.mgr.Phases.MarkTopologyStageComplete(t.Context(), f.run.ID, orchestration.TopologyBindStagePack, "half a result", ""); err == nil {
+		t.Error("a canceled run took a stage result")
+	}
+	after, err := f.mgr.Store.Runs.GetScaffoldVars(t.Context(), f.run.ID)
+	testutil.FailErr(t, "read the run", err)
+	if !reflect.DeepEqual(before, after) {
+		t.Errorf("the canceled run changed from %v to %v", before, after)
 	}
 }
