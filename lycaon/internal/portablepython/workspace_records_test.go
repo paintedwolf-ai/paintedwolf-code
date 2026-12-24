@@ -186,13 +186,13 @@ func TestWorkspaceRecordsDemoAttachAndTemp(t *testing.T) {
 			Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
 			Databases: DatabaseAccess{Open: func(context.Context, string) (Databases, error) {
 				return Databases{
-					Namespace:   "db",
-					Order:       []string{"records.db", "root.db"},
-					Roots:       map[string]string{"records.db": "records.db", "root.db": "root.db"},
-					Broker:      broker,
-					Budget:      p,
-					Validate:    func(ctx context.Context) error { return ctx.Err() },
-					Refusal:     testGuestRefusal,
+					Namespace: "db",
+					Order:     []string{"records.db", "root.db"},
+					Roots:     map[string]string{"records.db": "records.db", "root.db": "root.db"},
+					Broker:    broker,
+					Budget:    p,
+					Validate:  func(ctx context.Context) error { return ctx.Err() },
+					Refusal:   testGuestRefusal,
 				}, nil
 			}},
 		})
@@ -491,7 +491,7 @@ except sqlite3.DatabaseError as e:
 					}
 					return ctx.Err()
 				},
-				Refusal:     testGuestRefusal,
+				Refusal: testGuestRefusal,
 			}, nil
 		}},
 	})
