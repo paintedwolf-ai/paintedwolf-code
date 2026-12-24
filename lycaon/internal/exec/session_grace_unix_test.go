@@ -4,6 +4,7 @@ package exec
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -182,5 +183,36 @@ func TestStopSparesASessionThatTookOverTheID(t *testing.T) {
 				t.Errorf("the other session got %v", signals.to(other.PID))
 			}
 		})
+	}
+}
+
+// Settling a stop has one end, however many steps it takes: a program that
+// outlived it is reported and not waited for again.
+func TestStopThatRanOutOfTimeIsNotRepeated(t *testing.T) {
+	guard, cmd, child := startStoppable(t, "trap '' TERM\n"+reportPID+"while :; do sleep 30; done\n", "wait")
+	deliver := guard.ops.signalProcess
+	guard.ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
+		if inc == child {
+			return nil
+		}
+		return deliver(inc, sig)
+	}
+	signals := recordSignals(&guard.ops.sessionOps)
+	guard.ops.endLimit = sessionEndPoll
+	guard.ops.afterFunc = func(_ time.Duration, fn func()) func() bool {
+		go fn()
+		return func() bool { return true }
+	}
+	guard.terminate(cmd)
+	_ = guard.wait(cmd)
+	ended := signals.to(child.PID)
+	if !slices.Contains(ended, syscall.SIGKILL) {
+		t.Fatalf("the child got only %v before its command settled", ended)
+	}
+	if err := guard.release(); !errors.Is(err, ErrStopIncomplete) {
+		t.Errorf("the stop reported %v and left process %d running", err, child.PID)
+	}
+	if after := signals.to(child.PID); len(after) != len(ended) {
+		t.Errorf("the child got %v after the end that got it %v", after[len(ended):], ended)
 	}
 }

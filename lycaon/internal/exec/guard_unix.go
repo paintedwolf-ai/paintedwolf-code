@@ -93,8 +93,11 @@ type unixGuard struct {
 	settledCount int
 	// supervisorEnd reads what a supervisor's own end left running.
 	supervisorEnd func() error
-	// sessionLeft is what the last end of the session left running, launchLeft what
-	// the supervisor or the sandbox's own end did.
+	// sessionEnded says that the session was ended. That happens once: programs
+	// that outlived the end's whole time limit do not get another one.
+	sessionEnded bool
+	// sessionLeft is what the end of the session left running, launchLeft what the
+	// supervisor or the sandbox's own end did.
 	sessionLeft, launchLeft error
 	snapshot                []osprocess.Incarnation
 	// snapshotErr says why the last listing of the session is missing.
@@ -238,6 +241,9 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 // rest of its grace, then ends what remains. The kill that closes the grace needs
 // g.mu, so waiting releases it.
 func (g *unixGuard) finishSessionLocked(held bool) {
+	if g.sessionEnded {
+		return
+	}
 	grace := g.ops.newSessionEnd(g.leader.PID, held, g.snapshot)
 	for g.timers.kill != nil && !g.killAttempted && grace.finishing() {
 		g.mu.Unlock()
@@ -253,6 +259,10 @@ func (g *unixGuard) finishSessionLocked(held bool) {
 
 // endSessionLocked kills the rest of the session and reports whether it killed any.
 func (g *unixGuard) endSessionLocked(held bool) bool {
+	if g.sessionEnded {
+		return false
+	}
+	g.sessionEnded = true
 	end := g.ops.newSessionEnd(g.leader.PID, held, g.snapshot)
 	end.unlisted = g.snapshotErr
 	g.sessionLeft = end.run()
