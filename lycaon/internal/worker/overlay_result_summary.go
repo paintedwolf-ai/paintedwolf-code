@@ -66,10 +66,7 @@ type OverlayToolResult struct {
 	ReadyResolutions        []api.WorkerReadyResolution `json:"ready_resolutions,omitempty"`
 	ReadyResolutionsOmitted int                         `json:"ready_resolutions_omitted,omitempty"`
 
-	// Worker and WorkerStoppedWithWorkLeft report when the worker whose result
-	// was landed is stopped with work left (P32).
-	Worker                    string `json:"worker,omitempty"`
-	WorkerStoppedWithWorkLeft bool   `json:"worker_stopped_with_work_left,omitempty"`
+	api.ResultWorkerState
 }
 
 // PromotePathManifestRow is one physical line in promote-spills/<id>.paths.

@@ -12,9 +12,12 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
 	"github.com/lycaon/lycaon/internal/session/execution"
@@ -209,7 +212,14 @@ type noOpObligations struct{}
 func (noOpObligations) HostObligationHeld(context.Context, string) (bool, error) { return false, nil }
 func (noOpObligations) HostObligationHoldKinds(context.Context, string) []string { return nil }
 
-func seedUnaccountedRecoveryResult(t *testing.T, st *store.Repositories, sessionID string) {
+// recoveredOwedResult is a worker's result the session was still owed when the
+// process ended.
+type recoveredOwedResult struct {
+	db  db.Handle
+	job owedresults.Occurrence
+}
+
+func seedOwedRecoveryResult(t *testing.T, st *store.Repositories, sessionID string) recoveredOwedResult {
 	t.Helper()
 	_, err := st.DB().ExecContext(t.Context(), `
 		INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
@@ -220,6 +230,47 @@ func seedUnaccountedRecoveryResult(t *testing.T, st *store.Repositories, session
 		INSERT INTO worker_results(id, worker_job_id, status, result_json, created_at)
 		VALUES('res-rec-1', 'job-rec-1', 'complete', '{}', '2026-12-12T20:48:01Z')`)
 	testutil.FailErr(t, "seed worker_results", err)
+	result := recoveredOwedResult{db: st.DB(), job: owedresults.Occurrence{Kind: owedresults.KindWorkerResult, SourceID: "job-rec-1", Attempt: 1}}
+	tx, err := st.DB().BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin owed result", err)
+	testutil.FailErr(t, "open owed result", owedresults.OpenTx(t.Context(), tx, sessionID, result.job, time.Now().UTC()))
+	testutil.FailErr(t, "commit owed result", tx.Commit())
+	return result
+}
+
+func (r recoveredOwedResult) list(ctx context.Context, sessionID string) ([]loopwake.OwedResult, error) {
+	rows, err := owedresults.Open(ctx, r.db, sessionID)
+	owed := make([]loopwake.OwedResult, 0, len(rows))
+	for _, row := range rows {
+		owed = append(owed, loopwake.OwedResult{Wake: anchor.WorkerTaskFinished, Subject: row.SourceID, EndsWait: true, StartsTurn: row.StartsTurn})
+	}
+	return owed, err
+}
+
+// show closes the row as the message of the started turn does.
+func (r recoveredOwedResult) show(ctx context.Context, sessionID string) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if _, err := owedresults.CloseTx(ctx, tx, sessionID, owedresults.ClosedByOpening, "message", []owedresults.Occurrence{r.job}); err != nil {
+		return errors.Join(err, tx.Rollback())
+	}
+	return tx.Commit()
+}
+
+// recoverOwedTurns restores the waits and then asks for the turns the last
+// process left owed, in the order a start does.
+func recoverOwedTurns(t *testing.T, fresh *loopwake.LoopEngine, r recoveredOwedResult) {
+	t.Helper()
+	awaitDB := &awaitstore.Store{DB: r.db}
+	fresh.Subscriptions.SetWaitStore(awaitDB)
+	testutil.FailErr(t, "RecoverWaitLeases", loopwake.RecoverWaitLeases(t.Context(), fresh.Subscriptions, awaitDB))
+	sessions, err := owedresults.SessionsToAsk(t.Context(), r.db)
+	testutil.FailErr(t, "list sessions owed a turn", err)
+	for _, sessionID := range sessions {
+		fresh.Owed.Ask(t.Context(), sessionID)
+	}
 }
 
 func unaccountedRecoveryReading(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
@@ -239,7 +290,7 @@ func TestFreshLoopRecoveryRetriesTransientLatestTurnStatus(t *testing.T) {
 	st := storetest.New(t, testdbseed.DefaultProjectID)
 	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
-	seedUnaccountedRecoveryResult(t, st, sess.ID)
+	owed := seedOwedRecoveryResult(t, st, sess.ID)
 
 	turnStore := &flakyTurnStatusStore{
 		failCount: 2,
@@ -251,9 +302,7 @@ func TestFreshLoopRecoveryRetriesTransientLatestTurnStatus(t *testing.T) {
 		run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 		vars: map[string]any{},
 	}
-	awaitDB := &awaitstore.Store{DB: st.DB()}
 	fresh := loopwake.NewLoopEngine()
-	fresh.Subscriptions.SetWaitStore(awaitDB)
 	var prompts atomic.Int32
 	fresh.SetDeps(loopwake.LoopDeps{
 		GetSession:           st.Sessions.Get,
@@ -261,9 +310,10 @@ func TestFreshLoopRecoveryRetriesTransientLatestTurnStatus(t *testing.T) {
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		ParentWorkerReading:  unaccountedRecoveryReading,
 		WorkflowSource:       &loopwake.WorkflowDomains{Runs: wf, Approvals: noOpApprovals{}, Obligations: noOpObligations{}},
-		RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+		OwedResults:          owed.list,
+		RunPrompt: func(ctx context.Context, in loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			prompts.Add(1)
-			return &promptresult.Result{}, nil
+			return &promptresult.Result{}, owed.show(ctx, in.SessionID)
 		},
 		LoopWakeSignalDeps: loopwake.LoopWakeSignalDeps{
 			HostTurnBlocked:       journal.HostTurnBlocked,
@@ -271,7 +321,7 @@ func TestFreshLoopRecoveryRetriesTransientLatestTurnStatus(t *testing.T) {
 		},
 	})
 
-	testutil.FailErr(t, "RecoverWaitLeases", loopwake.RecoverWaitLeases(t.Context(), fresh.Subscriptions, awaitDB))
+	recoverOwedTurns(t, fresh, owed)
 	testutil.WaitFor(t, "recovered LatestTurnStatus wakes coordinator once", func() bool {
 		return prompts.Load() == 1
 	})
@@ -281,7 +331,7 @@ func TestFreshLoopRecoveryRetriesTransientBatchLookupThenRefusesClosed(t *testin
 	st := storetest.New(t, testdbseed.DefaultProjectID)
 	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
-	seedUnaccountedRecoveryResult(t, st, sess.ID)
+	owed := seedOwedRecoveryResult(t, st, sess.ID)
 
 	turnStore := &flakyTurnStatusStore{failCount: 0, status: store.TurnStatusComplete}
 	journal := execution.NewJournal(turnStore)
@@ -290,9 +340,7 @@ func TestFreshLoopRecoveryRetriesTransientBatchLookupThenRefusesClosed(t *testin
 		run:      &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 		vars:     map[string]any{"coordinator_batch": map[string]any{"phase": string(batch.PhaseClosed), "seq": 3}},
 	}
-	awaitDB := &awaitstore.Store{DB: st.DB()}
 	fresh := loopwake.NewLoopEngine()
-	fresh.Subscriptions.SetWaitStore(awaitDB)
 	var prompts atomic.Int32
 	fresh.SetDeps(loopwake.LoopDeps{
 		GetSession:           st.Sessions.Get,
@@ -300,9 +348,10 @@ func TestFreshLoopRecoveryRetriesTransientBatchLookupThenRefusesClosed(t *testin
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		ParentWorkerReading:  unaccountedRecoveryReading,
 		WorkflowSource:       &loopwake.WorkflowDomains{Runs: wf, Approvals: noOpApprovals{}, Obligations: noOpObligations{}},
-		RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+		OwedResults:          owed.list,
+		RunPrompt: func(ctx context.Context, in loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			prompts.Add(1)
-			return &promptresult.Result{}, nil
+			return &promptresult.Result{}, owed.show(ctx, in.SessionID)
 		},
 		LoopWakeSignalDeps: loopwake.LoopWakeSignalDeps{
 			HostTurnBlocked:       journal.HostTurnBlocked,
@@ -310,7 +359,7 @@ func TestFreshLoopRecoveryRetriesTransientBatchLookupThenRefusesClosed(t *testin
 		},
 	})
 
-	testutil.FailErr(t, "RecoverWaitLeases", loopwake.RecoverWaitLeases(t.Context(), fresh.Subscriptions, awaitDB))
+	recoverOwedTurns(t, fresh, owed)
 	testutil.WaitFor(t, "retry re-reads closed batch", func() bool {
 		return wf.varsCall.Load() >= 3
 	})
@@ -325,7 +374,7 @@ func TestFreshLoopRecoveryExhaustsPersistentLatestTurnStatusIntoSettleBlocked(t 
 	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 	testutil.FailErr(t, "mark session busy", st.Sessions.SetSessionStatus(t.Context(), sess.ID, api.SessionStatusBusy))
-	seedUnaccountedRecoveryResult(t, st, sess.ID)
+	owed := seedOwedRecoveryResult(t, st, sess.ID)
 
 	hub := events.NewMemoryHub()
 	sub, unsubscribe, err := hub.Subscribe(t.Context(), events.Subscription{
@@ -350,18 +399,17 @@ func TestFreshLoopRecoveryExhaustsPersistentLatestTurnStatusIntoSettleBlocked(t 
 		Turns:           journal,
 	}).Build()
 
-	awaitDB := &awaitstore.Store{DB: st.DB()}
 	fresh := loopwake.NewLoopEngine()
-	fresh.Subscriptions.SetWaitStore(awaitDB)
 	var prompts atomic.Int32
 	fresh.SetDeps(loopwake.LoopDeps{
 		GetSession:           st.Sessions.Get,
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		ParentWorkerReading:  unaccountedRecoveryReading,
-		RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+		OwedResults:          owed.list,
+		RunPrompt: func(ctx context.Context, in loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			prompts.Add(1)
-			return &promptresult.Result{}, nil
+			return &promptresult.Result{}, owed.show(ctx, in.SessionID)
 		},
 		LoopWakeSignalDeps: loopwake.LoopWakeSignalDeps{
 			HostTurnBlocked:         prodDeps.HostTurnBlocked,
@@ -370,7 +418,7 @@ func TestFreshLoopRecoveryExhaustsPersistentLatestTurnStatusIntoSettleBlocked(t 
 		},
 	})
 
-	testutil.FailErr(t, "RecoverWaitLeases", loopwake.RecoverWaitLeases(t.Context(), fresh.Subscriptions, awaitDB))
+	recoverOwedTurns(t, fresh, owed)
 	testutil.WaitFor(t, "persistent failure settles session idle via production OnReadRecoveryExhausted", func() bool {
 		updated, getErr := st.Sessions.Get(t.Context(), sess.ID)
 		return getErr == nil && updated.Status == api.SessionStatusIdle

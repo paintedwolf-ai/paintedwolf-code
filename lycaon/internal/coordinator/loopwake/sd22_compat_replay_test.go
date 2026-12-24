@@ -112,7 +112,13 @@ func TestSD22WaitLeases14CaseCompatibilityReplay(t *testing.T) {
 		}
 	}
 
-	// A busy session keeps the one wake that shows it what it is owed.
+	// openTurn keeps the session's turn open until the test ends.
+	openTurn := func(t *testing.T, loop *LoopEngine, sessionID string) {
+		t.Helper()
+		t.Cleanup(loop.Admission.BeginPromptExecution(ctx, sessionID))
+	}
+
+	// An open turn keeps the one wake that shows the session what it is owed.
 	assertQueuedOwedWake := func(t *testing.T, loop *LoopEngine, rec *wakeRecorder, sessionID string, want OwedResult) {
 		t.Helper()
 		queued := loop.Nudges.sessionPendingQueue(sessionID)
@@ -216,6 +222,7 @@ func TestSD22WaitLeases14CaseCompatibilityReplay(t *testing.T) {
 		if res.Status != "parked" {
 			t.Fatalf("status = %q, want parked", res.Status)
 		}
+		openTurn(t, loop, "s05")
 		owed.finish(t, loop, "s05", finishedWorker("job-race"))
 		if loop.Waits.IsSleeping("s05") {
 			t.Fatal("expected s05 sleep to end on worker completion")
@@ -271,6 +278,7 @@ func TestSD22WaitLeases14CaseCompatibilityReplay(t *testing.T) {
 		if res.Status != "parked" || len(res.Conditions) != 2 || res.Conditions[1].Kind != "overlay_promote_pending" {
 			t.Fatalf("overlay_priority initial res = %+v", res)
 		}
+		openTurn(t, loop, "s07")
 		owed.finish(t, loop, "s07", finishedWorker("job-overlay"))
 		if loop.Waits.IsSleeping("s07") {
 			t.Fatal("expected s07 sleep to end with overlay_promote_pending priority")
@@ -331,6 +339,7 @@ func TestSD22WaitLeases14CaseCompatibilityReplay(t *testing.T) {
 		if res.Status != "parked" {
 			t.Fatalf("status = %q, want parked", res.Status)
 		}
+		openTurn(t, loop, "s10")
 		owed.finish(t, loop, "s10", finishedScan("scan-1"))
 		if loop.Waits.IsSleeping("s10") {
 			t.Fatal("expected s10 to wake on first finishing scan")
@@ -371,6 +380,7 @@ func TestSD22WaitLeases14CaseCompatibilityReplay(t *testing.T) {
 		if res.Status != "parked" {
 			t.Fatalf("status = %q, want parked", res.Status)
 		}
+		openTurn(t, loop, "s12")
 		owed.finish(t, loop, "s12", finishedWorker("job-2-of-worker-alpha"))
 		if loop.Waits.IsSleeping("s12") {
 			t.Fatal("expected s12 to wake when reused worker-alpha finished job-2")
@@ -433,6 +443,7 @@ func TestSD22WaitLeases14CaseCompatibilityReplay(t *testing.T) {
 		if !loop2.Waits.IsSleeping("s14") {
 			t.Fatal("expected s14 to be sleeping after RecoverWaitLeases")
 		}
+		openTurn(t, loop2, "s14")
 		owed.finish(t, loop2, "s14", finishedWorker("job-after-restart"))
 		if loop2.Waits.IsSleeping("s14") {
 			t.Fatal("expected recovered s14 sleep to end on worker completion")
