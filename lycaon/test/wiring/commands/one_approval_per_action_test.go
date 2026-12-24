@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
@@ -81,14 +82,16 @@ func TestOneActionAsksOnce(t *testing.T) {
 				s := p.withClientAt(t, folder, model, wire.CreateSessionRequest{}, "")
 				s.h.SeedProgress(t, t.Context(), s.session)
 				plans := allowEveryCard(t, s)
-				for i, plan := range plans {
-					targets, _ := json.Marshal(plan.Subject.Targets)
-					paths, _ := json.Marshal(plan.PathSubjects)
-					t.Logf("card %d: reasons %v, command %q, targets %s, paths %s, %d changes, detection %+v", i+1, plan.Reasons,
-						plan.Presentation.Command, targets, paths, len(plan.Presentation.FileChanges), plan.Presentation.Detection)
+				shown, err := json.Marshal(plans)
+				testutil.FailErr(t, "read the approvals", err)
+				for _, rel := range []string{protected, second} {
+					body, err := os.ReadFile(filepath.Join(home, rel))
+					if (err != nil || string(body) != "alpha\n") && !strings.Contains(string(shown), rel) {
+						t.Errorf("%s changed and no approval named it", rel)
+					}
 				}
 				if len(plans) != action.cards {
-					t.Errorf("%d approvals, want %d", len(plans), action.cards)
+					t.Errorf("%d approvals, want %d: %s", len(plans), action.cards, shown)
 				}
 			})
 		}
