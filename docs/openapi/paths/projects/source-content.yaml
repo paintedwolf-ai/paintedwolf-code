@@ -765,8 +765,10 @@ paths:
       description: |
         Moves one file or folder to a new root-relative path under the same
         attached root. Missing parent folders on the destination are created.
-        An occupied destination returns 409 source_already_exists. A path that
-        exists only under a different root returns 400 source_cross_root.
+        An occupied destination returns 409 source_already_exists. A destination
+        without a file whose document holds unsaved text returns 409
+        source_has_unsaved_text. A path that exists only under a different root
+        returns 400 source_cross_root.
         Engine and VCS metadata paths and the root itself are refused.
       parameters:
       - $ref: ../../components/parameters.yaml#/components/parameters/ProjectId
@@ -816,7 +818,7 @@ paths:
               schema:
                 $ref: ../../components/schemas/common.yaml#/components/schemas/Error
         '409':
-          description: Destination path already exists
+          description: Destination path already exists or holds unsaved text
           content:
             application/json:
               schema:
