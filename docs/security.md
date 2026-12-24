@@ -147,15 +147,7 @@ Destination, filesystem and tool authority are separate. One grant store holds e
 
 ### Public package registries
 
-[`package-registries.yaml`](../lycaon/config/packs/painted-wolf/security/host/package-registries.yaml) lists hosts anyone may read and only publishers may write; general-purpose sites never belong. Reaching one downloads code, so it is quiet only for a launch the host recognized.
-
-| Launch | Light and Balanced | Strict |
-|---|---|---|
-| A package action, such as `npx vite` | the package card, then its [own boundary](#newly-downloaded-package-code) | the same |
-| Work that restores or builds what the project names, such as `npm ci` | quiet for that tool's registries, until credential-class content enters the chat | first contact asks |
-| Anything else: another program, a script, a Makefile, a shell in a terminal | asks | asks |
-
-The decision rests on the registry's host name and the launch the connection belongs to, not on how the command was written. The [catalog](../lycaon/config/packs/painted-wolf/security/host/package-execution-managers.yaml) of dependency work only makes a launch quieter; a command it lacks leads to a question. The question has the usual destination scopes. Allowing it does not close the project's secret files to the packages, as the package boundary does. A package that is already in the tool's cache starts without contacting a registry and so without this question.
+[`package-registries.yaml`](../lycaon/config/packs/painted-wolf/security/host/package-registries.yaml) lists hosts anyone may read and only publishers may write; general-purpose sites never belong. A launch reaches one without a question only as a [package action](#newly-downloaded-package-code) or, below Strict, as listed work that restores what the project already names, such as `npm ci`. That ends when credential-class content enters the chat, because a tunnel's payload is not screened. Any other launch asks at every posture, however it was written. Allowing it does not close the project's secret files to the packages. A cached package starts without a contact and so without this question.
 
 <a id="loopback-connect-grant"></a>
 
