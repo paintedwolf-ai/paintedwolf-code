@@ -264,7 +264,7 @@ func TestAuthorizeWriteCoordinationDenyAndSessionVsWorkerOwnership(t *testing.T)
 			Operations: []WriteOperation{
 				{
 					ID:            "workers.start",
-					Owner:         []WriteOwnerRule{{Role: OwnerCoordinatorWorkers}},
+					Owner:         []WriteOwnerRule{{Role: OwnerCoordinatorSession}},
 					Forms:         []WriteFormSpec{{Kind: WriteFormInsert}},
 					Settles:       SettleCommit,
 					Service:       "github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append",
