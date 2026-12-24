@@ -78,10 +78,10 @@ func (l *BranchLease) Release() {
 	l.release = nil
 }
 
-// CheckpointBranchRebuilder reconstructs a tree from its worker's retained checkpoint, and
-// reports false when no checkpoint applies.
+// CheckpointBranchRebuilder reconstructs a tree from its retained checkpoint, and reports false
+// when no checkpoint applies. The branch is named by its job, or by the lane it is.
 type CheckpointBranchRebuilder interface {
-	RebuildRecoveredBranch(ctx context.Context, root, jobID string) (bool, error)
+	RebuildRecoveredBranch(ctx context.Context, root, branch string) (bool, error)
 }
 
 // EvictBranch applies the workspace recovery rules before reclaiming a sealed tree.
@@ -137,7 +137,7 @@ func ensureWorkerBranch(ctx context.Context, task *api.WorkerTask, ws WorkerWork
 			release()
 			return nil, BranchEnsureReport{}, fmt.Errorf("clear checkpoint mark before rebuild %s: %w", task.ID, err)
 		}
-		rebuilt, err := rebuilder.RebuildRecoveredBranch(ctx, root, task.ID)
+		rebuilt, err := rebuilder.RebuildRecoveredBranch(ctx, root, branchName(root))
 		if err != nil {
 			release()
 			return nil, BranchEnsureReport{}, fmt.Errorf("rebuild worker branch %s from checkpoint: %w", task.ID, err)
@@ -244,8 +244,8 @@ type BranchJob struct {
 	// Branch names the job's branch directory: the job's own, or the lane
 	// of the worker whose round it ran.
 	Branch string
-	// Sealed reports a completed overlay whose changes are on record, so its
-	// tree can be reclaimed and rebuilt.
+	// Sealed reports an ended round whose undecided changes are on record, so
+	// its tree can be reclaimed and rebuilt.
 	Sealed bool
 }
 
@@ -255,7 +255,7 @@ func branchHasPublishedCheckpoint(branchRoot string) bool {
 }
 
 func branchJobSealed(status api.WorkerStatus, mergeStatus api.WorkerMergeStatus, overlayPath, branchRoot string) bool {
-	if status != api.WorkerStatusComplete || (strings.TrimSpace(overlayPath) == "" && !branchHasPublishedCheckpoint(branchRoot)) {
+	if !status.IsTerminal() || (strings.TrimSpace(overlayPath) == "" && !branchHasPublishedCheckpoint(branchRoot)) {
 		return false
 	}
 	switch mergeStatus {
