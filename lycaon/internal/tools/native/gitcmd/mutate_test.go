@@ -2,6 +2,7 @@ package gitcmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -453,6 +455,30 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 			dropped := len(actions) == 2 && actions[0] == "apply" && actions[1] == "drop"
 			if dropped != tc.wantPopDrops {
 				t.Fatalf("pop actions = %v, wantPopDrops=%v", actions, tc.wantPopDrops)
+			}
+		})
+	}
+}
+
+// A change that stands is never reported as failed because its record did.
+func TestAnUnrecordedChangeIsStillReportedAsMade(t *testing.T) {
+	t.Parallel()
+	for name, words := range map[string][]string{
+		"commit":   {"git", "commit", "-m", "Work", "--", "a.txt"},
+		"add":      {"git", "add", "new.txt"},
+		"restore":  {"git", "restore", "a.txt"},
+		"worktree": {"git", "worktree", "add", "-b", "side", "side"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			ctx := gitstate.WithMutationObserver(t.Context(), func(context.Context, string, []string) (func(context.Context) error, error) {
+				return func(context.Context) error { return errors.New("no history") }, nil
+			})
+			made := h.execUnder(ctx, words...)
+			testutil.FailErr(t, "run", made.err)
+			if made.result.Status != 0 || made.result.EffectCertainty != toolcontract.EffectCompleted || made.stderr == "" {
+				t.Fatalf("result %+v, stderr %q", made.result, made.stderr)
 			}
 		})
 	}

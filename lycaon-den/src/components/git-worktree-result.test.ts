@@ -61,6 +61,18 @@ describe("worktree merge outcomes", () => {
           landed: false,
           base_branch: "main",
           commits: 0,
+          reason: "merge_failed",
+          conflicts: [],
+        },
+        branch,
+      ).sentence,
+    ).toMatch(/nothing was merged/);
+    expect(
+      formatWorktreeLandResult(
+        {
+          landed: false,
+          base_branch: "main",
+          commits: 0,
           reason: "base_branch_missing",
           conflicts: [],
         },

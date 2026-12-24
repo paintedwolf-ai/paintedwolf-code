@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
 
 func initWorktreeRepo(t *testing.T) (mgr *Manager, dir string) {
@@ -85,7 +86,7 @@ func TestAddListRemoveWorktreeRoundTrip(t *testing.T) {
 	}
 }
 
-func TestRepoConfigFingerprintUnchangedAcrossVerbs(t *testing.T) {
+func TestWorktreeChangesLeaveRepositoryConfigAlone(t *testing.T) {
 	t.Parallel()
 	runFrom := func(t *testing.T, useLinked bool) {
 		t.Helper()
@@ -101,19 +102,17 @@ func TestRepoConfigFingerprintUnchangedAcrossVerbs(t *testing.T) {
 			checkout = linked
 		}
 
-		before, err := mgr.RepoConfigFingerprint(ctx, checkout)
-		testutil.FailErr(t, "fingerprint before", err)
+		before := gittest.Run(t, checkout, "config", "--local", "--list")
 		if before == "" {
-			t.Fatal("empty fingerprint")
+			t.Fatal("read no configuration")
 		}
 
 		wt := filepath.Join(worktreeParent(t), "sess-fp")
 		branch := "session/fp-topic"
 		testutil.FailErr(t, "add", mgr.AddWorktree(ctx, dir, wt, branch, base))
-		afterAdd, err := mgr.RepoConfigFingerprint(ctx, checkout)
-		testutil.FailErr(t, "fingerprint after add", err)
+		afterAdd := gittest.Run(t, checkout, "config", "--local", "--list")
 		if afterAdd != before {
-			t.Fatalf("fingerprint changed after add: %q vs %q", before, afterAdd)
+			t.Fatalf("configuration changed after add: %q vs %q", before, afterAdd)
 		}
 
 		testutil.FailErr(t, "write on branch", os.WriteFile(filepath.Join(wt, "b.txt"), []byte("two\n"), 0o644))
@@ -121,20 +120,18 @@ func TestRepoConfigFingerprintUnchangedAcrossVerbs(t *testing.T) {
 		testutil.FailErr(t, "commit on branch", commitErr2)
 		_, err = mgr.LandWorktree(ctx, WorktreeLandRequest{BaseDir: dir, BaseBranch: base, WorktreePath: wt, Branch: branch})
 		testutil.FailErr(t, "land", err)
-		afterMerge, err := mgr.RepoConfigFingerprint(ctx, checkout)
-		testutil.FailErr(t, "fingerprint after merge", err)
+		afterMerge := gittest.Run(t, checkout, "config", "--local", "--list")
 		if afterMerge != before {
-			t.Fatalf("fingerprint changed after merge: %q vs %q", before, afterMerge)
+			t.Fatalf("configuration changed after merge: %q vs %q", before, afterMerge)
 		}
 
 		wt2 := filepath.Join(worktreeParent(t), "sess-fp-rm")
 		branch2 := "session/fp-rm"
 		testutil.FailErr(t, "add2", mgr.AddWorktree(ctx, dir, wt2, branch2, base))
 		testutil.FailErr(t, "remove", mgr.RemoveWorktree(ctx, dir, wt2))
-		afterRemove, err := mgr.RepoConfigFingerprint(ctx, checkout)
-		testutil.FailErr(t, "fingerprint after remove", err)
+		afterRemove := gittest.Run(t, checkout, "config", "--local", "--list")
 		if afterRemove != before {
-			t.Fatalf("fingerprint changed after remove: %q vs %q", before, afterRemove)
+			t.Fatalf("configuration changed after remove: %q vs %q", before, afterRemove)
 		}
 	}
 

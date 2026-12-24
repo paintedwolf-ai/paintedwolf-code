@@ -1,6 +1,7 @@
 package hostcontracts
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -176,24 +178,20 @@ func TestGitWorktreeBindLeavesConfigUntouched(t *testing.T) {
 	p, err := srv.Sources.Workspace.ProjectRegistry.Get(t.Context(), projectID)
 	testutil.FailErr(t, "project", err)
 	root := project.PrimaryRootPath(p)
-	mgr := git.NewManager()
-	before, err := mgr.RepoConfigFingerprint(t.Context(), root)
-	testutil.FailErr(t, "fingerprint before", err)
+	before := gittest.Run(t, root, "config", "--local", "--list")
 	_, _, view := contractfixture.CreateBoundSession(t, srv, projectID)
-	after, err := mgr.RepoConfigFingerprint(t.Context(), root)
-	testutil.FailErr(t, "fingerprint after", err)
+	after := gittest.Run(t, root, "config", "--local", "--list")
 	if before != after {
-		t.Fatalf("config fingerprint changed: %s -> %s", before, after)
+		t.Fatalf("configuration changed: %s -> %s", before, after)
 	}
 	binding, ok, err := srv.Admin.SessionAdmin.Lifecycle.SessionStore.GetWorktreeBinding(t.Context(), view.SessionID)
 	testutil.FailErr(t, "binding", err)
 	if !ok {
 		t.Fatal("expected binding")
 	}
-	fromWT, err := mgr.RepoConfigFingerprint(t.Context(), binding.WorktreePath)
-	testutil.FailErr(t, "fingerprint worktree", err)
+	fromWT := gittest.Run(t, binding.WorktreePath, "config", "--local", "--list")
 	if fromWT != before {
-		t.Fatalf("linked worktree fingerprint diverged")
+		t.Fatalf("linked worktree configuration differs")
 	}
 }
 
@@ -291,15 +289,13 @@ func TestGitWorktreeLandHappyAndNothingToLand(t *testing.T) {
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(binding.WorktreePath, "landed.txt"), []byte("y\n"), 0o644))
 	contractfixture.RunGitIn(t, binding.WorktreePath, "add", "landed.txt")
 	contractfixture.RunGitIn(t, binding.WorktreePath, "commit", "-m", "land me")
-	beforeFP, err := git.NewManager().RepoConfigFingerprint(t.Context(), binding.Toplevel)
-	testutil.FailErr(t, "fp", err)
+	beforeFP := gittest.Run(t, binding.Toplevel, "config", "--local", "--list")
 	w = contractfixture.LandWorktree(t, srv, sess.ID)
 	testutil.FailErr(t, "decode land", json.Unmarshal(w.Body.Bytes(), &land))
 	if w.Code != http.StatusOK || !land.Landed || land.Commits != 1 {
 		t.Fatalf("status=%d land=%#v body=%s", w.Code, land, w.Body.String())
 	}
-	afterFP, err := git.NewManager().RepoConfigFingerprint(t.Context(), binding.Toplevel)
-	testutil.FailErr(t, "fp after", err)
+	afterFP := gittest.Run(t, binding.Toplevel, "config", "--local", "--list")
 	if beforeFP != afterFP {
 		t.Fatal("config changed on land")
 	}
@@ -417,6 +413,47 @@ func TestGitWorktreeLandRefusalsKeepTheirCodes(t *testing.T) {
 	}
 }
 
+// contextUntilGone ends once a path is gone, like a reader who leaves while a
+// removal finishes.
+type contextUntilGone struct {
+	context.Context
+	stop context.CancelFunc
+	path string
+}
+
+func (c contextUntilGone) look() {
+	if _, err := os.Lstat(c.path); errors.Is(err, os.ErrNotExist) {
+		c.stop()
+	}
+}
+
+func (c contextUntilGone) Done() <-chan struct{} {
+	c.look()
+	return c.Context.Done()
+}
+
+func (c contextUntilGone) Err() error {
+	c.look()
+	return c.Context.Err()
+}
+
+func TestRemovedWorktreeReleasesItsChatWhenTheReaderLeaves(t *testing.T) {
+	srv, _, projectID := contractfixture.NewWorktreeTestServer(t)
+	sess, _, _ := contractfixture.CreateBoundSession(t, srv, projectID)
+	binding, _, err := srv.Admin.SessionAdmin.Lifecycle.SessionStore.GetWorktreeBinding(t.Context(), sess.ID)
+	testutil.FailErr(t, "binding", err)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	req := contractfixture.NewAuthedRequest(http.MethodDelete, contractfixture.WorktreeURL(sess.ID), nil)
+	srv.ServeHTTP(httptest.NewRecorder(), req.WithContext(contextUntilGone{Context: ctx, stop: stop, path: binding.WorktreePath}))
+	if _, err := os.Lstat(binding.WorktreePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the worktree was not removed: %v", err)
+	}
+	if _, bound, err := srv.Admin.SessionAdmin.Lifecycle.SessionStore.GetWorktreeBinding(t.Context(), sess.ID); err != nil || bound {
+		t.Fatalf("the chat is still bound to the removed worktree: %v", err)
+	}
+}
+
 func TestGitWorktreeRemoveHappyDirtyStale(t *testing.T) {
 	srv, _, projectID := contractfixture.NewWorktreeTestServer(t)
 	sess, _, _ := contractfixture.CreateBoundSession(t, srv, projectID)
@@ -434,8 +471,7 @@ func TestGitWorktreeRemoveHappyDirtyStale(t *testing.T) {
 	}
 	testutil.FailErr(t, "clean dirty", os.Remove(filepath.Join(path, "d.txt")))
 
-	beforeFP, err := git.NewManager().RepoConfigFingerprint(t.Context(), binding.Toplevel)
-	testutil.FailErr(t, "fp", err)
+	beforeFP := gittest.Run(t, binding.Toplevel, "config", "--local", "--list")
 	w = contractfixture.RemoveWorktree(t, srv, sess.ID)
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("remove status=%d body=%s", w.Code, w.Body.String())
@@ -451,8 +487,7 @@ func TestGitWorktreeRemoveHappyDirtyStale(t *testing.T) {
 	if ok {
 		t.Fatal("row should be gone")
 	}
-	afterFP, err := git.NewManager().RepoConfigFingerprint(t.Context(), binding.Toplevel)
-	testutil.FailErr(t, "fp after", err)
+	afterFP := gittest.Run(t, binding.Toplevel, "config", "--local", "--list")
 	if beforeFP != afterFP {
 		t.Fatal("config changed on remove")
 	}

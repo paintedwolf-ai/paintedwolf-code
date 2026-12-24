@@ -28,6 +28,21 @@ const (
 	actionSkip     = "skip"
 )
 
+// operationActions are the kinds of operation and what each can be asked to do;
+// the empty action starts it.
+var operationActions = map[string][]string{
+	"checkout":    {"", "detach", "paths"},
+	"merge":       {"", actionContinue, actionAbort},
+	"stash":       {"save", "apply", "drop"},
+	"add":         {""},
+	"stage":       {""},
+	"reset":       {""},
+	"clean":       {""},
+	"cherry-pick": {"", actionContinue, actionAbort, actionSkip},
+	"revert":      {"", actionContinue, actionAbort, actionSkip},
+	"rebase":      {"", actionContinue, actionAbort, actionSkip},
+}
+
 // continuing reports a request that resumes or abandons an interrupted
 // operation of its own kind; only a sequence can skip its current step.
 func (r OperationRequest) continuing() bool {
@@ -175,9 +190,6 @@ func (p *operationPlan) sequence(ctx context.Context, dir string) error {
 		// Resuming commits with the recorded message; no editor runs.
 		p.opts.ExtraConfig = append(p.opts.ExtraConfig, "core.editor=true", "sequence.editor=true")
 		return nil
-	}
-	if r.Action != "" && r.Action != "start" {
-		return operationRefusal("invalid_" + strings.ReplaceAll(kind, "-", "_") + "_action")
 	}
 	refs := r.Refs
 	if len(refs) == 0 && r.Ref != "" {

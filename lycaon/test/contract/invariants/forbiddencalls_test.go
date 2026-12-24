@@ -61,6 +61,40 @@ func TestForbiddenCallsFailClosed(t *testing.T) {
 	}
 }
 
+// Each way to write a change that a stopped request could interrupt is found.
+func TestGitChangesRuleFindsEachInterruptibleChange(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "git-changes-finish-once-begun")
+	header := "package git\n\nimport (\n\t\"context\"\n\t\"github.com/lycaon/lycaon/internal/gitexec\"\n\t\"github.com/lycaon/lycaon/internal/gitlease\"\n\t\"github.com/lycaon/lycaon/internal/gitstate\"\n)\n\n" +
+		"var _, _, _ = gitexec.Run, gitlease.Repository, gitstate.BeginMutation\n\n"
+	tree := map[string]string{
+		"lycaon/internal/gitstate/mutation.go": "package gitstate\n\nimport \"context\"\n\ntype Effect struct{ context.Context }\n\nfunc BeginMutation(ctx context.Context) Effect { return Effect{ctx} }\n\nfunc Rehearse(ctx context.Context) Effect { return Effect{ctx} }\n",
+		"lycaon/internal/gitlease/lease.go":    "package gitlease\n\nimport \"context\"\n\nfunc Repository(context.Context) {}\n\nfunc Path(context.Context) {}\n",
+		"lycaon/internal/gitexec/gitexec.go":   "package gitexec\n\nimport \"context\"\n\nfunc Run(context.Context, string, []string) {}\n\nfunc Change(context.Context, string, []string) {}\n",
+	}
+	rule.Exempt = nil
+	for name, tc := range map[string]struct {
+		body string
+		want invariantstest.Outcome
+	}{
+		"a change through its effect":       {"gitlease.Repository(ctx)\n\teffect := gitstate.BeginMutation(ctx)\n\tgitexec.Change(effect, dir, []string{\"merge\"})\n\tgitexec.Run(effect, dir, []string{\"--literal-pathspecs\", \"status\"})", invariantstest.Passes},
+		"a lease without a change begun":    {"gitlease.Repository(ctx)", invariantstest.Violates},
+		"the request used after it":         {"effect := gitstate.BeginMutation(ctx)\n\t_ = effect\n\tgitexec.Run(ctx, dir, []string{\"status\"})", invariantstest.Violates},
+		"a change run as a read":            {"gitexec.Run(ctx, dir, []string{\"checkout\", \"main\"})", invariantstest.Violates},
+		"a change run as a read, by a name": {"args := append([]string{\"merge\"}, dir)\n\tgitexec.Run(ctx, dir, args)", invariantstest.Violates},
+		"the changing form of a read":       {"gitexec.Run(ctx, dir, []string{\"worktree\", \"remove\", dir})", invariantstest.Violates},
+		"a rehearsal in place of a change":  {"gitexec.Change(gitstate.Rehearse(ctx), dir, []string{\"checkout\"})", invariantstest.Violates},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files := invariantstest.With(tree, map[string]string{
+				"lycaon/internal/git/change.go": header + "func change(ctx context.Context, dir string) {\n\t" + tc.body + "\n}\n",
+			})
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 0)
+		})
+	}
+}
+
 var execStub = "package exec\n\ntype ExecOpts struct {\n\tDir    string\n\tLaunch any\n}\n\n" +
 	"type Prepared struct{}\n\nfunc (Prepared) Start() error { return nil }\nfunc (Prepared) Run() error { return nil }\n" +
 	"func (Prepared) Output() ([]byte, error) { return nil, nil }\nfunc (Prepared) CombinedOutput() ([]byte, error) { return nil, nil }\n" +

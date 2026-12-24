@@ -3,16 +3,22 @@ package git
 import (
 	"context"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
@@ -103,6 +109,21 @@ func conflicted(command, ref string) func(*testing.T, changeScene) {
 	}
 }
 
+// resolved is conflicted with the conflict settled in the file, not yet staged.
+func resolved(command, ref string) func(*testing.T, changeScene) {
+	return func(t *testing.T, s changeScene) {
+		t.Helper()
+		conflicted(command, ref)(t, s)
+		s.write(t, "shared.txt", "both\n")
+	}
+}
+
+func bisectingElsewhere(t *testing.T, s changeScene) {
+	t.Helper()
+	bisecting(t, s)
+	gittest.Run(t, s.repo, "checkout", "--detach", "feature")
+}
+
 func bisecting(t *testing.T, s changeScene) {
 	t.Helper()
 	head, err := ReadHeadSHA(s.repo)
@@ -112,11 +133,26 @@ func bisecting(t *testing.T, s changeScene) {
 		map[string]string{"refs/bisect/bad": head}))
 }
 
-func operate(req OperationRequest) func(context.Context, changeScene) error {
-	return func(ctx context.Context, s changeScene) error {
-		_, err := s.mgr.Operate(ctx, s.repo, req)
-		return err
-	}
+// repositoryChange is one way to change a repository.
+type repositoryChange struct {
+	name    string
+	prepare func(*testing.T, changeScene)
+	run     func(context.Context, changeScene) error
+	// kind and action name the operation, for one that Operate runs.
+	kind, action string
+	// takesBack marks a change that ends by taking itself back.
+	takesBack bool
+	// transfers marks a request that moves objects before its change begins, so
+	// a stop can still fall between the two.
+	transfers bool
+}
+
+func operation(name string, prepare func(*testing.T, changeScene), req OperationRequest) repositoryChange {
+	return repositoryChange{name: "operation: " + name, prepare: prepare, kind: req.Kind, action: req.Action,
+		run: func(ctx context.Context, s changeScene) error {
+			_, err := s.mgr.Operate(ctx, s.repo, req)
+			return err
+		}}
 }
 
 func commit(opts GitCommitOpts) func(context.Context, changeScene) error {
@@ -128,64 +164,74 @@ func commit(opts GitCommitOpts) func(context.Context, changeScene) error {
 }
 
 // repositoryChanges are the operations that change a repository.
-var repositoryChanges = []struct {
-	name    string
-	prepare func(*testing.T, changeScene)
-	run     func(context.Context, changeScene) error
-}{
-	{"commit everything", dirty, commit(GitCommitOpts{})},
-	{"commit chosen files", dirty, commit(GitCommitOpts{Paths: []string{"kept.txt", "new.txt"}})},
-	{"commit staged work", dirty, commit(GitCommitOpts{StagedOnly: true})},
-	{"amend", dirty, commit(GitCommitOpts{Amend: true})},
-	{"amend chosen files", dirty, commit(GitCommitOpts{Amend: true, Paths: []string{"kept.txt"}})},
+var repositoryChanges = []repositoryChange{
+	{name: "commit everything", prepare: dirty, run: commit(GitCommitOpts{})},
+	{name: "commit chosen files", prepare: dirty, run: commit(GitCommitOpts{Paths: []string{"kept.txt", "new.txt"}})},
+	{name: "commit staged work", prepare: dirty, run: commit(GitCommitOpts{StagedOnly: true})},
+	{name: "amend", prepare: dirty, run: commit(GitCommitOpts{Amend: true})},
+	{name: "amend chosen files", prepare: dirty, run: commit(GitCommitOpts{Amend: true, Paths: []string{"kept.txt"}})},
 
-	{"switch branch", nil, func(ctx context.Context, s changeScene) error { return s.mgr.Checkout(ctx, s.repo, "feature") }},
-	{"create branch", dirty, func(ctx context.Context, s changeScene) error { return s.mgr.CreateBranch(ctx, s.repo, "topic") }},
-	{"stash everything", dirty, func(ctx context.Context, s changeScene) error { return s.mgr.Stash(ctx, s.repo, "Work") }},
-	{"discard everything", dirty, func(ctx context.Context, s changeScene) error { return s.mgr.DiscardAll(ctx, s.repo) }},
-	{"pull", behindUpstream, func(ctx context.Context, s changeScene) error { return s.mgr.Pull(ctx, s.repo) }},
-	{"restore files", dirty, func(ctx context.Context, s changeScene) error {
+	{name: "switch branch", run: func(ctx context.Context, s changeScene) error { return s.mgr.Checkout(ctx, s.repo, "feature") }},
+	{name: "create branch", prepare: dirty, run: func(ctx context.Context, s changeScene) error { return s.mgr.CreateBranch(ctx, s.repo, "topic") }},
+	{name: "stash everything", prepare: dirty, run: func(ctx context.Context, s changeScene) error { return s.mgr.Stash(ctx, s.repo, "Work") }},
+	{name: "discard everything", prepare: dirty, run: func(ctx context.Context, s changeScene) error { return s.mgr.DiscardAll(ctx, s.repo) }},
+	{name: "pull", prepare: behindUpstream, transfers: true, run: func(ctx context.Context, s changeScene) error { return s.mgr.Pull(ctx, s.repo) }},
+	{name: "restore reviewed files", prepare: dirty, run: func(ctx context.Context, s changeScene) error {
+		return s.mgr.Restore(ctx, s.repo, GitRestoreOpts{Paths: []string{"shared.txt"}, Source: "HEAD", Staged: true, Worktree: true,
+			Review: func(context.Context, []RestoreFile) error { return nil }})
+	}},
+	{name: "restore files", prepare: dirty, run: func(ctx context.Context, s changeScene) error {
 		return s.mgr.Restore(ctx, s.repo, GitRestoreOpts{Paths: []string{"shared.txt", "kept.txt"}, Source: "HEAD", Staged: true, Worktree: true})
 	}},
 
-	{"operation: checkout", nil, operate(OperationRequest{Kind: "checkout", Branch: "feature"})},
-	{"operation: checkout new branch", dirty, operate(OperationRequest{Kind: "checkout", Branch: "topic", Create: true})},
-	{"operation: checkout detached", nil, operate(OperationRequest{Kind: "checkout", Action: "detach", Ref: "feature"})},
-	{"operation: checkout files", dirty, operate(OperationRequest{Kind: "checkout", Action: "paths", Ref: "feature", Paths: []string{"shared.txt"}})},
-	{"operation: merge", nil, operate(OperationRequest{Kind: "merge", Ref: "feature"})},
-	{"operation: merge with conflicts", nil, operate(OperationRequest{Kind: "merge", Ref: "conflicting"})},
-	{"operation: abandon merge", conflicted("merge", "conflicting"), operate(OperationRequest{Kind: "merge", Action: "abort"})},
-	{"operation: conclude merge", func(t *testing.T, s changeScene) {
-		conflicted("merge", "conflicting")(t, s)
-		s.write(t, "shared.txt", "both\n")
-	}, operate(OperationRequest{Kind: "merge", Action: "continue", Paths: []string{"shared.txt"}})},
-	{"operation: save stash", dirty, operate(OperationRequest{Kind: "stash", Action: "save", Paths: []string{"shared.txt", "kept.txt", "new.txt"}, IncludeUntracked: true})},
-	{"operation: apply stash", stashed, operate(OperationRequest{Kind: "stash", Action: "apply", Ref: "stash@{0}", ReinstateIndex: true})},
-	{"operation: drop stash", stashed, operate(OperationRequest{Kind: "stash", Action: "drop", Ref: "stash@{0}"})},
-	{"operation: add", dirty, operate(OperationRequest{Kind: "add", Paths: []string{"kept.txt", "new.txt"}})},
-	{"operation: stage", dirty, operate(OperationRequest{Kind: "stage", Entries: []IndexEntry{
+	operation("checkout", nil, OperationRequest{Kind: "checkout", Branch: "feature"}),
+	operation("checkout new branch", dirty, OperationRequest{Kind: "checkout", Branch: "topic", Create: true}),
+	operation("checkout detached", nil, OperationRequest{Kind: "checkout", Action: "detach", Ref: "feature"}),
+	operation("checkout files", dirty, OperationRequest{Kind: "checkout", Action: "paths", Ref: "feature", Paths: []string{"shared.txt"}}),
+	operation("merge", nil, OperationRequest{Kind: "merge", Ref: "feature"}),
+	operation("merge with conflicts", nil, OperationRequest{Kind: "merge", Ref: "conflicting"}),
+	operation("abandon merge", conflicted("merge", "conflicting"), OperationRequest{Kind: "merge", Action: "abort"}),
+	operation("conclude merge", resolved("merge", "conflicting"), OperationRequest{Kind: "merge", Action: "continue", Paths: []string{"shared.txt"}}),
+	operation("merge without a commit", nil, OperationRequest{Kind: "merge", Ref: "feature", NoCommit: true, Mode: "no_ff"}),
+	operation("save stash", dirty, OperationRequest{Kind: "stash", Action: "save", Paths: []string{"shared.txt", "kept.txt", "new.txt"}, IncludeUntracked: true}),
+	operation("apply stash", stashed, OperationRequest{Kind: "stash", Action: "apply", Ref: "stash@{0}", ReinstateIndex: true}),
+	operation("drop stash", stashed, OperationRequest{Kind: "stash", Action: "drop", Ref: "stash@{0}"}),
+	operation("add", dirty, OperationRequest{Kind: "add", Paths: []string{"kept.txt", "new.txt"}}),
+	operation("stage", dirty, OperationRequest{Kind: "stage", Entries: []IndexEntry{
 		{Path: "shared.txt", Mode: "100644", Content: []byte("chosen\n")}, {Path: "kept.txt", Remove: true},
-	}})},
-	{"operation: reset", dirty, operate(OperationRequest{Kind: "reset", Mode: "hard", Ref: "HEAD~1"})},
-	{"operation: clean", dirty, operate(OperationRequest{Kind: "clean"})},
-	{"operation: cherry-pick", nil, operate(OperationRequest{Kind: "cherry-pick", Ref: "feature"})},
-	{"operation: revert", nil, operate(OperationRequest{Kind: "revert", Ref: "HEAD"})},
-	{"operation: rebase", nil, operate(OperationRequest{Kind: "rebase", Ref: "feature"})},
+	}}),
+	operation("reset", dirty, OperationRequest{Kind: "reset", Mode: "hard", Ref: "HEAD~1"}),
+	operation("reset files", dirty, OperationRequest{Kind: "reset", Paths: []string{"shared.txt"}}),
+	operation("clean", dirty, OperationRequest{Kind: "clean"}),
+	operation("cherry-pick", nil, OperationRequest{Kind: "cherry-pick", Ref: "feature"}),
+	operation("revert", nil, OperationRequest{Kind: "revert", Ref: "HEAD"}),
+	operation("rebase", nil, OperationRequest{Kind: "rebase", Ref: "feature"}),
 
-	{"land worktree", linked("feature"), land("feature")},
-	{"land worktree with conflicts", linked("conflicting"), land("conflicting")},
-	{"add worktree", nil, func(ctx context.Context, s changeScene) error {
+	operation("continue cherry-pick", resolved("cherry-pick", "conflicting"), OperationRequest{Kind: "cherry-pick", Action: "continue", Paths: []string{"shared.txt"}}),
+	operation("skip cherry-pick", conflicted("cherry-pick", "conflicting"), OperationRequest{Kind: "cherry-pick", Action: "skip"}),
+	operation("abandon cherry-pick", conflicted("cherry-pick", "conflicting"), OperationRequest{Kind: "cherry-pick", Action: "abort"}),
+	operation("continue revert", resolved("revert", "HEAD~1"), OperationRequest{Kind: "revert", Action: "continue", Paths: []string{"shared.txt"}}),
+	operation("skip revert", conflicted("revert", "HEAD~1"), OperationRequest{Kind: "revert", Action: "skip"}),
+	operation("abandon revert", conflicted("revert", "HEAD~1"), OperationRequest{Kind: "revert", Action: "abort"}),
+	operation("continue rebase", resolved("rebase", "conflicting"), OperationRequest{Kind: "rebase", Action: "continue", Paths: []string{"shared.txt"}}),
+	operation("skip rebase", conflicted("rebase", "conflicting"), OperationRequest{Kind: "rebase", Action: "skip"}),
+	operation("abandon rebase", conflicted("rebase", "conflicting"), OperationRequest{Kind: "rebase", Action: "abort"}),
+	operation("end bisect", bisectingElsewhere, OperationRequest{Kind: "checkout", Branch: "main", EndBisect: true}),
+
+	{name: "land worktree", prepare: linked("feature"), run: land("feature")},
+	{name: "land worktree with conflicts", prepare: linked("conflicting"), run: land("conflicting"), takesBack: true},
+	{name: "add worktree", run: func(ctx context.Context, s changeScene) error {
 		return s.mgr.AddWorktree(ctx, s.repo, s.worktree(), "topic", "feature")
 	}},
-	{"remove worktree", linked("feature"), func(ctx context.Context, s changeScene) error {
+	{name: "remove worktree", prepare: linked("feature"), run: func(ctx context.Context, s changeScene) error {
 		return s.mgr.RemoveWorktree(ctx, s.repo, s.worktree())
 	}},
-	{"forget missing worktree", removedCheckout, func(ctx context.Context, s changeScene) error {
+	{name: "forget missing worktree", prepare: removedCheckout, run: func(ctx context.Context, s changeScene) error {
 		return s.mgr.RemoveStaleWorktreeRegistration(ctx, s.repo, s.worktree())
 	}},
-	{"prune worktrees", removedCheckout, func(ctx context.Context, s changeScene) error { return s.mgr.PruneWorktrees(ctx, s.repo) }},
+	{name: "prune worktrees", prepare: removedCheckout, run: func(ctx context.Context, s changeScene) error { return s.mgr.PruneWorktrees(ctx, s.repo) }},
 
-	{"record bisect", nil, func(ctx context.Context, s changeScene) error {
+	{name: "record bisect", run: func(ctx context.Context, s changeScene) error {
 		head, err := ReadHeadSHA(s.repo)
 		if err != nil {
 			return err
@@ -193,16 +239,44 @@ var repositoryChanges = []struct {
 		return WriteBisect(ctx, s.repo, map[string]string{"BISECT_START": "main\n", "BISECT_TERMS": "bad\ngood\n"}, "start\n",
 			map[string]string{"refs/bisect/bad": head, "refs/bisect/good-" + head: head})
 	}},
-	{"clear bisect", bisecting, func(ctx context.Context, s changeScene) error { return ClearBisect(ctx, s.repo) }},
+	{name: "start bisect again", prepare: bisecting, run: func(ctx context.Context, s changeScene) error {
+		return StartBisect(ctx, s.repo, map[string]string{"BISECT_START": "feature\n", "BISECT_TERMS": "new\nold\n"}, "again\n", nil)
+	}},
 
-	{"create repository", nil, func(ctx context.Context, s changeScene) error {
+	{name: "create repository", run: func(ctx context.Context, s changeScene) error {
 		target := filepath.Join(s.root, "created")
 		_, _, err := s.mgr.InitCommand(ctx, s.root, target, nil, nil, io.Discard)
 		return err
 	}},
-	{"clone", nil, func(ctx context.Context, s changeScene) error {
+	{name: "clone", transfers: true, run: func(ctx context.Context, s changeScene) error {
 		return s.mgr.Clone(ctx, s.repo, filepath.Join(s.root, "cloned"))
 	}},
+}
+
+// A commit that fails for any reason leaves the person's selection as it was.
+func TestAFailedCommitKeepsTheSelection(t *testing.T) {
+	t.Parallel()
+	for name, opts := range map[string]GitCommitOpts{
+		"everything":   {},
+		"chosen files": {Paths: []string{"kept.txt", "new.txt"}},
+		"staged work":  {StagedOnly: true},
+		"amend":        {Amend: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newChangeScene(t)
+			dirty(t, s)
+			before := s.state(t)
+			testutil.FailErr(t, "block the branch", os.WriteFile(filepath.Join(s.repo, ".git", "refs", "heads", "main.lock"), nil, 0o644))
+			if err := commit(opts)(t.Context(), s); err == nil {
+				t.Fatal("the commit succeeded with its branch locked")
+			}
+			testutil.FailErr(t, "free the branch", os.Remove(filepath.Join(s.repo, ".git", "refs", "heads", "main.lock")))
+			if got := s.state(t); got != before {
+				t.Fatalf("a failed commit left\n%s\nwant\n%s", got, before)
+			}
+		})
+	}
 }
 
 func land(branch string) func(context.Context, changeScene) error {
@@ -216,40 +290,134 @@ func land(branch string) func(context.Context, changeScene) error {
 // happened completely.
 func TestAStoppedRequestLeavesNoHalfMadeChange(t *testing.T) {
 	t.Parallel()
-	for _, change := range repositoryChanges {
-		t.Run(change.name, func(t *testing.T) {
-			t.Parallel()
-			start := func() changeScene {
-				s := newChangeScene(t)
-				if change.prepare != nil {
-					change.prepare(t, s)
-				}
-				return s
-			}
-			s := start()
-			before := s.state(t)
-			result := change.run(t.Context(), s)
-			completed := s.state(t)
-			if result == nil && before == completed {
-				t.Fatalf("the change had no effect:\n%s", before)
-			}
-			for at := 1; ; at++ {
-				s := start()
-				ctx := stopAtChange(t, s.root, at)
-				err := change.run(ctx, s)
-				got := s.state(t)
-				if !ctx.stopped() {
-					if got != completed {
-						t.Fatalf("an undisturbed request differs (%v):\n%s\nwant\n%s", err, got, completed)
-					}
-					return
-				}
-				if got != before && got != completed {
-					t.Fatalf("stopped at change %d (%v), the repository is\n%s\nneither unchanged\n%s\nnor complete\n%s", at, err, got, before, completed)
-				}
-			}
-		})
+	var begun begunChanges
+	t.Run("operations", func(t *testing.T) {
+		for _, change := range repositoryChanges {
+			t.Run(change.name, func(t *testing.T) {
+				t.Parallel()
+				change.check(t, &begun)
+			})
+		}
+	})
+	// The list above is complete when every function that begins a change, and
+	// every action an operation knows, was run by it.
+	for _, name := range changingFunctions(t) {
+		if !begun.functions[name] {
+			t.Errorf("%s changes a repository and no operation here runs it", name)
+		}
 	}
+	for kind, actions := range operationActions {
+		for _, action := range actions {
+			if !slices.ContainsFunc(repositoryChanges, func(c repositoryChange) bool { return c.kind == kind && c.action == action }) {
+				t.Errorf("operation %q with action %q is not run here", kind, action)
+			}
+		}
+	}
+}
+
+func (c repositoryChange) check(t *testing.T, begun *begunChanges) {
+	start := func() changeScene {
+		s := newChangeScene(t)
+		if c.prepare != nil {
+			c.prepare(t, s)
+		}
+		return s
+	}
+	s := start()
+	before := s.state(t)
+	result := c.run(begun.watch(t.Context()), s)
+	completed := s.state(t)
+	if changed := before != completed; changed == c.takesBack {
+		t.Fatalf("changed the repository: %v (%v)\n%s", changed, result, completed)
+	}
+	stopped := false
+	for at := 1; ; at++ {
+		s := start()
+		ctx := stopAtChange(t, s.root, at)
+		err := c.run(ctx, s)
+		got := s.state(t)
+		if !ctx.stopped() {
+			if got != completed {
+				t.Fatalf("an undisturbed request differs (%v):\n%s\nwant\n%s", err, got, completed)
+			}
+			break
+		}
+		stopped = true
+		if got != before && got != completed {
+			t.Fatalf("stopped at change %d (%v), the repository is\n%s\nneither unchanged\n%s\nnor complete\n%s", at, err, got, before, completed)
+		}
+	}
+	if stopped != c.transfers {
+		t.Fatalf("a stop fell between two changes: %v, want %v", stopped, c.transfers)
+	}
+}
+
+// begunChanges are the functions that began a change.
+type begunChanges struct {
+	mu        sync.Mutex
+	functions map[string]bool
+}
+
+func (b *begunChanges) watch(ctx context.Context) context.Context {
+	return gitstate.WithMutationObserver(ctx, func(context.Context, string, []string) (func(context.Context) error, error) {
+		callers := make([]uintptr, 16)
+		frames := runtime.CallersFrames(callers[:runtime.Callers(1, callers)])
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		for more := true; more; {
+			var frame runtime.Frame
+			frame, more = frames.Next()
+			if _, name, ok := strings.Cut(frame.Function, "internal/git."); ok {
+				if b.functions == nil {
+					b.functions = map[string]bool{}
+				}
+				b.functions[strings.NewReplacer("(*", "", ")", "").Replace(name)] = true
+			}
+		}
+		return func(context.Context) error { return nil }, nil
+	})
+}
+
+// changingFunctions are the functions of this package that begin a change.
+func changingFunctions(t *testing.T) []string {
+	t.Helper()
+	files, err := filepath.Glob("*.go")
+	testutil.FailErr(t, "list sources", err)
+	var names []string
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+		testutil.FailErr(t, "parse "+path, err)
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			ast.Inspect(fn, func(n ast.Node) bool {
+				if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "BeginMutation" {
+					names = append(names, functionName(fn))
+				}
+				return true
+			})
+		}
+	}
+	if len(names) == 0 {
+		t.Fatal("found no function that begins a change")
+	}
+	return names
+}
+
+func functionName(fn *ast.FuncDecl) string {
+	if fn.Recv == nil {
+		return fn.Name.Name
+	}
+	receiver := fn.Recv.List[0].Type
+	if star, ok := receiver.(*ast.StarExpr); ok {
+		receiver = star.X
+	}
+	return receiver.(*ast.Ident).Name + "." + fn.Name.Name
 }
 
 // stoppingContext ends when the files under root have changed for the nth time.

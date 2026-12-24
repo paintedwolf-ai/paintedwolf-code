@@ -37,6 +37,12 @@ export function formatWorktreeLandResult(
         sentence: "The merge conflicts and was not applied. Nothing changed.",
         conflicts: result.conflicts ?? [],
       };
+    case "merge_failed":
+      return {
+        sentence:
+          "Git could not complete the merge, so nothing was merged. Check that Git has your name and email, then merge again.",
+        conflicts: [],
+      };
     case "base_missing":
       return {
         sentence: `Your project folder checkout for ${result.base_branch} is missing.`,

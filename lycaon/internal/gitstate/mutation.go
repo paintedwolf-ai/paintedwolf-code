@@ -2,44 +2,69 @@ package gitstate
 
 import (
 	"context"
-	"errors"
-	"fmt"
+	"log/slog"
 )
 
 // MutationObserver brackets a live Git effect while its repository lease is held.
 // Finishing records observations even when the effect failed.
 type MutationObserver func(context.Context, string, []string) (func(context.Context) error, error)
 
-type mutationObserverKey struct{}
+type (
+	mutationObserverKey struct{}
+	unrecordedKey       struct{}
+)
 
 func WithMutationObserver(ctx context.Context, observer MutationObserver) context.Context {
 	return context.WithValue(ctx, mutationObserverKey{}, observer)
 }
 
+// OnUnrecorded hears of a change that happened while recording it failed. The
+// change stands and is no failure of the operation; the next observation adds
+// it to the history without its author.
+func OnUnrecorded(ctx context.Context, report func(error)) context.Context {
+	return context.WithValue(ctx, unrecordedKey{}, report)
+}
+
+// Effect is the permission to change a repository and the context the change
+// runs with. Only this package makes one, so a changing Git command cannot run
+// under a request by mistake.
+type Effect struct{ lifetime }
+
+type lifetime = context.Context
+
+// Rehearse permits changes to a private copy or index, which nobody misses when
+// the request ends halfway.
+func Rehearse(ctx context.Context) Effect { return Effect{ctx} }
+
 // BeginMutation is the point after which a change to a repository runs to its
 // end. The caller holds the lease and has made every check that can still
-// refuse. A request that ended before this changes nothing. The returned
-// context outlives the request, so replace the request's context with it: a
-// change stopped halfway leaves states Git cannot take back. Each Git command
-// keeps its own time limit.
+// refuse. A request that ended before this changes nothing. The effect outlives
+// the request, so nothing after this uses the request's context: a change
+// stopped halfway leaves states Git cannot take back. Each Git command keeps
+// its own time limit.
 //
-// Defer finish with the caller's error; it records the change in the history.
-func BeginMutation(ctx context.Context, dir string, paths []string) (effect context.Context, finish func(*error), err error) {
+// Defer finish; it records the change in the history.
+func BeginMutation(ctx context.Context, dir string, paths []string) (effect Effect, finish func(), err error) {
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+		return Effect{}, nil, err
 	}
-	effect = context.WithoutCancel(ctx)
+	effect = Effect{context.WithoutCancel(ctx)}
 	observer, ok := ctx.Value(mutationObserverKey{}).(MutationObserver)
 	if !ok {
-		return effect, func(*error) {}, nil
+		return effect, func() {}, nil
 	}
 	record, err := observer(ctx, dir, paths)
 	if err != nil {
-		return nil, nil, err
+		return Effect{}, nil, err
 	}
-	return effect, func(result *error) {
-		if err := record(effect); err != nil {
-			*result = errors.Join(*result, fmt.Errorf("record Git history: %w", err))
+	return effect, func() {
+		err := record(effect)
+		if err == nil {
+			return
+		}
+		slog.WarnContext(effect, "git change is not in the source history", "err", err)
+		if report, ok := ctx.Value(unrecordedKey{}).(func(error)); ok {
+			report(err)
 		}
 	}, nil
 }

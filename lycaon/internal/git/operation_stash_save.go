@@ -6,16 +6,17 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
 
 // A stash is a working-tree commit with HEAD, index, and optional untracked
 // parents. Store that recovery object before cleaning any selected live paths.
-func (p *operationPlan) saveStash(ctx context.Context, dir string, opts gitexec.Opts, headIndex, index operationIndex) ([]byte, error) {
-	head, err := resolveCommit(ctx, dir, "HEAD")
+func (p *operationPlan) saveStash(effect gitstate.Effect, dir string, opts gitexec.Opts, headIndex, index operationIndex) ([]byte, error) {
+	head, err := resolveCommit(effect, dir, "HEAD")
 	if err != nil {
 		return nil, err
 	}
-	indexTree, err := restoreGit(ctx, dir, opts, "write-tree")
+	indexTree, err := restoreGit(effect, dir, opts, "write-tree")
 	if err != nil {
 		return nil, err
 	}
@@ -27,13 +28,13 @@ func (p *operationPlan) saveStash(ctx context.Context, dir string, opts gitexec.
 			working[key] = entry
 		}
 	}
-	if err := publishIndexDelta(ctx, dir, opts, index, working); err != nil {
+	if err := publishIndexDelta(effect, dir, opts, index, working); err != nil {
 		return nil, err
 	}
 	tracked := []string{}
 	for start := 0; start < len(p.request.Paths); start += 32 {
 		paths := p.request.Paths[start:min(start+32, len(p.request.Paths))]
-		selected, err := readOperationIndex(ctx, dir, opts, paths...)
+		selected, err := readOperationIndex(effect, dir, opts, paths...)
 		if err != nil {
 			return nil, err
 		}
@@ -42,18 +43,18 @@ func (p *operationPlan) saveStash(ctx context.Context, dir string, opts gitexec.
 		}
 	}
 	tracked = uniquePaths(tracked)
-	if err := stashPathCommand(ctx, dir, opts, []string{"add", "--update"}, tracked); err != nil {
+	if err := stashPathCommand(effect, dir, opts, []string{"add", "--update"}, tracked); err != nil {
 		return nil, err
 	}
-	workingTree, err := restoreGit(ctx, dir, opts, "write-tree")
+	workingTree, err := restoreGit(effect, dir, opts, "write-tree")
 	if err != nil {
 		return nil, err
 	}
-	untrackedTree, untracked, err := p.stashUntracked(ctx, dir, opts, working)
+	untrackedTree, untracked, err := p.stashUntracked(effect, dir, opts, working)
 	if err != nil {
 		return nil, err
 	}
-	headTree, err := ResolveOptionalObject(ctx, dir, head+"^{tree}")
+	headTree, err := ResolveOptionalObject(effect, dir, head+"^{tree}")
 	if err != nil {
 		return nil, err
 	}
@@ -64,64 +65,64 @@ func (p *operationPlan) saveStash(ctx context.Context, dir string, opts gitexec.
 	if message == "" {
 		message = "Selected changes"
 	}
-	indexCommit, err := stashCommit(ctx, dir, opts, indexTree, "Index: "+message, head)
+	indexCommit, err := stashCommit(effect, dir, opts, indexTree, "Index: "+message, head)
 	if err != nil {
 		return nil, err
 	}
 	parents := []string{head, indexCommit}
 	if len(untracked) > 0 {
-		commit, err := stashCommit(ctx, dir, opts, untrackedTree, "Untracked files: "+message)
+		commit, err := stashCommit(effect, dir, opts, untrackedTree, "Untracked files: "+message)
 		if err != nil {
 			return nil, err
 		}
 		parents = append(parents, commit)
 	}
-	commit, err := stashCommit(ctx, dir, opts, workingTree, message, parents...)
+	commit, err := stashCommit(effect, dir, opts, workingTree, message, parents...)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := restoreGit(ctx, dir, opts, "stash", "store", "-m", message, commit); err != nil {
+	if _, err := changeGit(effect, dir, opts, "stash", "store", "-m", message, commit); err != nil {
 		return nil, err
 	}
 	// Restore against the original scoped index, so newly staged files are
 	// removed too; the caller publishes only this index delta to the live index.
-	if _, err := restoreGit(ctx, dir, opts, "read-tree", strings.TrimSpace(string(indexTree))); err != nil {
+	if _, err := changeGit(effect, dir, opts, "read-tree", strings.TrimSpace(string(indexTree))); err != nil {
 		return nil, err
 	}
-	if err := stashPathCommand(ctx, dir, opts, []string{"restore", "--source=" + head, "--staged", "--worktree"}, tracked); err != nil {
+	if err := stashPathCommand(effect, dir, opts, []string{"restore", "--source=" + head, "--staged", "--worktree"}, tracked); err != nil {
 		return nil, err
 	}
-	return nil, stashPathCommand(ctx, dir, opts, []string{"clean", "--force"}, untracked)
+	return nil, stashPathCommand(effect, dir, opts, []string{"clean", "--force"}, untracked)
 }
 
-func stashCommit(ctx context.Context, dir string, opts gitexec.Opts, tree []byte, message string, parents ...string) (string, error) {
+func stashCommit(effect gitstate.Effect, dir string, opts gitexec.Opts, tree []byte, message string, parents ...string) (string, error) {
 	args := []string{"commit-tree", strings.TrimSpace(string(tree)), "-m", message}
 	for _, parent := range parents {
 		args = append(args, "-p", parent)
 	}
-	out, err := restoreGit(ctx, dir, opts, args...)
+	out, err := changeGit(effect, dir, opts, args...)
 	return strings.TrimSpace(string(out)), err
 }
 
-func stashPathCommand(ctx context.Context, dir string, opts gitexec.Opts, command, paths []string) error {
+func stashPathCommand(effect gitstate.Effect, dir string, opts gitexec.Opts, command, paths []string) error {
 	for start := 0; start < len(paths); start += 32 {
 		args := append([]string{"--literal-pathspecs"}, command...)
 		args = append(args, "--")
 		args = append(args, paths[start:min(start+32, len(paths))]...)
-		if _, err := restoreGit(ctx, dir, opts, args...); err != nil {
+		if _, err := changeGit(effect, dir, opts, args...); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (p *operationPlan) stashUntracked(ctx context.Context, dir string, opts gitexec.Opts, tracked operationIndex) ([]byte, []string, error) {
+func (p *operationPlan) stashUntracked(effect gitstate.Effect, dir string, opts gitexec.Opts, tracked operationIndex) ([]byte, []string, error) {
 	if !p.request.IncludeUntracked {
 		return nil, nil, nil
 	}
 	paths := []string{}
 	args := append([]string{"--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z", "--"}, p.request.Paths...)
-	err := gitexec.RunRecords(ctx, dir, args, p.opts, func(raw []byte) error {
+	err := gitexec.RunRecords(effect, dir, args, p.opts, func(raw []byte) error {
 		path, err := parseRepoPath(raw)
 		if err != nil {
 			return err
@@ -135,12 +136,12 @@ func (p *operationPlan) stashUntracked(ctx context.Context, dir string, opts git
 		return nil, nil, err
 	}
 	opts.IndexFile += ".untracked"
-	if _, err := restoreGit(ctx, dir, opts, "read-tree", "--empty"); err != nil {
+	if _, err := changeGit(effect, dir, opts, "read-tree", "--empty"); err != nil {
 		return nil, nil, err
 	}
-	if err := stashPathCommand(ctx, dir, opts, []string{"add"}, paths); err != nil {
+	if err := stashPathCommand(effect, dir, opts, []string{"add"}, paths); err != nil {
 		return nil, nil, err
 	}
-	tree, err := restoreGit(ctx, dir, opts, "write-tree")
+	tree, err := restoreGit(effect, dir, opts, "write-tree")
 	return tree, paths, err
 }

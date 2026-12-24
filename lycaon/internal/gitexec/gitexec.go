@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitcredential"
 	"github.com/lycaon/lycaon/internal/githelper"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/policycode"
 )
 
@@ -133,6 +134,16 @@ func RunTo(ctx context.Context, projectDir string, args []string, opts Opts, std
 		return nil, -1, fmt.Errorf("git output sink is required")
 	}
 	return productionExecution().run(ctx, projectDir, args, opts, stdout)
+}
+
+// Change is Run for a command that changes a repository.
+func Change(effect gitstate.Effect, projectDir string, args []string, opts Opts) ([]byte, int, error) {
+	return Run(effect, projectDir, args, opts)
+}
+
+// ChangeTo is RunTo for a command that changes a repository.
+func ChangeTo(effect gitstate.Effect, projectDir string, args []string, opts Opts, stdout io.Writer) ([]byte, int, error) {
+	return RunTo(effect, projectDir, args, opts, stdout)
 }
 
 func (e execution) run(ctx context.Context, projectDir string, args []string, opts Opts, stdout io.Writer) ([]byte, int, error) {

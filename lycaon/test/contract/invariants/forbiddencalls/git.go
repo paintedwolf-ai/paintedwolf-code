@@ -3,6 +3,7 @@ package forbiddencalls
 import (
 	"go/ast"
 	"go/token"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -173,38 +174,159 @@ func isNilIdent(expr ast.Expr) bool {
 	return ok && id.Name == "nil"
 }
 
+const (
+	gitstatePkg = "github.com/lycaon/lycaon/internal/gitstate"
+	gitPkg      = "github.com/lycaon/lycaon/internal/git"
+)
+
 var gitChanges = []invariants.Invariant{{
 	// A change that a stopped request could interrupt would leave a state no
-	// one asked for, so whoever leases a repository starts it through the bracket.
-	Name:    "git-changes-finish-once-begun",
-	Anchors: []invariants.Anchor{invariants.Func("internal/gitstate", "BeginMutation"), invariants.Func("internal/gitlease", "Repository")},
+	// one asked for. The compiler asks a changing command for an Effect; this
+	// covers what it cannot see.
+	Name: "git-changes-finish-once-begun",
+	Anchors: []invariants.Anchor{
+		invariants.Func("internal/gitstate", "BeginMutation"), invariants.Func("internal/gitstate", "Rehearse"),
+		invariants.Func("internal/gitlease", "Repository"), invariants.Func("internal/gitexec", "Change"),
+	},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/git:prepareLeasedOperation", Reason: "reads for the review; apply makes the change"},
-		{Key: "internal/git:prepareRestoreReview", Reason: "reads for the review; Restore makes the change"},
-		{Key: "internal/git:gitBranchManager.runRemote", Reason: "transfers stop with the request; fastForward applies what a pull brought"},
+		{Key: "internal/git:prepareRestoreReview", Reason: "reads and prepares files beside the checkout; Restore makes the change"},
+		{Key: "internal/git:prepareOperation", Reason: "rehearses in a private copy of the repository"},
+		{Key: "internal/git:gitBranchManager.PushRef", Reason: "a push changes nothing here and stops with the request"},
+		{Key: "internal/git:Manager.FetchPull", Reason: "a fetch stops with the request; Operate takes what it brought"},
 		{Key: "internal/git:Manager.NetworkCommand", Reason: "transfers stop with the request"},
-		{Key: "internal/git:CloneCommand", Reason: "a stopped clone gives up the folder it claimed"},
-		{Key: "internal/git:gitBranchManager.Clone", Reason: "a stopped clone gives up the folder it claimed"},
+		{Key: "internal/git:CloneCommand", Reason: "a stopped clone says what became of the folder it claimed"},
+		{Key: "internal/git:gitBranchManager.Clone", Reason: "a stopped clone leaves no repository behind"},
 	},
 	Check: func(r *invariants.Run) {
 		lease := []invariants.Identity{
 			{Pkg: "github.com/lycaon/lycaon/internal/gitlease", Name: "Repository"},
 			{Pkg: "github.com/lycaon/lycaon/internal/gitlease", Name: "Path"},
 		}
-		begin := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/gitstate", Name: "BeginMutation"}
+		begin := invariants.Identity{Pkg: gitstatePkg, Name: "BeginMutation"}
+		rehearse := invariants.Identity{Pkg: gitstatePkg, Name: "Rehearse"}
 		for _, f := range r.GoFiles(func(f *invariants.GoFile) bool { return !f.IsTest && f.Dir == "internal/git" }, "internal/git") {
 			f.Funcs(func(fn *ast.FuncDecl) {
-				var leased token.Pos
-				r.RefsTo(f, fn.Body, func(ref invariants.Reference) { leased = ref.Pos }, lease...)
+				var leased, rehearsed token.Pos
 				begins := false
-				r.RefsTo(f, fn.Body, func(invariants.Reference) { begins = true }, begin)
-				if leased.IsValid() && !begins && !r.Exempt(f.Dir+":"+invariants.FuncName(fn)) {
+				r.RefsTo(f, fn.Body, func(ref invariants.Reference) { leased = ref.Pos }, lease...)
+				r.RefsTo(f, fn.Body, func(ref invariants.Reference) { rehearsed = ref.Pos }, rehearse)
+				r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
+					begins = true
+					if pos := requestUsedAfter(fn, ref); pos.IsValid() {
+						r.ReportAt(pos, "uses the request's context after the change has begun; use its effect")
+					}
+				}, begin)
+				exempt := (leased.IsValid() && !begins || rehearsed.IsValid()) && r.Exempt(f.Dir+":"+invariants.FuncName(fn))
+				if leased.IsValid() && !begins && !exempt {
 					r.ReportAt(leased, "leases a repository without beginning its change through gitstate.BeginMutation")
+				}
+				if rehearsed.IsValid() && !exempt {
+					r.ReportAt(rehearsed, "takes a rehearsal's effect; a change to a repository begins through gitstate.BeginMutation")
+				}
+				for door, first := range gitReadDoors {
+					r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
+						call, ok := ref.Node.(*ast.CallExpr)
+						if !ok || len(call.Args) <= first {
+							return
+						}
+						if words := argvWords(fn, call.Args[first:]); len(words) > 0 && !readsOnly(words) {
+							r.ReportAt(ref.Pos, "runs git %s as a read; a change takes its effect through gitexec.Change", words[0])
+						}
+					}, door)
 				}
 			})
 		}
 	},
 }}
+
+// gitReadDoors run a command under any context, by the position of their argv.
+var gitReadDoors = map[invariants.Identity]int{
+	{Pkg: gitexecPkg, Name: "Run"}:        2,
+	{Pkg: gitexecPkg, Name: "RunTo"}:      2,
+	{Pkg: gitexecPkg, Name: "RunRecords"}: 2,
+	{Pkg: gitPkg, Name: "restoreGit"}:     3,
+	{Pkg: gitPkg, Name: "gitPaths"}:       2,
+	{Pkg: gitPkg, Name: "bisectLines"}:    2,
+}
+
+// gitReads are the subcommands that leave a repository as it is, with the word
+// that makes a subcommand one where it has other forms. Transfers are here
+// because they stop with the request.
+var gitReads = map[string][]string{
+	"cat-file": nil, "check-attr": nil, "check-ignore": nil, "check-ref-format": nil, "config": nil, "diff": nil,
+	"diff-index": nil, "diff-tree": nil, "for-each-ref": nil, "log": nil, "ls-files": nil, "ls-tree": nil,
+	"merge-base": nil, "merge-file": nil, "rev-list": nil, "rev-parse": nil, "show": nil, "show-ref": nil,
+	"status": nil, "write-tree": nil,
+	"clone": nil, "fetch": nil, "ls-remote": nil, "push": nil,
+	"branch": {"--show-current"}, "reflog": {"show"}, "symbolic-ref": {"-q", "--quiet"}, "worktree": {"list"},
+}
+
+func readsOnly(words []string) bool {
+	forms, known := gitReads[words[0]]
+	if !known {
+		return false
+	}
+	return forms == nil || slices.ContainsFunc(words[1:], func(word string) bool { return slices.Contains(forms, word) })
+}
+
+// argvWords are the literal words of a command, subcommand first. An argv the
+// function only passes on has none.
+func argvWords(fn *ast.FuncDecl, args []ast.Expr) []string {
+	if id, ok := args[0].(*ast.Ident); ok {
+		args = nil
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			assign, ok := n.(*ast.AssignStmt)
+			if !ok || args != nil || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
+				return true
+			}
+			if name, ok := assign.Lhs[0].(*ast.Ident); ok && name.Name == id.Name {
+				args = assign.Rhs
+			}
+			return true
+		})
+		if args == nil {
+			return nil
+		}
+	}
+	for {
+		call, ok := args[0].(*ast.CallExpr)
+		if !ok || len(call.Args) == 0 {
+			break
+		}
+		args = call.Args
+	}
+	if lit, ok := args[0].(*ast.CompositeLit); ok {
+		args = lit.Elts
+	}
+	var words []string
+	for _, arg := range args {
+		word, ok := invariants.StringLit(arg)
+		if ok && (len(words) > 0 || !strings.HasPrefix(word, "-")) {
+			words = append(words, word)
+		}
+	}
+	return words
+}
+
+// requestUsedAfter finds the context a change was begun with in what follows.
+func requestUsedAfter(fn *ast.FuncDecl, begin invariants.Reference) (used token.Pos) {
+	call, ok := begin.Node.(*ast.CallExpr)
+	if !ok || len(call.Args) == 0 {
+		return begin.Pos
+	}
+	request, ok := call.Args[0].(*ast.Ident)
+	if !ok {
+		return token.NoPos
+	}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && id.Name == request.Name && id.Pos() > call.End() && !used.IsValid() {
+			used = id.Pos()
+		}
+		return true
+	})
+	return used
+}
 
 const gitexecPkg = "github.com/lycaon/lycaon/internal/gitexec"
 

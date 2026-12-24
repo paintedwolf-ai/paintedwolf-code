@@ -34,6 +34,8 @@ type OperationRequest struct {
 	NoCommit bool
 	// Pull records a merge or rebase as the pull it completes.
 	Pull bool
+	// EndBisect ends the bisect session once the checkout it returns to is made.
+	EndBisect bool
 	// Entries are a "stage" operation's exact index changes.
 	Entries []IndexEntry
 	Review  func(context.Context, []RestoreFile) error
@@ -152,8 +154,8 @@ func prepareLeasedOperation(ctx context.Context, repo gitrepo.Repo, req Operatio
 	return prepareOperation(ctx, repo, plan)
 }
 
-func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (result OperationResult, err error) {
-	result = p.result
+func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (OperationResult, error) {
+	result := p.result
 	release, err := gitlease.Repository(ctx, repo.Root)
 	if err != nil {
 		return result, err
@@ -170,21 +172,21 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 	if err := p.validateRefs(ctx, repo.Root); err != nil {
 		return result, err
 	}
-	ctx, finish, err := gitstate.BeginMutation(ctx, repo.Root, result.Paths)
+	effect, finish, err := gitstate.BeginMutation(ctx, repo.Root, result.Paths)
 	if err != nil {
 		return result, err
 	}
-	defer finish(&err)
+	defer finish()
 	result.Attempted = true
-	out, code, runErr := p.run(ctx, repo.Root)
+	out, code, runErr := p.run(effect, repo.Root)
 	result.ExitCode = code
 	result.Diagnostics = string(out)
 	if runErr != nil {
 		result.Diagnostics = runErr.Error() + "\n" + result.Diagnostics
 	}
 	result.AfterObserved = false
-	result.After, err = readRepositoryState(ctx, repo.Root)
-	notifyRepoChange(ctx, repo.Root, repochange.HeadMoved)
+	result.After, err = readRepositoryState(effect, repo.Root)
+	notifyRepoChange(effect, repo.Root, repochange.HeadMoved)
 	if err != nil {
 		return result, fmt.Errorf("effect attempted; final Git state unavailable: %w", err)
 	}
@@ -195,10 +197,13 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 			result.Status = OperationFailed
 			result.Diagnostics += "\nGit state differs from the reviewed result."
 		}
-		if err := p.verifyFiles(ctx, repo.Root); err != nil {
+		if err := p.verifyFiles(effect, repo.Root); err != nil {
 			result.Status = OperationFailed
 			result.Diagnostics += "\n" + err.Error()
 		}
+	}
+	if p.request.EndBisect && result.Status.Succeeded() {
+		return result, clearBisect(effect, repo.Root)
 	}
 	return result, nil
 }

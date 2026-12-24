@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -20,7 +21,7 @@ import (
 
 func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out *meteredOutput, stderr io.Writer, quiet bool, err error) (toolcontract.ProducerResult, error) {
 	if err != nil {
-		return settleGitError(err, stderr, toolcontract.EffectNone)
+		return settleGitError(err, stderr, attemptedEffect(res))
 	}
 	reportObjectFlow(ctx, p, res.Paths)
 	diag := strings.TrimSpace(res.Diagnostics)
@@ -36,7 +37,7 @@ func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out
 	case git.OperationFailed:
 		writeLine(stderr, diag)
 		code := max(res.ExitCode, 1)
-		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
+		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: attemptedEffect(res)}, nil
 	case git.OperationNoOp:
 		if !quiet && diag != "" {
 			writeLine(diagnostics, diag)
@@ -56,6 +57,20 @@ func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out
 	default:
 		return settleMutationError(fmt.Errorf("git operation ended with undeclared status %q", res.Status), toolcontract.EffectUnknown)
 	}
+}
+
+// attemptedEffect is what is known of an operation that did not succeed.
+func attemptedEffect(res git.OperationResult) toolcontract.EffectCertainty {
+	switch {
+	case !res.Attempted:
+		return toolcontract.EffectNone
+	case !res.AfterObserved:
+		return toolcontract.EffectUnknown
+	case res.Status.Succeeded() || !reflect.DeepEqual(res.Before, res.After):
+		return toolcontract.EffectCompleted
+	}
+	// The same refs and index can still stand beside changed files.
+	return toolcontract.EffectUnknown
 }
 
 func settleRestoreError(err error, stderr io.Writer) (toolcontract.ProducerResult, error) {

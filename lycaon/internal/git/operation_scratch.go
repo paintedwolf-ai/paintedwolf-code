@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
 
 var repoConversionConfigCache sync.Map // string -> map[string]string
@@ -90,7 +91,7 @@ func repoConversionConfigCacheKey(repo gitrepo.Repo) string {
 	return hex.EncodeToString(sum.Sum(nil))
 }
 
-func (p *preparedOperation) copyIndex(ctx context.Context, repo gitrepo.Repo, scratch string) error {
+func (p *preparedOperation) copyIndex(effect gitstate.Effect, repo gitrepo.Repo, scratch string) error {
 	if shared, err := filepath.Glob(filepath.Join(repo.GitDir, "sharedindex.*")); err == nil && len(shared) == 0 {
 		return p.copyFile(filepath.Join(repo.GitDir, "index"), filepath.Join(scratch, ".git", "index"))
 	}
@@ -101,18 +102,18 @@ func (p *preparedOperation) copyIndex(ctx context.Context, repo gitrepo.Repo, sc
 	}
 	opts := p.opts
 	opts.IndexFile = tempIndex
-	if _, err := restoreGit(ctx, repo.Root, opts, "update-index", "--no-split-index"); err != nil {
+	if _, err := changeGit(effect, repo.Root, opts, "update-index", "--no-split-index"); err != nil {
 		return err
 	}
 	return p.copyFile(tempIndex, filepath.Join(scratch, ".git", "index"))
 }
 
-func (p *preparedOperation) copyStashes(ctx context.Context, source, scratch string) error {
+func (p *preparedOperation) copyStashes(effect gitstate.Effect, source, scratch string) error {
 	if p.result.Before.Stash == "" {
 		return nil
 	}
 	if err := writeScratchRef(scratch, "refs/stash", p.result.Before.Stash); err != nil {
-		if _, err := restoreGit(ctx, scratch, p.opts, "update-ref", "refs/stash", p.result.Before.Stash); err != nil {
+		if _, err := changeGit(effect, scratch, p.opts, "update-ref", "refs/stash", p.result.Before.Stash); err != nil {
 			return err
 		}
 	}

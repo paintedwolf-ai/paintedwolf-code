@@ -356,7 +356,7 @@ func (m *gitBranchManager) Init(ctx context.Context, projectDir string) error {
 }
 
 // InitCommand runs Git initialization under the path lease and returns its CLI result.
-func (m *gitBranchManager) InitCommand(ctx context.Context, projectDir, target string, config, options []string, stdout io.Writer) (diagnostics []byte, code int, err error) {
+func (m *gitBranchManager) InitCommand(ctx context.Context, projectDir, target string, config, options []string, stdout io.Writer) ([]byte, int, error) {
 	dir, err := absProjectDir(projectDir)
 	if err != nil {
 		return nil, -1, err
@@ -373,11 +373,11 @@ func (m *gitBranchManager) InitCommand(ctx context.Context, projectDir, target s
 		return nil, -1, err
 	}
 	defer release()
-	ctx, finish, err := gitstate.BeginMutation(ctx, leaseDir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, leaseDir, nil)
 	if err != nil {
 		return nil, -1, err
 	}
-	defer finish(&err)
+	defer finish()
 	args := make([]string, 0, len(config)*2+len(options)+2)
 	for _, override := range config {
 		args = append(args, "-c", override)
@@ -387,7 +387,7 @@ func (m *gitBranchManager) InitCommand(ctx context.Context, projectDir, target s
 	if target != "" {
 		args = append(args, target)
 	}
-	return gitexec.RunTo(ctx, dir, args, hermeticOpts(0), stdout)
+	return gitexec.ChangeTo(effect, dir, args, hermeticOpts(0), stdout)
 }
 
 func (m *gitBranchManager) Clone(ctx context.Context, url, destDir string) error {
@@ -429,7 +429,7 @@ func (m *gitBranchManager) Clone(ctx context.Context, url, destDir string) error
 }
 
 // Stash saves the working tree (including untracked files) to a new stash entry.
-func (m *gitBranchManager) Stash(ctx context.Context, projectDir string, message string) (err error) {
+func (m *gitBranchManager) Stash(ctx context.Context, projectDir string, message string) error {
 	dir, err := repositoryProjectDir(projectDir)
 	if err != nil {
 		return err
@@ -442,28 +442,28 @@ func (m *gitBranchManager) Stash(ctx context.Context, projectDir string, message
 	if err := checkLockedVerify(ctx); err != nil {
 		return err
 	}
-	ctx, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
 	if err != nil {
 		return err
 	}
-	defer finish(&err)
+	defer finish()
 	args := []string{"stash", "push", "-u"}
 	if msg := strings.TrimSpace(message); msg != "" {
 		args = append(args, "-m", msg)
 	}
-	out, code, err := gitexec.Run(ctx, dir, args, hermeticOpts(0))
+	out, code, err := gitexec.Change(effect, dir, args, hermeticOpts(0))
 	if err != nil {
 		return err
 	}
 	if code != 0 {
 		return fmt.Errorf("git stash failed: %s", strings.TrimSpace(string(out)))
 	}
-	notifyRepoChange(ctx, dir, repochange.WorktreeChanged)
+	notifyRepoChange(effect, dir, repochange.WorktreeChanged)
 	return nil
 }
 
 // DiscardAll resets tracked files and removes untracked files.
-func (m *gitBranchManager) DiscardAll(ctx context.Context, projectDir string) (err error) {
+func (m *gitBranchManager) DiscardAll(ctx context.Context, projectDir string) error {
 	dir, err := repositoryProjectDir(projectDir)
 	if err != nil {
 		return err
@@ -476,13 +476,18 @@ func (m *gitBranchManager) DiscardAll(ctx context.Context, projectDir string) (e
 	if err := checkLockedVerify(ctx); err != nil {
 		return err
 	}
-	ctx, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	// A HEAD that cannot be read is not an empty repository.
+	head, err := ResolveOptionalObject(ctx, dir, "HEAD^{commit}")
 	if err != nil {
 		return err
 	}
-	defer finish(&err)
-	if head, _ := m.HeadSHA(ctx, dir); head != "" {
-		out, code, err := gitexec.Run(ctx, dir, []string{"reset", "--hard", "HEAD"}, hermeticOpts(0))
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	if head != "" {
+		out, code, err := gitexec.Change(effect, dir, []string{"reset", "--hard", "HEAD"}, hermeticOpts(0))
 		if err != nil {
 			return err
 		}
@@ -490,14 +495,14 @@ func (m *gitBranchManager) DiscardAll(ctx context.Context, projectDir string) (e
 			return fmt.Errorf("git reset failed: %s", strings.TrimSpace(string(out)))
 		}
 	}
-	out, code, err := gitexec.Run(ctx, dir, []string{"clean", "-fd"}, hermeticOpts(0))
+	out, code, err := gitexec.Change(effect, dir, []string{"clean", "-fd"}, hermeticOpts(0))
 	if err != nil {
 		return err
 	}
 	if code != 0 {
 		return fmt.Errorf("git clean failed: %s", strings.TrimSpace(string(out)))
 	}
-	notifyRepoChange(ctx, dir, repochange.WorktreeChanged)
+	notifyRepoChange(effect, dir, repochange.WorktreeChanged)
 	return nil
 }
 
@@ -558,7 +563,7 @@ func remoteOperands(remote, ref string) ([]string, error) {
 }
 
 // Checkout switches the working tree to an existing branch.
-func (m *gitBranchManager) Checkout(ctx context.Context, projectDir string, branch string) (err error) {
+func (m *gitBranchManager) Checkout(ctx context.Context, projectDir string, branch string) error {
 	dir, err := repositoryProjectDir(projectDir)
 	if err != nil {
 		return err
@@ -574,20 +579,20 @@ func (m *gitBranchManager) Checkout(ctx context.Context, projectDir string, bran
 	if err := checkLockedVerify(ctx); err != nil {
 		return err
 	}
-	ctx, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
 	if err != nil {
 		return err
 	}
-	defer finish(&err)
+	defer finish()
 	// The trailing separator forces a branch checkout rather than a path checkout.
-	out, code, err := gitexec.Run(ctx, dir, []string{"checkout", gitargv.EndOfOptions, branch, "--"}, hermeticOpts(0))
+	out, code, err := gitexec.Change(effect, dir, []string{"checkout", gitargv.EndOfOptions, branch, "--"}, hermeticOpts(0))
 	if err != nil {
 		return err
 	}
 	if code != 0 {
 		return fmt.Errorf("git checkout failed: %s", strings.TrimSpace(string(out)))
 	}
-	notifyRepoChange(ctx, dir, repochange.HeadMoved)
+	notifyRepoChange(effect, dir, repochange.HeadMoved)
 	return nil
 }
 
@@ -651,7 +656,7 @@ func (m *gitBranchManager) AheadBehindCounts(ctx context.Context, projectDir str
 }
 
 // CreateBranch creates and checks out a branch.
-func (m *gitBranchManager) CreateBranch(ctx context.Context, projectDir string, branch string) (err error) {
+func (m *gitBranchManager) CreateBranch(ctx context.Context, projectDir string, branch string) error {
 	dir, err := repositoryProjectDir(projectDir)
 	if err != nil {
 		return err
@@ -667,19 +672,19 @@ func (m *gitBranchManager) CreateBranch(ctx context.Context, projectDir string, 
 	if err := checkLockedVerify(ctx); err != nil {
 		return err
 	}
-	ctx, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
 	if err != nil {
 		return err
 	}
-	defer finish(&err)
-	out, code, err := gitexec.Run(ctx, dir, []string{"checkout", "-b", branch, "--"}, hermeticOpts(0))
+	defer finish()
+	out, code, err := gitexec.Change(effect, dir, []string{"checkout", "-b", branch, "--"}, hermeticOpts(0))
 	if err != nil {
 		return err
 	}
 	if code != 0 {
 		return fmt.Errorf("git checkout failed: %s", strings.TrimSpace(string(out)))
 	}
-	notifyRepoChange(ctx, dir, repochange.HeadMoved)
+	notifyRepoChange(effect, dir, repochange.HeadMoved)
 	return nil
 }
 

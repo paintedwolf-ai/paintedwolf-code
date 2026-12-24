@@ -270,6 +270,11 @@ type run struct {
 // exec binds and invokes one git argv the way the umbrella dispatch does.
 func (h *harness) exec(words ...string) run {
 	h.t.Helper()
+	return h.execUnder(h.t.Context(), words...)
+}
+
+func (h *harness) execUnder(ctx context.Context, words ...string) run {
+	h.t.Helper()
 	inv := toolcontract.OperationInvocation{Kind: toolcontract.ProgramChildInvocation, Identity: toolcontract.ExecutionIdentity{ProgramID: "program", NodeID: "n1", ExecutionID: uuid.NewString()},
 		ActorID: "actor", SessionID: "s1", Scope: toolcontract.OperationScope{Kind: toolcontract.ProjectOperationScope, ProjectID: "p1", RootID: "r1"},
 		SourceUnitID: "program", Span: toolcontract.SourceSpan{Line: 1, Column: 1}, CatalogDigest: toolcontract.LanguageCatalogDigest()}
@@ -284,7 +289,7 @@ func (h *harness) exec(words ...string) run {
 		return run{err: err, result: toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, EffectCertainty: toolcontract.EffectNone}}
 	}
 	var stdout, stderr bytes.Buffer
-	result, err := prepared.InvokeOwner(h.t.Context(), h.tc, commandprogram.Streams{Input: io.NopCloser(strings.NewReader(h.stdin)), Output: &stdout, Error: &stderr})
+	result, err := prepared.InvokeOwner(ctx, h.tc, commandprogram.Streams{Input: io.NopCloser(strings.NewReader(h.stdin)), Output: &stdout, Error: &stderr})
 	if invalid := result.Validate(); invalid != nil {
 		h.t.Fatalf("%v produced an invalid result %+v: %v", words, result, invalid)
 	}

@@ -1,6 +1,7 @@
 package gitadmin
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -40,6 +41,9 @@ func (s *Handler) HandleGitWorktreeLand(w http.ResponseWriter, r *http.Request) 
 			switch blocked.Reason {
 			case "worktree_stale":
 				s.responses.Fail(w, wire.ApiErrorCodeWorktreeStale, "This chat's worktree is missing or invalid. Use Return to project folder in the Git tab to continue.")
+			case "merge_failed":
+				s.responses.Logger.WarnContext(r.Context(), "worktree merge failed", "session_id", sessionID, "err", err)
+				s.writeLandBlocked(w, b.BaseBranch, blocked.Reason, "", nil)
 			case "worktree_dirty":
 				s.responses.Fail(w, wire.ApiErrorCodeWorktreeDirty, "The worktree has uncommitted changes. Commit or discard them first.")
 			default:
@@ -56,7 +60,7 @@ func (s *Handler) HandleGitWorktreeLand(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if s.Worktrees != nil {
-		_, _ = s.Worktrees.Refresh(r.Context(), worktrees.RepoSpec{
+		_, _ = s.Worktrees.Refresh(context.WithoutCancel(r.Context()), worktrees.RepoSpec{
 			ProjectID: scope.project.ID,
 			RepoID:    b.RepoID,
 			Toplevel:  b.Toplevel,

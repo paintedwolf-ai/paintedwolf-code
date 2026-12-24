@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
 
 // RestoreFile describes one exact file Git will restore, including index-only changes.
@@ -62,6 +63,16 @@ func (r *restoreReview) close() { _ = os.RemoveAll(r.scratch) }
 
 func restoreGit(ctx context.Context, dir string, opts gitexec.Opts, args ...string) ([]byte, error) {
 	out, code, err := gitexec.Run(ctx, dir, args, opts)
+	return gitOutput(out, code, err)
+}
+
+// changeGit is restoreGit for a command that changes a repository or an index.
+func changeGit(effect gitstate.Effect, dir string, opts gitexec.Opts, args ...string) ([]byte, error) {
+	out, code, err := gitexec.Change(effect, dir, args, opts)
+	return gitOutput(out, code, err)
+}
+
+func gitOutput(out []byte, code int, err error) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -136,11 +147,11 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, wo
 	for _, path := range paths {
 		selected = append(selected, filepath.ToSlash(filepath.Join(prefix, path)))
 	}
-	_, beforePaths, err := r.prepareTree(ctx, top, "before", r.indexTree, selected, false)
+	_, beforePaths, err := r.prepareTree(gitstate.Rehearse(ctx), top, "before", r.indexTree, selected, false)
 	if err != nil {
 		return err
 	}
-	afterDir, afterPaths, err := r.prepareTree(ctx, top, "after", r.source, selected, worktree)
+	afterDir, afterPaths, err := r.prepareTree(gitstate.Rehearse(ctx), top, "after", r.source, selected, worktree)
 	if err != nil {
 		return err
 	}
@@ -194,15 +205,15 @@ func (r *restoreReview) appendFile(file RestoreFile) {
 	r.files = append(r.files, file)
 }
 
-func (r *restoreReview) prepareTree(ctx context.Context, top, label, tree string, paths []string, checkout bool) (string, []string, error) {
+func (r *restoreReview) prepareTree(effect gitstate.Effect, top, label, tree string, paths []string, checkout bool) (string, []string, error) {
 	opts := hermeticOpts(0)
 	opts.IndexFile = filepath.Join(r.scratch, label+".index")
-	if _, err := restoreGit(ctx, top, opts, "read-tree", tree); err != nil {
+	if _, err := changeGit(effect, top, opts, "read-tree", tree); err != nil {
 		return "", nil, err
 	}
 	args := append([]string{"--literal-pathspecs", "ls-files", "-z", "--"}, paths...)
 	var selected []string
-	if err := gitexec.RunRecords(ctx, top, args, opts, func(path []byte) error {
+	if err := gitexec.RunRecords(effect, top, args, opts, func(path []byte) error {
 		selected = append(selected, string(path))
 		return nil
 	}); err != nil {
@@ -229,7 +240,7 @@ func (r *restoreReview) prepareTree(ctx context.Context, top, label, tree string
 	for start := 0; start < len(selected); start += 100 {
 		end := min(start+100, len(selected))
 		args = append([]string{"checkout-index", "--force", "--prefix=" + output + string(filepath.Separator), "--"}, selected[start:end]...)
-		if _, err := restoreGit(ctx, top, opts, args...); err != nil {
+		if _, err := changeGit(effect, top, opts, args...); err != nil {
 			return "", nil, err
 		}
 	}
