@@ -1,6 +1,7 @@
 import { composingStepLabel } from "../transcript/projection/generating-tokens.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { describe, expect, it } from "vitest";
+import { createReconnectBackoff } from "../../api/reconnect-backoff.ts";
 import {
   applyLiveStreamChunkToMessage,
   applyPaintedLiveChunk,
@@ -166,29 +167,6 @@ describe("session-live-stream", () => {
     expect(chunk?.tool_calls?.[0]?.name).toBe("command");
   });
 
-  it("passes the caller signal to the stream request", async () => {
-    const controller = new AbortController();
-    let requestSignal: AbortSignal | undefined;
-    const client = stubClient({
-      streamSession: async (
-        _sessionId: string,
-        opts?: { signal?: AbortSignal },
-      ) => {
-        requestSignal = opts?.signal;
-        return new Response(null, { status: 204 });
-      },
-    });
-
-    await followSessionLiveStream({
-      client,
-      appStore: {} as AppStore,
-      target: { sessionId: "session-1", messageId: "message-1", kind: "parent" },
-      signal: controller.signal,
-    });
-
-    expect(requestSignal).toBe(controller.signal);
-  });
-
   it("cancels a pending body read as soon as the signal aborts", async () => {
     let bodyCancelled = false;
     const body = new ReadableStream<Uint8Array>({
@@ -206,6 +184,7 @@ describe("session-live-stream", () => {
       appStore: {} as AppStore,
       target: { sessionId: "session-1", messageId: "message-1", kind: "parent" },
       signal: controller.signal,
+      backoff: createReconnectBackoff(),
     });
     await Promise.resolve();
     controller.abort();

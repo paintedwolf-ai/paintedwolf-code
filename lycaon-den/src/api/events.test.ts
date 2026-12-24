@@ -9,10 +9,10 @@ import {
   SSE_DISCONNECTED_AFTER_ATTEMPTS,
   TOPIC_STORE_INVALIDATION,
   isHeartbeatComment,
-  reconnectDelayMs,
   reconnectStatus,
   subscribeEvents,
 } from "./events.ts";
+import { reconnectDelayMs } from "./reconnect-backoff.ts";
 import { isBackendReachable } from "../platform/connection/sidecar-status.ts";
 import {
   buildEventsUrl,

@@ -1,6 +1,7 @@
 import type { LycaonClient } from "../../api/client.ts";
 import { parseSSEBuffer } from "../../api/events-sse.ts";
 import { requireSuccessfulResponse } from "../../api/http.ts";
+import type { ReconnectBackoff } from "../../api/reconnect-backoff.ts";
 import type { Message, PromptStreamChunk } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { createLiveChunkBatch } from "./live-chunk-batch.ts";
@@ -56,36 +57,53 @@ export function applyLiveStreamChunkToMessage(
   return next;
 }
 
-/** Follow one session stream until done or abort; apply content in the store. */
-export async function followSessionLiveStream(opts: {
+type LiveStreamFollow = {
   client: LycaonClient;
   appStore: AppStore;
   target: PaintedLiveTarget;
   signal: AbortSignal;
-}): Promise<void> {
-  const { client, appStore, target, signal } = opts;
+  backoff: ReconnectBackoff;
+};
+
+/** Follow a message until the host says it is done or the signal aborts. */
+export async function followSessionLiveStream(opts: LiveStreamFollow): Promise<void> {
+  const { signal, backoff, target } = opts;
+  if (!target.sessionId.trim() || !target.messageId.trim()) return;
+  signal.addEventListener("abort", backoff.wake, { once: true });
+  try {
+    while (!signal.aborted) {
+      // An error and an end without `done` both interrupt the stream. The next one opens with the whole content.
+      const done = await readSessionLiveStream(opts).catch(() => false);
+      if (done || signal.aborted) return;
+      await backoff.wait(backoff.fail());
+    }
+  } finally {
+    signal.removeEventListener("abort", backoff.wake);
+  }
+}
+
+/** Read one connection into the store and report whether it reached `done`. */
+async function readSessionLiveStream(opts: LiveStreamFollow): Promise<boolean> {
+  const { client, appStore, target, signal, backoff } = opts;
   const sessionId = target.sessionId.trim();
   const messageId = target.messageId.trim();
-  if (!sessionId || !messageId) return;
-
-  if (signal.aborted) return;
   let res: Response;
   try {
     res = await requireSuccessfulResponse(
       await client.streamSession(sessionId, { messageId, signal }),
     );
   } catch (error) {
-    if (signal.aborted) return;
+    if (signal.aborted) return false;
     throw error;
   }
-  if (!res.body) return;
+  if (!res.body) return false;
   if (signal.aborted) {
     try {
       await res.body.cancel();
     } catch {
       /* ignore */
     }
-    return;
+    return false;
   }
 
   const reader = res.body.getReader();
@@ -108,8 +126,9 @@ export async function followSessionLiveStream(opts: {
         if (!msg.data) continue;
         const chunk = parseLiveStreamChunk(msg.data);
         if (!chunk) continue;
+        backoff.reset();
         chunks.push(chunk);
-        if (chunk.done) return;
+        if (chunk.done) return true;
       }
     }
   } catch (error) {
@@ -124,6 +143,7 @@ export async function followSessionLiveStream(opts: {
       /* ignore */
     }
   }
+  return false;
 }
 
 // Settled rows ignore trailing live chunks.

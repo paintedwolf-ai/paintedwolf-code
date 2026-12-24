@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { reconnectDelayMs, subscribeEvents } from "./events.ts";
+import { subscribeEvents } from "./events.ts";
+import { reconnectDelayMs } from "./reconnect-backoff.ts";
 
 vi.mock("../platform/connection/client-identity.ts", () => ({ clientIdentity: () => "delivery-client" }));
 let hidden = false;

@@ -39,6 +39,7 @@ import {
   EVENT_TOPIC_DEN_DISPATCH_MODE,
 } from "./event-topics.generated.ts";
 import { LycaonApiError } from "./http.ts";
+import { createReconnectBackoff } from "./reconnect-backoff.ts";
 import { resetSessionSnapshotReads, sessionSnapshotReadFence } from "./session-snapshot-refresh.ts";
 import { invalidateWatchesForReconnect } from "../watches/watches-store.ts";
 import {
@@ -197,23 +198,6 @@ export type EventSubscription = {
   resumeAfter: (cursor: string) => void;
 };
 
-function waitReconnectDelay(
-  ms: number,
-  registerWake: (wake: () => void) => void,
-): Promise<void> {
-  if (ms <= 0) return Promise.resolve();
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      registerWake(() => undefined);
-      resolve();
-    }, ms);
-    registerWake(() => {
-      clearTimeout(timer);
-      resolve();
-    });
-  });
-}
-
 function replayBoundary(err: unknown): string | undefined {
   if (
     !(err instanceof LycaonApiError) ||
@@ -223,11 +207,6 @@ function replayBoundary(err: unknown): string | undefined {
   }
   const cursor = err.details?.event_cursor;
   return typeof cursor === "string" ? cursor.trim() : "";
-}
-
-/** Capped exponential reconnect delay. */
-export function reconnectDelayMs(attempt: number): number {
-  return Math.min(60_000, 1000 * 2 ** Math.min(attempt, 6));
 }
 
 /** Failed reconnects allowed before reporting disconnection. */
@@ -331,10 +310,9 @@ export function subscribeEvents(
 ): EventSubscription {
   const url = buildEventsUrl(connection, projectId);
   let closed = false;
-  let attempt = 0;
+  const backoff = createReconnectBackoff();
   let afterCursor = "";
   let runVersion = 0;
-  let wakeDelay: (() => void) | undefined;
   const boardCoalescer = options.storeActions
     ? createStoreBoardCoalescer(options.storeActions)
     : undefined;
@@ -492,16 +470,12 @@ export function subscribeEvents(
 
   /** Count one failure, then wait out its backoff before reopening. */
   const backoffBeforeReconnect = async () => {
-    attempt += 1;
+    const delay = backoff.fail();
     options.storeActions?.setSidecarStatus(
-      reconnectStatus(attempt, established()),
+      reconnectStatus(backoff.attempts(), established()),
     );
-    const delay = reconnectDelayMs(attempt);
-    options.onReconnectAttempt?.(attempt, delay);
-    await waitReconnectDelay(delay, (wake) => {
-      wakeDelay = wake;
-    });
-    wakeDelay = undefined;
+    options.onReconnectAttempt?.(backoff.attempts(), delay);
+    await backoff.wait(delay);
   };
 
   const run = async (
@@ -516,7 +490,7 @@ export function subscribeEvents(
           if (!established()) options.storeActions?.setSidecarStatus("connecting");
         } else if (openReason === "reconnect") {
           options.storeActions?.setSidecarStatus(
-            reconnectStatus(attempt, established()),
+            reconnectStatus(backoff.attempts(), established()),
           );
         }
         for await (const msg of connectFn(
@@ -535,7 +509,7 @@ export function subscribeEvents(
               hasOpened = true;
               settleReady();
               stopFallback();
-              attempt = 0;
+              backoff.reset();
               options.storeActions?.setSidecarStatus("connected");
               options.onOpen?.(openReason);
             }
@@ -567,7 +541,7 @@ export function subscribeEvents(
             seenEventIds.clear();
             seenEventOrder.length = 0;
             afterCursor = boundary;
-            attempt = 0;
+            backoff.reset();
             openReason = "reconnect";
             continue;
           } catch (recoveryErr) {
@@ -615,7 +589,7 @@ export function subscribeEvents(
     deliveryQueue.flush();
     if (beforeFlush !== runVersion) return;
     afterCursor = cursor;
-    attempt = 0;
+    backoff.reset();
     runVersion += 1;
     controller.abort();
     controller = new AbortController();
@@ -631,16 +605,13 @@ export function subscribeEvents(
   return {
     url,
     ready,
-    wakeReconnect: () => {
-      attempt = 0;
-      wakeDelay?.();
-    },
+    wakeReconnect: backoff.wake,
     resumeAfter: restart,
     close: () => {
       closed = true;
       settleReady();
       stopFallback();
-      wakeDelay?.();
+      backoff.wake();
       boardCoalescer?.cancel();
       deliveryQueue.flush();
       controller.abort();

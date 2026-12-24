@@ -68,12 +68,15 @@ func (s *liveStreamSubscriber) deliver(frame Frame) {
 		s.frames <- Frame{Done: true}
 		return
 	}
-	select {
-	case s.frames <- frame:
-		s.last = frame
-	default:
-		// The next frame is another full snapshot.
+	if len(s.frames) == cap(s.frames) {
+		// Every frame is a full snapshot. The newest must arrive, because no other may follow it.
+		select {
+		case <-s.frames:
+		default:
+		}
 	}
+	s.frames <- frame
+	s.last = frame
 }
 
 func sameLiveStreamSnapshot(a, b Frame) bool {
