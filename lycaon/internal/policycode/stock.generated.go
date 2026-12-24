@@ -402,6 +402,7 @@ var stock = map[string]Code{
 	"PYTHON_MEMORY_LIMIT_EXCEEDED":                     {"PYTHON_MEMORY_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign},
 	"PYTHON_OUTPUT_LIMIT_EXCEEDED":                     {"PYTHON_OUTPUT_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign},
 	"PYTHON_PATH_OUTSIDE_FOLDERS":                      {"PYTHON_PATH_OUTSIDE_FOLDERS", api.ToolResultUiVisibilityBenign},
+	"PYTHON_VERSION_NOT_RETAINED":                      {"PYTHON_VERSION_NOT_RETAINED", api.ToolResultUiVisibilityBenign},
 	"PYTHON_WORK_LIMIT_EXCEEDED":                       {"PYTHON_WORK_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign},
 	"READ_ARGS_CONFLICT":                               {"READ_ARGS_CONFLICT", api.ToolResultUiVisibilityBenign},
 	"READ_BINARY_DENIED":                               {"READ_BINARY_DENIED", api.ToolResultUiVisibilityBenign},

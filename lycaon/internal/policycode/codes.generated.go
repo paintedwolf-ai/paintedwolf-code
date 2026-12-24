@@ -378,6 +378,7 @@ var (
 	PythonMemoryLimitExceeded                   = Code{"PYTHON_MEMORY_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	PythonOutputLimitExceeded                   = Code{"PYTHON_OUTPUT_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	PythonPathOutsideFolders                    = Code{"PYTHON_PATH_OUTSIDE_FOLDERS", api.ToolResultUiVisibilityBenign}
+	PythonVersionNotRetained                    = Code{"PYTHON_VERSION_NOT_RETAINED", api.ToolResultUiVisibilityBenign}
 	PythonWorkLimitExceeded                     = Code{"PYTHON_WORK_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	ReadArgsConflict                            = Code{"READ_ARGS_CONFLICT", api.ToolResultUiVisibilityBenign}
 	ReadBinaryDenied                            = Code{"READ_BINARY_DENIED", api.ToolResultUiVisibilityBenign}
