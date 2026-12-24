@@ -70,7 +70,11 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 				return nil, err
 			}
 		}
-		if isAncestorLandedOnTarget(c, m, req.TargetRoots) {
+		landed, err := isAncestorLandedOnTarget(c, m, req.TargetRoots)
+		if err != nil {
+			return nil, fmt.Errorf("recovery: read the landing of %s: %w", m.CheckpointID, err)
+		}
+		if landed {
 			landedSet[m.CheckpointID] = true
 			landedIDs = append(landedIDs, m.CheckpointID)
 		} else {
@@ -224,18 +228,19 @@ func recordPromotionTransition(c *Coordinator, workerID string, state Transition
 
 // isAncestorLandedOnTarget decides from durable landing records for targetRoots alone,
 // never from current file content on disk.
-func isAncestorLandedOnTarget(c *Coordinator, anc checkpoint.Manifest, targetRoots map[string]string) bool {
-	if receipt, hasReceipt, rErr := c.LoadLandingReceipt(anc.CheckpointID); rErr == nil && hasReceipt {
-		if landingMatchesTarget(receipt.TargetRoots, targetRoots) {
-			return true
-		}
+func isAncestorLandedOnTarget(c *Coordinator, anc checkpoint.Manifest, targetRoots map[string]string) (bool, error) {
+	receipt, found, err := c.LoadLandingReceipt(anc.CheckpointID)
+	if err != nil {
+		return false, err
 	}
-	if promRec, hasProm, pErr := c.cfg.CheckpointStore.LoadPromotionRecord("tx-" + anc.CheckpointID); pErr == nil && hasProm && promRec.State == checkpoint.PromotionStateApplied {
-		if landingMatchesTarget(promRec.TargetRoots, targetRoots) {
-			return true
-		}
+	if found && landingMatchesTarget(receipt.TargetRoots, targetRoots) {
+		return true, nil
 	}
-	return false
+	record, found, err := c.cfg.CheckpointStore.LoadPromotionRecord("tx-" + anc.CheckpointID)
+	if err != nil {
+		return false, err
+	}
+	return found && record.State == checkpoint.PromotionStateApplied && landingMatchesTarget(record.TargetRoots, targetRoots), nil
 }
 
 func landingMatchesTarget(recorded, target map[string]string) bool {
