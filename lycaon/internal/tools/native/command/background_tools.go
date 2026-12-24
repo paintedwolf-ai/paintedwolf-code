@@ -242,9 +242,9 @@ func commandOutputOf(raw bgprocess.RawOutput, reason bgprocess.TerminationReason
 type commandOutputResult struct {
 	commandOutput
 	// ExecFailure is the run error the exit status does not carry.
-	ExecFailure      *hostcmd.ExecFailure `json:"exec_failure,omitempty"`
-	ProgramStopCode  string               `json:"program_stop_code,omitempty"`
-	SaveAsResult     json.RawMessage      `json:"save_as_result,omitempty"`
+	ExecFailure     *hostcmd.ExecFailure `json:"exec_failure,omitempty"`
+	ProgramStopCode string               `json:"program_stop_code,omitempty"`
+	SaveAsResult    json.RawMessage      `json:"save_as_result,omitempty"`
 	// ProgramResult is the settled result of the job's program: its verdict,
 	// failed steps, changed files and output files.
 	ProgramResult    json.RawMessage      `json:"program_result,omitempty"`
