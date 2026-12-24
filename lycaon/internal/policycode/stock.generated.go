@@ -387,6 +387,7 @@ var stock = map[string]Code{
 	"PROGRESS_TOO_MANY_LINES":                          {"PROGRESS_TOO_MANY_LINES", api.ToolResultUiVisibilityBenign},
 	"PROGRESS_TOO_MANY_ROWS":                           {"PROGRESS_TOO_MANY_ROWS", api.ToolResultUiVisibilityBenign},
 	"PROJECT_HAS_NO_ROOTS":                             {"PROJECT_HAS_NO_ROOTS", api.ToolResultUiVisibilityNormal},
+	"PROJECT_SETTINGS_UNREADABLE":                      {"PROJECT_SETTINGS_UNREADABLE", api.ToolResultUiVisibilityNormal},
 	"PYTHON_CANCELLED":                                 {"PYTHON_CANCELLED", api.ToolResultUiVisibilityBenign},
 	"PYTHON_MEMORY_LIMIT_EXCEEDED":                     {"PYTHON_MEMORY_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign},
 	"PYTHON_OUTPUT_LIMIT_EXCEEDED":                     {"PYTHON_OUTPUT_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign},

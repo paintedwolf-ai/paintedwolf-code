@@ -37,7 +37,7 @@ func (l *Nudges) readRetryArmed(sessionID string) bool {
 func loopDepsForTest() LoopDeps {
 	return LoopDeps{
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:               func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		ParentWorkerReading:  idleParentReading,
 		QueueInform:          func(context.Context, string, anchor.ID, anchor.Envelope) {},
 	}

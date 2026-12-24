@@ -18,7 +18,7 @@ type AdmissionDeps struct {
 	GetSession           func(ctx context.Context, sessionID string) (*api.Session, error)
 	IsCoordinatorSession func(ctx context.Context, sess *api.Session) bool
 	IsEscalated          func(sessionID string) bool
-	Limits               func(context.Context, *api.Session) settings.SessionLimits
+	Limits               func(context.Context, *api.Session) (settings.SessionLimits, error)
 }
 type Admission struct {
 	depsMu          sync.RWMutex
@@ -122,7 +122,11 @@ func (l *Admission) decision(ctx context.Context, sessionID string, purpose admi
 	if sess == nil {
 		return api.WakeStateDropped, api.WakeReasonSessionMissing, nil
 	}
-	if !deps.Limits(ctx, sess).CoordinatorLoopEnabled() {
+	limits, err := deps.Limits(ctx, sess)
+	if err != nil {
+		return api.WakeStateDropped, api.WakeReasonLookupFailed, err
+	}
+	if !limits.CoordinatorLoopEnabled() {
 		return api.WakeStateDenied, api.WakeReasonLoopDisabled, nil
 	}
 	if deps.IsCoordinatorSession != nil && !deps.IsCoordinatorSession(ctx, sess) {
@@ -201,7 +205,11 @@ func (l *Admission) ConsumeBudget(ctx context.Context, sessionID, runID string) 
 	if sess == nil {
 		return api.WakeReasonSessionMissing
 	}
-	max := deps.Limits(ctx, sess).EffectiveMaxCoordinatorLoopCycles()
+	limits, err := deps.Limits(ctx, sess)
+	if err != nil {
+		return api.WakeReasonLookupFailed
+	}
+	max := limits.EffectiveMaxCoordinatorLoopCycles()
 	key := loopBudgetKey{sessionID: sessionID, runID: runID}
 	for {
 		value, _ := l.budget.LoadOrStore(key, 0)
@@ -240,7 +248,8 @@ func (l *Admission) AdmitAmbientWatchWake(ctx context.Context, sessionID string)
 	if !ok || run == nil {
 		return true, false
 	}
-	if !deps.Limits(ctx, sess).CoordinatorLoopEnabled() || run.Status != api.WorkflowRunStatusRunning {
+	limits, err := deps.Limits(ctx, sess)
+	if err != nil || !limits.CoordinatorLoopEnabled() || run.Status != api.WorkflowRunStatusRunning {
 		return false, true
 	}
 	if scaffoldvars.HasPendingUserInput(vars) {

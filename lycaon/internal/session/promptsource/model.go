@@ -87,7 +87,11 @@ func (m *Model) Vision(ctx context.Context, sess *api.Session) bool {
 	if m == nil || m.LLMService == nil || m.LLMService.Registry == nil || m.LLMService.Router == nil || sess == nil {
 		return false
 	}
-	router := m.LLMService.Router.WithOverlayRoots(m.Workspace.SettingsRoots(ctx, sess))
+	roots, err := m.Workspace.SettingsRoots(ctx, sess)
+	if err != nil {
+		return false
+	}
+	router := m.LLMService.Router.WithOverlayRoots(roots)
 	sel, err := router.ResolveSession(ctx, sess)
 	if err != nil || sel == nil {
 		return false

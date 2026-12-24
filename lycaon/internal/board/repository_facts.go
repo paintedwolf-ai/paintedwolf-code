@@ -55,7 +55,11 @@ func (b *SnapshotBuilder) readRepositoryFacts(ctx context.Context, project, work
 	facts.scansMs = time.Since(started).Milliseconds()
 	if materialized {
 		started = time.Now()
-		facts.flags = b.standingFlags(ctx, b.OverlayGate.Dir(ctx, project, workspace))
+		overlayDir, err := b.OverlayGate.Dir(ctx, project, workspace)
+		if err != nil {
+			return nil, err
+		}
+		facts.flags = b.standingFlags(ctx, overlayDir)
 		facts.flagsMs = time.Since(started).Milliseconds()
 	}
 	return facts, nil

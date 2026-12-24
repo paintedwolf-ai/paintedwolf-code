@@ -49,7 +49,11 @@ func (m *Service) nextRoutePolicy(ctx context.Context, sess *api.Session) (provi
 	if m == nil || m.models == nil || m.router == nil || sess == nil {
 		return "", "", providerprofile.PromptCachePolicy{}, false
 	}
-	sel, err := m.router.WithOverlayRoots(m.Workspace.SettingsRoots(ctx, sess)).ResolveSession(ctx, sess)
+	roots, err := m.Workspace.SettingsRoots(ctx, sess)
+	if err != nil {
+		return "", "", providerprofile.PromptCachePolicy{}, false
+	}
+	sel, err := m.router.WithOverlayRoots(roots).ResolveSession(ctx, sess)
 	if err != nil || sel == nil {
 		return "", "", providerprofile.PromptCachePolicy{}, false
 	}

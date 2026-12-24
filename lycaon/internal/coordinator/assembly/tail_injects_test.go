@@ -133,7 +133,7 @@ func TestBoardOrientationRefreshesAtomicTurnFrameBeforeRender(t *testing.T) {
 	eng := &AssemblyEngine{}
 	eng.SetDeps(withListedTurnReader(AssemblyDeps{
 		Prompts: pe, Injects: prompts.NewInjectRenderer(pe),
-		Limits:           func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:           func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		CoordinatorFrame: source,
 		Board:            advancingBoard{},
 		BoardOrientReady: advancingOrientRecorder{source: source},
@@ -190,7 +190,7 @@ func TestBoardOrientationRecordsInjectForRefreshedRun(t *testing.T) {
 	eng := &AssemblyEngine{}
 	eng.SetDeps(withListedTurnReader(AssemblyDeps{
 		Prompts: pe, Injects: prompts.NewInjectRenderer(pe),
-		Limits:           func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:           func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		CoordinatorFrame: source,
 		Board:            advancingBoard{},
 		BoardOrientReady: recorder,
@@ -221,7 +221,7 @@ func TestWorkerPackBoardFollowsHistory(t *testing.T) {
 	eng.SetDeps(withTestTurnReader(AssemblyDeps{
 		Prompts: pe,
 		Injects: inj,
-		Limits:  func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:  func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		Board:   boardEng,
 	}))
 	sess := &api.Session{
@@ -422,10 +422,10 @@ func projectCommandJobsTarget(
 	pDeps := promptloop.ContextDeps{
 		Policy: toolpolicy.NewEngine(toolpolicy.EngineDeps{
 			ToolLister:       fixtureToolLister{sess: sess, list: promptLister},
-			ProjectRootCount: func(context.Context, *api.Session) int { return rootCount },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return rootCount, nil },
 		}),
 		ImplementSessionState: implState,
-		ProjectRootCount:      func(context.Context, *api.Session) int { return rootCount },
+		ProjectRootCount:      func(context.Context, *api.Session) (int, error) { return rootCount, nil },
 		LiveResources: func(context.Context, string) toolcontract.ResourcePresence {
 			return toolcontract.ResourcePresence{CommandJobs: true}
 		},
@@ -586,7 +586,7 @@ func runCommandJobsAxisCase(
 	eng.SetDeps(withListedTurnReader(AssemblyDeps{
 		Prompts:               pe,
 		Injects:               prompts.NewInjectRenderer(pe),
-		Limits:                func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:                func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		ImplementSessionState: implState,
 		WebSearchEnabled:      func() bool { return tc.webSearch },
 		CommandJobs:           func(string) []bgprocess.JobSnapshot { return liveJobs },

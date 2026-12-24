@@ -59,7 +59,7 @@ rules:
 		testutil.FailErr(t, "warm overlay", err)
 	}
 	engine.Overlay = overlay
-	engine.ProjectSettingsApply = func(context.Context, string) bool { return true }
+	engine.ProjectSettingsApply = func(context.Context, string) (bool, error) { return true, nil }
 
 	ctx := context.Background()
 	// A session whose catalog declares the code keeps it; one whose catalog
@@ -97,7 +97,7 @@ func TestRulesActiveRootWinsOnTie(t *testing.T) {
 		testutil.FailErr(t, "overlay.WarmOverlays failed", err)
 	}
 	engine.Overlay = overlay
-	engine.ProjectSettingsApply = func(context.Context, string) bool { return true }
+	engine.ProjectSettingsApply = func(context.Context, string) (bool, error) { return true, nil }
 
 	ctx := context.Background()
 	outcome, err := engine.Evaluate(ctx, rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureBuild, ToolName: "write", ProjectID: "p1"}, OverlayRootPaths: paths})
@@ -107,6 +107,39 @@ func TestRulesActiveRootWinsOnTie(t *testing.T) {
 	}
 	if outcome.Message != "active blocks" {
 		t.Fatalf("message = %q want active root rule", outcome.Message)
+	}
+}
+
+// A project's deny rule holds until the project says its rules do not apply. A
+// question that could not be answered does not say so.
+func TestProjectDenyRuleHoldsUnlessTheProjectWasRead(t *testing.T) {
+	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
+	testutil.FailErr(t, "build conditions registry", err)
+	testutil.FailErr(t, "register rule conditions", rules.RegisterRuleConditions(reg))
+	dir := t.TempDir()
+	writeProjectRule(t, dir, "project blocks write")
+	unread := errors.New("project not read")
+	for name, tc := range map[string]struct {
+		applies bool
+		err     error
+		allowed bool
+	}{
+		"rules apply":        {applies: true},
+		"rules do not apply": {allowed: true},
+		"not read":           {err: unread},
+	} {
+		t.Run(name, func(t *testing.T) {
+			engine := newBundledPostureEngine(t)
+			engine.Overlay = rules.NewProjectRulesOverlay(reg, sessionCatalog{})
+			engine.ProjectSettingsApply = func(context.Context, string) (bool, error) { return tc.applies, tc.err }
+			outcome, err := engine.Evaluate(t.Context(), rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureBuild, ToolName: "write", ProjectDir: dir, ProjectID: "p1"}})
+			if !errors.Is(err, tc.err) {
+				t.Fatalf("err = %v, want %v", err, tc.err)
+			}
+			if allowed := outcome != nil && outcome.Allowed; allowed != tc.allowed {
+				t.Fatalf("allowed = %t, want %t", allowed, tc.allowed)
+			}
+		})
 	}
 }
 

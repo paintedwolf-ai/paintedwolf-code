@@ -159,8 +159,8 @@ func TestBuildTurnRequestPropagatesAndPreventsCloseoutObservationCarryover(t *te
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
 			Tools: toolstest.NewRegistry(),
-			Limits: func(context.Context, *api.Session) settings.SessionLimits {
-				return settings.DefaultSessionLimits()
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
 			},
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, frame *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				if frame != nil {

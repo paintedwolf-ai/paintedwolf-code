@@ -91,8 +91,8 @@ func (e *promptSurface) workspaceRootsForTurn(ctx context.Context, sess *api.Ses
 	if load == nil {
 		return nil, 0, "", 0, false
 	}
-	roots, count, activePath, omitted := load(ctx, sess)
-	if count < 0 {
+	roots, count, activePath, omitted, err := load(ctx, sess)
+	if err != nil || count < 0 {
 		return nil, 0, "", 0, false
 	}
 	if turn != nil {

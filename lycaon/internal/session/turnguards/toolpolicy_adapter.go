@@ -31,9 +31,9 @@ func (m *Service) PolicyDependencies() toolpolicy.EngineDeps {
 		}
 		return reg, nil
 	}
-	var projectChat func(context.Context, *api.Session) bool
+	var projectChat func(context.Context, *api.Session) (bool, error)
 	if pc, ok := m.Workspace.(interface {
-		BelongsToProject(context.Context, *api.Session) bool
+		BelongsToProject(context.Context, *api.Session) (bool, error)
 	}); ok {
 		projectChat = pc.BelongsToProject
 	}

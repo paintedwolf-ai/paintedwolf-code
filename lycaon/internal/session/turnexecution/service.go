@@ -34,7 +34,7 @@ type Turns interface {
 	SealTurnCloseout(ctx context.Context, commit store.TurnCloseoutCommit) error
 }
 type Workspace interface {
-	SettingsRoots(context.Context, *api.Session) []string
+	SettingsRoots(context.Context, *api.Session) ([]string, error)
 }
 type Chats interface {
 	UnarchiveOnPrompt(context.Context, *api.Session) error

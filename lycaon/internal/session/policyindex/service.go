@@ -25,7 +25,7 @@ type Store interface {
 }
 
 type Roots interface {
-	Applies(context.Context, string, *api.Session) bool
+	Applies(context.Context, string, *api.Session) (bool, error)
 	Roots(context.Context, *api.Session) ([]projectroot.RootRef, error)
 }
 
@@ -297,7 +297,7 @@ func (m *Service) Warm(ctx context.Context, sess *api.Session) {
 	if m == nil || sess == nil {
 		return
 	}
-	if !m.roots.Applies(ctx, projectcontrib.SurfaceAgentsMD, sess) {
+	if applies, err := m.roots.Applies(ctx, projectcontrib.SurfaceAgentsMD, sess); err != nil || !applies {
 		return
 	}
 	workspacePath, err := m.sessionPath(ctx, sess)
@@ -325,7 +325,7 @@ func (m *Service) Index(ctx context.Context, sess *api.Session, warm bool) Index
 	if m == nil || sess == nil || m.roots == nil {
 		return IndexSnapshot{}
 	}
-	if !m.roots.Applies(ctx, projectcontrib.SurfaceAgentsMD, sess) {
+	if applies, err := m.roots.Applies(ctx, projectcontrib.SurfaceAgentsMD, sess); err != nil || !applies {
 		return IndexSnapshot{}
 	}
 	workspacePath, err := m.sessionPath(ctx, sess)
@@ -394,8 +394,8 @@ func (m *Service) Chain(ctx context.Context, sess *api.Session, relPath string) 
 	if m == nil || m.renderer == nil || sess == nil {
 		return api.Message{}, nil
 	}
-	if !m.roots.Applies(ctx, projectcontrib.SurfaceAgentsMD, sess) {
-		return api.Message{}, nil
+	if applies, err := m.roots.Applies(ctx, projectcontrib.SurfaceAgentsMD, sess); err != nil || !applies {
+		return api.Message{}, err
 	}
 	relPath = strings.TrimSpace(relPath)
 	if relPath == "" {
@@ -412,8 +412,8 @@ func (m *Service) ForPaths(ctx context.Context, sessionID, workspacePath string,
 			sess = loaded
 		}
 	}
-	if !m.roots.Applies(ctx, projectcontrib.SurfaceAgentsMD, sess) {
-		return api.Message{}, nil
+	if applies, err := m.roots.Applies(ctx, projectcontrib.SurfaceAgentsMD, sess); err != nil || !applies {
+		return api.Message{}, err
 	}
 	return m.forPaths(ctx, sess, paths)
 }

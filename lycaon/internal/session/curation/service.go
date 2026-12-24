@@ -16,7 +16,7 @@ type Store interface {
 	Get(context.Context, string) (*wire.Session, error)
 }
 type Roots interface {
-	SettingsRoots(context.Context, *wire.Session) []string
+	SettingsRoots(context.Context, *wire.Session) ([]string, error)
 }
 type Policy interface {
 	GetForProjectRoots([]string) (llm.ModelPolicy, error)
@@ -68,7 +68,11 @@ func (m *Service) SharesCoordinatorCapacity(ctx context.Context, sess *wire.Sess
 	if m == nil || m.policy == nil || m.providers == nil {
 		return false
 	}
-	policy, err := m.policy.GetForProjectRoots(m.roots.SettingsRoots(ctx, sess))
+	roots, err := m.roots.SettingsRoots(ctx, sess)
+	if err != nil {
+		return false
+	}
+	policy, err := m.policy.GetForProjectRoots(roots)
 	if err != nil {
 		return false
 	}

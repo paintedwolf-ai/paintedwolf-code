@@ -30,7 +30,7 @@ type ActiveWorkflow interface {
 	ScaffoldVarsForSession(context.Context, string) (map[string]any, error)
 }
 type SessionLimits interface {
-	Effective(context.Context, *api.Session) settings.SessionLimits
+	Effective(context.Context, *api.Session) (settings.SessionLimits, error)
 }
 
 type WorkerPresentation func(ctx context.Context, sessionID, jobID string) (attempt int, presented bool, err error)

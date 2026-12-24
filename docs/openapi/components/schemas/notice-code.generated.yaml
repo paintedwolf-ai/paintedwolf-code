@@ -10,6 +10,7 @@ components:
         - host_fault
         - model_refused
         - project_mutation_in_progress
+        - project_settings_unreadable
         - prompt_failed
         - prompt_file_limit
         - provider_context_too_small

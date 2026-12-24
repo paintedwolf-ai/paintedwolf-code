@@ -399,7 +399,7 @@ func checkWW06RestartAfterFailedRender(t *testing.T, base time.Time) {
 		eng.SetDeps(assembly.AssemblyDeps{
 			Prompts:    pe,
 			Injects:    inj,
-			Limits:     func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Limits:     func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 			Deliveries: assembly.Deliveries{Watches: adapter},
 			AgentsMD: assembly.AgentsMD{Policies: func(context.Context, *api.Session, []api.Message) (assembly.AgentsMDPolicyDelivery, error) {
 				if *fail {

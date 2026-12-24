@@ -257,7 +257,7 @@ func TestFreshLoopRecoveryRetriesTransientLatestTurnStatus(t *testing.T) {
 	var prompts atomic.Int32
 	fresh.SetDeps(loopwake.LoopDeps{
 		GetSession:           st.Sessions.Get,
-		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:               func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		ParentWorkerReading:  unaccountedRecoveryReading,
 		WorkflowSource:       &loopwake.WorkflowDomains{Runs: wf, Approvals: noOpApprovals{}, Obligations: noOpObligations{}},
@@ -296,7 +296,7 @@ func TestFreshLoopRecoveryRetriesTransientBatchLookupThenRefusesClosed(t *testin
 	var prompts atomic.Int32
 	fresh.SetDeps(loopwake.LoopDeps{
 		GetSession:           st.Sessions.Get,
-		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:               func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		ParentWorkerReading:  unaccountedRecoveryReading,
 		WorkflowSource:       &loopwake.WorkflowDomains{Runs: wf, Approvals: noOpApprovals{}, Obligations: noOpObligations{}},
@@ -356,7 +356,7 @@ func TestFreshLoopRecoveryExhaustsPersistentLatestTurnStatusIntoSettleBlocked(t 
 	var prompts atomic.Int32
 	fresh.SetDeps(loopwake.LoopDeps{
 		GetSession:           st.Sessions.Get,
-		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:               func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		ParentWorkerReading:  unaccountedRecoveryReading,
 		RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {

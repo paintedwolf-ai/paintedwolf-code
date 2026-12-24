@@ -89,9 +89,9 @@ func oarContentOrigin(origin api.MessageOrigin) string {
 	}
 }
 
-func (l *promptContext) overlayRootPaths(ctx context.Context, sess *api.Session) []string {
+func (l *promptContext) overlayRootPaths(ctx context.Context, sess *api.Session) ([]string, error) {
 	if l == nil || l.Deps.OverlayRootPaths == nil || sess == nil {
-		return nil
+		return nil, nil
 	}
 	return l.Deps.OverlayRootPaths(ctx, sess)
 }

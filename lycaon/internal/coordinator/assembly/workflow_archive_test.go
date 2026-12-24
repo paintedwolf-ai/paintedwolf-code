@@ -42,7 +42,7 @@ func boundArchiveEngine(t *testing.T, bound archiveManifests) *AssemblyEngine {
 		Prompts:                 pe,
 		Injects:                 prompts.NewInjectRenderer(pe),
 		GateFeedback:            gates,
-		ProjectOverlayRootPaths: func(context.Context, *api.Session) []string { return nil },
+		ProjectOverlayRootPaths: func(context.Context, *api.Session) ([]string, error) { return nil, nil },
 		Workflows:               bound,
 	}))
 	return engine

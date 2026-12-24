@@ -16,7 +16,18 @@ func (m *Service) ToolWire(ctx context.Context, sess *api.Session, toolName, con
 	if content == "" || m == nil || sess == nil || m.Compactor == nil {
 		return content, nil
 	}
-	projectDir, _ := m.Workspace.ActivePath(ctx, sess)
+	projectDir, err := m.Workspace.ActivePath(ctx, sess)
+	if err != nil {
+		return content, nil
+	}
+	settingsRoots, err := m.Workspace.SettingsRoots(ctx, sess)
+	if err != nil {
+		return content, nil
+	}
+	limits, err := m.Limits.Effective(ctx, sess)
+	if err != nil {
+		return content, nil
+	}
 
 	compact := func(in string) (string, *api.CompactedChunkMeta) {
 		if m == nil || sess == nil || m.Compactor == nil {
@@ -38,9 +49,9 @@ func (m *Service) ToolWire(ctx context.Context, sess *api.Session, toolName, con
 			ParentSessionID:        sess.ParentSessionID,
 			ProjectID:              sess.ProjectID,
 			ProjectDir:             projectDir,
-			SettingsRoots:          m.Workspace.SettingsRoots(ctx, sess),
+			SettingsRoots:          settingsRoots,
 			HostDataDir:            project.HostDataDir(m.dataDir, sess.ProjectID),
-			MaxToolSpillBytes:      m.Limits.Effective(ctx, sess).MaxToolSpillBytes,
+			MaxToolSpillBytes:      limits.MaxToolSpillBytes,
 			Posture:                sess.Posture,
 		}, toolName, in, opts)
 		if err != nil || !changed {

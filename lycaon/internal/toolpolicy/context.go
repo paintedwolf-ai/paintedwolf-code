@@ -2,6 +2,7 @@ package toolpolicy
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/rules"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -43,12 +45,19 @@ func capturePolicyFacts(ctx context.Context, deps EngineDeps, sess *api.Session)
 			}
 			facts.workflow = state
 		}
-		facts.postureRules = postureRulesForSession(ctx, deps, sess)
+		var err error
+		if facts.postureRules, err = postureRulesForSession(ctx, deps, sess); err != nil {
+			return facts, err
+		}
 		if deps.ProjectRootCount != nil && sess != nil {
-			facts.projectRootCount = deps.ProjectRootCount(ctx, sess)
+			if facts.projectRootCount, err = deps.ProjectRootCount(ctx, sess); err != nil {
+				return facts, err
+			}
 		}
 		if deps.OverlayRootPaths != nil && sess != nil {
-			facts.overlayRootPaths = deps.OverlayRootPaths(ctx, sess)
+			if facts.overlayRootPaths, err = deps.OverlayRootPaths(ctx, sess); err != nil {
+				return facts, err
+			}
 		}
 	}
 	if agents, ok := TaskSpawnAllowlistFromContext(ctx); ok {
@@ -125,17 +134,18 @@ func (f policyFacts) forTool(sess *api.Session, tool string, args map[string]any
 	return eval
 }
 
-func postureRulesForSession(ctx context.Context, deps EngineDeps, sess *api.Session) []string {
+func postureRulesForSession(ctx context.Context, deps EngineDeps, sess *api.Session) ([]string, error) {
 	if deps.Postures == nil || sess == nil || sess.Posture == "" {
-		return nil
+		return nil, nil
 	}
 	postures, err := deps.Postures(ctx, sess)
+	if errors.Is(err, settingsoverlay.ErrFormatInvalid) {
+		// The project rules refuse the same declaration, except for the write that repairs it.
+		return nil, nil
+	}
 	if err != nil || postures == nil {
-		return nil
+		return nil, err
 	}
 	paths, err := postures.RulesPaths(sess.Posture)
-	if err != nil {
-		return nil
-	}
-	return append([]string(nil), paths...)
+	return slices.Clone(paths), err
 }

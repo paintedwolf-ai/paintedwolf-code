@@ -44,7 +44,11 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	}
 	defer releaseRuntime()
 	if m.llmSvc != nil && m.llmSvc.Policy != nil {
-		policy, policyErr := m.llmSvc.Policy.GetForProjectRoots(m.Workspace.SettingsRoots(ctx, sess))
+		roots, rootsErr := m.Workspace.SettingsRoots(ctx, sess)
+		if rootsErr != nil {
+			return nil, rootsErr
+		}
+		policy, policyErr := m.llmSvc.Policy.GetForProjectRoots(roots)
 		if policyErr != nil {
 			return nil, policyErr
 		}

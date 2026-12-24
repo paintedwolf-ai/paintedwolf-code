@@ -100,7 +100,7 @@ func buildCoveragePromptLoopDeps(provider modelcall.Provider) promptloop.PromptL
 	return promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
 			Tools:  toolstest.NewRegistry(),
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
 			},

@@ -33,7 +33,7 @@ type LoopDeps struct {
 	RunWaitResume          func(ctx context.Context, sessionID string, delivery WaitDelivery) (*promptresult.Result, error)
 	OnRecoveredWaitFailure func(ctx context.Context, failure RecoveredWaitFailure) error
 	GetSession             func(ctx context.Context, sessionID string) (*api.Session, error)
-	Limits                 func(context.Context, *api.Session) settings.SessionLimits
+	Limits                 func(context.Context, *api.Session) (settings.SessionLimits, error)
 	WorkflowSource         *WorkflowDomains
 	QueueInform            func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope)
 	IsCoordinatorSession   func(ctx context.Context, sess *api.Session) bool

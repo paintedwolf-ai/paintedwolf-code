@@ -36,7 +36,11 @@ func (m *Service) compileMachine(ctx context.Context, sess *api.Session, profile
 	}
 	projectDir, _ := m.workspace.ActivePath(ctx, sess)
 	project := hostresources.ProjectContext{ID: sess.ProjectID, Dir: projectDir}
-	snapshot := m.hostResourceSnapshot(ctx, project, m.workspace.SettingsRoots(ctx, sess))
+	overlayRoots, err := m.workspace.SettingsRoots(ctx, sess)
+	if err != nil {
+		return inject.Machine{ProfileID: profileID}
+	}
+	snapshot := m.hostResourceSnapshot(ctx, project, overlayRoots)
 	reach := m.hostResourceReach(ctx, sess, profileID, snapshot.Routes)
 	loaded, _ := m.effectiveSkillsForReach(ctx, sess.ProjectID, roots, reach, snapshot)
 	loaded = m.SkillSelector(ctx, sess).Select(loaded)
@@ -79,7 +83,10 @@ func (m *Service) EffectiveSkillsForProfile(
 	project := hostresources.ProjectContext{ID: projectID, Dir: projectDir}
 	var overlayRoots []string
 	if sess != nil {
-		overlayRoots = m.workspace.SettingsRoots(ctx, sess)
+		var err error
+		if overlayRoots, err = m.workspace.SettingsRoots(ctx, sess); err != nil {
+			return nil, nil
+		}
 	}
 	snapshot := m.hostResourceSnapshot(ctx, project, overlayRoots)
 	reach := m.hostResourceReach(ctx, sess, profileID, snapshot.Routes)

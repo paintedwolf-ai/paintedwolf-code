@@ -101,7 +101,7 @@ func renderJobGuidanceForRep(t *testing.T, s *promptrender.Stock, rep jobWaitAut
 		},
 		SessionView:      func(context.Context, *api.Session) *catalogview.View { return view },
 		Selection:        staticSelection{loaded: cs.Loaded},
-		Limits:           func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:           func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		CoordinatorFrame: staticCoordFrame{ctx: runCtx},
 		ImplementSessionState: func(context.Context, *api.Session) surface.ImplementSessionState {
 			return cs.ImplementState

@@ -387,6 +387,10 @@ const (
 	// .paintedwolf/limits.yaml, verify.yaml, or review.yaml has content the host
 	// did not apply; saving would replace it, so the file must be fixed first
 	ApiErrorCodeProjectSettingsNeedRepair ApiErrorCode = "project_settings_need_repair"
+	// ApiErrorCodeProjectSettingsUnreadable the project's record could not be
+	// read, so whether its rules, limits and postures apply is unknown; nothing
+	// ran without them
+	ApiErrorCodeProjectSettingsUnreadable ApiErrorCode = "project_settings_unreadable"
 	// ApiErrorCodeProjectLimitsDeviceOnly a project-scope limits patch set limits
 	// that only the device setting holds; details.fields lists them and nothing
 	// was saved
@@ -1189,6 +1193,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeOverlayFormatUnsupported,
 	ApiErrorCodeOverlayFormatInvalid,
 	ApiErrorCodeProjectSettingsNeedRepair,
+	ApiErrorCodeProjectSettingsUnreadable,
 	ApiErrorCodeProjectLimitsDeviceOnly,
 	ApiErrorCodeProjectSpendLooser,
 	ApiErrorCodeProjectSpendCeilingRequired,
@@ -2273,6 +2278,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeFileBriefingUnavailable,
 		ApiErrorCodeGitDraftFailed,
 		ApiErrorCodeProviderCatalogUnavailable,
+		ApiErrorCodeProjectSettingsUnreadable,
 		ApiErrorCodeContributionsUnavailable,
 		ApiErrorCodeAttachmentUnavailable,
 		ApiErrorCodeSourceUnavailable,

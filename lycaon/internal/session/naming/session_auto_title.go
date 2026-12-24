@@ -20,7 +20,10 @@ func (m *Service) SessionFromPrompt(ctx context.Context, sess *wire.Session, pro
 	if err != nil || current == nil || strings.TrimSpace(current.Title) != "" {
 		return
 	}
-	projectDir := m.roots.SettingsPath(ctx, sess)
+	projectDir, err := m.roots.SettingsPath(ctx, sess)
+	if err != nil {
+		return
+	}
 	titleCtx := curationctx.WithSession(ctx, curationctx.Session{
 		SessionID:       sess.ID,
 		OwnerPersonID:   sess.OwnerPersonID,

@@ -81,7 +81,7 @@ func TestForcedCloseoutRepairPreservesPersistedIterationIdentity(t *testing.T) {
 		Context: ContextDeps{BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 			return history, nil
 		},
-			ProjectRootCount: func(context.Context, *api.Session) int { return 1 }},
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil }},
 		Projection: ProjectionDeps{
 			AppendMessages: messages.Transcript.AppendMessages,
 			UpdateMessage: func(ctx context.Context, sessionID, messageID string, message api.Message) error {
@@ -308,15 +308,15 @@ func newAttemptHarness(t *testing.T, workerChild bool, maxIter int, steps []scri
 
 	deps := PromptLoopDeps{
 		Context: ContextDeps{
-			Limits: func(context.Context, *api.Session) settings.SessionLimits {
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
 				lim := settings.DefaultSessionLimits()
 				lim.MaxIterations = maxIter
-				return lim
+				return lim, nil
 			},
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
 			},
-			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 			Policy:           &recordingToolPolicy{},
 			Tools:            registry,
 		},
