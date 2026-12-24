@@ -1,7 +1,6 @@
 package sourcesnapshot
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"sync"
