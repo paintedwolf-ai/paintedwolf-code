@@ -161,7 +161,7 @@ func TestTheApplicationAnswersForAFinishedWorker(t *testing.T) {
 		}
 	}
 	_, err = records.Execute("SELECT * FROM result_preview('nobody.1')", shell.Parameters{})
-	if refused, ok := shell.RecordsCodedReject(err); !ok || refused.RejectCode() != policycode.OverlayCompositionRefused {
+	if refused, ok := shell.RecordsCodedReject(err); !ok || refused.RejectCode() != policycode.OverlayPreviewUnavailable {
 		t.Errorf("a result nobody has is refused with %v", err)
 	}
 	spaces, _, err := readers.Workspaces(ctx, recordrelations.Request{})

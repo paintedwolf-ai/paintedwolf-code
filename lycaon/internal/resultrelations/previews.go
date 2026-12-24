@@ -27,7 +27,13 @@ type PreviewRefusedError struct {
 }
 
 func (e *PreviewRefusedError) RejectCode() policycode.Code {
-	return policycode.OverlayCompositionRefused
+	switch e.Reason {
+	case promotionstate.ComposeBaseMissing:
+		return policycode.OverlayPreviewBaseMissing
+	case promotionstate.ComposeTooMany, promotionstate.ComposeTooLarge:
+		return policycode.OverlayPreviewTooLarge
+	}
+	return policycode.OverlayPreviewUnavailable
 }
 
 func (e *PreviewRefusedError) RejectData() map[string]any {

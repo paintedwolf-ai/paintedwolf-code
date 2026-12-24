@@ -31,6 +31,7 @@ const (
 	PathReservations      Name = "path_reservations"
 	Processes             Name = "processes"
 	PromotionOrder        Name = "promotion_order"
+	ResultPreview         Name = "result_preview"
 	ReviewAssignments     Name = "review_assignments"
 	ReviewRuns            Name = "review_runs"
 	ReviewSubjects        Name = "review_subjects"
@@ -91,6 +92,7 @@ var compiled = []Relation{
 	{Name: PathReservations, Database: "records", Kind: "coordination", Owner: "handoff", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"path", "leg_label"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"path", "task_id", "leg_label"}, Arguments: nil},
 	{Name: Processes, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"name"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"pid", "ppid", "name", "state", "owned", "job_id", "started_at"}, Arguments: nil},
 	{Name: PromotionOrder, Database: "records", Kind: "coordination", Owner: "worker_merge", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"overlay_id", "task_id", "position", "order_kind", "after", "before", "blocked_by", "promotable", "reason"}, Arguments: nil},
+	{Name: ResultPreview, Database: "records", Kind: "coordination", Owner: "worker_merge", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"path"}, Persistable: false, Completeness: "retained_body", Requires: []Require{{Column: "overlay_ids", From: Source{Relation: "promotion_order", Column: "overlay_id", Order: "position"}}}, Columns: []string{"preview_id", "position", "overlay_id", "lands", "root_id", "path", "change_kind", "status"}, Arguments: []string{"overlay_ids", "expand_lineage"}},
 	{Name: ReviewAssignments, Database: "records", Kind: "review", Owner: "board", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"assignment_id", "run_id", "work_id", "agent", "purpose", "job_status", "revision", "predecessor_job_ids"}, Arguments: nil},
 	{Name: ReviewRuns, Database: "records", Kind: "review", Owner: "board", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"run_id", "phase", "revision", "work_ids", "questions", "review_prerequisite"}, Arguments: nil},
 	{Name: ReviewSubjects, Database: "records", Kind: "review", Owner: "board", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"assignment_id", "purpose", "coverage_required", "revision", "facts", "candidate", "subject"}, Arguments: nil},
@@ -535,6 +537,25 @@ func (r PromotionOrderRow) values() []any {
 	return []any{r.OverlayId, text(r.TaskId), integer(r.Position), text(r.OrderKind), text(r.After), text(r.Before), text(r.BlockedBy), r.Promotable, text(r.Reason)}
 }
 func (r PromotionOrderRow) isUntrusted() bool { return false }
+
+// ResultPreviewRow is one row of result_preview.
+type ResultPreviewRow struct {
+	PreviewId  string
+	Position   int64
+	OverlayId  string
+	Lands      int64
+	RootId     string
+	Path       string
+	ChangeKind string
+	Status     string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
+}
+
+func (r ResultPreviewRow) values() []any {
+	return []any{r.PreviewId, r.Position, r.OverlayId, r.Lands, r.RootId, r.Path, r.ChangeKind, r.Status}
+}
+func (r ResultPreviewRow) isUntrusted() bool { return r.RowUntrusted }
 
 // ReviewAssignmentsRow is one row of review_assignments.
 type ReviewAssignmentsRow struct {
@@ -1241,6 +1262,7 @@ type Readers struct {
 	PathReservations      func(context.Context, Request) ([]PathReservationsRow, []Incomplete, error)
 	Processes             func(context.Context, Request) ([]ProcessesRow, []Incomplete, error)
 	PromotionOrder        func(context.Context, Request) ([]PromotionOrderRow, []Incomplete, error)
+	ResultPreview         func(context.Context, Request) ([]ResultPreviewRow, []Incomplete, error)
 	ReviewAssignments     func(context.Context, Request) ([]ReviewAssignmentsRow, []Incomplete, error)
 	ReviewRuns            func(context.Context, Request) ([]ReviewRunsRow, []Incomplete, error)
 	ReviewSubjects        func(context.Context, Request) ([]ReviewSubjectsRow, []Incomplete, error)
@@ -1327,6 +1349,8 @@ func (r *Readers) reader(name Name) reader {
 		return adapt(Processes, r.Processes)
 	case PromotionOrder:
 		return adapt(PromotionOrder, r.PromotionOrder)
+	case ResultPreview:
+		return adapt(ResultPreview, r.ResultPreview)
 	case ReviewAssignments:
 		return adapt(ReviewAssignments, r.ReviewAssignments)
 	case ReviewRuns:

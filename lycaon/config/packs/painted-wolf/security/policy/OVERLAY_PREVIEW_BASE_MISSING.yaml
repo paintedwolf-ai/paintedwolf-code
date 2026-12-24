@@ -1,0 +1,24 @@
+spec_version: "1.0"
+id: OVERLAY_PREVIEW_BASE_MISSING
+kind: policy
+on: tool.rejected
+selector:
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {class: python_execution}
+requires_facts: [paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "OVERLAY_PREVIEW_BASE_MISSING"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:command_composition_redirect
+message: Preview leaves out a result that another builds on
+what: '`result_preview` returned no rows: a named result builds on `{{ paintedwolf.overlay_id }}`, which was not named.'
+cause: 'With `expand_lineage` 0, a preview lands only the named results.'
+why: 'A result lands only after the results it builds on.'
+fix: 'Name `{{ paintedwolf.overlay_id }}` too, or leave `expand_lineage` out so that the host adds it. {{ paintedwolf.next_steps }}'
+instead: ''
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      tool: command
+      overlay_id: parser-fix.1
