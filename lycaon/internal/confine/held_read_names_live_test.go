@@ -42,6 +42,7 @@ def openat2(p):
 ways = {
     "path": lambda p: names(p) if os.path.isdir(p) else open(p).read(),
     "read and write": lambda p: content(os.open(p, os.O_RDWR)),
+    "read or create": lambda p: content(os.open(p, os.O_RDONLY | os.O_CREAT, 0o600)),
     "folder handle": lambda p: content(os.open(os.path.basename(p), os.O_RDONLY, dir_fd=folders[p])),
     "new folder handle": lambda p: content(os.open(os.path.basename(p), os.O_RDONLY, dir_fd=os.open(os.path.dirname(p), os.O_RDONLY))),
     "symbolic link": lambda p: linked(p, os.symlink),
