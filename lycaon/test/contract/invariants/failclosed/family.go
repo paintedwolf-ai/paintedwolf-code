@@ -30,6 +30,11 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 		Check:   bindingIdentitiesRefuseUnknownProviders,
 	},
 	{
+		Name:    "store-errors-are-not-answers",
+		Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal/db")},
+		Check:   storeErrorsAreNotAnswers,
+	},
+	{
 		Name:    "security-overlays-only-tighten",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/" + securityOverlayDir)},
 		Exempt: []invariants.Exemption{
