@@ -251,7 +251,7 @@ func TestRecordCreditRejectsInferredIdentityAggregatesAndTransforms(t *testing.T
 			}
 			found := false
 			for _, u := range res.UncreditedRecordReads {
-				if u.Relation == "messages" && u.Reason == tc.wantReason && u.EvidenceKind == "recall" && u.DirectQuery != "" {
+				if u.Relation == "messages" && u.Reason == tc.wantReason && u.EvidenceKind == "recall" {
 					found = true
 					break
 				}
@@ -442,10 +442,10 @@ func TestDirectRecordQueryTargetsActualDatabaseOrOmits(t *testing.T) {
 	if !ok {
 		t.Fatal("messages relation missing from catalog")
 	}
-	if q := DirectRecordQuery(msgRel); !strings.Contains(q, `"$db/records.db"`) {
+	if q := DirectRecordQuery(msgRel, recordrelations.RecordsDatabase, `"$db/records.db"`); !strings.Contains(q, ` "$db/records.db" `) {
 		t.Fatalf("DirectRecordQuery(messages) = %q, want $db/records.db", q)
 	}
-	if q := DirectRecordQueryForDatabase(msgRel, recordrelations.RootDatabase, "$db/root.db"); q != "" {
+	if q := DirectRecordQuery(msgRel, recordrelations.RootDatabase, `"$db/root.db"`); q != "" {
 		t.Fatalf("RecordsDatabase relation must not target RootDatabase, got %q", q)
 	}
 
@@ -455,13 +455,10 @@ func TestDirectRecordQueryTargetsActualDatabaseOrOmits(t *testing.T) {
 		Kind:     recordrelations.RootKind,
 		Evidence: recordrelations.Evidence{Kind: "provenance", Identity: []string{"id"}, Content: []string{"body"}},
 	}
-	if q := DirectRecordQuery(rootRel); q != "" {
-		t.Fatalf("RootDatabase relation must not default to records.db, got %q", q)
-	}
-	if q := DirectRecordQueryForDatabase(rootRel, recordrelations.RecordsDatabase, "$db/records.db"); q != "" {
+	if q := DirectRecordQuery(rootRel, recordrelations.RecordsDatabase, `"$db/records.db"`); q != "" {
 		t.Fatalf("RootDatabase relation must not target RecordsDatabase, got %q", q)
 	}
-	if q := DirectRecordQueryForDatabase(rootRel, recordrelations.RootDatabase, "$db/alpha.db"); !strings.Contains(q, `"$db/alpha.db"`) {
-		t.Fatalf("DirectRecordQueryForDatabase(rootRel, RootDatabase, $db/alpha.db) = %q, want $db/alpha.db", q)
+	if q := DirectRecordQuery(rootRel, recordrelations.RootDatabase, `"$db/alpha.db"`); !strings.Contains(q, ` "$db/alpha.db" `) {
+		t.Fatalf("DirectRecordQuery(rootRel, RootDatabase, $db/alpha.db) = %q, want $db/alpha.db", q)
 	}
 }

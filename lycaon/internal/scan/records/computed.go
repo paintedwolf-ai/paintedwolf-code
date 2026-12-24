@@ -324,23 +324,24 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, cach
 }
 
 // readScanAccounting is a pure read-only preview of workflow scan accounting
-// scoped to this root before computing rows. It records nothing; accounting is
-// recorded only by the workflow gate's host action.
-func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, sessionID string, req recordrelations.Request) ([]recordrelations.ScanAccountingRow, error) {
+// scoped to this root before computing rows. Rows describe the inventory as it
+// is now; asking about an earlier revision marks them incomplete and names the
+// current one. It records nothing; only the workflow gate's host action does.
+func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, sessionID string, req recordrelations.Request) ([]recordrelations.ScanAccountingRow, []recordrelations.Incomplete, error) {
 	if p.Accounting == nil || strings.TrimSpace(sessionID) == "" {
-		return nil, ErrScanAccountingNotInWorkflow
+		return nil, nil, ErrScanAccountingNotInWorkflow
 	}
 	selector, err := parseSelectorArg(reqString(req, "selector"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	visible, err := scope.inventory(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	preview, err := p.Accounting.PreviewAccounting(ctx, sessionID, visible, selector, reqString(req, "inventory_revision"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	canonical := make([]string, 0, len(preview.Rows))
 	rows := make([]recordrelations.ScanAccountingRow, 0, len(preview.Rows))
@@ -376,7 +377,11 @@ func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, sess
 	for i := range rows {
 		rows[i].ProofDigest = digest
 	}
-	return rows, nil
+	var gaps []recordrelations.Incomplete
+	if preview.RevisionMoved {
+		gaps = []recordrelations.Incomplete{{Reason: recordrelations.ReasonInventoryRevisionMoved, Subject: preview.InventoryRevision, Count: 1}}
+	}
+	return rows, gaps, nil
 }
 
 // AccountingNotInWorkflowError is a typed coded error for scan_accounting()

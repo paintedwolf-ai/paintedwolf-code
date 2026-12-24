@@ -102,13 +102,7 @@ func wireRecordsSQLiteFixture(t *testing.T, readers *recordrelations.Readers) *p
 				return command.NativePrepared{
 					Mode: "query",
 					Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-						sink, pipe := tools.RecordSinkFromContext(ctx)
-						out := &databaseOutput{
-							sink: streams.Output,
-							onRecordPin: func(pin toolcontract.SourcePin) {
-								recordEmittedPin(tc.Effects.Out, pin, sink, pipe, recordrelations.RecordsDatabase, "$db/records.db", "")
-							},
-						}
+						out := &databaseOutput{sink: streams.Output}
 						res, err := shell.Run(ctx, shell.Invocation{
 							Args:        args,
 							Stdin:       streams.Input,
@@ -118,14 +112,13 @@ func wireRecordsSQLiteFixture(t *testing.T, readers *recordrelations.Readers) *p
 							Budget:      projectpaths.DatabaseBudget{Memory: memory},
 							OperationID: req.Invocation.Identity.ExecutionID,
 						})
-						for _, u := range res.UncreditedRecordReads {
-							tc.Effects.Out.AddUncreditedRecordRead(tools.UncreditedRecordRead{
-								Relation:     u.Relation,
-								EvidenceKind: u.EvidenceKind,
-								Reason:       u.Reason,
-								DirectQuery:  u.DirectQuery,
-							})
-						}
+						sink, pipe := tools.RecordSinkFromContext(ctx)
+						recordDatabaseReads(tc.Effects.Out, res, sink, pipe, func(key string) recordTarget {
+							if key == "records" {
+								return recordTarget{kind: recordrelations.RecordsDatabase, operand: `"$db/records.db"`}
+							}
+							return recordTarget{kind: recordrelations.RootDatabase, operand: `"$db/root.db"`, rootID: key}
+						})
 						if err != nil {
 							if witness := out.closure(err); witness != nil {
 								return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, witness
@@ -504,9 +497,9 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 		if !ok {
 			t.Fatal("scan_findings missing from catalog")
 		}
-		scanQuery := shell.DirectRecordQueryForDatabase(scanRel, scanRel.Database, "$db/records.db")
+		scanQuery := shell.DirectRecordQuery(scanRel, scanRel.Database, `"$db/root.db"`)
 		if scanQuery == "" {
-			t.Fatal("DirectRecordQueryForDatabase(scan_findings) returned empty query")
+			t.Fatal("DirectRecordQuery(scan_findings) returned empty query")
 		}
 		evidence.RecordUncreditedRecord(f.Session, evidence.UncreditedRecordEntry{
 			Relation:     "scan_findings",

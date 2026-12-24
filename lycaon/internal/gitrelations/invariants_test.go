@@ -241,6 +241,22 @@ func TestBoundedAcquisitionAndBudgets(t *testing.T) {
 			MaxStatusEntries: 2,
 		})
 
+		readers := &recordrelations.Readers{}
+		bounded.Bind(readers)
+		_, _, refsErr := readers.GitRefs(t.Context(), recordrelations.Request{})
+		_, _, pinnedErr := readers.GitRefs(t.Context(), recordrelations.Request{Equal: map[string]any{"name": "refs/heads"}})
+		_, _, statusErr := readers.GitStatus(t.Context(), recordrelations.Request{})
+		for _, tc := range []struct {
+			relation recordrelations.Name
+			err      error
+			narrow   []string
+		}{{"git_refs", refsErr, []string{"name"}}, {"git_refs", pinnedErr, nil}, {"git_status", statusErr, []string{"path"}}} {
+			limit, ok := errors.AsType[*recordrelations.WorkLimitError](tc.err)
+			if !ok || limit.Relation != tc.relation || !slices.Equal(limit.NarrowBy, tc.narrow) || shell.Kind(tc.err) != shell.BudgetExceeded {
+				t.Fatalf("%s limit = %+v (%v), want filters %v", tc.relation, limit, tc.err, tc.narrow)
+			}
+		}
+
 		if _, _, err := bounded.Refs(t.Context(), recordrelations.Request{}); !errors.Is(err, gitrelations.ErrWorkBudget) {
 			t.Fatalf("broad refs err = %v, want ErrWorkBudget", err)
 		}

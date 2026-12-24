@@ -55,6 +55,10 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		code = policycode.CommandDatabaseStateUnverified
 	case shell.BudgetExceeded:
 		data["database_limit"] = true
+		if limit, ok := errors.AsType[*recordrelations.WorkLimitError](err); ok && len(limit.NarrowBy) > 0 {
+			data["database_limit_relation"] = string(limit.Relation)
+			data["database_limit_filters"] = limit.NarrowBy
+		}
 	case shell.ReviewDenied:
 		data["database_denied"] = true
 	case shell.Admission:

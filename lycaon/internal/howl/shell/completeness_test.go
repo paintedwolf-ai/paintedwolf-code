@@ -321,6 +321,10 @@ func TestRecordCompletenessCrossAliasCoverageAndRevocation(t *testing.T) {
 		t.Fatalf("expected 2 distinct statement-scoped snapshots for two peer reads, got %v (evidence=%+v)", snaps, s.result.Evidence)
 	}
 
+	if s.result.CoverageTable != "rec.coverage" || len(s.result.CoverageGaps()) != 1 {
+		t.Fatalf("two reads of one gap: table %q, gaps %+v, want rec.coverage and the gap once", s.result.CoverageTable, s.result.CoverageGaps())
+	}
+
 	// Reading rec.coverage exposes peer's gaps across the database boundary
 	// with the four public columns and includes rootB in evidence.
 	stdout.Reset()

@@ -28,6 +28,9 @@ var incompleteReasons = []IncompleteReason{
 	ReasonBudget,
 }
 
+// IncompleteReasons returns the closed set.
+func IncompleteReasons() []IncompleteReason { return slices.Clone(incompleteReasons) }
+
 // ValidIncompleteReason reports whether r is in the closed reason set.
 func ValidIncompleteReason(r IncompleteReason) bool {
 	return slices.Contains(incompleteReasons, r)
@@ -81,6 +84,17 @@ type CoverageEntry struct {
 	Count    int64
 }
 
+// DistinctReasons lists each reason of entries once, in the closed set's order.
+func DistinctReasons(entries []CoverageEntry) []string {
+	var out []string
+	for _, reason := range incompleteReasons {
+		if slices.ContainsFunc(entries, func(e CoverageEntry) bool { return e.Reason == reason }) {
+			out = append(out, string(reason))
+		}
+	}
+	return out
+}
+
 func validateIncomplete(rel Relation, items []Incomplete) ([]CoverageEntry, error) {
 	if len(items) == 0 {
 		return nil, nil
@@ -102,3 +116,15 @@ func validateIncomplete(rel Relation, items []Incomplete) ([]CoverageEntry, erro
 	}
 	return out, nil
 }
+
+// WorkLimitError reports a read of Relation that stopped at its work limit.
+// NarrowBy lists the columns the statement did not filter by equality and whose
+// filter makes the reader do less work.
+type WorkLimitError struct {
+	Relation Name
+	NarrowBy []string
+	Err      error
+}
+
+func (e *WorkLimitError) Error() string { return string(e.Relation) + ": " + e.Err.Error() }
+func (e *WorkLimitError) Unwrap() error { return e.Err }

@@ -701,6 +701,12 @@ host_facts:
  - name: paintedwolf.database_limited_prefix
    type: bool
    diagnostic: true
+ - name: paintedwolf.database_limit_relation
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_limit_filters
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.version_not_retained
    type: bool
    diagnostic: true

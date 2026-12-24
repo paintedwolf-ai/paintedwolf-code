@@ -38,6 +38,7 @@ type sourceMappingRecorder interface {
 
 type rowCreditPlan struct {
 	relation          recordrelations.Relation
+	servedBy          string
 	identityCols      []int
 	contentCols       []int
 	uncredited        []UncreditedRecordRead
@@ -96,7 +97,8 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 		contentCols []int
 	}
 	var candidates []candidate
-	for _, rel := range readEvidence {
+	for _, read := range readEvidence {
+		rel := read.relation
 		tableKey := admit.Fold(string(rel.Name))
 		for _, db := range servedBy(tableKey) {
 			byCol := unmodified[dbTableKey{db: db, table: tableKey}]
@@ -119,19 +121,18 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 		return uncreditedPlan(readEvidence, UncreditedTransformed)
 	}
 	if len(candidates) > 1 {
-		rels := make([]recordrelations.Relation, 0, len(candidates))
-		seen := map[recordrelations.Name]bool{}
+		var reads []evidenceRead
 		for _, c := range candidates {
-			if !seen[c.rel.Name] {
-				seen[c.rel.Name] = true
-				rels = append(rels, c.rel)
-			}
+			reads = addEvidenceRead(reads, c.rel, c.db)
 		}
-		return uncreditedPlan(rels, UncreditedNotIdentified)
+		return uncreditedPlan(reads, UncreditedNotIdentified)
 	}
 
 	cand := candidates[0]
 	rel := cand.rel
+	unidentified := func() rowCreditPlan {
+		return uncreditedPlan([]evidenceRead{{relation: rel, servedBy: cand.db}}, UncreditedNotIdentified)
+	}
 	tableKey := admit.Fold(string(rel.Name))
 	ref, ok := shape.Tables[tableKey]
 	count, nullable := ref.CountForSchema(cand.db, true)
@@ -139,44 +140,60 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 	// columns can come from different rows.
 	throughView := p.ThroughView[admit.Object{DB: cand.db, Name: tableKey}]
 	if !ok || count != 1 || nullable || throughView {
-		return uncreditedPlan([]recordrelations.Relation{rel}, UncreditedNotIdentified)
+		return unidentified()
 	}
 
 	byCol := unmodified[dbTableKey{db: cand.db, table: tableKey}]
 	if len(rel.Evidence.Identity) == 0 {
-		return uncreditedPlan([]recordrelations.Relation{rel}, UncreditedNotIdentified)
+		return unidentified()
 	}
 	idCols := make([]int, len(rel.Evidence.Identity))
 	for i, idCol := range rel.Evidence.Identity {
 		idx, ok := byCol[admit.Fold(idCol)]
 		if !ok {
-			return uncreditedPlan([]recordrelations.Relation{rel}, UncreditedNotIdentified)
+			return unidentified()
 		}
 		idCols[i] = idx
 	}
 
 	return rowCreditPlan{
 		relation:     rel,
+		servedBy:     cand.db,
 		identityCols: idCols,
 		contentCols:  cand.contentCols,
 	}
 }
 
-func evidenceRelationsRead(p *admit.Plan, shape admit.SelectShape, servedBy func(name string) []string) []recordrelations.Relation {
-	seen := map[recordrelations.Name]bool{}
-	var out []recordrelations.Relation
-	add := func(name string) {
-		rel, ok := recordrelations.Lookup(name)
-		if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" || seen[rel.Name] {
-			return
+// evidenceRead is an evidence relation a statement read and the schema that
+// served it, or no schema when several did.
+type evidenceRead struct {
+	relation recordrelations.Relation
+	servedBy string
+}
+
+func addEvidenceRead(reads []evidenceRead, rel recordrelations.Relation, db string) []evidenceRead {
+	for i := range reads {
+		if reads[i].relation.Name == rel.Name {
+			if reads[i].servedBy != db {
+				reads[i].servedBy = ""
+			}
+			return reads
 		}
-		seen[rel.Name] = true
-		out = append(out, rel)
+	}
+	return append(reads, evidenceRead{relation: rel, servedBy: db})
+}
+
+func evidenceRelationsRead(p *admit.Plan, shape admit.SelectShape, servedBy func(name string) []string) []evidenceRead {
+	var out []evidenceRead
+	add := func(name, db string) {
+		if rel, ok := recordrelations.Lookup(name); ok && rel.Evidence.Kind != "" && rel.Evidence.Kind != "none" {
+			out = addEvidenceRead(out, rel, db)
+		}
 	}
 	nonRecordRead := map[string]bool{}
 	for obj := range p.Reads {
-		if slices.Contains(servedBy(obj.Name), admit.Fold(obj.DB)) {
-			add(obj.Name)
+		if db := admit.Fold(obj.DB); slices.Contains(servedBy(obj.Name), db) {
+			add(obj.Name, db)
 		} else if obj.DB != "" {
 			nonRecordRead[admit.Fold(obj.Name)] = true
 		}
@@ -190,32 +207,20 @@ func evidenceRelationsRead(p *admit.Plan, shape admit.SelectShape, servedBy func
 		}
 		for _, db := range servedBy(name) {
 			if count, _ := ref.CountForSchema(db, true); count > 0 {
-				add(name)
-				break
+				add(name, db)
 			}
 		}
 	}
-	slices.SortFunc(out, func(a, b recordrelations.Relation) int {
-		return strings.Compare(string(a.Name), string(b.Name))
+	slices.SortFunc(out, func(a, b evidenceRead) int {
+		return strings.Compare(string(a.relation.Name), string(b.relation.Name))
 	})
 	return out
 }
 
-// DirectRecordQuery returns an executable read-only sqlite3 query that projects
-// the relation's unmodified identity and content columns against the records
-// database, or "" if the relation requires table-valued function arguments or
-// lives in a root database that needs an explicit typed database operand.
-func DirectRecordQuery(rel recordrelations.Relation) string {
-	if rel.Database != recordrelations.RecordsDatabase {
-		return ""
-	}
-	return DirectRecordQueryForDatabase(rel, recordrelations.RecordsDatabase, "$db/records.db")
-}
-
-// DirectRecordQueryForDatabase returns an executable read-only sqlite3 query
-// targeting dbOperand for rel when dbKind matches rel.Database, or "" if rel
-// cannot be addressed by that database or requires table-valued function arguments.
-func DirectRecordQueryForDatabase(rel recordrelations.Relation, dbKind recordrelations.Database, dbOperand string) string {
+// DirectRecordQuery returns an executable read-only sqlite3 query for rel's
+// identity and content columns, or "" if a database of dbKind does not serve rel
+// or rel requires table-valued function arguments. dbOperand is a quoted shell word.
+func DirectRecordQuery(rel recordrelations.Relation, dbKind recordrelations.Database, dbOperand string) string {
 	dbOperand = strings.TrimSpace(dbOperand)
 	if rel.Name == "" || dbOperand == "" || rel.Database != dbKind || len(rel.Arguments) > 0 || len(rel.Evidence.Identity) == 0 || len(rel.Evidence.Content) == 0 {
 		return ""
@@ -244,22 +249,22 @@ func DirectRecordQueryForDatabase(rel recordrelations.Relation, dbKind recordrel
 		}
 		q += " WHERE " + strings.Join(preds, " AND ")
 	}
-	return `sqlite3 -readonly "` + dbOperand + `" "` + q + `"`
+	return `sqlite3 -readonly ` + dbOperand + ` "` + q + `"`
 }
 
-func newUncreditedRead(rel recordrelations.Relation, reason string) UncreditedRecordRead {
+func newUncreditedRead(rel recordrelations.Relation, servedBy, reason string) UncreditedRecordRead {
 	return UncreditedRecordRead{
 		Relation:     string(rel.Name),
 		EvidenceKind: string(rel.Evidence.Kind),
 		Reason:       reason,
-		DirectQuery:  DirectRecordQuery(rel),
+		servedBy:     servedBy,
 	}
 }
 
-func uncreditedPlan(rels []recordrelations.Relation, reason string) rowCreditPlan {
-	out := rowCreditPlan{uncredited: make([]UncreditedRecordRead, 0, len(rels))}
-	for _, rel := range rels {
-		out.uncredited = append(out.uncredited, newUncreditedRead(rel, reason))
+func uncreditedPlan(reads []evidenceRead, reason string) rowCreditPlan {
+	out := rowCreditPlan{uncredited: make([]UncreditedRecordRead, 0, len(reads))}
+	for _, read := range reads {
+		out.uncredited = append(out.uncredited, newUncreditedRead(read.relation, read.servedBy, reason))
 	}
 	return out
 }
@@ -349,7 +354,7 @@ func (c *rowCreditPlan) noteTransformed() {
 		return
 	}
 	c.notedTransformed = true
-	c.uncredited = append(c.uncredited, newUncreditedRead(c.relation, UncreditedTransformed))
+	c.uncredited = append(c.uncredited, newUncreditedRead(c.relation, c.servedBy, UncreditedTransformed))
 }
 
 func (c *rowCreditPlan) noteNullIdentity() {
@@ -357,14 +362,14 @@ func (c *rowCreditPlan) noteNullIdentity() {
 		return
 	}
 	c.notedNullIdentity = true
-	c.uncredited = append(c.uncredited, newUncreditedRead(c.relation, UncreditedNotIdentified))
+	c.uncredited = append(c.uncredited, newUncreditedRead(c.relation, c.servedBy, UncreditedNotIdentified))
 }
 
 func (c *rowCreditPlan) noteCut() {
 	if c == nil || c.relation.Name == "" {
 		return
 	}
-	c.uncredited = append(c.uncredited, newUncreditedRead(c.relation, UncreditedCut))
+	c.uncredited = append(c.uncredited, newUncreditedRead(c.relation, c.servedBy, UncreditedCut))
 }
 
 func formatIdentityValue(v any) (string, bool) {

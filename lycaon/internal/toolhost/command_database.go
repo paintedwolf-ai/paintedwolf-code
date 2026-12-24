@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,37 +37,62 @@ type databaseRelease func() error
 
 func (f databaseRelease) Close() error { return f() }
 
-func recordEmittedPin(out *tools.ToolInvocationOut, pin toolcontract.SourcePin, sink tools.RecordSink, pipe any, dbKind recordrelations.Database, dbOperand, rootID string) {
-	relName, id, ok := evidence.ParseRecordSourcePin(pin.SourceID)
-	if !ok {
-		return
-	}
-	rel, ok := recordrelations.Lookup(relName)
-	if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
-		return
-	}
-	directQuery := shell.DirectRecordQueryForDatabase(rel, dbKind, dbOperand)
-	out.AddEmittedRecordPin(tools.EmittedRecordPin{
-		SourceID:     pin.SourceID,
-		Relation:     relName,
-		EvidenceKind: string(rel.Evidence.Kind),
-		RecordID:     id,
-		DirectQuery:  directQuery,
-		RootID:       rootID,
-		Sink:         sink,
-		Pipe:         pipe,
-	})
+// recordTarget addresses the database that served a record.
+type recordTarget struct {
+	kind            recordrelations.Database
+	operand, rootID string
 }
 
-func recordDatabaseUncreditedReads(out *tools.ToolInvocationOut, reads []shell.UncreditedRecordRead, rootID string) {
-	for _, u := range reads {
-		out.AddUncreditedRecordRead(tools.UncreditedRecordRead{
-			Relation:     u.Relation,
-			EvidenceKind: u.EvidenceKind,
-			Reason:       u.Reason,
-			DirectQuery:  u.DirectQuery,
-			RootID:       rootID,
+func frameRecordTarget(frame *workspace.Frame, key string) recordTarget {
+	for _, entry := range frame.Entries() {
+		if entry.Key != key {
+			continue
+		}
+		target := recordTarget{kind: recordrelations.RootDatabase, rootID: entry.RootID()}
+		if entry.Records() {
+			target.kind = recordrelations.RecordsDatabase
+		}
+		target.operand, _, _ = frame.Operand(entry.RootID(), entry.Label)
+		return target
+	}
+	return recordTarget{}
+}
+
+func (t recordTarget) directQuery(rel recordrelations.Relation) string {
+	return shell.DirectRecordQuery(rel, t.kind, t.operand)
+}
+
+// recordDatabaseReads records which records reached stdout and which reads
+// earned no credit, each against the database that served it.
+func recordDatabaseReads(out *tools.ToolInvocationOut, result shell.Result, sink tools.RecordSink, pipe any, locate func(key string) recordTarget) {
+	for _, pin := range result.RecordPins {
+		relName, id, ok := evidence.ParseRecordSourcePin(pin.Source.SourceID)
+		if !ok {
+			continue
+		}
+		rel, ok := recordrelations.Lookup(relName)
+		if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
+			continue
+		}
+		target := locate(pin.Root)
+		out.AddEmittedRecordPin(tools.EmittedRecordPin{
+			SourceID:     pin.Source.SourceID,
+			Relation:     relName,
+			EvidenceKind: string(rel.Evidence.Kind),
+			RecordID:     id,
+			DirectQuery:  target.directQuery(rel),
+			RootID:       target.rootID,
+			Sink:         sink,
+			Pipe:         pipe,
 		})
+	}
+	for _, u := range result.UncreditedRecordReads {
+		read := tools.UncreditedRecordRead{Relation: u.Relation, EvidenceKind: u.EvidenceKind, Reason: u.Reason}
+		if rel, ok := recordrelations.Lookup(u.Relation); ok {
+			target := locate(u.Root)
+			read.DirectQuery, read.RootID = target.directQuery(rel), target.rootID
+		}
+		out.AddUncreditedRecordRead(read)
 	}
 }
 
@@ -174,19 +200,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				if err != nil {
 					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
 				}
-				sink, pipe := tools.RecordSinkFromContext(ctx)
-				dbKind := recordrelations.RootDatabase
-				if entry.Records() {
-					dbKind = recordrelations.RecordsDatabase
-				}
-				dbOperand, _, _ := frame.Operand(entry.RootID(), entry.Label)
-				rootID := entry.RootID()
-				output := &databaseOutput{
-					sink: streams.Output,
-					onRecordPin: func(pin toolcontract.SourcePin) {
-						recordEmittedPin(tc.Effects.Out, pin, sink, pipe, dbKind, dbOperand, rootID)
-					},
-				}
+				output := &databaseOutput{sink: streams.Output}
 				identity := tc.Identity
 				origin := relation.Origin{SessionID: identity.SessionID, Agent: identity.Agent, Turn: identity.UserTurn, MessageID: identity.MessageID, ToolCallID: identity.ToolCallID}
 				if parent := root.ToolContext().Invocation; parent.SessionID == origin.SessionID && parent.ToolCallID == origin.ToolCallID && parent.MessageID != "" {
@@ -214,7 +228,8 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					command.MarkUntrustedOutput(ctx)
 				}
 				gate.Finish(ctx, result, err)
-				recordDatabaseUncreditedReads(tc.Effects.Out, result.UncreditedRecordReads, rootID)
+				sink, pipe := tools.RecordSinkFromContext(ctx)
+				recordDatabaseReads(tc.Effects.Out, result, sink, pipe, func(key string) recordTarget { return frameRecordTarget(frame, key) })
 				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.EffectNone}
 				if n := len(result.Commits); n != 0 {
 					receipt := result.Commits[n-1]
@@ -258,7 +273,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 						return outcome, renderErr
 					}
 					// Do not relay diagnostic text from saved or revoked inputs.
-					_, err = fmt.Fprintf(streams.Error, "sqlite3: status=3 incomplete_evidence=%t truncated_output=%t%s\n%s\n", result.IncompleteEvidence, result.OutputTruncated, shell.EvidenceNote(result.UnresolvedCalls, result.LimitedFiles), meaning)
+					_, err = fmt.Fprintf(streams.Error, "sqlite3: status=3 incomplete_evidence=%t truncated_output=%t%s%s\n%s\n", result.IncompleteEvidence, result.OutputTruncated, shell.EvidenceNote(result.UnresolvedCalls, result.LimitedFiles), incompleteReasons(result), meaning)
 				}
 				noteLimitedFiles(tc.Effects.DatabaseLimits, result)
 				return outcome, err
@@ -269,11 +284,26 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 // incompleteMeaning renders the pack's explanation of the typed status 3
 // fields. Diagnostic text from saved or revoked inputs is never relayed.
 func incompleteMeaning(ctx context.Context, result shell.Result) (string, error) {
+	var gaps []map[string]any
+	for _, gap := range result.CoverageGaps() {
+		gaps = append(gaps, map[string]any{"relation": string(gap.Relation), "reason": string(gap.Reason)})
+	}
 	return guidance.RenderGuidance(ctx, "enrich/sqlite3-incomplete", map[string]any{
 		"incomplete_evidence": result.IncompleteEvidence,
 		"truncated_output":    result.OutputTruncated,
 		"unresolved_calls":    result.UnresolvedCalls,
+		"gaps":                gaps,
+		"coverage_table":      result.CoverageTable,
 	})
+}
+
+// incompleteReasons is the typed reasons as the status line's last field.
+func incompleteReasons(result shell.Result) string {
+	reasons := recordrelations.DistinctReasons(result.Coverage)
+	if len(reasons) == 0 {
+		return ""
+	}
+	return " records_incomplete_reason=" + strings.Join(reasons, ",")
 }
 
 // databaseBroker is shared by managed command and Portable Python. It never
