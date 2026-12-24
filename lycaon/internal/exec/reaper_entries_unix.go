@@ -21,7 +21,7 @@ type reaperOps struct {
 
 func defaultReaperOps() reaperOps {
 	return reaperOps{
-		sessionOps:      defaultSessionOps(),
+		sessionOps:      platformOps().sessionOps,
 		markedProcesses: sandboxmark.Processes,
 	}
 }

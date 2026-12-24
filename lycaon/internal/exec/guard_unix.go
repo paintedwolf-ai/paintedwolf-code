@@ -35,6 +35,10 @@ type guardOps struct {
 	afterFunc func(time.Duration, func()) func() bool
 }
 
+// platformOps are the process operations of every end: the guard's, the
+// supervisor's and the companion's. Tests let single operations fail.
+var platformOps = defaultGuardOps
+
 func defaultGuardOps() guardOps {
 	return guardOps{
 		sessionOps:  defaultSessionOps(),
@@ -87,10 +91,13 @@ type unixGuard struct {
 	// stateChanged is closed under mu whenever exit or escalation state advances.
 	stateChanged chan struct{}
 	settledCount int
-	// stopFailure is the first failure to end every program after a stop.
-	stopFailure error
-	snapshot    []osprocess.Incarnation
-	// snapshotErr says why the last snapshot before the reap is incomplete.
+	// supervisorEnd reads what a supervisor's own end left running.
+	supervisorEnd func() error
+	// sessionLeft is what the last end of the session left running, launchLeft what
+	// the supervisor or the sandbox's own end did.
+	sessionLeft, launchLeft error
+	snapshot                []osprocess.Incarnation
+	// snapshotErr says why the last listing of the session is missing.
 	snapshotErr error
 	served      int
 	// terminated marks a tree that was asked to exit; release then sweeps
@@ -108,7 +115,7 @@ type unixGuard struct {
 func newRunGuard(priority ProcessPriority) (runGuard, error) {
 	return &unixGuard{
 		belowNormal: priority == ProcessPriorityBelowNormal,
-		ops:         defaultGuardOps(),
+		ops:         platformOps(),
 		timers:      guardTimers{launchGrace: supervisorLaunchGrace},
 	}, nil
 }
@@ -179,9 +186,9 @@ func (g *unixGuard) recordSessionLocked(cmd *exec.Cmd) {
 // confirmLaunch reads the supervisor's launch report, then delivers a
 // termination requested while the launch was unconfirmed.
 func (g *unixGuard) confirmLaunch(cmd *exec.Cmd) error {
-	served, err := supervisorLaunch(cmd)
+	served, end, err := supervisorLaunch(cmd)
 	g.mu.Lock()
-	g.served = served
+	g.served, g.supervisorEnd = served, end
 	held := g.heldTerminate && err == nil
 	g.awaitingLaunch, g.heldTerminate = false, false
 	if g.timers.launch != nil {
@@ -213,18 +220,18 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 	g.mu.Unlock()
 	ended, stopErr, waitErr := waitWithLaunchMark(cmd)
 	g.mu.Lock()
+	supervisorEnd := g.supervisorEnd
+	g.mu.Unlock()
+	if supervisorEnd != nil {
+		stopErr = errors.Join(stopErr, supervisorEnd())
+	}
+	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.reaped = true
 	g.settledCount = ended
-	g.stopFailure = joinStopError(g.stopFailure, stopErr)
+	g.launchLeft = stopErr
 	g.notifyStateLocked()
-	return joinStopError(waitErr, g.stopFailure)
-}
-
-func (g *unixGuard) stopErr() error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.stopFailure
+	return waitErr
 }
 
 // finishSessionLocked gives a terminated session whose leader has exited the
@@ -247,12 +254,9 @@ func (g *unixGuard) finishSessionLocked(held bool) {
 // endSessionLocked kills the rest of the session and reports whether it killed any.
 func (g *unixGuard) endSessionLocked(held bool) bool {
 	end := g.ops.newSessionEnd(g.leader.PID, held, g.snapshot)
-	if !held {
-		end.failed = g.snapshotErr
-	}
-	g.snapshotErr = nil
-	g.stopFailure = joinStopError(g.stopFailure, end.run())
-	g.snapshot = end.known
+	end.unlisted = g.snapshotErr
+	g.sessionLeft = end.run()
+	g.snapshot, g.snapshotErr = end.known, end.unlisted
 	return len(end.killed) > 0
 }
 
@@ -531,7 +535,7 @@ func (g *unixGuard) aliveSnapshotMemberLocked() (osprocess.Incarnation, bool) {
 	return osprocess.Incarnation{}, false
 }
 
-func (g *unixGuard) release() {
+func (g *unixGuard) release() error {
 	g.mu.Lock()
 	switch {
 	case !g.terminated:
@@ -556,10 +560,12 @@ func (g *unixGuard) release() {
 		}
 	}
 	g.notifyStateLocked()
+	left := stopIncomplete(errors.Join(g.sessionLeft, g.launchLeft))
 	g.mu.Unlock()
 	if untrack != nil {
 		untrack()
 	}
+	return left
 }
 
 func appendIncarnation(list []osprocess.Incarnation, candidate osprocess.Incarnation) []osprocess.Incarnation {

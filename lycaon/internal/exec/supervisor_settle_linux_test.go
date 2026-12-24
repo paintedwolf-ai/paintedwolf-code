@@ -4,9 +4,9 @@ package exec
 
 import (
 	"bufio"
-	"bytes"
-	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -14,160 +14,68 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// startTreeRoot starts a shell standing in for the supervisor: its descendants
-// are the tree under test. Each line the script prints is a descendant's pid.
-func startTreeRoot(t *testing.T, script string, pids int) (*exec.Cmd, []int) {
-	t.Helper()
-	cmd := exec.Command("sh", "-c", script)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	out, err := cmd.StdoutPipe()
-	testutil.FailErr(t, "pipe tree root output", err)
-	testutil.FailErr(t, "start tree root", cmd.Start())
-	t.Cleanup(func() {
-		// A reaped root's group id may already name someone else's group.
-		if cmd.ProcessState == nil {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			_ = cmd.Wait()
-		}
-	})
-	lines := bufio.NewScanner(out)
-	var started []int
-	for len(started) < pids && lines.Scan() {
-		pid, err := strconv.Atoi(strings.TrimSpace(lines.Text()))
-		testutil.FailErr(t, "read descendant pid", err)
-		started = append(started, pid)
+// A supervisor ends its command's programs whatever makes it end, and tells an
+// engine that still listens that none is left.
+func TestSupervisorSettlesItsTree(t *testing.T) {
+	type started struct {
+		cmd     *exec.Cmd
+		stdin   io.Closer
+		cleanup func()
 	}
-	if len(started) < pids {
-		t.Fatalf("tree root reported %d of %d descendants", len(started), pids)
+	send := func(t *testing.T, run started, sig syscall.Signal) {
+		testutil.FailErr(t, "signal the supervisor", run.cmd.Process.Signal(sig))
 	}
-	return cmd, started
-}
-
-func descendantPIDs(root int) map[int]bool {
-	pids := map[int]bool{}
-	for _, child := range commandDescendants(root) {
-		pids[child.pid] = true
-	}
-	return pids
-}
-
-func stopped(pid int) bool {
-	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if err != nil {
-		return false
-	}
-	fields := bytes.Fields(raw[bytes.LastIndexByte(raw, ')')+1:])
-	return len(fields) > 0 && string(fields[0]) == "T"
-}
-
-func waitForStopped(ctx context.Context, pid int) bool {
-	for ; ctx.Err() == nil; time.Sleep(10 * time.Millisecond) {
-		if stopped(pid) {
-			return true
-		}
-	}
-	return false
-}
-
-func TestCommandDescendantsFollowsTheWholeTreeOnly(t *testing.T) {
-	other, otherChild := startTreeRoot(t, `sleep 30 & echo $!; wait`, 1)
-	root, direct := startTreeRoot(t, `sh -c 'sleep 30 & echo $!; wait' & echo $!; wait`, 2)
-	tree := descendantPIDs(root.Process.Pid)
-	for _, pid := range direct {
-		if !tree[pid] || !descendantOf(pid, root.Process.Pid) {
-			t.Fatalf("descendant %d missing from tree %v of root %d", pid, tree, root.Process.Pid)
-		}
-	}
-	if tree[other.Process.Pid] || descendantOf(other.Process.Pid, root.Process.Pid) {
-		t.Fatalf("unrelated process %d claimed by root %d", other.Process.Pid, root.Process.Pid)
-	}
-	if descendantOf(root.Process.Pid, direct[1]) || descendantOf(1<<22+1, root.Process.Pid) {
-		t.Fatal("ancestry ran backwards or through a missing process")
-	}
-	if !descendantOf(root.Process.Pid, os.Getpid()) {
-		t.Fatalf("root %d not a descendant of the test %d", root.Process.Pid, os.Getpid())
-	}
-	// SIGSTOP leaves the lineage intact: a killed intermediate would orphan its
-	// child out of this tree, since only the real supervisor is a subreaper.
-	if n := signalCommandDescendants(root.Process.Pid, syscall.SIGSTOP); n != 2 {
-		t.Fatalf("signalled %d descendants, want 2", n)
-	}
-	for _, pid := range direct {
-		if !waitForStopped(t.Context(), pid) {
-			t.Fatalf("descendant %d was not signalled", pid)
-		}
-	}
-	if stopped(root.Process.Pid) || stopped(other.Process.Pid) || stopped(otherChild[0]) {
-		t.Fatal("signalling a tree reached its root or an unrelated tree")
-	}
-}
-
-// ignoresTerm prints its pid only after it ignores SIGTERM.
-const ignoresTerm = `sh -c 'trap "" TERM; echo $$; exec sleep 30' & wait`
-
-func TestSupervisionSettlesTheTree(t *testing.T) {
-	sentinel := errors.New("primary result")
-	cases := []struct {
-		name   string
-		script string
-		grace  time.Duration
-		// fakePrimary reports the primary finished at once; otherwise the
-		// root itself is the primary and finishes when its tree is gone.
-		fakePrimary bool
-		events      []os.Signal
-		loseEngine  time.Duration // <0 before settling; >0 after that delay
-		minReaps    int
+	const ignoresTerm = `sh -c 'trap "" TERM; echo $$; exec sleep 30' & `
+	for name, test := range map[string]struct {
+		rest string
+		end  func(*testing.T, started)
+		// deaf marks an engine that is gone.
+		deaf bool
 	}{
-		{name: "primary completion terminates descendants", script: `sleep 30 & echo $!; wait`, grace: time.Minute, fakePrimary: true},
-		{name: "grace escalates to kill", script: ignoresTerm, grace: 200 * time.Millisecond, fakePrimary: true, minReaps: 2},
-		{name: "engine loss kills before the primary finishes", script: ignoresTerm, grace: time.Minute, loseEngine: -1},
-		{name: "terminate request then kill request", script: ignoresTerm, grace: time.Minute, events: []os.Signal{syscall.SIGTERM, syscall.SIGUSR2}},
-		{name: "terminate request then engine loss", script: ignoresTerm, grace: time.Minute, events: []os.Signal{syscall.SIGTERM}, loseEngine: 100 * time.Millisecond},
-		{name: "kill request before the primary finishes", script: ignoresTerm, grace: time.Minute, events: []os.Signal{syscall.SIGUSR2}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			root, pids := startTreeRoot(t, tc.script, 1)
-			finished := make(chan error, 1)
-			if tc.fakePrimary {
-				finished <- sentinel
-			} else {
-				go func() { finished <- root.Wait() }()
+		"its command finishes": {rest: "read -r _", end: func(t *testing.T, run started) {
+			testutil.FailErr(t, "let the command finish", run.stdin.Close())
+		}},
+		"it is asked to end":        {rest: "wait", end: func(t *testing.T, run started) { send(t, run, syscall.SIGTERM) }},
+		"it is told to end at once": {rest: "wait", end: func(t *testing.T, run started) { send(t, run, syscall.SIGUSR2) }},
+		"it is asked, then told": {rest: "wait", end: func(t *testing.T, run started) {
+			send(t, run, syscall.SIGTERM)
+			send(t, run, syscall.SIGUSR2)
+		}},
+		"the engine disappears": {rest: "wait", end: func(_ *testing.T, run started) { run.cleanup() }, deaf: true},
+		"the engine disappears after it asked": {rest: "wait", end: func(t *testing.T, run started) {
+			send(t, run, syscall.SIGTERM)
+			run.cleanup()
+		}, deaf: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cmd, cleanup, err := superviseCommand(exec.Command("sh", "-c", ignoresTerm+test.rest), func() {}, ProcessPriorityNormal)
+			testutil.FailErr(t, "supervise", err)
+			defer cleanup()
+			stdin, err := cmd.StdinPipe()
+			testutil.FailErr(t, "pipe the command's input", err)
+			out, err := cmd.StdoutPipe()
+			testutil.FailErr(t, "pipe the command's output", err)
+			testutil.FailErr(t, "start supervisor", cmd.Start())
+			_, end, err := supervisorLaunch(cmd)
+			testutil.FailErr(t, "launch", err)
+			lines := bufio.NewScanner(out)
+			if !lines.Scan() {
+				t.Fatal("the command started no program")
 			}
-			events := make(chan os.Signal, len(tc.events))
-			if len(tc.events) > 0 {
-				events <- tc.events[0]
-				go func() {
-					for _, sig := range tc.events[1:] {
-						time.Sleep(100 * time.Millisecond)
-						events <- sig
-					}
-				}()
+			pid, err := strconv.Atoi(lines.Text())
+			testutil.FailErr(t, "read the program's pid", err)
+			test.end(t, started{cmd: cmd, stdin: stdin, cleanup: cleanup})
+			if !test.deaf {
+				testutil.FailErr(t, "the supervisor's last report", end())
 			}
-			gone := make(chan struct{})
-			if tc.loseEngine < 0 {
-				close(gone)
-			} else if tc.loseEngine > 0 {
-				time.AfterFunc(tc.loseEngine, func() { close(gone) })
-			}
-			reaps := 0
-			result := supervision{
-				root: root.Process.Pid, finished: finished, events: events, gone: gone,
-				grace: tc.grace, reap: func() { reaps++ },
-			}.settle()
-			if tc.fakePrimary && !errors.Is(result, sentinel) {
-				t.Fatalf("settle result = %v, want the primary's result", result)
-			}
-			if reaps < max(1, tc.minReaps) {
-				t.Fatalf("reaps=%d, want >= %d", reaps, max(1, tc.minReaps))
-			}
-			waitForProcessGone(t, pids[0])
+			_ = cmd.Wait()
+			waitForProcessGone(t, pid)
 		})
 	}
 }
@@ -233,12 +141,13 @@ func TestSupervisorLaunchReportReachesTheParent(t *testing.T) {
 		cmd := &exec.Cmd{Args: []string{"engine", supervisorCommand, "", "", missing}, ExtraFiles: []*os.File{status}}
 		supervisorStarts.Store(cmd, supervisorStart{read: read, write: status, target: missing})
 		if report {
-			testutil.FailErr(t, "report launch", reportLaunch(status, started))
-			if reportLaunch(status, started) == nil {
-				t.Fatal("a report to a closed status pipe claimed delivery")
-			}
+			testutil.FailErr(t, "report launch", reportLaunch(json.NewEncoder(status), started))
 		}
-		_, err = supervisorLaunch(cmd)
+		_, _, err = supervisorLaunch(cmd)
+		_ = read.Close()
+		if reportLaunch(json.NewEncoder(status), started) == nil {
+			t.Fatal("a report that nobody can read claimed delivery")
+		}
 		return err
 	}
 	notFound := startSupervisorTarget(&exec.Cmd{Path: missing, Args: []string{"target"}}, ProcessPriorityNormal)

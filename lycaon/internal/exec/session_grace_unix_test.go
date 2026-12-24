@@ -4,9 +4,7 @@ package exec
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -52,14 +50,12 @@ const reportPID = "echo $$ > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"\n"
 func stopAndSettle(guard *unixGuard, cmd *exec.Cmd, leaderRuns bool) error {
 	if leaderRuns {
 		guard.terminate(cmd)
-		err := guard.wait(cmd)
-		guard.release()
-		return err
+		_ = guard.wait(cmd)
+		return guard.release()
 	}
-	err := guard.wait(cmd)
+	_ = guard.wait(cmd)
 	guard.terminate(cmd)
-	guard.release()
-	return err
+	return guard.release()
 }
 
 // afterLooks calls act once the guard has looked at inc several times since the
@@ -107,7 +103,7 @@ func TestStoppedCommandGivesChildrenTheirTimeToExit(t *testing.T) {
 				if _, err := os.Stat(saved); err != nil {
 					t.Fatalf("the child did not finish its work: %v", err)
 				}
-				if errors.Is(err, ErrStopIncomplete) {
+				if err != nil {
 					t.Fatalf("a complete stop reported %v", err)
 				}
 			})
@@ -135,98 +131,6 @@ func TestStoppedCommandGivesChildrenTheirTimeToExit(t *testing.T) {
 				waitForProcessGone(t, child.PID)
 			})
 		})
-	}
-}
-
-// failingStops are the ways a stop can fail to end a child, or to find out.
-var failingStops = map[string]struct {
-	fail func(*unixGuard, osprocess.Incarnation)
-	want error
-}{
-	"a program refuses the signal": {func(guard *unixGuard, child osprocess.Incarnation) {
-		signalChild(guard, child, syscall.EPERM)
-	}, syscall.EPERM},
-	"a program does not end": {func(guard *unixGuard, child osprocess.Incarnation) {
-		signalChild(guard, child, nil)
-		guard.ops.endLimit = 0
-	}, ErrStopIncomplete},
-	"the process table cannot be read": {func(guard *unixGuard, _ osprocess.Incarnation) {
-		guard.ops.sessionMembers = func(int) ([]osprocess.Incarnation, error) { return nil, syscall.EMFILE }
-	}, syscall.EMFILE},
-}
-
-// signalChild answers signals to child without delivering them.
-func signalChild(guard *unixGuard, child osprocess.Incarnation, answer error) {
-	deliver := guard.ops.signalProcess
-	guard.ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
-		if inc == child {
-			return answer
-		}
-		return deliver(inc, sig)
-	}
-}
-
-func TestStopThatLeavesAProgramTellsItsCaller(t *testing.T) {
-	for name, test := range failingStops {
-		t.Run(name, func(t *testing.T) {
-			start := func(t *testing.T) (*unixGuard, *exec.Cmd) {
-				guard, cmd, child := startStoppable(t, reportPID+"exec sleep 30\n", "wait")
-				test.fail(guard, child)
-				endGraceWithLeader(guard)
-				return guard, cmd
-			}
-			require := func(t *testing.T, err error) {
-				t.Helper()
-				if !errors.Is(err, ErrStopIncomplete) || !errors.Is(err, test.want) {
-					t.Fatalf("stop reported %v, want ErrStopIncomplete with %v", err, test.want)
-				}
-			}
-			t.Run("pipeline", func(t *testing.T) {
-				guard, cmd := start(t)
-				run := newSequenceRun([]Stage{{Name: "sh"}}, ExecOpts{Launch: HostLaunch("exec test")},
-					callStreams{stdout: io.Discard, stderr: io.Discard}, nil, 0)
-				files, err := openStageFiles(nil, run.stages)
-				testutil.FailErr(t, "open stage files", err)
-				run.live, run.liveFiles, run.skipped[0] = []wiredStage{{cmd: cmd, guard: guard, cleanup: func() {}}}, files, false
-				run.terminate()
-				run.waitGroup(t.Context(), run.groups[0])
-				result, err := run.finalize(nil, false, DefaultMaxOutputBytes)
-				require(t, err)
-				if result.ExitCode != 128+int(syscall.SIGTERM) {
-					t.Fatalf("exit code = %d, want the shell's own", result.ExitCode)
-				}
-				run.timeout = &TimeoutError{}
-				_, err = run.finalize(nil, false, DefaultMaxOutputBytes)
-				require(t, err)
-				var timeout *TimeoutError
-				if !errors.As(err, &timeout) {
-					t.Fatalf("a timed-out command reported %v without its timeout", err)
-				}
-			})
-			t.Run("process group", func(t *testing.T) {
-				guard, cmd := start(t)
-				group := &ProcessGroup{command: cmd, guard: guard, cleanup: func() {}, done: make(chan struct{})}
-				group.Stop()
-				require(t, group.Wait())
-			})
-			t.Run("terminal", func(t *testing.T) {
-				guard, cmd := start(t)
-				session := &ptySession{cmd: cmd, guard: guard}
-				require(t, session.Close())
-			})
-		})
-	}
-}
-
-// A shell that had exited is reaped before the stop, and with it goes the last
-// chance to list its session.
-func TestStopReportsASessionItCouldNotListInTime(t *testing.T) {
-	guard, cmd, _ := startStoppable(t, reportPID+"exec sleep 30\n", "exit 0")
-	guard.ops.sessionMembers = func(int) ([]osprocess.Incarnation, error) { return nil, syscall.EMFILE }
-	endGraceWithLeader(guard)
-	group := &ProcessGroup{command: cmd, guard: guard, cleanup: func() {}, done: make(chan struct{})}
-	if err := group.Wait(); !errors.Is(err, ErrStopIncomplete) || !errors.Is(err, syscall.EMFILE) {
-		t.Fatalf("stop reported %v, want ErrStopIncomplete with %v", err, syscall.EMFILE)
 	}
 }
 

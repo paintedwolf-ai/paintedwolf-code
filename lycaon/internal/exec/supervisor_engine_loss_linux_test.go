@@ -8,14 +8,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"syscall"
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -52,7 +52,7 @@ func TestSupervisorEngineSIGKILLRemovesOnlyItsOwnCommands(t *testing.T) {
 	defer otherCleanup()
 	testutil.FailErr(t, "start unrelated command", StartPreparedWith(t.Context(), other, other.Start, TrackProcessGroup))
 	otherPID := waitForPIDFile(t, otherPath)
-	_, otherStart, ok := procStat(otherPID)
+	unrelated, ok := osprocess.IncarnationOf(otherPID)
 	if !ok {
 		t.Fatal("unrelated command disappeared before the fixture")
 	}
@@ -72,7 +72,8 @@ func TestSupervisorEngineSIGKILLRemovesOnlyItsOwnCommands(t *testing.T) {
 			defer func() { _ = engine.Process.Kill(); <-done }()
 			// The daemon's PID is namespace-local; ownership comes from this engine's host tree.
 			awaitEngineDaemon(t, filepath.Join(dir, "daemon.pid"), engine, done, &output)
-			owned := commandDescendants(engine.Process.Pid)
+			owned, err := osprocess.Descendants(engine.Process.Pid)
+			testutil.FailErr(t, "list the engine's processes", err)
 			if len(owned) < 2 {
 				t.Fatalf("engine owned only %d processes before SIGKILL", len(owned))
 			}
@@ -84,7 +85,7 @@ func TestSupervisorEngineSIGKILLRemovesOnlyItsOwnCommands(t *testing.T) {
 				t.Fatalf("engine exit status = %v, want SIGKILL", status)
 			}
 			waitForFixtureDescendantsGone(t, owned)
-			if _, start, ok := procStat(otherPID); !ok || start != otherStart {
+			if !unrelated.Alive() {
 				t.Fatal("engine loss affected an unrelated command")
 			}
 		})
@@ -116,27 +117,15 @@ func awaitEngineDaemon(t *testing.T, path string, engine *exec.Cmd, done <-chan 
 	}
 }
 
-func waitForFixtureDescendantsGone(t testing.TB, owned []descendant) {
+func waitForFixtureDescendantsGone(t testing.TB, owned []osprocess.Incarnation) {
 	t.Helper()
 	testutil.WaitFor(t, "the engine-owned processes exit", func() bool {
-		for _, child := range owned {
-			if _, start, ok := procStat(child.pid); ok && start == child.start {
-				return false
-			}
-		}
-		return true
+		return !slices.ContainsFunc(owned, func(inc osprocess.Incarnation) bool { return inc.Phase() != osprocess.PhaseGone })
 	})
 }
 
-func killFixtureDescendants(owned []descendant) {
-	for _, child := range owned {
-		fd, err := unix.PidfdOpen(child.pid, 0)
-		if err != nil {
-			continue
-		}
-		if _, start, ok := procStat(child.pid); ok && start == child.start {
-			_ = unix.PidfdSendSignal(fd, unix.SIGKILL, nil, 0)
-		}
-		_ = unix.Close(fd)
+func killFixtureDescendants(owned []osprocess.Incarnation) {
+	for _, inc := range owned {
+		_ = osprocess.Signal(inc, syscall.SIGKILL)
 	}
 }
