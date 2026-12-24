@@ -242,13 +242,10 @@ func fillOverlayResultPriorities(
 		}
 	}
 
-	// Priority 5: ready_resolutions (whole entry or not at all; never truncate proposed_content).
+	// Priority 5: ready_resolutions (whole entry or not at all; never truncate one).
 	for _, row := range readyCandidates {
 		if curBytes+24 > MaxOverlayResultBytes {
 			break
-		}
-		if len(row.ProposedContent) > MaxOverlayResultBytes || curBytes+len(row.Path)+len(row.ProposedContent)+16 > MaxOverlayResultBytes {
-			continue
 		}
 		cand := proj
 		cand.ReadyResolutions = append(slices.Clone(proj.ReadyResolutions), row)

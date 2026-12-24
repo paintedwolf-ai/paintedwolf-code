@@ -240,11 +240,11 @@ func parsePromoteHunkResolutions(raw any) []api.WorkerPromoteHunkResolution {
 			continue
 		}
 		start := intArg(m["start_line"])
-		end := intArg(m["end_line"])
-		content, _ := m["content"].(string)
-		if start < 1 {
-			continue
+		end := start
+		if last, given := m["end_line"]; given {
+			end = intArg(last)
 		}
+		content, _ := m["content"].(string)
 		out = append(out, api.WorkerPromoteHunkResolution{
 			StartLine: start,
 			EndLine:   end,

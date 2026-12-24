@@ -95,6 +95,7 @@ func conflictCases(base []textLine) []conflictCase {
 	}
 	project := changeLine(base, 1, "project first")
 	return []conflictCase{
+		{"both change a line and the worker another", base, changeLine(project, 5, "project"), changeLine(changeLine(base, 8, "worker eight"), 5, "worker"), 5},
 		{"both change a line", base, changeLine(project, 5, "project"), changeLine(base, 5, "worker"), 5},
 		{"both change the last line", base, changeLine(project, last, "project"), changeLine(base, last, "worker"), last},
 		{"project changes the line ends", base, endLinesWith(base, other), changeLine(base, 5, "worker"), 5},
@@ -103,6 +104,25 @@ func conflictCases(base []textLine) []conflictCase {
 		{"project deletes the file", base, nil, changeLine(base, 5, "worker"), 5},
 		{"both add the file", nil, project, changeLine(base, 5, "worker"), 5},
 	}
+}
+
+// besideTheConflict is the project's file with each run of lines that only the worker changed.
+func (c conflictCase) besideTheConflict() []textLine {
+	out := append([]textLine(nil), c.project...)
+	if c.base == nil || c.worker == nil {
+		return out
+	}
+	for from := 0; from < len(c.base); from++ {
+		to, alone := from, true
+		for ; to < len(c.base) && c.worker[to] != c.base[to]; to++ {
+			alone = alone && c.project[to] == c.base[to]
+		}
+		if alone {
+			copy(out[from:to], c.worker[from:to])
+		}
+		from = to
+	}
+	return out
 }
 
 func writeVersion(t *testing.T, file string, lines []textLine, encoding string) {
@@ -183,6 +203,7 @@ func TestSolvingAConflictKeepsEveryOtherByte(t *testing.T) {
 				// A reader of the file gives its text back with plain line feeds.
 				add("content", api.WorkerPromoteResolution{Action: api.WorkerPromoteResolutionActionKeepBoth, Content: strings.ReplaceAll(joinTextLines(want), crlf, lf)}, want)
 				if conflict.project != nil {
+					want = changeLine(conflict.besideTheConflict(), conflict.line, merged...)
 					add("lines", api.WorkerPromoteResolution{Hunks: []api.WorkerPromoteHunkResolution{
 						{StartLine: conflict.line, EndLine: conflict.line, Content: strings.Join(merged, lf)},
 					}}, want)

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/idset"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -81,14 +82,17 @@ func computePathPromoteOrder(
 	if err != nil || !branchPresent {
 		return tierAPathOrder(rel, siblingIDs)
 	}
-	branchText, ok := openPromoteText(branchRaw)
-	if !ok {
+	if _, ok := openPromoteText(branchRaw); !ok {
 		return tierAPathOrder(rel, siblingIDs)
 	}
-	branch := branchText.content
+	base, err := baselineVersion(ctx, baseline, rel)
+	if err != nil {
+		return tierAPathOrder(rel, siblingIDs)
+	}
+	left := checkpoint.FileVersion{Exists: true, Body: branchRaw}
 
 	if verdict.isConflict {
-		return simulateCleanAfter(ctx, svc, sessionID, task, rel, baseline, branch, siblingIDs)
+		return simulateCleanAfter(ctx, svc, sessionID, task, rel, base, left, siblingIDs)
 	}
 	if verdict.noop {
 		return out
@@ -110,7 +114,7 @@ func computePathPromoteOrder(
 			inconclusive = true
 			continue
 		}
-		after := assessPromotePathWithContent(ctx, sibVerdict.merged, branch, rel, baseline, true, true)
+		after := assessPromoteVersions(rel, base, sibVerdict.landed(), left, true)
 		if after.isConflict {
 			blockedBy = append(blockedBy, sibID)
 		}
@@ -144,8 +148,7 @@ func simulateCleanAfter(
 	sessionID string,
 	task *api.WorkerTask,
 	rel string,
-	baseline *workspacebaseline.Reader,
-	branch string,
+	base, left checkpoint.FileVersion,
 	siblingIDs []string,
 ) PromotePathOrder {
 	out := PromotePathOrder{Path: rel, Order: api.WorkerPromoteOrderIndependent}
@@ -154,11 +157,10 @@ func simulateCleanAfter(
 	if err != nil || !branchPresent {
 		return out
 	}
-	primaryText, ok := openPromoteText(primaryRaw)
-	if !ok {
+	if _, ok := openPromoteText(primaryRaw); !ok {
 		return out
 	}
-	simulated := primaryText.content
+	simulated := checkpoint.FileVersion{Exists: true, Body: primaryRaw}
 	var promoteAfter []string
 	for _, sibID := range siblingIDs {
 		sibTask := svc.pendingOverlayByID(ctx, sessionID, sibID)
@@ -166,13 +168,13 @@ func simulateCleanAfter(
 		if !ok || sibVerdict.noop || sibVerdict.isConflict {
 			continue
 		}
-		simulated = sibVerdict.merged
+		simulated = sibVerdict.landed()
 		promoteAfter = append(promoteAfter, sibID)
 	}
 	if len(promoteAfter) == 0 {
 		return out
 	}
-	after := assessPromotePathWithContent(ctx, simulated, branch, rel, baseline, true, true)
+	after := assessPromoteVersions(rel, base, simulated, left, true)
 	if after.isConflict || after.noop {
 		return out
 	}

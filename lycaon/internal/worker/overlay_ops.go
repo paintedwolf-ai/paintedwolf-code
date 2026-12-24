@@ -97,10 +97,8 @@ func (s *MergeService) preparePromoteOverlayPlans(
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
-	autoResolutions := automaticResolutions(assessment.Conflicts)
-	resolutions := unionPromoteResolutions(autoResolutions, callerResolutions)
-	resolutionByPath := make(map[string]api.WorkerPromoteResolution, len(resolutions))
-	for _, resolution := range resolutions {
+	resolutionByPath := make(map[string]api.WorkerPromoteResolution, len(callerResolutions))
+	for _, resolution := range callerResolutions {
 		if path := strings.TrimSpace(resolution.Path); path != "" {
 			resolutionByPath[path] = resolution
 		}
@@ -112,7 +110,7 @@ func (s *MergeService) preparePromoteOverlayPlans(
 		out, err := s.refusePromoteConflicts(ctx, work, in.Detail, assessment)
 		return promotePlans{}, nil, out, err
 	}
-	plans, applied, out, err := s.buildValidatedPromotePlans(ctx, work, assessment, resolutions, resolutionByPath)
+	plans, applied, out, err := s.buildValidatedPromotePlans(ctx, work, assessment, callerResolutions, resolutionByPath)
 	if err != nil {
 		return promotePlans{}, nil, out, err
 	}
@@ -188,7 +186,7 @@ func (s *MergeService) buildValidatedPromotePlans(
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
-	resolutionPlans, err := preparePromoteResolutions(work.task, work.roots, validated, resolutionByPath)
+	resolutionPlans, err := preparePromoteResolutions(work.task, work.roots, validated, resolutionByPath, s.resultVersions(ctx, work))
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteResolutionsRequired, map[string]any{
 			"job_id": work.overlayID,

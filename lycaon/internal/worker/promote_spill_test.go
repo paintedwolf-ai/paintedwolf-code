@@ -206,13 +206,13 @@ func makeSyntheticMergeResult(mode string, status api.WorkerMergeStatus, cleanCo
 			payload = strings.Repeat("a", resolutionPayloadBytes)
 		}
 		out.ReadyResolutions = append(out.ReadyResolutions, api.WorkerReadyResolution{
-			Path:            p,
-			Status:          api.WorkerPromotePathOutcomeConflict,
-			PathClass:       "text",
-			ConflictTier:    api.WorkerPromoteConflictTierOverlappingEdit,
-			Action:          api.WorkerPromoteResolutionActionKeepBoth,
-			ProposedContent: payload,
-			NeedsReview:     payload == "",
+			Path:         p,
+			Status:       api.WorkerPromotePathOutcomeConflict,
+			PathClass:    "text",
+			ConflictTier: api.WorkerPromoteConflictTierOverlappingEdit,
+			Action:       api.WorkerPromoteResolutionActionKeepBoth,
+			Advisory:     payload,
+			NeedsReview:  payload == "",
 		})
 	}
 	return out
@@ -437,7 +437,7 @@ func TestOversizedResolutionOmittedWholeAndCounted(t *testing.T) {
 		out.Conflicts = append(out.Conflicts, api.WorkerMergeConflict{Path: item.path, Reason: api.WorkerPromoteReasonThreeWayUnresolved})
 		out.ConflictDigest = append(out.ConflictDigest, api.WorkerPromoteConflictDigest{Path: item.path, ConflictTier: api.WorkerPromoteConflictTierOverlappingEdit, Summary: []string{"L1: conflict"}})
 		out.ReadyResolutions = append(out.ReadyResolutions, api.WorkerReadyResolution{
-			Path: item.path, Status: api.WorkerPromotePathOutcomeConflict, Action: api.WorkerPromoteResolutionActionKeepBoth, ProposedContent: item.payload,
+			Path: item.path, Status: api.WorkerPromotePathOutcomeConflict, Action: api.WorkerPromoteResolutionActionKeepBoth, Advisory: item.payload,
 		})
 	}
 	proj := mustProjectOverlay(t, out)
@@ -445,7 +445,7 @@ func TestOversizedResolutionOmittedWholeAndCounted(t *testing.T) {
 	if len(proj.NotClean) != 2 || len(proj.ConflictDigest) != 2 {
 		t.Fatalf("expected both conflicts in not_clean and conflict_digest: not_clean=%d digest=%d", len(proj.NotClean), len(proj.ConflictDigest))
 	}
-	if len(proj.ReadyResolutions) != 1 || proj.ReadyResolutions[0].Path != "src/small.go" || proj.ReadyResolutions[0].ProposedContent != smallPayload {
+	if len(proj.ReadyResolutions) != 1 || proj.ReadyResolutions[0].Path != "src/small.go" || proj.ReadyResolutions[0].Advisory != smallPayload {
 		t.Fatalf("expected only whole small resolution, got %+v", proj.ReadyResolutions)
 	}
 	if proj.ReadyResolutionsOmitted != 1 {
@@ -461,12 +461,12 @@ func TestOversizedResolutionOmittedWholeAndCounted(t *testing.T) {
 	testutil.FailErr(t, "unmarshal spill json", json.Unmarshal(spillBytes, &spill))
 	foundBig := false
 	for _, r := range spill.ReadyResolutions {
-		if r.Path == "src/big.go" && r.ProposedContent == bigPayload {
+		if r.Path == "src/big.go" && r.Advisory == bigPayload {
 			foundBig = true
 		}
 	}
 	if !foundBig {
-		t.Fatal("200 KB proposed_content missing from spill JSON")
+		t.Fatal("200 KB resolution missing from spill JSON")
 	}
 }
 

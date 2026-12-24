@@ -106,20 +106,20 @@ func (pr *Promoter) evaluateAmbiguousCandidates(
 	entry ManifestEntry,
 	cur TargetObservation,
 ) (*PromotionConflict, error) {
-	var workerBytes, targetBytes []byte
+	var worker, target FileVersion
 	if !entry.Deleted && entry.Kind == layeredfs.EntryRegular && entry.Final.SHA256 != "" {
 		b, err := pr.cfg.Store.ReadBlob(entry.Final.SHA256)
 		if err != nil {
 			return nil, err
 		}
-		workerBytes = b
+		worker = FileVersion{Exists: true, Body: b}
 	}
 	if cur.Kind == layeredfs.EntryRegular {
 		b, err := pr.targets.readObservedTarget(cur)
 		if err != nil {
 			return nil, err
 		}
-		targetBytes = b
+		target = FileVersion{Exists: true, Body: b}
 	}
 	var outputs [][]byte
 	for _, cand := range entry.CandidateBases {
@@ -128,10 +128,9 @@ func (pr *Promoter) evaluateAmbiguousCandidates(
 			if err != nil {
 				continue
 			}
-			if merged, ok := ThreeWayMergeLines(baseBytes, targetBytes, workerBytes); ok {
-				if !containsBytesSlice(outputs, merged) {
-					outputs = append(outputs, merged)
-				}
+			merge := MergeFile(FileVersion{Exists: true, Body: baseBytes}, target, worker)
+			if merge.Result.Exists && !containsBytesSlice(outputs, merge.Result.Body) {
+				outputs = append(outputs, merge.Result.Body)
 			}
 		}
 	}
@@ -262,91 +261,82 @@ func (pr *Promoter) evaluateRegular(
 		}
 	}
 
-	if entry.Base.Kind == layeredfs.EntryAbsent {
-		if cur.Kind != layeredfs.EntryAbsent {
-			if cur.Kind == layeredfs.EntryRegular && cur.SHA256 == entry.Final.SHA256 {
-				if (entry.Final.Mode != 0 && cur.Mode.Perm() != entry.Final.Mode.Perm()) || len(entry.Final.Xattrs) > 0 {
-					return PlannedChange{
-						Path:          entry.Path,
-						Action:        ActionWriteRegular,
-						Mode:          entry.Final.Mode,
-						MergedBytes:   workerBytes,
-						MergedSHA256:  entry.Final.SHA256,
-						HardLinkGroup: entry.Final.HardLinkGroup,
-						Xattrs:        cloneXattrs(entry.Final.Xattrs),
-					}, nil, false, nil
-				}
-				return PlannedChange{Path: entry.Path, Action: ActionNoop}, nil, false, nil
-			}
-			return PlannedChange{}, newConflict(entry, cur, ConflictAddAddDifference, "target also added path with different content"), false, nil
-		}
-		if entry.Final.HardLinkGroup != "" {
-			groupPrimary[entry.Final.HardLinkGroup] = entry.Path
-		}
-		return PlannedChange{
-			Path:          entry.Path,
-			Action:        ActionWriteRegular,
-			Mode:          entry.Final.Mode,
-			MergedBytes:   workerBytes,
-			MergedSHA256:  entry.Final.SHA256,
-			HardLinkGroup: entry.Final.HardLinkGroup,
-			Xattrs:        cloneXattrs(entry.Final.Xattrs),
-		}, nil, false, nil
+	worker := FileVersion{Exists: true, Body: workerBytes}
+	base, conflict := pr.regularBase(entry, cur)
+	if conflict != nil {
+		return PlannedChange{}, conflict, false, nil
 	}
-
-	if entry.Base.Kind != layeredfs.EntryRegular || entry.Base.SHA256 == "" {
-		return PlannedChange{}, newConflict(entry, cur, ConflictMissingExactBase, "missing exact regular base"), false, nil
-	}
-	baseBytes, bErr := pr.cfg.Store.ReadBlob(entry.Base.SHA256)
-	if bErr != nil {
-		return PlannedChange{}, newConflict(entry, cur, ConflictInvalidBaseDigest, bErr.Error()), false, nil
-	}
-	if int64(len(baseBytes)) != entry.Base.Size {
-		return PlannedChange{}, newConflict(entry, cur, ConflictInvalidBaseDigest, "base size mismatch"), false, nil
-	}
-
-	if cur.Kind == layeredfs.EntryAbsent {
-		return PlannedChange{}, newConflict(entry, cur, ConflictModifyDelete, "target deleted file modified by worker"), false, nil
-	}
-	if cur.Kind != layeredfs.EntryRegular {
+	var target FileVersion
+	switch {
+	case cur.Kind == layeredfs.EntryAbsent:
+	case cur.Kind != layeredfs.EntryRegular && !base.Exists:
+		return PlannedChange{}, newConflict(entry, cur, ConflictAddAddDifference, "target also added path with different content"), false, nil
+	case cur.Kind != layeredfs.EntryRegular:
 		return PlannedChange{}, newConflict(entry, cur, ConflictTypeMismatch, "target replaced regular file with non-regular entry"), false, nil
-	}
-
-	if cur.SHA256 == entry.Base.SHA256 || cur.SHA256 == entry.Final.SHA256 {
-		if entry.Final.HardLinkGroup != "" {
-			groupPrimary[entry.Final.HardLinkGroup] = entry.Path
+	case cur.SHA256 == entry.Final.SHA256:
+		target = worker
+	case base.Exists && cur.SHA256 == entry.Base.SHA256:
+		target = base
+	default:
+		body, err := pr.targets.readObservedTarget(cur)
+		if err != nil {
+			return PlannedChange{}, nil, false, err
 		}
-		return PlannedChange{
-			Path:          entry.Path,
-			Action:        ActionWriteRegular,
-			Mode:          entry.Final.Mode,
-			MergedBytes:   workerBytes,
-			MergedSHA256:  entry.Final.SHA256,
-			HardLinkGroup: entry.Final.HardLinkGroup,
-			Xattrs:        cloneXattrs(entry.Final.Xattrs),
-		}, nil, false, nil
+		target = FileVersion{Exists: true, Body: body}
 	}
-
-	targetBytes, err := pr.targets.readObservedTarget(cur)
-	if err != nil {
-		return PlannedChange{}, nil, false, err
+	merge := MergeFile(base, target, worker)
+	if merge.Conflict != "" {
+		conflict := newConflict(entry, cur, merge.Conflict, mergeConflictMessages[merge.Conflict])
+		conflict.Hunks = merge.Hunks
+		return PlannedChange{}, conflict, false, nil
 	}
-	mergedBytes, ok := ThreeWayMergeLines(baseBytes, targetBytes, workerBytes)
-	if !ok {
-		return PlannedChange{}, newConflict(entry, cur, ConflictContentOverlap, "overlapping changes between source and worker"), false, nil
+	if !base.Exists && target.Exists && merge.Result.Equal(target) && (entry.Final.Mode == 0 || cur.Mode.Perm() == entry.Final.Mode.Perm()) && len(entry.Final.Xattrs) == 0 {
+		return PlannedChange{Path: entry.Path, Action: ActionNoop}, nil, false, nil
 	}
 	if entry.Final.HardLinkGroup != "" {
 		groupPrimary[entry.Final.HardLinkGroup] = entry.Path
 	}
-	return PlannedChange{
+	change := PlannedChange{
 		Path:          entry.Path,
 		Action:        ActionWriteRegular,
 		Mode:          entry.Final.Mode,
-		MergedBytes:   mergedBytes,
-		MergedSHA256:  sha256Hex(mergedBytes),
+		MergedBytes:   merge.Result.Body,
+		MergedSHA256:  entry.Final.SHA256,
 		HardLinkGroup: entry.Final.HardLinkGroup,
 		Xattrs:        cloneXattrs(entry.Final.Xattrs),
-	}, nil, true, nil
+	}
+	merged := !merge.Result.Equal(worker)
+	if merged {
+		change.MergedSHA256 = sha256Hex(change.MergedBytes)
+	}
+	return change, nil, merged, nil
+}
+
+// mergeConflictMessages say why MergeFile found that a file does not land.
+var mergeConflictMessages = map[ConflictKind]string{
+	ConflictContentOverlap:   "overlapping changes between source and worker",
+	ConflictAddAddDifference: "target also added path with different content",
+	ConflictModifyDelete:     "target deleted file modified by worker",
+	ConflictNotText:          "both sides changed content that is not text",
+	ConflictEncodingChanged:  "the sides store their text in different encodings",
+}
+
+// regularBase reads the content that the worker started from.
+func (pr *Promoter) regularBase(entry ManifestEntry, cur TargetObservation) (FileVersion, *PromotionConflict) {
+	if entry.Base.Kind == layeredfs.EntryAbsent {
+		return FileVersion{}, nil
+	}
+	if entry.Base.Kind != layeredfs.EntryRegular || entry.Base.SHA256 == "" {
+		return FileVersion{}, newConflict(entry, cur, ConflictMissingExactBase, "missing exact regular base")
+	}
+	body, err := pr.cfg.Store.ReadBlob(entry.Base.SHA256)
+	if err != nil {
+		return FileVersion{}, newConflict(entry, cur, ConflictInvalidBaseDigest, err.Error())
+	}
+	if int64(len(body)) != entry.Base.Size {
+		return FileVersion{}, newConflict(entry, cur, ConflictInvalidBaseDigest, "base size mismatch")
+	}
+	return FileVersion{Exists: true, Body: body}, nil
 }
 
 // keptChange states what an entry leaves at its target when the target already has it.

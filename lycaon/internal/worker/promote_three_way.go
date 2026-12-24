@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/idset"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/session"
@@ -19,13 +20,22 @@ import (
 type promotePathVerdict struct {
 	conflict   PromoteConflict
 	isConflict bool
-	merged     string
-	encoding   string
+	merged     []byte
 	// noop keeps unchanged paths visible in the merge result.
 	noop bool
 	// isDelete distinguishes tombstones from absent create intents.
 	isDelete bool
 	primary  promotePrimarySnapshot
+}
+
+// landed is the project's file once the path has landed.
+func (v promotePathVerdict) landed() checkpoint.FileVersion {
+	return checkpoint.FileVersion{Exists: !v.isDelete, Body: v.merged}
+}
+
+func baselineVersion(ctx context.Context, baseline *workspacebaseline.Reader, rel string) (checkpoint.FileVersion, error) {
+	body, exists, err := baseline.Bytes(ctx, rel)
+	return checkpoint.FileVersion{Exists: exists, Body: body}, err
 }
 
 func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.WorkerTask, rel string, baseline *workspacebaseline.Reader) (out promotePathVerdict) {
@@ -60,86 +70,95 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 			return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable}}
 		}
 	}
-	primaryText, primaryTextOK := openPromoteText(primaryBytes)
-	if !primaryTextOK {
-		return promotePathVerdict{
-			isConflict: true,
-			conflict:   artifactConflict(rel),
-		}
-	}
-	branchText := promoteText{encoding: textfile.UTF8}
-	if branchPresent {
-		var branchTextOK bool
-		branchText, branchTextOK = openPromoteText(branchBytes)
-		if !branchTextOK {
-			return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel)}
-		}
-		if len(primaryBytes) > 0 && primaryText.encoding != branchText.encoding {
-			return promotePathVerdict{
-				isConflict: true,
-				conflict:   encodingConflict(rel, primaryText, branchText),
-			}
-		}
-	}
-	verdict := assessPromotePathWithContent(ctx,
-		primaryText.content, branchText.content, rel, baseline,
-		branchPresent, branchAvailable,
-	)
-	if verdict.isConflict || verdict.noop || verdict.isDelete || !branchPresent {
-		return verdict
-	}
-	if _, err := textfile.EncodeBounded(verdict.merged, branchText.encoding,
-		textfile.LimitsForRaw(promoteConflictMaxFileBytes)); err != nil {
+	if _, ok := openPromoteText(primaryBytes); !ok {
 		return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel)}
 	}
-	verdict.encoding = branchText.encoding
-	return verdict
-}
-
-func assessPromotePathWithContent(ctx context.Context, primary, branch, rel string, baseline *workspacebaseline.Reader, branchPresent, branchAvailable bool) promotePathVerdict {
-	rel = filepath.ToSlash(strings.TrimSpace(rel))
-	if rel == "" {
-		return promotePathVerdict{}
+	if _, ok := openPromoteText(branchBytes); !ok {
+		return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel)}
 	}
-	base, existed, err := baseline.Content(ctx, rel)
+	base, err := baselineVersion(ctx, baseline, rel)
 	if err != nil {
 		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: "unreadable workspace baseline"}}
 	}
-	if !branchPresent {
-		if primary == base {
-			if branchAvailable && existed {
-				return promotePathVerdict{isDelete: true}
-			}
-			return promotePathVerdict{noop: true}
-		}
-		return promotePathVerdict{
-			isConflict: true,
-			conflict: PromoteConflict{
-				Path:    rel,
-				Reason:  api.WorkerPromoteReasonBranchMissing,
-				Base:    base,
-				Primary: primary,
-				Branch:  branch,
-			},
-		}
-	}
-	if primary == branch {
+	return assessPromoteVersions(rel, base,
+		checkpoint.FileVersion{Exists: primaryExists, Body: primaryBytes},
+		checkpoint.FileVersion{Exists: branchPresent, Body: branchBytes}, branchAvailable)
+}
+
+func assessPromoteVersions(rel string, base, project, left checkpoint.FileVersion, branchAvailable bool) promotePathVerdict {
+	// A path without a change, or a workspace that is gone, asks for nothing.
+	if left.Equal(base) || project.Equal(base) && !branchAvailable {
 		return promotePathVerdict{noop: true}
 	}
-	merged, hunks, clean := ThreeWayMerge(base, primary, branch)
-	if clean {
-		return promotePathVerdict{merged: merged}
+	merge := checkpoint.MergeFile(base, project, left)
+	switch {
+	case merge.Conflict != "":
+		return promotePathVerdict{isConflict: true, conflict: versionsConflict(rel, merge, base, project, left)}
+	case merge.Result.Equal(project):
+		return promotePathVerdict{noop: true}
+	case !merge.Result.Exists:
+		return promotePathVerdict{isDelete: true}
 	}
+	return promotePathVerdict{merged: merge.Result.Body}
+}
+
+func versionsConflict(rel string, merge checkpoint.FileMerge, base, project, left checkpoint.FileVersion) PromoteConflict {
 	conflict := PromoteConflict{
-		Path:    rel,
-		Reason:  api.WorkerPromoteReasonThreeWayUnresolved,
-		Base:    base,
-		Primary: primary,
-		Branch:  branch,
-		Hunks:   hunks,
+		Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved,
+		Base: shownText(base.Body), Primary: shownText(project.Body), Branch: shownText(left.Body),
+	}
+	conflict.mergedAs(merge.Conflict, merge.Hunks, project.Body, left.Body)
+	if !left.Exists {
+		conflict.Reason = api.WorkerPromoteReasonBranchMissing
 	}
 	conflict.Summary = buildConflictSummary(conflict)
-	return promotePathVerdict{isConflict: true, conflict: conflict}
+	return conflict
+}
+
+// mergedAs says what the merge of a file found: why it does not land, and the lines that conflict.
+func (c *PromoteConflict) mergedAs(kind checkpoint.ConflictKind, hunks []checkpoint.MergeHunk, project, left []byte) {
+	switch kind {
+	case checkpoint.ConflictNotText:
+		*c = artifactConflict(c.Path)
+	case checkpoint.ConflictEncodingChanged:
+		c.Reason = api.WorkerPromoteReasonEncodingChanged
+		c.Summary = append(c.Summary, "on-disk encoding changed from "+encodingName(project)+" to "+encodingName(left)+
+			" — choose the representation explicitly")
+	default:
+		c.Hunks = shownHunks(hunks)
+	}
+}
+
+func encodingName(body []byte) string {
+	if encoding := textfile.Classify(body).Encoding; encoding != "" {
+		return encoding
+	}
+	return textfile.Unknown
+}
+
+// shownText is a version's text, or its bytes when the encoding is not known.
+func shownText(body []byte) string {
+	text, _, err := textfile.Decode(body, textfile.LimitsForRaw(int64(len(body))+1))
+	if err != nil {
+		return string(body)
+	}
+	return text
+}
+
+// shownHunks is where two versions conflict, or nothing when that is too much to show.
+func shownHunks(hunks []checkpoint.MergeHunk) []api.WorkerMergeHunk {
+	line := func(text string) string { return strings.TrimRight(text, "\r\n") }
+	var out []api.WorkerMergeHunk
+	size := 0
+	for _, h := range hunks {
+		if size += len(h.Base) + len(h.Target) + len(h.Worker); size > promoteConflictMaxFileBytes {
+			return nil
+		}
+		out = append(out, api.WorkerMergeHunk{
+			StartLine: h.StartLine, EndLine: h.EndLine, Base: line(h.Base), Primary: line(h.Target), Branch: line(h.Worker),
+		})
+	}
+	return out
 }
 
 func truncateMergeText(s string) string {
@@ -242,7 +261,7 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 			seenClean[rel] = struct{}{}
 			out.CleanPaths = append(out.CleanPaths, rel)
 			out.MergeResults = append(out.MergeResults, PromoteMergeResult{
-				Path: rel, Content: verdict.merged, Encoding: verdict.encoding,
+				Path: rel, Body: verdict.merged,
 			})
 			recordSiblingOverlap(rel)
 		}
@@ -254,17 +273,9 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 	return out, nil
 }
 
-type promoteText struct {
-	content  string
-	encoding string
-}
-
-func openPromoteText(raw []byte) (promoteText, bool) {
-	doc, _, err := textfile.Open(raw, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
-	if err != nil {
-		return promoteText{}, false
-	}
-	return promoteText{content: doc.Text(), encoding: doc.Encoding()}, true
+func openPromoteText(raw []byte) (string, bool) {
+	text, _, err := textfile.Decode(raw, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
+	return text, err == nil
 }
 
 func artifactConflict(rel string) PromoteConflict {
@@ -272,16 +283,5 @@ func artifactConflict(rel string) PromoteConflict {
 		Path:    rel,
 		Reason:  api.WorkerPromoteReasonArtifact,
 		Summary: []string{"binary or opaque content — host proposes keep_ours, keep_theirs, or drop"},
-	}
-}
-
-func encodingConflict(rel string, primary, branch promoteText) PromoteConflict {
-	return PromoteConflict{
-		Path: rel, Reason: api.WorkerPromoteReasonEncodingChanged,
-		Primary: primary.content, Branch: branch.content,
-		Summary: []string{
-			"on-disk encoding changed from " + primary.encoding + " to " + branch.encoding +
-				" — choose the representation explicitly",
-		},
 	}
 }

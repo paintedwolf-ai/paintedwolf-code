@@ -133,6 +133,15 @@ func SerializeEOL(content, eol string) string {
 	return content
 }
 
+// EOLOf is the line ending that a new line of a text takes: "crlf" where every
+// line has it, and "lf" otherwise.
+func EOLOf(content string) string {
+	if crlf := strings.Count(content, "\r\n"); crlf > 0 && crlf == strings.Count(content, "\n") {
+		return "crlf"
+	}
+	return "lf"
+}
+
 // HasMixedEOL reports whether content contains both CRLF and bare LF line endings.
 func HasMixedEOL(content string) bool {
 	crlf := strings.Count(content, "\r\n")

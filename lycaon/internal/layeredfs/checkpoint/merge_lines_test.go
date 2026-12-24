@@ -62,9 +62,9 @@ func generateMerge(random *rand.Rand, parts, longest int, sharedEdits bool) merg
 }
 
 func mergeLines(base, target, worker []string) (string, bool) {
-	join := func(lines []string) []byte { return []byte(strings.Join(lines, "")) }
-	merged, clean := ThreeWayMergeLines(join(base), join(target), join(worker))
-	return string(merged), clean
+	file := func(lines []string) FileVersion { return held(strings.Join(lines, "")) }
+	merge := MergeFile(file(base), file(target), file(worker))
+	return string(merge.Result.Body), merge.Conflict == ""
 }
 
 func TestMergeHoldsEachSidesEditsOnce(t *testing.T) {

@@ -50,7 +50,7 @@ func TestAssessPromotePaths3WayCleanWhenOnlyBranchChanged(t *testing.T) {
 	if len(got.CleanPaths) != 1 || got.CleanPaths[0] != "a.go" {
 		t.Fatalf("clean=%v", got.CleanPaths)
 	}
-	if len(got.MergeResults) != 1 || got.MergeResults[0].Content != "v2\n" {
+	if len(got.MergeResults) != 1 || string(got.MergeResults[0].Body) != "v2\n" {
 		t.Fatalf("merge=%+v", got.MergeResults)
 	}
 }
@@ -166,7 +166,7 @@ func TestAssessPromotePaths3WayNewBranchFileIsClean(t *testing.T) {
 	if len(got.CleanPaths) != 1 || got.CleanPaths[0] != "tests/test_core_utils.py" {
 		t.Fatalf("clean=%v", got.CleanPaths)
 	}
-	if len(got.MergeResults) != 1 || got.MergeResults[0].Content != body {
+	if len(got.MergeResults) != 1 || string(got.MergeResults[0].Body) != body {
 		t.Fatalf("merge=%+v", got.MergeResults)
 	}
 }

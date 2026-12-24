@@ -168,14 +168,7 @@ func rootPath(p *project.Project, rootID string) string {
 }
 
 func normalizeEOL(content string) (string, string, bool) {
-	crlf := strings.Count(content, "\r\n")
-	withoutCRLF := strings.ReplaceAll(content, "\r\n", "")
-	lf := strings.Count(withoutCRLF, "\n")
-	eol := "lf"
-	if crlf > 0 && lf == 0 {
-		eol = "crlf"
-	}
-	return strings.ReplaceAll(content, "\r\n", "\n"), eol, crlf > 0 && lf > 0
+	return strings.ReplaceAll(content, "\r\n", "\n"), textfile.EOLOf(content), textfile.HasMixedEOL(content)
 }
 
 // Expose the outside namespace only for outside documents.

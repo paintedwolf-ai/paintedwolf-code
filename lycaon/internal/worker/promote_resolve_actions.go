@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sort"
 	"strings"
 	"syscall"
 
@@ -29,7 +28,10 @@ type promoteMutation struct {
 	notFile bool
 }
 
-func preparePromoteResolutions(task *api.WorkerTask, roots []projectroot.RootRef, paths []string, byPath map[string]api.WorkerPromoteResolution) ([]promoteMutation, error) {
+// versionsOf reads a file as a result was given it and as the result left it.
+type versionsOf func(path string) (base, left checkpoint.FileVersion, err error)
+
+func preparePromoteResolutions(task *api.WorkerTask, roots []projectroot.RootRef, paths []string, byPath map[string]api.WorkerPromoteResolution, versions versionsOf) ([]promoteMutation, error) {
 	if task == nil {
 		return nil, nil
 	}
@@ -40,7 +42,7 @@ func preparePromoteResolutions(task *api.WorkerTask, roots []projectroot.RootRef
 		if !ok {
 			return nil, fmt.Errorf("promote resolution missing for %q", path)
 		}
-		plan, mutates, err := preparePromoteResolution(promote, task, res)
+		plan, mutates, err := preparePromoteResolution(promote, task, res, versions)
 		if err != nil {
 			return nil, err
 		}
@@ -51,7 +53,7 @@ func preparePromoteResolutions(task *api.WorkerTask, roots []projectroot.RootRef
 	return plans, nil
 }
 
-func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res api.WorkerPromoteResolution) (promoteMutation, bool, error) {
+func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res api.WorkerPromoteResolution, versions versionsOf) (promoteMutation, bool, error) {
 	path := strings.TrimSpace(res.Path)
 	if path == "" {
 		return promoteMutation{}, false, nil
@@ -78,7 +80,7 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res ap
 	case api.WorkerPromoteResolutionActionKeepTheirs:
 		plan.target, plan.targetExists, err = readWorkerFile(identity.Branch)
 	case "", api.WorkerPromoteResolutionActionKeepBoth:
-		plan.target, err = resolvedPrimaryBytes(original, originalExists, path, res)
+		plan.target, err = resolvedPrimaryBytes(checkpoint.FileVersion{Exists: originalExists, Body: original}, path, res, versions)
 	default:
 		err = fmt.Errorf("unknown promote resolution action %q for %q", action, path)
 	}
@@ -123,63 +125,49 @@ func checkpointChoices(paths []string, byPath map[string]api.WorkerPromoteResolu
 	return choices
 }
 
-func resolvedPrimaryBytes(original []byte, originalExists bool, path string, res api.WorkerPromoteResolution) ([]byte, error) {
+func resolvedPrimaryBytes(project checkpoint.FileVersion, path string, res api.WorkerPromoteResolution, versions versionsOf) ([]byte, error) {
 	if len(res.Hunks) > 0 {
-		if !originalExists {
-			return nil, fmt.Errorf("hunk resolution for %q requires an existing primary file", path)
+		base, left, err := versions(path)
+		if err != nil {
+			return nil, fmt.Errorf("read the result's %q: %w", path, err)
 		}
-		return applyHunkResolutionsToBytes(original, path, res.Hunks)
+		replacements := make([]checkpoint.LineReplacement, len(res.Hunks))
+		for i, h := range res.Hunks {
+			replacements[i] = checkpoint.LineReplacement{StartLine: h.StartLine, EndLine: h.EndLine, Content: h.Content}
+		}
+		body, err := checkpoint.ResolveFile(base, project, left, replacements)
+		if err != nil {
+			return nil, fmt.Errorf("hunks for %q: %w", path, err)
+		}
+		return body, nil
 	}
 	if strings.TrimSpace(res.Content) == "" {
 		return nil, fmt.Errorf("keep_both for %q needs merged content or hunks; choose keep_theirs, keep_ours, or drop for an overlapping edit", path)
 	}
-	encoding := textfile.UTF8
-	if originalExists {
-		doc, _, err := textfile.Open(original, resolvedTextLimits(original))
-		if err != nil {
-			return nil, err
+	stored := project
+	if !project.Exists {
+		// The worker's file is the only one there is to follow.
+		var err error
+		if _, stored, err = versions(path); err != nil {
+			return nil, fmt.Errorf("read the result's %q: %w", path, err)
 		}
-		encoding = doc.Encoding()
 	}
-	return textfile.EncodeBounded(res.Content, encoding, resolvedTextLimits(original))
+	return encodeAsStored(stored.Body, res.Content)
 }
 
-// resolvedTextLimits leaves room for the project's file, whatever its size, and
-// for what a resolution adds to it.
-func resolvedTextLimits(original []byte) textfile.Limits {
-	return textfile.LimitsForRaw(int64(len(original)) + promoteConflictMaxFileBytes)
-}
-
-func applyHunkResolutionsToBytes(data []byte, path string, hunks []api.WorkerPromoteHunkResolution) ([]byte, error) {
-	doc, _, err := textfile.Open(data, resolvedTextLimits(data))
+// encodeAsStored writes a text in the encoding of a stored file. The lines that
+// the file has too keep their endings.
+func encodeAsStored(stored []byte, content string) ([]byte, error) {
+	limits := textfile.LimitsForRaw(int64(len(stored)) + promoteConflictMaxFileBytes)
+	text, detection, err := textfile.Decode(stored, limits)
 	if err != nil {
 		return nil, err
 	}
-	lines := splitMergeLines(doc.Text())
-	normalized := append([]api.WorkerPromoteHunkResolution(nil), hunks...)
-	sort.SliceStable(normalized, func(i, j int) bool {
-		return normalized[i].StartLine < normalized[j].StartLine
-	})
-	for i, h := range normalized {
-		if h.StartLine < 1 || h.EndLine < h.StartLine || h.StartLine > len(lines) || h.EndLine > len(lines) {
-			return nil, fmt.Errorf("hunk range %d-%d for %q is outside the %d-line primary snapshot", h.StartLine, h.EndLine, path, len(lines))
-		}
-		if i > 0 && h.StartLine <= normalized[i-1].EndLine {
-			return nil, fmt.Errorf("hunk range %d-%d for %q overlaps %d-%d", h.StartLine, h.EndLine, path, normalized[i-1].StartLine, normalized[i-1].EndLine)
-		}
+	content, _, err = textfile.SerializePreservingMixedEOL(text, content, textfile.EOLOf(text))
+	if err != nil {
+		return nil, err
 	}
-	for i := len(normalized) - 1; i >= 0; i-- {
-		h := normalized[i]
-		start := h.StartLine - 1
-		end := h.EndLine
-		replacement := splitMergeLines(h.Content)
-		out := make([]string, 0, len(lines)-(end-start)+len(replacement))
-		out = append(out, lines[:start]...)
-		out = append(out, replacement...)
-		out = append(out, lines[end:]...)
-		lines = out
-	}
-	return textfile.EncodeBounded(joinMergeLines(lines), doc.Encoding(), resolvedTextLimits(data))
+	return textfile.EncodeBounded(content, detection.Encoding, limits)
 }
 
 func readOptionalPromoteFile(path string) ([]byte, bool, os.FileMode, error) {

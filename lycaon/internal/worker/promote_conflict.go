@@ -3,9 +3,11 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -13,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/oswalk"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -32,11 +35,6 @@ type PromoteConflict struct {
 	Hunks         []api.WorkerMergeHunk
 	OverlapJobIDs []string `json:"overlap_job_ids,omitempty"`
 	Summary       []string `json:"summary,omitempty"`
-	// comparable means Primary and Branch are the content of files that were
-	// read, and Base is that of the file they started from, or there was none.
-	// Only such a conflict may be merged by itself: an empty string also stands
-	// for a deleted file, a link and a version that was too large or not readable.
-	comparable bool
 	// baseUnknown means Base is empty because no base is known.
 	baseUnknown bool
 }
@@ -53,11 +51,10 @@ func (c PromoteConflict) baseDelta() string {
 // promoteReasonUnreadable marks a path whose versions could not all be read.
 const promoteReasonUnreadable = "unreadable merge inputs"
 
-// PromoteMergeResult is a clean 3-way merge product for one path.
+// PromoteMergeResult is what the project's file holds once the result has landed.
 type PromoteMergeResult struct {
-	Path     string
-	Content  string
-	Encoding string
+	Path string
+	Body []byte
 }
 
 type promotePrimarySnapshot struct {
@@ -254,7 +251,7 @@ func buildConflictDigest(conflicts []PromoteConflict) []api.WorkerPromoteConflic
 		branchDelta := BranchDelta(c.Primary, c.Branch)
 		out = append(out, tooloutput.BuildConflictDigestRow(
 			c.Path,
-			digestSummaryForConflict(c, tier),
+			c.Summary,
 			c.Hunks,
 			shortenDeltaForInline(branchDelta),
 			shortenDeltaForInline(c.baseDelta()),
@@ -262,4 +259,83 @@ func buildConflictDigest(conflicts []PromoteConflict) []api.WorkerPromoteConflic
 		))
 	}
 	return out
+}
+
+const promoteBranchDeltaMaxBytes = 4096
+
+// BranchDelta lists the lines that differ from primary to branch, as merging sees them.
+func BranchDelta(primary, branch string) string {
+	var out strings.Builder
+	write := func(sign string, lines []string) bool {
+		for _, line := range lines {
+			if out.Len() >= promoteBranchDeltaMaxBytes {
+				return false
+			}
+			out.WriteString(sign + strings.TrimRight(line, "\r\n") + "\n")
+		}
+		return true
+	}
+	for _, change := range checkpoint.LineChanges(primary, branch) {
+		if !write("- ", change.Removed) || !write("+ ", change.Added) {
+			return strings.TrimSpace(out.String()) + "\n…"
+		}
+	}
+	return strings.TrimSpace(out.String())
+}
+
+// buildConflictSummary says why a path conflicts, and then where.
+func buildConflictSummary(c PromoteConflict) []string {
+	out := slices.Clone(c.Summary)
+	maxLines := tooloutput.MaxInlineConflictSummaryLines
+	for i, h := range c.Hunks {
+		if i >= maxLines {
+			out = append(out, "…")
+			break
+		}
+		if line := formatHunkSummaryLine(h); line != "" {
+			out = append(out, line)
+		}
+	}
+	if len(out) == 0 {
+		if delta := strings.TrimSpace(BranchDelta(c.Primary, c.Branch)); delta != "" {
+			for i, line := range strings.Split(delta, "\n") {
+				if i >= maxLines-1 {
+					out = append(out, "…")
+					break
+				}
+				line = strings.TrimSpace(line)
+				if line != "" {
+					out = append(out, line)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func formatHunkSummaryLine(h api.WorkerMergeHunk) string {
+	end := h.EndLine
+	if end <= 0 {
+		end = h.StartLine
+	}
+	rangeLabel := fmt.Sprintf("L%d", h.StartLine)
+	if end > h.StartLine {
+		rangeLabel = fmt.Sprintf("L%d-%d", h.StartLine, end)
+	}
+	var parts []string
+	if line := strings.TrimSpace(h.Primary); line != "" {
+		parts = append(parts, "primary: "+truncateConflictLine(line))
+	}
+	if line := strings.TrimSpace(h.Branch); line != "" {
+		parts = append(parts, "branch: "+truncateConflictLine(line))
+	}
+	if len(parts) == 0 {
+		return rangeLabel
+	}
+	return rangeLabel + ": " + strings.Join(parts, " | ")
+}
+
+func truncateConflictLine(s string) string {
+	const maxBytes = 120
+	return runeclamp.ClampBytes(strings.TrimSpace(s), maxBytes)
 }
