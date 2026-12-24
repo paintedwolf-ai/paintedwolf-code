@@ -140,8 +140,8 @@ type repositoryChange struct {
 	run     func(context.Context, changeScene) error
 	// kind and action name the operation, for one that Operate runs.
 	kind, action string
-	// takesBack marks a change that ends by taking itself back.
-	takesBack bool
+	// unchanged marks a request that ends without its change.
+	unchanged bool
 	// transfers marks a request that moves objects before its change begins, so
 	// a stop can still fall between the two.
 	transfers bool
@@ -219,7 +219,7 @@ var repositoryChanges = []repositoryChange{
 	operation("end bisect", bisectingElsewhere, OperationRequest{Kind: "checkout", Branch: "main", EndBisect: true}),
 
 	{name: "land worktree", prepare: linked("feature"), run: land("feature")},
-	{name: "land worktree with conflicts", prepare: linked("conflicting"), run: land("conflicting"), takesBack: true},
+	{name: "land worktree with conflicts", prepare: linked("conflicting"), run: land("conflicting"), unchanged: true},
 	{name: "add worktree", run: func(ctx context.Context, s changeScene) error {
 		return s.mgr.AddWorktree(ctx, s.repo, s.worktree(), "topic", "feature")
 	}},
@@ -327,7 +327,7 @@ func (c repositoryChange) check(t *testing.T, begun *begunChanges) {
 	before := s.state(t)
 	result := c.run(begun.watch(t.Context()), s)
 	completed := s.state(t)
-	if changed := before != completed; changed == c.takesBack {
+	if changed := before != completed; changed == c.unchanged {
 		t.Fatalf("changed the repository: %v (%v)\n%s", changed, result, completed)
 	}
 	stopped := false

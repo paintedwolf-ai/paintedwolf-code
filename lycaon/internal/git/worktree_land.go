@@ -65,11 +65,11 @@ func (m *Manager) LandWorktree(ctx context.Context, req WorktreeLandRequest) (in
 	if err != nil || ahead == 0 {
 		return 0, err
 	}
-	written, err := mergedPaths(ctx, dir, source)
+	writes, err := mergeWrites(ctx, dir, source)
 	if err != nil {
 		return 0, err
 	}
-	if err := refuseReplacingIgnored(ctx, dir, written); err != nil {
+	if err := refuseReplacingIgnored(ctx, dir, writes); err != nil {
 		return 0, err
 	}
 	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)

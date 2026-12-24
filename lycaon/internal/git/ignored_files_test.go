@@ -1,6 +1,7 @@
 package git
 
 import (
+	"cmp"
 	"errors"
 	"os"
 	"path/filepath"
@@ -92,8 +93,16 @@ func TestLandingKeepsAnIgnoredFileInTheProjectFolder(t *testing.T) {
 
 			err := land(branch)(t.Context(), s)
 			var refused *OperationError
-			if !errors.As(err, &refused) || refused.Reason != ReasonIgnoredFilesInTheWay || !slices.Equal(refused.Paths, []string{".env"}) {
-				t.Errorf("land = %v, want a refusal that names .env", err)
+			var conflict *MergeConflictError
+			switch branch {
+			case "feature":
+				if !errors.As(err, &refused) || refused.Reason != ReasonIgnoredFilesInTheWay || !slices.Equal(refused.Paths, []string{".env"}) {
+					t.Errorf("land = %v, want a refusal that names .env", err)
+				}
+			case "conflicting":
+				if !errors.As(err, &conflict) || !slices.Equal(conflict.Paths, []string{"shared.txt"}) {
+					t.Errorf("land = %v, want the conflict in shared.txt", err)
+				}
 			}
 			if after := s.state(t); after != before {
 				t.Errorf("landing left\n%s\nwant\n%s", after, before)
@@ -111,8 +120,14 @@ func TestIgnoredFilesStopOnlyWhatWouldReplaceThem(t *testing.T) {
 		s.ignore(t, name)
 		s.write(t, name, private)
 	}
+	own := func(t *testing.T, s changeScene, content string) {
+		t.Helper()
+		s.ignore(t, "feature.txt")
+		s.write(t, "feature.txt", content)
+	}
 	for name, tc := range map[string]struct {
 		file    string
+		content string
 		prepare func(*testing.T, changeScene)
 		run     func(*testing.T, changeScene) error
 		refused bool
@@ -146,6 +161,26 @@ func TestIgnoredFilesStopOnlyWhatWouldReplaceThem(t *testing.T) {
 				s.write(t, "feature.txt", private)
 			},
 			run: func(t *testing.T, s changeScene) error { return s.mgr.Checkout(t.Context(), s.repo, "feature") }},
+		"the same content by a merge": {file: "feature.txt", content: "feature\n",
+			prepare: func(t *testing.T, s changeScene) { linked("feature")(t, s); own(t, s, "feature\n") },
+			run:     func(t *testing.T, s changeScene) error { return land("feature")(t.Context(), s) }},
+		"the same content by the agent's checkout": {file: "feature.txt", content: "feature\n",
+			prepare: func(t *testing.T, s changeScene) { own(t, s, "feature\n") },
+			run: func(t *testing.T, s changeScene) error {
+				_, err := s.mgr.Operate(t.Context(), s.repo, OperationRequest{Kind: "checkout", Branch: "feature"})
+				return err
+			}},
+		"the same content by a merge that conflicts and can be taken back": {file: "feature.txt", content: "feature\n", refused: true,
+			prepare: func(t *testing.T, s changeScene) {
+				own(t, s, "feature\n")
+				gittest.Run(t, s.repo, "branch", "both", "conflicting")
+				gittest.Run(t, s.repo, "worktree", "add", s.worktree(), "both")
+				gittest.Run(t, s.worktree(), "merge", "--no-edit", "feature")
+			},
+			run: func(t *testing.T, s changeScene) error {
+				_, err := s.mgr.Operate(t.Context(), s.repo, OperationRequest{Kind: "merge", Ref: "both"})
+				return err
+			}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -156,9 +191,37 @@ func TestIgnoredFilesStopOnlyWhatWouldReplaceThem(t *testing.T) {
 			if tc.refused != errors.As(err, &refused) || !tc.refused && err != nil {
 				t.Errorf("ended with %v, want refused: %v", err, tc.refused)
 			}
-			if got, err := os.ReadFile(filepath.Join(s.repo, tc.file)); err != nil || string(got) != private {
+			if got, err := os.ReadFile(filepath.Join(s.repo, tc.file)); err != nil || string(got) != cmp.Or(tc.content, private) {
 				t.Errorf("%s holds %q (%v)", tc.file, got, err)
 			}
 		})
+	}
+}
+
+// Where the disk ignores case, Git writes .ENV over .env. The file is asked
+// about, and named, as it is called on disk.
+func TestAnIgnoredFileIsFoundUnderItsOwnName(t *testing.T) {
+	t.Parallel()
+	s := newChangeScene(t)
+	gittest.Run(t, s.repo, "checkout", "-b", "upper")
+	s.writeIn(t, "Conf/.ENV", "theirs\n")
+	gittest.CommitAll(t, s.repo, "Upper")
+	gittest.Run(t, s.repo, "checkout", "main")
+	gittest.Run(t, s.repo, "config", "core.ignorecase", "false")
+	testutil.FailErr(t, "drop the empty folder", os.RemoveAll(filepath.Join(s.repo, "Conf")))
+	s.ignore(t, "conf/.env")
+	s.writeIn(t, "conf/.env", private)
+	_, statErr := os.Lstat(filepath.Join(s.repo, "Conf", ".ENV"))
+
+	err := s.mgr.Checkout(t.Context(), s.repo, "upper")
+	var refused *OperationError
+	if statErr == nil && (!errors.As(err, &refused) || !slices.Equal(refused.Paths, []string{"conf/.env"})) {
+		t.Errorf("checkout = %v, want a refusal that names conf/.env", err)
+	}
+	if statErr != nil && err != nil {
+		t.Errorf("checkout beside a file of another name: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(s.repo, "conf", ".env")); err != nil || string(got) != private {
+		t.Errorf("conf/.env holds %q (%v)", got, err)
 	}
 }

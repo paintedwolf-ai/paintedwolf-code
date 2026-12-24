@@ -246,31 +246,111 @@ var gitChanges = []invariants.Invariant{{
 		invariants.Func("internal/gitstate", "BeginMutation"), invariants.Func("internal/git", "refuseReplacingIgnored"),
 	},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/git:gitCommitManager.Commit", Reason: "writes the index and the branch, no file in the folder"},
-		{Key: "internal/git:gitBranchManager.CreateBranch", Reason: "starts at the current commit, so no file changes"},
-		{Key: "internal/git:gitBranchManager.InitCommand", Reason: "writes only the new Git folder"},
-		{Key: "internal/git:changeBisect", Reason: "writes only session files in the Git folder"},
-		{Key: "internal/git:gitBranchManager.AddWorktree", Reason: "Git refuses a target folder that holds anything"},
-		{Key: "internal/git:gitBranchManager.RemoveWorktree", Reason: "replaces no file; it removes the whole linked folder"},
-		{Key: "internal/git:gitBranchManager.RemoveStaleWorktreeRegistration", Reason: "forgets a folder that is gone"},
-		{Key: "internal/git:gitBranchManager.PruneWorktrees", Reason: "forgets folders that are gone"},
+		{Key: "internal/git:gitCommitManager.Commit", Reason: "its commit takes arguments built elsewhere; it writes the index and the branch"},
+		{Key: "internal/git:gitBranchManager.CreateBranch", Reason: "checks out the current commit under a new name, so no file changes"},
+		{Key: "internal/git:gitBranchManager.InitCommand", Reason: "its arguments are built step by step; init writes only the new Git folder"},
+		{Key: "internal/git:gitBranchManager.AddWorktree", Reason: "its arguments are built elsewhere; Git refuses a target folder that holds anything"},
+		{Key: "internal/git:changeBisect", Reason: "runs the change it is given; both callers write only session files and refs"},
 	},
 	Check: func(r *invariants.Run) {
 		begin := invariants.Identity{Pkg: gitstatePkg, Name: "BeginMutation"}
 		ask := invariants.Identity{Pkg: gitPkg, Name: "refuseReplacingIgnored"}
-		for _, f := range r.GoFiles(func(f *invariants.GoFile) bool { return !f.IsTest && f.Dir == "internal/git" }, "internal/git") {
+		files := r.GoFiles(func(f *invariants.GoFile) bool { return !f.IsTest && f.Dir == "internal/git" }, "internal/git")
+		functions := map[string][]folderFunction{}
+		for _, f := range files {
+			f.Funcs(func(fn *ast.FuncDecl) {
+				functions[fn.Name.Name] = append(functions[fn.Name.Name], folderFunctionOf(r, f, fn))
+			})
+		}
+		for _, f := range files {
 			f.Funcs(func(fn *ast.FuncDecl) {
 				var begun token.Pos
 				asks := false
 				r.RefsTo(f, fn.Body, func(ref invariants.Reference) { begun = ref.Pos }, begin)
 				r.RefsTo(f, fn.Body, func(invariants.Reference) { asks = true }, ask)
-				if begun.IsValid() && !asks && !r.Exempt(f.Dir+":"+invariants.FuncName(fn)) {
-					r.ReportAt(begun, "begins a change without refuseReplacingIgnored")
+				if begun.IsValid() && !asks && mayWriteFolder(functions, fn.Name.Name) && !r.Exempt(f.Dir+":"+invariants.FuncName(fn)) {
+					r.ReportAt(begun, "begins a change that can write files in the folder without refuseReplacingIgnored")
 				}
 			})
 		}
 	},
 }}
+
+// gitChangeDoors run a changing command, by the position of their argv.
+var gitChangeDoors = map[invariants.Identity]int{
+	{Pkg: gitexecPkg, Name: "Change"}:   2,
+	{Pkg: gitexecPkg, Name: "ChangeTo"}: 2,
+	{Pkg: gitPkg, Name: "changeGit"}:    3,
+}
+
+// gitLeavesFolder are the changing subcommands that write no file into the
+// folder they run in.
+var gitLeavesFolder = []string{
+	"add", "commit", "commit-tree", "hash-object", "read-tree", "symbolic-ref", "update-index", "update-ref", "worktree",
+}
+
+type folderFunction struct {
+	writes bool
+	calls  []string
+}
+
+// folderFunctionOf reads whether a function itself can write files in the
+// folder, and the names it calls. A command it cannot read, or a change it is
+// handed, counts as one that can.
+func folderFunctionOf(r *invariants.Run, f *invariants.GoFile, fn *ast.FuncDecl) folderFunction {
+	var out folderFunction
+	handed := map[string]bool{}
+	for _, field := range fn.Type.Params.List {
+		if _, ok := field.Type.(*ast.FuncType); ok {
+			for _, name := range field.Names {
+				handed[name.Name] = true
+			}
+		}
+	}
+	for door, first := range gitChangeDoors {
+		r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
+			call, ok := ref.Node.(*ast.CallExpr)
+			if !ok || len(call.Args) <= first {
+				out.writes = true
+				return
+			}
+			words := argvWords(fn, call.Args[first:])
+			out.writes = out.writes || len(words) == 0 || !slices.Contains(gitLeavesFolder, words[0])
+		}, door)
+	}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if name, ok := call.Fun.(*ast.Ident); ok {
+			out.calls = append(out.calls, name.Name)
+			out.writes = out.writes || handed[name.Name]
+		}
+		return true
+	})
+	return out
+}
+
+func mayWriteFolder(functions map[string][]folderFunction, name string) bool {
+	seen := map[string]bool{"changeGit": true}
+	queue := []string{name}
+	for len(queue) > 0 {
+		next := queue[0]
+		queue = queue[1:]
+		if seen[next] {
+			continue
+		}
+		seen[next] = true
+		for _, fn := range functions[next] {
+			if fn.writes {
+				return true
+			}
+			queue = append(queue, fn.calls...)
+		}
+	}
+	return false
+}
 
 // gitReadDoors run a command under any context, by the position of their argv.
 var gitReadDoors = map[invariants.Identity]int{
@@ -287,7 +367,7 @@ var gitReadDoors = map[invariants.Identity]int{
 // because they stop with the request.
 var gitReads = map[string][]string{
 	"cat-file": nil, "check-attr": nil, "check-ignore": nil, "check-ref-format": nil, "config": nil, "diff": nil,
-	"diff-files": nil, "diff-index": nil, "diff-tree": nil, "for-each-ref": nil, "log": nil, "ls-files": nil, "ls-tree": nil,
+	"diff-files": nil, "diff-index": nil, "diff-tree": nil, "for-each-ref": nil, "hash-object": {"--stdin-paths"}, "log": nil, "ls-files": nil, "ls-tree": nil,
 	"merge-base": nil, "merge-file": nil, "merge-tree": nil, "rev-list": nil, "rev-parse": nil, "show": nil, "show-ref": nil,
 	"status": nil, "write-tree": nil,
 	"clone": nil, "fetch": nil, "ls-remote": nil, "push": nil,

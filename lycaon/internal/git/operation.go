@@ -181,7 +181,7 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (Opera
 		return result, err
 	}
 	// An ignored file can appear during the review; status does not show it.
-	if err := refuseReplacingIgnored(ctx, repo.Root, p.written); err != nil {
+	if err := refuseReplacingIgnored(ctx, repo.Root, p.folderWrites()); err != nil {
 		return result, err
 	}
 	effect, finish, err := gitstate.BeginMutation(ctx, repo.Root, result.Paths)

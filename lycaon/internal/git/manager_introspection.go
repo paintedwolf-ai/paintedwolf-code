@@ -139,11 +139,11 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 		if !worktree {
 			return nil
 		}
-		written, err := overwrittenPaths(ctx, dir, source, opts.Paths...)
+		writes, err := overwrites(ctx, dir, source, opts.Paths...)
 		if err != nil {
 			return err
 		}
-		return refuseReplacingIgnored(ctx, dir, written)
+		return refuseReplacingIgnored(ctx, dir, writes)
 	}
 	if opts.Review != nil {
 		if err := refuseIgnored(); err != nil {

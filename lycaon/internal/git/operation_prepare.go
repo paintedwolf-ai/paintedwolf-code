@@ -350,7 +350,7 @@ func (p *preparedOperation) rehearseResult(effect gitstate.Effect, repo gitrepo.
 	if err != nil {
 		return err
 	}
-	if err := refuseReplacingIgnored(effect, repo.Root, p.written); err != nil {
+	if err := refuseReplacingIgnored(effect, repo.Root, p.folderWrites()); err != nil {
 		return err
 	}
 	if !p.request.indexOnly() {
