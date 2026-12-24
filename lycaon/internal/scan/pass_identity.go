@@ -196,7 +196,7 @@ func (s *FullPassStore) BindPassRootSnapshot(ctx context.Context, passID, canoni
 		}
 		var parsed []RequiredRoot
 		if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-			return fmt.Errorf("%w: pass %s: %v", ErrCorruptPassRoots, passID, err)
+			return fmt.Errorf("%w: pass %s: %w", ErrCorruptPassRoots, passID, err)
 		}
 		validated, err := ValidateRequiredRoots(parsed)
 		if err != nil {
@@ -247,7 +247,7 @@ func frozenRoots(ctx context.Context, queries *db.Queries, passID string) ([]Req
 	}
 	var parsed []RequiredRoot
 	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-		return nil, fmt.Errorf("%w: pass %s: %v", ErrCorruptPassRoots, passID, err)
+		return nil, fmt.Errorf("%w: pass %s: %w", ErrCorruptPassRoots, passID, err)
 	}
 	validated, err := ValidateRequiredRoots(parsed)
 	if err != nil {
@@ -564,7 +564,7 @@ func (s *FullPassStore) queryPassRecords(ctx context.Context, query string, args
 	for _, r := range raw {
 		var parsed []RequiredRoot
 		if err := json.Unmarshal([]byte(r.rootsJSON), &parsed); err != nil {
-			return nil, fmt.Errorf("%w: pass %s: %v", ErrCorruptPassRoots, r.id, err)
+			return nil, fmt.Errorf("%w: pass %s: %w", ErrCorruptPassRoots, r.id, err)
 		}
 		reqRoots, err := ValidateRequiredRoots(parsed)
 		if err != nil {
