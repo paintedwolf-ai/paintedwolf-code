@@ -150,6 +150,9 @@ func TestLandingKeepsASecondNameOutsideTheProject(t *testing.T) {
 	}
 }
 
+// volumeAnswer is what a volume says of how a folder compares names, and whether it says so.
+type volumeAnswer func(dir string) (layeredfs.NameFolding, bool)
+
 type workerEdit struct {
 	rel, body string // an empty body deletes the file
 }
@@ -177,8 +180,8 @@ func previewView(t *testing.T, core *layeredfs.Core, primary string, change func
 	return previewRoots(t, core, map[string]string{"primary": primary}, nil, change)
 }
 
-// previewRoots previews with a volume that compares names as folding says, or as it does.
-func previewRoots(t *testing.T, core *layeredfs.Core, roots map[string]string, folding func(string) layeredfs.NameFolding, change func()) (*Promoter, *PromotionPreview) {
+// previewRoots previews with a volume that says of itself what folding does, or what it says.
+func previewRoots(t *testing.T, core *layeredfs.Core, roots map[string]string, folding volumeAnswer, change func()) (*Promoter, *PromotionPreview) {
 	t.Helper()
 	store, err := NewStore(t.TempDir())
 	testutil.FailErr(t, "new store", err)

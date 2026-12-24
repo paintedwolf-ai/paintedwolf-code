@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -40,32 +41,30 @@ func FindSharedTargets(roots map[string]string, changes []PlannedChange) ([]Shar
 	tree := &promotionTargets{roots: roots}
 	tree.holdRoots()
 	defer tree.releaseRoots()
-	plan := newTargetPlan(tree, map[string]string{})
+	plan := newTargetPlan(tree)
 	if err := plan.placeAll(changes); err != nil {
 		return nil, err
 	}
-	return plan.sharedTargets(), nil
+	shared := plan.sharedTargets()
+	return shared, plan.names.unknown
 }
 
 // targetPlan gives every change of a landing one name for its target: where the target lies once
 // the changes before it are in place, in the innermost root that holds it and in the spelling the
-// project has. Two names are one place when the root's volume takes them for one. A target's own
-// last component is never followed, so a change to a link names the link.
-//
-// The maps are keyed by place, see key.
+// project has. Two names are one place when the folders they go through take them for one. A target's
+// own last component is never followed, so a change to a link names the link.
 type targetPlan struct {
-	tree     *promotionTargets
-	rootIDs  map[string]string
-	foldings map[string]layeredfs.NameFolding
+	tree    *promotionTargets
+	names   *targetNames
+	rootIDs map[string]string
 	// outer is where a root lies in the nearest root around it, and inner is the way back.
 	outer map[string]layeredfs.QualifiedPath
-	inner map[layeredfs.QualifiedPath]string
+	inner places[string]
 
-	links   map[layeredfs.QualifiedPath]string
-	listed  map[layeredfs.QualifiedPath]map[string][]string
+	current map[layeredfs.QualifiedPath]currentFolder
 	placed  []placedChange
-	at      map[layeredfs.QualifiedPath]int
-	removed map[layeredfs.QualifiedPath]int
+	at      places[int]
+	removed places[int]
 	shared  []SharedTarget
 }
 
@@ -74,43 +73,56 @@ type placedChange struct {
 	change PlannedChange
 }
 
-// newTargetPlan names each root by the first ID that locations holds for its directory, and adds
-// the directories it does not hold yet.
-func newTargetPlan(tree *promotionTargets, locations map[string]string) *targetPlan {
+// currentFolder is what is now where a path needs a folder: a link and where it leads, or something
+// else that nothing can be in.
+type currentFolder struct {
+	link   string
+	blocks bool
+}
+
+// newTargetPlan names each root by the first ID that names its folder.
+func newTargetPlan(tree *promotionTargets) *targetPlan {
 	plan := &targetPlan{
-		tree: tree, rootIDs: map[string]string{}, foldings: map[string]layeredfs.NameFolding{},
-		outer: map[string]layeredfs.QualifiedPath{}, inner: map[layeredfs.QualifiedPath]string{},
-		links: map[layeredfs.QualifiedPath]string{}, listed: map[layeredfs.QualifiedPath]map[string][]string{},
-		at: map[layeredfs.QualifiedPath]int{}, removed: map[layeredfs.QualifiedPath]int{},
+		tree: tree, names: newTargetNames(tree), rootIDs: map[string]string{}, outer: map[string]layeredfs.QualifiedPath{}, inner: places[string]{},
+		current: map[layeredfs.QualifiedPath]currentFolder{}, at: places[int]{}, removed: places[int]{},
 	}
-	located := map[string]string{}
+	type rootFolder struct {
+		id, location string
+		info         fs.FileInfo
+	}
+	var folders []rootFolder
+	at := func(location string) (string, bool) {
+		info, err := os.Stat(location)
+		for _, folder := range folders {
+			if folder.location == location || (err == nil && folder.info != nil && os.SameFile(folder.info, info)) {
+				return folder.id, true
+			}
+		}
+		return "", false
+	}
 	for _, id := range slices.Sorted(maps.Keys(tree.roots)) {
 		location := tree.roots[id]
 		if resolved, err := filepath.EvalSymlinks(location); err == nil {
 			location = resolved
 		}
-		folding := tree.nameFolding(location)
-		place := folding.RelKey(location)
-		if _, seen := locations[place]; !seen {
-			locations[place] = id
+		if known, seen := at(location); seen {
+			plan.rootIDs[id] = known
+			continue
 		}
-		name := locations[place]
-		plan.rootIDs[id], plan.foldings[name], located[name] = name, folding, location
+		info, _ := os.Stat(location)
+		plan.rootIDs[id] = id
+		folders = append(folders, rootFolder{id, location, info})
 	}
-	for _, id := range slices.Sorted(maps.Keys(located)) {
-		nearest := 0
-		for around, location := range located {
-			rel, err := filepath.Rel(plan.foldings[around].RelKey(location), plan.foldings[around].RelKey(located[id]))
-			if around == id || err != nil || !filepath.IsLocal(rel) || len(location) <= nearest {
-				continue
+	if len(folders) < 2 {
+		return plan
+	}
+	for _, folder := range folders {
+		for around, rel := filepath.Dir(folder.location), filepath.Base(folder.location); around != filepath.Dir(around); around, rel = filepath.Dir(around), filepath.Join(filepath.Base(around), rel) {
+			if id, nested := at(around); nested {
+				plan.outer[folder.id] = layeredfs.QualifiedPath{RootID: id, Rel: rel}
+				plan.inner.set(plan, plan.outer[folder.id], folder.id)
+				break
 			}
-			nearest = len(location)
-			depth := strings.Count(rel, string(filepath.Separator)) + 1
-			parts := strings.Split(located[id], string(filepath.Separator))
-			plan.outer[id] = layeredfs.QualifiedPath{RootID: around, Rel: filepath.Join(parts[len(parts)-depth:]...)}
-		}
-		if outer, nested := plan.outer[id]; nested {
-			plan.inner[plan.key(outer)] = id
 		}
 	}
 	return plan
@@ -120,16 +132,15 @@ func newTargetPlan(tree *promotionTargets, locations map[string]string) *targetP
 func (p *targetPlan) beforeChanges() *targetPlan {
 	now := *p
 	now.placed, now.shared = nil, nil
-	now.at, now.removed = map[layeredfs.QualifiedPath]int{}, map[layeredfs.QualifiedPath]int{}
+	now.at, now.removed = places[int]{}, places[int]{}
 	return &now
 }
 
-// key is the form that every spelling of one place shares.
-func (p *targetPlan) key(path layeredfs.QualifiedPath) layeredfs.QualifiedPath {
+// rooted names path's root by the ID that the plan uses for its folder.
+func (p *targetPlan) rooted(path layeredfs.QualifiedPath) layeredfs.QualifiedPath {
 	if id, known := p.rootIDs[path.RootID]; known {
 		path.RootID = id
 	}
-	path.Rel = p.foldings[path.RootID].RelKey(path.Rel)
 	return path
 }
 
@@ -137,34 +148,35 @@ func (p *targetPlan) key(path layeredfs.QualifiedPath) layeredfs.QualifiedPath {
 func respells(a, b layeredfs.QualifiedPath) bool { return a.RootID == b.RootID && a.Rel != b.Rel }
 
 // oldSpellingsFirst moves the deletion of an old spelling before the item that uses the new one.
-func oldSpellingsFirst[T any](items []T, path func(T) layeredfs.QualifiedPath, deletes func(T) bool, key func(layeredfs.QualifiedPath) layeredfs.QualifiedPath) []T {
-	live := map[layeredfs.QualifiedPath]layeredfs.QualifiedPath{}
-	for _, item := range items {
+// samePlace compares two paths whose loosest forms are equal.
+func oldSpellingsFirst[T any](items []T, path func(T) layeredfs.QualifiedPath, deletes func(T) bool, samePlace func(a, b layeredfs.QualifiedPath) bool) []T {
+	live := map[layeredfs.QualifiedPath][]int{}
+	for i, item := range items {
 		if !deletes(item) {
-			live[key(path(item))] = path(item)
+			live[loosely(path(item))] = append(live[loosely(path(item))], i)
 		}
 	}
-	old := map[layeredfs.QualifiedPath][]T{}
-	rest := make([]T, 0, len(items))
-	for _, item := range items {
-		place := key(path(item))
-		if now, known := live[place]; known && deletes(item) && respells(path(item), now) {
-			old[place] = append(old[place], item)
+	old := map[int][]T{}
+	moved := map[int]bool{}
+	for i, item := range items {
+		if !deletes(item) {
 			continue
 		}
-		rest = append(rest, item)
+		for _, now := range live[loosely(path(item))] {
+			if respells(path(item), path(items[now])) && samePlace(path(item), path(items[now])) {
+				old[now], moved[i] = append(old[now], item), true
+				break
+			}
+		}
 	}
-	if len(old) == 0 {
+	if len(moved) == 0 {
 		return items
 	}
 	ordered := make([]T, 0, len(items))
-	for _, item := range rest {
-		place := key(path(item))
-		if !deletes(item) {
-			ordered = append(ordered, old[place]...)
-			delete(old, place)
+	for i, item := range items {
+		if !moved[i] {
+			ordered = append(append(ordered, old[i]...), item)
 		}
-		ordered = append(ordered, item)
 	}
 	return ordered
 }
@@ -174,19 +186,15 @@ func oldSpellingsFirst[T any](items []T, path func(T) layeredfs.QualifiedPath, d
 func (m Manifest) EntriesInLandingOrder() []ManifestEntry {
 	return oldSpellingsFirst(m.Entries,
 		func(entry ManifestEntry) layeredfs.QualifiedPath { return entry.Path },
-		func(entry ManifestEntry) bool { return entry.Deleted || entry.Kind == layeredfs.EntryAbsent }, anySpelling)
-}
-
-// anySpelling is a path as the volume with the least exact names would compare it.
-func anySpelling(path layeredfs.QualifiedPath) layeredfs.QualifiedPath {
-	return layeredfs.QualifiedPath{RootID: path.RootID, Rel: layeredfs.NameFolding{Case: true, Unicode: true}.RelKey(path.Rel)}
+		func(entry ManifestEntry) bool { return entry.Deleted || entry.Kind == layeredfs.EntryAbsent },
+		func(_, _ layeredfs.QualifiedPath) bool { return true })
 }
 
 // placeAll places changes in order.
 func (p *targetPlan) placeAll(changes []PlannedChange) error {
 	ordered := oldSpellingsFirst(changes,
 		func(change PlannedChange) layeredfs.QualifiedPath { return change.Path },
-		func(change PlannedChange) bool { return change.Action == ActionDelete }, p.key)
+		func(change PlannedChange) bool { return change.Action == ActionDelete }, p.names.samePlace)
 	for _, change := range ordered {
 		if err := p.place(change); err != nil {
 			return err
@@ -213,10 +221,9 @@ func (p *targetPlan) place(change PlannedChange) error {
 	if change.Action == ActionNoop || linksToItself {
 		return nil
 	}
-	place := p.key(change.Path)
-	if i, known := p.at[place]; known {
+	if i, known := p.at.find(p, change.Path); known {
 		earlier := &p.placed[i]
-		renamed := earlier.change.Action == ActionDelete && change.Action != ActionDelete && respells(earlier.asked, asked) && p.key(earlier.asked) == p.key(asked)
+		renamed := earlier.change.Action == ActionDelete && change.Action != ActionDelete && respells(earlier.asked, asked) && p.names.samePlace(p.rooted(earlier.asked), p.rooted(asked))
 		switch {
 		case renamed && earlier.change.Path == change.Path:
 			// The project has the new spelling already.
@@ -230,9 +237,9 @@ func (p *targetPlan) place(change PlannedChange) error {
 			return nil
 		}
 	}
-	p.at[place] = len(p.placed)
+	p.at.set(p, change.Path, len(p.placed))
 	if removesTree(change.Action) {
-		p.removed[place] = len(p.placed)
+		p.removed.set(p, change.Path, len(p.placed))
 	}
 	p.placed = append(p.placed, placedChange{asked: asked, change: change})
 	return nil
@@ -253,7 +260,7 @@ func (p *targetPlan) changes() []PlannedChange {
 
 func (p *targetPlan) goesWithOuterRoot(path layeredfs.QualifiedPath) bool {
 	for folder := range p.foldersAbove(path) {
-		if _, removed := p.removed[p.key(folder)]; removed && folder.RootID != path.RootID {
+		if _, removed := p.removed.find(p, folder); removed && folder.RootID != path.RootID {
 			return true
 		}
 	}
@@ -264,8 +271,8 @@ func (p *targetPlan) goesWithOuterRoot(path layeredfs.QualifiedPath) bool {
 func (p *targetPlan) respellings() []layeredfs.QualifiedPath {
 	var out []layeredfs.QualifiedPath
 	for _, placed := range p.placed {
-		latest := p.placed[p.at[p.key(placed.change.Path)]].change.Path
-		if latest != placed.change.Path {
+		i, _ := p.at.find(p, placed.change.Path)
+		if latest := p.placed[i].change.Path; latest != placed.change.Path {
 			out = append(out, placed.change.Path, latest)
 		}
 	}
@@ -281,13 +288,45 @@ func (p *targetPlan) sharedTargets() []SharedTarget {
 			continue
 		}
 		for folder := range p.foldersAbove(placed.change.Path) {
-			i, removed := p.removed[p.key(folder)]
-			if removed && !isBeneath(p.key(placed.asked), p.key(p.placed[i].asked)) {
+			i, removed := p.removed.find(p, folder)
+			if removed && !p.askedBeneath(placed.asked, p.placed[i].asked) {
 				shared = append(shared, SharedTarget{First: p.placed[i].asked, Second: placed.asked, Inside: true})
 			}
 		}
 	}
 	return shared
+}
+
+// askedBeneath reports that a change asks for a path in the folder that another asks for.
+func (p *targetPlan) askedBeneath(path, folder layeredfs.QualifiedPath) bool {
+	path, folder = p.rooted(path), p.rooted(folder)
+	for above := range foldersAbove(path) {
+		if p.names.samePlace(above, folder) {
+			return true
+		}
+	}
+	return false
+}
+
+// blocked reports a folder above path that is something else once the placed changes are made.
+func (p *targetPlan) blocked(path layeredfs.QualifiedPath) (folder layeredfs.QualifiedPath, blocked bool, err error) {
+	for folder := range p.foldersAbove(path) {
+		if i, known := p.at.find(p, folder); known {
+			switch p.placed[i].change.Action {
+			case ActionWriteRegular, ActionReplaceDirWithRegular, ActionHardLink:
+				return folder, true, nil
+			case ActionNoop, ActionDelete, ActionMkdir, ActionReplaceWithDirectory, ActionSymlink:
+			}
+			return folder, false, nil
+		}
+		if p.removedAbove(folder) {
+			continue
+		}
+		if current, err := p.currentAt(folder); err != nil || current.blocks {
+			return folder, current.blocks, err
+		}
+	}
+	return path, false, nil
 }
 
 // locate follows the links among a path's folders. What does not exist yet keeps its spelling.
@@ -343,7 +382,7 @@ func (p *targetPlan) innermost(path layeredfs.QualifiedPath) layeredfs.Qualified
 	}
 	parts := strings.Split(path.Rel, string(filepath.Separator))
 	for i := 1; i < len(parts); i++ {
-		if id, nested := p.inner[p.key(layeredfs.QualifiedPath{RootID: path.RootID, Rel: filepath.Join(parts[:i]...)})]; nested {
+		if id, nested := p.inner.find(p, layeredfs.QualifiedPath{RootID: path.RootID, Rel: filepath.Join(parts[:i]...)}); nested {
 			return p.innermost(layeredfs.QualifiedPath{RootID: id, Rel: filepath.Join(parts[i:]...)})
 		}
 	}
@@ -353,9 +392,7 @@ func (p *targetPlan) innermost(path layeredfs.QualifiedPath) layeredfs.Qualified
 // foldersAbove goes on from a root to the folders of the root around it.
 func (p *targetPlan) foldersAbove(path layeredfs.QualifiedPath) func(yield func(layeredfs.QualifiedPath) bool) {
 	return func(yield func(layeredfs.QualifiedPath) bool) {
-		if id, known := p.rootIDs[path.RootID]; known {
-			path.RootID = id
-		}
+		path = p.rooted(path)
 		for {
 			for folder := range foldersAbove(path) {
 				if !yield(folder) {
@@ -374,7 +411,7 @@ func (p *targetPlan) foldersAbove(path layeredfs.QualifiedPath) func(yield func(
 // removedAbove reports that a placed change takes away a folder path lies in.
 func (p *targetPlan) removedAbove(path layeredfs.QualifiedPath) bool {
 	for folder := range p.foldersAbove(path) {
-		if _, removed := p.removed[p.key(folder)]; removed {
+		if _, removed := p.removed.find(p, folder); removed {
 			return true
 		}
 	}
@@ -384,57 +421,22 @@ func (p *targetPlan) removedAbove(path layeredfs.QualifiedPath) bool {
 // spelled gives the last component of a path the spelling its place has once the placed changes
 // are made. A free place takes the spelling asked for.
 func (p *targetPlan) spelled(path layeredfs.QualifiedPath) (layeredfs.QualifiedPath, error) {
-	if !p.foldings[path.RootID].Folds() {
-		return path, nil
-	}
-	folder, name := filepath.Dir(path.Rel), filepath.Base(path.Rel)
 	inner := p.innermost(path)
-	if i, known := p.at[p.key(inner)]; known {
+	if i, known := p.at.find(p, inner); known {
 		if change := p.placed[i].change; change.Action != ActionDelete {
-			path.Rel = filepath.Join(folder, filepath.Base(change.Path.Rel))
+			path.Rel = filepath.Join(filepath.Dir(path.Rel), filepath.Base(change.Path.Rel))
 		}
 		return path, nil
 	}
 	if p.removedAbove(inner) {
 		return path, nil
 	}
-	names, err := p.namesIn(layeredfs.QualifiedPath{RootID: path.RootID, Rel: folder})
-	if err != nil {
-		return path, err
-	}
-	if present := names[p.foldings[path.RootID].RelKey(name)]; len(present) > 0 && !slices.Contains(present, name) {
-		path.Rel = filepath.Join(folder, present[0])
-	}
-	return path, nil
-}
-
-// namesIn lists a folder of the project now, by the form that every spelling of a name shares.
-func (p *targetPlan) namesIn(folder layeredfs.QualifiedPath) (map[string][]string, error) {
-	place := p.key(folder)
-	if names, known := p.listed[place]; known {
-		return names, nil
-	}
-	root, err := p.tree.openTargetRoot(folder.RootID)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = root.Close() }()
-	present, err := root.names(folder.Rel)
-	if err != nil {
-		return nil, err
-	}
-	names := make(map[string][]string, len(present))
-	for _, name := range present {
-		shared := p.foldings[folder.RootID].RelKey(name)
-		names[shared] = append(names[shared], name)
-	}
-	p.listed[place] = names
-	return names, nil
+	return p.names.present(path)
 }
 
 // linkAt is where a link at path leads once the placed changes are made, or empty without one.
 func (p *targetPlan) linkAt(path layeredfs.QualifiedPath) (string, error) {
-	if i, known := p.at[p.key(path)]; known {
+	if i, known := p.at.find(p, path); known {
 		switch change := p.placed[i].change; change.Action {
 		case ActionSymlink:
 			return change.LinkTarget, nil
@@ -445,44 +447,51 @@ func (p *targetPlan) linkAt(path layeredfs.QualifiedPath) (string, error) {
 	if p.removedAbove(path) {
 		return "", nil
 	}
-	return p.currentLink(path)
+	current, err := p.currentAt(path)
+	return current.link, err
 }
 
-// currentLink is where a link at path leads now, or empty without one.
-func (p *targetPlan) currentLink(path layeredfs.QualifiedPath) (string, error) {
-	place := p.key(path)
-	if link, known := p.links[place]; known {
-		return link, nil
+// currentAt is what is at path now, as a folder above something else.
+func (p *targetPlan) currentAt(path layeredfs.QualifiedPath) (currentFolder, error) {
+	if current, known := p.current[path]; known {
+		return current, nil
 	}
 	root, err := p.tree.openTargetRoot(path.RootID)
 	if err != nil {
-		return "", err
+		return currentFolder{}, err
 	}
 	defer func() { _ = root.Close() }()
-	link := ""
+	var current currentFolder
 	info, err := root.Lstat(path.Rel)
 	switch {
-	case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
+	case isAbsent(err):
 	case err != nil:
-		return "", err
+		return currentFolder{}, err
 	case info.Mode()&fs.ModeSymlink != 0:
-		if link, err = root.Readlink(path.Rel); err != nil {
-			return "", err
+		if current.link, err = root.Readlink(path.Rel); err != nil {
+			return currentFolder{}, err
 		}
+	default:
+		current.blocks = !info.IsDir()
 	}
-	p.links[place] = link
-	return link, nil
+	p.current[path] = current
+	return current, nil
+}
+
+// isAbsent reports that nothing is at the path that err is about.
+func isAbsent(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 // replacesLinkAbove reports that a placed change puts something else where a link among path's
 // folders is now, so nothing exists at path yet, whatever the link leads to.
 func (p *targetPlan) replacesLinkAbove(path layeredfs.QualifiedPath) (bool, error) {
 	for folder := range p.foldersAbove(path) {
-		if i, known := p.at[p.key(folder)]; !known || p.placed[i].change.Action == ActionSymlink {
+		if i, known := p.at.find(p, folder); !known || p.placed[i].change.Action == ActionSymlink {
 			continue
 		}
-		link, err := p.currentLink(folder)
-		if err != nil || link != "" {
+		current, err := p.currentAt(folder)
+		if err != nil || current.link != "" {
 			return err == nil, err
 		}
 	}

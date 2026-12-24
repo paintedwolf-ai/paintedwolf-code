@@ -2,13 +2,11 @@ package checkpoint
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"slices"
-	"syscall"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
@@ -53,11 +51,11 @@ func (tree *promotionTargets) openTargetRoot(id string) (*targetRoot, error) {
 	return opened, nil
 }
 
-func (tree *promotionTargets) nameFolding(dir string) layeredfs.NameFolding {
+func (tree *promotionTargets) nameFolding(dir string) (folding layeredfs.NameFolding, known bool) {
 	if tree.folding != nil {
 		return tree.folding(dir)
 	}
-	return layeredfs.ProbeNameFolding(dir)
+	return layeredfs.KnownNameFolding(dir)
 }
 
 // holdRoots keeps each target root open from its first use until the matching releaseRoots. Holds
@@ -94,7 +92,7 @@ func (tree *promotionTargets) observeTarget(qpath layeredfs.QualifiedPath) (Targ
 	defer func() { _ = root.Close() }()
 	info, err := root.Lstat(qpath.Rel)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		if isAbsent(err) {
 			return TargetObservation{Path: qpath, target: qpath, Kind: layeredfs.EntryAbsent}, nil
 		}
 		return TargetObservation{}, err

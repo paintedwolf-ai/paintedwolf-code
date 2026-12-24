@@ -68,7 +68,8 @@ func expandResolutionDropFolders(resolutions []api.WorkerPromoteResolution, allo
 // be created, removed, nor replaced:
 //   - a directory entry whose every changed descendant is dropped causes no creation or mode change;
 //   - a deleted directory entry, or a base directory replaced with a non-directory, with any
-//     dropped descendant cannot be removed/replaced without disturbing that dropped descendant.
+//     dropped descendant cannot be removed/replaced without disturbing that dropped descendant. For a
+//     checkpoint its preview says which those are, see keptWithResolutions.
 //
 // Runs in O(N * depth + D log D) using per-directory ancestor counters.
 func closeDroppedDirectories(
@@ -193,11 +194,7 @@ func promoteDirectoryEntries(work promoteWork, allowed map[string]struct{}) map[
 			if _, ok := allowed[rel]; !ok {
 				continue
 			}
-			if (entry.Deleted || entry.Kind == layeredfs.EntryAbsent) && entry.Base.Kind == layeredfs.EntryDirectory {
-				out[rel] = promoteDirDeleted
-			} else if entry.Base.Kind == layeredfs.EntryDirectory && entry.Kind != layeredfs.EntryDirectory {
-				out[rel] = promoteDirReplaced
-			} else if !entry.Deleted && entry.Kind == layeredfs.EntryDirectory {
+			if !entry.Deleted && entry.Kind == layeredfs.EntryDirectory {
 				out[rel] = promoteDirPresent
 			}
 		}
