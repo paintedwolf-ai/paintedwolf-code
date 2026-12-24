@@ -222,8 +222,9 @@ func TestUpgradedResultsReachTheWorkersThatBuildOnThem(t *testing.T) {
 		subject, err := f.ops.Review(t.Context(), f.coord, "result-first")
 		testutil.FailErr(t, "review", err)
 		round, ok, err := f.records.RoundByJob(t.Context(), "first")
-		if err != nil || !ok || subject.CheckpointID == "" || round.CheckpointID != subject.CheckpointID {
-			t.Fatalf("review subject = %+v, round = %+v, %v", subject, round, err)
+		again, againErr := f.ops.Review(t.Context(), f.coord, "result-first")
+		if err != nil || againErr != nil || !ok || subject.CheckpointID == "" || again.CheckpointID != subject.CheckpointID || round.CheckpointID != "" {
+			t.Fatalf("review subject = %+v, again %+v, round = %+v, %v %v", subject, again, round, err, againErr)
 		}
 	})
 	t.Run("the latest result was built on the earlier one", func(t *testing.T) {

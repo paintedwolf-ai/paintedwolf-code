@@ -5690,14 +5690,9 @@ WHEN NOT EXISTS (
       AND (j.child_session_id IS NULL OR w.child_session_id IS NULL OR j.child_session_id = w.child_session_id)
 )
 BEGIN SELECT RAISE(ABORT, 'round job belongs to another worker'); END;
--- A settled round still takes the checkpoint of changes that had none recorded.
 CREATE TRIGGER worker_rounds_settled_once BEFORE UPDATE ON worker_rounds
-WHEN (OLD.settled_at IS NOT NULL AND NOT (
-        OLD.changed = 1 AND OLD.checkpoint_id = '' AND NEW.changed = 1 AND NEW.checkpoint_id != ''
-        AND NEW.settled_at IS OLD.settled_at))
-    OR NEW.own_branch IS NOT OLD.own_branch
-    OR NEW.worker_id IS NOT OLD.worker_id OR NEW.ordinal IS NOT OLD.ordinal
-    OR NEW.job_id IS NOT OLD.job_id OR NEW.operation_id IS NOT OLD.operation_id
+WHEN OLD.settled_at IS NOT NULL OR NEW.worker_id IS NOT OLD.worker_id OR NEW.ordinal IS NOT OLD.ordinal
+    OR NEW.job_id IS NOT OLD.job_id OR NEW.operation_id IS NOT OLD.operation_id OR NEW.own_branch IS NOT OLD.own_branch
 BEGIN SELECT RAISE(ABORT, 'a settled round is immutable'); END;
 
 -- Messages are immutable; a correction is another message. Sender and

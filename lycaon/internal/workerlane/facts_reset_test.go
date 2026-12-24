@@ -1,10 +1,15 @@
 package workerlane
 
 import (
+	"context"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/workerrecords"
 )
+
+func assignmentOn(base string) Assignment {
+	return Assignment{Write: true, Base: func(context.Context) (string, error) { return base, nil }}
+}
 
 // A rejection returns the lane to what it held before the rejected result,
 // whatever happened to the results before it.
@@ -37,10 +42,10 @@ func TestRejectionResetsToWhatTheLaneHeldBefore(t *testing.T) {
 			changes := map[string]string{}
 			for i, e := range tc.earlier {
 				id := "result-" + string(rune('a'+i))
-				rounds[i] = workerrecords.Round{ResultID: id, CheckpointID: e.checkpoint}
+				rounds[i] = workerrecords.Round{ResultID: id, CheckpointID: e.checkpoint, Changed: e.checkpoint != ""}
 				changes[id] = string(e.fate)
 			}
-			if got, err := checkpointBefore(rounds, changes, tc.base); err != nil || got != tc.want {
+			if got, err := checkpointBefore(t.Context(), nil, rounds, changes, assignmentOn(tc.base)); err != nil || got != tc.want {
 				t.Fatalf("lane before the rejected result = %q, want %q (err %v)", got, tc.want, err)
 			}
 		})
@@ -48,9 +53,9 @@ func TestRejectionResetsToWhatTheLaneHeldBefore(t *testing.T) {
 }
 
 func TestUnknownDispositionPreventsReset(t *testing.T) {
-	rounds := []workerrecords.Round{{ResultID: "latest", CheckpointID: "cp-latest"}}
+	rounds := []workerrecords.Round{{ResultID: "latest", CheckpointID: "cp-latest", Changed: true}}
 	for _, disposition := range []string{"future", " "} {
-		if checkpoint, err := checkpointBefore(rounds, map[string]string{"latest": disposition}, "base"); err == nil || checkpoint != "" {
+		if checkpoint, err := checkpointBefore(t.Context(), nil, rounds, map[string]string{"latest": disposition}, assignmentOn("base")); err == nil || checkpoint != "" {
 			t.Fatalf("reset allowed with unresolved disposition %q: %q, %v", disposition, checkpoint, err)
 		}
 	}

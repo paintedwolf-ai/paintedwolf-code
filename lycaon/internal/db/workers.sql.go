@@ -2167,25 +2167,6 @@ func (q *Queries) RecordWorkerResultCriteriaOutcomes(ctx context.Context, arg Re
 	return result.RowsAffected()
 }
 
-const recordWorkerRoundCheckpoint = `-- name: RecordWorkerRoundCheckpoint :execrows
-UPDATE worker_rounds SET checkpoint_id = ?1
-WHERE job_id = ?2 AND settled_at IS NOT NULL AND changed = 1 AND checkpoint_id = ''
-`
-
-type RecordWorkerRoundCheckpointParams struct {
-	CheckpointID string `json:"checkpoint_id"`
-	JobID        string `json:"job_id"`
-}
-
-// Names the checkpoint of a settled round whose changes had none recorded.
-func (q *Queries) RecordWorkerRoundCheckpoint(ctx context.Context, arg RecordWorkerRoundCheckpointParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, recordWorkerRoundCheckpoint, arg.CheckpointID, arg.JobID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const resolveHistoryWorkerID = `-- name: ResolveHistoryWorkerID :one
 WITH candidates(worker_id, priority) AS (
     SELECT worker_id, 1 FROM worker_rounds WHERE job_id = ?2

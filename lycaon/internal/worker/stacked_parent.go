@@ -16,8 +16,7 @@ import (
 // ErrNotStored reports open changes that no checkpoint holds.
 var ErrNotStored = errors.New("the result's changes are not stored")
 
-// StoredCheckpoint names the checkpoint that stores a job's changes, and
-// records it on the job's round.
+// StoredCheckpoint names the checkpoint that stores a job's changes.
 func (b *BranchService) StoredCheckpoint(ctx context.Context, jobID string) (string, error) {
 	task, ok := b.store.getTask(ctx, jobID)
 	if !ok || task == nil {
@@ -58,7 +57,8 @@ func (b *BranchService) stackedParentCheckpoint(ctx context.Context, task *api.W
 }
 
 // resultCheckpoint names the checkpoint that stores a result, making it when
-// the changes are a sealed overlay.
+// the changes are a sealed overlay. A settled round is immutable, so one that
+// has no checkpoint recorded is answered from its files each time.
 func (b *BranchService) resultCheckpoint(ctx context.Context, result *api.WorkerTask, roots []projectroot.RootRef) (string, error) {
 	round, err := b.store.queries.GetWorkerRoundByJob(ctx, result.ID)
 	if err != nil && !db.IsNoRows(err) {
@@ -67,14 +67,7 @@ func (b *BranchService) resultCheckpoint(ctx context.Context, result *api.Worker
 	if round.CheckpointID != "" {
 		return round.CheckpointID, nil
 	}
-	checkpointID, err := b.unrecordedCheckpoint(ctx, result, roots)
-	if err != nil {
-		return "", err
-	}
-	if _, err := b.store.queries.RecordWorkerRoundCheckpoint(ctx, db.RecordWorkerRoundCheckpointParams{CheckpointID: checkpointID, JobID: result.ID}); err != nil {
-		return "", err
-	}
-	return checkpointID, nil
+	return b.unrecordedCheckpoint(ctx, result, roots)
 }
 
 func (b *BranchService) unrecordedCheckpoint(ctx context.Context, result *api.WorkerTask, roots []projectroot.RootRef) (string, error) {

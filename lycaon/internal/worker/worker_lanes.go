@@ -24,6 +24,9 @@ type WorkerLanes struct {
 	// Checkpoints confirms a result can still be reconstructed before a lane
 	// is prepared from it.
 	Checkpoints CheckpointVerifier
+	// branches finds the checkpoint of a result that has none recorded. The
+	// service the lanes are given to is the one that holds their branches.
+	branches *BranchService
 }
 
 // CheckpointVerifier confirms a checkpoint can still be reconstructed.
@@ -63,13 +66,13 @@ func (l *WorkerLanes) round(ctx context.Context, jobID string) (workerrecords.Ro
 
 // Prepare readies the lane a round's job runs in. ok is false for a job that
 // runs no worker round.
-func (l *WorkerLanes) Prepare(ctx context.Context, branches *BranchService, task *api.WorkerTask, roots []projectroot.RootRef) (string, bool, error) {
+func (l *WorkerLanes) Prepare(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) (string, bool, error) {
 	round, ok, err := l.round(ctx, task.ID)
 	if err != nil || !ok {
 		return "", false, err
 	}
 	actor := workerrecords.Actor{SessionID: task.ParentSessionID, Role: workerrecords.RoleCoordinator, PrincipalID: task.ParentSessionID}
-	checkpoints := laneCheckpoints{l.Checkpoints, branches}
+	checkpoints := laneCheckpoints{l.Checkpoints, l.branches}
 	assignment := assignmentFor(checkpoints, task, round, roots)
 	facts, err := l.Lanes.FactsFor(ctx, l.State, checkpoints, actor, round.WorkerID, assignment)
 	if err != nil {
@@ -88,7 +91,7 @@ func (l *WorkerLanes) Prepare(ctx context.Context, branches *BranchService, task
 // Refresh prepares a fresh lane view after a landing while the worker has no
 // unsettled round. ok is false when the job ran no write round or the worker
 // is already running another round.
-func (l *WorkerLanes) Refresh(ctx context.Context, branches *BranchService, task *api.WorkerTask, roots []projectroot.RootRef) (bool, error) {
+func (l *WorkerLanes) Refresh(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) (bool, error) {
 	if task == nil || !task.EffectiveScope().IsWrite() {
 		return false, nil
 	}
@@ -103,7 +106,7 @@ func (l *WorkerLanes) Refresh(ctx context.Context, branches *BranchService, task
 	if _, hasLane, err := l.Records.LatestPreparation(ctx, actor, round.WorkerID); err != nil || !hasLane {
 		return false, err
 	}
-	facts, err := l.Lanes.FactsFor(ctx, l.State, laneCheckpoints{l.Checkpoints, branches}, actor, round.WorkerID, workerlane.Assignment{Write: true})
+	facts, err := l.Lanes.FactsFor(ctx, l.State, laneCheckpoints{l.Checkpoints, l.branches}, actor, round.WorkerID, workerlane.Assignment{Write: true})
 	if err != nil {
 		return false, err
 	}

@@ -123,7 +123,7 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 	}
 	ctx = workspace.WithWorkspaceProject(ctx, task.ProjectID)
 	if lanes != nil {
-		root, ok, err := lanes.Prepare(ctx, b, task, roots)
+		root, ok, err := lanes.Prepare(ctx, task, roots)
 		if ok {
 			if err != nil {
 				return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)

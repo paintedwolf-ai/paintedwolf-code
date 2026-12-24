@@ -119,11 +119,6 @@ UPDATE worker_rounds SET settled_at = sqlc.arg(settled_at), checkpoint_id = sqlc
     changed = (sqlc.arg(checkpoint_id) != '' OR CAST(sqlc.arg(changed) AS INTEGER) = 1)
 WHERE job_id = sqlc.arg(job_id) AND settled_at IS NULL;
 
--- name: RecordWorkerRoundCheckpoint :execrows
--- Names the checkpoint of a settled round whose changes had none recorded.
-UPDATE worker_rounds SET checkpoint_id = sqlc.arg(checkpoint_id)
-WHERE job_id = sqlc.arg(job_id) AND settled_at IS NOT NULL AND changed = 1 AND checkpoint_id = '';
-
 -- name: InsertWorkerMessage :exec
 INSERT INTO worker_messages (
     id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,

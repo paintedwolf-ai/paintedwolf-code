@@ -34,6 +34,7 @@ func TestWorkerRecordsMigratesDelegationsAndLegDependencies(t *testing.T) {
 			delegation_id TEXT,
 			leg_id TEXT,
 			merge_status TEXT NOT NULL DEFAULT '',
+			workspace_relpath TEXT NOT NULL DEFAULT '',
 			created_at TEXT NOT NULL,
 			completed_at TEXT
 		);
