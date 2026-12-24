@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitargv"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -32,7 +34,7 @@ func (e *WorktreeLandError) Error() string { return "worktree land blocked: " + 
 
 // LandWorktree validates and merges under the repository lease.
 // Zero commits means the source is already contained in the base.
-func (m *Manager) LandWorktree(ctx context.Context, req WorktreeLandRequest) (int, error) {
+func (m *Manager) LandWorktree(ctx context.Context, req WorktreeLandRequest) (landed int, err error) {
 	dir, err := absProjectDir(req.BaseDir)
 	if err != nil {
 		return 0, err
@@ -64,6 +66,11 @@ func (m *Manager) LandWorktree(ctx context.Context, req WorktreeLandRequest) (in
 	if err != nil {
 		return 0, err
 	}
+	ctx, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer finish(&err)
 	message := fmt.Sprintf("Merge %s into %s", req.Branch, req.BaseBranch)
 	if err := mergeCommit(ctx, dir, source, message); err != nil {
 		return 0, err
@@ -123,33 +130,46 @@ func validateLandWorktrees(ctx context.Context, m *Manager, req WorktreeLandRequ
 	return nil
 }
 
+// mergeCommit merges source into the checkout, or leaves the checkout as it was.
 // The caller holds the repository lease and has validated both checkouts.
 func mergeCommit(ctx context.Context, dir, source, message string) error {
 	identity := commitIdentity(ctx, dir)
 	opts := gitexec.Opts{Profile: gitexec.ProfileHermetic, Identity: &identity}
 	out, code, err := gitexec.Run(ctx, dir, []string{"merge", "--no-ff", "--no-edit", "-m", message, gitargv.EndOfOptions, source}, opts)
-	if err != nil {
-		return err
-	}
-	if code == 0 {
+	if err == nil && code == 0 {
 		return nil
 	}
-	return abortFailedMerge(ctx, dir, out)
+	if err == nil {
+		err = fmt.Errorf("git merge failed: %s", strings.TrimSpace(string(out)))
+	}
+	return abortFailedMerge(ctx, dir, err)
 }
 
-func abortFailedMerge(ctx context.Context, dir string, mergeOut []byte) error {
-	conflictOut, _, _ := gitexec.Run(ctx, dir, []string{"diff", "--name-only", "--diff-filter=U"}, hermeticOpts(0))
-	paths := splitNonEmptyLines(string(conflictOut))
-	abortOut, abortCode, abortErr := gitexec.Run(ctx, dir, []string{"merge", "--abort"}, hermeticOpts(0))
-	if abortErr != nil {
-		return fmt.Errorf("git merge failed: %s; merge --abort failed: %w",
-			strings.TrimSpace(string(mergeOut)), abortErr)
+// abortFailedMerge takes back a merge that Git left open and reports its
+// conflicts, or the failure when there are none.
+func abortFailedMerge(ctx context.Context, dir string, failure error) error {
+	state, err := readRepositoryMetadata(ctx, dir)
+	if err != nil {
+		return errors.Join(failure, fmt.Errorf("read merge state: %w", err))
 	}
-	if abortCode != 0 {
-		return fmt.Errorf("git merge failed: %s; merge --abort failed: %s",
-			strings.TrimSpace(string(mergeOut)), strings.TrimSpace(string(abortOut)))
+	if state.MergeHead == "" {
+		return failure
 	}
-	return &MergeConflictError{Paths: paths}
+	conflicts, err := gitPaths(ctx, dir, "diff", "--name-only", "--diff-filter=U", "-z", "--")
+	if err != nil {
+		failure = errors.Join(failure, fmt.Errorf("read merge conflicts: %w", err))
+	}
+	out, code, err := gitexec.Run(ctx, dir, []string{"merge", "--abort"}, hermeticOpts(0))
+	if err != nil {
+		return errors.Join(failure, fmt.Errorf("git merge --abort: %w", err))
+	}
+	if code != 0 {
+		return errors.Join(failure, fmt.Errorf("git merge --abort failed: %s", strings.TrimSpace(string(out))))
+	}
+	if len(conflicts) > 0 {
+		return &MergeConflictError{Paths: conflicts}
+	}
+	return failure
 }
 
 // AheadBehindRefs counts commits unique to head and base.

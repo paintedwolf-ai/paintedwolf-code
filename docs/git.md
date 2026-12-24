@@ -14,7 +14,7 @@ The agent uses Git through `command`. Reads (`git status`, `git diff`, `git log`
 
 **Branch operations are rehearsed and reviewed.** Checkout, merge and stash run first in a private clone that shares objects, the current index and local edits. The rehearsal produces before and after file and index evidence, conflict stages included, for the normal file-change reviewer, so an operation that would change an `AGENTS.md` file still needs instruction approval. The repository lease is released during review and reacquired to recheck HEAD, index, config, refs and affected files; anything that moved refuses the stale review. Sparse checkouts, replacement refs, in-progress rebases, affected LFS files and unsupported file kinds are refused before any live change. An attached subdirectory cannot authorize changes to its siblings.
 
-Results distinguish a rehearsal failure from an attempted live effect, and carry before and after branch, commit, index, merge state and conflict paths. A failed or canceled process still gets a bounded observation of the result. This is an effect attempt, not a filesystem transaction: outside processes can race the lease and disk errors can leave partial effects, so the result says what it observed.
+Results distinguish a rehearsal failure from an attempted live effect, and carry before and after branch, commit, index, merge state and conflict paths. A failed process still gets an observation of the result. This is an effect attempt, not a filesystem transaction: outside processes can race the lease and disk errors can leave partial effects, so the result says what it observed.
 
 **Status lists every file.** The host's status reads list untracked directories one file per entry, because commits, the changed-paths listing and the status cache all address explicit paths and a collapsed directory answers none of them.
 
@@ -71,6 +71,8 @@ flowchart LR
 ## Serialization and worktree state
 
 `gitlease` orders Git work against one repository inside the process, because Git's own locks prevent corruption but not a reader seeing half a write. Mutations lease the common Git directory, so a linked worktree and its checkout share one lease; `init` and clone destinations lease their path; a clone from a local source leases that source first. Clone claims its destination by exclusive creation and never recursively deletes a directory another writer may have filled. Merging a session worktree back is one transaction under the common-directory lease, merging the validated commit id rather than a branch name resolved later. The lease does not cover a repository the person also has open in a terminal.
+
+A request that ends, because its reader left or a turn was stopped, never leaves a change half made. Up to the last check it changes nothing; from then on the change runs to its end or takes itself back, and `gitstate.BeginMutation` is that point for every operation. Only transfers stop with the request: a stopped fetch leaves refs and files alone, and a stopped clone gives up the folder it claimed.
 
 Fast in-process reads of HEAD, branch and divergence respect Git's split: `HEAD` and per-worktree refs live in the worktree's Git directory, branches, tags, packed refs and config in the common one. When a `config.worktree` exists the fast path steps aside and Git answers.
 

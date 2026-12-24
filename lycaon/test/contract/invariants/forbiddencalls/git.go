@@ -173,6 +173,39 @@ func isNilIdent(expr ast.Expr) bool {
 	return ok && id.Name == "nil"
 }
 
+var gitChanges = []invariants.Invariant{{
+	// A change that a stopped request could interrupt would leave a state no
+	// one asked for, so whoever leases a repository starts it through the bracket.
+	Name:    "git-changes-finish-once-begun",
+	Anchors: []invariants.Anchor{invariants.Func("internal/gitstate", "BeginMutation"), invariants.Func("internal/gitlease", "Repository")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/git:prepareLeasedOperation", Reason: "reads for the review; apply makes the change"},
+		{Key: "internal/git:prepareRestoreReview", Reason: "reads for the review; Restore makes the change"},
+		{Key: "internal/git:gitBranchManager.runRemote", Reason: "transfers stop with the request; fastForward applies what a pull brought"},
+		{Key: "internal/git:Manager.NetworkCommand", Reason: "transfers stop with the request"},
+		{Key: "internal/git:CloneCommand", Reason: "a stopped clone gives up the folder it claimed"},
+		{Key: "internal/git:gitBranchManager.Clone", Reason: "a stopped clone gives up the folder it claimed"},
+	},
+	Check: func(r *invariants.Run) {
+		lease := []invariants.Identity{
+			{Pkg: "github.com/lycaon/lycaon/internal/gitlease", Name: "Repository"},
+			{Pkg: "github.com/lycaon/lycaon/internal/gitlease", Name: "Path"},
+		}
+		begin := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/gitstate", Name: "BeginMutation"}
+		for _, f := range r.GoFiles(func(f *invariants.GoFile) bool { return !f.IsTest && f.Dir == "internal/git" }, "internal/git") {
+			f.Funcs(func(fn *ast.FuncDecl) {
+				var leased token.Pos
+				r.RefsTo(f, fn.Body, func(ref invariants.Reference) { leased = ref.Pos }, lease...)
+				begins := false
+				r.RefsTo(f, fn.Body, func(invariants.Reference) { begins = true }, begin)
+				if leased.IsValid() && !begins && !r.Exempt(f.Dir+":"+invariants.FuncName(fn)) {
+					r.ReportAt(leased, "leases a repository without beginning its change through gitstate.BeginMutation")
+				}
+			})
+		}
+	},
+}}
+
 const gitexecPkg = "github.com/lycaon/lycaon/internal/gitexec"
 
 var gitArgv = []invariants.Invariant{{

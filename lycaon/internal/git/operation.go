@@ -3,12 +3,10 @@ package git
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
@@ -170,15 +168,11 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 	if err := p.validateRefs(ctx, repo.Root); err != nil {
 		return result, err
 	}
-	finish, err := gitstate.BeginMutation(ctx, repo.Root, result.Paths)
+	ctx, finish, err := gitstate.BeginMutation(ctx, repo.Root, result.Paths)
 	if err != nil {
 		return result, err
 	}
-	defer func() {
-		if historyErr := finish(ctx); historyErr != nil {
-			err = errors.Join(err, fmt.Errorf("record Git history: %w", historyErr))
-		}
-	}()
+	defer finish(&err)
 	result.Attempted = true
 	out, code, runErr := p.run(ctx, repo.Root)
 	result.ExitCode = code
@@ -186,13 +180,9 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 	if runErr != nil {
 		result.Diagnostics = runErr.Error() + "\n" + result.Diagnostics
 	}
-	// Cancellation can stop Git after it changes state. Observe with a fresh,
-	// bounded context so the receipt still tells the user where the repository is.
-	observation, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-	defer cancel()
 	result.AfterObserved = false
-	result.After, err = readRepositoryState(observation, repo.Root)
-	notifyRepoChange(observation, repo.Root, repochange.HeadMoved)
+	result.After, err = readRepositoryState(ctx, repo.Root)
+	notifyRepoChange(ctx, repo.Root, repochange.HeadMoved)
 	if err != nil {
 		return result, fmt.Errorf("effect attempted; final Git state unavailable: %w", err)
 	}
@@ -203,7 +193,7 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 			result.Status = OperationFailed
 			result.Diagnostics += "\nGit state differs from the reviewed result."
 		}
-		if err := p.verifyFiles(observation, repo.Root); err != nil {
+		if err := p.verifyFiles(ctx, repo.Root); err != nil {
 			result.Status = OperationFailed
 			result.Diagnostics += "\n" + err.Error()
 		}

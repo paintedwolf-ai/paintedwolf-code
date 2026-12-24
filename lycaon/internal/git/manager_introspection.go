@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitargv"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -113,7 +114,7 @@ func (m *gitDiffStatusManager) Blame(ctx context.Context, projectDir string, opt
 }
 
 // Restore applies Git's native restore modes to explicit paths.
-func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, opts GitRestoreOpts) error {
+func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, opts GitRestoreOpts) (err error) {
 	dir, err := repositoryProjectDir(projectDir)
 	if err != nil {
 		return err
@@ -159,6 +160,11 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 		}
 		defer release()
 	}
+	ctx, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	if err != nil {
+		return err
+	}
+	defer finish(&err)
 	args := []string{"--literal-pathspecs", "restore"}
 	if source != "" {
 		args = append(args, "--source="+source)

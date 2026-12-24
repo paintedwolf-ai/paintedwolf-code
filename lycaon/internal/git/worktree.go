@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
@@ -45,7 +46,7 @@ func (e *MergeConflictError) Error() string {
 func (e *MergeConflictError) Code() policycode.Code { return policycode.GitMergeConflict }
 
 // AddWorktree creates a linked worktree checkout.
-func (m *gitBranchManager) AddWorktree(ctx context.Context, toplevel, path, branch, baseRef string) error {
+func (m *gitBranchManager) AddWorktree(ctx context.Context, toplevel, path, branch, baseRef string) (err error) {
 	dir, err := absProjectDir(toplevel)
 	if err != nil {
 		return err
@@ -64,6 +65,11 @@ func (m *gitBranchManager) AddWorktree(ctx context.Context, toplevel, path, bran
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("worktree path: %w", err)
 	}
+	ctx, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	if err != nil {
+		return err
+	}
+	defer finish(&err)
 	out, code, err := gitexec.Run(ctx, dir, args, hermeticOpts(0))
 	if err != nil {
 		return err
@@ -106,7 +112,7 @@ func worktreeAddArgs(path, branch, baseRef string) ([]string, error) {
 }
 
 // RemoveWorktree removes a clean linked worktree.
-func (m *gitBranchManager) RemoveWorktree(ctx context.Context, toplevel, path string) error {
+func (m *gitBranchManager) RemoveWorktree(ctx context.Context, toplevel, path string) (err error) {
 	dir, err := absProjectDir(toplevel)
 	if err != nil {
 		return err
@@ -119,6 +125,11 @@ func (m *gitBranchManager) RemoveWorktree(ctx context.Context, toplevel, path st
 		return err
 	}
 	defer release()
+	ctx, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	if err != nil {
+		return err
+	}
+	defer finish(&err)
 	out, code, err := gitexec.Run(ctx, dir, []string{"worktree", "remove", gitargv.EndOfOptions, path}, hermeticOpts(0))
 	if err != nil {
 		return err
@@ -208,7 +219,7 @@ func validateWorktree(ctx context.Context, m *Manager, toplevel, path, branch st
 
 // RemoveStaleWorktreeRegistration removes only the administrative registration for a missing checkout path,
 // leaving all other sibling registrations (including unrelated stale ones) untouched.
-func (m *gitBranchManager) RemoveStaleWorktreeRegistration(ctx context.Context, toplevel, targetWorktreePath string) error {
+func (m *gitBranchManager) RemoveStaleWorktreeRegistration(ctx context.Context, toplevel, targetWorktreePath string) (err error) {
 	dir, err := absProjectDir(toplevel)
 	if err != nil {
 		return err
@@ -222,6 +233,11 @@ func (m *gitBranchManager) RemoveStaleWorktreeRegistration(ctx context.Context, 
 		return err
 	}
 	defer release()
+	ctx, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	if err != nil {
+		return err
+	}
+	defer finish(&err)
 
 	if _, statErr := os.Lstat(targetClean); statErr == nil {
 		return fmt.Errorf("worktree path still exists: %s", targetClean)
@@ -291,7 +307,7 @@ func comparableMissingWorktreePath(p string) string {
 }
 
 // PruneWorktrees removes stale worktree records.
-func (m *gitBranchManager) PruneWorktrees(ctx context.Context, toplevel string) error {
+func (m *gitBranchManager) PruneWorktrees(ctx context.Context, toplevel string) (err error) {
 	dir, err := absProjectDir(toplevel)
 	if err != nil {
 		return err
@@ -301,6 +317,11 @@ func (m *gitBranchManager) PruneWorktrees(ctx context.Context, toplevel string) 
 		return err
 	}
 	defer release()
+	ctx, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	if err != nil {
+		return err
+	}
+	defer finish(&err)
 	out, code, err := gitexec.Run(ctx, dir, []string{"worktree", "prune", "--expire", "now"}, hermeticOpts(0))
 	if err != nil {
 		return err

@@ -35,13 +35,14 @@ func TestCommitOnlyWalkRecordsInvocationAndTurn(t *testing.T) {
 	for i := range 13 {
 		actor := Contributor{SessionID: "s1", Turn: 1, ToolCallID: fmt.Sprintf("call-%d", i), ToolName: "git_commit"}
 		invocation := store.Git.GitMutationContext(ctx, "p1", testRoots, actor)
-		finish, err := gitstate.BeginMutation(invocation, root.Path, nil)
+		_, finish, err := gitstate.BeginMutation(invocation, root.Path, nil)
 		testutil.FailErr(t, "begin commit", err)
 		previous := reader.states[root.Path].HeadCommit
 		next := fmt.Sprintf("commit-%d", i)
 		reader.states[root.Path] = gitstate.State{Repo: gitstate.RepoPresent, HeadCommit: next, HeadRef: "main"}
 		reader.logs = map[string][]gitstate.RefLogEntry{root.Path: {{Commit: next, Subject: "commit: Logical group"}, {Commit: previous, Subject: "commit: Earlier"}}}
-		testutil.FailErr(t, "finish commit", finish(ctx))
+		finish(&err)
+		testutil.FailErr(t, "finish commit", err)
 	}
 	page, err := store.Walk.QueryWalk(ctx, "p1", Baseline{Kind: BaselineSession, SessionID: "s1"}, 500, 0, CommitLens{})
 	testutil.FailErr(t, "read commit-only walk", err)
@@ -155,17 +156,17 @@ func TestGitMutationSerializesObservationAndSettlesAfterCancellation(t *testing.
 	reader := &fakeGitReader{states: map[string]gitstate.State{root.Path: {Repo: gitstate.RepoPresent, HeadCommit: "before"}}}
 	store.Git.SetGitReader(reader)
 	invocation, cancel := context.WithCancel(store.Git.GitMutationContext(ctx, "p1", testRoots, Contributor{SessionID: "s1", Turn: 1}))
-	finish, err := gitstate.BeginMutation(invocation, root.Path, nil)
+	_, finish, err := gitstate.BeginMutation(invocation, root.Path, nil)
 	testutil.FailErr(t, "begin mutation", err)
 	probe, stop := context.WithTimeout(ctx, 10*time.Millisecond)
 	defer stop()
-	_, err = store.Git.ObserveGitState(probe, "p1", testRoots)
-	if !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := store.Git.ObserveGitState(probe, "p1", testRoots); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("watcher consumed active mutation: %v", err)
 	}
 	reader.states[root.Path] = gitstate.State{Repo: gitstate.RepoPresent, HeadCommit: "after"}
 	cancel()
-	testutil.FailErr(t, "settle canceled mutation", finish(invocation))
+	finish(&err)
+	testutil.FailErr(t, "settle canceled mutation", err)
 	page, err := store.Walk.QueryWalk(ctx, "p1", Baseline{Kind: BaselineSession, SessionID: "s1"}, 10, 0, CommitLens{})
 	testutil.FailErr(t, "read canceled effect", err)
 	if len(page.GitChanges) != 1 || page.GitChanges[0].ToCommit != "after" {
@@ -209,11 +210,12 @@ func TestGitMutationSeparatesPriorDriftAndPagesLinkedEffects(t *testing.T) {
 	invocation := store.Git.GitMutationContext(ctx, "p1", onDiskRoots(root), Contributor{
 		Origin: api.SourceChangeOriginAgent, SessionID: "s1", Turn: 1, ToolCallID: "switch", ToolName: "git_checkout",
 	})
-	finish, err := gitstate.BeginMutation(invocation, root, []string{"a.txt"})
+	_, finish, err := gitstate.BeginMutation(invocation, root, []string{"a.txt"})
 	testutil.FailErr(t, "begin checkout", err)
 	writeRootFile(t, root, "a.txt", "new branch")
 	reader.states[root] = gitstate.State{Repo: gitstate.RepoPresent, HeadCommit: "checkout"}
-	testutil.FailErr(t, "finish checkout", finish(ctx))
+	finish(&err)
+	testutil.FailErr(t, "finish checkout", err)
 	baseline := Baseline{Kind: BaselineTurn, SessionID: "s1", Turn: 1}
 	first, err := store.Walk.QueryWalk(ctx, "p1", baseline, 1, 0, CommitLens{})
 	testutil.FailErr(t, "read file page", err)

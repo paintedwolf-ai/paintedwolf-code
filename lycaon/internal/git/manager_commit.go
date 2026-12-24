@@ -2,7 +2,6 @@ package git
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -45,15 +44,11 @@ func (m *gitCommitManager) Commit(ctx context.Context, projectDir string, opts G
 	if err := checkLockedVerify(ctx); err != nil {
 		return "", err
 	}
-	finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	ctx, finish, err := gitstate.BeginMutation(ctx, dir, nil)
 	if err != nil {
 		return "", err
 	}
-	defer func() {
-		if historyErr := finish(ctx); historyErr != nil {
-			err = errors.Join(err, fmt.Errorf("record Git history: %w", historyErr))
-		}
-	}()
+	defer finish(&err)
 	paths := make([]string, 0, len(opts.Paths))
 	for _, path := range opts.Paths {
 		if path != "" {

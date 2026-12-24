@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
 
 // BisectState is a bisect session as Git records it: BISECT_* files in the
@@ -154,12 +155,17 @@ func readBisectRefsFast(dir string, state *BisectState) bool {
 
 // WriteBisect records the session files and refs under the repository lease.
 // Log text is appended; an empty Start keeps the existing file.
-func WriteBisect(ctx context.Context, dir string, files map[string]string, appendLog string, refs map[string]string) error {
+func WriteBisect(ctx context.Context, dir string, files map[string]string, appendLog string, refs map[string]string) (err error) {
 	release, err := gitlease.Repository(ctx, dir)
 	if err != nil {
 		return err
 	}
 	defer release()
+	ctx, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	if err != nil {
+		return err
+	}
+	defer finish(&err)
 	for name, content := range files {
 		path, err := bisectPath(ctx, dir, name)
 		if err != nil {
@@ -201,12 +207,17 @@ func WriteBisect(ctx context.Context, dir string, files map[string]string, appen
 }
 
 // ClearBisect removes every session file and ref.
-func ClearBisect(ctx context.Context, dir string) error {
+func ClearBisect(ctx context.Context, dir string) (err error) {
 	release, err := gitlease.Repository(ctx, dir)
 	if err != nil {
 		return err
 	}
 	defer release()
+	ctx, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	if err != nil {
+		return err
+	}
+	defer finish(&err)
 	if !clearBisectRefsFast(dir) {
 		var refs []string
 		if err := bisectLines(ctx, dir, []string{"for-each-ref", "--format=%(refname)", "refs/bisect/"}, func(line string) error {
