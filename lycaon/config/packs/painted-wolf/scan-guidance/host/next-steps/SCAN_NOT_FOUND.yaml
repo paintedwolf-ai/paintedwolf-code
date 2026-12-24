@@ -5,3 +5,8 @@ steps:
     complete: true
     say: "Otherwise list scans in the root database with {% if load %}{{ load }}, then {% endif %}{{ call }}, then retry with the full scan ID."
     otherwise: "Otherwise retry with the full scan ID that the scan itself returned."
+  - when: 'paintedwolf.database_kind == ""'
+    tool: "scan_list"
+    complete: true
+    say: "Otherwise list scans with {% if load %}{{ load }}, then {% endif %}{{ call }}, or use per_scan[].scan_id from a pack result, then retry with full scan_ids."
+    otherwise: "Otherwise use per_scan[].scan_id from a pack result, then retry with full scan_ids."
