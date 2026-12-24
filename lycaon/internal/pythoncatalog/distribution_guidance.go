@@ -22,6 +22,23 @@ type alternative struct {
 	ManagedRequestUse string `yaml:"managed_request_use"`
 }
 
+// remark is a phrase that is true only while the image ships another distribution.
+type remark struct {
+	With string `yaml:"with"`
+	Text string `yaml:"text"`
+}
+
+func (r remark) valid() bool {
+	return r == remark{} || r.With != "" && r.With == NormalizeDistributionName(r.With) && strings.TrimSpace(r.Text) != ""
+}
+
+func (r remark) in(manifest ImageManifest) string {
+	if _, shipped := manifest.FindDistribution(r.With); !shipped {
+		return ""
+	}
+	return r.Text
+}
+
 type substitute struct {
 	Requested    []string      `yaml:"requested"`
 	Omitted      bool          `yaml:"omitted"`
@@ -46,6 +63,7 @@ type helpPages struct {
 // distributionGuidance is the discovery text the pack declares per distribution.
 type distributionGuidance struct {
 	Summaries      map[string]string           `yaml:"summaries"`
+	SummaryRemarks map[string]remark           `yaml:"summary_remarks"`
 	Guidance       map[string]distributionHelp `yaml:"guidance"`
 	ImportAliases  map[string]string           `yaml:"import_aliases"`
 	Substitutes    []substitute                `yaml:"substitutes"`
@@ -64,6 +82,11 @@ func parseDistributionGuidance(data []byte) (distributionGuidance, error) {
 	for name, summary := range out.Summaries {
 		if name != NormalizeDistributionName(name) || strings.TrimSpace(summary) == "" {
 			return distributionGuidance{}, fmt.Errorf("distribution guidance: summary %q needs a normalized name and text", name)
+		}
+	}
+	for name, extra := range out.SummaryRemarks {
+		if out.Summaries[name] == "" || extra == (remark{}) || !extra.valid() {
+			return distributionGuidance{}, fmt.Errorf("distribution guidance: remark on %q needs a summary, a distribution and text", name)
 		}
 	}
 	for name, help := range out.Guidance {
@@ -109,6 +132,15 @@ func parseDistributionGuidance(data []byte) (distributionGuidance, error) {
 	return out, nil
 }
 
+// taskSummary returns the discovery phrase of a normalized distribution name.
+func (g distributionGuidance) taskSummary(manifest ImageManifest, name string) string {
+	summary := g.Summaries[name]
+	if extra := g.SummaryRemarks[name].in(manifest); extra != "" {
+		summary += " " + extra
+	}
+	return summary
+}
+
 // diagnoseSubstitute reports a requested name the image does not ship that a
 // declared substitute covers.
 func diagnoseSubstitute(manifest ImageManifest, trimmed string, managedRequestHelp bool) (Diagnostic, bool) {
@@ -131,16 +163,18 @@ func diagnoseSubstitute(manifest ImageManifest, trimmed string, managedRequestHe
 	}
 	out := text.diagnose(DiagnosticMissingDistribution, trimmed, nil)
 	out.ExternalRoute = ExternalPythonRoute
+	var alternatives []map[string]any
 	for _, offer := range entry.Alternatives {
-		facts := map[string]any{"import": offer.StdlibModule, "use": offer.Use}
+		name := offer.StdlibModule
+		facts := map[string]any{"use": offer.Use}
 		if offer.Distribution != "" {
 			dist, shipped := manifest.FindDistribution(offer.Distribution)
 			if !shipped {
 				continue
 			}
-			facts["import"] = dist.Imports[0]
+			name = dist.Imports[0]
 			if offer.Use == "" {
-				facts["use"] = guidance.Summaries[offer.Distribution]
+				facts["use"] = guidance.taskSummary(manifest, offer.Distribution)
 			}
 		} else if !slices.Contains(manifest.StdlibCapabilities, offer.StdlibModule) {
 			continue
@@ -148,9 +182,14 @@ func diagnoseSubstitute(manifest ImageManifest, trimmed string, managedRequestHe
 		if managedRequestHelp {
 			facts["managed_use"] = offer.ManagedRequestUse
 		}
-		out.Available = append(out.Available, guidance.Diagnostics.Alternative.render(facts))
+		facts["import"] = name
+		out.Available = append(out.Available, name)
+		alternatives = append(alternatives, facts)
 	}
-	if entry.Note != "" || len(out.Available) > 0 {
+	// Without anything to offer or a note, the general suggestion stays.
+	if len(alternatives) > 0 {
+		out.Suggestion = guidance.Diagnostics.Alternatives.render(map[string]any{"alternatives": alternatives, "note": entry.Note})
+	} else if entry.Note != "" {
 		out.Suggestion = entry.Note
 	}
 	return out, true

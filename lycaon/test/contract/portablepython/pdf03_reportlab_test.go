@@ -52,7 +52,7 @@ func TestPDF03_ReportLabAndPillow13ImageContract(t *testing.T) {
 			query string
 			wants []string
 		}{
-			{query: "reportlab", wants: []string{"reportlab 5.1.3", "Canvas", "Platypus", "repeatRows=1", "escape(", "/packages/fonts/DejaVuSans.ttf"}},
+			{query: "reportlab", wants: []string{"reportlab 5.1.3", "Canvas", "Platypus", "repeatRows=1", "escape(", "/packages/fonts/DejaVuSans.ttf", "pypdf.PdfReader"}},
 			{query: "Platypus", wants: []string{"reportlab", "SimpleDocTemplate", "repeatRows=1"}},
 			{query: "generate PDF", wants: []string{"(fpdf2)", "(reportlab)"}},
 			{query: "lay out a PDF report", wants: []string{"(fpdf2)", "(reportlab)"}},

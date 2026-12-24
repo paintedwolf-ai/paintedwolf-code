@@ -9,7 +9,7 @@ import (
 // Advice for a missing package offers what the image ships and nothing else.
 func TestAdviceForAMissingPackageFollowsTheImage(t *testing.T) {
 	t.Parallel()
-	shipped := DefaultLaunchManifest()
+	shipped := lockedManifest(t)
 	advice := func(manifest ImageManifest, name string) string {
 		t.Helper()
 		res, err := ExecuteReadOnlyPip(manifest, []string{"show", name}, true)

@@ -16,6 +16,7 @@ type CapabilityExample struct {
 	Distribution string   `yaml:"distribution"`
 	StdlibModule string   `yaml:"stdlib_module"`
 	TaskPhrases  []string `yaml:"tasks"`
+	Remark       remark   `yaml:"remark"`
 	Snippet      string   `yaml:"snippet"`
 }
 
@@ -41,14 +42,11 @@ func parseExamples(data []byte) ([]CapabilityExample, error) {
 		if ex.Distribution != NormalizeDistributionName(ex.Distribution) {
 			return nil, fmt.Errorf("python examples: %q needs a normalized distribution name", ex.ID)
 		}
+		if !ex.Remark.valid() {
+			return nil, fmt.Errorf("python examples: the remark of %q needs a distribution and text", ex.ID)
+		}
 	}
 	return doc.Examples, nil
-}
-
-// TaskSummaryForDistribution returns a concise task-oriented discovery phrase
-// for a normalized distribution name, or "" if none is declared.
-func TaskSummaryForDistribution(normalizedName string) string {
-	return mustHelpText().guidance.Summaries[normalizedName]
 }
 
 // OnDemandExamples returns the usage examples the pack declares.
@@ -75,7 +73,7 @@ func RenderPackageExamples(manifest ImageManifest, query string) (string, int) {
 		if !exampleAvailableInManifest(manifest, ex) {
 			continue
 		}
-		if q != "" && !exampleMatchesQuery(ex, q) {
+		if q != "" && !exampleMatchesQuery(ex, ex.Remark.in(manifest), q) {
 			continue
 		}
 		if matched > 0 {
@@ -86,6 +84,7 @@ func RenderPackageExamples(manifest ImageManifest, query string) (string, int) {
 			"title":   ex.Title,
 			"id":      ex.ID,
 			"tasks":   strings.Join(ex.TaskPhrases, "; "),
+			"remark":  ex.Remark.in(manifest),
 			"snippet": ex.Snippet,
 		}))
 	}
@@ -103,9 +102,10 @@ func exampleAvailableInManifest(manifest ImageManifest, ex CapabilityExample) bo
 	return false
 }
 
-func exampleMatchesQuery(ex CapabilityExample, q string) bool {
+func exampleMatchesQuery(ex CapabilityExample, remarkText, q string) bool {
 	if strings.Contains(strings.ToLower(ex.ID), q) ||
 		strings.Contains(strings.ToLower(ex.Title), q) ||
+		strings.Contains(strings.ToLower(remarkText), q) ||
 		strings.Contains(strings.ToLower(ex.Distribution), q) ||
 		strings.Contains(strings.ToLower(ex.StdlibModule), q) {
 		return true

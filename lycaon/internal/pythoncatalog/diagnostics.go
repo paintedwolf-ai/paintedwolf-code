@@ -33,7 +33,7 @@ type diagnosticText struct {
 
 type diagnosticTexts struct {
 	Format             helpPage       `yaml:"format"`
-	Alternative        helpPage       `yaml:"alternative"`
+	Alternatives       helpPage       `yaml:"alternatives"`
 	EmptyName          diagnosticText `yaml:"empty_name"`
 	DistributionName   diagnosticText `yaml:"distribution_name"`
 	ImportAlias        diagnosticText `yaml:"import_alias"`
@@ -50,7 +50,7 @@ type diagnosticTexts struct {
 
 func (d diagnosticTexts) required() []helpPage {
 	return []helpPage{
-		d.Format, d.Alternative, d.EmptyName.Message, d.DistributionName.Message, d.ImportAlias.Message,
+		d.Format, d.Alternatives, d.EmptyName.Message, d.DistributionName.Message, d.ImportAlias.Message,
 		d.ImportCasing.Message, d.Missing.Message, d.Omitted.Message, d.Mutation.Message,
 		d.ScriptUnadvertised.Message, d.ScriptUnreadable.Message, d.ScriptRepeated.Message,
 		d.ScriptInvalid.Message, d.ScriptAbsent.Message,
@@ -73,7 +73,7 @@ func (t diagnosticText) diagnose(kind DiagnosticKind, requested string, facts ma
 func (d Diagnostic) Format() string {
 	return mustHelpText().guidance.Diagnostics.Format.render(map[string]any{
 		"message":        d.Message,
-		"available":      strings.Join(d.Available, "; "),
+		"available":      strings.Join(d.Available, ", "),
 		"suggestion":     d.Suggestion,
 		"external_route": d.ExternalRoute,
 	})

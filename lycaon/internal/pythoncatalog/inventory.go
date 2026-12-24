@@ -207,7 +207,8 @@ func sortedDistributions(dists []DistributionRecord) []DistributionRecord {
 	return out
 }
 
-// RenderPackageHelp renders compact on-demand package discovery and help from manifest.
+// RenderPackageHelp renders the full inventory: every public package, font,
+// console script and standard-library capability in manifest.
 func RenderPackageHelp(manifest ImageManifest) string {
 	fonts := make([]map[string]any, 0, len(manifest.BundledFonts))
 	for _, f := range manifest.BundledFonts {
@@ -215,7 +216,7 @@ func RenderPackageHelp(manifest ImageManifest) string {
 	}
 	packages := make([]map[string]any, 0, len(manifest.Distributions))
 	for _, d := range manifest.PublicDistributions() {
-		facts := packageFacts(d)
+		facts := packageFacts(manifest, d)
 		facts["backend"] = d.Backend
 		if facts["task"] == "" {
 			facts["task"] = strings.Join(d.Features, ", ")
@@ -235,18 +236,17 @@ func RenderPackageHelp(manifest ImageManifest) string {
 	})
 }
 
-func packageFacts(d DistributionRecord) map[string]any {
+func packageFacts(manifest ImageManifest, d DistributionRecord) map[string]any {
 	return map[string]any{
 		"name":    d.Name,
 		"version": d.Version,
 		"imports": strings.Join(d.Imports, ", "),
-		"task":    TaskSummaryForDistribution(d.NormalizedName),
+		"task":    mustHelpText().guidance.taskSummary(manifest, d.NormalizedName),
 	}
 }
 
-// RenderCompactDiscoverySummary renders the default short task-index discovery summary
-// highlighting non-obvious offline capabilities without enumerating every package.
-// Explicit inventory requests use RenderPackageHelp or `python -m pip list`.
+// RenderCompactDiscoverySummary renders the short task index that help prints
+// when no query is given. RenderPackageHelp lists everything.
 func RenderCompactDiscoverySummary(manifest ImageManifest) string {
 	guidance := mustHelpText().guidance
 	var highlights []map[string]any
@@ -254,7 +254,7 @@ func RenderCompactDiscoverySummary(manifest ImageManifest) string {
 		var packages []map[string]any
 		for _, name := range group.Distributions {
 			if d, ok := manifest.FindDistribution(name); ok && len(d.Imports) > 0 {
-				packages = append(packages, map[string]any{"import": d.Imports[0], "task": guidance.Summaries[name]})
+				packages = append(packages, map[string]any{"import": d.Imports[0], "task": guidance.taskSummary(manifest, name)})
 			}
 		}
 		if len(packages) > 0 {
@@ -296,9 +296,9 @@ func RenderTargetedHelp(manifest ImageManifest, query string, managedRequestHelp
 	var matchedDists []DistributionRecord
 	var packages []map[string]any
 	for _, d := range manifest.PublicDistributions() {
-		if distributionMatchesQuery(d, q) {
+		if distributionMatchesQuery(manifest, d, q) {
 			matchedDists = append(matchedDists, d)
-			packages = append(packages, packageFacts(d))
+			packages = append(packages, packageFacts(manifest, d))
 		}
 	}
 	examples, matchedExamples := RenderPackageExamples(manifest, q)
@@ -339,10 +339,10 @@ func guidanceForQuery(matched []DistributionRecord, q string) (distributionHelp,
 	return distributionHelp{}, false
 }
 
-func distributionMatchesQuery(d DistributionRecord, q string) bool {
+func distributionMatchesQuery(manifest ImageManifest, d DistributionRecord, q string) bool {
 	if strings.Contains(strings.ToLower(d.Name), q) ||
 		strings.Contains(strings.ToLower(d.NormalizedName), q) ||
-		strings.Contains(strings.ToLower(TaskSummaryForDistribution(d.NormalizedName)), q) {
+		strings.Contains(strings.ToLower(mustHelpText().guidance.taskSummary(manifest, d.NormalizedName)), q) {
 		return true
 	}
 	for _, imp := range d.Imports {

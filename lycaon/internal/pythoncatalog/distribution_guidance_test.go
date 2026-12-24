@@ -23,7 +23,7 @@ func TestDeclaredSubstitutesFollowTheManifest(t *testing.T) {
 		for _, name := range entry.Requested {
 			for _, managed := range []bool{false, true} {
 				got := DiagnoseImport(shipped, name, managed)
-				if got.Kind != DiagnosticMissingDistribution || len(got.Available) != len(entry.Alternatives) || got.Suggestion != entry.Note {
+				if got.Kind != DiagnosticMissingDistribution || len(got.Available) != len(entry.Alternatives) || !strings.HasSuffix(got.Suggestion, entry.Note) {
 					t.Fatalf("%s (managed %v): %+v", name, managed, got)
 				}
 				if managedUse != "" && strings.Contains(got.Format(), managedUse) != managed {
@@ -47,7 +47,7 @@ func TestDeclaredSubstitutesFollowTheManifest(t *testing.T) {
 // A guidance document breaking any declared rule is refused at load.
 func TestDistributionGuidanceRefusesInvalidDeclarations(t *testing.T) {
 	const helpPages = "pages: {inventory: a, summary: a, no_match: a, packages: a, example: a}\n"
-	pages := helpPages + "diagnostics: {format: a, alternative: a"
+	pages := helpPages + "diagnostics: {format: a, alternatives: a"
 	for _, name := range []string{
 		"empty_name", "distribution_name", "import_alias", "import_casing", "missing", "omitted", "mutation",
 		"script_unadvertised", "script_unreadable", "script_repeated", "script_invalid", "script_absent",
@@ -77,6 +77,7 @@ func TestDistributionGuidanceRefusesInvalidDeclarations(t *testing.T) {
 		"alternative unused":   "substitutes: [{requested: [x], alternatives: [{distribution: y}]}]\n",
 		"two alternatives":     "substitutes: [{requested: [x], alternatives: [{distribution: y, stdlib_module: z, use: u}]}]\n",
 		"repeated substitute":  "substitutes: [{requested: [x], note: s}, {requested: [x], note: s}]\n",
+		"remark without text":  "summaries: {a: s}\nsummary_remarks: {a: {with: b}}\n",
 	} {
 		if _, err := parseDistributionGuidance([]byte(doc + pages)); err == nil {
 			t.Errorf("%s: accepted", name)
