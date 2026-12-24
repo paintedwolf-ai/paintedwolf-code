@@ -98,6 +98,16 @@ func (e *NotRunnableError) NoticeCode() api.NoticeCode {
 	return api.NoticeCodeWorkflowNotRunnable
 }
 
+// Unread marks a failed read of a workflow fact. A workflow version that is no
+// longer available is a known answer and stays as it is.
+func Unread(fact string, err error) error {
+	var unavailable *WorkflowVersionUnavailableError
+	if err == nil || errors.As(err, &unavailable) {
+		return err
+	}
+	return &noticeerr.UnreadError{Fact: fact, Cause: err}
+}
+
 // WorkflowVersionUnavailableError reports a run whose pinned workflow
 // version is no longer in the catalog, live or sealed.
 type WorkflowVersionUnavailableError struct {

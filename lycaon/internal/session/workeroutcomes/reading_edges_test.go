@@ -65,7 +65,7 @@ func TestUnboundedUnresolvedEffectsAbove256(t *testing.T) {
 // TestStateWorkerEnabledMissingDependenciesAndRoundByJobError verifies:
 //  1. State with WorkerEnabled=true and missing dependencies returns typed
 //     ReadUnknownMissingDependencies for a coordinator parent, marks
-//     CountsForSession/ForSession WorkerReadUnknown=true, blocks investigate
+//     CountsForSession/ForSession WorkersUnread, blocks investigate
 //     and synthesis, and returns empty known for a worker child session.
 //  2. A real RoundByJob lookup error inside attachOlderWorkerJobs propagates as
 //     ReadUnknownReadFailed instead of silently degrading to an unbound job.
@@ -81,18 +81,18 @@ func TestStateWorkerEnabledMissingDependenciesAndRoundByJobError(t *testing.T) {
 		t.Fatalf("WorkerCycleIdle with missing deps = (%v, %v), want (false, err)", idle, idleErr)
 	}
 
-	// CountsForSession and ForSession must surface WorkerReadUnknown and block synthesis/investigate.
+	// CountsForSession and ForSession must surface WorkersUnread and block synthesis/investigate.
 	counts := state.CountsForSession(t.Context(), coord)
 	full := state.ForSession(t.Context(), coord)
-	if !counts.WorkerReadUnknown || !full.WorkerReadUnknown {
-		t.Fatalf("expected WorkerReadUnknown=true on missing deps: counts=%+v full=%+v", counts, full)
+	if counts.WorkersUnread == nil || full.WorkersUnread == nil {
+		t.Fatalf("expected WorkersUnread on missing deps: counts=%+v full=%+v", counts, full)
 	}
 	if workeroutcomes.BatchReadyForSynthesis(full, nil, progress.Snapshot{}, false, true) {
-		t.Fatal("BatchReadyForSynthesis must be false when WorkerReadUnknown is true")
+		t.Fatal("BatchReadyForSynthesis must be false while workers are unread")
 	}
 	sf := surface.ComputeSurfaceFacts(api.CoordinatorRunContext{}, coord, nil, full)
 	if !sf.InvestigateHardBlock {
-		t.Fatal("InvestigateHardBlock must be true when WorkerReadUnknown is true")
+		t.Fatal("InvestigateHardBlock must be true while workers are unread")
 	}
 
 	child := &api.Session{ID: "child-1", ParentSessionID: "coord-1", ProjectID: "proj-1", AgentType: "path-explorer"}

@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -52,6 +54,15 @@ func (l *toolBatch) settlementHostFault(tc api.ToolCall, assistantMessageID stri
 	return singleToolOutcome{toolName: tc.Name, toolMsg: msg, endTurn: fault}
 }
 
+// unreadReview is the failed read of a workflow's review a call was refused
+// for. It ends the turn held, and the next turn reads again.
+func unreadReview(result *api.ToolResult) error {
+	if result == nil || !slices.Contains(result.Codes, policycode.WorkflowReviewUnread.String()) {
+		return nil
+	}
+	return &noticeerr.UnreadError{Fact: "workflow review", Cause: errors.New("the change was refused")}
+}
+
 // batchHostFault joins the host faults of a concurrent batch's results.
 func batchHostFault(outcomes []toolCallOutcome) error {
 	var faults []error
@@ -63,13 +74,14 @@ func batchHostFault(outcomes []toolCallOutcome) error {
 	return errors.Join(faults...)
 }
 
-// closeBatchForHostFault settles the calls a host fault kept from running and
-// ends the turn with that fault.
+// closeBatchForHostFault settles the calls a host fault or failed read kept from
+// running and ends the turn with it.
 func (l *toolBatch) closeBatchForHostFault(
 	ctx context.Context, sess *api.Session, sessionID, assistantID string,
 	history []api.Message, calls []api.ToolCall, turnTools []string,
 	lastToolTS *time.Time, st *promptLoopTurnState, fault error,
 ) ([]api.Message, []string, error) {
-	history, turnTools, err := l.settleUnattemptedCalls(ctx, sess, sessionID, assistantID, history, calls, turnTools, lastToolTS, st)
+	var unread *noticeerr.UnreadError
+	history, turnTools, err := l.settleUnattemptedCalls(ctx, sess, sessionID, assistantID, history, calls, turnTools, lastToolTS, st, errors.As(fault, &unread))
 	return history, turnTools, errors.Join(fault, err)
 }

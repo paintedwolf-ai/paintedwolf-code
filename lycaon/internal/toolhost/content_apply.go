@@ -3,6 +3,7 @@ package toolhost
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -41,23 +42,28 @@ type ReviewNeed struct {
 
 // RequiresReview reports whether this change pauses for a person: because the
 // workflow in force asks, or because a review rule of the project or device
-// does. A workflow's review that cannot be read asks.
-func (s *ContentApplyService) RequiresReview(ctx context.Context, tool string, resolved projectpaths.Resolved, tctx tools.ToolContext) ReviewNeed {
+// does. A workflow's review that cannot be read refuses the change, because a
+// person cannot answer for it.
+func (s *ContentApplyService) RequiresReview(ctx context.Context, tool string, resolved projectpaths.Resolved, tctx tools.ToolContext) (ReviewNeed, error) {
 	if s == nil || s.Mgr == nil || s.Review == nil {
-		return ReviewNeed{}
+		return ReviewNeed{}, nil
 	}
 	root, path := tctx.ActiveRootPath(), resolved.DisplayPath
 	if s.Workflow != nil {
 		name, review, err := s.Workflow.ContentReview(ctx, tctx.Identity.SessionID)
 		if err != nil {
-			return ReviewNeed{Required: true}
+			slog.WarnContext(ctx, "change refused: workflow review could not be read", "session_id", tctx.Identity.SessionID, "error", err)
+			return ReviewNeed{}, &toolrejection.ToolReject{
+				Code: policycode.WorkflowReviewUnread, FailureClass: api.FailureClassOwnerError, Retryable: true,
+				Data: map[string]any{"path": path, "tool": tool},
+			}
 		}
 		if workflowReviewCovers(review, tool, root, path) {
-			return ReviewNeed{Required: true, Workflow: name}
+			return ReviewNeed{Required: true, Workflow: name}, nil
 		}
 	}
 	cfg := s.Review.Get(llm.SettingsScopeProject, root)
-	return ReviewNeed{Required: toolcontract.MutatesContent(tool) && cfg.MatchesReviewPath(tool, root, path)}
+	return ReviewNeed{Required: toolcontract.MutatesContent(tool) && cfg.MatchesReviewPath(tool, root, path)}, nil
 }
 
 func stringOrEmpty(s *string) string {
@@ -79,7 +85,10 @@ func workflowReviewCovers(review *workflowdef.PhaseContentReview, tool, root, pa
 // GateApply blocks until the user resolves content_apply, then returns the one
 // host-composed byte sequence the native tool may write.
 func (s *ContentApplyService) GateApply(ctx context.Context, tool string, resolved projectpaths.Resolved, before *string, after string, tctx tools.ToolContext) (string, error) {
-	need := s.RequiresReview(ctx, tool, resolved, tctx)
+	need, err := s.RequiresReview(ctx, tool, resolved, tctx)
+	if err != nil {
+		return "", err
+	}
 	if !need.Required {
 		return after, nil
 	}

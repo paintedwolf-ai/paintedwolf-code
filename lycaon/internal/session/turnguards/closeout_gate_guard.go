@@ -42,6 +42,12 @@ func (m *Service) PendingOverlays(ctx context.Context, sess *api.Session, implSt
 	return reject, blocked
 }
 
+// refuseUnread refuses a completion whose requirements could not be read. It
+// stops the closeout, as another attempt by the model cannot repair the read.
+func refuseUnread(err error) (*guidance.Refusal, bool) {
+	return guidance.NewRefusal(policycode.Code{}, err.Error()).WithCause(errors.Join(guidance.ErrCloseoutStopped, err)), true
+}
+
 // OpenGates bounds repair attempts independently of completion admission.
 func (m *Service) OpenGates(ctx context.Context, sess *api.Session, workersIdle, invokeAllowed bool) (*guidance.Refusal, bool) {
 	if m == nil || sess == nil || sess.IsWorkerChild() || m.workflows == nil {
@@ -49,7 +55,7 @@ func (m *Service) OpenGates(ctx context.Context, sess *api.Session, workersIdle,
 	}
 	state, err := m.workflows.Policy.ActiveCloseoutGateState(ctx, sess.ID)
 	if err != nil {
-		return guidance.NewRefusal(policycode.Code{}, err.Error()).WithCause(errors.Join(guidance.ErrCloseoutStopped, err)), true
+		return refuseUnread(err)
 	}
 	if !state.Gated || len(state.OpenLeaves) == 0 || !workersIdle {
 		return nil, false
@@ -99,7 +105,7 @@ func (m *Service) PlanCloseout(ctx context.Context, sess *api.Session, workersId
 	}
 	verdict, err := m.planCloseout.CheckSessionCloseout(ctx, sess.ID, workspacePath)
 	if err != nil {
-		return guidance.NewRefusal(policycode.Code{}, err.Error()).WithCause(errors.Join(guidance.ErrCloseoutStopped, err)), true
+		return refuseUnread(err)
 	}
 	if verdict.OK {
 		return nil, false
@@ -152,7 +158,7 @@ func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session, mode 
 		return nil
 	}
 	decision, implState := m.evaluateFinishEligibility(ctx, sess, nil, "", nil)
-	if decision.Status == promptresult.EligibilityStatusUnknown || implState.WorkerReadUnknown {
+	if decision.Status == promptresult.EligibilityStatusUnknown || implState.WorkersUnread != nil {
 		cause := guidance.ErrCloseoutStopped
 		if decision.Inputs.Unknown != nil {
 			cause = errors.Join(cause, decision.Inputs.Unknown)

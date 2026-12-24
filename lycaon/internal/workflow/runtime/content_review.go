@@ -18,12 +18,13 @@ func (m *SessionPolicy) ContentReview(ctx context.Context, sessionID string) (st
 	for err == nil && run != nil {
 		manifest, manifestErr := m.Resolver.ForRun(ctx, run)
 		if manifestErr != nil {
-			return "", nil, manifestErr
+			return "", nil, runstate.Unread("workflow of run", manifestErr)
 		}
-		if _, known := manifest.PhaseByID(run.CurrentPhase); !known {
-			return "", nil, fmt.Errorf("workflow %s has no phase %q", manifest.ID, run.CurrentPhase)
+		phase, phaseErr := manifest.CurrentPhase(run)
+		if phaseErr != nil {
+			return "", nil, runstate.Unread("phase of run", phaseErr)
 		}
-		if review := manifest.ContentReview(run.CurrentPhase); review != nil {
+		if review := manifest.ContentReview(phase); review != nil {
 			return cmp.Or(manifest.Name, manifest.ID), review, nil
 		}
 		if !workflowdef.RunHasParent(run) {
@@ -34,6 +35,7 @@ func (m *SessionPolicy) ContentReview(ctx context.Context, sessionID string) (st
 		if err == nil && run == nil {
 			err = fmt.Errorf("calling workflow run %s: %w", callerID, runstate.ErrNoActiveRun)
 		}
+		err = runstate.Unread("calling workflow run", err)
 	}
 	return "", nil, err
 }
@@ -47,8 +49,11 @@ func (m *SessionPolicy) governingRun(ctx context.Context, sessionID string) (*ap
 			return run, err
 		}
 		sess, err := m.Sessions.Get(ctx, sessionID)
-		if err != nil || !sess.IsWorkerChild() {
-			return nil, err
+		if err != nil {
+			return nil, runstate.Unread("session of workflow", err)
+		}
+		if !sess.IsWorkerChild() {
+			return nil, nil
 		}
 		sessionID = sess.ParentSessionID
 	}

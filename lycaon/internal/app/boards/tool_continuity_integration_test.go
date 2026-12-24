@@ -65,8 +65,8 @@ type staticPolicy struct {
 	metas []tools.ToolMeta
 }
 
-func (p staticPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return p.metas
+func (p staticPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return p.metas, nil
 }
 
 func (p staticPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {

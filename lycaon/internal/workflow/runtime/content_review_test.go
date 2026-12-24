@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflow "github.com/lycaon/lycaon/internal/workflow"
@@ -126,8 +127,19 @@ func TestAttachedWorkflowAsksForNoReview(t *testing.T) {
 
 var errUnread = errors.New("store cannot be read")
 
-// failingRead fails the read whose turn it is, counted over all stores.
-type failingRead struct{ left int }
+// failingRead fails the read whose turn it is, counted over all stores, and
+// puts every run into phase when one is set.
+type failingRead struct {
+	left  int
+	phase string
+}
+
+func (f *failingRead) inPhase(run *api.WorkflowRun, err error) (*api.WorkflowRun, error) {
+	if run != nil && f.phase != "" {
+		run.CurrentPhase = f.phase
+	}
+	return run, err
+}
 
 func (f *failingRead) next() error {
 	f.left--
@@ -146,14 +158,14 @@ func (r failingRuns) ActiveBySession(ctx context.Context, id string) (*api.Workf
 	if err := r.next(); err != nil {
 		return nil, err
 	}
-	return r.RunsRepository.ActiveBySession(ctx, id)
+	return r.inPhase(r.RunsRepository.ActiveBySession(ctx, id))
 }
 
 func (r failingRuns) Get(ctx context.Context, id string) (*api.WorkflowRun, error) {
 	if err := r.next(); err != nil {
 		return nil, err
 	}
-	return r.RunsRepository.Get(ctx, id)
+	return r.inPhase(r.RunsRepository.Get(ctx, id))
 }
 
 func (r failingRuns) RunManifest(ctx context.Context, id string) (string, error) {
@@ -176,7 +188,8 @@ func (s failingSessions) Get(ctx context.Context, id string) (*api.Session, erro
 }
 
 // No read on the way from a worker to the review of a calling workflow can fail
-// and leave the answer that nobody asks.
+// and leave an answer, and neither can a run in a phase its workflow does not
+// have.
 func TestUnreadWorkflowReviewIsNeverAnAnswer(t *testing.T) {
 	mgr, sessions, _, _ := testManagerWithRegistry(t)
 	addWorkflows(mgr, reviewWorkflow("caller", &review{}, nil), reviewWorkflow("called", nil, nil))
@@ -195,6 +208,7 @@ func TestUnreadWorkflowReviewIsNeverAnAnswer(t *testing.T) {
 	policy.Sessions = failingSessions{policy.Sessions, read}
 	resolver.Runs = policy.Runs
 	policy.Resolver = &resolver
+	var unread *noticeerr.UnreadError
 	for failing := 1; ; failing++ {
 		read.left = failing
 		_, got, err := policy.ContentReview(t.Context(), worker.ID)
@@ -203,10 +217,14 @@ func TestUnreadWorkflowReviewIsNeverAnAnswer(t *testing.T) {
 			if got == nil || failing == 1 {
 				t.Fatalf("review = %+v after %d reads", got, failing-1)
 			}
-			return
+			break
 		}
-		if !errors.Is(err, errUnread) {
+		if !errors.Is(err, errUnread) || !errors.As(err, &unread) {
 			t.Errorf("read %d failed and the answer was %+v, %v", failing, got, err)
 		}
+	}
+	read.phase = "gone"
+	if _, got, err := policy.ContentReview(t.Context(), worker.ID); !errors.As(err, &unread) {
+		t.Errorf("in a phase the workflow does not have the answer was %+v, %v", got, err)
 	}
 }

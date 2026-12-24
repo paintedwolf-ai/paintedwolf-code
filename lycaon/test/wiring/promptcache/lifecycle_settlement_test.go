@@ -51,8 +51,8 @@ type registryPolicy struct {
 	metas []tools.ToolMeta
 }
 
-func (p registryPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return append([]tools.ToolMeta(nil), p.metas...)
+func (p registryPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return append([]tools.ToolMeta(nil), p.metas...), nil
 }
 
 type sequentialClient struct {
