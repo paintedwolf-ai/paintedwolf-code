@@ -147,8 +147,6 @@ func transferredFiles(source string) (files []transferredFile, folder bool, err 
 		switch {
 		case path == source && errors.Is(err, fs.ErrNotExist):
 			return nil // The operation reports a missing source in its own words.
-		case errors.Is(err, fs.ErrPermission):
-			return nil // A closed folder still moves; only its files stay unknown.
 		case err != nil:
 			return err
 		case entry.IsDir():
