@@ -21,6 +21,7 @@ func (e *Boundary) preInvokePolicyContext(
 		ToolAccess:                      tc.Turn.ToolAccess,
 		ToolName:                        tool,
 		ToolArgs:                        args,
+		Typed:                           tc.Invocation.Typed,
 		PathArguments:                   tc.Invocation.PathArguments,
 		ResolvedFiles:                   ResolvedApprovalFiles(tool, args, tc),
 		NativePathTargets:               nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation),

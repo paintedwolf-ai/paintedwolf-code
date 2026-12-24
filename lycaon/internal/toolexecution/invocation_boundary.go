@@ -54,6 +54,9 @@ func (e *Executor) applyPreInvokeBoundary(
 	// Pre-run readers inspect proven folder-variable values as data while the
 	// executable command source stays intact for the evaluator.
 	inspectArgs := e.Boundary.inspectionArgsForFolderVariables(ctx, tool, args, tc)
+	if err := e.Boundary.continueTypedLine(inspectArgs, &tc); err != nil {
+		return nil, tc, false, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, err)
+	}
 	if err := e.Boundary.preflightPackageExecution(ctx, tool, profileID, inspectArgs, &tc); err != nil {
 		return nil, tc, false, err
 	}
@@ -105,6 +108,10 @@ func (e *Executor) applyPreInvokeBoundary(
 	}
 	if request != nil {
 		tc.Execution.ProcessControl, tc.Execution.CredentialStore, tc.Execution.HostExecution = request.ProcessControl, request.CredentialStore, request.HostExecution
+	}
+	if tc.Invocation.Typed != nil {
+		// The input is sent as given; what is judged is the line it makes.
+		inspectArgs = tc.Invocation.Typed.Args
 	}
 	ctx = egressgate.WithReviewedRecipients(ctx)
 	ctx, err = reviewPreInvokeApprovals(e, ctx, tool, profileID, args, inspectArgs, tc, request, true)
@@ -172,6 +179,9 @@ func (e *Executor) applyPreInvokeBoundary(
 	// Socket/direct outer actions reach profile policy.Evaluate with BoundaryApprovalSatisfied via applyPreInvokePolicy.
 	if _, err := e.applyPreInvokePolicy(ctx, tool, profileID, inspectArgs, &tc, confReq, boundaryApproved); err != nil {
 		return nil, tc, boundaryApproved, err
+	}
+	if typed := tc.Invocation.Typed; typed != nil && typed.Next.Line.Text != "" && !typed.Next.Line.Changed {
+		typed.Next.Review = tc.CurrentActionReview(inspectArgs, confReq)
 	}
 	return args, tc, boundaryApproved, nil
 }
@@ -313,6 +323,9 @@ func (e *Executor) applyPreInvokePolicy(
 		}
 	}
 	policyEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
+	if typed := tc.Invocation.Typed; typed != nil && typed.Review != nil {
+		tc.ContinueReview(args, confReq, proposedActionFromPolicy(policyEval), typed.Review)
+	}
 	policyEval.CurrentActionReview = tc.CurrentActionReview(args, confReq)
 	policyEval.BoundaryApprovalSatisfied = boundaryApprovalSatisfied
 	policyEval.PolicyWritesReviewed = boundaryApprovalSatisfied &&

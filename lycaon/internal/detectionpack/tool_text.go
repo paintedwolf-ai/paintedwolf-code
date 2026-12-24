@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/ptyinput"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -30,22 +31,43 @@ func typedLines(tool string, args map[string]any) ([]string, bool) {
 	return ptyinput.DecodeLines(typed), true
 }
 
-// commandPlan returns the pipelines a call runs. The host does not know which
-// program reads typed text, so a quote in it may or may not span lines: the text
-// is read as a whole and each line also on its own.
-func commandPlan(tool string, args map[string]any) [][]string {
-	lines, typed := typedLines(tool, args)
+// commandPlan returns the pipelines a call runs. Typed text leaves out those of
+// lines that are settled: judged and run in an earlier call.
+func commandPlan(call hitl.ActionInvocation) [][]string {
+	lines, typed := typedLines(call.Tool, call.Args)
 	if !typed {
-		plan, _ := commandsurface.PlanGroups(args)
+		plan, _ := commandsurface.PlanGroups(call.Args)
 		return plan
 	}
+	if call.Typed == nil {
+		return typedPlan(lines)
+	}
+	var settled []string
+	for _, line := range strings.Split(call.Typed.Settled, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			settled = append(settled, line)
+		}
+	}
+	known, added := typedPlan(settled), typedPlan(lines[min(len(settled), len(lines)):])
+	return slices.DeleteFunc(typedPlan(lines), func(group []string) bool {
+		return containsGroup(known, group) && !containsGroup(added, group)
+	})
+}
+
+// typedPlan reads typed lines as a whole and each on its own: the host does not
+// know which program reads them, so a quote may or may not span lines.
+func typedPlan(lines []string) [][]string {
 	plan := textPlan(strings.Join(lines, "\n"))
 	for _, line := range lines {
 		for _, group := range textPlan(line) {
-			if !slices.ContainsFunc(plan, func(known []string) bool { return slices.Equal(known, group) }) {
+			if !containsGroup(plan, group) {
 				plan = append(plan, group)
 			}
 		}
 	}
 	return plan
+}
+
+func containsGroup(plan [][]string, group []string) bool {
+	return slices.ContainsFunc(plan, func(known []string) bool { return slices.Equal(known, group) })
 }

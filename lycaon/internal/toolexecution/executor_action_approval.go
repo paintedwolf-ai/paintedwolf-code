@@ -37,6 +37,7 @@ func (e *Approvals) awaitApproval(
 			Tool:               tool,
 			EntryTool:          tc.Invocation.EntryTool,
 			Args:               args,
+			Typed:              tc.Invocation.Typed,
 			Files:              append(filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation), policyWritePaths(confReq)...),
 			ResolvedFiles:      append(ResolvedApprovalFiles(tool, args, tc), policyWritePaths(confReq)...),
 			NativePathTargets:  nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation),
@@ -86,6 +87,8 @@ func (e *Approvals) awaitApproval(
 	}
 	if action.Invocation.BoundStages != nil {
 		action.Presentation.Command = strings.Join(action.Invocation.BoundCommands(), " | ")
+	} else if typed := tc.Invocation.Typed; typed != nil {
+		action.Presentation.Command, action.Presentation.CommandBefore = typed.Shown, typed.Before
 	} else if toolcontract.IsClass(tool, toolcontract.ClassCommandSurface) {
 		action.Presentation.Command = commandsurface.PrimaryCommandLine(args, nil)
 	} else if toolcontract.IsClass(tool, toolcontract.ClassPythonExecution) {

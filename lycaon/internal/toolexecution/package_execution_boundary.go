@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/ptyinput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"sort"
@@ -32,13 +33,16 @@ func (e *Boundary) preflightPackageExecution(
 		return nil
 	}
 	if tc.Invocation.Contract.Supports(toolcontract.CapabilityHeldTerminalInput) && e.packageExecution != nil {
-		input, _ := args["input"].(string)
+		input, _ := args[tc.Invocation.Contract.KeystrokeArg].(string)
+		if typed := tc.Invocation.Typed; typed != nil {
+			input, _ = typed.Args[tc.Invocation.Contract.KeystrokeArg].(string)
+		}
 		if execution, matched := e.packageExecution.ClassifyTerminalInput(input); matched {
 			return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, &toolrejection.ToolReject{
 				Code: policycode.RemotePackageExecutionRequiresFreshBoundary,
 				Data: map[string]any{
 					"manager": execution.Manager,
-					"command": strings.TrimSpace(strings.ReplaceAll(input, "{Enter}", "")),
+					"command": strings.Join(ptyinput.DecodeLines(input), "\n"),
 				},
 			})
 		}

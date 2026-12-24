@@ -193,6 +193,22 @@ func (tc *ToolContext) RecordCurrentActionReview(
 	}
 }
 
+// ContinueReview carries a person's answer for an unfinished terminal line to
+// the call that runs it.
+func (tc *ToolContext) ContinueReview(args map[string]any, req confine.Request, action hitl.ProposedAction, answered *hitl.CurrentActionReview) {
+	actionKey := hitl.ActionKeyForCurrentReview(action)
+	if tc == nil || answered == nil || actionKey == "" || tc.Execution.currentActionReview != nil {
+		return
+	}
+	review := *answered
+	review.SessionID, review.ToolCallID, review.InvocationID = tc.Identity.SessionID, tc.Identity.ToolCallID, tc.Invocation.ID
+	review.ActionID, review.ActionKey = tc.EffectActionID(), actionKey
+	tc.Execution.currentActionReview = &currentActionReview{
+		session: review.SessionID, call: review.ToolCallID, action: review.InvocationID, effectAction: review.ActionID,
+		boundary: ExecutionBoundaryDigest(req), arguments: executionArgumentsDigest(args), review: review,
+	}
+}
+
 func uniqueCompactSlice[T comparable](dst, src []T) []T {
 	for _, item := range src {
 		if !slices.Contains(dst, item) {

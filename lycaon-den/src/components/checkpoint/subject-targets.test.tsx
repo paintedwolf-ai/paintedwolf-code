@@ -185,3 +185,25 @@ describe("set subjects stay answerable", () => {
     expect(view.getByTestId("approval-no")).toBeTruthy();
   });
 });
+
+describe("a line typed in parts", () => {
+  const card = (before: string, added: string) => ({
+    ...packageCheckpoint(undefined),
+    tool_approval: toolApprovalFixture({
+      tool: "terminal_send",
+      command: before + added,
+      subject: { kind: "action", title: "Approve terminal_send", targets: [{ kind: "action", label: before + added }] },
+      presentation: { action: "Run command", tool: "terminal_send", command: before + added, command_added: added },
+    }),
+  });
+
+  it.each([["rm ", "-rf build"], [`echo '${"x".repeat(900)}\n`, "rm -rf build"]])(
+    "always shows the part this call adds",
+    (before, added) => {
+      const view = renderCard(card(before, added));
+      const subject = view.getByTestId("approval-subject");
+      expect(subject.querySelector("mark")?.textContent).toBe(added);
+      expect(subject.textContent?.endsWith(before.slice(-20) + added)).toBe(true);
+    },
+  );
+});

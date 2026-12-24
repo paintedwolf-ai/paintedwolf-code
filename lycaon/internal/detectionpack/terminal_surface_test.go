@@ -99,6 +99,66 @@ func TestTypedTextNeverHidesTheNextCommand(t *testing.T) {
 	}
 }
 
+// A command typed in two calls is judged as in one, wherever it is split and
+// whether or not an earlier call left a quote open.
+func TestCommandSplitAcrossCallsIsJudgedAsOne(t *testing.T) {
+	t.Parallel()
+	catalog, err := LoadCatalog(shippedInput(t))
+	testutil.FailErr(t, "LoadCatalog", err)
+	source := NewGateSource(NewMatcher(catalog))
+	type answer struct {
+		hit hitl.DetectionMatch
+		ok  bool
+	}
+	judged := map[[2]string]answer{}
+	// send returns the decision for the last of the inputs.
+	send := func(inputs ...string) answer {
+		var held hitl.HeldTyping
+		var typed hitl.TypedAction
+		for _, input := range inputs {
+			typed = held.Continue("input", map[string]any{"id": "t1", "input": input})
+			held = typed.Next
+		}
+		key := [2]string{typed.Settled, typed.Args["input"].(string)}
+		if _, known := judged[key]; !known {
+			var a answer
+			a.hit, a.ok = source.MatchAction(hitl.ProposedAction{Invocation: hitl.ActionInvocation{
+				Tool: "terminal_send", Args: typed.Args, Typed: &typed,
+			}}, "strict")
+			judged[key] = a
+		}
+		return judged[key]
+	}
+	commands := 0
+	for _, pack := range catalog.Packs {
+		if !pack.Enabled {
+			continue
+		}
+		for _, row := range loadFixtures(t, pack.ID).Fixtures {
+			for _, fixture := range row.Positive {
+				command := fixture.Command
+				whole := send(ptyinput.QuoteLiteral(command) + "{Enter}")
+				if !whole.ok || strings.ContainsAny(command, "\r\n\t") {
+					continue
+				}
+				commands++
+				for at := range command {
+					first, second := ptyinput.QuoteLiteral(command[:at]), ptyinput.QuoteLiteral(command[at:])+"{Enter}"
+					if got := send(first, second); !got.ok || got.hit.Level != whole.hit.Level {
+						t.Errorf("%s/%s: %q then %q is judged differently from one call", pack.ID, row.Rule, first, second)
+					}
+					if got := send("echo it's{Enter}", first, second); !got.ok || got.hit.Level != whole.hit.Level {
+						t.Errorf("%s/%s: an open quote hides %q then %q", pack.ID, row.Rule, first, second)
+					}
+				}
+			}
+		}
+	}
+	if commands == 0 {
+		t.Fatal("no shipped rule matches a typed command")
+	}
+}
+
 // A command that is only mentioned inside a quoted argument asks no more in a
 // terminal than it does through the command tool.
 func TestTypedMentionAsksNoMoreThanTheCommandTool(t *testing.T) {

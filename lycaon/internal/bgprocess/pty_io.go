@@ -7,8 +7,35 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
+
+// Typing returns the unfinished line of a running terminal.
+func (r *Terminal) Typing(sessionID, handle string) hitl.HeldTyping {
+	proc, err := r.jobs.lookup(sessionID, handle)
+	if err != nil {
+		return hitl.HeldTyping{}
+	}
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	if !proc.running {
+		proc.typing = hitl.HeldTyping{}
+	}
+	return proc.typing
+}
+
+// HoldTyping records the unfinished line a write leaves behind.
+func (r *Terminal) HoldTyping(sessionID, handle string, typing hitl.HeldTyping) error {
+	proc, err := r.jobs.lookup(sessionID, handle)
+	if err != nil {
+		return err
+	}
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	proc.typing = typing
+	return nil
+}
 
 // WritePTY writes bytes to the pty main of a live handle.
 func (r *Terminal) WritePTY(sessionID, handle string, data []byte) error {

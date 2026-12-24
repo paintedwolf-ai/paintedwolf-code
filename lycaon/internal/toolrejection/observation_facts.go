@@ -315,6 +315,7 @@ var rejectCodeObservation = map[string]string{
 	policycode.SynthCitationsRequired.String():               RejectObservationCitationsRequired,
 	policycode.TaskScopeReadMutationDenied.String():          "policy_denied",
 	policycode.TerminalCapReached.String():                   "resource_limit",
+	policycode.TerminalCommandTooLong.String():               "resource_limit",
 	policycode.TerminalControlUnknown.String():               "unknown_target",
 	policycode.TerminalIdRequired.String():                   "id_required",
 	policycode.TerminalNotFound.String():                     "not_found",

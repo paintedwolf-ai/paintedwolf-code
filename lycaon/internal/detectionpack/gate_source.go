@@ -70,7 +70,7 @@ func (s *GateSource) observationFor(action hitl.ProposedAction) ActionObservatio
 		sockets = append(sockets, observation)
 	}
 	// Structured argv preserves the executor's process boundaries.
-	plan := commandPlan(action.Invocation.Tool, action.Invocation.Args)
+	plan := commandPlan(action.Invocation)
 	roots := effectReachRoots(action.Execution.Contained)
 	var processes []commandProcess
 	if len(action.Invocation.BoundStages) == 0 {
