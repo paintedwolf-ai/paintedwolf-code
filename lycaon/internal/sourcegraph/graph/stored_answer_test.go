@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // A question is answered exactly when its calls are within the limit, and the
@@ -19,9 +20,7 @@ func TestRefusedQuestionsNameADirectoryThatFits(t *testing.T) {
 	const total = 1<<8 - 1
 	for limit := range total + 1 {
 		q, err := stored.question(relation.Question{}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "question", err)
 		err = q.admit(limit)
 		if limit == total {
 			if err != nil {
@@ -34,16 +33,14 @@ func TestRefusedQuestionsNameADirectoryThatFits(t *testing.T) {
 			t.Fatalf("limit %d: refusal is %+v", limit, err)
 		}
 		if refused.Within == "" {
-			// app/core/ holds the least of all directories LIKE can name.
-			if limit >= 1<<2+1<<3+1<<4 {
+			// app/core/deep/ holds the least of all directories LIKE can name.
+			if limit >= 1<<3 {
 				t.Errorf("limit %d: no directory is named", limit)
 			}
 			continue
 		}
 		narrow, err := stored.question(relation.Question{Prefix: refused.Within}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "question", err)
 		if err := narrow.admit(limit); err != nil || narrow.total() == 0 {
 			t.Errorf("limit %d: %s has %d calls: %v", limit, refused.Within, narrow.total(), err)
 		}

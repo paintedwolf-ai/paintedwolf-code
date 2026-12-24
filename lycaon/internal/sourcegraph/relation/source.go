@@ -98,22 +98,18 @@ type PrefixSource interface {
 // MatchesPrefix reports whether SQL LIKE prefix||'%' can match path. It
 // folds ASCII letters only, as SQLite's built-in LIKE does.
 func MatchesPrefix(path, prefix string) bool {
-	if len(path) < len(prefix) {
-		return false
-	}
-	for i := range len(prefix) {
-		a, b := path[i], prefix[i]
-		if 'A' <= a && a <= 'Z' {
-			a += 'a' - 'A'
-		}
+	return len(path) >= len(prefix) && FoldPrefix(path[:len(prefix)]) == FoldPrefix(prefix)
+}
+
+// FoldPrefix is the same for all prefixes that match the same paths.
+func FoldPrefix(prefix string) string {
+	folded := []byte(prefix)
+	for i, b := range folded {
 		if 'A' <= b && b <= 'Z' {
-			b += 'a' - 'A'
-		}
-		if a != b {
-			return false
+			folded[i] = b + 'a' - 'A'
 		}
 	}
-	return true
+	return string(folded)
 }
 
 // CalleeSource may specialize a proven exact qualified-name predicate on

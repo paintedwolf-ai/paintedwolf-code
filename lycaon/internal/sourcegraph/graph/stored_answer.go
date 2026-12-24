@@ -199,12 +199,15 @@ func (q *storedQuestion) admit(limit int) error {
 // empty when none is. Only a prefix that LIKE reads letter by letter narrows a
 // question, so directories with a wildcard in their names do not count.
 func (q *storedQuestion) within(limit int) string {
-	totals := map[string]int{}
+	totals, names := map[string]int{"": 0}, map[string]string{}
 	for _, file := range q.files {
 		calls := q.calls(file)
 		for i, r := range file.Path {
 			if r == '/' && i+1 > len(q.Prefix) {
-				totals[file.Path[:i+1]] += calls
+				dir := file.Path[:i+1]
+				same := relation.FoldPrefix(dir)
+				totals[same] += calls
+				names[same] = dir
 			}
 		}
 	}
@@ -217,5 +220,5 @@ func (q *storedQuestion) within(limit int) string {
 			best = dir
 		}
 	}
-	return best
+	return names[best]
 }
