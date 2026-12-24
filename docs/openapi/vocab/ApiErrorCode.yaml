@@ -887,9 +887,10 @@ values:
       delete could not complete the operating system trash move; recovery content is
       retained
   - id: source_unavailable
+    groups: [document_command_unsettled]
     status: 503
     comment: >-
-      a source root cannot be read right now
+      a source root or file cannot be read right now
   - id: worker_workspace_not_found
     status: 404
     comment: >-

@@ -6,7 +6,9 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/documentcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -37,6 +39,24 @@ func (e *EditorFileChanged) Error() string {
 }
 
 func (e *EditorFileChanged) Unwrap() error { return ErrEditorExecutionConflict }
+
+// EditorFileUnread reports a document whose earlier save waits because its file
+// cannot be read. The document takes no further change until that save ends.
+type EditorFileUnread struct {
+	RootID, Path string
+	Cause        error
+}
+
+func (e *EditorFileUnread) Error() string {
+	return "the file at " + e.Path + " cannot be read: " + e.Cause.Error()
+}
+
+func (e *EditorFileUnread) Unwrap() []error { return []error{e.Reject(e.Path), e.Cause} }
+
+// Reject is the refusal an agent sees for the file under its displayed path.
+func (e *EditorFileUnread) Reject(path string) *toolrejection.ToolReject {
+	return &toolrejection.ToolReject{Code: policycode.EditorDocumentFileUnread, Data: map[string]any{"path": path}}
+}
 
 // EditorAgentCall names the agent tool call that causes a document save.
 type EditorAgentCall struct {

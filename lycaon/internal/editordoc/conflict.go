@@ -31,6 +31,10 @@ type ConflictResolution struct {
 // Resolve verifies both versions shown in the merge. Acceptance and the save
 // intent commit together so interruption cannot strand a half-applied merge.
 func (r *RewindService) Resolve(ctx context.Context, p *project.Project, id string, in ConflictResolution) (*Document, error) {
+	return whenFree(ctx, func() (*Document, error) { return r.resolve(ctx, p, id, in) })
+}
+
+func (r *RewindService) resolve(ctx context.Context, p *project.Project, id string, in ConflictResolution) (*Document, error) {
 	s := r.s
 	if strings.TrimSpace(in.ClientID) == "" {
 		return nil, ErrReplicaIdentity
@@ -79,10 +83,17 @@ func (r *RewindService) Resolve(ctx context.Context, p *project.Project, id stri
 	if !errors.Is(err, ErrNotFound) {
 		return nil, err
 	}
-	if d, err = s.settledDocument(ctx, p, id); err != nil {
+	held, err := s.holdDocument(ctx, p, id)
+	if err != nil {
 		return nil, err
 	}
-	if d.Revision != in.ExpectedRevision {
+	defer held.release()
+	d = held.Document
+	seen, err := s.textSeenAt(ctx, d, in.ExpectedRevision)
+	if err != nil {
+		return nil, err
+	}
+	if !seen {
 		return nil, ErrRevisionConflict
 	}
 	read, err := readDocumentSource(p, d)

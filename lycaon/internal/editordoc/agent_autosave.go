@@ -126,15 +126,41 @@ func launchSaveCause(ctx context.Context, err error) (UnsavedCause, error) {
 // saveForAgent publishes one draft for an agent's call. A mutation at the
 // path passes no launch rule and publishes what the document holds.
 func (s *Service) saveForAgent(ctx context.Context, p *project.Project, documentID string, call AgentCall, launch *launchSave) error {
+	_, err := whenFree(ctx, func() (struct{}, error) {
+		return struct{}{}, s.saveDraftForAgent(ctx, p, documentID, call, launch)
+	})
+	return err
+}
+
+func (s *Service) saveDraftForAgent(ctx context.Context, p *project.Project, documentID string, call AgentCall, launch *launchSave) error {
 	s.ops.RLock()
 	defer s.ops.RUnlock()
 	unlock := s.docLocks.lock(documentLockKey(documentID))
 	defer unlock()
-	current, err := s.settledDocument(ctx, p, documentID)
+	current, err := s.checked(ctx, documentID, p.ID)
 	if err != nil {
 		return err
 	}
-	if !current.Dirty || current.BranchID != p.BranchForRoot(current.RootID) {
+	pending, err := s.store.PendingMutations(ctx, documentID)
+	if err != nil {
+		return err
+	}
+	if (!current.Dirty && len(pending) == 0) || current.BranchID != p.BranchForRoot(current.RootID) {
+		return nil
+	}
+	held, err := s.holdDocument(ctx, p, documentID)
+	if errors.Is(err, ErrFileUnread) {
+		return &PublicationFailure{RootID: current.RootID, Path: current.Path, Err: err}
+	}
+	if err != nil {
+		return err
+	}
+	defer held.release()
+	current = held.Document
+	if launch != nil && len(pending) > len(held.refused) {
+		launch.published = true
+	}
+	if !current.Dirty {
 		return nil
 	}
 	if launch != nil {
@@ -155,7 +181,7 @@ func (s *Service) saveForAgent(ctx context.Context, p *project.Project, document
 	if current.Diverged {
 		return s.fileChangedOutside(p, current)
 	}
-	saved, err := s.saveLocked(ctx, p, current, uuid.NewString(), saveActor{
+	saved, err := s.saveHeld(ctx, p, current, uuid.NewString(), saveActor{
 		Origin:     api.SourceChangeOriginAgent,
 		SessionID:  strings.TrimSpace(call.SessionID),
 		Turn:       call.Turn,

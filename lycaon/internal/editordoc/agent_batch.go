@@ -1,9 +1,11 @@
 package editordoc
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -30,10 +32,14 @@ type agentAcceptance struct {
 // accepted document heads and publication intents share one writer transaction.
 // Results retain input order; publication failures belong to individual files.
 func (a *AgentService) ApplyAgentEdits(ctx context.Context, inputs []AgentEdit) ([]*AgentEditResult, error) {
-	s := a.s
 	if len(inputs) == 0 {
 		return []*AgentEditResult{}, nil
 	}
+	return whenFree(ctx, func() ([]*AgentEditResult, error) { return a.applyAgentEdits(ctx, inputs) })
+}
+
+func (a *AgentService) applyAgentEdits(ctx context.Context, inputs []AgentEdit) ([]*AgentEditResult, error) {
+	s := a.s
 	keys, err := agentBatchKeys(inputs)
 	if err != nil {
 		return nil, err
@@ -42,12 +48,24 @@ func (a *AgentService) ApplyAgentEdits(ctx context.Context, inputs []AgentEdit) 
 	defer s.ops.RUnlock()
 	unlock := s.lockDocuments(keys)
 	defer unlock()
-	batch, replays, err := s.planAgentBatch(ctx, inputs)
+	batch, err := s.openAgentBatch(ctx, inputs)
+	if err != nil {
+		return nil, err
+	}
+	replays, err := s.agentBatchAccepted(ctx, batch)
 	if err != nil {
 		return nil, err
 	}
 	if replays {
 		return s.replayAgentBatch(ctx, batch)
+	}
+	release, err := s.holdAgentBatch(ctx, batch)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	if err := s.planAgentBatch(ctx, batch); err != nil {
+		return nil, err
 	}
 	defer func() {
 		for _, item := range batch {
@@ -56,19 +74,6 @@ func (a *AgentService) ApplyAgentEdits(ctx context.Context, inputs []AgentEdit) 
 			}
 		}
 	}()
-	releases := make([]func(), 0, len(batch))
-	defer func() {
-		for i := len(releases) - 1; i >= 0; i-- {
-			releases[i]()
-		}
-	}()
-	for _, item := range batch {
-		release, err := s.reserveDocumentSource(ctx, item.project, item.document)
-		if err != nil {
-			return nil, err
-		}
-		releases = append(releases, release)
-	}
 	for _, item := range batch {
 		if err := s.prepareAgentAcceptance(ctx, item); err != nil {
 			s.recoverHistoryCapacity(ctx, item.document.ID, err)
@@ -114,60 +119,97 @@ func agentBatchKeys(inputs []AgentEdit) ([]string, error) {
 	return keys, nil
 }
 
-func (b agentBatchPlanner) planAgentBatch(ctx context.Context, inputs []AgentEdit) ([]*agentAcceptance, bool, error) {
+func (b agentBatchPlanner) openAgentBatch(ctx context.Context, inputs []AgentEdit) ([]*agentAcceptance, error) {
 	s := b.s
 	batch := make([]*agentAcceptance, len(inputs))
-	replays := 0
 	for i, in := range inputs {
 		d, err := s.checked(ctx, in.DocumentID, in.ProjectID)
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
 		p, err := s.projectBranch(ctx, d.ProjectID, d.BranchID)
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
 		batch[i] = &agentAcceptance{input: in, document: d, project: p}
-		var digest string
-		err = s.store.db.QueryRowContext(ctx, `SELECT input_digest FROM editor_agent_receipts WHERE document_id=? AND operation_id=?`, d.ID, in.OperationID).Scan(&digest)
-		if err == nil {
-			inputDigest, err := agentInputDigest(in)
-			if err != nil {
-				return nil, false, err
-			}
-			if digest != inputDigest {
-				return nil, false, ErrOperationConflict
-			}
-			replays++
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return nil, false, err
-		}
 	}
-	if replays > 0 {
-		if replays != len(inputs) {
-			return nil, false, ErrOperationConflict
-		}
-		return batch, true, nil
-	}
+	return batch, nil
+}
+
+// agentBatchAccepted reports a batch whose edits were all accepted before.
+func (b agentBatchPlanner) agentBatchAccepted(ctx context.Context, batch []*agentAcceptance) (bool, error) {
+	replays := 0
 	for _, item := range batch {
-		document, err := s.settledDocument(ctx, item.project, item.document.ID)
+		var digest string
+		err := b.s.store.db.QueryRowContext(ctx, `SELECT input_digest FROM editor_agent_receipts WHERE document_id=? AND operation_id=?`, item.document.ID, item.input.OperationID).Scan(&digest)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
 		if err != nil {
-			return nil, false, err
+			return false, err
 		}
-		item.document = document
+		inputDigest, err := agentInputDigest(item.input)
+		if err != nil {
+			return false, err
+		}
+		if digest != inputDigest {
+			return false, ErrOperationConflict
+		}
+		replays++
+	}
+	if replays > 0 && replays != len(batch) {
+		return false, ErrOperationConflict
+	}
+	return replays > 0, nil
+}
+
+// holdAgentBatch holds every document of the batch, or none. All batches take
+// their files in the order of their paths.
+func (b agentBatchPlanner) holdAgentBatch(ctx context.Context, batch []*agentAcceptance) (func(), error) {
+	ordered := slices.Clone(batch)
+	slices.SortFunc(ordered, func(a, b *agentAcceptance) int {
+		return cmp.Or(strings.Compare(a.document.RootID, b.document.RootID), strings.Compare(a.document.Path, b.document.Path))
+	})
+	releases := make([]func(), 0, len(ordered))
+	release := func() {
+		for _, free := range slices.Backward(releases) {
+			free()
+		}
+	}
+	for _, item := range ordered {
+		held, err := b.s.holdDocument(ctx, item.project, item.document.ID)
+		if err != nil {
+			release()
+			return nil, err
+		}
+		item.document = held.Document
+		releases = append(releases, held.release)
+	}
+	return release, nil
+}
+
+func (b agentBatchPlanner) planAgentBatch(ctx context.Context, batch []*agentAcceptance) error {
+	s := b.s
+	for _, item := range batch {
 		if err := s.admitExecutionPin(ctx, item.document, item.input); err != nil {
-			return nil, false, err
+			return err
 		}
-		if item.input.ReviewedRevision != 0 && item.input.ReviewedRevision != item.document.Revision {
-			return nil, false, ErrRevisionConflict
+		if item.input.ReviewedRevision != 0 {
+			seen, err := s.textSeenAt(ctx, item.document, item.input.ReviewedRevision)
+			if err != nil {
+				return err
+			}
+			if !seen {
+				return ErrRevisionConflict
+			}
 		}
 		plan, err := s.planAgentEdit(ctx, item.document, item.input)
 		if err != nil {
-			return nil, false, err
+			return err
 		}
 		item.plan = plan
 	}
-	return batch, false, nil
+	return nil
 }
 
 func (b agentBatchPlanner) replayAgentBatch(ctx context.Context, batch []*agentAcceptance) ([]*AgentEditResult, error) {

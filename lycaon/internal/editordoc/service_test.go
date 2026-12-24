@@ -54,24 +54,29 @@ func TestSourceLifecycleReservationKeepsUnrelatedEditorSavesAvailable(t *testing
 	testutil.FailErr(t, "reserve lifecycle source", err)
 	defer release()
 	a, b := documents["a.txt"], documents["b.txt"]
-	id := uuid.NewString()
-	_, err = f.service.Save(t.Context(), f.project, a.ID, "window", id, "", 0, a.Revision)
-	if !errors.Is(err, projectsource.ErrSourceBusy) {
-		t.Fatalf("related save error=%v", err)
-	}
-	if f.disk(t, "a.txt") != "before" {
-		t.Fatal("reserved source changed")
+	waiting := make(chan error, 1)
+	go func() {
+		_, err := f.service.Save(t.Context(), f.project, a.ID, "window", uuid.NewString(), "", 0, a.Revision)
+		waiting <- err
+	}()
+	_, err = f.service.save(t.Context(), f.project, a.ID, "window", uuid.NewString(), "", 0, a.Revision)
+	if !errors.Is(err, projectsource.ErrSourceBusy) || f.disk(t, "a.txt") != "before" {
+		t.Fatalf("a save went past the operation that holds its file: %v", err)
 	}
 	_, err = f.service.Save(t.Context(), f.project, b.ID, "window", uuid.NewString(), "", 0, b.Revision)
 	testutil.FailErr(t, "save unrelated document", err)
 	if f.disk(t, "b.txt") != "after" {
 		t.Fatal("unrelated save did not publish")
 	}
+	select {
+	case err := <-waiting:
+		t.Fatalf("the related save ended while its file was held: %v", err)
+	default:
+	}
 	release()
-	_, err = f.service.Save(t.Context(), f.project, a.ID, "window", id, "", 0, a.Revision)
-	testutil.FailErr(t, "retry after lifecycle releases path", err)
+	testutil.FailErr(t, "save once the file is free", <-waiting)
 	if f.disk(t, "a.txt") != "after" {
-		t.Fatal("retry did not preserve the draft")
+		t.Fatal("the waiting save did not publish the draft")
 	}
 }
 

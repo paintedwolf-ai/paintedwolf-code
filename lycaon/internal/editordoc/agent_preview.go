@@ -17,6 +17,10 @@ type AgentPreview struct {
 // PreviewAgentEdits resolves the complete edit set against one accepted head per
 // document. Acceptance fences these revisions after prepared-content review.
 func (a *AgentService) PreviewAgentEdits(ctx context.Context, inputs []AgentEdit) ([]AgentPreview, error) {
+	return whenFree(ctx, func() ([]AgentPreview, error) { return a.previewAgentEdits(ctx, inputs) })
+}
+
+func (a *AgentService) previewAgentEdits(ctx context.Context, inputs []AgentEdit) ([]AgentPreview, error) {
 	s := a.s
 	keys, err := agentBatchKeys(inputs)
 	if err != nil {
@@ -26,12 +30,18 @@ func (a *AgentService) PreviewAgentEdits(ctx context.Context, inputs []AgentEdit
 	defer s.ops.RUnlock()
 	unlock := s.lockDocuments(keys)
 	defer unlock()
+	batch, err := s.openAgentBatch(ctx, inputs)
+	if err != nil {
+		return nil, err
+	}
+	release, err := s.holdAgentBatch(ctx, batch)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	out := make([]AgentPreview, len(inputs))
 	for i, in := range inputs {
-		d, err := s.checked(ctx, in.DocumentID, in.ProjectID)
-		if err != nil {
-			return nil, err
-		}
+		d := batch[i].document
 		if err := s.admitExecutionPin(ctx, d, in); err != nil {
 			return nil, err
 		}

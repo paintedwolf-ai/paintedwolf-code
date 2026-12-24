@@ -40,6 +40,10 @@ func SaveResolvedDrafts(ctx context.Context, tctx tools.ToolContext, resolved pr
 		resolved.ScopeRel, resolved.DisplayPath = changed.Path, address.DisplayPath(changed.Path)
 		return fileChangedConflict(resolved, changed)
 	}
+	var unread *tools.EditorFileUnread
+	if errors.As(err, &unread) {
+		return unread.Reject(address.DisplayPath(unread.Path))
+	}
 	return err
 }
 

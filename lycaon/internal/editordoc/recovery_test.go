@@ -125,7 +125,8 @@ func TestRecoveryPreservesDraftAndSettlesUnavailableTarget(t *testing.T) {
 			}
 			doc, err = service.ReplaceSnapshot(t.Context(), doc.ID, projectID, SnapshotReplacement{DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: doc.Revision}, Content: "newest unsaved draft\n", EOL: "lf", MixedEOL: false})
 			testutil.FailErr(t, "update newer draft", err)
-			testutil.FailErr(t, "recover earlier save", service.recoverMutation(t.Context(), p, mutation))
+			_, err = service.finishPending(t.Context(), p, mutation)
+			testutil.FailErr(t, "recover earlier save", err)
 			recovered, err := store.Get(t.Context(), doc.ID)
 			testutil.FailErr(t, "read recovered document", err)
 			raw, err := os.ReadFile(path)

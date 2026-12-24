@@ -257,6 +257,27 @@ func (s *Store) PendingMutations(ctx context.Context, documentID string) ([]*Mut
 	return out, rows.Err()
 }
 
+// visitCompletedSaves offers a document's completed saves, newest first, until
+// visit declines.
+func (s *Store) visitCompletedSaves(ctx context.Context, documentID string, visit func(*Mutation) (bool, error)) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+mutationColumns+` FROM editor_mutations WHERE document_id=? AND status=?
+ ORDER BY draft_revision DESC, created_at DESC, id DESC`, documentID, MutationComplete)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		m, err := s.scanMutation(ctx, rows)
+		if err != nil {
+			return err
+		}
+		if more, err := visit(m); err != nil || !more {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
 func nullableString(value string) any {
 	if value == "" {
 		return nil

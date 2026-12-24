@@ -52,12 +52,22 @@ func (c savePublisher) resumeSave(ctx context.Context, p *project.Project, repla
 	if replay.mutation.Status == MutationComplete {
 		return s.mutationResponse(ctx, replay.document, replay.mutation)
 	}
-	release, err := s.reserveDocumentSource(ctx, p, replay.document)
+	held, err := s.holdDocument(ctx, p, replay.document.ID)
 	if err != nil {
 		return nil, err
 	}
-	defer release()
-	return s.finishMutation(ctx, p, replay.document, replay.mutation)
+	defer held.release()
+	if refusal := held.refused[replay.mutation.ID]; refusal != nil {
+		return nil, refusal
+	}
+	ended, err := s.store.Mutation(ctx, replay.mutation.ID)
+	if err != nil {
+		return nil, err
+	}
+	if ended.Status != MutationComplete {
+		return nil, ErrRevisionConflict
+	}
+	return s.mutationResponse(ctx, held.Document, ended)
 }
 
 // Compact receipts prevent duplicate publication on reconnect.

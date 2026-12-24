@@ -514,6 +514,8 @@ func (s *Handler) writeEditorDocumentError(w http.ResponseWriter, r *http.Reques
 		s.responses.Fail(w, wire.ApiErrorCodeWorktreeUnavailable, "That checkout is no longer available on disk.")
 	case errors.Is(err, projectsource.ErrSourceBusy):
 		s.responses.Fail(w, wire.ApiErrorCodeSourcePathBusy, "another file operation is using this path")
+	case errors.Is(err, editordoc.ErrFileUnread):
+		s.responses.Fail(w, wire.ApiErrorCodeSourceUnavailable, "The file can't be read right now, so your changes aren't in it yet. They're kept here. Save again once the file can be read.")
 	case errors.Is(err, editordoc.ErrInvalidEOL):
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "line ending must be lf or crlf")
 	case errors.Is(err, textfile.ErrRawTooLarge), errors.Is(err, textfile.ErrTextTooLarge), errors.Is(err, projectsource.ErrSourceWriteTooLarge):

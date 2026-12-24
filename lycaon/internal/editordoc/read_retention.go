@@ -122,16 +122,23 @@ func (e agentEditPlanner) evictReadDocument(ctx context.Context, victim readDocu
 }
 
 func (o documentOpener) reserveDocumentSource(ctx context.Context, p *project.Project, d *Document) (func(), error) {
-	s := o.s
-	var pending bool
-	err := s.store.db.QueryRowContext(ctx, pendingRetargetSQL, d.ProjectID, d.BranchID, d.RootID, d.Path, d.Path).Scan(&pending)
-	if err != nil {
+	if err := o.noPendingRetarget(ctx, d); err != nil {
 		return nil, err
 	}
-	if pending {
-		return nil, projectsource.ErrSourceBusy
+	return o.s.sourcePaths.ReserveSourcePath(rootPath(p, d.RootID), d.Path)
+}
+
+// noPendingRetarget refuses a document whose file move is not settled yet.
+func (o documentOpener) noPendingRetarget(ctx context.Context, d *Document) error {
+	var pending bool
+	err := o.s.store.db.QueryRowContext(ctx, pendingRetargetSQL, d.ProjectID, d.BranchID, d.RootID, d.Path, d.Path).Scan(&pending)
+	if err != nil {
+		return err
 	}
-	return s.sourcePaths.ReserveSourcePath(rootPath(p, d.RootID), d.Path)
+	if pending {
+		return projectsource.ErrSourceBusy
+	}
+	return nil
 }
 
 // keyedLocks hands out one mutex per live key.
