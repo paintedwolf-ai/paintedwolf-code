@@ -26,8 +26,9 @@ func insertsWorkers(agent, scope string, names ...string) string {
 func (p *programHost) startsWorkers(t *testing.T, program string, request wire.CreateSessionRequest, rules string) *commandProgramSession {
 	t.Helper()
 	s := p.withClient(t, programModel(map[string]any{"command": program}), request, rules)
+	s.h.SeedProgress(t, t.Context(), s.session)
+	// An Ask session has no workflow whose orientation could be recorded.
 	if request.Mode == nil {
-		s.h.SeedProgress(t, t.Context(), s.session)
 		testutil.FailErr(t, "orient", s.h.Workflows.Manager.Fanout.RecordBoardOrientReady(t.Context(), s.session, "program-orient"))
 	}
 	return s
