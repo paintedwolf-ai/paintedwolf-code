@@ -79,7 +79,7 @@ func TestSessionRecordsRowFollowsReach(t *testing.T) {
 				_, folderListed := vars["workspace_roots"].([]map[string]any)
 				folderListed = folderListed && strings.Contains(text, folder)
 				if explained != (present || folderListed) || databases.Folders != folderListed {
-					t.Errorf("%s with %q denied and %d folders: %+v explains a list with records %t and a folder %t", profile.ID, denied, attached, databases, present, folderListed)
+					t.Errorf("%s with %q denied and a folder database %t: %+v explains a list with records %t and a folder %t", profile.ID, denied, openable, databases, present, folderListed)
 				}
 				for _, query := range explainedQuery.FindAllStringSubmatch(text, -1) {
 					if !reader.CanQueryTable(query[1]) {
