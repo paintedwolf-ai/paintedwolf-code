@@ -3,6 +3,7 @@ package workerruntime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -23,12 +24,11 @@ import (
 // parentTranscript records what the delivery of an outcome writes for the coordinator.
 type parentTranscript struct {
 	*worker.SessionOutcomeBridge
-	card      *api.WorkerSummaryMeta
-	delivered chan struct{}
+	card *api.WorkerSummaryMeta
 }
 
 func newParentTranscript(queue *worker.SQLQueue) *parentTranscript {
-	p := &parentTranscript{delivered: make(chan struct{})}
+	p := &parentTranscript{}
 	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{
 		Tasks: queue, Digests: workeroutcomes.NewDigests(), Summaries: p, Proofs: p, WorkflowSource: p,
 		Cancellations: workeroutcomes.NewCancellations(workeroutcomes.CancellationPorts{Cards: p}),
@@ -58,10 +58,16 @@ func (*parentTranscript) RecordWorkerTerminalProof(context.Context, string, stri
 func (*parentTranscript) ScaffoldVarsForSession(context.Context, string) (map[string]any, error) {
 	return nil, nil
 }
-func (p *parentTranscript) OnOutcomeDelivered(_ context.Context, task api.WorkerTask) {
-	if task.ID == "job-1" {
-		close(p.delivered)
-	}
+
+// onePassQueue ends the poller when its first maintenance pass is over and it asks for work.
+type onePassQueue struct {
+	*worker.SQLQueue
+	passed context.CancelFunc
+}
+
+func (q onePassQueue) ClaimNext(context.Context, worker.ClaimRequest) (*api.WorkerTask, error) {
+	q.passed()
+	return nil, worker.ErrNoPendingJobs
 }
 
 func (w *laneWorker) roster() workerroster.Source {
@@ -105,13 +111,12 @@ func TestTheOutcomeOfAStoppedDamagedWorkerIsDelivered(t *testing.T) {
 			testutil.FailErr(t, "stop", queue.Cancel(t.Context(), "job-1", nil))
 
 			parent := newParentTranscript(queue)
-			poller := worker.NewLocalWorkerPoller(queue, &contextExecutor{}, worker.DefaultWorkersConfig(), parent)
-			ctx, cancel := context.WithCancel(t.Context())
-			ended := make(chan error, 1)
-			go func() { ended <- poller.Run(ctx) }()
-			<-parent.delivered
-			cancel()
-			<-ended
+			ctx, passed := context.WithCancel(t.Context())
+			defer passed()
+			poller := worker.NewLocalWorkerPoller(onePassQueue{SQLQueue: queue, passed: passed}, &contextExecutor{}, worker.DefaultWorkersConfig(), parent)
+			if err := poller.Run(ctx); !errors.Is(err, context.Canceled) {
+				t.Fatalf("poller: %v", err)
+			}
 
 			var stored api.WorkerResult
 			var raw string

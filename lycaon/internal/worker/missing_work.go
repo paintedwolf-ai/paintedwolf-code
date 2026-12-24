@@ -46,9 +46,6 @@ func (b *BranchService) MissingWork(ctx context.Context, jobID string) (*api.Wor
 		return &api.WorkerMissingWork{Unread: true}, nil
 	}
 	records = slices.DeleteFunc(records, func(record recovery.InterruptedWorkingRecord) bool { return !fromRound(task, record) })
-	if len(records) == 0 {
-		return nil, nil
-	}
 	prefixes := map[string]string{}
 	for _, root := range b.rootRefs(ctx, task) {
 		if !root.IsPrimary {
@@ -64,6 +61,9 @@ func (b *BranchService) MissingWork(ctx context.Context, jobID string) (*api.Wor
 		for _, affected := range record.AffectedPaths {
 			out.Paths = append(out.Paths, prefixes[affected.RootID]+affected.Rel)
 		}
+	}
+	if len(out.Paths) == 0 && !out.PathsUnknown {
+		return nil, nil
 	}
 	slices.Sort(out.Paths)
 	out.Paths = slices.Compact(out.Paths)

@@ -1,6 +1,8 @@
 package workspace
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -20,7 +22,7 @@ func (m *Manager) InterruptedWork(root string) ([]recovery.InterruptedWorkingRec
 	}
 	for i := range records {
 		kept, err := os.ReadDir(records[i].QuarantineDir)
-		if err != nil {
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
 		if len(kept) == 0 {
