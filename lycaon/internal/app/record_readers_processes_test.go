@@ -73,8 +73,8 @@ func TestAConditionThatExcludesNothingKeepsCompleteness(t *testing.T) {
 	jobs.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 	t.Cleanup(func() { testutil.FailErr(t, "close jobs", jobs.Lifecycle.Close(context.WithoutCancel(t.Context()))) })
 	host := &serveBuilder{
-		sessions: &sessions.Runtime{Manager: &session.Host{Processes: &processcontrol.Service{Background: jobs}}},
-		storage:  persistence.Runtime{Database: database},
+		interactions: interactions.Runtime{Processes: jobs},
+		storage:      persistence.Runtime{Database: database},
 	}
 	readers := &recordrelations.Readers{}
 	host.recordReaders().bindProcesses(t.Context(), tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session"}}, readers)

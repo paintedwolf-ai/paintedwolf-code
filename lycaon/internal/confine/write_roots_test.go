@@ -62,21 +62,25 @@ func TestExplicitFilesystemRootKeepsTheStateFloor(t *testing.T) {
 }
 
 // Every listed access is one the kernel boundary for the same request allows,
-// every directory opened for writing is listed, and a path whose reads are
-// denied is absent however it was offered.
+// every directory opened for writing is listed, and a path the boundary was
+// opened for and still refuses to read is absent.
 func TestSandboxRootsMatchTheBoundary(t *testing.T) {
 	testutil.RequireConfinement(t, confine.Available())
 	admissiontest.Enable(t)
 	dir := func() string { return fspath.CanonicalPath(t.TempDir()) }
-	project, granted, read, hidden, operator := dir(), dir(), dir(), dir(), dir()
+	project, granted, read, denied, operator, state := dir(), dir(), dir(), dir(), dir(), dir()
+	t.Setenv("LYCAON_CONFIG_DIR", state)
 	t.Setenv("LYCAON_SANDBOX_WRITE_ROOTS", operator)
 	for _, tc := range []struct {
-		name string
-		req  confine.Request
+		name   string
+		req    confine.Request
+		closed string
 	}{
-		{"plain", confine.Request{Roots: []string{project}}},
-		{"granted", confine.Request{Roots: []string{project}, GrantedWriteRoots: []string{granted}, GrantedReadRoots: []string{read}}},
-		{"hidden", confine.Request{Roots: []string{project}, GrantedReadRoots: []string{hidden}, ReadDenyPaths: []string{hidden}}},
+		{"plain", confine.Request{Roots: []string{project}}, ""},
+		{"granted", confine.Request{Roots: []string{project}, GrantedWriteRoots: []string{granted}, GrantedReadRoots: []string{read}}, ""},
+		{"grant reopens a denial", confine.Request{Roots: []string{project}, GrantedReadRoots: []string{denied}, ReadDenyPaths: []string{denied}}, ""},
+		{"attached and denied", confine.Request{Roots: []string{project, denied}, ReadDenyPaths: []string{denied}}, denied},
+		{"granted control data", confine.Request{Roots: []string{project}, GrantedReadRoots: []string{state}}, state},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			roots, ok := confine.SandboxRoots(tc.req)
@@ -85,6 +89,9 @@ func TestSandboxRootsMatchTheBoundary(t *testing.T) {
 				t.Fatal("no boundary")
 			}
 			boundary := confine.BoundaryOf(c)
+			if tc.closed != "" && boundary.Filesystem.Verdict(confine.AccessRead, tc.closed).Allowed {
+				t.Fatalf("the boundary reads %s, so this case closes nothing", tc.closed)
+			}
 			listed := map[confine.SandboxRoot]bool{}
 			writable := map[string]bool{}
 			for _, root := range roots {
