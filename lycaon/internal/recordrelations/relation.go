@@ -57,10 +57,10 @@ func All() []Relation {
 }
 
 // Subjects lists what the named relations hold, each once, in word order.
-func Subjects(names []Name) []string {
+func Subjects(names []string) []string {
 	var out []string
 	for _, r := range compiled {
-		if r.Subject != "" && slices.Contains(names, r.Name) && !slices.Contains(out, r.Subject) {
+		if r.Subject != "" && slices.Contains(names, string(r.Name)) && !slices.Contains(out, r.Subject) {
 			out = append(out, r.Subject)
 		}
 	}

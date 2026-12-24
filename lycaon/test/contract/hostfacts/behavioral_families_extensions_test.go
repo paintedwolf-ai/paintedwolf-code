@@ -97,7 +97,7 @@ func TestReaderAllSixFamiliesDomainAndShadowing(t *testing.T) {
 			t.Fatal("can_run must reject out-of-domain command program")
 		}
 
-		// 7. can_read.{relation} (nested bool)
+		// 7. can_read.{table} (nested bool)
 		validRelation := string(recordrelations.All()[0].Name)
 		canReadSrc := mustFamilySource(t, bindings, pub, prompts.ReaderFamilyCanRead.Pattern)
 		contractcheck.FailErr(t, "publish valid can_read", prompts.PublishReaderFamilyMember(canReadSrc, prompts.ReaderFamilyCanRead, validRelation, true))

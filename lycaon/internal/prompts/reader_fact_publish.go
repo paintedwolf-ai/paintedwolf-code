@@ -7,7 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
@@ -59,7 +59,7 @@ func publishAllReaderFamilies(
 	vocab ReaderFactVocabulary,
 	webSearch bool,
 	offeredSet, rawCanRequest, reachHeld map[string]bool,
-	readable []recordrelations.Name,
+	readable []string,
 	deps *factToolRecorder,
 ) error {
 	profileHasPub, err := pub.ForSource(readerSourceProfileHas)
@@ -212,12 +212,16 @@ func publishCanRunFamily(
 
 func publishCanReadFamily(
 	canReadPub *ReaderSourcePublisher,
-	readable []recordrelations.Name,
+	readable []string,
 	deps *factToolRecorder,
 ) error {
-	for _, rel := range recordrelations.All() {
-		can := deps.bool("can_read."+string(rel.Name), slices.Contains(readable, rel.Name), "command")
-		if err := PublishReaderFamilyMember(canReadPub, ReaderFamilyCanRead, string(rel.Name), can); err != nil {
+	tables, err := schema.Tables()
+	if err != nil {
+		return err
+	}
+	for _, t := range tables {
+		can := deps.bool("can_read."+t.Name, slices.Contains(readable, t.Name), "command")
+		if err := PublishReaderFamilyMember(canReadPub, ReaderFamilyCanRead, t.Name, can); err != nil {
 			return err
 		}
 	}

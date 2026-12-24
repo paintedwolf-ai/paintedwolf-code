@@ -163,7 +163,7 @@ func BuildBoardInjectData(reader prompts.Reader, snap api.BoardSnapshot, scope p
 // which is the root a board reports scans of. It is empty when the reader may
 // not read that root's scan records.
 func scannedRootOperand(reader prompts.Reader) string {
-	if !reader.CanReadRecordRelation(recordrelations.ScanCoverage) {
+	if !reader.CanQueryTable(string(recordrelations.ScanCoverage)) {
 		return ""
 	}
 	facts, err := prompts.Vars(reader, nil)

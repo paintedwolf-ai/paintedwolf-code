@@ -19,8 +19,8 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessionprofiles "github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -64,9 +64,11 @@ func expectedReaderFactKeySet(t *testing.T, eff *extpacks.EffectiveCatalog) (top
 				for _, program := range toolcontract.DeclaredCommandPrograms() {
 					sub[program] = true
 				}
-			case "record_relations":
-				for _, rel := range recordrelations.All() {
-					sub[string(rel.Name)] = true
+			case "database_tables":
+				tables, err := schema.Tables()
+				testutil.FailErr(t, "list tables", err)
+				for _, table := range tables {
+					sub[table.Name] = true
 				}
 			}
 			nestedKeys[fam.Prefix] = sub

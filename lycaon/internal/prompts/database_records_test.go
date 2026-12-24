@@ -43,7 +43,7 @@ func TestSessionRecordsRowFollowsReach(t *testing.T) {
 
 				var want []string
 				for _, rel := range recordrelations.All() {
-					if rel.Subject != "" && reader.CanReadRecordRelation(rel.Name) && !slices.Contains(want, rel.Subject) {
+					if rel.Subject != "" && reader.CanQueryTable(string(rel.Name)) && !slices.Contains(want, rel.Subject) {
 						want = append(want, rel.Subject)
 					}
 				}

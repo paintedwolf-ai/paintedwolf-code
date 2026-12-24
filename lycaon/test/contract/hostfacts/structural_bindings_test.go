@@ -10,11 +10,11 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/readerfactspec"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -577,8 +577,9 @@ func familyDomainSize(vocab prompts.ReaderFactVocabulary, over string) int {
 		return len(vocab.Skills)
 	case "command_programs":
 		return len(toolcontract.DeclaredCommandPrograms())
-	case "record_relations":
-		return len(recordrelations.All())
+	case "database_tables":
+		tables, _ := schema.Tables()
+		return len(tables)
 	default:
 		return 0
 	}

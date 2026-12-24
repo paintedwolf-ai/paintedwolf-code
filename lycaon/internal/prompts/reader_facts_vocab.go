@@ -10,11 +10,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/promptunit"
 	"github.com/lycaon/lycaon/internal/readerfactspec"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
@@ -242,8 +242,8 @@ func (v ReaderFactVocabulary) memberInDomain(spec readerfactspec.Family, member 
 		return v.Skills[member]
 	case "command_programs":
 		return toolcontract.IsDeclaredCommandProgram(member)
-	case "record_relations":
-		_, known := recordrelations.Lookup(member)
+	case "database_tables":
+		_, known := schema.LookupTable(member)
 		return known
 	default:
 		return false

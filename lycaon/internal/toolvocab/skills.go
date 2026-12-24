@@ -11,8 +11,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/commandmode"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/skills"
@@ -244,10 +244,10 @@ func skillVocabularyProblems(c *Catalog, skill skills.Skill) []string {
 				"the disjunction can never be satisfied",
 			skill.Name, tool))
 	}
-	for _, name := range skill.AnyOfRecords() {
-		if _, known := recordrelations.Lookup(name); !known {
+	for _, name := range skill.AnyOfRelations() {
+		if _, known := schema.LookupTable(name); !known {
 			problems = append(problems, fmt.Sprintf(
-				"skill %q lists %q in any_of_records, which is no table of the relation catalog", skill.Name, name))
+				"skill %q lists %q in any_of_relations, which names no table of one database", skill.Name, name))
 		}
 	}
 	return problems
@@ -458,7 +458,7 @@ var fallbackStockCatalog = sync.OnceValue(func() *Catalog {
 
 // SkillToolsOfferedForReader reports whether reader's offered tools and
 // projected schemas cover sk's rendered body, host_resources, any_of_tools
-// and any_of_records.
+// and any_of_relations.
 func SkillToolsOfferedForReader(sk skills.Skill, reader prompts.Reader) bool {
 	return skillToolsOfferedForReaderWith(sk, reader, nil)
 }
@@ -474,9 +474,7 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 	}
 	fp := reader.Fingerprint()
 	in := SkillAdmissionOf(sk)
-	if len(in.AnyOfRecords) > 0 && !slices.ContainsFunc(in.AnyOfRecords, func(name string) bool {
-		return reader.CanReadRecordRelation(recordrelations.Name(name))
-	}) {
+	if len(in.AnyOfRelations) > 0 && !slices.ContainsFunc(in.AnyOfRelations, reader.CanQueryTable) {
 		return false
 	}
 	var memoKey string

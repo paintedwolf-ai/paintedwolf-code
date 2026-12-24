@@ -60,10 +60,12 @@ type DatabaseClaim struct {
 }
 
 // RecordsClaim is the row of the session records. Subjects name what they hold
-// for this reader.
+// for this reader. Its fields are flat because templates see an embedded struct
+// as a nested value.
 type RecordsClaim struct {
-	DatabaseClaim
-	Subjects []string
+	Operand         string
+	Index, Writable bool
+	Subjects        []string
 }
 
 // PythonDatabase carries independent string literals for an environment key and a path component.
@@ -128,7 +130,7 @@ func recordsClaim(reader Reader, folders []map[string]any) *RecordsClaim {
 	if !queriesDatabases(reader) || reader.view.RecordsDatabase == "" {
 		return nil
 	}
-	subjects := recordrelations.Subjects(reader.view.ReadableRecords)
+	subjects := recordrelations.Subjects(reader.view.ReadableTables)
 	if len(subjects) == 0 {
 		return nil
 	}
@@ -136,7 +138,7 @@ func recordsClaim(reader Reader, folders []map[string]any) *RecordsClaim {
 		claim, ok := row["database"].(DatabaseClaim)
 		return ok && claim.Index
 	})
-	return &RecordsClaim{DatabaseClaim{Operand: reader.view.RecordsDatabase, Index: discovery}, subjects}
+	return &RecordsClaim{Operand: reader.view.RecordsDatabase, Index: discovery, Subjects: subjects}
 }
 
 func clearDatabaseIdentity(row map[string]any) {

@@ -12,11 +12,11 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/readerfactspec"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -288,14 +288,18 @@ func buildReaderDomains(vocab prompts.ReaderFactVocabulary) []readerDomainEntry 
 		{Key: "evidence_kinds", Title: "Evidence kinds (`evidence_kinds`)", Members: sortedBoolKeys(vocab.EvidenceKinds)},
 		{Key: "skills", Title: "Skills (`skills`)", Members: slices.Clone(vocab.SkillKeys)},
 		{Key: "command_programs", Title: "Command programs (`command_programs`)", Members: toolcontract.DeclaredCommandPrograms()},
-		{Key: "record_relations", Title: "Host tables (`record_relations`)", Members: recordRelationNames()},
+		{Key: "database_tables", Title: "Database tables (`database_tables`)", Members: databaseTableNames()},
 	}
 }
 
-func recordRelationNames() []string {
-	var names []string
-	for _, rel := range recordrelations.All() {
-		names = append(names, string(rel.Name))
+func databaseTableNames() []string {
+	tables, err := schema.Tables()
+	if err != nil {
+		return nil
+	}
+	names := make([]string, len(tables))
+	for i, t := range tables {
+		names[i] = t.Name
 	}
 	return names
 }

@@ -28,7 +28,7 @@ func TestReadersSharingAFingerprintRenderAlike(t *testing.T) {
 				testutil.FailErr(t, "build "+profile.ID, err)
 				readable := 0
 				for _, rel := range recordrelations.All() {
-					if reader.CanReadRecordRelation(rel.Name) {
+					if reader.CanQueryTable(string(rel.Name)) {
 						readable++
 					}
 				}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/promptunit"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -98,8 +99,8 @@ type readerView struct {
 	Offered     []string
 	Requestable []string
 	Effects     toolcontract.CommandEffects
-	// ReadableRecords are the relations the reader can query with sqlite3.
-	ReadableRecords []recordrelations.Name
+	// ReadableTables are the tables the reader can query with sqlite3.
+	ReadableTables  []string
 	RecordsDatabase string
 	// PythonRuntime reports a Python runtime that can open the databases.
 	PythonRuntime bool
@@ -189,10 +190,14 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	if len(requestable) > 0 {
 		reachable = readerProfileHeldSet(profile, toolNameSet(slices.Concat(offered, requestable)), effects, host.CommandExternalHidden)
 	}
-	var readable []recordrelations.Name
+	var readable []string
 	if toolcontract.CommandLanguageReachable("sqlite3", held) {
-		readable = sandbox.ProfileReach(profile, nil, host.DeniedRecordKinds, nil,
-			recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker}).Readable()
+		reach := sandbox.ProfileReach(profile, nil, host.DeniedRecordKinds, nil,
+			recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker})
+		readable, err = readableTables(reach, host.RootCount > 0)
+		if err != nil {
+			return Reader{}, err
+		}
 	}
 	mode := surfacecatalog.ExecutionMode(surfaceID)
 	facts, factTools, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects, readable)
@@ -215,7 +220,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		Offered:         offered,
 		Requestable:     requestable,
 		Effects:         effects,
-		ReadableRecords: readable,
+		ReadableTables:  readable,
 		RecordsDatabase: host.RecordsDatabase,
 		PythonRuntime:   host.PythonServices.Runtime,
 		Held:            held,
@@ -475,10 +480,30 @@ func (r Reader) Held() map[string]bool { return maps.Clone(r.view.Held) }
 // requestable tools once loaded.
 func (r Reader) Reachable() map[string]bool { return maps.Clone(r.view.Reachable) }
 
-// CanReadRecordRelation reports whether r can read the named typed record
-// relation via sqlite3 under its record-kind and command-scope reach.
-func (r Reader) CanReadRecordRelation(name recordrelations.Name) bool {
-	return slices.Contains(r.view.ReadableRecords, name)
+// CanQueryTable reports whether r can query the named table with sqlite3, in
+// the session records or in the database of an attached folder.
+func (r Reader) CanQueryTable(name string) bool {
+	return slices.Contains(r.view.ReadableTables, name)
+}
+
+// readableTables lists the tables that reach admits. Without a folder there is
+// no database that holds the folder tables.
+func readableTables(reach recordrelations.Reach, folders bool) ([]string, error) {
+	tables, err := schema.Tables()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, t := range tables {
+		inFolder := t.Database == recordrelations.RootDatabase
+		if inFolder && !folders {
+			continue
+		}
+		if allowed, _ := reach.CanReadObject(t.Name, inFolder); allowed {
+			out = append(out, t.Name)
+		}
+	}
+	return out, nil
 }
 
 // CanReachProgram reports whether r can execute name as a command program.

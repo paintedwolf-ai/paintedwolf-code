@@ -128,8 +128,8 @@ func DiscoverCatalogInstructionsWithGraph(
 		if anyOf := strings.TrimSpace(sk.Metadata["paintedwolf.any_of_tools"]); anyOf != "" {
 			sel = append(sel, "any_of_tools:"+anyOf)
 		}
-		if anyOf := sk.AnyOfRecords(); len(anyOf) > 0 {
-			sel = append(sel, "any_of_records:"+strings.Join(anyOf, ", "))
+		if anyOf := sk.AnyOfRelations(); len(anyOf) > 0 {
+			sel = append(sel, "any_of_relations:"+strings.Join(anyOf, ", "))
 		}
 		packID := "stock"
 		if u, ok := eff.Loaded["skills/"+sk.Name]; ok && u.WinnerPackID != "" {

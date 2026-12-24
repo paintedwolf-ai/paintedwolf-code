@@ -187,10 +187,10 @@ func (s *Skill) BindResources(fsys fs.FS, root string, catalog ResourceCatalog, 
 // the skill declares no disjunction.
 func (s Skill) AnyOfTools() []string { return s.metadataList("paintedwolf.any_of_tools") }
 
-// AnyOfRecords returns the host tables from `metadata.paintedwolf.any_of_records`,
-// of which the reader needs to be able to query at least one. Empty when the
-// skill depends on none.
-func (s Skill) AnyOfRecords() []string { return s.metadataList("paintedwolf.any_of_records") }
+// AnyOfRelations returns the tables from `metadata.paintedwolf.any_of_relations`,
+// of which the reader needs to be able to query at least one, in any database.
+// Empty when the skill depends on none.
+func (s Skill) AnyOfRelations() []string { return s.metadataList("paintedwolf.any_of_relations") }
 
 func (s Skill) metadataList(key string) []string {
 	var out []string
