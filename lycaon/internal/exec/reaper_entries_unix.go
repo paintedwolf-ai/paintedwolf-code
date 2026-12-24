@@ -17,7 +17,7 @@ import (
 
 type reaperOps struct {
 	sessionOps
-	markedProcesses func(string) []osprocess.Incarnation
+	markedProcesses func(string) ([]osprocess.Incarnation, error)
 }
 
 func defaultReaperOps() reaperOps {

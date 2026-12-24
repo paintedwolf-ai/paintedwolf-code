@@ -22,21 +22,22 @@ extern const int SANDBOX_CHECK_NO_REPORT;
 _Static_assert(sizeof(audit_token_t) == 8 * sizeof(uint32_t), "audit_token_t size");
 
 // SANDBOX_FILTER_PATH is 1 in the sandbox filter enumeration.
-static int mark_write_allowed(pid_t pid, const char *path) {
-    return sandbox_check(pid, "file-write-data", 1 | SANDBOX_CHECK_NO_REPORT, path) == 0;
+// Each check answers 0 for allowed, 1 for denied, and anything else for no answer.
+static int mark_write_check(pid_t pid, const char *path) {
+    return sandbox_check(pid, "file-write-data", 1 | SANDBOX_CHECK_NO_REPORT, path);
 }
-static int mark_pid_sandboxed(pid_t pid) {
-    return sandbox_check(pid, 0, 0) == 1;
+static int mark_pid_check(pid_t pid) {
+    return sandbox_check(pid, 0, 0);
 }
-static int mark_token_sandboxed(const uint32_t raw[8]) {
+static int mark_token_check(const uint32_t raw[8]) {
     audit_token_t au;
     memcpy(&au, raw, sizeof(au));
-    return sandbox_check_by_audit_token(au, NULL, 0) == 1;
+    return sandbox_check_by_audit_token(au, NULL, 0);
 }
-static int mark_token_write_allowed(const uint32_t raw[8], const char *path) {
+static int mark_token_write_check(const uint32_t raw[8], const char *path) {
     audit_token_t au;
     memcpy(&au, raw, sizeof(au));
-    return sandbox_check_by_audit_token(au, "file-write-data", 1 | SANDBOX_CHECK_NO_REPORT, path) == 0;
+    return sandbox_check_by_audit_token(au, "file-write-data", 1 | SANDBOX_CHECK_NO_REPORT, path);
 }
 
 struct pw_unix_socket_path {
@@ -124,7 +125,6 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/osprocess"
-	"golang.org/x/sys/unix"
 )
 
 var current struct {
@@ -248,26 +248,25 @@ func (m Launch) Settle() (int, error) {
 	seen := make(map[osprocess.Incarnation]struct{})
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		procs, err := markedProcesses(m.dir)
-		if err != nil || len(procs) == 0 {
-			return len(seen), err
+		procs, searchErr := Processes(m.dir)
+		if searchErr == nil && len(procs) == 0 {
+			return len(seen), nil
 		}
 		var signalErr error
 		for _, inc := range procs {
-			if err := osprocess.Signal(inc, syscall.SIGKILL); err != nil {
-				if !errors.Is(err, syscall.ESRCH) {
-					signalErr = errors.Join(signalErr, err)
-				}
-				continue
+			switch err := osprocess.Signal(inc, syscall.SIGKILL); {
+			case err == nil:
+				seen[inc] = struct{}{}
+			case !errors.Is(err, os.ErrProcessDone):
+				signalErr = errors.Join(signalErr, err)
 			}
-			seen[inc] = struct{}{}
 		}
 		if signalErr != nil {
 			return len(seen), fmt.Errorf("stop marked sandbox processes: %w", signalErr)
 		}
-		// Rescan for a child forked before the preceding signal took effect.
+		// Search again for a child forked before the preceding signal took effect.
 		if time.Now().After(deadline) {
-			return len(seen), errors.New("marked sandbox processes did not settle")
+			return len(seen), errors.Join(errors.New("marked sandbox processes did not settle"), searchErr)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -310,41 +309,10 @@ func create() (string, error) {
 	return resolved, err
 }
 
-// Processes lists the live processes running under a profile that holds the
-// markers in dir. Each incarnation is taken before its check, so a pid reused
-// after the check never matches it.
-func Processes(dir string) []osprocess.Incarnation {
-	procs, _ := markedProcesses(dir)
-	return procs
-}
-
-func markedProcesses(dir string) ([]osprocess.Incarnation, error) {
-	own := C.CString(filepath.Join(dir, ownName))
-	defer C.free(unsafe.Pointer(own))
-	foreign := C.CString(filepath.Join(dir, foreignName))
-	defer C.free(unsafe.Pointer(foreign))
-	procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
-	if err != nil {
-		return nil, fmt.Errorf("list processes under sandbox mark: %w", err)
-	}
-	self := os.Getpid()
-	const zombie = 5 // XNU's SZOMB
-	var out []osprocess.Incarnation
-	for i := range procs {
-		pid := int(procs[i].Proc.P_pid)
-		if pid <= 1 || pid == self || procs[i].Proc.P_stat == zombie {
-			continue
-		}
-		inc, ok := osprocess.IncarnationOf(pid)
-		if !ok {
-			continue
-		}
-		cpid := C.pid_t(pid)
-		if C.mark_pid_sandboxed(cpid) == 1 && C.mark_write_allowed(cpid, own) == 1 && C.mark_write_allowed(cpid, foreign) == 0 {
-			out = append(out, inc)
-		}
-	}
-	return out, nil
+// Processes finds what runs under a profile that holds the markers in dir. Only
+// an empty answer without an error proves that nothing does.
+func Processes(dir string) ([]osprocess.Incarnation, error) {
+	return processesUnderMarks([]string{dir})
 }
 
 // AuditTokenMatchesOwner reports whether the process identified by token carries
@@ -358,13 +326,13 @@ func AuditTokenMatchesOwner(token [8]uint32, owner Owner) bool {
 	for i := range token {
 		raw[i] = C.uint32_t(token[i])
 	}
-	if C.mark_token_sandboxed(&raw[0]) != 1 {
+	if C.mark_token_check(&raw[0]) != 1 {
 		return false
 	}
 	for _, dir := range dirs {
 		own := C.CString(filepath.Join(dir, ownName))
 		foreign := C.CString(filepath.Join(dir, foreignName))
-		matched := C.mark_token_write_allowed(&raw[0], own) == 1 && C.mark_token_write_allowed(&raw[0], foreign) == 0
+		matched := C.mark_token_write_check(&raw[0], own) == 0 && C.mark_token_write_check(&raw[0], foreign) == 1
 		C.free(unsafe.Pointer(own))
 		C.free(unsafe.Pointer(foreign))
 		if matched {
@@ -421,34 +389,38 @@ func processesUnderMarks(dirs []string) ([]osprocess.Incarnation, error) {
 			C.free(unsafe.Pointer(pair.foreign))
 		}
 	}()
-	procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
-	if err != nil {
-		return nil, fmt.Errorf("list processes under sandbox marks: %w", err)
-	}
 	self := os.Getpid()
-	const zombie = 5 // XNU's SZOMB
-	var out []osprocess.Incarnation
-	for i := range procs {
-		pid := int(procs[i].Proc.P_pid)
-		if pid <= 1 || pid == self || procs[i].Proc.P_stat == zombie {
-			continue
-		}
-		inc, ok := osprocess.IncarnationOf(pid)
-		if !ok {
-			continue
+	return underMarks(osprocess.Running, func(pid int) (bool, error) {
+		if pid <= 1 || pid == self {
+			return false, nil
 		}
 		cpid := C.pid_t(pid)
-		if C.mark_pid_sandboxed(cpid) != 1 {
-			continue
+		if sandboxed, err := answer(C.mark_pid_check(cpid)); err != nil || !sandboxed {
+			return false, err
 		}
 		for _, pair := range pairs {
-			if C.mark_write_allowed(cpid, pair.own) == 1 && C.mark_write_allowed(cpid, pair.foreign) == 0 {
-				out = append(out, inc)
-				break
+			ownDenied, err := answer(C.mark_write_check(cpid, pair.own))
+			if err != nil {
+				return false, err
+			}
+			foreignDenied, err := answer(C.mark_write_check(cpid, pair.foreign))
+			if err != nil {
+				return false, err
+			}
+			if !ownDenied && foreignDenied {
+				return true, nil
 			}
 		}
+		return false, nil
+	})
+}
+
+// answer reads a sandbox check as denied or allowed; a failed check is neither.
+func answer(check C.int) (denied bool, err error) {
+	if check != 0 && check != 1 {
+		return false, fmt.Errorf("sandbox check answered %d", int(check))
 	}
-	return out, nil
+	return check == 1, nil
 }
 
 func listeningUnixSocketsOfPID(inc osprocess.Incarnation) []string {
@@ -458,7 +430,8 @@ func listeningUnixSocketsOfPID(inc osprocess.Incarnation) []string {
 		return nil
 	}
 	defer C.free(unsafe.Pointer(raw))
-	if count <= 0 || !inc.Alive() {
+	// The sockets belong to inc only while it still holds the PID they were read by.
+	if count <= 0 || !inc.Phase().Reserves() {
 		return nil
 	}
 	entries := unsafe.Slice(raw, int(count))

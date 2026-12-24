@@ -49,8 +49,10 @@ func TestProcessesFindADetachedDaemonUnderTheMarkAndNothingElse(t *testing.T) {
 	testutil.FailErr(t, "start an unconfined bystander", bystander.Start())
 	t.Cleanup(func() { _ = bystander.Process.Kill(); _ = bystander.Wait() })
 
+	marked, err := Processes(mark)
+	testutil.FailErr(t, "search under the mark", err)
 	var found []int
-	for _, inc := range Processes(mark) {
+	for _, inc := range marked {
 		found = append(found, inc.PID)
 	}
 	if !slices.Contains(found, daemon) {

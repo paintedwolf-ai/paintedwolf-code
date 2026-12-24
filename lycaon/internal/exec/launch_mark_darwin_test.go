@@ -34,7 +34,7 @@ func TestConfinedLaunchSettlesOnlyItsOwnDetachedServer(t *testing.T) {
 	testutil.FailErr(t, "start background server", err)
 	defer func() { job.Stop(); _ = job.Wait() }()
 	peer := resolvedDaemonPID(t, backgroundPID)
-	owned := launchMarkMembers(background)
+	owned := launchMarkMembers(t, background)
 	if !addressesPID(owned, peer) {
 		t.Fatalf("background server %d is absent from its launch mark: %v", peer, owned)
 	}
@@ -43,7 +43,7 @@ func TestConfinedLaunchSettlesOnlyItsOwnDetachedServer(t *testing.T) {
 	testutil.FailErr(t, "run self-daemonized foreground launch", RunInOwnGroup(ctx, foreground))
 	finished := resolvedDaemonPID(t, foregroundPID)
 	testutil.WaitFor(t, "the foreground server process exits", func() bool { return !osprocess.Alive(finished) })
-	if addressesPID(launchMarkMembers(foreground), peer) || !addressesPID(launchMarkMembers(background), peer) {
+	if addressesPID(launchMarkMembers(t, foreground), peer) || !addressesPID(launchMarkMembers(t, background), peer) {
 		t.Fatalf("foreground settlement disturbed the background server %d", peer)
 	}
 	job.Stop()
@@ -83,9 +83,12 @@ func resolvedDaemonPID(t *testing.T, pidPath string) int {
 	return pid
 }
 
-func launchMarkMembers(cmd *exec.Cmd) []osprocess.Incarnation {
+func launchMarkMembers(t *testing.T, cmd *exec.Cmd) []osprocess.Incarnation {
+	t.Helper()
 	value, _ := preparedLifecycles.Load(cmd)
-	return sandboxmark.Processes(filepath.Dir(value.(*preparedLifecycle).launchMark.Path()))
+	members, err := sandboxmark.Processes(filepath.Dir(value.(*preparedLifecycle).launchMark.Path()))
+	testutil.FailErr(t, "search under the launch mark", err)
+	return members
 }
 
 func addressesPID(members []osprocess.Incarnation, pid int) bool {
