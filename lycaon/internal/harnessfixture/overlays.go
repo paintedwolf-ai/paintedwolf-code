@@ -307,9 +307,7 @@ func replaceFiles(root string, files map[string]string) error {
 	return nil
 }
 
-// enqueueFixtureWorker records the worker, its job and first round, and its
-// child chat in the order a dispatched task does, so the store holds no job or
-// chat without the worker it belongs to.
+// enqueueFixtureWorker writes the same records as a dispatched task, in the same order.
 func enqueueFixtureWorker(ctx context.Context, queue worker.WorkerQueue, records *workerrecords.Store, sessions sessionstore.SessionRepository, parent *api.Session, root project.Root, overlay Overlay, id string, paths []string) (*api.Session, error) {
 	const agentType = "implementer"
 	actor := workerrecords.Actor{SessionID: parent.ID, Role: workerrecords.RoleCoordinator, PrincipalID: parent.ID}
