@@ -455,6 +455,10 @@ func TestTheOrderSaysWhatEveryLandingDoes(t *testing.T) {
 				case roll < 4:
 					if idle := free(); len(idle) > 0 {
 						w := idle[rng.IntN(len(idle))]
+						if text(h.order(t)[h.handle(t, w)].Reason) == string(overlayplan.ReasonRebasing) {
+							// Its workspace is held until the conflict with its landed base is settled.
+							continue
+						}
 						begin(w, nil)
 						running[w] = true
 					}
