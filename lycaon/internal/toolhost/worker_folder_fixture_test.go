@@ -80,11 +80,8 @@ func newWorkerFolder(t *testing.T, mounted bool) *workerFolder {
 
 func (w *workerFolder) run(source string) string {
 	w.t.Helper()
-	outcome := callComposedProgram(w.t, w.program, source)
-	if outcome.State != api.CommandProgramStateCompleted || len(outcome.BackgroundJobs) > 0 {
-		w.t.Fatalf("%s: the command is still running or was stopped: state %s, jobs %+v, stderr %q", source, outcome.State, outcome.BackgroundJobs, outcome.Stderr)
-	}
-	if outcome.Refusal != nil || outcome.Status != 0 {
+	outcome, _ := w.program.RunToCompletion(w.t, source)
+	if outcome.State != api.CommandProgramStateCompleted || outcome.Refusal != nil || outcome.Status != 0 {
 		w.t.Fatalf("%s: %+v refusal %+v", source, outcome, outcome.Refusal)
 	}
 	return outcome.Stdout

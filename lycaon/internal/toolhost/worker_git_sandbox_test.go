@@ -106,7 +106,7 @@ func (w *workerFolder) requireOtherRepositoriesClosed() {
 func TestAWorkerLearnsThatItsObjectsWereNotKept(t *testing.T) {
 	w := newWorkerFolder(t, false)
 	deep := strings.Repeat("a/", 70) + "b"
-	outcome := callComposedProgram(t, w.program, "git branch "+deep)
+	outcome, _ := w.program.RunToCompletion(t, "git branch "+deep)
 	if outcome.Status == 0 || outcome.Refusal == nil || outcome.Refusal.Code != policycode.GitObjectsNotKept.String() {
 		t.Fatalf("a branch the host cannot read: %+v refusal %+v", outcome, outcome.Refusal)
 	}
