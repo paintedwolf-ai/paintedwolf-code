@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { subscribeEvents } from "../../api/events.ts";
+import { SSE_IDLE_TIMEOUT_MS } from "../../api/events-sse.ts";
 import { createReconnectBackoff } from "../../api/reconnect-backoff.ts";
 import type { Message, Session } from "../../api/types.ts";
 import { createAppStore } from "../../store/app-state.ts";
@@ -8,13 +10,18 @@ import { stubClient } from "../../test/client-fixture.ts";
 import { bindPaintInterestLiveStreams } from "./paint-interest-live.ts";
 import type { LiveStreamChunk } from "./session-live-stream.ts";
 
+vi.mock("../../platform/connection/client-identity.ts", () => ({
+  clientIdentity: () => "client-1",
+  prepareClientIdentity: async () => "client-1",
+}));
+
 const SESSION = "session-1";
 const MESSAGE = "message-1";
 const FIRST_DELAY = createReconnectBackoff().fail();
 const PAST_EVERY_DELAY = 120_000;
 
 beforeEach(() => { vi.useFakeTimers(); });
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 const row = (content: string, status: Message["status"]): Message => ({
   id: MESSAGE, role: "assistant", origin: "model", authority: "none", trust_tier: "trusted",
@@ -113,4 +120,61 @@ describe.each(Object.entries(INTERRUPTIONS))("a visible answer whose stream stop
     expect(chat.requests).toHaveLength(2);
     chat.dispose();
   });
+});
+
+it("reads the answer again when both streams died without an end", async () => {
+  let eventStreams = 0;
+  vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => {
+    eventStreams += 1;
+    return Promise.resolve(new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(": connected\n\n"));
+        init.signal?.addEventListener("abort", () => controller.error(init.signal?.reason), { once: true });
+      },
+    })));
+  }));
+  let sendLate!: (text: string) => void;
+  const dead = new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      sendLate = (text) => {
+        try { controller.enqueue(new TextEncoder().encode(`data: ${text}\n\n`)); } catch { /* the read was given up */ }
+      };
+    },
+  }));
+  const chat = openChat([
+    () => Promise.resolve(streamOf([], "open")),
+    () => Promise.resolve(dead),
+    () => Promise.resolve(streamOf([{ token: "one two", reset: true }], "open")),
+  ]);
+  const events = subscribeEvents({ baseUrl: "http://127.0.0.1:8787", apiToken: "fixture" }, "project-1", {}, {
+    appStore: chat.appStore, storeActions: chat.appStore.actions,
+  });
+  await settle();
+  sendLate(JSON.stringify({ token: "one", reset: true }));
+  await settle();
+  const readsBefore = chat.requests.length;
+  expect(chat.message()).toMatchObject({ content: "one", status: "streaming" });
+
+  await vi.advanceTimersByTimeAsync(SSE_IDLE_TIMEOUT_MS + FIRST_DELAY);
+  await settle();
+  expect(eventStreams).toBe(2);
+  expect(chat.requests).toHaveLength(readsBefore + 1);
+  expect(chat.requests[readsBefore - 1]?.aborted).toBe(true);
+  sendLate(JSON.stringify({ token: " late" }));
+  await settle();
+  expect(chat.message()).toMatchObject({ content: "one two", status: "streaming" });
+
+  chat.dispose();
+  await events.close();
+});
+
+it("leaves a quiet read alone while the app stays connected", async () => {
+  const chat = openChat([]);
+  chat.appStore.actions.setSidecarStatus("connected");
+  await settle();
+  const reads = chat.requests.length;
+  await vi.advanceTimersByTimeAsync(30 * 60_000);
+  expect(chat.requests).toHaveLength(reads);
+  expect(chat.requests.at(-1)?.aborted).toBe(false);
+  chat.dispose();
 });
