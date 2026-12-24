@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -298,26 +299,16 @@ func TestWorkerEnvelopeStateVocabularyFullyClassified(t *testing.T) {
 		history := []api.Message{{Role: api.MessageRoleUser, Content: "do work"}, msg}
 		since := api.UserIntentBoundary(history)
 
-		fact := workeroutcomes.WorkerRoundFact{
-			WorkerRecordID: "w-" + state,
-			JobID:          "job-" + state,
-			Round:          1,
-			Settled:        state != "needs_decision" && state != "held",
-			JobStatus:      api.WorkerStatusComplete,
-			Result:         &api.WorkerResult{Status: state},
-		}
+		job := &api.WorkerTask{Status: api.WorkerStatusComplete, Result: &api.WorkerResult{Status: state}}
 		switch state {
-		case "open":
-			fact.CheckpointID = "cp-open"
 		case "needs_decision", "held":
-			fact.JobStatus = api.WorkerStatusHeld
-		case "failed":
-			fact.JobStatus = api.WorkerStatusFailed
-		case "canceled":
-			fact.JobStatus = api.WorkerStatusCanceled
+			job.Status = api.WorkerStatusHeld
+		case "failed", "canceled":
+			job.Status = api.WorkerStatus(state)
 		}
-		outcomes := workeroutcomes.DeriveWorkerOutcomes([]workeroutcomes.WorkerRoundFact{fact})
-		blocks := len(outcomes) == 1 && (outcomes[0].HasUnsettledRound || outcomes[0].HasOpenChanges)
+		need := workeroutcomes.NeedOf(false, workerrecords.Round{JobID: "job", SettledAt: "2026-12-21T12:01:00Z"}, job, workerrecords.Disposition{})
+		// An open round holds wrap-up, and so do changes waiting to land.
+		blocks := need == (workeroutcomes.CoordinatorNeed{}) || state == "open"
 		finishedLeg := surface.TerminalWorkerCompletionSince(history, since)
 		_, deliberateStop := deliberateStopStates[state]
 		_, repairOnly := repairOnlyStates[state]

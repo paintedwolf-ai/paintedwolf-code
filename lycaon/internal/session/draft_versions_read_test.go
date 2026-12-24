@@ -194,9 +194,10 @@ func TestEditorConfigMismatchCardAnnotatesTheLandedWrite(t *testing.T) {
 	}
 }
 
-// stubWorkerCycleLister implements WorkerCycleLister for the stacked-base tests.
+// stubWorkerCycleLister implements WorkerCycleTasks for the stacked-base tests.
 // Only Get is exercised — workeradmission.ValidateStackedBase does not enumerate the queue.
 type stubWorkerCycleLister struct {
+	unboundWorkerTasks
 	tasks map[string]*api.WorkerTask
 }
 
@@ -339,10 +340,6 @@ func TestValidateStackedBaseRebasingAccepts(t *testing.T) {
 	if err != nil || r.Code != "" {
 		t.Fatalf("rebasing base must accept; got code=%q err=%v", r.Code, err)
 	}
-}
-
-func (*stubWorkerCycleLister) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
-	return nil, nil
 }
 
 func TestValidateStackedBaseRefusesARunningWorker(t *testing.T) {

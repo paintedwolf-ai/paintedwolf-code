@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -123,7 +124,7 @@ type overlayPendingSessionLister struct {
 func (l overlayPendingSessionLister) ListPendingOverlayPromote(_ context.Context, sessionID string) ([]api.WorkerTask, error) {
 	var out []api.WorkerTask
 	for _, id := range l.ids {
-		task, ok := l.queue.Get(id)
+		task, ok := l.queue.reads.Get(id)
 		if !ok || task == nil {
 			continue
 		}
@@ -174,7 +175,7 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 		[]string{"rename_old.go", "delete.go"},
 	)
 
-	task, ok := f.svcs.Queue.Get("overlay-proof")
+	task, ok := f.svcs.Queue.reads.Get("overlay-proof")
 	if !ok {
 		t.Fatal("missing overlay-proof")
 	}
@@ -226,7 +227,7 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 	})
 	testutil.FailErr(t, "enqueue readonly", err)
-	roTask, ok := f.svcs.Queue.Get("overlay-readonly")
+	roTask, ok := f.svcs.Queue.reads.Get("overlay-readonly")
 	if !ok {
 		t.Fatal("missing readonly task")
 	}
@@ -239,7 +240,7 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 	beforeHash := overlayHashTree(t, f.primary)
 	missingBaselineTask := *task
 	missingBaselineTask.WorkspaceBaselinePath = ""
-	if _, err := AssessPromotePaths3Way(ctx, f.merge, f.parent, &missingBaselineTask, []string{"edit.go"}); err == nil {
+	if _, err := AssessPromotePaths3Way(ctx, f.merge, ChatResults{SessionID: f.parent}, &missingBaselineTask, []string{"edit.go"}); err == nil {
 		t.Fatal("AssessPromotePaths3Way accepted absent baseline")
 	}
 
@@ -247,11 +248,11 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 	testutil.FailErr(t, "write corrupt baseline", os.WriteFile(corruptBaseline, []byte("not-a-sqlite-manifest"), 0o600))
 	unreadableBaselineTask := *task
 	unreadableBaselineTask.WorkspaceBaselinePath = corruptBaseline
-	if _, err := AssessPromotePaths3Way(ctx, f.merge, f.parent, &unreadableBaselineTask, []string{"edit.go"}); err == nil {
+	if _, err := AssessPromotePaths3Way(ctx, f.merge, ChatResults{SessionID: f.parent}, &unreadableBaselineTask, []string{"edit.go"}); err == nil {
 		t.Fatal("AssessPromotePaths3Way accepted unreadable baseline")
 	}
 	// Work remains pending and primary tree is untouched.
-	stillPending, ok := f.svcs.Queue.Get("overlay-proof")
+	stillPending, ok := f.svcs.Queue.reads.Get("overlay-proof")
 	if !ok || stillPending.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("task status after blocked baseline = %+v, want pending", stillPending)
 	}
@@ -337,6 +338,7 @@ func TestOverlayGroundingSourceVersionsSHA256AndScopeRejection(t *testing.T) {
 // =============================================================================
 
 type overlayDispositionHarness struct {
+	checkpoints *checkpoint.Store
 	*overlaySQLFixture
 	rootID    string
 	records   *workerrecords.Store
@@ -357,7 +359,7 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 	records := workerrecords.New(f.sqlDB)
 	decisions := sessiondecisions.NewSQL(f.sqlDB)
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: f.svcs.Queue, Decisions: decisions},
+		Reader:     workerops.Reader{Records: records, Jobs: f.svcs.Queue.reads, Decisions: decisions},
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
 		Release:    f.svcs.Queue.ReleaseAdmitted,
@@ -366,13 +368,14 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 	f.merge.Names = records
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "RegisterWorkerTools", RegisterWorkerTools(reg, WorkerToolDeps{
-		Ops: ops, Queue: f.svcs.Queue, Plan: plantest.New(t, plantest.Deps(records)), ComposePrompt: testComposePrompt,
+		Ops: ops, Queue: f.svcs.Queue, Tasks: f.svcs.Queue.reads, Plan: plantest.New(t, plantest.Deps(records)), ComposePrompt: testComposePrompt,
 	}))
 	testutil.FailErr(t, "RegisterOverlayTools", RegisterOverlayTools(reg, OverlayToolDeps{
 		Merge: f.merge, Results: ops,
 	}))
 	return &overlayDispositionHarness{
 		overlaySQLFixture: f,
+		checkpoints:       openRecoveryCheckpointStore(t, f.svcs.Queue.Branches),
 		rootID:            rootID,
 		records:           records,
 		decisions:         decisions,
@@ -438,6 +441,9 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 	}
 
 	if scopeMode == string(api.TaskScopeModeWrite) && len(branchEdits) > 0 {
+		testutil.FailErr(t, "publish result", h.checkpoints.PublishComposedManifest(ctx, checkpoint.Manifest{
+			CheckpointID: "chk-" + jobID, WorkerID: jobID, TaskID: jobID, ProjectID: testdbseed.DefaultProjectID,
+		}, nil))
 		comp, err := h.svcs.Queue.store.CompleteJob(
 			ctx, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID},
 			claimed.ClaimToken, api.WorkerMergeStatusPending, false, "", "chk-"+jobID, "",
@@ -602,7 +608,7 @@ func TestVerificationReceiptsInvalidateOnSourceChange(t *testing.T) {
 		map[string][]byte{"calc.go": []byte("package calc\nfunc Add(a, b int) int { return a + b + 0 }\n")},
 		nil,
 	)
-	task, ok := f.svcs.Queue.Get("overlay-verify")
+	task, ok := f.svcs.Queue.reads.Get("overlay-verify")
 	if !ok {
 		t.Fatal("missing overlay-verify")
 	}
@@ -712,8 +718,8 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 		}, nil)
 		f.merge.Sessions = overlayPendingSessionLister{queue: f.svcs.Queue, ids: []string{"overlay-plan-1", "overlay-plan-2"}}
 
-		t1, _ := f.svcs.Queue.Get("overlay-plan-1")
-		t2, _ := f.svcs.Queue.Get("overlay-plan-2")
+		t1, _ := f.svcs.Queue.reads.Get("overlay-plan-1")
+		t2, _ := f.svcs.Queue.reads.Get("overlay-plan-2")
 		p1, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-plan-1", "summary", nil)
 		testutil.FailErr(t, "preview plan-1", err)
 		p2, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-plan-2", "summary", nil)
@@ -772,8 +778,8 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 			"overlay-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2"},
 		}
 
-		t1, _ := f.svcs.Queue.Get("overlay-ov-1")
-		t2, _ := f.svcs.Queue.Get("overlay-ov-2")
+		t1, _ := f.svcs.Queue.reads.Get("overlay-ov-1")
+		t2, _ := f.svcs.Queue.reads.Get("overlay-ov-2")
 		p1, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-ov-1", "summary", nil)
 		testutil.FailErr(t, "preview ov-1", err)
 		p2, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-ov-2", "summary", nil)

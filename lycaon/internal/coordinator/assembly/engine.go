@@ -103,6 +103,12 @@ type SelectionSource interface {
 	FullCatalog(string) bool
 }
 
+// SkillSource answers which skill the session's turn was given.
+type SkillSource interface {
+	SkillPreload(sessionID string) *turnload.SkillPreload
+	SkillPointer(sessionID string) *turnload.SkillRank
+}
+
 // AssemblyDeps wires prompt message assembly for coordinator and worker turns.
 // Deliveries are the pages a request carries that commit only after its
 // response succeeds, so a failed request shows them again.
@@ -132,6 +138,7 @@ type AssemblyDeps struct {
 	Prompts                 prompts.PromptTemplateEngine
 	Injects                 *prompts.InjectRenderer
 	WorkspaceRoots          WorkspaceRootsLoader
+	ProjectDatabases        func(context.Context, string, string, []map[string]any) []map[string]any
 	ProjectOverlayRootPaths ProjectOverlayRootPaths
 	SessionView             SessionView
 	AgentsMD                AgentsMD
@@ -159,8 +166,7 @@ type AssemblyDeps struct {
 	// with compaction. Unwired, they read the supplied history.
 	ReadMessageWindow     inject.MessageWindowReader
 	Selection             SelectionSource
-	SkillPreload          func(sessionID string) *turnload.SkillPreload
-	SkillPointer          func(sessionID string) *turnload.SkillRank
+	Skills                SkillSource
 	ModelVision           func(context.Context, *api.Session) bool
 	ImplementSessionState func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
 	ExecutionModes        *surface.ExecutionModeStateStore

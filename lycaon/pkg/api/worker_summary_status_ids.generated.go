@@ -63,21 +63,6 @@ func WorkerSummaryStatusJobFinalValues() []WorkerSummaryStatus {
 	return []WorkerSummaryStatus{WorkerSummaryStatusComplete, WorkerSummaryStatusPartial, WorkerSummaryStatusFailed, WorkerSummaryStatusCanceled, WorkerSummaryStatusOpen}
 }
 
-// IsReactable reports whether the value is in the reactable group: A result in
-// this state wakes the coordinator.
-func (v WorkerSummaryStatus) IsReactable() bool {
-	switch v {
-	case WorkerSummaryStatusComplete, WorkerSummaryStatusPartial, WorkerSummaryStatusFailed, WorkerSummaryStatusOpen, WorkerSummaryStatusNeedsDecision:
-		return true
-	}
-	return false
-}
-
-// WorkerSummaryStatusReactableValues returns the reactable group in vocab order.
-func WorkerSummaryStatusReactableValues() []WorkerSummaryStatus {
-	return []WorkerSummaryStatus{WorkerSummaryStatusComplete, WorkerSummaryStatusPartial, WorkerSummaryStatusFailed, WorkerSummaryStatusOpen, WorkerSummaryStatusNeedsDecision}
-}
-
 // IsResumable reports whether the value is in the resumable group: The worker
 // can continue, so its envelope stays open.
 func (v WorkerSummaryStatus) IsResumable() bool {

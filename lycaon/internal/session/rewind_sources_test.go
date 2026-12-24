@@ -207,11 +207,12 @@ func TestSourceRewindResolvesEachRootAndRenamedFile(t *testing.T) {
 }
 
 type stubProjectWorkerLister struct {
+	unboundWorkerTasks
 	tasks []api.WorkerTask
 }
 
-func (*stubProjectWorkerLister) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
-	return nil, nil
+func (s *stubProjectWorkerLister) ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
+	return s.ListBySession(ctx, projectID, parentSessionID, api.WorkerStatusComplete)
 }
 
 func (s *stubProjectWorkerLister) ListBySession(_ context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
@@ -285,7 +286,7 @@ func TestRootDependentsInFlightWorkerAndBusySession(t *testing.T) {
 		WorkspacePath:   dir,
 		AgentType:       "implementer",
 		Status:          api.WorkerStatusRunning,
-	}}}, nil)
+	}}}, nil, nil, nil)
 
 	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, p.ID)
 	testutil.FailErr(t, "create session", err)

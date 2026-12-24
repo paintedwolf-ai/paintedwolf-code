@@ -40,7 +40,6 @@ type Coordinator struct {
 	mountsDir      string
 	interruptedDir string
 	retentionDir   string
-	landingsDir    string
 	inventoryPath  string
 	mu             sync.Mutex
 	// identityMu serializes read-modify-write of a mount identity, since commands start concurrently.
@@ -62,10 +61,9 @@ func NewCoordinator(cfg CoordinatorConfig) (*Coordinator, error) {
 		mountsDir:      filepath.Join(cfg.RootDir, "mounts"),
 		interruptedDir: filepath.Join(cfg.RootDir, "interrupted"),
 		retentionDir:   filepath.Join(cfg.RootDir, "retention"),
-		landingsDir:    filepath.Join(cfg.RootDir, "landings"),
 		inventoryPath:  filepath.Join(cfg.RootDir, "inventory.json"),
 	}
-	for _, d := range []string{c.cfg.RootDir, c.journalsDir, c.mountsDir, c.interruptedDir, c.retentionDir, c.landingsDir} {
+	for _, d := range []string{c.cfg.RootDir, c.journalsDir, c.mountsDir, c.interruptedDir, c.retentionDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, fmt.Errorf("recovery: mkdir %s: %w", d, err)
 		}

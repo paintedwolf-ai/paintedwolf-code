@@ -13,11 +13,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func newMatrixQueue(t *testing.T) *worker.SQLQueue {
+func newMatrixQueue(t *testing.T) (*worker.SQLQueue, *worker.TaskReads) {
 	database := testdbfixture.Open(t, "matrix.db")
 	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
 	testdbseed.InsertSession(t, database, "child-1", testdbseed.DefaultProjectID)
-	return worker.NewSQLServices(database, 1).Queue
+	services := worker.NewSQLServices(database, 1)
+	return services.Queue, services.Tasks
 }
 
 var matrixClaim = worker.ClaimRequest{ClaimedBy: "fixture", ExecutionTarget: api.ExecutionTargetLocal}
@@ -77,23 +78,14 @@ var queueStatusTransitions = map[string]queueStatusTransition{
 }
 
 var queueMethodsWithoutStatusWrites = map[string]string{
-	"WithTaskAdmission":               "admission gate around a caller's transition",
-	"Enqueue":                         "creates a new job",
-	"PrepareEnqueue":                  "fills fields before a job exists",
-	"PublishEnqueued":                 "publishes an event for an existing row",
-	"List":                            "read",
-	"ListSessionPage":                 "read",
-	"ListBySession":                   "read",
-	"ListByWorkflowRunID":             "read",
-	"ListCancellationRequestsByRunID": "read",
-	"ListByWorkspacePath":             "read",
-	"Get":                             "read",
-	"GetLatestByChildSessionID":       "read",
-	"SetChildSessionID":               "binds the child session only",
-	"PublishWorkerProgress":           "progress snapshot only",
-	"RenewClaim":                      "extends a running lease only",
-	"ListPendingOutcomes":             "read",
-	"MarkOutcomeDelivered":            "delivery ledger only",
+	"WithTaskAdmission":     "admission gate around a caller's transition",
+	"Enqueue":               "creates a new job",
+	"PrepareEnqueue":        "fills fields before a job exists",
+	"PublishEnqueued":       "publishes an event for an existing row",
+	"SetChildSessionID":     "binds the child session only",
+	"PublishWorkerProgress": "progress snapshot only",
+	"RenewClaim":            "extends a running lease only",
+	"MarkOutcomeDelivered":  "delivery ledger only",
 }
 
 func TestQueueStatusTransitionsCoverWorkerQueue(t *testing.T) {
@@ -119,10 +111,10 @@ func TestQueueStatusTransitionsCoverWorkerQueue(t *testing.T) {
 }
 
 // seedTaskWithStatus brings one job into status through queue transitions.
-func seedTaskWithStatus(t *testing.T, status api.WorkerStatus) (worker.WorkerQueue, string) {
+func seedTaskWithStatus(t *testing.T, status api.WorkerStatus) (worker.WorkerQueue, worker.WorkerTasks, string) {
 	t.Helper()
 	ctx := t.Context()
-	queue := newMatrixQueue(t)
+	queue, tasks := newMatrixQueue(t)
 	jobID, err := queue.Enqueue(ctx, api.WorkerTask{
 		ParentSessionID: "parent-1",
 		ProjectID:       testdbseed.DefaultProjectID,
@@ -165,15 +157,15 @@ func seedTaskWithStatus(t *testing.T, status api.WorkerStatus) (worker.WorkerQue
 	default:
 		t.Fatalf("no seeding path for worker status %s", status)
 	}
-	if task := matrixTask(t, queue, jobID); task.Status != status {
+	if task := matrixTask(t, tasks, jobID); task.Status != status {
 		t.Fatalf("seeded status=%s want %s", task.Status, status)
 	}
-	return queue, jobID
+	return queue, tasks, jobID
 }
 
-func matrixTask(t *testing.T, queue worker.WorkerQueue, jobID string) *api.WorkerTask {
+func matrixTask(t *testing.T, tasks worker.WorkerTasks, jobID string) *api.WorkerTask {
 	t.Helper()
-	task, ok := queue.Get(jobID)
+	task, ok := tasks.Get(jobID)
 	if !ok || task == nil {
 		t.Fatalf("task %s not found", jobID)
 	}
@@ -188,12 +180,12 @@ func TestTerminalWorkerStatusesRejectEveryTransition(t *testing.T) {
 		}
 		for method, transition := range queueStatusTransitions {
 			t.Run(string(status)+"/"+method, func(t *testing.T) {
-				queue, jobID := seedTaskWithStatus(t, status)
-				won, _ := transition(t.Context(), queue, jobID, matrixTask(t, queue, jobID))
+				queue, tasks, jobID := seedTaskWithStatus(t, status)
+				won, _ := transition(t.Context(), queue, jobID, matrixTask(t, tasks, jobID))
 				if won {
 					t.Fatalf("%s won on terminal status %s", method, status)
 				}
-				if got := matrixTask(t, queue, jobID).Status; got != status {
+				if got := matrixTask(t, tasks, jobID).Status; got != status {
 					t.Fatalf("%s moved terminal status %s to %s", method, status, got)
 				}
 			})
@@ -209,13 +201,13 @@ func TestNonTerminalWorkerStatusesCancel(t *testing.T) {
 			continue
 		}
 		t.Run(string(status), func(t *testing.T) {
-			queue, jobID := seedTaskWithStatus(t, status)
+			queue, tasks, jobID := seedTaskWithStatus(t, status)
 			won, err := queue.CancelTransition(t.Context(), jobID, &api.WorkerResult{Status: "canceled"})
 			testutil.FailErr(t, "cancel", err)
 			if !won {
 				t.Fatalf("cancel transition lost on non-terminal status %s", status)
 			}
-			if got := matrixTask(t, queue, jobID).Status; got != api.WorkerStatusCanceled {
+			if got := matrixTask(t, tasks, jobID).Status; got != api.WorkerStatusCanceled {
 				t.Fatalf("cancel left %s at %s", status, got)
 			}
 			wonAgain, err := queue.CancelTransition(t.Context(), jobID, &api.WorkerResult{Status: "canceled"})
@@ -255,7 +247,7 @@ func TestCompleteSettlesOnlyADeclaredResultStatus(t *testing.T) {
 		for _, summary := range []string{"", "The worker wrote text."} {
 			t.Run(status+"/"+summary, func(t *testing.T) {
 				project := testdbseed.DefaultProjectID
-				queue := newMatrixQueue(t)
+				queue, tasks := newMatrixQueue(t)
 				id, err := queue.EnqueueWithProjectID(t.Context(), project, api.WorkerTask{
 					ParentSessionID: "parent-1", ProjectID: project, AgentType: "implementer",
 					Prompt: "work", Brief: "work", ExecutionTarget: api.ExecutionTargetLocal,
@@ -284,7 +276,7 @@ func TestCompleteSettlesOnlyADeclaredResultStatus(t *testing.T) {
 				if !committed {
 					t.Fatal("completion did not commit")
 				}
-				job, found := queue.Get(id)
+				job, found := tasks.Get(id)
 				if !found || job.Status != api.WorkerStatusComplete || job.Result == nil {
 					t.Fatalf("settled job = %+v", job)
 				}

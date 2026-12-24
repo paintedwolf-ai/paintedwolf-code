@@ -62,6 +62,7 @@ type RestorableVersion struct {
 	ID, FileID, ProjectID, RootID, Path, SHA256 string
 	State                                       api.SourceVersionState
 	Content                                     []byte
+	BranchID                                    sourcebranch.ID
 }
 
 // Text decodes a retained text state.
@@ -89,7 +90,8 @@ func (s *History) ReadRestorableVersion(
 	}
 	out := RestorableVersion{
 		ID: row.ID, FileID: row.FileID, ProjectID: row.ProjectID,
-		RootID: row.RootID, Path: row.Path, State: api.SourceVersionState(row.State),
+		BranchID: sourcebranch.ID(row.BranchID),
+		RootID:   row.RootID, Path: row.Path, State: api.SourceVersionState(row.State),
 		SHA256: row.ContentSha256,
 	}
 	if out.State == api.SourceVersionStateAbsent {

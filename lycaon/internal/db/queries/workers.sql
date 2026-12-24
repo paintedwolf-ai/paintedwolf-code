@@ -317,43 +317,21 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator
 FROM workers WHERE child_session_id = ?;
 
--- name: ListWorkerAncestorPendingJobs :many
--- The earlier rounds of the worker that ran this job whose changes are still
--- pending. A worker's lane carries every undisposed earlier result into its
--- later rounds, so landing a later round lands these with it.
-SELECT prior.job_id
-FROM worker_rounds r
-JOIN worker_rounds prior ON prior.worker_id = r.worker_id AND prior.ordinal < r.ordinal
-JOIN worker_results res ON res.worker_job_id = prior.job_id
-JOIN worker_jobs j ON j.id = prior.job_id
-LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
-WHERE r.job_id = ?
-  AND j.merge_status = 'pending'
-  AND COALESCE(d.change_state, '') IN (
-      -- codegen:ChangeState.unsettled:start
-      '', 'shelved'
-      -- codegen:ChangeState.unsettled:end
-  )
-ORDER BY prior.ordinal;
-
--- name: ListWorkerLaterPendingJobs :many
--- The later rounds of the worker that ran this job whose changes are still
--- pending. Their lanes carried this job's changes, so rejecting it rejects
--- these with it.
-SELECT later.job_id
-FROM worker_rounds r
-JOIN worker_rounds later ON later.worker_id = r.worker_id AND later.ordinal > r.ordinal
-JOIN worker_results res ON res.worker_job_id = later.job_id
-JOIN worker_jobs j ON j.id = later.job_id
-LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
-WHERE r.job_id = ?
-  AND j.merge_status = 'pending'
-  AND COALESCE(d.change_state, '') IN (
-      -- codegen:ChangeState.unsettled:start
-      '', 'shelved'
-      -- codegen:ChangeState.unsettled:end
-  )
-ORDER BY later.ordinal;
+-- name: ListSessionWriteResults :many
+-- The jobs of one chat that hold changes or may, with the checkpoint each
+-- settled round holds.
+SELECT j.id, CAST(COALESCE(j.merge_status, '') AS TEXT) AS merge_status,
+       CAST(COALESCE(j.workspace_relpath, '') AS TEXT) AS workspace_relpath,
+       CAST(COALESCE(j.workspace_overlay_id, '') AS TEXT) AS workspace_overlay_id,
+       CAST(COALESCE(r.worker_id, '') AS TEXT) AS worker_id,
+       CAST(COALESCE(r.checkpoint_id, '') AS TEXT) AS checkpoint_id,
+       CAST(r.settled_at IS NOT NULL AS INTEGER) AS round_settled
+FROM worker_jobs j
+LEFT JOIN worker_rounds r ON r.job_id = j.id
+WHERE COALESCE(j.parent_session_id, '') = CAST(sqlc.arg(session_id) AS TEXT)
+  AND j.project_id = sqlc.arg(project_id)
+  AND (COALESCE(j.merge_status, '') != '' OR json_extract(NULLIF(j.scope_json, ''), '$.mode') = 'write')
+ORDER BY j.created_at, j.id;
 
 -- name: CountWorkerLaterUnsettledRounds :one
 SELECT COUNT(*) FROM worker_rounds r
@@ -499,6 +477,18 @@ LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
 WHERE r.worker_id = sqlc.arg(worker_id) AND r.ordinal < sqlc.arg(before_ordinal)
   AND r.settled_at IS NOT NULL AND r.checkpoint_id != ''
 ORDER BY r.ordinal DESC LIMIT 1;
+
+-- name: GetWorkerStartBase :one
+-- The job whose result a worker was asked to start on, and when it was rejected.
+SELECT CAST(json_extract(NULLIF(j.scope_json, ''), '$.base_overlay_id') AS TEXT) AS job_id,
+       CAST(COALESCE(d.changed_at, '') AS TEXT) AS rejected_at
+FROM worker_rounds r
+JOIN worker_jobs j ON j.id = r.job_id
+LEFT JOIN worker_results res ON res.worker_job_id = json_extract(NULLIF(j.scope_json, ''), '$.base_overlay_id')
+LEFT JOIN worker_result_dispositions d ON d.result_id = res.id AND d.change_state = 'rejected'
+WHERE r.worker_id = sqlc.arg(worker_id)
+  AND COALESCE(json_extract(NULLIF(j.scope_json, ''), '$.base_overlay_id'), '') != ''
+ORDER BY r.ordinal LIMIT 1;
 
 -- name: ListRecentSettledWorkerResultIDsBefore :many
 SELECT res.id

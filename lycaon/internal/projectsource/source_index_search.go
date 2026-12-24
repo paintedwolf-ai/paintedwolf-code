@@ -175,7 +175,7 @@ func (s *sourceIndexSearch) scan(ctx context.Context, root sourceIndexReader, qu
 	}
 	after := ""
 	for {
-		paths, err := root.reader.MatchingFilePathsPage(ctx, sourceFileScope, query, match, after, sourcecatalog.TreeFilePageLimit)
+		paths, err := root.reader.TierPathCandidatesPage(ctx, sourceFileScope, query, match, after, sourcecatalog.TreeFilePageLimit)
 		if err != nil || len(paths) == 0 {
 			return err
 		}

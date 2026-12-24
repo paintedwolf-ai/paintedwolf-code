@@ -33,6 +33,7 @@ const (
 type WorkerToolDeps struct {
 	Ops              *workerops.Service
 	Queue            WorkerQueue
+	Tasks            WorkerTasks
 	Workers          WorkersConfig
 	Plan             *workerplan.Service
 	BindWorkflowTask func(context.Context, tools.ToolContext, string, *api.WorkerTask) error
@@ -42,8 +43,8 @@ type WorkerToolDeps struct {
 // RegisterWorkerTools registers instruct_worker, shelve_overlay and
 // worker_history.
 func RegisterWorkerTools(reg *tools.DefaultRegistry, deps WorkerToolDeps) error {
-	if reg == nil || deps.Ops == nil || deps.Queue == nil || deps.Plan == nil || deps.ComposePrompt == nil {
-		return fmt.Errorf("registry, worker operations, queue, plan and compose prompt required")
+	if reg == nil || deps.Ops == nil || deps.Queue == nil || deps.Tasks == nil || deps.Plan == nil || deps.ComposePrompt == nil {
+		return fmt.Errorf("registry, worker operations, queue, tasks, plan and compose prompt required")
 	}
 	for name, h := range map[string]tools.ToolHandler{
 		InstructWorkerTool: instructWorkerHandler(deps),
@@ -157,10 +158,9 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		scope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
 		// The paths a worker was scoped to carry over while its mode holds.
 		taskScope := &api.TaskScope{Mode: api.TaskScopeMode(mode)}
-		if prior, ok := deps.Queue.GetLatestByChildSessionID(ctx, w.ChildSessionID); ok && prior.EffectiveScope().Mode == taskScope.Mode {
+		if prior, ok := deps.Tasks.GetLatestByChildSessionID(ctx, w.ChildSessionID); ok && prior.EffectiveScope().Mode == taskScope.Mode {
 			priorScope := prior.EffectiveScope()
 			taskScope.Paths = append([]string(nil), priorScope.Paths...)
-			taskScope.BaseOverlayID = priorScope.BaseOverlayID
 		} else if len(w.Files) > 0 && taskScope.Mode == api.TaskScopeMode(w.ScopeMode) {
 			taskScope.Paths = append([]string(nil), w.Files...)
 		}
@@ -261,6 +261,38 @@ func shelveOverlayHandler(deps WorkerToolDeps) tools.ToolHandler {
 	}
 }
 
+type workerHistoryRound struct {
+	Round     int64  `json:"round"`
+	Settled   bool   `json:"settled"`
+	OverlayID string `json:"overlay_id,omitempty"`
+	Changed   *bool  `json:"changed,omitempty"`
+	// Operations is what the result still admits; an empty list admits nothing.
+	Operations []string `json:"operations,omitzero"`
+}
+
+type workerHistoryMessage struct {
+	Seq        int64                    `json:"seq"`
+	From       string                   `json:"from"`
+	Round      int64                    `json:"round"`
+	Text       string                   `json:"text"`
+	NeedsReply bool                     `json:"needs_reply,omitempty"`
+	ReplyState workerrecords.ReplyState `json:"reply_state,omitempty"`
+	ReplyTo    []int64                  `json:"reply_to,omitempty"`
+}
+
+type workerHistoryResult struct {
+	Worker      string                 `json:"worker"`
+	AgentType   string                 `json:"agent_type"`
+	ScopeMode   string                 `json:"scope_mode"`
+	State       workerstate.State      `json:"state"`
+	Reason      workerstate.Reason     `json:"reason,omitempty"`
+	Brief       string                 `json:"brief"`
+	Rounds      []workerHistoryRound   `json:"rounds"`
+	Messages    []workerHistoryMessage `json:"messages"`
+	Before      int64                  `json:"before,omitempty"`
+	BeforeRound int64                  `json:"before_round,omitempty"`
+}
+
 func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		name := strings.TrimSpace(stringArg(args["worker"]))
@@ -285,42 +317,44 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 		if err != nil {
 			return "", ToolRejectFromError(WorkerHistoryTool, name, "", err)
 		}
-		rounds := make([]map[string]any, 0, len(page.Rounds))
+		rounds := make([]workerHistoryRound, 0, len(page.Rounds))
 		for _, r := range page.Rounds {
-			row := map[string]any{"round": r.Ordinal, "settled": r.SettledAt != ""}
+			row := workerHistoryRound{Round: r.Ordinal, Settled: r.SettledAt != ""}
 			if r.ResultID != "" {
-				row["overlay_id"] = r.ResultID
-				row["changed"] = r.CheckpointID != ""
-				row["operations"] = admittedOps(page.ResultOps[r.ResultID])
+				changed := r.CheckpointID != ""
+				row.OverlayID = r.ResultID
+				row.Changed = &changed
+				row.Operations = admittedOps(page.ResultOps[r.ResultID])
 			}
 			rounds = append(rounds, row)
 		}
-		messages := make([]map[string]any, 0, len(page.Messages))
+		messages := make([]workerHistoryMessage, 0, len(page.Messages))
 		for _, m := range page.Messages {
-			row := map[string]any{"seq": m.Seq, "from": m.SenderRole, "round": m.RoundOrdinal, "text": m.Body}
+			row := workerHistoryMessage{Seq: m.Seq, From: string(m.SenderRole), Round: m.RoundOrdinal, Text: m.Body}
 			if m.NeedsReply {
-				row["needs_reply"] = true
+				row.NeedsReply = true
 			}
-			if m.ReplyState != "" {
-				row["reply_state"] = m.ReplyState
-			}
-			if len(m.ReplyTo) > 0 {
-				row["reply_to"] = m.ReplyTo
-			}
+			row.ReplyState = m.ReplyState
+			row.ReplyTo = m.ReplyTo
 			messages = append(messages, row)
 		}
-		out := map[string]any{
-			"worker": page.Worker.Name, "agent_type": page.Worker.AgentType, "scope_mode": page.Worker.ScopeMode,
-			"state": page.State.State, "brief": page.Worker.Charter.Goal, "rounds": rounds, "messages": messages,
+		out := workerHistoryResult{
+			Worker:    page.Worker.Name,
+			AgentType: page.Worker.AgentType,
+			ScopeMode: page.Worker.ScopeMode,
+			State:     page.State.State,
+			Brief:     page.Worker.Charter.Goal,
+			Rounds:    rounds,
+			Messages:  messages,
 		}
 		if page.State.Reason != workerstate.ReasonNone {
-			out["reason"] = page.State.Reason
+			out.Reason = page.State.Reason
 		}
 		if page.Before > 0 {
-			out["before"] = page.Before
+			out.Before = page.Before
 		}
 		if page.BeforeRound > 0 {
-			out["before_round"] = page.BeforeRound
+			out.BeforeRound = page.BeforeRound
 		}
 		raw, err := json.Marshal(out)
 		return string(raw), err

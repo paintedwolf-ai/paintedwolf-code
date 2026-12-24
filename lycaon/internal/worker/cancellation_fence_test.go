@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -44,7 +46,7 @@ func TestCancellationFencesOutcomesBeforeRuntimeJoin(t *testing.T) {
 	id := enqueueCancellationWorker(t, q)
 	task := claimCancellationWorker(t, q)
 	callback := func(ctx context.Context, jobID string) error {
-		got, _ := q.Get(jobID)
+		got, _ := q.reads.Get(jobID)
 		if got.Status != api.WorkerStatusRunning || got.Result != nil {
 			t.Fatalf("settled before runtime exit: %+v", got)
 		}
@@ -72,14 +74,14 @@ func TestCancellationFencesOutcomesBeforeRuntimeJoin(t *testing.T) {
 	result := &api.WorkerResult{Status: "canceled", Summary: "Stopped by the user"}
 	testutil.FailErr(t, "cancel worker", q.Cancel(t.Context(), id, result))
 	testutil.FailErr(t, "repeat cancellation settlement", q.FinishCanceled(t.Context(), id, &api.WorkerResult{Status: "canceled", Summary: "Duplicate settlement"}))
-	got, _ := q.Get(id)
+	got, _ := q.reads.Get(id)
 	if got.Status != api.WorkerStatusCanceled || got.Attempt != 1 || got.Error != "" || got.Failure != nil || got.Result.Summary != result.Summary {
 		t.Fatalf("canceled worker: %+v", got)
 	}
 
 	var results, attempts int
-	testutil.FailErr(t, "count terminal results", q.db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM worker_results WHERE worker_job_id = ?", id).Scan(&results))
-	testutil.FailErr(t, "count canceled attempts", q.db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM worker_attempts WHERE worker_job_id = ? AND status = 'canceled'", id).Scan(&attempts))
+	testutil.FailErr(t, "count terminal results", q.store.db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM worker_results WHERE worker_job_id = ?", id).Scan(&results))
+	testutil.FailErr(t, "count canceled attempts", q.store.db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM worker_attempts WHERE worker_job_id = ? AND status = 'canceled'", id).Scan(&attempts))
 	if results != 1 || attempts != 1 {
 		t.Fatalf("results=%d canceled attempts=%d", results, attempts)
 	}
@@ -113,16 +115,16 @@ func TestBatchStopFencesEveryWorkerBeforeJoining(t *testing.T) {
 			})
 			var err error
 			if scope == "session" {
-				err = (&CancelService{Queue: q}).AbortAllWorkers(t.Context(), "parent", testdbseed.DefaultProjectID, "stopped")
+				err = (&CancelService{Queue: q, Tasks: q.reads}).AbortAllWorkers(t.Context(), "parent", testdbseed.DefaultProjectID, "stopped")
 			} else {
-				err = (&RunStopService{Queue: q}).CancelWorkersByRunID(t.Context(), "run", "stopped")
+				err = (&RunStopService{Queue: q, Tasks: q.reads}).CancelWorkersByRunID(t.Context(), "run", "stopped")
 			}
 			testutil.FailErr(t, "stop batch", err)
 			if joins != 2 {
 				t.Fatalf("joined %d workers, want 2", joins)
 			}
 			for _, task := range claims {
-				got, _ := q.Get(task.ID)
+				got, _ := q.reads.Get(task.ID)
 				if got.Status != api.WorkerStatusCanceled || got.Attempt != 1 {
 					t.Fatalf("batch worker: %+v", got)
 				}
@@ -140,7 +142,7 @@ func TestSessionStopFencesWorkerAdmissionAndSettlement(t *testing.T) {
 	if _, err := q.ClaimNext(t.Context(), ClaimRequest{}); !errors.Is(err, lifecycle.ErrStopping) {
 		t.Fatalf("claim during stop: %v", err)
 	}
-	got, _ := q.Get(id)
+	got, _ := q.reads.Get(id)
 	if got.Attempt != 0 {
 		t.Fatalf("stop created attempt: %+v", got)
 	}
@@ -190,11 +192,11 @@ func TestCancellationIntentSurvivesInterruptedRuntimeCleanup(t *testing.T) {
 				expireCancellationClaim(t, q, id)
 			}
 
-			q = NewSQLServices(q.db, 1).Queue
+			q = NewSQLServices(q.store.db, 1).Queue
 
 			recovered, err := q.RecoverExpiredClaims(t.Context())
 			testutil.FailErr(t, "recover cancellation", err)
-			got, _ := q.Get(id)
+			got, _ := q.reads.Get(id)
 			if len(recovered) != 1 || got.Status != api.WorkerStatusCanceled || got.Result == nil || got.Result.ChangeReport == nil {
 				t.Fatalf("recovery=%+v task=%+v", recovered, got)
 			}
@@ -224,7 +226,7 @@ func TestLeaseRecoveryHonorsSessionStop(t *testing.T) {
 			q.SetSessionAdmission(func(context.Context, string, func() error) error { return lifecycle.ErrStopping })
 			recovered, err := q.RecoverExpiredClaims(t.Context())
 			testutil.FailErr(t, "recover lease during stop", err)
-			got, _ := q.Get(id)
+			got, _ := q.reads.Get(id)
 			if len(recovered) != 1 || got.Status != api.WorkerStatusCanceled || got.Attempt != attempt || got.Error != "" {
 				t.Fatalf("stopped lease recovery=%+v task=%+v", recovered, got)
 			}
@@ -261,9 +263,9 @@ func TestPollerCancellationOutranksProviderOutcome(t *testing.T) {
 			if errors.Is(runErr, lifecycle.ErrStopping) {
 				executor.cancel = nil
 			}
-			poller := NewLocalWorkerPoller(q, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
+			poller := NewLocalWorkerPoller(q, q.reads, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
 			poller.execute(ctx, task)
-			got, _ := q.Get(id)
+			got, _ := q.reads.Get(id)
 			if got.Status != api.WorkerStatusCanceled || got.Attempt != 1 {
 				t.Fatalf("canceled outcome: %+v", got)
 			}
@@ -312,7 +314,7 @@ func TestStopFailureRetainsCancellationIntent(t *testing.T) {
 	if err := q.Cancel(t.Context(), id, nil); !errors.Is(err, cleanupErr) {
 		t.Fatalf("stop error=%v", err)
 	}
-	got, _ := q.Get(id)
+	got, _ := q.reads.Get(id)
 	if got.Status != api.WorkerStatusRunning || got.Result != nil {
 		t.Fatalf("failed join settled worker: %+v", got)
 	}
@@ -325,7 +327,7 @@ func TestStopFailureRetainsCancellationIntent(t *testing.T) {
 	if _, err := q.RecoverExpiredClaims(t.Context()); !errors.Is(err, cleanupErr) {
 		t.Fatalf("recovery skipped surviving runtime: %v", err)
 	}
-	got, _ = q.Get(id)
+	got, _ = q.reads.Get(id)
 	if got.Status != api.WorkerStatusRunning || got.Result != nil {
 		t.Fatalf("failed recovery join settled worker: %+v", got)
 	}
@@ -342,7 +344,7 @@ func expireCancellationClaim(t *testing.T, q *SQLQueue, id string) {
 	t.Helper()
 	past := time.Now().Add(-time.Minute).UTC()
 
-	_, err := q.db.ExecContext(t.Context(), "UPDATE worker_jobs SET lease_expires_at = ? WHERE id = ?", past.Format(time.RFC3339Nano), id)
+	_, err := q.store.db.ExecContext(t.Context(), "UPDATE worker_jobs SET lease_expires_at = ? WHERE id = ?", past.Format(time.RFC3339Nano), id)
 	testutil.FailErr(t, "expire cancellation claim", err)
 }
 
@@ -354,7 +356,7 @@ func TestCancellationReportObservesDrainedRuntime(t *testing.T) {
 	joined := false
 	observed := false
 	q.SetRunningCancel(func(context.Context, string) error { joined = true; return nil })
-	service := &CancelService{Queue: q, Reports: ChangeReportDeps{Messages: func(context.Context, string) ([]api.Message, error) {
+	service := &CancelService{Queue: q, Tasks: q.reads, Reports: ChangeReportDeps{Messages: func(context.Context, string) ([]api.Message, error) {
 		if !joined {
 			t.Error("cancellation report observed before runtime exit")
 		}
@@ -382,12 +384,12 @@ func TestSelfCancellationReleasesChildBoundDuringExecution(t *testing.T) {
 		observed = true
 		return nil, nil
 	}})
-	poller := NewLocalWorkerPoller(q, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(q, q.reads, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	poller.settleCancellation(t.Context(), task, nil)
 	if executor.stopped != "new-child" {
 		t.Fatalf("released child=%q", executor.stopped)
 	}
-	got, _ := q.Get(id)
+	got, _ := q.reads.Get(id)
 	if !observed || got.Result == nil || got.Result.ChangeReport == nil {
 		t.Fatalf("self cancellation lost observations: %+v", got)
 	}
@@ -427,4 +429,102 @@ func TestCancellationFencesRetainDeadlinesAndSeparateReleaseTimeouts(t *testing.
 	if !isWorkerReleaseTimeout(expired, errWorkerReleaseTimeout) {
 		t.Fatal("physical release timeout lost deferred settlement")
 	}
+}
+
+func TestInvestigationAssignmentTransaction(t *testing.T) {
+	ctx := t.Context()
+	q := newTestQueue(t, 1, testdbseed.DefaultProjectID, "manager", "reviewer", "next")
+	enqueue := func() api.WorkerTask {
+		t.Helper()
+		id, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "manager", AgentType: "implementer", Brief: "review", Prompt: "review", ExecutionTarget: api.ExecutionTargetLocal})
+		testutil.FailErr(t, "q.EnqueueWithProjectID failed", err)
+		_, err = q.ClaimNext(ctx, ClaimRequest{ClaimedBy: "runner", ExecutionTarget: api.ExecutionTargetLocal})
+		testutil.FailErr(t, "q.ClaimNext failed", err)
+		if err = q.SetChildSessionID(ctx, id, "reviewer"); err != nil {
+			testutil.FailErr(t, "q.SetChildSessionID failed", err)
+		}
+		task, ok, err := q.reads.ReadTask(ctx, id)
+		if err != nil || !ok || task.ClaimToken == "" || task.Attempt < 1 {
+			t.Fatalf("missing assignment %v", err)
+		}
+		return *task
+	}
+	current := enqueue()
+	require := func(task api.WorkerTask, result string, want bool) {
+		t.Helper()
+		published := false
+		err := q.store.guardInvestigation(ctx, task, result, func() error { published = true; return nil })
+		if published != want || (err == nil) != want {
+			t.Fatalf("attempt=%d state=%v published=%v error=%v", task.Attempt, task.Status, published, err)
+		}
+	}
+	require(current, "", true)
+	stale := current
+	stale.Attempt++
+	require(stale, "", false)
+	stale = current
+	stale.ClaimToken = "retired"
+	require(stale, "", false)
+	// Changing the child while a handoff is being reviewed invalidates it.
+	if err := q.SetChildSessionID(ctx, current.ID, "next"); err != nil {
+		testutil.FailErr(t, "q.SetChildSessionID failed", err)
+	}
+	require(current, "", false)
+	if err := q.SetChildSessionID(ctx, current.ID, "reviewer"); err != nil {
+		testutil.FailErr(t, "q.SetChildSessionID failed", err)
+	}
+	// A concurrent completion must see the original claim unmodified and
+	// cannot settle it until the publication owner releases the store writer.
+	entered, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	publisher, interrupt := context.WithCancel(ctx)
+	defer interrupt()
+	stats := q.store.db.(*db.Store)
+	waited := stats.Stats().Writer.WaitCount
+	go func() {
+		done <- q.store.guardInvestigation(publisher, current, "", func() error { close(entered); <-release; return nil })
+	}()
+	<-entered
+	stop, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := q.store.guardInvestigation(stop, current, "", func() error { t.Fatal("canceled publish"); return nil }); err == nil {
+		t.Fatal("cancellation")
+	}
+	interrupt()
+	turnover := make(chan error, 1)
+	go func() { turnover <- q.SetChildSessionID(ctx, current.ID, "next") }()
+	for stats.Stats().Writer.WaitCount == waited {
+		select {
+		case err := <-turnover:
+			close(release)
+			t.Fatal("assignment changed under publication", err)
+		default:
+			runtime.Gosched()
+		}
+	}
+	if stats.Stats().Writer.InUse != 1 {
+		close(release)
+		t.Fatal("writer released before publication")
+	}
+	close(release)
+	testutil.FailErr(t, "publish investigation", <-done)
+	testutil.FailErr(t, "replace investigator", <-turnover)
+	require(current, "", false)
+	if err := q.SetChildSessionID(ctx, current.ID, "reviewer"); err != nil {
+		testutil.FailErr(t, "q.SetChildSessionID failed", err)
+	}
+	if ok, err := q.Complete(ctx, &current, api.WorkerResult{Status: "complete"}); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	require(current, "", false)
+	current.Status = api.WorkerStatusComplete
+	var result string
+	if err := q.store.db.QueryRowContext(ctx, "SELECT id FROM worker_results WHERE worker_job_id=?", current.ID).Scan(&result); err != nil {
+		testutil.FailErr(t, "q.db.QueryRowContext failed", err)
+	}
+	require(current, result, true)
+	require(current, "foreign", false)
+	stale = current
+	stale.Attempt++
+	require(stale, result, false)
 }

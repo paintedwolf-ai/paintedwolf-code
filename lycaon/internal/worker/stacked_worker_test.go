@@ -45,7 +45,7 @@ func (f *layeredWorkerFixture) completeWithChange(t *testing.T, task *api.Worker
 	if won, err := f.queue.Complete(t.Context(), task, api.WorkerResult{Status: "complete"}); err != nil || !won {
 		t.Fatalf("Complete: won=%v err=%v", won, err)
 	}
-	completed, ok := f.queue.Get(task.ID)
+	completed, ok := f.queue.reads.Get(task.ID)
 	if !ok || completed.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("completed worker is not pending: %+v", completed)
 	}
@@ -58,7 +58,7 @@ func (f *layeredWorkerFixture) claimChild(t *testing.T, baseID string) *api.Work
 	testutil.FailErr(t, "claim next stacked", err)
 	child, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), id)
 	testutil.FailErr(t, "claim stacked branch", err)
-	next, ok := f.queue.Get(id)
+	next, ok := f.queue.reads.Get(id)
 	if !ok {
 		t.Fatal("stacked job not found")
 	}
@@ -169,7 +169,7 @@ func TestStackedWorkerRefusesAParentWithNoImmutableResult(t *testing.T) {
 	if _, err := fixture.queue.Branches.ClaimWorkerBranch(t.Context(), id); !errors.Is(err, ErrWorkerBranchClaimFailed) {
 		t.Fatalf("claim over a running parent = %v", err)
 	}
-	if task, ok := fixture.queue.Get(id); !ok || task.WorkspaceRoot != "" {
+	if task, ok := fixture.queue.reads.Get(id); !ok || task.WorkspaceRoot != "" {
 		t.Fatalf("refused claim left a branch: %+v", task)
 	}
 }
@@ -227,7 +227,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 
 	hook := &stackedPromotionHook{}
 	dataDir := t.TempDir()
-	svc := &MergeService{Queue: fixture.queue, Branches: fixture.queue.Branches, Store: fixture.promotions, DataDir: dataDir, Workspace: fixture.manager, Scans: hook}
+	svc := &MergeService{Queue: fixture.queue.reads, Branches: fixture.queue.Branches, Store: fixture.promotions, DataDir: dataDir, Workspace: fixture.manager, Scans: hook}
 	coordinator, err := fixture.manager.CheckpointCoordinator()
 	testutil.FailErr(t, "coordinator", err)
 	assertOriginalTarget := func(t *testing.T) {
@@ -236,10 +236,8 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 		if _, err := os.Lstat(filepath.Join(fixture.source, "child.go")); !errors.Is(err, fs.ErrNotExist) {
 			t.Fatalf("failed promotion left child.go: %v", err)
 		}
-		for _, id := range []string{parentManifest.CheckpointID, childManifest.CheckpointID} {
-			if _, landed, err := coordinator.LoadLandingReceipt(id); err != nil || landed {
-				t.Fatalf("failed promotion left a landing for %s: landed=%v err=%v", id, landed, err)
-			}
+		if task, ok := fixture.queue.reads.Get(parent.ID); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+			t.Fatalf("failed promotion settled the parent: %+v", task)
 		}
 	}
 
@@ -250,7 +248,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 		t.Fatal("promotion ignored its commit failure")
 	}
 	assertOriginalTarget(t)
-	if task, ok := fixture.queue.Get(child.ID); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+	if task, ok := fixture.queue.reads.Get(child.ID); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("failed promotion left status %+v", task)
 	}
 	_, err = fixture.db.ExecContext(t.Context(), `DROP TRIGGER reject_stacked_completion`)
@@ -263,7 +261,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 	hook.crash = false
 	_, err = fixture.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, child.ID)
 	testutil.FailErr(t, "expire crashed lease", err)
-	restarted := &MergeService{Queue: fixture.queue, Branches: fixture.queue.Branches, Store: fixture.promotions, DataDir: dataDir, Workspace: fixture.manager, Scans: hook}
+	restarted := &MergeService{Queue: fixture.queue.reads, Branches: fixture.queue.Branches, Store: fixture.promotions, DataDir: dataDir, Workspace: fixture.manager, Scans: hook}
 	testutil.FailErr(t, "startup recovery", restarted.RecoverOrphanedMergeApplies(t.Context()))
 	assertOriginalTarget(t)
 
@@ -274,10 +272,8 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 	}
 	assertFileHolds(t, filepath.Join(fixture.source, "main.go"), "package parent\n")
 	assertFileHolds(t, filepath.Join(fixture.source, "child.go"), "package child\n")
-	for _, id := range []string{parentManifest.CheckpointID, childManifest.CheckpointID} {
-		if _, landed, err := coordinator.LoadLandingReceipt(id); err != nil || !landed {
-			t.Fatalf("no landing for %s: landed=%v err=%v", id, landed, err)
-		}
+	if task, ok := fixture.queue.reads.Get(parent.ID); !ok || task.MergeStatus != api.WorkerMergeStatusMerged {
+		t.Fatalf("the landing left the parent it carried: %+v", task)
 	}
 	claims, err := coordinator.ListClaims()
 	testutil.FailErr(t, "claims", err)

@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // Owners holds the shared operations behind curl. One value serves many
@@ -136,7 +137,7 @@ func (o *Owners) Prepare(program mutation.Program, request commandprogram.Operat
 	opts.unixSocket = socketOperand(program.Paths.Cwd().Abs, opts.unixSocket)
 	mode := transferMode(opts)
 	review := bound.Review(o.operation)
-	review.PathTargets = curlPathTargets(opts)
+	review.PathTargets = curlPathTargets(bound)
 	review.Record, review.Represented = requestRecord(opts)
 	var ports []uint16
 	if opts.unixSocket == "" {
@@ -158,45 +159,50 @@ func socketOperand(cwd, operand string) string {
 	return filepath.Join(cwd, operand)
 }
 
-func curlPathTargets(opts options) []commandprogram.PathTarget {
+func curlPathTargets(bound commandprogram.BoundArgv) []commandprogram.PathTarget {
 	targets := []commandprogram.PathTarget{}
-	add := func(path string, write bool) {
-		if path != "" && path != "-" && path != "/dev/null" {
-			targets = append(targets, commandprogram.PathTarget{Path: path, Write: write})
+	add := func(field commandprogram.Field, write bool) {
+		if field.Value != "/dev/null" || projectpaths.MissingDatabaseNamespace(field) {
+			projectpaths.AddFileTarget(&targets, field, write)
 		}
 	}
-	for _, path := range []string{opts.output, opts.dumpHeader, opts.cookieJar} {
-		add(path, true)
-	}
-	for _, path := range []string{opts.upload, opts.tls.cacert, opts.tls.capath, opts.tls.cert, opts.tls.key} {
-		add(path, false)
-	}
-	for _, path := range opts.cookies {
-		if !strings.Contains(path, "=") {
-			add(path, false)
+	// Like the transfer owner, singleton options use their last value.
+	for _, key := range []string{"-o", "-D", "-c", "-T", "--cacert", "--capath", "-E", "--key"} {
+		if option, ok := bound.Last(key); ok && len(option.Values) != 0 {
+			field := option.Values[0]
+			if key == "-E" {
+				field.Value, _ = splitCertPassword(field.Value)
+			}
+			add(field, key == "-o" || key == "-D" || key == "-c")
 		}
 	}
-	for _, part := range opts.data {
-		switch {
-		case part.kind == "urlencode":
-			add(urlencodedFile(part.value), false)
-		case part.kind != "raw" && strings.HasPrefix(part.value, "@"):
-			add(strings.TrimPrefix(part.value, "@"), false)
+	for _, item := range bound.Items {
+		if item.Option == nil || len(item.Option.Values) == 0 {
+			continue
 		}
-	}
-	for _, value := range opts.json {
-		if path, ok := strings.CutPrefix(value, "@"); ok {
-			add(path, false)
-		}
-	}
-	for _, form := range opts.forms {
-		_, value, ok := strings.Cut(form, "=")
-		switch {
-		case ok && strings.HasPrefix(value, "@"):
-			path, _, _ := strings.Cut(strings.TrimPrefix(value, "@"), ";")
-			add(path, false)
-		case ok && strings.HasPrefix(value, "<"):
-			add(strings.TrimPrefix(value, "<"), false)
+		field := item.Option.Values[0]
+		switch item.Option.Key {
+		case "-b":
+			if !strings.Contains(field.Value, "=") {
+				add(field, false)
+			}
+		case "--data-urlencode":
+			if path := urlencodedFile(field.Value); path != "" {
+				add(field.SliceFrom(len(field.Value)-len(path)), false)
+			}
+		case "-d", "--data-binary", "--json":
+			if strings.HasPrefix(field.Value, "@") {
+				add(field.SliceFrom(1), false)
+			}
+		case "-F":
+			_, value, ok := strings.Cut(field.Value, "=")
+			if ok && (strings.HasPrefix(value, "@") || strings.HasPrefix(value, "<")) {
+				path := field.SliceFrom(len(field.Value) - len(value) + 1)
+				if value[0] == '@' {
+					path.Value, _, _ = strings.Cut(path.Value, ";")
+				}
+				add(path, false)
+			}
 		}
 	}
 	return targets

@@ -41,12 +41,8 @@ type MergeStore interface {
 	ListMergeApplying(ctx context.Context) ([]string, error)
 	SetMergeStatus(ctx context.Context, jobID string, status api.WorkerMergeStatus) error
 	SetMergeStatuses(ctx context.Context, updates []MergeStatusUpdate) error
-	// LaterRounds reports the worker's later rounds carrying this job's
-	// changes: those whose changes are pending, and whether one still runs.
-	LaterRounds(ctx context.Context, jobID string) (pending []string, working bool, err error)
-	// RejectedCheckpointAncestor reports whether checkpointID belongs to a
-	// rejected or orphaned result in sessionID, and returns its job ID when so.
-	RejectedCheckpointAncestor(ctx context.Context, sessionID, checkpointID string) (jobID string, rejected bool, err error)
+	// WorkerBusy reports whether the job's worker has a later round that has not settled.
+	WorkerBusy(ctx context.Context, jobID string) (bool, error)
 	CommitPromotion(ctx context.Context, jobID, claimToken string, commit PromotionCommit) error
 	ClearWorkerWorkspace(ctx context.Context, jobID string) error
 }
@@ -64,9 +60,8 @@ type PromotionCommit struct {
 	Records       []sourceledger.RecordInput
 	Changes       []sourcefeed.Change
 	ChildStatuses []MergeStatusUpdate
-	// CarriedJobs, when non-nil, receives the earlier pending ancestor jobs of
-	// the same worker that this promotion landed along with the target job.
-	CarriedJobs *[]string
+	// Carried names the results whose changes this promotion landed with its own.
+	Carried []string
 }
 
 // PromotedDocumentWriter joins the promotion transaction with staged editor document imports.
@@ -167,6 +162,10 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 			"merge_status": string(task.MergeStatus),
 		})
 	}
+	chat, err := s.landableResults(ctx, task)
+	if err != nil {
+		return api.WorkerMergeResult{}, err
+	}
 	lease, err := s.holdBranch(ctx, jobID)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
@@ -183,7 +182,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 		return api.WorkerMergeResult{}, err
 	}
 	roots := s.taskRootRefs(ctx, task)
-	composed, err := s.resolveComposedResult(ctx, task, roots, checkpointID)
+	composed, err := s.resolveComposedResult(ctx, chat, task, roots, checkpointID)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
@@ -203,7 +202,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	if entriesErr == nil {
 		attachOverlayChangedEntries(&out, entries, mergePaths)
 	}
-	assessment, err := s.assessMerge(ctx, sessionID, task, mergePaths, checkpointID)
+	assessment, err := s.assessMerge(ctx, chat, task, mergePaths, checkpointID)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
@@ -295,14 +294,14 @@ func (s *MergeService) attachSourceEvidence(ctx context.Context, task *api.Worke
 	out.SourceEvidence = ev
 }
 
-func (s *MergeService) assessMerge(ctx context.Context, sessionID string, task *api.WorkerTask, mergePaths []string, checkpointID string) (PromoteAssessment, error) {
+func (s *MergeService) assessMerge(ctx context.Context, chat ChatResults, task *api.WorkerTask, mergePaths []string, checkpointID string) (PromoteAssessment, error) {
 	if task == nil {
 		return PromoteAssessment{}, nil
 	}
-	if assessment, ok, err := assessCheckpointTask(ctx, s, sessionID, task, mergePaths, checkpointID); ok || err != nil {
+	if assessment, ok, err := assessCheckpointTask(ctx, s, chat, task, mergePaths, checkpointID); ok || err != nil {
 		return assessment, err
 	}
-	return AssessPromotePaths3Way(ctx, s, sessionID, task, mergePaths)
+	return AssessPromotePaths3Way(ctx, s, chat, task, mergePaths)
 }
 
 func (s *MergeService) hostDataDirFor(task *api.WorkerTask) string {

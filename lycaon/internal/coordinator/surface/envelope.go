@@ -136,22 +136,11 @@ func HostCycleTurn(history []api.Message) bool {
 	return HostLoopWakeTurn(history) || WorkerTaskFinishedTurn(history)
 }
 
-// settledNonContinuingSummary reports whether msg is a settled worker summary
-// that is not a continuing part (partial with an admitted next_round).
+// settledNonContinuingSummary reports whether msg is the finished summary of a
+// worker that does not carry on after it.
 func settledNonContinuingSummary(msg api.Message) bool {
 	meta := msg.WorkerSummary
-	if meta == nil {
-		return false
-	}
-	switch meta.Status {
-	case api.WorkerSummaryStatusComplete:
-		return true
-	case api.WorkerSummaryStatusPartial:
-		return meta.NextRound <= 0 || meta.NextRefused != ""
-	case api.WorkerSummaryStatusFailed, api.WorkerSummaryStatusCanceled, api.WorkerSummaryStatusHeld,
-		api.WorkerSummaryStatusOpen, api.WorkerSummaryStatusNeedsDecision:
-	}
-	return false
+	return meta != nil && meta.Status.IsFinished() && !api.WorkerCarriesOn(meta.NextRound, meta.NextRefused)
 }
 
 // LatestTerminalWorkerAgentType returns agent_type from the newest settled

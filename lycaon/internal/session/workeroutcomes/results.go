@@ -37,7 +37,7 @@ type WorkerPresentation func(ctx context.Context, sessionID, jobID string) (atte
 
 type Results struct {
 	presentation   WorkerPresentation
-	tasks          TaskReader
+	tasks          FencedTasks
 	summaries      SummaryProjection
 	cancellations  CancellationProjection
 	proofs         TerminalProofs
@@ -58,7 +58,7 @@ type ResultNotices func(ctx context.Context, jobID string) (notice map[string]an
 
 type ResultPorts struct {
 	Presentation   WorkerPresentation
-	Tasks          TaskReader
+	Tasks          FencedTasks
 	Summaries      SummaryProjection
 	Cancellations  CancellationProjection
 	Proofs         TerminalProofs
@@ -74,7 +74,7 @@ func NewResults(ports ResultPorts) *Results {
 	return &Results{presentation: ports.Presentation, tasks: ports.Tasks, summaries: ports.Summaries, cancellations: ports.Cancellations, proofs: ports.Proofs, decisions: ports.Decisions, workflowSource: ports.WorkflowSource, digests: ports.Digests, sessions: ports.Sessions, limits: ports.Limits, closure: ports.Closure}
 }
 func (m *Results) SetSummaries(summaries SummaryProjection) { m.summaries = summaries }
-func (m *Results) SetWorkers(tasks TaskReader)              { m.tasks = tasks }
+func (m *Results) SetWorkers(tasks FencedTasks)             { m.tasks = tasks }
 func (m *Results) SetProofs(proofs TerminalProofs)          { m.proofs = proofs }
 func (m *Results) SetDecisions(decisions WorkerDecisions)   { m.decisions = decisions }
 func (m *Results) SetWorkflowSource(source ActiveWorkflow)  { m.workflowSource = source }

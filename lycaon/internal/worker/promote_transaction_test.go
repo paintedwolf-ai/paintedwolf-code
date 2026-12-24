@@ -266,7 +266,7 @@ func TestMergeServiceCheckpointExactBaseConflictSurface(t *testing.T) {
 
 	overlay := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches", jobID)
 	testutil.FailErr(t, "MkdirAll overlay", os.MkdirAll(overlay, 0o755))
-	cpStore := openRecoveryCheckpointStore(t)
+	cpStore := openRecoveryCheckpointStore(t, q.Branches)
 
 	core, err := layeredfs.New(layeredfs.Config{
 		ViewID:     "view-cp-conf",
@@ -317,7 +317,7 @@ func TestMergeServiceCheckpointExactBaseConflictSurface(t *testing.T) {
 	testutil.FailErr(t, "SetWorkerWorkspace", err)
 	testutil.FailErr(t, "SetMergeStatus", qServices.Promotions.SetMergeStatus(ctx, jobID, api.WorkerMergeStatusPending))
 
-	svc := &MergeService{Queue: q, Branches: q.Branches, Store: qServices.Promotions, DataDir: t.TempDir()}
+	svc := &MergeService{Queue: q.reads, Branches: q.Branches, Store: qServices.Promotions, DataDir: t.TempDir()}
 	previewOut, err := svc.PreviewForSession(ctx, "parent-cp-conf", jobID, "full", nil)
 	testutil.FailErr(t, "PreviewForSession", err)
 	if len(previewOut.Conflicts) != 2 {

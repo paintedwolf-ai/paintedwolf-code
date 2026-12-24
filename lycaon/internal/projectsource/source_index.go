@@ -70,6 +70,18 @@ func (s SourceIndexSnapshot) Close() {
 	}
 }
 
+// OpenPathCandidates opens a complete, traversal-ordered path-candidate
+// iterator over the pinned catalog generation already held by this snapshot for
+// rootID. Closing the iterator leaves the snapshot's pinned reader open.
+func (s SourceIndexSnapshot) OpenPathCandidates(ctx context.Context, rootID string, query sourcecatalog.PathCandidateQuery) (*sourcecatalog.PathCandidateIterator, error) {
+	for _, root := range s.readers {
+		if root.rootID == rootID || (rootID == "" && len(s.readers) == 1) {
+			return root.reader.OpenPathCandidates(ctx, query)
+		}
+	}
+	return nil, fmt.Errorf("source index snapshot has no pinned reader for root %q", rootID)
+}
+
 type SourceIndexCache struct{ catalog *sourcecatalog.Catalog }
 
 func NewSourceIndexCache(catalog *sourcecatalog.Catalog) *SourceIndexCache {

@@ -82,6 +82,12 @@ var (
 	CommandArgvConflict                         = Code{"COMMAND_ARGV_CONFLICT", api.ToolResultUiVisibilityBenign}
 	CommandArgvRequired                         = Code{"COMMAND_ARGV_REQUIRED", api.ToolResultUiVisibilityBenign}
 	CommandConcurrencyCapReached                = Code{"COMMAND_CONCURRENCY_CAP_REACHED", api.ToolResultUiVisibilityBenign}
+	CommandDatabaseLimitedFiles                 = Code{"COMMAND_DATABASE_LIMITED_FILES", api.ToolResultUiVisibilityBenign}
+	CommandDatabaseNameUnknown                  = Code{"COMMAND_DATABASE_NAME_UNKNOWN", api.ToolResultUiVisibilityBenign}
+	CommandDatabaseOperandProtected             = Code{"COMMAND_DATABASE_OPERAND_PROTECTED", api.ToolResultUiVisibilityBenign}
+	CommandDatabasePrivatePath                  = Code{"COMMAND_DATABASE_PRIVATE_PATH", api.ToolResultUiVisibilityBenign}
+	CommandDatabaseStateUnverified              = Code{"COMMAND_DATABASE_STATE_UNVERIFIED", api.ToolResultUiVisibilityNormal}
+	CommandDatabaseStopped                      = Code{"COMMAND_DATABASE_STOPPED", api.ToolResultUiVisibilityBenign}
 	CommandDuplicateRunning                     = Code{"COMMAND_DUPLICATE_RUNNING", api.ToolResultUiVisibilityBenign}
 	CommandEffectNotAllowed                     = Code{"COMMAND_EFFECT_NOT_ALLOWED", api.ToolResultUiVisibilityBenign}
 	CommandExecDenied                           = Code{"COMMAND_EXEC_DENIED", api.ToolResultUiVisibilityBenign}
@@ -102,6 +108,10 @@ var (
 	CommandPlatformUnavailable                  = Code{"COMMAND_PLATFORM_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	CommandPublicationPending                   = Code{"COMMAND_PUBLICATION_PENDING", api.ToolResultUiVisibilityBenign}
 	CommandPwdNotCwd                            = Code{"COMMAND_PWD_NOT_CWD", api.ToolResultUiVisibilityBenign}
+	CommandRecordsCopyRefused                   = Code{"COMMAND_RECORDS_COPY_REFUSED", api.ToolResultUiVisibilityBenign}
+	CommandRecordsFilterRequired                = Code{"COMMAND_RECORDS_FILTER_REQUIRED", api.ToolResultUiVisibilityBenign}
+	CommandRecordsNotAvailable                  = Code{"COMMAND_RECORDS_NOT_AVAILABLE", api.ToolResultUiVisibilityBenign}
+	CommandRecordsReadOnly                      = Code{"COMMAND_RECORDS_READ_ONLY", api.ToolResultUiVisibilityBenign}
 	CommandRedirectionUnsupported               = Code{"COMMAND_REDIRECTION_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	CommandRevisionConflict                     = Code{"COMMAND_REVISION_CONFLICT", api.ToolResultUiVisibilityBenign}
 	CommandScratchOperandRetired                = Code{"COMMAND_SCRATCH_OPERAND_RETIRED", api.ToolResultUiVisibilityBenign}
@@ -325,7 +335,9 @@ var (
 	OverlayPromoteNoPaths                       = Code{"OVERLAY_PROMOTE_NO_PATHS", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteNotFound                      = Code{"OVERLAY_PROMOTE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteNotPending                    = Code{"OVERLAY_PROMOTE_NOT_PENDING", api.ToolResultUiVisibilityBenign}
+	OverlayPromoteParentLanding                 = Code{"OVERLAY_PROMOTE_PARENT_LANDING", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteParentRejected                = Code{"OVERLAY_PROMOTE_PARENT_REJECTED", api.ToolResultUiVisibilityBenign}
+	OverlayPromoteParentUnrecorded              = Code{"OVERLAY_PROMOTE_PARENT_UNRECORDED", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteResolutionsRequired           = Code{"OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteSessionMismatch               = Code{"OVERLAY_PROMOTE_SESSION_MISMATCH", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteSpill                         = Code{"OVERLAY_PROMOTE_SPILL", api.ToolResultUiVisibilityBenign}
@@ -365,6 +377,7 @@ var (
 	ProgressTooManyRows                         = Code{"PROGRESS_TOO_MANY_ROWS", api.ToolResultUiVisibilityBenign}
 	ProjectHasNoRoots                           = Code{"PROJECT_HAS_NO_ROOTS", api.ToolResultUiVisibilityNormal}
 	PythonCancelled                             = Code{"PYTHON_CANCELLED", api.ToolResultUiVisibilityBenign}
+	PythonDatabaseProtected                     = Code{"PYTHON_DATABASE_PROTECTED", api.ToolResultUiVisibilityBenign}
 	PythonMemoryLimitExceeded                   = Code{"PYTHON_MEMORY_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	PythonOutputLimitExceeded                   = Code{"PYTHON_OUTPUT_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	PythonPathOutsideFolders                    = Code{"PYTHON_PATH_OUTSIDE_FOLDERS", api.ToolResultUiVisibilityBenign}
@@ -460,6 +473,7 @@ var (
 	SandboxTryWriteRoot                         = Code{"SANDBOX_TRY_WRITE_ROOT", api.ToolResultUiVisibilityBenign}
 	SandboxWorktreeBehindIndex                  = Code{"SANDBOX_WORKTREE_BEHIND_INDEX", api.ToolResultUiVisibilityBenign}
 	SandboxWriteRootDenied                      = Code{"SANDBOX_WRITE_ROOT_DENIED", api.ToolResultUiVisibilityBenign}
+	ScanAccountingNotInWorkflow                 = Code{"SCAN_ACCOUNTING_NOT_IN_WORKFLOW", api.ToolResultUiVisibilityBenign}
 	ScanCompareCoverageIncomplete               = Code{"SCAN_COMPARE_COVERAGE_INCOMPLETE", api.ToolResultUiVisibilityBenign}
 	ScanCompareDefinitionMismatch               = Code{"SCAN_COMPARE_DEFINITION_MISMATCH", api.ToolResultUiVisibilityBenign}
 	ScanCompareFingerprintSchemeMismatch        = Code{"SCAN_COMPARE_FINGERPRINT_SCHEME_MISMATCH", api.ToolResultUiVisibilityBenign}

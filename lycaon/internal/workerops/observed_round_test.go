@@ -34,6 +34,9 @@ func newObservedChain(t *testing.T) *observedChain {
 	return c
 }
 
+// tasks reads the jobs c's queue holds.
+func (c *observedChain) tasks() worker.WorkerTasks { return c.svc.Reader.Jobs.(worker.WorkerTasks) }
+
 // hold queues the job of a round that is still to be admitted, as every caller
 // of the service does.
 func (c *observedChain) hold(t *testing.T, jobID string) (string, string, error) {
@@ -256,7 +259,7 @@ func TestRefusedRoundEndsItsQueuedJob(t *testing.T) {
 				tc.meantime(t, c)
 				return c.hold(t, "queued")
 			})
-			job, ok := c.queue.Get("queued")
+			job, ok := c.tasks().Get("queued")
 			if !ok {
 				t.Fatal("queued job is gone")
 			}
@@ -273,7 +276,7 @@ func TestRefusedRoundEndsItsQueuedJob(t *testing.T) {
 			if job.Status != api.WorkerStatusCanceled {
 				t.Errorf("job = %s, want it ended", job.Status)
 			}
-			pending, err := c.queue.ListPendingOutcomes(t.Context())
+			pending, err := c.tasks().ListPendingOutcomes(t.Context())
 			testutil.FailErr(t, "pending outcomes", err)
 			if slices.ContainsFunc(pending, func(task api.WorkerTask) bool { return task.ID == "queued" }) {
 				t.Error("the job that never began reports an outcome")

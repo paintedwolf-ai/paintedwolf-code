@@ -22,6 +22,9 @@ type WorkerRoundFrame struct {
 	// Workspace and PriorChange describe a later round's starting point.
 	Workspace   string
 	PriorChange string
+	// StartRejected reports that the workspace leaves out the rejected result
+	// the worker was started on.
+	StartRejected bool
 	// EarlierResults are the worker's settled results, oldest first.
 	EarlierResults   []string
 	DeliveredResult  string
@@ -78,7 +81,7 @@ func RenderWorkerRoundBlock(ctx context.Context, renderer *prompts.InjectRendere
 	}
 	header, err := anchor.RenderInform(ctx, anchor.InjectWorkerRound, anchor.MatchContext{Surface: "worker", SessionID: sessionID}, renderer, map[string]any{
 		"round": frame.Ordinal, "started_by": frame.StartedBy, "has_brief": brief != "", "instruction_count": len(frame.Instructions),
-		"workspace": frame.Workspace, "prior_change": frame.PriorChange, "earlier_results": frame.EarlierResults,
+		"workspace": frame.Workspace, "prior_change": frame.PriorChange, "start_rejected": frame.StartRejected, "earlier_results": frame.EarlierResults,
 		"results_ahead": resultsAhead, "unhandled_results": unhandled,
 		"next_result_reaches_limit": unhandled >= resultsAhead,
 		"carried_subscriptions":     carried,

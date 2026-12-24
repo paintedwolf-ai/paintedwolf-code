@@ -417,16 +417,19 @@ func runWorkerInjectRenders(
 		}
 
 		// RenderWorkerBoardInject
-		bText, err := inject.RenderWorkerBoardInject(ctx, injRenderer, wr.auth.Reader, "wsess", api.BoardSnapshot{
-			Repo: api.RepoBrief{Languages: []string{"Go"}, FileCount: 12, Layout: api.RepoLayout{Files: []string{"main.go"}}},
-		}, packboard.InjectScopeFull, true, false, now)
-		if err != nil {
-			return err
-		}
-		if bText != "" {
-			sum.WorkerArtifactCount++
-			viols := checkClaimsOnce(s, "worker/board-orientation ("+wr.ws.ID+")", bText, wr.auth, wr.ws.ParentSessionMode, wr.ws.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
-			sum.Violations = append(sum.Violations, viols...)
+		for _, snap := range []api.BoardSnapshot{
+			{Repo: api.RepoBrief{Languages: []string{"Go"}, FileCount: 12, Layout: api.RepoLayout{Files: []string{"main.go"}}}},
+			scanLimitedBoard(),
+		} {
+			bText, err := inject.RenderWorkerBoardInject(ctx, injRenderer, scanBoardReader(wr.auth.Reader), "wsess", snap, packboard.InjectScopeFull, true, false, now)
+			if err != nil {
+				return err
+			}
+			if bText != "" {
+				sum.WorkerArtifactCount++
+				viols := checkClaimsOnce(s, "worker/board-orientation ("+wr.ws.ID+")", bText, wr.auth, wr.ws.ParentSessionMode, wr.ws.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
+				sum.Violations = append(sum.Violations, viols...)
+			}
 		}
 
 		// RenderWorkerLegInject, RenderWorkerTaskAssignment, RenderWorkerTaskPreamble

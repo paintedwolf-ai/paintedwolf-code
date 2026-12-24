@@ -18,10 +18,14 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// CycleLedger answers every job read that a reading of a parent's workers makes.
 type CycleLedger interface {
+	FencedTasks
 	ListBySession(context.Context, string, string, ...api.WorkerStatus) ([]api.WorkerTask, error)
-	ListPendingOutcomes(context.Context) ([]api.WorkerTask, error)
-	Get(string) (*api.WorkerTask, bool)
+	ListPendingOutcomesForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error)
+	ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error)
+	// ReadTask reports a job that could not be read as an error, not as absent.
+	ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
 }
 
 type WorkflowVars interface {
@@ -51,7 +55,6 @@ type StateTranscript interface {
 
 type State struct {
 	workers         CycleLedger
-	boundedLedger   BoundedParentLedger
 	workerFacts     WorkerFactsPort
 	workerEnabled   bool
 	sessionStore    StateSessions
@@ -65,7 +68,6 @@ type State struct {
 	delivered       DeliveredWorkers
 	deliveredIDs    DeliveredWorkerIDs
 	affordances     WorkerAffordances
-	workerRounds    WorkerRoundsReader
 }
 
 // DeliveredWorkers counts a coordinator session's workers whose result awaits
@@ -197,23 +199,8 @@ func (m *State) buildAffordanceScope(ctx context.Context, sess *api.Session, his
 	return scope
 }
 
-// SetWorkerRounds sets the worker-records reader for per-worker coordinator need,
-// open changes, and completion state.
-func (m *State) SetWorkerRounds(read WorkerRoundsReader) { m.workerRounds = read }
-
-// WorkerRounds loads the session's worker round facts from the worker records
-// store when wired.
-func (m *State) WorkerRounds(ctx context.Context, sessionID string) ([]WorkerRoundFact, bool, error) {
-	if m == nil || m.workerRounds == nil {
-		return nil, false, nil
-	}
-	rounds, err := m.workerRounds(ctx, strings.TrimSpace(sessionID))
-	return rounds, true, err
-}
-
 type StatePorts struct {
 	Workers         CycleLedger
-	BoundedLedger   BoundedParentLedger
 	WorkerFacts     WorkerFactsPort
 	WorkerEnabled   bool
 	SessionStore    StateSessions
@@ -223,12 +210,11 @@ type StatePorts struct {
 	Verification    VerificationFacts
 	Workspace       WorkspacePath
 	OverlayChanges  func(context.Context, *api.WorkerTask, []projectroot.RootRef) []string
-	WorkerRounds    WorkerRoundsReader
 }
 
 func NewState(ports StatePorts) *State {
 	enabled := ports.WorkerEnabled || ports.Workers != nil || ports.WorkerFacts.Records != nil
-	return &State{workers: ports.Workers, boundedLedger: ports.BoundedLedger, workerFacts: ports.WorkerFacts, workerEnabled: enabled, sessionStore: ports.SessionStore, transcriptStore: ports.TranscriptStore, workflows: ports.Workflows, progress: ports.Progress, verification: ports.Verification, workspace: ports.Workspace, overlayChanges: ports.OverlayChanges}
+	return &State{workers: ports.Workers, workerFacts: ports.WorkerFacts, workerEnabled: enabled, sessionStore: ports.SessionStore, transcriptStore: ports.TranscriptStore, workflows: ports.Workflows, progress: ports.Progress, verification: ports.Verification, workspace: ports.Workspace, overlayChanges: ports.OverlayChanges}
 }
 func (m *State) SetWorkers(workers CycleLedger) {
 	m.workers = workers
@@ -236,7 +222,6 @@ func (m *State) SetWorkers(workers CycleLedger) {
 		m.workerEnabled = true
 	}
 }
-func (m *State) SetBoundedLedger(bounded BoundedParentLedger) { m.boundedLedger = bounded }
 func (m *State) SetWorkerFacts(facts WorkerFactsPort) {
 	m.workerFacts = facts
 	if facts.Records != nil {
@@ -344,7 +329,6 @@ func (m *State) ReadParent(ctx context.Context, sess *api.Session) (ParentReadin
 		CoordinatorSessionID: sess.ID,
 		WorkerEnabled:        m.workerEnabled,
 		Ledger:               m.workers,
-		BoundedLedger:        m.boundedLedger,
 		Facts:                m.workerFacts,
 	})
 }
@@ -379,7 +363,6 @@ func (m *State) WorkerCycleIdleByID(ctx context.Context, projectID, parentSessio
 		CoordinatorSessionID: parentSessionID,
 		WorkerEnabled:        m.workerEnabled,
 		Ledger:               m.workers,
-		BoundedLedger:        m.boundedLedger,
 		Facts:                m.workerFacts,
 	})
 	if err != nil {
@@ -469,14 +452,13 @@ func (m *State) ShouldNudge(
 		}
 		return true
 	}
-	if m.workers == nil && m.workerFacts.Records == nil {
+	if m.workers == nil {
 		return true
 	}
 	reading, err := ReadParent(ctx, ReadParentRequest{
 		ProjectID:            projectID,
 		CoordinatorSessionID: parentID,
 		Ledger:               m.workers,
-		BoundedLedger:        m.boundedLedger,
 		Facts:                m.workerFacts,
 	})
 	return err == nil && reading.WholeSetWait("").Satisfied
@@ -616,16 +598,7 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 	}
 	state.ProgressOpenCount = progressSnapshot.OpenStepCount()
 	state.ProgressMissing = progressSnapshot.Missing()
-	var rounds []WorkerRoundFact
-	if m.workerRounds != nil {
-		if loaded, err := m.workerRounds(ctx, sess.ID); err != nil {
-			workerCycleLog.Warn("worker rounds read failed", "session_id", sess.ID, "err", err)
-			state.WorkerReadUnknown = true
-		} else {
-			rounds = loaded
-		}
-	}
-	state.WorkersNeedingCoordinatorNames = WorkersNeedingCoordinatorNames(rounds)
+	state.WorkersNeedingCoordinatorNames = reading.WorkersNeedingCoordinator()
 	if m.sessionStore != nil && m.transcriptStore != nil {
 		msgs, err := m.transcriptStore.GetMessages(ctx, sess.ID)
 		if err == nil {
@@ -638,8 +611,8 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 			if m.verification != nil && m.workspace != nil {
 				state.VerifyCommand = strings.TrimSpace(m.verification.SourceVerifyCommand(ctx, m.workspace.SettingsPath(ctx, sess)))
 			}
-			state.BatchReadyForSynthesis = BatchReadyForSynthesis(state, rounds, progressSnapshot, verifyRequired, verifyPassed || verifyUnverified)
-			state.OpenRepairSinceUserIntent = OpenRepair(rounds, verifyRepair)
+			state.BatchReadyForSynthesis = BatchReadyForSynthesis(state, reading, progressSnapshot, verifyRequired, verifyPassed || verifyUnverified)
+			state.OpenRepairSinceUserIntent = OpenRepair(reading, verifyRepair)
 			since := api.UserIntentBoundary(msgs)
 			state.ProgressGatedToolAttemptedSinceIntent = progress.ProgressGatedToolAttemptedSinceBoundary(msgs, since)
 		}

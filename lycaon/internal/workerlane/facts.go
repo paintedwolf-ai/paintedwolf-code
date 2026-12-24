@@ -3,9 +3,12 @@ package workerlane
 import (
 	"context"
 	"fmt"
+	"slices"
 
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // LaneState reads workspace and landing state for a worker's lane.
@@ -18,6 +21,9 @@ type LaneState interface {
 	Readiness(ctx context.Context, root string) (recoveryRequired, holdersUnresolved bool, err error)
 	// Origin reads where a lane branch started from its own record.
 	Origin(ctx context.Context, root string) (workspace.BranchOrigin, error)
+	// Holds names the checkpoints a lane's next one is built on: the last one a
+	// result holds, else what the lane was prepared from.
+	Holds(ctx context.Context, root string, settled workspace.SettledCheckpoint) ([]string, error)
 }
 
 // Assignment is what the next round is asked to be.
@@ -26,12 +32,14 @@ type Assignment struct {
 	// Reviewer binds the round to the sealed result SubjectResultID names.
 	Reviewer        bool
 	SubjectResultID string
-	// BaseResultID names the earlier result a stacked worker starts on.
-	BaseResultID string
+	// BaseJobID names the job whose result a stacked worker's first lane
+	// starts on.
+	BaseJobID string
 }
 
-// FactsFor gathers the admission facts for a worker's next round.
-func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Checkpoints, actor workerrecords.Actor, workerID string, a Assignment) (Facts, error) {
+// FactsFor gathers the admission facts for a worker's next round. A write round
+// needs the lineage of its chat's results.
+func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *resultlineage.Lineage, checkpoints Checkpoints, actor workerrecords.Actor, workerID string, a Assignment) (Facts, error) {
 	f := Facts{Write: a.Write, Reviewer: a.Reviewer}
 	if a.Reviewer {
 		h, err := s.Handle(ctx, checkpoints, actor, a.SubjectResultID)
@@ -43,41 +51,39 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 		}
 		f.SubjectCheckpoint = h.CheckpointID
 	}
-	if a.BaseResultID != "" {
-		h, err := s.Handle(ctx, checkpoints, actor, a.BaseResultID)
-		if err != nil {
-			return Facts{}, err
-		}
-		f.BaseCheckpoint = h.CheckpointID
-	}
 	prep, hasLane, err := s.records.LatestPreparation(ctx, actor, workerID)
 	if err != nil {
 		return Facts{}, err
 	}
-	f.HasLane = hasLane
-	var origin workspace.BranchOrigin
+	f.HasLane, f.Generation = hasLane, prep.BindingGeneration
 	if hasLane {
 		if f.RecoveryRequired, f.HoldersUnresolved, err = state.Readiness(ctx, prep.PreparationRef); err != nil {
 			return Facts{}, err
 		}
-		if origin, err = state.Origin(ctx, prep.PreparationRef); err != nil {
+		origin, err := state.Origin(ctx, prep.PreparationRef)
+		if err != nil {
 			return Facts{}, err
 		}
 		f.LaneLost = origin.Lost
-		if len(origin.Chain) > 0 {
-			f.LaneStart = origin.Chain[0]
-		}
 	}
 	rounds, err := s.records.Rounds(ctx, actor, workerID)
 	if err != nil {
 		return Facts{}, err
 	}
+	if a.Write && !a.Reviewer {
+		if hasLane {
+			err = f.readLane(ctx, state, lineage, prep.PreparationRef, workerID, rounds)
+		} else if a.BaseJobID != "" {
+			err = f.readBase(ctx, lineage, checkpoints, a.BaseJobID)
+		}
+		if err != nil {
+			return Facts{}, err
+		}
+	}
 	changes, err := s.changeStates(ctx, actor, workerID)
 	if err != nil {
 		return Facts{}, err
 	}
-	// Rounds without changes leave the lane as it was, so the latest round
-	// with a checkpoint decides it.
 	last := -1
 	for i := len(rounds) - 1; i >= 0; i-- {
 		if rounds[i].SettledAt != "" && rounds[i].ResultID != "" && rounds[i].CheckpointID != "" {
@@ -88,9 +94,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 	if last < 0 {
 		return f, nil
 	}
-	lastRound := rounds[last]
-	f.LastResultID = lastRound.ResultID
-	f.LastChange = ChangeState(changes[lastRound.ResultID])
+	f.LastResultID = rounds[last].ResultID
 	for i := last; i >= 0; i-- {
 		r := rounds[i]
 		if r.CheckpointID == "" {
@@ -110,55 +114,42 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 			break
 		}
 	}
-	switch f.LastChange {
-	case ChangeNone, ChangeShelved:
-	case ChangeLanded:
-		f.RefreshDone = hasLane && prep.SourceResultID == lastRound.ResultID
-	case ChangeRejected:
-		if hasLane && prep.SourceResultID == lastRound.ResultID {
-			// The reset already happened; the lane is ready as it is.
-			f.LastChange = ChangeNone
-			break
-		}
-		f.PriorCheckpoint, err = checkpointBefore(rounds[:last+1], changes, origin.Chain)
-		if err != nil {
-			return Facts{}, err
-		}
-	default:
-		return Facts{}, fmt.Errorf("unknown change disposition %q", f.LastChange)
-	}
 	return f, nil
 }
 
-// checkpointBefore is what the lane held before its latest result: the
-// nearest earlier result whose changes are still unlanded, else what the lane
-// started from, by its own record, below the worker's rejected results. It is
-// empty when current source already holds everything earlier, which a landing
-// guarantees: a landed result carries the unlanded results before it.
-func checkpointBefore(rounds []workerrecords.Round, changes map[string]string, start []string) (string, error) {
-	rejected := map[string]bool{}
-	for i := len(rounds) - 1; i >= 0; i-- {
-		r := rounds[i]
-		if r.CheckpointID == "" {
-			continue
-		}
-		switch ChangeState(changes[r.ResultID]) {
-		case ChangeLanded:
-			return "", nil
-		case ChangeRejected:
-			rejected[r.CheckpointID] = true
-		case ChangeNone, ChangeShelved:
-			return r.CheckpointID, nil
-		default:
-			return "", fmt.Errorf("unknown change disposition %q", changes[r.ResultID])
-		}
+// readBase finds where a first lane starts: the base result, or what remains of
+// it once changes it carries were rejected or landed.
+func (f *Facts) readBase(ctx context.Context, lineage *resultlineage.Lineage, checkpoints Checkpoints, baseJobID string) error {
+	start, err := lineage.BuildOn(baseJobID)
+	if err != nil || start == "" {
+		return err
 	}
-	for _, id := range start {
-		if !rejected[id] {
-			return id, nil
-		}
+	if checkpoints == nil {
+		return fmt.Errorf("%w: %s: no checkpoint store", ErrHandleStale, start)
 	}
-	return "", nil
+	if _, err := checkpoints.VerifyCheckpointReconstructible(ctx, start); err != nil {
+		return fmt.Errorf("%w: %s: %w", ErrHandleStale, start, err)
+	}
+	f.BuildFrom = start
+	return nil
+}
+
+// readLane decides whether the next round can build on what the lane holds.
+func (f *Facts) readLane(ctx context.Context, state LaneState, lineage *resultlineage.Lineage, root, workerID string, rounds []workerrecords.Round) error {
+	holds, err := state.Holds(ctx, root, func(checkpointID string) bool {
+		return slices.ContainsFunc(rounds, func(r workerrecords.Round) bool {
+			return r.SettledAt != "" && r.CheckpointID == checkpointID
+		})
+	})
+	if err != nil || len(holds) == 0 {
+		return err
+	}
+	if f.BuildFrom, f.LaneRefused, err = lineage.RestartPoint(holds[0]); err != nil {
+		return err
+	}
+	held, known, err := lineage.ResultAt(holds[0])
+	f.LaneLanded = known && held.WorkerID == workerID && held.Status == api.WorkerMergeStatusMerged
+	return err
 }
 
 func (s *Service) changeStates(ctx context.Context, actor workerrecords.Actor, workerID string) (map[string]string, error) {

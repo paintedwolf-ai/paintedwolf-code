@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -24,9 +23,9 @@ type StackedPromotionRequest struct {
 	Resolutions       map[layeredfs.QualifiedPath]checkpoint.ConflictResolution
 	ImportGitRefs     bool
 	TransactionID     string
-	// CheckAncestorRejected, when set, is called for each ancestor checkpoint in
-	// the resolved chain; returning a non-nil error refuses the plan and promotion.
-	CheckAncestorRejected func(ctx context.Context, ancestor checkpoint.Manifest) error
+	// Unlanded names the ancestors whose changes land with the child. The target
+	// already holds every other checkpoint in the chain.
+	Unlanded []string
 }
 
 // StackedPromotionPlan contains the composed effective manifest and three-way preview for a stacked checkpoint.
@@ -34,15 +33,12 @@ type StackedPromotionPlan struct {
 	ChildCheckpointID     string
 	EffectiveCheckpointID string
 	ResolvedChain         []string
-	LandedAncestors       []string
-	UnlandedAncestors     []string
 	EffectiveManifest     checkpoint.Manifest
 	Preview               *checkpoint.PromotionPreview
 }
 
 // ResolveStackedPromotionPlan resolves the complete parent checkpoint chain (with deletions, whiteouts,
-// and replacements), checks recorded landing receipts + target state to avoid double-applying landed
-// parents, and computes a deterministic PromotionPreview relative to trunk bases.
+// and replacements), leaves out the ancestors the target already holds, and computes a deterministic PromotionPreview relative to trunk bases.
 func (c *Coordinator) ResolveStackedPromotionPlan(ctx context.Context, req StackedPromotionRequest) (*StackedPromotionPlan, error) {
 	return resolveStackedPromotionPlan(ctx, c, req)
 }
@@ -59,23 +55,13 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 	slices.Reverse(chain)
 
 	landedSet := make(map[string]bool)
-	var resolvedIDs, landedIDs, unlandedIDs []string
+	var resolvedIDs []string
 	for i, m := range chain {
 		resolvedIDs = append(resolvedIDs, m.CheckpointID)
 		if i == len(chain)-1 {
 			continue
 		}
-		if req.CheckAncestorRejected != nil {
-			if err := req.CheckAncestorRejected(ctx, m); err != nil {
-				return nil, err
-			}
-		}
-		if isAncestorLandedOnTarget(c, m, req.TargetRoots) {
-			landedSet[m.CheckpointID] = true
-			landedIDs = append(landedIDs, m.CheckpointID)
-		} else {
-			unlandedIDs = append(unlandedIDs, m.CheckpointID)
-		}
+		landedSet[m.CheckpointID] = !slices.Contains(req.Unlanded, m.CheckpointID)
 	}
 
 	childManifest := chain[len(chain)-1]
@@ -98,16 +84,13 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 		ChildCheckpointID:     req.ChildCheckpointID,
 		EffectiveCheckpointID: effective.CheckpointID,
 		ResolvedChain:         resolvedIDs,
-		LandedAncestors:       landedIDs,
-		UnlandedAncestors:     unlandedIDs,
 		EffectiveManifest:     effective,
 		Preview:               preview,
 	}, nil
 }
 
 // PromoteStackedCheckpoint resolves the stacked promotion plan and applies its file and ref changes
-// through the one promotion transaction, with landing receipts for the child and any folded ancestors
-// as records of that transaction. A failure restores the original target and leaves no receipt.
+// through the one promotion transaction. A failure restores the original target.
 func (c *Coordinator) PromoteStackedCheckpoint(ctx context.Context, req StackedPromotionRequest) (*checkpoint.PromotionJournalRecord, error) {
 	if req.Transaction == nil {
 		return nil, fmt.Errorf("recovery: a stacked promotion joins a transaction")
@@ -155,45 +138,7 @@ func (c *Coordinator) PromoteStackedCheckpoint(ctx context.Context, req StackedP
 	if err != nil {
 		return nil, errors.Join(err, recordPromotionTransition(c, workerID, StateFailed, req.ChildCheckpointID, "promote_stacked"))
 	}
-	if err := c.recordStackedLandings(req, plan, rec); err != nil {
-		return nil, errors.Join(err, req.Transaction.Rollback(context.WithoutCancel(ctx)), recordPromotionTransition(c, workerID, StateFailed, req.ChildCheckpointID, "promote_stacked"))
-	}
 	return rec, nil
-}
-
-func (c *Coordinator) recordStackedLandings(req StackedPromotionRequest, plan *StackedPromotionPlan, rec *checkpoint.PromotionJournalRecord) error {
-	landed := append(append([]string(nil), plan.UnlandedAncestors...), req.ChildCheckpointID)
-	paths := make([]string, 0, len(landed))
-	for _, id := range landed {
-		path, err := filepath.Abs(filepath.Join(c.landingsDir, id+".json"))
-		if err != nil {
-			return err
-		}
-		paths = append(paths, path)
-	}
-	if err := req.Transaction.JoinRecords(paths...); err != nil {
-		return err
-	}
-	promotedDigests := buildPromotedTargetDigests(plan.EffectiveManifest, req.TargetRoots)
-	recordedTargets := checkpoint.NormalizeTargetRoots(req.TargetRoots)
-	for _, landedCP := range landed {
-		if err := c.RecordCheckpointLanded(LandingReceipt{
-			FormatVersion:     FormatVersion,
-			CheckpointID:      landedCP,
-			TransactionID:     rec.TransactionID,
-			WorkerID:          plan.EffectiveManifest.WorkerID,
-			TaskID:            plan.EffectiveManifest.TaskID,
-			ProjectID:         plan.EffectiveManifest.ProjectID,
-			ParentCheckpoints: plan.EffectiveManifest.ParentCheckpoints,
-			PromotedDigests:   promotedDigests,
-			TargetRoots:       recordedTargets,
-			ImportedRefs:      rec.ImportedRefs,
-			LandedAt:          time.Now().UTC(),
-		}); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // SettleStackedPromotion closes a stacked promotion once its commit fact is durable.
@@ -220,36 +165,6 @@ func recordPromotionTransition(c *Coordinator, workerID string, state Transition
 		return nil
 	}
 	return err
-}
-
-// isAncestorLandedOnTarget decides from durable landing records for targetRoots alone,
-// never from current file content on disk.
-func isAncestorLandedOnTarget(c *Coordinator, anc checkpoint.Manifest, targetRoots map[string]string) bool {
-	if receipt, hasReceipt, rErr := c.LoadLandingReceipt(anc.CheckpointID); rErr == nil && hasReceipt {
-		if landingMatchesTarget(receipt.TargetRoots, targetRoots) {
-			return true
-		}
-	}
-	if promRec, hasProm, pErr := c.cfg.CheckpointStore.LoadPromotionRecord("tx-" + anc.CheckpointID); pErr == nil && hasProm && promRec.State == checkpoint.PromotionStateApplied {
-		if landingMatchesTarget(promRec.TargetRoots, targetRoots) {
-			return true
-		}
-	}
-	return false
-}
-
-func landingMatchesTarget(recorded, target map[string]string) bool {
-	want := checkpoint.NormalizeTargetRoots(target)
-	got := checkpoint.NormalizeTargetRoots(recorded)
-	if len(want) == 0 || len(got) == 0 {
-		return false
-	}
-	for id, wantDir := range want {
-		if got[id] != wantDir {
-			return false
-		}
-	}
-	return true
 }
 
 func saveManifestToCheckpointStore(c *Coordinator, m checkpoint.Manifest) error {

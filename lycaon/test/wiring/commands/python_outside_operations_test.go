@@ -8,9 +8,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -19,7 +19,7 @@ func outsideAttempts(t *testing.T, out *api.ToolResult) int {
 	t.Helper()
 	count := 0
 	for _, fb := range out.Feedback {
-		if fb.Code != toolrejection.PythonPathOutsideFoldersCode {
+		if fb.Code != policycode.PythonPathOutsideFolders.String() {
 			continue
 		}
 		raw, err := json.Marshal(fb.Details["python_outside_attempts"])

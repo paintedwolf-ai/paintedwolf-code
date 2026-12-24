@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -103,6 +104,8 @@ func (b *BranchService) EvictBranch(ctx context.Context, branchRoot string) erro
 // before the lease is handed back, so callers never see an evicted branch.
 type WorkerBranches interface {
 	EnsureWorkerBranch(ctx context.Context, jobID string) (*api.WorkerTask, *BranchLease, BranchEnsureReport, error)
+	// Lineage reads what each write result of a chat carries.
+	Lineage(ctx context.Context, projectID, sessionID string) (*resultlineage.Lineage, error)
 }
 
 // ensureWorkerBranch rebuilds the tree while holding its lease.

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -107,7 +108,10 @@ func TestResultStandingReadersAgree(t *testing.T) {
 	want := make(map[string]workeroutcomes.ResultStanding, 2*len(jobs))
 	for i, job := range jobs {
 		standing := workeroutcomes.TaskResultStanding(&api.WorkerTask{ID: job.ID, Status: job.Status, Result: job.Result})
-		if got := workeroutcomes.RoundStanding(workeroutcomes.WorkerRoundFact{JobID: job.ID, JobStatus: job.Status, Settled: true, Result: job.Result}); got != standing {
+		round := workerrecords.Round{SettledAt: "2026-12-21T12:01:00Z", NextRound: int64(job.Result.NextRound), NextRefused: job.Result.NextRefused}
+		bare := *job.Result
+		bare.NextRound, bare.NextRefused = 0, ""
+		if got := workeroutcomes.NeedOf(false, round, &api.WorkerTask{Status: job.Status, Result: &bare}, workerrecords.Disposition{}).Standing; got != standing {
 			t.Fatalf("%s: round standing %q, job standing %q", job, got, standing)
 		}
 		if job.Status == api.WorkerStatusComplete && job.Result.Status != "" {

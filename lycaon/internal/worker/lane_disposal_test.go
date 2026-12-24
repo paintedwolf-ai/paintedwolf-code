@@ -9,17 +9,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -34,49 +30,6 @@ func (f *workerToolsFixture) changeStates(t *testing.T) map[string]workerrecords
 		out[d.ResultID] = d
 	}
 	return out
-}
-
-// A worker's later rounds carry an earlier round's changes in its lane, so
-// rejecting the earlier result rejects the later ones; while a later round
-// still runs, the rejection is refused.
-func TestRejectionReachesLaterRoundsOfTheLane(t *testing.T) {
-	f := newWorkerToolsFixture(t)
-	merge := &MergeService{Queue: f.queue, Branches: f.queue.Branches, Store: f.promotions, DataDir: t.TempDir()}
-	f.deliverWith(t, "job-1", "checkpoint-1")
-	f.deliverWith(t, "job-2", "checkpoint-2")
-	f.deliverWith(t, "job-3", "")
-
-	testutil.FailErr(t, "insert running round", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
-		ID: "job-4", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
-		AgentType: "repo-researcher", Status: api.WorkerStatusRunning, ExecutionTarget: api.ExecutionTargetLocal,
-		Prompt: "survey", Brief: "survey",
-	}))
-	_, err := f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-job-4"}, f.workerID, workerrecords.RoundSpec{JobID: "job-4", ExecutionTarget: "local"})
-	testutil.FailErr(t, "admit running round", err)
-	_, err = merge.RejectOverlay(t.Context(), "coord", "job-1", "wrong approach")
-	wantReject(t, err, policycode.OverlayRejectWorkerWorking.String())
-	if states := f.changeStates(t); len(states) != 0 {
-		t.Fatalf("refused rejection disposed results: %+v", states)
-	}
-
-	n, err := db.New(f.db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(timelayout.Format(time.Now().UTC())), JobID: "job-4"})
-	if err != nil || n != 1 {
-		t.Fatalf("settle running round: n=%d err=%v", n, err)
-	}
-	out, err := merge.RejectOverlay(t.Context(), "coord", "job-1", "wrong approach")
-	testutil.FailErr(t, "reject", err)
-	if len(out.Later) != 1 || out.Later[0] != "job-2" {
-		t.Fatalf("later rounds rejected = %v", out.Later)
-	}
-	states := f.changeStates(t)
-	for _, id := range []string{"result-job-1", "result-job-2"} {
-		if states[id].ChangeState != workerrecords.ChangeRejected || states[id].AccountedAt == "" {
-			t.Fatalf("%s = %+v", id, states[id])
-		}
-	}
-	if task, ok := f.queue.Get("job-2"); !ok || task.MergeStatus != api.WorkerMergeStatusRejected {
-		t.Fatalf("job-2 = %+v", task)
-	}
 }
 
 // Shelving a result sets aside the earlier pending changes its lane carried.
@@ -126,7 +79,7 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 		t.Fatalf("fail: won=%v err=%v", won, err)
 	}
 	testutil.FailErr(t, "mark job-1 delivered", f.queue.MarkOutcomeDelivered(t.Context(), "job-1"))
-	if task, ok := f.queue.Get("job-1"); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+	if task, ok := f.queue.reads.Get("job-1"); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("failed round = %+v", task)
 	}
 	var resultID string
@@ -145,7 +98,7 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	if len(rounds) != 2 || rounds[0].CheckpointID != "checkpoint-1" || rounds[1].CheckpointID != "checkpoint-2" {
 		t.Fatalf("rounds = %+v", rounds)
 	}
-	if task, ok := f.queue.Get("job-2"); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+	if task, ok := f.queue.reads.Get("job-2"); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("stopped round = %+v", task)
 	}
 
@@ -154,7 +107,7 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	if err != nil || !won {
 		t.Fatalf("fail without changes: won=%v err=%v", won, err)
 	}
-	if task, ok := f.queue.Get("job-3"); !ok || task.MergeStatus != api.WorkerMergeStatusAborted {
+	if task, ok := f.queue.reads.Get("job-3"); !ok || task.MergeStatus != api.WorkerMergeStatusAborted {
 		t.Fatalf("round without changes = %+v", task)
 	}
 }
@@ -487,7 +440,7 @@ func executeI9Sequence(t *testing.T, seed uint64, initial map[string][]byte, rou
 				t.Fatalf("seed %d r%d no-op round merge_status = %s, want aborted", seed, r+1, noopDone.MergeStatus)
 			}
 			if lastPending != nil {
-				if prev, ok := f.queue.Get(lastPending.ID); !ok || prev.MergeStatus != api.WorkerMergeStatusPending {
+				if prev, ok := f.queue.reads.Get(lastPending.ID); !ok || prev.MergeStatus != api.WorkerMergeStatusPending {
 					t.Fatalf("seed %d r%d earlier result %s changed after no-op round: %+v", seed, r+1, lastPending.ID, prev)
 				}
 			}
@@ -706,130 +659,6 @@ func testI21KeepTheirsMissingCheckpointPath(t *testing.T) {
 	}
 }
 
-// Invariant I35: rejecting a result transitively rejects later rounds on the
-// same lane and orphans every stacked dependent across workers (including
-// in-flight/not-yet-delivered workers stacked on later rounds), while leaving
-// unrelated or refreshed results untouched.
-func TestI35RejectionFollowsActualBaseTransitively(t *testing.T) {
-	f := newWorkerToolsFixture(t)
-	merge := &MergeService{Queue: f.queue, Branches: f.queue.Branches, Store: f.promotions, Sessions: f.queue, DataDir: t.TempDir()}
-
-	// Worker A: round 1 (job-a1) -> round 2 (job-a2) on same lane.
-	f.deliverWith(t, "job-a1", "cp-a1")
-	f.deliverWith(t, "job-a2", "cp-a2")
-
-	// Helper to insert a second/third worker and its jobs.
-	now := timelayout.Format(time.Now().UTC())
-	insertSession := func(id string) {
-		t.Helper()
-		_, err := f.db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
-			VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`, id, testdbseed.DefaultProjectID, now, now, now)
-		testutil.FailErr(t, "insert session "+id, err)
-	}
-	insertSession("child-b")
-	insertSession("child-c")
-	insertSession("child-d")
-	insertSession("child-e")
-
-	wb, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-wb"}, workerrecords.WorkerSpec{Name: "worker-b", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child-b"})
-	testutil.FailErr(t, "create wb", err)
-	wc, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-wc"}, workerrecords.WorkerSpec{Name: "worker-c", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child-c"})
-	testutil.FailErr(t, "create wc", err)
-	wd, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-wd"}, workerrecords.WorkerSpec{Name: "worker-d", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child-d"})
-	testutil.FailErr(t, "create wd", err)
-	we, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-we"}, workerrecords.WorkerSpec{Name: "worker-e", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child-e"})
-	testutil.FailErr(t, "create we", err)
-
-	insertDelivered := func(workerID, childSess, jobID, baseID, wsRoot string) {
-		t.Helper()
-		testutil.FailErr(t, "insert "+jobID, f.queue.store.InsertTask(t.Context(), api.WorkerTask{
-			ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: childSess,
-			WorkspaceRoot: wsRoot, AgentType: "implementer", Status: api.WorkerStatusRunning,
-			MergeStatus: api.WorkerMergeStatusPending, ExecutionTarget: api.ExecutionTargetLocal,
-			Scope:  &api.TaskScope{Mode: api.TaskScopeModeWrite, BaseOverlayID: baseID},
-			Prompt: jobID, Brief: jobID,
-		}))
-		_, err := f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-" + jobID}, workerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
-		testutil.FailErr(t, "admit "+jobID, err)
-		_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "result-"+jobID, jobID, now)
-		testutil.FailErr(t, "insert result "+jobID, err)
-		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', workspace_relpath = ?, merge_status = 'pending' WHERE id = ?`, wsRoot, jobID)
-		testutil.FailErr(t, "set workspace_relpath and merge_status "+jobID, err)
-		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = ? WHERE job_id = ?`, now, "cp-"+jobID, jobID)
-		testutil.FailErr(t, "settle "+jobID, err)
-	}
-
-	// Worker B: stacked on job-a2 (A's later round!), has delivered round 1 (job-b1) and round 2 (job-b2).
-	insertDelivered(wb.WorkerID, "child-b", "job-b1", "job-a2", "worker-branches/b1")
-	insertDelivered(wb.WorkerID, "child-b", "job-b2", "", "worker-branches/b1")
-
-	// Worker C: NOT YET DELIVERED (running!) stacked on job-b2 (transitive through B's later round!).
-	testutil.FailErr(t, "insert job-c1", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
-		ID: "job-c1", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child-c",
-		WorkspaceRoot: "worker-branches/c1", AgentType: "implementer", Status: api.WorkerStatusPending,
-		ExecutionTarget: api.ExecutionTargetLocal,
-		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, BaseOverlayID: "job-b2"},
-		Prompt:          "job-c1", Brief: "job-c1",
-	}))
-	_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-job-c1"}, wc.WorkerID, workerrecords.RoundSpec{JobID: "job-c1", ExecutionTarget: "local"})
-	testutil.FailErr(t, "admit job-c1", err)
-	claimedC, err := f.queue.store.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal}, 0, nil)
-	testutil.FailErr(t, "claim job-c1", err)
-	if claimedC == nil || claimedC.ID != "job-c1" {
-		t.Fatalf("claimed %+v, want job-c1", claimedC)
-	}
-
-	// Worker D: independent (not stacked on A/B/C) -> must remain pending!
-	insertDelivered(wd.WorkerID, "child-d", "job-d1", "", "worker-branches/d1")
-
-	// Worker E: round 1 on worker-branches/e1 (stacked on job-a1) and round 2 rebuilt on a refreshed worker-branches/e2 ->
-	// job-e1 is orphaned, while job-e2 (rebuilt on a refreshed lane with no checkpoint chain to e1) is untouched!
-	insertDelivered(we.WorkerID, "child-e", "job-e1", "job-a1", "worker-branches/e1")
-	insertDelivered(we.WorkerID, "child-e", "job-e2", "", "worker-branches/e2")
-
-	// Reject job-a1!
-	out, err := merge.RejectOverlay(t.Context(), "coord", "job-a1", "bad direction")
-	testutil.FailErr(t, "reject job-a1", err)
-
-	if !slices.Equal(out.Later, []string{"job-a2"}) {
-		t.Fatalf("out.Later = %v, want [job-a2]", out.Later)
-	}
-	wantOrphaned := []string{"job-b1", "job-b2", "job-c1", "job-e1"}
-	if !slices.Equal(out.Orphaned, wantOrphaned) {
-		t.Fatalf("out.Orphaned = %v, want %v", out.Orphaned, wantOrphaned)
-	}
-
-	for _, id := range []string{"job-a1", "job-a2"} {
-		if task, ok := f.queue.Get(id); !ok || task.MergeStatus != api.WorkerMergeStatusRejected {
-			t.Fatalf("%s merge_status = %v, want rejected", id, task.MergeStatus)
-		}
-	}
-	for _, id := range wantOrphaned {
-		if task, ok := f.queue.Get(id); !ok || task.MergeStatus != api.WorkerMergeStatusOrphaned {
-			t.Fatalf("%s merge_status = %v, want orphaned", id, task.MergeStatus)
-		}
-	}
-	// Independent Worker D and refreshed job-e2 must remain pending!
-	for _, id := range []string{"job-d1", "job-e2"} {
-		if task, ok := f.queue.Get(id); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
-			t.Fatalf("%s merge_status = %v, want pending", id, task.MergeStatus)
-		}
-	}
-
-	// If in-flight job-c1 subsequently completes, it must STAY orphaned and never become promotable!
-	comp, err := f.queue.store.CompleteJob(t.Context(), claimedC.ID, api.WorkerResult{Status: "complete"}, claimedC.ClaimToken, api.WorkerMergeStatusPending, false, "", "cp-c1", "")
-	testutil.FailErr(t, "complete orphaned job-c1", err)
-	if !comp.Committed {
-		t.Fatal("expected job-c1 completion to commit")
-	}
-	if task, ok := f.queue.Get("job-c1"); !ok || task.MergeStatus != api.WorkerMergeStatusOrphaned {
-		t.Fatalf("completed orphaned job-c1 merge_status = %v, want orphaned", task.MergeStatus)
-	}
-	if _, err := merge.PromoteOverlay(t.Context(), "coord", "job-c1", api.PromoteOverlayInput{}); err == nil {
-		t.Fatal("expected orphaned job-c1 to refuse promotion")
-	}
-}
-
 // Invariant I26: A review of one result leaves every later result of the
 // worker unreviewed, including one that carries it; a landing that carries
 // earlier results records them and copies no review.
@@ -870,7 +699,7 @@ func TestLandingRecordsCarriedResultsWithoutCopyingReview(t *testing.T) {
 	_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete' WHERE id = 'rev-job-1'`)
 	testutil.FailErr(t, "finish reviewer job", err)
 
-	// Land round 1 first; nothing earlier to carry.
+	// Land round 1 first.
 	projDir := t.TempDir()
 	root1 := filepath.Join(testbaseline.DataDir(t, f.db), "worker-branches", "lane.r1")
 	bound, err := f.queue.store.SetWorkerWorkspace(t.Context(), "job-1", root1, testbaseline.Durable(t, "root1", f.db, "job-1", projDir))
@@ -881,16 +710,11 @@ func TestLandingRecordsCarriedResultsWithoutCopyingReview(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("begin apply job-1: ok=%v err=%v", ok, err)
 	}
-	var carried1 []string
 	testutil.FailErr(t, "commit job-1", f.queue.store.CommitPromotion(t.Context(), "job-1", tok1, PromotionCommit{
-		Plan:        obligation.Plan{ID: "lc-1", WorkerJobID: "job-1", CanonicalPath: projDir},
-		CarriedJobs: &carried1,
+		Plan: obligation.Plan{ID: "lc-1", WorkerJobID: "job-1", CanonicalPath: projDir},
 	}))
-	if len(carried1) != 0 {
-		t.Fatalf("job-1 carried = %v, want empty", carried1)
-	}
 
-	// Land round 3; it must carry round 2 and skip already-landed round 1.
+	// Land round 3, which carries round 2.
 	root3 := filepath.Join(testbaseline.DataDir(t, f.db), "worker-branches", "lane.r3")
 	bound, err = f.queue.store.SetWorkerWorkspace(t.Context(), "job-3", root3, testbaseline.Durable(t, "root3", f.db, "job-3", projDir))
 	if err != nil || !bound {
@@ -900,14 +724,10 @@ func TestLandingRecordsCarriedResultsWithoutCopyingReview(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("begin apply job-3: ok=%v err=%v", ok, err)
 	}
-	var carried3 []string
 	testutil.FailErr(t, "commit job-3", f.queue.store.CommitPromotion(t.Context(), "job-3", tok3, PromotionCommit{
-		Plan:        obligation.Plan{ID: "lc-3", WorkerJobID: "job-3", CanonicalPath: projDir},
-		CarriedJobs: &carried3,
+		Plan:    obligation.Plan{ID: "lc-3", WorkerJobID: "job-3", CanonicalPath: projDir},
+		Carried: []string{"job-2"},
 	}))
-	if !slices.Equal(carried3, []string{"job-2"}) {
-		t.Fatalf("job-3 carried = %v, want [job-2]", carried3)
-	}
 
 	// Both result-job-2 and result-job-3 share landed_change_id lc-3, while result-job-1 keeps lc-1.
 	ds, err := f.records.Dispositions(t.Context(), f.coord, f.workerID)
@@ -1047,132 +867,5 @@ func TestI37CommitOnlyRoundSealsSurvivesEvictionAndLands(t *testing.T) {
 		if !strings.Contains(imported, commitOID) {
 			t.Fatalf("project missing imported empty commit %s; refs=%q", commitOID, imported)
 		}
-	})
-}
-
-// Invariant I35 (fourth review): a rejection that arrives before a later round
-// seals reaches it via its recorded base even when workspace roots differ, and
-// the stacked landing path refuses any chain containing a rejected ancestor
-// with OVERLAY_PROMOTE_PARENT_REJECTED.
-func TestI35RejectedAncestorRefusesStackedLandingAndBeforeSeal(t *testing.T) {
-	t.Run("rejection reaches unsealed later round on different root via recorded base", func(t *testing.T) {
-		f := newRetainedLaneFixture(t, map[string][]byte{
-			"a.txt": []byte("a0\n"),
-		}, false)
-
-		r1 := f.startRound(t, "job-rej-1", true)
-		testutil.FailErr(t, "r1 edit", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "a.txt"), []byte("a1\n"), 0o644))
-		r1Done := f.completeRound(t, r1)
-		round1, ok, err := f.records.RoundByJob(t.Context(), r1Done.ID)
-		testutil.FailErr(t, "round 1", err)
-		if !ok || round1.CheckpointID == "" {
-			t.Fatalf("round 1 checkpoint missing: %+v", round1)
-		}
-
-		// Create a second worker B with delivered round b1 stacked on r1, and
-		// an unsealed in-flight round b2 running on a different workspace root
-		// whose recorded JobMeta names b1's checkpoint as its parent.
-		now := timelayout.Format(time.Now().UTC())
-		_, err = f.db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
-			VALUES ('child-b', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
-		testutil.FailErr(t, "insert child-b", err)
-		wb, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-wb"}, workerrecords.WorkerSpec{Name: "worker-b", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child-b"})
-		testutil.FailErr(t, "create wb", err)
-
-		// Deliver b1 on a real workspace root whose JobMeta points to r1's checkpoint.
-		b1Root := filepath.Join(f.dataDir, "worker-branches", "b1")
-		b2Root := filepath.Join(f.dataDir, "worker-branches", "b2-rebuilt")
-		testutil.FailErr(t, "mkdir b1", os.MkdirAll(b1Root, 0o755))
-		testutil.FailErr(t, "mkdir b2", os.MkdirAll(b2Root, 0o755))
-		storeDir, _, hasCP := workspace.BranchCheckpoint(r1Done.WorkspaceRoot)
-		if !hasCP {
-			t.Fatal("r1 missing checkpoint store")
-		}
-		testutil.FailErr(t, "write b1 meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(b1Root), workspace.JobMeta{
-			Roots: []workspace.JobMetaRoot{{ID: "root-id", Label: "primary", Path: f.source, IsPrimary: true}},
-			JobMetaLineage: workspace.JobMetaLineage{
-				CheckpointStoreDir:        storeDir,
-				ParentCheckpointIDs:       []string{round1.CheckpointID},
-				LastPublishedCheckpointID: round1.CheckpointID,
-			},
-		}))
-		testutil.FailErr(t, "write b2 meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(b2Root), workspace.JobMeta{
-			Roots: []workspace.JobMetaRoot{{ID: "root-id", Label: "primary", Path: f.source, IsPrimary: true}},
-			JobMetaLineage: workspace.JobMetaLineage{
-				CheckpointStoreDir:  storeDir,
-				ParentCheckpointIDs: []string{round1.CheckpointID},
-			},
-		}))
-
-		testutil.FailErr(t, "insert job-b1", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
-			ID: "job-b1", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child-b",
-			WorkspaceRoot: b1Root, AgentType: "implementer", Status: api.WorkerStatusRunning,
-			MergeStatus: api.WorkerMergeStatusPending, ExecutionTarget: api.ExecutionTargetLocal,
-			Scope:  &api.TaskScope{Mode: api.TaskScopeModeWrite, BaseOverlayID: r1Done.ID},
-			Prompt: "b1", Brief: "b1",
-		}))
-		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-b1"}, wb.WorkerID, workerrecords.RoundSpec{JobID: "job-b1", ExecutionTarget: "local"})
-		testutil.FailErr(t, "admit b1", err)
-		_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('result-job-b1', 'job-b1', 'complete', ?)`, now)
-		testutil.FailErr(t, "insert result b1", err)
-		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', workspace_relpath = 'worker-branches/b1', merge_status = 'pending' WHERE id = 'job-b1'`)
-		testutil.FailErr(t, "update b1", err)
-		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = ? WHERE job_id = 'job-b1'`, now, round1.CheckpointID)
-		testutil.FailErr(t, "settle b1", err)
-		testutil.FailErr(t, "deliver outcome b1", f.queue.MarkOutcomeDelivered(t.Context(), "job-b1"))
-
-		// job-b2 is still running (unsealed, no checkpoint yet) on b2Root (different root from b1Root).
-		testutil.FailErr(t, "insert job-b2", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
-			ID: "job-b2", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child-b",
-			WorkspaceRoot: b2Root, AgentType: "implementer", Status: api.WorkerStatusPending,
-			ExecutionTarget: api.ExecutionTargetLocal,
-			Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite},
-			Prompt:          "b2", Brief: "b2",
-		}))
-		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "start-b2"}, wb.WorkerID, workerrecords.RoundSpec{JobID: "job-b2", ExecutionTarget: "local", Instruction: "continue"})
-		testutil.FailErr(t, "start b2", err)
-		claimedB2, err := f.queue.store.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal}, 0, nil)
-		testutil.FailErr(t, "claim b2", err)
-		if claimedB2 == nil || claimedB2.ID != "job-b2" {
-			t.Fatalf("claimed %+v, want job-b2", claimedB2)
-		}
-		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_relpath = 'worker-branches/b2-rebuilt' WHERE id = 'job-b2'`)
-		testutil.FailErr(t, "set b2 workspace", err)
-
-		out, err := f.merge.RejectOverlay(t.Context(), "coord", r1Done.ID, "bad base")
-		testutil.FailErr(t, "reject r1", err)
-		if !slices.Contains(out.Orphaned, "job-b2") {
-			t.Fatalf("unsealed later round job-b2 escaped rejection: orphaned=%v", out.Orphaned)
-		}
-		if task, ok := f.queue.Get("job-b2"); !ok || task.MergeStatus != api.WorkerMergeStatusOrphaned {
-			t.Fatalf("job-b2 merge_status = %v, want orphaned", task.MergeStatus)
-		}
-	})
-
-	t.Run("stacked landing refuses chain with rejected ancestor using OVERLAY_PROMOTE_PARENT_REJECTED", func(t *testing.T) {
-		f := newRetainedLaneFixture(t, map[string][]byte{
-			"a.txt": []byte("a0\n"),
-			"b.txt": []byte("b0\n"),
-		}, false)
-
-		r1 := f.startRound(t, "job-chain-1", true)
-		testutil.FailErr(t, "r1 edit", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "a.txt"), []byte("a1\n"), 0o644))
-		r1Done := f.completeRound(t, r1)
-
-		r2 := f.startRound(t, "job-chain-2", false)
-		// Reject r1's status directly (modeling a rejection that arrived before r2 sealed).
-		testutil.FailErr(t, "mark r1 rejected", f.promotions.SetMergeStatuses(t.Context(), []MergeStatusUpdate{{JobID: r1Done.ID, Status: api.WorkerMergeStatusRejected}}))
-
-		testutil.FailErr(t, "r2 edit", os.WriteFile(filepath.Join(r2.WorkspaceRoot, "b.txt"), []byte("b2\n"), 0o644))
-		r2Done := f.completeRound(t, r2)
-
-		_, err := f.merge.PreviewForSession(t.Context(), "coord", r2Done.ID, "", nil)
-		wantReject(t, err, "OVERLAY_PROMOTE_PARENT_REJECTED")
-
-		_, err = f.merge.PromoteOverlay(t.Context(), "coord", r2Done.ID, api.PromoteOverlayInput{})
-		wantReject(t, err, "OVERLAY_PROMOTE_PARENT_REJECTED")
-
-		assertFileHolds(t, filepath.Join(f.source, "a.txt"), "a0\n")
-		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "b0\n")
 	})
 }

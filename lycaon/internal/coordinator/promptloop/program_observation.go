@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -21,6 +22,9 @@ func (l *toolBatch) tagProgramObservation(ctx context.Context, sessionID, tool s
 			return fmt.Errorf("record %s program observation: %w", tool, err)
 		}
 		if handle != "" {
+			if msg.ToolResult.CommandProgram != nil {
+				evidence.BindUncreditedCommandHandle(sessionID, msg.ToolResult.CommandProgram.ID, handle)
+			}
 			msg.EvidenceHandles = append(msg.EvidenceHandles, handle)
 		}
 	}

@@ -107,13 +107,23 @@ func TestProgramProvenanceRollsBackBothSessionLedgers(t *testing.T) {
 	_, err = st.Evidence.CommitProgramHTTPProvenance(ctx, target, prov)
 	testutil.FailErr(t, "commit both ledgers", err)
 	for _, sessionID := range []string{chat.ID, child.ID} {
-		urls, err := st.Evidence.ExternalCustodyURLsForPaths(ctx, sessionID, target.ProjectDir, []string{"file.txt"})
+		urls, err := st.Evidence.ExternalCustodyForPaths(ctx, sessionID, target.ProjectDir, []string{"file.txt"})
 		testutil.FailErr(t, "read committed custody", err)
-		if len(urls) != 1 || urls[0] != url {
-			t.Fatalf("custody for %s = %v", sessionID, urls)
+		if len(urls.URLs) != 1 || urls.URLs[0] != url {
+			t.Fatalf("custody for %s = %v", sessionID, urls.URLs)
 		}
 	}
 	if !st.Evidence.SessionUntrustedContent(child.ID) || st.Evidence.SessionUntrustedContent(chat.ID) {
 		t.Fatal("shared custody marked the chat as having ingested the child output")
+	}
+	// Rows saved from a record have no address to name.
+	_, err = st.Evidence.CommitProgramHTTPProvenance(ctx, target, evidence.ProgramHTTPProvenance{ProgramID: "program:rows", CustodyPaths: []string{"rows.txt"}})
+	testutil.FailErr(t, "commit custody without an address", err)
+	for _, sessionID := range []string{chat.ID, child.ID} {
+		held, err := st.Evidence.ExternalCustodyForPaths(ctx, sessionID, target.ProjectDir, []string{"rows.txt"})
+		testutil.FailErr(t, "read custody without an address", err)
+		if !held.Held || len(held.URLs) != 0 {
+			t.Fatalf("custody of saved rows for %s = %+v", sessionID, held)
+		}
 	}
 }

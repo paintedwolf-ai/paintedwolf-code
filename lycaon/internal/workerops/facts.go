@@ -30,15 +30,21 @@ type Decisions interface {
 // Readiness reports a worker whose lane or latest landing needs recovery.
 type Readiness func(ctx context.Context, actor workerrecords.Actor, workerID string) (recovery bool, err error)
 
+// Landings finds landings that have not settled.
+type Landings interface {
+	// LandingUnsettled reports one, besides a job's own, that shares changes
+	// with its result.
+	LandingUnsettled(ctx context.Context, jobID string) (bool, error)
+}
+
 // Reader gathers the facts a worker's state is derived from.
 type Reader struct {
 	Records   *workerrecords.Store
 	Jobs      Jobs
 	Decisions Decisions
 	Readiness Readiness
-	// PromotionInFlight reports a promotion or recovery in flight on a result
-	// job's lineage. When nil, the reader falls back to the job's merge status.
-	PromotionInFlight func(ctx context.Context, jobID string) (bool, error)
+	// Landings finds landings under way. Nil knows only the job's own.
+	Landings Landings
 	// ApprovalWait reports a tool approval pending in the child session.
 	ApprovalWait func(ctx context.Context, childSessionID string) bool
 }
@@ -279,7 +285,7 @@ func (r Reader) StateResultJobIDs(ctx context.Context, actor workerrecords.Actor
 
 // WorkerStoppedWithWorkLeft reports whether the worker that produced resultID
 // is open, has no round running or queued, and whose latest settled round did
-// not complete its assignment (P32).
+// not complete its assignment.
 func (r Reader) WorkerStoppedWithWorkLeft(ctx context.Context, actor workerrecords.Actor, resultID string) (string, bool, error) {
 	if r.Records == nil || strings.TrimSpace(resultID) == "" {
 		return "", false, nil
@@ -306,33 +312,19 @@ func (r Reader) WorkerStoppedWithWorkLeft(ctx context.Context, actor workerrecor
 		return "", false, err
 	}
 	latest, ok := snap.Latest()
-	if !ok || latest.SettledAt == "" {
+	if !ok {
 		return w.Name, false, nil
 	}
-	return w.Name, workeroutcomes.WorkerRoundStoppedWithWorkLeft(r.roundFact(w, snap.Dispositions, latest)), nil
+	return w.Name, r.need(snap, latest).StoppedWithWorkLeft, nil
 }
 
-// roundFact reads one round as the fact worker outcomes derive from.
-func (r Reader) roundFact(w workerrecords.Worker, dispositions map[string]workerrecords.Disposition, round workerrecords.Round) workeroutcomes.WorkerRoundFact {
-	job, _ := r.job(round.JobID)
-	disp := dispositions[round.ResultID]
-	return workeroutcomes.WorkerRoundFact{
-		WorkerRecordID: w.ID,
-		WorkerHandle:   w.Name,
-		WorkerClosed:   w.ClosedAt != "",
-		StopRequested:  w.StopRequestedAt != "",
-		JobID:          round.JobID,
-		Round:          int(round.Ordinal),
-		Settled:        round.SettledAt != "",
-		JobStatus:      job.Status,
-		ResultID:       round.ResultID,
-		CheckpointID:   round.CheckpointID,
-		Result:         job.Result,
-		NextRound:      int(round.NextRound),
-		NextRefused:    round.NextRefused,
-		Accounted:      disp.AccountedAt != "",
-		ChangeState:    disp.ChangeState,
+// need is what a worker's latest round asks of the coordinator.
+func (r Reader) need(snap Snapshot, latest workerrecords.Round) workeroutcomes.CoordinatorNeed {
+	var job *api.WorkerTask
+	if found, ok := r.job(latest.JobID); ok {
+		job = &found
 	}
+	return workeroutcomes.NeedOf(snap.Worker.ClosedAt != "", latest, job, snap.Dispositions[latest.ResultID])
 }
 
 func (r Reader) job(jobID string) (api.WorkerTask, bool) {
@@ -437,7 +429,7 @@ func (r Reader) ResultFacts(ctx context.Context, snap Snapshot, resultID string)
 		rf.LaterRoundUnsettled = true
 	}
 	if rf.HasCheckpoint {
-		inFlight, err := r.lineagePromotionInFlight(ctx, snap, idx)
+		inFlight, err := r.landingUnsettled(ctx, round.JobID)
 		if err != nil {
 			return workerstate.ResultFacts{}, err
 		}
@@ -455,35 +447,14 @@ func (r Reader) ResultOps(ctx context.Context, snap Snapshot, resultID string) (
 	return workerstate.DeriveResult(snap.Facts, rf), nil
 }
 
-func (r Reader) lineagePromotionInFlight(ctx context.Context, snap Snapshot, idx int) (bool, error) {
-	for i := idx; i >= 0; i-- {
-		rd := snap.Rounds[i]
-		if rd.CheckpointID == "" {
-			continue
-		}
-		if i != idx {
-			switch snap.Dispositions[rd.ResultID].ChangeState {
-			case workerrecords.ChangeLanded, workerrecords.ChangeRejected:
-				continue
-			}
-		}
-		inFlight, err := r.jobPromotionInFlight(ctx, rd.JobID)
-		if err != nil || inFlight {
-			return inFlight, err
-		}
+func (r Reader) landingUnsettled(ctx context.Context, jobID string) (bool, error) {
+	if job, ok := r.job(jobID); ok && (job.MergeStatus == api.WorkerMergeStatusApplying || job.MergeStatus == api.WorkerMergeStatusRebasing) {
+		return true, nil
 	}
-	return false, nil
-}
-
-func (r Reader) jobPromotionInFlight(ctx context.Context, jobID string) (bool, error) {
-	if r.PromotionInFlight != nil {
-		return r.PromotionInFlight(ctx, jobID)
-	}
-	job, ok := r.job(jobID)
-	if !ok {
+	if r.Landings == nil {
 		return false, nil
 	}
-	return job.MergeStatus == api.WorkerMergeStatusApplying || job.MergeStatus == api.WorkerMergeStatusRebasing, nil
+	return r.Landings.LandingUnsettled(ctx, jobID)
 }
 
 func resultChangeState(hasCheckpoint bool, state string) workerstate.ResultChange {

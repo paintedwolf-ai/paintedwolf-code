@@ -22,7 +22,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type workerProgressPublisher interface {
+// WorkerProgressPublisher records a worker's progress snapshot on its job.
+type WorkerProgressPublisher interface {
 	PublishWorkerProgress(context.Context, string, workerprogress.Snapshot, bool) error
 }
 
@@ -32,6 +33,7 @@ type Nudges struct {
 	Policy   *policyfacts.Service
 	Spend    *spendguard.Service
 	Workers  workeroutcomes.CycleLedger
+	Progress WorkerProgressPublisher
 	// Rounds bounds tool-less worker responses and sets round notice thresholds.
 	Rounds spawn.RoundPolicy
 	// RoundUsage measures a worker round's tokens and spend.
@@ -89,11 +91,10 @@ func (m *Nudges) PublishWorkerProgress(ctx context.Context, workerJobID string, 
 	if m == nil || strings.TrimSpace(workerJobID) == "" {
 		return
 	}
-	pub, ok := m.Workers.(workerProgressPublisher)
-	if !ok || pub == nil {
+	if m.Progress == nil {
 		return
 	}
-	_ = pub.PublishWorkerProgress(ctx, workerJobID, snap, checkpoint)
+	_ = m.Progress.PublishWorkerProgress(ctx, workerJobID, snap, checkpoint)
 }
 
 func (m *Nudges) WorkerJob(_ context.Context, workerJobID string) (*api.WorkerTask, bool) {

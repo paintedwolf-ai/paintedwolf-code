@@ -139,6 +139,8 @@ type WorkerReading struct {
 	Reusable            bool
 	Closed              bool
 	Planned             bool
+	// Need is what the latest round asks of the coordinator.
+	Need CoordinatorNeed
 	// job is retained internally for capacity projection compatibility.
 	job *api.WorkerTask
 }
@@ -163,16 +165,10 @@ type ParentReading struct {
 // snapshot could be observed.
 var ErrTornWorkerRead = errors.New("parent worker generation changed during read")
 
-// BoundedParentLedger exposes parent-scoped, unresolved-only queries so parent
-// readings never hydrate unrelated parents' pending outcomes or historical
-// completed jobs.
-type BoundedParentLedger interface {
-	ListPendingOutcomesForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error)
-	ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error)
-}
-
-// ParentGenerationReader exposes the durable monotonic parent generation.
-type ParentGenerationReader interface {
+// FencedTasks reads jobs together with their parent's durable generation, so a
+// reader can tell whether its reads describe one moment.
+type FencedTasks interface {
+	TaskReader
 	ParentGeneration(ctx context.Context, parentSessionID string) (int64, error)
 }
 
@@ -205,7 +201,5 @@ type ReadParentRequest struct {
 	// session without worker support (which yields an empty Known reading).
 	WorkerEnabled bool
 	Ledger        CycleLedger
-	BoundedLedger BoundedParentLedger
 	Facts         WorkerFactsPort
-	Generations   ParentGenerationReader
 }

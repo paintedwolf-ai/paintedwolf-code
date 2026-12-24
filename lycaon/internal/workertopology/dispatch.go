@@ -370,7 +370,7 @@ func (r *Runtime) cancelAbortUnit(
 	if u.Status.IsTerminal() {
 		return nil
 	}
-	if u.JobID != "" && r.Queue != nil {
+	if u.JobID != "" && r.Tasks != nil {
 		cancelCtx := withBatchAbortCancelOwnership(ctx, sessionID, batchID, u.JobID)
 		won, err := r.Queue.CancelTransition(cancelCtx, u.JobID, nil)
 		if err != nil {
@@ -380,7 +380,7 @@ func (r *Runtime) cancelAbortUnit(
 			coord.markAbortCancel()
 			return nil
 		}
-		task, ok := r.Queue.Get(u.JobID)
+		task, ok := r.Tasks.Get(u.JobID)
 		if !ok || !isNeedsDecisionTask(task) {
 			return nil
 		}
@@ -409,8 +409,8 @@ func (r *Runtime) recordBatchAbortIntent(
 	var preClosedWorkers []string
 	for _, u := range units {
 		workerIDs = append(workerIDs, u.WorkerID)
-		if u.JobID != "" && r.Queue != nil {
-			if task, ok := r.Queue.Get(u.JobID); ok && task.Status == api.WorkerStatusCanceled {
+		if u.JobID != "" && r.Tasks != nil {
+			if task, ok := r.Tasks.Get(u.JobID); ok && task.Status == api.WorkerStatusCanceled {
 				preCanceledJobs = append(preCanceledJobs, u.JobID)
 			}
 		}
@@ -616,8 +616,8 @@ func (r *Runtime) projectWorkerUnit(
 	}
 	latest := rounds[len(rounds)-1]
 	jobID = latest.JobID
-	if r.Queue != nil && jobID != "" {
-		if task, ok := r.Queue.Get(jobID); ok && task != nil {
+	if r.Tasks != nil && jobID != "" {
+		if task, ok := r.Tasks.Get(jobID); ok && task != nil {
 			wsID = task.WorkspaceRootID
 			wsRoot = task.WorkspaceRoot
 			switch task.Status {

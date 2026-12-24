@@ -38,7 +38,7 @@ func (ignoredOutcomes) OnOutcomeDelivered(context.Context, api.WorkerTask)      
 
 func assertChangesKept(t *testing.T, f *engineFixture, jobID string) {
 	t.Helper()
-	got, ok := f.engine.Queue.Get(jobID)
+	got, ok := f.engine.Tasks.Get(jobID)
 	if !ok || got.Status != api.WorkerStatusCanceled || got.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("stopped worker = %+v", got)
 	}
@@ -57,17 +57,17 @@ func TestAStoppedWorkersResultKeepsItsChanges(t *testing.T) {
 	const runID = "run-1"
 	stops := map[string]func(*testing.T, *engineFixture, *api.WorkerTask){
 		"person": func(t *testing.T, f *engineFixture, task *api.WorkerTask) {
-			_, err := (&worker.CancelService{Queue: f.engine.Queue}).CancelJob(t.Context(), task.ID, "stop")
+			_, err := (&worker.CancelService{Queue: f.engine.Queue, Tasks: f.engine.Tasks}).CancelJob(t.Context(), task.ID, "stop")
 			testutil.FailErr(t, "stop", err)
 		},
 		"coordinator": func(t *testing.T, f *engineFixture, task *api.WorkerTask) {
-			_, err := (&worker.CancelService{Queue: f.engine.Queue}).CancelForSession(t.Context(), task.ParentSessionID, task.ID, "stop")
+			_, err := (&worker.CancelService{Queue: f.engine.Queue, Tasks: f.engine.Tasks}).CancelForSession(t.Context(), task.ParentSessionID, task.ID, "stop")
 			testutil.FailErr(t, "stop", err)
 		},
 		"run": func(t *testing.T, f *engineFixture, task *api.WorkerTask) {
 			_, err := f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET workflow_run_id = ? WHERE id = ?`, runID, task.ID)
 			testutil.FailErr(t, "bind run", err)
-			testutil.FailErr(t, "stop", (&worker.RunStopService{Queue: f.engine.Queue}).CancelWorkersByRunID(t.Context(), runID, "stop"))
+			testutil.FailErr(t, "stop", (&worker.RunStopService{Queue: f.engine.Queue, Tasks: f.engine.Tasks}).CancelWorkersByRunID(t.Context(), runID, "stop"))
 		},
 	}
 	for name, stop := range stops {
@@ -97,7 +97,7 @@ func TestAWorkerStoppedAtALimitKeepsItsChanges(t *testing.T) {
 		AgentType: "implementer", Prompt: "Change app.txt", Brief: "Change app.txt",
 	})
 	testutil.FailErr(t, "enqueue", err)
-	poller := worker.NewLocalWorkerPoller(f.engine.Queue, editingExecutor{edit: func(jobID string) {
+	poller := worker.NewLocalWorkerPoller(f.engine.Queue, f.engine.Tasks, editingExecutor{edit: func(jobID string) {
 		task, err := f.engine.Queue.Branches.ClaimWorkerBranch(t.Context(), jobID)
 		if err != nil {
 			t.Errorf("claim branch: %v", err)
@@ -116,7 +116,7 @@ func TestAWorkerStoppedAtALimitKeepsItsChanges(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- poller.Run(ctx) }()
 	testutil.WaitFor(t, "the round to settle", func() bool {
-		got, ok := f.engine.Queue.Get(id)
+		got, ok := f.engine.Tasks.Get(id)
 		return ok && got.Status.IsTerminal()
 	})
 	cancel()
@@ -155,7 +155,7 @@ func TestAStopFinishedAfterItsViewWasLostNamesTheRecoveryFolder(t *testing.T) {
 	task := f.claimMountedWorker()
 	mutate(t, f.liveView(task.WorkspaceRoot), "edit\n")
 	stopAcrossRestart(t, f, task)
-	got, _ := f.engine.Queue.Get(task.ID)
+	got, _ := f.engine.Tasks.Get(task.ID)
 	if got.Status != api.WorkerStatusCanceled || got.Result == nil || got.Result.ChangeReport == nil ||
 		!got.Result.ChangeReport.ChangesInRecoveryFolder || !slices.Contains(got.Result.ChangeReport.ChangedPaths, "app.txt") {
 		t.Fatalf("stopped worker = %+v result %+v", got, got.Result)
@@ -184,7 +184,7 @@ func newLaneWorker(t *testing.T) *laneWorker {
 	testutil.FailErr(t, "insert child session", err)
 	records := workerrecords.New(f.database)
 	f.engine.Queue.Branches.SetWorkerLanes(&worker.WorkerLanes{
-		Lanes: workerlane.New(f.engine.Workspace, records), Records: records, State: workerlane.NewM14State(f.engine.Queue),
+		Lanes: workerlane.New(f.engine.Workspace, records), Records: records, State: workerlane.NewM14State(f.engine.Tasks),
 	})
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{
@@ -221,7 +221,7 @@ func (w *laneWorker) stop(jobID string) *api.WorkerTask {
 	w.t.Helper()
 	testutil.FailErr(w.t, "stop "+jobID, w.engine.Queue.Cancel(w.t.Context(), jobID, nil))
 	testutil.FailErr(w.t, "deliver "+jobID, w.engine.Queue.MarkOutcomeDelivered(w.t.Context(), jobID))
-	got, _ := w.engine.Queue.Get(jobID)
+	got, _ := w.engine.Tasks.Get(jobID)
 	return got
 }
 

@@ -148,8 +148,25 @@ func (l *fittedCycleLedger) ListBySession(_ context.Context, projectID, sessionI
 	return out, nil
 }
 
-func (l *fittedCycleLedger) ListPendingOutcomes(_ context.Context) ([]wire.WorkerTask, error) {
-	return append([]wire.WorkerTask(nil), l.pending...), nil
+func (l *fittedCycleLedger) ListPendingOutcomesForParent(_ context.Context, projectID, parentSessionID string) ([]wire.WorkerTask, error) {
+	var out []wire.WorkerTask
+	for _, task := range l.pending {
+		if task.ProjectID == projectID && task.ParentSessionID == parentSessionID {
+			out = append(out, task)
+		}
+	}
+	return out, nil
+}
+
+func (l *fittedCycleLedger) ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]wire.WorkerTask, error) {
+	return l.ListBySession(ctx, projectID, parentSessionID, wire.WorkerStatusComplete)
+}
+
+func (l *fittedCycleLedger) ParentGeneration(context.Context, string) (int64, error) { return 0, nil }
+
+func (l *fittedCycleLedger) ReadTask(_ context.Context, id string) (*wire.WorkerTask, bool, error) {
+	task, found := l.Get(id)
+	return task, found, nil
 }
 
 func (l *fittedCycleLedger) Get(id string) (*wire.WorkerTask, bool) {

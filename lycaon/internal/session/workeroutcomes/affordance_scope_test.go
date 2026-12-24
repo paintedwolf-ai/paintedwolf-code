@@ -18,9 +18,21 @@ type stubCycleLedger struct {
 func (s stubCycleLedger) ListBySession(context.Context, string, string, ...api.WorkerStatus) ([]api.WorkerTask, error) {
 	return nil, nil
 }
-func (s stubCycleLedger) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
+func (stubCycleLedger) ListPendingOutcomesForParent(context.Context, string, string) ([]api.WorkerTask, error) {
 	return nil, nil
 }
+
+func (stubCycleLedger) ListPendingOverlaysForParent(context.Context, string, string) ([]api.WorkerTask, error) {
+	return nil, nil
+}
+
+func (stubCycleLedger) ParentGeneration(context.Context, string) (int64, error) { return 0, nil }
+
+func (s stubCycleLedger) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, found := s.Get(id)
+	return task, found, nil
+}
+
 func (s stubCycleLedger) Get(id string) (*api.WorkerTask, bool) {
 	t, ok := s.tasks[id]
 	return t, ok

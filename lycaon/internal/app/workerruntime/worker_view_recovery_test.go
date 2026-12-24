@@ -164,9 +164,6 @@ func TestFailedPromotionKeepsCheckpointForRepairAcrossRestart(t *testing.T) {
 				if !slices.ContainsFunc(claims, func(c recovery.RetentionClaim) bool { return c.Kind == recovery.ClaimPromotion }) {
 					t.Fatalf("promotion claim gone after failure: %+v", claims)
 				}
-				if _, landed, err := engine.Recovery.LoadLandingReceipt("cp-A"); err != nil || landed {
-					t.Fatalf("failed promotion recorded a landing: landed=%v err=%v", landed, err)
-				}
 				raw, err := os.ReadFile(filepath.Join(f.project, "app.txt"))
 				testutil.FailErr(t, "read target", err)
 				if string(raw) != "trunk\n" {
@@ -180,9 +177,6 @@ func TestFailedPromotionKeepsCheckpointForRepairAcrossRestart(t *testing.T) {
 				testutil.FailErr(t, "retry promotion", err)
 				testutil.FailErr(t, "commit retry", retry.Commit())
 				testutil.FailErr(t, "settle retry", engine.Recovery.SettleStackedPromotion("cp-A"))
-				if _, landed, err := engine.Recovery.LoadLandingReceipt("cp-A"); err != nil || !landed {
-					t.Fatalf("retry did not land: landed=%v err=%v", landed, err)
-				}
 				raw, err = os.ReadFile(filepath.Join(f.project, "app.txt"))
 				testutil.FailErr(t, "read landed target", err)
 				if string(raw) != "checkpoint-A\n" {
@@ -234,7 +228,7 @@ func TestRestartWithoutCheckpointFailsWorkerWithTypedReasonAndKeepsWork(t *testi
 	engine := f.boot()
 	testutil.FailErr(t, "startup recovery", engine.RecoverWorkerViews(t.Context()))
 
-	got, ok := engine.Queue.Get(task.ID)
+	got, ok := engine.Tasks.Get(task.ID)
 	if !ok || got.Status != api.WorkerStatusFailed {
 		t.Fatalf("task after recovery %+v", got)
 	}
@@ -265,7 +259,7 @@ func TestRestartWithUnresolvedConnectionRetainsDataAndRetries(t *testing.T) {
 	if !workspace.BranchTreePresent(task.WorkspaceRoot) {
 		t.Fatal("an unresolved branch must not be marked for rebuild")
 	}
-	fenced, ok := engine.Queue.Get(task.ID)
+	fenced, ok := engine.Tasks.Get(task.ID)
 	if !ok || fenced.Status != api.WorkerStatusRunning {
 		t.Fatalf("task after unresolved recovery %+v", fenced)
 	}
@@ -273,7 +267,7 @@ func TestRestartWithUnresolvedConnectionRetainsDataAndRetries(t *testing.T) {
 	if err := engine.Queue.Cancel(t.Context(), task.ID, nil); !errors.As(err, &unresolved) || !unresolved.RetainedCustody {
 		t.Fatalf("cancel during unresolved settlement: %v", err)
 	}
-	if got, _ := engine.Queue.Get(task.ID); got.Status.IsTerminal() {
+	if got, _ := engine.Tasks.Get(task.ID); got.Status.IsTerminal() {
 		t.Fatalf("cancellation committed over unresolved settlement: %+v", got)
 	}
 	if _, err := os.Stat(task.WorkspaceRoot); err != nil {
@@ -285,7 +279,7 @@ func TestRestartWithUnresolvedConnectionRetainsDataAndRetries(t *testing.T) {
 
 	f.script.set(adapter.ConnectionDetached)
 	testutil.FailErr(t, "retry cancellation", engine.Queue.Cancel(t.Context(), task.ID, nil))
-	if got, _ := engine.Queue.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+	if got, _ := engine.Tasks.Get(task.ID); got.Status != api.WorkerStatusCanceled {
 		t.Fatalf("retry did not finish: %+v", got)
 	}
 	if claims := unresolvedClaims(t, engine, task.ID); len(claims) != 0 {
@@ -367,7 +361,7 @@ func TestCancelReleasesAViewThisEngineServesThroughItsAdapter(t *testing.T) {
 
 	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 
-	if got, _ := f.engine.Queue.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+	if got, _ := f.engine.Tasks.Get(task.ID); got.Status != api.WorkerStatusCanceled {
 		t.Fatalf("cancel: %+v", got)
 	}
 	if len(f.script.calls()) != 0 {
@@ -379,7 +373,7 @@ func TestCancelReleasesAViewThisEngineServesThroughItsAdapter(t *testing.T) {
 	if records, err := f.engine.Recovery.ListInterruptedRecords(task.ID); err != nil || len(records) != 0 {
 		t.Fatalf("published work also went to the recovery folder: %+v err=%v", records, err)
 	}
-	if got, _ := f.engine.Queue.Get(task.ID); got.MergeStatus != api.WorkerMergeStatusPending || !slices.Equal(got.Result.ChangeReport.ChangedPaths, []string{"app.txt"}) {
+	if got, _ := f.engine.Tasks.Get(task.ID); got.MergeStatus != api.WorkerMergeStatusPending || !slices.Equal(got.Result.ChangeReport.ChangedPaths, []string{"app.txt"}) {
 		t.Fatalf("changes of the stopped worker: %s %+v", got.MergeStatus, got.Result.ChangeReport)
 	}
 }
@@ -391,19 +385,19 @@ func TestRunStopRoutesThroughSettlementBeforeCommit(t *testing.T) {
 	_, err := f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET workflow_run_id = ? WHERE id = ?`, runID, task.ID)
 	testutil.FailErr(t, "bind run", err)
 	f.boot()
-	stop := &worker.RunStopService{Queue: f.engine.Queue}
+	stop := &worker.RunStopService{Queue: f.engine.Queue, Tasks: f.engine.Tasks}
 
 	f.script.set(adapter.ConnectionForeign)
 	var unresolved *recovery.UnresolvedSettlementError
 	if err := stop.CancelWorkersByRunID(t.Context(), runID, "stop"); !errors.As(err, &unresolved) {
 		t.Fatalf("run stop over unresolved mount: %v", err)
 	}
-	if got, _ := f.engine.Queue.Get(task.ID); got.Status.IsTerminal() {
+	if got, _ := f.engine.Tasks.Get(task.ID); got.Status.IsTerminal() {
 		t.Fatalf("run stop committed over unresolved mount: %+v", got)
 	}
 	f.script.set(adapter.ConnectionDetached)
 	testutil.FailErr(t, "retry run stop", stop.CancelWorkersByRunID(t.Context(), runID, "stop"))
-	if got, _ := f.engine.Queue.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+	if got, _ := f.engine.Tasks.Get(task.ID); got.Status != api.WorkerStatusCanceled {
 		t.Fatalf("run stop after settlement: %+v", got)
 	}
 }

@@ -90,65 +90,10 @@ func (s *SQLStore) SetMergeStatuses(ctx context.Context, updates []MergeStatusUp
 	})
 }
 
-// LaterRounds reports the worker's later rounds carrying this job's changes.
-func (s *SQLStore) LaterRounds(ctx context.Context, jobID string) ([]string, bool, error) {
-	q := s.queries
-	pending, err := q.ListWorkerLaterPendingJobs(ctx, jobID)
-	if err != nil {
-		return nil, false, err
-	}
-	running, err := q.CountWorkerLaterUnsettledRounds(ctx, jobID)
-	if err != nil {
-		return nil, false, err
-	}
-	return pending, running > 0, nil
-}
-
-// RejectedCheckpointAncestor reports whether checkpointID belongs to a rejected
-// or orphaned result in sessionID, returning its job ID when so.
-func (s *SQLStore) RejectedCheckpointAncestor(ctx context.Context, sessionID, checkpointID string) (string, bool, error) {
-	sessionID = strings.TrimSpace(sessionID)
-	checkpointID = strings.TrimSpace(checkpointID)
-	if sessionID == "" || checkpointID == "" || s == nil || s.queries == nil {
-		return "", false, nil
-	}
-	workers, err := s.queries.ListSessionWorkers(ctx, sessionID)
-	if err != nil {
-		return "", false, err
-	}
-	for _, w := range workers {
-		rounds, err := s.queries.ListWorkerRounds(ctx, w.ID)
-		if err != nil {
-			return "", false, err
-		}
-		for _, r := range rounds {
-			if strings.TrimSpace(r.CheckpointID) != checkpointID {
-				continue
-			}
-			job, err := s.queries.GetWorkerJob(ctx, r.JobID)
-			if err != nil {
-				if db.IsNoRows(err) {
-					continue
-				}
-				return "", false, err
-			}
-			status := api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(job.MergeStatus)))
-			if status.IsRefused() {
-				return r.JobID, true, nil
-			}
-			disps, err := s.queries.ListWorkerResultDispositions(ctx, w.ID)
-			if err != nil {
-				return "", false, err
-			}
-			resultID := strings.TrimSpace(r.ResultID)
-			for _, d := range disps {
-				if strings.TrimSpace(d.ResultID) == resultID && strings.TrimSpace(d.ChangeState) == "rejected" {
-					return r.JobID, true, nil
-				}
-			}
-		}
-	}
-	return "", false, nil
+// WorkerBusy reports whether the job's worker has a later round that has not settled.
+func (s *SQLStore) WorkerBusy(ctx context.Context, jobID string) (bool, error) {
+	running, err := s.queries.CountWorkerLaterUnsettledRounds(ctx, jobID)
+	return running > 0, err
 }
 
 // CommitPromotion finalizes one landed promotion under its lease.
@@ -268,15 +213,11 @@ func (s *SQLStore) CommitPromotion(ctx context.Context, jobID, claimToken string
 	if err := disposeWorkerRound(ctx, q, jobID, api.WorkerMergeStatusMerged, plan.ID); err != nil {
 		return err
 	}
-	ancestors, err := q.ListWorkerAncestorPendingJobs(ctx, jobID)
-	if err != nil {
-		return err
-	}
-	for _, ancestor := range ancestors {
-		if err := landAncestorRound(ctx, q, ancestor, plan.ID); err != nil {
+	for _, carried := range commit.Carried {
+		if err := landCarriedResult(ctx, q, carried, plan.ID); err != nil {
 			return err
 		}
-		if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, ancestor); err != nil {
+		if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, carried); err != nil {
 			return err
 		}
 	}
@@ -285,9 +226,6 @@ func (s *SQLStore) CommitPromotion(ctx context.Context, jobID, claimToken string
 	}
 	if err := tx.Commit(); err != nil {
 		return err
-	}
-	if commit.CarriedJobs != nil && len(ancestors) > 0 {
-		*commit.CarriedJobs = append([]string(nil), ancestors...)
 	}
 	s.notify()
 	delivery.DeliverCommitted()
@@ -310,7 +248,10 @@ func validatePromotionCommit(jobID string, commit PromotionCommit) error {
 			return fmt.Errorf("optional landed change cannot carry a scan id")
 		}
 	}
-	childIDs := make(map[string]struct{}, len(commit.ChildStatuses))
+	childIDs := make(map[string]struct{}, len(commit.ChildStatuses)+len(commit.Carried))
+	for _, carried := range commit.Carried {
+		childIDs[carried] = struct{}{}
+	}
 	for _, update := range commit.ChildStatuses {
 		childID := strings.TrimSpace(update.JobID)
 		if childID == "" || childID == jobID {
@@ -363,9 +304,8 @@ func disposeWorkerRound(ctx context.Context, q *db.Queries, jobID string, status
 	return err
 }
 
-// landAncestorRound records that a later round of the same worker landed an
-// earlier round's changes: its lane carried them forward.
-func landAncestorRound(ctx context.Context, q *db.Queries, jobID, landedChangeID string) error {
+// landCarriedResult records that a landing brought in the changes of a result it was built on.
+func landCarriedResult(ctx context.Context, q *db.Queries, jobID, landedChangeID string) error {
 	n, err := q.SetLiveWorkerJobMergeStatus(ctx, db.SetLiveWorkerJobMergeStatusParams{
 		MergeStatus: db.NullString(string(api.WorkerMergeStatusMerged)), ID: jobID,
 	})
@@ -373,7 +313,16 @@ func landAncestorRound(ctx context.Context, q *db.Queries, jobID, landedChangeID
 		return err
 	}
 	if n != 1 {
-		return fmt.Errorf("earlier round %s is no longer pending", jobID)
+		return fmt.Errorf("carried result %s is no longer pending", jobID)
+	}
+	worker, err := q.GetWorkerJob(ctx, jobID)
+	if err != nil {
+		return err
+	}
+	if worker.ParentSessionID.Valid {
+		if err := q.DeleteAgentCallReservations(ctx, db.DeleteAgentCallReservationsParams{SessionID: worker.ParentSessionID, Agent: jobID}); err != nil {
+			return err
+		}
 	}
 	return disposeWorkerRound(ctx, q, jobID, api.WorkerMergeStatusMerged, landedChangeID)
 }

@@ -92,6 +92,14 @@ func (r *expansionRun) glob(ctx context.Context, pieces []expansionPiece) ([]str
 	if !active {
 		return nil, nil
 	}
+	// A missing virtual directory cannot be looked up under the host
+	// root. Preserve the literal field and its unset provenance for
+	// the owner to classify as a path or ordinary data.
+	for _, piece := range pieces {
+		if piece.unset != nil && r.expander.files.ReservedFolder(piece.unset.Name) {
+			return nil, nil
+		}
+	}
 	if err := r.charge(ctx, 2*size); err != nil {
 		return nil, err
 	}

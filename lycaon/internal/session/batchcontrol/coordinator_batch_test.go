@@ -10,12 +10,14 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type reconcileFixture struct {
 	t        *testing.T
 	state    surface.ImplementSessionState
+	workers  []workeroutcomes.WorkerReading
 	events   []batch.Event
 	anchors  []anchor.ID
 	disarmed bool
@@ -27,11 +29,11 @@ func (f *reconcileFixture) Get(context.Context, string) (*api.Session, error) {
 func (f *reconcileFixture) GetMessages(context.Context, string) ([]api.Message, error) {
 	return nil, nil
 }
-func (f *reconcileFixture) ForSession(context.Context, *api.Session) surface.ImplementSessionState {
-	return f.state
-}
-func (f *reconcileFixture) WorkerRounds(context.Context, string) ([]workeroutcomes.WorkerRoundFact, bool, error) {
-	return nil, false, nil
+func (f *reconcileFixture) ForSessionWithReading(context.Context, *api.Session) workeroutcomes.SessionReading {
+	return workeroutcomes.SessionReading{
+		State:  f.state,
+		Parent: workeroutcomes.ParentReading{Known: !f.state.WorkerReadUnknown, Workers: f.workers},
+	}
 }
 func (f *reconcileFixture) ApplyCoordinatorBatchEvent(_ context.Context, id string, event batch.Event, seq int) error {
 	if id != "session" || seq != 7 {
@@ -72,11 +74,14 @@ func TestReconcileHonorsPendingOverlaysAndInFlightWorkers(t *testing.T) {
 	f.events = nil
 	f.state.PendingOverlayIDs = nil
 	f.state.WorkersInFlight = 1
+	f.workers = []workeroutcomes.WorkerReading{{Key: workeroutcomes.WorkerRoundKey{WorkerName: "fixer", JobID: "job"}, State: workerstate.Working}}
 	s.Reconcile(t.Context(), "session")
 	if len(f.events) != 0 {
 		t.Fatalf("active worker advanced synthesis: %v", f.events)
 	}
 	f.state.WorkersInFlight = 0
+	f.workers[0].State = workerstate.Idle
+	f.workers[0].Need = workeroutcomes.CoordinatorNeed{Standing: workeroutcomes.StandingComplete}
 	s.Reconcile(t.Context(), "session")
 	if !reflect.DeepEqual(f.events, []batch.Event{batch.EventSynthesisReady}) || !reflect.DeepEqual(f.anchors, []anchor.ID{anchor.OverlayPromoteComplete}) {
 		t.Fatalf("completed integration=%v %v", f.events, f.anchors)

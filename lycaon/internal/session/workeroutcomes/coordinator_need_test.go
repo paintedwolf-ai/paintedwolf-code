@@ -2,8 +2,10 @@ package workeroutcomes_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
@@ -17,98 +19,98 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// I22: A finished chain of part results ending in complete leaves no open
-// repair, counts no worker needing the coordinator, and allows synthesis.
-func TestFinishedPartChainCanBeClosed(t *testing.T) {
-	for _, parts := range []int{1, 2, 5} {
-		var rounds []workeroutcomes.WorkerRoundFact
-		for r := 1; r <= parts; r++ {
-			rounds = append(rounds, workeroutcomes.WorkerRoundFact{
-				WorkerRecordID: "w-1",
-				JobID:          "job-r" + string(rune('0'+r)),
-				Round:          r,
-				Settled:        true,
-				JobStatus:      api.WorkerStatusComplete,
-				NextRound:      r + 1,
-				Result: &api.WorkerResult{
-					Status:           string(api.WorkerSummaryStatusPartial),
-					NextRound:        r + 1,
-					CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
-				},
-			})
-		}
-		rounds = append(rounds, workeroutcomes.WorkerRoundFact{
-			WorkerRecordID: "w-1",
-			JobID:          "job-final",
-			Round:          parts + 1,
-			Settled:        true,
-			JobStatus:      api.WorkerStatusComplete,
-			Result: &api.WorkerResult{
-				Status:           string(api.WorkerSummaryStatusComplete),
-				CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
-			},
+// settledRound is the latest round of a worker whose job finished.
+var settledRound = workerrecords.Round{JobID: "job", Ordinal: 1, SettledAt: "2026-12-21T12:01:00Z"}
+
+func readingOf(needs ...workeroutcomes.CoordinatorNeed) workeroutcomes.ParentReading {
+	reading := workeroutcomes.ParentReading{Known: true}
+	for i, need := range needs {
+		reading.Workers = append(reading.Workers, workeroutcomes.WorkerReading{
+			Key:  workeroutcomes.WorkerRoundKey{WorkerName: fmt.Sprintf("worker-%d", i), JobID: fmt.Sprintf("job-%d", i)},
+			Need: need,
 		})
-		if workeroutcomes.OpenRepair(rounds, false) {
-			t.Fatalf("parts=%d: OpenRepair = true, want false", parts)
-		}
-		if needing := workeroutcomes.WorkersNeedingCoordinator(rounds); len(needing) != 0 {
-			t.Fatalf("parts=%d: WorkersNeedingCoordinator = %+v, want empty", parts, needing)
-		}
-		if !workeroutcomes.BatchReadyForSynthesis(idleBatchReadyState(), rounds, allTerminalProgress(), false, false) {
-			t.Fatalf("parts=%d: BatchReadyForSynthesis = false, want true", parts)
+	}
+	return reading
+}
+
+// A finished round needs the coordinator exactly while its worker is open, its
+// result needs a decision, and the coordinator has dealt with neither the
+// result nor its changes. Dealing with the result does not finish the
+// assignment.
+func TestNeedFollowsStandingClosingAndDisposition(t *testing.T) {
+	dispositions := []workerrecords.Disposition{
+		{},
+		{AccountedAt: "2026-12-21T12:02:00Z"},
+		{ChangeState: workerrecords.ChangeLanded},
+		{ChangeState: workerrecords.ChangeRejected},
+		{ChangeState: workerrecords.ChangeShelved},
+	}
+	for _, job := range everyFinishedJob() {
+		task := &api.WorkerTask{ID: job.ID, Status: job.Status, Result: job.Result}
+		standing := workeroutcomes.TaskResultStanding(task)
+		for _, closed := range []bool{false, true} {
+			for i, disp := range dispositions {
+				want := workeroutcomes.CoordinatorNeed{
+					Standing:            standing,
+					NeedsCoordinator:    standing == workeroutcomes.StandingNeedsCoordinator && !closed && i == 0,
+					StoppedWithWorkLeft: !closed && (standing == workeroutcomes.StandingNeedsCoordinator || standing == workeroutcomes.StandingStopped),
+				}
+				need := workeroutcomes.NeedOf(closed, settledRound, task, disp)
+				if need != want {
+					t.Fatalf("%s, closed %v, disposition %+v: need %+v, want %+v", job, closed, disp, need, want)
+				}
+				reading := readingOf(need)
+				if got := workeroutcomes.OpenRepair(reading, false); got != want.NeedsCoordinator {
+					t.Fatalf("%s, closed %v, disposition %+v: open repair %v", job, closed, disp, got)
+				}
+				ready := !want.NeedsCoordinator && !standing.CarriesOn()
+				if got := workeroutcomes.BatchReadyForSynthesis(idleBatchReadyState(), reading, allTerminalProgress(), false, false); got != ready {
+					t.Fatalf("%s, closed %v, disposition %+v: ready for synthesis %v, want %v", job, closed, disp, got, ready)
+				}
+			}
 		}
 	}
 }
 
-// Out-of-order round rows still order by round ordinal, never row order.
-func TestDeriveWorkerOutcomesOrdersByRound(t *testing.T) {
-	rounds := []workeroutcomes.WorkerRoundFact{
-		// Round 2 precedes round 1 in slice order.
-		{
-			WorkerRecordID: "w-1",
-			JobID:          "job-2",
-			Round:          2,
-			Settled:        true,
-			JobStatus:      api.WorkerStatusComplete,
-			Result: &api.WorkerResult{
-				Status:           string(api.WorkerSummaryStatusComplete),
-				CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
-			},
-		},
-		{
-			WorkerRecordID: "w-1",
-			JobID:          "job-1",
-			Round:          1,
-			Settled:        true,
-			JobStatus:      api.WorkerStatusComplete,
-			NextRound:      2,
-			Result: &api.WorkerResult{
-				Status:           string(api.WorkerSummaryStatusPartial),
-				NextRound:        2,
-				CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
-			},
-		},
-		// Worker w-2 stopped with next_refused.
-		{
-			WorkerRecordID: "w-2",
-			JobID:          "job-w2-1",
-			Round:          1,
-			Settled:        true,
-			JobStatus:      api.WorkerStatusComplete,
-			NextRefused:    api.WorkerRoundNextRefusedResultsWaiting,
-			Result: &api.WorkerResult{
-				Status:           string(api.WorkerSummaryStatusPartial),
-				NextRefused:      api.WorkerRoundNextRefusedResultsWaiting,
-				CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
-			},
-		},
+// A worker with a round running, queued or waiting asks nothing of its
+// coordinator and holds synthesis, whatever its earlier rounds delivered.
+func TestOpenRoundAsksNothingAndHoldsSynthesis(t *testing.T) {
+	open := settledRound
+	open.SettledAt = ""
+	for _, status := range api.AllWorkerStatusValues() {
+		round := settledRound
+		if status.IsTerminal() {
+			round = open
+		}
+		need := workeroutcomes.NeedOf(false, round, &api.WorkerTask{ID: "job", Status: status}, workerrecords.Disposition{})
+		if need != (workeroutcomes.CoordinatorNeed{}) {
+			t.Fatalf("open round with a %s job: need %+v", status, need)
+		}
+		if workeroutcomes.BatchReadyForSynthesis(idleBatchReadyState(), readingOf(need), allTerminalProgress(), false, false) {
+			t.Fatalf("open round with a %s job allowed synthesis", status)
+		}
 	}
-	needing := workeroutcomes.WorkersNeedingCoordinator(rounds)
-	if len(needing) != 1 || needing[0].WorkerRecordID != "w-2" {
-		t.Fatalf("WorkersNeedingCoordinator = %+v, want only w-2", needing)
+}
+
+// A settled round whose job is gone proves nothing about its result.
+func TestSettledRoundWithoutItsJobNeedsTheCoordinator(t *testing.T) {
+	if need := workeroutcomes.NeedOf(false, settledRound, nil, workerrecords.Disposition{}); !need.NeedsCoordinator || !need.StoppedWithWorkLeft {
+		t.Fatalf("need = %+v, want the coordinator", need)
+	}
+}
+
+// Every worker is judged by its own round: one that needs the coordinator is
+// named whatever its siblings are doing.
+func TestReadingNamesEachWorkerThatNeedsTheCoordinator(t *testing.T) {
+	needs := workeroutcomes.CoordinatorNeed{Standing: workeroutcomes.StandingNeedsCoordinator, NeedsCoordinator: true, StoppedWithWorkLeft: true}
+	complete := workeroutcomes.CoordinatorNeed{Standing: workeroutcomes.StandingComplete}
+	got := readingOf(complete, needs, workeroutcomes.CoordinatorNeed{}, needs).WorkersNeedingCoordinator()
+	if want := []string{"worker-1", "worker-3"}; !slices.Equal(got, want) {
+		t.Fatalf("workers needing the coordinator = %v, want %v", got, want)
 	}
 }
 
@@ -131,8 +133,25 @@ func (f *fakeCycleLedger) ListBySession(_ context.Context, projectID, parentID s
 	return out, nil
 }
 
-func (f *fakeCycleLedger) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
-	return append([]api.WorkerTask(nil), f.pending...), nil
+func (f *fakeCycleLedger) ListPendingOutcomesForParent(_ context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
+	var out []api.WorkerTask
+	for _, task := range f.pending {
+		if task.ProjectID == projectID && task.ParentSessionID == parentSessionID {
+			out = append(out, task)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeCycleLedger) ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
+	return f.ListBySession(ctx, projectID, parentSessionID, api.WorkerStatusComplete)
+}
+
+func (f *fakeCycleLedger) ParentGeneration(context.Context, string) (int64, error) { return 0, nil }
+
+func (f *fakeCycleLedger) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, found := f.Get(id)
+	return task, found, nil
 }
 
 func (f *fakeCycleLedger) Get(id string) (*api.WorkerTask, bool) {
@@ -140,7 +159,7 @@ func (f *fakeCycleLedger) Get(id string) (*api.WorkerTask, bool) {
 	return t, ok
 }
 
-// I23 & I29: Write-worker wake decision filters out the worker's own next round
+// The wake decision for a write worker filters out that worker's own next round
 // without changing ParentSessionWorkerCycleIdle; continuing parts do not wake.
 func TestShouldNudgeFiltersOwnNextRoundAndSkipsContinuingParts(t *testing.T) {
 	ctx := context.Background()
@@ -242,7 +261,7 @@ func TestShouldNudgeFiltersOwnNextRoundAndSkipsContinuingParts(t *testing.T) {
 	if err != nil || idle {
 		t.Fatalf("ParentSessionWorkerCycleIdle = (%v, %v), want (false, nil)", idle, err)
 	}
-	// A finished write worker wakes even while a sibling worker is active (I23).
+	// A finished write worker wakes even while a sibling worker is active.
 	ledger.tasks["write-final"] = &api.WorkerTask{
 		ID:              "write-final",
 		ProjectID:       "p1",
@@ -346,98 +365,46 @@ func TestDeliveryPolicyPreservesNextRoundAndNextRefused(t *testing.T) {
 	_ = surface.ImplementSessionState{}
 }
 
-func TestLatestSettledWorkerRounds(t *testing.T) {
-	rounds := []workeroutcomes.WorkerRoundFact{
-		// Worker w-instructed: round 1 completed, round 2 is running -> must NOT appear.
-		{
-			WorkerRecordID: "w-instructed",
-			WorkerHandle:   "impl-1",
-			JobID:          "job-i1",
-			Round:          1,
-			Settled:        true,
-			JobStatus:      api.WorkerStatusComplete,
-			Result:         &api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)},
-		},
-		{
-			WorkerRecordID: "w-instructed",
-			WorkerHandle:   "impl-1",
-			JobID:          "job-i2",
-			Round:          2,
-			Settled:        false,
-			JobStatus:      api.WorkerStatusRunning,
-		},
-		// Worker w-continuing: round 1 partial with next_round=2 (even before round 2 row is visible) -> must NOT appear.
-		{
-			WorkerRecordID: "w-continuing",
-			WorkerHandle:   "impl-2",
-			JobID:          "job-c1",
-			Round:          1,
-			Settled:        true,
-			JobStatus:      api.WorkerStatusComplete,
-			NextRound:      2,
-			Result: &api.WorkerResult{
-				Status:           string(api.WorkerSummaryStatusPartial),
-				NextRound:        2,
-				CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
+// An earlier part's unlanded changes wait on the coordinator once the worker
+// has no round running or queued.
+func TestEarlierPartChangesWaitOnceTheWorkerFinishes(t *testing.T) {
+	ctx := context.Background()
+	writeScope := &api.TaskScope{Mode: api.TaskScopeModeWrite}
+	ledger := &fakeCycleLedger{
+		tasks: map[string]*api.WorkerTask{
+			"part-1": {
+				ID:              "part-1",
+				ProjectID:       "p1",
+				ParentSessionID: "parent-1",
+				WorkerRecordID:  "w-write",
+				Round:           1,
+				Status:          api.WorkerStatusComplete,
+				Scope:           writeScope,
+				WorkspaceRoot:   "/tmp/ws",
+				MergeStatus:     api.WorkerMergeStatusPending,
+				Result: &api.WorkerResult{
+					Status:           string(api.WorkerSummaryStatusPartial),
+					NextRound:        2,
+					CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
+				},
+			},
+			"final-2": {
+				ID:              "final-2",
+				ProjectID:       "p1",
+				ParentSessionID: "parent-1",
+				WorkerRecordID:  "w-write",
+				Round:           2,
+				Status:          api.WorkerStatusComplete,
+				Scope:           writeScope,
+				Result: &api.WorkerResult{
+					Status:           string(api.WorkerSummaryStatusComplete),
+					CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
+				},
 			},
 		},
-		// Worker w-refused: round 1 led to round 2, whose next round was refused, so it appears once.
-		{
-			WorkerRecordID: "w-refused",
-			WorkerHandle:   "impl-3",
-			JobID:          "job-r2",
-			Round:          2,
-			Settled:        true,
-			JobStatus:      api.WorkerStatusComplete,
-			NextRefused:    api.WorkerRoundNextRefusedResultsWaiting,
-			Result: &api.WorkerResult{
-				Status:           string(api.WorkerSummaryStatusPartial),
-				NextRefused:      api.WorkerRoundNextRefusedResultsWaiting,
-				Summary:          "stopped on results_waiting",
-				CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
-			},
-		},
-		{
-			WorkerRecordID: "w-refused",
-			WorkerHandle:   "impl-3",
-			JobID:          "job-r1",
-			Round:          1,
-			Settled:        true,
-			JobStatus:      api.WorkerStatusComplete,
-			NextRound:      2,
-			Result:         &api.WorkerResult{Status: string(api.WorkerSummaryStatusPartial), NextRound: 2},
-		},
-		// Worker w-failed: round 1 failed -> appears once with status=failed.
-		{
-			WorkerRecordID: "w-failed",
-			WorkerHandle:   "impl-4",
-			JobID:          "job-f1",
-			Round:          1,
-			Settled:        true,
-			JobStatus:      api.WorkerStatusFailed,
-		},
-		// Standalone job without worker_rounds -> keyed by JobID.
-		{
-			JobID:     "job-standalone",
-			JobStatus: api.WorkerStatusComplete,
-		},
 	}
-
-	got := workeroutcomes.LatestSettledWorkerRounds(rounds)
-	if len(got) != 3 {
-		t.Fatalf("LatestSettledWorkerRounds = %+v, want 3 settled workers", got)
-	}
-	byJob := map[string]workeroutcomes.SettledWorkerRound{}
-	for _, s := range got {
-		byJob[s.JobID] = s
-	}
-	if r, ok := byJob["job-r2"]; !ok || r.Status != api.WorkerSummaryStatusPartial || r.WorkerHandle != "impl-3" || r.Round != 2 {
-		t.Fatalf("refused worker = %+v, want job-r2 partial impl-3 round 2", r)
-	}
-	if f, ok := byJob["job-f1"]; !ok || f.Status != api.WorkerSummaryStatusFailed || f.WorkerHandle != "impl-4" {
-		t.Fatalf("failed worker = %+v, want job-f1 failed impl-4", f)
-	}
-	if s, ok := byJob["job-standalone"]; !ok || s.Status != api.WorkerSummaryStatusComplete {
-		t.Fatalf("standalone job = %+v, want job-standalone complete", s)
+	state := workeroutcomes.NewState(workeroutcomes.StatePorts{Workers: ledger})
+	if !state.HasWakeablePendingOverlay(ctx, &api.Session{ID: "parent-1", ProjectID: "p1"}) {
+		t.Fatal("HasWakeablePendingOverlay = false, want true for earlier unlanded part after worker finished")
 	}
 }

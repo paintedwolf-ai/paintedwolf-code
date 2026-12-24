@@ -14,6 +14,12 @@ const (
 )
 
 var commandSettlement = []invariants.Invariant{{
+	Name:    "command-database-publication-through-review",
+	Anchors: []invariants.Anchor{invariants.Decl("internal/tools/native", "ExecutionRevisions.PublishDatabaseChanges"), invariants.Func("internal/api/sessionadmin", "Lifecycle.reviewSessionDatabase")},
+	Check: func(r *invariants.Run) {
+		requireCommandMethodBoundary(r, "internal/tools/native", "ExecutionRevisions", "PublishDatabaseChanges", "internal/api/sessionadmin", "Lifecycle.reviewSessionDatabase")
+	},
+}, {
 	Name: "command-redirects-publish-through-settlement",
 	Anchors: []invariants.Anchor{
 		invariants.Decl(commandEvaluatorDir, "StagedOutput.Publish"),

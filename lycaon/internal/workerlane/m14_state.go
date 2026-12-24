@@ -23,11 +23,13 @@ type M14State struct {
 	BranchState func(root string) (claim.WorkspaceStateSnapshot, bool)
 	// BranchOrigin reads where a branch started and whether it can return.
 	BranchOrigin func(root string) (workspace.BranchOrigin, error)
+	// BranchHolds names the checkpoints a branch's next one is built on.
+	BranchHolds func(root string, settled workspace.SettledCheckpoint) ([]string, error)
 }
 
 // NewM14State reads branch state from the workspace package.
 func NewM14State(jobs JobLookup) M14State {
-	return M14State{Jobs: jobs, BranchOrigin: workspace.ReadBranchOrigin, BranchState: func(root string) (claim.WorkspaceStateSnapshot, bool) {
+	return M14State{Jobs: jobs, BranchOrigin: workspace.ReadBranchOrigin, BranchHolds: workspace.RoundStart, BranchState: func(root string) (claim.WorkspaceStateSnapshot, bool) {
 		snap, _, ok := workspace.BranchWorkspaceState(root)
 		return snap, ok
 	}}
@@ -63,6 +65,11 @@ func (s M14State) Readiness(_ context.Context, root string) (bool, bool, error) 
 // Origin reads where a lane branch started from its own record.
 func (s M14State) Origin(_ context.Context, root string) (workspace.BranchOrigin, error) {
 	return s.BranchOrigin(root)
+}
+
+// Holds names the checkpoints a lane's next one is built on.
+func (s M14State) Holds(_ context.Context, root string, settled workspace.SettledCheckpoint) ([]string, error) {
+	return s.BranchHolds(root, settled)
 }
 
 var _ LaneState = M14State{}

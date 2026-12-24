@@ -5,15 +5,19 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -187,57 +191,134 @@ func TestProgramReachMatchesTheExecutor(t *testing.T) {
 	t.Logf("asserted %d agent and program cells on one host", asserted)
 }
 
-func collectStepPrograms(steps []oar.NextStep, out *[][]string) {
-	for _, step := range steps {
-		if len(step.Program) > 0 {
-			*out = append(*out, step.Program)
+// offeredProgram is one program offer as a reader receives it, filled from a
+// declared example of the facts it names.
+type offeredProgram struct {
+	source   string
+	examples map[string]any
+}
+
+// readerWords fills the words an offer leaves for its reader.
+var readerWords = strings.NewReplacer("FILE", "notes.txt", "PATH", "notes.txt", "SYMBOL", "note", "A,Bp", "1,2p")
+
+// offeredPrograms resolves every program offer of a rule, alternatives
+// included, over each example the rule declares. It returns the distinct
+// programs and the offers no example fills, which no reader could be shown.
+func offeredPrograms(t *testing.T, rule *oar.Rule) (programs []offeredProgram, unfilled []string) {
+	t.Helper()
+	entry := guidance.HintEntry{Tools: rule.Tools()}
+	reach := toolreach.Offered([]string{toolreach.ProgramTool}).WithPrograms(func(string) bool { return true })
+	seen := map[string]bool{}
+	var walk func(steps []oar.NextStep)
+	walk = func(steps []oar.NextStep) {
+		for _, step := range steps {
+			walk(step.Or)
+			if len(step.Program) == 0 {
+				continue
+			}
+			alone := step
+			alone.Or = nil
+			offer := &oar.Rule{ID: rule.ID, NextSteps: &oar.NextSteps{Steps: []oar.NextStep{alone}}}
+			filled := false
+			for _, scenario := range rule.Scenarios {
+				gc := oar.NewGuardContext()
+				gc.Reach = reach
+				gc.ObservationData = guidance.ScenarioVars(entry, scenario)
+				resolved := oar.ResolveNextSteps(t.Context(), offer, gc)
+				testutil.FailErr(t, rule.ID+" example "+scenario.ID, resolved.Err)
+				for _, call := range resolved.Calls {
+					filled = true
+					source, _ := call.Args[toolreach.ProgramTool].(string)
+					if source = readerWords.Replace(source); !seen[source] {
+						seen[source] = true
+						programs = append(programs, offeredProgram{source: source, examples: scenario.Vars})
+					}
+				}
+			}
+			if !filled {
+				unfilled = append(unfilled, strings.Join(step.Program, " "))
+			}
 		}
-		collectStepPrograms(step.Or, out)
+	}
+	walk(rule.NextSteps.Steps)
+	return programs, unfilled
+}
+
+// exampleProject creates the project an example speaks of. A project's database
+// is named after its folder, so the folder takes the name the example gives.
+func exampleProject(t *testing.T, examples map[string]any) string {
+	t.Helper()
+	dir := t.TempDir()
+	if database, _ := examples["database_discovery"].(string); database != "" {
+		dir = filepath.Join(dir, strings.TrimSuffix(path.Base(strings.Trim(database, `"`)), ".db"))
+		testutil.FailErr(t, "create example project", os.Mkdir(dir, 0o755))
+	}
+	return dir
+}
+
+// seedExamples makes what the examples name exist: a file when the path has an
+// extension, otherwise a directory with one inside, and a relation.
+func seedExamples(t *testing.T, s *replaySession, examples map[string]any) {
+	t.Helper()
+	if named, _ := examples["path"].(string); named != "" && named != "." {
+		file := filepath.Join(s.dir, filepath.FromSlash(named))
+		if filepath.Ext(named) == "" {
+			file = filepath.Join(file, "notes.txt")
+		}
+		testutil.FailErr(t, "create example directory", os.MkdirAll(filepath.Dir(file), 0o755))
+		testutil.FailErr(t, "create example file", os.WriteFile(file, []byte(probeNotes), 0o644))
+	}
+	database, _ := examples["database_discovery"].(string)
+	relation, _ := examples["database_relation"].(string)
+	// A record relation is the host's own and exists in every database.
+	if _, records := examples["records_example"]; database != "" && relation != "" && !records {
+		runToSuccess(t, s, "sqlite3 "+database+" 'CREATE TABLE "+relation+"(body TEXT)'")
 	}
 }
 
-// Every native program a next step offers is accepted as written by the real
-// language, once its placeholders are filled.
+func runToSuccess(t *testing.T, s *replaySession, source string) {
+	t.Helper()
+	result := s.call(t, "command", map[string]any{"command": source})
+	if result.Outcome == wire.ToolResultOutcomeRejected {
+		t.Fatalf("%s refused: %+v", source, result.Feedback)
+	}
+	if out := s.h.SettledCommandOutcome(t, s.session, result.Content); out.State != "completed" || out.Status != 0 {
+		t.Fatalf("%s did not succeed: %+v", source, out)
+	}
+}
+
+// Every native program a next step offers runs as written, filled from the
+// examples its rule declares the way an occurrence fills it.
 func TestOfferedProgramsParseAndRun(t *testing.T) {
-	files, err := filepath.Glob(filepath.Join("..", "..", "..", "config", "packs", "painted-wolf", "*", "host", "next-steps", "*.yaml"))
-	testutil.FailErr(t, "list catalog", err)
-	if len(files) == 0 {
-		t.Fatal("no next-step catalog found")
-	}
-	var programs [][]string
-	for _, file := range files {
-		raw, err := os.ReadFile(file)
-		testutil.FailErr(t, "read "+file, err)
-		entry, err := oar.DecodeNextSteps(raw)
-		testutil.FailErr(t, "decode "+file, err)
-		collectStepPrograms(entry.Steps, &programs)
-	}
-	fill := strings.NewReplacer("{{ paintedwolf.path }}", "notes.txt", "{{ paintedwolf.spill_path }}", "notes.txt", "FILE", "notes.txt", "PATH", "notes.txt", "SYMBOL", "note", "A,Bp", "1,2p")
+	loader, err := oar.NewLoader(filepath.Join(configlayout.FindModuleRoot(), "..", "schemas"))
+	testutil.FailErr(t, "open rule schemas", err)
+	rules, err := loader.LoadEffectivePolicy()
+	testutil.FailErr(t, "load rules", err)
 	p := newProgramHost(t)
-	seen := map[string]bool{}
-	for _, words := range programs {
-		// Signaling needs a live job, and nothing here should be signaled.
-		if words[0] == "kill" {
+	ran := map[string]bool{}
+	for _, rule := range rules.All() {
+		if rule.NextSteps == nil {
 			continue
 		}
-		source := fill.Replace(strings.Join(words, " "))
-		if seen[source] {
-			continue
+		programs, unfilled := offeredPrograms(t, rule)
+		for _, offer := range unfilled {
+			t.Errorf("%s offers %q, which none of its examples fills", rule.ID, offer)
 		}
-		seen[source] = true
-		t.Run(source, func(t *testing.T) {
-			s := p.replay(t)
-			result := s.call(t, "command", map[string]any{"command": source})
-			if result.Outcome == wire.ToolResultOutcomeRejected {
-				t.Fatalf("refused: %+v", result.Feedback)
+		for _, program := range programs {
+			// Signaling needs a live job, and nothing here should be signaled.
+			if ran[program.source] || strings.HasPrefix(program.source, "kill ") {
+				continue
 			}
-			if strings.Contains(result.Content, `"status":2`) {
-				t.Fatalf("usage error: %.400s", result.Content)
-			}
-		})
+			ran[program.source] = true
+			t.Run(program.source, func(t *testing.T) {
+				s := p.replayAt(t, exampleProject(t, program.examples))
+				seedExamples(t, s, program.examples)
+				runToSuccess(t, s, program.source)
+			})
+		}
 	}
-	if len(seen) == 0 {
+	if len(ran) == 0 {
 		t.Fatal("no programs probed")
 	}
-	t.Logf("ran %d offered programs on one host", len(seen))
+	t.Logf("ran %d offered programs on one host", len(ran))
 }

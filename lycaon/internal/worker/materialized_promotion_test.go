@@ -65,7 +65,7 @@ func TestMaterializedWorkerPromotesThreeWayFromItsPristineBase(t *testing.T) {
 	moved[8] = "NINE"
 	testutil.FailErr(t, "source moves", os.WriteFile(filepath.Join(source, "notes.txt"), []byte(strings.Join(moved, "\n")+"\n"), 0o644))
 
-	service := &MergeService{Queue: queue, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: dataDir}
+	service := &MergeService{Queue: queue.reads, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: dataDir}
 	result, err := service.PromoteOverlay(ctx, "parent", id, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "promote", err)
 	if result.Status != api.WorkerMergeStatusMerged {
@@ -158,7 +158,7 @@ func setupLinkedWorktreePromoteFixture(t *testing.T, editWorker bool) linkedWork
 	}
 
 	service := &MergeService{
-		Queue:    queue,
+		Queue:    queue.reads,
 		Branches: queue.Branches,
 		Store:    queueServices.Promotions,
 		DataDir:  dataDir,
@@ -173,6 +173,13 @@ func setupLinkedWorktreePromoteFixture(t *testing.T, editWorker bool) linkedWork
 		jobID:       jobID,
 		roots:       roots,
 	}
+}
+
+func (f linkedWorktreePromoteFixture) results(t *testing.T) ChatResults {
+	t.Helper()
+	chat, err := f.service.readResults(t.Context(), f.task)
+	testutil.FailErr(t, "read results", err)
+	return chat
 }
 
 func TestPromoteOverlayOnRegisteredLinkedWorktree(t *testing.T) {
@@ -355,7 +362,7 @@ func TestRecoverPromoteTransactionOnRegisteredLinkedWorktree(t *testing.T) {
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(f.task, f.roots),
 	})
 	testutil.FailErr(t, "beginPromoteTransactionWith", err)
-	testutil.FailErr(t, "applyTaskCheckpoint", applyTaskCheckpoint(ctx, f.service, tx, f.task, "", nil))
+	testutil.FailErr(t, "applyTaskCheckpoint", applyTaskCheckpoint(ctx, f.service, f.results(t), tx, f.task, "", nil))
 
 	// Confirm the uncommitted apply landed files and imported refs before recovery.
 	gotApp, err := os.ReadFile(filepath.Join(f.worktreeDir, "app.txt"))
@@ -404,7 +411,7 @@ func TestRecoverPromoteTransactionRefusesChangedGitMetadataAcrossRestart(t *test
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(f.task, f.roots),
 	})
 	testutil.FailErr(t, "beginPromoteTransactionWith", err)
-	testutil.FailErr(t, "applyTaskCheckpoint", applyTaskCheckpoint(ctx, f.service, tx, f.task, "", nil))
+	testutil.FailErr(t, "applyTaskCheckpoint", applyTaskCheckpoint(ctx, f.service, f.results(t), tx, f.task, "", nil))
 
 	// Before restart/recovery, swap worktreeDir/.git to a DIFFERENT structurally valid
 	// linked worktree admin dir pointing back to worktreeDir/.git.

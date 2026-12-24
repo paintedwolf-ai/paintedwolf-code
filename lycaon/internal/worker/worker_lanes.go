@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -24,6 +25,8 @@ type WorkerLanes struct {
 	// Checkpoints confirms a stacked worker's base result can still be
 	// reconstructed before its first lane is prepared from it.
 	Checkpoints workerlane.Checkpoints
+	// lineage is set by the branch service the lanes are given to.
+	lineage func(ctx context.Context, projectID, sessionID string) (*resultlineage.Lineage, error)
 }
 
 // ErrStackedBaseUnavailable refuses a stacked worker whose base result
@@ -45,16 +48,20 @@ func (l *WorkerLanes) Prepare(ctx context.Context, task *api.WorkerTask, roots [
 		return "", false, err
 	}
 	actor := workerrecords.Actor{SessionID: task.ParentSessionID, Role: workerrecords.RoleCoordinator, PrincipalID: task.ParentSessionID}
-	assignment, err := l.assignment(ctx, task, round)
+	assignment, err := l.assignment(ctx, actor, round)
 	if err != nil {
 		return "", true, err
 	}
-	facts, err := l.Lanes.FactsFor(ctx, l.State, l.Checkpoints, actor, round.WorkerID, assignment)
+	lineage, err := l.lineage(ctx, task.ProjectID, task.ParentSessionID)
+	if err != nil {
+		return "", true, err
+	}
+	facts, err := l.Lanes.FactsFor(ctx, l.State, lineage, l.Checkpoints, actor, round.WorkerID, assignment)
 	if err != nil {
 		return "", true, err
 	}
 	binding, err := l.Lanes.Admit(ctx, workerlane.Request{
-		Actor: actor, Op: workerrecords.Op{ID: "lane:" + task.ID}, WorkerID: round.WorkerID, Facts: facts,
+		Actor: actor, Op: workerrecords.Op{ID: "lane:" + task.ID}, ProjectID: task.ProjectID, WorkerID: round.WorkerID, Facts: facts,
 		Roots: roots, ActiveRootID: strings.TrimSpace(task.WorkspaceRootID),
 	})
 	if err != nil {
@@ -78,7 +85,11 @@ func (l *WorkerLanes) Refresh(ctx context.Context, task *api.WorkerTask, roots [
 		return false, nil
 	}
 	actor := workerrecords.Actor{SessionID: task.ParentSessionID, Role: workerrecords.RoleCoordinator, PrincipalID: task.ParentSessionID}
-	facts, err := l.Lanes.FactsFor(ctx, l.State, l.Checkpoints, actor, round.WorkerID, workerlane.Assignment{Write: true})
+	lineage, err := l.lineage(ctx, task.ProjectID, task.ParentSessionID)
+	if err != nil {
+		return false, err
+	}
+	facts, err := l.Lanes.FactsFor(ctx, l.State, lineage, l.Checkpoints, actor, round.WorkerID, workerlane.Assignment{Write: true})
 	if err != nil {
 		return false, err
 	}
@@ -86,7 +97,7 @@ func (l *WorkerLanes) Refresh(ctx context.Context, task *api.WorkerTask, roots [
 		ctx = workspace.WithWorkspaceProject(ctx, pid)
 	}
 	_, refreshed, err := l.Lanes.RefreshIdle(ctx, workerlane.Request{
-		Actor: actor, Op: workerrecords.Op{ID: "refresh:" + task.ID}, WorkerID: round.WorkerID, Facts: facts,
+		Actor: actor, Op: workerrecords.Op{ID: "refresh:" + task.ID}, ProjectID: task.ProjectID, WorkerID: round.WorkerID, Facts: facts,
 		Roots: roots, ActiveRootID: strings.TrimSpace(task.WorkspaceRootID),
 	})
 	return refreshed, err
@@ -116,26 +127,23 @@ func (l *WorkerLanes) Reviews(ctx context.Context, task *api.WorkerTask) (bool, 
 }
 
 // assignment is a round's lane assignment: a reviewer reads its sealed
-// subject; a stacked write task starts on its base job's settled result.
-func (l *WorkerLanes) assignment(ctx context.Context, task *api.WorkerTask, round workerrecords.Round) (workerlane.Assignment, error) {
+// subject; a stacked worker's first lane starts on its base job's settled result.
+func (l *WorkerLanes) assignment(ctx context.Context, actor workerrecords.Actor, round workerrecords.Round) (workerlane.Assignment, error) {
 	if subject, ok := round.Subject(); ok {
 		return workerlane.Assignment{Reviewer: true, SubjectResultID: subject.ResultID}, nil
 	}
 	a := workerlane.Assignment{Write: true}
-	baseJob := strings.TrimSpace(task.EffectiveScope().BaseOverlayID)
-	if baseJob == "" {
-		return a, nil
+	base, stacked, err := l.Records.StartBase(ctx, actor, round.WorkerID)
+	if err != nil || !stacked {
+		return a, err
 	}
-	names, ok, err := l.Records.NamesByJob(ctx, baseJob)
+	names, ok, err := l.Records.NamesByJob(ctx, base.JobID)
 	if err != nil {
 		return a, err
 	}
 	if !ok || names.Handle == "" {
-		return a, fmt.Errorf("%w: %s has no settled result", ErrStackedBaseUnavailable, baseJob)
+		return a, fmt.Errorf("%w: %s has no settled result", ErrStackedBaseUnavailable, base.JobID)
 	}
-	if l.Checkpoints == nil {
-		return a, fmt.Errorf("%w: no checkpoint store", ErrStackedBaseUnavailable)
-	}
-	a.BaseResultID = names.Handle
+	a.BaseJobID = base.JobID
 	return a, nil
 }

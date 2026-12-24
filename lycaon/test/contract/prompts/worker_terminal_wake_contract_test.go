@@ -55,9 +55,8 @@ func (w *wakeCounter) bridge() *worker.SessionOutcomeBridge {
 }
 
 // Every outcome-projection method wakes the parent coordinator once for an
-// outcome the parent must react to, and never for one it initiated or that is
-// still in flight. A delegated leg wakes through the leg channel, and a stopped
-// worker wakes neither.
+// outcome the parent must react to, and never for one it initiated. A delegated
+// leg wakes through the leg channel instead, for the same outcomes.
 func TestOutcomeProjectionNudgesOnEveryMethod(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -67,7 +66,7 @@ func TestOutcomeProjectionNudgesOnEveryMethod(t *testing.T) {
 	}
 	for _, status := range statuses {
 		want := int32(1)
-		if status == api.WorkerSummaryStatusCanceled || status == api.WorkerSummaryStatusHeld {
+		if status == api.WorkerSummaryStatusCanceled {
 			want = 0
 		}
 		w := &wakeCounter{}
@@ -77,12 +76,8 @@ func TestOutcomeProjectionNudgesOnEveryMethod(t *testing.T) {
 		}
 		leg := &wakeCounter{legID: "leg-1"}
 		testutil.FailErr(t, "leg OnWorkerComplete "+string(status), leg.bridge().OnWorkerComplete(ctx, "job-1", api.WorkerResult{Status: string(status)}))
-		wantLeg := int32(1)
-		if status == api.WorkerSummaryStatusCanceled {
-			wantLeg = 0
-		}
-		if leg.legWakes.Load() != wantLeg || leg.afterTerm.Load() != 0 {
-			t.Errorf("leg OnWorkerComplete(%s) leg wakes %d, coordinator wakes %d; want %d and 0", status, leg.legWakes.Load(), leg.afterTerm.Load(), wantLeg)
+		if leg.legWakes.Load() != want || leg.afterTerm.Load() != 0 {
+			t.Errorf("leg OnWorkerComplete(%s) leg wakes %d, coordinator wakes %d; want %d and 0", status, leg.legWakes.Load(), leg.afterTerm.Load(), want)
 		}
 	}
 	failed := &wakeCounter{}
@@ -137,10 +132,11 @@ func TestWorkerPollerTerminalQueueOpsNotifyOutcomes(t *testing.T) {
 	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
 	parent, err := store.NewSQL(sqlDB).Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
-	queue := worker.NewSQLServices(sqlDB, 3).Queue
+	services := worker.NewSQLServices(sqlDB, 3)
+	queue := services.Queue
 	log := outcomeLog{events: make(chan outcomeEvent, 3)}
 	cfg := worker.DefaultWorkersConfig()
-	poller := worker.NewLocalWorkerPoller(queue, terminalExecutor{}, cfg, log)
+	poller := worker.NewLocalWorkerPoller(queue, services.Tasks, terminalExecutor{}, cfg, log)
 
 	want := map[string]outcomeEvent{}
 	for _, tc := range []outcomeEvent{{kind: "complete", status: "complete"}, {kind: "failed"}, {kind: "complete", status: "canceled"}} {

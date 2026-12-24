@@ -104,9 +104,6 @@ func renderPeerNotesData(notes []inject.SiblingNote) string {
 		if note.ID > 0 {
 			line = fmt.Sprintf("finding %d: %s", note.ID, line)
 		}
-		if note.HasBody {
-			line += " [detail: read_findings finding_id]"
-		}
 		if agent := strings.TrimSpace(note.Agent); agent != "" {
 			line = agent + ": " + line
 		}

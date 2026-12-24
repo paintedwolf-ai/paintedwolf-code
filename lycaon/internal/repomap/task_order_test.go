@@ -65,7 +65,7 @@ func TestTagTextCarriesTheSignatureLine(t *testing.T) {
 		t.Fatalf("TagText = %q", got)
 	}
 	src := []byte("package p\n\nfunc Parse(b []byte) (Header, error) {\n\treturn Header{}, nil\n}\n")
-	outcome := TagsFromBytes(context.Background(), "p.go", src)
+	outcome := navigationTags(context.Background(), "p.go", src)
 	if len(outcome.Tags) != 1 || outcome.Tags[0].Signature != "func Parse(b []byte) (Header, error) {" {
 		t.Fatalf("tags = %+v", outcome.Tags)
 	}

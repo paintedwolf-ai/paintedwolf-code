@@ -24,6 +24,7 @@ type SQLRegistry struct {
 	outbox               projectEventOutbox
 	rootsChangedObserver RootsChangedObserver
 	rootVarMu            sync.Mutex
+	databases            databaseNames
 	rootHistory          *projectroot.History
 	retiredVars          map[string]map[string]struct{}
 }
@@ -160,7 +161,7 @@ func (r *SQLRegistry) create(
 	}
 	roots := make([]Root, 0, len(params.Roots))
 	for _, rootIn := range params.Roots {
-		root, err := attachRootTx(ctx, q, id, roots, nil, rootIn, RootKindAttached)
+		root, err := attachRootTx(ctx, q, id, roots, nil, nil, rootIn, RootKindAttached)
 		if err != nil {
 			return nil, err
 		}
@@ -168,7 +169,7 @@ func (r *SQLRegistry) create(
 	}
 	if params.Draft && len(params.Roots) == 0 {
 		rollbackDraft, err = draftRoot(ctx, id, func(in AttachRootParams) (Root, error) {
-			return attachRootTx(ctx, q, id, nil, nil, in, RootKindDraft)
+			return attachRootTx(ctx, q, id, nil, nil, nil, in, RootKindDraft)
 		})
 		if err != nil {
 			return nil, err

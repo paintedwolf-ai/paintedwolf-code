@@ -65,7 +65,7 @@ Nothing a summary omits is lost. A preview naming a folder selects every changed
 
 ## Promotion
 
-Promotion commits the whole changeset atomically. Compatible edits merge; overlapping edits and opaque files need explicit resolution. The host neither prefers the worker's bytes over conflicting project changes nor silently drops a worker change: each path is applied, reported as a conflict, or dropped because the coordinator said so. A dropped path reports `dropped`, is not counted as applied, and keeps exactly what the project had; no directory is created or removed for it. A syntax refusal offers both moves: send the file back to the worker, or drop it.
+Promotion commits the whole changeset atomically. That includes the unlanded results it [was built on](coordination.md#what-a-result-carries). Compatible edits merge; overlapping edits and opaque files need explicit resolution. The host neither prefers the worker's bytes over conflicting project changes nor silently drops a worker change: each path is applied, reported as a conflict, or dropped because the coordinator said so. A dropped path reports `dropped`, is not counted as applied, and keeps exactly what the project had; no directory is created or removed for it. A syntax refusal offers both moves: send the file back to the worker, or drop it.
 
 Open editor documents at promoted paths join the same commit, keeping job attribution. A failed promotion leaves the project as it was. Landed text is recorded like any file edit: an edit over 512 KiB shows as an omitted-edit count rather than an inline diff, and every version stays in source history.
 

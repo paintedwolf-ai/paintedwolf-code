@@ -75,9 +75,6 @@ func TestNeedsDecisionRoundTrip(t *testing.T) {
 	if !completed {
 		t.Fatal("worker completion claim lost")
 	}
-	if !wire.WorkerResultStatusReactable(status) {
-		t.Fatal("needs_decision must wake the coordinator (reactable)")
-	}
 	parentMsgs, err := h.Store.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "parent messages", err)
 	if !AnyMessageContains(parentMsgs, "decision_request_json") {
@@ -121,7 +118,7 @@ func TestNeedsDecisionRoundTrip(t *testing.T) {
 		t.Fatal("decision stash not cleared after answer")
 	}
 
-	pending, err := h.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID, wire.WorkerStatusPending)
+	pending, err := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID, wire.WorkerStatusPending)
 	testutil.FailErr(t, "list pending", err)
 	resume := false
 	for _, p := range pending {

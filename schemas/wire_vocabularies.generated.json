@@ -718,7 +718,8 @@
         "credential_file",
         "key_material",
         "control_plane_read",
-        "control_plane_write"
+        "control_plane_write",
+        "records"
       ]
     },
     "ArtifactRetentionClass": {
@@ -746,6 +747,21 @@
         "session_deleted",
         "blueprint_deleted"
       ]
+    },
+    "BoardDetailLevel": {
+      "values": [
+        "status",
+        "compact",
+        "full",
+        "forensic"
+      ],
+      "groups": {
+        "lists_workers": [
+          "compact",
+          "full",
+          "forensic"
+        ]
+      }
     },
     "BriefingAttemptStatus": {
       "values": [
@@ -1677,6 +1693,37 @@
         "checkstyle"
       ]
     },
+    "GraphEdgeKind": {
+      "values": [
+        "value",
+        "argument",
+        "result",
+        "control",
+        "effect",
+        "member",
+        "contains",
+        "resolves",
+        "invokes",
+        "imports",
+        "selector_input"
+      ],
+      "groups": {
+        "dependency": [
+          "value",
+          "argument",
+          "result",
+          "control",
+          "effect"
+        ]
+      }
+    },
+    "GraphSupport": {
+      "values": [
+        "supported",
+        "partial",
+        "inapplicable"
+      ]
+    },
     "HistoryStorageLaneId": {
       "values": [
         "store.db",
@@ -2606,6 +2653,12 @@
         "error",
         "warning",
         "info"
+      ]
+    },
+    "ScanPassState": {
+      "values": [
+        "running",
+        "settled"
       ]
     },
     "ScanSourceSnapshot": {
@@ -3682,13 +3735,6 @@
           "failed",
           "canceled",
           "open"
-        ],
-        "reactable": [
-          "complete",
-          "partial",
-          "failed",
-          "open",
-          "needs_decision"
         ],
         "resumable": [
           "held",

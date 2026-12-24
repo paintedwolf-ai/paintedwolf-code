@@ -253,6 +253,8 @@ func buildContinuationTask(settled *api.WorkerTask, nextJobID string) api.Worker
 	if settled.Scope != nil {
 		cp := *settled.Scope
 		cp.Paths = append([]string(nil), settled.Scope.Paths...)
+		// Only a worker's first round names what the worker starts on.
+		cp.BaseOverlayID = ""
 		scopeCopy = &cp
 	}
 	next := api.WorkerTask{

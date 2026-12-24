@@ -160,8 +160,31 @@ func TestEnsureWorkerBranchRestoresPrimaryReadDeniesFromMetadata(t *testing.T) {
 	}
 }
 
+// unboundWorkerTasks answers the reads a fake has nothing for: no project
+// worker, no database assignment, no pending outcome or overlay, no change.
+type unboundWorkerTasks struct{}
+
+func (unboundWorkerTasks) List(context.Context, string, ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	return nil, nil
+}
+
+func (unboundWorkerTasks) DatabaseAssignment(context.Context, string, string, string) (string, int64, api.WorkerStatus, bool) {
+	return "", 0, "", false
+}
+
+func (unboundWorkerTasks) ListPendingOutcomesForParent(context.Context, string, string) ([]api.WorkerTask, error) {
+	return nil, nil
+}
+
+func (unboundWorkerTasks) ListPendingOverlaysForParent(context.Context, string, string) ([]api.WorkerTask, error) {
+	return nil, nil
+}
+
+func (unboundWorkerTasks) ParentGeneration(context.Context, string) (int64, error) { return 0, nil }
+
 // jobLister serves fixed worker jobs for one parent session.
 type jobLister struct {
+	unboundWorkerTasks
 	tasks []api.WorkerTask
 }
 
@@ -174,7 +197,10 @@ func (j jobLister) ListBySession(_ context.Context, _, sessionID string, _ ...ap
 	}
 	return out, nil
 }
-func (jobLister) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) { return nil, nil }
+func (j jobLister) ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
+	return j.ListBySession(ctx, projectID, parentSessionID, api.WorkerStatusComplete)
+}
+
 func (q jobLister) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
 	task, found := q.Get(id)
 	return task, found, nil
@@ -193,7 +219,7 @@ func TestCloseoutEvidenceListsDispatchedLegsSinceTheIntent(t *testing.T) {
 		{ID: "plain", ParentSessionID: parent.ID, ChildSessionID: "child-plain", CreatedAt: intent.Add(2 * time.Minute)},
 		{ID: "pending", ParentSessionID: parent.ID, CreatedAt: intent.Add(3 * time.Minute)},
 		{ID: "other", ParentSessionID: "someone-else", ChildSessionID: "child-other", CreatedAt: intent.Add(time.Minute)},
-	}}, nil)
+	}}, nil, nil, nil)
 
 	legs, err := mgr.Verification.Evidence.WorkerLegs(t.Context(), parent.ID, intent)
 	testutil.FailErr(t, "worker legs", err)
@@ -230,14 +256,14 @@ func TestWorkflowEvidenceSurvivesLaterUserMessagesAndCompaction(t *testing.T) {
 		{ID: "original", ParentSessionID: parent.ID, ChildSessionID: child.ID, AgentType: "skeptic", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}, WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase, CreatedAt: before},
 		{ID: "unrelated", ParentSessionID: parent.ID, ChildSessionID: "other", AgentType: "skeptic", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}, WorkflowRunID: "another-run", CreatedAt: before.Add(time.Hour)},
 	}
-	mgr.SetWorkerQueue(jobLister{tasks: tasks}, nil)
+	mgr.SetWorkerQueue(jobLister{tasks: tasks}, nil, nil, nil)
 	legs, err := mgr.Verification.Evidence.WorkerLegs(t.Context(), parent.ID, before.Add(time.Minute))
 	testutil.FailErr(t, "read run evidence", err)
 	if len(legs) != 1 || legs[0].ChildSessionID != child.ID {
 		t.Fatalf("run evidence = %+v", legs)
 	}
 	tasks = append(tasks, api.WorkerTask{ID: "previous-phase", ParentSessionID: parent.ID, ChildSessionID: "earlier-phase-child", AgentType: "skeptic", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}, WorkflowRunID: run.ID, WorkflowPhase: "claims", CreatedAt: before})
-	mgr.SetWorkerQueue(jobLister{tasks: tasks}, nil)
+	mgr.SetWorkerQueue(jobLister{tasks: tasks}, nil, nil, nil)
 	reviewers, err := mgr.Coordinator.Closeout.ReviewerEvidence(t.Context(), parent.ID, []api.Message{{Role: api.MessageRoleUser, CreatedAt: before.Add(time.Minute)}}, []string{"skeptic"})
 	testutil.FailErr(t, "read reviewers without summaries", err)
 	if len(reviewers) != 1 || len(reviewers[0].LegIDs) != 1 || reviewers[0].LegIDs[0] != child.ID {
@@ -699,8 +725,4 @@ func (s *stubSiblingTaskQueue) Get(jobID string) (*api.WorkerTask, bool) {
 		}
 	}
 	return nil, false
-}
-
-func (*stubSiblingTaskQueue) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
-	return nil, nil
 }

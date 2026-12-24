@@ -21,7 +21,7 @@ func (w *laneWorker) loseRecords() (restore func()) {
 	testutil.FailErr(w.t, "close the records", closed.Close())
 	use := func(records *workerrecords.Store) {
 		w.engine.Queue.Branches.SetWorkerLanes(&worker.WorkerLanes{
-			Lanes: workerlane.New(w.engine.Workspace, records), Records: records, State: workerlane.NewM14State(w.engine.Queue),
+			Lanes: workerlane.New(w.engine.Workspace, records), Records: records, State: workerlane.NewM14State(w.engine.Tasks),
 		})
 	}
 	use(workerrecords.New(closed))
@@ -84,7 +84,7 @@ func TestAFailedWorkersUnpublishedChangesGoToTheRecoveryFolder(t *testing.T) {
 	if got := retainedFile(t, onlyRecord(t, f.engine, task.ID), "app.txt"); got != "unpromoted edit\n" {
 		t.Fatalf("retained %q", got)
 	}
-	got, _ := f.engine.Queue.Get(task.ID)
+	got, _ := f.engine.Tasks.Get(task.ID)
 	if got.Result == nil || got.Result.ChangeReport == nil || !got.Result.ChangeReport.ChangesInRecoveryFolder ||
 		!slices.Contains(got.Result.ChangeReport.ChangedPaths, "app.txt") {
 		t.Fatalf("result of the failed worker = %+v", got.Result)

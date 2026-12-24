@@ -26,6 +26,25 @@ import (
 // CartesianSummary aggregates reach/claim violations, render cache statistics,
 // skill audit metrics, and branch/cell coverage across every recipient host state.
 type CartesianSummary struct {
+	DatabaseCells, DatabaseReuses int
+	databaseProjections           map[databaseProjection]bool
+	databasePython                map[databaseProjection]databasePython
+	// PythonCells counts eligible cells independently of the program map,
+	// which counts the cells teaching each distinct program.
+	PythonCells    int
+	PythonPrograms map[PythonProgram]int
+	// TemporaryStorageClaims counts the cells rendering each distinct
+	// temporary-storage claim.
+	TemporaryStorageClaims map[TemporaryStorageClaim]int
+	// DatabaseRedirectCells and DatabaseRedirectNoCalls count every database
+	// redirect cell rendered across the matrix; DatabaseRedirectCalls and
+	// DatabaseRedirectSpecs map every delivered call + frozen authority/binding/
+	// destination state to its cell count and actual TurnAuthority so every
+	// delivered call executes under its own frozen rights.
+	DatabaseRedirectCells   int
+	DatabaseRedirectNoCalls int
+	DatabaseRedirectCalls   map[DatabaseRedirectExecution]int
+	DatabaseRedirectSpecs   map[DatabaseRedirectExecution]DatabaseRedirectSpec
 	// Accumulated across parallel sweeps; merged by mergeAccumulated.
 	Violations                     []string
 	PythonRoutingViolations        []string
@@ -68,6 +87,17 @@ func (sum *CartesianSummary) mergeAccumulated(part *CartesianSummary) {
 	sum.WorkerArtifactCount += part.WorkerArtifactCount
 	sum.KickAndNudgeCount += part.KickAndNudgeCount
 	sum.InjectAndGuidanceCount += part.InjectAndGuidanceCount
+	sum.DatabaseCells += part.DatabaseCells
+	sum.DatabaseReuses += part.DatabaseReuses
+	sum.addPython(databasePython{part.PythonCells, part.PythonPrograms})
+	for claim, n := range part.TemporaryStorageClaims {
+		sum.addTemporaryStorageClaim(claim, n)
+	}
+	sum.DatabaseRedirectCells += part.DatabaseRedirectCells
+	sum.DatabaseRedirectNoCalls += part.DatabaseRedirectNoCalls
+	for exec, n := range part.DatabaseRedirectCalls {
+		sum.addDatabaseRedirectCall(exec, part.DatabaseRedirectSpecs[exec], n)
+	}
 	sum.ToolDescriptionCount += part.ToolDescriptionCount
 	sum.OARRuleEvalCount += part.OARRuleEvalCount
 }
@@ -418,7 +448,7 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	}
 	effectFlags := "prompts/reader_facts.go sets the profile_command_* effect flags only when command is offered, and native-edit-tool renders these lines " +
 		"and includes large-file-write-discipline only under profile_command_mutation"
-	for _, id := range []string{"shared/units/native-edit-tool@L5:C261:if", "shared/partials/large-file-write-discipline@L1:C64:if",
+	for _, id := range []string{"shared/units/native-edit-tool@L5:C305:if", "shared/partials/large-file-write-discipline@L1:C64:if",
 		"shared/partials/large-file-write-discipline@L2:C4:if", "shared/partials/large-file-write-discipline@L2:C207:if"} {
 		tracker.ExpectZeroTemplateBranch(id, hoststate.ExpectedZeroFalse, effectFlags)
 	}
@@ -456,6 +486,17 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		"step.when paintedwolf.command_operation_reachable requires ObserveCommandOperationReach() to verify command is Callable/Loadable with >=1 admitted program form, which structurally implies Sequence(command) == true")
 	tracker.ExpectZeroRuleBranch(policycode.SandboxTerminalOperationRefused.String(), "steps[0].reach", hoststate.ExpectedZeroFalse,
 		"command_external_reachable requires ProgramMode(external, dispatch), which requires command to be Callable or Loadable; the bare command step has no arguments that Sequence can reject")
+	const dbDiscoveryReach = "BlockPlane sets database_discovery and database_relation only when gc.Reach.AcceptsField(\"command\", \"command\") && gc.Reach.ProgramMode(\"sqlite3\", \"query\"), which structurally implies Sequence(command, sqlite3 -readonly ...) == true"
+	tracker.ExpectZeroRuleBranch(policycode.CommandDatabaseOperandProtected.String(), "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
+	tracker.ExpectZeroRuleBranch("COMMAND_DATABASE_STOPPED", "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
+	tracker.ExpectZeroRuleBranch("COMMAND_DATABASE_STOPPED", "steps[1].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
+	tracker.ExpectZeroRuleBranch("COMMAND_RECORDS_FILTER_REQUIRED", "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
+	tracker.ExpectZeroRuleBranch(policycode.PythonDatabaseProtected.String(), "steps[1].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
+	tracker.ExpectZeroRuleBranch(policycode.ScanNotFound.String(), "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
+	tracker.ExpectZeroRuleBranch(policycode.CommandDatabaseOperandProtected.String(), "steps[1].reach", hoststate.ExpectedZeroFalse,
+		"step.when paintedwolf.database_python requires gc.Reach.AcceptsField(\"python\", \"module\") in BlockPlane, which structurally implies Sequence(python, module=portablepython.help) == true")
+	tracker.ExpectZeroRuleBranch(policycode.PythonDatabaseProtected.String(), "steps[0].reach", hoststate.ExpectedZeroFalse,
+		"step.when paintedwolf.database_python requires gc.Reach.AcceptsField(\"python\", \"module\") in BlockPlane, which structurally implies Sequence(python, module=portablepython.help) == true")
 }
 
 type namedWorkerResolver struct {

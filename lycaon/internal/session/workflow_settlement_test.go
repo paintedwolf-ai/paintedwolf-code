@@ -40,6 +40,7 @@ func (*settlementWorkflowSource) HostObligationHoldKinds(context.Context, string
 }
 
 type settlementWorkerQueue struct {
+	unboundWorkerTasks
 	idle atomic.Bool
 }
 
@@ -48,9 +49,6 @@ func (q *settlementWorkerQueue) ListBySession(_ context.Context, projectID, sess
 		return nil, nil
 	}
 	return []api.WorkerTask{{ID: "waiting-worker", ProjectID: projectID, ParentSessionID: sessionID, Status: api.WorkerStatusRunning}}, nil
-}
-func (*settlementWorkerQueue) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
-	return nil, nil
 }
 func (q *settlementWorkerQueue) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
 	task, found := q.Get(id)
@@ -78,7 +76,7 @@ func TestWorkflowCompletionSettlesAfterExecutionDrains(t *testing.T) {
 			loop := mgr.Coordinator.Runtime.CoordinatorLoop()
 			workers := &settlementWorkerQueue{}
 			workers.idle.Store(blocker != "workers")
-			mgr.SetWorkerQueue(workers, nil)
+			mgr.SetWorkerQueue(workers, nil, nil, nil)
 			loop.Waits.EnterSleep(ctx, sess.ID, time.Now().Add(time.Hour), "phase wait", loopwake.HostObligationWaitTriggers(false), nil, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
 			unblock := func() {}
 			switch blocker {

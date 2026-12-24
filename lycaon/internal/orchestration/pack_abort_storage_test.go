@@ -96,9 +96,10 @@ func newStoragePackFixture(t *testing.T, name, sessionID string) (*db.Store, *wo
 	testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
 	projectDir := testdbseed.OrchestrationWorkspace(t, sqlDB, sessionID)
 	records := workerrecords.New(sqlDB)
-	sqlQueue := worker.NewSQLServices(sqlDB, 8).Queue
+	services := worker.NewSQLServices(sqlDB, 8)
+	sqlQueue := services.Queue
 	iq := &packInterceptQueue{WorkerQueue: sqlQueue}
-	rt := workertopology.New(records, iq)
+	rt := workertopology.New(records, iq, services.Tasks)
 	obs := &packReadObserverWorkers{TopologyWorkers: rt, dispatched: make(chan string, 2)}
 	orch := orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
 		Workers: obs,

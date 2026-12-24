@@ -5,7 +5,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -20,8 +19,7 @@ type Transcript interface {
 	GetMessages(ctx context.Context, id string) ([]api.Message, error)
 }
 type State interface {
-	ForSession(context.Context, *api.Session) surface.ImplementSessionState
-	WorkerRounds(context.Context, string) ([]workeroutcomes.WorkerRoundFact, bool, error)
+	ForSessionWithReading(context.Context, *api.Session) workeroutcomes.SessionReading
 }
 type Workflow interface {
 	ApplyCoordinatorBatchEvent(ctx context.Context, sessionID string, ev batch.Event, eventSeq int) error

@@ -55,7 +55,7 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 	manager := workspace.NewManager(filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	q.Branches.SetWorkerWorkspaceManager(manager)
 	records := workerrecords.New(sqlDB)
-	q.Branches.SetWorkerLanes(&WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(q)})
+	q.Branches.SetWorkerLanes(&WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(q.reads)})
 
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{Name: "fixer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child"})
@@ -117,7 +117,7 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 func newMergeServiceForFixture(t *testing.T, f *layeredWorkerFixture) *MergeService {
 	t.Helper()
 	return &MergeService{
-		Queue:     f.queue,
+		Queue:     f.queue.reads,
 		Branches:  f.queue.Branches,
 		Store:     f.promotions,
 		DataDir:   testbaseline.DataDir(t, f.db),
@@ -213,7 +213,7 @@ func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T)
 	manager := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	q.Branches.SetWorkerWorkspaceManager(manager)
 	records := workerrecords.New(sqlDB)
-	q.Branches.SetWorkerLanes(&WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(q)})
+	q.Branches.SetWorkerLanes(&WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(q.reads)})
 
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{
@@ -252,7 +252,7 @@ func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T)
 		t.Fatal("round 1 did not publish a checkpoint")
 	}
 	svc := &MergeService{
-		Queue: q, Branches: q.Branches, Store: services.Promotions,
+		Queue: q.reads, Branches: q.Branches, Store: services.Promotions,
 		DataDir: testbaseline.DataDir(t, sqlDB), Workspace: manager,
 	}
 
@@ -699,7 +699,7 @@ func newRetainedLaneFixture(t *testing.T, initialFiles map[string][]byte, multiR
 	manager := workspace.NewManager(filepath.Join(dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	q.Branches.SetWorkerWorkspaceManager(manager)
 	records := workerrecords.New(sqlDB)
-	lanes := &WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(q)}
+	lanes := &WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(q.reads)}
 	q.Branches.SetWorkerLanes(lanes)
 
 	session.SetRoundCheckpoints(func(jobID string) (string, bool) {
@@ -724,8 +724,8 @@ func newRetainedLaneFixture(t *testing.T, initialFiles map[string][]byte, multiR
 	}
 
 	merge := &MergeService{
-		Queue: q, Branches: q.Branches, Store: services.Promotions,
-		Sessions: q, DataDir: dataDir, Workspace: manager, Lanes: lanes, Projects: projects,
+		Queue: q.reads, Branches: q.Branches, Store: services.Promotions,
+		Sessions: q.reads, DataDir: dataDir, Workspace: manager, Lanes: lanes, Projects: projects,
 	}
 	return &retainedLaneFixture{
 		source: source, extraRoot: extraRoot, roots: roots, db: sqlDB, queue: q,
@@ -767,7 +767,7 @@ func (f *retainedLaneFixture) completeRound(t *testing.T, task *api.WorkerTask) 
 	}
 	// The worker's next round starts once the coordinator has this outcome.
 	testutil.FailErr(t, "deliver outcome "+task.ID, f.queue.MarkOutcomeDelivered(t.Context(), task.ID))
-	done, ok := f.queue.Get(task.ID)
+	done, ok := f.queue.reads.Get(task.ID)
 	if !ok || done == nil {
 		t.Fatalf("completed task %s missing", task.ID)
 	}
@@ -784,7 +784,7 @@ func (f *retainedLaneFixture) restartEngine(t *testing.T, branchRoot string) {
 	testutil.FailErr(t, "recover worker views after restart", err)
 	f.manager = nextMgr
 	f.queue.Branches.SetWorkerWorkspaceManager(nextMgr)
-	f.lanes = &WorkerLanes{Lanes: workerlane.New(nextMgr, f.records), Records: f.records, State: workerlane.NewM14State(f.queue)}
+	f.lanes = &WorkerLanes{Lanes: workerlane.New(nextMgr, f.records), Records: f.records, State: workerlane.NewM14State(f.queue.reads)}
 	f.queue.Branches.SetWorkerLanes(f.lanes)
 	f.merge.Workspace = nextMgr
 	f.merge.Lanes = f.lanes
@@ -984,10 +984,10 @@ func TestI4ResultRecordsFilesChangedSincePreviousResult(t *testing.T) {
 
 	stop := func(jobID string) *api.WorkerTask {
 		t.Helper()
-		result := cancellationResultForJob(t.Context(), f.queue, jobID, ChangeReportDeps{})
+		result := cancellationResultForJob(t.Context(), f.queue.reads, jobID, ChangeReportDeps{})
 		testutil.FailErr(t, "stop "+jobID, f.queue.FinishCanceled(t.Context(), jobID, result))
 		testutil.FailErr(t, "deliver outcome "+jobID, f.queue.MarkOutcomeDelivered(t.Context(), jobID))
-		stopped, ok := f.queue.Get(jobID)
+		stopped, ok := f.queue.reads.Get(jobID)
 		if !ok {
 			t.Fatalf("stopped round %s is gone", jobID)
 		}

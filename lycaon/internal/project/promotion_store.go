@@ -53,6 +53,15 @@ func (r *SQLRegistry) CreatePromotion(
 	if err != nil {
 		return nil, err
 	}
+	p, err := r.createPromotionLocked(ctx, projectID, folder, initGit)
+	if err == nil {
+		r.notifyProjectEvents()
+	}
+	return p, err
+}
+func (r *SQLRegistry) createPromotionLocked(ctx context.Context, projectID, folder string, initGit bool) (*Promotion, error) {
+	r.rootVarMu.Lock()
+	defer r.rootVarMu.Unlock()
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -100,7 +109,7 @@ func (r *SQLRegistry) CreatePromotion(
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	r.notifyProjectEvents()
+	r.databases.advanceEpoch(root.ID)
 	return promotion, nil
 }
 
@@ -306,8 +315,8 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID strin
 	if root.ID != promotion.RootID || !SamePath(root.Path, promotion.SourcePath) {
 		return nil, nil, ErrDraftRootInvariant
 	}
-	promotedLabel := deriveUniqueRootLabel(nil, promotion.DestinationPath)
-	retired := r.retiredVariablesLocked(projectID)
+	promotedLabel := deriveUniqueRootLabel(r.databases.labels(projectID), promotion.DestinationPath)
+	retired := r.assignmentReservedLocked(projectID)
 	if root.Variable != "" && root.Label != promotedLabel {
 		if retired == nil {
 			retired = map[string]struct{}{}
@@ -353,12 +362,18 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID strin
 	if err != nil {
 		return nil, nil, err
 	}
+	publish, err := r.databases.record(ctx, q, p, after)
+	if err != nil {
+		return nil, nil, err
+	}
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, after); err != nil {
 		return nil, nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, nil, err
 	}
+	publish()
+	r.databases.advanceEpoch(root.ID)
 	if root.Variable != "" && root.Variable != promotedVariable {
 		r.recordRetiredVariableLocked(projectID, root.Variable)
 	}

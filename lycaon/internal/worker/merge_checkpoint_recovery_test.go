@@ -11,7 +11,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -34,7 +36,7 @@ func TestEmptyCheckpointPromotionRollsBackRefsOnCommitFailure(t *testing.T) {
 
 	overlay := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches", id)
 	baseline := testbaseline.Durable(t, "root", sqlDB, id, primary)
-	cpStore := openRecoveryCheckpointStore(t)
+	cpStore := openRecoveryCheckpointStore(t, queue.Branches)
 	core, err := layeredfs.New(layeredfs.Config{ViewID: "refs-only", BackingDir: t.TempDir(), Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: primary, IsPrimary: true}}})
 	testutil.FailErr(t, "worker view", err)
 	defer func() { _ = core.ReleaseView() }()
@@ -49,7 +51,7 @@ func TestEmptyCheckpointPromotionRollsBackRefsOnCommitFailure(t *testing.T) {
 	_, err = store.SetWorkerWorkspace(ctx, id, overlay, baseline)
 	testutil.FailErr(t, "bind worker", err)
 	testutil.FailErr(t, "pending worker", queueServices.Promotions.SetMergeStatus(ctx, id, api.WorkerMergeStatusPending))
-	svc := &MergeService{Queue: queue, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: t.TempDir()}
+	svc := &MergeService{Queue: queue.reads, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: t.TempDir()}
 	_, err = sqlDB.ExecContext(ctx, `CREATE TRIGGER reject_refs_completion BEFORE UPDATE OF merge_status ON worker_jobs WHEN NEW.merge_status='merged' BEGIN SELECT RAISE(ABORT,'reject refs completion'); END`)
 	testutil.FailErr(t, "completion fault", err)
 	if _, err = svc.PromoteOverlay(ctx, "parent", id, api.PromoteOverlayInput{}); err == nil {
@@ -60,7 +62,7 @@ func TestEmptyCheckpointPromotionRollsBackRefsOnCommitFailure(t *testing.T) {
 			t.Fatalf("refs-only rollback retained %s: %v", ref, err)
 		}
 	}
-	if task, ok := queue.Get(id); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+	if task, ok := queue.reads.Get(id); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("refs-only rollback status=%+v", task)
 	}
 	_, err = sqlDB.ExecContext(ctx, `DROP TRIGGER reject_refs_completion`)
@@ -80,10 +82,15 @@ func bindRecoveryCheckpoint(t *testing.T, branch, source string, store *checkpoi
 	testutil.FailErr(t, "record branch checkpoint", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(filepath.Clean(branch)), meta))
 }
 
-func openRecoveryCheckpointStore(t *testing.T) *checkpoint.Store {
+// openRecoveryCheckpointStore opens the store that branches read published results from.
+func openRecoveryCheckpointStore(t *testing.T, branches *BranchService) *checkpoint.Store {
 	t.Helper()
-	store, err := checkpoint.NewStore(filepath.Join(enginepaths.WorkerRecoveryRootUnder(t.TempDir()), "checkpoints"))
+	root := enginepaths.WorkerRecoveryRootUnder(t.TempDir())
+	store, err := checkpoint.NewStore(filepath.Join(root, "checkpoints"))
 	testutil.FailErr(t, "open recovery checkpoint store", err)
+	coordinator, err := recovery.NewCoordinator(recovery.CoordinatorConfig{RootDir: filepath.Join(root, "state"), CheckpointStore: store})
+	testutil.FailErr(t, "open recovery coordinator", err)
+	branches.SetWorkerWorkspaceManager(workspace.NewManager(t.TempDir(), platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithRecovery(coordinator))
 	return store
 }
 
@@ -114,7 +121,7 @@ func TestCheckpointPromotionSingleStageCleanAndStage1Resolutions(t *testing.T) {
 	overlay := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches", jobID)
 	testutil.FailErr(t, "mkdir overlay", os.MkdirAll(overlay, 0o755))
 	baseline := testbaseline.Durable(t, "root", sqlDB, jobID, primary)
-	cpStore := openRecoveryCheckpointStore(t)
+	cpStore := openRecoveryCheckpointStore(t, queue.Branches)
 
 	core, err := layeredfs.New(layeredfs.Config{
 		ViewID: "view-dedup", BackingDir: t.TempDir(),
@@ -166,7 +173,7 @@ func TestCheckpointPromotionSingleStageCleanAndStage1Resolutions(t *testing.T) {
 	testutil.FailErr(t, "trunk app.go", os.WriteFile(filepath.Join(primary, "app.go"), []byte("package app\n\nfunc A() int { return 10 }\n\nfunc B() int { return 2 }\n"), 0o644))
 	testutil.FailErr(t, "trunk conflict.txt", os.WriteFile(filepath.Join(primary, "conflict.txt"), []byte("trunk-v2\n"), 0o644))
 
-	svc := &MergeService{Queue: queue, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: t.TempDir()}
+	svc := &MergeService{Queue: queue.reads, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: t.TempDir()}
 	_, err = svc.PreviewForSession(ctx, "parent-dedup", jobID, "summary", nil)
 	testutil.FailErr(t, "PreviewForSession", err)
 

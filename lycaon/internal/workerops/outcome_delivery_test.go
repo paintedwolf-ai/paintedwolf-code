@@ -64,18 +64,20 @@ func (l *deliveryLog) count(outcome string) int {
 	return n
 }
 
-// Whatever ends a round the poller did not run, the commit itself delivers the
-// outcome, so the worker's next round starts without a maintenance pass.
-func TestEndedRoundLetsTheNextStartWithoutMaintenance(t *testing.T) {
+// roundEnding ends a round the poller did not run. before brings job-1 to the
+// point where the returned step ends it.
+type roundEnding struct {
+	before  func(*testing.T, *observedChain, sessiondecisions.Store) func()
+	outcome string
+}
+
+func roundEndings() map[string]roundEnding {
 	stop := func(t *testing.T, c *observedChain) {
 		t.Helper()
-		_, err := (&worker.CancelService{Queue: c.queue}).CancelJob(t.Context(), "job-1", "wrong file")
+		_, err := (&worker.CancelService{Queue: c.queue, Tasks: c.tasks()}).CancelJob(t.Context(), "job-1", "wrong file")
 		testutil.FailErr(t, "stop the round", err)
 	}
-	for name, tc := range map[string]struct {
-		before  func(*testing.T, *observedChain, sessiondecisions.Store) func()
-		outcome string
-	}{
+	return map[string]roundEnding{
 		"stopped before it ran": {func(t *testing.T, c *observedChain, _ sessiondecisions.Store) func() {
 			testutil.FailErr(t, "hold the round", c.queue.Hold(t.Context(), "job-1"))
 			return func() { stop(t, c) }
@@ -98,17 +100,49 @@ func TestEndedRoundLetsTheNextStartWithoutMaintenance(t *testing.T) {
 				}
 			}
 		}, "job-1 failed"},
-	} {
+	}
+}
+
+// start admits job-1 on a new worker and returns the step that ends it.
+func (e roundEnding) start(t *testing.T) (*observedChain, func()) {
+	t.Helper()
+	database, q, records, svc, coord, child, workerID := newOrderedFixture(t)
+	c := &observedChain{queue: q, records: records, svc: svc, coord: coord, child: child, worker: workerID}
+	c.admit(t, "job-1")
+	return c, e.before(t, c, sessiondecisions.NewSQL(database))
+}
+
+// The commit that ends a round announces its outcome before it returns, so
+// delivery never depends on a later pass.
+func TestEndedRoundIsAnnouncedByItsCommit(t *testing.T) {
+	for name, ending := range roundEndings() {
 		t.Run(name, func(t *testing.T) {
-			database, q, records, svc, coord, child, workerID := newOrderedFixture(t)
-			c := &observedChain{queue: q, records: records, svc: svc, coord: coord, child: child, worker: workerID}
-			c.admit(t, "job-1")
-			end := tc.before(t, c, sessiondecisions.NewSQL(database))
+			c, end := ending.start(t)
+			select {
+			case <-c.queue.OutcomeWake():
+			default:
+			}
+			end()
+			select {
+			case <-c.queue.OutcomeWake():
+			default:
+				t.Fatal("the round ended without announcing its outcome")
+			}
+		})
+	}
+}
+
+// Whatever ends a round the poller did not run, the poller delivers the outcome
+// once, and the worker's next round starts.
+func TestEndedRoundLetsTheNextStartWithoutMaintenance(t *testing.T) {
+	for name, ending := range roundEndings() {
+		t.Run(name, func(t *testing.T) {
+			c, end := ending.start(t)
 
 			cfg := worker.DefaultWorkersConfig()
 			cfg.Poller.MaintenanceIntervalMs = int(time.Hour / time.Millisecond)
 			log := &deliveryLog{}
-			poller := worker.NewLocalWorkerPoller(q, log, cfg, log)
+			poller := worker.NewLocalWorkerPoller(c.queue, c.tasks(), log, cfg, log)
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan error, 1)
 			go func() { done <- poller.Run(ctx) }()
@@ -121,8 +155,8 @@ func TestEndedRoundLetsTheNextStartWithoutMaintenance(t *testing.T) {
 			c.admit(t, "job-2")
 			testutil.WaitFor(t, "the next round runs", func() bool { return log.hasRun("job-2") })
 			testutil.FailErr(t, "recovery pass", poller.Outcomes.DeliverPending(t.Context()))
-			if got := log.count(tc.outcome); got != 1 {
-				t.Fatalf("%q delivered %d times, want once", tc.outcome, got)
+			if got := log.count(ending.outcome); got != 1 {
+				t.Fatalf("%q delivered %d times, want once", ending.outcome, got)
 			}
 		})
 	}

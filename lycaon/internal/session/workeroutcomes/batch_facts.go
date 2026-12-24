@@ -7,30 +7,27 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// BatchReadyForSynthesis checks every host wrapup gate using worker records.
-func BatchReadyForSynthesis(state surface.ImplementSessionState, rounds []WorkerRoundFact, snapshot progress.Snapshot, verifyRequired, verifyOK bool) bool {
-	if !batchReadyIgnoringProgress(state, rounds, verifyRequired, verifyOK) {
+// BatchReadyForSynthesis checks every host wrapup gate against the reading state came from.
+func BatchReadyForSynthesis(state surface.ImplementSessionState, reading ParentReading, snapshot progress.Snapshot, verifyRequired, verifyOK bool) bool {
+	if !batchReadyIgnoringProgress(state, reading, verifyRequired, verifyOK) {
 		return false
 	}
 	return snapshot.AllTerminal()
 }
 
 // batchReadyIgnoringProgress checks every gate except progress completion.
-func batchReadyIgnoringProgress(state surface.ImplementSessionState, rounds []WorkerRoundFact, verifyRequired, verifyOK bool) bool {
+func batchReadyIgnoringProgress(state surface.ImplementSessionState, reading ParentReading, verifyRequired, verifyOK bool) bool {
 	if state.WorkerReadUnknown || state.WorkersInFlight != 0 {
 		return false
 	}
 	if len(state.PendingOverlayIDs) > 0 {
 		return false
 	}
-	for _, w := range DeriveWorkerOutcomes(rounds) {
-		if w.HasUnsettledRound {
+	for _, w := range reading.Workers {
+		if w.roundOpen() || w.Need.NeedsCoordinator {
 			return false
 		}
-		if !w.Closed && w.HasOpenChanges {
-			return false
-		}
-		if w.NeedsCoordinator {
+		if !w.Closed && w.Overlay == OverlayPending {
 			return false
 		}
 	}
@@ -40,13 +37,9 @@ func batchReadyIgnoringProgress(state surface.ImplementSessionState, rounds []Wo
 	return true
 }
 
-// OpenRepair reports unresolved worker needs (from worker records, with no
-// user-message boundary) or verification failures.
-func OpenRepair(rounds []WorkerRoundFact, verifyRepair bool) bool {
-	if len(WorkersNeedingCoordinator(rounds)) > 0 {
-		return true
-	}
-	return verifyRepair
+// OpenRepair reports a worker that needs its coordinator, or a verification failure.
+func OpenRepair(reading ParentReading, verifyRepair bool) bool {
+	return verifyRepair || len(reading.WorkersNeedingCoordinator()) > 0
 }
 
 // TerminalWorkerEnvelopesSince returns delivered worker completion envelopes

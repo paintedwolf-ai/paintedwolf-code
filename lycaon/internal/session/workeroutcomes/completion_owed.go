@@ -134,9 +134,11 @@ func (m *Results) ObserveCompletion(ctx context.Context, sessionID, jobID string
 	if m == nil || jobID == "" {
 		return CompletionObservation{Owed: true, Facts: facts}, nil
 	}
-	reader := taskGenerationReader(m.tasks)
+	if m.tasks == nil {
+		return m.observeCompletionOnce(ctx, sessionID, jobID)
+	}
 	for range maxConsistentReadAttempts {
-		before, err := readParentGeneration(ctx, reader, sessionID)
+		before, err := m.tasks.ParentGeneration(ctx, sessionID)
 		if err != nil {
 			return CompletionObservation{}, err
 		}
@@ -144,7 +146,7 @@ func (m *Results) ObserveCompletion(ctx context.Context, sessionID, jobID string
 		if err != nil {
 			return CompletionObservation{}, err
 		}
-		after, err := readParentGeneration(ctx, reader, sessionID)
+		after, err := m.tasks.ParentGeneration(ctx, sessionID)
 		if err != nil {
 			return CompletionObservation{}, err
 		}
