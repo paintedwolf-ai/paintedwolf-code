@@ -68,6 +68,9 @@ func writeNumber(inv *invocation, out io.Writer, d directive, verb string, value
 	finite := !math.IsInf(number, 0) && !math.IsNaN(number)
 	if !finite {
 		text = strings.ToLower(text)
+		if !strings.Contains(d.flags, "+") {
+			text = strings.TrimPrefix(text, "+")
+		}
 		if d.verb >= 'A' && d.verb <= 'Z' {
 			text = strings.ToUpper(text)
 		}

@@ -97,6 +97,8 @@ func TestDifferentialAgainstGNU(t *testing.T) {
 			{"uniq -c -d", []string{"-c", "-d"}, "x\nx\nx\ny\n", false},
 			{"uniq -i", []string{"-i"}, "a\nA\nb\n", false},
 			{"uniq -f 1", []string{"-f", "1"}, "1 x\n2 x\n3 y\n", false},
+			{"uniq -f 3 beyond the fields", []string{"-f", "3"}, "1 x\n2 y\nz\n", false},
+			{"uniq -f 1 -s 9223372036854775807", []string{"-f", "1", "-s", "9223372036854775807"}, "1 x\n2 y\nz\n", false},
 			{"uniq -s 2", []string{"-s", "2"}, "aax\nbbx\nccy\n", false},
 			{"uniq -w 2", []string{"-w", "2"}, "abX\nabY\nac\n", false},
 			{"uniq -z", []string{"-z"}, "a\x00a\x00b\x00", false},
