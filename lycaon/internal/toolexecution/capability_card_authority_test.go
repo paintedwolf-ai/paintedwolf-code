@@ -86,6 +86,9 @@ func capabilityCards() []capabilityCard {
 				for _, project := range bools {
 					for _, second := range bools {
 						for _, secret := range bools {
+							if secret && !project {
+								continue // Protected values belong to a project.
+							}
 							cards = append(cards, capabilityCard{sockets, direct, writes, project, second, secret})
 						}
 					}
