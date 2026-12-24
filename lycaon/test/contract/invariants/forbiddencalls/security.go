@@ -53,14 +53,14 @@ var security = []invariants.Invariant{{
 	Claim:   "Equivalence classes document a pack and stay out of match selection so they cannot widen a match.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/detectionpack", "Pack.Equivalents")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/detectionpack/catalog.go", Reason: "declares, loads and checks the classes"},
-		{Key: "internal/detectionpack/import.go", Reason: "previews the classes of a pack that is being added"},
+		{Key: "internal/detectionpack/catalog.go:ParsePack", Reason: "loads and checks the classes"},
+		{Key: "internal/detectionpack/import.go:buildImportPack", Reason: "previews the classes of a pack that is being added"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/detectionpack") {
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "Equivalents" {
-					r.ReportAt(sel.Sel.Pos(), f.Rel, "reads Equivalents")
+					r.ReportAt(sel.Sel.Pos(), f.Site(sel.Sel.Pos()), "reads Equivalents")
 				}
 				return true
 			})
