@@ -130,7 +130,7 @@ func guestNamespace(tc tools.ToolContext) string {
 	}
 	var folders workspace.Inventory
 	for _, root := range tc.Source.Roots {
-		folders.Roots = append(folders.Roots, workspace.Root{Label: root.Label, Variable: root.Variable})
+		folders.Roots = append(folders.Roots, workspace.Root{ID: root.ID, Label: root.Label, Variable: root.Variable})
 	}
 	return folders.AvailableNamespace()
 }
