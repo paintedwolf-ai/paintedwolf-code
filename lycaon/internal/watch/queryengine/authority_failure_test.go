@@ -74,7 +74,9 @@ func TestAuthorityOutageKeepsAWatchAndRevocationEndsIt(t *testing.T) {
 			var deliveries []DeliveryEnvelope
 			eng := NewEngine(Config{
 				Clock: clk, Catalog: baseCatalog(), KeyProvider: staticKeyProvider{key: []byte("k")},
-				Evaluator:  &failingSource{mockEvaluator: mock, err: func(at string) error { return map[bool]error{true: failure}[place == at && !errors.Is(failure, unserved)] }},
+				Evaluator: &failingSource{mockEvaluator: mock, err: func(at string) error {
+					return map[bool]error{true: failure}[place == at && !errors.Is(failure, unserved)]
+				}},
 				OnDelivery: func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil },
 			})
 			_, refusal, err := eng.Register(t.Context(), RegisterInput{
