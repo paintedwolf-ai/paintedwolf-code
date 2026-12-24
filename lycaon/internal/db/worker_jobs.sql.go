@@ -417,6 +417,9 @@ WHERE worker_results.worker_job_id = ?1
   AND worker_results.status = ?2
   AND worker_attempts.attempt = ?3
   AND worker_attempts.status = ?4
+  AND NOT EXISTS (SELECT 1 FROM worker_result_dispositions
+      WHERE worker_result_dispositions.result_id = worker_results.id
+        AND worker_result_dispositions.change_state = ?5)
 `
 
 type GetWorkerAttemptResultIDParams struct {
@@ -424,16 +427,19 @@ type GetWorkerAttemptResultIDParams struct {
 	ResultStatus  string `json:"result_status"`
 	Attempt       int64  `json:"attempt"`
 	AttemptStatus string `json:"attempt_status"`
+	RejectedState string `json:"rejected_state"`
 }
 
 // The assignment and its attempt own settlement. Round cards are optional
-// projections and may not exist when delivery is lost.
+// projections and may not exist when delivery is lost. A later round neither
+// changes nor contains this one; only a rejection withdraws it.
 func (q *Queries) GetWorkerAttemptResultID(ctx context.Context, arg GetWorkerAttemptResultIDParams) (string, error) {
 	row := q.db.QueryRowContext(ctx, getWorkerAttemptResultID,
 		arg.WorkerJobID,
 		arg.ResultStatus,
 		arg.Attempt,
 		arg.AttemptStatus,
+		arg.RejectedState,
 	)
 	var id string
 	err := row.Scan(&id)
