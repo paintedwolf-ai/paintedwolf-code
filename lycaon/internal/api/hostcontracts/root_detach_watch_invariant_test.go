@@ -125,10 +125,15 @@ func TestDetachRootRemovesDetachedWatcherAndKeepsSurvivorLive(t *testing.T) {
 		t.Fatalf("workspace roots after detach = %+v, want single live surviving root", ws.Roots)
 	}
 
-	// A linked worktree is never in the project registry and keeps its watch.
+	// A linked worktree is never in the project registry. The catalog watches
+	// attached roots only; a direct caller may still watch the worktree.
 	linked, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve linked worktree", err)
 	t.Cleanup(func() { repochange.CloseRoot(linked) })
+	testutil.FailErr(t, "catalog linked worktree", sourcecatalog.Process().Directories.WarmNavigation(t.Context(), p.ID, sourcecatalog.Root{ID: "linked", Path: linked}))
+	if cov := repochange.Coverage(linked); cov.Watching {
+		t.Fatalf("catalog watched a root that no project attaches: %+v", cov)
+	}
 	repochange.EnsureRoot(t.Context(), linked)
 	if cov := repochange.Coverage(linked); !cov.Watching {
 		t.Fatalf("linked worktree was refused a watch: %+v", cov)

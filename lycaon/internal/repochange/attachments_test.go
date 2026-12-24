@@ -40,14 +40,12 @@ func TestReleasedRootIsWatchedAgainOnlyWhenAttached(t *testing.T) {
 	detached, linked := resolve(), resolve()
 
 	attached := true
-	refusing := r.SetAttachments(func(context.Context, string) (bool, error) {
-		return false, errors.New("registry closed")
-	})
+	otherHost := r.SetAttachments(func(context.Context, string) (bool, error) { return false, nil })
 	release := r.SetAttachments(func(_ context.Context, root string) (bool, error) {
 		return root == detached && attached, nil
 	})
 
-	r.ensure(t.Context(), detached, true)
+	testutil.FailErr(t, "watch attached root", r.ensure(t.Context(), detached, true))
 	if !r.Coverage(detached).Watching {
 		t.Fatal("attached root was not watched")
 	}
@@ -60,7 +58,7 @@ func TestReleasedRootIsWatchedAgainOnlyWhenAttached(t *testing.T) {
 
 	// A linked worktree is never in the project registry; only callers that
 	// require an attachment leave it unwatched.
-	r.ensure(t.Context(), linked, true)
+	testutil.FailErr(t, "ask for unattached root", r.ensure(t.Context(), linked, true))
 	if r.Coverage(linked).Watching {
 		t.Fatal("attachment-only caller watched an unattached root")
 	}
@@ -78,10 +76,43 @@ func TestReleasedRootIsWatchedAgainOnlyWhenAttached(t *testing.T) {
 	// With no authority registered, a released root opens like any other.
 	r.ReleaseRoot(detached)
 	release()
-	refusing()
+	otherHost()
 	r.Ensure(t.Context(), detached)
 	if !r.Coverage(detached).Watching {
 		t.Fatal("root was not watched after every authority was released")
+	}
+}
+
+// A registry that cannot be read says nothing about a root, so the root stays
+// unwatched only until a later caller gets an answer.
+func TestUnreadableAttachmentIsNotAnAnswer(t *testing.T) {
+	unreadable := errors.New("registry closed")
+	for name, prepare := range map[string]func(*watcherRegistry, string){
+		"never watched": func(*watcherRegistry, string) {},
+		"released":      func(r *watcherRegistry, root string) { r.ReleaseRoot(root) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newWatcherRegistry()
+			t.Cleanup(r.CloseAll)
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			testutil.FailErr(t, "resolve root", err)
+			prepare(r, root)
+			answer := unreadable
+			t.Cleanup(r.SetAttachments(func(context.Context, string) (bool, error) { return answer == nil, answer }))
+			t.Cleanup(r.SetAttachments(func(context.Context, string) (bool, error) { return false, nil }))
+
+			if err := r.ensure(t.Context(), root, true); !errors.Is(err, unreadable) {
+				t.Fatalf("unreadable registry was answered with %v", err)
+			}
+			if r.Coverage(root).Watching {
+				t.Fatal("root was watched without knowing that it is attached")
+			}
+			answer = nil
+			testutil.FailErr(t, "ask again", r.ensure(t.Context(), root, true))
+			if !r.Coverage(root).Watching {
+				t.Fatal("attached root was not watched once the registry could be read")
+			}
+		})
 	}
 }
 
@@ -103,7 +134,7 @@ func TestEnsureWaitsForWatchOpenedDuringItsAttachmentCheck(t *testing.T) {
 		defer release()
 
 		returned := make(chan struct{})
-		go func() { r.ensure(t.Context(), root, true); close(returned) }()
+		go func() { _ = r.ensure(t.Context(), root, true); close(returned) }()
 		synctest.Wait()
 		select {
 		case <-returned:
@@ -138,7 +169,7 @@ func TestCloseRootRetiresInFlightEnsureAttachmentCheck(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		r.ensure(t.Context(), root, true)
+		_ = r.ensure(t.Context(), root, true)
 		close(done)
 	}()
 

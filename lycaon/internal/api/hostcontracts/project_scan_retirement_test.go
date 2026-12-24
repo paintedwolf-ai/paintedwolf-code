@@ -165,4 +165,15 @@ func TestPromotionRetiresScanDemandAndRecoversOrphans(t *testing.T) {
 	count(old, 0)
 	count(offline, 1)
 	count(dest, len(destinationRows))
+
+	// Below a file no path resolves, so this root may name any folder.
+	parent := filepath.Join(t.TempDir(), "parent")
+	testutil.FailErr(t, "create root", os.MkdirAll(filepath.Join(parent, "root"), 0o700))
+	_, err = registry.Create(ctx, project.CreateParams{Name: "unreadable", Roots: []project.AttachRootParams{{Path: filepath.Join(parent, "root")}}})
+	testutil.FailErr(t, "create project", err)
+	testutil.FailErr(t, "remove root", os.RemoveAll(parent))
+	testutil.FailErr(t, "replace its parent with a file", os.WriteFile(parent, nil, 0o600))
+	seed(old, "undecided")
+	testutil.FailErr(t, "recover beside a root that cannot be resolved", srv.Admin.Project.Promotion.RecoverPromotions(ctx))
+	count(old, 1)
 }
