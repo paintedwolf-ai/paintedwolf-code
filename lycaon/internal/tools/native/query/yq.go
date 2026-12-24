@@ -15,17 +15,14 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/mikefarah/yq/v4/pkg/yqlib"
 )
 
-// yqlib keeps its preferences, expression parser and filename state in
-// process globals, so evaluations run one at a time. Environment, file and
-// system operators would reach the host process; they stay disabled.
-var (
-	yqEvaluation sync.Mutex
-	yqSetup      sync.Once
-)
+// Environment, file and system operators would reach the host process; they
+// stay disabled.
+var yqSetup sync.Once
 
 func setupYq() {
 	yqlib.InitExpressionParser()
@@ -44,6 +41,7 @@ type yqRun struct {
 	// sources holds each file captured once, so -i reads and publishes
 	// against the same revision.
 	sources map[commandprogram.Field]*source
+	bound   *nativejq.DocumentBound
 }
 
 // runYq evaluates a yq expression with the yq v4 library. Errors print
@@ -61,12 +59,10 @@ func runYq(inv *invocation) error {
 	if run == nil {
 		return nil
 	}
-	yqEvaluation.Lock()
-	defer yqEvaluation.Unlock()
 	if inv.flag("-i") {
 		return run.inPlace()
 	}
-	printer, err := run.printer(inv.out)
+	printer, err := run.printer(nativejq.YieldingWriter{Writer: inv.out})
 	if err != nil {
 		return run.fail(err)
 	}
@@ -258,7 +254,7 @@ func (r *yqRun) decoder() (yqlib.Decoder, error) {
 	if format == yqlib.YamlFormat {
 		prefs := yqlib.ConfiguredYamlPreferences.Copy()
 		prefs.EvaluateTogether = r.all
-		return yqInput{yqlib.NewYamlDecoder(prefs)}, nil
+		return yqDocuments{yqlib.NewYamlDecoder(prefs), r}, nil
 	}
 	if format.DecoderFactory == nil {
 		return nil, fmt.Errorf("no support for %s input format", r.input)
@@ -267,7 +263,7 @@ func (r *yqRun) decoder() (yqlib.Decoder, error) {
 	if decoder == nil {
 		return nil, fmt.Errorf("no support for %s input format", r.input)
 	}
-	return yqInput{decoder}, nil
+	return yqDocuments{decoder, r}, nil
 }
 
 // evaluate runs the expression within the memory of the command.

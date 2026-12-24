@@ -1,10 +1,12 @@
 package query
 
 import (
+	"io"
 	"runtime"
 	"unsafe"
 	"weak"
 
+	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
 	"github.com/mikefarah/yq/v4/pkg/yqlib"
 )
 
@@ -28,9 +30,12 @@ type yqMemory struct {
 // yqRefused unwinds an evaluation whose next node was refused.
 type yqRefused struct{}
 
-// run evaluates with the account in force. The library has one hook for all
-// evaluations; yqEvaluation is held here.
-func (m *yqMemory) run(evaluate func() error) (err error) {
+// run evaluates with the account in force, while no one else uses the library.
+func (m *yqMemory) run(evaluate func() error) error {
+	return nativejq.WithYqlib(func() error { return m.metered(evaluate) })
+}
+
+func (m *yqMemory) metered(evaluate func() error) (err error) {
 	m.nextMark = yqCollectStep
 	yqlib.Reserve = m.reserve
 	defer func() {
@@ -98,13 +103,40 @@ func (m *yqMemory) recount(adding int64) {
 	m.nextMark = m.used + max(m.used, yqCollectStep)
 }
 
-// yqInput reads the input outside the account: its size is the input's, not
-// the expression's.
-type yqInput struct{ yqlib.Decoder }
+// yqDocuments reads the input outside the account: its size is the input's,
+// not the expression's, and bound holds it.
+type yqDocuments struct {
+	yqlib.Decoder
+	run *yqRun
+}
 
-func (d yqInput) Decode() (*yqlib.CandidateNode, error) {
+func (d yqDocuments) Init(reader io.Reader) error {
+	defer unmetered()()
+	return d.Decoder.Init(d.run.bounded(reader))
+}
+
+func (d yqDocuments) Decode() (*yqlib.CandidateNode, error) {
+	defer unmetered()()
+	if !d.run.all && d.run.bound != nil {
+		d.run.bound.Next()
+	}
+	return d.Decoder.Decode()
+}
+
+// bounded limits the values of one document, or of all of them when the
+// expression sees them together.
+func (r *yqRun) bounded(reader io.Reader) io.Reader {
+	if r.bound == nil || !r.all {
+		r.bound = nativejq.NewDocumentBound(reader, r.input)
+		return r.bound
+	}
+	r.bound.Continue(reader)
+	return r.bound
+}
+
+// unmetered lifts the account until the returned function restores it.
+func unmetered() func() {
 	reserve := yqlib.Reserve
 	yqlib.Reserve = nil
-	defer func() { yqlib.Reserve = reserve }()
-	return d.Decoder.Decode()
+	return func() { yqlib.Reserve = reserve }
 }

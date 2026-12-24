@@ -38,7 +38,7 @@ type yamlEdit struct {
 }
 
 func parseYAMLEdit(text string) (*yamlEdit, error) {
-	dec := yaml.NewDecoder(strings.NewReader(text))
+	dec := yaml.NewDecoder(NewDocumentBound(strings.NewReader(text), "yaml"))
 	edit := &yamlEdit{nodeVals: map[*yaml.Node]any{}, order: newKeyOrder(), trailing: strings.HasSuffix(text, "\n"), indent: yamlIndent(text)}
 	for {
 		var doc yaml.Node

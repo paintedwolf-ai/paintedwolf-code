@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -65,4 +66,50 @@ func TestDroppedNodesFreeTheCommandsMemory(t *testing.T) {
 		expression += ` | map(. + "0")`
 	}
 	h.exec("", "yq", "-n", expression+" | length").expect(t, "sixty copies in turn", "5001\n", 0)
+}
+
+// A document is bounded by the values it holds, not only by its text, and its
+// aliases by what they name.
+func TestStructuredInputIsBoundedByItsValues(t *testing.T) {
+	aliases := "a0: &a0 [x, x]\n"
+	for i := range 40 {
+		aliases += fmt.Sprintf("a%d: &a%d [*a%d, *a%d]\n", i+1, i+1, i, i)
+	}
+	dense := "[" + strings.Repeat("1,", 4<<20) + "1]"
+	for name, input := range map[string]string{"values": dense, "aliases": aliases} {
+		for _, args := range [][]string{
+			{"yq", "-o", "json", "."},
+			{"yq", "explode(.)"},
+			{"yq", "-o", "props", "."},
+			{"jq", "--yaml-input", "length"},
+		} {
+			t.Run(name+" "+strings.Join(args, " "), func(t *testing.T) {
+				h := newHarness(t, nil)
+				memory, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20})
+				testutil.FailErr(t, "account for the command", err)
+				h.owners.Revisions.Memory = memory
+				var before, after runtime.MemStats
+				runtime.ReadMemStats(&before)
+				result := h.exec(input, args...)
+				runtime.ReadMemStats(&after)
+				if result.err == nil && result.stdout != "" {
+					t.Errorf("succeeded with %d bytes of output", len(result.stdout))
+				}
+				if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 2<<30 {
+					t.Errorf("allocated %d bytes for an input of %d", allocated, len(input))
+				}
+			})
+		}
+	}
+}
+
+func TestLongDocumentsAreRead(t *testing.T) {
+	var document strings.Builder
+	for i := range 25_000 {
+		fmt.Fprintf(&document, "path%d:\n  summary: \"One, two: three\"\n  tags: [a, b]\n  count: %d\n", i, i)
+	}
+	for _, args := range [][]string{{"yq", "length"}, {"jq", "--yaml-input", "length"}} {
+		h := newHarness(t, nil)
+		h.exec(document.String(), args...).expect(t, strings.Join(args, " "), "25000\n", 0)
+	}
 }
