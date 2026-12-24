@@ -16,10 +16,8 @@ from ..live_controls import wait_catalog_settled
 from ..references import reference_walk
 from ..seeds import ReplaySelector, seed_rng
 from .cf07_harness import AgentToolSession, CapturedToolCall, D1SidecarProcess, _extract_json_object
-from .is01_oracle_cases import cf07_indexed_search_commands
 
 G01_COMMANDS = ("find", "rg_files", "grep", "wc", "summarize")
-G01_INDEXED_SEARCH_COMMANDS = cf07_indexed_search_commands()
 
 
 def _command_for_route(route: str, sample_file: str) -> str:

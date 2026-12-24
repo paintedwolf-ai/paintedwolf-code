@@ -41,7 +41,7 @@ import (
 )
 
 func TestTerminalOpenNativeFzfWithoutUpstreamBinary(t *testing.T) {
-	// Gate A13: upstream fzf binary completely absent from PATH.
+	// No fzf binary on PATH.
 	t.Setenv("PATH", "")
 
 	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})

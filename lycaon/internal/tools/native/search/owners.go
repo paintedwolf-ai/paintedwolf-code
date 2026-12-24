@@ -132,11 +132,7 @@ func NewOwners(revisions native.ExecutionRevisions, pins PinRecorder, remover Re
 			return nil, fmt.Errorf("search utility %s is not in the language catalog", name)
 		}
 		if o.ops[name] == "" {
-			if name == "fzf" {
-				o.ops[name] = name
-			} else {
-				return nil, fmt.Errorf("search utility %s has no catalog operation identity", name)
-			}
+			return nil, fmt.Errorf("search utility %s has no catalog operation identity", name)
 		}
 	}
 	return o, nil

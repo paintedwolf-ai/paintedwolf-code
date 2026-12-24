@@ -1,4 +1,4 @@
-"""Executable verification and negative controls for IS01 CF06/CF07 cases."""
+"""Controls for the CF07 G01 route references and verdicts."""
 
 from __future__ import annotations
 
@@ -8,10 +8,8 @@ from types import SimpleNamespace
 import unittest
 
 from ..generators import BoundaryConfig
-from .cf06_lookup_symbol_query import _seed_is01_s04_targets
-from .cf07_g01 import (
+from ..families.cf07_g01 import (
     G01_COMMANDS,
-    G01_INDEXED_SEARCH_COMMANDS,
     _await_command_completion,
     _command_for_route,
     _fetch_complete_stdout,
@@ -19,22 +17,10 @@ from .cf07_g01 import (
     _walk_visible_files,
     evaluate_g01_observation,
 )
-from .cf07_harness import CapturedToolCall
-from .is01_oracle_cases import build_scale_tree_spec, main as is01_main
+from ..families.cf07_harness import CapturedToolCall
 
 
-class TestIS01OracleCases(unittest.TestCase):
-    def test_scale_tree_exact_half_at_10k_and_100k(self) -> None:
-        spec10k = build_scale_tree_spec(dirs=100, files_per_dir=100, target_count=10, shared_prefix_decl=250)
-        self.assertEqual(spec10k.half_match_count, 5000)
-        self.assertEqual(len(spec10k.target_paths), 10)
-        self.assertEqual(len(spec10k.prefix_decl_paths), 250)
-
-        spec100k = build_scale_tree_spec(dirs=1000, files_per_dir=100, target_count=10, shared_prefix_decl=250)
-        self.assertEqual(spec100k.half_match_count, 50000)
-        self.assertEqual(len(spec100k.target_paths), 10)
-        self.assertEqual(len(spec100k.prefix_decl_paths), 250)
-
+class TestCF07G01Routes(unittest.TestCase):
     def _make_call(self, stdout: str, *, tool_result_json: dict[str, object] | None = None, command: str = "rg --files") -> CapturedToolCall:
         return CapturedToolCall(
             tool_name="command",
@@ -334,22 +320,6 @@ class TestIS01OracleCases(unittest.TestCase):
             evaluate_g01_observation("summarize", res_exh, cold_no_complete_gen=False, tree_mutated_during_call=False)["verdict"],
             "DEFECT",
         )
-
-    def test_cf06_s04_is01_target_seeding(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            paths: list[str] = []
-            added = _seed_is01_s04_targets(Path(td), paths)
-            self.assertEqual(len(added), 2)
-            for rel in added:
-                self.assertTrue((Path(td) / rel).is_file())
-        ids = {c["id"] for c in G01_INDEXED_SEARCH_COMMANDS}
-        self.assertIn("is01-rg-files-selective", ids)
-        self.assertIn("is01-pipe-rg-fzf", ids)
-        self.assertIn("is01-readtags-project", ids)
-
-        payload = is01_main(["4", "4", "2", "4"])
-        self.assertEqual(payload["files"], 16)
-        self.assertEqual(payload["half_match_count"], 8)
 
     def test_cf07_g01_cold_rg_files_live_fallback_positive_and_negative_controls(self) -> None:
         ref = {"pkg_00/file_000.txt", "pkg_00/file_001.txt", "pkg_01/file_000.txt"}

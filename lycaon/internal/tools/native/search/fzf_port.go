@@ -15,7 +15,7 @@ import (
 // preserving no-terminal refusal for interactive-only effect modes.
 // All file and permission checks delegate to fzfhost.HostAuthority backed by
 // the invocation's real ToolContext and ProgramPaths (no default booleans),
-// and filter execution delegates to IS04's single runFzfFilter implementation.
+// and filter execution delegates to runFzfFilter.
 type HostFzfEffectPort struct {
 	Cwd string
 }
@@ -23,7 +23,7 @@ type HostFzfEffectPort struct {
 // RunEffect enforces host effect authorization through the real host permission
 // and held-path owners, performs authorized history setup matching pinned fzf
 // v0.73.1 (creating an empty file if missing, leaving existing content unchanged),
-// and routes filtering through IS04's metered runFzfFilter implementation.
+// and routes filtering through the metered runFzfFilter.
 func (p *HostFzfEffectPort) RunEffect(ctx context.Context, req FzfEffectRequest) (toolcontract.ProducerResult, error) {
 	if req.Options == nil {
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, errors.New("fzf options required")
