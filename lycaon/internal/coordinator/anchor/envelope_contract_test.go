@@ -221,12 +221,17 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 		// Envelope.Vars keys declared on the post-turn / landing-advisory anchors.
 		"tool": true, "pending": true, "workflow_id": true, "guidance": true, "llm_timeout": true,
 		"held_call_handle": true, "held_call_tool": true, "held_call_outcome": true,
+		// A report of finished commands says how many it leaves out, and since when.
+		"commands_omitted": true, "commands_omitted_since": true,
 		// The worker message page counts the messages it carries.
 		"message_count": true,
+		// The kick renderer adds the finished round of a worker's notice.
+		"worker_result": true,
 		// The worker round frame names its round, what it carries and, on a
-		// later round, its starting point and earlier results.
-		"round": true, "has_brief": true, "instruction_count": true,
+		// later round, its starting point, bounds, earlier results and running subscriptions.
+		"round": true, "started_by": true, "has_brief": true, "instruction_count": true,
 		"workspace": true, "prior_change": true, "earlier_results": true,
+		"results_ahead": true, "unhandled_results": true, "next_result_reaches_limit": true, "carried_subscriptions": true, "handle": true,
 	}
 	entries, err := config.List(config.PlatformGuidance)
 	testutil.FailErr(t, "readdir kicks", err)

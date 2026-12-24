@@ -718,7 +718,8 @@
         "credential_file",
         "key_material",
         "control_plane_read",
-        "control_plane_write"
+        "control_plane_write",
+        "records"
       ]
     },
     "ArtifactRetentionClass": {
@@ -746,6 +747,21 @@
         "session_deleted",
         "blueprint_deleted"
       ]
+    },
+    "BoardDetailLevel": {
+      "values": [
+        "status",
+        "compact",
+        "full",
+        "forensic"
+      ],
+      "groups": {
+        "lists_workers": [
+          "compact",
+          "full",
+          "forensic"
+        ]
+      }
     },
     "BriefingAttemptStatus": {
       "values": [
@@ -1677,6 +1693,37 @@
         "checkstyle"
       ]
     },
+    "GraphEdgeKind": {
+      "values": [
+        "value",
+        "argument",
+        "result",
+        "control",
+        "effect",
+        "member",
+        "contains",
+        "resolves",
+        "invokes",
+        "imports",
+        "selector_input"
+      ],
+      "groups": {
+        "dependency": [
+          "value",
+          "argument",
+          "result",
+          "control",
+          "effect"
+        ]
+      }
+    },
+    "GraphSupport": {
+      "values": [
+        "supported",
+        "partial",
+        "inapplicable"
+      ]
+    },
     "HistoryStorageLaneId": {
       "values": [
         "store.db",
@@ -2227,6 +2274,7 @@
         "host_secret_redaction_notice",
         "user_continuation",
         "worker_assignment",
+        "worker_continuation",
         "worker_decision_answer",
         "closeout_blocked"
       ],
@@ -2509,6 +2557,15 @@
         ]
       }
     },
+    "ResultChange": {
+      "values": [
+        "none",
+        "open",
+        "landed",
+        "rejected",
+        "shelved"
+      ]
+    },
     "ReviewedArgumentsRepresentation": {
       "values": [
         "",
@@ -2596,6 +2653,12 @@
         "error",
         "warning",
         "info"
+      ]
+    },
+    "ScanPassState": {
+      "values": [
+        "running",
+        "settled"
       ]
     },
     "ScanSourceSnapshot": {
@@ -3215,6 +3278,7 @@
       "groups": {
         "resumable": [
           "user",
+          "loop_wake",
           "worker"
         ]
       }
@@ -3413,12 +3477,6 @@
         ]
       }
     },
-    "WatchPresentationState": {
-      "values": [
-        "queued",
-        "admitted"
-      ]
-    },
     "WatchReservationState": {
       "values": [
         "pending",
@@ -3562,6 +3620,10 @@
         "aborted"
       ],
       "groups": {
+        "available": [
+          "merged",
+          "aborted"
+        ],
         "in_flight": [
           "pending",
           "applying",
@@ -3574,11 +3636,6 @@
         "unclaimed": [
           "pending",
           "rebasing"
-        ],
-        "unlanded": [
-          "orphaned",
-          "rejected",
-          "aborted"
         ]
       }
     },
@@ -3590,6 +3647,16 @@
         "refreshed",
         "reset",
         "recovering"
+      ]
+    },
+    "WorkerRoundNextRefused": {
+      "values": [
+        "spend_limit",
+        "workflow_stopped",
+        "approval_withdrawn",
+        "results_waiting",
+        "result_unsealed",
+        "write_overlap"
       ]
     },
     "WorkerStatus": {
@@ -3663,13 +3730,6 @@
           "failed",
           "canceled",
           "open"
-        ],
-        "reactable": [
-          "complete",
-          "partial",
-          "failed",
-          "open",
-          "needs_decision"
         ],
         "resumable": [
           "held",

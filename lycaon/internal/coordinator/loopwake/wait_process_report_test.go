@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -121,21 +122,22 @@ func TestTimedProcessWaitReturnsPublishedFailure(t *testing.T) {
 	deps.ProcessState = func(string, string) (bool, bool) { return true, false }
 	const report = "handle=command-1 termination=exited exit_code=1 output=command#16"
 	deps.ProcessReport = func(string, string) (string, bool) { return report, true }
-	var observed []string
-	deps.ObserveProcess = func(sessionID, handle string) { observed = append(observed, sessionID, handle) }
 	loop.SetDeps(deps)
 	args := completionWaitArgs()
 	delete(args, "until_complete")
 	args["timeout_ms"] = 1000
-	out, err := reg.Run(t.Context(), "wait", args, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s1", ProjectID: testdbseed.DefaultProjectID}})
+	shown := &tools.ToolInvocationOut{}
+	out, err := reg.Run(t.Context(), "wait", args, tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "s1", ProjectID: testdbseed.DefaultProjectID}, Effects: tools.InvocationEffects{Out: shown},
+	})
 	testutil.FailErr(t, "wait after failed process exit", err)
 	var result WaitToolResult
 	testutil.FailErr(t, "decode wait outcome", json.Unmarshal([]byte(out), &result))
 	if result.Status != "process_done" || len(result.Conditions) != 1 || result.Conditions[0].Report != report {
 		t.Fatalf("terminal failure was lost: %+v", result)
 	}
-	if len(observed) != 2 || observed[0] != "s1" || observed[1] != result.Conditions[0].Handles[0] {
-		t.Fatalf("observed exits = %v", observed)
+	if !slices.Equal(shown.ShownEnds, result.Conditions[0].Handles) {
+		t.Fatalf("shown ends = %v, want %v", shown.ShownEnds, result.Conditions[0].Handles)
 	}
 	active, err := store.Active(t.Context())
 	testutil.FailErr(t, "read leases", err)
@@ -148,15 +150,17 @@ func TestTimedProcessWaitReportsUnavailableHandle(t *testing.T) {
 	loop, _, reg := completionWaitFixture(t)
 	deps := loopDepsSnapshotForTest(loop)
 	deps.ProcessState = func(string, string) (bool, bool) { return false, false }
-	deps.ObserveProcess = func(_, handle string) { t.Errorf("observed unavailable job %q", handle) }
 	loop.SetDeps(deps)
 	args := completionWaitArgs()
 	delete(args, "until_complete")
-	out, err := reg.Run(t.Context(), "wait", args, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s1", ProjectID: testdbseed.DefaultProjectID}})
+	shown := &tools.ToolInvocationOut{}
+	out, err := reg.Run(t.Context(), "wait", args, tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "s1", ProjectID: testdbseed.DefaultProjectID}, Effects: tools.InvocationEffects{Out: shown},
+	})
 	testutil.FailErr(t, "wait on unavailable process", err)
 	var result WaitToolResult
 	testutil.FailErr(t, "decode unavailable outcome", json.Unmarshal([]byte(out), &result))
-	if len(result.Conditions) != 1 || result.Conditions[0].Outcome != "unavailable" {
-		t.Fatalf("unknown handle presented as completion: %+v", result)
+	if len(result.Conditions) != 1 || result.Conditions[0].Outcome != "unavailable" || len(shown.ShownEnds) != 0 {
+		t.Fatalf("unknown handle presented as completion: %+v, shown %v", result, shown.ShownEnds)
 	}
 }

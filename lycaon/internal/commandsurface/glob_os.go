@@ -70,3 +70,5 @@ func (f OSGlobFiles) abs(rel string) string {
 func (f OSGlobFiles) readable(abs string) bool {
 	return f.Readable == nil || f.Readable(abs)
 }
+
+func (OSGlobFiles) ReservedFolder(string) bool { return false }

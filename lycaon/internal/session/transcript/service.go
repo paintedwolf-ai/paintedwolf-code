@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/messageview"
@@ -23,7 +24,7 @@ type Sessions interface {
 
 type Transcript interface {
 	AppendMessages(ctx context.Context, id string, msgs ...api.Message) error
-	AppendWorkerNotice(ctx context.Context, id string, msg api.Message, notice api.WorkerResultRef) (api.Message, error)
+	AppendMessagesWith(ctx context.Context, id string, mutate func(*sql.Tx) ([]api.Message, error)) error
 	GetMessage(ctx context.Context, sessionID, messageID string) (api.Message, error)
 	GetMessages(ctx context.Context, id string) ([]api.Message, error)
 	GetTranscriptPage(ctx context.Context, id string, q api.TranscriptPageQuery) (api.SessionTranscriptPage, error)
@@ -71,8 +72,7 @@ type WorkflowFeedback interface {
 	TryResolveUserFeedback(ctx context.Context, sessionID, messageID, authorPersonID, message string) error
 }
 type WorkflowTranscript interface {
-	StampAndAppendMessages(ctx context.Context, sessionID string, msgs ...api.Message) error
-	StampAndAppendWorkerNotice(ctx context.Context, sessionID string, msg api.Message, notice api.WorkerResultRef) (api.Message, error)
+	StampMessages(ctx context.Context, sessionID string, msgs []api.Message) error
 }
 
 type Reconciler interface {

@@ -24,12 +24,12 @@ type stubTaskLookup struct {
 	task *api.WorkerTask
 }
 
-func (s stubTaskLookup) Get(string) (*api.WorkerTask, bool) {
+func (s stubTaskLookup) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
 	if s.task == nil {
-		return nil, false
+		return nil, false, nil
 	}
 	cp := *s.task
-	return &cp, true
+	return &cp, true, nil
 }
 
 type repoTranscriptWriter struct {
@@ -72,7 +72,7 @@ func TestSummariesAppendDecisionIdentityBindsToOriginatingAttempt(t *testing.T) 
 		Options:        []string{"yes", "no"},
 	}}
 	cards := workerresults.NewCards(data.Transcript, repoTranscriptWriter{repo: data.Transcript}, nil, nil)
-	newSummaries := func(tasks TaskReader) *Summaries {
+	newSummaries := func(tasks JobReader) *Summaries {
 		s := NewSummaries(SummaryPorts{
 			SessionStore:    data.Sessions,
 			TranscriptStore: stubWorkerTranscript{Transcript: data.Transcript},

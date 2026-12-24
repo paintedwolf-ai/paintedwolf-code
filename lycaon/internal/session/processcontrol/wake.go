@@ -107,8 +107,7 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		Code:         completion.ProgramStop.Code,
 		Report:       digest,
 	}
-	observed, err := m.recordReport(ctx, completion.SessionID, fact, completion.FinishedAt, publishedAt, completion.ExitObservation.Observed())
-	if err != nil {
+	if err := m.recordReport(ctx, completion.SessionID, completion.Attempt, fact, completion.FinishedAt, publishedAt); err != nil {
 		return
 	}
 	observeProcessReportDelivery(completion.SessionID, handle, occID, completion.ToolCallID, publishedAt)
@@ -121,47 +120,12 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		Outcome:    string(completion.TerminationReason),
 		RecordedAt: publishedAt,
 	})
-	env := anchor.Envelope{
-		Subject:                 handle,
-		CommandCompletionDigest: digest,
-	}
-	if completion.ExitObservation != nil {
-		env.CommandExitObservation = completion.ExitObservation
-	}
-
-	if m.waits != nil && m.nudges != nil && m.waits.SessionSleepingOnProcess(completion.SessionID, completion.Handle) {
-		m.claimDirectProcessWait(ctx, completion.SessionID, occID, handle, fact)
-		if m.nudgeProcessWait(ctx, completion.SessionID, completion.Handle, anchor.ProcessFinished, env) {
-			return
-		}
-	}
-
 	if m.watches != nil {
-		pres, _ := m.watches.RecordProcessCompletion(ctx, completion.SessionID, fact)
-		if pres.TransferredKick {
-			m.dropQueuedProcessKick(completion.SessionID, handle)
-		}
-		if pres.Claimed {
-			completion.ExitObservation.Observe()
-			m.observe(ctx, completion.SessionID, handle)
-			return
-		}
+		_, _ = m.watches.RecordProcessDone(ctx, completion.SessionID, fact)
 	}
-
-	// A stop reports the exit, not refusals the job met before it.
-	stoppedQuietly := completion.TerminationReason == bgprocess.TerminationStoppedByAgent && completion.UnshownRefusals == 0
-	if stoppedQuietly || observed || completion.ExitObservation.Observed() {
-		return
-	}
-	if sess == nil || !sess.IsWorkerChild() {
-		if m.watches != nil {
-			dec, err := watch.ClaimPresentation(ctx, m.watches, watch.SessionOwner(completion.SessionID), occID, watch.ClaimFallbackKick, false, "")
-			if err == nil && !dec.Granted {
-				return
-			}
-		}
-		m.Guidance.Emit(ctx, completion.SessionID, anchor.ProcessFinished, env)
-	}
+	m.nudgeProcessWait(ctx, completion.SessionID, completion.Handle, anchor.ProcessFinished, anchor.Envelope{
+		Subject: handle, CommandCompletionDigest: digest,
+	})
 }
 
 func observeProcessReportDelivery(sessionID, handle, occID, evidenceRef string, publishedAt time.Time) {
@@ -198,23 +162,6 @@ func observeProcessReportDelivery(sessionID, handle, occID, evidenceRef string, 
 	})
 }
 
-func (m *Service) claimDirectProcessWait(ctx context.Context, sessionID, occID, handle string, fact watch.ProcessCompletionFact) {
-	if m.watches == nil {
-		return
-	}
-	dec, _ := watch.ClaimPresentation(ctx, m.watches, watch.SessionOwner(sessionID), occID, watch.ClaimDirectWait, true, "direct_wait:"+handle)
-	if dec.TransferredKick {
-		m.dropQueuedProcessKick(sessionID, handle)
-	}
-	_, _ = m.watches.RecordProcessCompletion(ctx, sessionID, fact)
-}
-
-func (m *Service) dropQueuedProcessKick(sessionID, handle string) {
-	if dropper, ok := m.Guidance.(SubjectDropper); ok {
-		dropper.DropSubject(sessionID, anchor.ProcessFinished, handle)
-	}
-}
-
 // HandleCommandRefusal reports unshown refusals and wakes a matching process wait.
 func (m *Service) HandleCommandRefusal(ctx context.Context, notice bgprocess.RefusalNotice) {
 	if m == nil || strings.TrimSpace(notice.SessionID) == "" {
@@ -245,10 +192,12 @@ func (m *Service) withPostToolGuidance(ctx context.Context, sess *api.Session, t
 	return out
 }
 
+const maxReportedCommandBytes = 1024
+
 func CommandCompletionDigest(completion bgprocess.Completion) string {
 	const (
 		maxTailBytes    = 4096
-		maxCommandBytes = 1024
+		maxCommandBytes = maxReportedCommandBytes
 	)
 	tail := truncateUTF8Tail(strings.TrimSpace(completion.Tail), maxTailBytes)
 	finishedAt := completion.FinishedAt.UTC().Format(time.RFC3339Nano)
@@ -302,7 +251,7 @@ func CommandCompletionDigest(completion bgprocess.Completion) string {
 }
 
 func commandRefusalDigest(notice bgprocess.RefusalNotice) string {
-	const maxCommandBytes = 1024
+	const maxCommandBytes = maxReportedCommandBytes
 	digest := fmt.Sprintf("handle=%s tool=%s mode=%s state=running elapsed=%s unshown_refusals=%d",
 		notice.Handle, notice.OriginTool, notice.Mode,
 		time.Since(notice.StartedAt).Round(time.Millisecond), notice.Unshown)

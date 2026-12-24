@@ -39,6 +39,7 @@ type HostTurns struct {
 	Subscriptions       *WaitSubscriptions
 	Waits               *Waits
 	Cycles              *WorkerCycles
+	Owed                *OwedTurns
 }
 
 func (l *HostTurns) setDeps(deps HostTurnsDeps) { l.depsMu.Lock(); l.deps = deps; l.depsMu.Unlock() }
@@ -71,19 +72,24 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 		}
 		l.Nudges.schedulePendingDrain(ctx, sessionID, true)
 	}()
+	if pending.owed {
+		aimed, open, err := l.Owed.refresh(ctx, sessionID, pending)
+		if err != nil {
+			retryErr = err
+			return false
+		}
+		if !open {
+			pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
+			return true
+		}
+		pending = aimed
+	}
 	wake := pending.wake
 	if l.Waits.isExplicitlyStopped(sessionID) {
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonUserStopped, "", "")
 		return true
 	}
 	if l.Observations.wakeConsumed(ctx, sessionID, pending) {
-		return true
-	}
-	if owed, err := l.Subscriptions.checkWorkerCompletion(ctx, sessionID, wake, pending.completingJobID); err != nil {
-		retryErr = err
-		return false
-	} else if !owed {
-		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
 		return true
 	}
 	if l.Admission.PromptExecutionActive(sessionID) {

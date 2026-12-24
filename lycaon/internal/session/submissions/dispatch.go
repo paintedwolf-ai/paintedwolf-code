@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
@@ -21,15 +22,18 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// Prompt admits a person's message and runs its turn.
 func (m *Service) Prompt(ctx context.Context, id string, text string) (*promptresult.Result, error) {
+	in := promptinput.Input{TurnKind: turnkind.User, Text: text}
+	row, _, err := m.AdmitPrompt(ctx, id, uuid.NewString(), in, in)
+	if err != nil {
+		return nil, err
+	}
 	ctx, unlockDispatch := m.LockDispatch(ctx, id)
 	defer unlockDispatch()
-	runCtx := context.WithValue(ctx, userPromptReceiptContextKey{}, true)
-	resp, err := m.Input(runCtx, id, promptinput.Input{TurnKind: turnkind.User, Text: text})
-	if drainErr := m.DrainPromptSubmissions(context.WithoutCancel(ctx), id); drainErr != nil {
-		return nil, errors.Join(err, drainErr)
-	}
-	return resp, err
+	lock := m.promptLocks.Acquire(id)
+	lock.Lock()
+	return m.RunClaimedLocked(ctx, row.ID, lock)
 }
 
 // PromptWorker runs a worker job's turn. A non-empty assignment is written as
@@ -48,6 +52,27 @@ func (m *Service) PromptWorker(ctx context.Context, id, jobID, assignment string
 	return resp, err
 }
 
+// PromptWorkerContinuation runs a continuation round's turn. The host opens it
+// with text; without any, the turn continues the child's history.
+func (m *Service) PromptWorkerContinuation(ctx context.Context, id, jobID, text string) (*promptresult.Result, error) {
+	ctx, unlockDispatch := m.LockDispatch(ctx, id)
+	defer unlockDispatch()
+	jobID = strings.TrimSpace(jobID)
+	in := promptinput.Input{TurnKind: turnkind.User, Text: text, WorkerJobID: jobID}
+	if strings.TrimSpace(text) != "" {
+		in.TurnKind = turnkind.HostSignal
+		in.HostSignal = &promptinput.HostSignal{
+			Kind: api.MessageKindWorkerContinuation,
+			ID:   "worker_continuation:" + jobID,
+		}
+	}
+	resp, err := m.Input(ctx, id, in)
+	if drainErr := m.DrainPromptSubmissions(context.WithoutCancel(ctx), id); drainErr != nil {
+		return nil, errors.Join(err, drainErr)
+	}
+	return resp, err
+}
+
 func (m *Service) PromptWorkerResume(ctx context.Context, id, jobID, leaseID string, winner awaitstore.Condition, onAdmitted func() error) (*promptresult.Result, error) {
 	ctx, release := m.LockDispatch(ctx, id)
 	defer release()
@@ -57,7 +82,7 @@ func (m *Service) PromptWorkerResume(ctx context.Context, id, jobID, leaseID str
 	}
 	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
 		TurnKind:     turnkind.HostSignal,
-		SubmissionID: strings.TrimSpace(leaseID), WorkerJobID: strings.TrimSpace(jobID), Text: loopwake.WaitEndedText(winner),
+		SubmissionID: strings.TrimSpace(leaseID), WorkerJobID: strings.TrimSpace(jobID), Text: loopwake.WaitEndedText(winner), ShowsResults: loopwake.WaitShows(winner),
 		HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: string(anchor.LoopWake)},
 	}, m.waitObservation(ctx, id, strings.TrimSpace(leaseID), winner, onAdmitted))
 }
@@ -91,7 +116,7 @@ func (m *Service) WaitResume(ctx context.Context, id string, delivery loopwake.W
 	delivery.Condition = winner
 	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
 		TurnKind:     turnkind.HostSignal,
-		SubmissionID: strings.TrimSpace(delivery.LeaseID), Text: loopwake.WaitEndedText(delivery.Condition),
+		SubmissionID: strings.TrimSpace(delivery.LeaseID), Text: loopwake.WaitEndedText(delivery.Condition), ShowsResults: loopwake.WaitShows(delivery.Condition),
 		HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: string(anchor.LoopWake)},
 	}, m.waitObservation(ctx, id, strings.TrimSpace(delivery.LeaseID), delivery.Condition, delivery.Admitted))
 }
@@ -115,7 +140,6 @@ func (m *Service) waitObservation(ctx context.Context, sessionID, leaseID string
 			Phase:     "transcript_result_admitted",
 			Outcome:   string(winner.Outcome),
 		})
-		loopwake.ObserveProcessWait(sessionID, winner, m.observeProcess)
 		return nil
 	}}
 }
@@ -152,7 +176,7 @@ func (m *Service) AmbientWakeEligible(ctx context.Context, id string) (eligible 
 	if m.Gate != nil && m.Gate.InProgress(ctx, id) {
 		return false, false
 	}
-	if queued, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, id); err != nil || len(queued) > 0 {
+	if queued, err := m.submissionStore.ListRunnablePromptSubmissions(ctx, id); err != nil || len(queued) > 0 {
 		return false, true
 	}
 	if m.queue != nil && len(m.queue.Snapshot(id).QueueItems) > 0 {
@@ -211,7 +235,7 @@ func (m *Service) RouteDraft(ctx context.Context, row *store.PromptSubmission, u
 }
 
 func (m *Service) HeadDispatchable(ctx context.Context, sessionID string) (bool, error) {
-	queued, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, sessionID)
+	queued, err := m.submissionStore.ListRunnablePromptSubmissions(ctx, sessionID)
 	if err != nil {
 		return false, fmt.Errorf("read queued prompt order before draft drain: %w", err)
 	}

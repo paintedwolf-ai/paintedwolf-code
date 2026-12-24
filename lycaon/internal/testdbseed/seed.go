@@ -220,3 +220,38 @@ func InsertWorkerJob(t testing.TB, sqlDB store, jobID, childSessionID string) {
 	`, jobID, DefaultProjectID, childSessionID, now)
 	testutil.FailErr(t, "insert worker job", err)
 }
+
+// InsertWorkerRound gives a worker job the worker and first round that its
+// decisions are recorded against.
+func InsertWorkerRound(t testing.TB, sqlDB store, jobID string) {
+	t.Helper()
+	now, workerID := formatTime(time.Now().UTC()), "worker-"+jobID
+	_, err := sqlDB.ExecContext(t.Context(), `INSERT INTO workers
+		(id, project_id, session_id, name, agent_type, scope_mode, operation_id, created_at, updated_at)
+		SELECT ?, project_id, COALESCE(parent_session_id, child_session_id), substr(?, 1, 64), 'implementer', 'write', ?, ?, ?
+		FROM worker_jobs WHERE id = ? ON CONFLICT(id) DO NOTHING`,
+		workerID, workerID, workerID, now, now, jobID)
+	testutil.FailErr(t, "insert worker", err)
+	_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO worker_rounds
+		(worker_id, ordinal, job_id, execution_target, operation_id, created_at, brief)
+		VALUES (?, 1, ?, 'local', ?, ?, 'work') ON CONFLICT(worker_id, ordinal) DO NOTHING`,
+		workerID, jobID, "round-"+jobID, now)
+	testutil.FailErr(t, "insert worker round", err)
+}
+
+// InsertPromptReceipt seeds the claimed receipt that a turn of the given origin
+// begins from, and returns its ID.
+func InsertPromptReceipt(t testing.TB, sqlDB store, sessionID, origin string) string {
+	t.Helper()
+	id, now := uuid.NewString(), formatTime(time.Now().UTC())
+	_, err := sqlDB.ExecContext(t.Context(), `
+		INSERT INTO prompt_submissions (
+			id, session_id, admission_seq, project_id, input_digest, input_json, status, claim_token, created_at, started_at, origin, submitted_by
+		)
+		SELECT ?1, id, (SELECT COALESCE(MAX(admission_seq), 0) + 1 FROM prompt_submissions WHERE session_id = ?2),
+			project_id, 'digest', '{}', 'running', ?1, ?3, ?3, ?4, CASE WHEN ?4 = 'user' THEN owner_person_id END
+		FROM sessions WHERE id = ?2
+	`, id, sessionID, now, origin)
+	testutil.FailErr(t, "insert prompt receipt", err)
+	return id
+}

@@ -1,6 +1,7 @@
 package bgprocess
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -33,11 +34,11 @@ func wireTerminationReasons(t *testing.T) []TerminationReason {
 	return reasons
 }
 
-// For every way a command job can end, observed or not, and while it runs:
-// the ledger lists a running job, lists an ended job only when it exited on
-// its own and the agent has not observed it, and never lists a silent job or
+// For every way a command job can end, before and after its end is recorded,
+// and while it runs: the ledger lists a job as running until its end is
+// recorded, then only if it exited on its own, and never lists a silent job or
 // a terminal.
-func TestLedgerListsExactlyRunningAndUnobservedExits(t *testing.T) {
+func TestLedgerListsRunningJobsAndRecordedExits(t *testing.T) {
 	r := NewRegistry(DefaultConfig(), Hooks{})
 	type want struct{ listed, exited bool }
 	expected := map[string]want{}
@@ -52,15 +53,12 @@ func TestLedgerListsExactlyRunningAndUnobservedExits(t *testing.T) {
 	reasons := wireTerminationReasons(t)
 	for _, kind := range []string{processKindPipeline, processKindProgram} {
 		add(kind+"-running", &Process{kind: kind, running: true}, want{listed: true})
-		for _, observed := range []bool{false, true} {
+		for _, recorded := range []bool{false, true} {
 			for _, reason := range reasons {
-				exited := reason == TerminationExited && !observed
-				handle := kind + string(reason) + map[bool]string{true: "-observed", false: ""}[observed]
-				add(handle, &Process{kind: kind, processRuntimeState: processRuntimeState{hasExit: true, exitCode: 3, reason: reason}},
-					want{listed: exited, exited: exited})
-				if observed {
-					r.Observe("s", handle)
-				}
+				exited := reason == TerminationExited && recorded
+				handle := fmt.Sprintf("%s-%s-recorded=%t", kind, reason, recorded)
+				add(handle, &Process{kind: kind, recorded: recorded, processRuntimeState: processRuntimeState{hasExit: true, exitCode: 3, reason: reason}},
+					want{listed: exited || !recorded, exited: exited})
 			}
 		}
 		add(kind+"-silent", &Process{kind: kind, running: true, silent: true}, want{})

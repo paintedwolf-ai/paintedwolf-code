@@ -246,7 +246,7 @@ func (m *Service) dispatchPromptSubmissions(ctx context.Context, sessionID, targ
 	ctx = context.WithValue(ctx, promptSubmissionDispatchLoopContextKey{}, true)
 	var targetFailure error
 	for {
-		queued, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, sessionID)
+		queued, err := m.submissionStore.ListRunnablePromptSubmissions(ctx, sessionID)
 		if err != nil {
 			return nil, err
 		}

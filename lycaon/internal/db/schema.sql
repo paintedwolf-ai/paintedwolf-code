@@ -67,7 +67,8 @@ CREATE TABLE IF NOT EXISTS projects (
         -- values:internal/project.PromotionResidualCode
         'unowned_draft_content'
     )),
-    promotion_residual_path TEXT NOT NULL DEFAULT ''
+    promotion_residual_path TEXT NOT NULL DEFAULT '',
+    source_history_epoch TEXT NOT NULL DEFAULT ''
 ) STRICT;
 
 -- Retained configuration bytes are loaded only for Trust, never the project list.
@@ -1542,7 +1543,14 @@ CREATE TABLE IF NOT EXISTS turns (
     -- When the turn last did durable work: its start, a checkpoint, or its
     -- finish. Recovery and resume fence the head without moving it, so an
     -- abandoned turn clock stops where the work stopped.
-    progressed_at TEXT NOT NULL
+    progressed_at TEXT NOT NULL,
+    -- What stopped an interrupted turn; '' when it was something else or is not known.
+    stopped_by TEXT NOT NULL DEFAULT '' CHECK (stopped_by = '' OR stopped_by IN (
+        -- values:internal/session/store.TurnStop
+        'person', 'app_exit', 'app_loss'
+    )),
+    -- 1 once the turn was recovered from an app that ended without exiting.
+    loss_recovered INTEGER NOT NULL DEFAULT 0 CHECK (loss_recovered IN (0, 1))
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_turns_session_created
@@ -2624,8 +2632,25 @@ CREATE TABLE IF NOT EXISTS security_full_passes (
     scanners_json TEXT NOT NULL CHECK (json_valid(scanners_json)),
     trigger TEXT NOT NULL,
     requested_at TEXT NOT NULL,
-    started_at TEXT NOT NULL DEFAULT ''
+    started_at TEXT NOT NULL DEFAULT '',
+    required_roots_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(required_roots_json)),
+    start_order INTEGER NOT NULL DEFAULT 0
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS scan_pass_root_proofs (
+    pass_id TEXT NOT NULL REFERENCES security_full_passes(id) ON DELETE CASCADE,
+    root_id TEXT NOT NULL,
+    incarnation TEXT NOT NULL DEFAULT '',
+    operation TEXT NOT NULL DEFAULT 'scan_totals_for_pass',
+    result_digest TEXT NOT NULL DEFAULT '',
+    inventory_revision TEXT NOT NULL DEFAULT '',
+    audience TEXT NOT NULL DEFAULT '',
+    complete INTEGER NOT NULL CHECK (complete IN (0, 1)),
+    withheld INTEGER NOT NULL DEFAULT 0 CHECK (withheld IN (0, 1)),
+    proof_digest TEXT NOT NULL DEFAULT '',
+    recorded_at TEXT NOT NULL,
+    PRIMARY KEY (pass_id, root_id, audience)
+) STRICT, WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_security_full_passes_path
     ON security_full_passes(canonical_path, requested_at DESC, id DESC);
@@ -4174,9 +4199,11 @@ CREATE TABLE IF NOT EXISTS source_effects (
     )),
     ordinal INTEGER NOT NULL,
     walk_visible INTEGER NOT NULL DEFAULT 1 CHECK (walk_visible IN (0, 1)),
-    created_ts TEXT NOT NULL
+    created_ts TEXT NOT NULL,
+    epoch TEXT NOT NULL DEFAULT '',
+    change_class TEXT NOT NULL DEFAULT ''
 ) STRICT;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_source_effects_project_ordinal ON source_effects(project_id, ordinal);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_source_effects_project_ordinal ON source_effects(project_id, epoch, ordinal);
 CREATE INDEX IF NOT EXISTS idx_source_effects_file ON source_effects(file_id, ordinal DESC);
 CREATE INDEX IF NOT EXISTS idx_source_effects_operation ON source_effects(operation_id, ordinal);
 CREATE INDEX IF NOT EXISTS idx_source_effects_session_lens ON source_effects(project_id, ordinal DESC, file_id);
@@ -5618,6 +5645,11 @@ CREATE TABLE workers (
     operation_id TEXT NOT NULL CHECK (operation_id != ''),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
+    results_ahead INTEGER NOT NULL DEFAULT 8 CHECK (results_ahead >= 0),
+    stop_requested_at TEXT,
+    stop_requested_seq INTEGER CHECK (stop_requested_seq IS NULL OR stop_requested_seq >= 0),
+    -- Whether the coordinator asked for the recorded stop itself.
+    stopped_by_coordinator INTEGER NOT NULL DEFAULT 0 CHECK (stopped_by_coordinator IN (0, 1)),
     UNIQUE (session_id, name),
     CHECK ((closed_at IS NULL) = (closed_reason = '')),
     CHECK ((leg_id IS NULL) OR (delegation_id IS NOT NULL)),
@@ -5678,6 +5710,19 @@ CREATE TABLE worker_rounds (
     checkpoint_id TEXT NOT NULL DEFAULT '',
     -- The worker's standing brief when the round was admitted, after any change the admission made.
     brief TEXT NOT NULL DEFAULT '',
+    -- What caused this round to start: dispatch, instruction, or continuation.
+    started_by TEXT NOT NULL DEFAULT 'dispatch' CHECK (started_by IN (
+        -- values:pkg/api.WorkerRoundStartedBy
+        'dispatch', 'instruction', 'continuation'
+    )),
+    -- The round ordinal admitted in this round's settlement; NULL when none was admitted.
+    next_round INTEGER,
+    -- Why a next round called for at settlement was not admitted; '' when none was refused.
+    next_refused TEXT NOT NULL DEFAULT '' CHECK (next_refused IN ('',
+        -- codegen:WorkerRoundNextRefused:start
+        'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap'
+        -- codegen:WorkerRoundNextRefused:end
+    )),
     PRIMARY KEY (worker_id, ordinal),
     CHECK (settled_at IS NOT NULL OR checkpoint_id = ''),
     CHECK ((instruction_first_seq IS NULL) = (instruction_last_seq IS NULL)),
@@ -5711,39 +5756,114 @@ CREATE TABLE worker_messages (
     round_ordinal INTEGER,
     body TEXT NOT NULL DEFAULT '',
     artifact_ref TEXT NOT NULL DEFAULT '',
-    reply_to_seq INTEGER,
     needs_reply INTEGER NOT NULL DEFAULT 0 CHECK (needs_reply IN (0, 1)),
     operation_id TEXT NOT NULL CHECK (operation_id != ''),
     created_at TEXT NOT NULL,
     UNIQUE (worker_id, seq),
     CHECK (body != '' OR artifact_ref != ''),
-    CHECK (reply_to_seq IS NULL OR reply_to_seq < seq),
-    FOREIGN KEY (worker_id, round_ordinal) REFERENCES worker_rounds(worker_id, ordinal),
-    FOREIGN KEY (worker_id, reply_to_seq) REFERENCES worker_messages(worker_id, seq)
+    FOREIGN KEY (worker_id, round_ordinal) REFERENCES worker_rounds(worker_id, ordinal)
 ) STRICT;
+
+CREATE INDEX idx_worker_messages_recipient_seq ON worker_messages(worker_id, recipient_role, seq);
+CREATE INDEX idx_worker_messages_recipient_created ON worker_messages(worker_id, recipient_role, created_at, seq);
 
 CREATE TRIGGER worker_messages_immutable BEFORE UPDATE ON worker_messages
 BEGIN SELECT RAISE(ABORT, 'worker messages are immutable'); END;
 
--- What each recipient session has been shown, per session generation. A page
--- is outstanding until a successful response commits it.
-CREATE TABLE worker_message_deliveries (
+-- Multi-target reply links from one message to one or more earlier messages
+-- on the same worker.
+CREATE TABLE worker_message_replies (
     worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
-    recipient_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    generation INTEGER NOT NULL CHECK (generation >= 0),
-    delivered_through_seq INTEGER NOT NULL DEFAULT 0 CHECK (delivered_through_seq >= 0),
-    page_id TEXT NOT NULL DEFAULT '',
-    page_first_seq INTEGER,
-    page_last_seq INTEGER,
-    updated_at TEXT NOT NULL,
-    PRIMARY KEY (worker_id, recipient_session_id, generation),
-    CHECK (
-        (page_id = '' AND page_first_seq IS NULL AND page_last_seq IS NULL)
-        OR (page_id != '' AND page_first_seq > delivered_through_seq AND page_last_seq >= page_first_seq)
-    )
+    message_seq INTEGER NOT NULL CHECK (message_seq > 0),
+    reply_to_seq INTEGER NOT NULL CHECK (reply_to_seq > 0 AND reply_to_seq < message_seq),
+    PRIMARY KEY (worker_id, message_seq, reply_to_seq),
+    FOREIGN KEY (worker_id, message_seq) REFERENCES worker_messages(worker_id, seq) ON DELETE CASCADE,
+    FOREIGN KEY (worker_id, reply_to_seq) REFERENCES worker_messages(worker_id, seq)
 ) STRICT, WITHOUT ROWID;
 
-CREATE INDEX idx_worker_message_deliveries_recipient ON worker_message_deliveries(recipient_session_id);
+CREATE INDEX idx_worker_message_replies_target ON worker_message_replies(worker_id, reply_to_seq);
+
+CREATE TRIGGER worker_message_replies_immutable BEFORE UPDATE ON worker_message_replies
+BEGIN SELECT RAISE(ABORT, 'worker message replies are immutable'); END;
+
+-- Reply request lifecycle for messages stored with needs_reply = 1. A request
+-- opens waiting and closes once: answered by an opposite-side message naming
+-- it in reply_to, or ended when the worker is closed.
+CREATE TABLE worker_reply_requests (
+    worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL CHECK (seq > 0),
+    state TEXT NOT NULL DEFAULT 'waiting' CHECK (state IN (
+        -- values:pkg/api.WorkerReplyState
+        'waiting', 'answered', 'ended'
+    )),
+    closed_by TEXT NOT NULL DEFAULT '',
+    closed_at TEXT,
+    answer_seq INTEGER,
+    PRIMARY KEY (worker_id, seq),
+    CHECK ((state = 'waiting') = (closed_at IS NULL)),
+    CHECK ((state = 'waiting') = (closed_by = '')),
+    CHECK ((state = 'answered') = (answer_seq IS NOT NULL)),
+    CHECK (answer_seq IS NULL OR answer_seq > seq),
+    FOREIGN KEY (worker_id, seq) REFERENCES worker_messages(worker_id, seq) ON DELETE CASCADE,
+    FOREIGN KEY (worker_id, answer_seq) REFERENCES worker_messages(worker_id, seq)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX idx_worker_reply_requests_waiting ON worker_reply_requests(worker_id, seq) WHERE state = 'waiting';
+
+CREATE TRIGGER worker_reply_requests_close_once BEFORE UPDATE ON worker_reply_requests
+WHEN OLD.state != 'waiting'
+    OR NEW.worker_id IS NOT OLD.worker_id
+    OR NEW.seq IS NOT OLD.seq
+BEGIN SELECT RAISE(ABORT, 'a closed reply request cannot change'); END;
+
+-- When a message's complete body reached its recipient's model in an answered
+-- request. Written once: the first read stands and repeats are no-ops.
+CREATE TABLE worker_message_reads (
+    worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL CHECK (seq > 0),
+    reader_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    read_at TEXT NOT NULL CHECK (read_at != ''),
+    source TEXT NOT NULL CHECK (source IN (
+        -- values:internal/workerrecords.ReadSource
+        'presented', 'query'
+    )),
+    ref TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (worker_id, seq, reader_session_id),
+    FOREIGN KEY (worker_id, seq) REFERENCES worker_messages(worker_id, seq) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX idx_worker_message_reads_reader ON worker_message_reads(reader_session_id, worker_id, seq);
+
+CREATE TRIGGER worker_message_reads_immutable BEFORE UPDATE ON worker_message_reads
+BEGIN SELECT RAISE(ABORT, 'worker message reads are immutable'); END;
+
+-- The exact instructions a round opens with, by message identity.
+CREATE TABLE worker_round_openings (
+    worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+    round INTEGER NOT NULL CHECK (round > 0),
+    seq INTEGER NOT NULL CHECK (seq > 0),
+    PRIMARY KEY (worker_id, round, seq),
+    FOREIGN KEY (worker_id, round) REFERENCES worker_rounds(worker_id, ordinal) ON DELETE CASCADE,
+    FOREIGN KEY (worker_id, seq) REFERENCES worker_messages(worker_id, seq) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX idx_worker_round_openings_message ON worker_round_openings(worker_id, seq, round);
+
+-- A message that could not be shown whole to its recipient session.
+CREATE TABLE worker_message_blocks (
+    worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL CHECK (seq > 0),
+    reader_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    reason TEXT NOT NULL CHECK (reason IN (
+        -- values:internal/workerrecords.BlockReason
+        'screened'
+    )),
+    at TEXT NOT NULL CHECK (at != ''),
+    PRIMARY KEY (worker_id, seq, reader_session_id),
+    FOREIGN KEY (worker_id, seq) REFERENCES worker_messages(worker_id, seq) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX idx_worker_message_blocks_reader ON worker_message_blocks(reader_session_id, worker_id, seq);
 
 -- How each result was handled. Accounting and the fate of its changes are
 -- separate: accounting lands nothing, and shelved changes may still land or
@@ -5790,6 +5910,87 @@ WHEN NEW.result_id IS NOT OLD.result_id OR NEW.worker_id IS NOT OLD.worker_id
     OR (OLD.change_state != '' AND NEW.change_state = '')
     OR (OLD.criteria_outcomes_json != '[]' AND NEW.criteria_outcomes_json IS NOT OLD.criteria_outcomes_json)
 BEGIN SELECT RAISE(ABORT, 'a recorded disposition cannot be undone'); END;
+
+-- One row per worker: its latest round job, whether that round is unsettled,
+-- whether any settled result still has changes open or shelved, and the change
+-- state of the latest settled result that changed anything.
+CREATE VIEW IF NOT EXISTS worker_assignment_state AS
+SELECT
+    w.id AS worker_id,
+    CAST(COALESCE((
+        SELECT latest.job_id
+        FROM worker_rounds latest
+        WHERE latest.worker_id = w.id
+        ORDER BY latest.ordinal DESC
+        LIMIT 1
+    ), '') AS TEXT) AS latest_job_id,
+    CAST(COALESCE((
+        SELECT CASE WHEN latest.settled_at IS NULL THEN 1 ELSE 0 END
+        FROM worker_rounds latest
+        WHERE latest.worker_id = w.id
+        ORDER BY latest.ordinal DESC
+        LIMIT 1
+    ), 0) AS INTEGER) AS latest_round_unsettled,
+    CAST(EXISTS (
+        SELECT 1
+        FROM worker_rounds r
+        JOIN worker_jobs rj ON rj.id = r.job_id
+        LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
+        LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
+        WHERE r.worker_id = w.id
+          AND r.settled_at IS NOT NULL
+          AND (
+              (r.checkpoint_id != '' AND res.id IS NOT NULL AND COALESCE(d.change_state, '') IN (
+                  -- codegen:ChangeState.unsettled:start
+                  '', 'shelved'
+                  -- codegen:ChangeState.unsettled:end
+              ))
+              OR (r.checkpoint_id = '' AND json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') IN (
+                  -- codegen:WorkerMergeStatus.in_flight:start
+                  'pending', 'applying', 'rebasing'
+                  -- codegen:WorkerMergeStatus.in_flight:end
+              ))
+          )
+    ) AS INTEGER) AS has_unlanded_changes,
+    CAST(COALESCE((
+        SELECT CASE
+            WHEN r.checkpoint_id != '' AND res.id IS NOT NULL THEN
+                CASE
+                    WHEN COALESCE(d.change_state, '') = 'landed' THEN 'landed'
+                    WHEN COALESCE(d.change_state, '') = 'shelved' THEN 'shelved'
+                    WHEN COALESCE(d.change_state, '') = 'rejected' OR COALESCE(rj.merge_status, '') IN (
+                        -- codegen:WorkerMergeStatus.refused:start
+                        'orphaned', 'rejected'
+                        -- codegen:WorkerMergeStatus.refused:end
+                    ) THEN 'rejected'
+                    ELSE 'open'
+                END
+            WHEN COALESCE(rj.merge_status, '') = 'merged' THEN 'landed'
+            WHEN COALESCE(rj.merge_status, '') IN (
+                -- codegen:WorkerMergeStatus.refused:start
+                'orphaned', 'rejected'
+                -- codegen:WorkerMergeStatus.refused:end
+            ) THEN 'rejected'
+            ELSE 'open'
+        END
+        FROM worker_rounds r
+        JOIN worker_jobs rj ON rj.id = r.job_id
+        LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
+        LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
+        WHERE r.worker_id = w.id
+          AND r.settled_at IS NOT NULL
+          AND (
+              r.checkpoint_id != ''
+              OR (json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') NOT IN ('',
+                  -- codegen:WorkerMergeStatus=aborted:start
+                  'aborted'
+                  -- codegen:WorkerMergeStatus=aborted:end
+              ))
+          )
+        ORDER BY r.ordinal DESC
+        LIMIT 1
+    ), '') AS TEXT) AS latest_changed_state
+FROM workers w;
 
 -- Each workspace preparation for a worker: the promotion and preparation
 -- journal stages it followed, the source it selected, and the writable
@@ -5924,8 +6125,13 @@ BEGIN
     WHERE id = NEW.session_id;
 END;
 
-CREATE TRIGGER worker_parent_gen_workers_update AFTER UPDATE OF closed_at, child_session_id ON workers
-WHEN OLD.closed_at IS NOT NEW.closed_at OR OLD.child_session_id IS NOT NEW.child_session_id
+CREATE TRIGGER worker_parent_gen_workers_update AFTER UPDATE OF closed_at, child_session_id, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator ON workers
+WHEN OLD.closed_at IS NOT NEW.closed_at
+  OR OLD.child_session_id IS NOT NEW.child_session_id
+  OR OLD.results_ahead IS NOT NEW.results_ahead
+  OR OLD.stop_requested_at IS NOT NEW.stop_requested_at
+  OR OLD.stop_requested_seq IS NOT NEW.stop_requested_seq
+  OR OLD.stopped_by_coordinator IS NOT NEW.stopped_by_coordinator
 BEGIN
     UPDATE sessions SET worker_generation = worker_generation + 1
     WHERE id = NEW.session_id;
@@ -5937,8 +6143,11 @@ BEGIN
     WHERE id = (SELECT w.session_id FROM workers w WHERE w.id = NEW.worker_id);
 END;
 
-CREATE TRIGGER worker_parent_gen_rounds_update AFTER UPDATE OF settled_at, checkpoint_id ON worker_rounds
-WHEN OLD.settled_at IS NOT NEW.settled_at OR OLD.checkpoint_id IS NOT NEW.checkpoint_id
+CREATE TRIGGER worker_parent_gen_rounds_update AFTER UPDATE OF settled_at, checkpoint_id, next_round, next_refused ON worker_rounds
+WHEN OLD.settled_at IS NOT NEW.settled_at
+  OR OLD.checkpoint_id IS NOT NEW.checkpoint_id
+  OR OLD.next_round IS NOT NEW.next_round
+  OR OLD.next_refused IS NOT NEW.next_refused
 BEGIN
     UPDATE sessions SET worker_generation = worker_generation + 1
     WHERE id = (SELECT w.session_id FROM workers w WHERE w.id = NEW.worker_id);
@@ -6358,29 +6567,6 @@ CREATE TABLE watch_session_state (
     queued_wake_batch_id TEXT
 ) STRICT, WITHOUT ROWID;
 
-CREATE TABLE watch_presentation_claims (
-    claim_id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    worker_job_id TEXT REFERENCES worker_jobs(id) ON DELETE CASCADE,
-    destination_scope TEXT NOT NULL CHECK (destination_scope != ''),
-    producer_occurrence_id TEXT NOT NULL CHECK (producer_occurrence_id != ''),
-    claim_kind TEXT NOT NULL CHECK (claim_kind IN (
-        -- values:internal/watch.PresentationKind
-        'direct_wait', 'watch_evidence', 'collected_frame', 'fallback_kick'
-    )),
-    state TEXT NOT NULL CHECK (state IN (
-        -- codegen:WatchPresentationState:start
-        'queued', 'admitted'
-        -- codegen:WatchPresentationState:end
-    )),
-    receipt_id TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL,
-    UNIQUE (session_id, destination_scope, producer_occurrence_id)
-) STRICT;
-
-CREATE INDEX idx_watch_presentation_claims_session_fk ON watch_presentation_claims(session_id);
-CREATE INDEX idx_watch_presentation_claims_worker_job_fk ON watch_presentation_claims(worker_job_id);
-
 -- Home submissions: the reserved project, chat and first prompt of each launch.
 CREATE TABLE IF NOT EXISTS home_starts (
     launch_id TEXT PRIMARY KEY,
@@ -6460,14 +6646,14 @@ END;
 CREATE TABLE IF NOT EXISTS command_completions (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     handle TEXT NOT NULL CHECK (handle != ''),
+    attempt INTEGER NOT NULL DEFAULT 0 CHECK (attempt >= 0),
     occurrence_id TEXT NOT NULL CHECK (occurrence_id != ''),
     outcome TEXT NOT NULL CHECK (outcome != ''),
     code TEXT NOT NULL,
     digest TEXT NOT NULL,
     finished_at TEXT NOT NULL,
     published_at TEXT NOT NULL,
-    observed INTEGER NOT NULL DEFAULT 0 CHECK (observed IN (0, 1)),
-    PRIMARY KEY (session_id, handle)
+    PRIMARY KEY (session_id, handle, attempt)
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS coordinator_completion_cues (
@@ -6603,18 +6789,201 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_mid_turn_note_repairs_session_token
 CREATE UNIQUE INDEX IF NOT EXISTS idx_mid_turn_note_repairs_pending
     ON mid_turn_note_repairs(session_id) WHERE status = 'pending';
 
--- Only the originating transcript row can present a staged notice.
-CREATE TABLE worker_result_notices (
-    message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
-    result_id TEXT NOT NULL UNIQUE REFERENCES worker_results(id) ON DELETE CASCADE
+-- Unified durable event store across all sessions. Internal global_seq is the
+-- single stable private occurrence identity used by delivery; it never leaves
+-- the host. An event lives as long as a session that may read it.
+CREATE TABLE IF NOT EXISTS event_log_state (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    epoch TEXT NOT NULL CHECK (epoch != ''),
+    updated_at TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
 
--- Route identifiers survive pruning of the input history and wait lease.
-CREATE TABLE worker_result_presentations (
-    result_id TEXT PRIMARY KEY REFERENCES worker_results(id) ON DELETE CASCADE,
-    output_id TEXT REFERENCES model_outputs(id) ON DELETE SET NULL,
-    notice_id TEXT NOT NULL DEFAULT '',
-    lease_id TEXT NOT NULL DEFAULT '',
-    CHECK ((notice_id != '') != (lease_id != ''))
+-- Permanent record of every minted ledger and visibility epoch so no epoch ID
+-- is ever reused (preventing A -> B -> A collisions).
+CREATE TABLE IF NOT EXISTS event_log_epochs (
+    epoch TEXT PRIMARY KEY CHECK (epoch != ''),
+    created_at TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
-CREATE INDEX idx_worker_result_presentations_output ON worker_result_presentations(output_id);
+
+CREATE TABLE IF NOT EXISTS event_log (
+    global_seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    epoch TEXT NOT NULL CHECK (epoch != ''),
+    kind TEXT NOT NULL CHECK (kind != ''),
+    task_id TEXT,
+    requirement_id TEXT,
+    round INTEGER NOT NULL DEFAULT 0 CHECK (round >= 0),
+    source_record_id TEXT NOT NULL DEFAULT '',
+    task_outcome TEXT,
+    requirement_state TEXT,
+    reason TEXT,
+    payload_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(payload_json)),
+    created_at TEXT NOT NULL
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_event_log_idempotency
+    ON event_log(epoch, kind, COALESCE(task_id, ''), round, source_record_id);
+CREATE INDEX IF NOT EXISTS idx_event_log_epoch_kind
+    ON event_log(epoch, kind, global_seq);
+CREATE INDEX IF NOT EXISTS idx_event_log_task
+    ON event_log(task_id) WHERE task_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_event_log_requirement
+    ON event_log(requirement_id) WHERE requirement_id IS NOT NULL;
+
+-- Authoritative session audience recorded once per event at AppendEventTx.
+CREATE TABLE IF NOT EXISTS event_log_audience (
+    global_seq INTEGER NOT NULL REFERENCES event_log(global_seq) ON DELETE CASCADE,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    PRIMARY KEY (global_seq, session_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_event_log_audience_session
+    ON event_log_audience(session_id, global_seq);
+CREATE TRIGGER IF NOT EXISTS event_log_ends_with_its_audience AFTER DELETE ON event_log_audience
+WHEN NOT EXISTS (SELECT 1 FROM event_log_audience WHERE global_seq = OLD.global_seq)
+BEGIN
+    DELETE FROM event_log WHERE global_seq = OLD.global_seq;
+END;
+
+-- Distinct opaque visible_epoch per (session_id, ledger_epoch, basis_key),
+-- where basis_key is derived dynamically from the catalog's permission kinds.
+CREATE TABLE IF NOT EXISTS event_log_visibility_epochs (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    ledger_epoch TEXT NOT NULL CHECK (ledger_epoch != ''),
+    basis_key TEXT NOT NULL CHECK (basis_key != ''),
+    visible_epoch TEXT NOT NULL UNIQUE CHECK (visible_epoch != ''),
+    next_seq INTEGER NOT NULL DEFAULT 1 CHECK (next_seq >= 1),
+    PRIMARY KEY (session_id, ledger_epoch, basis_key)
+) STRICT, WITHOUT ROWID;
+
+-- Gap-free visible sequence per opaque visible_epoch.
+CREATE TABLE IF NOT EXISTS event_log_visible_seq (
+    visible_epoch TEXT NOT NULL REFERENCES event_log_visibility_epochs(visible_epoch) ON DELETE CASCADE,
+    seq INTEGER NOT NULL CHECK (seq > 0),
+    global_seq INTEGER NOT NULL REFERENCES event_log(global_seq) ON DELETE CASCADE,
+    PRIMARY KEY (visible_epoch, seq),
+    UNIQUE (visible_epoch, global_seq)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_event_log_visible_seq_global
+    ON event_log_visible_seq(global_seq);
+
+-- Durable private global high-water marks captured once at actual task start
+-- and actual task settlement inside the owning transactions.
+CREATE TABLE IF NOT EXISTS task_event_watermarks (
+    task_id TEXT NOT NULL CHECK (task_id != ''),
+    task_kind TEXT NOT NULL CHECK (task_kind != ''),
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    ledger_epoch TEXT NOT NULL CHECK (ledger_epoch != ''),
+    started_global_seq INTEGER NOT NULL CHECK (started_global_seq >= 0),
+    settled_global_seq INTEGER CHECK (settled_global_seq IS NULL OR settled_global_seq >= started_global_seq),
+    PRIMARY KEY (task_id, session_id, ledger_epoch)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_task_event_watermarks_session
+    ON task_event_watermarks(session_id);
+
+-- Per-visible-epoch captured high-water bounds, so started_seq and settled_seq
+-- stay what they were within a visibility basis.
+CREATE TABLE IF NOT EXISTS task_visible_watermarks (
+    task_id TEXT NOT NULL CHECK (task_id != ''),
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    visible_epoch TEXT NOT NULL REFERENCES event_log_visibility_epochs(visible_epoch) ON DELETE CASCADE,
+    started_seq INTEGER NOT NULL CHECK (started_seq >= 0),
+    settled_seq INTEGER CHECK (settled_seq IS NULL OR settled_seq >= started_seq),
+    PRIMARY KEY (task_id, session_id, visible_epoch)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_task_visible_watermarks_session
+    ON task_visible_watermarks(session_id);
+CREATE INDEX IF NOT EXISTS idx_task_visible_watermarks_epoch
+    ON task_visible_watermarks(visible_epoch);
+
+-- Immutable decision requests and lifecycle transitions (opened, answered, cleared).
+CREATE TABLE IF NOT EXISTS worker_decision_log (
+    decision_id TEXT NOT NULL CHECK (decision_id != ''),
+    transition TEXT NOT NULL CHECK (transition IN ('opened', 'answered', 'cleared')),
+    parent_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    child_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    job_id TEXT NOT NULL REFERENCES worker_jobs(id) ON DELETE CASCADE,
+    question TEXT NOT NULL DEFAULT '',
+    options_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(options_json)),
+    blocker_class TEXT NOT NULL DEFAULT '',
+    artifact_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(artifact_ids_json)),
+    retry_of TEXT,
+    answer_json TEXT NOT NULL DEFAULT '' CHECK (answer_json = '' OR json_valid(answer_json)),
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (decision_id, transition)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_worker_decision_log_parent
+    ON worker_decision_log(parent_session_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_worker_decision_log_child
+    ON worker_decision_log(child_session_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_worker_decision_log_job
+    ON worker_decision_log(job_id, created_at);
+
+-- One finished result a session has not been shown. The row opens with the
+-- fact and closes with the message that shows it; the result itself stays in
+-- its own record.
+CREATE TABLE owed_results (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN (
+        -- values:internal/owedresults.Kind
+        'worker_result', 'worker_question', 'scan', 'process'
+    )),
+    source_id TEXT NOT NULL CHECK (source_id != ''),
+    attempt INTEGER NOT NULL DEFAULT 0 CHECK (attempt >= 0),
+    opened_at TEXT NOT NULL,
+    -- 0 for a command's end and for a row an upgrade or a rewind left owed: only
+    -- a turn that starts for another reason shows it.
+    starts_turn INTEGER NOT NULL DEFAULT 1 CHECK (starts_turn IN (0, 1)),
+    closed_at TEXT,
+    closed_by TEXT CHECK (closed_by IN (
+        -- values:internal/owedresults.ClosedBy
+        'opening', 'wait', 'read', 'subscription'
+    )),
+    -- The message or response that showed the result.
+    closed_ref TEXT CHECK (closed_ref != ''),
+    PRIMARY KEY (session_id, kind, source_id, attempt),
+    CHECK ((closed_at IS NULL) = (closed_by IS NULL) AND (closed_at IS NULL) = (closed_ref IS NULL))
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX idx_owed_results_open ON owed_results(session_id, opened_at) WHERE closed_at IS NULL;
+CREATE INDEX idx_owed_results_closed_ref ON owed_results(session_id, closed_ref) WHERE closed_ref IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS process_runs (
+    handle TEXT NOT NULL CHECK (handle != ''),
+    attempt INTEGER NOT NULL CHECK (attempt >= 1),
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    incarnation TEXT NOT NULL CHECK (incarnation != ''),
+    mode TEXT NOT NULL CHECK (mode IN (
+        -- values:internal/bgprocess.JobMode
+        'awaited', 'background'
+    )),
+    -- 1 once the call that started the run can return before its end.
+    backgrounded INTEGER NOT NULL DEFAULT 0 CHECK (backgrounded IN (0, 1)),
+    command TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    outcome TEXT CHECK (outcome IN (
+        -- values:internal/processruns.Outcome
+        'succeeded', 'failed', 'canceled', 'lost'
+    )),
+    sub_state TEXT CHECK (sub_state IN (
+        -- values:internal/processruns.SubState
+        'exited', 'stopped', 'unavailable', 'lost'
+    )),
+    reason TEXT CHECK (reason != ''),
+    failure TEXT CHECK (failure != ''),
+    exit_code INTEGER,
+    signal TEXT CHECK (signal != ''),
+    refusals INTEGER CHECK (refusals >= 0),
+    PRIMARY KEY (handle, attempt),
+    CHECK ((outcome IS NULL) = (sub_state IS NULL)),
+    CHECK (outcome IS NOT NULL OR (reason IS NULL AND failure IS NULL AND exit_code IS NULL AND signal IS NULL)),
+    -- Nobody saw a lost run end.
+    CHECK ((ended_at IS NOT NULL) = (outcome IS NOT NULL AND outcome != 'lost')),
+    CHECK ((refusals IS NOT NULL) = (ended_at IS NOT NULL))
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_process_runs_session ON process_runs(session_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_process_runs_open ON process_runs(incarnation) WHERE outcome IS NULL;

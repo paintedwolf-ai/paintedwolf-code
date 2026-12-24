@@ -1438,6 +1438,123 @@ paths:
                 $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
+  /v1/sessions/{id}/archives:
+    post:
+      tags:
+        - sessions
+      operationId: reviewSessionDatabaseArchive
+      x-person-action: record
+      summary: Inspect or approve a scoped database export, import or checkpoint restoration
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DatabaseArchiveRequest'
+      responses:
+        '200':
+          description: Review details or final operation result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatabaseArchiveResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/ContentTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/sessions/{id}/investigations:
+    get:
+      tags:
+        - sessions
+      operationId: listSessionInvestigations
+      summary: Find committed tables eligible for a worker handoff
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - name: root_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: cursor
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 256
+            default: 256
+      responses:
+        '200':
+          description: Authorized parent and worker transfers
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvestigationOptions'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+        - sessions
+      operationId: transferSessionInvestigation
+      x-person-action: record
+      summary: Copy one reviewed investigation into a new table
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvestigationTransfer'
+      responses:
+        '200':
+          description: Committed destination generation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvestigationReceipt'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/ContentTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/Error'
   /v1/sessions/{id}/rewind:
     post:
       tags:
@@ -1879,6 +1996,61 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/sessions/{id}/databases:
+    get:
+      tags:
+        - sessions
+      operationId: listSessionDatabases
+      summary: List authorized chat database metadata and source preview dispositions
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: Committed metadata without SQL, query rows or private paths
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionDatabases'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/sessions/{id}/databases/review:
+    post:
+      tags:
+        - sessions
+      operationId: reviewSessionDatabase
+      x-person-action: record
+      summary: Inspect, explicitly apply or cancel one source edit proposal by digest
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DatabaseReviewRequest'
+      responses:
+        '200':
+          description: Exact source diff for review or settled disposition
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatabaseReviewResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/ContentTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         default:
           $ref: '#/components/responses/Error'
   /v1/sessions/{id}/artifacts:
@@ -16866,6 +17038,190 @@ components:
         API client token from `LYCAON_API_TOKEN` at serve time or `~/.config/paintedwolf/api.token` (mode 0600).
         Not stored in `daemon.json`. Required on all `/v1/*` routes.
   schemas:
+    InvestigationOffer:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - owner
+        - digest
+        - worker
+        - table
+        - adopt
+        - source_generation
+        - destination_generation
+        - partial
+      properties:
+        owner:
+          type: string
+        digest:
+          type: string
+        worker:
+          type: string
+        round:
+          type: integer
+          minimum: 1
+          description: The worker round that holds or receives the table.
+        table:
+          type: string
+        adopt:
+          type: boolean
+        source_generation:
+          type: integer
+          format: int64
+        destination_generation:
+          type: integer
+          format: int64
+        partial:
+          type: boolean
+    InvestigationOptions:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - offers
+      properties:
+        next_cursor:
+          type: string
+        offers:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvestigationOffer'
+    InvestigationTransfer:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - action
+        - root_id
+        - owner
+        - adopt
+        - operation_id
+        - digest
+        - destination
+      properties:
+        action:
+          type: string
+          enum:
+            - copy
+            - check
+        root_id:
+          type: string
+          format: uuid
+          x-go-name: RootID
+        adopt:
+          type: boolean
+        operation_id:
+          type: string
+          format: uuid
+          x-go-name: OperationID
+        owner:
+          type: string
+        digest:
+          type: string
+          minLength: 64
+          maxLength: 64
+        destination:
+          type: string
+          minLength: 1
+          maxLength: 256
+    InvestigationReceipt:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - generation
+        - partial
+      properties:
+        generation:
+          type: integer
+          format: int64
+        partial:
+          type: boolean
+    DatabaseArchiveRequest:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - action
+        - mode
+        - root_id
+        - generation
+        - operation_id
+        - table
+        - digest
+        - image
+      properties:
+        action:
+          type: string
+          enum:
+            - export
+            - import
+            - restore
+        mode:
+          type: string
+          enum:
+            - inspect
+            - apply
+            - check
+        root_id:
+          type: string
+          format: uuid
+          x-go-name: RootID
+        generation:
+          type: integer
+          format: int64
+        operation_id:
+          type: string
+          format: uuid
+          x-go-name: OperationID
+        table:
+          type: string
+          maxLength: 256
+        digest:
+          type: string
+          maxLength: 64
+        image:
+          type: string
+          description: Base64 of the approved SQLite file for import
+    DatabaseArchiveResult:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - generation
+        - source_generation
+        - digest
+        - tables
+        - sources
+        - replaced_rows
+        - partial
+        - image
+      properties:
+        generation:
+          type: integer
+          format: int64
+        source_generation:
+          type: integer
+          format: int64
+        digest:
+          type: string
+        tables:
+          type: array
+          items:
+            type: string
+        sources:
+          type: array
+          items:
+            type: string
+        replaced_rows:
+          type: integer
+          format: int64
+        partial:
+          type: boolean
+        image:
+          type: string
+          description: Base64 SQLite image only on approved export
     Person:
       x-go-generate: true
       type: object
@@ -17187,6 +17543,7 @@ components:
       additionalProperties: false
     BoardDetailLevel:
       type: string
+      description: How much board detail a read renders.
       enum:
         - status
         - compact
@@ -17611,7 +17968,16 @@ components:
         unread_message_count:
           type: integer
           minimum: 0
-          description: Worker messages not yet delivered to a coordinator turn.
+          description: Worker messages not yet read by the coordinator.
+        replies_waiting:
+          type: integer
+          minimum: 0
+          description: Open worker reply requests waiting for a coordinator answer.
+        message_history_revision:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Host-owned revision that changes on every message arrival, read, block, round opening, or reply-state transition.
         updated_at:
           x-go-type: string
           type: string
@@ -23269,6 +23635,7 @@ components:
         - host_secret_redaction_notice
         - user_continuation
         - worker_assignment
+        - worker_continuation
         - worker_decision_answer
         - closeout_blocked
     MessageRole:
@@ -24781,7 +25148,7 @@ components:
           description: 'worker: the worker''s role.'
         state:
           type: string
-          description: 'worker: the worker''s state (started, applied, queued, not_applied, complete, partial, failed, canceled, held, open, needs_decision). process: the process state.'
+          description: 'worker: the worker''s state (started, queued, complete, partial, failed, canceled, held, open, needs_decision). process: the process state.'
         used:
           type: integer
           format: int64
@@ -25205,6 +25572,151 @@ components:
           items:
             type: string
             format: uuid
+    SessionDatabases:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - entries
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/SessionDatabase'
+    SessionDatabase:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - root_id
+        - label
+        - name
+        - generation
+        - bytes
+        - last_commit
+        - partial
+        - read_only
+        - plans
+      properties:
+        root_id:
+          type: string
+          format: uuid
+          x-go-name: RootID
+        label:
+          type: string
+        name:
+          type: string
+        generation:
+          type: integer
+          format: int64
+        bytes:
+          type: integer
+          format: int64
+        last_commit:
+          type: string
+        partial:
+          type: boolean
+        read_only:
+          type: boolean
+        plans:
+          type: array
+          items:
+            $ref: '#/components/schemas/DatabasePlan'
+    DatabaseImpact:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - table
+        - effect
+        - existing_rows
+      properties:
+        table:
+          type: string
+        effect:
+          type: string
+        existing_rows:
+          type: integer
+          format: int64
+    DatabasePlan:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - proposal_id
+        - digest
+        - operation
+        - state
+        - files
+        - reason
+        - impacts
+        - generation
+        - parameter_count
+      properties:
+        proposal_id:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+          x-go-name: ProposalID
+        digest:
+          type: string
+        operation:
+          type: string
+        state:
+          type: string
+        files:
+          type: integer
+        reason:
+          type: string
+        generation:
+          type: integer
+          format: int64
+        parameter_count:
+          type: integer
+        impacts:
+          type: array
+          items:
+            $ref: '#/components/schemas/DatabaseImpact'
+    DatabaseReviewRequest:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - root_id
+        - proposal_id
+        - digest
+        - action
+      properties:
+        root_id:
+          type: string
+          format: uuid
+          x-go-name: RootID
+        proposal_id:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+          x-go-name: ProposalID
+          minLength: 64
+          maxLength: 64
+        digest:
+          type: string
+          minLength: 64
+          maxLength: 64
+        action:
+          type: string
+          pattern: ^(inspect|apply|cancel|reconcile|authorize|decline)$
+    DatabaseReviewResult:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - plan
+        - changes
+      properties:
+        plan:
+          $ref: '#/components/schemas/DatabasePlan'
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApprovalFileChange'
     ArtifactListResponse:
       x-go-generate: true
       type: object
@@ -25250,6 +25762,11 @@ components:
         - options
         - blocker_class
       properties:
+        decision_id:
+          x-go-name: DecisionID
+          type: string
+          format: uuid
+          description: Host-assigned durable identifier for this worker decision request
         worker_id:
           type: string
           format: uuid
@@ -25310,6 +25827,13 @@ components:
         round:
           type: integer
           minimum: 1
+        next_round:
+          type: integer
+          minimum: 1
+          description: Round ordinal admitted in this round's settlement. Absent when none was.
+        next_refused:
+          $ref: '#/components/schemas/WorkerRoundNextRefused'
+          description: Why a round called for at settlement was not admitted. Absent when none was refused.
         result_handle:
           type: string
           format: uuid
@@ -28860,6 +29384,16 @@ components:
           type: string
         hint_code:
           type: string
+        provenance:
+          $ref: '#/components/schemas/WorkerResultProvenance'
+          description: Host-recorded origin of the result.
+        next_round:
+          type: integer
+          minimum: 1
+          description: Round ordinal admitted in this round's settlement. Absent when none was.
+        next_refused:
+          $ref: '#/components/schemas/WorkerRoundNextRefused'
+          description: Why a round called for at settlement was not admitted. Absent when none was refused.
         policy_feedback:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerPolicyFeedback'
@@ -29184,6 +29718,11 @@ components:
           type: array
           items:
             type: string
+        carried_results:
+          description: Handles of the same worker's earlier results that landed with this one.
+          type: array
+          items:
+            type: string
         conflict_digest:
           type: array
           items:
@@ -29460,12 +29999,6 @@ components:
         - worker
         - person
         - host
-    WorkerInstructionStatus:
-      type: string
-      enum:
-        - applied
-        - queued
-        - not_applied
     WorkerHistoryRound:
       x-go-generate: true
       type: object
@@ -29506,6 +30039,15 @@ components:
         brief:
           type: string
           description: The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded.
+        started_by:
+          $ref: '#/components/schemas/WorkerRoundStartedBy'
+        next_round:
+          type: integer
+          minimum: 2
+          description: The round ordinal admitted in this round's settlement. Absent when none was admitted.
+        next_refused:
+          $ref: '#/components/schemas/WorkerRoundNextRefused'
+          description: Why a round called for at settlement was not admitted. Absent when none was refused.
         result:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerResult'
@@ -29530,7 +30072,8 @@ components:
         - seq
         - sender_role
         - body
-        - delivered
+        - read
+        - read_state
         - created_at
       additionalProperties: false
       properties:
@@ -29542,19 +30085,38 @@ components:
         round_ordinal:
           type: integer
           minimum: 1
+        opened_round:
+          type: integer
+          minimum: 1
+          description: Latest later round whose opening set carried this instruction.
         body:
           type: string
         artifact_ref:
           type: string
         needs_reply:
           type: boolean
-        reply_to_seq:
-          type: integer
-          minimum: 1
-        delivered:
+        reply_to:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+          description: Earlier message numbers this message answers.
+        reply_state:
+          $ref: '#/components/schemas/WorkerReplyState'
+          description: Reply request state when needs_reply is true.
+        read:
           type: boolean
-        instruction_status:
-          $ref: '#/components/schemas/WorkerInstructionStatus'
+          description: True exactly when read_at is present.
+        read_state:
+          $ref: '#/components/schemas/WorkerMessageReadState'
+        read_at:
+          x-go-type: string
+          type: string
+          format: date-time
+          description: When the recipient's model read the complete body; absent until read.
+        blocked_reason:
+          $ref: '#/components/schemas/WorkerMessageBlockReason'
+          description: Why the message could not be shown whole when read_state is blocked.
         created_at:
           x-go-type: string
           type: string
@@ -35021,6 +35583,16 @@ components:
         view:
           x-go-pointer: true
           $ref: '#/components/schemas/ViewContext'
+    WorkerRoundNextRefused:
+      type: string
+      description: Why a next round called for at settlement was not admitted.
+      enum:
+        - spend_limit
+        - workflow_stopped
+        - approval_withdrawn
+        - results_waiting
+        - result_unsealed
+        - write_overlap
     NavigationStatus:
       type: string
       enum:
@@ -35474,6 +36046,9 @@ components:
           $ref: '#/components/schemas/ChangedPathSummary'
         workspace_dirty:
           type: boolean
+        changes_in_recovery_folder:
+          type: boolean
+          description: A worker that was stopped or failed changed files that no checkpoint could hold, so they are in the recovery folder and not in its result.
         mutation_tools:
           type: array
           items:
@@ -35488,6 +36063,15 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkerDiffStat'
+    WorkerResultProvenance:
+      type: string
+      enum:
+        - complete_leg
+        - cancel_complete_leg
+        - decision_pending
+        - stopped
+        - report_missing
+        - spend_limit
     WorkerFailure:
       x-go-generate: true
       type: object
@@ -35525,6 +36109,9 @@ components:
         resolution:
           type: string
           description: Which declared resolution produced `tier`/`scope`.
+        next_refused:
+          $ref: '#/components/schemas/WorkerRoundNextRefused'
+          description: Policy refusal that prevented a settlement-admitted round from claiming.
     ApprovalPathAccess:
       type: string
       enum:
@@ -35608,6 +36195,7 @@ components:
         - key_material
         - control_plane_read
         - control_plane_write
+        - records
     PackageIdentityStatus:
       type: string
       description: Registry identity the host resolved for a package target.
@@ -43886,6 +44474,31 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkerTask'
+    WorkerRoundStartedBy:
+      type: string
+      enum:
+        - dispatch
+        - instruction
+        - continuation
+    WorkerReplyState:
+      type: string
+      description: Lifecycle state of a message's reply request.
+      enum:
+        - waiting
+        - answered
+        - ended
+    WorkerMessageReadState:
+      type: string
+      description: Whether a message's complete body reached its recipient's model.
+      enum:
+        - read
+        - unread
+        - blocked
+    WorkerMessageBlockReason:
+      type: string
+      description: Why a message could not be shown whole to its recipient.
+      enum:
+        - screened
     WorkerRosterWorkspaceState:
       type: string
       description: Derived workspace state for this worker.

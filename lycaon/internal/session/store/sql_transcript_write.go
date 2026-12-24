@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/visual"
@@ -23,33 +24,6 @@ import (
 func (s *sqlTranscript) AppendMessages(ctx context.Context, id string, msgs ...api.Message) error {
 	_, err := s.commitAppend(ctx, id, func(*sql.Tx) ([]api.Message, error) { return msgs, nil }, nil)
 	return err
-}
-
-// AppendWorkerNotice appends one staged worker notice and binds it to notice
-// in the same transaction, rolling back with ErrWorkerNoticeObsolete if the
-// result is no longer pending.
-func (s *sqlTranscript) AppendWorkerNotice(ctx context.Context, id string, msg api.Message, notice api.WorkerResultRef) (api.Message, error) {
-	rows, err := s.commitAppend(
-		ctx,
-		id,
-		func(*sql.Tx) ([]api.Message, error) { return []api.Message{msg}, nil },
-		func(tx *sql.Tx, appended []api.Message) error {
-			affected, err := s.core.queries.WithTx(tx).RecordWorkerResultNotice(ctx, db.RecordWorkerResultNoticeParams{
-				MessageID: appended[0].ID, JobID: notice.JobID, ResultID: notice.ResultID, Attempt: int64(notice.Attempt),
-			})
-			if err != nil {
-				return err
-			}
-			if affected == 0 {
-				return ErrWorkerNoticeObsolete
-			}
-			return nil
-		},
-	)
-	if err != nil {
-		return api.Message{}, err
-	}
-	return rows[0], nil
 }
 
 // AppendMessagesWith commits related state with the transcript rows.
@@ -169,6 +143,12 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 				return duplicateMessageID(msg.ID)
 			}
 			return err
+		}
+		if len(msg.ShownEnds) > 0 {
+			shown := map[owedresults.Kind][]string{owedresults.KindProcess: msg.ShownEnds}
+			if _, err := owedresults.CloseSourcesTx(ctx, tx, id, owedresults.ClosedByRead, msg.ID, shown); err != nil {
+				return err
+			}
 		}
 		if msg.ID == AgentEnabledMessageID(id) {
 			if err := qtx.MarkRootSessionAgentNoticeDelivered(ctx, id); err != nil {

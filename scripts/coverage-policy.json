@@ -29,6 +29,19 @@
         "tests": "^(TestInstalled(SessionAcceptanceSuite|PortablePythonReadOnlyParity)|TestPortablePython(FinalQualification|CombinedCommandAndOAR)|TestAppExecutionBuildAutoDiscoversPortablePythonImage|TestNativeQual_|TestPY(09|10|11|12|13|14)|TestDirectPythonHostStopRendersAlongsideSettledEvidence$|TestManagedPythonHeldDeclineAndStalePublication$)",
         "git": true
       },
+      "database": {
+        "binaries": [
+          "test/contract/database"
+        ],
+        "tests": "^Test",
+        "git": true,
+        "when_targets": [
+          "internal/toolhost",
+          "internal/tools/native",
+          "internal/tools/native/literal",
+          "internal/tools/projectpaths"
+        ]
+      },
       "pytest-http": {
         "binaries": [
           "test/wiring/commands"

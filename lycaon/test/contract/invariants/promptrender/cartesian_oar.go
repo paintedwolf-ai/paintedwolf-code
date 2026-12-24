@@ -84,8 +84,14 @@ func runOARNextStepsMatrix(
 	if err != nil {
 		return err
 	}
+	if err := runDatabaseOAR(ctx, s, harness, cells, sum); err != nil {
+		return err
+	}
 	runPythonRoutingMatrix(cells, sum)
 	if err := runBoundedWorkerRejectionMatrix(ctx, s, harness, cells, sum); err != nil {
+		return err
+	}
+	if err := runWorkerMessageBodyLimitMatrix(ctx, s, harness, cells, sum); err != nil {
 		return err
 	}
 	hookOutcomes, err := harness.RunLifecycleHookProducers(ctx, cells)
@@ -767,5 +773,7 @@ func runBoundedWorkerRejectionMatrix(
 			}
 		}
 	}
+	// 5. RESULT_CHANGES_NOT_ADMITTED (P35) across operation x result_change x later_round_unsettled x promotion_in_flight.
+	runP35ResultChangesNotAdmittedMatrix(ctx, harness, overlayCells, checkRefusal)
 	return nil
 }

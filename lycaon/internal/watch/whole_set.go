@@ -58,8 +58,16 @@ func wholeSetInterruptSignature(reason workeroutcomes.WaitInterruptReason, handl
 	return string(reason) + ":" + strings.Join(clean, ",")
 }
 
+const wholeSetInterruptPrefix = "all_workers_idle_interrupt:"
+
+// wholeSetInterruptOccurrenceID counts the interrupts of one watch; two watches
+// can give different interrupts the same id.
 func wholeSetInterruptOccurrenceID(altIdx, ep int, sig string) string {
-	return fmt.Sprintf("all_workers_idle_interrupt:%d:ep%d:%s", altIdx, ep, sig)
+	return fmt.Sprintf("%s%d:ep%d:%s", wholeSetInterruptPrefix, altIdx, ep, sig)
+}
+
+func isWholeSetInterrupt(occurrenceID string) bool {
+	return strings.HasPrefix(occurrenceID, wholeSetInterruptPrefix)
 }
 
 func updateWatchCursorsIfGeneration(

@@ -43,14 +43,6 @@ func loopDepsForTest() LoopDeps {
 	}
 }
 
-// observeOwed stubs the completion observation with an owed predicate.
-func observeOwed(owed func(context.Context, string, string) (bool, error)) func(context.Context, string, string) (workeroutcomes.CompletionObservation, error) {
-	return func(ctx context.Context, sessionID, jobID string) (workeroutcomes.CompletionObservation, error) {
-		isOwed, err := owed(ctx, sessionID, jobID)
-		return workeroutcomes.CompletionObservation{Owed: isOwed}, err
-	}
-}
-
 func idleParentReading(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
 	return workeroutcomes.ParentReading{Known: true}, nil
 }
@@ -118,7 +110,6 @@ func loopDepsSnapshotForTest(l *LoopEngine) LoopDeps {
 	deps.GetSession = l.Subscriptions.loopDeps().GetSession
 	deps.HostWakeOverlayPromoteDue = l.Subscriptions.loopDeps().HostWakeOverlayPromoteDue
 	deps.ProcessReport = l.Subscriptions.loopDeps().ProcessReport
-	deps.ObserveProcess = l.Subscriptions.loopDeps().ObserveProcess
 	deps.ProcessRunning = l.Subscriptions.loopDeps().ProcessRunning
 	deps.ProcessState = l.Subscriptions.loopDeps().ProcessState
 	deps.ProcessSubject = l.Subscriptions.loopDeps().ProcessSubject

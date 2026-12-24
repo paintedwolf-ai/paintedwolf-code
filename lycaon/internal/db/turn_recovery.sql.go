@@ -178,7 +178,7 @@ func (q *Queries) InterruptUnpublishedSubmissions(ctx context.Context, arg Inter
 }
 
 const interruptUnpublishedTurn = `-- name: InterruptUnpublishedTurn :execrows
-UPDATE turns SET status = 'interrupted', error = ?1, revision = revision + 1,
+UPDATE turns SET status = 'interrupted', stopped_by = 'app_loss', error = ?1, revision = revision + 1,
     updated_at = ?2, completed_at = ?2
 WHERE id = ?3 AND active_attempt_id = ?4
   AND status IN (
@@ -211,7 +211,7 @@ func (q *Queries) InterruptUnpublishedTurn(ctx context.Context, arg InterruptUnp
 const listRecoveringTurnsForSession = `-- name: ListRecoveringTurnsForSession :many
 SELECT id, session_id, project_id, origin, input_json, status, revision,
        active_attempt_id, final_output_id, result_json, error,
-       created_at, updated_at, completed_at, progressed_at
+       created_at, updated_at, completed_at, progressed_at, stopped_by, loss_recovered
 FROM turns
 WHERE status = 'recovering' AND session_id = ?
 ORDER BY created_at, id
@@ -243,6 +243,8 @@ func (q *Queries) ListRecoveringTurnsForSession(ctx context.Context, sessionID s
 			&i.UpdatedAt,
 			&i.CompletedAt,
 			&i.ProgressedAt,
+			&i.StoppedBy,
+			&i.LossRecovered,
 		); err != nil {
 			return nil, err
 		}
@@ -267,7 +269,7 @@ WHERE (?1 = '' OR t.session_id = ?1)
   AND t.origin = 'user' AND a.phase = 'model'
   AND ((t.status = 'running' AND a.status = 'running')
        OR (t.status = 'recovering' AND a.status = 'interrupted'
-           AND t.error = 'host stopped during turn execution'))
+           AND t.stopped_by = 'app_loss'))
   AND NOT EXISTS (
       SELECT 1 FROM model_outputs m
       WHERE m.turn_attempt_id = a.id AND m.session_id = t.session_id
@@ -310,16 +312,16 @@ const recoverRunningTurnsForSession = `-- name: RecoverRunningTurnsForSession :e
 UPDATE turns
 SET status = CASE WHEN origin IN (
     -- codegen:TurnOrigin.resumable:start
-    'user', 'worker'
+    'user', 'loop_wake', 'worker'
     -- codegen:TurnOrigin.resumable:end
-) THEN 'recovering' ELSE 'interrupted' END,
+) AND loss_recovered = 0 THEN 'recovering' ELSE 'interrupted' END,
     revision = revision + 1, updated_at = ?,
     completed_at = CASE WHEN origin IN (
         -- codegen:TurnOrigin.resumable:start
-        'user', 'worker'
+        'user', 'loop_wake', 'worker'
         -- codegen:TurnOrigin.resumable:end
-    ) THEN NULL ELSE ? END,
-    error = 'host stopped during turn execution'
+    ) AND loss_recovered = 0 THEN NULL ELSE ? END,
+    error = 'host stopped during turn execution', stopped_by = 'app_loss', loss_recovered = 1
 WHERE turns.session_id = ? AND turns.status = 'running'
 `
 

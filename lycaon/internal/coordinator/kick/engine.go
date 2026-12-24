@@ -39,7 +39,19 @@ func SetDefaultStemHintResolver(fn StemHintResolver) {
 }
 
 // KickEngine queues coordinator and worker nudges.
+type RootRows func(context.Context, string, string, map[string]any)
+
+func (k *KickEngine) SetRootRows(f RootRows) { k.rootRows.Store(&f) }
+func (k *KickEngine) refreshRootRows(ctx context.Context, sid, id string, reader prompts.Reader, data map[string]any) {
+	if id == "coordinator-roots-changed" {
+		if f := k.rootRows.Load(); f != nil && *f != nil {
+			(*f)(ctx, sid, reader.ProfileID(), data)
+		}
+	}
+}
+
 type KickEngine struct {
+	rootRows     atomic.Pointer[RootRows]
 	cfg          atomic.Pointer[kickEngineConfig]
 	stemHints    atomic.Pointer[StemHintResolver]
 	kickQueues   sync.Map // sessionID -> *sessionKickQueue
@@ -153,20 +165,6 @@ func (k *KickEngine) DropKickID(sessionID, kickID string) {
 	k.sessionKickQueue(sessionID).dropKickID(kickID)
 }
 
-// DropKickSubject removes queued and staged kicks matching both kickID and subject.
-func (k *KickEngine) DropKickSubject(sessionID, kickID, subject string) bool {
-	if k == nil {
-		return false
-	}
-	sessionID = strings.TrimSpace(sessionID)
-	kickID = strings.TrimSpace(kickID)
-	subject = strings.TrimSpace(subject)
-	if sessionID == "" || kickID == "" || subject == "" {
-		return false
-	}
-	return k.sessionKickQueue(sessionID).dropKickSubject(kickID, subject)
-}
-
 // ClearPending drops queued and staged kicks.
 func (k *KickEngine) ClearPending(sessionID string) {
 	if k == nil || strings.TrimSpace(sessionID) == "" {
@@ -211,18 +209,6 @@ func (k *KickEngine) TakePendingKickIDUnless(sessionID string, skip KickSkip) st
 	return k.sessionKickQueue(sessionID).stage(skip, &k.nextLease)
 }
 
-// StagedSubject returns the subject of the currently staged kick, if any.
-func (k *KickEngine) StagedSubject(sessionID string) string {
-	if k == nil || strings.TrimSpace(sessionID) == "" {
-		return ""
-	}
-	item := k.sessionKickQueue(sessionID).stagedItem()
-	if item == nil {
-		return ""
-	}
-	return item.subject
-}
-
 // PendingKickIDsUnless drops the kicks skip reports and lists the rest in
 // the order a turn delivers them.
 func (k *KickEngine) PendingKickIDsUnless(sessionID string, skip KickSkip) []string {
@@ -260,10 +246,6 @@ func (k *KickEngine) RenderPendingNudgeParts(
 	if item == nil {
 		return RenderedKick{}, 0, false, nil
 	}
-	if item.observed() {
-		queue.dropStaged(item)
-		return RenderedKick{}, 0, false, nil
-	}
 	if !item.deferred {
 		if item.nudge == "" {
 			return RenderedKick{}, item.lease, false, nil
@@ -274,36 +256,40 @@ func (k *KickEngine) RenderPendingNudgeParts(
 		queue.dropStaged(item)
 		return RenderedKick{}, 0, false, nil
 	}
-	// A kick with no reader renders its host marker, which carries no data.
-	layout := item.meta.renderTarget.parts
-	if !live.Reader.Valid() {
-		layout = PartsInstruction
-	}
-	delim := ""
-	if layout == PartsInstructionThenWorkerData {
-		delim = kickPartBoundary
-	}
-	var raw string
-	var err error
-	if item.eager {
-		raw, err = k.renderEagerKick(ctx, sessionID, item.kickID, item.meta, item.eagerData, live.Reader, delim)
-	} else {
-		renderCtx := live
-		renderCtx.splitPartsDelim = delim
-		raw, err = k.renderCoordinatorKick(ctx, sessionID, item.kickID, item.meta, renderCtx)
-	}
-	if err != nil {
-		return RenderedKick{}, 0, false, err
-	}
-	rendered, err := kickParts(item.kickID, raw, layout)
+	rendered, err := renderKickParts(item.kickID, item.meta, live, func(live CoordinatorKickRenderContext) (string, error) {
+		if item.eager {
+			return k.renderEagerKick(ctx, sessionID, item.kickID, item.meta, item.eagerData, live.Reader, live.splitPartsDelim)
+		}
+		return k.renderCoordinatorKick(ctx, sessionID, item.kickID, item.meta, live)
+	})
 	if err != nil {
 		return RenderedKick{}, 0, false, err
 	}
 	return rendered, item.lease, true, nil
 }
 
+// renderKickParts renders a kick in the layout its catalog entry declares.
+func renderKickParts(kickID string, meta kickMeta, live CoordinatorKickRenderContext, render func(CoordinatorKickRenderContext) (string, error)) (RenderedKick, error) {
+	// A kick with no reader renders its host marker, which carries no data.
+	layout := meta.renderTarget.parts
+	if !live.Reader.Valid() {
+		layout = PartsInstruction
+	}
+	if layout == PartsInstructionThenWorkerData {
+		live.splitPartsDelim = kickPartBoundary
+	}
+	raw, err := render(live)
+	if err != nil {
+		return RenderedKick{}, err
+	}
+	return kickParts(kickID, raw, layout)
+}
+
 // kickPartBoundary separates a kick's instruction from its worker data.
 const kickPartBoundary = "\x1ePW_KICK_PART_SPLIT\x1e"
+
+// HostMarker is what a kick reads as when nothing renders its copy.
+func HostMarker(kickID string) RenderedKick { return instructionKick("[host:" + kickID + "]") }
 
 func instructionKick(text string) RenderedKick {
 	return RenderedKick{Text: text, Parts: []api.MessageContentPart{{
@@ -449,6 +435,7 @@ func (k *KickEngine) renderEagerKick(ctx context.Context, sessionID, templateID 
 	if partsDelim != "" {
 		vars["split_parts"] = partsDelim
 	}
+	k.refreshRootRows(ctx, sessionID, templateID, reader, vars)
 	text, err := cfg.engine.RenderKick(ctx, reader, templateID, vars)
 	if err != nil {
 		return "", fmt.Errorf("render kick %q: %w", templateID, err)

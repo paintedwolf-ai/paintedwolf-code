@@ -35,6 +35,8 @@ var invocationOutRules = map[string]mergeRule{
 	"FileEditsOmitted":      committedEffect,
 	"SourceReads":           committedEffect,
 	"SourceDeliveries":      committedEffect,
+	"RecordDeliveries":      committedEffect,
+	"ShownEnds":             committedEffect,
 	"Listener":              committedEffect,
 	"ExternalAccess":        committedEffect,
 	"Facts":                 advisoryFact,
@@ -94,6 +96,11 @@ func filledOut(t *testing.T) *tools.ToolInvocationOut {
 	out.ChangedFiles = tools.ChangedFilesState{Paths: []string{"/workspace/a.go"}, Omitted: 1, Incomplete: true}
 	out.SourceDeliveries = []tools.SourceDeliveryTag{{Handle: "delivery-1"}}
 	out.Facts = guidance.ToolResultFacts{ProviderErrorCode: "provider"}.WithFeedback(policycode.ToolOutputTruncated, nil, nil)
+	out.ShownEnds = []string{"command-1"}
+	out.RecordDeliveries = tools.RecordDeliveries{
+		Uncredited: []tools.UncreditedRecordRead{{Relation: "messages", EvidenceKind: "recall", Reason: "cut"}},
+		Emitted:    []tools.EmittedRecordPin{{SourceID: "record:messages/m1", Relation: "messages", EvidenceKind: "recall", RecordID: "m1"}},
+	}
 	out.Facts.Confine.Applied = true
 	return out
 }

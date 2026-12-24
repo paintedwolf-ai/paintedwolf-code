@@ -144,12 +144,19 @@ func sortEntries(entries []entry) {
 
 // Release runs cleanup rules while leaving the scope reusable.
 func (r *Registry) Release(ctx context.Context, scope Scope) error {
-	return r.release(ctx, scope, false)
+	return r.release(ctx, scope, false, false)
+}
+
+// Reset runs every cleanup rule, including disposal-only rules, while leaving
+// the scope open for reuse (for example, between rounds of a worker child
+// session). Only Dispose closes the scope permanently.
+func (r *Registry) Reset(ctx context.Context, scope Scope) error {
+	return r.release(ctx, scope, true, false)
 }
 
 // Dispose runs cleanup rules and permanently closes the scope.
 func (r *Registry) Dispose(ctx context.Context, scope Scope) error {
-	return r.release(ctx, scope, true)
+	return r.release(ctx, scope, true, true)
 }
 
 // ForgetDisposed releases a tombstone after its durable parent is deleted.
@@ -171,7 +178,7 @@ func (r *Registry) ForgetDisposed(scope Scope) error {
 	return nil
 }
 
-func (r *Registry) release(ctx context.Context, scope Scope, terminal bool) error {
+func (r *Registry) release(ctx context.Context, scope Scope, includeDisposal, terminal bool) error {
 	if r == nil {
 		return nil
 	}
@@ -185,7 +192,7 @@ func (r *Registry) release(ctx context.Context, scope Scope, terminal bool) erro
 	r.mu.Lock()
 	entries := make([]entry, 0, len(r.kinds[scope.Kind])+len(state.tracked))
 	for _, candidate := range r.kinds[scope.Kind] {
-		if candidate.disposalOnly && !terminal {
+		if candidate.disposalOnly && !includeDisposal {
 			continue
 		}
 		entries = append(entries, candidate)

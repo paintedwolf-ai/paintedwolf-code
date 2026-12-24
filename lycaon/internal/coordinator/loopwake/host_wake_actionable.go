@@ -9,8 +9,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// hasWorkerWakeObligation reports a worker question, or open changes on a worker
+// that is not still carrying on.
 func hasWorkerWakeObligation(state surface.ImplementSessionState) bool {
-	return len(state.PendingOverlayIDs) > 0 || state.WorkersAsking > 0
+	return state.WorkersAsking > 0 || state.HasWakeablePendingOverlay ||
+		(len(state.PendingOverlayIDs) > 0 && state.WorkersInFlight == 0)
 }
 
 // HostWakeActionableFromHistory reports whether a host wake has new work for the LLM.
@@ -94,6 +97,10 @@ func BuildHostWakeActionable(deps HostWakeActionableDeps) func(ctx context.Conte
 		// A turn without a request takes no load decision and has nothing to answer.
 		if deps.HasRequest != nil && !deps.HasRequest(ctx, in.SessionID, msgs) {
 			return api.WakeReasonNoRequest
+		}
+		// An open row is new work whatever the history says.
+		if in.Owed {
+			return ""
 		}
 		// A completed answer in the preceding phase cannot settle the new phase's explicit request.
 		if prompt := in.Env.PhaseEntryPrompt; in.Wake == anchor.PhaseAdvanced && prompt != nil {

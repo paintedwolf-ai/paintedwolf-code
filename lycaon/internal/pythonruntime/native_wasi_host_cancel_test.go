@@ -15,11 +15,14 @@ func TestNativeHostCallAfterContextEndsLatchesCancellation(t *testing.T) {
 	defer cancelExpired()
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
+	spent, end := context.WithCancelCause(context.Background())
+	end(context.DeadlineExceeded)
 	for name, tc := range map[string]struct {
 		ctx    context.Context
 		reason string
 	}{
 		"deadline": {ctx: expired, reason: "execution timed out"},
+		"run time": {ctx: spent, reason: "execution timed out"},
 		"canceled": {ctx: canceled, reason: "execution canceled"},
 	} {
 		t.Run(name, func(t *testing.T) {

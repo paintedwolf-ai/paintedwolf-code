@@ -79,18 +79,24 @@ func taskStore(t *testing.T, dir string, sessions ...string) *db.Store {
 // wrap observes the queue.
 func taskTool(t *testing.T, sqlDB *db.Store, wrap func(worker.WorkerQueue) worker.WorkerQueue, deps worker.TaskToolDeps) *tools.DefaultRegistry {
 	t.Helper()
-	var queue worker.WorkerQueue = worker.NewSQLServices(sqlDB, 4).Queue
+	services := worker.NewSQLServices(sqlDB, 4)
+	var queue worker.WorkerQueue = services.Queue
 	if wrap != nil {
 		queue = wrap(queue)
 	}
 	deps.Queue, deps.WorkerRecords = queue, workerrecords.New(sqlDB)
-	deps.Reviews = &workerops.Service{Reader: workerops.Reader{Records: deps.WorkerRecords, Jobs: queue}}
+	deps.Reviews = &workerops.Service{Reader: workerops.Reader{Records: deps.WorkerRecords, Jobs: services.Tasks}}
 	if deps.Agents == nil {
 		deps.Agents = orchestrationtest.Registry(t)
 	}
 	deps.Workers = worker.DefaultWorkersConfig()
 	if deps.Plan == nil {
 		deps.Plan = plantest.New(t, plantest.Deps(deps.WorkerRecords))
+	}
+	if deps.ComposePrompt == nil {
+		deps.ComposePrompt = func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask) (string, error) {
+			return brief.Goal, nil
+		}
 	}
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register task tool", worker.RegisterTaskTool(reg, deps))
@@ -179,6 +185,23 @@ func TestTaskToolCapsAggregateBriefText(t *testing.T) {
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["max_runes"] != spawn.MaxTaskCharterRunes {
 		t.Fatalf("err = %v want aggregate brief cap reject", err)
+	}
+
+	tooManyFacts := make([]any, spawn.MaxTaskCharterItems+1)
+	for i := range tooManyFacts {
+		tooManyFacts[i] = "f"
+	}
+	_, err = exec.Invoke(context.Background(), "task", map[string]any{
+		"agent_type": "implementer",
+		"brief": map[string]any{
+			"goal":        "short goal",
+			"known_facts": tooManyFacts,
+			"done_when":   []any{"done"},
+		},
+	}, toolContext("parent-1", dir))
+	reject = toolrejection.AsToolReject(err)
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["field"] != "brief.known_facts" || reject.Data["max_items"] != spawn.MaxTaskCharterItems {
+		t.Fatalf("err = %v want brief_list_too_long reject naming brief.known_facts and max_items", err)
 	}
 }
 

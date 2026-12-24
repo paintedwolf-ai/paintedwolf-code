@@ -97,33 +97,6 @@ func TestProgramJobCarriesItsStagesSettledRefusals(t *testing.T) {
 	}
 }
 
-func TestLedgerKeepsAnUnobservedExitUntilTheAgentObservesIt(t *testing.T) {
-	r := NewRegistry(DefaultConfig(), Hooks{})
-	finish := make(chan struct{})
-	handle := startGatedProgram(t, r, "session", func(context.Context, string) (ProgramJobResult, error) {
-		<-finish
-		return ProgramJobResult{ExitCode: 1}, nil
-	})
-	r.Observe("session", handle)
-	close(finish)
-	awaitJob(t, r, "session", handle)
-	for range 2 {
-		if got := ledgerHandles(r, "session"); !reflect.DeepEqual(got, []string{handle}) {
-			t.Fatalf("ledger = %v, want the unobserved exit", got)
-		}
-	}
-	if _, err := r.Output.ReadOutput(t.Context(), "session", handle); err != nil {
-		t.Fatalf("person read output: %v", err)
-	}
-	if got := ledgerHandles(r, "session"); !reflect.DeepEqual(got, []string{handle}) {
-		t.Fatalf("a person's read removed the exit from the agent's ledger: %v", got)
-	}
-	r.Observe("session", handle)
-	if got := ledgerHandles(r, "session"); len(got) != 0 {
-		t.Fatalf("observed exit stayed in the ledger: %v", got)
-	}
-}
-
 func TestLedgerNeverListsAStoppedJobAsExited(t *testing.T) {
 	r := NewRegistry(DefaultConfig(), Hooks{})
 	handle := startGatedProgram(t, r, "session", func(ctx context.Context, _ string) (ProgramJobResult, error) {

@@ -2,7 +2,9 @@ package bgprocess
 
 import (
 	"context"
+	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -22,6 +24,15 @@ func (r *Output) Promote(ctx context.Context, sessionID, handle string) error {
 	proc, err := r.jobs.lookup(sessionID, handle)
 	if err != nil {
 		return err
+	}
+	r.jobs.mu.Lock()
+	shown := !proc.silent
+	r.jobs.mu.Unlock()
+	if shown {
+		return nil
+	}
+	if err := r.runs.Background(ctx, proc.run); err != nil {
+		slog.ErrorContext(ctx, "record backgrounded process", "session_id", proc.SessionID, "handle", proc.Handle, "err", err)
 	}
 	r.jobs.mu.Lock()
 	if !proc.silent {
@@ -369,25 +380,33 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 	if r == nil || proc == nil {
 		return confine.Observation{}
 	}
+	proc.endMu.Lock()
+	releaseEnd := sync.OnceFunc(proc.endMu.Unlock)
+	defer releaseEnd()
 	r.jobs.mu.Lock()
 	if proc.discarded {
 		// The retained physical drain owns release and closes only after it
 		// finishes; terminal publication must not take that custody away.
 		r.jobs.mu.Unlock()
+		r.recordSettled(ctx, proc)
 		return confine.Observation{}
 	}
-	if proc.silent || !proc.hasExit || proc.terminalPublished {
+	if !proc.hasExit || proc.terminalPublished {
 		r.jobs.mu.Unlock()
+		return confine.Observation{}
+	}
+	if proc.silent {
+		r.jobs.mu.Unlock()
+		r.recordSettled(ctx, proc)
 		return confine.Observation{}
 	}
 	proc.terminalPublished = true
 	endEv, emitEnd := r.jobs.finishProjectProcessLocked(proc)
 	publishProject := r.publishProject
 	completion := Completion{
-		ExitObservation: proc.exitObservationLocked(),
-		IsCheck:         proc.isCheck,
-		SourceRevision:  proc.sourceRevision, SourceRootDigest: proc.sourceRootDigest, Cwd: proc.cwd,
-		Handle: proc.Handle, SessionID: proc.SessionID, RootSessionID: proc.RootSessionID, ProjectID: proc.ProjectID,
+		IsCheck:        proc.isCheck,
+		SourceRevision: proc.sourceRevision, SourceRootDigest: proc.sourceRootDigest, Cwd: proc.cwd,
+		Handle: proc.Handle, Attempt: proc.run.Attempt, SessionID: proc.SessionID, RootSessionID: proc.RootSessionID, ProjectID: proc.ProjectID,
 		OriginTool: proc.originTool, ToolCallID: proc.toolCallID, RunID: proc.runID,
 		UserIntentID: proc.userIntentID, WorkflowRunID: proc.workflowRunID,
 		Mode: proc.mode, StartedAt: proc.startedAt, FinishedAt: proc.finishedAt, PersonWait: proc.personWaitedLocked(proc.finishedAt),
@@ -402,17 +421,18 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 	exitCode := proc.exitCode
 	activity := proc.settledActivityLocked()
 	confinement := proc.confinementLocked()
-	shown := proc.refusalsShown
 	originTool := proc.originTool
 	sessionID := proc.SessionID
 	publish := r.publish
 	complete := r.complete
 	r.jobs.mu.Unlock()
+	body, _, screening := r.safeOutput(ctx, proc)
+	completion.Tail = screenedOrSuppressed(CutTail(body, r.ringBufferBytes), screening)
+	r.recordSettled(ctx, proc)
+	releaseEnd()
 	if emitEnd && publishProject != nil {
 		publishProject(ctx, endEv)
 	}
-	body, _, screening := r.safeOutput(ctx, proc)
-	completion.Tail = screenedOrSuppressed(CutTail(body, r.ringBufferBytes), screening)
 	r.notifyWatchOutput(ctx, proc.SessionID, proc.Handle)
 	stamped := confine.StampRefusal(originTool, sessionID, confinement.Boundary, confine.RefusalContext{
 		MediatedNetwork:        confinement.Network(),
@@ -426,13 +446,6 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 	completion.BoundaryRefusal = string(stamped.Attribution)
 	completion.GuidanceCodes = append([]policycode.Code(nil), stamped.GuidanceCodes...)
 	completion.Observation = stamped.Observation
-	completion.UnshownRefusals = max(0, len(stamped.Observation.Refusals.Refusals)-shown)
-	r.jobs.mu.Lock()
-	proc.terminalUnshownRefusals = &completion.UnshownRefusals
-	if proc.stopResultReported && completion.UnshownRefusals == 0 {
-		completion.ExitObservation.Observe()
-	}
-	r.jobs.mu.Unlock()
 	if publish != nil {
 		proc.publishMu.Lock()
 		publish(ctx, proc.ProjectID, proc.SessionID, api.BackgroundProcessEvent{

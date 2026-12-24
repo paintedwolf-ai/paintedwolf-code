@@ -136,7 +136,7 @@ func (r *processTable) updateProjectLivenessLocked(proc *Process) (api.ProjectBa
 		SessionID: ownerSession,
 		Action:    "liveness_changed",
 		Revision:  rev,
-		Running:   proc.running,
+		Running:   proc.runningShownLocked(),
 		Liveness:  proc.livenessLocked(),
 		Ports:     append([]string(nil), r.ports[proc.Handle]...),
 	}, true
@@ -283,13 +283,14 @@ func snapshotProjectRowLocked(r *processTable, proc *Process) pendingProjectRow 
 	if proc.running && len(r.ports[proc.Handle]) > 0 {
 		ports = append([]string(nil), r.ports[proc.Handle]...)
 	}
+	exited := proc.exitShownLocked()
 	var endedAt *time.Time
-	if proc.hasExit && !proc.finishedAt.IsZero() {
+	if exited && !proc.finishedAt.IsZero() {
 		finished := proc.finishedAt
 		endedAt = &finished
 	}
 	var reason TerminationReason
-	if proc.hasExit {
+	if exited {
 		reason = proc.reason
 	}
 	return pendingProjectRow{
@@ -302,9 +303,9 @@ func snapshotProjectRowLocked(r *processTable, proc *Process) pendingProjectRow 
 			Ports:             ports,
 			StartedAt:         proc.startedAt,
 			EndedAt:           endedAt,
-			Running:           proc.running,
+			Running:           proc.runningShownLocked(),
 			Liveness:          proc.livenessLocked(),
-			HasExit:           proc.hasExit,
+			HasExit:           exited,
 			ExitCode:          proc.exitCode,
 			TerminationReason: reason,
 		},

@@ -3,6 +3,7 @@ package session_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +17,9 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session"
@@ -42,6 +45,14 @@ func (fixedJobs) ListBySession(context.Context, string, string, ...api.WorkerSta
 
 func (fixedJobs) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) { return nil, nil }
 
+func (fixedJobs) List(context.Context, string, ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	return nil, nil
+}
+
+func (fixedJobs) DatabaseAssignment(context.Context, string, string, string, string) (string, int64, api.WorkerStatus, bool) {
+	return "", 0, "", false
+}
+
 func (q fixedJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
 	task, found := q.Get(id)
 	return task, found, nil
@@ -64,7 +75,7 @@ func TestTurnDeliversEveryQueuedKickAndDropsNoticesForFinishedRounds(t *testing.
 	mgr.SetWorkerQueue(fixedJobs{
 		"job-running":  {ID: "job-running", Status: api.WorkerStatusRunning},
 		"job-finished": {ID: "job-finished", Status: api.WorkerStatusComplete},
-	}, nil)
+	}, nil, nil, nil)
 
 	ctx := context.Background()
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
@@ -271,115 +282,144 @@ func TestAppendWorkerSummaryProjectsEnvelopeToModel(t *testing.T) {
 	}
 }
 
-func TestTwoUserStoppedBackgroundCommandsBetweenTurnsDeliverBothToNextTurn(t *testing.T) {
+// endCommand records a command of the session that ended for reason, and
+// reports it as the running host does.
+func endCommand(t *testing.T, mgr *session.Host, sessionID, handle, command, tail string, reason bgprocess.TerminationReason) {
+	t.Helper()
+	at := time.Now().UTC()
+	run, err := mgr.Processes.Runs.Start(t.Context(), processruns.Start{
+		Handle: handle, SessionID: sessionID, Mode: "background", Command: command, StartedAt: at, Backgrounded: true,
+	})
+	testutil.FailErr(t, "record start", err)
+	end := processruns.Stopped(processruns.Reason(reason))
+	end.At = at
+	_, err = mgr.Processes.Runs.End(t.Context(), run, end)
+	testutil.FailErr(t, "record end", err)
+	mgr.Processes.HandleCommandCompletion(t.Context(), bgprocess.Completion{
+		SessionID: sessionID, Handle: handle, Attempt: run.Attempt, OriginTool: "command", TerminationReason: reason,
+		ExitCode: -1, FinishedAt: at, Tail: tail, Stages: []hostcmd.StageResult{{Command: command}},
+	})
+}
+
+// The session learns in one message what every command did, whether a person
+// stopped it, its app was quit or its host died, also after an abort dropped
+// the aborted turn's own guidance.
+func TestNextTurnShowsEveryEndedCommandInOneMessage(t *testing.T) {
 	t.Setenv("LYCAON_LLM_MOCK", "1")
-	st := storetest.New(t, testdbseed.DefaultProjectID)
-	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}}}))
-	mgr := session.NewHost(st, session.Models{Client: rec, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
-	oartest.InstallCloseoutPolicy(t, mgr)
-	wirePromptTestManager(t, mgr)
-	testutil.FailErr(t, "install anchor registry", mgr.Coordinator.Guidance.InstallAnchorRegistry())
-	mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+	for _, aborted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("aborted=%t", aborted), func(t *testing.T) {
+			st := storetest.New(t, testdbseed.DefaultProjectID)
+			rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}}}))
+			mgr := session.NewHost(st, session.Models{Client: rec, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
+			oartest.InstallCloseoutPolicy(t, mgr)
+			wirePromptTestManager(t, mgr)
+			testutil.FailErr(t, "install anchor registry", mgr.Coordinator.Guidance.InstallAnchorRegistry())
+			mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+			ctx := t.Context()
+			sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
 
-	ctx := context.Background()
-	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create session", err)
-
-	now := time.Now().UTC()
-	mgr.Processes.HandleCommandCompletion(ctx, bgprocess.Completion{
-		SessionID:         sess.ID,
-		Handle:            "bg-1",
-		OriginTool:        "command",
-		TerminationReason: bgprocess.TerminationStoppedByUser,
-		ExitCode:          -1,
-		FinishedAt:        now,
-		Stages:            []hostcmd.StageResult{{Command: "npm run dev"}},
-	})
-	mgr.Processes.HandleCommandCompletion(ctx, bgprocess.Completion{
-		SessionID:         sess.ID,
-		Handle:            "bg-2",
-		OriginTool:        "command",
-		TerminationReason: bgprocess.TerminationStoppedByUser,
-		ExitCode:          -1,
-		FinishedAt:        now,
-		Stages:            []hostcmd.StageResult{{Command: "tail -f app.log"}},
-	})
-
-	_, err = mgr.Submissions.Prompt(ctx, sess.ID, "status")
-	testutil.FailErr(t, "prompt", err)
-
-	var combined strings.Builder
-	for _, msg := range rec.LastRequest().Messages {
-		combined.WriteString(msg.Content)
-		combined.WriteByte('\n')
-	}
-	got := combined.String()
-	for _, want := range []string{
-		"handle=bg-1",
-		"command=npm run dev",
-		"handle=bg-2",
-		"command=tail -f app.log",
-		"termination=stopped_by_user",
-	} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("next turn messages missing %q:\n%s", want, got)
-		}
+			mgr.Coordinator.Guidance.Emit(ctx, sess.ID, anchor.ComposeDone, anchor.Envelope{})
+			endCommand(t, mgr, sess.ID, "bg-1", "npm run dev", "", bgprocess.TerminationStoppedByUser)
+			endCommand(t, mgr, sess.ID, "bg-2", "tail -f app.log", "", bgprocess.TerminationAppQuit)
+			earlier := processruns.New(st.DB(), "earlier-boot", func(_ context.Context, start processruns.Start) string { return start.Command })
+			_, err = earlier.Start(ctx, processruns.Start{
+				Handle: "bg-3", SessionID: sess.ID, Mode: "background", Command: "python3 -m http.server", StartedAt: time.Now(), Backgrounded: true,
+			})
+			testutil.FailErr(t, "record lost command", err)
+			testutil.FailErr(t, "recover lost commands", mgr.Processes.Runs.RecoverLost(ctx))
+			if aborted {
+				testutil.FailErr(t, "set busy", st.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
+				testutil.FailErr(t, "abort turn", mgr.Stops.Abort(ctx, sess.ID, "user stopped"))
+			}
+			if got := len(rec.AllRequests()); got != 0 {
+				t.Fatalf("the ends started %d requests by themselves", got)
+			}
+			for range 2 {
+				_, err = mgr.Submissions.Prompt(ctx, sess.ID, "status")
+				testutil.FailErr(t, "prompt", err)
+			}
+			var reports []string
+			compose := false
+			for _, msg := range rec.LastRequest().Messages {
+				compose = compose || strings.Contains(msg.Content, "Compose succeeded")
+				if strings.Contains(msg.Content, "handle=bg-") {
+					reports = append(reports, msg.Content)
+				}
+			}
+			if compose == aborted {
+				t.Fatalf("the interrupted turn's own guidance was kept: %t", compose)
+			}
+			if len(reports) != 1 {
+				t.Fatalf("ended commands reported in %d messages: %q", len(reports), reports)
+			}
+			for _, want := range []string{
+				"handle=bg-1", "npm run dev", "termination=stopped_by_user",
+				"handle=bg-2", "tail -f app.log", "reason=app_quit",
+				"handle=bg-3", "python3 -m http.server", "state=lost",
+			} {
+				if !strings.Contains(reports[0], want) {
+					t.Fatalf("report missing %q:\n%s", want, reports[0])
+				}
+			}
+			if owed, err := owedresults.Open(ctx, st.DB(), sess.ID); err != nil || len(owed) != 0 {
+				t.Fatalf("still owed after the report: %+v, %v", owed, err)
+			}
+		})
 	}
 }
 
-func TestAbortPreservesUnconsumedProcessFinishedKickWithoutAutoStartingTurn(t *testing.T) {
+// However many commands ended with however much output, no message is longer
+// than the model may read at once. The oldest are named first, what is left out
+// is counted and stays owed, and later turns show it.
+func TestEndedCommandsLeaveOutWhatDoesNotFit(t *testing.T) {
 	t.Setenv("LYCAON_LLM_MOCK", "1")
-	st := storetest.New(t, testdbseed.DefaultProjectID)
-	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}}}))
-	mgr := session.NewHost(st, session.Models{Client: rec, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
-	oartest.InstallCloseoutPolicy(t, mgr)
-	wirePromptTestManager(t, mgr)
-	testutil.FailErr(t, "install anchor registry", mgr.Coordinator.Guidance.InstallAnchorRegistry())
-	mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
-
-	ctx := context.Background()
-	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create session", err)
-	testutil.FailErr(t, "set busy", st.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
-
-	mgr.Coordinator.Guidance.Emit(ctx, sess.ID, anchor.ComposeDone, anchor.Envelope{})
-	mgr.Processes.HandleCommandCompletion(ctx, bgprocess.Completion{
-		SessionID:         sess.ID,
-		Handle:            "bg-9",
-		OriginTool:        "command",
-		TerminationReason: bgprocess.TerminationStoppedByUser,
-		ExitCode:          -1,
-		FinishedAt:        time.Now().UTC(),
-		Stages:            []hostcmd.StageResult{{Command: "python3 -m http.server 8080"}},
-	})
-
-	testutil.FailErr(t, "abort turn", mgr.Stops.Abort(ctx, sess.ID, "user stopped"))
-	if got := len(rec.AllRequests()); got != 0 {
-		t.Fatalf("abort auto-started %d LLM requests, want 0", got)
-	}
-	afterAbort, err := st.Sessions.Get(ctx, sess.ID)
-	testutil.FailErr(t, "get session after abort", err)
-	if afterAbort.Status != api.SessionStatusIdle {
-		t.Fatalf("session status after abort = %q, want idle", afterAbort.Status)
-	}
-	if id, ok := mgr.Runner.Coordinator.Kicks().PeekPendingKickID(sess.ID); !ok || id != "coordinator-process-finished" {
-		t.Fatalf("pending kick after abort = (%q, %v), want coordinator-process-finished", id, ok)
-	}
-
-	_, err = mgr.Submissions.Prompt(ctx, sess.ID, "continue")
-	testutil.FailErr(t, "prompt after abort", err)
-	var combined strings.Builder
-	for _, msg := range rec.LastRequest().Messages {
-		combined.WriteString(msg.Content)
-		combined.WriteByte('\n')
-	}
-	got := combined.String()
-	if strings.Contains(got, "Compose succeeded") {
-		t.Fatalf("aborted turn's compose kick leaked into next turn:\n%s", got)
-	}
-	for _, want := range []string{"handle=bg-9", "command=python3 -m http.server 8080", "termination=stopped_by_user"} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("next turn after abort missing %q:\n%s", want, got)
-		}
+	const limit = 12_000
+	for _, commands := range []int{1, 3, 20, 200} {
+		t.Run(fmt.Sprintf("%d commands", commands), func(t *testing.T) {
+			st := storetest.New(t, testdbseed.DefaultProjectID)
+			rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}}}))
+			limits := settings.DefaultSessionLimits()
+			limits.MaxToolResultBytes = limit
+			mgr := session.NewHost(st, session.Models{Client: rec, Limits: limits}, toolstest.NewRegistry())
+			oartest.InstallCloseoutPolicy(t, mgr)
+			wirePromptTestManager(t, mgr)
+			testutil.FailErr(t, "install anchor registry", mgr.Coordinator.Guidance.InstallAnchorRegistry())
+			mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+			sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			for i := range commands {
+				endCommand(t, mgr, sess.ID, fmt.Sprintf("bg-%d", i), "make", strings.Repeat("one line of output\n", 200), bgprocess.TerminationStoppedByUser)
+			}
+			named := 0
+			for turn := 0; named < commands; turn++ {
+				_, err = mgr.Submissions.Prompt(t.Context(), sess.ID, "status")
+				testutil.FailErr(t, "prompt", err)
+				messages, report := rec.LastRequest().Messages, ""
+				for _, msg := range messages {
+					if strings.Contains(msg.Content, fmt.Sprintf("handle=bg-%d ", named)) {
+						report = msg.Content
+					}
+				}
+				if report == "" || len(report) > limit {
+					t.Fatalf("turn %d: bg-%d is told in %d bytes, want at most %d", turn, named, len(report), limit)
+				}
+				first := named
+				for named < commands && strings.Contains(report, fmt.Sprintf("handle=bg-%d ", named)) {
+					named++
+				}
+				if named-first < min(3, commands-first) {
+					t.Fatalf("turn %d names only %d commands", turn, named-first)
+				}
+				owed, err := owedresults.Open(t.Context(), st.DB(), sess.ID)
+				testutil.FailErr(t, "read owed results", err)
+				if len(owed) != commands-named {
+					t.Fatalf("turn %d: %d still owed after %d of %d were named", turn, len(owed), named, commands)
+				}
+				if omitted := fmt.Sprintf("%d more ended", len(owed)); (len(owed) > 0) != strings.Contains(report, omitted) {
+					t.Fatalf("turn %d leaves out %d commands without saying so:\n%s", turn, len(owed), report)
+				}
+			}
+		})
 	}
 }
