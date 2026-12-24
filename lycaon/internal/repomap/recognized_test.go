@@ -38,8 +38,9 @@ func TestBrokenFileKeepsWhatWasRecognized(t *testing.T) {
 			[]string{"before", "after"}, nil,
 		},
 		"TypeScript with a block just opened": {
+			// Inside the open method, two() followed by a block is a call.
 			"a.ts", "class Whole {\n  one() {\n    if (x) {\n  }\n  two() { return 2; }\n}\nfunction after() {}\n",
-			[]string{"two", "after"}, nil,
+			[]string{"Whole", "one", "after"}, nil,
 		},
 		"Go with an argument list just opened": {
 			"a.go", "package p\n\nfunc before() {}\n\nfunc open() {\n\trun(value, \n}\n\nfunc after() {}\n",
