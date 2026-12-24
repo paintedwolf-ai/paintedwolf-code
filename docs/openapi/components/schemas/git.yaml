@@ -135,7 +135,9 @@ components:
         revision: { x-go-type: "uint64", type: integer, format: uint64}
         refreshing: {type: boolean}
         diverged:
-          $ref: '#/components/schemas/GitPullDiverged'
+          x-go-pointer: true
+          allOf:
+            - $ref: '#/components/schemas/GitPullDiverged'
         conflicts:
           type: array
           description: Repo-toplevel-relative paths that conflicted.
