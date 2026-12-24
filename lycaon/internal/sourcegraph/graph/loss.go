@@ -1,12 +1,11 @@
 package graph
 
 import (
-	"iter"
 	"slices"
 	"strings"
 	"unicode"
 
-	"github.com/lycaon/lycaon/internal/recognition"
+	"github.com/lycaon/lycaon/internal/callform"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -76,74 +75,29 @@ func (u *unit) readLoss(unread [][2]int) {
 		u.loss.read(u.text[span[0]:span[1]])
 	}
 	for i, n := range u.nodes {
-		if n.Fault == recognition.Error {
+		if u.unread(i) && (n.Parent < 0 || !u.unread(n.Parent)) {
 			u.loss.read(u.raw(i))
 		}
 	}
 }
 
-// faults gives recognition the shape of a unit. A token that the parser added
-// is no node of the unit; its number is the complement of its index.
-type faults struct{ u *unit }
-
-func (f faults) Parent(i int) (int, bool) {
-	if i < 0 {
-		return f.u.added[^i].Parent, true
-	}
-	p := f.u.nodes[i].Parent
-	return p, p >= 0
-}
-
-func (f faults) Children(i int) iter.Seq[int] {
-	return func(yield func(int) bool) {
-		if i < 0 {
-			return
-		}
-		for j := f.u.first[i]; j != 0; j = f.u.next[j] {
-			if !yield(j) {
-				return
-			}
-		}
-		for k, token := range f.u.added {
-			if token.Parent == i && !yield(^k) {
-				return
-			}
-		}
-	}
-}
-
-func (f faults) Fault(i int) recognition.Fault {
-	if i < 0 {
-		return recognition.Missing
-	}
-	return f.u.nodes[i].Fault
-}
-
-func (f faults) Span(i int) (start, end int) {
-	if i < 0 {
-		return f.u.added[^i].At, f.u.added[^i].At
-	}
-	return f.u.nodes[i].Start, f.u.nodes[i].End
-}
-
 // unread reports a node inside an error.
-func (u *unit) unread(i int) bool { return u.faulty && recognition.Inside(faults{u}, i) }
+func (u *unit) unread(i int) bool { return u.nodes[i].Damage&callform.Lost != 0 }
 
-// recognizedScope decides for a function that no tag names, as the notes do
-// for one with a tag.
-func (u *unit) recognizedScope(i int) bool {
-	if !u.faulty {
+// recognizedCall gives callform the way from the last word of the callee up to
+// the call.
+func (u *unit) recognizedCall(i int) bool {
+	if !u.damaged {
 		return true
 	}
-	var body *int
-	if b := u.functionBody(i); b > 0 {
-		body = &b
-	}
-	return recognition.Definition(faults{u}, i, i, body)
-}
-
-func (u *unit) recognizedCall(i int) bool {
-	return !u.faulty || recognition.Call(faults{u}, i, u.calledNode(i))
+	return callform.Counts(func(yield func(callform.Damage) bool) {
+		for n := u.calledNode(i); n > i; n = u.nodes[n].Parent {
+			if !yield(u.nodes[n].Damage) {
+				return
+			}
+		}
+		yield(u.nodes[i].Damage)
+	})
 }
 
 // calledNode is the last word of a callee, or the call itself when the callee
@@ -170,10 +124,8 @@ func (u *unit) calledNode(i int) int {
 // argumentsUnread reports a call whose arguments cannot be counted.
 func (u *unit) argumentsUnread(i int) bool {
 	for j := u.first[i]; j != 0; j = u.next[j] {
-		for child := range (faults{u}).Children(j) {
-			if (faults{u}).Fault(child) != recognition.Whole {
-				return true
-			}
+		if u.nodes[j].Damage&(callform.Lost|callform.Split) != 0 {
+			return true
 		}
 	}
 	return false

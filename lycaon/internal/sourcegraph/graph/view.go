@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/lycaon/lycaon/internal/recognition"
+	"github.com/lycaon/lycaon/internal/callform"
 	"github.com/lycaon/lycaon/internal/tsparse"
 )
 
@@ -100,7 +100,6 @@ type Syntax struct {
 	Comments     []CommentSpan
 	Nodes        []Node
 	Declarations []Declaration
-	Added        []AddedToken
 	Malformed    bool
 	// Unread are the byte ranges of faults that no error node holds.
 	Unread [][2]int
@@ -118,12 +117,8 @@ type Node struct {
 	Kind, Field        string
 	Start, End, Parent int
 	Line, Column       int
-	Fault              recognition.Fault
+	Damage             callform.Damage
 }
-
-// AddedToken is a token without a node of its own that the parser added under a
-// node, at a byte.
-type AddedToken struct{ Parent, At int }
 
 // Declaration captures a host definition tag sharing the same parse.
 type Declaration struct {

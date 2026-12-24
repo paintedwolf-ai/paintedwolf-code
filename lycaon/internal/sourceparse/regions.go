@@ -78,7 +78,6 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax, li
 	out := graph.Syntax{Malformed: outer.Malformed, Unread: outer.Unread, Gaps: gaps, Nodes: make([]graph.Node, 0, nodes), Declarations: make([]graph.Declaration, len(outer.Declarations), decls)}
 	copy(out.Declarations, outer.Declarations)
 	positions := make([]int, len(outer.Nodes))
-	var added []graph.AddedToken
 	for i, n := range outer.Nodes {
 		if n.Parent >= 0 {
 			n.Parent = positions[n.Parent]
@@ -106,19 +105,12 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax, li
 			child.Line += n.Line - 1
 			out.Nodes = append(out.Nodes, child)
 		}
-		for _, token := range parsed.Added {
-			added = append(added, graph.AddedToken{Parent: token.Parent + base, At: token.At + n.Start})
-		}
 		for _, decl := range parsed.Declarations {
 			decl.Start += n.Start
 			decl.End += n.Start
 			out.Declarations = append(out.Declarations, decl)
 		}
 	}
-	for _, token := range outer.Added {
-		out.Added = append(out.Added, graph.AddedToken{Parent: positions[token.Parent], At: token.At})
-	}
-	out.Added = append(out.Added, added...)
 	return out, nil
 }
 

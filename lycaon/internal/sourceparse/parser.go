@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/callform"
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -128,11 +129,19 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 		n         *ts.Node
 		next, idx int
 	}
+	faulty := root.HasErrorOrMissing()
 	add := func(n *ts.Node, field string, parent int) cursor {
 		pt := n.StartPoint()
 		idx := len(out.Nodes)
 		out.Nodes = append(out.Nodes, graph.Node{Kind: n.Type(lang), Field: field, Parent: parent,
-			Start: int(n.StartByte()), End: int(n.EndByte()), Line: int(pt.Row) + 1, Column: int(pt.Column) + 1, Fault: repomap.FaultOf(n)})
+			Start: int(n.StartByte()), End: int(n.EndByte()), Line: int(pt.Row) + 1, Column: int(pt.Column) + 1})
+		if faulty {
+			var above callform.Damage
+			if parent >= 0 {
+				above = out.Nodes[parent].Damage
+			}
+			out.Nodes[idx].Damage = repomap.DamageOf(n, above, lang)
+		}
 		return cursor{n: n, idx: idx}
 	}
 	stack := []cursor{add(root, "", -1)}
@@ -148,13 +157,7 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 		i := top.next
 		top.next++
 		child := top.n.Child(i)
-		if child == nil {
-			continue
-		}
-		if !child.IsNamed() && !child.IsError() {
-			if child.IsMissing() {
-				out.Added = append(out.Added, graph.AddedToken{Parent: top.idx, At: int(child.StartByte())})
-			}
+		if child == nil || !child.IsNamed() && !child.IsError() {
 			continue
 		}
 		if comments && child.Type(lang) == "comment" {
