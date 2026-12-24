@@ -41,7 +41,7 @@ Promotion moves the scratch content into an empty folder the person chose. It re
 
 ### Attached and no-folder projects
 
-Attaching, renaming and reordering folders move no content: the host advances the root generation and rebuilds the project view. Detaching removes a root from future scope without reinterpreting evidence recorded while it existed. Detaching the last root leaves a no-folder project that keeps its history, sessions and overlay and loses only the file surface; a folder returns through ordinary attach, not promotion.
+Attaching, renaming and reordering folders move no content: the host advances the root generation and rebuilds the project view. Detaching removes a root from future scope without reinterpreting evidence recorded while it existed. Detaching the last root leaves a no-folder project that keeps its history, sessions and overlay and loses only the file surface, so `command` there reads only host records and skill files; a folder returns through ordinary attach, not promotion.
 
 ### Lifecycle mutations are exclusive against running work
 
