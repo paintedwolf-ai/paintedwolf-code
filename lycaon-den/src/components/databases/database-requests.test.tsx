@@ -165,16 +165,14 @@ function mount(panel: Panel, waits: Gate, sent: Sent[], unanswered: (request: Se
   const connect = () => {
     const client = panel.client(waits, sent, unanswered);
     noteHostInfo(testHostInfo(), client);
-    return client;
+    return { client, key: requestKey(client, project, "s", database.root_id)! };
   };
-  const [view, setView] = createSignal({ client: connect(), row: { ...database } });
-  render(() => <Show when={view()} keyed>{({ client, row }) =>
-    panel.row(client, requestKey(client, project, "s", row.root_id)!, row)
-  }</Show>);
+  const [view, setView] = createSignal({ ...connect(), row: { ...database } });
+  render(() => <Show when={view()} keyed>{({ client, key, row }) => panel.row(client, key, row)}</Show>);
   flush();
   return {
-    refresh: () => { setView(({ client }) => ({ client, row: { ...database } })); flush(); },
-    reconnect: () => { setView({ client: connect(), row: { ...database } }); flush(); },
+    refresh: () => { setView((current) => ({ ...current, row: { ...database } })); flush(); },
+    reconnect: () => { setView({ ...connect(), row: { ...database } }); flush(); },
   };
 }
 
