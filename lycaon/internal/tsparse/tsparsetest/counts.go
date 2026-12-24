@@ -26,7 +26,9 @@ func (c *Counter) Count(ctx context.Context) context.Context {
 }
 
 // Load returns the parses counted so far.
-func (c *Counter) Load() uint64 { return uint64(Total(c.label())) }
+func (c *Counter) Load() uint64 {
+	return uint64(Total(c.label())) //nolint:gosec // a count is never negative
+}
 
 func (c *Counter) label() string {
 	c.once.Do(func() { c.operation = uuid.NewString() })
