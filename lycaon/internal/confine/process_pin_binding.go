@@ -14,8 +14,6 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
-
-	"github.com/lycaon/lycaon/internal/descriptors"
 )
 
 const (
@@ -41,8 +39,7 @@ type processHandoff struct {
 var processHandoffs sync.Map
 
 // BindProcessInputs installs the same native-path handoff for every prepared
-// LaunchPlan. Of the descriptors open here, the program receives only those the
-// command names. The authority callback is the initiating owner's current check.
+// LaunchPlan. The authority callback is the initiating owner's current check.
 func BindProcessInputs(ctx context.Context, cmd *exec.Cmd, inputs *ProcessInputs, nativePath, name string, args, environment []string, check func(context.Context) error) (func(), error) {
 	if inputs == nil || check == nil {
 		return nil, fmt.Errorf("launch requires captured inputs and current authority")
@@ -135,7 +132,6 @@ func BindProcessInputs(ctx context.Context, cmd *exec.Cmd, inputs *ProcessInputs
 			return nil, &PlatformLaunchLimitError{int64(maximum), bytes}
 		}
 	}
-	descriptors.RetainInherited()
 	processHandoffs.Store(cmd, state)
 	return func() { processHandoffs.Delete(cmd); closeState() }, nil
 }

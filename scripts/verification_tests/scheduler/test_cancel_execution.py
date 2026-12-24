@@ -252,6 +252,42 @@ class LifecycleTests(GoFixture):
         self.assertEqual([(held["pid"], held["signal"]) for held in record["reclaimed"]], [(orphan, "SIGKILL")])
         self.assertEqual(self.queue.status()["runs"], [])
 
+    @unittest.skipIf(os.name == "nt", "requires inherited POSIX file locks")
+    def test_a_program_the_product_started_is_found_after_it_leaves_its_session(self):
+        launch, ready = self.root / "launch", self.root / "ready"
+        subprocess.run(["go", "build", "-tags", "launchmain", "-o", str(launch), "./internal/exec/testdata/launch"],
+                       cwd=SCRIPT.parent.parent / "lycaon", check=True)
+        program = ("import os, signal, sys, time\n"
+                   "from pathlib import Path\n"
+                   "if os.fork(): time.sleep(3600)\n"
+                   "os.setsid()\n"
+                   "if os.fork(): os._exit(0)\n"
+                   "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                   "ready = Path(sys.argv[1])\n"
+                   "ready.with_suffix('.tmp').write_text(str(os.getpid()))\n"
+                   "ready.with_suffix('.tmp').replace(ready)\n"
+                   "while True: time.sleep(.05)")
+        running = self.start("product launch",
+                             "import os, subprocess, sys\n"
+                             f"subprocess.run([{str(launch)!r}, sys.executable, '-c', {program!r}, {str(ready)!r}],\n"
+                             "               pass_fds=(int(os.environ['PW_TEST_EXECUTION_FD']),), check=True)")
+        self.await_state(ready.exists, processes=(running,))
+        escaped = int(ready.read_text())
+
+        def stop_escaped():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(escaped, signal.SIGKILL)
+
+        self.addCleanup(stop_escaped)
+        ticket = self.queue.status()["runs"][0]["ticket"]
+        self.assertIn(escaped, custody.lease_holders(self.queue.root / (ticket + ".lease")))
+        result = self.invoke(ticket, "--force", "--reason", "a program left its session")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(json.loads(result.stdout)["released"])
+        with self.assertRaises(ProcessLookupError):
+            os.kill(escaped, 0)
+        running.wait()
+
     def descendant_fixture(self, mode):
         """Keep an owned descendant observable without its caretaker retaining the lease."""
         ready, stop = self.root / "descendant-ready", self.root / "descendant-stop"

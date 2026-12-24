@@ -2,31 +2,40 @@
 
 package descriptors
 
-import "golang.org/x/sys/unix"
+import (
+	"slices"
+
+	"golang.org/x/sys/unix"
+)
 
 // maxInheritedProbe bounds the scan when the open descriptors cannot be
 // listed, so a huge RLIMIT_NOFILE cannot delay the caller.
 const maxInheritedProbe = 1 << 16
 
-// RetainInherited keeps what this process's parent left open from the programs
-// it starts: each then receives only the descriptors its launch places.
-func RetainInherited() {
-	for _, fd := range inherited(countNativeFDs) {
-		unix.CloseOnExec(fd)
+// RetainInherited keeps the descriptors this process was started with from the
+// programs it starts, except those named in passedOn. It belongs before the
+// first start; later opens mark themselves.
+func RetainInherited(passedOn ...int) {
+	if markAllCloseOnExec(passedOn) {
+		return
+	}
+	for _, fd := range unmarked(countNativeFDs) {
+		if !slices.Contains(passedOn, fd) {
+			unix.CloseOnExec(fd)
+		}
 	}
 }
 
-// CloseInherited closes what this process's parent left open.
+// CloseInherited closes the descriptors this process was started with.
 func CloseInherited() {
-	for _, fd := range inherited(countNativeFDs) {
+	for _, fd := range unmarked(countNativeFDs) {
 		_ = unix.Close(fd)
 	}
 }
 
-// inherited lists the descriptors above the standard streams that lack
-// close-on-exec. The Go runtime marks every descriptor it opens, so these came
-// from the parent.
-func inherited(list func() (map[uintptr]struct{}, bool)) []int {
+// unmarked lists the descriptors above the standard streams that a started
+// program would receive: inherited ones, and any opened without close-on-exec.
+func unmarked(list func() (map[uintptr]struct{}, bool)) []int {
 	open, listed := list()
 	if !listed {
 		open = probeRange()
