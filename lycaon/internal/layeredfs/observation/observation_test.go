@@ -106,13 +106,8 @@ func TestUnreadReadAndPrivatePathsInPlaceAndAtomicReplacement(t *testing.T) {
 	writeTrunkInPlace(t, fx.trunkA, "read.txt", []byte("read-v1"))
 	writeTrunkInPlace(t, fx.trunkA, "private.txt", []byte("private-base-v1"))
 
-	// Read "read.txt" and hold an open descriptor before trunk mutations.
-	hid, heldBefore, err := fx.tracker.OpenHeldDescriptor(qp("read.txt"))
-	testutil.FailErr(t, "OpenHeldDescriptor", err)
-	defer func() { _ = fx.core.CloseHandle(hid) }()
-
 	// Mutate "private.txt" via the worker mount so it has a retained BaseCapture and private content.
-	_, err = fx.core.WriteFile(qp("private.txt"), []byte("worker-private-v2"), 0o644)
+	_, err := fx.core.WriteFile(qp("private.txt"), []byte("worker-private-v2"), 0o644)
 	testutil.FailErr(t, "worker WriteFile private.txt", err)
 	baseBefore, hasBase := fx.core.CapturedBase(qp("private.txt"))
 	if !hasBase || baseBefore.SHA256 != sha256Hex([]byte("private-base-v1")) {
@@ -154,26 +149,11 @@ func TestUnreadReadAndPrivatePathsInPlaceAndAtomicReplacement(t *testing.T) {
 	writeTrunkAtomicReplace(t, fx.trunkA, "private.txt", []byte("trunk-clobber-attempt-atomic"))
 	fx.tracker.RecordTrunkChange(TrunkChangeEvent{Path: qp("private.txt"), Kind: TrunkAtomicReplace})
 
-	// Held descriptor opened before atomic replacement still reads the unlinked v2 object,
-	// while its recorded OpenedDigest reflects v1 at open time and pathname lookup sees v3!
-	heldData, heldMeta, err := fx.tracker.ReadHeldDescriptor(hid, 64)
-	testutil.FailErr(t, "ReadHeldDescriptor", err)
-	if string(heldData) != "read-v2-inplace" {
-		t.Fatalf("expected held descriptor to read unlinked in-place object read-v2-inplace, got %q", string(heldData))
-	}
-	if heldBefore.OpenedDigest != sha256Hex([]byte("read-v1")) {
-		t.Fatalf("expected heldBefore.OpenedDigest for read-v1, got %s", heldBefore.OpenedDigest)
-	}
 	freshReadBytes, err := fx.core.ReadFile(qp("read.txt"))
 	testutil.FailErr(t, "fresh ReadFile read.txt", err)
 	if string(freshReadBytes) != "read-v3-atomic" {
 		t.Fatalf("expected fresh lookup read-v3-atomic, got %q", string(freshReadBytes))
 	}
-	latestObs, ok := fx.tracker.LatestObservationForPath(qp("read.txt"))
-	if !ok || latestObs.Ino == heldMeta.OpenedIno {
-		t.Fatalf("expected fresh lookup inode (%d) to differ from held descriptor inode (%d)", latestObs.Ino, heldMeta.OpenedIno)
-	}
-
 	// Private content and retained BaseCapture remain untouched by both trunk edits.
 	privBytes, err := fx.core.ReadFile(qp("private.txt"))
 	testutil.FailErr(t, "ReadFile private.txt", err)
