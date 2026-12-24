@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
@@ -95,9 +94,8 @@ func TestAStopIsRefusedWhileItsWorkerCannotBeRead(t *testing.T) {
 				var got api.WorkerCancelResult
 				during(func() { got, err = stop(service, t.Context(), id) })
 				if err != nil {
-					var reject *toolrejection.ToolReject
-					if errors.As(err, &reject) {
-						t.Fatalf("an unreadable worker was answered with %s", reject.Code)
+					if !testdbfixture.IsArmedFailure(err) {
+						t.Fatalf("an unreadable worker was answered with %v", err)
 					}
 					got, err = stop(service, t.Context(), id)
 				}

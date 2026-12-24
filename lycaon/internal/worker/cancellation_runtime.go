@@ -54,7 +54,7 @@ func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string)
 	if !ok || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return nil
 	}
-	// Once the cancellation is recorded nothing asks again whose workspace this is.
+	// An unanswered question after the commit keeps the workspace, but no later stop would ask it again.
 	if _, err := b.holdsLane(ctx, task); err != nil {
 		return err
 	}

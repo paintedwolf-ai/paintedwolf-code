@@ -10,6 +10,13 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 )
 
+const armedFailure = "armed_statement_failed"
+
+// IsArmedFailure reports whether err carries the failure of an armed statement.
+func IsArmedFailure(err error) bool {
+	return err != nil && strings.Contains(err.Error(), armedFailure)
+}
+
 // FailOnce is a database whose armed statement fails once. Statements inside a
 // transaction and reads of several rows are not affected.
 type FailOnce struct {
@@ -52,7 +59,7 @@ func (f *FailOnce) DataDir() string { return db.DataDir(f.Handle) }
 
 func (f *FailOnce) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	if f.fails(query) {
-		return nil, errors.New("armed statement failed")
+		return nil, errors.New(armedFailure)
 	}
 	return f.Handle.ExecContext(ctx, query, args...)
 }
@@ -60,7 +67,7 @@ func (f *FailOnce) ExecContext(ctx context.Context, query string, args ...any) (
 func (f *FailOnce) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	if f.fails(query) {
 		// Only the driver can give a row its error.
-		return f.Handle.QueryRowContext(ctx, "SELECT armed_statement_failed")
+		return f.Handle.QueryRowContext(ctx, "SELECT "+armedFailure)
 	}
 	return f.Handle.QueryRowContext(ctx, query, args...)
 }

@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"path/filepath"
@@ -56,7 +57,10 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 		return nil, err
 	}
 	defer release()
-	task, ok := b.store.getTask(ctx, jobID)
+	task, ok, err := b.store.readTask(ctx, jobID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnread, jobID, err)
+	}
 	if !ok || task == nil {
 		return nil, ErrWorkerBranchClaimFailed
 	}
@@ -65,15 +69,6 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	} else if pending {
 		return nil, ErrWorkerPrerequisitesPending
 	}
-	if !task.EffectiveScope().IsWrite() {
-		reviewer, err := b.ReviewsWorker(ctx, task)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
-		}
-		if !reviewer {
-			return task, nil
-		}
-	}
 	if strings.TrimSpace(task.WorkspaceRoot) != "" {
 		if task.EffectiveScope().IsWrite() {
 			if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
@@ -81,6 +76,15 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 			}
 		}
 		return task, nil
+	}
+	if !task.EffectiveScope().IsWrite() {
+		reviewer, err := b.ReviewsWorker(ctx, task)
+		if err != nil {
+			return nil, err
+		}
+		if !reviewer {
+			return task, nil
+		}
 	}
 	claimCtx, stopPreparation := b.withWorkspacePreparation(ctx, task)
 	defer stopPreparation()
@@ -113,13 +117,21 @@ func (b *BranchService) holdsLane(ctx context.Context, task *api.WorkerTask) (bo
 	return lanes.Holds(ctx, task)
 }
 
+// branchClaimError refuses a claim for good, unless a read failed: the attempt can then be repeated.
+func branchClaimError(err error) error {
+	if errors.Is(err, ErrWorkerBranchUnread) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+}
+
 func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.WorkerTask) error {
 	if task == nil || strings.TrimSpace(task.WorkspaceRoot) != "" {
 		return nil
 	}
 	reviewer, err := b.ReviewsWorker(ctx, task)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+		return err
 	}
 	if !task.EffectiveScope().IsWrite() && !reviewer {
 		return nil
@@ -142,21 +154,21 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 		root, ok, err := lanes.Prepare(ctx, task, roots)
 		if ok {
 			if err != nil {
-				return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+				return branchClaimError(err)
 			}
 			return b.bindWorkerBranch(ctx, task, &workspace.Binding{ID: task.ID, Root: root}, workspace.SandboxLayout{}, baselines, ws, false)
 		}
 		if err != nil {
-			return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+			return branchClaimError(err)
 		}
 	}
 	if reviewer {
 		// A reviewer has no view but its subject's.
 		return fmt.Errorf("%w: review view unavailable", ErrWorkerBranchClaimFailed)
 	}
-	parentCheckpoint, err := stackedParentCheckpoint(ctx, task, roots, b.store.getTask, ws)
+	parentCheckpoint, err := stackedParentCheckpoint(ctx, task, roots, b.store.readTask, ws)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+		return branchClaimError(err)
 	}
 	activeID := strings.TrimSpace(task.WorkspaceRootID)
 	binding, layout, err := createTaskBranch(ctx, ws, roots, activeID, task.ID, parentCheckpoint)
@@ -216,7 +228,10 @@ func (b *BranchService) bindWorkerBranch(ctx context.Context, task *api.WorkerTa
 
 // adoptExistingWorkerWorkspace takes the branch another claim recorded first and releases this one.
 func (b *BranchService) adoptExistingWorkerWorkspace(ctx context.Context, task *api.WorkerTask, binding *workspace.Binding, ws WorkerWorkspaceManager) error {
-	stored, ok := b.store.getTask(ctx, task.ID)
+	stored, ok, err := b.store.readTask(ctx, task.ID)
+	if err != nil {
+		return fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnread, task.ID, err)
+	}
 	if !ok || stored == nil || strings.TrimSpace(stored.WorkspaceRoot) == "" {
 		return ErrWorkerBranchClaimFailed
 	}

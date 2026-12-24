@@ -1,6 +1,7 @@
 package workerruntime
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -9,12 +10,15 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workercontext"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -124,6 +128,102 @@ func TestAReviewerWhoseRecordCannotBeReadDoesNotRunInCurrentSource(t *testing.T)
 	restore()
 	_, err = w.engine.Queue.Branches.ClaimWorkerBranch(t.Context(), id)
 	testutil.FailErr(t, "claim with readable records", err)
+}
+
+// contextExecutor prepares a worker's tool context, as each turn of a real round does.
+type contextExecutor struct {
+	service *workerworkspace.Service
+	prepare func(enrich func())
+	failed  error
+	attempt int
+}
+
+func (e *contextExecutor) Execute(ctx context.Context, task api.WorkerTask, _ worker.WorkerRunContext) (api.WorkerResult, error) {
+	e.attempt++
+	var err error
+	enrich := func() {
+		_, err = e.service.Enrich(workercontext.WithJob(ctx, task.ID), &api.Session{ID: "child", ParentSessionID: "coord"}, tools.ToolContext{})
+	}
+	if e.attempt == 1 {
+		e.prepare(enrich)
+		e.failed = err
+	} else {
+		enrich()
+	}
+	return api.WorkerResult{Status: "complete", Summary: "done"}, err
+}
+
+func (*contextExecutor) AbortWorkerRuntime(context.Context, api.WorkerTask) error { return nil }
+
+type settledRounds chan struct{}
+
+func (settledRounds) OnWorkerComplete(context.Context, string, api.WorkerResult) error { return nil }
+func (settledRounds) OnWorkerFailed(context.Context, string, error) error              { return nil }
+func (s settledRounds) OnOutcomeDelivered(context.Context, api.WorkerTask)             { close(s) }
+
+// A worker without write access whose job or record could not be read once is
+// not run on a guess, and its round finishes in a further attempt.
+func TestAFailedReadDoesNotEndAReadingWorkersRound(t *testing.T) {
+	for _, agent := range []string{"reviewer", "path-explorer"} {
+		for _, read := range []string{"FROM worker_jobs", "FROM worker_rounds WHERE job_id"} {
+			t.Run(agent+"/"+read, func(t *testing.T) {
+				w := newLaneWorker(t)
+				database := w.failableQueue()
+				records := workerrecords.New(database)
+				queue := w.engine.Queue
+				queue.Branches.SetWorkerLanes(&worker.WorkerLanes{
+					Lanes: workerlane.New(w.engine.Workspace, records), Records: records, State: workerlane.NewM14State(queue),
+				})
+				id, err := queue.Enqueue(t.Context(), api.WorkerTask{
+					ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", WorkspacePath: w.project, WorkspaceRootID: fixtureRootID,
+					Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, AgentType: agent, Prompt: "Read", Brief: "Read", ExecutionTarget: api.ExecutionTargetLocal,
+				})
+				testutil.FailErr(t, "enqueue", err)
+				service := workerworkspace.New(nil, nil, nil)
+				t.Cleanup(service.Close)
+				service.SetTasks(queue)
+				service.SetBranches(queue.Branches)
+				executor := &contextExecutor{service: service, prepare: func(enrich func()) { database.During(read, 1, enrich) }}
+				settled := make(settledRounds)
+				poller := worker.NewLocalWorkerPoller(queue, executor, worker.DefaultWorkersConfig(), settled)
+
+				ctx, cancel := context.WithCancel(t.Context())
+				done := make(chan error, 1)
+				go func() { done <- poller.Run(ctx) }()
+				<-settled
+				cancel()
+				<-done
+				task, _ := queue.Get(id)
+				if !testdbfixture.IsArmedFailure(executor.failed) || task.Status != api.WorkerStatusComplete || executor.attempt != 2 {
+					t.Fatalf("round is %s after %d attempts, the first answered %v", task.Status, executor.attempt, executor.failed)
+				}
+			})
+		}
+	}
+}
+
+// Whose workspace a round runs in is asked once, when it gets it.
+func TestAReviewerInItsViewNeedsNoRecord(t *testing.T) {
+	w := newLaneWorker(t)
+	view := w.startRound("job-1").WorkspaceRoot
+	_, err := w.database.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '{"mode":"read"}' WHERE id = 'job-1'`)
+	testutil.FailErr(t, "make the round a reading one", err)
+	service := workerworkspace.New(nil, nil, func(string) (tools.BranchWorkspace, error) { return nil, nil })
+	t.Cleanup(service.Close)
+	service.SetTasks(w.engine.Queue)
+	service.SetBranches(w.engine.Queue.Branches)
+	restore := w.loseRecords()
+	defer restore()
+	out, err := service.Enrich(workercontext.WithJob(t.Context(), "job-1"), &api.Session{ID: "child", ParentSessionID: "coord"}, tools.ToolContext{})
+	testutil.FailErr(t, "prepare a turn", err)
+	if out.Source.WorkerBranchRoot != view || !out.Source.ReadOnly {
+		t.Fatalf("the turn runs in %q, read-only=%v", out.Source.WorkerBranchRoot, out.Source.ReadOnly)
+	}
+	claimed, err := w.engine.Queue.Branches.ClaimWorkerBranch(t.Context(), "job-1")
+	testutil.FailErr(t, "claim again", err)
+	if claimed.WorkspaceRoot != view {
+		t.Fatalf("claimed %q", claimed.WorkspaceRoot)
+	}
 }
 
 // failableQueue gives the engine a queue whose job reads can be made to fail once.
