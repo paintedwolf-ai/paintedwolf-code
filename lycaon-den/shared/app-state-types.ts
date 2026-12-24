@@ -397,7 +397,7 @@ export type CachedProject = {
     destination_path: string;
     init_git: boolean;
     phase: "queued" | "staged" | "installed" | "committed";
-    last_error: string;
+    recovery_code?: "draft_changed" | "destination_not_empty" | "cleanup_failed" | "removal_conflict" | "step_failed";
     updated_at: string;
   } | null;
   last_activity_at?: string | null;

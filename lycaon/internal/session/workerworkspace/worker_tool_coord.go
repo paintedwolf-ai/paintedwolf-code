@@ -186,7 +186,11 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 		return nil
 	}
 	if m.tasks != nil {
-		if task, ok := m.tasks.Get(tctx.Identity.WorkerJobID); ok && task != nil {
+		task, ok, err := m.tasks.ReadTask(ctx, tctx.Identity.WorkerJobID)
+		if err != nil {
+			return fmt.Errorf("read worker job scope: %w", err)
+		}
+		if ok {
 			if scope := task.EffectiveScope(); !scope.IsWrite() {
 				return &toolrejection.ToolReject{
 					Code: policycode.TaskScopeReadMutationDenied,

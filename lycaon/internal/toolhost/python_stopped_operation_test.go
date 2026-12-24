@@ -1,6 +1,7 @@
 package toolhost
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -71,7 +72,7 @@ func TestPythonGuestStoppedOperationAtEntries(t *testing.T) {
 	}
 	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "open portable Python", err)
-	t.Cleanup(func() { testutil.FailErr(t, "close portable Python", svc.Close(t.Context())) })
+	t.Cleanup(func() { testutil.FailErr(t, "close portable Python", svc.Close(context.WithoutCancel(t.Context()))) })
 	for _, probe := range []struct {
 		name, statement, operation string
 		http                       bool
@@ -127,7 +128,7 @@ func TestBR09PythonReadOnlyAuthorityAndTypedRefusalOnCoordinatingSurfaces(t *tes
 		}
 		svc, err = portablepython.NewService(ctx, cfg)
 		if err == nil {
-			t.Cleanup(func() { testutil.FailErr(t, "close portable Python service", svc.Close(ctx)) })
+			t.Cleanup(func() { testutil.FailErr(t, "close portable Python service", svc.Close(context.WithoutCancel(ctx))) })
 		} else if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
 			testutil.FailErr(t, "open portable Python service", err)
 		}
