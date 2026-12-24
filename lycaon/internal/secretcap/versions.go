@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
@@ -137,8 +138,11 @@ func (s *Service) ScreeningValues(ctx context.Context, projectID, chatSessionID 
 	values, unreadable, err := s.screeningValues(ctx, projectID, func(row db.ManagedSecrets) bool {
 		return visible(row, projectID, chatSessionID) == nil && !agentUseEnded(row.AgentUseEndsAt, now)
 	})
-	if err = errors.Join(err, unreadable); err != nil {
+	if err != nil {
 		return nil, err
+	}
+	if len(unreadable) > 0 {
+		return nil, unreadableIssue(unreadable)
 	}
 	return values, nil
 }
@@ -151,11 +155,29 @@ func (s *Service) ReviewScreeningValues(ctx context.Context, projectID string) (
 	return values, err
 }
 
+// unreadableIssue tells a person what the project's requests wait for. Any
+// request may carry the value, because nothing says where it went.
+func unreadableIssue(rows []db.ManagedSecrets) *projectroot.CoverageIssue {
+	parts := make([]string, len(rows))
+	for i, row := range rows {
+		action := "Restore its value or revoke it"
+		if IsJarManagedSecretOrigin(row.Origin) {
+			action = "Revoke it"
+		}
+		parts[i] = fmt.Sprintf("Secret %q can't be read, so requests can't be checked for it. %s in the project's secrets.", row.Name, action)
+	}
+	return &projectroot.CoverageIssue{
+		Message: strings.Join(parts, " "),
+		Reason:  projectroot.CoverageReasonScreeningIncomplete,
+		Cause:   ErrValueMissing,
+	}
+}
+
 // screeningValues retains every stored version: retired bytes stay evidence.
 // unreadable names the live values it could not read.
 func (s *Service) screeningValues(
 	ctx context.Context, projectID string, spends func(db.ManagedSecrets) bool,
-) (evidence []secretmatch.Remembered, unreadable, err error) {
+) (evidence []secretmatch.Remembered, unreadable []db.ManagedSecrets, err error) {
 	s.repository.mutationMu.Lock()
 	defer s.repository.mutationMu.Unlock()
 	if projectID == "" {
@@ -177,9 +199,9 @@ func (s *Service) screeningValues(
 		row := rows[i]
 		owner, spent := identityOf(row), spends(row)
 		for _, version := range bySecret[row.ID] {
-			values, err := s.repository.storedEvidence(owner, version.ID, standingOf(row, version, spent))
+			values, _, err := s.repository.storedEvidence(owner, version.ID, standingOf(row, version, spent))
 			if err != nil {
-				unreadable = errors.Join(unreadable, fmt.Errorf("managed secret %q has to be revoked, because screening cannot read it: %w", row.Name, err))
+				unreadable = append(unreadable, row)
 				continue
 			}
 			evidence = append(evidence, values...)

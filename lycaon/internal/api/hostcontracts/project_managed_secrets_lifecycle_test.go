@@ -5,16 +5,23 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
+	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/presence"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -149,5 +156,76 @@ func TestProjectManagedSecretRevealRequiresNativeProofAndAuditsSuccess(t *testin
 	listed := contractfixture.DecodeSecretList(t, contractfixture.CallSecrets(t, srv, http.MethodGet, base, nil, http.StatusOK))
 	if len(listed.Secrets) == 0 || listed.Secrets[0].RevealCount != 1 || listed.Secrets[0].LastRevealedAt == nil {
 		t.Fatalf("reveal audit metadata = %+v", listed.Secrets)
+	}
+}
+
+// A live value that cannot be read stops the project's model requests. The
+// refusal names the secret, the list shows it as unavailable, and what the app
+// offers for it works while the value is unreadable.
+func TestAnUnreadableSecretStopsRequestsUntilAPersonEndsIt(t *testing.T) {
+	const project, chat = testdbseed.DefaultProjectID, "root-chat"
+	base := "/v1/projects/" + project + "/secrets"
+	entered := func(t *testing.T, srv *hostapi.Server, _ *secretcap.Service) string {
+		return contractfixture.DecodeSecret(t, contractfixture.CallSecrets(t, srv, http.MethodPost, base, map[string]any{
+			"operation_id": uuid.NewString(), "name": "Registry token", "purpose": "publishes packages", "secret_value": contractfixture.EnteredValue,
+		}, http.StatusCreated)).Reference
+	}
+	jar := func(t *testing.T, _ *hostapi.Server, secrets *secretcap.Service) string {
+		req := secretcap.CookieJarRequest{ProjectID: project, ChatSessionID: chat, SessionID: chat, OperationID: "call-1", Name: "registry"}
+		cookies, err := secrets.Jars.OpenCookieJar(t.Context(), req)
+		testutil.FailErr(t, "open a jar", err)
+		cookies.Store.SetCookies(&url.URL{Scheme: "https", Host: "registry.test"}, []*http.Cookie{{Name: "session", Value: "orchard-cookie-value", Path: "/"}})
+		meta, err := secrets.Jars.SaveCookieJar(t.Context(), req, cookies)
+		testutil.FailErr(t, "save the jar", err)
+		return meta.Reference
+	}
+	revoke := func(t *testing.T, srv *hostapi.Server, id string) {
+		contractfixture.CallSecrets(t, srv, http.MethodDelete, base+"/"+id, nil, http.StatusNoContent)
+	}
+	restore := func(t *testing.T, srv *hostapi.Server, id string) {
+		contractfixture.CallSecrets(t, srv, http.MethodPut, base+"/"+id+"/value", map[string]any{"secret_value": "sk-entered-restored-000002"}, http.StatusOK)
+	}
+	const unknownShape = `{"format":0}`
+	const notAJar = `{"format":1,"custody":"host","value":"not a jar"}`
+	for name, tc := range map[string]struct {
+		create func(*testing.T, *hostapi.Server, *secretcap.Service) string
+		stored string
+		end    func(*testing.T, *hostapi.Server, string)
+	}{
+		"value revoked":     {entered, unknownShape, revoke},
+		"value restored":    {entered, unknownShape, restore},
+		"jar revoked":       {jar, notAJar, revoke},
+		"jar entry revoked": {jar, unknownShape, revoke},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, secrets, values := contractfixture.NewManagedSecretServer(t)
+			id := contractfixture.ReferenceID(t, tc.create(t, srv, secrets))
+			matcher, err := secretmatch.BuildMatcher()
+			testutil.FailErr(t, "build the matcher", err)
+			screen := llm.NewModelSecretScreen(matcher, nil)
+			screen.SetManagedSecretEvidence(secrets.ScreeningValues)
+			send := func() error {
+				_, err := screen.Screen(t.Context(), llm.ScreenDestination{}, modelcall.CompletionRequest{
+					Messages: []wire.Message{{Role: wire.MessageRoleUser, Content: "Hello"}},
+					Debug:    modelcall.RequestDebug{ProjectID: project, SessionID: chat},
+				})
+				return err
+			}
+			testutil.FailErr(t, "send before the damage", send())
+			for _, version := range values.IDs() {
+				testutil.FailErr(t, "damage the value", values.Set(version, tc.stored))
+			}
+
+			listed := contractfixture.DecodeSecretList(t, contractfixture.CallSecrets(t, srv, http.MethodGet, base, nil, http.StatusOK)).Secrets
+			if len(listed) != 1 || listed[0].State != secretcap.StateUnavailable {
+				t.Fatalf("the list shows %+v", listed)
+			}
+			var issue *projectroot.CoverageIssue
+			if err := send(); !errors.As(err, &issue) || !strings.Contains(err.Error(), listed[0].Name) {
+				t.Fatalf("the refusal was %v", err)
+			}
+			tc.end(t, srv, id)
+			testutil.FailErr(t, "send after a person ended it", send())
+		})
 	}
 }

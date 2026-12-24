@@ -195,7 +195,7 @@ func (s *repository) state(row db.ManagedSecrets, f facts) string {
 	if f.valueID == "" {
 		return StateUnavailable
 	}
-	if _, ok := s.values.get(f.valueID); !ok {
+	if _, held, err := s.storedEvidence(identityOf(row), f.valueID, standingLive); !held || err != nil {
 		return StateUnavailable
 	}
 	if agentUseEnded(row.AgentUseEndsAt, s.now()) {

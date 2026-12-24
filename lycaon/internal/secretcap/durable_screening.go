@@ -57,22 +57,19 @@ func standingOf(row db.ManagedSecrets, version db.ManagedSecretVersions, spends 
 	}
 }
 
-// storedEvidence screens the bytes held for one version. A version without
-// bytes has nothing to protect. One whose bytes cannot be read is an error until
-// its capability is retired: that ends it, and nothing reads the bytes again.
-func (s *repository) storedEvidence(owner secretIdentity, versionID string, standing valueStanding) ([]secretmatch.Remembered, error) {
+// storedEvidence screens the bytes held for one version, and reports whether
+// there are any. Bytes that cannot be read are an error until the version is
+// retired, by a new value or a revocation: nothing reads them again.
+func (s *repository) storedEvidence(owner secretIdentity, versionID string, standing valueStanding) ([]secretmatch.Remembered, bool, error) {
 	entry, held, err := s.values.read(versionID)
-	if err != nil || !held {
-		if standing == standingRetired {
-			return nil, nil
-		}
-		return nil, err
+	var values []secretmatch.Remembered
+	if held && err == nil {
+		values, err = versionEvidence(owner, entry.Value, standing)
 	}
-	values, err := versionEvidence(owner, entry.Value, standing)
 	if err != nil && standing == standingRetired {
-		return nil, nil
+		return nil, held, nil
 	}
-	return values, err
+	return values, held, err
 }
 
 // versionEvidence screens one version. Jar entries are protected one by one and
@@ -217,7 +214,10 @@ func (s *repository) restoreDurableEvidence(ctx context.Context) error {
 				continue
 			}
 			owner := identityOf(row)
-			values, err := s.storedEvidence(owner, version.ID, standingOf(row, version, false))
+			values, held, err := s.storedEvidence(owner, version.ID, standingOf(row, version, false))
+			if !held {
+				continue
+			}
 			if err != nil {
 				slog.WarnContext(ctx, "managed secret cannot be screened for", "secret_id", row.ID, "error", err)
 				continue
