@@ -22,7 +22,7 @@ import (
 func TestSQLDecisionResolverRollsBackEveryWrite(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, database, "child-1", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, database, "child-1", "parent-1")
 	_, err := database.ExecContext(t.Context(), `
 		INSERT INTO worker_jobs(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
 		VALUES (?, ?, ?, ?, 'implementer', 'held', 'fixture', 'fixture', ?)`,
@@ -70,7 +70,7 @@ func TestSQLDecisionResolverRollsBackEveryWrite(t *testing.T) {
 func TestSQLDecisionResolverRequeuesSameWorkerWithBranchContinuity(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, database, "child-1", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, database, "child-1", "parent-1")
 
 	queue := NewSQLServices(database, 1).Queue
 	store := queue.store

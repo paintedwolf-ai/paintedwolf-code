@@ -137,7 +137,7 @@ func TestSQLQueueDecisionSuspendsWithoutTerminalResult(t *testing.T) {
 	})
 	testutil.FailErr(t, "claim worker", err)
 
-	testdbseed.InsertSession(t, database, "child-1", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, database, "child-1", "parent-1")
 	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET child_session_id = ? WHERE id = ?`, "child-1", id)
 	testutil.FailErr(t, "bind child", err)
 	testdbseed.InsertWorkerRound(t, database, id)
