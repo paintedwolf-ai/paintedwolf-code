@@ -40,7 +40,7 @@ func EmbeddedRegions(ctx context.Context, host string, tree *gotreesitter.Tree) 
 	if host != "html" && host != "vue" || tree == nil || tree.RootNode() == nil {
 		return nil
 	}
-	w := regionWalk{treeWalk: newTreeWalk(ctx, host, tree), vue: host == "vue"}
+	w := regionWalk{walk: newTreeWalk(ctx, host, tree), vue: host == "vue"}
 	w.visit(tree.RootNode(), false)
 	setup, handler := false, "javascript"
 	for _, r := range w.out {
@@ -61,9 +61,9 @@ func EmbeddedRegions(ctx context.Context, host string, tree *gotreesitter.Tree) 
 }
 
 type regionWalk struct {
-	*treeWalk
-	vue bool
-	out []EmbeddedRegion
+	walk *treeWalk
+	vue  bool
+	out  []EmbeddedRegion
 	// parsed counts the regions a reader would parse.
 	parsed int
 }
@@ -72,34 +72,34 @@ func (w *regionWalk) visit(node *gotreesitter.Node, scoped bool) {
 	if node == nil || !node.IsNamed() || node.IsError() || node.IsMissing() || w.parsed > MaxEmbeddedRegions {
 		return
 	}
-	switch kind := node.Type(w.lang); kind {
+	switch kind := node.Type(w.walk.lang); kind {
 	case "script_element", "style_element":
 		w.element(node, kind == "script_element")
 		return
 	case "directive_attribute":
-		if text := node.Text(w.src); w.vue && (strings.HasPrefix(text, "@") || strings.HasPrefix(text, "v-on:")) {
+		if text := node.Text(w.walk.src); w.vue && (strings.HasPrefix(text, "@") || strings.HasPrefix(text, "v-on:")) {
 			w.add(EmbeddedRegion{Element: EmbedHandler, Language: "javascript", Scoped: scoped}, w.attributeValue(node))
 		}
 		return
 	default:
 	}
 	scoped = scoped || w.opensScope(node)
-	for child := range w.named(node) {
+	for child := range w.walk.named(node) {
 		w.visit(child, scoped)
 	}
 }
 
 // opensScope reports an element whose tag binds names for its subtree.
 func (w *regionWalk) opensScope(element *gotreesitter.Node) bool {
-	for tag := range w.named(element) {
-		if kind := tag.Type(w.lang); kind != "start_tag" && kind != "self_closing_tag" {
+	for tag := range w.walk.named(element) {
+		if kind := tag.Type(w.walk.lang); kind != "start_tag" && kind != "self_closing_tag" {
 			continue
 		}
-		for attr := range w.named(tag) {
-			if attr.Type(w.lang) != "directive_attribute" {
+		for attr := range w.walk.named(tag) {
+			if attr.Type(w.walk.lang) != "directive_attribute" {
 				continue
 			}
-			text := attr.Text(w.src)
+			text := attr.Text(w.walk.src)
 			if strings.HasPrefix(text, "v-slot") || strings.HasPrefix(text, "v-for") || strings.HasPrefix(text, "#") {
 				return true
 			}
@@ -109,8 +109,8 @@ func (w *regionWalk) opensScope(element *gotreesitter.Node) bool {
 }
 
 func (w *regionWalk) attributeValue(node *gotreesitter.Node) *gotreesitter.Node {
-	for child := range w.named(node) {
-		switch child.Type(w.lang) {
+	for child := range w.walk.named(node) {
+		switch child.Type(w.walk.lang) {
 		case "attribute_value":
 			return child
 		case "quoted_attribute_value":
@@ -124,12 +124,12 @@ func (w *regionWalk) attributeValue(node *gotreesitter.Node) *gotreesitter.Node 
 func (w *regionWalk) element(node *gotreesitter.Node, script bool) {
 	var raw *gotreesitter.Node
 	var attrs EmbedAttributes
-	for child := range w.named(node) {
-		switch child.Type(w.lang) {
+	for child := range w.walk.named(node) {
+		switch child.Type(w.walk.lang) {
 		case "start_tag":
-			for attr := range w.named(child) {
-				if kind := attr.Type(w.lang); kind == "attribute" || kind == "directive_attribute" {
-					attrs.Add(attr.Text(w.src))
+			for attr := range w.walk.named(child) {
+				if kind := attr.Type(w.walk.lang); kind == "attribute" || kind == "directive_attribute" {
+					attrs.Add(attr.Text(w.walk.src))
 				}
 			}
 		case "raw_text":
@@ -152,7 +152,7 @@ func (w *regionWalk) add(r EmbeddedRegion, code *gotreesitter.Node) {
 		return
 	}
 	r.Start, r.End = int(code.StartByte()), int(code.EndByte())
-	if r.End > len(w.src) || len(bytes.TrimSpace(w.src[r.Start:r.End])) == 0 {
+	if r.End > len(w.walk.src) || len(bytes.TrimSpace(w.walk.src[r.Start:r.End])) == 0 {
 		return
 	}
 	at := code.StartPoint()

@@ -103,7 +103,7 @@ func discoverFilesFromRoot(
 		if errors.Is(err, os.ErrPermission) {
 			reason = "permission_denied"
 		}
-		return nil, []DeclarationFileError{{Path: startRel, Error: err.Error()}}, true, []string{reason}, false, nil
+		return nil, []DeclarationFileError{{Path: startRel, State: DeclarationStateError, Error: failureText(err)}}, true, []string{reason}, false, nil
 	}
 	if !info.IsDir() {
 		if info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
@@ -149,7 +149,7 @@ func discoverFilesFromRoot(
 				reason = "permission_denied"
 			}
 			reasons = appendUniqueReason(reasons, reason)
-			discErrors = append(discErrors, DeclarationFileError{Path: dirRel, Error: openErr.Error()})
+			discErrors = append(discErrors, DeclarationFileError{Path: dirRel, State: DeclarationStateError, Error: failureText(openErr)})
 			continue
 		}
 		entries, readErr := dirFile.ReadDir(-1)
@@ -161,7 +161,7 @@ func discoverFilesFromRoot(
 				reason = "permission_denied"
 			}
 			reasons = appendUniqueReason(reasons, reason)
-			discErrors = append(discErrors, DeclarationFileError{Path: dirRel, Error: readErr.Error()})
+			discErrors = append(discErrors, DeclarationFileError{Path: dirRel, State: DeclarationStateError, Error: failureText(readErr)})
 			continue
 		}
 
@@ -212,7 +212,7 @@ func discoverFilesFromRoot(
 					reason = "permission_denied"
 				}
 				reasons = appendUniqueReason(reasons, reason)
-				discErrors = append(discErrors, DeclarationFileError{Path: childRel, Error: infoErr.Error()})
+				discErrors = append(discErrors, DeclarationFileError{Path: childRel, State: DeclarationStateError, Error: failureText(infoErr)})
 				continue
 			}
 			if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {

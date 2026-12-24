@@ -147,7 +147,7 @@ func newDeclManager(storeDir string, pinnedChanged *atomic.Int64, settles *atomi
 			if hook := onStamp.Load(); hook != nil {
 				(*hook)()
 			}
-			st := fileStampOf(info)
+			st := declindex.FileStampOf(info)
 			if ts := pinnedChanged.Load(); ts != 0 {
 				st.Changed = ts
 			}

@@ -66,7 +66,7 @@ var scopeContainerKinds = map[string]bool{
 }
 
 type callableWalk struct {
-	*treeWalk
+	walk   *treeWalk
 	scopes map[*gotreesitter.Node]string // names of the containers already read
 }
 
@@ -85,8 +85,8 @@ func extractCallableFacts(t *treeWalk, root *gotreesitter.Node, defs []Definitio
 	if !filekind.IsCallableLanguage(t.name) || root == nil {
 		return nil
 	}
-	w := callableWalk{treeWalk: t, scopes: map[*gotreesitter.Node]string{}}
-	nodes := w.bySpan(root)
+	w := callableWalk{walk: t, scopes: map[*gotreesitter.Node]string{}}
+	nodes := w.walk.bySpan(root)
 	var out []CallableFact
 	type spanKey struct {
 		start int
@@ -95,7 +95,7 @@ func extractCallableFacts(t *treeWalk, root *gotreesitter.Node, defs []Definitio
 	seen := make(map[spanKey]struct{})
 
 	for _, def := range defs {
-		if w.ended() {
+		if w.walk.ended() {
 			return nil
 		}
 		if !callableDefinitionKinds[def.Kind] || strings.TrimSpace(def.Name) == "" {
@@ -212,7 +212,7 @@ func (w callableWalk) fact(kind, name string, nameLine int, b callableBoundary) 
 // semantic decorators), any preceding semantic attribute siblings, and the
 // unambiguous byte range [bodyStart, bodyEnd) of its callable body.
 func (w callableWalk) boundary(node *gotreesitter.Node) (callableBoundary, bool) {
-	lang := w.lang
+	lang := w.walk.lang
 	declNode := node
 	var prefixNodes []*gotreesitter.Node
 
@@ -227,21 +227,21 @@ func (w callableWalk) boundary(node *gotreesitter.Node) (callableBoundary, bool)
 		}
 	}
 	// Collect contiguous preceding Rust attribute_item siblings.
-	if w.name == "rust" {
+	if w.walk.name == "rust" {
 		prefixNodes = append(prefixNodes, w.precedingOfKinds(declNode, "attribute_item")...)
 	}
 
 	// Dart: function_signature / getter_signature / constructor_signature (or
 	// its wrapping method_signature inside a class_body) is paired with its
 	// immediately following sibling function_body.
-	if w.name == "dart" {
+	if w.walk.name == "dart" {
 		nt := node.Type(lang)
 		if nt == "function_signature" || nt == "getter_signature" || nt == "constructor_signature" {
 			sigNode := node
 			if p := node.Parent(); p != nil && p.Type(lang) == "method_signature" {
 				sigNode = p
 			}
-			body := w.nextNamed(sigNode)
+			body := w.walk.nextNamed(sigNode)
 			if body == nil || body.Type(lang) != "function_body" || body.HasError() {
 				return callableBoundary{}, false
 			}
@@ -257,7 +257,7 @@ func (w callableWalk) boundary(node *gotreesitter.Node) (callableBoundary, bool)
 		}
 	}
 
-	bodyStart, bodyEnd, ok := findBodySpan(w.treeWalk, node)
+	bodyStart, bodyEnd, ok := findBodySpan(w.walk, node)
 	if !ok {
 		return callableBoundary{}, false
 	}
@@ -272,11 +272,11 @@ func (w callableWalk) boundary(node *gotreesitter.Node) (callableBoundary, bool)
 
 func (w callableWalk) leadingDecorators(parent, decl *gotreesitter.Node) []*gotreesitter.Node {
 	var out []*gotreesitter.Node
-	for c := range w.named(parent) {
+	for c := range w.walk.named(parent) {
 		if c == decl {
 			break
 		}
-		if c.Type(w.lang) == "decorator" {
+		if c.Type(w.walk.lang) == "decorator" {
 			out = append(out, c)
 		}
 	}
@@ -285,8 +285,8 @@ func (w callableWalk) leadingDecorators(parent, decl *gotreesitter.Node) []*gotr
 
 func (w callableWalk) precedingOfKinds(decl *gotreesitter.Node, kinds ...string) []*gotreesitter.Node {
 	var out []*gotreesitter.Node
-	for sibling := range w.before(decl) {
-		if !slices.Contains(kinds, sibling.Type(w.lang)) {
+	for sibling := range w.walk.before(decl) {
+		if !slices.Contains(kinds, sibling.Type(w.walk.lang)) {
 			break
 		}
 		out = append(out, sibling)
@@ -298,9 +298,9 @@ func (w callableWalk) precedingOfKinds(decl *gotreesitter.Node, kinds ...string)
 // namedExpressions captures named expression-bodied callables such as
 // JS/TS/TSX variable- or field-bound arrow functions and Python named lambdas.
 func (w callableWalk) namedExpressions(root *gotreesitter.Node) []CallableFact {
-	lang, src := w.lang, w.src
+	lang, src := w.walk.lang, w.walk.src
 	var out []CallableFact
-	switch w.name {
+	switch w.walk.name {
 	case "javascript", "typescript", "tsx":
 		var walk func(n *gotreesitter.Node)
 		walk = func(n *gotreesitter.Node) {
@@ -319,7 +319,7 @@ func (w callableWalk) namedExpressions(root *gotreesitter.Node) []CallableFact {
 							if name != "" {
 								headerRoot := n
 								if nt == "variable_declarator" {
-									if p := n.Parent(); p != nil && (p.Type(lang) == "lexical_declaration" || p.Type(lang) == "variable_declaration") && len(w.firstNamed(p, 2)) == 1 {
+									if p := n.Parent(); p != nil && (p.Type(lang) == "lexical_declaration" || p.Type(lang) == "variable_declaration") && len(w.walk.firstNamed(p, 2)) == 1 {
 										headerRoot = p
 									}
 								}
@@ -341,7 +341,7 @@ func (w callableWalk) namedExpressions(root *gotreesitter.Node) []CallableFact {
 					}
 				}
 			}
-			for child := range w.named(n) {
+			for child := range w.walk.named(n) {
 				walk(child)
 			}
 		}
@@ -371,7 +371,7 @@ func (w callableWalk) namedExpressions(root *gotreesitter.Node) []CallableFact {
 					}
 				}
 			}
-			for child := range w.named(n) {
+			for child := range w.walk.named(n) {
 				walk(child)
 			}
 		}
@@ -466,7 +466,7 @@ func findBodySpan(w *treeWalk, node *gotreesitter.Node) (int, int, bool) {
 }
 
 func (w callableWalk) hashExcluding(declNode *gotreesitter.Node, prefixNodes []*gotreesitter.Node, exclStart, exclEnd int) string {
-	lang, src := w.lang, w.src
+	lang, src := w.walk.lang, w.walk.src
 	h := sha256.New()
 	count := 0
 	writeLeaf := func(n *gotreesitter.Node) {
@@ -508,7 +508,7 @@ func (w callableWalk) hashExcluding(declNode *gotreesitter.Node, prefixNodes []*
 			writeLeaf(n)
 			return
 		}
-		for child := range w.children(n) {
+		for child := range w.walk.children(n) {
 			walk(child)
 		}
 	}
@@ -523,7 +523,7 @@ func (w callableWalk) hashExcluding(declNode *gotreesitter.Node, prefixNodes []*
 }
 
 func (w callableWalk) hashWithin(declNode *gotreesitter.Node, inclStart, inclEnd int) string {
-	lang, src := w.lang, w.src
+	lang, src := w.walk.lang, w.walk.src
 	h := sha256.New()
 	count := 0
 	var walk func(n *gotreesitter.Node)
@@ -549,7 +549,7 @@ func (w callableWalk) hashWithin(declNode *gotreesitter.Node, inclStart, inclEnd
 			}
 			return
 		}
-		for child := range w.children(n) {
+		for child := range w.walk.children(n) {
 			walk(child)
 		}
 	}
@@ -563,7 +563,7 @@ func (w callableWalk) hashWithin(declNode *gotreesitter.Node, inclStart, inclEnd
 func (w callableWalk) enclosingScope(node *gotreesitter.Node) string {
 	var parts []string
 	for curr := node.Parent(); curr != nil; curr = curr.Parent() {
-		if !scopeContainerKinds[curr.Type(w.lang)] {
+		if !scopeContainerKinds[curr.Type(w.walk.lang)] {
 			continue
 		}
 		name, known := w.scopes[curr]
@@ -582,7 +582,7 @@ func (w callableWalk) enclosingScope(node *gotreesitter.Node) string {
 }
 
 func (w callableWalk) containerName(node *gotreesitter.Node) string {
-	lang, src := w.lang, w.src
+	lang, src := w.walk.lang, w.walk.src
 	for _, field := range []string{"name", "type"} {
 		if c := node.ChildByFieldName(field, lang); c != nil {
 			if name := strings.TrimSpace(c.Text(src)); name != "" && !strings.ContainsAny(name, "\r\n") {
@@ -590,7 +590,7 @@ func (w callableWalk) containerName(node *gotreesitter.Node) string {
 			}
 		}
 	}
-	for c := range w.named(node) {
+	for c := range w.walk.named(node) {
 		switch c.Type(lang) {
 		case "identifier", "type_identifier", "simple_identifier", "constant", "namespace_identifier", "className", "moduleName":
 			if name := strings.TrimSpace(c.Text(src)); name != "" && !strings.ContainsAny(name, "\r\n") {

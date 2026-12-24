@@ -147,7 +147,7 @@ func TestMultiLanguageCompleteDeclarationInventory(t *testing.T) {
 		t.Fatalf("draft leaked to other session: %+v", otherSession.Rows)
 	}
 
-	// Verify partial parse error does NOT certify completeness.
+	// A file with a syntax error keeps what was recognised and is not complete.
 	writeDeclFixture(t, rootDir, "lang/broken.go", "package lang\n\nfunc BeforeError() {}\nfunc (\n")
 	brokenRes, err := cat.Trees.EnumerateDeclarations(ctx, sourcecatalog.DeclarationQuery{
 		ProjectID: "proj-a07",
@@ -158,10 +158,10 @@ func TestMultiLanguageCompleteDeclarationInventory(t *testing.T) {
 	if !brokenRes.Incomplete || brokenRes.FilesErrored != 1 {
 		t.Fatalf("broken syntax should be incomplete with 1 errored file, got incomplete=%v errored=%d", brokenRes.Incomplete, brokenRes.FilesErrored)
 	}
-	for _, r := range brokenRes.Rows {
-		if r.Path == "lang/broken.go" {
-			t.Fatalf("partial declarations from broken file must not be persisted: %+v", r)
-		}
+	if !slices.ContainsFunc(brokenRes.Rows, func(r declindex.DeclarationRow) bool {
+		return r.Path == "lang/broken.go" && r.Name == "BeforeError"
+	}) || brokenRes.Errors[0].State != declindex.DeclarationStatePartial {
+		t.Fatalf("the declaration before the syntax error is missing or unmarked: %+v", brokenRes.Errors)
 	}
 
 	// Clean up broken file and verify parser-version upgrade discards stale rows cleanly.
@@ -241,7 +241,7 @@ func TestDefaultDeclarationExtractorConcurrentSafe(t *testing.T) {
 			for i := range 20 {
 				s := samples[(id+i)%len(samples)]
 				got := ext.ExtractDeclarations(ctx, s.path, []byte(s.body))
-				if got.Err != nil || got.Partial || !got.Supported || len(got.Declarations) == 0 || got.Declarations[0].Name != s.want {
+				if got.Err != nil || !got.Supported || len(got.Declarations) == 0 || got.Declarations[0].Name != s.want {
 					t.Errorf("worker %d sample %s: got %+v", id, s.path, got)
 					return
 				}
@@ -256,7 +256,7 @@ func TestDefaultDeclarationExtractorConcurrentSafe(t *testing.T) {
 func TestExtractorKeepsRecognizedDeclarationsOfABrokenFile(t *testing.T) {
 	got := DefaultDeclarationExtractor().ExtractDeclarations(t.Context(), "a.go",
 		[]byte("package p\n\nfunc Before() {}\n\nfunc Broken() {\n\tx := = 1\n}\n"))
-	if !got.Supported || !got.Partial || !got.SyntaxError || got.Err == nil {
+	if !got.Supported || !got.SyntaxError || got.Err == nil {
 		t.Fatalf("extraction = %+v, want a syntax error", got)
 	}
 	names := make([]string, len(got.Declarations))
