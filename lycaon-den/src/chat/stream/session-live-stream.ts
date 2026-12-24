@@ -1,5 +1,5 @@
 import type { LycaonClient } from "../../api/client.ts";
-import { parseSSEBuffer } from "../../api/events-sse.ts";
+import { readSSE } from "../../api/events-sse.ts";
 import { requireSuccessfulResponse } from "../../api/http.ts";
 import type { ReconnectBackoff } from "../../api/reconnect-backoff.ts";
 import type { Message, PromptStreamChunk } from "../../api/types.ts";
@@ -97,51 +97,22 @@ async function readSessionLiveStream(opts: LiveStreamFollow): Promise<boolean> {
     throw error;
   }
   if (!res.body) return false;
-  if (signal.aborted) {
-    try {
-      await res.body.cancel();
-    } catch {
-      /* ignore */
-    }
-    return false;
-  }
-
-  const reader = res.body.getReader();
   const chunks = createLiveChunkBatch((chunk) => applyPaintedLiveChunk(appStore, target, chunk));
-  const cancelReader = () => {
-    chunks.cancel();
-    void reader.cancel(signal.reason).catch(() => undefined);
-  };
-  signal.addEventListener("abort", cancelReader, { once: true });
-  const decoder = new TextDecoder();
-  let buffer = "";
+  signal.addEventListener("abort", chunks.cancel, { once: true });
   try {
-    while (!signal.aborted) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const parsed = parseSSEBuffer(buffer);
-      buffer = parsed.rest;
-      for (const msg of parsed.messages) {
-        if (!msg.data) continue;
-        const chunk = parseLiveStreamChunk(msg.data);
-        if (!chunk) continue;
-        backoff.reset();
-        chunks.push(chunk);
-        if (chunk.done) return true;
-      }
+    for await (const { data } of readSSE(res.body, { signal })) {
+      const chunk = data ? parseLiveStreamChunk(data) : null;
+      if (!chunk) continue;
+      backoff.reset();
+      chunks.push(chunk);
+      if (chunk.done) return true;
     }
   } catch (error) {
     if (!signal.aborted) throw error;
   } finally {
     if (signal.aborted) chunks.cancel();
     else chunks.flush();
-    signal.removeEventListener("abort", cancelReader);
-    try {
-      await reader.cancel(signal.reason);
-    } catch {
-      /* ignore */
-    }
+    signal.removeEventListener("abort", chunks.cancel);
   }
   return false;
 }

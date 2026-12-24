@@ -56,22 +56,27 @@ function createSSEDecoder() {
   };
 }
 
-/** Every event of a response body. Leaving the loop cancels the body. */
+/** Every event of a response body. Leaving the loop or aborting `signal` cancels the body. */
 export async function* readSSE(
   body: ReadableStream<Uint8Array>,
-  onTraffic?: () => void,
+  { signal, onTraffic }: { signal?: AbortSignal; onTraffic?: () => void } = {},
 ): AsyncGenerator<ParsedSSEMessage> {
   const reader = body.getReader();
   const decoder = createSSEDecoder();
+  const cancel = () => void reader.cancel(signal?.reason).catch(() => undefined);
+  signal?.addEventListener("abort", cancel, { once: true });
+  if (signal?.aborted) cancel();
   try {
     while (true) {
       const { done, value } = await reader.read();
+      if (signal?.aborted) return;
       if (done) break;
       onTraffic?.();
       yield* decoder.read(value);
     }
     yield* decoder.end();
   } finally {
+    signal?.removeEventListener("abort", cancel);
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
@@ -121,7 +126,7 @@ export async function* readAuthenticatedSSE(
     });
     await requireSuccessfulResponse(res);
     if (!res.body) throw new Error("SSE response missing body");
-    yield* readSSE(res.body, armDeadline);
+    yield* readSSE(res.body, { onTraffic: armDeadline });
   } finally {
     clearTimeout(idleTimer);
     signal.removeEventListener("abort", abort);
