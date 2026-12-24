@@ -175,7 +175,7 @@ func TestDatabaseAssignmentRequiresVerifiedRootAuthority(t *testing.T) {
 	unread.jobErr = errors.New("worker store busy")
 	s := New(&unread)
 	s.BindDatabaseWorkers(&unread)
-	if _, err := s.databaseAssignment(t.Context(), &worker); !errors.Is(err, unread.jobErr) {
+	if _, err := s.databaseAssignment(t.Context(), &worker, ""); !errors.Is(err, unread.jobErr) {
 		t.Fatal("unread assignment reported as missing", err)
 	}
 }
