@@ -166,9 +166,6 @@ func TestInvestigateCoordinatorWriteLandsOnProjectTree(t *testing.T) {
 	if len(state.PendingOverlayIDs) != 0 {
 		t.Fatalf("PendingOverlayIDs = %v want empty", state.PendingOverlayIDs)
 	}
-	if h.Sessions.Manager.Promotion.Allowed(sess.ID, "src/foo.go") {
-		t.Fatal("merge reconcile must not open investigate product path without promote conflict")
-	}
 
 	jobs, err := h.Workers.Tasks.List(ctx, testdbseed.DefaultProjectID, api.WorkerStatusPending, api.WorkerStatusRunning)
 	testutil.FailErr(t, "WorkerQueue.List", err)

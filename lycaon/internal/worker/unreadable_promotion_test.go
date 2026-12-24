@@ -116,7 +116,7 @@ func workerWrites(content string) func(*testing.T, *layeredfs.Core) {
 type sharedFileResult struct {
 	file    string
 	jobID   string
-	queue   *SQLQueue
+	tasks   *TaskReads
 	service *MergeService
 }
 
@@ -128,7 +128,7 @@ func newSharedFileResult(t *testing.T, seed func(*testing.T, string), work func(
 	sqlDB := testdbfixture.Open(t, "store.db")
 	services := NewSQLServices(sqlDB, 8)
 	primary := t.TempDir()
-	out := &sharedFileResult{file: filepath.Join(primary, sharedFile), queue: services.Queue}
+	out := &sharedFileResult{file: filepath.Join(primary, sharedFile), tasks: services.Tasks}
 	testdbseed.InsertSessionWithRoot(t, sqlDB, "parent", testdbseed.DefaultProjectID, primary)
 	seed(t, out.file)
 
@@ -152,7 +152,7 @@ func newSharedFileResult(t *testing.T, seed func(*testing.T, string), work func(
 		testutil.FailErr(t, "write branch file", os.WriteFile(filepath.Join(overlay, sharedFile), body, 0o644))
 	}
 
-	store := openRecoveryCheckpointStore(t)
+	store := openRecoveryCheckpointStore(t, services.Queue.Branches)
 	publisher, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
 		WorkerID: jobID, TaskID: jobID, ProjectID: testdbseed.DefaultProjectID, SourceGeneration: "gen-1", Core: core, Store: store,
 	})
@@ -164,7 +164,7 @@ func newSharedFileResult(t *testing.T, seed func(*testing.T, string), work func(
 	testutil.FailErr(t, "bind workspace", err)
 	testutil.FailErr(t, "mark pending", services.Promotions.SetMergeStatus(ctx, jobID, api.WorkerMergeStatusPending))
 	drift(t, out.file)
-	out.service = &MergeService{Queue: services.Queue, Branches: services.Queue.Branches, Store: services.Promotions, DataDir: t.TempDir()}
+	out.service = &MergeService{Queue: services.Tasks, Branches: services.Queue.Branches, Store: services.Promotions, DataDir: t.TempDir()}
 	return out
 }
 
@@ -226,7 +226,7 @@ func TestConflictWithoutEveryVersionIsNeverMergedByItself(t *testing.T) {
 					t.Error("took a link's target for the file")
 				}
 			}
-			if task, ok := r.queue.Get(r.jobID); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+			if task, ok := r.tasks.Get(r.jobID); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 				t.Errorf("result no longer waits for a choice: %+v", task)
 			}
 			after, err := os.Lstat(r.file)
@@ -302,7 +302,7 @@ func TestKeepingTheWorkersVersionCanDeleteTheFile(t *testing.T) {
 // Each side that was not read or is too large is named as such, and none is shown
 // as if it were an empty file.
 func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
-	store := openRecoveryCheckpointStore(t)
+	store := openRecoveryCheckpointStore(t, NewSQLServices(testdbfixture.Open(t, "store.db"), 1).Queue.Branches)
 	blob := func(content string) string {
 		sha, _, err := store.WriteBlobBytes([]byte(content))
 		testutil.FailErr(t, "store version", err)

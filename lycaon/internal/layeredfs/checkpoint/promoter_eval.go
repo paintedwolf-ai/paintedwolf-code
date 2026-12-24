@@ -219,7 +219,7 @@ func (pr *Promoter) evaluateRegular(
 		conflict.Hunks = merge.Hunks
 		return PlannedChange{}, conflict, false, nil
 	}
-	if !base.Exists && target.Exists && (entry.Final.Mode == 0 || cur.Mode.Perm() == entry.Final.Mode.Perm()) && len(entry.Final.Xattrs) == 0 {
+	if !base.Exists && target.Exists && merge.Result.Equal(target) && (entry.Final.Mode == 0 || cur.Mode.Perm() == entry.Final.Mode.Perm()) && len(entry.Final.Xattrs) == 0 {
 		return PlannedChange{Path: entry.Path, Action: ActionNoop}, nil, false, nil
 	}
 	if entry.Final.HardLinkGroup != "" {

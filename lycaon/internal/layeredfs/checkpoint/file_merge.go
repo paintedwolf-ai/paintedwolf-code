@@ -103,7 +103,9 @@ func ResolveFile(base, target, worker FileVersion, replacements []LineReplacemen
 			hunk := merge.hunkOver(patch.baseStart, patch.baseEnd)
 			from, to = hunk.StartLine-1, hunk.EndLine
 		}
-		if slices.ContainsFunc(decided, func(by lineEdit) bool { return by.startIdx < to && from < by.endIdx }) {
+		// An empty file has no lines to compare: what replaces it decides all of it.
+		if len(decided) > 0 && len(merge.target) == 0 ||
+			slices.ContainsFunc(decided, func(by lineEdit) bool { return by.startIdx < to && from < by.endIdx }) {
 			continue
 		}
 		if patch.conflict {
