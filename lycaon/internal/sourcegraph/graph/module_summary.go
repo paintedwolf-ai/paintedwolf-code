@@ -167,6 +167,8 @@ func summaryContext(f File, layout sourceLayout) string {
 	parts := make([]string, 0, len(names)+4)
 	parts = append(parts, "summary-ctx/v1", f.Lang, layout.pythonRoot(f), strings.Join(layout.crateRoot(f), "/"))
 	parts = append(parts, names...)
+	parts = append(parts, "found by")
+	parts = append(parts, layout.moduleKeys(f)...)
 	return fingerprint(parts...)
 }
 

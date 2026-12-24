@@ -30,6 +30,9 @@ type sourceLayout struct {
 	// entries holds the file a crate starts from, for the marked directories.
 	entries map[layoutRoot]string
 	rows    *packageRows
+	// stubs holds the Python stub files. Those with a source file beside them
+	// are true.
+	stubs map[string]bool
 	// unread gives the reason why a manifest could not be used.
 	unread map[string]string
 }
@@ -37,12 +40,22 @@ type sourceLayout struct {
 func layoutOf(files []File) sourceLayout {
 	unread := map[string]string{}
 	rows := &packageRows{}
-	l := sourceLayout{marks: map[layoutRoot]bool{}, golang: newGoModules(rows, unread), web: newWebLayout(rows, unread), crates: newCrateLayout(rows, unread), dart: dartLayout{map[string]*dartPackage{}, unread}, entries: map[layoutRoot]string{}, rows: rows, unread: unread}
+	l := sourceLayout{marks: map[layoutRoot]bool{}, golang: newGoModules(rows, unread), web: newWebLayout(rows, unread), crates: newCrateLayout(rows, unread), dart: dartLayout{map[string]*dartPackage{}, unread}, entries: map[layoutRoot]string{}, rows: rows, stubs: map[string]bool{}, unread: unread}
 	for _, f := range files {
 		l.mark(f)
+		if isStub(f) {
+			l.stubs[f.Path] = false
+		}
+	}
+	for _, f := range files {
+		if _, described := l.stubs[f.Path+"i"]; described {
+			l.stubs[f.Path+"i"] = true
+		}
 	}
 	return l
 }
+
+func isStub(f File) bool { return f.Lang == "python" && path.Ext(f.Path) == ".pyi" }
 
 func (l sourceLayout) mark(f File) {
 	dir := path.Dir(f.Path)
@@ -68,6 +81,9 @@ func (l sourceLayout) mark(f File) {
 // name of its own.
 func markersAbove(f File, bindings bool) []string {
 	var out []string
+	if isStub(f) {
+		out = append(out, strings.TrimSuffix(f.Path, "i"))
+	}
 	for dir := path.Dir(f.Path); ; dir = path.Dir(dir) {
 		if dir == "." && f.Lang == "python" {
 			return out
@@ -132,10 +148,14 @@ func (l sourceLayout) moduleNames(f File) []string {
 	return []string{dotted(f, strings.TrimPrefix(f.Path, root+"/")), whole}
 }
 
-// moduleKeys lists the names that imports find a file by.
+// moduleKeys lists the names that imports find a file by. A program that runs
+// loads the source and never the stub beside it.
 func (l sourceLayout) moduleKeys(f File) []string {
 	if has(webLanguages, f.Lang) {
 		return []string{webModule(f)}
+	}
+	if l.stubs[f.Path] {
+		return nil
 	}
 	return l.moduleNames(f)
 }
