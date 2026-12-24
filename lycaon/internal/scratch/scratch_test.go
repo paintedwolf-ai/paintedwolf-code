@@ -109,7 +109,7 @@ func TestReclaimKeepsSessionsInUse(t *testing.T) {
 	testutil.FailErr(t, "write busy", os.WriteFile(filepath.Join(busy.Scratch, "live.txt"), []byte("x"), 0o600))
 
 	var released []string
-	kept, err := folders.Reclaim(t.Context(), func(id string) (func(), bool) {
+	kept, err := folders.Reclaim(t.Context(), scratch.WorkFiles, func(id string) (func(), bool) {
 		if id == "busy" {
 			return nil, false
 		}
@@ -132,7 +132,7 @@ func TestReclaimKeepsSessionsInUse(t *testing.T) {
 
 func TestInventoryCountsFilesNotFolders(t *testing.T) {
 	folders := scratch.New(t.TempDir())
-	present, bytes, err := folders.Inventory(t.Context())
+	present, bytes, err := folders.Inventory(t.Context(), scratch.WorkFiles)
 	testutil.FailErr(t, "inventory before any folder", err)
 	if present || bytes != 0 {
 		t.Fatalf("missing root: present=%v bytes=%d", present, bytes)
@@ -140,14 +140,14 @@ func TestInventoryCountsFilesNotFolders(t *testing.T) {
 
 	dir, err := folders.Ensure("chat-1")
 	testutil.FailErr(t, "ensure", err)
-	present, _, err = folders.Inventory(t.Context())
+	present, _, err = folders.Inventory(t.Context(), scratch.WorkFiles)
 	testutil.FailErr(t, "inventory of empty folder", err)
 	if present {
 		t.Fatal("an empty folder reported content")
 	}
 
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(dir.Scratch, "out.txt"), []byte("hello"), 0o600))
-	present, bytes, err = folders.Inventory(t.Context())
+	present, bytes, err = folders.Inventory(t.Context(), scratch.WorkFiles)
 	testutil.FailErr(t, "inventory", err)
 	if !present || bytes != 5 {
 		t.Fatalf("inventory = present %v, %d bytes; want present, 5 bytes", present, bytes)

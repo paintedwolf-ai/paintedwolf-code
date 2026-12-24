@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/graphsql"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
@@ -55,13 +56,12 @@ type session struct {
 	// limited counts files the current statement's reads left out at the
 	// resource limit; unscoped marks such a read of a relation a path prefix
 	// does not narrow.
-	limited       int64
-	unscoped      bool
-	retired       map[string]bool
-	result        Result
-	module        *graphsql.Module
-	deadlineAfter sqlconn.After
-	release       func()
+	limited  int64
+	unscoped bool
+	retired  map[string]bool
+	result   Result
+	module   *graphsql.Module
+	release  func()
 }
 
 func privatePath(path string, readonly, create bool) (string, error) {
@@ -80,7 +80,7 @@ func privatePath(path string, readonly, create bool) (string, error) {
 		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 			return "", fail(Missing, "missing read-only workspace")
 		}
-		for _, suffix := range []string{"-journal", "-wal", "-shm"} {
+		for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
 			if _, err := os.Lstat(path + suffix); !errors.Is(err, os.ErrNotExist) {
 				return "", fail(Recovery, "workspace busy or recovery required")
 			}
@@ -219,9 +219,9 @@ CREATE TABLE howl_outbox(id TEXT NOT NULL PRIMARY KEY,payload TEXT NOT NULL);
 CREATE TABLE howl_commits(operation TEXT NOT NULL,ordinal INTEGER NOT NULL,generation INTEGER NOT NULL,partial INTEGER NOT NULL,binding TEXT NOT NULL,inputs TEXT NOT NULL,PRIMARY KEY(operation,ordinal));
 CREATE TABLE howl_objects(name TEXT COLLATE NOCASE NOT NULL PRIMARY KEY,kind TEXT NOT NULL,generation INTEGER NOT NULL,evidence TEXT NOT NULL);`
 
-const sessionSetup = `PRAGMA trusted_schema=OFF;PRAGMA temp_store=MEMORY;PRAGMA foreign_keys=ON;
- PRAGMA synchronous=FULL;PRAGMA cache_size=-2048;
- ATTACH DATABASE ':memory:' AS ` + schema.CatalogSchema + `; CREATE TEMP TABLE howl_metadata(type TEXT,name TEXT,tbl_name TEXT,rootpage INTEGER,sql TEXT); CREATE TEMP TABLE howl_objects(name TEXT COLLATE NOCASE PRIMARY KEY,kind TEXT,generation INTEGER,evidence TEXT);`
+var sessionSetup = fmt.Sprintf(`PRAGMA trusted_schema=OFF;PRAGMA temp_store=MEMORY;PRAGMA foreign_keys=ON;
+ PRAGMA synchronous=FULL;PRAGMA cache_size=-%d;
+ ATTACH DATABASE ':memory:' AS %s; CREATE TEMP TABLE howl_metadata(type TEXT,name TEXT,tbl_name TEXT,rootpage INTEGER,sql TEXT); CREATE TEMP TABLE howl_objects(name TEXT COLLATE NOCASE PRIMARY KEY,kind TEXT,generation INTEGER,evidence TEXT);`, mainCacheBytes>>10, schema.CatalogSchema)
 
 func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 	if err := sqlconn.Limits(s.c); err != nil {

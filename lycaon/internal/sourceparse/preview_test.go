@@ -23,9 +23,10 @@ func TestVerifiedRenameRanges(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			original := maps.Clone(tc.files)
 			c, p := graph.NewCacheWithBudget(nil), New()
+			ctx, parses := countParses(t.Context())
 			s := graph.NewSourceWithBudget(c, tc.files, p, nil)
 			defer s.Close()
-			r, err := s.Load(t.Context(), []string{"definitions"})
+			r, err := s.Load(ctx, []string{"definitions"})
 			testutil.FailErr(t, "list definitions", err)
 			var id string
 			for _, row := range r.Tables["definitions"] {
@@ -37,7 +38,7 @@ func TestVerifiedRenameRanges(t *testing.T) {
 				t.Fatalf("missing target: %v", r.Tables["definitions"])
 			}
 			in := relation.Intent{PlanID: "plan", OperationID: "op", RootID: "fixture", SnapshotID: "view", Rename: &relation.Rename{DefinitionID: id, NewName: tc.next}}
-			proposal, err := s.Preview(t.Context(), in)
+			proposal, err := s.Preview(ctx, in)
 			testutil.FailErr(t, "rename preview", err)
 			if len(proposal.Digest) != 64 || len(proposal.Hunks) != 2 || proposal.Reason != "" {
 				t.Fatalf("missing preview: %+v", proposal)
@@ -58,13 +59,13 @@ func TestVerifiedRenameRanges(t *testing.T) {
 					t.Fatalf("unexpected edits: %v, want %v", seen, expected)
 				}
 			}
-			again, err := s.Preview(t.Context(), in)
+			again, err := s.Preview(ctx, in)
 			testutil.FailErr(t, "repeated preview", err)
-			if !reflect.DeepEqual(proposal, again) || !maps.Equal(tc.files, original) || int(p.ParseCount()) != 2*len(tc.files) {
-				t.Fatalf("preview not repeatable or escaped overlay: %+v (%d parses)", again, p.ParseCount())
+			if !reflect.DeepEqual(proposal, again) || !maps.Equal(tc.files, original) || int(parses.Load()) != 2*len(tc.files) {
+				t.Fatalf("preview not repeatable or escaped overlay: %+v (%d parses)", again, parses.Load())
 			}
 			in.SnapshotID = "stale"
-			refused, err := s.Preview(t.Context(), in)
+			refused, err := s.Preview(ctx, in)
 			testutil.FailErr(t, "stale preview", err)
 			if refused.Reason == "" || len(refused.Hunks) > 0 {
 				t.Fatalf("accepted stale edit: %+v", refused)

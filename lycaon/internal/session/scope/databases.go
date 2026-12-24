@@ -32,13 +32,9 @@ func (m *Service) BindDatabases(ctx context.Context, folders *scratch.Folders, b
 		if sess == nil || sess.ProjectID == "" {
 			return nil
 		}
-		ns, err := workspace.RestoreDirectory(ctx, dir, sess.ProjectID, name)
-		if err != nil {
-			// Isolate damage to this session. Other chats must still open.
-			m.databaseViews.blocked.Store(name, true)
-		} else if ns != "" {
-			r.RestoreDatabaseNamespace(sess.ProjectID, name, ns)
-		}
+		// A failure stays with this chat, and its next request reads again.
+		m.databaseViews.unread.Store(name, struct{}{})
+		_ = m.databaseViews.restore(ctx, r, sess.ProjectID, name, dir)
 		return nil
 	}, func(name string) (func(bool) error, error) {
 		return m.databaseViews.clear(context.WithoutCancel(ctx), name, r)
@@ -52,71 +48,72 @@ func (m *Service) BindDatabases(ctx context.Context, folders *scratch.Folders, b
 
 // DatabaseFrame shares the root session's spelling ledger. Workers have separate
 // saved investigations. A changed session or worktree cannot reuse a lease.
-func (m *Service) DatabaseFrame(ctx context.Context, sess *api.Session, profile string) *workspace.Frame {
+// A nil frame without an error means this actor has no databases.
+func (m *Service) DatabaseFrame(ctx context.Context, sess *api.Session, profile string) (*workspace.Frame, error) {
 	return m.databaseFrame(ctx, sess, profile, nil)
 }
 
 // InvestigationFrame permits a reviewed transfer on exactly the selected
 // attempt. The ordinary execution and prompt paths exclude settled jobs.
-func (m *Service) InvestigationFrame(ctx context.Context, sess *api.Session, profile string, task *api.WorkerTask) *workspace.Frame {
+func (m *Service) InvestigationFrame(ctx context.Context, sess *api.Session, profile string, task *api.WorkerTask) (*workspace.Frame, error) {
 	return m.databaseFrame(ctx, sess, profile, task)
 }
 
 // Project prompt capabilities through the same actor used to capture the
 // frame. The caller may be a parent session or an earlier queued kick.
-func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile string, task *api.WorkerTask) *workspace.Frame {
+func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile string, task *api.WorkerTask) (*workspace.Frame, error) {
 	if m == nil || m.databases == nil || sess == nil || sess.ID == "" || sess.ProjectID == "" {
-		return nil
+		return nil, nil
 	}
 	actor := sess.ID
 	if profile == "" {
 		profile = toolprofiles.DefaultToolProfileID
 	}
-	assignment, ok := m.databaseAssignment(ctx, sess)
-	if !ok {
-		return nil
+	assignment, ok, err := m.databaseAssignment(ctx, sess)
+	if err != nil || !ok {
+		return nil, err
 	}
 	if task != nil {
 		if task.ID == "" || task.ID != assignment.id || int64(task.Attempt) != assignment.attempt || task.Status != assignment.status || assignment.mode == api.SessionModeAsk {
-			return nil
+			return nil, nil
 		}
 	} else if assignment.status == api.WorkerStatusComplete {
-		return nil
+		return nil, nil
 	}
 	ctx = assignment.bind(ctx, actor, profile)
 	return m.captureDatabaseFrame(ctx, sess, profile, assignment)
 }
 
-func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, profile string, assignment databaseAssignment) *workspace.Frame {
+func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, profile string, assignment databaseAssignment) (*workspace.Frame, error) {
 	r, ok := m.projects.(*project.SQLRegistry)
 	if !ok || r == nil {
-		return nil
+		return nil, nil
 	}
 	actor, owner := sess.ID, assignment.owner
 	policy, visible, writable := m.databaseViews.boundary.DatabaseAuthority(ctx, actor, profile)
 	if !visible {
-		return nil
+		return nil, nil
 	}
 	person, agent, parent := sess.OwnerPersonID, sess.AgentType, sess.ParentSessionID
 	name, err := m.databases.SessionName(ctx, owner)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	dir, err := m.databases.DatabasePath(name)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	b, bound, err := m.bindingFor(ctx, owner)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	// Validate the Git binding before entering the short registry guard.
-	// Never run Git while holding an attachment or publication lock.
+	// Validate the Git binding first: the registry repeats its reading when a
+	// folder changes, and Git must run once.
 	var checkout map[string]string
 	if bound {
 		refs, err := m.Roots(ctx, sess)
 		if err != nil {
-			return nil
+			return nil, err
 		}
 		checkout = make(map[string]string, len(refs))
 		for _, ref := range refs {
@@ -127,15 +124,22 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 	if assignment.id != "" {
 		scope.Actor += fmt.Sprintf("/%q/%d", assignment.id, assignment.attempt)
 	}
-	// Registry callbacks serialize access. A captured frame may lose a
-	// physical checkout but never regain it or follow a different directory.
+	// A captured frame may lose a physical checkout but never regain it or
+	// follow a different directory. No lock is held while a folder is read.
+	var rootsMu sync.Mutex
 	roots := make(map[string]os.FileInfo)
 	reg := r.DatabaseRegistry(scope, func(ctx context.Context, p *project.Project) (project.DatabaseRootView, error) {
 		current, err := m.store.Get(ctx, actor)
-		if err != nil || current == nil || current.ProjectID != p.ID {
+		if err != nil {
+			return nil, err
+		}
+		if current == nil || current.ProjectID != p.ID {
 			return nil, workspace.ErrUnavailable
 		}
-		active, found := m.databaseAssignment(ctx, current)
+		active, found, err := m.databaseAssignment(ctx, current)
+		if err != nil {
+			return nil, err
+		}
 		if !found || active != assignment || current.ParentSessionID != parent {
 			return nil, workspace.ErrStale
 		}
@@ -144,7 +148,10 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 		}
 		ctx = active.bind(ctx, actor, profile)
 		now, ok, err := m.bindingFor(ctx, owner)
-		if err != nil || ok != bound || now != b {
+		if err != nil {
+			return nil, err
+		}
+		if ok != bound || now != b {
 			return nil, workspace.ErrStale
 		}
 		live, allowed, permit := m.databaseViews.boundary.DatabaseAuthority(ctx, actor, profile)
@@ -162,6 +169,8 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 					info = found
 				}
 			}
+			rootsMu.Lock()
+			defer rootsMu.Unlock()
 			if prior, seen := roots[root.ID]; seen && (prior == nil || info == nil || !os.SameFile(prior, info)) {
 				info = nil
 			}
@@ -170,15 +179,18 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 			return fmt.Sprintf("%q/%q/%q/%q", now.ID, path, active.mode, current.Posture), visible, !writable || active.mode == api.SessionModeAsk || active.status == api.WorkerStatusComplete
 		}, nil
 	})
+	if err := m.databaseViews.restore(ctx, r, sess.ProjectID, name, dir); err != nil {
+		return nil, err
+	}
 	d := m.databaseViews.get(owner, name, dir, m.databases)
 	if d == nil {
-		return nil
+		return nil, workspace.ErrUnavailable
 	}
 	f, err := d.Capture(ctx, reg, scope)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return f
+	return f, nil
 }
 
 type databaseViews struct {
@@ -187,7 +199,25 @@ type databaseViews struct {
 	mu       sync.Mutex
 	views    map[string]databaseView
 	closed   bool
-	blocked  sync.Map
+	blocked  sync.Map // chats whose databases are being cleared
+	unread   sync.Map // chats whose saved database name has not been read since the engine started
+}
+
+// restore reads the database name a chat saved before the engine started, until
+// one reading succeeds.
+func (v *databaseViews) restore(ctx context.Context, r *project.SQLRegistry, projectID, name, dir string) error {
+	if _, unread := v.unread.Load(name); !unread {
+		return nil
+	}
+	saved, err := workspace.RestoreDirectory(ctx, dir, projectID, name)
+	if err != nil {
+		return err
+	}
+	if saved != "" {
+		r.RestoreDatabaseNamespace(projectID, name, saved)
+	}
+	v.unread.Delete(name)
+	return nil
 }
 
 type databaseView struct {

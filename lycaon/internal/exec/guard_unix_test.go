@@ -211,14 +211,15 @@ func TestMemberReplacedBetweenScanAndSignalReceivesNoSignal(t *testing.T) {
 	testutil.FailErr(t, "start leader", cmd.Start())
 	testutil.FailErr(t, "onStarted", g.onStarted(cmd))
 
-	// During the pre-reap snapshot, the member PID was observed with an earlier
-	// start timestamp; before signal delivery it exited and bystander took its PID.
+	// During the pre-reap snapshot, the member PID was observed in the leader's
+	// session with an earlier start timestamp; before signal delivery it exited
+	// and bystander took its PID.
 	g.ops.sessionMembers = func(int) []int { return []int{bystander.Process.Pid} }
-	g.ops.incarnationOf = func(pid int) (osprocess.Incarnation, bool) {
-		if pid == bystander.Process.Pid {
-			return osprocess.Incarnation{PID: pid, Start: bystanderInc.Start - 1}, true
+	g.ops.inspectSessionMember = func(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
+		if pid == bystander.Process.Pid && sid == g.leader.PID {
+			return osprocess.Incarnation{PID: pid, Start: bystanderInc.Start - 1}, osprocess.SessionMemberVerified
 		}
-		return osprocess.IncarnationOf(pid)
+		return osprocess.InspectSessionMember(pid, sid)
 	}
 
 	testutil.FailErr(t, "guard wait", g.wait(cmd))
@@ -400,6 +401,8 @@ func startGuardedPTY(t *testing.T, child closeChild) (*ptySession, *unixGuard, o
 	raw, err := newRunGuard(ProcessPriorityNormal)
 	testutil.FailErr(t, "newRunGuard", err)
 	guard := raw.(*unixGuard)
+	// Member signals go through signalProcess, so a fault there covers them.
+	guard.ops.signalSessionMember = nil
 	cmd := exec.Command("/bin/sh", "-c", child.script)
 	main, err := startWithPTY(cmd, normalizeWinSize(WinSize{}))
 	testutil.FailErr(t, "start pty", err)
@@ -435,10 +438,9 @@ func startGuardedPTY(t *testing.T, child closeChild) (*ptySession, *unixGuard, o
 func unobservedExit(_ *testing.T, s *ptySession, g *unixGuard) func() {
 	snapshotted := make(chan struct{})
 	var once sync.Once
-	members := g.ops.sessionMembers
+	members := g.ops.sessionMembersChecked
 	g.ops.awaitExit = func(int) bool { return false }
-	g.ops.sessionMembers = func(pid int) []int {
-		// The waiter's snapshot holds the guard lock, so Close signals after it.
+	g.ops.sessionMembersChecked = func(pid int) ([]int, osprocess.SessionListingStatus) {
 		once.Do(func() { close(snapshotted) })
 		return members(pid)
 	}

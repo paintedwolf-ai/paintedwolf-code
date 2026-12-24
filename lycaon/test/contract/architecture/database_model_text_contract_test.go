@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -186,9 +187,10 @@ func loadDatabaseProducers(t *testing.T, module string) *databaseProducers {
 	}
 	// Facts owned by this path are those only database reject codes require.
 	codes := map[string]bool{}
+	declared := inv.declaredCodes()
 	for _, f := range inv.files {
 		if f.drivesEngine() {
-			for _, code := range rejectCodes(f.ast) {
+			for _, code := range rejectCodes(f.ast, declared) {
 				codes[code] = true
 			}
 		}
@@ -331,9 +333,36 @@ func fileStringConsts(f *ast.File) map[string]string {
 	return consts
 }
 
+// declaredCodes maps each code value the policycode package declares to its ID.
+func (inv *databaseProducers) declaredCodes() map[string]string {
+	out := map[string]string{}
+	pkg := reflect.TypeFor[policycode.Code]().PkgPath()
+	for _, f := range inv.files {
+		if f.pkg != pkg {
+			continue
+		}
+		ast.Inspect(f.ast, func(n ast.Node) bool {
+			spec, ok := n.(*ast.ValueSpec)
+			if !ok || len(spec.Values) != len(spec.Names) {
+				return true
+			}
+			for i, value := range spec.Values {
+				if lit, ok := value.(*ast.CompositeLit); ok && typeName(lit.Type) == "Code" && len(lit.Elts) > 0 {
+					if id, ok := stringLit(lit.Elts[0]); ok {
+						out[spec.Names[i].Name] = id
+					}
+				}
+			}
+			return true
+		})
+	}
+	return out
+}
+
 // rejectCodes lists the constant codes of reject literals in a file, resolving
-// package string constants and local string assignments to the Code field.
-func rejectCodes(f *ast.File) []string {
+// declared codes, package string constants and local assignments to the Code
+// field.
+func rejectCodes(f *ast.File, declared map[string]string) []string {
 	consts := fileStringConsts(f)
 	resolve := func(e ast.Expr) (string, bool) {
 		if s, ok := stringLit(e); ok {
@@ -341,6 +370,10 @@ func rejectCodes(f *ast.File) []string {
 		}
 		if id, ok := ast.Unparen(e).(*ast.Ident); ok {
 			s, found := consts[id.Name]
+			return s, found
+		}
+		if sel, ok := ast.Unparen(e).(*ast.SelectorExpr); ok && typeName(sel.X) == "policycode" {
+			s, found := declared[sel.Sel.Name]
 			return s, found
 		}
 		return "", false

@@ -42,12 +42,12 @@ func (m *Lifetime) SessionDirectories(ctx context.Context, sess *api.Session) (s
 
 // ReclaimScratch clears every idle session's scratch. A session with a turn in
 // flight or a live process keeps its folder: both can still be writing to it.
-func (m *Lifetime) ReclaimScratch(ctx context.Context) error {
+func (m *Lifetime) ReclaimScratch(ctx context.Context, area scratch.Area) error {
 	if m == nil || m.scratch == nil {
 		return nil
 	}
 	var lookupErrors []error
-	_, err := m.scratch.Reclaim(ctx, func(name string) (func(), bool) {
+	_, err := m.scratch.Reclaim(ctx, area, func(name string) (func(), bool) {
 		id, found, err := m.scratch.SessionFor(ctx, name)
 		if errors.Is(err, scratch.ErrMigrationPending) {
 			return nil, false

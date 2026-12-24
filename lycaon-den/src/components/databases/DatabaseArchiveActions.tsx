@@ -1,5 +1,6 @@
 import { createSignal, onCleanup, Show, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
+import { SCHEMA_BOUNDS } from "../../api/schema-bounds.generated.ts";
 import type { DatabaseArchiveRequest, DatabaseArchiveResult, SessionDatabase } from "../../api/types.ts";
 import { base64FromBytes, bytesFromBase64 } from "../../files/documents/document-outbox.ts";
 import { pickNativeAttachmentFiles } from "../../platform/files/native-file-attachments.ts";
@@ -15,7 +16,8 @@ type ArchiveReview = { request: DatabaseArchiveRequest; result: DatabaseArchiveR
 export type ArchiveReviews = PendingRequests<ArchiveReview>;
 
 type Props = { pending: ArchiveReviews; projectId: string; client: LycaonClient; sessionId: string; row: SessionDatabase };
-const imageLimit = 8 * 1024 * 1024;
+// The wire bound counts base64 characters, four for every three bytes.
+const imageLimit = (SCHEMA_BOUNDS.DatabaseArchiveRequest.image.maxLength / 4) * 3;
 
 export function DatabaseArchiveActions(props: Props) {
   // Pin this mount's recipient. current() checks the live props at both
@@ -135,7 +137,6 @@ export function DatabaseArchiveActions(props: Props) {
       Files and recovery
     </DenButton>
     <Show when={open()}>
-      <p>SQLite files up to 8 MiB. Import accepts unchanged exports from this chat while their source roots remain accessible.</p>
       <Show when={!pending()}>
         <DenInput aria-label="Table to export" value={table()} disabled={busy()} onInput={(event) => setTable(event.currentTarget.value)} />
         <DenButton compact variant="secondary" disabled={busy() || !table()} onClick={() => void inspect("export")}>Review export</DenButton>
@@ -155,10 +156,7 @@ export function DatabaseArchiveActions(props: Props) {
       <Show when={pending()} keyed>{(item) => <>
         <p>{item.request.action} · {item.name} · generation {item.result.generation} · tables {item.result.tables.join(", ")}</p>
         <p>Inputs {item.result.sources.join(", ")} {item.result.source_generation ? `at generation ${item.result.source_generation}` : ""}</p>
-        <Show when={item.result.partial}><p>Coverage is incomplete.</p></Show>
         <Show when={item.request.action === "restore"}><p>Replace {item.result.replaced_rows} current rows with the saved checkpoint.</p></Show>
-        <Show when={item.request.action === "export"}><p>This static file may contain private project data and survives clearing the chat.</p></Show>
-        <Show when={item.request.action === "import"}><p>Create new tables only. Existing names block the copy.</p></Show>
         <DenButton variant="primary" disabled={busy()} onClick={() => void confirm(item)}>
           {uncertain() ? "Check transfer receipt" : `Approve ${item.request.action}`}
         </DenButton>

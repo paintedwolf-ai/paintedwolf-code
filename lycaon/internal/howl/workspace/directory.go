@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -243,6 +244,11 @@ func (d *Directory) pin(ctx context.Context, write bool) (func(), error) {
 			}
 			d.info = info
 		}
+		free, err := claimWrite(ctx, filepath.Join(d.dir, ledgerName))
+		if err != nil {
+			return nil, err
+		}
+		defer free()
 		if d.stored == nil {
 			db, err := privateDB(d.dir, "rwc")
 			if err != nil {
@@ -316,7 +322,7 @@ func (d *Directory) releaseLocked() {
 // Recovery and sidecar handling must never be implicit in a read operation.
 func checkLedger(dir string) error {
 	path := filepath.Join(dir, ledgerName)
-	for _, suffix := range []string{"-journal", "-wal", "-shm"} {
+	for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
 		if _, err := os.Lstat(path + suffix); !errors.Is(err, os.ErrNotExist) {
 			return ErrUnavailable
 		}

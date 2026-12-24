@@ -5,8 +5,8 @@
 # embedded_scripts: the grammar's documents carry inline scripts, so an
 #   outline that finds only markup also runs the regex definition pass.
 #
-# A name the grammar registry does not hold, a repeated name, or an entry
-# with no property is refused at load.
+# A name the grammar registry does not hold, a repeated name, an entry with no
+# support, or an unknown property is refused at load.
 grammars:
   - name: apex
     structural_navigation: true

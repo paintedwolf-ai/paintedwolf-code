@@ -12,17 +12,7 @@ var pythonYqFlags = []string{
 	"-S", "--tab", "-a", "-c", "-s", "-R", "--raw-output0", "--stream",
 }
 
-func (inv *invocation) pythonYq() bool {
-	if inv.spec.Name != "yq" {
-		return false
-	}
-	for _, key := range pythonYqFlags {
-		if inv.flag(key) {
-			return true
-		}
-	}
-	return false
-}
+func (inv *invocation) pythonYq() bool { return pythonYqForm(inv.argv) }
 
 // runPythonYq is python yq: the jq program over each file's YAML documents,
 // printing jq's JSON unless -y asks for YAML. -i rewrites each file with

@@ -9,12 +9,11 @@ import (
 
 // DatabaseCommandAnchors binds publication to the original live turn. Permanent
 // ordinals survive a rewind, but their opening and command messages do not.
-func (s *Service) DatabaseCommandAnchors(ctx context.Context, session, actor string, from relation.Origin) []string {
-	if s == nil || s.transcriptStore == nil || session == "" || actor == "" || from.SessionID != session || from.Agent != actor ||
+func DatabaseCommandAnchors(ctx context.Context, transcript Transcript, session, actor string, from relation.Origin) []string {
+	if transcript == nil || session == "" || actor == "" || from.SessionID != session || from.Agent != actor ||
 		from.Turn < 1 || from.MessageID == "" || from.ToolCallID == "" {
 		return nil
 	}
-	transcript := s.transcriptStore
 	current, err := transcript.ReadSourceTurn(ctx, session, 0)
 	if err != nil || current.Number < from.Turn {
 		return nil

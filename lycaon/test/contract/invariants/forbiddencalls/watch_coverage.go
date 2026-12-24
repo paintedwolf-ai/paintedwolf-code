@@ -39,11 +39,15 @@ var watchCoverage = []invariants.Invariant{{
 				}
 			}
 		}
+		files := r.GoFiles(func(f *invariants.GoFile) bool {
+			return invariants.Production(f) && !isDoorTestSupport(f)
+		}, "internal", "cmd", "pkg", "config")
+		packages := map[string]bool{repochangePkg: true}
+		for _, f := range files {
+			packages[f.Pkg] = true
+		}
 		var funcs []*epochFunc
-		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config") {
-			if isDoorTestSupport(f) {
-				continue
-			}
+		for _, f := range files {
 			if pkg, ok := typedByRel[f.Rel]; ok {
 				if syntax := typedSyntaxByRel[f.Rel]; syntax != nil {
 					for _, decl := range syntax.Decls {
@@ -54,7 +58,9 @@ var watchCoverage = []invariants.Invariant{{
 					continue
 				}
 			}
-			f.Funcs(func(fn *ast.FuncDecl) { funcs = append(funcs, inspectFallbackEpochFunc(r, f, repochangePkg, fn)) })
+			f.Funcs(func(fn *ast.FuncDecl) {
+				funcs = append(funcs, inspectFallbackEpochFunc(r, f, repochangePkg, packages, fn))
+			})
 		}
 		violations, credentialGoverned := checkWatchCoverageFuncs(funcs, r.Exempt)
 		r.Expect(credentialGoverned, "production functions that read credential-stream epochs")
@@ -162,7 +168,7 @@ func inspectTypedEpochFunc(f *invariants.GoFile, info *types.Info, repochangePkg
 // inspectFallbackEpochFunc handles files excluded by host build constraints.
 // It resolves only direct package-qualified calls, same-package functions, and
 // calls through the enclosing method's own receiver identifier.
-func inspectFallbackEpochFunc(r *invariants.Run, f *invariants.GoFile, repochangePkg string, fn *ast.FuncDecl) *epochFunc {
+func inspectFallbackEpochFunc(r *invariants.Run, f *invariants.GoFile, repochangePkg string, packages map[string]bool, fn *ast.FuncDecl) *epochFunc {
 	recvIdent := ""
 	if fn.Recv != nil && len(fn.Recv.List) > 0 && len(fn.Recv.List[0].Names) > 0 {
 		recvIdent = fn.Recv.List[0].Names[0].Name
@@ -194,7 +200,8 @@ func inspectFallbackEpochFunc(r *invariants.Run, f *invariants.GoFile, repochang
 					out.calls = append(out.calls, epochCall{name: fun.Sel.Name, pkgPath: f.Pkg, selfReceiver: out.recvType})
 					return true
 				}
-				if _, imported := f.ImportPath(id.Name); !imported {
+				// Only graph members can delegate a coverage check.
+				if path, imported := f.ImportPath(id.Name); !imported || !packages[path] {
 					return true
 				}
 				obj, ok := r.Qualified(f, fun)

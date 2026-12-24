@@ -510,18 +510,18 @@ func (r *NativeEngineRuntime) nativeInvocationArgs(inv Invocation, tempGuestPath
 		return BuildArgv(inv)
 	}
 	return BuildBootstrapArgv(BootstrapConfig{
-		Mode:           inv.Mode,
-		Code:           inv.Code,
-		Script:         inv.Script,
-		Module:         inv.Module,
-		CLI:            inv.CLI,
-		ConsoleEntry:   inv.ConsoleEntry,
-		CWD:            resolveBootstrapCWD(r.workspaceMount, tempGuestPath, inv.CWD),
-		Args:           inv.Args,
-		PackagesMount:  DefaultGuestPackagesMount,
-		ScratchMount:   tempGuestPath,
-		ActivatePath:   GuestActivatePath,
-		HTTPBridgePath: inv.HTTPBridgePath,
+		Mode:              inv.Mode,
+		Code:              inv.Code,
+		Script:            inv.Script,
+		Module:            inv.Module,
+		CLI:               inv.CLI,
+		ConsoleEntry:      inv.ConsoleEntry,
+		CWD:               resolveBootstrapCWD(r.workspaceMount, tempGuestPath, inv.CWD),
+		Args:              inv.Args,
+		PackagesMount:     DefaultGuestPackagesMount,
+		ScratchMount:      tempGuestPath,
+		ActivatePath:      GuestActivatePath,
+		HTTPBridgePath:    inv.HTTPBridgePath,
 		DatabaseNamespace: inv.DatabaseNamespace,
 	})
 }

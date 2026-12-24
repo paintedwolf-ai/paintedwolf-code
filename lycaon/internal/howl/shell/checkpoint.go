@@ -44,7 +44,7 @@ func Restore(ctx context.Context, in Invocation, expectedGeneration int64) (Resu
 			return err
 		}
 		if expectedGeneration != s.store.generations["main"] {
-			return errors.New("stale restore request")
+			return fail(Stale, "stale restore request")
 		}
 		if err := s.store.acquireWriter(ctx); err != nil {
 			return err
@@ -99,7 +99,7 @@ func Restore(ctx context.Context, in Invocation, expectedGeneration int64) (Resu
 			return err
 		}
 		if len(w.Objects) == 0 {
-			return errors.New("no reversible checkpoint")
+			return fail(Missing, "no reversible checkpoint")
 		}
 		w.SQL = sqlText.String()
 		for _, name := range w.Objects {
@@ -175,7 +175,7 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 	}
 	for obj := range plan.Writes {
 		if obj.DB != "main" || obj.Name != admit.Fold(name) {
-			return errors.New("checkpoint would change dependent objects")
+			return fail(Unsupported, "checkpoint would change dependent objects")
 		}
 	}
 	if err := sqlconn.Authorize(s.store.c, plan.Check); err != nil {
