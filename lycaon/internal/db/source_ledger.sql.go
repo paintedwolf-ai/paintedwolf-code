@@ -1971,6 +1971,46 @@ func (q *Queries) ListSessionAuthoredFiles(ctx context.Context, arg ListSessionA
 	return items, nil
 }
 
+const listSourceAttributedPaths = `-- name: ListSourceAttributedPaths :many
+SELECT h.path FROM source_branch_heads h
+WHERE h.project_id = ? AND h.branch_id = ? AND h.root_id = ? AND h.state != 'absent'
+  AND (EXISTS (
+        SELECT 1 FROM source_line_attr a
+        WHERE a.project_id = h.project_id AND a.branch_id = h.branch_id AND a.file_id = h.file_id
+    ) OR EXISTS (SELECT 1 FROM source_version_text_states s WHERE s.version_id = h.version_id))
+ORDER BY h.path
+`
+
+type ListSourceAttributedPathsParams struct {
+	ProjectID string `json:"project_id"`
+	BranchID  string `json:"branch_id"`
+	RootID    string `json:"root_id"`
+}
+
+// Files whose present lines have a recorded author.
+func (q *Queries) ListSourceAttributedPaths(ctx context.Context, arg ListSourceAttributedPathsParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSourceAttributedPaths, arg.ProjectID, arg.BranchID, arg.RootID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		items = append(items, path)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSourceBlobGitOIDs = `-- name: ListSourceBlobGitOIDs :many
 WITH page AS (
     SELECT CAST(?1 AS TEXT) AS shas
@@ -4593,6 +4633,55 @@ func (q *Queries) ListSourceWalkTurns(ctx context.Context, arg ListSourceWalkTur
 			&i.Prompt,
 			&i.Ts,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStoredSourceVersions = `-- name: ListStoredSourceVersions :many
+WITH page AS (
+    SELECT CAST(?2 AS TEXT) AS versions
+), requested(id) AS (
+    SELECT CAST(entry.value AS TEXT) FROM page, json_each(page.versions) AS entry
+)
+SELECT v.id, v.root_id, v.path
+FROM requested
+CROSS JOIN source_versions v ON v.id = requested.id
+CROSS JOIN source_blob_objects object ON object.sha256 = v.content_sha256
+WHERE v.project_id = ?1 AND v.state = 'content' AND v.capture_state = 'stored'
+`
+
+type ListStoredSourceVersionsParams struct {
+	ProjectID string `json:"project_id"`
+	Versions  string `json:"versions"`
+}
+
+type ListStoredSourceVersionsRow struct {
+	ID     string `json:"id"`
+	RootID string `json:"root_id"`
+	Path   string `json:"path"`
+}
+
+// versions is a JSON array of version ids; one row per version whose bytes are stored.
+// The joins keep this order, so each version is found by its id and not by its project.
+func (q *Queries) ListStoredSourceVersions(ctx context.Context, arg ListStoredSourceVersionsParams) ([]ListStoredSourceVersionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listStoredSourceVersions, arg.ProjectID, arg.Versions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListStoredSourceVersionsRow
+	for rows.Next() {
+		var i ListStoredSourceVersionsRow
+		if err := rows.Scan(&i.ID, &i.RootID, &i.Path); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

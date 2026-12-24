@@ -569,6 +569,7 @@ func (t *table) request(encoded string, vals []vtab.Value) (recordrelations.Requ
 		}
 		req.Equal[cols[col].Name] = vals[i]
 	}
+	req.Columns = t.m.readCols[t.rel.object.Name]
 	if !plan.Limit {
 		return req, nil
 	}

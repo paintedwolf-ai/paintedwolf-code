@@ -388,3 +388,28 @@ func TestLimitReachesTheReaderOnlyForTheWholeCondition(t *testing.T) {
 		})
 	}
 }
+
+func TestReaderLearnsWhichColumnsAreRead(t *testing.T) {
+	rec := &recorded{calls: map[recordrelations.Name]int{}, reqs: map[recordrelations.Name][]recordrelations.Request{}}
+	m, c := openRecords(t, rec)
+	for _, tc := range []struct {
+		columns map[string]bool
+		reads   bool
+	}{
+		{nil, true},
+		{map[string]bool{"": true}, false},
+		{map[string]bool{"seq": true}, false},
+		{map[string]bool{"seq": true, "version_path": true}, true},
+	} {
+		rec.reqs[recordrelations.SourceChanges] = nil
+		m.Begin(t.Context())
+		m.SetReadColumns(map[string]map[string]bool{"source_changes": tc.columns})
+		_, err := drain(t.Context(), c, "SELECT count(*) FROM source_changes")
+		m.End()
+		testutil.FailErr(t, "count", err)
+		reqs := rec.reqs[recordrelations.SourceChanges]
+		if len(reqs) != 1 || reqs[0].Reads("version_path") != tc.reads {
+			t.Fatalf("columns %v reached the reader as %+v", tc.columns, reqs)
+		}
+	}
+}
