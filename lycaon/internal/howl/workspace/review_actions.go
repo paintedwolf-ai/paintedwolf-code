@@ -7,11 +7,11 @@ import "slices"
 func (s ReviewState) Actions() []ReviewAction {
 	switch s {
 	case ReviewReady:
-		return []ReviewAction{ActionInspect, ActionApply, ActionCancel}
+		return ReviewActionReadyValues()
 	case ReviewApplying, ReviewPartial:
-		return []ReviewAction{ActionReconcile}
+		return ReviewActionUnsettledValues()
 	case ReviewAwaitingApproval:
-		return []ReviewAction{ActionAuthorize, ActionDecline}
+		return ReviewActionAwaitingApprovalValues()
 	case ReviewPending, ReviewRefused, ReviewCanceled, ReviewApplied, ReviewFailed, ReviewAuthorized, ReviewDeclined:
 	}
 	return nil

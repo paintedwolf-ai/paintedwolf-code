@@ -40,14 +40,14 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	if reason.IsStopped() {
 		code = policycode.CommandDatabaseStopped
 	}
-	switch reason {
-	case shell.UnknownName:
+	switch {
+	case reason == shell.UnknownName:
 		code = policycode.CommandDatabaseNameUnknown
-	case shell.RecordsReadOnly:
+	case reason == shell.RecordsReadOnly:
 		target, _ := shell.RecordsWrite(err)
 		data["records_write_target"] = target
 		code = policycode.CommandRecordsReadOnly
-	case shell.RecordsFilterRequired:
+	case reason == shell.RecordsFilterRequired:
 		if missing, ok := shell.RecordsFilter(err); ok {
 			data["database_relation"] = string(missing.Relation)
 			data["records_required"] = missing.Column
@@ -56,7 +56,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			}
 		}
 		code = policycode.CommandRecordsFilterRequired
-	case shell.RecordsNotAvailable:
+	case reason == shell.RecordsNotAvailable:
 		if denied, ok := shell.RecordsDenied(err); ok {
 			if denied.Relation != "" {
 				data["database_relation"] = string(denied.Relation)
@@ -72,7 +72,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			}
 		}
 		code = policycode.CommandRecordsNotAvailable
-	case shell.RecordsCopyRefused:
+	case reason == shell.RecordsCopyRefused:
 		if copyErr, ok := shell.RecordsCopy(err); ok {
 			if len(copyErr.Relations) > 0 {
 				data["records_read"] = copyErr.Relations
@@ -82,7 +82,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			}
 		}
 		code = policycode.CommandRecordsCopyRefused
-	case shell.RecordsCoded:
+	case reason == shell.RecordsCoded:
 		if coded, ok := shell.RecordsCodedReject(err); ok {
 			code = coded.RejectCode()
 			for k, v := range coded.RejectData() {
@@ -124,7 +124,7 @@ func stoppedAt(data map[string]any, statement *shell.StatementError, reason shel
 		lost = append(lost, fmt.Sprintf("%s() = %d", f.Name, f.Value))
 	}
 	if len(lost) > 0 {
-		data["database_lost_functions"] = strings.Join(lost, ", ")
+		data["database_lost_functions"] = lost
 	}
 }
 

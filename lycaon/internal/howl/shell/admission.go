@@ -103,8 +103,7 @@ func (s *session) approve(ctx context.Context, w Write) error {
 	}
 	w.Digest = fmt.Sprintf("%x", sha256.Sum256(b))
 	err = s.store.in.AdmitWrite(ctx, w)
-	switch Kind(err) {
-	case Stale, Busy, Unreadable, BudgetExceeded, ReviewRequired:
+	if kind := Kind(err); kind.IsUndecided() || kind == Stale || kind == ReviewRequired {
 		// The authority was not confirmed or a person decides. No one denied
 		// this write.
 		return err

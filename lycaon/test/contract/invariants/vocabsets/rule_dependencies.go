@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"gopkg.in/yaml.v3"
@@ -84,6 +85,16 @@ func dependencyReads(r *invariants.Run) policyDependencies {
 						continue
 					}
 				}
+			}
+			// The host binds the words of a reason outside the core rule.
+			var host struct {
+				Reasons *oarcopy.ReasonTable `yaml:"x-paintedwolf-reasons"`
+			}
+			if err := yaml.Unmarshal(file.Bytes(), &host); err != nil {
+				return result, fmt.Errorf("%s: %w", rel, err)
+			}
+			for _, name := range host.Reasons.References() {
+				rule.Refs[name] = true
 			}
 			if len(rule.RequiresFacts) == 0 {
 				continue

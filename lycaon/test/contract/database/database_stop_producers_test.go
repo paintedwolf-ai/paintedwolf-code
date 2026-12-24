@@ -364,10 +364,10 @@ func TestRecordsFilterRequiredFacts(t *testing.T) {
 }
 
 func TestRecordsStopRecoveryTargetsAndPostCommitSafety(t *testing.T) {
-	if !shell.RecordsReadOnly.RecoverySafeAfterCommit() || !shell.RecordsFilterRequired.RecoverySafeAfterCommit() {
+	if !shell.RecordsReadOnly.IsRecoverySafe() || !shell.RecordsFilterRequired.IsRecoverySafe() {
 		t.Fatal("record stops must be recovery-safe after earlier commits")
 	}
-	if shell.ReadOnly.RecoverySafeAfterCommit() || shell.UnknownObject.RecoverySafeAfterCommit() {
+	if shell.ReadOnly.IsRecoverySafe() || shell.UnknownObject.IsRecoverySafe() {
 		t.Fatal("control failed: non-record stops must not be recovery-safe after earlier commits")
 	}
 	if rel, ok := shell.RecoveryTarget(shell.RecordsReadOnly, nil); !ok || rel != "" {

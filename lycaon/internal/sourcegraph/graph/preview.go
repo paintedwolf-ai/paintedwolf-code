@@ -152,6 +152,9 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 	if err := after.charge(ctx, after.live.editBytes()); err != nil {
 		return relation.Preview{}, err
 	}
+	if len(after.live.omissions) > 0 {
+		return refusal(relation.ReasonIncompleteRecheck)
+	}
 	checked := selectNodes(after.live)
 	if !q.preserved(checked) {
 		return refusal(relation.ReasonBindingChanged)

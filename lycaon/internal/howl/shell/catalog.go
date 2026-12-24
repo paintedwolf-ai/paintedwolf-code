@@ -87,11 +87,7 @@ func (s *workspaceStore) refresh(ctx context.Context, visible proof) error {
 // omitted reports an object the caller cannot use, which a listing leaves
 // out. A failure to find that out is never a shorter listing.
 func omitted(err error) bool {
-	switch Kind(err) {
-	case "", Unreadable, Busy, Recovery, BudgetExceeded, Interrupted:
-		return false
-	}
-	return true
+	return err != nil && !Kind(err).IsUndecided()
 }
 
 type dotAction struct {

@@ -103,14 +103,18 @@ func DatabasePath(p *ProgramPaths, value string) (string, bool) {
 	return raw, true
 }
 
-func DatabaseMention(p *ProgramPaths, argv []string) bool {
-	_, ok := DatabaseMentioned(p, argv)
-	return ok
+// DatabaseMentioned returns the first word of a program's argv that addresses
+// the namespace. A bare program name is looked up and is never a path, also
+// when the working directory is the database folder.
+func DatabaseMentioned(p *ProgramPaths, argv []string) (string, bool) {
+	if len(argv) > 0 && filepath.Base(argv[0]) == argv[0] {
+		argv = argv[1:]
+	}
+	return databaseWord(p, argv)
 }
 
-// DatabaseMentioned returns the first argv value that addresses the namespace.
-func DatabaseMentioned(p *ProgramPaths, argv []string) (string, bool) {
-	for _, word := range argv {
+func databaseWord(p *ProgramPaths, args []string) (string, bool) {
+	for _, word := range args {
 		if _, value, ok := strings.Cut(word, "="); ok && strings.HasPrefix(word, "-") && DatabaseAddress(p, value) {
 			return value, true
 		}

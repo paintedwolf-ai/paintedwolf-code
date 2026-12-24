@@ -34,7 +34,11 @@ func (p BoundPath) checkDatabaseLink(root *fseffect.ReadRoot) error {
 // independently of the managed namespace, including under unknown flags.
 func DeviceDatabaseOperand(paths *ProgramPaths, args []string) (string, bool) {
 	opts, err := shell.Parse(args)
-	if DatabaseAddress(paths, opts.Operand) || (err != nil && DatabaseMention(paths, args)) {
+	mentioned := DatabaseAddress(paths, opts.Operand)
+	if err != nil && !mentioned {
+		_, mentioned = databaseWord(paths, args)
+	}
+	if mentioned {
 		return "", false
 	}
 	return opts.Operand, true
