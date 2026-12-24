@@ -12,9 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceparse"
 )
 
-// DeclarationParserVersion identifies the current fileoutline + projectsource
-// declaration projection schema together with the stored facts of a file. Bumping this invalidates and rebuilds persisted
-// declaration rows cleanly.
+// DeclarationParserVersion identifies the outline, its projection to
+// declarations and the stored facts of a file. A new version rebuilds the rows.
 const DeclarationParserVersion = "fileoutline-v3+facts-" + graph.FactsVersion
 
 type fileOutlineDeclarationExtractor struct {
