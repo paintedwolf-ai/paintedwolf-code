@@ -1,20 +1,15 @@
 package llm
 
 import (
-	"bytes"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
-
-	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/config"
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/settingsfile"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
 
@@ -49,23 +44,17 @@ type ModelPolicy struct {
 
 // PolicyStore merges bundled, global, and project policies.
 type PolicyStore struct {
-	mu           sync.RWMutex
-	globalPath   string
-	bundled      ModelPolicy
-	global       *ModelPolicy
-	projectCache map[string]ModelPolicy
+	file    settingsfile.File[ModelPolicy]
+	bundled ModelPolicy
 }
 
-// NewPolicyStoreAt loads policy from an explicit global path.
+// NewPolicyStoreAt opens the global policy at an explicit path.
 func NewPolicyStoreAt(globalPath string) (*PolicyStore, error) {
-	s := &PolicyStore{
-		globalPath:   globalPath,
-		projectCache: make(map[string]ModelPolicy),
-	}
+	s := &PolicyStore{file: settingsfile.File[ModelPolicy]{Path: globalPath, Decode: decodePolicy}}
 	if err := s.reloadBundled(); err != nil {
 		return nil, err
 	}
-	if err := s.reloadGlobal(); err != nil {
+	if err := s.file.Check(); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -80,16 +69,14 @@ func NewPolicyStore() (*PolicyStore, error) {
 	return NewPolicyStoreAt(globalPath)
 }
 
-// decodePolicy parses one named policy layer.
-func decodePolicy(data []byte, label string) (ModelPolicy, error) {
-	var p ModelPolicy
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&p); err != nil {
-		return ModelPolicy{}, fmt.Errorf("parse model policy %s: %w", label, err)
+// decodePolicy parses one policy layer.
+func decodePolicy(data []byte) (ModelPolicy, error) {
+	p, err := settingsfile.Strict[ModelPolicy](data)
+	if err != nil {
+		return ModelPolicy{}, fmt.Errorf("parse model policy: %w", err)
 	}
 	if err := validatePolicyShape(p); err != nil {
-		return ModelPolicy{}, fmt.Errorf("validate model policy %s: %w", label, err)
+		return ModelPolicy{}, fmt.Errorf("validate model policy: %w", err)
 	}
 	return p, nil
 }
@@ -112,39 +99,16 @@ func validatePolicyShape(p ModelPolicy) error {
 	return nil
 }
 
-// loadPolicyOverlay reads a host overlay layer (global or project).
-func loadPolicyOverlay(path string) (ModelPolicy, error) {
-	data, err := os.ReadFile(path) // #nosec G304 -- user/project settings path
-	if err != nil {
-		return ModelPolicy{}, err
-	}
-	return decodePolicy(data, path)
-}
-
 func (s *PolicyStore) reloadBundled() error {
 	data, err := config.Read(config.ModelPolicy)
 	if err != nil {
 		return err
 	}
-	p, err := decodePolicy(data, config.ModelPolicy.String())
+	p, err := decodePolicy(data)
 	if err != nil {
 		return err
 	}
 	s.bundled = normalizePolicy(p)
-	return nil
-}
-
-func (s *PolicyStore) reloadGlobal() error {
-	p, err := loadPolicyOverlay(s.globalPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			s.global = nil
-			return nil
-		}
-		return err
-	}
-	n := normalizePolicy(p)
-	s.global = &n
 	return nil
 }
 
@@ -254,10 +218,6 @@ func SummarizerSharesCoordinatorWithLocalDefault(p ModelPolicy, model string) bo
 	return sum.ProviderID == coord.ProviderID
 }
 
-func projectModelPolicyPath(projectDir string) string {
-	return settingsoverlay.ProjectOverlayPath(policyProjectKey(projectDir), settingsoverlay.BasenameModelPolicy)
-}
-
 func policyProjectKey(projectDir string) string {
 	clean := filepath.Clean(projectDir)
 	if abs, err := filepath.Abs(clean); err == nil {
@@ -276,13 +236,7 @@ func (s *PolicyStore) Get(scope SettingsScope, projectDir string) (ModelPolicy, 
 	if scope == SettingsScopeProject && projectDir != "" {
 		return s.GetForProjectRoots([]string{projectDir})
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	p := cloneModelPolicy(s.bundled)
-	if s.global != nil {
-		p = mergePolicy(p, *s.global)
-	}
-	return p, nil
+	return s.GetForProjectRoots(nil)
 }
 
 // GetForProjectRoots merges project policies in primary-then-active order.
@@ -290,12 +244,11 @@ func (s *PolicyStore) GetForProjectRoots(projectDirs []string) (ModelPolicy, err
 	if err := settingsoverlay.CheckFormats(projectDirs); err != nil {
 		return ModelPolicy{}, err
 	}
-	s.mu.RLock()
-	p := cloneModelPolicy(s.bundled)
-	if s.global != nil {
-		p = mergePolicy(p, *s.global)
+	global, err := s.file.Read()
+	if err != nil {
+		return ModelPolicy{}, err
 	}
-	s.mu.RUnlock()
+	p := mergePolicy(cloneModelPolicy(s.bundled), global.Value)
 	seen := make(map[string]struct{}, len(projectDirs))
 	for _, projectDir := range projectDirs {
 		projectDir = strings.TrimSpace(projectDir)
@@ -307,55 +260,62 @@ func (s *PolicyStore) GetForProjectRoots(projectDirs []string) (ModelPolicy, err
 			continue
 		}
 		seen[key] = struct{}{}
-		cached, ok, err := s.projectPolicy(key)
+		project, err := projectPolicy(key).Read()
 		if err != nil {
 			return ModelPolicy{}, err
 		}
-		if ok {
-			p = mergePolicy(p, cached)
-		}
+		p = mergePolicy(p, project.Value)
 	}
 	return p, nil
 }
 
 // Overlay returns one stored layer without parent merging.
 func (s *PolicyStore) Overlay(scope SettingsScope, projectDir string) (ModelPolicy, error) {
-	if scope == SettingsScopeProject && projectDir != "" {
-		if err := settingsoverlay.CheckFormats([]string{projectDir}); err != nil {
-			return ModelPolicy{}, err
-		}
-		cached, ok, err := s.projectPolicy(projectDir)
-		if err != nil {
-			return ModelPolicy{}, err
-		}
-		if ok {
-			return cached, nil
-		}
-		return ModelPolicy{}, nil
+	file, err := s.layer(scope, projectDir)
+	if err != nil {
+		return ModelPolicy{}, err
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.global != nil {
-		return cloneModelPolicy(*s.global), nil
-	}
-	return ModelPolicy{}, nil
+	present, err := file.Read()
+	return present.Value, err
 }
 
-// projectPolicy loads the project overlay from disk into the cache.
-func (s *PolicyStore) projectPolicy(projectDir string) (ModelPolicy, bool, error) {
-	projectDir = policyProjectKey(projectDir)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	proj, err := loadPolicyOverlay(projectModelPolicyPath(projectDir))
-	if err != nil {
-		if os.IsNotExist(err) {
-			delete(s.projectCache, projectDir)
-			return ModelPolicy{}, false, nil
-		}
-		return ModelPolicy{}, false, err
+func (s *PolicyStore) layer(scope SettingsScope, projectDir string) (settingsfile.File[ModelPolicy], error) {
+	if scope != SettingsScopeProject || projectDir == "" {
+		return s.file, nil
 	}
-	s.projectCache[projectDir] = proj
-	return proj, true, nil
+	return projectPolicy(policyProjectKey(projectDir)), settingsoverlay.CheckFormats([]string{projectDir})
+}
+
+func projectPolicy(projectKey string) settingsfile.File[ModelPolicy] {
+	return settingsfile.File[ModelPolicy]{Path: settingsoverlay.ProjectOverlayPath(projectKey, settingsoverlay.BasenameModelPolicy), Decode: decodePolicy}
+}
+
+// Update changes one stored layer. A project layer that assigns nothing is
+// removed, so the project inherits.
+func (s *PolicyStore) Update(scope SettingsScope, projectDir string, change func(*ModelPolicy) error) error {
+	file, err := s.layer(scope, projectDir)
+	if err != nil {
+		return err
+	}
+	_, err = file.Update(func(present settingsfile.Content[ModelPolicy]) (*ModelPolicy, error) {
+		next := cloneModelPolicy(present.Value)
+		if err := change(&next); err != nil {
+			return nil, err
+		}
+		if err := validatePolicyShape(next); err != nil {
+			return nil, err
+		}
+		if scope == SettingsScopeProject && !policyHasContent(next) {
+			return nil, nil
+		}
+		return &next, nil
+	})
+	return err
+}
+
+// ListsVersion names the lists of a layer that a save replaces whole.
+func (p ModelPolicy) ListsVersion() (settingsfile.Version, error) {
+	return settingsfile.VersionOf([]any{p.AgentPool, p.ThinkingOverrides})
 }
 
 // ModelPolicyPatch: nil fields are not written.
@@ -364,6 +324,8 @@ type ModelPolicyPatch struct {
 	Coordinator       *ModelRef
 	Lite              *ModelRef
 	AgentPool         *AgentPool
+	// Lists names the lists an AgentPool or ThinkingOverrides replaces.
+	Lists settingsfile.Version
 }
 
 func (p ModelPolicyPatch) empty() bool {
@@ -385,71 +347,6 @@ func applyPolicyPatch(base ModelPolicy, patch ModelPolicyPatch) ModelPolicy {
 		out.AgentPool = *patch.AgentPool
 	}
 	return cloneModelPolicy(out)
-}
-
-// PutGlobal persists global user policy overlay fields.
-func (s *PolicyStore) PutGlobal(p ModelPolicy) error {
-	if err := validatePolicyShape(p); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p = normalizePolicy(p)
-	data, err := yaml.Marshal(p)
-	if err != nil {
-		return err
-	}
-	if err := replacePolicyFile(s.globalPath, data); err != nil {
-		return err
-	}
-	n := p
-	s.global = &n
-	return nil
-}
-
-// PutProject removes empty overlays so they inherit parent values.
-func (s *PolicyStore) PutProject(projectDir string, p ModelPolicy) error {
-	if err := validatePolicyShape(p); err != nil {
-		return err
-	}
-	if err := settingsoverlay.CheckFormats([]string{projectDir}); err != nil {
-		return err
-	}
-	projectDir = policyProjectKey(projectDir)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p = cloneModelPolicy(p)
-	path := projectModelPolicyPath(projectDir)
-	if !policyHasContent(p) {
-		delete(s.projectCache, projectDir)
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		return nil
-	}
-	dir := filepath.Join(projectDir, settingsoverlay.DirName())
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	data, err := yaml.Marshal(p)
-	if err != nil {
-		return err
-	}
-	if err := replacePolicyFile(path, data); err != nil {
-		return err
-	}
-	s.projectCache[projectDir] = p
-	return nil
-}
-
-func replacePolicyFile(path string, data []byte) error {
-	_, err := fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.PathLocation(path),
-		Source:   bytes.NewReader(data),
-		Mode:     privateConfigFileMode,
-		DirMode:  privateConfigDirMode,
-	})
-	return err
 }
 
 // SettingsScope identifies global vs project settings.

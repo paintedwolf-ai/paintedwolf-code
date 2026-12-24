@@ -14,8 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/settingsfile"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
-	"gopkg.in/yaml.v3"
 )
 
 // VerifyConfig is the project's declared verify command. Empty Test is
@@ -28,11 +28,11 @@ type VerifyConfig struct {
 // detectCache is the LLM proposal keyed by primary root; it is advisory and
 // lives in the host config dir, not the project tree.
 type VerifyStore struct {
-	mu           sync.RWMutex
-	global       *VerifyConfig
-	projectCache map[string]VerifyConfig
-	detectCache  map[string]VerifyDetectCandidate
-	detectPath   string
+	file settingsfile.File[VerifyConfig]
+
+	mu          sync.RWMutex
+	detectCache map[string]VerifyDetectCandidate
+	detectPath  string
 }
 
 // NewVerifyStore loads the optional global verify overlay and the detect-proposal cache.
@@ -48,87 +48,65 @@ func NewVerifyStore() (*VerifyStore, error) {
 	return NewVerifyStoreAt(path, detectPath)
 }
 
-// NewVerifyStoreAt loads the global verify overlay at globalPath and keeps the
+// NewVerifyStoreAt opens the global verify overlay at globalPath and keeps the
 // detect-proposal cache at detectPath.
 func NewVerifyStoreAt(globalPath, detectPath string) (*VerifyStore, error) {
 	s := &VerifyStore{
-		projectCache: make(map[string]VerifyConfig),
-		detectCache:  loadVerifyDetectCache(detectPath),
-		detectPath:   detectPath,
+		file:        settingsfile.File[VerifyConfig]{Path: globalPath, Decode: decodeVerify},
+		detectCache: loadVerifyDetectCache(detectPath),
+		detectPath:  detectPath,
 	}
-	if cfg, err := loadVerifyFile(globalPath); err == nil {
-		s.global = &cfg
-	} else if !os.IsNotExist(err) {
-		return nil, err
-	}
-	return s, nil
+	return s, s.file.Check()
 }
 
-// Get returns the effective verify config for scope (project overlays global).
-func (s *VerifyStore) Get(scope llm.SettingsScope, projectDir string) VerifyConfig {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	var cfg VerifyConfig
-	if s.global != nil {
-		cfg = *s.global
-	}
-	if scope == llm.SettingsScopeProject && projectDir != "" {
-		if cached, ok := s.projectCache[projectDir]; ok {
-			cfg = mergeVerifyConfig(cfg, cached)
-		} else if proj, ok, _ := readProjectFile(projectDir, settingsoverlay.BasenameVerify, loadVerifyFile); ok {
-			cfg = mergeVerifyConfig(cfg, proj)
-		}
-	}
-	return cfg
+// View returns the declared command and a project file that did not apply.
+func (s *VerifyStore) View(scope llm.SettingsScope, projectDir string) (VerifyConfig, []ProjectRejection, error) {
+	cfg, unread, err := s.view(scope, projectDir)
+	return cfg, rejections(unreadableProjectFile(settingsoverlay.BasenameVerify, unread)), err
 }
 
-// ProjectRejected reports a project verify.yaml the host could not apply; no
-// test command is declared while it stands.
-func (s *VerifyStore) ProjectRejected(projectDir string) []ProjectRejection {
-	s.mu.RLock()
-	_, cached := s.projectCache[projectDir]
-	s.mu.RUnlock()
-	if cached || projectDir == "" {
-		return nil
-	}
-	_, _, rejected := readProjectFile(projectDir, settingsoverlay.BasenameVerify, loadVerifyFile)
-	return rejections(rejected)
-}
-
-// VerifyTestCommand returns the project's declared test command, or "" if undeclared.
-// Satisfies the session gate's VerifyConfigResolver.
-func (s *VerifyStore) VerifyTestCommand(projectDir string) string {
-	if s == nil {
-		return ""
-	}
-	return s.Get(llm.SettingsScopeProject, projectDir).Test
-}
-
-// PutProject persists a project verify overlay at <overlay>/verify.yaml.
-func (s *VerifyStore) PutProject(projectDir string, cfg VerifyConfig) error {
-	if len(s.ProjectRejected(projectDir)) > 0 {
-		return ErrProjectSettingsNeedRepair
-	}
-	cfg = normalizeVerifyConfig(cfg)
-	data, err := yaml.Marshal(cfg)
+func (s *VerifyStore) view(scope llm.SettingsScope, projectDir string) (cfg VerifyConfig, unreadProject, err error) {
+	device, err := s.file.Read()
 	if err != nil {
-		return err
+		return VerifyConfig{}, nil, err
 	}
-	if err := writeSettingsFile(projectVerifyPath(projectDir), data); err != nil {
-		return err
+	if scope != llm.SettingsScopeProject || projectDir == "" {
+		return device.Value, nil, nil
 	}
-	s.mu.Lock()
-	s.projectCache[projectDir] = cfg
-	s.mu.Unlock()
-	return nil
+	project, err := projectVerify(projectDir).Read()
+	if err != nil {
+		return VerifyConfig{}, err, nil
+	}
+	if project.Value.Test != "" {
+		return project.Value, nil, nil
+	}
+	return device.Value, nil, nil
 }
 
-func mergeVerifyConfig(base, overlay VerifyConfig) VerifyConfig {
-	out := base
-	if strings.TrimSpace(overlay.Test) != "" {
-		out.Test = overlay.Test
+// VerifyTestCommand returns the project's declared test command, or "" if
+// undeclared. An error means a declaration may exist but cannot be read.
+func (s *VerifyStore) VerifyTestCommand(projectDir string) (string, error) {
+	if s == nil {
+		return "", nil
 	}
-	return normalizeVerifyConfig(out)
+	cfg, unread, err := s.view(llm.SettingsScopeProject, projectDir)
+	if err == nil {
+		err = unread
+	}
+	return cfg.Test, err
+}
+
+// UpdateProject changes a project's own verify command.
+func (s *VerifyStore) UpdateProject(projectDir string, change func(*VerifyConfig) error) error {
+	return updateProjectFile(projectVerify(projectDir), func(present *VerifyConfig) (bool, error) {
+		err := change(present)
+		*present = normalizeVerifyConfig(*present)
+		return true, err
+	})
+}
+
+func projectVerify(projectDir string) settingsfile.File[VerifyConfig] {
+	return projectFile(projectDir, settingsoverlay.BasenameVerify, decodeVerify)
 }
 
 func normalizeVerifyConfig(cfg VerifyConfig) VerifyConfig {
@@ -136,16 +114,9 @@ func normalizeVerifyConfig(cfg VerifyConfig) VerifyConfig {
 	return cfg
 }
 
-func loadVerifyFile(path string) (VerifyConfig, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return VerifyConfig{}, err
-	}
-	var cfg VerifyConfig
-	if err := decodeProjectFile(data, &cfg); err != nil {
-		return VerifyConfig{}, err
-	}
-	return normalizeVerifyConfig(cfg), nil
+func decodeVerify(data []byte) (VerifyConfig, error) {
+	cfg, err := settingsfile.Strict[VerifyConfig](data)
+	return normalizeVerifyConfig(cfg), err
 }
 
 func userVerifyPath() (string, error) {
@@ -154,10 +125,6 @@ func userVerifyPath() (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, settingsoverlay.BasenameVerify), nil
-}
-
-func projectVerifyPath(projectDir string) string {
-	return settingsoverlay.ProjectOverlayPath(projectDir, settingsoverlay.BasenameVerify)
 }
 
 // VerifyDetectCandidate is a proposal and its project-scoped presentation state.

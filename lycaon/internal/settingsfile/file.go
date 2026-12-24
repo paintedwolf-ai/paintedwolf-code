@@ -8,12 +8,16 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // Mode and DirMode keep device settings and project overlays private to the person.
@@ -34,11 +38,40 @@ type UnreadableError struct {
 func (e *UnreadableError) Error() string { return fmt.Sprintf("read settings %q: %v", e.Path, e.Err) }
 func (e *UnreadableError) Unwrap() error { return e.Err }
 
+// NoticeCode tells the person which kind of file to repair.
+func (e *UnreadableError) NoticeCode() wire.NoticeCode { return wire.NoticeCodeSettingsFileUnreadable }
+
 // Version identifies the content of a settings file.
 type Version string
 
 // Absent is the version of a file that does not exist.
 const Absent Version = "absent"
+
+// VersionOf identifies one part of a settings file, so a save that replaces a
+// whole list can name the list it started from.
+func VersionOf(part any) (Version, error) {
+	data, err := yaml.Marshal(part)
+	if err != nil {
+		return "", err
+	}
+	return versionOf(data), nil
+}
+
+// Strict refuses unknown keys. An empty file sets nothing.
+func Strict[T any](data []byte) (T, error) {
+	var value T
+	if err := config.DecodeYAML(data, &value); err != nil && !errors.Is(err, io.EOF) {
+		return value, err
+	}
+	return value, nil
+}
+
+// Lenient ignores unknown keys, for device files that always accepted them.
+func Lenient[T any](data []byte) (T, error) {
+	var value T
+	err := yaml.Unmarshal(data, &value)
+	return value, err
+}
 
 // Content is a settings file as it was read. Value is zero when the file is absent.
 type Content[T any] struct {
@@ -71,6 +104,12 @@ func (f File[T]) Read() (Content[T], error) {
 	return Content[T]{Value: value, Version: versionOf(data)}, nil
 }
 
+// Check reports whether the settings can be read.
+func (f File[T]) Check() error {
+	_, err := f.Read()
+	return err
+}
+
 // Save replaces the file only while it still has the version read, and returns
 // the content it left. A nil value removes the file.
 func (f File[T]) Save(read Version, value *T) (Content[T], error) {
@@ -93,6 +132,12 @@ func (f File[T]) Save(read Version, value *T) (Content[T], error) {
 	}
 	saved, err := f.Decode(data)
 	if err != nil {
+		return Content[T]{}, err
+	}
+	if versionOf(data) == read {
+		return Content[T]{Value: saved, Version: read}, f.unchanged(read)
+	}
+	if err := os.MkdirAll(filepath.Dir(f.Path), DirMode); err != nil {
 		return Content[T]{}, err
 	}
 	if _, err := fseffect.Replace(fseffect.ReplaceRequest{

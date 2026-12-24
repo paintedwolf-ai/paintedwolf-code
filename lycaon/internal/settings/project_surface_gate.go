@@ -31,7 +31,7 @@ func (g *ProjectSurfaceGate) Applies(ctx context.Context, projectID string) (boo
 	if err != nil || !found {
 		return false, err
 	}
-	return g.Surfaces.Applies(g.Surface, *p), nil
+	return g.Surfaces.Applies(g.Surface, *p)
 }
 
 // Dir returns projectDir when the project's tree settings apply, "" otherwise.

@@ -1,25 +1,17 @@
 package settings
 
-import (
-	"fmt"
-	"os"
-	"sync"
-
-	"gopkg.in/yaml.v3"
-)
+import "github.com/lycaon/lycaon/internal/settingsfile"
 
 // PowerStore stores the device power preference.
 type PowerStore struct {
-	mu        sync.RWMutex
-	path      string
-	keepAwake bool
+	file settingsfile.File[powerConfig]
 }
 
 type powerConfig struct {
 	KeepAwakeWhileWorking *bool `yaml:"keep_awake_while_working,omitempty"`
 }
 
-// NewPowerStore loads the device preference.
+// NewPowerStore opens the device preference.
 func NewPowerStore() (*PowerStore, error) {
 	path, err := userPowerPath()
 	if err != nil {
@@ -28,50 +20,26 @@ func NewPowerStore() (*PowerStore, error) {
 	return OpenPowerStore(path)
 }
 
-// OpenPowerStore loads the preference at path.
+// OpenPowerStore opens the preference at path.
 func OpenPowerStore(path string) (*PowerStore, error) {
-	store := &PowerStore{path: path, keepAwake: true}
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return store, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var cfg powerConfig
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return nil, fmt.Errorf("parse power settings: %w", err)
-	}
-	if cfg.KeepAwakeWhileWorking != nil {
-		store.keepAwake = *cfg.KeepAwakeWhileWorking
-	}
-	return store, nil
+	store := &PowerStore{file: settingsfile.File[powerConfig]{Path: path, Decode: settingsfile.Lenient[powerConfig]}}
+	return store, store.file.Check()
 }
 
-// KeepAwakeWhileWorking reports the persisted device preference.
-func (s *PowerStore) KeepAwakeWhileWorking() bool {
-	if s == nil {
-		return true
+// KeepAwakeWhileWorking reports the device preference, on by default.
+func (s *PowerStore) KeepAwakeWhileWorking() (bool, error) {
+	cfg, err := s.file.Read()
+	if err != nil {
+		return false, err
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.keepAwake
+	return cfg.Value.KeepAwakeWhileWorking == nil || *cfg.Value.KeepAwakeWhileWorking, nil
 }
 
 // PutKeepAwakeWhileWorking persists the device preference.
 func (s *PowerStore) PutKeepAwakeWhileWorking(enabled bool) error {
-	if s == nil {
-		return fmt.Errorf("power settings are not configured")
-	}
-	data, err := yaml.Marshal(powerConfig{KeepAwakeWhileWorking: &enabled})
-	if err != nil {
-		return err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := writeSettingsFile(s.path, data); err != nil {
-		return err
-	}
-	s.keepAwake = enabled
-	return nil
+	_, err := s.file.Update(func(present settingsfile.Content[powerConfig]) (*powerConfig, error) {
+		present.Value.KeepAwakeWhileWorking = &enabled
+		return &present.Value, nil
+	})
+	return err
 }

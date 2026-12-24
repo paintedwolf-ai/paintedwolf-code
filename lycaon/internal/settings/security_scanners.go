@@ -3,15 +3,14 @@ package settings
 import (
 	"fmt"
 	"github.com/lycaon/lycaon/config"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/settingsfile"
 	wire "github.com/lycaon/lycaon/pkg/api"
-	"gopkg.in/yaml.v3"
 )
 
 // ProductLabel is the user-visible Settings / Context name for this capability.
@@ -37,11 +36,11 @@ type SecurityScannersConfig struct {
 
 // SecurityScannersStore loads bundled defaults and optional global user overlay.
 type SecurityScannersStore struct {
-	mu         sync.RWMutex
-	globalPath string
-	bundled    SecurityScannersConfig
-	global     *SecurityScannersUserOverlay
-	changed    chan struct{}
+	file    settingsfile.File[SecurityScannersUserOverlay]
+	bundled SecurityScannersConfig
+
+	mu      sync.Mutex
+	changed chan struct{}
 }
 
 // SecurityScannersUserOverlay is persisted at ~/.config/paintedwolf/security-scanners.yaml.
@@ -60,50 +59,44 @@ func NewSecurityScannersStore() (*SecurityScannersStore, error) {
 	return NewSecurityScannersStoreAt(globalPath)
 }
 
-// NewSecurityScannersStoreAt loads the overlay at globalPath.
+// NewSecurityScannersStoreAt opens the overlay at globalPath.
 func NewSecurityScannersStoreAt(globalPath string) (*SecurityScannersStore, error) {
-	s := &SecurityScannersStore{
-		globalPath: globalPath,
-	}
-	if err := s.reloadBundled(); err != nil {
-		return nil, err
-	}
-	if data, err := os.ReadFile(globalPath); err == nil {
-		var overlay SecurityScannersUserOverlay
-		if err := config.DecodeYAML(data, &overlay); err != nil {
-			return nil, fmt.Errorf("parse global Security scanners: %w", err)
-		}
-		s.global = &overlay
-	} else if !os.IsNotExist(err) {
-		return nil, err
-	}
-	return s, nil
-}
-
-func (s *SecurityScannersStore) reloadBundled() error {
-	cfg, err := bundledSecurityScanners()
+	bundled, err := bundledSecurityScanners()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	s.bundled = cfg
-	return nil
+	s := &SecurityScannersStore{
+		file: settingsfile.File[SecurityScannersUserOverlay]{
+			Path: globalPath, Decode: settingsfile.Strict[SecurityScannersUserOverlay],
+		},
+		bundled: bundled,
+	}
+	return s, s.file.Check()
 }
 
-// Effective returns merged Security scanners settings for API and runtime.
+// Effective returns the settings the runtime applies. While the file cannot be
+// read, scanning stays on: a switch nobody can read is not switched off.
 func (s *SecurityScannersStore) Effective() SecurityScannersConfig {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	cfg, err := s.Read()
+	if err != nil {
+		cfg.Enabled = true
+	}
+	return cfg
+}
 
+// Read returns the merged settings, or why the file cannot be read.
+func (s *SecurityScannersStore) Read() (SecurityScannersConfig, error) {
+	present, err := s.file.Read()
+	overlay := present.Value
 	enabled := s.bundled.Enabled
-	overlay := s.global
-	if overlay != nil && overlay.Enabled != nil {
+	if overlay.Enabled != nil {
 		enabled = *overlay.Enabled
 	}
 	return SecurityScannersConfig{
 		Enabled:           enabled,
 		LandedChangeScope: effectiveLandedChangeScope(overlay),
 		SourceVerify:      effectiveSourceVerify(overlay),
-	}
+	}, err
 }
 
 // ParseLandedChangeScope admits only a declared landed-change scope, trimmed.
@@ -114,8 +107,8 @@ func ParseLandedChangeScope(raw string) (wire.LandedChangeScope, bool) {
 
 // effectiveLandedChangeScope is the overlay's declared scope, else path_scoped,
 // the narrower scan that is also the bundled default.
-func effectiveLandedChangeScope(overlay *SecurityScannersUserOverlay) wire.LandedChangeScope {
-	if overlay != nil && overlay.LandedChangeScope != nil {
+func effectiveLandedChangeScope(overlay SecurityScannersUserOverlay) wire.LandedChangeScope {
+	if overlay.LandedChangeScope != nil {
 		if scope, ok := ParseLandedChangeScope(*overlay.LandedChangeScope); ok {
 			return scope
 		}
@@ -123,8 +116,8 @@ func effectiveLandedChangeScope(overlay *SecurityScannersUserOverlay) wire.Lande
 	return wire.LandedChangeScopePathScoped
 }
 
-func effectiveSourceVerify(overlay *SecurityScannersUserOverlay) string {
-	if overlay != nil && overlay.SourceVerify != nil {
+func effectiveSourceVerify(overlay SecurityScannersUserOverlay) string {
+	if overlay.SourceVerify != nil {
 		if strings.TrimSpace(*overlay.SourceVerify) == SourceVerifyContent {
 			return SourceVerifyContent
 		}
@@ -134,46 +127,31 @@ func effectiveSourceVerify(overlay *SecurityScannersUserOverlay) string {
 
 // MergedFrom reports which layers contributed.
 func (s *SecurityScannersStore) MergedFrom() []string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
 	layers := []string{"bundled"}
-	if s.global != nil {
-		layers = append(layers, "global")
-	} else if _, err := os.Stat(s.globalPath); err == nil {
+	if present, err := s.file.Read(); err == nil && present.Exists() {
 		layers = append(layers, "global")
 	}
 	return layers
 }
 
-// PutGlobal persists the user overlay.
-func (s *SecurityScannersStore) PutGlobal(overlay SecurityScannersUserOverlay) error {
-	data, err := yaml.Marshal(overlay)
+// UpdateGlobal changes the user overlay.
+func (s *SecurityScannersStore) UpdateGlobal(change func(*SecurityScannersUserOverlay) error) error {
+	_, err := s.file.Update(func(present settingsfile.Content[SecurityScannersUserOverlay]) (*SecurityScannersUserOverlay, error) {
+		if err := change(&present.Value); err != nil {
+			return nil, err
+		}
+		return &present.Value, nil
+	})
 	if err != nil {
 		return err
 	}
-	if err := writeSettingsFile(s.globalPath, data); err != nil {
-		return err
-	}
 	s.mu.Lock()
-	n := overlay
-	s.global = &n
+	defer s.mu.Unlock()
 	if s.changed != nil {
 		close(s.changed)
 	}
 	s.changed = make(chan struct{})
-	s.mu.Unlock()
 	return nil
-}
-
-// UserOverlay returns a copy of the current global user overlay.
-func (s *SecurityScannersStore) UserOverlay() SecurityScannersUserOverlay {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.global == nil {
-		return SecurityScannersUserOverlay{}
-	}
-	return *s.global
 }
 
 // Changed closes after a successful settings write. Subscribe before reading
@@ -190,20 +168,16 @@ func (s *SecurityScannersStore) Changed() <-chan struct{} {
 	return s.changed
 }
 
+// OverlayLandedChangeScope returns the scope the person chose, if any.
 func (s *SecurityScannersStore) OverlayLandedChangeScope() (wire.LandedChangeScope, bool) {
 	if s == nil {
 		return "", false
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.global == nil || s.global.LandedChangeScope == nil {
+	present, err := s.file.Read()
+	if err != nil || present.Value.LandedChangeScope == nil {
 		return "", false
 	}
-	scope, ok := ParseLandedChangeScope(*s.global.LandedChangeScope)
-	if !ok {
-		return "", false
-	}
-	return scope, true
+	return ParseLandedChangeScope(*present.Value.LandedChangeScope)
 }
 
 func ValidateLandedChangeScope(scope string) string {
@@ -234,8 +208,6 @@ func userSecurityScannersPath() (string, error) {
 	// This overlay has device scope.
 	return filepath.Join(dir, "security-scanners.yaml"), nil
 }
-
-func boolPtr(v bool) *bool { return &v }
 
 // bundledSecurityScanners reads the embedded defaults.
 func bundledSecurityScanners() (SecurityScannersConfig, error) {
