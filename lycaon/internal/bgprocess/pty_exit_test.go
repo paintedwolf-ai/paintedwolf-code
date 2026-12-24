@@ -28,6 +28,7 @@ func TestPTYCompletionWaitsForTerminalOutput(t *testing.T) {
 			silent:              true,
 			processRuntimeState: processRuntimeState{done: make(chan struct{})},
 			processIOState: processIOState{
+				buffer:        NewRingBuffer(DefaultRingBufferBytes),
 				pty:           exitedPTY{},
 				ptyOutputDone: make(chan struct{}),
 				screen:        newPTYScreen(80, 24),

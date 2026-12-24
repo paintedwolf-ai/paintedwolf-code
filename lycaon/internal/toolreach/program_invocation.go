@@ -11,8 +11,12 @@ import (
 
 // ProgramTable holds frozen program and effect-mode admission for one request.
 type ProgramTable struct {
-	programs Programs
-	modes    ProgramModes
+	programs            Programs
+	modes               ProgramModes
+	recordRelations     RecordRelations
+	databaseCommands    DatabaseCommands
+	redirectPublication bool
+	recordsDatabase     string
 }
 
 // NewProgramTable builds a frozen program and effect-mode table from admitted maps.
@@ -26,6 +30,63 @@ func NewProgramTable(programs map[string]bool, modes map[string]map[string]bool)
 		programs: func(name string) bool { return progCopy[name] },
 		modes:    func(name, mode string) bool { return modeCopy[name][mode] },
 	}
+}
+
+// WithRedirectPublication returns a copy of t with output-redirect publication
+// authority set (matching write-owner RedirectPublication admission).
+func (t *ProgramTable) WithRedirectPublication(allowed bool) *ProgramTable {
+	if t == nil {
+		return nil
+	}
+	cp := *t
+	cp.redirectPublication = allowed
+	return &cp
+}
+
+// RedirectPublication reports whether output redirection (>, >>) through the
+// write owner is admitted in the table.
+func (t *ProgramTable) RedirectPublication() bool {
+	return t != nil && t.redirectPublication
+}
+
+// WithRecordsDatabase returns a copy of t whose turn addresses the session
+// records by this quoted command word.
+func (t *ProgramTable) WithRecordsDatabase(operand string) *ProgramTable {
+	if t == nil {
+		return nil
+	}
+	cp := *t
+	cp.recordsDatabase = operand
+	return &cp
+}
+
+// WithRecordRelations returns a copy of t with per-relation record read
+// authority attached (used by narrowed readers and relation-reach policies).
+func (t *ProgramTable) WithRecordRelations(relations RecordRelations) *ProgramTable {
+	if t == nil {
+		return nil
+	}
+	cp := *t
+	cp.recordRelations = relations
+	return &cp
+}
+
+// RecordRelations returns the per-relation record read predicate attached to t, if any.
+func (t *ProgramTable) RecordRelations() RecordRelations {
+	if t == nil {
+		return nil
+	}
+	return t.recordRelations
+}
+
+// WithDatabaseCommands returns a copy of t that answers whole database commands.
+func (t *ProgramTable) WithDatabaseCommands(commands DatabaseCommands) *ProgramTable {
+	if t == nil {
+		return nil
+	}
+	cp := *t
+	cp.databaseCommands = commands
+	return &cp
 }
 
 // TableFromPrograms wraps a program predicate without assuming mutating modes.
@@ -86,6 +147,12 @@ var loadGuaranteedModes = sync.OnceValue(func() map[string]map[string]bool {
 	return guaranteed
 })
 
+// RedirectPublication reports whether output redirection (>, >>) through the
+// write owner is admitted on this request (preserving loadable command routes).
+func (r Request) RedirectPublication() bool {
+	return r.Status(ProgramTool) != Absent && r.redirectPublication
+}
+
 // ProgramMode reports whether command name and effect mode are admitted on this request.
 func (r Request) ProgramMode(name, mode string) bool {
 	if r.Status(ProgramTool) == Absent || !commandmode.KnownMode(name, mode) {
@@ -109,8 +176,12 @@ func (r Request) ProgramInvocation(ctx context.Context, words ...string) bool {
 	if !ok {
 		return false
 	}
-	return r.ProgramMode(bound.Command, bound.Mode) ||
-		(bound.ReadOnlyMode != "" && r.ProgramMode(bound.Command, bound.ReadOnlyMode))
+	if !r.ProgramMode(bound.Command, bound.Mode) &&
+		(bound.ReadOnlyMode == "" || !r.ProgramMode(bound.Command, bound.ReadOnlyMode)) {
+		return false
+	}
+	// The program may run while the records its statement reads are withheld.
+	return bound.Command != "sqlite3" || r.databaseCommands != nil && r.databaseCommands(ctx, words)
 }
 
 func probeWords(call Call) []string {

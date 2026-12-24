@@ -2,13 +2,18 @@ package toolexecution
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -135,7 +140,7 @@ func (e *Metadata) FreezeProgramSurface(ctx context.Context, filter platform.Too
 
 // ProgramReach freezes which native programs a profile and surface admit.
 func (e *Metadata) ProgramReach(ctx context.Context, filter platform.ToolFilter) (toolreach.Programs, error) {
-	reachable, _, err := e.catalogProgramAdmission(ctx, filter)
+	reachable, _, _, err := e.catalogProgramAdmission(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
@@ -144,46 +149,88 @@ func (e *Metadata) ProgramReach(ctx context.Context, filter platform.ToolFilter)
 
 // ProgramTable freezes program and effect-mode admission for one profile and surface.
 func (e *Metadata) ProgramTable(ctx context.Context, filter platform.ToolFilter) (*toolreach.ProgramTable, error) {
-	reachable, modes, err := e.catalogProgramAdmission(ctx, filter)
+	frozen, _, err := e.FreezeCommandEffects(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
-	return toolreach.NewProgramTable(reachable, modes), nil
+	reachable, modes, redirectAllowed, err := e.catalogProgramAdmission(frozen, filter)
+	if err != nil {
+		return nil, err
+	}
+	records, err := e.turnRecords(frozen, filter)
+	if err != nil {
+		return nil, err
+	}
+	return toolreach.NewProgramTable(reachable, modes).
+		WithRedirectPublication(redirectAllowed).
+		WithRecordsDatabase(filter.RecordsDatabase).
+		WithRecordRelations(records.relation).
+		WithDatabaseCommands(records.command), nil
 }
 
-func (e *Metadata) catalogProgramAdmission(ctx context.Context, filter platform.ToolFilter) (map[string]bool, map[string]map[string]bool, error) {
+// turnRecords freezes what one turn may read of the host records.
+type turnRecords struct{ reach recordrelations.Reach }
+
+func (e *Metadata) turnRecords(ctx context.Context, filter platform.ToolFilter) (turnRecords, error) {
+	policy, ok := e.policy.(interface {
+		TurnRecordsReach(context.Context, string, hitl.ActionScope, recordrelations.Topology) (recordrelations.Reach, error)
+	})
+	if !ok {
+		return turnRecords{}, fmt.Errorf("host records authority required")
+	}
+	reach, err := policy.TurnRecordsReach(ctx, filter.ProfileID, hitl.ActionScope{
+		ProjectID: filter.ProjectID, ProjectDir: filter.ProjectDir, SessionID: sandbox.SessionIDFromContext(ctx),
+	}, filter.RecordTopology)
+	if errors.Is(err, recordrelations.ErrUnavailable) {
+		return noTurnRecords, nil
+	}
+	return turnRecords{reach: reach}, err
+}
+
+// noTurnRecords withholds every kind, as a read does without its authority.
+var noTurnRecords = turnRecords{reach: recordrelations.Reach{DeniedKinds: recordrelations.AllKinds()}}
+
+func (r turnRecords) relation(name, _ string) bool {
+	return r.reach.CanRead(recordrelations.Name(name))
+}
+
+func (r turnRecords) command(ctx context.Context, words []string) bool {
+	return shell.CanRun(ctx, words, r.reach)
+}
+
+func (e *Metadata) catalogProgramAdmission(ctx context.Context, filter platform.ToolFilter) (map[string]bool, map[string]map[string]bool, bool, error) {
 	if e == nil {
-		return nil, nil, fmt.Errorf("command metadata required")
+		return nil, nil, false, fmt.Errorf("command metadata required")
 	}
 	policy, ok := e.policy.(interface {
 		FreezeCommandProfile(context.Context, string) (context.Context, toolcontract.CommandEffects, error)
 		CommandOperationAllowed(context.Context, string, string, string) (bool, error)
 	})
 	if !ok {
-		return nil, nil, fmt.Errorf("command profile effect boundary required")
+		return nil, nil, false, fmt.Errorf("command profile effect boundary required")
 	}
 	frozen, allowed, err := policy.FreezeCommandProfile(ctx, filter.ProfileID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	allowed, err = surfacecatalog.RestrictCommandEffects(allowed, filter.SurfaceID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	surfaceTools, err := surfaceCommandFormTools(filter.SurfaceID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	catalog, err := toolcontract.ReadOnlyLanguageV1()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	reachable := make(map[string]bool, len(catalog.Commands))
 	modeReach := make(map[string]map[string]bool, len(catalog.Commands))
 	for _, spec := range catalog.Commands {
 		permitted, err := policy.CommandOperationAllowed(frozen, filter.ProfileID, spec.Name, spec.Name)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, false, err
 		}
 		if !surfaceAllowsCommandForm(surfaceTools, spec.Name) {
 			permitted = false
@@ -202,7 +249,18 @@ func (e *Metadata) catalogProgramAdmission(ctx context.Context, filter platform.
 		modeReach[spec.Name] = admittedModes
 		reachable[spec.Name] = anyAllowed
 	}
-	return reachable, modeReach, nil
+	// Output redirection (>, >>) binds registry.Operation("write") with
+	// RedirectPublication, which requires CommandMutation and write identity admission.
+	mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	redirectAllowed, err := policy.CommandOperationAllowed(frozen, filter.ProfileID, "write", "")
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if surfaceTools != nil && toolcontract.CommandFormTool("write") && !surfaceTools["write"] {
+		redirectAllowed = false
+	}
+	redirectAllowed = redirectAllowed && allowed.Allows(mutation)
+	return reachable, modeReach, redirectAllowed, nil
 }
 
 func surfaceCommandFormTools(surfaceID string) (map[string]bool, error) {

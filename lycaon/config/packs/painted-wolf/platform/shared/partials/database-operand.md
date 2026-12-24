@@ -1,0 +1,1 @@
+{% if database.Index %}`sqlite3 {{ database.Operand }} '.tables'`{% else %}`{{ database.Operand }}`{% endif %}

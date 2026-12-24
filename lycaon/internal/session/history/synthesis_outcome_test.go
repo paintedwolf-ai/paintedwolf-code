@@ -138,7 +138,7 @@ func testSynthesisOutcome(t *testing.T, state, reason string, calls int) {
 		if !ok || view.Continuation.RenderTokens == 0 {
 			t.Fatal("the accepted projection did not keep its display budget")
 		}
-		rendered, err := compaction.RenderContinuation(t.Context(), view.Continuation, info.RecallAvailable, 0)
+		rendered, err := compaction.RenderContinuation(t.Context(), view.Continuation, 0)
 		testutil.FailErr(t, "rerender accepted continuation", err)
 		if rendered != view.Messages[0].Content {
 			t.Fatal("rerendering changed the accepted projection")

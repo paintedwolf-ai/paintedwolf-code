@@ -8,15 +8,15 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
-	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// projectRecordedToolBodies preserves active exchanges while moving large bodies behind recall.
-func projectRecordedToolBodies(ctx context.Context, recallAvailable bool, rows []api.Message, tokens ...int) []api.Message {
-	out := projectCompletedCommands(ctx, recallAvailable, rows, tokens...)
+// projectRecordedToolBodies preserves active exchanges while moving large bodies to the session records.
+func projectRecordedToolBodies(ctx context.Context, rows []api.Message, tokens ...int) []api.Message {
+	out := projectCompletedCommands(ctx, rows, tokens...)
 	for i, row := range out {
 		if !isOversizedToolBody(row) {
 			continue
@@ -24,7 +24,7 @@ func projectRecordedToolBodies(ctx context.Context, recallAvailable bool, rows [
 		if len(tokens) > 0 && tokens[0] > 1 && retainedToolTailTokens(out, i) <= tokens[0] {
 			break
 		}
-		if projected, ok := projectToolBody(ctx, recallAvailable, row); ok {
+		if projected, ok := projectToolBody(ctx, row); ok {
 			out[i] = projected
 		}
 	}
@@ -32,20 +32,20 @@ func projectRecordedToolBodies(ctx context.Context, recallAvailable bool, rows [
 }
 
 // Overflow can tighten older exchanges without dropping the active turn's newest output.
-func projectOlderToolBodies(ctx context.Context, recallAvailable bool, rows []api.Message) []api.Message {
+func projectOlderToolBodies(ctx context.Context, rows []api.Message) []api.Message {
 	start := latestExchangeStart(rows)
-	older := projectRecordedToolBodies(ctx, recallAvailable, rows[:start])
+	older := projectRecordedToolBodies(ctx, rows[:start])
 	return append(older, rows[start:]...)
 }
 
 // projectToolBodiesThrough replays a held projection on every oversized body up to through.
-func projectToolBodiesThrough(ctx context.Context, recallAvailable bool, rows []api.Message, through int64) []api.Message {
+func projectToolBodiesThrough(ctx context.Context, rows []api.Message, through int64) []api.Message {
 	out := append([]api.Message(nil), rows...)
 	for i, row := range out {
 		if row.Ord > through || !isOversizedToolBody(row) {
 			continue
 		}
-		if projected, ok := projectToolBody(ctx, recallAvailable, row); ok {
+		if projected, ok := projectToolBody(ctx, row); ok {
 			out[i] = projected
 		}
 	}
@@ -56,51 +56,39 @@ func projectToolBodiesThrough(ctx context.Context, recallAvailable bool, rows []
 // to the next anchor, so each append does not rewrite one more retained row. The
 // latest exchange stays whole, and a projection that stopped short of the turn
 // leaves the turn's bodies alone.
-func extendBodyProjection(ctx context.Context, recallAvailable bool, before, projected []api.Message) []api.Message {
+func extendBodyProjection(ctx context.Context, before, projected []api.Message) []api.Message {
 	last := lastProjectedBody(before, projected)
 	opener := api.UserIntentBoundary(projected) - 1
 	if last == 0 || opener < 0 || last < projected[opener].Ord {
 		return projected
 	}
 	through := (last/PrefixGridRowStep+1)*PrefixGridRowStep - 1
-	return projectToolBodiesThrough(ctx, recallAvailable, projected, min(through, projected[latestExchangeStart(projected)].Ord-1))
+	return projectToolBodiesThrough(ctx, projected, min(through, projected[latestExchangeStart(projected)].Ord-1))
 }
 
-func projectToolBody(ctx context.Context, recallAvailable bool, row api.Message) (api.Message, bool) {
+func projectToolBody(ctx context.Context, row api.Message) (api.Message, bool) {
 	raw := row.Content
 	if row.RequestAssembly.ModelProjected {
 		raw = row.ToolResult.Content
 	}
 	content, fitted, isHistory := raw, len(raw) <= 2048, false
 	if !fitted {
-		content, fitted, isHistory = projectRecallHistoryPage(ctx, recallAvailable, raw, 2048, row.ToolResult.ToolArgs)
+		content, fitted, isHistory = projectRecallHistoryPage(ctx, raw, 2048, row.ToolResult.ToolArgs)
 		if !fitted && !isHistory && row.ToolResult.Tool == toolcontract.ToolRecall {
 			content, fitted = projectRecallSearch(raw, 2048)
 		}
 	}
 	if !fitted {
-		record := recall.HistoryRequest{ThroughOrd: row.Ord, MessageID: row.ID,
-			SourceSeq: row.Seq, Format: "text", BodyRunes: 4096}
-		envelope, err := json.Marshal(struct {
-			Compacted bool                  `json:"compacted"`
-			Outcome   api.ToolResultOutcome `json:"outcome,omitempty"`
-			Record    recall.HistoryRequest `json:"record_request"`
-		}{true, row.ToolResult.Outcome, record})
-		if err != nil {
+		reference, err := guidance.RenderGuidanceWithReach(ctx, turnReach(ctx), "compaction/tool-result-reference", map[string]any{
+			"tool":             row.ToolResult.Tool,
+			"outcome":          row.ToolResult.Outcome,
+			"evidence_handles": row.EvidenceHandles,
+			"message_id":       row.ID,
+		})
+		if err != nil || reference == "" || len(reference) > 2048 {
 			return row, false
 		}
-		content = string(envelope)
-		historyJSON, err := json.Marshal(record)
-		if err == nil {
-			if rendered, err := guidance.RenderGuidanceWithReach(ctx, recallReach(ctx, recallAvailable), "compaction/tool-result-reference", map[string]any{
-				"tool":             row.ToolResult.Tool,
-				"outcome":          row.ToolResult.Outcome,
-				"evidence_handles": row.EvidenceHandles,
-				"history_json":     string(historyJSON),
-			}); err == nil && rendered != "" && len(rendered) <= 2048 {
-				content = rendered
-			}
-		}
+		content = reference
 		if !isHistory {
 			if partial, fitted := tooloutput.FitWireJSON(raw, 2048-len(content)-1); fitted {
 				content += "\n" + partial
@@ -122,7 +110,7 @@ func projectToolBody(ctx context.Context, recallAvailable bool, row api.Message)
 	return row, true
 }
 
-func projectRecallHistoryPage(ctx context.Context, recallAvailable bool, raw string, maxBytes int, originalArgs map[string]any) (string, bool, bool) {
+func projectRecallHistoryPage(ctx context.Context, raw string, maxBytes int, originalArgs map[string]any) (string, bool, bool) {
 	prefix, body, suffix, ok := hostmarker.SplitToolJSONBody(raw)
 	if !ok {
 		return "", false, false
@@ -139,8 +127,8 @@ func projectRecallHistoryPage(ctx context.Context, recallAvailable bool, raw str
 	if !ok || len(entries) == 0 {
 		return "", false, true
 	}
-	if recallAvailable {
-		if action, err := guidance.RenderGuidanceWithReach(ctx, recallReach(ctx, true), "recall/history-continuation", nil); err == nil {
+	if turnReach(ctx).Status(toolcontract.ToolRecall) == toolreach.Callable {
+		if action, err := guidance.RenderGuidanceWithReach(ctx, turnReach(ctx), "recall/history-continuation", nil); err == nil {
 			root["next_action"] = action
 		}
 	} else {

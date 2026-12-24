@@ -79,6 +79,10 @@ type SourceFileHistory interface {
 	EffectsForBriefClass(ctx context.Context, projectID, viewerSessionID string, duringCommand bool, afterOrdinal, throughOrdinal int64, limit int) ([]sourceledger.Effect, error)
 	EffectsBetweenOnBranch(context.Context, string, map[string]sourcebranch.ID, int64, int64, int) ([]sourceledger.Effect, error)
 	OldestFileEffectAfterOnBranch(context.Context, string, sourcebranch.ID, string, int64) (sourceledger.FileEffectBounds, bool, error)
+	// QueryRootEffects reads one root's retained effects from one snapshot.
+	QueryRootEffects(context.Context, sourceledger.RootEffectsQuery) (sourceledger.RootEffectsSnapshot, error)
+	// IsVersionVisibleOnBranch reports whether a version belongs to the branch or to what it started from.
+	IsVersionVisibleOnBranch(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, relPath, versionID, baselinePath, branchRoot string, roots []projectroot.RootRef) (bool, error)
 	OldestPathEffectAfterOnBranch(context.Context, string, sourcebranch.ID, string, string, int64) (sourceledger.FileEffectBounds, bool, error)
 }
 

@@ -26,6 +26,8 @@ type Capabilities struct {
 	// NumericOwnership is POSIX numeric file ownership: reading a file's
 	// owner and group and resolving account names to numeric ids.
 	NumericOwnership bool
+	// Machine is the system version and the installed memory.
+	Machine bool
 }
 
 // System holds the platform's uname fields.
@@ -74,6 +76,29 @@ func (Host) System(ctx context.Context) (System, error) {
 		return System{}, ErrUnsupported
 	}
 	return platformSystem()
+}
+
+// Version reports the version people know the system by: the product version on
+// macOS and the kernel release on Linux.
+func (Host) Version(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if !declared.Machine {
+		return "", ErrUnsupported
+	}
+	return platformVersion()
+}
+
+// PhysicalMemory reports the installed memory in bytes.
+func (Host) PhysicalMemory(ctx context.Context) (uint64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if !declared.Machine {
+		return 0, ErrUnsupported
+	}
+	return platformPhysicalMemory()
 }
 
 // Identity reports the host process's identity.

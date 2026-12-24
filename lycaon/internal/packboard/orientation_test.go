@@ -189,6 +189,9 @@ func TestFormatScansLineCompleteShowsRuleWarning(t *testing.T) {
 	if !strings.Contains(line, "warn:") || !strings.Contains(line, "1 analysis limitation") {
 		t.Fatalf("line = %q", line)
 	}
+	if strings.Contains(line, "scan_summary") {
+		t.Fatalf("line still mentions retired scan_summary: %q", line)
+	}
 }
 
 func TestFormatScansLineIncludesHeadAndStaleHint(t *testing.T) {

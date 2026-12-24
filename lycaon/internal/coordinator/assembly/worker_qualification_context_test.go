@@ -151,7 +151,7 @@ func TestMultiRoundWorkerContextAcrossCompactionFitAndBriefReplacement(t *testin
 	assembledR1, err := e.engine.BuildCompletionMessages(t.Context(), workerSess, compactedHistory, nil)
 	testutil.FailErr(t, "assemble r1 post-compaction", err)
 
-	fittedR1 := compaction.DeterministicFitWithReserve(compCfg, compaction.ContextMessagesFromAPI(assembledR1), 1, 0)
+	fittedR1 := compaction.DeterministicFitWithReserve(t.Context(), compCfg, compaction.ContextMessagesFromAPI(assembledR1), 1, 0)
 	if !containsToken(fittedR1, "BRIEF_TOKEN_V1") || !containsToken(fittedR1, "INSTR_R1_TRAILING_COMMA") {
 		t.Fatal("standing brief or active round instruction dropped under compaction and extreme fit")
 	}
@@ -184,7 +184,7 @@ func TestMultiRoundWorkerContextAcrossCompactionFitAndBriefReplacement(t *testin
 	if !containsToken(ctxR2, "BRIEF_TOKEN_V2") || !containsToken(ctxR2, "INSTR_R2_UTF8_FIX") || !containsToken(ctxR2, "result-r1") {
 		t.Fatal("round 2 frame missing updated brief, starting instruction, or prior result handle")
 	}
-	assertToolPairingIntact(t, compaction.DeterministicFitWithReserve(compCfg, compaction.ContextMessagesFromAPI(rawHistory), 50, 0))
+	assertToolPairingIntact(t, compaction.DeterministicFitWithReserve(t.Context(), compCfg, compaction.ContextMessagesFromAPI(rawHistory), 50, 0))
 }
 
 type rawTextSummarizer struct {
@@ -271,7 +271,7 @@ func TestSummarizerFaultsPrefixStabilityAndHistoryRewind(t *testing.T) {
 		e.engine.BeginPromptTurn(sess.ID)
 		assembled, buildErr := e.engine.BuildCompletionMessages(t.Context(), sess, nextHistory, nil)
 		testutil.FailErr(t, "assemble after fault", buildErr)
-		fitted := compaction.DeterministicFitWithReserve(cfg, compaction.ContextMessagesFromAPI(assembled), 120, 0)
+		fitted := compaction.DeterministicFitWithReserve(t.Context(), cfg, compaction.ContextMessagesFromAPI(assembled), 120, 0)
 		if !containsToken(fitted, "BRIEF_TOKEN_V1") || !containsToken(fitted, "VOLATILE_MID_ROUND_NOTE") {
 			t.Fatalf("fault %d lost host brief or active round instruction", i)
 		}

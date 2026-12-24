@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/readerfacts"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -74,6 +75,9 @@ var readerScalarBehavioralFamily = map[string]string{
 	"can_spawn_implementer":         "derived_capability",
 	"can_spawn_web_research":        "derived_capability",
 	"can_spawn_workers":             "derived_capability",
+	"private_tmp_programs":          "derived_capability",
+	"session_records":               "derived_capability",
+	"coordination_records":          "derived_capability",
 
 	// Catalog, profile, runner, and tool-check scalars.
 	"tool_profile":                     "catalog_and_runner",
@@ -309,6 +313,12 @@ func TestReaderBehavioralCoverageReconcilesAllDeclaredScalarsAndFamilies(t *test
 	assertScalar(t, "worker", workerVars, prompts.ReaderFactIsCoordinator, false)
 	assertScalar(t, "coordinator", coordVars, prompts.ReaderFactRecallMayWiden, true)
 	assertScalar(t, "worker", workerVars, prompts.ReaderFactRecallMayWiden, false)
+	for _, role := range []prompts.TurnProjection{
+		{ProfileID: prompts.CoordinatorProfileID, SurfaceID: exp.surfaceID, Declared: true},
+		{ProfileID: "explore_readonly", Declared: true},
+	} {
+		assertRecordFactsFollowTheirKind(t, hostFacts, role)
+	}
 	if v, ok := prompts.ReaderFactNativeEditLimitMiB.Read(coordVars); !ok || v <= 0 {
 		t.Errorf("native_edit_limit_mib = %d (ok=%v), want > 0", v, ok)
 	}
@@ -321,6 +331,30 @@ func TestReaderBehavioralCoverageReconcilesAllDeclaredScalarsAndFamilies(t *test
 
 	t.Logf("reconciled all %d declared reader scalars across %d behavioral families: %v",
 		len(scalarNames), len(familyCounts), familyCounts)
+}
+
+// assertRecordFactsFollowTheirKind withholds one kind of records at a time:
+// only the fact that addresses that kind becomes empty.
+func assertRecordFactsFollowTheirKind(t *testing.T, host prompts.HostFacts, role prompts.TurnProjection) {
+	t.Helper()
+	const records = `"$db/records.db"`
+	for _, withheld := range []recordrelations.Kind{"", recordrelations.SessionKind, recordrelations.CoordinationKind} {
+		host.DeniedRecordKinds = map[recordrelations.Kind]bool{withheld: true}
+		reader, err := prompts.NewReader(host, role)
+		contractcheck.FailErr(t, "build a reader with withheld records", err)
+		vars, err := prompts.Vars(reader, nil)
+		contractcheck.FailErr(t, "read its facts", err)
+		session, coordination := records, records
+		switch withheld {
+		case recordrelations.SessionKind:
+			session = ""
+		case recordrelations.CoordinationKind:
+			coordination = ""
+		}
+		label := fmt.Sprintf("%s without %q records", role.ProfileID, withheld)
+		assertScalar(t, label, vars, prompts.ReaderFactSessionRecords, session)
+		assertScalar(t, label, vars, prompts.ReaderFactCoordinationRecords, coordination)
+	}
 }
 
 func assertReaderValueType(t *testing.T, role string, vars map[string]any, name, declaredType string) {

@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/hostresources"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -70,6 +71,8 @@ type BacktickVocab struct {
 	catalogIDs      map[string]bool
 	hostResources   map[string]bool
 	authoringSkills map[string]bool
+	// tables holds the columns of every session database table.
+	tables map[string]map[string]bool
 }
 
 var (
@@ -83,6 +86,7 @@ var (
 	callSpanShapeRe  = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\((.*)\)$`)
 	handleSpanRe     = regexp.MustCompile(`^(?:handle:)?(?:\[)?(?:[a-z0-9_-]+:)?([a-z][a-z0-9_]*)#[0-9Nn]*(?:\s+"[^"]*"|\s+[^\]]+)?(?:\])?$`)
 	virtualRootRe    = regexp.MustCompile(`^@(<[a-z_]+>|[A-Za-z0-9_-]+)(?:/.*)?$`)
+	uuidRe           = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 	fileExtLikeRe    = regexp.MustCompile(`^(?:\.[a-z0-9]{1,8}|[A-Za-z0-9_./-]+\.(?:md|go|ts|tsx|js|json|yaml|yml|toml|sql|py|sh|css|html|svg|png|jpg|webp|gif|txt|lock))$`)
 	cssOrMathExprRe  = regexp.MustCompile(`^(?:(?:var|rgba?|hsla?|url|calc|clamp|min|max)\(.*\)|[0-9.]+(?:px|rem|em|vh|vw|%|ms|s)|count\(\*\)|.+==.+)$`)
 	standardEnvNames = map[string]bool{
@@ -148,11 +152,15 @@ func NewBacktickVocab(eff *extpacks.EffectiveCatalog) (*BacktickVocab, error) {
 		schemaItems: map[string]bool{}, evidenceKinds: map[string]bool{},
 		codes: map[string]bool{}, catalogIDs: map[string]bool{},
 		hostResources: map[string]bool{}, authoringSkills: map[string]bool{},
+		tables: map[string]map[string]bool{},
 	}
 	for _, p := range profiles {
 		v.catalogIDs[p.ID] = true
 	}
 	if err := v.populateToolsAndCommands(schemas); err != nil {
+		return nil, err
+	}
+	if err := v.populateTables(); err != nil {
 		return nil, err
 	}
 	v.populateCatalogAndEnvelopeIDs(eff, schemas)
@@ -212,6 +220,25 @@ func (v *BacktickVocab) populateToolsAndCommands(schemas *toolschema.Config) err
 	}
 	for kind := range evidence.ActiveBinding().KindShapeMap() {
 		v.evidenceKinds[kind] = true
+	}
+	return nil
+}
+
+// populateTables reads the tables and columns a prompt may name from the
+// product DDL.
+func (v *BacktickVocab) populateTables() error {
+	for _, load := range []func() ([]schema.Object, error){schema.Objects, schema.Records} {
+		objects, err := load()
+		if err != nil {
+			return err
+		}
+		for _, obj := range objects {
+			columns := make(map[string]bool, len(obj.Columns))
+			for _, column := range obj.Columns {
+				columns[column.Name] = true
+			}
+			v.tables[obj.Name] = columns
+		}
 	}
 	return nil
 }
@@ -364,6 +391,9 @@ func (v *BacktickVocab) Classify(span string) (BacktickKind, string) {
 	if kind, detail, ok := v.classifySchema(s); ok {
 		return kind, detail
 	}
+	if kind, detail, ok := v.classifyTable(s); ok {
+		return kind, detail
+	}
 	if kind, detail, ok := v.classifyCodeOrID(s); ok {
 		return kind, detail
 	}
@@ -400,6 +430,9 @@ func FormatBacktickDiagnostics(sourceID string, spans []BacktickSpan) string {
 func (v *BacktickVocab) classifyHandleOrRoot(s string) (BacktickKind, string, bool) {
 	if s == "#" {
 		return BacktickSyntaxLiteral, "markdown hash", true
+	}
+	if uuidRe.MatchString(s) {
+		return BacktickHandleOrRoot, "UUID identifier", true
 	}
 	if m := handleSpanRe.FindStringSubmatch(s); len(m) == 2 {
 		kind := m[1]
@@ -507,6 +540,26 @@ func (v *BacktickVocab) classifySchema(s string) (BacktickKind, string, bool) {
 			if allKnown {
 				return BacktickSchemaToken, "schema object literal", true
 			}
+		}
+	}
+	return "", "", false
+}
+
+// classifyTable places a table, a column, or table.column of the session
+// databases. A column the named table does not have stays unclassified.
+func (v *BacktickVocab) classifyTable(s string) (BacktickKind, string, bool) {
+	table, column, qualified := strings.Cut(s, ".")
+	if columns, known := v.tables[table]; known {
+		if !qualified || columns[column] {
+			return BacktickSchemaToken, "session database table or column", true
+		}
+		if !fileExtLikeRe.MatchString(s) {
+			return BacktickUnclassified, fmt.Sprintf("table %s has no column %q", table, column), true
+		}
+	}
+	for _, columns := range v.tables {
+		if columns[s] {
+			return BacktickSchemaToken, "session database column", true
 		}
 	}
 	return "", "", false
