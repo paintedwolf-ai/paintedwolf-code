@@ -78,7 +78,7 @@ func (f *movedFolder) saveState(t *testing.T, p *project.Project, path string) (
 	testutil.FailErr(t, "save checkpoint files", os.MkdirAll(files, 0o700))
 	session, err := f.sessions.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: p.ID}, p.ID)
 	testutil.FailErr(t, "create session", err)
-	key := enginepaths.ProjectKey(path)
+	key := enginepaths.SavedRootKey(path)
 	testutil.FailErr(t, "save checkpoint", f.sessions.Checkpoints.PutCheckpoint(t.Context(), key, session.ID, "anchor", "2026-01-01T00:00:00Z", "{}", nil))
 	folder, now := fspath.CanonicalPath(path), time.Now().UTC()
 	testutil.FailErr(t, "save scan demand", f.scans.Series.UpsertSeries(t.Context(), scan.SeriesRow{

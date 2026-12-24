@@ -1,7 +1,9 @@
 package checkpoint
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -25,6 +27,11 @@ func LoadOperationJournal(stateRoot string, op store.RewindOperation) (*Journal,
 		return nil, err
 	}
 	journal, err := LoadJournal(filepath.Join(stateRoot, rel))
+	if errors.Is(err, os.ErrNotExist) {
+		// Earlier versions kept it under the folder that the root then named.
+		folder := filepath.Join(enginepaths.SessionCheckpointsRootUnder(stateRoot), enginepaths.ProjectKey(op.ProjectDir))
+		journal, err = LoadJournal(filepath.Join(folder, rewindDirName, op.ID, rewindJournalName))
+	}
 	if err != nil {
 		return nil, err
 	}

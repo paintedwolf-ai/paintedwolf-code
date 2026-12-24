@@ -11,10 +11,12 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/sourcerewind"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/zstdcodec"
@@ -220,6 +222,52 @@ func TestReconcileCheckpointRootsKeepsARootTypedInOtherLetters(t *testing.T) {
 	testutil.FailErr(t, "reconcile checkpoint roots", err)
 	if _, statErr := os.Stat(store.root); statErr != nil || removed != 0 {
 		t.Fatalf("an attached root lost its checkpoints: removed %d, %v", removed, statErr)
+	}
+}
+
+// A folder that moves and leaves a link keeps everything its root had saved: a
+// turn that is under way goes on, an interrupted rewind is found, the clean-up
+// leaves both alone, and a detached root leaves nothing behind.
+func TestCheckpointsOutliveAMoveBehindALink(t *testing.T) {
+	store, dir := newTestCheckpointStore(t)
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve base", err)
+	folder, moved := filepath.Join(base, "folder"), filepath.Join(base, "moved")
+	testutil.FailErr(t, "create folder", os.Rename(dir, folder))
+	before := New(store.stateRoot, folder, store.references)
+	writeProjectFile(t, folder, "first.txt", "first")
+	writeProjectFile(t, folder, "second.txt", "second")
+	man, err := before.Open(t.Context(), "session", "anchor")
+	testutil.FailErr(t, "open checkpoint", err)
+	testutil.FailErr(t, "capture before the move", before.CapturePreImage(t.Context(), "session", "anchor", "first.txt", ""))
+	journal, err := NewJournal(before, man, "operation", "session", &sourcerewind.Operation{})
+	testutil.FailErr(t, "start rewind", err)
+	testutil.FailErr(t, "write journal", journal.Write())
+
+	testutil.FailErr(t, "move folder", os.Rename(folder, moved))
+	testutil.FailErr(t, "leave a link", os.Symlink(moved, folder))
+
+	after := New(store.stateRoot, folder, store.references)
+	testutil.FailErr(t, "capture after the move", after.CapturePreImage(t.Context(), "session", "anchor", "second.txt", ""))
+	man, err = after.Load(t.Context(), "session", "anchor")
+	testutil.FailErr(t, "load checkpoint", err)
+	if len(man.Paths) != 2 {
+		t.Errorf("the checkpoint holds %d files, want both", len(man.Paths))
+	}
+	removed, err := ReconcileRoots(store.stateRoot, []string{folder})
+	testutil.FailErr(t, "reconcile", err)
+	if removed != 0 {
+		t.Errorf("the clean-up removed %d trees of an attached root", removed)
+	}
+	_, err = LoadOperationJournal(store.stateRoot, sessionstore.RewindOperation{ID: "operation", SessionID: "session", AnchorMessageID: "anchor", ProjectDir: folder})
+	testutil.FailErr(t, "find the interrupted rewind", err)
+
+	keys, _ := RootKeys(folder)
+	testutil.FailErr(t, "remove what the root saved", RemoveRootCheckpoints(store.stateRoot, keys))
+	left, err := os.ReadDir(enginepaths.SessionCheckpointsRootUnder(store.stateRoot))
+	testutil.FailErr(t, "list trees", err)
+	if len(left) != 0 {
+		t.Errorf("%d trees are left after the root went", len(left))
 	}
 }
 
