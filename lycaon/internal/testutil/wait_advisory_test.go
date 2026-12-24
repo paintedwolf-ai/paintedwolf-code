@@ -166,19 +166,18 @@ func TestWaitAdvisoryOmitsIdentifierShapedSecretsAndFreeFormDescriptions(t *test
 	// a dynamic subtest name, or an unregistered WaitPhase cast must never reach advisory output.
 	const secretWord = "secretwordcanary"
 
-	freeForm := formatWaitAdvisory(pendingWaitEntry{
-		id:    7,
-		test:  "TestParent/" + secretWord,
-		step:  secretWord,
-		phase: WaitPhaseUnspecified,
-	})
-	castUnknown := formatWaitAdvisory(pendingWaitEntry{
-		id:    8,
-		test:  "TestParent/" + secretWord,
-		step:  secretWord,
-		phase: WaitPhase(secretWord),
-	})
-	for _, line := range []string{freeForm, castUnknown} {
+	reg := newWaitRegistry()
+	doneFree := reg.track("TestParent/"+secretWord, secretWord, WaitPhaseUnspecified, false)
+	defer doneFree()
+	doneCast := reg.track("TestParent/"+secretWord, secretWord, WaitPhase(secretWord), false)
+	defer doneCast()
+
+	entries := reg.snapshot()
+	if len(entries) != 2 {
+		t.Fatalf("entries = %d, want 2", len(entries))
+	}
+	for _, entry := range entries {
+		line := formatWaitAdvisory(entry)
 		if strings.Count(line, "\n") != 1 {
 			t.Fatalf("advisory must be a single line: %q", line)
 		}

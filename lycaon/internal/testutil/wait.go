@@ -16,15 +16,14 @@ import (
 )
 
 const (
-	waitForPollInterval         = 5 * time.Millisecond
-	healthQuietSecondsEnv       = "PW_TEST_HEALTH_QUIET_SECONDS"
-	healthSampleSecondsEnv      = "PW_TEST_HEALTH_SAMPLE_SECONDS"
-	waitAdvisoryPrefix          = "wait advisory: "
-	waitAdvisoryRecordType      = "wait_advisory"
-	unknownWaitTest             = "unknown_test"
-	maxWaitTestIDBytes          = 120
-	defaultHealthSampleInterval = 30 * time.Second
-	minHealthSampleInterval     = time.Millisecond
+	waitForPollInterval     = 5 * time.Millisecond
+	healthQuietSecondsEnv   = "PW_TEST_HEALTH_QUIET_SECONDS"
+	healthSampleSecondsEnv  = "PW_TEST_HEALTH_SAMPLE_SECONDS"
+	waitAdvisoryPrefix      = "wait advisory: "
+	waitAdvisoryRecordType  = "wait_advisory"
+	unknownWaitTest         = "unknown_test"
+	maxWaitTestIDBytes      = 120
+	minHealthSampleInterval = time.Millisecond
 )
 
 // WaitPhase identifies a deliberate static wait boundary for early advisory reporting.
@@ -51,18 +50,11 @@ func resolveWaitPhase(phase WaitPhase) WaitPhase {
 	return WaitPhaseUnspecified
 }
 
-// TrackWait registers a logical wait on a free-form terminal description until the
-// returned function runs. Its advisory phase defaults to WaitPhaseUnspecified.
-func TrackWait(t testing.TB, step string) func() {
-	t.Helper()
-	return trackWait(t, step)
-}
-
 // TrackWaitPhase registers a logical wait with a free-form terminal description and
 // a deliberate fixed advisory phase. Unknown phases default to WaitPhaseUnspecified.
 func TrackWaitPhase(t testing.TB, step string, phase WaitPhase) func() {
 	t.Helper()
-	return pendingWaits.track(t.Name(), step, resolveWaitPhase(phase), true)
+	return pendingWaits.track(t.Name(), step, phase, true)
 }
 
 // WaitFor polls cond until it holds. Like every wait here it ends only with the test:
@@ -254,7 +246,7 @@ func formatWaitAdvisory(entry pendingWaitEntry) string {
 		Type: waitAdvisoryRecordType,
 		ID:   entry.id,
 		Test: safeWaitTest(entry.test),
-		Step: string(resolveWaitPhase(entry.phase)),
+		Step: string(entry.phase),
 	})
 	if err != nil {
 		return ""
@@ -343,7 +335,7 @@ func parseWaitAdvisoryConfig() (threshold, cadence time.Duration, enabled bool) 
 	}
 	cadence, ok = parsePositiveSecondsEnv(healthSampleSecondsEnv)
 	if !ok {
-		cadence = min(defaultHealthSampleInterval, threshold)
+		return 0, 0, false
 	}
 	if cadence < minHealthSampleInterval {
 		cadence = minHealthSampleInterval

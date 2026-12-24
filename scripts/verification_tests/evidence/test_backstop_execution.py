@@ -188,7 +188,7 @@ func TestSessionDrainAndSourceRecoveryPhases(t *testing.T) {
 			if _, err := os.Stat(release); err == nil {
 				return
 			}
-			testutil.TrackWait(t, "busy_sibling_short_step")()
+			testutil.WaitFor(t, "busy_sibling_short_step", func() bool { return true })
 		}
 	}()
 	<-resyncConsumed
