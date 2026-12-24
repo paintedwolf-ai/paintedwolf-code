@@ -486,3 +486,27 @@ func TestGitStashPopKeepsTheEntryOfAConflict(t *testing.T) {
 		t.Fatalf("stash entry = %q, want %q", got, entry)
 	}
 }
+
+func TestGitStashPopSaysThatItAppliedAnEntryItCouldNotDrop(t *testing.T) {
+	srv, _, projectID := contractfixture.NewWorktreeTestServer(t)
+	p, err := srv.Sources.Workspace.ProjectRegistry.Get(t.Context(), projectID)
+	testutil.FailErr(t, "get project", err)
+	root := gitrepo.CanonicalDir(project.PrimaryRootPath(p))
+	readme := filepath.Join(root, "README.md")
+	testutil.FailErr(t, "write stashed text", os.WriteFile(readme, []byte("stashed\n"), 0o644))
+	contractfixture.RunGitIn(t, root, "stash", "push")
+	testutil.FailErr(t, "lock the stash", os.WriteFile(filepath.Join(root, ".git", "refs", "stash.lock"), nil, 0o644))
+
+	repoID := contractfixture.WorktreeRepoID(t, srv, projectID)
+	pop := contractfixture.PostWorktreeJSON(t, srv, contractfixture.GitRepoURL(projectID, repoID, "stash"), map[string]any{"action": "pop"})
+	var refused wire.ErrorResponse
+	testutil.FailErr(t, "decode the answer", json.Unmarshal(pop.Body.Bytes(), &refused))
+	if refused.Code != wire.ApiErrorCodeGitStashFailed || refused.Details["applied"] != true {
+		t.Fatalf("stash pop with a locked stash = %d body=%s", pop.Code, pop.Body.String())
+	}
+	text, err := os.ReadFile(readme)
+	testutil.FailErr(t, "read the applied file", err)
+	if string(text) != "stashed\n" {
+		t.Fatalf("the stash is not applied: %q", text)
+	}
+}

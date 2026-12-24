@@ -1,7 +1,42 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: session }
-title: Could not stash changes
+context_schema:
+  optional:
+    - action
+    - applied
+title: Git stash did not finish
 message: >-
-  Git could not save the working changes in a stash. Check for unresolved conflicts and repository access.
+  {% if applied -%}
+  Git applied the stash, but could not finish dropping its entry.
+  {%- elif action == "drop" -%}
+  Git could not remove the stash entry.
+  {%- elif action == "apply" or action == "pop" -%}
+  Git could not apply the stash.
+  {%- else -%}
+  Git could not save the working changes in a stash.
+  {%- endif %}
 suggested_action: >-
-  Review the files and resolve repository errors before retrying.
+  {% if applied -%}
+  Do not apply it again. Check the list of stashes, and drop the entry if it is still there.
+  {%- elif action == "drop" -%}
+  Check the list of stashes and the repository access, then try again.
+  {%- else -%}
+  Check for unresolved conflicts and repository access, then try again.
+  {%- endif %}
+scenarios:
+  - id: save
+    vars:
+      action: push
+      applied: false
+  - id: apply
+    vars:
+      action: apply
+      applied: false
+  - id: drop
+    vars:
+      action: drop
+      applied: false
+  - id: applied_not_dropped
+    vars:
+      action: pop
+      applied: true

@@ -270,6 +270,16 @@ func (s *Handler) HandleGitCommit(w http.ResponseWriter, r *http.Request) {
 	httpio.WriteJSON(w, http.StatusOK, s.gitMutationResult(r.Context(), target.Repo, target.Checkout.ID))
 }
 
+// gitStashFailed says what of a stash action was done, so that nobody applies
+// an applied stash again.
+func (s *Handler) gitStashFailed(w http.ResponseWriter, r *http.Request, action string, applied bool, err error) {
+	if writeCheckoutGuardError(s, w, err) {
+		return
+	}
+	s.responses.Logger.WarnContext(r.Context(), "git stash failed", "action", action, "applied", applied, "path", r.URL.Path, "err", err)
+	s.responses.FailDetails(w, wire.ApiErrorCodeGitStashFailed, map[string]any{"action": action, "applied": applied}, "Git could not finish the stash action.")
+}
+
 // HandleGitStash saves, applies, pops, or drops stash entries in the target checkout.
 func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
 	mgr := s.git
@@ -295,7 +305,7 @@ func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
 	switch action {
 	case "push":
 		if err := mgr.Stash(ctx, target.Repo.Toplevel, req.Message); err != nil {
-			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, "Git could not stash the changes.", err)
+			s.gitStashFailed(w, r, action, false, err)
 			return
 		}
 	case "apply", "drop", "pop":
@@ -310,11 +320,7 @@ func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
 			ReinstateIndex: req.ReinstateIndex,
 		})
 		if err != nil || res.Status == git.OperationFailed {
-			message := "Git could not update the stash."
-			if res.StashApplied {
-				message = "Git applied the stash, then could not drop the stash entry."
-			}
-			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, message, err)
+			s.gitStashFailed(w, r, action, res.StashApplied, err)
 			return
 		}
 	default:
