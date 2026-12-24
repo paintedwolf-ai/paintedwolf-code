@@ -82,7 +82,7 @@ func TestAWaitForAJobEndsAtTheSessionsLimit(t *testing.T) {
 		return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted}, startErr
 	})
 	testutil.FailErr(t, "start job", err)
-	limited := waitBuiltin(jobs, nil, func(context.Context) time.Duration { return time.Millisecond })
+	limited := waitBuiltin(jobs, nil, sameAddress, func(context.Context) time.Duration { return time.Millisecond })
 	for _, words := range [][]string{{"wait", handle}, {"wait", "-n", handle}, {"wait"}} {
 		var stderr bytes.Buffer
 		result, err := limited.Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields(words...)}, commandprogram.Streams{Error: &stderr})

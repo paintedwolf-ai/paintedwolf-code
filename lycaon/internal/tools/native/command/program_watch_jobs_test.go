@@ -52,7 +52,7 @@ func TestTheFirstOfTwoBackgroundWaitsEndsAWaitForEither(t *testing.T) {
 	ctx, err := jobs.BeginProgram(t.Context(), ProgramJobOrigin{Tool: "command", ToolCallID: "call", RootSessionID: "session"})
 	testutil.FailErr(t, "begin program", err)
 	root := toolcontract.OperationInvocation{SessionID: "session", Identity: toolcontract.ExecutionIdentity{ProgramID: "call", ExecutionID: "call"}}
-	wait := waitBuiltin(jobs, port, nil)
+	wait := waitBuiltin(jobs, port, sameAddress, nil)
 	handles, outputs := map[string]string{}, map[string]*bytes.Buffer{}
 	_, err = supervisor.RunProgram(ctx, root, func(ctx context.Context) (toolcontract.ProducerResult, error) {
 		for _, state := range []string{"open", "fixed"} {
@@ -120,7 +120,7 @@ func TestAWaitEndsItsWatchWhenItsBasisChanges(t *testing.T) {
 	var output bytes.Buffer
 	ended := make(chan error, 1)
 	go func() {
-		_, err := waitBuiltin(nil, port, nil).Invoke(t.Context(), commandprogram.OperationRequest{Argv: argvFields("wait", "$db/records.db", findingsIn("open"))}, commandprogram.Streams{Output: &output})
+		_, err := waitBuiltin(nil, port, sameAddress, nil).Invoke(t.Context(), commandprogram.OperationRequest{Argv: argvFields("wait", "$db/records.db", findingsIn("open"))}, commandprogram.Streams{Output: &output})
 		ended <- err
 	}()
 	testutil.WaitFor(t, "the query is watched", func() bool { return len(engine.LiveHandles("s1")) == 1 })

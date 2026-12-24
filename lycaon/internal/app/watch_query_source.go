@@ -28,8 +28,6 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-const databaseOperandPrefix = "$db/"
-
 // watchSource is the set of managed databases one recipient reads now, opened
 // from the same tool context an ordinary sqlite3 command would receive.
 type watchSource struct {
@@ -103,7 +101,7 @@ func (s *watchSource) scope(ctx context.Context) context.Context {
 // database behind it. A replaced root or a new frame has another identity.
 func (s *watchSource) lease(ctx context.Context, operand string) (path, identity string, err error) {
 	frame := s.tools.Host.Databases
-	entry, err := frame.Lookup(strings.TrimPrefix(strings.TrimSpace(operand), databaseOperandPrefix))
+	entry, err := frame.Lookup(strings.TrimPrefix(strings.TrimSpace(operand), queryengine.DatabaseAddressPrefix))
 	if errors.Is(err, shell.ErrUnknownName) {
 		return "", "", err
 	}

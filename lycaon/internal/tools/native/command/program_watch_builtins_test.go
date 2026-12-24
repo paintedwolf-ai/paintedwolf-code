@@ -120,6 +120,9 @@ func newTestWatchPort(t *testing.T, snap queryengine.EvalSnapshot) (*EngineWatch
 	return port, eng, eval
 }
 
+// sameAddress stands for a program whose operands are addresses already.
+func sameAddress(operand string) (string, *toolrejection.ToolReject) { return operand, nil }
+
 func argvFields(words ...string) commandprogram.Fields {
 	out := make(commandprogram.Fields, len(words))
 	for i, w := range words {
@@ -142,8 +145,8 @@ func TestWaitAndSubscribeBuiltinsEndToEnd(t *testing.T) {
 		}},
 	})
 
-	wb := waitBuiltin(nil, port, nil)
-	sb := subscribeBuiltin(port)
+	wb := waitBuiltin(nil, port, sameAddress, nil)
+	sb := subscribeBuiltin(port, sameAddress)
 
 	var out bytes.Buffer
 	res, err := wb.Invoke(ctx, commandprogram.OperationRequest{
@@ -231,10 +234,10 @@ func TestWaitAndSubscribeBuiltinsEndToEnd(t *testing.T) {
 		Route:     queryengine.RouteContext{ProjectID: "p1", SessionID: "s-other", OwnerID: "u-other", Role: "coordinator", VisibilityFingerprint: "vis-other"},
 		RecordsDB: true,
 	}
-	if _, err := subscribeBuiltin(foreignPort).Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields("subscribe", "--stop", handle)}, commandprogram.Streams{}); err == nil {
+	if _, err := subscribeBuiltin(foreignPort, sameAddress).Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields("subscribe", "--stop", handle)}, commandprogram.Streams{}); err == nil {
 		t.Fatalf("expected foreign session --stop to be rejected")
 	}
-	if _, err := waitBuiltin(nil, foreignPort, nil).Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields("wait", handle)}, commandprogram.Streams{}); err == nil {
+	if _, err := waitBuiltin(nil, foreignPort, sameAddress, nil).Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields("wait", handle)}, commandprogram.Streams{}); err == nil {
 		t.Fatalf("expected foreign session wait <handle> to be rejected")
 	}
 	// Unsupported wait options and malformed expiry are rejected.
@@ -262,7 +265,7 @@ func TestWaitAndSubscribeBuiltinsEndToEnd(t *testing.T) {
 	}
 
 	// 5. Sleep cap (`coordinator_max_sleep_ms`): unsatisfied `wait` exits 124 at cap!
-	wbCapped := waitBuiltin(nil, port, func(context.Context) time.Duration { return 25 * time.Millisecond })
+	wbCapped := waitBuiltin(nil, port, sameAddress, func(context.Context) time.Duration { return 25 * time.Millisecond })
 	var errOut bytes.Buffer
 	res, err = wbCapped.Invoke(ctx, commandprogram.OperationRequest{
 		Argv: argvFields("wait", "$db/records.db", "SELECT finding_id, state FROM scan_findings WHERE state = 'open'"),

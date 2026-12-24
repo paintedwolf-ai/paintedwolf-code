@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -372,6 +373,45 @@ func (p *EngineWatchPort) SubscribeControl(ctx context.Context, parsed queryengi
 	}
 }
 
+// databaseAddress turns the operand of a named database, as a program writes
+// it, into the address that a watch keeps.
+type databaseAddress func(operand string) (string, *toolrejection.ToolReject)
+
+// programDatabases accepts the operands that sqlite3 accepts in this program.
+func programDatabases(paths *projectpaths.ProgramPaths) databaseAddress {
+	return func(operand string) (string, *toolrejection.ToolReject) {
+		if paths.ToolContext().Host.Databases == nil {
+			return operand, nil
+		}
+		_, entry, err := projectpaths.DatabaseOperand(paths, operand)
+		if err != nil {
+			return "", projectpaths.DatabaseRejection(paths, operand, projectpaths.DatabaseRawRead)
+		}
+		return queryengine.DatabaseAddressPrefix + entry.Name, nil
+	}
+}
+
+// name replaces the database operands of a query by their addresses.
+func (d databaseAddress) name(parsed *queryengine.ParsedBuiltin) *toolrejection.ToolReject {
+	if parsed.Database == "" {
+		parsed.Database = queryengine.RecordsDatabase
+	} else {
+		address, reject := d(parsed.Database)
+		if reject != nil {
+			return reject
+		}
+		parsed.Database = address
+	}
+	for alias, operand := range parsed.Attached {
+		address, reject := d(operand)
+		if reject != nil {
+			return reject
+		}
+		parsed.Attached[alias] = address
+	}
+	return nil
+}
+
 func analyzeReqFromParsed(parsed queryengine.ParsedBuiltin, dest string) sqlshape.AnalyzeRequest {
 	return sqlshape.AnalyzeRequest{
 		SQL:         parsed.SQL,
@@ -443,7 +483,7 @@ func waitCapped(streams commandprogram.Streams) (toolcontract.ProducerResult, er
 	return readResult(124), nil
 }
 
-func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context.Context) time.Duration) commandprogram.OperationDispatcher {
+func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, databases databaseAddress, maxSleep func(context.Context) time.Duration) commandprogram.OperationDispatcher {
 	return jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		var capDuration time.Duration
 		if maxSleep != nil {
@@ -511,6 +551,9 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 		case queryengine.BuiltinQueryWait:
 			if port == nil {
 				return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "wait", "reason": "watch runtime unavailable"})
+			}
+			if reject := databases.name(&parsed); reject != nil {
+				return refusedResult(reject.Code), reject
 			}
 			if parsed.Preview {
 				prev, err := port.Preview(ctx, parsed)
@@ -627,7 +670,7 @@ func runBashJobWait(ctx context.Context, jobs *SessionJobs, request commandprogr
 	return last, nil
 }
 
-func subscribeBuiltin(port WatchBuiltinPort) commandprogram.OperationDispatcher {
+func subscribeBuiltin(port WatchBuiltinPort, databases databaseAddress) commandprogram.OperationDispatcher {
 	return jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		if port == nil {
 			return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "subscribe", "reason": "watch runtime unavailable"})
@@ -652,6 +695,9 @@ func subscribeBuiltin(port WatchBuiltinPort) commandprogram.OperationDispatcher 
 				return readFailure(err), err
 			}
 			return readResult(0), nil
+		}
+		if reject := databases.name(&parsed); reject != nil {
+			return refusedResult(reject.Code), reject
 		}
 		if parsed.Preview {
 			prev, err := port.Preview(ctx, parsed)

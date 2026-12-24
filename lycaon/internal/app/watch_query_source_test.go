@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/gitrelations"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -98,7 +99,7 @@ func newWatchReadFixture(t *testing.T, bind func(rowIdentity) *recordrelations.R
 	}
 	for _, entry := range frame.Entries() {
 		if entry.RootID() == f.tools.Source.ActiveRootID && !entry.Records() {
-			f.root = databaseOperandPrefix + entry.Name
+			f.root = queryengine.DatabaseAddressPrefix + entry.Name
 		}
 	}
 	readers := bind(rowIdentity{"SessionId": sess.ID, "RootId": f.tools.Source.ActiveRootID, "WorkerId": ""})
@@ -376,11 +377,20 @@ func TestWatchReadsTheCompleteBranchesOfAUnion(t *testing.T) {
 	}
 }
 
-// A failed read of a root's own files is an error, not an empty result.
+// A repository that cannot be read has no known answer. A root without one has
+// no refs.
 func TestWatchReportsAFailedRootRead(t *testing.T) {
 	f := newWatchReadFixture(t, noReaders, recordrelations.Kinds()...)
+	root := f.tools.Source.Roots[0]
+	f.tools.Host.RootRecordReaders = func(string, string) *recordrelations.Readers {
+		readers := &recordrelations.Readers{}
+		gitrelations.NewReader(gitrelations.Config{RootID: root.ID, RootDir: root.Path}).Bind(readers)
+		return readers
+	}
 	sub := f.subscription(t, f.request(f.root, "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM git_refs)"))
-	testutil.FailErr(t, "remove repository", os.RemoveAll(filepath.Join(f.tools.Source.Roots[0].Path, ".git")))
+	repository := filepath.Join(root.Path, ".git")
+	testutil.FailErr(t, "remove repository", os.RemoveAll(repository))
+	testutil.FailErr(t, "point to a missing repository", os.WriteFile(repository, []byte("gitdir: missing\n"), 0o644))
 	if snap, err := f.evaluator.Evaluate(t.Context(), f.route, sub); err == nil && snap.Complete {
 		t.Fatalf("complete with rows %+v", snap.Rows)
 	}

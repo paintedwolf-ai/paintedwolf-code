@@ -122,7 +122,7 @@ func preparedHostBuiltin(spec toolcontract.CommandSpecification, prepare func(co
 }
 
 // jobBuiltins list and wait on session jobs, processes, and watch subscriptions.
-func jobBuiltins(jobs *SessionJobs, commands map[string]toolcontract.CommandSpecification, watchPort WatchBuiltinPort, maxSleep func(context.Context) time.Duration) map[string]commandprogram.OperationDispatcher {
+func jobBuiltins(jobs *SessionJobs, commands map[string]toolcontract.CommandSpecification, watchPort WatchBuiltinPort, databases databaseAddress, maxSleep func(context.Context) time.Duration) map[string]commandprogram.OperationDispatcher {
 	listJobs := jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		bound, err := (commandprogram.CatalogBinder{}).Bind(commands["jobs"], request.Argv)
 		if err != nil {
@@ -171,8 +171,8 @@ func jobBuiltins(jobs *SessionJobs, commands map[string]toolcontract.CommandSpec
 	return map[string]commandprogram.OperationDispatcher{
 		"jobs":      listJobs,
 		"ps":        psBuiltin(jobs, commands["ps"]),
-		"wait":      waitBuiltin(jobs, watchPort, maxSleep),
-		"subscribe": subscribeBuiltin(watchPort),
+		"wait":      waitBuiltin(jobs, watchPort, databases, maxSleep),
+		"subscribe": subscribeBuiltin(watchPort, databases),
 	}
 }
 

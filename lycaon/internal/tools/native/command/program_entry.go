@@ -545,7 +545,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 			return r.MaxSleep(callCtx, sessionID)
 		}
 	}
-	builtins := jobBuiltins(jobs, run.commands, watchPort, maxSleep)
+	builtins := jobBuiltins(jobs, run.commands, watchPort, programDatabases(paths), maxSleep)
 	listeners := listenerInspection{sessionID: tc.Identity.SessionID, jobs: jobs, ports: r.Ports, review: tc.Execution.ProcessReview}
 	natives := map[string]NativeOperation{
 		"kill":        killOperation(jobs, run.commands["kill"]),

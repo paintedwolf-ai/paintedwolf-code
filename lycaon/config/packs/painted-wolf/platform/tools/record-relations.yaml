@@ -655,6 +655,8 @@ relations:
         - { store: main, table: security_full_passes, contract: transactional }
         - { store: main, table: assessment_scan_bindings, contract: transactional }
         - { store: main, table: history_pruned_bodies, contract: transactional }
+        - { store: main, table: scan_finding_entries, contract: transactional }
+        - { store: main, table: scan_finding_events, contract: transactional }
   scan_totals:
     database: root
     kind: root
@@ -846,8 +848,6 @@ relations:
       revision_scope: session
       revision_inputs:
         - { store: process_registry, contract: observed }
-        - { store: main, table: scan_finding_entries, contract: transactional }
-        - { store: main, table: scan_finding_events, contract: transactional }
       keys:
         - { columns: [rerun_key], stability: stable, disclosure: retained }
   endpoint_readiness:

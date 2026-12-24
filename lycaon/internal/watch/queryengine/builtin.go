@@ -44,6 +44,13 @@ type ParsedBuiltin struct {
 	Expires  string
 }
 
+// DatabaseAddressPrefix starts the address under which a watch keeps a named
+// database. It holds in every program, unlike the path a shell expands it to.
+const DatabaseAddressPrefix = "$db/"
+
+// RecordsDatabase is the database a wait reads when it names none.
+const RecordsDatabase = DatabaseAddressPrefix + "records.db"
+
 // ParseWaitArgs parses the arguments following `wait` (argv[1:]).
 // Bash 5.1 forms (`wait`, `wait 123`, `wait -n`, `wait -n -p won 1 2`) return
 // BuiltinBashJobWait unchanged. Host SQL forms and `wait <handle>` return
@@ -271,7 +278,6 @@ func parseQueryBuiltin(kind BuiltinKind, args []string, allowDefaultRecords bool
 		out.SQL = positional[1]
 	case 1:
 		if kind == BuiltinQueryWait && allowDefaultRecords {
-			out.Database = "$db/records.db"
 			out.SQL = positional[0]
 		} else {
 			return ParsedBuiltin{}, nil, fmt.Errorf("%s requires <database> \"<SELECT>\"", kind)
