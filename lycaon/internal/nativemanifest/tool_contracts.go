@@ -186,6 +186,7 @@ func (c Config) ToolContractRows() []ToolContractRow {
 			AskAllowed:            slices.Contains(c.AskAllowed, tool),
 			Capabilities:          append([]string(nil), c.ExecutionCapabilities[tool]...),
 
+			WritesPaths:       slices.Contains(c.MutatesPath, tool),
 			ChunkablePayload:  chunkable[tool],
 			SurveyNeutral:     neutral[tool],
 			DetachAfterBudget: detach[tool],
@@ -220,6 +221,8 @@ type ToolContractRow struct {
 	Lifecycle          string
 	AskAllowed         bool
 	Capabilities       []string
+	// WritesPaths marks a tool that writes the paths its arguments name.
+	WritesPaths bool
 	// ChunkablePayload marks a tool whose arguments can be split across calls.
 	ChunkablePayload bool
 	// SurveyNeutral marks a bookkeeping tool that neither observes nor acts.

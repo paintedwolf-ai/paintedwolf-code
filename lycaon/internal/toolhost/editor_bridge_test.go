@@ -78,8 +78,25 @@ func (*pythonEditorDocsStub) AdvanceAgentRead(string, string, *tools.AgentReadBa
 func (*pythonEditorDocsStub) AgentReadBase(context.Context, string, string, string, *tools.AgentReadBases) (tools.EditorDocumentText, error) {
 	return tools.EditorDocumentText{}, tools.ErrEditorReadRequired
 }
-func (*pythonEditorDocsStub) PreviewAgentEdits(context.Context, string, []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
-	return nil, nil
+func (s *pythonEditorDocsStub) PreviewAgentEdits(_ context.Context, _ string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]tools.EditorDocumentPreview, 0, len(edits))
+	for _, edit := range edits {
+		for _, doc := range s.docs {
+			if doc.ID != edit.DocumentID {
+				continue
+			}
+			if edit.Pin != nil && edit.Pin.Revision != 0 && edit.Pin.Revision != doc.Revision {
+				return nil, tools.ErrEditorExecutionConflict
+			}
+			out = append(out, tools.EditorDocumentPreview{Before: *doc, After: edit.Content})
+		}
+	}
+	if len(out) != len(edits) {
+		return nil, tools.ErrEditorDocumentMoved
+	}
+	return out, nil
 }
 func (*pythonEditorDocsStub) ApplyAgentEdits(context.Context, string, []tools.EditorDocumentEdit) ([]tools.EditorDocumentApplied, error) {
 	return nil, nil
@@ -363,5 +380,41 @@ func TestCommandBundledToolFileEditCaptureA17(t *testing.T) {
 	edit := out.FileEdits[0]
 	if edit.RootID != "r1" || edit.Path != "notes.txt" || edit.Before == nil || *edit.Before != "before-pytest\n" || edit.After != "edited-by-pytest\n" || edit.Deleted {
 		t.Fatalf("command file edit = %+v", edit)
+	}
+}
+
+// An edit to an open document is reviewed like any other write, and a refused
+// review leaves the document as it was.
+func TestEditorBridgeReviewsAnEditBeforeApplyingIt(t *testing.T) {
+	dir, refusal := t.TempDir(), errors.New("refused")
+	for _, refuse := range []bool{false, true} {
+		docs := newPythonEditorDocsStub()
+		docs.docs["r1/open.txt"] = &tools.EditorDocumentText{ID: "doc", RootID: "r1", Path: "open.txt", Revision: 1, Text: "before\n"}
+		var reviewed []tools.FileChange
+		tc := tools.ToolContext{
+			Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-1", ToolCallID: "call"},
+			Source: tools.InvocationSource{
+				SourceWorkspaceKind: api.SourceWorkspaceKindProject, ActiveRootID: "r1",
+				Roots: []projectroot.RootRef{{ID: "r1", Label: "workspace", Path: dir}}, EditorDocuments: docs,
+			},
+			Files: tools.InvocationFiles{FileChangeReview: func(_ context.Context, changes []tools.FileChange) error {
+				if docs.applied != 0 {
+					t.Error("the edit was applied before its review")
+				}
+				reviewed = append(reviewed, changes...)
+				if refuse {
+					return refusal
+				}
+				return nil
+			}},
+			Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+		}
+		_, _, err := newEditorDocumentsBridge(tc).PublishDraft(t.Context(), "r1", "", "open.txt", pythondocuments.DocumentRevision{RootID: "r1", DocumentRevision: "1"}, []byte("after\n"))
+		if errors.Is(err, refusal) != refuse || (docs.applied == 0) != refuse {
+			t.Fatalf("refuse=%t: err=%v applied=%d", refuse, err, docs.applied)
+		}
+		if len(reviewed) != 1 || reviewed[0].Path != filepath.Join(dir, "open.txt") {
+			t.Fatalf("reviewed changes = %+v", reviewed)
+		}
 	}
 }

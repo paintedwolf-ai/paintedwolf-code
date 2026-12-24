@@ -82,7 +82,7 @@ func (d *ProgramDispatcher) prepareOutput(ctx context.Context, destination comma
 			return
 		}
 		effect := toolexecution.NativeEffect{Operation: bound, Argv: &review, Inspection: d.run.capture,
-			Stage: toolcontract.ExecutionStage{ExecutionID: destination.Invocation.Identity.ExecutionID, OperationID: definition.Operation.Facts().Identity, Argv: []string{destination.Redirect.Operator, path}},
+			Stage: d.stage(commandprogram.OperationRequest{Invocation: destination.Invocation}, definition.Operation.Facts().Identity, []string{destination.Redirect.Operator, path}),
 			PrepareReviewed: func(ctx context.Context, values map[string]any, tc tools.ToolContext) (toolexecution.PreparedNativeEffect, error) {
 				reviewed, err := tc.Invocation.NativeInputs.Reviewed()
 				if err != nil {

@@ -76,47 +76,30 @@ func fileTargetSeverityRank(t *gate.FileTarget) int {
 	return rank
 }
 
-// declaredFileWrites reports whether the action's files are write targets and
-// whether it declares files at all. A command declares none before it runs,
-// where confinement answers for the process; its prepared stream writes reach
-// review as writes, like a native write's.
-func declaredFileWrites(action hitl.ProposedAction) (write, declared bool) {
-	if IsCommandToolName(action.Invocation.Tool) {
-		return true, len(action.Mutations.FileChanges) > 0
-	}
-	return IsPathMutatingTool(action.Invocation.Tool), true
+// declaresFiles reports whether the action settles its files. A command without
+// bound operands does not before it runs, where confinement answers for the
+// process; its prepared stream writes reach review as file changes.
+func declaresFiles(action hitl.ProposedAction) bool {
+	return action.Invocation.NativePathTargets != nil || !IsCommandToolName(action.Invocation.Tool) ||
+		len(action.Mutations.FileChanges) > 0
 }
 
 // declaredFileTargets returns every declared path crossing.
 func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*gate.FileTarget {
-	write, declared := declaredFileWrites(action)
-	if action.Invocation.NativePathTargets != nil {
-		declared = true
-	}
-	if !declared {
+	if !declaresFiles(action) {
 		return nil
 	}
 	var targets []*gate.FileTarget
 	roots := workspaceRoots(action)
-	paths := action.Invocation.Files
-	if action.Invocation.NativePathTargets != nil {
-		paths = make([]string, len(action.Invocation.NativePathTargets))
-		for i, target := range action.Invocation.NativePathTargets {
-			paths[i] = target.Path
-		}
-	}
-	for i, raw := range paths {
-		path := strings.TrimSpace(raw)
+	declared := action.FileTargets()
+	for i, operand := range declared {
+		path, pathWrite := strings.TrimSpace(operand.Path), operand.Write
 		// Worker-branch paths are an OAR reject.
 		if path == "" || enginepaths.IsWorkerBranchPath(path) {
 			continue
 		}
 		mode := gate.ModeRead
 		catalogMode := sensitivepath.ModeRead
-		pathWrite := write
-		if action.Invocation.NativePathTargets != nil {
-			pathWrite = action.Invocation.NativePathTargets[i].Write
-		}
 		if pathWrite {
 			mode, catalogMode = gate.ModeWrite, sensitivepath.ModeWrite
 		}
@@ -127,7 +110,7 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 		if target.OutsideRoots {
 			// The card names the resolved spelling and, for reads, whether the
 			// target exists; both come from the host's own resolution and probe.
-			if len(action.Invocation.ResolvedFiles) == len(paths) {
+			if len(action.Invocation.ResolvedFiles) == len(declared) {
 				target.ResolvedPath = strings.TrimSpace(action.Invocation.ResolvedFiles[i])
 			}
 			if mode == gate.ModeRead {

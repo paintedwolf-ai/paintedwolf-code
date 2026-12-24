@@ -1,7 +1,5 @@
 package hitl
 
-import "github.com/lycaon/lycaon/internal/argv"
-
 // BoundCommands projects reached execution argv for authored command rules and
 // screened approval presentation. Display strings never supply command identity.
 func (in ActionInvocation) BoundCommands() []string {
@@ -13,7 +11,7 @@ func (in ActionInvocation) BoundCommands() []string {
 		if len(stage.Argv) == 0 || stage.Argv[0] == "" {
 			return nil
 		}
-		commands = append(commands, argv.JoinCommandLine(nil, stage.Argv[0], stage.Argv[1:]))
+		commands = append(commands, stage.CommandLine())
 	}
 	return commands
 }

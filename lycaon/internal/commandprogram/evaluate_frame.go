@@ -61,6 +61,8 @@ type frame struct {
 	procSubst         *procSubstScope
 	producerPipe      *BytePipe
 	pipelineRedirects *[]*descriptorScope
+	// pipelinePosition is what a pipe connects this frame's commands to.
+	pipelinePosition toolcontract.PipelinePosition
 	// times is the account of the innermost time clause this frame runs in.
 	times      *ProcessTimes
 	loops      int

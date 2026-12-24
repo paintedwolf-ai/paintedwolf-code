@@ -139,7 +139,7 @@ func landEditedText(ctx context.Context, tctx tools.ToolContext, tool string, re
 		return landing{}, err
 	}
 	preview := previews[0]
-	change := editorFileChange(tctx, resolved, preview)
+	change := EditorFileChange(tctx, resolved, preview)
 	if err := tctx.ReviewFileChanges(ctx, change); err != nil {
 		tctx.WithholdFileDelivery(ctx)
 		return landing{}, err
@@ -191,7 +191,8 @@ func retryEditorOperation[T any](ctx context.Context, path string, body func() (
 	}
 }
 
-func editorFileChange(tctx tools.ToolContext, resolved projectpaths.Resolved, preview tools.EditorDocumentPreview) tools.FileChange {
+// EditorFileChange is the reviewed form of an agent edit to an open document.
+func EditorFileChange(tctx tools.ToolContext, resolved projectpaths.Resolved, preview tools.EditorDocumentPreview) tools.FileChange {
 	return tools.FileChange{Path: resolved.Abs, Preview: api.ApprovalFileChange{
 		Path: resolved.DisplayPath, RootID: resolved.Root.ID, Operation: string(api.SourceChangeOpWrite),
 		// The review carries the reference the call named, never the value it resolves.

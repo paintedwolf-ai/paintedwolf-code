@@ -136,7 +136,7 @@ func verifyReadOnlyProgramSurface(t *testing.T, filter platform.ToolFilter) {
 // forbiddenReadOnlyTool names why a tool cannot sit on a read-only surface.
 func forbiddenReadOnlyTool(row surfacecatalog.Surface, tool string) string {
 	switch {
-	case settings.IsPathMutatingTool(tool):
+	case toolcontract.WritesDeclaredPaths(tool):
 		return "mutates a path its arguments declare"
 	case settings.IsCommandToolName(tool):
 		readOnly, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)

@@ -3,6 +3,7 @@ package detectionpack
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/capabilitygrants"
@@ -73,15 +74,14 @@ func (s *GateSource) observationFor(action hitl.ProposedAction) ActionObservatio
 	// Structured argv preserves the executor's process boundaries.
 	plan, _ := commandsurface.PlanGroups(action.Invocation.Args)
 	roots := effectReachRoots(action.Execution.Contained)
-	var processes []commandProcess
-	if len(action.Invocation.BoundStages) == 0 {
-		processes = commandProcesses(rawCommand, plan)
-	}
+	processes := observedProcesses(action.Invocation.BoundStages, rawCommand, plan, commandBaseDir(action.Invocation.Args, action.Scope.ProjectDir))
 	processReach := make([]string, 0, len(processes))
 	for _, process := range processes {
-		processReach = append(processReach, resolveCommandEffectReach(
-			action.Invocation.Tool, process.commandLine, action.Invocation.Args, action.Scope.ProjectDir, roots,
-		))
+		processReach = append(processReach, resolveProcessEffectReach(process, action, roots))
+	}
+	actionReach := EffectReachUnproven
+	if len(action.Invocation.BoundStages) == 0 {
+		actionReach = ResolveEffectReach(action.Invocation.Tool, action.Invocation.Args, action.Scope.ProjectDir, roots)
 	}
 	evObs := ActionObservation{
 		Tool:                 action.Invocation.Tool,
@@ -107,13 +107,36 @@ func (s *GateSource) observationFor(action hitl.ProposedAction) ActionObservatio
 		// Structured tools expose arguments directly to rules.
 		ToolArgs:           projectToolArgs(action.Invocation.Args),
 		TargetFiles:        action.Invocation.Files,
-		EffectReach:        ResolveEffectReach(action.Invocation.Tool, action.Invocation.Args, action.Scope.ProjectDir, roots),
+		WrittenFiles:       writtenFiles(action),
+		EffectReach:        actionReach,
 		ProcessEffectReach: processReach,
 	}
-	if len(action.Invocation.BoundStages) > 0 {
-		evObs.EffectReach = "unproven"
-	}
 	return evObs
+}
+
+// writtenFiles are the files the action writes, replaces, removes or changes
+// the mode of, whichever program or tool does it.
+func writtenFiles(action hitl.ProposedAction) []string {
+	var written []string
+	for _, target := range action.FileTargets() {
+		if target.Write && !target.IndexOnly {
+			written = append(written, target.Path)
+		}
+	}
+	return written
+}
+
+// resolveProcessEffectReach judges one process from the directory it runs in.
+func resolveProcessEffectReach(process commandProcess, action hitl.ProposedAction, roots []string) string {
+	args := maps.Clone(action.Invocation.Args)
+	if args == nil {
+		args = map[string]any{}
+	}
+	projectDir := action.Scope.ProjectDir
+	if args["cwd"] = process.directory; process.directory == "" {
+		projectDir = ""
+	}
+	return resolveCommandEffectReach(action.Invocation.Tool, process.commandLine, args, projectDir, roots)
 }
 
 // MintedCredentialRule reports the rule that identified credential issuance.

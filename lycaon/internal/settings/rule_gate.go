@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
@@ -393,7 +394,7 @@ const ToolClassWrite = "write"
 // matchToolClass resolves catalog-defined tool classes.
 func matchToolClass(pattern, tool string) bool {
 	if pattern == ToolClassWrite {
-		return IsPathMutatingTool(tool)
+		return toolcontract.WritesDeclaredPaths(tool)
 	}
 	return false
 }
@@ -406,29 +407,14 @@ func matchGlob(pattern, value string) bool {
 	return pathglob.Match(pattern, value)
 }
 
-// Tools omitted from pathMutatingSet are treated as read-only.
-var pathMutatingSet = tierSet(pathMutatingTools)
-
-// IsPathMutatingTool reports whether a tool writes a path its own arguments
-// declare.
-func IsPathMutatingTool(tool string) bool {
-	_, ok := pathMutatingSet[strings.TrimSpace(tool)]
-	return ok
-}
-
 // controlPlaneDenyResult blocks a declared path inside the host's own state
 // tree. Command tools declare no paths here; confinement answers for them.
 func controlPlaneDenyResult(ctx context.Context, action hitl.ProposedAction) *hitl.ApprovalResult {
 	if IsCommandToolName(action.Invocation.Tool) && action.Invocation.NativePathTargets == nil {
 		return nil
 	}
-	write := IsPathMutatingTool(action.Invocation.Tool)
-	for i, f := range action.Invocation.Files {
-		pathWrite := write
-		if action.Invocation.NativePathTargets != nil && i < len(action.Invocation.NativePathTargets) {
-			pathWrite = action.Invocation.NativePathTargets[i].Write
-		}
-		path := strings.TrimSpace(f)
+	for _, target := range action.FileTargets() {
+		path, pathWrite := strings.TrimSpace(target.Path), target.Write
 		if !filepath.IsAbs(path) {
 			continue
 		}

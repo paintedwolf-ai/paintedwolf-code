@@ -213,14 +213,23 @@ subjects to closed consequence fields such as `ActionEffect`, `TargetScope`, and
 `CredentialPersistence`. Every subject/tool regular expression must anchor the
 complete registry identity. A device may add provider-specific mappings in
 `<configdir>/detection-action-semantics.yaml`; mappings are additive only.
-Rules for native actions may pair an exact `Tool` identity with normalized
-`TargetFile` paths already supplied by the approval adapter. Use anchored path
-categories and mutation-tool allowlists; reading a sensitive path or writing a
-lookalike project path must remain silent.
+A rule that protects a file selects on `WrittenFile` with an anchored path, and on
+nothing else. The host fills it with every file the action writes, replaces, removes
+or changes the mode of, whichever program or tool does it: the bound operands decide
+before the run, and the prepared changes decide at the write. Reading the file, copying
+from it, or changing only its Git index entry adds nothing. `TargetFile` holds every
+path the action names, read or written. Name a `Tool` only when the operation itself is
+the subject, never to say that a file changes: a list of writing tools misses the next
+program. Writing a lookalike project path must remain silent.
 
-Command and verify pipelines use the same canonical command projection as execution,
-so `PipelineCommandLine` rules see both string commands and structured `pipeline`
-arrays without flattening away stage order.
+A command reaches rules as the stages it runs. `Argv`, `CommandLine` and `Image` come
+from the words each stage runs with, for built-in and installed programs alike.
+`PipelineCommandLine` is that stage inside its pipeline: its own words are expanded, a
+variable set for it alone (`NAME=value program`) stands in front of it, and its neighbors
+appear as they were written. `EffectReach` judges each stage from the
+directory it runs in. Rehearsal decodes a fixture's command into the same stages, so a
+case names what the command writes in `written_files` and what it only reads in
+`target_files`.
 
 ## Authoring loop
 

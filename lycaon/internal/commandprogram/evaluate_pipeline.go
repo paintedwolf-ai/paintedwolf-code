@@ -3,6 +3,7 @@ package commandprogram
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 
 	"github.com/google/uuid"
@@ -28,6 +29,18 @@ func pipelineStages(c commandsurface.BinaryCommand) []commandsurface.Statement {
 	walk(c.Left)
 	walk(c.Right)
 	return out
+}
+
+// pipelinePosition returns the source text on both sides of one stage.
+func pipelinePosition(stages []commandsurface.Statement, index int) toolcontract.PipelinePosition {
+	text := func(side []commandsurface.Statement) string {
+		commands := make([]string, len(side))
+		for i, stage := range side {
+			commands[i] = stage.PipelineText
+		}
+		return strings.Join(commands, " | ")
+	}
+	return toolcontract.PipelinePosition{Before: text(stages[:index]), After: text(stages[index+1:])}
 }
 
 type stageResult struct {
@@ -99,6 +112,7 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 		g.wait = activities[i]
 		g.io.wait = g.wait
 		g.parent, g.loops, g.returnable = run.inv, 0, false
+		g.pipelinePosition = pipelinePosition(stages, i).Within(f.pipelinePosition)
 		g.io.streams = f.io.streams
 		g.io.setWriter(2, stderr)
 		if i > 0 {

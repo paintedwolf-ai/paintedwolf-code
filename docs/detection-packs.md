@@ -39,7 +39,7 @@ This is why evadability alone is not a reason to narrow a rule, and why a pack c
 
 ## Packs that are floor inputs
 
-`key-material` and `credential-stores` are the named exceptions. They are the single answer to "what is key material" and "what is a credential store", and the filesystem boundary reads their `TargetFile` literals directly (`detectionpack.BundledKeyMaterialPaths`, `detectionpack.BundledCredentialStorePaths`). Key-material rules tagged `lycaon.credential_store.os` declare the OS credential stores governed by a credential-store grant, and `lycaon.credential_store.os_readable` marks readable store directories (`detectionpack.BundledOSCredentialStores`). Any pack may match on `TargetFile`; only these two define those catalogs. The catalog lives in pack YAML because a protected-path list is data a person should be able to read and extend.
+`key-material` and `credential-stores` are the named exceptions. They are the single answer to "what is key material" and "what is a credential store", and the filesystem boundary reads their `TargetFile` literals directly (`detectionpack.BundledKeyMaterialPaths`, `detectionpack.BundledCredentialStorePaths`). Key-material rules tagged `lycaon.credential_store.os` declare the OS credential stores governed by a credential-store grant, and `lycaon.credential_store.os_readable` marks readable store directories (`detectionpack.BundledOSCredentialStores`). Any pack may match on `TargetFile`, or on `WrittenFile` for the paths the action changes; only these two define those catalogs. The catalog lives in pack YAML because a protected-path list is data a person should be able to read and extend.
 
 Their paths are a write floor, not a matcher: a path they name is refused for writing unless an approval names that exact path, and no folder grant covers it ([`hard_deny_writes.go`](../lycaon/internal/confine/hard_deny_writes.go), [`credential_subject.go`](../lycaon/internal/confine/credential_subject.go)).
 
@@ -57,7 +57,11 @@ Rules match two host-created event types: `tool_exec` (an admitted command or st
 
 **Matches are execution-plane only, never chat text.** Matching a model-authored command is valid because it is what will run; transcript prose is not an event source, because what the model says is not what the host executes. A declared destination stays labeled as declared, and a card must not present it as observed.
 
-The host emits one event per process in a composed command, derived from the same normalized plan the command runner executes, so a second parser cannot disagree with what runs. Shell expansions and recalled history the host cannot observe stay unknown; they are never fabricated as argv.
+The host emits one event per process in a composed command, from the words that process is started with, so a second parser cannot disagree with what runs. Built-in and installed programs take the same path, a stage carries the pipeline it stands in, and a script handed to a shell adds an event for each command in it. Rehearsal decodes a fixture's command into the same stages.
+
+**What an action writes is one host fact, not a list of tools.** `WrittenFile` holds every file the action writes, replaces, removes, or changes the mode of. It comes from the record the approval for a path reads (`ProposedAction.FileTargets`): the operands a command is bound to before it runs, the changes prepared at the write, or the tool contract's `mutates_path`. A rule that protects a file selects on that field and names no tool, so the next program that writes is covered without a change to the rule. Reading, copying from the file, and changing only its Git index entry leave it empty.
+
+Shell expansions and recalled history the host cannot observe stay unknown; they are never fabricated as argv.
 
 ### Effect reach
 

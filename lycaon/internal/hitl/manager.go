@@ -162,9 +162,30 @@ func detectionIdentityEqual(a, b DetectionMatch) bool {
 		a.Tagged == b.Tagged
 }
 
+// NativePathTarget is one file operand and what the action does to it.
 type NativePathTarget struct {
-	Path  string
+	Path string
+	// Write marks a file the action writes, replaces, removes or changes the
+	// mode of.
 	Write bool
+	// IndexOnly marks a write that reaches the file's Git index entry and
+	// leaves the file itself alone.
+	IndexOnly bool
+}
+
+// FileTargets pairs every file the action names with whether it writes it. The
+// bound operands and the prepared changes decide; for a tool that has neither,
+// its contract says whether it writes the paths its arguments name.
+func (a ProposedAction) FileTargets() []NativePathTarget {
+	if a.Invocation.NativePathTargets != nil {
+		return a.Invocation.NativePathTargets
+	}
+	write := len(a.Mutations.FileChanges) > 0 || toolcontract.WritesDeclaredPaths(a.Invocation.Tool)
+	targets := make([]NativePathTarget, 0, len(a.Invocation.Files))
+	for _, path := range a.Invocation.Files {
+		targets = append(targets, NativePathTarget{Path: path, Write: write})
+	}
+	return targets
 }
 
 // ActionScope binds an action to its project and session context.

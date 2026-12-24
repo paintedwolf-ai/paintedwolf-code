@@ -68,7 +68,7 @@ func nativeStageMemory(stages []toolcontract.ExecutionStage) (int64, error) {
 		if !add(header * copies) {
 			return 0, fmt.Errorf("native stage memory bound overflow")
 		}
-		for _, value := range []string{stage.ExecutionID, stage.OperationID, stage.CommandLine, stage.PipelineCommandLine} {
+		for _, value := range []string{stage.ExecutionID, stage.OperationID, stage.Directory, stage.CommandLine(), stage.PipelineCommandLine()} {
 			if int64(len(value)) > math.MaxInt64/copies || !add(int64(len(value))*copies) {
 				return 0, fmt.Errorf("native stage string bound overflow")
 			}

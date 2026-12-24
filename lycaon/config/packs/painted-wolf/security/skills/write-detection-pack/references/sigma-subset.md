@@ -79,9 +79,9 @@ level: high
 
 Argument content — populated for **every** tool, including MCP tools and native tools that carry no argv:
 
-`ToolArg`, `TargetFile`
+`ToolArg`, `TargetFile`, `WrittenFile`
 
-`ToolArg` holds one `name=value` entry per short scalar argument, nested keys dotted (`nested.url=https://…`), so a rule reads `ToolArg|contains: 'query=169.254.169.254'`. Values over 256 bytes are dropped, not truncated — file bodies never reach a rule. `TargetFile` holds the paths the action names. Both are capped at 32 entries. For command-family tools these sit alongside `CommandLine`, which remains the real argv.
+`ToolArg` holds one `name=value` entry per short scalar argument, nested keys dotted (`nested.url=https://…`), so a rule reads `ToolArg|contains: 'query=169.254.169.254'`. Values over 256 bytes are dropped, not truncated — file bodies never reach a rule. It is capped at 32 entries. `TargetFile` holds every path the action names. `WrittenFile` holds those it writes, replaces, removes or changes the mode of, whichever program or tool does it; select on it to protect a file, without naming tools. Neither path list is cut short. For command-family tools these sit alongside `CommandLine`, which remains the real argv.
 
 Containment and capability context:
 
@@ -89,7 +89,7 @@ Containment and capability context:
 
 Host-derived destination class (always populated; default `unproven`):
 
-`EffectReach` — `local` | `remote` | `unproven`. Bundled `tool_exec` rules include `filter_local: { EffectReach: local }` and `not filter_local` so LocalStack, loopback registries, and similar proven-local destinations stay quiet. Do not omit that filter on new `tool_exec` rules. Local destructive work still asks because the host leaves those actions `unproven`.
+`EffectReach` — `local` | `remote` | `unproven`. Bundled `tool_exec` rules include `filter_local: { EffectReach: local }` and `not filter_local` so LocalStack, loopback registries, and similar proven-local destinations stay quiet. Do not omit that filter on new `tool_exec` rules. Destructive work whose every target the host can place inside the attached project is `local` too; anything it cannot place stays `unproven` and asks. The host judges each stage of a command from the directory that stage runs in.
 
 Consequence enums — closed vocabularies, and **currently unpopulated by the host**, so a rule keying on them loads but never fires; do not use them yet:
 

@@ -60,7 +60,7 @@ func (e *Boundary) preflightPackageExecution(
 			if len(stage.Argv) == 0 {
 				return fmt.Errorf("native package preflight requires bound argv")
 			}
-			stages = append(stages, exec.Stage{Name: stage.Argv[0], Args: stage.Argv[1:], Canonical: stage.CommandLine})
+			stages = append(stages, exec.Stage{Name: stage.Argv[0], Args: stage.Argv[1:]})
 		}
 		packageExecution, err = e.packageExecution.PreflightStages(ctx, stages, tc.ActiveRootPath())
 	} else {

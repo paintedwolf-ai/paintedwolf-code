@@ -71,17 +71,23 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 				Contained: hitl.ContainedForRequest(confReq),
 			},
 		}
-		files, policies := map[string]bool{}, map[string]bool{}
+		files, policies := map[string]int{}, map[string]bool{}
 		for _, change := range changes {
 			action.Mutations.RecoveryLoss = action.Mutations.RecoveryLoss || change.RecoveryLoss
 			for _, path := range []string{change.Path, change.FromPath} {
-				if path != "" && !files[path] {
-					files[path] = true
+				if path == "" {
+					continue
+				}
+				indexOnly := change.Preview.Target == tools.FileChangeTargetIndex
+				if at, seen := files[path]; seen {
+					action.Invocation.NativePathTargets[at].IndexOnly = action.Invocation.NativePathTargets[at].IndexOnly && indexOnly
+				} else {
+					files[path] = len(action.Invocation.Files)
 					action.Invocation.Files = append(action.Invocation.Files, path)
-					action.Invocation.NativePathTargets = append(action.Invocation.NativePathTargets, hitl.NativePathTarget{Path: path, Write: true})
+					action.Invocation.NativePathTargets = append(action.Invocation.NativePathTargets, hitl.NativePathTarget{Path: path, Write: true, IndexOnly: indexOnly})
 					action.Invocation.ResolvedFiles = append(action.Invocation.ResolvedFiles, fspath.CanonicalPath(path))
 				}
-				if change.Preview.Target == tools.FileChangeTargetIndex || policies[path] {
+				if indexOnly || policies[path] {
 					continue
 				}
 				if target, policy := policyTarget(path); policy {
