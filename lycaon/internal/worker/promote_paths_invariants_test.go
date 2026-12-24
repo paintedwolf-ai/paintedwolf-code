@@ -882,7 +882,17 @@ func landCases(t *testing.T, source string, cases []landingCase, name func(strin
 		named[path] = true
 	}
 
+	// at finds a path of the project by any spelling that is one name with it.
+	at := func(snapshot map[string]pathSnapshot, path string) pathSnapshot {
+		for _, spelling := range []string{path, strings.Replace(path, "/out/P", "/out/p", 1), strings.Replace(path, "/out/p", "/out/P", 1)} {
+			if found := snapshot[spelling]; found.Exists && name(spelling) == name(path) {
+				return found
+			}
+		}
+		return pathSnapshot{}
+	}
 	refused := map[int]bool{}
+	sent := map[string]api.WorkerPromoteResolutionAction{}
 	attempt := func() (api.WorkerMergeResult, error) {
 		var resolutions []api.WorkerPromoteResolution
 		for i, c := range cases {
@@ -897,11 +907,12 @@ func landCases(t *testing.T, source string, cases []landingCase, name func(strin
 				resolution := api.WorkerPromoteResolution{Path: path, Action: choice}
 				if choice == api.WorkerPromoteResolutionActionKeepBoth {
 					// Merged content has no place in a folder.
-					if before[path].Kind == "dir" {
+					if at(before, path).Kind == "dir" {
 						continue
 					}
 					resolution.Content = landingMerged
 				}
+				sent[path] = choice
 				resolutions = append(resolutions, resolution)
 			}
 		}
@@ -952,9 +963,28 @@ func landCases(t *testing.T, source string, cases []landingCase, name func(strin
 	same := func(path string) bool {
 		return reflect.DeepEqual(withoutEntries(before[path]), withoutEntries(after[path]))
 	}
-	names := map[string]bool{}
+	// What is named may lie in a folder that is a link, and brings the folders around it.
+	names, around := map[string]bool{}, map[string]bool{}
 	for path := range named {
-		names[name(path)] = true
+		lies := []string{path}
+		link, rest, inside := path[:len("c0000/out/p")], "", false
+		if len(path) > len("c0000/out/p") && path[len("c0000/out/p")] == '/' {
+			rest, inside = path[len("c0000/out/p"):], true
+		}
+		for _, side := range []map[string]pathSnapshot{before, after} {
+			if place := at(side, link); inside && place.Kind == "link" {
+				lies = append(lies, filepath.Join(filepath.Dir(link), string(place.Bytes))+rest)
+			}
+		}
+		for _, place := range lies {
+			names[name(place)] = true
+			if !at(after, place).Exists && !after[place].Exists {
+				continue
+			}
+			for folder := filepath.Dir(place); folder != "."; folder = filepath.Dir(folder) {
+				around[name(folder)] = true
+			}
+		}
 	}
 	paths := slices.Collect(maps.Keys(before))
 	for path := range after {
@@ -973,16 +1003,17 @@ func landCases(t *testing.T, source string, cases []landingCase, name func(strin
 			t.Errorf("a refused case landed: %s", state)
 			continue
 		}
-		if !names[name(path)] {
+		madeAround := !before[path].Exists && after[path].Kind == "dir" && around[name(path)]
+		if !names[name(path)] && !madeAround {
 			t.Errorf("a landing changed what the result does not name: %s", state)
 		}
-		if dropped[path] {
+		if dropped[path] && !madeAround {
 			t.Errorf("a path reported as dropped changed: %s", state)
 		}
-		choices := cases[i].choices(folder(i))
-		for at := path; at != "."; at = filepath.Dir(at) {
-			choice, made := choices[at]
-			if !made {
+		for above := path; above != "."; above = filepath.Dir(above) {
+			choice, made := sent[above]
+			// Keeping a folder that the project has says nothing of the paths in it. Dropping one does.
+			if !made || (above != path && choice == api.WorkerPromoteResolutionActionKeepOurs && at(before, above).Kind == "dir") {
 				continue
 			}
 			if choice == api.WorkerPromoteResolutionActionKeepOurs || choice == api.WorkerPromoteResolutionActionDrop {
@@ -1007,7 +1038,7 @@ func landCases(t *testing.T, source string, cases []landingCase, name func(strin
 				}
 			}
 		case api.WorkerPromoteResolutionActionKeepBoth:
-			if got := after[path]; before[path].Kind != "dir" && string(got.Bytes) != landingMerged {
+			if got := after[path]; at(before, path).Kind != "dir" && string(got.Bytes) != landingMerged {
 				t.Errorf("%+v: merged content was chosen and %s %q landed", c, got.Kind, got.Bytes)
 			}
 		}
