@@ -1895,7 +1895,7 @@ func (q *Queries) ListWorkerDependencies(ctx context.Context, workerID string) (
 const listWorkerInstructionsToPlace = `-- name: ListWorkerInstructionsToPlace :many
 SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
        m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at,
-       CAST(r.seq IS NOT NULL AS INTEGER) AS was_read
+       CAST(r.seq IS NOT NULL OR b.seq IS NOT NULL AS INTEGER) AS was_shown
 FROM worker_messages m
 LEFT JOIN worker_round_openings o
   ON o.worker_id = m.worker_id AND o.round = ?1 AND o.seq = m.seq
@@ -1906,8 +1906,7 @@ LEFT JOIN worker_message_blocks b
 WHERE m.worker_id = ?3
   AND m.recipient_role = 'worker'
   AND o.seq IS NULL
-  AND b.seq IS NULL
-  AND (r.seq IS NULL OR m.round_ordinal = ?1)
+  AND ((r.seq IS NULL AND b.seq IS NULL) OR m.round_ordinal = ?1)
 ORDER BY m.seq
 `
 
@@ -1930,11 +1929,11 @@ type ListWorkerInstructionsToPlaceRow struct {
 	NeedsReply    int64         `json:"needs_reply"`
 	OperationID   string        `json:"operation_id"`
 	CreatedAt     string        `json:"created_at"`
-	WasRead       int64         `json:"was_read"`
+	WasShown      int64         `json:"was_shown"`
 }
 
 // The instructions a running round's conversation holds beside its opening set:
-// those the round received while it ran, and any still unread.
+// those the round received while it ran, and any not shown yet.
 func (q *Queries) ListWorkerInstructionsToPlace(ctx context.Context, arg ListWorkerInstructionsToPlaceParams) ([]ListWorkerInstructionsToPlaceRow, error) {
 	rows, err := q.db.QueryContext(ctx, listWorkerInstructionsToPlace, arg.RoundOrdinal, arg.ReaderSessionID, arg.WorkerID)
 	if err != nil {
@@ -1957,7 +1956,7 @@ func (q *Queries) ListWorkerInstructionsToPlace(ctx context.Context, arg ListWor
 			&i.NeedsReply,
 			&i.OperationID,
 			&i.CreatedAt,
-			&i.WasRead,
+			&i.WasShown,
 		); err != nil {
 			return nil, err
 		}
