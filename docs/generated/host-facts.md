@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 805 |
+| OAR host facts | 806 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 96 |
 | Reader fact families | 6 |
@@ -599,6 +599,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.refused_credential_store_paths` | `list<string>` | `internal/oar.RefusalsFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `SANDBOX_TRY_CAPABILITIES (copy)`, `SANDBOX_TRY_CREDENTIAL_STORE`, `SANDBOX_TRY_CREDENTIAL_STORE (copy)` |
 | `paintedwolf.refused_listen_ports` | `list<string>` | `internal/oar.RefusalsFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `SANDBOX_TRY_CAPABILITIES (copy)`, `SANDBOX_TRY_LOCAL_NETWORK`, `SANDBOX_TRY_LOCAL_NETWORK (copy)` |
 | `paintedwolf.refused_multiple_read_grants` | `bool` | `internal/oar.RefusalsFacts` (`lycaon/internal/oar/context_facts.go`, `pure_derivation`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `SANDBOX_TRY_CAPABILITIES (copy)` |
+| `paintedwolf.refused_new_files` | `list<string>` | `internal/oar.RefusalsFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `SANDBOX_TRY_CAPABILITIES (copy)`, `SANDBOX_TRY_READ_PATH (copy)` |
 | `paintedwolf.refused_own_socket_paths` | `list<string>` | `internal/oar.RefusalsFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `SANDBOX_TRY_CAPABILITIES (copy)`, `SANDBOX_TRY_SOCKET_PATH (copy)` |
 | `paintedwolf.refused_read_grants` | `list<string>` | `internal/oar.RefusalsFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `SANDBOX_TRY_CAPABILITIES (copy)`, `SANDBOX_TRY_READ_PATH`, `SANDBOX_TRY_READ_PATH (copy)` |
 | `paintedwolf.refused_read_paths` | `list<string>` | `internal/oar.RefusalsFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `SANDBOX_TRY_CAPABILITIES (copy)`, `SANDBOX_TRY_READ_PATH (copy)` |
