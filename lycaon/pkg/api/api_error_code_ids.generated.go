@@ -770,6 +770,10 @@ const (
 	// ApiErrorCodeSpendingUnreadable what a session has spent could not be read,
 	// so whether its limit allows another model call is unknown; no call was made
 	ApiErrorCodeSpendingUnreadable ApiErrorCode = "spending_unreadable"
+	// ApiErrorCodeCommandStartNotRecorded how the files looked before a command
+	// could not be recorded, so the command did not start; its changes could not
+	// have been undone
+	ApiErrorCodeCommandStartNotRecorded ApiErrorCode = "command_start_not_recorded"
 	// ApiErrorCodeCoordinatorNotContinued the host could not continue an accepted
 	// workflow action (SSE host_error)
 	ApiErrorCodeCoordinatorNotContinued ApiErrorCode = "coordinator_not_continued"
@@ -1339,6 +1343,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeGroundingEscalated,
 	ApiErrorCodeSessionSpendCeilingReached,
 	ApiErrorCodeSpendingUnreadable,
+	ApiErrorCodeCommandStartNotRecorded,
 	ApiErrorCodeCoordinatorNotContinued,
 	ApiErrorCodeTurnSettlementPending,
 	ApiErrorCodePromptFileLimit,
@@ -2299,6 +2304,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeMcpConfinementUnavailable,
 		ApiErrorCodeMcpOauthUnavailable,
 		ApiErrorCodeSpendingUnreadable,
+		ApiErrorCodeCommandStartNotRecorded,
 		ApiErrorCodeTurnSettlementPending,
 		ApiErrorCodePromptFileLimit,
 		ApiErrorCodeWorkerWorkspaceUnavailable,

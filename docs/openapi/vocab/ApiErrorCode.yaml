@@ -1201,6 +1201,11 @@ values:
     comment: >-
       what a session has spent could not be read, so whether its limit allows
       another model call is unknown; no call was made
+  - id: command_start_not_recorded
+    status: 503
+    comment: >-
+      how the files looked before a command could not be recorded, so the command
+      did not start; its changes could not have been undone
   - id: coordinator_not_continued
     status: 409
     comment: the host could not continue an accepted workflow action (SSE host_error)

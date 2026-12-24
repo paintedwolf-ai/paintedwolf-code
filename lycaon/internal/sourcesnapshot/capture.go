@@ -160,7 +160,7 @@ func (s *Store) candidate(ctx context.Context, req Request, root Root, plan delt
 	}
 	scope := s.scopeFor(ctx, req, root)
 	if err := scope.Err(); err != nil {
-		return nil, err
+		return nil, treeError(root.Path, err)
 	}
 	if scope.Identity() != plan.scopeID {
 		return s.survey(ctx, req, root, SurveyPhaseInitial, SurveyScopeMismatch)
@@ -306,7 +306,7 @@ func (s *Store) applyDelta(ctx context.Context, req Request, c *rootCandidate, p
 				return err
 			}
 		case err != nil:
-			return err
+			return treeError(abs, err)
 		case info.IsDir():
 			if err := c.drop(ctx, s, rel); err != nil {
 				return err

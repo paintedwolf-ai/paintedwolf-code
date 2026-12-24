@@ -35,6 +35,9 @@ func (c ConfinedForeground) Run(
 		return nil, RunOutcome{}, reject
 	}
 	window := openCommandWindow(ctx, tctx, c.ToolName, CanonicalCommandKey(tctx, args))
+	if window.unrecorded != nil && !tctx.Source.ReadOnly {
+		return nil, RunOutcome{}, startNotRecordedReject(window.unrecorded)
+	}
 	outcome, err := c.dispatch(ctx, args, tctx)
 	if err == nil {
 		window.noteBoundary(outcome.Boundary)

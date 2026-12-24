@@ -154,7 +154,7 @@ func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, r
 		if os.IsNotExist(err) {
 			return Entry{}, errVanished
 		}
-		return Entry{}, err
+		return Entry{}, treeError(ref.Abs, err)
 	}
 	s.deltas.diag.statChecks.Add(1)
 	if !info.Mode().IsRegular() {
@@ -194,7 +194,7 @@ func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, r
 				if os.IsNotExist(err) {
 					return Entry{}, errVanished
 				}
-				return Entry{}, err
+				return Entry{}, treeError(ref.Abs, err)
 			}
 			if !info.Mode().IsRegular() {
 				return Entry{}, errSkipped
@@ -209,7 +209,7 @@ func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, r
 		case os.IsNotExist(err):
 			return Entry{}, errVanished
 		case err != nil:
-			return Entry{}, err
+			return Entry{}, treeError(ref.Abs, err)
 		}
 		base.reads++
 		s.deltas.diag.contentRead.Add(1)

@@ -3,16 +3,19 @@ package command
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -122,5 +125,45 @@ func TestProgramWindowReportsExternalLaunchesWhetherObservedOrNot(t *testing.T) 
 	var absent *programWindow
 	if absent.launchedExternal() {
 		t.Fatal("a program without a window reported a launch")
+	}
+}
+
+// A launch the window covers waits for a recorded start exactly when its
+// boundary lets it write there, for as long as the program runs.
+func TestOnlyLaunchesThatCanChangeCoveredFilesNeedARecordedStart(t *testing.T) {
+	project, scratch := fspath.CanonicalPath(t.TempDir()), fspath.CanonicalPath(t.TempDir())
+	window := &programWindow{
+		due: true, clock: commandprogram.SystemClock(), ready: make(chan struct{}), roots: []string{project},
+		open: func(context.Context, []sourceledger.OutsideRootSpec) commandWindow {
+			return commandWindow{unrecorded: &sourceledger.StartNotRecordedError{Cause: errors.New("store failed")}}
+		},
+		unobservedFolders: func([]sourceledger.OutsideRootSpec) []api.CommandFolderCoverage {
+			return []api.CommandFolderCoverage{{Folder: project, Coverage: api.SourceWindowCoverageNotObserved, Reason: api.SourceWindowGapBaselineIncomplete}}
+		},
+	}
+	for _, tc := range []struct {
+		name     string
+		boundary confine.Boundary
+		refused  bool
+	}{
+		{"writes the project", confine.Boundary{Applied: true, WriteRoots: []string{scratch, project}}, true},
+		{"writes one folder of it", confine.Boundary{Applied: true, WriteRoots: []string{filepath.Join(project, "docs")}}, true},
+		{"writes its parent", confine.Boundary{Applied: true, WriteRoots: []string{filepath.Dir(project)}}, true},
+		{"unconfined", confine.Boundary{}, true},
+		{"writes only its scratch", confine.Boundary{Applied: true, WriteRoots: []string{scratch}}, false},
+		{"writes nothing", confine.Boundary{Applied: true}, false},
+	} {
+		release, err := window.enter(t.Context(), tools.ToolContext{}, tc.boundary)
+		reject := toolrejection.AsToolReject(err)
+		if refused := reject != nil && reject.Code == policycode.CommandStartNotRecorded; refused != tc.refused || (err == nil) == tc.refused {
+			t.Fatalf("%s: enter = %v, want refused=%v", tc.name, err, tc.refused)
+		}
+		if release != nil {
+			release()
+		}
+	}
+	window.settle(t.Context())
+	if fact := window.fact(); fact == nil || len(fact.Coverage) != 1 {
+		t.Fatalf("fact = %+v, want the project not observed", fact)
 	}
 }

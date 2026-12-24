@@ -553,6 +553,12 @@
       "emit": "guard:command_settled_processes",
       "summary": "Processes left running when the command exited and stopped with it: {{ paintedwolf.settled_processes }}."
     },
+    "COMMAND_START_NOT_RECORDED": {
+      "branch_instruction": "Commands that cannot change files still run. Other ways to run this command are refused for the same reason, so do not look for a way around it.",
+      "category": "recoverable",
+      "emit": "guard:tool",
+      "summary": "The command did not start, because the host could not record how the files looked before it."
+    },
     "COMMAND_SYNTAX_INVALID": {
       "branch_instruction": "{% if paintedwolf.diagnostic_top_level %}Resubmit the complete corrected command.{% else %}Inspect completed and uncertain operations before submitting the remaining work.{% endif %}",
       "category": "recoverable",

@@ -174,6 +174,11 @@ func (w *openCommandWindow) currentStart() string {
 // window's start, and records the window on the project's source clock. It
 // opens active, held by its opener until ReleaseOpener or Close.
 func (s *Commands) OpenCommandWindow(ctx context.Context, in CommandWindowInput) (*OpenCommandWindow, error) {
+	open, err := s.openCommandWindow(ctx, in)
+	return open, startFailure(ctx, err)
+}
+
+func (s *Commands) openCommandWindow(ctx context.Context, in CommandWindowInput) (*OpenCommandWindow, error) {
 	if s == nil || s.sqlDB == nil {
 		return nil, fmt.Errorf("ledger not configured")
 	}
@@ -223,12 +228,13 @@ func (s *Commands) OpenCommandWindow(ctx context.Context, in CommandWindowInput)
 	if snapshotID != "" {
 		starts = append(starts, snapshotID)
 	}
-	starts = append(starts, s.baselineOutside(ctx, window, in.Outside)...)
-	if len(starts) > 0 {
-		if err := s.retention.Retain(ctx, window.id, window.retained, starts...); err != nil {
-			// No window opens, so nothing else would end the row.
-			return nil, errors.Join(err, s.finishWindow(context.WithoutCancel(ctx), window, "", nil, time.Now().UTC()))
-		}
+	outsideStarts, err := s.baselineOutside(ctx, window, in.Outside)
+	if err == nil {
+		err = s.retention.Retain(ctx, window, append(starts, outsideStarts...)...)
+	}
+	if err != nil {
+		// No window opens, so nothing else would end the row.
+		return nil, errors.Join(err, s.finishWindow(context.WithoutCancel(ctx), window, "", nil, time.Now().UTC()))
 	}
 	s.windowsMu.Lock()
 	s.openWindows[in.ProjectID] = append(s.openWindows[in.ProjectID], window)

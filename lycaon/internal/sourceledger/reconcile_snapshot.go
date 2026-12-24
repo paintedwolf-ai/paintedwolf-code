@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -198,7 +199,7 @@ func (s *Inventory) reconcileSnapshot(
 func observedLink(rootPath, rel string) (*observedFile, error) {
 	root, err := os.OpenRoot(rootPath)
 	if err != nil {
-		return nil, err
+		return nil, &sourcesnapshot.TreeError{Path: filepath.Join(rootPath, rel), Cause: err}
 	}
 	defer func() { _ = root.Close() }()
 	info, err := root.Lstat(rel)
@@ -206,7 +207,7 @@ func observedLink(rootPath, rel string) (*observedFile, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, &sourcesnapshot.TreeError{Path: filepath.Join(rootPath, rel), Cause: err}
 	}
 	if info.Mode()&os.ModeSymlink == 0 {
 		return nil, nil
@@ -216,7 +217,7 @@ func observedLink(rootPath, rel string) (*observedFile, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, &sourcesnapshot.TreeError{Path: filepath.Join(rootPath, rel), Cause: err}
 	}
 	raw := []byte(text)
 	return &observedFile{path: rel, kind: EntryKindLink, sha: sourceblob.ContentSHA(raw), bytes: raw, size: int64(len(raw))}, nil

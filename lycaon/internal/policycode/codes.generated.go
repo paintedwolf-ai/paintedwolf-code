@@ -106,6 +106,7 @@ var (
 	CommandRevisionConflict                     = Code{"COMMAND_REVISION_CONFLICT", api.ToolResultUiVisibilityBenign}
 	CommandScratchOperandRetired                = Code{"COMMAND_SCRATCH_OPERAND_RETIRED", api.ToolResultUiVisibilityBenign}
 	CommandSettledProcesses                     = Code{"COMMAND_SETTLED_PROCESSES", api.ToolResultUiVisibilityBenign}
+	CommandStartNotRecorded                     = Code{"COMMAND_START_NOT_RECORDED", api.ToolResultUiVisibilityBenign}
 	CommandSyntaxInvalid                        = Code{"COMMAND_SYNTAX_INVALID", api.ToolResultUiVisibilityBenign}
 	CommandSyntaxUnsupported                    = Code{"COMMAND_SYNTAX_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	CommandTlsVerificationRequired              = Code{"COMMAND_TLS_VERIFICATION_REQUIRED", api.ToolResultUiVisibilityBenign}

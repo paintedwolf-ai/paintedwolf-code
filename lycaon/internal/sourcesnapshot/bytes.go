@@ -128,7 +128,7 @@ func (s *Store) Digest(ctx context.Context, entry Entry) (string, error) {
 	abs := absPath(entry.RootPath, entry.Path)
 	before, err := os.Lstat(abs)
 	if err != nil {
-		return "", err
+		return "", treeError(abs, err)
 	}
 	if !entry.liveMetadataCompatible(before) {
 		return "", fmt.Errorf("%w: %s", ErrContentUnavailable, entry.Path)
@@ -138,7 +138,7 @@ func (s *Store) Digest(ctx context.Context, entry Entry) (string, error) {
 		return "", fmt.Errorf("%w: %s", ErrContentUnavailable, entry.Path)
 	}
 	if err != nil {
-		return "", err
+		return "", treeError(abs, err)
 	}
 	if entry.ContentID() != "" && !observed.entry(entry.RootPath, entry.Path).SameContent(entry) {
 		return "", fmt.Errorf("%w: %s", ErrContentUnavailable, entry.Path)

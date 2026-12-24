@@ -23,7 +23,7 @@ const (
 
 // NoticeCodes lists every settlement notice code.
 func NoticeCodes() []string {
-	return []string{ReadFailureCode, ContinuationExhaustedCode, WorkflowUnreadCode, string(api.NoticeCodeSpendingUnreadable)}
+	return []string{ReadFailureCode, ContinuationExhaustedCode, WorkflowUnreadCode, string(api.NoticeCodeSpendingUnreadable), string(api.NoticeCodeCommandStartNotRecorded)}
 }
 
 // SetNotices binds the copy of every settlement notice and refuses a catalog

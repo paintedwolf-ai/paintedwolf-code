@@ -660,7 +660,8 @@ type singleToolOutcome struct {
 	// deliveries states what each source read covered, for the row's tags.
 	deliveries    []tools.SourceDeliveryTag
 	breakToolLoop bool
-	// endTurn is a host fault that ends the turn once toolMsg is durable.
+	// endTurn is a host fault, or a held fact, that ends the turn once toolMsg
+	// is durable.
 	endTurn           error
 	planItemCompleted bool
 }
@@ -677,7 +678,8 @@ func (l *toolBatch) executeOneToolCall(
 	assistantMessageID string,
 	runCtx api.CoordinatorRunContext,
 	proseTurn bool,
-) singleToolOutcome {
+) (out singleToolOutcome) {
+	defer func() { out.endTurn = cmp.Or(out.endTurn, unrecordedStart(out.toolMsg.ToolResult)) }()
 	ctx, _ = withToolOccurrenceContext(ctx, sess, toolCtx)
 	if proseTurn && !workerProseAllowsTool(sess, tc.Name) {
 		return l.refuseToolCall(tc, assistantMessageID, l.Tools.rejectToolOccurrence(ctx, sess, tc, toolCtx, policycode.ToolInvokeProseTurn, nil))
@@ -693,8 +695,8 @@ func (l *toolBatch) executeOneToolCall(
 		if err != nil {
 			return l.settlementHostFault(tc, assistantMessageID, run, err)
 		}
-		out := l.refusePreInvokeReject(ctx, sess, sessionID, tc, assistantMessageID, settled.reject)
-		return attachRejectReceipt(out, settled.receipt)
+		refused := l.refusePreInvokeReject(ctx, sess, sessionID, tc, assistantMessageID, settled.reject)
+		return attachRejectReceipt(refused, settled.receipt)
 	}
 	if run.facts.Resolution() == api.ToolResultOutcomeRejected {
 		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, run)

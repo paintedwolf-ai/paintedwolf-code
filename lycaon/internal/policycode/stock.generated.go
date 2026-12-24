@@ -116,6 +116,7 @@ var stock = map[string]Code{
 	"COMMAND_REVISION_CONFLICT":                        {"COMMAND_REVISION_CONFLICT", api.ToolResultUiVisibilityBenign},
 	"COMMAND_SCRATCH_OPERAND_RETIRED":                  {"COMMAND_SCRATCH_OPERAND_RETIRED", api.ToolResultUiVisibilityBenign},
 	"COMMAND_SETTLED_PROCESSES":                        {"COMMAND_SETTLED_PROCESSES", api.ToolResultUiVisibilityBenign},
+	"COMMAND_START_NOT_RECORDED":                       {"COMMAND_START_NOT_RECORDED", api.ToolResultUiVisibilityBenign},
 	"COMMAND_SYNTAX_INVALID":                           {"COMMAND_SYNTAX_INVALID", api.ToolResultUiVisibilityBenign},
 	"COMMAND_SYNTAX_UNSUPPORTED":                       {"COMMAND_SYNTAX_UNSUPPORTED", api.ToolResultUiVisibilityBenign},
 	"COMMAND_TLS_VERIFICATION_REQUIRED":                {"COMMAND_TLS_VERIFICATION_REQUIRED", api.ToolResultUiVisibilityBenign},
