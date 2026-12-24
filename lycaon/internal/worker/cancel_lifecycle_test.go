@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -220,26 +219,30 @@ func TestJobIsNotEndedFromAFailedRead(t *testing.T) {
 	}
 }
 
-// A canceled execution keeps its runtime until its job can be read, and the
-// next settlement releases it.
-func TestCancellationSettlesOnceItsJobCanBeRead(t *testing.T) {
+// A canceled execution keeps its runtime while its job cannot be read, and the
+// recovery of its expired claim releases it.
+func TestCancellationIsNotSettledFromAFailedRead(t *testing.T) {
 	base := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent", "child")
 	jobID := enqueueCancellationWorker(t, base)
 	task := claimCancellationWorker(t, base)
 	testutil.FailErr(t, "bind child", base.SetChildSessionID(t.Context(), jobID, "child"))
-	queue := &failingReads{WorkerQueue: base}
+	queue := &failingReads{WorkerQueue: base, failures: 1}
 	executor := &parkedRuntimeExecutor{}
 	poller := NewLocalWorkerPoller(queue, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
-	poller.terminalRetryMin = time.Millisecond
-	for _, want := range []struct {
-		released string
-		status   api.WorkerStatus
-	}{{"", api.WorkerStatusRunning}, {"child", api.WorkerStatusCanceled}} {
-		queue.failures = 1
-		poller.settleCancellation(t.Context(), task, nil)
-		got, ok := base.Get(jobID)
-		if !ok || got.Status != want.status || executor.stopped != want.released {
-			t.Fatalf("job = %+v released child = %q, want %s and %q", got, executor.stopped, want.status, want.released)
-		}
+	base.SetRunningCancel(poller.Abort)
+
+	poller.settleCancellation(t.Context(), task, nil)
+	if got, ok := base.Get(jobID); !ok || got.Status != api.WorkerStatusRunning || executor.stopped != "" {
+		t.Fatalf("settled from an unreadable job: %+v, released child %q", got, executor.stopped)
+	}
+	queue.failures = 1
+	if won, err := poller.claimCancellationSettlement(t.Context(), task); won || !errors.Is(err, errJobUnreadable) {
+		t.Fatalf("settlement of an unreadable job: won=%v err=%v, want the read failure", won, err)
+	}
+	expireCancellationClaim(t, base, jobID)
+	recovered, err := base.RecoverExpiredClaims(t.Context())
+	testutil.FailErr(t, "recover the cancellation", err)
+	if len(recovered) != 1 || recovered[0].Status != api.WorkerStatusCanceled || executor.stopped != "child" {
+		t.Fatalf("recovered = %+v, released child %q", recovered, executor.stopped)
 	}
 }
