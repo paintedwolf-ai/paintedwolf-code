@@ -108,9 +108,8 @@ func (m *Module) imageCost(ctx context.Context, data relation.Snapshot) (int64, 
 	return cost, nil
 }
 
-// indexEntryBytes covers one row's position in a lookup index and, when its
-// key is distinct, the map entry. Keys share the row's string.
-const indexEntryBytes = 96
+// indexEntryBytes is one row's position in a lookup index.
+const indexEntryBytes = 4
 
 const maxImage = 128 << 20
 

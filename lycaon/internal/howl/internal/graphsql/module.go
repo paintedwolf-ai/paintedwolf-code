@@ -38,7 +38,7 @@ type tableKey struct{ alias, name string }
 type scan struct {
 	projection, digest string
 	rows               [][]any
-	indexes            map[int]map[string][]int
+	indexes            map[int][]int32
 	lease              *imageLease
 }
 

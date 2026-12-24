@@ -126,11 +126,15 @@ func (s *Source) tooLarge() error {
 // gap share their values.
 func rowBytes(part map[string][][]any) int64 {
 	n := int64(0)
-	for _, found := range part {
+	for table, found := range part {
 		n += int64(len(found)) * 24
+		charged := map[*any]bool{}
 		for i, row := range found {
-			if i > 0 && len(row) > 0 && &row[0] == &found[i-1][0] {
+			if len(row) == 0 || i > 0 && &row[0] == &found[i-1][0] || charged[&row[0]] {
 				continue
+			}
+			if table == "diagnostics" {
+				charged[&row[0]] = true
 			}
 			n += int64(len(row)) * 16
 			for _, v := range row {

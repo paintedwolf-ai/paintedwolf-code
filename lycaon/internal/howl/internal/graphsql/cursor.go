@@ -1,8 +1,12 @@
 package graphsql
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
+	"strings"
+
 	"modernc.org/sqlite/vtab"
 )
 
@@ -51,7 +55,7 @@ type cursor struct {
 	s       *scan
 	lease   *imageLease
 	ctx     context.Context
-	subset  []int
+	subset  []int32
 	indexed bool
 	offset  int
 }
@@ -73,29 +77,51 @@ func (c *cursor) Filter(n int, _ string, args []vtab.Value) error {
 		return c.position()
 	} // Let SQLite apply its own NULL and affinity semantics.
 	col := n - 1
-	if c.s.indexes == nil {
-		c.s.indexes = make(map[int]map[string][]int)
-	}
-	idx := c.s.indexes[col]
-	if idx == nil {
-		idx = make(map[string][]int)
-		for i, row := range c.s.rows {
-			c.t.m.work.Indexed++
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if col < 0 || col >= len(row) {
-				return errors.New("invalid filter column")
-			}
-			if k, ok := row[col].(string); ok {
-				idx[k] = append(idx[k], i)
-			}
+	idx, ok := c.s.indexes[col]
+	if !ok {
+		var err error
+		if idx, err = c.index(col); err != nil {
+			return err
+		}
+		if c.s.indexes == nil {
+			c.s.indexes = make(map[int][]int32)
 		}
 		c.s.indexes[col] = idx
 	}
+	at := func(i int32) string { return c.s.rows[i][col].(string) }
+	first, _ := slices.BinarySearchFunc(idx, value, func(i int32, v string) int { return strings.Compare(at(i), v) })
+	last := first
+	for last < len(idx) && at(idx[last]) == value {
+		last++
+	}
 	c.indexed = true
-	c.subset = idx[value]
+	c.subset = idx[first:last]
 	return c.position()
+}
+
+// index lists the rows that have text in col by that text. Rows with the same
+// text keep their order.
+func (c *cursor) index(col int) ([]int32, error) {
+	var idx []int32
+	for i, row := range c.s.rows {
+		c.t.m.work.Indexed++
+		if err := c.ctx.Err(); err != nil {
+			return nil, err
+		}
+		if col < 0 || col >= len(row) {
+			return nil, errors.New("invalid filter column")
+		}
+		if _, ok := row[col].(string); ok {
+			if idx == nil {
+				idx = make([]int32, 0, len(c.s.rows)-i)
+			}
+			idx = append(idx, int32(i))
+		}
+	}
+	slices.SortFunc(idx, func(a, b int32) int {
+		return cmp.Or(strings.Compare(c.s.rows[a][col].(string), c.s.rows[b][col].(string)), cmp.Compare(a, b))
+	})
+	return idx, nil
 }
 func (c *cursor) Next() error {
 	c.offset++
@@ -119,7 +145,7 @@ func (c *cursor) Eof() bool {
 	}
 	return c.offset >= len(c.s.rows)
 }
-func (c *cursor) index() (int, error) {
+func (c *cursor) row() (int, error) {
 	if err := c.ctx.Err(); err != nil {
 		return 0, err
 	}
@@ -127,12 +153,12 @@ func (c *cursor) index() (int, error) {
 		return 0, errors.New("exhausted cursor")
 	}
 	if c.indexed {
-		return c.subset[c.offset], nil
+		return int(c.subset[c.offset]), nil
 	}
 	return c.offset, nil
 }
 func (c *cursor) Column(col int) (vtab.Value, error) {
-	i, err := c.index()
+	i, err := c.row()
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +169,7 @@ func (c *cursor) Column(col int) (vtab.Value, error) {
 	return row[col], nil
 }
 func (c *cursor) Rowid() (int64, error) {
-	i, err := c.index()
+	i, err := c.row()
 	return int64(i + 1), err
 }
 func (c *cursor) Close() error {
