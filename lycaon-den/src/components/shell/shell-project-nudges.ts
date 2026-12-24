@@ -8,6 +8,7 @@ import { navHidePreviewed } from "../../shell/workspace-layout.ts";
 import { getAppStateSnapshot } from "../../store/app-state-snapshot.ts";
 import { persistAppStateInBackground } from "../../store/app-state-background-write.ts";
 import type { ShellScope } from "./shell-scope.ts";
+import { promotionPending } from "../nav/project-promotion.ts";
 
 type ProjectNudgeDependencies = Pick<ShellScope,
   "appStore" | "activeProject" | "activeProjectId" | "activeChat" | "readyChat" | "stageScope" | "nav"> & {
@@ -74,7 +75,7 @@ export function createShellProjectNudges({ appStore, activeProject, activeProjec
         isDraft: project.is_draft,
         projectHasExchange: draftProjectsWithExchange().has(project.id),
         dismissed: draftPromoteDismissed().has(project.id),
-        promotePending: project.promotion != null && project.promotion.phase !== "committed",
+        promotePending: promotionPending(project),
         saveActionVisible: identityReady() && !windowNavCollapsed() && !navHidePreviewed(),
       });
     });

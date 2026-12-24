@@ -1387,7 +1387,6 @@ type ProjectPromotions struct {
 	Phase           string `json:"phase"`
 	SourceSha256    string `json:"source_sha256"`
 	ManifestSha256  string `json:"manifest_sha256"`
-	LastError       string `json:"last_error"`
 	CreatedAt       string `json:"created_at"`
 	UpdatedAt       string `json:"updated_at"`
 	DraftIdentity   string `json:"draft_identity"`
@@ -1438,8 +1437,6 @@ type Projects struct {
 	TrustEnabled          string         `json:"trust_enabled"`
 	TrustReadBaseline     string         `json:"trust_read_baseline"`
 	StorageTier           string         `json:"storage_tier"`
-	PromotionResidualCode string         `json:"promotion_residual_code"`
-	PromotionResidualPath string         `json:"promotion_residual_path"`
 	SourceHistoryEpoch    string         `json:"source_history_epoch"`
 }
 

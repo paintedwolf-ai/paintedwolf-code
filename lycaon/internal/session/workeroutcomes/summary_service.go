@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
+	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -35,7 +36,7 @@ type Summaries struct {
 	transcriptStore Transcript
 	deliveries      workerdeliveries.Reader
 	evidenceStore   Evidence
-	tasks           TaskReader
+	tasks           workerresults.TaskLookup
 	limits          SummaryLimits
 	decisions       SummaryDecisions
 	verification    SummaryVerification
@@ -66,7 +67,7 @@ type SummaryPorts struct {
 	TranscriptStore Transcript
 	Deliveries      workerdeliveries.Reader
 	EvidenceStore   Evidence
-	Tasks           TaskReader
+	Tasks           workerresults.TaskLookup
 	Limits          SummaryLimits
 	Decisions       SummaryDecisions
 	Verification    SummaryVerification
@@ -83,9 +84,9 @@ type SummaryPorts struct {
 func NewSummaries(p SummaryPorts) *Summaries {
 	return &Summaries{sessionStore: p.SessionStore, transcriptStore: p.TranscriptStore, deliveries: p.Deliveries, evidenceStore: p.EvidenceStore, tasks: p.Tasks, limits: p.Limits, decisions: p.Decisions, verification: p.Verification, resources: p.Resources, delivery: p.Delivery, cards: p.Cards, digests: p.Digests, inspectChanges: p.InspectChanges, inspectEntries: p.InspectEntries, overlayStatus: p.OverlayStatus, overlayPending: p.OverlayPending}
 }
-func (m *Summaries) SetTasks(p TaskReader)           { m.tasks = p }
-func (m *Summaries) SetDecisions(p SummaryDecisions) { m.decisions = p }
-func (m *Summaries) SetGrounding(p GroundingReset)   { m.grounding = p }
+func (m *Summaries) SetTasks(p workerresults.TaskLookup) { m.tasks = p }
+func (m *Summaries) SetDecisions(p SummaryDecisions)     { m.decisions = p }
+func (m *Summaries) SetGrounding(p GroundingReset)       { m.grounding = p }
 func (m *Summaries) SetEvaluation(check workercompletion.WorkspaceChangeChecker, hints *guidance.HintConfig, pipeline *oar.GuardPipeline) {
 	m.workspaceCheck = check
 	m.workflowHints = hints

@@ -128,7 +128,7 @@ func runEveryTransition(t *testing.T, store *db.Store) {
 	_, err = jobs.FailJob(ctx, claimRound(t, jobs), "boom", nil, nil, "", "")
 	testutil.FailErr(t, "fail job", err)
 	startRound(t, store, api.WorkerTask{ID: "job-canceled"}, nil)
-	_, err = jobs.CancelJob(ctx, "job-canceled", nil, "")
+	_, err = jobs.CancelJob(ctx, "job-canceled", nil, "", nil)
 	testutil.FailErr(t, "cancel job", err)
 
 	// A workflow's reviewer works on that result and asks its coordinator to
@@ -366,7 +366,7 @@ func TestStoppedRoundsWithKeptChangesOpenAReadablePromotion(t *testing.T) {
 	failed, err := jobs.FailJob(ctx, claimRound(t, jobs), "boom", nil, nil, "kept-failed", "")
 	testutil.FailErr(t, "fail job", err)
 	startRound(t, store, api.WorkerTask{ID: "job-canceled"}, nil)
-	canceled, err := jobs.CancelJob(ctx, "job-canceled", nil, "kept-canceled")
+	canceled, err := jobs.CancelJob(ctx, "job-canceled", nil, "kept-canceled", nil)
 	testutil.FailErr(t, "cancel job", err)
 	if !failed || !canceled {
 		t.Fatalf("failed = %v, canceled = %v, want both committed", failed, canceled)
