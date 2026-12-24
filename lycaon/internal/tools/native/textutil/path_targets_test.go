@@ -19,6 +19,8 @@ func TestFileOperandsAreDeclaredTargets(t *testing.T) {
 		"fold -w 20 long.txt":                        {{Path: "long.txt"}},
 		"rev lines.txt":                              {{Path: "lines.txt"}},
 		"iconv -f latin1 -t utf-8 -o out.txt in.txt": {{Path: "out.txt", Write: true}, {Path: "in.txt"}},
+		"awk {print} in.txt":                         {{Path: "in.txt"}},
+		"awk -f prog.awk in.txt":                     {{Path: "prog.awk"}, {Path: "in.txt"}},
 		"sort -o sorted.txt raw.txt":                 {{Path: "sorted.txt", Write: true}, {Path: "raw.txt"}},
 	} {
 		words := strings.Fields(source)
