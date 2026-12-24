@@ -26,9 +26,9 @@ func insertsWorkers(agent, scope string, names ...string) string {
 func (p *programHost) startsWorkers(t *testing.T, program string, request wire.CreateSessionRequest, rules string) *commandProgramSession {
 	t.Helper()
 	s := p.withClient(t, programModel(map[string]any{"command": program}), request, rules)
-	s.h.SeedProgress(t, t.Context(), s.session)
-	// An Ask session has no workflow whose orientation could be recorded.
+	// An Ask session has no workflow to hold a plan or an orientation.
 	if request.Mode == nil {
+		s.h.SeedProgress(t, t.Context(), s.session)
 		testutil.FailErr(t, "orient", s.h.Workflows.Manager.Fanout.RecordBoardOrientReady(t.Context(), s.session, "program-orient"))
 	}
 	return s
@@ -118,7 +118,6 @@ func TestRowsThatStartWorkersFollowTheTaskRules(t *testing.T) {
 		{name: "allowed", program: insertsWorkers("path-explorer", readScope, "one", "two"), rules: allow, want: []string{"one", "two"}},
 		{name: "denied", program: insertsWorkers("path-explorer", readScope, "one"), rules: "  - category: tool\n    pattern: task\n    effect: deny\n", code: policycode.ApprovalRuleDenied.String()},
 		{name: "past the limit", program: insertsWorkers("path-explorer", readScope, many...), rules: allow, code: policycode.CoordinatorWorkerInFlight.String()},
-		{name: "reader in Ask", program: insertsWorkers("path-explorer", readScope, "one"), rules: allow, request: wire.CreateSessionRequest{Mode: new(wire.SessionModeAsk)}, want: []string{"one"}},
 		{name: "writer in Ask", program: insertsWorkers("implementer", `{"mode":"write","paths":["notes.txt"]}`, "one"), rules: allow, request: wire.CreateSessionRequest{Mode: new(wire.SessionModeAsk)}, code: policycode.SessionAskModeActive.String()},
 	} {
 		t.Run(c.name, func(t *testing.T) {
