@@ -5,25 +5,18 @@ import (
 	"unicode/utf8"
 )
 
-// Bounds on rendered terminal input.
-const (
-	maxLines     = 256
-	maxLineBytes = 8192
-)
-
-// DecodeLines renders terminal input into command lines, applying basic line discipline edits.
+// DecodeLines renders terminal input into command lines, applying basic line
+// discipline edits. Braces that name no control token, such as those of a secret
+// reference, stay literal and leave the tokens around them working.
 func DecodeLines(input string) []string {
 	if strings.TrimSpace(input) == "" {
 		return nil
 	}
-	expanded, err := ExpandControlInput(input)
-	if err != nil {
-		expanded = []byte(input)
-	}
+	expanded := expandKnownTokens(input)
 	lines := make([]string, 0, 4)
 	cur := make([]byte, 0, len(expanded))
 	flush := func() {
-		if line := strings.TrimSpace(string(cur)); line != "" && len(lines) < maxLines {
+		if line := strings.TrimSpace(string(cur)); line != "" {
 			lines = append(lines, line)
 		}
 		cur = cur[:0]
@@ -49,13 +42,29 @@ func DecodeLines(input string) []string {
 			cur = append(cur, ' ')
 		case c < 0x20:
 		default:
-			if len(cur) < maxLineBytes {
-				cur = append(cur, c)
-			}
+			cur = append(cur, c)
 		}
 	}
 	flush()
 	return lines
+}
+
+func expandKnownTokens(input string) []byte {
+	out := make([]byte, 0, len(input))
+	for i := 0; i < len(input); {
+		if input[i] == '{' {
+			if end := strings.IndexByte(input[i:], '}'); end > 1 {
+				if sequence, ok := controlTokenBytes(input[i+1 : i+end]); ok {
+					out = append(out, sequence...)
+					i += end + 1
+					continue
+				}
+			}
+		}
+		out = append(out, input[i])
+		i++
+	}
+	return out
 }
 
 // escapeSequenceLength reports how many bytes the escape sequence at the start of

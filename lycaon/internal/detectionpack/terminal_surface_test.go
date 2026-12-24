@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/ptyinput"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -68,6 +69,7 @@ func TestTypedTextNeverHidesTheNextCommand(t *testing.T) {
 	before := []string{
 		"echo it's{Enter}", `echo "{Enter}`, "# don't{Enter}", `echo \'{Enter}`, `echo \"; `, `echo "a\"b"; `,
 		"I'm done{Enter}", "echo '{Enter}{Ctrl-C}", "cat <<'END'{Enter}it's{Enter}END{Enter}",
+		"echo " + secretmatch.ReferenceToken("0b8f7f0e-6a55-4d0b-9d5f-2f6a3f1c9e11") + "{Enter}",
 	}
 	judged := 0
 	for _, pack := range catalog.Packs {
