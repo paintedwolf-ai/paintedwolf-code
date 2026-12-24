@@ -204,8 +204,8 @@ func newStagedReviewTestWrite(
 				TotalRows:   1,
 				SampledRows: 1,
 			}},
-			FileEffects: []shell.ReviewFileEffect{{
-				Op: "write", RootID: entry.RootID(), Path: "out.txt", Bytes: 12, Screened: true,
+			FileChanges: []shell.ReviewFileChange{{
+				Op: "write", RootID: entry.RootID(), Path: "out.txt", Before: "old\n", After: "[REDACTED]\n", BeforeBytes: 4, AfterBytes: 12,
 			}},
 		},
 	}
@@ -315,7 +315,7 @@ func TestStagedReviewRecipientFlowAndAuthorization(t *testing.T) {
 	if len(plan.Impacts) != 1 || plan.Impacts[0].ExistingRows != 2 || plan.Impacts[0].ResultingRows != 1 {
 		t.Fatalf("expected existing=2 resulting=1 impact, got %+v", plan.Impacts)
 	}
-	if plan.Review.Digest != reviewDigest || plan.Review.ScreenedCount != 2 || len(plan.Review.Sample) != 1 || len(plan.Review.FileEffects) != 1 || len(plan.Review.InvocationBases) != 2 {
+	if plan.Review.Digest != reviewDigest || plan.Review.ScreenedCount != 2 || len(plan.Review.Sample) != 1 || len(plan.Review.FileChanges) != 1 || plan.Review.FileChanges[0].Before != "old\n" || plan.Review.FileChanges[0].After != "[REDACTED]\n" || len(plan.Review.InvocationBases) != 2 {
 		t.Fatalf("owner review missing screened details/files/root bindings: %+v", plan.Review)
 	}
 
@@ -334,7 +334,7 @@ func TestStagedReviewRecipientFlowAndAuthorization(t *testing.T) {
 	// Authorize grants one matching retry and preserves the review on response.
 	plan2 := listAsOwner()
 	granted := reviewAsOwner(plan2.ProposalID, plan2.Digest, "authorize")
-	if granted.Plan.State != "Authorized one matching retry" || granted.Plan.Review.Digest != reviewDigest || len(granted.Plan.Review.FileEffects) != 1 {
+	if granted.Plan.State != "Authorized one matching retry" || granted.Plan.Review.Digest != reviewDigest || len(granted.Plan.Review.FileChanges) != 1 {
 		t.Fatalf("unexpected authorized result: %+v", granted)
 	}
 	testutil.FailErr(t, "authorized matching retry", frame.WriteGate(entry, []string{"python"}).Admit(sessCtx, stagedWrite))

@@ -47,7 +47,7 @@ The tables show what the caller's file tools show: its own worktree or worker br
 | The chat's agent | Reads, and saves when its tool profile allows changes |
 | A worker | The same, in databases of its own; it does not see its parent's saved tables, nor the parent the worker's |
 | Ask mode | Reads project tables and saved tables; saves nothing |
-| Python | Reads; temporary tables last for one connection |
+| Python | The same as the chat or worker that runs it. Changes take effect together when the program ends cleanly |
 
 A [protected folder](projects.md#protected-paths-in-attached-folders) has no database.
 
@@ -55,7 +55,7 @@ A saved file belongs to one view of a folder: the chat or worker attempt, its wo
 
 ## Reviewing a change
 
-**Changes to saved rows.** Creating tables and inserting rows needs no database review. A statement that could change or remove existing rows stops and appears under **Database reviews** in Files with the affected tables and row counts. The person authorizes one retry of exactly those statements against exactly that state. Nothing waits with a transaction open, and a restart drops the authorization.
+**Changes to saved rows.** Creating tables and inserting rows needs no database review, from `sqlite3` or from Python. A statement that could change or remove existing rows stops and appears under **Database reviews** in Files with the affected tables and row counts. The person authorizes one retry of exactly those statements against exactly that state. Nothing waits with a transaction open, and a restart drops the authorization.
 
 **Source changes are proposals.** A statement can request a rename or redirect calls to another definition. It changes no file. The host prepares a diff from a complete reading of the folder, and the person reviews and applies it while the chat is idle. Applying derives the diff again and refuses if the source has moved. Files are written through the ordinary source door with a checkpoint, so a rewind covers them. If an interruption leaves the outcome unclear, **Check file history** settles it from the recorded file operations and repeats nothing.
 

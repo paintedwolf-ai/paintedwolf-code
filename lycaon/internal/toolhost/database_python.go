@@ -156,7 +156,8 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 					c.Close()
 				}
 			},
-			AdmitWrite: admitWrite,
+			AdmitWrite:       admitWrite,
+			RestoreApprovals: gate.Restore,
 		}, nil
 	}
 }

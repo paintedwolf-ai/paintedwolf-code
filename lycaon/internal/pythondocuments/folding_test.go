@@ -69,7 +69,7 @@ func verifyFoldingCollapsesAliases(t *testing.T, ctx context.Context) {
 	}
 	_, _ = w.Write([]byte("stale-write"))
 	_ = w.Close()
-	if _, err := adapter.Settle(ctx, true); !errors.Is(err, ErrRevisionConflict) {
+	if _, err := publishChanges(ctx, adapter); !errors.Is(err, ErrRevisionConflict) {
 		t.Fatalf("expected ErrRevisionConflict across folded case alias, got %v", err)
 	}
 }
@@ -110,7 +110,7 @@ func verifyCaseSensitiveKeepsDistinct(t *testing.T, ctx context.Context) {
 	}
 	_, _ = wLower.Write([]byte("lower-updated"))
 	_ = wLower.Close()
-	if _, err := adapter.Settle(ctx, true); err != nil {
+	if _, err := publishChanges(ctx, adapter); err != nil {
 		t.Fatalf("Settle readme.md on case-sensitive root failed: %v", err)
 	}
 	if got, _ := store.SavedBytes("root-cs", "", "readme.md"); string(got) != "lower-updated" {
@@ -223,7 +223,7 @@ func verifyStagedCreatesFollowVolumeFolding(t *testing.T, ctx context.Context) {
 		_ = wLower.Close()
 	}
 
-	report, err := adapter.Settle(ctx, true)
+	report, err := publishChanges(ctx, adapter)
 	if err != nil {
 		t.Fatalf("Settle: %v", err)
 	}

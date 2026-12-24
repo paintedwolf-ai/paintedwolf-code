@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythondocuments/documentstest"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -69,7 +70,7 @@ func TestPythonMutationDoorSetTimesPreconditionsAndTwoActors(t *testing.T) {
 	if errno := overlay.Utimens(pythonruntime.WithParentOperationID(ctx, "op-time-2"), "data.txt", wantTime.UnixNano(), wantTime.UnixNano(), true); errno != pythonruntime.ErrnoSuccess {
 		t.Fatalf("utimens: %v", errno)
 	}
-	report, err := overlay.Settle(ctx, true)
+	report, err := documentstest.Publish(ctx, overlay)
 	if err != nil {
 		t.Fatalf("Settle write+time: %v", err)
 	}
@@ -101,7 +102,7 @@ func TestPythonMutationDoorSetTimesPreconditionsAndTwoActors(t *testing.T) {
 	if err := os.Chtimes(filePath, winnerTime, winnerTime); err != nil {
 		testutil.FailErr(t, "os.Chtimes failed", err)
 	}
-	conflictReport, err := actorA.Settle(ctx, true)
+	conflictReport, err := documentstest.Publish(ctx, actorA)
 	if err == nil || len(conflictReport.Conflicts) == 0 {
 		t.Fatalf("expected revision conflict on external mtime change, got report=%+v err=%v", conflictReport, err)
 	}
@@ -178,7 +179,7 @@ func TestPythonMutationDoorSetTimesReplacedBackingFileAndEditorIdentity(t *testi
 		if errno := adapter.Utimens(ctx, filepath.ToSlash(filePath), wantTime.UnixNano(), wantTime.UnixNano(), true); errno != pythonruntime.ErrnoSuccess {
 			t.Fatalf("Utimens: %s", errno)
 		}
-		if _, err := adapter.Settle(ctx, true); !errors.Is(err, pythondocuments.ErrRevisionConflict) {
+		if _, err := documentstest.Publish(ctx, adapter); !errors.Is(err, pythondocuments.ErrRevisionConflict) {
 			t.Fatalf("expected ErrRevisionConflict on replaced backing inode, got %v", err)
 		}
 	})
@@ -216,11 +217,11 @@ func TestPythonMutationDoorSetTimesReplacedBackingFileAndEditorIdentity(t *testi
 		info, err := os.Stat(filePath)
 		testutil.FailErr(t, "stat doc.txt", err)
 		baseRev := pythondocuments.DocumentRevision{
-			RootID:           "r1",
-			DocumentID:       "doc-v1",
-			DocumentRevision: "3",
-			ModTimeUnixNano:  info.ModTime().UnixNano(),
-			HasModTime:       true,
+			RootID:          "r1",
+			DocumentID:      "doc-v1",
+			Version:         3,
+			ModTimeUnixNano: info.ModTime().UnixNano(),
+			HasModTime:      true,
 		}
 		wantTime := time.Date(2025, 6, 7, 8, 9, 10, 0, time.UTC)
 
@@ -284,7 +285,7 @@ func TestPythonDirectoryTimesAcrossChildPublications(t *testing.T) {
 			other := time.Unix(30, 0)
 			testutil.FailErr(t, "external metadata change", os.Chtimes(dir, other, other))
 		}
-		report, err := overlay.Settle(ctx, true)
+		report, err := documentstest.Publish(ctx, overlay)
 		info, statErr := os.Stat(dir)
 		testutil.FailErr(t, "stat directory", statErr)
 		if external {

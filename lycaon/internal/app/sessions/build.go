@@ -92,8 +92,15 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 			return nil, err
 		}
 		if err := deps.RegisterRecovery(bootrecovery.Entry{
+			Name: "python-changes", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
+			After: []string{"tool-invocations"},
+			Run:   deps.Execution.Host.Commands.FinishPythonChanges,
+		}); err != nil {
+			return nil, err
+		}
+		if err := deps.RegisterRecovery(bootrecovery.Entry{
 			Name: "transcript-invocations", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
-			After: []string{"tool-invocations", "session-turns"},
+			After: []string{"tool-invocations", "session-turns", "python-changes"},
 			Run:   mgr.Stops.Recovery.RecoverSettledToolResults,
 		}); err != nil {
 			return nil, err
@@ -144,6 +151,7 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 			}
 		}
 	}()
+	bindPythonChanges(mgr, deps)
 	if err := mgr.Workspace.BindDatabases(ctx, folders, deps.Execution.Host.Boundary); err != nil {
 		return nil, fmt.Errorf("restore session database reservations: %w", err)
 	}

@@ -853,7 +853,7 @@ func TestPY10_AuthoritySettlementCancelAndLimits(t *testing.T) {
 			drafts: map[string]pythondocuments.EditorDraft{
 				"chart_data.json": {
 					DocumentID: "doc-chart-data",
-					Revision:   "rev-draft-9",
+					Revision:   9,
 					Bytes:      draftData,
 					BaseSHA256: pythondocuments.SHA256Hex(draftData),
 					Dirty:      true,

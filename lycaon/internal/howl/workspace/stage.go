@@ -16,7 +16,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fileclone"
 	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
@@ -72,6 +71,9 @@ func (b *broker) Stage(ctx context.Context, operand string) (shell.Staging, erro
 		return nil, shell.ErrReadOnlyRoot
 	}
 	d := b.frame.area.directory
+	if err := d.finishDecided(ctx, e.Key); err != nil {
+		return nil, err
+	}
 	var unpin func()
 	err = b.frame.Guard(ctx, []string{e.Key}, func() error {
 		var err error
@@ -96,26 +98,16 @@ func (b *broker) Stage(ctx context.Context, operand string) (shell.Staging, erro
 }
 
 func (d *Directory) stage(ctx context.Context, e Entry) (*Stage, error) {
-	dir := filepath.Join(d.dir, stagedDir)
-	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return nil, ErrUnavailable
-	}
-	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
-		return nil, ErrUnavailable
-	}
-	var raw [16]byte
-	if _, err := rand.Read(raw[:]); err != nil {
+	id, path, err := d.newImage()
+	if err != nil {
 		return nil, err
 	}
-	st := &Stage{entry: e, id: hex.EncodeToString(raw[:]), base: -1}
-	st.path = filepath.Join(dir, st.id+".sqlite")
-	liveStages.Store(st.path, true)
+	st := &Stage{entry: e, id: id, path: path, base: -1}
 	ok := false
 	defer func() {
 		if !ok {
 			d.releaseStaged(st.id)
-			liveStages.Delete(st.path)
-			_ = os.Remove(st.path)
+			_ = d.dropImage(st.id)
 		}
 	}()
 	committed := filepath.Join(d.dir, e.Key+".sqlite")
@@ -123,10 +115,10 @@ func (d *Directory) stage(ctx context.Context, e Entry) (*Stage, error) {
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		d.publishMu.Lock()
-		sidecarErr := privateSidecars(committed, true)
+		err := d.settledLocked(e.Key, committed, true)
 		d.publishMu.Unlock()
-		if sidecarErr != nil {
-			return nil, sidecarErr
+		if err != nil {
+			return nil, err
 		}
 		st.fresh = true
 	case err != nil || !info.Mode().IsRegular() || info.Size() == 0:
@@ -135,7 +127,10 @@ func (d *Directory) stage(ctx context.Context, e Entry) (*Stage, error) {
 		if err := d.observeImage(e.Key, info); err != nil {
 			return nil, err
 		}
-		if err := d.copyCommitted(ctx, e.Key, committed, st); err != nil {
+		st.base, st.size, err = d.copyCommitted(ctx, e.Key, committed, st.path, func(size int64) error {
+			return d.reserveStagedCopyLocked(ctx, st.id, size)
+		})
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -143,57 +138,105 @@ func (d *Directory) stage(ctx context.Context, e Entry) (*Stage, error) {
 	return st, nil
 }
 
+// newImage names a private image and keeps the sweep away from it until
+// dropImage.
+func (d *Directory) newImage() (id, path string, err error) {
+	dir := filepath.Join(d.dir, stagedDir)
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return "", "", ErrUnavailable
+	}
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return "", "", ErrUnavailable
+	}
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", "", err
+	}
+	id = hex.EncodeToString(raw[:])
+	path = d.imagePath(id)
+	liveStages.Store(path, true)
+	return id, path, nil
+}
+
+func (d *Directory) imagePath(id string) string {
+	return filepath.Join(d.dir, stagedDir, id+".sqlite")
+}
+
+func (d *Directory) dropImage(id string) error {
+	path := d.imagePath(id)
+	err := errors.Join(removeImage(path), removeImage(path+"-journal"))
+	liveStages.Delete(path)
+	return err
+}
+
+// settledLocked refuses to read a database while another change to it is being
+// saved. Without a writer, the same journal is a stopped save that the next
+// writer must repair. Caller holds d.publishMu.
+func (d *Directory) settledLocked(key, committed string, readonly bool) error {
+	err := privateSidecars(committed, readonly)
+	if err != nil && d.usage.writers[key] {
+		return ErrBusy
+	}
+	return err
+}
+
 // copyCommitted holds the publication lock so no committed write lands
 // during the copy, and a SQLite read transaction so the image and its
 // generation are one consistent snapshot.
-func (d *Directory) copyCommitted(ctx context.Context, key, committed string, st *Stage) error {
+func (d *Directory) copyCommitted(ctx context.Context, key, committed, image string, reserve func(size int64) error) (generation, size int64, _ error) {
 	d.publishMu.Lock()
 	defer d.publishMu.Unlock()
-	if err := privateSidecars(committed, true); err != nil {
-		return err
+	if err := d.settledLocked(key, committed, true); err != nil {
+		return 0, 0, err
 	}
-	uri, err := sqlconn.FileURI(committed)
+	uri, err := ledgerURI(committed, "ro")
 	if err != nil {
-		return ErrUnavailable
+		return 0, 0, err
 	}
-	uri.RawQuery = "mode=ro&cache=private&_pragma=trusted_schema(0)&_pragma=busy_timeout(0)"
-	db, err := sql.Open("sqlite", uri.String())
+	db, err := sql.Open("sqlite", uri)
 	if err != nil {
-		return ErrUnavailable
+		return 0, 0, ErrUnavailable
 	}
 	defer func() { _ = db.Close() }()
 	db.SetMaxOpenConns(1)
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return ErrBusy
+		return 0, 0, ErrBusy
 	}
 	defer func() { _ = tx.Rollback() }()
 	var root string
-	if err := tx.QueryRowContext(ctx, "SELECT root, generation FROM howl_owner WHERE id=1").Scan(&root, &st.base); err != nil || root != key || st.base < 0 {
-		return ErrUnavailable
+	if err := tx.QueryRowContext(ctx, "SELECT root, generation FROM howl_owner WHERE id=1").Scan(&root, &generation); locked(err) {
+		return 0, 0, ErrBusy
+	} else if err != nil || root != key || generation < 0 {
+		return 0, 0, ErrUnavailable
 	}
 	committedInfo, err := os.Lstat(committed)
 	if err != nil || !committedInfo.Mode().IsRegular() || committedInfo.Size() == 0 {
-		return ErrUnavailable
+		return 0, 0, ErrUnavailable
 	}
-	if err := d.reserveStagedCopyLocked(ctx, st.id, committedInfo.Size()); err != nil {
-		return err
+	if err := reserve(committedInfo.Size()); err != nil {
+		return 0, 0, err
 	}
-	cloned, err := fileclone.Clone(committed, st.path)
+	cloned, err := fileclone.Clone(committed, image)
 	if err != nil {
-		return ErrUnavailable
+		return 0, 0, ErrUnavailable
 	}
 	if !cloned {
-		if err := copyImage(committed, st.path); err != nil {
-			return err
+		if err := copyImage(committed, image); err != nil {
+			return 0, 0, err
 		}
 	}
-	info, err := os.Lstat(st.path)
+	info, err := os.Lstat(image)
 	if err != nil || !info.Mode().IsRegular() {
-		return ErrUnavailable
+		return 0, 0, ErrUnavailable
 	}
-	st.size = info.Size()
-	return tx.Commit()
+	return generation, info.Size(), tx.Commit()
+}
+
+// locked reports that another connection holds the file.
+func locked(err error) bool {
+	var refused *sqlite.Error
+	return errors.As(err, &refused) && (refused.Code()&0xff == lib.SQLITE_BUSY || refused.Code()&0xff == lib.SQLITE_LOCKED)
 }
 
 func copyImage(src, dst string) error {
@@ -397,8 +440,7 @@ func (st *Stage) Close() error {
 	st.closed = true
 	d := st.b.frame.area.directory
 	d.releaseStaged(st.id)
-	err := errors.Join(removeImage(st.path), removeImage(st.path+"-journal"))
-	liveStages.Delete(st.path)
+	err := d.dropImage(st.id)
 	st.unpin()
 	return err
 }
@@ -410,9 +452,10 @@ func removeImage(path string) error {
 	return nil
 }
 
-// sweepStaged removes staged images left by an earlier process. An image a
-// running invocation holds is never removed.
-func sweepStaged(dir string) error {
+// sweepStaged removes staged images left by an earlier process. An image that a
+// running invocation holds or a decided change needs is never removed.
+func (d *Directory) sweepStaged(ctx context.Context) error {
+	dir := d.dir
 	entries, err := os.ReadDir(filepath.Join(dir, stagedDir))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -430,6 +473,15 @@ func sweepStaged(dir string) error {
 		path := filepath.Join(dir, stagedDir, image)
 		if _, live := liveStages.Load(path); live {
 			continue
+		}
+		if d.decisions != nil {
+			waiting, err := d.decisions.Waiting(ctx, strings.TrimSuffix(image, ".sqlite"))
+			if err != nil {
+				return errors.Join(append(errs, err)...)
+			}
+			if waiting {
+				continue
+			}
 		}
 		errs = append(errs, removeImage(filepath.Join(dir, stagedDir, name)))
 	}

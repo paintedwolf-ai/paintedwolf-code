@@ -81,7 +81,9 @@ The highest-level operation that needs atomicity defines the transaction. Lower 
 
 Long external work (provider calls, commands, scanning, filesystem copies) never runs inside a transaction: persist intent, release the writer, do the work, then commit the observed result under a revision check.
 
-A Python program that changes a project database and files follows this across two databases. The session store saves the intent with the file changes before the import (`python_settlements`, `python_settlement_steps`). The project database's own commit record says whether the import happened, so no second marker is kept there. Then each file change is made and marked in turn. After a stop, the same call or the chat's next program finishes a settlement whose import committed, and refuses it when nothing was imported. The content of a file change is cleared by the write that finishes it, or that ends the settlement.
+A Python program can change several chat databases and files at once. Nothing is saved until every change has been reviewed and compared with what is there now. The host then holds the writers of those databases, seals a finished copy of each next to it, and records in the session store that the change goes through (`python_settlements`, `python_settlement_steps`). A refusal before that record saves nothing. After it the change only goes forward: each database is replaced by its sealed copy, then each file change is made and marked. For a moment a reader can see one database saved and the next not yet.
+
+What cannot be carried out any more, such as a file that another program changed in between, is left as it is and named in the answer. An engine that stops leaves the rest of the record, which is finished at the next start and before one of its databases is opened or another program runs in that chat. The content of a file change is cleared by the write that finishes it, or that ends the settlement.
 
 ### Command and query paths
 

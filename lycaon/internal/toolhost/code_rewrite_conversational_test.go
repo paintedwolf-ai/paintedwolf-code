@@ -164,6 +164,12 @@ func (s *stubEditorDocs) ApplyAgentEdits(ctx context.Context, projectID string, 
 func (s *stubEditorDocs) VisitUnsavedDocuments(context.Context, string, sourcebranch.ID, string, string, bool, func(tools.EditorDocumentState) error) error {
 	return nil
 }
+func (s *stubEditorDocs) DocumentRevisions(context.Context, string) (map[string]int64, error) {
+	return nil, nil
+}
+func (s *stubEditorDocs) FirstTextSince(context.Context, string, string, int64, string) (int64, bool, error) {
+	return 0, false, nil
+}
 func (s *stubEditorDocs) RetainRevision(context.Context, string, string, int64) error { return nil }
 func (s *stubEditorDocs) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
 	return nil

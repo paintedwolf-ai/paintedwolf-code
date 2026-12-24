@@ -74,7 +74,34 @@ func (d *Directory) audit(ctx context.Context) error {
 // Root growth and its rollback journal have a separate transient ceiling.
 // A database created here uses 4 KiB pages. Allow one original page per
 // journal record, an aligned header block per page and record overhead.
-func (d *Directory) acquire(ctx context.Context, key string) (_ func(), err error) {
+func (d *Directory) acquire(ctx context.Context, key string) (func(), error) {
+	return d.reserveWriter(ctx, key, func(before int64) (int64, error) {
+		charge := int64(shell.RootBytes) + journalBytes(before)
+		if charge > SessionBytes-d.usage.reserved {
+			return 0, noWriterSlot(charge)
+		}
+		return charge, nil
+	})
+}
+
+func journalBytes(size int64) int64 { return (size/shell.PageBytes + 1) * (shell.PageBytes + 8) }
+
+// acquireHeld takes one writer of a program that saves several databases
+// together, and charges the image and the journal that placing it needs. held
+// is what the program already reserved. Its databases fit the session limit, so
+// only other work can be in the way.
+func (d *Directory) acquireHeld(ctx context.Context, key string, held *int64) (func(), error) {
+	return d.reserveWriter(ctx, key, func(before int64) (int64, error) {
+		charge := before + journalBytes(before)
+		if d.usage.reserved > *held && charge > SessionBytes-d.usage.reserved {
+			return 0, ErrBusy
+		}
+		*held += charge
+		return charge, nil
+	})
+}
+
+func (d *Directory) reserveWriter(ctx context.Context, key string, reserve func(before int64) (int64, error)) (_ func(), err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -110,9 +137,9 @@ func (d *Directory) acquire(ctx context.Context, key string) (_ func(), err erro
 		u.files = nil
 		return nil, ErrStale
 	}
-	charge := int64(shell.RootBytes) + (before/shell.PageBytes+1)*(shell.PageBytes+8)
-	if charge > SessionBytes-u.reserved {
-		return nil, noWriterSlot(charge)
+	charge, err := reserve(before)
+	if err != nil {
+		return nil, err
 	}
 	if u.writers == nil {
 		u.writers = map[string]bool{}
@@ -145,7 +172,7 @@ func (d *Directory) publish(ctx context.Context, key string, n int64, commit fun
 	if !u.writers[key] || u.files == nil || commit == nil {
 		return ErrUnavailable
 	}
-	if n <= 0 || n > shell.RootBytes || n > SessionBytes-u.total-u.otherStaged(key)+u.files[key] {
+	if !u.fits(key, n) {
 		return shell.ErrQuota
 	}
 	if err := privateSidecars(filepath.Join(d.dir, key+".sqlite"), false); err != nil {
@@ -157,6 +184,11 @@ func (d *Directory) publish(ctx context.Context, key string, n int64, commit fun
 	u.total += n - u.files[key]
 	u.files[key] = n
 	return nil
+}
+
+// fits reports whether database key may grow to n bytes.
+func (u *diskUsage) fits(key string, n int64) bool {
+	return n > 0 && n <= shell.RootBytes && n <= SessionBytes-u.total-u.otherStaged(key)+u.files[key]
 }
 
 // otherStaged is the staged growth that publishing key does not replace.
@@ -200,7 +232,7 @@ func (d *Directory) acquireStaged(ctx context.Context, id, path string) (func(),
 	default:
 		return nil, ErrStale
 	}
-	charge := int64(shell.RootBytes) + (size/shell.PageBytes+1)*(shell.PageBytes+8)
+	charge := int64(shell.RootBytes) + journalBytes(size)
 	if charge > SessionBytes-u.reserved {
 		return nil, noWriterSlot(charge)
 	}
@@ -259,7 +291,10 @@ func (d *Directory) publishStaged(ctx context.Context, id, path string, base, n 
 func (d *Directory) chargeStaged(id, key string, growth int64) {
 	d.publishMu.Lock()
 	defer d.publishMu.Unlock()
-	u := &d.usage
+	d.usage.chargeStaged(id, key, growth)
+}
+
+func (u *diskUsage) chargeStaged(id, key string, growth int64) {
 	if u.staged == nil {
 		u.staged = map[string]int64{}
 	}

@@ -1,7 +1,6 @@
 package pythondocuments
 
 import (
-	"errors"
 	"path"
 	"sort"
 	"strings"
@@ -50,7 +49,6 @@ const (
 	PinOriginRead       PinOrigin = "read"
 	PinOriginBlindWrite PinOrigin = "blind_write"
 	PinOriginStat       PinOrigin = "stat"
-	PinOriginCommit     PinOrigin = "commit"
 )
 
 // RevisionPin records the earliest unretired base revision for one canonical
@@ -60,7 +58,6 @@ type RevisionPin struct {
 	BaseRevision DocumentRevision              `json:"base_revision"`
 	Origin       PinOrigin                     `json:"origin"`
 	PinnedAt     time.Time                     `json:"pinned_at"`
-	CommitCount  int                           `json:"commit_count,omitempty"`
 }
 
 // RevisionPinTable maintains canonical earliest-base revision pins for a
@@ -133,29 +130,20 @@ func (t *RevisionPinTable) Get(target pythonruntime.CanonicalTarget) (RevisionPi
 	return pin, ok
 }
 
-// AdvanceAfterCommit advances an active pin to the authoritative revision
-// returned by a host commit in a continuing context. Returns an error if
-// committed lacks sufficient revision identity.
-func (t *RevisionPinTable) AdvanceAfterCommit(target pythonruntime.CanonicalTarget, committed DocumentRevision) error {
-	if !committed.HasIdentity() {
-		return errors.New("cannot advance revision pin without authoritative committed revision identity")
-	}
+// unread reports the base of a target whose text the program has not read.
+func (t *RevisionPinTable) unread(target pythonruntime.CanonicalTarget) (DocumentRevision, bool) {
+	pin, ok := t.Get(target)
+	return pin.BaseRevision, ok && pin.Origin != PinOriginRead
+}
+
+// rebase sets the base of a target whose text the program has not read.
+func (t *RevisionPinTable) rebase(target pythonruntime.CanonicalTarget, base DocumentRevision) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	k := t.keyOf(target)
-	existing := t.pins[k]
-	updatedTarget := target
-	if committed.DocumentID != "" {
-		updatedTarget.DocumentID = committed.DocumentID
-	}
-	t.pins[k] = RevisionPin{
-		Target:       updatedTarget,
-		BaseRevision: committed,
-		Origin:       PinOriginCommit,
-		PinnedAt:     t.now().UTC(),
-		CommitCount:  existing.CommitCount + 1,
-	}
-	return nil
+	pin := t.pins[k]
+	pin.BaseRevision = base
+	t.pins[k] = pin
 }
 
 // Snapshot returns all active pins sorted deterministically by canonical key.

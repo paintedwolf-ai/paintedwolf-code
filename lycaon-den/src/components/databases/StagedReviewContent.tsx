@@ -1,13 +1,14 @@
 import { For, Show } from "solid-js";
 import type { DatabaseStagedReview } from "../../api/types.ts";
+import { ApprovalFileChanges } from "../checkpoint/ApprovalFileChanges.tsx";
 
 function cell(value: unknown) {
   if (value === null) return "NULL";
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
-/** Shows the rows each changed table will hold when the change is saved. */
-export function StagedReviewRows(props: { review: DatabaseStagedReview }) {
+/** Shows the rows each changed table will hold and the files that change with it. */
+export function StagedReviewContent(props: { projectId: string; review: DatabaseStagedReview }) {
   return (
     <>
       <For each={props.review.sample}>{(table) => (
@@ -29,6 +30,7 @@ export function StagedReviewRows(props: { review: DatabaseStagedReview }) {
           </table>
         </div>
       )}</For>
+      <ApprovalFileChanges projectId={props.projectId} checkpointId={props.review.digest} changes={props.review.file_changes} />
       <Show when={props.review.screened_count > 0}>
         <p>Hidden secrets: {props.review.screened_count.toLocaleString()}</p>
       </Show>

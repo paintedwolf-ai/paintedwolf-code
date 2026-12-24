@@ -21,6 +21,7 @@ const (
 	ReviewSampleLimit        = 10
 	ReviewSampleMaxCellBytes = 4096
 	ReviewSampleMaxBytes     = 64 << 10
+	ReviewFilesMaxBytes      = 256 << 10
 )
 
 // ErrReviewPending is wrapped by WriteGate when a destructive write challenge
@@ -30,17 +31,6 @@ var ErrReviewPending = errors.New("write review pending")
 // ErrReviewLimit is wrapped by WriteGate when a change touches more than one
 // review can show. Nobody decided anything; the change has to be smaller.
 var ErrReviewLimit = errors.New("change is too large to review")
-
-// ReviewDecisionKind records the typed review decision for a staged commit.
-type ReviewDecisionKind string
-
-const (
-	ReviewDecisionRequired    ReviewDecisionKind = "required"
-	ReviewDecisionPending     ReviewDecisionKind = "pending"
-	ReviewDecisionDenied      ReviewDecisionKind = "denied"
-	ReviewDecisionGranted     ReviewDecisionKind = "granted"
-	ReviewDecisionUnnecessary ReviewDecisionKind = "unnecessary"
-)
 
 // StagedFileEffect describes one file-overlay mutation bound into the
 // invocation's staged change-set review digest.
@@ -53,14 +43,26 @@ type StagedFileEffect struct {
 	ExpectedRevision string `json:"expected_revision,omitempty"`
 }
 
-// ReviewFileEffect is the screened, review-safe projection of one file effect.
-type ReviewFileEffect struct {
-	Op       string `json:"op"`
-	RootID   string `json:"root_id,omitempty"`
-	Path     string `json:"path"`
-	OldPath  string `json:"old_path,omitempty"`
-	Bytes    int    `json:"bytes,omitempty"`
-	Screened bool   `json:"screened,omitempty"`
+// ReviewFileChange is what a person sees of one file change. Its text and
+// paths are screened; its sizes and hashes identify the exact bytes.
+type ReviewFileChange struct {
+	Op           string `json:"op"`
+	RootID       string `json:"root_id,omitempty"`
+	Path         string `json:"path"`
+	OldPath      string `json:"old_path,omitempty"`
+	Before       string `json:"before,omitempty"`
+	After        string `json:"after,omitempty"`
+	BeforeSHA256 string `json:"before_sha256,omitempty"`
+	AfterSHA256  string `json:"after_sha256,omitempty"`
+	BeforeBytes  int64  `json:"before_bytes,omitempty"`
+	AfterBytes   int64  `json:"after_bytes,omitempty"`
+	// Omitted marks a text left out because the review shows only so much.
+	Omitted bool   `json:"omitted,omitempty"`
+	Note    string `json:"note,omitempty"`
+}
+
+func (c ReviewFileChange) textBytes() int64 {
+	return int64(len(c.Op) + len(c.RootID) + len(c.Path) + len(c.OldPath) + len(c.Before) + len(c.After) + len(c.BeforeSHA256) + len(c.AfterSHA256) + len(c.Note))
 }
 
 // ReviewSampleTable holds a bounded, screened row preview for one table.
@@ -79,20 +81,18 @@ type ReviewSampleTable struct {
 // sqlite_sequence, file effects, and verified base generations/digests of
 // every root in the invocation).
 type StagedReviewRecord struct {
-	RootID             string              `json:"root_id"`
-	BaseGeneration     int64               `json:"base_generation"`
-	InvocationBases    map[string]int64    `json:"invocation_bases,omitempty"`
-	Objects            []string            `json:"objects,omitempty"`
-	Effects            map[string]string   `json:"effects,omitempty"`
-	PriorRows          map[string]int64    `json:"prior_rows,omitempty"`
-	ResultingRows      map[string]int64    `json:"resulting_rows,omitempty"`
-	Destructive        bool                `json:"destructive,omitempty"`
-	Digest             string              `json:"digest"`
-	Sample             []ReviewSampleTable `json:"sample,omitempty"`
-	FileEffects        []ReviewFileEffect  `json:"file_effects,omitempty"`
-	ScreenedCount      int                 `json:"screened_count,omitempty"`
-	CheckpointReserved bool                `json:"checkpoint_reserved,omitempty"`
-	Decision           ReviewDecisionKind  `json:"decision,omitempty"`
+	RootID          string              `json:"root_id"`
+	BaseGeneration  int64               `json:"base_generation"`
+	InvocationBases map[string]int64    `json:"invocation_bases,omitempty"`
+	Objects         []string            `json:"objects,omitempty"`
+	Effects         map[string]string   `json:"effects,omitempty"`
+	PriorRows       map[string]int64    `json:"prior_rows,omitempty"`
+	ResultingRows   map[string]int64    `json:"resulting_rows,omitempty"`
+	Destructive     bool                `json:"destructive,omitempty"`
+	Digest          string              `json:"digest"`
+	Sample          []ReviewSampleTable `json:"sample,omitempty"`
+	FileChanges     []ReviewFileChange  `json:"file_changes,omitempty"`
+	ScreenedCount   int                 `json:"screened_count,omitempty"`
 }
 
 type budgetHold struct {
@@ -168,8 +168,8 @@ func estimateReviewJSONBytes(r StagedReviewRecord) int64 {
 			}
 		}
 	}
-	for _, fe := range r.FileEffects {
-		total += int64(len(fe.Op)+len(fe.RootID)+len(fe.Path)+len(fe.OldPath))*6 + 96
+	for _, change := range r.FileChanges {
+		total += change.textBytes()*6 + 256
 	}
 	return total
 }
@@ -254,7 +254,10 @@ func buildStagedReviewAndDigest(
 	}
 	screenedTotal += rowScreened
 
-	reviewFiles, fileScreened, err := streamHashFiles(ctx, h, req.FileEffects, screen, key, budget, hold, summary.RootID)
+	if err := streamHashFiles(ctx, h, req.FileEffects, screen, key, budget, summary.RootID); err != nil {
+		return nil, err
+	}
+	fileChanges, fileScreened, err := screenFileChanges(ctx, req.FileChanges, screen, budget, hold, summary.RootID)
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +287,7 @@ func buildStagedReviewAndDigest(
 		Destructive:     summary.Destructive,
 		Digest:          digest,
 		Sample:          samples,
-		FileEffects:     reviewFiles,
+		FileChanges:     fileChanges,
 		ScreenedCount:   screenedTotal,
 	}
 	estSerialized := estimateReviewJSONBytes(summary.Review)
@@ -311,7 +314,7 @@ func buildStagedReviewAndDigest(
 // requesting approval for a destructive staged change set, refusing early when
 // the checkpoint will not fit in the root image or session budget. The caller
 // owns the returned release function and must hold it until commit or discharge.
-func reserveDestructiveCheckpoint(ctx context.Context, s *session, summary *StagedChangeSummary) (func(), error) {
+func reserveDestructiveCheckpoint(ctx context.Context, s *session, summary StagedChangeSummary) (func(), error) {
 	var needed int64
 	for _, name := range summary.AllObjects() {
 		if summary.PriorRows[name] == 0 {
@@ -324,7 +327,6 @@ func reserveDestructiveCheckpoint(ctx context.Context, s *session, summary *Stag
 		needed += est
 	}
 	if needed == 0 {
-		summary.Review.CheckpointReserved = true
 		return func() {}, nil
 	}
 	var pageCount, pageSize int64
@@ -341,7 +343,6 @@ func reserveDestructiveCheckpoint(ctx context.Context, s *session, summary *Stag
 	if err != nil {
 		return nil, fail(BudgetExceeded, "destructive checkpoint exceeds budget")
 	}
-	summary.Review.CheckpointReserved = true
 	return release, nil
 }
 

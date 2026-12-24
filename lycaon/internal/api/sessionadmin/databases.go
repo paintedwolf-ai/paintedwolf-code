@@ -72,7 +72,7 @@ func stagedReviewPlan(r *shell.StagedReviewRecord) *wire.DatabaseStagedReview {
 		Digest:          r.Digest,
 		ScreenedCount:   r.ScreenedCount,
 		Sample:          make([]wire.DatabaseReviewSampleTable, 0, len(r.Sample)),
-		FileEffects:     make([]wire.DatabaseReviewFileEffect, 0, len(r.FileEffects)),
+		FileChanges:     make([]wire.ApprovalFileChange, 0, len(r.FileChanges)),
 	}
 	for _, s := range r.Sample {
 		rows := make([][]any, len(s.Rows))
@@ -88,15 +88,16 @@ func stagedReviewPlan(r *shell.StagedReviewRecord) *wire.DatabaseStagedReview {
 			Truncated:   s.Truncated,
 		})
 	}
-	for _, fe := range r.FileEffects {
-		out.FileEffects = append(out.FileEffects, wire.DatabaseReviewFileEffect{
-			Op:       fe.Op,
-			RootID:   fe.RootID,
-			Path:     fe.Path,
-			OldPath:  fe.OldPath,
-			Bytes:    fe.Bytes,
-			Screened: fe.Screened,
-		})
+	for _, change := range r.FileChanges {
+		shown := wire.ApprovalFileChange{
+			Path: change.Path, RootID: change.RootID, FromPath: change.OldPath, Operation: change.Op,
+			Before: change.Before, After: change.After, BeforeSHA256: change.BeforeSHA256, AfterSHA256: change.AfterSHA256,
+			BeforeBytes: change.BeforeBytes, AfterBytes: change.AfterBytes, PreviewNote: change.Note,
+		}
+		if change.Omitted {
+			shown.PreviewNote = native.PreviewTextOmitted
+		}
+		out.FileChanges = append(out.FileChanges, shown)
 	}
 	return out
 }
@@ -112,7 +113,7 @@ func writePlan(c workspace.WriteChallenge, state string) wire.DatabasePlan {
 		})
 	}
 	if c.Review != nil {
-		plan.Files = len(c.Review.FileEffects)
+		plan.Files = len(c.Review.FileChanges)
 		plan.Review = stagedReviewPlan(c.Review)
 	}
 	return plan

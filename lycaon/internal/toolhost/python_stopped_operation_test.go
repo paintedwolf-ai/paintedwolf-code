@@ -259,7 +259,6 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 			Surface:        sc.id,
 			ReadOnly:       req.ReadOnly,
 			AllowedEffects: req.AllowedEffects,
-			AllowedRoots:   []string{"root-main"},
 			Policy:         req.Policy,
 		})
 	}

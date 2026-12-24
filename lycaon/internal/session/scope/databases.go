@@ -193,14 +193,53 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 	return f, nil
 }
 
+// FinishDecided makes every session's databases finish the changes that are
+// decided before anything opens them. It must be called before BindDatabases.
+func (m *Service) FinishDecided(decisions workspace.Decisions) { m.databaseViews.decisions = decisions }
+
+// DecidedDatabases returns the databases of a session's chat, to put changes in
+// place that already have their approval.
+func (m *Service) DecidedDatabases(ctx context.Context, session string) (workspace.Placer, error) {
+	sess, err := m.store.Get(ctx, session)
+	if err != nil {
+		return nil, err
+	}
+	r, ok := m.projects.(*project.SQLRegistry)
+	if sess == nil || !ok || r == nil || m.databases == nil {
+		return nil, workspace.ErrUnavailable
+	}
+	owner, err := m.databaseOwner(ctx, session)
+	if err != nil {
+		return nil, err
+	}
+	name, err := m.databases.SessionName(ctx, owner)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := m.databases.DatabasePath(name)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.databaseViews.restore(ctx, r, sess.ProjectID, name, dir); err != nil {
+		return nil, err
+	}
+	d := m.databaseViews.get(owner, name, dir, m.databases)
+	if d == nil {
+		return nil, workspace.ErrUnavailable
+	}
+	return d, nil
+}
+
 type databaseViews struct {
-	workers  DatabaseWorkers
-	boundary *sandbox.Boundary
-	mu       sync.Mutex
-	views    map[string]databaseView
-	closed   bool
-	blocked  sync.Map // chats whose databases are being cleared
-	unread   sync.Map // chats whose saved database name has not been read since the engine started
+	// decisions is set before the first view exists.
+	decisions workspace.Decisions
+	workers   DatabaseWorkers
+	boundary  *sandbox.Boundary
+	mu        sync.Mutex
+	views     map[string]databaseView
+	closed    bool
+	blocked   sync.Map // chats whose databases are being cleared
+	unread    sync.Map // chats whose saved database name has not been read since the engine started
 }
 
 // restore reads the database name a chat saved before the engine started, until
@@ -299,6 +338,7 @@ func (v *databaseViews) get(owner, name, dir string, folders *scratch.Folders) *
 		delete(v.views, name)
 	}
 	d := workspace.NewDirectory(dir, func() error { return folders.CreateDatabase(name) })
+	d.Decide(v.decisions)
 	v.views[name] = databaseView{owner: owner, directory: d}
 	return d
 }

@@ -125,41 +125,40 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 			wantCode: policycode.CommandDatabaseStopped,
 		},
 		{
-			name: "conflict-after-prior-commit",
+			name: "database-saved-file-changed-by-another",
 			settlement: &portablepython.DatabaseSettlement{
-				Outcome: portablepython.DatabaseRefused,
-				Reason:  "stale_generation",
-				Objects: []string{"session_notes"},
+				Outcome:          portablepython.DatabaseIncomplete,
+				RestoreAvailable: true,
+				RootOutcomes:     []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabasePublished, Generation: 2}},
+			},
+			fileReport: &pythonruntime.SettlementReport{Failed: []pythonruntime.FailedChange{
+				{Target: pythonruntime.CanonicalTarget{RelPath: "out.txt"}, Reason: pythonruntime.FileChangeConflict},
+				{Target: pythonruntime.CanonicalTarget{RelPath: "copy.txt"}, Reason: pythonruntime.FileChangeDependent},
+			}},
+			wantCode: policycode.CommandChangesIncomplete,
+		},
+		{
+			name: "database-waits",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseDecided,
 				RootOutcomes: []portablepython.DatabaseRootOutcome{
 					{Root: "root1.db", Outcome: portablepython.DatabasePublished, Generation: 2},
-					{Root: "root2.db", Outcome: portablepython.DatabaseRefused, Reason: "stale_generation"},
+					{Root: "root2.db", Outcome: portablepython.DatabaseDecided},
 				},
 			},
-			wantCode: policycode.CommandDatabaseStopped,
+			fileReport: &pythonruntime.SettlementReport{Waiting: []pythonruntime.CanonicalTarget{{RelPath: "out.txt"}}},
+			wantCode:   policycode.CommandChangesIncomplete,
 		},
 		{
-			name: "partial-settlement-db-and-restore",
+			name: "nothing-saved",
 			settlement: &portablepython.DatabaseSettlement{
-				Outcome:          portablepython.DatabasePartialSettlement,
-				OverlayPending:   true,
-				RestoreAvailable: true,
-				CommittedSteps:   []string{"root:main"},
-				RootOutcomes: []portablepython.DatabaseRootOutcome{
-					{Root: "root.db", Outcome: portablepython.DatabasePublished, Generation: 2},
-				},
+				Outcome:      portablepython.DatabaseIncomplete,
+				RootOutcomes: []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabaseIncomplete}},
 			},
-			wantCode: policycode.CommandDatabaseStopped,
-		},
-		{
-			name: "partial-settlement-files-only",
-			settlement: &portablepython.DatabaseSettlement{
-				Outcome:        portablepython.DatabasePartialSettlement,
-				CommittedSteps: []string{"file:out.txt"},
-			},
-			fileReport: &pythonruntime.SettlementReport{
-				Published: []pythonruntime.PublishedChange{{Target: pythonruntime.CanonicalTarget{RelPath: "out.txt"}}},
-			},
-			wantCode: policycode.CommandDatabaseStopped,
+			fileReport: &pythonruntime.SettlementReport{Failed: []pythonruntime.FailedChange{
+				{Target: pythonruntime.CanonicalTarget{RelPath: "out.txt"}, Reason: pythonruntime.FileChangeUnresolved},
+			}},
+			wantCode: policycode.CommandChangesIncomplete,
 		},
 		{
 			name: "discarded",
@@ -175,7 +174,7 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 				Outcome: portablepython.DatabaseRefused,
 				Reason:  string(shell.ReviewDenied),
 				RootOutcomes: []portablepython.DatabaseRootOutcome{
-					{Root: "root.db", Outcome: portablepython.DatabaseRefused, Reason: string(shell.ReviewDenied), Review: &shell.StagedReviewRecord{Decision: shell.ReviewDecisionPending}},
+					{Root: "root.db", Outcome: portablepython.DatabaseRefused, Reason: string(shell.ReviewDenied), ReviewPending: true},
 				},
 			},
 			wantCode: policycode.CommandDatabaseStopped,
@@ -186,7 +185,7 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 				Outcome: portablepython.DatabaseRefused,
 				Reason:  string(shell.ReviewDenied),
 				RootOutcomes: []portablepython.DatabaseRootOutcome{
-					{Root: "root.db", Outcome: portablepython.DatabaseRefused, Reason: string(shell.ReviewDenied), Review: &shell.StagedReviewRecord{Decision: shell.ReviewDecisionDenied}},
+					{Root: "root.db", Outcome: portablepython.DatabaseRefused, Reason: string(shell.ReviewDenied)},
 				},
 			},
 			wantCode: policycode.CommandDatabaseStopped,
@@ -204,16 +203,6 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 			settlement: &portablepython.DatabaseSettlement{
 				Outcome: portablepython.DatabaseRefused,
 				Reason:  string(shell.Recovery),
-			},
-			wantCode: policycode.CommandDatabaseStateUnverified,
-		},
-		{
-			name: "interrupted",
-			settlement: &portablepython.DatabaseSettlement{
-				Outcome: portablepython.DatabaseInterrupted,
-				RootOutcomes: []portablepython.DatabaseRootOutcome{
-					{Root: "root.db", Outcome: portablepython.DatabasePublished, Generation: 2},
-				},
 			},
 			wantCode: policycode.CommandDatabaseStateUnverified,
 		},
@@ -248,7 +237,7 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 	}
 	for _, cell := range cells {
 		for _, tc := range cases {
-			rejection := toolhost.PythonDatabaseSettlementStop(tc.settlement, tc.fileReport)
+			rejection := toolhost.PythonChangesStop(tc.settlement, tc.fileReport)
 			if rejection == nil {
 				return fmt.Errorf("python settlement %s: no rejection, want %s", tc.name, tc.wantCode)
 			}

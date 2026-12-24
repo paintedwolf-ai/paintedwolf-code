@@ -602,6 +602,24 @@ host_facts:
    type: (string) -> int
  - name: paintedwolf.tool_arg_bool
    type: (string) -> bool
+ - name: paintedwolf.changes_conflicted
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.changes_failed
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.changes_replaced
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.changes_saved
+   type: int
+   diagnostic: true
+ - name: paintedwolf.changes_unresolved
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.changes_waiting
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.database_admission
    type: bool
    diagnostic: true
@@ -641,17 +659,8 @@ host_facts:
  - name: paintedwolf.database_objects
    type: list<string>
    diagnostic: true
- - name: paintedwolf.database_overlay_pending
-   type: bool
-   diagnostic: true
  - name: paintedwolf.database_partial
    type: bool
-   diagnostic: true
- - name: paintedwolf.database_partial_settlement
-   type: bool
-   diagnostic: true
- - name: paintedwolf.database_published_files
-   type: int
    diagnostic: true
  - name: paintedwolf.database_readonly
    type: bool

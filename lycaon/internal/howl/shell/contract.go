@@ -79,6 +79,37 @@ type Staging interface {
 	Close() error
 }
 
+// Holder is a broker that can save changes to several databases together. Every
+// change is complete in a prepared image before any database changes.
+type Holder interface {
+	Hold(ctx context.Context, stages []Staging) (Held, error)
+}
+
+// Held owns the writers of the databases one program changed. As a Broker it
+// opens their prepared images, so CommitStaged imports into those. Once Seal
+// has returned, no other work can keep a prepared image from being placed.
+type Held interface {
+	Broker
+	// Seal takes the operation that CommitStaged used for each root.
+	Seal(ctx context.Context, operations map[string]string) ([]PreparedImage, error)
+	Place(ctx context.Context, image PreparedImage) error
+	// Release gives the writers back. Images stay if a decided change needs them.
+	Release(keepImages bool)
+}
+
+// PreparedImage is a database as one program leaves it. Prior is the
+// generation it replaces, or -1 for a database that has no file yet.
+type PreparedImage struct {
+	RootID    string `json:"root_id"`
+	Image     string `json:"image"`
+	Operation string `json:"operation"`
+	Prior     int64  `json:"prior"`
+}
+
+// ErrReplaced reports that a prepared image or the database it was made for is
+// gone, so the change can never be placed.
+var ErrReplaced = classify(Recovery, errors.New("the database this change was made for is gone"))
+
 // StagedClose is one staged connection's contribution. Opened and Closed
 // digest the agent-writable schema when the connection opened and closed.
 type StagedClose struct {

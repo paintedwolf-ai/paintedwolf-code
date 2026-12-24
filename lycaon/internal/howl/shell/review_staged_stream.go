@@ -486,11 +486,10 @@ func streamHashFiles(
 	screen func(string) (string, int),
 	key []byte,
 	budget relation.Budget,
-	hold *budgetHold,
 	rootID string,
-) ([]ReviewFileEffect, int, error) {
+) error {
 	if len(files) == 0 {
-		return nil, 0, nil
+		return nil
 	}
 	workBytes := 128 + int64(len(files))*128
 	for _, f := range files {
@@ -503,7 +502,7 @@ func streamHashFiles(
 	if budget != nil {
 		relWork, err := budget.Reserve(ctx, rootID, workBytes)
 		if err != nil {
-			return nil, 0, fail(BudgetExceeded, "staged review file memory limit exceeded")
+			return fail(BudgetExceeded, "staged review file memory limit exceeded")
 		}
 		defer relWork()
 	}
@@ -512,38 +511,60 @@ func streamHashFiles(
 	slices.SortFunc(sorted, func(a, b StagedFileEffect) int {
 		return slices.Compare([]string{a.RootID, a.Path, a.Op, a.OldPath}, []string{b.RootID, b.Path, b.Op, b.OldPath})
 	})
-	reviews := make([]ReviewFileEffect, 0, len(sorted))
-	totalScreened := 0
 	for _, f := range sorted {
-		dispPath, pathAtom, n1 := screenTextAtom(f.Path, screen, key)
-		var dispOld string
+		_, pathAtom, _ := screenTextAtom(f.Path, screen, key)
 		var oldAtom digestAtom
-		var n2 int
 		if f.OldPath != "" {
-			dispOld, oldAtom, n2 = screenTextAtom(f.OldPath, screen, key)
+			_, oldAtom, _ = screenTextAtom(f.OldPath, screen, key)
 		}
-		_, contentAtom, n3 := screenBytesAtom(f.Content, screen, key)
-		screened := n1 + n2 + n3
-		totalScreened += screened
+		_, contentAtom, _ := screenBytesAtom(f.Content, screen, key)
 		writeHashStr(h, "file_op", f.Op)
 		writeHashStr(h, "file_root", f.RootID)
 		writeStreamAtom(h, pathAtom)
 		writeStreamAtom(h, oldAtom)
 		writeStreamAtom(h, contentAtom)
 		writeHashStr(h, "file_rev", f.ExpectedRevision)
-		rf := ReviewFileEffect{
-			Op:       f.Op,
-			RootID:   f.RootID,
-			Path:     dispPath,
-			OldPath:  dispOld,
-			Bytes:    len(f.Content),
-			Screened: screened > 0,
+	}
+	return nil
+}
+
+// screenFileChanges returns what a person sees of the files. The texts share
+// one limit; a change whose text does not fit keeps its sizes and hashes.
+func screenFileChanges(
+	ctx context.Context,
+	changes []ReviewFileChange,
+	screen func(string) (string, int),
+	budget relation.Budget,
+	hold *budgetHold,
+	rootID string,
+) ([]ReviewFileChange, int, error) {
+	shown := make([]ReviewFileChange, 0, len(changes))
+	remaining, hidden := int64(ReviewFilesMaxBytes), 0
+	for _, change := range changes {
+		if text := int64(len(change.Before) + len(change.After)); text > remaining {
+			change.Before, change.After, change.Omitted = "", "", true
+		} else {
+			remaining -= text
 		}
-		retained := int64(96 + len(rf.Op) + len(rf.RootID) + len(rf.Path) + len(rf.OldPath))
-		if err := hold.reserve(ctx, retained); err != nil {
+		if screen != nil {
+			release := func() {}
+			if budget != nil {
+				var err error
+				if release, err = budget.Reserve(ctx, rootID, change.textBytes()*2); err != nil {
+					return nil, 0, fail(BudgetExceeded, "staged review file memory limit exceeded")
+				}
+			}
+			for _, text := range []*string{&change.Path, &change.OldPath, &change.Before, &change.After} {
+				var n int
+				*text, n = screen(*text)
+				hidden += n
+			}
+			release()
+		}
+		if err := hold.reserve(ctx, 256+change.textBytes()); err != nil {
 			return nil, 0, err
 		}
-		reviews = append(reviews, rf)
+		shown = append(shown, change)
 	}
-	return reviews, totalScreened, nil
+	return shown, hidden, nil
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythondocuments/documentstest"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -97,7 +98,7 @@ func TestPythonMutationDoorAttributesSingleAgentHistoryEntry(t *testing.T) {
 	}
 	_ = f.Close()
 
-	report, err := overlay.Settle(ctx, true)
+	report, err := documentstest.Publish(ctx, overlay)
 	testutil.FailErr(t, "settle attributed python write", err)
 	if len(report.Published) != 1 {
 		t.Fatalf("expected 1 published change, got %+v", report.Published)
@@ -158,7 +159,7 @@ func TestPythonMutationDoorModifiedBytesRenameConcurrentSourceEdit(t *testing.T)
 		externalBytes := []byte("concurrent-external-edit\n")
 		testutil.FailErr(t, "concurrent edit src.txt", os.WriteFile(filepath.Join(dir, "src.txt"), externalBytes, 0o644))
 
-		report, err := overlay.Settle(ctx, true)
+		report, err := documentstest.Publish(ctx, overlay)
 		if err == nil {
 			t.Fatal("expected settlement conflict error on concurrent source edit")
 		}
@@ -215,7 +216,7 @@ func TestPythonMutationDoorModifiedBytesRenameConcurrentSourceEdit(t *testing.T)
 			t.Fatalf("overlay rename: %v", rerr)
 		}
 
-		report, err := overlay.Settle(ctx, true)
+		report, err := documentstest.Publish(ctx, overlay)
 		if err == nil {
 			t.Fatal("expected partial failure error when source changes mid-rename")
 		}
@@ -305,7 +306,7 @@ func TestPythonMutationDoorFileEditCapture(t *testing.T) {
 			t.Fatalf("recorded edits before settlement: %+v", out.FileEdits)
 		}
 
-		report, err := overlay.Settle(ctx, true)
+		report, err := documentstest.Publish(ctx, overlay)
 		testutil.FailErr(t, "settle", err)
 		if len(report.Published) != 6 {
 			t.Fatalf("published = %d, want 6 (%+v)", len(report.Published), report.Published)
@@ -334,8 +335,7 @@ func TestPythonMutationDoorFileEditCapture(t *testing.T) {
 		testutil.FailErr(t, "seed a.txt", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("orig\n"), 0o644))
 		writeOverlayFile(t, ctx, overlay, "a.txt", []byte("discarded\n"))
 
-		report, err := overlay.Settle(ctx, false)
-		testutil.FailErr(t, "discard settle", err)
+		report := overlay.Discard()
 		if len(report.Discarded) != 1 || len(out.FileEdits) != 0 {
 			t.Fatalf("discarded=%+v fileEdits=%+v, want 1 discarded and 0 edits", report.Discarded, out.FileEdits)
 		}
@@ -347,7 +347,7 @@ func TestPythonMutationDoorFileEditCapture(t *testing.T) {
 		writeOverlayFile(t, ctx, overlay, "a.txt", []byte("guest\n"))
 		testutil.FailErr(t, "external edit", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("external\n"), 0o644))
 
-		if _, err := overlay.Settle(ctx, true); err == nil {
+		if _, err := documentstest.Publish(ctx, overlay); err == nil {
 			t.Fatal("expected conflict error")
 		}
 		if len(out.FileEdits) != 0 {
@@ -366,7 +366,7 @@ func TestPythonMutationDoorMovesAndSecretBounds(t *testing.T) {
 			t.Fatalf("rename: %v", errno)
 		}
 
-		report, err := overlay.Settle(ctx, true)
+		report, err := documentstest.Publish(ctx, overlay)
 		testutil.FailErr(t, "settle rename", err)
 		if len(report.Published) != 1 || len(out.FileEdits) != 0 {
 			t.Fatalf("published=%+v fileEdits=%+v, want 1 published and 0 edits", report.Published, out.FileEdits)
@@ -381,7 +381,7 @@ func TestPythonMutationDoorMovesAndSecretBounds(t *testing.T) {
 			t.Fatalf("rename: %v", errno)
 		}
 
-		_, err := overlay.Settle(ctx, true)
+		_, err := documentstest.Publish(ctx, overlay)
 		testutil.FailErr(t, "settle modified move", err)
 		if len(out.FileEdits) != 2 {
 			t.Fatalf("file edits = %+v, want 2 (destination then source delete)", out.FileEdits)
@@ -403,7 +403,7 @@ func TestPythonMutationDoorMovesAndSecretBounds(t *testing.T) {
 			t.Fatalf("rename: %v", errno)
 		}
 
-		if _, err := overlay.Settle(ctx, true); err == nil {
+		if _, err := documentstest.Publish(ctx, overlay); err == nil {
 			t.Fatal("expected partial move error")
 		}
 		if len(out.FileEdits) != 1 {
@@ -499,7 +499,7 @@ func TestPythonMutationDoorPreimageCreationSemantics(t *testing.T) {
 		testutil.FailErr(t, "seed blob.bin", os.WriteFile(filepath.Join(dir, "blob.bin"), []byte{0x00, 0x01, 0xff, 0x02}, 0o644))
 		writeOverlayFile(t, ctx, overlay, "blob.bin", []byte("now plain text\n"))
 
-		report, err := overlay.Settle(ctx, true)
+		report, err := documentstest.Publish(ctx, overlay)
 		testutil.FailErr(t, "settle binary-to-text", err)
 		if len(report.Published) != 1 || report.Published[0].CommittedRevision == "" {
 			t.Fatalf("published = %+v, want 1 landed change", report.Published)
@@ -515,7 +515,7 @@ func TestPythonMutationDoorPreimageCreationSemantics(t *testing.T) {
 		testutil.FailErr(t, "seed huge.txt", os.WriteFile(filepath.Join(dir, "huge.txt"), oversized, 0o644))
 		writeOverlayFile(t, ctx, overlay, "huge.txt", []byte("small replacement\n"))
 
-		report, err := overlay.Settle(ctx, true)
+		report, err := documentstest.Publish(ctx, overlay)
 		testutil.FailErr(t, "settle oversized-to-text", err)
 		if len(report.Published) != 1 || report.Published[0].CommittedRevision == "" {
 			t.Fatalf("published = %+v, want 1 landed change", report.Published)
@@ -530,7 +530,7 @@ func TestPythonMutationDoorPreimageCreationSemantics(t *testing.T) {
 		testutil.FailErr(t, "seed empty.txt", os.WriteFile(filepath.Join(dir, "empty.txt"), []byte{}, 0o644))
 		writeOverlayFile(t, ctx, overlay, "empty.txt", []byte("filled\n"))
 
-		report, err := overlay.Settle(ctx, true)
+		report, err := documentstest.Publish(ctx, overlay)
 		testutil.FailErr(t, "settle empty-to-text", err)
 		if len(report.Published) != 1 {
 			t.Fatalf("published = %+v, want 1", report.Published)
@@ -552,7 +552,7 @@ func TestPythonMutationDoorPreimageCreationSemantics(t *testing.T) {
 		_, _, out, _, overlay := newPythonEditCaptureHarness(t)
 		writeOverlayFile(t, ctx, overlay, "new.txt", []byte("brand new\n"))
 
-		report, err := overlay.Settle(ctx, true)
+		report, err := documentstest.Publish(ctx, overlay)
 		testutil.FailErr(t, "settle create", err)
 		if len(report.Published) != 1 {
 			t.Fatalf("published = %+v, want 1", report.Published)

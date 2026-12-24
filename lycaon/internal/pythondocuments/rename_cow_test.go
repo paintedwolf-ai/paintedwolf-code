@@ -73,7 +73,7 @@ func TestOverlayChainedRenameObjectIdentity(t *testing.T) {
 	}
 	_ = fd.Close()
 
-	if _, err := overlay.Settle(ctx, true); err != nil {
+	if _, err := publishChanges(ctx, overlay); err != nil {
 		t.Fatalf("Settle: %v", err)
 	}
 	cInfo, err := os.Stat(filepath.Join(sub, "c.txt"))
@@ -130,7 +130,7 @@ func TestOverlaySameKeyRename(t *testing.T) {
 	}
 	_ = fSame.Close()
 
-	if _, err := overlay.Settle(ctx, true); err != nil {
+	if _, err := publishChanges(ctx, overlay); err != nil {
 		t.Fatalf("Settle: %v", err)
 	}
 	info, err := os.Stat(filepath.Join(sub, "same.txt"))

@@ -45,8 +45,7 @@ func TestUncaughtExceptionDiscardsOverlayWithZeroHostCalls(t *testing.T) {
 	_ = tmp.Close()
 
 	// Uncaught exception / nonzero exit / trap / os._exit(0) -> cleanCompletion=false.
-	report, err := adapter.Settle(ctx, false)
-	testutil.FailErr(t, "Settle cleanCompletion=false", err)
+	report := adapter.Discard()
 	if report.CleanCompletion {
 		t.Fatal("report.CleanCompletion = true, want false")
 	}
@@ -85,7 +84,7 @@ func TestCaughtExceptionPartialWritePublishesOnCleanCompletion(t *testing.T) {
 	_, _ = w.Write([]byte("partial"))
 	_ = w.Close()
 
-	report, err := adapter.Settle(ctx, true)
+	report, err := publishChanges(ctx, adapter)
 	testutil.FailErr(t, "Settle caught exception clean completion", err)
 	if len(report.Published) != 1 || report.Published[0].Target.RelPath != "partial.txt" {
 		t.Fatalf("unexpected settlement report: %+v", report)
@@ -130,7 +129,7 @@ func TestArbitrarySameDirTempRenameCollapsesToOneDestinationUpdate(t *testing.T)
 		t.Fatalf("Rename temp->manifest.toml: %s", errno)
 	}
 
-	report, err := adapter.Settle(ctx, true)
+	report, err := publishChanges(ctx, adapter)
 	testutil.FailErr(t, "Settle temp replace", err)
 	if len(report.Published) != 1 {
 		t.Fatalf("expected 1 collapsed destination update, got %+v", report.Published)
@@ -163,7 +162,7 @@ func TestMoveExistingWorkspaceSourcePreservesMoveSemantics(t *testing.T) {
 		t.Fatalf("Rename old->moved: %s", errno)
 	}
 
-	report, err := adapter.Settle(ctx, true)
+	report, err := publishChanges(ctx, adapter)
 	testutil.FailErr(t, "Settle move", err)
 	if len(report.Published) != 1 {
 		t.Fatalf("expected 1 move publication, got %+v", report.Published)
@@ -216,7 +215,7 @@ func TestPartialMultiFileCommitFifthTargetConflicts(t *testing.T) {
 		}
 	}
 
-	report, err := adapter.Settle(ctx, true)
+	report, err := publishChanges(ctx, adapter)
 	if !errors.Is(err, ErrRevisionConflict) {
 		t.Fatalf("expected ErrRevisionConflict on 5th target, got %v", err)
 	}
@@ -290,7 +289,7 @@ func TestSettlePublishesCreateDeleteMkdirAndDirectoryMove(t *testing.T) {
 		t.Fatalf("Rename olddir -> moveddir: %s", errno)
 	}
 
-	report, err := adapter.Settle(ctx, true)
+	report, err := publishChanges(ctx, adapter)
 	testutil.FailErr(t, "Settle create/delete/mkdir/dir-move", err)
 	if len(report.Conflicts) != 0 {
 		t.Fatalf("unexpected conflicts: %+v", report.Conflicts)
@@ -338,7 +337,7 @@ func TestSettleConflictsAcrossDeleteMkdirAndMove(t *testing.T) {
 				store.SetSaved("r1", "", "victim.txt", []byte("v2"), 0o644)
 			}
 		}
-		report, err := adapter.Settle(ctx, true)
+		report, err := publishChanges(ctx, adapter)
 		if err == nil || len(report.Conflicts) != 1 {
 			t.Fatalf("Settle delete conflict = (%+v, %v), want 1 conflict", report, err)
 		}
@@ -361,7 +360,7 @@ func TestSettleConflictsAcrossDeleteMkdirAndMove(t *testing.T) {
 				store.SetDir("r1", "", "race-dir", 0o755)
 			}
 		}
-		report, err := adapter.Settle(ctx, true)
+		report, err := publishChanges(ctx, adapter)
 		if err == nil || len(report.Conflicts) != 1 {
 			t.Fatalf("Settle mkdir conflict = (%+v, %v), want 1 conflict", report, err)
 		}
@@ -385,7 +384,7 @@ func TestSettleConflictsAcrossDeleteMkdirAndMove(t *testing.T) {
 				store.SetSaved("r1", "", "src.txt", []byte("concurrent-src"), 0o644)
 			}
 		}
-		report, err := adapter.Settle(ctx, true)
+		report, err := publishChanges(ctx, adapter)
 		if err == nil || len(report.Conflicts) != 1 {
 			t.Fatalf("Settle move source conflict = (%+v, %v), want 1 conflict", report, err)
 		}
@@ -409,7 +408,7 @@ func TestSettleConflictsAcrossDeleteMkdirAndMove(t *testing.T) {
 				store.SetSaved("r1", "", "dst.txt", []byte("concurrent-dst"), 0o644)
 			}
 		}
-		report, err := adapter.Settle(ctx, true)
+		report, err := publishChanges(ctx, adapter)
 		if err == nil || len(report.Conflicts) != 1 {
 			t.Fatalf("Settle move target conflict = (%+v, %v), want 1 conflict", report, err)
 		}

@@ -265,6 +265,21 @@ func (a *OverlayAdapter) pinHostStateLocked(ctx context.Context, target pythonru
 	return snap, errno
 }
 
+// dropTextLocked is called before a change that drops the text of target. If the
+// program never read that text, the change is based on the state at its start.
+func (a *OverlayAdapter) dropTextLocked(ctx context.Context, target pythonruntime.CanonicalTarget) pythonruntime.Errno {
+	found, unread := a.pins.unread(target)
+	if !unread || a.store == nil {
+		return pythonruntime.ErrnoSuccess
+	}
+	base, err := a.store.UnreadRevision(ctx, found)
+	if err != nil {
+		return pythonruntime.ErrnoEIO
+	}
+	a.pins.rebase(target, base)
+	return pythonruntime.ErrnoSuccess
+}
+
 func (a *OverlayAdapter) existedInHostLocked(ctx context.Context, target pythonruntime.CanonicalTarget) bool {
 	if target.Namespace != pythonruntime.NamespaceWorkspace {
 		return false

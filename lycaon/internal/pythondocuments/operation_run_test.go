@@ -29,8 +29,8 @@ func (l *stoppingLedger) SaveOperation(_ context.Context, rec OperationRecord) e
 	return nil
 }
 
-// Wherever a step stops, running it again never repeats an effect the document
-// cannot recognize, and a step without an effect can still run.
+// Wherever a step stops, a change that is on disk is not made again, and a step
+// without an effect can still run.
 func TestInterruptedOperationHasOneEffect(t *testing.T) {
 	failures := map[string]error{
 		"succeeds":  nil,
@@ -48,7 +48,11 @@ func TestInterruptedOperationHasOneEffect(t *testing.T) {
 					want := PublishWriteRequest{OperationID: "op"}.Operation()
 					want.Owner = owner
 					applied := false
-					_, first := RunOperation(t.Context(), ledger, want, func(began func()) (PublishResult, error) {
+					var landed func() (PublishResult, bool)
+					if owner == OperationOwnerDisk {
+						landed = func() (PublishResult, bool) { return PublishResult{BytesWritten: 1}, applied }
+					}
+					_, first := RunOperation(t.Context(), ledger, want, landed, func(began func()) (PublishResult, error) {
 						if begins {
 							began()
 							applied = true
@@ -57,17 +61,17 @@ func TestInterruptedOperationHasOneEffect(t *testing.T) {
 					})
 					ledger.stop = 0
 					ran := false
-					again, second := RunOperation(t.Context(), ledger, want, func(func()) (PublishResult, error) {
+					again, second := RunOperation(t.Context(), ledger, want, landed, func(func()) (PublishResult, error) {
 						ran = true
 						return PublishResult{BytesWritten: 1}, nil
 					})
 					if ran && applied && owner == OperationOwnerDisk {
 						t.Errorf("%s, %s, stop %d: an applied change ran again", owner, name, stop)
 					}
-					if !applied && name == "fails" && stop != 2 && !ran {
+					if !applied && name == "fails" && !ran {
 						t.Errorf("%s, %s, stop %d: a change that was never made cannot run: %v", owner, name, stop, second)
 					}
-					if !ran && second == nil && (failure != nil || again.BytesWritten != 1) {
+					if !ran && second == nil && (!applied || again.BytesWritten != 1) {
 						t.Errorf("%s, %s, stop %d: %+v reported for a step that ended with %v", owner, name, stop, again, first)
 					}
 				}

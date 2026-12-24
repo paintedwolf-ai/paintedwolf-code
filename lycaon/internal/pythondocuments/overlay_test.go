@@ -81,7 +81,7 @@ func TestUnsavedDraftVsSavedDiskAndEvidence(t *testing.T) {
 	testutil.FailErr(t, "marshal DocumentReadRecord", err)
 	var decoded DocumentReadRecord
 	testutil.FailErr(t, "unmarshal DocumentReadRecord", json.Unmarshal(rawJSON, &decoded))
-	if decoded.Target.RelPath != "notes.txt" || !decoded.UnsavedDraft || decoded.Revision.DocumentRevision == "" {
+	if decoded.Target.RelPath != "notes.txt" || !decoded.UnsavedDraft || decoded.Revision.Version == 0 {
 		t.Fatalf("decoded DocumentReadRecord mismatch: %+v", decoded)
 	}
 }
@@ -168,7 +168,7 @@ func TestBufferedWriteReopenFlushCloseAndReaderOffsets(t *testing.T) {
 	}
 
 	// Clean-success settlement publishes "prefix" to host store.
-	report, err := adapter.Settle(ctx, true)
+	report, err := publishChanges(ctx, adapter)
 	testutil.FailErr(t, "Settle clean", err)
 	if len(report.Published) != 1 || report.Published[0].BytesWritten != 6 {
 		t.Fatalf("unexpected settlement report: %+v", report)
@@ -218,7 +218,7 @@ func TestBOMCRLFAndBinaryFidelity(t *testing.T) {
 	}
 	_ = f2.Close()
 
-	_, err := adapter.Settle(ctx, true)
+	_, err := publishChanges(ctx, adapter)
 	testutil.FailErr(t, "Settle binary", err)
 	wantBin := append(append([]byte(nil), binData...), extra...)
 	savedBin, ok := store.SavedBytes("r1", "", "blob.bin")
@@ -451,15 +451,15 @@ func TestBytesDeliveredToGuestSemanticsAndParentOperationID(t *testing.T) {
 	_, _ = w.Write([]byte("updated"))
 	_ = w.Close()
 
-	_, err := adapter.Settle(pythonruntime.WithParentOperationID(ctx, "sysfs-op-settle"), true)
-	testutil.FailErr(t, "Settle with parent op", err)
+	_, err := publishChanges(ctx, adapter)
+	testutil.FailErr(t, "publish", err)
 
 	events := evidence.OverlayEvents()
 	if len(events) == 0 || events[0].ParentOperationID != "sysfs-op-write" {
 		t.Fatalf("overlay events missing ParentOperationID: %+v", events)
 	}
 	pubs := evidence.Publications()
-	if len(pubs) != 1 || pubs[0].ParentOperationID != "sysfs-op-settle" {
+	if len(pubs) != 1 || pubs[0].ParentOperationID != "sysfs-op-write" {
 		t.Fatalf("publication record missing ParentOperationID: %+v", pubs)
 	}
 }

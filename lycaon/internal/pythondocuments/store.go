@@ -42,19 +42,47 @@ func (e *RevisionConflictError) Unwrap() error {
 	return ErrRevisionConflict
 }
 
-// DocumentRevision captures the host revision identity of a workspace document
-// or its captured absence.
+// DocumentRevision is the state in which a program found a workspace entry: a
+// version of an open document, the bytes of a file on disk, or no file.
 type DocumentRevision struct {
-	RootID           string `json:"root_id,omitempty"`
-	Branch           string `json:"branch,omitempty"`
-	DocumentID       string `json:"document_id,omitempty"`
-	DocumentRevision string `json:"document_revision,omitempty"`
-	DiskSHA256       string `json:"disk_sha256,omitempty"`
-	BackingIdentity  string `json:"backing_identity,omitempty"`
-	ModTimeUnixNano  int64  `json:"mod_time_unix_nano,omitempty"`
-	HasModTime       bool   `json:"has_mod_time,omitempty"`
-	Absent           bool   `json:"absent,omitempty"`
-	UnsavedDraft     bool   `json:"unsaved_draft,omitempty"`
+	RootID     string `json:"root_id,omitempty"`
+	Branch     string `json:"branch,omitempty"`
+	DocumentID string `json:"document_id,omitempty"`
+	// Version is the document's revision, or 0 when the state came from disk.
+	Version         int64  `json:"version,omitempty"`
+	DiskSHA256      string `json:"disk_sha256,omitempty"`
+	BackingIdentity string `json:"backing_identity,omitempty"`
+	ModTimeUnixNano int64  `json:"mod_time_unix_nano,omitempty"`
+	HasModTime      bool   `json:"has_mod_time,omitempty"`
+	Absent          bool   `json:"absent,omitempty"`
+	UnsavedDraft    bool   `json:"unsaved_draft,omitempty"`
+}
+
+// DocumentVersion is the version of an open document that a change is based on.
+// Only a recorded state yields one, so a change to a document cannot be based on
+// a version that its program never found.
+type DocumentVersion struct {
+	id, diskSHA256 string
+	revision       int64
+	absent         bool
+}
+
+// ID names the document.
+func (v DocumentVersion) ID() string { return v.id }
+
+// Revision is the document's revision.
+func (v DocumentVersion) Revision() int64 { return v.revision }
+
+// DiskSHA256 is the file that the version sits on.
+func (v DocumentVersion) DiskSHA256() string { return v.diskSHA256 }
+
+// Absent reports that the version has no file.
+func (v DocumentVersion) Absent() bool { return v.absent }
+
+// Document returns the document version of r. It is false for a state that came
+// from disk.
+func (r DocumentRevision) Document() (DocumentVersion, bool) {
+	return DocumentVersion{id: r.DocumentID, revision: r.Version, diskSHA256: r.DiskSHA256, absent: r.Absent}, r.DocumentID != "" && r.Version > 0
 }
 
 func absentDocumentRevision(target pythonruntime.CanonicalTarget) DocumentRevision {
@@ -67,12 +95,12 @@ func absentDocumentRevision(target pythonruntime.CanonicalTarget) DocumentRevisi
 }
 
 // Identity returns a canonical string identifying this revision state.
-// Including both DocumentRevision and DiskSHA256 ensures that a revision
+// Including both Version and DiskSHA256 ensures that a revision
 // change is detected even if bytes later return to an earlier content hash.
 func (r DocumentRevision) Identity() string {
 	if r.Absent {
-		if r.DocumentRevision != "" {
-			return "absent@" + r.DocumentRevision
+		if r.Version > 0 {
+			return fmt.Sprintf("absent@%d", r.Version)
 		}
 		return "absent"
 	}
@@ -80,8 +108,8 @@ func (r DocumentRevision) Identity() string {
 	if r.DocumentID != "" {
 		parts = append(parts, "doc="+r.DocumentID)
 	}
-	if r.DocumentRevision != "" {
-		parts = append(parts, "rev="+r.DocumentRevision)
+	if r.Version > 0 {
+		parts = append(parts, fmt.Sprintf("rev=%d", r.Version))
 	}
 	if r.DiskSHA256 != "" {
 		parts = append(parts, "sha256="+r.DiskSHA256)
@@ -98,7 +126,7 @@ func (r DocumentRevision) HasIdentity() bool {
 	if r.Absent {
 		return true
 	}
-	return r.DocumentRevision != "" || r.DiskSHA256 != ""
+	return r.Version > 0 || r.DiskSHA256 != "" || r.BackingIdentity != ""
 }
 
 // Matches reports whether r and other represent the same host revision.
@@ -107,18 +135,13 @@ func (r DocumentRevision) Matches(other DocumentRevision) bool {
 		return false
 	}
 	if r.Absent {
-		if r.DocumentRevision != "" && other.DocumentRevision != "" {
-			return r.DocumentRevision == other.DocumentRevision
-		}
-		return true
+		return r.Version == 0 || other.Version == 0 || r.Version == other.Version
 	}
 	if r.DocumentID != "" && other.DocumentID != "" && r.DocumentID != other.DocumentID {
 		return false
 	}
-	if r.DocumentRevision != "" || other.DocumentRevision != "" {
-		if r.DocumentRevision != other.DocumentRevision {
-			return false
-		}
+	if r.Version != other.Version {
+		return false
 	}
 	if r.DiskSHA256 != "" && other.DiskSHA256 != "" && r.DiskSHA256 != other.DiskSHA256 {
 		return false
@@ -157,26 +180,32 @@ type DocumentSnapshot struct {
 // PublishWriteRequest publishes a created or updated file through the host
 // write door against its canonical earliest-base revision.
 type PublishWriteRequest struct {
-	OperationID  string
-	Target       pythonruntime.CanonicalTarget
-	BaseRevision DocumentRevision
-	Bytes        []byte
-	Mode         fs.FileMode
-	Create       bool
+	// Unrecoverable accepts that what is replaced or removed cannot be restored.
+	Unrecoverable bool
+	OperationID   string
+	Target        pythonruntime.CanonicalTarget
+	BaseRevision  DocumentRevision
+	Bytes         []byte
+	Mode          fs.FileMode
+	Create        bool
 }
 
 // PublishDeleteRequest removes an existing file or directory through the host
 // write door against its canonical earliest-base revision.
 type PublishDeleteRequest struct {
-	OperationID  string
-	Target       pythonruntime.CanonicalTarget
-	BaseRevision DocumentRevision
-	IsDir        bool
+	// Unrecoverable accepts that what is replaced or removed cannot be restored.
+	Unrecoverable bool
+	OperationID   string
+	Target        pythonruntime.CanonicalTarget
+	BaseRevision  DocumentRevision
+	IsDir         bool
 }
 
 // PublishMoveRequest moves an existing workspace entry to a destination path,
 // optionally carrying modified bytes if the entry was edited in the overlay.
 type PublishMoveRequest struct {
+	// Unrecoverable accepts that what is replaced or removed cannot be restored.
+	Unrecoverable      bool
 	OperationID        string
 	Source             pythonruntime.CanonicalTarget
 	SourceBaseRevision DocumentRevision
@@ -223,6 +252,10 @@ type DocumentStore interface {
 	ReadDocument(ctx context.Context, target pythonruntime.CanonicalTarget) (DocumentSnapshot, pythonruntime.Errno)
 	StatDocument(ctx context.Context, target pythonruntime.CanonicalTarget) (DocumentSnapshot, pythonruntime.Errno)
 	ListDir(ctx context.Context, target pythonruntime.CanonicalTarget) ([]pythonruntime.DirEntry, pythonruntime.Errno)
+	// UnreadRevision returns the state that a change to an entry is based on when
+	// it drops text the program never read: found, or an earlier one if anybody
+	// else wrote in the open document since the program started.
+	UnreadRevision(ctx context.Context, found DocumentRevision) (DocumentRevision, error)
 	PublishWrite(ctx context.Context, req PublishWriteRequest) (PublishResult, error)
 	PublishDelete(ctx context.Context, req PublishDeleteRequest) (PublishResult, error)
 	PublishMove(ctx context.Context, req PublishMoveRequest) (PublishResult, error)
@@ -247,7 +280,7 @@ type MemoryPublishCall struct {
 
 type memoryEntry struct {
 	docID      string
-	revSeq     uint64
+	revSeq     int64
 	savedBytes []byte
 	hasDraft   bool
 	draftBytes []byte
@@ -265,9 +298,9 @@ type memoryEntry struct {
 type MemoryDocumentStore struct {
 	mu            sync.Mutex
 	entries       map[CanonicalKey]*memoryEntry
-	tombstoneRev  map[CanonicalKey]string
+	tombstoneRev  map[CanonicalKey]int64
 	ops           OperationLedger
-	nextRev       uint64
+	nextRev       int64
 	nextDocID     uint64
 	nextInode     uint64
 	now           func() time.Time
@@ -286,20 +319,20 @@ func (s *MemoryDocumentStore) run(ctx context.Context, want OperationRecord, app
 	s.mu.Lock()
 	ops := s.ops
 	s.mu.Unlock()
-	return RunOperation(ctx, ops, want, func(func()) (PublishResult, error) { return apply() })
+	return RunOperation(ctx, ops, want, nil, func(func()) (PublishResult, error) { return apply() })
 }
 
 // NewMemoryDocumentStore creates an empty MemoryDocumentStore.
 func NewMemoryDocumentStore() *MemoryDocumentStore {
 	return &MemoryDocumentStore{
 		entries:      make(map[CanonicalKey]*memoryEntry),
-		tombstoneRev: make(map[CanonicalKey]string),
+		tombstoneRev: make(map[CanonicalKey]int64),
 		nextInode:    1000,
 		now:          time.Now,
 	}
 }
 
-func (s *MemoryDocumentStore) allocRev() uint64 {
+func (s *MemoryDocumentStore) allocRev() int64 {
 	s.nextRev++
 	return s.nextRev
 }
@@ -519,10 +552,10 @@ func (s *MemoryDocumentStore) currentRevisionLocked(k CanonicalKey) DocumentRevi
 	e, ok := s.entries[k]
 	if !ok {
 		return DocumentRevision{
-			RootID:           k.RootID,
-			Branch:           k.Branch,
-			DocumentRevision: s.tombstoneRev[k],
-			Absent:           true,
+			RootID:  k.RootID,
+			Branch:  k.Branch,
+			Version: s.tombstoneRev[k],
+			Absent:  true,
 		}
 	}
 	return s.revisionLocked(k, e)
@@ -544,13 +577,18 @@ func (s *MemoryDocumentStore) revisionLocked(k CanonicalKey, e *memoryEntry) Doc
 		}
 	}
 	return DocumentRevision{
-		RootID:           k.RootID,
-		Branch:           k.Branch,
-		DocumentID:       e.docID,
-		DocumentRevision: fmt.Sprintf("r%d", e.revSeq),
-		DiskSHA256:       sha,
-		UnsavedDraft:     e.hasDraft,
+		RootID:       k.RootID,
+		Branch:       k.Branch,
+		DocumentID:   e.docID,
+		Version:      e.revSeq,
+		DiskSHA256:   sha,
+		UnsavedDraft: e.hasDraft,
 	}
+}
+
+// UnreadRevision returns found: a memory store keeps no history.
+func (s *MemoryDocumentStore) UnreadRevision(_ context.Context, found DocumentRevision) (DocumentRevision, error) {
+	return found, nil
 }
 
 func (s *MemoryDocumentStore) ReadDocument(_ context.Context, target pythonruntime.CanonicalTarget) (DocumentSnapshot, pythonruntime.Errno) {
@@ -763,7 +801,7 @@ func (s *MemoryDocumentStore) delete(req PublishDeleteRequest) (PublishResult, e
 	}
 
 	delete(s.entries, k)
-	revToken := fmt.Sprintf("r%d", s.allocRev())
+	revToken := s.allocRev()
 	s.tombstoneRev[k] = revToken
 	s.publishLog = append(s.publishLog, MemoryPublishCall{
 		Operation: pythonruntime.WorkspaceDelete,
@@ -771,10 +809,10 @@ func (s *MemoryDocumentStore) delete(req PublishDeleteRequest) (PublishResult, e
 	})
 	res := PublishResult{
 		CommittedRevision: DocumentRevision{
-			RootID:           k.RootID,
-			Branch:           k.Branch,
-			DocumentRevision: revToken,
-			Absent:           true,
+			RootID:  k.RootID,
+			Branch:  k.Branch,
+			Version: revToken,
+			Absent:  true,
 		},
 	}
 	return res, nil
@@ -832,7 +870,7 @@ func (s *MemoryDocumentStore) move(req PublishMoveRequest) (PublishResult, error
 		return PublishResult{}, fmt.Errorf("move source %s does not exist", req.Source.RelPath)
 	}
 	delete(s.entries, srcKey)
-	s.tombstoneRev[srcKey] = fmt.Sprintf("r%d", s.allocRev())
+	s.tombstoneRev[srcKey] = s.allocRev()
 
 	s.ensureParentDirsLocked(dstKey.RootID, dstKey.Branch, dstKey.RelPath)
 	moved := *srcEntry

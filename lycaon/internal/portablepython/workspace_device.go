@@ -3,14 +3,11 @@ package portablepython
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"io/fs"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
-	"github.com/lycaon/lycaon/internal/pythondocuments"
-	"github.com/lycaon/lycaon/internal/pythonruntime"
 	w "github.com/tetratelabs/wazero/experimental/sys"
 	"github.com/tetratelabs/wazero/sys"
 )
@@ -32,18 +29,6 @@ type workspaceDevice struct {
 	mu      sync.Mutex
 	active  *workspaceFile
 	closed  bool
-	// databases is the typed outcome of staged changes, set at settlement.
-	databases *DatabaseSettlement
-}
-
-// runWithWorkspace runs the guest and then closes its database mount, if any;
-// a mount that does not close cleanly fails the run. Closing settles saved
-// work, so it runs under ctx, which a stopped guest does not cancel.
-func (s *Service) runWithWorkspace(ctx, guest context.Context, inv pythonruntime.Invocation, device *workspaceDevice) (_ *pythonruntime.ExecutionResult, err error) {
-	if device != nil {
-		defer func() { err = errors.Join(err, device.close(ctx)) }()
-	}
-	return s.runtime.Execute(guest, inv)
 }
 
 func (d *workspaceDevice) OpenFile(name string, _ w.Oflag, _ fs.FileMode) (w.File, w.Errno) {
@@ -84,49 +69,21 @@ func (d *workspaceDevice) Stat(name string) (sys.Stat_t, w.Errno) {
 	return sys.Stat_t{}, w.ENOENT
 }
 func (d *workspaceDevice) Lstat(name string) (sys.Stat_t, w.Errno) { return d.Stat(name) }
-func (d *workspaceDevice) close(ctx context.Context) error {
-	_, err := d.settleWithOverlay(context.WithoutCancel(ctx), false, nil)
-	return err
-}
 
-// settleWithOverlay closes the connections, then settles the staged databases
-// and the files the program changed.
-func (d *workspaceDevice) settleWithOverlay(ctx context.Context, clean bool, overlay *pythondocuments.OverlayAdapter) (*pythonruntime.SettlementReport, error) {
+// end closes the program's connections. It fails when the program's work with
+// its databases cannot be trusted, and then nothing may be saved.
+func (d *workspaceDevice) end() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.closed {
-		return nil, nil
-	}
 	d.closed = true
-	defer d.session.cancel()
 	if d.active != nil {
 		d.active.clear()
 	}
 	s := d.session
-	failed := s.closeConnections() != nil || s.failed || s.usage.Requests != 0 && !s.valid()
-	outcome, report, err := s.settleAll(ctx, clean && !failed, overlay)
-	d.databases = outcome
-	if failed {
-		return report, errors.Join(errWorkspace, err)
+	if s.closeConnections() != nil || s.failed || s.usage.Requests != 0 && !s.valid() {
+		return errWorkspace
 	}
-	return report, err
-}
-
-// workspaceSettlement settles the workspace's files through the database device,
-// so both end together.
-type workspaceSettlement struct {
-	pythonruntime.WorkspaceAdapter
-	device *workspaceDevice
-}
-
-func (a workspaceSettlement) Settle(ctx context.Context, clean bool) (*pythonruntime.SettlementReport, error) {
-	overlay, _ := a.WorkspaceAdapter.(*pythondocuments.OverlayAdapter)
-	if overlay != nil {
-		return a.device.settleWithOverlay(ctx, clean, overlay)
-	}
-	_, err := a.device.settleWithOverlay(ctx, clean, nil)
-	report, settleErr := a.WorkspaceAdapter.Settle(ctx, clean && err == nil)
-	return report, errors.Join(err, settleErr)
+	return nil
 }
 
 type workspaceDir struct{ w.UnimplementedFile }

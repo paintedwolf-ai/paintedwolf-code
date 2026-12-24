@@ -135,6 +135,12 @@ func (f *fakeEditorDocuments) VisitUnsavedDocuments(_ context.Context, _ string,
 	return nil
 }
 
+func (f *fakeEditorDocuments) DocumentRevisions(context.Context, string) (map[string]int64, error) {
+	return nil, nil
+}
+func (f *fakeEditorDocuments) FirstTextSince(context.Context, string, string, int64, string) (int64, bool, error) {
+	return 0, false, nil
+}
 func (f *fakeEditorDocuments) RetainRevision(context.Context, string, string, int64) error {
 	return nil
 }

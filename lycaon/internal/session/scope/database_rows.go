@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -33,10 +34,22 @@ type databaseAssignment struct {
 	mode    api.SessionMode
 }
 
+type rootResolver interface {
+	ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error)
+}
+
+// databaseOwner names the root chat, whose databases its workers share.
+func (m *Service) databaseOwner(ctx context.Context, session string) (string, error) {
+	resolver, ok := m.store.(rootResolver)
+	if !ok {
+		return "", workspace.ErrUnavailable
+	}
+	root, err := resolver.ResolveEffectiveMode(ctx, session)
+	return root.RootSessionID, err
+}
+
 func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (databaseAssignment, bool, error) {
-	resolver, ok := m.store.(interface {
-		ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error)
-	})
+	resolver, ok := m.store.(rootResolver)
 	if !ok {
 		return databaseAssignment{}, false, nil
 	}

@@ -198,8 +198,7 @@ func (f *Frame) DecideWrite(ctx context.Context, e Entry, generation int64, id, 
 }
 
 // One gate per shell invocation. Bind to argv, ordered writes (including
-// stdin), typed parameters and the pre-write generation. A prefix is eligible
-// to retry only if a later challenge rolled back the entire transaction.
+// stdin), typed parameters and the pre-write generation.
 type WriteGate struct {
 	frame   *Frame
 	entry   Entry
@@ -290,14 +289,14 @@ func (q *writeQueue) add(c WriteChallenge) {
 // not whether it is still pending when the rejection is delivered.
 func (g *WriteGate) Challenged() bool { return g.stopped }
 
+// Finish gives an approval back when the change it was for did not happen.
 func (g *WriteGate) Finish(ctx context.Context, result shell.Result, runErr error) {
-	if !g.stopped || len(result.Commits) > 0 || shell.Kind(runErr) != shell.ReviewDenied {
+	if len(result.Commits) > 0 || shell.Kind(runErr) == shell.Uncertain {
 		return
 	}
-	g.restore(ctx)
+	g.restore(context.WithoutCancel(ctx))
 }
 
-// restore returns grants this gate claimed for a change that never happened.
 func (g *WriteGate) restore(ctx context.Context) {
 	if len(g.claimed) == 0 {
 		return
@@ -321,8 +320,7 @@ func (g *WriteGate) restore(ctx context.Context) {
 }
 
 // StagedGate admits the staged changes of one program, which may span
-// databases. Every database is admitted before any is changed, so when one
-// still needs a person, grants already claimed for the others go back.
+// databases. Every database is admitted before any is changed.
 type StagedGate struct {
 	frame   *Frame
 	program string
@@ -342,13 +340,14 @@ func (s *StagedGate) Admit(ctx context.Context, e Entry, w shell.Write) error {
 		g = s.frame.WriteGate(e, []string{s.program})
 		s.gates[e.Key] = g
 	}
-	err := g.Admit(ctx, w)
-	if g.Challenged() {
-		for _, claimed := range s.gates {
-			claimed.restore(ctx)
-		}
+	return g.Admit(ctx, w)
+}
+
+// Restore gives every approval back. Call it when the program saves nothing.
+func (s *StagedGate) Restore(ctx context.Context) {
+	for _, g := range s.gates {
+		g.restore(context.WithoutCancel(ctx))
 	}
-	return err
 }
 
 func (q *writeQueue) refresh(f *Frame) {

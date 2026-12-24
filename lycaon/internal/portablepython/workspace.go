@@ -24,54 +24,52 @@ type Databases struct {
 	// Validate confirms that Python may still use session databases and that
 	// each named root is still the one this invocation was given. A change to a
 	// root the program never used is not its concern.
-	Validate        func(ctx context.Context, roots ...string) error
-	Origin          relation.Origin
-	OperationID     string
-	Previews        map[string]shell.Previews
-	Close           func()
-	AdmitWrite      func(ctx context.Context, rootName string, w shell.Write) error
-	Screen          func(string) (string, int)
-	ScreenKey       []byte
-	SettlementStore *SettlementStore
-	SettlementScope SettlementScope
-	StepHook        func(ctx context.Context, step string) error
+	Validate    func(ctx context.Context, roots ...string) error
+	Origin      relation.Origin
+	OperationID string
+	Previews    map[string]shell.Previews
+	Close       func()
+	AdmitWrite  func(ctx context.Context, rootName string, w shell.Write) error
+	// RestoreApprovals gives back the approvals that AdmitWrite used, for a
+	// program that saves nothing.
+	RestoreApprovals func(ctx context.Context)
+	Screen           func(string) (string, int)
+	ScreenKey        []byte
 }
 
 // DatabaseOutcome is what became of a program's changes.
 type DatabaseOutcome string
 
 const (
-	// DatabaseCommitting: the intent is saved and changes may have begun.
-	DatabaseCommitting DatabaseOutcome = "committing"
+	// DatabaseDecided: the changes go through. One of them, or the whole
+	// settlement, is not made yet.
+	DatabaseDecided DatabaseOutcome = "decided"
 	// DatabasePublished: every database and file change is made.
 	DatabasePublished DatabaseOutcome = "published"
+	// DatabaseIncomplete: what could be made is made, and the rest never will be.
+	DatabaseIncomplete DatabaseOutcome = "incomplete"
 	// DatabaseRefused: a check, a review or a conflict refused the changes and none was made.
 	DatabaseRefused DatabaseOutcome = "refused"
-	// DatabasePartialSettlement: a database committed, then a file or a later database failed.
-	DatabasePartialSettlement DatabaseOutcome = "partial_settlement"
-	// DatabaseOverlayPending: file changes are saved and still to be made.
-	DatabaseOverlayPending DatabaseOutcome = "overlay_pending"
-	// DatabaseInterrupted: settlement was interrupted; CommittedSteps records what committed.
-	DatabaseInterrupted DatabaseOutcome = "interrupted"
 	// DatabaseDiscarded: the program did not finish cleanly, so its staged changes were discarded.
 	DatabaseDiscarded DatabaseOutcome = "discarded"
 )
 
 // DatabaseRootOutcome is what became of the changes to one database.
 type DatabaseRootOutcome struct {
-	Root              string                    `json:"root"`
-	Outcome           DatabaseOutcome           `json:"outcome"`
-	OperationID       string                    `json:"operation_id,omitempty"`
-	Generation        int64                     `json:"generation,omitempty"`
-	PriorGeneration   int64                     `json:"prior_generation,omitempty"`
-	Objects           []string                  `json:"objects,omitempty"`
-	Destructive       bool                      `json:"destructive,omitempty"`
-	Digest            string                    `json:"digest,omitempty"`
-	Code              policycode.Code           `json:"code,omitzero"`
-	Reason            string                    `json:"reason,omitempty"`
-	RestoreAvailable  bool                      `json:"restore_available,omitempty"`
-	RestoreGeneration int64                     `json:"restore_generation,omitempty"`
-	Review            *shell.StagedReviewRecord `json:"review,omitempty"`
+	Root              string          `json:"root"`
+	Outcome           DatabaseOutcome `json:"outcome"`
+	OperationID       string          `json:"operation_id,omitempty"`
+	Generation        int64           `json:"generation,omitempty"`
+	PriorGeneration   int64           `json:"prior_generation,omitempty"`
+	Objects           []string        `json:"objects,omitempty"`
+	Destructive       bool            `json:"destructive,omitempty"`
+	Digest            string          `json:"digest,omitempty"`
+	Code              policycode.Code `json:"code,omitzero"`
+	Reason            string          `json:"reason,omitempty"`
+	RestoreAvailable  bool            `json:"restore_available,omitempty"`
+	RestoreGeneration int64           `json:"restore_generation,omitempty"`
+	// ReviewPending means that a person can still allow the refused change.
+	ReviewPending bool `json:"review_pending,omitempty"`
 }
 
 // DatabaseSettlement is the settlement as a tool result reports it.
@@ -81,12 +79,10 @@ type DatabaseSettlement struct {
 	Roots               int                   `json:"roots"`
 	DiscardedStatements int                   `json:"discarded_statements,omitempty"`
 	RootOutcomes        []DatabaseRootOutcome `json:"root_outcomes,omitempty"`
-	OverlayPending      bool                  `json:"overlay_pending,omitempty"`
 	RestoreAvailable    bool                  `json:"restore_available,omitempty"`
 	Code                policycode.Code       `json:"code,omitzero"`
 	Reason              string                `json:"reason,omitempty"`
 	Objects             []string              `json:"objects,omitempty"`
-	CommittedSteps      []string              `json:"committed_steps,omitempty"`
 }
 
 // WorkspaceUsage is a value-free record of host work, independent of whether

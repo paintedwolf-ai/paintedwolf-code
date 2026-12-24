@@ -231,6 +231,17 @@ func ApplyReviewedDocumentEdit(ctx context.Context, tctx tools.ToolContext, docu
 	return preview, applied, nil
 }
 
+// PreviewDocumentEdit describes an edit of an open document for a review that
+// covers more than this edit. The edit applies only to the revision it is
+// pinned to.
+func PreviewDocumentEdit(ctx context.Context, tctx tools.ToolContext, documents tools.EditorDocuments, target DocumentEditTarget, edit tools.EditorDocumentEdit) (tools.FileChange, error) {
+	previews, err := documents.PreviewAgentEdits(ctx, tctx.Identity.ProjectID, []tools.EditorDocumentEdit{edit})
+	if err != nil {
+		return tools.FileChange{}, err
+	}
+	return editorFileChange(tctx, target, previews[0]), nil
+}
+
 func editorFileChange(tctx tools.ToolContext, target DocumentEditTarget, preview tools.EditorDocumentPreview) tools.FileChange {
 	return tools.FileChange{Path: target.Abs, Preview: api.ApprovalFileChange{
 		Path: target.Path, RootID: target.RootID, Operation: string(api.SourceChangeOpWrite),

@@ -6,7 +6,7 @@ import { ApprovalFileChanges } from "../checkpoint/ApprovalFileChanges.tsx";
 import { formatBytes } from "../../format/format-bytes.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { InvestigationActions, InvestigationReceipts } from "./InvestigationActions.tsx";
-import { StagedReviewRows } from "./StagedReviewRows.tsx";
+import { StagedReviewContent } from "./StagedReviewContent.tsx";
 
 type Props = {
   client: LycaonClient;
@@ -133,7 +133,7 @@ export function SessionDatabasesPanel(props: Props) {
                   )}</For>
                   <Show when={plan.review} fallback={
                     <p>A filter can match every row. Saving requires a recovery checkpoint. A successful change replaces the previous checkpoint.</p>
-                  }>{(review) => <StagedReviewRows review={review()} />}</Show>
+                  }>{(review) => <StagedReviewContent projectId={props.projectId} review={review()} />}</Show>
                   <Show when={plan.state === "approval" && !row.read_only && row.generation === plan.generation && plan.impacts.length > 0}>
                     <DenButton variant="primary" compact disabled={busy()} onClick={() => void decide(row, plan, "authorize")}>
                       Authorize one retry

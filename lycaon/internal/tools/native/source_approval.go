@@ -123,12 +123,15 @@ func agentMutationPreview(tc tools.ToolContext, m agentMutation, target, from fs
 	return p
 }
 
+// PreviewTextOmitted stands for a text that a review has no room for.
+const PreviewTextOmitted = "Text preview omitted to keep this review within its content limit. The change identifies its size and content hash."
+
 func approvalText(raw []byte, size int64) (string, string) {
 	if size > sourceblob.MaxRevisionContentBytes {
 		return "", "This file is too large for a text preview. The change identifies its size and content hash."
 	}
 	if size > int64(len(raw)) {
-		return "", "Text preview omitted to keep this review within its content limit. The change identifies its size and content hash."
+		return "", PreviewTextOmitted
 	}
 	if len(raw) == 0 {
 		return "", ""
