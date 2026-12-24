@@ -149,6 +149,11 @@ func (b *bisect) start() (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	for _, code := range status.Unnamed {
+		if code != "??" {
+			return 0, git.ErrUnnamedPath
+		}
+	}
 	for _, entry := range status.Files {
 		if entry.Status != "??" {
 			return 0, &toolrejection.ToolReject{

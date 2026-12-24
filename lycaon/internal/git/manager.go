@@ -24,8 +24,13 @@ type GitStatus struct {
 	StagedCount   int              `json:"staged_count"`
 	UnstagedCount int              `json:"unstaged_count"`
 	Files         []GitStatusEntry `json:"files,omitempty"`
-	RecentCommits []string         `json:"recent_commits,omitempty"`
+	// Unnamed holds the status codes of changes whose file name is not UTF-8.
+	Unnamed       []string `json:"unnamed,omitempty"`
+	RecentCommits []string `json:"recent_commits,omitempty"`
 }
+
+// ChangedCount counts every changed file, those without a usable name included.
+func (s *GitStatus) ChangedCount() int { return len(s.Files) + len(s.Unnamed) }
 
 // GitDiffStatEntry summarizes line changes for one path. Untracked marks a
 // file git diff itself would not list, included on request as an addition.
@@ -151,7 +156,7 @@ type GitManager interface {
 	CommitStatus(ctx context.Context, projectDir string) (CommitStatus, error)
 	Status(ctx context.Context, projectDir string) (*GitStatus, error)
 	StatusIgnored(ctx context.Context, projectDir string, paths []string) ([]GitStatusEntry, error)
-	ChangedPaths(ctx context.Context, projectDir string) ([]string, error)
+	ChangedPaths(ctx context.Context, projectDir string) (paths []string, unnamed int, err error)
 	HeadSHA(ctx context.Context, projectDir string) (string, error)
 	Diff(ctx context.Context, projectDir string, opts GitDiffOpts) (string, error)
 	UntrackedDiff(ctx context.Context, projectDir string) (string, error)
