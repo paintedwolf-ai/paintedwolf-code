@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	pwexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/protectedpath"
 	confinefixture "github.com/lycaon/lycaon/internal/testsetup/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolchain"
@@ -568,7 +569,12 @@ func TestAProjectBringsItsOrdinaryFoldersInAtMostTwoRuns(t *testing.T) {
 	self := requireLiveBoundary(t)
 	confinefixture.RequireRefusalReports(t)
 	source := fspath.CanonicalPath(t.TempDir())
-	names := slices.Sorted(maps.Keys(policyAncestors()))
+	above := policyAncestors()
+	for _, location := range protectedpath.AgentPolicyLocations() {
+		// The folder itself is protected: what goes in it needs approval.
+		delete(above, location.Dir)
+	}
+	names := slices.Sorted(maps.Keys(above))
 	for _, name := range names {
 		testutil.FailErr(t, "source folder", os.MkdirAll(filepath.Join(source, name), 0o700))
 		testutil.FailErr(t, "source file", os.WriteFile(filepath.Join(source, name, "ordinary.txt"), []byte("ordinary"), 0o600))
