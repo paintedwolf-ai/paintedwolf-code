@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/sandboxmark"
@@ -17,10 +18,11 @@ import (
 type reaperOps struct {
 	processTable
 	markedProcesses func(string) []osprocess.Incarnation
+	stopPoll        func(time.Duration)
 }
 
 func defaultReaperOps() reaperOps {
-	return reaperOps{processTable: hostProcessTable(), markedProcesses: sandboxmark.Processes}
+	return reaperOps{processTable: hostProcessTable(), markedProcesses: sandboxmark.Processes, stopPoll: time.Sleep}
 }
 
 type reaperEntry struct {
@@ -160,16 +162,4 @@ func retainAliveIncarnations(members []osprocess.Incarnation, alive func(osproce
 		}
 	}
 	return kept
-}
-
-func aliveGroupWitness(entry *reaperEntry, alive func(osprocess.Incarnation) bool) (osprocess.Incarnation, bool) {
-	if alive(entry.leader) {
-		return entry.leader, true
-	}
-	for _, member := range entry.members {
-		if alive(member) {
-			return member, true
-		}
-	}
-	return osprocess.Incarnation{}, false
 }

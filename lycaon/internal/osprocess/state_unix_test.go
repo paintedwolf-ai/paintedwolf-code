@@ -64,9 +64,9 @@ func TestSessionMembershipFollowsTheProcess(t *testing.T) {
 	if !ok {
 		t.Fatal("leader incarnation unavailable")
 	}
-	members, status := osprocess.SessionMembersChecked(inc.PID)
+	members, status := osprocess.SessionMembers(inc.PID)
 	if status != osprocess.SessionListingComplete {
-		t.Fatalf("SessionMembersChecked status = %v, want SessionListingComplete", status)
+		t.Fatalf("SessionMembers status = %v, want SessionListingComplete", status)
 	}
 	found := false
 	for _, pid := range members {
@@ -88,8 +88,8 @@ func TestSessionMembershipFollowsTheProcess(t *testing.T) {
 	if _, got := osprocess.InspectSessionMember(0, inc.PID); got != osprocess.SessionMemberAbsentOrReplaced {
 		t.Fatalf("InspectSessionMember(0, sid) = %v, want SessionMemberAbsentOrReplaced", got)
 	}
-	if _, status := osprocess.SessionMembersChecked(0); status != osprocess.SessionListingFailed {
-		t.Fatalf("SessionMembersChecked(0) status = %v, want SessionListingFailed", status)
+	if _, status := osprocess.SessionMembers(0); status != osprocess.SessionListingFailed {
+		t.Fatalf("SessionMembers(0) status = %v, want SessionListingFailed", status)
 	}
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()

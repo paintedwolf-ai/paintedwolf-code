@@ -22,7 +22,7 @@ type BlockedPrerequisite struct {
 type BlockedPrerequisites struct {
 	List func(ctx context.Context) ([]BlockedPrerequisite, error)
 	Jobs interface {
-		Get(string) (*api.WorkerTask, bool)
+		ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
 	}
 	Notify func(ctx context.Context, parentID, consumerJobID, producerJobID, reason string)
 
@@ -44,7 +44,12 @@ func (b *BlockedPrerequisites) Check(ctx context.Context) {
 		if !b.first(p.ConsumerJobID) {
 			continue
 		}
-		task, ok := b.Jobs.Get(p.ConsumerJobID)
+		task, ok, err := b.Jobs.ReadTask(ctx, p.ConsumerJobID)
+		if err != nil {
+			b.forget(p.ConsumerJobID)
+			workerPollerLog.Warn("read blocked worker job", "job_id", p.ConsumerJobID, "error", err)
+			continue
+		}
 		if !ok || strings.TrimSpace(task.ParentSessionID) == "" {
 			continue
 		}
@@ -64,4 +69,11 @@ func (b *BlockedPrerequisites) first(jobID string) bool {
 	}
 	b.raised[jobID] = true
 	return true
+}
+
+// forget lets a later check raise the job's notice.
+func (b *BlockedPrerequisites) forget(jobID string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.raised, jobID)
 }

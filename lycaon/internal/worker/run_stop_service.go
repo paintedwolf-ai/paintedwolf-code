@@ -170,7 +170,11 @@ func (s *RunStopService) cancelTask(ctx context.Context, task api.WorkerTask, re
 		return err
 	}
 	settleCtx := context.WithoutCancel(ctx)
-	if current, ok := s.Queue.Get(jobID); ok {
+	current, ok, err := s.Queue.ReadTask(settleCtx, jobID)
+	if err != nil {
+		return err
+	}
+	if ok {
 		task = *current
 	}
 	if task.Status.IsTerminal() {
