@@ -153,22 +153,26 @@ func TestDatabaseAssignmentRequiresVerifiedRootAuthority(t *testing.T) {
 	if first.mode == last.mode {
 		t.Fatal("root Ask ceiling did not change")
 	}
-	for _, change := range []func(*databaseAuthorityStore){
-		func(s *databaseAuthorityStore) { s.err = store.ErrSessionModeUnavailable },
-		func(s *databaseAuthorityStore) { s.authority.Mode = "" },
-		func(s *databaseAuthorityStore) { s.authority.Mode = "unknown" },
-		func(s *databaseAuthorityStore) { s.authority.RootSessionID = "" },
-		func(s *databaseAuthorityStore) { s.root.OwnerPersonID = "foreign" },
-		func(s *databaseAuthorityStore) { s.root.ProjectID = "other" },
-		func(s *databaseAuthorityStore) { s.root.ParentSessionID = "not-root" },
-		func(s *databaseAuthorityStore) { s.root.Mode = api.SessionModeAsk },
+	unavailable := store.ErrSessionModeUnavailable
+	for _, test := range []struct {
+		change func(*databaseAuthorityStore)
+		want   error
+	}{
+		{func(s *databaseAuthorityStore) { s.err = unavailable }, unavailable},
+		{func(s *databaseAuthorityStore) { s.authority.Mode = "" }, unavailable},
+		{func(s *databaseAuthorityStore) { s.authority.Mode = "unknown" }, unavailable},
+		{func(s *databaseAuthorityStore) { s.authority.RootSessionID = "" }, unavailable},
+		{func(s *databaseAuthorityStore) { s.root.OwnerPersonID = "foreign" }, workspace.ErrStale},
+		{func(s *databaseAuthorityStore) { s.root.ProjectID = "other" }, workspace.ErrStale},
+		{func(s *databaseAuthorityStore) { s.root.ParentSessionID = "not-root" }, workspace.ErrStale},
+		{func(s *databaseAuthorityStore) { s.root.Mode = api.SessionModeAsk }, workspace.ErrStale},
 	} {
 		invalid := *source
-		change(&invalid)
+		test.change(&invalid)
 		s := New(&invalid)
 		s.BindDatabaseWorkers(&invalid)
-		if _, err := s.databaseAssignment(t.Context(), &worker, ""); err == nil {
-			t.Fatal("inconsistent or unavailable root admitted")
+		if _, err := s.databaseAssignment(t.Context(), &worker, ""); !errors.Is(err, test.want) {
+			t.Fatalf("assignment answered %v, want error %v", err, test.want)
 		}
 	}
 	unread := *source
