@@ -70,9 +70,8 @@ func TestStateGrepStopsBoundsListAtCapWithExactTotal(t *testing.T) {
 			if details["grep_stopped_count"] != total || !slices.Equal(inputs, want[:min(total, limit)]) {
 				t.Fatalf("%s: count %v, %d inputs", label, details["grep_stopped_count"], len(inputs))
 			}
-			complete, marked := details["grep_stopped_inputs_complete"]
-			if marked != (total > limit) || (marked && complete != false) {
-				t.Fatalf("%s: grep_stopped_inputs_complete = %v (present %t)", label, complete, marked)
+			if stated := guidance.StatedList(details); stated.Total != total || stated.Complete != (total <= limit) || !slices.Equal(stated.Items, inputs) {
+				t.Fatalf("%s: stated total %d, complete %t, %d items", label, stated.Total, stated.Complete, len(stated.Items))
 			}
 		}
 	}

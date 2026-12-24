@@ -79,11 +79,7 @@ func reportEditorConfigMismatch(tctx tools.ToolContext, m editorConfigMismatch) 
 	if prevFilesTotal < len(prevPaths) {
 		prevFilesTotal = len(prevPaths)
 	}
-	prevEntries, _ := previous.Details["editorconfig_entries"].([]string)
-	prevEntriesTotal, _ := previous.Details["editorconfig_entries_total"].(int)
-	if prevEntriesTotal < len(prevEntries) {
-		prevEntriesTotal = len(prevEntries)
-	}
+	prevEntries := guidance.StatedList(previous.Details)
 	rules, _ := previous.Details["editorconfig_rules"].([]string)
 
 	nextPaths := append([]string(nil), prevPaths...)
@@ -93,24 +89,21 @@ func reportEditorConfigMismatch(tctx tools.ToolContext, m editorConfigMismatch) 
 	}
 
 	newEntries := editorConfigEntries(m)
-	entriesTotal := prevEntriesTotal + len(newEntries)
-	nextEntries := append([]string(nil), prevEntries...)
+	entriesTotal := prevEntries.Total + len(newEntries)
+	nextEntries := append([]string(nil), prevEntries.Items...)
 	if remaining := guidance.MaxAdvisoryProducerListItems - len(nextEntries); remaining > 0 {
 		take := min(len(newEntries), remaining)
 		nextEntries = append(nextEntries, newEntries[:take]...)
 	}
-	entriesComplete := entriesTotal == len(nextEntries)
 
 	details := map[string]any{
-		"path":                          strings.Join(nextPaths, ", "),
-		"editorconfig_rules":            mergeRules(rules, m.violations),
-		"editorconfig_lines":            strings.Join(nextEntries, "; "),
-		"editorconfig_paths":            nextPaths,
-		"editorconfig_files_total":      filesTotal,
-		"editorconfig_entries":          nextEntries,
-		"editorconfig_entries_total":    entriesTotal,
-		"editorconfig_entries_complete": entriesComplete,
+		"path":                     strings.Join(nextPaths, ", "),
+		"editorconfig_rules":       mergeRules(rules, m.violations),
+		"editorconfig_lines":       strings.Join(nextEntries, "; "),
+		"editorconfig_paths":       nextPaths,
+		"editorconfig_files_total": filesTotal,
 	}
+	guidance.StateList(details, "editorconfig_entries", nextEntries, entriesTotal)
 	subject := previous.Subject
 	if subject == nil {
 		subject = &api.FeedbackSubject{Kind: "file", ID: m.path}

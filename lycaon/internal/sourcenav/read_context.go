@@ -3,10 +3,10 @@ package sourcenav
 import (
 	"context"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/optionalwork"
 	"github.com/lycaon/lycaon/internal/repomap"
 )
 
@@ -17,68 +17,44 @@ type lineRange struct {
 
 type lineSet []lineRange
 
+// withRange returns the set with [first, last] added. Ranges stay sorted and
+// apart, so a set grows with the gaps between reads and not with their number.
 func (s lineSet) withRange(first, last int) lineSet {
 	if first <= 0 || last < first {
 		return s
 	}
-	return append(append(lineSet(nil), s...), lineRange{first: first, last: last})
+	out := make(lineSet, 0, len(s)+1)
+	added := lineRange{first: first, last: last}
+	i := 0
+	for ; i < len(s) && s[i].last < added.first-1; i++ {
+		out = append(out, s[i])
+	}
+	for ; i < len(s) && s[i].first <= added.last+1; i++ {
+		added.first = min(added.first, s[i].first)
+		added.last = max(added.last, s[i].last)
+	}
+	return append(append(out, added), s[i:]...)
 }
 
-func (s lineSet) contains(line int) bool {
+func (s lineSet) contains(line int) bool { return s.coversSpan(line, line) }
+
+func (s lineSet) coversSpan(first, last int) bool {
+	if first <= 0 || last < first {
+		return false
+	}
 	for _, r := range s {
-		if line >= r.first && line <= r.last {
+		if r.first <= first && r.last >= last {
 			return true
 		}
 	}
 	return false
 }
 
-func (s lineSet) coversSpan(first, last int) bool {
-	if first <= 0 || last < first {
-		return false
-	}
-	cur := first
-	for cur <= last {
-		advanced := false
-		for _, r := range s {
-			if r.first <= cur && r.last >= cur {
-				cur = r.last + 1
-				advanced = true
-				break
-			}
-		}
-		if !advanced {
-			return false
-		}
-	}
-	return true
-}
-
 func (s lineSet) distinctLineCount() int {
-	if len(s) == 0 {
-		return 0
-	}
-	sorted := append([]lineRange(nil), s...)
-	sort.Slice(sorted, func(i, j int) bool {
-		if sorted[i].first != sorted[j].first {
-			return sorted[i].first < sorted[j].first
-		}
-		return sorted[i].last < sorted[j].last
-	})
 	total := 0
-	curFirst := sorted[0].first
-	curLast := sorted[0].last
-	for _, r := range sorted[1:] {
-		if r.first <= curLast+1 {
-			if r.last > curLast {
-				curLast = r.last
-			}
-			continue
-		}
-		total += curLast - curFirst + 1
-		curFirst, curLast = r.first, r.last
+	for _, r := range s {
+		total += r.last - r.first + 1
 	}
-	total += curLast - curFirst + 1
 	return total
 }
 
@@ -271,11 +247,10 @@ func resolveReadWindowUnits(
 		invParsed[key] = readParseCacheEntry{units: units, truncated: p.UnitsTruncated}
 		return units, p.UnitsTruncated, true
 	}
-	if ctx.Err() != nil {
-		return nil, false, false
-	}
-	out := repomap.TagsFromBytes(ctx, rel, w.SourceBytes)
-	if out.Failure != nil || ctx.Err() != nil {
+	out, ran := optionalwork.Do(ctx, "source_nav.read_parse", func() repomap.FileTagOutcome {
+		return repomap.TagsFromBytes(ctx, rel, w.SourceBytes)
+	})
+	if !ran || out.Failure != nil {
 		return nil, false, false
 	}
 	invParsed[key] = readParseCacheEntry{units: out.Units, truncated: out.UnitsTruncated}
@@ -347,5 +322,5 @@ func formatReadContextSummary(ctx context.Context, path string, readFirst, readL
 		"named":        unit.Named && cleanName != "",
 		"read_first":   readFirst, "read_last": readLast,
 		"first": unit.FirstLine, "last": unit.LastLine, "name_line": unit.NameLine,
-	}, available, "")
+	}, available)
 }

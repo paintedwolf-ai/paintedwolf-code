@@ -11,8 +11,7 @@ import (
 )
 
 // EmbeddedElementSpec declares one sub-language element hosted by a document
-// grammar, such as <script> or <style> in HTML. Reach-family eligibility and
-// embedded-block parsing both read it.
+// grammar, such as <script> or <style> in HTML.
 type EmbeddedElementSpec struct {
 	ElementKind string `yaml:"element"`            // CST node kind in the host grammar
 	DefaultLang string `yaml:"default_language"`   // grammar used when no attribute selects one
@@ -22,7 +21,7 @@ type EmbeddedElementSpec struct {
 type grammarSupport struct {
 	Name                 string                `yaml:"name"`
 	StructuralNavigation bool                  `yaml:"structural_navigation"`
-	Callable             bool                  `yaml:"callable"`
+	Comments             []string              `yaml:"comments"`
 	EmbeddedScripts      bool                  `yaml:"embedded_scripts"`
 	EmbeddedElements     []EmbeddedElementSpec `yaml:"embedded_elements"`
 }
@@ -36,8 +35,8 @@ var supportCatalog = sync.OnceValue(func() []grammarSupport {
 })
 
 // loadGrammarSupport reads the grammar support catalog, refusing a name the
-// grammar registry does not hold, a repeated name, and an entry that declares
-// no support.
+// grammar registry does not hold, a repeated name, an entry that declares no
+// support, and one without the facts its support needs.
 func loadGrammarSupport(read func(config.Rel) ([]byte, error)) ([]grammarSupport, error) {
 	raw, err := read(config.GrammarSupport)
 	if err != nil {
@@ -50,8 +49,7 @@ func loadGrammarSupport(read func(config.Rel) ([]byte, error)) ([]grammarSupport
 		return nil, fmt.Errorf("grammar support: %w", err)
 	}
 	for i, entry := range doc.Grammars {
-		registered := grammars.DetectLanguageByName(entry.Name)
-		if registered == nil || registered.Name != entry.Name {
+		if !registeredGrammar(entry.Name) {
 			return nil, fmt.Errorf("grammar support: %q is not a registered grammar", entry.Name)
 		}
 		if slices.ContainsFunc(doc.Grammars[:i], func(prior grammarSupport) bool { return prior.Name == entry.Name }) {
@@ -60,9 +58,11 @@ func loadGrammarSupport(read func(config.Rel) ([]byte, error)) ([]grammarSupport
 		if !entry.StructuralNavigation && !entry.EmbeddedScripts {
 			return nil, fmt.Errorf("grammar support: %q declares no support", entry.Name)
 		}
+		if entry.StructuralNavigation && len(entry.Comments) == 0 {
+			return nil, fmt.Errorf("grammar support: %q needs comments", entry.Name)
+		}
 		for j, spec := range entry.EmbeddedElements {
-			embedded := grammars.DetectLanguageByName(spec.DefaultLang)
-			if spec.ElementKind == "" || embedded == nil || embedded.Name != spec.DefaultLang {
+			if spec.ElementKind == "" || !registeredGrammar(spec.DefaultLang) {
 				return nil, fmt.Errorf("grammar support: %q embedded element %q needs a kind and a registered grammar", entry.Name, spec.ElementKind)
 			}
 			if slices.ContainsFunc(entry.EmbeddedElements[:j], func(prior EmbeddedElementSpec) bool { return prior.ElementKind == spec.ElementKind }) {
@@ -73,13 +73,41 @@ func loadGrammarSupport(read func(config.Rel) ([]byte, error)) ([]grammarSupport
 	return doc.Grammars, nil
 }
 
-func supportFor(name string) grammarSupport {
+var supportByName = sync.OnceValue(func() map[string]grammarSupport {
+	byName := make(map[string]grammarSupport)
 	for _, entry := range supportCatalog() {
-		if entry.Name == name {
-			return entry
-		}
+		byName[entry.Name] = entry
 	}
-	return grammarSupport{}
+	return byName
+})
+
+func supportFor(name string) grammarSupport {
+	return supportByName()[name]
+}
+
+// supportedDialects maps recognized grammar dialects to their parent supported language.
+var supportedDialects = map[string]string{
+	"tsx": "typescript",
+	"jsx": "javascript",
+}
+
+// parentGrammar normalizes lang and maps a dialect to its supported grammar.
+func parentGrammar(lang string) string {
+	norm := strings.ToLower(strings.TrimSpace(lang))
+	if parent, ok := supportedDialects[norm]; ok {
+		return parent
+	}
+	return norm
+}
+
+func registeredGrammar(name string) bool {
+	entry := grammars.DetectLanguageByName(name)
+	return entry != nil && entry.Name == name
+}
+
+// CommentKinds returns the node kinds of lang that hold only comments.
+func CommentKinds(lang string) []string {
+	return supportFor(parentGrammar(lang)).Comments
 }
 
 // SupportedLanguages returns the grammars editor navigation offers, sorted.
@@ -98,11 +126,6 @@ func SupportedLanguages() []string {
 // that only a regex definition pass reads.
 func EmbedsScripts(language string) bool {
 	return supportFor(language).EmbeddedScripts
-}
-
-// EmbeddedElements returns the sub-language elements lang's documents host.
-func EmbeddedElements(lang string) []EmbeddedElementSpec {
-	return slices.Clone(supportFor(parentGrammar(lang)).EmbeddedElements)
 }
 
 // EmbeddedElement returns the sub-language contract for elementKind inside

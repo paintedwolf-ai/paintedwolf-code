@@ -1,6 +1,7 @@
 package repomap
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -141,6 +142,86 @@ func callReferences(
 	return out
 }
 
+func findNodeByByteSpan(root *gotreesitter.Node, startByte, endByte uint32) *gotreesitter.Node {
+	if root == nil || endByte <= startByte {
+		return nil
+	}
+	curr := root.NamedDescendantForByteRange(startByte, endByte)
+	for curr != nil {
+		if curr.StartByte() == startByte && curr.EndByte() == endByte {
+			return curr
+		}
+		curr = curr.Parent()
+	}
+	return nil
+}
+
+type quoteStep int
+
+const (
+	quoteNone quoteStep = iota
+	quotePlain
+	quoteQuasi
+	quoteUnquote
+)
+
+// isQuotedData reports whether node is data and not code, from the quoting
+// around it. Reading from the outside, a plain quote where code runs makes all
+// it holds data. A quasiquote opens a level that an unquote closes, and inside
+// one a plain quote is part of the template.
+func isQuotedData(node *gotreesitter.Node, stepOf func(*gotreesitter.Node) quoteStep) bool {
+	var steps []quoteStep
+	for curr := node.Parent(); curr != nil; curr = curr.Parent() {
+		if step := stepOf(curr); step != quoteNone {
+			steps = append(steps, step)
+		}
+	}
+	level := 0
+	for i := len(steps) - 1; i >= 0; i-- {
+		switch steps[i] {
+		case quotePlain:
+			if level == 0 {
+				return true
+			}
+		case quoteQuasi:
+			level++
+		case quoteUnquote:
+			level = max(level-1, 0)
+		}
+	}
+	return level > 0
+}
+
+func quoteStepOfHead(head string) quoteStep {
+	switch strings.ToLower(head) {
+	case "quote":
+		return quotePlain
+	case "quasiquote":
+		return quoteQuasi
+	case "unquote", "unquote-splicing":
+		return quoteUnquote
+	}
+	return quoteNone
+}
+
+func litQuoteStep(lang *gotreesitter.Language, src []byte) func(*gotreesitter.Node) quoteStep {
+	return func(node *gotreesitter.Node) quoteStep {
+		switch node.Type(lang) {
+		case "quoting_lit":
+			return quotePlain
+		case "syn_quoting_lit":
+			return quoteQuasi
+		case "unquoting_lit", "unquote_splicing_lit":
+			return quoteUnquote
+		case "list_lit":
+			if strings.EqualFold(symLitHead(lang, node, src), "quote") {
+				return quotePlain
+			}
+		}
+		return quoteNone
+	}
+}
+
 // isSchemeNonCallList reports whether the Scheme list spanning [startByte, endByte)
 // sits inside quoted data or is itself a declaration/binding header rather than
 // an executable call. Executable initializers inside let/let*/letrec bindings
@@ -150,41 +231,32 @@ func isSchemeNonCallList(lang *gotreesitter.Language, root *gotreesitter.Node, s
 	if node == nil {
 		return false
 	}
-	unquoted := false
-	for prev, curr := node, node.Parent(); curr != nil; prev, curr = curr, curr.Parent() {
-		kind := curr.Type(lang)
-		switch kind {
+	if isQuotedData(node, func(curr *gotreesitter.Node) quoteStep {
+		switch curr.Type(lang) {
 		case "quote":
-			return true
-		case "unquote", "unquote_splicing":
-			unquoted = true
+			return quotePlain
 		case "quasiquote":
-			if !unquoted {
-				return true
-			}
-			unquoted = false
+			return quoteQuasi
+		case "unquote", "unquote_splicing":
+			return quoteUnquote
 		case "list":
-			head := schemeListHeadSymbol(lang, curr, src)
-			if head == "quote" {
-				return true
-			}
-			// Only filter the header/parameter/bindings list or binding pair
-			// itself (prev == node), never executable initializer expressions
-			// nested inside a binding pair.
-			if prev == node {
-				if isSchemeHeaderOrBindingsList(lang, curr, head, node) {
-					return true
-				}
-				if gp := curr.Parent(); gp != nil && gp.Type(lang) == "list" {
-					gpHead := schemeListHeadSymbol(lang, gp, src)
-					if isSchemeLetBindingsList(lang, gp, gpHead, curr) {
-						return true
-					}
-				}
-			}
+			return quoteStepOfHead(schemeListHeadSymbol(lang, curr, src))
 		}
+		return quoteNone
+	}) {
+		return true
 	}
-	return false
+	// Only the header, parameter or bindings list and the binding pair itself
+	// are declarations, never an initializer nested inside a pair.
+	parent := node.Parent()
+	if parent == nil || parent.Type(lang) != "list" {
+		return false
+	}
+	if isSchemeHeaderOrBindingsList(lang, parent, schemeListHeadSymbol(lang, parent, src), node) {
+		return true
+	}
+	gp := parent.Parent()
+	return gp != nil && gp.Type(lang) == "list" && isSchemeLetBindingsList(lang, gp, schemeListHeadSymbol(lang, gp, src), parent)
 }
 
 func isSchemeHeaderOrBindingsList(lang *gotreesitter.Language, parent *gotreesitter.Node, head string, child *gotreesitter.Node) bool {
@@ -232,25 +304,7 @@ func isClojureNonCallList(lang *gotreesitter.Language, root *gotreesitter.Node, 
 	if node == nil {
 		return false
 	}
-	unquoted := false
-	for curr := node.Parent(); curr != nil; curr = curr.Parent() {
-		switch curr.Type(lang) {
-		case "quoting_lit":
-			return true
-		case "unquoting_lit", "unquote_splicing_lit":
-			unquoted = true
-		case "syn_quoting_lit":
-			if !unquoted {
-				return true
-			}
-			unquoted = false
-		case "list_lit":
-			if symLitHead(lang, curr, src) == "quote" {
-				return true
-			}
-		}
-	}
-	return false
+	return isQuotedData(node, litQuoteStep(lang, src))
 }
 
 // isCommonLispNonCallList reports whether a Common Lisp list_lit sits inside
@@ -262,39 +316,23 @@ func isCommonLispNonCallList(lang *gotreesitter.Language, root *gotreesitter.Nod
 	if node == nil {
 		return false
 	}
-	unquoted := false
-	for prev, curr := node, node.Parent(); curr != nil; prev, curr = curr, curr.Parent() {
-		switch curr.Type(lang) {
-		case "quoting_lit":
+	if isQuotedData(node, litQuoteStep(lang, src)) {
+		return true
+	}
+	for curr := node.Parent(); curr != nil; curr = curr.Parent() {
+		if curr.Type(lang) == "defun_header" {
 			return true
-		case "unquoting_lit", "unquote_splicing_lit":
-			unquoted = true
-		case "syn_quoting_lit":
-			if !unquoted {
-				return true
-			}
-			unquoted = false
-		case "defun_header":
-			return true
-		case "list_lit":
-			head := strings.ToLower(symLitHead(lang, curr, src))
-			if head == "quote" {
-				return true
-			}
-			if prev == node {
-				if (head == "let" || head == "let*" || head == "lambda") && curr.NamedChildCount() >= 2 && curr.NamedChild(1) == node {
-					return true
-				}
-				if gp := curr.Parent(); gp != nil && gp.Type(lang) == "list_lit" {
-					gpHead := strings.ToLower(symLitHead(lang, gp, src))
-					if (gpHead == "let" || gpHead == "let*") && gp.NamedChildCount() >= 2 && gp.NamedChild(1) == curr {
-						return true
-					}
-				}
-			}
 		}
 	}
-	return false
+	bindsIn := func(list, child *gotreesitter.Node, heads ...string) bool {
+		return list != nil && list.Type(lang) == "list_lit" && slices.Contains(heads, strings.ToLower(symLitHead(lang, list, src))) &&
+			list.NamedChildCount() >= 2 && list.NamedChild(1) == child
+	}
+	parent := node.Parent()
+	if parent == nil || parent.Type(lang) != "list_lit" {
+		return false
+	}
+	return bindsIn(parent, node, "let", "let*", "lambda") || bindsIn(parent.Parent(), parent, "let", "let*")
 }
 
 func symLitHead(lang *gotreesitter.Language, listNode *gotreesitter.Node, src []byte) string {

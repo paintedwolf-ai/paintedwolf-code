@@ -114,6 +114,12 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 		tctx.Host.SessionScratchDir, tctx.Host.SessionOutputDir = directories.Scratch, directories.Output
 		tctx.Host.SessionScratchExportMetaDir = directories.ExportMeta
 		tctx.Host.SessionOutputViews = m.outputViews
+		if withheld := m.withheldPaths; withheld != nil {
+			projectID, projectDir := tctx.Identity.ProjectID, tctx.ActiveRootPath()
+			tctx.Host.WithheldPaths = func(ctx context.Context) tools.PathWithheld {
+				return withheld(ctx, projectID, projectDir)
+			}
+		}
 		if m.sourceNavDisabled != nil {
 			tctx.Host.SourceNavDisabled = m.sourceNavDisabled(ctx, tctx.Identity.SessionID)
 		}

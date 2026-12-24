@@ -18,8 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	"github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
-	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -62,30 +60,26 @@ func newDeliveryFixture(t *testing.T) *deliveryFixture {
 	return f
 }
 
-// This transport test uses an overflowing advisory to carry a reach list.
-// The source navigation and app suites exercise actual policy selection.
-func outputDecision(state string) *oar.Decision {
-	cov := navcapture.ReachCoverage{ManifestEnumerated: true, EligibleFiles: 31, AnalyzedFiles: 30, State: "partial"}
-	switch state {
-	case "complete":
-		cov.Complete = true
-		cov.State = "complete"
-		cov.AnalyzedFiles++
-	case "building":
-		cov.PendingFiles = 1
-	case "terminal-partial":
-		cov.SkippedFiles = 1
-	}
-	result := navcapture.ReachResult{Coverage: cov, DistinctFiles: 30, DistinctSites: 30}
+func outputItems() []string {
 	items := make([]string, 30)
 	for i := range items {
 		items[i] = fmt.Sprintf("dir/subdir/file_with_a_long_name_%02d.go", i)
-		result.Rows = append(result.Rows, navcapture.ReachRow{Path: items[i], Name: "Resolve", Line: 12})
 	}
-	detail := sourcenav.FormatReachList(sourcenav.ReachListInput{Result: result})
-	return &oar.Decision{Effect: oarcore.EffectWarn, Category: "informational", Code: policycode.GrepStoppedFiles,
-		Data: map[string]any{"grep_stopped_inputs": items, "grep_stopped_count": len(items), "grep_stopped_inputs_complete": cov.Complete},
-		Copy: map[string]string{"message": "Search stopped", "what": detail, "cause": "Search budget reached."}}
+	return items
+}
+
+// The decision carries more text than a result holds, so its list has to be
+// delivered through a file or a handle.
+func outputDecision(whole bool) *oar.Decision {
+	items := outputItems()
+	total := guidance.UnknownListTotal
+	if whole {
+		total = len(items)
+	}
+	data := map[string]any{}
+	guidance.StateList(data, "grep_stopped_inputs", items, total)
+	return &oar.Decision{Effect: oarcore.EffectWarn, Category: "informational", Code: policycode.GrepStoppedFiles, ReadsList: true, Data: data,
+		Copy: map[string]string{"message": "Search stopped", "what": strings.Join(items, "\n"), "cause": "Search budget reached."}}
 }
 
 func (f *deliveryFixture) deliver(t *testing.T, seed hoststate.OutputSeed, turn hoststate.OutputTurn, key string) string {
@@ -95,7 +89,7 @@ func (f *deliveryFixture) deliver(t *testing.T, seed hoststate.OutputSeed, turn 
 		ToolName: "command", ToolCallID: key, OccurrenceKey: key, Revision: key,
 		Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
 	})
-	decision := outputDecision(seed.Catalog)
+	decision := outputDecision(seed.Whole)
 	const original = "result"
 	wire, facts := f.feedback.DeliverPostToolResult(ctx, oar.AnchorToolPost, original, &oar.PipelineResult{Enforced: true, Decision: decision})
 	details := facts.FeedbackFor(decision.Code).Details
@@ -108,8 +102,11 @@ func (f *deliveryFixture) deliver(t *testing.T, seed hoststate.OutputSeed, turn 
 		strings.Contains(wire, "advisory#") {
 		t.Fatalf("seed %+v path=%q handle=%q result=%q", seed, path, handle, wire)
 	}
+	if details["advisory_detail_complete"] != seed.Whole {
+		t.Fatalf("seed %+v: the retained list is called whole: %v", seed, details["advisory_detail_complete"])
+	}
 	checkProviderDelivery(t, seed, wire, facts)
-	if seed.Grant == "ready" && seed.Catalog == "complete" && seed.Scratch {
+	if seed.Grant == "ready" && seed.Whole && seed.Scratch {
 		meta := guidance.AdvisoryDeliveryMetaFromContext(ctx)
 		meta.Budget.Record(strings.Repeat("x", guidance.MaxCombinedOptionalPostInvokeWarnBytes), false)
 		meta.OccurrenceKey += "-spent"
@@ -155,9 +152,13 @@ func checkProviderDelivery(t *testing.T, seed hoststate.OutputSeed, wire string,
 
 func checkDeliveryBody(t *testing.T, seed hoststate.OutputSeed, body, key string) {
 	t.Helper()
-	counts := map[string]string{"complete": "analyzed=31 eligible=31 pending=0 skipped=0", "building": "analyzed=30 eligible=31 pending=1 skipped=0", "terminal-partial": "analyzed=30 eligible=31 pending=0 skipped=1"}
-	if !strings.Contains(body, key) || !strings.Contains(body, counts[seed.Catalog]) {
-		t.Fatalf("seed %+v wrong retained occurrence or coverage %q in %.260q", seed, key, body)
+	if !strings.Contains(body, key) {
+		t.Fatalf("seed %+v retained another occurrence than %q: %.260q", seed, key, body)
+	}
+	for _, item := range outputItems() {
+		if !strings.Contains(body, item) {
+			t.Fatalf("seed %+v retained a list without %q", seed, item)
+		}
 	}
 }
 
@@ -200,7 +201,7 @@ func TestSessionOutputDeliveryMatrix(t *testing.T) {
 			probes = append(probes, outputProbe{seed, turn, previous, key})
 		}
 	}
-	if len(seen) != 144 || len(probes) != 72 {
+	if len(seen) != 96 || len(probes) != 48 {
 		t.Fatalf("incomplete matrix: %d cells and %d Python probes", len(seen), len(probes))
 	}
 	t.Run("portable-python", func(t *testing.T) { checkPythonOutputs(t, probes) })

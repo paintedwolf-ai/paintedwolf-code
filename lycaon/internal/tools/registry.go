@@ -96,9 +96,7 @@ type ToolInvocationOut struct {
 	OverlayPromotion *api.OverlayPromotion
 	// Log holds the call's text changes.
 	fileedit.Log
-	sourceWritesIncomplete bool
-	sourceWriteBytes       int
-	Visual                 *VisualCapture
+	Visual *VisualCapture
 	// ExternalAccess is Den UI metadata for exceptional external-access on this result.
 	ExternalAccess *api.ExternalAccess
 	// Skill is Den UI metadata for the skill a skills_read activation resolved to.
@@ -394,6 +392,9 @@ type InvocationHost struct {
 	// SourceNavDisabled is true when every optional SOURCE_* policy is disabled
 	// for the session, allowing producers to skip optional navigation capture work.
 	SourceNavDisabled bool
+	// WithheldPaths returns the person's path rules as they stand, for host text
+	// that names files the call did not ask for. Nil when no rules are wired.
+	WithheldPaths func(ctx context.Context) PathWithheld
 	// BoundPython preserves host-bound Python cwd and script targets across the
 	// approval pause so execution revalidates the exact reviewed identity.
 	BoundPython any `json:"-"`

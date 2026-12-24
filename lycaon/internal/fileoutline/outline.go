@@ -41,13 +41,12 @@ type Result struct {
 	Errors       []SyntaxDiagnostic   `json:"errors,omitempty"`
 	ParseFailure *tsparse.Failure     `json:"parse_failure,omitempty"`
 	Diagnostics  *repomap.Diagnostics `json:"diagnostics,omitempty"`
-	// Definitions, Calls, Units, and Callables retain internal source facts for
+	// Definitions, Calls, and Units retain internal source facts for
 	// navigation consumers and never appear on published wire or briefing payloads.
 	Definitions    []repomap.DefinitionSpan `json:"-"`
 	Calls          []repomap.CallReference  `json:"-"`
 	Units          []repomap.StructuralUnit `json:"-"`
 	UnitsTruncated bool                     `json:"-"`
-	Callables      []repomap.CallableFact   `json:"-"`
 }
 
 var markupStructureKinds = map[string]bool{
@@ -185,7 +184,6 @@ func fillFromTags(ctx context.Context, res *Result, text string, src []byte, out
 	res.Calls = append([]repomap.CallReference(nil), outcome.Calls...)
 	res.Units = append([]repomap.StructuralUnit(nil), outcome.Units...)
 	res.UnitsTruncated = outcome.UnitsTruncated
-	res.Callables = append([]repomap.CallableFact(nil), outcome.Callables...)
 	if outcome.Language == "markdown" {
 		res.Source = "markdown"
 		for _, definition := range outcome.Definitions {

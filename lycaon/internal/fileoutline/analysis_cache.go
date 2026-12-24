@@ -200,9 +200,6 @@ func analysisResultBytes(key string, result Result) int64 {
 	for _, unit := range result.Units {
 		size += int64(64 + len(unit.Kind) + len(unit.Name))
 	}
-	for _, callable := range result.Callables {
-		size += int64(96 + len(callable.Kind) + len(callable.Name) + len(callable.Scope) + len(callable.HeaderHash) + len(callable.BodyHash))
-	}
 	for _, diagnostic := range result.Errors {
 		size += int64(32 + len(diagnostic.Snippet) + len(diagnostic.Kind))
 	}
@@ -251,7 +248,6 @@ func cloneResult(result Result) Result {
 	cloned.Definitions = append([]repomap.DefinitionSpan(nil), result.Definitions...)
 	cloned.Calls = append([]repomap.CallReference(nil), result.Calls...)
 	cloned.Units = append([]repomap.StructuralUnit(nil), result.Units...)
-	cloned.Callables = append([]repomap.CallableFact(nil), result.Callables...)
 	cloned.Errors = append([]SyntaxDiagnostic(nil), result.Errors...)
 	if result.Parses != nil {
 		parses := *result.Parses

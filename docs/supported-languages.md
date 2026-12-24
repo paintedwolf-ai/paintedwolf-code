@@ -16,7 +16,8 @@ with vulnerable and safe examples for every rule in the
 | Capability | Tool | Coverage |
 |------------|------|----------|
 | Security findings | `scan_*` (OpenGrep rules) | Languages with a scan path |
-| Outline, structural search, mutation syntax health | `read(symbol=…)`, `grep(structural: true)`, `write` | Every listed language |
+| Outline, structural search, mutation syntax health | `read(symbol=…)`, `grep(structural: true)`, `write` | Every listed language; see [what an outline names](#what-an-outline-names) |
+| Name of the function or section around a partial read | Notes on reads | Every listed language; see [what an outline names](#what-an-outline-names) |
 | Syntax highlighting | Den source viewer and diff | Every listed language |
 | Package registry | Egress baseline and package-action review | [Package registries](#package-registries) |
 
@@ -85,6 +86,30 @@ Rule selection and grammar detection may disagree: the Perl rules also scan
 | TSX (`.tsx`) | Its `tsx` grammar is not in the list, so only highlighting applies; plain `.ts` is supported. |
 | Visual Basic | No security policy or editor grammar is selected. |
 
+## What an outline names
+
+An outline comes from the grammar's tag query in
+[`gtsqueries`](../lycaon/internal/repomap/gtsqueries), which names every
+function, type, module, macro and constant that the language can declare, plus
+the keys of data formats. One table of cases,
+[`declarations.txt`](../lycaon/internal/repomap/testdata/declarations.txt),
+holds each kind for each language. These are left out:
+
+- C and C++ prototypes and member declarations without a body: they announce a
+  function that is defined elsewhere. An interface or trait member counts.
+- Enum members, except in Kotlin, PHP, Scala and Swift.
+- Fields and local variables, except Protobuf fields, C# properties and
+  JavaScript and TypeScript fields that hold a function.
+- Package clauses in Go, Java and Protobuf, and the text of HTML headings.
+- R functions assigned with `->`: the grammar reads the arrow as part of the
+  function's body.
+
+## Calls
+
+The tag queries report each call by the name it calls. Cairo and Move macros,
+Java method references, and Perl calls written with a package name are not
+reported.
+
 ## Security rule scope
 
 Languages marked `—` have no selected rules because ordinary evaluation,
@@ -128,6 +153,8 @@ A language needs a gotreesitter grammar and either native engine support or
 path-filtered generic rules. Adding it to `supportedLanguages` makes tests
 require a shape row in
 [`language_matrix_test.go`](../lycaon/internal/structrewrite/language_matrix_test.go),
+a case in
+[`declarations.txt`](../lycaon/internal/repomap/testdata/declarations.txt),
 a security corpus, and a registry entry. Also name it in `scan-excludes.yaml`
 and the
 [directory-priority catalog](../lycaon/config/runtime/source/directory-priority.yaml),

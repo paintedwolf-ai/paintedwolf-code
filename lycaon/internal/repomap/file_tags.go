@@ -18,5 +18,5 @@ func TagsFromBytes(ctx context.Context, relHint string, src []byte) FileTagOutco
 	if entry == nil {
 		return FileTagOutcome{Skip: SkipStats{NoGrammar: 1}}
 	}
-	return tagSourceWithGrammar(ctx, relHint, src, *entry, &taggerCache{})
+	return tagSourceWithGrammar(ctx, relHint, src, *entry, &bundledTaggers)
 }
