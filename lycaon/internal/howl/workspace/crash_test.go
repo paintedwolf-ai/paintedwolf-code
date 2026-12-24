@@ -100,7 +100,7 @@ func liveChat(t *testing.T, dir string) {
 		testutil.FailErr(t, "capture", err)
 		for _, e := range f.Entries() {
 			if _, err := runOn(t, f, e, true, fmt.Sprint("seed-", e.Name), seedNotes); err != nil && shell.Kind(err) != shell.UnknownObject && generation == 1 {
-				t.Fatal(err)
+				t.Fatalf("seed %s: %v", e.Name, err)
 			}
 		}
 	}

@@ -95,7 +95,7 @@ func TestArchiveAuthorityAndRecovery(t *testing.T) {
 	// It is an ordinary database for others, as exported and once copied.
 	copied := filepath.Join(t.TempDir(), "copied.db")
 	if _, err := db.Exec("VACUUM INTO ?", copied); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "copy the exported file", err)
 	}
 	for _, file := range []string{external, copied} {
 		opened, err := sql.Open("sqlite", "file:"+filepath.ToSlash(file)+"?mode=ro")

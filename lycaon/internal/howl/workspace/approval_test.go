@@ -247,7 +247,7 @@ func TestWaitingChangesKeepTheirPlace(t *testing.T) {
 	}
 	w.Generation++
 	if err := f.WriteGate(e, nil).Admit(t.Context(), w); shell.Kind(err) == shell.ReviewsFull {
-		t.Fatal(err)
+		t.Fatalf("a run after the full list: %v", err)
 	}
 	if pending, err = f.PendingWrites(t.Context(), e, w.Generation, nil); err != nil || len(pending) != 1 {
 		t.Fatal(pending, err)
