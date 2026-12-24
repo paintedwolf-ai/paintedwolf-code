@@ -51,11 +51,11 @@ func defaultSessionOps() sessionOps {
 //
 // A listing counts only while the session ID stays reserved. An exited leader
 // that nobody has reaped reserves it, as does the supervisor itself: held says
-// the caller has one. Otherwise a
-// known member that is still in the session after the listing has reserved it
-// throughout, since none can return to a session it left. That keeper is stopped
-// and killed last. With no member left in the session its ID may name another
-// one, so only the known members are killed, by their own identity.
+// the caller has one. Otherwise a known member that is still in the session after
+// the listing has reserved it throughout, since none can return to a session it
+// left. That keeper is stopped and killed last. With no member left in the session
+// its ID may name another one, so only the known members are killed, by their own
+// identity.
 //
 // No known member left is not yet nobody left: a parent can start a program and
 // end between two looks at the process table. So the session is listed once more.

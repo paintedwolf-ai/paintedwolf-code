@@ -186,33 +186,56 @@ func TestStopSparesASessionThatTookOverTheID(t *testing.T) {
 	}
 }
 
-// Settling a stop has one end, however many steps it takes: a program that
-// outlived it is reported and not waited for again.
+// Settling a stop has one end, however many steps it takes. A program that
+// outlived it gets no further signal, and the last look decides whether it is
+// reported and stays tracked.
 func TestStopThatRanOutOfTimeIsNotRepeated(t *testing.T) {
-	guard, cmd, child := startStoppable(t, "trap '' TERM\n"+reportPID+"while :; do sleep 30; done\n", "wait")
-	deliver := guard.ops.signalProcess
-	guard.ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
-		if inc == child {
-			return nil
-		}
-		return deliver(inc, sig)
+	for name, endsLate := range map[string]bool{"the program stays": false, "the program ends before the last look": true} {
+		t.Run(name, func(t *testing.T) {
+			guard, cmd, child := startStoppable(t, "trap '' TERM\n"+reportPID+"exec sleep 30\n", "wait")
+			deliver := guard.ops.signalProcess
+			guard.ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
+				if inc == child {
+					return nil
+				}
+				return deliver(inc, sig)
+			}
+			signals := recordSignals(&guard.ops.sessionOps)
+			untrack, forgotten := guard.untrack, false
+			guard.untrack = func() { forgotten = true; untrack() }
+			guard.ops.endLimit = sessionEndPoll
+			guard.ops.afterFunc = func(_ time.Duration, fn func()) func() bool {
+				go fn()
+				return func() bool { return true }
+			}
+			guard.terminate(cmd)
+			_ = guard.wait(cmd)
+			ended := signals.to(child.PID)
+			if !slices.Contains(ended, syscall.SIGKILL) {
+				t.Fatalf("the child got only %v before its command settled", ended)
+			}
+			if endsLate {
+				testutil.FailErr(t, "end the child", osprocess.Signal(child, syscall.SIGKILL))
+				waitForSessionEmpty(t, guard.leader.PID)
+			}
+			if err := guard.release(); errors.Is(err, ErrStopIncomplete) == endsLate {
+				t.Errorf("the stop reported %v, want it complete: %t", err, endsLate)
+			}
+			if forgotten != endsLate {
+				t.Errorf("the companion was told to forget the command: %t, want %t", forgotten, endsLate)
+			}
+			if after := signals.to(child.PID); len(after) != len(ended) {
+				t.Errorf("the child got %v after the end that got it %v", after[len(ended):], ended)
+			}
+		})
 	}
-	signals := recordSignals(&guard.ops.sessionOps)
-	guard.ops.endLimit = sessionEndPoll
-	guard.ops.afterFunc = func(_ time.Duration, fn func()) func() bool {
-		go fn()
-		return func() bool { return true }
-	}
-	guard.terminate(cmd)
-	_ = guard.wait(cmd)
-	ended := signals.to(child.PID)
-	if !slices.Contains(ended, syscall.SIGKILL) {
-		t.Fatalf("the child got only %v before its command settled", ended)
-	}
-	if err := guard.release(); !errors.Is(err, ErrStopIncomplete) {
-		t.Errorf("the stop reported %v and left process %d running", err, child.PID)
-	}
-	if after := signals.to(child.PID); len(after) != len(ended) {
-		t.Errorf("the child got %v after the end that got it %v", after[len(ended):], ended)
-	}
+}
+
+// waitForSessionEmpty waits until no process of the session can run any more.
+func waitForSessionEmpty(t *testing.T, sid int) {
+	t.Helper()
+	testutil.WaitFor(t, "the session is empty", func() bool {
+		members, err := osprocess.SessionMembers(sid)
+		return err == nil && !slices.ContainsFunc(members, func(inc osprocess.Incarnation) bool { return inc.Phase().MayRun() })
+	})
 }

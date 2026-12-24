@@ -93,9 +93,9 @@ type unixGuard struct {
 	settledCount int
 	// supervisorEnd reads what a supervisor's own end left running.
 	supervisorEnd func() error
-	// sessionEnded says that the session was ended. That happens once: programs
-	// that outlived the end's whole time limit do not get another one.
-	sessionEnded bool
+	// end is the session's one end. Programs that outlived its whole time limit do
+	// not get another one; release only looks at them again.
+	end *sessionEnd
 	// sessionLeft is what the end of the session left running, launchLeft what the
 	// supervisor or the sandbox's own end did.
 	sessionLeft, launchLeft error
@@ -231,7 +231,7 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 // rest of its grace, then ends what remains. The kill that closes the grace needs
 // g.mu, so waiting releases it.
 func (g *unixGuard) finishSessionLocked(held bool) {
-	if g.sessionEnded {
+	if g.end != nil {
 		return
 	}
 	grace := g.ops.newSessionEnd(g.leader, held, g.snapshot)
@@ -249,15 +249,14 @@ func (g *unixGuard) finishSessionLocked(held bool) {
 
 // endSessionLocked kills the rest of the session and reports whether it killed any.
 func (g *unixGuard) endSessionLocked(held bool) bool {
-	if g.sessionEnded {
+	if g.end != nil {
 		return false
 	}
-	g.sessionEnded = true
-	end := g.ops.newSessionEnd(g.leader, held, g.snapshot)
-	end.unlisted = g.snapshotErr
-	g.sessionLeft = end.run()
-	g.snapshot, g.snapshotErr = end.known, end.unlisted
-	return len(end.killed) > 0
+	g.end = g.ops.newSessionEnd(g.leader, held, g.snapshot)
+	g.end.unlisted = g.snapshotErr
+	g.sessionLeft = g.end.run()
+	g.snapshot, g.snapshotErr = g.end.known, g.end.unlisted
+	return len(g.end.killed) > 0
 }
 
 func (g *unixGuard) servedPID() int {
@@ -529,14 +528,13 @@ func (g *unixGuard) scanSessionLocked(reserved func() bool) []osprocess.Incarnat
 // endedLocked reports whether the session is known to hold no program any more,
 // so that the companion need not track it.
 func (g *unixGuard) endedLocked() bool {
-	if g.sessionEnded {
+	if g.end != nil {
 		return g.sessionLeft == nil
 	}
 	if len(g.snapshot) == 0 {
 		return g.snapshotErr == nil // listed while the leader reserved the session
 	}
-	end := g.ops.newSessionEnd(g.leader, false, g.snapshot)
-	return len(end.live()) == 0 && end.vacant()
+	return g.ops.newSessionEnd(g.leader, false, g.snapshot).lookAgain() == nil
 }
 
 func (g *unixGuard) release() error {
@@ -556,6 +554,9 @@ func (g *unixGuard) release() error {
 	if g.timers.kill != nil {
 		g.timers.kill()
 		g.timers.kill = nil
+	}
+	if g.sessionLeft != nil {
+		g.sessionLeft = g.end.lookAgain()
 	}
 	untrack := g.untrack
 	if !g.supervised && !g.endedLocked() {
