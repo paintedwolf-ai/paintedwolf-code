@@ -676,7 +676,7 @@ func undoStateFile(path string, written []byte, prior stateFile) error {
 			BeforeCommit: func(target fseffect.Target, _ fseffect.Result) error { return holdsWritten(target) },
 		})
 	}
-	if errors.Is(err, errStateFileChanged) || errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, errStateFileChanged) || errors.Is(err, fseffect.ErrPredicateChanged) || errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	return err
