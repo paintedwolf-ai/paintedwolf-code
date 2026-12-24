@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	catalogdb "github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workcount"
@@ -124,7 +126,7 @@ type f19DeclHarness struct {
 	origMod         time.Time
 	rootID          string
 	pinnedChanged   *atomic.Int64
-	floor           *atomic.Int64 // zero: the platform cannot promise one
+	settles         *atomic.Bool // whether every later change would show
 	onStamp         *atomic.Pointer[context.CancelFunc]
 	maxFileBytes    int64
 	ext             *stubDeclExtractor
@@ -133,13 +135,14 @@ type f19DeclHarness struct {
 	catalogMetaOnly bool
 }
 
-func newF19DeclManager(storeDir string, pinnedChanged, floor *atomic.Int64, onStamp *atomic.Pointer[context.CancelFunc]) *declindex.Manager {
+type testFloor bool
+
+func (f testFloor) Settles(fspath.FileObservation) bool { return bool(f) }
+
+func newF19DeclManager(storeDir string, pinnedChanged *atomic.Int64, settles *atomic.Bool, onStamp *atomic.Pointer[context.CancelFunc]) *declindex.Manager {
 	return declindex.NewManager(declindex.Host{
-		DirPath: func() (string, error) { return storeDir, nil },
-		ChangeFloor: func(*os.File) (int64, bool) {
-			at := floor.Load()
-			return at, at != 0
-		},
+		DirPath:     func() (string, error) { return storeDir, nil },
+		ChangeFloor: func(*os.File) declindex.ChangeFloor { return testFloor(settles.Load()) },
 		StampOf: func(info os.FileInfo) declindex.FileStamp {
 			if hook := onStamp.Load(); hook != nil {
 				(*hook)()
@@ -178,9 +181,9 @@ func newF19DeclHarness(t *testing.T, catalogMetaOnly bool) *f19DeclHarness {
 	testutil.FailErr(t, "age target mtime", os.Chtimes(target, origMod, origMod))
 	testutil.FailErr(t, "age hidden mtime", os.Chtimes(hidden, origMod, origMod))
 
-	pinnedChanged, floor := &atomic.Int64{}, &atomic.Int64{}
+	pinnedChanged, settles := &atomic.Int64{}, &atomic.Bool{}
 	onStamp := &atomic.Pointer[context.CancelFunc]{}
-	floor.Store(time.Now().UnixNano())
+	settles.Store(true)
 	catIdx := &staticCatalogMetaIndex{
 		instance: 1,
 		rootDir:  rootDir,
@@ -195,10 +198,10 @@ func newF19DeclHarness(t *testing.T, catalogMetaOnly bool) *f19DeclHarness {
 		origMod:         origMod,
 		rootID:          t.Name(),
 		pinnedChanged:   pinnedChanged,
-		floor:           floor,
+		settles:         settles,
 		onStamp:         onStamp,
 		ext:             &stubDeclExtractor{version: "f19-v1"},
-		mgr:             newF19DeclManager(storeDir, pinnedChanged, floor, onStamp),
+		mgr:             newF19DeclManager(storeDir, pinnedChanged, settles, onStamp),
 		catIdx:          catIdx,
 		catalogMetaOnly: catalogMetaOnly,
 	}
@@ -213,7 +216,7 @@ func newF19DeclHarness(t *testing.T, catalogMetaOnly bool) *f19DeclHarness {
 func (h *f19DeclHarness) reopenManager(t *testing.T) {
 	t.Helper()
 	testutil.FailErr(t, "drain old manager", h.mgr.Drain(t.Context()))
-	h.mgr = newF19DeclManager(h.storeDir, h.pinnedChanged, h.floor, h.onStamp)
+	h.mgr = newF19DeclManager(h.storeDir, h.pinnedChanged, h.settles, h.onStamp)
 }
 
 func (h *f19DeclHarness) query(t *testing.T, drafts map[string]string) declindex.DeclarationResult {
@@ -290,7 +293,7 @@ func checkF19DeclarationMode(t *testing.T, catalogMetaOnly bool) {
 	agedTick := time.Now().Add(-time.Hour).UnixNano()
 	h.pinnedChanged.Store(agedTick)
 	// Another program could change the file unseen, so rows stay provisional.
-	h.floor.Store(0)
+	h.settles.Store(false)
 
 	// 1. Initial read matches independent oracle without tree walks under catalog-only discovery.
 	r1 := h.query(t, nil)
@@ -517,6 +520,9 @@ func TestF19DeclarationConsumerObservesCurrentAuthorizedGeneration(t *testing.T)
 		t.Run(fmt.Sprintf("settling/catalog_meta_only=%t", metaOnly), func(t *testing.T) {
 			checkF19Settling(t, metaOnly)
 		})
+		t.Run(fmt.Sprintf("exchange/catalog_meta_only=%t", metaOnly), func(t *testing.T) {
+			checkF19Exchange(t, metaOnly)
+		})
 	}
 	t.Run("cancellation", checkF19CancellationBetweenFiles)
 	t.Run("invalidations_and_restart", checkF19InvalidationsNeverDecide)
@@ -534,8 +540,6 @@ func (h *f19DeclHarness) addFiles(t *testing.T, count int, body string) {
 func checkF19Settling(t *testing.T, catalogMetaOnly bool) {
 	h := newF19DeclHarness(t, catalogMetaOnly)
 	h.addFiles(t, 2, "DECL function Extra\n")
-	changed := time.Unix(1_700_000_000, 123_456_789).UnixNano()
-	h.pinnedChanged.Store(changed)
 	const files = 3
 	opens := func(label string, want int64) {
 		t.Helper()
@@ -545,22 +549,11 @@ func checkF19Settling(t *testing.T, catalogMetaOnly bool) {
 		}
 	}
 
-	h.floor.Store(changed)
+	h.settles.Store(false)
 	h.query(t, nil)
-	opens("changed in the clock tick of the read", files)
-	h.floor.Store(changed - int64(time.Hour))
-	opens("ctime in the future of the read", files)
-	h.floor.Store(0)
-	opens("no change floor", files)
-	whole := int64(1_700_000_000 * time.Second)
-	h.floor.Store(changed + 1)
-	h.pinnedChanged.Store(whole)
-	h.query(t, nil)
-	opens("ctime rounded to a second", files)
-	h.pinnedChanged.Store(changed)
-	h.floor.Store(changed)
-	h.query(t, nil)
-	h.floor.Store(changed + 1)
+	opens("a later change could hide", files)
+	opens("asked again", files)
+	h.settles.Store(true)
 	opens("settling", files)
 	opens("settled", 0)
 	h.reopenManager(t)
@@ -605,11 +598,41 @@ func checkF19Settling(t *testing.T, catalogMetaOnly bool) {
 	h.assertMatchesOracle(t, "after the limit rose", h.query(t, nil), nil)
 }
 
+// Some file systems keep every time of two files that change places, so only
+// the file number at each path tells them apart.
+func checkF19Exchange(t *testing.T, catalogMetaOnly bool) {
+	h := newF19DeclHarness(t, catalogMetaOnly)
+	h.pinnedChanged.Store(h.origMod.UnixNano())
+	h.addFiles(t, 1, "DECL function BBBB\n")
+	other := filepath.Join(h.rootDir, "extra00.go")
+	testutil.FailErr(t, "age other file", os.Chtimes(other, h.origMod, h.origMod))
+	expect := func(want map[string]string) {
+		t.Helper()
+		got := map[string]string{}
+		for _, row := range h.query(t, nil).Rows {
+			got[row.Path] = row.Name
+		}
+		if !maps.Equal(got, want) {
+			t.Fatalf("declarations = %v, want %v", got, want)
+		}
+	}
+	expect(map[string]string{"same.go": "AAAA", "extra00.go": "BBBB"})
+	if opened := h.opensDuring(t); opened != 0 {
+		t.Fatalf("opened %d settled files", opened)
+	}
+
+	aside := filepath.Join(t.TempDir(), "aside")
+	testutil.FailErr(t, "move aside", os.Rename(h.target, aside))
+	testutil.FailErr(t, "move other", os.Rename(other, h.target))
+	testutil.FailErr(t, "move back", os.Rename(aside, other))
+	expect(map[string]string{"same.go": "BBBB", "extra00.go": "AAAA"})
+}
+
 func checkF19CancellationBetweenFiles(t *testing.T) {
 	h := newF19DeclHarness(t, true)
 	const extra = 200
 	h.addFiles(t, extra, "DECL function Extra\n")
-	h.floor.Store(0)
+	h.settles.Store(false)
 	h.query(t, nil)
 
 	ctx, cancel := context.WithCancel(t.Context())

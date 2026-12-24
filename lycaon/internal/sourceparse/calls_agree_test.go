@@ -61,7 +61,7 @@ type graphCall struct {
 	name       string
 }
 
-func graphCalls(t *testing.T, s callSource) (sites []graphCall, malformed bool) {
+func graphCalls(t *testing.T, s callSource) (sites []graphCall) {
 	t.Helper()
 	cache := graph.NewCacheWithBudget(nil)
 	defer func() { testutil.FailErr(t, "close cache", cache.Close()) }()
@@ -69,14 +69,8 @@ func graphCalls(t *testing.T, s callSource) (sites []graphCall, malformed bool) 
 	defer func() { testutil.FailErr(t, "close source", source.Close()) }()
 	snap, err := source.Load(t.Context(), []string{"calls", "unresolved_calls", "nodes"})
 	testutil.FailErr(t, "load calls", err)
-	cols := schemaCols(t, "diagnostics")
-	for _, row := range snap.Tables["diagnostics"] {
-		if reqString(t, row, cols, "reason") == "parse_recovery" {
-			return nil, true
-		}
-	}
 	spans := map[string][2]int64{}
-	cols = schemaCols(t, "nodes")
+	cols := schemaCols(t, "nodes")
 	for _, row := range snap.Tables["nodes"] {
 		spans[reqString(t, row, cols, "id")] = [2]int64{reqInt64(t, row, cols, "start_byte"), reqInt64(t, row, cols, "end_byte")}
 	}
@@ -96,7 +90,7 @@ func graphCalls(t *testing.T, s callSource) (sites []graphCall, malformed bool) 
 		}
 		add(reqString(t, row, cols, "site_id"), name)
 	}
-	return sites, false
+	return sites
 }
 
 // compareCalls pairs every note with the innermost site that holds it, and
@@ -132,7 +126,7 @@ func excerpt(text string, at int) string {
 }
 
 // Notes beside a file and the relations of the workspace database say the same
-// about what is a call.
+// about what is a call, in a file with a syntax error too.
 func TestNotesAndGraphAgreeOnCalls(t *testing.T) {
 	t.Parallel()
 	sources := callSources(t)
@@ -142,14 +136,17 @@ func TestNotesAndGraphAgreeOnCalls(t *testing.T) {
 			var differ []string
 			compared := 0
 			for _, s := range sources[lang] {
-				sites, malformed := graphCalls(t, s)
-				if malformed {
-					continue
+				texts := []string{s.text}
+				for _, at := range tokenStarts(s.text) {
+					texts = append(texts, s.text[:at]+brokenText+s.text[at:])
 				}
-				notes := fileoutline.AnalyzeText(t.Context(), s.path, []byte(s.text)).Calls
-				compared += len(sites) + len(notes)
-				for _, d := range compareCalls(lang, s.text, sites, notes) {
-					differ = append(differ, s.name+": "+d)
+				for _, text := range texts {
+					sites := graphCalls(t, callSource{s.name, s.path, text})
+					notes := fileoutline.AnalyzeText(t.Context(), s.path, []byte(text)).Calls
+					compared += len(sites) + len(notes)
+					for _, d := range compareCalls(lang, text, sites, notes) {
+						differ = append(differ, s.name+": "+d)
+					}
 				}
 			}
 			slices.SortFunc(differ, cmp.Compare[string])
@@ -163,5 +160,31 @@ func TestNotesAndGraphAgreeOnCalls(t *testing.T) {
 				t.Error("no call was compared")
 			}
 		})
+	}
+}
+
+// A form that declares something reads its names, slots and parameters. Only
+// the expressions inside them run, and here those all call run.
+func TestDeclaringFormsCallOnlyTheirExpressions(t *testing.T) {
+	t.Parallel()
+	for _, text := range []string{
+		"(defclass c (b) ((s :initform (run 1)) (u :type list)) (:documentation \"d\"))",
+		"(define-condition c (b) ((s :initform (run 1))) (:report \"d\"))",
+		"(defstruct (p (:include q)) (s (run 1)) u)",
+		"(deftype d (&optional (n 1)) (run n))",
+		"(define-modify-macro m (&optional (n (run 1))) +)",
+	} {
+		s := callSource{"form", "a.lisp", text + "\n"}
+		sites := graphCalls(t, s)
+		var got []string
+		for _, site := range sites {
+			got = append(got, site.name)
+		}
+		for _, note := range fileoutline.AnalyzeText(t.Context(), s.path, []byte(s.text)).Calls {
+			got = append(got, note.Name)
+		}
+		if !slices.Equal(got, []string{"run", "run"}) {
+			t.Errorf("%s: the graph and the notes call %q", text, got)
+		}
 	}
 }

@@ -37,7 +37,7 @@ func TestDatabaseReadsOnlyThePinnedTextAgain(t *testing.T) {
 				text, err := v.Read(t.Context(), f)
 				if f.Path != "m19.py" {
 					testutil.FailErr(t, "read "+f.Path, err)
-					if databaseFile(f.Path, string(text)) != f {
+					if databaseFile(t.Context(), f.Path, string(text)) != f {
 						t.Fatalf("%s read as other text than was listed", f.Path)
 					}
 				} else if !errors.Is(err, graph.ErrSourceChanged) {

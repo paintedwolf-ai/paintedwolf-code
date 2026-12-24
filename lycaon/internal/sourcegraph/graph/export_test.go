@@ -183,10 +183,6 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 				Lang:          m.exports.file.Lang,
 			})
 		}
-		if m.exports.recovered {
-			cache.unpin(e)
-			continue
-		}
 		unres := len(m.sites.unresolved)
 		for _, site := range m.sites.unresolved {
 			out.Sites = append(out.Sites, SummarySite{m.exports.file.Path, site.called.name, site.called.line})
@@ -197,11 +193,11 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 			var resolved bool
 			if site.target >= 0 {
 				target = v.declFrom(m.exports.file, m.exports.decls[site.target])
-				resolved = target.kind == "function"
+				resolved = true
 			} else if site.deferred.kind != deferNone {
 				out.DeferredCount++
-				opts, _ := bindDeferred(v, note, m.exports.module, site.deferred)
-				if len(opts) == 1 && opts[0].kind == "function" {
+				opts, basis := bindDeferred(v, note, m.exports.module, site.deferred)
+				if proven(opts, basis) {
 					target = opts[0]
 					resolved = true
 				}

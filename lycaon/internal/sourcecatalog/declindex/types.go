@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // DeclarationState records whether a file's persisted declarations are complete.
@@ -35,8 +37,8 @@ type DeclarationExtraction struct {
 	Declarations []ExtractedDeclaration
 	// Supported is false when the file format has no declaration provider.
 	Supported bool
-	// Partial indicates a parse error occurred even if partial declarations
-	// were produced; partial parses must NOT certify completeness.
+	// Partial reports that Declarations can lack some of the file's, so the
+	// file is not complete.
 	Partial bool
 	// SyntaxError reports that the bytes themselves do not parse, so unchanged
 	// bytes fail again. Other failures, such as a parse timeout, are retried.
@@ -129,6 +131,12 @@ type FileStamp struct {
 	Inode    uint64
 }
 
+// ChangeFloor decides whether an unchanged revision key proves unchanged
+// bytes. It is taken before the observation and the read.
+type ChangeFloor interface {
+	Settles(seen fspath.FileObservation) bool
+}
+
 // BoundaryFunc names the lazy indexing boundary that holds a root-relative
 // directory, or returns an empty string when none does. A file is bounded by
 // the directories above it.
@@ -167,10 +175,9 @@ type Host struct {
 	// YieldBackground gives up the scan's admission and waits to be admitted
 	// again, so that more urgent work goes first.
 	YieldBackground func(ctx context.Context) error
-	// ChangeFloor returns a time that ctime must reach on any later change to
-	// the open file, or false when the platform cannot promise one. Nil uses
-	// the platform's own answer.
-	ChangeFloor func(*os.File) (int64, bool)
+	// ChangeFloor asks what is promised about later changes to the open file.
+	// Nil asks the platform.
+	ChangeFloor func(*os.File) ChangeFloor
 }
 
 // Query selects declarations from a root's declaration inventory.

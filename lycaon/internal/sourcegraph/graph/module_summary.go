@@ -69,6 +69,7 @@ type fileExports struct {
 	module      string
 	modules     []string
 	recovered   bool
+	loss        *loss
 	gaps        []SyntaxGap
 	hasText     bool
 	directProof bool
@@ -108,7 +109,7 @@ type fileSummary struct {
 
 func (m *fileSummary) bytes() int64 {
 	n := int64(768 + len(m.context) + len(m.exports.file.Path) + len(m.exports.file.Lang) + len(m.exports.file.Digest) + len(m.exports.module) + len(m.exports.root.Kind) + len(m.exports.root.Field))
-	n += int64(cap(m.exports.modules)*16 + cap(m.exports.modified)*16 + cap(m.exports.packages)*24 + cap(m.exports.goFunctions)*56 + cap(m.exports.decls)*208 + cap(m.exports.reexports)*72 + cap(m.sites.calls)*312 + cap(m.sites.unresolved)*40 + cap(m.exports.gaps)*32)
+	n += int64(cap(m.exports.modules)*16+cap(m.exports.modified)*16+cap(m.exports.packages)*24+cap(m.exports.goFunctions)*56+cap(m.exports.decls)*208+cap(m.exports.reexports)*72+cap(m.sites.calls)*328+cap(m.sites.unresolved)*40+cap(m.exports.gaps)*32) + m.exports.loss.bytes()
 	for _, mod := range m.exports.modules {
 		n += int64(len(mod))
 	}
@@ -137,7 +138,7 @@ func (m *fileSummary) bytes() int64 {
 		n += int64(len(u.called.name))
 	}
 	for _, c := range m.sites.calls {
-		n += int64(len(c.called.name) + len(c.use) + len(c.deferred.lang) + len(c.deferred.module) + len(c.deferred.name) + len(c.deferred.dir) + len(c.deferred.pkg) + cap(c.deferred.args.labels)*16 + cap(c.deferred.args.literal)*16)
+		n += int64(len(c.called.name) + len(c.use) + len(c.deferred.runs) + len(c.deferred.lang) + len(c.deferred.module) + len(c.deferred.name) + len(c.deferred.dir) + len(c.deferred.pkg) + cap(c.deferred.args.labels)*16 + cap(c.deferred.args.literal)*16)
 		for _, l := range c.deferred.args.labels {
 			n += int64(len(l))
 		}
@@ -173,10 +174,10 @@ func bindAlone(ctx context.Context, u *unit, layout sourceLayout) (*loneDocument
 		return nil, err
 	}
 	d := &loneDocument{document: a.docs[0]}
-	if u.malformed {
-		return d, nil
-	}
 	for i := range u.nodes {
+		if u.unread(i) {
+			continue
+		}
 		d.formImport(i)
 		d.loadImport(i)
 		d.slots(i)
@@ -217,6 +218,7 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 			module:      strings.Clone(d.module),
 			modules:     clonedNames,
 			recovered:   d.unit.malformed,
+			loss:        d.unit.loss,
 			gaps:        slices.Clone(d.unit.gaps),
 			hasText:     len(d.unit.text) > 0,
 			directProof: d.directProof,
@@ -242,9 +244,6 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 				params:    dec.params,
 			})
 		}
-	}
-	if d.unit.malformed {
-		return m, nil
 	}
 	for _, p := range d.packages {
 		m.exports.packages = append(m.exports.packages, packageExport{name: strings.Clone(p.name), index: p.index})
@@ -286,7 +285,7 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 			site.deferred.dir = strings.Clone(site.deferred.dir)
 			site.deferred.pkg = strings.Clone(site.deferred.pkg)
 		} else {
-			if len(options) == 1 && options[0].kind == "function" && options[0].file == d.unit.file.Path {
+			if proven(options, basis) && options[0].file == d.unit.file.Path {
 				site.target = slots[options[0].index]
 			} else {
 				m.sites.unresolved = append(m.sites.unresolved, unresolvedSite{site.called, classifyUnresolved(len(options), basis)})

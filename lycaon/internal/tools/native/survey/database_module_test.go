@@ -88,7 +88,7 @@ func TestModuleEvidence(t *testing.T) {
 				}
 				return
 			}
-			if len(rows) != 1 || rows[0][0] != "go" || rows[0][1] != "example.org/lib" || rows[0][2] != test.version || rows[0][3] != "" || rows[0][4] != "require" || rows[0][5] != "app.go" || rows[0][6] != int64(2) || rows[0][10] != "go.mod" || rows[0][11] != int64(3) || rows[0][13] != databaseFile("go.mod", strings.Replace(manifest, "v1.2.3", test.version, 1)).Digest {
+			if len(rows) != 1 || rows[0][0] != "go" || rows[0][1] != "example.org/lib" || rows[0][2] != test.version || rows[0][3] != "" || rows[0][4] != "require" || rows[0][5] != "app.go" || rows[0][6] != int64(2) || rows[0][10] != "go.mod" || rows[0][11] != int64(3) || rows[0][13] != databaseFile(t.Context(), "go.mod", strings.Replace(manifest, "v1.2.3", test.version, 1)).Digest {
 				t.Fatalf("missing direct witness %v diagnostics=%v", rows, got.Tables["diagnostics"])
 			}
 			second, ordered, _ := scopedSource(t, root, tc)

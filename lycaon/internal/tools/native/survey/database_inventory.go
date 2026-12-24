@@ -36,10 +36,13 @@ func (v *DatabaseView) settleCatalog(ctx context.Context) bool {
 	return status == repochange.SettleQuiet && repochange.Coverage(v.Root.Path).Complete
 }
 
+// A catalog answers for listed entries. What a selection spells out beyond them
+// is read from disk, so naming one file never indexes the tree around it.
+//
 // Only a settled, fresh watched generation on an ordered barrier can prove
 // membership. The same visitor prunes both the live walk and the pinned
 // catalog before materialization.
-func (v *DatabaseView) walkSources(ctx context.Context, visit func(sourcecatalog.Entry) sourcecatalog.WalkStep) error {
+func (v *DatabaseView) walkSources(ctx context.Context, unlisted bool, visit func(sourcecatalog.Entry) sourcecatalog.WalkStep) error {
 	if err := v.ignored.Err(); err != nil {
 		return err
 	}
@@ -48,7 +51,7 @@ func (v *DatabaseView) walkSources(ctx context.Context, visit func(sourcecatalog
 		catalog = sourcecatalog.Process()
 	}
 	root := sourcecatalog.Root{ID: v.Root.ID, Path: v.Root.Path}
-	useCatalog := v.catalogProven
+	useCatalog := v.catalogProven && !unlisted
 	if useCatalog && !v.settled {
 		useCatalog = v.settleCatalog(ctx)
 		if ctx.Err() != nil {
@@ -191,27 +194,33 @@ func (v *DatabaseView) verifyPinned(ctx context.Context, name string, pinned *da
 // completely. Files that left or changed are caught by their own pins.
 func (v *DatabaseView) verifyListings(ctx context.Context) error {
 	var complete []scanSelection
-	for prefix, listing := range v.prefixes {
+	unlisted := false
+	for _, listing := range v.prefixes {
 		if listing.err == nil {
-			complete = append(complete, scanSelection{prefix: prefix})
+			complete = append(complete, listing.sel)
+			unlisted = unlisted || listing.sel.unlisted
 		}
 	}
 	if len(complete) == 0 {
 		return nil
 	}
 	joined := false
-	err := v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
-		listed := false
+	err := v.walkSources(ctx, unlisted, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
+		_, pinned := v.files[e.Path]
+		step := sourcecatalog.WalkSkip
 		for _, sel := range complete {
-			listed = listed || sel.acceptsEntry(e)
-		}
-		if !listed {
-			return sourcecatalog.WalkSkip
-		}
-		source, step := v.admitEntry(e)
-		if _, pinned := v.files[e.Path]; source && !pinned {
-			joined = true
-			return sourcecatalog.WalkStop
+			if !sel.acceptsEntry(e) || v.admitEntry(sel, e) != sourcecatalog.WalkContinue {
+				continue
+			}
+			step = sourcecatalog.WalkContinue
+			if e.IsDir || pinned {
+				break
+			}
+			taken, err := v.takes(ctx, sel, e.Path)
+			if taken || err != nil {
+				joined = true
+				return sourcecatalog.WalkStop
+			}
 		}
 		return step
 	})
@@ -235,7 +244,7 @@ func (v *DatabaseView) verifyAbsentPaths() error {
 		if narrowErr != nil {
 			continue
 		}
-		if _, pinned := v.files[name]; pinned || !v.acceptsSource(name) {
+		if _, pinned := v.files[name]; pinned {
 			continue
 		}
 		if root == nil {

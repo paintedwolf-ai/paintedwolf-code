@@ -52,10 +52,12 @@ type reexport struct {
 }
 
 // origins answers the six cross-file lookup questions for both the documents
-// store and the file summaries store.
+// store and the file summaries store. A module or package is asked for with the
+// name wanted from it, because a file with a syntax error leaves only the names
+// uncertain that its lost text spells. No name asks about the whole set.
 type origins interface {
-	moduleOrigins(lang, module string) ([]decl, certainty, string)
-	packageOrigins(lang, pkg string) ([]decl, certainty, string)
+	moduleOrigins(lang, module, name string) ([]decl, certainty, string)
+	packageOrigins(lang, pkg, name string) ([]decl, certainty, string)
 	goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string)
 	originDecls(origin decl, name string) []decl
 	originReexport(origin decl, name string) (reexport, bool)
@@ -194,9 +196,14 @@ func (l *leftOutIndex) addTracked(ctx context.Context, s *Source, layout sourceL
 	return undo, nil
 }
 
-func (l *leftOutIndex) moduleLeftOut(lang, module string) (string, bool) {
+// uncertain reports whether a left-out file could declare name.
+func uncertain(list []omission, name string) bool {
+	return slices.ContainsFunc(list, func(o omission) bool { return o.loss.hides(name) })
+}
+
+func (l *leftOutIndex) moduleLeftOut(lang, module, name string) (string, bool) {
 	if moduleIdentityOf(lang) == pythonLayout {
-		return l.pythonLeftOut()
+		return l.pythonLeftOut(name)
 	}
 	k := moduleKey(lang, module)
 	om := l.byModule[k]
@@ -206,35 +213,35 @@ func (l *leftOutIndex) moduleLeftOut(lang, module string) (string, bool) {
 		}
 		return "*", true
 	}
-	if len(om) > 0 {
+	if uncertain(om, name) {
 		return module, true
 	}
 	return "", false
 }
 
-func (l *leftOutIndex) packageLeftOut(lang, pkg string) (string, bool) {
+func (l *leftOutIndex) packageLeftOut(lang, pkg, name string) (string, bool) {
 	if moduleIdentityOf(lang) == headerPackage {
-		if om := l.byLang[lang]; len(om) > 0 || l.partial {
+		if l.partial || uncertain(l.byLang[lang], name) {
 			return "*", true
 		}
-		if om := l.byPackage[namespace{lang, pkg}]; len(om) > 0 {
+		if om := l.byPackage[namespace{lang, pkg}]; uncertain(om, name) {
 			return pkg, true
 		}
 		if dot := strings.LastIndexByte(pkg, '.'); dot > 0 {
 			parent := pkg[:dot]
-			if om := l.byPackage[namespace{lang, parent}]; len(om) > 0 {
+			if om := l.byPackage[namespace{lang, parent}]; uncertain(om, name) {
 				return parent, true
 			}
 		}
 		return "", false
 	}
-	if om := l.byLang[lang]; len(om) > 0 || l.partial {
+	if l.partial || uncertain(l.byLang[lang], name) {
 		return "*", true
 	}
 	return "", false
 }
 
-func (l *leftOutIndex) goDirLeftOut(dir string) (string, bool) {
+func (l *leftOutIndex) goDirLeftOut(dir, name string) (string, bool) {
 	om := l.byGoDir[dir]
 	if l.partial {
 		if len(om) > 0 {
@@ -242,15 +249,14 @@ func (l *leftOutIndex) goDirLeftOut(dir string) (string, bool) {
 		}
 		return "*", true
 	}
-	if len(om) > 0 {
+	if uncertain(om, name) {
 		return dir, true
 	}
 	return "", false
 }
 
-func (l *leftOutIndex) pythonLeftOut() (string, bool) {
-	om := l.byLang["python"]
-	if l.partial || len(om) > 0 {
+func (l *leftOutIndex) pythonLeftOut(name string) (string, bool) {
+	if l.partial || uncertain(l.byLang["python"], name) {
 		return "*", true
 	}
 	return "", false
@@ -385,19 +391,19 @@ func (a *analysis) noteLeftOut(lang, set string) {
 	a.leftOut.emitDiagnostic(a, lang, set)
 }
 
-func (a *analysis) moduleOrigins(lang, module string) ([]decl, certainty, string) {
+func (a *analysis) moduleOrigins(lang, module, name string) ([]decl, certainty, string) {
 	if module == "" {
 		return nil, certain, ""
 	}
-	if set, leftOut := a.leftOut.moduleLeftOut(lang, module); leftOut {
+	if set, leftOut := a.leftOut.moduleLeftOut(lang, module, name); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	k := moduleKey(lang, module)
 	docs := a.modules[k]
 	var matched []decl
 	for _, candidate := range docs {
-		if candidate.unit.malformed {
-			continue
+		if candidate.unit.malformed && candidate.unit.loss.rebinds() {
+			return nil, uncertainLeftOut, module
 		}
 		matched = append(matched, candidate.decls[0])
 		if len(matched) > MaxCandidates {
@@ -410,18 +416,18 @@ func (a *analysis) moduleOrigins(lang, module string) ([]decl, certainty, string
 	return matched, certain, ""
 }
 
-func (a *analysis) packageOrigins(lang, pkg string) ([]decl, certainty, string) {
+func (a *analysis) packageOrigins(lang, pkg, name string) ([]decl, certainty, string) {
 	if pkg == "" {
 		return nil, certain, ""
 	}
-	if set, leftOut := a.leftOut.packageLeftOut(lang, pkg); leftOut {
+	if set, leftOut := a.leftOut.packageLeftOut(lang, pkg, name); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	return a.packages[namespace{lang, pkg}], certain, ""
 }
 
 func (a *analysis) goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string) {
-	if set, leftOut := a.leftOut.goDirLeftOut(dir); leftOut {
+	if set, leftOut := a.leftOut.goDirLeftOut(dir, name); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	return a.goFunctions[goFunction{dir, pkg, name}], certain, ""
@@ -456,7 +462,7 @@ func (a *analysis) originReexport(origin decl, name string) (reexport, bool) {
 }
 
 func (a *analysis) pythonModuleKind(module string) (pythonModule, certainty, string) {
-	if set, leftOut := a.leftOut.pythonLeftOut(); leftOut {
+	if set, leftOut := a.leftOut.pythonLeftOut(lastSegment(module)); leftOut {
 		return pythonUnknown, uncertainLeftOut, set
 	}
 	k := moduleKey("python", module)

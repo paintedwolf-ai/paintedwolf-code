@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -169,10 +170,10 @@ func TestA07MultiLanguageCompleteDeclarationInventory(t *testing.T) {
 		ProjectID: "proj-a07",
 		Root:      root,
 		Name:      "SharedDecl",
-		Extractor: NewDeclarationExtractor(DeclarationParserVersion + "-next"),
+		Extractor: NewDeclarationExtractor("later-version"),
 	})
 	testutil.FailErr(t, "parser version upgrade", err)
-	if upgraded.Incomplete || upgraded.ParserVersion == DeclarationParserVersion || upgraded.FilesReused != 0 || upgraded.FilesScanned < scaleFiles+5 {
+	if upgraded.Incomplete || upgraded.ParserVersion != "later-version" || upgraded.FilesReused != 0 || upgraded.FilesScanned < scaleFiles+5 {
 		t.Fatalf("upgrade stats = %+v, want full rebuild on parser-version change", upgraded)
 	}
 	if len(upgraded.Rows) != 5 {
@@ -248,4 +249,31 @@ func TestDefaultDeclarationExtractorConcurrentSafe(t *testing.T) {
 		}(worker)
 	}
 	wg.Wait()
+}
+
+// A file with a parse error reports what was recognized in it and that it can
+// lack more.
+func TestExtractorKeepsRecognizedDeclarationsOfABrokenFile(t *testing.T) {
+	got := DefaultDeclarationExtractor().ExtractDeclarations(t.Context(), "a.go",
+		[]byte("package p\n\nfunc Before() {}\n\nfunc Broken() {\n\tx := = 1\n}\n"))
+	if !got.Supported || !got.Partial || !got.SyntaxError || got.Err == nil {
+		t.Fatalf("extraction = %+v, want a syntax error", got)
+	}
+	names := make([]string, len(got.Declarations))
+	for i, declaration := range got.Declarations {
+		names[i] = declaration.Name
+	}
+	if !slices.Equal(names, []string{"Before", "Broken"}) {
+		t.Fatalf("declarations = %q", names)
+	}
+}
+
+// A grammar that found no definition has answered; text that looks like one is
+// not a declaration.
+func TestExtractorStoresNoGuessesWhereAGrammarAnswers(t *testing.T) {
+	got := DefaultDeclarationExtractor().ExtractDeclarations(t.Context(), "a.py",
+		[]byte("print(\"\"\"\ndef quoted():\n    pass\n\"\"\")\n"))
+	if !got.Supported || got.Err != nil || len(got.Declarations) != 0 {
+		t.Fatalf("extraction = %+v, want no declarations", got)
+	}
 }

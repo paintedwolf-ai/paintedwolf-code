@@ -21,12 +21,12 @@ func TestMain(m *testing.M) {
 // every way of changing the file changes its key, and a program that could
 // change it unseen keeps it from settling.
 func TestStoredRowsFollowEveryWayOfChangingAFile(t *testing.T) {
-	for _, parent := range changeFloorTestDirs {
+	for _, parent := range storedRowsTestDirs {
 		t.Run(filepath.Base(parent), func(t *testing.T) {
 			dir := t.TempDir()
 			if parent != "" {
 				var err error
-				dir, err = os.MkdirTemp(parent, "change-floor")
+				dir, err = os.MkdirTemp(parent, "stored-rows")
 				testutil.FailErr(t, "create directory", err)
 				t.Cleanup(func() { _ = os.RemoveAll(dir) })
 			}
@@ -89,34 +89,5 @@ func waitForLaterTick(t *testing.T, path, clock string) {
 		if changed(clock) > last {
 			return
 		}
-	}
-}
-
-// Only the table of measured file systems may allow a floor: files that have one
-// lose it when the table is empty.
-func TestChangeFloorNeedsAMeasuredFileSystem(t *testing.T) {
-	floors := func() []bool {
-		known := make([]bool, len(changeFloorTestDirs))
-		for i, parent := range changeFloorTestDirs {
-			file, err := os.CreateTemp(parent, "change-floor")
-			testutil.FailErr(t, "create file", err)
-			path := file.Name()
-			t.Cleanup(func() { _ = os.Remove(path) })
-			testutil.FailErr(t, "close writer", file.Close())
-			reader, err := os.Open(path)
-			testutil.FailErr(t, "open", err)
-			_, known[i] = defaultChangeFloor(reader)
-			testutil.FailErr(t, "close reader", reader.Close())
-		}
-		return known
-	}
-	if !slices.Contains(floors(), true) {
-		t.Fatal("no change floor on any measured file system")
-	}
-	measured := measuredFileSystems
-	t.Cleanup(func() { measuredFileSystems = measured })
-	measuredFileSystems = nil
-	if slices.Contains(floors(), true) {
-		t.Fatal("change floor on a file system that was not measured")
 	}
 }

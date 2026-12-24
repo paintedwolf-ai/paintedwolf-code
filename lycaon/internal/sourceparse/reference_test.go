@@ -125,6 +125,11 @@ func referenceFixtures(t *testing.T) map[string]identityFixture {
 			out[lang+" "+s.name] = identityFixture{workspace{s.path: s.text}, s.path, nil}
 		}
 	}
+	for _, p := range partialFiles {
+		for file := range p.files {
+			out["partial "+file] = identityFixture{p.files, file, nil}
+		}
+	}
 	return out
 }
 
