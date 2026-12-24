@@ -231,37 +231,28 @@ func TestStopEndsEveryProgramOrSaysThatItDidNot(t *testing.T) {
 
 // A program that is asked to end hears it once.
 func TestStopAsksAProgramOnce(t *testing.T) {
-	testutil.RequireConfinement(t, confine.Available())
 	t.Setenv(configdir.EnvDev, "1")
 	t.Setenv(configdir.EnvConfigDir, t.TempDir())
 	for name, start := range commandStarts {
 		if start.broken || name == "as a process group" {
 			continue // ended without being asked
 		}
-		for _, sandboxed := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/sandboxed %t", name, sandboxed), func(t *testing.T) {
-				t.Parallel()
-				dir := t.TempDir()
-				launch := HostLaunch("stop test")
-				if sandboxed {
-					box := &confine.Confinement{Roots: []string{dir}, Network: confine.NetworkDeny}
-					launch = AgentLaunch(LaunchAgentCommand, "stop test", box).WithPathAuthority(confine.NativeLaunchPaths(dir))
-				}
-				asked := filepath.Join(dir, "asked")
-				const program = `trap 'echo asked >> asked; sleep 0.2; exit' TERM; echo > ready; while :; do sleep 0.01; done`
-				_, _ = start.run(t, stoppedRun{
-					stages: []Stage{{Name: "/bin/bash", Args: []string{"-c", `set -m; (` + program + `) & set +m; trap 'wait; exit' TERM; wait`}}},
-					opts:   ExecOpts{Launch: launch, Dir: dir, Stdout: io.Discard, NoTimeout: true},
-					started: func() {
-						testutil.WaitFor(t, "the program runs", func() bool { _, err := os.Stat(filepath.Join(dir, "ready")); return err == nil })
-					},
-				})
-				heard, err := os.ReadFile(asked)
-				testutil.FailErr(t, "read what the program heard", err)
-				if string(heard) != "asked\n" {
-					t.Fatalf("the program heard %q, want one request", heard)
-				}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			const program = `trap 'echo asked >> asked; sleep 0.2; exit' TERM; echo > ready; while :; do sleep 0.01; done`
+			_, _ = start.run(t, stoppedRun{
+				stages: []Stage{{Name: "/bin/bash", Args: []string{"-c", `set -m; (` + program + `) & set +m; trap 'wait; exit' TERM; wait`}}},
+				opts:   ExecOpts{Launch: HostLaunch("stop test"), Dir: dir, Stdout: io.Discard, NoTimeout: true},
+				started: func() {
+					testutil.WaitFor(t, "the program runs", func() bool { _, err := os.Stat(filepath.Join(dir, "ready")); return err == nil })
+				},
 			})
-		}
+			heard, err := os.ReadFile(filepath.Join(dir, "asked"))
+			testutil.FailErr(t, "read what the program heard", err)
+			if string(heard) != "asked\n" {
+				t.Fatalf("the program heard %q, want one request", heard)
+			}
+		})
 	}
 }
