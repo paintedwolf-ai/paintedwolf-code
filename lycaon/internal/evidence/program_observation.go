@@ -52,11 +52,13 @@ func WithExchangeProvenanceObserver(ctx context.Context, fn func(ExchangeProvena
 	return context.WithValue(ctx, exchangeProvenanceObserverKey{}, fn)
 }
 
-// ContentFlow is stored content an operation delivered: Source is what it
-// read, and Files, when set, now hold content derived from it.
+// ContentFlow is stored content an operation delivered: Sources are what it
+// read, and Files, when set, now hold content derived from it. Files that were
+// Rewritten hold nothing else.
 type ContentFlow struct {
-	Source string
-	Files  []string
+	Sources   []string
+	Files     []string
+	Rewritten bool
 }
 
 type contentFlowObserverKey struct{}
@@ -72,7 +74,7 @@ func WithContentFlowObserver(ctx context.Context, fn func(ContentFlow)) context.
 
 // ReportContentFlow notifies any observer attached to ctx.
 func ReportContentFlow(ctx context.Context, flow ContentFlow) {
-	if ctx == nil || flow.Source == "" {
+	if ctx == nil || len(flow.Sources) == 0 {
 		return
 	}
 	if fn, ok := ctx.Value(contentFlowObserverKey{}).(func(ContentFlow)); ok && fn != nil {

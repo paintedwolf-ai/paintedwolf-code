@@ -71,23 +71,14 @@ func (r *programRun) custodyOf(path string, stored evidence.CustodyLookup) []str
 	return appendUniqueProvenanceStrings(own, stored(path)...)
 }
 
-// transferObserver follows the origin of files through the transfers of one
-// command. The stored record is read once.
-func (r *programRun) transferObserver(ctx context.Context) func(evidence.FileTransfer) (func(done ...evidence.FileTransfer), error) {
-	var stored evidence.CustodyLookup
-	return func(transfer evidence.FileTransfer) (func(done ...evidence.FileTransfer), error) {
-		if stored == nil {
-			lookup, err := r.storedCustody(ctx)
-			if err != nil {
-				return nil, err
-			}
-			stored = lookup
-		}
-		return r.beginFileTransfer(transfer, stored)
-	}
-}
+// custodyReader returns the stored record, which one command reads at most once.
+type custodyReader func() (evidence.CustodyLookup, error)
 
-func (r *programRun) beginFileTransfer(transfer evidence.FileTransfer, stored evidence.CustodyLookup) (func(done ...evidence.FileTransfer), error) {
+func (r *programRun) beginFileTransfer(transfer evidence.FileTransfer, read custodyReader) (func(done ...evidence.FileTransfer), error) {
+	stored, err := read()
+	if err != nil {
+		return nil, err
+	}
 	files, folder, err := transferredFiles(transfer.From)
 	if err != nil {
 		return nil, err

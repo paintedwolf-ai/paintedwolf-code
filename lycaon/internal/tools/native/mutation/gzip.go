@@ -272,16 +272,16 @@ func (inv *invocation) gunzipBytes(data []byte) ([]byte, error) {
 // replaceCompressed publishes the new file, refusing to replace an existing
 // one unless -f, then recoverably removes the input unless -k.
 func (inv *invocation) replaceCompressed(input, output string, data []byte) (int, error) {
-	published, err := inv.publishCreated(output, data, !inv.flag("-f"))
+	bound, err := inv.bind(input, !inv.flag("-k"))
+	if err != nil {
+		return 0, err
+	}
+	published, err := inv.publishCreated(output, data, []string{bound.Resolved.Abs}, !inv.flag("-f"))
 	if err != nil || !published {
 		return 0, err
 	}
 	if inv.flag("-k") {
 		return 1, nil
-	}
-	bound, err := inv.bind(input, true)
-	if err != nil {
-		return 1, err
 	}
 	result, err := inv.owners.Operations.Delete.Delete(inv.ctx, native.DeleteInput{Paths: []string{bound.Resolved.Abs}, FilesOnly: true}, inv.tc)
 	return 1 + len(result.Deleted), err

@@ -157,25 +157,36 @@ func (r *programRun) observeProvenanceFileRead(ctx context.Context, root, path s
 
 // observeContentFlow records an owner's read of stored content for the op's
 // streams, and carries the custody of what it read to files it derived from it.
-func (r *programRun) observeContentFlow(ctx context.Context, tracker *opProvenanceTracker, flow evidence.ContentFlow) {
+func (r *programRun) observeContentFlow(tracker *opProvenanceTracker, flow evidence.ContentFlow, read custodyReader) {
 	if r == nil || tracker == nil {
 		return
 	}
-	source := r.normalizeProvenancePath("", flow.Source)
-	if source == "" {
+	var sources []string
+	for _, path := range flow.Sources {
+		if source := r.normalizeProvenancePath("", path); source != "" {
+			sources = append(sources, source)
+			tracker.addReadPath(source)
+		}
+	}
+	if len(sources) == 0 || len(flow.Files) == 0 {
 		return
 	}
-	tracker.addReadPath(source)
-	if len(flow.Files) == 0 {
-		return
-	}
-	urls, err := r.lookupCustodyURLs(ctx, []string{source})
+	stored, err := read()
 	if err != nil {
 		r.recordCustodyError(err)
 		return
 	}
-	for _, file := range flow.Files {
-		r.addCustodyFile(r.normalizeProvenancePath("", file), urls)
+	var urls []string
+	for _, source := range sources {
+		urls = appendUniqueProvenanceStrings(urls, r.custodyOf(source, stored)...)
+	}
+	for _, path := range flow.Files {
+		file := r.normalizeProvenancePath("", path)
+		if flow.Rewritten {
+			r.replaceCustodyFile(file, urls)
+		} else {
+			r.addCustodyFile(file, urls)
+		}
 	}
 }
 

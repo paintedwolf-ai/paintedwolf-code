@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -86,7 +87,9 @@ func (t *ExtractArchiveTool) Extract(ctx context.Context, in ExtractInput, tctx 
 		return ExtractResult{}, err
 	}
 	sink := extractSink{ctx: ctx, tctx: tctx, dest: resolvedMutationTarget(dest), strip: in.StripComponents, overwrite: in.Overwrite, selected: in.Select, flatten: in.Flatten}
-	if err := spec.extract(sink, archive.EffectLocation(), budget, protectedEntryGuard); err != nil {
+	err = spec.extract(sink, archive.EffectLocation(), budget, protectedEntryGuard)
+	evidence.ReportContentFlow(ctx, evidence.ContentFlow{Sources: []string{archive.Abs}, Files: budget.files, Rewritten: true})
+	if err != nil {
 		afterSuccessfulMutationResolved(ctx, tctx, dest)
 		return ExtractResult{}, extractionFailure(err, relArchive, relDest, budget)
 	}

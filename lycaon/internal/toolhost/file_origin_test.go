@@ -91,6 +91,32 @@ func TestCopiedMovedAndRemovedFilesHaveTheRightOrigin(t *testing.T) {
 	}
 }
 
+// What an archive is made from gives it its origin, and what is unpacked has
+// the origin of the archive, also when the archive breaks off.
+func TestArchivesCarryTheOriginOfTheirFiles(t *testing.T) {
+	const both = otherURL + " " + pageURL
+	for source, want := range map[string]map[string]string{
+		`tar cf a.tar page.txt local.txt; mkdir out; tar xf a.tar -C out`: {"a.tar": pageURL, "out/page.txt": pageURL, "out/local.txt": pageURL},
+		`zip -q a.zip page.txt other.txt; unzip -q a.zip -d out`:          {"a.zip": both, "out/page.txt": both},
+		`gzip page.txt`:                                               {"page.txt": "", "page.txt.gz": pageURL},
+		`gzip page.txt; gunzip page.txt.gz`:                           {"page.txt": pageURL, "page.txt.gz": ""},
+		`tar cf a.tar local.txt; mkdir out; tar xf a.tar -C out`:      {"a.tar": "", "out/local.txt": ""},
+		`tar cf a.tar page.txt; tar cf a.tar local.txt`:               {"a.tar": ""},
+		`tar cf a.tar local.txt; mv page.txt local.txt; tar xf a.tar`: {"local.txt": ""},
+		`tar cf a.tar page.txt other.txt; head -c 1600 a.tar > cut.tar; mkdir out; tar xf cut.tar -C out || true`: {"cut.tar": both, "out/page.txt": both},
+	} {
+		t.Run(source, func(t *testing.T) {
+			f := originFixture(t)
+			raw, err := f.Call(t, t.Context(), source)
+			testutil.FailErr(t, "run "+source, err)
+			if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+				t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
+			}
+			assertFileOrigins(t, f, want)
+		})
+	}
+}
+
 // Between folders of different file systems a move is a copy and a removal.
 // When the removal fails, both files hold what came from outside.
 func TestAMoveThatOnlyCopiedLeavesBothOrigins(t *testing.T) {
@@ -116,7 +142,7 @@ func assertFileOrigins(t *testing.T, f *programtest.Fixture, want map[string]str
 	custody, err := sessionstore.NewSQL(f.Database).Evidence.ExternalCustody(t.Context(), f.Session, f.Dir)
 	testutil.FailErr(t, "read the origins", err)
 	for path, origin := range want {
-		if urls := custody(path); strings.Join(urls, " ") != origin {
+		if urls := slices.Sorted(slices.Values(custody(path))); strings.Join(urls, " ") != origin {
 			t.Errorf("origin of %s = %v, want %q", path, urls, origin)
 		}
 	}

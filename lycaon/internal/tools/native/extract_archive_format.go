@@ -43,6 +43,7 @@ type extractBudget struct {
 	entries    int
 	bytes      int64
 	out        []extractEntryResult
+	files      []string
 	skipped    []string
 	maxEntries int
 	maxBytes   int64
@@ -389,6 +390,7 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 		return err
 	}
 	budget.addEntry(rel, n)
+	budget.files = append(budget.files, target.Abs)
 	return nil
 }
 

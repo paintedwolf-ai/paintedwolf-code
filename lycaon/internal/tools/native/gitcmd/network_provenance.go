@@ -87,7 +87,7 @@ func reportRepositoryRead(ctx context.Context, dir string) context.Context {
 	if !ok || repo.CommonDir == "" {
 		return ctx
 	}
-	evidence.ReportContentFlow(ctx, evidence.ContentFlow{Source: repo.CommonDir})
+	evidence.ReportContentFlow(ctx, evidence.ContentFlow{Sources: []string{repo.CommonDir}})
 	return context.WithValue(ctx, flowRepositoryKey{}, repo)
 }
 
@@ -98,5 +98,5 @@ func reportObjectFlow(ctx context.Context, p Prepared, paths []string) {
 	if !ok || !objectWriters[p.command.spec.Name] || len(paths) == 0 {
 		return
 	}
-	evidence.ReportContentFlow(ctx, evidence.ContentFlow{Source: repo.CommonDir, Files: mergedPaths(repo.Root, paths)})
+	evidence.ReportContentFlow(ctx, evidence.ContentFlow{Sources: []string{repo.CommonDir}, Files: mergedPaths(repo.Root, paths)})
 }
