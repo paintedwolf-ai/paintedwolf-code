@@ -402,9 +402,12 @@ class WaitAdvisoryTests(unittest.TestCase):
             self.assertEqual(len(found), 1)
             self.assertEqual(found[0]["action"], "none")
             self.assertEqual(found[0]["waits"], [record])
-            self.assertIn("observed", found[0]["summary"])
-            self.assertNotIn("active", found[0]["summary"])
-            self.assertNotIn("latest", found[0]["summary"])
+            self.assertEqual(
+                (found[0]["waits"][0]["stage"], found[0]["waits"][0]["package"],
+                 found[0]["waits"][0]["test"], found[0]["waits"][0]["step"],
+                 found[0]["waits"][0]["observed_at"]),
+                ("stage-001", "fixture/session", "TestRecover", "session_idle_publication", NOW),
+            )
             self.assertEqual(entry["state"], "running")
 
 
