@@ -391,7 +391,7 @@ func savedLedger(ctx context.Context, dir string) (bool, error) {
 			continue
 		}
 		if empty {
-			return false, damaged("empty ledger")
+			return false, corrupt("empty ledger")
 		}
 		return false, unreadable("missing ledger")
 	}

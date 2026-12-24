@@ -72,5 +72,5 @@ func Unreadable(cause error) error {
 // unreadable describes a storage state that prevents a read.
 func unreadable(cause string) error { return Unreadable(errors.New(cause)) }
 
-// damaged reports saved data that contradicts its own records.
-func damaged(cause string) error { return shell.Classify(shell.Recovery, errors.New(cause)) }
+// corrupt reports saved data that contradicts its own records.
+func corrupt(cause string) error { return shell.Classify(shell.Recovery, errors.New(cause)) }

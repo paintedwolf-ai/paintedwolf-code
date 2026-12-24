@@ -42,13 +42,13 @@ func (r *Reviews) Reconcile(ctx context.Context, id, digest string, observe Obse
 	item.State, item.Reason = ReviewFailed, relation.ReasonNoPublication
 	if len(item.JournalIDs) > 0 {
 		if len(item.JournalIDs) != len(item.Bases) {
-			return Review{}, damaged("invalid publication references")
+			return Review{}, corrupt("invalid publication references")
 		}
 		commits, unresolved := 0, false
 		seen := map[string]bool{}
 		for _, journal := range item.JournalIDs {
 			if journal == "" || seen[journal] {
-				return Review{}, damaged("invalid publication references")
+				return Review{}, corrupt("invalid publication references")
 			}
 			seen[journal] = true
 			yes, settled := observe(ctx, journal)

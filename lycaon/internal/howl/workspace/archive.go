@@ -86,7 +86,7 @@ func (f *Frame) archiveKey(ctx context.Context, keys []string, create bool) ([32
 			return err
 		}
 		if copy(key[:], secret) != len(key) {
-			return damaged("invalid archive key")
+			return corrupt("invalid archive key")
 		}
 		return nil
 	})
@@ -107,7 +107,7 @@ func committedArchive(ctx context.Context, in shell.Invocation, digest string) (
 		return ArchiveReview{}, false, ErrConflict
 	}
 	if err == nil && len(commits) != 0 {
-		err = damaged("invalid transfer receipt")
+		err = corrupt("invalid transfer receipt")
 	}
 	return ArchiveReview{}, false, err
 }
