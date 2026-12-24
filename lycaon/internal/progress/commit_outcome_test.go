@@ -11,13 +11,13 @@ import (
 )
 
 type failingTranscript struct {
-	inner   TranscriptTransactions
+	TranscriptTransactions
 	failure error
 	cancel  context.CancelFunc
 }
 
 func (f failingTranscript) AppendMessagesWith(ctx context.Context, id string, mutate func(*sql.Tx) ([]api.Message, error)) error {
-	return f.inner.AppendMessagesWith(ctx, id, func(tx *sql.Tx) ([]api.Message, error) {
+	return f.TranscriptTransactions.AppendMessagesWith(ctx, id, func(tx *sql.Tx) ([]api.Message, error) {
 		msgs, err := mutate(tx)
 		if err != nil {
 			return nil, err
@@ -69,7 +69,7 @@ func TestApplyPublishesOnlySettledStoreOutcomes(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			sentinel := errors.New("commit unavailable")
-			tx := failingTranscript{inner: store.transcript, failure: sentinel}
+			tx := failingTranscript{TranscriptTransactions: store.transcript, failure: sentinel}
 			if mode == "callback cancellation" {
 				tx.cancel = cancel
 				sentinel = context.Canceled

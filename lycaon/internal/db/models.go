@@ -1790,15 +1790,23 @@ type SessionProgress struct {
 	UpdatedAt       string `json:"updated_at"`
 	DocumentVersion int64  `json:"document_version"`
 	NextItemSeq     int64  `json:"next_item_seq"`
+	NextCheckSeq    int64  `json:"next_check_seq"`
+}
+
+type SessionProgressChecks struct {
+	SessionID  string `json:"session_id"`
+	CheckID    int64  `json:"check_id"`
+	ItemID     string `json:"item_id"`
+	AppliedSeq int64  `json:"applied_seq"`
+	RecordJson string `json:"record_json"`
 }
 
 type SessionProgressItems struct {
-	SessionID        string `json:"session_id"`
-	ItemID           string `json:"item_id"`
-	Ord              int64  `json:"ord"`
-	State            string `json:"state"`
-	Label            string `json:"label"`
-	VerificationJson string `json:"verification_json"`
+	SessionID string `json:"session_id"`
+	ItemID    string `json:"item_id"`
+	Ord       int64  `json:"ord"`
+	State     string `json:"state"`
+	Label     string `json:"label"`
 }
 
 type SessionScanBindings struct {

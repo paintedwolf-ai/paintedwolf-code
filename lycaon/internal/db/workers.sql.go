@@ -2698,7 +2698,12 @@ type RecordWorkerStopRequestedParams struct {
 // A coordinator stop always advances stop_requested_seq to the current message
 // sequence so an instruction sent before this stop does not restart the worker.
 func (q *Queries) RecordWorkerStopRequested(ctx context.Context, arg RecordWorkerStopRequestedParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, recordWorkerStopRequested, arg.RequestedAt, arg.Reason, arg.Withdraws, arg.ID)
+	result, err := q.db.ExecContext(ctx, recordWorkerStopRequested,
+		arg.RequestedAt,
+		arg.Reason,
+		arg.Withdraws,
+		arg.ID,
+	)
 	if err != nil {
 		return 0, err
 	}

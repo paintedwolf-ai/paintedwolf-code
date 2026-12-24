@@ -51,7 +51,9 @@ def _progress_snapshot(db_path, session_id):
         db.execute('BEGIN')
         headers = db.execute("SELECT document_version FROM session_progress WHERE session_id=?", (session_id,)).fetchall()
         rows = db.execute(
-            "SELECT item_id, ord, state, label, verification_json FROM session_progress_items WHERE session_id=? ORDER BY ord",
+            "SELECT item_id, ord, state, label, (SELECT record_json FROM session_progress_checks AS c"
+            " WHERE c.session_id=i.session_id AND c.item_id=i.item_id ORDER BY check_id DESC LIMIT 1)"
+            " FROM session_progress_items AS i WHERE session_id=? ORDER BY ord",
             (session_id,),
         ).fetchall()
     if not headers and not rows:

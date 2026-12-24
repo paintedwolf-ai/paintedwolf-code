@@ -132,7 +132,7 @@ func TestCommitRewindClearsProgressItemsAndPreservesNextItemSeq(t *testing.T) {
 	q := db.New(st.DB())
 	testutil.FailErr(t, "seed progress meta", q.UpsertSessionProgressHeader(ctx, db.UpsertSessionProgressHeaderParams{
 		SessionID: sess.ID, WorkflowRunID: "run-" + sess.ID,
-		UpdatedAt: "2026-06-01T00:00:00Z", NextItemSeq: 3,
+		UpdatedAt: "2026-06-01T00:00:00Z", NextItemSeq: 3, NextCheckSeq: 2,
 	}))
 	testutil.FailErr(t, "bump progress version", q.BumpSessionProgressOnClear(ctx, db.BumpSessionProgressOnClearParams{
 		SessionID: sess.ID, UpdatedAt: "2026-06-01T00:00:01Z",
@@ -150,7 +150,7 @@ func TestCommitRewindClearsProgressItemsAndPreservesNextItemSeq(t *testing.T) {
 	}
 	meta, err := q.GetSessionProgressHeader(ctx, sess.ID)
 	testutil.FailErr(t, "get progress meta", err)
-	if meta.NextItemSeq != 3 || meta.DocumentVersion != 3 {
-		t.Fatalf("meta after rewind = %+v, want NextItemSeq=3 DocumentVersion=3", meta)
+	if meta.NextItemSeq != 3 || meta.NextCheckSeq != 2 || meta.DocumentVersion != 3 {
+		t.Fatalf("meta after rewind = %+v, want NextItemSeq=3 NextCheckSeq=2 DocumentVersion=3", meta)
 	}
 }
