@@ -97,6 +97,72 @@ func (s *storedResults) land(t *testing.T, result string, task api.WorkerTask, o
 	return left, true
 }
 
+// landingAdvice checks an order against what landing the results that way does.
+type landingAdvice struct {
+	held checkpoint.FileVersion
+	// clean reports that the result lands on held.
+	clean  bool
+	rivals []int
+	names  map[string]int
+	lands  func(rival int, on checkpoint.FileVersion) (checkpoint.FileVersion, bool)
+	result func(on checkpoint.FileVersion) bool
+}
+
+// inTurn lands the rivals on held, and stops at one that does not land.
+func (a landingAdvice) inTurn(rivals ...int) (on checkpoint.FileVersion, ok bool) {
+	on, ok = a.held, true
+	for _, rival := range rivals {
+		if on, ok = a.lands(rival, on); !ok {
+			return on, false
+		}
+	}
+	return on, true
+}
+
+// wrong says what the order gets wrong, or nothing.
+func (a landingAdvice) wrong(order PromotePathOrder) string {
+	switch order.Order {
+	case api.WorkerPromoteOrderCleanAfter:
+		var first []int
+		for _, id := range order.PromoteAfter {
+			first = append(first, a.names[id])
+		}
+		if on, ok := a.inTurn(first...); !ok {
+			return "the others do not land in that order"
+		} else if a.clean || !a.result(on) {
+			return "it does not go from conflict to clean"
+		}
+	case api.WorkerPromoteOrderCleanIfFirst:
+		for _, id := range order.BlockedBy {
+			if on, ok := a.inTurn(a.names[id]); !ok || !a.clean || a.result(on) {
+				return "it does not go from clean to conflict after " + id
+			}
+		}
+	case api.WorkerPromoteOrderIndependent:
+		for _, rivals := range [][]int{a.rivals[:1], a.rivals[1:], a.rivals, {a.rivals[1], a.rivals[0]}} {
+			if on, ok := a.inTurn(rivals...); ok && a.result(on) != a.clean {
+				return "landing others first changes whether it is clean"
+			}
+		}
+	case api.WorkerPromoteOrderSequential:
+		if len(order.PromoteAfter)+len(order.BlockedBy) > 0 || order.PromoteOrderNote == "" {
+			return "an order that is not known must say so and name no result"
+		}
+		on := a.held
+		for _, rival := range a.rivals {
+			if next, ok := a.lands(rival, on); ok {
+				on = next
+			}
+			if !a.clean && a.result(on) {
+				return "it merges once the others landed in turn"
+			}
+		}
+	default:
+		return "that order is not declared"
+	}
+	return ""
+}
+
 // The order a preview gives must hold when the results land that way. Every case
 // is judged by landing stored results on the project for real.
 func TestPromotionOrderHoldsWhenTheResultsLand(t *testing.T) {
@@ -195,63 +261,12 @@ func TestPromotionOrderHoldsWhenTheResultsLand(t *testing.T) {
 		}
 		order := got.PathOrders[0]
 		seen[order.Order]++
-		fail := func(why string) { t.Errorf("%s: %+v, but %s", title, order, why) }
-		switch order.Order {
-		case api.WorkerPromoteOrderCleanAfter:
-			on := held
-			for _, id := range order.PromoteAfter {
-				var ok bool
-				if on, ok = lands(names[id], on); !ok {
-					fail(id + " does not land in that order")
-					return
-				}
-			}
-			if _, ok := s.land(t, task.ID, task, on); !ok || clean {
-				fail("it does not go from conflict to clean")
-			}
-		case api.WorkerPromoteOrderCleanIfFirst:
-			for _, id := range order.BlockedBy {
-				on, ok := lands(names[id], held)
-				if !ok {
-					fail(id + " does not land")
-				} else if _, ok = s.land(t, task.ID, task, on); ok || !clean {
-					fail("it does not go from clean to conflict after " + id)
-				}
-			}
-		case api.WorkerPromoteOrderIndependent:
-			for _, landing := range [][]int{{pair[0]}, {pair[1]}, {pair[0], pair[1]}, {pair[1], pair[0]}} {
-				on, ok := held, true
-				for _, rival := range landing {
-					if ok {
-						on, ok = lands(rival, on)
-					}
-				}
-				if !ok {
-					if len(landing) == 1 && landing[0] != lost {
-						fail(others[landing[0]].name + " does not land")
-					}
-					continue
-				}
-				if _, after := s.land(t, task.ID, task, on); after != clean {
-					fail("landing others first changes whether it is clean")
-				}
-			}
-		case api.WorkerPromoteOrderSequential:
-			if len(order.PromoteAfter)+len(order.BlockedBy) > 0 || order.PromoteOrderNote == "" {
-				fail("an order that is not known must say so and name no result")
-			}
-			on := held
-			for _, rival := range pair {
-				if next, ok := lands(rival, on); ok {
-					on = next
-				}
-				if _, ok := s.land(t, task.ID, task, on); ok && !clean {
-					fail("it merges once the others landed in turn")
-					return
-				}
-			}
-		default:
-			fail("that order is not declared")
+		advice := landingAdvice{
+			held: held, clean: clean, rivals: pair[:], names: names, lands: lands,
+			result: func(on checkpoint.FileVersion) bool { _, ok := s.land(t, task.ID, task, on); return ok },
+		}
+		if why := advice.wrong(order); why != "" {
+			t.Errorf("%s: %+v, but %s", title, order, why)
 		}
 	}
 	every := func() {

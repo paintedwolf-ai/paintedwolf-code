@@ -142,23 +142,63 @@ func text(s *string) string {
 	return *s
 }
 
-// Every state a result can wait in reads as promotable exactly when the
-// promotion lands it, and has a place or a reason.
+// waiting is one state a result can wait in, and what its row says of it.
+type waiting struct {
+	// arrange returns the result asked about and what holds it back.
+	arrange func(t *testing.T, h *host) (handle, blockedBy string)
+	// settled reports a result with nothing left to land, which has no row.
+	settled    bool
+	promotable bool
+	// superseded reports a result that a later round carries.
+	superseded bool
+	reason     overlayplan.Reason
+}
+
+// check compares the row with what the promotion does.
+func (tc waiting) check(t *testing.T) {
+	t.Helper()
+	h := newHost(t)
+	handle, blockedBy := tc.arrange(t, h)
+	order, gaps := listed(t, h.readers(coordinator).PromotionOrder)
+	if (len(gaps) > 0) != (tc.reason == overlayplan.ReasonUnreadable) {
+		t.Fatalf("the order misses %+v", gaps)
+	}
+	at := slices.IndexFunc(order, func(row recordrelations.PromotionOrderRow) bool { return row.OverlayId == handle })
+	ok, row := at >= 0, recordrelations.PromotionOrderRow{}
+	if ok {
+		row = order[at]
+	}
+	if ok == tc.settled {
+		t.Fatalf("%s has a row: %v, in %+v", handle, ok, order)
+	}
+	want := "[]"
+	if blockedBy != "" {
+		want = `["` + blockedBy + `"]`
+	}
+	// What a landing needs first takes no place away.
+	placed := tc.reason == "" || strings.HasPrefix(string(tc.reason), "needs_") && !tc.superseded
+	if ok && ((row.Promotable == 1) != tc.promotable || text(row.Reason) != string(tc.reason) || (row.Position != nil) != placed || text(row.BlockedBy) != want) {
+		t.Fatalf("%s reads promotable=%d position=%v reason=%q blocked_by=%s, want %v, %q, %s",
+			handle, row.Promotable, row.Position, text(row.Reason), text(row.BlockedBy), tc.promotable, tc.reason, want)
+	}
+	for _, first := range handlesIn(t, row.After) {
+		if slices.Contains(handlesIn(t, row.Before), first) {
+			t.Fatalf("%s is to land both before and after %s", handle, first)
+		}
+	}
+	if err := h.land(t, handle); (err == nil) != tc.promotable {
+		t.Fatalf("promotable=%d and the promotion says %v", row.Promotable, err)
+	}
+}
+
+// Every state a round can wait in reads as promotable exactly when the
+// promotion lands its result, and has a place or a reason.
 func TestPromotableIsWhatThePromotionAccepts(t *testing.T) {
 	unreadable := func(t *testing.T, h *host, w *hired) {
 		t.Helper()
 		testutil.FailErr(t, "remove stored result", os.RemoveAll(h.stored(t, w)))
 	}
-	for name, tc := range map[string]struct {
-		// arrange returns the result asked about and what holds it back.
-		arrange func(t *testing.T, h *host) (handle, blockedBy string)
-		// settled reports a result with nothing left to land, which has no row.
-		settled    bool
-		promotable bool
-		// superseded reports a result that a later round carries.
-		superseded bool
-		reason     overlayplan.Reason
-	}{
+	for name, tc := range map[string]waiting{
 		"finished": {promotable: true, arrange: func(t *testing.T, h *host) (string, string) {
 			w := h.hire(t, "one")
 			h.round(t, w, nil, h.finish)
@@ -236,6 +276,14 @@ func TestPromotableIsWhatThePromotionAccepts(t *testing.T) {
 			unreadable(t, h, base)
 			return h.handle(t, child), ""
 		}},
+	} {
+		t.Run(name, tc.check)
+	}
+}
+
+// So does every way its files merge.
+func TestPromotableIsWhetherTheFilesMerge(t *testing.T) {
+	for name, tc := range map[string]waiting{
 		"the project changed after its preview": {reason: overlayplan.NeedsPreview, arrange: func(t *testing.T, h *host) (string, string) {
 			w := h.hire(t, "one")
 			h.write(t, w, "main.go", "package main // one\n")
@@ -314,40 +362,7 @@ func TestPromotableIsWhatThePromotionAccepts(t *testing.T) {
 			return first, h.handle(t, w)
 		}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			h := newHost(t)
-			handle, blockedBy := tc.arrange(t, h)
-			order, gaps := listed(t, h.readers(coordinator).PromotionOrder)
-			if (len(gaps) > 0) != (tc.reason == overlayplan.ReasonUnreadable) {
-				t.Fatalf("the order misses %+v", gaps)
-			}
-			at := slices.IndexFunc(order, func(row recordrelations.PromotionOrderRow) bool { return row.OverlayId == handle })
-			ok, row := at >= 0, recordrelations.PromotionOrderRow{}
-			if ok {
-				row = order[at]
-			}
-			if ok == tc.settled {
-				t.Fatalf("%s has a row: %v, in %+v", handle, ok, order)
-			}
-			want := "[]"
-			if blockedBy != "" {
-				want = `["` + blockedBy + `"]`
-			}
-			// What a landing needs first takes no place away.
-			placed := tc.reason == "" || strings.HasPrefix(string(tc.reason), "needs_") && !tc.superseded
-			if ok && ((row.Promotable == 1) != tc.promotable || text(row.Reason) != string(tc.reason) || (row.Position != nil) != placed || text(row.BlockedBy) != want) {
-				t.Fatalf("%s reads promotable=%d position=%v reason=%q blocked_by=%s, want %v, %q, %s",
-					handle, row.Promotable, row.Position, text(row.Reason), text(row.BlockedBy), tc.promotable, tc.reason, want)
-			}
-			for _, first := range handlesIn(t, row.After) {
-				if slices.Contains(handlesIn(t, row.Before), first) {
-					t.Fatalf("%s is to land both before and after %s", handle, first)
-				}
-			}
-			if err := h.land(t, handle); (err == nil) != tc.promotable {
-				t.Fatalf("promotable=%d and the promotion says %v", row.Promotable, err)
-			}
-		})
+		t.Run(name, tc.check)
 	}
 }
 
