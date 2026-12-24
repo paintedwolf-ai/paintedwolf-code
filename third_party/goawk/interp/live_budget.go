@@ -60,5 +60,6 @@ func (p *interp) retainLiveValues() error {
 	for key := range p.formatCache {
 		bytes += len(key)
 	}
+	p.lineBytes = 0
 	return p.budget.Retain(bytes)
 }

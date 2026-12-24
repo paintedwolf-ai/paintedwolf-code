@@ -297,7 +297,8 @@ host-facing entry points:
   unbounded execution path; loops test their condition at the bottom, so `n`
   iterations take `n-1` steps. `Allocate` runs before concatenation,
   `sprintf`/`printf` (bounded by literal bytes, widths, precisions and argument
-  sizes before formatting), `sub`/`gsub` results, `toupper`/`tolower`, `split`
+  sizes before formatting), fields and record text a field number asks for
+  (`NF = n`, `$n = value`), `sub`/`gsub` results, `toupper`/`tolower`, `split`
   and new array elements. `Retain` reconciles the same allocation ledger between
   completed input records against reachable globals, array keys and values,
   active stack values and fields. Fields and substrings keep their actual full

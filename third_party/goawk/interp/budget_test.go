@@ -83,6 +83,34 @@ func TestBudgetMetersCreatedValues(t *testing.T) {
 	}
 }
 
+// A field number asks for that many fields and separators, whatever the
+// record holds; both are charged before they exist.
+func TestBudgetMetersFieldsBeforeCreatingThem(t *testing.T) {
+	const fields = 1000
+	for _, c := range []struct {
+		src    string
+		charge int
+	}{
+		{fmt.Sprintf(`{ NF = %d }`, fields), 17*fields + fields},
+		{fmt.Sprintf(`{ $%d = "x" }`, fields), 17*fields + fields},
+		{fmt.Sprintf(`BEGIN { OFS = sprintf("%%50s", "") } { NF = %d }`, fields), 17*fields + 50*fields},
+		{fmt.Sprintf(`BEGIN { OUTPUTMODE = "csv" } { NF = %d }`, fields), 17*fields + fields},
+	} {
+		if _, err := run(t, c.src, &countingBudget{maxSteps: 1, maxBytes: c.charge - 1}); !errors.Is(err, errBudget) {
+			t.Errorf("%s ran on less than %d bytes: %v", c.src, c.charge, err)
+		}
+		if _, err := run(t, c.src, &countingBudget{maxSteps: 1, maxBytes: 8 * c.charge}); err != nil {
+			t.Errorf("%s: %v", c.src, err)
+		}
+	}
+	// Assigning every field in turn rebuilds the record without charging each
+	// replaced copy.
+	rebuild := `{ NF = 1000 } { for (i = 1; i <= NF; i++) $i = "x" }`
+	if _, err := run(t, rebuild, &countingBudget{maxSteps: 1 << 20, maxBytes: 64 * fields}); err != nil {
+		t.Errorf("%s: %v", rebuild, err)
+	}
+}
+
 func TestBudgetReconcilesOnlyDeadRecordTemporaries(t *testing.T) {
 	cases := []struct {
 		source string

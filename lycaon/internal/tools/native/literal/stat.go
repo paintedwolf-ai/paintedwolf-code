@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -164,14 +165,12 @@ func parseStatFormat(format string, directives map[string]statDirective) ([]stat
 			part.left = part.left || format[j] == '-'
 			part.zero = part.zero || format[j] == '0'
 		}
-		for ; j < len(format) && format[j] >= '0' && format[j] <= '9'; j++ {
-			part.width = part.width*10 + int(format[j]-'0')
-		}
+		width, digits := nativeutility.Digits(format[j:])
+		part.width = width
+		j += digits
 		if j < len(format) && format[j] == '.' {
-			part.precision = 0
-			for j++; j < len(format) && format[j] >= '0' && format[j] <= '9'; j++ {
-				part.precision = part.precision*10 + int(format[j]-'0')
-			}
+			part.precision, digits = nativeutility.Digits(format[j+1:])
+			j += 1 + digits
 		}
 		for _, size := range []int{2, 1} {
 			if j+size <= len(format) {

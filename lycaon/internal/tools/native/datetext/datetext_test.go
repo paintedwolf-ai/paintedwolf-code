@@ -103,7 +103,7 @@ func TestParseReadsZonelessTextInTheGivenZone(t *testing.T) {
 		t.Fatalf("zone database: %v", err)
 	}
 	got, err := Parse("2026-10-26 12:00", now, newYork)
-	if err != nil || Format(got, Default) != "Mon Oct 26 12:00:00 EDT 2026" || got.UTC().Hour() != 16 {
+	if err != nil || composed(got, Default) != "Mon Oct 26 12:00:00 EDT 2026" || got.UTC().Hour() != 16 {
 		t.Fatalf("Parse in New York = %v, %v", got, err)
 	}
 	got, err = Parse("2026-10-26 12:00 UTC", now, newYork)
@@ -114,19 +114,19 @@ func TestParseReadsZonelessTextInTheGivenZone(t *testing.T) {
 
 func TestFormatRendersEveryConversion(t *testing.T) {
 	at := time.Date(2026, 10, 26, 15, 4, 5, 0, time.UTC)
-	got := Format(at, "%a|%A|%b|%B|%c|%C|%d|%D|%e|%F|%g|%G|%H|%I|%j|%k|%l|%m|%M|%p|%P|%q|%r|%R|%s|%S|%T|%u|%U|%V|%w|%W|%x|%X|%y|%Y|%z|%:z|%::z|%:::z|%Z|%-d|%_m|%05Y|%^a|%#Z|%3N|%Q|%-e|%10A|%#p|%h|%n%t%%")
+	got := composed(at, "%a|%A|%b|%B|%c|%C|%d|%D|%e|%F|%g|%G|%H|%I|%j|%k|%l|%m|%M|%p|%P|%q|%r|%R|%s|%S|%T|%u|%U|%V|%w|%W|%x|%X|%y|%Y|%z|%:z|%::z|%:::z|%Z|%-d|%_m|%05Y|%^a|%#Z|%3N|%Q|%-e|%10A|%#p|%h|%n%t%%")
 	want := "Mon|Monday|Oct|October|Mon Oct 26 15:04:05 2026|20|26|10/26/26|26|2026-10-26|26|2026|15|03|299|15| 3|10|04|PM|pm|4|03:04:05 PM|15:04|1793027045|05|15:04:05|1|43|44|1|43|10/26/26|15:04:05|26|2026|+0000|+00:00|+00:00:00|+00|UTC|26|10|02026|MON|utc|000|%Q|26|    Monday|pm|Oct|\n\t%"
 	if got != want {
 		t.Fatalf("Format =\n%q\nwant\n%q", got, want)
 	}
-	if got := Format(at, Default); got != "Mon Oct 26 15:04:05 UTC 2026" {
+	if got := composed(at, Default); got != "Mon Oct 26 15:04:05 UTC 2026" {
 		t.Fatalf("default format = %q", got)
 	}
 	early := time.Date(2026, 3, 5, 9, 7, 0, 123456789, time.FixedZone("", 5*3600+1800))
-	if got := Format(early, "%e|%k|%N|%6N|%z|%:::z|%Z|%-m/%-d"); got != " 5| 9|123456789|123456|+0530|+05:30|+0530|3/5" {
+	if got := composed(early, "%e|%k|%N|%6N|%z|%:::z|%Z|%-m/%-d"); got != " 5| 9|123456789|123456|+0530|+05:30|+0530|3/5" {
 		t.Fatalf("padding and zones = %q", got)
 	}
-	if got := Format(at, "%"); got != "%" {
+	if got := composed(at, "%"); got != "%" {
 		t.Fatalf("trailing percent = %q", got)
 	}
 }

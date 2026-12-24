@@ -204,6 +204,10 @@ func (r *yqRun) fail(err error) error {
 	return nil
 }
 
+// yqMaximumIndent bounds what one level of nesting adds to every output line,
+// which the encoders build in memory.
+const yqMaximumIndent = 64
+
 // printer encodes results in the output format with yq's flags.
 func (r *yqRun) printer(out io.Writer) (yqlib.Printer, error) {
 	format, err := yqlib.FormatFromString(r.output)
@@ -212,8 +216,8 @@ func (r *yqRun) printer(out io.Writer) (yqlib.Printer, error) {
 	}
 	indent := 2
 	if text, ok := r.inv.value("-I"); ok {
-		if indent, err = strconv.Atoi(strings.TrimPrefix(text, "=")); err != nil || indent < 0 {
-			return nil, errors.New("indent must not be negative")
+		if indent, err = strconv.Atoi(strings.TrimPrefix(text, "=")); err != nil || indent < 0 || indent > yqMaximumIndent {
+			return nil, fmt.Errorf("indent must be from 0 to %d", yqMaximumIndent)
 		}
 	}
 	unwrap := format == yqlib.YamlFormat || format == yqlib.PropertiesFormat

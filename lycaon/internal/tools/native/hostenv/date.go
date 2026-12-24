@@ -1,6 +1,7 @@
 package hostenv
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/tools/native/datetext"
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -41,7 +43,12 @@ func runDate(inv *invocation) error {
 		}
 		at = adjusted
 	}
-	return inv.line(datetext.Format(at, format))
+	// A width in the format sets how much is printed, not how much is held.
+	out := bufio.NewWriter(nativeutility.NewOutput(inv.ctx, inv.streams.Output, "stream_bytes", inv.owners.stream))
+	if err := datetext.Format(out, at, format+"\n"); err != nil {
+		return err
+	}
+	return out.Flush()
 }
 
 // dateOperands splits the operands into the +FORMAT output form and the -f

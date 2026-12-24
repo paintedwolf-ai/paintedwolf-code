@@ -137,7 +137,7 @@ func (x xargsRun) delimiter() (byte, bool, error) {
 		if text == `\0` {
 			return 0, true, nil
 		}
-		if c, width, _ := trByte(text); width == len(text) {
+		if c, width := trByte(text); width == len(text) {
 			return c, true, nil
 		}
 		if text[1] == 'x' {

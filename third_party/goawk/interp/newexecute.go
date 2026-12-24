@@ -108,6 +108,7 @@ func (p *interp) resetCore() {
 	p.fileLineNum = num(0)
 	p.fields = nil
 	p.fieldBacking = ""
+	p.lineBytes = 0
 	p.arrayHighWater = nil
 	p.fieldsIsTrueStr = nil
 	p.numFields = num(0)
