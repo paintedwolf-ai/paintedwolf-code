@@ -35,7 +35,7 @@ func Send(t testing.TB, database db.Handle, queue Queue, task api.WorkerTask) Se
 		task.ID = uuid.NewString()
 	}
 	receipt, err := workerrecords.New(database).CreateWorker(t.Context(), coordinator(task), workerrecords.Op{ID: "seed-worker:" + task.ID}, workerrecords.WorkerSpec{
-		AgentType: task.AgentType, ScopeMode: string(task.EffectiveScope().Mode), Charter: api.WorkerTaskCharter{Goal: task.Brief},
+		Name: task.WorkerName, AgentType: task.AgentType, ScopeMode: string(task.EffectiveScope().Mode), Charter: api.WorkerTaskCharter{Goal: task.Brief},
 		WorkflowRunID: task.WorkflowRunID, WorkflowPhase: task.WorkflowPhase, WorkflowWorkID: task.WorkflowWorkID,
 	})
 	testutil.FailErr(t, "record worker", err)
