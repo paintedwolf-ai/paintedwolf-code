@@ -85,7 +85,7 @@ func (s *MergeService) overlapJobsForPath(ctx context.Context, chat ChatResults,
 			slog.WarnContext(ctx, "read what another result changes", "job_id", task.ID, "error", err)
 			continue
 		}
-		if slices.Contains(files, path) {
+		if _, changes := slices.BinarySearch(files, path); changes {
 			ids = append(ids, task.ID)
 		}
 	}

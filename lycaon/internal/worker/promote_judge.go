@@ -164,7 +164,7 @@ func (s *MergeService) openTasks(ctx context.Context, chat ChatResults) ([]api.W
 	return tasks, err
 }
 
-// openFiles lists the files an open result changes.
+// openFiles lists the files an open result changes, sorted.
 func (s *MergeService) openFiles(ctx context.Context, chat ChatResults, task *api.WorkerTask) ([]string, error) {
 	if chat.open != nil {
 		if files, ok := chat.open.files[task.ID]; ok {
@@ -172,6 +172,7 @@ func (s *MergeService) openFiles(ctx context.Context, chat ChatResults, task *ap
 		}
 	}
 	files, err := s.jobPromoteFiles(ctx, chat, task)
+	files = slices.Sorted(slices.Values(files))
 	if err == nil && chat.open != nil {
 		if chat.open.files == nil {
 			chat.open.files = map[string][]string{}
