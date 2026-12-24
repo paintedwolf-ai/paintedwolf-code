@@ -2,6 +2,7 @@ package privategit
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -351,8 +352,11 @@ func collectAuthorizedObjectDirs(commonDir, gitDir string, allowed, forbidden []
 			target = filepath.Join(primaryObj, target)
 		}
 		cleanTarget := canonicalCleanPath(target)
-		if cleanTarget == "" || isUnderAny(cleanTarget, forbidden) || !isUnderAny(cleanTarget, allowed) {
+		if cleanTarget == "" || isUnderAny(cleanTarget, forbidden) {
 			return nil, ErrUnauthorizedGitTarget
+		}
+		if !isUnderAny(cleanTarget, allowed) {
+			return nil, fmt.Errorf("%w: the repository borrows objects from %s, which is in none of the project's folders; attach the folder that holds it", ErrUnauthorizedGitTarget, cleanTarget)
 		}
 		altInfo, altExists, aErr := statVerifiedObjectDir(cleanTarget)
 		if aErr != nil {

@@ -26,7 +26,7 @@ func RequireMount(t *testing.T, selector *adapter.Selector) {
 	}
 	switch adapterErr.ReasonCode {
 	case adapter.ReasonFUSEDeviceUnavailable, adapter.ReasonFUSEHelperUnavailable, adapter.ReasonUnsupportedPlatform:
-		t.Skipf("this host cannot mount a view: %s", adapterErr.ReasonCode)
+		testutil.RequireMount(t, false)
 	default:
 	}
 }

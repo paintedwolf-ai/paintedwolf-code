@@ -209,6 +209,22 @@ func TestAWorkerContinuesAPersonsBorrowingClone(t *testing.T) {
 	}
 }
 
+func TestABorrowingCloneWithoutItsLenderNamesTheMissingFolder(t *testing.T) {
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve", err)
+	base, trunk := filepath.Join(tmp, "base"), filepath.Join(tmp, "trunk")
+	testutil.FailErr(t, "mkdir", os.MkdirAll(base, 0o755))
+	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(base, "file"), []byte("base\n"), 0o644))
+	gittest.InitCommit(t, base, "initial")
+	gittest.Run(t, tmp, "clone", "-q", "--shared", base, trunk)
+	h := &hostileRepo{t: t, mgr: newTestManager(t, tmp), viewID: "view-lender", trunk: trunk}
+	newMountedViewWithManager(t, h.mgr, h.viewID, trunk)
+	err = h.operation(gitexec.AgentEntry(t.Context()))
+	if !errors.Is(err, ErrUnauthorizedGitTarget) || !strings.Contains(err.Error(), filepath.Join(base, ".git", "objects")) {
+		t.Fatalf("a lender in no folder of the project: %v", err)
+	}
+}
+
 func TestARepositorySwappedDuringTheCheckIsRefused(t *testing.T) {
 	h := newHostileRepo(t)
 	view, err := getManagedView(h.mgr, h.viewID)

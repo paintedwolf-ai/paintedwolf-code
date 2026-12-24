@@ -27,9 +27,37 @@ func TestAWorkerCommitsInItsOwnFolder(t *testing.T) {
 			if got := w.run(`git show HEAD~1:new.txt; git show HEAD:new.txt; git status --porcelain`); got != "first\nsecond\n" {
 				t.Fatalf("the worker's commits hold %q", got)
 			}
+			w.requireOrdinaryGitWorks()
 			w.requireOtherRepositoriesClosed()
 		})
 	}
+}
+
+// requireOrdinaryGitWorks goes one round through the commands a worker uses besides add and commit.
+func (w *workerFolder) requireOrdinaryGitWorks() {
+	w.t.Helper()
+	w.run(`printf 'set aside\n' > new.txt`)
+	w.run(`git stash push -q`)
+	if got := w.run(`cat new.txt; git stash list --format=%gd`); got != "second\nstash@{0}\n" {
+		w.t.Fatalf("after setting a change aside: %q", got)
+	}
+	w.run(`git stash pop -q`)
+	if got := w.run(`cat new.txt; git stash list`); got != "set aside\n" {
+		w.t.Fatalf("after taking it back: %q", got)
+	}
+	w.run(`git commit -q -m third -- new.txt`)
+	w.run(`git switch -q -c side HEAD~1`)
+	w.run(`printf 'side\n' > side.txt`)
+	w.run(`git add side.txt`)
+	w.run(`git commit -q -m side -- side.txt`)
+	w.run(`git rebase -q -`)
+	if got := w.run(`git log --format=%s -4; cat new.txt side.txt; git status --porcelain`); got != "side\nthird\nsecond\nfirst\nset aside\nside\n" {
+		w.t.Fatalf("after the rebase: %q", got)
+	}
+	if got := w.run(`git worktree list --porcelain | grep -c '^worktree '`); got != "1\n" {
+		w.t.Fatalf("work trees: %q", got)
+	}
+	w.run(`git fsck --strict`)
 }
 
 // requireOtherRepositoriesClosed probes, under the worker's sandbox, everything of the branch
