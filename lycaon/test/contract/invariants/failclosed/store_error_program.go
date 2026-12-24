@@ -39,7 +39,7 @@ type errorSite struct {
 	// or nil. Such a call fails as the function its caller hands over.
 	throughParam *ssa.Parameter
 	callees      []any
-	bears        bool
+	origins      origins
 	fate         *errorFate
 }
 
@@ -311,21 +311,63 @@ func storedIn(cell ssa.Value) []ssa.Value {
 	return out
 }
 
+// origins names the stores whose error a call can carry: the disk, and each
+// package that asks the database for its facts.
+type origins map[string]bool
+
+const originDisk = "disk"
+
+// databasePackage holds the generated queries; the package that calls one asks
+// the question.
+const databasePackage = "github.com/lycaon/lycaon/internal/db"
+
+// add merges more and reports whether anything was new. A question put through
+// the generated queries counts for asker, the package that put it.
+func (o origins) add(more origins, asker string) bool {
+	before := len(o)
+	for origin := range more {
+		if origin == databasePackage {
+			origin = asker
+		}
+		o[origin] = true
+	}
+	return len(o) > before
+}
+
+func packagePath(fn *ssa.Function) string {
+	for fn.Parent() != nil {
+		fn = fn.Parent()
+	}
+	if fn.Pkg != nil {
+		return fn.Pkg.Pkg.Path()
+	}
+	if obj := fn.Object(); obj != nil && obj.Pkg() != nil {
+		return obj.Pkg().Path()
+	}
+	return ""
+}
+
 // markBearing finds every call whose error can be the error of a store: the
 // store calls themselves, and the calls of functions that return such an error.
 func (p *storeProgram) markBearing() {
 	var queue []*errorSite
-	mark := func(site *errorSite) {
-		if !site.bears {
-			site.bears = true
+	mark := func(site *errorSite, from origins) {
+		if site.origins == nil {
+			site.origins = origins{}
+		}
+		if site.origins.add(from, packagePath(site.instr.Parent())) {
 			queue = append(queue, site)
 		}
 	}
-	bearing := map[any]bool{}
+	bearing := map[any]origins{}
 	// handed are the parameters whose function's error the function returns.
 	handed := map[*ssa.Parameter]bool{}
-	bearingArg := func(arg ssa.Value) bool {
-		return slices.ContainsFunc(p.functionsIn(arg), func(fn *ssa.Function) bool { return bearing[functionKey(fn)] })
+	originsOf := func(arg ssa.Value) origins {
+		out := origins{}
+		for _, fn := range p.functionsIn(arg) {
+			out.add(bearing[functionKey(fn)], databasePackage)
+		}
+		return out
 	}
 	for _, site := range p.sites {
 		if site.throughParam != nil {
@@ -334,11 +376,16 @@ func (p *storeProgram) markBearing() {
 			}
 			continue
 		}
-		if slices.ContainsFunc(site.callees, func(callee any) bool {
+		for _, callee := range site.callees {
 			fn, ok := callee.(*types.Func)
-			return ok && isStoreCall(fn)
-		}) {
-			mark(site)
+			if !ok || !isStoreCall(fn) {
+				continue
+			}
+			if fn.Pkg().Path() == "database/sql" {
+				mark(site, origins{databasePackage: true})
+			} else {
+				mark(site, origins{originDisk: true})
+			}
 		}
 	}
 	for {
@@ -349,12 +396,14 @@ func (p *storeProgram) markBearing() {
 				continue
 			}
 			key := functionKey(site.instr.Parent())
-			if bearing[key] {
+			if bearing[key] == nil {
+				bearing[key] = origins{}
+			}
+			if !bearing[key].add(site.origins, databasePackage) {
 				continue
 			}
-			bearing[key] = true
 			for _, caller := range p.callers[key] {
-				mark(caller)
+				mark(caller, bearing[key])
 			}
 		}
 		// A function that returns the error of a function it was handed fails
@@ -364,21 +413,22 @@ func (p *storeProgram) markBearing() {
 			index := slices.Index(fn.Params, param)
 			for _, caller := range p.callers[functionKey(fn)] {
 				common := caller.instr.Common()
-				if caller.bears || common.IsInvoke() || index >= len(common.Args) {
+				if common.IsInvoke() || index >= len(common.Args) {
 					continue
 				}
-				if bearingArg(common.Args[index]) {
-					mark(caller)
-				}
-			}
-		}
-		for _, site := range p.sites {
-			if site.throughParam != nil && !site.bears && slices.ContainsFunc(p.paramValues[site.throughParam], bearingArg) {
-				site.bears = true
+				mark(caller, originsOf(common.Args[index]))
 			}
 		}
 		if len(queue) == 0 {
-			return
+			break
+		}
+	}
+	for _, site := range p.sites {
+		if site.throughParam == nil {
+			continue
+		}
+		for _, value := range p.paramValues[site.throughParam] {
+			mark(site, originsOf(value))
 		}
 	}
 }

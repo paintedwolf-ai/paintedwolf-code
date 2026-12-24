@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"go/token"
 	"go/types"
+	"maps"
 	"slices"
 	"strings"
 
@@ -25,7 +26,7 @@ func storeErrorsAreNotAnswers(r *invariants.Run) {
 	names := map[token.Pos]string{}
 	stores, bearing := 0, 0
 	for _, site := range p.sites {
-		if !site.bears {
+		if len(site.origins) == 0 {
 			continue
 		}
 		bearing++
@@ -40,7 +41,8 @@ func storeErrorsAreNotAnswers(r *invariants.Run) {
 			if site.instr.Common().Signature().Results().Len() == 1 {
 				kind = "write"
 			}
-			names[pos] = kind + " " + site.instr.Parent().RelString(nil) + " <- " + calleeName(site.instr.Common())
+			names[pos] = kind + " " + site.instr.Parent().RelString(nil) + " <- " + calleeName(site.instr.Common()) +
+				" {" + strings.Join(slices.Sorted(maps.Keys(site.origins)), ",") + "}"
 		}
 	}
 	r.Expect(stores, "calls that can fail with the error of a store")
