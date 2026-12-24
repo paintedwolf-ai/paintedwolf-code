@@ -39,7 +39,7 @@ func openRecordSnapshot(ctx context.Context, database recordsReadTxDB) (recordSn
 
 // newQuestionReadersBinder returns the binder that adds the question, detail and
 // time relations to an invocation's readers, as its reach allows.
-func newQuestionReadersBinder(database recordsReadTxDB) func(recordrelations.Reach, *recordrelations.Readers) {
+func newQuestionReadersBinder(database recordsReadTxDB, workflows questionrelations.WorkflowFacts) func(recordrelations.Reach, *recordrelations.Readers) {
 	zone := hostzone.Name()
 	guards := questionrelations.GuardFacts{
 		WorkerCycleIsIdle:   workeroutcomes.TxWorkerCycleIsIdle,
@@ -55,12 +55,23 @@ func newQuestionReadersBinder(database recordsReadTxDB) func(recordrelations.Rea
 				Tx:          snapshot.tx,
 				Reach:       reach,
 				Guards:      guards,
+				Workflows:   workflows,
 				Now:         func() time.Time { return snapshot.now },
 				DefaultZone: zone,
 				Release:     release,
 			}, nil
 		})
 	}
+}
+
+// workflowFacts reads the runs that the workflow store holds and the definition
+// each one follows.
+func (b *serveBuilder) workflowFacts() questionrelations.WorkflowFacts {
+	facts := questionrelations.WorkflowFacts{Runs: persistence.SessionRunsInTx}
+	if b.workflows != nil {
+		facts.Manifest = b.workflows.Resolver.ForRun
+	}
+	return facts
 }
 
 // pendingUserInput reports whether the session's governing run awaits the user.

@@ -8,6 +8,9 @@ import (
 	"strings"
 )
 
+// TaskKindWorkflowRun is a workflow run, named by its run id.
+const TaskKindWorkflowRun = "workflow_run"
+
 // RecordTaskStartedTx captures each visible session's current high-water mark
 // at actual task start inside the owning transaction. It is idempotent per
 // (task_id, session_id, ledger_epoch) so calling it again on late child
@@ -263,6 +266,12 @@ func resolveTaskAudienceTx(ctx context.Context, tx *sql.Tx, taskKind, taskID str
 		return resolveWorkerJobAudienceTx(ctx, tx, taskID, true)
 	case "scan":
 		return resolveScanAudienceTx(ctx, tx, taskID)
+	case TaskKindWorkflowRun:
+		var sessionID string
+		if err := tx.QueryRowContext(ctx, `SELECT session_id FROM workflow_runs WHERE id = ?`, taskID).Scan(&sessionID); err != nil {
+			return nil, fmt.Errorf("resolve session of workflow run %s: %w", taskID, err)
+		}
+		return []string{sessionID}, nil
 	default:
 		return nil, fmt.Errorf("questionledgers: unknown task kind %q", taskKind)
 	}

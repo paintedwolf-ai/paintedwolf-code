@@ -786,7 +786,7 @@ relations:
     evidence: { kind: none }
     untrusted: []
     persistable: false
-    completeness: delivery_only
+    completeness: retained_body
     reader: none
   secrets:
     database: records

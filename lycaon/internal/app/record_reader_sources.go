@@ -13,8 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
-	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -505,59 +503,4 @@ func resolveReviewPathRoot(
 		return "", rel
 	}
 	return resolved, rel
-}
-
-type appWorkflowRunSource struct {
-	store interface {
-		ActiveBySession(context.Context, string) (*api.WorkflowRun, error)
-		Get(context.Context, string) (*api.WorkflowRun, error)
-	}
-	resolver *workflowcatalog.Resolver
-}
-
-func (s appWorkflowRunSource) Runs(ctx context.Context, sessionID string) ([]api.WorkflowRun, error) {
-	if s.store == nil || strings.TrimSpace(sessionID) == "" {
-		return nil, nil
-	}
-	run, err := s.store.ActiveBySession(ctx, sessionID)
-	if err != nil || run == nil {
-		return nil, err
-	}
-	return []api.WorkflowRun{*run}, nil
-}
-
-func (s appWorkflowRunSource) Phases(ctx context.Context, runID string) ([]coordinationrecords.WorkflowPhaseRecord, error) {
-	if s.store == nil || s.resolver == nil || strings.TrimSpace(runID) == "" {
-		return nil, nil
-	}
-	run, err := s.store.Get(ctx, runID)
-	if err != nil || run == nil {
-		return nil, err
-	}
-	manifest, err := s.resolver.ForRun(ctx, run)
-	if err != nil {
-		return nil, err
-	}
-	return projectManifestPhases(run, manifest), nil
-}
-
-func projectManifestPhases(run *api.WorkflowRun, manifest workflowdef.Manifest) []coordinationrecords.WorkflowPhaseRecord {
-	if run == nil || len(manifest.PhaseDefs) == 0 {
-		return nil
-	}
-	out := make([]coordinationrecords.WorkflowPhaseRecord, 0, len(manifest.PhaseDefs))
-	for idx, def := range manifest.PhaseDefs {
-		nextPhase, _ := manifest.NextPhase(def.ID)
-		out = append(out, coordinationrecords.WorkflowPhaseRecord{
-			RunID:                 run.ID,
-			PhaseID:               def.ID,
-			Ordinal:               int64(idx + 1),
-			IsCurrent:             def.ID == run.CurrentPhase,
-			Terminal:              def.Terminal,
-			NextPhase:             nextPhase,
-			HumanApproval:         def.HumanApproval != nil,
-			AdvancesAutomatically: workflowdef.PhaseHostPhaseAdvance(manifest, def.ID),
-		})
-	}
-	return out
 }

@@ -147,6 +147,29 @@ func MapScanStatus(status api.CodeScanStatus) (TaskMapping, error) {
 	}
 }
 
+// MapWorkflowRunStatus is the one mapping from a workflow run to its task row.
+// An unknown status is refused.
+func MapWorkflowRunStatus(status api.WorkflowRunStatus) (TaskMapping, error) {
+	mapped := TaskMapping{State: TaskDone, SubState: string(status)}
+	switch status {
+	case api.WorkflowRunStatusRunning:
+		mapped.State = TaskRunning
+	case api.WorkflowRunStatusPaused, api.WorkflowRunStatusPausedOnChild:
+		mapped.State = TaskWaiting
+	case api.WorkflowRunStatusComplete:
+		mapped.Outcome = OutcomeSucceeded
+	case api.WorkflowRunStatusFailed:
+		mapped.Outcome = OutcomeFailed
+	case api.WorkflowRunStatusCanceled:
+		mapped.Outcome = OutcomeCanceled
+	case api.WorkflowRunStatusInterrupted:
+		mapped.Outcome = OutcomeLost
+	default:
+		return TaskMapping{}, fmt.Errorf("questionledgers: unknown workflow run status %q", status)
+	}
+	return mapped, nil
+}
+
 // MapPromotionState maps worker_jobs.merge_status and the result disposition's
 // change_state to the promotion requirement's (state, reason).
 func MapPromotionState(mergeStatus, changeState string) (RequirementState, string, bool) {

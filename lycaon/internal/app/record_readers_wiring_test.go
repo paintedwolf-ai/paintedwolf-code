@@ -26,8 +26,6 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workflow"
-	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
-	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -35,8 +33,8 @@ import (
 
 // TestAdditiveRecordReaderBindersAndRealHostOwners proves:
 //  1. AddRecordReaderBinder composes sibling readers without replacing them;
-//  2. wireRecordReaders binds Workers, Overlays, Reviews, WorkflowPhases, and
-//     GitWorktree from real host owners (not nil / stubbed nil, nil);
+//  2. wireRecordReaders binds Workers, Overlays, Reviews and GitWorktree from
+//     real host owners (not nil / stubbed nil, nil);
 //  3. DeniedRecordKinds flows from settings.ApprovalStore through profiles and
 //     readerfacts into both prompts.Reader (CanOrient) and boundary.RecordsReach
 //     on assembled SQL, proving authorized vs narrower recipients and keeping
@@ -54,23 +52,11 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 		}
 	})
 
-	manifest := workflowdef.Manifest{
-		ID:      "wf-demo",
-		Version: "1.0.0",
-		Phases:  []string{"plan", "review"},
-		PhaseDefs: []workflowdef.PhaseDef{
-			{ID: "plan", Next: "review", AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto},
-			{ID: "review", Terminal: true, HumanApproval: &workflowdef.HumanApprovalConfig{}},
-		},
-	}
-	reg := workflowdef.NewRegistry(map[string]workflowdef.Manifest{
-		workflowdef.ManifestKey(manifest.ID, manifest.Version): manifest,
-	})
 	run := &api.WorkflowRun{
 		ID:              "run-42",
 		SessionID:       "sess-coord",
-		WorkflowID:      manifest.ID,
-		WorkflowVersion: manifest.Version,
+		WorkflowID:      "wf-demo",
+		WorkflowVersion: "1.0.0",
 		CurrentPhase:    "plan",
 	}
 
@@ -101,7 +87,6 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 			Records: workerrecords.New(sqlDB),
 		},
 		workflows: &workflows.Runtime{
-			Resolver: workflowcatalog.Resolver{Overlay: reg},
 			Store: &runstate.Repository{
 				Runs: stubWorkflowRunRepo{run: run},
 			},
@@ -129,12 +114,12 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 	if _, _, err := readers.Messages(ctx, recordrelations.Request{}); err != nil || !siblingCalled {
 		t.Fatalf("sibling Messages reader failed: called=%v err=%v", siblingCalled, err)
 	}
-	if readers.Workers == nil || readers.ReviewRuns == nil || readers.ReviewAssignments == nil || readers.ReviewSubjects == nil || readers.WorkflowPhases == nil {
-		t.Fatalf("expected real host readers wired: workers=%v reviews=%v phases=%v",
-			readers.Workers != nil, readers.ReviewSubjects != nil, readers.WorkflowPhases != nil)
+	if readers.Workers == nil || readers.ReviewRuns == nil || readers.ReviewAssignments == nil || readers.ReviewSubjects == nil {
+		t.Fatalf("expected real host readers wired: workers=%v reviews=%v",
+			readers.Workers != nil, readers.ReviewSubjects != nil)
 	}
 
-	// 2. Verify real WorkflowPhases (not nil, nil) and Workers through assembled SQL (shell.OpenReader).
+	// 2. Read Workers through assembled SQL (shell.OpenReader).
 	openRecords := func(reach *recordrelations.Reach) *shell.Reader {
 		t.Helper()
 		sessConn, err := shell.OpenReader(ctx, shell.Invocation{
@@ -147,20 +132,6 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = sessConn.Close() })
 		return sessConn
-	}
-
-	phaseConn := openRecords(nil)
-	cur, err := phaseConn.Execute(`SELECT COUNT(*), MIN(phase_id) FROM workflow_phases WHERE run_id = 'run-42'`, shell.Parameters{})
-	if err != nil {
-		t.Fatalf("query workflow_phases: %v", err)
-	}
-	phaseRow, err := cur.Next()
-	_ = cur.Close()
-	if err != nil || len(phaseRow) != 2 {
-		t.Fatalf("fetch workflow_phases: row=%v err=%v", phaseRow, err)
-	}
-	if phaseRow[0] != int64(2) || phaseRow[1] != "plan" {
-		t.Fatalf("workflow_phases = (%v, %v), want (2, plan)", phaseRow[0], phaseRow[1])
 	}
 
 	// 3. Real DeniedRecordKinds supplier from settings.ApprovalStore → profiles.Service → readerfacts.Derive → prompts.Reader + boundary.RecordsReach.
@@ -327,11 +298,4 @@ type stubWorkflowRunRepo struct {
 
 func (s stubWorkflowRunRepo) ActiveBySession(_ context.Context, _ string) (*api.WorkflowRun, error) {
 	return s.run, nil
-}
-
-func (s stubWorkflowRunRepo) Get(_ context.Context, id string) (*api.WorkflowRun, error) {
-	if s.run != nil && s.run.ID == id {
-		return s.run, nil
-	}
-	return nil, nil
 }

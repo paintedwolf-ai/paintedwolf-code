@@ -42,6 +42,16 @@ func (s *Runs) ActiveStateBySession(ctx context.Context, sessionID string) (*api
 	return activeState(ctx, s.transactions.queries, sessionID)
 }
 
+// SessionRunsInTx reads every run of a session as tx sees them, newest first.
+func SessionRunsInTx(ctx context.Context, tx *sql.Tx, sessionID string) ([]api.WorkflowRun, error) {
+	const everyRun = -1
+	rows, err := db.New(tx).ListWorkflowRunsBySession(ctx, db.ListWorkflowRunsBySessionParams{SessionID: sessionID, Limit: everyRun})
+	if err != nil {
+		return nil, err
+	}
+	return workflowRunsFromRows(rows)
+}
+
 // ActiveStateInTx reads a session's active run and its vars as tx sees them.
 func ActiveStateInTx(ctx context.Context, tx *sql.Tx, sessionID string) (*api.WorkflowRun, map[string]any, error) {
 	return activeState(ctx, db.New(tx), sessionID)
