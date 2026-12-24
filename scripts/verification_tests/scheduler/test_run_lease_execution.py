@@ -484,7 +484,7 @@ class PruneExecution(unittest.TestCase):
 
             def fake(folder):
                 # Looked at first, emptied second.
-                if os.path.samestat(os.fstat(folder), held) and next(visits) == 2:
+                if os.path.samestat(os.stat(folder), held) and next(visits) == 2:
                     moved.rename(Path(outside) / "elsewhere")
                 return scandir(folder)
 
