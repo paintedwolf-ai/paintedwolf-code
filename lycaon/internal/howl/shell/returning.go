@@ -17,7 +17,8 @@ func (s *workspaceStore) query(ctx context.Context, p *admit.Plan, records *reco
 	if !p.HasRequestWrites() || !ok {
 		return s.c.QueryContext(ctx, p.SQL, arguments...)
 	}
-	if _, err := s.c.ExecContext(ctx, returning.Insert, arguments...); err != nil {
+	inserted, listed := returning.Arguments(arguments)
+	if _, err := s.c.ExecContext(ctx, returning.Insert, inserted...); err != nil {
 		return nil, err
 	}
 	text := returning.Read(records.StatementInserts())
@@ -32,5 +33,5 @@ func (s *workspaceStore) query(ctx context.Context, p *admit.Plan, records *reco
 	if err := sqlconn.Authorize(s.c, read.Check); err != nil {
 		return nil, err
 	}
-	return s.c.QueryContext(ctx, text, arguments[returning.Anonymous:]...)
+	return s.c.QueryContext(ctx, text, listed...)
 }

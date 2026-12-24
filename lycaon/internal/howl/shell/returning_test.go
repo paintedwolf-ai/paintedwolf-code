@@ -30,6 +30,7 @@ func TestReturningReadsTheRowsTheInsertMade(t *testing.T) {
 		{name: "no rows", insert: insert + "(summary, body) SELECT 's', 'b' WHERE 0", list: "finding_id"},
 		{name: "an alias", insert: insert + " AS f(summary, body) VALUES ('s', 'b')", list: "shared_findings.finding_id", rows: 1},
 		{name: "values on both sides", insert: insert + "(summary, body) VALUES (?, ?)", list: "finding_id, ?", params: []any{"s", "b", "after"}, rows: 1},
+		{name: "only in the list", insert: insert + "(summary, body) VALUES ('s', 'b')", list: "finding_id, ?", params: []any{"after"}, rows: 1},
 	} {
 		for _, transaction := range []bool{false, true} {
 			if c.list == "*" && !transaction {
@@ -48,8 +49,8 @@ func TestReturningReadsTheRowsTheInsertMade(t *testing.T) {
 				got, err := executeAll(conn, c.insert+" RETURNING "+c.list, c.params...)
 				testutil.FailErr(t, c.insert, err)
 				var after []any
-				if len(c.params) > 2 {
-					after = c.params[2:]
+				if n := strings.Count(c.insert, "?"); len(c.params) > n {
+					after = c.params[n:]
 				}
 				want, err := executeAll(conn, "SELECT "+c.list+" FROM shared_findings WHERE summary <> 'earlier' ORDER BY rowid", after...)
 				testutil.FailErr(t, "read back", err)
