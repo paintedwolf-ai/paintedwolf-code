@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -53,8 +54,14 @@ func TestWorkflowReleasePreservesPendingOwners(t *testing.T) {
 	h.loop.Turns.WaitForAsyncTurns(ctx)
 	mu.Lock()
 	defer mu.Unlock()
-	if len(seen) != 3 || seen[anchor.PhaseAdvanced] != 1 || seen[anchor.LoopWake] != 1 || seen[anchor.WorkerTaskFinished] != 1 || l.HasPendingLoopWakes(id) {
+	if seen[anchor.PhaseAdvanced] != 1 || seen[anchor.LoopWake] != 1 || seen[anchor.WorkerTaskFinished] > 1 || l.HasPendingLoopWakes(id) {
 		t.Fatalf("delivered = %v, pending = %t", seen, l.HasPendingLoopWakes(id))
+	}
+	// The first of these turns shows the finished job, whichever wake started it.
+	left, err := deps.OwedResults(ctx, id)
+	testutil.FailErr(t, "read owed results", err)
+	if len(left) != 0 {
+		t.Fatalf("still owed after the released turns: %v", left)
 	}
 }
 
