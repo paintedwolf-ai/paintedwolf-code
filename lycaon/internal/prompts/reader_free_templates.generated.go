@@ -21,6 +21,7 @@ var readerFreeTemplates = map[string]readerfactspec.ReaderFreeKind{
 	"scan-guidance-ephemeral":           readerfactspec.ReaderFreeKind("structural_inject"),
 	"source-nav/area":                   readerfactspec.ReaderFreeKind("structural_guidance"),
 	"source-nav/read":                   readerfactspec.ReaderFreeKind("structural_guidance"),
+	"source-nav/write":                  readerfactspec.ReaderFreeKind("structural_guidance"),
 	"survey/grep-empty-structural":      readerfactspec.ReaderFreeKind("structural_guidance"),
 	"survey/grep-empty-text":            readerfactspec.ReaderFreeKind("structural_guidance"),
 	"survey/grep-scope-dense":           readerfactspec.ReaderFreeKind("structural_guidance"),
