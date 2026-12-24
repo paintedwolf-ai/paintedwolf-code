@@ -136,7 +136,7 @@ describe("worker investigations", () => {
     });
     render(() => <InvestigationActions pending={pending} client={client} projectId="p" sessionId="s" rootId="r" name="src.db" generation={3} />);
     flush();
-    return pending.for(client);
+    return () => pending.resume(client, JSON.stringify(["p", "s", "r"])) !== undefined;
   }
 
   async function copy() {
@@ -150,11 +150,11 @@ describe("worker investigations", () => {
 
   it.each(answers)("after $answer to a copy, keeps the choice exactly when nothing was saved", async ({ error, settled }) => {
     const sent: InvestigationTransfer[] = [];
-    const pending = mount(async (request) => { sent.push(request); throw error; });
+    const kept = mount(async (request) => { sent.push(request); throw error; });
     await copy();
     await vi.waitFor(() => expect(screen.getByRole("status").textContent).not.toBe(""));
     if (error instanceof LycaonApiError && error.message) expect(screen.getByRole("status").textContent).toContain(error.message);
-    expect(pending.size).toBe(settled ? 0 : 1);
+    expect(kept()).toBe(!settled);
     expect(screen.getByRole("textbox").hasAttribute("disabled")).toBe(!settled);
     fireEvent.click(screen.getByRole("button", { name: settled ? "Create table" : "Check copy receipt" }));
     await vi.waitFor(() => expect(sent).toHaveLength(2));
@@ -164,13 +164,13 @@ describe("worker investigations", () => {
 
   it.each(answers)("after $answer to a receipt check, forgets the copy only when it is settled", async ({ error, checkSettled }) => {
     let calls = 0;
-    const pending = mount(async () => { throw calls++ ? error : new Error("reply lost"); });
+    const kept = mount(async () => { throw calls++ ? error : new Error("reply lost"); });
     await copy();
     const check = await screen.findByRole("button", { name: "Check copy receipt" });
     await vi.waitFor(() => expect(check.hasAttribute("disabled")).toBe(false));
     fireEvent.click(check);
     await vi.waitFor(() => expect(calls).toBe(2));
     await vi.waitFor(() => expect(screen.getByRole("textbox").hasAttribute("disabled")).toBe(!checkSettled));
-    expect(pending.size).toBe(checkSettled ? 0 : 1);
+    expect(kept()).toBe(!checkSettled);
   });
 });
