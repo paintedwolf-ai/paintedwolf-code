@@ -31,17 +31,22 @@ type metaRootTransaction struct {
 	LockHash    string `json:"lock_hash"`
 	Published   bool   `json:"published"`
 
+	PreviousDesiredHash string `json:"previous_desired_hash"`
+	PreviousLockHash    string `json:"previous_lock_hash"`
+
 	bound bool
 }
 
-func (t *metaRootTransaction) bind(desiredPath, lockPath string, desired, lock []byte) error {
+func (t *metaRootTransaction) bind(desired, lock StateWrite) error {
 	if t == nil {
 		return nil
 	}
-	t.DesiredPath = desiredPath
-	t.LockPath = lockPath
-	t.DesiredHash = contentHash(desired)
-	t.LockHash = contentHash(lock)
+	t.DesiredPath = desired.Path
+	t.LockPath = lock.Path
+	t.DesiredHash = contentHash(desired.Next)
+	t.LockHash = contentHash(lock.Next)
+	t.PreviousDesiredHash = contentHash(desired.Previous)
+	t.PreviousLockHash = contentHash(lock.Previous)
 	if err := t.writeMarker(); err != nil {
 		return err
 	}
@@ -263,7 +268,10 @@ func (t metaRootTransaction) statePublished() (bool, error) {
 		}
 		lock = nil
 	}
-	return contentHash(desired) == t.DesiredHash && contentHash(lock) == t.LockHash, nil
+	return StatePublished(
+		StateChange{Previous: t.PreviousDesiredHash, Next: t.DesiredHash, Current: contentHash(desired)},
+		StateChange{Previous: t.PreviousLockHash, Next: t.LockHash, Current: contentHash(lock)},
+	), nil
 }
 
 func contentHash(data []byte) string {

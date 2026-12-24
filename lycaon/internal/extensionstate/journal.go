@@ -1,7 +1,6 @@
 package extensionstate
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -133,19 +132,15 @@ func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publi
 		return err
 	}
 	defer release()
-	published, err := filesMatch(op)
+	published, err := statePublished(op)
 	if err != nil {
 		return err
 	}
 	if row.Status == journalPrepared && !published {
-		// Restore the recorded source state.
-		desiredErr := restoreStateFile(op.DesiredPath, stateFile{Bytes: op.PrevDesired, Missing: op.PrevDesiredGone})
-		var lockErr error
 		if strings.TrimSpace(op.LockPath) != "" {
-			lockErr = restoreStateFile(op.LockPath, stateFile{Bytes: op.PrevLock, Missing: op.PrevLockGone})
-		}
-		if err := errors.Join(desiredErr, lockErr); err != nil {
-			return err
+			if err := undoStateFile(op.LockPath, op.NextLock, stateFile{Bytes: op.PrevLock, Missing: op.PrevLockGone}); err != nil {
+				return err
+			}
 		}
 		return j.Finish(ctx, row.ID)
 	}
@@ -164,8 +159,8 @@ func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publi
 	return nil
 }
 
-// filesMatch reports whether both state files hold the staged replacements.
-func filesMatch(op Operation) (bool, error) {
+// statePublished reports whether the operation got past its last write.
+func statePublished(op Operation) (bool, error) {
 	desired, err := readCommitted(op.DesiredPath)
 	if err != nil {
 		return false, err
@@ -177,7 +172,10 @@ func filesMatch(op Operation) (bool, error) {
 			return false, err
 		}
 	}
-	return bytes.Equal(desired, op.NextDesired) && bytes.Equal(lock, op.NextLock), nil
+	return extpacks.StatePublished(
+		extpacks.NewStateChange(op.PrevDesired, op.NextDesired, desired),
+		extpacks.NewStateChange(op.PrevLock, op.NextLock, lock),
+	), nil
 }
 
 func readCommitted(path string) ([]byte, error) {

@@ -65,11 +65,11 @@ func (p *PackagePlan) Apply(desired DesiredState, lock LockFile) (DesiredState, 
 }
 
 // BindCacheRoots records the state bytes that make a prepared cache root live.
-func (p *PackagePlan) BindCacheRoots(desiredPath, lockPath string, desired, lock []byte) error {
+func (p *PackagePlan) BindCacheRoots(desired, lock StateWrite) error {
 	if p == nil || p.cacheRoot == nil {
 		return nil
 	}
-	return p.cacheRoot.bind(desiredPath, lockPath, desired, lock)
+	return p.cacheRoot.bind(desired, lock)
 }
 
 // PublishCacheRoots atomically promotes prepared cache roots before state.

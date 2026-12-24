@@ -27,7 +27,10 @@ func prepareMetaTransactionFixture(t *testing.T, previous bool) (*metaRootTransa
 	testutil.FailErr(t, "prepare transaction", err)
 	desiredPath := filepath.Join(t.TempDir(), "extensions.yaml")
 	lockPath := filepath.Join(filepath.Dir(desiredPath), "extensions.lock.yaml")
-	testutil.FailErr(t, "bind transaction", transaction.bind(desiredPath, lockPath, []byte("next desired\n"), []byte("next lock\n")))
+	testutil.FailErr(t, "bind transaction", transaction.bind(
+		StateWrite{Path: desiredPath, Next: []byte("next desired\n")},
+		StateWrite{Path: lockPath, Next: []byte("next lock\n")},
+	))
 	return transaction, target, desiredPath, lockPath
 }
 
@@ -60,6 +63,20 @@ func TestRecoverMetaPackTransactionFinalizesSelectingState(t *testing.T) {
 	}
 	if _, err := os.Stat(transaction.Directory); !os.IsNotExist(err) {
 		t.Fatalf("transaction directory survives finalize: %v", err)
+	}
+}
+
+func TestRecoverMetaPackTransactionKeepsTheRootOfAStateEditedSince(t *testing.T) {
+	transaction, target, desiredPath, lockPath := prepareMetaTransactionFixture(t, true)
+	testutil.FailErr(t, "publish transaction", transaction.publish(t.Context()))
+	testutil.FailErr(t, "write lock", os.WriteFile(lockPath, []byte("next lock\n"), 0o600))
+	testutil.FailErr(t, "edit desired by hand", os.WriteFile(desiredPath, []byte("next desired\n# mine\n"), 0o600))
+	testutil.FailErr(t, "recover transactions", RecoverMetaPackTransactions(t.Context()))
+
+	data, err := os.ReadFile(filepath.Join(target, MetaPackFileName))
+	testutil.FailErr(t, "read selected meta", err)
+	if string(data) == "previous\n" {
+		t.Fatal("an edit of the desired state rolled the installed suite back")
 	}
 }
 
