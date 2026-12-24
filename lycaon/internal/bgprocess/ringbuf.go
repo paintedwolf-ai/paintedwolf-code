@@ -45,6 +45,8 @@ type RingBuffer struct {
 	lastWrite *time.Duration
 	// partial holds the incomplete last character of each writer.
 	partial map[outputWriter]string
+	// closed means the writers have ended.
+	closed bool
 }
 
 type outputWriter struct {
@@ -83,9 +85,9 @@ func (b *RingBuffer) AppendWithOrigin(stream string, p []byte, hostOrigin bool) 
 	return start
 }
 
-// Flush records the characters still held when their writers have ended, and
-// reports whether there were any.
-func (b *RingBuffer) Flush() bool {
+// Close records the characters still held once the writers have ended, and
+// reports whether there were any. Nothing is written after it.
+func (b *RingBuffer) Close() bool {
 	b.sequence.mu.Lock()
 	defer b.sequence.mu.Unlock()
 	b.mu.Lock()
@@ -97,6 +99,7 @@ func (b *RingBuffer) Flush() bool {
 		b.appendLocked(writer, b.partial[writer])
 	}
 	clear(b.partial)
+	b.closed = true
 	return b.nextCursor > before
 }
 
@@ -149,10 +152,31 @@ func (b *RingBuffer) Head() int64 {
 	return b.chunks[0].Cursor
 }
 
+func (b *RingBuffer) isClosed() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.closed
+}
+
 func (b *RingBuffer) lastEvicted() uint64 {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.evicted
+}
+
+// unfinished counts the bytes held of incomplete characters, or none when more
+// was recorded after next.
+func (b *RingBuffer) unfinished(next int64) int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.nextCursor != next {
+		return 0
+	}
+	held := 0
+	for _, text := range b.partial {
+		held += len(text)
+	}
+	return int64(held)
 }
 
 // Overflowing reports whether the next append will evict retained bytes.
