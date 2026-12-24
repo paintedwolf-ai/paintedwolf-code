@@ -51,7 +51,10 @@ func TestStockRecordRepairsFollowFrozenRequest(t *testing.T) {
 				gc.Anchor = rule.Anchor
 				gc.Reach = reader.reach
 				gc.ObserveToolCall("read", nil)
-				gc.ObservationData = map[string]any{"path": "src/file.go", "missing_summary_count": int64(0)}
+				gc.ObservationData = map[string]any{
+					"path": "src/file.go", "missing_summary_count": int64(0),
+					"refused_connect_ports": []string{"5432"},
+				}
 				gc.PutRejectData(rule.ID, gc.ObservationData)
 				result := oar.ResolveNextSteps(toolreach.WithRequest(t.Context(), reader.reach), rule, gc)
 				contractcheck.FailErr(t, "resolve stock repair", result.Err)
