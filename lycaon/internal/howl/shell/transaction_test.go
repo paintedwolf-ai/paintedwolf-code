@@ -25,8 +25,6 @@ func stopAt(h *testHost, n int, stop func()) (reached func() bool) {
 	return func() bool { h.step = nil; return steps >= n }
 }
 
-func outlastStatement() { time.Sleep(sqlconn.StatementDeadline + time.Second) }
-
 // aliveOnce is a context that ends right after it was first asked.
 type aliveOnce struct {
 	context.Context
@@ -158,7 +156,7 @@ func TestReaderKeepsItsTransactionAtEveryStep(t *testing.T) {
 						}
 						return err
 					}
-					reached := stopAt(h, n, outlastStatement)
+					reached := stopAt(h, n, func() { time.Sleep(sqlconn.StatementDeadline + time.Second) })
 					open := false
 					for _, s := range script {
 						if err := read(s); err != nil {
@@ -214,7 +212,7 @@ func TestStoppedWriteReportsWhatItSaved(t *testing.T) {
 					failed := 0
 					for n := 1; ; n++ {
 						ctx, cancel := context.WithCancel(t.Context())
-						stop := outlastStatement
+						stop := func() { time.Sleep(sqlconn.StatementDeadline + time.Second) }
 						if by == "caller" {
 							stop = cancel
 						}
