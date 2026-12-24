@@ -1,6 +1,7 @@
 package mutation
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -8,36 +9,51 @@ import (
 
 // mutationPathTargets records the exact operands the mutation owners bind as
 // files. Member names, modes, templates and replacement text are not paths.
-func mutationPathTargets(argv commandprogram.BoundArgv) []commandprogram.PathTarget {
+// isFolder reports whether an operand names an existing folder; a copied or
+// moved folder arrives as one.
+func mutationPathTargets(argv commandprogram.BoundArgv, isFolder func(string) bool) []commandprogram.PathTarget {
 	targets := []commandprogram.PathTarget{}
-	add := func(path string, write bool) {
+	target := func(path string, write, folder bool) {
 		if path != "" && path != "-" {
-			targets = append(targets, commandprogram.PathTarget{Path: path, Write: write})
+			targets = append(targets, commandprogram.PathTarget{Path: path, Write: write, Folder: folder})
 		}
 	}
-	option := func(key string, write bool) {
+	add := func(path string, write bool) { target(path, write, false) }
+	each := func(key string, visit func(string)) {
 		for _, item := range argv.Items {
 			if item.Option != nil && item.Option.Key == key {
 				for _, value := range item.Option.Values {
-					add(value.Value, write)
+					visit(value.Value)
 				}
 			}
 		}
 	}
+	option := func(key string, write bool) {
+		each(key, func(path string) { add(path, write) })
+	}
+	folderOption := func(key string, write bool) {
+		each(key, func(path string) { target(path, write, true) })
+	}
 	flag := func(key string) bool { _, ok := argv.Last(key); return ok }
 	operands := argv.Operands().Values()
 	switch argv.Command {
-	case "rm", "rmdir", "mkdir", "tee":
+	case "rm", "tee":
 		for _, path := range operands {
 			add(path, true)
 		}
-	case "mv":
+	case "mkdir", "rmdir":
 		for _, path := range operands {
-			add(path, true)
+			target(path, true, true)
 		}
-	case "cp":
+	case "mv", "cp":
+		last := len(operands) - 1
+		movesFolder := argv.Command == "mv" || flag("-r") || flag("-a")
 		for i, path := range operands {
-			add(path, i == len(operands)-1)
+			if i < last {
+				add(path, argv.Command == "mv")
+				continue
+			}
+			target(path, true, movesFolder && slices.ContainsFunc(operands[:last], isFolder))
 		}
 	case "chmod", "chown":
 		for _, path := range operands[min(1, len(operands)):] {
@@ -51,7 +67,7 @@ func mutationPathTargets(argv commandprogram.BoundArgv) []commandprogram.PathTar
 	case "mktemp":
 		// The template is a name beneath the session scratch directory.
 	case "tar":
-		option("-C", flag("-x"))
+		folderOption("-C", flag("-x"))
 		option("-f", flag("-c"))
 		option("-T", false)
 		option("-X", false)
@@ -96,7 +112,7 @@ func mutationPathTargets(argv commandprogram.BoundArgv) []commandprogram.PathTar
 		if len(operands) > 0 {
 			add(operands[0], false)
 		}
-		option("-d", true)
+		folderOption("-d", true)
 	case "gzip", "gunzip", "zcat":
 		stream := argv.Command == "zcat" || flag("-c") || flag("-t") || flag("-l")
 		for _, path := range operands {

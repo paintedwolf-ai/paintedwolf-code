@@ -13,7 +13,9 @@ import (
 
 // GrantedPathOffers builds the duration ladder for a filesystem crossing via
 // hitl.PathAccessPlan. One option per duration is returned, each carrying an
-// authority template bound to the subject's access (D9).
+// authority template bound to the subject's access (D9). The host performs the
+// operation itself, so an offer creates nothing: an entry made ahead of it
+// would be what the operation finds in its way.
 func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decision *gate.Decision, _ *sensitivepath.Catalog) []hitl.ApprovalGrantOffer {
 	if decision == nil {
 		return nil
@@ -35,15 +37,7 @@ func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decis
 	if !ok {
 		return nil
 	}
-	var creations []hitl.ApprovedWriteRootCreation
-	if len(subject.Create) > 0 {
-		var err error
-		if creations, err = hitl.ApprovedCreationsForSubject(subject); err != nil {
-			return nil
-		}
-	}
-	plan, err := hitl.PathAccessPlan([]pathgrant.Subject{subject}, action,
-		hitl.WithPathDecision(decision), hitl.WithPathCreations(subject.Path, creations))
+	plan, err := hitl.PathAccessPlan([]pathgrant.Subject{subject}, action, hitl.WithPathDecision(decision))
 	if err != nil {
 		return nil
 	}

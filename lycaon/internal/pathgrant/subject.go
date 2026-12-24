@@ -74,13 +74,11 @@ type SubjectRequest struct {
 	Kind   InputKind
 	Path   string
 	Access Access
-	// Tool names the native file tool for InputFileTool (e.g. "mkdir", "list_dir").
-	Tool string
 	// Exists is an optional pre-probed existence fact for InputFileTool.
 	// When non-nil and false, an absent target is not probed as an existing directory.
 	Exists *bool
-	// Folder is true when the structured operation explicitly targets a folder
-	// (e.g. a directory-typed boundary refusal).
+	// Folder is true when the operation makes or fills a folder at Path, as its
+	// owner declares, or a refusal names a directory.
 	Folder bool
 }
 
@@ -137,7 +135,7 @@ func BuildSubject(req SubjectRequest) (Subject, error) {
 	case InputOutputRedirect, InputInputRedirect:
 		folder = false
 	case InputFileTool:
-		folder = req.Folder || isFolderFileTool(req.Tool, canonical, req.Exists)
+		folder = req.Folder || (req.Exists == nil || *req.Exists) && isExistingDirectory(canonical)
 	case InputCapabilityRequest, InputBoundaryRefusal:
 		folder = req.Folder || hasTrailingSeparator(raw) || isExistingDirectory(canonical)
 	default:
@@ -210,13 +208,13 @@ func InputRedirectSubject(target string) (Subject, error) {
 }
 
 // FileToolSubject builds a Subject for a native file tool read or write.
-// Folder is decided from tool identity (mkdir, list_dir) or existing directory status.
-func FileToolSubject(tool, path string, access Access, exists *bool) (Subject, error) {
+// folder is the operation's own statement; an existing directory is a folder too.
+func FileToolSubject(path string, access Access, folder bool, exists *bool) (Subject, error) {
 	return BuildSubject(SubjectRequest{
 		Kind:   InputFileTool,
-		Tool:   tool,
 		Path:   path,
 		Access: access,
+		Folder: folder,
 		Exists: exists,
 	})
 }
@@ -297,17 +295,6 @@ func hasTrailingSeparator(raw string) bool {
 		return false
 	}
 	return strings.HasSuffix(raw, "/") || strings.HasSuffix(raw, string(filepath.Separator))
-}
-
-func isFolderFileTool(tool, canonical string, exists *bool) bool {
-	switch strings.TrimSpace(tool) {
-	case "mkdir", "list_dir":
-		return true
-	}
-	if exists != nil && !*exists {
-		return false
-	}
-	return isExistingDirectory(canonical)
 }
 
 func isExistingDirectory(canonical string) bool {

@@ -6,6 +6,7 @@ import (
 	"maps"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -188,12 +189,12 @@ func nativePathTargetsFromArgs(tool string, args map[string]any, native *toolcon
 	targets := []hitl.NativePathTarget{}
 	for _, path := range paths.Reads {
 		if path != "" {
-			targets = append(targets, hitl.NativePathTarget{Path: path})
+			targets = append(targets, hitl.NativePathTarget{Path: path, Folder: slices.Contains(paths.Folders, path)})
 		}
 	}
 	for _, path := range paths.Writes {
 		if path != "" {
-			targets = append(targets, hitl.NativePathTarget{Path: path, Write: true})
+			targets = append(targets, hitl.NativePathTarget{Path: path, Write: true, Folder: slices.Contains(paths.Folders, path)})
 		}
 	}
 	return targets
@@ -335,7 +336,7 @@ func capturePathTargets(args map[string]any) []hitl.NativePathTarget {
 		targets = append(targets, hitl.NativePathTarget{Path: file})
 	}
 	if dir, _ := args["download_dir"].(string); strings.TrimSpace(dir) != "" {
-		targets = append(targets, hitl.NativePathTarget{Path: strings.TrimSpace(dir), Write: true})
+		targets = append(targets, hitl.NativePathTarget{Path: strings.TrimSpace(dir), Write: true, Folder: true})
 	}
 	return targets
 }

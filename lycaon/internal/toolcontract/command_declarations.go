@@ -88,12 +88,13 @@ const (
 // OperationMode is an owner's finer selection within one effect mode, with
 // the facts its path review and worktree capture read.
 type OperationMode struct {
-	Mode           string          `json:"mode"`
-	When           []ModeCondition `json:"when,omitempty"`
-	ReadOnly       bool            `json:"read_only,omitempty"`
-	ReadsWorktree  *bool           `json:"reads_worktree,omitempty"`
-	WritesOperand  *int            `json:"writes_operand,omitempty"`
-	WritesPathspec bool            `json:"writes_pathspec,omitempty"`
+	Mode          string          `json:"mode"`
+	When          []ModeCondition `json:"when,omitempty"`
+	ReadOnly      bool            `json:"read_only,omitempty"`
+	ReadsWorktree *bool           `json:"reads_worktree,omitempty"`
+	// WritesOperand is the index of the folder the form makes or removes.
+	WritesOperand  *int `json:"writes_operand,omitempty"`
+	WritesPathspec bool `json:"writes_pathspec,omitempty"`
 }
 
 // ChildCommand declares where a dispatching utility's child command line is.

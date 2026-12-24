@@ -14,6 +14,17 @@ import (
 // pwd prints, PWD holds and an external process starts in.
 func (p *ProgramPaths) Directory() string { return filepath.Clean(p.cwd.Resolved.Abs) }
 
+// IsFolder reports whether operand names an existing folder from the working
+// directory. It reads no contents and grants nothing.
+func (p *ProgramPaths) IsFolder(operand string) bool {
+	path := p.rootAddress(operand)
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(p.Directory(), path)
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
 // PreviousDirectory is OLDPWD: the directory the last successful cd left.
 func (p *ProgramPaths) PreviousDirectory() (string, bool) {
 	if !p.hasPrevious {

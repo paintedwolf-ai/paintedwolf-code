@@ -603,10 +603,16 @@ func SelectedFileSubject(action ProposedAction, target gate.FileTarget) (pathgra
 	default:
 		return pathgrant.Subject{}, false
 	}
+	folder := false
 	if action.Invocation.NativePathTargets != nil {
-		if !slices.ContainsFunc(action.Invocation.NativePathTargets, func(operand NativePathTarget) bool {
-			return strings.TrimSpace(operand.Path) == target.Path && operand.Write == (access == pathgrant.AccessWrite)
-		}) {
+		found := false
+		for _, operand := range action.Invocation.NativePathTargets {
+			if strings.TrimSpace(operand.Path) == target.Path && operand.Write == (access == pathgrant.AccessWrite) {
+				found = true
+				folder = folder || operand.Folder
+			}
+		}
+		if !found {
 			return pathgrant.Subject{}, false
 		}
 	} else if !slices.ContainsFunc(action.Invocation.Files, func(path string) bool {
@@ -614,6 +620,6 @@ func SelectedFileSubject(action ProposedAction, target gate.FileTarget) (pathgra
 	}) {
 		return pathgrant.Subject{}, false
 	}
-	subject, err := pathgrant.FileToolSubject(action.Invocation.Tool, target.Path, access, target.Exists)
+	subject, err := pathgrant.FileToolSubject(target.Path, access, folder, target.Exists)
 	return subject, err == nil
 }
