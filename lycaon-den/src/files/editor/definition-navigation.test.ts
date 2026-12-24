@@ -61,6 +61,7 @@ describe("definition navigation request lifetime", () => {
     const subject = navigation(request);
     try {
       const first = subject.runGoToDefinition();
+      await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
       const second = subject.runGoToDefinition();
       later.resolve({ candidates: [candidate("new.ts")], truncated: false });
       await second;
