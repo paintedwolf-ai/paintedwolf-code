@@ -32,7 +32,7 @@ func TestAStoppedSessionWaitsAgainOnceItIsAskedToGoOn(t *testing.T) {
 		}, true},
 		"a host message": {promptinput.Input{
 			TurnKind: turnkind.HostSignal, Text: "A command finished.",
-			HostSignal: &promptinput.HostSignal{ID: "signal-1", Kind: api.MessageKindProgressUpdate},
+			HostSignal: &promptinput.HostSignal{ID: "loop_wake", Kind: api.MessageKindHostLoopWake},
 		}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
