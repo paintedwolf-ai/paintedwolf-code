@@ -5,8 +5,8 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/toolreach"
 )
 
