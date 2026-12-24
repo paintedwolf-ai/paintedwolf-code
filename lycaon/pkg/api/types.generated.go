@@ -5308,12 +5308,12 @@ type GitPullDiverged struct {
 
 // GitPullResult A pull and the checkout after it. With diverged or conflicts, the checkout is as it was before the pull.
 type GitPullResult struct {
-	RepoID     string          `json:"repo_id"`
-	WorktreeID string          `json:"worktree_id,omitempty"`
-	HeadSHA    string          `json:"head_sha,omitempty"`
-	Revision   uint64          `json:"revision"`
-	Refreshing bool            `json:"refreshing"`
-	Diverged   GitPullDiverged `json:"diverged,omitempty"`
+	RepoID     string           `json:"repo_id"`
+	WorktreeID string           `json:"worktree_id,omitempty"`
+	HeadSHA    string           `json:"head_sha,omitempty"`
+	Revision   uint64           `json:"revision"`
+	Refreshing bool             `json:"refreshing"`
+	Diverged   *GitPullDiverged `json:"diverged,omitempty"`
 	// Repo-toplevel-relative paths that conflicted.
 	Conflicts []string `json:"conflicts,omitempty"`
 }

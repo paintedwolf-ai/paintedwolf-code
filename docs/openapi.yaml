@@ -26131,6 +26131,7 @@ components:
         refreshing:
           type: boolean
         diverged:
+          x-go-pointer: true
           $ref: '#/components/schemas/GitPullDiverged'
         conflicts:
           type: array
