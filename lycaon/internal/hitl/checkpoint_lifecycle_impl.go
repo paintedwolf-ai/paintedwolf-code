@@ -146,6 +146,9 @@ func (m *Checkpoints) expirePending(ctx context.Context, checkpointID, reason st
 
 // RequestCheckpoint creates a pending checkpoint and publishes SSE.
 func (m *Checkpoints) RequestCheckpoint(ctx context.Context, req CheckpointRequest) (*CheckpointResponse, error) {
+	if err := MayAsk(ctx); err != nil {
+		return nil, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

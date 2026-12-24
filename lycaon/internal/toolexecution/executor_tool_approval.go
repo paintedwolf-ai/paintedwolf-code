@@ -151,6 +151,9 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 			return &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected}, nil
 		}
 	}
+	if err := hitl.MayAsk(ctx); err != nil {
+		return nil, err
+	}
 	if final, joined, err := e.joinCoalescedCard(ctx, in, chat, grantKey, toolCallID); joined || err != nil {
 		return final, err
 	}
