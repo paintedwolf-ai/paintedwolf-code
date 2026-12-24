@@ -125,8 +125,8 @@ func (w settlementWork) makeChange(ctx context.Context, execution string, positi
 		next.published = &made.Published[0]
 		next.expect(landing.Target(committed))
 	}
-	var unsaved *pythondocuments.UnsavedEditError
-	if errors.As(err, &unsaved) {
+	var held *pythondocuments.UnsavedEditError
+	if errors.As(err, &held) {
 		next.published = nil
 	}
 	if err != nil {
