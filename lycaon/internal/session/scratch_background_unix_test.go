@@ -50,7 +50,7 @@ func TestReclaimMigratedScratchWaitsForBackgroundJob(t *testing.T) {
 		t.Fatal("the real background job was not running")
 	}
 
-	testutil.FailErr(t, "reclaim with a background job", f.mgr.Runner.Execution.ReclaimScratch(ctx))
+	testutil.FailErr(t, "reclaim with a background job", f.mgr.Runner.Execution.ReclaimScratch(ctx, scratch.WorkFiles))
 	if _, err := os.Stat(filepath.Join(moved, "note")); err != nil {
 		t.Fatalf("live background scratch was reclaimed: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestReclaimMigratedScratchWaitsForBackgroundJob(t *testing.T) {
 	if !done {
 		t.Fatal("the background job did not settle")
 	}
-	testutil.FailErr(t, "reclaim settled background scratch", f.mgr.Runner.Execution.ReclaimScratch(ctx))
+	testutil.FailErr(t, "reclaim settled background scratch", f.mgr.Runner.Execution.ReclaimScratch(ctx, scratch.WorkFiles))
 	if _, err := os.Stat(moved); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("idle chat scratch survived: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestFailedScratchMigrationProtectsLegacyAndDestination(t *testing.T) {
 	if err := f.mgr.Chats.Delete(ctx, f.root.ID); !errors.Is(err, scratch.ErrMigrationPending) {
 		t.Fatalf("affected chat deletion = %v", err)
 	}
-	testutil.FailErr(t, "reclaim around failed migration", f.mgr.Runner.Execution.ReclaimScratch(ctx))
+	testutil.FailErr(t, "reclaim around failed migration", f.mgr.Runner.Execution.ReclaimScratch(ctx, scratch.WorkFiles))
 	for _, path := range []string{legacy.Scratch, legacy.Output, destination} {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("failed migration lost %q: %v", path, err)

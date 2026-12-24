@@ -2,7 +2,7 @@
 
 A project is the durable identity and filesystem boundary for a body of work. It may begin as a draft, before a person has chosen a folder, and later gain attached folders without replacing its sessions.
 
-**See also:** [Architecture](architecture.md#core-vocabulary) · [Project overlay](project-overlay.md) · [Session](session.md) · [Tools](tools.md) · [Security](security.md) · [Den session switch](den.md#switching-sessions)
+**See also:** [Architecture](architecture.md#core-vocabulary) · [Project overlay](project-overlay.md) · [Session](session.md) · [Tools](tools.md) · [Chat databases](chat-databases.md) · [Security](security.md) · [Den session switch](den.md#switching-sessions)
 
 ---
 
@@ -55,7 +55,7 @@ A transition could otherwise change a boundary under work that already read it. 
 
 Each root has a stable id, location, label and position; the first is primary, and a session may choose another for unqualified paths. Paths resolve through root identity because the same relative path can exist in several roots. Every root mutation advances a generation, so cached policy, trust and source inventories cannot outlive a changed boundary. Traversal is descriptor-relative and jailed, so a symlink cannot escape the tree.
 
-Each root's label also yields a stored variable name. Den, prompts and structured tool path fields use the label (`@label`); command programs see the folder as an unexported `$name` variable. Changing one folder never renames another's variable.
+Each root's label also yields a stored variable name. Den, prompts and structured tool path fields use the label (`@label`); command programs see the folder as an unexported `$name` variable. Changing one folder never renames another's variable. A folder's [chat databases](chat-databases.md#names-across-folder-changes) follow its id through a rename or promotion.
 
 Attaching and detaching are human-only, because project scope is authority, not agent preference. The draft scratch root is the one root the host creates itself.
 

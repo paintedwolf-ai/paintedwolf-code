@@ -18,6 +18,7 @@ type Progress struct {
 	phase         int
 	pending       []projectsource.DeclarationSearchHit
 	discoveryDone bool
+	live          bool // the inventory ran out of time for this query
 	matches       []Match
 	fileDigests   map[projectsource.DeclarationFileKey]string
 	gaps          []projectsource.DeclarationGap
@@ -128,7 +129,6 @@ func (r *symbolSearchRun) advance(ctx context.Context, query string, limit int, 
 					r.coverage.Gaps = mergeDeclarationGap(r.coverage.Gaps, gap)
 				}
 				r.coverage.Gaps = append(r.coverage.Gaps, state.discoveryGaps...)
-				r.incomplete = r.coverage.Incomplete()
 				return true, nil
 			}
 			match, pattern = projectsource.DeclarationMatchRegexp, hump
@@ -191,14 +191,18 @@ func (r *symbolSearchRun) advance(ctx context.Context, query string, limit int, 
 		r.coverage.Gaps = mergeDeclarationGap(r.coverage.Gaps, projectsource.DeclarationGap{Reason: projectsource.DeclarationTimeBudget})
 	}
 	if state.phase < 2 {
-		reason := projectsource.DeclarationPending
-		if !resume {
-			reason = projectsource.DeclarationSymbolBudget
-		}
-		r.coverage.Gaps = mergeDeclarationGap(r.coverage.Gaps, projectsource.DeclarationGap{Reason: reason})
+		r.coverage.Gaps = mergeDeclarationGap(r.coverage.Gaps, unfinishedGap(resume))
 	}
-	r.incomplete = r.coverage.Incomplete()
 	return false, nil
+}
+
+// unfinishedGap is the gap left when time ran out: pending when another request
+// can resume the search, otherwise a spent budget.
+func unfinishedGap(resume bool) projectsource.DeclarationGap {
+	if resume {
+		return projectsource.DeclarationGap{Reason: projectsource.DeclarationPending}
+	}
+	return projectsource.DeclarationGap{Reason: projectsource.DeclarationSymbolBudget}
 }
 
 func (r *symbolSearchRun) discoveryRoots() []projectsource.DeclarationSearchRoot {

@@ -13,6 +13,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -20,7 +21,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/db/migrations"
-	"github.com/lycaon/lycaon/internal/editoroutbox"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/localdata"
@@ -233,11 +233,9 @@ func writeRecoveryCopy(ctx context.Context, opts StageOpts, recoveryDir string, 
 		return fmt.Errorf("backup: create recovery dir: %w", err)
 	}
 
-	for _, dir := range replaceRelDirs {
-		if dir == editoroutbox.Directory() {
-			if err := captureEditorOutbox(ctx, opts.ConfigDir, recoveryDir, nil); err != nil {
-				return err
-			}
+	if slices.ContainsFunc(replaceRelDirs, capturedWhileOpen) {
+		if err := captureOpenDirectories(ctx, opts.ConfigDir, recoveryDir, nil); err != nil {
+			return err
 		}
 	}
 	paths := make(map[string]struct{}, len(replaceRelPaths))
@@ -260,7 +258,7 @@ func writeRecoveryCopy(ctx context.Context, opts StageOpts, recoveryDir string, 
 		}
 	}
 	for _, dir := range replaceRelDirs {
-		if dir == editoroutbox.Directory() {
+		if capturedWhileOpen(dir) {
 			continue
 		}
 		root := filepath.Join(opts.ConfigDir, filepath.FromSlash(dir))
