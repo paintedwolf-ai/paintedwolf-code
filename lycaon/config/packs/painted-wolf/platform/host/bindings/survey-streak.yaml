@@ -9,5 +9,5 @@ invariants:
   trigger_class: observed_history
   fires_in:
   - Prompt turn after a run of consecutive tool batches in which every completed
-    call was a read-only tool (tool lifecycle read_only) or a command that settled
-    with no effect, at each multiple of the streak cap
+    call was a read-only tool (tool lifecycle read_only), at each multiple of the
+    streak cap
