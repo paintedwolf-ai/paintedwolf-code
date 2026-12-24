@@ -146,6 +146,14 @@ func effectiveAskRulesForLayer(
 		matches = append(matches, rule)
 		fact := gate.UserRule{Category: string(rule.Category), Pattern: rule.Pattern, Subject: subject}
 		primary = &fact
+		// A rule about a file stands beside the winning one, so answering the
+		// winner alone never answers for the file.
+		for _, other := range rules {
+			if other.Category == ApprovalCategoryPath && other.Effect == ApprovalEffectAsk &&
+				!containsApprovalRule(matches, other) && ruleMatches(other, action) {
+				matches = append(matches, other)
+			}
+		}
 	}
 	if !hostCovered {
 		if rule, ok := matchHostResourceRules(rules, action.Resources.HostResources, action.Resources.HostResourceFamilies); ok &&
