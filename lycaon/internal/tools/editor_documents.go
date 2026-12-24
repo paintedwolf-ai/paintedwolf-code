@@ -44,7 +44,7 @@ func (e *EditorFileChanged) Unwrap() error { return ErrEditorExecutionConflict }
 // earlier save, or a move of the file, waits for something a person can repair.
 type EditorFileUnavailable struct {
 	// Code is the refusal an agent sees.
-	Code         string
+	Code         policycode.Code
 	RootID, Path string
 	Cause        error
 }
