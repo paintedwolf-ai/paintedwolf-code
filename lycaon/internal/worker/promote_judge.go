@@ -29,7 +29,7 @@ func (e *TooManyFilesError) Error() string {
 // waits for no landing and rebuilds no branch.
 func (s *MergeService) Judge(of promotionstate.OpenResults) promotionstate.JudgeResult {
 	open := awaitingPromotion(of.Tasks, of.Shelved)
-	chat := ChatResults{SessionID: of.SessionID, Lineage: of.Lineage, open: &openResults{read: true, tasks: open}}
+	chat := ChatResults{SessionID: of.SessionID, Lineage: of.Lineage, open: &openResults{judging: true, read: true, tasks: open}}
 	return func(ctx context.Context, task *api.WorkerTask) (overlayplan.Judgement, error) {
 		ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
 		assessment, err := s.assessOpen(ctx, chat, task, func(files []string) ([]string, error) {
@@ -67,7 +67,7 @@ func (s *MergeService) Allowed(ctx context.Context, sessionID, rootDir, relPath 
 	if err != nil {
 		return false, err
 	}
-	chat.open = &openResults{read: true, tasks: tasks}
+	chat.open = &openResults{judging: true, read: true, tasks: tasks}
 	var unread error
 	for _, task := range tasks {
 		file, ok := projectFile(s.taskRootRefs(ctx, &task), &task, rootDir, relPath)
@@ -143,9 +143,11 @@ func awaitingPromotion(tasks []api.WorkerTask, shelved func(jobID string) bool) 
 // openResults is the chat's results that have yet to land, with the files each
 // changes, read once however often they are compared.
 type openResults struct {
-	read  bool
-	tasks []api.WorkerTask
-	files map[string][]string
+	// judging previews only the files asked about, for an answer that is not kept.
+	judging bool
+	read    bool
+	tasks   []api.WorkerTask
+	files   map[string][]string
 	// stored holds the results read from their checkpoints.
 	stored map[string]resultFiles
 }

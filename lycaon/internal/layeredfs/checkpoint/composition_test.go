@@ -121,6 +121,58 @@ func compareWithPromotion(t *testing.T, store *Store, project string, order []co
 	}
 }
 
+// A preview of some paths says of them what a preview of the whole result says.
+func TestAPreviewOfSomePathsAgreesWithTheWhole(t *testing.T) {
+	origin := t.TempDir()
+	seedComposedProject(t, origin)
+	store, err := NewStore(t.TempDir())
+	testutil.FailErr(t, "store", err)
+	results := publishComposedResults(t, store, origin)
+	compared := 0
+	for _, landed := range results {
+		project := t.TempDir()
+		copyComposedProject(t, origin, project)
+		promoter, err := NewPromoter(PromoterConfig{Store: store, TargetRoots: map[string]string{"primary": project}, PrimaryRoot: "primary"})
+		testutil.FailErr(t, "promoter", err)
+		preview, err := promoter.PreviewManifest(landed.manifest, nil)
+		testutil.FailErr(t, "preview "+landed.name, err)
+		testutil.FailErr(t, "land "+landed.name, applyComposedResult(t, promoter, preview))
+		for _, result := range results {
+			whole, err := promoter.PreviewManifest(result.manifest, nil)
+			testutil.FailErr(t, "preview "+result.name, err)
+			for _, entry := range result.manifest.Entries {
+				some, err := promoter.PreviewPaths(result.manifest, func(path layeredfs.QualifiedPath) bool { return path == entry.Path })
+				testutil.FailErr(t, "preview a path of "+result.name, err)
+				if want, got := composedOutcome(whole, entry.Path), composedOutcome(some, entry.Path); got != want {
+					t.Errorf("%s after %s: %s alone gives %s, with the rest %s", result.name, landed.name, entry.Path.Rel, got, want)
+				}
+				compared++
+			}
+		}
+	}
+	if compared < 400 {
+		t.Fatalf("compared only %d paths", compared)
+	}
+}
+
+func composedOutcome(preview *PromotionPreview, path layeredfs.QualifiedPath) string {
+	for _, conflict := range preview.Conflicts {
+		if conflict.Path == path {
+			return fmt.Sprintf("conflict %s %v", conflict.Kind, conflict.Hunks)
+		}
+	}
+	for _, change := range preview.PlannedChanges {
+		if change.Path == path {
+			linked := layeredfs.QualifiedPath{}
+			if change.HardLinkSource != nil {
+				linked = *change.HardLinkSource
+			}
+			return fmt.Sprintf("%s %v %q%s%s", change.Action, change.Mode, change.MergedBytes, change.LinkTarget, linked.Rel)
+		}
+	}
+	return "no change"
+}
+
 func TestCompositionOverItsLimitSaysHowLargeItWouldBe(t *testing.T) {
 	origin := t.TempDir()
 	seedComposedProject(t, origin)

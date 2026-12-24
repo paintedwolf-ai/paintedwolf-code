@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -124,6 +125,38 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 		return nil, err
 	}
 	return pr.PreviewManifest(m, req.Resolutions)
+}
+
+// PreviewPaths is Preview for the kept paths alone. Each of them ends as it does
+// in a preview of the whole checkpoint.
+func (pr *Promoter) PreviewPaths(m Manifest, keep func(layeredfs.QualifiedPath) bool) (*PromotionPreview, error) {
+	links := map[string]bool{}
+	removed := map[layeredfs.QualifiedPath]bool{}
+	for _, entry := range m.Entries {
+		if keep(entry.Path) {
+			links[entry.Final.HardLinkGroup] = true
+			removed[entry.Path] = entry.Deleted || entry.Kind == layeredfs.EntryAbsent || entry.DirectoryReplaced
+		}
+	}
+	// A folder is removed only with what the result removes in it.
+	beneath := func(path layeredfs.QualifiedPath) bool {
+		for parent := filepath.Dir(path.Rel); parent != "."; parent = filepath.Dir(parent) {
+			if removed[layeredfs.QualifiedPath{RootID: path.RootID, Rel: parent}] {
+				return true
+			}
+		}
+		return false
+	}
+	some := m
+	some.SourceObservations = nil
+	some.Entries = nil
+	for _, entry := range m.Entries {
+		group := entry.Final.HardLinkGroup
+		if keep(entry.Path) || group != "" && links[group] || beneath(entry.Path) {
+			some.Entries = append(some.Entries, entry)
+		}
+	}
+	return pr.PreviewManifest(some, nil)
 }
 
 // PreviewManifest is Preview for a manifest that the store does not hold.
