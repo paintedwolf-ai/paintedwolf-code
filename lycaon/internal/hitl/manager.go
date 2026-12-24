@@ -78,7 +78,7 @@ type CurrentActionReview struct {
 	ActionKey      string
 	Cited          []gate.Fact
 	ReasonSegments []string
-	Detection      *DetectionMatch
+	Detections     []DetectionMatch
 	MatchedRules   []ApprovalRuleMatch
 	AgentPolicy    []AgentPolicyTarget
 	// Files are the files the card named and what it said happens to them.
@@ -116,11 +116,11 @@ func ActionKeyForCurrentReview(action ProposedAction) string {
 }
 
 // CurrentActionReviewCovers reports whether the current invocation's human
-// review already covers the evaluated decision, detection, and rule matches.
+// review already covers the evaluated decision, every detection, and the rule matches.
 func CurrentActionReviewCovers(
 	action ProposedAction,
 	decision *gate.Decision,
-	citation *DetectionMatch,
+	detections []DetectionMatch,
 	matchedRules []ApprovalRuleMatch,
 ) bool {
 	review := action.Invocation.CurrentActionReview
@@ -163,8 +163,13 @@ func CurrentActionReviewCovers(
 			}
 		}
 	}
-	if citation != nil || slices.Contains(gates, api.GateAuthorityMisuse) {
-		if review.Detection == nil || citation == nil || !detectionIdentityEqual(*review.Detection, *citation) {
+	if len(detections) == 0 && slices.Contains(gates, api.GateAuthorityMisuse) {
+		return false
+	}
+	for _, detection := range detections {
+		if !slices.ContainsFunc(review.Detections, func(reviewed DetectionMatch) bool {
+			return detectionIdentityEqual(reviewed, detection)
+		}) {
 			return false
 		}
 	}
@@ -182,7 +187,7 @@ func CurrentActionReviewCovers(
 		// The approval named the folder, not this file. It holds for the file
 		// only when nothing is asked about the file itself.
 		folder := NativePathTarget{Path: pathgrant.Canonical(file.Folder), Write: file.Write}
-		if file.Folder == "" || !slices.Contains(review.Files, folder) || citation != nil ||
+		if file.Folder == "" || !slices.Contains(review.Files, folder) || len(detections) != 0 ||
 			slices.ContainsFunc(matchedRules, func(m ApprovalRuleMatch) bool { return m.Category == string(ApprovalGrantCategoryPath) }) {
 			return false
 		}

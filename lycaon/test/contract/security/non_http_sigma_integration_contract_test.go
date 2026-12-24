@@ -130,7 +130,7 @@ func TestNonHTTPContractCapabilityGrantsCannotSuppressDetection(t *testing.T) {
 	testutil.FailErr(t, "ApplyGrant", err)
 	res, err := approvalGate.Evaluate(context.Background(), action)
 	testutil.FailErr(t, "Evaluate", err)
-	if res.DetectionCitation == nil || !res.Required() {
+	if len(res.Detections) == 0 || !res.Required() {
 		t.Fatalf("detection must reask despite family host lease, got %+v", res)
 	}
 	if res.AutoApproved() {
@@ -149,7 +149,7 @@ func TestNonHTTPContractNoNewSigmaEngineInCapabilityPackages(t *testing.T) {
 		filepath.Join(root, "lycaon", "internal", "session"),
 	}
 	bannedIdents := []string{
-		"MatchAction", "MatchEgress", "NewMatcher", "NewEvent", "NewEgressEvent",
+		"MatchAction", "ActionMatches", "MatchEgress", "NewMatcher", "NewEvent", "NewEgressEvent",
 		"Escalates", "winningRule", "denySet", "pendingDetection", "correlationID",
 	}
 	// Capability adapters consume detection outcomes.
@@ -242,7 +242,7 @@ func TestNonHTTPContractCorrelationIDNeverAuthorizationIdentity(t *testing.T) {
 		}
 		a.Invocation.CurrentActionReview = &hitl.CurrentActionReview{
 			SessionID: "s1", ActionID: "call-1", ActionKey: hitl.ActionKeyForCurrentReview(a),
-			Cited: decision.Cited, Detection: &review,
+			Cited: decision.Cited, Detections: []hitl.DetectionMatch{review},
 		}
 		return a
 	}
@@ -252,12 +252,12 @@ func TestNonHTTPContractCorrelationIDNeverAuthorizationIdentity(t *testing.T) {
 	if hitl.GrantKey(a).String() != hitl.GrantKey(b).String() {
 		t.Fatal("correlation id changed GrantKey")
 	}
-	if !hitl.CurrentActionReviewCovers(a, decision, &other, nil) {
+	if !hitl.CurrentActionReviewCovers(a, decision, []hitl.DetectionMatch{other}, nil) {
 		t.Fatal("a review must cover a citation that differs only in correlation id")
 	}
 	otherRule := match
 	otherRule.RuleID = "rule-b"
-	if hitl.CurrentActionReviewCovers(a, decision, &otherRule, nil) {
+	if hitl.CurrentActionReviewCovers(a, decision, []hitl.DetectionMatch{otherRule}, nil) {
 		t.Fatal("a review of one rule must not cover another rule")
 	}
 }

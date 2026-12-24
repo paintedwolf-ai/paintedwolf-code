@@ -288,7 +288,8 @@ type Facts struct {
 	// FileLeased records granted-path coverage for every filesystem boundary crossing.
 	FileLeased bool
 
-	Detection       *Match
+	// Detections are every rule that matched, most severe first.
+	Detections      []Match
 	Payload         *SecretHit
 	Destination     *Endpoint
 	File            *FileTarget

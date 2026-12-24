@@ -152,11 +152,10 @@ func (tc *ToolContext) RecordCurrentActionReview(
 		rawSegments = append(rawSegments, segment)
 	}
 	segments := uniqueCompactSlice(nil, rawSegments)
-	var detection *hitl.DetectionMatch
-	if result.DetectionCitation != nil {
-		cp := *result.DetectionCitation
-		cp.CorrelationID = ""
-		detection = &cp
+	var detections []hitl.DetectionMatch
+	for _, detection := range result.Detections {
+		detection.CorrelationID = ""
+		detections = append(detections, detection)
 	}
 	matchedRules := uniqueCompactSlice(nil, result.MatchedRules)
 	var agentPolicy []hitl.AgentPolicyTarget
@@ -171,9 +170,7 @@ func (tc *ToolContext) RecordCurrentActionReview(
 			existing.boundary, existing.review.ActionKey = boundary, actionKey
 			existing.review.Cited = uniqueCompactSlice(existing.review.Cited, cited)
 			existing.review.ReasonSegments = uniqueCompactSlice(existing.review.ReasonSegments, segments)
-			if detection != nil {
-				existing.review.Detection = detection
-			}
+			existing.review.Detections = uniqueCompactSlice(existing.review.Detections, detections)
 			existing.review.MatchedRules = uniqueCompactSlice(existing.review.MatchedRules, matchedRules)
 			existing.review.AgentPolicy = uniqueCompactSlice(existing.review.AgentPolicy, agentPolicy)
 			existing.review.Files = uniqueCompactSlice(existing.review.Files, hitl.ReviewedFiles(action))
@@ -188,7 +185,7 @@ func (tc *ToolContext) RecordCurrentActionReview(
 		review: hitl.CurrentActionReview{
 			SessionID: tc.Identity.SessionID, ToolCallID: tc.Identity.ToolCallID,
 			InvocationID: tc.Invocation.ID, ActionID: effectAction, ActionKey: actionKey,
-			Cited: cited, ReasonSegments: segments, Detection: detection,
+			Cited: cited, ReasonSegments: segments, Detections: detections,
 			MatchedRules: matchedRules, AgentPolicy: agentPolicy, Files: hitl.ReviewedFiles(action),
 		},
 	}
@@ -227,10 +224,7 @@ func (tc ToolContext) CurrentActionReview(args map[string]any, req confine.Reque
 	out := r.review
 	out.Cited = append([]gate.Fact(nil), r.review.Cited...)
 	out.ReasonSegments = append([]string(nil), r.review.ReasonSegments...)
-	if r.review.Detection != nil {
-		cp := *r.review.Detection
-		out.Detection = &cp
-	}
+	out.Detections = append([]hitl.DetectionMatch(nil), r.review.Detections...)
 	out.MatchedRules = append([]hitl.ApprovalRuleMatch(nil), r.review.MatchedRules...)
 	out.AgentPolicy = append([]hitl.AgentPolicyTarget(nil), r.review.AgentPolicy...)
 	out.Files = append([]hitl.NativePathTarget(nil), r.review.Files...)
