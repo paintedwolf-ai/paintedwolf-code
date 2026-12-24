@@ -69,25 +69,15 @@ func SettleExchange(loc Location, exchange string, written, replaced []string) e
 	if err != nil || !held.present {
 		return err
 	}
-	digest, err := entryDigest(parent.fd, staged, held)
-	if err != nil {
-		return err
-	}
-	if slices.Contains(written, digest) || slices.Contains(replaced, digest) {
+	if slices.Contains(written, held.digest) || slices.Contains(replaced, held.digest) {
 		return errors.Join(unix.Unlinkat(parent.fd, staged, 0), fsyncFD(parent.fd))
 	}
 	current, err := noteEntry(parent.fd, parent.name)
 	if err != nil {
 		return err
 	}
-	if current.present {
-		digest, err := entryDigest(parent.fd, parent.name, current)
-		if err != nil {
-			return err
-		}
-		if !slices.Contains(written, digest) {
-			return heldAside(parent, staged, errors.New("a newer file has its name"))
-		}
+	if current.present && !slices.Contains(written, current.digest) {
+		return heldAside(parent, staged, errors.New("a newer file has its name"))
 	}
 	hold, err := holdBeside(parent, staged)
 	if err != nil {

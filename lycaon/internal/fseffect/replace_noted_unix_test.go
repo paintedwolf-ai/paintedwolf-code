@@ -26,6 +26,15 @@ func saveInPlace(t *testing.T, path, content string) {
 	testutil.FailErr(t, "save in place", os.WriteFile(path, []byte(content), 0o600))
 }
 
+// saveUnnoticed keeps the length and sets the time back.
+func saveUnnoticed(t *testing.T, path, _ string) {
+	t.Helper()
+	info, err := os.Lstat(path)
+	testutil.FailErr(t, "look at file", err)
+	saveInPlace(t, path, "theirs")
+	testutil.FailErr(t, "set the time back", os.Chtimes(path, info.ModTime(), info.ModTime()))
+}
+
 // replaceDocument replaces "before" with "ours" after a comparison and runs hook at every stage.
 func replaceDocument(t *testing.T, target string, hook func(stage) error) (Result, error) {
 	t.Helper()
@@ -70,6 +79,7 @@ func TestReplaceKeepsWhatIsSavedAfterTheComparison(t *testing.T) {
 	}{
 		{name: "renamed over", compared: saveByRename, want: "compared"},
 		{name: "written in place", compared: saveInPlace, want: "compared"},
+		{name: "same length and time", compared: saveUnnoticed, want: "theirs"},
 		{name: "saved again over ours", compared: saveByRename, exchanged: saveByRename, want: "exchanged"},
 		{name: "written into ours", compared: saveByRename, exchanged: saveInPlace, want: "exchanged"},
 		{name: "saved while put back", compared: saveByRename, exchanged: saveInPlace, puttingBack: saveByRename, want: "puttingBack"},

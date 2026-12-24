@@ -92,12 +92,11 @@ func (tree *promotionTargets) writeTargetRegular(root *targetRoot, ch PlannedCha
 	if err := tree.ensureTargetParents(root, ch.Path); err != nil {
 		return err
 	}
-	var random [16]byte
-	if _, err := rand.Read(random[:]); err != nil {
+	temp, release, err := stagedBeside(root, ch.Path.Rel)
+	if err != nil {
 		return err
 	}
-	temp := filepath.Join(parent, ".checkpoint-"+hex.EncodeToString(random[:]))
-	defer fseffect.HoldStagingBeside(filepath.Join(root.Name(), parent), filepath.Base(temp))()
+	defer release()
 	mode := pickMode(ch.Mode, 0644).Perm()
 	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
@@ -172,6 +171,18 @@ func syncTargetParent(root *targetRoot, rel string) error {
 	return fssync.File(dir)
 }
 
+// stagedBeside reserves a name next to rel. The returned function ends its hold
+// once the entry is gone.
+func stagedBeside(root *targetRoot, rel string) (string, func(), error) {
+	var random [16]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return "", nil, err
+	}
+	name := ".checkpoint-" + hex.EncodeToString(random[:])
+	parent := filepath.Dir(rel)
+	return filepath.Join(parent, name), fseffect.HoldStagingBeside(filepath.Join(root.Name(), parent), name), nil
+}
+
 // exchange names the promotion's change of one target for fseffect.SettleExchange.
 func (tree *promotionTargets) exchange(path layeredfs.QualifiedPath) string {
 	return tree.id + "\x00" + pathKey(path)
@@ -185,16 +196,15 @@ func (tree *promotionTargets) linkTarget(root *targetRoot, ch PlannedChange, not
 		}
 		noted = fseffect.Noted{}
 	}
-	name, parent := ch.Path.Rel, filepath.Dir(ch.Path.Rel)
+	name := ch.Path.Rel
+	var err error
 	if noted.Present() {
-		var random [16]byte
-		if _, err := rand.Read(random[:]); err != nil {
+		var release func()
+		if name, release, err = stagedBeside(root, name); err != nil {
 			return err
 		}
-		name = filepath.Join(parent, ".checkpoint-"+hex.EncodeToString(random[:]))
-		defer fseffect.HoldStagingBeside(filepath.Join(root.Name(), parent), filepath.Base(name))()
+		defer release()
 	}
-	var err error
 	if ch.Action == ActionSymlink {
 		err = root.Symlink(ch.LinkTarget, name)
 	} else {

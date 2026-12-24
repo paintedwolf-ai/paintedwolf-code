@@ -203,11 +203,7 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 			if !sameTarget(retained, before) || !recordedGroupMatches(before.HardLinkGroup, retained.identity) {
 				return fmt.Errorf("checkpoint: retained inode diverged for %s", pathKey(target.Path))
 			}
-			if err := fseffect.HardLink(fseffect.HardLinkRequest{
-				Source:   fseffect.Location{Root: txn.retainedDir(), Rel: before.RetainedSlot},
-				Location: fseffect.Location{Root: rootDir, Rel: target.Path.Rel},
-				Replace:  true,
-			}); err != nil {
+			if err := txn.restoreLink(root, fseffect.Location{Root: txn.retainedDir(), Rel: before.RetainedSlot}, target.Path, noted); err != nil {
 				return err
 			}
 			return restoreTargetFileMetadata(root, target.Path.Rel, before.Mode, before.Xattrs)
@@ -216,11 +212,7 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 			if peerRel, pErr := txn.findHardLinkPeer(root, target.Path.Rel, before); pErr != nil {
 				return pErr
 			} else if peerRel != "" {
-				if err := fseffect.HardLink(fseffect.HardLinkRequest{
-					Source:   fseffect.Location{Root: rootDir, Rel: peerRel},
-					Location: fseffect.Location{Root: rootDir, Rel: target.Path.Rel},
-					Replace:  true,
-				}); err != nil {
+				if err := txn.restoreLink(root, fseffect.Location{Root: rootDir, Rel: peerRel}, target.Path, noted); err != nil {
 					return err
 				}
 				return restoreTargetFileMetadata(root, target.Path.Rel, before.Mode, before.Xattrs)
@@ -244,13 +236,29 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 	})
 }
 
+// restoreLink puts a further name of source at the target, over the noted entry.
+func (txn *Transaction) restoreLink(root *targetRoot, source fseffect.Location, path layeredfs.QualifiedPath, noted fseffect.Noted) error {
+	staged, release, err := stagedBeside(root, path.Rel)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := fseffect.HardLink(fseffect.HardLinkRequest{Source: source, Location: fseffect.Location{Root: txn.targets.roots[path.RootID], Rel: staged}}); err != nil {
+		return err
+	}
+	if err := root.ReplaceNoted(staged, path.Rel, noted, txn.targets.exchange(path)); err != nil {
+		return err
+	}
+	return syncTargetParent(root, path.Rel)
+}
+
 func (txn *Transaction) restoreHardLinks(targets []targetUndo) error {
 	for _, target := range targets {
 		source := target.Before.HardLinkSource
 		if source == nil {
 			continue
 		}
-		current, err := txn.captureTarget(target.Path)
+		current, noted, err := txn.captureNoted(target.Path)
 		if err != nil {
 			return err
 		}
@@ -280,11 +288,7 @@ func (txn *Transaction) restoreHardLinks(targets []targetUndo) error {
 				}
 				srcLoc = fseffect.Location{Root: txn.retainedDir(), Rel: target.Before.RetainedSlot}
 			}
-			if err := fseffect.HardLink(fseffect.HardLinkRequest{
-				Source:   srcLoc,
-				Location: fseffect.Location{Root: rootDir, Rel: target.Path.Rel},
-				Replace:  true,
-			}); err != nil {
+			if err := txn.restoreLink(root, srcLoc, target.Path, noted); err != nil {
 				return err
 			}
 			return restoreTargetFileMetadata(root, target.Path.Rel, target.Before.Mode, target.Before.Xattrs)

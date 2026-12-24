@@ -15,6 +15,7 @@ import (
 type entryNote struct {
 	present bool
 	stat    unix.Stat_t
+	digest  string
 }
 
 func noteEntry(folder int, name string) (entryNote, error) {
@@ -23,14 +24,20 @@ func noteEntry(folder int, name string) (entryNote, error) {
 	if errors.Is(err, unix.ENOENT) {
 		return entryNote{}, nil
 	}
-	note.present = err == nil
+	if err != nil {
+		return note, err
+	}
+	note.present = true
+	note.digest, err = entryDigest(folder, name, note)
 	return note, err
 }
 
-// unchanged leaves out the change time, which an exchange of names renews.
+// unchanged compares the content too: a save can keep the size and set the
+// time back. It leaves out the change time, which an exchange of names renews.
 func (n entryNote) unchanged(now entryNote) bool {
 	return n.present == now.present && n.stat.Dev == now.stat.Dev && n.stat.Ino == now.stat.Ino &&
-		n.stat.Mode == now.stat.Mode && n.stat.Size == now.stat.Size && n.stat.Mtim == now.stat.Mtim
+		n.stat.Mode == now.stat.Mode && n.stat.Size == now.stat.Size && n.stat.Mtim == now.stat.Mtim &&
+		n.digest == now.digest
 }
 
 // replaceNoted puts the staged entry at the parent's name if what was noted
