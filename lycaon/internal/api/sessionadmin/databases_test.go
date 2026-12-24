@@ -175,7 +175,9 @@ func newStagedReviewTestWrite(
 	}
 }
 
-func TestStagedReviewRecipientFlowAndAuthorization(t *testing.T) {
+// reviewedDatabases opens the databases of a build session with two folders.
+func reviewedDatabases(t *testing.T) (apitestdeps.Deps, *wire.Session, *workspace.Frame, http.Handler) {
+	t.Helper()
 	ctx := t.Context()
 	deps := apitestdeps.Deps{}
 	apitestdeps.Fill(t, &deps)
@@ -203,6 +205,13 @@ func TestStagedReviewRecipientFlowAndAuthorization(t *testing.T) {
 	if frame == nil || len(frame.Entries()) < 2 {
 		t.Fatalf("expected live multi-root database frame, got %v", frame)
 	}
+	return deps, sess, frame, router
+}
+
+func TestStagedReviewRecipientFlowAndAuthorization(t *testing.T) {
+	deps, sess, frame, router := reviewedDatabases(t)
+	ctx := t.Context()
+	sessCtx := sandbox.WithSessionID(ctx, sess.ID)
 	entry, peer := frame.Entries()[0], frame.Entries()[1]
 
 	const rawSecret = "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
@@ -320,5 +329,43 @@ func TestDatabasePlanNamesItsOperation(t *testing.T) {
 		if plan := databasePlan(workspace.Review{Intent: intent, Digest: "digest"}); plan.Operation != want || plan.ProposalID != "plan" || plan.Digest != "digest" {
 			t.Fatalf("%s plan: %+v", want, plan)
 		}
+	}
+}
+
+func TestPersonCancelsStoredRename(t *testing.T) {
+	deps, sess, frame, router := reviewedDatabases(t)
+	ctx := sandbox.WithSessionID(t.Context(), sess.ID)
+	deps.Sessions.ToolContext.SetSourceMutations(deps.SourceMutations)
+	entry := frame.Entries()[0]
+	budget, err := databaseBudget()
+	testutil.FailErr(t, "budget", err)
+	reviews, err := frame.Reviews(entry.Key, budget, func(context.Context, relation.Intent) (relation.Preview, []string, error) {
+		return relation.Preview{Digest: strings.Repeat("d", 64), Hunks: []relation.Hunk{{Path: "a.go", End: 1, Original: "X", Replacement: "Y", Digest: "source"}}}, []string{"v1"}, nil
+	})
+	testutil.FailErr(t, "reviews", err)
+	in := relation.Intent{RootID: entry.Key, OperationID: "receipt", SnapshotID: "now", PreviewOnly: true, Rename: []relation.Rename{{DefinitionID: "x", NewName: "Y"}}}
+	in.PlanID, _, err = in.Outbox()
+	testutil.FailErr(t, "encode", err)
+	testutil.FailErr(t, "store", reviews.Enqueue(ctx, in))
+	items, err := reviews.List(ctx)
+	testutil.FailErr(t, "list", err)
+	if len(items) != 1 || items[0].State != "ready" {
+		t.Fatalf("stored requests %+v", items)
+	}
+	payload, err := json.Marshal(wire.DatabaseReviewRequest{RootID: entry.RootID(), ProposalID: in.PlanID, Digest: items[0].Digest, Action: "cancel"})
+	testutil.FailErr(t, "encode request", err)
+	req := httptest.NewRequest(http.MethodPost, "/v1/sessions/"+sess.ID+"/databases/review", bytes.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req.WithContext(people.WithCaller(ctx, people.Person{ID: sess.OwnerPersonID, Role: "owner"})))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("cancel: %d %s", rec.Code, rec.Body.String())
+	}
+	var out wire.DatabaseReviewResult
+	testutil.FailErr(t, "decode", json.Unmarshal(rec.Body.Bytes(), &out))
+	items, err = reviews.List(ctx)
+	testutil.FailErr(t, "list again", err)
+	if out.Plan.State != "canceled" || out.Plan.Operation != "rename" || len(items) != 1 || items[0].State != "canceled" {
+		t.Fatalf("answer %+v, stored %+v", out.Plan, items)
 	}
 }
