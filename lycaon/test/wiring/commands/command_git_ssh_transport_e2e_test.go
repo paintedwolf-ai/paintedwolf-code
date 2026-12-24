@@ -618,7 +618,7 @@ func TestMediatedGitExpiredLeaseDirectIPLocalRetainedJobAndHandleCounts(t *testi
 		// Simulate pre-launch abort before Bind is ever called.
 		testutil.FailErr(t, "Close aborted service", svc.Close())
 	}
-	if held := sshJobHandles(sshFixture.port); len(held) != 0 {
+	if held := sshJobHandles(t, sshFixture.port); len(held) != 0 {
 		t.Fatalf("closed services still hold %v", held)
 	}
 	for _, sp := range socketPaths {
@@ -668,7 +668,7 @@ func TestMediatedGitExpiredLeaseDirectIPLocalRetainedJobAndHandleCounts(t *testi
 				return false
 			}
 		})
-		if held := sshJobHandles(sshFixture.port); len(held) < 2 {
+		if held := sshJobHandles(t, sshFixture.port); len(held) < 2 {
 			t.Fatalf("the stalled command holds %v, want its service and its connection", held)
 		}
 		cancelRun()
@@ -676,11 +676,11 @@ func TestMediatedGitExpiredLeaseDirectIPLocalRetainedJobAndHandleCounts(t *testi
 	}
 
 	// The sessions keep the agent socket they were granted; no command may add to that.
-	granted := agentReferences(agentSock)
+	granted := agentReferences(t, agentSock)
 	for idx := range 5 {
 		runAndCancelStalled(idx)
 		testutil.WaitFor(t, "the cancelled SSH command releases its handles", func() bool {
-			return len(sshJobHandles(sshFixture.port)) == 0 && maps.Equal(agentReferences(agentSock), granted)
+			return len(sshJobHandles(t, sshFixture.port)) == 0 && maps.Equal(agentReferences(t, agentSock), granted)
 		})
 	}
 }
