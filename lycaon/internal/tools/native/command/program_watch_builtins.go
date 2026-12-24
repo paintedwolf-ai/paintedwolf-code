@@ -432,6 +432,9 @@ func watchRefusalRejection(code policycode.Code, cmd string, ref *sqlshape.Refus
 	if ref.Limit != "" {
 		data["limit"] = ref.Limit
 	}
+	if ref.SQLError != "" {
+		data["sql_error"] = ref.SQLError
+	}
 	return toolrejection.RejectInvalidArguments(code, data)
 }
 

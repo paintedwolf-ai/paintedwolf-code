@@ -215,6 +215,7 @@ type Refusal struct {
 	GotParams      int                `json:"got_params,omitempty"`
 	HorizonDays    int                `json:"horizon_days,omitempty"`
 	Limit          string             `json:"limit,omitempty"`
+	SQLError       string             `json:"sql_error,omitempty"`
 	Suggestion     string             `json:"suggestion,omitempty"`
 }
 
@@ -326,7 +327,10 @@ type CalendarPredicate struct {
 // AuthorizerFacts holds the structured facts SQLite's authorizer reported while
 // preparing the statement (judgment 1: May it run?).
 type AuthorizerFacts struct {
-	Compiled     bool
+	Compiled bool
+	// Stopped marks a statement whose compilation ended at a read or a function
+	// that Withheld or Functions names, so the rest of its reads is not known.
+	Stopped      bool
 	CompileError string
 	Reads        []AuthorizerRead
 	Functions    []string

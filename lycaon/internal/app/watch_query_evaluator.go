@@ -107,7 +107,10 @@ func (e *appWatchQueryEvaluator) Authorize(ctx context.Context, route queryengin
 func prepareWatch(reader *watchReader, statement string) (*shell.Prepared, sqlshape.AuthorizerFacts, error) {
 	prepared, err := reader.Prepare(statement)
 	if denied, ok := shell.RecordsDenied(err); ok {
-		return nil, sqlshape.AuthorizerFacts{Compiled: true, Withheld: []string{string(denied.Relation)}}, nil
+		return nil, sqlshape.AuthorizerFacts{Compiled: true, Stopped: true, Withheld: []string{string(denied.Relation)}}, nil
+	}
+	if function, ok := shell.FunctionRefused(err); ok {
+		return nil, sqlshape.AuthorizerFacts{Compiled: true, Stopped: true, Functions: []string{function}, CompileError: err.Error()}, nil
 	}
 	if err != nil {
 		return nil, sqlshape.AuthorizerFacts{}, err

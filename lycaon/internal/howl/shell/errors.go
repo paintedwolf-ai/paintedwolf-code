@@ -84,6 +84,15 @@ func RecordsDenied(err error) (*recordrelations.NotAvailableError, bool) {
 	return nil, false
 }
 
+// FunctionRefused returns the SQL function that managed SQL does not run.
+func FunctionRefused(err error) (string, bool) {
+	var refusal *admit.Refusal
+	if errors.As(err, &refusal) && refusal.Function != "" {
+		return refusal.Function, true
+	}
+	return "", false
+}
+
 // RecordsCopy returns the non-persistable relations read and the save target
 // named by a refused persistent copy.
 func RecordsCopy(err error) (*CopyRefusedError, bool) {

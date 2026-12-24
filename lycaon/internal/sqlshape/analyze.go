@@ -34,9 +34,7 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 
 	// Judgment 1a: SQLite compilation must succeed first.
 	if !auth.Compiled {
-		return nil, &Refusal{
-			Reason: RefusalInvalidSQL,
-		}
+		return nil, &Refusal{Reason: RefusalInvalidSQL, SQLError: auth.CompileError}
 	}
 
 	tokens, lexErr := Lex(req.SQL)
@@ -95,6 +93,12 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 	// Single function-semantics owner connected to SQLite authorizer functions.
 	hasTemporalFunc := classifyAuthorizerFunctions(auth.Functions, addRead, &rc)
 
+	if auth.Stopped {
+		if rc.best == nil {
+			return nil, &Refusal{Reason: RefusalInvalidSQL, SQLError: auth.CompileError}
+		}
+		return nil, rc.best
+	}
 	if len(readOrder) == 0 && !hasClockKW && !hasTemporalFunc {
 		rc.add(Refusal{Reason: RefusalNoChangeSource})
 	}

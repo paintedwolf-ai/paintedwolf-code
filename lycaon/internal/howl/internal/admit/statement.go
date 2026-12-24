@@ -76,8 +76,10 @@ type Refusal struct {
 	ReadOnly bool
 	// Records is set for a write to a record relation or into the records
 	// database; Target names the object the statement tried to change.
-	Records      bool
-	Target       string
+	Records bool
+	Target  string
+	// Function names the SQL function that managed SQL does not run.
+	Function     string
 	NotAvailable *recordrelations.NotAvailableError
 }
 
@@ -214,6 +216,9 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 				refusal := &Refusal{Code: code, ReadOnly: a.readOnlyViolation(action)}
 				if target, ok := a.recordWrite(action); ok {
 					refusal.Records, refusal.Target = true, target
+				}
+				if code == sqlite.AuthFunction {
+					refusal.Function = Fold(y)
 				}
 				denied = refusal
 				return sqlite.AuthorizerDeny

@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -301,9 +302,13 @@ func TestWatchKeepsRecordKindsWithheld(t *testing.T) {
 		}
 		t.Run(string(relation.Name), func(t *testing.T) {
 			f := newWatchReadFixture(t, oneRowReaders(false, nil), kinds...)
+			// A profile may read a relation by a capability, without its kind.
+			reach, err := recordaccess.Reach(t.Context(), f.tools, f.boundary)
+			testutil.FailErr(t, "records reach", err)
+			readable, _ := reach.CanReadObject(string(relation.Name), false)
 			_, refusal := f.admit(t, f.request("$db/records.db", "SELECT * FROM "+string(relation.Name)))
-			if refusal == nil || refusal.CatalogReason != sqlshape.NonWatchableWithheld {
-				t.Fatalf("refusal = %+v, want withheld", refusal)
+			if withheld := refusal != nil && refusal.CatalogReason == sqlshape.NonWatchableWithheld; withheld == readable {
+				t.Fatalf("a query may read it: %t; the watch is refused with %+v", readable, refusal)
 			}
 		})
 	}
@@ -323,7 +328,7 @@ func TestWatchNeverTreatsAFailedOrPartialReadAsComplete(t *testing.T) {
 				continue
 			}
 			t.Run(name+"/"+string(relation.Name), func(t *testing.T) {
-				statement := "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM " + string(relation.Name) + " WHERE 0 = 1)"
+				statement := "SELECT 1 WHERE (SELECT count(*) FROM " + string(relation.Name) + ") < 100"
 				if name == "failed" {
 					statement = "SELECT * FROM " + string(relation.Name)
 				}
@@ -373,7 +378,7 @@ func TestWatchReadsTheCompleteBranchesOfAUnion(t *testing.T) {
 
 // A failed read of a root's own files is an error, not an empty result.
 func TestWatchReportsAFailedRootRead(t *testing.T) {
-	f := newWatchReadFixture(t, oneRowReaders(false, nil), recordrelations.Kinds()...)
+	f := newWatchReadFixture(t, noReaders, recordrelations.Kinds()...)
 	sub := f.subscription(t, f.request(f.root, "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM git_refs)"))
 	testutil.FailErr(t, "remove repository", os.RemoveAll(filepath.Join(f.tools.Source.Roots[0].Path, ".git")))
 	if snap, err := f.evaluator.Evaluate(t.Context(), f.route, sub); err == nil && snap.Complete {
@@ -422,7 +427,7 @@ func TestWatchBasisCoversRevisionsAndDatabases(t *testing.T) {
 				t.Fatalf("%s: unchanged basis = %v, %v", relation.Name, ok, err)
 			}
 			if input.Contract == recordrelations.WatchContractTransactional {
-				_, err = f.store.ExecContext(ctx, `INSERT INTO watch_table_revisions (table_name, revision) VALUES (?1, 1) ON CONFLICT (table_name) DO UPDATE SET revision = revision + 1`, input.Table)
+				_, err = f.store.ExecContext(ctx, `INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES (?1, 1, '2026-12-24T00:00:00Z') ON CONFLICT (table_name) DO UPDATE SET revision = revision + 1`, input.Table)
 				testutil.FailErr(t, "advance "+input.Table, err)
 			} else {
 				advances++
@@ -553,7 +558,7 @@ func TestAnOccurrenceBacklogIsReadInPages(t *testing.T) {
 		snap, err := f.evaluator.Evaluate(t.Context(), f.route, sub)
 		testutil.FailErr(t, "read a page", err)
 		// A later occurrence does not take back what this page holds.
-		_, err = f.store.ExecContext(t.Context(), `INSERT INTO watch_table_revisions (table_name, revision) VALUES ('findings', 1) ON CONFLICT (table_name) DO UPDATE SET revision = revision + 1`)
+		_, err = f.store.ExecContext(t.Context(), `INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES ('findings', 1, '2026-12-24T00:00:00Z') ON CONFLICT (table_name) DO UPDATE SET revision = revision + 1`)
 		testutil.FailErr(t, "advance the source", err)
 		if ok, err := f.evaluator.ValidateBasis(t.Context(), f.route, snap); err != nil || !ok {
 			t.Fatalf("basis after a later occurrence = %v, %v", ok, err)

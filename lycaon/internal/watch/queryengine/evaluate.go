@@ -24,6 +24,26 @@ func (e *Engine) watchKeyFor(ctx context.Context, watchID string) ([]byte, error
 	return DeriveWatchHMACKey(rootKey, watchID)
 }
 
+// refusedEvaluation refuses a query for what its evaluation says about it. An
+// error that says nothing about the query is returned as it is.
+func refusedEvaluation(err error) (*sqlshape.Refusal, error) {
+	var denied *recordrelations.NotAvailableError
+	if errors.As(err, &denied) {
+		// Such as a read that a person has to approve each time.
+		return &sqlshape.Refusal{
+			Reason: sqlshape.RefusalRelationNotWatchable, Relation: string(denied.Relation), CatalogReason: sqlshape.NonWatchableWithheld,
+		}, nil
+	}
+	var failed *EvalError
+	if isAuthorityFailure(err) || !errors.As(err, &failed) {
+		return nil, err
+	}
+	if failed.Code == EvalErrBudget {
+		return &sqlshape.Refusal{Reason: sqlshape.RefusalBudget, Limit: failed.Limit}, nil
+	}
+	return &sqlshape.Refusal{Reason: sqlshape.RefusalInvalidSQL, SQLError: failed.Message}, nil
+}
+
 func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) ([]DeliveryEnvelope, *sqlshape.Refusal, error) {
 	// Every candidate snapshot MUST validate before publication (never accept an unvalidated retry).
 	const maxRegValidationAttempts = 1 + len(retryDelays)
@@ -33,21 +53,8 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) ([]D
 		var err error
 		snap, err = e.evaluator.Evaluate(ctx, sub.Route, sub)
 		if err != nil {
-			var denied *recordrelations.NotAvailableError
-			if errors.As(err, &denied) {
-				// Such as a read that a person has to approve each time.
-				return nil, &sqlshape.Refusal{
-					Reason: sqlshape.RefusalRelationNotWatchable, Relation: string(denied.Relation), CatalogReason: sqlshape.NonWatchableWithheld,
-				}, nil
-			}
-			if isAuthorityFailure(err) {
-				return nil, nil, err
-			}
-			var ee *EvalError
-			if errors.As(err, &ee) && ee.Code == EvalErrBudget {
-				return nil, &sqlshape.Refusal{Reason: sqlshape.RefusalBudget, Limit: ee.Limit}, nil
-			}
-			return nil, &sqlshape.Refusal{Reason: sqlshape.RefusalInvalidSQL}, nil
+			refusal, err := refusedEvaluation(err)
+			return nil, refusal, err
 		}
 		e.mu.Lock()
 		sub.EvaluationCount++

@@ -253,25 +253,11 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 	}
 	snap, evalErr := e.evaluator.Evaluate(ctx, route, tempSub)
 	if evalErr != nil {
-		if isAuthorityFailure(evalErr) {
-			return PreviewResult{}, evalErr
+		refusal, err := refusedEvaluation(evalErr)
+		if err != nil {
+			return PreviewResult{}, err
 		}
-		var ee *EvalError
-		if errors.As(evalErr, &ee) && ee.Code == EvalErrBudget {
-			return PreviewResult{
-				Admitted: false,
-				Refusal: &sqlshape.Refusal{
-					Reason: sqlshape.RefusalBudget,
-					Limit:  ee.Limit,
-				},
-			}, nil
-		}
-		return PreviewResult{
-			Admitted: false,
-			Refusal: &sqlshape.Refusal{
-				Reason: sqlshape.RefusalInvalidSQL,
-			},
-		}, nil
+		return PreviewResult{Refusal: refusal}, nil
 	}
 
 	stores := make([]StoreKey, 0, len(analysis.RevisionInputs))
