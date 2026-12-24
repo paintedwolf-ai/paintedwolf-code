@@ -2,6 +2,7 @@ package coordinationrecords
 
 import (
 	"context"
+	"math"
 	"sort"
 
 	"github.com/lycaon/lycaon/internal/findings"
@@ -18,7 +19,7 @@ func (d Deps) readSharedFindings(ctx context.Context, req recordrelations.Reques
 	if rootSession == "" {
 		return nil, nil
 	}
-	items, err := d.Findings.List(ctx, rootSession, 0)
+	items, err := d.Findings.List(ctx, rootSession, math.MaxInt)
 	if err != nil {
 		return nil, err
 	}
