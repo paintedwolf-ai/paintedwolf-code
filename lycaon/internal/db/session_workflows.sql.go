@@ -153,10 +153,12 @@ FROM session_workflow_scaffold AS scaffold
 WHERE json_extract(NULLIF(scaffold.vars_json, ''), CAST(?1 AS TEXT)) = 1
   AND NOT EXISTS (SELECT 1 FROM workflow_runs AS run WHERE run.session_id = scaffold.session_id)
   AND NOT EXISTS (SELECT 1 FROM messages AS message WHERE message.session_id = scaffold.session_id)
+  AND NOT EXISTS (SELECT 1 FROM prompt_submissions AS prompt WHERE prompt.session_id = scaffold.session_id)
 ORDER BY scaffold.session_id
 `
 
-// A started workflow or a message shows that the chat is in use.
+// A started workflow, a message or a prompt still to be written shows that the
+// chat is in use.
 func (q *Queries) ListUnfinishedBlueprintLaunches(ctx context.Context, markerPath string) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listUnfinishedBlueprintLaunches, markerPath)
 	if err != nil {
