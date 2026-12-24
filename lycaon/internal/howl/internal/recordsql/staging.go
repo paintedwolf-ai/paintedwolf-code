@@ -537,10 +537,10 @@ func (t *table) Delete(oldRowid int64) error {
 	return nil
 }
 
-// settledBy names the service, the settle point and the effect of the operation
-// a row was authorized as.
+// settledBy names the service, the settle point, the effect and the tool of the
+// operation a row was authorized as.
 func (t *table) settledBy(r recordrelations.WriteRequest, op recordrelations.WriteOperation) recordrelations.WriteRequest {
-	r.Relation, r.Service, r.Settles, r.Effect = recordrelations.Name(t.rel.object.Name), op.Service, op.Settles, op.Effect
+	r.Relation, r.Service, r.Settles, r.Effect, r.Tool = recordrelations.Name(t.rel.object.Name), op.Service, op.Settles, op.Effect, op.Tool()
 	return r
 }
 

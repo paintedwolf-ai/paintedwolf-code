@@ -78,6 +78,19 @@ func (p RowPreparer) Prepare(ctx context.Context, _ recordcommits.Commit, reques
 	return out, nil
 }
 
+// Act states the record_finding call of a completed finding.
+func (s *RowService) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
+	row, err := decodeRow(r)
+	if err != nil {
+		return recordcommits.Act{}, err
+	}
+	args := map[string]any{"summary": row.Note.Summary, "ref": row.Note.Ref}
+	if row.Note.Body != "" {
+		args["body"] = row.Note.Body
+	}
+	return recordcommits.Act{Args: args}, nil
+}
+
 // Validate refuses a finding that was never completed.
 func (s *RowService) Validate(_ context.Context, _ *sql.Tx, _ recordcommits.Commit, _ recordcommits.Owed, requests []recordrelations.WriteRequest) error {
 	for _, r := range requests {

@@ -180,7 +180,7 @@ func applyWrites(session string, before Snapshot, writes Writes) (plan, []WriteO
 	placed := map[string]int64{}
 	var added []Row
 	for i, w := range writes.Items {
-		id := itemID(w.Number)
+		id := ItemID(w.Number)
 		label := strings.TrimSpace(w.Label)
 		if validateAuthorLabel(label) != nil {
 			return plan{}, nil, &WriteRefusal{Reason: WriteLabelInvalid, Number: w.Number}
@@ -210,7 +210,7 @@ func applyWrites(session string, before Snapshot, writes Writes) (plan, []WriteO
 	}
 	for _, w := range writes.Items {
 		if w.State == ProgressStateNA {
-			next.rows[slices.IndexFunc(next.rows, func(r Row) bool { return r.ID == itemID(w.Number) })].skipCheck()
+			next.rows[slices.IndexFunc(next.rows, func(r Row) bool { return r.ID == ItemID(w.Number) })].skipCheck()
 		}
 	}
 	return next, outcomes, planRefusal(checkPlan(writes.ReportTurn, before.Rows, next.rows))
@@ -277,7 +277,7 @@ func arrange(kept, added []Row, placed map[string]int64) []Row {
 
 func applyCheckWrites(session string, before Snapshot, writes Writes, next *plan) error {
 	for _, w := range writes.Checks {
-		at := slices.IndexFunc(next.rows, func(r Row) bool { return r.ID == itemID(w.Item) })
+		at := slices.IndexFunc(next.rows, func(r Row) bool { return r.ID == ItemID(w.Item) })
 		if at < 0 {
 			return &WriteRefusal{Reason: WriteItemUnknown, Number: w.Number, Check: true}
 		}

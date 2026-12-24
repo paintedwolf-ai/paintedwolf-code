@@ -76,6 +76,11 @@ func (p AcknowledgementPreparer) results(ctx context.Context, c recordcommits.Co
 	return out, nil
 }
 
+// Act states the update_progress call that accounts for the task's result.
+func (a *AcknowledgementRows) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
+	return recordcommits.Act{Args: map[string]any{"acknowledge_results": []any{r.Values["task_id"]}}}, nil
+}
+
 // Validate refuses a task without a worker's result.
 func (a *AcknowledgementRows) Validate(ctx context.Context, tx *sql.Tx, c recordcommits.Commit, _ recordcommits.Owed, requests []recordrelations.WriteRequest) error {
 	for _, r := range requests {

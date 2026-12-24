@@ -33,23 +33,35 @@ import (
 // requests against the same service and has not finished.
 const HoldWait = 5 * time.Second
 
-// Service owns the rows of one or more writable relations. Both methods run
+// Service owns the rows of one or more writable relations. Validate and Apply run
 // inside the store's transaction, and the store writes the outcome in the same
 // transaction. A typed refusal (recordrelations.RequestInvalidError,
 // HostOwnedError or RequestRefusedError) is a decision about the request. Any
 // other error decides nothing.
 //
-// A request that was prepared carries its complete form. Both methods may find
-// that something changed since and refuse, and neither works it out again.
+// A request that was prepared carries its complete form. Validate and Apply may
+// find that something changed since and refuse, and neither works it out again.
 //
 // A service with an effect outside the main database records the intent through
 // tx, keyed on the commit, and delivers it afterwards.
 type Service interface {
+	// Act says what a person's approval rules judge a request as.
+	Act(r recordrelations.WriteRequest) (Act, error)
 	// Validate checks requests in statement order without changing a row. owed is
 	// what the session's earlier commits have yet to apply through this service.
 	Validate(ctx context.Context, tx *sql.Tx, c Commit, owed Owed, requests []recordrelations.WriteRequest) error
 	// Apply changes the rows and returns one result for each request, in order.
 	Apply(ctx context.Context, tx *sql.Tx, c Commit, requests []recordrelations.WriteRequest) ([]RowResult, error)
+}
+
+// Act is a request as the call of the tool that its operation is declared to
+// stand for. A service that states neither field has not answered.
+type Act struct {
+	// Args are the arguments of the call, which its approval shows.
+	Args map[string]any
+	// Unjudged says why the request is no call of any tool, so that no rule can
+	// speak of it.
+	Unjudged string
 }
 
 // Owed is what earlier commits of a session still ask of one service.
@@ -88,13 +100,6 @@ type Gated interface {
 // again.
 type Exclusive interface {
 	Hold(ctx context.Context, sessionID string) (release func(), err error)
-}
-
-// Acting is a Service with requests that a person's approval rules judge.
-type Acting interface {
-	// Act names the tool that a request stands for and the arguments its approval
-	// shows. An empty name is a request that no rule judges.
-	Act(r recordrelations.WriteRequest) (tool string, args map[string]any, err error)
 }
 
 // Notified is a Service that wakes what works on its rows once they are
@@ -233,17 +238,24 @@ func (s *Store) Services() []string { return slices.Sorted(maps.Keys(s.services)
 // Serves reports whether the service of that name is bound.
 func (s *Store) Serves(name string) bool { return s.services[name] != nil }
 
-// Act returns the tool that approval rules judge a request by, or no name when
-// its service has none.
+// Act returns the tool that approval rules judge a request by and its arguments,
+// or no name when the request's service says that no rule can. A request that
+// nobody answered for is an error.
 func (s *Store) Act(r recordrelations.WriteRequest) (tool string, args map[string]any, err error) {
 	service, ok := s.services[r.Service]
 	if !ok {
 		return "", nil, &ServiceError{Service: r.Service}
 	}
-	if acting, ok := service.(Acting); ok {
-		return acting.Act(r)
+	act, err := service.Act(r)
+	switch {
+	case err != nil:
+		return "", nil, err
+	case act.Unjudged != "":
+		return "", nil, nil
+	case r.Tool == "" || act.Args == nil:
+		return "", nil, fmt.Errorf("%s of %s: neither a tool's call nor a reason why no rule judges it", r.Op, r.Relation)
 	}
-	return "", nil, nil
+	return r.Tool, act.Args, nil
 }
 
 // leaveToCall hands a record's end part to its call when that call is running.

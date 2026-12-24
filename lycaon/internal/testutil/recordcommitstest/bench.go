@@ -115,6 +115,13 @@ type service struct {
 	name string
 }
 
+func (s service) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
+	if r.Tool == "" {
+		return recordcommits.Act{Unjudged: "the bench declares no tool"}, nil
+	}
+	return recordcommits.Act{Args: r.Values}, nil
+}
+
 func (s service) Validate(_ context.Context, _ *sql.Tx, _ recordcommits.Commit, owed recordcommits.Owed, requests []recordrelations.WriteRequest) error {
 	if s.b.Owed != nil {
 		s.b.Owed(s.name, owed)

@@ -281,6 +281,15 @@ type WriteOperation struct {
 	ReleasedTools []string `yaml:"released_tools,omitempty"`
 }
 
+// Tool is the tool whose call a row of the operation stands for. It is empty
+// unless the declaration names exactly one.
+func (op WriteOperation) Tool() string {
+	if len(op.ReleasedTools) != 1 {
+		return ""
+	}
+	return op.ReleasedTools[0]
+}
+
 func (op WriteOperation) inserts() bool {
 	return slices.ContainsFunc(op.Forms, func(f WriteFormSpec) bool {
 		return f.Kind == WriteFormInsert || f.Kind == WriteFormInsertSelect

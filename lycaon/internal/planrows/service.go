@@ -53,6 +53,40 @@ func (s *Service) Hold(ctx context.Context, sessionID string) (func(), error) {
 	return s.Plans.Hold(ctx, sessionID)
 }
 
+// Act states the update_progress call that changes the same item or declares the
+// same check.
+func (s *Service) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
+	id, err := number(r)
+	if err != nil {
+		return recordcommits.Act{}, err
+	}
+	if r.Relation == recordrelations.PlanChecks {
+		check, err := checkFrom(id, r.Values)
+		if err != nil {
+			return recordcommits.Act{}, err
+		}
+		// The approval takes arguments as a tool call has them: plain JSON values.
+		raw, err := json.Marshal(check.Spec)
+		if err != nil {
+			return recordcommits.Act{}, err
+		}
+		var objective map[string]any
+		if err := json.Unmarshal(raw, &objective); err != nil {
+			return recordcommits.Act{}, err
+		}
+		return recordcommits.Act{Args: map[string]any{"update": []any{map[string]any{"id": progress.ItemID(check.Item)}}, "objective": objective}}, nil
+	}
+	item := map[string]any{}
+	for _, column := range r.Columns {
+		item[column] = r.Values[column]
+	}
+	if r.Op == recordrelations.RequestInsert {
+		return recordcommits.Act{Args: map[string]any{"add": []any{item}}}, nil
+	}
+	item["id"] = progress.ItemID(id)
+	return recordcommits.Act{Args: map[string]any{"update": []any{item}}}, nil
+}
+
 // Validate refuses rows that the present plan does not admit.
 func (s *Service) Validate(ctx context.Context, tx *sql.Tx, c recordcommits.Commit, _ recordcommits.Owed, requests []recordrelations.WriteRequest) error {
 	writes, err := decode(requests)
