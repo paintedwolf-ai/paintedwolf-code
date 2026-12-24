@@ -250,6 +250,39 @@ func TestAMovedFolderKeepsOriginsWithoutBeingRead(t *testing.T) {
 	})
 }
 
+// Git fills files from its store, whose content came from outside. That holds
+// for the files it reached before it failed.
+func TestARestoredFileHasTheOriginOfTheRepository(t *testing.T) {
+	f := originFixture(t)
+	raw, err := f.Call(t, t.Context(), `cp local.txt shelf; git init -q; git add local.txt sub/page.txt shelf/local.txt`)
+	testutil.FailErr(t, "fill the store", err)
+	if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+		t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
+	}
+	recordOrigin(t, f, ".git", repoURL, true)
+	for _, path := range []string{"local.txt", "sub/page.txt", "shelf/local.txt"} {
+		testutil.FailErr(t, "edit "+path, os.WriteFile(filepath.Join(f.Dir, path), []byte("edited\n"), 0o600))
+	}
+	locked := filepath.Join(f.Dir, "shelf")
+	testutil.FailErr(t, "lock the folder", os.Chmod(locked, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	for _, step := range []struct {
+		source, path string
+		fails        bool
+	}{{`git restore sub/page.txt`, "sub/page.txt", false}, {`git restore local.txt shelf/local.txt`, "local.txt", true}} {
+		raw, err := f.Call(t, t.Context(), step.source)
+		if failed := err != nil || decodeProgramOutcome(t, raw).Status != 0; failed != step.fails {
+			t.Fatalf("%s failed: %v, error %v, result %s", step.source, failed, err, raw)
+		}
+		content, err := os.ReadFile(filepath.Join(f.Dir, step.path))
+		testutil.FailErr(t, "read "+step.path, err)
+		if string(content) == "edited\n" {
+			t.Fatalf("%s did not restore %s", step.source, step.path)
+		}
+		assertFileOrigins(t, f, map[string]string{step.path: repoURL})
+	}
+}
+
 // unsettledEffects fails after each file change is made.
 type unsettledEffects struct{ sourceeffect.Journal }
 

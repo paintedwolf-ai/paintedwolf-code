@@ -226,14 +226,12 @@ func runRestore(ctx context.Context, p Prepared, tc tools.ToolContext, dir strin
 	}
 	mut := p.mutations()
 	restored, err := mut.Restore(ctx, tc, git.GitRestoreOpts{Paths: paths, Source: source, Staged: staged, Worktree: worktree})
+	reportPlacedFiles(ctx, restored)
 	if err != nil {
-		return settleRestoreError(err, stderr)
-	}
-	if worktree || !staged {
-		reportPlacedFiles(ctx, git.OperationResult{Attempted: true, Paths: paths})
+		return settleRestoreError(err, stderr, attemptCertainty(restored))
 	}
 	if staged {
-		unstageRecorded(p.owners, tc.ChatSessionID(), repo.Root, restored)
+		unstageRecorded(p.owners, tc.ChatSessionID(), repo.Root, paths)
 	}
 	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectCompleted}, nil
 }

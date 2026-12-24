@@ -197,8 +197,8 @@ func verifyCommitAndRestore(t *testing.T, tc tools.ToolContext, mutations GitMut
 	writeViewFile("README.md", "dirty before restore\n")
 	restored, err := mutations.Restore(t.Context(), tc, git.GitRestoreOpts{Paths: []string{"README.md"}})
 	testutil.FailErr(t, "restore", err)
-	if !slices.Contains(restored, "README.md") {
-		t.Fatalf("restored paths = %v, want README.md", restored)
+	if !slices.Contains(restored.Paths, "README.md") {
+		t.Fatalf("restored paths = %v, want README.md", restored.Paths)
 	}
 }
 

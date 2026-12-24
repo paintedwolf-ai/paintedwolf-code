@@ -184,6 +184,17 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, wo
 	return nil
 }
 
+// placed are the worktree files that receive content.
+func (r *restoreReview) placed() []string {
+	var paths []string
+	for _, file := range r.files {
+		if !file.IndexOnly && file.After.Exists && !sameContent(file.Before, file.After) {
+			paths = append(paths, file.Path)
+		}
+	}
+	return paths
+}
+
 func (r *restoreReview) appendFile(file RestoreFile) {
 	size := int64(len(file.Before.Bytes) + len(file.After.Bytes))
 	if size > sourceblob.MaxRevisionContentBytes-r.previewBytes {
