@@ -147,7 +147,6 @@ func (r *SQLRegistry) AdvancePromotion(
 	from, to PromotionPhase,
 	sourceSHA256, manifestSHA256 string,
 	recoveryCode PromotionRecoveryCode,
-	lastError string,
 ) (*Promotion, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -160,7 +159,6 @@ func (r *SQLRegistry) AdvancePromotion(
 		SourceSha256:   strings.TrimSpace(sourceSHA256),
 		ManifestSha256: strings.TrimSpace(manifestSHA256),
 		RecoveryCode:   string(recoveryCode),
-		LastError:      strings.TrimSpace(lastError),
 		UpdatedAt:      timelayout.Format(time.Now().UTC()),
 		ProjectID:      projectID,
 		Phase_2:        string(from),
@@ -383,7 +381,7 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID strin
 	return p, after, nil
 }
 
-func (r *SQLRegistry) DeletePromotion(ctx context.Context, projectID string, residual *PromotionResidual) error {
+func (r *SQLRegistry) DeletePromotion(ctx context.Context, projectID string) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -404,19 +402,6 @@ func (r *SQLRegistry) DeletePromotion(ctx context.Context, projectID string, res
 	if promotion.Phase != PromotionCommitted {
 		return fmt.Errorf("%w: have %s want %s", ErrPromotionPhase, promotion.Phase, PromotionCommitted)
 	}
-	residualCode := ""
-	residualPath := ""
-	if residual != nil {
-		residualCode = string(residual.Code)
-		residualPath = strings.TrimSpace(residual.Path)
-	}
-	if err := q.SetProjectPromotionResidual(ctx, db.SetProjectPromotionResidualParams{
-		PromotionResidualCode: residualCode,
-		PromotionResidualPath: residualPath,
-		ID:                    projectID,
-	}); err != nil {
-		return err
-	}
 	if err := q.DeleteProjectPromotion(ctx, projectID); err != nil {
 		return err
 	}
@@ -432,67 +417,6 @@ func (r *SQLRegistry) DeletePromotion(ctx context.Context, projectID string, res
 	}
 	r.notifyProjectEvents()
 	return nil
-}
-
-// ClearPromotionResidual clears persisted promotion residual facts only after
-// verifying that the recorded residual path no longer exists on disk.
-func (r *SQLRegistry) ClearPromotionResidual(ctx context.Context, projectID string) (*Project, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, false, err
-	}
-	p, err := r.Get(ctx, projectID)
-	if err != nil {
-		return nil, false, err
-	}
-	if p.Promotion != nil || p.PromotionResidual == nil {
-		return p, false, nil
-	}
-	exists, err := promotionPathExists(p.PromotionResidual.Path)
-	if err != nil {
-		return p, false, fmt.Errorf("%w: %w", ErrPromotionResidualUnverified, err)
-	}
-	if exists {
-		return p, false, nil
-	}
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, false, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	q := r.queries.WithTx(tx)
-	current, err := loadProject(ctx, q, projectID)
-	if err != nil {
-		return nil, false, err
-	}
-	if current.Promotion != nil || current.PromotionResidual == nil {
-		return current, false, nil
-	}
-	exists, err = promotionPathExists(current.PromotionResidual.Path)
-	if err != nil {
-		return current, false, fmt.Errorf("%w: %w", ErrPromotionResidualUnverified, err)
-	}
-	if exists {
-		return current, false, nil
-	}
-	if err := q.SetProjectPromotionResidual(ctx, db.SetProjectPromotionResidualParams{
-		PromotionResidualCode: "",
-		PromotionResidualPath: "",
-		ID:                    projectID,
-	}); err != nil {
-		return nil, false, err
-	}
-	after, err := loadProject(ctx, q, projectID)
-	if err != nil {
-		return nil, false, err
-	}
-	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, after); err != nil {
-		return nil, false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, false, err
-	}
-	r.notifyProjectEvents()
-	return after, true, nil
 }
 
 func (r *SQLRegistry) CancelPromotion(ctx context.Context, projectID string) (*Project, error) {

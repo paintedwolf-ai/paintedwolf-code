@@ -2,6 +2,7 @@ package repochange
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 )
@@ -67,14 +68,21 @@ func (a *attachmentRegistry) snapshot() []*attachmentRegistration {
 	return slices.Clone(a.registrations)
 }
 
-func attachedByAny(ctx context.Context, registrations []*attachmentRegistration, root string) bool {
+// attachedByAny fails when no authority reports root attached and one of them
+// could not tell.
+func attachedByAny(ctx context.Context, registrations []*attachmentRegistration, root string) (bool, error) {
 	if len(registrations) == 0 {
-		return true
+		return true, nil
 	}
-	return slices.ContainsFunc(registrations, func(r *attachmentRegistration) bool {
+	var unknown error
+	for _, r := range registrations {
 		attached, err := r.attached(ctx, root)
-		return err == nil && attached
-	})
+		if err == nil && attached {
+			return true, nil
+		}
+		unknown = errors.Join(unknown, err)
+	}
+	return false, unknown
 }
 
 // SetAttachments registers a host's attachment authority and returns its
@@ -85,14 +93,17 @@ func SetAttachments(attached Attachments) func() {
 }
 
 // RootAttached reports whether a project attaches root. A process with no
-// registered authority treats every root as attached.
-func RootAttached(ctx context.Context, root string) bool {
+// registered authority treats every root as attached. An error means that the
+// attachment is unknown.
+func RootAttached(ctx context.Context, root string) (bool, error) {
 	return attachedByAny(ctx, watcherLifetimes.attachments.snapshot(), canonicalDir(root))
 }
 
 // EnsureAttachedRoot starts watching a root only while a project attaches it.
-func EnsureAttachedRoot(ctx context.Context, root string) {
-	processWatchers().ensure(ctx, root, true)
+// An error means that the attachment is unknown: the root is not watched, and
+// the caller must ask again.
+func EnsureAttachedRoot(ctx context.Context, root string) error {
+	return processWatchers().ensure(ctx, root, true)
 }
 
 // ReleaseRoot closes a detached root's watch and refuses late callers that
