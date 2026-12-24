@@ -19,7 +19,9 @@ func (b *serveBuilder) bindRecordWrites(rows *worker.WorkerRows) error {
 		return err
 	}
 	b.execution.Host.Executor.Records.SetWrites(toolexecution.RecordWrites{
-		Store: b.sessions.Records,
+		Store:    b.sessions.Records,
+		Profiles: b.execution.Host.Boundary,
+		Current:  b.sessions.Manager.ToolContext.Current,
 		Preparers: map[string]func(tools.ToolContext) recordcommits.Preparer{
 			service: func(tc tools.ToolContext) recordcommits.Preparer {
 				return worker.WorkerRowPreparer{Rows: rows, Tool: tc}

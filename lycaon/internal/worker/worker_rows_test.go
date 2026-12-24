@@ -36,8 +36,9 @@ type rowsFixture struct {
 	*workerToolsFixture
 	rows *WorkerRows
 	// What the host decides from, which a test may change at any time.
-	webOff, planWithdrawn bool
-	guard                 func(earlier []api.WorkerTask) error
+	webOff, planWithdrawn, ask, noFolders bool
+	head                                  string
+	guard                                 func(earlier []api.WorkerTask) error
 }
 
 // IsApproved answers for every plan of the fixture.
@@ -45,15 +46,18 @@ func (f *rowsFixture) IsApproved(context.Context, string, string) (bool, error) 
 	return !f.planWithdrawn, nil
 }
 
+// HeadSHA is the commit that the fixture's folder has checked out.
+func (f *rowsFixture) HeadSHA(context.Context, string) (string, error) { return f.head, nil }
+
 func newRowsFixture(t *testing.T) *rowsFixture {
 	t.Helper()
-	f := &rowsFixture{workerToolsFixture: newWorkerToolsFixture(t), guard: func([]api.WorkerTask) error { return nil }}
+	f := &rowsFixture{workerToolsFixture: newWorkerToolsFixture(t), head: "first", guard: func([]api.WorkerTask) error { return nil }}
 	plan := plantest.Deps(f.records)
 	plan.Approvals = f
 	deps := TaskToolDeps{
 		Queue: f.queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records, Reviews: f.ops,
 		Plan: plantest.New(t, plan), ComposePrompt: testComposePrompt, TaskReceipt: f.queue.reads.TaskReceipt,
-		WebSearchEnabled: func() bool { return !f.webOff },
+		WebSearchEnabled: func() bool { return !f.webOff }, HeadSHA: f,
 	}
 	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, deps))
 	stops := CancelToolDeps{Cancel: &CancelService{Queue: f.queue, Tasks: f.queue.reads}, Workers: f.ops}
@@ -68,11 +72,21 @@ func (f *rowsFixture) store() *recordcommits.Store {
 	return recordcommits.New(f.db, db.New(f.db), recordcommits.Options{Services: map[string]recordcommits.Service{workersService: f.rows}, Roots: committedRoots{}})
 }
 
-func (f *rowsFixture) preparer(call string) WorkerRowPreparer {
-	return WorkerRowPreparer{Rows: f.rows, Tool: tools.ToolContext{
+func (f *rowsFixture) toolContext(call string) tools.ToolContext {
+	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: call},
-		Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: []projectroot.RootRef{{ID: "root-id", Path: f.root, IsPrimary: true}}},
-	}}
+		Source:   tools.InvocationSource{AskMode: f.ask},
+	}
+	if !f.noFolders {
+		tc.Source.ActiveRootID, tc.Source.Roots = "root-id", []projectroot.RootRef{{ID: "root-id", Path: f.root, IsPrimary: true}}
+	}
+	return tc
+}
+
+func (f *rowsFixture) admission(call string) recordcommits.Admission {
+	return func(context.Context, []recordrelations.WriteRequest) (map[string]recordcommits.Preparer, error) {
+		return map[string]recordcommits.Preparer{workersService: WorkerRowPreparer{Rows: f.rows, Tool: f.toolContext(call)}}, nil
+	}
 }
 
 func (f *rowsFixture) propose(t *testing.T, call string, rows ...map[string]any) (*recordcommits.Call, *recordcommits.Proposal, error) {
@@ -84,7 +98,7 @@ func (f *rowsFixture) propose(t *testing.T, call string, rows ...map[string]any)
 		}
 	}
 	c := f.store().Begin("coord", call, "coordinator")
-	p, err := c.Propose(t.Context(), "op-"+call, requests, map[string]recordcommits.Preparer{workersService: f.preparer(call)})
+	p, err := c.Propose(t.Context(), "op-"+call, requests, f.admission(call))
 	return c, p, err
 }
 
@@ -356,7 +370,7 @@ func (f *rowsFixture) stop(t *testing.T, call, name, reason string) error {
 	p, err := c.Propose(t.Context(), "op-"+call, []recordrelations.WriteRequest{{
 		Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestUpdate, Settles: recordrelations.SettleCommit,
 		Before: map[string]any{"worker_id": w.ID, "name": w.Name, "stop": nil}, Values: map[string]any{"stop": stopRequested, "stop_reason": reason},
-	}}, map[string]recordcommits.Preparer{workersService: f.preparer(call)})
+	}}, f.admission(call))
 	if err != nil {
 		return err
 	}
@@ -463,7 +477,7 @@ func TestUpdatedResultsAheadStartsAndStopsNothing(t *testing.T) {
 	p, err := c.Propose(t.Context(), "op", []recordrelations.WriteRequest{{
 		Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestUpdate, Settles: recordrelations.SettleCommit,
 		Before: map[string]any{"worker_id": f.workerID, "results_ahead": before.ResultsAhead}, Values: map[string]any{"results_ahead": before.ResultsAhead + 4},
-	}}, map[string]recordcommits.Preparer{workersService: f.preparer("call")})
+	}}, f.admission("call"))
 	testutil.FailErr(t, "propose", err)
 	_, err = c.Commit(t.Context(), p)
 	testutil.FailErr(t, "commit", err)
@@ -502,6 +516,7 @@ func TestLaterRowsSeeTheScopesBeforeThem(t *testing.T) {
 	row := map[string]any{"agent_type": "implementer", "brief": `{"goal":"change","done_when":["done"]}`}
 	c, p, err := f.propose(t, "call", row, row, row)
 	testutil.FailErr(t, "propose", err)
+	p.Approved("approval")
 	_, err = c.Commit(t.Context(), p)
 	testutil.FailErr(t, "commit", err)
 	if !slices.Equal(seen, []int{0, 1, 2, 0, 1, 2}) {
@@ -509,10 +524,10 @@ func TestLaterRowsSeeTheScopesBeforeThem(t *testing.T) {
 	}
 }
 
-// A person may take any time to approve a commit. A start is refused by what has
-// changed in the meantime exactly as the task tool, which runs after its
-// approval, is refused.
-func TestAStartIsJudgedAgainWhenItsRowsCommit(t *testing.T) {
+// A person may take any time to approve a commit. Whatever has changed in the
+// meantime does to a row's start what it does to the task tool, which prepares
+// after its approval: it is refused alike, or it starts the same worker.
+func TestAStartIsWhatHoldsAfterItsApproval(t *testing.T) {
 	brief := map[string]any{"goal": "look", "done_when": []any{"seen"}}
 	planned := workerrecords.WorkerSpec{
 		Name: "planned", AgentType: "repo-researcher", ScopeMode: workerrecords.ScopeRead, BlueprintPath: "plan.md", WorkflowWorkID: "leg-1",
@@ -526,7 +541,32 @@ func TestAStartIsJudgedAgainWhenItsRowsCommit(t *testing.T) {
 	for name, c := range map[string]struct {
 		args           map[string]any
 		before, change func(*testing.T, *rowsFixture)
+		starts         bool
 	}{
+		"the chat turns to Ask": {
+			args:   map[string]any{"agent_type": "implementer", "brief": brief},
+			change: func(_ *testing.T, f *rowsFixture) { f.ask = true },
+		},
+		"the folders are removed": {
+			args:   map[string]any{"agent_type": "repo-researcher", "brief": brief},
+			change: func(_ *testing.T, f *rowsFixture) { f.noFolders = true },
+		},
+		"another commit is checked out": {
+			args:   map[string]any{"agent_type": "repo-researcher", "brief": brief},
+			change: func(_ *testing.T, f *rowsFixture) { f.head = "second" },
+			starts: true,
+		},
+		"the plan is rewritten": {
+			args:   map[string]any{"workflow_work_id": "leg-1"},
+			before: plan,
+			change: func(t *testing.T, f *rowsFixture) {
+				w, err := f.records.Resolve(t.Context(), f.coord, "planned")
+				testutil.FailErr(t, "planned worker", err)
+				_, err = f.records.SetCharter(t.Context(), f.coord, workerrecords.Op{ID: "replan"}, w.ID, api.WorkerTaskCharter{Goal: "look elsewhere", DoneWhen: []string{"seen"}})
+				testutil.FailErr(t, "change the plan", err)
+			},
+			starts: true,
+		},
 		"web search is turned off": {
 			args:   map[string]any{"agent_type": "web-researcher", "brief": brief},
 			change: func(_ *testing.T, f *rowsFixture) { f.webOff = true },
@@ -562,35 +602,27 @@ func TestAStartIsJudgedAgainWhenItsRowsCommit(t *testing.T) {
 			}
 			call, p, err := byRow.propose(t, "call", rowOf(t, c.args))
 			testutil.FailErr(t, "propose", err)
+			p.Approved("approval")
 			c.change(t, byTool)
 			c.change(t, byRow)
 			jobs := countJobs(t, byRow.db)
 			_, rowErr := call.Commit(t.Context(), p)
-			_, toolErr := byTool.run(t, "task", "call", c.args)
+			tc := byTool.toolContext("call")
+			tc.Turn.TurnWorkerRoster, tc.Effects.Out = byTool.observedRoster(t), &tools.ToolInvocationOut{}
+			_, toolErr := byTool.reg.Run(t.Context(), "task", c.args, tc)
+			if c.starts {
+				testutil.FailErr(t, "tool", toolErr)
+				testutil.FailErr(t, "row", rowErr)
+				if tool, rows := byTool.started(t), byRow.started(t); len(rows) == 0 || !slices.Equal(tool, rows) {
+					t.Fatalf("tool %s\nrows %s", strings.Join(tool, "\n"), strings.Join(rows, "\n"))
+				}
+				return
+			}
 			sameRefusal(t, c.args, toolErr, rowErr)
 			if n := countJobs(t, byRow.db); n != jobs {
 				t.Fatalf("a refused row left %d jobs, want %d", n, jobs)
 			}
 		})
-	}
-}
-
-// Nobody approved the terms of a plan that changed while the approval waited.
-func TestAStartIsRefusedWhenItsPlanChangedSinceItsApproval(t *testing.T) {
-	f := newRowsFixture(t)
-	w, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "plan"}, workerrecords.WorkerSpec{
-		Name: "planned", AgentType: "repo-researcher", ScopeMode: workerrecords.ScopeRead, WorkflowWorkID: "leg-1",
-		Charter: api.WorkerTaskCharter{Goal: "look", DoneWhen: []string{"seen"}},
-	})
-	testutil.FailErr(t, "plan a worker", err)
-	c, p, err := f.propose(t, "call", map[string]any{"workflow_work_id": "leg-1"})
-	testutil.FailErr(t, "propose", err)
-	_, err = f.records.SetCharter(t.Context(), f.coord, workerrecords.Op{ID: "replan"}, w.WorkerID, api.WorkerTaskCharter{Goal: "look elsewhere", DoneWhen: []string{"seen"}})
-	testutil.FailErr(t, "change the plan", err)
-	_, err = c.Commit(t.Context(), p)
-	var refused *recordrelations.RequestRefusedError
-	if !errors.As(err, &refused) || refused.Code != policycode.ToolArgsInvalid || refused.Data["reason"] != "planned_work_changed" || countJobs(t, f.db) != 0 {
-		t.Fatalf("start after the plan changed: %v, %d jobs", err, countJobs(t, f.db))
 	}
 }
 
@@ -600,6 +632,7 @@ func TestTheGuardOfTheTaskToolJudgesACommit(t *testing.T) {
 	c, p, err := f.propose(t, "call", map[string]any{"agent_type": "repo-researcher", "brief": `{"goal":"look","done_when":["seen"]}`})
 	testutil.FailErr(t, "propose", err)
 	f.guard = func([]api.WorkerTask) error { return &toolrejection.ToolReject{Code: policycode.SessionAskModeActive} }
+	p.Approved("approval")
 	_, err = c.Commit(t.Context(), p)
 	var refused *recordrelations.RequestRefusedError
 	if !errors.As(err, &refused) || refused.Code != policycode.SessionAskModeActive || countJobs(t, f.db) != 0 {

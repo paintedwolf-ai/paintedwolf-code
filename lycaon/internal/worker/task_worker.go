@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -27,7 +28,7 @@ func parseTaskFilesArg(args map[string]any) []string {
 func applyPlannedWorkerTask(
 	ctx context.Context,
 	deps TaskToolDeps,
-	actor workerrecords.Actor,
+	tctx tools.ToolContext,
 	projectID string,
 	workID string,
 	name string,
@@ -41,7 +42,7 @@ func applyPlannedWorkerTask(
 		mode = string(scope.Mode)
 		paths = scope.Paths
 	}
-	w, mergedAfter, ok, err := deps.Plan.PreparePlannedTask(ctx, actor, projectID, workID, mode, paths, after)
+	w, mergedAfter, ok, err := deps.Plan.PreparePlannedTask(ctx, coordinatorActor(tctx), projectID, workID, mode, paths, after)
 	if err != nil || !ok {
 		return nil, after, files, err
 	}
@@ -74,7 +75,7 @@ func workerNameArg(args map[string]any) (string, error) {
 }
 
 // bindReviewSubject validates review_of and resolves the sealed result it addresses.
-func bindReviewSubject(ctx context.Context, deps TaskToolDeps, actor workerrecords.Actor, args map[string]any, workflowWorkID string, after []string, scope api.TaskScope) (*workerrecords.ReviewSubject, error) {
+func bindReviewSubject(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, args map[string]any, workflowWorkID string, after []string, scope api.TaskScope) (*workerrecords.ReviewSubject, error) {
 	raw, given := args["review_of"]
 	if !given || raw == nil {
 		return nil, nil
@@ -96,7 +97,7 @@ func bindReviewSubject(ctx context.Context, deps TaskToolDeps, actor workerrecor
 	case workflowWorkID != "":
 		return nil, invalid("review_excludes_workflow_work_id")
 	}
-	subject, err := deps.Reviews.Review(ctx, actor, handle)
+	subject, err := deps.Reviews.Review(ctx, coordinatorActor(tctx), handle)
 	if err != nil {
 		return nil, reviewReject(handle, err)
 	}
@@ -107,7 +108,8 @@ func bindReviewSubject(ctx context.Context, deps TaskToolDeps, actor workerrecor
 // of those workers' latest rounds, and a result handle in base_overlay_id
 // into its job. A prerequisite follows its producer's later rounds on its
 // own, so the latest round is where it starts.
-func resolveTaskAddresses(ctx context.Context, deps TaskToolDeps, actor workerrecords.Actor, after []string, scope *api.TaskScope) ([]string, error) {
+func resolveTaskAddresses(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, after []string, scope *api.TaskScope) ([]string, error) {
+	actor := coordinatorActor(tctx)
 	jobs := make([]string, 0, len(after))
 	for _, name := range after {
 		w, err := deps.WorkerRecords.Resolve(ctx, actor, name)

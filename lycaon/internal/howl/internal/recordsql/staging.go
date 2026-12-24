@@ -506,6 +506,7 @@ func (t *table) Delete(oldRowid int64) error {
 // a row was authorized as.
 func (t *table) settledBy(r recordrelations.WriteRequest, op recordrelations.WriteOperation) recordrelations.WriteRequest {
 	r.Relation, r.Service, r.Settles, r.Effect = recordrelations.Name(t.rel.object.Name), op.Service, op.Settles, op.Effect
+	r.Operation = op.ID
 	return r
 }
 

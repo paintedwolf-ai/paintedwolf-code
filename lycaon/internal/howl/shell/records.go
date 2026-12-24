@@ -30,8 +30,9 @@ type RecordRequestHost struct {
 	Relations []recordrelations.Relation
 	// IDMinter allocates IDs for host-owned ID columns. It never reuses one.
 	IDMinter func(ctx context.Context, relation, column string) (any, error)
-	// Preparers complete requests before their approval, by service.
-	Preparers map[string]recordcommits.Preparer
+	// Admit judges a commit's requests and gives their preparers, before the
+	// approval and again after any wait.
+	Admit recordcommits.Admission
 	// Approve reviews a commit's complete requests and may wait for a person. No
 	// lease, gate or main transaction is held meanwhile. A typed refusal refuses
 	// the commit. It returns the approval a person resolved, or nothing when no
@@ -144,7 +145,7 @@ func (r *RecordRequests) approved(ctx context.Context, operationID string, reque
 	if operationID == "" {
 		return nil, fail(Admission, "a record write requires operation identity")
 	}
-	proposal, err := r.call.Propose(ctx, operationID, requests, r.host.Preparers)
+	proposal, err := r.call.Propose(ctx, operationID, requests, r.host.Admit)
 	if err != nil {
 		return nil, recordFailure(err)
 	}
