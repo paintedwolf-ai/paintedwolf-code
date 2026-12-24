@@ -263,7 +263,7 @@ func createTable(ctx context.Context, to *sql.Conn, name string, policy admit.Po
 		if len(toks) < 3 || schema.Fold(toks[0]) != "create" || schema.Fold(toks[1]) != kind && !(kind == "index" && schema.Fold(toks[1]) == "unique" && schema.Fold(toks[2]) == "index") {
 			return nil, errors.New("invalid image declaration")
 		}
-		plan, err := policy.Compile(to, text, toks)
+		plan, err := policy.Compile(ctx, to, text, toks)
 		if err != nil {
 			return nil, err
 		}

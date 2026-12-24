@@ -155,11 +155,11 @@ func (r *Reader) openManyLocked(text string) (*ManyStmt, error) {
 		return nil, &diagnostic{err}
 	}
 	var plan *admit.Plan
-	err = sqlconn.MeterWithClock(r.ctx, s.store.c, sqlconn.StatementDeadline, s.deadlineAfter, func(_ context.Context) error {
+	err = sqlconn.MeterWithClock(r.ctx, s.store.c, sqlconn.StatementDeadline, s.deadlineAfter, func(ctx context.Context) error {
 		before := s.module.Declarations()
-		p, err := s.store.policy.Compile(s.store.c, text, toks)
+		p, err := s.store.policy.Compile(ctx, s.store.c, text, toks)
 		if err == nil && before != s.module.Declarations() {
-			p, err = s.store.policy.Compile(s.store.c, text, toks)
+			p, err = s.store.policy.Compile(ctx, s.store.c, text, toks)
 		}
 		if err != nil {
 			return prepareError(toks, err)

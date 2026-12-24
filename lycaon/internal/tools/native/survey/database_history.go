@@ -109,8 +109,8 @@ func (b *historyView) Files(ctx context.Context) ([]graph.File, error) {
 			partial = true
 			return nil
 		}
-		text, _, err := textfile.Decode(raw, textfile.LimitsForRaw(graph.MaxFileBytes))
-		if err != nil || len(text) > graph.MaxFileBytes {
+		text, readable := historyText(raw)
+		if !readable {
 			partial = true
 			return nil
 		}
@@ -127,6 +127,12 @@ func (b *historyView) Files(ctx context.Context) ([]graph.File, error) {
 }
 
 // Path lookup must use the historical inventory, including for new files.
+// historyText is the text of a saved file, or false when it cannot be compared.
+func historyText(raw []byte) (string, bool) {
+	text, _, err := textfile.Decode(raw, textfile.LimitsForRaw(graph.MaxFileBytes))
+	return text, err == nil && len(text) <= graph.MaxFileBytes
+}
+
 func (b *historyView) FilesAt(ctx context.Context, path string) ([]graph.File, error) {
 	files, err := b.Files(ctx)
 	for _, f := range files {

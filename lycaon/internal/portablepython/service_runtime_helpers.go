@@ -201,6 +201,21 @@ func buildDocumentStore(req ToolRequest) (pythondocuments.DocumentStore, []pytho
 	return store, specs
 }
 
+// mountSharedTemp opens the shared temporary folder of a program that may write
+// to it. Without one the folder is nil and the path empty.
+func mountSharedTemp(req ToolRequest) (*pythonruntime.ConfinedTempFS, string, func(), error) {
+	dir := req.TempLayout.SharedTempDir
+	mayWrite := !req.ReadOnly && (req.AllowedEffects == nil || req.AllowedEffects.AllowMutation)
+	if !req.TempLayout.AllowSharedTemp || dir == "" || !mayWrite {
+		return nil, "", func() {}, nil
+	}
+	folder, cleanup, err := openPinnedSharedTemp(filepath.FromSlash(dir))
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("open shared temp directory: %w", err)
+	}
+	return folder, dir, cleanup, nil
+}
+
 func openPinnedSharedTemp(sharedTempHostDir string) (*pythonruntime.ConfinedTempFS, func(), error) {
 	cleanTemp := filepath.Clean(sharedTempHostDir)
 	parentDir := filepath.Dir(cleanTemp)

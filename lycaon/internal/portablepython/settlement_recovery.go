@@ -256,7 +256,8 @@ func replayOrReconcileSettlement(
 		return nil, err
 	}
 
-	if prior.Decision == DatabaseCommitting {
+	switch prior.Decision {
+	case DatabaseCommitting:
 		reconciled, recErr := reconcileInterruptedSettlement(ctx, settlements, prior, access, store, overlay)
 		if reconciled != nil {
 			prior = reconciled
@@ -264,7 +265,7 @@ func replayOrReconcileSettlement(
 		if recErr != nil && !fileChangesEnded(prior, recErr) {
 			return nil, recErr
 		}
-	} else if prior.Decision == DatabaseOverlayPending {
+	case DatabaseOverlayPending:
 		updated, retryErr := FinishFileChanges(ctx, settlements, execID, store, overlay)
 		if updated != nil {
 			prior = updated
@@ -272,6 +273,7 @@ func replayOrReconcileSettlement(
 		if retryErr != nil && !fileChangesEnded(prior, retryErr) {
 			return nil, retryErr
 		}
+	case DatabasePublished, DatabaseRefused, DatabasePartialSettlement, DatabaseInterrupted, DatabaseDiscarded:
 	}
 
 	clean := prior.Decision == DatabasePublished

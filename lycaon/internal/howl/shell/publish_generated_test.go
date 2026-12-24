@@ -100,6 +100,7 @@ func (c *changedTable) refusal() shell.UnsupportedShapeReason {
 // Every pair of changes to every kind of table either saves exactly what the
 // program saw or is refused with the shape and the table, saving nothing.
 func TestPublishStagedGeneratedChangeSets(t *testing.T) {
+	t.Parallel()
 	refused := map[shell.UnsupportedShapeReason]int{}
 	for _, kind := range tableKinds {
 		for _, first := range tableChanges {
