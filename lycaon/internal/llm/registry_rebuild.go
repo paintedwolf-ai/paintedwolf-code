@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -80,10 +81,15 @@ func (r *registryRouting) ensureConfigured(ctx context.Context, providerID strin
 	}
 	generations := current.cloneGenerations()
 	generations[providerID]++
+	identityRevisions := current.cloneIdentityRevisions()
+	if providerIdentityChanged(current, providerID, entry, key, key != "", ready) {
+		identityRevisions[providerID] = r.nextIdentityRevision()
+	}
 	r.publishSnapshot(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
 		Providers: providers, Entries: current.cloneEntries(), CredentialValues: credentials,
 		CredentialStored: stored, DefaultID: defaultID, Configured: configured, Readiness: readiness,
-		Observations: current.cloneObservations(), Generations: generations, Rules: current.rules,
+		Observations: current.cloneObservations(), Generations: generations,
+		IdentityRevisions: identityRevisions, Rules: current.rules,
 	}))
 	r.InvalidateListCache()
 	return ready, buildErr
@@ -148,31 +154,26 @@ func (r *registryRouting) rebuildLocked(ctx context.Context, invalidateObservati
 	}
 	observations := map[string]providerObservation{}
 	generations := map[string]uint64{}
+	identityRevisions := map[string]uint64{}
 	var current *providerRegistrySnapshot
 	if current = r.snapshot.Load(); current != nil {
 		observations = current.cloneObservations()
 		generations = current.cloneGenerations()
+		identityRevisions = current.cloneIdentityRevisions()
 		current.closeProviderConnections()
 	}
 	for id, entry := range entries {
-		if current == nil {
-			generations[id] = 1
-			continue
+		changed := current == nil ||
+			providerIdentityChanged(current, id, entry, credentialValues[id], credentialStored[id], configured[id])
+		named := slices.ContainsFunc(invalidateObservations, func(name string) bool { return strings.TrimSpace(name) == id })
+		if changed {
+			identityRevisions[id] = r.nextIdentityRevision()
 		}
-		if providerIdentityChanged(current, id, entry, credentialValues[id], credentialStored[id], configured[id]) {
+		if changed || named {
 			delete(observations, id)
-			generations[id]++
 		}
-	}
-	if len(invalidateObservations) == 0 {
-		for id := range entries {
+		if changed || named || len(invalidateObservations) == 0 {
 			generations[id]++
-		}
-	} else {
-		for _, id := range invalidateObservations {
-			trimmed := strings.TrimSpace(id)
-			delete(observations, trimmed)
-			generations[trimmed]++
 		}
 	}
 	var catRules *providerprofile.CatalogRules
@@ -183,7 +184,8 @@ func (r *registryRouting) rebuildLocked(ctx context.Context, invalidateObservati
 		Providers: next, Entries: entries, CredentialValues: credentialValues,
 		CredentialStored: credentialStored,
 		DefaultID:        defaultID, Configured: configured, Readiness: readiness,
-		Observations: observations, Generations: generations, Rules: catRules,
+		Observations: observations, Generations: generations,
+		IdentityRevisions: identityRevisions, Rules: catRules,
 	}))
 	// Publish the snapshot before advancing the cache generation.
 	r.InvalidateListCache()
@@ -250,22 +252,26 @@ func (r *registryCatalog) Register(p modelcall.Provider) error {
 	credentialValues := map[string]string{}
 	credentialStored := map[string]bool{}
 	generations := map[string]uint64{}
+	identityRevisions := map[string]uint64{}
 	if current != nil {
 		entries = current.cloneEntries()
 		credentialValues = current.cloneCredentialValues()
 		credentialStored = current.cloneCredentialStored()
 		generations = current.cloneGenerations()
+		identityRevisions = current.cloneIdentityRevisions()
 	}
 	var currentRules *providerprofile.CatalogRules
 	if current != nil {
 		currentRules = current.rules
 	}
 	generations[p.ID()]++
+	identityRevisions[p.ID()] = r.nextIdentityRevision()
 	r.publishSnapshot(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
 		Providers: next, Entries: entries, CredentialValues: credentialValues,
 		CredentialStored: credentialStored,
 		DefaultID:        defaultID, Configured: configured, Readiness: readiness,
-		Observations: observations, Generations: generations, Rules: currentRules,
+		Observations: observations, Generations: generations,
+		IdentityRevisions: identityRevisions, Rules: currentRules,
 	}))
 	r.InvalidateListCache()
 	return nil
@@ -293,7 +299,8 @@ func (r *registryCore) publishHydratedProviders(
 		Providers: next, Entries: current.cloneEntries(), CredentialValues: current.cloneCredentialValues(),
 		CredentialStored: current.cloneCredentialStored(),
 		DefaultID:        current.defaultID, Configured: current.cloneConfigured(), Readiness: current.cloneReadiness(),
-		Observations: current.cloneObservations(), Generations: current.cloneGenerations(), Rules: current.rules,
+		Observations: current.cloneObservations(), Generations: current.cloneGenerations(),
+		IdentityRevisions: current.cloneIdentityRevisions(), Rules: current.rules,
 	}))
 }
 
@@ -344,7 +351,8 @@ func (r *registryCore) publishObservationResult(
 		Providers: next, Entries: current.cloneEntries(), CredentialValues: current.cloneCredentialValues(),
 		CredentialStored: current.cloneCredentialStored(),
 		DefaultID:        current.defaultID, Configured: current.cloneConfigured(), Readiness: current.cloneReadiness(),
-		Observations: observations, Generations: current.cloneGenerations(), Rules: current.rules,
+		Observations: observations, Generations: current.cloneGenerations(),
+		IdentityRevisions: current.cloneIdentityRevisions(), Rules: current.rules,
 	}))
 	r.InvalidateListCache()
 	return true
@@ -368,7 +376,8 @@ func (r *registryCore) recordConnectivityFailure(
 		Providers: current.cloneProviders(), Entries: current.cloneEntries(), CredentialValues: current.cloneCredentialValues(),
 		CredentialStored: current.cloneCredentialStored(),
 		DefaultID:        current.defaultID, Configured: current.cloneConfigured(), Readiness: current.cloneReadiness(),
-		Observations: observations, Generations: current.cloneGenerations(), Rules: current.rules,
+		Observations: observations, Generations: current.cloneGenerations(),
+		IdentityRevisions: current.cloneIdentityRevisions(), Rules: current.rules,
 	}))
 	r.InvalidateListCache()
 	return true
@@ -403,21 +412,20 @@ func sameProviderGeneration(expected, current *providerRegistrySnapshot, provide
 	if expected.generations[providerID] != current.generations[providerID] {
 		return false
 	}
-	expEntry, expOK := expected.entries[providerID]
-	curEntry, curOK := current.entries[providerID]
-	if expOK != curOK {
+	entry, exists := current.entries[providerID]
+	if _, existed := expected.entries[providerID]; existed != exists {
 		return false
 	}
-	if expOK && (expEntry.BaseURL != curEntry.BaseURL ||
-		expEntry.Kind != curEntry.Kind ||
-		expEntry.EndpointStyle != curEntry.EndpointStyle ||
-		expEntry.RequiresAPIKey != curEntry.RequiresAPIKey ||
-		expEntry.AmbientAuth != curEntry.AmbientAuth) {
-		return false
-	}
-	return expected.credentialValues[providerID] == current.credentialValues[providerID] &&
-		expected.credentialStored[providerID] == current.credentialStored[providerID] &&
-		expected.configured[providerID] == current.configured[providerID]
+	return !exists || !providerIdentityChanged(expected, providerID, entry,
+		current.credentialValues[providerID], current.credentialStored[providerID], current.configured[providerID])
+}
+
+// nextIdentityRevision returns a number no provider has held, so a provider
+// that was removed and added again never matches its earlier self. The caller
+// holds mutationMu.
+func (r *registryCore) nextIdentityRevision() uint64 {
+	r.lastIdentityRevision++
+	return r.lastIdentityRevision
 }
 
 func (r *registryCore) providerRetryPolicy(entry CatalogEntry) providerretry.ProviderHTTPRetry {
