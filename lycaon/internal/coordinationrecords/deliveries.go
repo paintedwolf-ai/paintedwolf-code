@@ -29,8 +29,8 @@ func (d Deps) readDeliveries(ctx context.Context, req recordrelations.Request) (
 		report := delivery.Report.Report
 		out = append(out, recordrelations.DeliveriesRow{
 			TaskId:            delivery.JobID,
-			LegStatus:         string(report.LegStatus),
-			Summary:           report.Brief,
+			LegStatus:         strPtr(string(report.LegStatus)),
+			Summary:           strPtr(report.Brief),
 			Findings:          jsonPtr(report.Findings),
 			CoverageGaps:      jsonPtr(report.CoverageGaps),
 			CoverageReview:    jsonPtr(report.CoverageReview),
