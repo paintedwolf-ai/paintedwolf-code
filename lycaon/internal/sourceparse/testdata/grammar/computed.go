@@ -52,11 +52,22 @@ var NoComputed = map[string]string{
 // Punctuated holds, per grammar whose names may contain punctuation, a
 // function so named and a call of it. Name is the declared name.
 var Punctuated = map[string]struct{ Path, Text, Name string }{
-	"clojure":    {"a.clj", "(defn ok? [] true)\n(defn g [] (ok?))\n", "ok?"},
+	"c_sharp":    {"a.cs", "class A {\n  static void @event() {}\n  static void g() { @event(); }\n}\n", "@event"},
+	"clojure":    {"a.clj", "(defn ^:private ok? [x] x)\n(defn g [] (ok? 1))\n", "ok?"},
 	"commonlisp": {"a.lisp", "(defun *ok* () t)\n(defun g () (*ok*))\n", "*ok*"},
 	"elixir":     {"a.ex", "defmodule A do\n  def ok?, do: true\n  def g, do: ok?()\nend\n", "ok?"},
+	"javascript": {"a.js", "function $ok() {}\nfunction g() { $ok(); }\n", "$ok"},
+	"julia":      {"a.jl", "function ok!(x) x end\nfunction g() ok!(1) end\n", "ok!"},
+	"kotlin":     {"a.kt", "fun `is ok`() {}\nfun g() { `is ok`() }\n", "is ok"},
+	"php":        {"a.php", "<?php\nfunction ok_é() {}\nfunction g() { ok_é(); }\n", "ok_é"},
+	"powershell": {"a.ps1", "function Test-Ok { 1 }\nfunction g { Test-Ok 1 }\n", "Test-Ok"},
+	"r":          {"a.r", "`is ok` <- function(x) x\ng <- function() `is ok`(1)\n", "is ok"},
 	"ruby":       {"a.rb", "def save!\n  1\nend\ndef g\n  save!\nend\n", "save!"},
+	"rust":       {"a.rs", "fn r#try() {}\nfn g() { r#try(); }\n", "r#try"},
+	"scala":      {"a.scala", "object A {\n  def `is ok`() = 1\n  def g() = `is ok`()\n}\n", "is ok"},
 	"scheme":     {"a.scm", "(define (ok?) #t)\n(define (g) (ok?))\n", "ok?"},
+	"swift":      {"a.swift", "func `default`() {}\nfunc g() { `default`() }\n", "default"},
+	"typescript": {"a.ts", "function $ok() {}\nfunction g() { $ok(); }\n", "$ok"},
 }
 
 // SchemeSyntax holds, per R7RS form whose bindings, formals or clauses can be

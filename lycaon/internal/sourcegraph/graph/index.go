@@ -69,7 +69,7 @@ func (u *unit) spelled(i int, name, lead string) place {
 	case at.node == 0 || name == "":
 		return place{}
 	case raw == name:
-	case raw == `"`+name+`"` || raw == "'"+name+"'":
+	case raw == `"`+name+`"` || raw == "'"+name+"'" || raw == "`"+name+"`":
 		at.start, at.end = at.start+1, at.end-1
 	case lead != "" && raw == lead+name:
 		at.start += len(lead)
@@ -241,6 +241,10 @@ func (d *document) identify(i int, tag Declaration) bool {
 		tag.Name = ""
 	}
 	kind, name := tag.Kind, strings.TrimSpace(tag.Name)
+	if d.provider.scope != structural {
+		// The quotes around a name are not part of it.
+		name = unquoted(name)
+	}
 	switch {
 	case d.provider.scope == structural:
 		if k, text := d.documentName(i); k != "" {
@@ -284,8 +288,8 @@ func (d *document) identify(i int, tag Declaration) bool {
 	var at place
 	if d.provider.scope == structural {
 		at = d.labelPlace(i, name)
-	} else if d.unit.raw(named) == name {
-		at = d.unit.whole(named)
+	} else {
+		at = d.unit.spelled(named, name, "")
 	}
 	d.define(i, kind, name, prefix+name, at)
 	return true

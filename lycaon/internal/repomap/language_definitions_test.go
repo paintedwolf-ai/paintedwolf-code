@@ -284,6 +284,33 @@ func TestEveryLanguageFormFindsItsDefinition(t *testing.T) {
 	})
 }
 
+// A form of a Lisp defines the name behind its keyword, whatever its body says.
+func TestLispFormsDefineOneName(t *testing.T) {
+	for filename, src := range map[string]string{
+		"a.bass":  "(defn run [body] body)\n(def value body)\n",
+		"a.clj":   "(defn ^:private run \"doc\" [body] body)\n(def value body)\n",
+		"a.janet": "(defn run [body] body)\n(def value body)\n",
+		"a.lisp":  "(defun run (body) body)\n",
+		"a.rkt":   "#lang racket\n(define (run body) body)\n(define value body)\n",
+		"a.scm":   "(define (run body) body)\n(define value body)\n",
+		"a.yuck":  "(defwidget run [body] body)\n(defvar value body)\n",
+	} {
+		t.Run(filename, func(t *testing.T) {
+			var got []string
+			for _, tag := range repomap.SourceTags(t.Context(), filename, []byte(src)).Definitions {
+				got = append(got, tag.Name)
+			}
+			want := []string{"run"}
+			if strings.Contains(src, "value") {
+				want = append(want, "value")
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("defines %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func requireDefinition(t *testing.T, filename string, fx languageFixture) {
 	t.Helper()
 	detected := filekind.Detect(t.Context(), filekind.DetectReq{Filename: filename, HeadSample: []byte(fx.src), Mode: filekind.DepthShallow})
