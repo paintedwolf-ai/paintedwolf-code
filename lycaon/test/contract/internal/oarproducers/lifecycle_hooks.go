@@ -557,6 +557,10 @@ func (h *Harness) runCoordinatorCloseoutHook(ctx context.Context, cells []AuthCe
 				gc.ObservationData = map[string]any{"citation_file": `"$app/README.md"`}
 				return nil
 			}},
+			{"citation_unverifiable_no_file", func(gc *oar.GuardContext) error {
+				gc.Grounding.CitationUnverifiable = true
+				return nil
+			}},
 			{"pending_overlays", func(gc *oar.GuardContext) error {
 				gc.Workers.PendingOverlayPromote = true
 				gc.Rejection.RejectObservation = "closeout_pending_overlays"
