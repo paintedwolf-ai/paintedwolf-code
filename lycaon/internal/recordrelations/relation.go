@@ -76,6 +76,22 @@ func Lookup(name string) (Relation, bool) {
 // []byte or nil).
 type Request struct {
 	Equal map[string]any
+	// First is set when the statement needs only the first rows of an order.
+	// SQLite still orders and limits the rows, so a reader may ignore it.
+	First *First
+}
+
+// First asks for the first Count rows ordered by By. Without By, any Count
+// rows answer the statement.
+type First struct {
+	Count int64
+	By    []Order
+}
+
+// Order is one column of an ORDER BY.
+type Order struct {
+	Column string
+	Desc   bool
 }
 
 // FilterRequiredError reports a read without a value it requires. Column is a

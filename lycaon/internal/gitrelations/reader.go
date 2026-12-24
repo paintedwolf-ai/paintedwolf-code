@@ -30,7 +30,7 @@ const (
 	DefaultMaxCommitFileRows  = 50000
 	DefaultMaxRefs            = 50000
 	DefaultMaxStatusEntries   = 50000
-	DefaultMaxOutputBytes     = 4 << 20
+	DefaultMaxOutputBytes     = 16 << 20
 	defaultCommandTimeout     = 15 * time.Second
 )
 
@@ -453,8 +453,9 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 	if b.exceeded {
 		return 0, ErrWorkBudget
 	}
-	if b.written+int64(len(p)) > b.limit {
+	if room := b.limit - b.written; int64(len(p)) > room {
 		b.exceeded = true
+		_, _ = b.buf.Write(p[:room])
 		if b.cancel != nil {
 			b.cancel()
 		}
@@ -465,7 +466,17 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// runBounded returns the whole output of one Git command, or none of it.
 func (r *Reader) runBounded(ctx context.Context, dir string, args []string) ([]byte, int, error) {
+	out, code, err := r.runPrefix(ctx, dir, args)
+	if err != nil {
+		return nil, code, err
+	}
+	return out, code, nil
+}
+
+// runPrefix also returns what a command had written when it met a limit.
+func (r *Reader) runPrefix(ctx context.Context, dir string, args []string) ([]byte, int, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, -1, err
 	}
@@ -474,17 +485,13 @@ func (r *Reader) runBounded(ctx context.Context, dir string, args []string) ([]b
 
 	dst := &boundedBuffer{limit: r.cfg.MaxOutputBytes, cancel: cancel}
 	code, err := r.cfg.RunGit(childCtx, dir, args, dst)
-	if dst.exceeded {
-		return nil, -1, ErrWorkBudget
-	}
-	if err != nil {
-		if errors.Is(err, ErrWorkBudget) {
-			return nil, -1, ErrWorkBudget
-		}
-		if ctx.Err() != nil {
-			return nil, -1, ctx.Err()
-		}
-		return nil, code, err
+	switch {
+	case ctx.Err() != nil && (err != nil || dst.exceeded):
+		return nil, -1, ctx.Err()
+	case dst.exceeded || errors.Is(err, ErrWorkBudget):
+		return dst.buf.Bytes(), -1, ErrWorkBudget
+	case err != nil:
+		return dst.buf.Bytes(), code, err
 	}
 	return dst.buf.Bytes(), code, nil
 }
@@ -493,10 +500,11 @@ func runHermeticGit(maxOutput int64) CommandRunner {
 	return func(ctx context.Context, dir string, args []string, dst io.Writer) (int, error) {
 		ctx = gitexec.WithHostPurpose(ctx, "git_relations")
 		opts := gitexec.Opts{
-			Profile:     gitexec.ProfileHermetic,
-			Offline:     true,
-			Timeout:     defaultCommandTimeout,
-			MaxOutput:   maxOutput,
+			Profile: gitexec.ProfileHermetic,
+			Offline: true,
+			Timeout: defaultCommandTimeout,
+			// Room for messages, so the reader's own bound decides.
+			MaxOutput:   maxOutput + 64<<10,
 			ExtraConfig: []string{"color.ui=false", "core.quotePath=false"},
 		}
 		_, code, err := gitexec.RunTo(ctx, dir, args, opts, dst)
