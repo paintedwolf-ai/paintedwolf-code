@@ -20,8 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse/testdata/grammar"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tsparse"
-	ts "github.com/odvcencio/gotreesitter"
+	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
 )
 
 type inventory struct{ area.Inventory }
@@ -35,7 +34,7 @@ type command struct {
 	baseReads  int
 	incomplete bool
 	p          *Parser
-	parses     atomic.Uint64
+	parses     tsparsetest.Counter
 	cache      *graph.Cache
 	bytes      atomic.Int64
 	broker     shell.Broker
@@ -44,7 +43,7 @@ type command struct {
 
 // context counts the parses run for this command's statements.
 func (c *command) context(t *testing.T) context.Context {
-	return tsparse.WithParseObserver(t.Context(), func(*ts.Language, []byte) { c.parses.Add(1) })
+	return c.parses.Count(t.Context())
 }
 
 func (c *command) Reserve(ctx context.Context, root string, n int64) (func(), error) {
