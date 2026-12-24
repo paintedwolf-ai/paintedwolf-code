@@ -37,7 +37,7 @@ type promoteTarget struct {
 }
 
 // snapshotPromoteTargets captures promotion pre-images in attached roots.
-func (s *MergeService) snapshotPromoteTargets(
+func snapshotPromoteTargets(
 	task *api.WorkerTask,
 	roots []projectroot.RootRef,
 	paths []string,
@@ -107,9 +107,17 @@ type promotedDocuments struct {
 	syncs []editordoc.PromotedDocumentSync
 }
 
-// holdPromotedDocuments reserves open documents at the landing paths before any bytes land.
-func (s *MergeService) holdPromotedDocuments(ctx context.Context, task *api.WorkerTask, targets map[string]promoteTarget, applied []string) (*promotedDocuments, error) {
-	if s.Documents == nil || s.Projects == nil || task == nil || strings.TrimSpace(task.ProjectID) == "" {
+// PromotionSources records what a landing changes in the project's source
+// history and in the documents open in an editor.
+type PromotionSources struct {
+	Ledger    sourceledger.PromoteRecorder
+	History   sourceledger.JobHistory
+	Documents OverlayDocumentSynchronizer
+}
+
+// holdDocuments reserves open documents at the landing paths before any bytes land.
+func (s PromotionSources) holdDocuments(ctx context.Context, projects ProjectStore, task *api.WorkerTask, targets map[string]promoteTarget, applied []string) (*promotedDocuments, error) {
+	if s.Documents == nil || projects == nil || task == nil || strings.TrimSpace(task.ProjectID) == "" {
 		return nil, nil
 	}
 	refs := make([]editordoc.PathRef, 0, len(applied))
@@ -121,7 +129,7 @@ func (s *MergeService) holdPromotedDocuments(ctx context.Context, task *api.Work
 	if len(refs) == 0 {
 		return nil, nil
 	}
-	p, err := s.Projects.Get(ctx, strings.TrimSpace(task.ProjectID))
+	p, err := projects.Get(ctx, strings.TrimSpace(task.ProjectID))
 	if err != nil || p == nil {
 		return nil, err
 	}
@@ -160,9 +168,9 @@ func (d *promotedDocuments) release(ctx context.Context, committed bool) {
 	}
 }
 
-// promotedSourceFacts captures the landed bytes before the promotion commit;
+// facts captures the landed bytes before the promotion commit;
 // held editor documents are staged only when that commit is imminent.
-func (s *MergeService) promotedSourceFacts(
+func (s PromotionSources) facts(
 	ctx context.Context,
 	sessionID, toolCallID string,
 	workspaceID string,
@@ -179,7 +187,7 @@ func (s *MergeService) promotedSourceFacts(
 	if projectID == "" {
 		return promotionSourceFacts{documents: documents}, nil
 	}
-	ordered := orderAppliedByFirstWrite(ctx, s.SourceHistory, projectID, task.ID, applied)
+	ordered := orderAppliedByFirstWrite(ctx, s.History, projectID, task.ID, applied)
 	txID := uuid.NewString()
 	facts := promotionSourceFacts{
 		records:   make([]sourceledger.RecordInput, 0, len(ordered)),
@@ -231,8 +239,8 @@ func (s *MergeService) promotedSourceFacts(
 				Deleted: op == api.SourceChangeOpDelete,
 			})
 		}
-		if s.SourceLedger != nil {
-			if resolver := s.SourceHistory; resolver != nil {
+		if s.Ledger != nil {
+			if resolver := s.History; resolver != nil {
 				// The record points at merged bytes while retaining worker attribution.
 				record.FileID, record.DerivedFromVersionID, _ = resolver.JobVersionForPath(
 					ctx, projectID, task.ID, target.rootID, target.relPath,

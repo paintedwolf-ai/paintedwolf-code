@@ -320,7 +320,7 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 	}
 	editorDocuments := editordoc.New(editorStore, b.storage.SourceLedger, b.storage.SourceLedger.History, b.storage.Projects, documentcore.New)
 	if b.worker.merge != nil {
-		b.worker.merge.Documents = editorDocuments
+		b.worker.merge.Sources.Documents = editorDocuments
 	}
 	b.startup.resources.Track("editor-documents", 86, editorDocuments.Close)
 	if err := b.registerRecovery(bootrecovery.Entry{

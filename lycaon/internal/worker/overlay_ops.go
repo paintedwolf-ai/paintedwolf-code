@@ -52,7 +52,7 @@ func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID 
 	if err != nil {
 		return conflictOut, err
 	}
-	targets, err := s.snapshotPromoteTargets(work.task, work.roots, work.paths)
+	targets, err := snapshotPromoteTargets(work.task, work.roots, work.paths)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
@@ -205,7 +205,7 @@ func (s *MergeService) buildValidatedPromotePlans(
 
 func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promoteWork, in api.PromoteOverlayInput, plans promotePlans, applied []string) (api.WorkerMergeResult, error) {
 	// The hold outlives any rollback of landed bytes, so observation never sees them first.
-	documents, err := s.holdPromotedDocuments(ctx, work.task, work.targets, applied)
+	documents, err := s.Sources.holdDocuments(ctx, s.Projects, work.task, work.targets, applied)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
@@ -235,7 +235,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	if len(plans.all) > 0 {
 		notifyMergeWorktreeChanged(ctx, work.task, work.roots)
 	}
-	facts, err := s.promotedSourceFacts(claimCtx, work.sessionID, in.ToolCallID, sourceworkspace.ID(work.task.ProjectID, work.roots), in.UserTurn, work.task, work.targets, applied, documents)
+	facts, err := s.Sources.facts(claimCtx, work.sessionID, in.ToolCallID, sourceworkspace.ID(work.task.ProjectID, work.roots), in.UserTurn, work.task, work.targets, applied, documents)
 	if err != nil {
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
 	}

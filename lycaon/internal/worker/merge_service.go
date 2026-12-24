@@ -101,18 +101,16 @@ type MergeService struct {
 	Evidence  SourceEvidenceContext
 	Workspace WorkerWorkspaceManager
 	Reject    *guidance.StaticRejectFormatter
-	// Results names the worker and result a refused job belongs to.
-	Names         JobNamer
-	Sessions      MergeSessionLister
-	Captures      PromoteCapture
-	Coord         WorkerCoordinationCleanup
-	OnPromoted    func(ctx context.Context, task api.WorkerTask)
-	Projects      ProjectStore
-	Scans         OverlayScanHook
-	SourceLedger  sourceledger.PromoteRecorder
-	SourceHistory sourceledger.JobHistory
-	Documents     OverlayDocumentSynchronizer
-	DataDir       string
+	// Names gives the worker and result a refused job belongs to.
+	Names      JobNamer
+	Sessions   MergeSessionLister
+	Captures   PromoteCapture
+	Coord      WorkerCoordinationCleanup
+	OnPromoted func(ctx context.Context, task api.WorkerTask)
+	Projects   ProjectStore
+	Scans      OverlayScanHook
+	Sources    PromotionSources
+	DataDir    string
 	// Accounted hears of the result a rejection accounted for, so the
 	// checklist latch can release it.
 	Accounted func(sessionID string, jobIDs []string)

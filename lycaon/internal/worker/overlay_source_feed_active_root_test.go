@@ -29,7 +29,7 @@ func TestSnapshotPromoteTargetsResolveBaselineSpellings(t *testing.T) {
 	}
 	task := &api.WorkerTask{ProjectID: "proj", WorkspaceRootID: "secondary-id"}
 
-	targets, err := (&MergeService{}).snapshotPromoteTargets(task, roots, []string{"notes.md", "@den/readme.md", "@den/gone.md", "link.md"})
+	targets, err := snapshotPromoteTargets(task, roots, []string{"notes.md", "@den/readme.md", "@den/gone.md", "link.md"})
 	testutil.FailErr(t, "snapshot promote targets", err)
 	if len(targets) != 4 {
 		t.Fatalf("targets = %+v", targets)

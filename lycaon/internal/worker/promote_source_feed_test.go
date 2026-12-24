@@ -138,9 +138,9 @@ func TestPromoteOverlayEmitsRootScopeSourceChanges(t *testing.T) {
 	svc := &worker.MergeService{
 		Queue: &mergeQueueStub{task: task}, Branches: &mergeQueueStub{task: task},
 
-		Store:        &mergeStoreStub{},
-		Reject:       mergeRejectFmt(t),
-		SourceLedger: ledger, SourceHistory: ledger,
+		Store:   &mergeStoreStub{},
+		Reject:  mergeRejectFmt(t),
+		Sources: worker.PromotionSources{Ledger: ledger, History: ledger},
 	}
 
 	out, err := svc.PromoteOverlay(ctx, "parent-1", "job-feed", api.PromoteOverlayInput{
@@ -360,11 +360,10 @@ func newEditorSyncPromotion(t *testing.T, store *mergeStoreStub) editorSyncPromo
 	projects := &testProjectStore{p: &project.Project{ID: testdbseed.DefaultProjectID}}
 	svc := &worker.MergeService{
 		Queue: &mergeQueueStub{task: task}, Branches: &mergeQueueStub{task: task},
-		Store:        store,
-		Reject:       mergeRejectFmt(t),
-		SourceLedger: ledger, SourceHistory: ledger,
-		Projects:  projects,
-		Documents: syncStub,
+		Store:    store,
+		Reject:   mergeRejectFmt(t),
+		Projects: projects,
+		Sources:  worker.PromotionSources{Ledger: ledger, History: ledger, Documents: syncStub},
 	}
 	return editorSyncPromotion{svc: svc, primary: primary, rootID: rootID, ledger: ledger, docs: syncStub}
 }
@@ -469,12 +468,11 @@ func promoteSyntheticFiles(t *testing.T, jobID string, count, fileBytes int) (ap
 	}
 	ledger := &promoteLedgerStub{}
 	svc := &worker.MergeService{
-		Queue:         &mergeQueueStub{task: task},
-		Branches:      &mergeQueueStub{task: task},
-		Store:         &mergeStoreStub{},
-		Reject:        mergeRejectFmt(t),
-		SourceLedger:  ledger,
-		SourceHistory: ledger,
+		Queue:    &mergeQueueStub{task: task},
+		Branches: &mergeQueueStub{task: task},
+		Store:    &mergeStoreStub{},
+		Reject:   mergeRejectFmt(t),
+		Sources:  worker.PromotionSources{Ledger: ledger, History: ledger},
 	}
 
 	out, err := svc.PromoteOverlay(ctx, "parent-1", jobID, api.PromoteOverlayInput{

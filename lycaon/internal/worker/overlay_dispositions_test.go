@@ -272,7 +272,7 @@ func TestOverlayGroundingSourceVersionsSHA256AndScopeRejection(t *testing.T) {
 		"outside.go": []byte("package p\nconst Out = 1\n"),
 	})
 	ledger := sourceledger.New(f.sqlDB, filepath.Join(f.dataDir, "source-content"), sourceledger.Timing{})
-	f.merge.SourceLedger = ledger
+	f.merge.Sources.Ledger = ledger
 	f.merge.Scans = overlayStaticScanHook{planID: "overlay-lc-w02"}
 
 	f.seedPendingWorker(
