@@ -201,7 +201,11 @@ func (r *Runtime) projectWorkerUnit(
 	latest := rounds[len(rounds)-1]
 	jobID = latest.JobID
 	if r.Queue != nil && jobID != "" {
-		if task, ok := r.Queue.Get(jobID); ok && task != nil {
+		task, ok, err := r.Queue.ReadTask(ctx, jobID)
+		if err != nil {
+			return "", "", "", "", "", err
+		}
+		if ok {
 			wsID = task.WorkspaceRootID
 			wsRoot = task.WorkspaceRoot
 			switch task.Status {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -27,8 +28,16 @@ func TestComposedPolicyPrunesWaitConditionsToTheProfile(t *testing.T) {
 		items, _ := conditions["items"].(map[string]any)
 		itemProperties, _ := items["properties"].(map[string]any)
 		kind, _ := itemProperties["kind"].(map[string]any)
-		if got := fmt.Sprint(kind["enum"]); got != "[process_done watch_match http_ready port_ready]" {
-			t.Fatalf("wait conditions = %s, want the implement profile's vocabulary", got)
+		profiles, err := sandbox.LoadToolProfiles()
+		testutil.FailErr(t, "load tool profiles", err)
+		var want []string
+		for _, declared := range profiles {
+			if declared.ID == prof.ToolProfile {
+				want = declared.WaitConditions
+			}
+		}
+		if got := fmt.Sprint(kind["enum"]); len(want) == 0 || got != fmt.Sprint(want) {
+			t.Fatalf("wait conditions = %s, want those profile %s declares: %v", got, prof.ToolProfile, want)
 		}
 		return
 	}

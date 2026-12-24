@@ -43,8 +43,7 @@ func (l *turnCloseout) keepRetainedForObservers(ctx context.Context, sessionID s
 	}
 }
 
-// commandsHadEffects reads the host's own program outcomes. A command that did not
-// settle, or whose outcome cannot be read, may have had effects.
+// commandsHadEffects reports whether any of the batch's named commands had effects.
 func commandsHadEffects(history []api.Message, assistantMessageID string, commands []string) bool {
 	settled := 0
 	for _, msg := range history {
@@ -52,17 +51,23 @@ func commandsHadEffects(history []api.Message, assistantMessageID string, comman
 		if msg.Role != api.MessageRoleTool || result == nil || strings.TrimSpace(result.AssistantMessageID) != assistantMessageID || !slices.Contains(commands, result.ToolCallID) {
 			continue
 		}
-		var outcome struct {
-			State            string `json:"state"`
-			CompletedEffects *int   `json:"completed_effects"`
-			UncertainEffects *int   `json:"uncertain_effects"`
-		}
-		_, body, _, parsed := hostmarker.SplitToolJSONBody(result.Content)
-		if !parsed || json.Unmarshal([]byte(body), &outcome) != nil || outcome.State != "completed" ||
-			outcome.CompletedEffects == nil || outcome.UncertainEffects == nil || *outcome.CompletedEffects != 0 || *outcome.UncertainEffects != 0 {
+		if commandHadEffects(result) {
 			return true
 		}
 		settled++
 	}
 	return settled != len(commands)
+}
+
+// commandHadEffects reads the host's own program outcome. A command that did not
+// settle, or whose outcome cannot be read, may have had effects.
+func commandHadEffects(result *api.ToolResult) bool {
+	var outcome struct {
+		State            string `json:"state"`
+		CompletedEffects *int   `json:"completed_effects"`
+		UncertainEffects *int   `json:"uncertain_effects"`
+	}
+	_, body, _, parsed := hostmarker.SplitToolJSONBody(result.Content)
+	return !parsed || json.Unmarshal([]byte(body), &outcome) != nil || outcome.State != "completed" ||
+		outcome.CompletedEffects == nil || outcome.UncertainEffects == nil || *outcome.CompletedEffects != 0 || *outcome.UncertainEffects != 0
 }

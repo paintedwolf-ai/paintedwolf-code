@@ -35,23 +35,24 @@ type ContentApplyService struct {
 	PhaseSrc SessionContentReviewSource
 }
 
-// RequiresReview reports whether tool/path needs content_apply under merged policy.
-func (s *ContentApplyService) RequiresReview(ctx context.Context, sessionID, projectDir, tool, path string) bool {
+// RequiresReview reports whether tool/path needs content_apply under merged
+// policy. An error means the policy is unknown, so the change must not land.
+func (s *ContentApplyService) RequiresReview(ctx context.Context, sessionID, projectDir, tool, path string) (bool, error) {
 	if s == nil || s.Mgr == nil || s.Review == nil {
-		return false
+		return false, nil
 	}
 	cfg := s.Review.Get(llm.SettingsScopeProject, projectDir)
 	if toolcontract.MutatesContent(tool) && cfg.MatchesReviewPath(tool, path) {
-		return true
+		return true, nil
 	}
-	if s.PhaseSrc != nil {
-		if phase, err := s.PhaseSrc.PhaseContentReview(ctx, sessionID); err == nil && phase != nil {
-			if phaseRequiresReview(phase, tool, path) {
-				return true
-			}
-		}
+	if s.PhaseSrc == nil {
+		return false, nil
 	}
-	return false
+	phase, err := s.PhaseSrc.PhaseContentReview(ctx, sessionID)
+	if err != nil {
+		return false, fmt.Errorf("read the workflow phase's review policy: %w", err)
+	}
+	return phaseRequiresReview(phase, tool, path), nil
 }
 
 func stringOrEmpty(s *string) string {
@@ -104,7 +105,11 @@ func reviewGlobMatch(pattern, path string) bool {
 // GateApply blocks until the user resolves content_apply, then returns the one
 // host-composed byte sequence the native tool may write.
 func (s *ContentApplyService) GateApply(ctx context.Context, tool, path string, before *string, after string, tctx tools.ToolContext) (string, error) {
-	if !s.RequiresReview(ctx, tctx.Identity.SessionID, tctx.ActiveRootPath(), tool, path) {
+	review, err := s.RequiresReview(ctx, tctx.Identity.SessionID, tctx.ActiveRootPath(), tool, path)
+	if err != nil {
+		return "", err
+	}
+	if !review {
 		return after, nil
 	}
 	// The invocation's content decisions key on the resolved destination.
