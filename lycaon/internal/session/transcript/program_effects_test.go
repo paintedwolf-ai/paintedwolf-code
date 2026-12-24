@@ -143,7 +143,8 @@ func TestResultAndItsSettlementAreOneWrite(t *testing.T) {
 			if (settled == 1) != tc.durable || (len(rows) == 2) != tc.durable || (len(svc.programEffects.held) == 0) != tc.durable {
 				t.Fatalf("settled=%d rows=%d waiting=%d", settled, len(rows), len(svc.programEffects.held))
 			}
-			if tc.durable && (saved.Seq != rows[1].Seq || saved.Ord != rows[1].Ord || saved.Seq == 0) {
+			// The edit that waited raises the stored row's revision afterwards.
+			if tc.durable && (saved.ID != rows[1].ID || saved.Ord != rows[1].Ord || saved.Seq == 0) {
 				t.Fatalf("returned %+v, stored %+v", saved, rows[1])
 			}
 		})
