@@ -166,3 +166,29 @@ func TestARoundDoesNotFinishWithoutTheChangesItCouldNotCapture(t *testing.T) {
 		})
 	}
 }
+
+// A failed round whose workspace is gone does not report that nothing changed when the record that
+// names its checkpoint cannot be read.
+func TestAFailedRoundReportsChangesWhenItsRecordCannotBeRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a closed file")
+	}
+	f := newEngineFixture(t)
+	task := f.claimMaterializedWorker()
+	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
+	published, err := workspace.PublishBranchCheckpoint(t.Context(), task.WorkspaceRoot)
+	testutil.FailErr(t, "publish an attempt nothing recorded", err)
+	testutil.FailErr(t, "lose the workspace", os.RemoveAll(task.WorkspaceRoot))
+	record := filepath.Join(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot), "state.json")
+	testutil.FailErr(t, "close the record", os.Chmod(record, 0))
+	if _, err := os.ReadFile(record); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("the closed record can be read: %v", err)
+	}
+
+	won, err := f.engine.Queue.Fail(t.Context(), task, errors.New("provider failed"))
+	testutil.FailErr(t, "fail the round", err)
+	got, _ := f.engine.Queue.Get(task.ID)
+	if !won || got.Status != api.WorkerStatusFailed || got.Result == nil || got.Result.ChangeReport == nil || !got.Result.ChangeReport.WorkspaceDirty {
+		t.Fatalf("the round that published %s ended as won=%v %s with %+v", published, won, got.Status, got.Result)
+	}
+}
