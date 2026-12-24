@@ -131,39 +131,45 @@ func (m *Service) LoopWake(ctx context.Context, id string) (*promptresult.Result
 	}, nil)
 }
 
-// AmbientWakeEligible checks session lifecycle, human input, stop/spend gates, and worker exclusion.
-func (m *Service) AmbientWakeEligible(ctx context.Context, id string) (eligible bool, retryable bool) {
-	if m == nil || m.sessionStore == nil || m.submissionStore == nil {
-		return false, false
-	}
+// ChatReadiness reports whether a watch may start a turn in a chat now. An
+// error means that the answer is not known.
+func (m *Service) ChatReadiness(ctx context.Context, id string) (watch.ChatReadiness, error) {
 	sess, err := m.sessionStore.Get(ctx, id)
+	switch {
+	case errors.Is(err, store.ErrSessionNotFound):
+		return watch.ChatGone, nil
+	case err != nil:
+		return "", err
+	case sess.ArchivedAt != nil:
+		return watch.ChatArchived, nil
+	case sess.IsWorkerChild():
+		return watch.ChatWorker, nil
+	case sess.Status.IsWorking():
+		return watch.ChatWorking, nil
+	case sess.Status == api.SessionStatusError:
+		return watch.ChatFailed, nil
+	case m.hostBlocked != nil && m.hostBlocked(ctx, id):
+		return watch.ChatHostBlocked, nil
+	case m.Gate.InProgress(ctx, id):
+		return watch.ChatStopping, nil
+	}
+	queued, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, id)
 	if err != nil {
-		return false, !errors.Is(err, store.ErrSessionNotFound)
+		return "", err
 	}
-	if sess == nil || sess.ArchivedAt != nil || sess.IsWorkerChild() {
-		return false, false
-	}
-	if sess.Status != api.SessionStatusIdle {
-		return false, sess.Status.IsWorking()
-	}
-	if m.hostBlocked != nil && m.hostBlocked(ctx, id) {
-		return false, false
-	}
-	if m.Gate != nil && m.Gate.InProgress(ctx, id) {
-		return false, false
-	}
-	if queued, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, id); err != nil || len(queued) > 0 {
-		return false, true
-	}
-	if m.queue != nil && len(m.queue.Snapshot(id).QueueItems) > 0 {
-		return false, true
+	if len(queued) > 0 || m.queue != nil && len(m.queue.Snapshot(id).QueueItems) > 0 {
+		return watch.ChatInputWaiting, nil
 	}
 	if m.Spend != nil {
-		if err := m.Spend.Check(ctx, id, sess); err != nil {
-			return false, false
+		spend, err := m.Spend.State(ctx, id, sess)
+		if err != nil {
+			return "", err
+		}
+		if spend.Reached {
+			return watch.ChatSpendLimit, nil
 		}
 	}
-	return true, false
+	return watch.ChatReady, nil
 }
 
 // AmbientWatchWake admits and executes an ambient watch turn behind a stable batch receipt.
@@ -176,8 +182,8 @@ func (m *Service) AmbientWatchWake(ctx context.Context, id, submissionID, text s
 		defer lock.Unlock()
 		ctx = context.WithValue(ctx, promptSubmissionDispatchContextKey{}, id)
 	}
-	if eligible, _ := m.AmbientWakeEligible(ctx, id); !eligible {
-		return nil, nil
+	if readiness, err := m.ChatReadiness(ctx, id); err != nil || readiness != watch.ChatReady {
+		return nil, err
 	}
 	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
 		TurnKind:     turnkind.HostSignal,

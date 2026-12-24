@@ -1,0 +1,23 @@
+# ChatReadiness: whether a watch may start a turn in a chat. Not stored.
+name: ChatReadiness
+go_package: lycaon/internal/watch
+go_const_prefix: Chat
+description: Whether a watch may start a turn in a chat now, and what it waits for if not.
+groups:
+  over: No later turn can start in the chat, so a watch that needs it has lost its target.
+values:
+  - id: ready
+  - id: gone
+    groups: [over]
+  - id: archived
+    groups: [over]
+  - id: other_project
+    groups: [over]
+  - id: worker
+    groups: [over]
+  - id: working
+  - id: failed
+  - id: host_blocked
+  - id: stopping
+  - id: input_waiting
+  - id: spend_limit

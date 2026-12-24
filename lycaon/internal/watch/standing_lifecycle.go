@@ -68,12 +68,8 @@ func (e *StandingEngine) Resume(ctx context.Context, actorPersonID, projectID, w
 		return StandingWatch{}, err
 	}
 	if current.Target.Kind == api.StandingWatchTargetKindExistingChat {
-		exists, _, tErr := checkSessionTarget(ctx, e, projectID, current.Target.SessionID)
-		if tErr != nil {
-			return StandingWatch{}, tErr
-		}
-		if !exists {
-			return StandingWatch{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "target.session_id", Message: "choose an available target chat before resuming"}
+		if err := e.requireUsableChat(ctx, projectID, current.Target, "choose an available target chat before resuming"); err != nil {
+			return StandingWatch{}, err
 		}
 	}
 	now := e.store.clock.Now()
@@ -125,7 +121,7 @@ func (e *StandingEngine) Resume(ctx context.Context, actorPersonID, projectID, w
 		return StandingWatch{}, err
 	}
 	armStandingWatchRuntime(e, sw, now)
-	e.store.heap.Upsert(KindStandingRetry, projectID, now)
+	e.startProjectRuns(ctx, projectID)
 	return sw, nil
 }
 
@@ -163,7 +159,7 @@ func (e *StandingEngine) Delete(ctx context.Context, actorPersonID, projectID, w
 	retireWatchRuntime(e.store, watchID)
 	emitStandingNotice(ctx, e, projectID, watchID, current.Name, NoticeStandingWatchPaused, "", true)
 	emitStandingNotice(ctx, e, projectID, watchID, current.Name, NoticeStandingWatchDisabled, "", true)
-	_ = e.DispatchProjectRuns(ctx, projectID)
+	e.startProjectRuns(ctx, projectID)
 	return nil
 }
 

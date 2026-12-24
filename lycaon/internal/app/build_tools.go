@@ -191,8 +191,8 @@ func wireCoordinatorWatchDelivery(
 	})
 	if coordLoop != nil {
 		watchStore.SetAmbientWakeGate(watch.AmbientWakeGate{
-			SessionEligible: mgr.Submissions.AmbientWakeEligible,
-			WorkflowAdmit:   coordLoop.Admission.AdmitAmbientWatchWake,
+			ChatReadiness: mgr.Submissions.ChatReadiness,
+			WorkflowAdmit: coordLoop.Admission.AdmitAmbientWatchWake,
 			DispatchTurn: func(ctx context.Context, sessionID, submissionID, text string, admission *sessionstore.SubmissionAdmission) error {
 				return coordLoop.Nudges.RunWatchWake(ctx, sessionID, "ambient_watch", func(ctx context.Context) error {
 					_, err := mgr.Submissions.AmbientWatchWake(ctx, sessionID, submissionID, text, admission)

@@ -22,12 +22,7 @@ func (s *Store) AdvanceDue(ctx context.Context) error {
 			continue
 		}
 		if err := s.advanceDeadline(ctx, entry.Key, now); err != nil {
-			var dispatch *dispatchDeferred
-			if errors.As(err, &dispatch) {
-				failures = append(failures, dispatch)
-			} else {
-				failures = append(failures, s.retryDeadline(ctx, entry, err))
-			}
+			failures = append(failures, s.retryDeadline(ctx, entry, err))
 		}
 	}
 	if len(probes) > 0 {
@@ -57,7 +52,7 @@ func (s *Store) advanceDeadline(ctx context.Context, key DeadlineKey, now time.T
 		if key.ID != "" {
 			return fireWatchTimer(ctx, s, key.ID, now)
 		}
-	case KindStandingTimer, KindStandingGap, KindStandingRetry, KindStandingSession, KindStandingOutcome, KindStandingRetention:
+	case KindStandingTimer, KindStandingGap, KindStandingOutcome, KindStandingRetention:
 		return handleStandingScheduleEntry(ctx, s.Standing(), key, now)
 	}
 	return nil
@@ -80,18 +75,4 @@ func (s *Store) retryDeadline(ctx context.Context, entry DeadlineEntry, err erro
 	}
 	slog.Log(ctx, level, "Watch deadline failed", "kind", entry.Key.Kind, "id", entry.Key.ID, "cause", cause, "retry_after", delay)
 	return fmt.Errorf("deadline %d %s: %w", entry.Key.Kind, entry.Key.ID, err)
-}
-
-// Once the occurrence is durable, retry dispatch by project, never by
-// re-evaluating the trigger or consuming its next deadline.
-type dispatchDeferred struct{ error }
-
-func (err *dispatchDeferred) Unwrap() error { return err.error }
-
-func dispatchStandingOrRetry(ctx context.Context, e *StandingEngine, projectID string) error {
-	if err := e.DispatchProjectRuns(ctx, projectID); err != nil {
-		entry := DeadlineEntry{Key: DeadlineKey{KindStandingRetry, projectID}}
-		return &dispatchDeferred{e.store.retryDeadline(ctx, entry, err)}
-	}
-	return nil
 }

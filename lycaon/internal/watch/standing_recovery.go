@@ -5,20 +5,65 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 )
+
+// Check asks the store which runs are open: runs whose turn has ended are
+// settled, and waiting runs start if they can. The engine's regular pass calls
+// it, so a run needs no event and no failed step needs its own retry.
+func (e *StandingEngine) Check(ctx context.Context) error {
+	if !e.store.Configured() {
+		return nil
+	}
+	sessions, err := e.queryIDs(ctx, sessionsWithOpenRunsSQL)
+	failures := []error{err}
+	for _, id := range sessions {
+		failures = append(failures, e.ReconcileSession(ctx, id))
+	}
+	projects, err := e.queryIDs(ctx, projectsWithWaitingRunsSQL)
+	failures = append(failures, err)
+	for _, id := range projects {
+		failures = append(failures, e.DispatchProjectRuns(ctx, id))
+	}
+	return errors.Join(failures...)
+}
+
+func (e *StandingEngine) queryIDs(ctx context.Context, query string) ([]string, error) {
+	rows, err := e.store.db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// startProjectRuns starts waiting runs after a committed change. The change
+// stands if a start fails, and Check finds the run again.
+func (e *StandingEngine) startProjectRuns(ctx context.Context, projectID string) {
+	if err := e.DispatchProjectRuns(ctx, projectID); err != nil {
+		slog.WarnContext(ctx, "Standing watch run could not start yet", "project_id", projectID, "cause", fmt.Sprintf("%T", err))
+	}
+}
 
 // Session events only prompt a read. They cannot identify a run's outcome.
 func (e *StandingEngine) ReconcileSession(ctx context.Context, sessionID string) error {
 	if strings.TrimSpace(sessionID) == "" {
 		return nil
 	}
-	if err := e.reconcileExecutions(ctx, sessionID); err != nil {
-		e.store.heap.Upsert(KindStandingSession, sessionID, e.store.clock.Now().Add(time.Second))
-		return err
+	if inFlight := e.callbacks().RunInFlight; inFlight != nil && inFlight(sessionID) {
+		return nil
 	}
-	return nil
+	return e.reconcileExecutions(ctx, sessionID)
 }
 
 // Recover the entire admission set before dispatch can claim any free slot.
@@ -63,14 +108,13 @@ func (e *StandingEngine) reconcileExecutions(ctx context.Context, sessionID stri
 		if err != nil {
 			return err
 		}
-		return dispatchStandingOrRetry(ctx, e, projectID)
+		return e.DispatchProjectRuns(ctx, projectID)
 	}
 	for _, r := range runs {
 		if err := r.reconcile(ctx, e, startup); err != nil {
 			if !startup || !errors.Is(err, ErrStandingBusy) {
 				return err
 			}
-			e.store.heap.Upsert(KindStandingSession, r.session, e.store.clock.Now().Add(time.Second))
 		}
 	}
 	return nil

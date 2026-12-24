@@ -5,9 +5,6 @@ import _ "embed"
 //go:embed active_run_for_watch.sql
 var activeRunForWatchSQL string
 
-//go:embed busy_standing_run_projects.sql
-var busyStandingRunProjectsSQL string
-
 //go:embed cancel_not_started_runs.sql
 var cancelNotStartedRunsSQL string
 
@@ -58,3 +55,9 @@ var suspendStandingWatchSQL string
 
 //go:embed wake_worker_retry_demand.sql
 var wakeWorkerRetryDemandSQL string
+
+//go:embed projects_with_waiting_runs.sql
+var projectsWithWaitingRunsSQL string
+
+//go:embed sessions_with_open_runs.sql
+var sessionsWithOpenRunsSQL string

@@ -130,12 +130,8 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 		if target.SessionID == "" {
 			return preparedStandingInput{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "target.session_id", Message: "existing_chat target requires session_id"}
 		}
-		exists, _, tErr := checkSessionTarget(ctx, e, projectID, target.SessionID)
-		if tErr != nil {
-			return preparedStandingInput{}, tErr
-		}
-		if !exists {
-			return preparedStandingInput{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "target.session_id", Message: "existing_chat session must belong to the same project"}
+		if err := e.requireUsableChat(ctx, projectID, target, "existing_chat session must belong to the same project"); err != nil {
+			return preparedStandingInput{}, err
 		}
 	default:
 		return preparedStandingInput{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "target.kind", Message: "target.kind must be new_chat or existing_chat"}
