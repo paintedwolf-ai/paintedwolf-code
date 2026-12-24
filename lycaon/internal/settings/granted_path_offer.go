@@ -2,6 +2,7 @@ package settings
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gate"
@@ -35,12 +36,16 @@ func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decis
 	if !ok {
 		return nil
 	}
+	// The approval makes missing parents. The entry itself is the command's to
+	// make: it knows the kind, and an entry already there would refuse a mkdir
+	// or turn a copy into a copy inside.
 	var creations []hitl.ApprovedWriteRootCreation
 	if len(subject.Create) > 0 {
 		var err error
 		if creations, err = hitl.ApprovedCreationsForSubject(subject); err != nil {
 			return nil
 		}
+		creations = slices.DeleteFunc(creations, func(entry hitl.ApprovedWriteRootCreation) bool { return entry.Path == subject.Path })
 	}
 	plan, err := hitl.PathAccessPlan([]pathgrant.Subject{subject}, action,
 		hitl.WithPathDecision(decision), hitl.WithPathCreations(subject.Path, creations))
