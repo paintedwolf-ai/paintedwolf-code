@@ -1,7 +1,6 @@
 package admit
 
 import (
-	"errors"
 	"maps"
 	"strings"
 	"testing"
@@ -45,7 +44,7 @@ func TestPreparedActions(t *testing.T) {
 		if err != nil {
 			t.Fatalf("lex: %v", err)
 		}
-		if _, err := a.Compile(c, q, toks); err == nil {
+		if _, err := a.Compile(t.Context(), c, q, toks); err == nil {
 			t.Errorf("admitted %q", q)
 		} else {
 			t.Logf("denied %q: %v", q, err)
@@ -66,7 +65,7 @@ func TestPreparedActions(t *testing.T) {
 		if err != nil {
 			t.Fatalf("lex: %v", err)
 		}
-		p, err := a.Compile(c, q, toks)
+		p, err := a.Compile(t.Context(), c, q, toks)
 		if err != nil {
 			t.Errorf("denied %q: %v", q, err)
 			continue
@@ -113,7 +112,7 @@ func TestAutomaticReprepare(t *testing.T) {
 	const query = "SELECT x FROM v"
 	toks, _, err := sqlconn.Lex(c, query)
 	testutil.FailErr(t, "lex", err)
-	p, err := a.Compile(c, query, toks)
+	p, err := a.Compile(t.Context(), c, query, toks)
 	testutil.FailErr(t, "compile", err)
 	var drift, denied bool
 	if err := sqlconn.Authorize(c, func(code sqlite.AuthorizerActionCode, x, y, db, origin string) sqlite.AuthorizerReturnCode {
@@ -169,17 +168,18 @@ func TestOnlyApprovedModulesAreReadable(t *testing.T) {
 	var modules []string
 	rows, err := c.QueryContext(ctx, "SELECT DISTINCT lower(name) FROM pragma_module_list")
 	testutil.FailErr(t, "modules", err)
+	defer rows.Close()
 	for rows.Next() {
 		var name string
 		testutil.FailErr(t, "scan", rows.Scan(&name))
 		modules = append(modules, name)
 	}
-	testutil.FailErr(t, "modules", errors.Join(rows.Err(), rows.Close()))
+	testutil.FailErr(t, "modules", rows.Err())
 	a := Policy{Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true}}
 	compile := func(query string) error {
 		toks, _, err := sqlconn.Lex(c, query)
 		testutil.FailErr(t, "lex", err)
-		_, err = a.Compile(c, query, toks)
+		_, err = a.Compile(t.Context(), c, query, toks)
 		return err
 	}
 	refused := 0

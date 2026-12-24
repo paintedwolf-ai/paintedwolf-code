@@ -40,6 +40,7 @@ func TestSettlementStateIsNotQueryable(t *testing.T) {
 	}}))
 	rows, err := f.Database.QueryContext(ctx, `SELECT m.name FROM sqlite_master m WHERE m.type = 'table' AND m.name LIKE 'python_settlement%'`)
 	testutil.FailErr(t, "list settlement tables", err)
+	defer rows.Close()
 	var tables []string
 	for rows.Next() {
 		var name string
@@ -47,7 +48,6 @@ func TestSettlementStateIsNotQueryable(t *testing.T) {
 		tables = append(tables, name)
 	}
 	testutil.FailErr(t, "read tables", rows.Err())
-	testutil.FailErr(t, "close tables", rows.Close())
 	if len(tables) == 0 {
 		t.Fatal("the session store has no settlement tables")
 	}

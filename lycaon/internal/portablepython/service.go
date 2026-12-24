@@ -749,19 +749,11 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	guestCWD := resolveGuestCWD(req.CWD, rootSpecs)
 	mounts := buildWorkspaceMounts(overlay, rootSpecs)
 
-	var (
-		tempGuestPath string
-		tempHostFS    *pythonruntime.ConfinedTempFS
-	)
-	if req.TempLayout.AllowSharedTemp && req.TempLayout.SharedTempDir != "" && !req.ReadOnly && (req.AllowedEffects == nil || req.AllowedEffects.AllowMutation) {
-		ctfs, cleanupSharedTemp, openErr := openPinnedSharedTemp(filepath.FromSlash(req.TempLayout.SharedTempDir))
-		if openErr != nil {
-			return nil, fmt.Errorf("open shared temp directory: %w", openErr)
-		}
-		tempHostFS = ctfs
-		tempGuestPath = req.TempLayout.SharedTempDir
-		defer cleanupSharedTemp()
+	tempHostFS, tempGuestPath, cleanupSharedTemp, err := mountSharedTemp(req)
+	if err != nil {
+		return nil, err
 	}
+	defer cleanupSharedTemp()
 
 	var stdoutBuf, stderrBuf bytes.Buffer
 	inv := pythonruntime.Invocation{
