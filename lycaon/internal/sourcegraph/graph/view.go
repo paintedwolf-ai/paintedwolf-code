@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/lycaon/lycaon/internal/callform"
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/tsparse"
 )
@@ -112,7 +113,9 @@ type Syntax struct {
 	Nodes        []Node
 	Declarations []Declaration
 	Malformed    bool
-	Gaps         []SyntaxGap
+	// Unread are the byte ranges of faults that no error node holds.
+	Unread [][2]int
+	Gaps   []SyntaxGap
 }
 
 // SyntaxGap is an embedded region without nodes. The rest of the file is read.
@@ -126,6 +129,7 @@ type Node struct {
 	Kind, Field        string
 	Start, End, Parent int
 	Line, Column       int
+	Damage             callform.Damage
 }
 
 // Declaration captures a host definition tag sharing the same parse.

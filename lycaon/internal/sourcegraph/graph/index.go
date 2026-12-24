@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/callform"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -104,6 +105,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 
 	if u.malformed {
 		a.omit(u.file, "parse_recovery")
+		a.omissions[len(a.omissions)-1].loss = u.loss
 	}
 	a.unread(u.file, u.gaps)
 	prefix := filePrefix(root, u.file)
@@ -125,7 +127,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 		}
 		if i != 0 {
 			d.owner[i] = d.owner[v.Parent]
-			if def, ok := d.definitions[v.Parent]; ok && has("function class", def.kind) {
+			if def, ok := d.definitions[v.Parent]; ok && has("function class macro", def.kind) {
 				d.owner[i] = v.Parent
 			}
 		}
@@ -196,9 +198,12 @@ func (d *document) identify(i int, tag Declaration) bool {
 	if d.analysis.request["nodes"] && isName(v.Kind) {
 		d.names[i] = d.unit.name(i)
 	}
-	if d.unit.malformed {
+	if d.unit.unread(i) {
 		return false
 	}
+	// A function whose header is broken still holds what is inside it. Its name
+	// is not known.
+	unnamed := tag.Name == "" && v.Damage&callform.Header != 0
 	// Taggers may span transparent wrappers such as a QL module member,
 	// Ruby body_statement, Common Lisp list_lit around defun, or Jsonnet
 	// member around field. Let the concrete declaration own that range.
@@ -212,6 +217,9 @@ func (d *document) identify(i int, tag Declaration) bool {
 	tag, keep := d.formDefinition(i, tag)
 	if !keep {
 		return false
+	}
+	if unnamed {
+		tag.Name = ""
 	}
 	kind, name := tag.Kind, strings.TrimSpace(tag.Name)
 	switch {
@@ -230,7 +238,7 @@ func (d *document) identify(i int, tag Declaration) bool {
 	case kind == "":
 		return false
 	}
-	if name == "" {
+	if name == "" && !unnamed {
 		j := d.unit.field(i, "name", "declarator", "operator")
 		if j < 0 {
 			j = d.unit.firstName(i)

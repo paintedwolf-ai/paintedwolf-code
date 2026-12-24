@@ -93,7 +93,7 @@ func (a *analysis) webPackageExports(r packageRow) {
 		var origins []decl
 		cert := certain
 		if e.place == placeHere {
-			origins, cert, _ = a.origins.moduleOrigins("javascript", e.file)
+			origins, cert, _ = a.origins.moduleOrigins("javascript", e.file, "")
 		}
 		if cert != certain || len(origins) != 1 {
 			a.gap(File{Path: r.path, Lang: "javascript"}, "exports", "unresolved_entry", "resolution", int64(r.line), nil, nil)
@@ -138,7 +138,7 @@ func (a *analysis) crateExports(r packageRow, lang string) {
 		name   string
 		origin decl
 	}
-	entry, cert, _ := a.origins.moduleOrigins(lang, moduleName(File{Path: p.libFile, Lang: lang}))
+	entry, cert, _ := a.origins.moduleOrigins(lang, moduleName(File{Path: p.libFile, Lang: lang}), "")
 	if cert != certain || len(entry) != 1 {
 		// A package without a library exports nothing.
 		return
@@ -161,7 +161,7 @@ func (a *analysis) crateExports(r packageRow, lang string) {
 				todo = append(todo, module{m.name + "." + dec.name, dec})
 				continue
 			}
-			file, cert, _ := a.origins.moduleOrigins(lang, strings.Join(slices.Concat(d.moduleBelow(), []string{d.decls[dec.index].name}), "."))
+			file, cert, _ := a.origins.moduleOrigins(lang, strings.Join(slices.Concat(d.moduleBelow(), []string{d.decls[dec.index].name}), "."), "")
 			if cert != certain || len(file) != 1 {
 				a.gap(File{Path: dec.file, Lang: lang}, "exports", "unresolved_entry", "resolution", int64(dec.node.Line), nil, nil)
 				continue
@@ -223,7 +223,7 @@ func (a *analysis) namesOf(lang string, origin decl, names map[string]decl, pass
 		if to.place != placeHere {
 			continue
 		}
-		if next, cert, _ := a.origins.moduleOrigins(lang, to.name); cert == certain && len(next) == 1 {
+		if next, cert, _ := a.origins.moduleOrigins(lang, to.name, ""); cert == certain && len(next) == 1 {
 			a.namesOf(lang, next[0], names, passed)
 		}
 	}

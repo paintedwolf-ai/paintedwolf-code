@@ -291,11 +291,13 @@ func (l sourceLayout) crateEntry(f File) string {
 // startsCrate reports whether a file is where a crate starts. Cargo makes one
 // of each file directly in src/bin, tests, examples and benches.
 func (l sourceLayout) startsCrate(f File) bool {
-	base, dir := path.Base(f.Path), path.Dir(f.Path)
-	if f.Lang == "cairo" {
-		return base == "lib.cairo"
-	}
-	return f.Lang == "rust" && (base == "lib.rs" || base == "main.rs" || l.crateDirectory(dir))
+	return isCrateEntry(f) || f.Lang == "rust" && l.crateDirectory(path.Dir(f.Path))
+}
+
+// isCrateEntry reports the file name that a crate starts from where its
+// manifest names no other.
+func isCrateEntry(f File) bool {
+	return slices.Contains(layoutMarkers[f.Lang], path.Base(f.Path))
 }
 
 // crateDirectory reports a directory whose files are Rust crates of their own.
@@ -354,6 +356,10 @@ func (d *document) useTree(i, j int, prefix string) {
 		written = prefix
 	}
 	if !strings.Contains(written, "::") && alias == "" {
+		if len(d.symbols[symbol{d.owner[i], written}]) > 0 {
+			// A declaration beside it, which this gives a path.
+			return
+		}
 		// use name; binds a crate under the name it already has.
 		d.bind(i, written, "", written)
 		return
@@ -428,9 +434,9 @@ func (d *document) lookupWritten(i int, target string, c *callReference) ([]decl
 	}
 	module, name := full[:cut], full[cut+1:]
 	if matched := d.localModule(module); matched != nil {
-		return importedMember(d.analysis.origins, d.analysis.noteLeftOut, "rust", matched, certain, "", name)
+		return importedMember(d.analysis.origins, d.analysis.noteLeftOut, "rust", d.runs(i), matched, certain, "", name)
 	}
-	c.deferred = deferredRef{kind: deferModulePath, lang: d.unit.file.Lang, module: module, name: name, written: true}
+	c.deferred = deferredRef{kind: deferModulePath, runs: d.runs(i), lang: d.unit.file.Lang, module: module, name: name, written: true}
 	return nil, relation.ReasonUnresolvedTarget
 }
 

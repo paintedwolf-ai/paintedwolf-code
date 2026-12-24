@@ -127,7 +127,6 @@ func (x *callIndex) declarations(ctx context.Context, s *Source, a *analysis) er
 		f := d.unit.file
 		if d.unit.malformed {
 			x.partial = true
-			continue
 		}
 		for i, b := range d.definitions {
 			if i == 0 || b.kind != "function" {

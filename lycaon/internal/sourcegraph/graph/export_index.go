@@ -22,8 +22,10 @@ const (
 // exportFile holds the copied cross-file exports of one summarized file so the
 // invocation pins no whole fileSummary after pass 1.
 type exportFile struct {
-	file        File
-	recovered   bool
+	file      File
+	recovered bool
+	// rebinds is set when unread text of the file can bring in any name.
+	rebinds     bool
 	hasText     bool
 	directProof bool
 	root        Node
@@ -301,7 +303,7 @@ func (v *summaryView) copyFileExports(ctx context.Context, s *Source, m *fileSum
 		nodes:       m.sites.nodes,
 		py:          m.exports.py,
 	}
-	if !m.exports.recovered && len(m.exports.decls) > 0 {
+	if len(m.exports.decls) > 0 {
 		ef.hasRoot = true
 		ef.rootDecl = cloneSummaryDecl(m.exports.decls[0])
 	}
@@ -332,15 +334,18 @@ func (v *summaryView) copyFileExports(ctx context.Context, s *Source, m *fileSum
 		tx.addedWrites = append(tx.addedWrites, cloned)
 	}
 
-	if !m.exports.recovered {
-		if err := tx.copyDecls(ctx, m, ef); err != nil {
-			tx.rollback()
-			return err
-		}
+	if err := tx.copyDecls(ctx, m, ef); err != nil {
+		tx.rollback()
+		return err
 	}
 
 	if m.exports.recovered {
-		undo, err := v.leftOut.addTracked(ctx, s, v.layout, omission{f, "parse_recovery"})
+		if err := v.charge(ctx, chargeDst, m.exports.loss.bytes()); err != nil {
+			tx.rollback()
+			return err
+		}
+		ef.rebinds = m.exports.loss.rebinds()
+		undo, err := v.leftOut.addTracked(ctx, s, v.layout, omission{file: f, reason: "parse_recovery", loss: m.exports.loss})
 		if err != nil {
 			tx.rollback()
 			return err

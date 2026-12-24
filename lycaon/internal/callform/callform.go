@@ -18,6 +18,39 @@ type Tree interface {
 	Text(i int) string
 }
 
+// The kinds of declaration that a call runs.
+const (
+	Function = "function"
+	Macro    = "macro"
+	Event    = "event"
+)
+
+// runs names, per grammar, the call nodes that never run a function.
+var runs = map[string]map[string]string{
+	"julia":    {"macrocall_expression": Macro},
+	"rust":     {"macro_invocation": Macro},
+	"solidity": {"emit_statement": Event},
+}
+
+// Runs is the kind of declaration that a call node of a grammar runs.
+func Runs(lang, node string) string {
+	if kind := runs[lang][node]; kind != "" {
+		return kind
+	}
+	return Function
+}
+
+// Apart reports a kind that has a call node of its own. Its names are apart
+// from those of functions. A C macro is called as a function is.
+func Apart(lang, kind string) bool {
+	for _, own := range runs[lang] {
+		if own == kind {
+			return true
+		}
+	}
+	return false
+}
+
 // special names, per grammar, the forms that parse as a call and are syntax.
 var special = map[string]string{
 	"clojure":    ". .. -> ->> and as-> binding case catch comment cond cond-> cond->> condp declare def definterface defmacro defmethod defmulti defn defn- defonce defprotocol defrecord deftype delay do doseq dosync dotimes doto extend-protocol extend-type finally fn for future if if-let if-not if-some import lazy-seq let letfn locking loop new ns or proxy quote recur reify set! some-> some->> throw try var when when-first when-let when-not when-some while with-open with-redefs",

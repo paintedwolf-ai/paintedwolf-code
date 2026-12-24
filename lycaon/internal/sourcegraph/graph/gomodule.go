@@ -265,4 +265,8 @@ func goImportable(files []goFile) (string, bool) {
 // its module node.
 type goFile struct{ path, pkg, root string }
 
+// goClause is the word that lost text spells when it can hold the package
+// clause of a file.
+const goClause = "package"
+
 func isGoTest(name string) bool { return strings.HasSuffix(name, "_test.go") }

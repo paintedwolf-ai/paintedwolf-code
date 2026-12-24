@@ -630,19 +630,19 @@ func TestA4SupportedLanguageMatrix(t *testing.T) {
 			if filekind.IsCallableLanguage(fx.lang) {
 				// Assert every expected direct and member/qualified call at its exact 1-based line.
 				for _, wc := range fx.wantCalls {
-					if !hasCallAtLine(out.Calls, fx.lang, wc.name, wc.line) {
+					if !hasCallAtLine(out.Calls, wc.name, wc.line) {
 						t.Errorf("expected call %q at line %d in %s, got %+v", wc.name, wc.line, fx.lang, out.Calls)
 					}
 				}
 				// Verify call-only file retains @reference.call at exact line before early return.
 				callOnly := repomap.NavigationTags(t.Context(), fx.filename, []byte(fx.callOnlySrc))
-				if !hasCallAtLine(callOnly.Calls, fx.lang, fx.callOnlyWant.name, fx.callOnlyWant.line) {
+				if !hasCallAtLine(callOnly.Calls, fx.callOnlyWant.name, fx.callOnlyWant.line) {
 					t.Errorf("call-only file for %s lost call %q@%d: calls=%+v skip=%+v",
 						fx.lang, fx.callOnlyWant.name, fx.callOnlyWant.line, callOnly.Calls, callOnly.Skip)
 				}
 				// Verify comments/strings do not produce false @reference.call captures.
 				look := repomap.NavigationTags(t.Context(), fx.filename, []byte(fx.lookalikeSrc))
-				if hasCallNamed(look.Calls, fx.lang, fx.lookalikeName) {
+				if hasCallNamed(look.Calls, fx.lookalikeName) {
 					t.Errorf("lookalike comment/string for %s produced false call %q: %+v", fx.lang, fx.lookalikeName, look.Calls)
 				}
 				// Verify exact callable bounds and header vs body change attribution.
@@ -676,18 +676,18 @@ func TestA4SupportedLanguageMatrix(t *testing.T) {
 	}
 }
 
-func hasCallNamed(calls []repomap.CallReference, lang, want string) bool {
+func hasCallNamed(calls []repomap.CallReference, want string) bool {
 	for _, c := range calls {
-		if filekind.SameIdentifier(lang, c.Name, lang, want) && c.Line >= 1 {
+		if c.Name == want && c.Line >= 1 {
 			return true
 		}
 	}
 	return false
 }
 
-func hasCallAtLine(calls []repomap.CallReference, lang, want string, line int) bool {
+func hasCallAtLine(calls []repomap.CallReference, want string, line int) bool {
 	for _, c := range calls {
-		if filekind.SameIdentifier(lang, c.Name, lang, want) && c.Line == line {
+		if c.Name == want && c.Line == line {
 			return true
 		}
 	}
@@ -726,7 +726,7 @@ func assertFixtureExtraction(t *testing.T, filename string, fx a4LanguageFixture
 	}
 	if filekind.IsCallableLanguage(fx.lang) {
 		for _, wc := range fx.wantCalls {
-			if !hasCallAtLine(out.Calls, fx.lang, wc.name, wc.line) {
+			if !hasCallAtLine(out.Calls, wc.name, wc.line) {
 				t.Errorf("%s: expected call %q at line %d in %s, got %+v", filename, wc.name, wc.line, fx.lang, out.Calls)
 			}
 		}
@@ -777,7 +777,7 @@ func TestA4ProductionAliasesAndSpecialFilenames(t *testing.T) {
 			t.Fatalf("Detect(Card.jsx) = %+v, want javascript/jsx", det.Grammar)
 		}
 		out := repomap.NavigationTags(t.Context(), "Card.jsx", []byte(jsxSrc))
-		if out.Failure != nil || !hasCallAtLine(out.Calls, out.Language, "helper", 2) {
+		if out.Failure != nil || !hasCallAtLine(out.Calls, "helper", 2) {
 			t.Fatalf("Card.jsx extraction failed: lang=%q calls=%+v failure=%v", out.Language, out.Calls, out.Failure)
 		}
 		if len(out.Callables) != 1 || out.Callables[0].Name != "Card" || out.Callables[0].FirstLine != 1 || out.Callables[0].LastLine != 4 {
@@ -1182,7 +1182,7 @@ func assertOnlyCallableBodyChanged(t *testing.T, lang string, before, after []re
 	matched := 0
 	for i := range before {
 		b, a := before[i], after[i]
-		isTarget := filekind.SameIdentifier(lang, b.Name, lang, wantName) &&
+		isTarget := b.Name == wantName &&
 			(wantScope == "" || b.Scope == wantScope)
 		if isTarget {
 			matched++
@@ -1211,7 +1211,7 @@ func assertOnlyCallableHeaderChanged(t *testing.T, lang string, before, after []
 	matched := 0
 	for i := range before {
 		b, a := before[i], after[i]
-		isTarget := filekind.SameIdentifier(lang, b.Name, lang, wantName) &&
+		isTarget := b.Name == wantName &&
 			(wantScope == "" || b.Scope == wantScope)
 		if isTarget {
 			matched++

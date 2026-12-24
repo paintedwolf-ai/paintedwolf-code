@@ -24,7 +24,7 @@ type goFuncSlot struct {
 
 // extractDocNamespaces extracts the declared package/namespace name, all
 // package/static-container exports, and Go top-level function slots for one
-// non-malformed document. Shared by full analysis and file summarization.
+// document. Shared by full analysis and file summarization.
 func extractDocNamespaces(d *document) (string, []packageExport, []goFuncSlot) {
 	pkg := ""
 	for i := d.unit.first[0]; i != 0; i = d.unit.next[i] {
@@ -87,6 +87,7 @@ func extractDocNamespaces(d *document) (string, []packageExport, []goFuncSlot) {
 	if has("kotlin scala php clojure hack scheme commonlisp", d.unit.file.Lang) {
 		add(pkg, 0)
 	}
+	d.namedExports(add)
 	for i := 1; i < len(d.unit.nodes); i++ {
 		b, ok := d.definitions[i]
 		if !ok || b.kind != "class" || d.owner[i] != 0 {
@@ -113,9 +114,6 @@ func (a *analysis) namespaces() {
 	a.goFiles = map[string][]goFile{}
 	a.packages = map[namespace][]decl{}
 	for _, d := range a.docs {
-		if d.unit.malformed {
-			continue
-		}
 		pkg, pkgs, goFns := extractDocNamespaces(d)
 		if d.unit.file.Lang == "go" && pkg != "" {
 			d.packageName = pkg
@@ -153,7 +151,7 @@ func (d *document) importOrigins(module string) ([]decl, certainty, importTarget
 	if d.provider.module.declared() {
 		lookup = d.analysis.origins.packageOrigins
 	}
-	matched, cert, _ := lookup(d.importLang(), to.name)
+	matched, cert, _ := lookup(d.importLang(), to.name, "")
 	return matched, cert, to
 }
 

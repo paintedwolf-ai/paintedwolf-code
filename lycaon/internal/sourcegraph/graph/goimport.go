@@ -115,7 +115,11 @@ func bindGoImport(o origins, noteLeftOut func(lang, set string), from caller, re
 		if ref.module == "" && clause != ref.pkg {
 			continue
 		}
-		found, _, _ := o.goPackageFunctions(dir, clause, ref.name)
+		found, cert, set := o.goPackageFunctions(dir, clause, ref.name)
+		if cert == uncertainLeftOut {
+			leftOut = set
+			break
+		}
 		return goVisible(found, from.path, dir), relation.ReasonImportBinding
 	}
 	if leftOut != "" {

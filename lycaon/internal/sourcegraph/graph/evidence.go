@@ -67,7 +67,7 @@ func (a *analysis) files(files []File, partial bool) {
 }
 
 func (a *analysis) omit(f File, reason string) {
-	a.omissions = append(a.omissions, omission{f, reason})
+	a.omissions = append(a.omissions, omission{file: f, reason: reason})
 	relations := syntactic
 	if f.Path == "" {
 		relations = semantic

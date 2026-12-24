@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/callform"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -17,6 +18,7 @@ const (
 	deferGoImport
 	deferPythonChild
 	deferModulePath
+	deferNamed
 )
 
 // argShape captures the call-site argument facts needed to narrow candidates
@@ -32,6 +34,7 @@ type argShape struct {
 // full inventory's exports are known.
 type deferredRef struct {
 	kind     deferredKind
+	runs     string
 	lang     string
 	module   string
 	name     string
@@ -150,6 +153,23 @@ type caller struct {
 // bindDeferred resolves a deferred reference against any origins store using
 // the same lookup, re-export, Python-child, and narrowing rules as documents.
 func bindDeferred(o origins, noteLeftOut func(lang, set string), from caller, ref deferredRef) ([]decl, relation.UnresolvedCallReason) {
+	if ref.kind == deferNamed {
+		return bindByName(o, ref)
+	}
+	found, basis := bindOrigin(o, noteLeftOut, from, ref)
+	if len(found) > 0 || basis != relation.ReasonImportBinding {
+		return found, basis
+	}
+	if callform.Apart(ref.lang, ref.runs) {
+		return bindByName(o, ref)
+	}
+	if ref.written {
+		basis = relation.ReasonUnresolvedTarget
+	}
+	return nil, basis
+}
+
+func bindOrigin(o origins, noteLeftOut func(lang, set string), from caller, ref deferredRef) ([]decl, relation.UnresolvedCallReason) {
 	switch ref.kind {
 	case deferNone:
 		return nil, relation.ReasonUnresolvedTarget
@@ -198,7 +218,7 @@ func bindDeferred(o origins, noteLeftOut func(lang, set string), from caller, re
 			}
 			return nil, relation.ReasonUnprovenSubmodule
 		}
-		mods, cert, set := o.moduleOrigins("python", ref.module)
+		mods, cert, set := o.moduleOrigins("python", ref.module, ref.name)
 		if cert == uncertainLeftOut {
 			noteLeftOut("python", set)
 			return nil, relation.ReasonOriginLeftOut
@@ -217,23 +237,20 @@ func bindDeferred(o origins, noteLeftOut func(lang, set string), from caller, re
 
 	case deferModulePath, deferImport:
 		if moduleIdentityOf(ref.lang).declared() {
-			matched, cert, set := o.packageOrigins(ref.lang, ref.module)
-			found, basis := importedMember(o, noteLeftOut, ref.lang, matched, cert, set, ref.name)
+			matched, cert, set := o.packageOrigins(ref.lang, ref.module, ref.name)
+			found, basis := importedMember(o, noteLeftOut, ref.lang, ref.runs, matched, cert, set, ref.name)
 			return narrowDecls(ref.lang, found, ref.args), basis
 		}
 		search := exportSearch{origins: o, noteLeftOut: noteLeftOut, lang: ref.lang, caller: from.path, passed: map[string]bool{}}
 		found, basis := search.find(from.path, ref.module, ref.name, 0)
-		if ref.written && len(found) == 0 && basis == relation.ReasonImportBinding {
-			basis = relation.ReasonUnresolvedTarget
-		}
-		return narrowDecls(ref.lang, onlyFunctions(ref.lang, found), ref.args), basis
+		return narrowDecls(ref.lang, runnable(ref.lang, ref.runs, found), ref.args), basis
 	}
 	return nil, relation.ReasonUnresolvedTarget
 }
 
 // importedMember selects the exported declarations an import's origins give
 // name. Full analysis and file summaries both decide through it.
-func importedMember(o origins, noteLeftOut func(lang, set string), lang string, matched []decl, cert certainty, leftOutSet, name string) ([]decl, relation.UnresolvedCallReason) {
+func importedMember(o origins, noteLeftOut func(lang, set string), lang, runs string, matched []decl, cert certainty, leftOutSet, name string) ([]decl, relation.UnresolvedCallReason) {
 	switch cert {
 	case uncertainLeftOut:
 		noteLeftOut(lang, leftOutSet)
@@ -260,17 +277,15 @@ func importedMember(o origins, noteLeftOut func(lang, set string), lang string, 
 			}
 		}
 	}
-	return onlyFunctions(lang, found), relation.ReasonImportBinding
+	return runnable(lang, runs, found), relation.ReasonImportBinding
 }
 
-// onlyFunctions tells apart what has one name in Rust, which keeps modules and
-// functions separate. Only the function can be called.
-func onlyFunctions(lang string, found []decl) []decl {
-	function := func(dec decl) bool { return dec.kind == "function" }
-	if lang != "rust" || !slices.ContainsFunc(found, function) {
-		return found
-	}
-	return slices.DeleteFunc(found, func(dec decl) bool { return !function(dec) })
+// runnable keeps what a call of its kind can run. Rust keeps modules and
+// functions of one name apart, and only the function can be called.
+func runnable(lang, runs string, found []decl) []decl {
+	function := func(dec decl) bool { return dec.kind == callform.Function }
+	only := lang == "rust" && runs == callform.Function && slices.ContainsFunc(found, function)
+	return slices.DeleteFunc(found, func(dec decl) bool { return !answers(lang, runs, dec.kind) || only && !function(dec) })
 }
 
 var _ origins = (*summaryView)(nil)
@@ -295,18 +310,21 @@ func (v *summaryView) declFrom(f File, d summaryDecl) decl {
 	}
 }
 
-func (v *summaryView) moduleOrigins(lang, module string) ([]decl, certainty, string) {
+func (v *summaryView) moduleOrigins(lang, module, name string) ([]decl, certainty, string) {
 	if module == "" {
 		return nil, certain, ""
 	}
-	if set, leftOut := v.leftOut.moduleLeftOut(lang, module); leftOut {
+	if set, leftOut := v.leftOut.moduleLeftOut(lang, module, name); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	docs := v.modules[moduleKey(lang, module)]
 	var matched []decl
 	for _, ef := range docs {
-		if ef.recovered || !ef.hasRoot {
+		if !ef.hasRoot {
 			continue
+		}
+		if ef.rebinds {
+			return nil, uncertainLeftOut, module
 		}
 		matched = append(matched, v.declFrom(ef.file, ef.rootDecl))
 		if len(matched) > MaxCandidates {
@@ -319,11 +337,11 @@ func (v *summaryView) moduleOrigins(lang, module string) ([]decl, certainty, str
 	return matched, certain, ""
 }
 
-func (v *summaryView) packageOrigins(lang, pkg string) ([]decl, certainty, string) {
+func (v *summaryView) packageOrigins(lang, pkg, name string) ([]decl, certainty, string) {
 	if pkg == "" {
 		return nil, certain, ""
 	}
-	if set, leftOut := v.leftOut.packageLeftOut(lang, pkg); leftOut {
+	if set, leftOut := v.leftOut.packageLeftOut(lang, pkg, name); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	entries := v.pkgEntries[namespace{lang, pkg}]
@@ -342,14 +360,14 @@ func (v *summaryView) locate(lang, from, written string) importTarget {
 }
 
 func (v *summaryView) goPackage(dir string) ([]goFile, certainty, string) {
-	if set, leftOut := v.leftOut.goDirLeftOut(dir); leftOut {
+	if set, leftOut := v.leftOut.goDirLeftOut(dir, goClause); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	return v.goFiles[dir], certain, ""
 }
 
 func (v *summaryView) goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string) {
-	if set, leftOut := v.leftOut.goDirLeftOut(dir); leftOut {
+	if set, leftOut := v.leftOut.goDirLeftOut(dir, name); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	entries := v.goFuncs[goFunction{dir, pkg, name}]
@@ -398,7 +416,7 @@ func (v *summaryView) originStars(origin decl) []string {
 }
 
 func (v *summaryView) pythonModuleKind(module string) (pythonModule, certainty, string) {
-	if set, leftOut := v.leftOut.pythonLeftOut(); leftOut {
+	if set, leftOut := v.leftOut.pythonLeftOut(lastSegment(module)); leftOut {
 		return pythonUnknown, uncertainLeftOut, set
 	}
 	candidates := v.modules[moduleKey("python", module)]

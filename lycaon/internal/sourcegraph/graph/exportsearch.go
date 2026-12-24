@@ -38,7 +38,7 @@ func (w *exportSearch) find(from, specifier, name string, hops int) ([]decl, rel
 	default:
 		return nil, w.missing()
 	}
-	matched, cert, leftOutSet := w.origins.moduleOrigins(w.lang, to.name)
+	matched, cert, leftOutSet := w.origins.moduleOrigins(w.lang, to.name, name)
 	switch {
 	case cert == uncertainLeftOut:
 		w.noteLeftOut(w.lang, leftOutSet)

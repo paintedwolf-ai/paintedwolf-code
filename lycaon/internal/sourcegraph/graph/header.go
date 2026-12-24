@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/internal/callform"
 )
 
 // declaredPackageName extracts the grammar-parsed package name from a Java
@@ -26,7 +28,7 @@ func declaredPackageName(nodes []Node, text string, idx int) (string, bool) {
 	nameIdx := -1
 	for i := idx + 1; i < len(nodes) && nodes[i].Start < n.End; i++ {
 		child := nodes[i]
-		if child.Kind == "ERROR" {
+		if child.Damage&callform.Lost != 0 {
 			return "", false
 		}
 		if child.Parent != idx {
@@ -144,7 +146,7 @@ func parseHeaderPackage(lang string, data []byte, syn Syntax) (string, bool) {
 	// and any unexpected top-level sibling or non-trivia gap before the clause.
 	cursor := 0
 	for i, node := range syn.Nodes {
-		if node.Kind == "ERROR" && node.Start < termEnd {
+		if node.Damage&callform.Lost != 0 && node.Start < termEnd {
 			return "", false
 		}
 		if i > 0 && node.Parent == 0 && node.Start < n.Start {
