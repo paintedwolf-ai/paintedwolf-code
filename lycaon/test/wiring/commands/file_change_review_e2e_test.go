@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +25,7 @@ func TestReviewRuleAsksAboutEveryContentChange(t *testing.T) {
 		{"append to a large file", large, "", "printf 'x\\n' >> a.txt", large + "x\n"},
 		{"replace a large file", large, "", "printf 'x\\n' > a.txt", "x\n"},
 		{"append to a file that is not UTF-8", latin, "", "printf 'x\\n' >> a.txt", latin + "x\n"},
-		{"write bytes that are not UTF-8", "old\n", "", "printf 'caf\\351\\n' > a.txt", latin},
+		{"write bytes that are not UTF-8", latin, "", "printf 'th\\351\\n' > a.txt", "th\xe9\n"},
 		{"copy a large file", "old\n", large, "cp b.src a.txt", large},
 		{"move a file", "old\n", "new\n", "mv b.src a.txt", "new\n"},
 		{"write text", "old\n", "", "printf 'new\\n' > a.txt", "new\n"},
@@ -60,7 +61,7 @@ func TestReviewRuleAsksAboutEveryContentChange(t *testing.T) {
 					want = form.want
 				}
 				if got := run.read(t); got != want {
-					t.Errorf("the file holds %d bytes, want %d", len(got), len(want))
+					t.Errorf("the file holds %d bytes, want %d; the command said %s", len(got), len(want), run.lastToolResult(t))
 				}
 			})
 		}
@@ -98,6 +99,18 @@ func TestReviewRuleAsksWhenApprovalQuestionsAreSilenced(t *testing.T) {
 	}
 }
 
+func (r *reviewScopeRun) lastToolResult(t *testing.T) string {
+	t.Helper()
+	messages, err := r.h.Store.Transcript.GetMessages(t.Context(), r.session)
+	testutil.FailErr(t, "read transcript", err)
+	for _, message := range slices.Backward(messages) {
+		if message.Role == wire.MessageRoleTool {
+			return message.Content
+		}
+	}
+	return ""
+}
+
 // promptAnswering runs one turn, gives every question the same answer and
 // returns how many there were.
 func (r *reviewScopeRun) promptAnswering(t *testing.T, ctx context.Context, approve bool, beforeAnswer func()) int {
@@ -125,6 +138,18 @@ func (r *reviewScopeRun) promptAnswering(t *testing.T, ctx context.Context, appr
 			}
 			answered[card.ID] = true
 			beforeAnswer()
+			if card.ToolApproval != nil {
+				for _, option := range card.ToolApproval.Plan.Options {
+					if option.ID != "approve_current_action" {
+						t.Errorf("the review offers %q, an answer for more than this change", option.ID)
+					}
+				}
+				if approve {
+					_, err := r.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOption(r.h.OwnerCtx(t, ctx), r.session, card.ID, "approve_current_action")
+					testutil.FailErr(t, "allow this change", err)
+					continue
+				}
+			}
 			decision := &hitl.DecisionResult{Approved: approve}
 			var content *hitl.ContentApplyResolve
 			if card.Kind == wire.CheckpointKindContentApply {

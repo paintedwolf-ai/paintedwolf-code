@@ -130,7 +130,7 @@ func newReproducedSourceFixture(t *testing.T, completions []*modelcall.Completio
 			return "", err
 		}
 		// Stands in for the source delivery a real command records.
-		if _, _, err := sessionStore.Evidence.CommitEvidenceToolResult(ctx, tctx.Identity.SessionID, rootDir, "mcp_fixture_read", nil, rel+":1\n"); err != nil {
+		if _, _, err := sessionStore.Evidence.CommitEvidenceToolResult(ctx, tctx.Identity.SessionID, rootDir, "mcp_fixture_read", nil, rel+"\n"); err != nil {
 			return "", err
 		}
 		payload, err := json.Marshal(map[string]any{"ok": true, "command": cmd, "tail": string(raw)})

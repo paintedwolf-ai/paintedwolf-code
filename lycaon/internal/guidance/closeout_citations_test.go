@@ -63,7 +63,7 @@ func TestEvaluateCloseoutCitations_observedPathRejectsParaphrase(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	body := "docs/coordination.md:1: # Coordinator execution modes\n"
+	body := "docs/coordination.md\n# Coordinator execution modes\n"
 	msgs := []api.Message{
 		{
 			Role: api.MessageRoleAssistant,

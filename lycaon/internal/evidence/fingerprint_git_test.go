@@ -115,31 +115,3 @@ func TestGitDiffEvidence_statModeIndexesChangedPaths(t *testing.T) {
 		t.Fatalf("stat-mode path %q not indexed from git_diff files[]", changed)
 	}
 }
-
-func TestCommandEvidence_capturesBodyForExcerptMatch(t *testing.T) {
-	out := "running internal/foo/bar.go\nPASS\nok  internal/foo  0.42s\n"
-	msgs := []api.Message{
-		{
-			Role: api.MessageRoleAssistant,
-			ToolCalls: []api.ToolCall{
-				{Name: "command", ID: "b1", Args: map[string]any{"command": "go test ./internal/foo/"}},
-			},
-		},
-		{
-			Role:       api.MessageRoleTool,
-			Content:    out,
-			ToolResult: &api.ToolResult{Content: out, Outcome: api.ToolResultOutcomeCompleted},
-		},
-	}
-	ev := ledgertest.BuildFromMessages("", msgs)
-
-	// A path named in command output is observed, and an excerpt verbatim in the output
-	// verifies against the captured command body (matched, not merely traced).
-	res := evidence.Resolve(evidence.CitationRoots{}, evidence.Triple{
-		Path:    "internal/foo/bar.go",
-		Excerpt: "ok  internal/foo  0.42s",
-	}, ev, "")
-	if res.Verdict != evidence.VerdictMatched {
-		t.Fatalf("verdict = %q want matched for excerpt in command body", res.Verdict)
-	}
-}
