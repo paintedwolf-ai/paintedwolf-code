@@ -15,6 +15,9 @@ import (
 type RelationCaller struct {
 	ProjectID string
 	Topology  recordrelations.Topology
+	// Source reads a file of the caller's project as the caller sees it. It asks
+	// for no approval and records no read.
+	Source SourceReader
 }
 
 type relationReader struct {

@@ -68,7 +68,9 @@ func (r recordReaders) bindTranscript(_ context.Context, tctx tools.ToolContext,
 	if r.boards == nil || r.boards.Recall == nil {
 		return
 	}
-	r.boards.Recall.BindRelations(readers, recall.RelationCaller{ProjectID: tctx.Identity.ProjectID, Topology: recordaccess.Topology(tctx)})
+	r.boards.Recall.BindRelations(readers, recall.RelationCaller{
+		ProjectID: tctx.Identity.ProjectID, Topology: recordaccess.Topology(tctx), Source: sourceNow(r.host.Boundary, tctx),
+	})
 }
 
 // bindProcesses attaches the commands this session started.

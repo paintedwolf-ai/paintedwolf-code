@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 b8038ce9a4848769eed98a98299af53d37caec4a1474ec17dc6626050fcc159e
+DDL SHA-256 6542ecf328aa3a2ae1604a3ed0bae8e6ce5539627950295a2b9bdbf45e742647
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -438,7 +438,7 @@ CREATE TABLE message_parts(message_id TEXT NOT NULL, part_ord INTEGER NOT NULL, 
 ## records.observations
 
 ```sql
-CREATE TABLE observations(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, message_id TEXT, worker_id TEXT, agent_type TEXT, leg_id TEXT, run_id TEXT, tool TEXT NOT NULL, kind TEXT NOT NULL, shape TEXT, root_id TEXT, path TEXT, line INTEGER, end_line INTEGER, url TEXT, status TEXT NOT NULL, exit_code INTEGER, rejection_code TEXT, untrusted INTEGER NOT NULL, trust TEXT, verified INTEGER NOT NULL, resolution TEXT NOT NULL, line_count INTEGER NOT NULL, complete INTEGER NOT NULL, snippet TEXT, created_at TEXT NOT NULL, scope TEXT HIDDEN, PRIMARY KEY(session_id,handle_id));
+CREATE TABLE observations(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, message_id TEXT, worker_id TEXT, agent_type TEXT, leg_id TEXT, run_id TEXT, tool TEXT NOT NULL, kind TEXT NOT NULL, shape TEXT, root_id TEXT, path TEXT, line INTEGER, end_line INTEGER, url TEXT, status TEXT NOT NULL, exit_code INTEGER, rejection_code TEXT, untrusted INTEGER NOT NULL, trust TEXT, verified INTEGER NOT NULL, resolution TEXT NOT NULL, line_count INTEGER NOT NULL, complete INTEGER NOT NULL, snippet TEXT, created_at TEXT NOT NULL, superseded_by TEXT /* the later result that took its place; its source can still be current */, source_state TEXT /* current, stale, unavailable or unauthorized; NULL when the record does not hold the whole source */, scope TEXT HIDDEN, PRIMARY KEY(session_id,handle_id));
 ```
 
 ## records.observation_lines

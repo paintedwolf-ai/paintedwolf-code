@@ -25,6 +25,8 @@ type statementFacts struct {
 	sessions map[string]sessionResults
 	// programs holds the messages of each session tree by command program.
 	programs map[string]map[string]delivery
+	// sources holds what the caller found at each place it was asked about.
+	sources map[endpoint]SourceNow
 }
 
 // sessionResults is what one session says about its results, by handle.
@@ -52,6 +54,7 @@ func (w *statementWork) use(ctx context.Context, read func(*statementFacts) erro
 		w.scope = scope
 		w.facts = &statementFacts{
 			attached: map[string]map[string]bool{}, sessions: map[string]sessionResults{}, programs: map[string]map[string]delivery{},
+			sources: map[endpoint]SourceNow{},
 		}
 	}
 	return read(w.facts)

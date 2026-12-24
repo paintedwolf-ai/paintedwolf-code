@@ -26,7 +26,7 @@ type observation struct {
 	kind, shape, fidelity, tool, path, url      string
 	sha, rootID, agentType, workerID            string
 	legID, runID, messageID, createdAt          string
-	outcome, code                               string
+	outcome, code, supersededBy                 string
 	line, endLine                               int64
 	exitCode                                    sql.NullInt64
 	details                                     recordDetails
@@ -46,6 +46,8 @@ type recordDetails struct {
 	MintedWith   string            `json:"minted_with"`
 	MintedIn     string            `json:"minted_in"`
 	Program      string            `json:"program"`
+
+	SourceDelivery *evidence.SourceDelivery `json:"source_delivery"`
 }
 
 func (o observation) resolution() string {
@@ -97,7 +99,7 @@ func (r relationReader) storedResults(ctx context.Context, req recordrelations.R
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT er.handle, er.session_id, er.project_id, er.kind, COALESCE(er.shape,''), er.fidelity, er.source_tool, er.path, er.url, er.line_ranges,
 			er.content_blob_sha256, er.root_id, s.root_session_id, COALESCE(s.agent_type,''), COALESCE(w.id,''), COALESCE(w.leg_id,''),
-			COALESCE(w.workflow_run_id,''), er.marks_untrusted, er.truncated
+			COALESCE(w.workflow_run_id,''), COALESCE(er.superseded_by,''), er.marks_untrusted, er.truncated
 		FROM evidence_records er JOIN sessions s ON s.id = er.session_id
 		LEFT JOIN workers w ON w.child_session_id = er.session_id
 		WHERE `+strings.Join(where, " AND ")+`
@@ -115,7 +117,7 @@ func (r relationReader) storedResults(ctx context.Context, req recordrelations.R
 		var o observation
 		var details string
 		if err := rows.Scan(&o.handle, &o.sessionID, &o.projectID, &o.kind, &o.shape, &o.fidelity, &o.tool, &o.path, &o.url, &details,
-			&o.sha, &o.rootID, &o.rootSessionID, &o.agentType, &o.workerID, &o.legID, &o.runID, &o.untrusted, &o.truncated); err != nil {
+			&o.sha, &o.rootID, &o.rootSessionID, &o.agentType, &o.workerID, &o.legID, &o.runID, &o.supersededBy, &o.untrusted, &o.truncated); err != nil {
 			return nil, fmt.Errorf("read recorded result: %w", err)
 		}
 		// A secret exposure marks the session; it is not a result.
@@ -160,6 +162,13 @@ func (r relationReader) observations(ctx context.Context, req recordrelations.Re
 	out := make([]recordrelations.ObservationsRow, 0, len(recorded))
 	for _, o := range recorded {
 		row := o.row()
+		if req.Reads("source_state") {
+			state, err := r.sourceState(ctx, o)
+			if err != nil {
+				return nil, fmt.Errorf("read source of %s: %w", o.handle, err)
+			}
+			row.SourceState = optional(string(state))
+		}
 		if req.Reads("line_count", "complete", "snippet") {
 			lines, complete, err := r.readable(o)
 			if err != nil {
@@ -180,6 +189,7 @@ func (o observation) row() recordrelations.ObservationsRow {
 		AgentType: optional(o.agentType), LegId: optional(o.legID), RunId: optional(o.runID), Tool: o.tool, Kind: o.kind, Shape: optional(o.shape),
 		RootId: optional(o.rootID), Status: firstNonEmpty(o.outcome, "unknown"), Untrusted: flag(o.untrusted),
 		Trust: optional(o.fidelity), Verified: flag(o.verified), Resolution: o.resolution(), CreatedAt: o.createdAt,
+		SupersededBy: optional(o.supersededBy),
 	}
 	if o.outcome != string(api.ToolResultOutcomeCompleted) {
 		row.RejectionCode = optional(o.code)
