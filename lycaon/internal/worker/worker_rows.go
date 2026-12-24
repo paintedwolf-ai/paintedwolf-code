@@ -39,12 +39,17 @@ type WorkerRows struct {
 	starts *WorkerStarts
 	queue  startAdmission
 	stops  CancelToolDeps
+	guard  StartGuard
 }
 
+// StartGuard applies what the host checks before the task tool runs. earlier are
+// the workers that the same commit starts before this one.
+type StartGuard func(ctx context.Context, sessionID string, args map[string]any, earlier []api.WorkerTask) error
+
 // NewWorkerRows binds the relation's writes to what the task and worker_cancel
-// tools run on.
-func NewWorkerRows(starts TaskToolDeps, stops CancelToolDeps, queue *SQLQueue) *WorkerRows {
-	return &WorkerRows{starts: &WorkerStarts{deps: starts, identity: starts.IdentityResolver()}, stops: stops, queue: queue}
+// tools run on, and to what the host checks before the task tool.
+func NewWorkerRows(starts TaskToolDeps, stops CancelToolDeps, queue *SQLQueue, guard StartGuard) *WorkerRows {
+	return &WorkerRows{starts: &WorkerStarts{deps: starts, identity: starts.IdentityResolver()}, stops: stops, queue: queue, guard: guard}
 }
 
 var (
@@ -69,9 +74,6 @@ const (
 type WorkerRowPreparer struct {
 	Rows *WorkerRows
 	Tool tools.ToolContext
-	// Admit applies what the host checks before the task tool runs. earlier are
-	// the workers that the same commit starts before this one.
-	Admit func(ctx context.Context, args map[string]any, earlier []api.WorkerTask) error
 }
 
 // Prepare completes each inserted worker. An update needs nothing worked out.
@@ -99,10 +101,8 @@ func (p WorkerRowPreparer) prepare(ctx context.Context, c recordcommits.Commit, 
 	if err != nil {
 		return PreparedStart{}, err
 	}
-	if p.Admit != nil {
-		if err := p.Admit(ctx, args, earlier); err != nil {
-			return PreparedStart{}, err
-		}
+	if err := p.Rows.guard(ctx, c.SessionID, args, earlier); err != nil {
+		return PreparedStart{}, err
 	}
 	req, err := newStartRequest(args, p.Tool)
 	if err != nil {
@@ -203,27 +203,45 @@ func (w *WorkerRows) Act(r recordrelations.WriteRequest) (string, map[string]any
 	return "", nil, nil
 }
 
-// Enter admits the commit against a stop of the session, and checks what the
-// queue decides about each start.
+// Enter admits the commit against a stop of the session. A person may have taken
+// any time to approve it, so each start is judged again by all that judged it
+// when it was prepared.
 func (w *WorkerRows) Enter(ctx context.Context, c recordcommits.Commit, requests []recordrelations.WriteRequest) (func(), error) {
 	leave, err := w.queue.AdmitSession(ctx, c.SessionID)
 	if err != nil {
 		return nil, rowRefusal(requests[0], err)
 	}
+	var earlier []api.WorkerTask
 	for _, r := range requests {
 		if r.Op != recordrelations.RequestInsert {
 			continue
 		}
-		start, err := decodeStart(r)
-		if err == nil {
-			err = w.queue.CheckStart(ctx, start.Task)
-		}
+		start, err := w.admitAgain(ctx, c, r, earlier)
 		if err != nil {
 			leave()
 			return nil, rowRefusal(r, err)
 		}
+		earlier = append(earlier, start.Task)
 	}
 	return leave, nil
+}
+
+func (w *WorkerRows) admitAgain(ctx context.Context, c recordcommits.Commit, r recordrelations.WriteRequest, earlier []api.WorkerTask) (PreparedStart, error) {
+	start, err := decodeStart(r)
+	if err != nil {
+		return start, err
+	}
+	args, err := startArgs(r.Values)
+	if err != nil {
+		return start, err
+	}
+	if err := w.guard(ctx, c.SessionID, args, earlier); err != nil {
+		return start, err
+	}
+	if err := w.starts.StillAdmitted(ctx, start, args); err != nil {
+		return start, err
+	}
+	return start, w.queue.CheckStart(ctx, start.Task)
 }
 
 // Validate refuses a start that was never completed. What the records decide is
@@ -373,7 +391,8 @@ type storedStart struct {
 	Replaces string                       `json:"replaces,omitempty"`
 	Subject  *workerrecords.ReviewSubject `json:"subject,omitempty"`
 	Review   *storedReview                `json:"review,omitempty"`
-	Actor    storedActor                  `json:"actor"`
+	Caller   startCaller                  `json:"caller"`
+	Terms    string                       `json:"terms"`
 	OpID     string                       `json:"op_id"`
 }
 
@@ -391,18 +410,12 @@ type storedReview struct {
 	RunRevision int64                  `json:"run_revision"`
 }
 
-type storedActor struct {
-	SessionID   string             `json:"session_id"`
-	Role        workerrecords.Role `json:"role"`
-	PrincipalID string             `json:"principal_id"`
-}
-
 // MarshalJSON stores the complete start.
 func (p PreparedStart) MarshalJSON() ([]byte, error) {
 	t := p.Task
 	out := storedStart{
 		Task: t, Planned: p.Planned, New: p.New, Replaces: p.Replaces, Subject: p.Subject, OpID: p.opID,
-		Actor: storedActor{SessionID: p.actor.SessionID, Role: p.actor.Role, PrincipalID: p.actor.PrincipalID},
+		Caller: p.caller, Terms: p.terms,
 		Host: storedTaskHost{
 			Prompt: t.Prompt, ToolCallID: t.SourceToolCallID, ArgsDigest: t.SourceArgsDigest,
 			Root: t.WorkspaceRoot, BaselinePath: t.WorkspaceBaselinePath, OverlayPath: t.WorkspaceOverlayPath,
@@ -423,7 +436,7 @@ func (p *PreparedStart) UnmarshalJSON(raw []byte) error {
 	if err := dec.Decode(&in); err != nil {
 		return err
 	}
-	if in.Task.ID == "" || strings.TrimSpace(in.OpID) == "" {
+	if in.Task.ID == "" || strings.TrimSpace(in.OpID) == "" || in.Terms == "" {
 		return errors.New("prepared worker start is incomplete")
 	}
 	t := in.Task
@@ -431,7 +444,7 @@ func (p *PreparedStart) UnmarshalJSON(raw []byte) error {
 	t.WorkspaceRoot, t.WorkspaceBaselinePath, t.WorkspaceOverlayPath = in.Host.Root, in.Host.BaselinePath, in.Host.OverlayPath
 	*p = PreparedStart{
 		Task: t, Planned: in.Planned, New: in.New, Replaces: in.Replaces, Subject: in.Subject, opID: in.OpID,
-		actor: workerrecords.Actor{SessionID: in.Actor.SessionID, Role: in.Actor.Role, PrincipalID: in.Actor.PrincipalID},
+		caller: in.Caller, terms: in.Terms,
 	}
 	if in.Review != nil {
 		p.Review = &reviewcoverage.Reservation{Binding: in.Review.Binding, RunRevision: in.Review.RunRevision}
