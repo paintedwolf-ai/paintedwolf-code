@@ -214,8 +214,14 @@ func capturePublicOutcome(t *testing.T, h *durableHistoryHarness, sessionID stri
 	ctx := t.Context()
 	sess, err := h.store.Sessions.Get(ctx, sessionID)
 	testutil.FailErr(t, "reload session for outcome", err)
+	callsBeforeCapture := h.summarizer.synthCalls()
 	_, err = h.svc.Load(ctx, sess)
 	testutil.FailErr(t, "load session for outcome", err)
+	h.svc.Wait()
+	testutil.FailErr(t, "wait after outcome load", h.svc.Runner.WaitContext(ctx))
+	if gotCalls := h.summarizer.synthCalls(); gotCalls != callsBeforeCapture {
+		t.Fatalf("outcome Load scheduled %d unexpected synthesis calls", gotCalls-callsBeforeCapture)
+	}
 	applied, err := h.svc.Project(ctx, sess)
 	testutil.FailErr(t, "project session for outcome", err)
 
@@ -486,7 +492,7 @@ func postReopenCanonicalRows() []api.Message {
 		Role:    api.MessageRoleAssistant,
 		Content: "Post-reopen analysis: " + strings.Repeat("new canonical evidence ", 420),
 	}}
-	for i := range 6 {
+	for i := range 18 {
 		rows = append(rows, api.Message{
 			ID:      fmt.Sprintf("post-reopen-tail-%02d", i),
 			Role:    api.MessageRoleAssistant,
@@ -526,14 +532,32 @@ func (f stagingRecoveryFixture) testInterruptAfterStagingNewCanonicalRows(t *tes
 	if pending == nil || stagedCont.SummaryThroughOrd <= summaryBefore {
 		t.Fatalf("expected durable staged progress before reopen, got pending=%+v", pending)
 	}
+	stagedThroughOrd := stagedCont.ThroughOrd
 
 	h = h.reopen(t)
 	defer h.close(t)
 	testutil.FailErr(t, "append new canonical rows after reopen", h.store.Transcript.AppendMessages(t.Context(), sessID, newRows...))
+	allCanonical, err := h.store.Transcript.GetMessages(t.Context(), sessID)
+	testutil.FailErr(t, "read canonical rows after append", err)
+	appendedByID := make(map[string]api.Message, len(newRows))
+	for _, r := range newRows {
+		appendedByID[r.ID] = r
+	}
+	var appendedCanonical []api.Message
+	for _, msg := range allCanonical {
+		if _, ok := appendedByID[msg.ID]; ok {
+			appendedCanonical = append(appendedCanonical, msg)
+		}
+	}
 
+	var prevSummary int64
 	for pass := 0; pass < f.maxPasses; pass++ {
 		runPassAndWait(t, h.svc, sessID)
 		_, cont, _ := effectiveViewContinuation(t, h.store, sessID)
+		if pass > 0 && cont.SummaryThroughOrd <= prevSummary && cont.Reason != messageview.ContinuationReasonSummarized {
+			t.Fatalf("pass %d made no coverage progress: summary %d -> %d reason=%q", pass, prevSummary, cont.SummaryThroughOrd, cont.Reason)
+		}
+		prevSummary = cont.SummaryThroughOrd
 		if cont.Reason == messageview.ContinuationReasonSummarized {
 			break
 		}
@@ -542,16 +566,28 @@ func (f stagingRecoveryFixture) testInterruptAfterStagingNewCanonicalRows(t *tes
 		t.Fatalf("reopen with new canonical rows spent %d total synthesis calls, exceeding equivalent uninterrupted control %d", gotTotal, ctrlCalls)
 	}
 	got := capturePublicOutcome(t, h, sessID, f.cfg)
+	if got.throughOrd <= stagedThroughOrd {
+		t.Fatalf("pressure append did not cross compaction boundary: through_ord %d -> %d", stagedThroughOrd, got.throughOrd)
+	}
+	if got.reason != messageview.ContinuationReasonSummarized || got.summaryThroughOrd != got.throughOrd || got.unsummarizedGap != 0 {
+		t.Fatalf("compacted coverage did not settle cleanly: %+v", got)
+	}
 	assertEquivalentPublicOutcome(t, "interrupt_after_durable_staging_new_canonical_rows", got, ctrlOutcome)
 
-	// Verify the complete ordered appended suffix derived from generated rows.
-	wantSuffixIDs := make([]string, 0, len(newRows))
-	for _, r := range newRows {
-		wantSuffixIDs = append(wantSuffixIDs, r.ID)
+	// Distinguish legitimately compacted rows (covered by continuation) from
+	// retained suffix rows (present in order and represented once in tail).
+	var wantRetainedSuffix []string
+	for _, msg := range appendedCanonical {
+		if msg.Ord > got.throughOrd {
+			wantRetainedSuffix = append(wantRetainedSuffix, msg.ID)
+		}
 	}
-	if len(got.tailMessageIDs) < len(wantSuffixIDs) ||
-		!slices.Equal(got.tailMessageIDs[len(got.tailMessageIDs)-len(wantSuffixIDs):], wantSuffixIDs) {
-		t.Fatalf("appended canonical suffix mismatch:\n got tail=%v\nwant suffix=%v", got.tailMessageIDs, wantSuffixIDs)
+	if len(wantRetainedSuffix) == 0 {
+		t.Fatal("expected non-empty retained suffix after pressure append")
+	}
+	if len(got.tailMessageIDs) < len(wantRetainedSuffix) ||
+		!slices.Equal(got.tailMessageIDs[len(got.tailMessageIDs)-len(wantRetainedSuffix):], wantRetainedSuffix) {
+		t.Fatalf("retained appended suffix mismatch:\n got tail=%v\nwant suffix=%v", got.tailMessageIDs, wantRetainedSuffix)
 	}
 }
 
