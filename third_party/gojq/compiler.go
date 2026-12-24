@@ -22,6 +22,7 @@ type compiler struct {
 	scopes        []*scopeinfo
 	scopecnt      int
 	regexpCache   sync.Map
+	resize        func(int64) error
 }
 
 // Code is a compiled jq query.
@@ -29,6 +30,7 @@ type Code struct {
 	variables []string
 	codes     []*code
 	codeinfos []codeinfo
+	resize    func(int64) error
 }
 
 // Run runs the code with the variable values (which should be in the
@@ -114,6 +116,7 @@ func Compile(q *Query, options ...CompilerOption) (*Code, error) {
 		variables: c.variables,
 		codes:     c.codes,
 		codeinfos: c.codeinfos,
+		resize:    c.resize,
 	}, nil
 }
 
@@ -1205,10 +1208,13 @@ func (c *compiler) funcBuiltins(any, []any) any {
 	return ys
 }
 
-func (c *compiler) funcInput(any, []any) any {
+func (c *compiler) funcInput(m *memory, _ any, _ []any) any {
 	v, ok := c.inputIter.Next()
 	if !ok {
 		return errors.New("break")
+	}
+	if err := m.growBy(v); err != nil {
+		return err
 	}
 	return v
 }
@@ -1288,8 +1294,8 @@ func listModuleDeps(q *Query) []any {
 	return deps
 }
 
-func (c *compiler) funcMatch(v any, args []any) any {
-	return funcMatch(v, args[0], args[1], args[2], &c.regexpCache)
+func (c *compiler) funcMatch(m *memory, v any, args []any) any {
+	return funcMatch(m, v, args[0], args[1], args[2], &c.regexpCache)
 }
 
 func (c *compiler) compileObject(e *Object) error {

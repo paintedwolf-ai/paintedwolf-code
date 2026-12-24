@@ -332,6 +332,9 @@ replace github.com/benhoyt/goawk => ../third_party/goawk
 // jq key order, number literals and error text; provenance and patch in third_party/README.md.
 replace github.com/itchyny/gojq => ../third_party/gojq
 
+// yq's memory account; provenance and patch in third_party/README.md.
+replace github.com/mikefarah/yq/v4 => ../third_party/yq
+
 replace github.com/zricethezav/gitleaks/v8 => ../third_party/gitleaks
 
 // Bounded typed ERE execution; provenance and patch in third_party/README.md.

@@ -63,8 +63,9 @@ func runJqEdit(inv *invocation) error {
 			},
 			inv.tc,
 			func(resolved projectpaths.Resolved, sourceText string, _ *tools.EditorDocumentText) (string, bool, error) {
-				work := &queryWorking{inv: inv}
+				work, evaluating := &queryWorking{inv: inv}, &queryWorking{inv: inv}
 				defer work.Close()
+				defer evaluating.Close()
 				detectedFormat, err := nativejq.DetectFormat(resolved.DisplayPath, format)
 				if err != nil {
 					return "", false, err
@@ -76,7 +77,7 @@ func runJqEdit(inv *invocation) error {
 				if err := work.resize(2*parseBytes + (64 << 10)); err != nil {
 					return "", false, err
 				}
-				edited, err := nativejq.Edit(inv.ctx, nativejq.EditRequest{Path: resolved.DisplayPath, Format: format, Query: query, Text: sourceText, Vars: inv.editVars()})
+				edited, err := nativejq.Edit(inv.ctx, nativejq.EditRequest{Path: resolved.DisplayPath, Format: format, Query: query, Text: sourceText, Vars: inv.editVars(), Memory: evaluating.resize})
 				if err != nil {
 					return "", false, err
 				}
@@ -97,8 +98,9 @@ func runJqEdit(inv *invocation) error {
 	if err := inv.recordPin(destination); err != nil {
 		return err
 	}
-	work := &queryWorking{inv: inv}
+	work, evaluating := &queryWorking{inv: inv}, &queryWorking{inv: inv}
 	defer work.Close()
+	defer evaluating.Close()
 	detectedFormat, err := nativejq.DetectFormat(bound.Resolved.DisplayPath, format)
 	if err != nil {
 		return err
@@ -110,7 +112,7 @@ func runJqEdit(inv *invocation) error {
 	if err := work.resize(2*parseBytes + (64 << 10)); err != nil {
 		return err
 	}
-	edited, err := nativejq.Edit(inv.ctx, nativejq.EditRequest{Path: bound.Resolved.DisplayPath, Format: format, Query: query, Text: source.text, Vars: inv.editVars()})
+	edited, err := nativejq.Edit(inv.ctx, nativejq.EditRequest{Path: bound.Resolved.DisplayPath, Format: format, Query: query, Text: source.text, Vars: inv.editVars(), Memory: evaluating.resize})
 	if err != nil {
 		return err
 	}

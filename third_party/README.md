@@ -361,6 +361,11 @@ way. The command language promises jq's results, so
   (`Cannot index number with string "a"`, `Cannot iterate over null (null)`,
   `number (1) and string ("a") cannot be added`). Indexing a string with a
   number is an error, as in jq.
+- `WithMemory` accounts for what a program holds. Every built-in function that
+  builds a value states its size in `result_size.go`, the interpreter reserves
+  it before the call, and values the program has dropped are found by walking
+  what it still holds. A refusal ends the run and cannot be caught.
+  `EncodedSize` gives the length of a value's JSON without building it.
 - `MarshalWith` adds jq's output options: pretty layout with any indent
   (including `--indent 0`), `--sort-keys` and `--ascii-output`.
 
@@ -380,6 +385,32 @@ together, then run `./task test:digest -- github.com/itchyny/gojq
 ./internal/tools/native/jq/ ./internal/tools/native/query/`. The query
 package's jq goldens were recorded from jq 1.8.1 and its differential test
 re-runs them through any installed jq.
+
+## yq engine
+
+`yq/` contains `pkg/yqlib` of `github.com/mikefarah/yq/v4` v4.54.3, the engine
+behind the `yq` command. Upstream module checksum:
+`h1:1SnmdehRmL1Z56SuPH8IQUW3D73Q74F3mpGWW0jAb3E=`; module metadata checksum:
+`h1:sp5Vt/XocWgI8kulOlHFIevBmubienfQUBd39KiyHXg=`. The upstream license, readme
+and module files are kept. The snapshot omits the command-line program, the
+upstream tests, the operator documentation and the repository's build files.
+
+An expression can ask for more than its input holds: `.a[500000000]` adds a
+node for every missing element, even to read it, and copying operators multiply
+what they are given. [yq.patch](yq.patch) adds one variable, `Reserve`, that a
+host sets to learn of every node and text before an expression holds it. All
+operators create nodes through `newNode`; repetition, concatenation, joining,
+substitution, interpolation and decoding state the size of their text. The host
+refuses by unwinding the evaluation, and finds dropped nodes by looking again
+at which ones are still in use.
+
+To update this copy, verify the release against the module checksum, extract
+the same subset into a clean directory and apply `yq.patch` with `patch -p1`;
+regenerate the patch against that subset whenever owned files change. An
+operator that creates a node with a composite literal must use `newNode`.
+Review the pin, the `lycaon/go.mod` replacement and this record together, then
+run `./task test:digest -- ./internal/tools/native/query/`.
+
 ## MLX build inputs
 
 `mlx/` holds the checksummed MLX 0.32.4 archives and Metal patch. Bialy

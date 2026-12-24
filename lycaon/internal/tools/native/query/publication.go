@@ -1,6 +1,9 @@
 package query
 
 import (
+	"math"
+
+	"github.com/itchyny/gojq"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -35,6 +38,34 @@ func (w *queryWorking) Close() {
 		memory.ReleaseBytes(w.bytes)
 	}
 	w.bytes = 0
+}
+
+// encodeJSON encodes one value within the bound of a query value, which is
+// checked before the text is built: values that share parts can be short in
+// memory and long in print.
+func (inv *invocation) encodeJSON(v any, options gojq.MarshalOptions) ([]byte, error) {
+	size, err := inv.printedSize(v, options)
+	if err != nil {
+		return nil, err
+	}
+	work := &queryWorking{inv: inv}
+	defer work.Close()
+	if err := work.resize(size); err != nil {
+		return nil, err
+	}
+	return gojq.MarshalWith(v, options)
+}
+
+func (inv *invocation) printedSize(v any, options gojq.MarshalOptions) (int64, error) {
+	maximum := inv.owners.limit("query_value_bytes")
+	if maximum <= 0 {
+		maximum = math.MaxInt64 - 1
+	}
+	size := gojq.EncodedSize(v, options, maximum)
+	if size > maximum {
+		return size, tools.CommandLimitExceeded("query_value_bytes", maximum, size)
+	}
+	return size, nil
 }
 
 func (inv *invocation) publishBytes(source *source, destination toolcontract.ExecutionRevision, data []byte) error {

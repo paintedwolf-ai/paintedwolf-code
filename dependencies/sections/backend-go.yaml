@@ -159,16 +159,6 @@ groups:
         notes: |
           Parses unified and Git diffs, including binary patches, for the native patch and
           git apply commands. Patch input is untrusted model and repository content.
-      github.com/itchyny/gojq:
-        urgency: moderate
-        friction: low
-        notes: |
-          Native query tool.
-      github.com/mikefarah/yq/v4:
-        urgency: moderate
-        friction: low
-        notes: |
-          Native query tool.
 
   - title: Terminal UI
     rows:

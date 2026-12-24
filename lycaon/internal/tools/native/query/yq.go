@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/mikefarah/yq/v4/pkg/yqlib"
@@ -196,7 +197,8 @@ func regularYqFile(ctx context.Context, paths *projectpaths.ProgramPaths, operan
 // fail reports an ordinary yq error; typed refusals and interruption stop
 // the run instead.
 func (r *yqRun) fail(err error) error {
-	if toolrejection.AsToolReject(err) != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, commandprogram.ErrConsumerClosed) {
+	var memory *toolcontract.ProgramMemoryLimitError
+	if errors.As(err, &memory) || toolrejection.AsToolReject(err) != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, commandprogram.ErrConsumerClosed) {
 		return err
 	}
 	_, _ = fmt.Fprintf(r.inv.stderr, "Error: %s\n", err)
@@ -256,7 +258,7 @@ func (r *yqRun) decoder() (yqlib.Decoder, error) {
 	if format == yqlib.YamlFormat {
 		prefs := yqlib.ConfiguredYamlPreferences.Copy()
 		prefs.EvaluateTogether = r.all
-		return yqlib.NewYamlDecoder(prefs), nil
+		return yqInput{yqlib.NewYamlDecoder(prefs)}, nil
 	}
 	if format.DecoderFactory == nil {
 		return nil, fmt.Errorf("no support for %s input format", r.input)
@@ -265,12 +267,18 @@ func (r *yqRun) decoder() (yqlib.Decoder, error) {
 	if decoder == nil {
 		return nil, fmt.Errorf("no support for %s input format", r.input)
 	}
-	return decoder, nil
+	return yqInput{decoder}, nil
 }
 
-// evaluate runs the expression per document (eval) or once over every
-// document (eval-all); with no documents it runs once over null.
+// evaluate runs the expression within the memory of the command.
 func (r *yqRun) evaluate(printer yqlib.Printer) error {
+	memory := &yqMemory{working: &queryWorking{inv: r.inv}}
+	return memory.run(func() error { return r.evaluateInputs(printer) })
+}
+
+// evaluateInputs runs the expression per document (eval) or once over every
+// document (eval-all); with no documents it runs once over null.
+func (r *yqRun) evaluateInputs(printer yqlib.Printer) error {
 	evaluator := yqlib.NewStreamEvaluator()
 	if r.inv.flag("-n") {
 		return evaluator.EvaluateNew(r.expression, printer)

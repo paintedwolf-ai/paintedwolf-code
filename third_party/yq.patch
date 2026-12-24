@@ -1,0 +1,523 @@
+--- a/pkg/yqlib/candidate_node.go
++++ b/pkg/yqlib/candidate_node.go
+@@ -44,7 +44,7 @@
+ )
+ 
+ func createStringScalarNode(stringValue string) *CandidateNode {
+-	var node = &CandidateNode{Kind: ScalarNode}
++	var node = newNode(CandidateNode{Kind: ScalarNode})
+ 	node.Value = stringValue
+ 	if stringValue == "<<" {
+ 		node.Tag = "!!merge"
+@@ -55,7 +55,7 @@
+ }
+ 
+ func createScalarNode(value interface{}, stringValue string) *CandidateNode {
+-	var node = &CandidateNode{Kind: ScalarNode}
++	var node = newNode(CandidateNode{Kind: ScalarNode})
+ 	node.Value = stringValue
+ 
+ 	switch value.(type) {
+@@ -123,9 +123,9 @@
+ }
+ 
+ func (n *CandidateNode) CreateChild() *CandidateNode {
+-	return &CandidateNode{
++	return newNode(CandidateNode{
+ 		Parent: n,
+-	}
++	})
+ }
+ 
+ func (n *CandidateNode) SetDocument(idx uint) {
+@@ -352,11 +352,12 @@
+ }
+ 
+ func (n *CandidateNode) CreateReplacement(kind Kind, tag string, value string) *CandidateNode {
+-	node := &CandidateNode{
++	reserveText(len(value))
++	node := newNode(CandidateNode{
+ 		Kind:  kind,
+ 		Tag:   tag,
+ 		Value: value,
+-	}
++	})
+ 	return n.CopyAsReplacement(node)
+ }
+ 
+@@ -399,7 +400,7 @@
+ 		copyKey = n.Key.Copy()
+ 	}
+ 
+-	clone := &CandidateNode{
++	clone := newNode(CandidateNode{
+ 		Kind:  n.Kind,
+ 		Style: n.Style,
+ 
+@@ -432,7 +433,7 @@
+ 		IsMapKey:         n.IsMapKey,
+ 
+ 		EncodeHint: n.EncodeHint,
+-	}
++	})
+ 
+ 	if cloneContent {
+ 		clone.AddChildren(n.Content)
+--- a/pkg/yqlib/lib.go
++++ b/pkg/yqlib/lib.go
+@@ -102,10 +102,10 @@
+ 
+ func parseSnippet(value string) (*CandidateNode, error) {
+ 	if value == "" {
+-		return &CandidateNode{
++		return newNode(CandidateNode{
+ 			Kind: ScalarNode,
+ 			Tag:  "!!null",
+-		}, nil
++		}), nil
+ 	}
+ 	decoder := NewYamlDecoder(ConfiguredYamlPreferences)
+ 	err := decoder.Init(strings.NewReader(value))
+--- /dev/null
++++ b/pkg/yqlib/memory.go
+@@ -0,0 +1,54 @@
++package yqlib
++
++import (
++	"regexp"
++	"strings"
++)
++
++// Reserve, when set, is told what an expression is about to hold: a new node,
++// or bytes of text, with a nil node. It ends the evaluation by panicking; its
++// caller recovers. It is unset while a caller reads input it accounts for
++// itself.
++var Reserve func(node *CandidateNode, bytes int)
++
++func newNode(n CandidateNode) *CandidateNode {
++	node := &n
++	if Reserve != nil {
++		Reserve(node, 0)
++	}
++	return node
++}
++
++func reserveText(bytes int) {
++	if Reserve != nil {
++		Reserve(nil, bytes)
++	}
++}
++
++// reserveSubstitution allows for the text that replaces every match, in which
++// each reference is at most the match itself.
++func reserveSubstitution(original string, regex *regexp.Regexp, replacement string) {
++	if Reserve == nil {
++		return
++	}
++	references := strings.Count(replacement, "$")
++	reserveText(len(original))
++	regex.ReplaceAllStringFunc(original, func(match string) string {
++		reserveText(len(replacement) + references*len(match))
++		return ""
++	})
++}
++
++// reserveDecoded allows for the nodes that text can be decoded to, which its
++// delimiters bound.
++func reserveDecoded(text string) {
++	if Reserve == nil {
++		return
++	}
++	reserveText(len(text))
++	for i := range len(text) {
++		if strings.IndexByte(",:\n[{<-=", text[i]) >= 0 {
++			Reserve(&CandidateNode{}, 0)
++		}
++	}
++}
+--- a/pkg/yqlib/operator_add.go
++++ b/pkg/yqlib/operator_add.go
+@@ -107,11 +107,13 @@
+ 		if rhsTag == "!!null" {
+ 			target.Value = lhs.Value
+ 		} else {
++			reserveText(len(lhs.Value) + len(rhs.Value))
+ 			target.Value = lhs.Value + rhs.Value
+ 		}
+ 
+ 	} else if rhsTag == "!!str" {
+ 		target.Tag = rhs.Tag
++		reserveText(len(lhs.Value) + len(rhs.Value))
+ 		target.Value = lhs.Value + rhs.Value
+ 	} else if lhsTag == "!!int" && rhsTag == "!!int" {
+ 		format, lhsNum, err := parseInt64(lhs.Value)
+--- a/pkg/yqlib/operator_anchors_aliases.go
++++ b/pkg/yqlib/operator_anchors_aliases.go
+@@ -162,7 +162,7 @@
+ 				sequence = sequence.Alias
+ 			}
+ 			if sequence.Kind != SequenceNode {
+-				sequence = &CandidateNode{Content: []*CandidateNode{sequence}}
++				sequence = newNode(CandidateNode{Content: []*CandidateNode{sequence}})
+ 			}
+ 			for index := 0; index < len(sequence.Content); index = index + 1 {
+ 				// for merge anchors, we only set them if the key is not already in node or the newContent
+--- a/pkg/yqlib/operator_booleans.go
++++ b/pkg/yqlib/operator_booleans.go
+@@ -28,7 +28,7 @@
+ 	owner := lhs
+ 
+ 	if lhs == nil && rhs == nil {
+-		owner = &CandidateNode{}
++		owner = newNode(CandidateNode{})
+ 	} else if lhs == nil {
+ 		owner = rhs
+ 	}
+@@ -50,7 +50,7 @@
+ 		if lhsBool = isTruthyNode(lhs); lhsBool != targetBool {
+ 			return nil, err
+ 		}
+-		owner := &CandidateNode{}
++		owner := newNode(CandidateNode{})
+ 		if lhs != nil {
+ 			owner = lhs
+ 		}
+--- a/pkg/yqlib/operator_collect.go
++++ b/pkg/yqlib/operator_collect.go
+@@ -5,7 +5,7 @@
+ )
+ 
+ func collectTogether(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (*CandidateNode, error) {
+-	collectedNode := &CandidateNode{Kind: SequenceNode, Tag: "!!seq"}
++	collectedNode := newNode(CandidateNode{Kind: SequenceNode, Tag: "!!seq"})
+ 	for el := context.MatchingNodes.Front(); el != nil; el = el.Next() {
+ 		candidate := el.Value.(*CandidateNode)
+ 		collectExpResults, err := d.GetMatchingNodes(context.SingleReadonlyChildContext(candidate), expressionNode)
+@@ -26,7 +26,7 @@
+ 
+ 	if context.MatchingNodes.Len() == 0 {
+ 		log.Debugf("nothing to collect")
+-		node := &CandidateNode{Kind: SequenceNode, Tag: "!!seq", Value: "[]"}
++		node := newNode(CandidateNode{Kind: SequenceNode, Tag: "!!seq", Value: "[]"})
+ 		return context.SingleChildContext(node), nil
+ 	}
+ 
+--- a/pkg/yqlib/operator_collect_object.go
++++ b/pkg/yqlib/operator_collect_object.go
+@@ -22,7 +22,7 @@
+ 	context := originalContext.WritableClone()
+ 
+ 	if context.MatchingNodes.Len() == 0 {
+-		candidate := &CandidateNode{Kind: MappingNode, Tag: "!!map", Value: "{}"}
++		candidate := newNode(CandidateNode{Kind: MappingNode, Tag: "!!map", Value: "{}"})
+ 		log.Debugf("collectObjectOperation - starting with empty map")
+ 		return context.SingleChildContext(candidate), nil
+ 	}
+--- a/pkg/yqlib/operator_compare.go
++++ b/pkg/yqlib/operator_compare.go
+@@ -21,7 +21,7 @@
+ 	return func(_ *dataTreeNavigator, context Context, lhs *CandidateNode, rhs *CandidateNode) (*CandidateNode, error) {
+ 		log.Debugf("compare cross function")
+ 		if lhs == nil && rhs == nil {
+-			owner := &CandidateNode{}
++			owner := newNode(CandidateNode{})
+ 			return createBooleanCandidate(owner, prefs.OrEqual), nil
+ 		} else if lhs == nil {
+ 			log.Debugf("lhs nil, but rhs is not")
+--- a/pkg/yqlib/operator_create_map.go
++++ b/pkg/yqlib/operator_create_map.go
+@@ -54,7 +54,7 @@
+ 
+ 	mapPairs, err := crossFunction(d, context.ChildContext(matches), expressionNode,
+ 		func(_ *dataTreeNavigator, _ Context, lhs *CandidateNode, rhs *CandidateNode) (*CandidateNode, error) {
+-			node := &CandidateNode{Kind: MappingNode, Tag: "!!map"}
++			node := newNode(CandidateNode{Kind: MappingNode, Tag: "!!map"})
+ 
+ 			log.Debugf("**********adding key %v and value %v", NodeToString(lhs), NodeToString(rhs))
+ 
+--- a/pkg/yqlib/operator_datetime.go
++++ b/pkg/yqlib/operator_datetime.go
+@@ -39,11 +39,11 @@
+ 
+ func nowOp(_ *dataTreeNavigator, context Context, _ *ExpressionNode) (Context, error) {
+ 
+-	node := &CandidateNode{
++	node := newNode(CandidateNode{
+ 		Tag:   "!!timestamp",
+ 		Kind:  ScalarNode,
+ 		Value: Now().Format(time.RFC3339),
+-	}
++	})
+ 
+ 	return context.SingleChildContext(node), nil
+ 
+@@ -81,11 +81,11 @@
+ 		node, errorReading := parseSnippet(formattedTimeStr)
+ 		if errorReading != nil {
+ 			log.Debugf("could not parse %v - lets just leave it as a string: %v", formattedTimeStr, errorReading)
+-			node = &CandidateNode{
++			node = newNode(CandidateNode{
+ 				Kind:  ScalarNode,
+ 				Tag:   "!!str",
+ 				Value: formattedTimeStr,
+-			}
++			})
+ 		}
+ 		node.Parent = candidate.Parent
+ 		node.Key = candidate.Key
+--- a/pkg/yqlib/operator_encoder_decoder.go
++++ b/pkg/yqlib/operator_encoder_decoder.go
+@@ -114,6 +114,7 @@
+ 
+ 		log.Debugf("got: [%v]", candidate.Value)
+ 
++		reserveDecoded(candidate.Value)
+ 		err := decoder.Init(strings.NewReader(candidate.Value))
+ 		if err != nil {
+ 			return Context{}, err
+--- a/pkg/yqlib/operator_entries.go
++++ b/pkg/yqlib/operator_entries.go
+@@ -6,9 +6,9 @@
+ )
+ 
+ func entrySeqFor(key *CandidateNode, value *CandidateNode) *CandidateNode {
+-	var keyKey = &CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: "key"}
+-	var valueKey = &CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: "value"}
+-	candidate := &CandidateNode{Kind: MappingNode, Tag: "!!map"}
++	var keyKey = newNode(CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: "key"})
++	var valueKey = newNode(CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: "value"})
++	candidate := newNode(CandidateNode{Kind: MappingNode, Tag: "!!map"})
+ 	candidate.AddKeyValueChild(keyKey, key)
+ 	candidate.AddKeyValueChild(valueKey, value)
+ 	return candidate
+@@ -32,7 +32,7 @@
+ 
+ 	var contents = candidateNode.Content
+ 	for index := 0; index < len(contents); index = index + 1 {
+-		key := &CandidateNode{Kind: ScalarNode, Tag: "!!int", Value: fmt.Sprintf("%v", index)}
++		key := newNode(CandidateNode{Kind: ScalarNode, Tag: "!!int", Value: fmt.Sprintf("%v", index)})
+ 		value := contents[index]
+ 
+ 		sequence.AddChild(entrySeqFor(key, value))
+--- a/pkg/yqlib/operator_env.go
++++ b/pkg/yqlib/operator_env.go
+@@ -29,11 +29,11 @@
+ 
+ 	var node *CandidateNode
+ 	if preferences.StringValue {
+-		node = &CandidateNode{
++		node = newNode(CandidateNode{
+ 			Kind:  ScalarNode,
+ 			Tag:   "!!str",
+ 			Value: rawValue,
+-		}
++		})
+ 	} else if rawValue == "" {
+ 		return Context{}, fmt.Errorf("value for env variable '%v' not provided in env()", envName)
+ 	} else {
+--- a/pkg/yqlib/operator_equals.go
++++ b/pkg/yqlib/operator_equals.go
+@@ -11,7 +11,7 @@
+ 		log.Debugf("isEquals cross function")
+ 		if lhs == nil && rhs == nil {
+ 			log.Debugf("both are nil")
+-			owner := &CandidateNode{}
++			owner := newNode(CandidateNode{})
+ 			return createBooleanCandidate(owner, !flip), nil
+ 		} else if lhs == nil {
+ 			log.Debugf("lhs nil, but rhs is not")
+--- a/pkg/yqlib/operator_group_by.go
++++ b/pkg/yqlib/operator_group_by.go
+@@ -55,7 +55,7 @@
+ 
+ 		resultNode := candidate.CreateReplacement(SequenceNode, "!!seq", "")
+ 		for groupEl := newMatches.Front(); groupEl != nil; groupEl = groupEl.Next() {
+-			groupResultNode := &CandidateNode{Kind: SequenceNode, Tag: "!!seq"}
++			groupResultNode := newNode(CandidateNode{Kind: SequenceNode, Tag: "!!seq"})
+ 			groupList := groupEl.Value.(*list.List)
+ 			for groupItem := groupList.Front(); groupItem != nil; groupItem = groupItem.Next() {
+ 				groupResultNode.AddChild(groupItem.Value.(*CandidateNode))
+--- a/pkg/yqlib/operator_has.go
++++ b/pkg/yqlib/operator_has.go
+@@ -17,7 +17,7 @@
+ 	}
+ 
+ 	wantedKey := "null"
+-	wanted := &CandidateNode{Tag: "!!null"}
++	wanted := newNode(CandidateNode{Tag: "!!null"})
+ 	if rhs.MatchingNodes.Len() != 0 {
+ 		wanted = rhs.MatchingNodes.Front().Value.(*CandidateNode)
+ 		wantedKey = wanted.Value
+--- a/pkg/yqlib/operator_keys.go
++++ b/pkg/yqlib/operator_keys.go
+@@ -66,7 +66,7 @@
+ 		contents = append(contents, node.Content[index])
+ 	}
+ 
+-	seq := &CandidateNode{Kind: SequenceNode, Tag: "!!seq"}
++	seq := newNode(CandidateNode{Kind: SequenceNode, Tag: "!!seq"})
+ 	seq.AddChildren(contents)
+ 	return seq
+ }
+@@ -78,7 +78,7 @@
+ 		contents[index] = createScalarNode(index, fmt.Sprintf("%v", index))
+ 	}
+ 
+-	seq := &CandidateNode{Kind: SequenceNode, Tag: "!!seq"}
++	seq := newNode(CandidateNode{Kind: SequenceNode, Tag: "!!seq"})
+ 	seq.AddChildren(contents)
+ 	return seq
+ }
+--- a/pkg/yqlib/operator_load.go
++++ b/pkg/yqlib/operator_load.go
+@@ -27,7 +27,7 @@
+ 		return nil, err
+ 	}
+ 
+-	return &CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: string(filebytes)}, nil
++	return newNode(CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: string(filebytes)}), nil
+ }
+ 
+ func loadWithDecoder(filename string, decoder Decoder) (*CandidateNode, error) {
+@@ -48,13 +48,13 @@
+ 
+ 	if documents.Len() == 0 {
+ 		// return null candidate
+-		return &CandidateNode{Kind: ScalarNode, Tag: "!!null"}, nil
++		return newNode(CandidateNode{Kind: ScalarNode, Tag: "!!null"}), nil
+ 	} else if documents.Len() == 1 {
+ 		candidate := documents.Front().Value.(*CandidateNode)
+ 		return candidate, nil
+ 
+ 	}
+-	sequenceNode := &CandidateNode{Kind: SequenceNode}
++	sequenceNode := newNode(CandidateNode{Kind: SequenceNode})
+ 	for doc := documents.Front(); doc != nil; doc = doc.Next() {
+ 		sequenceNode.AddChild(doc.Value.(*CandidateNode))
+ 	}
+--- a/pkg/yqlib/operator_multiply.go
++++ b/pkg/yqlib/operator_multiply.go
+@@ -164,6 +164,7 @@
+ 	if count > 0 && len(stringNode.Value) > maxResultLen/count {
+ 		return nil, fmt.Errorf("result of repeating string (%v bytes) by %v would exceed %v bytes", len(stringNode.Value), count, maxResultLen)
+ 	}
++	reserveText(len(stringNode.Value) * count)
+ 	target.Value = strings.Repeat(stringNode.Value, count)
+ 
+ 	return target, nil
+--- a/pkg/yqlib/operator_omit.go
++++ b/pkg/yqlib/operator_omit.go
+@@ -43,7 +43,7 @@
+ 	if err != nil {
+ 		return Context{}, err
+ 	}
+-	indicesToOmit := &CandidateNode{}
++	indicesToOmit := newNode(CandidateNode{})
+ 	if contextIndicesToOmit.MatchingNodes.Len() > 0 {
+ 		indicesToOmit = contextIndicesToOmit.MatchingNodes.Front().Value.(*CandidateNode)
+ 	}
+--- a/pkg/yqlib/operator_parent.go
++++ b/pkg/yqlib/operator_parent.go
+@@ -13,7 +13,7 @@
+ 
+ 	for el := context.MatchingNodes.Front(); el != nil; el = el.Next() {
+ 		candidate := el.Value.(*CandidateNode)
+-		parentsList := &CandidateNode{Kind: SequenceNode, Tag: "!!seq"}
++		parentsList := newNode(CandidateNode{Kind: SequenceNode, Tag: "!!seq"})
+ 		parent := candidate.Parent
+ 		for parent != nil {
+ 			parentsList.AddChild(parent)
+--- a/pkg/yqlib/operator_path.go
++++ b/pkg/yqlib/operator_path.go
+@@ -8,9 +8,9 @@
+ func createPathNodeFor(pathElement interface{}) *CandidateNode {
+ 	switch pathElement := pathElement.(type) {
+ 	case string:
+-		return &CandidateNode{Kind: ScalarNode, Value: pathElement, Tag: "!!str"}
++		return newNode(CandidateNode{Kind: ScalarNode, Value: pathElement, Tag: "!!str"})
+ 	default:
+-		return &CandidateNode{Kind: ScalarNode, Value: fmt.Sprintf("%v", pathElement), Tag: "!!int"}
++		return newNode(CandidateNode{Kind: ScalarNode, Value: fmt.Sprintf("%v", pathElement), Tag: "!!int"})
+ 	}
+ }
+ 
+--- a/pkg/yqlib/operator_pick.go
++++ b/pkg/yqlib/operator_pick.go
+@@ -53,7 +53,7 @@
+ 	if err != nil {
+ 		return Context{}, err
+ 	}
+-	indicesToPick := &CandidateNode{}
++	indicesToPick := newNode(CandidateNode{})
+ 	if contextIndicesToPick.MatchingNodes.Len() > 0 {
+ 		indicesToPick = contextIndicesToPick.MatchingNodes.Front().Value.(*CandidateNode)
+ 	}
+--- a/pkg/yqlib/operator_pivot.go
++++ b/pkg/yqlib/operator_pivot.go
+@@ -65,7 +65,7 @@
+ func pivotMaps(seq *CandidateNode) *CandidateNode {
+ 	sz := len(seq.Content)
+ 	if sz == 0 {
+-		return &CandidateNode{Kind: MappingNode}
++		return newNode(CandidateNode{Kind: MappingNode})
+ 	}
+ 	m := make(map[string][]*CandidateNode)
+ 	keys := make([]string, 0)
+--- a/pkg/yqlib/operator_strings.go
++++ b/pkg/yqlib/operator_strings.go
+@@ -81,6 +81,7 @@
+ 					inExpression = false
+ 					expSb = strings.Builder{} // reset this
+ 
++					reserveText(2 * len(value))
+ 					sb.WriteString(value)
+ 					continue
+ 				}
+@@ -234,6 +235,7 @@
+ }
+ 
+ func substitute(original string, regex *regexp.Regexp, replacement string) (Kind, string, string) {
++	reserveSubstitution(original, regex, replacement)
+ 	replacedString := regex.ReplaceAllString(original, replacement)
+ 	return ScalarNode, "!!str", replacedString
+ }
+@@ -333,10 +335,10 @@
+ 	}
+ 
+ 	for i, matches := range allMatches {
+-		capturesListNode := &CandidateNode{Kind: SequenceNode}
++		capturesListNode := newNode(CandidateNode{Kind: SequenceNode})
+ 		match, submatches := matches[0], matches[1:]
+ 		for j, submatch := range submatches {
+-			captureNode := &CandidateNode{Kind: MappingNode}
++			captureNode := newNode(CandidateNode{Kind: MappingNode})
+ 			captureNode.AddChildren(addMatch(captureNode.Content, submatch, allIndices[i][2+j*2], subNames[j+1]))
+ 			capturesListNode.AddChild(captureNode)
+ 		}
+@@ -517,14 +519,17 @@
+ 
+ func join(content []*CandidateNode, joinStr string) (Kind, string, string) {
+ 	var stringsToJoin []string
++	size := 0
+ 	for _, node := range content {
+ 		str := node.Value
+ 		if node.Tag == "!!null" {
+ 			str = ""
+ 		}
+ 		stringsToJoin = append(stringsToJoin, str)
++		size += len(str) + len(joinStr)
+ 	}
+ 
++	reserveText(size)
+ 	return ScalarNode, "!!str", strings.Join(stringsToJoin, joinStr)
+ }
+ 
+@@ -569,7 +574,7 @@
+ 		contents = make([]*CandidateNode, len(newStrings))
+ 
+ 		for index, str := range newStrings {
+-			contents[index] = &CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: str}
++			contents[index] = newNode(CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: str})
+ 		}
+ 	}
+ 

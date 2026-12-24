@@ -17,6 +17,7 @@ type env struct {
 	label     int
 	args      [32]any // len(env.args) > maxarity
 	ctx       context.Context
+	memory    *memory
 }
 
 func newEnv(ctx context.Context) *env {

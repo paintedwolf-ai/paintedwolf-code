@@ -87,6 +87,8 @@ func runJqProgram(inv *invocation, dialect jqDialect) error {
 	if err != nil {
 		return err
 	}
+	working := &queryWorking{inv: inv}
+	defer working.Close()
 	stream := &inputs{inv: inv, operands: args.files, raw: inv.flag("-R"), yaml: dialect.yamlInput || inv.flag("--yaml-input"), limit: safecmd.JQCaps().InputBytes, captured: dialect.captured}
 	defer stream.close()
 	stream.eventMode = inv.flag("--stream")
@@ -94,7 +96,7 @@ func runJqProgram(inv *invocation, dialect jqDialect) error {
 		stream.limit = inv.owners.limit("stream_throughput_bytes")
 	}
 	if stream.eventMode && (stream.raw || stream.yaml) {
-		stream.eventProgram, err = nativejq.CompileProgram("tostream", nativejq.ProgramOptions{})
+		stream.eventProgram, err = nativejq.CompileProgram("tostream", nativejq.ProgramOptions{Memory: working.resize})
 		if err != nil {
 			return err
 		}
@@ -108,7 +110,9 @@ func runJqProgram(inv *invocation, dialect jqDialect) error {
 		inv.status = jqUsage
 		return nil
 	}
-	program, err := nativejq.CompileProgram(args.query, nativejq.ProgramOptions{Variables: variables, Inputs: stream, Environ: inv.request.Environment, Stderr: inv.stderr, Position: stream.current})
+	evaluating := &queryWorking{inv: inv}
+	defer evaluating.Close()
+	program, err := nativejq.CompileProgram(args.query, nativejq.ProgramOptions{Variables: variables, Inputs: stream, Environ: inv.request.Environment, Stderr: inv.stderr, Position: stream.current, Memory: evaluating.resize})
 	if err != nil {
 		_, _ = fmt.Fprintf(inv.stderr, "jq: error: %s\njq: 1 compile error\n", err)
 		inv.status = jqCompile
@@ -185,7 +189,9 @@ func (r *jqRun) evaluate(input any, positioned bool) (bool, error) {
 	var queryErr *nativejq.QueryError
 	switch {
 	case errors.As(err, &queryErr):
-		r.reportError(queryErr.Err, positioned)
+		if err := r.reportError(queryErr.Err, positioned); err != nil {
+			return false, err
+		}
 		r.ret = jqRuntime
 		return true, nil
 	case errors.Is(err, context.DeadlineExceeded) && r.inv.ctx.Err() == nil:
@@ -249,7 +255,7 @@ func abs(n int) int {
 }
 
 // reportError writes jq's runtime error line for one input.
-func (r *jqRun) reportError(err error, positioned bool) {
+func (r *jqRun) reportError(err error, positioned bool) error {
 	where := "<unknown>"
 	if positioned {
 		where = r.stream.position()
@@ -258,13 +264,17 @@ func (r *jqRun) reportError(err error, positioned bool) {
 	if errors.As(err, &valueErr) {
 		if s, ok := valueErr.Value().(string); ok {
 			_, _ = fmt.Fprintf(r.inv.stderr, "jq: error (at %s): %s\n", where, s)
-			return
+			return nil
 		}
-		raw, _ := nativejq.EncodeJSON(valueErr.Value(), false)
+		raw, err := r.inv.encodeJSON(valueErr.Value(), gojq.MarshalOptions{})
+		if err != nil {
+			return err
+		}
 		_, _ = fmt.Fprintf(r.inv.stderr, "jq: error (at %s) (not a string): %s\n", where, raw)
-		return
+		return nil
 	}
 	_, _ = fmt.Fprintf(r.inv.stderr, "jq: error (at %s): %s\n", where, err)
+	return nil
 }
 
 // jqArguments is jq's operand rule: the first operand is the filter unless
@@ -431,7 +441,7 @@ func (inv *invocation) halt(h *nativejq.Halt) error {
 		_, err := io.WriteString(inv.stderr, s)
 		return err
 	}
-	raw, err := nativejq.EncodeJSON(h.Value, false)
+	raw, err := inv.encodeJSON(h.Value, gojq.MarshalOptions{})
 	if err != nil {
 		return err
 	}
@@ -501,6 +511,9 @@ func (e *emitter) encode(v any) ([]byte, error) {
 		newline = ""
 	}
 	if e.layout.yaml {
+		if _, err := e.inv.printedSize(v, gojq.MarshalOptions{}); err != nil {
+			return nil, err
+		}
 		var (
 			out []byte
 			err error
@@ -524,7 +537,7 @@ func (e *emitter) encode(v any) ([]byte, error) {
 	if s, ok := v.(string); ok && (e.layout.raw || e.layout.join || e.layout.nul) && !e.layout.ascii {
 		return []byte(s + newline), nil
 	}
-	out, err := gojq.MarshalWith(v, gojq.MarshalOptions{Pretty: e.layout.pretty, Indent: e.layout.indent, SortKeys: e.layout.sortKeys, ASCII: e.layout.ascii})
+	out, err := e.inv.encodeJSON(v, gojq.MarshalOptions{Pretty: e.layout.pretty, Indent: e.layout.indent, SortKeys: e.layout.sortKeys, ASCII: e.layout.ascii})
 	if err != nil {
 		return nil, err
 	}
