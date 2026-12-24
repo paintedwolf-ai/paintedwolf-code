@@ -19,16 +19,12 @@ type SpaceReserve interface {
 	ReleaseSpaceReserve() bool
 }
 
-var _ SpaceReserve = (*workspace.Manager)(nil)
-
 // StoppedBranchReleaser ends a stopped worker's writers, then proves its view is gone and keeps what
 // no checkpoint holds before cancellation commits.
 type StoppedBranchReleaser interface {
 	EndBranchWriters(ctx context.Context, root string) error
 	ReleaseStoppedBranch(ctx context.Context, branch workspace.StoppedBranch) (*recovery.InterruptedWorkingRecord, error)
 }
-
-var _ StoppedBranchReleaser = (*workspace.Manager)(nil)
 
 // retryOnFullDisk gives a cancellation write one more try with the reserve freed. A worker that
 // filled the volume the database shares must still be cancelable, or nothing can free the space.
@@ -37,17 +33,10 @@ func (b *BranchService) retryOnFullDisk(write func() error) error {
 	if !db.IsDiskFull(err) && !errors.Is(err, syscall.ENOSPC) {
 		return err
 	}
-	if reserve, ok := b.spaceReserve(); ok && reserve.ReleaseSpaceReserve() {
+	if ws := b.workspaces(); ws != nil && ws.ReleaseSpaceReserve() {
 		return write()
 	}
 	return err
-}
-
-func (b *BranchService) spaceReserve() (SpaceReserve, bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	reserve, ok := b.workerWorkspace.(SpaceReserve)
-	return reserve, ok
 }
 
 // keepStoppedChanges publishes what a stopped round changed. It runs while the view is held, because
@@ -57,8 +46,8 @@ func (b *BranchService) keepStoppedChanges(ctx context.Context, task *api.Worker
 	if strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return keptChanges{}, nil
 	}
-	if releaser, ok := b.stoppedBranchReleaser(); ok {
-		if err := releaser.EndBranchWriters(ctx, task.WorkspaceRoot); err != nil {
+	if ws := b.workspaces(); ws != nil {
+		if err := ws.EndBranchWriters(ctx, task.WorkspaceRoot); err != nil {
 			return keptChanges{}, err
 		}
 	}
@@ -72,8 +61,8 @@ func (b *BranchService) releaseStoppedRuntime(ctx context.Context, task *api.Wor
 	if strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return nil, nil
 	}
-	releaser, ok := b.stoppedBranchReleaser()
-	if !ok {
+	ws := b.workspaces()
+	if ws == nil {
 		return nil, workspace.RefuseMountedBranch(task.WorkspaceRoot)
 	}
 	held, err := b.holdsLane(ctx, task)
@@ -88,7 +77,7 @@ func (b *BranchService) releaseStoppedRuntime(ctx context.Context, task *api.Wor
 	}
 	var recovered *recovery.InterruptedWorkingRecord
 	err = b.retryOnFullDisk(func() (err error) {
-		recovered, err = releaser.ReleaseStoppedBranch(ctx, branch)
+		recovered, err = ws.ReleaseStoppedBranch(ctx, branch)
 		return err
 	})
 	return recovered, err
@@ -111,11 +100,4 @@ func (b *BranchService) recoverFailedChanges(ctx context.Context, task *api.Work
 	}
 	b.recordRecoveredChanges(ctx, task, recovered, result)
 	return result.ChangeReport, nil
-}
-
-func (b *BranchService) stoppedBranchReleaser() (StoppedBranchReleaser, bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	releaser, ok := b.workerWorkspace.(StoppedBranchReleaser)
-	return releaser, ok
 }

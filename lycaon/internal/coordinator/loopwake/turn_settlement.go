@@ -540,6 +540,13 @@ func (l *Waits) installIdleAfterHostSleep(
 	if l.idleArmHook != nil {
 		l.idleArmHook("after_register")
 	}
+	// A drain can finish without starting a successor. Keep settlement until it clears.
+	if l.Nudges.HasPendingLoopWakes(sessionID) {
+		l.cancelIdleAfterHostSleep(ctx, sessionID, "pending_wake")
+		l.Nudges.flushDeferredNudges(ctx, sessionID)
+		l.Nudges.schedulePendingDrain(ctx, sessionID, true)
+		return UserTurnSettleOnQuiescence
+	}
 	obsolete, readErr := l.idleProjectionBecameObsolete(ctx, sessionID, store, guard, hasGen, elig.WorkerGeneration)
 	if readErr != nil {
 		l.cancelIdleAfterHostSleep(ctx, sessionID, "idle_state_unreadable")
@@ -563,9 +570,6 @@ func (l *Waits) idleProjectionBecameObsolete(
 	hasGen bool,
 	observedGen int64,
 ) (obsolete bool, readErr error) {
-	if l.Nudges.HasPendingLoopWakes(sessionID) {
-		return true, nil
-	}
 	if store != nil && (guard.CheckWorkerGen || guard.CheckProgressVersion) {
 		if err := store.VerifyIdleSettlement(ctx, guard); err != nil {
 			if !idleVersionChanged(err) {
@@ -620,7 +624,7 @@ func (l *Waits) drainAfterIdleRace(ctx context.Context, sessionID string, facts 
 		l.Nudges.flushDeferredNudges(ctx, sessionID)
 		if l.Nudges.HasPendingLoopWakes(sessionID) {
 			l.Nudges.schedulePendingDrain(ctx, sessionID, true)
-			return UserTurnContinues
+			return UserTurnSettleOnQuiescence
 		}
 		if l.Nudges.Turns.loopDeps().RunPrompt == nil {
 			return UserTurnStale

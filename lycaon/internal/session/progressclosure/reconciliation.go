@@ -87,7 +87,11 @@ func (m *Service) AcknowledgeTx(ctx context.Context, tx *sql.Tx, root, principal
 	if m.stoppedWithWorkLeft != nil {
 		for _, h := range handles {
 			h = strings.TrimSpace(h)
-			if name, stopped, err := m.stoppedWithWorkLeft(ctx, actor, h); err == nil && stopped && name != "" && !slices.Contains(stoppedWorkers, name) {
+			name, stopped, err := m.stoppedWithWorkLeft(ctx, actor, h)
+			if err != nil {
+				return progress.AckOutcome{}, err
+			}
+			if stopped && name != "" && !slices.Contains(stoppedWorkers, name) {
 				stoppedWorkers = append(stoppedWorkers, name)
 			}
 		}

@@ -452,7 +452,7 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 		if denyErr := reach.CheckWidening(t.rel.catalog.Name, scopeVal); denyErr != nil {
 			return denyErr
 		}
-		if askErr := reach.CheckAsk(ctx, t.rel.catalog.Kind, t.rel.catalog.Name); askErr != nil {
+		if askErr := reach.RequireApproval(t.rel.catalog.Kind, t.rel.catalog.Name, recordrelations.ApprovalRequired); askErr != nil {
 			return askErr
 		}
 	}
