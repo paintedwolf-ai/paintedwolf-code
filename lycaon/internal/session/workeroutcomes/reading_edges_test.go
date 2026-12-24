@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -121,7 +120,6 @@ func TestStateWorkerEnabledMissingDependenciesAndRoundByJobError(t *testing.T) {
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
 		Ledger:               f.tasks,
-		BoundedLedger:        f.tasks.ParentReads,
 		Facts: workeroutcomes.WorkerFactsPort{
 			Records: f.records,
 			RoundByJob: func(ctx context.Context, jobID string) (workerrecords.Round, bool, error) {
@@ -300,31 +298,10 @@ func TestRuntimeOccupiedSeparatesDeliveredDecisionFromWholeSetWait(t *testing.T)
 	}
 }
 
-type noFallbackTaskReads struct {
-	*worker.TaskReads
-	globalPendingCalls  int
-	globalCompleteCalls int
-}
-
-func (q *noFallbackTaskReads) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error) {
-	q.globalPendingCalls++
-	return nil, errors.New("unexpected global ListPendingOutcomes fallback")
-}
-
-func (q *noFallbackTaskReads) ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
-	if slices.Contains(status, api.WorkerStatusComplete) {
-		q.globalCompleteCalls++
-		return nil, errors.New("unexpected global ListBySession(complete) fallback")
-	}
-	return q.TaskReads.ListBySession(ctx, projectID, sessionID, status...)
-}
-
-// TestTaskReadsAutomaticBoundedGenerationReads proves that actual TaskReads
-// composition (without explicit BoundedLedger or Generations fields) resolves
-// bounded parent queries and parent generation fencing automatically across
-// ReadParent, ShouldNudge, ParentSessionRuntimeOccupied,
-// ParentSessionWorkerCycleIdle, and workeradmission.ObserveTaskDispatch.
-func TestTaskReadsAutomaticBoundedGenerationReads(t *testing.T) {
+// TestReadersOfOneParentAgree: the reading, the wake decision, the idle and
+// occupancy checks and dispatch admission describe the same workers, and the
+// generation moves with them.
+func TestReadersOfOneParentAgree(t *testing.T) {
 	f := newLifecycleFixture(t)
 	readScope := api.TaskScope{Mode: api.TaskScopeModeRead}
 	writeScope := api.TaskScope{Mode: api.TaskScopeModeWrite}
@@ -348,57 +325,52 @@ func TestTaskReadsAutomaticBoundedGenerationReads(t *testing.T) {
 	j1 := f.enqueueAndAdmit(t, w, "job-ab-1", api.WorkerStatusRunning, writeScope, "wt/ab1", nil)
 	f.settleJob(t, w, 1, j1, api.WorkerStatusComplete, "complete", api.WorkerMergeStatusPending, "chk-ab1", true)
 
-	guarded := &noFallbackTaskReads{TaskReads: f.tasks}
-
-	// 1. Ledger-only ReadParent resolves bounded queries AND parent generation.
 	r1, err := workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
 		ProjectID:            f.projectID,
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
-		Ledger:               guarded,
+		Ledger:               f.tasks,
 	})
-	testutil.FailErr(t, "ReadParent ledger-only", err)
+	testutil.FailErr(t, "ReadParent", err)
 	if !r1.Known || r1.Generation == 0 || !slices.Equal(r1.PendingOverlayJobs, []string{j1}) {
-		t.Fatalf("ledger-only ReadParent = %+v, want known with gen>0 and overlay [%s]", r1, j1)
+		t.Fatalf("ReadParent = %+v, want known with gen>0 and overlay [%s]", r1, j1)
 	}
 
-	// Mutate parent (admit parked round 2) and verify generation advances via TaskReads.
+	// Mutate parent (admit parked round 2) and verify the generation advances.
 	f.enqueueAndAdmit(t, w, "job-ab-2", api.WorkerStatusWaiting, readScope, "", nil)
 	r2, err := workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
 		ProjectID:            f.projectID,
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
-		Ledger:               guarded,
+		Ledger:               f.tasks,
 	})
 	testutil.FailErr(t, "ReadParent after mutation", err)
 	if r2.Generation <= r1.Generation {
-		t.Fatalf("expected generation to advance via TaskReads: before=%d after=%d", r1.Generation, r2.Generation)
+		t.Fatalf("expected generation to advance: before=%d after=%d", r1.Generation, r2.Generation)
 	}
 
-	// 2. State.ShouldNudge (without explicit BoundedLedger) uses bounded reads.
-	state := workeroutcomes.NewState(workeroutcomes.StatePorts{Workers: guarded})
+	state := workeroutcomes.NewState(workeroutcomes.StatePorts{Workers: f.tasks})
 	if state.ShouldNudge(t.Context(), f.parentID, f.projectID, "") {
 		t.Fatal("ShouldNudge must be false while parked round 2 is outstanding")
 	}
 
-	// 3. ParentSessionRuntimeOccupied and ParentSessionWorkerCycleIdle use bounded reads.
-	occ, err := workeroutcomes.ParentSessionRuntimeOccupied(t.Context(), guarded, f.projectID, f.parentID)
+	occ, err := workeroutcomes.ParentSessionRuntimeOccupied(t.Context(), f.tasks, f.projectID, f.parentID)
 	testutil.FailErr(t, "ParentSessionRuntimeOccupied", err)
 	if !occ {
 		t.Fatal("expected RuntimeOccupied=true for parked round 2")
 	}
-	idle, err := workeroutcomes.ParentSessionWorkerCycleIdle(t.Context(), guarded, f.projectID, f.parentID, "")
+	idle, err := workeroutcomes.ParentSessionWorkerCycleIdle(t.Context(), f.tasks, f.projectID, f.parentID, "")
 	testutil.FailErr(t, "ParentSessionWorkerCycleIdle", err)
 	if idle {
 		t.Fatal("expected WorkerCycleIdle=false for parked round 2")
 	}
 
-	// 4. workeradmission.ObserveTaskDispatch uses bounded reads and sees 0 occupied slots + non-idle.
+	// A parked round takes no slot, and the workers are not idle.
 	gc := &oar.GuardContext{Invocation: oar.InvocationFacts{Tool: "task"}}
 	sess := &api.Session{ID: f.parentID, ProjectID: f.projectID, WorkspacePath: f.workspaceDir, AgentType: "coordinator"}
 	err = workeradmission.ObserveTaskDispatch(
 		t.Context(),
-		workeradmission.WorkerCycleGuardDeps{Workers: guarded},
+		workeradmission.WorkerCycleGuardDeps{Workers: f.tasks},
 		sess,
 		workeradmission.TaskIdentity{AgentType: "path-explorer", Scope: readScope},
 		gc,
@@ -407,10 +379,5 @@ func TestTaskReadsAutomaticBoundedGenerationReads(t *testing.T) {
 	if gc.Workers.ActiveWorkerCount != 0 || gc.Workers.WorkersIdle {
 		t.Fatalf("ObserveTaskDispatch = active:%d idle:%v, want active=0 (parked) idle=false",
 			gc.Workers.ActiveWorkerCount, gc.Workers.WorkersIdle)
-	}
-
-	if guarded.globalPendingCalls != 0 || guarded.globalCompleteCalls != 0 {
-		t.Fatalf("SQLQueue fell back to global scans: pending=%d complete=%d",
-			guarded.globalPendingCalls, guarded.globalCompleteCalls)
 	}
 }

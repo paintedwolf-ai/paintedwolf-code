@@ -103,11 +103,11 @@ func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisi
 	if pending {
 		t.Fatal("answered decision remains pending")
 	}
-	before, err := queue.reads.ParentReads.ParentGeneration(ctx, held.ParentSessionID)
+	before, err := queue.reads.ParentGeneration(ctx, held.ParentSessionID)
 	testutil.FailErr(t, "read pending generation", err)
 	claim, err := queue.ClaimNext(ctx, ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "reclaim worker", err)
-	after, err := queue.reads.ParentReads.ParentGeneration(ctx, held.ParentSessionID)
+	after, err := queue.reads.ParentGeneration(ctx, held.ParentSessionID)
 	testutil.FailErr(t, "read claim generation", err)
 	if claim == nil || claim.ID != held.ID || held.Attempt <= 0 || claim.Attempt <= held.Attempt || after <= before {
 		t.Fatalf("resumed claim=%+v prior attempt=%d generation=%d→%d", claim, held.Attempt, before, after)

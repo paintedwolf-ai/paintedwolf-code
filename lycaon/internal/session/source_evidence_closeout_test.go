@@ -177,10 +177,6 @@ func TestWorkerDecisionPauseAllowsHandoff(t *testing.T) {
 	}
 }
 
-func (sourceEvidenceWorkerQueue) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
-	return nil, nil
-}
-
 type stubSpendPricer struct {
 	usd      float64
 	unpriced bool

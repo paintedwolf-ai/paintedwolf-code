@@ -75,6 +75,10 @@ func (s *batchClaimFailStore) ClaimPromptSubmissions(context.Context, []string) 
 	return nil, false, s.err
 }
 
+func (q *queueRoundWorkerQueue) ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
+	return q.ListBySession(ctx, projectID, parentSessionID, api.WorkerStatusComplete)
+}
+
 func (q *queueRoundWorkerQueue) ListBySession(_ context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
 	var out []api.WorkerTask
 	for _, job := range q.jobs {
@@ -711,8 +715,4 @@ func TestCoalescePromptInputs(t *testing.T) {
 	if got.Text != want {
 		t.Fatalf("coalesce = %q, want %q", got.Text, want)
 	}
-}
-
-func (*queueRoundWorkerQueue) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
-	return nil, nil
 }

@@ -253,7 +253,7 @@ type pendingOutcomeQueue struct {
 	pending []api.WorkerTask
 }
 
-func (q *pendingOutcomeQueue) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
+func (q *pendingOutcomeQueue) ListPendingOutcomesForParent(context.Context, string, string) ([]api.WorkerTask, error) {
 	return q.pending, nil
 }
 

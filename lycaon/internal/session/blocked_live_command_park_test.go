@@ -160,9 +160,8 @@ func TestEnsureWorkerBranchRestoresPrimaryReadDeniesFromMetadata(t *testing.T) {
 	}
 }
 
-// jobLister serves fixed worker jobs for one parent session.
-// unboundWorkerTasks answers the project and database reads of a fake that
-// has neither: no project worker and no database assignment.
+// unboundWorkerTasks answers the reads a fake has nothing for: no project
+// worker, no database assignment, no pending outcome or overlay, no change.
 type unboundWorkerTasks struct{}
 
 func (unboundWorkerTasks) List(context.Context, string, ...api.WorkerStatus) ([]api.WorkerTask, error) {
@@ -173,6 +172,17 @@ func (unboundWorkerTasks) DatabaseAssignment(context.Context, string, string, st
 	return "", 0, "", false
 }
 
+func (unboundWorkerTasks) ListPendingOutcomesForParent(context.Context, string, string) ([]api.WorkerTask, error) {
+	return nil, nil
+}
+
+func (unboundWorkerTasks) ListPendingOverlaysForParent(context.Context, string, string) ([]api.WorkerTask, error) {
+	return nil, nil
+}
+
+func (unboundWorkerTasks) ParentGeneration(context.Context, string) (int64, error) { return 0, nil }
+
+// jobLister serves fixed worker jobs for one parent session.
 type jobLister struct {
 	unboundWorkerTasks
 	tasks []api.WorkerTask
@@ -187,7 +197,10 @@ func (j jobLister) ListBySession(_ context.Context, _, sessionID string, _ ...ap
 	}
 	return out, nil
 }
-func (jobLister) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) { return nil, nil }
+func (j jobLister) ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
+	return j.ListBySession(ctx, projectID, parentSessionID, api.WorkerStatusComplete)
+}
+
 func (q jobLister) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
 	task, found := q.Get(id)
 	return task, found, nil
@@ -712,8 +725,4 @@ func (s *stubSiblingTaskQueue) Get(jobID string) (*api.WorkerTask, bool) {
 		}
 	}
 	return nil, false
-}
-
-func (*stubSiblingTaskQueue) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
-	return nil, nil
 }

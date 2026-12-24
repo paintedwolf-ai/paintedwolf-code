@@ -58,11 +58,11 @@ func (f *failingLedger) ListBySession(ctx context.Context, projectID, sessionID 
 	return f.CycleLedger.ListBySession(ctx, projectID, sessionID, status...)
 }
 
-func (f *failingLedger) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error) {
+func (f *failingLedger) ListPendingOutcomesForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
 	if f.pendingErr != nil {
 		return nil, f.pendingErr
 	}
-	return f.CycleLedger.ListPendingOutcomes(ctx)
+	return f.CycleLedger.ListPendingOutcomesForParent(ctx, projectID, parentSessionID)
 }
 
 type lifecycleFixture struct {
@@ -230,7 +230,6 @@ func (f *lifecycleFixture) read(t *testing.T) workeroutcomes.ParentReading {
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
 		Ledger:               f.tasks,
-		BoundedLedger:        f.tasks.ParentReads,
 		Facts: workeroutcomes.WorkerFactsPort{
 			Records:   f.records,
 			Decisions: f.decisions,
@@ -573,7 +572,7 @@ func TestStaleReaderRacingNewOrdinalAndRollbackAtomicity(t *testing.T) {
 
 	// Prove transaction rollback leaves neither a changed fact, a bumped generation,
 	// nor a phantom delivery.
-	genPreRollback, err := f.records.ParentGeneration(t.Context(), f.parentID)
+	genPreRollback, err := f.tasks.ParentGeneration(t.Context(), f.parentID)
 	testutil.FailErr(t, "ParentGeneration pre-rollback", err)
 
 	tx, err := f.db.BeginTx(t.Context(), nil)
@@ -592,7 +591,7 @@ func TestStaleReaderRacingNewOrdinalAndRollbackAtomicity(t *testing.T) {
 	}
 	testutil.FailErr(t, "Rollback", tx.Rollback())
 
-	genPostRollback, err := f.records.ParentGeneration(t.Context(), f.parentID)
+	genPostRollback, err := f.tasks.ParentGeneration(t.Context(), f.parentID)
 	testutil.FailErr(t, "ParentGeneration post-rollback", err)
 	if genPostRollback != genPreRollback {
 		t.Fatalf("rollback leaked generation bump: pre=%d post=%d", genPreRollback, genPostRollback)
@@ -612,18 +611,17 @@ func TestStaleReaderRacingNewOrdinalAndRollbackAtomicity(t *testing.T) {
 	}
 }
 
-type mutatingGenReader struct {
-	delegate workeroutcomes.ParentGenerationReader
-	onCall   func(call int)
-	calls    int
+// mutatingLedger changes its parent's workers while a reading asks for the generation.
+type mutatingLedger struct {
+	workeroutcomes.CycleLedger
+	onCall func(call int)
+	calls  int
 }
 
-func (m *mutatingGenReader) ParentGeneration(ctx context.Context, parentID string) (int64, error) {
+func (m *mutatingLedger) ParentGeneration(ctx context.Context, parentID string) (int64, error) {
 	m.calls++
-	if m.onCall != nil {
-		m.onCall(m.calls)
-	}
-	return m.delegate.ParentGeneration(ctx, parentID)
+	m.onCall(m.calls)
+	return m.CycleLedger.ParentGeneration(ctx, parentID)
 }
 
 // TestTornReadExhaustionReturnsTypedUnknownThenRecovers proves that when
@@ -638,8 +636,8 @@ func TestTornReadExhaustionReturnsTypedUnknownThenRecovers(t *testing.T) {
 
 	// Every even call is the post-read verification check; mutate on each one
 	// so every attempt tears, admitting a running worker on the final tear.
-	mutator := &mutatingGenReader{
-		delegate: f.records,
+	mutator := &mutatingLedger{
+		CycleLedger: f.tasks,
 		onCall: func(call int) {
 			switch call {
 			case 2:
@@ -656,10 +654,8 @@ func TestTornReadExhaustionReturnsTypedUnknownThenRecovers(t *testing.T) {
 		ProjectID:            f.projectID,
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
-		Ledger:               f.tasks,
-		BoundedLedger:        f.tasks.ParentReads,
+		Ledger:               mutator,
 		Facts:                workeroutcomes.WorkerFactsPort{Records: f.records},
-		Generations:          mutator,
 	})
 	uerr, ok := workeroutcomes.IsReadUnknown(err)
 	if !ok || uerr.Kind != workeroutcomes.ReadUnknownReadFailed || !errors.Is(err, workeroutcomes.ErrTornWorkerRead) {
@@ -676,40 +672,9 @@ func TestTornReadExhaustionReturnsTypedUnknownThenRecovers(t *testing.T) {
 	}
 }
 
-type spyBoundedLedger struct {
-	*worker.TaskReads
-	fullPendingCalls   int
-	fullCompleteCalls  int
-	parentPendingCalls int
-	parentOverlayCalls int
-}
-
-func (s *spyBoundedLedger) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error) {
-	s.fullPendingCalls++
-	return s.TaskReads.ListPendingOutcomes(ctx)
-}
-
-func (s *spyBoundedLedger) ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
-	if slices.Contains(status, api.WorkerStatusComplete) {
-		s.fullCompleteCalls++
-	}
-	return s.TaskReads.ListBySession(ctx, projectID, sessionID, status...)
-}
-
-func (s *spyBoundedLedger) ListPendingOutcomesForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
-	s.parentPendingCalls++
-	return s.ParentReads.ListPendingOutcomesForParent(ctx, projectID, parentSessionID)
-}
-
-func (s *spyBoundedLedger) ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
-	s.parentOverlayCalls++
-	return s.ParentReads.ListPendingOverlaysForParent(ctx, projectID, parentSessionID)
-}
-
-// TestBoundedParentReadIgnoresHistoryAndUnrelatedParents proves that
-// ReadParent uses parent-scoped unresolved SQL queries rather than scanning
-// all parents' pending outcomes or all historical completed jobs, while still
-// retaining an older unresolved overlay for this parent.
+// TestBoundedParentReadIgnoresHistoryAndUnrelatedParents: settled history and
+// another parent's pending outcome stay out of the reading, and an older
+// unresolved overlay of this parent stays in it.
 func TestBoundedParentReadIgnoresHistoryAndUnrelatedParents(t *testing.T) {
 	f := newLifecycleFixture(t)
 	writeScope := api.TaskScope{Mode: api.TaskScopeModeWrite}
@@ -741,23 +706,15 @@ func TestBoundedParentReadIgnoresHistoryAndUnrelatedParents(t *testing.T) {
 		f.settleJob(t, w, ord, j, api.WorkerStatusComplete, "complete", api.WorkerMergeStatus(""), "", true)
 	}
 
-	spy := &spyBoundedLedger{TaskReads: f.tasks}
 	reading, err := workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
 		ProjectID:            f.projectID,
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
-		Ledger:               spy,
-		BoundedLedger:        spy,
+		Ledger:               f.tasks,
 		Facts:                workeroutcomes.WorkerFactsPort{Records: f.records},
 	})
 	testutil.FailErr(t, "ReadParent bounded", err)
 
-	if spy.fullPendingCalls != 0 || spy.fullCompleteCalls != 0 {
-		t.Fatalf("expected bounded parent queries only; got fullPending=%d fullComplete=%d", spy.fullPendingCalls, spy.fullCompleteCalls)
-	}
-	if spy.parentPendingCalls == 0 || spy.parentOverlayCalls == 0 {
-		t.Fatalf("expected parent-scoped bounded queries to run; got parentPending=%d parentOverlay=%d", spy.parentPendingCalls, spy.parentOverlayCalls)
-	}
 	if len(reading.PendingDeliveryJobs) != 0 {
 		t.Fatalf("unrelated parent pending outcome leaked into reading: %v", reading.PendingDeliveryJobs)
 	}
@@ -787,7 +744,6 @@ func TestEveryUnreadableJobLeavesTheParentReadingUnknown(t *testing.T) {
 			CoordinatorSessionID: f.parentID,
 			WorkerEnabled:        true,
 			Ledger:               ledger,
-			BoundedLedger:        f.tasks.ParentReads,
 			Facts:                workeroutcomes.WorkerFactsPort{Records: f.records, Decisions: f.decisions},
 		})
 	}
