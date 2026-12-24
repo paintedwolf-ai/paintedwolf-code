@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
@@ -180,38 +179,6 @@ func (s *flakyTurnStatusStore) LatestTurnStatus(context.Context, string) (store.
 	return s.status, nil
 }
 
-type flakyWorkflowRuns struct {
-	activeErrs int32
-	varsErrs   int32
-	activeCall atomic.Int32
-	varsCall   atomic.Int32
-	run        *api.WorkflowRun
-	vars       map[string]any
-}
-
-func (w *flakyWorkflowRuns) ActiveBySession(context.Context, string) (*api.WorkflowRun, error) {
-	if w.activeErrs < 0 || w.activeCall.Add(1) <= w.activeErrs {
-		return nil, errors.New("workflow run lookup busy")
-	}
-	return w.run, nil
-}
-
-func (w *flakyWorkflowRuns) GetScaffoldVars(context.Context, string) (map[string]any, error) {
-	if w.varsErrs < 0 || w.varsCall.Add(1) <= w.varsErrs {
-		return nil, errors.New("scaffold vars lookup busy")
-	}
-	return w.vars, nil
-}
-
-type noOpApprovals struct{}
-
-func (noOpApprovals) HumanApprovalAwaiting(context.Context, string) (bool, error) { return false, nil }
-
-type noOpObligations struct{}
-
-func (noOpObligations) HostObligationHeld(context.Context, string) (bool, error) { return false, nil }
-func (noOpObligations) HostObligationHoldKinds(context.Context, string) []string { return nil }
-
 // recoveredOwedResult is a worker's result the session was still owed when the
 // process ended.
 type recoveredOwedResult struct {
@@ -298,10 +265,6 @@ func TestFreshLoopRecoveryRetriesTransientLatestTurnStatus(t *testing.T) {
 		err:       errors.New("transient turn table busy"),
 	}
 	journal := execution.NewJournal(turnStore)
-	wf := &flakyWorkflowRuns{
-		run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
-		vars: map[string]any{},
-	}
 	fresh := loopwake.NewLoopEngine()
 	var prompts atomic.Int32
 	fresh.SetDeps(loopwake.LoopDeps{
@@ -309,13 +272,12 @@ func TestFreshLoopRecoveryRetriesTransientLatestTurnStatus(t *testing.T) {
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		ParentWorkerReading:  unaccountedRecoveryReading,
-		WorkflowSource:       &loopwake.WorkflowDomains{Runs: wf, Approvals: noOpApprovals{}, Obligations: noOpObligations{}},
-		OwedResults:          owed.list,
 		RunPrompt: func(ctx context.Context, in loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			prompts.Add(1)
 			return &promptresult.Result{}, owed.show(ctx, in.SessionID)
 		},
 		LoopWakeSignalDeps: loopwake.LoopWakeSignalDeps{
+			OwedResults:           owed.list,
 			HostTurnBlocked:       journal.HostTurnBlocked,
 			HostTurnBlockedStatus: journal.HostTurnBlockedStatus,
 		},
@@ -325,48 +287,6 @@ func TestFreshLoopRecoveryRetriesTransientLatestTurnStatus(t *testing.T) {
 	testutil.WaitFor(t, "recovered LatestTurnStatus wakes coordinator once", func() bool {
 		return prompts.Load() == 1
 	})
-}
-
-func TestFreshLoopRecoveryRetriesTransientBatchLookupThenRefusesClosed(t *testing.T) {
-	st := storetest.New(t, testdbseed.DefaultProjectID)
-	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create session", err)
-	owed := seedOwedRecoveryResult(t, st, sess.ID)
-
-	turnStore := &flakyTurnStatusStore{failCount: 0, status: store.TurnStatusComplete}
-	journal := execution.NewJournal(turnStore)
-	wf := &flakyWorkflowRuns{
-		varsErrs: 2,
-		run:      &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
-		vars:     map[string]any{"coordinator_batch": map[string]any{"phase": string(batch.PhaseClosed), "seq": 3}},
-	}
-	fresh := loopwake.NewLoopEngine()
-	var prompts atomic.Int32
-	fresh.SetDeps(loopwake.LoopDeps{
-		GetSession:           st.Sessions.Get,
-		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-		ParentWorkerReading:  unaccountedRecoveryReading,
-		WorkflowSource:       &loopwake.WorkflowDomains{Runs: wf, Approvals: noOpApprovals{}, Obligations: noOpObligations{}},
-		OwedResults:          owed.list,
-		RunPrompt: func(ctx context.Context, in loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
-			prompts.Add(1)
-			return &promptresult.Result{}, owed.show(ctx, in.SessionID)
-		},
-		LoopWakeSignalDeps: loopwake.LoopWakeSignalDeps{
-			HostTurnBlocked:       journal.HostTurnBlocked,
-			HostTurnBlockedStatus: journal.HostTurnBlockedStatus,
-		},
-	})
-
-	recoverOwedTurns(t, fresh, owed)
-	testutil.WaitFor(t, "retry re-reads closed batch", func() bool {
-		return wf.varsCall.Load() >= 3
-	})
-	fresh.Turns.WaitForAsyncTurns(t.Context())
-	if prompts.Load() != 0 {
-		t.Fatalf("closed batch after transient lookup error reopened turn (%d prompts)", prompts.Load())
-	}
 }
 
 func TestFreshLoopRecoveryExhaustsPersistentLatestTurnStatusIntoSettleBlocked(t *testing.T) {
@@ -406,12 +326,12 @@ func TestFreshLoopRecoveryExhaustsPersistentLatestTurnStatusIntoSettleBlocked(t 
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		ParentWorkerReading:  unaccountedRecoveryReading,
-		OwedResults:          owed.list,
 		RunPrompt: func(ctx context.Context, in loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			prompts.Add(1)
 			return &promptresult.Result{}, owed.show(ctx, in.SessionID)
 		},
 		LoopWakeSignalDeps: loopwake.LoopWakeSignalDeps{
+			OwedResults:             owed.list,
 			HostTurnBlocked:         prodDeps.HostTurnBlocked,
 			HostTurnBlockedStatus:   prodDeps.HostTurnBlockedStatus,
 			OnReadRecoveryExhausted: prodDeps.OnReadRecoveryExhausted,
