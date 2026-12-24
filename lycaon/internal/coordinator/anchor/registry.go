@@ -192,15 +192,16 @@ func archivedManifestUnit(id string) bool {
 }
 
 type bindingDoc struct {
-	On         string            `yaml:"on"`
-	Selector   Selector          `yaml:"selector"`
-	Effect     string            `yaml:"effect"`
-	When       string            `yaml:"when"`
-	Render     string            `yaml:"render"`
-	HintCode   string            `yaml:"hint_code"`
-	Tier       string            `yaml:"tier"`
-	Parts      string            `yaml:"parts"`
-	Invariants BindingInvariants `yaml:"invariants"`
+	On           string            `yaml:"on"`
+	Selector     Selector          `yaml:"selector"`
+	Effect       string            `yaml:"effect"`
+	When         string            `yaml:"when"`
+	Render       string            `yaml:"render"`
+	HintCode     string            `yaml:"hint_code"`
+	Tier         string            `yaml:"tier"`
+	Parts        string            `yaml:"parts"`
+	CurrentRoots bool              `yaml:"current_roots"`
+	Invariants   BindingInvariants `yaml:"invariants"`
 }
 
 func (r *Registry) parseBindingDoc(doc bindingDoc) (*Binding, error) {
@@ -220,16 +221,17 @@ func (r *Registry) parseBindingDoc(doc bindingDoc) (*Binding, error) {
 		return nil, err
 	}
 	b := &Binding{
-		On:         on,
-		Selector:   doc.Selector,
-		Effect:     effect,
-		When:       strings.TrimSpace(doc.When),
-		Render:     strings.TrimSpace(doc.Render),
-		HintCode:   strings.TrimSpace(doc.HintCode),
-		Tier:       tier,
-		Invariants: doc.Invariants,
+		On:           on,
+		Selector:     doc.Selector,
+		Effect:       effect,
+		When:         strings.TrimSpace(doc.When),
+		Render:       strings.TrimSpace(doc.Render),
+		HintCode:     strings.TrimSpace(doc.HintCode),
+		Tier:         tier,
+		CurrentRoots: doc.CurrentRoots,
+		Invariants:   doc.Invariants,
 	}
-	if err := b.setLayout(doc.Parts); err != nil {
+	if err := b.setTemplate(doc.Parts); err != nil {
 		return nil, err
 	}
 	if r.loader != nil && b.When != "" {

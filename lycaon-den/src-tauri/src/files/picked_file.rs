@@ -226,6 +226,12 @@ mod tests {
     }
 }
 
+/// Consume a canceled or failed review's grant without writing its target.
+#[tauri::command]
+pub(crate) fn discard_save_grant(grant: String) -> Result<(), String> {
+    redeem(&grant, GrantMode::Write).map(|_| ())
+}
+
 /// Redeems a save-panel grant before writing to its selected destination.
 #[tauri::command]
 pub(crate) fn save_bytes(grant: String, bytes: Vec<u8>) -> Result<(), String> {
@@ -288,6 +294,16 @@ mod command_tests {
     fn byte_commands_refuse_an_unminted_grant() {
         save_bytes("forged-handle".to_string(), b"content".to_vec())
             .expect_err("save_bytes must refuse a handle it never minted");
+    }
+
+    #[test]
+    fn discarded_save_cannot_later_write() {
+        let dir = TempDir::new("app-state-cancel-save");
+        let target = dir.join("export.bin");
+        let grant = mint(&target, GrantMode::Write).expect("mint");
+        discard_save_grant(grant.clone()).expect("discard unused grant");
+        save_bytes(grant, b"unexpected".to_vec()).expect_err("spent");
+        assert!(!target.exists());
     }
 
     #[test]

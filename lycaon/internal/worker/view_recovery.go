@@ -34,7 +34,7 @@ func (e *ViewRecoveryError) Unwrap() error { return e.Cause }
 
 // SettleWorkerViewsAtStartup settles every recorded view, then resumes or fails each active
 // worker that lost one. Runs before the poller can claim, so no live worker is in scope.
-func SettleWorkerViewsAtStartup(ctx context.Context, queue WorkerQueue, branches WorkerBranches, views WorkerViewRecovery) error {
+func SettleWorkerViewsAtStartup(ctx context.Context, queue WorkerQueue, tasks WorkerTasks, branches WorkerBranches, views WorkerViewRecovery) error {
 	if views == nil {
 		return nil
 	}
@@ -44,7 +44,7 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue WorkerQueue, branches
 	}
 	var errs []error
 	for _, report := range reports {
-		task, ok := queue.Get(report.WorkerID)
+		task, ok := tasks.Get(report.WorkerID)
 		if !ok || task == nil || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
 			continue
 		}

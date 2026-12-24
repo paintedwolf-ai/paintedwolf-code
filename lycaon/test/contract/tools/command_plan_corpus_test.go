@@ -29,6 +29,18 @@ type commandPlanCase struct {
 // Reporting stages print one <arg> line per argv entry they receive.
 func commandPlanCorpus() []commandPlanCase {
 	return []commandPlanCase{
+		{name: "managed query", args: map[string]any{"command": `sqlite3 "$db/root.db" 'select 1'`}},
+		{name: "managed positional", args: map[string]any{"command": `sqlite3 -header -- @db/root.db 'select 2'`}},
+		{name: "managed stdin", args: map[string]any{"command": `sqlite3 "$db/root.db" <<'SQL'
+select 3;
+SQL
+`}},
+		{name: "managed cwd", args: map[string]any{"cwd": "@db", "command": `sqlite3 root.db 'select 4'`}},
+		{name: "managed pipeline", args: map[string]any{"pipeline": []any{`printf 'select 5;'`, `sqlite3 "$db/root.db"`, "cat"}}},
+		{name: "managed glob", args: map[string]any{"command": `sqlite3 "$db"/*.db 'select 6' > out.txt`}, output: "out.txt"},
+		{name: "managed sequence", args: map[string]any{"command": `sqlite3 "$db/root.db" 'select 7' && sqlite3 "$db/root.db" 'select 8'`}},
+		{name: "managed quoted address", args: map[string]any{"command": `sqlite3 "$db/dir space.db" 'select 9'`}},
+		{name: "ordinary device", args: map[string]any{"command": `sqlite3 ./root.db 'select 10'`}},
 		{name: "glob", args: map[string]any{"command": `printf '<%s>\n' *.log`}},
 		{name: "quoted glob", args: map[string]any{"command": `printf '<%s>\n' '*.log'`}},
 		{name: "stdout redirect", args: map[string]any{"command": `printf '<%s>\n' *.log > out.txt`}, output: "out.txt"},

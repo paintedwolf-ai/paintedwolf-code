@@ -30,6 +30,7 @@ const (
 	VerifyDetectFileName      = "verify-detect.json"
 	ScratchDirName            = "scratch"
 	SessionOutputDirName      = "session-output"
+	SessionDatabaseDirName    = "session-databases"
 	// ProgramTempDirName is the folder inside session scratch that programs
 	// receive as TMPDIR.
 	ProgramTempDirName = ".tmp"

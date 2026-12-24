@@ -2,7 +2,7 @@
 
 This page owns the threat model, how the security layers compose, and confinement. Approvals and grants are in [Authorization](authorization.md); credentials and redaction in [Secrets and redaction](secrets.md).
 
-**See also:** [Architecture](architecture.md#security-boundaries) · [Project overlay](project-overlay.md#project-trust) · [Detection packs](detection-packs.md) · [MCP](mcp.md) · [Privacy](privacy.md)
+**See also:** [Architecture](architecture.md#security-boundaries) · [Project overlay](project-overlay.md#project-trust) · [Detection packs](detection-packs.md) · [MCP](mcp.md) · [Privacy](privacy.md) · [Chat databases](chat-databases.md)
 
 **Machine truth:** [`internal/confine`](../lycaon/internal/confine), [`internal/egress`](../lycaon/internal/egress), [`internal/hostproxy`](../lycaon/internal/hostproxy), [`internal/isolation`](../lycaon/internal/isolation), [`internal/gate`](../lycaon/internal/gate), [`internal/protectedpath`](../lycaon/internal/protectedpath), [`cmd/pw-launch`](../lycaon/cmd/pw-launch), security catalogs under `lycaon/config/`; vulnerability reporting in [`SECURITY.md`](../SECURITY.md)
 
@@ -108,7 +108,7 @@ Agent commands start from a reduced environment; the engine's inherited environm
 
 ### Filesystem
 
-Writes reach attached folders, path grants, operating-system cache conventions, bounded package stores and session scratch. Reads are broad enough for toolchains, with the app's configuration tree and protected locations held separately. Tool homes and their `bin` directories are not write roots, because programs installed there run outside the sandbox. On Linux, XDG data and state directories are not write roots, which keeps user services and desktop entries outside the boundary.
+Writes reach attached folders, path grants, operating-system cache conventions, bounded package stores and session scratch. Reads are broad enough for toolchains; the app's configuration tree and protected locations are held separately. [Chat databases](chat-databases.md#who-can-read-and-save) are never reachable as files. Tool homes and their `bin` directories are not write roots: programs there run unsandboxed. Nor, on Linux, are XDG data and state directories, which hold user services and desktop entries.
 
 One ordered rule list, `confine.FilesystemRules`, renders the macOS profile, compiles the Linux plan and answers host verdicts, so the three cannot disagree; a kernel parity test holds them together. A worker's mounted view is its only path to its work; the backing store and other workers' branches are floors with no approval route.
 

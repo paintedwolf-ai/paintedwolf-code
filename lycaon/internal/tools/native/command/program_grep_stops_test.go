@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
-
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -29,5 +29,38 @@ func TestStateGrepStopsSummarizesEverySearch(t *testing.T) {
 		details["grep_stopped_count"] != 2 || details["grep_searched_files"] != 5 || details["grep_matched_files"] != 3 ||
 		!slices.Equal(inputs, []string{"a:4", "b:1"}) {
 		t.Fatalf("details = %+v", details)
+	}
+}
+
+func TestStateDatabaseLimitsCarriesTheProgramCount(t *testing.T) {
+	e := &programEvaluation{run: &programRun{}}
+	e.callTC.Effects.Out = &tools.ToolInvocationOut{}
+	limited := &workspace.StatementLimits{}
+	e.run.tc.Effects.DatabaseLimits = limited
+	stateDatabaseLimits(e)
+	if e.callTC.Effects.Out.Facts.HasCode(policycode.CommandDatabaseLimitedFiles) {
+		t.Fatal("a program that left no files out carried the feedback")
+	}
+	limited.Add(3, false)
+	limited.Add(0, false)
+	limited.Add(2, false)
+	stateDatabaseLimits(e)
+	details := e.callTC.Effects.Out.Facts.FeedbackFor(policycode.CommandDatabaseLimitedFiles).Details
+	if details["database_limited_files"] != int64(5) || details["database_limited_prefix"] != true {
+		t.Fatalf("scoped details = %+v", details)
+	}
+
+	mixed := &programEvaluation{run: &programRun{}}
+	mixed.callTC.Effects.Out = &tools.ToolInvocationOut{}
+	mixedLimits := &workspace.StatementLimits{}
+	mixed.run.tc.Effects.DatabaseLimits = mixedLimits
+	mixedLimits.Add(3, false)
+	mixedLimits.Add(2, true)
+	mixedLimits.Add(0, false)
+	mixedLimits.Add(4, false)
+	stateDatabaseLimits(mixed)
+	mixedDetails := mixed.callTC.Effects.Out.Facts.FeedbackFor(policycode.CommandDatabaseLimitedFiles).Details
+	if mixedDetails["database_limited_files"] != int64(9) || mixedDetails["database_limited_prefix"] != false {
+		t.Fatalf("mixed details = %+v", mixedDetails)
 	}
 }

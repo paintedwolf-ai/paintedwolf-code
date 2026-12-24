@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/repoinfo"
+	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workercontext"
@@ -25,6 +26,8 @@ import (
 // Runtime manages worker queues, records, executors, cancellations, and workspaces.
 type Runtime struct {
 	Queue           *worker.SQLQueue
+	Tasks           *worker.TaskReads
+	Investigations  workerresults.InvestigationAssignments
 	Promotions      *worker.PromotionStore
 	Executor        *worker.LocalWorkerExecutor
 	Cancel          *worker.CancelService
@@ -66,10 +69,12 @@ func New(database *db.Store, outbox *eventoutbox.Outbox, workersCfg worker.Worke
 	queue.SetWorkersConfig(workersCfg)
 	records := workerrecords.New(database)
 	return &Runtime{
-		Queue:      queue,
-		Promotions: services.Promotions,
-		Records:    records,
-		Topology:   workertopology.New(records, queue),
+		Queue:          queue,
+		Tasks:          services.Tasks,
+		Investigations: services.Investigations,
+		Promotions:     services.Promotions,
+		Records:        records,
+		Topology:       workertopology.New(records, queue, services.Tasks),
 	}
 }
 
@@ -111,7 +116,7 @@ func (r *Runtime) RecoverWorkerViews(ctx context.Context) error {
 	if r.Recovery == nil || r.Queue == nil {
 		return nil
 	}
-	err := worker.SettleWorkerViewsAtStartup(ctx, r.Queue, r.Queue.Branches, r.Workspace)
+	err := worker.SettleWorkerViewsAtStartup(ctx, r.Queue, r.Tasks, r.Queue.Branches, r.Workspace)
 	if _, gcErr := r.Recovery.CollectGarbage(ctx); gcErr != nil {
 		slog.WarnContext(ctx, "collect retained worker checkpoints", "err", gcErr)
 	}
@@ -163,7 +168,7 @@ func (r *Runtime) ReconcileWorkerSandboxes(ctx context.Context, roots []string) 
 	}
 	for _, root := range roots {
 		removedJobs, jobErr := worker.ReconcileProjectSandboxes(ctx, r.BranchRoot, root, settle, func(c context.Context) ([]wire.WorkerTask, error) {
-			return r.Queue.ListByWorkspacePath(c, root)
+			return r.Tasks.ListByWorkspacePath(c, root)
 		}, r.LaneRoots)
 		removed += removedJobs
 		if jobErr != nil {

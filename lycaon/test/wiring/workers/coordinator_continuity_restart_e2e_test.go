@@ -160,7 +160,7 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 		// Wait for Phase 1's prompt turn to dispatch w-recover and arm wait/ask_user.
 		awaitStore1 := &await.Store{DB: h1.DB}
 		testutil.WaitFor(t, "phase 1 worker dispatched and wait or hold armed", func() bool {
-			tks, listErr := h1.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID)
+			tks, listErr := h1.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID)
 			if listErr != nil || len(tks) != 1 {
 				return false
 			}
@@ -246,11 +246,11 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 			if !won {
 				t.Fatal("expected pre-restart worker completion to win")
 			}
-			reloaded, ok := h1.Workers.Queue.Lookup(ctx, workerJobID)
+			reloaded, ok := h1.Workers.Tasks.Lookup(ctx, workerJobID)
 			if !ok || reloaded == nil || reloaded.Status != api.WorkerStatusComplete || strings.TrimSpace(reloaded.ChildSessionID) == "" {
 				t.Fatalf("expected production-valid committed worker with child session binding before shutdown, got ok=%t task=%+v", ok, reloaded)
 			}
-			pending, pendErr := h1.Workers.Queue.ListPendingOutcomes(ctx)
+			pending, pendErr := h1.Workers.Tasks.ListPendingOutcomes(ctx)
 			testutil.FailErr(t, "verify pending outcome before crash gap", pendErr)
 			if len(pending) != 1 {
 				t.Fatalf("pending outcomes before cold restart = %d, want 1", len(pending))
@@ -355,11 +355,11 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 		if mode == restartFreshDeliveryUnderGenuineHold {
 			// Let h2's real worker pool claim, execute, complete, and deliver w-recover under the active hold.
 			testutil.WaitFor(t, "fresh post-restart worker completion delivered under active genuine hold", func() bool {
-				tk, ok := h2.Workers.Queue.Get(workerJobID)
+				tk, ok := h2.Workers.Tasks.Get(workerJobID)
 				if !ok || tk == nil || tk.Status != api.WorkerStatusComplete {
 					return false
 				}
-				pending, listErr := h2.Workers.Queue.ListPendingOutcomes(ctx2)
+				pending, listErr := h2.Workers.Tasks.ListPendingOutcomes(ctx2)
 				return listErr == nil && len(pending) == 0
 			})
 			if got := phase2Calls.Load(); got != 0 {
@@ -391,7 +391,7 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 			if h2.Sessions.Manager.Runner.Coordinator.CoordinatorLoop().Nudges.HasPendingLoopWakes(sessID) {
 				return false
 			}
-			pending, pErr := h2.Workers.Queue.ListPendingOutcomes(ctx2)
+			pending, pErr := h2.Workers.Tasks.ListPendingOutcomes(ctx2)
 			return pErr == nil && len(pending) == 0
 		})
 		if mode == restartCrashGapNoHold {

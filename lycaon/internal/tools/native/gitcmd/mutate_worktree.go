@@ -196,16 +196,8 @@ func runWorktree(ctx context.Context, p Prepared, tc tools.ToolContext, dir stri
 		}
 		tc.NotifyCheckoutChange(context.WithoutCancel(ctx), repo.Root)
 	case "prune":
-		ctx, done, err := bindTargetLaunch(ctx, p, tc)
-		if err != nil {
-			return settleMutationError(err, toolcontract.EffectNone)
-		}
-		failed := true
-		defer func() { done(failed) }()
-		pruneErr := p.owners.Git.PruneWorktrees(ctx, repo.Root)
-		failed = pruneErr != nil
-		if pruneErr != nil {
-			return settleGitError(pruneErr, stderr, toolcontract.EffectNone)
+		if err := p.owners.Git.PruneWorktrees(ctx, repo.Root); err != nil {
+			return settleGitError(err, stderr, toolcontract.EffectNone)
 		}
 		tc.NotifyCheckoutChange(context.WithoutCancel(ctx), repo.Root)
 	}

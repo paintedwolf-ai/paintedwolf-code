@@ -65,7 +65,7 @@ func TestEntryLeftOutOfTheBranchIsNotAWorkerDeletion(t *testing.T) {
 	if !committed {
 		t.Fatal("completion was not committed")
 	}
-	task, ok := q.Get(id)
+	task, ok := q.reads.Get(id)
 	if !ok {
 		t.Fatal("task missing")
 	}
@@ -74,7 +74,7 @@ func TestEntryLeftOutOfTheBranchIsNotAWorkerDeletion(t *testing.T) {
 	if len(changed) != 1 || changed[0] != "main.go" {
 		t.Fatalf("changes = %v", changed)
 	}
-	svc := &MergeService{Queue: q, Branches: q.Branches, Store: qServices.Promotions, Workspace: mgr, DataDir: t.TempDir()}
+	svc := &MergeService{Queue: q.reads, Branches: q.Branches, Store: qServices.Promotions, Workspace: mgr, DataDir: t.TempDir()}
 	out, err := svc.PromoteOverlay(ctx, "", id, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "promote", err)
 	if out.Status != api.WorkerMergeStatusMerged {
@@ -163,7 +163,7 @@ func newSharedFileResult(t *testing.T, seed func(*testing.T, string), work func(
 	testutil.FailErr(t, "bind workspace", err)
 	testutil.FailErr(t, "mark pending", services.Promotions.SetMergeStatus(ctx, jobID, api.WorkerMergeStatusPending))
 	drift(t, out.file)
-	out.service = &MergeService{Queue: services.Queue, Branches: services.Queue.Branches, Store: services.Promotions, DataDir: t.TempDir()}
+	out.service = &MergeService{Queue: services.Tasks, Branches: services.Queue.Branches, Store: services.Promotions, DataDir: t.TempDir()}
 	return out
 }
 
@@ -218,7 +218,7 @@ func TestConflictWithoutEveryVersionIsNeverMergedByItself(t *testing.T) {
 			if err == nil || len(out.Conflicts) != 1 {
 				t.Errorf("landed without a choice: status %q, conflicts %+v", out.Status, out.Conflicts)
 			}
-			if task, ok := r.queue.Get(r.jobID); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+			if task, ok := r.queue.reads.Get(r.jobID); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 				t.Errorf("result no longer waits for a choice: %+v", task)
 			}
 			after, err := os.Lstat(r.file)

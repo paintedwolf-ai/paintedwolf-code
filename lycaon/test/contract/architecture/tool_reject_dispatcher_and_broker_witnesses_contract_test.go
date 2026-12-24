@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -34,6 +35,13 @@ type batch4StubApprovalGate struct {
 
 func (g batch4StubApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	return g.result, nil
+}
+
+// batch4AskPolicy requires a person's approval for every call.
+type batch4AskPolicy struct{}
+
+func (batch4AskPolicy) Evaluate(context.Context, platform.PolicyContext) (*platform.PolicyDecision, error) {
+	return &platform.PolicyDecision{RequiresApproval: true}, nil
 }
 
 func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
@@ -119,6 +127,24 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		policycode.SandboxApprovalUnavailable.String(),
 		"field github.com/lycaon/lycaon/internal/toolexecution.Approvals.approvalGate",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Boundary)(nil), "reviewOutsideRead"), Target: rejectCarrier},
+	)
+
+	askReg := tools.NewDefaultRegistry()
+	if err := askReg.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		t.Fatal("a command that needs approval ran on a host that cannot ask")
+		return "", nil
+	}); err != nil {
+		t.Fatalf("register command: %v", err)
+	}
+	execNoCheckpoints := toolexecution.NewExecutor(batch4AskPolicy{}, askReg, "implement")
+	_, err = execNoCheckpoints.Invoke(ctx, "command", map[string]any{"command": "ls"}, baseTC)
+	witnesses.record(t,
+		"approval required without checkpoints",
+		err,
+		policycode.SandboxApprovalUnavailable.String(),
+		"field github.com/lycaon/lycaon/internal/toolexecution.Approvals.checkpointMgr",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Executor)(nil), "applyPreInvokePolicy"), Target: rejectCarrier},
 	)
 
 	execGateDeny := toolexecution.NewExecutor(nil, nil, "implement")
