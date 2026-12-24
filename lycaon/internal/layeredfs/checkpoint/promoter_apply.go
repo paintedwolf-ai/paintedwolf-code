@@ -106,7 +106,10 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 			return nil, err
 		}
 	}
-	changes := txn.canonicalChanges(req.Preview.PlannedChanges)
+	changes, err := txn.canonicalChanges(req.Preview.PlannedChanges)
+	if err != nil {
+		return nil, err
+	}
 	if err := txn.addTargets(changes); err != nil {
 		return nil, err
 	}

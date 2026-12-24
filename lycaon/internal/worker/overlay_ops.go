@@ -108,27 +108,47 @@ func (s *MergeService) preparePromoteOverlayPlans(
 		if _, resolved := resolutionByPath[conflict.Path]; resolved {
 			continue
 		}
-		out := api.WorkerMergeResult{
-			JobID:          work.overlayID,
-			Mode:           "merge",
-			AgentType:      work.task.AgentType,
-			Paths:          work.paths,
-			SpillHostDir:   s.hostDataDirFor(work.task),
-			SuggestedPaths: taskSuggestedPaths(work.task),
-		}
-		if entries, entriesErr := session.InspectOverlayChangedEntries(ctx, work.task, work.roots, work.checkpointID); entriesErr == nil {
-			attachOverlayChangedEntries(&out, entries, work.paths)
-		}
-		fillMergeResult(&out, assessment, promoteOutputOpts{Detail: in.Detail})
-		s.attachPromoteSpill(out.SpillHostDir, work.overlayID, &out, assessment)
-		s.registerReconcilePaths(work.sessionID, assessment)
-		if work.review == nil {
-			s.reviews.replace(work.overlayID, assessment.checkpointPreview)
-		}
-		s.recordPromoteOutput(work.sessionID, work.overlayID, &out)
-		return promotePlans{}, nil, out, s.rejectConflict(ctx, work.overlayID, assessment, out.SpillPath)
+		out, err := s.refusePromoteConflicts(ctx, work, in.Detail, assessment)
+		return promotePlans{}, nil, out, err
 	}
-	return s.buildValidatedPromotePlans(ctx, work, assessment, resolutions, resolutionByPath)
+	plans, applied, out, err := s.buildValidatedPromotePlans(ctx, work, assessment, resolutions, resolutionByPath)
+	if err != nil {
+		return promotePlans{}, nil, out, err
+	}
+	shared, err := resolvedSharedTargets(work, assessment, plans)
+	if err != nil {
+		return promotePlans{}, nil, api.WorkerMergeResult{}, err
+	}
+	if len(shared) > 0 {
+		assessment.Conflicts = nil
+		assessment.refuse(shared)
+		out, err := s.refusePromoteConflicts(ctx, work, in.Detail, assessment)
+		return promotePlans{}, nil, out, err
+	}
+	return plans, applied, out, nil
+}
+
+// refusePromoteConflicts reports an assessment whose conflicts stop the promotion.
+func (s *MergeService) refusePromoteConflicts(ctx context.Context, work promoteWork, detail string, assessment PromoteAssessment) (api.WorkerMergeResult, error) {
+	out := api.WorkerMergeResult{
+		JobID:          work.overlayID,
+		Mode:           "merge",
+		AgentType:      work.task.AgentType,
+		Paths:          work.paths,
+		SpillHostDir:   s.hostDataDirFor(work.task),
+		SuggestedPaths: taskSuggestedPaths(work.task),
+	}
+	if entries, entriesErr := session.InspectOverlayChangedEntries(ctx, work.task, work.roots, work.checkpointID); entriesErr == nil {
+		attachOverlayChangedEntries(&out, entries, work.paths)
+	}
+	fillMergeResult(&out, assessment, promoteOutputOpts{Detail: detail})
+	s.attachPromoteSpill(out.SpillHostDir, work.overlayID, &out, assessment)
+	s.registerReconcilePaths(work.sessionID, assessment)
+	if work.review == nil {
+		s.reviews.replace(work.overlayID, assessment.checkpointPreview)
+	}
+	s.recordPromoteOutput(work.sessionID, work.overlayID, &out)
+	return out, s.rejectConflict(ctx, work.overlayID, assessment, out.SpillPath)
 }
 
 func (s *MergeService) assessPromoteOverlay(

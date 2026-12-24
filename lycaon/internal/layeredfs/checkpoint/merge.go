@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -21,6 +23,7 @@ const (
 	ConflictAddAddDifference  ConflictKind = "add_add_difference"
 	ConflictDirectoryReplaced ConflictKind = "directory_replacement_conflict"
 	ConflictTypeMismatch      ConflictKind = "type_mismatch"
+	ConflictSharedTarget      ConflictKind = "shared_target"
 )
 
 // ResolutionChoice identifies a supported manual resolution strategy for a PromotionConflict.
@@ -278,6 +281,35 @@ func newConflict(entry ManifestEntry, cur TargetObservation, kind ConflictKind, 
 		WorkerFinal:          entry.Final,
 		SupportedResolutions: defaultResolutions(),
 	}
+}
+
+type evaluatedEntry struct {
+	entry   ManifestEntry
+	current TargetObservation
+}
+
+// sharedTargetConflicts reports each path of a shared target once, naming a path it shares it with.
+func sharedTargetConflicts(shared []SharedTarget, evaluated map[layeredfs.QualifiedPath]evaluatedEntry) []PromotionConflict {
+	var conflicts []PromotionConflict
+	seen := map[layeredfs.QualifiedPath]bool{}
+	for _, target := range shared {
+		for _, pair := range [][2]layeredfs.QualifiedPath{{target.First, target.Second}, {target.Second, target.First}} {
+			if seen[pair[0]] {
+				continue
+			}
+			seen[pair[0]] = true
+			at := evaluated[pair[0]]
+			conflict := newConflict(at.entry, at.current, ConflictSharedTarget, SharedTargetMessage(pair[1].Rel))
+			conflict.SupportedResolutions = []ResolutionChoice{ResolutionKeepTarget}
+			conflicts = append(conflicts, *conflict)
+		}
+	}
+	return conflicts
+}
+
+// SharedTargetMessage explains a shared target to whoever decides which change lands.
+func SharedTargetMessage(other string) string {
+	return fmt.Sprintf("a linked folder makes this the same place as %s, which the result changes differently; land one of the two and drop the other", filepath.ToSlash(other))
 }
 
 func containsBytesSlice(list [][]byte, candidate []byte) bool {

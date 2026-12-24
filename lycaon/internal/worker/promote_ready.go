@@ -38,6 +38,16 @@ func readyResolutionForConflict(c PromoteConflict) api.WorkerReadyResolution {
 			Advisory:     "Binary/opaque path — keep_ours or drop skips the worker's bytes.",
 		}
 	}
+	if c.Reason == api.WorkerPromoteReasonSharedTarget {
+		return api.WorkerReadyResolution{
+			Path:         c.Path,
+			Status:       api.WorkerPromotePathOutcomeConflict,
+			PathClass:    "text",
+			ConflictTier: tier,
+			NeedsReview:  true,
+			Advisory:     "Another path is the same file here — choose keep_theirs or merged content for one of them, and drop the other.",
+		}
+	}
 	proposed, reconciled := ProposeReconciledContent(c)
 	ready := api.WorkerReadyResolution{
 		Path:         c.Path,
@@ -186,6 +196,9 @@ func countOverlappingEditHunks(hunks []api.WorkerMergeHunk) int {
 }
 
 func digestSummaryForConflict(c PromoteConflict, tier api.WorkerPromoteConflictTier) []string {
+	if c.Reason == api.WorkerPromoteReasonSharedTarget {
+		return c.Summary
+	}
 	if tier == api.WorkerPromoteConflictTierLineShift {
 		if lines := deltaLinesAsSummary(BranchDelta(c.Primary, c.Branch), tooloutput.MaxInlineConflictSummaryLines); len(lines) > 0 {
 			return lines

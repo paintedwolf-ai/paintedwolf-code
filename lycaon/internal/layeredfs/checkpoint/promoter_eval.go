@@ -277,3 +277,21 @@ func (pr *Promoter) evaluateRegular(
 		Xattrs:        cloneXattrs(entry.Final.Xattrs),
 	}, nil, true, nil
 }
+
+// keptChange states what an entry leaves at its target when the target already has it.
+func keptChange(entry ManifestEntry) PlannedChange {
+	change := PlannedChange{Path: entry.Path, Action: ActionNoop, Mode: entry.Final.Mode, Xattrs: entry.Final.Xattrs}
+	if entry.Deleted {
+		return change
+	}
+	switch entry.Kind {
+	case layeredfs.EntryDirectory:
+		change.Action = ActionMkdir
+	case layeredfs.EntryRegular:
+		change.Action, change.MergedSHA256 = ActionWriteRegular, entry.Final.SHA256
+	case layeredfs.EntrySymlink:
+		change.Action, change.LinkTarget = ActionSymlink, entry.Final.LinkTarget
+	case layeredfs.EntryAbsent:
+	}
+	return change
+}

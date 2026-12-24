@@ -1526,6 +1526,9 @@ host_facts:
  - name: paintedwolf.conflict_paths
    type: list<string>
    diagnostic: true
+ - name: paintedwolf.shared_file_paths
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.unhealthy_count
    type: int
    diagnostic: true

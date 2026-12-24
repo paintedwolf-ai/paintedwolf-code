@@ -21,6 +21,9 @@ func (txn *Transaction) captureTarget(path layeredfs.QualifiedPath) (targetImage
 		return targetImage{}, err
 	}
 	defer func() { _ = root.Close() }()
+	if beneath, err := txn.beneathLink(root, path); err != nil || beneath {
+		return targetImage{Kind: layeredfs.EntryAbsent}, err
+	}
 	info, err := root.Lstat(path.Rel)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
@@ -92,6 +95,23 @@ func (txn *Transaction) captureTarget(path layeredfs.QualifiedPath) (targetImage
 	return image, nil
 }
 
+// beneathLink reports that a link this transaction replaces is still in place above path.
+func (txn *Transaction) beneathLink(root *targetRoot, path layeredfs.QualifiedPath) (bool, error) {
+	for folder := range foldersAbove(path) {
+		if !txn.links[folder] {
+			continue
+		}
+		info, err := root.Lstat(folder.Rel)
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			continue
+		}
+		if err != nil || info.Mode()&fs.ModeSymlink != 0 {
+			return err == nil, err
+		}
+	}
+	return false, nil
+}
+
 func (txn *Transaction) captureTree(path layeredfs.QualifiedPath, images map[layeredfs.QualifiedPath]targetImage) error {
 	if _, found := images[path]; found {
 		return nil
@@ -101,6 +121,9 @@ func (txn *Transaction) captureTree(path layeredfs.QualifiedPath, images map[lay
 		return err
 	}
 	images[path] = image
+	if image.Kind == layeredfs.EntrySymlink && txn.keepOriginals {
+		txn.links[path] = true
+	}
 	if image.Kind != layeredfs.EntryDirectory {
 		return nil
 	}
@@ -148,11 +171,11 @@ func (txn *Transaction) addTargets(changes []PlannedChange) error {
 			if _, known := before[path]; known {
 				continue
 			}
-			obs, err := txn.targets.observeTarget(path)
+			current, err := txn.captureTarget(path)
 			if err != nil {
 				return err
 			}
-			if obs.Kind != layeredfs.EntryAbsent {
+			if current.Kind != layeredfs.EntryAbsent {
 				break
 			}
 			before[path] = targetImage{Kind: layeredfs.EntryAbsent}

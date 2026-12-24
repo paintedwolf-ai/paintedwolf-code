@@ -689,6 +689,7 @@ var (
 	KeySettledProcesses                         = NewFactKey[int64]("paintedwolf.settled_processes", oarcore.TypeInt)
 	KeySettledWork                              = NewFactKey[[]string]("paintedwolf.settled_work", oarcore.TypeListString)
 	KeyShape                                    = NewFactKey[string]("paintedwolf.shape", oarcore.TypeString)
+	KeySharedFilePaths                          = NewFactKey[[]string]("paintedwolf.shared_file_paths", oarcore.TypeListString)
 	KeyShellMetacharacters                      = NewFactKey[bool]("paintedwolf.shell_metacharacters", oarcore.TypeBool)
 	KeySide                                     = NewFactKey[string]("paintedwolf.side", oarcore.TypeString)
 	KeySize                                     = NewFactKey[string]("paintedwolf.size", oarcore.TypeString)

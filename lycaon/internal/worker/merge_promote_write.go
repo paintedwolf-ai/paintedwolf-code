@@ -151,6 +151,9 @@ func (s *MergeService) rejectConflict(ctx context.Context, jobID string, assessm
 		"paths":          sample,
 		"paths_omitted":  omitted,
 	}
+	if shared, _ := BoundRejectPathList(sharedConflictPaths(assessment.Conflicts)); len(shared) > 0 {
+		data["shared_file_paths"] = shared
+	}
 	if spillPath = strings.TrimSpace(spillPath); spillPath != "" {
 		data["spill_path"] = spillPath
 	}
@@ -360,8 +363,12 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 			branchStr = string(b)
 		}
 	}
+	reason := api.WorkerPromoteReasonThreeWayUnresolved
+	if conf.Kind == checkpoint.ConflictSharedTarget {
+		reason = api.WorkerPromoteReasonSharedTarget
+	}
 	return PromoteConflict{
-		Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved,
+		Path: rel, Reason: reason,
 		Base: baseStr, Primary: string(prim.content), Branch: branchStr,
 		Summary: []string{fmt.Sprintf("%s: %s", conf.Kind, conf.Message)},
 	}

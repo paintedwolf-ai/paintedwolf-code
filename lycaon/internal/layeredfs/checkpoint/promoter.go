@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -124,18 +125,21 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 	}
 
 	targetObs := make(map[string]TargetObservation, len(m.Entries))
-	observedByTarget := make(map[string]TargetObservation, len(m.SourceObservations)+len(m.Entries))
+	plan := newTargetPlan(pr.targets, map[string]string{})
+	observedByTarget := make(map[layeredfs.QualifiedPath]TargetObservation, len(m.SourceObservations)+len(m.Entries))
 	observeCached := func(qpath layeredfs.QualifiedPath) (TargetObservation, error) {
-		cacheKey := pr.cfg.TargetRoots[qpath.RootID] + "\x00" + qpath.Rel
-		if cur, ok := observedByTarget[cacheKey]; ok {
-			cur.Path = qpath
-			return cur, nil
-		}
-		cur, err := pr.targets.observeTarget(qpath)
+		target, err := plan.locate(qpath)
 		if err != nil {
 			return TargetObservation{}, err
 		}
-		observedByTarget[cacheKey] = cur
+		cur, known := observedByTarget[target]
+		if !known {
+			if cur, err = pr.targets.observeTarget(target); err != nil {
+				return TargetObservation{}, err
+			}
+			observedByTarget[target] = cur
+		}
+		cur.Path = qpath
 		return cur, nil
 	}
 	var warnings []string
@@ -155,12 +159,17 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 	}
 
 	groupPrimary := make(map[string]layeredfs.QualifiedPath)
+	evaluated := make(map[layeredfs.QualifiedPath]evaluatedEntry, len(m.Entries))
 	for _, entry := range m.Entries {
-		cur, err := observeCached(entry.Path)
-		if err != nil {
+		cur := TargetObservation{Path: entry.Path, Kind: layeredfs.EntryAbsent}
+		if fresh, err := plan.replacesLinkAbove(entry.Path); err != nil {
 			return nil, err
+		} else if !fresh {
+			if cur, err = observeCached(entry.Path); err != nil {
+				return nil, err
+			}
+			targetObs[pathKey(entry.Path)] = cur
 		}
-		targetObs[pathKey(entry.Path)] = cur
 
 		if cur.Kind == layeredfs.EntryDirectory && (entry.Deleted || entry.Kind == layeredfs.EntryAbsent || entry.DirectoryReplaced) {
 			observed, err := pr.observeRemovedDirectory(m, entry.Path)
@@ -191,6 +200,10 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 			}
 			if resolved.Action != ActionNoop {
 				planned = append(planned, resolved)
+				if err := plan.place(resolved); err != nil {
+					return nil, err
+				}
+				evaluated[entry.Path] = evaluatedEntry{entry, cur}
 			}
 			requiresVerify = true
 			continue
@@ -201,7 +214,20 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 		}
 		if change.Action != ActionNoop {
 			planned = append(planned, change)
+		} else {
+			change = keptChange(entry)
 		}
+		if err := plan.place(change); err != nil {
+			return nil, err
+		}
+		evaluated[entry.Path] = evaluatedEntry{entry, cur}
+	}
+	if shared := plan.sharedTargets(); len(shared) > 0 {
+		refused := sharedTargetConflicts(shared, evaluated)
+		conflicts = append(conflicts, refused...)
+		planned = slices.DeleteFunc(planned, func(change PlannedChange) bool {
+			return slices.ContainsFunc(refused, func(conflict PromotionConflict) bool { return conflict.Path == change.Path })
+		})
 	}
 
 	return &PromotionPreview{

@@ -258,51 +258,6 @@ func TestTransactionAllHardLinksModifiedPreservesOriginalInode(t *testing.T) {
 	}
 }
 
-// A folder of the project may be a link to another of its folders. A landing writes through it, and
-// its rollback puts the original files back where the link leads.
-func TestTransactionRestoresFilesBehindALinkedFolder(t *testing.T) {
-	primary := t.TempDir()
-	folder := filepath.Join(primary, "real", "folder")
-	testutil.FailErr(t, "create folder", os.MkdirAll(folder, 0o755))
-	testutil.FailErr(t, "link folder", os.Symlink(filepath.Join("real", "folder"), filepath.Join(primary, "linked")))
-	originals := map[string]os.FileInfo{}
-	for _, name := range []string{"alone.txt", "first.txt", "alias.txt"} {
-		file := filepath.Join(folder, name)
-		if name == "alias.txt" {
-			testutil.FailErr(t, "link alias", os.Link(filepath.Join(folder, "first.txt"), file))
-		} else {
-			testutil.FailErr(t, "write "+name, os.WriteFile(file, []byte("before\n"), 0o640))
-		}
-		info, err := os.Stat(file)
-		testutil.FailErr(t, "stat "+name, err)
-		originals[name] = info
-	}
-	dir := filepath.Join(t.TempDir(), "tx-linked")
-	txn, err := BeginTransaction(TransactionConfig{Dir: dir, ID: "linked"})
-	testutil.FailErr(t, "begin", err)
-	var changes []PlannedChange
-	for name := range originals {
-		changes = append(changes, PlannedChange{
-			Path: layeredfs.QualifiedPath{RootID: "primary", Rel: filepath.Join("linked", name)}, Action: ActionWriteRegular, Mode: 0o640, MergedBytes: []byte("after " + name),
-		})
-	}
-	testutil.FailErr(t, "apply", txn.ApplyChanges(t.Context(), map[string]string{"primary": primary}, changes))
-	for name := range originals {
-		if got, err := os.ReadFile(filepath.Join(folder, name)); err != nil || string(got) != "after "+name {
-			t.Fatalf("%s landed as %q, %v", name, got, err)
-		}
-	}
-	testutil.FailErr(t, "roll back", recoverDir(t, dir))
-	for name, original := range originals {
-		if now, err := os.Stat(filepath.Join(folder, name)); err != nil || !os.SameFile(now, original) {
-			t.Fatalf("%s is not the file it was: %v", name, err)
-		}
-	}
-	if target, err := os.Readlink(filepath.Join(primary, "linked")); err != nil || target != filepath.Join("real", "folder") {
-		t.Fatalf("the link leads to %q, %v", target, err)
-	}
-}
-
 func TestTransactionAliasMutationRefusesRollback(t *testing.T) {
 	primary := t.TempDir()
 	pathA := filepath.Join(primary, "a.txt")

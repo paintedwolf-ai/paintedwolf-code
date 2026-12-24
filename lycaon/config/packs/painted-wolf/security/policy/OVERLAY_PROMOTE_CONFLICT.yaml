@@ -3,16 +3,16 @@ id: OVERLAY_PROMOTE_CONFLICT
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.conflict_count, paintedwolf.next_steps, paintedwolf.overlap_overlay_ids, paintedwolf.overlay_id, paintedwolf.paths, paintedwolf.paths_omitted, paintedwolf.rejection_code, paintedwolf.spill_path, paintedwolf.worker]
+requires_facts: [paintedwolf.conflict_count, paintedwolf.next_steps, paintedwolf.overlap_overlay_ids, paintedwolf.overlay_id, paintedwolf.paths, paintedwolf.paths_omitted, paintedwolf.rejection_code, paintedwolf.shared_file_paths, paintedwolf.spill_path, paintedwolf.worker]
 when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_CONFLICT"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
-message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} cannot land: {{ paintedwolf.conflict_count }} path(s) have unresolved three-way hunks{% if paintedwolf.paths %} on {{ paintedwolf.paths }}{% if paintedwolf.paths_omitted %} and {{ paintedwolf.paths_omitted }} more{% endif %}{% else %}{% if paintedwolf.paths_omitted %} ({{ paintedwolf.paths_omitted }} omitted from inline list){% endif %}{% endif %}'
+message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} cannot land: {{ paintedwolf.conflict_count }} path(s) have unresolved conflicts{% if paintedwolf.paths %} on {{ paintedwolf.paths }}{% if paintedwolf.paths_omitted %} and {{ paintedwolf.paths_omitted }} more{% endif %}{% else %}{% if paintedwolf.paths_omitted %} ({{ paintedwolf.paths_omitted }} omitted from inline list){% endif %}{% endif %}'
 what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has {{ paintedwolf.conflict_count }} unresolved path conflict(s){% if paintedwolf.paths %}: {{ paintedwolf.paths }}{% if paintedwolf.paths_omitted %} and {{ paintedwolf.paths_omitted }} more{% endif %}{% else %}{% if paintedwolf.paths_omitted %} ({{ paintedwolf.paths_omitted }} omitted from inline list){% endif %}{% endif %}.{% if paintedwolf.spill_path %} Complete assessment is retained at {{ paintedwolf.spill_path }}.{% endif %}'
-cause: '{% if paintedwolf.overlap_overlay_ids %}Pending sibling results {{ paintedwolf.overlap_overlay_ids }} also touch these paths. {% endif %}The current merge assessment requires explicit reconciliation.'
+cause: '{% if paintedwolf.overlap_overlay_ids %}Pending sibling results {{ paintedwolf.overlap_overlay_ids }} also touch these paths. {% endif %}{% if paintedwolf.shared_file_paths %}A linked folder makes each of {{ paintedwolf.shared_file_paths }} the same place in the project as another changed path, and the result changes them differently. {% endif %}The current merge assessment requires explicit reconciliation.'
 why: Blind overwrite would destroy reconciled primary work — inspect hunks and reconcile
-fix: '{{ paintedwolf.next_steps }} Inspect the actual hunks and preserve intended primary and branch changes; choose only a resolution supported by the current preview. A conflict tier guides inspection but does not establish that a full-file overwrite is correct. Resolve sibling ordering on shared paths before promotion.'
+fix: '{{ paintedwolf.next_steps }} {% if paintedwolf.shared_file_paths %}Where paths are the same place, land the change of one path and drop the others. {% endif %}Inspect the actual hunks and preserve intended primary and branch changes; choose only a resolution supported by the current preview. A conflict tier guides inspection but does not establish that a full-file overwrite is correct. Resolve sibling ordering on shared paths before promotion.'
 instead: Reconcile current conflict paths explicitly and preserve already accepted work
 x-paintedwolf-scenarios:
   - id: default
@@ -31,6 +31,17 @@ x-paintedwolf-scenarios:
         - result-sibling
       paths:
         - shared.go
+  - id: shared_file
+    vars:
+      conflict_count: 2
+      overlay_id: result-conflict
+      worker: parser-fix
+      shared_file_paths:
+        - internal/auth/login.go
+        - legacy/auth/login.go
+      paths:
+        - internal/auth/login.go
+        - legacy/auth/login.go
   - id: paths_omitted
     vars:
       conflict_count: 100

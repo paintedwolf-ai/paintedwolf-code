@@ -71,6 +71,9 @@ type Transaction struct {
 	locations     map[string]string
 	keepOriginals bool
 	closed        bool
+
+	// links are the targets that were links. A name beneath one exists only once the link is replaced.
+	links map[layeredfs.QualifiedPath]bool
 }
 
 // transactionJournal is the durable fact a restart acts on, including the absolute roots it needs.
@@ -163,14 +166,18 @@ func newTransaction(cfg TransactionConfig, journal transactionJournal) *Transact
 	for id, root := range journal.Roots {
 		roots[id] = root.Path
 	}
+	links := map[layeredfs.QualifiedPath]bool{}
 	for i, target := range journal.Targets {
 		index[target.Path] = i
+		if target.Before.Kind == layeredfs.EntrySymlink {
+			links[target.Path] = true
+		}
 	}
 	targets := &promotionTargets{roots: roots, ops: &SourceOps{}}
 	targets.holdRoots()
 	return &Transaction{
 		cfg: cfg, dir: cfg.Dir, journal: journal, index: index, targets: targets,
-		origins: map[string]layeredfs.QualifiedPath{}, slots: map[string]string{}, locations: map[string]string{},
+		origins: map[string]layeredfs.QualifiedPath{}, slots: map[string]string{}, locations: map[string]string{}, links: links,
 	}
 }
 
@@ -238,7 +245,10 @@ func (txn *Transaction) applyChanges(ctx context.Context, roots map[string]strin
 	if err := txn.addRoots(roots); err != nil {
 		return err
 	}
-	changes = txn.canonicalChanges(changes)
+	changes, err := txn.canonicalChanges(changes)
+	if err != nil {
+		return err
+	}
 	if err := txn.addTargets(changes); err != nil {
 		return err
 	}
@@ -459,38 +469,17 @@ func mergeRoots(current, added map[string]string) map[string]string {
 	return out
 }
 
-// canonicalChanges names each target by the first root ID this transaction saw for its location,
-// whatever alias a later stage uses, so a file reached under two IDs has one before-image.
-func (txn *Transaction) canonicalChanges(changes []PlannedChange) []PlannedChange {
-	canonical := map[string]string{}
-	resolvedByRaw := make(map[string]string, len(txn.targets.roots))
-	for _, id := range slices.Sorted(maps.Keys(txn.targets.roots)) {
-		raw := txn.targets.roots[id]
-		location, ok := resolvedByRaw[raw]
-		if !ok {
-			location = raw
-			if resolved, err := filepath.EvalSymlinks(raw); err == nil {
-				location = resolved
-			}
-			resolvedByRaw[raw] = location
-		}
-		if _, seen := txn.locations[location]; !seen {
-			txn.locations[location] = id
-		}
-		canonical[id] = txn.locations[location]
-	}
-	out := slices.Clone(changes)
-	for i := range out {
-		if id, known := canonical[out[i].Path.RootID]; known {
-			out[i].Path.RootID = id
-		}
-		if source := out[i].HardLinkSource; source != nil {
-			named := *source
-			if id, known := canonical[named.RootID]; known {
-				named.RootID = id
-			}
-			out[i].HardLinkSource = &named
+// canonicalChanges gives each target one name, whatever root ID or linked folder a change reaches it
+// by, so a file has one before-image. Two different changes to one target are refused.
+func (txn *Transaction) canonicalChanges(changes []PlannedChange) ([]PlannedChange, error) {
+	plan := newTargetPlan(txn.targets, txn.locations)
+	for _, change := range changes {
+		if err := plan.place(change); err != nil {
+			return nil, err
 		}
 	}
-	return out
+	if shared := plan.sharedTargets(); len(shared) > 0 {
+		return nil, fmt.Errorf("%w: %s and %s", ErrSharedTarget, pathKey(shared[0].First), pathKey(shared[0].Second))
+	}
+	return plan.changes(), nil
 }

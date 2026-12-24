@@ -21,18 +21,13 @@ func (txn *Transaction) retainTargetInode(
 	idx int,
 	after map[layeredfs.QualifiedPath]targetImage,
 ) (string, error) {
-	root, err := txn.targets.openTargetRoot(path.RootID)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = root.Close() }()
-	source, err := root.linkLocation(path.Rel)
-	if err != nil {
-		return "", err
+	rootDir := txn.targets.roots[path.RootID]
+	if rootDir == "" {
+		return "", layeredfs.ErrInvalidRoot
 	}
 	slot := targetSlot(idx)
-	err = txn.cfg.RetainLink(fseffect.HardLinkRequest{
-		Source:   source,
+	err := txn.cfg.RetainLink(fseffect.HardLinkRequest{
+		Source:   fseffect.Location{Root: rootDir, Rel: path.Rel},
 		Location: fseffect.Location{Root: txn.dir, Rel: filepath.Join("retained", slot)},
 		DirMode:  0o700,
 		Replace:  true,
@@ -200,10 +195,6 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 		if err := txn.targets.ensureTargetParents(root, target.Path); err != nil {
 			return err
 		}
-		location, err := root.linkLocation(target.Path.Rel)
-		if err != nil {
-			return err
-		}
 		if before.RetainedSlot != "" {
 			retained, rErr := txn.captureRetainedTarget(before.RetainedSlot)
 			if rErr != nil {
@@ -214,7 +205,7 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 			}
 			if err := fseffect.HardLink(fseffect.HardLinkRequest{
 				Source:   fseffect.Location{Root: txn.retainedDir(), Rel: before.RetainedSlot},
-				Location: location,
+				Location: fseffect.Location{Root: rootDir, Rel: target.Path.Rel},
 				Replace:  true,
 			}); err != nil {
 				return err
@@ -227,7 +218,7 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 			} else if peerRel != "" {
 				if err := fseffect.HardLink(fseffect.HardLinkRequest{
 					Source:   fseffect.Location{Root: rootDir, Rel: peerRel},
-					Location: location,
+					Location: fseffect.Location{Root: rootDir, Rel: target.Path.Rel},
 					Replace:  true,
 				}); err != nil {
 					return err
@@ -269,6 +260,7 @@ func (txn *Transaction) restoreHardLinks(targets []targetUndo) error {
 		if sameTarget(current, target.Before) && txn.targetMatchesBeforeInode(target, current) {
 			continue
 		}
+		rootDir := txn.targets.roots[target.Path.RootID]
 		root, err := txn.targets.openTargetRoot(target.Path.RootID)
 		if err != nil {
 			return err
@@ -277,16 +269,8 @@ func (txn *Transaction) restoreHardLinks(targets []targetUndo) error {
 			if err := txn.targets.ensureTargetParents(root, target.Path); err != nil {
 				return err
 			}
-			location, err := root.linkLocation(target.Path.Rel)
-			if err != nil {
-				return err
-			}
-			var srcLoc fseffect.Location
-			if target.Before.RetainedSlot == "" {
-				if srcLoc, err = root.linkLocation(source.Rel); err != nil {
-					return err
-				}
-			} else {
+			srcLoc := fseffect.Location{Root: rootDir, Rel: source.Rel}
+			if target.Before.RetainedSlot != "" {
 				retained, rErr := txn.captureRetainedTarget(target.Before.RetainedSlot)
 				if rErr != nil {
 					return fmt.Errorf("checkpoint: missing retained inode slot %s for %s: %w", target.Before.RetainedSlot, pathKey(target.Path), rErr)
@@ -298,7 +282,7 @@ func (txn *Transaction) restoreHardLinks(targets []targetUndo) error {
 			}
 			if err := fseffect.HardLink(fseffect.HardLinkRequest{
 				Source:   srcLoc,
-				Location: location,
+				Location: fseffect.Location{Root: rootDir, Rel: target.Path.Rel},
 				Replace:  true,
 			}); err != nil {
 				return err
