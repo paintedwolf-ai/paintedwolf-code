@@ -18,9 +18,7 @@ Prefer the highest-level capability that expresses the action: a domain tool, th
 
 ### Native catalog
 
-`native-tools.yaml` is the complete source for each tool's identity, schema, subsystem owner, lifecycle, batch policy, evidence kind and profile membership. Extensions, MCP providers and project configuration change the effective catalog, so this page keeps no roster; discovery, surfaces and training exports all read the one roster. Registration fails unless metadata, schema, contract and handler close over one name.
-
-A tool name is agent-public vocabulary ([Compatibility](compatibility.md#agent-public-vocabulary)): a name is never reused for different behavior.
+`native-tools.yaml` is the complete source for each tool's identity, schema, subsystem owner, lifecycle, batch policy, evidence kind and profile membership. Extensions, MCP providers and project configuration change the effective catalog; discovery, surfaces and training exports read that one roster. Registration fails unless metadata, schema, contract and handler close over one name.
 
 ## Path addressing
 
@@ -83,15 +81,13 @@ Each call leaves a durable, screened receipt (reads, changes, conflicts, refusal
 
 Dispatch selects one definition, freezes it with the arguments, and opens a receipt before any check. An admitted call crosses one [subsystem-owner boundary](architecture.md#subsystem-owners) and settles once: completed, rejected, failed, or interrupted. An unoffered name opens no receipt; once selected, every path settles it.
 
-The result commits in one order. Evidence is recorded from the whole redacted text. The row is then built with its handle, tags and settled receipt, measured once as the model will read it, and shortened or refused if it is over the session's limit. Receipt and row are stored in one transaction, so a crash leaves either a running receipt, which recovery closes and answers, or both.
+A result is stored exactly as the model reads it, shortened or refused when it is over the session's limit. Its evidence holds the whole redacted text and is recorded first; row and settled receipt follow in one transaction. A crash leaves both, or a running receipt that recovery closes and answers.
 
 If the ledger refuses settlement, the receipt fails with `INVOCATION_SETTLEMENT_REFUSED`, remaining calls settle as not run, and the turn ends with `host_fault`.
 
-Result prose is presentation; outcomes, codes, handles, verdicts, and evidence ride typed fields. Den builds action cards from typed facts (`tool-presentation.yaml`).
-
 ## Surfaces and turn plan
 
-A profile declares what an agent role may request: tools, filesystem scope, `command_effects` (`read_only`, `mutation`, `external_exec`, `network_egress`) and budgets. Coordinator surfaces and session posture narrow it further. The profile answers what may be requested; the effect boundary still decides each effect.
+A profile declares what an agent role may request: tools, filesystem scope, `command_effects` (`read_only`, `mutation`, `external_exec`, `network_egress`) and budgets. Coordinator surfaces and session posture narrow it further.
 
 Each model call compiles one typed tool plan from the surface, profile, attached folders, live resources, activations and MCP definitions. The provider's schemas, invocation reachability and `request_tools` all read that plan. A surface's `floor` is offered on every call; `loadable` tools join when the turn decision predicts them, `request_tools` asks for them or the chat used them. A call to a tool not offered receives `TOOL_NOT_OFFERED` without running, so the model can load it. A surface that fails to compile is closed, never unrestricted.
 
@@ -154,8 +150,8 @@ Secret tools return references, never values, and in a program each managed secr
 ## Invariants
 
 - Every dimension is bounded, and truncation is stated.
-- The host decides from typed facts, never from output prose.
-- A name, code or vocabulary term keeps its meaning; nothing is silently reused.
+- Outcomes, codes, handles, verdicts and evidence ride typed fields; the host decides from them, never from output prose.
+- A name, code or [vocabulary term](compatibility.md#agent-public-vocabulary) keeps its meaning; nothing is reused.
 
 ## Adding a tool
 
@@ -173,6 +169,6 @@ Every bounded capability shares one envelope in [`internal/tools/safecmd`](../ly
 
 - Choose `projectpaths.ResolveRead`, `ResolveWrite` or `ResolveGitStage` by the effect on the source. Mutations go through the write door after review; never hold a destination lock while awaiting a person.
 - Caps are shipping constants. Change one as a deliberate product decision, never to make a call fit.
-- Return a machine code with typed data, and add `policy/<CODE>.yaml` for each. The host never infers a code from prose; an MCP error's declared `code` becomes `mcp_error_code`, and an undeclared one gets the generic contract.
+- Return a machine code with typed data, and add `policy/<CODE>.yaml` for each. An MCP error's declared `code` becomes `mcp_error_code`, and an undeclared one gets the generic contract.
 - Metadata is catalog data: the schema, the `native-tools.yaml` entry, command forms in `command-language-v1/`, profile and surface membership, and presentation. Run `./task codegen:native-tool-contracts` and its drift check.
 - The host never redirects a program to a structured tool.
