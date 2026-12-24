@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -35,7 +36,7 @@ func TestNetworkReadsReportTheirRemotes(t *testing.T) {
 		t.Fatalf("local transfer reported as a network read: %+v", got)
 	}
 
-	if paths := mergedPaths("/work/repo", []string{"src/a.go", " ", "README.md"}); !slices.Equal(paths, []string{filepath.Join("/work/repo", "src", "a.go"), filepath.Join("/work/repo", "README.md")}) {
+	if paths := placedPaths("/work/repo", git.OperationResult{Attempted: true, Paths: []string{"src/a.go", " ", "README.md"}}); !slices.Equal(paths, []string{filepath.Join("/work/repo", "src", "a.go"), filepath.Join("/work/repo", "README.md")}) {
 		t.Fatalf("merged paths = %v", paths)
 	}
 }
@@ -62,12 +63,13 @@ func TestGitCommandsReportTheirObjectStore(t *testing.T) {
 		t.Fatalf("read flows = %+v, want the object store", flows)
 	}
 	merge := Prepared{command: &command{spec: toolcontract.CommandSpecification{Name: "git merge"}}}
-	reportObjectFlow(ctx, merge, []string{"src/a.go"})
+	reportObjectFlow(ctx, merge, git.OperationResult{Paths: []string{"src/refused.go"}})
+	reportObjectFlow(ctx, merge, git.OperationResult{Attempted: true, Paths: []string{"src/a.go"}})
 	if len(flows) != 2 || !slices.Equal(flows[1].Files, []string{filepath.Join(root, "src", "a.go")}) {
 		t.Fatalf("merge flows = %+v", flows)
 	}
 	add := Prepared{command: &command{spec: toolcontract.CommandSpecification{Name: "git add"}}}
-	reportObjectFlow(ctx, add, []string{"src/b.go"})
+	reportObjectFlow(ctx, add, git.OperationResult{Attempted: true, Paths: []string{"src/b.go"}})
 	if len(flows) != 2 {
 		t.Fatalf("git add reported derived files: %+v", flows)
 	}

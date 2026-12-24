@@ -121,9 +121,10 @@ func TestGitManagerDiffStagedAndRestore(t *testing.T) {
 	}
 
 	testutil.FailErr(t, "modify worktree", os.WriteFile(path, []byte("v3\n"), 0o644))
-	testutil.FailErr(t, "Restore", mgr.Restore(ctx, dir, GitRestoreOpts{
+	_, err = mgr.Restore(ctx, dir, GitRestoreOpts{
 		Paths: []string{"file.txt"}, Source: "HEAD", Staged: true, Worktree: true,
-	}))
+	})
+	testutil.FailErr(t, "Restore", err)
 	data, err := os.ReadFile(path)
 	testutil.FailErr(t, "read restored", err)
 	if string(data) != "v1\n" {
@@ -152,7 +153,8 @@ func TestGitManagerRestoreDefaultsToWorktreeFromIndex(t *testing.T) {
 	testutil.FailErr(t, "write worktree version", os.WriteFile(path, []byte("v3\n"), 0o644))
 
 	mgr := NewManager()
-	testutil.FailErr(t, "restore worktree", mgr.Restore(ctx, dir, GitRestoreOpts{Paths: []string{"file.txt"}}))
+	_, err := mgr.Restore(ctx, dir, GitRestoreOpts{Paths: []string{"file.txt"}})
+	testutil.FailErr(t, "restore worktree", err)
 	data, err := os.ReadFile(path)
 	testutil.FailErr(t, "read worktree restore", err)
 	if string(data) != "v2\n" {

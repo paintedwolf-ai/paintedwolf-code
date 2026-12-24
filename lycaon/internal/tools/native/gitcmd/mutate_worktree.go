@@ -42,6 +42,7 @@ func runStash(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 		}
 		dropped, dropErr := mut.Operate(ctx, tc, git.OperationRequest{Kind: "stash", Action: "drop", Ref: id})
 		if dropErr != nil {
+			reportObjectFlow(ctx, p, applied)
 			return settleGitError(dropErr, stderr, toolcontract.EffectCompleted)
 		}
 		if !quiet && strings.TrimSpace(dropped.Diagnostics) == "" {
