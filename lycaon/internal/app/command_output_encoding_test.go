@@ -191,7 +191,8 @@ func TestAFileShownByACommandCanBeEdited(t *testing.T) {
 						f.personReplaces(t, "a.txt", "two", "TWO")
 						text = strings.Replace(text, "two", "TWO", 1)
 					}
-					shown, revision := []byte(text), toolcontract.ExecutionRevision{}
+					shown := []byte(text)
+					var revision toolcontract.ExecutionRevision
 					if encoding == textfile.UTF16LEBOM || encoding == textfile.UTF16BEBOM {
 						source, err := f.revisions.CaptureSource(t.Context(), f.tctx, "a.txt")
 						testutil.FailErr(t, "show the text", err)
