@@ -1367,6 +1367,7 @@
         "review_required",
         "review_denied",
         "admission",
+        "incomplete_selection",
         "execution",
         "uncertain",
         "unreadable",
@@ -1401,7 +1402,8 @@
           "missing",
           "stale",
           "review_denied",
-          "admission"
+          "admission",
+          "incomplete_selection"
         ],
         "state_unverified": [
           "recovery",
@@ -1418,6 +1420,7 @@
           "review_required",
           "review_denied",
           "admission",
+          "incomplete_selection",
           "execution",
           "busy",
           "source_changed",
