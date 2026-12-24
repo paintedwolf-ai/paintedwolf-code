@@ -366,7 +366,7 @@ func (e *PromotionEngine) cleanup(ctx context.Context, promotion *Promotion) (*P
 	if err := e.removePromotedDraft(ctx, promotion); err != nil {
 		return nil, err
 	}
-	if err := removeReservation(promotion.ReservationPath); err != nil {
+	if err := removeEmptyFolder(promotion.ReservationPath); err != nil {
 		return nil, err
 	}
 	p.Promotion = nil
@@ -404,6 +404,13 @@ func (e *PromotionEngine) removePromotedDraft(ctx context.Context, promotion *Pr
 		}
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return ErrPromotionDraftChanged
+		}
+		// An empty folder holds nothing to keep, whoever put it there.
+		if empty, err := dirIsEmpty(promotion.SourcePath); err == nil && empty {
+			if err := removeEmptyFolder(promotion.SourcePath); err != nil {
+				return fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
+			}
+			return nil
 		}
 		identityBefore, err := fspath.EntryIdentity(promotion.SourcePath)
 		if err != nil {
@@ -635,7 +642,8 @@ func verifyUninstalled(ctx context.Context, promotion *Promotion) error {
 	return nil
 }
 
-func removeReservation(path string) error {
+// removeEmptyFolder removes a folder that holds nothing but Finder's own file.
+func removeEmptyFolder(path string) error {
 	entries, err := os.ReadDir(path)
 	if os.IsNotExist(err) {
 		return nil
@@ -645,7 +653,7 @@ func removeReservation(path string) error {
 	}
 	for _, entry := range entries {
 		if entry.Name() != ".DS_Store" {
-			return fmt.Errorf("%w: promotion reservation", ErrPromotionDestinationNotEmpty)
+			return fmt.Errorf("%w: %s", ErrPromotionDestinationNotEmpty, path)
 		}
 		if err := os.Remove(filepath.Join(path, entry.Name())); err != nil {
 			return err

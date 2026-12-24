@@ -375,6 +375,7 @@ const PROMOTION_STOPS = {
   cleanup_failed: true,
   removal_conflict: true,
   step_failed: true,
+  store_failed: true,
 } as const satisfies Record<NonNullable<NonNullable<CachedProject["promotion"]>["recovery_code"]>, true>;
 
 function parseChat(value: unknown): DenChatPrefs | undefined {

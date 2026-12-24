@@ -82,6 +82,8 @@ const (
 	PromotionRecoveryCleanupFailed       PromotionRecoveryCode = "cleanup_failed"
 	PromotionRecoveryRemovalConflict     PromotionRecoveryCode = "removal_conflict"
 	PromotionRecoveryStepFailed          PromotionRecoveryCode = "step_failed"
+	// PromotionRecoveryStoreFailed is reported while this engine runs and never stored.
+	PromotionRecoveryStoreFailed PromotionRecoveryCode = "store_failed"
 )
 
 // Promotion is a restart-safe draft-to-folder transition intent.
@@ -175,6 +177,7 @@ type Registry interface {
 	AdvancePromotion(ctx context.Context, projectID string, from, to PromotionPhase, sourceSHA256, manifestSHA256 string, recoveryCode PromotionRecoveryCode) (*Promotion, error)
 	RecordPromotionDraftIdentity(ctx context.Context, projectID, identity string) error
 	MarkPromotionDraftMoved(ctx context.Context, projectID string) error
+	SetPromotionInterrupted(projectID string, interrupted bool)
 	CommitPromotion(ctx context.Context, projectID string) (*Project, error)
 	DeletePromotion(ctx context.Context, projectID string) error
 	CancelPromotion(ctx context.Context, projectID string) (*Project, error)

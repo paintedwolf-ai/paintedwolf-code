@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -259,5 +260,148 @@ func TestProjectReportsFilesAtItsOldDraftPlaceWhileTheyAreThere(t *testing.T) {
 	testutil.FailErr(t, "remove folder", os.RemoveAll(old))
 	if got := readProject(t, srv, p.ID).LeftoverDraftPath; got != "" {
 		t.Fatalf("leftover draft path = %q after the folder went", got)
+	}
+}
+
+// writeHookRegistry calls before ahead of every durable promotion write; an
+// error it returns is that write's failure.
+type writeHookRegistry struct {
+	project.Registry
+	before func(write string) error
+}
+
+func (r writeHookRegistry) AdvancePromotion(ctx context.Context, id string, from, to project.PromotionPhase, source, manifest string, code project.PromotionRecoveryCode) (*project.Promotion, error) {
+	if err := r.before(string(to)); err != nil {
+		return nil, err
+	}
+	return r.Registry.AdvancePromotion(ctx, id, from, to, source, manifest, code)
+}
+
+func (r writeHookRegistry) CommitPromotion(ctx context.Context, id string) (*project.Project, error) {
+	if err := r.before(string(project.PromotionCommitted)); err != nil {
+		return nil, err
+	}
+	return r.Registry.CommitPromotion(ctx, id)
+}
+
+func (r writeHookRegistry) RecordPromotionDraftIdentity(ctx context.Context, id, identity string) error {
+	if err := r.before("draft identity"); err != nil {
+		return err
+	}
+	return r.Registry.RecordPromotionDraftIdentity(ctx, id, identity)
+}
+
+func (r writeHookRegistry) MarkPromotionDraftMoved(ctx context.Context, id string) error {
+	if err := r.before("draft moved"); err != nil {
+		return err
+	}
+	return r.Registry.MarkPromotionDraftMoved(ctx, id)
+}
+
+func (r writeHookRegistry) DeletePromotion(ctx context.Context, id string) error {
+	if err := r.before("intent deleted"); err != nil {
+		return err
+	}
+	return r.Registry.DeletePromotion(ctx, id)
+}
+
+var promotionWriteNames = []string{"staged", "installed", "committed", "draft identity", "draft moved", "intent deleted"}
+
+func requestPromotion(ctx context.Context, srv *hostapi.Server, projectID, destination string) int {
+	req := contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+projectID+"/promotion",
+		strings.NewReader(`{"root_path":"`+destination+`"}`)).WithContext(ctx)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	return w.Code
+}
+
+func TestSaveOutlivesTheWindowThatAskedForIt(t *testing.T) {
+	for _, write := range promotionWriteNames {
+		t.Run(write, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			srv, reg := contractfixture.NewProjectOverlayTestServer(t)
+			p, err := reg.Create(t.Context(), project.CreateParams{Draft: true})
+			testutil.FailErr(t, "create draft", err)
+			testutil.FailErr(t, "write draft", os.WriteFile(filepath.Join(p.Roots[0].Path, "idea.txt"), []byte("idea"), 0o600))
+			window, reload := context.WithCancel(t.Context())
+			defer reload()
+			reached := false
+			srv.Admin.Project.Promotion.Registry = writeHookRegistry{Registry: reg, before: func(at string) error {
+				if at == write {
+					reached = true
+					reload()
+				}
+				return nil
+			}}
+			requestPromotion(window, srv, p.ID, t.TempDir())
+			if got := readProject(t, srv, p.ID); !reached || got.IsDraft || got.Promotion != nil {
+				t.Fatalf("project after the reload (write reached: %t) = %#v", reached, got.Promotion)
+			}
+		})
+	}
+}
+
+// A project whose save ended says so and can go on, whichever write failed.
+func TestSaveThatEndedOnAStoreFailureCanBeRetriedOrCanceled(t *testing.T) {
+	for _, write := range promotionWriteNames {
+		for _, cancel := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/cancel=%t", write, cancel), func(t *testing.T) {
+				t.Setenv("HOME", t.TempDir())
+				srv, reg := contractfixture.NewProjectOverlayTestServer(t)
+				p, err := reg.Create(t.Context(), project.CreateParams{Draft: true})
+				testutil.FailErr(t, "create draft", err)
+				testutil.FailErr(t, "write draft", os.WriteFile(filepath.Join(p.Roots[0].Path, "idea.txt"), []byte("idea"), 0o600))
+				fail := true
+				srv.Admin.Project.Promotion.Registry = writeHookRegistry{Registry: reg, before: func(at string) error {
+					if fail && at == write {
+						return sql.ErrConnDone
+					}
+					return nil
+				}}
+				destination := t.TempDir()
+				if code := requestPromotion(t.Context(), srv, p.ID, destination); code != http.StatusInternalServerError {
+					t.Fatalf("save status = %d want the store failure", code)
+				}
+				got := readProject(t, srv, p.ID)
+				if got.Promotion == nil || got.Promotion.RecoveryCode != "store_failed" {
+					t.Fatalf("project after the failure = %#v want store_failed", got.Promotion)
+				}
+				renamed, err := reg.Patch(t.Context(), p.ID, project.PatchParams{Name: new("Renamed")})
+				testutil.FailErr(t, "rename the project", err)
+				if renamed.Promotion.RecoveryCode != "store_failed" {
+					t.Fatalf("an unrelated change reports %q", renamed.Promotion.RecoveryCode)
+				}
+				listed, err := reg.List(t.Context())
+				testutil.FailErr(t, "list projects", err)
+				if len(listed) != 1 || listed[0].Promotion.RecoveryCode != "store_failed" {
+					t.Fatalf("listed projects = %#v", listed)
+				}
+				fail = false
+				if !cancel {
+					if code := requestPromotion(t.Context(), srv, p.ID, destination); code != http.StatusCreated {
+						t.Fatalf("retry status = %d", code)
+					}
+					if got := readProject(t, srv, p.ID); got.IsDraft || got.Promotion != nil {
+						t.Fatalf("project after the retry = %#v", got.Promotion)
+					}
+					return
+				}
+				w := httptest.NewRecorder()
+				srv.ServeHTTP(w, contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/"+p.ID+"/promotion", nil))
+				got = readProject(t, srv, p.ID)
+				if committed := got.Promotion != nil; committed == got.IsDraft || (w.Code == http.StatusNoContent) == committed {
+					t.Fatalf("cancel status = %d, project = %#v", w.Code, got.Promotion)
+				}
+				if !got.IsDraft {
+					return
+				}
+				_, err = srv.Admin.Project.Promotion.PromotionEngine().Create(t.Context(), p.ID, destination, false)
+				testutil.FailErr(t, "queue another save", err)
+				if got := readProject(t, srv, p.ID); got.Promotion.RecoveryCode != "" {
+					t.Fatalf("a new save starts as %q", got.Promotion.RecoveryCode)
+				}
+			})
+		}
 	}
 }

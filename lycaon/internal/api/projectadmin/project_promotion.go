@@ -24,12 +24,14 @@ func (s *Promotion) HandleCancelProjectPromotion(w http.ResponseWriter, r *http.
 		return
 	}
 	defer release()
-	p, err := s.PromotionEngine().Cancel(r.Context(), id)
+	// A cancellation belongs to the project and outlives the window that asked for it.
+	ctx := context.WithoutCancel(r.Context())
+	p, err := s.PromotionEngine().Cancel(ctx, id)
 	if err != nil {
 		s.responses.ProjectRegistryError(w, r, err)
 		return
 	}
-	s.Projects.publishProjectLifecycleEvent(r.Context(), wire.ProjectEventUpdated, p)
+	s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, p)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -47,7 +49,7 @@ func (s *Promotion) TryRunPromotion(ctx context.Context, projectID string) {
 		return
 	}
 	quiescent, err := s.Sessions.ProjectControl.ProjectPromoteQuiescent(ctx, projectID)
-	if err != nil || !quiescent {
+	if err == nil && !quiescent {
 		return
 	}
 	promoted, execErr := s.executeDraftPromote(ctx, projectID, p.Promotion.DestinationPath, p.Promotion.InitGit)
@@ -70,11 +72,18 @@ func logStoppedPromotion(ctx context.Context, projectID string, err error) {
 	slog.WarnContext(ctx, "project promotion deferred", "project_id", projectID, "err", err)
 }
 
-func (s *Promotion) executeDraftPromote(ctx context.Context, id, destPath string, initGit bool) (*project.Project, error) {
+// executeDraftPromote runs the promotion of a quiescent project. An error that
+// left no recovery code of its own marks the promotion interrupted.
+func (s *Promotion) executeDraftPromote(ctx context.Context, id, destPath string, initGit bool) (_ *project.Project, err error) {
 	if gateErr := s.MutationGate.BeginMutation(id); gateErr != nil {
 		return nil, gateErr
 	}
 	defer s.MutationGate.EndMutation(id)
+	s.Registry.SetPromotionInterrupted(id, false)
+	defer func() {
+		_, confined := project.ClassifyPromotionRecoveryError(err)
+		s.Registry.SetPromotionInterrupted(id, err != nil && !confined)
+	}()
 	quiescent, err := s.Sessions.ProjectControl.ProjectPromoteQuiescent(ctx, id)
 	if err != nil {
 		return nil, err

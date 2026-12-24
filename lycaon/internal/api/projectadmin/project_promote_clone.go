@@ -1,6 +1,7 @@
 package projectadmin
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"path/filepath"
@@ -44,9 +45,10 @@ func (s *Promotion) HandlePromoteProject(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	engine := s.PromotionEngine()
+	// The save belongs to the project and outlives the window that asked for it.
+	ctx := context.WithoutCancel(r.Context())
 	if before.Promotion == nil {
-		if _, err := engine.Create(r.Context(), id, req.RootPath, req.InitGit); err != nil {
+		if _, err := s.PromotionEngine().Create(ctx, id, req.RootPath, req.InitGit); err != nil {
 			if errors.Is(err, project.ErrPromotionDestinationNotEmpty) {
 				s.responses.Fail(w, wire.ApiErrorCodeFolderNotEmpty, "the folder must be empty — choose an empty folder or create a new one")
 				return
@@ -55,40 +57,29 @@ func (s *Promotion) HandlePromoteProject(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
-	queued, err := s.Registry.Get(r.Context(), id)
-	if err != nil {
-		s.responses.ProjectRegistryError(w, r, err)
+
+	p, promoteErr := s.executeDraftPromote(ctx, id, req.RootPath, req.InitGit)
+	if promoteErr == nil {
+		s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, p)
+		httpio.WriteJSON(w, http.StatusCreated, project.ToAPI(p))
 		return
 	}
-
-	quiescent, quiescentErr := s.Sessions.ProjectControl.ProjectPromoteQuiescent(r.Context(), id)
-	if quiescentErr != nil {
-		s.responses.InternalError(w, r, quiescentErr)
-		return
+	current, err := s.Registry.Get(ctx, id)
+	if err == nil {
+		s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, current)
 	}
-
-	if !quiescent {
-		s.Projects.publishProjectLifecycleEvent(r.Context(), wire.ProjectEventUpdated, queued)
-		httpio.WriteJSON(w, http.StatusAccepted, project.ToAPI(queued))
-		return
-	}
-
-	p, promoteErr := s.executeDraftPromote(r.Context(), id, req.RootPath, req.InitGit)
-	if promoteErr != nil {
-		if errors.Is(promoteErr, project.ErrPromotionDestinationNotEmpty) {
-			s.responses.Fail(w, wire.ApiErrorCodeFolderNotEmpty, "the folder must be empty — choose an empty folder or create a new one")
+	switch {
+	case errors.Is(promoteErr, project.ErrPromotionDestinationNotEmpty):
+		s.responses.Fail(w, wire.ApiErrorCodeFolderNotEmpty, "the folder must be empty — choose an empty folder or create a new one")
+	case errors.Is(promoteErr, project.ErrMutationInProgress) || errors.Is(promoteErr, project.ErrProjectBusy):
+		if err != nil {
+			s.responses.ProjectRegistryError(w, r, err)
 			return
 		}
-		if errors.Is(promoteErr, project.ErrMutationInProgress) || errors.Is(promoteErr, project.ErrProjectBusy) {
-			s.Projects.publishProjectLifecycleEvent(r.Context(), wire.ProjectEventUpdated, queued)
-			httpio.WriteJSON(w, http.StatusAccepted, project.ToAPI(queued))
-			return
-		}
+		httpio.WriteJSON(w, http.StatusAccepted, project.ToAPI(current))
+	default:
 		s.responses.ProjectRegistryError(w, r, promoteErr)
-		return
 	}
-	s.Projects.publishProjectLifecycleEvent(r.Context(), wire.ProjectEventUpdated, p)
-	httpio.WriteJSON(w, http.StatusCreated, project.ToAPI(p))
 }
 
 // HandleCloneProject clones a remote into a new folder under parent_dir and opens

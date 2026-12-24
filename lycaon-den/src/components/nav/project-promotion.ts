@@ -9,6 +9,7 @@ const PROMOTION_STOP_COPY = {
   cleanup_failed: "The old draft folder could not be removed.",
   removal_conflict: "Another item is in the way of removing the old draft folder.",
   step_failed: "The save could not be finished.",
+  store_failed: "The project's records could not be updated.",
 } as const satisfies Record<PromotionStop, string>;
 
 export const PROMOTION_COPY = {
