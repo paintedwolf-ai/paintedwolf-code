@@ -5955,6 +5955,14 @@ type KeepWatchResponse struct {
 	Receipt       AgentWatchReceipt `json:"receipt"`
 }
 
+// KeptSourceFile
+type KeptSourceFile struct {
+	// Absolute path of the kept file.
+	Path string `json:"path"`
+	// Absolute path of the file it is a version of.
+	TargetPath string `json:"target_path"`
+}
+
 // LLMCallEvent
 type LLMCallEvent struct {
 	CallID string `json:"call_id"`
@@ -11731,6 +11739,8 @@ type SourceWorkspace struct {
 	OutsideRootID string `json:"outside_root_id"`
 	// The ledger's pass over the tree. Outside edits to tracked files reach history by path before it completes; untracked files enter history when the pass, or an open command window, admits them.
 	Inventory SourceInventoryState `json:"inventory"`
+	// Versions of the project's files that another program saved while the host replaced them, and that the host could not put back because a newer file has the name. Omitted when there are none.
+	KeptFiles []KeptSourceFile `json:"kept_files,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.

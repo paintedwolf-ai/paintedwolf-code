@@ -15271,6 +15271,12 @@ export interface components {
             /** Format: date-time */
             completed_at?: string;
         };
+        KeptSourceFile: {
+            /** @description Absolute path of the kept file. */
+            path: string;
+            /** @description Absolute path of the file it is a version of. */
+            target_path: string;
+        };
         SourceWorkspace: {
             /** @description Identity derived from the project's resolved physical roots. */
             workspace_id: string;
@@ -15285,6 +15291,8 @@ export interface components {
             outside_root_id: string;
             /** @description The ledger's pass over the tree. Outside edits to tracked files reach history by path before it completes; untracked files enter history when the pass, or an open command window, admits them. */
             inventory: components["schemas"]["SourceInventoryState"];
+            /** @description Versions of the project's files that another program saved while the host replaced them, and that the host could not put back because a newer file has the name. Omitted when there are none. */
+            kept_files?: components["schemas"]["KeptSourceFile"][];
         };
         OpenOutsideFileRequest: {
             /**
@@ -35790,6 +35798,7 @@ export type SourceWatchState = components["schemas"]["SourceWatchState"];
 export type SourceWatchCoverage = components["schemas"]["SourceWatchCoverage"];
 export type SourceWorkspaceRoot = components["schemas"]["SourceWorkspaceRoot"];
 export type SourceInventoryState = components["schemas"]["SourceInventoryState"];
+export type KeptSourceFile = components["schemas"]["KeptSourceFile"];
 export type SourceWorkspace = components["schemas"]["SourceWorkspace"];
 export type OpenOutsideFileRequest = components["schemas"]["OpenOutsideFileRequest"];
 export type SourceLocationAccess = components["schemas"]["SourceLocationAccess"];
