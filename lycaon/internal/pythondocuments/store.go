@@ -42,6 +42,18 @@ func (e *RevisionConflictError) Unwrap() error {
 	return ErrRevisionConflict
 }
 
+// UnsavedEditError reports an edit that the open document holds and the file on
+// disk does not. The edit stands and must not be repeated.
+type UnsavedEditError struct {
+	// ChangedOutside reports that the file changed outside the editor, so the
+	// document waits for a person to merge both. Otherwise saving failed.
+	ChangedOutside bool
+	Err            error
+}
+
+func (e *UnsavedEditError) Error() string { return e.Err.Error() }
+func (e *UnsavedEditError) Unwrap() error { return e.Err }
+
 // DocumentRevision is the state in which a program found a workspace entry: a
 // version of an open document, the bytes of a file on disk, or no file.
 type DocumentRevision struct {

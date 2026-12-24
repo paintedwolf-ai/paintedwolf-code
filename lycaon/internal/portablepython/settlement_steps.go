@@ -21,7 +21,7 @@ type settlementStep struct {
 	// expected is what later steps must find because of this one.
 	expected  map[string]pythondocuments.DocumentRevision
 	published *pythonruntime.PublishedChange
-	// failure is why the change, or the rest of it, was not made.
+	// failure is why the change, or the rest of it, is not on disk.
 	failure  *stepFailure
 	finished bool
 }

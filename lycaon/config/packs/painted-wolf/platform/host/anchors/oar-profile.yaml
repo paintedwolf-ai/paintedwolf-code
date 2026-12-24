@@ -614,7 +614,13 @@ host_facts:
  - name: paintedwolf.changes_saved
    type: int
    diagnostic: true
+ - name: paintedwolf.changes_unmerged
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.changes_unresolved
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.changes_unsaved
    type: list<string>
    diagnostic: true
  - name: paintedwolf.changes_waiting

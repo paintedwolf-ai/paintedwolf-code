@@ -61,15 +61,16 @@ func incompleteChangesStop(ds *portablepython.DatabaseSettlement, files *pythonr
 	return undeliveredReviewStop(ds)
 }
 
-// missingChangesStop names every change that was not made, by what the agent can
-// still do about it, or returns nil when all were made.
+// missingChangesStop names every change that is not saved, by what the agent can
+// still do about it, or returns nil when all are.
 func missingChangesStop(tool string, programs ...programChanges) *toolrejection.ToolReject {
 	named := map[string][]string{}
-	var saved int64
+	var saved, held int64
 	restore := false
 	for _, program := range programs {
 		program.nameMissing(named)
 		saved += program.saved()
+		held += program.held()
 		restore = restore || program.databases != nil && program.databases.RestoreAvailable
 	}
 	if len(named) == 0 {
@@ -79,7 +80,7 @@ func missingChangesStop(tool string, programs ...programChanges) *toolrejection.
 		"tool":                      tool,
 		"changes_saved":             saved,
 		"program_effects_final":     len(named["changes_waiting"]) == 0,
-		"program_completed_effects": saved,
+		"program_completed_effects": saved + held,
 		"program_uncertain_effects": int64(len(named["changes_unresolved"])),
 	}
 	if restore {
@@ -115,6 +116,10 @@ func (p programChanges) nameMissing(named map[string][]string) {
 		switch failed.Reason {
 		case pythonruntime.FileChangeConflict:
 			name("changes_conflicted", failed.Target.RelPath)
+		case pythonruntime.FileChangeUnmerged:
+			name("changes_unmerged", failed.Target.RelPath)
+		case pythonruntime.FileChangeUnsaved:
+			name("changes_unsaved", failed.Target.RelPath)
 		case pythonruntime.FileChangeUnresolved:
 			name("changes_unresolved", failed.Target.RelPath)
 		case pythonruntime.FileChangeRefused, pythonruntime.FileChangeDependent, pythonruntime.FileChangeStopped, pythonruntime.FileChangeFailed:
@@ -146,13 +151,19 @@ func (p programChanges) saved() int64 {
 }
 
 // unresolved counts the files whose change may or may not have been made.
-func (p programChanges) unresolved() int64 {
+func (p programChanges) unresolved() int64 { return p.failed(pythonruntime.FileChangeUnresolved) }
+
+// held counts the changes that an open document has and its file does not.
+func (p programChanges) held() int64 {
+	return p.failed(pythonruntime.FileChangeUnmerged, pythonruntime.FileChangeUnsaved)
+}
+
+func (p programChanges) failed(reasons ...pythonruntime.FileChangeFailure) (n int64) {
 	if p.files == nil {
 		return 0
 	}
-	n := int64(0)
 	for _, failed := range p.files.Failed {
-		if failed.Reason == pythonruntime.FileChangeUnresolved {
+		if slices.Contains(reasons, failed.Reason) {
 			n++
 		}
 	}

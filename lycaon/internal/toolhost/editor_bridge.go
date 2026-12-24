@@ -171,11 +171,12 @@ func (b *editorDocumentsBridge) PublishDraft(
 	if err != nil {
 		return pythondocuments.DocumentRevision{}, false, err
 	}
-	_, res, err := native.ApplyReviewedDocumentEdit(ctx, native.ReviewedPythonContext(b.tc, false), b.docs, target, edit, func() error {
+	res, err := native.PublishReviewedDocumentEdit(ctx, native.ReviewedPythonContext(b.tc, false), b.docs, target, edit, func() error {
 		begin()
 		return nil
 	})
-	if err != nil {
+	var unpublished *native.UnpublishedWrite
+	if err != nil && !errors.As(err, &unpublished) {
 		var fileChanged *tools.EditorFileChanged
 		if errors.Is(err, tools.ErrEditorDocumentMoved) || errors.Is(err, tools.ErrEditorExecutionConflict) || errors.As(err, &fileChanged) {
 			return pythondocuments.DocumentRevision{}, true, &pythondocuments.RevisionConflictError{
@@ -194,10 +195,6 @@ func (b *editorDocumentsBridge) PublishDraft(
 		}
 		return pythondocuments.DocumentRevision{}, true, err
 	}
-	if res.PublicationError != nil {
-		return pythondocuments.DocumentRevision{}, true, res.PublicationError
-	}
-
 	committedRev := res.CommittedRevision
 	if res.Replayed {
 		if committedRev == 0 {
@@ -217,12 +214,16 @@ func (b *editorDocumentsBridge) PublishDraft(
 		}
 	}
 
-	return pythondocuments.DocumentRevision{
+	revision := pythondocuments.DocumentRevision{
 		RootID:       rootID,
 		Branch:       branch,
 		DocumentID:   res.Document.ID,
 		Version:      committedRev,
 		DiskSHA256:   pythondocuments.SHA256Hex(data),
 		UnsavedDraft: !res.Saved,
-	}, true, nil
+	}
+	if unpublished != nil {
+		return revision, true, &pythondocuments.UnsavedEditError{ChangedOutside: unpublished.FileChangedOutside(), Err: unpublished}
+	}
+	return revision, true, nil
 }

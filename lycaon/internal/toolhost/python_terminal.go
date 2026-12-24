@@ -59,7 +59,7 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 // pythonEffects counts what a program changed: files, databases and requests.
 func pythonEffects(resp *portablepython.ToolResponse) (completed, uncertain int64) {
 	changes := programChanges{databases: resp.Databases, files: resp.Settlement}
-	completed, uncertain = changes.saved(), changes.unresolved()
+	completed, uncertain = changes.saved()+changes.held(), changes.unresolved()
 	if resp.AdmissionEvidence == nil {
 		return completed, uncertain
 	}

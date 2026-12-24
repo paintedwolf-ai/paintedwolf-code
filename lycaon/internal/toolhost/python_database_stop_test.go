@@ -88,6 +88,8 @@ func TestEveryPythonChangeIsSavedOrNamed(t *testing.T) {
 		"conflict":   {"changes_conflicted", failed(pythonruntime.FileChangeConflict)},
 		"refused":    {"changes_failed", failed(pythonruntime.FileChangeRefused)},
 		"unresolved": {"changes_unresolved", failed(pythonruntime.FileChangeUnresolved)},
+		"unmerged":   {"changes_unmerged", failed(pythonruntime.FileChangeUnmerged)},
+		"unsaved":    {"changes_unsaved", failed(pythonruntime.FileChangeUnsaved)},
 		"dependent":  {"changes_failed", failed(pythonruntime.FileChangeDependent)},
 		"stopped":    {"changes_failed", failed(pythonruntime.FileChangeStopped)},
 		"failed":     {"changes_failed", failed(pythonruntime.FileChangeFailed)},
@@ -123,7 +125,7 @@ func TestEveryPythonChangeIsSavedOrNamed(t *testing.T) {
 				got[fact] = list
 			}
 		}
-		if !maps.EqualFunc(got, want, slices.Equal) || stop.Data["changes_saved"] != saved || stop.Data["program_completed_effects"] != saved ||
+		if !maps.EqualFunc(got, want, slices.Equal) || stop.Data["changes_saved"] != saved || stop.Data["program_completed_effects"] != saved+int64(len(want["changes_unmerged"])+len(want["changes_unsaved"])) ||
 			stop.Data["program_uncertain_effects"] != int64(len(want["changes_unresolved"])) || stop.Data["program_effects_final"] != (len(want["changes_waiting"]) == 0) {
 			t.Fatalf("missing %v, saved %d: %+v", want, saved, stop.Data)
 		}

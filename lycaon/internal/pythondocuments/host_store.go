@@ -43,7 +43,8 @@ func (d EditorDraft) identity() string { return fmt.Sprintf("doc=%s|rev=%d", d.D
 type EditorBridge interface {
 	CaptureDraft(ctx context.Context, rootID, branch, relPath string) (EditorDraft, bool, error)
 	// PublishDraft calls begin immediately before the edit reaches the document.
-	// An error before begin leaves the document unchanged.
+	// An error before begin leaves the document unchanged. An UnsavedEditError
+	// comes with the revision that the document now has.
 	PublishDraft(ctx context.Context, opID, rootID, branch, relPath string, base DocumentVersion, data []byte, begin func()) (DocumentRevision, bool, error)
 	// UnreadVersion returns the last revision of a document, found at current,
 	// before anybody but this program wrote in it since the program started.
@@ -543,6 +544,10 @@ func (s *HostDocumentStore) dispatchEditorWrite(
 			if errors.As(err, &conflictErr) {
 				c := conflictErr.Conflict
 				return PublishResult{Conflict: &c}, err
+			}
+			var unsaved *UnsavedEditError
+			if errors.As(err, &unsaved) {
+				return PublishResult{CommittedRevision: rev, BytesWritten: int64(len(req.Bytes))}, err
 			}
 			return PublishResult{}, err
 		}

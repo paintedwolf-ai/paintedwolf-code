@@ -172,7 +172,7 @@ type RevisionConflict struct {
 	ActualRevision   string          `json:"actual_revision"`
 }
 
-// FileChangeFailure is why a file change that was to go through was not made.
+// FileChangeFailure is why a file change that was to go through is not on disk.
 type FileChangeFailure string
 
 const (
@@ -184,13 +184,18 @@ const (
 	FileChangeUnresolved FileChangeFailure = "unresolved"
 	// FileChangeDependent: an earlier change to the same entry was not made.
 	FileChangeDependent FileChangeFailure = "dependent"
+	// FileChangeUnmerged: the open document holds the change. The file changed
+	// outside the editor, so a person has to merge both.
+	FileChangeUnmerged FileChangeFailure = "unmerged"
+	// FileChangeUnsaved: the open document holds the change. Saving it failed.
+	FileChangeUnsaved FileChangeFailure = "unsaved"
 	// FileChangeStopped: its chat was deleted first.
 	FileChangeStopped FileChangeFailure = "stopped"
 	// FileChangeFailed: writing failed.
 	FileChangeFailed FileChangeFailure = "failed"
 )
 
-// FailedChange is a file change that was to go through and was not made. The
+// FailedChange is a file change that was to go through and is not on disk. The
 // other changes of its program are.
 type FailedChange struct {
 	Target    CanonicalTarget   `json:"target"`

@@ -125,6 +125,10 @@ func (w settlementWork) makeChange(ctx context.Context, execution string, positi
 		next.published = &made.Published[0]
 		next.expect(landing.Target(committed))
 	}
+	var unsaved *pythondocuments.UnsavedEditError
+	if errors.As(err, &unsaved) {
+		next.published = nil
+	}
 	if err != nil {
 		next.failure = describeFailure(err)
 	}
@@ -158,7 +162,12 @@ func describeFailure(err error) *stepFailure {
 	var conflict *pythondocuments.RevisionConflictError
 	var refused *toolrejection.ChangeRefused
 	var unresolved *pythondocuments.OperationOutcomeUnresolvedError
+	var unsaved *pythondocuments.UnsavedEditError
 	switch {
+	case errors.As(err, &unsaved) && unsaved.ChangedOutside:
+		return &stepFailure{Reason: pythonruntime.FileChangeUnmerged}
+	case errors.As(err, &unsaved):
+		return &stepFailure{Reason: pythonruntime.FileChangeUnsaved}
 	case errors.As(err, &conflict):
 		return &stepFailure{Reason: pythonruntime.FileChangeConflict, Conflict: &conflict.Conflict}
 	case errors.As(err, &refused):
