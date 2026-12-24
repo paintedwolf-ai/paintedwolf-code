@@ -46,6 +46,11 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == execpkg.ReaperCommand {
 		os.Exit(execpkg.RunReaper(os.Stdin))
 	}
+	// The log viewer takes this process's place and may open a descriptor the
+	// shell handed over, as in pw logs --file <(zcat FILE).
+	if len(os.Args) > 1 && os.Args[1] == "logs" {
+		os.Exit(reportCLIResult(os.Stderr, runLogs(os.Args[2:])))
+	}
 	// The modes above and in package initialization are handed descriptors on purpose.
 	descriptors.RetainInherited(lineage.InheritedMarker()...)
 	confine.EnableAutoConfine()
@@ -118,8 +123,6 @@ func run(ctx context.Context, args []string) error {
 		return runOpen(ctx, rest)
 	case "ls":
 		return runLs(ctx, rest)
-	case "logs":
-		return runLogs(rest)
 	case "completion":
 		return runCompletion(rest)
 	case "diagnostics":

@@ -3,6 +3,7 @@
 package descriptors
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"slices"
@@ -27,20 +28,46 @@ func TestUnmarkedDescriptorsAreFoundWithAndWithoutAListing(t *testing.T) {
 	}
 }
 
-// Marking runs in a process of its own: it would also take from this one the
-// descriptors by which the test runner finds what a test leaves behind.
+// inOwnProcess runs the calling test again in a process of its own and reports
+// whether this is that process. Marking or closing here would also take from the
+// test process the descriptors by which the test runner finds what a test leaves
+// behind.
+func inOwnProcess(t *testing.T) bool {
+	t.Helper()
+	const mode = "PW_DESCRIPTORS_OWN_PROCESS"
+	if os.Getenv(mode) != "" {
+		return true
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatalf("locate the test binary: %v", err)
+	}
+	cmd := exec.CommandContext(t.Context(), self, "-test.run=^"+t.Name()+"$")
+	cmd.Env = append(os.Environ(), mode+"=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("run in a process of its own: %v: %s", err, out)
+	}
+	return false
+}
+
+func TestOnlyInheritedDescriptorsAreClosed(t *testing.T) {
+	if !inOwnProcess(t) {
+		return
+	}
+	kept, strays := openStrays(t)
+	CloseInherited()
+	for _, stray := range strays {
+		if _, err := unix.FcntlInt(uintptr(stray), unix.F_GETFD, 0); !errors.Is(err, unix.EBADF) {
+			t.Errorf("inherited descriptor %d stayed open: %v", stray, err)
+		}
+	}
+	if _, err := unix.FcntlInt(uintptr(kept), unix.F_GETFD, 0); err != nil {
+		t.Errorf("a descriptor this process opened was closed: %v", err)
+	}
+}
+
 func TestRetainedDescriptorsAreAllButTheOnesPassedOn(t *testing.T) {
-	const mode = "PW_DESCRIPTORS_RETAIN_FIXTURE"
-	if os.Getenv(mode) == "" {
-		self, err := os.Executable()
-		if err != nil {
-			t.Fatalf("locate the test binary: %v", err)
-		}
-		cmd := exec.CommandContext(t.Context(), self, "-test.run=^TestRetainedDescriptorsAreAllButTheOnesPassedOn$")
-		cmd.Env = append(os.Environ(), mode+"=1")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("mark descriptors: %v: %s", err, out)
-		}
+	if !inOwnProcess(t) {
 		return
 	}
 	_, strays := openStrays(t)
