@@ -92,6 +92,10 @@ func (s *stubPassStore) ListPassesForProject(_ context.Context, projectID string
 	return out, nil
 }
 
+func (s *stubPassStore) PassIDsWithoutRoots(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+
 func (s *stubPassStore) PassScans(_ context.Context, passID string) ([]api.CodeScan, error) {
 	if s.passScans == nil {
 		return nil, nil
@@ -99,7 +103,7 @@ func (s *stubPassStore) PassScans(_ context.Context, passID string) ([]api.CodeS
 	return append([]api.CodeScan(nil), s.passScans[passID]...), nil
 }
 
-func (s *stubPassStore) ListPassesForScope(_ context.Context, projectID, rootID, incarnation string) ([]scanbase.PassRecord, error) {
+func (s *stubPassStore) ListPassesForScope(_ context.Context, projectID, rootID, incarnation, canonicalPath string) ([]scanbase.PassRecord, error) {
 	source := s.passes
 	if s.rootScope != nil {
 		source = s.rootScope[rootID]
@@ -128,8 +132,8 @@ func (s *stubPassStore) ListPassesForScope(_ context.Context, projectID, rootID,
 	return out, nil
 }
 
-func (s *stubPassStore) ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, scanID string) (string, bool, error) {
-	passes, err := s.ListPassesForScope(ctx, projectID, rootID, incarnation)
+func (s *stubPassStore) ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath, scanID string) (string, bool, error) {
+	passes, err := s.ListPassesForScope(ctx, projectID, rootID, incarnation, canonicalPath)
 	if err != nil {
 		return "", false, err
 	}
@@ -144,7 +148,7 @@ func (s *stubPassStore) ResolveScanPassForScope(ctx context.Context, projectID, 
 }
 
 func (s *stubPassStore) ListScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, _ bool) ([]api.CodeScan, bool, error) {
-	passes, err := s.ListPassesForScope(ctx, projectID, rootID, incarnation)
+	passes, err := s.ListPassesForScope(ctx, projectID, rootID, incarnation, canonicalPath)
 	if err != nil {
 		return nil, false, err
 	}

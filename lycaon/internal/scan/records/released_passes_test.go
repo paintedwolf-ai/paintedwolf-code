@@ -1,0 +1,148 @@
+package records_test
+
+import (
+	"database/sql"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+const releasedFolder = "/repo/released"
+
+// upgradedPassStore upgrades a released store that holds one full pass with one
+// finding over releasedFolder, after seed changed what the store says of it.
+func upgradedPassStore(t *testing.T, seed string) (*scanbase.SQLStore, scanrecords.RootScope) {
+	t.Helper()
+	raw, err := os.ReadFile("../../../testdata/upgrade-corpus/1.0.2/store.db")
+	testutil.FailErr(t, "read released store", err)
+	path := filepath.Join(t.TempDir(), "store.db")
+	testutil.FailErr(t, "copy released store", os.WriteFile(path, raw, 0o600))
+	released, err := sql.Open("sqlite", path)
+	testutil.FailErr(t, "open released store", err)
+	_, err = released.ExecContext(t.Context(), `
+		UPDATE project_roots SET path = '`+releasedFolder+`';
+		INSERT INTO security_full_passes (id, canonical_path, scanners_json, trigger, requested_at, started_at)
+		VALUES ('pass-1', '`+releasedFolder+`', '["opengrep"]', 'manual', '2026-10-21T00:00:00Z', '2026-10-21T00:00:01Z');
+		INSERT INTO security_assessments (id, canonical_path, source_snapshot_id, required_scanners_json, is_complete, target_kind, trigger, created_at)
+		VALUES ('pass-1', '`+releasedFolder+`', 'snap-1', '["opengrep"]', 1, 'full', 'manual', '2026-10-21T00:00:01Z');
+		INSERT INTO code_scans (id, canonical_path, categories_json, scanner_id, status, created_at, completed_at, source_snapshot_id, reuse_key)
+		VALUES ('scan-1', '`+releasedFolder+`', '[]', 'opengrep', 'complete', '2026-10-21T00:00:01Z', '2026-10-21T00:00:09Z', 'snap-1', 'reuse-1');
+		INSERT INTO assessment_scan_bindings VALUES ('pass-1', 'scan-1', '2026-10-21T00:00:01Z');
+		INSERT INTO scan_run_facts (scan_id, assessment_id, target_kind, execution_manifest_json, execution_fingerprint, fingerprint_scheme, coverage_status, finding_set_id)
+		VALUES ('scan-1', 'pass-1', 'full', '{}', 'exec-1', 'scheme-1', 'complete', 'set-1');
+		INSERT INTO scan_finding_sets (id, scan_id, canonical_path, scanner_id, source_snapshot_id, execution_fingerprint, fingerprint_scheme, coverage_status, created_at)
+		VALUES ('set-1', 'scan-1', '`+releasedFolder+`', 'opengrep', 'snap-1', 'exec-1', 'scheme-1', 'complete', '2026-10-21T00:00:09Z');
+		INSERT INTO scan_finding_entries VALUES ('set-1', 0, '{"rule_id":"rule.sql","level":"high","message":"unsafe","fingerprints":{"primary":"fp-1"},"tool":{"driver_id":"opengrep","name":"opengrep"},"locations":[{"uri":"pkg/db.go","start_line":4}]}');
+		`+seed)
+	testutil.FailErr(t, "seed released scan", err)
+	testutil.FailErr(t, "close released store", released.Close())
+	testutil.FailErr(t, "upgrade", db.UpgradeStaged(t.Context(), path))
+	upgraded, err := db.Open(path)
+	testutil.FailErr(t, "open upgraded store", err)
+	t.Cleanup(func() { _ = upgraded.Close() })
+
+	scope := scanrecords.RootScope{Readable: allPaths, CanonicalPath: releasedFolder}
+	testutil.FailErr(t, "read project folder", upgraded.QueryRowContext(t.Context(),
+		`SELECT id, project_id FROM project_roots WHERE label = 'seed-project'`).Scan(&scope.RootID, &scope.ProjectID))
+	scope.RootIncarnation = project.Root{ID: scope.RootID, Path: releasedFolder}.Incarnation()
+	return scanbase.NewSQLStore(upgraded), scope
+}
+
+func readReleasedPass(t *testing.T, seed string) (map[string]string, []recordrelations.CoverageEntry) {
+	t.Helper()
+	store, scope := upgradedPassStore(t, seed)
+	prov := &scanrecords.Provider{Coordinator: scanbase.NewCoordinator(store, nil, nil), Passes: store.FullPasses}
+	readers := &recordrelations.Readers{}
+	prov.BindRoot(readers, scope, "session")
+	got := map[string]string{}
+	var gaps []recordrelations.CoverageEntry
+	prov.BindSession(readers, sessionScope(scanrecords.SessionSummaryScope{ProjectID: scope.ProjectID, SessionID: "session", Authorized: true, Folders: []string{releasedFolder}}))
+	for _, query := range append(slices.Clone(releasedPassQueries), releasedStatusQuery) {
+		out, res, err := runSQLResult(t.Context(), readers, query == releasedStatusQuery, query)
+		testutil.FailErr(t, query, err)
+		got[query] = out
+		for _, entry := range res.Coverage {
+			entry.Relation = ""
+			gaps = append(gaps, entry)
+		}
+	}
+	return got, gaps
+}
+
+// A pass without a known project is not summed up for any one project.
+const releasedStatusQuery = "SELECT count(DISTINCT pass_id) FROM scan_status"
+
+var releasedPassQueries = []string{
+	"SELECT pass_id FROM scan_passes",
+	"SELECT pass_id FROM scan_latest_attempt",
+	"SELECT scan_id FROM scan_runs",
+	"SELECT scan_id, fingerprint FROM scan_findings",
+	"SELECT count(*) > 0 FROM scan_totals('scan-1')",
+	"SELECT count(*) > 0 FROM scan_totals_for_pass('pass-1')",
+}
+
+// Scans made before passes recorded their folders' identity stay readable.
+func TestReleasedPassStaysVisible(t *testing.T) {
+	want := []string{"pass-1", "pass-1", "scan-1", "scan-1|fp-1", "1", "1"}
+	for _, tc := range []struct {
+		name, seed string
+		certain    bool
+	}{
+		{name: "one project at the folder", certain: true},
+		{name: "two projects at the folder", seed: `
+			INSERT INTO projects (id, name, last_opened_at, created_at) VALUES ('other', 'other', '2026-10-20T00:00:00Z', '2026-10-20T00:00:00Z');
+			INSERT INTO project_roots (id, project_id, path, label, is_primary, added_at) VALUES ('other-root', 'other', '` + releasedFolder + `', 'other', 1, '2026-10-20T00:00:00Z');`},
+		{name: "folder attached after the pass", seed: `UPDATE project_roots SET added_at = '2026-10-22T00:00:00Z';`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, gaps := readReleasedPass(t, tc.seed)
+			for i, query := range releasedPassQueries {
+				if got[query] != want[i] {
+					t.Errorf("%s = %q, want %q", query, got[query], want[i])
+				}
+			}
+			wantStatus, wantGaps := "0", len(releasedPassQueries)+1
+			if tc.certain {
+				wantStatus, wantGaps = "1", 0
+			}
+			if got[releasedStatusQuery] != wantStatus {
+				t.Errorf("%s = %q, want %q", releasedStatusQuery, got[releasedStatusQuery], wantStatus)
+			}
+			if tc.certain {
+				if len(gaps) != 0 {
+					t.Fatalf("gaps for a pass whose folder is certain: %+v", gaps)
+				}
+				return
+			}
+			if len(gaps) != wantGaps || slices.ContainsFunc(gaps, func(e recordrelations.CoverageEntry) bool {
+				return e.Reason != recordrelations.ReasonUnrecordedHistory || e.Count != 1
+			}) {
+				t.Fatalf("gaps = %+v, want one unrecorded pass from each relation", gaps)
+			}
+		})
+	}
+}
+
+// Another folder's project does not see the pass, whether its folder is known or not.
+func TestReleasedPassStaysInItsFolder(t *testing.T) {
+	store, scope := upgradedPassStore(t, `UPDATE project_roots SET added_at = '2026-10-22T00:00:00Z';`)
+	scope.CanonicalPath = "/repo/elsewhere"
+	readers := &recordrelations.Readers{}
+	(&scanrecords.Provider{Coordinator: scanbase.NewCoordinator(store, nil, nil), Passes: store.FullPasses}).BindRoot(readers, scope, "session")
+	for _, query := range releasedPassQueries[:4] {
+		out, res, err := runSQLResult(t.Context(), readers, false, query)
+		testutil.FailErr(t, query, err)
+		if strings.TrimSpace(out) != "" || len(res.Coverage) != 0 {
+			t.Fatalf("%s = %q with %+v in another folder", query, out, res.Coverage)
+		}
+	}
+}

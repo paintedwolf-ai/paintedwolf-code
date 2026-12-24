@@ -32,14 +32,14 @@ type countingPassStore struct {
 	passScansCalls    atomic.Int64
 }
 
-func (c *countingPassStore) ListPassesForScope(ctx context.Context, projectID, rootID, incarnation string) ([]scanbase.PassRecord, error) {
+func (c *countingPassStore) ListPassesForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath string) ([]scanbase.PassRecord, error) {
 	c.listForScopeCalls.Add(1)
-	return c.FullPassStore.ListPassesForScope(ctx, projectID, rootID, incarnation)
+	return c.FullPassStore.ListPassesForScope(ctx, projectID, rootID, incarnation, canonicalPath)
 }
 
-func (c *countingPassStore) ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, scanID string) (string, bool, error) {
+func (c *countingPassStore) ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath, scanID string) (string, bool, error) {
 	c.resolveScanCalls.Add(1)
-	return c.FullPassStore.ResolveScanPassForScope(ctx, projectID, rootID, incarnation, scanID)
+	return c.FullPassStore.ResolveScanPassForScope(ctx, projectID, rootID, incarnation, canonicalPath, scanID)
 }
 
 func (c *countingPassStore) ListScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, hydrateFindings bool) ([]api.CodeScan, bool, error) {
@@ -504,7 +504,7 @@ func TestResolveScanPassForScopeBoundedWorkStructuredMetrics(t *testing.T) {
 	// Small history: 10 unrelated passes.
 	seedUnrelatedPasses(0, 10)
 	pagesSmall, ticksSmall := measure(func() {
-		pid, ok, rErr := sqlStore.FullPasses.ResolveScanPassForScope(ctx, "proj-auth-m", "root-auth-m", "inc-1", authScanID)
+		pid, ok, rErr := sqlStore.FullPasses.ResolveScanPassForScope(ctx, "proj-auth-m", "root-auth-m", "inc-1", "/repo/bounded", authScanID)
 		testutil.FailErr(t, "resolve small", rErr)
 		if !ok || pid != "pass-auth-metrics" {
 			t.Fatalf("resolve small = (%q, %v), want (pass-auth-metrics, true)", pid, ok)
@@ -514,7 +514,7 @@ func TestResolveScanPassForScopeBoundedWorkStructuredMetrics(t *testing.T) {
 	// Large history: grow unrelated security_full_passes by 2,000 rows (2,010 total).
 	seedUnrelatedPasses(10, 2000)
 	pagesLarge, ticksLarge := measure(func() {
-		pid, ok, rErr := sqlStore.FullPasses.ResolveScanPassForScope(ctx, "proj-auth-m", "root-auth-m", "inc-1", authScanID)
+		pid, ok, rErr := sqlStore.FullPasses.ResolveScanPassForScope(ctx, "proj-auth-m", "root-auth-m", "inc-1", "/repo/bounded", authScanID)
 		testutil.FailErr(t, "resolve large", rErr)
 		if !ok || pid != "pass-auth-metrics" {
 			t.Fatalf("resolve large = (%q, %v), want (pass-auth-metrics, true)", pid, ok)

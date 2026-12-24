@@ -218,12 +218,17 @@ func (r scanRoots) sessionScope(ctx context.Context, identity tools.InvocationId
 		}
 	}
 	if r.projects != nil {
-		_, err := r.projects.Get(ctx, scope.ProjectID)
+		p, err := r.projects.Get(ctx, scope.ProjectID)
 		if errors.Is(err, project.ErrNotFound) {
 			return scope, nil
 		}
 		if err != nil {
 			return scope, err
+		}
+		for _, root := range p.Roots {
+			if root.Kind != project.RootKindOutside && strings.TrimSpace(root.Path) != "" {
+				scope.Folders = append(scope.Folders, scanRootPath(root.Path))
+			}
 		}
 	}
 	scope.Authorized = true
