@@ -313,6 +313,11 @@ func (e *Executor) applyPreInvokePolicy(
 			recordAuthorizedCheckpoint(ctx, proposedActionFromPolicy(priorEval), final)
 		}
 	}
+	if output := tc.Files.OutputApproval; output != nil && output.ExecutionID == tc.Invocation.ID {
+		confReq = e.approvedConfineRequest(ctx, *tc, confReq)
+		priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
+		tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), output.Shown)
+	}
 	policyEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
 	policyEval.CurrentActionReview = tc.CurrentActionReview(args, confReq)
 	policyEval.BoundaryApprovalSatisfied = boundaryApprovalSatisfied

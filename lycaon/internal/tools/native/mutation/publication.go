@@ -76,7 +76,7 @@ func (p *Publication) Open(ctx context.Context, destination commandprogram.Outpu
 		return nil, errors.New("redirect publication admission required")
 	}
 	admitted := outputTarget(destination, bound)
-	admitted.Approved = tc.Files.ApprovedFileAccess
+	admitted.Approved, admitted.Approval = tc.Files.ApprovedFileAccess, tc.Files.OutputApproval
 	admission, err := p.Admission.Begin(ctx, destination, admitted)
 	if err != nil {
 		return nil, err
