@@ -509,6 +509,10 @@ func TestRewindKeepsAResultAnEarlierMessageLists(t *testing.T) {
 		if got := rows[coordinatorSession+"/"+handle].Resolution; got != want {
 			t.Errorf("%s = %q, want %q", handle, got, want)
 		}
+		hits := tr.answer(t, coordinator(), "handle:"+handle, recall.WidenDefault).Hits
+		if found := len(hits) > 0; found != (want == "available") {
+			t.Errorf("recall finds %s: %v, but it is %s", handle, found, want)
+		}
 	}
 }
 
