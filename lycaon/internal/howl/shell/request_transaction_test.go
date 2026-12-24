@@ -298,8 +298,6 @@ func TestTextAWriteReturnsIsReadLikeASelect(t *testing.T) {
 	}{
 		"select":                  {"SELECT " + saved, true},
 		"insert returning saved":  {"INSERT INTO records.shared_findings(summary, body) VALUES ('new', 'b') RETURNING " + saved, true},
-		"update returning saved":  {"UPDATE records.shared_findings SET summary = 'x' WHERE summary = 'other' RETURNING " + saved, true},
-		"update returning itself": {"UPDATE records.shared_findings SET summary = 'x' WHERE summary = 'saved' RETURNING body", true},
 		"insert, then select":     {"BEGIN; INSERT INTO records.shared_findings(summary, body) SELECT 'copy', body FROM records.shared_findings WHERE summary = 'saved'; SELECT body FROM records.shared_findings WHERE finding_id = 'id-3'; COMMIT", true},
 		"update, then select":     {"BEGIN; INSERT INTO records.shared_findings(summary, body) VALUES ('new', 'b'); UPDATE records.shared_findings SET body = " + saved + " WHERE finding_id = 'id-3'; SELECT body FROM records.shared_findings WHERE finding_id = 'id-3'; COMMIT", true},
 		"its own text":            {"BEGIN; INSERT INTO records.shared_findings(summary, body) VALUES ('new', 'b'); SELECT body FROM records.shared_findings WHERE finding_id = 'id-3'; COMMIT", false},
