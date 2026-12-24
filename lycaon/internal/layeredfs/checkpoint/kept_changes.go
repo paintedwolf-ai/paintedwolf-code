@@ -60,6 +60,19 @@ func (l *landingPreview) keep() error {
 			}
 		}
 	}
+	// What is kept with its other spelling can hold a folder that was looked at before.
+	for settled := false; !settled; {
+		before := len(l.kept.unchosen)
+		if err := l.leaveHeldFolders(); err != nil {
+			return err
+		}
+		settled = len(l.kept.unchosen) == before
+	}
+	return nil
+}
+
+// leaveHeldFolders keeps each folder that would go with something that stays in it.
+func (l *landingPreview) leaveHeldFolders() error {
 	for _, entry := range l.entries {
 		if !takesBaseFolder(entry) {
 			continue
