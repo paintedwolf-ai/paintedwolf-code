@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -124,8 +125,17 @@ func TestSettleStagedAfterAStop(t *testing.T) {
 				}
 			}
 			again, err := SettleStaged(notes)
-			if err != nil || len(again) != 0 {
-				t.Fatalf("second settlement = %v, %v", again, err)
+			if err != nil || !slices.Equal(again, kept) {
+				t.Fatalf("second settlement = %v, %v, want %v", again, err, kept)
+			}
+			for _, file := range kept {
+				testutil.FailErr(t, "remove kept file", os.Remove(file.Path))
+			}
+			if left, err := SettleStaged(notes); err != nil || len(left) != 0 {
+				t.Fatalf("settlement after the kept file is gone = %v, %v", left, err)
+			}
+			if files, err := os.ReadDir(notes); err != nil || len(files) != 0 {
+				t.Fatalf("notes left = %v, %v", files, err)
 			}
 		})
 	}

@@ -3,7 +3,9 @@
 package fseffect
 
 import (
+	"bytes"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -98,19 +100,38 @@ func settleEngineNotes(path string) (kept []KeptFile, err error) {
 	if err != nil {
 		return nil, err
 	}
+	// A last line without its end would run into the next one.
+	end := int64(bytes.LastIndexByte(raw, '\n') + 1)
+	if err := lock.file.Truncate(end); err != nil {
+		return nil, err
+	}
 	waiting := false
 	for _, note := range sortedNotes(notes) {
-		settled, file, settleErr := settleNote(note, written[note.ID])
+		settled, settleErr := settleNote(note, written[note.ID])
+		if errors.Is(settleErr, errHeldAside) {
+			kept = append(kept, KeptFile{Path: filepath.Join(note.Folder, note.Name), Target: filepath.Join(note.Folder, note.Target)})
+			settled, settleErr = false, nil
+			if !note.Kept {
+				note.Kept = true
+				end, settleErr = keepNote(lock.file, note, end)
+			}
+		}
 		err = errors.Join(err, settleErr)
 		waiting = waiting || !settled
-		if file != nil {
-			kept = append(kept, *file)
-		}
 	}
 	if waiting || err != nil {
 		return kept, err
 	}
 	return kept, os.Remove(path)
+}
+
+func keepNote(file *os.File, note stagedNote, end int64) (int64, error) {
+	raw, err := json.Marshal(stagedLine{Note: &note})
+	if err != nil {
+		return end, err
+	}
+	written, err := file.WriteAt(append(raw, '\n'), end)
+	return end + int64(written), errors.Join(err, file.Sync())
 }
 
 func sortedNotes(notes map[uint64]stagedNote) []stagedNote {
@@ -122,94 +143,92 @@ func sortedNotes(notes map[uint64]stagedNote) []stagedNote {
 	return out
 }
 
-func settleNote(note stagedNote, ours writtenFile) (settled bool, kept *KeptFile, err error) {
+// settleNote returns errHeldAside for an entry that has to stay as it is.
+func settleNote(note stagedNote, ours writtenFile) (settled bool, err error) {
 	fd, err := unix.Open(note.Folder, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) {
-		return false, nil, nil
+		return false, nil
 	}
 	if err != nil {
-		return false, nil, err
+		return false, err
 	}
 	defer func() { _ = unix.Close(fd) }()
 	identity, err := fspath.EntryIdentityAt(fd, ".")
 	if err != nil {
-		return false, nil, err
+		return false, err
 	}
 	if !fspath.SameEntryAcrossRestart(note.FolderID, identity) {
-		return false, nil, nil
+		return false, nil
 	}
 	parent := &openedParent{rootPath: note.Folder, fd: fd, name: note.Target}
 	entry, err := noteEntry(fd, note.Name)
 	if err != nil || !entry.present {
-		return err == nil, nil, err
+		return err == nil, err
+	}
+	if note.Kept {
+		return false, errHeldAside
 	}
 	mine := !note.Aside
 	if mine && ours.Identity != "" {
 		if mine, err = ours.is(fd, note.Name); err != nil {
-			return false, nil, err
+			return false, err
 		}
 	}
 	if mine {
-		return settledRemoval(fd, note, entry)
+		err = removeWritten(fd, note.Name, entry)
+	} else {
+		err = returnEntry(parent, note.Name, entry, ours)
 	}
-	back, err := returnEntry(parent, note.Name, entry, ours)
 	if err != nil {
-		return false, nil, err
+		return false, err
 	}
-	if !back {
-		return true, &KeptFile{Path: filepath.Join(note.Folder, note.Name), Target: filepath.Join(note.Folder, note.Target)}, nil
-	}
-	return true, nil, fsyncFD(fd)
+	return true, fsyncFD(fd)
 }
 
-func settledRemoval(folder int, note stagedNote, entry entryNote) (bool, *KeptFile, error) {
+func removeWritten(folder int, name string, entry entryNote) error {
 	flags := 0
 	if entry.stat.Mode&unix.S_IFMT == unix.S_IFDIR {
 		flags = unix.AT_REMOVEDIR
 	}
-	err := unix.Unlinkat(folder, note.Name, flags)
+	err := unix.Unlinkat(folder, name, flags)
 	if errors.Is(err, unix.ENOTEMPTY) || errors.Is(err, unix.EEXIST) {
-		return true, &KeptFile{Path: filepath.Join(note.Folder, note.Name), Target: filepath.Join(note.Folder, note.Target)}, nil
+		return errHeldAside
 	}
-	if err != nil {
-		return false, nil, err
-	}
-	return true, nil, fsyncFD(folder)
+	return err
 }
 
 // returnEntry puts what was moved out of the way back under its name, if that is
 // free or holds what this write put there.
-func returnEntry(parent *openedParent, hidden string, entry entryNote, ours writtenFile) (bool, error) {
+func returnEntry(parent *openedParent, hidden string, entry entryNote, ours writtenFile) error {
 	current, err := noteEntry(parent.fd, parent.name)
 	if err != nil {
-		return false, err
+		return err
 	}
 	if !current.present {
 		from := *parent
 		from.name = hidden
 		err := moveToFreeName(&from, parent, false)
 		if errors.Is(err, os.ErrExist) {
-			return false, nil
+			return errHeldAside
 		}
-		return err == nil, err
+		return err
 	}
 	if ours.Identity == "" || current.digest != ours.Digest {
-		return false, nil
+		return errHeldAside
 	}
-	if same, err := ours.is(parent.fd, parent.name); err != nil || !same {
-		return false, err
+	if same, err := ours.is(parent.fd, parent.name); err != nil {
+		return err
+	} else if !same {
+		return errHeldAside
 	}
 	_, keep, err := putBack(parent, hidden, current, entry, nil)
-	if errors.Is(err, errHeldAside) {
-		return false, nil
-	}
-	if !errors.Is(err, ErrPredicateChanged) {
-		return false, err
+	if errors.Is(err, errHeldAside) || !errors.Is(err, ErrPredicateChanged) {
+		return err
 	}
 	if keep {
-		return true, nil
+		return nil
 	}
-	return true, unix.Unlinkat(parent.fd, hidden, 0)
+	return unix.Unlinkat(parent.fd, hidden, 0)
 }
 
 func (w writtenFile) is(folder int, name string) (bool, error) {

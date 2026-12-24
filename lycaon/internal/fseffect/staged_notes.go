@@ -22,10 +22,12 @@ type stagedNote struct {
 	Target   string `json:"target"`
 	// Aside marks content that was moved out of the way. It is never ours.
 	Aside bool `json:"aside,omitempty"`
+	// Kept marks an entry that a settlement left for the person. It is not touched again.
+	Kept bool `json:"kept,omitempty"`
 }
 
-// stagedLine is one line of an engine's notes: a new note, the written file that
-// is about to change places with the target, or the end of a note.
+// stagedLine is one line of an engine's notes: a note, the written file that is
+// about to change places with the target, or the end of a note.
 type stagedLine struct {
 	Note *stagedNote `json:"note,omitempty"`
 	ID   uint64      `json:"id,omitempty"`
@@ -196,7 +198,7 @@ func openNotes(raw []byte) (map[uint64]stagedNote, map[uint64]writtenFile, error
 }
 
 // KeptFile is another program's file that a stopped write left under a hidden
-// name, while a newer file has its own.
+// name, while a newer file has its own. Each start returns it until it is gone.
 type KeptFile struct {
 	Path   string
 	Target string
