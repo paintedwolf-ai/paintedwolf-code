@@ -4900,7 +4900,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Fast-forward the current branch from its upstream */
+        /**
+         * Pull the upstream into the current branch
+         * @description Fetches, then takes the one commit the fetch marked for merging. When both sides have commits, branch.<name>.rebase, pull.rebase and pull.ff decide how to join them, as in Git's own pull; without one, the result is diverged. A conflicting join is taken back.
+         */
         post: operations["pullGit"];
         delete?: never;
         options?: never;
@@ -9948,6 +9951,32 @@ export interface components {
             refreshing: boolean;
             files: components["schemas"]["GitFileEntry"][];
             next_cursor?: string;
+        };
+        /** @description A pull and the checkout after it. With diverged or conflicts, the checkout is as it was before the pull. */
+        GitPullResult: {
+            repo_id: string;
+            /** Format: uuid */
+            worktree_id?: string;
+            head_sha?: string;
+            /** Format: uint64 */
+            revision: number;
+            refreshing: boolean;
+            diverged?: components["schemas"]["GitPullDiverged"];
+            /** @description Repo-toplevel-relative paths that conflicted. */
+            conflicts?: string[];
+        };
+        /** @description Both sides have commits of their own, and neither the request nor a Git setting says how to join them. Repeat the pull with join. */
+        GitPullDiverged: {
+            /** @description The current branch; empty when none is checked out. */
+            branch: string;
+            remote: string;
+            remote_branch: string;
+            /** @description Commits only the current branch has. */
+            ahead: number;
+            /** @description Commits only the remote branch has. */
+            behind: number;
+            /** @description The Git setting, as key=value, that asks for a join a pull cannot do here. */
+            setting?: string;
         };
         GitMutationResult: {
             repo_id: string;
@@ -32146,12 +32175,14 @@ export interface operations {
             query?: {
                 /** @description Optional session whose checkout scopes the operation. */
                 session_id?: string;
-                /** @description Explicit checkout incarnation to fast-forward. */
+                /** @description Explicit checkout incarnation to pull into. */
                 worktree_id?: string;
                 /** @description Optional remote name when overriding default upstream. */
                 remote?: string;
                 /** @description Optional remote branch when overriding default upstream. */
                 ref?: string;
+                /** @description How to join the two sides for this pull, whatever the settings say. */
+                join?: "merge" | "rebase";
             };
             header?: never;
             path: {
@@ -32164,13 +32195,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Fresh git status after pull */
+            /** @description The checkout after the pull, or why the two sides were not joined */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["GitMutationResult"];
+                    "application/json": components["schemas"]["GitPullResult"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -35282,6 +35313,8 @@ export type QueueMutateRequest = components["schemas"]["QueueMutateRequest"];
 export type GitFileEntry = components["schemas"]["GitFileEntry"];
 export type GitStatusSummary = components["schemas"]["GitStatusSummary"];
 export type GitChangesPage = components["schemas"]["GitChangesPage"];
+export type GitPullResult = components["schemas"]["GitPullResult"];
+export type GitPullDiverged = components["schemas"]["GitPullDiverged"];
 export type GitMutationResult = components["schemas"]["GitMutationResult"];
 export type GitRepoEntry = components["schemas"]["GitRepoEntry"];
 export type GitReposView = components["schemas"]["GitReposView"];

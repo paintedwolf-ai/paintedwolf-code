@@ -1415,6 +1415,10 @@ components:
       $ref: components/schemas/git.yaml#/components/schemas/GitStatusSummary
     GitChangesPage:
       $ref: components/schemas/git.yaml#/components/schemas/GitChangesPage
+    GitPullResult:
+      $ref: components/schemas/git.yaml#/components/schemas/GitPullResult
+    GitPullDiverged:
+      $ref: components/schemas/git.yaml#/components/schemas/GitPullDiverged
     GitMutationResult:
       $ref: components/schemas/git.yaml#/components/schemas/GitMutationResult
     GitRepoEntry:

@@ -5292,6 +5292,32 @@ type GitMutationResult struct {
 	Refreshing bool   `json:"refreshing"`
 }
 
+// GitPullDiverged Both sides have commits of their own, and neither the request nor a Git setting says how to join them. Repeat the pull with join.
+type GitPullDiverged struct {
+	// The current branch; empty when none is checked out.
+	Branch       string `json:"branch"`
+	Remote       string `json:"remote"`
+	RemoteBranch string `json:"remote_branch"`
+	// Commits only the current branch has.
+	Ahead int `json:"ahead"`
+	// Commits only the remote branch has.
+	Behind int `json:"behind"`
+	// The Git setting, as key=value, that asks for a join a pull cannot do here.
+	Setting string `json:"setting,omitempty"`
+}
+
+// GitPullResult A pull and the checkout after it. With diverged or conflicts, the checkout is as it was before the pull.
+type GitPullResult struct {
+	RepoID     string           `json:"repo_id"`
+	WorktreeID string           `json:"worktree_id,omitempty"`
+	HeadSHA    string           `json:"head_sha,omitempty"`
+	Revision   uint64           `json:"revision"`
+	Refreshing bool             `json:"refreshing"`
+	Diverged   *GitPullDiverged `json:"diverged,omitempty"`
+	// Repo-toplevel-relative paths that conflicted.
+	Conflicts []string `json:"conflicts,omitempty"`
+}
+
 // GitRangeComparisonSource One file across two commits of a root's repository, read from the
 // object store. An added or deleted file reads its absent side as absent.
 type GitRangeComparisonSource struct {

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -375,6 +376,43 @@ func TestGitWorktreeSharedStashRemoteRefsAndBoundBranchProtection(t *testing.T) 
 	testutil.FailErr(t, "read pulled feature.txt", err)
 	if string(pulledBytes) != "pushed-from-sibling\n" {
 		t.Fatalf("expected pulled feature.txt in primary, got %q", string(pulledBytes))
+	}
+
+	// Commits on both sides are answered with both sides until the request joins them.
+	pull := fmt.Sprintf("/v1/projects/%s/git/repos/%s/pull?worktree_id=%s&remote=origin&ref=%s", projectID, repoID, idPrimary, primaryBranch)
+	for root, id := range map[string]string{sibling: idSibling, primaryRoot: idPrimary} {
+		testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, "only-"+id+".txt"), []byte(id), 0o644))
+		if w := contractfixture.PostWorktreeJSON(t, srv, fmt.Sprintf("/v1/projects/%s/git/repos/%s/commit?worktree_id=%s", projectID, repoID, id), map[string]any{"message": "one side"}); w.Code != http.StatusOK {
+			t.Fatalf("commit = %d body=%s", w.Code, w.Body.String())
+		}
+	}
+	if w := contractfixture.PostWorktreeJSON(t, srv, fmt.Sprintf("/v1/projects/%s/git/repos/%s/push?worktree_id=%s&remote=origin&ref=HEAD:refs/heads/%s", projectID, repoID, idSibling, primaryBranch), nil); w.Code != http.StatusOK {
+		t.Fatalf("push = %d body=%s", w.Code, w.Body.String())
+	}
+	for _, step := range []struct {
+		query    string
+		diverged *wire.GitPullDiverged
+	}{
+		{"", &wire.GitPullDiverged{Branch: primaryBranch, Remote: "origin", RemoteBranch: primaryBranch, Ahead: 1, Behind: 1}},
+		{"&join=rebase", nil},
+	} {
+		w := contractfixture.PostWorktreeJSON(t, srv, pull+step.query, nil)
+		var result wire.GitPullResult
+		testutil.FailErr(t, "decode the pull", json.Unmarshal(w.Body.Bytes(), &result))
+		if w.Code != http.StatusOK || !reflect.DeepEqual(result.Diverged, step.diverged) {
+			t.Fatalf("pull%s = %d body=%s", step.query, w.Code, w.Body.String())
+		}
+	}
+	_, err = os.Stat(filepath.Join(primaryRoot, "only-"+idSibling+".txt"))
+	testutil.FailErr(t, "the joined pull brought the other side", err)
+	if w := contractfixture.PostWorktreeJSON(t, srv, pull+"&join=squash", nil); w.Code != http.StatusBadRequest {
+		t.Fatalf("pull with an unknown join = %d body=%s", w.Code, w.Body.String())
+	}
+
+	// A branch without an upstream has nothing to pull, whatever the fetch brought.
+	pullSibW := contractfixture.PostWorktreeJSON(t, srv, fmt.Sprintf("/v1/projects/%s/git/repos/%s/pull?worktree_id=%s", projectID, repoID, idSibling), nil)
+	if pullSibW.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("pull without an upstream = %d body=%s", pullSibW.Code, pullSibW.Body.String())
 	}
 
 	// 3. Bound session refuses branch switch on its bound checkout, while allowing an unbound sibling.

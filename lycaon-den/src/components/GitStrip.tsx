@@ -1,3 +1,4 @@
+import { createPullChoice, GitPullChoice, type PullAction } from "./git/GitPullChoice.tsx";
 import { ChromeDragSurface } from "./shell/ChromeDragSurface.tsx";
 import { DenButton } from "./primitives/DenButton.tsx";
 import { DenCheckbox } from "./primitives/DenCheckbox.tsx";
@@ -67,8 +68,8 @@ type Props = GitCheckoutActions & {
   /** The strip confirms before discarding all changes. */
   onDiscard: () => void;
   onPush: () => void;
-  /** Fast-forward only. */
-  onPull: () => void;
+  /** Resolves to the pull's result; without join, Git's settings decide. */
+  onPull: PullAction;
   /** Requests grouped commits from the coordinator. */
   onGroupCommit?: () => void;
 };
@@ -175,6 +176,7 @@ export function GitStrip(props: Props) {
   const ahead = () => status()?.ahead ?? 0;
   const behind = () => status()?.behind ?? 0;
   const canMutateCheckout = () => !busy();
+  const pulls = createPullChoice(status, (join) => props.onPull(join));
   const canCommit = () => canMutateCheckout() && dirty() && message().trim().length > 0;
   const linkedCommitTarget = () => {
     const target = inspectedTarget();
@@ -601,8 +603,8 @@ export function GitStrip(props: Props) {
                   class="git-strip__sync-btn"
                   data-testid="git-pull"
                   disabled={!canMutateCheckout()}
-                  data-tip="Fetch and fast-forward from upstream"
-                  onClick={() => props.onPull()}
+                  data-tip="Fetch and take new commits from upstream"
+                  onClick={() => void pulls.pull()}
                 >
                   Pull
                 </button>
@@ -617,6 +619,7 @@ export function GitStrip(props: Props) {
                 </button>
               </div>
             </Show>
+            <GitPullChoice choice={pulls} disabled={!canMutateCheckout()} />
 
             <Show
               when={dirty()}

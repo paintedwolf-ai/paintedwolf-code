@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sshproxy"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -95,19 +96,13 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo
 		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	failed, exitCode := true, 128
-	var diagnostics []byte
 	defer func() { launch.done(exitCode, failed, out.written > 0) }()
 	if launch.setupErr != nil {
 		writeLine(stderr, fmt.Sprintf("fatal: %s: managed SSH transport setup failed", p.command.spec.Name))
 		return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 	}
-	fetchArgs := []string{"fetch"}
-	if has(p.Argv, "-q") {
-		fetchArgs = append(fetchArgs, "-q")
-	}
-	fetchArgs = append(fetchArgs, p.Argv.Operands().Values()...)
-	var code int
-	diagnostics, code, err = p.owners.Git.NetworkCommand(ctx, repo.Root, fetchArgs, out)
+	mut := p.mutations()
+	source, diagnostics, code, err := mut.FetchPull(ctx, repo.Root, p.Argv.Operands().Values(), has(p.Argv, "-q"), out)
 	if err == nil {
 		exitCode = code
 	}
@@ -129,21 +124,20 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo
 		}
 		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectUnknown}, nil
 	}
-	if len(admitted.urls) == 0 {
-		failed = true
-		return settleMutationError(&toolrejection.ToolReject{
-			Code: policycode.GitOperationPrecondition,
-			Data: map[string]any{"reason": "fetch_head_missing", "tool": "git_pull"},
-		}, toolcontract.EffectUnknown)
-	}
-	req := git.OperationRequest{Kind: "merge", Mode: "ff", Ref: "FETCH_HEAD"}
+	asked := git.PullOptions{FastForwardOnly: has(p.Argv, "--ff-only")}
 	if has(p.Argv, "--rebase") {
-		req = git.OperationRequest{Kind: "rebase", Ref: "FETCH_HEAD"}
-	} else if has(p.Argv, "--ff-only") {
-		req.Mode = "ff_only"
+		asked.Join = git.PullByRebase
+	} else if has(p.Argv, "--no-rebase") {
+		asked.Join = git.PullByMerge
 	}
-	mut := p.mutations()
-	res, opErr := mut.Operate(ctx, tc, req)
+	request, err := mut.PlanPull(ctx, repo.Root, source, p.Argv.Operands().Values(), asked, map[git.PullJoin]string{
+		git.PullByMerge: pullCommand(p, "--no-rebase"), git.PullByRebase: pullCommand(p, "--rebase"),
+	})
+	if err != nil {
+		failed = true
+		return settleGitError(err, stderr, toolcontract.EffectUnknown)
+	}
+	res, opErr := mut.Operate(ctx, tc, request)
 	result, err := settleOperate(ctx, p, res, out, stderr, has(p.Argv, "-q"), opErr)
 	exitCode = result.Status
 	failed = err != nil || result.Status != 0
@@ -151,6 +145,13 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo
 	// its summary names them.
 	reportNetworkRead(ctx, admitted, networkRead{wroteStdout: out.written > 0, files: mergedPaths(repo.Root, res.Paths)})
 	return result, err
+}
+
+// pullCommand is the invoked pull with the way to join named.
+func pullCommand(p Prepared, join string) string {
+	words := p.request.Argv.Values()
+	at := slices.Index(words, "pull") + 1
+	return toolreach.QuoteProgram(slices.Insert(slices.Clone(words), at, join))
 }
 
 func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {

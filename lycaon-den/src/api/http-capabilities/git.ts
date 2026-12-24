@@ -4,6 +4,7 @@ import type {
   GitChangesPage,
   GitDiffView,
   GitMutationResult,
+  GitPullResult,
   GitStatusSummary,
   GitReposView,
   GitRepoEntry,
@@ -30,6 +31,8 @@ export type GitRemoteRef = {
   ref?: string;
 };
 
+export type GitPullRequest = GitRemoteRef & { join?: OperationQuery<"pullGit">["join"] };
+
 export interface GitClient {
   listGitRepos(projectId: string, sessionId?: string): Promise<GitReposView>;
   listGitWorktrees(projectId: string, repoId: string, sessionId?: string): Promise<GitWorktreesView>;
@@ -42,7 +45,7 @@ export interface GitClient {
   createGitRepo(projectId: string, req: GitInitRequest): Promise<GitRepoEntry>;
   discardGit(projectId: string, repoId: string, sessionId?: string, worktreeId?: string, guard?: GitDiscardGuard): Promise<GitMutationResult>;
   pushGit(projectId: string, repoId: string, sessionId?: string, worktreeId?: string, remoteRef?: GitRemoteRef): Promise<GitMutationResult>;
-  pullGit(projectId: string, repoId: string, sessionId?: string, worktreeId?: string, remoteRef?: GitRemoteRef): Promise<GitMutationResult>;
+  pullGit(projectId: string, repoId: string, sessionId?: string, worktreeId?: string, request?: GitPullRequest): Promise<GitPullResult>;
   commitGit(projectId: string, repoId: string, req: GitCommitRequest, sessionId?: string, worktreeId?: string): Promise<GitMutationResult>;
   stashGit(projectId: string, repoId: string, req: GitStashRequest, sessionId?: string, worktreeId?: string): Promise<GitMutationResult>;
   draftGitCommitMessage(projectId: string, repoId: string, sessionId?: string, worktreeId?: string): Promise<GitCommitMessageResponse>;
@@ -86,12 +89,13 @@ export function createGitClient(j: JsonRequester): GitClient {
         remote: remoteRef?.remote,
         ref: remoteRef?.ref,
       })}`, { method: "POST" }),
-    pullGit: (projectId, repoId, sessionId, worktreeId, remoteRef) =>
+    pullGit: (projectId, repoId, sessionId, worktreeId, request) =>
       j(`/v1/projects/${id(projectId)}/git/repos/${id(repoId)}/pull${formatQuery({
         session_id: sessionId,
         worktree_id: worktreeId,
-        remote: remoteRef?.remote,
-        ref: remoteRef?.ref,
+        remote: request?.remote,
+        ref: request?.ref,
+        join: request?.join,
       })}`, { method: "POST" }),
     commitGit: (projectId, repoId, req, sessionId, worktreeId) =>
       j(`/v1/projects/${id(projectId)}/git/repos/${id(repoId)}/commit${formatQuery({ session_id: sessionId, worktree_id: worktreeId })}`, jsonRequest("POST", req)),

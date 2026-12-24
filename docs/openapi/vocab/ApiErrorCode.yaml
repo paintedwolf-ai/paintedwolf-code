@@ -311,7 +311,7 @@ values:
   - id: git_pull_failed
     status: 422
     comment: >-
-      git pull --ff-only returned a non-zero exit (diverged/auth/no upstream)
+      the fetch failed, marked no single branch, or Git refused the merge or rebase
   - id: git_push_failed
     status: 422
     comment: >-

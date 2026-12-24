@@ -1091,6 +1091,39 @@ host_facts:
  - name: paintedwolf.git_addressed_session_required
    type: bool
    diagnostic: true
+ - name: paintedwolf.git_pull_branch
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_pull_commands
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.git_pull_named_remote
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_pull_remote
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_pull_ahead
+   type: int
+   diagnostic: true
+ - name: paintedwolf.git_pull_behind
+   type: int
+   diagnostic: true
+ - name: paintedwolf.git_pull_merge_command
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_pull_rebase_command
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_pull_remote_branch
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_pull_setting
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_pull_upstream
+   type: string
+   diagnostic: true
  - name: paintedwolf.git_changed_path_count
    type: int
    diagnostic: true

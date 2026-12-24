@@ -347,6 +347,8 @@ var generatedDTOs = map[string]any{
 	"GitFileEntry":                          api.GitFileEntry{},
 	"GitInitRequest":                        api.GitInitRequest{},
 	"GitMutationResult":                     api.GitMutationResult{},
+	"GitPullDiverged":                       api.GitPullDiverged{},
+	"GitPullResult":                         api.GitPullResult{},
 	"GitRangeComparisonSource":              api.GitRangeComparisonSource{},
 	"GitRepoEntry":                          api.GitRepoEntry{},
 	"GitReposView":                          api.GitReposView{},

@@ -507,6 +507,26 @@ describe("GitStrip", () => {
     expect(onPull).toHaveBeenCalledOnce();
   });
 
+  it("offers both ways to join when a pull finds commits on both sides, until the checkout moves", async () => {
+    const checkout = { repo_id: "rtest", revision: 1, refreshing: false };
+    const diverged = { branch: "main", remote: "origin", remote_branch: "main", ahead: 2, behind: 1 };
+    const [status, setStatus] = createSignal<GitWorkspaceStatus>({ ...tracked, head_sha: "one" });
+    const onPull = vi.fn(async (join?: "merge" | "rebase") =>
+      join ? { ...checkout, conflicts: ["shared.txt"] } : { ...checkout, diverged });
+    render(() => <GitStrip {...base} status={loaded(status())} onPull={onPull} />);
+
+    click(screen.getByTestId("git-pull"));
+    await screen.findByTestId("git-pull-merge");
+    expect(screen.getByTestId("git-pull-result").textContent).toContain("origin/main");
+    click(screen.getByTestId("git-pull-rebase"));
+    await waitFor(() => expect(screen.getByTestId("git-pull-result").textContent).toContain("shared.txt"));
+    expect(onPull.mock.calls).toEqual([[undefined], ["rebase"]]);
+    expect(screen.queryByTestId("git-pull-merge")).toBeNull();
+
+    flush(() => setStatus({ ...tracked, head_sha: "two" }));
+    expect(screen.queryByTestId("git-pull-result")).toBeNull();
+  });
+
   it("hides sync controls without an upstream", () => {
     render(() => <GitStrip {...base} status={loaded(dirty)} />);
     expect(screen.queryByTestId("git-sync")).toBeNull();
