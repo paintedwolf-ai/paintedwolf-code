@@ -17,7 +17,7 @@ func reference(reasons vocabulary) (string, error) {
 	fmt.Fprintf(&b, "# Workspace SQLite schema v%d\n\nDDL SHA-256 %s\n\n", schema.Version, schema.Digest())
 	b.WriteString("Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.\n\n")
 	b.WriteString("Graph relations are read-only virtual tables. Their logical indexes describe planner lookups. SQLite reports virtual declarations in sqlite_master and omits physical graph indexes. Use .schema for the logical declarations.\n\n")
-	b.WriteString("A graph read requires access to every referenced root. Coverage applies to projected columns and to columns used only by filters or ordering. An unknown call result use affects calls.returned and calls.result_use. Check coverage and diagnostics before interpreting an empty result.\n\n")
+	b.WriteString("A graph read requires access to every referenced root. A statement ends with status 3 when something that was left out or could not be resolved may belong to its answer. An empty result without status 3 means that nothing matches. A statement narrows this when it reads one table and joins its conditions with AND: an equality on path, a path prefix, and in calls also an equality on caller_id, callee or callee_id. In every other statement, everything that was left out counts. Coverage describes each file and relation as a whole, so an incomplete row there does not by itself make an answer incomplete. Columns used only by filters or ordering count like projected ones. An unknown call result use affects calls.returned and calls.result_use.\n\n")
 	b.WriteString("Catalog rows describe authorized investigations and edit previews. Request tables accept reviewed intent inputs. Neither table family grants permission to change project files.\n")
 	for _, o := range objects {
 		fmt.Fprintf(&b, "\n## %s\n\n```sql\n%s;\n```\n", o.Qualified(), o.SQL)
@@ -32,7 +32,7 @@ func reference(reasons vocabulary) (string, error) {
 		}
 		if o.Qualified() == "unresolved_calls" {
 			b.WriteString("\nA call through an import has its import_id, and in member the name it reaches in the imported module. A Go import without an alias takes its name from the package it imports. When that package is not in this project, import_id is NULL and qualifier has the name written in the call. It belongs to the import with a NULL local_name, in the same file, whose exports have that package_name in the project that declares them.\n")
-			b.WriteString("\nEvery call site without a unique proven callee is listed here instead of in calls, with exactly one reason. When an incomplete read of calls leaves sites out, its diagnostic ends with `unresolved_calls=N`, the number of such sites in the statement's path and caller scope.\n\n")
+			b.WriteString("\nEvery call site without a unique proven callee is listed here instead of in calls, with exactly one reason. When an incomplete read of calls leaves sites out, its diagnostic ends with `unresolved_calls=N`, the number of such sites that may belong to the statement's answer.\n\n")
 			for _, r := range reasons.Values {
 				fmt.Fprintf(&b, "- `%s` %s\n", r.ID, strings.TrimSpace(r.Comment))
 			}

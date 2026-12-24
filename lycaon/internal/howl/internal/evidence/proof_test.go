@@ -94,9 +94,10 @@ func TestEvidence(t *testing.T) {
 	check("a", true)
 }
 
-// The unresolved count is the call sites a calls read in that scope omits:
-// one per resolution diagnostic of an unresolved site, and one per site a
-// compact projection records without its identity.
+// The unresolved count is the call sites that may belong to the answer: one per
+// resolution diagnostic of an unresolved site, and one per site a compact
+// projection records without its identity. A site whose candidates are all
+// known and exclude the wanted callee is not one of them.
 func TestUnresolvedCountsSitesInScope(t *testing.T) {
 	site := func(id, caller, path, reason string) []any {
 		return []any{id, caller, "f", path, int64(1), int64(1), reason, int64(0)}
@@ -104,10 +105,14 @@ func TestUnresolvedCountsSitesInScope(t *testing.T) {
 	diagnostic := func(reason, path string, entity any) []any {
 		return []any{reason, "resolution", "calls", "python", path, nil, nil, entity, nil}
 	}
+	bounded := site("s4", "c4", "e.py", "ambiguous_target")
+	bounded[7] = int64(1)
 	s := relation.Snapshot{ID: "x", Tables: map[string][][]any{
-		"unresolved_calls": {site("s1", "c1", "a.py", "dynamic_receiver"), site("s2", "c2", "a.py", "shadowed_binding"), site("s3", "c1", "b.py", "unresolved_target")},
+		"call_candidates":  {{"s4", "t1", "lexical_binding"}, {"s4", "t2", "lexical_binding"}},
+		"unresolved_calls": {bounded, site("s1", "c1", "a.py", "dynamic_receiver"), site("s2", "c2", "a.py", "shadowed_binding"), site("s3", "c1", "b.py", "unresolved_target")},
 		"diagnostics": {
 			diagnostic("dynamic_receiver", "a.py", "s1"), diagnostic("shadowed_binding", "a.py", "s2"), diagnostic("unresolved_target", "b.py", "s3"),
+			diagnostic("ambiguous_target", "e.py", "s4"),
 			// A gap on a resolved site and a gap on another relation omit no site.
 			diagnostic("unknown_result_use", "a.py", "resolved"),
 			{"dynamic_receiver", "resolution", "refs", "python", "a.py", nil, nil, "s1", nil},
@@ -118,7 +123,11 @@ func TestUnresolvedCountsSitesInScope(t *testing.T) {
 		scope Scope
 		want  int64
 	}{
-		{Scope{}, 5},
+		{Scope{}, 6},
+		{Scope{CalleeID: "t1"}, 6},
+		{Scope{CalleeID: "t3"}, 5},
+		{Scope{Path: "e.py", CalleeID: "t2"}, 1},
+		{Scope{Path: "e.py", CalleeID: "t3"}, 0},
 		{Scope{Path: "a.py"}, 2},
 		{Scope{Path: "a.py", CallerID: "c1"}, 1},
 		{Scope{Path: "c.py"}, 2},

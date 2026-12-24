@@ -1,7 +1,6 @@
 package graph
 
 import (
-	"math"
 	"path"
 	"slices"
 	"strings"
@@ -171,7 +170,7 @@ func rustMacroOf(o origins, use decl, name string, depth int) *decl {
 		if item := rustModItem(o, module); cert != certain || len(files) != 1 || item == nil || item.file != use.file || item.index != use.index {
 			continue
 		}
-		return rustMacroBefore(o, files[0].file, name, math.MaxInt, depth)
+		return rustMacroBefore(o, files[0].file, name, MaxFileBytes, depth)
 	}
 	return nil
 }

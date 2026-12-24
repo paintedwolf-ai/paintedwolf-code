@@ -3,6 +3,7 @@
 package evidence
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
@@ -244,24 +245,28 @@ func (g gaps) relevant(path string, scope Scope, cols map[string]bool) string {
 		if d[0] == "unknown_result_use" && !cols["returned"] && !cols["result_use"] {
 			continue
 		}
-		id, _ := d[7].(string)
-		site := g.sites[id]
-		if len(site) < 8 || site[3] != path {
+		if g.concerns(d, path, scope) {
 			return d[0].(string)
-		}
-		if scope.CallerID != "" && site[1] != nil && site[1] != scope.CallerID {
-			continue
-		}
-		if site[7] != int64(1) || len(g.targets) == 0 || (len(g.candidates[id]) == 0 && site[6] != "proven_empty") || len(g.candidates[id]) > 64 {
-			return d[0].(string)
-		}
-		for _, target := range g.candidates[id] {
-			if g.targets[target] {
-				return d[0].(string)
-			}
 		}
 	}
 	return ""
+}
+
+// concerns reports whether the site of a diagnostic may belong to the answer.
+// Only a site proven to lie outside the scope does not.
+func (g gaps) concerns(d []any, path string, scope Scope) bool {
+	id, _ := d[7].(string)
+	site := g.sites[id]
+	if len(site) < 8 || site[3] != path {
+		return true
+	}
+	if scope.CallerID != "" && site[1] != nil && site[1] != scope.CallerID {
+		return false
+	}
+	if site[7] != int64(1) || len(g.targets) == 0 || (len(g.candidates[id]) == 0 && site[6] != "proven_empty") || len(g.candidates[id]) > 64 {
+		return true
+	}
+	return slices.ContainsFunc(g.candidates[id], func(target string) bool { return g.targets[target] })
 }
 
 // Reason returns the first relevant gap, including an absent inventory.
@@ -303,8 +308,9 @@ func Reason(s relation.Snapshot, name string, cols map[string]bool, scope Scope)
 	return ""
 }
 
-// Unresolved counts call sites in scope that are absent from calls because
-// no unique callee was proven. Each such site has a resolution diagnostic.
+// Unresolved counts the call sites that may belong to the answer and are absent
+// from calls because no unique callee was proven. Each such site has a
+// resolution diagnostic.
 // A compact projection records the sites without their identities.
 func Unresolved(s relation.Snapshot, scope Scope) int64 {
 	g := index(s, scope)
@@ -319,11 +325,9 @@ func Unresolved(s relation.Snapshot, scope Scope) int64 {
 				continue
 			}
 			id, _ := d[7].(string)
-			site, ok := g.sites[id]
-			if !ok || d[0] != site[6] || scope.CallerID != "" && site[1] != nil && site[1] != scope.CallerID {
-				continue
+			if site, ok := g.sites[id]; ok && d[0] == site[6] && g.concerns(d, path, scope) {
+				n++
 			}
-			n++
 		}
 	}
 	return n
