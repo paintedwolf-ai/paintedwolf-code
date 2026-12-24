@@ -416,6 +416,7 @@ func publishTurnReaderScalars(
 		PublishReaderScalar(buildPub, ReaderFactIsCoordinator, isCoordinator),
 		PublishReaderScalar(buildPub, ReaderFactExecutionMode, mode),
 		PublishReaderScalar(buildPub, ReaderFactCommandOnFloor, deps.bool("command_on_floor", commandOnFloor, "command")),
+		PublishReaderScalar(buildPub, ReaderFactCommandRecordsOnly, deps.bool("command_records_only", reachHeld[toolcontract.ReachCommandRecordsOnly], "command")),
 		PublishReaderScalar(buildPub, ReaderFactHasFileTools, deps.bool("has_file_tools", host.RootCount > 0 && len(projectFileTools) > 0, projectFileTools...)),
 		PublishReaderScalar(buildPub, ReaderFactMoreToolsLoadable, len(requestable) > 0),
 		PublishReaderScalar(buildPub, ReaderFactRecallMayWiden, isCoordinator),

@@ -101,7 +101,7 @@ func (s ProgramSurface) ValidateOperation(bound toolcontract.BoundOperation) err
 // project, and whether that project has a folder.
 func ProgramFilter(tc tools.ToolContext) platform.ToolFilter {
 	return platform.ToolFilter{
-		ProfileID: tc.ProfileID(), SurfaceID: tc.Turn.TurnSurfaceID, Rootless: tc.Source.Rootless(),
+		ProfileID: tc.ProfileID(), SurfaceID: tc.Turn.TurnSurfaceID, Rootless: tc.Rootless(),
 		ProjectID: tc.Identity.ProjectID, ProjectDir: tc.ActiveRootPath(),
 		RecordsDatabase: tc.Host.Databases.RecordsOperand(), RecordTopology: recordaccess.Topology(tc),
 	}

@@ -292,9 +292,21 @@ func (s InvocationSource) RecordsOnly() bool {
 	return s.CommandScope == recordrelations.CommandScopeRecords
 }
 
-// Rootless reports an invocation in a project without a folder.
-func (s InvocationSource) Rootless() bool {
-	return len(s.Roots) == 0 && strings.TrimSpace(s.WorkerBranchRoot) == ""
+// withoutVisibleRoot reports an invocation that sees no project folder.
+func (tc ToolContext) withoutVisibleRoot() bool {
+	return len(tc.Source.Roots) == 0 && strings.TrimSpace(tc.Source.WorkerBranchRoot) == ""
+}
+
+// Rootless reports an invocation in a project without a folder. A project whose
+// every folder is protected has one, whose files a person can still release.
+func (tc ToolContext) Rootless() bool {
+	return tc.withoutVisibleRoot() && tc.Files.ResolveProtectedAttachment == nil
+}
+
+// ScratchOnly reports an invocation whose project folders are all protected. It
+// starts in the session's scratch directory.
+func (tc ToolContext) ScratchOnly() bool {
+	return tc.withoutVisibleRoot() && tc.Files.ResolveProtectedAttachment != nil && tc.Host.SessionScratchDir != ""
 }
 
 // InvocationSource carries the source workspace and mutation services.

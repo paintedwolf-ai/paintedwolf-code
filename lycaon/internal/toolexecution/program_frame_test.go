@@ -277,4 +277,25 @@ func TestFreezeProgramFrameRootlessVirtualDatabaseAndScratchIdentity(t *testing.
 	if _, err := FreezeProgramFrame(ctx, scratchParent, tc, ProgramModelInvocation{ToolName: "command", Arguments: map[string]any{"command": "ls"}}, stageMemory(t, 64<<20)); err == nil {
 		t.Fatal("a rootless frame froze in the session scratch directory")
 	}
+
+	// 4. With ResolveProtectedAttachment installed and zero visible roots:
+	// both default scratch and explicit canonical virtual /@db freeze and validate feedback,
+	// while a lookalike directory fails scratch containment.
+	tc.Files.ResolveProtectedAttachment = func(_ context.Context, name string) (string, error) {
+		path, _, err := projectpaths.ResolveProtectedAttachmentPath(nil, name, false)
+		return path, err
+	}
+	scratchFrame, err := FreezeProgramFrame(ctx, scratchParent, tc, ProgramModelInvocation{ToolName: "command", Arguments: map[string]any{"command": "ls"}}, stageMemory(t, 64<<20))
+	testutil.FailErr(t, "freeze rootless scratch frame with resolver", err)
+	defer scratchFrame.Close()
+	testutil.FailErr(t, "validateFeedbackScope on rootless scratch", validateFeedbackScope(scratchFrame.lifetime.facts, scratchParent.Scope))
+
+	explicitDBFrame, err := FreezeProgramFrame(ctx, dbParent, tc, ProgramModelInvocation{ToolName: "command", Arguments: map[string]any{"command": "ls", "cwd": "$db"}}, stageMemory(t, 64<<20))
+	testutil.FailErr(t, "freeze explicit virtual db frame with resolver", err)
+	defer explicitDBFrame.Close()
+	testutil.FailErr(t, "validateFeedbackScope on explicit virtual db with resolver", validateFeedbackScope(explicitDBFrame.lifetime.facts, dbParent.Scope))
+
+	if _, err := FreezeProgramFrame(ctx, badParent, tc, ProgramModelInvocation{ToolName: "command", Arguments: map[string]any{"command": "ls", "cwd": lookalike}}, stageMemory(t, 64<<20)); err == nil {
+		t.Fatalf("lookalike directory %q bypassed scratch containment with resolver", lookalike)
+	}
 }

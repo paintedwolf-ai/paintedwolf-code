@@ -541,7 +541,7 @@ func resolvePythonAllowedEffects(ctx context.Context, boundary *sandbox.Boundary
 		allowed.Effects = pyEffectAll
 	}
 	if hasSurface {
-		if restricted, err := surfacecatalog.RestrictCommandAuthority(allowed, tc.Turn.TurnSurfaceID, tc.Source.Rootless()); err == nil {
+		if restricted, err := surfacecatalog.RestrictCommandAuthority(allowed, tc.Turn.TurnSurfaceID, tc.Rootless()); err == nil {
 			allowed = restricted
 		} else {
 			// Unknown or invalid surface fails closed to read-only.

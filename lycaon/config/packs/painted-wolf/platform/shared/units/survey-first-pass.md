@@ -13,13 +13,13 @@ hosts: [coordinator, worker]
 - **Explain a named file or area** → `summarize` with `path` and the task argument.
 - **Explain an area found through search** → summarize its containing path.
 {% endif %}
-{% if profile_has_command %}
+{% if can_run.find %}
 - **Locate an unfamiliar area** → `ls` or `find . -maxdepth 2 -type d` in `command` (`.` walks every attached folder), then scope the next read.
 {% endif %}
 {% if profile_has_survey_repo %}
 - **Cannot name a destination** → `survey_repo`, then inspect the relevant destination.
 {% endif %}
-{% if profile_has_command %}
+{% if can_run.jq %}
 - **Path in hand is JSON or YAML and you need fields** → `jq '.field' file` or `yq` in `command`; print raw lines only for a verbatim anchor.
 {% endif %}
 {% if profile_has_scan_drilldown %}

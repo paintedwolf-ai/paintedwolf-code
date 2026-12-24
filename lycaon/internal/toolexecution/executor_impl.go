@@ -183,7 +183,7 @@ func (e *Executor) validateInvocation(
 			return reject
 		}
 	}
-	filter := platform.ToolFilter{ProfileID: profileID, ToolAccess: tc.Turn.ToolAccess, Rootless: tc.Source.Rootless()}
+	filter := platform.ToolFilter{ProfileID: profileID, ToolAccess: tc.Turn.ToolAccess, Rootless: tc.Rootless()}
 	if reject := e.Metadata.validateArguments(ctx, qualifiedName, args, filter, tc); reject != nil {
 		return reject
 	}
@@ -315,7 +315,7 @@ func (e *Executor) invokeProgramEntry(ctx context.Context, tool, profileID strin
 			return "", e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
 		}
 	}
-	filter := platform.ToolFilter{ProfileID: profileID, ToolAccess: tc.Turn.ToolAccess, Rootless: tc.Source.Rootless()}
+	filter := platform.ToolFilter{ProfileID: profileID, ToolAccess: tc.Turn.ToolAccess, Rootless: tc.Rootless()}
 	if reject := e.Metadata.validateArguments(ctx, tool, args, filter, &tc); reject != nil {
 		if !toolreach.FromContext(ctx).Known() && turnReachKnown(tc) {
 			ctx = toolreach.WithRequest(ctx, tools.TurnReach(tc))

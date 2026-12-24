@@ -209,7 +209,7 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 	// a database that does not exist. Everything else lies outside the records:
 	// a project root that calls itself "skills", other files, scripts that read
 	// or write files, redirects, other commands, and undeclared root tables.
-	unknown, outside := policycode.CommandDatabaseNameUnknown, policycode.CommandRecordsNotAvailable
+	unknown, outside, readOnly := policycode.CommandDatabaseNameUnknown, policycode.CommandRecordsNotAvailable, policycode.CommandEffectNotAllowed
 	for _, tc := range []struct {
 		script string
 		code   policycode.Code
@@ -218,12 +218,12 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 		{`cat < "$skills/demo/SKILL.md"`, outside},
 		{`sed -n -e 1p outside.txt`, unknown},
 		{`cat -n outside.txt "` + installedSkillFile + `"`, unknown},
-		{`sed -n 'r outside.txt' "` + installedSkillFile + `"`, outside},
-		{`sed -n 'w out.txt' "` + installedSkillFile + `"`, outside},
+		{`sed -n 'r outside.txt' "` + installedSkillFile + `"`, unknown},
+		{`sed -n 'w out.txt' "` + installedSkillFile + `"`, unknown},
 		{`sed -i 's/line/LINE/' "` + installedSkillFile + `"`, outside},
 		{`sed '1p' "` + installedSkillFile + `"`, outside},
 		{`cat < outside.txt`, unknown},
-		{`cat "` + installedSkillFile + `" > out.txt`, outside},
+		{`cat "` + installedSkillFile + `" > out.txt`, readOnly},
 		{`ls .`, outside},
 		{`sqlite3 -readonly "$db/root.db" 'SELECT COUNT(*) FROM files'`, outside},
 		{`sqlite3 -readonly "$db/root.db" 'SELECT * FROM definitions'`, outside},

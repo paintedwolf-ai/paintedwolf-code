@@ -7,6 +7,7 @@ import (
 	"math"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -95,6 +96,12 @@ func validateFeedbackFrame(frame ProgramFrame, prepared *PreparedProgramFailure,
 
 func validateFeedbackScope(facts programFrameFacts, scope toolcontract.OperationScope) error {
 	if scope.Kind == toolcontract.SessionOperationScope {
+		return nil
+	}
+	if facts.scratch != "" {
+		if scope.RootID != "" || scope.BranchID != "" || !confine.WithinSessionDirectory(scope.Directory, facts.scratch) {
+			return fmt.Errorf("program feedback root attribution changed")
+		}
 		return nil
 	}
 	if facts.databaseDir != "" {

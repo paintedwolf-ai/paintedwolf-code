@@ -438,6 +438,9 @@ func (o ProgramOwners) sourceCapture() commandprogram.SourceCapture {
 func (r *ProgramRuntime) bindProgramFrame(ctx context.Context, run *programRun, args map[string]any, catalogDigest string) (*projectpaths.ProgramPaths, error) {
 	tc := run.tc
 	cwd, _ := args["cwd"].(string)
+	if tc.ScratchOnly() && cwd == "" {
+		cwd = "@scratch"
+	}
 	paths, err := projectpaths.NewProgramPaths(ctx, r.Boundary, tc, cwd)
 	if err != nil {
 		return nil, err
@@ -459,7 +462,7 @@ func (r *ProgramRuntime) bindProgramFrame(ctx context.Context, run *programRun, 
 		Scope:        toolcontract.OperationScope{Kind: toolcontract.ProjectOperationScope, ProjectID: tc.Identity.ProjectID, RootID: tc.Source.ActiveRootID, BranchID: branch.String(), Directory: cwd},
 		SourceUnitID: "submitted", Span: toolcontract.SourceSpan{Line: 1, Column: 1}, CatalogDigest: catalogDigest,
 	}
-	if tc.Source.Rootless() && tc.Host.Databases != nil {
+	if tc.ScratchOnly() || (tc.Rootless() && tc.Host.Databases != nil) {
 		root.Scope.RootID, root.Scope.BranchID = "", ""
 		root.Scope.Directory = paths.Cwd().Abs
 	}

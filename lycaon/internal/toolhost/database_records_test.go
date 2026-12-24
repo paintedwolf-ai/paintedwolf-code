@@ -271,6 +271,9 @@ func TestRecordsEntrySideBySideCommandPythonAndRecovery(t *testing.T) {
 	t.Run("truly-rootless-session", func(t *testing.T) {
 		verifyTrulyRootlessRecords(t, ctx, py, writableProfile, ordinaryHelp.Stdout)
 	})
+	t.Run("rootless-with-attachment-resolver", func(t *testing.T) {
+		verifyRootlessWithAttachmentResolver(t, ctx, writableProfile)
+	})
 }
 
 func wireRecordsRecovery(t *testing.T, f *programtest.Fixture) *[]oar.ResolvedSteps {
@@ -613,6 +616,73 @@ func verifyTrulyRootlessRecords(t *testing.T, ctx context.Context, py *portablep
 	// Rootless records mount never touches session storage.
 	if entries, err := os.ReadDir(noRootPrivate); err != nil || len(entries) != 0 {
 		t.Fatalf("rootless records mount wrote session storage %s: %v %v", noRootPrivate, entries, err)
+	}
+}
+
+// Verify execution and live OAR recovery when visible roots are empty and
+// ResolveProtectedAttachment is installed (as production toolcontext does from
+// base project roots): default scratch, explicit database cwd, and a lookalike
+// host directory ending in /@db.
+func verifyRootlessWithAttachmentResolver(t *testing.T, ctx context.Context, writableProfile sandbox.ToolProfile) {
+	t.Helper()
+	f, noRootPrivate, noRootFrame, _ := recordsFixture(t, nil)
+	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{writableProfile} })
+	defer f.Boundary.SetProfileSource(nil)
+	observed := wireRecordsRecovery(t, f)
+
+	origConfigure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		origConfigure(tc)
+		tc.Source.Roots = nil
+		tc.Source.ActiveRootID = ""
+		tc.Files.ResolveProtectedAttachment = func(_ context.Context, name string) (string, error) {
+			path, _, err := projectpaths.ResolveProtectedAttachmentPath(nil, name, false)
+			return path, err
+		}
+	}
+
+	records := `"$db/` + workspace.RecordsName + `"`
+
+	// 1. Default cwd (empty -> @scratch): execution and live OAR recovery both succeed.
+	if got := callComposedProgram(t, f, `ls "$db"`); got.Status != 0 || got.Stdout != workspace.RecordsName+"\n" {
+		t.Fatalf("rootless+resolver default scratch ls: %+v", got)
+	}
+	if got := callComposedProgram(t, f, `sqlite3 `+records+` 'SELECT 19'`); got.Status != 0 || got.Stdout != "19\n" {
+		t.Fatalf("rootless+resolver default scratch sqlite3: %+v", got)
+	}
+	*observed = nil
+	rawScratchDDL, err := f.Call(t, ctx, `sqlite3 `+records+` 'CREATE TABLE forbidden(x)'`)
+	testutil.FailErr(t, "rootless+resolver default scratch DDL", err)
+	var scratchDDLOut command.ProgramOutcome
+	testutil.FailErr(t, "decode rootless+resolver scratch DDL", json.Unmarshal([]byte(rawScratchDDL), &scratchDDLOut))
+	requireRecordsReadOnly(t, "rootless+resolver scratch live recovery", scratchDDLOut, *observed)
+
+	// 2. Explicit database cwd ("$db"): execution and live OAR recovery both succeed.
+	rawDBExec, err := f.CallArgs(t, ctx, map[string]any{"command": `sqlite3 ` + workspace.RecordsName + ` 'SELECT 29'`, "cwd": "$db"})
+	testutil.FailErr(t, "rootless+resolver explicit $db cwd sqlite3", err)
+	var dbExecOut command.ProgramOutcome
+	testutil.FailErr(t, "decode explicit $db cwd sqlite3", json.Unmarshal([]byte(rawDBExec), &dbExecOut))
+	if dbExecOut.Status != 0 || dbExecOut.Stdout != "29\n" {
+		t.Fatalf("rootless+resolver explicit $db cwd sqlite3: %+v", dbExecOut)
+	}
+	*observed = nil
+	rawDBDDL, err := f.CallArgs(t, ctx, map[string]any{"command": `sqlite3 ` + workspace.RecordsName + ` 'CREATE TABLE forbidden(x)'`, "cwd": "$db"})
+	testutil.FailErr(t, "rootless+resolver explicit $db cwd DDL", err)
+	var dbDDLOut command.ProgramOutcome
+	testutil.FailErr(t, "decode explicit $db cwd DDL", json.Unmarshal([]byte(rawDBDDL), &dbDDLOut))
+	requireRecordsReadOnly(t, "rootless+resolver explicit $db live recovery", dbDDLOut, *observed)
+
+	// 3. Lookalike host directory ending in /@db is refused before program execution (PROJECT_HAS_NO_ROOTS).
+	lookalike := filepath.Join(t.TempDir(), "@"+noRootFrame.Namespace())
+	testutil.FailErr(t, "mkdir lookalike", os.MkdirAll(lookalike, 0o700))
+	rawLookalike, err := f.CallArgs(t, ctx, map[string]any{"command": `ls`, "cwd": lookalike})
+	var reject *toolrejection.ToolReject
+	if !errors.As(err, &reject) || reject.Code != policycode.ProjectHasNoRoots || rawLookalike != "" {
+		t.Fatalf("lookalike cwd %q: raw=%q err=%v, want PROJECT_HAS_NO_ROOTS rejection", lookalike, rawLookalike, err)
+	}
+
+	if entries, err := os.ReadDir(noRootPrivate); err != nil || len(entries) != 0 {
+		t.Fatalf("rootless+resolver records mount wrote session storage %s: %v %v", noRootPrivate, entries, err)
 	}
 }
 
