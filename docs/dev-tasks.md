@@ -343,7 +343,12 @@ and advisories. Process health flags are `supervision_lost`,
 `supervisor_stopped` and `suspected_stall`, the last from unchanged CPU,
 process trees and output over a sustained window. Queue advisories describe
 waiting rather than processes: `holding_queue`, `queue_backlog`,
-`paused_backlog`, `runtime_exceeds_history` and `source_superseded`. None of
+`paused_backlog`, `runtime_exceeds_history` and `source_superseded`. Running
+Go verification batches also surface `long_lived_wait` advisories carrying
+bounded observed samples of registered waits (stage, package, test, fixed
+phase identifier, and observation time) before the terminal timeout fires;
+they report observed samples only and remain separate from failure
+attribution. None of
 them kills work, releases a lease or changes a result; they are evidence for a
 person or agent deciding whether a run is stuck. `./task test:cancel` withdraws
 one request, writes a `cancelled` receipt through the ordinary lease path, and

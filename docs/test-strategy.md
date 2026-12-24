@@ -286,7 +286,11 @@ Local verification shares one queue across checkouts and agents
 - **Offline, no time limits on correctness.** Dialing is denied. One hang limit
   governs each run: Go binaries share the remaining `-test.timeout`,
   `testutil.WaitDeadline` reports before Go stacks, and the watchdog stops
-  leftovers. Advisories never kill work
+  leftovers. While a supervised Go binary is running, its process-level wait
+  reporter samples long-lived registered waits on the existing health cadence
+  and publishes bounded structured `long_lived_wait` advisories through live
+  progress and `./task test:status` without altering timeout handling or failure
+  attribution. Advisories never kill work
   ([health and queue advisories](dev-tasks.md#health-and-queue-advisories)).
 
 ## Hosted admission and qualification
@@ -315,7 +319,12 @@ declares the setup each selected target needs.
 
 Every lane enters through `./task`, captures source, runs offline after
 provisioning, and runs to the end so one round trip reports every failure. A
-cache hit never substitutes for an executed test.
+cache hit never substitutes for an executed test. Sharded Go lanes place
+measured packages longest-first from the frozen nightly timing map, distribute
+unmeasured packages evenly across shards by count without inventing durations,
+and launch unmeasured packages first within each shard. Step summaries report
+bounded selection counts alongside the largest actual package's planned rank,
+observed launch rank, monotonic stage start offset, and duration.
 
 ## Release verification
 
