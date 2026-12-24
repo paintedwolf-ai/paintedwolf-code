@@ -149,7 +149,7 @@ func (e *turnContextAssembler) prependTransitionInject(
 		return "", false
 	}
 	occ := map[string]any{"project_dir": sess.WorkspacePath}
-	if roots, _, activePath, omitted, ok := e.surface.workspaceRootsForTurn(ctx, sess, turn); ok {
+	if roots, _, activePath, omitted, ok := turn.workspaceRoots(); ok {
 		mergeWorkspaceRootTurnVars(occ, roots, activePath, omitted)
 	}
 	directWorkReturns := surface.DirectWorkReturns(surface.FlowTable{}, frame.RunContext, history, implState, sess)

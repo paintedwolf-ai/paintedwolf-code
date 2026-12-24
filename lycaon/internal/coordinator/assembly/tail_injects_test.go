@@ -613,7 +613,9 @@ func runCommandJobsAxisCase(
 	}
 
 	targetOffered, targetWaitSchema := projectCommandJobsTarget(t, sess, history, promptLister, implState, tc.webSearch, rootCount)
-	gotReader, gotWaitSchema, err := testPromptSurface(eng).commandJobsReader(t.Context(), sess, true, inject.CoordinatorTurnFrame{}, history, nil)
+	promptSurface, turn := testPromptSurface(eng), &TurnAssemblyScratch{}
+	testutil.FailErr(t, "loadWorkspaceRoots", promptSurface.loadWorkspaceRoots(t.Context(), sess, turn))
+	gotReader, gotWaitSchema, err := promptSurface.commandJobsReader(t.Context(), sess, true, inject.CoordinatorTurnFrame{}, history, turn)
 	testutil.FailErr(t, "commandJobsReader", err)
 	if !slices.Equal(gotReader.Offered(), targetOffered) {
 		t.Fatalf("commandJobsReader offered = %v, want target request %v", gotReader.Offered(), targetOffered)

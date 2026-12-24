@@ -3,6 +3,7 @@ package limits
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -308,4 +309,23 @@ func TestFeedOnlyWindowBoundsLimits(t *testing.T) {
 			t.Fatalf("live %d, hard %d", got.ModelContextWindow, got.HardCeilingTokens)
 		}
 	})
+}
+
+type unreadRoots struct{ err error }
+
+func (r unreadRoots) SettingsPath(context.Context, *api.Session) (string, error) { return "", r.err }
+
+func (r unreadRoots) SettingsRoots(context.Context, *api.Session) ([]string, error) {
+	return nil, r.err
+}
+
+// A project may set tighter limits than the device, so an unread project has
+// no known limits.
+func TestAnUnreadProjectHasNoKnownLimits(t *testing.T) {
+	svc := New(settings.DefaultSessionLimits(), nil)
+	unread := errors.New("disk I/O error")
+	svc.SetRoots(unreadRoots{unread})
+	if got, err := svc.Effective(t.Context(), &api.Session{ID: "s1", ProjectID: "p1"}); !errors.Is(err, unread) || got != (settings.SessionLimits{}) {
+		t.Fatalf("limits = %+v, %v", got, err)
+	}
 }

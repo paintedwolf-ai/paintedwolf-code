@@ -21,7 +21,7 @@ func (p *promptSurface) renderSystemPrefix(ctx context.Context, sess *api.Sessio
 		p.deps.ModelVision = vision
 	}
 	vars := map[string]any{"project_dir": sess.WorkspacePath}
-	if roots, _, activePath, omitted, ok := p.workspaceRootsForTurn(ctx, sess, turn); ok {
+	if roots, _, activePath, omitted, ok := turn.workspaceRoots(); ok {
 		mergeWorkspaceRootTurnVars(vars, roots, activePath, omitted)
 	}
 	coordinator := surface.IsCoordinatorSession(sess)
@@ -57,6 +57,9 @@ func (e *AssemblyEngine) BuildKnownPrefix(ctx context.Context, sess *api.Session
 	prompt, contextAssembler := newAssemblyDomains(deps, cache)
 	prompt.seedState(frame.SessionState)
 	turn := &TurnAssemblyScratch{projection: true}
+	if err := prompt.loadWorkspaceRoots(ctx, sess, turn); err != nil {
+		return nil, err
+	}
 	coordinator := surface.IsCoordinatorSession(sess) && !sess.IsWorkerChild()
 	if coordinator {
 		profile, _ := prompt.coordinatorProfile(ctx, sess, frame, history, turn)

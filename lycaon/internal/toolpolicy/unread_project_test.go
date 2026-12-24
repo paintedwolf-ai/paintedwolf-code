@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/rules"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -36,6 +37,10 @@ func TestCallIsRefusedWhileAProjectFactIsUnread(t *testing.T) {
 			err := NewEngine(deps).EvaluateInvoke(t.Context(), sess, "write", nil)
 			if refusal, ok := guidance.RefusalFromError(err); !ok || refusal.Code() != policycode.ProjectSettingsUnreadable {
 				t.Fatalf("err = %v", err)
+			}
+			deps.ToolLister = listInvoker{metas: []tools.ToolMeta{{Name: "read"}}}
+			if listed, err := NewEngine(deps).ListForPrompt(t.Context(), sess, "coordinator"); !errors.Is(err, unread) {
+				t.Fatalf("tools offered without the fact = %v, %v", listed, err)
 			}
 		})
 	}

@@ -256,6 +256,9 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	}
 
 	turn := e.cache.LoadTurn(sess.ID)
+	if err := prompt.loadWorkspaceRoots(ctx, sess, turn); err != nil {
+		return nil, err
+	}
 	if err := contextAssembler.prepareWatchDelivery(ctx, sess, turn); err != nil {
 		return nil, err
 	}

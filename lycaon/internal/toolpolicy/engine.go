@@ -87,7 +87,7 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 	} else if e.deps.ProjectRootCount != nil && sess != nil {
 		count, err := e.deps.ProjectRootCount(ctx, sess)
 		if err != nil {
-			return nil
+			return nil, err
 		}
 		filter.ProjectRootCount = count
 		filter.Rootless = filter.ProjectRootCount == 0
@@ -96,7 +96,10 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 		filter.OmitStandingDraft = true
 	} else if e.deps.ProjectChat != nil && sess != nil {
 		projectChat, err := e.deps.ProjectChat(ctx, sess)
-		filter.OmitStandingDraft = err != nil || !projectChat
+		if err != nil {
+			return nil, err
+		}
+		filter.OmitStandingDraft = !projectChat
 	} else if sess != nil && strings.TrimSpace(sess.ProjectID) == "" {
 		filter.OmitStandingDraft = true
 	}
@@ -118,6 +121,10 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 			continue
 		}
 		_, outcome, err := e.checkInvocation(ctx, sess, meta.Name, nil, facts)
+		var unread *noticeerr.UnreadError
+		if errors.As(err, &unread) {
+			return nil, err
+		}
 		if err != nil || (outcome != nil && !outcome.Allowed) {
 			continue
 		}
@@ -127,7 +134,7 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 }
 
 func (e *engine) EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error {
-	evalCtx, outcome, err := e.checkInvocation(ctx, sess, toolName, args, func() (policyFacts, error) { return capturePolicyFacts(ctx, e.deps, sess) })
+	evalCtx, outcome, err := unreadProject(e.checkInvocation(ctx, sess, toolName, args, func() (policyFacts, error) { return capturePolicyFacts(ctx, e.deps, sess) }))
 	if err != nil {
 		return err
 	}
@@ -150,14 +157,14 @@ func (e *engine) checkInvocation(ctx context.Context, sess *api.Session, tool st
 	}
 	facts, err := capture()
 	if err != nil {
-		return unreadProject(rules.EvalContext{}, nil, err)
+		return rules.EvalContext{}, nil, err
 	}
 	eval := facts.forTool(sess, tool, args)
 	outcome, err := e.deps.Rules.Evaluate(ctx, eval)
 	if err != nil && errors.Is(err, settingsoverlay.ErrFormatInvalid) && isOverlayRemediationWrite(ctx, e.deps, sess, eval, tool, args) {
 		return eval, outcome, nil
 	}
-	return unreadProject(eval, outcome, err)
+	return eval, outcome, err
 }
 
 // unreadProject refuses the call with its own code when the project's rules,
