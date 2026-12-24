@@ -20,3 +20,18 @@ func (f creationFloors) isNamedFloorBase(name string) bool {
 	name = foldName(name)
 	return slices.ContainsFunc(f.names, func(n NamedFloor) bool { return n.Name == name })
 }
+
+// refusesCall reports whether the floors hold path against a call that makes
+// or removes one name.
+func (f creationFloors) refusesCall(op, path string) bool {
+	switch op {
+	case callUnlink:
+		return f.pinnedAncestorForMove(path, false) != "" || f.refuses(renameSource, path)
+	case callMkdir:
+		return f.refuses(createDirectory, path)
+	case callSymlink:
+		return f.refuses(placeEntry, path)
+	default:
+		return f.refuses(createEntry, path)
+	}
+}

@@ -121,21 +121,6 @@ func (f creationFloors) refuses(kind creation, path string) bool {
 	return kind == placeEntry && f.above[path]
 }
 
-// refusesCall reports whether the floors hold path against a call that makes
-// or removes one name.
-func (f creationFloors) refusesCall(op, path string) bool {
-	switch op {
-	case callUnlink:
-		return f.pinnedAncestorForMove(path, false) != "" || f.refuses(renameSource, path)
-	case callMkdir:
-		return f.refuses(createDirectory, path)
-	case callSymlink:
-		return f.refuses(placeEntry, path)
-	default:
-		return f.refuses(createEntry, path)
-	}
-}
-
 // granted reports an approved write at or above path inside protected p.
 func (f creationFloors) granted(path, p string) bool {
 	return slices.ContainsFunc(f.grants, func(g string) bool { return atOrUnder(g, p) && atOrUnder(path, g) })
