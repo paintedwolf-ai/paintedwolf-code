@@ -36,7 +36,7 @@ func commentEdit(old, next binding) (CommentSpan, bool) {
 			return CommentSpan{}, false
 		}
 		if a.unit.text[x.Start:x.End] != b.unit.text[y.Start:y.End] {
-			if !a.unit.documentationComment(x) || !b.unit.documentationComment(y) {
+			if !(commentReader{a.unit}).documentationComment(x) || !(commentReader{b.unit}).documentationComment(y) {
 				return CommentSpan{}, false
 			}
 			if first.Line == 0 {
@@ -53,7 +53,11 @@ func commentEdit(old, next binding) (CommentSpan, bool) {
 	return first, true
 }
 
-func (u *unit) documentationComment(c CommentSpan) bool {
+// commentReader tells what the comments of a file are for: documentation, or
+// an instruction to a tool that an edit has to leave alone.
+type commentReader struct{ *unit }
+
+func (u commentReader) documentationComment(c CommentSpan) bool {
 	switch u.file.Lang {
 	case "go":
 		return u.goDocumentationComment(c)
@@ -64,7 +68,7 @@ func (u *unit) documentationComment(c CommentSpan) bool {
 	}
 }
 
-func (u *unit) goDocumentationComment(c CommentSpan) bool {
+func (u commentReader) goDocumentationComment(c CommentSpan) bool {
 	raw := strings.TrimSuffix(u.text[c.Start:c.End], "\r")
 	if !strings.HasPrefix(raw, "//") {
 		return false
@@ -127,7 +131,7 @@ func isGoExampleOutput(body string) bool {
 	return strings.HasPrefix(lower, "output:") || strings.HasPrefix(lower, "unordered output:")
 }
 
-func (u *unit) attachedToCgoImport(target CommentSpan) bool {
+func (u commentReader) attachedToCgoImport(target CommentSpan) bool {
 	for i := range u.nodes {
 		if u.nodes[i].Kind != "import_spec" {
 			continue
@@ -148,7 +152,7 @@ func (u *unit) attachedToCgoImport(target CommentSpan) bool {
 
 // commentAttachedBefore reports whether target lies in the contiguous comment
 // group immediately preceding anchor with no intervening blank line or syntax.
-func (u *unit) commentAttachedBefore(target CommentSpan, anchor int) bool {
+func (u commentReader) commentAttachedBefore(target CommentSpan, anchor int) bool {
 	if target.End > anchor {
 		return false
 	}
@@ -186,7 +190,7 @@ func singleLineGap(gap string) bool {
 	return true
 }
 
-func (u *unit) inGoExampleFunc(c CommentSpan) bool {
+func (u commentReader) inGoExampleFunc(c CommentSpan) bool {
 	for i := u.first[0]; i != 0; i = u.next[i] {
 		n := u.nodes[i]
 		if n.Kind != "function_declaration" || c.Start < n.Start || c.End > n.End {
@@ -212,7 +216,7 @@ func isGoExampleName(name string) bool {
 	return !unicode.IsLower(r)
 }
 
-func (u *unit) pythonDocumentationComment(c CommentSpan) bool {
+func (u commentReader) pythonDocumentationComment(c CommentSpan) bool {
 	raw := strings.TrimSuffix(u.text[c.Start:c.End], "\r")
 	if !strings.HasPrefix(raw, "#") {
 		return false
@@ -283,4 +287,56 @@ func isPythonEncodingComment(raw string) bool {
 
 func isPEP263Char(b byte) bool {
 	return b == '-' || b == '_' || b == '.' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+func (u commentReader) hasGeneratorDirective() bool {
+	if u.malformed {
+		return false
+	}
+	for _, c := range u.comments {
+		if !u.beforeFirstNode(c) {
+			break
+		}
+		if c.Column != 1 {
+			continue
+		}
+		raw := u.text[c.Start:c.End]
+		switch u.file.Lang {
+		case "go":
+			if isGoGeneratedDirective(raw) {
+				return true
+			}
+		case "python":
+			if isPythonGeneratedDirective(raw) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (u commentReader) beforeFirstNode(c CommentSpan) bool {
+	if first := u.first[0]; first > 0 {
+		return c.End <= u.nodes[first].Start
+	}
+	return true
+}
+
+func isGoGeneratedDirective(raw string) bool {
+	raw = strings.TrimSuffix(raw, "\r")
+	rest, ok := strings.CutPrefix(raw, "// Code generated ")
+	if !ok {
+		return false
+	}
+	return rest == "DO NOT EDIT." || strings.HasSuffix(rest, " DO NOT EDIT.")
+}
+
+func isPythonGeneratedDirective(raw string) bool {
+	raw = strings.TrimSuffix(raw, "\r")
+	body, ok := strings.CutPrefix(raw, "#")
+	if !ok {
+		return false
+	}
+	body = strings.TrimSpace(body)
+	return body == "@generated" || strings.HasPrefix(body, "@generated ") || strings.HasPrefix(body, "@generated:")
 }
