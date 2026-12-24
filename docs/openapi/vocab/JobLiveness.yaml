@@ -1,0 +1,5 @@
+name: JobLiveness
+go_const_prefix: JobLiveness
+values:
+  - id: active
+  - id: unknown

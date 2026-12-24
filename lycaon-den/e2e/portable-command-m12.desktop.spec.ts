@@ -1,9 +1,10 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import type { CheckpointListResponse } from "../src/api/types.ts";
 import {
   activateProject,
   apiConfig,
   bootstrapChatSession,
+  projectE2e as test,
   expectShellReady,
   liveChatStage,
   openSessionRow,

@@ -138,6 +138,7 @@ import type {
   InvocationRecoveryPolicy,
   InvocationReversibility,
   InvocationStatus,
+  JobLiveness,
   LLMCallStatus,
   LLMCallTerminalCause,
   LLMCallWaitPhase,
@@ -662,6 +663,7 @@ export const API_ERROR_CODE = {
   MODEL_CATALOG_REFRESH_FAILED: "model_catalog_refresh_failed",
   MCP_PROVIDER_UNREACHABLE: "mcp_provider_unreachable",
   MCP_SYNC_FAILED: "mcp_sync_failed",
+  MCP_CONFINEMENT_UNAVAILABLE: "mcp_confinement_unavailable",
   MCP_TOOL_PIN_UNREADABLE: "mcp_tool_pin_unreadable",
   MCP_ID_REQUIRED: "mcp_id_required",
   MCP_TRANSPORT_REQUIRED: "mcp_transport_required",
@@ -775,6 +777,7 @@ export const API_ERROR_CODE = {
   SANDBOX_SOCKET_PATH_REFUSED: "sandbox_socket_path_refused",
   SANDBOX_SOCKET_PATH_LIMIT: "sandbox_socket_path_limit",
   SANDBOX_SOCKET_PATH_CHANGED: "sandbox_socket_path_changed",
+  CONFINEMENT_UNAVAILABLE: "confinement_unavailable",
   ASK_USER_REJECTED: "ask_user_rejected",
   WORKFLOW_VALIDATION_FAILED: "workflow_validation_failed",
   MANAGED_SECRET_NOT_FOUND: "managed_secret_not_found",
@@ -1839,6 +1842,11 @@ export const INVOCATION_STATUS = {
   INTERRUPTED: "interrupted",
 } as const satisfies Record<string, InvocationStatus>;
 
+export const JOB_LIVENESS = {
+  ACTIVE: "active",
+  UNKNOWN: "unknown",
+} as const satisfies Record<string, JobLiveness>;
+
 export const LLM_CALL_STATUS = {
   ACTIVE: "active",
   OK: "ok",
@@ -2711,6 +2719,7 @@ export const SOURCE_VIEW_FAILURE_CODE = {
   RESOURCE_LIMIT: "resource_limit",
   PREPARATION_FAILED: "preparation_failed",
   EXPIRED: "expired",
+  CONFINEMENT_UNAVAILABLE: "confinement_unavailable",
 } as const satisfies Record<string, SourceViewFailureCode>;
 
 export const SOURCE_VIEW_KIND = {

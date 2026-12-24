@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -87,7 +88,7 @@ func TestWorktreeEditorSameNamedFilesSwitchRestartAndReverseSave(t *testing.T) {
 	docStore := editordoctest.NewStore(database)
 	var docs *editordoc.Service
 	srv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sessionstore.NewSQL(database)), func(d *hostapi.Dependencies) {
-		docs = editordoc.New(docStore, ledger, ledger.History, d.Core.Projects)
+		docs = editordoc.New(docStore, ledger, ledger.History, d.Core.Projects, documentcore.New)
 		d.Source.EditorDocuments = docs
 	})
 	t.Cleanup(func() { _ = docs.Close(context.Background()) })
@@ -214,7 +215,7 @@ func TestWorktreeEditorSaveRacesRemovalAndPathReuse(t *testing.T) {
 	docStore := editordoctest.NewStore(database)
 	var docs *editordoc.Service
 	srv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sessionstore.NewSQL(database)), func(d *hostapi.Dependencies) {
-		docs = editordoc.New(docStore, ledger, ledger.History, d.Core.Projects)
+		docs = editordoc.New(docStore, ledger, ledger.History, d.Core.Projects, documentcore.New)
 		d.Source.EditorDocuments = docs
 	})
 	t.Cleanup(func() { _ = docs.Close(context.Background()) })

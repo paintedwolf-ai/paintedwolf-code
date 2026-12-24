@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
 import axe from "axe-core";
 import { GitStrip } from "./GitStrip.tsx";
-import { loadFailed, loaded } from "../store/load-state.ts";
+import { loadFailed, loaded, type LoadState } from "../store/load-state.ts";
 import type {
   GitBranchEntry,
   GitRepoEntry,
@@ -646,6 +646,185 @@ describe("GitStrip checkout flow", () => {
     await waitFor(() =>
       expect(screen.getByTestId("git-checkout-mode-project")).toBeTruthy(),
     );
+  });
+
+  it("keeps an open branch menu while the session's repository resolves and across a same-repo refresh gap", async () => {
+    const [repos, setRepos] = createSignal<GitRepoEntry[]>([]);
+    const [status, setStatus] = createSignal<LoadState<GitWorkspaceStatus>>(
+      loaded({ ...dirty, repo_id: "" }),
+    );
+    const checkout = vi.fn(async () => {});
+    let resolveStaleLoad!: (entries: GitBranchEntry[]) => void;
+    const listBranches = vi
+      .fn<() => Promise<GitBranchEntry[]>>()
+      .mockResolvedValueOnce([
+        { name: "main", current: true },
+        { name: "feature/other", current: false },
+      ])
+      .mockImplementationOnce(
+        () =>
+          new Promise<GitBranchEntry[]>((resolve) => {
+            resolveStaleLoad = resolve;
+          }),
+      )
+      .mockResolvedValueOnce([
+        { name: "main", current: true },
+        { name: "feature/other", current: false },
+      ]);
+    render(() => (
+      <GitStrip
+        {...worktreeBase(unboundWorktree)}
+        status={status()}
+        repos={repos()}
+        onListBranches={listBranches}
+        onCheckout={checkout}
+      />
+    ));
+    await waitFor(() =>
+      expect(screen.getByTestId("git-checkout-mode-project")).toBeTruthy(),
+    );
+    await openBranchMenu();
+    const menu = screen.getByTestId("git-branches");
+    expect((screen.getByTestId("git-worktree-bind-open") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("git-new-branch-open") as HTMLButtonElement).disabled).toBe(true);
+    expect(listBranches).not.toHaveBeenCalled();
+
+    setRepos([alpha]);
+    setStatus(loaded({ ...dirty, repo_id: "ra" }));
+    await waitFor(() => {
+      expect((screen.getByTestId("git-worktree-bind-open") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("git-new-branch-open") as HTMLButtonElement).disabled).toBe(false);
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "feature/other" }).disabled).toBe(false);
+    });
+    expect(screen.getByTestId("git-branches")).toBe(menu);
+    expect(listBranches).toHaveBeenCalledTimes(1);
+
+    setRepos([]);
+    setStatus(loaded({ ...dirty, repo_id: "" }));
+    await waitFor(() => {
+      expect((screen.getByTestId("git-worktree-bind-open") as HTMLButtonElement).disabled).toBe(true);
+      expect((screen.getByTestId("git-new-branch-open") as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "feature/other" }).disabled).toBe(true);
+    });
+    expect(screen.getByTestId("git-branches")).toBe(menu);
+    click(screen.getByRole<HTMLButtonElement>("button", { name: "feature/other" }));
+    click(screen.getByTestId("git-new-branch-open"));
+    expect(checkout).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("git-checkout-create-modal")).toBeNull();
+
+    setRepos([alpha]);
+    setStatus(loaded({ ...dirty, repo_id: "ra" }));
+    await waitFor(() => expect(listBranches).toHaveBeenCalledTimes(2));
+    setRepos([]);
+    setStatus(loaded({ ...dirty, repo_id: "" }));
+    await waitFor(() =>
+      expect((screen.getByTestId("git-new-branch-open") as HTMLButtonElement).disabled).toBe(true),
+    );
+    resolveStaleLoad([{ name: "stale/branch", current: false }]);
+    await Promise.resolve();
+    expect(screen.queryByRole("button", { name: "stale/branch" })).toBeNull();
+
+    setRepos([alpha]);
+    setStatus(loaded({ ...dirty, repo_id: "ra" }));
+    await waitFor(() => {
+      expect((screen.getByTestId("git-worktree-bind-open") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("git-new-branch-open") as HTMLButtonElement).disabled).toBe(false);
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "feature/other" }).disabled).toBe(false);
+    });
+    expect(screen.getByTestId("git-branches")).toBe(menu);
+    click(screen.getByRole<HTMLButtonElement>("button", { name: "feature/other" }));
+    await waitFor(() => expect(checkout).toHaveBeenCalledWith("feature/other", false));
+  });
+
+  it("keeps project-only branch actions enabled without a session repository id", async () => {
+    const checkout = vi.fn(async () => {});
+    const listBranches = vi.fn(async () => [
+      { name: "main", current: true },
+      { name: "feature/project", current: false },
+    ]);
+    render(() => (
+      <GitStrip
+        {...base}
+        status={loaded({ ...dirty, repo_id: "" })}
+        onListBranches={listBranches}
+        onCheckout={checkout}
+      />
+    ));
+    await openBranchMenu();
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "feature/project" }).disabled).toBe(false),
+    );
+    expect((screen.getByTestId("git-new-branch-open") as HTMLButtonElement).disabled).toBe(false);
+    click(screen.getByRole<HTMLButtonElement>("button", { name: "feature/project" }));
+    await waitFor(() => expect(checkout).toHaveBeenCalledWith("feature/project", false));
+  });
+
+  it("keeps branch actions bound to the originating session and repository", async () => {
+    const checkout = vi.fn(async () => {});
+    const [sessionId, setSessionId] = createSignal("s1");
+    const [repos, setRepos] = createSignal<GitRepoEntry[]>([alpha, beta]);
+    const [scopePin, setScopePin] = createSignal<{ kind: "repo"; repoId: string } | undefined>({
+      kind: "repo",
+      repoId: "ra",
+    });
+    const [status, setStatus] = createSignal<LoadState<GitWorkspaceStatus>>(
+      loaded({ ...dirty, repo_id: "ra" }),
+    );
+    render(() => (
+      <GitStrip
+        {...worktreeBase(unboundWorktree)}
+        sessionId={sessionId()}
+        status={status()}
+        repos={repos()}
+        scopePin={scopePin()}
+        onCheckout={checkout}
+      />
+    ));
+    await waitFor(() =>
+      expect(screen.getByTestId("git-checkout-mode-project")).toBeTruthy(),
+    );
+    await openBranchMenu();
+    expect(screen.getByTestId("git-branches")).toBeTruthy();
+
+    setScopePin({ kind: "repo", repoId: "rb" });
+    setStatus(loaded({ ...dirty, repo_id: "rb" }));
+    await waitFor(() => expect(screen.queryByTestId("git-branches")).toBeNull());
+
+    await openBranchMenu();
+    expect(screen.getByTestId("git-branches")).toBeTruthy();
+    setScopePin(undefined);
+    setRepos([]);
+    setStatus(loaded({ ...dirty, repo_id: "" }));
+    await waitFor(() => {
+      const btn = screen.getByTestId("git-worktree-bind-open") as HTMLButtonElement;
+      expect(btn.disabled).toBe(true);
+    });
+    setRepos([alpha, beta]);
+    setScopePin({ kind: "repo", repoId: "ra" });
+    setStatus(loaded({ ...dirty, repo_id: "ra" }));
+    await waitFor(() => expect(screen.queryByTestId("git-branches")).toBeNull());
+
+    await openBranchMenu();
+    click(screen.getByTestId("git-new-branch-open"));
+    const field = await waitFor(() => screen.getByTestId("git-new-branch"));
+    inputEvent(field, { target: { value: "feature/pending" } });
+    setScopePin(undefined);
+    setRepos([]);
+    setStatus(loaded({ ...dirty, repo_id: "" }));
+    await waitFor(() => expect((field as HTMLInputElement).disabled).toBe(true));
+    fireEvent.submit(field.closest("form")!);
+    expect(checkout).not.toHaveBeenCalled();
+
+    setRepos([beta]);
+    setScopePin({ kind: "repo", repoId: "rb" });
+    setStatus(loaded({ ...dirty, repo_id: "rb" }));
+    await waitFor(() => expect(screen.queryByTestId("git-checkout-create-modal")).toBeNull());
+    expect(checkout).not.toHaveBeenCalled();
+
+    await openBranchMenu();
+    expect(screen.getByTestId("git-branches")).toBeTruthy();
+    setSessionId("s2");
+    await waitFor(() => expect(screen.queryByTestId("git-branches")).toBeNull());
   });
 
   it.each([

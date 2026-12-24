@@ -66,7 +66,7 @@ func (s *Service) executePreview(
 	s.lifecycleMu.Lock()
 	if s.closing {
 		s.lifecycleMu.Unlock()
-		_ = pl.Stop(ctx)
+		_ = pl.Stop(context.WithoutCancel(ctx))
 		return nil, pythonruntime.ErrRuntimeClosed
 	}
 	if s.activePreviews == nil {
