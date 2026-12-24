@@ -128,12 +128,12 @@ func ensureWorkerBranch(ctx context.Context, task *api.WorkerTask, ws WorkerWork
 		workspace.TouchBranchUse(root)
 		return &BranchLease{Root: root, release: release}, BranchEnsureReport{Rebuilt: false}, nil
 	}
-	if rebuilder, ok := ws.(CheckpointBranchRebuilder); ok {
+	if ws != nil {
 		if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
 			release()
 			return nil, BranchEnsureReport{}, fmt.Errorf("clear checkpoint mark before rebuild %s: %w", task.ID, err)
 		}
-		rebuilt, err := rebuilder.RebuildRecoveredBranch(ctx, root, task.ID)
+		rebuilt, err := ws.RebuildRecoveredBranch(ctx, root, task.ID)
 		if err != nil {
 			release()
 			return nil, BranchEnsureReport{}, fmt.Errorf("rebuild worker branch %s from checkpoint: %w", task.ID, err)
