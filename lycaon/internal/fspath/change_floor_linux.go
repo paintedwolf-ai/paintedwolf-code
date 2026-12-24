@@ -58,6 +58,10 @@ func fileSystemName(magic int64) string {
 		return "ext4"
 	case unix.TMPFS_MAGIC:
 		return "tmpfs"
+	case unix.BTRFS_SUPER_MAGIC:
+		return "btrfs"
+	case unix.XFS_SUPER_MAGIC:
+		return "xfs"
 	default:
 		return ""
 	}
