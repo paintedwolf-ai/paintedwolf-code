@@ -1,6 +1,7 @@
 package fseffect
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,7 +21,7 @@ func TestCreateOnlyOnAVolumeWithoutExclusiveRenames(t *testing.T) {
 		result, err := Replace(ReplaceRequest{
 			Location: PathLocation(target), Source: strings.NewReader(content), Mode: 0o644, CreateOnly: true,
 		})
-		if free := content == "first"; result.Publication.Committed() != free || os.IsExist(err) == free || (free && err != nil) {
+		if free := content == "first"; result.Publication.Committed() != free || errors.Is(err, os.ErrExist) == free || (free && err != nil) {
 			t.Fatalf("%s publication = %v, %v", content, result.Publication, err)
 		}
 	}

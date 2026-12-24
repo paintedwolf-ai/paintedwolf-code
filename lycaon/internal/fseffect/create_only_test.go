@@ -1,6 +1,7 @@
 package fseffect
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,7 +30,7 @@ func TestCreateOnlyPublishesAtAFreeNameOnly(t *testing.T) {
 				}
 				return nil
 			})
-			if os.IsExist(err) != (tc.take != nil) || result.Publication.Committed() != (tc.take == nil) {
+			if errors.Is(err, os.ErrExist) != (tc.take != nil) || result.Publication.Committed() != (tc.take == nil) {
 				t.Fatalf("publication = %v, %v", result.Publication, err)
 			}
 			if tc.want != "" {
