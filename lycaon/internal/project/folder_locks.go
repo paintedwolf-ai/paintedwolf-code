@@ -38,3 +38,17 @@ func (l *folderLocks) acquire(id string) *folderLock {
 	lock.Lock()
 	return lock
 }
+
+// acquireAll locks the folders of several projects. ids must be sorted, so two
+// callers never wait for each other.
+func (l *folderLocks) acquireAll(ids []string) (release func()) {
+	locks := make([]*folderLock, len(ids))
+	for i, id := range ids {
+		locks[i] = l.acquire(id)
+	}
+	return func() {
+		for _, lock := range locks {
+			lock.Unlock()
+		}
+	}
+}

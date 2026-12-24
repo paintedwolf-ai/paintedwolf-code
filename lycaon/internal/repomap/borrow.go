@@ -115,7 +115,7 @@ func (s *analysisScope) borrow(ctx context.Context, entry grammars.LangEntry, sr
 		return pressure(entry.Name, len(src))
 	}
 	key := borrowKey{s.version, slot, sha256.Sum256(src)}
-	w, err := s.acquire(key, entry.Name, src)
+	w, err := s.acquire(key, entry.Name, src) //nolint:contextcheck // the shared parse follows the scope and outlives this reader
 	if err != nil {
 		return err
 	}
