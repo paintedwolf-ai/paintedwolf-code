@@ -77,7 +77,6 @@ func callReferences(
 		end   int
 		name  string
 	}
-	sites := newCallTree(langName, lang, tree, src)
 	seen := make(map[dedupKey]struct{})
 	out := make([]CallReference, 0)
 	sites := newCallTree(w, root)
