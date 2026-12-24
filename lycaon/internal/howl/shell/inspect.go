@@ -70,7 +70,7 @@ func inspect(ctx context.Context, in Invocation, names *[]string) (out Metadata,
 	return out, nil
 }
 func (s *workspaceStore) inspect(ctx context.Context, out *Metadata, names *[]string) error {
-	if _, err := s.c.ExecContext(ctx, "BEGIN"); err != nil {
+	if err := s.boundary(ctx, "BEGIN"); err != nil {
 		return err
 	}
 	if err := s.pin(ctx); err != nil {
