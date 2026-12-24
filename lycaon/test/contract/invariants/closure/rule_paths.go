@@ -36,7 +36,9 @@ var sampleProjectPaths = func() []invariants.Exemption {
 
 // A rule that compares a file or package with a path selects nothing once the
 // path moves, and an empty selection looks like a clean repository. Queries
-// that take a path check it themselves; this covers every other use.
+// that take a path check it themselves; this covers every other use. Text whose
+// first folder does not exist counts only as an import path of this module, and
+// a name without a slash never does: many are ids or relative to other folders.
 func rulesNamePathsThatExist(r *invariants.Run) {
 	files := r.GoFiles(invariants.Production, rulesDir)
 	shared := map[string]map[string]ast.Expr{}
@@ -69,6 +71,11 @@ func rulesNamePathsThatExist(r *invariants.Run) {
 					text = constantPrefix(node, names)
 				case *ast.BinaryExpr:
 					text = constantPrefix(node, names)
+				case *ast.CallExpr:
+					text = constantPrefix(node, names)
+					if _, ok := namedPath(r, text); !ok {
+						return true
+					}
 				}
 				if text == "" {
 					return true
@@ -76,7 +83,7 @@ func rulesNamePathsThatExist(r *invariants.Run) {
 				if rel, ok := namedPath(r, text); ok {
 					named++
 					if !pathExists(r, rel) {
-						r.ReportAt(n.Pos(), rel, "names %s, which does not exist, so this part of the rule matches nothing", rel)
+						r.ReportAt(n.Pos(), rel, "names %s, which does not exist, so this part of the rule matches nothing; name the current path, or exempt a sample or a path that must stay absent", rel)
 					}
 				}
 				return false
@@ -158,6 +165,8 @@ func constantPrefix(expr ast.Expr, constants map[string]ast.Expr) string {
 				right, complete := fold(node.Y)
 				return left + right, complete
 			}
+		case *ast.CallExpr:
+			return foldJoin(node, fold)
 		}
 		return "", false
 	}
@@ -171,18 +180,41 @@ func constantPrefix(expr ast.Expr, constants map[string]ast.Expr) string {
 	return text
 }
 
+// foldJoin returns the text of path.Join and filepath.Join. Leading parts
+// computed at run time are the folder that the rest is relative to.
+func foldJoin(call *ast.CallExpr, fold func(ast.Expr) (string, bool)) (string, bool) {
+	fun, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || fun.Sel.Name != "Join" {
+		return "", false
+	}
+	if pkg, ok := fun.X.(*ast.Ident); !ok || pkg.Name != "path" && pkg.Name != "filepath" {
+		return "", false
+	}
+	joined := ""
+	for _, arg := range call.Args {
+		part, complete := fold(arg)
+		if complete {
+			joined += strings.Trim(part, "/") + "/"
+		} else if joined != "" {
+			return joined + part, false
+		}
+	}
+	return strings.TrimSuffix(joined, "/"), joined != ""
+}
+
 // namedPath returns the repository path in text: a file, a directory, an
 // import path, or one of these with a ":function" or "#pointer" suffix.
 func namedPath(r *invariants.Run, text string) (string, bool) {
 	if i := strings.IndexAny(text, ":#"); i >= 0 {
 		text = text[:i]
 	}
-	text = strings.TrimSuffix(strings.TrimPrefix(text, r.Go().Module+"/"), "/")
+	text, imported := strings.CutPrefix(text, r.Go().Module+"/")
+	text = strings.TrimSuffix(text, "/")
 	if !repositoryPath.MatchString(text) {
 		return "", false
 	}
 	root, _, _ := strings.Cut(text, "/")
-	return text, matchesPath(r, root)
+	return text, imported || matchesPath(r, root)
 }
 
 // pathExists accepts "package.Symbol" for a package that exists.

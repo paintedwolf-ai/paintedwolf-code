@@ -20,9 +20,14 @@ type argumentCase struct {
 
 func (tc argumentCase) run(t *testing.T, name string) {
 	t.Helper()
+	tc.runKey(t, name, tc.file+":probe")
+}
+
+func (tc argumentCase) runKey(t *testing.T, name, key string) {
+	t.Helper()
 	t.Run(name, func(t *testing.T) {
 		t.Parallel()
-		tc.check(t)
+		tc.checkKey(t, forbiddencalls.Family, key)
 	})
 }
 

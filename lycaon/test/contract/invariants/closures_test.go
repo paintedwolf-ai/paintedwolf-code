@@ -51,6 +51,8 @@ func TestRulesNameMovedPaths(t *testing.T) {
 		"package symbol":      {"var _ = at(\"$\")", "internal/moved.Record", "internal/kept.Record", "internal/moved.Record"},
 		"pattern":             {"var _ = matching(\"$\")", "internal/moved/*.go", "internal/kept/*.go", "internal/moved/*.go"},
 		"directory of a verb": {"var _ = format(\"$/%s.go\")", "internal/moved", "internal/kept", "internal/moved"},
+		"top folder":          {"var _ = from(\"$\")", "github.com/lycaon/lycaon/moved/area", "github.com/lycaon/lycaon/internal/kept", "moved/area"},
+		"joined parts":        {"var _ = filepath.Join(root(), \"internal\", \"$\")", "moved", "kept", "internal/moved"},
 		"beside a parameter":  {"const dir = \"internal/kept/\"\n\nfunc in(dir string) string { return dir + \"moved.go\" }\n\nvar _ = in(\"$\")", "internal/moved", "internal/kept", "internal/moved"},
 	} {
 		t.Run(name, func(t *testing.T) {

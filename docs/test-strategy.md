@@ -95,16 +95,17 @@ Performance cases judge countable work, not elapsed time or rates. The engine co
 
 ## Shared test infrastructure
 
-Repository-wide source assertions read one corpus snapshot
-(`lycaon/pkg/testcorpus`, and `lycaon-den/src/test/source-corpus.ts` for Den)
-instead of each test walking and parsing the tree. The invariants contract,
+Repository-wide source assertions read one shared corpus snapshot
+(`lycaon/pkg/testcorpus`, and `lycaon-den/src/test/source-corpus.ts` for Den).
+The invariants contract,
 `lycaon/test/contract/invariants/`, loads the Go tree, its type-checked program,
 `schema.sql` and the catalogs once. Each invariant states one repository
 property, names its anchors and reports violations at source. Exemptions have a
 key and a reason. A missing anchor or path, stale exemption, unresolved
 reference, empty selection or unreadable input fails the contract. Each rule
 needs an example that violates it beside one that passes; a full run fails
-without them. The engine is tested in [snib](https://github.com/paintedwolf-ai/snib).
+without them. No other test may have tests as its subject;
+[snib](https://github.com/paintedwolf-ai/snib) tests the engine.
 
 ### Contract organization
 

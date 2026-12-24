@@ -95,7 +95,7 @@ func TestRuntimeLockFiresOnlyWhileHeld(t *testing.T) {
 	files := map[string]string{
 		"lycaon/internal/coordinator/runtime.go": "package coordinator\n\nimport \"sync\"\n\ntype stub struct{}\n\nfunc (*stub) Call() {}\n\n" +
 			"type Runtime struct {\n\tdepsMu    sync.Mutex\n\tassembler *stub\n\tkicks     *stub\n\tboard     *stub\n\tloop      *stub\n}\n\n" +
-			"func (r *Runtime) Bad() {\n\tr.depsMu.Lock()\n\tdefer r.depsMu.Unlock()\n\tr.assembler.Call()\n}\n\n" +
+			"func (rt *Runtime) Bad() {\n\trt.depsMu.Lock()\n\tdefer rt.depsMu.Unlock()\n\trt.assembler.Call()\n}\n\n" +
 			"func (r *Runtime) Good() {\n\tr.depsMu.Lock()\n\ta := r.assembler\n\tr.depsMu.Unlock()\n\ta.Call()\n}\n",
 	}
 	res := invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "runtime-methods-release-deps-mu-before-engine-calls"))
@@ -193,6 +193,9 @@ func TestInventoryTokenNeedsWatchTrust(t *testing.T) {
 	for name, body := range map[string]string{
 		"compared with the current token": "type state struct{ Seen string }\nvar _ db.Row\nfunc probe(a state) bool { return a.Seen == snapshot.ChangeToken()$ }\n",
 		"compared through fields":         "type state struct{ Seen string }; func capture() (s state, _ db.Row) { s.Seen = snapshot.ChangeToken(); return }\n\nfunc probe(a, b state) bool { return a.Seen == b.Seen$ }\n",
+		"compared as maps":                "import (\"maps\"; watch \"github.com/lycaon/lycaon/internal/repochange\")\nvar _ db.Row; var _ = snapshot.ChangeToken\nfunc probe(a, b map[string]watch.Epoch) bool { return maps.Equal(a, b)$ }\n",
+		"compared by a switch":            "import watch \"github.com/lycaon/lycaon/internal/repochange\"\nvar _ db.Row; var _ = snapshot.ChangeToken\nfunc probe(a, b watch.Epoch) bool { switch a { case b: return true$ }; return false }\n",
+		"compared inside a struct":        "import watch \"github.com/lycaon/lycaon/internal/repochange\"\ntype state struct{ Seen watch.Epoch }; var _ db.Row; var _ = snapshot.ChangeToken\nfunc probe(a, b state) bool { return a == b$ }\n",
 		"compared after storage":          "func save() db.SaveParams { return db.SaveParams{Seen: snapshot.ChangeToken()} }\n\nfunc probe(a, b db.Row) bool { return a.Seen == b.Seen$ }\n",
 	} {
 		tc := argumentCase{
@@ -754,36 +757,27 @@ func TestEnvelopeOnlyToolsRejectNativeToolkitPathEscapeReject(t *testing.T) {
 	invariantstest.ExpectSite(t, res.Violations, "internal/tools/native/survey/find.go", 5, "internal/tools/native/survey/find.go:find")
 }
 
-func TestExtensionHandlersRejectEffectiveCatalogWithOmitted(t *testing.T) {
+func TestExtensionHandlersSubmitOneIntent(t *testing.T) {
 	t.Parallel()
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "extension-handlers-submit-one-intent")
-	base := map[string]string{
-		"lycaon/internal/extpacks/mutations.go": `package extpacks
-func PrepareInstallMeta() {}
-func PrepareRemoval() {}
-func PrepareUpdate() {}
-func PrepareReload() {}
-func PrepareLockDesired() {}
-func ApplyMutationToState() {}
-func PrepareMetaMemberMutation() {}
-func EncodeDesired() {}
-func EncodeLock() {}
-`,
-		"lycaon/internal/extpacks/extpacks.go": "package extpacks\n\n" +
-			"func PrepareInstall() {}\n" +
-			"func AcquireIntentLocks() {}\n" +
-			"type EffectiveCatalog struct{}\n" +
-			"func (*EffectiveCatalog) WithOmitted() *EffectiveCatalog { return nil }\n",
-		"lycaon/internal/api/extensionadmin/extensions.go": "package extensionadmin\n",
+	declared := "package extpacks\nfunc PrepareInstall() {}\nfunc AcquireIntentLocks() {}\nfunc RemoveMetaPack() {}\n" +
+		"type EffectiveCatalog struct{}\nfunc (*EffectiveCatalog) WithOmitted() {}\nfunc (*EffectiveCatalog) HasLoaded() {}\n"
+	for _, read := range rule.Exempt {
+		declared += "func " + strings.TrimPrefix(read.Key, "extpacks.") + "() {}\n"
 	}
-	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, base), rule), invariantstest.Passes, 0)
-
-	violating := invariantstest.With(base, map[string]string{
-		"lycaon/internal/api/extensionadmin/extensions.go": "package extensionadmin\n\nimport \"github.com/lycaon/lycaon/internal/extpacks\"\n\nfunc handle(c *extpacks.EffectiveCatalog) { _ = c.WithOmitted() }\n",
-	})
-	res := invariants.Evaluate(invariantstest.Fixture(t, violating), rule)
-	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, res.Violations, "internal/api/extensionadmin/extensions.go", 5, "internal/api/extensionadmin/extensions.go:handle")
+	for name, tc := range map[string]struct{ call, bad, good string }{
+		"function": {"extpacks.$()", "RemoveMetaPack", "ApplyMetaValidate"},
+		"method":   {"c.$()", "WithOmitted", "HasLoaded"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			argumentCase{
+				rule.Name, "internal/api/extensionadmin/extensions.go",
+				"package extensionadmin\nimport \"github.com/lycaon/lycaon/internal/extpacks\"\nfunc probe(c *extpacks.EffectiveCatalog) { " + tc.call + " }\n",
+				tc.bad, tc.good, 3, map[string]string{"lycaon/internal/extpacks/extpacks.go": declared},
+			}.checkRule(t, rule, "internal/api/extensionadmin/extensions.go:probe")
+		})
+	}
 }
 
 func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {

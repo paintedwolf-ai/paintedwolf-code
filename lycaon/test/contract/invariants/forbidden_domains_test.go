@@ -113,6 +113,27 @@ func TestDomainAuthorities(t *testing.T) {
 	}
 }
 
+// Every statement that changes a stored message counts as an update.
+func TestStatementsThatUpdateMessages(t *testing.T) {
+	t.Parallel()
+	for _, sql := range []string{
+		"UPDATE\n  messages SET body = ?",
+		"UPDATE OR IGNORE messages SET body = ?",
+		"REPLACE INTO messages (id) VALUES (?)",
+		"INSERT OR REPLACE INTO messages (id) VALUES (?)",
+		"INSERT INTO messages (id) VALUES (?)\nON CONFLICT (id) DO UPDATE SET body = excluded.body",
+		"DELETE FROM messages WHERE id = ?",
+	} {
+		argumentCase{
+			"worker-summary-cards-append-through-cards-project", "internal/session/workerresults/cards.go",
+			"package workerresults\nimport (\"github.com/lycaon/lycaon/internal/session/store\"; \"github.com/lycaon/lycaon/pkg/api\")\ntype Cards struct{ rows store.TranscriptRepository }\nfunc (c Cards) probe() { c.rows.$() }\nfunc (Cards) ProjectOccurrence() {}\ntype TranscriptWriter interface{ Append() }\nfunc workerCompletionMessage() api.Message { return api.Message{WorkerSummary: \"done\"} }\n",
+			"RewriteMessage", "AppendMessage", 4, invariantstest.With(transcriptPackages, map[string]string{
+				"lycaon/internal/db/queries/messages.sql": "-- name: ReplaceMessage :exec\n" + sql + ";\n\n-- name: InsertMessage :exec\n-- DELETE FROM messages is another query.\nINSERT INTO messages (id) VALUES (?);\n",
+			}),
+		}.runKey(t, sql, "internal/session/workerresults/cards.go:probe:RewriteMessage")
+	}
+}
+
 // The transcript implements the writer of the worker results, and two of its
 // methods reach a query that updates a stored message.
 var transcriptPackages = map[string]string{

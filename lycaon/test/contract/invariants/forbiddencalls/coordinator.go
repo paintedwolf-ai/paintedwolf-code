@@ -244,16 +244,20 @@ var runtimeLock = []invariants.Invariant{{
 					return
 				}
 				for _, pos := range lockedEngineCalls(fn, engines) {
-					r.ReportAt(pos, f.Site(pos), "%s calls an engine while r.depsMu is held; snapshot, Unlock, then call", fn.Name.Name)
+					r.ReportAt(pos, f.Site(pos), "%s calls an engine while depsMu is held; snapshot, Unlock, then call", fn.Name.Name)
 				}
 			})
 		}
 	},
 }}
 
-// lockedEngineCalls returns r.<engine>.Method(...) calls made between
-// r.depsMu.Lock() and the next Unlock, or anywhere after a deferred Unlock.
+// lockedEngineCalls returns receiver.<engine>.Method(...) calls made between
+// depsMu.Lock() and the next Unlock, or anywhere after a deferred Unlock.
 func lockedEngineCalls(fn *ast.FuncDecl, engines map[string]bool) []token.Pos {
+	if len(fn.Recv.List[0].Names) == 0 {
+		return nil
+	}
+	recv := fn.Recv.List[0].Names[0].Name
 	var out []token.Pos
 	locked, deferUnlock := false, false
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
@@ -264,18 +268,18 @@ func lockedEngineCalls(fn *ast.FuncDecl, engines map[string]bool) []token.Pos {
 				return true
 			}
 			switch exprString(sel) {
-			case "r.depsMu.Lock":
+			case recv + ".depsMu.Lock":
 				locked = true
 				return true
-			case "r.depsMu.Unlock":
+			case recv + ".depsMu.Unlock":
 				locked = locked && deferUnlock
 				return true
 			}
-			if inner, ok := sel.X.(*ast.SelectorExpr); ok && locked && exprString(inner.X) == "r" && engines[inner.Sel.Name] {
+			if inner, ok := sel.X.(*ast.SelectorExpr); ok && locked && exprString(inner.X) == recv && engines[inner.Sel.Name] {
 				out = append(out, node.Pos())
 			}
 		case *ast.DeferStmt:
-			deferUnlock = deferUnlock || exprString(node.Call.Fun) == "r.depsMu.Unlock"
+			deferUnlock = deferUnlock || exprString(node.Call.Fun) == recv+".depsMu.Unlock"
 		}
 		return true
 	})

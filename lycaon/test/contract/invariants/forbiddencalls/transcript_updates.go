@@ -14,20 +14,24 @@ const (
 	workerResultsPath = internalPath + "session/workerresults"
 )
 
-var updatesMessages = regexp.MustCompile(`(?i)\bUPDATE\s+messages\b`)
+// updatesMessages matches a whole statement that changes, replaces or deletes a
+// stored message. SQL built in Go is not read.
+var (
+	updatesMessages = regexp.MustCompile(`(?is)\b(?:UPDATE(?:\s+OR\s+\w+)?|REPLACE\s+INTO|INSERT\s+OR\s+REPLACE\s+INTO|DELETE\s+FROM)\s+messages\b|` +
+		`\bINSERT\s+(?:OR\s+\w+\s+)?INTO\s+messages\b[^;]*\bDO\s+UPDATE\b`)
+	sqlLineComment = regexp.MustCompile(`--[^\n]*`)
+)
 
-// messageUpdateQueries returns the generated methods whose SQL updates the
-// messages table.
+// messageUpdateQueries returns the generated methods whose SQL changes a
+// row of the messages table.
 func messageUpdateQueries(r *invariants.Run) map[invariants.Identity]bool {
 	out := map[invariants.Identity]bool{}
 	for _, path := range r.Glob("lycaon/internal/db/queries/*.sql") {
 		for _, query := range strings.Split(r.Text(path), "-- name: ")[1:] {
 			head, body, _ := strings.Cut(query, "\n")
 			name, _, _ := strings.Cut(head, " ")
-			for _, line := range strings.Split(body, "\n") {
-				if !strings.HasPrefix(strings.TrimSpace(line), "--") && updatesMessages.MatchString(line) {
-					out[invariants.Identity{Pkg: internalPath + "db", Recv: "Queries", Name: name}] = true
-				}
+			if updatesMessages.MatchString(sqlLineComment.ReplaceAllString(body, "")) {
+				out[invariants.Identity{Pkg: internalPath + "db", Recv: "Queries", Name: name}] = true
 			}
 		}
 	}

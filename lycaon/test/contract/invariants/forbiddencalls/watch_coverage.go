@@ -132,14 +132,15 @@ func inspectEpochFunc(r *invariants.Run, info *types.Info, file *invariants.GoFi
 	id, _, _ := invariants.IdentityOf(info.Defs[fn.Name])
 	out := &epochFunc{key: file.Rel + ":" + invariants.FuncName(fn), id: id}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		for _, pair := range equalityPairs(n, isEqualityCall(info)) {
+			if flow.compares(r, info, file, pair) {
+				out.worktree.trusts = n.Pos()
+			}
+		}
 		switch node := n.(type) {
 		case *ast.Ident:
 			if obj := info.Uses[node]; obj != nil && namedType(obj.Type(), repochangePath, "CredentialWatchCoverage") {
 				out.credential.covered = true
-			}
-		case *ast.BinaryExpr:
-			if (node.Op == token.EQL || node.Op == token.NEQ) && flow.compares(r, info, file, node) {
-				out.worktree.trusts = node.Pos()
 			}
 		case *ast.CallExpr:
 			if res := r.ResolveCall(file, node); res.IsResolved() {
@@ -164,13 +165,21 @@ func inspectUnbuiltEpochFunc(r *invariants.Run, f *invariants.GoFile, fn *ast.Fu
 	if fn.Recv != nil && len(fn.Recv.List) > 0 && len(fn.Recv.List[0].Names) > 0 {
 		recvName = fn.Recv.List[0].Names[0].Name
 	}
+	isEqual := func(call *ast.CallExpr) bool {
+		sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+		if !ok {
+			return false
+		}
+		pkg, ok := qualifier(r, f, sel)
+		return ok && equalityCalls[pkg+"."+sel.Sel.Name]
+	}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		switch node := n.(type) {
-		case *ast.BinaryExpr:
-			if (node.Op == token.EQL || node.Op == token.NEQ) &&
-				!constantSyntax(node.X) && !constantSyntax(node.Y) && (namesEpoch(node.X) || namesEpoch(node.Y)) {
-				out.worktree.trusts = node.Pos()
+		for _, pair := range equalityPairs(n, isEqual) {
+			if !constantSyntax(pair[0]) && !constantSyntax(pair[1]) && (namesEpoch(pair[0]) || namesEpoch(pair[1])) {
+				out.worktree.trusts = n.Pos()
 			}
+		}
+		switch node := n.(type) {
 		case *ast.CallExpr:
 			switch fun := ast.Unparen(node.Fun).(type) {
 			case *ast.Ident:
@@ -282,6 +291,7 @@ var epochTrustExemptions = []invariants.Exemption{
 	{Key: "internal/repochange/epoch_continuity.go:Event.ContiguousAfter", Reason: "checks event stream continuity; consumers separately verify observation coverage"},
 	{Key: "internal/repochange/notify.go:EpochCurrent", Reason: "the primitive itself; coverage is a separate question its callers ask"},
 	{Key: "internal/repochange/notify.go:EpochCurrentByKey", Reason: "the pre-resolved-key primitive itself; coverage is a separate question its callers ask"},
+	{Key: "internal/sourcecatalog/refresh.go:sameCatalogMaterial", Reason: "compares a catalog with the one just rebuilt to keep its revision number; the entries must be equal too, and the new catalog is used either way"},
 	{Key: "internal/sourcecatalog/store_core.go:storeCore.settleEpoch", Reason: "records the epoch a completed pass observed and queues known concurrent changes; openStore owns reuse and consults coverage with a bounded validation age"},
 	{Key: "internal/sourcecatalog/store_core.go:storeCore.sweptThrough", Reason: "deduplicates invalidations covered by a full sweep of this root; openStore separately checks watch coverage before reuse"},
 	{Key: "internal/sourceledger/inventory.go:Inventory.InventoryState", Reason: "reports whether the completed inventory matches the requested one; the decision to refresh belongs to EnsureInventory, which consults coverage"},

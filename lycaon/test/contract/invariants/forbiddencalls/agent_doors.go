@@ -3,9 +3,9 @@ package forbiddencalls
 import (
 	"go/ast"
 	"go/types"
+	"maps"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -211,18 +211,41 @@ func carriesCatalog(t types.Type) bool {
 	return path == extpacksPkg && name == "EffectiveCatalog" || path == "github.com/lycaon/lycaon/internal/catalogview" && name == "View"
 }
 
-// preparesExtension reports a step that the extension subsystem takes itself;
-// a handler submits one typed intent and leaves the steps to it.
-func preparesExtension(ref invariants.Reference) bool {
-	if ref.ObjKind != invariants.ObjFunc {
-		return false
+// extensionReads are the extpacks functions a handler may use. Every other one
+// may prepare, write or activate, which the extension subsystem does itself.
+var extensionReads = extensionReadExemptions(map[string]string{
+	"ApplyMetaValidate":                "fills in a validation report",
+	"AttachMetaPackIDs":                "names the suites of each pack in a response",
+	"BuildMetaPackSummaries":           "describes installed suites",
+	"CheckUpdate":                      "resolves a candidate and changes no cache, intent or lock",
+	"DeclinedSet":                      "reads declined packs from the desired state",
+	"DesiredStamp":                     "identifies the intent files of a cached view",
+	"DeviceDesiredPath":                "names the device intent file",
+	"DiscoverMetaPacks":                "lists installed suites",
+	"EmptyDesired":                     "is the state without choices",
+	"EmptySuggestion":                  "is a project without suggestions",
+	"HasErrorDiagnostic":               "reads diagnostics",
+	"KindRootForUnitID":                "reads the kind from a unit id",
+	"LoadDeviceProfile":                "reads a profile of an installed pack",
+	"LoadMergedDesired":                "reads the desired state",
+	"LoadSuggestionFile":               "reads a project's suggestions",
+	"MetaPackCacheStamp":               "identifies the installed suites of a cached view",
+	"ProjectDesiredPath":               "names the project intent file",
+	"ProjectDesiredWithheldDiagnostic": "reports project choices that are not applied",
+	"ProjectDisableAllowed":            "reads the scope of a unit kind",
+	"ProviderScoped":                   "reads the naming of a unit kind",
+	"ResolveCatalog":                   "builds a catalog value and activates nothing",
+	"SeverityForCode":                  "reads the severity of a diagnostic",
+	"SuggestionRevision":               "identifies the suggestions a decision is bound to",
+	"ValidatePackID":                   "checks a pack id from a request",
+})
+
+func extensionReadExemptions(reads map[string]string) []invariants.Exemption {
+	var out []invariants.Exemption
+	for _, name := range slices.Sorted(maps.Keys(reads)) {
+		out = append(out, invariants.Exemption{Key: "extpacks." + name, Reason: reads[name]})
 	}
-	for _, step := range []string{"Prepare", "Apply", "Encode", "Acquire"} {
-		if strings.HasPrefix(ref.Object.Name, step) {
-			return true
-		}
-	}
-	return false
+	return out
 }
 
 // packWalkTargets enumerate pack directories.
@@ -237,13 +260,23 @@ var extensionTransactions = []invariants.Invariant{{
 	Name:    "extension-handlers-submit-one-intent",
 	Claim:   "Extension handlers submit one intent so related writes settle together.",
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/api/extensionadmin/extensions.go"), invariants.Func("internal/extpacks", "PrepareInstall"), invariants.Func("internal/extpacks", "AcquireIntentLocks")},
+	Exempt:  extensionReads,
 	Check: func(r *invariants.Run) {
+		// Asking for each declared function ties an exemption to its
+		// declaration, not to a handler that happens to use it.
+		reads := map[string]bool{}
+		scope := r.TypedPackage("internal/extpacks").Types.Scope()
+		for _, name := range scope.Names() {
+			if _, ok := scope.Lookup(name).(*types.Func); ok && r.Exempt("extpacks."+name) {
+				reads[name] = true
+			}
+		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/api/extensionadmin") {
 			report := func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "extpacks.%s; submit the intent and let the extension subsystem prepare and commit", ref.Object.Name)
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "extpacks.%s; submit the intent and let the extension subsystem prepare and commit, or exempt a function that only reads", ref.Object.Name)
 			}
 			r.PackageRefs(f, f.Syntax(), extpacksPkg, func(ref invariants.Reference) {
-				if preparesExtension(ref) {
+				if ref.ObjKind == invariants.ObjFunc && !reads[ref.Object.Name] {
 					report(ref)
 				}
 			})
@@ -314,7 +347,7 @@ var promptReader = []invariants.Invariant{{
 		target := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/prompts", Name: "DeclaredReader"}
 		for _, f := range r.GoFiles(invariants.AnyGo, "internal/coordinator", "internal/session", "internal/app/sessions", "internal/toolexecution") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "calls DeclaredReader")
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "calls DeclaredReader; take the reader as an argument")
 			}, target)
 		}
 	},
@@ -339,7 +372,7 @@ var promptReader = []invariants.Invariant{{
 				continue
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "references toolcontract.ReachMarks")
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "references toolcontract.ReachMarks; take the held set from Reader.Held")
 			}, reachMarksTarget)
 			if f.IsTest {
 				continue
@@ -351,7 +384,7 @@ var promptReader = []invariants.Invariant{{
 				}
 				for _, lhs := range assign.Lhs {
 					if idx, ok := lhs.(*ast.IndexExpr); ok && isReachMark(r, f, idx.Index) {
-						r.ReportAt(lhs.Pos(), f.Site(lhs.Pos()), "inserts a reach mark into a map")
+						r.ReportAt(lhs.Pos(), f.Site(lhs.Pos()), "inserts a reach mark into a map; take the held set from Reader.Held")
 					}
 				}
 				return true
