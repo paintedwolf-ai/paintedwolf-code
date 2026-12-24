@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessioncatalog "github.com/lycaon/lycaon/internal/session/catalog"
 	"github.com/lycaon/lycaon/internal/session/profiles"
@@ -70,6 +71,8 @@ type Observation struct {
 	PythonServices        toolcontract.PythonServices
 	PythonSource          toolcontract.PythonSource
 	CommandExternalHidden bool
+	DeniedRecordKinds     map[recordrelations.Kind]bool
+	RecordsDatabase       string
 	SessionScratchDir     string
 	// AllowedAgents is the run's declared roster; nil uses the ambient roster.
 	AllowedAgents []string
@@ -108,6 +111,8 @@ func Derive(obs Observation) (prompts.HostFacts, error) {
 		ReviewsConfinedWrites: obs.ApprovalPosture.ReviewsConfinedWrites(),
 		PythonServices:        obs.PythonServices,
 		CommandExternalHidden: obs.CommandExternalHidden,
+		DeniedRecordKinds:     obs.DeniedRecordKinds,
+		RecordsDatabase:       obs.RecordsDatabase,
 		SessionScratchDir:     strings.TrimSpace(obs.SessionScratchDir),
 	}
 	if !sess.IsWorkerChild() {
@@ -174,6 +179,8 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 		WebSearch:             r.webSearch(),
 		ApprovalPosture:       src.Profiles.ProjectApprovalPosture(ctx, sess),
 		CommandExternalHidden: src.Profiles.CommandExternalHidden(),
+		DeniedRecordKinds:     src.Profiles.DeniedRecordKinds(ctx, sess),
+		RecordsDatabase:       src.Workspace.DatabaseFrame(ctx, sess, "").RecordsOperand(),
 		IsRepo:                isRepo,
 	}
 	if r.PythonServices != nil {

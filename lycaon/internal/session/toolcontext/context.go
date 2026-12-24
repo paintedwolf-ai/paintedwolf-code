@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -15,6 +16,13 @@ import (
 )
 
 func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string, machine inject.Machine) (tools.ToolContext, error) {
+	tctx, err := m.buildSourceContext(ctx, sess, profileID)
+	if err != nil {
+		return tools.ToolContext{}, err
+	}
+	return m.bindExecutionContext(ctx, sess, profileID, machine, tctx)
+}
+func (m *Service) buildSourceContext(ctx context.Context, sess *api.Session, profileID string) (tools.ToolContext, error) {
 	if err := m.profiles.CheckProjectCatalog(ctx, sess); err != nil {
 		return tools.ToolContext{}, err
 	}
@@ -91,6 +99,12 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 		tctx.Host.HostDataDir = project.HostDataDir(m.dataDir, tctx.Identity.ProjectID)
 	}
 	if m != nil {
+		tctx.Source.EditorDocuments = m.editorDocuments
+	}
+	return tctx, nil
+}
+func (m *Service) bindExecutionContext(ctx context.Context, sess *api.Session, profileID string, machine inject.Machine, tctx tools.ToolContext) (tools.ToolContext, error) {
+	if m != nil {
 		tctx.Host.MaxToolSpillBytes = m.limits.Effective(ctx, sess).MaxToolSpillBytes
 		tctx.Host.ModelContextWindow = m.limits.Compaction(ctx, sess).ModelContextWindow
 		tctx.Source.MutationRecorder = m.captures
@@ -102,17 +116,85 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 		tctx.Source.Observations = m.observations
 		tctx.Source.SourceMutations = m.sourceMutations
 		tctx.Source.CheckoutUsage = m.checkoutUsage
-		tctx.Source.EditorDocuments = m.editorDocuments
+
 		tctx.Effects.CredentialFiles = m.CredentialFiles
 		directories, err := m.execution.SessionDirectories(ctx, sess)
 		if err != nil {
 			return tools.ToolContext{}, err
 		}
 		tctx.Host.SessionScratchDir, tctx.Host.SessionOutputDir = directories.Scratch, directories.Output
+		tctx.Host.Databases = m.workspace.DatabaseFrame(ctx, sess, tctx.ProfileID())
+		tctx.Host.BindRecords = m.recordBinding(sess)
 	}
 	m.attachRepoSizeFact(ctx, &tctx)
 	m.AttachSkillReadRoots(ctx, sess, profileID, machine, &tctx)
 	return tctx, nil
+}
+
+// recordBinding binds worker lineage first, because readers scope their rows by it.
+func (m *Service) recordBinding(sess *api.Session) func(context.Context, *tools.ToolContext) error {
+	return func(ctx context.Context, tctx *tools.ToolContext) error {
+		if err := m.bindWorkerSubtree(ctx, sess, tctx); err != nil {
+			return err
+		}
+		if len(m.rootRecordBinders) > 0 {
+			call := *tctx
+			tctx.Host.RootRecordReaders = func(rootID, incarnation string) *recordrelations.Readers {
+				readers := &recordrelations.Readers{}
+				for _, bind := range m.rootRecordBinders {
+					bind(ctx, call, rootID, incarnation, readers)
+				}
+				return readers
+			}
+		}
+		if len(m.recordReaderBinders) == 0 {
+			return nil
+		}
+		readers := &recordrelations.Readers{}
+		if tctx.Host.RecordReaders != nil {
+			*readers = *tctx.Host.RecordReaders
+		}
+		for _, bind := range m.recordReaderBinders {
+			bind(ctx, *tctx, readers)
+		}
+		tctx.Host.RecordReaders = readers
+		return nil
+	}
+}
+
+// bindWorkerSubtree populates authoritative descendant worker and child session
+// identities for non-worker sessions from the worker ledger.
+func (m *Service) bindWorkerSubtree(ctx context.Context, sess *api.Session, tctx *tools.ToolContext) error {
+	if m == nil || m.workers == nil || sess == nil || sess.IsWorkerChild() || strings.TrimSpace(sess.ID) == "" {
+		return nil
+	}
+	queue := []string{strings.TrimSpace(sess.ID)}
+	visited := map[string]bool{queue[0]: true}
+	var children map[string]string
+	for len(queue) > 0 {
+		parentID := queue[0]
+		queue = queue[1:]
+		tasks, err := m.workers.ListBySession(ctx, sess.ProjectID, parentID)
+		if err != nil {
+			return err
+		}
+		for _, task := range tasks {
+			wid := strings.TrimSpace(task.WorkerRecordID)
+			csid := strings.TrimSpace(task.ChildSessionID)
+			if wid != "" {
+				if children == nil {
+					children = map[string]string{}
+				}
+				children[wid] = csid
+			}
+			if csid != "" && !visited[csid] {
+				visited[csid] = true
+				queue = append(queue, csid)
+			}
+		}
+	}
+	tctx.Host.ChildWorkerSessions = children
+	return nil
 }
 
 // AttachSkillReadRoots derives confinement read roots from the compiled machine or effective skills.

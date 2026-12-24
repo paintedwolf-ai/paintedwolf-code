@@ -47,17 +47,20 @@ type Store struct {
 	recordMu       sync.Mutex
 	outsideRoots   sync.Map
 	mutationScopes MutationScopeProvider
-	Content        *sourceblob.Store
-	Baselines      *workspacebaseline.Store
-	Snapshots      *sourcesnapshot.Store
-	Inventory      *Inventory
-	Commands       *Commands
-	Git            *Git
-	History        *History
-	Walk           *Walk
-	Comparisons    *Comparisons
-	Checkpoints    *Checkpoints
-	Retention      *Retention
+	// afterCommitHook is an optional test hook invoked after tx.Commit() and
+	// before any post-commit wake or reclaim work.
+	afterCommitHook func()
+	Content         *sourceblob.Store
+	Baselines       *workspacebaseline.Store
+	Snapshots       *sourcesnapshot.Store
+	Inventory       *Inventory
+	Commands        *Commands
+	Git             *Git
+	History         *History
+	Walk            *Walk
+	Comparisons     *Comparisons
+	Checkpoints     *Checkpoints
+	Retention       *Retention
 }
 
 // Timing supplies command-window settlement timers.
@@ -116,11 +119,14 @@ type RecordInput struct {
 	TextBefore, TextAfter *TextState `json:",omitempty"`
 	ProjectID             string     `json:",omitempty"`
 	// BranchID is the line of history this lands on; the zero value is the trunk.
-	BranchID             sourcebranch.ID        `json:",omitempty"`
-	FileID               string                 `json:",omitempty"`
-	DerivedFromVersionID string                 `json:",omitempty"`
-	Op                   api.SourceChangeOp     `json:",omitempty"`
-	Origin               api.SourceChangeOrigin `json:",omitempty"`
+	BranchID             sourcebranch.ID    `json:",omitempty"`
+	FileID               string             `json:",omitempty"`
+	DerivedFromVersionID string             `json:",omitempty"`
+	Op                   api.SourceChangeOp `json:",omitempty"`
+	// ChangeClass carries an explicit file_change parity class (such as
+	// symlink_replace or permission_change) on the effect row itself.
+	ChangeClass string                 `json:",omitempty"`
+	Origin      api.SourceChangeOrigin `json:",omitempty"`
 	// An empty PersonID uses the acting person for user-origin operations.
 	PersonID       string `json:",omitempty"`
 	SessionID      string `json:",omitempty"`

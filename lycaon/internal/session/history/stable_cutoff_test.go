@@ -270,7 +270,7 @@ func TestOversizedBodiesHoldTheirProjectionAC_KV_06(t *testing.T) {
 	t.Parallel()
 	cfg := limitstest.Budget(t, burstConfig(t), limitstest.Window{Tokens: 196608, TriggerPct: 20, HardCeilingPct: 20, TargetPct: 10})
 	svc, sqlStore, sess := stableTurnSession(t, cfg)
-	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+	svc.recordsReadable = func(context.Context, *api.Session) bool { return true }
 	seedTurn(t, sqlStore, sess.ID, 0, "")
 	appendEditBurst(t, sqlStore, sess.ID)
 	budgets := fixedBudgets{window: cfg.ModelContextWindow}
@@ -281,7 +281,7 @@ func TestOversizedBodiesHoldTheirProjectionAC_KV_06(t *testing.T) {
 		testutil.FailErr(t, "append exchange", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, turnExchange(5000+step, strings.Repeat("o", 1000))...))
 		history, err := svc.Load(t.Context(), sess)
 		testutil.FailErr(t, "load", err)
-		fitted, err := svc.FitRequest(t.Context(), sess, history, requestForWithRecall(t, sess, frame, history), budgets, nil)
+		fitted, err := svc.FitRequest(recordsReachCtx(t), sess, history, requestForWithRecords(t, sess, frame, history), budgets, nil)
 		testutil.FailErr(t, "fit", err)
 		assertPairedExchanges(t, fitted.Messages)
 		if input := modelcall.EstimateRequestInput(fitted); input > cfg.HardCeilingTokens {

@@ -143,10 +143,9 @@ func (c *continuityTracker) forget(sessionID string) {
 }
 
 func (m *Service) renderingAuthorityKey(ctx context.Context, sess *api.Session, cfg compaction.CompactionConfig) string {
-	recall := effectiveRecallAvailable(ctx, m.recallAvailable, sess)
 	provider, model := m.Model(ctx, sess)
-	return fmt.Sprintf("recall=%t|provider=%s|model=%s|window=%d|hard=%d|target=%d",
-		recall, provider, model, cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens)
+	return fmt.Sprintf("records=%t|provider=%s|model=%s|window=%d|hard=%d|target=%d",
+		m.recordsReadable != nil && m.recordsReadable(ctx, sess), provider, model, cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens)
 }
 
 func (m *Service) projectFromConsistentSnapshot(ctx context.Context, sess *api.Session, snap store.HistorySnapshot, cfg compaction.CompactionConfig, refresh bool) ([]api.Message, store.HistorySnapshot, continuityEvaluation, error) {
@@ -171,7 +170,7 @@ func (m *Service) projectFromConsistentSnapshot(ctx context.Context, sess *api.S
 		if usable && refresh {
 			m.Schedule(ctx, sess)
 		}
-		rows, advanced, schedule, err := projectCanonicalTail(ctx, &m.cutoffs, m.cutoffKey(ctx, sess, cfg, nil), m.recallAvailable, sess, snap, cfg)
+		rows, advanced, schedule, err := projectCanonicalTail(ctx, sess.ID, &m.cutoffs, m.cutoffKey(ctx, sess, cfg, nil), snap, cfg)
 		if refresh && schedule {
 			m.Schedule(ctx, sess)
 		}
@@ -192,7 +191,7 @@ func (m *Service) projectFromConsistentSnapshot(ctx context.Context, sess *api.S
 	if restored, ok := restoreCanonicalTailFromCanonical(snap.View, snap.Canonical, snap.CurrentIntentRow, cfg); ok {
 		return restored, snap, eval, nil
 	}
-	rows, advanced, schedule, err := projectViewTail(ctx, &m.cutoffs, m.cutoffKey(ctx, sess, cfg, snap.View), m.recallAvailable, sess, snap, cfg)
+	rows, advanced, schedule, err := projectViewTail(ctx, sess.ID, &m.cutoffs, m.cutoffKey(ctx, sess, cfg, snap.View), snap, cfg)
 	if refresh && schedule {
 		m.Schedule(ctx, sess)
 	}
@@ -224,7 +223,7 @@ func (m *Service) reprojectAfterNecessaryCut(ctx context.Context, sess *api.Sess
 
 // projectViewTail applies held cutoffs to the canonical tail beyond a current
 // view and reports whether a cutoff advanced and whether compaction is due.
-func projectViewTail(ctx context.Context, cutoffs *cutoffTracker, key cutoffKey, recall func(context.Context, *api.Session) bool, sess *api.Session, snap store.HistorySnapshot, cfg compaction.CompactionConfig) ([]api.Message, bool, bool, error) {
+func projectViewTail(ctx context.Context, sessionID string, cutoffs *cutoffTracker, key cutoffKey, snap store.HistorySnapshot, cfg compaction.CompactionConfig) ([]api.Message, bool, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, false, err
 	}
@@ -234,7 +233,7 @@ func projectViewTail(ctx context.Context, cutoffs *cutoffTracker, key cutoffKey,
 	bounds := canonicalTailBounds(cfg)
 	tail, truncated, limitDim := trimCanonicalTailWithLimit(canonical, bounds, viewTailStop(covered, activeTurnAllocation(cfg)))
 	truncated = truncated || (snap.Truncated && len(tail) > 0 && tail[0].Ord > covered+1)
-	tail, truncated, tailAdvanced := cutoffs.holdTail(key, sess.ID, tail, truncated, limitDim, bounds)
+	tail, truncated, tailAdvanced := cutoffs.holdTail(key, sessionID, tail, truncated, limitDim, bounds)
 	oldest := int64(0)
 	if len(tail) > 0 {
 		oldest = tail[0].Ord
@@ -242,7 +241,7 @@ func projectViewTail(ctx context.Context, cutoffs *cutoffTracker, key cutoffKey,
 	if _, ok := api.LastUserIntentMessage(tail); !ok && snap.CurrentIntentRow != nil && api.IsUserIntentMessage(*snap.CurrentIntentRow) {
 		tail = messageview.PreserveRequestIntent(tail, []api.Message{*snap.CurrentIntentRow})
 	}
-	workStart, workAdvanced := cutoffs.holdWorkingSetWithAdvance(key, sess.ID, tail, activeTurnAllocation(cfg))
+	workStart, workAdvanced := cutoffs.holdWorkingSetWithAdvance(key, sessionID, tail, activeTurnAllocation(cfg))
 	splice := planViewSplice(tail, view, workStart)
 	viewBounds := indexDraftExchanges(view.Messages)
 	byID := make(map[string]api.Message, len(canonical))
@@ -268,7 +267,7 @@ func projectViewTail(ctx context.Context, cutoffs *cutoffTracker, key cutoffKey,
 		retained := make([]api.Message, 0, len(out)+len(tail))
 		retained = append(retained, out...)
 		retained = append(retained, tail...)
-		notices, err := tailOmissionNotices(ctx, recall, sess, covered, oldest, retained)
+		notices, err := omissionNoticesInRange(ctx, covered, oldest, retained)
 		if err != nil {
 			return nil, false, false, err
 		}
@@ -282,7 +281,7 @@ func projectViewTail(ctx context.Context, cutoffs *cutoffTracker, key cutoffKey,
 // projectCanonicalTail applies held cutoffs to the canonical tail when no
 // current view covers it and reports whether a cutoff advanced and whether
 // compaction is due.
-func projectCanonicalTail(ctx context.Context, cutoffs *cutoffTracker, key cutoffKey, recall func(context.Context, *api.Session) bool, sess *api.Session, snap store.HistorySnapshot, cfg compaction.CompactionConfig) ([]api.Message, bool, bool, error) {
+func projectCanonicalTail(ctx context.Context, sessionID string, cutoffs *cutoffTracker, key cutoffKey, snap store.HistorySnapshot, cfg compaction.CompactionConfig) ([]api.Message, bool, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, false, err
 	}
@@ -291,7 +290,7 @@ func projectCanonicalTail(ctx context.Context, cutoffs *cutoffTracker, key cutof
 	history, truncated, limitDim := trimCanonicalTailWithLimit(canonical, bounds, nil)
 	truncated = truncated || (snapshotTruncated && len(history) > 0 && history[0].Ord > 1)
 	var tailAdvanced bool
-	history, _, tailAdvanced = cutoffs.holdTail(key, sess.ID, history, truncated, limitDim, bounds)
+	history, _, tailAdvanced = cutoffs.holdTail(key, sessionID, history, truncated, limitDim, bounds)
 	if len(history) == 0 {
 		if snapshotTruncated && currentIntent != nil && api.IsUserIntentMessage(*currentIntent) {
 			return []api.Message{*currentIntent}, tailAdvanced, true, nil
@@ -305,7 +304,7 @@ func projectCanonicalTail(ctx context.Context, cutoffs *cutoffTracker, key cutof
 	if currentIntent != nil && api.IsUserIntentMessage(*currentIntent) {
 		history = messageview.PreserveRequestIntent(history, []api.Message{*currentIntent})
 	}
-	notices, err := tailOmissionNotices(ctx, recall, sess, 0, firstTailOrd, history)
+	notices, err := omissionNoticesInRange(ctx, 0, firstTailOrd, history)
 	if err != nil || len(notices) == 0 {
 		return history, tailAdvanced, true, err
 	}

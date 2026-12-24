@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -181,8 +182,6 @@ func New(t testing.TB, options Options) *Fixture {
 	if options.Publication != nil {
 		publication = options.Publication(dir)
 	}
-	ports, err := hostprocess.New()
-	testutil.FailErr(t, "host process service", err)
 	scratchDir := fspath.CanonicalPath(t.TempDir())
 	if err := os.Mkdir(enginepaths.ProgramTempUnder(scratchDir), 0o700); err != nil {
 		t.Fatalf("prepare program temp: %v", err)
@@ -192,7 +191,7 @@ func New(t testing.TB, options Options) *Fixture {
 		Executor: executor, Registry: registry, Recorder: recorder, Blobs: blobstore.Store{Root: t.TempDir()},
 		Projector: captureprojection.New(&secretmatch.Matcher{}, nil), Boundary: boundary,
 		Progress: progressFacts{owner}, Supervisor: &command.ProgramSupervisor{Interrupter: recorder, Background: background}, Evaluate: commandprogram.Evaluate,
-		Sessions: sessions{}, Ports: ports,
+		Sessions: sessions{}, Ports: hostprocess.New(),
 		Provenance: store.NewSQL(database).Evidence, SourceObserver: sourceDeliveries{fixture: f},
 		Owners: func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
 			return command.ProgramOwners{Natives: natives, Input: input, Publication: func(tools.CommandOutputAdmission) commandprogram.OutputPublication { return publication }}, nil
@@ -276,6 +275,7 @@ func (f *Fixture) Invoke(t testing.TB, ctx context.Context, tool string, args ma
 	tc.Identity.Agent, tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.ToolCallID = "fixture", testdbseed.DefaultProjectID, f.Session, callID
 	tc.Invocation.ID = parent.ID
 	tc.Host.SessionScratchDir, tc.Host.SessionOutputDir = f.ScratchDir, f.OutputDir
+	tc.Host.RecordsApprovalGate = settings.NewBypassApprovalGate()
 	if f.Context != nil {
 		f.Context(f.Dir, &tc)
 	}

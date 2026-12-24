@@ -81,14 +81,14 @@ func TestValidatedHistoryContinuityMatrixOnRealStore(t *testing.T) {
 	if !snap0.ViewCurrent || snap0.View == nil || len(snap0.Canonical) != 4 {
 		t.Fatalf("unexpected initial store snapshot: %+v", snap0)
 	}
-	prior, err := SnapshotFromHistorySnapshot(snap0, "recall=true|vision=true", t0)
+	prior, err := SnapshotFromHistorySnapshot(snap0, "records=true|vision=true", t0)
 	testutil.FailErr(t, "snapshot", err)
 
 	t.Run("pure append preserves held prefix and returns uncovered suffix exactly once", func(t *testing.T) {
 		allNow := appendAndReload(t, st, sess.ID, api.Message{ID: "m5", Role: api.MessageRoleUser, Content: "u3 pure append"})
 		snapNow := readStoreSnapshot(t, st, sess.ID)
 
-		dec, err := ValidateHistoryContinuityFromSnapshot(&prior, snapNow, "recall=true|vision=true", t0.Add(time.Minute), 5*time.Minute)
+		dec, err := ValidateHistoryContinuityFromSnapshot(&prior, snapNow, "records=true|vision=true", t0.Add(time.Minute), 5*time.Minute)
 		testutil.FailErr(t, "validate pure append", err)
 		if dec.State != HistoryContinuityPureAppend || dec.ReprojectCanonical {
 			t.Fatalf("expected PureAppend without reprojection, got %+v", dec)
@@ -105,7 +105,7 @@ func TestValidatedHistoryContinuityMatrixOnRealStore(t *testing.T) {
 		snapMut := snapNow
 		snapMut.Canonical = mutated
 
-		dec, err := ValidateHistoryContinuityFromSnapshot(&prior, snapMut, "recall=true|vision=true", t0.Add(time.Minute), 5*time.Minute)
+		dec, err := ValidateHistoryContinuityFromSnapshot(&prior, snapMut, "records=true|vision=true", t0.Add(time.Minute), 5*time.Minute)
 		testutil.FailErr(t, "validate retained edit", err)
 		if dec.State != HistoryContinuityRetainedSourceChanged || !dec.ReprojectCanonical {
 			t.Fatalf("expected RetainedSourceChanged reprojection, got %+v", dec)
@@ -119,7 +119,7 @@ func TestValidatedHistoryContinuityMatrixOnRealStore(t *testing.T) {
 		snapNow := readStoreSnapshot(t, st, sess.ID)
 
 		// Rendering authority changed (e.g. recall turned off)
-		decAuth, err := ValidateHistoryContinuityFromSnapshot(&prior, snapNow, "recall=false|vision=true", t0.Add(time.Minute), 5*time.Minute)
+		decAuth, err := ValidateHistoryContinuityFromSnapshot(&prior, snapNow, "records=false|vision=true", t0.Add(time.Minute), 5*time.Minute)
 		testutil.FailErr(t, "validate auth change", err)
 		if decAuth.State != HistoryContinuityRenderingAuthorityChanged || !decAuth.ReprojectCanonical {
 			t.Fatalf("expected RenderingAuthorityChanged, got %+v", decAuth)
@@ -131,7 +131,7 @@ func TestValidatedHistoryContinuityMatrixOnRealStore(t *testing.T) {
 		snapGen := snapNow
 		snapGen.View = &newerView
 		snapGen.ViewCurrent = true
-		decGen, err := ValidateHistoryContinuityFromSnapshot(&prior, snapGen, "recall=true|vision=true", t0.Add(time.Minute), 5*time.Minute)
+		decGen, err := ValidateHistoryContinuityFromSnapshot(&prior, snapGen, "records=true|vision=true", t0.Add(time.Minute), 5*time.Minute)
 		testutil.FailErr(t, "validate gen change", err)
 		if decGen.State != HistoryContinuityGenerationChanged || !decGen.ReprojectCanonical {
 			t.Fatalf("expected GenerationChanged, got %+v", decGen)
@@ -143,7 +143,7 @@ func TestValidatedHistoryContinuityMatrixOnRealStore(t *testing.T) {
 		// Backwards sequence clock -> Unprovable
 		snapBackSeq := snapNow
 		snapBackSeq.TranscriptSeq = prior.TranscriptSeq - 1
-		decBackSeq, err := ValidateHistoryContinuityFromSnapshot(&prior, snapBackSeq, "recall=true|vision=true", t0.Add(time.Minute), 5*time.Minute)
+		decBackSeq, err := ValidateHistoryContinuityFromSnapshot(&prior, snapBackSeq, "records=true|vision=true", t0.Add(time.Minute), 5*time.Minute)
 		testutil.FailErr(t, "validate backwards seq", err)
 		if decBackSeq.State != HistoryContinuityUnprovable || !decBackSeq.ReprojectCanonical {
 			t.Fatalf("expected Unprovable on backwards sequence clock, got %+v", decBackSeq)
@@ -152,21 +152,21 @@ func TestValidatedHistoryContinuityMatrixOnRealStore(t *testing.T) {
 		// Excessive sequence lag beyond store's MaxCompactionRevisionLag -> Unprovable
 		snapLagSeq := snapNow
 		snapLagSeq.TranscriptSeq = prior.TranscriptSeq + messageview.MaxCompactionRevisionLag + 1
-		decLagSeq, err := ValidateHistoryContinuityFromSnapshot(&prior, snapLagSeq, "recall=true|vision=true", t0.Add(time.Minute), 5*time.Minute)
+		decLagSeq, err := ValidateHistoryContinuityFromSnapshot(&prior, snapLagSeq, "records=true|vision=true", t0.Add(time.Minute), 5*time.Minute)
 		testutil.FailErr(t, "validate sequence lag", err)
 		if decLagSeq.State != HistoryContinuityUnprovable || !decLagSeq.ReprojectCanonical {
 			t.Fatalf("expected Unprovable on sequence lag exceeding %d, got %+v", messageview.MaxCompactionRevisionLag, decLagSeq)
 		}
 
 		// Backwards wall clock -> Unprovable
-		decBack, err := ValidateHistoryContinuityFromSnapshot(&prior, snapNow, "recall=true|vision=true", t0.Add(-time.Second), 5*time.Minute)
+		decBack, err := ValidateHistoryContinuityFromSnapshot(&prior, snapNow, "records=true|vision=true", t0.Add(-time.Second), 5*time.Minute)
 		testutil.FailErr(t, "validate backwards clock", err)
 		if decBack.State != HistoryContinuityUnprovable || !decBack.ReprojectCanonical {
 			t.Fatalf("expected Unprovable on backwards clock, got %+v", decBack)
 		}
 
 		// Excessive wall-clock lag -> Unprovable
-		decLag, err := ValidateHistoryContinuityFromSnapshot(&prior, snapNow, "recall=true|vision=true", t0.Add(10*time.Minute), 5*time.Minute)
+		decLag, err := ValidateHistoryContinuityFromSnapshot(&prior, snapNow, "records=true|vision=true", t0.Add(10*time.Minute), 5*time.Minute)
 		testutil.FailErr(t, "validate excessive lag", err)
 		if decLag.State != HistoryContinuityUnprovable || !decLag.ReprojectCanonical {
 			t.Fatalf("expected Unprovable on excessive lag, got %+v", decLag)
@@ -177,7 +177,7 @@ func TestValidatedHistoryContinuityMatrixOnRealStore(t *testing.T) {
 		noBoundary = append(noBoundary, snapNow.Canonical[2:]...)
 		snapLost := snapNow
 		snapLost.Canonical = noBoundary
-		decLost, err := ValidateHistoryContinuityFromSnapshot(&prior, snapLost, "recall=true|vision=true", t0.Add(time.Minute), 5*time.Minute)
+		decLost, err := ValidateHistoryContinuityFromSnapshot(&prior, snapLost, "records=true|vision=true", t0.Add(time.Minute), 5*time.Minute)
 		testutil.FailErr(t, "validate lost boundary", err)
 		if decLost.State != HistoryContinuityLostBoundary || !decLost.ReprojectCanonical {
 			t.Fatalf("expected LostBoundary, got %+v", decLost)
@@ -185,7 +185,7 @@ func TestValidatedHistoryContinuityMatrixOnRealStore(t *testing.T) {
 
 		// Storage read error MUST propagate directly
 		wantErr := errors.New("sqlite busy")
-		_, err = ValidateHistoryContinuity(ctx, failingCompactionStore{err: wantErr}, sess.ID, &prior, view, snapNow.Canonical, "recall=true|vision=true", t0.Add(time.Minute), 5*time.Minute)
+		_, err = ValidateHistoryContinuity(ctx, failingCompactionStore{err: wantErr}, sess.ID, &prior, view, snapNow.Canonical, "records=true|vision=true", t0.Add(time.Minute), 5*time.Minute)
 		if !errors.Is(err, wantErr) {
 			t.Fatalf("expected storage error %v propagated, got %v", wantErr, err)
 		}
@@ -198,7 +198,7 @@ func TestValidatedHistoryContinuityMatrixOnRealStore(t *testing.T) {
 		testutil.FailErr(t, "update covered row", err)
 
 		snapAfter := readStoreSnapshot(t, st, sess.ID)
-		dec, err := ValidateHistoryContinuityFromSnapshot(&prior, snapAfter, "recall=true|vision=true", t0.Add(time.Minute), 5*time.Minute)
+		dec, err := ValidateHistoryContinuityFromSnapshot(&prior, snapAfter, "records=true|vision=true", t0.Add(time.Minute), 5*time.Minute)
 		testutil.FailErr(t, "validate covered mutation", err)
 		if dec.State != HistoryContinuityCoveredSourceChanged || !dec.ReprojectCanonical {
 			t.Fatalf("expected CoveredSourceChanged after covered UpdateMessage, got %+v", dec)
@@ -233,7 +233,7 @@ func TestValidatedHistoryFullyCoveredAppendStructuredEditAndDisjointReceipts(t *
 	testutil.FailErr(t, "get view", err)
 
 	t0 := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
-	prior, err := SnapshotFromHistorySnapshot(readStoreSnapshot(t, st, sess.ID), "recall=true", t0)
+	prior, err := SnapshotFromHistorySnapshot(readStoreSnapshot(t, st, sess.ID), "records=true", t0)
 	testutil.FailErr(t, "snapshot", err)
 	if prior.LastRetainedOrd != 0 {
 		t.Fatalf("expected LastRetainedOrd=0 when fully covered, got %d", prior.LastRetainedOrd)
@@ -243,14 +243,14 @@ func TestValidatedHistoryFullyCoveredAppendStructuredEditAndDisjointReceipts(t *
 	canonAfter := appendAndReload(t, st, sess.ID, api.Message{ID: "m3", Role: api.MessageRoleUser, Content: "u2"})
 	m3 := canonAfter[2]
 
-	dec, err := ValidateHistoryContinuityFromSnapshot(&prior, readStoreSnapshot(t, st, sess.ID), "recall=true", t0.Add(time.Minute), 5*time.Minute)
+	dec, err := ValidateHistoryContinuityFromSnapshot(&prior, readStoreSnapshot(t, st, sess.ID), "records=true", t0.Add(time.Minute), 5*time.Minute)
 	testutil.FailErr(t, "validate fully covered append", err)
 	if dec.State != HistoryContinuityPureAppend || len(dec.AppendedRows) != 1 || dec.AppendedRows[0].ID != m3.ID {
 		t.Fatalf("fully covered transcript + 1 append must return ONLY m3, got state=%s rows=%+v", dec.State, dec.AppendedRows)
 	}
 
 	// Nil compaction store with coverage must fail closed.
-	decNil, err := ValidateHistoryContinuity(ctx, nil, sess.ID, &prior, view, canonAfter, "recall=true", t0.Add(time.Minute), 5*time.Minute)
+	decNil, err := ValidateHistoryContinuity(ctx, nil, sess.ID, &prior, view, canonAfter, "records=true", t0.Add(time.Minute), 5*time.Minute)
 	testutil.FailErr(t, "validate nil store", err)
 	if decNil.State != HistoryContinuityUnprovable || !decNil.ReprojectCanonical {
 		t.Fatalf("nil proof store with coverage must fail closed, got %+v", decNil)
@@ -265,7 +265,7 @@ func TestValidatedHistoryFullyCoveredAppendStructuredEditAndDisjointReceipts(t *
 		api.Message{ID: "m8", Role: api.MessageRoleAssistant, Content: "a4"},
 	)
 	snap8 := readStoreSnapshot(t, st, sess.ID)
-	prior8, err := SnapshotFromHistorySnapshot(snap8, "recall=true", t0)
+	prior8, err := SnapshotFromHistorySnapshot(snap8, "records=true", t0)
 	testutil.FailErr(t, "snapshot 8", err)
 
 	// Mutate ord 3 via ContentParts ONLY (identical Content!) and ord 8 via Visibility ONLY; leave 4..7 untouched.
@@ -275,7 +275,7 @@ func TestValidatedHistoryFullyCoveredAppendStructuredEditAndDisjointReceipts(t *
 	snapMut8 := snap8
 	snapMut8.Canonical = mut8
 
-	decDisjoint, err := ValidateHistoryContinuityFromSnapshot(&prior8, snapMut8, "recall=true", t0.Add(time.Minute), 5*time.Minute)
+	decDisjoint, err := ValidateHistoryContinuityFromSnapshot(&prior8, snapMut8, "records=true", t0.Add(time.Minute), 5*time.Minute)
 	testutil.FailErr(t, "validate disjoint", err)
 	if decDisjoint.State != HistoryContinuityRetainedSourceChanged || !decDisjoint.ReprojectCanonical {
 		t.Fatalf("structured edit must invalidate, got %+v", decDisjoint)
@@ -291,7 +291,7 @@ func TestValidatedHistoryFullyCoveredAppendStructuredEditAndDisjointReceipts(t *
 	swapped[2], swapped[3] = swapped[3], swapped[2]
 	snapSwap := snap8
 	snapSwap.Canonical = swapped
-	decSwap, err := ValidateHistoryContinuityFromSnapshot(&prior8, snapSwap, "recall=true", t0.Add(time.Minute), 5*time.Minute)
+	decSwap, err := ValidateHistoryContinuityFromSnapshot(&prior8, snapSwap, "records=true", t0.Add(time.Minute), 5*time.Minute)
 	testutil.FailErr(t, "validate unordered", err)
 	if decSwap.State != HistoryContinuityUnprovable || !decSwap.ReprojectCanonical {
 		t.Fatalf("unordered ordinals must fail closed, got %+v", decSwap)
@@ -299,7 +299,7 @@ func TestValidatedHistoryFullyCoveredAppendStructuredEditAndDisjointReceipts(t *
 
 	// Unexplained insertion within the held range must invalidate.
 	delete(prior8.RetainedDigests, 5)
-	decInsert, err := ValidateHistoryContinuityFromSnapshot(&prior8, snap8, "recall=true", t0.Add(time.Minute), 5*time.Minute)
+	decInsert, err := ValidateHistoryContinuityFromSnapshot(&prior8, snap8, "records=true", t0.Add(time.Minute), 5*time.Minute)
 	testutil.FailErr(t, "validate unexplained insertion", err)
 	if decInsert.State != HistoryContinuityRetainedSourceChanged || !decInsert.ReprojectCanonical ||
 		len(decInsert.Receipts) != 1 || decInsert.Receipts[0].OrdFrom != 5 || decInsert.Receipts[0].OrdThrough != 5 {
@@ -726,7 +726,7 @@ func TestReadHistorySnapshotIsBoundedForLongSessions(t *testing.T) {
 	}
 
 	t0 := time.Date(2026, 12, 13, 10, 30, 0, 0, time.UTC)
-	prior, err := SnapshotFromHistorySnapshot(snap, "recall=true", t0)
+	prior, err := SnapshotFromHistorySnapshot(snap, "records=true", t0)
 	testutil.FailErr(t, "build bounded prior snapshot", err)
 	if len(prior.RetainedDigests) != 64 {
 		t.Fatalf("expected bounded digest count 64 (not full 350), got %d", len(prior.RetainedDigests))
@@ -739,7 +739,7 @@ func TestReadHistorySnapshotIsBoundedForLongSessions(t *testing.T) {
 	testutil.FailErr(t, "append ord 351", st.Transcript.AppendMessages(ctx, sess.ID, api.Message{ID: "long-351", Role: api.MessageRoleUser, Content: "new tail row"}))
 	snapAfter, err := st.Compaction.ReadHistorySnapshot(ctx, sess.ID, 65)
 	testutil.FailErr(t, "read bounded snapshot after append", err)
-	dec, err := ValidateHistoryContinuityFromSnapshot(&prior, snapAfter, "recall=true", t0.Add(time.Minute), 5*time.Minute)
+	dec, err := ValidateHistoryContinuityFromSnapshot(&prior, snapAfter, "records=true", t0.Add(time.Minute), 5*time.Minute)
 	testutil.FailErr(t, "validate bounded pure append", err)
 	if dec.State != HistoryContinuityPureAppend || dec.ReprojectCanonical || len(dec.AppendedRows) != 1 || dec.AppendedRows[0].ID != "long-351" {
 		t.Fatalf("expected PureAppend with only long-351, got %+v", dec)
@@ -1034,7 +1034,7 @@ func TestFullBoundedTailAppendsAndToolPairBoundary(t *testing.T) {
 
 		snap, err := reader.ReadHistorySnapshot(ctx, sess.ID, capRows)
 		testutil.FailErr(t, "initial full-cap snapshot", err)
-		prior, err := SnapshotFromHistorySnapshot(snap, "recall=true", t0)
+		prior, err := SnapshotFromHistorySnapshot(snap, "records=true", t0)
 		testutil.FailErr(t, "initial prior", err)
 
 		// Append 4 consecutive rows while bounded tail is already at capRows.
@@ -1049,7 +1049,7 @@ func TestFullBoundedTailAppendsAndToolPairBoundary(t *testing.T) {
 				t.Fatalf("step %d: expected truncated capRows=%d, got truncated=%v len=%d", step, capRows, snapNext.Truncated, len(snapNext.Canonical))
 			}
 
-			dec, err := ValidateHistoryContinuityFromSnapshot(&prior, snapNext, "recall=true", t0.Add(time.Duration(step)*time.Minute), 5*time.Minute)
+			dec, err := ValidateHistoryContinuityFromSnapshot(&prior, snapNext, "records=true", t0.Add(time.Duration(step)*time.Minute), 5*time.Minute)
 			testutil.FailErr(t, "validate full-cap append", err)
 			if dec.State != HistoryContinuityPureAppend || dec.ReprojectCanonical {
 				t.Fatalf("step %d: old row leaving bounded window must be PureAppend (lawful tail pressure), got %+v", step, dec)
@@ -1062,7 +1062,7 @@ func TestFullBoundedTailAppendsAndToolPairBoundary(t *testing.T) {
 				t.Fatalf("step %d: expected lawful ReceiptTailCutoffAdvanced [%d..%d], got %+v", step, step, step, dec.Receipts)
 			}
 
-			prior, err = SnapshotFromHistorySnapshot(snapNext, "recall=true", t0.Add(time.Duration(step)*time.Minute))
+			prior, err = SnapshotFromHistorySnapshot(snapNext, "records=true", t0.Add(time.Duration(step)*time.Minute))
 			testutil.FailErr(t, "advance prior", err)
 		}
 
@@ -1072,7 +1072,7 @@ func TestFullBoundedTailAppendsAndToolPairBoundary(t *testing.T) {
 		mut := append([]api.Message(nil), snapCur.Canonical...)
 		mut[2].Content = "MUTATED SURVIVOR INSIDE WINDOW"
 		snapCur.Canonical = mut
-		decMut, err := ValidateHistoryContinuityFromSnapshot(&prior, snapCur, "recall=true", t0.Add(5*time.Minute), 5*time.Minute)
+		decMut, err := ValidateHistoryContinuityFromSnapshot(&prior, snapCur, "records=true", t0.Add(5*time.Minute), 5*time.Minute)
 		testutil.FailErr(t, "validate survivor mutation", err)
 		if decMut.State != HistoryContinuityRetainedSourceChanged || !decMut.ReprojectCanonical {
 			t.Fatalf("surviving row mutation inside bounded window must still invalidate, got %+v", decMut)
@@ -1235,7 +1235,7 @@ func TestDisjointEvictionsAroundRetainedIntentAndConcurrentGapEditOnBreakLedger(
 		Canonical:        priorRows,
 		CurrentIntentRow: &priorRows[2],
 	}
-	prior, err := SnapshotFromHistorySnapshot(priorSnap, "recall=true", t0)
+	prior, err := SnapshotFromHistorySnapshot(priorSnap, "records=true", t0)
 	testutil.FailErr(t, "build prior snapshot", err)
 
 	// Next gapped truncated window: [3 (retained intent), 6, 7 (edited!), 8, 9 (append)]
@@ -1252,7 +1252,7 @@ func TestDisjointEvictionsAroundRetainedIntentAndConcurrentGapEditOnBreakLedger(
 		Canonical:        []api.Message{intentRow, priorRows[5], edited7, priorRows[7], appended9},
 	}
 
-	dec, err := ValidateHistoryContinuityFromSnapshot(&prior, nextSnap, "recall=true", t0.Add(time.Minute), 5*time.Minute)
+	dec, err := ValidateHistoryContinuityFromSnapshot(&prior, nextSnap, "records=true", t0.Add(time.Minute), 5*time.Minute)
 	testutil.FailErr(t, "validate gapped eviction + concurrent retained edit", err)
 	if dec.State != HistoryContinuityRetainedSourceChanged || !dec.ReprojectCanonical {
 		t.Fatalf("expected RetainedSourceChanged, got %+v", dec)
@@ -1680,7 +1680,7 @@ func TestBoundedCanonicalDisjointOmissionGapsAroundRetainedIntent(t *testing.T) 
 			{ID: "tail-20", Ord: 20, Role: api.MessageRoleAssistant, Content: "tail start"},
 			{ID: "tail-21", Ord: 21, Role: api.MessageRoleAssistant, Content: "tail end"},
 		}
-		notices, err := tailOmissionNotices(ctx, svc.recallAvailable, sess, 0, 20, retained)
+		notices, err := omissionNoticesInRange(ctx, 0, 20, retained)
 		testutil.FailErr(t, "build disjoint tail omission notices", err)
 		if len(notices) != 2 {
 			t.Fatalf("expected 2 disjoint omission notices ([2..4] and [6..19]), got %d", len(notices))
@@ -1706,7 +1706,7 @@ func TestBoundedCanonicalDisjointOmissionGapsAroundRetainedIntent(t *testing.T) 
 
 		// Reconcile through restoreRequestOmissions (request_intent.go) and verify both
 		// disjoint notices remain exact, distinct, and strictly exclude retained ord 1 and 5.
-		reconciled, err := restoreRequestOmissions(ctx, nil, assembled, assembled, true)
+		reconciled, err := restoreRequestOmissions(ctx, nil, assembled, assembled)
 		testutil.FailErr(t, "reconcile disjoint notices", err)
 		if len(reconciled) != 6 ||
 			reconciled[0].ID != "opener-1" ||
@@ -1899,7 +1899,7 @@ func TestOrdinaryRowsWithNoticeIDsAreNeverTreatedAsHostCoverageNotices(t *testin
 	}
 
 	rows := []api.Message{spoofUser, spoofTool}
-	reconciled, err := restoreRequestOmissions(ctx, nil, rows, rows, true)
+	reconciled, err := restoreRequestOmissions(ctx, nil, rows, rows)
 	testutil.FailErr(t, "restoreRequestOmissions on spoofed IDs", err)
 	if len(reconciled) != 2 ||
 		reconciled[0].Role != api.MessageRoleUser || reconciled[0].Content != spoofUser.Content ||

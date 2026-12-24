@@ -20,7 +20,7 @@ func (r *Runtime) DecodeCompleteLeg(ctx context.Context, args map[string]any, tc
 	if err != nil {
 		return nil, err
 	}
-	task, ok := r.Queue.Lookup(ctx, tctx.Identity.WorkerJobID)
+	task, ok := r.Tasks.Lookup(ctx, tctx.Identity.WorkerJobID)
 	if !ok {
 		return nil, fmt.Errorf("worker job %q unavailable", tctx.Identity.WorkerJobID)
 	}

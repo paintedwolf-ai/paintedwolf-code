@@ -14,8 +14,8 @@ func RenderWorkerLegInject(ctx context.Context, renderer *prompts.InjectRenderer
 	if renderer == nil {
 		return "", fmt.Errorf("inject renderer not configured")
 	}
-	data := BuildWorkerLegInjectData(legCtx)
-	block, err := anchor.RenderInformWithReader(ctx, anchor.InjectWorkerLeg, anchor.MatchContext{Surface: "worker", SessionID: sessionID}, renderer, reader, WorkerLegInjectToMap(data))
+	vars := WorkerLegInjectToMap(BuildWorkerLegInjectData(legCtx))
+	block, err := anchor.RenderInformWithReader(ctx, anchor.InjectWorkerLeg, anchor.MatchContext{Surface: "worker", SessionID: sessionID}, renderer, reader, vars)
 	if err != nil {
 		return "", err
 	}

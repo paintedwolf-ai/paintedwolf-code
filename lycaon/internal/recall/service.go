@@ -142,7 +142,7 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 		out.NextAction = "More rows matched than were returned. Narrow with worker:, agent:, leg:, tool:, or after: rather than repeating this query."
 	}
 	if removed > 0 {
-		out.NextAction = strings.TrimSpace(out.NextAction + " Some matching rows belong to deleted sessions and carry no content.")
+		out.NextAction = strings.TrimSpace(out.NextAction + " Some matching records were removed and carry no content.")
 	}
 	if len(bodyIssues) > 0 {
 		out.Resolution = ResolutionExecutorDegraded
@@ -160,7 +160,7 @@ func (s *Service) emptyResult(ctx context.Context, req Request, scope Scope, out
 
 	if removed > 0 {
 		out.Resolution = ResolutionRecordDeleted
-		out.NextAction = "That record existed and its session was deleted; the content is gone. Re-observe it directly, or proceed without it."
+		out.NextAction = "That record existed and was removed with its message or session; the content is gone. Re-observe it directly, or proceed without it."
 		return out, nil
 	}
 	populated, err := s.scopePopulated(ctx, scope)

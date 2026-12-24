@@ -34,8 +34,9 @@ func (w wireRequest) render(t *testing.T) ([]api.Message, []string) {
 	testutil.FailErr(t, "load", err)
 	assembled, _ := w.svc.Assemble(ctx, w.sess, loaded, "")
 	req := requestFor(w.sess, w.frame, transcript.Project(api.FilterPromptHistory(assembled)))
-	if w.svc != nil && w.svc.recallAvailable != nil && w.svc.recallAvailable(ctx, w.sess) {
-		req = requestForWithRecall(t, w.sess, w.frame, transcript.Project(api.FilterPromptHistory(assembled)))
+	if w.svc != nil && w.svc.recordsReadable != nil && w.svc.recordsReadable(ctx, w.sess) {
+		ctx = recordsReachCtx(t)
+		req = requestForWithRecords(t, w.sess, w.frame, transcript.Project(api.FilterPromptHistory(assembled)))
 	}
 	req.Model = "fixture-model"
 	fitted, err := w.svc.FitRequest(ctx, w.sess, assembled, req, w.budgets, nil)
@@ -71,7 +72,7 @@ func TestLongTurnThroughLoadPublishFitAndWire_AC_KV_06_AC_KV_07_AC_KV_09(t *test
 	svc, sqlStore, sess := stableTurnSession(t, cfg)
 	svc.SetCompactor(compaction.NewSimpleCompactor(cfg, &scriptedProvider{script: []func() (string, error){answerShort}}))
 	// Recall lets a fit project oversized bodies, the path this request must hold across.
-	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+	svc.recordsReadable = func(context.Context, *api.Session) bool { return true }
 	canonical := seedTurn(t, sqlStore, sess.ID, 40, strings.Repeat("early observation ", 30))
 	publishCoverage(t, svc, sqlStore, sess, canonical, canonical[30].Ord, 1)
 
@@ -149,7 +150,7 @@ func TestFitHoldsItsCutWhenBodiesBoundIt_AC_KV_04(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 196608, TriggerPct: 31, HardCeilingPct: 31, TargetPct: 15})
 	svc, sqlStore, sess := stableTurnSession(t, cfg)
-	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+	svc.recordsReadable = func(context.Context, *api.Session) bool { return true }
 	body := strings.Repeat("observation ", 125)
 	seedTurn(t, sqlStore, sess.ID, 200, body)
 	testutil.FailErr(t, "append oversized body", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, turnExchange(4999, strings.Repeat("large observation ", 400))...))

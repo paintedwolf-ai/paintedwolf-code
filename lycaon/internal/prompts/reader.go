@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/promptunit"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -44,6 +45,10 @@ type HostFacts struct {
 	// SpawnAllowlist is the declared dispatch roster; the reader applies the
 	// turn's lane, mode, root and web-search exclusions.
 	SpawnAllowlist []string
+	// DeniedRecordKinds holds record kinds denied by policy rules for this session.
+	DeniedRecordKinds map[recordrelations.Kind]bool
+	// RecordsDatabase is the quoted command word for the session records.
+	RecordsDatabase string
 }
 
 // TurnProjection is the tool projection one model request carries.
@@ -57,8 +62,8 @@ type TurnProjection struct {
 	ProjectedSchemas map[string]map[string]any
 	// Declared projects the profile's or surface's declared tools for a render
 	// without a model request: NewReader compiles the plan from the host's
-	// profiles and root count, promotes Offered, and nil Offered offers the
-	// plan's immediate tools.
+	// profiles and root count, promotes Offered, nil Offered offers the plan's
+	// immediate tools, and the records take the word of an unrenamed namespace.
 	Declared bool
 }
 
@@ -73,7 +78,9 @@ type Reader struct {
 	offered     []string
 	requestable []string
 	effects     toolcontract.CommandEffects
+	recordReach recordrelations.Reach
 	held        map[string]bool
+	reachable   map[string]bool
 	mints       map[string]bool
 	selection   promptunit.Selection
 	facts       map[string]any
@@ -119,6 +126,9 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		return Reader{}, err
 	}
 	host.SessionMode = string(sessionMode)
+	if turn.Declared && host.RecordsDatabase == "" {
+		host.RecordsDatabase = recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)
+	}
 	resolved := turn
 	resolved.ProfileID, resolved.SurfaceID, resolved.Plan, resolved.Offered = profileID, surfaceID, plan, offeredNames
 
@@ -139,8 +149,14 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	// A requestable tool is not held until it loads: copy that names it would
 	// name a tool the request does not offer.
 	held := readerProfileHeldSet(profile, toolNameSet(offered), effects, host.CommandExternalHidden)
+	reachable := held
+	if len(requestable) > 0 {
+		reachable = readerProfileHeldSet(profile, toolNameSet(slices.Concat(offered, requestable)), effects, host.CommandExternalHidden)
+	}
+	recordReach := sandbox.ProfileReach(profile, nil, host.DeniedRecordKinds, nil,
+		recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker})
 	mode := surfacecatalog.ExecutionMode(surfaceID)
-	facts, factTools, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects)
+	facts, factTools, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects, recordReach)
 	if err != nil {
 		return Reader{}, err
 	}
@@ -161,7 +177,9 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		offered:     offered,
 		requestable: requestable,
 		effects:     effects,
+		recordReach: recordReach,
 		held:        held,
+		reachable:   reachable,
 		mints:       evidenceMints(held),
 		selection: promptunit.Selection{
 			Host: hostKind,
@@ -365,6 +383,14 @@ func (r Reader) WithVision(vision bool) Reader {
 	return r
 }
 
+// WithWorkspaceRoots returns a copy of r carrying the given workspace_roots
+// rows in its fact map.
+func (r Reader) WithWorkspaceRoots(rows []map[string]any) Reader {
+	r.facts = maps.Clone(r.facts)
+	r.facts["workspace_roots"] = rows
+	return r
+}
+
 // ProfileID returns the reader's tool profile ID.
 func (r Reader) ProfileID() string { return r.profileID }
 
@@ -392,8 +418,21 @@ func (r Reader) Requestable() []string { return slices.Clone(r.requestable) }
 // Effects returns the command effects admitted for this reader.
 func (r Reader) Effects() toolcontract.CommandEffects { return r.effects }
 
-// Held returns the reach set: offered tools plus command reach marks.
+// Held returns the tool and command reach set currently held by this reader.
 func (r Reader) Held() map[string]bool { return maps.Clone(r.held) }
+
+// Reachable returns the tool and command reach set covering both held and
+// requestable tools once loaded.
+func (r Reader) Reachable() map[string]bool { return maps.Clone(r.reachable) }
+
+// CanReadRecordRelation reports whether r can read the named typed record
+// relation via sqlite3 under its record-kind and command-scope reach.
+func (r Reader) CanReadRecordRelation(name recordrelations.Name) bool {
+	if !r.Valid() || !r.CanReachProgram("sqlite3") {
+		return false
+	}
+	return r.recordReach.CanRead(name)
+}
 
 // CanReachProgram reports whether r can execute name as a command program.
 func (r Reader) CanReachProgram(name string) bool {

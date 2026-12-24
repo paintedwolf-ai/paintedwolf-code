@@ -415,13 +415,15 @@ func offeredPhaseCall(offered map[string]any) bool {
 
 // verdictGroundingRejectDetails returns bounded machine-readable citation audit facts.
 func verdictGroundingRejectDetails(outline string, out runstate.ReviewOutcome) map[string]any {
-	return map[string]any{
+	details := map[string]any{
 		"ungrounded_count":  out.UngroundedCount,
 		"ungrounded_sample": out.UngroundedSample,
 		"uncited_reviewers": out.UncitedReviewers,
 		"observed_handles":  out.ObservedHandles,
 		"expected_call":     describeVerdictCall(outline),
 	}
+	maps.Copy(details, out.Uncredited.Facts())
+	return details
 }
 
 // stampVerdictOutcome states the recorded verdict as typed result meta for Den.
