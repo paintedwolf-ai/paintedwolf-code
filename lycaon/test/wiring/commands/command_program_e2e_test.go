@@ -105,16 +105,27 @@ func (p *programHost) withClient(t *testing.T, model modelcall.LLMClient, reques
 // withClientAt starts an implementer session on an existing project directory.
 func (p *programHost) withClientAt(t *testing.T, dir string, model modelcall.LLMClient, request wire.CreateSessionRequest, approvals string) *commandProgramSession {
 	t.Helper()
+	return p.withClientIn(t, []string{dir}, dir, model, request, approvals)
+}
+
+// withClientIn starts the session in open, one of a project's folders. The
+// first folder is the primary one.
+func (p *programHost) withClientIn(t *testing.T, folders []string, open string, model modelcall.LLMClient, request wire.CreateSessionRequest, approvals string) *commandProgramSession {
+	t.Helper()
 	h := p.h
-	overlay := filepath.Join(dir, settingsoverlay.DirName())
-	testutil.FailErr(t, "create overlay", os.MkdirAll(overlay, 0o700))
 	rules := "rules:\n  - category: tool\n    pattern: command\n    effect: allow\n  - category: tool\n    pattern: write\n    effect: allow\n" + approvals
 	if p.posture != "" {
 		rules = "approval_posture: " + string(p.posture) + "\n" + rules
 	}
-	testutil.FailErr(t, "write approvals", os.WriteFile(filepath.Join(overlay, "approvals.yaml"), []byte(rules), 0o600))
 	projectID := uuid.NewString()
-	h.AttachProjectRoot(t, projectID, dir)
+	for _, folder := range folders {
+		overlay := filepath.Join(folder, settingsoverlay.DirName())
+		testutil.FailErr(t, "create overlay", os.MkdirAll(overlay, 0o700))
+		testutil.FailErr(t, "write approvals", os.WriteFile(filepath.Join(overlay, "approvals.yaml"), []byte(rules), 0o600))
+		if rootID := h.AttachProjectRoot(t, projectID, folder); folder == open {
+			request.WorkspaceRootID = rootID
+		}
+	}
 	request.ProjectID = projectID
 	sess, err := h.Store.Sessions.Create(t.Context(), request, projectID)
 	testutil.FailErr(t, "create session", err)
@@ -125,7 +136,7 @@ func (p *programHost) withClientAt(t *testing.T, dir string, model modelcall.LLM
 		Key:           string(wire.GateUnobservedChannel) + ":unconfined",
 	}, 0)
 	testutil.FailErr(t, "set agent type", h.Sessions.Manager.Chats.SetAgentType(t.Context(), sess.ID, "implementer"))
-	return &commandProgramSession{h: h, dir: dir, project: projectID, session: sess.ID}
+	return &commandProgramSession{h: h, dir: open, project: projectID, session: sess.ID}
 }
 
 func (s *commandProgramSession) prompt(ctx context.Context) error {

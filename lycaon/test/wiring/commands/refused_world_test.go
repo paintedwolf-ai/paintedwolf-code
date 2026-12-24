@@ -239,6 +239,9 @@ type refusalMode struct {
 	name string
 	// rules are appended to the project's approval rules.
 	rules func(refusalWitness) string
+	// folders prepares the project's folders, the primary one first; nil leaves
+	// the witness's folder alone.
+	folders func(t *testing.T, witness string) []string
 	// readOnly binds the session to a read-only tool profile before the witness.
 	readOnly bool
 	// decide answers each approval card the witness raises.
@@ -249,13 +252,23 @@ type refusalMode struct {
 
 func declineCard(t *testing.T, s *commandProgramSession, card wire.CheckpointEvent) {
 	t.Helper()
+	var review *hitl.ContentApplyResolve
+	if card.Kind == wire.CheckpointKindContentApply {
+		review = &hitl.ContentApplyResolve{Decision: wire.ContentApplyReject}
+	}
 	_, err := s.h.Sessions.Checkpoints.ResolveCheckpoint(s.h.OwnerCtx(t, t.Context()), s.session, card.ID,
-		wire.CheckpointKindToolApproval, &hitl.DecisionResult{Approved: false}, nil)
+		card.Kind, &hitl.DecisionResult{Approved: false}, review)
 	testutil.FailErr(t, "decline approval", err)
 }
 
 func approveCard(t *testing.T, s *commandProgramSession, card wire.CheckpointEvent) {
 	t.Helper()
+	if card.Kind == wire.CheckpointKindContentApply {
+		_, err := s.h.Sessions.Checkpoints.ResolveCheckpoint(s.h.OwnerCtx(t, t.Context()), s.session, card.ID,
+			card.Kind, nil, &hitl.ContentApplyResolve{Decision: wire.ContentApplyApprove})
+		testutil.FailErr(t, "approve edit", err)
+		return
+	}
 	_, err := s.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOption(s.h.OwnerCtx(t, t.Context()),
 		s.session, card.ID, card.ToolApproval.Plan.RecommendedOptionID)
 	testutil.FailErr(t, "approve card", err)
@@ -467,7 +480,11 @@ func runWitness(t *testing.T, host *programHost, w refusalWitness, mode refusalM
 	t.Helper()
 	project := copyRefusalProject(t, template)
 	config := &llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "run the program", FollowUpText: "Done."}}}
-	s := host.withClientAt(t, project.project, llm.NewMockProvider(config), wire.CreateSessionRequest{}, mode.rules(w))
+	folders := []string{project.project}
+	if mode.folders != nil {
+		folders = mode.folders(t, project.project)
+	}
+	s := host.withClientIn(t, folders, project.project, llm.NewMockProvider(config), wire.CreateSessionRequest{}, mode.rules(w))
 	s.h.SeedProgress(t, t.Context(), s.session)
 	switch w.covers {
 	case "tee", "edit", "replace_lines", "restore_version":
@@ -517,7 +534,7 @@ func promptDeciding(t *testing.T, s *commandProgramSession, decide func(*testing
 			var card wire.CheckpointEvent
 			testutil.FailErr(t, "decode checkpoint event", json.Unmarshal(raw, &card))
 			if card.SessionID != s.session || card.Status != wire.CheckpointStatusPending ||
-				card.Kind != wire.CheckpointKindToolApproval || answered[card.ID] {
+				(card.Kind != wire.CheckpointKindToolApproval && card.Kind != wire.CheckpointKindContentApply) || answered[card.ID] {
 				continue
 			}
 			answered[card.ID] = true

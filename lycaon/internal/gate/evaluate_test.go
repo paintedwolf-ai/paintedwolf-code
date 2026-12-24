@@ -38,6 +38,10 @@ func fixtures() []fixture {
 	policyFires.AgentPolicyPaths = []string{"/project/AGENTS.md"}
 	policyLeased := policyFires
 	policyLeased.AgentPolicyLeased = true
+	reviewFires := baseFacts(StagePreSpawn)
+	reviewFires.ContentReviews = []ContentReview{{Path: "src/main.go"}}
+	unreadFires := baseFacts(StagePreSpawn)
+	unreadFires.ContentReviews = []ContentReview{{Path: "src/main.go", Unread: true}}
 	secretFires := baseFacts(StagePreSend)
 	secretFires.Payload = &SecretHit{Surface: "command", RuleID: "aws-key", RuleTitle: "AWS key"}
 	secretSilent := baseFacts(StagePreSend)
@@ -159,6 +163,8 @@ func fixtures() []fixture {
 
 	return []fixture{
 		{gate: api.GateAgentPolicyChange, posture: PostureBalanced, fires: policyFires, silent: policyLeased},
+		{gate: api.GateContentReview, posture: PostureLight, fires: reviewFires, silent: unreadFires},
+		{gate: api.GateReviewUnread, posture: PostureLight, fires: unreadFires, silent: reviewFires},
 		{gate: api.GateSecretOutbound, posture: PostureLight, fires: secretFires, silent: secretSilent},
 		{gate: api.GateConsentDrift, posture: PostureLight, fires: driftFires, silent: driftSilent},
 		{gate: api.GateRemotePackageExecution, posture: PostureLight, fires: packageFires, silent: packageSilent},

@@ -48,14 +48,14 @@ Repair is separate from adjudication: rejected submissions spend a bounded repai
 
 ### Content review
 
-`content_review` names the changes a person reviews before they land. No `tools` means every tool, and no `paths` means every path. Paths are root-relative files, folders or globs, absolute paths, or a file name such as `*.pem` that applies in any folder; project review rules read the same patterns with the same matcher ([`path_pattern.go`](../lycaon/internal/settings/path_pattern.go)).
+`content_review` names the changes a person reviews before they land. No `tools` means every tool, and no `paths` means every path. Paths are root-relative files, folders or globs, absolute paths, or a file name such as `*.pem` that applies in any folder; project review rules read the same patterns with the same matcher ([`path_rule.go`](../lycaon/internal/settings/path_rule.go)).
 
 - Under the workflow's `controls`, the review holds in every phase. A phase's own `controls.content_review` replaces it while the run is in that phase, and `content_review: {none: true}` lifts it there.
 - A workflow keeps the review of the workflow it extends, and a called workflow keeps its caller's, unless it states its own or `none`.
 - Workers' changes follow the workflow of the chat they work for.
 - A workflow the host attaches to new chats (`attach.policy: session_create`) has no workflow-wide review, because nobody chose it, and a workflow that extends it does not inherit one. Review rules still apply in those chats.
 
-The host reads the review from the run's stored definition for each change. If it cannot be read, the change waits for a person. The review card names the workflow that asks. Skipping review for a file does not lift a workflow's review.
+The host reads the review from the run's stored definition for each change. If it cannot be read, the change waits for a person and the card says so. The review card names the workflow that asks. Skipping review for a file does not lift a workflow's review.
 
 ## Custom workflows
 

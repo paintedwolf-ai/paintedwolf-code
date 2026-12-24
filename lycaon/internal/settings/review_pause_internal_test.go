@@ -7,6 +7,8 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -15,7 +17,7 @@ import (
 // round-trip through the project overlay. A silently dropped field would turn
 // "Skip review for 1 day" into a permanent skip-nothing.
 
-func TestMatchesReviewPathHonorsDisabledUntil(t *testing.T) {
+func TestPausedReviewRuleAsksAgainAfterItsEnd(t *testing.T) {
 	future := time.Now().Add(30 * time.Minute)
 	past := time.Now().Add(-30 * time.Minute)
 	cases := []struct {
@@ -29,12 +31,21 @@ func TestMatchesReviewPathHonorsDisabledUntil(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := ReviewConfig{ReviewPaths: []ContentReviewRule{tc.rule}}
-			if got := cfg.MatchesReviewPath("write", "", "src/foo.go"); got != tc.want {
-				t.Fatalf("MatchesReviewPath = %v want %v", got, tc.want)
+			store, err := NewReviewStoreAt(filepath.Join(t.TempDir(), "review.yaml"))
+			testutil.FailErr(t, "open review store", err)
+			testutil.FailErr(t, "store review rule", store.PutGlobal(ReviewConfig{ReviewPaths: []ContentReviewRule{tc.rule}}))
+			if got := asksInFolder(store, t.TempDir(), "src/foo.go"); (got == ReviewAsked) != tc.want {
+				t.Fatalf("answer = %q, want asked %v", got, tc.want)
 			}
 		})
 	}
+}
+
+// asksInFolder asks about a write to path in a project of one folder.
+func asksInFolder(store *ReviewStore, dir, path string) ReviewAnswer {
+	folder := projectroot.RootRef{ID: "root", Path: dir, IsPrimary: true}
+	place := projectroot.Place{Root: folder, Rel: path, Abs: fspath.CanonicalPath(filepath.Join(dir, path))}
+	return store.RulesFor([]projectroot.RootRef{folder}).Asks("write", []projectroot.Place{place})
 }
 
 func TestReviewPauseSurvivesProjectRoundTrip(t *testing.T) {
@@ -61,7 +72,7 @@ func TestReviewPauseSurvivesProjectRoundTrip(t *testing.T) {
 	if got == nil || !got.Equal(until) {
 		t.Fatalf("disabled_until = %v want %v", got, until)
 	}
-	if cfg.MatchesReviewPath("write", "", "src/foo.go") {
+	if asksInFolder(reread, projectDir, "src/foo.go") != ReviewNotAsked {
 		t.Fatal("persisted pause did not suppress review")
 	}
 }

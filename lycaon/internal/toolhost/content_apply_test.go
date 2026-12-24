@@ -46,7 +46,7 @@ func TestReviewPatternsCoverTheSamePathsInEveryRule(t *testing.T) {
 		},
 	}
 	tctx := tools.ToolContext{Source: tools.InvocationSource{
-		Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root",
+		Roots: []projectroot.RootRef{{ID: "root", Label: "main", Path: root, IsPrimary: true}}, ActiveRootID: "root",
 	}}
 	for _, tc := range []struct {
 		pattern, path string
@@ -75,7 +75,9 @@ func TestReviewPatternsCoverTheSamePathsInEveryRule(t *testing.T) {
 		{root + "/src/**", "docs/main.go", false},
 		{linked + "/src/*.go", "src/main.go", true},
 		{filepath.Dir(root) + "/elsewhere", "src/main.go", false},
-		{"../**", "src/main.go", false},
+		{"../elsewhere/**", "src/main.go", false},
+		{"@main/src/**", "src/main.go", true},
+		{"@other/src/**", "src/main.go", false},
 	} {
 		for name, asker := range askers {
 			t.Run(name+"/"+tc.pattern+"/"+tc.path, func(t *testing.T) {
