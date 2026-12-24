@@ -190,12 +190,12 @@ func (r recordingRegistry) Get(id string) (scanbase.CodeScanner, error) {
 	return recordingScanner{id: id, onRun: r.onRun}, nil
 }
 
-func (r recordingRegistry) List(...api.ScanCategory) []scanbase.ScannerMeta {
+func (r recordingRegistry) List(...api.ScanCategory) ([]scanbase.ScannerMeta, error) {
 	entry := scancatalog.ScannerEntry{
 		ID: "scanner-1", Driver: "mock", Engine: "mock", ScopeKind: string(scancatalog.ScopeCustom),
 		Categories: []string{string(api.ScanCategorySecurity)},
 	}
-	return []scanbase.ScannerMeta{{ID: entry.ID, Categories: entry.CategoriesAPI(), Contract: entry.Contract()}}
+	return []scanbase.ScannerMeta{{ID: entry.ID, Categories: entry.CategoriesAPI(), Contract: entry.Contract()}}, nil
 }
 
 func (r recordingRegistry) RunBest(_ context.Context, _ []api.ScanCategory, req scanbase.ScanRequest) (*scanoutput.Result, error) {

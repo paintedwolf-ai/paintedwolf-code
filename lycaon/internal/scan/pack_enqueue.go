@@ -3,7 +3,6 @@ package scan
 import (
 	"context"
 	"fmt"
-	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -25,9 +24,9 @@ func EnqueueMatchingScanners(ctx context.Context, coord scanEnqueue, reg CodeSca
 	if err != nil {
 		return nil, err
 	}
-	candidates := ListSelectedScanners(ctx, reg, req.ProjectDir, categories...)
-	if len(candidates) == 0 {
-		return nil, fmt.Errorf("%w %v", scancatalog.ErrNoScannerForCategories, categories)
+	candidates, err := RequireSelectedScanners(ctx, reg, req.ProjectDir, categories...)
+	if err != nil {
+		return nil, err
 	}
 	if len(candidates) == 1 {
 		req.ScannerID = candidates[0].ID
