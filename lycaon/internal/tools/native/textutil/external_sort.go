@@ -3,7 +3,6 @@ package textutil
 import (
 	"container/heap"
 	"context"
-	"encoding/binary"
 	"errors"
 	"io"
 
@@ -180,7 +179,7 @@ func (s *ExternalSort[T]) spill() error {
 			return err
 		}
 		s.widest = max(s.widest, int64(len(record)))
-		size += int64(len(record)) + binary.MaxVarintLen64
+		size += SpilledRecordBytes(record)
 	}
 	run, err := s.newRun(size)
 	if err != nil {

@@ -277,7 +277,7 @@ func (r *recordingSpillRun) WriteRecord(payload []byte) error {
 	}
 	r.parent.mu.Lock()
 	defer r.parent.mu.Unlock()
-	r.parent.framedBytes += int64(len(payload)) + 8
+	r.parent.framedBytes += textutil.SpilledRecordBytes(payload)
 	if bytes.Contains(payload, []byte("<&>")) {
 		r.parent.literalRecords++
 	}

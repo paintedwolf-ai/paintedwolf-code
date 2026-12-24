@@ -84,6 +84,12 @@ type fileRun struct {
 	frame  [binary.MaxVarintLen64]byte
 }
 
+// SpilledRecordBytes is what one record occupies in a run, frame included.
+func SpilledRecordBytes(record []byte) int64 {
+	var frame [binary.MaxVarintLen64]byte
+	return int64(binary.PutUvarint(frame[:], uint64(len(record))) + len(record))
+}
+
 func (r *fileRun) WriteRecord(record []byte) error {
 	if r.writer == nil {
 		return io.ErrClosedPipe
