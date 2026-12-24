@@ -2,6 +2,7 @@ package scope
 
 import (
 	"context"
+	"errors"
 	"maps"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -113,8 +114,12 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 	if m.databases == nil {
 		return
 	}
-	f, _ := m.databaseFrame(ctx, sess, profile, nil)
-	if f == nil {
+	f, err := m.databaseFrame(ctx, sess, profile, nil)
+	if err != nil {
+		// Only these two answer that this reader has no databases now.
+		if !errors.Is(err, workspace.ErrUnavailable) && !errors.Is(err, workspace.ErrStale) {
+			prompts.MarkDatabasesUnread(rows)
+		}
 		return
 	}
 	for _, row := range rows {
@@ -158,11 +163,16 @@ func (m *Service) projectDatabases(ctx context.Context, session, profile string,
 		return next
 	}
 	sess, err := m.store.Get(ctx, session)
-	if err != nil || sess == nil {
+	if err != nil {
+		prompts.MarkDatabasesUnread(next)
+		return next
+	}
+	if sess == nil {
 		return next
 	}
 	refs, err := m.Roots(ctx, sess)
 	if err != nil {
+		prompts.MarkDatabasesUnread(next)
 		return next
 	}
 	m.databaseRows(ctx, sess, profile, refs, next, kick)
