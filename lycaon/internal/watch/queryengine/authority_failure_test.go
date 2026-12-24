@@ -2,6 +2,7 @@ package queryengine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -34,6 +35,7 @@ func (f *failingSource) ValidateBasis(ctx context.Context, route RouteContext, s
 // authority ends it at once. Whether a stored query may still be read has no
 // other failure than these two, so any other error there is an outage.
 func TestAuthorityOutageKeepsAWatchAndRevocationEndsIt(t *testing.T) {
+	unserved := errors.New("no owner serves the relation")
 	outage := fmt.Errorf("%w: store busy", ErrAuthorityOutage)
 	for _, tc := range []struct {
 		place  string
@@ -41,7 +43,7 @@ func TestAuthorityOutageKeepsAWatchAndRevocationEndsIt(t *testing.T) {
 	}{
 		{"evaluate", outage}, {"validate", outage}, {"readmit", outage},
 		{"readmit", &EvalError{Code: EvalErrBudget, Limit: "memory"}},
-		{"readmit", context.DeadlineExceeded},
+		{"readmit", context.DeadlineExceeded}, {"readmit", unserved},
 	} {
 		place := tc.place
 		t.Run(fmt.Sprintf("%s/%v", place, tc.outage), func(t *testing.T) {
@@ -51,6 +53,9 @@ func TestAuthorityOutageKeepsAWatchAndRevocationEndsIt(t *testing.T) {
 			mock := &mockEvaluator{
 				validateOK: true,
 				authFn: func(RouteContext, sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts {
+					if errors.Is(failure, unserved) {
+						return sqlshape.AuthorizerFacts{Compiled: true, Unserved: []string{"scan_findings"}}
+					}
 					return sqlshape.AuthorizerFacts{Compiled: true, Reads: []sqlshape.AuthorizerRead{{Schema: "main", Relation: "scan_findings", Column: "id"}}}
 				},
 			}
@@ -69,7 +74,7 @@ func TestAuthorityOutageKeepsAWatchAndRevocationEndsIt(t *testing.T) {
 			var deliveries []DeliveryEnvelope
 			eng := NewEngine(Config{
 				Clock: clk, Catalog: baseCatalog(), KeyProvider: staticKeyProvider{key: []byte("k")},
-				Evaluator:  &failingSource{mockEvaluator: mock, err: func(at string) error { return map[bool]error{true: failure}[place == at] }},
+				Evaluator:  &failingSource{mockEvaluator: mock, err: func(at string) error { return map[bool]error{true: failure}[place == at && !errors.Is(failure, unserved)] }},
 				OnDelivery: func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil },
 			})
 			_, refusal, err := eng.Register(t.Context(), RegisterInput{

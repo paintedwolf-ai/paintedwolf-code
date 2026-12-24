@@ -340,7 +340,10 @@ type AuthorizerFacts struct {
 	TempObjects  []string
 	Schemas      []string
 	Withheld     []string
-	Removed      []string
+	// Unserved are the relations read that no owner serves at the moment. That
+	// says nothing about whether the recipient may read them.
+	Unserved []string
+	Removed  []string
 }
 
 // AuthorizerRead is one (schema, relation, column) reported by SQLITE_READ.

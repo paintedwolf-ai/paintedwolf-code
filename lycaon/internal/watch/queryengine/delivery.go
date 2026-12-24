@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/sqlshape"
@@ -34,6 +35,15 @@ var ErrVisibilityChanged = errors.New("waiting fires were captured under another
 // missing; persistable rows must never be retained unscreened.
 var ErrScreeningUnavailable = errors.New("secret screening authority unavailable")
 
+// UnservedOutage reports the relations of a compiled statement that no owner
+// serves at the moment. The statement passed its reader's reach.
+func UnservedOutage(auth sqlshape.AuthorizerFacts) error {
+	if len(auth.Unserved) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: no owner serves %s", ErrAuthorityOutage, strings.Join(auth.Unserved, ", "))
+}
+
 // readmit rechecks that route may still read what req reads. Only an answer
 // revokes: a check that failed says neither yes nor no, and is an outage.
 func (e *Engine) readmit(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest) (*sqlshape.Analysis, error) {
@@ -49,6 +59,9 @@ func (e *Engine) readmit(ctx context.Context, route RouteContext, req sqlshape.A
 		return nil, fmt.Errorf("%w: %w", ErrAuthorityOutage, err)
 	case len(auth.Removed) > 0:
 		return nil, errRelationRemoved
+	}
+	if err := UnservedOutage(auth); err != nil {
+		return nil, err
 	}
 	analysis, refusal := sqlshape.Analyze(req, e.catalog, auth)
 	switch {

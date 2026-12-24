@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -118,7 +119,11 @@ func (r scanRoots) scope(ctx context.Context, tctx tools.ToolContext, rootID, ep
 		return scanrecords.RootScope{}, false
 	}
 	p, err := r.projects.Get(ctx, projectID)
-	if err != nil || p == nil || epoch != "" && epoch != strconv.Itoa(p.RootsGeneration) {
+	if err != nil {
+		slog.WarnContext(ctx, "scan records of a root are not served", "root_id", rootID, "error", err)
+		return scanrecords.RootScope{}, false
+	}
+	if p == nil || epoch != "" && epoch != strconv.Itoa(p.RootsGeneration) {
 		return scanrecords.RootScope{}, false
 	}
 	attached := slices.IndexFunc(p.Roots, func(root project.Root) bool { return root.ID == rootID && root.Kind != project.RootKindOutside })

@@ -102,8 +102,7 @@ func (e *appWatchQueryEvaluator) Authorize(ctx context.Context, route queryengin
 	return sqlshape.AuthorizerFacts{}, err
 }
 
-// prepareWatch compiles a statement and reports its read set. A relation the
-// recipient may not read, or that no owner serves here, is withheld.
+// prepareWatch compiles a statement and reports its read set.
 func prepareWatch(reader *watchReader, statement string) (*shell.Prepared, sqlshape.AuthorizerFacts, error) {
 	prepared, err := reader.Prepare(statement)
 	if denied, ok := shell.RecordsDenied(err); ok {
@@ -119,7 +118,7 @@ func prepareWatch(reader *watchReader, statement string) (*shell.Prepared, sqlsh
 	if plan.Writes || plan.DDL {
 		return nil, sqlshape.AuthorizerFacts{CompileError: "watch statements only read"}, nil
 	}
-	facts := sqlshape.AuthorizerFacts{Compiled: true, Schemas: plan.Schemas, TempObjects: plan.TempObjects, Functions: plan.Functions, Withheld: plan.Unserved}
+	facts := sqlshape.AuthorizerFacts{Compiled: true, Schemas: plan.Schemas, TempObjects: plan.TempObjects, Functions: plan.Functions, Unserved: plan.Unserved}
 	for _, read := range plan.Reads {
 		facts.Reads = append(facts.Reads, sqlshape.AuthorizerRead(read))
 	}
@@ -364,15 +363,12 @@ func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchRead
 	if err != nil {
 		return queryengine.EvalSnapshot{}, err
 	}
+	if err := queryengine.UnservedOutage(facts); err != nil {
+		return queryengine.EvalSnapshot{}, err
+	}
 	if _, refusal := sqlshape.Analyze(req, e.catalog, facts); refusal != nil {
 		if refusal.CatalogReason == sqlshape.NonWatchableWithheld {
-			// A prepared statement passed the recipient's reach, so only the
-			// relation's owner is missing.
-			kind := queryengine.ErrAuthorityRevoked
-			if prepared != nil {
-				kind = queryengine.ErrAuthorityOutage
-			}
-			return queryengine.EvalSnapshot{}, fmt.Errorf("%w: %s withheld", kind, refusal.Relation)
+			return queryengine.EvalSnapshot{}, fmt.Errorf("%w: %s withheld", queryengine.ErrAuthorityRevoked, refusal.Relation)
 		}
 		return queryengine.EvalSnapshot{}, fmt.Errorf("executed statement refused: %w", refusal)
 	}
