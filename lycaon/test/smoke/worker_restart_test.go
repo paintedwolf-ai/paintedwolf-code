@@ -19,18 +19,23 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// The long check waits in steps short enough that the command keeps the
+// worker's turn instead of parking it.
 const heldWorkerModel = `responses:
   - pattern: "Run the long check"
     tool_calls:
       - id: call_long_check
         name: command
         args:
-          command: sleep 600
+          command: while true; do sleep 5; done
     follow_up_text: &report '{"leg_status":"complete","brief":"Nothing is left to do.","objectives_met":["The check has run."],"remaining_risk":[],"suggested_next_task":""}'
   - pattern: "Run the next check"
     text: *report
   - pattern: "delegate the long check"
     tool_calls:
+      - id: call_progress_long
+        name: update_progress
+        args: {replace: [{label: Run the long check, state: pending}]}
       - id: call_delegate_long
         name: task
         args:
@@ -40,6 +45,9 @@ const heldWorkerModel = `responses:
     follow_up_text: Delegated.
   - pattern: "delegate the next check"
     tool_calls:
+      - id: call_progress_next
+        name: update_progress
+        args: {replace: [{label: Run the next check, state: pending}]}
       - id: call_delegate_next
         name: task
         args:
@@ -88,13 +96,19 @@ func TestAWorkerAtWorkGoesOnAfterTheEngineEnds(t *testing.T) {
 			testutil.WaitFor(t, "the worker runs its command", func() bool {
 				requireDelegated(t, baseURL, files.apiToken, sessionID, "call_delegate_long")
 				workers := smokeWorkers(t, baseURL, files.apiToken, projectID, sessionID)
-				if len(workers) == 0 || workers[0].ChildSessionID == "" {
+				if len(workers) == 0 {
+					return false
+				}
+				if workers[0].Status.IsTerminal() || workers[0].Status == api.WorkerStatusWaiting {
+					t.Fatalf("the worker is %s before the engine ended (error %q)", workers[0].Status, workers[0].Error)
+				}
+				if workers[0].ChildSessionID == "" {
 					return false
 				}
 				before = workers[0]
 				called, result := smokeToolCall(t, baseURL, files.apiToken, before.ChildSessionID, "call_long_check")
-				if before.Status.IsTerminal() || result != nil {
-					t.Fatalf("the worker is %s (error %q) and its command ended before the engine did: %+v", before.Status, before.Error, result)
+				if result != nil {
+					t.Fatalf("the worker's command ended before the engine did, as %s %v: %s", result.Outcome, result.Codes, result.Content)
 				}
 				return called && before.Status == api.WorkerStatusRunning
 			})
