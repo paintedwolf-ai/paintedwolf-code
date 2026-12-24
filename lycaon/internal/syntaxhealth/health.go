@@ -94,10 +94,6 @@ func Analyze(ctx context.Context, langName, filename string, src []byte, purpose
 		}
 	}()
 	parseSrc := tsparse.GrammarText(entry.Language(), src)
-	if entry.Name == "dockerfile" && len(src) > 0 && src[len(src)-1] != '\n' {
-		// The grammar requires a line terminator; source bytes remain unchanged.
-		parseSrc = append(append([]byte(nil), src...), '\n')
-	}
 	tree, err := tsparse.Parse(ctx, entry.Language(), parseSrc, purpose)
 	if err != nil {
 		report.Status = StatusFailed

@@ -78,3 +78,12 @@ func TestCleanStylesheetListsItsSelectors(t *testing.T) {
 		})
 	}
 }
+
+func TestDockerfileStageNeedsNoFinalLineBreak(t *testing.T) {
+	const src = "FROM alpine AS build\nRUN make\nFROM scratch"
+	want := repomap.TagsFromBytes(t.Context(), "Dockerfile", []byte(src+"\n"))
+	got := repomap.TagsFromBytes(t.Context(), "Dockerfile", []byte(src))
+	if len(want.Definitions) != 2 || !slices.Equal(got.Definitions, want.Definitions) {
+		t.Fatalf("definitions = %+v, want %+v", got.Definitions, want.Definitions)
+	}
+}

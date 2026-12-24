@@ -3,21 +3,10 @@ package tsparse
 import (
 	"bytes"
 	"strings"
-
-	"github.com/odvcencio/gotreesitter"
 )
 
-// GrammarText returns src as its grammar can read it. Modern CSS headers that
-// the grammar rejects become older ones of the same length and lines, so a
-// position in the tree is a position in src. Every reader that reports on a
-// file parses this text, or health and definitions disagree about it.
-func GrammarText(lang *gotreesitter.Language, src []byte) []byte {
-	if lang == nil || lang.Name != "css" {
-		return src
-	}
-	return normalizeModernCSS(src)
-}
-
+// normalizeModernCSS turns headers that the grammar rejects into older ones of
+// the same length and lines.
 func normalizeModernCSS(src []byte) []byte {
 	out := bytes.Clone(src)
 	var (
