@@ -15,6 +15,7 @@ type SkillAdmission struct {
 	Body               string
 	HostResources      bool
 	AnyOfTools         []string
+	AnyOfRecords       []string
 	AuthoringReference bool
 }
 
@@ -25,6 +26,7 @@ func SkillAdmissionOf(sk skills.Skill) SkillAdmission {
 		Body:               sk.Body,
 		HostResources:      strings.TrimSpace(sk.Metadata["host_resources"]) != "",
 		AnyOfTools:         sk.AnyOfTools(),
+		AnyOfRecords:       sk.AnyOfRecords(),
 		AuthoringReference: strings.TrimSpace(sk.Metadata["authoring_reference"]) == "true",
 	}
 }

@@ -322,6 +322,10 @@ families:
     over: command_programs
     type: bool
     states: Reader can run the named program under command on this turn.
+  - pattern: can_read.{relation}
+    over: record_relations
+    type: bool
+    states: Reader can query the named host table with sqlite3 on this turn.
 
 reserved_prefixes:
   - profile_
@@ -335,6 +339,7 @@ reserved_prefixes:
   - can_git_
   - can_spawn_
   - can_run
+  - can_read
 
 # Template {% set %} names under these prefixes read as capability predicates,
 # so a template may not bind them even when no fact of that name is declared.

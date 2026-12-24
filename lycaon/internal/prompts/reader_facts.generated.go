@@ -215,6 +215,7 @@ var readerFactFamilies = []readerfactspec.Family{
 	{Pattern: "receipt_kind.{tool}", Prefix: "receipt_kind", Nested: true, Over: "receipt_tools", Type: "string", States: "Evidence kind minted by tool when called on this reader."},
 	{Pattern: "agent_has_skill_{skill}", Prefix: "agent_has_skill_", Nested: false, Over: "skills", Type: "bool", States: "Active skill roster includes the named stock skill."},
 	{Pattern: "can_run.{program}", Prefix: "can_run", Nested: true, Over: "command_programs", Type: "bool", States: "Reader can run the named program under command on this turn."},
+	{Pattern: "can_read.{relation}", Prefix: "can_read", Nested: true, Over: "record_relations", Type: "bool", States: "Reader can query the named host table with sqlite3 on this turn."},
 }
 
 var reservedReaderFactPrefixes = []string{
@@ -229,6 +230,7 @@ var reservedReaderFactPrefixes = []string{
 	"can_git_",
 	"can_spawn_",
 	"can_run",
+	"can_read",
 }
 
 var capabilityBindingPrefixes = []string{
@@ -347,4 +349,5 @@ var (
 	ReaderFamilyReceiptKind       = ReaderFamilyKey[string]{Pattern: "receipt_kind.{tool}", Prefix: "receipt_kind", Nested: true, Over: "receipt_tools", Type: "string"}
 	ReaderFamilyAgentHasSkill     = ReaderFamilyKey[bool]{Pattern: "agent_has_skill_{skill}", Prefix: "agent_has_skill_", Nested: false, Over: "skills", Type: "bool"}
 	ReaderFamilyCanRun            = ReaderFamilyKey[bool]{Pattern: "can_run.{program}", Prefix: "can_run", Nested: true, Over: "command_programs", Type: "bool"}
+	ReaderFamilyCanRead           = ReaderFamilyKey[bool]{Pattern: "can_read.{relation}", Prefix: "can_read", Nested: true, Over: "record_relations", Type: "bool"}
 )

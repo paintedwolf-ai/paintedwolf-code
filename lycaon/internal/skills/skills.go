@@ -185,20 +185,19 @@ func (s *Skill) BindResources(fsys fs.FS, root string, catalog ResourceCatalog, 
 // `metadata.paintedwolf.any_of_tools`: a comma-separated tool list of which
 // at least one member must be offered for the skill to be usable. Empty when
 // the skill declares no disjunction.
-func (s Skill) AnyOfTools() []string {
-	raw := strings.TrimSpace(s.Metadata["paintedwolf.any_of_tools"])
-	if raw == "" {
-		return nil
-	}
-	fields := strings.Split(raw, ",")
-	out := make([]string, 0, len(fields))
-	for _, field := range fields {
+func (s Skill) AnyOfTools() []string { return s.metadataList("paintedwolf.any_of_tools") }
+
+// AnyOfRecords returns the host tables from `metadata.paintedwolf.any_of_records`,
+// of which the reader needs to be able to query at least one. Empty when the
+// skill depends on none.
+func (s Skill) AnyOfRecords() []string { return s.metadataList("paintedwolf.any_of_records") }
+
+func (s Skill) metadataList(key string) []string {
+	var out []string
+	for field := range strings.SplitSeq(s.Metadata[key], ",") {
 		if name := strings.TrimSpace(field); name != "" {
 			out = append(out, name)
 		}
-	}
-	if len(out) == 0 {
-		return nil
 	}
 	return out
 }

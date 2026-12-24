@@ -259,7 +259,7 @@ func buildReaderFacts(
 	offered, requestable []string,
 	commandOnFloor bool,
 	effects toolcontract.CommandEffects,
-	records recordrelations.Reach,
+	readable []recordrelations.Name,
 ) (map[string]any, map[string][]string, map[string]map[string]any, *ReaderBindingSet, error) {
 	loadNativeToolFamilies()
 	profileID, surfaceID := turn.ProfileID, turn.SurfaceID
@@ -307,14 +307,14 @@ func buildReaderFacts(
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	if err := publishTurnReaderScalars(buildPub, host, turn, profile, mode, isCoordinator, offered, requestable, offeredSet, rawCanRequest, commandOnFloor, effects, command, reachHeld, effectiveSchemas, catalog, records, deps); err != nil {
+	if err := publishTurnReaderScalars(buildPub, host, turn, profile, mode, isCoordinator, offered, requestable, offeredSet, rawCanRequest, commandOnFloor, effects, command, reachHeld, effectiveSchemas, catalog, readable, deps); err != nil {
 		return nil, nil, nil, nil, err
 	}
 
 	if err := publishRoleReaderScalars(pub, isCoordinator, host.Profiles, profile, surfaceID, offered, requestable, offeredSet, command, schemas, effectiveSchemas, turn.ProjectedSchemas != nil, catalog, deps); err != nil {
 		return nil, nil, nil, nil, err
 	}
-	if err := publishAllReaderFamilies(pub, readerBindings.Vocabulary(), host.WebSearch, offeredSet, rawCanRequest, reachHeld, deps); err != nil {
+	if err := publishAllReaderFamilies(pub, readerBindings.Vocabulary(), host.WebSearch, offeredSet, rawCanRequest, reachHeld, readable, deps); err != nil {
 		return nil, nil, nil, nil, err
 	}
 	return pub.Project(), deps.deps, effectiveSchemas, readerBindings, nil
@@ -353,7 +353,7 @@ func publishTurnReaderScalars(
 	reachHeld map[string]bool,
 	effectiveSchemas map[string]map[string]any,
 	catalog *extpacks.EffectiveCatalog,
-	records recordrelations.Reach,
+	readable []recordrelations.Name,
 	deps *factToolRecorder,
 ) error {
 	loadableCommand := commandEffectFlags(rawCanRequest["command"], effects)
@@ -374,12 +374,12 @@ func publishTurnReaderScalars(
 	projectFileTools := offeredProjectFileTools(offeredSet)
 	orientTools := orderedEnabledTools([]string{"list_dir"}, offeredSet)
 	recordsOperand := func(relation recordrelations.Name) string {
-		if !offeredSet["command"] || !toolcontract.CommandLanguageReachable("sqlite3", reachHeld) || !records.CanRead(relation) {
+		if !slices.Contains(readable, relation) {
 			return ""
 		}
 		return host.RecordsDatabase
 	}
-	if offeredSet["command"] && records.CanRead(recordrelations.Workers) {
+	if slices.Contains(readable, recordrelations.Workers) {
 		orientTools = append(orientTools, "command")
 	}
 

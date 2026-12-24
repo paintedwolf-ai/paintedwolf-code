@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/readerfactspec"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -287,7 +288,16 @@ func buildReaderDomains(vocab prompts.ReaderFactVocabulary) []readerDomainEntry 
 		{Key: "evidence_kinds", Title: "Evidence kinds (`evidence_kinds`)", Members: sortedBoolKeys(vocab.EvidenceKinds)},
 		{Key: "skills", Title: "Skills (`skills`)", Members: slices.Clone(vocab.SkillKeys)},
 		{Key: "command_programs", Title: "Command programs (`command_programs`)", Members: toolcontract.DeclaredCommandPrograms()},
+		{Key: "record_relations", Title: "Host tables (`record_relations`)", Members: recordRelationNames()},
 	}
+}
+
+func recordRelationNames() []string {
+	var names []string
+	for _, rel := range recordrelations.All() {
+		names = append(names, string(rel.Name))
+	}
+	return names
 }
 
 func writeReaderDomainsSection(b *bytes.Buffer, domains []readerDomainEntry) {

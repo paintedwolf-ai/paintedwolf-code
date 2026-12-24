@@ -90,14 +90,15 @@ type readerOrigin struct {
 // exported so that the fingerprint covers each of them.
 type readerView struct {
 	// Catalog is the revision whose vocabulary the bindings carry.
-	Catalog         string
-	ProfileID       string
-	SurfaceID       string
-	Host            promptunit.Host
-	Mode            string
-	Offered         []string
-	Requestable     []string
-	Effects         toolcontract.CommandEffects
+	Catalog     string
+	ProfileID   string
+	SurfaceID   string
+	Host        promptunit.Host
+	Mode        string
+	Offered     []string
+	Requestable []string
+	Effects     toolcontract.CommandEffects
+	// ReadableRecords are the relations the reader can query with sqlite3.
 	ReadableRecords []recordrelations.Name
 	RecordsDatabase string
 	// PythonRuntime reports a Python runtime that can open the databases.
@@ -188,10 +189,13 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	if len(requestable) > 0 {
 		reachable = readerProfileHeldSet(profile, toolNameSet(slices.Concat(offered, requestable)), effects, host.CommandExternalHidden)
 	}
-	recordReach := sandbox.ProfileReach(profile, nil, host.DeniedRecordKinds, nil,
-		recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker})
+	var readable []recordrelations.Name
+	if toolcontract.CommandLanguageReachable("sqlite3", held) {
+		readable = sandbox.ProfileReach(profile, nil, host.DeniedRecordKinds, nil,
+			recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker}).Readable()
+	}
 	mode := surfacecatalog.ExecutionMode(surfaceID)
-	facts, factTools, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects, recordReach)
+	facts, factTools, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects, readable)
 	if err != nil {
 		return Reader{}, err
 	}
@@ -211,7 +215,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		Offered:         offered,
 		Requestable:     requestable,
 		Effects:         effects,
-		ReadableRecords: recordReach.Readable(),
+		ReadableRecords: readable,
 		RecordsDatabase: host.RecordsDatabase,
 		PythonRuntime:   host.PythonServices.Runtime,
 		Held:            held,
@@ -474,9 +478,6 @@ func (r Reader) Reachable() map[string]bool { return maps.Clone(r.view.Reachable
 // CanReadRecordRelation reports whether r can read the named typed record
 // relation via sqlite3 under its record-kind and command-scope reach.
 func (r Reader) CanReadRecordRelation(name recordrelations.Name) bool {
-	if !r.Valid() || !r.CanReachProgram("sqlite3") {
-		return false
-	}
 	return slices.Contains(r.view.ReadableRecords, name)
 }
 

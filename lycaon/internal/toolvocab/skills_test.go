@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -730,5 +731,49 @@ func TestSkillAdmissionFollowsCapabilityAndMetadataChanges(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A skill about host tables is offered while one of its tables can be queried,
+// also when the answers of two readers alternate in the cache.
+func TestSkillAdmissionFollowsReadableRecords(t *testing.T) {
+	t.Parallel()
+	reader := func(records []recordrelations.Kind, denied ...recordrelations.Kind) prompts.Reader {
+		rules := map[recordrelations.Kind]bool{}
+		for _, kind := range denied {
+			rules[kind] = true
+		}
+		r, err := prompts.NewReader(prompts.HostFacts{
+			Profiles:          []sandbox.ToolProfile{{ID: "worker", Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects(), Records: records}},
+			RootCount:         1,
+			DeniedRecordKinds: rules,
+		}, prompts.TurnProjection{ProfileID: "worker", Declared: true})
+		testutil.FailErr(t, "reader", err)
+		return r
+	}
+	skill := func(tables string) skills.Skill {
+		return skills.Skill{Name: "read-records", Description: "Read back", Body: "Read back what was said.",
+			Metadata: map[string]string{"paintedwolf.any_of_records": tables}}
+	}
+	open := reader(nil)
+	noSession := reader(nil, recordrelations.SessionKind)
+	narrow := reader([]recordrelations.Kind{recordrelations.SandboxKind})
+	for range 2 {
+		for _, tc := range []struct {
+			name   string
+			reader prompts.Reader
+			tables string
+			want   bool
+		}{
+			{"held", open, "messages", true},
+			{"denied by a rule", noSession, "messages", false},
+			{"one of two left", noSession, "messages, grants", true},
+			{"outside the profile", narrow, "messages", false},
+			{"inside the profile", narrow, "messages, grants", true},
+		} {
+			if got := toolvocab.SkillToolsOfferedForReader(skill(tc.tables), tc.reader); got != tc.want {
+				t.Errorf("%s: offered = %t, want %t", tc.name, got, tc.want)
+			}
+		}
 	}
 }
