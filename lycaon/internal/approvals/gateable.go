@@ -81,8 +81,21 @@ func ActionTemplateVars(action hitl.ProposedAction) map[string]any {
 	if vars["command"] == "" {
 		vars["command"] = settings.CommandTextFromActionArgs(action.Invocation.Args)
 	}
-	if len(action.Invocation.Files) > 0 {
-		vars["path"] = action.Invocation.Files[0]
+	if path := changedPath(action); path != "" {
+		vars["path"] = path
 	}
 	return vars
+}
+
+// changedPath is the first file the action changes, or the first it names.
+func changedPath(action hitl.ProposedAction) string {
+	for _, target := range action.Invocation.NativePathTargets {
+		if target.Write {
+			return target.Path
+		}
+	}
+	if len(action.Invocation.Files) > 0 {
+		return action.Invocation.Files[0]
+	}
+	return ""
 }

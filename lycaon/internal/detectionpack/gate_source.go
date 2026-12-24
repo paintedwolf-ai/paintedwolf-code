@@ -28,30 +28,38 @@ func NewGateSource(m *Matcher, semantics ...*ActionSemanticsCatalog) *GateSource
 	return source
 }
 
-// MatchAction returns the highest-severity match for the posture.
+// MatchAction returns the most severe match for the posture.
 func (s *GateSource) MatchAction(action hitl.ProposedAction, posture gate.Posture) (hitl.DetectionMatch, bool) {
+	hits := s.ActionMatches(action, posture)
+	if len(hits) == 0 {
+		return hitl.DetectionMatch{}, false
+	}
+	return hits[0], true
+}
+
+// ActionMatches returns every match that asks at the posture, most severe first.
+func (s *GateSource) ActionMatches(action hitl.ProposedAction, posture gate.Posture) []hitl.DetectionMatch {
 	if s == nil || s.m == nil {
-		return hitl.DetectionMatch{}, false
+		return nil
 	}
-	eval := EvaluateToolExec(s.m, s.observationFor(action))
-	if !eval.OK {
-		return hitl.DetectionMatch{}, false
+	var matches []hitl.DetectionMatch
+	for _, hit := range EvaluateToolExec(s.m, s.observationFor(action)) {
+		if !Escalates(hit.Level, posture) {
+			continue
+		}
+		matches = append(matches, hitl.DetectionMatch{
+			PackID:        hit.PackID,
+			RuleID:        hit.RuleID,
+			RuleTitle:     hit.RuleTitle,
+			Level:         string(hit.Level),
+			External:      hit.External,
+			Local:         hit.Local,
+			Unrecoverable: hit.Unrecoverable,
+			Tagged:        hit.Tagged,
+			CorrelationID: correlationID(SourceToolExec, hit, action.Scope.ChatSession(), action.Scope.ProjectDir, action.Invocation.Tool),
+		})
 	}
-	hit := eval.Match
-	if !Escalates(hit.Level, posture) {
-		return hitl.DetectionMatch{}, false
-	}
-	return hitl.DetectionMatch{
-		PackID:        hit.PackID,
-		RuleID:        hit.RuleID,
-		RuleTitle:     hit.RuleTitle,
-		Level:         string(hit.Level),
-		External:      hit.External,
-		Local:         hit.Local,
-		Unrecoverable: hit.Unrecoverable,
-		Tagged:        hit.Tagged,
-		CorrelationID: correlationID(SourceToolExec, hit, action.Scope.ChatSession(), action.Scope.ProjectDir, action.Invocation.Tool),
-	}, true
+	return matches
 }
 
 // observationFor builds the synthetic event matched by detection rules.

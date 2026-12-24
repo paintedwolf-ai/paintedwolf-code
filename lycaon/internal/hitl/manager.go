@@ -78,9 +78,29 @@ type CurrentActionReview struct {
 	ActionKey      string
 	Cited          []gate.Fact
 	ReasonSegments []string
-	Detection      *DetectionMatch
+	Detections     []DetectionMatch
 	MatchedRules   []ApprovalRuleMatch
 	AgentPolicy    []AgentPolicyTarget
+	// Files are the files the card named and what it said happens to them.
+	Files []NativePathTarget
+}
+
+// ReviewedFiles returns the files an action names, each once and at its physical
+// path. ResolvedFiles lists those paths in the same order, policy writes last.
+func ReviewedFiles(action ProposedAction) []NativePathTarget {
+	var files []NativePathTarget
+	resolved := action.Invocation.ResolvedFiles
+	for i, target := range action.FileTargets() {
+		if i < len(resolved) && resolved[i] != "" {
+			target.Path = resolved[i]
+		} else if canonical := pathgrant.Canonical(target.Path); canonical != "" {
+			target.Path = canonical
+		}
+		if !slices.Contains(files, target) {
+			files = append(files, target)
+		}
+	}
+	return files
 }
 
 // ActionKeyForCurrentReview returns the action identity for current-call review
@@ -91,11 +111,11 @@ func ActionKeyForCurrentReview(action ProposedAction) string {
 }
 
 // CurrentActionReviewCovers reports whether the current invocation's human
-// review already covers the evaluated decision, detection, and rule matches.
+// review already covers the evaluated decision, every detection, and the rule matches.
 func CurrentActionReviewCovers(
 	action ProposedAction,
 	decision *gate.Decision,
-	citation *DetectionMatch,
+	detections []DetectionMatch,
 	matchedRules []ApprovalRuleMatch,
 ) bool {
 	review := action.Invocation.CurrentActionReview
@@ -138,13 +158,23 @@ func CurrentActionReviewCovers(
 			}
 		}
 	}
-	if citation != nil || slices.Contains(gates, api.GateAuthorityMisuse) {
-		if review.Detection == nil || citation == nil || !detectionIdentityEqual(*review.Detection, *citation) {
+	if len(detections) == 0 && slices.Contains(gates, api.GateAuthorityMisuse) {
+		return false
+	}
+	for _, detection := range detections {
+		if !slices.ContainsFunc(review.Detections, func(reviewed DetectionMatch) bool {
+			return detectionIdentityEqual(reviewed, detection)
+		}) {
 			return false
 		}
 	}
 	for _, match := range matchedRules {
 		if !slices.Contains(review.MatchedRules, match) {
+			return false
+		}
+	}
+	for _, file := range ReviewedFiles(action) {
+		if !slices.ContainsFunc(review.Files, file.within) {
 			return false
 		}
 	}
@@ -171,6 +201,12 @@ type NativePathTarget struct {
 	// IndexOnly marks a write that reaches the file's Git index entry and
 	// leaves the file itself alone.
 	IndexOnly bool
+}
+
+// within reports whether what a review said happens to a file includes t. A
+// change to the file includes one to its Git index entry alone.
+func (t NativePathTarget) within(reviewed NativePathTarget) bool {
+	return t.Path == reviewed.Path && t.Write == reviewed.Write && (t.IndexOnly || !reviewed.IndexOnly)
 }
 
 // FileTargets pairs every file the action names with whether it writes it. The

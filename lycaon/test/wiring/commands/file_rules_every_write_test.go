@@ -63,32 +63,12 @@ func protectedFiles(t *testing.T) map[string]string {
 // once, and returns the rules those approvals cite.
 func answeredCards(t *testing.T, s *commandProgramSession) []hitl.DetectionMatch {
 	t.Helper()
-	done := make(chan error, 1)
-	go func() { done <- s.prompt(t.Context()) }()
-	kind := wire.CheckpointKindToolApproval
 	var cited []hitl.DetectionMatch
-	testutil.WaitFor(t, "the action ends, answering its approvals", func() bool {
-		select {
-		case err := <-done:
-			testutil.FailErr(t, "run the action", err)
-			return true
-		default:
+	for _, plan := range allowEveryCard(t, s) {
+		if match := plan.Presentation.Detection; match != nil {
+			cited = append(cited, hitl.DetectionMatch{PackID: match.PackID, RuleID: match.RuleID})
 		}
-		pending, err := s.h.Sessions.Checkpoints.ListPending(t.Context(), s.session, &kind)
-		if err != nil {
-			return false
-		}
-		for _, checkpoint := range pending {
-			plan := checkpoint.ToolApproval.Plan
-			if match := plan.Presentation.Detection; match != nil {
-				cited = append(cited, hitl.DetectionMatch{PackID: match.PackID, RuleID: match.RuleID})
-			}
-			_, err := s.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOptionBy(s.h.OwnerCtx(t, t.Context()), s.session, checkpoint.ID,
-				onceOptionID(plan), hitl.HumanApproval().WithPathRungs(chosenPathRungs(plan, false)))
-			testutil.FailErr(t, "answer approval", err)
-		}
-		return false
-	})
+	}
 	return cited
 }
 
