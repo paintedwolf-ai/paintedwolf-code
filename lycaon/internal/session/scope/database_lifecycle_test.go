@@ -154,23 +154,27 @@ func TestDatabaseAssignmentRequiresVerifiedRootAuthority(t *testing.T) {
 	if first.mode == last.mode {
 		t.Fatal("root Ask ceiling did not change")
 	}
-	for _, change := range []func(*databaseAuthorityStore){
-		func(s *databaseAuthorityStore) { s.err = store.ErrSessionModeUnavailable },
-		func(s *databaseAuthorityStore) { s.authority.Mode = "" },
-		func(s *databaseAuthorityStore) { s.authority.Mode = "unknown" },
-		func(s *databaseAuthorityStore) { s.authority.RootSessionID = "" },
-		func(s *databaseAuthorityStore) { s.root.OwnerPersonID = "foreign" },
-		func(s *databaseAuthorityStore) { s.root.ProjectID = "other" },
-		func(s *databaseAuthorityStore) { s.root.ParentSessionID = "not-root" },
-		func(s *databaseAuthorityStore) { s.root.Mode = api.SessionModeAsk },
+	unavailable := store.ErrSessionModeUnavailable
+	for _, test := range []struct {
+		change func(*databaseAuthorityStore)
+		want   error
+	}{
+		{func(s *databaseAuthorityStore) { s.err = unavailable }, unavailable},
+		{func(s *databaseAuthorityStore) { s.authority.Mode = "" }, unavailable},
+		{func(s *databaseAuthorityStore) { s.authority.Mode = "unknown" }, unavailable},
+		{func(s *databaseAuthorityStore) { s.authority.RootSessionID = "" }, unavailable},
+		{func(s *databaseAuthorityStore) { s.root.OwnerPersonID = "foreign" }, nil},
+		{func(s *databaseAuthorityStore) { s.root.ProjectID = "other" }, nil},
+		{func(s *databaseAuthorityStore) { s.root.ParentSessionID = "not-root" }, nil},
+		{func(s *databaseAuthorityStore) { s.root.Mode = api.SessionModeAsk }, nil},
 	} {
 		invalid := *source
-		change(&invalid)
+		test.change(&invalid)
 		s := New(&invalid)
 		s.BindDatabaseWorkers(&invalid)
 		_, ok, err := s.databaseAssignment(t.Context(), &worker)
-		if ok || !errors.Is(err, invalid.err) {
-			t.Fatal("inconsistent or unavailable root admitted", err)
+		if ok || !errors.Is(err, test.want) {
+			t.Fatalf("assignment admitted %t with error %v, want error %v", ok, err, test.want)
 		}
 	}
 	unread := *source
