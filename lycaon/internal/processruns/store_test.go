@@ -125,7 +125,7 @@ func TestARefusedEndIsStillOwed(t *testing.T) {
 			testutil.FailErr(t, "record another end", err)
 		},
 		"close": func(t *testing.T, store *processruns.Store, _ processruns.Run) {
-			testutil.FailErr(t, "close", store.Close(t.Context()))
+			testutil.FailErr(t, "close", store.WriteOwed(t.Context()))
 		},
 	}
 	for name, write := range writes {

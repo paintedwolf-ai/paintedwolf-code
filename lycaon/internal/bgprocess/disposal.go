@@ -121,7 +121,7 @@ func (r *ProcessLifecycle) Close(ctx context.Context) error {
 	r.jobs.mu.Unlock()
 	r.sweeper.close()
 	err := r.settleDrains(ctx, drains, TerminationAppQuit)
-	return errors.Join(err, r.output.runs.Close(ctx))
+	return errors.Join(err, r.output.runs.WriteOwed(ctx))
 }
 
 func (r *ProcessLifecycle) settleDrains(ctx context.Context, drains []*sessionDrain, reason TerminationReason) error {
