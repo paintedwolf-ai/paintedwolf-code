@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/sqlshape"
@@ -28,6 +29,15 @@ type serializedSubFields struct {
 	paramsJSON, attachedJSON, onJSON, keysJSON string
 	posJSON, msJSON, keyedJSON, pendingJSON    string
 	expiresAt, normalized, now                 string
+}
+
+// countsWithinOneBoot reports whether key is a store in memory. Its revision
+// starts again with the host, so a stored one would outrank every later read.
+func countsWithinOneBoot(analysis *sqlshape.Analysis, key StoreKey) bool {
+	return analysis != nil && slices.ContainsFunc(analysis.RevisionInputs, func(input sqlshape.RevisionInput) bool {
+		return input.Contract == sqlshape.ContractObserved &&
+			key == StoreKey{Database: input.Database, Store: input.Store, Table: input.Table}
+	})
 }
 
 func serializeSubFields(sub *Subscription) (serializedSubFields, error) {
@@ -64,6 +74,9 @@ func serializeSubFields(sub *Subscription) (serializedSubFields, error) {
 
 	posList := make([]persistedPositionEntry, 0, len(sub.Position.Entries))
 	for k, rev := range sub.Position.Entries {
+		if countsWithinOneBoot(sub.Analysis, k) {
+			continue
+		}
 		posList = append(posList, persistedPositionEntry{Database: k.Database, Store: k.Store, Table: k.Table, Revision: rev})
 	}
 	b, err = json.Marshal(posList)

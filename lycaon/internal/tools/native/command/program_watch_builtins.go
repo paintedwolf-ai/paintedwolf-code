@@ -394,7 +394,17 @@ func formatEnvelopeOutput(env queryengine.DeliveryEnvelope) (string, error) {
 	return string(b) + "\n", nil
 }
 
-func watchRefusalRejection(cmd string, ref *sqlshape.Refusal) error {
+// refusedQuery refuses cmd. A query whose first answer could not be read is not
+// one that cannot be watched, so it has a code of its own.
+func refusedQuery(cmd string, ref *sqlshape.Refusal) (toolcontract.ProducerResult, error) {
+	code := policycode.WatchQueryUnwatchable
+	if ref.Reason == sqlshape.RefusalBudget || ref.Reason == sqlshape.RefusalUnsettledInputs {
+		code = policycode.WatchQueryEvaluationFailed
+	}
+	return refusedResult(code), watchRefusalRejection(code, cmd, ref)
+}
+
+func watchRefusalRejection(code policycode.Code, cmd string, ref *sqlshape.Refusal) error {
 	data := map[string]any{
 		"command": cmd,
 		"reason":  string(ref.Reason),
@@ -414,7 +424,7 @@ func watchRefusalRejection(cmd string, ref *sqlshape.Refusal) error {
 	if ref.CatalogReason != "" {
 		data["catalog_reason"] = ref.CatalogReason
 	}
-	return toolrejection.RejectInvalidArguments(policycode.WatchQueryUnwatchable, data)
+	return toolrejection.RejectInvalidArguments(code, data)
 }
 
 func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context.Context) time.Duration) commandprogram.OperationDispatcher {
@@ -423,7 +433,7 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 		hasRecords := port != nil && port.HasRecordsDB(ctx)
 		parsed, ref, parseErr := queryengine.ParseWaitArgs(args, hasRecords)
 		if ref != nil {
-			return refusedResult(policycode.WatchQueryUnwatchable), watchRefusalRejection("wait", ref)
+			return refusedQuery("wait", ref)
 		}
 		if parseErr != nil {
 			// Fall back to bash job wait ONLY for non-flag operands (e.g. a custom
@@ -483,7 +493,7 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 					return ownerFailure(err), err
 				}
 				if !prev.Admitted && prev.Refusal != nil {
-					return refusedResult(policycode.WatchQueryUnwatchable), watchRefusalRejection("wait", prev.Refusal)
+					return refusedQuery("wait", prev.Refusal)
 				}
 				b, err := literaljson.Marshal(prev)
 				if err != nil {
@@ -496,7 +506,7 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 			}
 			res, wRef, err := port.WaitQuery(ctx, parsed, request.Wait, capDuration)
 			if wRef != nil {
-				return refusedResult(policycode.WatchQueryUnwatchable), watchRefusalRejection("wait", wRef)
+				return refusedQuery("wait", wRef)
 			}
 			if err != nil {
 				if reject := toolrejection.AsToolReject(err); reject != nil {
@@ -604,7 +614,7 @@ func subscribeBuiltin(port WatchBuiltinPort) commandprogram.OperationDispatcher 
 		args := request.Argv.Values()[1:]
 		parsed, ref, parseErr := queryengine.ParseSubscribeArgs(args)
 		if ref != nil {
-			return refusedResult(policycode.WatchQueryUnwatchable), watchRefusalRejection("subscribe", ref)
+			return refusedQuery("subscribe", ref)
 		}
 		if parseErr != nil {
 			return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "subscribe", "reason": parseErr.Error()})
@@ -628,7 +638,7 @@ func subscribeBuiltin(port WatchBuiltinPort) commandprogram.OperationDispatcher 
 				return ownerFailure(err), err
 			}
 			if !prev.Admitted && prev.Refusal != nil {
-				return refusedResult(policycode.WatchQueryUnwatchable), watchRefusalRejection("subscribe", prev.Refusal)
+				return refusedQuery("subscribe", prev.Refusal)
 			}
 			b, err := literaljson.Marshal(prev)
 			if err != nil {
@@ -641,7 +651,7 @@ func subscribeBuiltin(port WatchBuiltinPort) commandprogram.OperationDispatcher 
 		}
 		res, sRef, err := port.Subscribe(ctx, parsed)
 		if sRef != nil {
-			return refusedResult(policycode.WatchQueryUnwatchable), watchRefusalRejection("subscribe", sRef)
+			return refusedQuery("subscribe", sRef)
 		}
 		if err != nil {
 			return ownerFailure(err), err

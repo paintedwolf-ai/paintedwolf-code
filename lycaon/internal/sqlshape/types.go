@@ -147,6 +147,9 @@ const (
 	RefusalUnstableOrder         RefusalReason = "unstable_order"
 	RefusalTransitionKey         RefusalReason = "transition_key"
 	RefusalBudget                RefusalReason = "budget"
+	// RefusalUnsettledInputs refuses a registration whose sources changed during
+	// every read of its first answer.
+	RefusalUnsettledInputs RefusalReason = "unsettled_inputs"
 )
 
 // refusalPrecedence orders overlapping refusals, first match wins.
@@ -179,6 +182,7 @@ var refusalPrecedence = []RefusalReason{
 	RefusalUnstableOrder,
 	RefusalTransitionKey,
 	RefusalBudget,
+	RefusalUnsettledInputs,
 }
 
 // RefusalReasons lists every refusal in precedence order.

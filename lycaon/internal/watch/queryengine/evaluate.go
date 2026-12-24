@@ -24,7 +24,7 @@ func (e *Engine) watchKeyFor(watchID string) ([]byte, error) {
 
 func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*DeliveryEnvelope, *sqlshape.Refusal, error) {
 	// Every candidate snapshot MUST validate before publication (never accept an unvalidated retry).
-	const maxRegValidationAttempts = 2
+	const maxRegValidationAttempts = 1 + len(retryDelays)
 	var snap EvalSnapshot
 	validated := false
 	for attempt := 0; attempt < maxRegValidationAttempts; attempt++ {
@@ -54,6 +54,10 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*De
 		}
 	}
 	if !validated {
+		if sub.Analysis.Mode == sqlshape.ModeChange {
+			// Without a baseline, a change made after this answer would be lost.
+			return nil, &sqlshape.Refusal{Reason: sqlshape.RefusalUnsettledInputs}, nil
+		}
 		e.mu.Lock()
 		sub.State = StateReconciling
 		sub.Contended = true
