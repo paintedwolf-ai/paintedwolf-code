@@ -16,7 +16,7 @@ what: Phase 1 plan stub required before starting a critic
 cause: Phase 1 plan stub required before starting a critic
 why: Critics review the plan in the blueprint
 fix: Write the blueprint the required action describes, using an offered blueprint-writing route
-instead: Research workers can start before the stub is complete
+instead: Complete the Phase 1 blueprint stub before critics; research workers can start without it
 x-paintedwolf-scenarios:
   - id: default
     vars:
