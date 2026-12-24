@@ -21,11 +21,9 @@ func NavigationContentHash(content string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// PatchMessageNavigation changes only navigation under the message mutation lock.
+// PatchMessageNavigation changes only the references of a message whose text is still the one they were found in.
 func (s *sqlTranscript) PatchMessageNavigation(ctx context.Context, sessionID, messageID, contentHash string, expected, refs []api.NavigationReference) (api.Message, error) {
 	core := s.core
-	unlock := core.lockMutation(sessionID)
-	defer unlock()
 	tx, err := core.db.BeginTx(ctx, nil)
 	if err != nil {
 		return api.Message{}, err

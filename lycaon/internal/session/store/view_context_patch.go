@@ -28,8 +28,6 @@ func hasView(msg api.Message) bool {
 // carries one keeps it.
 func (s *sqlTranscript) PatchMessageViewContext(ctx context.Context, sessionID, messageID string, view api.ViewContext) (api.Message, error) {
 	core := s.core
-	unlock := core.lockMutation(sessionID)
-	defer unlock()
 	tx, err := core.db.BeginTx(ctx, nil)
 	if err != nil {
 		return api.Message{}, err
