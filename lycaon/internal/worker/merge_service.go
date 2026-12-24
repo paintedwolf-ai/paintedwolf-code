@@ -380,7 +380,7 @@ type MergeReconcileRegistrar interface {
 	SetMergeReconcilePaths(sessionID string, paths []string)
 	ClearMergeReconcilePaths(sessionID string)
 	RecordPromotePathStatus(sessionID, jobID string, statuses []api.WorkerPromotePathStatus)
-	RecordPreview(sessionID, jobID string, found overlayplan.PreviewSnapshot, unchanged func() bool)
+	RecordPreview(sessionID, jobID string, found overlayplan.PreviewSnapshot, unchanged func(context.Context) bool)
 	ClearPromotePathStatus(sessionID, jobID string)
 }
 type PromoteCapture interface {
