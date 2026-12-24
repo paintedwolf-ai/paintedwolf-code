@@ -42,6 +42,8 @@ func newStartFolderDoors(t *testing.T) *startFolderDoors {
 		d.tc = *current
 	}})
 	testutil.FailErr(t, "register terminal tools", RegisterTerminalSessionTools(d.registry, d.Background))
+	_, err := d.Call(t, t.Context(), "true") // The fixture completes a call's context when it runs one.
+	testutil.FailErr(t, "run a first call", err)
 	return d
 }
 
