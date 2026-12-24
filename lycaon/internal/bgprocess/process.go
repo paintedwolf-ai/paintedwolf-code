@@ -33,11 +33,9 @@ type Process struct {
 	silent    bool
 	continued bool // The foreground program handed execution to a job.
 	run       processruns.Run
-	// endMu is held while the job's final output and then its ended record are
-	// published. ended turns true between the two; hasExit is already true when
-	// the program exits.
-	endMu sync.Mutex
-	ended bool
+	// settling turns true when the program has ended. running and hasExit turn
+	// only once that end is recorded.
+	settling bool
 
 	processRuntimeState
 	processIOState
@@ -47,7 +45,6 @@ type Process struct {
 type processRuntimeState struct {
 	stopped                 bool
 	exitCode                int
-	exitSignal              string
 	hasExit                 bool
 	settledProcesses        int
 	activityState           api.CommandActivityState

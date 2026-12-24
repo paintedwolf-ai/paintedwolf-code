@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 cf344cbbb8fb7236d16f2a83c14f3e78c09345349f5ff8953f8f3eaf42b41927
+DDL SHA-256 112d39577c09b199373b183ccbeaba93a06a3d44ce9ceefa059ab678b6654a67
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -450,7 +450,7 @@ CREATE TABLE observation_lines(handle_id TEXT NOT NULL, session_id TEXT NOT NULL
 ## records.process_details
 
 ```sql
-CREATE TABLE process_details(id TEXT NOT NULL PRIMARY KEY, incarnation TEXT NOT NULL /* changes when the same id runs again */, mode TEXT NOT NULL, command TEXT NOT NULL, exit_code INTEGER, signal TEXT, refusals INTEGER /* sandbox refusals; NULL when nobody counted them to the end */, reason TEXT /* why it ended; host_restarted means nobody saw its end */, failure TEXT, started_at TEXT NOT NULL, ended_at TEXT /* NULL while it runs, and when reason is host_restarted */, quiet_ms INTEGER /* milliseconds since the program last wrote output, counted on after its end; compare with >= to wait for quiet */);
+CREATE TABLE process_details(id TEXT NOT NULL PRIMARY KEY, incarnation TEXT NOT NULL /* the run of the app that started it */, mode TEXT NOT NULL, command TEXT NOT NULL, exit_code INTEGER, signal TEXT, refusals INTEGER /* refusals, without those by the Linux kernel itself, such as refused reads; NULL when not all were counted */, reason TEXT /* why it ended; end_unknown means its end was not recorded */, failure TEXT, started_at TEXT NOT NULL, ended_at TEXT /* NULL while it runs, and when reason is end_unknown */, quiet_ms INTEGER /* milliseconds since the program last wrote output, counted on after its end; compare with >= to wait for quiet */);
 ```
 
 ## records.output
@@ -468,13 +468,13 @@ CREATE TABLE network(task_id TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT
 ## records.confinement
 
 ```sql
-CREATE TABLE confinement(task_id TEXT NOT NULL PRIMARY KEY, confined INTEGER NOT NULL, host_execution INTEGER NOT NULL, network_mode TEXT, network_posture TEXT, boundary_refusal TEXT /* what the sandbox is known to have refused; NULL when nothing it did explains a failure */, socks_proxy INTEGER NOT NULL /* 1 when the program's environment names the app's proxy */, process_control INTEGER NOT NULL, credential_store INTEGER NOT NULL, local_listen INTEGER NOT NULL, local_listen_ports TEXT, loopback_connect INTEGER NOT NULL, loopback_connect_ports TEXT, remote_package_environment TEXT, remote_package_hosts TEXT, remote_package_read_paths TEXT, settled_processes INTEGER NOT NULL, sandbox_refusals_omitted INTEGER NOT NULL, refusal_witness TEXT /* incomplete or unavailable when the kernel's refusals could not all be read */);
+CREATE TABLE confinement(task_id TEXT NOT NULL PRIMARY KEY, confined INTEGER NOT NULL, host_execution INTEGER NOT NULL, network_mode TEXT, network_posture TEXT, boundary_refusal TEXT /* 'subject' when a refused destination in network explains the failure; NULL does not rule out a refused file */, socks_proxy INTEGER NOT NULL /* 1 when the program's environment names the app's proxy */, process_control INTEGER NOT NULL, credential_store INTEGER NOT NULL, local_listen INTEGER NOT NULL, local_listen_ports TEXT, loopback_connect INTEGER NOT NULL, loopback_connect_ports TEXT, remote_package_environment TEXT, remote_package_hosts TEXT, remote_package_read_paths TEXT, settled_processes INTEGER NOT NULL, sandbox_refusals_omitted INTEGER NOT NULL, refusal_witness TEXT /* incomplete or unavailable when sandbox_refusals may lack some; always incomplete on Linux */);
 ```
 
 ## records.sandbox_refusals
 
 ```sql
-CREATE TABLE sandbox_refusals(task_id TEXT NOT NULL, operation TEXT NOT NULL, target TEXT NOT NULL, process TEXT NOT NULL, count INTEGER NOT NULL, recovery TEXT NOT NULL, "grant" TEXT, layer TEXT, peer_refusal TEXT NOT NULL, own_socket_reference TEXT, PRIMARY KEY(task_id,operation,target,process,peer_refusal));
+CREATE TABLE sandbox_refusals(task_id TEXT NOT NULL, operation TEXT NOT NULL, target TEXT NOT NULL /* refusals by the Linux kernel itself, such as refused reads, are not listed */, process TEXT NOT NULL, count INTEGER NOT NULL, recovery TEXT NOT NULL, "grant" TEXT, layer TEXT, peer_refusal TEXT NOT NULL, own_socket_reference TEXT, PRIMARY KEY(task_id,operation,target,process,peer_refusal));
 ```
 
 ## records.workers
@@ -558,25 +558,25 @@ CREATE TABLE sandbox_roots(path TEXT NOT NULL, access TEXT NOT NULL, source TEXT
 ## records.grants
 
 ```sql
-CREATE TABLE grants(name TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL, scope TEXT, ask_required INTEGER);
+CREATE TABLE grants(name TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL, scope TEXT, ask_required INTEGER NOT NULL);
 ```
 
 ## records.processes
 
 ```sql
-CREATE TABLE processes(pid INTEGER NOT NULL, incarnation TEXT NOT NULL, ppid INTEGER NOT NULL, name TEXT NOT NULL, state TEXT, owned INTEGER NOT NULL, job_id TEXT, started_at TEXT, cpu_ms INTEGER, resident_bytes INTEGER, captured_at TEXT NOT NULL, PRIMARY KEY(pid,incarnation));
+CREATE TABLE processes(pid INTEGER NOT NULL PRIMARY KEY, ppid INTEGER NOT NULL, name TEXT NOT NULL, state TEXT NOT NULL, owned INTEGER NOT NULL, job_id TEXT, started_at TEXT);
 ```
 
 ## records.listening_ports
 
 ```sql
-CREATE TABLE listening_ports(port INTEGER NOT NULL, protocol TEXT NOT NULL, address TEXT NOT NULL, pid INTEGER, incarnation TEXT, owned INTEGER, job_id TEXT, captured_at TEXT NOT NULL, PRIMARY KEY(port,protocol,address,pid));
+CREATE TABLE listening_ports(port INTEGER NOT NULL, protocol TEXT NOT NULL, address TEXT NOT NULL, pid INTEGER, owned INTEGER NOT NULL, job_id TEXT, PRIMARY KEY(port,protocol,address));
 ```
 
 ## records.system_info
 
 ```sql
-CREATE TABLE system_info(os TEXT NOT NULL, arch TEXT, os_version TEXT, cpu_count INTEGER, memory_bytes INTEGER);
+CREATE TABLE system_info(os TEXT NOT NULL, arch TEXT NOT NULL, os_version TEXT NOT NULL, cpu_count INTEGER NOT NULL, memory_bytes INTEGER NOT NULL);
 ```
 
 ## records.command_results

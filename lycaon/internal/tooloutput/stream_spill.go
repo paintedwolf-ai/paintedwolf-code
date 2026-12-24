@@ -1,7 +1,6 @@
 package tooloutput
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -16,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/bytebound"
+	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 // ScreenedStream admits a reader whose bytes have crossed durable screening.
@@ -80,7 +80,7 @@ type StreamDisplay struct {
 	Preview []byte
 	// Tail holds the stream's last bytes whenever a preview was requested.
 	Tail []byte
-	// Lines counts newline-terminated lines plus an unterminated final line.
+	// Lines counts the lines of the whole stream.
 	Lines int64
 }
 
@@ -237,9 +237,7 @@ type displayCapture struct {
 	previewMaximum int
 	preview        []byte
 	tail           tailRing
-	newlines       int64
-	last           byte
-	seen           bool
+	lines          textfile.LineCounter
 }
 
 func newDisplayCapture(preview, tail int) displayCapture {
@@ -254,16 +252,11 @@ func (d *displayCapture) observe(b []byte) {
 		d.preview = append(d.preview, b[:min(len(b), remaining)]...)
 	}
 	d.tail.write(b)
-	d.newlines += int64(bytes.Count(b, []byte{'\n'}))
-	d.last, d.seen = b[len(b)-1], true
+	d.lines.Add(b)
 }
 
 func (d *displayCapture) settle() StreamDisplay {
-	lines := d.newlines
-	if d.seen && d.last != '\n' {
-		lines++
-	}
-	return StreamDisplay{Preview: d.preview, Tail: d.tail.bytes(), Lines: lines}
+	return StreamDisplay{Preview: d.preview, Tail: d.tail.bytes(), Lines: d.lines.Lines()}
 }
 
 // tailRing keeps the last len(buf) bytes written.
