@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -85,7 +86,21 @@ type rewindRun struct {
 	t       *testing.T
 	ctx     context.Context
 	rewinds *Rewinds
-	files   []string
+	root    string
+}
+
+// turnChange is one file as the turn found it and left it. Rewinding a creation deletes the file and
+// giving that up creates it again, so these kinds stand for a deletion too.
+type turnChange struct {
+	op            api.SourceChangeOp
+	from, path    string
+	before, after string
+}
+
+var turnChanges = []turnChange{
+	{op: api.SourceChangeOpWrite, path: "edited.txt", before: "before", after: "after"},
+	{op: api.SourceChangeOpCreate, path: "created.txt", after: "new"},
+	{op: api.SourceChangeOpRename, from: "old-name.txt", path: "new-name.txt", before: "moved", after: "moved"},
 }
 
 func newRewindRun(t *testing.T) *rewindRun {
@@ -105,12 +120,19 @@ func newRewindRunIn(t *testing.T, dir string) *rewindRun {
 	testutil.FailErr(t, "resolve project", err)
 	turn, err := repository.Transcript.ReadSourceTurn(run.ctx, sessionID, 0)
 	testutil.FailErr(t, "resolve turn", err)
-	for _, path := range run.files {
-		testutil.FailErr(t, "write turn result", os.WriteFile(path, []byte("after"), 0o640))
-		testutil.FailErr(t, "record source effect", ledger.Record(run.ctx, sourceledger.RecordInput{
-			RecordLocation: sourceledger.RecordLocation{RootID: p.Roots[0].ID, Path: filepath.Base(path)}, ProjectID: p.ID, Op: api.SourceChangeOpWrite,
-			Origin: api.SourceChangeOriginAgent, SessionID: sessionID, Turn: turn.Number, Before: []byte("before"), After: []byte("after"),
-		}))
+	for _, change := range turnChanges {
+		testutil.FailErr(t, "write turn result", os.WriteFile(filepath.Join(run.root, change.path), []byte(change.after), 0o640))
+		record := sourceledger.RecordInput{
+			RecordLocation: sourceledger.RecordLocation{RootID: p.Roots[0].ID, Path: change.path}, ProjectID: p.ID, Op: change.op,
+			Origin: api.SourceChangeOriginAgent, SessionID: sessionID, Turn: turn.Number, After: []byte(change.after),
+		}
+		if change.op != api.SourceChangeOpCreate {
+			record.Before = []byte(change.before)
+		}
+		if change.from != "" {
+			record.FromRootID, record.FromPath = p.Roots[0].ID, change.from
+		}
+		testutil.FailErr(t, "record source effect", ledger.Record(run.ctx, record))
 	}
 	run.Digest = controlPreviewDigest(t, rewinds, run.ctx, sessionID, run.Anchor)
 	return run
@@ -125,9 +147,7 @@ func bindRewindRun(t *testing.T, dir string, rewinds *Rewinds, repository *sessi
 	rewinds.runtime.ResetTurnLedgers = func(string, string) {}
 	rewinds.runtime.ResetProgress = func(string) {}
 	rewinds.runtime.ResetQueue = func(context.Context, string) {}
-	root := rewindFixtureProject(dir)
-	return &rewindRun{storedRun: stored, t: t, ctx: people.WithCaller(t.Context(), person), rewinds: rewinds,
-		files: []string{filepath.Join(root, "first.txt"), filepath.Join(root, "second.txt")}}
+	return &rewindRun{storedRun: stored, t: t, ctx: people.WithCaller(t.Context(), person), rewinds: rewinds, root: rewindFixtureProject(dir)}
 }
 
 // execute asks for the rewind of an engine whose store answers as given.
@@ -150,28 +170,33 @@ func (r *rewindRun) row() *sessionstore.RewindOperation {
 	return row
 }
 
-// foundRewind is what a person finds: the two files the turn changed, and the chat.
+// foundRewind is what a person finds: the project's files, the chat, and whether the turn can be
+// rewound.
 type foundRewind struct {
-	first, second string
-	messages      int
+	files      string
+	messages   int
+	rewindable bool
 }
 
 var (
-	beforeRewind = foundRewind{first: "after", second: "after", messages: 1}
-	rewound      = foundRewind{first: "before", second: "before", messages: 0}
+	beforeRewind = foundRewind{files: "created.txt=new edited.txt=after new-name.txt=moved", messages: 1, rewindable: true}
+	rewound      = foundRewind{files: "edited.txt=before old-name.txt=moved"}
 )
 
 func (r *rewindRun) found() foundRewind {
 	r.t.Helper()
-	var content [2]string
-	for i, path := range r.files {
-		raw, err := os.ReadFile(path)
+	entries, err := os.ReadDir(r.root)
+	testutil.FailErr(r.t, "list project", err)
+	var files []string
+	for _, entry := range entries {
+		raw, err := os.ReadFile(filepath.Join(r.root, entry.Name()))
 		testutil.FailErr(r.t, "read project file", err)
-		content[i] = string(raw)
+		files = append(files, entry.Name()+"="+string(raw))
 	}
 	kept, err := r.rewinds.transcriptStore.GetMessages(r.ctx, r.SessionID)
 	testutil.FailErr(r.t, "read chat", err)
-	return foundRewind{content[0], content[1], len(kept)}
+	preview, err := r.rewinds.PreviewRewind(r.ctx, r.SessionID, r.Anchor)
+	return foundRewind{files: strings.Join(files, " "), messages: len(kept), rewindable: err == nil && len(preview.Issues) == 0}
 }
 
 // A rewind whose commit could not be confirmed is finished by the next request for it, without a
@@ -193,8 +218,8 @@ func TestRepeatedRewindFinishesTheOneLeftOpen(t *testing.T) {
 			}
 			result, err := run.rewinds.RewindToPrompt(run.ctx, run.Operation, run.SessionID, run.Anchor, run.Digest)
 			testutil.FailErr(t, "repeat rewind", err)
-			if len(result.RestoredPaths) != len(run.files) {
-				t.Errorf("repeated rewind restored %v, want %d files", result.RestoredPaths, len(run.files))
+			if len(result.RestoredPaths) != len(turnChanges) {
+				t.Errorf("repeated rewind restored %v, want %d files", result.RestoredPaths, len(turnChanges))
 			}
 			if got := run.found(); got != rewound {
 				t.Errorf("found %+v, want %+v", got, rewound)

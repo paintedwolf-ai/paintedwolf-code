@@ -151,6 +151,21 @@ func replaceState(root string, before, after sourceledger.RestorableVersion, mod
 
 // A rename can be interrupted after publishing the retained target but before
 // removing the source path. Each retry checks both endpoints.
+// transitioned reports whether the change from before to after is already made.
+// Equal states tell nothing, and a rename is made once its old place is empty.
+func transitioned(f File, before, after sourceledger.RestorableVersion) bool {
+	if before.Path == after.Path {
+		return matchState(f.RootPath, after) == nil && matchState(f.RootPath, before) != nil
+	}
+	return matchState(f.RootPath, after) == nil && matchState(f.RootPath, absentAt(before)) == nil
+}
+
+// absentAt is the state of a version's place once nothing is there.
+func absentAt(v sourceledger.RestorableVersion) sourceledger.RestorableVersion {
+	v.State, v.SHA256, v.Content = api.SourceVersionStateAbsent, "", nil
+	return v
+}
+
 func transition(f File, before, after sourceledger.RestorableVersion) error {
 	if before.Path == after.Path {
 		if err := matchState(f.RootPath, after); err == nil {
@@ -167,23 +182,15 @@ func transition(f File, before, after sourceledger.RestorableVersion) error {
 	if before.State != after.State || !before.State.IsContentBearing() {
 		return fmt.Errorf("rewind location transition requires content at both endpoints")
 	}
-	absent := after
-	absent.State = api.SourceVersionStateAbsent
-	absent.SHA256 = ""
-	absent.Content = nil
 	if err := matchState(f.RootPath, after); err != nil {
 		if err := matchState(f.RootPath, before); err != nil {
 			return err
 		}
-		if err := replaceState(f.RootPath, absent, after, f.Mode, f.AllowedRoots); err != nil {
+		if err := replaceState(f.RootPath, absentAt(after), after, f.Mode, f.AllowedRoots); err != nil {
 			return err
 		}
 	}
-	absentBefore := before
-	absentBefore.State = api.SourceVersionStateAbsent
-	absentBefore.SHA256 = ""
-	absentBefore.Content = nil
-	if err := matchState(f.RootPath, absentBefore); err == nil {
+	if err := matchState(f.RootPath, absentAt(before)); err == nil {
 		return nil
 	}
 	return removeState(f.RootPath, before)

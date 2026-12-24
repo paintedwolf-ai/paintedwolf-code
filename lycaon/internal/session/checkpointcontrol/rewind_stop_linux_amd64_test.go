@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/stoptest"
 )
@@ -34,6 +35,7 @@ func TestProcessEndDuringRewind(t *testing.T) {
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			stoptest.EachStep(t, stoptest.Operation[*rewindRun, foundRewind]{
 				Prepare: func(t *testing.T, dir string) {
 					run := newRewindRunIn(t, dir)
@@ -56,7 +58,14 @@ func TestProcessEndDuringRewind(t *testing.T) {
 						return test.commit(cancel, commit)
 					}})
 				},
-				Start:   func(run *rewindRun) error { return run.rewinds.RecoverRewinds(run.ctx) },
+				Start: func(run *rewindRun) error {
+					// The engine settles single file changes before the rewinds that made them.
+					mutations := run.rewinds.sourceRewinds.Mutations.(*projectsource.SourceMutationService)
+					if err := mutations.Recover(run.ctx); err != nil {
+						return err
+					}
+					return run.rewinds.RecoverRewinds(run.ctx)
+				},
 				Observe: func(_ *testing.T, run *rewindRun) foundRewind { return run.found() },
 				Before:  beforeRewind,
 				Decided: rewound,
