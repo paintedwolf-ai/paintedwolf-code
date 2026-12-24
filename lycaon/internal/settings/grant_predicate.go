@@ -28,8 +28,8 @@ func GrantPredicateForAction(action hitl.ProposedAction) ApprovalRule {
 		root, _ := action.Invocation.Args["proposed_write_root"].(string)
 		return ApprovalRule{Category: ApprovalCategoryPath, Pattern: strings.TrimSpace(root)}
 	case tool == hitl.NetworkEgressTool:
-		host, _ := action.Invocation.Args["host"].(string)
-		if strings.TrimSpace(host) == "" {
+		host, err := egressActionHost(action.Invocation.Args)
+		if err != nil {
 			// A declared set has no single host to widen from.
 			return ApprovalRule{Category: ApprovalCategoryHost}
 		}
@@ -37,7 +37,7 @@ func GrantPredicateForAction(action hitl.ProposedAction) ApprovalRule {
 		if opaqueEgressAction(action.Invocation.Args) {
 			return ApprovalRule{Category: ApprovalCategoryHost, Pattern: hostscope.TunnelPattern(host, egressActionPort(action.Invocation.Args))}
 		}
-		return ApprovalRule{Category: ApprovalCategoryHost, Pattern: hostscope.Pattern(host)}
+		return ApprovalRule{Category: ApprovalCategoryHost, Pattern: hostscope.SitePattern(host)}
 	case IsCommandToolName(tool):
 		return ApprovalRule{Category: ApprovalCategoryCommand, Pattern: CommandTextFromActionArgs(action.Invocation.Args)}
 	case isPathScopedTool(tool):
@@ -57,6 +57,12 @@ func GrantPredicateForAction(action hitl.ProposedAction) ApprovalRule {
 	default:
 		return ApprovalRule{Category: ApprovalCategoryTool, Pattern: tool}
 	}
+}
+
+// egressActionHost reads the broker-stamped destination.
+func egressActionHost(args map[string]any) (hostscope.Host, error) {
+	host, _ := args["host"].(string)
+	return hostscope.ParseHost(host)
 }
 
 // opaqueEgressAction reads the broker-stamped transport.

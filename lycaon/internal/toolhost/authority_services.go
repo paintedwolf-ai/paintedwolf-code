@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/hostscope"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
@@ -240,7 +241,7 @@ func recordEgressRuleDeny(
 }
 
 func wireEgressPolicy(runtime *AuthorityServices, store *settings.ApprovalStore) {
-	runtime.releaseEgressPolicy = confine.SetEgressRuleEvaluator(func(ctx context.Context, cmd confine.EgressCommand, host string) confine.EgressRuleResult {
+	runtime.releaseEgressPolicy = confine.SetEgressRuleEvaluator(func(ctx context.Context, cmd confine.EgressCommand, host hostscope.Host) confine.EgressRuleResult {
 		layers := effectiveEgressApprovalRules(ctx, runtime, store, cmd)
 		rule, ok := settings.EvaluateHostRuleLayers(layers, host)
 		if !ok {
@@ -253,7 +254,7 @@ func wireEgressPolicy(runtime *AuthorityServices, store *settings.ApprovalStore)
 		switch rule.Effect {
 		case settings.ApprovalEffectDeny:
 			result.Effect = confine.EgressRuleDeny
-			recordEgressRuleDeny(ctx, runtime, cmd, host, rule)
+			recordEgressRuleDeny(ctx, runtime, cmd, host.String(), rule)
 		case settings.ApprovalEffectAsk:
 			result.Effect = confine.EgressRuleAsk
 		}

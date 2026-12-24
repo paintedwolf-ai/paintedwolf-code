@@ -227,8 +227,9 @@ func TestRedirectsShareOneFetchLimit(t *testing.T) {
 			hops, before := 0, tc.limit
 			crawler.exchange = func(_ context.Context, request outboundhttp.Request) (outboundhttp.Response, error) {
 				hops++
-				if request.Timeout <= 0 || request.Timeout > before {
-					t.Fatalf("hop %d may take %v of %v", hops, request.Timeout, before)
+				limit, err := request.Timeout.Duration()
+				if err != nil || limit > before {
+					t.Fatalf("hop %d may take %v of %v: %v", hops, limit, before, err)
 				}
 				before -= tc.perHop
 				return outboundhttp.Response{

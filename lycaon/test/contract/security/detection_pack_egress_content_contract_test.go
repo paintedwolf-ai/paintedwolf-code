@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/hostscope"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -161,7 +162,7 @@ func TestDetectionPackConnectHoldComposition(t *testing.T) {
 		if det == nil || det.Level != "critical" {
 			t.Errorf("expected detection citation, got %+v", det)
 		}
-		return ep.Host == "iam.amazonaws.com"
+		return ep.Host.String() == "iam.amazonaws.com"
 	})
 	t.Cleanup(func() { confine.SetEgressResolver(nil) })
 	if !confine.DecideAttributedHTTPRequest(context.Background(), cmd, "iam.amazonaws.com", "", "") {
@@ -173,7 +174,8 @@ func TestDetectionPackConnectHoldComposition(t *testing.T) {
 
 	// Host deny wins; detection cannot soften.
 	asked = 0
-	confine.SetEgressRuleEvaluator(func(_ context.Context, _ confine.EgressCommand, host string) confine.EgressRuleResult {
+	confine.SetEgressRuleEvaluator(func(_ context.Context, _ confine.EgressCommand, dest hostscope.Host) confine.EgressRuleResult {
+		host := dest.String()
 		if host == "evil.example" {
 			return confine.EgressRuleResult{Effect: confine.EgressRuleDeny, Pattern: "evil.example"}
 		}
@@ -188,7 +190,8 @@ func TestDetectionPackConnectHoldComposition(t *testing.T) {
 
 	// Host ask policy cannot skip a detection hold.
 	asked = 0
-	confine.SetEgressRuleEvaluator(func(_ context.Context, _ confine.EgressCommand, host string) confine.EgressRuleResult {
+	confine.SetEgressRuleEvaluator(func(_ context.Context, _ confine.EgressCommand, dest hostscope.Host) confine.EgressRuleResult {
+		host := dest.String()
 		if host == "ok.example" {
 			return confine.EgressRuleResult{Effect: confine.EgressRuleAsk, Pattern: "ok.example"}
 		}
@@ -207,7 +210,8 @@ func TestDetectionPackConnectHoldComposition(t *testing.T) {
 
 	// Authored host policy cannot turn a later detection into an allow.
 	asked = 0
-	confine.SetEgressRuleEvaluator(func(_ context.Context, _ confine.EgressCommand, host string) confine.EgressRuleResult {
+	confine.SetEgressRuleEvaluator(func(_ context.Context, _ confine.EgressCommand, dest hostscope.Host) confine.EgressRuleResult {
+		host := dest.String()
 		return confine.EgressRuleResult{Effect: confine.EgressRuleAsk, Pattern: host}
 	})
 	confine.SetEgressResolver(func(_ context.Context, _ confine.EgressCommand, _ egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {

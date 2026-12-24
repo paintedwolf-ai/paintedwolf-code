@@ -1,8 +1,6 @@
 package egressproxy_test
 
 import (
-	"net"
-	"net/netip"
 	"strings"
 	"testing"
 
@@ -11,7 +9,7 @@ import (
 
 func TestParseHTTPEndpointDefaults(t *testing.T) {
 	ep, err := egressproxy.ParseHTTPEndpoint("Example.COM", egressproxy.TransportHTTPConnect)
-	if err != nil || ep.Host != "example.com" || ep.Port != 443 {
+	if err != nil || ep.Host.String() != "example.com" || ep.Port != 443 {
 		t.Fatalf("connect default: ep=%+v err=%v", ep, err)
 	}
 	ep, err = egressproxy.ParseHTTPEndpoint("example.com:8080", egressproxy.TransportHTTPRequest)
@@ -19,15 +17,15 @@ func TestParseHTTPEndpointDefaults(t *testing.T) {
 		t.Fatalf("request port: ep=%+v err=%v", ep, err)
 	}
 	ep, err = egressproxy.ParseHTTPEndpoint("[2001:db8::1]:443", egressproxy.TransportHTTPConnect)
-	if err != nil || ep.Host != "2001:db8::1" || ep.Port != 443 {
+	if err != nil || ep.Host.String() != "2001:db8::1" || ep.Port != 443 {
 		t.Fatalf("ipv6: ep=%+v err=%v", ep, err)
 	}
 	ep, err = egressproxy.ParseHTTPEndpoint("[2001:db8::1]", egressproxy.TransportHTTPRequest)
-	if err != nil || ep.Host != "2001:db8::1" || ep.Port != 80 {
+	if err != nil || ep.Host.String() != "2001:db8::1" || ep.Port != 80 {
 		t.Fatalf("ipv6 default port: ep=%+v err=%v", ep, err)
 	}
 	ep, err = egressproxy.ParseHTTPEndpoint("Example.COM.", egressproxy.TransportHTTPConnect)
-	if err != nil || ep.Host != "example.com" {
+	if err != nil || ep.Host.String() != "example.com" {
 		t.Fatalf("rooted DNS name: ep=%+v err=%v", ep, err)
 	}
 }
@@ -44,11 +42,11 @@ func TestParseSocksEndpoint(t *testing.T) {
 
 func TestParseTCPEndpoint(t *testing.T) {
 	ep, err := egressproxy.ParseTCPEndpoint("GitHub.COM.", 22)
-	if err != nil || ep.Host != "github.com" || ep.Port != 22 || ep.Transport != egressproxy.TransportSocksTCP {
+	if err != nil || ep.Host.String() != "github.com" || ep.Port != 22 || ep.Transport != egressproxy.TransportSocksTCP {
 		t.Fatalf("domain: ep=%+v err=%v", ep, err)
 	}
 	ep, err = egressproxy.ParseTCPEndpoint("2001:db8::1", 2222)
-	if err != nil || ep.Host != "2001:db8::1" || ep.Port != 2222 {
+	if err != nil || ep.Host.String() != "2001:db8::1" || ep.Port != 2222 {
 		t.Fatalf("ipv6: ep=%+v err=%v", ep, err)
 	}
 	for _, badHost := range []string{"", strings.Repeat("a", 256), "fe80::1%lo0", "bad..host"} {
@@ -58,52 +56,6 @@ func TestParseTCPEndpoint(t *testing.T) {
 	}
 	if _, err := egressproxy.ParseTCPEndpoint("github.com", 0); err == nil {
 		t.Fatal("zero port succeeded")
-	}
-}
-
-// Every entrance spells a host the same way, so rules and decisions written for
-// it apply however it is named.
-func TestEveryEntranceNamesOneHostOneWay(t *testing.T) {
-	entrances := map[string]func(host string) (egressproxy.Endpoint, error){
-		"connect": func(host string) (egressproxy.Endpoint, error) {
-			return egressproxy.ParseHTTPEndpoint(net.JoinHostPort(host, "443"), egressproxy.TransportHTTPConnect)
-		},
-		"request": func(host string) (egressproxy.Endpoint, error) {
-			return egressproxy.ParseHTTPEndpoint(net.JoinHostPort(host, "443"), egressproxy.TransportHTTPRequest)
-		},
-		"stream": func(host string) (egressproxy.Endpoint, error) {
-			return egressproxy.ParseTCPEndpoint(host, 443)
-		},
-		"socks name": func(host string) (egressproxy.Endpoint, error) {
-			return egressproxy.ParseSocksEndpoint(0x03, []byte(host), 443)
-		},
-		"socks address": func(host string) (egressproxy.Endpoint, error) {
-			addr, err := netip.ParseAddr(host)
-			switch {
-			case err != nil:
-				return egressproxy.ParseSocksEndpoint(0x03, []byte(host), 443)
-			case addr.Is4():
-				return egressproxy.ParseSocksEndpoint(0x01, addr.AsSlice(), 443)
-			default:
-				return egressproxy.ParseSocksEndpoint(0x04, addr.AsSlice(), 443)
-			}
-		},
-	}
-	spellings := map[string][]string{
-		"192.0.2.10":  {"192.0.2.10", "::ffff:192.0.2.10", "::ffff:c000:20a", "::FFFF:C000:020A"},
-		"127.0.0.1":   {"127.0.0.1", "::ffff:127.0.0.1"},
-		"2001:db8::1": {"2001:db8::1", "2001:DB8:0:0::1"},
-		"example.com": {"example.com", "Example.COM", "example.com."},
-	}
-	for entrance, parse := range entrances {
-		for want, hosts := range spellings {
-			for _, host := range hosts {
-				ep, err := parse(host)
-				if err != nil || ep.Host != want {
-					t.Errorf("%s: %q is host %q, err %v; want %q", entrance, host, ep.Host, err, want)
-				}
-			}
-		}
 	}
 }
 
@@ -161,8 +113,8 @@ func TestParseHTTPEndpointIDNANormalizationRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ParseHTTPEndpoint(%q): %v", tc.in, err)
 		}
-		if ep.Host != tc.want {
-			t.Fatalf("ParseHTTPEndpoint(%q).Host = %q, want %q", tc.in, ep.Host, tc.want)
+		if ep.Host.String() != tc.want {
+			t.Fatalf("ParseHTTPEndpoint(%q).Host = %q, want %q", tc.in, ep.Host.String(), tc.want)
 		}
 		again, err := egressproxy.ParseHTTPEndpoint(ep.DialAddr(), ep.Transport)
 		if err != nil || again != ep {

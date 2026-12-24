@@ -80,7 +80,7 @@ func TestStrictEgressAskComposesOnce(t *testing.T) {
 	asks := 0
 	confine.SetEgressResolver(func(_ context.Context, _ confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
 		asks++
-		return ep.Host == "new-host.example"
+		return ep.Host.String() == "new-host.example"
 	})
 	t.Cleanup(func() { confine.SetEgressResolver(nil) })
 

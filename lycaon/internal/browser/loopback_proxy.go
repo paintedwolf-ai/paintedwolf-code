@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/connio"
 	"github.com/lycaon/lycaon/internal/egress"
 )
 
@@ -218,20 +219,13 @@ func (p *loopbackProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		if buf != nil && buf.Reader.Buffered() > 0 {
-			_, _ = io.CopyN(upstream, buf, int64(buf.Reader.Buffered()))
-		}
-		_, _ = io.Copy(upstream, client)
-		if tc, ok := upstream.(*net.TCPConn); ok {
-			_ = tc.CloseWrite()
-		}
+		_, _ = io.Copy(upstream, connio.EarlyReader(client, buf.Reader))
+		_ = connio.CloseWrite(upstream)
 	}()
 	go func() {
 		defer wg.Done()
 		_, _ = io.Copy(client, upstream)
-		if tc, ok := client.(*net.TCPConn); ok {
-			_ = tc.CloseWrite()
-		}
+		_ = connio.CloseWrite(client)
 	}()
 	wg.Wait()
 }

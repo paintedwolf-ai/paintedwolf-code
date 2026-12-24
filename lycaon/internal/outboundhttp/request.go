@@ -1,7 +1,6 @@
 package outboundhttp
 
 import (
-	"context"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -41,15 +40,9 @@ func prepareRequest(in Request, method string) (preparedRequest, error) {
 	if err != nil {
 		return preparedRequest{}, err
 	}
-	timeout := in.Timeout
-	if timeout < 0 {
-		return preparedRequest{}, context.DeadlineExceeded
-	}
-	if timeout == 0 {
-		timeout = DefaultTimeout
-	}
-	if timeout > MaxTimeout {
-		timeout = MaxTimeout
+	timeout, err := in.Timeout.Duration()
+	if err != nil {
+		return preparedRequest{}, err
 	}
 	limit := in.MaxBodyBytes
 	if limit <= 0 {

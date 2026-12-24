@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/testutil/hosttest"
 )
 
 func TestEvaluateHostRule(t *testing.T) {
@@ -25,7 +26,7 @@ func TestEvaluateHostRule(t *testing.T) {
 		"unlisted.example":   {"", false},
 	}
 	for host, want := range cases {
-		rule, matched := settings.EvaluateHostRule(rules, host)
+		rule, matched := settings.EvaluateHostRule(rules, hosttest.Host(host))
 		if matched != want.matched || (matched && rule.Effect != want.effect) {
 			t.Fatalf("host %q: got (%q, %v) want (%q, %v)", host, rule.Effect, matched, want.effect, want.matched)
 		}
@@ -41,14 +42,14 @@ func TestEvaluateHostRuleDenyWinsWithinList(t *testing.T) {
 		"deny first": {deny, ask},
 		"ask first":  {ask, deny},
 	} {
-		rule, ok := settings.EvaluateHostRule(rules, "api.example.com")
+		rule, ok := settings.EvaluateHostRule(rules, hosttest.Host("api.example.com"))
 		if !ok || rule.Effect != settings.ApprovalEffectDeny || rule.Pattern != "*.example.com" {
 			t.Fatalf("%s: host rule = %#v matched=%v", name, rule, ok)
 		}
 	}
 	// Among asks the most specific pattern is cited.
 	broad := settings.ApprovalRule{Category: settings.ApprovalCategoryHost, Pattern: "*.example.com", Effect: settings.ApprovalEffectAsk}
-	rule, ok := settings.EvaluateHostRule([]settings.ApprovalRule{ask, broad}, "api.example.com")
+	rule, ok := settings.EvaluateHostRule([]settings.ApprovalRule{ask, broad}, hosttest.Host("api.example.com"))
 	if !ok || rule.Pattern != "api.example.com" {
 		t.Fatalf("ask citation = %#v matched=%v", rule, ok)
 	}
@@ -63,7 +64,7 @@ func TestEvaluateHostAndWriteRootLayersAreAdditive(t *testing.T) {
 			Category: settings.ApprovalCategoryHost, Pattern: "api.example.com", Effect: settings.ApprovalEffectAsk,
 		}},
 	}
-	if rule, ok := settings.EvaluateHostRuleLayers(hostLayers, "api.example.com"); !ok || rule.Effect != settings.ApprovalEffectDeny {
+	if rule, ok := settings.EvaluateHostRuleLayers(hostLayers, hosttest.Host("api.example.com")); !ok || rule.Effect != settings.ApprovalEffectDeny {
 		t.Fatalf("host rule = %#v matched=%v", rule, ok)
 	}
 
@@ -84,7 +85,7 @@ func TestEvaluateHostAndWriteRootLayersAreAdditive(t *testing.T) {
 func TestEvaluateHostRulePreservesAuthoredPattern(t *testing.T) {
 	rule, ok := settings.EvaluateHostRule([]settings.ApprovalRule{{
 		Category: settings.ApprovalCategoryHost, Pattern: "*.example.com", Effect: settings.ApprovalEffectAsk,
-	}}, "api.example.com")
+	}}, hosttest.Host("api.example.com"))
 	if !ok || rule.Pattern != "*.example.com" {
 		t.Fatalf("matched rule = %+v/%v", rule, ok)
 	}

@@ -152,6 +152,9 @@ export const APPROVALS_SETTINGS_COPY = {
   rejectedHeading: "Not applied in this project",
   rejectedHint:
     "This project's approvals.yaml has parts we could not apply. A project can only add asks, so a file or approval level we cannot read applies as Strict with approvals on. Fix the file to change this project's approvals here.",
+  deviceRejectedHeading: "Not applied on this device",
+  deviceRejectedHint:
+    "Your approvals.yaml has a rule that names no host, so it blocks and asks about nothing. Correct it in the file, then restart.",
   rejectedEntryLabel: (entry: string | undefined) => entry ?? "The whole file",
   rejectedReason: (code: ApprovalOverlayRejectedRow["code"]): string =>
     Object.hasOwn(APPROVAL_OVERLAY_REJECT_REASON, code)

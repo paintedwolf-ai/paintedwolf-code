@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/hostscope"
+	"github.com/lycaon/lycaon/internal/testutil/hosttest"
 )
 
 // An approval decision records the host grant pattern from its arguments,
@@ -22,9 +23,9 @@ func TestApprovalRecordHostPatternFollowsArguments(t *testing.T) {
 				in := approvalRecordFromWire(authzledger.ApprovalDecisionRecord{SessionID: "s1", Tool: tool, Args: args, Outcome: authzledger.OutcomeAllowed})
 				want := ""
 				if tool == "network" && host != "" {
-					want = hostscope.Pattern(host)
+					want = hostscope.SitePattern(hosttest.Host(host))
 					if transport.Opaque() {
-						want = hostscope.TunnelPattern(host, 8443)
+						want = hostscope.TunnelPattern(hosttest.Host(host), 8443)
 					}
 				}
 				if got := BuildEventDetail(in.Detail).HostPattern; got != want {

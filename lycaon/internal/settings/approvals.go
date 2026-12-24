@@ -608,7 +608,8 @@ func (s *ApprovalStore) GlobalGrants() []ApprovalGrant {
 		cloned := cloneSecretPermissionGrant(grant)
 		cloned.ExpiresAt = copySocketExpiry(grant.ExpiresAt)
 		adapter, mode := socketref.Platform(), cloned.Binding.Mode()
-		cloned.Unavailable = cloned.Category == ApprovalCategorySocketPath && (s.closed || mode == socketref.NoRealization || mode != adapter.Command && mode != adapter.Native)
+		cloned.Unavailable = cloned.Category == ApprovalCategorySocketPath && (s.closed || mode == socketref.NoRealization || mode != adapter.Command && mode != adapter.Native) ||
+			cloned.Category == ApprovalCategoryHost && !hitl.HostSubjectFromPattern(cloned.Pattern).Valid()
 		if cloned.Category == ApprovalCategorySocketPath && cloned.Binding.Mode() == socketref.RetainedObject {
 			owner, live := s.socketLeases[cloned.ID]
 			g := confine.SocketGrant{ApprovedPath: cloned.ApprovedPath, ResolvedPath: cloned.ResolvedPath, Binding: cloned.Binding}
@@ -890,7 +891,15 @@ var allowedEffects = map[ApprovalEffect]bool{
 // ValidatePolicyRules validates client-authored deny/ask policy without treating
 // malformed authority as an internal persistence failure.
 func ValidatePolicyRules(rules []ApprovalRule) error {
-	return validateApprovalConfig(ApprovalConfig{Rules: rules})
+	if err := validateApprovalConfig(ApprovalConfig{Rules: rules}); err != nil {
+		return err
+	}
+	for _, rule := range rules {
+		if err := hostPatternError(rule); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func validateApprovalConfig(cfg ApprovalConfig) error {

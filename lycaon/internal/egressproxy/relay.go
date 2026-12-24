@@ -7,6 +7,8 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/connio"
 )
 
 const relayIdleTimeout = 5 * time.Minute
@@ -17,10 +19,7 @@ type activityConn struct {
 }
 
 func (c activityConn) CloseWrite() error {
-	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
-		return cw.CloseWrite()
-	}
-	return nil
+	return connio.CloseWrite(c.Conn)
 }
 
 func (c activityConn) Read(p []byte) (int, error) {
@@ -47,19 +46,14 @@ type tunnelConn struct {
 	reader io.Reader
 }
 
-// newTunnelConn takes only the bytes already in buffered. Reading on through it
-// would cancel the request, and the tunnel with it, when the client ends its input.
 func newTunnelConn(conn net.Conn, buffered *bufio.Reader) tunnelConn {
-	return tunnelConn{Conn: conn, reader: io.MultiReader(io.LimitReader(buffered, int64(buffered.Buffered())), conn)}
+	return tunnelConn{Conn: conn, reader: connio.EarlyReader(conn, buffered)}
 }
 
 func (c tunnelConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
 
 func (c tunnelConn) CloseWrite() error {
-	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
-		return cw.CloseWrite()
-	}
-	return nil
+	return connio.CloseWrite(c.Conn)
 }
 
 func relayHalfClose(ctx context.Context, a, b net.Conn) {
@@ -80,9 +74,7 @@ func relayHalfClose(ctx context.Context, a, b net.Conn) {
 	copyConn := func(dst, src net.Conn) {
 		defer wg.Done()
 		_, _ = io.Copy(dst, src)
-		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
-			_ = cw.CloseWrite()
-		}
+		_ = connio.CloseWrite(dst)
 	}
 	wg.Add(2)
 	go copyConn(bActive, aActive)

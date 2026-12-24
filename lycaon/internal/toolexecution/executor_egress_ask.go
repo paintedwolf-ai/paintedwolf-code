@@ -34,22 +34,22 @@ type egressAskSubject struct {
 func destinationFact(cmd confine.EgressCommand, ep egressproxy.Endpoint, configured, registry string) *gate.Endpoint {
 	tunnelled, _ := egressTunnelTransport(ep.Transport)
 	return &gate.Endpoint{
-		Host:           ep.Host,
+		Host:           ep.Host.String(),
 		Port:           ep.Port,
 		Transport:      string(ep.Transport),
-		Configured:     cmd.DeclaresHost(ep.Host) || configured != "",
-		Declared:       cmd.DeclaresHost(ep.Host),
+		Configured:     cmd.DeclaresHost(ep.Host.String()) || configured != "",
+		Declared:       cmd.DeclaresHost(ep.Host.String()),
 		ConfiguredBy:   configured,
 		PublicRegistry: registry,
 		Opaque:         tunnelled,
-		Retrieval:      confine.RetrievalDial(cmd, ep.Host),
-		DisplayedLink:  confine.DisplayedLinkDial(cmd, ep.Host),
+		Retrieval:      confine.RetrievalDial(cmd, ep.Host.String()),
+		DisplayedLink:  confine.DisplayedLinkDial(cmd, ep.Host.String()),
 	}
 }
 
 // endpointAskSubject builds the ask for one observed endpoint.
 func endpointAskSubject(cmd confine.EgressCommand, ep egressproxy.Endpoint) egressAskSubject {
-	host := ep.Host
+	host := ep.Host.String()
 	s := egressAskSubject{
 		Args:      map[string]any{"host": host, "transport": string(ep.Transport)},
 		Title:     "Allow network: " + host,
@@ -152,11 +152,11 @@ func (s egressAskSubject) withDetection(
 		title = detection.RuleID
 	}
 	if ep.Transport == egressproxy.TransportSocksTCP {
-		s.Explanation.What = fmt.Sprintf("Connect to %s on port %d — matches detection %q", ep.Host, ep.Port, title)
+		s.Explanation.What = fmt.Sprintf("Connect to %s on port %d — matches detection %q", ep.Host.String(), ep.Port, title)
 	} else {
-		s.Explanation.What = "Connect to " + ep.Host + " — matches detection \"" + title + "\""
+		s.Explanation.What = "Connect to " + ep.Host.String() + " — matches detection \"" + title + "\""
 	}
-	fields := []string{cmd.SessionID, cmd.ProjectDir, cmd.ToolCallID, cmd.Image, cmd.CommandLine, ep.Host}
+	fields := []string{cmd.SessionID, cmd.ProjectDir, cmd.ToolCallID, cmd.Image, cmd.CommandLine, ep.Host.String()}
 	if ep.Transport == egressproxy.TransportSocksTCP {
 		fields = append(fields, strconv.Itoa(int(ep.Port)), string(ep.Transport))
 	}
@@ -174,7 +174,7 @@ func egressAskFor(
 	ep egressproxy.Endpoint,
 	detection *confine.EgressDetectionCitation,
 ) egressAskSubject {
-	if len(cmd.DeclaredHosts) > 0 && cmd.DeclaresHost(ep.Host) {
+	if len(cmd.DeclaredHosts) > 0 && cmd.DeclaresHost(ep.Host.String()) {
 		return declaredSetAskSubject(cmd).withDetection(cmd, ep, detection)
 	}
 	return endpointAskSubject(cmd, ep).withDetection(cmd, ep, detection)

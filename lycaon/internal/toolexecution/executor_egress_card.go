@@ -26,7 +26,7 @@ type egressRaise struct {
 // settleEgressDecision records the outcome of one endpoint's card.
 func (e *Network) settleEgressDecision(ctx context.Context, raise egressRaise, allowed bool, final *hitl.CheckpointResponse) {
 	if allowed {
-		e.recordHostVisit(ctx, raise.facts.RetrievalCovers(), raise.action.ChatSession(), raise.ep.Host)
+		e.recordHostVisit(ctx, raise.facts.RetrievalCovers(), raise.action.ChatSession(), raise.ep.Host.String())
 		return
 	}
 	e.Rejections.rememberCapabilityDenial(raise.cmd.SessionID, raise.cmd.ToolCallID, raise.cmd.EffectActionID(), final)
@@ -104,7 +104,7 @@ func (e *Network) egressToolApprovalRaise(raise egressRaise) toolApprovalRaise {
 		SkipGrantOfferAutofill: true,
 		// The ledger records the attempted endpoint, even when the card covers a declared set.
 		DetectionEndpoints: []authzledger.CapabilityEndpoint{{
-			Host: raise.ep.Host, Port: raise.ep.Port, Transport: string(raise.ep.Transport), Allowed: true, Attempts: 1,
+			Host: raise.ep.Host.String(), Port: raise.ep.Port, Transport: string(raise.ep.Transport), Allowed: true, Attempts: 1,
 		}},
 		CoalesceKey: raise.subject.ApprovalKey,
 	}

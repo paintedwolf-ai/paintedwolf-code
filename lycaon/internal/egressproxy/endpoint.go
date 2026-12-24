@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"golang.org/x/net/idna"
+	"github.com/lycaon/lycaon/internal/hostscope"
 )
 
 // Transport identifies which broker front door observed a destination.
@@ -53,7 +53,7 @@ type Endpoint struct {
 	// request, so its receipt must not read as though it did.
 	Inherited     bool
 	Transport     Transport
-	Host          string // normalized, no brackets for IPv6
+	Host          hostscope.Host
 	Port          uint16
 	RequestMethod string // plain HTTP only; empty for CONNECT and SOCKS
 	RequestPath   string // escaped path without query; plain HTTP only
@@ -111,13 +111,13 @@ func ParseTCPEndpoint(host string, port uint16) (Endpoint, error) {
 	if len(host) == 0 || len(host) > maxSocksDomainLen {
 		return Endpoint{}, fmt.Errorf("invalid host length")
 	}
-	normalized, err := normalizeHost(host)
+	parsed, err := hostscope.ParseHost(host)
 	if err != nil {
 		return Endpoint{}, err
 	}
 	return Endpoint{
 		Transport: TransportSocksTCP,
-		Host:      normalized,
+		Host:      parsed,
 		Port:      port,
 	}, nil
 }
@@ -125,14 +125,14 @@ func ParseTCPEndpoint(host string, port uint16) (Endpoint, error) {
 // String returns a stable debug form without secrets.
 func (e Endpoint) String() string {
 	if e.Port == 0 {
-		return string(e.Transport) + "://" + e.Host
+		return string(e.Transport) + "://" + e.Host.String()
 	}
-	return string(e.Transport) + "://" + net.JoinHostPort(e.Host, strconv.Itoa(int(e.Port)))
+	return string(e.Transport) + "://" + net.JoinHostPort(e.Host.String(), strconv.Itoa(int(e.Port)))
 }
 
 // DialAddr returns host:port for net.Dial.
 func (e Endpoint) DialAddr() string {
-	return net.JoinHostPort(e.Host, strconv.Itoa(int(e.Port)))
+	return net.JoinHostPort(e.Host.DialName(), strconv.Itoa(int(e.Port)))
 }
 
 func normalizeHostPort(hostport string, defaultPort uint16) (Endpoint, error) {
@@ -160,79 +160,14 @@ func normalizeHostPort(hostport string, defaultPort uint16) (Endpoint, error) {
 		}
 		host = hostport
 	}
-	host, err := normalizeHost(host)
+	parsed, err := hostscope.ParseHost(host)
 	if err != nil {
 		return Endpoint{}, err
 	}
 	if port == 0 {
 		return Endpoint{}, fmt.Errorf("zero port")
 	}
-	return Endpoint{Host: host, Port: port}, nil
-}
-
-// normalizeHost is the one spelling of a host that rules and decisions see,
-// whichever entrance it arrived through.
-func normalizeHost(host string) (string, error) {
-	host = strings.TrimSpace(host)
-	if host == "" {
-		return "", fmt.Errorf("empty host")
-	}
-	if strings.ContainsAny(host, "\x00\r\n\t") || !utf8.ValidString(host) {
-		return "", fmt.Errorf("invalid host")
-	}
-	if strings.HasPrefix(host, "[") || strings.HasSuffix(host, "]") {
-		if !strings.HasPrefix(host, "[") || !strings.HasSuffix(host, "]") {
-			return "", fmt.Errorf("invalid host")
-		}
-		inner := strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
-		addr, err := netip.ParseAddr(inner)
-		if err != nil || !addr.Is6() || addr.Zone() != "" {
-			return "", fmt.Errorf("invalid host")
-		}
-		// An IPv4-mapped address is the IPv4 host, for rules and decisions alike.
-		return addr.Unmap().String(), nil
-	}
-	if addr, err := netip.ParseAddr(host); err == nil {
-		// A zone names an interface on this host, never a destination.
-		if addr.Zone() != "" {
-			return "", fmt.Errorf("invalid host")
-		}
-		return addr.Unmap().String(), nil
-	}
-	host = strings.TrimSuffix(host, ".")
-	if host == "" {
-		return "", fmt.Errorf("empty host")
-	}
-	ascii, err := idna.Lookup.ToASCII(host)
-	if err != nil {
-		return "", fmt.Errorf("invalid host")
-	}
-	ascii = strings.ToLower(ascii)
-	// Re-validate the normalized ASCII form: golang.org/x/net/idna checks the
-	// bidi rule against pre-mapped runes during ToASCII, so a non-RTL rune that
-	// maps to an RTL rune (such as U+2135 ALEF SYMBOL -> U+05D0) can produce a
-	// punycode label that idna.Lookup.ToASCII rejects when parsed again.
-	if roundTrip, err := idna.Lookup.ToASCII(ascii); err != nil || roundTrip != ascii {
-		return "", fmt.Errorf("invalid host")
-	}
-	if !dnsName(ascii) || strings.Contains(ascii, "/") {
-		return "", fmt.Errorf("invalid host")
-	}
-	return ascii, nil
-}
-
-// dnsName holds DNS's own limits: 1 to 63 bytes a label, 253 in all. One
-// trailing dot, which roots a name, is removed before this check.
-func dnsName(ascii string) bool {
-	if ascii == "" || len(ascii) > 253 {
-		return false
-	}
-	for _, label := range strings.Split(ascii, ".") {
-		if label == "" || len(label) > 63 {
-			return false
-		}
-	}
-	return true
+	return Endpoint{Host: parsed, Port: port}, nil
 }
 
 func parsePort(raw string) (uint16, error) {
@@ -247,28 +182,28 @@ func parsePort(raw string) (uint16, error) {
 	return uint16(n), nil
 }
 
-func parseSocksAddress(atyp byte, addr []byte) (string, error) {
+func parseSocksAddress(atyp byte, addr []byte) (hostscope.Host, error) {
 	switch atyp {
 	case 0x01:
 		if len(addr) != 4 {
-			return "", fmt.Errorf("invalid ipv4 address")
+			return hostscope.Host{}, fmt.Errorf("invalid ipv4 address")
 		}
-		return normalizeHost(netip.AddrFrom4([4]byte(addr)).String())
+		return hostscope.ParseHost(netip.AddrFrom4([4]byte(addr)).String())
 	case 0x04:
 		if len(addr) != 16 {
-			return "", fmt.Errorf("invalid ipv6 address")
+			return hostscope.Host{}, fmt.Errorf("invalid ipv6 address")
 		}
-		return normalizeHost(netip.AddrFrom16([16]byte(addr)).String())
+		return hostscope.ParseHost(netip.AddrFrom16([16]byte(addr)).String())
 	case 0x03:
 		if len(addr) == 0 || len(addr) > 255 {
-			return "", fmt.Errorf("invalid domain length")
+			return hostscope.Host{}, fmt.Errorf("invalid domain length")
 		}
 		domain := string(addr)
 		if !utf8.ValidString(domain) || strings.ContainsAny(domain, "\x00\r\n\t") {
-			return "", fmt.Errorf("invalid domain")
+			return hostscope.Host{}, fmt.Errorf("invalid domain")
 		}
-		return normalizeHost(domain)
+		return hostscope.ParseHost(domain)
 	default:
-		return "", fmt.Errorf("unsupported address type")
+		return hostscope.Host{}, fmt.Errorf("unsupported address type")
 	}
 }

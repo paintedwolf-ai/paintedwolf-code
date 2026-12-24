@@ -125,7 +125,7 @@ func httpConditionOutcome(ctx context.Context, lease awaitstore.Lease, condition
 	requestCtx := egressgate.WithAttribution(ctx, cmd)
 	response, err := outboundhttp.Do(requestCtx, outboundhttp.Request{
 		Class: egressclass.AgentHTTPRequest, Method: condition.Method, URL: condition.URL,
-		Timeout: 2 * time.Second, Redirects: outboundhttp.RedirectNone, DiscardBody: true,
+		Timeout: outboundhttp.Within(2 * time.Second), Redirects: outboundhttp.RedirectNone, DiscardBody: true,
 		AllowAddress: loopbackAddressPolicy(lease.LoopbackPorts),
 		BeforeHop: func(hopCtx context.Context, hopURL *url.URL) error {
 			return egressgate.AwaitHTTPRequest(hopCtx, hopURL, condition.Method)

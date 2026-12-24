@@ -38,7 +38,7 @@ func recordGate(t *testing.T, allow bool) *gateRecorder {
 		rec.mu.Lock()
 		defer rec.mu.Unlock()
 		rec.dials = append(rec.dials, cmd)
-		rec.hosts = append(rec.hosts, ep.Host)
+		rec.hosts = append(rec.hosts, ep.Host.String())
 		rec.ports = append(rec.ports, ep.Port)
 		return rec.allow
 	})

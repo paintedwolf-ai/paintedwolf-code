@@ -419,7 +419,7 @@ func (b *egressBrokerT) forgetVerdictsLocked(scope string) {
 }
 
 func (b *egressBrokerT) observeEndpoint(token string, ep egressproxy.Endpoint, allowed bool) {
-	host := ep.Host
+	host := ep.Host.String()
 	if token == "" || host == "" {
 		return
 	}
@@ -464,7 +464,7 @@ func (b *egressBrokerT) observeEndpoint(token string, ep egressproxy.Endpoint, a
 }
 
 func sameEgressEndpoint(observed EgressHost, ep egressproxy.Endpoint) bool {
-	return observed.Host == ep.Host && observed.Port == ep.Port && observed.Transport == string(ep.Transport) &&
+	return observed.Host == ep.Host.String() && observed.Port == ep.Port && observed.Transport == string(ep.Transport) &&
 		observed.RequestMethod == ep.RequestMethod && observed.RequestPath == ep.RequestPath &&
 		observed.Inherited == ep.Inherited
 }
@@ -474,7 +474,7 @@ const maxEgressEndpointsPerCommand = 64
 
 // reportDialOutcome records the upstream connection result.
 func (b *egressBrokerT) reportDialOutcome(token string, ep egressproxy.Endpoint, dialErr error) {
-	if token == "" || ep.Host == "" {
+	if token == "" || ep.Host.IsZero() {
 		return
 	}
 	var connectedCmd EgressCommand
@@ -508,7 +508,7 @@ func (b *egressBrokerT) reportDialOutcome(token string, ep egressproxy.Endpoint,
 }
 
 func (b *egressBrokerT) reportHTTPOutcome(token string, ep egressproxy.Endpoint, statusCode int, requestErr error) {
-	if token == "" || ep.Host == "" {
+	if token == "" || ep.Host.IsZero() {
 		return
 	}
 	b.mu.Lock()
@@ -597,7 +597,7 @@ func DecideAttributedHTTPRequest(ctx context.Context, cmd EgressCommand, host, m
 // DecideAttributedEndpoint gates one transport endpoint for an action. A
 // confined launch of the same action dialing that endpoint reuses the verdict.
 func DecideAttributedEndpoint(ctx context.Context, cmd EgressCommand, ep egressproxy.Endpoint) bool {
-	if strings.TrimSpace(ep.Host) == "" || strings.TrimSpace(cmd.SessionID) == "" {
+	if ep.Host.IsZero() || strings.TrimSpace(cmd.SessionID) == "" {
 		return true
 	}
 	return egressBroker.decideAttributedEndpoint(ctx, cmd, ep)
@@ -657,7 +657,7 @@ func (b *egressBrokerT) ruleOrPosture(ctx context.Context, cmd EgressCommand, ep
 	if eval := currentRuleEval(); eval != nil {
 		matched := eval(ctx, cmd, ep.Host)
 		matchedRule := &EgressUserRule{
-			Category: "host", Pattern: matched.Pattern, Subject: ep.Host,
+			Category: "host", Pattern: matched.Pattern, Subject: ep.Host.String(),
 			UnitID: matched.UnitID, PackID: matched.PackID, Scope: matched.Scope,
 		}
 		switch matched.Effect {
@@ -669,7 +669,7 @@ func (b *egressBrokerT) ruleOrPosture(ctx context.Context, cmd EgressCommand, ep
 	}
 	// Package execution denies undeclared destinations.
 	if cmd.ReducedPackageExecution {
-		if cmd.DeclaresHost(ep.Host) {
+		if cmd.DeclaresHost(ep.Host.String()) {
 			return true, true, "", nil, nil
 		}
 		return false, true, "package_destination_undeclared", nil, nil
@@ -692,7 +692,7 @@ func (b *egressBrokerT) ruleOrPosture(ctx context.Context, cmd EgressCommand, ep
 	}
 	// Below Strict the gate leaves a retrieval capability's dial to its own
 	// contract, so without a rule asking it is decided here as there.
-	if rule == nil && RetrievalDial(cmd, ep.Host) && EffectivePosture(cmd) != PostureAsk {
+	if rule == nil && RetrievalDial(cmd, ep.Host.String()) && EffectivePosture(cmd) != PostureAsk {
 		return true, true, "", nil, nil
 	}
 	return false, false, "", rule, nil
@@ -754,13 +754,13 @@ func (b *egressBrokerT) askOrCache(ctx context.Context, cmd EgressCommand, attri
 }
 
 func egressVerdictKey(cmd EgressCommand, actionID string, ep egressproxy.Endpoint, detection *EgressDetectionCitation) string {
-	host := ep.Host
+	host := ep.Host.String()
 	actionID = strings.TrimSpace(actionID)
 	if actionID == "" {
 		return ""
 	}
 	// One declared-set verdict releases its sibling endpoints.
-	if cmd.DeclaresHost(ep.Host) && len(cmd.DeclaredHosts) > 0 {
+	if cmd.DeclaresHost(ep.Host.String()) && len(cmd.DeclaredHosts) > 0 {
 		digest, count := DeclaredHostsDigest(cmd.DeclaredHosts)
 		if digest == "" {
 			return ""

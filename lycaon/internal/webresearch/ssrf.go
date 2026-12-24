@@ -72,7 +72,7 @@ func (crawler *Crawler) guardedGetWithHopPolicy(
 			Method:     http.MethodGet,
 			URL:        current.String(),
 			HopHeaders: hopHeaders,
-			Timeout:    remaining,
+			Timeout:    outboundhttp.Within(remaining),
 			// Callers read a prefix, as a streamed body once let them stop.
 			MaxBodyBytes: limit,
 			TruncateBody: true,
@@ -117,8 +117,9 @@ func (crawler *Crawler) guardedGetWithHopPolicy(
 }
 
 // fetchTimeout bounds the I/O of a fetch, redirects included, by the caller's
-// remaining deadline when the fetch starts, never above the default. The door waits for approval
-// outside the caller's deadline, so the deadline is read before any wait.
+// remaining deadline when the fetch starts, never above the default. The door
+// waits for approval outside the caller's deadline, so the deadline is read
+// before any wait.
 func fetchTimeout(ctx context.Context) time.Duration {
 	if deadline, ok := ctx.Deadline(); ok {
 		return min(time.Until(deadline), defaultFetchTimeout)

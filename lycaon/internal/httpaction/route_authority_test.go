@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/hostscope"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testsetup/dns"
@@ -64,7 +65,8 @@ func TestExplicitRouteDenialPrecedesConnectionAndAllowsRecovery(t *testing.T) {
 				return []netip.Addr{endpoint.Addr()}
 			})
 			denied := true
-			t.Cleanup(confine.SetEgressRuleEvaluator(func(_ context.Context, _ confine.EgressCommand, host string) confine.EgressRuleResult {
+			t.Cleanup(confine.SetEgressRuleEvaluator(func(_ context.Context, _ confine.EgressCommand, dest hostscope.Host) confine.EgressRuleResult {
+				host := dest.String()
 				if host == "unused.example.com" || host == routeHost && denied {
 					return confine.EgressRuleResult{Effect: confine.EgressRuleDeny, Pattern: host}
 				}
@@ -205,10 +207,10 @@ func TestExplicitRouteAskPostureRequiresSelectedRouteAndPreservesOrdinaryDNS(t *
 				mu.Lock()
 				observed = append(observed, ep.DialAddr())
 				mu.Unlock()
-				if ep.Host == "nominal.example.com" && ep.Port == 80 {
+				if ep.Host.String() == "nominal.example.com" && ep.Port == 80 {
 					return true
 				}
-				if !allowRoute && ep.Host == tcCase.deniedHost && ep.Port == routePort {
+				if !allowRoute && ep.Host.String() == tcCase.deniedHost && ep.Port == routePort {
 					return false
 				}
 				return true
@@ -341,8 +343,8 @@ func newRedirectRouteFixture(t *testing.T) *redirectRouteFixture {
 	confine.SetEgressResolver(func(ctx context.Context, _ confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
 		f.mu.Lock()
 		f.observed = append(f.observed, fmt.Sprintf("%s %s", ep.RequestMethod, ep.DialAddr()))
-		shouldCancel := f.cancelOnTarget && ep.Host == "redirected.example.com"
-		allow := ep.Host == "nominal.example.com" || f.allowTarget
+		shouldCancel := f.cancelOnTarget && ep.Host.String() == "redirected.example.com"
+		allow := ep.Host.String() == "nominal.example.com" || f.allowTarget
 		f.mu.Unlock()
 		if shouldCancel && f.cancelFunc != nil {
 			f.cancelFunc()
@@ -483,7 +485,7 @@ func (f *redirectRouteFixture) approveHop1AfterCancellationAndDenial(t *testing.
 func (f *redirectRouteFixture) hostHeaderAcrossRedirects(t *testing.T, tc *tools.ToolContext, opts ExchangeOptions) {
 	allowRedirected := false
 	confine.SetEgressResolver(func(_ context.Context, _ confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
-		if ep.Host == "redirected.example.com" || ep.Host == "route2.example.com" {
+		if ep.Host.String() == "redirected.example.com" || ep.Host.String() == "route2.example.com" {
 			return allowRedirected
 		}
 		return true

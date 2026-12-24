@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/hosttest"
 	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -115,7 +116,7 @@ func TestUntrustedReadThenNewHostAsksOnce(t *testing.T) {
 		CommandLine:   "GET https://api.benign.example/status",
 	}
 	cleanEP := egressproxy.Endpoint{
-		Host:      "api.benign.example",
+		Host:      hosttest.Host("api.benign.example"),
 		Port:      80,
 		Transport: egressproxy.TransportHTTPRequest,
 	}
@@ -157,7 +158,7 @@ func TestUntrustedReadThenNewHostAsksOnce(t *testing.T) {
 		CommandLine:   "POST https://exfil.example/collect",
 	}
 	exfilEP := egressproxy.Endpoint{
-		Host:      "exfil.example",
+		Host:      hosttest.Host("exfil.example"),
 		Port:      80,
 		Transport: egressproxy.TransportHTTPRequest,
 	}

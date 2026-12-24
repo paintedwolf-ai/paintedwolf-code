@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/net/proxy"
 
+	"github.com/lycaon/lycaon/internal/connio"
 	"github.com/lycaon/lycaon/internal/githelper"
 )
 
@@ -81,9 +82,7 @@ func relayClientStdio(ctx context.Context, conn net.Conn, in io.Reader, out io.W
 	errCh := make(chan error, 2)
 	go func() {
 		_, err := io.Copy(touchWriter{w: conn, touch: touch}, in)
-		if cw, ok := conn.(interface{ CloseWrite() error }); ok {
-			_ = cw.CloseWrite()
-		}
+		_ = connio.CloseWrite(conn)
 		errCh <- err
 	}()
 	go func() {

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/testutil/hosttest"
 )
 
 // A decision the host takes for an action's endpoint is the decision its
@@ -22,8 +23,8 @@ func TestConfinedLaunchMeetsItsActionsEndpointDecision(t *testing.T) {
 		asked = append(asked, ep)
 		return true
 	}
-	tunnel := egressproxy.Endpoint{Transport: egressproxy.TransportHTTPConnect, Host: "git.test", Port: 443}
-	stream := egressproxy.Endpoint{Transport: egressproxy.TransportSocksTCP, Host: "git.test", Port: 22}
+	tunnel := egressproxy.Endpoint{Transport: egressproxy.TransportHTTPConnect, Host: hosttest.Host("git.test"), Port: 443}
+	stream := egressproxy.Endpoint{Transport: egressproxy.TransportSocksTCP, Host: hosttest.Host("git.test"), Port: 22}
 
 	if !b.decideAttributedEndpoint(context.Background(), cmd, tunnel) {
 		t.Fatal("host admission of the tunnel was refused")
@@ -57,7 +58,7 @@ func TestConfinedLaunchIgnoresOtherActionsDecisions(t *testing.T) {
 		asks++
 		return asks == 1
 	}
-	tunnel := egressproxy.Endpoint{Transport: egressproxy.TransportHTTPConnect, Host: "git.test", Port: 443}
+	tunnel := egressproxy.Endpoint{Transport: egressproxy.TransportHTTPConnect, Host: hosttest.Host("git.test"), Port: 443}
 	if !b.decideAttributedEndpoint(context.Background(), EgressCommand{SessionID: "s1", ActionID: "other"}, tunnel) {
 		t.Fatal("other action's admission was refused")
 	}

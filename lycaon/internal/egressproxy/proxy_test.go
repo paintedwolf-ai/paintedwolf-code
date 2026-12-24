@@ -54,8 +54,8 @@ func TestProxyAllowsAndDeniesByHost(t *testing.T) {
 
 	var asked []string
 	p := brokerWith(func(_ context.Context, _ string, endpoint egressproxy.Endpoint) bool {
-		asked = append(asked, endpoint.Host)
-		return endpoint.Host == "127.0.0.1"
+		asked = append(asked, endpoint.Host.String())
+		return endpoint.Host.String() == "127.0.0.1"
 	}, leasedPeer("cmd"))
 	addrs, err := p.Start(egressproxy.Options{DialEndpoint: dialLocalEndpoint})
 	testutil.FailErr(t, "start HTTP broker", err)

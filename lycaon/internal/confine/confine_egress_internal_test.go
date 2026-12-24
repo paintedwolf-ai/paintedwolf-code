@@ -16,7 +16,9 @@ import (
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/hostscope"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/hosttest"
 )
 
 func newTestBroker() *egressBrokerT {
@@ -74,7 +76,7 @@ func TestBrokerResolvesPerSessionAndCaches(t *testing.T) {
 	asks := 0
 	b.resolver = func(_ context.Context, _ EgressCommand, ep egressproxy.Endpoint, _ *EgressDetectionCitation) bool {
 		asks++
-		return ep.Host == "ok.test" // approve only ok.test
+		return ep.Host.String() == "ok.test" // approve only ok.test
 	}
 	if !decideHTTPConnect(b, context.Background(), "tok", "ok.test") {
 		t.Fatal("ok.test should be allowed after the resolver approves")
@@ -96,7 +98,8 @@ func TestBrokerRecordsEgressPerCommand(t *testing.T) {
 	b := newTestBroker()
 	b.tokens["tok"] = EgressCommand{SessionID: "s1"}
 	b.resolver = func(context.Context, EgressCommand, egressproxy.Endpoint, *EgressDetectionCitation) bool { return true }
-	defer SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, host string) EgressRuleResult {
+	defer SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, dest hostscope.Host) EgressRuleResult {
+		host := dest.String()
 		if host == "blocked.test" {
 			return EgressRuleResult{Effect: EgressRuleDeny, Pattern: "blocked.test"}
 		}
@@ -161,7 +164,7 @@ func TestActionLeaseBindsOnceAndDrainsOnClose(t *testing.T) {
 	}
 
 	egressBroker.observeEndpoint(c.LineageID, egressproxy.Endpoint{
-		Host: "registry.npmjs.org", Port: 443, Transport: egressproxy.TransportHTTPConnect,
+		Host: hosttest.Host("registry.npmjs.org"), Port: 443, Transport: egressproxy.TransportHTTPConnect,
 	}, true)
 	got := lease.Close(t.Context())
 	if len(got) != 1 || got[0].Host != "registry.npmjs.org" {
@@ -180,7 +183,7 @@ func TestEndpointObservationsAreBoundedAndStillAggregateKnownEndpoint(t *testing
 	b.tokens["tok"] = EgressCommand{SessionID: "s1"}
 	for i := range maxEgressEndpointsPerCommand + 1 {
 		b.observeEndpoint("tok", egressproxy.Endpoint{
-			Host:      fmt.Sprintf("host-%d.example", i),
+			Host:      hosttest.Host(fmt.Sprintf("host-%d.example", i)),
 			Port:      443,
 			Transport: egressproxy.TransportHTTPConnect,
 		}, true)
@@ -189,7 +192,7 @@ func TestEndpointObservationsAreBoundedAndStillAggregateKnownEndpoint(t *testing
 		t.Fatalf("observations=%d want %d", got, maxEgressEndpointsPerCommand)
 	}
 	b.observeEndpoint("tok", egressproxy.Endpoint{
-		Host:      "host-0.example",
+		Host:      hosttest.Host("host-0.example"),
 		Port:      443,
 		Transport: egressproxy.TransportHTTPConnect,
 	}, true)
@@ -201,8 +204,8 @@ func TestEndpointObservationsAreBoundedAndStillAggregateKnownEndpoint(t *testing
 func TestHTTPObservationsPreservePortTransportAndAttempts(t *testing.T) {
 	b := newTestBroker()
 	b.tokens["tok"] = EgressCommand{SessionID: "s1"}
-	request := egressproxy.Endpoint{Host: "api.example", Port: 8080, Transport: egressproxy.TransportHTTPRequest}
-	connect := egressproxy.Endpoint{Host: "api.example", Port: 443, Transport: egressproxy.TransportHTTPConnect}
+	request := egressproxy.Endpoint{Host: hosttest.Host("api.example"), Port: 8080, Transport: egressproxy.TransportHTTPRequest}
+	connect := egressproxy.Endpoint{Host: hosttest.Host("api.example"), Port: 443, Transport: egressproxy.TransportHTTPConnect}
 	b.observeEndpoint("tok", request, true)
 	b.observeEndpoint("tok", request, true)
 	b.observeEndpoint("tok", connect, false)
@@ -222,11 +225,11 @@ func TestHTTPObservationsKeepMethodAndPathDistinct(t *testing.T) {
 	b := newTestBroker()
 	b.tokens["tok"] = EgressCommand{SessionID: "s1"}
 	health := egressproxy.Endpoint{
-		Host: "api.example", Port: 80, Transport: egressproxy.TransportHTTPRequest,
+		Host: hosttest.Host("api.example"), Port: 80, Transport: egressproxy.TransportHTTPRequest,
 		RequestMethod: http.MethodGet, RequestPath: "/health",
 	}
 	deploy := egressproxy.Endpoint{
-		Host: "api.example", Port: 80, Transport: egressproxy.TransportHTTPRequest,
+		Host: hosttest.Host("api.example"), Port: 80, Transport: egressproxy.TransportHTTPRequest,
 		RequestMethod: http.MethodPost, RequestPath: "/deploy",
 	}
 	b.observeEndpoint("tok", health, true)
@@ -253,8 +256,8 @@ func TestDecideAttributedHostAsksAndCaches(t *testing.T) {
 	asks := 0
 	release := SetEgressResolver(func(_ context.Context, cmd EgressCommand, ep egressproxy.Endpoint, _ *EgressDetectionCitation) bool {
 		asks++
-		if cmd.SessionID != "web-sess" || ep.Host != "provider.test" {
-			t.Fatalf("unexpected ask %+v %s", cmd, ep.Host)
+		if cmd.SessionID != "web-sess" || ep.Host.String() != "provider.test" {
+			t.Fatalf("unexpected ask %+v %s", cmd, ep.Host.String())
 		}
 		return true
 	})
@@ -298,7 +301,8 @@ func TestBrokerRuleEvaluatorSeparatesDenyAndAsk(t *testing.T) {
 		cited = cmd.UserRule
 		return true
 	}
-	defer SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, host string) EgressRuleResult {
+	defer SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, dest hostscope.Host) EgressRuleResult {
+		host := dest.String()
 		switch host {
 		case "asked.test":
 			return EgressRuleResult{Effect: EgressRuleAsk, Pattern: "asked.test"}
@@ -361,7 +365,7 @@ func TestDetectionHoldsConnectUnderObserve(t *testing.T) {
 	var gotDet *EgressDetectionCitation
 	b.resolver = func(_ context.Context, _ EgressCommand, ep egressproxy.Endpoint, det *EgressDetectionCitation) bool {
 		gotDet = det
-		return ep.Host == "iam.amazonaws.com"
+		return ep.Host.String() == "iam.amazonaws.com"
 	}
 	if !decideHTTPConnect(b, context.Background(), "tok", "iam.amazonaws.com") {
 		t.Fatal("allow verdict should open CONNECT")
@@ -376,9 +380,9 @@ func TestDetectionHoldsConnectUnderObserve(t *testing.T) {
 func verdictKeyFixtures(t *testing.T, sessionID, actionID string) map[string]string {
 	t.Helper()
 	cmd := EgressCommand{SessionID: sessionID, ToolCallID: actionID}
-	ep := egressproxy.Endpoint{Transport: egressproxy.TransportHTTPConnect, Host: "api.example", Port: 443}
+	ep := egressproxy.Endpoint{Transport: egressproxy.TransportHTTPConnect, Host: hosttest.Host("api.example"), Port: 443}
 	declared := cmd
-	declared.DeclaredHosts = NormalizeDeclaredHosts([]string{ep.Host})
+	declared.DeclaredHosts = NormalizeDeclaredHosts([]string{ep.Host.String()})
 	keys := map[string]string{
 		"endpoint":  egressVerdictKey(cmd, actionID, ep, nil),
 		"declared":  egressVerdictKey(declared, actionID, ep, nil),
@@ -439,7 +443,8 @@ func TestDetectionCannotSoftenHostDeny(t *testing.T) {
 		ok: true, match: EgressDetectionCitation{PackID: "p", RuleID: "r", RuleTitle: "t", Level: "critical"},
 	})
 	t.Cleanup(func() { SetEgressDetectionSource(nil) })
-	SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, host string) EgressRuleResult {
+	SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, dest hostscope.Host) EgressRuleResult {
+		host := dest.String()
 		if host == "evil.example" {
 			return EgressRuleResult{Effect: EgressRuleDeny, Pattern: "evil.example"}
 		}
@@ -471,7 +476,8 @@ func TestHostAskPolicyCannotSkipDetectionHold(t *testing.T) {
 		ok: true, match: EgressDetectionCitation{PackID: "p", RuleID: "r", RuleTitle: "t", Level: "critical"},
 	})
 	t.Cleanup(func() { SetEgressDetectionSource(nil) })
-	SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, host string) EgressRuleResult {
+	SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, dest hostscope.Host) EgressRuleResult {
+		host := dest.String()
 		if host == "ok.example" {
 			return EgressRuleResult{Effect: EgressRuleAsk, Pattern: "ok.example"}
 		}
@@ -553,7 +559,7 @@ func TestCoalesceSameHostWaiters(t *testing.T) {
 	for {
 		b.mu.Lock()
 		key := egressVerdictKey(b.tokens["tok"], "tok", egressproxy.Endpoint{
-			Host: "shared.example", Transport: egressproxy.TransportHTTPConnect, Port: 443,
+			Host: hosttest.Host("shared.example"), Transport: egressproxy.TransportHTTPConnect, Port: 443,
 		}, nil)
 		_, parked := b.waiters[key]
 		b.mu.Unlock()
@@ -628,10 +634,10 @@ func TestHTTPRequestVerdictIsScopedToThePort(t *testing.T) {
 func TestEgressPolicyReleasePreservesReplacementDeny(t *testing.T) {
 	SetEgressPosture(PostureAsk)
 	t.Cleanup(func() { SetEgressPosture(PostureObserve) })
-	oldRelease := SetEgressRuleEvaluator(func(context.Context, EgressCommand, string) EgressRuleResult {
+	oldRelease := SetEgressRuleEvaluator(func(context.Context, EgressCommand, hostscope.Host) EgressRuleResult {
 		return EgressRuleResult{Effect: EgressRuleAsk, Pattern: "old-policy"}
 	})
-	currentRelease := SetEgressRuleEvaluator(func(context.Context, EgressCommand, string) EgressRuleResult {
+	currentRelease := SetEgressRuleEvaluator(func(context.Context, EgressCommand, hostscope.Host) EgressRuleResult {
 		return EgressRuleResult{Effect: EgressRuleDeny, Pattern: "current-policy"}
 	})
 	defer oldRelease()

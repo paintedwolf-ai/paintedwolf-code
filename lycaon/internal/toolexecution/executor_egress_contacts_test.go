@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/hosttest"
 )
 
 // fakeHostLedger answers SessionContacts from a fixed map and records every
@@ -166,7 +167,7 @@ func TestSessionHostLedgerSetterWiresTheLedger(t *testing.T) {
 // The gate hears a retrieval tool's dial as a source, a displayed link or
 // neither, by how the tool came by the address.
 func TestDestinationFactCarriesTheAddressOrigin(t *testing.T) {
-	ep := egressproxy.Endpoint{Host: "example.com", Port: 443, Transport: egressproxy.TransportHTTPRequest}
+	ep := egressproxy.Endpoint{Host: hosttest.Host("example.com"), Port: 443, Transport: egressproxy.TransportHTTPRequest}
 	authored := confine.EgressCommand{Image: ingestion.ToolFetchURL, Origin: confine.AddressAuthored}
 	for name, tc := range map[string]struct {
 		cmd                  confine.EgressCommand

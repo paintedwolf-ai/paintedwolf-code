@@ -169,7 +169,7 @@ func TestNetworkCommandsOverSmartHTTPAndEgressGate(t *testing.T) {
 	}
 
 	confine.SetEgressResolver(func(_ context.Context, _ confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
-		return ep.Host == "127.0.0.1" || ep.Host == "localhost"
+		return ep.Host.String() == "127.0.0.1" || ep.Host.String() == "localhost"
 	})
 
 	if push := h.exec("git", "push", "-u", "origin", "main"); push.err != nil || push.result.Status != 0 {
@@ -242,11 +242,11 @@ func TestNetworkCommandsAdmitEveryResolvedRemoteBeforeContact(t *testing.T) {
 	var asked []string
 	var admittedServer []egressproxy.Endpoint
 	confine.SetEgressResolver(func(_ context.Context, _ confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
-		asked = append(asked, ep.Host)
-		if ep.Host == "127.0.0.1" {
+		asked = append(asked, ep.Host.String())
+		if ep.Host.String() == "127.0.0.1" {
 			admittedServer = append(admittedServer, ep)
 		}
-		return ep.Host == "127.0.0.1"
+		return ep.Host.String() == "127.0.0.1"
 	})
 
 	push := h.exec("git", "push", "origin", "main")
@@ -428,7 +428,7 @@ func TestNetworkCommandsOverSSHRemotesAndEgressGate(t *testing.T) {
 	}
 
 	confine.SetEgressResolver(func(_ context.Context, _ confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
-		return ep.Host == "ssh.example.test" || ep.Host == "ssh-alt.example.test"
+		return ep.Host.String() == "ssh.example.test" || ep.Host.String() == "ssh-alt.example.test"
 	})
 
 	if push := h.exec("git", "push", "-u", "origin", "main"); push.err != nil || push.result.Status != 0 || push.result.EffectCertainty != toolcontract.EffectCompleted {

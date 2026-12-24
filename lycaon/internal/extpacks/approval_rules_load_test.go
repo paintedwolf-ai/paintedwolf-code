@@ -38,6 +38,17 @@ func TestLoadEffectiveApprovalRulesRejectsNonAdditiveAndLooseShapes(t *testing.T
 	}
 }
 
+// A host pattern that names no host is reported and leaves the other rules in force.
+func TestApprovalRuleThatNamesNoHostIsReportedBesideTheOthers(t *testing.T) {
+	rules, diags, err := LoadEffectiveApprovalRules(approvalRuleCatalog(map[string]string{
+		"approvals/rules/deny-host":  "category: host\npattern: blocked.example\neffect: deny\n",
+		"approvals/rules/unreadable": "category: host\npattern: 192.0.2.010\neffect: deny\n",
+	}))
+	if err != nil || len(rules) != 2 || len(diags) != 1 || diags[0].UnitID != "approvals/rules/unreadable" || diags[0].Code != DiagApprovalRuleInvalid {
+		t.Fatalf("rules=%#v diagnostics=%#v error=%v", rules, diags, err)
+	}
+}
+
 func approvalRuleCatalog(units map[string]string) *EffectiveCatalog {
 	loaded := make(map[string]UnitEffective, len(units))
 	for id, body := range units {

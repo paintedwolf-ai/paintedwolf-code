@@ -43,6 +43,7 @@ import (
 	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/hostscope"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -560,7 +561,8 @@ func TestWEATB08_A06_EgressAndDestinationValidation(t *testing.T) {
 		}
 
 		// Egress gate seam: host denied via confine egress rule evaluator -> WEB_SEARCH_HOST_DENIED.
-		confine.SetEgressRuleEvaluator(func(_ context.Context, _ confine.EgressCommand, host string) confine.EgressRuleResult {
+		confine.SetEgressRuleEvaluator(func(_ context.Context, _ confine.EgressCommand, dest hostscope.Host) confine.EgressRuleResult {
+			host := dest.String()
 			return confine.EgressRuleResult{Effect: confine.EgressRuleDeny, Pattern: host}
 		})
 		t.Cleanup(func() { confine.SetEgressRuleEvaluator(nil) })

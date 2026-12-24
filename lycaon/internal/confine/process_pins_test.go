@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/hosttest"
 )
 
 type pinPathFixture struct {
@@ -237,6 +238,6 @@ func TestLaunchInputAndHandoffValidationRefusals(t *testing.T) {
 	if id, ok := egressBroker.ownedLoopbackFor(t.Context(), "missing", netip.AddrPort{}); id != "" || ok {
 		t.Fatal("invalid endpoint resolved for owned loopback")
 	}
-	ep := egressproxy.Endpoint{Host: "127.0.0.1", Port: 8080}
+	ep := egressproxy.Endpoint{Host: hosttest.Host("127.0.0.1"), Port: 8080}
 	egressBroker.reportLoopbackOwnershipRefusal(t.Context(), "test-lineage-refusal", ep)
 }
