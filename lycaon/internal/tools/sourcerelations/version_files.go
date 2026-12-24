@@ -33,7 +33,7 @@ type AccessBoundary interface {
 	AssertReadScope(ctx context.Context, projectDir, relPath, profileID string) error
 }
 
-// VersionAuthority carries the positive SD04 authority required to materialize a
+// VersionAuthority carries the reach and read rules required to materialize a
 // version file. A zero/nil Reach or nil AssertReadScope fails closed and withholds bytes.
 type VersionAuthority struct {
 	Reach           *recordrelations.Reach
@@ -97,8 +97,7 @@ func (e *VersionNotRetainedError) ToolReject(tool string) *toolrejection.ToolRej
 // file on first use as a confined, regular, read-only file verified by digest.
 //
 // Authority rules (fail-closed):
-//   - Positive SD04 authority (non-nil auth.Reach) is REQUIRED; missing evaluator
-//     or failed profile resolution fails closed with COMMAND_RECORDS_NOT_AVAILABLE.
+//   - A nil auth.Reach or a failed profile resolution fails closed with COMMAND_RECORDS_NOT_AVAILABLE.
 //   - If Reach.CanReadObject(source_changes, true) denies or RootKind needs approval,
 //     returns COMMAND_RECORDS_NOT_AVAILABLE.
 //   - The root must be positively present in BOTH tctx.Source.Roots and

@@ -11,11 +11,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// TestF16DurablePassLifecycleAndWorkflowGateProofs exercises the real
+// TestDurablePassLifecycleAndWorkflowGateProofs exercises the real
 // FullPassStore persistence of frozen required roots, incarnations, and start
 // order across reopen/restart, and verifies project-wide proofs through the
 // real WorkflowObligation.VerifyPassProofs gate.
-func TestF16DurablePassLifecycleAndWorkflowGateProofs(t *testing.T) {
+func TestDurablePassLifecycleAndWorkflowGateProofs(t *testing.T) {
 	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "passes.db")
 	store := testdbfixture.OpenPath(t, dbPath)

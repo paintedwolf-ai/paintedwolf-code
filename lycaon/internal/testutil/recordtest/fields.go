@@ -39,7 +39,7 @@ func AccountFields(t testing.TB, results []reflect.Type, rows Rows, relations ..
 		if !ok || !compiled {
 			t.Fatalf("record relation %s is not in the catalog", name)
 		}
-		if entry.ResultUntypedUntil != "" || entry.Reader != "" {
+		if entry.Reader != "" {
 			t.Fatalf("record relation %s is marked as having no typed reader", name)
 		}
 		columns[name] = map[string]bool{}
