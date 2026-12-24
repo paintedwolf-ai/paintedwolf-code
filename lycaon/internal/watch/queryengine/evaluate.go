@@ -73,7 +73,7 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*De
 	}
 
 	if refusal := neverDue(snap); refusal != nil {
-		return nil, nil, refusal, nil
+		return nil, refusal, nil
 	}
 
 	sub.Position = snap.Position.Clone()
