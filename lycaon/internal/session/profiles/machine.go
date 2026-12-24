@@ -155,10 +155,11 @@ func (m *Service) ProjectApprovalPosture(ctx context.Context, sess *api.Session)
 }
 
 // DeniedRecordKinds returns the record kinds the approval rules withhold from
-// sess: every kind when the rules cannot be read, as the read itself does.
-func (m *Service) DeniedRecordKinds(ctx context.Context, sess *api.Session) map[recordrelations.Kind]bool {
+// sess. When the rules cannot be read it returns every kind, as the read
+// itself does, and false.
+func (m *Service) DeniedRecordKinds(ctx context.Context, sess *api.Session) (map[recordrelations.Kind]bool, bool) {
 	if m == nil || sess == nil || m.recordRules == nil {
-		return recordrelations.AllKinds()
+		return recordrelations.AllKinds(), false
 	}
 	var projectDir string
 	if m.workspace != nil {
@@ -169,9 +170,9 @@ func (m *Service) DeniedRecordKinds(ctx context.Context, sess *api.Session) map[
 	}
 	denied, _, err := m.recordRules(ctx, hitl.ActionScope{ProjectID: sess.ProjectID, ProjectDir: projectDir, SessionID: sess.ID})
 	if err != nil {
-		return recordrelations.AllKinds()
+		return recordrelations.AllKinds(), false
 	}
-	return denied
+	return denied, true
 }
 
 // CommandExternalHidden reports whether the explicit external selector is hidden.

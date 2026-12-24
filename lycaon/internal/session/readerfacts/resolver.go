@@ -72,7 +72,9 @@ type Observation struct {
 	PythonSource          toolcontract.PythonSource
 	CommandExternalHidden bool
 	DeniedRecordKinds     map[recordrelations.Kind]bool
+	RecordRulesUnreadable bool
 	RecordsDatabase       string
+	FolderDatabase        bool
 	SessionScratchDir     string
 	// AllowedAgents is the run's declared roster; nil uses the ambient roster.
 	AllowedAgents []string
@@ -112,7 +114,9 @@ func Derive(obs Observation) (prompts.HostFacts, error) {
 		PythonServices:        obs.PythonServices,
 		CommandExternalHidden: obs.CommandExternalHidden,
 		DeniedRecordKinds:     obs.DeniedRecordKinds,
+		RecordRulesUnreadable: obs.RecordRulesUnreadable,
 		RecordsDatabase:       obs.RecordsDatabase,
+		FolderDatabase:        obs.FolderDatabase,
 		SessionScratchDir:     strings.TrimSpace(obs.SessionScratchDir),
 	}
 	if !sess.IsWorkerChild() {
@@ -167,6 +171,8 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 		return Observation{}, fmt.Errorf("reader facts: workspace roots: %w", err)
 	}
 	branchRoot, onBranch := src.Workspaces.OnWorkerBranch(ctx, sess)
+	denied, rulesRead := src.Profiles.DeniedRecordKinds(ctx, sess)
+	databases := src.Workspace.DatabaseFrame(ctx, sess, "")
 	obs := Observation{
 		Session:               sess,
 		Catalog:               catalog,
@@ -179,8 +185,10 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 		WebSearch:             r.webSearch(),
 		ApprovalPosture:       src.Profiles.ProjectApprovalPosture(ctx, sess),
 		CommandExternalHidden: src.Profiles.CommandExternalHidden(),
-		DeniedRecordKinds:     src.Profiles.DeniedRecordKinds(ctx, sess),
-		RecordsDatabase:       src.Workspace.DatabaseFrame(ctx, sess, "").RecordsOperand(),
+		DeniedRecordKinds:     denied,
+		RecordRulesUnreadable: !rulesRead,
+		RecordsDatabase:       databases.RecordsOperand(),
+		FolderDatabase:        databases.ListsFolder(),
 		IsRepo:                isRepo,
 	}
 	if r.PythonServices != nil {

@@ -170,11 +170,12 @@ func (c *Catalog) profileReader(profileID string) (prompts.Reader, error) {
 		prof.CommandEffects = toolcontract.AllCommandEffects()
 	}
 	return prompts.NewReader(prompts.HostFacts{
-		Profiles:  []sandbox.ToolProfile{prof},
-		Schemas:   c.schemas,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
+		Profiles:       []sandbox.ToolProfile{prof},
+		Schemas:        c.schemas,
+		RootCount:      1,
+		FolderDatabase: true,
+		HasGit:         true,
+		WebSearch:      true,
 	}, prompts.TurnProjection{ProfileID: prof.ID, Offered: visible, Declared: true})
 }
 

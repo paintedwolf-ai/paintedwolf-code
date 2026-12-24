@@ -161,7 +161,7 @@ func ResolveCoordinatorTurnAuthority(ctx context.Context, spec CoordinatorTurnSp
 		ProjectRootCount: func(context.Context, *api.Session) int { return spec.RootCount },
 	})
 	host := prompts.HostFacts{
-		Catalog: eff, SessionMode: string(mode), Profiles: narrowed, Schemas: schemas, RootCount: spec.RootCount,
+		Catalog: eff, SessionMode: string(mode), Profiles: narrowed, Schemas: schemas, RootCount: spec.RootCount, FolderDatabase: spec.RootCount > 0,
 		HasGit: spec.HasGit, HasAnyGitRoot: spec.HasGit, WebSearch: spec.WebSearch,
 		SpawnAllowlist: spec.SpawnAllowlist, CommandExternalHidden: spec.CommandExternalHidden,
 		RecordsDatabase: recordsOperand,
@@ -259,7 +259,7 @@ func ResolveWorkerAuthorityForSession(
 		ProjectRootCount: func(context.Context, *api.Session) int { return rc },
 	})
 	host := prompts.HostFacts{
-		Catalog: eff, SessionMode: string(sessionMode), Profiles: narrowed, Schemas: schemas, RootCount: rc,
+		Catalog: eff, SessionMode: string(sessionMode), Profiles: narrowed, Schemas: schemas, RootCount: rc, FolderDatabase: rc > 0,
 		HasGit: hasGit, HasAnyGitRoot: hasGit, OnWorkerBranch: onWorkerBranch,
 		WebSearch: webSearch, CommandExternalHidden: externalHidden,
 		RecordsDatabase: recordsOperand,

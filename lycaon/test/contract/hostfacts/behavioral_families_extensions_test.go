@@ -14,11 +14,11 @@ import (
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
-// TestReaderAllSixFamiliesDomainAndShadowing exercises all 6 declared Reader
+// TestReaderFamiliesDomainAndShadowing exercises every declared Reader
 // families over valid and out-of-domain members, enforces occurrence shadowing
 // rejection in prompts.Vars, enforces role applicability, and verifies stock
 // versus extension template vocabulary diagnostics.
-func TestReaderAllSixFamiliesDomainAndShadowing(t *testing.T) {
+func TestReaderFamiliesDomainAndShadowing(t *testing.T) {
 	t.Parallel()
 	eff, err := extpacks.CatalogForConsumers()
 	contractcheck.FailErr(t, "load effective catalog", err)
