@@ -83,9 +83,11 @@ Databases live in the app's own data directory under `session-databases`, one fo
 |---|---|
 | Export | One table as an ordinary SQLite file that any SQLite client opens |
 | Import | A new table from an unaltered file that the same view of the chat exported; it never replaces a table |
-| Recovery | The tables of the last authorized destructive change as they were before it, replacing anything saved in them since |
+| Recovery | Every table whose saved rows the last authorized destructive change removed or replaced, as it was before it and under the name it had, replacing anything saved in it since. Other tables made since stay |
 | Clear in Settings | Deletes the saved investigations of every chat that is not running |
 | Delete the chat | Deletes its databases |
+
+A stopped engine can leave a half-finished change behind. SQLite's lock tells it from a change that is still being saved: a live writer means busy, and a leftover change is rolled back when the host next opens the database, even for a read.
 
 Export, import and recovery show what they will do first and apply only to the state that was shown.
 
@@ -96,6 +98,8 @@ A [backup](sql-persistence.md#backup-and-recovery) holds a consistent copy of ev
 ## Limits
 
 Size is bounded for each database, for all databases of a chat, and for an exported table; time, memory and output are bounded for each statement or call. A change that does not fit is rolled back, and changes committed before it in the same call remain.
+
+Each database has room for a limited number of source proposals. Decided proposals make room for new ones; one that a person can still decide does not. When none can make room, a new request stops and says that the review list is full.
 
 A read that cannot cover everything still returns the rows it proved, and says it is incomplete: `sqlite3` exits with status 3, and Python raises `sqlite3.PartialResultError`. A missing row then proves nothing; `coverage` and `diagnostics` name the gaps, and reading one directory with `path LIKE 'dir/%'` needs less analysis. A table saved from an incomplete read stays marked partial.
 
