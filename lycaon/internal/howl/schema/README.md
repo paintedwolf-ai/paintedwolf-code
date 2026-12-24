@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 3514b9deeb8e64623af24740f03eea3b13ad0c4bdb390dcb8436ade25bd9b441
+DDL SHA-256 f9a077b0d1cd1b4ac221e4d983338967a2f67ab156f60fe6ce862aa13a416074
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -558,7 +558,7 @@ CREATE TABLE sandbox_roots(path TEXT NOT NULL, access TEXT NOT NULL, source TEXT
 ## records.grants
 
 ```sql
-CREATE TABLE grants(name TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL, scope TEXT, ask_required INTEGER NOT NULL);
+CREATE TABLE grants(name TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL, scope TEXT, ask_required INTEGER);
 ```
 
 ## records.processes
@@ -570,13 +570,13 @@ CREATE TABLE processes(pid INTEGER NOT NULL, incarnation TEXT NOT NULL /* tells 
 ## records.listening_ports
 
 ```sql
-CREATE TABLE listening_ports(port INTEGER NOT NULL, protocol TEXT NOT NULL, address TEXT NOT NULL, pid INTEGER, owned INTEGER NOT NULL, job_id TEXT, PRIMARY KEY(port,protocol,address));
+CREATE TABLE listening_ports(port INTEGER NOT NULL, protocol TEXT NOT NULL, address TEXT NOT NULL, pid INTEGER, incarnation TEXT, owned INTEGER, job_id TEXT, captured_at TEXT NOT NULL, PRIMARY KEY(port,protocol,address,pid));
 ```
 
 ## records.system_info
 
 ```sql
-CREATE TABLE system_info(os TEXT NOT NULL, arch TEXT NOT NULL, os_version TEXT NOT NULL, cpu_count INTEGER NOT NULL, memory_bytes INTEGER NOT NULL);
+CREATE TABLE system_info(os TEXT NOT NULL, arch TEXT, os_version TEXT, cpu_count INTEGER, memory_bytes INTEGER);
 ```
 
 ## records.command_results
