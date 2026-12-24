@@ -40,7 +40,7 @@ func (s *MergeService) recordPreview(ctx context.Context, chat ChatResults, task
 		return
 	}
 	if rows := promotionstate.NormalizePromotePathStatusRows(out.PathStatus); len(rows) > 0 {
-		s.Reconcile.RecordPromotePathStatus(chat.SessionID, task.ID, rows)
+		s.Reconcile.RecordPromotePathStatus(chat.SessionID, task.ID, rows, whole)
 	}
 	if !whole {
 		return
