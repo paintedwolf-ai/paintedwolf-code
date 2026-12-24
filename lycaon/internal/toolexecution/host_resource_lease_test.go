@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostresources"
 )
@@ -36,8 +37,11 @@ func (coveringHostResourceGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalR
 func (coveringHostResourceGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
 	return nil
 }
-func (coveringHostResourceGate) ApplyGrant(hitl.ApprovalGrant) (bool, error)      { return false, nil }
-func (coveringHostResourceGate) GrantCovers(hitl.ProposedAction) bool             { return false }
+func (coveringHostResourceGate) ApplyGrant(hitl.ApprovalGrant) (bool, error) { return false, nil }
+func (coveringHostResourceGate) GrantCovers(hitl.ProposedAction) bool        { return false }
+func (coveringHostResourceGate) LaunchWriteRules(context.Context, string, string) confine.WriteRules {
+	return confine.WriteRules{}
+}
 func (coveringHostResourceGate) HostResourceLeaseCovers(hitl.ProposedAction) bool { return true }
 func (coveringHostResourceGate) RevokeGrant(string) (bool, error)                 { return false, nil }
 func (coveringHostResourceGate) RevokeGrantInstalledBy(string, string) (bool, error) {

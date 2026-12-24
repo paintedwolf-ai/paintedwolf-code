@@ -149,11 +149,11 @@ func (d *DeferredGate) PathGrants(session, project string) []pathgrant.Path {
 // LaunchWriteRules delegates to the sealed inner gate. Before the seal nothing
 // can answer, so nothing may be written.
 func (d *DeferredGate) LaunchWriteRules(ctx context.Context, projectID, projectDir string) confine.WriteRules {
-	ruler, ok := d.inner().(hitl.LaunchWriteRuler)
-	if !ok {
+	inner := d.inner()
+	if inner == nil {
 		return confine.WriteRules{Folders: string(ApprovalCategoryTool) + " " + ToolClassWrite}
 	}
-	return ruler.LaunchWriteRules(ctx, projectID, projectDir)
+	return inner.LaunchWriteRules(ctx, projectID, projectDir)
 }
 
 // PortGrants delegates to the sealed inner gate and returns nothing before the seal.

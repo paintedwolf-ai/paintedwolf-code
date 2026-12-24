@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressgate"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostctx"
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -36,7 +35,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 	defer socketScope.Close()
 	args = capabilityrequest.CanonicalArguments(args)
 	tc.BeginInvocation()
-	if ruler, ok := e.Approvals.approvalGate.(hitl.LaunchWriteRuler); ok {
+	if ruler := e.Approvals.approvalGate; ruler != nil {
 		ruleCtx, projectID, projectDir := context.WithoutCancel(ctx), tc.Identity.ProjectID, tc.ActiveRootPath()
 		tc.Effects.ApprovalWriteRules = func() confine.WriteRules {
 			return ruler.LaunchWriteRules(ruleCtx, projectID, projectDir)

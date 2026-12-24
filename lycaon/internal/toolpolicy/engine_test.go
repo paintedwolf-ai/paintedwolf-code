@@ -411,6 +411,26 @@ func (unsupportedEngineStub) EvaluateInvoke(context.Context, *api.Session, strin
 	return nil
 }
 
+// Whoever cannot say what the rules hold lets a started program write nothing.
+func TestLaunchWriteRulesWithoutAnAnswerRefuseEveryWrite(t *testing.T) {
+	sess := &api.Session{ID: "sess-launch-rules", Mode: api.SessionModeAgent}
+	for name, tc := range map[string]struct {
+		engine Engine
+		held   bool
+	}{
+		"no engine":                  {nil, true},
+		"engine without the answer":  {unsupportedEngineStub{}, true},
+		"rules without the answer":   {NewEngine(EngineDeps{Rules: staticRuleEvaluator{}}), true},
+		"engine configured no rules": {NewEngine(EngineDeps{}), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := LaunchWriteRules(t.Context(), tc.engine, sess, "command"); (got.Folders != "") != tc.held {
+				t.Fatalf("rules = %+v, want every write held: %v", got, tc.held)
+			}
+		})
+	}
+}
+
 func TestIsScratchWriteAllowed(t *testing.T) {
 	sess := &api.Session{ID: "sess-scratch-write", Mode: api.SessionModeAgent}
 	if IsScratchWriteAllowed(t.Context(), nil, sess, "explore_readonly") {

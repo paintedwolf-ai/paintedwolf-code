@@ -280,11 +280,9 @@ func (l *toolInvocations) executeToolCall(
 			return effectRules.EvaluateReachedEffect(evalCtx, sess, effect)
 		}
 	}
-	if launchRules, ok := l.Context.Deps.Policy.(toolpolicy.LaunchWriteRuler); ok {
-		ruleCtx := context.WithoutCancel(ctx)
-		toolCtx.Effects.ProjectWriteRules = func() confine.WriteRules {
-			return launchRules.LaunchWriteRules(ruleCtx, sess, tc.Name)
-		}
+	ruleCtx := context.WithoutCancel(ctx)
+	toolCtx.Effects.ProjectWriteRules = func() confine.WriteRules {
+		return toolpolicy.LaunchWriteRules(ruleCtx, l.Context.Deps.Policy, sess, tc.Name)
 	}
 	if turnDenial := turnDenialCode(sess, &toolCtx, tc.Name); !turnDenial.IsZero() {
 		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, turnDenial, nil))

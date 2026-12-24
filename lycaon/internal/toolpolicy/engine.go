@@ -75,10 +75,19 @@ type ReachedEffectRuleEvaluator interface {
 	EvaluateReachedEffect(ctx context.Context, sess *api.Session, effect toolcontract.ReachedEffect) error
 }
 
-// LaunchWriteRuler answers whether the project's rules refuse a write by a
-// program initiatingTool only starts. It records no rejection.
-type LaunchWriteRuler interface {
-	LaunchWriteRules(ctx context.Context, sess *api.Session, initiatingTool string) confine.WriteRules
+type launchWriteRuler interface {
+	launchWriteRules(ctx context.Context, sess *api.Session, initiatingTool string) confine.WriteRules
+}
+
+// LaunchWriteRules is what the project's rules keep a program that
+// initiatingTool only starts from changing. It records no rejection. An engine
+// that cannot answer lets the program change nothing.
+func LaunchWriteRules(ctx context.Context, eng Engine, sess *api.Session, initiatingTool string) confine.WriteRules {
+	ruler, ok := eng.(launchWriteRuler)
+	if !ok {
+		return confine.WriteRules{Folders: policycode.PolicyContextUnavailable.String()}
+	}
+	return ruler.launchWriteRules(ctx, sess, initiatingTool)
 }
 
 type projectRuleEvaluator interface {
@@ -242,10 +251,13 @@ func (e *engine) reachedEffectOutcome(ctx context.Context, sess *api.Session, ef
 	return evalCtx, outcome, err
 }
 
-func (e *engine) LaunchWriteRules(ctx context.Context, sess *api.Session, initiatingTool string) confine.WriteRules {
+func (e *engine) launchWriteRules(ctx context.Context, sess *api.Session, initiatingTool string) confine.WriteRules {
 	mutation, err := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
 	if err != nil {
 		return confine.WriteRules{Folders: err.Error()}
+	}
+	if _, ok := e.deps.Rules.(projectRuleEvaluator); !ok && e.deps.Rules != nil {
+		return confine.WriteRules{Folders: policycode.PolicyContextUnavailable.String()}
 	}
 	_, outcome, err := e.reachedEffectOutcome(ctx, sess, toolcontract.ReachedEffect{InitiatingTool: initiatingTool, Effects: mutation})
 	return rules.LaunchWriteRulesOf(outcome, err)

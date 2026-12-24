@@ -75,6 +75,9 @@ type ApprovalGate interface {
 	Evaluate(ctx context.Context, action ProposedAction) (*ApprovalResult, error)
 	// GrantOffers returns reusable choices for the gated action.
 	GrantOffers(action ProposedAction, result *ApprovalResult) []ApprovalGrantOffer
+	// LaunchWriteRules is what the approval rules say about writes by a program
+	// the host only starts. It asks nobody.
+	LaunchWriteRules(ctx context.Context, projectID, projectDir string) confine.WriteRules
 	// AbsorbedGrantOffers omits the time rung already supplied by the card.
 	AbsorbedGrantOffers(action ProposedAction, result *ApprovalResult) []ApprovalGrantOffer
 	// ApplyGrant activates a checkpoint grant.
@@ -132,12 +135,6 @@ type CapabilityGrantStore interface {
 // PathGrantReader lists active path grants visible to a chat session and project.
 type PathGrantReader interface {
 	PathGrants(session, project string) []pathgrant.Path
-}
-
-// LaunchWriteRuler answers what the approval rules say about writes by a
-// program the host only starts. It asks nobody.
-type LaunchWriteRuler interface {
-	LaunchWriteRules(ctx context.Context, projectID, projectDir string) confine.WriteRules
 }
 
 // PortGrantReader lists active local-port grants visible to a chat session and project.

@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/approvaloutcome"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -62,8 +63,11 @@ func (*countingApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResu
 func (*countingApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
 	return nil
 }
-func (*countingApprovalGate) ApplyGrant(hitl.ApprovalGrant) (bool, error)         { return false, nil }
-func (*countingApprovalGate) GrantCovers(hitl.ProposedAction) bool                { return false }
+func (*countingApprovalGate) ApplyGrant(hitl.ApprovalGrant) (bool, error) { return false, nil }
+func (*countingApprovalGate) GrantCovers(hitl.ProposedAction) bool        { return false }
+func (*countingApprovalGate) LaunchWriteRules(context.Context, string, string) confine.WriteRules {
+	return confine.WriteRules{}
+}
 func (*countingApprovalGate) HostResourceLeaseCovers(hitl.ProposedAction) bool    { return false }
 func (*countingApprovalGate) RevokeGrant(string) (bool, error)                    { return false, nil }
 func (*countingApprovalGate) RevokeGrantInstalledBy(string, string) (bool, error) { return false, nil }

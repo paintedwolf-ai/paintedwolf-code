@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -39,7 +38,7 @@ func TestLaunchWriteRulesFollowApprovalRules(t *testing.T) {
 			store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 			testutil.FailErr(t, "open approvals", err)
 			testutil.FailErr(t, "store rules", store.PutGlobal(tc.cfg))
-			ruler := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(hitl.LaunchWriteRuler)
+			ruler := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 			if got := ruler.LaunchWriteRules(t.Context(), "", ""); !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("rules = %+v, want %+v", got, tc.want)
 			}
