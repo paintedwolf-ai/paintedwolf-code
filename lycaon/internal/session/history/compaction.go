@@ -162,21 +162,58 @@ func (m *Service) continueSynthesis(ctx context.Context, sc *compaction.SimpleCo
 		return
 	}
 	// A rendered prefix can delay adoption beyond the next synthesis pass.
-	pending, staged, err := m.compactionStore.GetPendingCompactionEnrichment(ctx, sess.ID)
+	pending, staged, err := m.matchingPendingEnrichment(ctx, sess.ID, view)
 	if err != nil {
 		return
 	}
 	snapshot := *view
-	if staged && pending != nil && !pending.Corrupt && pending.Continuation != nil &&
-		pending.SourceGeneration == view.Generation && pending.CoveredThroughOrd == view.CoveredThroughOrd &&
-		pending.CoveredThroughID == view.CoveredThroughID && pending.SourceSeq == view.SourceSeq &&
-		pending.Continuation.ThroughOrd == view.Continuation.ThroughOrd && continuationAdvanced(view.Continuation, pending.Continuation) {
+	if staged {
 		snapshot.Continuation = pending.Continuation
 		if snapshot.Continuation.Reason != messageview.ContinuationReasonReferencesOnly {
 			return
 		}
 	}
 	m.continuationEnricher().schedule(ctx, sc.WithConfig(m.compactionConfig(ctx, sess)), m.sessionInfo(ctx, sess, view.Messages), nil, snapshot)
+}
+
+func (m *Service) matchingPendingEnrichment(ctx context.Context, sessionID string, view *store.CompactionView) (*store.PendingCompactionEnrichment, bool, error) {
+	if view == nil || view.Continuation == nil {
+		return nil, false, nil
+	}
+	pending, staged, err := m.compactionStore.GetPendingCompactionEnrichment(ctx, sessionID)
+	if err != nil || !staged || pending == nil || pending.Corrupt || pending.Continuation == nil {
+		return nil, false, err
+	}
+	if pending.SourceGeneration != view.Generation ||
+		pending.CoveredThroughOrd != view.CoveredThroughOrd ||
+		pending.CoveredThroughID != view.CoveredThroughID ||
+		pending.SourceSeq != view.SourceSeq ||
+		pending.Continuation.ThroughOrd != view.Continuation.ThroughOrd ||
+		!continuationAdvanced(view.Continuation, pending.Continuation) {
+		return nil, false, nil
+	}
+	return pending, true, nil
+}
+
+func replaceCompactionSummaryMessage(dst, src []api.Message) bool {
+	var replacement *api.Message
+	for i := range src {
+		if messageview.IsCompactionSummary(src[i].ContentParts) {
+			replacement = &src[i]
+			break
+		}
+	}
+	if replacement == nil {
+		return false
+	}
+	for i := range dst {
+		if messageview.IsCompactionSummary(dst[i].ContentParts) {
+			dst[i].Content = replacement.Content
+			dst[i].ContentParts = append([]api.MessageContentPart(nil), replacement.ContentParts...)
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]api.Message, int64, string, int64, bool, error) {
@@ -325,6 +362,16 @@ func (m *Service) writeCompactionView(ctx context.Context, sess *api.Session, or
 	if view.Continuation == nil {
 		if prior, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID); err == nil && ok {
 			view.Continuation = prior.Continuation
+			if prior.Generation == sess.CompactionGeneration {
+				if current, currErr := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, prior.CoveredThroughOrd, prior.CoveredThroughID, prior.SourceSeq); currErr == nil && current {
+					if pending, staged, pErr := m.matchingPendingEnrichment(ctx, sess.ID, prior); pErr == nil && staged {
+						view.Continuation = pending.Continuation
+						if replaceCompactionSummaryMessage(view.Messages, pending.Messages) {
+							view.TokensAfter = compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(view.Messages))
+						}
+					}
+				}
+			}
 		}
 	}
 
@@ -419,6 +466,11 @@ func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals 
 		current, err := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, prior.CoveredThroughOrd, prior.CoveredThroughID, prior.SourceSeq)
 		if err == nil && current {
 			info.PriorContinuation = prior.Continuation
+			if prior.Generation == sess.CompactionGeneration {
+				if pending, staged, pErr := m.matchingPendingEnrichment(ctx, sess.ID, prior); pErr == nil && staged {
+					info.PriorContinuation = pending.Continuation
+				}
+			}
 		}
 	}
 	if boundary := api.UserIntentBoundary(originals); boundary > 0 {

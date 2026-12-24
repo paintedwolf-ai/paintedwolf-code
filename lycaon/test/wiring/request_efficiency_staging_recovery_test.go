@@ -1,0 +1,241 @@
+package wiring
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/testutil"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+func testRequestEfficiencyStagedRecovery(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+
+	workspace, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "eval symlinks workspace", err)
+	storeDir := t.TempDir()
+
+	// Keep bundled call and source limits unchanged.
+	replayCompaction := compaction.DefaultCompactionConfig()
+	passBudget := int32(replayCompaction.ChunkMaxPerPass)
+
+	client := &replayLLMClient{}
+	h := BuildForTestAt(t, storeDir, WithLLMClient(client))
+	h.Start(t)
+
+	synth := &countingReplaySummarizer{}
+	histSvc := h.Sessions.Manager.Runner.History
+	histSvc.SetCompactor(compaction.NewSimpleCompactor(replayCompaction, synth))
+
+	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{
+		ProviderID: "mock",
+		Model:      "mock",
+		Posture:    wire.SessionPostureBuild,
+	}, workspace)
+	testutil.FailErr(t, "create staged recovery session", err)
+	ownerCtx := h.OwnerCtx(t, ctx)
+
+	var longHistory []wire.Message
+	exitZero := 0
+	for i := 1; i <= 64; i++ {
+		callID := fmt.Sprintf("stage-call-%d", i)
+		handles := []string{
+			fmt.Sprintf("command#stage-evidence-%d", i),
+			fmt.Sprintf("read#stage-evidence-%d", i),
+		}
+		longHistory = append(longHistory,
+			wire.Message{
+				ID:        fmt.Sprintf("stage-asst-%d", i),
+				Role:      wire.MessageRoleAssistant,
+				Content:   fmt.Sprintf("Stage step %d notes: %s", i, strings.Repeat("verified boundary invariant ", 160)),
+				ToolCalls: []wire.ToolCall{{ID: callID, Name: "command", Args: map[string]any{"command": fmt.Sprintf("cat pkg/stage_%02d.go", i)}}},
+			},
+			wire.Message{
+				ID:              fmt.Sprintf("stage-tool-%d", i),
+				Role:            wire.MessageRoleTool,
+				EvidenceHandles: handles,
+				ToolResult: &wire.ToolResult{
+					ToolCallID:     callID,
+					Tool:           "command",
+					Outcome:        wire.ToolResultOutcomeCompleted,
+					Content:        fmt.Sprintf("Stage file %d body: %s", i, strings.Repeat("package detail ", 240)),
+					Invocation:     &wire.InvocationReceipt{ID: fmt.Sprintf("stage-rcpt-%d", i), ToolCallID: callID, Tool: "command", Invoked: true, Status: "completed", SourceVerdict: "passed"},
+					CommandProgram: &wire.CommandProgramReceipt{ID: fmt.Sprintf("stage-prog-%d", i), ParentReceiptID: fmt.Sprintf("stage-rcpt-%d", i), State: "completed", StatusCode: &exitZero},
+				},
+			},
+		)
+	}
+	testutil.FailErr(t, "append staged recovery history", h.Store.Transcript.AppendMessages(ownerCtx, sess.ID, longHistory...))
+
+	// Initial ForceCompact + first synthesis pass (cold open -> promotes gen 2).
+	compactReport := forceCompactSettled(t, ctx, h, sess.ID)
+	if !compactReport.SessionCompacted {
+		t.Fatalf("expected full session compaction, got %+v", compactReport)
+	}
+	callsAfterInitial := synth.synthCalls.Load()
+	if callsAfterInitial == 0 || callsAfterInitial > passBudget {
+		t.Fatalf("initial synthesis calls = %d, want in [1..%d]", callsAfterInitial, passBudget)
+	}
+
+	// Establish active rendered prefix via Load so further enrichment stages durably
+	// after one discretionary adoption (or immediately if discretionary was spent).
+	reloadedSess, err := h.Store.Sessions.Get(ownerCtx, sess.ID)
+	testutil.FailErr(t, "reload session", err)
+	_, err = histSvc.Load(ownerCtx, reloadedSess)
+	testutil.FailErr(t, "load session to hold prefix", err)
+
+	// Run background passes until one durably stages pending enrichment behind the held prefix.
+	var stagedBeforeClose *messageview.Continuation
+	var genBeforeClose int
+	for pass := 0; pass < 4; pass++ {
+		histSvc.Schedule(ownerCtx, reloadedSess)
+		histSvc.Wait()
+		testutil.FailErr(t, fmt.Sprintf("wait pre-reopen pass %d", pass), histSvc.Runner.WaitContext(ownerCtx))
+		view, ok, gerr := h.Store.Compaction.GetCompactionView(ownerCtx, sess.ID)
+		testutil.FailErr(t, "get view before reopen", gerr)
+		if !ok || view.Continuation == nil {
+			t.Fatal("missing view before reopen")
+		}
+		pending, hasPending, perr := h.Store.Compaction.GetPendingCompactionEnrichment(ownerCtx, sess.ID)
+		testutil.FailErr(t, "get pending before reopen", perr)
+		if hasPending && pending != nil && !pending.Corrupt && pending.Continuation != nil {
+			stagedBeforeClose = pending.Continuation
+			genBeforeClose = view.Generation
+			break
+		}
+		if view.Continuation.Reason == messageview.ContinuationReasonSummarized {
+			break
+		}
+	}
+	if stagedBeforeClose == nil {
+		t.Fatal("expected durable pending enrichment to be staged before reopen")
+	}
+	callsBeforeClose := synth.synthCalls.Load()
+	testutil.FailErr(t, "close host with durable staged enrichment", h.Close())
+
+	// Reopen from the same temporary SQLite directory with a fresh host and counting summarizer.
+	reopen := BuildForTestAt(t, storeDir, WithLLMClient(client))
+	reopen.Start(t)
+	reopenSynth := &countingReplaySummarizer{}
+	reopenHist := reopen.Sessions.Manager.Runner.History
+	reopenHist.SetCompactor(compaction.NewSimpleCompactor(replayCompaction, reopenSynth))
+	reopenCtx := reopen.OwnerCtx(t, ctx)
+
+	reopenSess, err := reopen.Store.Sessions.Get(reopenCtx, sess.ID)
+	testutil.FailErr(t, "get session after reopen", err)
+	if reopenSess.CompactionGeneration != genBeforeClose {
+		t.Fatalf("reopened generation = %d, want %d before adoption", reopenSess.CompactionGeneration, genBeforeClose)
+	}
+
+	// Resume background passes on the reopened host without cold-open Load first:
+	// must continue from stagedBeforeClose.SummaryThroughOrd and settle cleanly.
+	for pass := 0; pass < 16; pass++ {
+		view, ok, gerr := reopen.Store.Compaction.GetCompactionView(reopenCtx, sess.ID)
+		testutil.FailErr(t, "get view during reopen recovery", gerr)
+		if !ok || view.Continuation == nil {
+			t.Fatal("missing view during reopen recovery")
+		}
+		pending, hasPending, perr := reopen.Store.Compaction.GetPendingCompactionEnrichment(reopenCtx, sess.ID)
+		testutil.FailErr(t, "get pending during reopen recovery", perr)
+		effective := view.Continuation
+		if hasPending && pending != nil && !pending.Corrupt && pending.Continuation != nil && pending.SourceGeneration == view.Generation {
+			effective = pending.Continuation
+		}
+		if effective.SummaryThroughOrd < stagedBeforeClose.SummaryThroughOrd {
+			t.Fatalf("reopen regressed below proven staged coverage %d: got %d",
+				stagedBeforeClose.SummaryThroughOrd, effective.SummaryThroughOrd)
+		}
+		if effective.Reason == messageview.ContinuationReasonSummarized {
+			break
+		}
+		reopenHist.Schedule(reopenCtx, reopenSess)
+		reopenHist.Wait()
+		testutil.FailErr(t, fmt.Sprintf("wait reopen pass %d", pass), reopenHist.Runner.WaitContext(reopenCtx))
+	}
+
+	// Cold-open Load adopts any remaining staged settlement, then a quiet pass spends 0 calls.
+	_, err = reopenHist.Load(reopenCtx, reopenSess)
+	testutil.FailErr(t, "cold open load after reopen settlement", err)
+	callsAfterSettle := reopenSynth.synthCalls.Load()
+	reopenHist.Schedule(reopenCtx, reopenSess)
+	reopenHist.Wait()
+	testutil.FailErr(t, "wait quiet pass after reopen", reopenHist.Runner.WaitContext(reopenCtx))
+	if got := reopenSynth.synthCalls.Load(); got != callsAfterSettle {
+		t.Fatalf("quiet same-generation replay after reopen spent %d extra calls, want 0", got-callsAfterSettle)
+	}
+
+	settledView, ok, err := reopen.Store.Compaction.GetCompactionView(reopenCtx, sess.ID)
+	testutil.FailErr(t, "read settled view after reopen", err)
+	if !ok || settledView.Continuation == nil ||
+		settledView.Continuation.Reason != messageview.ContinuationReasonSummarized ||
+		settledView.Continuation.SummaryThroughOrd != settledView.Continuation.ThroughOrd ||
+		settledView.Continuation.UnsummarizedGapOrd != 0 {
+		t.Fatalf("reopened view did not settle cleanly: ok=%v view=%+v", ok, settledView)
+	}
+	if len(settledView.Continuation.Sources) > replayCompaction.MaxContinuationSources {
+		t.Fatalf("settled sources = %d, exceeds limit %d", len(settledView.Continuation.Sources), replayCompaction.MaxContinuationSources)
+	}
+
+	// Verify retained evidence handle is still recallable through the real recall tool.
+	var retained *messageview.ContinuationSource
+	for i := range settledView.Continuation.Sources {
+		src := &settledView.Continuation.Sources[i]
+		if len(src.Handles) > 0 && strings.HasPrefix(src.MessageID, "stage-tool-") {
+			retained = src
+			break
+		}
+	}
+	if retained == nil {
+		t.Fatal("settled continuation missing retained tool source with evidence handles")
+	}
+	rawRecall, err := reopen.ToolRegistry.Run(
+		reopenCtx,
+		recall.ToolName,
+		map[string]any{
+			"history": map[string]any{
+				"through_ord": settledView.Continuation.ThroughOrd,
+				"message_id":  retained.MessageID,
+				"format":      "record",
+			},
+		},
+		reopen.CoordinatorToolContext(t, reopenCtx, reopenSess, workspace),
+	)
+	testutil.FailErr(t, "recall retained evidence after reopen", err)
+	var recalled recall.Result
+	testutil.FailErr(t, "decode recall result", json.Unmarshal([]byte(rawRecall), &recalled))
+	if recalled.Resolution != recall.ResolutionMatched || recalled.History == nil || len(recalled.History.Entries) != 1 ||
+		!slices.Contains(recalled.History.Entries[0].EvidenceHandles, retained.Handles[0]) {
+		t.Fatalf("recall did not recover retained evidence for %s: %+v", retained.MessageID, recalled)
+	}
+
+	// Competing generation publication supersedes any stale stage and survives reopen.
+	competing := *settledView
+	competing.Generation = settledView.Generation + 1
+	testutil.FailErr(t, "publish competing generation", reopen.Store.Compaction.PutCompactionView(reopenCtx, sess.ID, competing))
+	testutil.FailErr(t, "close reopen host", reopen.Close())
+
+	reopen2 := BuildForTestAt(t, storeDir, WithLLMClient(client))
+	reopen2.Start(t)
+	reopen2Ctx := reopen2.OwnerCtx(t, ctx)
+	finalView, ok, err := reopen2.Store.Compaction.GetCompactionView(reopen2Ctx, sess.ID)
+	testutil.FailErr(t, "read view after competing generation reopen", err)
+	if !ok || finalView.Generation != competing.Generation || finalView.Continuation == nil ||
+		finalView.Continuation.Reason != messageview.ContinuationReasonSummarized {
+		t.Fatalf("competing generation did not survive reopen: ok=%v gotGen=%d wantGen=%d",
+			ok, finalView.Generation, competing.Generation)
+	}
+	testutil.FailErr(t, "close reopen2 host", reopen2.Close())
+
+	t.Logf("VF06_STAGED_RECOVERY_METRICS calls_before_close=%d calls_after_reopen=%d final_gen=%d through_ord=%d sources=%d",
+		callsBeforeClose, callsAfterSettle, finalView.Generation, finalView.Continuation.ThroughOrd, len(finalView.Continuation.Sources))
+}

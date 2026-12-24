@@ -666,3 +666,135 @@ func TestSparseCaptureWithoutRangeReaderPreservesGapAfterReload(t *testing.T) {
 			enriched.SummaryThroughOrd, enriched.UnsummarizedGapOrd, enriched.Reason)
 	}
 }
+
+func TestReductionCoveragePreservesEvidenceAndZeroReplayCallsAfterReload(t *testing.T) {
+	// Keep bundled call and source limits unchanged; derive fixture size from them.
+	defaults := DefaultCompactionConfig()
+	rowCount := defaults.MaxContinuationSources + 40
+	var rows []ContextMessage
+	for i := range rowCount {
+		ord := int64(i + 1)
+		msg := ContextMessage{
+			ID:      fmt.Sprintf("cov-%03d", i+1),
+			Ord:     ord,
+			Role:    "assistant",
+			Content: fmt.Sprintf("Coverage observation %03d: %s", i+1, strings.Repeat("module invariant detail ", 180)),
+		}
+		if i >= rowCount-defaults.MaxContinuationSources {
+			msg.EvidenceHandles = []string{fmt.Sprintf("command#cov-%03d", i+1)}
+		}
+		rows = append(rows, msg)
+	}
+	rows = append(rows, ContextMessage{ID: "request", Ord: int64(rowCount + 1), Role: "user", Content: "Continue.", ContextPinned: true})
+	allAPI := ContextMessagesToAPI(rows, nil)
+	readRange := func(_ context.Context, afterOrd, throughOrd int64, limit int) ([]api.Message, int64, error) {
+		var out []api.Message
+		for _, msg := range allAPI {
+			if msg.Ord <= afterOrd || msg.Ord > throughOrd {
+				continue
+			}
+			if limit > 0 && len(out) >= limit {
+				return out, msg.Ord, nil
+			}
+			out = append(out, msg)
+		}
+		return out, 0, nil
+	}
+	info := SessionInfo{
+		LatestUserRequestID: "request",
+		ReadSourcesAfter:    readRange,
+	}
+
+	makeCompactor := func(sum *sourceCoverageSummarizer) *SimpleCompactor {
+		cfg := DefaultCompactionConfig()
+		cfg.MessageSlice = rowCount
+		return NewSimpleCompactor(cfg, sum)
+	}
+
+	// 1. Uninterrupted multi-pass enrichment baseline.
+	baseSum := &sourceCoverageSummarizer{}
+	baseC := makeCompactor(baseSum)
+	_, baseReport, err := baseC.Baseline().Compact(t.Context(), info, rows, 1)
+	testutil.FailErr(t, "baseline compact", err)
+	if !baseReport.SessionCompacted || baseReport.Continuation == nil {
+		t.Fatalf("expected baseline session compaction, got %+v", baseReport)
+	}
+	if len(baseReport.Continuation.Sources) > defaults.MaxContinuationSources {
+		t.Fatalf("baseline sources = %d, exceeds limit %d", len(baseReport.Continuation.Sources), defaults.MaxContinuationSources)
+	}
+	apiSources := ContextMessagesToAPI(baseReport.SynthesisSources, allAPI)
+	baseCont := baseReport.Continuation
+	for pass := 0; pass < 16 && baseCont.Reason != messageview.ContinuationReasonSummarized; pass++ {
+		var passRows []api.Message
+		if pass == 0 {
+			passRows = apiSources
+		}
+		baseCont, err = baseC.EnrichContinuation(t.Context(), info, passRows, baseCont, nil)
+		testutil.FailErr(t, fmt.Sprintf("baseline enrich pass %d", pass), err)
+	}
+	if baseCont.Reason != messageview.ContinuationReasonSummarized ||
+		baseCont.SummaryThroughOrd != baseCont.ThroughOrd ||
+		baseCont.UnsummarizedGapOrd != 0 {
+		t.Fatalf("baseline did not settle cleanly: %+v", baseCont)
+	}
+	if baseSum.calls <= defaults.ChunkMaxPerPass {
+		t.Fatalf("fixture should span multiple passes (>%d calls), got %d", defaults.ChunkMaxPerPass, baseSum.calls)
+	}
+
+	// 2. Persisted reload after Pass 1 must resume from proven coverage with
+	// zero additional calls for already-summarized rows, preserve retained
+	// evidence handles under MaxContinuationSources, and spend 0 calls on replay.
+	recSum := &sourceCoverageSummarizer{}
+	recC := makeCompactor(recSum)
+	pass1, err := recC.EnrichContinuation(t.Context(), info, apiSources, baseReport.Continuation, nil)
+	testutil.FailErr(t, "pass 1 enrich", err)
+	pass1Calls := recSum.calls
+	if pass1Calls == 0 || pass1Calls > defaults.ChunkMaxPerPass {
+		t.Fatalf("pass 1 calls = %d, want in [1..%d]", pass1Calls, defaults.ChunkMaxPerPass)
+	}
+	reloaded := roundTripContinuation(t, pass1)
+	recCont := reloaded
+	for pass := 1; pass < 16 && recCont.Reason != messageview.ContinuationReasonSummarized; pass++ {
+		recCont, err = recC.EnrichContinuation(t.Context(), info, nil, recCont, nil)
+		testutil.FailErr(t, fmt.Sprintf("recovered enrich pass %d", pass), err)
+		recCont = roundTripContinuation(t, recCont)
+	}
+	if recSum.calls != baseSum.calls {
+		t.Fatalf("recovered total calls = %d, want uninterrupted baseline %d", recSum.calls, baseSum.calls)
+	}
+	if recCont.ThroughOrd != baseCont.ThroughOrd ||
+		recCont.SummaryThroughOrd != baseCont.SummaryThroughOrd ||
+		recCont.UnsummarizedGapOrd != 0 ||
+		recCont.Reason != messageview.ContinuationReasonSummarized {
+		t.Fatalf("recovered continuation diverged from baseline:\n got=%+v\nwant=%+v", recCont, baseCont)
+	}
+	if len(recCont.Sources) > defaults.MaxContinuationSources {
+		t.Fatalf("recovered sources = %d, exceeds limit %d", len(recCont.Sources), defaults.MaxContinuationSources)
+	}
+	// Verify every retained source preserved its evidence handles and is ordered with no duplicates.
+	var prevOrd int64
+	handlesRetained := 0
+	for _, src := range recCont.Sources {
+		if src.Ord <= prevOrd {
+			t.Fatalf("continuation sources out of order or duplicated: ord %d after %d", src.Ord, prevOrd)
+		}
+		prevOrd = src.Ord
+		if len(src.Handles) > 0 {
+			handlesRetained++
+		}
+	}
+	if handlesRetained == 0 {
+		t.Fatal("recovered continuation lost retained evidence handles")
+	}
+
+	// Replaying EnrichContinuation on the already-summarized reloaded record spends 0 calls.
+	callsBeforeReplay := recSum.calls
+	replayed, err := recC.EnrichContinuation(t.Context(), info, nil, roundTripContinuation(t, recCont), nil)
+	testutil.FailErr(t, "replay settled continuation", err)
+	if recSum.calls != callsBeforeReplay {
+		t.Fatalf("same-coverage replay spent %d extra calls, want 0", recSum.calls-callsBeforeReplay)
+	}
+	if replayed.SummaryThroughOrd != recCont.SummaryThroughOrd || replayed.Reason != messageview.ContinuationReasonSummarized {
+		t.Fatalf("replay altered settled continuation: %+v", replayed)
+	}
+}

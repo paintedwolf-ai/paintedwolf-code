@@ -861,4 +861,6 @@ waitPark:
 
 	t.Logf("RE04_CANDIDATE_METRICS dispatches=%d intermediate_wait_dispatches=0 system_bytes=%d full_req2_bytes=%d full_req3_bytes=%d common_prefix_bytes=%d root_policy_span=[%d..%d] standing_bp_byte=%d req2_history_bp_byte=%d req3_history_bp_byte=%d breakpoints_req2=%+v breakpoints_req3=%+v resumed_bytes=%d continuation_tokens=%d generic_continuation_rewrites=0 enrichment_publications=%d synth_calls_initial=%d summary_through_ord=%d",
 		len(reqsAfterResume), len(ser2.SystemJSON), len(ser2.FullJSON), len(ser3.FullJSON), sharedPrefixBytes, rootStart, rootEnd, ser2.StandingMarkerByte, ser2.HistoryMarkerByte, ser3.HistoryMarkerByte, ser2.Breakpoints, ser3.Breakpoints, len(serResumed.FullJSON), continuationTokens, enrichmentPublishes, synthCountAfterEnrich, view1.Continuation.SummaryThroughOrd)
+
+	t.Run("StagedRecoveryUnderCompetingPublication", testRequestEfficiencyStagedRecovery)
 }
