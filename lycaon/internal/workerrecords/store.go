@@ -133,6 +133,12 @@ func (s *Store) Within(tx *sql.Tx) *Store {
 	return &Store{handle: s.handle, tx: tx, q: s.q.WithTx(tx), now: s.now, frameCache: newRoundFrameCache(MaxCachedRoundFrames)}
 }
 
+// Atomically runs fn on a store bound to one transaction, so its operations take
+// effect together or not at all.
+func (s *Store) Atomically(ctx context.Context, fn func(bound *Store) error) error {
+	return s.transact(ctx, func(_ *db.Queries, tx *sql.Tx) error { return fn(s.Within(tx)) })
+}
+
 // transact runs fn in the bound transaction, or in one of its own.
 func (s *Store) transact(ctx context.Context, fn func(q *db.Queries, tx *sql.Tx) error) error {
 	if s.tx != nil {

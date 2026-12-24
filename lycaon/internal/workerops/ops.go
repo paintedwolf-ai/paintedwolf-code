@@ -338,77 +338,123 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 	return Receipt{}, false, workerrecords.ErrOperationConflict
 }
 
-// Shelve leaves a result's changes unlanded on purpose and accounts for it.
-func (s *Service) Shelve(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, resultID, reason string) (workerrecords.Disposition, error) {
-	reason = strings.TrimSpace(reason)
-	if reason == "" {
-		return workerrecords.Disposition{}, workerrecords.ErrReasonRequired
-	}
-	ref, err := s.Reader.Records.Result(ctx, actor, resultID)
-	if err != nil {
-		return workerrecords.Disposition{}, err
-	}
-	defer s.lockWorker(ref.WorkerID)()
-	w, err := s.Reader.Records.Worker(ctx, actor, ref.WorkerID)
-	if err != nil {
-		return workerrecords.Disposition{}, err
-	}
-	snap, err := s.Reader.Read(ctx, actor, w)
-	if err != nil {
-		return workerrecords.Disposition{}, err
-	}
-	_, _, replayed, err := s.Reader.Records.Operation(ctx, actor, op.ID)
-	if err != nil {
-		return workerrecords.Disposition{}, err
-	}
-	var carried []workerrecords.Round
-	if !replayed {
-		rf, err := s.Reader.ResultFacts(ctx, snap, ref.ResultID)
-		if err != nil {
-			return workerrecords.Disposition{}, err
-		}
-		ops := workerstate.DeriveResult(snap.Facts, rf)
-		changed := false
-		for _, r := range snap.Rounds {
-			if r.ResultID == ref.ResultID {
-				changed = r.CheckpointID != ""
-				break
-			}
-			if r.ResultID != "" && r.CheckpointID != "" && snap.Dispositions[r.ResultID].ChangeState == "" {
-				carried = append(carried, r)
-			}
-		}
-		if !slices.Contains(ops, workerstate.OpShelve) {
-			if !changed && snap.View.Admits(workerstate.OpShelve) {
-				return workerrecords.Disposition{}, ErrNoChanges
-			}
-			return workerrecords.Disposition{}, resultRefusal(snap, ref.ResultID, rf, ops, workerstate.OpShelve)
-		}
-		if !changed {
-			return workerrecords.Disposition{}, ErrNoChanges
-		}
-	}
-	// The lane carried earlier pending changes into this result; they wait with it.
-	for _, r := range carried {
-		if _, err := s.shelveOne(ctx, actor, workerrecords.Op{ID: op.ID + ":carried:" + r.ResultID}, r.ResultID, r.JobID, reason); err != nil {
-			return workerrecords.Disposition{}, err
-		}
-	}
-	return s.shelveOne(ctx, actor, op, ref.ResultID, ref.JobID, reason)
+// Shelving is a shelve that the worker's state admits: the named result and the
+// earlier pending results that its lane carried into it.
+type Shelving struct {
+	actor   workerrecords.Actor
+	op      workerrecords.Op
+	reason  string
+	carried []workerrecords.Round
+	result  workerrecords.ResultRef
 }
 
-func (s *Service) shelveOne(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, resultID, jobID, reason string) (workerrecords.Disposition, error) {
-	d, err := s.Reader.Records.SetChange(ctx, actor, op, resultID, workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: reason})
+// Shelve leaves a result's changes unlanded on purpose and accounts for it.
+func (s *Service) Shelve(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, resultID, reason string) (workerrecords.Disposition, error) {
+	plan, unlock, err := s.PlanShelving(ctx, actor, op, resultID, reason)
 	if err != nil {
 		return workerrecords.Disposition{}, err
 	}
-	if d.AccountedAt == "" {
-		if d, err = s.Reader.Records.AccountResult(ctx, actor, workerrecords.Op{ID: op.ID + ":account"}, resultID); err != nil && !errors.Is(err, workerrecords.ErrAlreadyAccounted) {
+	defer unlock()
+	var out workerrecords.Disposition
+	if err := s.Reader.Records.Atomically(ctx, func(bound *workerrecords.Store) error {
+		out, err = plan.apply(ctx, bound)
+		return err
+	}); err != nil {
+		return workerrecords.Disposition{}, err
+	}
+	s.Shelved(plan)
+	return out, nil
+}
+
+// PlanShelving admits a shelve. The worker stays locked until unlock, which the
+// caller holds across ShelveTx. The lock is taken here because taking it inside
+// a transaction would wait for an operation that waits for that transaction.
+func (s *Service) PlanShelving(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, resultID, reason string) (_ Shelving, unlock func(), err error) {
+	plan := Shelving{actor: actor, op: op, reason: strings.TrimSpace(reason)}
+	if plan.reason == "" {
+		return Shelving{}, nil, workerrecords.ErrReasonRequired
+	}
+	if plan.result, err = s.Reader.Records.Result(ctx, actor, resultID); err != nil {
+		return Shelving{}, nil, err
+	}
+	unlock = s.lockWorker(plan.result.WorkerID)
+	if plan.carried, err = s.admitShelving(ctx, plan); err != nil {
+		unlock()
+		return Shelving{}, nil, err
+	}
+	return plan, unlock, nil
+}
+
+func (s *Service) admitShelving(ctx context.Context, plan Shelving) ([]workerrecords.Round, error) {
+	ref := plan.result
+	w, err := s.Reader.Records.Worker(ctx, plan.actor, ref.WorkerID)
+	if err != nil {
+		return nil, err
+	}
+	snap, err := s.Reader.Read(ctx, plan.actor, w)
+	if err != nil {
+		return nil, err
+	}
+	_, _, replayed, err := s.Reader.Records.Operation(ctx, plan.actor, plan.op.ID)
+	if err != nil || replayed {
+		return nil, err
+	}
+	rf, err := s.Reader.ResultFacts(ctx, snap, ref.ResultID)
+	if err != nil {
+		return nil, err
+	}
+	var carried []workerrecords.Round
+	changed := false
+	for _, r := range snap.Rounds {
+		if r.ResultID == ref.ResultID {
+			changed = r.CheckpointID != ""
+			break
+		}
+		if r.ResultID != "" && r.CheckpointID != "" && snap.Dispositions[r.ResultID].ChangeState == "" {
+			carried = append(carried, r)
+		}
+	}
+	ops := workerstate.DeriveResult(snap.Facts, rf)
+	admitted := slices.Contains(ops, workerstate.OpShelve)
+	switch {
+	case !changed && (admitted || snap.View.Admits(workerstate.OpShelve)):
+		return nil, ErrNoChanges
+	case !admitted:
+		return nil, resultRefusal(snap, ref.ResultID, rf, ops, workerstate.OpShelve)
+	}
+	return carried, nil
+}
+
+// ShelveTx records an admitted shelve in the caller's transaction. The caller
+// reports it with Shelved once that transaction has committed.
+func (s *Service) ShelveTx(ctx context.Context, tx *sql.Tx, plan Shelving) (workerrecords.Disposition, error) {
+	return plan.apply(ctx, s.Reader.Records.Within(tx))
+}
+
+// Shelved tells the checklist which results a committed shelve accounted for.
+func (s *Service) Shelved(plan Shelving) {
+	for _, r := range plan.carried {
+		s.accounted(plan.actor.SessionID, r.JobID)
+	}
+	s.accounted(plan.actor.SessionID, plan.result.JobID)
+}
+
+func (p Shelving) apply(ctx context.Context, records *workerrecords.Store) (workerrecords.Disposition, error) {
+	// The lane carried earlier pending changes into this result; they wait with it.
+	for _, r := range p.carried {
+		if _, err := p.shelveOne(ctx, records, workerrecords.Op{ID: p.op.ID + ":carried:" + r.ResultID}, r.ResultID); err != nil {
 			return workerrecords.Disposition{}, err
 		}
 	}
-	s.accounted(actor.SessionID, jobID)
-	return d, nil
+	return p.shelveOne(ctx, records, p.op, p.result.ResultID)
+}
+
+func (p Shelving) shelveOne(ctx context.Context, records *workerrecords.Store, op workerrecords.Op, resultID string) (workerrecords.Disposition, error) {
+	d, err := records.SetChange(ctx, p.actor, op, resultID, workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: p.reason})
+	if err != nil || d.AccountedAt != "" {
+		return d, err
+	}
+	return records.AccountResult(ctx, p.actor, workerrecords.Op{ID: op.ID + ":account"}, resultID)
 }
 
 // MaxHistoryRounds bounds how many rounds one worker_history page carries.
