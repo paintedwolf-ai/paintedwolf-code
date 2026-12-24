@@ -60,7 +60,7 @@ type Module struct {
 	sessionCoverage        []CoverageRecord
 	failure                error
 	staging                *stagingState
-	baseReadCount          map[string]int
+	savedReadCount          map[string]int
 	// Calls counts reader calls in the current statement.
 	Calls int
 }
@@ -277,17 +277,17 @@ func (m *Module) BeginStatement(ctx context.Context, statement int) {
 	m.statementCoverageReads = nil
 	m.Calls = 0
 	m.failure = nil
-	m.baseReadCount = map[string]int{}
+	m.savedReadCount = map[string]int{}
 }
 
-// ReadBaseRows reports whether the current statement read at least one row
-// from the backing host reader for relation (as opposed to only reading back
-// its own staged rows).
-func (m *Module) ReadBaseRows(relation string) bool {
-	if m == nil || m.baseReadCount == nil {
+// ReadSavedRows reports whether the current statement read a saved row of
+// relation, or a staged row that may hold the text of one. The agent's own
+// staged text is not among them.
+func (m *Module) ReadSavedRows(relation string) bool {
+	if m == nil || m.savedReadCount == nil {
 		return false
 	}
-	return m.baseReadCount[strings.ToLower(relation)] > 0
+	return m.savedReadCount[strings.ToLower(relation)] > 0
 }
 
 // StatementCoverage returns the typed incompleteness records recorded during
@@ -561,8 +561,8 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			}
 			t.m.reads[key] = rows
 		}
-		if len(rows) > 0 && t.m.baseReadCount != nil {
-			t.m.baseReadCount[strings.ToLower(t.rel.object.Name)] += len(rows)
+		if len(rows) > 0 && t.m.savedReadCount != nil {
+			t.m.savedReadCount[strings.ToLower(t.rel.object.Name)] += len(rows)
 		}
 	}
 	c.rows, c.rowIDs = t.overlayStagedRows(rows)

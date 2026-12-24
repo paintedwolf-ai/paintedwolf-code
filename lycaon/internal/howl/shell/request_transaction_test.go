@@ -277,6 +277,43 @@ func TestRecordsTransactionCopyRefusalDiscardsOpenTxPreservesPriorCommit(t *test
 	}
 }
 
+// Saved text that a write hands back has the consequence it has after a SELECT:
+// the program may not keep it in a project table. What a write only looks up to
+// find its rows, and text the agent has just written itself, stays without consequence.
+func TestTextAWriteReturnsIsReadLikeASelect(t *testing.T) {
+	relations := editFinding(func(op *recordrelations.WriteOperation) {
+		op.PermanentRows = false
+		op.Forms = append(op.Forms, recordrelations.WriteFormSpec{Kind: recordrelations.WriteFormUpdate, Columns: []string{"summary", "body", "ref"}})
+	})
+	const saved = "(SELECT body FROM records.shared_findings WHERE summary = 'saved')"
+	for name, tc := range map[string]struct {
+		sql     string
+		refused bool
+	}{
+		"select":                  {"SELECT " + saved, true},
+		"insert returning saved":  {"INSERT INTO records.shared_findings(summary, body) VALUES ('new', 'b') RETURNING " + saved, true},
+		"update returning saved":  {"UPDATE records.shared_findings SET summary = 'x' WHERE summary = 'other' RETURNING " + saved, true},
+		"update returning itself": {"UPDATE records.shared_findings SET summary = 'x' WHERE summary = 'saved' RETURNING body", true},
+		"insert, then select":     {"BEGIN; INSERT INTO records.shared_findings(summary, body) SELECT 'copy', body FROM records.shared_findings WHERE summary = 'saved'; SELECT body FROM records.shared_findings WHERE finding_id = 'id-3'; COMMIT", true},
+		"update, then select":     {"BEGIN; INSERT INTO records.shared_findings(summary, body) VALUES ('new', 'b'); UPDATE records.shared_findings SET body = "+saved+" WHERE finding_id = 'id-3'; SELECT body FROM records.shared_findings WHERE finding_id = 'id-3'; COMMIT", true},
+		"its own text":            {"BEGIN; INSERT INTO records.shared_findings(summary, body) VALUES ('new', 'b'); SELECT body FROM records.shared_findings WHERE finding_id = 'id-3'; COMMIT", false},
+		"insert returning its id": {"INSERT INTO records.shared_findings(summary, body) VALUES ('new', 'b') RETURNING finding_id", false},
+		"update":                  {"UPDATE records.shared_findings SET summary = 'x' WHERE summary = 'saved'", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newRecordsHost(t)
+			_, _, err := h.run("seed", relations, recordsPath, "INSERT INTO shared_findings(summary, body) VALUES ('saved', 'text'); INSERT INTO shared_findings(summary, body) VALUES ('other', 'text')")
+			testutil.FailErr(t, "seed", err)
+			_, _, err = h.run("table", relations, mainPath, "CREATE TABLE kept(body TEXT)")
+			testutil.FailErr(t, "project table", err)
+			_, _, err = h.run("keep", relations, mainPath, "ATTACH '"+recordsPath+"' AS records; "+tc.sql+"; INSERT INTO main.kept VALUES ('text')")
+			if refused := Kind(err) == RecordsCopyRefused; refused != tc.refused || !refused && err != nil {
+				t.Fatalf("saving after it: %q %v, want refused = %v", Kind(err), err, tc.refused)
+			}
+		})
+	}
+}
+
 // End-of-call requests wait for the end of the call, through a later error and
 // through every connection the call opens, and then run once in commit order.
 func TestRecordsTransactionEndOfCallRequestsWaitForTheCall(t *testing.T) {
