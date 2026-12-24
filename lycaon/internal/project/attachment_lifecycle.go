@@ -19,11 +19,11 @@ var attachmentLifecycle keylock.Group
 func LockAttachmentPaths(ctx context.Context, paths ...string) (func(), error) {
 	keys := make([]string, 0, len(paths))
 	for _, path := range paths {
-		abs, err := filepath.Abs(strings.TrimSpace(path))
+		key, err := attachmentKey(path)
 		if err != nil {
 			return nil, err
 		}
-		keys = append(keys, fspath.CanonicalPath(abs))
+		keys = append(keys, key)
 	}
 	slices.Sort(keys)
 	var releases []func()
@@ -41,6 +41,52 @@ func LockAttachmentPaths(ctx context.Context, paths ...string) (func(), error) {
 		releases = append(releases, unlock)
 	}
 	return release, nil
+}
+
+// attachmentKey names the folder at path, however a link spells it. A path that
+// cannot be resolved keeps its own spelling.
+func attachmentKey(path string) (string, error) {
+	abs, err := filepath.Abs(strings.TrimSpace(path))
+	if err != nil {
+		return "", err
+	}
+	if canonical := fspath.CanonicalPath(abs); canonical != "" {
+		return canonical, nil
+	}
+	return abs, nil
+}
+
+// ProjectLister reads every registered project.
+type ProjectLister interface {
+	List(ctx context.Context) ([]Project, error)
+}
+
+// RootAttached reports whether some project has the folder at path as a root.
+// An error means that this is unknown, not that the root is detached.
+func RootAttached(ctx context.Context, projects ProjectLister, path string) (bool, error) {
+	want, err := attachmentKey(path)
+	if err != nil {
+		return false, err
+	}
+	list, err := projects.List(ctx)
+	if err != nil {
+		return false, err
+	}
+	for i := range list {
+		for _, root := range list[i].Roots {
+			if strings.TrimSpace(root.Path) == "" {
+				continue
+			}
+			key, err := attachmentKey(root.Path)
+			if err != nil {
+				return false, err
+			}
+			if key == want {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 func lockCreationRoots(ctx context.Context, id string, params CreateParams) (func(), error) {

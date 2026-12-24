@@ -32,13 +32,5 @@ func (c *TreeStores) watchNewIndexRoot(ctx context.Context, projectID string, ro
 	if fenced {
 		return pagedview.ErrExpired
 	}
-	c.openRootWatch(ctx, gate.root)
-	return nil
-}
-
-func (c *TreeStores) openRootWatch(ctx context.Context, root string) {
-	if c.watch == nil {
-		return
-	}
-	c.watch(ctx, root)
+	return c.watch(ctx, gate.root)
 }

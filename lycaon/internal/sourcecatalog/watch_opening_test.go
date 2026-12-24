@@ -1,6 +1,7 @@
 package sourcecatalog
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"sync"
@@ -30,7 +31,7 @@ func TestWatchOpeningOrdersWalkUnchangedRootOnce(t *testing.T) {
 // test's own notifications reach the catalog on every platform.
 func watchOpeningWalk(t *testing.T, modules, files int, bindFirst bool) {
 	c, root := indexFixture(t)
-	c.Trees.watch = repochange.EnsureRoot
+	c.Trees.watch = func(ctx context.Context, root string) error { repochange.EnsureRoot(ctx, root); return nil }
 	for m := range modules {
 		for f := range files {
 			writeIndexFile(t, root.Path, fmt.Sprintf("module_%d/file_%d.py", m, f), "value = 1\n")
