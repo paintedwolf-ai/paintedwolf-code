@@ -430,7 +430,7 @@ func renderStructuralGuidanceVariants(
 		{"source-nav/write", map[string]any{"options": []map[string]any{{"places": "use.go:3", "certain": true, "more": 2, "uncertain": 1}}, "name": "Build", "path": "demo.go", "removed": true, "changed": 2}},
 		{"source-nav/write", map[string]any{"options": []map[string]any{{"places": "use.go:3", "certain": true, "uncertain": 2}}, "name": "Build", "path": "demo.go", "changed": 1}},
 		{"source-nav/write", map[string]any{"options": []map[string]any{{"places": "use.go:3"}}, "name": "Build", "path": "demo.go", "removed": true, "changed": 1}},
-		{"source-nav/write", map[string]any{"options": []map[string]any{{"places": "use.go:3", "more": 2}}, "name": "Build", "path": "demo.go", "changed": 1}},
+		{"source-nav/write", map[string]any{"options": []map[string]any{{"places": "use.go:3", "more": 2, "in_part": 1}}, "name": "Build", "path": "demo.go", "changed": 1}},
 		{"source-nav/area", map[string]any{"options": []map[string]any{{"counts": true, "guides": "doc.md"}, {"counts": true}}, "dir": "pkg", "files": 1, "dirs": 1}},
 		{"source-nav/area", map[string]any{"options": []map[string]any{{"counts": true, "guides": "doc.md"}, {"counts": true}}, "dir": "pkg", "truncated": true, "files": 2, "dirs": 3}},
 		{"source-nav/area", map[string]any{"options": []map[string]any{{"guides": "doc.md"}}, "dir": "pkg"}},

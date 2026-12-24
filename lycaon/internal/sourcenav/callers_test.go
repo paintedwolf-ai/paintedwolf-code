@@ -60,6 +60,8 @@ func TestANoteAboutCallersNeedsAnAnswer(t *testing.T) {
 		{"unknown", CallersAnswer{}, ""},
 		{"unknown with some calls", CallersAnswer{Sites: []CallSite{site}, Mentions: 3}, ""},
 		{"no calls", found(), ""},
+		{"no calls in what could be read", CallersAnswer{Outcome: CallersInPart, InPart: 2}, ""},
+		{"calls in what could be read", CallersAnswer{Outcome: CallersInPart, InPart: 2, Sites: []CallSite{site}}, "use.go:7"},
 		{"calls", found(site), "use.go:7"},
 		{"uncertain calls", found(CallSite{Path: "use.go", Line: 8, Uncertain: true}), "use.go:8"},
 		{"too many files", CallersAnswer{Outcome: CallersTooMany, Mentions: 412}, "412"},

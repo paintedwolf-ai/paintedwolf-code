@@ -30,10 +30,10 @@ func TestAnEditNamesTheFunctionItChanged(t *testing.T) {
 			}
 			at := strings.Index(sample.Text, "old")
 			before := sample.Text[:at] + strings.Replace(sample.Text[at:], "1", "9", 1)
-			got, whole := changedFunctions(t.Context(), api.FileEditSnapshot{Path: sample.Path, Before: &before, After: sample.Text})
+			got := changedFunctions(t.Context(), api.FileEditSnapshot{Path: sample.Path, Before: &before, After: sample.Text})
 			want := changedFunction{name: "old", line: 1 + strings.Count(sample.Text[:at], "\n")}
-			if !whole || !slices.Equal(got, []changedFunction{want}) {
-				t.Fatalf("changed = %+v, whole %v, want %+v", got, whole, want)
+			if !slices.Equal(got, []changedFunction{want}) {
+				t.Fatalf("changed = %+v, want %+v", got, want)
 			}
 		})
 	}
@@ -43,7 +43,7 @@ func TestChangedFunctionsAreToldFromMovedAndNewOnes(t *testing.T) {
 	const two = "package a\n\nfunc A() { x() }\n\nfunc B() { y() }\n"
 	for _, tc := range []struct {
 		name, path, before, after string
-		deleted, unread           bool
+		deleted                   bool
 		want                      []changedFunction
 	}{
 		{name: "moved", path: "a.go", before: two, after: "package a\n\nfunc B() { y() }\n\n// A now comes last.\nfunc A() { x() }\n"},
@@ -69,17 +69,18 @@ func TestChangedFunctionsAreToldFromMovedAndNewOnes(t *testing.T) {
 			after:  "def outer():\n    def inner():\n        return 2\n    return inner()\n",
 			want:   []changedFunction{{name: "inner", line: 2}},
 		},
-		{name: "syntax error", path: "a.go", before: two, after: "package a\n\nfunc A() { x( }\n\nfunc B() { y() }\n", unread: true},
-		{name: "no code", path: "notes.unknown", before: "a", after: "b", unread: true},
+		{name: "missing beside a syntax error", path: "a.go", before: two, after: "package a\n\nvar =\n\nfunc B() { y() }\n"},
+		{name: "changed beside a syntax error", path: "a.go", before: two, after: "package a\n\nfunc A() { z() }\n\nfunc B() { y() }\n\nvar =\n", want: []changedFunction{{name: "A", line: 3}}},
+		{name: "no code", path: "notes.unknown", before: "a", after: "b"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, whole := changedFunctions(t.Context(), api.FileEditSnapshot{Path: tc.path, Before: &tc.before, After: tc.after, Deleted: tc.deleted})
-			if whole == tc.unread || !slices.Equal(got, tc.want) {
-				t.Fatalf("changed = %+v, whole %v, want %+v", got, whole, tc.want)
+			got := changedFunctions(t.Context(), api.FileEditSnapshot{Path: tc.path, Before: &tc.before, After: tc.after, Deleted: tc.deleted})
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("changed = %+v, want %+v", got, tc.want)
 			}
 		})
 	}
-	if got, whole := changedFunctions(t.Context(), api.FileEditSnapshot{Path: "a.go", After: two}); len(got) > 0 || !whole {
-		t.Fatalf("a new file changed %+v, whole %v", got, whole)
+	if got := changedFunctions(t.Context(), api.FileEditSnapshot{Path: "a.go", After: two}); len(got) > 0 {
+		t.Fatalf("a new file changed %+v", got)
 	}
 }

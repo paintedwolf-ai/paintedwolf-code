@@ -27,11 +27,14 @@ type CallersQuestion struct {
 type CallersOutcome int
 
 const (
-	// CallersUnknown is the answer when something that could call the function
-	// was not read. It never means that nothing does.
+	// CallersUnknown is the answer when nothing could be looked up. It never
+	// means that nothing calls the function.
 	CallersUnknown CallersOutcome = iota
 	// CallersFound holds every call.
 	CallersFound
+	// CallersInPart holds the calls that were found, beside files that could
+	// be read only in part.
+	CallersInPart
 	// CallersTooMany says that more files mention the name than may be read.
 	CallersTooMany
 )
@@ -49,7 +52,9 @@ type CallersAnswer struct {
 	Outcome CallersOutcome
 	Sites   []CallSite
 	// Mentions counts the files that hold the name.
-	Mentions  int
+	Mentions int
+	// InPart counts the files that were read only in part.
+	InPart    int
 	FilesRead int
 	BytesRead int
 }
@@ -98,11 +103,11 @@ func (s *Service) evaluateCallers(ctx context.Context, in EvaluateInput, availab
 		answer := s.callers(ctx, CallersQuestion{RootID: f.rootID, Path: f.path, Name: f.name, Line: f.line, MaxFiles: files, MaxBytes: bytes})
 		files, bytes = max(0, files-answer.FilesRead), max(0, bytes-answer.BytesRead)
 		switch answer.Outcome {
-		case CallersFound:
+		case CallersFound, CallersInPart:
 			sites := slices.DeleteFunc(slices.Clone(answer.Sites), func(at CallSite) bool {
 				return !f.removed() && edited[rootedPath{f.rootID, at.Path}]
 			})
-			if summary := sitesSummary(ctx, f, sites, len(functions), available); summary != "" {
+			if summary := sitesSummary(ctx, f, sites, answer.InPart, len(functions), available); summary != "" {
 				return Note{Policy: PolicyCallers, Variant: VariantCallers, Summary: summary, Path: f.path}, about, true
 			}
 		case CallersTooMany:
@@ -126,8 +131,7 @@ func editedFunctions(ctx context.Context, edits []api.FileEditSnapshot) []edited
 		if left -= len(*edit.Before) + len(edit.After); left < 0 {
 			break
 		}
-		changed, _ := changedFunctions(ctx, edit)
-		for _, f := range changed {
+		for _, f := range changedFunctions(ctx, edit) {
 			out = append(out, editedFunction{f, edit.RootID, edit.Path})
 		}
 	}
@@ -136,7 +140,7 @@ func editedFunctions(ctx context.Context, edits []api.FileEditSnapshot) []edited
 }
 
 // sitesSummary lists as many calls as fit and counts the rest.
-func sitesSummary(ctx context.Context, f editedFunction, sites []CallSite, changed, available int) string {
+func sitesSummary(ctx context.Context, f editedFunction, sites []CallSite, inPart, changed, available int) string {
 	certain := slices.DeleteFunc(slices.Clone(sites), func(at CallSite) bool { return at.Uncertain })
 	listed, uncertain := certain, len(sites)-len(certain)
 	if len(certain) == 0 {
@@ -147,7 +151,7 @@ func sitesSummary(ctx context.Context, f editedFunction, sites []CallSite, chang
 	for _, at := range listed[:min(len(listed), maxListedCalls)] {
 		places = append(places, sanitizeDisplay(at.Path)+":"+strconv.Itoa(at.Line))
 		layouts = slices.Insert(layouts, 0, map[string]any{
-			"places": strings.Join(places, ", "), "more": len(listed) - len(places), "certain": len(certain) > 0, "uncertain": uncertain,
+			"places": strings.Join(places, ", "), "more": len(listed) - len(places), "certain": len(certain) > 0, "uncertain": uncertain, "in_part": inPart,
 		})
 	}
 	return callersSummary(ctx, f, changed, available, layouts...)

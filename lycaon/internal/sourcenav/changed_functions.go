@@ -35,20 +35,21 @@ type functionText struct {
 
 // changedFunctions lists the functions that an edit changed or removed, in the
 // order of the file before it. A new function and one that only moved are not
-// among them. It reports false when a version of the file was not analyzed
-// whole, because a function missing from it proves nothing.
-func changedFunctions(ctx context.Context, edit api.FileEditSnapshot) ([]changedFunction, bool) {
+// among them. A function that a version with a syntax error does not show may
+// still be there, so it is not listed as removed.
+func changedFunctions(ctx context.Context, edit api.FileEditSnapshot) []changedFunction {
 	if edit.Before == nil {
-		return nil, true
+		return nil
 	}
-	before, ok := functionTexts(ctx, edit.Path, *edit.Before)
+	before, _, ok := functionTexts(ctx, edit.Path, *edit.Before)
 	if !ok {
-		return nil, false
+		return nil
 	}
 	var after []functionText
+	whole := true
 	if !edit.Deleted {
-		if after, ok = functionTexts(ctx, edit.Path, edit.After); !ok {
-			return nil, false
+		if after, whole, ok = functionTexts(ctx, edit.Path, edit.After); !ok {
+			return nil
 		}
 	}
 	// What is the same in both versions pairs off first, so that an overload
@@ -66,32 +67,32 @@ func changedFunctions(ctx context.Context, edit api.FileEditSnapshot) ([]changed
 	for _, f := range gone {
 		now := slices.IndexFunc(after, func(a functionText) bool { return a.name == f.name })
 		if now < 0 {
-			changed = append(changed, changedFunction{name: f.name})
+			if whole {
+				changed = append(changed, changedFunction{name: f.name})
+			}
 			continue
 		}
 		changed = append(changed, changedFunction{name: f.name, line: after[now].line})
 		after = slices.Delete(after, now, now+1)
 	}
-	return changed, true
+	return changed
 }
 
-// functionTexts reads the functions of one version of a file. It reports false
-// when the file cannot be read as code or holds a syntax error, which can hide
-// a function that is there.
-func functionTexts(ctx context.Context, path, src string) ([]functionText, bool) {
+// functionTexts reads the functions of one version of a file, and whether it is
+// free of syntax errors. It reports false for ok when there is no code to read.
+func functionTexts(ctx context.Context, path, src string) (texts []functionText, whole, ok bool) {
 	entry := filekind.Detect(ctx, filekind.DetectReq{Filename: path, HeadSample: []byte(src), Mode: filekind.DepthShallow}).Grammar
 	if entry == nil {
-		return nil, false
+		return nil, false, false
 	}
 	var functions []repomap.DefinitionSpan
-	whole := false
 	err := repomap.BorrowFacts(ctx, *entry, []byte(src), repomap.DefinitionFacts, func(tree *gotreesitter.Tree, facts repomap.TreeFacts) error {
 		whole = syntaxhealth.AnalyzeWithTree(ctx, entry.Name, path, []byte(src), tsparse.Analysis, tree).Status == syntaxhealth.StatusClean
 		functions = facts.Definitions
 		return nil
 	})
-	if err != nil || !whole {
-		return nil, false
+	if err != nil {
+		return nil, false, false
 	}
 	functions = slices.DeleteFunc(functions, func(d repomap.DefinitionSpan) bool {
 		switch d.Kind {
@@ -103,7 +104,7 @@ func functionTexts(ctx context.Context, path, src string) ([]functionText, bool)
 	slices.SortStableFunc(functions, func(a, b repomap.DefinitionSpan) int {
 		return cmp.Or(cmp.Compare(a.StartByte, b.StartByte), cmp.Compare(b.EndByte, a.EndByte))
 	})
-	texts := make([]functionText, 0, len(functions))
+	texts = make([]functionText, 0, len(functions))
 	for i, f := range functions {
 		var own strings.Builder
 		at := f.StartByte
@@ -119,5 +120,5 @@ func functionTexts(ctx context.Context, path, src string) ([]functionText, bool)
 		own.WriteString(src[at:f.EndByte])
 		texts = append(texts, functionText{name: f.Name, line: f.NameLine, text: own.String()})
 	}
-	return texts, true
+	return texts, whole, true
 }
