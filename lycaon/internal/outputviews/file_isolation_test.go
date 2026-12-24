@@ -58,9 +58,19 @@ func retainThreeLiveLeaves(
 
 func restoreAllFiles(t *testing.T, mgr *outputviews.Manager, f *outputViewFixture) {
 	t.Helper()
-	release, err := mgr.HoldSessionFiles(t.Context(), f.sessionID, f.outputDir)
-	testutil.FailErr(t, "restore all files", err)
-	release()
+	rows, err := f.sqlDB.QueryContext(t.Context(), `SELECT rel_path FROM session_output_views WHERE session_id = ?`, f.sessionID)
+	testutil.FailErr(t, "list output files", err)
+	defer func() { _ = rows.Close() }()
+	var paths []string
+	for rows.Next() {
+		var rel string
+		testutil.FailErr(t, "scan output file", rows.Scan(&rel))
+		paths = append(paths, rel)
+	}
+	testutil.FailErr(t, "read output files", rows.Err())
+	for _, rel := range paths {
+		testutil.FailErr(t, "restore "+rel, mgr.VerifyAndRepairView(t.Context(), f.sessionID, f.outputDir, rel))
+	}
 }
 
 func lookupViewRow(t *testing.T, f *outputViewFixture, relPath string) (hostID, blobRelPath string) {
