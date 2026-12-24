@@ -47,8 +47,16 @@ type reexportEntry struct {
 	name    string
 }
 
+// called is the name a call site is written with and the line of that name.
+// A callee that is computed has no name, and the line is the site's.
+type called struct {
+	name string
+	line int
+}
+
 type invocation struct {
 	point
+	called
 	owner, target int
 	deferred      deferredRef
 	returned      any
@@ -79,24 +87,14 @@ type fileSites struct {
 	nodes      int
 	sites      int
 	calls      []invocation
-	unresolved []unresolvedSites
+	unresolved []unresolvedSite
 }
 
-// unresolvedSites counts the sites this file alone shows to be unresolvable,
-// by the reason full analysis gives each.
-type unresolvedSites struct {
+// unresolvedSite is a call that this file alone shows to be unresolvable, with
+// the reason full analysis gives.
+type unresolvedSite struct {
+	called
 	reason relation.UnresolvedCallReason
-	count  int
-}
-
-func (s *fileSites) leave(reason relation.UnresolvedCallReason) {
-	for i := range s.unresolved {
-		if s.unresolved[i].reason == reason {
-			s.unresolved[i].count++
-			return
-		}
-	}
-	s.unresolved = append(s.unresolved, unresolvedSites{reason, 1})
 }
 
 // fileSummary is the cached language-neutral summary of one file, split into
@@ -111,7 +109,7 @@ type fileSummary struct {
 
 func (m *fileSummary) bytes() int64 {
 	n := int64(768 + len(m.context) + len(m.exports.file.Path) + len(m.exports.file.Lang) + len(m.exports.file.Digest) + len(m.exports.module) + len(m.exports.root.Kind) + len(m.exports.root.Field))
-	n += int64(cap(m.exports.modules)*16+cap(m.exports.modified)*16+cap(m.exports.packages)*24+cap(m.exports.goFunctions)*56+cap(m.exports.decls)*208+cap(m.exports.reexports)*72+cap(m.sites.calls)*288+cap(m.sites.unresolved)*24+cap(m.exports.gaps)*32) + m.exports.loss.bytes()
+	n += int64(cap(m.exports.modules)*16+cap(m.exports.modified)*16+cap(m.exports.packages)*24+cap(m.exports.goFunctions)*56+cap(m.exports.decls)*208+cap(m.exports.reexports)*72+cap(m.sites.calls)*328+cap(m.sites.unresolved)*40+cap(m.exports.gaps)*32) + m.exports.loss.bytes()
 	for _, mod := range m.exports.modules {
 		n += int64(len(mod))
 	}
@@ -136,8 +134,11 @@ func (m *fileSummary) bytes() int64 {
 	for _, r := range m.exports.reexports {
 		n += int64(len(r.alias) + len(r.module) + len(r.name))
 	}
+	for _, u := range m.sites.unresolved {
+		n += int64(len(u.called.name))
+	}
 	for _, c := range m.sites.calls {
-		n += int64(len(c.use) + len(c.deferred.runs) + len(c.deferred.lang) + len(c.deferred.module) + len(c.deferred.name) + len(c.deferred.dir) + len(c.deferred.pkg) + cap(c.deferred.args.labels)*16 + cap(c.deferred.args.literal)*16)
+		n += int64(len(c.called.name) + len(c.use) + len(c.deferred.runs) + len(c.deferred.lang) + len(c.deferred.module) + len(c.deferred.name) + len(c.deferred.dir) + len(c.deferred.pkg) + cap(c.deferred.args.labels)*16 + cap(c.deferred.args.literal)*16)
 		for _, l := range c.deferred.args.labels {
 			n += int64(len(l))
 		}
@@ -276,7 +277,7 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 		m.sites.sites++
 		ref := d.callReference(i)
 		options, basis := ref.options, ref.basis
-		site := invocation{point: point{i, n}, owner: slots[d.owner[i]], target: -1, deferred: ref.deferred}
+		site := invocation{point: point{i, n}, called: d.unit.calledAs(i), owner: slots[d.owner[i]], target: -1, deferred: ref.deferred}
 		if site.deferred.kind != deferNone {
 			site.deferred.lang = strings.Clone(site.deferred.lang)
 			site.deferred.module = strings.Clone(site.deferred.module)
@@ -287,7 +288,7 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 			if proven(options, basis) && options[0].file == d.unit.file.Path {
 				site.target = slots[options[0].index]
 			} else {
-				m.sites.leave(classifyUnresolved(len(options), basis))
+				m.sites.unresolved = append(m.sites.unresolved, unresolvedSite{site.called, classifyUnresolved(len(options), basis)})
 				continue
 			}
 		}
@@ -295,6 +296,23 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 		m.sites.calls = append(m.sites.calls, site)
 	}
 	return m, nil
+}
+
+func (u *unit) calledAs(site int) called {
+	_, member := u.receiver(site)
+	leaf := -1
+	if member >= 0 || !u.invokesReceiver(site) && !u.computed(u.callee(site)) {
+		leaf = u.calledName(site)
+	}
+	if leaf < 0 {
+		return called{line: u.nodes[site].Line}
+	}
+	name := u.name(leaf)
+	// A command's dots, colons and slashes are part of its one name.
+	if !has("bash powershell", u.file.Lang) {
+		name = lastSegment(name)
+	}
+	return called{strings.Clone(name), u.nodes[leaf].Line}
 }
 
 func (c *Cache) dropModule(el *list.Element) {
