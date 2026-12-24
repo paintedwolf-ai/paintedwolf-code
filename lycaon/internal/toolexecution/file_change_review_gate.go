@@ -17,7 +17,7 @@ import (
 )
 
 // ContentReview returns what a person has to review in prepared changes.
-type ContentReview func(ctx context.Context, tool string, changes []tools.FileChange, tc tools.ToolContext) []gate.ContentReview
+type ContentReview func(ctx context.Context, tool string, changes []tools.FileChange, tc tools.ToolContext) ([]gate.ContentReview, error)
 
 // SetContentReview supplies the review every prepared change is held to.
 func (e *Boundary) SetContentReview(review ContentReview) {
@@ -28,15 +28,15 @@ func (e *Boundary) SetContentReview(review ContentReview) {
 
 // contentReviews lists what a person has to review in changes and has not
 // approved in this invocation.
-func (e *Boundary) contentReviews(ctx context.Context, tool string, changes []tools.FileChange, tc tools.ToolContext) []gate.ContentReview {
+func (e *Boundary) contentReviews(ctx context.Context, tool string, changes []tools.FileChange, tc tools.ToolContext) ([]gate.ContentReview, error) {
 	if e.contentReview == nil {
-		return nil
+		return nil, nil
 	}
 	open := slices.DeleteFunc(slices.Clone(changes), func(change tools.FileChange) bool {
 		return !change.ChangesFiles() || tc.AuthoredContentApproved(change)
 	})
 	if len(open) == 0 {
-		return nil
+		return nil, nil
 	}
 	return e.contentReview(ctx, tool, open, tc)
 }
@@ -74,7 +74,11 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 			if tc.ConsumeContentApproval(changes) {
 				return nil
 			}
-			if reviews := e.contentReviews(ctx, tool, changes, tc); len(reviews) > 0 {
+			reviews, err := e.contentReviews(ctx, tool, changes, tc)
+			if err != nil {
+				return err
+			}
+			if len(reviews) > 0 {
 				return &toolrejection.ToolReject{Code: policycode.FileChangeApprovalUnavailable, Data: map[string]any{"path": reviews[0].Path}}
 			}
 			return nil
@@ -124,7 +128,11 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 			}
 			action.Mutations.FileChanges = append(action.Mutations.FileChanges, change.Preview)
 		}
-		action.Mutations.ContentReviews = e.contentReviews(ctx, tool, changes, tc)
+		reviews, err := e.contentReviews(ctx, tool, changes, tc)
+		if err != nil {
+			return err
+		}
+		action.Mutations.ContentReviews = reviews
 		result, err := e.Approvals.approvalGate.Evaluate(ctx, action)
 		if err != nil {
 			return err

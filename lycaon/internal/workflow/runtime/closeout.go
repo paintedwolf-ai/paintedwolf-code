@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -22,22 +23,22 @@ func (m *SessionPolicy) ActiveCloseoutGateState(ctx context.Context, sessionID s
 	}
 	manifest, err := m.Resolver.ForRun(ctx, active)
 	if err != nil {
-		return state, err
+		return state, runstate.Unread("workflow of run", err)
 	}
-	def, ok := manifest.PhaseForRun(active, active.CurrentPhase)
-	if !ok {
-		return state, fmt.Errorf("workflow closeout phase %s unavailable", active.CurrentPhase)
+	def, err := manifest.CurrentPhase(active)
+	if err != nil {
+		return state, runstate.Unread("phase of run", err)
 	}
 	if !def.Closeout.Gated() && def.ReviewLoop == nil {
 		return state, nil
 	}
 	vars, err := m.Runs.GetScaffoldVars(ctx, active.ID)
 	if err != nil || scaffoldvars.HasPendingUserInput(vars) {
-		return state, err
+		return state, runstate.Unread("closeout gates", err)
 	}
 	met, result, err := m.gateEvaluator().PhaseGateMet(ctx, manifest, active, vars)
 	if err != nil || met {
-		return state, err
+		return state, runstate.Unread("closeout gates", err)
 	}
 	state.Gated = true
 	state.Phase = strings.TrimSpace(active.CurrentPhase)

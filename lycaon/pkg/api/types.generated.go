@@ -2839,7 +2839,7 @@ type ContentApplyPayload struct {
 	Path       string  `json:"path"`
 	Before     *string `json:"before,omitempty"`
 	After      string  `json:"after"`
-	// Name of the workflow whose content review asks. Absent when no workflow is known to ask.
+	// Name of the workflow whose content review asks. Absent when a review rule asks.
 	Workflow string `json:"workflow,omitempty"`
 	// The review asks because the review settings that may cover the file, or the workflow's, cannot be read.
 	PolicyUnread bool `json:"policy_unread,omitempty"`

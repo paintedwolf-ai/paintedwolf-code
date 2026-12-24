@@ -39,10 +39,9 @@ type ReportEligibilityRequest struct {
 	Inputs EligibilityInputs
 	// Progress is the current scoped plan snapshot.
 	Progress progress.Snapshot
-	// ProgressReadFailed distinguishes an unavailable/failed progress read from
-	// a known plan-free session. An unknown progress read can never certify
+	// ProgressUnread is why Progress is not known; it then certifies no
 	// ordinary or forced settlement.
-	ProgressReadFailed bool
+	ProgressUnread error
 	// SurfaceMayFinish reports whether the active surface may finish with user prose.
 	SurfaceMayFinish bool
 	// HostCycleTurn indicates a host-originated wake or worker-finished cycle.
@@ -57,6 +56,9 @@ type ReportEligibilityRequest struct {
 	PendingUserInput bool
 	// Report phases own the reply even without a new tool effect.
 	ReportPhaseActive bool
+	// ReportPhaseUnread is why ReportPhaseActive is not known; no reply then
+	// passes as a side reply.
+	ReportPhaseUnread error
 	// Only current, host-verified failures permit a blocked report.
 	BlockedVerificationRowIDs map[string]struct{}
 }
@@ -93,7 +95,7 @@ type ReportEligibilityDecision struct {
 func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDecision {
 	pendingIDs, allPendingBlockedVerif, planTerminalWithNA := progressEligibilityFacts(req.Progress, req.BlockedVerificationRowIDs)
 	docVersion, docVersionOK := progressVersionInt64(req.Progress.DocumentVersion())
-	progressReadFailed := req.ProgressReadFailed || !docVersionOK || req.Inputs.ProgressVersion < 0
+	progressReadFailed := req.ProgressUnread != nil || !docVersionOK || req.Inputs.ProgressVersion < 0
 	d := ReportEligibilityDecision{
 		WorkerGeneration:     req.Inputs.WorkerGeneration,
 		ProgressVersion:      req.Inputs.ProgressVersion,
@@ -136,7 +138,7 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 	// 2. Separate informational side reply to a direct user turn while a
 	// prior assignment has outstanding work (active workers, open progress, or
 	// delivered/unaccounted results) and this turn has not adopted or modified it.
-	if req.DirectUserSideReply && !req.ReportPhaseActive && !req.HostCycleTurn && known && !progressReadFailed &&
+	if req.DirectUserSideReply && !req.ReportPhaseActive && req.ReportPhaseUnread == nil && !req.HostCycleTurn && known && !progressReadFailed &&
 		(d.HasActiveWorkers || d.PendingProgressCount > 0 || d.HasUnaccountedResults || d.HasPendingDeliveries) &&
 		!d.HasUnresolvedOverlays && !d.HasAskingDecisions &&
 		!d.HasActionablePrereqs && req.SurfaceMayFinish {

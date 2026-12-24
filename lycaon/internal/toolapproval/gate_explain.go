@@ -43,7 +43,7 @@ func ExplainGate(base ApprovalExplanation, decision *gate.Decision) ApprovalExpl
 		}
 		base.AllowLine = "this change"
 	case api.GateReviewUnread:
-		base.What = withDetail("Change "+CitedValue(decision, "file.path")+".", "the review settings for this file can't be read")
+		base.What = withDetail("Change "+CitedValue(decision, "file.path")+".", "part of this folder can't be read, so it may hold files that need your review")
 		base.AllowLine = "this change"
 	case api.GateSensitiveLocation:
 		base.What = withDetail(base.What, firstNonEmptyCopy(

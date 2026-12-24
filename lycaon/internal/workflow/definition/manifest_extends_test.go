@@ -199,7 +199,7 @@ func TestExtendedWorkflowReview(t *testing.T) {
 			testutil.FailErr(t, "store run definition", err)
 			stored, err := DecodeRunManifest(raw)
 			testutil.FailErr(t, "read run definition", err)
-			if diff := cmp.Diff(tc.want, stored.ContentReview("build"), cmpopts.EquateEmpty()); diff != "" {
+			if diff := cmp.Diff(tc.want, stored.ContentReview(stored.PhaseDefs[0]), cmpopts.EquateEmpty()); diff != "" {
 				t.Fatalf("review in force differs:\n%s", diff)
 			}
 		})

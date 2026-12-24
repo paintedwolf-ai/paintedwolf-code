@@ -7795,7 +7795,7 @@ export interface components {
             path: string;
             before?: string;
             after: string;
-            /** @description Name of the workflow whose content review asks. Absent when no workflow is known to ask. */
+            /** @description Name of the workflow whose content review asks. Absent when a review rule asks. */
             workflow?: string;
             /** @description The review asks because the review settings that may cover the file, or the workflow's, cannot be read. */
             policy_unread?: boolean;

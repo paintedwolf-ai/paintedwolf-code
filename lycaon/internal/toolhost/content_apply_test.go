@@ -82,8 +82,10 @@ func TestReviewPatternsCoverTheSamePathsInEveryRule(t *testing.T) {
 		for name, asker := range askers {
 			t.Run(name+"/"+tc.pattern+"/"+tc.path, func(t *testing.T) {
 				resolved := projectpaths.Resolved{Abs: filepath.Join(root, tc.path), DisplayPath: tc.path}
-				if asks := asker(tc.pattern).RequiresReview(t.Context(), "write", resolved, tctx).Required; asks != tc.covers {
-					t.Fatalf("a change to %s asks = %v, want %v", tc.path, asks, tc.covers)
+				need, err := asker(tc.pattern).RequiresReview(t.Context(), "write", resolved, tctx)
+				testutil.FailErr(t, "decide review", err)
+				if need.Required != tc.covers {
+					t.Fatalf("a change to %s asks = %v, want %v", tc.path, need.Required, tc.covers)
 				}
 			})
 		}

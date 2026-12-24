@@ -1,16 +1,24 @@
 package commands
 
 import (
+	"context"
+	"errors"
+	"os"
 	"path/filepath"
+	"slices"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/session/turnsettlement"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -89,7 +97,9 @@ func (s *commandProgramSession) chatWriteAsks(t *testing.T, host *programHost, p
 	})
 }
 
-func (s *commandProgramSession) workerWriteAsks(t *testing.T, host *programHost, path string) bool {
+// worker claims one task to write the file. It returns the worker's session,
+// empty until it has one, and its run.
+func (s *commandProgramSession) worker(t *testing.T) (func() string, func() error) {
 	t.Helper()
 	task := wire.WorkerTask{ParentSessionID: s.session, Prompt: "write the file", Brief: "write", AgentType: "implementer",
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}}}
@@ -107,10 +117,16 @@ func (s *commandProgramSession) workerWriteAsks(t *testing.T, host *programHost,
 		}
 		return ""
 	}
-	return writeAsks(t, host, s, path, workerSession, func() error {
+	return workerSession, func() error {
 		_, err := wiring.WiringWorkerExecutor(s.h).Execute(t.Context(), *claimed, worker.RunContextForTask(*claimed, s.dir))
 		return err
-	})
+	}
+}
+
+func (s *commandProgramSession) workerWriteAsks(t *testing.T, host *programHost, path string) bool {
+	t.Helper()
+	session, run := s.worker(t)
+	return writeAsks(t, host, s, path, session, run)
 }
 
 // A workflow's review reaches every write made for it: in each phase, by the
@@ -146,5 +162,84 @@ func TestPhaseReviewPathsCoverTheirFiles(t *testing.T) {
 				t.Errorf("a write to src/deep/main.go asked = %v, want %v", asked, covers)
 			}
 		})
+	}
+}
+
+var errRunUnread = errors.New("run cannot be read")
+
+// unreadCaller fails every read of one workflow run while it is armed.
+type unreadCaller struct {
+	runstate.RunsRepository
+	run   string
+	armed atomic.Bool
+}
+
+func (r *unreadCaller) Get(ctx context.Context, id string) (*wire.WorkflowRun, error) {
+	if id == r.run && r.armed.Load() {
+		return nil, errRunUnread
+	}
+	return r.RunsRepository.Get(ctx, id)
+}
+
+// While the review of a calling workflow cannot be read, no way of writing lands
+// a change or asks a person. The turn ends held, and the next one asks again.
+func TestUnreadWorkflowReviewHoldsTheTurn(t *testing.T) {
+	host := newProgramHost(t)
+	s, caller := startReviewedWorkflow(t, host, &workflowdef.PhaseContentReview{}, nil)
+	called := workflowdef.Manifest{ID: "called-" + uuid.NewString(), Version: "1.0.0", PhaseDefs: []workflowdef.PhaseDef{{ID: "build", Next: "done"}, {ID: "done"}}}
+	host.h.RegisterManifest(called)
+	manager := s.h.Workflows.Manager
+	_, err := manager.Children.InvokeChild(t.Context(), caller.ID, workflowdef.InvokeWorkflowSpec{WorkflowID: called.ID, Version: called.Version, Blueprint: workflowdef.ChildBlueprintNone})
+	testutil.FailErr(t, "call workflow", err)
+	runs := &unreadCaller{RunsRepository: manager.Policy.Runs, run: caller.ID}
+	manager.Policy.Runs = runs
+
+	calls := map[string]func(path string) map[string]any{
+		"write":   func(path string) map[string]any { return map[string]any{"path": path, "content": "package a\n"} },
+		"command": func(path string) map[string]any { return map[string]any{"command": "printf 'package a\\n' > " + path} },
+	}
+	for tool, args := range calls {
+		for _, who := range []string{"chat", "worker"} {
+			t.Run(who+"/"+tool, func(t *testing.T) {
+				runs.armed.Store(true)
+				path := who + "-" + tool + ".go"
+				host.models.use(s.session, llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
+					Pattern: "write the file", ToolCalls: []llm.MockToolCall{{ID: uuid.NewString(), Name: tool, Args: args(path)}}, FollowUpText: "Finished.",
+				}}}))
+				changing := func() string { return s.session }
+				if who == "chat" {
+					held, err := s.h.Sessions.Manager.Submissions.Prompt(t.Context(), s.session, "write the file")
+					testutil.FailErr(t, "run the turn", err)
+					if !held.IsCloseoutBlocked() || held.CloseoutBlocked.Code != turnsettlement.WorkflowUnreadCode {
+						t.Errorf("turn = %+v, want it held", held)
+					}
+				} else {
+					session, run := s.worker(t)
+					if err := run(); err == nil {
+						t.Error("the worker's round ended as if its change had landed")
+					}
+					changing = session
+				}
+				if _, err := os.Stat(filepath.Join(s.dir, path)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("the change landed: %v", err)
+				}
+				messages, err := s.h.Store.Transcript.GetMessages(t.Context(), changing())
+				testutil.FailErr(t, "read transcript", err)
+				if !slices.ContainsFunc(messages, func(m wire.Message) bool {
+					return m.ToolResult != nil && slices.Contains(m.ToolResult.Codes, policycode.WorkflowReviewUnread.String())
+				}) {
+					t.Error("no result says that the review could not be read")
+				}
+				pending, err := s.h.Sessions.Checkpoints.ListPending(t.Context(), changing(), nil)
+				testutil.FailErr(t, "list questions", err)
+				if len(pending) != 0 {
+					t.Errorf("a person was asked: %+v", pending)
+				}
+				runs.armed.Store(false)
+				if who == "chat" && !s.chatWriteAsks(t, host, path) {
+					t.Error("the next turn wrote and nobody was asked")
+				}
+			})
+		}
 	}
 }

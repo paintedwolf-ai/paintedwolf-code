@@ -34,15 +34,15 @@ func TestPausedReviewRuleAsksAgainAfterItsEnd(t *testing.T) {
 			store, err := NewReviewStoreAt(filepath.Join(t.TempDir(), "review.yaml"))
 			testutil.FailErr(t, "open review store", err)
 			testutil.FailErr(t, "store review rule", store.PutGlobal(ReviewConfig{ReviewPaths: []ContentReviewRule{tc.rule}}))
-			if got := asksInFolder(store, t.TempDir(), "src/foo.go"); (got == ReviewAsked) != tc.want {
-				t.Fatalf("answer = %q, want asked %v", got, tc.want)
+			if got := asksInFolder(store, t.TempDir(), "src/foo.go"); got != tc.want {
+				t.Fatalf("asked = %v, want %v", got, tc.want)
 			}
 		})
 	}
 }
 
 // asksInFolder asks about a write to path in a project of one folder.
-func asksInFolder(store *ReviewStore, dir, path string) ReviewAnswer {
+func asksInFolder(store *ReviewStore, dir, path string) bool {
 	folder := projectroot.RootRef{ID: "root", Path: dir, IsPrimary: true}
 	place := projectroot.Place{Root: folder, Rel: path, Abs: fspath.CanonicalPath(filepath.Join(dir, path))}
 	return store.RulesFor([]projectroot.RootRef{folder}).Asks("write", []projectroot.Place{place})
@@ -72,7 +72,7 @@ func TestReviewPauseSurvivesProjectRoundTrip(t *testing.T) {
 	if got == nil || !got.Equal(until) {
 		t.Fatalf("disabled_until = %v want %v", got, until)
 	}
-	if asksInFolder(reread, projectDir, "src/foo.go") != ReviewNotAsked {
+	if asksInFolder(reread, projectDir, "src/foo.go") {
 		t.Fatal("persisted pause did not suppress review")
 	}
 }

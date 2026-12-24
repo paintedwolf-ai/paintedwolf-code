@@ -1,6 +1,7 @@
 package definition
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -237,9 +238,9 @@ func (r *PhaseContentReview) clone() *PhaseContentReview {
 
 // ContentReview is the review in force in a phase: the phase's own, or the
 // workflow's when the phase states none. Nil means neither states one.
-func (m Manifest) ContentReview(phaseID string) *PhaseContentReview {
-	if def, ok := m.PhaseByID(phaseID); ok && def.ContentReview != nil {
-		return def.ContentReview.clone()
+func (m Manifest) ContentReview(phase PhaseDef) *PhaseContentReview {
+	if phase.ContentReview != nil {
+		return phase.ContentReview.clone()
 	}
 	return m.workflowReview().clone()
 }
@@ -454,6 +455,16 @@ func (m Manifest) PhaseForRun(run *api.WorkflowRun, id string) (PhaseDef, bool) 
 	def.CompleteWhen = strings.TrimSpace(def.ChildCompleteWhen)
 	def.Gates = append([]string(nil), def.ChildGates...)
 	return def, true
+}
+
+// CurrentPhase returns the phase the run is in. A run whose phase its workflow
+// does not have is an error, never a phase without requirements.
+func (m Manifest) CurrentPhase(run *api.WorkflowRun) (PhaseDef, error) {
+	def, ok := m.PhaseForRun(run, run.CurrentPhase)
+	if !ok {
+		return PhaseDef{}, fmt.Errorf("workflow %q has no current phase %q", run.WorkflowID, run.CurrentPhase)
+	}
+	return def, nil
 }
 
 func copyPhaseTransitions(in []PhaseTransitionDef) []PhaseTransitionDef {

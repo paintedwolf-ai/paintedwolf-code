@@ -180,9 +180,9 @@ func (s *ReviewStore) Layers(scope llm.SettingsScope, projectDir string) ReviewL
 }
 
 // reviewEverythingRule stands in for a project review.yaml the host could not
-// read: the paths it protected are unknown, so every edit asks for review.
+// read: the paths it protected are unknown, so no edit lands.
 func reviewEverythingRule(rejected ProjectRejection) ContentReviewRule {
-	return ContentReviewRule{Path: "**", Reason: "Every edit asks for review until this project's review settings can be read (" + rejected.Detail + ")."}
+	return ContentReviewRule{Path: "**", Reason: "No edit lands until this project's review settings can be read (" + rejected.Detail + ")."}
 }
 
 // ProjectRejected reports a project review.yaml the host could not apply.

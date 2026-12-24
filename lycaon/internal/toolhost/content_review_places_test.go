@@ -5,11 +5,13 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolhost"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -80,7 +82,8 @@ func TestReviewRulesHoldByFolder(t *testing.T) {
 					dir, err := tools.CallerRootDir(tctx, file)
 					testutil.FailErr(t, "locate the caller's folder", err)
 					for name, covered := range map[string]bool{"secrets/key.pem": holds[file.ID], "src/main.go": false} {
-						need := service.RequiresReview(t.Context(), "write", projectpaths.Resolved{Abs: filepath.Join(dir, name)}, tctx)
+						need, err := service.RequiresReview(t.Context(), "write", projectpaths.Resolved{Abs: filepath.Join(dir, name)}, tctx)
+						testutil.FailErr(t, "decide review", err)
 						if need.Required != covered {
 							t.Errorf("%s rule, %s in %s, open %s, worker %v: asks = %v, want %v", holder, name, file.ID, open.ID, branch != "", need.Required, covered)
 						}
@@ -91,9 +94,10 @@ func TestReviewRulesHoldByFolder(t *testing.T) {
 	}
 }
 
-// Rules that cannot be read ask, as their own reason, about each file they may
-// cover and about no other.
-func TestUnreadReviewRulesAskAboutTheirFolder(t *testing.T) {
+// Rules that cannot be read refuse a change of each file they may cover and of
+// no other, whichever way the change is made. Nobody is asked: an answer would
+// not repair the file.
+func TestUnreadReviewRulesRefuseChangesInTheirFolder(t *testing.T) {
 	for holder, holds := range map[string]map[string]bool{
 		"primary": {"primary": true, "second": true, "nested": true},
 		"second":  {"second": true},
@@ -108,9 +112,16 @@ func TestUnreadReviewRulesAskAboutTheirFolder(t *testing.T) {
 		tctx := tools.ToolContext{Source: tools.InvocationSource{Roots: folders.all(), ActiveRootID: "second"}}
 		for _, file := range folders.all() {
 			change := tools.FileChange{Path: filepath.Join(file.Path, "a.txt"), Preview: api.ApprovalFileChange{Operation: string(api.SourceChangeOpDelete)}}
-			reviews := service.ReviewsFileChanges(t.Context(), "delete", []tools.FileChange{change}, tctx)
-			if asks := len(reviews) == 1 && reviews[0].Unread; asks != holds[file.ID] {
-				t.Errorf("%s folder's rules unread, file in %s: reviews = %+v, want asked %v", holder, file.ID, reviews, holds[file.ID])
+			reviews, prepared := service.ReviewsFileChanges(t.Context(), "delete", []tools.FileChange{change}, tctx)
+			need, authored := service.RequiresReview(t.Context(), "write", projectpaths.Resolved{Abs: change.Path}, tctx)
+			for _, err := range []error{prepared, authored} {
+				reject := toolrejection.AsToolReject(err)
+				if refused := reject != nil && reject.Code == policycode.ReviewSettingsUnreadable; refused != holds[file.ID] || !refused && err != nil {
+					t.Errorf("%s folder's rules unread, file in %s: %v, want refused %v", holder, file.ID, err, holds[file.ID])
+				}
+			}
+			if len(reviews) > 0 || need.Required {
+				t.Errorf("%s folder's rules unread, file in %s: a person was asked", holder, file.ID)
 			}
 		}
 	}
@@ -150,7 +161,9 @@ func TestFolderChangesAskForTheFilesInside(t *testing.T) {
 		}
 		var asked []string
 		if change.ChangesFiles() {
-			for _, review := range folders.service(t, settings.ContentReviewRule{Path: tc.pattern}).ReviewsFileChanges(t.Context(), string(tc.op), []tools.FileChange{change}, tctx) {
+			reviews, err := folders.service(t, settings.ContentReviewRule{Path: tc.pattern}).ReviewsFileChanges(t.Context(), string(tc.op), []tools.FileChange{change}, tctx)
+			testutil.FailErr(t, "decide reviews", err)
+			for _, review := range reviews {
 				asked = append(asked, review.Path)
 			}
 		}

@@ -55,7 +55,7 @@ Repair is separate from adjudication: rejected submissions spend a bounded repai
 - Workers' changes follow the workflow of the chat they work for.
 - A workflow the host attaches to new chats (`attach.policy: session_create`) has no workflow-wide review, because nobody chose it, and a workflow that extends it does not inherit one. Review rules still apply in those chats.
 
-The host reads the review from the run's stored definition for each change. If it cannot be read, the change waits for a person and the card says so. The review card names the workflow that asks. Skipping review for a file does not lift a workflow's review.
+The host reads the review from the run's stored definition for each change. If it cannot be read, or the run is in a phase its workflow does not have, the change is refused with `WORKFLOW_REVIEW_UNREAD` and the turn is held: nobody is asked, and the next message reads again. The review card names the workflow that asks. Skipping review for a file does not lift a workflow's review.
 
 ## Custom workflows
 

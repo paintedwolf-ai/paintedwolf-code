@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -47,28 +48,35 @@ type ReviewNeed struct {
 	Required bool
 	// Workflow names the workflow that asks, when one does.
 	Workflow string
-	// Unread says that the review settings that may cover the file, or the
-	// workflow's, cannot be read.
+	// Unread says that a changed folder cannot be read through, so a review may
+	// cover files in it.
 	Unread bool
 }
 
 // RequiresReview reports whether a change of the file at resolved by tool
-// pauses for a person.
-func (s *ContentApplyService) RequiresReview(ctx context.Context, tool string, resolved projectpaths.Resolved, tctx tools.ToolContext) ReviewNeed {
+// pauses for a person. A review that may cover the file and cannot be read
+// refuses the change, because a person cannot answer for it.
+func (s *ContentApplyService) RequiresReview(ctx context.Context, tool string, resolved projectpaths.Resolved, tctx tools.ToolContext) (ReviewNeed, error) {
 	if s == nil || s.Mgr == nil || s.Review == nil {
-		return ReviewNeed{}
+		return ReviewNeed{}, nil
 	}
-	policy := s.policy(ctx, tctx)
+	policy, err := s.policy(ctx, tool, resolved.DisplayPath, tctx)
+	if err != nil {
+		return ReviewNeed{}, err
+	}
 	return policy.need(tool, policy.placer.Of(resolved.Abs), policy.placer.Deepest(resolved.Abs))
 }
 
 // ReviewsFileChanges lists the files of prepared changes that a person has to
 // review: one at each end that asks, and for a folder the first inside it.
-func (s *ContentApplyService) ReviewsFileChanges(ctx context.Context, tool string, changes []tools.FileChange, tctx tools.ToolContext) []gate.ContentReview {
-	if s == nil || s.Mgr == nil || s.Review == nil {
-		return nil
+func (s *ContentApplyService) ReviewsFileChanges(ctx context.Context, tool string, changes []tools.FileChange, tctx tools.ToolContext) ([]gate.ContentReview, error) {
+	if s == nil || s.Mgr == nil || s.Review == nil || len(changes) == 0 {
+		return nil, nil
 	}
-	policy := s.policy(ctx, tctx)
+	policy, err := s.policy(ctx, tool, displayPlace(tctx, tools.NewFilePlacer(tctx).Deepest(changes[0].Path)), tctx)
+	if err != nil {
+		return nil, err
+	}
 	var out []gate.ContentReview
 	for _, change := range changes {
 		for _, end := range []string{change.Path, change.FromPath} {
@@ -76,16 +84,19 @@ func (s *ContentApplyService) ReviewsFileChanges(ctx context.Context, tool strin
 				continue
 			}
 			place := policy.placer.Deepest(end)
-			need := policy.need(tool, policy.placer.Of(end), place)
-			if !need.Required && change.Folder {
-				need, place = policy.needInFolder(ctx, tool, end, change)
+			need, err := policy.need(tool, policy.placer.Of(end), place)
+			if err == nil && !need.Required && change.Folder {
+				need, place, err = policy.needInFolder(ctx, tool, end, change)
+			}
+			if err != nil {
+				return nil, err
 			}
 			if need.Required {
 				out = append(out, gate.ContentReview{Path: displayPlace(tctx, place), Workflow: need.Workflow, Unread: need.Unread})
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 func displayPlace(tctx tools.ToolContext, place projectroot.Place) string {
@@ -98,23 +109,30 @@ func displayPlace(tctx tools.ToolContext, place projectroot.Place) string {
 // reviewPolicy is what asks for review in one invocation: the workflow in
 // force, and the review rules without the files a person left out of them.
 type reviewPolicy struct {
+	tctx           tools.ToolContext
 	placer         tools.FilePlacer
 	workflow       string
 	workflowReview *workflowdef.PhaseContentReview
 	workflowPaths  []settings.PathRule
-	workflowUnread bool
 	rules          settings.ReviewRules
 	skips          []hitl.ContentReviewSkip
 }
 
-// policy reads the review in force. A skip list that cannot be read skips
-// nothing.
-func (s *ContentApplyService) policy(ctx context.Context, tctx tools.ToolContext) reviewPolicy {
+// policy reads the review in force for a change at path. A skip list that
+// cannot be read skips nothing.
+func (s *ContentApplyService) policy(ctx context.Context, tool, path string, tctx tools.ToolContext) (reviewPolicy, error) {
 	folders := tools.ProjectFolders(tctx)
-	policy := reviewPolicy{placer: tools.NewFilePlacer(tctx), rules: s.Review.RulesFor(folders)}
+	policy := reviewPolicy{tctx: tctx, placer: tools.NewFilePlacer(tctx), rules: s.Review.RulesFor(folders)}
 	if s.Workflow != nil {
 		name, review, err := s.Workflow.ContentReview(ctx, tctx.Identity.SessionID)
-		policy.workflow, policy.workflowReview, policy.workflowUnread = name, review, err != nil
+		if err != nil {
+			slog.WarnContext(ctx, "change refused: workflow review could not be read", "session_id", tctx.Identity.SessionID, "error", err)
+			return reviewPolicy{}, &toolrejection.ToolReject{
+				Code: policycode.WorkflowReviewUnread, FailureClass: api.FailureClassOwnerError, Retryable: true,
+				Data: map[string]any{"path": path, "tool": tool},
+			}
+		}
+		policy.workflow, policy.workflowReview = name, review
 		if review != nil {
 			for _, pattern := range review.Paths {
 				policy.workflowPaths = append(policy.workflowPaths, settings.PathRuleEverywhere(pattern, folders))
@@ -126,17 +144,30 @@ func (s *ContentApplyService) policy(ctx context.Context, tctx tools.ToolContext
 			policy.skips = skips
 		}
 	}
-	return policy
+	return policy, nil
 }
 
-func (p reviewPolicy) need(tool string, places []projectroot.Place, file projectroot.Place) ReviewNeed {
+func (p reviewPolicy) need(tool string, places []projectroot.Place, file projectroot.Place) (ReviewNeed, error) {
 	if p.workflowCovers(tool, places) {
-		return ReviewNeed{Required: true, Workflow: p.workflow}
+		return ReviewNeed{Required: true, Workflow: p.workflow}, nil
 	}
-	if answer := p.rules.Asks(tool, places); answer != settings.ReviewNotAsked && !p.skipped(file) {
-		return ReviewNeed{Required: true, Unread: answer == settings.ReviewUnread}
+	if p.skipped(file) {
+		return ReviewNeed{}, nil
 	}
-	return ReviewNeed{Required: p.workflowUnread, Unread: p.workflowUnread}
+	if p.rules.Asks(tool, places) {
+		return ReviewNeed{Required: true}, nil
+	}
+	if unread, ok := p.rules.Unread(places); ok {
+		detail := unread.Detail
+		if unread.Folder.ID != p.tctx.Source.ActiveRootID && unread.Folder.Label != "" {
+			detail = "@" + unread.Folder.Label + "/" + detail
+		}
+		return ReviewNeed{}, &toolrejection.ToolReject{
+			Code: policycode.ReviewSettingsUnreadable,
+			Data: map[string]any{"path": displayPlace(p.tctx, file), "tool": tool, "detail": detail},
+		}
+	}
+	return ReviewNeed{}, nil
 }
 
 func (p reviewPolicy) workflowCovers(tool string, places []projectroot.Place) bool {
@@ -156,12 +187,13 @@ func (p reviewPolicy) skipped(file projectroot.Place) bool {
 
 // needInFolder looks for a file that asks among those a folder's change takes
 // from end or puts there. A folder that cannot be read through asks itself.
-func (p reviewPolicy) needInFolder(ctx context.Context, tool, end string, change tools.FileChange) (ReviewNeed, projectroot.Place) {
+func (p reviewPolicy) needInFolder(ctx context.Context, tool, end string, change tools.FileChange) (ReviewNeed, projectroot.Place, error) {
 	folder := p.placer.Deepest(end)
 	if p.rules.Empty() && len(p.workflowPaths) == 0 {
-		return ReviewNeed{}, folder
+		return ReviewNeed{}, folder, nil
 	}
 	var need ReviewNeed
+	var refused error
 	var found projectroot.Place
 	for _, dir := range slices.Compact([]string{end, cmp.Or(change.FromPath, end)}) {
 		err := filepath.WalkDir(dir, func(file string, entry fs.DirEntry, err error) error {
@@ -180,19 +212,19 @@ func (p reviewPolicy) needInFolder(ctx context.Context, tool, end string, change
 			}
 			places := p.placer.Below(end, rel)
 			found = tools.InnermostPlace(places)
-			if need = p.need(tool, places, found); need.Required {
+			if need, refused = p.need(tool, places, found); refused != nil || need.Required {
 				return filepath.SkipAll
 			}
 			return nil
 		})
 		if err != nil {
-			return ReviewNeed{Required: true}, folder
+			return ReviewNeed{Required: true, Unread: true}, folder, ctx.Err()
 		}
-		if need.Required {
-			return need, found
+		if refused != nil || need.Required {
+			return need, found, refused
 		}
 	}
-	return ReviewNeed{}, folder
+	return ReviewNeed{}, folder, nil
 }
 
 // reviewTarget names a file for the skips a person sets.
@@ -213,7 +245,10 @@ func stringOrEmpty(s *string) string {
 // GateApply blocks until the user resolves content_apply, then returns the one
 // host-composed byte sequence the native tool may write.
 func (s *ContentApplyService) GateApply(ctx context.Context, tool string, resolved projectpaths.Resolved, before *string, after string, tctx tools.ToolContext) (string, error) {
-	need := s.RequiresReview(ctx, tool, resolved, tctx)
+	need, err := s.RequiresReview(ctx, tool, resolved, tctx)
+	if err != nil {
+		return "", err
+	}
 	if !need.Required {
 		return after, nil
 	}
@@ -242,7 +277,6 @@ func (s *ContentApplyService) GateApply(ctx context.Context, tool string, resolv
 		After:      maskedAfter,
 		Target:     reviewTarget(tools.NewFilePlacer(tctx).Deepest(resolved.Abs)),
 		Workflow:   need.Workflow,
-		Unread:     need.Unread,
 	}
 	resp, err := s.Mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
 		SessionID:    tctx.Identity.SessionID,

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -133,8 +134,11 @@ func TestProjectReviewFailsClosedWhileItsFileIsUnreadable(t *testing.T) {
 	projectDir := t.TempDir()
 	body := "review_paths:\n  - path: secrets/**\n    reson: typo\n"
 	path := writeProjectFile(t, projectDir, settingsoverlay.BasenameReview, body)
-	if got := asksInFolder(store, projectDir, "src/any/file.go"); got != ReviewUnread {
-		t.Fatalf("answer while review.yaml cannot be read = %q, want %q", got, ReviewUnread)
+	folder := projectroot.RootRef{ID: "root", Path: projectDir, IsPrimary: true}
+	place := projectroot.Place{Root: folder, Rel: "src/any/file.go", Abs: filepath.ToSlash(filepath.Join(projectDir, "src/any/file.go"))}
+	unread, ok := store.RulesFor([]projectroot.RootRef{folder}).Unread([]projectroot.Place{place})
+	if !ok || !strings.Contains(unread.Detail, settingsoverlay.BasenameReview) || !strings.Contains(unread.Detail, "reson") {
+		t.Fatalf("a file under an unreadable review.yaml = %+v, %v; want the file and its fault", unread, ok)
 	}
 	requireRefused(t, store, projectDir, settingsoverlay.BasenameReview, path, body, func() error {
 		return store.PutProject(projectDir, ReviewConfig{})
@@ -144,9 +148,9 @@ func TestProjectReviewFailsClosedWhileItsFileIsUnreadable(t *testing.T) {
 	}
 	healthy := t.TempDir()
 	writeProjectFile(t, healthy, settingsoverlay.BasenameReview, "review_paths:\n  - path: secrets/**\n")
-	for path, want := range map[string]ReviewAnswer{"src/any/file.go": ReviewNotAsked, "secrets/key.pem": ReviewAsked} {
+	for path, want := range map[string]bool{"src/any/file.go": false, "secrets/key.pem": true} {
 		if got := asksInFolder(store, healthy, path); got != want {
-			t.Fatalf("answer for %s under a readable review.yaml = %q, want %q", path, got, want)
+			t.Fatalf("%s under a readable review.yaml asks = %v, want %v", path, got, want)
 		}
 	}
 }

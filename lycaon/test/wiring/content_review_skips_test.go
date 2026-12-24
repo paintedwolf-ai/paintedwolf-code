@@ -67,7 +67,14 @@ func (s *reviewSkipHarness) resolve(t *testing.T, tctx tools.ToolContext, name s
 
 func (s *reviewSkipHarness) asks(t *testing.T, name string) bool {
 	t.Helper()
-	return s.gate.RequiresReview(s.ctx, "write", s.resolve(t, s.tctx, name), s.tctx).Required
+	return s.toolAsks(t, "write", s.resolve(t, s.tctx, name), s.tctx)
+}
+
+func (s *reviewSkipHarness) toolAsks(t *testing.T, tool string, resolved projectpaths.Resolved, tctx tools.ToolContext) bool {
+	t.Helper()
+	need, err := s.gate.RequiresReview(s.ctx, tool, resolved, tctx)
+	testutil.FailErr(t, "decide review", err)
+	return need.Required
 }
 
 // skip answers name's review card with an approval that leaves the file out.
@@ -138,7 +145,7 @@ func TestSkippedReviewCoversOnlyTheFileOnTheCard(t *testing.T) {
 					s.skip(t, "src/a.go", duration)
 
 					for _, tool := range cfg.ContentMutatingTools() {
-						if s.gate.RequiresReview(s.ctx, tool, s.resolve(t, s.tctx, "src/a.go"), s.tctx).Required {
+						if s.toolAsks(t, tool, s.resolve(t, s.tctx, "src/a.go"), s.tctx) {
 							t.Errorf("%s asks for the skipped file", tool)
 						}
 					}
@@ -195,7 +202,7 @@ func TestSkippedReviewFollowsTheFileNotTheSpelling(t *testing.T) {
 	for _, name := range []string{"src/a.go", "src/b.go"} {
 		copied := projectpaths.Resolved{Abs: filepath.Join(branch, name), DisplayPath: name, ScopeRel: name,
 			Root: projectroot.RootRef{ID: projectroot.WorkerBranchRootID, Path: branch}}
-		if asks := s.gate.RequiresReview(s.ctx, "write", copied, worker).Required; asks != (name != "src/a.go") {
+		if asks := s.toolAsks(t, "write", copied, worker); asks != (name != "src/a.go") {
 			t.Errorf("worker copy of %s asks = %v", name, asks)
 		}
 	}

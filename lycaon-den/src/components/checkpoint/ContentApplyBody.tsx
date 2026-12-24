@@ -1,6 +1,5 @@
 import { GrantMenu } from "./GrantMenu.tsx";
 import { For, Show, createSignal, untrack } from "solid-js";
-import { gateLabel } from "../../chat/checkpoint/gate-copy.ts";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { DenCheckboxControl } from "../primitives/DenCheckbox.tsx";
@@ -21,7 +20,6 @@ export function ContentApplyBody(props: ApprovalCardProps) {
 
   const requiredBy = () => {
     const workflow = payload()?.workflow;
-    if (payload()?.policy_unread) return gateLabel("review_unread");
     return workflow ? copy.requiredBy(workflow) : undefined;
   };
   // A skip answers the review rules, not a workflow's own review.

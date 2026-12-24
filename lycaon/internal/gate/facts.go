@@ -220,7 +220,7 @@ type ContentReview struct {
 	Path string
 	// Workflow names the workflow that asks, when one does.
 	Workflow string
-	// Unread says that the rules that may cover the path cannot be read.
+	// Unread says that the folder at Path cannot be read through.
 	Unread bool
 }
 
