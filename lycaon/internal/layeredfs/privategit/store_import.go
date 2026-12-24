@@ -284,27 +284,12 @@ func collectLooseImportFanouts(srcRoot *os.Root) ([]string, error) {
 
 func scanLooseShardCandidates(srcRoot *os.Root, shard, objectsDir string) ([]looseImportCandidate, error) {
 	subDst := filepath.Join(objectsDir, strings.ToLower(shard))
-	sInfo, sErr := srcRoot.Lstat(shard)
-	if sErr != nil {
-		return nil, rootAccessError(srcRoot, shard, false, sErr, ErrUnauthorizedGitTarget)
+	folder, err := openFolderIn(srcRoot, shard)
+	if err != nil {
+		return nil, rootAccessError(srcRoot, shard, true, err, ErrUnauthorizedGitTarget)
 	}
-	if sInfo.Mode()&fs.ModeSymlink != 0 || !sInfo.IsDir() {
-		return nil, ErrUnauthorizedGitTarget
-	}
-	subDir, rErr := srcRoot.Open(shard)
-	if rErr != nil {
-		return nil, rootAccessError(srcRoot, shard, true, rErr, ErrUnauthorizedGitTarget)
-	}
-	openedInfo, stErr := subDir.Stat()
-	if stErr != nil || !openedInfo.IsDir() || !os.SameFile(sInfo, openedInfo) {
-		_ = subDir.Close()
-		if stErr != nil {
-			return nil, stErr
-		}
-		return nil, ErrUnauthorizedGitTarget
-	}
-	files, rErr := subDir.ReadDir(-1)
-	_ = subDir.Close()
+	files, rErr := fs.ReadDir(folder.FS(), ".")
+	_ = folder.Close()
 	if rErr != nil {
 		return nil, rErr
 	}
@@ -378,30 +363,15 @@ func copyLooseImportCandidates(ctx context.Context, srcRoot *os.Root, toCopy []l
 }
 
 func importStorePacksFromRoot(ctx context.Context, s *RetainedObjectStore, srcRoot *os.Root, m *InitMetrics) ([]string, []string, []string, error) {
-	packInfo, err := srcRoot.Lstat("pack")
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil, nil, nil
-		}
-		return nil, nil, nil, rootAccessError(srcRoot, "pack", false, err, ErrUnauthorizedGitTarget)
+	packs, err := openFolderIn(srcRoot, "pack")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil, nil
 	}
-	if packInfo.Mode()&fs.ModeSymlink != 0 || !packInfo.IsDir() {
-		return nil, nil, nil, ErrUnauthorizedGitTarget
-	}
-	packDirFile, err := srcRoot.Open("pack")
 	if err != nil {
 		return nil, nil, nil, rootAccessError(srcRoot, "pack", true, err, ErrUnauthorizedGitTarget)
 	}
-	openedPackInfo, stErr := packDirFile.Stat()
-	if stErr != nil || !openedPackInfo.IsDir() || !os.SameFile(packInfo, openedPackInfo) {
-		_ = packDirFile.Close()
-		if stErr != nil {
-			return nil, nil, nil, stErr
-		}
-		return nil, nil, nil, ErrUnauthorizedGitTarget
-	}
-	entries, err := packDirFile.ReadDir(-1)
-	_ = packDirFile.Close()
+	entries, err := fs.ReadDir(packs.FS(), ".")
+	_ = packs.Close()
 	if err != nil {
 		return nil, nil, nil, err
 	}

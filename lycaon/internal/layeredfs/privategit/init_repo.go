@@ -154,7 +154,15 @@ func initializePrivateRepo(
 		}
 	}
 
-	initHeadOID := initialHeadOID(ctx, finalGitDir, targetWorktreeDir, kernelMounted)
+	opened, err := openViewRepo(mgr, view, finalGitDir)
+	if err != nil {
+		return abortFinal(fmt.Errorf("%w: %w", layeredfs.ErrGitPending, err))
+	}
+	head, err := opened.head()
+	opened.close()
+	if err != nil {
+		return abortFinal(fmt.Errorf("%w: %w", layeredfs.ErrGitPending, err))
+	}
 
 	importMetrics.Attempts = attempts
 	importMetrics.Duration = time.Since(start)
@@ -164,7 +172,7 @@ func initializePrivateRepo(
 		worktreeDir:    targetWorktreeDir,
 		privateGitDir:  finalGitDir,
 		leaseID:        leaseID,
-		initialHeadOID: initHeadOID,
+		initialHeadOID: head.oid,
 		initialRefs:    initRefs,
 		submoduleRels:  layout.submoduleRels,
 		metrics:        importMetrics,
@@ -274,21 +282,4 @@ func captureSourceMetadata(mgr *Manager, layout sourceRepoLayout, stageGitDir st
 		}
 	}
 	return maxRetries, fmt.Errorf("%w: source git metadata changed during capture", layeredfs.ErrGitPending)
-}
-
-// initialHeadOID is the commit the private repository starts at, read from its HEAD file or, for a
-// symbolic HEAD, from Git.
-func initialHeadOID(ctx context.Context, gitDir, worktreeDir string, kernelMounted bool) string {
-	if _, oid, _, _ := resolveHeadState(gitDir); oid != "" {
-		return oid
-	}
-	revDir, revArgs := worktreeDir, []string{"rev-parse", "--verify", "HEAD"}
-	if kernelMounted {
-		revDir, revArgs = filepath.Dir(gitDir), []string{"--git-dir=" + gitDir, "rev-parse", "--verify", "HEAD"}
-	}
-	out, code, err := gitexec.Run(ctx, revDir, revArgs, gitexec.Opts{Profile: gitexec.ProfileHermetic})
-	if err != nil || code != 0 {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
 }

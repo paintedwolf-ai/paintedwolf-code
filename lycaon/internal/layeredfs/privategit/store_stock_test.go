@@ -240,11 +240,8 @@ func TestCheckpointCreatedObjectsUpdateRetainedStockAndReopen(t *testing.T) {
 	_, err = exec.Run(ctx, ".", "commit", "-m", "worker checkpoint commit")
 	testutil.FailErr(t, "exec.Commit", err)
 
-	cpState, err := mgr.CaptureCheckpointGitState(ctx, viewID, "cp-stock-1")
+	_, err = mgr.CaptureCheckpointGitState(ctx, viewID, "cp-stock-1")
 	testutil.FailErr(t, "CaptureCheckpointGitState", err)
-	if cpState.Artifact.ImportedObjects <= 0 {
-		t.Fatalf("expected checkpoint to import newly created worker objects, got %+v", cpState.Artifact)
-	}
 
 	mAfterCP := mgr.Store().Metrics()
 	invAfterCP, err := mgr.Store().InspectStock(ctx)

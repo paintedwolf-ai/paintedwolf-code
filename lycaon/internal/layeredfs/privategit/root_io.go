@@ -1,16 +1,18 @@
 package privategit
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
 const (
-	maxGitPointerBytes  int64 = 64 * 1024
 	maxGitMetadataBytes int64 = 16 * 1024 * 1024
 	maxGitIndexBytes    int64 = 128 * 1024 * 1024
 	maxPackIndexBytes   int64 = 256 * 1024 * 1024
@@ -33,54 +35,28 @@ func readBoundedRegularFromDir(dir, name string, maxBytes int64) ([]byte, error)
 	return raw, err
 }
 
-// readBoundedRegularFromRoot verifies that rel (and every parent directory component within root)
-// is not a symlink, opens rel through root, verifies post-open identity with os.SameFile, and
-// reads at most maxBytes bytes.
+// readBoundedRegularFromRoot reads a file of at most maxBytes that openRegularFromRoot opens.
 func readBoundedRegularFromRoot(root *os.Root, rel string, maxBytes int64) ([]byte, fs.FileInfo, error) {
-	if err := confineRootPath(root, rel, ErrUnauthorizedGitTarget); err != nil {
+	f, info, err := openRegularFromRoot(root, rel)
+	if err != nil {
 		return nil, nil, err
-	}
-	info, err := root.Lstat(rel)
-	if err != nil {
-		return nil, nil, rootAccessError(root, rel, false, err, ErrUnauthorizedGitTarget)
-	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return nil, nil, ErrUnauthorizedGitTarget
-	}
-	if maxBytes > 0 && info.Size() > maxBytes {
-		return nil, nil, fmt.Errorf("%w: %s exceeds %d bytes", ErrUnauthorizedGitTarget, rel, maxBytes)
-	}
-	f, err := root.Open(rel)
-	if err != nil {
-		return nil, nil, rootAccessError(root, rel, true, err, ErrUnauthorizedGitTarget)
 	}
 	defer func() { _ = f.Close() }()
-	openedInfo, err := f.Stat()
+	if info.Size() > maxBytes {
+		return nil, nil, fmt.Errorf("%w: %s exceeds %d bytes", ErrUnauthorizedGitTarget, rel, maxBytes)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err != nil {
 		return nil, nil, err
 	}
-	if !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) {
-		return nil, nil, ErrUnauthorizedGitTarget
-	}
-	if maxBytes > 0 && openedInfo.Size() > maxBytes {
+	if int64(len(raw)) > maxBytes {
 		return nil, nil, fmt.Errorf("%w: %s exceeds %d bytes", ErrUnauthorizedGitTarget, rel, maxBytes)
 	}
-	var reader io.Reader = f
-	if maxBytes > 0 {
-		reader = io.LimitReader(f, maxBytes+1)
-	}
-	raw, err := io.ReadAll(reader)
-	if err != nil {
-		return nil, nil, err
-	}
-	if maxBytes > 0 && int64(len(raw)) > maxBytes {
-		return nil, nil, fmt.Errorf("%w: %s exceeds %d bytes", ErrUnauthorizedGitTarget, rel, maxBytes)
-	}
-	return raw, openedInfo, nil
+	return raw, info, nil
 }
 
-// openRegularFromRoot verifies that rel (and any parent components) is not a symlink, opens it
-// through root, and verifies post-open identity with os.SameFile. The caller must close the file.
+// openRegularFromRoot opens an ordinary file below root. No part of rel may be a link, and the opened
+// file is the one that had the name when it was checked. The caller must close it.
 func openRegularFromRoot(root *os.Root, rel string) (*os.File, fs.FileInfo, error) {
 	if err := confineRootPath(root, rel, ErrUnauthorizedGitTarget); err != nil {
 		return nil, nil, err
@@ -89,21 +65,23 @@ func openRegularFromRoot(root *os.Root, rel string) (*os.File, fs.FileInfo, erro
 	if err != nil {
 		return nil, nil, rootAccessError(root, rel, false, err, ErrUnauthorizedGitTarget)
 	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+	if !info.Mode().IsRegular() {
 		return nil, nil, ErrUnauthorizedGitTarget
 	}
-	f, err := root.Open(rel)
+	f, err := gitrepo.OpenFileIn(root, rel)
+	if errors.Is(err, gitrepo.ErrNotAFile) {
+		return nil, nil, fmt.Errorf("%w: %w", ErrUnauthorizedGitTarget, err)
+	}
 	if err != nil {
 		return nil, nil, rootAccessError(root, rel, true, err, ErrUnauthorizedGitTarget)
 	}
-	openedInfo, err := f.Stat()
+	opened, err := f.Stat()
+	if err == nil && !os.SameFile(info, opened) {
+		err = ErrUnauthorizedGitTarget
+	}
 	if err != nil {
 		_ = f.Close()
 		return nil, nil, err
 	}
-	if !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) {
-		_ = f.Close()
-		return nil, nil, ErrUnauthorizedGitTarget
-	}
-	return f, openedInfo, nil
+	return f, opened, nil
 }

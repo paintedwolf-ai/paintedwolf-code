@@ -62,7 +62,6 @@ type Manager struct {
 	viewsByWorker   map[string]*managedView
 	viewsByWorktree map[string]*managedView
 	mountBindings   map[string]MountedViewBinding
-	checkpoints     map[string]*CheckpointGitState
 }
 
 func retainedStoreDir(backing string) string { return filepath.Join(backing, "retained-store") }
@@ -114,7 +113,6 @@ func NewManager(cfg ManagerConfig) (*Manager, error) {
 		viewsByWorker:   make(map[string]*managedView),
 		viewsByWorktree: make(map[string]*managedView),
 		mountBindings:   make(map[string]MountedViewBinding),
-		checkpoints:     make(map[string]*CheckpointGitState),
 	}, nil
 }
 
