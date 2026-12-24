@@ -1916,6 +1916,7 @@ func (q *Queries) ListUnaccountedWorkerResultJobs(ctx context.Context, arg ListU
 
 const listUnlandedWorkerResults = `-- name: ListUnlandedWorkerResults :many
 SELECT r.job_id, r.worker_id, w.name AS worker, r.ordinal, res.id AS result_id,
+       r.checkpoint_id,
        CAST(COALESCE(d.change_state, '') AS TEXT) AS change_state
 FROM workers w
 JOIN worker_rounds r ON r.worker_id = w.id
@@ -1932,12 +1933,13 @@ ORDER BY r.worker_id, r.ordinal
 `
 
 type ListUnlandedWorkerResultsRow struct {
-	JobID       string `json:"job_id"`
-	WorkerID    string `json:"worker_id"`
-	Worker      string `json:"worker"`
-	Ordinal     int64  `json:"ordinal"`
-	ResultID    string `json:"result_id"`
-	ChangeState string `json:"change_state"`
+	JobID        string `json:"job_id"`
+	WorkerID     string `json:"worker_id"`
+	Worker       string `json:"worker"`
+	Ordinal      int64  `json:"ordinal"`
+	ResultID     string `json:"result_id"`
+	CheckpointID string `json:"checkpoint_id"`
+	ChangeState  string `json:"change_state"`
 }
 
 // The results of a session's workers whose changes have not landed, with the
@@ -1957,6 +1959,7 @@ func (q *Queries) ListUnlandedWorkerResults(ctx context.Context, sessionID strin
 			&i.Worker,
 			&i.Ordinal,
 			&i.ResultID,
+			&i.CheckpointID,
 			&i.ChangeState,
 		); err != nil {
 			return nil, err
