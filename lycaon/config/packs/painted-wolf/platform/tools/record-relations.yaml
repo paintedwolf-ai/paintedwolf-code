@@ -373,7 +373,7 @@ relations:
     evidence: { kind: none }
     untrusted: []
     persistable: true
-    completeness: delivery_only
+    completeness: retained_body
     reader: none
   scan_runs:
     database: root
@@ -382,7 +382,7 @@ relations:
     evidence: { kind: none }
     untrusted: [error]
     persistable: true
-    completeness: delivery_only
+    completeness: retained_body
     fields:
       - { field: toolapi.ListScansResponse.scans, column: scan_id }
       - { field: toolapi.ListScansResponse.count, drop: derived }
@@ -419,7 +419,7 @@ relations:
     evidence: { kind: scan, identity: [scan_id, fingerprint], content: [rule_id, summary] }
     untrusted: [summary]
     persistable: true
-    completeness: delivery_only
+    completeness: retained_body
     fields:
       - { field: api.ScanQueryResponse.findings, column: fingerprint }
       - { field: api.ScanQueryResponse.guidance, drop: prose }
@@ -475,7 +475,7 @@ relations:
     evidence: { kind: none }
     untrusted: [message]
     persistable: true
-    completeness: delivery_only
+    completeness: retained_body
     fields:
       - { field: toolapi.ScanGroupsQueryResult.page_contract, drop: paging }
       - { field: toolapi.ScanGroupsQueryResult.scan_ids, column: scan_id }
@@ -495,7 +495,7 @@ relations:
     evidence: { kind: none }
     untrusted: [detail]
     persistable: true
-    completeness: delivery_only
+    completeness: retained_body
     fields:
       - { field: toolapi.ScanCoverageQueryResult.scan_ids, column: scan_id }
       - { field: toolapi.ScanCoverageQueryResult.scope, drop: derived }
@@ -515,7 +515,7 @@ relations:
     evidence: { kind: scan, identity: [scan_id, severity, state, scanner], content: [finding_count] }
     untrusted: []
     persistable: true
-    completeness: delivery_only
+    completeness: retained_body
     requires:
       - { column: scan_id, from: { relation: scan_runs, column: scan_id, order: started_at } }
     fields:
@@ -540,7 +540,7 @@ relations:
     evidence: { kind: scan, identity: [pass_id, scan_id, severity, state, scanner], content: [finding_count] }
     untrusted: []
     persistable: true
-    completeness: delivery_only
+    completeness: retained_body
     requires:
       - { column: pass_id, from: { relation: scan_runs, column: pass_id, order: started_at } }
     fields:
@@ -560,7 +560,7 @@ relations:
     evidence: { kind: scan, identity: [new_scan_id, fingerprint], content: [change_kind] }
     untrusted: []
     persistable: true
-    completeness: delivery_only
+    completeness: retained_body
     requires:
       - { column: new_scan_id, from: { relation: scan_runs, column: scan_id, order: started_at } }
     fields:
@@ -589,7 +589,7 @@ relations:
     evidence: { kind: none }
     untrusted: []
     persistable: true
-    completeness: delivery_only
+    completeness: retained_body
     reader: none
   scan_accounting:
     database: root

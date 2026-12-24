@@ -52,6 +52,8 @@ type SessionSummaryScope struct {
 	ProjectID  string
 	SessionID  string
 	Authorized bool
+	// Folders are the canonical paths of the project's folders.
+	Folders []string
 }
 
 // PassStore supplies durable frozen pass metadata, owner-scoped pass and scan
@@ -59,9 +61,10 @@ type SessionSummaryScope struct {
 // In production, *scan.FullPassStore implements this directly.
 type PassStore interface {
 	ListPassesForProject(ctx context.Context, projectID string) ([]scanbase.PassRecord, error)
-	ListPassesForScope(ctx context.Context, projectID, rootID, incarnation string) ([]scanbase.PassRecord, error)
-	ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, scanID string) (string, bool, error)
+	ListPassesForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath string) ([]scanbase.PassRecord, error)
+	ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath, scanID string) (string, bool, error)
 	ListScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, hydrateFindings bool) ([]api.CodeScan, bool, error)
+	PassIDsWithoutRoots(ctx context.Context, canonicalPath string) ([]string, error)
 	PassScans(ctx context.Context, passID string) ([]api.CodeScan, error)
 	FullPass(ctx context.Context, passID string) (*scanbase.FullPass, error)
 }
@@ -126,9 +129,9 @@ func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, s
 		return
 	}
 	cache := &statementScopeCache{}
-	readers.ScanPasses = recordrelations.CompleteReader(func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanPassesRow, error) {
+	readers.ScanPasses = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanPassesRow, []recordrelations.Incomplete, error) {
 		return p.readScanPasses(ctx, scope, req)
-	})
+	}
 	readers.ScanRuns = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanRunsRow, []recordrelations.Incomplete, error) {
 		return p.readScanRuns(ctx, scope, cache, req)
 	}
@@ -141,21 +144,21 @@ func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, s
 	readers.ScanCoverage = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanCoverageRow, []recordrelations.Incomplete, error) {
 		return p.readScanCoverage(ctx, scope, cache, req)
 	}
-	readers.ScanTotals = recordrelations.CompleteReader(func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanTotalsRow, error) {
+	readers.ScanTotals = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanTotalsRow, []recordrelations.Incomplete, error) {
 		return p.readScanTotals(ctx, scope, cache, req)
-	})
-	readers.ScanTotalsForPass = recordrelations.CompleteReader(func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanTotalsForPassRow, error) {
+	}
+	readers.ScanTotalsForPass = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanTotalsForPassRow, []recordrelations.Incomplete, error) {
 		return p.readScanTotalsForPass(ctx, scope, cache, req)
-	})
-	readers.ScanComparison = recordrelations.CompleteReader(func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanComparisonRow, error) {
+	}
+	readers.ScanComparison = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanComparisonRow, []recordrelations.Incomplete, error) {
 		return p.readScanComparison(ctx, scope, cache, req)
-	})
+	}
 	readers.ScanCurrentAssessment = recordrelations.CompleteReader(func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanCurrentAssessmentRow, error) {
 		return p.readScanCurrentAssessment(ctx, scope, req)
 	})
-	readers.ScanLatestAttempt = recordrelations.CompleteReader(func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanLatestAttemptRow, error) {
+	readers.ScanLatestAttempt = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanLatestAttemptRow, []recordrelations.Incomplete, error) {
 		return p.readScanLatestAttempt(ctx, scope, req)
-	})
+	}
 	readers.ScanAccounting = recordrelations.CompleteReader(func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanAccountingRow, error) {
 		return p.readScanAccounting(ctx, scope, sessionID, req)
 	})

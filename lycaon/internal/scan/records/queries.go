@@ -70,7 +70,7 @@ func (p *Provider) matchAuthorizedPassForScan(ctx context.Context, scope RootSco
 		}
 		cache.mu.Unlock()
 	}
-	passID, ok, err := p.Passes.ResolveScanPassForScope(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation, scanID)
+	passID, ok, err := p.Passes.ResolveScanPassForScope(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation, scope.CanonicalPath, scanID)
 	if err != nil {
 		return "", false, err
 	}
@@ -114,6 +114,41 @@ func (p *Provider) listRootScans(ctx context.Context, scope RootScope, hydrateFi
 	return scans, nil, nil
 }
 
+// unrecordedRoots reports how many of the named passes were recorded without
+// their roots: they are shown to everyone who works in the folder, and for
+// which project they were made is not known.
+func (p *Provider) unrecordedRoots(ctx context.Context, scope RootScope, passIDs ...string) ([]recordrelations.Incomplete, error) {
+	unrooted, err := p.Passes.PassIDsWithoutRoots(ctx, scope.CanonicalPath)
+	if err != nil || len(unrooted) == 0 {
+		return nil, err
+	}
+	var count int64
+	for _, id := range unrooted {
+		if slices.Contains(passIDs, id) {
+			count++
+		}
+	}
+	return unrecordedPassRoots(scope.RootID, count), nil
+}
+
+func unrecordedPassRoots(subject string, count int64) []recordrelations.Incomplete {
+	if count == 0 {
+		return nil
+	}
+	return []recordrelations.Incomplete{{Reason: recordrelations.ReasonUnrecordedHistory, Subject: subject, Count: count}}
+}
+
+func (p *Provider) unrecordedScanRoots(ctx context.Context, scope RootScope, scans []api.CodeScan) ([]recordrelations.Incomplete, error) {
+	if len(scans) == 0 {
+		return nil, nil
+	}
+	passIDs := make([]string, len(scans))
+	for i, s := range scans {
+		passIDs[i] = s.AssessmentID
+	}
+	return p.unrecordedRoots(ctx, scope, passIDs...)
+}
+
 func (p *Provider) loadScopedScanByID(ctx context.Context, scope RootScope, cache *statementScopeCache, scanID string) (*api.CodeScan, error) {
 	if p.Coordinator == nil || scope.CanonicalPath == "" || strings.TrimSpace(scanID) == "" {
 		return nil, nil
@@ -149,6 +184,11 @@ func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, cache *sta
 			return nil, nil, err
 		}
 	}
+	unrecorded, err := p.unrecordedScanRoots(ctx, scope, scans)
+	if err != nil {
+		return nil, nil, err
+	}
+	incomplete = append(incomplete, unrecorded...)
 	visible, err := scope.inventory(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -234,7 +274,11 @@ func (p *Provider) completeScans(ctx context.Context, scope RootScope, visible s
 		}
 	}
 	scans, _ = visible.Scans(slices.DeleteFunc(scans, func(s api.CodeScan) bool { return s.Status != api.CodeScanStatusComplete }))
-	return scans, incomplete, nil
+	unrecorded, err := p.unrecordedScanRoots(ctx, scope, scans)
+	if err != nil {
+		return nil, nil, err
+	}
+	return scans, append(incomplete, unrecorded...), nil
 }
 
 func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanFindingsRow, []recordrelations.Incomplete, error) {
