@@ -72,8 +72,8 @@ func LaunchLookup(name string, opts ExecOpts) (string, error) {
 	return resolveLaunchEntry(name, cwd, final.Env)
 }
 
-func prepareNativeCommand(ctx context.Context, name string, args []string, opts ExecOpts, stageEnv map[string]string, terminal bool) (*exec.Cmd, func(), error) {
-	final, cwd, err := launchEnvironment(opts, stageEnv, terminal)
+func prepareNativeCommand(ctx context.Context, name string, args []string, opts ExecOpts, stageEnv map[string]string, terminal string) (*exec.Cmd, func(), error) {
+	final, cwd, err := launchEnvironment(opts, stageEnv, terminal != "")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -138,6 +138,7 @@ func prepareNativeCommand(ctx context.Context, name string, args []string, opts 
 		boundary = *opts.Launch.Confinement
 	}
 	boundary.Process = opts.Child
+	boundary.Terminal = terminal
 	args, final.Env, err = confine.ResolveSocketArguments(opts.Launch.Confinement, args, final.Env)
 	if err != nil {
 		cancel()

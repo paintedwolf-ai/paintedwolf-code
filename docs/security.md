@@ -133,7 +133,7 @@ Refusals are attributed from structured observations, never command prose: launc
 Linux and macOS enforce the same policy. A capability a platform cannot represent fails that launch rather than running unconfined.
 
 - **Linux** isolates more: private PID, IPC and network namespaces and a rebuilt `/dev`. Its seccomp supervisor performs every `connect`, `bind` and `listen` from its own copy of the address, so nothing changed after the decision reaches the kernel. The floor is Landlock ABI 3 and unprivileged user namespaces; a missing fact is a typed refusal. Where AppArmor restricts user namespaces, the package's own profile grants them to its executables only.
-- **macOS** allows Mach service lookup broadly minus a short list, a posture limit rather than a boundary. It allows System V shared memory and semaphores so tools such as PostgreSQL run confined; with one machine-wide namespace, a confined command can reach same-user objects its mode admits. Linux runs each launch in a private IPC namespace and has no such reach.
+- **macOS** allows Mach service lookup broadly minus a short list, a posture limit rather than a boundary. It allows System V shared memory and semaphores so tools such as PostgreSQL run confined; with one machine-wide namespace, a confined command can reach same-user objects its mode admits. Linux runs each launch in a private IPC namespace and has no such reach. Of the user's terminals a command opens only the one it was started on and those it allocates, under every grant; a rebuilt `/dev` gives Linux the same.
 
 ### Newly downloaded package code
 

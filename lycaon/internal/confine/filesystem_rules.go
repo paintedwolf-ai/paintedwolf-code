@@ -32,7 +32,8 @@ const (
 	// FloorAgentPolicy requires an invocation-specific approval naming the
 	// trust-surface file.
 	FloorAgentPolicy FloorLayer = "agent_policy"
-	// FloorControlPlane protects the launcher, the host state tree, and raw devices.
+	// FloorControlPlane protects the launcher, the host state tree, raw devices,
+	// and the terminals of other programs.
 	FloorControlPlane FloorLayer = "control_plane"
 	// FloorReadConfigured holds per-action and operator read exclusions.
 	FloorReadConfigured FloorLayer = "read_configured"
@@ -40,7 +41,8 @@ const (
 	FloorReadKeyMaterial FloorLayer = "read_key_material"
 	// FloorReadCredentialStore holds the host OS credential store read floor.
 	FloorReadCredentialStore FloorLayer = "os_credential_store"
-	// FloorReadControlPlane holds the host state tree's read floor.
+	// FloorReadControlPlane holds the read floor of the host state tree and of
+	// the terminals of other programs.
 	FloorReadControlPlane FloorLayer = "read_control_plane"
 )
 
@@ -128,6 +130,9 @@ type fsMatch struct {
 	// newFolder leaves an opCreate denial open to a new folder, which leads to
 	// an approved path below it.
 	newFolder bool
+	// extension narrows regex to the files macOS has marked with it for the
+	// process that asks.
+	extension string
 }
 
 // fsRule is one SBPL filesystem block; later blocks override earlier ones.
@@ -316,6 +321,9 @@ func (m fsMatch) render(b *strings.Builder, indent string) {
 	switch {
 	case m.literal != "":
 		b.WriteString(indent + "(literal " + sbplString(m.literal) + ")\n")
+	case m.extension != "":
+		b.WriteString(indent + "(require-all\n" + indent + "  (regex " + sbplString(m.regex) + ")\n")
+		b.WriteString(indent + "  (extension " + sbplString(m.extension) + ")\n" + indent + ")\n")
 	case m.regex != "" && m.subpath != "":
 		b.WriteString(indent + "(require-all\n" + indent + "  (subpath " + sbplString(m.subpath) + ")\n")
 		b.WriteString(indent + "  (regex " + sbplString(m.regex) + ")\n" + indent + ")\n")
@@ -385,6 +393,9 @@ func (r FilesystemRules) verdict(access FilesystemAccess, path, operation string
 
 func (r FilesystemRules) matches(m fsMatch, path string) bool {
 	switch {
+	case m.extension != "":
+		// Only the running process holds the mark.
+		return false
 	case m.literal != "":
 		return PathEqual(path, m.literal)
 	case m.regex != "":

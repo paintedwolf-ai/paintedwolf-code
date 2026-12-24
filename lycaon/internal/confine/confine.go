@@ -211,6 +211,9 @@ type Confinement struct {
 	// Process sets resource limits and signal dispositions the target
 	// starts with; they narrow the process, never the boundary.
 	Process ProcessAttributes
+	// Terminal is the terminal the command is started on, empty without one.
+	// Of the terminals on macOS it may open only this one and its own.
+	Terminal string
 }
 
 type actionBinding struct {
@@ -433,7 +436,8 @@ func writeProcessAllows(b *strings.Builder, processControl bool) {
 	b.WriteString("(allow mach-lookup)\n")
 	b.WriteString("(allow ipc-posix-shm)\n")
 	b.WriteString("(allow ipc-sysv-shm ipc-sysv-sem)\n")
-	// Interactive terminals require ioctl access to pseudo-terminals.
+	// Programs control the terminals they hold and may allocate more;
+	// addTerminalRules decides which they can open.
 	b.WriteString("(allow file-ioctl)\n")
 	b.WriteString("(allow pseudo-tty)\n")
 }
@@ -539,8 +543,6 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 		fsMatch{literal: "/dev/tty"},
 		fsMatch{literal: "/dev/ptmx"},
 		fsMatch{literal: "/dev/dtracehelper"},
-		// Terminal allocation writes its ephemeral slave node.
-		fsMatch{regex: "^/dev/ttys"},
 	)
 	rules.add(fsRule{op: opWrite, allow: true, matches: sinks})
 	rules.closeTemporaryCacheOverlap(c, writeRoots)
@@ -566,6 +568,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 		{regex: "^/dev/disk", layer: FloorControlPlane},
 		{regex: "^/dev/rdisk", layer: FloorControlPlane},
 	}})
+	addTerminalRules(&rules, c.Terminal)
 	if err := addSSHKnownHostsAccess(&rules, c); err != nil {
 		return rules, err
 	}
