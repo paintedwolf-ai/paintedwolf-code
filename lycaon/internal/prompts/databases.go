@@ -68,6 +68,12 @@ type RecordsClaim struct {
 	Subjects []string
 }
 
+// DatabasesClaim says what the listed databases hold for this reader, for the
+// explanation below them. Python reports that the help on opening them can run.
+type DatabasesClaim struct {
+	Folders, Records, Several, Python bool
+}
+
 // PythonDatabase carries independent string literals for an environment key and a path component.
 type PythonDatabase struct {
 	Namespace, Basename string
@@ -141,6 +147,27 @@ func recordsClaim(reader Reader, folders []map[string]any) *RecordsClaim {
 	return &RecordsClaim{Operand: reader.view.RecordsDatabase, Index: discovery, Subjects: subjects}
 }
 
+// databasesClaim describes the databases listed for reader, or nothing when none
+// is. Python opens them only where a folder is attached.
+func databasesClaim(reader Reader, folders []map[string]any, records bool) *DatabasesClaim {
+	listed := 0
+	for _, row := range folders {
+		if _, ok := row["database"].(DatabaseClaim); ok {
+			listed++
+		}
+	}
+	if listed == 0 && !records {
+		return nil
+	}
+	return &DatabasesClaim{
+		Folders: listed > 0,
+		Records: records,
+		Several: listed > 1 || listed == 1 && records,
+		Python: listed > 0 && reader.view.PythonRuntime && slices.Contains(reader.view.Offered, "python") &&
+			toolschema.SchemaAcceptsField(reader.ProjectedSchema("python"), "module"),
+	}
+}
+
 func clearDatabaseIdentity(row map[string]any) {
 	delete(row, "id")
 	delete(row, "database_location")
@@ -157,8 +184,13 @@ func projectDatabaseClaims(reader Reader, out map[string]any) {
 		out["workspace_roots"] = projected
 	}
 	delete(out, "records_database")
-	if claim := recordsClaim(reader, projected); claim != nil {
-		out["records_database"] = *claim
+	delete(out, "databases")
+	records := recordsClaim(reader, projected)
+	if records != nil {
+		out["records_database"] = *records
+	}
+	if claim := databasesClaim(reader, projected, records != nil); claim != nil {
+		out["databases"] = *claim
 	}
 	if out["root_notice"] != true {
 		return

@@ -1,6 +1,7 @@
 package prompts_test
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,8 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+var explainedQuery = regexp.MustCompile("`SELECT [^`]* FROM ([a-z_]+)[^`]*`")
 
 // The session records are listed for exactly the readers who can query them,
 // with a word for each thing they can read there and for nothing else. Of all
@@ -66,6 +69,17 @@ func TestSessionRecordsRowFollowsReach(t *testing.T) {
 				testutil.FailErr(t, "render", err)
 				if strings.Contains(text, records) != present {
 					t.Errorf("%s with %q denied and %d folders: the prompt and the claim disagree", profile.ID, denied, attached)
+				}
+				databases, explained := vars["databases"].(prompts.DatabasesClaim)
+				_, folderListed := vars["workspace_roots"].([]map[string]any)
+				folderListed = folderListed && strings.Contains(text, folder)
+				if explained != (present || folderListed) || databases.Records != present || databases.Folders != folderListed || databases.Several != (present && folderListed) {
+					t.Errorf("%s with %q denied and %d folders: %+v explains a list with records %t and a folder %t", profile.ID, denied, attached, databases, present, folderListed)
+				}
+				for _, query := range explainedQuery.FindAllStringSubmatch(text, -1) {
+					if !reader.CanQueryTable(query[1]) {
+						t.Errorf("%s with %q denied is shown a query of %s, which it cannot read", profile.ID, denied, query[1])
+					}
 				}
 				discovery := 0
 				for _, operand := range []string{records, folder} {

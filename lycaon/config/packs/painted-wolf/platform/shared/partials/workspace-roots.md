@@ -13,6 +13,9 @@ Session records
   • This session's {% for subject in records_database.Subjects %}{% if not forloop.First %}{% if forloop.Last %} and {% else %}, {% endif %}{% endif %}{{ subject }}{% endfor %}
     {% include "partials/database-operand.md" with database=records_database %}
 {% endif %}
+{% if databases %}
+{% include "partials/database-standing.md" %}
+{% endif %}
 {% if root_count > 0 %}
 Use supplied paths directly. The host allows, requests approval or refuses with `Code:`. Don’t request pasted files.
 {% endif %}
