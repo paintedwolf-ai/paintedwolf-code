@@ -368,6 +368,30 @@ func (s *Store) Withdraw(ctx context.Context, actor Actor, op Op, workerID strin
 	return err == nil, err
 }
 
+// WithdrawPlanned closes every worker of a run that has started no round, with
+// the queries of the caller's transaction.
+func WithdrawPlanned(ctx context.Context, q *db.Queries, runID, at string) error {
+	if err := q.DeletePlannedRunWorkerProducerDependencies(ctx, nullString(runID)); err != nil {
+		return err
+	}
+	return q.ClosePlannedRunWorkers(ctx, db.ClosePlannedRunWorkersParams{
+		ClosedAt: nullString(at), ClosedReason: CloseWithdrawn, WorkflowRunID: nullString(runID),
+	})
+}
+
+// WithdrawPlannedOfRun is WithdrawPlanned in a transaction of its own.
+func (s *Store) WithdrawPlannedOfRun(ctx context.Context, runID string) error {
+	tx, err := s.handle.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := WithdrawPlanned(ctx, s.q.WithTx(tx), runID, s.stamp()); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // Discard removes a worker that never ran a round, with the receipt of the
 // operation that created it, so a start that failed leaves no worker and no
 // taken name. A worker with a round is refused.
