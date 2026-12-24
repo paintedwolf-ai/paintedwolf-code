@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/processruns"
@@ -171,7 +172,8 @@ func TestAResumedCommandIsOwedForEveryEnd(t *testing.T) {
 	}
 }
 
-// One run whose end the store refuses does not keep the other lost runs open.
+// One run whose end the store refuses keeps neither the other lost runs open
+// nor the host from serving.
 func TestALostRunThatCannotBeEndedKeepsNoOtherOpen(t *testing.T) {
 	database := testdbfixture.Open(t, "process-runs.db")
 	testdbseed.InsertSession(t, database, "chat", testdbseed.DefaultProjectID)
@@ -196,8 +198,9 @@ func TestALostRunThatCannotBeEndedKeepsNoOtherOpen(t *testing.T) {
 		}
 		return err
 	}
-	if recoverLost(1) == nil {
-		t.Fatal("the refused run is not reported")
+	refused, fault := bootrecovery.SplitItems(recoverLost(1))
+	if len(refused) != 1 || fault != nil {
+		t.Fatalf("refused = %v, fault = %v, want the one run and a start that can serve", refused, fault)
 	}
 	_, err = database.ExecContext(t.Context(), `DROP TRIGGER refuse`)
 	testutil.FailErr(t, "accept again", err)

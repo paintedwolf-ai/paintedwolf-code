@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -143,20 +144,19 @@ func openOwed(ctx context.Context, tx *sql.Tx, to recipient, run Run, end End) e
 
 // RecoverLost ends every attempt that an earlier boot left without a terminal
 // record. Its process may still be alive, so the record says lost, never
-// stopped. A run whose end cannot be recorded does not keep the others open.
+// stopped.
 func (s *Store) RecoverLost(ctx context.Context) error {
 	open, err := s.openInEarlierBoots(ctx)
 	if err != nil {
 		return fmt.Errorf("list lost process runs: %w", err)
 	}
 	end := End{SubState: SubStateLost, Outcome: OutcomeLost, Reason: ReasonHostRestarted, At: time.Now()}
-	var failed []error
-	for _, run := range open {
-		if _, err := s.end(ctx, run, end, false); err != nil {
-			failed = append(failed, fmt.Errorf("%s attempt %d: %w", run.Handle, run.Attempt, err))
-		}
-	}
-	return errors.Join(failed...)
+	return bootrecovery.Each(ctx, "command", open, func(run Run) string {
+		return fmt.Sprintf("%s attempt %d", run.Handle, run.Attempt)
+	}, func(ctx context.Context, run Run) error {
+		_, err := s.end(ctx, run, end, false)
+		return err
+	})
 }
 
 func (s *Store) openInEarlierBoots(ctx context.Context) ([]Run, error) {
