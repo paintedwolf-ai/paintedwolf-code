@@ -148,7 +148,7 @@ func assertBothChangesKept(t *testing.T, first, second sessionWriter) {
 
 func TestSessionStatusTransitionJudgesTheStoredStatus(t *testing.T) {
 	for _, stored := range api.AllSessionStatusValues() {
-		if !api.CanTransitionSessionStatus(api.SessionStatusIdle, stored) {
+		if !api.CanTransitionSessionStatus(api.SessionStatusPreparing, stored) {
 			continue
 		}
 		for _, next := range api.AllSessionStatusValues() {
@@ -157,7 +157,7 @@ func TestSessionStatusTransitionJudgesTheStoredStatus(t *testing.T) {
 				database := testdbfixture.Open(t, "sessions.db")
 				testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 				st := NewSQL(database)
-				chat, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+				chat, err := st.Sessions.CreateWithStatus(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID, api.SessionStatusPreparing)
 				testutil.FailErr(t, "create chat", err)
 				contended := NewSQL(testdbfixture.BeforeWrite(database, func() {
 					testutil.FailErr(t, "store status", st.Sessions.SetSessionStatus(ctx, chat.ID, stored))
