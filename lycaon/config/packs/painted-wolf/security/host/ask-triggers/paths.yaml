@@ -361,6 +361,8 @@ locations:
       - "~/.yarnrc.yml"
       - "~/.pypirc"
       - "~/.config/pip/pip.conf"
+      - "~/.pip/pip.conf"
+      - "~/Library/Application Support/pip/pip.conf"
       - "~/.cargo/credentials.toml"
       - "~/.m2/settings.xml"
       - "~/.gradle/gradle.properties"

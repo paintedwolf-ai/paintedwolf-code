@@ -5,11 +5,12 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
+	"slices"
 	"strings"
 )
 
 // Preflight resolves identity for recognized package actions.
-func (s *Service) Preflight(ctx context.Context, args map[string]any, projectDir string) (*Execution, error) {
+func (s *Service) Preflight(ctx context.Context, args map[string]any, folder, projectDir string) (*Execution, error) {
 	if s == nil || s.catalog == nil {
 		return nil, nil
 	}
@@ -17,11 +18,11 @@ func (s *Service) Preflight(ctx context.Context, args map[string]any, projectDir
 	if !ok {
 		return nil, nil
 	}
-	return s.resolveExecution(ctx, execution, projectDir)
+	return s.resolveExecution(ctx, execution, folder, projectDir)
 }
 
 // PreflightStages consumes already bound argv without parsing display strings.
-func (s *Service) PreflightStages(ctx context.Context, stages []exec.Stage, projectDir string) (*Execution, error) {
+func (s *Service) PreflightStages(ctx context.Context, stages []exec.Stage, folder, projectDir string) (*Execution, error) {
 	if s == nil || s.catalog == nil {
 		return nil, nil
 	}
@@ -29,14 +30,40 @@ func (s *Service) PreflightStages(ctx context.Context, stages []exec.Stage, proj
 	if !ok {
 		return nil, nil
 	}
-	return s.resolveExecution(ctx, execution, projectDir)
+	return s.resolveExecution(ctx, execution, folder, projectDir)
 }
 
-func (s *Service) resolveExecution(ctx context.Context, execution *Execution, projectDir string) (*Execution, error) {
-	for i := range execution.Packages {
-		s.resolve(ctx, &execution.Packages[i])
+func (s *Service) resolveExecution(ctx context.Context, execution *Execution, folder, projectDir string) (*Execution, error) {
+	if folder == "" {
+		folder = projectDir
 	}
-	execution.AllowedHosts = normalizedStrings(append(execution.AllowedHosts, registryHosts(execution.Packages)...))
+	registries := map[string]string{}
+	for _, match := range execution.matches {
+		settings, refusal := readRegistrySettings(match.manager, match.rule.Executable, s.home, folder, projectDir)
+		if refusal != nil {
+			execution.RegistryRefusal = refusal
+			return execution, nil
+		}
+		private, environment, refusal := match.settleRegistries(settings)
+		if refusal != nil {
+			execution.RegistryRefusal = refusal
+			return execution, nil
+		}
+		for name, address := range private {
+			registries[match.manager.System+" "+name] = address
+		}
+		execution.Environment = append(execution.Environment, environment...)
+	}
+	for i := range execution.Packages {
+		pkg := &execution.Packages[i]
+		if address := registries[pkg.System+" "+pkg.Name]; address != "" {
+			pkg.fromPrivateRegistry(address)
+			continue
+		}
+		s.resolve(ctx, pkg)
+	}
+	public := slices.DeleteFunc(slices.Clone(execution.Packages), func(pkg Package) bool { return registries[pkg.System+" "+pkg.Name] != "" })
+	execution.AllowedHosts = normalizedStrings(append(execution.AllowedHosts, registryHosts(public)...))
 	execution.SensitiveReads = normalizedStrings(append(
 		s.sensitive.ProtectedPathRoots(sensitivepath.ModeRead),
 		s.sensitiveProjectReads(projectDir)...,

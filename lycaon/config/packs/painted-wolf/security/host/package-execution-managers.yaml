@@ -41,6 +41,21 @@ wrappers:
     mode: shell_command
     command_flags: [-Command, -c]
 
+# Closed registry files (ask-triggers/paths.yaml) that hold sign-ins only, or
+# that no manager below reads. Every other one is some manager's registry_files.
+token_files:
+  - "~/.pypirc"
+  - "~/.cargo/credentials.toml"
+  - "~/.gradle/gradle.properties"
+  - "~/.gem/credentials"
+  - "~/.composer/auth.json"
+  - "~/.dart/pub-credentials.json"
+
+# `registry_files` are settings in which a manager may name registries: ~/ is the
+# person's file, anything else lies in the command's folder or above it in the
+# project. Reader `none` refuses the run while the file exists. An
+# `added_registry_flags` entry searches beside the default registry.
+# `scope_environment` is the variable that names the registry of one name scope.
 # `registry` names an entry in package-registries.yaml. download_hosts are
 # general-purpose sites a manager also fetches from; only a recognized package
 # action's boundary allows them.
@@ -51,6 +66,10 @@ managers:
     system: NPM
     spec_syntax: at_suffix
     registry: npm
+    scope_environment: "npm_config_{scope}:registry"
+    registry_files:
+      - {path: "~/.npmrc", reader: npmrc}
+      - {path: .npmrc, reader: npmrc}
     commands:
       - executable: npx
         operation: remote_execute
@@ -88,6 +107,9 @@ managers:
     system: NPM
     spec_syntax: at_suffix
     registry: npm
+    registry_files:
+      - {path: "~/.npmrc", reader: npmrc}
+      - {path: .npmrc, reader: npmrc}
     commands:
       - executable: pnpx
         operation: remote_execute
@@ -119,6 +141,11 @@ managers:
     system: NPM
     spec_syntax: at_suffix
     registry: npm
+    registry_files:
+      - {path: "~/.npmrc", reader: npmrc}
+      - {path: .npmrc, reader: npmrc}
+      - {path: "~/.yarnrc.yml", reader: yarnrc}
+      - {path: .yarnrc.yml, reader: yarnrc}
     commands:
       - executable: yarn
         verbs: [dlx]
@@ -138,6 +165,11 @@ managers:
     system: NPM
     spec_syntax: at_suffix
     registry: npm
+    registry_files:
+      - {path: "~/.npmrc", reader: npmrc}
+      - {path: .npmrc, reader: npmrc}
+      - {path: "~/.bunfig.toml", reader: bunfig}
+      - {path: bunfig.toml, reader: bunfig}
     commands:
       - executable: bunx
         operation: remote_execute
@@ -167,12 +199,17 @@ managers:
     system: PYPI
     spec_syntax: double_equals
     registry: pypi
+    registry_files:
+      - {path: "~/.config/pip/pip.conf", reader: pip}
+      - {path: "~/.pip/pip.conf", reader: pip}
+      - {path: "~/Library/Application Support/pip/pip.conf", reader: pip}
     commands:
       - executable: pip
         verbs: [install]
         operation: dependency_install
         package_mode: all_positionals
         registry_flags: [--index-url, -i, --extra-index-url]
+        added_registry_flags: [--extra-index-url]
         value_flags:
           - -r
           - --requirement
@@ -224,6 +261,7 @@ managers:
         operation: dependency_install
         package_mode: all_positionals
         registry_flags: [--index-url, -i, --extra-index-url]
+        added_registry_flags: [--extra-index-url]
         value_flags:
           - -r
           - --requirement
@@ -275,6 +313,10 @@ managers:
     system: PYPI
     spec_syntax: double_equals
     registry: pypi
+    registry_files:
+      - {path: "~/.config/pip/pip.conf", reader: pip}
+      - {path: "~/.pip/pip.conf", reader: pip}
+      - {path: "~/Library/Application Support/pip/pip.conf", reader: pip}
     commands:
       - executable: pipx
         verbs: [run]
@@ -387,6 +429,8 @@ managers:
     system: NUGET
     spec_syntax: name_only
     registry: nuget
+    registry_files:
+      - {path: "~/.nuget/NuGet/NuGet.Config", reader: none}
     commands:
       - executable: dotnet
         verbs: [tool, install]
@@ -412,6 +456,8 @@ managers:
     system: RUBYGEMS
     spec_syntax: name_only
     registry: rubygems
+    registry_files:
+      - {path: "~/.bundle/config", reader: none, executables: [bundle]}
     commands:
       - executable: gem
         verbs: [exec]
@@ -439,6 +485,8 @@ managers:
     system: MAVEN
     spec_syntax: coordinates
     registry: maven-central
+    registry_files:
+      - {path: "~/.m2/settings.xml", reader: none}
     commands:
       - executable: mvn
         operation: plugin_execute
@@ -511,6 +559,8 @@ managers:
   - id: hex
     spec_syntax: at_suffix
     registry: hex
+    registry_files:
+      - {path: "~/.config/hex", reader: none}
     commands:
       - executable: mix
         verbs: [archive.install, hex]

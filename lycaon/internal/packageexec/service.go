@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -34,6 +35,7 @@ var errIdentityNotFound = errors.New("package identity not found")
 type Service struct {
 	catalog   *catalog
 	client    *http.Client
+	home      string
 	now       func() time.Time
 	sensitive *sensitivepath.Catalog
 }
@@ -48,7 +50,15 @@ func NewService() (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("package execution sensitive paths: %w", err)
 	}
+	if err := cat.requireRegistryDeclarations(sensitive); err != nil {
+		return nil, err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("package execution home folder: %w", err)
+	}
 	return &Service{
+		home:      home,
 		catalog:   cat,
 		client:    httpclient.Bounded(egressclass.PackageIdentityLookup, lookupTimeout),
 		now:       time.Now,
