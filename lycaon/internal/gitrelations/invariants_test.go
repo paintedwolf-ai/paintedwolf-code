@@ -326,7 +326,7 @@ func TestUnnameablePathIsReported(t *testing.T) {
 	}
 }
 
-func TestSD05CompletenessStatus3AndFramingErrors(t *testing.T) {
+func TestCompletenessStatus3AndFramingErrors(t *testing.T) {
 	t.Run("shallow_clone_returns_status_3_with_coverage_row_through_sql", func(t *testing.T) {
 		originDir := t.TempDir()
 		runGitFixture(t, originDir, "init")

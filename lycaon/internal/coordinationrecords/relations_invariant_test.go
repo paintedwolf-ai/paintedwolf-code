@@ -27,8 +27,7 @@ func (s *stubReviewSource) Subjects(_ context.Context, _ string) ([]ReviewSubjec
 	return s.subjects, nil
 }
 
-// TestJointReviewAuthorityAndStructuredRootProjection satisfies Decision 181
-// and Decision 259 item 1: structured Facts, Candidate, and rendered Subject
+// TestJointReviewAuthorityAndStructuredRootProjection checks that structured Facts, Candidate, and rendered Subject
 // are projected per root before rendering; repeated relative paths under
 // visible and excluded roots preserve the visible entry and opaque text without
 // string replacement; mismatched runs and missing worker identities fail closed.
