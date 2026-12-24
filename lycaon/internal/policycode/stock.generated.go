@@ -738,6 +738,7 @@ var stock = map[string]Code{
 	"WORKFLOW_REPORT_PHASE_REQUIRED_BEFORE_CLOSEOUT":   {"WORKFLOW_REPORT_PHASE_REQUIRED_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign},
 	"WORKFLOW_REVIEW_CAP_REACHED":                      {"WORKFLOW_REVIEW_CAP_REACHED", api.ToolResultUiVisibilityNormal},
 	"WORKFLOW_REVIEW_ROUND_CONTINUES":                  {"WORKFLOW_REVIEW_ROUND_CONTINUES", api.ToolResultUiVisibilityBenign},
+	"WORKFLOW_REVIEW_UNREAD":                           {"WORKFLOW_REVIEW_UNREAD", api.ToolResultUiVisibilityNormal},
 	"WORKFLOW_REVIEW_VIEW_INVALID":                     {"WORKFLOW_REVIEW_VIEW_INVALID", api.ToolResultUiVisibilityBenign},
 	"WORKFLOW_SESSION_COMPOSE_REQUIRED":                {"WORKFLOW_SESSION_COMPOSE_REQUIRED", api.ToolResultUiVisibilityNormal},
 	"WORKFLOW_START_REQUIRES_HUMAN_APPROVAL":           {"WORKFLOW_START_REQUIRES_HUMAN_APPROVAL", api.ToolResultUiVisibilityBenign},

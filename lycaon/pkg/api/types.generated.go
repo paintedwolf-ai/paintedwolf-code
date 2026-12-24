@@ -2839,7 +2839,7 @@ type ContentApplyPayload struct {
 	Path       string  `json:"path"`
 	Before     *string `json:"before,omitempty"`
 	After      string  `json:"after"`
-	// Name of the workflow whose content review asks. Absent when no workflow is known to ask.
+	// Name of the workflow whose content review asks. Absent when a review rule asks.
 	Workflow string `json:"workflow,omitempty"`
 	// Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition.
 	Hunks []ContentApplyHunk `json:"hunks"`

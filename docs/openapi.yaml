@@ -21065,7 +21065,7 @@ components:
           type: string
         workflow:
           type: string
-          description: Name of the workflow whose content review asks. Absent when no workflow is known to ask.
+          description: Name of the workflow whose content review asks. Absent when a review rule asks.
         hunks:
           type: array
           minItems: 1
