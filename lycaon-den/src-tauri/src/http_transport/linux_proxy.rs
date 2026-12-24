@@ -1,4 +1,7 @@
 //! One bounded private request resolves policy for one effective destination.
+use crate::sidecar::captured_engine::{self, AdmissionError};
+use crate::sidecar::installation::Refusal;
+use crate::update_service::{UpdateError, UpdateErrorCode as Failure};
 use serde::{Deserialize, Serialize};
 use std::process::Stdio;
 use std::time::Duration;
@@ -9,7 +12,7 @@ const HELPER_TIMEOUT: Duration = Duration::from_secs(6);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ProxyError {
-    RestartRequired(crate::sidecar::captured_engine::AdmissionError),
+    Engine(AdmissionError),
     HelperUnavailable,
     InvalidReply,
     AutomaticUnsupported,
@@ -20,13 +23,29 @@ pub(super) enum ProxyError {
 impl std::fmt::Display for ProxyError {
     fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         output.write_str(match self {
-            Self::RestartRequired(reason) => reason.guidance(),
+            Self::Engine(_) => "The installed engine was refused",
             Self::HelperUnavailable => "The update proxy helper is unavailable or did not respond in time",
             Self::InvalidReply => "The update proxy helper returned an invalid result",
             Self::AutomaticUnsupported => "Automatic proxy configuration is unsupported; configure a manual proxy to check for updates",
             Self::ResolutionFailed => "The configured proxy policy could not be read; check the system or environment proxy settings",
             Self::EndpointUnsupported => "The configured proxy endpoint is unsupported",
         })
+    }
+}
+
+impl From<ProxyError> for UpdateError {
+    fn from(error: ProxyError) -> Self {
+        let ProxyError::Engine(refused) = error else {
+            return Self::new(Failure::CheckFailed, error);
+        };
+        match refused {
+            AdmissionError::Package(Refusal::Replaced) => Failure::DesktopRestartRequired,
+            AdmissionError::Package(Refusal::Unverifiable) => Failure::DesktopReinstallRequired,
+            AdmissionError::Package(Refusal::OwnershipUnknown(_)) => Failure::PackageOwnershipUnknown,
+            AdmissionError::NixGeneration => Failure::NixGenerationUnverified,
+            AdmissionError::UnqualifiedInstallation => Failure::UnsupportedInstallation,
+        }
+        .into()
     }
 }
 
@@ -47,8 +66,10 @@ struct Reply {
 }
 
 pub(super) async fn resolve(target: &str) -> Result<Option<String>, ProxyError> {
-    let command =
-        crate::sidecar::captured_engine::command().map_err(ProxyError::RestartRequired)?;
+    let command = tauri::async_runtime::spawn_blocking(captured_engine::command)
+        .await
+        .map_err(|_| ProxyError::HelperUnavailable)?
+        .map_err(ProxyError::Engine)?;
     exchange(command, target).await
 }
 

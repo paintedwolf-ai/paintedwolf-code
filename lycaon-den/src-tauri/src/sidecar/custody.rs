@@ -14,7 +14,7 @@ pub(crate) struct CustodyReport {
 }
 
 fn engine_command(args: &[&str]) -> Result<(Command, crate::linux_generation::HelperImage), String> {
-    super::installation::ensure_current().map_err(|reason| reason.guidance())?;
+    super::installation::ensure_current().map_err(|refusal| refusal.guidance().to_owned())?;
     let image = crate::linux_generation::capture_helper(&resolve_lycaon_binary()?)?;
     let mut cmd = Command::new(&image.path);
     cmd.arg("credentials")
@@ -28,11 +28,11 @@ fn engine_command(args: &[&str]) -> Result<(Command, crate::linux_generation::He
 }
 
 fn read_custody() -> Result<CustodyReport, String> {
-    if let Err(reason) = super::installation::ensure_current() {
+    if let Err(refusal) = super::installation::ensure_current() {
         return Ok(CustodyReport {
-            mode: if reason.restart_required() { "restart_required" } else { "installation_unverified" }.into(),
+            mode: refusal.custody_mode().into(),
             service_verified: false,
-            detail: Some(reason.guidance()),
+            detail: Some(refusal.guidance().into()),
         });
     }
     let (mut command, _image) = engine_command(&["custody"])?;

@@ -11,12 +11,15 @@ export type EngineExit = {
   description: string;
 };
 
+/** Mirrors `InstallationStop` in `src-tauri/src/sidecar/supervisor.rs`. */
+export type InstallationStop = "desktop_restart_required" | "desktop_reinstall_required";
+
 /** Mirrors `EngineState` in `src-tauri/src/sidecar/supervisor.rs`. */
 export type EngineState =
   | { state: "idle" }
   | { state: "running"; generation: number }
   | { state: "restarting"; exit: EngineExit; attempt: number }
-  | { state: "stopped"; exit: EngineExit; failure?: string; restart_required?: boolean };
+  | { state: "stopped"; exit: EngineExit; failure?: string; installation?: InstallationStop };
 
 export const ENGINE_STATE_EVENT = "engine-state";
 
@@ -40,6 +43,10 @@ function validExit(value: unknown): value is EngineExit {
   );
 }
 
+function validInstallationStop(value: unknown): value is InstallationStop {
+  return value === "desktop_restart_required" || value === "desktop_reinstall_required";
+}
+
 export function parseEngineState(value: unknown): EngineState | null {
   if (!value || typeof value !== "object") return null;
   const candidate = value as Record<string, unknown>;
@@ -57,12 +64,12 @@ export function parseEngineState(value: unknown): EngineState | null {
     case "stopped":
       if (!validExit(candidate.exit)) return null;
       if (candidate.failure !== undefined && typeof candidate.failure !== "string") return null;
-      if (candidate.restart_required !== undefined && typeof candidate.restart_required !== "boolean") return null;
+      if (candidate.installation !== undefined && !validInstallationStop(candidate.installation)) return null;
       return {
         state: "stopped",
         exit: candidate.exit,
         ...(candidate.failure === undefined ? {} : { failure: candidate.failure }),
-        ...(candidate.restart_required === undefined ? {} : { restart_required: candidate.restart_required }),
+        ...(candidate.installation === undefined ? {} : { installation: candidate.installation }),
       };
     default:
       return null;

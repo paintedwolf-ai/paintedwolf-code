@@ -17,9 +17,9 @@ describe("engine supervision state", () => {
   });
 
   it("preserves the native restart requirement", () => {
-    expect(parseEngineState({ state: "stopped", exit, restart_required: true }))
-      .toEqual({ state: "stopped", exit, restart_required: true });
-    expect(parseEngineState({ state: "stopped", exit, restart_required: "yes" })).toBeNull();
+    expect(parseEngineState({ state: "stopped", exit, installation: "desktop_reinstall_required" }))
+      .toEqual({ state: "stopped", exit, installation: "desktop_reinstall_required" });
+    expect(parseEngineState({ state: "stopped", exit, installation: "yes" })).toBeNull();
   });
 
   it("refuses shapes the shell does not publish", () => {
