@@ -2,13 +2,16 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -92,24 +95,35 @@ func (tc ToolContext) branchPolicyTarget(target agentpolicy.Target) agentpolicy.
 // all it holds, from the agent.
 type PathWithheld func(root projectroot.RootRef, rel string, dir bool) bool
 
+// ReadAllowed reports whether the agent's policy lets it read a resolved path.
+// An error means that the policy could not be asked, which is not a refusal.
+func (tc ToolContext) ReadAllowed(ctx context.Context, path string) (bool, error) {
+	err := tc.CheckPathPolicy(ctx, path, false)
+	if refusal, ok := errors.AsType[*toolrejection.ToolReject](err); ok && refusal.Code != policycode.PolicyContextUnavailable {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// NameCheck reports whether the host may name a file, or a directory with all
+// it holds. An error means that this could not be decided.
+type NameCheck func(ctx context.Context, path string, dir bool) (bool, error)
+
 // NameAuthority returns the check for a path the host names on its own account:
 // the agent's policy and the person's path rules both have to allow it.
-func (tc ToolContext) NameAuthority(ctx context.Context) func(ctx context.Context, path string, dir bool) bool {
+func (tc ToolContext) NameAuthority(ctx context.Context) NameCheck {
 	withheld := sync.OnceValue(func() PathWithheld {
 		if tc.Host.WithheldPaths == nil {
 			return nil
 		}
 		return tc.Host.WithheldPaths(context.WithoutCancel(ctx))
 	})
-	return func(ctx context.Context, path string, dir bool) bool {
-		if tc.CheckPathPolicy(ctx, path, false) != nil {
-			return false
-		}
-		if withheld() == nil {
-			return true
+	return func(ctx context.Context, path string, dir bool) (bool, error) {
+		if allowed, err := tc.ReadAllowed(ctx, path); !allowed || withheld() == nil {
+			return allowed, err
 		}
 		root, rel, ok := tc.SourceLocation(path)
-		return ok && !withheld()(root, rel, dir)
+		return ok && !withheld()(root, rel, dir), nil
 	}
 }
 

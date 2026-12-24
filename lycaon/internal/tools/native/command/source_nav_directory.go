@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 const (
@@ -19,12 +21,16 @@ const (
 
 // directoryListing returns the listing of the directory a file was read in. It
 // runs only if a note is about that directory, under the authority of the read:
-// the caller's rules travel in ctx.
+// the caller's rules travel in ctx. A listing that could not be finished is
+// empty, so that no count is too low and no guide is missing without a sign.
 func directoryListing(ctx context.Context, in areaReadInput) func(context.Context) guidance.SourceNavDirectory {
 	if !in.allowDiskMetadata || in.viewRoot == "" {
 		return nil
 	}
 	viewRoot, dirRel, allow := in.viewRoot, in.dirRel, in.allowRead
+	if allow == nil {
+		allow = func(context.Context, string, bool) (bool, error) { return true, nil }
+	}
 	return func(noteCtx context.Context) guidance.SourceNavDirectory {
 		readCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 		defer cancel()
@@ -34,12 +40,17 @@ func directoryListing(ctx context.Context, in areaReadInput) func(context.Contex
 			return guidance.SourceNavDirectory{}
 		}
 		defer func() { _ = rootFS.Close() }()
-		var allowRead func(string, bool) bool
-		if allow != nil {
-			allowRead = func(absPath string, dir bool) bool { return allow(readCtx, absPath, dir) }
+		relDir, ok := noSymlinkAncestors(rootFS, dirRel)
+		if !ok {
+			return guidance.SourceNavDirectory{}
 		}
-		listed := collectAuthorizedDirEntries(readCtx, rootFS, viewRoot, dirRel, allowRead)
-		listed.NearestGuides = findNearestGuides(readCtx, rootFS, viewRoot, dirRel, allowRead)
+		listed, err := collectAuthorizedDirEntries(readCtx, rootFS, viewRoot, relDir, allow)
+		if err != nil {
+			return guidance.SourceNavDirectory{}
+		}
+		if listed.NearestGuides, err = findNearestGuides(readCtx, rootFS, viewRoot, relDir, allow); err != nil {
+			return guidance.SourceNavDirectory{}
+		}
 		return listed
 	}
 }
@@ -76,22 +87,13 @@ func noSymlinkAncestors(rootFS *os.Root, dirRel string) (string, bool) {
 func collectAuthorizedDirEntries(
 	ctx context.Context,
 	rootFS *os.Root,
-	viewRoot, dirRel string,
-	allowRead func(absPath string, dir bool) bool,
-) (listed guidance.SourceNavDirectory) {
-	relDir, ok := noSymlinkAncestors(rootFS, dirRel)
-	if !ok {
-		return guidance.SourceNavDirectory{}
-	}
-	var absDir string
-	if relDir == "." {
-		absDir = viewRoot
-	} else {
-		absDir = filepath.Join(viewRoot, relDir)
-	}
+	viewRoot, relDir string,
+	allowRead tools.NameCheck,
+) (listed guidance.SourceNavDirectory, err error) {
+	absDir := filepath.Join(viewRoot, relDir)
 	f, err := rootFS.Open(relDir)
 	if err != nil {
-		return guidance.SourceNavDirectory{}
+		return listed, err
 	}
 	defer func() { _ = f.Close() }()
 
@@ -100,7 +102,7 @@ func collectAuthorizedDirEntries(
 	// reported as exact when truncated.
 	entries, err := f.ReadDir(maxAreaDirEntries + 1)
 	if err != nil && !errors.Is(err, io.EOF) {
-		return guidance.SourceNavDirectory{}
+		return listed, err
 	}
 	listed.Truncated = len(entries) > maxAreaDirEntries
 	if listed.Truncated {
@@ -109,7 +111,7 @@ func collectAuthorizedDirEntries(
 
 	for _, e := range entries {
 		if ctx.Err() != nil {
-			return guidance.SourceNavDirectory{}
+			return listed, ctx.Err()
 		}
 		name := e.Name()
 		if strings.HasPrefix(name, ".") {
@@ -120,7 +122,9 @@ func collectAuthorizedDirEntries(
 			continue
 		}
 		entryAbs := filepath.Join(absDir, name)
-		if allowRead != nil && !allowRead(entryAbs, e.IsDir()) {
+		if allowed, err := allowRead(ctx, entryAbs, e.IsDir()); err != nil {
+			return listed, err
+		} else if !allowed {
 			continue
 		}
 		if e.IsDir() {
@@ -132,51 +136,32 @@ func collectAuthorizedDirEntries(
 			listed.SampleNames = append(listed.SampleNames, name)
 		}
 	}
-	// allowRead also answers false when the call ends during its check.
-	if ctx.Err() != nil {
-		return guidance.SourceNavDirectory{}
-	}
 	sort.Strings(listed.SampleNames)
 	listed.Known = true
-	return listed
+	return listed, nil
 }
 
-func findNearestGuides(ctx context.Context, rootFS *os.Root, viewRoot, dirRel string, allowRead func(absPath string, dir bool) bool) []string {
-	if rootFS == nil || viewRoot == "" || ctx.Err() != nil {
-		return nil
-	}
-	cur, ok := noSymlinkAncestors(rootFS, dirRel)
-	if !ok {
-		return nil
-	}
+func findNearestGuides(ctx context.Context, rootFS *os.Root, viewRoot, relDir string, allowRead tools.NameCheck) ([]string, error) {
+	cur := relDir
 	var guides []string
-	seen := make(map[string]bool)
 	for depth := 0; depth < 16; depth++ {
 		if ctx.Err() != nil {
-			break
-		}
-		var absDir string
-		if cur == "." {
-			absDir = viewRoot
-		} else {
-			absDir = filepath.Join(viewRoot, cur)
+			return nil, ctx.Err()
 		}
 		for _, candidate := range []string{"AGENTS.md", "README.md", "README"} {
-			full := filepath.Join(absDir, candidate)
-			if allowRead != nil && !allowRead(full, false) {
+			relPath := filepath.Join(cur, candidate)
+			if allowed, err := allowRead(ctx, filepath.Join(viewRoot, relPath), false); err != nil {
+				return nil, err
+			} else if !allowed {
 				continue
 			}
-			relPath := candidate
-			if cur != "." {
-				relPath = filepath.Join(cur, candidate)
+			// Lstat under rootFS never follows a symlinked guide.
+			info, err := rootFS.Lstat(relPath)
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return nil, err
 			}
-			// Use rootFS.Lstat + IsRegular so symlinked ancestors or guides are never disclosed.
-			if info, err := rootFS.Lstat(relPath); err == nil && info.Mode().IsRegular() {
-				slashRel := filepath.ToSlash(relPath)
-				if !seen[slashRel] {
-					seen[slashRel] = true
-					guides = append(guides, slashRel)
-				}
+			if err == nil && info.Mode().IsRegular() {
+				guides = append(guides, filepath.ToSlash(relPath))
 			}
 		}
 		if cur == "." || len(guides) >= 2 {
@@ -188,5 +173,5 @@ func findNearestGuides(ctx context.Context, rootFS *os.Root, viewRoot, dirRel st
 		}
 		cur = parent
 	}
-	return guides
+	return guides, nil
 }
