@@ -98,7 +98,7 @@ func writeOpenAIMultiToolOrTextResponse(w http.ResponseWriter, rawReq []byte, id
 }
 
 // awaitSessionSettled waits until the coordinator loop holds no running
-// prompt, active turn or pending wake for the session, then requires the
+// prompt, active turn or wake still to run for the session, then requires the
 // scripted final reply in its transcript. progress, when set, is reported if
 // the session context ends first.
 func awaitSessionSettled(t *testing.T, ctx context.Context, h *wiring.Harness, sessID, final string, progress func() int) []api.Message {
@@ -113,7 +113,7 @@ func awaitSessionSettled(t *testing.T, ctx context.Context, h *wiring.Harness, s
 			msgs, _ := h.Store.Transcript.GetMessages(context.WithoutCancel(ctx), sessID)
 			t.Fatalf("session %s did not settle: %v (progress=%d messages=%d lastRecall={%s})", sessID, err, cur, len(msgs), lastRecallDiagnostic(msgs))
 		}
-		return !loop.Admission.PromptExecutionActive(sessID) && !loop.Turns.Active(sessID) && !loop.Nudges.HasPendingLoopWakes(sessID)
+		return !loop.Admission.PromptExecutionActive(sessID) && !loop.Turns.Active(sessID) && !loop.Nudges.ContinuationPending(ctx, sessID)
 	})
 	msgs, err := h.Store.Transcript.GetMessages(ctx, sessID)
 	testutil.FailErr(t, "get transcript", err)

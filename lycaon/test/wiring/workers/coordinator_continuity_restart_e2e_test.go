@@ -388,7 +388,7 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 			if pendingResumes, rErr := pendingSessionResumes(ctx2, awaitStore2, sessID); rErr != nil || pendingResumes != 0 {
 				return false
 			}
-			if h2.Sessions.Manager.Runner.Coordinator.CoordinatorLoop().Nudges.HasPendingLoopWakes(sessID) {
+			if h2.Sessions.Manager.Runner.Coordinator.CoordinatorLoop().Nudges.ContinuationPending(ctx2, sessID) {
 				return false
 			}
 			pending, pErr := h2.Workers.Tasks.ListPendingOutcomes(ctx2)

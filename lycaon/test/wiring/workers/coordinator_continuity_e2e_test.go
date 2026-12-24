@@ -552,7 +552,7 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 			statusStr = string(curSess.Status)
 		}
 		sleepRec, sleepArmed := h.Sessions.Manager.Runner.Coordinator.CoordinatorLoop().Waits.ActiveSleepRecord(sess.ID)
-		hasPendingWakes := h.Sessions.Manager.Runner.Coordinator.CoordinatorLoop().Nudges.HasPendingLoopWakes(sess.ID)
+		hasPendingWakes := h.Sessions.Manager.Runner.Coordinator.CoordinatorLoop().Nudges.ContinuationPending(ctx, sess.ID)
 		msgsNow, _ := h.Sessions.Manager.Runner.Transcript.GetMessages(ctx, sess.ID)
 		pubNow := 0
 		for _, m := range msgsNow {

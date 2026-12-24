@@ -1465,7 +1465,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript
 			if err := ctx.Err(); err != nil {
 				t.Fatalf("%s coordinator quiescent after wake closeout: context terminated (%v) [%s]", cellID, err, wfDiag("quiesce"))
 			}
-			if loop.Admission.PromptExecutionActive(sess.ID) || loop.Nudges.HasPendingLoopWakes(sess.ID) || loop.Turns.Active(sess.ID) {
+			if loop.Admission.PromptExecutionActive(sess.ID) || loop.Nudges.ContinuationPending(ctx, sess.ID) || loop.Turns.Active(sess.ID) {
 				return false
 			}
 			if len(loop.Waits.Triggers(sess.ID)) != 0 {
