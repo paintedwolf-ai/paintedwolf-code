@@ -48,7 +48,7 @@ func TestProgramCustodyKeepsRootIdentityOutsideSessionFolder(t *testing.T) {
 	}
 
 	for _, spelling := range []string{"@vendor/payload.tar", filepath.Join(other, "payload.tar")} {
-		urls, err := sessions.Evidence.ExternalCustodyURLsForPaths(t.Context(), sess.ID, session, []string{spelling})
+		urls, err := externalCustody(t.Context(), sessions, sess.ID, session, spelling)
 		testutil.FailErr(t, "custody lookup", err)
 		if len(urls) != 1 || urls[0] != url {
 			t.Fatalf("custody for %q = %v, want [%s]", spelling, urls, url)
@@ -56,7 +56,7 @@ func TestProgramCustodyKeepsRootIdentityOutsideSessionFolder(t *testing.T) {
 	}
 	// The same relative path in the session folder is a different file.
 	for _, spelling := range []string{"payload.tar", filepath.Join(session, "payload.tar")} {
-		urls, err := sessions.Evidence.ExternalCustodyURLsForPaths(t.Context(), sess.ID, session, []string{spelling})
+		urls, err := externalCustody(t.Context(), sessions, sess.ID, session, spelling)
 		testutil.FailErr(t, "session-folder custody lookup", err)
 		if len(urls) != 0 {
 			t.Fatalf("custody for %q = %v, want none", spelling, urls)

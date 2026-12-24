@@ -14,7 +14,7 @@ from unittest.mock import patch
 from ci_policy import resources
 from verification_execute import StageEvents, read_events
 from verification_history import package_durations, record_package_durations
-from verification_lifecycle import custody
+from verification_lifecycle import backstop, custody
 
 WRAPPER = Path(__file__).resolve().parents[2] / "go-test-exec.py"
 
@@ -89,6 +89,7 @@ subprocess.Popen(["/bin/sleep", "300"], close_fds=os.environ["FIXTURE_MODE"] == 
 '
 fi
 if [ "$FIXTURE_MODE" = holder ]; then /bin/sleep 300 & fi
+if [ "$FIXTURE_MODE" = arguments ]; then printf 'ARG %s\\n' "$@"; printf 'LEAD %s\\n' "${PW_TEST_REPORT_SECONDS:-unset}"; fi
 if [ "$FIXTURE_MODE" = fail ]; then printf -- '--- FAIL: TestFixture (0.00s)\\nFAIL\\n'; exit 1; fi
 printf -- '--- PASS: TestFixture (0.00s)\\nPASS %s\\n' "$value"
 printf 'GOMEMLIMIT %s RACE %s\\n' "$GOMEMLIMIT" "${PW_TEST_RACE:-unset}"
@@ -107,6 +108,7 @@ fi
         self.binary.chmod(0o755)
 
     def run_wrapper(self, mode="pass", **extra):
+        self.events.unlink(missing_ok=True)
         env = {"PATH": os.environ["PATH"], "FIXTURE_MODE": mode, "PW_TEST_STAGE_EVENTS": str(self.events),
                "GOMAXPROCS": "1", "GO_TEST_PARALLEL": "1", **extra,
                "PW_TEST_SCRATCH_ROOT": str(self.scratch), "PW_TEST_MODULE_ROOT": str(self.module),
@@ -142,6 +144,25 @@ exec python3 -c 'import json, os, sys; print(json.dumps(dict(os.environ))); sys.
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(b"PASS one", result.stdout)
         self.assertFalse(self.events.exists())
+
+    def test_the_binary_gets_what_is_left_of_the_run_as_its_go_timeout(self):
+        result, event = self.run_wrapper("arguments")
+        self.assertEqual((result.returncode, event["exit_code"]), (0, 0), result.stderr)
+        self.assertIn(b"ARG -test.timeout=10m0s\n", result.stdout)
+        self.assertIn(b"LEAD unset\n", result.stdout)
+
+        # Use a fixed future instant within the wrapper’s valid range.
+        deadline = backstop.GO_DURATION_LIMIT_SECONDS / 2
+        result, event = self.run_wrapper("arguments", **{backstop.DEADLINE_ENV: repr(deadline)})
+        self.assertEqual((result.returncode, event["exit_code"]), (0, 0), result.stderr)
+        arguments = [line.removeprefix(b"ARG ") for line in result.stdout.splitlines() if line.startswith(b"ARG ")]
+        timeouts = [argument for argument in arguments if argument.startswith(b"-test.timeout=")]
+        self.assertEqual(len(timeouts), 1)
+        self.assertNotEqual(timeouts[0], b"-test.timeout=10m0s")
+        self.assertEqual([argument for argument in arguments if argument not in timeouts],
+                         [b"-test.parallel=1", b"-test.paniconexit0", b"-test.v=test2json"])
+        # The binary's deadline-bound waits give up when the wrapper asks for its pending waits.
+        self.assertIn(f"LEAD {backstop.REPORT_SECONDS}\n".encode(), result.stdout)
 
     def test_scratch_mount_observation_follows_the_test_directory(self):
         result, event = self.run_wrapper(TMPDIR=str(self.scratch))

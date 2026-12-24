@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/db"
@@ -198,21 +197,4 @@ func (ev *sqlEvidence) ExternalCustody(ctx context.Context, sessionID, projectDi
 	return func(path string) []string {
 		return evidence.ExternalCustodyURLs(metaLedger, []string{evidence.CustodyKey(roots, path)})
 	}, nil
-}
-
-// ExternalCustodyURLsForPaths returns the addresses that any of paths came from.
-func (ev *sqlEvidence) ExternalCustodyURLsForPaths(ctx context.Context, sessionID, projectDir string, paths []string) ([]string, error) {
-	custody, err := ev.ExternalCustody(ctx, sessionID, projectDir)
-	if err != nil {
-		return nil, err
-	}
-	var urls []string
-	for _, path := range paths {
-		for _, url := range custody(path) {
-			if !slices.Contains(urls, url) {
-				urls = append(urls, url)
-			}
-		}
-	}
-	return urls, nil
 }

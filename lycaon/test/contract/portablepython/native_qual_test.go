@@ -305,7 +305,7 @@ func (zeroEntropy) Read(p []byte) (int, error) {
 
 func TestNativeQual_PairedDenialAndFuelControls(t *testing.T) {
 	svc := newNativeQualService(t, "")
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("paired_denial_blocked_txt_native_vs_wazero_control", func(t *testing.T) {
 		ctrlBackend := platformWazeroControlBackend()
@@ -336,7 +336,7 @@ except OSError as e:
 					}
 					return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 				},
-				Limits: pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
+				Limits: pythonruntime.ResourceLimits{Timeout: testutil.WaitTimeout(t)},
 			})
 			contractcheck.FailErr(t, "execute denied open "+label, err)
 			if resp.Backend != wantBackend {
@@ -394,7 +394,7 @@ except OSError as e:
 					RawArgs: map[string]any{"code": code},
 					CallID:  "call-fuel-" + label, Actor: "coordinator", View: "primary", Surface: "agent", Roots: roots,
 					Env:    map[string]string{"PYTHONHASHSEED": "0"},
-					Limits: pythonruntime.ResourceLimits{MaxGuestWork: maxFuel, Timeout: 60 * time.Second},
+					Limits: pythonruntime.ResourceLimits{MaxGuestWork: maxFuel, Timeout: testutil.WaitTimeout(t)},
 				}
 			}
 			measure, err := detSvc.ExecuteTool(ctx, baseReq(portablepython.DefaultMaxGuestWork))
