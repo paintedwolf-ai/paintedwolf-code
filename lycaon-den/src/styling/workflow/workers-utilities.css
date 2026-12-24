@@ -93,6 +93,7 @@ flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
+  max-width: 100%;
   font-size: var(--text-den-body);
   font-weight: 500;
   padding: 0.1rem 0.4rem;
@@ -100,7 +101,6 @@ flex-shrink: 0;
   border: 1px solid var(--den-line);
   color: var(--den-text-muted);
   background: var(--den-tint-1);
-  white-space: nowrap;
 }
 
 
