@@ -371,7 +371,7 @@ func (e ExecutionRevisions) captureDestinationBytes(ctx context.Context, tctx to
 		if err != nil {
 			return st, revision, nil, empty, err
 		}
-		raw, err := textfile.EncodeDocument(doc.Text, doc.EOL, doc.Encoding, textfile.LimitsForRaw(sourceview.AccessCommand.MaxBytes()))
+		raw, err := draftFile(ctx, tctx, resolved, doc, revision)
 		return st, revision, raw, release, err
 	}
 	raw, release, err := e.readCapturedBytes(ctx, tctx, resolved, sourceview.AccessCommand.MaxBytes())

@@ -509,9 +509,3 @@ func alignGapMyers(beforeMid, draftMid []rawLine, bLo, bHi, dLo, dHi, baseOffset
 	}
 	return true, steps
 }
-
-// EncodeDocument returns the bytes a save of LF-normalized text writes in its
-// recorded line ending and encoding.
-func EncodeDocument(content, eol, encoding string, limits Limits) ([]byte, error) {
-	return EncodeBounded(SerializeEOL(content, eol), encoding, limits)
-}

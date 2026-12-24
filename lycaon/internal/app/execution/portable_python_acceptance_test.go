@@ -161,6 +161,17 @@ func (e *acceptanceEditorStub) OpenDocument(_ context.Context, _ string, _ sourc
 	return tools.EditorDocumentText{}, false, nil
 }
 
+func (e *acceptanceEditorStub) DraftFile(_ context.Context, _, documentID string, revision int64) ([]byte, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, d := range e.docs {
+		if d.ID == documentID && d.Revision == revision {
+			return []byte(d.Text), nil
+		}
+	}
+	return nil, tools.ErrEditorDocumentMoved
+}
+
 func (e *acceptanceEditorStub) ApplyAgentEdit(_ context.Context, _ string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()

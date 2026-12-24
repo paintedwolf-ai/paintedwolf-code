@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	surveytools "github.com/lycaon/lycaon/internal/tools/native/survey"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/readcaps"
 )
 
 // fakeEditorDocuments is the open-document view a test controls: which
@@ -151,6 +152,14 @@ func (f *fakeEditorDocuments) SaveForAgentOperation(ctx context.Context, project
 	})
 }
 
+func (f *fakeEditorDocuments) DraftFile(_ context.Context, _, documentID string, revision int64) ([]byte, error) {
+	for _, doc := range f.docs {
+		if doc.ID == documentID && doc.Revision == revision {
+			return textfile.EncodeBounded(textfile.SerializeEOL(doc.Text, doc.EOL), doc.Encoding, textfile.LimitsForRaw(readcaps.MaxFileBytes))
+		}
+	}
+	return nil, tools.ErrEditorDocumentMoved
+}
 func (f *fakeEditorDocuments) SaveForAgentLaunch(ctx context.Context, projectID string, branch sourcebranch.ID, _ tools.EditorAgentCall, _ func(string, int64) bool) (tools.EditorLaunchSave, error) {
 	var save tools.EditorLaunchSave
 	err := f.VisitUnsavedDocuments(ctx, projectID, branch, "", "", true, func(state tools.EditorDocumentState) error {

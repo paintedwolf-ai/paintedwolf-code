@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -53,27 +55,40 @@ func (e ExecutionRevisions) captureDocument(ctx context.Context, tctx tools.Tool
 	if err != nil || !open || !doc.Dirty {
 		return nil, revision, nil, false, err
 	}
-	encoded, err := textfile.EncodeDocument(doc.Text, doc.EOL, doc.Encoding, textfile.LimitsForRaw(maxBytes))
-	if errors.Is(err, textfile.ErrRawTooLarge) || errors.Is(err, textfile.ErrTextTooLarge) {
-		return nil, revision, nil, false, sourceview.AccessRead.SizeReject("read", resolved.DisplayPath, int64(len(doc.Text)), maxBytes)
-	}
+	root, rel := revisionLocation(resolved)
+	revision = toolcontract.ExecutionRevision{Role: toolcontract.SourceRevision, Mode: toolcontract.AcceptedDocumentRevision, Basis: toolcontract.CapturedRevision,
+		RootID: root, Path: rel, DocumentID: doc.ID, DocumentRevision: doc.Revision, DiskSHA256: doc.BaseSHA256, Representation: toolcontract.OriginalEncodedBytes}
+	encoded, err := draftFile(ctx, tctx, resolved, &doc, revision)
 	if err != nil {
 		return nil, revision, nil, false, err
+	}
+	if int64(len(encoded)) > maxBytes {
+		return nil, revision, nil, false, sourceview.AccessRead.SizeReject("read", resolved.DisplayPath, int64(len(encoded)), maxBytes)
 	}
 	release, err = e.reserveCapture(ctx, int64(len(encoded)))
 	if err != nil {
 		return nil, revision, nil, false, err
 	}
-	root, rel := revisionLocation(resolved)
-	digest := textfile.SHA256(encoded)
-	revision = toolcontract.ExecutionRevision{Role: toolcontract.SourceRevision, Mode: toolcontract.AcceptedDocumentRevision, Basis: toolcontract.CapturedRevision,
-		RootID: root, Path: rel, DocumentID: doc.ID, DocumentRevision: doc.Revision, DiskSHA256: doc.BaseSHA256,
-		Representation: toolcontract.OriginalEncodedBytes, ContentSHA256: digest, ContentBytes: int64(len(encoded))}
+	revision.ContentSHA256, revision.ContentBytes = textfile.SHA256(encoded), int64(len(encoded))
 	if err := revision.Validate(); err != nil {
 		release()
 		return nil, revision, nil, false, err
 	}
 	return encoded, revision, release, true, nil
+}
+
+// draftFile is the file a save of doc writes; pinned names the capture that
+// conflicts when the document has moved on.
+func draftFile(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, doc *tools.EditorDocumentText, pinned toolcontract.ExecutionRevision) ([]byte, error) {
+	documents, _, ok := sourceview.DocumentsFor(tctx, resolved)
+	if !ok {
+		return nil, &toolrejection.ToolReject{Code: policycode.EditorDocumentChanging, Data: map[string]any{"path": resolved.DisplayPath}}
+	}
+	file, err := documents.DraftFile(ctx, tctx.Identity.ProjectID, doc.ID, doc.Revision)
+	if errors.Is(err, tools.ErrEditorDocumentMoved) {
+		return nil, &ExecutionRevisionConflict{Path: resolved.DisplayPath, Pinned: pinned, Cause: err}
+	}
+	return file, err
 }
 
 func divergedConflict(resolved projectpaths.Resolved, revision toolcontract.ExecutionRevision, doc *tools.EditorDocumentText) *ExecutionRevisionConflict {

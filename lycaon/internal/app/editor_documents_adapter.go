@@ -47,6 +47,11 @@ func (a editorDocumentsAdapter) RetainRevision(ctx context.Context, projectID, d
 	return documentEditError(err)
 }
 
+func (a editorDocumentsAdapter) DraftFile(ctx context.Context, projectID, documentID string, revision int64) ([]byte, error) {
+	file, err := a.service.DraftFile(ctx, projectID, documentID, revision)
+	return file, documentEditError(err)
+}
+
 func agentCall(call tools.EditorAgentCall) editordoc.AgentCall {
 	return editordoc.AgentCall{SessionID: call.SessionID, Turn: call.Turn, ToolCallID: call.ToolCallID, ToolName: call.ToolName}
 }

@@ -185,6 +185,9 @@ type EditorDocuments interface {
 	// OpenDocument opens existing supported text, including files without a UI tab.
 	// Missing and unsupported files return ok false.
 	OpenDocument(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (doc EditorDocumentText, ok bool, err error)
+	// DraftFile returns the file a save of the document at revision writes. A
+	// document that moved on returns ErrEditorDocumentMoved.
+	DraftFile(ctx context.Context, projectID, documentID string, revision int64) ([]byte, error)
 	// VisitUnsavedDocuments streams accepted metadata for an exact path or subtree.
 	// Empty path selects the root; no document is opened or reconciled.
 	VisitUnsavedDocuments(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string, descendants bool, visit func(EditorDocumentState) error) error

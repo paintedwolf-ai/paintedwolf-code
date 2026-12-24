@@ -168,6 +168,16 @@ func (s *stubEditorDocs) RetainRevision(context.Context, string, string, int64) 
 func (s *stubEditorDocs) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
 	return nil
 }
+func (s *stubEditorDocs) DraftFile(_ context.Context, _, documentID string, revision int64) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, doc := range s.docs {
+		if doc.ID == documentID && doc.Revision == revision {
+			return []byte(doc.Text), nil
+		}
+	}
+	return nil, tools.ErrEditorDocumentMoved
+}
 func (s *stubEditorDocs) SaveForAgentLaunch(context.Context, string, sourcebranch.ID, tools.EditorAgentCall, func(string, int64) bool) (tools.EditorLaunchSave, error) {
 	return tools.EditorLaunchSave{}, nil
 }

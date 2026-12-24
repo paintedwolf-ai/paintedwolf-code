@@ -107,6 +107,14 @@ func (d *draftTestDocuments) RetainRevision(context.Context, string, string, int
 func (d *draftTestDocuments) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
 	return nil
 }
+func (d *draftTestDocuments) DraftFile(_ context.Context, _, documentID string, revision int64) ([]byte, error) {
+	for _, doc := range d.docs {
+		if doc.ID == documentID && doc.Revision == revision {
+			return []byte(doc.Text), nil
+		}
+	}
+	return nil, tools.ErrEditorDocumentMoved
+}
 func (d *draftTestDocuments) SaveForAgentLaunch(context.Context, string, sourcebranch.ID, tools.EditorAgentCall, func(string, int64) bool) (tools.EditorLaunchSave, error) {
 	return tools.EditorLaunchSave{}, nil
 }

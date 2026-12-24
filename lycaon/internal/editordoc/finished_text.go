@@ -21,6 +21,35 @@ func (s *Service) documentFileText(ctx context.Context, d *Document, draft strin
 	return fileText{content: content, encoding: d.Encoding, eol: d.EOL}, err
 }
 
+// DraftFile is the file a save of the document at revision writes. Once the
+// file that held its mixed line endings changed or is gone, the text has the
+// document's one ending.
+func (a *AgentService) DraftFile(ctx context.Context, projectID, documentID string, revision int64) ([]byte, error) {
+	s := a.s
+	s.ops.RLock()
+	defer s.ops.RUnlock()
+	unlock := s.docLocks.lock(documentLockKey(documentID))
+	defer unlock()
+	d, err := s.checked(ctx, documentID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if d.Revision != revision {
+		return nil, ErrRevisionConflict
+	}
+	file, err := s.documentFileText(ctx, d, d.Draft, nil)
+	if errors.Is(err, projectsource.ErrSourceWriteConflict) {
+		if !d.Diverged && !d.Absent {
+			return nil, ErrRevisionConflict
+		}
+		file.content, err = textfile.SerializeEOL(d.Draft, d.EOL), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return file.bytes()
+}
+
 // agentFileText is the file an agent edit leaves when it lands as draft. An
 // edit that states a finished file decides encoding and line endings; text
 // typed since then joins it with the line endings around it.

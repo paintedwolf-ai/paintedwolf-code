@@ -114,6 +114,9 @@ func (a jqEditorAdapter) RetainRevision(context.Context, string, string, int64) 
 func (a jqEditorAdapter) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
 	return nil
 }
+func (a jqEditorAdapter) DraftFile(ctx context.Context, projectID, documentID string, revision int64) ([]byte, error) {
+	return a.service.DraftFile(ctx, projectID, documentID, revision)
+}
 func (a jqEditorAdapter) SaveForAgentLaunch(context.Context, string, sourcebranch.ID, tools.EditorAgentCall, func(string, int64) bool) (tools.EditorLaunchSave, error) {
 	return tools.EditorLaunchSave{}, nil
 }

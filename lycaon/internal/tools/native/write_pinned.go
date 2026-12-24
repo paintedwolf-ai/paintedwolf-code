@@ -213,14 +213,9 @@ func (t *WriteTool) applyPinnedBytes(ctx context.Context, input WriteInput, tctx
 		if input.Append && exists {
 			finished = append(raw, finished...)
 		}
-		content, detected, err := textfile.Decode(finished, textfile.LimitsForRaw(readcaps.MaxMutationBytes))
-		if errors.Is(err, textfile.ErrRawTooLarge) || errors.Is(err, textfile.ErrTextTooLarge) {
-			return WriteResult{}, sourceview.MutationSizeReject("write", resolved.DisplayPath, int64(len(finished)))
-		}
+		content, encoding, err := DecodeFinishedFile(resolved.DisplayPath, finished)
 		if err != nil {
-			return WriteResult{}, &toolrejection.ToolReject{Code: policycode.WriteBinaryDenied, Data: map[string]any{
-				"path": resolved.DisplayPath, "bytes": len(finished), "reason": err.Error() + " in an open text document", "max_file_bytes": readcaps.MaxMutationBytes,
-			}}
+			return WriteResult{}, err
 		}
 		// The review compares text with text; the program's line endings return
 		// to what it leaves.
@@ -230,7 +225,7 @@ func (t *WriteTool) applyPinnedBytes(ctx context.Context, input WriteInput, tctx
 			if err != nil {
 				return landing{}, err
 			}
-			landed, err := landPinnedText(ctx, tctx, resolved, st, input, finished, detected.Encoding, admitSources)
+			landed, err := landPinnedText(ctx, tctx, resolved, st, input, finished, encoding, admitSources)
 			if conflictsWithPin(err) {
 				return landing{}, &ExecutionRevisionConflict{Path: resolved.DisplayPath, Pinned: input.Destination, Cause: err}
 			}
@@ -279,6 +274,21 @@ func (t *WriteTool) applyPinnedBytes(ctx context.Context, input WriteInput, tctx
 	afterSuccessfulMutationResolved(ctx, tctx, resolved)
 	return WriteResult{Path: resolved.DisplayPath, Appended: input.Append, InputBytes: len(input.Bytes), ResultBytes: len(proposed),
 		Accepted: true, Saved: true, PublishedSHA256: landed.publishedSHA256}, nil
+}
+
+// DecodeFinishedFile reads the bytes a program leaves in an open document as
+// their text, with its own line endings, and their encoding.
+func DecodeFinishedFile(path string, finished []byte) (content, encoding string, err error) {
+	content, detected, err := textfile.Decode(finished, textfile.LimitsForRaw(readcaps.MaxMutationBytes))
+	if errors.Is(err, textfile.ErrRawTooLarge) || errors.Is(err, textfile.ErrTextTooLarge) {
+		return "", "", sourceview.MutationSizeReject("write", path, int64(len(finished)))
+	}
+	if err != nil {
+		return "", "", &toolrejection.ToolReject{Code: policycode.WriteBinaryDenied, Data: map[string]any{
+			"path": path, "bytes": len(finished), "reason": err.Error() + " in an open text document", "max_file_bytes": readcaps.MaxMutationBytes,
+		}}
+	}
+	return content, detected.Encoding, nil
 }
 
 // landPinnedBytes stages final through the agent stream door, which reviews,

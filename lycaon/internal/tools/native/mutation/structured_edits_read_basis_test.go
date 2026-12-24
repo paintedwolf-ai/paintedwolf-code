@@ -165,6 +165,9 @@ func (a testEditorAdapter) RetainRevision(context.Context, string, string, int64
 func (a testEditorAdapter) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
 	return nil
 }
+func (a testEditorAdapter) DraftFile(ctx context.Context, projectID, documentID string, revision int64) ([]byte, error) {
+	return a.service.DraftFile(ctx, projectID, documentID, revision)
+}
 func (a testEditorAdapter) SaveForAgentLaunch(context.Context, string, sourcebranch.ID, tools.EditorAgentCall, func(string, int64) bool) (tools.EditorLaunchSave, error) {
 	return tools.EditorLaunchSave{}, nil
 }
