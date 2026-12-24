@@ -9,16 +9,18 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 )
 
-// SessionScaffoldSQLStore implements SessionScaffoldStore against SQLite.
+// SessionScaffoldSQLStore implements runstate.ScaffoldRepository against SQLite.
 type SessionScaffoldSQLStore struct {
+	db      db.Handle
 	queries *db.Queries
 }
 
-// workflowpersistence.NewSessionScaffoldSQLStore creates a session workflow scaffold store.
+// NewSessionScaffoldSQLStore creates a session workflow scaffold store.
 func NewSessionScaffoldSQLStore(database db.Handle) *SessionScaffoldSQLStore {
-	return &SessionScaffoldSQLStore{queries: db.New(database)}
+	return &SessionScaffoldSQLStore{db: database, queries: db.New(database)}
 }
 
 // GetVars returns session workflow scaffold vars.
@@ -26,7 +28,11 @@ func (s *SessionScaffoldSQLStore) GetVars(ctx context.Context, sessionID string)
 	if s == nil || s.queries == nil {
 		return map[string]any{}, nil
 	}
-	raw, err := s.queries.GetSessionScaffoldVars(ctx, sessionID)
+	return readScaffoldVars(ctx, s.queries, sessionID)
+}
+
+func readScaffoldVars(ctx context.Context, queries *db.Queries, sessionID string) (map[string]any, error) {
+	raw, err := queries.GetSessionScaffoldVars(ctx, sessionID)
 	if db.IsNoRows(err) {
 		return map[string]any{}, nil
 	}
@@ -43,19 +49,42 @@ func (s *SessionScaffoldSQLStore) GetVars(ctx context.Context, sessionID string)
 	return vars, nil
 }
 
-// UpsertVars persists session workflow scaffold vars.
-func (s *SessionScaffoldSQLStore) UpsertVars(ctx context.Context, sessionID string, vars map[string]any) error {
+// ChangeVars reads and writes session workflow scaffold vars in one transaction.
+func (s *SessionScaffoldSQLStore) ChangeVars(ctx context.Context, sessionID string, change func(vars map[string]any) map[string]any) error {
 	if s == nil || s.queries == nil {
 		return nil
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := changeScaffoldVars(ctx, s.queries.WithTx(tx), sessionID, change); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// clearStartState removes the chat's proposal and waiting plan with the start or
+// exit that ends them.
+func clearStartState(ctx context.Context, queries *db.Queries, sessionID string) error {
+	return changeScaffoldVars(ctx, queries, sessionID, runstate.ClearWorkflowStartState)
+}
+
+func changeScaffoldVars(ctx context.Context, queries *db.Queries, sessionID string, change func(vars map[string]any) map[string]any) error {
+	vars, err := readScaffoldVars(ctx, queries, sessionID)
+	if err != nil {
+		return err
+	}
+	vars = change(vars)
 	if vars == nil {
-		vars = map[string]any{}
+		return nil
 	}
 	payload, err := json.Marshal(vars)
 	if err != nil {
 		return err
 	}
-	return s.queries.UpsertSessionScaffoldVars(ctx, db.UpsertSessionScaffoldVarsParams{
+	return queries.UpsertSessionScaffoldVars(ctx, db.UpsertSessionScaffoldVarsParams{
 		SessionID: sessionID,
 		VarsJson:  string(payload),
 		UpdatedAt: timelayout.Format(time.Now().UTC()),

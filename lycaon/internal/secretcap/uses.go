@@ -38,7 +38,7 @@ type UseHistory struct {
 
 // Uses returns a capability's recent substitution attempts, newest first.
 func (s *Service) Uses(ctx context.Context, projectID, reference string, limit int) (UseHistory, error) {
-	row, err := s.repository.projectRow(ctx, projectID, reference)
+	row, err := s.repository.projectRow(ctx, s.repository.queries, projectID, reference)
 	if err != nil {
 		return UseHistory{}, err
 	}

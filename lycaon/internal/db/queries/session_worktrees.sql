@@ -86,7 +86,7 @@ WHERE project_id=? AND id=? AND state='active';
 -- name: UpsertSessionWorktree :exec
 INSERT INTO session_worktrees (session_id, project_id, worktree_id, created_at)
 VALUES (?, ?, ?, ?)
-ON CONFLICT(session_id) DO UPDATE SET project_id=excluded.project_id, worktree_id=excluded.worktree_id;
+ON CONFLICT(session_id) DO UPDATE SET worktree_id=excluded.worktree_id;
 
 -- name: DeleteSessionWorktree :exec
 DELETE FROM session_worktrees WHERE session_id=?;

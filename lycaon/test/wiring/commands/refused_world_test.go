@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -482,7 +483,7 @@ func runWitness(t *testing.T, host *programHost, w refusalWitness, mode refusalM
 		promptDeciding(t, s, approveCard)
 	}
 	if mode.readOnly {
-		testutil.FailErr(t, "bind read-only profile", s.h.Sessions.Manager.Chats.SetAgentType(t.Context(), s.session, "path-explorer"))
+		storetest.SetAgentType(t, s.h.Store, s.session, "path-explorer")
 	}
 	configDir, err := configdir.UserConfigDir()
 	testutil.FailErr(t, "config dir", err)

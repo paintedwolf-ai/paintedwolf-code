@@ -122,18 +122,11 @@ func (c *FileCapture) Commit() error {
 		r.byFile[key] = values
 	}
 	r.retiredFiles[c.project] = retired
-	var roots []string
-	if changed {
-		for root, project := range r.projects {
-			if project == c.project {
-				roots = append(roots, root)
-			}
-		}
-	}
+	announce := r.filesChanged
 	c.committed = true
 	r.mu.Unlock()
-	for _, root := range roots {
-		r.Invalidate(root)
+	if changed && announce != nil {
+		announce(c.project)
 	}
 	return nil
 }

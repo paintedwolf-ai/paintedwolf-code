@@ -600,7 +600,7 @@ func (q *Queries) UpdateSourceWorktreeLive(ctx context.Context, arg UpdateSource
 const upsertSessionWorktree = `-- name: UpsertSessionWorktree :exec
 INSERT INTO session_worktrees (session_id, project_id, worktree_id, created_at)
 VALUES (?, ?, ?, ?)
-ON CONFLICT(session_id) DO UPDATE SET project_id=excluded.project_id, worktree_id=excluded.worktree_id
+ON CONFLICT(session_id) DO UPDATE SET worktree_id=excluded.worktree_id
 `
 
 type UpsertSessionWorktreeParams struct {

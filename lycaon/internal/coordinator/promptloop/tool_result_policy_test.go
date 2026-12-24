@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	storepkg "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -116,7 +117,7 @@ func TestCappedToolResultLeavesNoSecretFragmentAnywhere(t *testing.T) {
 				return sqlStore.Transcript.AppendMessages(ctx, sessionID, msgs...)
 			},
 			UpdateMessage: func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
-				_, updateErr := sqlStore.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+				_, updateErr := storetest.ReplaceMessage(ctx, sqlStore.Transcript, sessionID, messageID, msg)
 				return updateErr
 			},
 		},

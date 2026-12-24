@@ -128,6 +128,7 @@ func openCounted(dsn string, observe CommitObserver) (*sql.DB, error) {
 type workConnector struct {
 	inner   driver.Connector
 	observe CommitObserver
+	settled *settledRule
 }
 
 func (c workConnector) Driver() driver.Driver { return c.inner.Driver() }
@@ -158,7 +159,10 @@ func (c workConnector) Connect(ctx context.Context) (driver.Conn, error) {
 		_ = raw.Close()
 		return nil, errors.New("sqlite connection does not expose its work counters")
 	}
-	conn := &workConn{inner: inner, observe: c.observe}
+	if err := c.settled.connected(ctx, inner); err != nil {
+		return nil, errors.Join(err, raw.Close())
+	}
+	conn := &workConn{inner: inner, observe: c.observe, rule: c.settled}
 	inner.RegisterPreUpdateHook(func(d sqlite.SQLitePreUpdateData) {
 		conn.changed++
 		if conn.observe != nil {
@@ -182,6 +186,7 @@ type workConn struct {
 	txTally, stmtTally *WorkTally
 	inTx               bool
 	observe            CommitObserver
+	rule               *settledRule
 	// writes are the open transaction's table writes, kept only when observed.
 	writes     []TableWrite
 	statements statementCache
@@ -196,6 +201,7 @@ func (c *workConn) settle(committed bool) {
 		c.observe(c.writes)
 	}
 	c.writes = c.writes[:0]
+	c.rule.ended(committed)
 	if committed {
 		changed := c.changed - c.settled
 		processWork.noteCommit(changed)

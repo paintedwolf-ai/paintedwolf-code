@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/runeclamp"
+	"github.com/lycaon/lycaon/internal/zstdcodec"
 )
 
 // WireSpillOutcome is the host decision for inline preview vs on-disk spill.
@@ -154,10 +157,12 @@ func writeSpill(ctx context.Context, out WireSpillOutcome, hostDataDir, body, pa
 	}
 	out.SpillCapped = capped
 	out.SpillBytes = len(spillPayload)
-	relPath := ToolOutputSpillRelPath(body)
-	if capped {
-		// A partial rendering gets its own address, so it cannot replace a retained full body.
-		relPath = ToolOutputSpillRelPath(spillPayload)
+	// The address names what is stored, so a rendering cannot replace another one.
+	relPath := ToolOutputSpillRelPath(spillPayload)
+	// A file that is there holds this text, or the same text masked since then.
+	if _, err := storedSpill(hostDataDir, relPath); err == nil && RenewSpillGrace(hostDataDir, relPath, time.Now()) == nil {
+		out.SpillPath = relPath
+		return out
 	}
 
 	// Spill writes are streamed, atomic, and mode 0600.
@@ -182,6 +187,37 @@ func RemoveSpillBefore(hostDataDir, wireRel string, cutoff time.Time) (bool, err
 		return false, nil
 	}
 	return (blobstore.Store{Root: strings.TrimSpace(hostDataDir)}).RemoveAtBefore(wireRel, cutoff)
+}
+
+func storedSpill(hostDataDir, wireRel string) (string, error) {
+	compressed, err := os.ReadFile(DiskPath(hostDataDir, wireRel))
+	if err != nil {
+		return "", err
+	}
+	raw, err := zstdcodec.Decompress(compressed)
+	return string(raw), err
+}
+
+// RewriteSpill replaces a settled tool-output body in place when rewrite changes
+// it. The address stays: it names the body as it was first written.
+func RewriteSpill(ctx context.Context, hostDataDir, wireRel string, rewrite func(string) string) (bool, error) {
+	if !IsContentAddressedToolOutputSpillRel(wireRel) {
+		return false, nil
+	}
+	body, err := storedSpill(hostDataDir, wireRel)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	rewritten := rewrite(body)
+	if rewritten == body {
+		return false, nil
+	}
+	store := blobstore.Store{Root: strings.TrimSpace(hostDataDir)}
+	_, err = store.PutAt(ctx, wireRel, strings.NewReader(rewritten), bytebound.Materialization(len(rewritten)))
+	return err == nil, err
 }
 
 // RenewSpillGrace restarts reclamation's grace for a settled tool-output body

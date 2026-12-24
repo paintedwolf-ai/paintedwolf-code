@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -60,7 +61,7 @@ func runAgentsMDWriteApproval(t *testing.T, call llm.MockToolCall, kind wire.Che
 		`{"project_id":"`+project.ID+`","posture":"build"}`, http.StatusAccepted)
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	testutil.FailErr(t, "set implementer profile", h.Sessions.Manager.Chats.SetAgentType(ctx, sess.ID, "implementer"))
+	storetest.SetAgentType(t, h.Store, sess.ID, "implementer")
 	// A checklist lets the write reach the approval gate.
 	h.SeedProgress(t, ctx, sess.ID)
 	done := make(chan error, 1)

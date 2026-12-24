@@ -2,6 +2,7 @@
 package secretharvest
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -52,6 +53,8 @@ type Runtime struct {
 	// generation increases when a tree gains evidence.
 	generation map[string]uint64
 	observers  []func(rootSessionID string, generation uint64)
+	// filesChanged is told the project whose file bindings changed.
+	filesChanged func(projectID string)
 }
 
 // NewRuntime returns an empty harvest store.
@@ -87,20 +90,20 @@ func (r *Runtime) OnGrowth(fn func(rootSessionID string, generation uint64)) {
 	r.observers = append(r.observers, fn)
 }
 
-// Invalidate advances the same evidence clock when an external exact-match
-// source changes, without copying project-wide credentials into every chat.
-func (r *Runtime) Invalidate(rootSessionID string) {
-	if r == nil || strings.TrimSpace(rootSessionID) == "" {
-		return
-	}
+// OnFilesChanged registers an unlocked callback for a project's file bindings.
+func (r *Runtime) OnFilesChanged(fn func(projectID string)) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.filesChanged = fn
+}
+
+// Advance moves the tree's evidence clock for a source outside the session,
+// whose values are not copied into every chat.
+func (r *Runtime) Advance(rootSessionID string) uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.generation[rootSessionID]++
-	generation := r.generation[rootSessionID]
-	observers := append([]func(string, uint64){}, r.observers...)
-	r.mu.Unlock()
-	for _, observe := range observers {
-		observe(rootSessionID, generation)
-	}
+	return r.generation[rootSessionID]
 }
 
 // ContainerRead is the exact content one read delivered from a credential file.
@@ -156,6 +159,16 @@ func (r *Runtime) Remember(rootSessionID string, items ...secretmatch.Remembered
 	if r == nil || strings.TrimSpace(rootSessionID) == "" || len(items) == 0 {
 		return nil
 	}
+	return r.add(rootSessionID, rememberedValues(items))
+}
+
+// Restore returns values to a tree without announcing growth: the sweep that
+// kept them is the one that asks.
+func (r *Runtime) Restore(rootSessionID string, items ...secretmatch.Remembered) {
+	r.hold(rootSessionID, rememberedValues(items))
+}
+
+func rememberedValues(items []secretmatch.Remembered) []Value {
 	values := make([]Value, 0, len(items))
 	for _, item := range items {
 		if utf8.RuneCountInString(item.Secret) < secretmatch.MinNeedleRunes(item.NonDisclosable) {
@@ -178,7 +191,7 @@ func (r *Runtime) Remember(rootSessionID string, items ...secretmatch.Remembered
 			secret:         item.Secret,
 		})
 	}
-	return r.add(rootSessionID, values)
+	return values
 }
 
 // stronger reports whether held evidence outranks a candidate for the same
@@ -193,26 +206,39 @@ func stronger(held, candidate Value) bool {
 	return held.Reference != "" && candidate.Reference == ""
 }
 
-// add advances the generation only for new evidence.
+// add announces new evidence.
 func (r *Runtime) add(rootSessionID string, values []Value) []Value {
 	if len(values) == 0 {
 		return nil
 	}
+	out, generation, grown := r.hold(rootSessionID, values)
+	if grown {
+		r.mu.RLock()
+		observers := slices.Clone(r.observers)
+		r.mu.RUnlock()
+		for _, observe := range observers {
+			observe(rootSessionID, generation)
+		}
+	}
+	return out
+}
+
+// hold advances the generation only for new evidence.
+func (r *Runtime) hold(rootSessionID string, values []Value) (out []Value, generation uint64, grown bool) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	sess := r.bySession[rootSessionID]
 	if sess == nil {
 		sess = map[string]Value{}
 		r.bySession[rootSessionID] = sess
 	}
-	out := make([]Value, 0, len(values))
-	added := 0
 	for _, v := range values {
 		if r.fp != nil {
 			v.Fingerprint = r.fp.Fingerprint(v.secret)
 		}
 		held, known := sess[v.secret]
 		if !known {
-			added++
+			grown = true
 		} else if stronger(held, v) {
 			out = append(out, held)
 			continue
@@ -220,21 +246,10 @@ func (r *Runtime) add(rootSessionID string, values []Value) []Value {
 		sess[v.secret] = v
 		out = append(out, v)
 	}
-	generation := r.generation[rootSessionID]
-	observers := make([]func(string, uint64), len(r.observers))
-	copy(observers, r.observers)
-	if added > 0 {
-		generation++
-		r.generation[rootSessionID] = generation
+	if grown {
+		r.generation[rootSessionID]++
 	}
-	r.mu.Unlock()
-
-	if added > 0 {
-		for _, observe := range observers {
-			observe(rootSessionID, generation)
-		}
-	}
-	return out
+	return out, r.generation[rootSessionID], grown
 }
 
 // Has reports whether the session tree harvested this fingerprint.

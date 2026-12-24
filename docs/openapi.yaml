@@ -21982,6 +21982,10 @@ components:
         running:
           x-go-pointer: true
           $ref: '#/components/schemas/SecurityFullPass'
+        selection_unread_reason:
+          x-go-name: SelectionUnread
+          type: string
+          description: Set while the project's scanner selection can't be read, with the file and its fault. scanners then holds the last selection that was read, which goes on; none are added or retired.
         scanners:
           type: array
           items:

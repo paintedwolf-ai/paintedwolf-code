@@ -57,6 +57,7 @@ type StoreOptions struct {
 	FastTestSync bool
 	// CommitObserver sees each write transaction on the writer as it commits.
 	CommitObserver CommitObserver
+	settled        *settledRule
 }
 
 // Open prepares the schema and returns a pooled handle.
@@ -104,6 +105,7 @@ func OpenWithOptions(ctx context.Context, dbPath string, hooks UpgradeHooks, opt
 		return nil, ClassifyStoreFailure(err)
 	}
 
+	opts.settled = &settledRule{}
 	writer, err := openWriter(ctx, dbPath, opts)
 	if err != nil {
 		return nil, ClassifyStoreFailure(err)
@@ -158,6 +160,8 @@ func OpenWithOptions(ctx context.Context, dbPath string, hooks UpgradeHooks, opt
 		return nil, ClassifyStoreFailure(err)
 	}
 	store := newStore(writer, reader)
+	store.settled = opts.settled
+	store.settled.truncate = store.RequestWALTruncation
 	if err := bindStoreHealth(store, dbPath); err != nil {
 		_ = reader.Close()
 		_ = writer.Close()
@@ -240,7 +244,11 @@ func openWriter(ctx context.Context, dbPath string, opts StoreOptions) (*sql.DB,
 		query = "_txlock=immediate&_pragma=secure_delete(on)&_pragma=foreign_keys(on)&_pragma=busy_timeout(10000)&_pragma=synchronous(normal)&_pragma=temp_store(memory)&_pragma=cache_size(-2000)"
 	}
 	dsn := fileDSN(dbPath, query)
-	sqlDB, err := openCounted(dsn, opts.CommitObserver)
+	open := openCounted
+	if opts.settled != nil {
+		open = opts.settled.open
+	}
+	sqlDB, err := open(dsn, opts.CommitObserver)
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/search"
+	"github.com/lycaon/lycaon/internal/storedtext"
 	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
@@ -129,60 +130,64 @@ func writeEvidenceBody(ctx context.Context, q *db.Queries, dataDir, projectID st
 	return sha, nil
 }
 
-// RescreenEvidence applies the current policy to every recorded result of a
-// session and returns how many it rewrote. A result it could not rewrite stays
-// as it was, and the next call screens it again.
-func (ev *sqlEvidence) RescreenEvidence(ctx context.Context, sessionID string) (int, error) {
-	projectID, rows, err := ev.settledEvidence(ctx, sessionID)
-	if err != nil || len(rows) == 0 {
-		return 0, err
-	}
-	redact := textRedactorForStore(messageScreenContext(ctx, projectID, sessionID))
-	if redact == nil {
+// rescreenEvidence applies the current policy to every recorded result of a
+// session. A result it could not rewrite stays as it was.
+func (ev *sqlEvidence) rescreenEvidence(ctx context.Context, pass storedtext.Pass) (int, error) {
+	if pass.Redact == nil {
 		return 0, nil
 	}
+	rows, err := ev.core.queries.ListEvidenceRecords(ctx, pass.SessionID)
+	if err != nil {
+		return 0, err
+	}
+	return eachCopy(ctx, rows, func(row db.ListEvidenceRecordsRow) (bool, error) {
+		changed, err := ev.rescreenRecord(ctx, pass.SessionID, row, pass.Redact)
+		if err != nil {
+			err = fmt.Errorf("result %s: %w", row.Handle, err)
+		}
+		return changed, err
+	})
+}
+
+// replacedOnce reports a copy that changed after it was read. Its session stays
+// owed, and the next pass reads the newer text.
+func replacedOnce(n int64, err error) error {
+	if err == nil && n != 1 {
+		return errors.New("the copy changed during screening")
+	}
+	return err
+}
+
+// eachCopy screens copies one by one and goes on after a failure.
+func eachCopy[T any](ctx context.Context, copies []T, screen func(T) (bool, error)) (int, error) {
 	rewritten := 0
 	var failed error
-	for _, row := range rows {
+	for _, stored := range copies {
 		if err := ctx.Err(); err != nil {
 			return rewritten, errors.Join(failed, err)
 		}
-		changed, err := ev.rescreenRecord(ctx, sessionID, row, redact)
-		if err != nil {
-			failed = errors.Join(failed, fmt.Errorf("result %s: %w", row.Handle, err))
-		}
+		changed, err := screen(stored)
+		failed = errors.Join(failed, err)
 		if changed {
 			rewritten++
 		}
 	}
-	if database, ok := ev.core.db.(*db.Store); ok && rewritten > 0 {
-		database.RequestWALTruncation()
-	}
 	return rewritten, failed
 }
 
-// settledEvidence lists a session's records from the writer. Results screen
-// themselves inside their own write transaction, so one committing now lands
-// before this list, and a later one is screened under the evidence held now.
-func (ev *sqlEvidence) settledEvidence(ctx context.Context, sessionID string) (string, []db.ListEvidenceRecordsRow, error) {
-	tx, err := ev.core.db.BeginTx(ctx, nil)
-	if err != nil {
-		return "", nil, err
+func (ev *sqlEvidence) rescreenRecord(ctx context.Context, sessionID string, row db.ListEvidenceRecordsRow, redact func(string) string) (bool, error) {
+	// Most records need no change and hold no write transaction to find out.
+	if _, changed, err := ev.rescreenedText(ctx, row, redact); err != nil || !changed {
+		return false, err
 	}
-	defer func() { _ = tx.Rollback() }()
-	q := ev.core.queries.WithTx(tx)
-	projectID, err := q.GetSessionProjectID(ctx, sessionID)
-	if err != nil {
-		return "", nil, err
-	}
-	rows, err := q.ListEvidenceRecords(ctx, sessionID)
-	return projectID, rows, err
+	return ev.replaceEvidenceText(ctx, sessionID, row.Handle, redact)
 }
 
-func (ev *sqlEvidence) rescreenRecord(ctx context.Context, sessionID string, row db.ListEvidenceRecordsRow, redact func(string) string) (bool, error) {
+// rescreenedText screens what a record says and reports whether that changed it.
+func (ev *sqlEvidence) rescreenedText(ctx context.Context, row db.ListEvidenceRecordsRow, redact func(string) string) (evidenceText, bool, error) {
 	index, err := decodeEvidenceLineRanges(row.LineRanges)
 	if err != nil {
-		return false, err
+		return evidenceText{}, false, err
 	}
 	text := evidenceText{Path: row.Path, URL: row.Url, Index: index}
 	if row.ContentBlobSha256 != "" {
@@ -191,23 +196,20 @@ func (ev *sqlEvidence) rescreenRecord(ctx context.Context, sessionID string, row
 		case errors.Is(err, contentblob.ErrMissing), errors.Is(err, contentblob.ErrDamaged):
 			// No reader can recover text from it either.
 		case err != nil:
-			return false, err
+			return evidenceText{}, false, err
 		default:
 			if err := json.Unmarshal(raw, &text.body); err != nil {
-				return false, err
+				return evidenceText{}, false, err
 			}
 		}
 	}
 	screened, changed := text.screen(redact)
-	if !changed {
-		return false, nil
-	}
-	return ev.replaceEvidenceText(ctx, sessionID, row, screened)
+	return screened, changed, nil
 }
 
-// replaceEvidenceText points the record and its search rows at the screened copy
+// replaceEvidenceText screens the stored record, points it and its search rows at the copy
 // and offers the earlier body for reclamation; other rows may still refer to it.
-func (ev *sqlEvidence) replaceEvidenceText(ctx context.Context, sessionID string, row db.ListEvidenceRecordsRow, text evidenceText) (bool, error) {
+func (ev *sqlEvidence) replaceEvidenceText(ctx context.Context, sessionID, handle string, redact func(string) string) (bool, error) {
 	s := ev.core
 	unlock := s.lockMutation(sessionID)
 	defer unlock()
@@ -219,6 +221,19 @@ func (ev *sqlEvidence) replaceEvidenceText(ctx context.Context, sessionID string
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.queries.WithTx(tx)
+	stored, err := q.GetEvidenceRecord(ctx, db.GetEvidenceRecordParams{SessionID: sessionID, Handle: handle})
+	if db.IsNoRows(err) {
+		// The record can be deleted with its session meanwhile.
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	row := db.ListEvidenceRecordsRow(stored)
+	text, changed, err := ev.rescreenedText(ctx, row, redact)
+	if err != nil || !changed {
+		return false, err
+	}
 	lineRanges, err := text.Index.encode()
 	if err != nil {
 		return false, err
@@ -229,12 +244,10 @@ func (ev *sqlEvidence) replaceEvidenceText(ctx context.Context, sessionID string
 			return false, err
 		}
 	}
-	n, err := q.ReplaceEvidenceRecordText(ctx, db.ReplaceEvidenceRecordTextParams{
+	if _, err := q.ReplaceEvidenceRecordText(ctx, db.ReplaceEvidenceRecordTextParams{
 		Path: text.Path, Url: text.URL, LineRanges: lineRanges, ContentBlobSha256: sha,
 		SessionID: sessionID, Handle: row.Handle,
-	})
-	if err != nil || n == 0 {
-		// The record can be deleted with its session meanwhile.
+	}); err != nil {
 		return false, err
 	}
 	if row.ContentBlobSha256 != "" && row.ContentBlobSha256 != sha {

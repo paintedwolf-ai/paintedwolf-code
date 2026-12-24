@@ -55,6 +55,26 @@ var persistence = []invariants.Invariant{{
 			})
 		}
 	},
+}, {
+	// The secrets that an unfinished sweep keeps are sealed for that sweep. No
+	// listing, export or tool answer reads them.
+	Name: "a-sweeps-sealed-findings-are-read-by-the-sweep",
+	Anchors: []invariants.Anchor{
+		invariants.Func("internal/db", "Queries.GetSweepFindings"),
+		invariants.Func("internal/db", "Queries.ListSweepFindings"),
+	},
+	Check: func(r *invariants.Run) {
+		const pkg = "github.com/lycaon/lycaon/internal/db"
+		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
+			if f.Dir == "internal/storedtext" {
+				continue
+			}
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, "reads %s outside the sweep", ref.Object.Name)
+			}, invariants.Identity{Pkg: pkg, Recv: "Queries", Name: "GetSweepFindings"},
+				invariants.Identity{Pkg: pkg, Recv: "Queries", Name: "ListSweepFindings"})
+		}
+	},
 }}
 
 var serveWiring = []invariants.Invariant{{

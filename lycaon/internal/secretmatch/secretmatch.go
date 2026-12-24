@@ -208,6 +208,7 @@ func (m *Matcher) screenRaw(ctx context.Context, s string) []Match {
 	mask := maskReferenceTokens(s)
 	hits := m.catalogMatches(ctx, mask.text)
 	hits = append(hits, m.harvestMatches(ctx, mask.text)...)
+	hits = append(hits, m.numberedMatches(ctx, mask.text)...)
 	hits = mask.outside(hits)
 	hits, _ = fuseEvidence(hits, nil)
 	return m.dropIgnored(ctx, hits)

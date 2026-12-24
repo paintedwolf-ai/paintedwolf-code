@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sshproxy"
+	"github.com/lycaon/lycaon/internal/storedtext"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 
@@ -260,6 +261,11 @@ func (r *CommandServices) programs() *command.ProgramRuntime {
 		return nil
 	}
 	return r.commandTool.Programs
+}
+
+// RescreenOutputs masks newly known secrets in a session's retained output.
+func (r *CommandServices) RescreenOutputs(ctx context.Context, pass storedtext.Pass) (int, error) {
+	return command.OutputSweep{Programs: r.programs()}.Rescreen(ctx, pass)
 }
 
 // SetProgramServices completes the program runtime at host composition. An

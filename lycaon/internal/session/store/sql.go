@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/session/store/completioncues"
+	"github.com/lycaon/lycaon/internal/storedtext"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -87,6 +88,7 @@ type Repositories struct {
 	Evidence           EvidenceRepository
 	Rewind             RewindRepository
 	Checkpoints        *checkpointrefs.Store
+	StoredText         *storedtext.Sweeper
 }
 
 func mutationShard(id string) uint {
@@ -150,6 +152,12 @@ func NewSQL(database db.ReadHandle) *Repositories {
 		peopleStore: peoplestore.New(database),
 	}
 	transcript := &sqlTranscript{core: core}
+	evidence := &sqlEvidence{core: core}
+	stored := storedtext.New(database)
+	stored.Bind("recorded results", evidence.rescreenEvidence)
+	stored.Bind("model outputs", core.rescreenModelOutputs)
+	stored.Bind("compacted views", core.rescreenCompactedViews)
+	stored.Bind("output files", core.rescreenOutputFiles)
 	return &Repositories{
 		core: core, People: core.peopleStore,
 		Sessions:           &sqlSessions{core: core},
@@ -160,9 +168,10 @@ func NewSQL(database db.ReadHandle) *Repositories {
 		MidTurnNoteRepairs: &sqlMidTurnNoteRepairs{core: core, transcript: transcript},
 		Submissions:        &sqlSubmissions{core: core},
 		Attachments:        &sqlAttachmentBlobs{core: core},
-		Evidence:           &sqlEvidence{core: core},
+		Evidence:           evidence,
 		Rewind:             &sqlRewind{core: core},
 		Checkpoints:        checkpointrefs.New(database),
+		StoredText:         stored,
 	}
 }
 
