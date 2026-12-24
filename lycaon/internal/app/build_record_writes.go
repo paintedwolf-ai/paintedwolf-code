@@ -21,7 +21,7 @@ func (b *serveBuilder) bindRecordWrites(rows *worker.WorkerRows) error {
 	if err := b.sessions.Records.Bind(service, rows); err != nil {
 		return err
 	}
-	b.execution.Host.Executor.SetRecordWrites(toolexecution.RecordWrites{
+	b.execution.Host.Executor.Records.SetWrites(toolexecution.RecordWrites{
 		Store: b.sessions.Records,
 		Preparers: map[string]func(tools.ToolContext) recordcommits.Preparer{
 			service: func(tc tools.ToolContext) recordcommits.Preparer {
