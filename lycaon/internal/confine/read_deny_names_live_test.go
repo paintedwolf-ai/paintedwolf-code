@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
@@ -73,6 +74,77 @@ func TestKernelRefusesProtectedNamesAnywhereBelowTheirFolders(t *testing.T) {
 			_, out := confinedRun(t, helper, c, "/bin/sh", "-c", `mkdir "$1"; echo late-content >"$1/.env"; cat "$1/.env" 2>/dev/null; exit 0`, "sh", late)
 			if strings.Contains(out, "late-content") {
 				t.Errorf("a protected file that appears during the run is readable: %s", out)
+			}
+		})
+	}
+}
+
+// The rule is about the name, so it outlives the file: whatever another program
+// puts there while the action runs is closed as well.
+func TestKernelKeepsAProtectedNameClosedWhenItsFileIsReplaced(t *testing.T) {
+	helper := requireLiveBoundary(t)
+	catalog, err := sensitivepath.Load(sensitivepath.Bundled())
+	testutil.FailErr(t, "load protected names", err)
+	write := func(path, text string) error { return os.WriteFile(path, []byte(text), 0o600) }
+	for name, replace := range map[string]func(folder, file, fresh string) error{
+		"written in place": func(_, file, _ string) error { return write(file, "new-secret") },
+		"renamed over":     func(_, file, fresh string) error { return os.Rename(fresh, file) },
+		"exchanged":        func(_, file, fresh string) error { return exchangePaths(fresh, file) },
+		"created anew": func(_, file, _ string) error {
+			if err := os.Remove(file); err != nil {
+				return err
+			}
+			return write(file, "new-secret")
+		},
+		"folder replaced": func(folder, file, fresh string) error {
+			if err := os.Rename(folder, folder+"-old"); err != nil {
+				return err
+			}
+			if err := os.Mkdir(folder, 0o700); err != nil {
+				return err
+			}
+			return os.Rename(fresh, file)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			workspace, c := restoredWorkspaceFixture(t, restoredWorkspace{"project", func(control string) (string, confine.Confinement) {
+				workspace := filepath.Join(filepath.Dir(control), "project")
+				return workspace, workspaceConfinement(workspace)
+			}})
+			c.ReadDenyNames = confine.ReadDenyNames{Below: []string{workspace}, Names: catalog.ProtectedNames(sensitivepath.ModeRead)}
+			folder := filepath.Join(workspace, "app")
+			file, fresh := filepath.Join(folder, ".env"), filepath.Join(workspace, "fresh")
+			ready, replaced := filepath.Join(workspace, "ready"), filepath.Join(workspace, "replaced")
+			testutil.FailErr(t, "create folder", os.MkdirAll(folder, 0o700))
+			testutil.FailErr(t, "write protected file", write(file, "old-secret"))
+			testutil.FailErr(t, "write new content", write(fresh, "new-secret"))
+
+			ended, changed := make(chan struct{}), make(chan error, 1)
+			go func() {
+				for {
+					if _, err := os.Stat(ready); err == nil {
+						err := replace(folder, file, fresh)
+						if err == nil {
+							err = write(replaced, "")
+						}
+						changed <- err
+						return
+					}
+					select {
+					case <-ended:
+						changed <- os.ErrDeadlineExceeded
+						return
+					case <-time.After(10 * time.Millisecond):
+					}
+				}
+			}()
+			code, out := confinedRun(t, helper, c, "/bin/sh", "-c",
+				`: >"$1"; n=0; until [ -e "$2" ] || [ $n -ge 600 ]; do sleep 0.05; n=$((n+1)); done; [ -e "$2" ] || exit 9; cat "$3" "$4"; exit 0`,
+				"sh", ready, replaced, file, filepath.Join(folder+"-old", ".env"))
+			close(ended)
+			testutil.FailErr(t, "replace the file during the run", <-changed)
+			if code != 0 || strings.Contains(out, "secret") {
+				t.Errorf("exit %d, the action read: %s", code, out)
 			}
 		})
 	}
