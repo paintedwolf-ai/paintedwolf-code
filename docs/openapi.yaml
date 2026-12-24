@@ -24646,6 +24646,9 @@ components:
           items:
             type: string
             format: uuid
+        earlier_content_not_kept:
+          x-go-pointer: true
+          $ref: '#/components/schemas/EarlierContentNotKept'
         outcome:
           $ref: '#/components/schemas/ActionResultOutcome'
           description: 'result: how the action ended.'
@@ -32578,6 +32581,24 @@ components:
         omitted_boundaries:
           type: integer
           minimum: 0
+    EarlierContentNotKept:
+      x-go-generate: true
+      type: object
+      required:
+        - paths
+        - omitted
+      additionalProperties: false
+      description: Files a command changed whose earlier content the host does not hold, so the change cannot be undone.
+      properties:
+        paths:
+          type: array
+          description: Host paths.
+          items:
+            type: string
+        omitted:
+          type: integer
+          minimum: 0
+          description: Files past the listed ones.
     ChatContentRow:
       x-go-generate: true
       type: object
@@ -41377,6 +41398,9 @@ components:
       properties:
         settling:
           type: boolean
+        earlier_content_not_kept:
+          x-go-pointer: true
+          $ref: '#/components/schemas/EarlierContentNotKept'
         coverage:
           type: array
           items:

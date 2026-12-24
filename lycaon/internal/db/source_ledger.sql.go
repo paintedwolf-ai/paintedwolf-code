@@ -2206,6 +2206,47 @@ func (q *Queries) ListSourceCommandWindowCoverage(ctx context.Context, ids strin
 	return items, nil
 }
 
+const listSourceCommandWindowUnkeptContent = `-- name: ListSourceCommandWindowUnkeptContent :many
+SELECT DISTINCT b.root_id, b.path
+FROM source_operations o
+JOIN source_effects e ON e.operation_id = o.id
+JOIN source_versions b ON b.id = e.before_version_id
+JOIN source_versions a ON a.id = e.after_version_id
+WHERE o.command_window_id = ?1
+  AND b.capture_state = 'metadata_only' AND b.content_sha256 != a.content_sha256
+ORDER BY b.root_id, b.path
+`
+
+type ListSourceCommandWindowUnkeptContentRow struct {
+	RootID string `json:"root_id"`
+	Path   string `json:"path"`
+}
+
+// Files a window changed whose earlier content history does not hold, so the
+// change cannot be undone. A move that keeps its content loses nothing.
+func (q *Queries) ListSourceCommandWindowUnkeptContent(ctx context.Context, windowID sql.NullString) ([]ListSourceCommandWindowUnkeptContentRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSourceCommandWindowUnkeptContent, windowID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSourceCommandWindowUnkeptContentRow
+	for rows.Next() {
+		var i ListSourceCommandWindowUnkeptContentRow
+		if err := rows.Scan(&i.RootID, &i.Path); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSourceCommandWindowsByIDs = `-- name: ListSourceCommandWindowsByIDs :many
 WITH page AS (
     SELECT CAST(?1 AS TEXT) AS ids

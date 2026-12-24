@@ -67,7 +67,8 @@ type ActionFact struct {
 	// source_observation: gaps in a command's before-and-after comparison.
 	SourceCoverage []CommandFolderCoverage `json:"source_coverage,omitempty"`
 	// source_observation: windows still settling when the result was published.
-	SourceWindows []string `json:"source_windows,omitempty"`
+	SourceWindows         []string               `json:"source_windows,omitempty"`
+	EarlierContentNotKept *EarlierContentNotKept `json:"earlier_content_not_kept,omitempty"`
 	// result: how the action ended.
 	Outcome ActionResultOutcome `json:"outcome,omitempty"`
 	// result: process exit status.
@@ -2333,8 +2334,9 @@ type CommandInvokeResponse struct {
 
 // CommandObservationStatus
 type CommandObservationStatus struct {
-	Settling bool                    `json:"settling"`
-	Coverage []CommandFolderCoverage `json:"coverage"`
+	Settling              bool                    `json:"settling"`
+	EarlierContentNotKept *EarlierContentNotKept  `json:"earlier_content_not_kept,omitempty"`
+	Coverage              []CommandFolderCoverage `json:"coverage"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -3859,6 +3861,24 @@ func (v DraftVersionsResponse) MarshalJSON() ([]byte, error) {
 	value := wire(v)
 	if value.Versions == nil {
 		value.Versions = []DraftVersion{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// EarlierContentNotKept Files a command changed whose earlier content the host does not hold, so the change cannot be undone.
+type EarlierContentNotKept struct {
+	// Host paths.
+	Paths []string `json:"paths"`
+	// Files past the listed ones.
+	Omitted int `json:"omitted"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v EarlierContentNotKept) MarshalJSON() ([]byte, error) {
+	type wire EarlierContentNotKept
+	value := wire(v)
+	if value.Paths == nil {
+		value.Paths = []string{}
 	}
 	return literaljson.Marshal(value)
 }

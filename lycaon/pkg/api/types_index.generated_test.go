@@ -258,6 +258,7 @@ var generatedDTOs = map[string]any{
 	"DismissVerifySettingsRequest":          api.DismissVerifySettingsRequest{},
 	"DraftVersion":                          api.DraftVersion{},
 	"DraftVersionsResponse":                 api.DraftVersionsResponse{},
+	"EarlierContentNotKept":                 api.EarlierContentNotKept{},
 	"EditorCommandHistory":                  api.EditorCommandHistory{},
 	"EditorDocument":                        api.EditorDocument{},
 	"EditorDocumentChange":                  api.EditorDocumentChange{},
