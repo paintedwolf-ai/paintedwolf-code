@@ -91,7 +91,6 @@ func TestARequestNamesTheCoordinationRuleExactlyWhileItRefuses(t *testing.T) {
 			testutil.FailErr(t, "create session", err)
 			sessionID = sess.ID
 			AttachDefaultAmbient(t, h, t.Context(), sessionID)
-			h.SeedProgress(t, t.Context(), sessionID)
 			testutil.FailErr(t, "orient", h.Workflows.Manager.Fanout.RecordBoardOrientReady(t.Context(), sessionID, "orient"))
 		}
 		return h
@@ -99,6 +98,8 @@ func TestARequestNamesTheCoordinationRuleExactlyWhileItRefuses(t *testing.T) {
 	// turn runs one turn and holds what its request said to what its call got.
 	turn := func(t *testing.T, h *Harness, denied bool) {
 		t.Helper()
+		// A start needs a plan, and a rewind takes the plan back.
+		h.SeedProgress(t, t.Context(), sessionID)
 		before := len(model.calls)
 		_, err := h.Sessions.Manager.Submissions.Prompt(h.OwnerCtx(t, t.Context()), sessionID, "Read main.go.")
 		testutil.FailErr(t, "run a turn", err)
