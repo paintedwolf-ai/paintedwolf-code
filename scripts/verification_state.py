@@ -4,6 +4,9 @@ import json
 import os
 from pathlib import Path
 
+# Names the background job directory a supervised invocation serves.
+JOB_ENVIRONMENT = "PW_VERIFICATION_JOB"
+
 
 def write_json(path, value):
     path = Path(path)

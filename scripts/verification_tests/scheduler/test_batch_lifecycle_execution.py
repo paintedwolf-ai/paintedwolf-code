@@ -75,14 +75,37 @@ class BatchLifecycleTests(support.BatchFixture):
                                    cwd=self.repo, env=self.env, capture_output=True, text=True)
         self.assertEqual(cancelled.returncode, 0, cancelled.stdout + cancelled.stderr)
         self.assertTrue(json.loads(cancelled.stdout)["released"])
-        result = self.wait_result(submitted["job_id"], 2)
+        result, digest = self.waited(submitted["job_id"], 2)
         self.assertEqual(result["exit_code"], 2, "a cancelled run establishes nothing")
         self.assertEqual(result["task_exit_code"], 130, "the tool's own code stays visible")
+        record = json.loads(cancelled.stdout)
+        self.assertEqual(result["cancellation"], {key: record[key] for key in
+                                                  ("ticket", "reason", "cancelled_at", "forced", "cancelled_by")})
+        self.assertIn(f"Cancelled: superseded by a later edit (ticket {ticket})", digest)
         self.assertEqual(self.queue.status()["runs"], [])
         self.assertEqual(self.records(), [])
         self.queue.resume()
         self.collect(self.start("build"))
         self.assertEqual(len(self.records()), 1)
+
+    def test_an_uncancelled_interruption_names_no_cancellation(self):
+        submitted = json.loads(self.collect(self.start("--background", "build")))
+        self.queued(1)
+        request = next(e for e in self.queue.status()["runs"] if e.get("kind") == "request")
+        self.assertEqual(request["job"], str(Path(submitted["log"]).parent))
+        os.kill(request["pid"], signal.SIGTERM)
+        result, digest = self.waited(submitted["job_id"], 2)
+        self.assertEqual(result["task_exit_code"], 130)
+        self.assertNotIn("cancellation", result)
+        # The waiter relays the job's own interruption block unchanged.
+        self.assertIn(digest, Path(result["log"]).read_text())
+        self.assertNotIn("Cancelled:", digest)
+
+    def waited(self, job_id, code):
+        process = self.start("--wait", job_id)
+        out, err = process.communicate()
+        self.assertEqual(process.returncode, code, out + err)
+        return json.loads(out), err
 
     def test_cancelled_waiter_leaves_background_job_and_failure_result_intact(self):
         submitted = json.loads(self.collect(self.start("--background", "build",

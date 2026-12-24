@@ -15,7 +15,27 @@ import uuid
 from artifact_paths import artifact_root
 from verification_lifecycle.digest import deliver, job_digest
 from verification_plan import EXIT_UNVERIFIED, outcome_exit
-from verification_state import read_json, write_json
+from verification_state import JOB_ENVIRONMENT, read_json, write_json
+
+
+CANCELLATION_FIELDS = ("ticket", "reason", "cancelled_at", "forced", "cancelled_by")
+
+
+def record_cancellation(job, value):
+    """Leave a cancelled run's record where its job's supervisor will find it."""
+    directory = Path(job)
+    if re.fullmatch("[0-9a-f]{32}", directory.name) and (directory / "job.json").is_file():
+        write_json(directory / "cancellation.json", {key: value[key] for key in CANCELLATION_FIELDS})
+
+
+def read_cancellation(directory):
+    try:
+        value = read_json(Path(directory) / "cancellation.json")
+    except (OSError, ValueError):
+        return None
+    if not isinstance(value, dict) or not all(key in value for key in CANCELLATION_FIELDS):
+        return None
+    return {key: value[key] for key in CANCELLATION_FIELDS}
 
 
 def job_directory(root, job_id):
@@ -90,7 +110,8 @@ def supervise(directory, binary, root, arguments, script, lock_file):
                 # Retain the completion lock if the supervisor dies before its command.
                 options = {"pass_fds": (completion.fileno(),)} if os.name != "nt" else {}
                 child = subprocess.Popen([sys.executable, script, "task", "--", binary, root, *arguments],
-                                         cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=log, **options)
+                                         cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                         env={**os.environ, JOB_ENVIRONMENT: str(directory)}, **options)
                 code = child.wait()
             except KeyboardInterrupt:
                 if child is not None:
@@ -104,6 +125,10 @@ def supervise(directory, binary, root, arguments, script, lock_file):
                       "finished_at": time.time(), "log": str(directory / "output.log")}
             if error:
                 result["reason"] = error
+            # A cancel records itself before it signals the run, so the record is complete by now.
+            cancellation = read_cancellation(directory)
+            if cancellation:
+                result["cancellation"] = cancellation
             write_json(directory / "result.json", result)
     callback = read_json(directory / "job.json").get("on_complete")
     if callback:
