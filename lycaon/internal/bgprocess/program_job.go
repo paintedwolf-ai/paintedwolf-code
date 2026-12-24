@@ -94,7 +94,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		return "", context.Cause(ctx)
 	}
 	// The host runs a program's body itself, so its start is already under way.
-	err := r.admit(ctx, proc, spec.Cwd, true, func() error {
+	err := r.admit(ctx, proc, spec.Cwd, func() error {
 		if spec.Continued && ctx.Err() != nil {
 			return context.Cause(ctx)
 		}
