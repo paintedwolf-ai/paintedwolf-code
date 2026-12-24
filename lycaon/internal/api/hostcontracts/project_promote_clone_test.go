@@ -213,6 +213,7 @@ func TestPromotionRecoveryConfinesEachStopToItsProject(t *testing.T) {
 	testutil.FailErr(t, "empty destination", os.Remove(theirs))
 	for _, held := range []*project.Project{sessionBusy, stopped} {
 		promotion.TryRunPromotion(ctx, held.ID)
+		testutil.FailErr(t, "wait for the background", srv.WaitForBackground(ctx))
 		requireSaved(held.ID)
 	}
 }
@@ -323,6 +324,7 @@ func TestSaveOutlivesTheWindowThatAskedForIt(t *testing.T) {
 				return nil
 			}}
 			requestPromotion(window, srv, p.ID, t.TempDir())
+			testutil.FailErr(t, "wait for the background", srv.WaitForBackground(t.Context()))
 			if got := readProject(t, srv, p.ID); !reached || got.IsDraft || got.Promotion != nil {
 				t.Fatalf("project after the reload (write reached: %t) = %#v", reached, got.Promotion)
 			}
