@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"strconv"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -205,4 +206,36 @@ func carrySpan(span api.RedactedSpan, fresh []writtenSpan) (api.RedactedSpan, bo
 	}
 	span.Start += shift
 	return span, true
+}
+
+// StorageTextRedactor applies the durable message policy to loose text in one
+// pass. Its replacements keep the line breaks they cover, so line numbers hold.
+func StorageTextRedactor(ctx context.Context, matcher *secretmatch.Matcher) func(string) string {
+	if matcher == nil || matcher.Inert() {
+		return func(text string) string { return text }
+	}
+	ctx = matcher.WithClassifications(ctx, matcher.ClassificationSnapshot(ctx))
+	return func(text string) string {
+		out, replacements := matcher.ProjectLabeledWhere(ctx, "", text, nil)
+		return restoreLineBreaks(text, out, replacements)
+	}
+}
+
+// restoreLineBreaks follows each replacement with the line breaks it removed.
+func restoreLineBreaks(source, screened string, replacements []secretmatch.Replacement) string {
+	if len(replacements) == 0 {
+		return screened
+	}
+	before, after := []rune(source), []rune(screened)
+	var out strings.Builder
+	cursor := 0
+	for _, replacement := range replacements {
+		end := replacement.Start + replacement.Length
+		out.WriteString(string(after[cursor:end]))
+		covered := string(before[replacement.SourceStart:replacement.SourceEnd])
+		out.WriteString(strings.Repeat("\n", strings.Count(covered, "\n")))
+		cursor = end
+	}
+	out.WriteString(string(after[cursor:]))
+	return out.String()
 }

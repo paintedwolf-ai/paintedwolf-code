@@ -26,6 +26,12 @@ UPDATE evidence_records
 SET superseded_by = ?
 WHERE session_id = ? AND handle = ? AND superseded_by IS NULL AND handle != ?;
 
+-- ReplaceEvidenceRecordText stores the screened copy of what a record says.
+-- name: ReplaceEvidenceRecordText :execrows
+UPDATE evidence_records
+SET path = ?, url = ?, line_ranges = ?, content_blob_sha256 = ?
+WHERE session_id = ? AND handle = ?;
+
 -- NextEvidenceOrdinalForKind returns 1 for the first record of a kind; ordinals
 -- start at 1, so COALESCE over the empty case is exact.
 -- name: NextEvidenceOrdinalForKind :one
