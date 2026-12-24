@@ -158,6 +158,10 @@ func seedWatchedRows(t *testing.T, app *ServeApp, sess *wire.Session, root strin
 		testutil.FailErr(t, "seed "+statement, err)
 	}
 	const at = "2026-12-23T10:00:00Z"
+	store, ok := app.DB.(*db.Store)
+	if !ok {
+		t.Fatalf("app database is %T", app.DB)
+	}
 	testdbseed.InsertChildSession(t, app.DB, "watched-child", sess.ID)
 	testdbseed.InsertWorkerJob(t, app.DB, "watched-job", "watched-child")
 	exec(`UPDATE worker_jobs SET project_id = ?1, parent_session_id = ?2, status = 'complete', completed_at = ?3, result_json = '{"status":"complete"}', merge_status = 'pending' WHERE id = 'watched-job'`, sess.ProjectID, sess.ID, at)
@@ -171,7 +175,7 @@ func seedWatchedRows(t *testing.T, app *ServeApp, sess *wire.Session, root strin
 	exec(`INSERT INTO worker_rounds (worker_id, ordinal, job_id, execution_target, operation_id, created_at, brief)
 		VALUES ('worker-watched-job', 2, 'watched-next', 'local', 'round-watched-next', ?1, 'work')`, at)
 	exec(`INSERT INTO worker_decisions (child_session_id, job_id, decision_json, created_at) VALUES ('watched-child', 'watched-next', '{"decision_id":"d-1","question":"which?"}', ?1)`, at)
-	questions(t, app.DB, func(tx *sql.Tx) error {
+	questions(t, store, func(tx *sql.Tx) error {
 		_, err := questionledgers.RecordDecisionOpenedTx(t.Context(), tx, questionledgers.DecisionOpenInput{
 			DecisionID: "d-1", ParentSessionID: sess.ID, ChildSessionID: "watched-child", JobID: "watched-next", Question: "which?", Round: 2,
 		})
