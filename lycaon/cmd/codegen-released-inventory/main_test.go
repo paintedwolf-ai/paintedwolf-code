@@ -10,8 +10,14 @@ import (
 	"strings"
 	"testing"
 
+	""
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
+
+func TestMain(m *testing.M) {
+	gittestsetup.Enable()
+	os.Exit(m.Run())
+}
 
 func TestCodegenReleasedInventoryRoundTripAndCheck(t *testing.T) {
 	t.Parallel()
