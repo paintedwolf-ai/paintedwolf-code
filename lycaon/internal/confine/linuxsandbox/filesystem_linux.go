@@ -146,29 +146,39 @@ func applyFilesystem(fs Filesystem) error {
 	return restoreWorkingDirectory(cwd)
 }
 
-// A retained cwd still names the old mount after an allow-back covers its
-// path. Re-enter the identical directory through the completed private view.
 func restoreWorkingDirectory(held int) error {
-	name, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(held))
+	fd, err := ReopenDirectory(held)
 	if err != nil {
-		return mountFailure("resolve working directory", err)
-	}
-	fd, err := unix.Open(name, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return mountFailure("reopen working directory", err)
+		return err
 	}
 	defer func() { _ = unix.Close(fd) }()
-	var before, after unix.Stat_t
-	if err := errors.Join(unix.Fstat(held, &before), unix.Fstat(fd, &after)); err != nil {
-		return mountFailure("inspect working directory", err)
-	}
-	if before.Dev != after.Dev || before.Ino != after.Ino {
-		return mountFailure("restore working directory", errors.New("working directory object changed"))
-	}
 	if err := unix.Fchdir(fd); err != nil {
 		return mountFailure("enter working directory", err)
 	}
 	return nil
+}
+
+// ReopenDirectory opens the directory held names as the completed view mounts
+// it, so that paths relative to it resolve as absolute ones do.
+func ReopenDirectory(held int) (int, error) {
+	name, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(held))
+	if err != nil {
+		return -1, mountFailure("resolve working directory", err)
+	}
+	fd, err := unix.Open(name, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, mountFailure("reopen working directory", err)
+	}
+	var before, after unix.Stat_t
+	if err := errors.Join(unix.Fstat(held, &before), unix.Fstat(fd, &after)); err != nil {
+		_ = unix.Close(fd)
+		return -1, mountFailure("inspect working directory", err)
+	}
+	if before.Dev != after.Dev || before.Ino != after.Ino {
+		_ = unix.Close(fd)
+		return -1, mountFailure("restore working directory", errors.New("working directory object changed"))
+	}
+	return fd, nil
 }
 
 // metadataWritable interprets the same ordered grants and masks for a restored

@@ -1,0 +1,98 @@
+//go:build linux
+
+package confine_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/user"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+// A prepared launch gets the same answer for a file whether it names it from
+// the root or from the folder it starts in.
+func TestLinuxStartFolderFollowsTheBoundary(t *testing.T) {
+	self := requireLinuxSandbox(t)
+	home, project := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	account, err := user.Current()
+	testutil.FailErr(t, "current user", err)
+	outside, err := os.MkdirTemp(account.HomeDir, ".pwc-confine-test-") //nolint:usetesting // Must lie outside every write root.
+	testutil.FailErr(t, "outside dir", err)
+	t.Cleanup(func() { _ = os.RemoveAll(outside) })
+	seed := func(path string) string {
+		testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(path), 0o700))
+		testutil.FailErr(t, "seed "+path, os.WriteFile(path, []byte("FIXTURE-CONTENT"), 0o600))
+		return path
+	}
+	hiddenFolder, hiddenFile := seed(filepath.Join(project, "hidden", "token")), seed(filepath.Join(project, "hidden.txt"))
+	hiddenOutside, key := seed(filepath.Join(outside, "hidden", "token")), seed(filepath.Join(home, ".ssh", "id_ed25519"))
+	readOnly, foreign, policy := seed(filepath.Join(project, "vendor", "lib.txt")), seed(filepath.Join(outside, "file.txt")), seed(filepath.Join(project, "AGENTS.md"))
+	ordinary := seed(filepath.Join(project, "open.txt"))
+	c := denyConfinement(liveBoundaryRoots(project)...)
+	c.ReadDenyPaths = []string{filepath.Dir(hiddenFolder), hiddenFile, filepath.Dir(hiddenOutside)}
+	c.ReadRoots = []string{filepath.Dir(readOnly)}
+	helper := helperBinary(t, self)
+	const read, change = `grep -q FIXTURE "$1"`, `echo changed >> "$1"`
+	for _, attempt := range []struct {
+		name, path, script string
+		allowed            bool
+	}{
+		{"read an ordinary file", ordinary, read, true},
+		{"change an ordinary file", ordinary, change, true},
+		{"read a hidden folder", hiddenFolder, read, false},
+		{"read a hidden file", hiddenFile, read, false},
+		{"read a hidden folder elsewhere", hiddenOutside, read, false},
+		{"read key material", key, read, false},
+		{"read a read-only file", readOnly, read, true},
+		{"change a read-only file", readOnly, change, false},
+		{"create in a read-only folder", filepath.Join(filepath.Dir(readOnly), "new"), change, false},
+		{"change a file elsewhere", foreign, change, false},
+		{"change the mode of a policy file", policy, `chmod 644 "$1"`, false},
+	} {
+		relative, err := filepath.Rel(project, attempt.path)
+		testutil.FailErr(t, "relative path", err)
+		for _, path := range []string{attempt.path, relative} {
+			out, stderr := startedIn(t, helper, project, c, `if ( `+attempt.script+` ); then echo worked; else echo refused; fi`, path)
+			if got := strings.TrimSpace(out) == "worked"; got != attempt.allowed {
+				t.Errorf("%s as %s: worked = %v, want %v: %s", attempt.name, path, got, attempt.allowed, stderr)
+			}
+		}
+	}
+}
+
+// startedIn runs a shell script in dir through the handoff every prepared
+// launch takes, which hands the program its working directory.
+func startedIn(t *testing.T, helper, dir string, c confine.Confinement, script string, args ...string) (stdout, stderr string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	limits, err := confine.NativeVectorLimits()
+	testutil.FailErr(t, "read launch limits", err)
+	inputs, err := confine.CaptureProcessInputs(ctx, "/bin/sh", confine.NativeLaunchPaths(dir), limits)
+	testutil.FailErr(t, "capture launch inputs", err)
+	defer func() { _ = inputs.Close() }()
+	argv := append([]string{"-c", script, "sh"}, args...)
+	cmd, cleanup, err := confinetest.Command(ctx, helper, "/bin/sh", argv, c)
+	testutil.FailErr(t, "build confined command", err)
+	defer cleanup()
+	release, err := confine.BindProcessInputs(ctx, cmd, inputs, "/bin/sh", "/bin/sh", argv, os.Environ(), func(context.Context) error { return nil })
+	testutil.FailErr(t, "bind launch inputs", err)
+	defer release()
+	var out, errs strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &errs
+	testutil.FailErr(t, "start "+script, cmd.Start())
+	confirmed := confine.ConfirmProcessLaunch(ctx, cmd)
+	if err := errors.Join(confirmed, cmd.Wait()); err != nil {
+		t.Fatalf("%v: the shell did not run: %v: %s", args, err, errs.String())
+	}
+	return out.String(), errs.String()
+}
