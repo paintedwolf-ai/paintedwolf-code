@@ -60,7 +60,7 @@ type Module struct {
 	sessionCoverage        []CoverageRecord
 	failure                error
 	staging                *stagingState
-	savedReadCount          map[string]int
+	savedReadCount         map[string]int
 	// Calls counts reader calls in the current statement.
 	Calls int
 }
