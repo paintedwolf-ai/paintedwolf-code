@@ -26,7 +26,7 @@ func TestMain(m *testing.M) {
 	code := snibtest.Run(m, families...)
 	if corpus, err := invariants.Shared(); err == nil {
 		if stats := corpus.Stats(); stats.GoParses > 0 {
-			println("invariants: a test other than TestInvariants loaded the Go tree")
+			println("invariants: a test other than TestInvariants loaded the Go tree; give it a fixture, or make it a rule")
 			code = 1
 		}
 		if err := corpus.Close(); err != nil {

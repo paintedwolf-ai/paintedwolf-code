@@ -12,8 +12,8 @@ import (
 
 // epochFlow follows worktree generations from repochange.Epoch and
 // sourcesnapshot.ChangeToken through variables, fields, parameters and
-// results. It does not follow a call through an interface or a value that
-// was computed from a generation.
+// results. It does not follow a call through an interface, a value computed
+// from a generation, or a token through a map, a slice or a variadic argument.
 type epochFlow struct {
 	generation types.Type
 	carriers   map[types.Object]bool
@@ -244,11 +244,76 @@ func (g *epochFlow) carries(info *types.Info, expr ast.Expr, index int) bool {
 	return false
 }
 
-// compares reports an equality between generations or their fields. A
-// different epoch type or a presence check cannot establish freshness.
-func (g *epochFlow) compares(r *invariants.Run, info *types.Info, file *invariants.GoFile, expr *ast.BinaryExpr) bool {
-	carries := false
-	for _, operand := range []ast.Expr{expr.X, expr.Y} {
+// holds reports whether equal values of typ mean equal generations: it is one,
+// or a struct, map, slice or array with one inside.
+func (g *epochFlow) holds(typ types.Type, seen map[types.Type]bool) bool {
+	typ = types.Unalias(typ)
+	if types.Identical(typ, g.generation) {
+		return true
+	}
+	if seen[typ] {
+		return false
+	}
+	seen[typ] = true
+	switch t := typ.Underlying().(type) {
+	case *types.Struct:
+		for field := range t.Fields() {
+			if g.carriers[origin(field)] || g.holds(field.Type(), seen) {
+				return true
+			}
+		}
+	case *types.Map:
+		return g.holds(t.Key(), seen) || g.holds(t.Elem(), seen)
+	case *types.Slice:
+		return g.holds(t.Elem(), seen)
+	case *types.Array:
+		return g.holds(t.Elem(), seen)
+	}
+	return false
+}
+
+// equalityCalls compare their two arguments.
+var equalityCalls = map[string]bool{"maps.Equal": true, "slices.Equal": true, "reflect.DeepEqual": true}
+
+// equalityPairs returns the operands that n compares: an operator, a switch
+// over a value, or a call that isEqual accepts.
+func equalityPairs(n ast.Node, isEqual func(*ast.CallExpr) bool) [][2]ast.Expr {
+	var out [][2]ast.Expr
+	switch node := n.(type) {
+	case *ast.BinaryExpr:
+		if node.Op == token.EQL || node.Op == token.NEQ {
+			out = append(out, [2]ast.Expr{node.X, node.Y})
+		}
+	case *ast.SwitchStmt:
+		if node.Tag == nil {
+			break
+		}
+		for _, clause := range node.Body.List {
+			for _, value := range clause.(*ast.CaseClause).List {
+				out = append(out, [2]ast.Expr{node.Tag, value})
+			}
+		}
+	case *ast.CallExpr:
+		if len(node.Args) == 2 && isEqual(node) {
+			out = append(out, [2]ast.Expr{node.Args[0], node.Args[1]})
+		}
+	}
+	return out
+}
+
+func isEqualityCall(info *types.Info) func(*ast.CallExpr) bool {
+	return func(call *ast.CallExpr) bool {
+		fn := calledFunc(info, call)
+		return fn != nil && equalityCalls[fn.FullName()]
+	}
+}
+
+// compares reports an equality between generations, their fields or values
+// that hold them. A different epoch type or a presence check cannot establish
+// freshness.
+func (g *epochFlow) compares(r *invariants.Run, info *types.Info, file *invariants.GoFile, pair [2]ast.Expr) bool {
+	carries, holds, empty := false, false, false
+	for _, operand := range pair {
 		typ := info.TypeOf(operand)
 		if typ == nil || typ == types.Typ[types.Invalid] {
 			if file.Imports("C") {
@@ -260,8 +325,12 @@ func (g *epochFlow) compares(r *invariants.Run, info *types.Info, file *invarian
 			return false
 		}
 		carries = carries || g.carries(info, operand, 0)
+		holds = holds || g.holds(typ, map[types.Type]bool{})
+		if lit, ok := ast.Unparen(operand).(*ast.CompositeLit); ok && len(lit.Elts) == 0 {
+			empty = true
+		}
 	}
-	return carries
+	return carries || holds && !empty
 }
 
 // reaches reports whether pkg declares a carrier or imports, at any depth, a

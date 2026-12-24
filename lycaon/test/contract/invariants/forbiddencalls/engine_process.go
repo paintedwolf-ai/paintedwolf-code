@@ -277,7 +277,7 @@ var confineHelper = []invariants.Invariant{{
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				if f.IsTest {
-					r.ReportAt(ref.Pos, f.Site(ref.Pos), "a test enables automatic confinement")
+					r.ReportAt(ref.Pos, f.Site(ref.Pos), "a test enables automatic confinement; confine its command explicitly, as confinetest.Command does")
 				} else {
 					production++
 				}
