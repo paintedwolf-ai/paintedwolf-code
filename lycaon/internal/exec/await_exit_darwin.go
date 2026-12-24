@@ -4,12 +4,10 @@ package exec
 
 import (
 	"errors"
-	"fmt"
 	"os/exec"
 	"unsafe"
 
 	"github.com/lycaon/lycaon/internal/osprocess"
-	"github.com/lycaon/lycaon/internal/sandboxmark"
 	"golang.org/x/sys/unix"
 )
 
@@ -87,18 +85,10 @@ func waitWithLaunchMark(cmd *exec.Cmd) (ended int, stopErr, waitErr error) {
 	if !leaderExited(cmd.Process.Pid) {
 		// A failed observation cannot authorize settling a still-running launch.
 		waitErr = cmd.Wait()
-		ended, stopErr = settleLaunchMark(mark)
+		ended, stopErr = mark.Settle()
 		return ended, stopErr, waitErr
 	}
 	// Release inherited output descriptors before native Wait starts draining.
-	ended, stopErr = settleLaunchMark(mark)
+	ended, stopErr = mark.Settle()
 	return ended, stopErr, cmd.Wait()
-}
-
-func settleLaunchMark(mark sandboxmark.Launch) (int, error) {
-	ended, err := mark.Settle()
-	if err != nil {
-		err = fmt.Errorf("%w: %w", ErrStopIncomplete, err)
-	}
-	return ended, err
 }

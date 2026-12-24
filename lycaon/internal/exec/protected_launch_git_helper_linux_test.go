@@ -4,6 +4,7 @@ package exec
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -83,10 +84,10 @@ func TestSupervisorStartupReportsSupervisedPID(t *testing.T) {
 	}
 	cmd := &exec.Cmd{Path: "/bin/true"}
 	supervisorStarts.Store(cmd, supervisorStart{read: r, write: w, target: "/bin/true"})
-	if err := reportLaunch(w, nil); err != nil {
+	if err := reportLaunch(json.NewEncoder(w), nil); err != nil {
 		t.Fatalf("reportLaunch: %v", err)
 	}
-	pid, err := supervisorLaunch(cmd)
+	pid, _, err := supervisorLaunch(cmd)
 	if err != nil {
 		t.Fatalf("supervisorLaunch: %v", err)
 	}

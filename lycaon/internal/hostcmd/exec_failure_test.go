@@ -19,6 +19,7 @@ func TestExecFailureOfClassifiesRunErrors(t *testing.T) {
 		{"stage launch", fmt.Errorf("%w: %w", exec.ErrStageNotLaunched, cause), ExecFailureStageLaunch},
 		{"other", cause, ExecFailureRun},
 		{"timeout whose stop left something running", errors.Join(&exec.TimeoutError{}, exec.ErrStopIncomplete), ExecFailureRun},
+		{"timeout whose output did not land", errors.Join(&exec.TimeoutError{}, exec.ErrRedirectCommit), ExecFailureRedirectCommit},
 	} {
 		got := ExecFailureOf(tc.err)
 		if got == nil || got.Kind != tc.want || got.Detail != tc.err.Error() {

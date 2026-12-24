@@ -51,7 +51,7 @@ func gatedSupervisedSleep(t *testing.T, gate string, launchGrace time.Duration) 
 	testutil.FailErr(t, "create guard", err)
 	guard := created.(*unixGuard)
 	guard.timers.launchGrace = launchGrace
-	t.Cleanup(guard.release)
+	t.Cleanup(func() { _ = guard.release() })
 	guard.configure(cmd)
 	testutil.FailErr(t, "start supervisor", cmd.Start())
 	return cmd, guard

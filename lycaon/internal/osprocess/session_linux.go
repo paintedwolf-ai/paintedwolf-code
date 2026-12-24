@@ -19,11 +19,56 @@ func SessionMembers(sid int) ([]Incarnation, error) {
 	if sid <= 0 {
 		return nil, nil
 	}
-	entries, err := os.ReadDir("/proc")
+	table, err := readLinuxProcesses()
 	if err != nil {
 		return nil, fmt.Errorf("list session %d: %w", sid, err)
 	}
 	var members []Incarnation
+	for _, record := range table {
+		if record.SessionID == sid {
+			members = append(members, record.incarnation())
+		}
+	}
+	return members, nil
+}
+
+// Descendants lists every process below root, whatever session it is in. A
+// program can be missing whose parent exited while the table was read.
+func Descendants(root int) ([]Incarnation, error) {
+	table, err := readLinuxProcesses()
+	if err != nil {
+		return nil, fmt.Errorf("list the processes below %d: %w", root, err)
+	}
+	children := map[int][]LinuxStat{}
+	for _, record := range table {
+		children[record.ParentPID] = append(children[record.ParentPID], record)
+	}
+	var found []Incarnation
+	parents, seen := []int{root}, map[int]bool{root: true}
+	for len(parents) > 0 {
+		parent := parents[0]
+		parents = parents[1:]
+		for _, child := range children[parent] {
+			if !seen[child.PID] {
+				seen[child.PID] = true
+				parents = append(parents, child.PID)
+				found = append(found, child.incarnation())
+			}
+		}
+	}
+	return found, nil
+}
+
+func (record LinuxStat) incarnation() Incarnation {
+	return Incarnation{PID: record.PID, Start: int64(record.StartTime)} // #nosec G115 -- clock ticks since boot
+}
+
+func readLinuxProcesses() ([]LinuxStat, error) {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil, err
+	}
+	var table []LinuxStat
 	for _, entry := range entries {
 		pid, err := strconv.Atoi(entry.Name())
 		if err != nil || pid <= 0 {
@@ -35,13 +80,11 @@ func SessionMembers(sid int) ([]Incarnation, error) {
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("list session %d: %w", sid, err)
+			return nil, err
 		}
-		if record.SessionID == sid {
-			members = append(members, Incarnation{PID: pid, Start: int64(record.StartTime)}) // #nosec G115 -- clock ticks since boot
-		}
+		table = append(table, record)
 	}
-	return members, nil
+	return table, nil
 }
 
 // InSession reports whether inc is alive in session sid. A process that has left

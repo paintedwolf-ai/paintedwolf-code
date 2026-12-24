@@ -358,28 +358,22 @@ func wirePipelineStages(
 	for i, stage := range stages {
 		guard, err := newRunGuard(opts.ProcessPriority)
 		if err != nil {
-			releaseWired(wired[:i])
-			return nil, err
+			return nil, errors.Join(err, releaseWired(wired[:i]))
 		}
 		cmd, cleanup, err := prepareNativeCommand(runCtx, stage.Name, stage.Args, opts, stage.Env, false)
 		if err != nil {
-			guard.release()
-			releaseWired(wired[:i])
-			return nil, err
+			return nil, errors.Join(err, guard.release(), releaseWired(wired[:i]))
 		}
 		cmd, cleanup, err = superviseCommand(cmd, cleanup, opts.ProcessPriority)
 		if err != nil {
-			guard.release()
-			releaseWired(wired[:i])
-			return nil, err
+			return nil, errors.Join(err, guard.release(), releaseWired(wired[:i]))
 		}
 		guard.configure(cmd)
 		wired[i] = wiredStage{cmd: cmd, guard: guard, cleanup: cleanup}
 		if i < len(stages)-1 {
 			reader, writer, err := os.Pipe()
 			if err != nil {
-				releaseWired(wired[:i+1])
-				return nil, err
+				return nil, errors.Join(err, releaseWired(wired[:i+1]))
 			}
 			wired[i].stdout, wired[i].pipeWriter = reader, writer
 		}
@@ -407,6 +401,8 @@ func stageSinkWriter(sink argv.Sink, pipe *os.File, call callStreams, files *sta
 	}
 }
 
+// startWiredStages starts every stage, or ends those it started. The caller
+// releases them in either case.
 func startWiredStages(ctx context.Context, wired []wiredStage, plan LaunchPlan, dir string, firstStage int, started func(pid int)) error {
 	record := plan.startRecorder(dir)
 	for i := range wired {
@@ -417,7 +413,6 @@ func startWiredStages(ctx context.Context, wired []wiredStage, plan LaunchPlan, 
 		if err != nil {
 			killWired(wired[:i])
 			reapWired(wired[:i])
-			releaseWired(wired[:i+1])
 			return err
 		}
 		if wired[i].pipeWriter != nil {
@@ -434,7 +429,6 @@ func startWiredStages(ctx context.Context, wired []wiredStage, plan LaunchPlan, 
 		if err != nil {
 			killWired(wired[:i+1])
 			reapWired(wired[:i+1])
-			releaseWired(wired[:i+1])
 			return err
 		}
 		if started != nil {
@@ -580,7 +574,7 @@ func runPipeline(ctx context.Context, stages []Stage, opts ExecOpts, waitDelay t
 		res.Stderr = errCapture.Bytes()
 	}
 	if commitErr := redirect.commit(ctx); commitErr != nil {
-		return res, fmt.Errorf("%w: %w", ErrRedirectCommit, commitErr)
+		err = errors.Join(err, fmt.Errorf("%w: %w", ErrRedirectCommit, commitErr))
 	}
 	return res, err
 }
@@ -617,18 +611,9 @@ func terminateWired(stages []wiredStage) {
 	}
 }
 
-// wiredStopErr joins what stops could not end in the released stages.
-func wiredStopErr(stages []wiredStage) error {
-	var errs []error
-	for i := range stages {
-		if stages[i].guard != nil {
-			errs = append(errs, stages[i].guard.stopErr())
-		}
-	}
-	return errors.Join(errs...)
-}
-
-func releaseWired(stages []wiredStage) {
+// releaseWired frees the stages' resources and returns what stops left running.
+func releaseWired(stages []wiredStage) error {
+	var left []error
 	for i := range stages {
 		if stages[i].stdout != nil {
 			_ = stages[i].stdout.Close()
@@ -640,7 +625,8 @@ func releaseWired(stages []wiredStage) {
 			stages[i].cleanup()
 		}
 		if stages[i].guard != nil {
-			stages[i].guard.release()
+			left = append(left, stages[i].guard.release())
 		}
 	}
+	return errors.Join(left...)
 }

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -29,36 +28,57 @@ var supervisorStarts sync.Map // *exec.Cmd -> *os.File
 // before it reports launch; tests hold that window open.
 var beforeSupervisorSignals = func() {}
 
+// supervisorLaunchResult is a supervisor's first report, made when it launched
+// its target or failed to.
 type supervisorLaunchResult struct {
 	Errno int `json:"errno"`
 	PID   int `json:"pid,omitempty"`
 }
 
-// supervisorStart is the parent's view of one supervisor's startup report.
+// supervisorEndResult is a supervisor's last report. Left says what it could not
+// end of its command.
+type supervisorEndResult struct {
+	Left string `json:"left,omitempty"`
+}
+
+// supervisorStart is the parent's view of one supervisor's reports.
 type supervisorStart struct {
 	read, write *os.File
 	target      string
 }
 
 // supervisorLaunch reads a supervised start's report: the supervisor's PID in
-// its execution namespace, or the target's launch failure. An unsupervised
-// command reports neither.
-func supervisorLaunch(cmd *exec.Cmd) (int, error) {
+// its execution namespace, or the target's launch failure. Once a target may
+// run, end reads what the supervisor left of it, and blocks until the supervisor
+// has said so or is gone. An unsupervised command reports nothing.
+func supervisorLaunch(cmd *exec.Cmd) (served int, end func() error, err error) {
 	value, ok := supervisorStarts.LoadAndDelete(cmd)
 	if !ok {
-		return 0, nil
+		return 0, nil, nil
 	}
 	start := value.(supervisorStart)
-	defer func() { _ = start.read.Close() }()
 	_ = start.write.Close()
+	reports := json.NewDecoder(start.read)
+	end = func() error { return supervisorLeft(reports) }
 	var result supervisorLaunchResult
-	if err := json.NewDecoder(start.read).Decode(&result); err != nil {
-		return 0, fmt.Errorf("command supervisor startup: %w", err)
+	if err := reports.Decode(&result); err != nil {
+		return 0, end, fmt.Errorf("command supervisor startup: %w", err)
 	}
 	if result.Errno != 0 {
-		return 0, &os.PathError{Op: "fork/exec", Path: start.target, Err: syscall.Errno(result.Errno)}
+		return 0, nil, &os.PathError{Op: "fork/exec", Path: start.target, Err: syscall.Errno(result.Errno)}
 	}
-	return max(result.PID, 0), nil
+	return max(result.PID, 0), end, nil
+}
+
+func supervisorLeft(reports *json.Decoder) error {
+	var result supervisorEndResult
+	if err := reports.Decode(&result); err != nil {
+		return fmt.Errorf("the command supervisor ended without a report: %w", err)
+	}
+	if result.Left != "" {
+		return errors.New(result.Left)
+	}
+	return nil
 }
 
 func init() {
@@ -201,13 +221,22 @@ func launchFailure(err error) supervisorLaunchResult {
 
 // reportLaunch answers supervisorLaunch with the target's launch errno
 // and the supervisor's own PID in its execution namespace.
-func reportLaunch(status io.WriteCloser, started error) error {
+func reportLaunch(reports *json.Encoder, started error) error {
 	launch := supervisorLaunchResult{PID: os.Getpid()}
 	if started != nil {
 		launch = launchFailure(started)
 	}
-	err := json.NewEncoder(status).Encode(launch)
-	return errors.Join(err, status.Close())
+	return reports.Encode(launch)
+}
+
+// reportEnd tells the engine what is left of the command. An engine that is gone
+// reads nothing.
+func reportEnd(reports *json.Encoder, left error) {
+	var result supervisorEndResult
+	if left != nil {
+		result.Left = left.Error()
+	}
+	_ = reports.Encode(result)
 }
 
 // awaitEngineLoss closes the returned channel once the engine's end of the
@@ -265,7 +294,8 @@ func runCommandSupervisor(args []string) int {
 	gone := awaitEngineLoss(os.NewFile(uintptr(lifetime), "engine-lifetime"))
 	cmd := target.command()
 	started := startSupervisorTarget(cmd, target.priority)
-	reported := reportLaunch(os.NewFile(uintptr(status), "command-startup"), started)
+	reports := json.NewEncoder(os.NewFile(uintptr(status), "supervisor-reports"))
+	reported := reportLaunch(reports, started)
 	if started != nil {
 		return 127
 	}
@@ -280,10 +310,12 @@ func runCommandSupervisor(args []string) int {
 	}
 	finished := make(chan error, 1)
 	go func() { finished <- cmd.Wait() }()
-	code, sig := supervisorExit(supervision{
-		root: os.Getpid(), finished: finished, events: events, gone: gone,
-		grace: TerminateGrace, reap: reapAdoptedChildren,
-	}.settle())
+	result, left := supervision{
+		root: os.Getpid(), primary: cmd.Process.Pid, finished: finished, events: events, gone: gone,
+		grace: TerminateGrace, ops: treeOps(),
+	}.settle()
+	reportEnd(reports, left)
+	code, sig := supervisorExit(result)
 	if sig != 0 {
 		exitWithSignal(sig)
 	}

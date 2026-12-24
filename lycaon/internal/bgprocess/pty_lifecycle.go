@@ -162,7 +162,6 @@ func (r *Terminal) waitPTY(ctx context.Context, proc *Process) {
 		return
 	}
 	waitErr := proc.pty.Wait()
-	r.Output.noteStopFailure(proc, waitErr)
 	// Process exit can precede the final terminal read.
 	select {
 	case <-proc.ptyOutputDone:

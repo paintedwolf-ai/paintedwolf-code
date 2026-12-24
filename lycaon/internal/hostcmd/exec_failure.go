@@ -24,12 +24,11 @@ type ExecFailure struct {
 	Detail string          `json:"detail"`
 }
 
-// ExecFailureOf classifies the error a finished run returned. A timeout is
-// reported by the termination reason, so it is a failure here only if its stop
-// left something running.
+// ExecFailureOf classifies the error a finished run returned. The termination
+// reason reports a timeout, so one is a failure here only with another beside it.
 func ExecFailureOf(err error) *ExecFailure {
 	var timeout *exec.TimeoutError
-	if err == nil || errors.As(err, &timeout) && !errors.Is(err, exec.ErrStopIncomplete) {
+	if err == nil || errors.As(err, &timeout) && !errors.Is(err, exec.ErrStopIncomplete) && !errors.Is(err, exec.ErrRedirectCommit) {
 		return nil
 	}
 	kind := ExecFailureRun

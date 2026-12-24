@@ -2,6 +2,7 @@ package exec
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -35,18 +36,15 @@ func StartPTY(ctx context.Context, name string, args []string, opts PTYOpts) (PT
 
 	cmd, cleanup, err := prepareNativeCommand(ctx, name, args, execOpts, nil, true)
 	if err != nil {
-		guard.release()
-		return nil, err
+		return nil, errors.Join(err, guard.release())
 	}
 	cmd, cleanup, err = superviseCommand(cmd, cleanup, execOpts.ProcessPriority)
 	if err != nil {
-		guard.release()
-		return nil, err
+		return nil, errors.Join(err, guard.release())
 	}
 	if err := confine.ValidateProcessInputs(ctx, cmd); err != nil {
 		cleanup()
-		guard.release()
-		return nil, err
+		return nil, errors.Join(err, guard.release())
 	}
 
 	// The controlling terminal also creates the child process group.
@@ -54,8 +52,7 @@ func StartPTY(ctx context.Context, name string, args []string, opts PTYOpts) (PT
 	main, err := startWithPTY(cmd, size)
 	if err != nil {
 		cleanup()
-		guard.release()
-		return nil, err
+		return nil, errors.Join(err, guard.release())
 	}
 	err = guard.onStarted(cmd)
 	if record := opts.Launch.startRecorder(opts.Dir); err == nil && record != nil {
@@ -70,8 +67,7 @@ func StartPTY(ctx context.Context, name string, args []string, opts PTYOpts) (PT
 		// Reap the child after guard setup fails.
 		_ = guard.wait(cmd)
 		cleanup()
-		guard.release()
-		return nil, fmt.Errorf("pty guard onStarted: %w", err)
+		return nil, fmt.Errorf("pty guard onStarted: %w", errors.Join(err, guard.release()))
 	}
 
 	owned = false

@@ -2,6 +2,7 @@ package exec
 
 import (
 	"errors"
+	"fmt"
 	"os/exec"
 	"syscall"
 	"time"
@@ -15,15 +16,12 @@ const TerminateGrace = 2 * time.Second
 // or could not find out whether it did.
 var ErrStopIncomplete = errors.New("a program of the stopped command may still be running")
 
-// joinStopError adds what a stop left running to a wait's outcome, once.
-func joinStopError(waitErr, stopErr error) error {
-	if stopErr == nil || errors.Is(waitErr, ErrStopIncomplete) {
-		return waitErr
+// stopIncomplete marks cause, if there is one, as what a stop left running.
+func stopIncomplete(cause error) error {
+	if cause == nil {
+		return nil
 	}
-	if waitErr == nil {
-		return stopErr
-	}
-	return errors.Join(waitErr, stopErr)
+	return fmt.Errorf("%w: %w", ErrStopIncomplete, cause)
 }
 
 // runGuard configures subprocess isolation and tears down process trees on cancel/timeout.
@@ -34,15 +32,12 @@ type runGuard interface {
 	configure(*exec.Cmd)
 	onStarted(*exec.Cmd) error
 	// wait snapshots surviving session members before reaping the leader. After a
-	// stop it first gives them the rest of TerminateGrace and ends what remains;
-	// its error then includes stopErr.
+	// stop it first gives them the rest of TerminateGrace and ends what remains.
+	// Its error is the command's own outcome; release tells what a stop left.
 	wait(*exec.Cmd) error
 	// settledProcesses reports how many processes the host ended when the
 	// launch settled after the command's own process exited.
 	settledProcesses() int
-	// stopErr reports, as ErrStopIncomplete, what a stop could not end. It is
-	// final once release has returned.
-	stopErr() error
 	// servedPID is the supervisor's PID in its execution namespace once the
 	// launch is confirmed, or 0 for an unsupervised command.
 	servedPID() int
@@ -61,6 +56,7 @@ type runGuard interface {
 	// relay delivers one signal to the tree without terminating it.
 	relay(*exec.Cmd, syscall.Signal) bool
 	// release runs once the leader is reaped, or was never started. After a stop
-	// it ends what outlived the leader, within the same TerminateGrace.
-	release()
+	// it ends what outlived the leader, within the same TerminateGrace, and
+	// returns as ErrStopIncomplete what it could not end.
+	release() error
 }
