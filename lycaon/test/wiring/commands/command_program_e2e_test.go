@@ -122,10 +122,13 @@ func (p *programHost) withClientAt(t *testing.T, dir string, model modelcall.LLM
 	wiring.AttachDefaultAmbient(t, h, t.Context(), sess.ID)
 	run, err := h.Workflows.Manager.Store.Runs.ActiveBySession(t.Context(), sess.ID)
 	testutil.FailErr(t, "active run", err)
-	vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
-	testutil.FailErr(t, "get scaffold vars", err)
-	delete(vars, "content_review")
-	testutil.FailErr(t, "clear root content_review", h.Workflows.Manager.Store.State.UpdateVars(t.Context(), run, dir, vars))
+	// An Ask session binds no workflow run.
+	if run != nil {
+		vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
+		testutil.FailErr(t, "get scaffold vars", err)
+		delete(vars, "content_review")
+		testutil.FailErr(t, "clear root content_review", h.Workflows.Manager.Store.State.UpdateVars(t.Context(), run, dir, vars))
+	}
 	h.Server.Admin.Capabilities.Access.Gate.PutAskQuiet(hitl.AskQuiet{
 		ChatSessionID: sess.ID,
 		Key:           string(wire.GateUnobservedChannel) + ":unconfined",
