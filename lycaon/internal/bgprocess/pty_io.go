@@ -4,10 +4,13 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
@@ -23,6 +26,27 @@ func (r *Terminal) Typing(sessionID, handle string) hitl.HeldTyping {
 		proc.typing = hitl.HeldTyping{}
 	}
 	return proc.typing
+}
+
+// ShellReads reports whether a shell reads the terminal now. When that cannot
+// be told, as right after a program ended, it is taken to be one.
+func (r *Terminal) ShellReads(sessionID, handle string) bool {
+	proc, err := r.jobs.lookup(sessionID, handle)
+	if err != nil {
+		return true
+	}
+	r.jobs.mu.Lock()
+	pty := proc.pty
+	r.jobs.mu.Unlock()
+	if pty == nil {
+		return true
+	}
+	group, err := pty.ForegroundGroup()
+	if err != nil {
+		return true
+	}
+	programs, err := osprocess.GroupCommands(group)
+	return err != nil || !slices.ContainsFunc(programs, func(name string) bool { return !commandsurface.IsShell(name) })
 }
 
 // HoldTyping records the unfinished line a write leaves behind.

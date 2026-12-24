@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/indexwatch"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -39,6 +40,8 @@ type ToolResultFacts struct {
 	// IndexWatch is the Git index a command started with; post-invoke guidance
 	// releases it.
 	IndexWatch indexwatch.Snapshot
+	// Typed joins terminal input to the line it continues.
+	Typed *hitl.TypedAction
 }
 
 // PythonReferencePlaces identifies one portable execution so repeated facts
@@ -231,6 +234,9 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	next.CommandExitedZero = f.CommandExitedZero || other.CommandExitedZero
 	if other.IndexWatch.Active() {
 		next.IndexWatch = other.IndexWatch
+	}
+	if other.Typed != nil {
+		next.Typed = other.Typed
 	}
 	return next
 }

@@ -180,7 +180,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	if _, err := e.applyPreInvokePolicy(ctx, tool, profileID, inspectArgs, &tc, confReq, boundaryApproved); err != nil {
 		return nil, tc, boundaryApproved, err
 	}
-	if typed := tc.Invocation.Typed; typed != nil && typed.Next.Line.Text != "" && !typed.Next.Line.Changed {
+	if typed := tc.Invocation.Typed; typed != nil && typed.Next.Line.Text != "" {
 		typed.Next.Review = tc.CurrentActionReview(inspectArgs, confReq)
 	}
 	return args, tc, boundaryApproved, nil

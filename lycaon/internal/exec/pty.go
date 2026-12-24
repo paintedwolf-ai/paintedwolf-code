@@ -55,6 +55,8 @@ type PTYOpts struct {
 type PTY interface {
 	io.ReadWriteCloser
 	Resize(size WinSize) error
+	// ForegroundGroup is the process group that reads the terminal now.
+	ForegroundGroup() (int, error)
 	Wait() error
 	Kill()
 	Pid() int

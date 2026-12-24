@@ -22,6 +22,11 @@ type TypedAction struct {
 	// Args are the call's arguments with the joined line as input. Rules, the
 	// card and the approval's identity read these.
 	Args map[string]any
+	// Earlier are the call's arguments with only the held line as input.
+	Earlier map[string]any
+	// RunsChanged reports that the call ends a line whose text only the program
+	// knows. A shell would run it unread.
+	RunsChanged bool
 	// Settled holds the lines of Args that ran in an earlier call, or that this
 	// call runs under Review. Their commands are not judged again.
 	Settled string
@@ -45,20 +50,18 @@ func (h HeldTyping) Continue(arg string, args map[string]any) TypedAction {
 	}
 	out := TypedAction{Args: maps.Clone(args), Settled: h.Line.Before, Next: HeldTyping{Line: h.Line.Type(input)}}
 	out.Args[arg] = joined
+	out.Earlier = maps.Clone(args)
+	out.Earlier[arg] = h.Line.Input("")
 
 	rendering := ptyinput.Render(h.Line.Line, input)
+	out.RunsChanged = slices.ContainsFunc(rendering.Finished, func(line ptyinput.Line) bool { return line.Changed })
 	lines := append(slices.Clone(rendering.Finished), rendering.Unfinished)
 	if h.Review != nil && !rendering.Interrupted && sameText(lines[0].Text, h.Line.Text) {
-		runs := len(rendering.Finished) > 0
-		// The answer was for this text. A line that a key may have changed is
-		// asked about again when Enter runs it.
-		if unchanged := !lines[0].Changed; unchanged || !runs {
-			if !slices.ContainsFunc(lines[1:], func(line ptyinput.Line) bool { return !sameText(line.Text, "") }) {
-				out.Review = h.Review
-			}
-			if runs {
-				out.Settled = held + "\n"
-			}
+		if !slices.ContainsFunc(lines[1:], func(line ptyinput.Line) bool { return !sameText(line.Text, "") }) {
+			out.Review = h.Review
+		}
+		if len(rendering.Finished) > 0 {
+			out.Settled = held + "\n"
 		}
 	}
 

@@ -10,13 +10,18 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-// HeldTypingSource returns the unfinished line of one of the session's terminals.
-type HeldTypingSource func(sessionID, terminalID string) hitl.HeldTyping
+// TypingTerminals answers what the host knows of a session's terminals.
+type TypingTerminals interface {
+	// Typing returns the unfinished line.
+	Typing(sessionID, terminalID string) hitl.HeldTyping
+	// ShellReads reports whether a shell reads what is typed now.
+	ShellReads(sessionID, terminalID string) bool
+}
 
-// SetHeldTyping supplies what earlier calls typed into a terminal.
-func (e *Boundary) SetHeldTyping(fn HeldTypingSource) {
+// SetTypingTerminals supplies the terminals that earlier calls typed into.
+func (e *Boundary) SetTypingTerminals(terminals TypingTerminals) {
 	if e != nil {
-		e.heldTyping = fn
+		e.typingTerminals = terminals
 	}
 }
 
@@ -24,11 +29,15 @@ func (e *Boundary) SetHeldTyping(fn HeldTypingSource) {
 // typed in parts is judged as the command that runs.
 func (e *Boundary) continueTypedLine(args map[string]any, tc *tools.ToolContext) error {
 	arg := tc.Invocation.Contract.KeystrokeArg
-	if arg == "" || e.heldTyping == nil {
+	if arg == "" || e.typingTerminals == nil {
 		return nil
 	}
 	id, _ := args["id"].(string)
-	typed := e.heldTyping(tc.Identity.SessionID, strings.TrimSpace(id)).Continue(arg, args)
+	id = strings.TrimSpace(id)
+	typed := e.typingTerminals.Typing(tc.Identity.SessionID, id).Continue(arg, args)
+	if typed.RunsChanged && e.typingTerminals.ShellReads(tc.Identity.SessionID, id) {
+		return &toolrejection.ToolReject{Code: policycode.TerminalLineUnknown}
+	}
 	if typed.Next.Line.TooLong() {
 		return &toolrejection.ToolReject{
 			Code: policycode.TerminalCommandTooLong,

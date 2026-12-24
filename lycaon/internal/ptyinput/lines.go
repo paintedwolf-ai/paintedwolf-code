@@ -39,6 +39,9 @@ func Render(unfinished Line, input string) Rendering {
 		case c == '\r' || c == '\n':
 			out.Finished = append(out.Finished, Line{string(cur), changed})
 			cur, changed = cur[:0], false
+		case c == 0x0f: // Ctrl-O runs the line and brings up another from the history
+			out.Finished = append(out.Finished, Line{string(cur), changed})
+			cur, changed = cur[:0], true
 		case c == 0x7f || c == 0x08:
 			cur = trimLastRune(cur)
 		case c == 0x15: // Ctrl-U kills the line
@@ -102,13 +105,16 @@ func expandKnownTokens(input string) []byte {
 // b occupies. CSI and SS3 sequences run to their final byte; anything else is the
 // escape plus the byte it introduces.
 func escapeSequenceLength(b []byte) int {
-	if len(b) < 2 {
-		return len(b)
+	if len(b) < 2 || b[1] < 0x20 {
+		return 1
 	}
 	if b[1] != '[' && b[1] != 'O' {
 		return 2
 	}
 	for i := 2; i < len(b); i++ {
+		if b[i] < 0x20 {
+			return i
+		}
 		if b[i] >= '@' && b[i] <= '~' {
 			return i + 1
 		}

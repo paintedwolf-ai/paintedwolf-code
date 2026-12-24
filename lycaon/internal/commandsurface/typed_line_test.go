@@ -9,7 +9,7 @@ import (
 // hold.
 func TestTypedLineIsTheSameHoweverItIsCut(t *testing.T) {
 	t.Parallel()
-	pieces := []string{"rm x", " ", "'", `"`, `\`, "\n", "{Enter}", "{Tab}", "{Up}", "{Backspace}", "{Ctrl-W}", "{Ctrl-U}", "{Ctrl-C}"}
+	pieces := []string{"rm x", " ", "'", `"`, `\`, "\n", "{Enter}", "{Tab}", "{Up}", "{Backspace}", "{Ctrl-W}", "{Ctrl-U}", "{Ctrl-O}", "{Ctrl-C}"}
 	for _, a := range pieces {
 		for _, b := range pieces {
 			for _, c := range pieces {

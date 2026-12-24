@@ -366,18 +366,13 @@ func expandInlineShellScripts(processes []commandProcess, depth int) []commandPr
 	return out
 }
 
-// shellInterpreters are the supported inline-script interpreters.
-var shellInterpreters = map[string]struct{}{
-	"sh": {}, "bash": {}, "zsh": {}, "dash": {}, "ksh": {}, "ash": {}, "fish": {},
-}
-
 // inlineShellScript returns the script selected by a short `-c` option.
 func inlineShellScript(commandLine string) (string, bool) {
 	stages := resolveStages(commandLine)
 	if len(stages) != 1 {
 		return "", false
 	}
-	if _, ok := shellInterpreters[stages[0].image]; !ok {
+	if !commandsurface.IsShell(stages[0].image) {
 		return "", false
 	}
 	argv := stages[0].argv

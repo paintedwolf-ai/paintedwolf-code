@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
 )
 
 // resizePTY sets the main window size.
@@ -34,6 +35,22 @@ func startWithPTY(cmd *exec.Cmd, size WinSize) (*os.File, error) {
 		return nil, fmt.Errorf("start pty: %w", err)
 	}
 	return main, nil
+}
+
+func (p *ptySession) ForegroundGroup() (int, error) {
+	conn, err := p.main.SyscallConn()
+	if err != nil {
+		return 0, fmt.Errorf("terminal foreground: %w", err)
+	}
+	var group int
+	var readErr error
+	if err := conn.Control(func(fd uintptr) { group, readErr = unix.IoctlGetInt(int(fd), unix.TIOCGPGRP) }); err != nil {
+		return 0, fmt.Errorf("terminal foreground: %w", err)
+	}
+	if readErr != nil {
+		return 0, fmt.Errorf("terminal foreground: %w", readErr)
+	}
+	return group, nil
 }
 
 func (p *ptySession) Resize(size WinSize) error {

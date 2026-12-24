@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/detectionpack"
@@ -40,7 +41,6 @@ func TestTypedLineIsAskedAboutAsAWhole(t *testing.T) {
 		"approved then Enter": {steps: []step{{gate.PostureStrict, remove, 1}, {gate.PostureStrict, "{Enter}", 0}}, command: remove},
 		"approved then more":  {steps: []step{{gate.PostureStrict, remove, 1}, {gate.PostureStrict, "{Enter}ls{Enter}", 0}}, command: remove},
 		"approved once":       {steps: []step{{gate.PostureStrict, remove + "{Enter}", 1}, {gate.PostureStrict, remove + "{Enter}", 1}}, command: remove},
-		"completion":          {steps: []step{{gate.PostureStrict, remove, 1}, {gate.PostureStrict, "{Tab}", 0}, {gate.PostureStrict, "{Enter}", 1}}, command: remove},
 		"interrupted":         {steps: []step{{gate.PostureStrict, remove, 1}, {gate.PostureStrict, "{Ctrl-C}ls{Enter}", 0}}, command: remove},
 		"stricter level":      {steps: []step{{gate.PostureLight, remove, 0}, {gate.PostureStrict, "{Enter}", 1}}, command: remove},
 	}
@@ -64,14 +64,52 @@ func TestTypedLineIsAskedAboutAsAWhole(t *testing.T) {
 	}
 }
 
+// A shell never runs a line the host does not know, and a person is not asked
+// about it. In another program the same keys are free.
+func TestUnknownLineRunsOnlyOutsideAShell(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"{Tab}", "{Up}", "{Down}", "{Left}", "{Ctrl-R}", "{Ctrl-P}", "{Ctrl-A}", "{Ctrl-Y}", "{Esc}", "{Ctrl-O}"} {
+		for _, end := range []string{"{Enter}", "\n", "{Ctrl-O}"} {
+			for _, program := range []bool{false, true} {
+				for _, calls := range [][]string{{"ls " + key + end}, {"ls " + key, end}, {"ls ", key, end}} {
+					terminal := newTypedTerminal(t)
+					terminal.program = program
+					testutil.FailErr(t, "set the level", terminal.store.PutProject(terminal.root, settings.ApprovalConfig{Posture: gate.PostureStrict}))
+					var err error
+					for _, input := range calls {
+						if err = terminal.invoke(t, input); err != nil {
+							break
+						}
+					}
+					if program {
+						testutil.FailErr(t, "keys in another program", err)
+						continue
+					}
+					if !strings.Contains(fmt.Sprint(err), "TERMINAL_LINE_UNKNOWN") {
+						t.Fatalf("%q in a shell: %v, want a refusal", calls, err)
+					}
+					if terminal.mgr.cardCount() != 0 {
+						t.Fatalf("%q in a shell asked a person", calls)
+					}
+					testutil.FailErr(t, "a cleared line", terminal.invoke(t, "{Ctrl-C}ls{Enter}"))
+				}
+			}
+		}
+	}
+}
+
 type typedTerminal struct {
 	root     string
 	store    *settings.ApprovalStore
 	mgr      *recordingCheckpointMgr
 	executor *toolexecution.Executor
 	held     hitl.HeldTyping
+	program  bool
 	calls    int
 }
+
+func (s *typedTerminal) Typing(string, string) hitl.HeldTyping { return s.held }
+func (s *typedTerminal) ShellReads(string, string) bool        { return !s.program }
 
 func newTypedTerminal(t *testing.T) *typedTerminal {
 	t.Helper()
@@ -109,7 +147,7 @@ func newTypedTerminal(t *testing.T) *typedTerminal {
 	terminal.executor = toolexecution.NewExecutor(
 		toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvals), registry, "typing")
 	terminal.executor.Approvals.SetCheckpointManager(t.Context(), terminal.mgr, approvals)
-	terminal.executor.Boundary.SetHeldTyping(func(string, string) hitl.HeldTyping { return terminal.held })
+	terminal.executor.Boundary.SetTypingTerminals(terminal)
 	return terminal
 }
 
@@ -118,6 +156,12 @@ func (s *typedTerminal) send(t *testing.T, posture gate.Posture, input string) i
 	t.Helper()
 	testutil.FailErr(t, "set the level", s.store.PutProject(s.root, settings.ApprovalConfig{Posture: posture}))
 	before := s.mgr.cardCount()
+	testutil.FailErr(t, "terminal_send", s.invoke(t, input))
+	return s.mgr.cardCount() - before
+}
+
+func (s *typedTerminal) invoke(t *testing.T, input string) error {
+	t.Helper()
 	s.calls++
 	_, err := s.executor.Invoke(t.Context(), "terminal_send", map[string]any{"id": "t1", "input": input}, tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "session", ProjectID: "project", ToolCallID: fmt.Sprintf("call-%d", s.calls), Agent: "typing"},
@@ -125,6 +169,5 @@ func (s *typedTerminal) send(t *testing.T, posture gate.Posture, input string) i
 			Roots: []projectroot.RootRef{{ID: "root", Path: s.root, IsPrimary: true}}, ActiveRootID: "root",
 		},
 	})
-	testutil.FailErr(t, "terminal_send", err)
-	return s.mgr.cardCount() - before
+	return err
 }

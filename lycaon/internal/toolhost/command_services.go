@@ -118,7 +118,7 @@ func (r *CommandServices) SetBackgroundRegistry(reg *bgprocess.Registry) {
 	}
 	r.bgRegistry = reg
 	if reg != nil {
-		r.paths.SetHeldTyping(reg.Terminal.Typing)
+		r.paths.SetTypingTerminals(reg.Terminal)
 	}
 	if r.commandTool != nil {
 		r.commandTool.Background = reg

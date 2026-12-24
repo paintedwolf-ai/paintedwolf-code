@@ -318,6 +318,7 @@ var rejectCodeObservation = map[string]string{
 	policycode.TerminalCommandTooLong.String():               "resource_limit",
 	policycode.TerminalControlUnknown.String():               "unknown_target",
 	policycode.TerminalIdRequired.String():                   "id_required",
+	policycode.TerminalLineUnknown.String():                  "unknown_target",
 	policycode.TerminalNotFound.String():                     "not_found",
 	policycode.TerminalNotRunning.String():                   "not_running",
 	policycode.TerminalUnsupported.String():                  "unsupported",
