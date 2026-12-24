@@ -40,42 +40,50 @@ func (c ChatResults) kin(ctx context.Context, jobID string) []string {
 
 // enrichAssessmentPromoteOrders tries the results that change the same files
 // before this one, to say how their landing and its own depend on each other.
-func enrichAssessmentPromoteOrders(ctx context.Context, svc *MergeService, chat ChatResults, task *api.WorkerTask, assessment *PromoteAssessment) {
+func enrichAssessmentPromoteOrders(ctx context.Context, svc *MergeService, chat ChatResults, task *api.WorkerTask, assessment *PromoteAssessment) error {
 	assessment.PathOrders, assessment.Order = nil, ResultOrder{Kind: api.WorkerPromoteOrderIndependent}
 	if svc == nil || chat.open != nil && chat.open.withoutOrder {
-		return
+		return nil
 	}
 	if chat.open == nil {
 		chat.open = &openResults{}
 	}
 	kin := chat.kin(ctx, task.ID)
+	others := func(ids []string) []string {
+		return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return slices.Contains(kin, id) })
+	}
+	unread, err := svc.unreadResults(ctx, chat)
+	if err != nil {
+		return err
+	}
+	unread = others(unread)
 	siblings := map[string][]string{}
-	add := func(rel string, ids []string) {
-		if len(ids) == 0 {
-			ids = svc.overlapJobsForPath(ctx, chat, rel, task.ID)
+	for _, rel := range slices.Concat(assessment.CleanPaths, conflictPaths(*assessment)) {
+		ids, err := svc.overlapJobsForPath(ctx, chat, rel, task.ID)
+		if err != nil {
+			return err
 		}
-		ids = slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return slices.Contains(kin, id) })
-		if len(ids) > 0 {
-			siblings[rel] = idset.UnionSorted(nil, ids)
+		if ids = others(ids); len(ids) > 0 {
+			siblings[rel] = idset.UnionSorted(unread, ids)
 		}
 	}
-	for _, rel := range assessment.CleanPaths {
-		add(rel, nil)
+	switch {
+	case len(siblings) > 0:
+		assessment.PathOrders, assessment.Order = svc.orderLanding(ctx, chat, task, *assessment, siblings, unread)
+	case len(unread) > 0:
+		assessment.Order.Kind = api.WorkerPromoteOrderSequential
 	}
-	for _, c := range assessment.Conflicts {
-		add(c.Path, c.OverlapJobIDs)
-	}
-	if len(siblings) == 0 {
-		return
-	}
-	assessment.PathOrders, assessment.Order = svc.orderLanding(ctx, chat, task, *assessment, siblings)
+	return nil
 }
 
 // orderLanding lands the siblings of a result on the project, alone and in
 // turn, and looks how the result merges then.
-func (s *MergeService) orderLanding(ctx context.Context, chat ChatResults, task *api.WorkerTask, assessment PromoteAssessment, siblings map[string][]string) ([]PromotePathOrder, ResultOrder) {
+func (s *MergeService) orderLanding(ctx context.Context, chat ChatResults, task *api.WorkerTask, assessment PromoteAssessment, siblings map[string][]string, unread []string) ([]PromotePathOrder, ResultOrder) {
 	files := slices.Concat(assessment.CleanPaths, conflictPaths(assessment))
 	t := orderTrial{now: conflictPaths(assessment), siblings: siblings, unknown: map[string]bool{}, breaks: map[string][]string{}, settles: map[string]bool{}, writes: map[string]int{}}
+	for _, id := range unread {
+		t.unknown[id] = true
+	}
 	l, err := s.landings(ctx, chat, task)
 	if err != nil {
 		slog.WarnContext(ctx, "read the project to order a landing", "job_id", task.ID, "error", err)
@@ -86,7 +94,7 @@ func (s *MergeService) orderLanding(ctx context.Context, chat ChatResults, task 
 	}
 	judged := trialResult{task: task, checkpointID: assessment.checkpointID, conflicts: t.now, files: files}
 	for _, id := range all {
-		if err != nil {
+		if err != nil || t.unknown[id] {
 			t.unknown[id] = true
 			continue
 		}
@@ -95,7 +103,7 @@ func (s *MergeService) orderLanding(ctx context.Context, chat ChatResults, task 
 	if err == nil && len(t.now) > 0 && len(t.order.After) == 0 {
 		t.inTurn(ctx, l, judged)
 	}
-	return t.settle(files)
+	return t.settle(files, unread)
 }
 
 // orderTrial is what landing the siblings of one result first was found to do.
@@ -178,11 +186,13 @@ func (t *orderTrial) inTurn(ctx context.Context, l *landings, judged trialResult
 }
 
 // settle says of each shared file, and of the whole result, what was found.
-func (t *orderTrial) settle(files []string) ([]PromotePathOrder, ResultOrder) {
+func (t *orderTrial) settle(files, unread []string) ([]PromotePathOrder, ResultOrder) {
 	after := t.order.After
 	t.order.Before = slices.DeleteFunc(t.order.Before, func(id string) bool { return slices.Contains(after, id) })
 	var rows []PromotePathOrder
-	kinds := map[api.WorkerPromoteOrderKind]bool{api.WorkerPromoteOrderCleanIfFirst: len(t.order.Before) > 0}
+	kinds := map[api.WorkerPromoteOrderKind]bool{
+		api.WorkerPromoteOrderCleanIfFirst: len(t.order.Before) > 0, api.WorkerPromoteOrderSequential: len(unread) > 0,
+	}
 	for _, rel := range files {
 		if len(t.siblings[rel]) == 0 {
 			continue

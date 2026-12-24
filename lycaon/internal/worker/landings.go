@@ -221,7 +221,9 @@ func (l *landings) changes(ctx context.Context, task *api.WorkerTask, checkpoint
 		}
 	}
 	if shared {
-		files = slices.DeleteFunc(slices.Clone(files), func(rel string) bool { return len(l.s.overlapJobsForPath(ctx, l.chat, rel, task.ID)) == 0 })
+		if files, err = l.s.sharedFiles(ctx, l.chat, files, task.ID, nil); err != nil {
+			return resultChanges{}, err
+		}
 	}
 	if !opened.stored {
 		out, held := l.unstored[task.ID]

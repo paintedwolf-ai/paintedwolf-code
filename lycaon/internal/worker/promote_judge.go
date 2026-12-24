@@ -41,10 +41,7 @@ func (s *MergeService) Judge(of promotionstate.OpenResults) promotionstate.Judge
 			if of.Files != promotionstate.SharedFiles {
 				return files, nil
 			}
-			kin := chat.kin(ctx, task.ID)
-			return slices.DeleteFunc(slices.Clone(files), func(file string) bool {
-				return !slices.ContainsFunc(s.overlapJobsForPath(ctx, chat, file, task.ID), func(id string) bool { return !slices.Contains(kin, id) })
-			}), nil
+			return s.sharedFiles(ctx, chat, files, task.ID, chat.kin(ctx, task.ID))
 		})
 		if err != nil {
 			return overlayplan.Judgement{}, err
@@ -70,6 +67,21 @@ func (s *MergeService) Judge(of promotionstate.OpenResults) promotionstate.Judge
 		}
 		return out, nil
 	}
+}
+
+// sharedFiles keeps the files that open results outside kin change too.
+func (s *MergeService) sharedFiles(ctx context.Context, chat ChatResults, files []string, jobID string, kin []string) ([]string, error) {
+	var shared []string
+	for _, file := range files {
+		ids, err := s.overlapJobsForPath(ctx, chat, file, jobID)
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(ids, func(id string) bool { return !slices.Contains(kin, id) }) {
+			shared = append(shared, file)
+		}
+	}
+	return shared, nil
 }
 
 // judgedResults is the chat's results for one answer that is not kept.
@@ -182,6 +194,12 @@ func awaitingPromotion(tasks []api.WorkerTask, shelved func(jobID string) bool) 
 	})
 }
 
+// readFiles is what reading the files of a result gave.
+type readFiles struct {
+	files []string
+	err   error
+}
+
 // openResults is the chat's results that have yet to land, with the files each
 // changes, read once however often they are compared.
 type openResults struct {
@@ -191,7 +209,7 @@ type openResults struct {
 	opened  map[string]openedCheckpoint
 	read    bool
 	tasks   []api.WorkerTask
-	files   map[string][]string
+	files   map[string]readFiles
 	// stacked holds the changes of results over those they build on.
 	stacked  map[string]checkpoint.Manifest
 	landings *landings
@@ -256,17 +274,17 @@ func (s *MergeService) openTasks(ctx context.Context, chat ChatResults) ([]api.W
 // openFiles lists the files an open result changes, sorted.
 func (s *MergeService) openFiles(ctx context.Context, chat ChatResults, task *api.WorkerTask) ([]string, error) {
 	if chat.open != nil {
-		if files, ok := chat.open.files[task.ID]; ok {
-			return files, nil
+		if held, ok := chat.open.files[task.ID]; ok {
+			return held.files, held.err
 		}
 	}
 	files, err := s.jobPromoteFiles(ctx, chat, task)
 	files = slices.Sorted(slices.Values(files))
-	if err == nil && chat.open != nil {
+	if chat.open != nil {
 		if chat.open.files == nil {
-			chat.open.files = map[string][]string{}
+			chat.open.files = map[string]readFiles{}
 		}
-		chat.open.files[task.ID] = files
+		chat.open.files[task.ID] = readFiles{files, err}
 	}
 	return files, err
 }

@@ -325,7 +325,9 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, chat ChatResul
 		primary.unread = primary.unread || !located
 		pc := convertCheckpointConflict(store, primary, conf, rel)
 		if svc != nil {
-			pc.OverlapJobIDs = svc.overlapJobsForPath(ctx, chat, rel, task.ID)
+			if pc.OverlapJobIDs, err = svc.overlapJobsForPath(ctx, chat, rel, task.ID); err != nil {
+				return PromoteAssessment{}, false, err
+			}
 			out.OverlapJobIDs = idset.UnionSorted(out.OverlapJobIDs, pc.OverlapJobIDs)
 		}
 		out.Conflicts = append(out.Conflicts, pc)
@@ -337,8 +339,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, chat ChatResul
 			out.CleanPaths = append(out.CleanPaths, rel)
 		}
 	}
-	enrichAssessmentPromoteOrders(ctx, svc, chat, task, &out)
-	return out, true, nil
+	return out, true, enrichAssessmentPromoteOrders(ctx, svc, chat, task, &out)
 }
 
 func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnapshot, conf checkpoint.PromotionConflict, rel string) PromoteConflict {

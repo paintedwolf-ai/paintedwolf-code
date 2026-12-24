@@ -106,11 +106,12 @@ func truncateMergeText(s string) string {
 	return runeclamp.CutBytes(s, max) + "\n" + runeclamp.Marker
 }
 
-func (s *MergeService) overlapJobsForPath(ctx context.Context, chat ChatResults, path string, skipJobID string) []string {
+// overlapJobsForPath names the other open results that change a file, as far as
+// their files can be read. unreadResults names the rest.
+func (s *MergeService) overlapJobsForPath(ctx context.Context, chat ChatResults, path string, skipJobID string) ([]string, error) {
 	tasks, err := s.openTasks(ctx, chat)
 	if err != nil {
-		slog.WarnContext(ctx, "list the results a file is shared with", "session_id", chat.SessionID, "error", err)
-		return nil
+		return nil, fmt.Errorf("list the results a file is shared with: %w", err)
 	}
 	path = filepath.ToSlash(strings.TrimSpace(path))
 	var ids []string
@@ -118,16 +119,30 @@ func (s *MergeService) overlapJobsForPath(ctx context.Context, chat ChatResults,
 		if task.ID == skipJobID {
 			continue
 		}
-		files, err := s.openFiles(ctx, chat, &task)
-		if err != nil {
-			slog.WarnContext(ctx, "read what another result changes", "job_id", task.ID, "error", err)
-			continue
+		if files, err := s.openFiles(ctx, chat, &task); err == nil {
+			if _, changes := slices.BinarySearch(files, path); changes {
+				ids = append(ids, task.ID)
+			}
 		}
-		if _, changes := slices.BinarySearch(files, path); changes {
+	}
+	return ids, nil
+}
+
+// unreadResults names the open results whose files cannot be read. Each may
+// change any file.
+func (s *MergeService) unreadResults(ctx context.Context, chat ChatResults) ([]string, error) {
+	tasks, err := s.openTasks(ctx, chat)
+	if err != nil {
+		return nil, fmt.Errorf("list the open results: %w", err)
+	}
+	var ids []string
+	for _, task := range tasks {
+		if _, err := s.openFiles(ctx, chat, &task); err != nil {
+			slog.WarnContext(ctx, "read what another result changes", "job_id", task.ID, "error", err)
 			ids = append(ids, task.ID)
 		}
 	}
-	return ids
+	return ids, nil
 }
 
 // jobPromoteFiles lists the files a job's result changes. Only a result still in
@@ -164,7 +179,9 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, chat ChatRes
 		seen[rel] = struct{}{}
 		var overlaps []string
 		if svc != nil {
-			overlaps = svc.overlapJobsForPath(ctx, chat, rel, task.ID)
+			if overlaps, err = svc.overlapJobsForPath(ctx, chat, rel, task.ID); err != nil {
+				return PromoteAssessment{}, err
+			}
 			out.OverlapJobIDs = idset.UnionSorted(out.OverlapJobIDs, overlaps)
 		}
 		conflict := func(c PromoteConflict) {
@@ -201,8 +218,7 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, chat ChatRes
 			out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Body: merge.Result.Body})
 		}
 	}
-	enrichAssessmentPromoteOrders(ctx, svc, chat, task, &out)
-	return out, nil
+	return out, enrichAssessmentPromoteOrders(ctx, svc, chat, task, &out)
 }
 
 // projectSnapshot is the project's file now.

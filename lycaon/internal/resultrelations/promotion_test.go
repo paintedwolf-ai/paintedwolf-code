@@ -656,6 +656,11 @@ func TestAnUnreadableResultIsNotAnEmptyOne(t *testing.T) {
 			t.Errorf("%+v says it is complete", row)
 		}
 	}
+	// What it changes is not known, so neither is whether the other must land first.
+	order := h.order(t)[read]
+	if text(order.OrderKind) != string(api.WorkerPromoteOrderSequential) || order.Promotable != 1 {
+		t.Errorf("beside an unreadable result, the other is ordered %+v", order)
+	}
 	if len(conflicts) != 2 {
 		t.Errorf("the results conflict on %+v", conflicts)
 	}

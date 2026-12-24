@@ -306,7 +306,7 @@ func TestAFileWithoutAnOrderShowsInTheOrderOfTheResult(t *testing.T) {
 		breaks:   map[string][]string{"first.txt": {"breaks"}},
 		order:    ResultOrder{Before: []string{"breaks"}},
 	}
-	rows, whole := trial.settle([]string{"first.txt", "open.txt"})
+	rows, whole := trial.settle([]string{"first.txt", "open.txt"}, nil)
 	if whole.Kind != api.WorkerPromoteOrderSequential || !slices.Equal(whole.Before, []string{"breaks"}) {
 		t.Errorf("the whole result is ordered %+v, and its files %+v", whole, rows)
 	}
