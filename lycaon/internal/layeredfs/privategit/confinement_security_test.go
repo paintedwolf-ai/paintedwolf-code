@@ -370,25 +370,25 @@ func TestCaptureCheckpointRefusalLeaksNoLeaseAndRetriesCleanly(t *testing.T) {
 	privGitDir := view.repos["."].privateGitDir
 	view.mu.Unlock()
 
-	cfgPath := filepath.Join(privGitDir, "config")
-	origCfg, err := os.ReadFile(cfgPath)
-	testutil.FailErr(t, "read orig config", err)
+	headPath := filepath.Join(privGitDir, "HEAD")
+	original, err := os.ReadFile(headPath)
+	testutil.FailErr(t, "read HEAD", err)
 
-	outside := filepath.Join(t.TempDir(), "secret.cfg")
-	testutil.FailErr(t, "write outside cfg", os.WriteFile(outside, []byte("[core]\n"), 0o600))
-	testutil.FailErr(t, "remove config", os.Remove(cfgPath))
-	testutil.FailErr(t, "symlink config", os.Symlink(outside, cfgPath))
+	outside := filepath.Join(t.TempDir(), "secret")
+	testutil.FailErr(t, "write outside file", os.WriteFile(outside, []byte("ref: refs/heads/main\n"), 0o600))
+	testutil.FailErr(t, "remove HEAD", os.Remove(headPath))
+	testutil.FailErr(t, "symlink HEAD", os.Symlink(outside, headPath))
 
 	leasesBefore := mgr.store.ActiveLeases()
 	if _, err := mgr.CaptureCheckpointGitState(ctx, viewID, "cp-1"); !errors.Is(err, ErrUnauthorizedGitTarget) {
-		t.Fatalf("CaptureCheckpointGitState symlink config err = %v, want ErrUnauthorizedGitTarget", err)
+		t.Fatalf("CaptureCheckpointGitState symlink HEAD err = %v, want ErrUnauthorizedGitTarget", err)
 	}
 	if got := mgr.store.ActiveLeases(); got != leasesBefore {
 		t.Fatalf("active leases after refused checkpoint = %d, want %d (leaked lease)", got, leasesBefore)
 	}
 
-	testutil.FailErr(t, "remove symlink config", os.Remove(cfgPath))
-	testutil.FailErr(t, "restore config", os.WriteFile(cfgPath, origCfg, 0o644))
+	testutil.FailErr(t, "remove symlink HEAD", os.Remove(headPath))
+	testutil.FailErr(t, "restore HEAD", os.WriteFile(headPath, original, 0o644))
 
 	cp, err := mgr.CaptureCheckpointGitState(ctx, viewID, "cp-1")
 	testutil.FailErr(t, "retry CaptureCheckpointGitState", err)
