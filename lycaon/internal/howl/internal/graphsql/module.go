@@ -131,8 +131,8 @@ func (m *Module) Load(ctx context.Context, alias string, names []string, scope e
 	questions, direct := root.source.(relation.QuestionSource)
 	var asked relation.Question
 	if direct && len(names) == 1 && alias == "main" {
-		asked = relation.Question{Path: scope.Path, Prefix: scope.Prefix, Callee: scope.Callee}
-		key = strings.Join([]string{key, scope.Path, scope.Prefix, scope.Callee}, "\x00")
+		asked = relation.Question{Path: scope.Path, Prefix: scope.Prefix, Callee: scope.Callee, Name: scope.Name, Qualified: scope.Qualified, Module: scope.Module}
+		key = fmt.Sprintf("%s\x00%q", key, asked)
 	}
 	if root.cache.names == key && root.cache.scans != nil {
 		for name, scan := range root.cache.scans {

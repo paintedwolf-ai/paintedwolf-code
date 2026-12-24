@@ -350,7 +350,7 @@ func (file *storedFile) deferred(ref *filefacts.Reference) deferredRef {
 }
 
 // cover states what is known of a file as a whole and lists its declarations.
-func (s *Stored) cover(a *analysis, file *storedFile) {
+func (s *Stored) cover(a *analysis, file *storedFile, q *storedQuestion) {
 	if file.problem != "" {
 		a.omit(file.File, file.problem)
 		return
@@ -369,20 +369,23 @@ func (s *Stored) cover(a *analysis, file *storedFile) {
 	}
 	a.unread(file.File, gaps)
 	unscoped := !file.head.HasText || file.head.Broken || len(gaps) > 0 || !a.scoped(file.Lang, file.head.DirectProof, file.head.DirectImports)
-	if unscoped && !a.request["definitions"] {
+	listed := a.request["definitions"] && (q.declares == nil || q.declares[file.Path])
+	if unscoped && !listed {
 		return
 	}
 	read := s.facts.Module
-	if a.request["definitions"] {
+	if listed {
 		read = s.facts.Decls
 	}
 	decls := s.decls(read(file.id))
 	if len(decls) == 0 {
 		return
 	}
-	if a.request["definitions"] {
+	if listed {
 		for _, dec := range decls {
-			a.definition(dec.id, dec.name, dec.qualified, dec.kind, file.File, dec.node)
+			if q.defines(dec) {
+				a.definition(dec.id, dec.name, dec.qualified, dec.kind, file.File, dec.node)
+			}
 		}
 	}
 	if !unscoped {
@@ -506,7 +509,7 @@ func (s *Stored) bind(a *analysis, file *storedFile, stored filefacts.Reference)
 	return found
 }
 
-func (s *Stored) imports(a *analysis, file *storedFile) {
+func (s *Stored) imports(a *analysis, file *storedFile, q *storedQuestion) {
 	if file.problem != "" {
 		return
 	}
@@ -524,7 +527,11 @@ func (s *Stored) imports(a *analysis, file *storedFile) {
 			gap(imp.Problem)
 			continue
 		}
+		s.asks = q.imports(imp)
 		module, target, reason := s.importTarget(file, imp)
+		if q.Module != "" && module != q.Module {
+			continue
+		}
 		resolution := "resolved"
 		switch reason {
 		case "":

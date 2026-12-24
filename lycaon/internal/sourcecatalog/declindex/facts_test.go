@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
@@ -108,5 +109,73 @@ func TestUnsavedTextIsNoMoreCertainThanSavedText(t *testing.T) {
 	}
 	if saved := states(nil); len(saved) != len(texts) || !maps.Equal(saved, unsaved) {
 		t.Errorf("unsaved text is %v, saved text %v", unsaved, saved)
+	}
+}
+
+// With too many files to read first, a question gets the files that it asks for
+// in their current state, and the rest stay out of its facts until they are read.
+func TestAQuestionIsGivenTheFilesThatItAsksFor(t *testing.T) {
+	mgr, dir := newTestManager(t), t.TempDir()
+	texts := map[string]string{"a.go": "one", "b.go": "two", "c.go": "three", "d.go": "broken", "large.go": strings.Repeat(" ", int(MaxFileBytes)+1)}
+	write := func(state string) {
+		for path, text := range texts {
+			testutil.FailErr(t, "write "+path, os.WriteFile(filepath.Join(dir, path), []byte(text+state), 0o644))
+		}
+	}
+	q := Query{ProjectID: "p", RootID: "r", RootPath: dir, Extractor: factExtractor{"1"}}
+	for _, state := range []string{"", " again"} {
+		write(state)
+		var partial []bool
+		for path, text := range texts {
+			if path == "large.go" {
+				continue
+			}
+			asked := false
+			_, err := mgr.ReadFacts(t.Context(), "p|r", q, FactQuery{MaxUnread: 1}, func(s FactSnapshot) error {
+				if len(s.Files) != len(texts) {
+					t.Errorf("%d of %d files are listed", len(s.Files), len(texts))
+				}
+				heads, err := s.Reader.Heads()
+				testutil.FailErr(t, "list", err)
+				partial = append(partial, s.Partial)
+				if !asked && s.Reader.Unread.Left() > 0 {
+					asked = true
+					s.Reader.Unread.Search("", text, s.Reader.Unread.Paths())
+					return filefacts.ErrUnread
+				}
+				if s.Reader.Unread.Has(path) {
+					t.Errorf("%s is unread after a search for %q", path, text)
+				}
+				for _, h := range heads {
+					if h.Path == "large.go" {
+						continue
+					}
+					decls, err := s.Reader.Decls(h.ID)
+					testutil.FailErr(t, "read", err)
+					if !s.Reader.Unread.Has(h.Path) && (len(decls) != 1 || decls[0].Name != texts[h.Path]+state) {
+						t.Errorf("%s has the facts %+v in state %q", h.Path, decls, state)
+					}
+				}
+				return nil
+			})
+			testutil.FailErr(t, "ask", err)
+		}
+		_, err := mgr.ReadFacts(t.Context(), "p|r", q, FactQuery{}, func(s FactSnapshot) error {
+			if slices.Contains(partial, !s.Partial) {
+				t.Errorf("unread files change whether the listing is partial: %t, then %t", partial, s.Partial)
+			}
+			return nil
+		})
+		testutil.FailErr(t, "read the rest", err)
+		again, err := mgr.ReadFacts(t.Context(), "p|r", q, FactQuery{MaxUnread: 1}, func(s FactSnapshot) error {
+			if left := s.Reader.Unread.Paths(); len(left) > 0 {
+				t.Errorf("%q are unread after all were read", left)
+			}
+			return nil
+		})
+		testutil.FailErr(t, "ask again", err)
+		if again.FilesScanned != 0 {
+			t.Errorf("%d files are read twice", again.FilesScanned)
+		}
 	}
 }

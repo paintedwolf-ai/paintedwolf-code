@@ -294,6 +294,32 @@ func TestAnswersWithoutGapsMissNothing(t *testing.T) {
 	}
 }
 
+// selections are the questions that a column of a table can ask by value.
+var selections = []struct {
+	table, column string
+	ask           func(value string) relation.Question
+}{
+	{"definitions", "name", func(v string) relation.Question { return relation.Question{Name: v} }},
+	{"definitions", "qualified_name", func(v string) relation.Question { return relation.Question{Qualified: v} }},
+	{"imports", "module", func(v string) relation.Question { return relation.Question{Module: v} }},
+	{"calls", "callee", func(v string) relation.Question { return relation.Question{Callee: v} }},
+}
+
+// eachSelection gives every value of those columns with the rows that have it.
+func eachSelection(t *testing.T, whole *graph.Stored, visit func(table string, q relation.Question, rows [][]any)) {
+	t.Helper()
+	for _, sel := range selections {
+		at := schemaCols(t, sel.table)[sel.column]
+		rows := map[string][][]any{}
+		for _, row := range answer(t, whole, relation.Question{}, sel.table)[sel.table] {
+			rows[row[at].(string)] = append(rows[row[at].(string)], row)
+		}
+		for value, found := range rows {
+			visit(sel.table, sel.ask(value), found)
+		}
+	}
+}
+
 // putFacts replaces what the store holds of a file.
 func putFacts(t *testing.T, tx *sql.Tx, path, text string) {
 	t.Helper()
@@ -306,6 +332,7 @@ func putFacts(t *testing.T, tx *sql.Tx, path, text string) {
 
 // answerReading answers from a store whose rows are all out of date, and reads
 // only the files that the question asks for. It also gives those left unread.
+// The rows are nil when the question needs every file.
 func answerReading(t *testing.T, tx *sql.Tx, files workspace, q relation.Question, tables ...string) (map[string][][]any, []string) {
 	t.Helper()
 	paths := slices.Sorted(maps.Keys(files))
@@ -331,6 +358,9 @@ func answerReading(t *testing.T, tx *sql.Tx, files workspace, q relation.Questio
 		if err == nil {
 			return all, unread.Paths()
 		}
+		if filling := (*relation.Filling)(nil); errors.As(err, &filling) {
+			return nil, unread.Paths()
+		}
 		if !errors.Is(err, filefacts.ErrUnread) {
 			t.Fatalf("answer %v with %q unread: %v", q, unread.Paths(), err)
 		}
@@ -348,11 +378,11 @@ func answerReading(t *testing.T, tx *sql.Tx, files workspace, q relation.Questio
 }
 
 // A question about a path has the whole answer before the rest of the project
-// is read. One about a function has every call that is proven, and names each
-// file that it did not need as a gap.
+// is read. One by name has each row that the whole table has with it, and names
+// every file that it did not need as a gap.
 func TestQuestionsReadWhatTheyNeed(t *testing.T) {
 	t.Parallel()
-	defs, gaps := schemaCols(t, "definitions"), schemaCols(t, "diagnostics")
+	gaps := schemaCols(t, "diagnostics")
 	lines := func(rows [][]any) []string {
 		out := make([]string, len(rows))
 		for i, row := range rows {
@@ -379,23 +409,29 @@ func TestQuestionsReadWhatTheyNeed(t *testing.T) {
 				}
 			}
 		}
-		names := map[string]bool{}
-		for _, row := range answer(t, whole, relation.Question{}, "definitions")["definitions"] {
-			names[reqString(t, row, defs, "qualified_name")] = true
-		}
-		for name := range names {
-			q := relation.Question{Callee: name}
-			got, unread := answerReading(t, tx, files, q, "calls")
+		eachSelection(t, whole, func(table string, q relation.Question, rows [][]any) {
+			if a, b := lines(rows), lines(answer(t, whole, q, table)[table]); !slices.Equal(a, b) {
+				t.Errorf("%s of %+v:\n%s\nwant\n%s", table, q, strings.Join(b, "\n"), strings.Join(a, "\n"))
+			}
+			got, unread := answerReading(t, tx, files, q, table)
+			if got == nil {
+				for path, text := range files {
+					if strings.Contains(text, q.Name) {
+						t.Errorf("%s of %+v waits for every file, but %s says the name", table, q, path)
+					}
+				}
+				return
+			}
 			spared.Add(int64(len(unread)))
-			if a, b := lines(answer(t, whole, q, "calls")["calls"]), lines(got["calls"]); !slices.Equal(a, b) {
-				t.Errorf("calls to %s with %q unread:\n%s\nwant\n%s", name, unread, strings.Join(b, "\n"), strings.Join(a, "\n"))
+			if a, b := lines(rows), lines(got[table]); !slices.Equal(a, b) {
+				t.Errorf("%s of %+v with %q unread:\n%s\nwant\n%s", table, q, unread, strings.Join(b, "\n"), strings.Join(a, "\n"))
 			}
 			for _, path := range unread {
-				if !slices.ContainsFunc(got["diagnostics"], func(d []any) bool { return d[gaps["path"]] == path && d[gaps["relation"]] == "calls" }) {
-					t.Errorf("calls to %s do not say that %s is unread", name, path)
+				if !slices.ContainsFunc(got["diagnostics"], func(d []any) bool { return d[gaps["path"]] == path && d[gaps["relation"]] == table }) {
+					t.Errorf("%s of %+v do not say that %s is unread", table, q, path)
 				}
 			}
-		}
+		})
 	}
 	for name, files := range callProjects() {
 		t.Run(name, func(t *testing.T) {

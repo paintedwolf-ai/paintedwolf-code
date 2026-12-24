@@ -14,7 +14,7 @@ import (
 )
 
 // Prefix holds what path LIKE 'prefix%' has before its only %.
-type Scope struct{ Path, Prefix, CallerID, CalleeID, Callee string }
+type Scope struct{ Path, Prefix, CallerID, CalleeID, Callee, Name, Qualified, Module string }
 
 // Recognize requires a complete simple query, never a text fragment inside
 // a view, join, subquery or compound. Bindings are trusted literal values.
@@ -173,6 +173,12 @@ func conditions(p *admit.Plan, bindings map[string]any, rest []string, alias str
 			field = &scope.CalleeID
 		case "callee":
 			field = &scope.Callee
+		case "name":
+			field = &scope.Name
+		case "qualified_name":
+			field = &scope.Qualified
+		case "module":
+			field = &scope.Module
 		default:
 			return Scope{}
 		}

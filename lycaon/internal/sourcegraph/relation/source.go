@@ -139,8 +139,9 @@ type CalleeSource interface {
 }
 
 // Question is the part of a relation that a statement can use. Path is a whole
-// path, Prefix the start of one and Callee a qualified name.
-type Question struct{ Path, Prefix, Callee string }
+// path, Prefix the start of one and Callee a qualified name. Name and Qualified
+// select definitions, and Module imports.
+type Question struct{ Path, Prefix, Callee, Name, Qualified, Module string }
 
 // QuestionSource answers a question without the rows it leaves out. Coverage
 // and diagnostics then speak of the question alone. Its second result is false

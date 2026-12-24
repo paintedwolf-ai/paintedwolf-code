@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"cmp"
 	"maps"
 	"path"
 	"slices"
@@ -23,6 +24,8 @@ type storedQuestion struct {
 	sites bool
 	// targets are the positions of the asked declaration in each file that has it.
 	targets map[int64][]int
+	// declares are the files with a definition that is asked for, or nil for all.
+	declares map[string]bool
 	// names are what the asked declaration can be called while files are unread.
 	names map[string]bool
 }
@@ -31,6 +34,27 @@ func (q *storedQuestion) named() bool { return q.Callee != "" }
 
 // takes reports whether calls of a declaration belong to the answer.
 func (q *storedQuestion) takes(callee decl) bool { return !q.named() || callee.qualified == q.Callee }
+
+// defines reports whether a definition belongs to the answer.
+func (q *storedQuestion) defines(dec decl) bool {
+	return (q.Name == "" || dec.name == q.Name) && (q.Qualified == "" || dec.qualified == q.Qualified)
+}
+
+// imports reports whether an import can be of the asked module.
+func (q *storedQuestion) imports(imp filefacts.Import) bool {
+	last := lastSegment(q.Module)
+	return q.Module == "" || lastSegment(imp.Module.Name) == last || imp.Name == last
+}
+
+// word is what a file has to say to matter to a question by name. A name that
+// the graph made up is in no text, but the one around it can be.
+func (q *storedQuestion) word() string {
+	name := cmp.Or(q.Callee, q.Name, q.Qualified, q.Module)
+	for strings.HasPrefix(lastSegment(name), anonymousName) {
+		name = strings.TrimSuffix(strings.TrimSuffix(name, lastSegment(name)), ".")
+	}
+	return lastSegment(name)
+}
 
 // asks reports whether a reference can mean the asked declaration, so that
 // files which decide it have to be read.
@@ -52,7 +76,7 @@ func (s *Stored) need(q *storedQuestion, tables []string) error {
 				unread.Read(file.Path)
 			}
 		}
-	} else if !q.named() {
+	} else if q.word() == "" {
 		return &relation.Filling{Read: unread.Total - unread.Left(), Total: unread.Total}
 	} else if err := s.search(q); err != nil {
 		return err
@@ -77,7 +101,12 @@ func (s *Stored) search(q *storedQuestion) error {
 			s.facts.Unread.Search("", name, paths)
 		}
 	}
-	for names := []string{lastSegment(q.Callee)}; len(names) > 0; names = names[1:] {
+	for _, file := range q.files {
+		if name := qualify(file.File, file.module, 0, ""); file.unread && (name == q.Name || name == q.Qualified) {
+			s.facts.Unread.Read(file.Path)
+		}
+	}
+	for names := []string{q.word()}; len(names) > 0; names = names[1:] {
 		name := names[0]
 		if q.names[strings.ToLower(name)] {
 			continue
@@ -114,23 +143,42 @@ func (s *Stored) question(asked relation.Question, tables []string) (*storedQues
 		// Every open call is a row of the answer, whatever it says.
 		q.Callee = ""
 	}
-	if !q.named() {
-		return q, nil
+	if q.named() {
+		q.targets = map[int64][]int{}
+		s.qualified(q.Callee, func(p filefacts.Placed, _ decl) { q.targets[p.File] = append(q.targets[p.File], p.Slot) })
 	}
-	q.targets = map[int64][]int{}
-	// A file calls the declaration by some last part of its whole name.
-	for own, dotted := q.Callee, true; dotted; _, own, dotted = strings.Cut(own, ".") {
-		placed, err := s.facts.Qualified(own)
-		if err != nil {
-			return nil, err
+	if name := cmp.Or(q.Qualified, q.Name); name != "" {
+		q.declares = map[string]bool{}
+		for _, file := range q.files {
+			if qualify(file.File, file.module, 0, "") == name {
+				q.declares[file.Path] = true
+			}
 		}
-		for i, p := range placed {
-			if dec := s.decls(placed[i:i+1], nil); len(dec) > 0 && dec[0].qualified == q.Callee {
-				q.targets[p.File] = append(q.targets[p.File], p.Slot)
+		if q.Qualified != "" {
+			s.qualified(name, func(_ filefacts.Placed, dec decl) { q.declares[dec.file] = true })
+		} else {
+			for _, dec := range s.decls(s.facts.Named(name)) {
+				q.declares[dec.file] = true
 			}
 		}
 	}
 	return q, s.err
+}
+
+// qualified visits the declarations with this whole name. Their files know
+// them by some last part of it.
+func (s *Stored) qualified(name string, visit func(filefacts.Placed, decl)) {
+	for own, dotted := name, true; dotted; _, own, dotted = strings.Cut(own, ".") {
+		placed, err := s.facts.Qualified(own)
+		if err != nil {
+			s.fail(err)
+		}
+		for i, p := range placed {
+			if dec := s.decls(placed[i:i+1], nil); len(dec) > 0 && dec[0].qualified == name {
+				visit(p, dec[0])
+			}
+		}
+	}
 }
 
 // openCalls counts calls that nothing is proven for. One row stands for all of
@@ -185,9 +233,9 @@ func (s *Stored) Answer(asked relation.Question, tables []string, visit func(map
 	a.omissions = slices.Clone(s.omitted)
 	for _, file := range q.files {
 		s.asks = true
-		s.cover(a, file)
+		s.cover(a, file, q)
 		if want["imports"] {
-			s.imports(a, file)
+			s.imports(a, file, q)
 		}
 		if want.calls() {
 			s.calls(a, file, q)

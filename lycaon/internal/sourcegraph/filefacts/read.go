@@ -257,6 +257,11 @@ func (r *Reader) Qualified(name string) ([]Placed, error) {
 	return r.placed(declSelect+" WHERE d.qualified="+nameID+" AND d.idx<>0 ORDER BY d.file, d.slot", name)
 }
 
+// Named are the declarations called name in any scope.
+func (r *Reader) Named(name string) ([]Placed, error) {
+	return r.placed(declSelect+" WHERE d.name="+nameID+" AND d.idx<>0 ORDER BY d.file, d.slot", name)
+}
+
 // Members are the declarations called name directly in a scope of a file.
 func (r *Reader) Members(file int64, scope int, name string) ([]Placed, error) {
 	return r.placed(declSelect+" WHERE d.name="+nameID+" AND d.file=? AND d.scope=? AND d.idx<>0 ORDER BY d.slot", name, file, scope)

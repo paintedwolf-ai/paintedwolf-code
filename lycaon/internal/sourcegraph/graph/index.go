@@ -278,7 +278,7 @@ func (d *document) identify(i int, tag Declaration) bool {
 		name = d.unit.name(j)
 	}
 	if name == "" && kind == "function" {
-		name = "<anonymous@" + strconv.Itoa(v.Start) + ">"
+		name = anonymousName + strconv.Itoa(v.Start) + ">"
 	}
 	if name == "" {
 		return false
