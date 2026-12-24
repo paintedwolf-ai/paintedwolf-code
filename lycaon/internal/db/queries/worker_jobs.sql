@@ -202,6 +202,22 @@ WHERE worker_attempts.worker_job_id = sqlc.arg(worker_job_id)
   AND worker_attempts.claim_token = sqlc.arg(claim_token)
 ON CONFLICT(worker_job_id) DO NOTHING;
 
+-- The assignment and its attempt own settlement. Round cards are optional
+-- projections and may not exist when delivery is lost.
+-- name: GetWorkerAttemptResultID :one
+SELECT worker_results.id
+FROM worker_results
+JOIN worker_attempts ON worker_attempts.id = worker_results.worker_attempt_id
+  AND worker_attempts.worker_job_id = worker_results.worker_job_id
+WHERE worker_results.worker_job_id = sqlc.arg(worker_job_id)
+  AND worker_results.status = sqlc.arg(result_status)
+  AND worker_attempts.attempt = sqlc.arg(attempt)
+  AND worker_attempts.status = sqlc.arg(attempt_status)
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_result_dispositions
+    WHERE worker_result_dispositions.result_id = worker_results.id
+      AND worker_result_dispositions.change_state = sqlc.arg(rejected_state));
+
 -- Terminal transitions use status and claim predicates.
 
 -- name: CompleteWorkerJob :execrows

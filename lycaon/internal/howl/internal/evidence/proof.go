@@ -3,9 +3,13 @@
 package evidence
 
 import (
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -186,6 +190,47 @@ func conditions(p *admit.Plan, bindings map[string]any, rest []string, alias str
 	}
 }
 
+// positions locates the evidence columns read here in a snapshot's rows.
+type positions struct {
+	siteID, siteCaller, sitePath, siteReason, siteBounded int
+	candidateSite, candidateID                            int
+	gapReason, gapRelation, gapPath, gapEntity            int
+	definitionID, definitionName                          int
+	coveragePath, coverageRelation, coverageComplete      int
+}
+
+var columns = sync.OnceValue(func() positions {
+	objects, err := schema.Objects()
+	if err != nil {
+		panic("evidence columns: " + err.Error())
+	}
+	at := func(table, column string) int {
+		i := slices.IndexFunc(objects, func(o schema.Object) bool { return o.Name == table })
+		if i < 0 || objects[i].Position(column) < 0 {
+			panic("evidence columns: undeclared " + table + "." + column)
+		}
+		return objects[i].Position(column)
+	}
+	return positions{
+		siteID:           at("unresolved_calls", "site_id"),
+		siteCaller:       at("unresolved_calls", "caller_id"),
+		sitePath:         at("unresolved_calls", "path"),
+		siteReason:       at("unresolved_calls", "reason"),
+		siteBounded:      at("unresolved_calls", "bounded"),
+		candidateSite:    at("call_candidates", "site_id"),
+		candidateID:      at("call_candidates", "candidate_id"),
+		gapReason:        at("diagnostics", "reason"),
+		gapRelation:      at("diagnostics", "relation"),
+		gapPath:          at("diagnostics", "path"),
+		gapEntity:        at("diagnostics", "entity_id"),
+		definitionID:     at("definitions", "id"),
+		definitionName:   at("definitions", "qualified_name"),
+		coveragePath:     at("coverage", "path"),
+		coverageRelation: at("coverage", "relation"),
+		coverageComplete: at("coverage", "complete"),
+	}
+})
+
 type gaps struct {
 	sites       map[string][]any
 	candidates  map[string][]string
@@ -194,17 +239,18 @@ type gaps struct {
 }
 
 func index(s relation.Snapshot, scope Scope) gaps {
+	at := columns()
 	g := gaps{map[string][]any{}, map[string][]string{}, map[string]bool{}, map[string][][]any{}}
 	for _, r := range s.Tables["unresolved_calls"] {
-		g.sites[r[0].(string)] = r
+		g.sites[r[at.siteID].(string)] = r
 	}
 	for _, r := range s.Tables["call_candidates"] {
-		id := r[0].(string)
-		g.candidates[id] = append(g.candidates[id], r[1].(string))
+		id := r[at.candidateSite].(string)
+		g.candidates[id] = append(g.candidates[id], r[at.candidateID].(string))
 	}
 	for _, r := range s.Tables["diagnostics"] {
-		if r[2] == "calls" {
-			path, _ := r[4].(string)
+		if r[at.gapRelation] == "calls" {
+			path, _ := r[at.gapPath].(string)
 			g.diagnostics[path] = append(g.diagnostics[path], r)
 		}
 	}
@@ -212,8 +258,8 @@ func index(s relation.Snapshot, scope Scope) gaps {
 		g.targets[scope.CalleeID] = true
 	} else if scope.Callee != "" && complete(s, "definitions") {
 		for _, r := range s.Tables["definitions"] {
-			if r[2] == scope.Callee {
-				g.targets[r[0].(string)] = true
+			if r[at.definitionName] == scope.Callee {
+				g.targets[r[at.definitionID].(string)] = true
 			}
 		}
 	}
@@ -221,11 +267,12 @@ func index(s relation.Snapshot, scope Scope) gaps {
 }
 
 func complete(s relation.Snapshot, name string) bool {
+	at := columns()
 	found := false
 	for _, r := range s.Tables["coverage"] {
-		if r[1] == name {
+		if r[at.coverageRelation] == name {
 			found = true
-			if r[2] != int64(1) {
+			if r[at.coverageComplete] != int64(1) {
 				return false
 			}
 		}
@@ -240,24 +287,25 @@ func (g gaps) relevant(path string, scope Scope, cols map[string]bool) string {
 	if len(g.diagnostics[path]) == 0 {
 		return "missing call evidence"
 	}
+	at := columns()
 	for _, d := range g.diagnostics[path] {
-		if d[0] == "unknown_result_use" && !cols["returned"] && !cols["result_use"] {
+		if d[at.gapReason] == "unknown_result_use" && !cols["returned"] && !cols["result_use"] {
 			continue
 		}
-		id, _ := d[7].(string)
-		site := g.sites[id]
-		if len(site) < 8 || site[3] != path {
-			return d[0].(string)
+		id, _ := d[at.gapEntity].(string)
+		site, ok := g.sites[id]
+		if !ok || site[at.sitePath] != path {
+			return d[at.gapReason].(string)
 		}
-		if scope.CallerID != "" && site[1] != nil && site[1] != scope.CallerID {
+		if scope.CallerID != "" && site[at.siteCaller] != nil && site[at.siteCaller] != scope.CallerID {
 			continue
 		}
-		if site[7] != int64(1) || len(g.targets) == 0 || (len(g.candidates[id]) == 0 && site[6] != "proven_empty") || len(g.candidates[id]) > 64 {
-			return d[0].(string)
+		if site[at.siteBounded] != int64(1) || len(g.targets) == 0 || len(g.candidates[id]) == 0 || len(g.candidates[id]) > graph.MaxCandidates {
+			return d[at.gapReason].(string)
 		}
 		for _, target := range g.candidates[id] {
 			if g.targets[target] {
-				return d[0].(string)
+				return d[at.gapReason].(string)
 			}
 		}
 	}
@@ -276,14 +324,15 @@ func Reason(s relation.Snapshot, name string, cols map[string]bool, scope Scope)
 		}
 		return "incomplete inventory"
 	}
+	at := columns()
 	found := false
 	var g *gaps
 	for _, r := range s.Tables["coverage"] {
-		if r[1] != name {
+		if r[at.coverageRelation] != name {
 			continue
 		}
 		found = true
-		if r[2] == int64(1) {
+		if r[at.coverageComplete] == int64(1) {
 			continue
 		}
 		if name != "calls" {
@@ -293,7 +342,7 @@ func Reason(s relation.Snapshot, name string, cols map[string]bool, scope Scope)
 			indexed := index(s, scope)
 			g = &indexed
 		}
-		if reason := g.relevant(r[0].(string), scope, cols); reason != "" {
+		if reason := g.relevant(r[at.coveragePath].(string), scope, cols); reason != "" {
 			return reason
 		}
 	}
@@ -307,6 +356,7 @@ func Reason(s relation.Snapshot, name string, cols map[string]bool, scope Scope)
 // no unique callee was proven. Each such site has a resolution diagnostic.
 // A compact projection records the sites without their identities.
 func Unresolved(s relation.Snapshot, scope Scope) int64 {
+	at := columns()
 	g := index(s, scope)
 	var n int64
 	for path, rows := range g.diagnostics {
@@ -314,13 +364,13 @@ func Unresolved(s relation.Snapshot, scope Scope) int64 {
 			continue
 		}
 		for _, d := range rows {
-			if d[0] == "unbounded_dispatch" {
+			if d[at.gapReason] == "unbounded_dispatch" {
 				n++
 				continue
 			}
-			id, _ := d[7].(string)
+			id, _ := d[at.gapEntity].(string)
 			site, ok := g.sites[id]
-			if !ok || d[0] != site[6] || scope.CallerID != "" && site[1] != nil && site[1] != scope.CallerID {
+			if !ok || d[at.gapReason] != site[at.siteReason] || scope.CallerID != "" && site[at.siteCaller] != nil && site[at.siteCaller] != scope.CallerID {
 				continue
 			}
 			n++
@@ -332,10 +382,11 @@ func Unresolved(s relation.Snapshot, scope Scope) int64 {
 // LimitedFiles counts the files in scope left out at the resource limit.
 // A snapshot loaded for a path or prefix holds only files in that scope.
 func LimitedFiles(s relation.Snapshot, scope Scope) int64 {
+	at := columns()
 	seen := map[string]bool{}
 	for _, r := range s.Tables["diagnostics"] {
-		path, _ := r[4].(string)
-		if r[0] != "resource_limit" || path == "" || scope.Path != "" && path != scope.Path {
+		path, _ := r[at.gapPath].(string)
+		if r[at.gapReason] != "resource_limit" || path == "" || scope.Path != "" && path != scope.Path {
 			continue
 		}
 		seen[path] = true

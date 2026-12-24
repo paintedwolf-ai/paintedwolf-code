@@ -23,6 +23,13 @@ func pathVisible(pathAllowed func(string, Scope) bool, rel string, scope Scope) 
 	return pathAllowed(rel, scope)
 }
 
+func discoveryReason(err error) IncompleteReason {
+	if errors.Is(err, os.ErrPermission) {
+		return ReasonPermissionDenied
+	}
+	return ReasonDiscoveryError
+}
+
 // discoverFilesFromRoot walks the held os.Root within the caller's admitted
 // scope, ancestor, and file filters, skipping denied directories and files
 // before Lstat/Open while preserving admitted directory/stat/permission errors
@@ -38,7 +45,7 @@ func discoverFilesFromRoot(
 	pathAllowed func(string, Scope) bool,
 	stampOf func(os.FileInfo) FileStamp,
 	skipRegularLstat bool,
-) ([]DiscoveredFile, []DeclarationFileError, bool, []string, bool, error) {
+) ([]DiscoveredFile, []DeclarationFileError, bool, []IncompleteReason, bool, error) {
 	startRel := "."
 	if subtree != "" && subtree != "." {
 		startRel = subtree
@@ -52,11 +59,7 @@ func discoverFilesFromRoot(
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil, false, nil, false, nil
 		}
-		reason := "discovery_error"
-		if errors.Is(err, os.ErrPermission) {
-			reason = "permission_denied"
-		}
-		return nil, []DeclarationFileError{{Path: startRel, Error: err.Error()}}, true, []string{reason}, false, nil
+		return nil, []DeclarationFileError{{Path: startRel, Error: err.Error()}}, true, []IncompleteReason{discoveryReason(err)}, false, nil
 	}
 	if !info.IsDir() {
 		if info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
@@ -82,7 +85,7 @@ func discoverFilesFromRoot(
 		out             []DiscoveredFile
 		discErrors      []DeclarationFileError
 		incomplete      bool
-		reasons         []string
+		reasons         []IncompleteReason
 		skippedByAdmits bool
 		stack           = []string{startRel}
 		boundaryCache   = make(map[string]bool)
@@ -97,11 +100,7 @@ func discoverFilesFromRoot(
 		dirFile, openErr := osRoot.Open(filepath.FromSlash(dirRel))
 		if openErr != nil {
 			incomplete = true
-			reason := "discovery_error"
-			if errors.Is(openErr, os.ErrPermission) {
-				reason = "permission_denied"
-			}
-			reasons = appendUniqueReason(reasons, reason)
+			reasons = appendUniqueReason(reasons, discoveryReason(openErr))
 			discErrors = append(discErrors, DeclarationFileError{Path: dirRel, Error: openErr.Error()})
 			continue
 		}
@@ -109,11 +108,7 @@ func discoverFilesFromRoot(
 		_ = dirFile.Close()
 		if readErr != nil {
 			incomplete = true
-			reason := "discovery_error"
-			if errors.Is(readErr, os.ErrPermission) {
-				reason = "permission_denied"
-			}
-			reasons = appendUniqueReason(reasons, reason)
+			reasons = appendUniqueReason(reasons, discoveryReason(readErr))
 			discErrors = append(discErrors, DeclarationFileError{Path: dirRel, Error: readErr.Error()})
 			continue
 		}
@@ -160,11 +155,7 @@ func discoverFilesFromRoot(
 					continue
 				}
 				incomplete = true
-				reason := "discovery_error"
-				if errors.Is(infoErr, os.ErrPermission) {
-					reason = "permission_denied"
-				}
-				reasons = appendUniqueReason(reasons, reason)
+				reasons = appendUniqueReason(reasons, discoveryReason(infoErr))
 				discErrors = append(discErrors, DeclarationFileError{Path: childRel, Error: infoErr.Error()})
 				continue
 			}

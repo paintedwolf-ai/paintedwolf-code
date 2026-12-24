@@ -13,11 +13,12 @@ import (
 )
 
 // DatabaseWorkers resolves the assignment from the durable queue. Missing or
-// superseded child bindings must never fall back to a coordinator scope.
+// superseded child bindings must never fall back to a coordinator scope: they
+// have an empty id. An error means that the assignment was not read.
 type DatabaseWorkers interface {
 	// The last argument names a settled job to review; empty selects the
 	// child's current job.
-	DatabaseAssignment(ctx context.Context, project, parent, child, settled string) (string, int64, api.WorkerStatus, bool)
+	DatabaseAssignment(ctx context.Context, project, parent, child, settled string) (id string, attempt int64, status api.WorkerStatus, err error)
 }
 
 func (m *Service) BindDatabaseWorkers(workers DatabaseWorkers) {
@@ -42,41 +43,47 @@ func (a databaseAssignment) settledJob() string {
 	return ""
 }
 
-func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session, settled string) (databaseAssignment, bool) {
+func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session, settled string) (databaseAssignment, bool, error) {
 	resolver, ok := m.store.(interface {
 		ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error)
 	})
 	if !ok {
-		return databaseAssignment{}, false
+		return databaseAssignment{}, false, nil
 	}
 	root, err := resolver.ResolveEffectiveMode(ctx, sess.ID)
 	if err != nil {
-		return databaseAssignment{}, false
+		return databaseAssignment{}, false, err
 	}
 	mode, err := root.WithModeIntent(nil)
-	if err != nil || sess.Mode != mode || (sess.RootSessionID != "" && sess.RootSessionID != root.RootSessionID) {
-		return databaseAssignment{}, false
+	if err != nil {
+		return databaseAssignment{}, false, err
+	}
+	if sess.Mode != mode || (sess.RootSessionID != "" && sess.RootSessionID != root.RootSessionID) {
+		return databaseAssignment{}, false, nil
 	}
 	assignment := databaseAssignment{owner: root.RootSessionID, mode: mode}
 	if !sess.IsWorkerChild() {
-		return assignment, root.RootSessionID == sess.ID
+		return assignment, root.RootSessionID == sess.ID, nil
 	}
 	if m.databaseViews.workers == nil {
-		return databaseAssignment{}, false
+		return databaseAssignment{}, false, nil
 	}
-	id, attempt, status, ok := m.databaseViews.workers.DatabaseAssignment(ctx, sess.ProjectID, sess.ParentSessionID, sess.ID, settled)
-	if !ok {
-		return databaseAssignment{}, false
+	id, attempt, status, err := m.databaseViews.workers.DatabaseAssignment(ctx, sess.ProjectID, sess.ParentSessionID, sess.ID, settled)
+	if err != nil {
+		return databaseAssignment{}, false, err
 	}
-	if job := workercontext.Job(ctx); job != "" && job != id {
-		return databaseAssignment{}, false
+	if job := workercontext.Job(ctx); id == "" || job != "" && job != id {
+		return databaseAssignment{}, false, nil
 	}
 	parent, err := m.store.Get(ctx, root.RootSessionID)
-	if err != nil || parent == nil || parent.IsWorkerChild() || parent.Mode != mode || parent.ProjectID != sess.ProjectID || parent.OwnerPersonID != sess.OwnerPersonID {
-		return databaseAssignment{}, false
+	if err != nil {
+		return databaseAssignment{}, false, err
+	}
+	if parent == nil || parent.IsWorkerChild() || parent.Mode != mode || parent.ProjectID != sess.ProjectID || parent.OwnerPersonID != sess.OwnerPersonID {
+		return databaseAssignment{}, false, nil
 	}
 	assignment.id, assignment.attempt, assignment.status = id, attempt, status
-	return assignment, true
+	return assignment, true, nil
 }
 
 func (a databaseAssignment) bind(ctx context.Context, session, profile string) context.Context {
@@ -102,8 +109,8 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 	if m.databases == nil {
 		return
 	}
-	f := m.databaseFrame(ctx, sess, profile, nil)
-	if f == nil {
+	f, err := m.databaseFrame(ctx, sess, profile, nil)
+	if err != nil || f == nil {
 		return
 	}
 	for _, row := range rows {

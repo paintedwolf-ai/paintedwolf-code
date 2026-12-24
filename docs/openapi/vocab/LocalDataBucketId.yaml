@@ -1,20 +1,34 @@
-# LocalDataBucketId — rebuildable buckets listed under Settings → Advanced → Cache.
+# LocalDataBucketId — the storage groups listed under Settings → Advanced → Cache.
 name: LocalDataBucketId
-description: Closed set of rebuildable local-data bucket ids.
+description: Closed set of storage groups a person can measure and clear.
 go_const_prefix: LocalDataBucket
 go_file: local_data_bucket_ids.generated.go
+groups:
+  rebuildable: The host fetches or computes the content again after it is cleared.
 values:
   - id: web_index
+    groups: [rebuildable]
   - id: source_observations
+    groups: [rebuildable]
   - id: source_catalog
+    groups: [rebuildable]
   - id: fetch_cache
+    groups: [rebuildable]
   - id: osv_cache
     go: OSVCache
+    groups: [rebuildable]
   - id: modelfeed
+    groups: [rebuildable]
   - id: pricing_cache
+    groups: [rebuildable]
   - id: browser_cache
+    groups: [rebuildable]
   - id: extension_cache
+    groups: [rebuildable]
   - id: debug_logs
   - id: scan_scratch
+    groups: [rebuildable]
   - id: worker_branches
+    groups: [rebuildable]
   - id: session_scratch
+  - id: investigations

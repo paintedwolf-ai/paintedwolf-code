@@ -3,7 +3,6 @@ package survey
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -89,10 +88,13 @@ func (b *historyView) Files(ctx context.Context) ([]graph.File, error) {
 	var files []graph.File
 	partial := false
 	allow := func(name string, dir bool) bool {
-		if dir {
-			return !strings.HasPrefix(name, ".") && !strings.Contains(name, "/.") && (v.Scope.Filter == nil || v.Scope.Filter(name, true)) && v.ignored.AdmitPath(name, true)
+		if !v.admitsEntry(name, dir) {
+			return false
 		}
-		if !v.acceptsSource(name) {
+		if dir {
+			return true
+		}
+		if !databaseLanguage(name) {
 			return false
 		}
 		if v.Boundary.AssertReadScope(ctx, v.Root.Path, name, v.Tools.ProfileID()) != nil {

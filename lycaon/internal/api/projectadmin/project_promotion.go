@@ -44,11 +44,6 @@ func (s *Promotion) TryRunPromotion(ctx context.Context, projectID string) {
 		return
 	}
 	if p.Promotion == nil {
-		if p.PromotionResidual != nil {
-			if cleared, changed, clearErr := s.Registry.ClearPromotionResidual(ctx, projectID); clearErr == nil && changed && cleared != nil {
-				s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, cleared)
-			}
-		}
 		return
 	}
 	quiescent, err := s.Sessions.ProjectControl.ProjectPromoteQuiescent(ctx, projectID)
@@ -57,12 +52,22 @@ func (s *Promotion) TryRunPromotion(ctx context.Context, projectID string) {
 	}
 	promoted, execErr := s.executeDraftPromote(ctx, projectID, p.Promotion.DestinationPath, p.Promotion.InitGit)
 	if execErr != nil {
+		logStoppedPromotion(ctx, projectID, execErr)
 		if current, loadErr := s.Registry.Get(ctx, projectID); loadErr == nil {
 			s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, current)
 		}
 		return
 	}
 	s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, promoted)
+}
+
+func logStoppedPromotion(ctx context.Context, projectID string, err error) {
+	var stepErr *project.PromotionStepError
+	if errors.As(err, &stepErr) {
+		slog.ErrorContext(ctx, "project promotion stopped", "project_id", projectID, "phase", stepErr.Phase, "recovery_code", stepErr.Code, "err", err)
+		return
+	}
+	slog.WarnContext(ctx, "project promotion deferred", "project_id", projectID, "err", err)
 }
 
 func (s *Promotion) executeDraftPromote(ctx context.Context, id, destPath string, initGit bool) (*project.Project, error) {
@@ -126,13 +131,11 @@ func (s *Promotion) RecoverPromotions(ctx context.Context) error {
 		p, runErr := s.executeDraftPromote(ctx, promotion.ProjectID, promotion.DestinationPath, promotion.InitGit)
 		if runErr != nil {
 			if stepErr, recoverable := project.ClassifyPromotionRecoveryError(runErr); recoverable {
+				logStoppedPromotion(ctx, promotion.ProjectID, runErr)
 				if stepErr != nil {
-					slog.ErrorContext(ctx, "project promotion recovery stopped", "project_id", promotion.ProjectID, "phase", stepErr.Phase, "recovery_code", stepErr.Code, "err", stepErr.Err)
 					if current, loadErr := s.Registry.Get(ctx, promotion.ProjectID); loadErr == nil {
 						s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, current)
 					}
-				} else {
-					slog.WarnContext(ctx, "project promotion recovery deferred", "project_id", promotion.ProjectID, "err", runErr)
 				}
 				continue
 			}
@@ -144,34 +147,5 @@ func (s *Promotion) RecoverPromotions(ctx context.Context) error {
 	if recoveryErr != nil {
 		return recoveryErr
 	}
-	if err := s.reconcilePromotionResiduals(ctx); err != nil {
-		return err
-	}
 	return s.Roots.ScanCadence.ReconcileDraftRoots(ctx, enginepaths.DraftsRootUnder(s.Roots.DataDir), s.Roots.rootStillAttached)
-}
-
-func (s *Promotion) reconcilePromotionResiduals(ctx context.Context) error {
-	projects, err := s.Registry.List(ctx)
-	if err != nil {
-		return err
-	}
-	var storeErr error
-	for i := range projects {
-		if projects[i].Promotion != nil || projects[i].PromotionResidual == nil {
-			continue
-		}
-		cleared, changed, clearErr := s.Registry.ClearPromotionResidual(ctx, projects[i].ID)
-		if errors.Is(clearErr, project.ErrPromotionResidualUnverified) || errors.Is(clearErr, project.ErrNotFound) {
-			slog.WarnContext(ctx, "project promotion residual could not be verified", "project_id", projects[i].ID, "err", clearErr)
-			continue
-		}
-		if clearErr != nil {
-			storeErr = errors.Join(storeErr, fmt.Errorf("project %s residual: %w", projects[i].ID, clearErr))
-			continue
-		}
-		if changed && cleared != nil {
-			s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, cleared)
-		}
-	}
-	return storeErr
 }

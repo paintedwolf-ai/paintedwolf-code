@@ -86,7 +86,7 @@ func DatabaseClaims(reader Reader, rows []map[string]any) []map[string]any {
 func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[string]any {
 	query, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	save, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-	visible := reader.Valid() && reader.CanReachProgram("sqlite3") && reader.Effects().Allows(query) &&
+	visible := reader.Valid() && reader.CanReachProgram(toolcontract.SessionDatabaseCommand()) && reader.Effects().Allows(query) &&
 		toolschema.SchemaAcceptsField(reader.ProjectedSchema("command"), "command")
 	writable := visible && reader.Effects().Allows(save) && reader.facts["session_mode"] != "ask"
 	out := make([]map[string]any, len(rows))

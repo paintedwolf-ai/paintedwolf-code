@@ -50,7 +50,8 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 	sites := map[string]bool{}
 	for rows.Next() {
 		var values [4]any
-		n := len(s.store.policy.Objects[table].Columns)
+		columns := s.store.policy.Objects[table].Columns
+		n := len(columns)
 		if n != 3 && n != 4 {
 			return errors.New("unexpected request schema")
 		}
@@ -61,15 +62,15 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 		if err := rows.Scan(args...); err != nil {
 			return err
 		}
-		var text [4]string
+		text := make(map[string]string, n)
 		for i, v := range values[:n] {
 			x, ok := v.(string)
 			if !ok || x == "" || len(x) > 512 || !utf8.ValidString(x) || strings.IndexByte(x, 0) >= 0 {
 				return errors.New("invalid request field")
 			}
-			text[i] = x
+			text[columns[i].Name] = x
 		}
-		if text[0] != intent.SnapshotID {
+		if text["snapshot_id"] != intent.SnapshotID {
 			return errors.New("stale request snapshot")
 		}
 		switch table {
@@ -77,13 +78,14 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 			if intent.Rename != nil {
 				return errors.New("ambiguous rename")
 			}
-			intent.Rename = &relation.Rename{DefinitionID: text[1], NewName: text[2]}
+			intent.Rename = &relation.Rename{DefinitionID: text["definition_id"], NewName: text["new_name"]}
 		case "retarget_requests":
-			if sites[text[1]] || len(sites) >= 256 {
+			site := text["site_id"]
+			if sites[site] || len(sites) >= 256 {
 				return errors.New("duplicate or excessive retarget selection")
 			}
-			sites[text[1]] = true
-			intent.Retarget = append(intent.Retarget, relation.Retarget{SiteID: text[1], ExpectedCalleeID: text[2], ReplacementID: text[3]})
+			sites[site] = true
+			intent.Retarget = append(intent.Retarget, relation.Retarget{SiteID: site, ExpectedCalleeID: text["expected_callee_id"], ReplacementID: text["replacement_id"]})
 		default:
 			return errors.New("unknown request")
 		}

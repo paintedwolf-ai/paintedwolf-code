@@ -21,7 +21,6 @@ type diskUsage struct {
 	files           map[string]int64
 	writers         map[string]bool
 	total, reserved int64
-	audits          int
 }
 
 func (d *Directory) audit(ctx context.Context) error {
@@ -60,19 +59,30 @@ func (d *Directory) audit(ctx context.Context) error {
 		}
 	}
 	d.usage.files, d.usage.total = files, total
-	d.usage.audits++
 	return nil
 }
 
 // Root growth and its rollback journal have a separate transient ceiling.
 // A database created here uses 4 KiB pages. Allow one original page per
 // journal record, an aligned header block per page and record overhead.
-func (d *Directory) acquire(ctx context.Context, key string) (func(), error) {
-	d.publishMu.Lock()
-	defer d.publishMu.Unlock()
+func (d *Directory) acquire(ctx context.Context, key string) (_ func(), err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// The claim can wait for a copy of this file. Other databases of the chat
+	// keep publishing meanwhile.
+	path := filepath.Join(d.dir, key+".sqlite")
+	free, err := claimWrite(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			free()
+		}
+	}()
+	d.publishMu.Lock()
+	defer d.publishMu.Unlock()
 	u := &d.usage
 	if u.writers[key] {
 		return nil, ErrBusy
@@ -85,7 +95,6 @@ func (d *Directory) acquire(ctx context.Context, key string) (func(), error) {
 			return nil, err
 		}
 	}
-	path := filepath.Join(d.dir, key+".sqlite")
 	before := u.files[key]
 	info, err := os.Lstat(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) || err == nil && (!info.Mode().IsRegular() || info.Size() != before) || err != nil && before != 0 {
@@ -104,6 +113,7 @@ func (d *Directory) acquire(ctx context.Context, key string) (func(), error) {
 	return sync.OnceFunc(func() {
 		d.publishMu.Lock()
 		defer d.publishMu.Unlock()
+		defer free()
 		delete(u.writers, key)
 		u.reserved -= charge
 		info, err := os.Lstat(path)

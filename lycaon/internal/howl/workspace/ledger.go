@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/enginepaths"
 )
 
 // Ledger uses a dedicated private SQLite handle owned and cleared by the
@@ -233,7 +236,7 @@ func reserve(ctx context.Context, tx *sql.Tx, scope, key, label string) (string,
 	return "", ErrUnavailable
 }
 
-var validNamespace = regexp.MustCompile("^db(_([2-9]|[1-9][0-9]{1,8}))?$")
+var validNamespace = regexp.MustCompile("^(?:" + enginepaths.DatabaseVariablePattern + ")$")
 
 // ReadNamespace restores only a verified session reservation before mutation admission.
 func ReadNamespace(ctx context.Context, db *sql.DB, project, session string) (string, error) {
