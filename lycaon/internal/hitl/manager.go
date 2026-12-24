@@ -150,7 +150,7 @@ func CurrentActionReviewCovers(
 		return false
 	}
 	for _, segment := range segments {
-		if !slices.Contains(review.ReasonSegments, segment) {
+		if !comparedInFull(segment) && !slices.Contains(review.ReasonSegments, segment) {
 			return false
 		}
 	}
@@ -194,6 +194,13 @@ func CurrentActionReviewCovers(
 		}
 	}
 	return true
+}
+
+// comparedInFull reports a reason that names only the first of its subjects. Its
+// facts and its detections or files are each compared with the review.
+func comparedInFull(segment string) bool {
+	reason, ok := gate.ParseReasonSegment(segment)
+	return ok && (reason.Gate == api.GateAuthorityMisuse || gate.IsFilesystem(reason.Gate))
 }
 
 func detectionIdentityEqual(a, b DetectionMatch) bool {
