@@ -81,6 +81,13 @@ func placeOfEvent(event wire.EventEnvelope) changedRoots {
 	}
 }
 
+// changesOnlyFiles reports whether a source change left the repository's
+// branches, tags and commits as they were.
+func changesOnlyFiles(event wire.EventEnvelope) bool {
+	var change wire.SourceChangesEvent
+	return event.Topic == wire.EventTopicSourceChanged && json.Unmarshal(event.Data, &change) == nil && !change.GitChanged && !change.Resync
+}
+
 func (c *changedRoots) add(root string) {
 	if root != "" && !slices.Contains(c.roots, root) {
 		c.roots = append(c.roots, root)
@@ -246,7 +253,7 @@ func (p *watchQueryPump) changesDraft(event wire.EventEnvelope) bool {
 // needsWatchedFiles reports whether an input advances only while the project's
 // files are watched. The ledger records outside changes that the watcher sees.
 func needsWatchedFiles(input sqlshape.RevisionInput) bool {
-	return input.Store == sourceCatalogStore || input.Store == repositoryStore || input.Table == "source_effects"
+	return input.Store == sourceCatalogStore || input.Store == repositoryStore || input.Store == repositoryRefsStore || input.Table == "source_effects"
 }
 
 // followProjects keeps the files of every project watched whose files or
