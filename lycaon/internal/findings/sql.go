@@ -41,37 +41,13 @@ func (s *SQLStore) Append(ctx context.Context, sessionID, agent, summary, ref, b
 	if s == nil || s.queries == nil {
 		return false, fmt.Errorf("findings store not configured")
 	}
-	key := strings.TrimSpace(sessionID)
-	agent, summary, ref = normalizeFindingFields(agent, summary, ref)
-	if key == "" || summary == "" {
-		return false, fmt.Errorf("finding identity is incomplete")
-	}
 	tx, err := s.database.BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("begin finding append: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	qtx := s.queries.WithTx(tx)
-	inserted, err := qtx.InsertFinding(ctx, db.InsertFindingParams{
-		SessionID: key,
-		Agent:     agent,
-		Summary:   summary,
-		Body:      body,
-		Ref:       ref,
-		CreatedAt: timelayout.Format(time.Now().UTC()),
-	})
-	if err != nil || inserted == 0 {
-		return false, err
-	}
-	seq, err := qtx.FindFindingID(ctx, db.FindFindingIDParams{SessionID: key, Agent: agent, Summary: summary, Ref: ref, Body: body})
-	if err != nil {
-		return false, fmt.Errorf("read appended finding: %w", err)
-	}
-	projectID, err := qtx.GetSessionProjectID(ctx, key)
-	if err != nil {
-		return false, fmt.Errorf("read finding project: %w", err)
-	}
-	if err := s.announceTx(ctx, tx, projectID, key, seq); err != nil {
+	_, appended, err := s.appendTx(ctx, tx, sessionID, agent, summary, ref, body)
+	if err != nil || !appended {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -79,6 +55,35 @@ func (s *SQLStore) Append(ctx context.Context, sessionID, agent, summary, ref, b
 	}
 	s.outbox.Notify()
 	return true, nil
+}
+
+// appendTx returns the finding's sequence. A finding its author has already
+// recorded keeps the one it has.
+func (s *SQLStore) appendTx(ctx context.Context, tx *sql.Tx, sessionID, agent, summary, ref, body string) (seq int64, appended bool, err error) {
+	key := strings.TrimSpace(sessionID)
+	agent, summary, ref = normalizeFindingFields(agent, summary, ref)
+	if key == "" || summary == "" {
+		return 0, false, fmt.Errorf("finding identity is incomplete")
+	}
+	qtx := s.queries.WithTx(tx)
+	seq, err = qtx.FindFindingID(ctx, db.FindFindingIDParams{SessionID: key, Agent: agent, Summary: summary, Ref: ref, Body: body})
+	if err == nil {
+		return seq, false, nil
+	}
+	if !db.IsNoRows(err) {
+		return 0, false, fmt.Errorf("read finding: %w", err)
+	}
+	seq, err = qtx.InsertFinding(ctx, db.InsertFindingParams{
+		SessionID: key, Agent: agent, Summary: summary, Ref: ref, Body: body, CreatedAt: timelayout.Format(time.Now().UTC()),
+	})
+	if err != nil {
+		return 0, false, fmt.Errorf("insert finding: %w", err)
+	}
+	projectID, err := qtx.GetSessionProjectID(ctx, key)
+	if err != nil {
+		return 0, false, fmt.Errorf("read finding project: %w", err)
+	}
+	return seq, true, s.announceTx(ctx, tx, projectID, key, seq)
 }
 
 // announceTx enqueues one finding's update in the transaction that inserts it.

@@ -69,30 +69,10 @@ func (q *Queries) GetFinding(ctx context.Context, arg GetFindingParams) (GetFind
 	return i, err
 }
 
-const getFindingBatchReceipt = `-- name: GetFindingBatchReceipt :one
-SELECT input_digest, response_json FROM command_invocations WHERE operation_id = ?
-`
-
-type GetFindingBatchReceiptRow struct {
-	InputDigest  string `json:"input_digest"`
-	ResponseJson string `json:"response_json"`
-}
-
-func (q *Queries) GetFindingBatchReceipt(ctx context.Context, operationID string) (GetFindingBatchReceiptRow, error) {
-	row := q.db.QueryRowContext(ctx, getFindingBatchReceipt, operationID)
-	var i GetFindingBatchReceiptRow
-	err := row.Scan(&i.InputDigest, &i.ResponseJson)
-	return i, err
-}
-
-const insertFinding = `-- name: InsertFinding :execrows
-
+const insertFinding = `-- name: InsertFinding :one
 INSERT INTO findings (session_id, agent, summary, ref, body, created_at)
-SELECT ?1, ?2, ?3, ?4, ?5, ?6
-WHERE NOT EXISTS (
-  SELECT 1 FROM findings WHERE session_id = ?1
-    AND agent = ?2 AND summary = ?3 AND ref = ?4 AND body = ?5
-)
+VALUES (?, ?, ?, ?, ?, ?)
+RETURNING id
 `
 
 type InsertFindingParams struct {
@@ -104,61 +84,8 @@ type InsertFindingParams struct {
 	CreatedAt string `json:"created_at"`
 }
 
-// Worker findings surfaced to the coordinator.
 func (q *Queries) InsertFinding(ctx context.Context, arg InsertFindingParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, insertFinding,
-		arg.SessionID,
-		arg.Agent,
-		arg.Summary,
-		arg.Ref,
-		arg.Body,
-		arg.CreatedAt,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-const insertFindingBatchReceipt = `-- name: InsertFindingBatchReceipt :exec
-INSERT INTO command_invocations (operation_id, input_digest, response_json, created_at)
-VALUES (?, ?, ?, ?)
-`
-
-type InsertFindingBatchReceiptParams struct {
-	OperationID  string `json:"operation_id"`
-	InputDigest  string `json:"input_digest"`
-	ResponseJson string `json:"response_json"`
-	CreatedAt    string `json:"created_at"`
-}
-
-func (q *Queries) InsertFindingBatchReceipt(ctx context.Context, arg InsertFindingBatchReceiptParams) error {
-	_, err := q.db.ExecContext(ctx, insertFindingBatchReceipt,
-		arg.OperationID,
-		arg.InputDigest,
-		arg.ResponseJson,
-		arg.CreatedAt,
-	)
-	return err
-}
-
-const insertFindingRow = `-- name: InsertFindingRow :one
-INSERT INTO findings (session_id, agent, summary, ref, body, created_at)
-VALUES (?, ?, ?, ?, ?, ?)
-RETURNING id
-`
-
-type InsertFindingRowParams struct {
-	SessionID string `json:"session_id"`
-	Agent     string `json:"agent"`
-	Summary   string `json:"summary"`
-	Ref       string `json:"ref"`
-	Body      string `json:"body"`
-	CreatedAt string `json:"created_at"`
-}
-
-func (q *Queries) InsertFindingRow(ctx context.Context, arg InsertFindingRowParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, insertFindingRow,
+	row := q.db.QueryRowContext(ctx, insertFinding,
 		arg.SessionID,
 		arg.Agent,
 		arg.Summary,
@@ -188,6 +115,7 @@ func (q *Queries) LatestWorkerFindingDelivery(ctx context.Context, workerJobID s
 }
 
 const listFindingsAfterID = `-- name: ListFindingsAfterID :many
+
 SELECT id, agent, summary, ref, body, created_at FROM findings
 WHERE session_id = ? AND id > ?
   AND (?3 = '' OR agent != ?3)
@@ -211,6 +139,7 @@ type ListFindingsAfterIDRow struct {
 	CreatedAt string `json:"created_at"`
 }
 
+// Worker findings surfaced to the coordinator.
 func (q *Queries) ListFindingsAfterID(ctx context.Context, arg ListFindingsAfterIDParams) ([]ListFindingsAfterIDRow, error) {
 	rows, err := q.db.QueryContext(ctx, listFindingsAfterID,
 		arg.SessionID,
