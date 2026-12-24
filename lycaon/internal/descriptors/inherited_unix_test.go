@@ -44,6 +44,9 @@ func inOwnProcess(t *testing.T) bool {
 	}
 	cmd := exec.CommandContext(t.Context(), self, "-test.run=^"+t.Name()+"$")
 	cmd.Env = append(os.Environ(), mode+"=1")
+	if dir := os.Getenv("PW_GO_CHILD_COVERDIR"); dir != "" && testing.CoverMode() != "" {
+		cmd.Args = append(cmd.Args, "-test.gocoverdir="+dir)
+	}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("run in a process of its own: %v: %s", err, out)
 	}
