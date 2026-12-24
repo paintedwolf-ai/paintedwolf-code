@@ -401,7 +401,7 @@ func (m *originModel) pack() originStep {
 		return originStep{command: m.compress(first)}
 	}
 	members := slices.Compact([]string{first, second})
-	create, extract, into, suffix := "tar cf ", "tar xf ", " -C ", ".tar"
+	create, extract, into, suffix := "tar -cf ", "tar -xf ", " -C ", ".tar"
 	if kind == 1 {
 		create, extract, into, suffix = "zip -q ", "unzip -qo ", " -d ", ".zip"
 	}

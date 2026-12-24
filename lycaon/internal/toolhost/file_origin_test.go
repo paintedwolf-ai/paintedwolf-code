@@ -120,22 +120,22 @@ func TestCopiedMovedAndRemovedFilesHaveTheRightOrigin(t *testing.T) {
 func TestArchivesCarryTheOriginOfTheirFiles(t *testing.T) {
 	const both = otherURL + " " + pageURL
 	for source, want := range map[string]map[string]string{
-		`tar cf a.tar page.txt local.txt; mkdir out; tar xf a.tar -C out`: {"a.tar": pageURL, "out/page.txt": pageURL, "out/local.txt": pageURL},
-		`zip -q a.zip page.txt other.txt; unzip -q a.zip -d out`:          {"a.zip": both, "out/page.txt": both},
-		`gzip page.txt`:                                                                                           {"page.txt": "", "page.txt.gz": pageURL},
-		`gzip page.txt; gunzip page.txt.gz`:                                                                       {"page.txt": pageURL, "page.txt.gz": ""},
-		`tar cf a.tar local.txt; mkdir out; tar xf a.tar -C out`:                                                  {"a.tar": "", "out/local.txt": ""},
-		`tar cf a.tar page.txt; tar cf a.tar local.txt`:                                                           {"a.tar": ""},
-		`tar cf a.tar local.txt; mv page.txt local.txt; tar xf a.tar`:                                             {"local.txt": ""},
-		`mkdir empty; tar cf page.txt empty`:                                                                      {"page.txt": ""},
-		`tar cf page.txt local.txt; tar cf repo/code.txt local.txt`:                                               {"page.txt": "", "repo/code.txt": "", "repo/new.txt": repoURL},
-		"mkdir empty; tar cf page.txt empty\ncp page.txt copy.txt":                                                {"copy.txt": ""},
-		"tar cf a.tar page.txt local.txt; mkdir out\ntar xf a.tar -C out":                                         {"out/page.txt": pageURL, "out/local.txt": pageURL},
-		"cp page.txt local.txt shelf; tar cf a.tar shelf; rm -r shelf\ntar xf a.tar\nmv shelf rack":               {"shelf/page.txt": "", "rack/page.txt": pageURL, "rack/local.txt": pageURL},
-		`cp page.txt other.txt shelf; tar cf a.tar local.txt; tar xf a.tar -C repo; cp repo/local.txt copy.txt`:   {"shelf/page.txt": pageURL, "shelf/other.txt": otherURL, "repo/local.txt": "", "repo/code.txt": repoURL, "copy.txt": ""},
-		`tar cf a.tar sub; tar xf a.tar -C repo; cp page.txt repo/sub`:                                            {"repo/sub/new.txt": "", "repo/sub/page.txt": pageURL, "repo/code.txt": repoURL},
-		`zip -q a.zip page.txt; unzip -q a.zip -d out/deep; cp local.txt out`:                                     {"out/new.txt": pageURL, "out/deep/page.txt": pageURL, "out/local.txt": ""},
-		`tar cf a.tar page.txt other.txt; head -c 1600 a.tar > cut.tar; mkdir out; tar xf cut.tar -C out || true`: {"cut.tar": both, "out/page.txt": both},
+		`tar -cf a.tar page.txt local.txt; mkdir out; tar -xf a.tar -C out`: {"a.tar": pageURL, "out/page.txt": pageURL, "out/local.txt": pageURL},
+		`zip -q a.zip page.txt other.txt; unzip -q a.zip -d out`:            {"a.zip": both, "out/page.txt": both},
+		`gzip page.txt`:                                                                                             {"page.txt": "", "page.txt.gz": pageURL},
+		`gzip page.txt; gunzip page.txt.gz`:                                                                         {"page.txt": pageURL, "page.txt.gz": ""},
+		`tar -cf a.tar local.txt; mkdir out; tar -xf a.tar -C out`:                                                  {"a.tar": "", "out/local.txt": ""},
+		`tar -cf a.tar page.txt; tar -cf a.tar local.txt`:                                                           {"a.tar": ""},
+		`tar -cf a.tar local.txt; mv page.txt local.txt; tar -xf a.tar`:                                             {"local.txt": ""},
+		`mkdir empty; tar -cf page.txt empty`:                                                                       {"page.txt": ""},
+		`tar -cf page.txt local.txt; tar -cf repo/code.txt local.txt`:                                               {"page.txt": "", "repo/code.txt": "", "repo/new.txt": repoURL},
+		"mkdir empty; tar -cf page.txt empty\ncp page.txt copy.txt":                                                 {"copy.txt": ""},
+		"tar -cf a.tar page.txt local.txt; mkdir out\ntar -xf a.tar -C out":                                         {"out/page.txt": pageURL, "out/local.txt": pageURL},
+		"cp page.txt local.txt shelf; tar -cf a.tar shelf; rm -r shelf\ntar -xf a.tar\nmv shelf rack":               {"shelf/page.txt": "", "rack/page.txt": pageURL, "rack/local.txt": pageURL},
+		`cp page.txt other.txt shelf; tar -cf a.tar local.txt; tar -xf a.tar -C repo; cp repo/local.txt copy.txt`:   {"shelf/page.txt": pageURL, "shelf/other.txt": otherURL, "repo/local.txt": "", "repo/code.txt": repoURL, "copy.txt": ""},
+		`tar -cf a.tar sub; tar -xf a.tar -C repo; cp page.txt repo/sub`:                                            {"repo/sub/new.txt": "", "repo/sub/page.txt": pageURL, "repo/code.txt": repoURL},
+		`zip -q a.zip page.txt; unzip -q a.zip -d out/deep; cp local.txt out`:                                       {"out/new.txt": pageURL, "out/deep/page.txt": pageURL, "out/local.txt": ""},
+		`tar -cf a.tar page.txt other.txt; head -c 1600 a.tar > cut.tar; mkdir out; tar -xf cut.tar -C out || true`: {"cut.tar": both, "out/page.txt": both},
 	} {
 		t.Run(source, func(t *testing.T) {
 			f := originFixture(t)
@@ -294,10 +294,10 @@ func TestAFileThatIsThereHasItsOriginWhenTheOperationFails(t *testing.T) {
 		`cat page.txt > new.txt`:    {"new.txt": pageURL},
 		`cat local.txt > page.txt`:  {"page.txt": ""},
 		`cat page.txt >> local.txt`: {"local.txt": pageURL},
-		`tar cf new.tar page.txt`:   {"new.tar": pageURL},
+		`tar -cf new.tar page.txt`:  {"new.tar": pageURL},
 		`zip -q new.zip page.txt`:   {"new.zip": pageURL},
 		`gzip page.txt`:             {"page.txt.gz": pageURL},
-		`tar xf old.tar`:            {"old.txt": pageURL},
+		`tar -xf old.tar`:           {"old.txt": pageURL},
 		`unzip -q old.zip -d out`:   {"out/old.txt": pageURL},
 	} {
 		t.Run(source, func(t *testing.T) {
@@ -306,7 +306,7 @@ func TestAFileThatIsThereHasItsOriginWhenTheOperationFails(t *testing.T) {
 				testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(f.Dir, name), []byte("words of "+name+"\n"), 0o600))
 			}
 			recordOrigin(t, f, "page.txt", pageURL, false)
-			raw, err := f.Call(t, t.Context(), `cp page.txt old.txt; tar cf old.tar old.txt; zip -q old.zip old.txt; rm old.txt; mkdir out`)
+			raw, err := f.Call(t, t.Context(), `cp page.txt old.txt; tar -cf old.tar old.txt; zip -q old.zip old.txt; rm old.txt; mkdir out`)
 			testutil.FailErr(t, "make the archives", err)
 			if out := settledProgramOutcome(t, f, raw); out.Status != 0 {
 				t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
@@ -397,12 +397,12 @@ func (unreadableOrigins) ExternalCustody(context.Context, string, string) (evide
 // Without the origin of the source, no file appears or changes.
 func TestFilesOfUnreadableOriginStayAsTheyAre(t *testing.T) {
 	for _, source := range []string{
-		`cp page.txt copy.txt`, `mv page.txt copy.txt`, `tar cf other.txt page.txt`, `zip -q new.zip page.txt`, `gzip page.txt`,
-		`tar xf a.tar -C shelf`, `unzip -q a.zip -d out`, `gunzip a.gz`, `git checkout -q -- page.txt`,
+		`cp page.txt copy.txt`, `mv page.txt copy.txt`, `tar -cf other.txt page.txt`, `zip -q new.zip page.txt`, `gzip page.txt`,
+		`tar -xf a.tar -C shelf`, `unzip -q a.zip -d out`, `gunzip a.gz`, `git checkout -q -- page.txt`,
 	} {
 		t.Run(source, func(t *testing.T) {
 			f := originFixture(t)
-			raw, err := f.Call(t, t.Context(), `tar cf a.tar page.txt; zip -q a.zip page.txt; gzip -c page.txt > a.gz; git init -q; git add page.txt; cp local.txt page.txt`)
+			raw, err := f.Call(t, t.Context(), `tar -cf a.tar page.txt; zip -q a.zip page.txt; gzip -c page.txt > a.gz; git init -q; git add page.txt; cp local.txt page.txt`)
 			testutil.FailErr(t, "make the archives", err)
 			if out := decodeProgramOutcome(t, raw); out.Status != 0 {
 				t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
