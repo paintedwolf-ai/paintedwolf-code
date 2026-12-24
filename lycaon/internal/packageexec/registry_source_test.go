@@ -38,11 +38,14 @@ func writeSettings(t *testing.T, path, content string) {
 
 // privateSettings names privateRegistry as the default in each reader's form.
 var privateSettings = map[string]string{
-	"npmrc":  "registry=" + privateRegistry + "\n//packages.example.test/:_authToken=secret\n",
-	"yarnrc": "npmRegistryServer: " + privateRegistry + "\n",
-	"bunfig": "[install]\nregistry = \"" + privateRegistry + "\"\n",
-	"pip":    "[global]\nindex-url = " + privateRegistry + "\n",
-	"none":   "anything",
+	"npmrc":   "registry=" + privateRegistry + "\n//packages.example.test/:_authToken=secret\n",
+	"yarnrc":  "npmRegistryServer: " + privateRegistry + "\n",
+	"bunfig":  "[install]\nregistry = \"" + privateRegistry + "\"\n",
+	"pip":     "[global]\nindex-url = " + privateRegistry + "\n",
+	"maven":   "<settings><mirrors><mirror><url>" + privateRegistry + "</url><mirrorOf>central</mirrorOf></mirror></mirrors></settings>",
+	"nuget":   `<configuration><packageSources><add key="own" value="` + privateRegistry + `" /></packageSources></configuration>`,
+	"bundler": "---\nBUNDLE_MIRROR__ALL: \"" + privateRegistry + "\"\n",
+	"none":    "anything",
 }
 
 func TestEveryRegistryFileSettlesOrRefusesEveryCommand(t *testing.T) {
@@ -97,6 +100,39 @@ func TestEveryRegistryFileSettlesOrRefusesEveryCommand(t *testing.T) {
 						t.Fatalf("with the registry named: registries %v, refusal %+v", registries, refusal)
 					}
 				})
+			}
+		}
+	}
+}
+
+// unnamedSettings are settings that name no registry or the public one.
+var unnamedSettings = map[string]string{
+	"npmrc":   "//registry.npmjs.org/:_authToken=secret\nfund=false\n",
+	"yarnrc":  "nodeLinker: node-modules\n",
+	"bunfig":  "[install]\nexact = true\n",
+	"pip":     "[global]\ntimeout = 60\n",
+	"maven":   "<settings xmlns=\"http://maven.apache.org/SETTINGS/1.2.0\"><servers><server><id>own</id><password>secret</password></server></servers></settings>",
+	"nuget":   `<configuration><packageSources><add key="nuget.org" value="https://api.nuget.org/v3/index.json" protocolVersion="3" /></packageSources></configuration>`,
+	"bundler": "---\nBUNDLE_PATH: \"vendor/bundle\"\nBUNDLE_GEMS__EXAMPLE__TEST: \"user:secret\"\n",
+}
+
+func TestSettingsThatNameNoOtherRegistryChangeNothing(t *testing.T) {
+	cat, err := loadCatalog()
+	testutil.FailErr(t, "load package execution catalog", err)
+	for _, commands := range cat.byExecutable {
+		for _, command := range commands {
+			for _, file := range command.manager.RegistryFiles {
+				rest, own := strings.CutPrefix(file.Path, "~/")
+				if !own || file.Reader == "none" {
+					continue
+				}
+				home := t.TempDir()
+				writeSettings(t, filepath.Join(home, rest), unnamedSettings[file.Reader])
+				settings, unknown := readRegistrySettings(command.manager, command.rule, home, "", "")
+				match := classified{manager: command.manager, rule: command.rule, packages: []string{"demo"}}
+				if registries, environment, refusal := match.settleRegistries(settings, unknown); refusal != nil || registries["demo"] != "" || len(environment) > 0 {
+					t.Errorf("%s %s: registries %v, environment %v, refusal %+v", command.manager.ID, file.Path, registries, environment, refusal)
+				}
 			}
 		}
 	}

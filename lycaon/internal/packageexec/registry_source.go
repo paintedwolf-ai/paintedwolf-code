@@ -27,10 +27,13 @@ type registryFile struct {
 }
 
 var registryReaders = map[string]func([]byte) (pkgregistry.Settings, error){
-	"npmrc":  pkgregistry.ParseNpmrc,
-	"yarnrc": pkgregistry.ParseYarnrc,
-	"bunfig": pkgregistry.ParseBunfig,
-	"pip":    pkgregistry.ParsePipConfig,
+	"npmrc":   pkgregistry.ParseNpmrc,
+	"yarnrc":  pkgregistry.ParseYarnrc,
+	"bunfig":  pkgregistry.ParseBunfig,
+	"pip":     pkgregistry.ParsePipConfig,
+	"maven":   pkgregistry.ParseMavenSettings,
+	"nuget":   pkgregistry.ParseNugetConfig,
+	"bundler": pkgregistry.ParseBundlerConfig,
 }
 
 // RegistryRefusalReason says why the registry of a package run is not settled.

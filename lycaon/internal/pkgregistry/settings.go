@@ -1,6 +1,7 @@
 package pkgregistry
 
 import (
+	"encoding/xml"
 	"errors"
 	"net/url"
 	"strings"
@@ -200,6 +201,108 @@ func settingsFrom(fallback string, scopes map[string]string) (Settings, error) {
 		if out.Scopes[scope], err = Address(named); err != nil {
 			return Settings{}, err
 		}
+	}
+	return out, nil
+}
+
+// ParseMavenSettings reads the mirrors and repositories of a Maven settings.xml.
+func ParseMavenSettings(raw []byte) (Settings, error) {
+	type repository struct {
+		URL string `xml:"url"`
+	}
+	var file struct {
+		XMLName  xml.Name     `xml:"settings"`
+		Mirrors  []repository `xml:"mirrors>mirror"`
+		Profiles []struct {
+			Repositories []repository `xml:"repositories>repository"`
+			Plugins      []repository `xml:"pluginRepositories>pluginRepository"`
+		} `xml:"profiles>profile"`
+	}
+	if err := xml.Unmarshal(raw, &file); err != nil {
+		return Settings{}, ErrUnreadableSettings
+	}
+	var mirrors, extra []string
+	for _, mirror := range file.Mirrors {
+		mirrors = append(mirrors, mirror.URL)
+	}
+	for _, profile := range file.Profiles {
+		for _, named := range append(profile.Repositories, profile.Plugins...) {
+			extra = append(extra, named.URL)
+		}
+	}
+	return settingsFromLists(mirrors, extra)
+}
+
+// ParseNugetConfig reads the package sources of a NuGet.Config. A listed public
+// source is the default; otherwise the first source is.
+func ParseNugetConfig(raw []byte) (Settings, error) {
+	var file struct {
+		XMLName xml.Name `xml:"configuration"`
+		Sources []struct {
+			Value string `xml:"value,attr"`
+		} `xml:"packageSources>add"`
+	}
+	if err := xml.Unmarshal(raw, &file); err != nil {
+		return Settings{}, ErrUnreadableSettings
+	}
+	registries, err := Bundled()
+	if err != nil {
+		return Settings{}, err
+	}
+	var defaults, extra []string
+	for _, source := range file.Sources {
+		parsed, err := url.Parse(source.Value)
+		if err != nil {
+			return Settings{}, ErrUnreadableSettings
+		}
+		if _, public := registries.ForHost(strings.ToLower(parsed.Hostname())); public && len(defaults) == 0 {
+			defaults = append(defaults, source.Value)
+		} else {
+			extra = append(extra, source.Value)
+		}
+	}
+	if len(defaults) == 0 && len(extra) > 0 {
+		defaults, extra = extra[:1], extra[1:]
+	}
+	return settingsFromLists(defaults, extra)
+}
+
+// ParseBundlerConfig reads the gem mirrors of a Bundler configuration file.
+func ParseBundlerConfig(raw []byte) (Settings, error) {
+	var file map[string]any
+	if err := yaml.Unmarshal(raw, &file); err != nil {
+		return Settings{}, ErrUnreadableSettings
+	}
+	var mirrors []string
+	for key, value := range file {
+		if !strings.HasPrefix(key, "BUNDLE_MIRROR__") || strings.HasSuffix(key, "__FALLBACK_TIMEOUT") {
+			continue
+		}
+		mirror, ok := value.(string)
+		if !ok {
+			return Settings{}, ErrUnreadableSettings
+		}
+		mirrors = append(mirrors, mirror)
+	}
+	return settingsFromLists(mirrors, nil)
+}
+
+// settingsFromLists accepts one default registry; several are not settled.
+func settingsFromLists(defaults, extra []string) (Settings, error) {
+	var out Settings
+	for _, named := range defaults {
+		address, err := Address(named)
+		if err != nil || (out.Default != "" && out.Default != address) {
+			return Settings{}, ErrUnreadableSettings
+		}
+		out.Default = address
+	}
+	for _, named := range extra {
+		address, err := Address(named)
+		if err != nil {
+			return Settings{}, err
+		}
+		out.Extra = append(out.Extra, address)
 	}
 	return out, nil
 }

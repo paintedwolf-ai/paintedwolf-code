@@ -444,7 +444,7 @@ managers:
     spec_syntax: name_only
     registry: nuget
     registry_files:
-      - {path: "~/.nuget/NuGet/NuGet.Config", reader: none}
+      - {path: "~/.nuget/NuGet/NuGet.Config", reader: nuget}
     commands:
       - executable: dotnet
         verbs: [tool, install]
@@ -452,6 +452,7 @@ managers:
         package_mode: first_positional
         version_flags: [--version]
         registry_flags: [--add-source]
+        added_registry_flags: [--add-source]
         value_flags: [--version, --configfile, --tool-path, --framework]
       - executable: dotnet
         verbs: [add, package]
@@ -465,13 +466,14 @@ managers:
         operation: tool_install
         package_mode: first_positional
         registry_flags: [--add-source, --nuget-source]
+        added_registry_flags: [--add-source, --nuget-source]
 
   - id: gem
     system: RUBYGEMS
     spec_syntax: name_only
     registry: rubygems
     registry_files:
-      - {path: "~/.bundle/config", reader: none, executables: [bundle]}
+      - {path: "~/.bundle/config", reader: bundler, executables: [bundle]}
     commands:
       - executable: gem
         verbs: [exec]
@@ -500,7 +502,7 @@ managers:
     spec_syntax: coordinates
     registry: maven-central
     registry_files:
-      - {path: "~/.m2/settings.xml", reader: none}
+      - {path: "~/.m2/settings.xml", reader: maven}
     commands:
       - executable: mvn
         operation: plugin_execute
