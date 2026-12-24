@@ -28,9 +28,9 @@ func TestPullFetchesLargeFilesBeforeItChangesTheCheckout(t *testing.T) {
 	large := "large, one.bin"
 	publish := func(content string) {
 		t.Helper()
-		operationWrite(t, author, ".gitattributes", "*.bin filter=lfs -text\n")
-		operationWrite(t, author, large, content)
-		operationWrite(t, author, "a.txt", content)
+		for name, body := range map[string]string{".gitattributes": "*.bin filter=lfs -text\n", large: content, "a.txt": content} {
+			testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(author, name), []byte(body), 0o644))
+		}
 		run("add", "-A")
 		run("commit", "-q", "-m", "publish")
 		if out, code, err := gitexec.RunLFS(t.Context(), author, []string{"push", "origin", "main"}, hermeticOpts(0)); err != nil || code != 0 {
