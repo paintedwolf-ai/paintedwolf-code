@@ -49,9 +49,7 @@ func brokenBetween(name, definition *gotreesitter.Node) bool {
 // signatureBroken looks from the name to the last parameter list before the
 // body. A skipped word directly behind them, or behind a name without them,
 // makes the text something else than the grammar found. Before a known body it
-// can only be a macro, unless the skipped text ends a statement or opens a
-// block: then the body is not this header's. Skipped punctuation alone takes
-// nothing away.
+// can only be a macro. Skipped punctuation takes nothing away.
 func signatureBroken(definition, name *gotreesitter.Node, w *treeWalk) bool {
 	end := definition.EndByte()
 	start, _, hasBody := findBodySpan(w, definition)
@@ -71,9 +69,7 @@ func signatureBroken(definition, name *gotreesitter.Node, w *treeWalk) bool {
 			header = append(header, next)
 		}
 	}
-	if last >= 0 && slices.ContainsFunc(header[last+1:], func(node *gotreesitter.Node) bool {
-		return node.IsError() && bytes.ContainsAny(w.src[node.StartByte():node.EndByte()], ";{")
-	}) {
+	if last >= 0 && endsEarly(header[last+1:], w) {
 		return true
 	}
 	behind := last + 1
@@ -85,6 +81,17 @@ func signatureBroken(definition, name *gotreesitter.Node, w *treeWalk) bool {
 	}
 	return slices.ContainsFunc(header[:last+1], func(node *gotreesitter.Node) bool {
 		return unreadable(node) || isParameters(node, w) && listBroken(node, w)
+	})
+}
+
+// endsEarly reports skipped text that ends a statement or opens a block before
+// the header is over, as before the colon of a Jsonnet field.
+func endsEarly(header []*gotreesitter.Node, w *treeWalk) bool {
+	at := slices.IndexFunc(header, func(node *gotreesitter.Node) bool {
+		return node.IsError() && bytes.ContainsAny(w.src[node.StartByte():node.EndByte()], ";{")
+	})
+	return at >= 0 && slices.ContainsFunc(header[at:], func(node *gotreesitter.Node) bool {
+		return !node.IsNamed() && !node.IsError() && node.Type(w.lang) != ")"
 	})
 }
 
