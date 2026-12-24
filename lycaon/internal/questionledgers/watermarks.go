@@ -105,8 +105,8 @@ func RecordTaskSettledTx(ctx context.Context, tx *sql.Tx, taskKind, taskID strin
 				return err
 			}
 		}
-		// Pruning can remove the newest events, so the highest one left may be
-		// older than the task's start.
+		// The newest events can go with another session, so the highest one left
+		// may be older than the task's start.
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO task_event_watermarks (task_id, task_kind, session_id, ledger_epoch, started_global_seq, settled_global_seq)
 			VALUES (?, ?, ?, ?, 0, ?)
@@ -147,7 +147,7 @@ type TaskBounds struct {
 }
 
 // ReadTaskBoundsTx reads a task's bounds for one reader. It reports false when
-// none were recorded in this ledger epoch. Pruning never moves a bound.
+// none were recorded in this ledger epoch.
 func ReadTaskBoundsTx(ctx context.Context, tx *sql.Tx, taskID, sessionID, ledgerEpoch, basisKey string) (TaskBounds, bool, error) {
 	if tx == nil || ledgerEpoch == "" || basisKey == "" {
 		return TaskBounds{}, false, nil
@@ -171,33 +171,8 @@ func ReadTaskBoundsTx(ctx context.Context, tx *sql.Tx, taskID, sessionID, ledger
 }
 
 func backfillTaskVisibleWatermarksTx(ctx context.Context, tx *sql.Tx, sessionID, ledgerEpoch, visEpoch string) error {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT task_id, started_global_seq, settled_global_seq
-		FROM task_event_watermarks
-		WHERE session_id = ? AND ledger_epoch = ?`,
-		sessionID, ledgerEpoch,
-	)
+	list, err := taskWatermarksTx(ctx, tx, sessionID, ledgerEpoch)
 	if err != nil {
-		return err
-	}
-	type wm struct {
-		taskID  string
-		started int64
-		settled sql.NullInt64
-	}
-	var list []wm
-	for rows.Next() {
-		var w wm
-		if err := rows.Scan(&w.taskID, &w.started, &w.settled); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		list = append(list, w)
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	for _, w := range list {
@@ -231,6 +206,33 @@ func backfillTaskVisibleWatermarksTx(ctx context.Context, tx *sql.Tx, sessionID,
 		}
 	}
 	return nil
+}
+
+type taskWatermark struct {
+	taskID  string
+	started int64
+	settled sql.NullInt64
+}
+
+func taskWatermarksTx(ctx context.Context, tx *sql.Tx, sessionID, ledgerEpoch string) (list []taskWatermark, err error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT task_id, started_global_seq, settled_global_seq
+		FROM task_event_watermarks
+		WHERE session_id = ? AND ledger_epoch = ?`,
+		sessionID, ledgerEpoch,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	for rows.Next() {
+		var w taskWatermark
+		if err := rows.Scan(&w.taskID, &w.started, &w.settled); err != nil {
+			return nil, err
+		}
+		list = append(list, w)
+	}
+	return list, rows.Err()
 }
 
 func maxGlobalSeqInEpochTx(ctx context.Context, tx *sql.Tx, ledgerEpoch string) (int64, error) {

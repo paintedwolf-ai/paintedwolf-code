@@ -120,7 +120,7 @@ var compiled = []Relation{
 	{Name: SourceFiles, Database: "root", Kind: "root", Owner: "source_ledger", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "ledger_window", Requires: nil, Columns: []string{"root_id", "path", "branch", "current_version_id", "head_version_id", "baseline_version_id", "tip_state", "tip_sha256_12", "head_path", "baseline_path", "last_actor", "change_count", "unrecorded", "settled"}, Arguments: nil},
 	{Name: SourceLines, Database: "root", Kind: "root", Owner: "source_ledger", ExecutionCapability: "", Evidence: Evidence{Kind: "provenance", Identity: []string{"root_id", "path", "start_line"}, Content: []string{"actor"}}, Untrusted: nil, Persistable: true, Completeness: "ledger_window", Requires: nil, Columns: []string{"root_id", "path", "start_line", "end_line", "actor", "detail", "turn", "at"}, Arguments: nil},
 	{Name: SystemInfo, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"os", "arch", "os_version", "cpu_count", "memory_bytes"}, Arguments: nil},
-	{Name: Tasks, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"id", "kind", "parent_id", "state", "sub_state", "outcome", "result_ref", "accounted", "started_seq", "settled_seq", "current_attempt", "running_ms"}, Arguments: nil},
+	{Name: Tasks, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"id", "kind", "parent_id", "state", "sub_state", "outcome", "result_ref", "accounted", "carries_on", "started_seq", "settled_seq", "current_attempt", "running_ms"}, Arguments: nil},
 	{Name: WorkerDetails, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"worker", "brief", "shelve_reason"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"id", "worker_id", "worker", "round", "brief", "review_of", "root_id", "workflow_run_id", "workflow_phase", "workflow_work_id", "spawn_reason", "execution_target", "disposition", "shelve_reason", "turns", "tool_calls", "started_at", "completed_at"}, Arguments: nil},
 	{Name: WorkerPaths, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"path"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"task_id", "root_id", "path", "kind"}, Arguments: nil},
 	{Name: WorkerReports, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"brief", "suggested_next_task", "objectives_met", "remaining_risk", "findings", "coverage_gaps", "error"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"task_id", "leg_status", "declared_leg_status", "report_evaluated", "hint_code", "brief", "suggested_next_task", "objectives_met", "remaining_risk", "findings", "finding_dispositions", "coverage_gaps", "coverage_review", "cited_urls", "cited_results", "evidence_obligations", "verification", "grounding", "policy_feedback", "workspace_dirty", "mutation_tools", "survey_tools", "receipt_count", "failure", "error"}, Arguments: nil},
@@ -1066,6 +1066,7 @@ type TasksRow struct {
 	Outcome        *string
 	ResultRef      *string
 	Accounted      *int64
+	CarriesOn      *int64
 	StartedSeq     *int64
 	SettledSeq     *int64
 	CurrentAttempt *int64
@@ -1073,7 +1074,7 @@ type TasksRow struct {
 }
 
 func (r TasksRow) values() []any {
-	return []any{r.Id, r.Kind, text(r.ParentId), r.State, text(r.SubState), text(r.Outcome), text(r.ResultRef), integer(r.Accounted), integer(r.StartedSeq), integer(r.SettledSeq), integer(r.CurrentAttempt), integer(r.RunningMs)}
+	return []any{r.Id, r.Kind, text(r.ParentId), r.State, text(r.SubState), text(r.Outcome), text(r.ResultRef), integer(r.Accounted), integer(r.CarriesOn), integer(r.StartedSeq), integer(r.SettledSeq), integer(r.CurrentAttempt), integer(r.RunningMs)}
 }
 func (r TasksRow) isUntrusted() bool { return false }
 
