@@ -373,6 +373,42 @@ func TestTextAWriteReturnsIsReadLikeASelect(t *testing.T) {
 	}
 }
 
+// A service is told whether a row's text may be another's: the statement read
+// saved rows of the relation, or the call read text this app did not author.
+func TestARequestSaysWhetherItsTextIsCopied(t *testing.T) {
+	const own = "INSERT INTO records.shared_findings(summary, body) VALUES ('new', 'mine')"
+	for name, tc := range map[string]struct {
+		sql    string
+		copied []bool
+	}{
+		"its own words":            {own, []bool{false}},
+		"after a trusted column":   {"SELECT finding_id FROM records.shared_findings; " + own, []bool{false}},
+		"after untrusted text":     {"SELECT body FROM records.shared_findings; " + own, []bool{true}},
+		"from the relation itself": {"INSERT INTO records.shared_findings(summary, body) SELECT 'new', body FROM records.shared_findings", []bool{true}},
+		"each statement its own":   {"BEGIN; " + own + "; INSERT INTO records.shared_findings(summary, body) SELECT 'copy', body FROM records.shared_findings WHERE summary = 'saved'; COMMIT", []bool{false, true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newRecordsHost(t)
+			h.bench.Untrusted = true
+			_, _, err := h.run("seed", recordcommitstest.Relations(), recordsPath, "INSERT INTO shared_findings(summary, body) VALUES ('saved', 'text')")
+			testutil.FailErr(t, "seed", err)
+			var copied []bool
+			reqs := h.requests(recordcommitstest.Relations())
+			reqs.Approve = func(_ context.Context, requests []recordrelations.WriteRequest) (string, error) {
+				for _, r := range requests {
+					copied = append(copied, r.Copied)
+				}
+				return "", nil
+			}
+			_, _, err = h.runWith("write", reqs, mainPath, "ATTACH '"+recordsPath+"' AS records; "+tc.sql)
+			testutil.FailErr(t, "write", err)
+			if !slices.Equal(copied, tc.copied) {
+				t.Fatalf("copied = %v, want %v", copied, tc.copied)
+			}
+		})
+	}
+}
+
 // End-of-call requests wait for the end of the call, through a later error and
 // through every connection the call opens, and then run once in commit order.
 func TestRecordsTransactionEndOfCallRequestsWaitForTheCall(t *testing.T) {

@@ -201,7 +201,7 @@ func (s *session) beginRequests(p *admit.Plan, nonPersistable []string) error {
 	for o, cols := range p.RequestWriteCols {
 		written[o.Name] = cols
 	}
-	s.records.SetStatement(recordsql.StatementWrite{Form: p.RequestForm, Columns: written})
+	s.records.SetStatement(recordsql.StatementWrite{Form: p.RequestForm, Columns: written, Untrusted: s.result.Untrusted || s.copyState.Untrusted()})
 	s.records.SetCopyCheck(func(relation string, cols []string, vals map[string]any) error {
 		return s.copyState.CheckHostRequest(HostRequest{Table: relation, Columns: cols, Payload: vals}, nil, sources)
 	})

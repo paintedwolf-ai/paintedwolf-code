@@ -264,6 +264,7 @@ func (w *WorkerRows) start(ctx context.Context, tx *sql.Tx, r recordrelations.Wr
 	if err != nil {
 		return recordcommits.RowResult{}, err
 	}
+	start.Copied = r.Copied
 	round, err := w.starts.StartTx(ctx, tx, start)
 	if err != nil {
 		return recordcommits.RowResult{}, err

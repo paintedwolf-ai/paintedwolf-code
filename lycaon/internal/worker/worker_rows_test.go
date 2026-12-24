@@ -36,7 +36,7 @@ type rowsFixture struct {
 	*workerToolsFixture
 	rows *WorkerRows
 	// What the host decides from, which a test may change at any time.
-	webOff, planWithdrawn, ask, noFolders bool
+	webOff, planWithdrawn, ask, noFolders, copied bool
 	head                                  string
 	guard                                 func(earlier []api.WorkerTask) error
 }
@@ -94,7 +94,7 @@ func (f *rowsFixture) propose(t *testing.T, call string, rows ...map[string]any)
 	requests := make([]recordrelations.WriteRequest, len(rows))
 	for i, values := range rows {
 		requests[i] = recordrelations.WriteRequest{
-			Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestInsert, Values: values, Settles: recordrelations.SettleCommit,
+			Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestInsert, Values: values, Settles: recordrelations.SettleCommit, Copied: f.copied,
 		}
 	}
 	c := f.store().Begin("coord", call, "coordinator")
@@ -623,6 +623,45 @@ func TestAStartIsWhatHoldsAfterItsApproval(t *testing.T) {
 				t.Fatalf("a refused row left %d jobs, want %d", n, jobs)
 			}
 		})
+	}
+}
+
+// Copied text is marked as such wherever its worker goes: on the worker, new or
+// planned, and on the session that is given the text.
+func TestCopiedTextKeepsItsOriginWithTheWorker(t *testing.T) {
+	brief := map[string]any{"goal": "look", "done_when": []any{"seen"}}
+	for name, args := range map[string]map[string]any{
+		"new":     {"agent_type": "repo-researcher", "brief": brief},
+		"planned": {"workflow_work_id": "leg-1", "brief": brief},
+	} {
+		for _, copied := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/%t", name, copied), func(t *testing.T) {
+				f := newRowsFixture(t)
+				_, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "plan"}, workerrecords.WorkerSpec{
+					Name: "planned", AgentType: "repo-researcher", ScopeMode: workerrecords.ScopeRead, BlueprintPath: "plan.md", WorkflowWorkID: "leg-1",
+				})
+				testutil.FailErr(t, "plan a worker", err)
+				f.copied = copied
+				c, p, err := f.propose(t, "call", rowOf(t, args))
+				testutil.FailErr(t, "propose", err)
+				commit, err := c.Commit(t.Context(), p)
+				testutil.FailErr(t, "commit", err)
+				testutil.FailErr(t, "start", commit.Err())
+
+				var spawned api.SpawnChildRequest
+				runner := &fakePromptRunner{spawnChild: func(_ context.Context, parent string, req api.SpawnChildRequest) (*api.Session, error) {
+					spawned = req
+					return &api.Session{ID: "child-1", ParentSessionID: parent}, nil
+				}}
+				exec := newTestWorkerExecutor(t, runner)
+				exec.SettlementRounds = f.records
+				_, err = exec.Execute(t.Context(), api.WorkerTask{ID: commit.CommitOutcome.Rows[0].JobID, ParentSessionID: "coord", AgentType: "repo-researcher", Prompt: "look"}, WorkerRunContext{ProjectDir: f.root})
+				testutil.FailErr(t, "run the round", err)
+				if spawned.Copied != copied {
+					t.Fatalf("the worker's session is given copied = %t, want %t", spawned.Copied, copied)
+				}
+			})
+		}
 	}
 }
 

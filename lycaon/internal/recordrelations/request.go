@@ -39,6 +39,10 @@ type WriteRequest struct {
 	Effect  EffectClass
 	// Position is the request's place among the requests of its commit, from 1.
 	Position int
+	// Copied says that the row's text may come from saved rows, or from text that
+	// this app did not author, rather than from the agent's own words. The service
+	// keeps that with what it stores.
+	Copied bool
 	// Prepared is the complete form its service gave the request. The service
 	// applies it unchanged.
 	Prepared json.RawMessage
@@ -75,6 +79,7 @@ type storedRequest struct {
 	Settles   SettlePoint       `json:"settles"`
 	Effect    EffectClass       `json:"effect,omitempty"`
 	Position  int               `json:"position"`
+	Copied    bool              `json:"copied,omitempty"`
 	Prepared  json.RawMessage   `json:"prepared,omitempty"`
 }
 
@@ -82,7 +87,7 @@ type storedRequest struct {
 func EncodeRequests(reqs []WriteRequest) ([]byte, error) {
 	stored := make([]storedRequest, len(reqs))
 	for i, r := range reqs {
-		s := storedRequest{Relation: r.Relation, Service: r.Service, Operation: r.Operation, Op: r.Op, Columns: r.Columns, Settles: r.Settles, Effect: r.Effect, Position: r.Position, Prepared: r.Prepared}
+		s := storedRequest{Relation: r.Relation, Service: r.Service, Operation: r.Operation, Op: r.Op, Columns: r.Columns, Settles: r.Settles, Effect: r.Effect, Position: r.Position, Copied: r.Copied, Prepared: r.Prepared}
 		var err error
 		if s.Values, err = encodeRow(r.Values); err != nil {
 			return nil, fmt.Errorf("%s: %w", r.Relation, err)
@@ -121,7 +126,7 @@ func DecodeRequests(raw []byte) ([]WriteRequest, error) {
 		default:
 			return nil, fmt.Errorf("unknown request operation %q", s.Op)
 		}
-		r := WriteRequest{Relation: s.Relation, Service: s.Service, Operation: s.Operation, Op: s.Op, Columns: s.Columns, Settles: s.Settles, Effect: s.Effect, Position: s.Position, Prepared: s.Prepared}
+		r := WriteRequest{Relation: s.Relation, Service: s.Service, Operation: s.Operation, Op: s.Op, Columns: s.Columns, Settles: s.Settles, Effect: s.Effect, Position: s.Position, Copied: s.Copied, Prepared: s.Prepared}
 		var err error
 		if r.Values, err = decodeRow(s.Values); err != nil {
 			return nil, err

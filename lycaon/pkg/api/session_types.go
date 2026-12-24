@@ -603,6 +603,8 @@ type SpawnChildRequest struct {
 	Files     []string `json:"files,omitempty"`
 	// WorkerJobID identifies the worker run associated with the initial assignment row.
 	WorkerJobID string `json:"-"`
+	// Copied says that Prompt holds text the coordinator copied rather than wrote.
+	Copied bool `json:"-"`
 }
 
 type ToolResultUiVisibility string

@@ -62,6 +62,8 @@ type PreparedStart struct {
 	Subject *workerrecords.ReviewSubject
 	// Review is what a workflow review task reviews.
 	Review *reviewcoverage.Reservation
+	// Copied says that the assignment holds text the coordinator copied.
+	Copied bool
 
 	opID string
 }
@@ -323,6 +325,11 @@ func (s *WorkerStarts) StartTx(ctx context.Context, tx *sql.Tx, p PreparedStart)
 	w, err := startingWorker(ctx, records, p)
 	if err != nil {
 		return StartedRound{}, err
+	}
+	if p.Copied {
+		if err := records.MarkTextCopied(ctx, p.actor(), p.op("copied"), w.WorkerID); err != nil {
+			return StartedRound{}, err
+		}
 	}
 	if p.Review != nil {
 		if err := s.deps.Workflow.RecordReviewTx(ctx, tx, *p.Review); err != nil {

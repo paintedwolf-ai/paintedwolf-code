@@ -139,7 +139,8 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			StartedAt:      startedAt,
 			UpdatedAt:      updatedAt,
 			EndedAt:        endedAt,
-			RowUntrusted:   about != "" || bw.ParkedReason != "" || rec.StopReason != "",
+			// Its scope alone is an agent's, and every worker has one.
+			RowUntrusted: true,
 		}
 		workerAssignment(&row, rec, taskByID[bw.LatestJobID], taskByID)
 		out = append(out, row)
