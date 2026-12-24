@@ -3,7 +3,6 @@ package authzledger
 import (
 	"context"
 	"database/sql"
-	"strings"
 )
 
 const (
@@ -98,20 +97,6 @@ type ApprovalDecisionRecord struct {
 	Gate          string
 	Reasons       []string
 	ApprovalRules []ApprovalRuleCitation
-	// ResolverPolicy names the standing policy rule when ResolvedBy is policy.
-	ResolverPolicy *PolicyIdentity
-}
-
-// PolicyIdentity names the standing policy rule that settled a decision without a person.
-type PolicyIdentity struct {
-	PackID string `json:"pack_id" yaml:"pack_id"`
-	UnitID string `json:"unit_id" yaml:"unit_id"`
-	RuleID string `json:"rule_id" yaml:"rule_id"`
-}
-
-// Complete reports whether every part of the identity is present.
-func (p PolicyIdentity) Complete() bool {
-	return strings.TrimSpace(p.PackID) != "" && strings.TrimSpace(p.UnitID) != "" && strings.TrimSpace(p.RuleID) != ""
 }
 
 // ApprovalRuleCitation is redaction-safe extension policy provenance.

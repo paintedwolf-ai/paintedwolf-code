@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -44,13 +43,11 @@ type StoredCheckpoint struct {
 
 // Resolution records how a checkpoint was settled and by whom.
 type Resolution struct {
-	// By uses the ledger's resolved_by vocabulary: human, expiry, user_stop,
-	// host_stop, or policy.
+	// By uses the ledger's resolved_by vocabulary: human, expiry, user_stop, or
+	// host_stop.
 	By string
 	// PersonID is the person who answered or stopped; empty otherwise.
 	PersonID string
-	// Policy names the standing rule of a policy resolution; the ledger records it.
-	Policy *authzledger.PolicyIdentity
 }
 
 // Store persists human checkpoints.

@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/config"
-	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -125,10 +124,8 @@ type ApprovalGrant struct {
 	Binding          socketref.Binding `json:"socket_binding,omitempty,omitzero" yaml:"socket_binding,omitempty"`
 	Source           string            `yaml:"source,omitempty" json:"source,omitempty"`
 	OwnerOperationID string            `yaml:"owner_operation_id,omitempty" json:"-"`
-	// GrantedByPersonID and GrantedByPolicy name whoever approved the grant;
-	// exactly one is set.
-	GrantedByPersonID string                      `yaml:"granted_by_person_id,omitempty" json:"granted_by_person_id,omitempty"`
-	GrantedByPolicy   *authzledger.PolicyIdentity `yaml:"granted_by_policy,omitempty" json:"granted_by_policy,omitempty"`
+	// GrantedByPersonID names the person who approved the grant.
+	GrantedByPersonID string `yaml:"granted_by_person_id,omitempty" json:"granted_by_person_id,omitempty"`
 	// SecretFingerprints compose coverage across active grants.
 	SecretFingerprints []string `yaml:"secret_fingerprints,omitempty" json:"secret_fingerprints,omitempty"`
 	// SecretDestinationID binds configured provider trust.
@@ -536,7 +533,7 @@ func (s *ApprovalStore) UpsertGlobalGrant(grant ApprovalGrant) (bool, error) {
 		return false, err
 	}
 	if !grant.ToDomain().Granted() {
-		return false, fmt.Errorf("durable grant requires the person or policy that approved it")
+		return false, fmt.Errorf("durable grant requires the person who approved it")
 	}
 	var socketOwner *socketref.Lease
 	if grant.Category == ApprovalCategorySocketPath {
