@@ -10074,7 +10074,7 @@ export interface components {
             base_branch: string;
             /** @description Commits merged; zero when landed is false. */
             commits: number;
-            /** @description Empty on success. Otherwise one of nothing_to_land, base_missing, base_dirty, base_on_other_branch, base_branch_missing, detached_head, conflict. */
+            /** @description Empty on success. Otherwise one of nothing_to_land, base_missing, base_dirty, base_on_other_branch, base_branch_missing, detached_head, conflict, merge_failed. */
             reason: string;
             /** @description Repo-toplevel-relative conflict paths when reason is conflict. */
             conflicts: string[];
