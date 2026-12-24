@@ -198,7 +198,8 @@ func TestSpendNudgesCartesianWitness(t *testing.T) {
 	}
 }
 
-// GAP-29: compaction.RenderContinuation across levels, with and without readable records, and toolfeedback.ProgramPolicyBlock.RenderSettled.
+// GAP-29: compaction.RenderContinuation across levels, with and without
+// readable records, and toolfeedback.ProgramPolicyBlock.RenderSettled.
 func TestContinuationAndSettledPolicyBlockCartesianWitness(t *testing.T) {
 	t.Parallel()
 
