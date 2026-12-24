@@ -141,12 +141,17 @@ func TestWaitsEndOnlyOnUnaccountedResults(t *testing.T) {
 					jobs.finish(t, f, fmt.Sprintf("job-%d", finished))
 					finished++
 				case 1:
-					jobs.set(func() {
-						if len(jobs.order) > 0 {
-							jobs.accounted[jobs.order[rng.IntN(len(jobs.order))]] = true
-							heldBack++
-						}
-					})
+					// Only an open turn can account for a result before its wake runs.
+					if parked {
+						continue
+					}
+					id := fmt.Sprintf("job-%d", finished)
+					finished++
+					finish := f.loop.Admission.BeginPromptExecution(t.Context(), "session")
+					jobs.finish(t, f, id)
+					jobs.set(func() { jobs.accounted[id] = true })
+					heldBack++
+					f.drain(t, finish)
 				case 2:
 					if !parked {
 						f.parkForWorker(t, fmt.Sprintf("wait-%d", step))
