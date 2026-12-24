@@ -45330,6 +45330,20 @@ components:
       properties:
         enabled:
           type: boolean
+    RunningGitChange:
+      x-go-generate: true
+      type: object
+      required:
+        - command
+        - project_name
+      additionalProperties: false
+      properties:
+        command:
+          type: string
+          description: The Git command, without "git".
+        project_name:
+          type: string
+          description: Name of the project whose repository changes, or of the folder when it is in no project.
     PowerSettingsResponse:
       x-go-generate: true
       type: object
@@ -45356,6 +45370,11 @@ components:
         last_error:
           type: string
           description: Most recent assertion failure, omitted after a successful acquisition.
+        git_changes:
+          type: array
+          description: Git changes that are running. Quitting Painted Wolf Code waits for them.
+          items:
+            $ref: '#/components/schemas/RunningGitChange'
         background_processes:
           type: array
           description: Live background commands currently running across all projects that quitting Painted Wolf Code will terminate.

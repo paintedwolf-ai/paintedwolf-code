@@ -575,6 +575,7 @@ var generatedDTOs = map[string]any{
 	"RewindPreviewResponse":                 api.RewindPreviewResponse{},
 	"RewindSessionRequest":                  api.RewindSessionRequest{},
 	"RewindSessionResponse":                 api.RewindSessionResponse{},
+	"RunningGitChange":                      api.RunningGitChange{},
 	"SaveEditorDocumentRequest":             api.SaveEditorDocumentRequest{},
 	"ScanAgentBudget":                       api.ScanAgentBudget{},
 	"ScanDelta":                             api.ScanDelta{},

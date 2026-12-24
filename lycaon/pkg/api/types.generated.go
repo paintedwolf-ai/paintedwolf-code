@@ -6967,6 +6967,8 @@ type PowerSettingsResponse struct {
 	ActiveWorkCount int `json:"active_work_count"`
 	// Most recent assertion failure, omitted after a successful acquisition.
 	LastError string `json:"last_error,omitempty"`
+	// Git changes that are running. Quitting Painted Wolf Code waits for them.
+	GitChanges []RunningGitChange `json:"git_changes,omitempty"`
 	// Live background commands currently running across all projects that quitting Painted Wolf Code will terminate.
 	BackgroundProcesses []ProjectBackgroundProcess `json:"background_processes,omitempty"`
 }
@@ -8482,6 +8484,14 @@ func (v RewindSessionResponse) MarshalJSON() ([]byte, error) {
 		value.RestoredPaths = []string{}
 	}
 	return literaljson.Marshal(value)
+}
+
+// RunningGitChange
+type RunningGitChange struct {
+	// The Git command, without "git".
+	Command string `json:"command"`
+	// Name of the project whose repository changes, or of the folder when it is in no project.
+	ProjectName string `json:"project_name"`
 }
 
 // SaveEditorDocumentRequest

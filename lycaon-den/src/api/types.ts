@@ -18162,6 +18162,12 @@ export interface components {
         UpdateFileSummariesSettingsRequest: {
             enabled?: boolean;
         };
+        RunningGitChange: {
+            /** @description The Git command, without "git". */
+            command: string;
+            /** @description Name of the project whose repository changes, or of the folder when it is in no project. */
+            project_name: string;
+        };
         PowerSettingsResponse: {
             /** @description Device preference for preventing macOS idle sleep while authoritative host work is active. */
             keep_awake_while_working: boolean;
@@ -18173,6 +18179,8 @@ export interface components {
             active_work_count: number;
             /** @description Most recent assertion failure, omitted after a successful acquisition. */
             last_error?: string;
+            /** @description Git changes that are running. Quitting Painted Wolf Code waits for them. */
+            git_changes?: components["schemas"]["RunningGitChange"][];
             /** @description Live background commands currently running across all projects that quitting Painted Wolf Code will terminate. */
             background_processes?: components["schemas"]["ProjectBackgroundProcess"][];
         };
@@ -36045,6 +36053,7 @@ export type ProjectSettingsRejectCode = components["schemas"]["ProjectSettingsRe
 export type ProjectSettingsRejectedRow = components["schemas"]["ProjectSettingsRejectedRow"];
 export type FileSummariesSettingsResponse = components["schemas"]["FileSummariesSettingsResponse"];
 export type UpdateFileSummariesSettingsRequest = components["schemas"]["UpdateFileSummariesSettingsRequest"];
+export type RunningGitChange = components["schemas"]["RunningGitChange"];
 export type PowerSettingsResponse = components["schemas"]["PowerSettingsResponse"];
 export type UpdatePowerSettingsRequest = components["schemas"]["UpdatePowerSettingsRequest"];
 export type VerifySuggestionState = components["schemas"]["VerifySuggestionState"];
