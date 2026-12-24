@@ -56,28 +56,23 @@ func dirIsEmpty(dir string) (bool, error) {
 	return true, nil
 }
 
-// leftoverDraft returns the project's old draft path while it holds files that
-// saving the project to a folder did not move. The folder itself is the record.
-// Until cleanup ends or stops, the draft there is only waiting to be removed.
-func leftoverDraft(p *Project) string {
+// leftoverDraft returns the project's old draft path unless the folder there is
+// known to be gone or empty. The folder itself is the record. Until cleanup ends
+// or stops, the draft there is only waiting to be removed.
+func leftoverDraft(p *Project) (string, error) {
 	if p.IsDraft || (p.Promotion != nil && p.Promotion.RecoveryCode == PromotionRecoveryNone) {
-		return ""
+		return "", nil
 	}
 	base, err := configdir.UserConfigDir()
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("old draft workspace: %w", err)
 	}
 	path := enginepaths.DraftWorkspaceUnder(base, p.ID)
-	info, err := os.Lstat(path)
-	if err != nil {
-		return ""
+	empty, err := dirIsEmpty(path)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && empty) {
+		return "", nil
 	}
-	if info.IsDir() {
-		if empty, err := dirIsEmpty(path); err == nil && empty {
-			return ""
-		}
-	}
-	return path
+	return path, nil
 }
 
 // SamePath reports whether two paths resolve to the same directory.

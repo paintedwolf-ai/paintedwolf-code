@@ -286,6 +286,15 @@ func TestPromotionKeepsAndReportsFilesPutAtTheOldDraftPlace(t *testing.T) {
 				}
 			}
 			requireReported(true)
+			for _, unreadable := range []string{f.source, filepath.Dir(f.source)} {
+				testutil.FailErr(t, "make "+unreadable+" unreadable", os.Chmod(unreadable, 0))
+				one, err := reg.Get(t.Context(), f.projectID)
+				testutil.FailErr(t, "restore "+unreadable, os.Chmod(unreadable, 0o700))
+				testutil.FailErr(t, "read project", err)
+				if one.LeftoverDraft == "" {
+					t.Fatalf("their files are not reported while %s cannot be read", unreadable)
+				}
+			}
 			testutil.FailErr(t, "take their file away", os.Remove(theirs))
 			requireReported(false)
 		}

@@ -298,7 +298,9 @@ func (r *SQLRegistry) List(ctx context.Context) ([]Project, error) {
 			return nil, err
 		}
 		p.Promotion = promotions[p.ID]
-		p.LeftoverDraft = leftoverDraft(p)
+		if p.LeftoverDraft, err = leftoverDraft(p); err != nil {
+			return nil, err
+		}
 		p.Outside = outsideRoot(p.ID, outside[p.ID], p.CreatedAt)
 		if err := ValidateLifecycle(p); err != nil {
 			return nil, err
