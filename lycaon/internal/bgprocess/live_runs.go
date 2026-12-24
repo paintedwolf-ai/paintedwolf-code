@@ -15,6 +15,7 @@ func monotonic() time.Duration { return time.Since(monotonicOrigin) }
 // records do not hold.
 func (r *Registry) LiveRuns(sessionID string) map[string]processruns.Live {
 	sessionID = strings.TrimSpace(sessionID)
+	unrecorded := r.Output.runs.Unrecorded(sessionID)
 	r.jobs.mu.Lock()
 	defer r.jobs.mu.Unlock()
 	live := map[string]processruns.Live{}
@@ -29,7 +30,7 @@ func (r *Registry) LiveRuns(sessionID string) map[string]processruns.Live {
 		proc.buffer.mu.Unlock()
 		live[handle] = run
 	}
-	for handle, end := range r.Output.unrecorded[sessionID] {
+	for handle, end := range unrecorded {
 		run := live[handle]
 		run.End = &end
 		live[handle] = run

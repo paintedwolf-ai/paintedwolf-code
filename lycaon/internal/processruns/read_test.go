@@ -137,7 +137,7 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 		return processruns.ReadDetails(t.Context(), tx, "session", live, 9*time.Second)
 	})
 	for _, detail := range details {
-		if detail.Reason == processruns.ReasonHostRestarted && (detail.Quiet != nil || detail.Refusals != nil || detail.EndedAt != nil) {
+		if detail.Reason == processruns.ReasonEndUnknown && (detail.Quiet != nil || detail.Refusals != nil || detail.EndedAt != nil) {
 			t.Fatalf("lost run reports what nobody saw: %+v", detail)
 		}
 	}
