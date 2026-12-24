@@ -91,7 +91,9 @@ func (s *Transcript) writeTranscriptExport(ctx context.Context, file io.Writer, 
 		var b strings.Builder
 		writeMarkdownPreamble(&b, transcriptMarkdownOpts{Title: sess.Title, SessionID: sess.ID, ExportedAt: time.Now().UTC()})
 		err = read(ctx, sess.ID, func(page wire.SessionTranscriptPage) error {
-			writeMarkdownMessages(&b, page.Messages)
+			if err := writeMarkdownMessages(&b, page.Messages); err != nil {
+				return err
+			}
 			_, writeErr := out.WriteString(b.String())
 			b.Reset()
 			return writeErr

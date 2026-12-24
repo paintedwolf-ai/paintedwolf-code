@@ -3,6 +3,7 @@ import { LycaonApiError } from "../../api/http.ts";
 import type { BackupRestoreResult } from "../../api/types.ts";
 import { pickBackupArchive } from "../../platform/files/folder.ts";
 import { confirmDestructive } from "../../platform/interaction/confirm-dialog.ts";
+import { reportSurfaceFailure, type SurfaceFailureCopy } from "../../notices/surface-failure.ts";
 import { downloadExport } from "../../platform/files/save-file.ts";
 import { isTauriRuntime } from "../../platform/runtime.ts";
 import { hostSharesDevice } from "../../platform/connection/host-identity.ts";
@@ -112,11 +113,23 @@ export async function runRestoreBackup(
   }
 }
 
+const EXPORT_FAILED: SurfaceFailureCopy = {
+  code: "chat_export_failed",
+  title: "Chat not exported",
+  suggestedAction: "Export the chat again.",
+};
+
+/** Saves a chat to a file. A failure becomes a notice of the chat's project. */
 export async function exportSessionTranscript(
   client: LycaonClient,
   sessionId: string,
   format: "md" | "json",
+  projectId: string,
 ): Promise<void> {
-  const { blob, filename } = await client.exportSessionTranscript(sessionId, format);
-  await downloadExport(blob, filename);
+  try {
+    const { blob, filename } = await client.exportSessionTranscript(sessionId, format);
+    await downloadExport(blob, filename);
+  } catch (failure) {
+    reportSurfaceFailure(EXPORT_FAILED, failure, projectId);
+  }
 }

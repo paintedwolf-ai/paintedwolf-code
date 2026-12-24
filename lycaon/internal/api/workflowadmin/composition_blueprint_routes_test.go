@@ -127,7 +127,7 @@ func TestAnInterruptedLaunchLeavesNoChat(t *testing.T) {
 	kept["written in"] = written
 	empty := stopped()
 
-	testutil.FailErr(t, "recover chats", f.lifecycle.ResumePreparingSessions(t.Context()))
+	testutil.FailErr(t, "recover chats", f.lifecycle.RemoveUnfinishedLaunches(t.Context()))
 	if _, err := f.sessions.Sessions.Get(t.Context(), empty); !errors.Is(err, store.ErrSessionNotFound) {
 		t.Errorf("interrupted launch's chat read = %v, want it gone", err)
 	}

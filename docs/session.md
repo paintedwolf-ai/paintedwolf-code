@@ -76,11 +76,13 @@ Delete is one lifecycle transition, not a cascade: held processes are disposed b
 
 ### Creation and preparation
 
-A chat and its task start, the boundary its changes are reviewed against, commit in one transaction. If the first turn recorded no boundary of its own, the chat's changes are measured from the task start, never from a later turn, which would hide work. Preparation interrupted by an engine stop resumes for each chat separately and ends as ready or failed.
+A chat and its task start, the boundary its changes are reviewed against, commit in one transaction. If the first turn recorded no boundary of its own, the chat's changes are measured from the task start, never from a later turn, which would hide work. Preparation interrupted by an engine stop resumes for each chat separately and ends as ready or failed. A chat stored for a blueprint launch says so until the launch arms it with the blueprint or starts its workflow. If the engine stops in between, the empty chat is removed at the next start, because the person never saw it and launches again.
 
 ### Reading and exporting
 
-A chat opens whole or returns an error: a part that could not be read must not look absent. A workflow run that cannot continue is known state, so its chat still opens. An export reads the transcript from one snapshot and carries tool results in full, because the file has no later read to fetch them.
+A chat opens whole or returns an error: a part that could not be read must not look absent. A workflow run that cannot continue is known state, so its chat still opens. A run whose own stored definition is unusable can never continue: it ends when the person next writes, and the message is accepted. A run whose version is only missing from the catalog stays, because the version can return.
+
+An export reads the transcript from one snapshot. It carries messages, tool results, worker results and the file changes recorded with them in full, because the file has no later read to fetch them. For changes past the recorded bound it states how many more files changed. JSON is the transcript as the API returns it; Markdown is the same conversation to read, without the internal rows the chat page hides.
 
 ### Order: activity, record changes, and pins
 

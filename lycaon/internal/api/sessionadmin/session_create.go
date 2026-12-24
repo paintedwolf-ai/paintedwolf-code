@@ -108,6 +108,22 @@ func (s *Lifecycle) CreateReservedSession(ctx context.Context, req wire.CreateSe
 	return sess, nil
 }
 
+// RemoveUnfinishedLaunches deletes the empty chats of blueprint launches that an
+// engine stop kept from answering. The person launches again and gets the only
+// chat. It runs before the engine takes requests: a live launch looks the same.
+func (s *Lifecycle) RemoveUnfinishedLaunches(ctx context.Context) error {
+	ids, err := s.Workflows.Blueprints.Scaffold.UnfinishedBlueprintLaunches(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if deleteErr := s.SessionStore.Delete(ctx, id); deleteErr != nil && !errors.Is(deleteErr, sessionstore.ErrSessionNotFound) {
+			err = errors.Join(err, deleteErr)
+		}
+	}
+	return err
+}
+
 // ResumePreparingSessions restarts preparation that an engine stop interrupted.
 // Each chat settles on its own: one that cannot resume records its failure and
 // leaves the others to theirs.
@@ -288,7 +304,10 @@ func (s *Lifecycle) MaterializeSession(
 		projectview.PublishTouch(s.Projects, s.Events, ctx, projectID)
 	}
 
-	return s.createSession(ctx, req, projectID, wire.SessionStatusIdle, SessionReservation{ID: uuid.NewString()})
+	id := uuid.NewString()
+	return s.createSession(ctx, req, projectID, wire.SessionStatusIdle, SessionReservation{ID: id, Commit: func(ctx context.Context, tx *sql.Tx) error {
+		return s.Workflows.Blueprints.Scaffold.BeginBlueprintLaunch(ctx, tx, id)
+	}})
 }
 
 func (s *Lifecycle) DiscardMaterializedSession(ctx context.Context, sessionID string) {

@@ -21,7 +21,8 @@ func TranscriptMessageWithCallOrigin(msg api.Message, callOrigin api.MessageOrig
 }
 
 func projectMessage(msg api.Message, callOrigin api.MessageOrigin, bodies contentBodies) api.Message {
-	out := projectFileEdits(RedactMessage(ProjectLegacyTruncation(msg)))
+	screened := RedactMessage(ProjectLegacyTruncation(msg))
+	out := projectFileEdits(screened)
 	if out.Role == api.MessageRoleAssistant && len(out.ToolCalls) > 0 {
 		out.Content = ""
 		out.ContentParts = nil
@@ -29,7 +30,11 @@ func projectMessage(msg api.Message, callOrigin api.MessageOrigin, bodies conten
 		out.NavigationRefs = nil
 		out.SourceContext = nil
 	}
-	return describeActions(projectContent(out, bodies), callOrigin)
+	view := describeActions(projectContent(out, bodies), callOrigin)
+	if bodies == wholeBodies {
+		return withFileEdits(view, screened)
+	}
+	return view
 }
 
 // describeActions attaches each action's card. It runs on every projection,
@@ -123,7 +128,7 @@ func TranscriptMessagesWithContext(
 }
 
 // WholeTranscriptMessagesWithContext is TranscriptMessagesWithContext for a copy
-// that leaves the host: tool arguments and results are carried in full.
+// that leaves the host: tool arguments, results and file edits are carried in full.
 func WholeTranscriptMessagesWithContext(
 	msgs []api.Message,
 	extraAssistantOrigins map[string]api.MessageOrigin,

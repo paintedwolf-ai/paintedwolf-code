@@ -5,13 +5,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func renderTranscriptMarkdown(messages []wire.Message, opts transcriptMarkdownOpts) string {
+func renderTranscriptMarkdown(t *testing.T, messages []wire.Message, opts transcriptMarkdownOpts) string {
+	t.Helper()
 	var b strings.Builder
 	writeMarkdownPreamble(&b, opts)
-	writeMarkdownMessages(&b, messages)
+	testutil.FailErr(t, "write messages", writeMarkdownMessages(&b, messages))
 	return b.String()
 }
 
@@ -28,7 +30,7 @@ func TestRenderTranscriptMarkdownQuotesResultsWhole(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			md := renderTranscriptMarkdown([]wire.Message{
+			md := renderTranscriptMarkdown(t, []wire.Message{
 				{
 					Role: wire.MessageRoleTool, Visibility: wire.MessageVisibilityTranscript,
 					ToolResult: &wire.ToolResult{Tool: "read", ToolCallID: "c1", Content: content},
@@ -85,7 +87,7 @@ func TestRenderTranscriptMarkdownDropsInternalRowsAndLabelsRoles(t *testing.T) {
 		},
 		{Role: wire.MessageRoleUser, Content: "hidden nudge", Visibility: wire.MessageVisibilityInternal},
 	}
-	md := renderTranscriptMarkdown(msgs, transcriptMarkdownOpts{
+	md := renderTranscriptMarkdown(t, msgs, transcriptMarkdownOpts{
 		Title:      "Demo Chat",
 		SessionID:  "abcdef12-3456-7890",
 		ExportedAt: time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC),
@@ -118,7 +120,7 @@ func TestRenderTranscriptMarkdownExportsConversationShownToPerson(t *testing.T) 
 		t.Run(string(kind), func(t *testing.T) {
 			t.Parallel()
 			content := "row of kind " + string(kind)
-			md := renderTranscriptMarkdown([]wire.Message{{
+			md := renderTranscriptMarkdown(t, []wire.Message{{
 				Role: wire.MessageRoleUser, Kind: kind, Content: content, Visibility: wire.MessageVisibilityTranscript,
 			}}, transcriptMarkdownOpts{SessionID: "s"})
 			want := !kind.HiddenFromPerson() && !kind.ExcludedFromModelHistory()
@@ -180,7 +182,7 @@ func TestRenderTranscriptMarkdownHidesDraftProseButKeepsActions(t *testing.T) {
 			Visibility:  wire.MessageVisibilityTranscript,
 		},
 	}
-	md := renderTranscriptMarkdown(msgs, transcriptMarkdownOpts{Title: "Demo", SessionID: "s1"})
+	md := renderTranscriptMarkdown(t, msgs, transcriptMarkdownOpts{Title: "Demo", SessionID: "s1"})
 	if strings.Contains(md, "private orchestration prose") || strings.Contains(md, "rejected private attempt") {
 		t.Fatalf("draft prose leaked into Markdown export: %s", md)
 	}

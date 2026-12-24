@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
@@ -83,6 +84,20 @@ func (m *Commands) Exit(ctx context.Context, sessionID, runID string, expectedRe
 		return exited, err
 	}
 	return m.exitRun(ctx, sessionID, runID, expectedRevision, reason)
+}
+
+// EndUnusable ends a run whose stored definition can never be read again. The
+// request that found it goes on, so the session's turn is not stopped. A run
+// another request ended first is no error.
+func (m *Commands) EndUnusable(ctx context.Context, run *api.WorkflowRun) error {
+	_, err := m.exitRun(ctx, run.SessionID, run.ID, run.Revision, runstate.ExitReasonDefinitionUnusable)
+	if errors.Is(err, runstate.ErrRevisionConflict) {
+		current, readErr := m.Runs.Get(ctx, run.ID)
+		if readErr == nil && current != nil && current.Status.IsTerminal() {
+			return nil
+		}
+	}
+	return err
 }
 
 func (m *Commands) exitRun(ctx context.Context, sessionID, runID string, expectedRevision int64, reason string) (*api.WorkflowRun, error) {

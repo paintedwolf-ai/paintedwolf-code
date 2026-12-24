@@ -263,7 +263,7 @@ func getSessionSQL(ctx context.Context, s *sqlCore, id string) (*api.Session, er
 	return sess, nil
 }
 
-// List returns all sessions.
+// List returns all sessions without their current turn.
 func (s *sqlSessions) List(ctx context.Context) ([]*api.Session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -286,11 +286,6 @@ func (s *sqlSessions) List(ctx context.Context) ([]*api.Session, error) {
 			return nil, err
 		}
 		sess.UntrustedContent = untrusted
-		turnSource, err := (&sqlTranscript{core: s.core}).ReadSourceTurn(ctx, sess.ID, 0)
-		if err != nil {
-			return nil, err
-		}
-		sess.CurrentTurn = turnSource.Number
 		out = append(out, sess)
 	}
 	return out, nil

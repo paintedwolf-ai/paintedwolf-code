@@ -1,12 +1,16 @@
 package sessionadmin
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/lycaon/lycaon/internal/sourcecomparison"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/workercompletionxml"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -31,7 +35,7 @@ func writeMarkdownPreamble(b *strings.Builder, opts transcriptMarkdownOpts) {
 }
 
 // writeMarkdownMessages turns the conversation shown to a person into Markdown.
-func writeMarkdownMessages(b *strings.Builder, messages []wire.Message) {
+func writeMarkdownMessages(b *strings.Builder, messages []wire.Message) error {
 	for _, msg := range messagesForMarkdownExport(messages) {
 		switch msg.Role {
 		case wire.MessageRoleUser:
@@ -59,7 +63,11 @@ func writeMarkdownMessages(b *strings.Builder, messages []wire.Message) {
 			if msg.ToolResult != nil && strings.TrimSpace(msg.ToolResult.Content) != "" {
 				body = msg.ToolResult.Content
 			}
-			writeFence(b, body)
+			writeFence(b, "", body)
+			writeWorkerResult(b, msg.WorkerSummary)
+			if err := writeFileChanges(b, msg.ToolResult); err != nil {
+				return err
+			}
 		case wire.MessageRoleSystem:
 			b.WriteString("## System\n\n")
 			writeBody(b, msg.Content)
@@ -68,6 +76,44 @@ func writeMarkdownMessages(b *strings.Builder, messages []wire.Message) {
 			writeBody(b, msg.Content)
 		}
 	}
+	return nil
+}
+
+// writeWorkerResult puts what a worker reported under the call that started it.
+func writeWorkerResult(b *strings.Builder, worker *wire.WorkerSummaryMeta) {
+	if worker == nil {
+		return
+	}
+	text := worker.Envelope
+	if report, ok := workercompletionxml.Unmarshal(worker.Envelope); ok {
+		parts := []string{report.Summary, report.TaskResult, report.Digest, report.ReportJSON, report.DecisionRequestJSON, report.ProofJSON}
+		text = strings.Join(slices.DeleteFunc(parts, func(part string) bool { return strings.TrimSpace(part) == "" }), "\n\n")
+	}
+	fmt.Fprintf(b, "> worker: %s, %s\n\n", cmp.Or(strings.TrimSpace(worker.WorkerName), worker.AgentType), worker.Status)
+	writeFence(b, "", text)
+}
+
+// writeFileChanges puts every change recorded with a result under it.
+func writeFileChanges(b *strings.Builder, result *wire.ToolResult) error {
+	if result == nil {
+		return nil
+	}
+	edits, omitted := result.FileEdits, result.FileEditsOmitted
+	if promotion := result.OverlayPromotion; promotion != nil {
+		edits, omitted = slices.Concat(edits, promotion.Files), omitted+promotion.FilesOmitted
+	}
+	for _, edit := range edits {
+		patch, err := sourcecomparison.Patch(edit)
+		if err != nil {
+			return fmt.Errorf("export change to %s: %w", edit.Path, err)
+		}
+		fmt.Fprintf(b, "> file: %s\n\n", edit.Path)
+		writeFence(b, "diff", patch)
+	}
+	if omitted > 0 {
+		fmt.Fprintf(b, "> more files changed: %d\n\n", omitted)
+	}
+	return nil
 }
 
 // messagesForMarkdownExport keeps the conversation a person sees: a row's kind
@@ -187,7 +233,7 @@ func writeBody(b *strings.Builder, content string) {
 
 // writeFence quotes content whole. The fence is longer than any run of
 // backticks inside, so nothing in the content can close it.
-func writeFence(b *strings.Builder, content string) {
+func writeFence(b *strings.Builder, language, content string) {
 	longest, run := 0, 0
 	for _, r := range content {
 		if r != '`' {
@@ -198,7 +244,7 @@ func writeFence(b *strings.Builder, content string) {
 		longest = max(longest, run)
 	}
 	fence := strings.Repeat("`", max(3, longest+1))
-	b.WriteString(fence + "\n" + content)
+	b.WriteString(fence + language + "\n" + content)
 	if !strings.HasSuffix(content, "\n") {
 		b.WriteByte('\n')
 	}

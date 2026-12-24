@@ -87,6 +87,32 @@ func TestSessionModeInheritedAndLatchedByAdmission(t *testing.T) {
 	})
 }
 
+// A chat's turn that cannot be read must not turn a stored mode change into an
+// error, nor keep other chats out of a list that does not carry it.
+func TestAnUnreadableTurnNeitherHalfChangesTheModeNorFailsTheList(t *testing.T) {
+	db := testdbfixture.Open(t, "mode.db")
+	testdbseed.InsertProjectRoot(t, db, testdbseed.DefaultProjectID, t.TempDir())
+	sessions := NewSQL(db).Sessions
+	root, err := sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create chat", err)
+	_, err = db.ExecContext(t.Context(), "ALTER TABLE session_source_turns RENAME TO unreadable_turns")
+	testutil.FailErr(t, "make turns unreadable", err)
+
+	listed, err := sessions.List(t.Context())
+	testutil.FailErr(t, "list chats", err)
+	if len(listed) != 1 || listed[0].ID != root.ID {
+		t.Fatalf("listed chats = %+v", listed)
+	}
+	if _, err := sessions.SetMode(t.Context(), root.ID, api.SessionModeAsk); err == nil {
+		t.Fatal("mode change answered without the chat's turn")
+	}
+	authority, err := sessions.ResolveEffectiveMode(t.Context(), root.ID)
+	testutil.FailErr(t, "read mode", err)
+	if authority.Mode == api.SessionModeAsk {
+		t.Fatal("a mode change that answered with an error was stored")
+	}
+}
+
 func TestSessionModeFirstPromptRacesPreStartPatch(t *testing.T) {
 	runModeStoreCases(t, func(t *testing.T, st modeStore) {
 		ctx := t.Context()
