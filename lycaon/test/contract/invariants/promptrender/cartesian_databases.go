@@ -220,6 +220,39 @@ func checkUnreadDatabases(ctx context.Context, engine *prompts.FileTemplateEngin
 	if (unread != silent) != told || strings.Count(unread, "\n") != want {
 		return fmt.Errorf("told=%t: %q after %q", told, unread, silent)
 	}
+	return checkUncheckedFolder(ctx, engine, auth, rows, roots, read)
+}
+
+// checkUncheckedFolder renders each folder once as the one that could not be
+// checked. Its row says so, and every other row reads as if it were not there.
+func checkUncheckedFolder(ctx context.Context, engine *prompts.FileTemplateEngine, auth hoststate.TurnAuthority, rows []map[string]any, roots []databaseAxis, read bool) error {
+	render := func(rows []map[string]any) (string, error) {
+		return engine.Render(ctx, "partials/workspace-folders.md", map[string]any{"folders": prompts.DatabaseClaims(auth.Reader, rows)})
+	}
+	for i := range rows {
+		closed := make([]map[string]any, len(rows))
+		for j, row := range rows {
+			closed[j] = maps.Clone(row)
+		}
+		delete(closed[i], "database_candidate")
+		silent, err := render(closed)
+		if err != nil {
+			return err
+		}
+		prompts.MarkFolderUnchecked(closed[i])
+		unchecked, err := render(closed)
+		if err != nil {
+			return err
+		}
+		told := read && !roots[i].hidden
+		want := strings.Count(silent, "\n")
+		if told {
+			want++
+		}
+		if (unchecked != silent) != told || strings.Count(unchecked, "\n") != want {
+			return fmt.Errorf("unchecked folder %d told=%t: %q after %q", i, told, unchecked, silent)
+		}
+	}
 	return nil
 }
 

@@ -122,8 +122,16 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 		}
 		return
 	}
+	unread := map[string]bool{}
+	for _, entry := range f.Entries() {
+		unread[entry.RootID()] = entry.Unread()
+	}
 	for _, row := range rows {
 		id, _ := row["id"].(string)
+		if unread[id] {
+			prompts.MarkFolderUnchecked(row)
+			continue
+		}
 		ref, ok := byID[id]
 		binding := prompts.BindFolder(ref, profile)
 		if !ok || !binding.Matches(row, profile, !kick) {

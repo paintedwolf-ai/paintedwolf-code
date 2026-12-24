@@ -118,8 +118,8 @@ func TestReviewedIntentDisposition(t *testing.T) {
 		t.Fatal("proposal lost after a failed read", list, err)
 	}
 	base = "v2"
-	if _, err := reviews.Decide(ctx, second.Intent.PlanID, second.Digest, true, apply); !errors.Is(err, workspace.ErrStale) {
-		t.Fatal("edited after review", err)
+	if ended, err := reviews.Decide(ctx, second.Intent.PlanID, second.Digest, true, apply); err != nil || ended.State != workspace.ReviewFailed || ended.Reason != relation.ReasonSourceChanged {
+		t.Fatal("edited after review", ended, err)
 	}
 	third := submit("W")
 	ro, _ := f.Reviews(key, reviewBudget{}, nil)
@@ -148,7 +148,7 @@ func TestReviewedIntentDisposition(t *testing.T) {
 		}
 		return 0, true, context.Canceled
 	})
-	if !errors.Is(err, context.Canceled) || result.State != workspace.ReviewPartial {
+	if err != nil || result.State != workspace.ReviewPartial || result.Reason != relation.ReasonInspectSourceLedger {
 		t.Fatal("lost uncertainty", result, err)
 	}
 	for _, prepared := range []bool{false, true} {
@@ -297,27 +297,41 @@ func TestReviewEndsOnlyWhenTheSourceChanged(t *testing.T) {
 	answer = workspace.ErrSourceChanged
 	ended, err := apply(item, publish(nil, true))
 	answer = nil
-	if ended.State != workspace.ReviewFailed || !errors.Is(err, workspace.ErrStale) {
+	if err != nil || ended.State != workspace.ReviewFailed || ended.Reason != relation.ReasonSourceChanged {
 		t.Errorf("changed source: %+v, %v", ended, err)
 	}
 	item = submit()
-	if ended, _ = apply(item, publish(workspace.ErrSourceChanged, true)); ended.State != workspace.ReviewFailed {
-		t.Errorf("source changed during publication: %+v", ended)
+	if ended, err = apply(item, publish(workspace.ErrSourceChanged, true)); err != nil || ended.State != workspace.ReviewFailed {
+		t.Errorf("source changed during publication: %+v, %v", ended, err)
 	}
 	if again, err := apply(item, publish(nil, true)); err != nil || again.State != workspace.ReviewFailed {
 		t.Errorf("an ended approval was published: %+v, %v", again, err)
 	}
 
-	// Losing the chat's access after files were written says nothing about
-	// the request: the change may be saved.
-	item = submit()
-	_, err = apply(item, func(_ context.Context, _ relation.Intent, _ relation.Preview, _ []string, prepared func([]string) error) (int, bool, error) {
-		testutil.FailErr(t, "prepare", prepared([]string{"journal"}))
-		r.Roots[0].Authority = "revoked"
-		return 1, false, nil
-	})
-	if shell.Kind(err) != shell.Uncertain || errors.Is(err, workspace.ErrStale) {
-		t.Errorf("failure after publication = %v", err)
+	// A state that could not be saved is no answer. Where files may have
+	// changed, the change may be saved.
+	granted := r.Roots[0].Authority
+	for _, end := range []struct {
+		committed int
+		uncertain bool
+		failure   error
+		want      shell.ErrorKind
+	}{
+		{1, false, nil, shell.Uncertain},
+		{1, false, context.Canceled, shell.Uncertain},
+		{0, true, workspace.ErrSourceChanged, shell.Uncertain},
+		{0, false, workspace.ErrSourceChanged, shell.Stale},
+	} {
+		item = submit()
+		ended, err := apply(item, func(_ context.Context, _ relation.Intent, _ relation.Preview, _ []string, prepared func([]string) error) (int, bool, error) {
+			testutil.FailErr(t, "prepare", prepared([]string{"journal"}))
+			r.Roots[0].Authority = "revoked"
+			return end.committed, end.uncertain, end.failure
+		})
+		if shell.Kind(err) != end.want || ended.State != "" {
+			t.Errorf("unsaved end %+v answered %q, %v", end, ended.State, err)
+		}
+		r.Roots[0].Authority = granted
 	}
 }
 

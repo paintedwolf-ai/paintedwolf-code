@@ -29,6 +29,9 @@ var (
 	// ErrUnreadable reports that the host could not read what it needed. It
 	// says nothing about the caller's authority or the saved data.
 	ErrUnreadable = shell.Classify(shell.Unreadable, errors.New("database could not be read"))
+	// ErrFolderUnread is the ErrUnreadable of one folder. Whether the caller
+	// may still use its database is not known now, and may be on the next try.
+	ErrFolderUnread = fmt.Errorf("%w: folder could not be checked", ErrUnreadable)
 	// ErrSourceChanged is the ErrStale of a source file that was read and no
 	// longer holds what a proposal was made from.
 	ErrSourceChanged = fmt.Errorf("%w: source file changed", ErrStale)

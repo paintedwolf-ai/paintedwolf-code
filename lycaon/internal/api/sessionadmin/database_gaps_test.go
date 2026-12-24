@@ -97,6 +97,13 @@ func TestDatabaseListAccountsForEveryVisibleDatabase(t *testing.T) {
 	f := capture()
 	check(f, []string{"healthy"}, map[string]wire.DatabaseGap{"damaged": database(wire.DatabaseGapRecovery), "moving": database(wire.DatabaseGapBusy)})
 
+	// Whether the caller may still use this folder's database is not known.
+	reg.inv.Roots[moving].Frozen, reg.inv.Roots[moving].Unread = false, "input/output error"
+	for _, seen := range []*workspace.Frame{f, capture()} {
+		check(seen, []string{"healthy"}, map[string]wire.DatabaseGap{"damaged": database(wire.DatabaseGapRecovery), "moving": database(wire.DatabaseGapUnavailable)})
+	}
+	reg.inv.Roots[moving].Frozen, reg.inv.Roots[moving].Unread = true, ""
+
 	reg.inv.Roots[damaged].Visible, reg.inv.Roots[moving].Visible = false, false
 	check(f, []string{"healthy"}, nil)
 
