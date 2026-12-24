@@ -539,6 +539,11 @@ func TestARoundsChangesSurviveAFailedReadOfItsJob(t *testing.T) {
 					if _, err := os.Lstat(task.WorkspaceRoot); err == nil && got.MergeStatus != api.WorkerMergeStatusPending {
 						t.Fatalf("the changes are only in a workspace of a round with merge status %q", got.MergeStatus)
 					}
+					_, err = f.engine.ReconcileWorkerSandboxes(t.Context(), []string{f.project})
+					testutil.FailErr(t, "clean up when the project opens", err)
+					if kept := f.keptChange(task, "app.txt"); kept != edit {
+						t.Fatalf("kept %q after the clean-up", kept)
+					}
 				})
 			}
 		})
