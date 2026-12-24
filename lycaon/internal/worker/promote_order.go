@@ -40,9 +40,9 @@ func (c ChatResults) kin(ctx context.Context, jobID string) []string {
 
 // enrichAssessmentPromoteOrders tries the results that change the same files
 // before this one, to say how their landing and its own depend on each other.
-func enrichAssessmentPromoteOrders(ctx context.Context, svc *MergeService, chat ChatResults, task *api.WorkerTask, assessment *PromoteAssessment) error {
+func (r resultReader) enrichAssessmentPromoteOrders(ctx context.Context, chat ChatResults, task *api.WorkerTask, assessment *PromoteAssessment) error {
 	assessment.PathOrders, assessment.Order = nil, ResultOrder{Kind: api.WorkerPromoteOrderIndependent}
-	if svc == nil || chat.open != nil && chat.open.withoutOrder {
+	if chat.open != nil && chat.open.withoutOrder {
 		return nil
 	}
 	if chat.open == nil {
@@ -52,14 +52,14 @@ func enrichAssessmentPromoteOrders(ctx context.Context, svc *MergeService, chat 
 	others := func(ids []string) []string {
 		return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return slices.Contains(kin, id) })
 	}
-	unread, err := svc.unreadResults(ctx, chat)
+	unread, err := r.unreadResults(ctx, chat)
 	if err != nil {
 		return err
 	}
 	unread = others(unread)
 	siblings := map[string][]string{}
 	for _, rel := range slices.Concat(assessment.CleanPaths, conflictPaths(*assessment)) {
-		ids, err := svc.overlapJobsForPath(ctx, chat, rel, task.ID)
+		ids, err := r.overlapJobsForPath(ctx, chat, rel, task.ID)
 		if err != nil {
 			return err
 		}
@@ -69,7 +69,7 @@ func enrichAssessmentPromoteOrders(ctx context.Context, svc *MergeService, chat 
 	}
 	switch {
 	case len(siblings) > 0:
-		assessment.PathOrders, assessment.Order = svc.orderLanding(ctx, chat, task, *assessment, siblings, unread)
+		assessment.PathOrders, assessment.Order = r.orderLanding(ctx, chat, task, *assessment, siblings, unread)
 	case len(unread) > 0:
 		assessment.Order.Kind = api.WorkerPromoteOrderSequential
 	}
@@ -78,13 +78,13 @@ func enrichAssessmentPromoteOrders(ctx context.Context, svc *MergeService, chat 
 
 // orderLanding lands the siblings of a result on the project, alone and in
 // turn, and looks how the result merges then.
-func (s *MergeService) orderLanding(ctx context.Context, chat ChatResults, task *api.WorkerTask, assessment PromoteAssessment, siblings map[string][]string, unread []string) ([]PromotePathOrder, ResultOrder) {
+func (r resultReader) orderLanding(ctx context.Context, chat ChatResults, task *api.WorkerTask, assessment PromoteAssessment, siblings map[string][]string, unread []string) ([]PromotePathOrder, ResultOrder) {
 	files := slices.Concat(assessment.CleanPaths, conflictPaths(assessment))
 	t := orderTrial{now: conflictPaths(assessment), siblings: siblings, unknown: map[string]bool{}, breaks: map[string][]string{}, settles: map[string]bool{}, writes: map[string]int{}}
 	for _, id := range unread {
 		t.unknown[id] = true
 	}
-	l, err := s.landings(ctx, chat, task)
+	l, err := r.landings(ctx, chat, task)
 	if err != nil {
 		slog.WarnContext(ctx, "read the project to order a landing", "job_id", task.ID, "error", err)
 	}

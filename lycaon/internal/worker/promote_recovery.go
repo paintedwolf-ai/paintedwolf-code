@@ -43,7 +43,7 @@ func (s *MergeService) reclaimOrphanedApply(ctx context.Context, task *api.Worke
 	if !ok {
 		return false, nil
 	}
-	roots := s.taskRootRefs(ctx, task)
+	roots := s.reader().taskRootRefs(ctx, task)
 	promote := PromoteRootsForTask(task, roots)
 	if _, err := recoverPromoteTransaction(ctx, s.hostDataDirFor(task), jobID, promote, task); err != nil {
 		return true, fmt.Errorf("recover interrupted promote: %w", err)

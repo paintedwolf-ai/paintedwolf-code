@@ -241,16 +241,16 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 	beforeHash := overlayHashTree(t, f.primary)
 	missingBaselineTask := *task
 	missingBaselineTask.WorkspaceBaselinePath = ""
-	if _, err := AssessPromotePaths3Way(ctx, f.merge, ChatResults{SessionID: f.parent}, &missingBaselineTask, []string{"edit.go"}); err == nil {
-		t.Fatal("AssessPromotePaths3Way accepted absent baseline")
+	if _, err := f.merge.AssessWorkspaceFiles(ctx, ChatResults{SessionID: f.parent}, &missingBaselineTask, []string{"edit.go"}); err == nil {
+		t.Fatal("AssessWorkspaceFiles accepted absent baseline")
 	}
 
 	corruptBaseline := filepath.Join(t.TempDir(), "corrupt-baseline.db")
 	testutil.FailErr(t, "write corrupt baseline", os.WriteFile(corruptBaseline, []byte("not-a-sqlite-manifest"), 0o600))
 	unreadableBaselineTask := *task
 	unreadableBaselineTask.WorkspaceBaselinePath = corruptBaseline
-	if _, err := AssessPromotePaths3Way(ctx, f.merge, ChatResults{SessionID: f.parent}, &unreadableBaselineTask, []string{"edit.go"}); err == nil {
-		t.Fatal("AssessPromotePaths3Way accepted unreadable baseline")
+	if _, err := f.merge.AssessWorkspaceFiles(ctx, ChatResults{SessionID: f.parent}, &unreadableBaselineTask, []string{"edit.go"}); err == nil {
+		t.Fatal("AssessWorkspaceFiles accepted unreadable baseline")
 	}
 	// Work remains pending and primary tree is untouched.
 	stillPending, ok := f.svcs.Queue.reads.Get("overlay-proof")

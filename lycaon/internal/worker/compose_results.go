@@ -28,7 +28,7 @@ func (s *MergeService) Compose(ctx context.Context, of promotionstate.OpenResult
 	trial := composing{chat: chat, identity: sha256.New()}
 	var out promotionstate.Composed
 	for _, id := range jobIDs {
-		result, err := s.composeNext(ctx, &trial, id)
+		result, err := s.reader().composeNext(ctx, &trial, id)
 		if err != nil {
 			return promotionstate.Composed{}, err
 		}
@@ -46,20 +46,20 @@ type composing struct {
 	identity hash.Hash
 }
 
-func (s *MergeService) composeNext(ctx context.Context, trial *composing, id string) (promotionstate.ComposedResult, error) {
+func (r resultReader) composeNext(ctx context.Context, trial *composing, id string) (promotionstate.ComposedResult, error) {
 	none := promotionstate.ComposedResult{}
 	at := slices.IndexFunc(trial.chat.open.tasks, func(task api.WorkerTask) bool { return task.ID == id })
 	if at < 0 {
 		return none, &promotionstate.ComposeRefusedError{Reason: promotionstate.ComposeIneligible, JobID: id}
 	}
 	task := &trial.chat.open.tasks[at]
-	_, done, err := s.openWork(ctx, trial.chat, task, func(files []string) ([]string, error) { return files, nil })
+	_, done, err := r.openWork(ctx, trial.chat, task, func(files []string) ([]string, error) { return files, nil })
 	if err != nil {
 		return none, refusedCompose(id, err)
 	}
 	defer done()
 	if trial.on == nil {
-		if trial.on, err = s.landings(ctx, trial.chat, task); err != nil {
+		if trial.on, err = r.landings(ctx, trial.chat, task); err != nil {
 			return none, refusedCompose(id, err)
 		}
 		trial.project = trial.on.project

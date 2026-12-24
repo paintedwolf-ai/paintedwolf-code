@@ -163,7 +163,7 @@ func setupLinkedWorktreePromoteFixture(t *testing.T, editWorker bool) linkedWork
 		Store:    queueServices.Promotions,
 		DataDir:  dataDir,
 	}
-	roots := service.taskRootRefs(ctx, task)
+	roots := service.reader().taskRootRefs(ctx, task)
 	return linkedWorktreePromoteFixture{
 		primaryDir:  primaryDir,
 		worktreeDir: worktreeDir,

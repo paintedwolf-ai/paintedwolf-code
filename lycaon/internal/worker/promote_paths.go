@@ -93,7 +93,7 @@ type composedPromoteResult struct {
 	carried []string
 }
 
-func (s *MergeService) resolveComposedResult(ctx context.Context, chat ChatResults, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) (composedPromoteResult, error) {
+func (r resultReader) resolveComposedResult(ctx context.Context, chat ChatResults, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) (composedPromoteResult, error) {
 	if s == nil || task == nil {
 		return composedPromoteResult{}, nil
 	}
@@ -108,7 +108,7 @@ func (s *MergeService) resolveComposedResult(ctx context.Context, chat ChatResul
 		}
 		return composedPromoteResult{hasCheckpoint: false, paths: paths}, nil
 	}
-	changes, err := s.storedChanges(ctx, chat, task, result)
+	changes, err := r.storedChanges(ctx, chat, task, result)
 	if err != nil {
 		return composedPromoteResult{}, err
 	}
@@ -121,12 +121,12 @@ func (s *MergeService) resolveComposedResult(ctx context.Context, chat ChatResul
 	}, nil
 }
 
-func (s *MergeService) jobPromotePaths(ctx context.Context, chat ChatResults, task *api.WorkerTask, checkpointID string) ([]string, error) {
+func (r resultReader) jobPromotePaths(ctx context.Context, chat ChatResults, task *api.WorkerTask, checkpointID string) ([]string, error) {
 	if s == nil || task == nil {
 		return nil, nil
 	}
-	roots := s.taskRootRefs(ctx, task)
-	composed, err := s.resolveComposedResult(ctx, chat, task, roots, checkpointID)
+	roots := r.taskRootRefs(ctx, task)
+	composed, err := r.resolveComposedResult(ctx, chat, task, roots, checkpointID)
 	if err != nil {
 		return nil, err
 	}

@@ -37,9 +37,7 @@ func TestWorkerPromoteRoundTripsSelfIdentifyingEncodings(t *testing.T) {
 
 			task := promoteTask(t, primary, branch, nil, []string{path})
 			task.WorkspaceBaselinePath = baseline
-			assessment, err := worker.AssessPromotePaths3Way(
-				context.Background(), nil, worker.ChatResults{SessionID: "sess-1"}, task, []string{path},
-			)
+			assessment, err := (*worker.MergeService)(nil).AssessWorkspaceFiles(context.Background(), worker.ChatResults{SessionID: "sess-1"}, task, []string{path})
 			testutil.FailErr(t, "assess promote", err)
 			if len(assessment.Conflicts) != 0 || len(assessment.MergeResults) != 1 {
 				t.Fatalf("assessment=%+v", assessment)
@@ -70,9 +68,7 @@ func TestWorkerPromoteRefusesEncodingChangesWithoutWriting(t *testing.T) {
 
 	task := promoteTask(t, primary, branch, nil, []string{path})
 	task.WorkspaceBaselinePath = baseline
-	assessment, err := worker.AssessPromotePaths3Way(
-		context.Background(), nil, worker.ChatResults{SessionID: "sess-1"}, task, []string{path},
-	)
+	assessment, err := (*worker.MergeService)(nil).AssessWorkspaceFiles(context.Background(), worker.ChatResults{SessionID: "sess-1"}, task, []string{path})
 	testutil.FailErr(t, "assess promote", err)
 	if len(assessment.Conflicts) != 1 || len(assessment.MergeResults) != 0 {
 		t.Fatalf("assessment=%+v", assessment)

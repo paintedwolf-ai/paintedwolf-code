@@ -330,9 +330,9 @@ func (s *MergeService) assessChildRebase(ctx context.Context, chat ChatResults, 
 		return PromoteAssessment{}, err
 	}
 	defer lease.Release()
-	paths, err := s.jobPromotePaths(ctx, chat, &child, "")
+	paths, err := s.reader().jobPromotePaths(ctx, chat, &child, "")
 	if err != nil {
 		return PromoteAssessment{}, err
 	}
-	return s.assessMerge(ctx, chat, &child, paths, "")
+	return s.reader().assessMerge(ctx, chat, &child, paths, "")
 }

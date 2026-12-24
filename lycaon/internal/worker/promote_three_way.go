@@ -108,8 +108,8 @@ func truncateMergeText(s string) string {
 
 // overlapJobsForPath names the other open results that change a file, as far as
 // their files can be read. unreadResults names the rest.
-func (s *MergeService) overlapJobsForPath(ctx context.Context, chat ChatResults, path string, skipJobID string) ([]string, error) {
-	tasks, err := s.openTasks(ctx, chat)
+func (r resultReader) overlapJobsForPath(ctx context.Context, chat ChatResults, path string, skipJobID string) ([]string, error) {
+	tasks, err := r.openTasks(ctx, chat)
 	if err != nil {
 		return nil, fmt.Errorf("list the results a file is shared with: %w", err)
 	}
@@ -119,7 +119,7 @@ func (s *MergeService) overlapJobsForPath(ctx context.Context, chat ChatResults,
 		if task.ID == skipJobID {
 			continue
 		}
-		if files, err := s.openFiles(ctx, chat, &task); err == nil {
+		if files, err := r.openFiles(ctx, chat, &task); err == nil {
 			if _, changes := slices.BinarySearch(files, path); changes {
 				ids = append(ids, task.ID)
 			}
@@ -130,14 +130,14 @@ func (s *MergeService) overlapJobsForPath(ctx context.Context, chat ChatResults,
 
 // unreadResults names the open results whose files cannot be read. Each may
 // change any file.
-func (s *MergeService) unreadResults(ctx context.Context, chat ChatResults) ([]string, error) {
-	tasks, err := s.openTasks(ctx, chat)
+func (r resultReader) unreadResults(ctx context.Context, chat ChatResults) ([]string, error) {
+	tasks, err := r.openTasks(ctx, chat)
 	if err != nil {
 		return nil, fmt.Errorf("list the open results: %w", err)
 	}
 	var ids []string
 	for _, task := range tasks {
-		if _, err := s.openFiles(ctx, chat, &task); err != nil {
+		if _, err := r.openFiles(ctx, chat, &task); err != nil {
 			slog.WarnContext(ctx, "read what another result changes", "job_id", task.ID, "error", err)
 			ids = append(ids, task.ID)
 		}
@@ -147,24 +147,21 @@ func (s *MergeService) unreadResults(ctx context.Context, chat ChatResults) ([]s
 
 // jobPromoteFiles lists the files a job's result changes. Only a result still in
 // its workspace names folders, whose files it reads there.
-func (s *MergeService) jobPromoteFiles(ctx context.Context, chat ChatResults, task *api.WorkerTask) ([]string, error) {
-	roots := s.taskRootRefs(ctx, task)
-	composed, err := s.resolveComposedResult(ctx, chat, task, roots, "")
+func (r resultReader) jobPromoteFiles(ctx context.Context, chat ChatResults, task *api.WorkerTask) ([]string, error) {
+	roots := r.taskRootRefs(ctx, task)
+	composed, err := r.resolveComposedResult(ctx, chat, task, roots, "")
 	if err != nil || composed.hasCheckpoint {
 		return composed.paths, err
 	}
 	return expandOverlayPromoteFiles(PromoteRootsForTask(task, roots), normalizeMergePaths(ctx, nil, *task, roots, ""))
 }
 
-func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, chat ChatResults, task *api.WorkerTask, mergePaths []string) (PromoteAssessment, error) {
+// assessWorkspaceFiles merges files of a result still in its workspace.
+func (r resultReader) assessWorkspaceFiles(ctx context.Context, chat ChatResults, task *api.WorkerTask, mergePaths []string) (PromoteAssessment, error) {
 	if task == nil {
 		return PromoteAssessment{}, nil
 	}
-	roots := []projectroot.RootRef(nil)
-	if svc != nil {
-		roots = svc.taskRootRefs(ctx, task)
-	}
-	promote := PromoteRootsForTask(task, roots)
+	promote := PromoteRootsForTask(task, r.taskRootRefs(ctx, task))
 	files, done, err := openWorkspaceFiles(ctx, promote, task)
 	if err != nil {
 		return PromoteAssessment{}, fmt.Errorf("worker %s has no valid workspace baseline: %w", task.ID, err)
@@ -177,13 +174,11 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, chat ChatRes
 			continue
 		}
 		seen[rel] = struct{}{}
-		var overlaps []string
-		if svc != nil {
-			if overlaps, err = svc.overlapJobsForPath(ctx, chat, rel, task.ID); err != nil {
-				return PromoteAssessment{}, err
-			}
-			out.OverlapJobIDs = idset.UnionSorted(out.OverlapJobIDs, overlaps)
+		overlaps, err := r.overlapJobsForPath(ctx, chat, rel, task.ID)
+		if err != nil {
+			return PromoteAssessment{}, err
 		}
+		out.OverlapJobIDs = idset.UnionSorted(out.OverlapJobIDs, overlaps)
 		conflict := func(c PromoteConflict) {
 			c.OverlapJobIDs = overlaps
 			out.Conflicts = append(out.Conflicts, c)
@@ -218,7 +213,7 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, chat ChatRes
 			out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Body: merge.Result.Body})
 		}
 	}
-	return out, enrichAssessmentPromoteOrders(ctx, svc, chat, task, &out)
+	return out, r.enrichAssessmentPromoteOrders(ctx, chat, task, &out)
 }
 
 // projectSnapshot is the project's file now.

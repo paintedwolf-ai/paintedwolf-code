@@ -36,8 +36,8 @@ type resultChanges struct {
 
 // storedChanges reads the changes of a result stored as a checkpoint, over those
 // of the unlanded results it builds on.
-func (s *MergeService) storedChanges(ctx context.Context, chat ChatResults, task *api.WorkerTask, opened openedCheckpoint) (resultChanges, error) {
-	out := resultChanges{manifest: opened.manifest, contents: opened.store}
+func (r resultReader) storedChanges(ctx context.Context, chat ChatResults, task *api.WorkerTask, opened openedCheckpoint) (resultChanges, error) {
+	out := resultChanges{manifest: opened.manifest, contents: opened.contents}
 	if len(opened.manifest.ParentCheckpoints) == 0 {
 		return out, nil
 	}
@@ -56,14 +56,14 @@ func (s *MergeService) storedChanges(ctx context.Context, chat ChatResults, task
 			return out, nil
 		}
 	}
-	if s == nil || s.Workspace == nil {
+	if r.stacks == nil {
 		return out, fmt.Errorf("a stacked result requires the recovery coordinator")
 	}
-	coordinator, err := s.Workspace.CheckpointCoordinator()
+	stacks, err := r.stacks()
 	if err != nil {
 		return out, err
 	}
-	out.manifest, _, err = coordinator.EffectiveManifest(ctx, opened.manifest.CheckpointID, line.Checkpoints)
+	out.manifest, _, err = stacks.EffectiveManifest(ctx, opened.manifest.CheckpointID, line.Checkpoints)
 	if err == nil && chat.open != nil {
 		if chat.open.stacked == nil {
 			chat.open.stacked = map[string]checkpoint.Manifest{}
@@ -137,7 +137,7 @@ func workspaceChanges(ctx context.Context, task *api.WorkerTask, roots []project
 // landings tries open results on the project as it was when first read. Nothing
 // is written.
 type landings struct {
-	s       *MergeService
+	from    resultReader
 	chat    ChatResults
 	tasks   map[string]*api.WorkerTask
 	project landedOn
@@ -173,22 +173,22 @@ type trialResult struct {
 
 // landings opens the project that a result and its siblings land on. One
 // judgement uses it for every result.
-func (s *MergeService) landings(ctx context.Context, chat ChatResults, task *api.WorkerTask) (*landings, error) {
+func (r resultReader) landings(ctx context.Context, chat ChatResults, task *api.WorkerTask) (*landings, error) {
 	judging := chat.open != nil && chat.open.judging
 	if judging && chat.open.landings != nil {
 		return chat.open.landings, nil
 	}
-	open, err := s.openTasks(ctx, chat)
+	open, err := r.openTasks(ctx, chat)
 	if err != nil {
 		return nil, err
 	}
-	l := &landings{s: s, chat: chat, tasks: map[string]*api.WorkerTask{task.ID: task}, first: map[string]firstLanding{}, unstored: map[string]resultChanges{}}
+	l := &landings{from: r, chat: chat, tasks: map[string]*api.WorkerTask{task.ID: task}, first: map[string]firstLanding{}, unstored: map[string]resultChanges{}}
 	for i := range open {
 		l.tasks[open[i].ID] = &open[i]
 	}
 	dirs := map[string]string{}
 	for _, task := range l.tasks {
-		roots := s.taskRootRefs(ctx, task)
+		roots := r.taskRootRefs(ctx, task)
 		if len(roots) == 0 {
 			roots = []projectroot.RootRef{{ID: strings.TrimSpace(task.WorkspaceRootID), Path: strings.TrimSpace(task.WorkspacePath)}}
 		}
@@ -208,7 +208,7 @@ func (s *MergeService) landings(ctx context.Context, chat ChatResults, task *api
 
 // changes reads what landing a job's result would bring once landed are in the project.
 func (l *landings) changes(ctx context.Context, task *api.WorkerTask, checkpointID string, landed []string) (resultChanges, error) {
-	roots := l.s.taskRootRefs(ctx, task)
+	roots := l.from.taskRootRefs(ctx, task)
 	opened, err := l.chat.openCheckpoint(task, roots, checkpointID)
 	if err != nil {
 		return resultChanges{}, err
@@ -216,12 +216,12 @@ func (l *landings) changes(ctx context.Context, task *api.WorkerTask, checkpoint
 	var files []string
 	shared := l.chat.open != nil && l.chat.open.sharedOnly
 	if shared || !opened.stored {
-		if files, err = l.s.openFiles(ctx, l.chat, task); err != nil {
+		if files, err = l.from.openFiles(ctx, l.chat, task); err != nil {
 			return resultChanges{}, err
 		}
 	}
 	if shared {
-		if files, err = l.s.sharedFiles(ctx, l.chat, files, task.ID, nil); err != nil {
+		if files, err = l.from.sharedFiles(ctx, l.chat, files, task.ID, nil); err != nil {
 			return resultChanges{}, err
 		}
 	}
@@ -238,7 +238,7 @@ func (l *landings) changes(ctx context.Context, task *api.WorkerTask, checkpoint
 	if len(landed) > 0 {
 		chat.Lineage = chat.Landed(landed...)
 	}
-	out, err := l.s.storedChanges(ctx, chat, task, opened)
+	out, err := l.from.storedChanges(ctx, chat, task, opened)
 	if err == nil && shared {
 		out.manifest = out.manifest.Keeping(func(path layeredfs.QualifiedPath) bool {
 			_, keep := slices.BinarySearch(files, session.QualifyCheckpointPath(path, roots))
@@ -291,7 +291,7 @@ func (l *landings) add(ctx context.Context, on landedOn, task *api.WorkerTask, c
 		changed: append(slices.Clone(on.changed), changes.manifest), writes: map[string]bool{},
 	}
 	next.near = beside(next.changed)
-	roots := l.s.taskRootRefs(ctx, task)
+	roots := l.from.taskRootRefs(ctx, task)
 	for _, change := range preview.PlannedChanges {
 		next.writes[session.QualifyCheckpointPath(change.Path, roots)] = true
 	}
@@ -305,7 +305,7 @@ func (l *landings) conflicts(ctx context.Context, on landedOn, of trialResult) (
 	if err != nil {
 		return nil, err
 	}
-	roots := l.s.taskRootRefs(ctx, of.task)
+	roots := l.from.taskRootRefs(ctx, of.task)
 	var out []string
 	add := func(rel string) {
 		if !slices.Contains(out, rel) {
@@ -321,7 +321,7 @@ func (l *landings) conflicts(ctx context.Context, on landedOn, of trialResult) (
 	if err != nil {
 		return nil, err
 	}
-	all, err := l.s.openFiles(ctx, l.chat, of.task)
+	all, err := l.from.openFiles(ctx, l.chat, of.task)
 	if err != nil {
 		return nil, err
 	}
@@ -371,8 +371,8 @@ type resultFiles interface {
 
 // openResultFiles opens a job's result: its checkpoint, composed with the
 // unlanded results it builds on, or its workspace against the stored baseline.
-func (s *MergeService) openResultFiles(ctx context.Context, chat ChatResults, task *api.WorkerTask, checkpointID string) (resultFiles, func(), error) {
-	roots := s.taskRootRefs(ctx, task)
+func (r resultReader) openResultFiles(ctx context.Context, chat ChatResults, task *api.WorkerTask, checkpointID string) (resultFiles, func(), error) {
+	roots := r.taskRootRefs(ctx, task)
 	opened, err := chat.openCheckpoint(task, roots, checkpointID)
 	if err != nil {
 		return nil, nil, err
@@ -381,11 +381,11 @@ func (s *MergeService) openResultFiles(ctx context.Context, chat ChatResults, ta
 		files, done, err := openWorkspaceFiles(ctx, PromoteRootsForTask(task, roots), task)
 		return files, done, err
 	}
-	changes, err := s.storedChanges(ctx, chat, task, opened)
+	changes, err := r.storedChanges(ctx, chat, task, opened)
 	if err != nil {
 		return nil, nil, err
 	}
-	files := storedFiles{store: opened.store, entries: make(map[string]checkpoint.ManifestEntry, len(changes.manifest.Entries))}
+	files := storedFiles{store: opened.contents, entries: make(map[string]checkpoint.ManifestEntry, len(changes.manifest.Entries))}
 	for _, entry := range changes.manifest.Entries {
 		files.entries[session.QualifyCheckpointPath(entry.Path, roots)] = entry
 	}
@@ -438,7 +438,7 @@ func (w workspaceFiles) land(ctx context.Context, rel string, project checkpoint
 
 // storedFiles is a result stored as a checkpoint.
 type storedFiles struct {
-	store   *checkpoint.Store
+	store   checkpoint.Contents
 	entries map[string]checkpoint.ManifestEntry
 }
 

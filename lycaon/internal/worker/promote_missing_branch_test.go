@@ -15,7 +15,7 @@ import (
 )
 
 // Missing branches cannot erase unchanged primary content.
-func TestAssessPromotePaths3WayMissingBranchDoesNotZeroPrimary(t *testing.T) {
+func TestAssessWorkspaceFilesMissingBranchDoesNotZeroPrimary(t *testing.T) {
 	primary := t.TempDir()
 	branchRoot := filepath.Join(primary, settingsoverlay.DirName(), "overlays", "job-missing")
 	baseBody := "package main\n\nfunc main() {}\n"
@@ -38,8 +38,8 @@ func TestAssessPromotePaths3WayMissingBranchDoesNotZeroPrimary(t *testing.T) {
 		Status:                api.WorkerStatusComplete,
 	}
 
-	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, worker.ChatResults{SessionID: "sess-1"}, task, []string{"main.go"})
-	testutil.FailErr(t, "AssessPromotePaths3Way", err)
+	got, err := (*worker.MergeService)(nil).AssessWorkspaceFiles(context.Background(), worker.ChatResults{SessionID: "sess-1"}, task, []string{"main.go"})
+	testutil.FailErr(t, "AssessWorkspaceFiles", err)
 	if len(got.Conflicts) != 0 {
 		t.Fatalf("conflicts=%v want none (noop)", got.Conflicts)
 	}
@@ -57,7 +57,7 @@ func TestAssessPromotePaths3WayMissingBranchDoesNotZeroPrimary(t *testing.T) {
 	}
 }
 
-func TestAssessPromotePaths3WayMissingBranchConflictsWhenPrimaryMoved(t *testing.T) {
+func TestAssessWorkspaceFilesMissingBranchConflictsWhenPrimaryMoved(t *testing.T) {
 	primary := t.TempDir()
 	branchRoot := filepath.Join(primary, settingsoverlay.DirName(), "overlays", "job-missing")
 	baseBody := "base\n"
@@ -77,8 +77,8 @@ func TestAssessPromotePaths3WayMissingBranchConflictsWhenPrimaryMoved(t *testing
 		WorkspaceBaselinePath: raw,
 	}
 
-	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, worker.ChatResults{SessionID: "sess"}, task, []string{"a.go"})
-	testutil.FailErr(t, "AssessPromotePaths3Way", err)
+	got, err := (*worker.MergeService)(nil).AssessWorkspaceFiles(context.Background(), worker.ChatResults{SessionID: "sess"}, task, []string{"a.go"})
+	testutil.FailErr(t, "AssessWorkspaceFiles", err)
 	if len(got.Conflicts) != 1 {
 		t.Fatalf("conflicts=%v want one", got.Conflicts)
 	}

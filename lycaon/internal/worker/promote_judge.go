@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -34,14 +35,14 @@ func (s *MergeService) Judge(of promotionstate.OpenResults) promotionstate.Judge
 	chat := judgedResults(of)
 	return func(ctx context.Context, task *api.WorkerTask) (overlayplan.Judgement, error) {
 		ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
-		work, done, err := s.openWork(ctx, chat, task, func(files []string) ([]string, error) {
+		work, done, err := s.reader().openWork(ctx, chat, task, func(files []string) ([]string, error) {
 			if len(files) > maxJudgedFiles && of.Files != promotionstate.Landings {
 				return nil, &TooManyFilesError{Files: len(files), Limit: maxJudgedFiles}
 			}
 			if of.Files != promotionstate.SharedFiles {
 				return files, nil
 			}
-			return s.sharedFiles(ctx, chat, files, task.ID, chat.kin(ctx, task.ID))
+			return s.reader().sharedFiles(ctx, chat, files, task.ID, chat.kin(ctx, task.ID))
 		})
 		if err != nil {
 			return overlayplan.Judgement{}, err
@@ -52,7 +53,7 @@ func (s *MergeService) Judge(of promotionstate.OpenResults) promotionstate.Judge
 			work.review = s.reviews.get(task.ID)
 			merge, err = s.mergeToLand(ctx, work, nil)
 		} else {
-			merge.assessment, err = s.assessPromoteOverlay(ctx, work, nil)
+			merge.assessment, err = s.reader().assessPromoteOverlay(ctx, work, nil)
 		}
 		if err != nil {
 			return overlayplan.Judgement{}, err
@@ -70,10 +71,10 @@ func (s *MergeService) Judge(of promotionstate.OpenResults) promotionstate.Judge
 }
 
 // sharedFiles keeps the files that open results outside kin change too.
-func (s *MergeService) sharedFiles(ctx context.Context, chat ChatResults, files []string, jobID string, kin []string) ([]string, error) {
+func (r resultReader) sharedFiles(ctx context.Context, chat ChatResults, files []string, jobID string, kin []string) ([]string, error) {
 	var shared []string
 	for _, file := range files {
-		ids, err := s.overlapJobsForPath(ctx, chat, file, jobID)
+		ids, err := r.overlapJobsForPath(ctx, chat, file, jobID)
 		if err != nil {
 			return nil, err
 		}
@@ -109,11 +110,11 @@ func (s *MergeService) Allowed(ctx context.Context, sessionID, rootDir, relPath 
 	chat.open = &openResults{judging: true, read: true, tasks: tasks, withoutOrder: true}
 	var unread error
 	for _, task := range tasks {
-		file, ok := projectFile(s.taskRootRefs(ctx, &task), &task, rootDir, relPath)
+		file, ok := projectFile(s.reader().taskRootRefs(ctx, &task), &task, rootDir, relPath)
 		if !ok {
 			continue
 		}
-		assessment, err := s.assessFile(ctx, chat, &task, file)
+		assessment, err := s.reader().assessFile(ctx, chat, &task, file)
 		if err != nil {
 			unread = errors.Join(unread, fmt.Errorf("read what job %s conflicts on: %w", task.ID, err))
 			continue
@@ -145,23 +146,23 @@ func conflictPaths(assessment PromoteAssessment) []string {
 }
 
 // assessFile merges one file of an open result with the project as it is now.
-func (s *MergeService) assessFile(ctx context.Context, chat ChatResults, task *api.WorkerTask, file string) (PromoteAssessment, error) {
-	work, done, err := s.openWork(ctx, chat, task, func(files []string) ([]string, error) {
+func (r resultReader) assessFile(ctx context.Context, chat ChatResults, task *api.WorkerTask, file string) (PromoteAssessment, error) {
+	work, done, err := r.openWork(ctx, chat, task, func(files []string) ([]string, error) {
 		return slices.DeleteFunc(slices.Clone(files), func(at string) bool { return at != file }), nil
 	})
 	if err != nil {
 		return PromoteAssessment{}, err
 	}
 	defer done()
-	return s.assessPromoteOverlay(ctx, work, nil)
+	return r.assessPromoteOverlay(ctx, work, nil)
 }
 
 // openWork opens an open result with the files that among keeps, until done is called.
-func (s *MergeService) openWork(ctx context.Context, chat ChatResults, task *api.WorkerTask, among func(files []string) ([]string, error)) (work promoteWork, done func(), err error) {
+func (r resultReader) openWork(ctx context.Context, chat ChatResults, task *api.WorkerTask, among func(files []string) ([]string, error)) (work promoteWork, done func(), err error) {
 	if strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return work, nil, fmt.Errorf("job %s has no workspace to read its result from", task.ID)
 	}
-	work = promoteWork{sessionID: chat.SessionID, overlayID: task.ID, chat: chat, task: task, roots: s.taskRootRefs(ctx, task)}
+	work = promoteWork{sessionID: chat.SessionID, overlayID: task.ID, chat: chat, task: task, roots: r.taskRootRefs(ctx, task)}
 	result, err := chat.openCheckpoint(task, work.roots, "")
 	if err != nil {
 		return work, nil, err
@@ -174,7 +175,7 @@ func (s *MergeService) openWork(ctx context.Context, chat ChatResults, task *api
 		}
 		done = lease.Release
 	}
-	files, err := s.openFiles(ctx, chat, task)
+	files, err := r.openFiles(ctx, chat, task)
 	if err == nil {
 		work.paths, err = among(files)
 	}
@@ -221,10 +222,13 @@ type openResults struct {
 
 // openedCheckpoint is the checkpoint a job's result is stored in, if it is.
 type openedCheckpoint struct {
-	store    *checkpoint.Store
 	manifest checkpoint.Manifest
-	promoter *checkpoint.Promoter
-	stored   bool
+	contents checkpoint.Contents
+	previews interface {
+		Preview(ctx context.Context, req checkpoint.PreviewRequest) (*checkpoint.PromotionPreview, error)
+		PreviewManifest(m checkpoint.Manifest, resolutions map[layeredfs.QualifiedPath]checkpoint.ConflictResolution) (*checkpoint.PromotionPreview, error)
+	}
+	stored bool
 }
 
 // checkpointOf names the checkpoint a job's result is stored in, or nothing.
@@ -246,8 +250,8 @@ func (c ChatResults) openCheckpoint(task *api.WorkerTask, roots []projectroot.Ro
 			return opened, nil
 		}
 	}
-	var err error
-	opened.store, opened.manifest, opened.promoter, opened.stored, err = session.NewTaskCheckpointPromoter(task, roots, checkpointID)
+	store, manifest, promoter, stored, err := session.NewTaskCheckpointPromoter(task, roots, checkpointID)
+	opened = openedCheckpoint{manifest: manifest, contents: store, previews: promoter, stored: stored}
 	if err == nil && judging {
 		if c.open.opened == nil {
 			c.open.opened = map[string]openedCheckpoint{}
@@ -257,14 +261,14 @@ func (c ChatResults) openCheckpoint(task *api.WorkerTask, roots []projectroot.Ro
 	return opened, err
 }
 
-func (s *MergeService) openTasks(ctx context.Context, chat ChatResults) ([]api.WorkerTask, error) {
+func (r resultReader) openTasks(ctx context.Context, chat ChatResults) ([]api.WorkerTask, error) {
 	if chat.open != nil && chat.open.read {
 		return chat.open.tasks, nil
 	}
-	if s == nil || s.Sessions == nil {
+	if r.open == nil {
 		return nil, nil
 	}
-	tasks, err := s.Sessions.ListPendingOverlayPromote(ctx, chat.SessionID)
+	tasks, err := r.open.ListPendingOverlayPromote(ctx, chat.SessionID)
 	if err == nil && chat.open != nil {
 		chat.open.read, chat.open.tasks = true, tasks
 	}
@@ -272,13 +276,13 @@ func (s *MergeService) openTasks(ctx context.Context, chat ChatResults) ([]api.W
 }
 
 // openFiles lists the files an open result changes, sorted.
-func (s *MergeService) openFiles(ctx context.Context, chat ChatResults, task *api.WorkerTask) ([]string, error) {
+func (r resultReader) openFiles(ctx context.Context, chat ChatResults, task *api.WorkerTask) ([]string, error) {
 	if chat.open != nil {
 		if held, ok := chat.open.files[task.ID]; ok {
 			return held.files, held.err
 		}
 	}
-	files, err := s.jobPromoteFiles(ctx, chat, task)
+	files, err := r.jobPromoteFiles(ctx, chat, task)
 	files = slices.Sorted(slices.Values(files))
 	if chat.open != nil {
 		if chat.open.files == nil {

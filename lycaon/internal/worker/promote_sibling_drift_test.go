@@ -64,8 +64,8 @@ func TestPromoteExcludesUnchangedSiblingPath(t *testing.T) {
 		t.Fatalf("ChangedPaths = %v, want [space_pacifism/main.py]", report.ChangedPaths)
 	}
 
-	assessment, err := AssessPromotePaths3Way(ctx, nil, ChatResults{SessionID: "sess"}, task, report.ChangedPaths)
-	testutil.FailErr(t, "AssessPromotePaths3Way", err)
+	assessment, err := (*MergeService)(nil).AssessWorkspaceFiles(ctx, ChatResults{SessionID: "sess"}, task, report.ChangedPaths)
+	testutil.FailErr(t, "AssessWorkspaceFiles", err)
 	if len(assessment.Conflicts) != 0 {
 		t.Fatalf("expected no conflicts, got %+v", assessment.Conflicts)
 	}

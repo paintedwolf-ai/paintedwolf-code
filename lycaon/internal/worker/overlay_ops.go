@@ -153,7 +153,7 @@ func (s *MergeService) mergeToLand(ctx context.Context, work promoteWork, given 
 		return landingMerge{}, err
 	}
 	resolutions := closeDroppedDirectories(work, given, expandResolutionDropFolders(given, allowed), allowed)
-	assessment, err := s.assessPromoteOverlay(ctx, work, resolutions)
+	assessment, err := s.reader().assessPromoteOverlay(ctx, work, resolutions)
 	if moved {
 		return landingMerge{assessment: assessment, needs: overlayplan.NeedsPreview, stale: stale}, nil
 	}
@@ -174,7 +174,7 @@ func (s *MergeService) mergeToLand(ctx context.Context, work promoteWork, given 
 	return s.planLanding(ctx, work, assessment, resolutions, resolutionByPath)
 }
 
-func (s *MergeService) assessPromoteOverlay(
+func (r resultReader) assessPromoteOverlay(
 	ctx context.Context,
 	work promoteWork,
 	callerResolutions []api.WorkerPromoteResolution,
@@ -194,7 +194,7 @@ func (s *MergeService) assessPromoteOverlay(
 	if len(mergePaths) == 0 {
 		return PromoteAssessment{}, nil
 	}
-	return s.assessMerge(ctx, work.chat, work.task, mergePaths, work.checkpointID)
+	return r.assessMerge(ctx, work.chat, work.task, mergePaths, work.checkpointID)
 }
 
 func (s *MergeService) planLanding(
@@ -210,7 +210,7 @@ func (s *MergeService) planLanding(
 	}
 	resolutionPlans, err := preparePromoteResolutions(work.task, work.roots, work.checkpointID, validated, resolutionByPath,
 		func(rel string) (base, left checkpoint.FileVersion, err error) {
-			files, done, err := s.openResultFiles(ctx, work.chat, work.task, work.checkpointID)
+			files, done, err := s.reader().openResultFiles(ctx, work.chat, work.task, work.checkpointID)
 			if err != nil {
 				return base, left, err
 			}
@@ -355,14 +355,14 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 	if err != nil {
 		return promoteWork{}, err
 	}
-	roots := s.taskRootRefs(ctx, task)
+	roots := s.reader().taskRootRefs(ctx, task)
 	review := s.reviews.get(overlayID)
 	checkpointID, err := promotionCheckpointID(task, review)
 	if err != nil {
 		lease.Release()
 		return promoteWork{}, err
 	}
-	composed, err := s.resolveComposedResult(ctx, chat, task, roots, checkpointID)
+	composed, err := s.reader().resolveComposedResult(ctx, chat, task, roots, checkpointID)
 	if err != nil {
 		lease.Release()
 		return promoteWork{}, err

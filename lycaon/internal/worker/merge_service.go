@@ -178,8 +178,8 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
-	roots := s.taskRootRefs(ctx, task)
-	composed, err := s.resolveComposedResult(ctx, chat, task, roots, checkpointID)
+	roots := s.reader().taskRootRefs(ctx, task)
+	composed, err := s.reader().resolveComposedResult(ctx, chat, task, roots, checkpointID)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
@@ -199,7 +199,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	if entriesErr == nil {
 		attachOverlayChangedEntries(&out, entries, mergePaths)
 	}
-	assessment, err := s.assessMerge(ctx, chat, task, mergePaths, checkpointID)
+	assessment, err := s.reader().assessMerge(ctx, chat, task, mergePaths, checkpointID)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
@@ -289,14 +289,14 @@ func (s *MergeService) attachSourceEvidence(ctx context.Context, task *api.Worke
 	out.SourceEvidence = ev
 }
 
-func (s *MergeService) assessMerge(ctx context.Context, chat ChatResults, task *api.WorkerTask, mergePaths []string, checkpointID string) (PromoteAssessment, error) {
+func (r resultReader) assessMerge(ctx context.Context, chat ChatResults, task *api.WorkerTask, mergePaths []string, checkpointID string) (PromoteAssessment, error) {
 	if task == nil {
 		return PromoteAssessment{}, nil
 	}
-	if assessment, ok, err := assessCheckpointTask(ctx, s, chat, task, mergePaths, checkpointID); ok || err != nil {
+	if assessment, ok, err := r.assessCheckpointTask(ctx, chat, task, mergePaths, checkpointID); ok || err != nil {
 		return assessment, err
 	}
-	return AssessPromotePaths3Way(ctx, s, chat, task, mergePaths)
+	return r.assessWorkspaceFiles(ctx, chat, task, mergePaths)
 }
 
 func (s *MergeService) hostDataDirFor(task *api.WorkerTask) string {
@@ -362,12 +362,38 @@ func normalizeMergePaths(ctx context.Context, paths []string, task api.WorkerTas
 	return out
 }
 
-func (s *MergeService) taskRootRefs(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
-	var projects ProjectStore
-	if s != nil {
-		projects = s.Projects
+// resultReader reads what the open results of a chat change and tries how they
+// merge, for the board, for a preview and for a landing. Nothing it holds can
+// write to the project, to a store or to a job.
+type resultReader struct {
+	projects ProjectStore
+	open     interface {
+		ListPendingOverlayPromote(ctx context.Context, sessionID string) ([]api.WorkerTask, error)
 	}
-	return TaskRootRefs(ctx, task, projects)
+	stacks func() (stackedManifests, error)
+}
+
+// stackedManifests composes what a result changes with the unlanded results it builds on.
+type stackedManifests interface {
+	EffectiveManifest(ctx context.Context, checkpointID string, unlanded []string) (checkpoint.Manifest, []string, error)
+}
+
+func (s *MergeService) reader() resultReader {
+	if s == nil {
+		return resultReader{}
+	}
+	r := resultReader{projects: s.Projects}
+	if s.Sessions != nil {
+		r.open = s.Sessions
+	}
+	if s.Workspace != nil {
+		r.stacks = func() (stackedManifests, error) { return s.Workspace.CheckpointCoordinator() }
+	}
+	return r
+}
+
+func (r resultReader) taskRootRefs(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
+	return TaskRootRefs(ctx, task, r.projects)
 }
 
 type PromoteCapture interface {
