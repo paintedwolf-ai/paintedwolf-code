@@ -17,6 +17,8 @@ type ContentApplyPayload struct {
 	Before     *string
 	After      string
 	Target     ContentReviewTarget
+	// Workflow names the workflow whose review asks, if one does.
+	Workflow string
 }
 
 // ContentApplyResolve captures human resolution for content_apply.

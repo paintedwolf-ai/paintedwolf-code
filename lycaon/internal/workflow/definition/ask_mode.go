@@ -21,7 +21,7 @@ func (m Manifest) PhaseRequiresAgent(phaseID string) bool {
 		return true
 	}
 	if def.BlueprintWrite || def.ReviewLoop != nil || def.HumanApproval != nil ||
-		def.ContentReview != nil || len(def.TouchPaths) > 0 || def.InvokeWorkflow != nil || def.MayHostHold() ||
+		def.ContentReview != nil && !def.ContentReview.None || len(def.TouchPaths) > 0 || def.InvokeWorkflow != nil || def.MayHostHold() ||
 		def.ParallelTask != nil && def.ParallelTask.MaxWriteWorkers > 0 {
 		return true
 	}

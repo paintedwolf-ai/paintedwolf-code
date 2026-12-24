@@ -60,6 +60,9 @@ components:
           type: string
         after:
           type: string
+        workflow:
+          type: string
+          description: Name of the workflow whose content review asks. Absent when no workflow is known to ask.
         hunks:
           type: array
           minItems: 1

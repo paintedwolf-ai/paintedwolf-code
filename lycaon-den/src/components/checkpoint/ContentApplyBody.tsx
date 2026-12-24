@@ -18,6 +18,13 @@ export function ContentApplyBody(props: ApprovalCardProps) {
   let selection = untrack(() => new Set(hunks().map((hunk) => hunk.id)), false);
   const [selectedHunks, setSelectedHunks] = createSignal<ReadonlySet<string>>(selection);
 
+  const requiredBy = () => {
+    const workflow = payload()?.workflow;
+    return workflow ? copy.requiredBy(workflow) : undefined;
+  };
+  // A skip answers the review rules, not a workflow's own review.
+  const canSkip = () => Boolean(props.onSkipReviewPath) && !payload()?.workflow;
+
   const hasHunks = () => hunks().length > 0;
   const idsForSelection = (ids: ReadonlySet<string>) => hunks().filter((hunk) => ids.has(hunk.id)).map((hunk) => hunk.id);
   const selectedCount = () => idsForSelection(selectedHunks()).length;
@@ -64,7 +71,7 @@ export function ContentApplyBody(props: ApprovalCardProps) {
       !props.resolving && !collapse.minimized() && idsForSelection(selection).length > 0,
     onPrimary: approve,
     onNo: () => no(false),
-    get onGrantMenu() { return props.onSkipReviewPath ? () => setSkipOpen(true) : undefined; },
+    get onGrantMenu() { return canSkip() ? () => setSkipOpen(true) : undefined; },
   });
 
   return (
@@ -82,6 +89,8 @@ export function ContentApplyBody(props: ApprovalCardProps) {
         <ShellHeader
           state={copy.state.editReview}
           action={copy.action.applyChanges}
+          reasonChip={requiredBy()}
+          reasonChipTestid="content-apply-workflow"
           chip={payload()?.tool}
           path={payload()?.path}
         />
@@ -139,7 +148,7 @@ export function ContentApplyBody(props: ApprovalCardProps) {
           testid: "content-apply-no",
         }}
         middle={
-          <Show when={props.onSkipReviewPath}>
+          <Show when={canSkip()}>
             <GrantMenu
               face={{ title: copy.grantMenu.applyAndSkip }}
               items={[

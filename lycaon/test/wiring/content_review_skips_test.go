@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -66,7 +67,7 @@ func (s *reviewSkipHarness) resolve(t *testing.T, tctx tools.ToolContext, name s
 
 func (s *reviewSkipHarness) asks(t *testing.T, name string) bool {
 	t.Helper()
-	return s.gate.RequiresReview(s.ctx, "write", s.resolve(t, s.tctx, name), s.tctx)
+	return s.gate.RequiresReview(s.ctx, "write", s.resolve(t, s.tctx, name), s.tctx).Required
 }
 
 // skip answers name's review card with an approval that leaves the file out.
@@ -137,7 +138,7 @@ func TestSkippedReviewCoversOnlyTheFileOnTheCard(t *testing.T) {
 					s.skip(t, "src/a.go", duration)
 
 					for _, tool := range cfg.ContentMutatingTools() {
-						if s.gate.RequiresReview(s.ctx, tool, s.resolve(t, s.tctx, "src/a.go"), s.tctx) {
+						if s.gate.RequiresReview(s.ctx, tool, s.resolve(t, s.tctx, "src/a.go"), s.tctx).Required {
 							t.Errorf("%s asks for the skipped file", tool)
 						}
 					}
@@ -194,7 +195,7 @@ func TestSkippedReviewFollowsTheFileNotTheSpelling(t *testing.T) {
 	for _, name := range []string{"src/a.go", "src/b.go"} {
 		copied := projectpaths.Resolved{Abs: filepath.Join(branch, name), DisplayPath: name, ScopeRel: name,
 			Root: projectroot.RootRef{ID: projectroot.WorkerBranchRootID, Path: branch}}
-		if asks := s.gate.RequiresReview(s.ctx, "write", copied, worker); asks != (name != "src/a.go") {
+		if asks := s.gate.RequiresReview(s.ctx, "write", copied, worker).Required; asks != (name != "src/a.go") {
 			t.Errorf("worker copy of %s asks = %v", name, asks)
 		}
 	}
@@ -215,13 +216,13 @@ func (failingSkips) List(context.Context, string, time.Time) ([]hitl.ContentRevi
 	return nil, errors.New("store unavailable")
 }
 
-type phaseReview struct {
-	review *toolhost.PhaseContentReview
+type workflowReview struct {
+	review *workflowdef.PhaseContentReview
 	err    error
 }
 
-func (p phaseReview) PhaseContentReview(context.Context, string) (*toolhost.PhaseContentReview, error) {
-	return p.review, p.err
+func (w workflowReview) ContentReview(context.Context, string) (string, *workflowdef.PhaseContentReview, error) {
+	return "Release", w.review, w.err
 }
 
 // Only a skip that was read lifts a review, and only one the settings ask for.
@@ -230,18 +231,18 @@ func TestReviewStaysWhenItsPolicyCannotBeRead(t *testing.T) {
 	testutil.FailErr(t, "review everything", s.gate.Review.PutGlobal(settings.ReviewConfig{ReviewPaths: []settings.ContentReviewRule{{Path: "**"}}}))
 	s.skip(t, "src/a.go", wire.ContentReviewSkipAlways)
 	for name, tc := range map[string]struct {
-		skips toolhost.ContentReviewSkipSource
-		phase toolhost.SessionContentReviewSource
-		asks  bool
+		skips    toolhost.ContentReviewSkipSource
+		workflow toolhost.WorkflowReviewSource
+		asks     bool
 	}{
-		"skipped":                 {skips: s.skips},
-		"no phase review":         {skips: s.skips, phase: phaseReview{}},
-		"skips unreadable":        {skips: failingSkips{}, asks: true},
-		"phase review":            {skips: s.skips, phase: phaseReview{review: &toolhost.PhaseContentReview{Paths: []string{"src/**"}}}, asks: true},
-		"phase review unreadable": {skips: s.skips, phase: phaseReview{err: errors.New("run unavailable")}, asks: true},
+		"skipped":                    {skips: s.skips},
+		"no workflow review":         {skips: s.skips, workflow: workflowReview{}},
+		"skips unreadable":           {skips: failingSkips{}, asks: true},
+		"workflow review":            {skips: s.skips, workflow: workflowReview{review: &workflowdef.PhaseContentReview{Paths: []string{"src/**"}}}, asks: true},
+		"workflow review unreadable": {skips: s.skips, workflow: workflowReview{err: errors.New("run unavailable")}, asks: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s.gate.Skips, s.gate.PhaseSrc = tc.skips, tc.phase
+			s.gate.Skips, s.gate.Workflow = tc.skips, tc.workflow
 			if got := s.asks(t, "src/a.go"); got != tc.asks {
 				t.Fatalf("asks = %v, want %v", got, tc.asks)
 			}

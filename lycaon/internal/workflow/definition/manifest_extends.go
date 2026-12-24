@@ -52,6 +52,7 @@ func mergeManifest(parent, child Manifest) Manifest {
 	out.Retired = child.Retired
 	out.ID = child.ID
 	out.Version = child.Version
+	out.Controls.ContentReview = parent.workflowReview().clone()
 	// The child controls attachments.
 	out.Attach = child.Attach
 	if child.Request != nil {
@@ -230,12 +231,7 @@ func cloneManifestControls(in ManifestControls) ManifestControls {
 		value := *in.OnStop
 		out.OnStop = &value
 	}
-	if in.ContentReview != nil {
-		out.ContentReview = &PhaseContentReview{
-			Tools: append([]string(nil), in.ContentReview.Tools...),
-			Paths: append([]string(nil), in.ContentReview.Paths...),
-		}
-	}
+	out.ContentReview = in.ContentReview.clone()
 	if in.Report != nil {
 		value := *in.Report
 		value.Brief = in.Report.Brief.clone()
@@ -274,12 +270,7 @@ func clonePhaseDefs(in []PhaseDef) []PhaseDef {
 		out[i].ModeRefs = append([]string(nil), in[i].ModeRefs...)
 		out[i].Intake = append([]string(nil), in[i].Intake...)
 		out[i].Transitions = copyPhaseTransitions(in[i].Transitions)
-		if in[i].ContentReview != nil {
-			out[i].ContentReview = &PhaseContentReview{
-				Tools: append([]string(nil), in[i].ContentReview.Tools...),
-				Paths: append([]string(nil), in[i].ContentReview.Paths...),
-			}
-		}
+		out[i].ContentReview = in[i].ContentReview.clone()
 		if in[i].ParallelTask != nil {
 			value := *in[i].ParallelTask
 			out[i].ParallelTask = &value

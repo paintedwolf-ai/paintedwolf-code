@@ -203,12 +203,6 @@ func TestWorktreeQualificationNativeAgentAddCrossCheckoutEditAndNextCommandCwd(t
 		Label: "worktrees",
 	})
 	testutil.FailErr(t, "attach sibling parent folder", err)
-	run, err := s.h.Workflows.Manager.Store.Runs.ActiveBySession(t.Context(), s.session)
-	testutil.FailErr(t, "active workflow run", err)
-	vars, err := s.h.Workflows.Manager.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
-	testutil.FailErr(t, "scaffold vars", err)
-	delete(vars, "content_review")
-	testutil.FailErr(t, "clear sibling content_review", s.h.Workflows.Manager.Store.State.UpdateVars(t.Context(), run, outsideParent, vars))
 
 	// Turn 1: Native agent adds and edits an authorized sibling checkout with zero extra model calls.
 	submitPromptWithApprovals(t, s, "turn one create sibling")

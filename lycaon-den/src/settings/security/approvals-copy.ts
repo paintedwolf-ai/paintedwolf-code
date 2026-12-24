@@ -87,6 +87,8 @@ export const APPROVALS_COPY = {
       /** A checkpoint kind this version cannot show. */
       unknown: "Review a request",
     },
+    /** Names the workflow whose review asks. */
+    requiredBy: (workflow: string) => `Required by ${workflow}`,
     unknownKind: "This version of Painted Wolf Code can't show this request. Update the app to decide it.",
     /** Primary verbs: Allow for permissions, Apply for bytes; kind-specific only
      * when the verb is the meaning. */
