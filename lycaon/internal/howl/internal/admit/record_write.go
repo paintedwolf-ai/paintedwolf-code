@@ -32,8 +32,8 @@ func (a Policy) writable(db, name string) (recordrelations.Relation, bool) {
 	return rel, ok
 }
 
-func requestInvalid(code sqlite.AuthorizerActionCode, table string, reason recordrelations.WriteRefusalReason, trigger string) *Refusal {
-	return &Refusal{Code: code, RequestInvalid: &recordrelations.RequestInvalidError{Table: table, Reason: string(reason), Trigger: trigger}}
+func schemaProtected(code sqlite.AuthorizerActionCode, table, trigger string) *Refusal {
+	return &Refusal{Code: code, RequestInvalid: &recordrelations.RequestInvalidError{Table: table, Reason: string(recordrelations.ReasonSchemaProtected), Trigger: trigger}}
 }
 
 // checkRecordWriteRefusal refuses what a connection that may write record
@@ -51,7 +51,7 @@ func (a Policy) checkRecordWriteRefusal(p *Plan, v Action) *Refusal {
 		rel, ok := a.writable(db, x)
 		// A trigger never writes a record relation.
 		if v.Origin != "" && (ok || a.Object(db, x).Kind == schema.Record) {
-			return requestInvalid(v.Code, x, recordrelations.ReasonSchemaProtected, v.Origin)
+			return schemaProtected(v.Code, x, v.Origin)
 		}
 		if ok {
 			return a.checkRequestDML(p, v, rel, db, x, y)
@@ -66,7 +66,7 @@ func (a Policy) checkProtectedDDL(v Action, db, x, y string) *Refusal {
 	switch v.Code {
 	case sqlite.AuthCreateTable, sqlite.AuthCreateView:
 		if a.isRecordsSchema(db) {
-			return requestInvalid(v.Code, x, recordrelations.ReasonSchemaProtected, "")
+			return schemaProtected(v.Code, x, "")
 		}
 		return nil
 	case sqlite.AuthDropTable, sqlite.AuthDropVTable, sqlite.AuthDropView, sqlite.AuthDropTrigger:
@@ -79,7 +79,7 @@ func (a Policy) checkProtectedDDL(v Action, db, x, y string) *Refusal {
 		return nil
 	}
 	if a.isRecordsSchema(schemaName) || a.Object(schemaName, target).Kind == schema.Record {
-		return requestInvalid(v.Code, target, recordrelations.ReasonSchemaProtected, "")
+		return schemaProtected(v.Code, target, "")
 	}
 	return nil
 }
@@ -300,7 +300,7 @@ func (a Policy) checkRecordTargetDDL(ctx context.Context, c *sql.Conn, tokens []
 		return nil, err
 	}
 	if len(a.WritableRecords) > 0 {
-		return requestInvalid(code, target, recordrelations.ReasonSchemaProtected, ""), nil
+		return schemaProtected(code, target, ""), nil
 	}
 	return &Refusal{Code: code, Records: true, Target: target}, nil
 }
