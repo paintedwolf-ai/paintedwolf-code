@@ -231,3 +231,47 @@ func TestRepeatedNamesNeedExactUnchangedInput(t *testing.T) {
 		t.Fatalf("guessed overload mapping: %q", got)
 	}
 }
+
+// Callers of callers are reached through the live calls, and through the
+// calls of the compared version when the changed function is gone.
+func TestIndirectCallersOfAChangedFunction(t *testing.T) {
+	t.Parallel()
+	const src = `def helper(): return 7
+def middle(n): return helper() + (top(n - 1) if n else 0)
+def top(n): return middle(n)
+def aside(): return 1
+`
+	w := workspace{"shop.py": strings.Replace(src, "7", "8", 1)}
+	c := managed(t, w)
+	c.base = workspace{"shop.py": src}
+	const live = `WITH RECURSIVE reach(id) AS (
+  SELECT after_id FROM changes WHERE kind='modified'
+  UNION
+  SELECT c.caller_id FROM calls c JOIN reach r ON c.callee_id=r.id)
+ SELECT d.qualified_name FROM reach r JOIN definitions d USING(id) ORDER BY 1;`
+	if got := c.query(t, live, 0); got != "shop.helper\nshop.middle\nshop.top\n" {
+		t.Errorf("live callers %q", got)
+	}
+	w["shop.py"] = strings.Replace(src, "def helper(): return 7\n", "", 1)
+	const former = `WITH RECURSIVE reach(id) AS (
+  SELECT before_id FROM changes WHERE kind='removed'
+  UNION
+  SELECT c.caller_id FROM base_calls c JOIN reach r ON c.callee_id=r.id)
+ SELECT d.qualified_name FROM reach r JOIN definition_pairs p ON p.before_id=r.id JOIN definitions d ON d.id=p.after_id ORDER BY 1;`
+	if got := c.query(t, former, 0); got != "shop.middle\nshop.top\n" {
+		t.Errorf("callers of the removed function %q", got)
+	}
+}
+
+func TestChangedValueReachesWhatItsWriteAffects(t *testing.T) {
+	t.Parallel()
+	const src = "def save(box):\n    box.total = 1\n    count = 5\n"
+	c := managed(t, workspace{"shop.py": strings.Replace(src, "1", "2", 1)})
+	c.base = workspace{"shop.py": src}
+	const observed = `SELECT x.role,n.line,n.col,d.certainty FROM changed_values x
+ JOIN dependencies d ON d.producer_id=x.value_id AND d.kind='effect'
+ JOIN nodes n ON n.id=d.consumer_id;`
+	if got := c.query(t, observed, 3); got != "write|2|5|possible\n" {
+		t.Errorf("the changed write affects %q", got)
+	}
+}
