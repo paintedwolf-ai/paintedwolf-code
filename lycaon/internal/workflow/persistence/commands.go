@@ -136,7 +136,9 @@ func (s *Commands) CommitCommand(ctx context.Context, run *api.WorkflowRun, muta
 		return fmt.Errorf("workflow worker mutation cannot cancel all and running-only")
 	}
 	if mutation.Workers.HoldPending {
-		err = queries.HoldWorkflowWorkers(ctx, db.NullString(run.ID))
+		if err = queries.SetWorkflowRunHoldsWorkers(ctx, db.SetWorkflowRunHoldsWorkersParams{HoldsWorkers: 1, ID: run.ID}); err == nil {
+			err = queries.HoldWorkflowWorkers(ctx, db.NullString(run.ID))
+		}
 	}
 	if err == nil && mutation.Workers.CancelRunning {
 		err = queries.RequestRunningWorkflowWorkerCancellation(ctx, db.RequestRunningWorkflowWorkerCancellationParams{
@@ -149,7 +151,9 @@ func (s *Commands) CommitCommand(ctx context.Context, run *api.WorkflowRun, muta
 		})
 	}
 	if err == nil && mutation.Workers.ReleaseHeld {
-		err = queries.ReleaseWorkflowWorkers(ctx, db.NullString(run.ID))
+		if err = queries.SetWorkflowRunHoldsWorkers(ctx, db.SetWorkflowRunHoldsWorkersParams{HoldsWorkers: 0, ID: run.ID}); err == nil {
+			err = queries.ReleaseWorkflowWorkers(ctx, db.NullString(run.ID))
+		}
 	}
 	if err != nil {
 		return err

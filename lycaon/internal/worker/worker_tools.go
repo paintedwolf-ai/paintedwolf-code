@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -330,6 +331,7 @@ var agentChangeCodes = map[workerstate.AgentChange]policycode.Code{
 // workerToolReject maps operation errors to typed rejections. Unmapped errors
 // pass through unchanged.
 func workerToolReject(tool, worker, agent string, err error, handle ...string) error {
+	err = runstate.RefuseToolCall(tool, err)
 	var refusal *workerops.Refusal
 	var stale *workerops.StaleRoundError
 	switch {

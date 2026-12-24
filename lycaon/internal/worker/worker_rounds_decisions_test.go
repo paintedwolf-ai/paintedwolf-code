@@ -86,7 +86,7 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 		Reader:     workerops.Reader{Records: records, Jobs: services.Queue.reads, Decisions: decisions},
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
-		Release:    services.Queue.ReleaseAdmitted,
+		Held:       services.Queue,
 	}
 	reg := tools.NewDefaultRegistry()
 	plan := plantest.New(t, plantest.Deps(records))
@@ -541,7 +541,7 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 		testutil.FailErr(t, "create asking worker", err)
 		testutil.FailErr(t, "insert asking job", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
 			ID: "job-ask", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord", ChildSessionID: "child-ask",
-			AgentType: "implementer", Status: api.WorkerStatusHeld, ExecutionTarget: api.ExecutionTargetLocal,
+			AgentType: "implementer", Status: api.WorkerStatusHeld, HoldReason: api.WorkerHoldDecision, ExecutionTarget: api.ExecutionTargetLocal,
 			Prompt: "ask", Brief: "ask",
 		}))
 		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-ask"}, w.WorkerID, workerrecords.RoundSpec{

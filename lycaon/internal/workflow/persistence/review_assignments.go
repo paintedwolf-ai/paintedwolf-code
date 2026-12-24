@@ -37,6 +37,9 @@ func (s *Assignments) RecordReviewBinding(ctx context.Context, run *api.Workflow
 	if err != nil {
 		return err
 	}
+	if err := runstate.RefuseEnded(&api.WorkflowRun{ID: run.ID, Status: api.WorkflowRunStatus(state.Status)}); err != nil {
+		return err
+	}
 	if state.Revision != run.Revision || state.CurrentPhase != binding.Phase || api.WorkflowRunStatus(state.Status) != api.WorkflowRunStatusRunning {
 		return fmt.Errorf("review assignment: workflow changed before dispatch")
 	}

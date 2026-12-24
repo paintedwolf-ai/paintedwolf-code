@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workertopology"
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/lifecycle"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/internal/workflow/workflowtest"
@@ -157,11 +158,29 @@ func (f *canceledRun) stopSession() {
 	}
 }
 
+// exit leaves the workflow at the revision the person saw. A run that already
+// ended is left alone, as it is for a person who looks again.
+func (f *canceledRun) exit() {
+	f.t.Helper()
+	seen, err := f.mgr.Store.Runs.Get(f.t.Context(), f.run.ID)
+	testutil.FailErr(f.t, "read the run", err)
+	if seen.Status.IsTerminal() {
+		f.cancel()
+		return
+	}
+	left, err := f.mgr.Controls.Exit(f.t.Context(), f.run.SessionID, f.run.ID, seen.Revision, "left by a person")
+	testutil.FailErr(f.t, "leave the workflow", err)
+	if left == nil || left.Status != api.WorkflowRunStatusCanceled {
+		f.t.Fatalf("run that was left = %+v, want it canceled", left)
+	}
+}
+
 // eachEnd runs body once for each way a person ends a run.
 func eachEnd(t *testing.T, body func(t *testing.T, end func(*canceledRun))) {
 	t.Helper()
 	t.Run("run canceled", func(t *testing.T) { body(t, (*canceledRun).cancel) })
 	t.Run("session stopped", func(t *testing.T) { body(t, (*canceledRun).stopSession) })
+	t.Run("workflow left", func(t *testing.T) { body(t, (*canceledRun).exit) })
 }
 
 // requireNothingLeft checks that no job of the run can still run or be claimed,
@@ -441,5 +460,35 @@ func TestCancelThatCannotBeWrittenCancelsNothing(t *testing.T) {
 	_, err = f.sqlDB.ExecContext(t.Context(), `DROP TRIGGER refuse_cleanup`)
 	testutil.FailErr(t, "repair the write", err)
 	f.cancel()
+	f.requireNothingLeft()
+}
+
+// readRuns lets another write to the run come right after a stop has read it.
+type readRuns struct {
+	lifecycle.RunReader
+	after func(*api.WorkflowRun)
+}
+
+func (r *readRuns) ActiveBySession(ctx context.Context, sessionID string) (*api.WorkflowRun, error) {
+	run, err := r.RunReader.ActiveBySession(ctx, sessionID)
+	if after := r.after; after != nil && run != nil {
+		r.after = nil
+		after(run)
+	}
+	return run, err
+}
+
+// A run can change between the stop reading it and ending it.
+func TestStopOfASessionEndsARunThatChangedMeanwhile(t *testing.T) {
+	f := newCanceledRun(t, 1)
+	f.mgr.Controls.Runs = &readRuns{RunReader: f.mgr.Controls.Runs, after: func(read *api.WorkflowRun) {
+		testutil.FailErr(t, "write between", f.mgr.Phases.MarkTopologyStageComplete(t.Context(), read.ID, orchestration.TopologyBindStagePack, "a result", ""))
+		written, err := f.mgr.Store.Runs.Get(t.Context(), read.ID)
+		testutil.FailErr(t, "read the run", err)
+		if written.Revision == read.Revision {
+			t.Fatalf("the write left the run at revision %d", read.Revision)
+		}
+	}}
+	f.stopSession()
 	f.requireNothingLeft()
 }
