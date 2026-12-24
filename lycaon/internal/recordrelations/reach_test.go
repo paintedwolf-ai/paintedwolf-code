@@ -28,6 +28,50 @@ func TestExecutionCapabilityMarksInCatalog(t *testing.T) {
 	}
 }
 
+// A reader may read a relation exactly when a row of its own could reach it.
+func TestReadableRelationsCanHaveRows(t *testing.T) {
+	own := map[string]any{"session_id": "s-1", "worker_id": "w-1", "leg_id": "l-1", "root_id": "root-1", "assignment_id": "a-1"}
+	coordinator := recordrelations.Topology{SessionID: "s-1", ChildWorkerSessions: map[string]string{"w-1": "s-1"}}
+	worker := recordrelations.Topology{SessionID: "s-1", WorkerID: "w-1", LegID: "l-1", IsWorker: true}
+	reviewer := worker
+	reviewer.ReviewAssignments = map[string]bool{"a-1": true}
+	readable := map[string]map[recordrelations.Name]bool{}
+	for name, topology := range map[string]recordrelations.Topology{"coordinator": coordinator, "worker": worker, "reviewer": reviewer} {
+		reach := recordrelations.Reach{Kinds: recordrelations.AllKinds(), CommandExecution: true, LoopbackProbe: true, Topology: topology}
+		readable[name] = map[recordrelations.Name]bool{}
+		for _, rel := range recordrelations.All() {
+			row := make([]any, len(rel.Columns))
+			for i, column := range rel.Columns {
+				row[i] = own[column]
+			}
+			allowed, refusal := reach.CanReadObject(string(rel.Name), rel.Database == recordrelations.RootDatabase)
+			if has := len(reach.FilterRows(rel.Name, [][]any{row}, "")) == 1; allowed != has {
+				t.Errorf("%s: %s readable=%t, its own row arrives=%t", name, rel.Name, allowed, has)
+			}
+			if !allowed && (refusal.Reason == "" || refusal.Reader != "coordinator") {
+				t.Errorf("%s: %s refused as %+v, want a reason and the reader that has the rows", name, rel.Name, refusal)
+			}
+			readable[name][rel.Name] = allowed
+		}
+	}
+	gained := 0
+	for _, rel := range recordrelations.All() {
+		if !readable["coordinator"][rel.Name] {
+			t.Errorf("the coordinator cannot read %s", rel.Name)
+		}
+		if readable["worker"][rel.Name] == readable["reviewer"][rel.Name] {
+			continue
+		}
+		gained++
+		if rel.Kind != recordrelations.ReviewKind || readable["worker"][rel.Name] {
+			t.Errorf("a review assignment changes %s to readable=%t", rel.Name, readable["reviewer"][rel.Name])
+		}
+	}
+	if gained == 0 {
+		t.Error("a review assignment opens no relation")
+	}
+}
+
 func TestReachRulesAndWidening(t *testing.T) {
 	if !recordrelations.ValidCommandScope(recordrelations.CommandScopeUnscoped) || !recordrelations.ValidCommandScope(recordrelations.CommandScopeRecords) || recordrelations.ValidCommandScope("bogus") {
 		t.Fatal("ValidCommandScope mismatch")

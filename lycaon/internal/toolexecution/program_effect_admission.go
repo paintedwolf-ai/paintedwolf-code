@@ -173,14 +173,14 @@ type turnRecords struct{ reach recordrelations.Reach }
 
 func (e *Metadata) turnRecords(ctx context.Context, filter platform.ToolFilter) (turnRecords, error) {
 	policy, ok := e.policy.(interface {
-		TurnRecordsReach(context.Context, string, hitl.ActionScope) (recordrelations.Reach, error)
+		TurnRecordsReach(context.Context, string, hitl.ActionScope, recordrelations.Topology) (recordrelations.Reach, error)
 	})
 	if !ok {
 		return turnRecords{}, fmt.Errorf("host records authority required")
 	}
 	reach, err := policy.TurnRecordsReach(ctx, filter.ProfileID, hitl.ActionScope{
 		ProjectID: filter.ProjectID, ProjectDir: filter.ProjectDir, SessionID: sandbox.SessionIDFromContext(ctx),
-	})
+	}, filter.RecordTopology)
 	if errors.Is(err, recordrelations.ErrUnavailable) {
 		return noTurnRecords, nil
 	}

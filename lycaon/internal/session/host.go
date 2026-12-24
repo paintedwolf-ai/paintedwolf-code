@@ -289,6 +289,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.Coordinator.Guards = turnguards.New(store.Sessions, m.ToolPolicy, m.Verification, m.Coordinator.Feedback, workerState, m.Workers, m.Workspace, m.Coordinator.Batch, m.Coordinator.ProgressClosure, turnCloseouts, m.Profiles, m.Limits)
 	turnSettlement.BindReportDelivery(store.Sessions, m.Coordinator.Guards)
 	m.Coordinator.Guards.PythonSource = m.Workers.Workspaces.PythonSource
+	m.Coordinator.Guards.RecordTopology = m.Workers.Workspaces.RecordTopology
 	m.Coordinator.Loading.SetPolicy(m.Coordinator.Guards.Policy)
 	m.Resources.State.Settlement = turnSettlement
 	m.Resources.State.Batch = m.Coordinator.Batch

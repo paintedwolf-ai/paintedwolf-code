@@ -12,8 +12,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/howl/schema"
-	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/promptunit"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -52,6 +50,9 @@ type HostFacts struct {
 	// RecordRulesUnreadable reports that the rules could not be loaded, so
 	// that DeniedRecordKinds withholds every kind without a rule saying so.
 	RecordRulesUnreadable bool
+	// ReviewAssignments are the reviews a worker holds. They decide whether it
+	// can have rows of the relations about them.
+	ReviewAssignments map[string]bool
 	// RecordsDatabase is the quoted command word for the session records.
 	RecordsDatabase string
 	// FolderDatabase reports that a folder's database can be listed. A folder
@@ -191,7 +192,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		}
 	}
 	if turn.Declared && host.RecordsDatabase == "" {
-		host.RecordsDatabase = workspace.QuotedOperand(workspace.DefaultNamespace, workspace.RecordsName)
+		host.RecordsDatabase = recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)
 	}
 	resolved := turn
 	resolved.ProfileID, resolved.SurfaceID, resolved.Plan, resolved.Offered = profileID, surfaceID, plan, offeredNames
@@ -220,14 +221,11 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	var readable []string
 	if toolcontract.CommandLanguageReachable("sqlite3", held) {
 		reach := sandbox.ProfileReach(profile, nil, host.DeniedRecordKinds, nil,
-			recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker})
-		readable, err = readableTables(reach, map[recordrelations.Database]bool{
+			recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker, ReviewAssignments: host.ReviewAssignments})
+		readable = readableTables(reach, map[recordrelations.Database]bool{
 			recordrelations.RootDatabase:    host.FolderDatabase,
 			recordrelations.RecordsDatabase: host.RecordsDatabase != "",
 		})
-		if err != nil {
-			return Reader{}, err
-		}
 	}
 	mode := surfacecatalog.ExecutionMode(surfaceID)
 	facts, factTools, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects, readable)
@@ -524,13 +522,9 @@ func (r Reader) CanQueryTable(name string) bool {
 
 // readableTables lists the tables that reach admits in the databases that the
 // session has.
-func readableTables(reach recordrelations.Reach, present map[recordrelations.Database]bool) ([]string, error) {
-	tables, err := schema.Tables()
-	if err != nil {
-		return nil, err
-	}
+func readableTables(reach recordrelations.Reach, present map[recordrelations.Database]bool) []string {
 	var out []string
-	for _, t := range tables {
+	for _, t := range recordrelations.QueryTables() {
 		if !present[t.Database] {
 			continue
 		}
@@ -538,7 +532,7 @@ func readableTables(reach recordrelations.Reach, present map[recordrelations.Dat
 			out = append(out, t.Name)
 		}
 	}
-	return out, nil
+	return out
 }
 
 // CanReachProgram reports whether r can execute name as a command program.

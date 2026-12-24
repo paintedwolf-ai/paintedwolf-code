@@ -195,6 +195,7 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		Reason:       "aggregated",
 		RecordID:     "m1",
 		Database:     `"$db/records.db"`,
+		Query:        citedQuery,
 		ProgramID:    "prog-1",
 		Turn:         1,
 	})

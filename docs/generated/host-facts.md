@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 864 |
+| OAR host facts | 866 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 99 |
 | Reader fact families | 7 |
@@ -637,6 +637,8 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.records_approval_unanswered` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_RECORDS_NOT_AVAILABLE (copy)` |
 | `paintedwolf.records_example` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_RECORDS_FILTER_REQUIRED (copy)`, `COMMAND_RECORDS_FILTER_REQUIRED (next-steps)` |
 | `paintedwolf.records_kind` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_RECORDS_NOT_AVAILABLE (copy)` |
+| `paintedwolf.records_only_coordinator` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_RECORDS_NOT_AVAILABLE (copy)` |
+| `paintedwolf.records_only_reviewer` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_RECORDS_NOT_AVAILABLE (copy)` |
 | `paintedwolf.records_read` | `list<string>` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_RECORDS_COPY_REFUSED (copy)` |
 | `paintedwolf.records_reader` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_RECORDS_NOT_AVAILABLE (copy)` |
 | `paintedwolf.records_required` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_RECORDS_FILTER_REQUIRED (copy)` |

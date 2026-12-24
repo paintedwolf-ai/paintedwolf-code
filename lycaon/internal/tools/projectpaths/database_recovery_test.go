@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -64,7 +65,7 @@ func TestDatabaseRecoveryRootsProjection(t *testing.T) {
 	testutil.FailErr(t, "lookup readonly", err)
 
 	got, ok := DatabaseRecovery(makeTC(frame, false), boundary, &w0, "")(ctx, "s1", "writable")
-	if !ok || !got.Save || !got.Writable || !slices.Equal(got.Roots, []string{workspace.QuotedOperand("db", "w0.db")}) || got.RootsMore != 0 {
+	if !ok || !got.Save || !got.Writable || !slices.Equal(got.Roots, []string{recordrelations.QuotedOperand("db", "w0.db")}) || got.RootsMore != 0 {
 		t.Fatalf("writable entry: got=%+v ok=%v", got, ok)
 	}
 

@@ -2,11 +2,13 @@ package readerseam
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -63,6 +65,7 @@ func TestReusedSessionPromptFollowsRecordRules(t *testing.T) {
 	for _, kind := range []recordrelations.Kind{recordrelations.SessionKind, recordrelations.CoordinationKind, recordrelations.ReviewKind, recordrelations.SandboxKind} {
 		states = append(states, []recordrelations.Kind{kind})
 	}
+	var withheld string
 	for _, denied := range states {
 		deny(denied...)
 		after := standing(reused)
@@ -75,10 +78,24 @@ func TestReusedSessionPromptFollowsRecordRules(t *testing.T) {
 		if len(denied) == len(recordrelations.Kinds()) && strings.Contains(after, "records.db") {
 			t.Error("a coordinator who may read no record is still shown their database")
 		}
+		if len(denied) == len(recordrelations.Kinds()) {
+			withheld = after
+		}
 		deny()
 		if standing(reused) != open {
 			t.Errorf("after %v is allowed again, the prompt does not return to what it was", denied)
 		}
+	}
+
+	h.Sessions.Manager.Profiles.SetRecordRules(func(context.Context, hitl.ActionScope) (map[recordrelations.Kind]bool, map[recordrelations.Kind]bool, error) {
+		return nil, nil, errors.New("the rules cannot be read")
+	})
+	failed := standing(reused)
+	if strings.Contains(failed, "records.db") {
+		t.Error("with rules that cannot be read, the prompt still shows the records' database")
+	}
+	if failed == withheld {
+		t.Error("with rules that cannot be read, the chat is told the same as when they deny every record")
 	}
 }
 

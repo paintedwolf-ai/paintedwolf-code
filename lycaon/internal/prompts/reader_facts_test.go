@@ -19,8 +19,8 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessionprofiles "github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -65,9 +65,7 @@ func expectedReaderFactKeySet(t *testing.T, eff *extpacks.EffectiveCatalog) (top
 					sub[program] = true
 				}
 			case "database_tables":
-				tables, err := schema.Tables()
-				testutil.FailErr(t, "list tables", err)
-				for _, table := range tables {
+				for _, table := range recordrelations.QueryTables() {
 					sub[table.Name] = true
 				}
 			}

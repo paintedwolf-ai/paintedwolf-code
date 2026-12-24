@@ -35,6 +35,7 @@ type Relation struct {
 	Owner               string
 	ExecutionCapability ExecutionCapability
 	RequiresTool        string
+	WorkerRows          WorkerRows
 	Evidence            Evidence
 	Untrusted           []string
 	Persistable         bool

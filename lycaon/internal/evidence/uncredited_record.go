@@ -4,7 +4,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
@@ -15,8 +14,11 @@ type UncreditedRecordEntry struct {
 	EvidenceKind string
 	Reason       string
 	RecordID     string
-	// Database is the quoted command word of the database that served it.
+	// Database is the quoted command word of the database that served it, and
+	// Query the statement that reads the row again. Query is empty for a read
+	// that names no one row.
 	Database      string
+	Query         string
 	RootID        string
 	ProgramID     string
 	CommandHandle string
@@ -219,11 +221,8 @@ func ResolveUncreditedCitation(sessionID string, currentTurn int, ungroundedHand
 
 	only := matched[0]
 	out := ResolvedUncreditedCitation{Reason: only.Reason, Relation: only.Relation}
-	if only.Database == "" || mayRead == nil || !mayRead(only.Relation, only.RootID) {
-		return out, true
-	}
-	if query := schema.CitedRecordRead(only.Relation, only.RecordID); query != "" {
-		out.Database, out.Query = only.Database, query
+	if only.Database != "" && only.Query != "" && mayRead != nil && mayRead(only.Relation, only.RootID) {
+		out.Database, out.Query = only.Database, only.Query
 	}
 	return out, true
 }

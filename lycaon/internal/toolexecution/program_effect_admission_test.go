@@ -29,7 +29,7 @@ func (p programEffectPolicy) FreezeCommandProfile(ctx context.Context, _ string)
 	return ctx, p.effects, nil
 }
 
-func (programEffectPolicy) TurnRecordsReach(context.Context, string, hitl.ActionScope) (recordrelations.Reach, error) {
+func (programEffectPolicy) TurnRecordsReach(context.Context, string, hitl.ActionScope, recordrelations.Topology) (recordrelations.Reach, error) {
 	return recordrelations.Reach{}, nil
 }
 
