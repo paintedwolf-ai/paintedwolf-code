@@ -28,6 +28,9 @@ func (e *DamagedError) Error() string {
 }
 func (e *DamagedError) Unwrap() error { return e.Err }
 
+// Is reports the job as a damaged stored value, whichever of its values it is.
+func (e *DamagedError) Is(target error) bool { return target == db.ErrDamaged }
+
 // Readable gives the readable part of a damaged job, and passes on every other answer.
 func Readable(task *api.WorkerTask, err error) (*api.WorkerTask, error) {
 	var damaged *DamagedError

@@ -263,7 +263,7 @@ func TestFinishDispositionGovernsIdleSleepRegistration(t *testing.T) {
 			wantPending:   false,
 		},
 		{
-			name: "out-of-range progress version fails closed without idle sleep",
+			name: "a progress version no store can hold ends the turn without idle sleep",
 			disp: &promptresult.EligibilityDisposition{
 				Status:           promptresult.EligibilityStatusUnknown,
 				BlockReason:      string(workeroutcomes.EligibilityBlockUnknownProgressRead),
@@ -275,7 +275,7 @@ func TestFinishDispositionGovernsIdleSleepRegistration(t *testing.T) {
 			}.WithDocumentVersion(uint64(math.MaxInt64) + 1),
 			liveWorkerGen: 7,
 			wantIdleArmed: false,
-			wantPending:   false,
+			wantPending:   true,
 		},
 	}
 
@@ -364,8 +364,8 @@ func TestDeferredQuiescenceSettlement_RechecksEligibilityAndContendedHandoff(t *
 			h := newQuiescenceHarness(
 				t,
 				doneSnap,
-				func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
-					return api.WakeReasonNonActionable
+				func(context.Context, loopwake.HostWakeActionableInput) (api.WakeReason, error) {
+					return api.WakeReasonNonActionable, nil
 				},
 				func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 					return &promptresult.Result{}, nil

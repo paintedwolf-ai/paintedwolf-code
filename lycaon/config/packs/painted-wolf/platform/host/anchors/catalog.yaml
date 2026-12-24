@@ -458,7 +458,7 @@ anchors:
 
   - id: turn.survey.streak
     title: Turn survey streak
-    description: Consecutive tool batches this turn only read; the host names the streak so the model acts on what it has or states the blocker.
+    description: Consecutive tool batches this turn ran only read-only tools; the host names the streak so the model acts on what it has or states the blocker.
     trigger_class: observed_history
     surface: coordinator
     planes: [inform]

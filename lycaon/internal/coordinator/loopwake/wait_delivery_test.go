@@ -39,7 +39,9 @@ func TestCoordinatorWaitDeliverySurvivesOptionalWakeGates(t *testing.T) {
 				return &api.Session{ID: id, Status: api.SessionStatusBusy}, nil
 			}
 			deps.WorkflowSource = workflowFixturePorts(closedBatchLoopWF(3))
-			deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
+			deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) {
+				return api.WakeReasonNonActionable, nil
+			}
 			deps.ParentWorkerReading = busyParentReading
 			var deliveries atomic.Int32
 			deps.RunWaitResume = func(_ context.Context, sessionID string, delivery WaitDelivery) (*promptresult.Result, error) {

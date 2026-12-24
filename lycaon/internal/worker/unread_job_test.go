@@ -369,10 +369,10 @@ func TestANextRoundDoesNotStartWithoutItsPaths(t *testing.T) {
 			f.reg = tools.NewDefaultRegistry()
 			testutil.FailErr(t, "register", RegisterWorkerTools(f.reg, WorkerToolDeps{
 				Ops: &workerops.Service{
-					Reader:     workerops.Reader{Records: f.records, Jobs: queue, Decisions: f.decisions},
-					Agents:     f.ops.Agents,
-					WakeParked: f.ops.WakeParked,
-					Release:    queue.ReleaseAdmitted,
+					Reader:           workerops.Reader{Records: f.records, Jobs: queue, Decisions: f.decisions},
+					Agents:           f.ops.Agents,
+					ResumeReadyWaits: f.ops.ResumeReadyWaits,
+					Release:          queue.ReleaseAdmitted,
 				},
 				Queue: queue, Plan: plantest.New(t, plantest.Deps(f.records)),
 			}))
