@@ -33,7 +33,8 @@ type StoppedBranch struct {
 // its tree may be deleted. A mounted view is skipped: settlement already salvaged its delta.
 // A tree whose changes cannot be listed is kept whole with unknown scope, because a baseline
 // that may never return must not stop the cancel. A failure to retain leaves the tree in place
-// and reports the worker unresolved.
+// and reports the worker unresolved. The view is gone by now, so a branch that stays is offered to its
+// next round, which could not publish otherwise.
 func (m *Manager) RetainCanceledWork(ctx context.Context, branch StoppedBranch) error {
 	jobID, root := branch.JobID, branch.Root
 	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
@@ -60,7 +61,13 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, branch StoppedBranch) 
 		roots = layout.Roots
 	}
 	changed, err := m.changedWorkingFilesOf(ctx, root, branch.BaselinePath, roots)
-	return m.keepTree(ctx, branch, viewID, changed, err)
+	if err := m.keepTree(ctx, branch, viewID, changed, err); err != nil {
+		return err
+	}
+	if branch.Stays && adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root)) {
+		return m.offerMaterializedBranch(filepath.Clean(root))
+	}
+	return nil
 }
 
 // keepTree moves a tree's changes to the recovery folder, or the whole tree if they could not be listed.
