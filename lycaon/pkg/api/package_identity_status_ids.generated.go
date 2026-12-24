@@ -16,6 +16,9 @@ const (
 	// PackageIdentityUnsupported means the host does not resolve identity for this
 	// package system.
 	PackageIdentityUnsupported PackageIdentityStatus = "unsupported"
+	// PackageIdentityPrivateRegistry means the package comes from a private
+	// registry and nobody was asked about it.
+	PackageIdentityPrivateRegistry PackageIdentityStatus = "private_registry"
 )
 
 var allPackageIdentityStatusValues = []PackageIdentityStatus{
@@ -23,6 +26,7 @@ var allPackageIdentityStatusValues = []PackageIdentityStatus{
 	PackageIdentityNotFound,
 	PackageIdentityUnavailable,
 	PackageIdentityUnsupported,
+	PackageIdentityPrivateRegistry,
 }
 
 // AllPackageIdentityStatusValues returns every PackageIdentityStatus in vocab order.

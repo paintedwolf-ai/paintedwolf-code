@@ -2346,7 +2346,8 @@
         "resolved",
         "not_found",
         "unavailable",
-        "unsupported"
+        "unsupported",
+        "private_registry"
       ]
     },
     "PersonRole": {

@@ -2192,6 +2192,7 @@ export const PACKAGE_IDENTITY_STATUS = {
   NOT_FOUND: "not_found",
   UNAVAILABLE: "unavailable",
   UNSUPPORTED: "unsupported",
+  PRIVATE_REGISTRY: "private_registry",
 } as const satisfies Record<string, PackageIdentityStatus>;
 
 export const PERSON_ROLE = {

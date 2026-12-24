@@ -35609,6 +35609,7 @@ components:
         - not_found
         - unavailable
         - unsupported
+        - private_registry
     ApprovalTarget:
       x-go-generate: true
       type: object
