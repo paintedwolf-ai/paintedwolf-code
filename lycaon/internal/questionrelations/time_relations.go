@@ -36,7 +36,8 @@ func resolveZone(requested, hostZone string) (string, *time.Location, error) {
 	if err != nil {
 		return "", nil, fmt.Errorf("unknown time zone %q", z)
 	}
-	return loc.String(), loc, nil
+	name := loc.String()
+	return name, loc, nil
 }
 
 // ReadCalendar serves one-shot reads of the calendar relation: returns the
