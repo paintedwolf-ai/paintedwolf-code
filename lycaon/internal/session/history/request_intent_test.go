@@ -40,7 +40,7 @@ func TestRequestRestoresInstructionMissingFromAssembledMessages(t *testing.T) {
 	capture := api.Message{ID: "capture", Ord: 11, Role: api.MessageRoleTool}
 	history := []api.Message{opener, capture}
 	req := modelcall.CompletionRequest{Messages: []api.Message{{ID: "system", Role: api.MessageRoleSystem}, capture, {ID: "procedure", Role: api.MessageRoleSystem}}}
-	_, restored, err := prepareRequestHistory(t.Context(), nil, &api.Session{}, history, req)
+	_, restored, err := prepareRequestHistory(t.Context(), nil, &requestRecords{}, &api.Session{}, history, req)
 	testutil.FailErr(t, "restore active request", err)
 	if len(restored.Messages) != 4 || restored.Messages[1].ID != opener.ID || !restored.Messages[1].ContextPinned {
 		t.Fatalf("active request not restored in history slot: %+v", restored.Messages)
@@ -79,7 +79,7 @@ func TestRestoredRequestNamesOmittedHistory(t *testing.T) {
 	latest := api.Message{ID: "latest", Ord: 4, Role: api.MessageRoleAssistant, Content: "Recent work"}
 	source := []api.Message{opener, middle, latest}
 	req := modelcall.CompletionRequest{Messages: []api.Message{latest}}
-	_, restored, err := prepareRequestHistory(t.Context(), nil, &api.Session{}, source, req)
+	_, restored, err := prepareRequestHistory(t.Context(), nil, &requestRecords{}, &api.Session{}, source, req)
 	testutil.FailErr(t, "restore request and omission", err)
 	if len(restored.Messages) != 3 || restored.Messages[0].ID != opener.ID || restored.Messages[1].ID != historyCoverageNoticeID || restored.Messages[2].ID != latest.ID {
 		t.Fatalf("restored history = %+v", restored.Messages)
@@ -89,7 +89,7 @@ func TestRestoredRequestNamesOmittedHistory(t *testing.T) {
 	if restored.Messages[1].Content != want.Content {
 		t.Fatal("omission did not identify missing history")
 	}
-	_, again, err := prepareRequestHistory(t.Context(), nil, &api.Session{}, source, restored)
+	_, again, err := prepareRequestHistory(t.Context(), nil, &requestRecords{}, &api.Session{}, source, restored)
 	testutil.FailErr(t, "prepare restored request again", err)
 	if countID(again.Messages, historyCoverageNoticeID) != 1 {
 		t.Fatal("repeated preparation duplicated omission")

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -42,6 +43,19 @@ type PriorHistorySnapshot struct {
 	// RetainedDigests maps each retained canonical row's Ord (> CoveredThroughOrd
 	// and <= LastRetainedOrd) to its canonical digest.
 	RetainedDigests map[int64][sha256.Size]byte
+}
+
+// withView returns the snapshot with a newer view over the same rows.
+func (p PriorHistorySnapshot) withView(view *store.CompactionView) PriorHistorySnapshot {
+	p.Generation, p.SourceSeq = view.Generation, view.SourceSeq
+	p.CoveredThroughOrd, p.CoveredThroughID = view.CoveredThroughOrd, view.CoveredThroughID
+	p.BoundaryOrd, p.BoundaryID = view.CoveredThroughOrd, view.CoveredThroughID
+	p.RetainedDigests = maps.Clone(p.RetainedDigests)
+	maps.DeleteFunc(p.RetainedDigests, func(ord int64, _ [sha256.Size]byte) bool { return ord <= view.CoveredThroughOrd })
+	if len(p.RetainedDigests) == 0 {
+		p.LastRetainedOrd = 0
+	}
+	return p
 }
 
 // HistoryContinuityDecision reports the validated continuity outcome and the

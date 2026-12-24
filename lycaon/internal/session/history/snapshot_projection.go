@@ -123,14 +123,19 @@ func (c *continuityTracker) commit(sessionID string, eval continuityEvaluation) 
 	c.sessions.Store(sessionID, state)
 }
 
-func (c *continuityTracker) takePendingReceipts(sessionID string) []modelcall.PromptChangeReceipt {
+// takePendingReceipts returns the changes a request carries. A view published
+// after its rows were loaded counts as projected, so it is not reported again.
+func (c *continuityTracker) takePendingReceipts(sessionID string, view *store.CompactionView) []modelcall.PromptChangeReceipt {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	st, ok := c.sessions.Load(sessionID)
-	if !ok || len(st.pendingReceipts) == 0 {
+	if !ok {
 		return nil
 	}
-	out := slices.Clone(st.pendingReceipts)
+	if view != nil && view.Generation > st.prior.Generation {
+		st.prior = st.prior.withView(view)
+	}
+	out := st.pendingReceipts
 	st.pendingReceipts = nil
 	c.sessions.Store(sessionID, st)
 	return out
@@ -149,16 +154,16 @@ func (m *Service) renderingAuthorityKey(ctx context.Context, sess *api.Session, 
 		recall, provider, model, cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens)
 }
 
-func (m *Service) projectFromConsistentSnapshot(ctx context.Context, sess *api.Session, snap store.HistorySnapshot, cfg compaction.CompactionConfig, refresh bool) ([]api.Message, store.HistorySnapshot, continuityEvaluation, error) {
+func (m *Service) projectFromConsistentSnapshot(ctx context.Context, records *requestRecords, sess *api.Session, snap store.HistorySnapshot, cfg compaction.CompactionConfig, refresh bool) ([]api.Message, store.HistorySnapshot, continuityEvaluation, error) {
 	authority := m.renderingAuthorityKey(ctx, sess, cfg)
-	eval, err := m.continuity.evaluate(sess.ID, snap, authority, time.Now().UTC())
+	eval, err := records.continuity.evaluate(sess.ID, snap, authority, time.Now().UTC())
 	if err != nil {
 		return nil, store.HistorySnapshot{}, continuityEvaluation{}, err
 	}
 	if eval.hadPrior && !eval.regressed && eval.decision.ReprojectCanonical {
 		switch eval.decision.State {
 		case HistoryContinuityLostBoundary, HistoryContinuityCoveredSourceChanged, HistoryContinuityUnprovable:
-			m.cutoffs.sessions.Delete(sess.ID)
+			records.cutoffs.sessions.Delete(sess.ID)
 		case HistoryContinuityPureAppend,
 			HistoryContinuityRetainedSourceChanged,
 			HistoryContinuityGenerationChanged,
@@ -166,12 +171,11 @@ func (m *Service) projectFromConsistentSnapshot(ctx context.Context, sess *api.S
 			// Retain cutoffs; only boundary loss, covered-source change, or unprovable continuity invalidates them.
 		}
 	}
-	usable := snap.View != nil && snap.View.Generation >= sess.CompactionGeneration
-	if !usable || !snap.ViewCurrent {
-		if usable && refresh {
+	if !snap.View.UsableBy(sess, snap.ViewCurrent) {
+		if refresh && snap.View.UsableBy(sess, true) {
 			m.Schedule(ctx, sess)
 		}
-		rows, advanced, schedule, err := projectCanonicalTail(ctx, &m.cutoffs, m.cutoffKey(ctx, sess, cfg, nil), m.recallAvailable, sess, snap, cfg)
+		rows, advanced, schedule, err := projectCanonicalTail(ctx, &records.cutoffs, m.cutoffKey(ctx, sess, cfg, nil), m.recallAvailable, sess, snap, cfg)
 		if refresh && schedule {
 			m.Schedule(ctx, sess)
 		}
@@ -179,7 +183,7 @@ func (m *Service) projectFromConsistentSnapshot(ctx context.Context, sess *api.S
 			return nil, store.HistorySnapshot{}, continuityEvaluation{}, err
 		}
 		if refresh && advanced {
-			if rows, snap, eval, ok, err := m.reprojectAfterNecessaryCut(ctx, sess, cfg); err != nil || ok {
+			if rows, snap, eval, ok, err := m.reprojectAfterNecessaryCut(ctx, records, sess, cfg); err != nil || ok {
 				return rows, snap, eval, err
 			}
 		}
@@ -192,7 +196,7 @@ func (m *Service) projectFromConsistentSnapshot(ctx context.Context, sess *api.S
 	if restored, ok := restoreCanonicalTailFromCanonical(snap.View, snap.Canonical, snap.CurrentIntentRow, cfg); ok {
 		return restored, snap, eval, nil
 	}
-	rows, advanced, schedule, err := projectViewTail(ctx, &m.cutoffs, m.cutoffKey(ctx, sess, cfg, snap.View), m.recallAvailable, sess, snap, cfg)
+	rows, advanced, schedule, err := projectViewTail(ctx, &records.cutoffs, m.cutoffKey(ctx, sess, cfg, snap.View), m.recallAvailable, sess, snap, cfg)
 	if refresh && schedule {
 		m.Schedule(ctx, sess)
 	}
@@ -200,7 +204,7 @@ func (m *Service) projectFromConsistentSnapshot(ctx context.Context, sess *api.S
 		return nil, store.HistorySnapshot{}, continuityEvaluation{}, err
 	}
 	if refresh && advanced {
-		if rows, snap, eval, ok, err := m.reprojectAfterNecessaryCut(ctx, sess, cfg); err != nil || ok {
+		if rows, snap, eval, ok, err := m.reprojectAfterNecessaryCut(ctx, records, sess, cfg); err != nil || ok {
 			return rows, snap, eval, err
 		}
 	}
@@ -209,7 +213,7 @@ func (m *Service) projectFromConsistentSnapshot(ctx context.Context, sess *api.S
 
 // reprojectAfterNecessaryCut adopts staged enrichment at a cutoff advance and,
 // when one was promoted, projects again from a fresh snapshot.
-func (m *Service) reprojectAfterNecessaryCut(ctx context.Context, sess *api.Session, cfg compaction.CompactionConfig) ([]api.Message, store.HistorySnapshot, continuityEvaluation, bool, error) {
+func (m *Service) reprojectAfterNecessaryCut(ctx context.Context, records *requestRecords, sess *api.Session, cfg compaction.CompactionConfig) ([]api.Message, store.HistorySnapshot, continuityEvaluation, bool, error) {
 	promoted, ok, err := m.enrichment.adopt(ctx, m.compactionStore, sess, enrichmentBoundaryNecessaryCut)
 	if err != nil || !ok || promoted == nil {
 		return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
@@ -218,7 +222,7 @@ func (m *Service) reprojectAfterNecessaryCut(ctx context.Context, sess *api.Sess
 	if err != nil {
 		return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
 	}
-	rows, snap, eval, err := m.projectFromConsistentSnapshot(ctx, sess, snap, cfg, false)
+	rows, snap, eval, err := m.projectFromConsistentSnapshot(ctx, records, sess, snap, cfg, false)
 	return rows, snap, eval, true, err
 }
 

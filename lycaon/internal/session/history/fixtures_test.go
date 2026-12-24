@@ -41,5 +41,12 @@ func appliedView(t *testing.T, m *Service, sessionStore Sessions, transcriptStor
 	testutil.FailErr(t, "get session", err)
 	rows, err := transcriptStore.GetMessages(ctx, id)
 	testutil.FailErr(t, "get messages", err)
-	return m.ApplyView(ctx, sess, rows)
+	return applyView(t, m, sess, rows)
+}
+
+func applyView(t *testing.T, m *Service, sess *api.Session, rows []api.Message) []api.Message {
+	t.Helper()
+	joined, err := m.ApplyView(t.Context(), sess, rows)
+	testutil.FailErr(t, "apply view", err)
+	return joined
 }

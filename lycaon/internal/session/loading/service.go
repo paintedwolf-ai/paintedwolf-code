@@ -24,10 +24,7 @@ type Sessions interface {
 	Get(ctx context.Context, id string) (*api.Session, error)
 }
 
-type Compaction interface {
-	CompactionViewCurrent(ctx context.Context, sessionID string, coveredThroughOrd int64, coveredThroughID string, sourceSeq int64) (bool, error)
-	GetCompactionView(ctx context.Context, sessionID string) (*store.CompactionView, bool, error)
-}
+type Compaction = store.PublishedViews
 
 type Turns interface {
 	HasTurnDecision(ctx context.Context, sessionID string) (bool, error)

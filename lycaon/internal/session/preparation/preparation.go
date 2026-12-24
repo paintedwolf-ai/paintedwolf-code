@@ -77,7 +77,11 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, id string, in pr
 			return zero, err
 		}
 	}
-	surfaceID := m.Surface(ctx, sess, profileID, m.History.ApplyView(ctx, sess, history))
+	joined, err := m.History.ApplyView(ctx, sess, history)
+	if err != nil {
+		return zero, err
+	}
+	surfaceID := m.Surface(ctx, sess, profileID, joined)
 	// Fitting may omit the message that owns this turn.
 	source := history
 	history, _, err = m.History.Fit(ctx, sess, source, surfaceID)

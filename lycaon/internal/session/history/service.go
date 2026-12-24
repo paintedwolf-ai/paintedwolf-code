@@ -44,6 +44,25 @@ type Compaction interface {
 	DiscardPendingCompactionEnrichment(ctx context.Context, sessionID string) error
 }
 
+// requestRecords holds what the requests of each session carried. Only building a
+// request changes them; every other projection works on its own copy.
+type requestRecords struct {
+	cutoffs    cutoffTracker
+	continuity continuityTracker
+}
+
+// copyFor returns records of one session that can change without effect on it.
+func (r *requestRecords) copyFor(sessionID string) *requestRecords {
+	out := &requestRecords{}
+	if st, ok := r.cutoffs.sessions.Load(sessionID); ok {
+		out.cutoffs.sessions.Store(sessionID, st)
+	}
+	if st, ok := r.continuity.sessions.Load(sessionID); ok {
+		out.continuity.sessions.Store(sessionID, st)
+	}
+	return out
+}
+
 // Service projects bounded history and schedules durable compaction.
 type Service struct {
 	sessionStore      Sessions
@@ -60,9 +79,8 @@ type Service struct {
 	calibration       scopedstore.LRU[tokenCalibration]
 	synthesisAttempts scopedstore.LRU[synthesisSource]
 	enrichment        pendingEnrichment
-	cutoffs           cutoffTracker
-	continuity        continuityTracker
-	recallAvailable   func(context.Context, *api.Session) bool
+	requestRecords
+	recallAvailable func(context.Context, *api.Session) bool
 }
 
 func New(sessionStore Sessions, transcriptStore Transcript, compactionStore Compaction, gate *lifecycle.State, workspace *sessionscope.Service, limits *limits.Service, router *llm.StaticModelRouter, recall func(context.Context, *api.Session) bool) *Service {

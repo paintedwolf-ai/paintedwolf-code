@@ -9,7 +9,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (m *Service) Assemble(ctx context.Context, sess *api.Session, history []api.Message, surfaceID string) ([]api.Message, promptassembly.Report) {
+// Assemble joins the published view and prepares the rows of the session's next
+// request.
+func (m *Service) Assemble(ctx context.Context, sess *api.Session, history []api.Message, surfaceID string) ([]api.Message, promptassembly.Report, error) {
+	return m.assemble(ctx, &m.requestRecords, sess, history, surfaceID)
+}
+
+func (m *Service) assemble(ctx context.Context, records *requestRecords, sess *api.Session, history []api.Message, surfaceID string) ([]api.Message, promptassembly.Report, error) {
 	resolvedSess := sess
 	if sess != nil {
 		if projectDir, err := m.Workspace.ActivePath(ctx, sess); err == nil && projectDir != "" {
@@ -21,20 +27,20 @@ func (m *Service) Assemble(ctx context.Context, sess *api.Session, history []api
 	deps := promptassembly.Config{
 		SurfaceID: surfaceID,
 	}
-	if m != nil {
-		deps.CompactionConfig = m.compactionConfig(ctx, sess)
-	} else {
-		deps.CompactionConfig = compaction.DefaultCompactionConfig()
-	}
+	deps.CompactionConfig = m.compactionConfig(ctx, sess)
 	if sess != nil && sess.IsWorkerChild() {
 		deps.CompactionConfig = compaction.WorkerChildCompactionConfig(deps.CompactionConfig)
 	}
 	if len(history) == 0 {
-		return history, promptassembly.Report{}
+		return history, promptassembly.Report{}, nil
 	}
-	history = m.ApplyView(ctx, resolvedSess, history)
+	history, err := m.applyView(ctx, records, resolvedSess, history)
+	if err != nil {
+		return nil, promptassembly.Report{}, err
+	}
 	deps.CompactionViewApplied = true
-	return promptassembly.Assemble(resolvedSess, history, deps)
+	rows, report := promptassembly.Assemble(resolvedSess, history, deps)
+	return rows, report, nil
 }
 
 // Reload loads canonical messages and returns the dieted projection.
@@ -49,6 +55,6 @@ func (m *Service) Reload(ctx context.Context, sessionID string, sess *api.Sessio
 	if err != nil {
 		return nil, err
 	}
-	assembled, _ := m.Assemble(ctx, sess, msgs, surfaceID)
-	return assembled, nil
+	assembled, _, err := m.Assemble(ctx, sess, msgs, surfaceID)
+	return assembled, err
 }

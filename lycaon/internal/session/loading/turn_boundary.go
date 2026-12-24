@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -57,19 +58,15 @@ func (m *Service) nextRoutePolicy(ctx context.Context, sess *api.Session) (provi
 	return sel.ProviderID, sel.Model, policy, ok
 }
 
-// historyEpoch identifies the compaction view the session's prompt history
-// reads; empty when uncompacted. This is receipt provenance, not standing-cache state.
-func (m *Service) HistoryEpoch(ctx context.Context, sess *api.Session) string {
+// HistoryEpoch identifies the compaction view the session's next prompt carries;
+// empty when uncompacted. This is receipt provenance, not standing-cache state.
+func (m *Service) HistoryEpoch(ctx context.Context, sess *api.Session) (string, error) {
 	if m == nil || (m.sessionStore == nil || m.compactionStore == nil || m.turnStore == nil) || sess == nil {
-		return ""
+		return "", nil
 	}
-	view, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID)
-	if err != nil || !ok || view.Generation != sess.CompactionGeneration {
-		return ""
+	view, err := store.UsableView(ctx, m.compactionStore, sess)
+	if err != nil || view == nil {
+		return "", err
 	}
-	current, err := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq)
-	if err != nil || !current {
-		return ""
-	}
-	return fmt.Sprintf("%d:%s", view.Generation, strings.TrimSpace(view.CoveredThroughID))
+	return fmt.Sprintf("%d:%s", view.Generation, strings.TrimSpace(view.CoveredThroughID)), nil
 }

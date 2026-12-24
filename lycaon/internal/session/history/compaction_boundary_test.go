@@ -626,7 +626,7 @@ func TestApplyViewDropsCoveredPreAdoptionNoticesAndPreservesPostViewGaps(t *test
 		sess.CompactionGeneration = 0
 
 		// Step N: apply gen=1 onto the pre-adoption truncated history.
-		adopted := svc.ApplyView(t.Context(), sess, preHistory)
+		adopted := applyView(t, svc, sess, preHistory)
 		for _, m := range adopted {
 			if messageview.IsHistoryCoverageNotice(m) {
 				t.Fatalf("stale pre-adoption notice leaked after gen=1 adoption: id=%s signal=%s", m.ID, m.HostSignalID)
@@ -664,7 +664,7 @@ func TestApplyViewDropsCoveredPreAdoptionNoticesAndPreservesPostViewGaps(t *test
 		publishCoverage(t, svc, sqlStore, sess, canonical, 60, 40)
 		sess.CompactionGeneration = 0
 
-		adopted := svc.ApplyView(t.Context(), sess, preHistory)
+		adopted := applyView(t, svc, sess, preHistory)
 		var signals []string
 		for _, m := range adopted {
 			if messageview.IsHistoryCoverageNotice(m) {
@@ -728,7 +728,7 @@ func TestApplyViewSplitsPostViewOmissionsAroundRetainedRow(t *testing.T) {
 			}))
 			sess.CompactionGeneration = 0
 
-			adopted := svc.ApplyView(t.Context(), sess, preHistory)
+			adopted := applyView(t, svc, sess, preHistory)
 			var signals []string
 			for _, m := range adopted {
 				if messageview.IsHistoryCoverageNotice(m) {
@@ -768,7 +768,7 @@ func TestApplyViewReturnsAuthoritativeHistoryOnNoticeRenderFailure(t *testing.T)
 
 	// Force omission-notice rendering to fail.
 	guidance.SetGuidanceRenderer(nil)
-	got := svc.ApplyView(t.Context(), sess, preHistory)
+	got := applyView(t, svc, sess, preHistory)
 	if sess.CompactionGeneration != 0 {
 		t.Fatalf("CompactionGeneration mutated to %d on notice render failure, want 0", sess.CompactionGeneration)
 	}
@@ -923,8 +923,8 @@ func TestMixedBoundedAndUnparseableNoticesKeepDistinctIDs(t *testing.T) {
 	assembled = append(assembled, canonical[99:]...)
 
 	// 1. ApplyView + reapplication must preserve both notices with distinct IDs and positions.
-	adopted := svc.ApplyView(t.Context(), sess, assembled)
-	reapplied := svc.ApplyView(t.Context(), sess, adopted)
+	adopted := applyView(t, svc, sess, assembled)
+	reapplied := applyView(t, svc, sess, adopted)
 	for label, msgs := range map[string][]api.Message{"adopted": adopted, "reapplied": reapplied} {
 		idx61 := indexOfID(msgs, historyCoverageNoticeID+":61:79")
 		idx80 := indexOfID(msgs, canonical[79].ID)
@@ -962,7 +962,7 @@ func TestMixedBoundedAndUnparseableNoticesKeepDistinctIDs(t *testing.T) {
 			t.Fatalf("stale callable recall text leaked in notice %s: %q", fitted.Messages[idx].ID, fitted.Messages[idx].Content)
 		}
 	}
-	reappliedFitted := svc.ApplyView(t.Context(), sess, fitted.Messages)
+	reappliedFitted := applyView(t, svc, sess, fitted.Messages)
 	rIdx61 := indexOfID(reappliedFitted, historyCoverageNoticeID+":61:79")
 	rIdx80 := indexOfID(reappliedFitted, canonical[79].ID)
 	rIdxBare := indexOfID(reappliedFitted, historyCoverageNoticeID)

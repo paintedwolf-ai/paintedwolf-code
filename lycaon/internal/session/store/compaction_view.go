@@ -31,6 +31,38 @@ type CompactionView struct {
 	CreatedAt         time.Time
 }
 
+// UsableBy reports whether prompts of the session may carry the view: its source
+// is current and the session has not adopted a newer one.
+func (v *CompactionView) UsableBy(sess *api.Session, current bool) bool {
+	return v != nil && current && v.Generation >= sess.CompactionGeneration
+}
+
+// PublishedViews reads the view a session has published and whether the rows it
+// covers are unchanged.
+type PublishedViews interface {
+	GetCompactionView(ctx context.Context, sessionID string) (*CompactionView, bool, error)
+	CompactionViewCurrent(ctx context.Context, sessionID string, coveredThroughOrd int64, coveredThroughID string, sourceSeq int64) (bool, error)
+}
+
+// UsableView reads the view the session's next prompt may carry, or nil.
+func UsableView(ctx context.Context, views PublishedViews, sess *api.Session) (*CompactionView, error) {
+	view, ok, err := views.GetCompactionView(ctx, sess.ID)
+	if err != nil {
+		return nil, fmt.Errorf("read compaction view: %w", err)
+	}
+	if !ok || !view.UsableBy(sess, true) {
+		return nil, nil
+	}
+	current, err := views.CompactionViewCurrent(ctx, sess.ID, view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq)
+	if err != nil {
+		return nil, fmt.Errorf("check compaction view: %w", err)
+	}
+	if !current {
+		return nil, nil
+	}
+	return view, nil
+}
+
 // HistorySnapshot captures one read-transaction snapshot of the session's
 // transcript sequence clock, active compaction view, its covered-watermark
 // validity at that sequence, the bounded canonical tail rows, and any
