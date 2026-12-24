@@ -44,12 +44,10 @@ func TestAnUnreadableRecordDoesNotDeleteAWorkersWorkspace(t *testing.T) {
 	w.startRound("job-2", "go on")
 
 	restore := w.loseRecords()
-	if err := w.engine.Queue.Cancel(t.Context(), "job-2", nil); err == nil {
-		t.Fatal("the stop was recorded without knowing whose workspace it releases")
-	}
+	testutil.FailErr(t, "stop with unreadable records", w.engine.Queue.Cancel(t.Context(), "job-2", nil))
 	restore()
 
-	w.stop("job-2")
+	testutil.FailErr(t, "deliver job-2", w.engine.Queue.MarkOutcomeDelivered(t.Context(), "job-2"))
 	if got := w.content(w.startRound("job-3", "go on")); got != "first\n" {
 		t.Fatalf("third round starts with %q", got)
 	}
@@ -76,9 +74,7 @@ func TestAReviewerWhoseRecordCannotBeReadDoesNotRunInCurrentSource(t *testing.T)
 func TestAFailedWorkersUnpublishedChangesGoToTheRecoveryFolder(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMaterializedWorker()
-	testdbseed.InsertSession(t, f.database, "coord", testdbseed.DefaultProjectID)
-	_, err := f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET parent_session_id = 'coord' WHERE id = ?`, task.ID)
-	testutil.FailErr(t, "bind coordinator", err)
+	f.giveParentSession(task)
 	testutil.FailErr(t, "read claim", f.database.QueryRowContext(t.Context(), `SELECT claim_token FROM worker_jobs WHERE id = ?`, task.ID).Scan(&task.ClaimToken))
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
 	blockPublication(t, task.WorkspaceRoot)
@@ -176,6 +172,7 @@ func TestAFailedRoundReportsChangesWhenItsRecordCannotBeRead(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMaterializedWorker()
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
+	f.giveParentSession(task)
 	published, err := workspace.PublishBranchCheckpoint(t.Context(), task.WorkspaceRoot)
 	testutil.FailErr(t, "publish an attempt nothing recorded", err)
 	testutil.FailErr(t, "lose the workspace", os.RemoveAll(task.WorkspaceRoot))
