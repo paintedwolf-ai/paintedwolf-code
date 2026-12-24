@@ -55,7 +55,7 @@ type OutputTask struct {
 	ID               string
 	Head, Held, End  int64
 	Evicted, HeldSeq uint64
-	// Ended means no row will follow.
+	// Ended means the job writes nothing more.
 	Ended bool
 }
 
