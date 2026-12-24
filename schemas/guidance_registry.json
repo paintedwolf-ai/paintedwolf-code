@@ -2147,7 +2147,7 @@
     "PROGRESS_SYNTHESIS_RECONCILE_ONLY": {
       "branch_instruction": "Close existing rows in place with `update` (`state` set to `\"done\"` or `\"na\"` only), then deliver the final report",
       "category": "recoverable",
-      "emit": "guard:update_progress",
+      "emit": "guard:coordinator",
       "summary": "This is the report turn, and the call would add, remove, relabel or reopen a row, or change a check of an open one."
     },
     "PROGRESS_TOO_MANY_ROWS": {

@@ -9,7 +9,7 @@ requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "PROGRESS_SYNTHESIS_RECONCILE_ONLY"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:update_progress
+x-paintedwolf-emit: guard:coordinator
 message: Report-turn update_progress may only close existing rows
 what: This is the report turn, and the call would add, remove, relabel or reopen a row, or change a check of an open one.
 cause: On the report turn, update_progress may only set existing rows to done or na and acknowledge worker results.
