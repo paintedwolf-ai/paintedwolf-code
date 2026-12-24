@@ -13,9 +13,9 @@ import (
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/internal/tooloutput"
-	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/workercompletionxml"
 	"github.com/lycaon/lycaon/internal/zstdcodec"
 )
@@ -135,7 +135,7 @@ func TestCompactSpillIndexTaskEnvelopeIsLinePageable(t *testing.T) {
 	}, "", "  ")
 	testutil.FailErr(t, "marshal task XML", err)
 	content := strings.ReplaceAll(string(xmlBytes), "&#xA;", "\n")
-	wantLines := toolkit.CountLines(content)
+	wantLines := textfile.CountLines(content)
 	if wantLines < 40 {
 		t.Fatalf("expected multi-line task envelope, got %d lines", wantLines)
 	}
@@ -167,7 +167,7 @@ func TestCompactSpillIndexTaskEnvelopeIsLinePageable(t *testing.T) {
 	testutil.FailErr(t, "read spill", err)
 	spillBytes, err := zstdcodec.Decompress(raw)
 	testutil.FailErr(t, "decompress spill", err)
-	if gotLines := toolkit.CountLines(string(spillBytes)); gotLines != wantLines {
+	if gotLines := textfile.CountLines(string(spillBytes)); gotLines != wantLines {
 		t.Fatalf("spill lines = %d want %d", gotLines, wantLines)
 	}
 }

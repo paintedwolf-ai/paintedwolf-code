@@ -12,9 +12,9 @@ import (
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/internal/tooloutput"
-	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -149,7 +149,7 @@ func (c *ChunkCompactor) CompactChunk(ctx context.Context, chunk ContentChunk, c
 			out = truncateHeadTail(content, c.cfg.ChunkTargetTokens)
 			err = nil
 		} else {
-			lines := toolkit.CountLines(content)
+			lines := textfile.CountLines(content)
 			out = hostmarker.CompactionBanner(fmt.Sprintf(
 				"%s — %d lines → summary; original ~%d tokens%s",
 				chunk.Kind, lines, meta.OriginalTokens, chunk.recallPointer())) + "\n\n" + out
@@ -186,7 +186,7 @@ func (c *ChunkCompactor) compactSpillIndex(ctx context.Context, chunk ContentChu
 		}
 		retained += "; full observation at " + spill.SpillPath
 	}
-	banner := hostmarker.CompactionBanner(fmt.Sprintf("%s — original ~%d tokens, %d lines%s", chunk.Kind, originalTokens, toolkit.CountLines(content), retained)) + "\n"
+	banner := hostmarker.CompactionBanner(fmt.Sprintf("%s — original ~%d tokens, %d lines%s", chunk.Kind, originalTokens, textfile.CountLines(content), retained)) + "\n"
 	index := toolOutputIndex(ctx, content, c.chunkTargetBytes()/4)
 	prefix := banner + index + "\n" + hostmarker.VerbatimHeadTail + "\n"
 	remaining := (c.chunkTargetBytes() - len(prefix)) / tokenest.DefaultDivisor

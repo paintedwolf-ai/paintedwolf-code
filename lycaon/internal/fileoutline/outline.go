@@ -14,7 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/logoutline"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
-	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/odvcencio/gotreesitter"
@@ -128,7 +128,7 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 	text := string(src)
 	res := Result{
 		Kind:       api.OutlineKindSymbols,
-		TotalLines: toolkit.CountLines(text),
+		TotalLines: textfile.CountLines(text),
 		SizeBytes:  int64(len(src)),
 		Symbols:    []Symbol{},
 	}

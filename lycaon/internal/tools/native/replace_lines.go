@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 )
@@ -15,7 +16,7 @@ func spliceLineRange(fileContent string, startLine, endLine int, newContent stri
 	terminator := dominantTerminator(fileContent)
 	startIdx := startLine - 1
 	endIdx := endLine // exclusive slice bound for inclusive endLine
-	newLines := toolkit.SplitLines(newContent)
+	newLines := textfile.SplitLines(newContent)
 	tail := lines[endIdx:]
 
 	var out strings.Builder
@@ -92,7 +93,7 @@ func ReplaceLineRange(path, content string, startLine, endLine int, newContent s
 	if startLine <= 0 || endLine < startLine {
 		return "", replaceLinesInvalidRange(path, startLine, endLine, "operation range must be 1-based inclusive")
 	}
-	totalLines := toolkit.CountLines(content)
+	totalLines := textfile.CountLines(content)
 	if (totalLines == 0 && (startLine != 1 || endLine != 1)) || (totalLines > 0 && endLine > totalLines) {
 		return "", replaceLinesBeyondEOF(path, startLine, endLine, totalLines)
 	}

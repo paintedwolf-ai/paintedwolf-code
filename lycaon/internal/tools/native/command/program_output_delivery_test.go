@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -170,6 +171,44 @@ func TestWindowStreamOutputMarksIncompleteCapture(t *testing.T) {
 	}
 	if !strings.Contains(delivered, "saved output is incomplete") {
 		t.Fatalf("large delivered output missing incomplete notice:\n%s", delivered)
+	}
+}
+
+// The window of an output and its recorded lines count the same lines.
+func TestRecordedLinesAreThoseOfTheWindow(t *testing.T) {
+	status := 0
+	receipt := &api.CommandProgramReceipt{ID: "prog-1", ParentReceiptID: "receipt-1", State: api.CommandProgramStateCompleted, StatusCode: &status}
+	for name, want := range map[string]struct {
+		output string
+		lines  []string
+	}{
+		"no output":                       {"", nil},
+		"one blank line":                  {"\n", []string{""}},
+		"several blank lines":             {"\n\n\n", []string{"", "", ""}},
+		"blank last line":                 {"a\n\n", []string{"a", ""}},
+		"last line without a break":       {"a\nb", []string{"a", "b"}},
+		"terminal sequence on a new line": {"a\n\x1b[0m", []string{"a", ""}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stdout, first, _, err := windowStreamOutput(t, t.Context(), []byte(want.output), 1<<10, evidence.StreamStdout, "", "$output/prog-1.stdout")
+			testutil.FailErr(t, "window stdout", err)
+			stderr, second, _, err := windowStreamOutput(t, t.Context(), []byte("after"), 1<<10, evidence.StreamStderr, "", "$output/prog-1.stderr")
+			testutil.FailErr(t, "window stderr", err)
+			outcome, err := json.Marshal(map[string]any{
+				"program_id": receipt.ID, "state": receipt.State, "status": status, "stdout": stdout, "stderr": stderr,
+				"outputs": []api.CommandProgramOutputWindow{first, second},
+			})
+			testutil.FailErr(t, "encode outcome", err)
+			got, complete := evidence.BuildProgramObservation(toolcontract.ToolCommand, receipt, string(outcome)).RecordedLines()
+			var recorded []evidence.RecordedLine
+			for i, line := range want.lines {
+				recorded = append(recorded, evidence.RecordedLine{Number: int64(i + 1), Stream: evidence.StreamStdout, Text: line})
+			}
+			recorded = append(recorded, evidence.RecordedLine{Number: int64(first.TotalLines + 1), Stream: evidence.StreamStderr, Text: "after"})
+			if first.TotalLines != len(want.lines) || !slices.Equal(got, recorded) || !complete {
+				t.Fatalf("window counts %d lines; recorded %+v, complete %v; want %+v, complete", first.TotalLines, got, complete, recorded)
+			}
+		})
 	}
 }
 

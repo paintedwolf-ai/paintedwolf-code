@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -48,6 +49,20 @@ func DecodeCommandResult(content string, receipt *api.CommandProgramReceipt) (Co
 // Streams returns the stdout and stderr displayed in the provider request.
 func (p CommandResult) Streams() (stdout, stderr string) {
 	return ansi.Strip(p.Stdout), ansi.Strip(p.Stderr)
+}
+
+// StreamLines returns the lines of each displayed stream. Terminal sequences
+// are removed line by line, so the lines stay those the windows count.
+func (p CommandResult) StreamLines() (stdout, stderr []string) {
+	return strippedLines(p.Stdout), strippedLines(p.Stderr)
+}
+
+func strippedLines(stream string) []string {
+	lines := textfile.SplitLines(stream)
+	for i, line := range lines {
+		lines[i] = ansi.Strip(line)
+	}
+	return lines
 }
 
 // CommandResult holds the decoded command result and its presentation fields.
