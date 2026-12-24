@@ -326,3 +326,26 @@ func TestCanceledRunTakesNoStageResult(t *testing.T) {
 		t.Errorf("the canceled run changed from %v to %v", before, after)
 	}
 }
+
+// A cancel is one write: when a part of it fails, the run and its jobs go on.
+func TestCancelThatCannotBeWrittenCancelsNothing(t *testing.T) {
+	f := newCanceledRun(t, 1)
+	unit, err := f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID)
+	testutil.FailErr(t, "dispatch", err)
+	_, err = f.sqlDB.ExecContext(t.Context(), `CREATE TRIGGER refuse_cleanup BEFORE INSERT ON workflow_teardown_operations BEGIN SELECT RAISE(ABORT, 'store unavailable'); END`)
+	testutil.FailErr(t, "break the write", err)
+	if _, err := f.mgr.Controls.Cancel(t.Context(), f.run.ID, "stopped by a person"); err == nil {
+		t.Fatal("a cancel that was not written reports success")
+	}
+	if err := f.mgr.Policy.AssertRunnable(t.Context(), f.run.ID); err != nil {
+		t.Errorf("the run after a failed cancel: %v", err)
+	}
+	claimed, err := f.sql.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "fixture", ExecutionTarget: api.ExecutionTargetLocal})
+	if err != nil || claimed.ID != unit.JobID {
+		t.Fatalf("claim after a failed cancel = %+v, %v; want the job", claimed, err)
+	}
+	_, err = f.sqlDB.ExecContext(t.Context(), `DROP TRIGGER refuse_cleanup`)
+	testutil.FailErr(t, "repair the write", err)
+	f.cancel()
+	f.requireNothingLeft()
+}
