@@ -126,8 +126,8 @@ func (s *Comparisons) loadCommitComparison(ctx context.Context, p *project.Proje
 		if !baseMapped {
 			return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeSourceVersionUnavailable, "Git is unavailable for this folder."}
 		}
-		baseRepo, ok := gitrepo.Discover(baseRootAbs)
-		if !ok {
+		baseRepo, err := gitrepo.Discover(baseRootAbs)
+		if err != nil {
 			return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeSourceVersionUnavailable, "Git is unavailable for this folder."}
 		}
 		projected, checkout, errCode, errMsg, resolved := s.Git.ResolveCheckoutProject(ctx, baseProject, source.WorktreeID)

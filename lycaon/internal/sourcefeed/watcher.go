@@ -152,8 +152,8 @@ func unusedWatchRootsLocked(removed *projectWatch) []string {
 // The index lock keeps file changes and ref movement in one pending batch.
 func (w *projectWatch) gitBusy() bool {
 	for _, root := range w.roots {
-		repo, ok := gitrepo.Discover(root.Path)
-		if !ok || repo.GitDir == "" {
+		repo, err := gitrepo.Discover(root.Path)
+		if err != nil {
 			continue
 		}
 		if _, err := os.Lstat(filepath.Join(repo.GitDir, "index.lock")); err == nil {

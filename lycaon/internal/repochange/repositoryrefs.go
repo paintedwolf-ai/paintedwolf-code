@@ -11,6 +11,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/lycaon/lycaon/internal/descriptors"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/workscope"
 )
 
@@ -23,6 +24,7 @@ type repositoryWatches struct {
 	open     func(string) (PlatformWatcher, error)
 	readFile func(string) ([]byte, error)
 	readDir  func(string) ([]os.DirEntry, error)
+	discover func(string) (gitrepo.Repo, error)
 	// recursive means one registration observes every folder beneath it.
 	recursive bool
 
@@ -33,6 +35,7 @@ type repositoryWatches struct {
 func newRepositoryWatches(maxDirs int, budget *descriptors.WatchRegistrations, work *workscope.Group) *repositoryWatches {
 	return &repositoryWatches{
 		maxDirs: maxDirs, budget: budget, work: work, open: openPlatformWatcher, readFile: os.ReadFile, readDir: os.ReadDir,
+		discover:  gitrepo.Discover,
 		recursive: descriptors.RecursiveWatch, byFolder: map[string]*repositoryRefs{},
 	}
 }
@@ -48,6 +51,7 @@ func (r *repositoryWatches) acquire(commonDir string) *repositoryRefs {
 			surfaces: surfaces,
 			files:    r.files(surfaces),
 			readers:  map[*refObserver]struct{}{},
+			moved:    map[*refObserver]struct{}{},
 			folders:  map[string]int{},
 			refused:  map[string]struct{}{},
 		}
@@ -86,6 +90,9 @@ type repositoryRefs struct {
 	files    refFiles
 	baseline bool
 	readers  map[*refObserver]struct{}
+	// moved holds the checkouts whose .git entry or commondir file no longer
+	// leads here. They look for their repository again once ops is free.
+	moved map[*refObserver]struct{}
 
 	mu     sync.Mutex
 	stream PlatformWatcher
@@ -135,11 +142,32 @@ func (r *repositoryRefs) join(ctx context.Context, reader *refObserver) []refCha
 	return changes
 }
 
+// finish ends an operation that compared files and reports what it found.
+func (r *repositoryRefs) finish(ctx context.Context, changes []refChange) {
+	r.unlock()
+	r.report()
+	deliver(ctx, append(changes, r.followMoved(ctx)...))
+}
+
+// followMoved lets the checkouts that lead elsewhere follow their repository.
+// The caller holds no lock.
+func (r *repositoryRefs) followMoved(ctx context.Context) []refChange {
+	r.ops.Lock()
+	moved := slices.Collect(maps.Keys(r.moved))
+	clear(r.moved)
+	r.ops.Unlock()
+	var changes []refChange
+	for _, reader := range moved {
+		changes = append(changes, reader.follow(ctx)...)
+	}
+	return changes
+}
+
 // unlock ends an operation under ops and keeps whether every file was read.
 func (r *repositoryRefs) unlock() {
-	unread := len(r.files.unread) > 0
+	unread := !r.files.complete()
 	for reader := range r.readers {
-		unread = unread || len(reader.files.unread) > 0
+		unread = unread || !reader.files.complete()
 	}
 	r.mu.Lock()
 	r.unread = unread
@@ -151,6 +179,7 @@ func (r *repositoryRefs) drop(reader *refObserver) {
 	r.ops.Lock()
 	defer r.unlock()
 	delete(r.readers, reader)
+	delete(r.moved, reader)
 	logs := reader.surfaces.logs()
 	for other := range r.readers {
 		if other.surfaces.logs() == logs {
@@ -191,10 +220,7 @@ func (r *repositoryRefs) close() {
 // compareAll follows events that were dropped, whatever they were about.
 func (r *repositoryRefs) compareAll(ctx context.Context) {
 	r.ops.Lock()
-	changes := r.compare(r.surfaces.commonDir)
-	r.unlock()
-	r.report()
-	deliver(ctx, changes)
+	r.finish(ctx, r.compare(r.surfaces.commonDir))
 }
 
 // observe compares what one notice is about. A notice may repeat something
@@ -202,11 +228,15 @@ func (r *repositoryRefs) compareAll(ctx context.Context) {
 func (r *repositoryRefs) observe(ctx context.Context, ev fsnotify.Event) {
 	path := strings.TrimSuffix(ev.Name, ".lock")
 	r.ops.Lock()
-	changes := r.observeOwn(path)
-	switch removed := ev.Op&(fsnotify.Remove|fsnotify.Rename) != 0 && ev.Name == path; {
+	removed := ev.Op&(fsnotify.Remove|fsnotify.Rename) != 0 && ev.Name == path
+	came := ev.Op&fsnotify.Create != 0 && ev.Name == path
+	changes := r.observeOwn(path, removed || came)
+	switch {
 	case path == r.surfaces.commonDir:
 		if removed {
 			changes = append(changes, r.replaced(ctx)...)
+		} else if came {
+			changes = append(changes, r.compare(path)...)
 		}
 	case r.surfaces.own(path):
 	case r.surfaces.holdsFiles(path):
@@ -215,11 +245,13 @@ func (r *repositoryRefs) observe(ctx context.Context, ev fsnotify.Event) {
 		if removed && !known {
 			r.forget(path)
 		}
-		if created || removed && !known {
-			// Files inside may have come or gone without a notice of their own.
-			changes = append(changes, r.compare(path)...)
-		} else if r.surfaces.decides(path) != 0 {
+		// Files inside may have come or gone without a notice of their own.
+		inside := created || removed && !known
+		if !inside {
 			changes = append(changes, r.everyone(r.files.changed(path))...)
+		}
+		if inside || r.files.isUnlisted(path) {
+			changes = append(changes, r.compare(path)...)
 		}
 	case r.surfaces.decides(path) != 0:
 		changes = append(changes, r.everyone(r.files.changed(path))...)
@@ -227,9 +259,7 @@ func (r *repositoryRefs) observe(ctx context.Context, ev fsnotify.Event) {
 	if descriptors.WatchEntryDescriptors && ev.Op&(fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 {
 		r.reprice(filepath.Dir(ev.Name))
 	}
-	r.unlock()
-	r.report()
-	deliver(ctx, changes)
+	r.finish(ctx, changes)
 }
 
 // replaced handles a Git folder that was moved or deleted. One that is back
@@ -246,17 +276,33 @@ func (r *repositoryRefs) replaced(ctx context.Context) []refChange {
 	return r.compare(r.surfaces.commonDir)
 }
 
-func (r *repositoryRefs) observeOwn(path string) []refChange {
+// observeOwn compares the own files one notice is about. A folder of logs that
+// came or went brings or takes files without a notice of their own.
+func (r *repositoryRefs) observeOwn(path string, cameOrWent bool) []refChange {
 	var changes []refChange
 	for reader := range r.readers {
-		if path == reader.surfaces.logs() {
+		switch {
+		case path == reader.surfaces.commondir():
+			r.confirm(reader)
+			continue
+		case reader.surfaces.own(path):
+			changes = append(changes, reader.changed(path)...)
+		}
+		_, listed := reader.files.listed[path]
+		if path == reader.surfaces.logs() || reader.files.isUnlisted(path) || listed && cameOrWent {
 			r.followOwn(reader)
 			changes = append(changes, r.compareOwn(reader)...)
-		} else if reader.surfaces.own(path) {
-			changes = append(changes, reader.changed(path)...)
 		}
 	}
 	return changes
+}
+
+// confirm notes a checkout whose files no longer lead to this repository, or that
+// could not tell where they lead.
+func (r *repositoryRefs) confirm(reader *refObserver) {
+	if reader.lookFailed() || reader.read().surfaces != reader.surfaces {
+		r.moved[reader] = struct{}{}
+	}
 }
 
 func (r *repositoryRefs) compareOwn(reader *refObserver) []refChange {
@@ -283,6 +329,7 @@ func (r *repositoryRefs) compare(path string) []refChange {
 	var changes []refChange
 	for reader := range r.readers {
 		if pathWithin(path, reader.surfaces.gitDir) {
+			r.confirm(reader)
 			r.followOwn(reader)
 			changes = append(changes, r.compareOwn(reader)...)
 		}
@@ -324,20 +371,20 @@ func (r *repositoryRefs) compareUnwatched(ctx context.Context) {
 		changes = r.reopenLocked(ctx)
 	} else {
 		covered := ""
-		for _, path := range slices.Sorted(slices.Values(slices.AppendSeq(slices.Clone(refused), maps.Keys(r.files.unread)))) {
+		paths := slices.Concat(refused, slices.Collect(maps.Keys(r.files.unread)), slices.Collect(maps.Keys(r.files.unlisted)))
+		slices.Sort(paths)
+		for _, path := range paths {
 			if covered == "" || !pathWithin(covered, path) {
 				covered = path
 				changes = append(changes, r.compare(path)...)
 			}
 		}
 		for reader := range r.readers {
-			if len(reader.files.unread) > 0 || slices.Contains(refused, reader.surfaces.logs()) {
+			if !reader.files.complete() || slices.Contains(refused, reader.surfaces.logs()) {
 				r.followOwn(reader)
 				changes = append(changes, r.compareOwn(reader)...)
 			}
 		}
 	}
-	r.unlock()
-	r.report()
-	deliver(ctx, changes)
+	r.finish(ctx, changes)
 }

@@ -93,14 +93,11 @@ func ResolveIdentity(ctx context.Context, repoDir string) (Identity, bool) {
 }
 
 func identityCacheKey(bin string, prefix []string, globalPath, repoDir string) string {
-	repo, inRepo := gitrepo.Discover(repoDir)
-	if !inRepo {
+	repo, err := gitrepo.Discover(repoDir)
+	if err != nil {
 		return ""
 	}
 	files := repo.LocalConfigFiles()
-	if len(files) == 0 {
-		return ""
-	}
 	sum := sha256.New()
 	sum.Write([]byte(bin))
 	sum.Write([]byte{0})

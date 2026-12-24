@@ -56,7 +56,8 @@ func TestGitCommandsReportTheirObjectStore(t *testing.T) {
 	}
 	var flows []evidence.ContentFlow
 	ctx := evidence.WithContentFlowObserver(context.Background(), func(f evidence.ContentFlow) { flows = append(flows, f) })
-	ctx = reportRepositoryRead(ctx, filepath.Join(root, "sub"))
+	ctx, err = reportRepositoryRead(ctx, filepath.Join(root, "sub"))
+	testutil.FailErr(t, "report repository read", err)
 	store := filepath.Join(root, ".git")
 	if len(flows) != 1 || flows[0].Source != store || len(flows[0].Files) != 0 {
 		t.Fatalf("read flows = %+v, want the object store", flows)

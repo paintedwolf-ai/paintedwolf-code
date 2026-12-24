@@ -2,6 +2,7 @@ package repochange
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -21,11 +22,15 @@ type refObserver struct {
 	// files holds the checkout's own files, guarded by the repository's ops.
 	files refFiles
 
+	// looking lets one caller at a time look for the repository.
+	looking sync.Mutex
+
 	mu         sync.Mutex
 	surfaces   refSurfaces
 	repository *repositoryRefs
-	// armed is false until the repository that holds the root is followed.
-	armed bool
+	layout     layoutState
+	// asked counts the callers that wanted a look, answered those that got it.
+	asked, answered uint64
 	// moving is the kind the running timer will report.
 	moving   Kind
 	timer    *time.Timer
@@ -35,47 +40,122 @@ type refObserver struct {
 	sequence uint64
 }
 
-// arm follows the repository that holds the root. A root without one arms again
-// when a .git entry appears.
+// layoutState is what the last look for a root's repository found.
+type layoutState int
+
+const (
+	// layoutUnread is a root nobody looked at yet.
+	layoutUnread layoutState = iota
+	// layoutFailed is a look that could not tell which repository holds the root,
+	// or whether one does. The repository from before stays.
+	layoutFailed
+	// layoutUnwatched is an answer that may change without an event: the .git
+	// entry is, or could come to be, in a folder above the root.
+	layoutUnwatched
+	// layoutWatched is a repository whose .git entry lies in the root itself.
+	layoutWatched
+)
+
+type gitLayout struct {
+	state layoutState
+	// surfaces is empty when no repository holds the root.
+	surfaces refSurfaces
+}
+
+// read looks for the repository that holds the root.
+func (w *refObserver) read() gitLayout {
+	repo, err := w.repositories.discover(w.root)
+	switch {
+	case errors.Is(err, gitrepo.ErrNotRepository):
+		return gitLayout{state: layoutUnwatched}
+	case err != nil:
+		return gitLayout{state: layoutFailed}
+	}
+	// One spelling for each folder lets checkouts of a repository share its watch.
+	layout := gitLayout{state: layoutUnwatched, surfaces: refSurfaces{
+		gitDir: gitrepo.CanonicalDir(repo.GitDir), commonDir: gitrepo.CanonicalDir(repo.CommonDir),
+	}}
+	if repo.Root == gitrepo.CanonicalDir(w.root) {
+		layout.state = layoutWatched
+	}
+	return layout
+}
+
+// arm follows the repository that holds the root and reports what it found.
 func (w *refObserver) arm(ctx context.Context) { deliver(ctx, w.follow(ctx)) }
 
 // follow arms and returns the changes it found. The caller delivers them while
 // it holds no lock, because observers may ask for the watch.
 func (w *refObserver) follow(ctx context.Context) []refChange {
-	repository, joined := w.attach()
-	var changes []refChange
-	switch {
-	case repository == nil:
-	case joined:
-		changes = repository.reopenLost(ctx)
-	default:
-		changes = repository.join(ctx, w)
+	if w.repositories == nil {
+		return nil
 	}
 	w.mu.Lock()
-	w.armed = true
+	w.asked++
+	asked := w.asked
 	w.mu.Unlock()
+	repository, changes := w.look(ctx, asked)
+	if repository != nil {
+		changes = append(changes, repository.followMoved(ctx)...)
+	}
 	return changes
 }
 
-// attach acquires the watch of the repository that holds the root and reports
-// whether the root had joined it before.
-func (w *refObserver) attach() (repository *repositoryRefs, joined bool) {
-	repo, ok := gitrepo.Discover(w.root)
-	if !ok || repo.GitDir == "" || repo.CommonDir == "" || w.repositories == nil {
-		return nil, false
+// look answers every caller that asked before it started. One that asks later
+// may know of a newer change and gets a look of its own.
+func (w *refObserver) look(ctx context.Context, asked uint64) (*repositoryRefs, []refChange) {
+	w.looking.Lock()
+	defer w.looking.Unlock()
+	w.mu.Lock()
+	if w.closed || w.answered >= asked {
+		w.mu.Unlock()
+		return nil, nil
 	}
-	// One spelling for each folder lets checkouts of a repository share its watch.
-	surfaces := refSurfaces{gitDir: gitrepo.CanonicalDir(repo.GitDir), commonDir: gitrepo.CanonicalDir(repo.CommonDir)}
+	answered, before, previous := w.asked, w.layout, w.repository
+	w.mu.Unlock()
+	layout := w.read()
+	repository := previous
+	var changes []refChange
+	if layout.state != layoutFailed {
+		var joined bool
+		repository, joined = w.attach(layout.surfaces)
+		switch {
+		case joined:
+			changes = repository.reopenLost(ctx)
+		case repository != nil:
+			changes = repository.join(ctx, w)
+		}
+		// A change between the look and the registration raised no event.
+		if w.read() != layout {
+			layout.state = layoutFailed
+		}
+	}
+	if before != layoutUnread && repository != previous {
+		// Everything the root said about Git was about another repository, or none.
+		changes = append(changes, refChange{reader: w, kind: HeadMoved}, refChange{reader: w, kind: IndexChanged})
+	}
+	w.mu.Lock()
+	w.layout, w.answered = layout.state, answered
+	w.mu.Unlock()
+	return repository, changes
+}
+
+// attach acquires the watch of a repository, or leaves the one before for none,
+// and reports whether the root had joined it before.
+func (w *refObserver) attach(surfaces refSurfaces) (repository *repositoryRefs, joined bool) {
 	w.mu.Lock()
 	previous := w.repository
 	if previous != nil && w.surfaces == surfaces {
 		w.mu.Unlock()
 		return previous, true
 	}
-	w.repository, w.armed = nil, false
+	w.repository, w.layout = nil, layoutFailed
 	w.mu.Unlock()
 	if previous != nil {
 		w.repositories.leave(previous, w)
+	}
+	if surfaces == (refSurfaces{}) {
+		return nil, false
 	}
 	repository = w.repositories.acquire(surfaces.commonDir)
 	w.mu.Lock()
@@ -108,9 +188,30 @@ func (w *refObserver) watched() (*repositoryRefs, bool) {
 // complete reports whether every change of the root's Git state raises an event.
 func (w *refObserver) complete() bool {
 	w.mu.Lock()
-	repository, armed, closed := w.repository, w.armed, w.closed
+	repository, layout, closed := w.repository, w.layout, w.closed
 	w.mu.Unlock()
-	return closed || armed && (repository == nil || repository.complete())
+	return closed || layout == layoutWatched && repository != nil && repository.complete()
+}
+
+// lookFailed reports whether the next event should look for the repository again.
+func (w *refObserver) lookFailed() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.layout == layoutFailed
+}
+
+// compareUnwatched looks for the repository again if no event would tell that it
+// changed, and compares the files no event speaks for.
+func (w *refObserver) compareUnwatched(ctx context.Context) {
+	w.mu.Lock()
+	watched := w.layout == layoutWatched
+	w.mu.Unlock()
+	if !watched {
+		w.arm(ctx)
+	}
+	if repository, ok := w.watched(); ok {
+		repository.compareUnwatched(ctx)
+	}
 }
 
 // tell reports one change of the repository or of the checkout's own files.

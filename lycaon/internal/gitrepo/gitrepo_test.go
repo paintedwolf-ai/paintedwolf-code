@@ -1,6 +1,7 @@
 package gitrepo_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -34,10 +35,8 @@ func TestDiscoverFindsRootFromSubdirectory(t *testing.T) {
 	sub := filepath.Join(root, "packages", "web", "src")
 	testutil.FailErr(t, "mkdir sub", os.MkdirAll(sub, 0o755))
 
-	repo, ok := gitrepo.Discover(sub)
-	if !ok {
-		t.Fatalf("Discover(%q) found no repository", sub)
-	}
+	repo, err := gitrepo.Discover(sub)
+	testutil.FailErr(t, "discover", err)
 	if repo.Root != root {
 		t.Fatalf("Root = %q, want %q", repo.Root, root)
 	}
@@ -54,26 +53,84 @@ func TestDiscoverReportsOneIdentityForEveryDirectoryInTheRepo(t *testing.T) {
 	web := filepath.Join(root, "packages", "web")
 	testutil.FailErr(t, "mkdir web", os.MkdirAll(web, 0o755))
 
-	top, ok := gitrepo.Discover(root)
-	if !ok {
-		t.Fatal("Discover(root) found no repository")
-	}
-	sub, ok := gitrepo.Discover(web)
-	if !ok {
-		t.Fatal("Discover(web) found no repository")
-	}
+	top, err := gitrepo.Discover(root)
+	testutil.FailErr(t, "discover", err)
+	sub, err := gitrepo.Discover(web)
+	testutil.FailErr(t, "discover", err)
 	if top != sub {
 		t.Fatalf("two roots in one checkout disagreed: %+v vs %+v", top, sub)
 	}
 }
 
 func TestDiscoverOutsideAnyRepository(t *testing.T) {
-	dir := canonicalTempDir(t)
-	if repo, ok := gitrepo.Discover(dir); ok {
-		t.Fatalf("Discover on a plain directory returned %+v", repo)
+	for _, dir := range []string{canonicalTempDir(t), filepath.Join(canonicalTempDir(t), "absent", "folder"), ""} {
+		if repo, err := gitrepo.Discover(dir); !errors.Is(err, gitrepo.ErrNotRepository) {
+			t.Fatalf("Discover(%q) returned %+v, %v", dir, repo, err)
+		}
 	}
-	if repo, ok := gitrepo.Discover(""); ok {
-		t.Fatalf("Discover(\"\") returned %+v", repo)
+}
+
+// Each path that is read to find a repository may be missing, unreadable or
+// something else. "No repository" is the answer only when no .git entry exists;
+// whatever leaves the layout open is neither that nor a layout.
+func TestOnlyAMissingEntryMeansNoRepository(t *testing.T) {
+	const none, open, known = "no repository", "not known", "known"
+	loop := func(path string) error { return os.Symlink(path, path) }
+	states := map[string]func(path string) error{
+		"missing":       func(string) error { return nil },
+		"unreadable":    loop,
+		"dangling link": func(path string) error { return os.Symlink(path+"-gone", path) },
+		"empty file":    func(path string) error { return os.WriteFile(path, nil, 0o600) },
+		"empty folder":  func(path string) error { return os.Mkdir(path, 0o755) },
+	}
+	// An empty folder is a layout of its own, and so is one without commondir.
+	want := map[string]map[string]string{
+		"entry":     {"missing": none, "empty folder": known},
+		"folder":    {"empty folder": known},
+		"commondir": {"missing": known, "dangling link": known},
+	}
+	for part, answers := range want {
+		for state, put := range states {
+			t.Run(part+" "+state, func(t *testing.T) {
+				gitDir := filepath.Join(plainRepo(t), ".git", "worktrees", "side")
+				testutil.FailErr(t, "make checkout folder", os.MkdirAll(gitDir, 0o755))
+				testutil.FailErr(t, "write commondir", os.WriteFile(filepath.Join(gitDir, "commondir"), []byte("../..\n"), 0o600))
+				checkout := canonicalTempDir(t)
+				testutil.FailErr(t, "write .git", os.WriteFile(filepath.Join(checkout, ".git"), []byte("gitdir: "+gitDir+"\n"), 0o600))
+				path := map[string]string{
+					"entry": filepath.Join(checkout, ".git"), "folder": gitDir, "commondir": filepath.Join(gitDir, "commondir"),
+				}[part]
+				testutil.FailErr(t, "remove "+part, os.RemoveAll(path))
+				testutil.FailErr(t, "put "+state, put(path))
+
+				answer := func(err error) string {
+					switch {
+					case err == nil:
+						return known
+					case errors.Is(err, gitrepo.ErrNotRepository):
+						return none
+					}
+					return open
+				}
+				expected := answers[state]
+				if expected == "" {
+					expected = open
+				}
+				repo, err := gitrepo.Discover(filepath.Join(checkout, "folder"))
+				if got := answer(err); got != expected {
+					t.Errorf("Discover answers %q with %v, want %q", got, err, expected)
+				}
+				if (repo.Root == checkout) != (expected != none) || (repo.GitDir != "" && repo.CommonDir != "") != (expected == known) {
+					t.Errorf("Discover returned %+v for %q", repo, expected)
+				}
+				if gitrepo.MayHold(checkout) != (expected != none) {
+					t.Errorf("MayHold is %t for %q", gitrepo.MayHold(checkout), expected)
+				}
+				if _, _, err := gitrepo.RepositoryDirs(checkout); part != "entry" && answer(err) != expected {
+					t.Errorf("RepositoryDirs answers %q with %v, want %q", answer(err), err, expected)
+				}
+			})
+		}
 	}
 }
 
@@ -88,10 +145,8 @@ func TestDiscoverLinkedWorktreeResolvesGitDirAndCommonDir(t *testing.T) {
 	worktree := canonicalTempDir(t)
 	testutil.FailErr(t, "write .git file", os.WriteFile(filepath.Join(worktree, ".git"), []byte("gitdir: "+gitDir+"\n"), 0o644))
 
-	repo, ok := gitrepo.Discover(worktree)
-	if !ok {
-		t.Fatal("Discover on a linked worktree found no repository")
-	}
+	repo, err := gitrepo.Discover(worktree)
+	testutil.FailErr(t, "discover", err)
 	if repo.Root != worktree {
 		t.Fatalf("Root = %q, want %q", repo.Root, worktree)
 	}
@@ -113,10 +168,8 @@ func TestDiscoverSubmoduleGitDirIsItsOwnCommonDir(t *testing.T) {
 	// Relative to the work tree holding the pointer, the way git writes it.
 	testutil.FailErr(t, "write .git file", os.WriteFile(filepath.Join(sub, ".git"), []byte("gitdir: ../.git/modules/vendor\n"), 0o644))
 
-	repo, ok := gitrepo.Discover(sub)
-	if !ok {
-		t.Fatal("Discover on a submodule found no repository")
-	}
+	repo, err := gitrepo.Discover(sub)
+	testutil.FailErr(t, "discover", err)
 	if repo.Root != sub {
 		t.Fatalf("Root = %q, want the submodule work tree %q", repo.Root, sub)
 	}
@@ -130,10 +183,8 @@ func TestDiscoverSubmoduleGitDirIsItsOwnCommonDir(t *testing.T) {
 
 func TestLocalConfigFilesCoverCommonAndWorktreeConfig(t *testing.T) {
 	root := plainRepo(t)
-	repo, ok := gitrepo.Discover(root)
-	if !ok {
-		t.Fatal("Discover found no repository")
-	}
+	repo, err := gitrepo.Discover(root)
+	testutil.FailErr(t, "discover", err)
 	got := repo.LocalConfigFiles()
 	want := []string{
 		filepath.Join(root, ".git", "config"),
@@ -154,9 +205,9 @@ func TestLocalConfigFilesEmptyWhenLayoutUnresolved(t *testing.T) {
 	root := canonicalTempDir(t)
 	testutil.FailErr(t, "write .git file", os.WriteFile(filepath.Join(root, ".git"), []byte("not a gitdir pointer\n"), 0o644))
 
-	repo, ok := gitrepo.Discover(root)
-	if !ok {
-		t.Fatal("an unparsable .git pointer is still a repository boundary")
+	repo, err := gitrepo.Discover(root)
+	if err == nil || errors.Is(err, gitrepo.ErrNotRepository) {
+		t.Fatalf("an unparsable .git pointer is still a repository boundary: %v", err)
 	}
 	if repo.Root != root {
 		t.Fatalf("Root = %q, want %q", repo.Root, root)

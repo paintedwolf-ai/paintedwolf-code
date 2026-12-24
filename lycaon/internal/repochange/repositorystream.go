@@ -208,8 +208,12 @@ func (r *repositoryRefs) follow(folder string) {
 		r.watches.budget.Give(cost)
 	}
 	delete(r.folders, folder)
-	if isFolder(folder) {
+	switch {
+	case isFolder(folder):
 		r.refused[folder] = struct{}{}
+	case folder == r.surfaces.commonDir:
+		// Nothing would tell that it came back.
+		r.lost = true
 	}
 }
 

@@ -26,6 +26,9 @@ type refSurfaces struct {
 
 func (s refSurfaces) index() string { return filepath.Join(s.gitDir, "index") }
 
+// commondir is the file that leads a linked checkout to its repository.
+func (s refSurfaces) commondir() string { return filepath.Join(s.gitDir, "commondir") }
+
 // single lists the shared files outside any folder of refs or checkouts.
 func (s refSurfaces) single() []string {
 	return []string{filepath.Join(s.commonDir, "HEAD"), filepath.Join(s.commonDir, "packed-refs")}
@@ -80,13 +83,17 @@ func (s refSurfaces) holdsFiles(path string) bool {
 	return path == s.checkouts() || filepath.Dir(path) == s.checkouts() || s.holdsRefs(path)
 }
 
-// read returns the state of one file that decides something. A file that is not
-// there has the empty state; any other failure says nothing about the file.
+// mayHoldFiles reports whether a file that decides something could give way to a
+// folder of such files.
+func (s refSurfaces) mayHoldFiles(path string) bool {
+	return s.holdsRefs(path) || pathBeneath(s.logs(), path)
+}
+
+// read returns the state of one file that decides something, empty with every
+// error. Only an absent error says that the file is not there.
 func (s refSurfaces) read(path string, readFile func(string) ([]byte, error)) (refFileState, error) {
 	raw, err := readFile(path)
 	switch {
-	case absent(err):
-		return refFileState{}, nil
 	case err != nil:
 		return refFileState{}, err
 	case filepath.Base(path) == "packed-refs":
@@ -159,7 +166,7 @@ func digestOf(raw []byte) fileDigest {
 // below lists the shared files under one folder that exist now, and those a
 // linked checkout may have. follow receives each folder before list reads it, so
 // a file that comes later raises an event.
-func (s refSurfaces) below(path string, follow func(string), list func(string) []fs.DirEntry) []string {
+func (s refSurfaces) below(path string, follow func(string), list func(string) ([]fs.DirEntry, bool)) []string {
 	switch {
 	case path == s.commonDir:
 		follow(path)
@@ -172,7 +179,8 @@ func (s refSurfaces) below(path string, follow func(string), list func(string) [
 		}
 		follow(path)
 		var files []string
-		for _, entry := range list(path) {
+		entries, _ := list(path)
+		for _, entry := range entries {
 			if entry.IsDir() {
 				files = append(files, s.below(filepath.Join(path, entry.Name()), follow, list)...)
 			}
@@ -192,23 +200,21 @@ func (s refSurfaces) below(path string, follow func(string), list func(string) [
 	return nil
 }
 
-func (s refSurfaces) refsBelow(path string, follow func(string), list func(string) []fs.DirEntry) []string {
+func (s refSurfaces) refsBelow(path string, follow func(string), list func(string) ([]fs.DirEntry, bool)) []string {
 	if !isFolder(path) {
-		// Git writes a ref under this name first and never keeps it.
-		if s.decides(path) == 0 || strings.HasSuffix(path, ".lock") {
-			return nil
-		}
-		return []string{path}
+		return s.refAt(path)
 	}
 	follow(path)
+	entries, folder := list(path)
+	if !folder {
+		return s.refAt(path)
+	}
 	var files []string
-	for _, entry := range list(path) {
+	for _, entry := range entries {
 		child := filepath.Join(path, entry.Name())
 		switch {
 		case !entry.IsDir():
-			if s.decides(child) != 0 && !strings.HasSuffix(child, ".lock") {
-				files = append(files, child)
-			}
+			files = append(files, s.refAt(child)...)
 		case s.holdsRefs(child):
 			files = append(files, s.refsBelow(child, follow, list)...)
 		}
@@ -216,10 +222,23 @@ func (s refSurfaces) refsBelow(path string, follow func(string), list func(strin
 	return files
 }
 
+// refAt returns path if a file there is a ref. Git writes a ref under a name with
+// .lock first and never keeps it.
+func (s refSurfaces) refAt(path string) []string {
+	if s.decides(path) == 0 || strings.HasSuffix(path, ".lock") {
+		return nil
+	}
+	return []string{path}
+}
+
 // logsBelow lists the logs under one folder that say more than their ref.
-func (s refSurfaces) logsBelow(folder string, list func(string) []fs.DirEntry) []string {
+func (s refSurfaces) logsBelow(folder string, list func(string) ([]fs.DirEntry, bool)) []string {
+	entries, isFolder := list(folder)
+	if !isFolder {
+		return []string{folder}
+	}
 	var files []string
-	for _, entry := range list(folder) {
+	for _, entry := range entries {
 		path := filepath.Join(folder, entry.Name())
 		switch {
 		case s.repeatsRefs(path):

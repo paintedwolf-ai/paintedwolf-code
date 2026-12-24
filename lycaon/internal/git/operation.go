@@ -98,9 +98,9 @@ func operationRefusal(reason string, paths ...string) error {
 // Operate releases the lease for review, then revalidates before applying the effect.
 func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest) (OperationResult, error) {
 	result := OperationResult{Paths: []string{}}
-	repo, ok := gitrepo.Discover(root)
-	if !ok {
-		return result, ErrNotRepository
+	repo, err := gitrepo.Discover(root)
+	if err != nil {
+		return result, err
 	}
 	if repo.Root != gitrepo.CanonicalDir(root) {
 		return result, operationRefusal("repository_root_required")
@@ -226,7 +226,10 @@ func operationStatus(before, after RepositoryState, code int, err error) Operati
 
 func readRepositoryMetadata(ctx context.Context, dir string) (RepositoryState, error) {
 	state := RepositoryState{Conflicts: []string{}}
-	repo, _ := gitrepo.Discover(dir)
+	repo, err := gitrepo.Discover(dir)
+	if err != nil {
+		return state, err
+	}
 	headContent, err := readRestoreContent(filepath.Join(repo.GitDir, "HEAD"))
 	if err != nil {
 		return state, err
@@ -371,8 +374,8 @@ func resolveOptionalObjectFast(ctx context.Context, dir, ref string) (string, bo
 		return "", false, nil
 	}
 	if strings.HasPrefix(base, "refs/") && !strings.Contains(base, "..") {
-		repo, ok := gitrepo.Discover(dir)
-		if !ok || repo.CommonDir == "" {
+		repo, err := gitrepo.Discover(dir)
+		if err != nil {
 			return "", false, nil
 		}
 		looseGit, _ := readRestoreContent(filepath.Join(repo.GitDir, filepath.FromSlash(base)))

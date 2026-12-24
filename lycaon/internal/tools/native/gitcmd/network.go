@@ -487,9 +487,12 @@ func admitLocalRepository(ctx context.Context, p Prepared, local string, push bo
 		}
 	}
 	admit(bound.Resolved.Abs, push)
-	own, shared, ok := gitrepo.RepositoryDirs(bound.Resolved.Abs)
-	if !ok {
+	own, shared, err := gitrepo.RepositoryDirs(bound.Resolved.Abs)
+	if errors.Is(err, gitrepo.ErrNotRepository) {
 		return nil
+	}
+	if err != nil {
+		return err
 	}
 	for _, group := range []struct {
 		dirs  []string

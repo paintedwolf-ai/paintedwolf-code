@@ -15,6 +15,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/lycaon/lycaon/internal/descriptors"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workscope"
 )
@@ -45,8 +46,11 @@ type repositoryFixture struct {
 	refuse func(folder string) bool
 	// unreadable names the files and folders that exist and cannot be read.
 	unreadable func(path string) bool
-	added      map[string]int
-	stream     *folderStream
+	// listing runs before a folder is listed.
+	listing func(folder string)
+	looks   int
+	added   map[string]int
+	stream  *folderStream
 }
 
 // folderStream refuses the folders its fixture names.
@@ -62,7 +66,8 @@ func (s *folderStream) Add(folder string) error {
 	if s.fixture.refuse != nil && s.fixture.refuse(folder) {
 		return errors.New("registration refused")
 	}
-	return nil
+	_, err := os.Lstat(folder)
+	return err
 }
 
 func newRepositoryFixture(t *testing.T) *repositoryFixture {
@@ -86,7 +91,22 @@ func newRepositoryFixture(t *testing.T) *repositoryFixture {
 		}
 		return os.ReadFile(path)
 	}
+	f.watches.discover = func(root string) (gitrepo.Repo, error) {
+		f.mu.Lock()
+		f.looks++
+		f.mu.Unlock()
+		repo, err := gitrepo.Discover(root)
+		for _, path := range []string{gitrepo.WorktreeEntry(root), filepath.Join(repo.GitDir, "commondir")} {
+			if err == nil && f.fails(path) {
+				return gitrepo.Repo{Root: repo.Root}, &os.PathError{Op: "open", Path: path, Err: syscall.EMFILE}
+			}
+		}
+		return repo, err
+	}
 	f.watches.readDir = func(path string) ([]os.DirEntry, error) {
+		if f.listing != nil {
+			f.listing(path)
+		}
 		if f.fails(path) {
 			return nil, &os.PathError{Op: "open", Path: path, Err: syscall.EMFILE}
 		}
@@ -464,6 +484,80 @@ func TestAFailedReadIsNoAnswer(t *testing.T) {
 	}
 }
 
+// A folder may give way to a file between the look at it and its listing. The
+// file is read then, although the listing found no folder.
+func TestAFileInPlaceOfTheFolderToListIsRead(t *testing.T) {
+	for _, change := range []struct{ folder, notice string }{
+		{"refs/tags/v1", "refs/tags/v1"},
+		{"refs/heads/new", "refs"},
+		{"logs/refs", "logs"},
+	} {
+		f := newRepositoryFixture(t)
+		main, _ := f.repository(t, 1, 0)
+		refs := f.checkout(main)
+		in := func(name string) string { return filepath.Join(main, ".git", filepath.FromSlash(name)) }
+		makeDir(t, in(change.folder))
+		f.listing = func(folder string) {
+			if folder == in(change.folder) {
+				testutil.FailErr(t, "remove folder", os.RemoveAll(folder))
+				testutil.FailErr(t, "write file", os.WriteFile(folder, []byte("new\n"), 0o600))
+			}
+		}
+		refs.repository.observe(t.Context(), fsnotify.Event{Name: in(change.notice), Op: fsnotify.Create})
+		if kind := takeChange(refs); kind == 0 || !refs.complete() {
+			t.Errorf("%s: reported %d, complete %t", change.folder, kind, refs.complete())
+		}
+	}
+}
+
+// Callers that wait for the same look at a root get one between them. A caller
+// that asks once a look has begun may know of a newer change and gets its own.
+func TestCallersAtOnceShareOneLook(t *testing.T) {
+	f := newRepositoryFixture(t)
+	main, _ := f.repository(t, 1, 0)
+	entry := filepath.Join(main, ".git")
+	f.failReads(func(path string) bool { return path == entry })
+	refs := f.checkout(main)
+	if refs.complete() {
+		t.Fatal("a root whose .git entry cannot be read was reported as watched")
+	}
+	looksOf := func(work func()) int {
+		f.looks = 0
+		work()
+		return f.looks
+	}
+	alone := looksOf(func() { refs.compareUnwatched(t.Context()) })
+	together := looksOf(func() {
+		asked := refs.asked
+		refs.looking.Lock()
+		var callers sync.WaitGroup
+		for i := range 8 {
+			callers.Go(func() {
+				if i%2 == 0 {
+					refs.arm(t.Context())
+				} else {
+					refs.compareUnwatched(t.Context())
+				}
+			})
+		}
+		testutil.WaitFor(t, "every caller asked", func() bool {
+			refs.mu.Lock()
+			defer refs.mu.Unlock()
+			return refs.asked == asked+8
+		})
+		refs.looking.Unlock()
+		callers.Wait()
+	})
+	if alone == 0 || together != alone {
+		t.Errorf("one caller looked %d times, eight at once %d times", alone, together)
+	}
+	f.failReads(nil)
+	refs.compareUnwatched(t.Context())
+	if !refs.complete() || refs.repository == nil {
+		t.Error("the repository is not followed once its entry can be read")
+	}
+}
+
 // What a failed read leaves unknown is compared with the last state that was
 // read, and forgotten once the file or its folder is gone.
 func TestAFailedReadKeepsTheLastState(t *testing.T) {
@@ -567,7 +661,7 @@ func TestACheckoutThatClosesBeforeItJoinsLeavesNoMember(t *testing.T) {
 		spent := f.watches.spentForTest()
 
 		late := &refObserver{root: linked[0], repositories: f.watches, work: &f.work}
-		repository, _ := late.attach()
+		repository, _ := late.attach(late.read().surfaces)
 		late.close()
 		members := map[*refObserver]struct{}{first: {}}
 		if replaced {

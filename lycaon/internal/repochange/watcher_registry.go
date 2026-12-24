@@ -95,8 +95,9 @@ type WatchCoverage struct {
 	Complete        bool
 	// GitComplete is false while a root is opening, until it has joined the watch
 	// of its repository, and while a folder of the repository's refs, index or
-	// logs has no watch or could not be read. CompareUnwatchedGit reports what
-	// changed there.
+	// logs has no watch or could not be read. It is also false when it is not
+	// known which repository holds the root, or when that is decided in a folder
+	// above it. CompareUnwatchedGit reports what changed there.
 	GitComplete bool
 	// Faulted means the platform stream reported an error; events since then
 	// may be missing.
@@ -175,9 +176,7 @@ func (r *watcherRegistry) compareUnwatchedGit(ctx context.Context, root string) 
 	if w == nil {
 		return
 	}
-	if repository, ok := w.refs.watched(); ok {
-		repository.compareUnwatched(ctx)
-	}
+	w.refs.compareUnwatched(ctx)
 }
 
 // DirWatched reports whether one root-relative directory is watched.

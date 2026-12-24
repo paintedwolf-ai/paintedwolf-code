@@ -388,7 +388,7 @@ func cacheKey(dir string) string {
 	if abs == "" {
 		return ""
 	}
-	if repo, ok := gitrepo.Discover(abs); ok {
+	if repo, _ := gitrepo.Discover(abs); repo.Root != "" {
 		return repo.Root
 	}
 	return abs
