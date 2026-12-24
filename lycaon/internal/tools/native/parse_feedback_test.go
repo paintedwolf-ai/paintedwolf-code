@@ -29,7 +29,7 @@ func TestMutationTimeoutPreservesFileAndReportsHostCause(t *testing.T) {
 	testutil.FailErr(t, "seed source", os.WriteFile(path, []byte(original), 0600))
 	proposed := "  log) printf '%s' x ;;\n" + strings.Repeat("  local va=\"${arr[@]:-}\"\n  if [[ -n \"${v}\" ]]; then printf '%s' \"${v}\"; fi\n", 160)
 	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{"path": "script.sh", "content": proposed}, nativefixture.Context(dir))
+	_, err := tool.Apply(context.Background(), WriteInput{Path: "script.sh", Content: proposed}, nativefixture.Context(dir))
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.MutationParseIncomplete {
 		t.Fatalf("write result = %v", err)
@@ -84,18 +84,16 @@ func TestWriteSyntaxOverrideStillChecksContentAndRecordsReason(t *testing.T) {
 	tc := nativefixture.Context(dir)
 	tc.Effects.Out = &tools.ToolInvocationOut{}
 	content := "package broken\nfunc ("
-	_, err := tool.Run(context.Background(), map[string]any{
-		"path": "a.go", "content": content, "syntax_override_reason": "intentional incomplete edit",
-	}, tc)
+	ctx, err := tools.WithSyntaxOverride(t.Context(), map[string]any{"syntax_override_reason": "intentional incomplete edit"})
+	testutil.FailErr(t, "declare override", err)
+	_, err = tool.Apply(ctx, WriteInput{Path: "a.go", Content: content, Admission: WriteConversational}, tc)
 	testutil.FailErr(t, "write with explicit override", err)
 	got, err := os.ReadFile(filepath.Join(dir, "a.go"))
 	testutil.FailErr(t, "read overridden mutation", err)
 	if string(got) != content || !tc.Effects.Out.Facts.HasCode(policycode.SyntaxCheckOverridden) {
 		t.Fatalf("mutation or override record missing: %q %+v", got, tc.Effects.Out.Facts)
 	}
-	_, err = tool.Run(context.Background(), map[string]any{
-		"path": "binary.go", "content": "package broken\x00", "syntax_override_reason": "intentional incomplete edit",
-	}, nativefixture.Context(dir))
+	_, err = tool.Apply(ctx, WriteInput{Path: "binary.go", Content: "package broken\x00", Admission: WriteConversational}, nativefixture.Context(dir))
 	if err == nil {
 		t.Fatal("syntax override bypassed binary content protection")
 	}

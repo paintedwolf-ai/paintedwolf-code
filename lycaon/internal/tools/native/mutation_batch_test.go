@@ -2,8 +2,6 @@ package native
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,47 +14,52 @@ import (
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 )
 
-type batchMutationTool interface {
-	Run(context.Context, map[string]any, tools.ToolContext) (string, error)
-}
-
 func TestMutationBatchesRetainCommittedItemsOnLaterRefusal(t *testing.T) {
 	cases := []struct {
-		name, field, code string
-		tool              func(*sandbox.Boundary) batchMutationTool
-		args              map[string]any
+		name, code string
+		run        func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (completed int, err error)
 	}{
-		{"copy", "copied", "COPY_NOT_FOUND", func(b *sandbox.Boundary) batchMutationTool { return &CopyTool{Boundary: b} }, map[string]any{"copies": []any{map[string]any{"from": "a", "to": "b"}, map[string]any{"from": "missing", "to": "c"}}}},
-		{"move", "moved", "MOVE_NOT_FOUND", func(b *sandbox.Boundary) batchMutationTool { return &MoveTool{Boundary: b} }, map[string]any{"moves": []any{map[string]any{"from": "a", "to": "b"}, map[string]any{"from": "missing", "to": "c"}}}},
-		{"delete", "deleted", "DELETE_NOT_FOUND", func(b *sandbox.Boundary) batchMutationTool { return &DeleteTool{Boundary: b} }, map[string]any{"paths": []any{"a", "missing"}}},
-		{"chmod", "results", "CHMOD_NOT_FOUND", func(b *sandbox.Boundary) batchMutationTool { return &ChmodTool{Boundary: b} }, map[string]any{"paths": []any{"a", "missing"}, "mode": "755"}},
-		{"mkdir", "created", "MKDIR_FILE_EXISTS", func(b *sandbox.Boundary) batchMutationTool { return &MkdirTool{Boundary: b} }, map[string]any{"paths": []any{"new-dir", "a"}}},
+		{"copy", "COPY_NOT_FOUND", func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
+			result, err := (&CopyTool{Boundary: b}).Copy(ctx, CopyInput{Pairs: []FilePair{{From: "a", To: "b"}, {From: "missing", To: "c"}}}, tc)
+			return len(result.Copied), err
+		}},
+		{"move", "MOVE_NOT_FOUND", func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
+			result, err := (&MoveTool{Boundary: b}).Move(ctx, MoveInput{Pairs: []FilePair{{From: "a", To: "b"}, {From: "missing", To: "c"}}}, tc)
+			return len(result.Moved), err
+		}},
+		{"delete", "DELETE_NOT_FOUND", func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
+			result, err := (&DeleteTool{Boundary: b}).Delete(ctx, DeleteInput{Paths: []string{"a", "missing"}}, tc)
+			return len(result.Deleted), err
+		}},
+		{"chmod", "CHMOD_NOT_FOUND", func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
+			results, err := (&ChmodTool{Boundary: b}).Chmod(ctx, []string{"a", "missing"}, "755", tc)
+			return len(results), err
+		}},
+		{"mkdir", "MKDIR_FILE_EXISTS", func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
+			result, err := (&MkdirTool{Boundary: b}).Mkdir(ctx, MkdirInput{Paths: []string{"new-dir", "a"}, Mode: 0o755}, tc)
+			return len(result.Created), err
+		}},
 	}
 	if chownSupported() {
 		cases = append(cases, struct {
-			name, field, code string
-			tool              func(*sandbox.Boundary) batchMutationTool
-			args              map[string]any
-		}{"chown", "results", "CHOWN_NOT_FOUND", func(b *sandbox.Boundary) batchMutationTool { return &ChownTool{Boundary: b} }, map[string]any{"paths": []any{"a", "missing"}, "owner": "current"}})
+			name, code string
+			run        func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (completed int, err error)
+		}{"chown", "CHOWN_NOT_FOUND", func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
+			results, err := (&ChownTool{Boundary: b}).Chown(ctx, ChownInput{Paths: []string{"a", "missing"}, UID: os.Getuid(), GID: os.Getgid()}, tc)
+			return len(results), err
+		}})
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			testutil.FailErr(t, "seed first target", os.WriteFile(filepath.Join(root, "a"), []byte("retained"), 0o644))
-			output, err := tc.tool(nativefixture.Boundary(t)).Run(t.Context(), tc.args, nativefixture.Context(root))
+			completed, err := tc.run(t.Context(), nativefixture.Boundary(t), nativefixture.Context(root))
 			reject := toolrejection.AsToolReject(err)
 			if reject == nil || reject.Code.String() != tc.code {
 				t.Fatalf("later item refusal = %v", err)
 			}
-			var receipt struct {
-				BatchComplete bool                       `json:"batch_complete"`
-				Completed     map[string]json.RawMessage `json:"completed"`
-			}
-			testutil.FailErr(t, "decode partial receipt", json.Unmarshal([]byte(output), &receipt))
-			var items []json.RawMessage
-			testutil.FailErr(t, "decode committed items", json.Unmarshal(receipt.Completed[tc.field], &items))
-			if receipt.BatchComplete || len(items) != 1 {
-				t.Fatalf("partial receipt = %s", output)
+			if completed != 1 {
+				t.Fatalf("completed items = %d, want the one before the refusal", completed)
 			}
 			switch tc.name {
 			case "copy", "move":
@@ -92,31 +95,16 @@ func TestMutationBatchesRetainCommittedItemsOnLaterRefusal(t *testing.T) {
 	}
 }
 
-func TestInterruptedMutationReceiptRetainsCancellation(t *testing.T) {
-	output, err := interruptedMutationBatch(deleteResponse{Deleted: []string{"done"}}, context.Canceled)
-	if !errors.Is(err, context.Canceled) || output == "" {
-		t.Fatalf("interruption lost receipt or identity: %q %v", output, err)
-	}
-}
-
 func TestCopyByteBudgetCannotOverflowToEmptySuccess(t *testing.T) {
 	root := t.TempDir()
 	testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(root, "a"), []byte("complete bytes"), 0o644))
 	tool := &CopyTool{Boundary: nativefixture.Boundary(t)}
-	output, err := tool.Run(t.Context(), map[string]any{
-		"copies": []any{map[string]any{"from": "a", "to": "b"}}, "max_file_bytes": int64(1<<63 - 1),
-	}, nativefixture.Context(root))
+	output, err := tool.Copy(t.Context(), CopyInput{Pairs: []FilePair{{From: "a", To: "b"}}, MaxFileBytes: int64(1<<63 - 1)}, nativefixture.Context(root))
 	testutil.FailErr(t, "copy with representable maximum", err)
 	got, err := os.ReadFile(filepath.Join(root, "b"))
 	testutil.FailErr(t, "read destination", err)
 	if string(got) != "complete bytes" {
 		t.Fatalf("copy silently truncated: %q (%s)", got, output)
-	}
-	for _, invalid := range []any{0, -1, 0.5, float64(1 << 63), "100"} {
-		_, _, err := parseCopyPairs(map[string]any{"max_file_bytes": invalid})
-		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ToolArgsInvalid {
-			t.Fatalf("budget %v accepted or misclassified: %v", invalid, err)
-		}
 	}
 }
 
@@ -128,22 +116,43 @@ func TestSharedTempMutationRefusalsPreserveFile(t *testing.T) {
 	testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(project, "source"), []byte("replacement"), 0o600))
 	writeTestZip(t, filepath.Join(project, "input.zip"), map[string]string{"note.txt": "replacement"})
 	b := nativefixture.Boundary(t)
-	for _, tc := range []struct {
-		name string
-		tool batchMutationTool
-		args map[string]any
-	}{
-		{"write", &WriteTool{Boundary: b}, map[string]any{"path": path, "content": "changed"}},
-		{"copy", &CopyTool{Boundary: b}, map[string]any{"copies": []any{map[string]any{"from": "source", "to": path}}}},
-		{"move", &MoveTool{Boundary: b}, map[string]any{"moves": []any{map[string]any{"from": "source", "to": path}}}},
-		{"delete", &DeleteTool{Boundary: b}, map[string]any{"paths": []any{path}}},
-		{"chmod", &ChmodTool{Boundary: b}, map[string]any{"paths": []any{path}, "mode": "755"}},
-		{"mkdir", &MkdirTool{Boundary: b}, map[string]any{"paths": []any{filepath.Join(shared, "child")}}},
-		{"restore_version", &RestoreVersionTool{Boundary: b}, map[string]any{"path": path}},
-		{"extract_archive", &ExtractArchiveTool{Boundary: b}, map[string]any{"path": "input.zip", "dest": shared}},
+	pair := []FilePair{{From: "source", To: path}}
+	for name, run := range map[string]func(ctx context.Context, tc tools.ToolContext) error{
+		"write": func(ctx context.Context, tc tools.ToolContext) error {
+			_, err := (&WriteTool{Boundary: b}).Apply(ctx, WriteInput{Path: path, Content: "changed", Admission: WriteConversational}, tc)
+			return err
+		},
+		"copy": func(ctx context.Context, tc tools.ToolContext) error {
+			_, err := (&CopyTool{Boundary: b}).Copy(ctx, CopyInput{Pairs: pair}, tc)
+			return err
+		},
+		"move": func(ctx context.Context, tc tools.ToolContext) error {
+			_, err := (&MoveTool{Boundary: b}).Move(ctx, MoveInput{Pairs: pair}, tc)
+			return err
+		},
+		"delete": func(ctx context.Context, tc tools.ToolContext) error {
+			_, err := (&DeleteTool{Boundary: b}).Delete(ctx, DeleteInput{Paths: []string{path}}, tc)
+			return err
+		},
+		"chmod": func(ctx context.Context, tc tools.ToolContext) error {
+			_, err := (&ChmodTool{Boundary: b}).Chmod(ctx, []string{path}, "755", tc)
+			return err
+		},
+		"mkdir": func(ctx context.Context, tc tools.ToolContext) error {
+			_, err := (&MkdirTool{Boundary: b}).Mkdir(ctx, MkdirInput{Paths: []string{filepath.Join(shared, "child")}, Mode: 0o755}, tc)
+			return err
+		},
+		"restore_version": func(ctx context.Context, tc tools.ToolContext) error {
+			_, err := (&RestoreVersionTool{Boundary: b}).Run(ctx, map[string]any{"path": path}, tc)
+			return err
+		},
+		"extract_archive": func(ctx context.Context, tc tools.ToolContext) error {
+			_, err := (&ExtractArchiveTool{Boundary: b}).Extract(ctx, ExtractInput{Archive: "input.zip", Dest: shared, Overwrite: true}, tc)
+			return err
+		},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := tc.tool.Run(t.Context(), tc.args, nativefixture.Context(project))
+		t.Run(name, func(t *testing.T) {
+			err := run(t.Context(), nativefixture.Context(project))
 			reject := toolrejection.AsToolReject(err)
 			if reject == nil || reject.Code != policycode.SurveyPathEscape {
 				t.Fatalf("unexpected refusal: %v", err)

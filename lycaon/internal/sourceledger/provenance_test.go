@@ -316,15 +316,6 @@ func TestQueryFileEffectsPagesNewestFirst(t *testing.T) {
 	if page.Effects[0].Ordinal <= page.Effects[1].Ordinal || page.Effects[1].Ordinal <= rest.Effects[0].Ordinal {
 		t.Fatal("file effects are not newest first across pages")
 	}
-
-	latest, found, err := store.History.LatestFileEffect(ctx, "p1", sourcebranch.Trunk, fileID)
-	testutil.FailErr(t, "latest effect", err)
-	if !found || latest.Ordinal != page.Effects[0].Ordinal {
-		t.Fatalf("latest = (%v, %d), want newest ordinal %d", found, latest.Ordinal, page.Effects[0].Ordinal)
-	}
-	if _, found, err := store.History.LatestFileEffect(ctx, "p1", sourcebranch.Trunk, "no-such-file"); err != nil || found {
-		t.Fatalf("unknown file latest = (%v, %v), want absent without error", found, err)
-	}
 }
 
 func TestQueryAttributionCarriesEveryOrigin(t *testing.T) {

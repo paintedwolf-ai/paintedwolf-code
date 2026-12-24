@@ -4,15 +4,10 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostos"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // ChownTool changes file ownership within write scope (POSIX uid/gid only).
@@ -26,54 +21,6 @@ type chownResult struct {
 	GIDBefore int    `json:"gid_before"`
 	UIDAfter  int    `json:"uid_after"`
 	GIDAfter  int    `json:"gid_after"`
-}
-
-type chownResponse struct {
-	Results []chownResult `json:"results"`
-}
-
-func (t *ChownTool) Run(ctx context.Context, args map[string]any, tctx tools.ToolContext) (output string, runErr error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	if recursiveArg(args) {
-		return "", &toolrejection.ToolReject{
-			Code: policycode.ChownRecursiveDenied,
-			Data: map[string]any{"recursive": true},
-		}
-	}
-	if !chownSupported() {
-		return "", chownUnsupported()
-	}
-	paths, err := parseChownPaths(args)
-	if err != nil {
-		return "", err
-	}
-	ownerSpec, _ := args["owner"].(string)
-	if strings.TrimSpace(ownerSpec) == "" {
-		return "", toolkit.MissingArg("owner")
-	}
-	groupSpec, _ := args["group"].(string)
-	uid, gid, err := resolveChownIdentities(hostos.Host{}, ownerSpec, groupSpec)
-	if err != nil {
-		return "", err
-	}
-	results, err := t.Chown(ctx, ChownInput{Paths: paths, UID: uid, GID: gid}, tctx)
-	resp := chownResponse{Results: results}
-	if resp.Results == nil {
-		resp.Results = []chownResult{}
-	}
-	if err != nil {
-		if len(resp.Results) > 0 {
-			return interruptedMutationBatch(resp, err)
-		}
-		return "", err
-	}
-	raw, err := literaljson.Marshal(resp)
-	if err != nil {
-		return "", err
-	}
-	return string(raw), nil
 }
 
 // ChownInput is one ownership change. UID and GID are resolved identities;
@@ -112,15 +59,4 @@ func (t *ChownTool) Chown(ctx context.Context, in ChownInput, tctx tools.ToolCon
 		results = append(results, chownResult{Path: filepath.ToSlash(relPath), UIDBefore: uidBefore, GIDBefore: gidBefore, UIDAfter: in.UID, GIDAfter: gid})
 	}
 	return results, nil
-}
-
-func recursiveArg(args map[string]any) bool {
-	switch v := args["recursive"].(type) {
-	case bool:
-		return v
-	case string:
-		return strings.EqualFold(strings.TrimSpace(v), "true")
-	default:
-		return false
-	}
 }
