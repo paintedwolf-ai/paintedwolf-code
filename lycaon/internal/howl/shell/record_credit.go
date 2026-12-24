@@ -167,7 +167,7 @@ func evidenceRelationsRead(p *admit.Plan, shape admit.SelectShape, servedBy func
 	var out []recordrelations.Relation
 	add := func(name string) {
 		rel, ok := recordrelations.Lookup(name)
-		if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" || seen[rel.Name] {
+		if !ok || !rel.Evidence.Carried() || seen[rel.Name] {
 			return
 		}
 		seen[rel.Name] = true
@@ -201,58 +201,11 @@ func evidenceRelationsRead(p *admit.Plan, shape admit.SelectShape, servedBy func
 	return out
 }
 
-// DirectRecordQuery returns an executable read-only sqlite3 query that projects
-// the relation's unmodified identity and content columns against the records
-// database, or "" if the relation requires table-valued function arguments or
-// lives in a root database that needs an explicit typed database operand.
-func DirectRecordQuery(rel recordrelations.Relation) string {
-	if rel.Database != recordrelations.RecordsDatabase {
-		return ""
-	}
-	return DirectRecordQueryForDatabase(rel, recordrelations.RecordsDatabase, "$db/records.db")
-}
-
-// DirectRecordQueryForDatabase returns an executable read-only sqlite3 query
-// targeting dbOperand for rel when dbKind matches rel.Database, or "" if rel
-// cannot be addressed by that database or requires table-valued function arguments.
-func DirectRecordQueryForDatabase(rel recordrelations.Relation, dbKind recordrelations.Database, dbOperand string) string {
-	dbOperand = strings.TrimSpace(dbOperand)
-	if rel.Name == "" || dbOperand == "" || rel.Database != dbKind || len(rel.Arguments) > 0 || len(rel.Evidence.Identity) == 0 || len(rel.Evidence.Content) == 0 {
-		return ""
-	}
-	cols := make([]string, 0, len(rel.Evidence.Identity)+len(rel.Evidence.Content))
-	seen := map[string]bool{}
-	for _, c := range append(append([]string(nil), rel.Evidence.Identity...), rel.Evidence.Content...) {
-		if !seen[c] {
-			seen[c] = true
-			cols = append(cols, c)
-		}
-	}
-	q := "SELECT " + strings.Join(cols, ", ") + " FROM " + string(rel.Name)
-	if pins := rel.Pins(); len(pins) > 0 {
-		preds := make([]string, 0, len(pins))
-		for _, req := range pins {
-			if req.Column == "" || req.From.Relation == "" || req.From.Column == "" {
-				return ""
-			}
-			sub := "SELECT " + req.From.Column + " FROM " + string(req.From.Relation)
-			if req.From.Order != "" {
-				sub += " ORDER BY " + req.From.Order + " DESC"
-			}
-			sub += " LIMIT 1"
-			preds = append(preds, req.Column+" = ("+sub+")")
-		}
-		q += " WHERE " + strings.Join(preds, " AND ")
-	}
-	return `sqlite3 -readonly "` + dbOperand + `" "` + q + `"`
-}
-
 func newUncreditedRead(rel recordrelations.Relation, reason string) UncreditedRecordRead {
 	return UncreditedRecordRead{
 		Relation:     string(rel.Name),
 		EvidenceKind: string(rel.Evidence.Kind),
 		Reason:       reason,
-		DirectQuery:  DirectRecordQuery(rel),
 	}
 }
 

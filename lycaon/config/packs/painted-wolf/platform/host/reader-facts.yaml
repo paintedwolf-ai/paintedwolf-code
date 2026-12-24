@@ -74,6 +74,9 @@ facts:
   - name: command_on_floor
     type: bool
     states: Command is immediately offered on the floor without request_tools.
+  - name: coordination_records
+    type: string
+    states: Quoted sqlite3 operand of the session records when this reader can query worker and board relations there; empty otherwise.
   - name: execution_mode
     type: string
     states: Active coordinator execution mode family.
@@ -233,6 +236,9 @@ facts:
   - name: session_mode
     type: string
     states: Active session mode (agent or ask).
+  - name: session_records
+    type: string
+    states: Quoted sqlite3 operand of the session records when this reader can query messages and observations there; empty otherwise.
   - name: session_scratch_dir
     type: string
     states: Session-private scratch directory path when allocated.

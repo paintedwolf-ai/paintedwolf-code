@@ -3,16 +3,20 @@ package evidence
 import (
 	"strings"
 	"sync"
+
+	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
 // UncreditedRecordEntry captures structured provenance for an evidence-bearing
 // record relation read that did not earn delivery credit.
 type UncreditedRecordEntry struct {
-	Relation      string
-	EvidenceKind  string
-	Reason        string
-	RecordID      string
-	DirectQuery   string
+	Relation     string
+	EvidenceKind string
+	Reason       string
+	RecordID     string
+	// Database is the quoted command word of the database that served it.
+	Database      string
 	RootID        string
 	ProgramID     string
 	CommandHandle string
@@ -22,9 +26,28 @@ type UncreditedRecordEntry struct {
 // ResolvedUncreditedCitation is the scoped uncredited-read explanation bound
 // to a specific citation rejection when an unambiguous association exists.
 type ResolvedUncreditedCitation struct {
-	Reason      string
-	Relation    string
-	DirectQuery string
+	Reason   string
+	Relation string
+	// Database and Query read the cited row again. Both are empty when no one row
+	// is known, or the reader may not read it.
+	Database string
+	Query    string
+}
+
+// Facts are the rejection facts that state this read and how to repeat it.
+func (r ResolvedUncreditedCitation) Facts() map[string]any {
+	if r.Reason == "" {
+		return nil
+	}
+	facts := map[string]any{"citation_uncredited_reason": r.Reason, "citation_uncredited_relation": r.Relation}
+	if rel, ok := recordrelations.Lookup(r.Relation); ok {
+		facts["citation_uncredited_columns"] = rel.Evidence.Columns()
+	}
+	if r.Query != "" {
+		facts["citation_uncredited_database"] = r.Database
+		facts["citation_uncredited_query"] = r.Query
+	}
+	return facts
 }
 
 var uncreditedRecords = struct {
@@ -135,7 +158,7 @@ func ClearUncreditedRecords(sessionID string) {
 // supported exact record identity ("record:<relation>/<identity>") or a bound
 // command receipt handle ("command#<n>") from the same turn, and omits the
 // reason when no link exists or when multiple distinct entries match.
-func ResolveUncreditedCitation(sessionID string, currentTurn int, ungroundedHandles []string, allowDirectQuery func(relation, rootID string) bool) (ResolvedUncreditedCitation, bool) {
+func ResolveUncreditedCitation(sessionID string, currentTurn int, ungroundedHandles []string, mayRead func(relation, rootID string) bool) (ResolvedUncreditedCitation, bool) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" || len(ungroundedHandles) == 0 {
 		return ResolvedUncreditedCitation{}, false
@@ -195,15 +218,14 @@ func ResolveUncreditedCitation(sessionID string, currentTurn int, ungroundedHand
 	}
 
 	only := matched[0]
-	query := ""
-	if only.DirectQuery != "" && allowDirectQuery != nil && allowDirectQuery(only.Relation, only.RootID) {
-		query = only.DirectQuery
+	out := ResolvedUncreditedCitation{Reason: only.Reason, Relation: only.Relation}
+	if only.Database == "" || mayRead == nil || !mayRead(only.Relation, only.RootID) {
+		return out, true
 	}
-	return ResolvedUncreditedCitation{
-		Reason:      only.Reason,
-		Relation:    only.Relation,
-		DirectQuery: query,
-	}, true
+	if query := schema.CitedRecordRead(only.Relation, only.RecordID); query != "" {
+		out.Database, out.Query = only.Database, query
+	}
+	return out, true
 }
 
 func isCommandReceiptHandle(handle string) bool {

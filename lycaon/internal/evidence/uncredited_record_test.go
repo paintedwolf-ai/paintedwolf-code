@@ -7,26 +7,27 @@ func TestResolveUncreditedCitationScopingAndReach(t *testing.T) {
 	ClearUncreditedRecords(sess)
 	t.Cleanup(func() { ClearUncreditedRecords(sess) })
 
-	const directQuery = `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`
+	const citedQuery = `SELECT message_id, body FROM messages WHERE message_id = 'm2'`
 	RecordUncreditedRecord(sess, UncreditedRecordEntry{
 		Relation:     "messages",
 		EvidenceKind: "recall",
 		Reason:       "aggregated",
-		DirectQuery:  directQuery,
+		RecordID:     "m2",
+		Database:     `"$db/records.db"`,
 		ProgramID:    "prog-4",
 		Turn:         1,
 	})
 	BindUncreditedCommandHandle(sess, "prog-4", "command#4")
 
-	// Bound command#4 in the same turn resolves reason and authorized direct query.
+	// Bound command#4 in the same turn resolves reason and authorized cited query.
 	got, ok := ResolveUncreditedCitation(sess, 1, []string{"command#4"}, func(rel, _ string) bool { return rel == "messages" })
-	if !ok || got.Reason != "aggregated" || got.Relation != "messages" || got.DirectQuery != directQuery {
+	if !ok || got.Reason != "aggregated" || got.Relation != "messages" || got.Query != citedQuery || got.Database == "" {
 		t.Fatalf("command#4 authorized: got %+v ok=%v", got, ok)
 	}
 
-	// Unauthorized recipient omits the direct query while keeping the typed reason.
+	// Unauthorized recipient omits the cited query while keeping the typed reason.
 	got, ok = ResolveUncreditedCitation(sess, 1, []string{"command#4"}, func(string, string) bool { return false })
-	if !ok || got.Reason != "aggregated" || got.DirectQuery != "" {
+	if !ok || got.Reason != "aggregated" || got.Query != "" {
 		t.Fatalf("command#4 unauthorized: got %+v ok=%v", got, ok)
 	}
 

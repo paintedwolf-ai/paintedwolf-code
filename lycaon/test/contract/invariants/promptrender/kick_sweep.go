@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -210,10 +209,6 @@ func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase ma
 	if closeoutKicks[kick] && data["reason_text"] == nil {
 		// Closeout always states its cause; the default cause is the iteration cap.
 		data["reason_text"] = promptloop.TurnCloseoutCause{Reason: promptloop.TurnCloseoutIterationCap}.Text()
-	}
-	if kick == "coordinator-citation-grounding" {
-		// The closeout retry sets it from the request's reach.
-		data["can_recall"] = cr.auth.Reach.Status("recall") == toolreach.Callable
 	}
 	if err := prompts.MergeCoordinatorKickVarsForTools(data, reader); err != nil {
 		return err

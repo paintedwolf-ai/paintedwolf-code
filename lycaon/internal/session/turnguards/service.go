@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -49,6 +50,7 @@ type Workspace interface {
 	SettingsPath(context.Context, *api.Session) string
 	RootCount(context.Context, *api.Session) int
 	SettingsRoots(context.Context, *api.Session) []string
+	DatabaseFrame(context.Context, *api.Session, string) *workspace.Frame
 }
 type WorkflowDomains struct {
 	Ambient    WorkflowAmbient
@@ -165,6 +167,7 @@ func (m *Service) ProgramTable(ctx context.Context, profileID, surfaceID string)
 		if filter.ProjectDir, err = m.Workspace.ActivePath(ctx, sess); err != nil {
 			return nil
 		}
+		filter.RecordsDatabase = m.Workspace.DatabaseFrame(ctx, sess, profileID).RecordsOperand()
 	}
 	table, err := source.ProgramTable(ctx, filter)
 	if err != nil {

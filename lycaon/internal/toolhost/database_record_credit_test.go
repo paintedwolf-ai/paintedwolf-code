@@ -106,7 +106,7 @@ func wireRecordsSQLiteFixture(t *testing.T, readers *recordrelations.Readers) *p
 						out := &databaseOutput{
 							sink: streams.Output,
 							onRecordPin: func(pin toolcontract.SourcePin) {
-								recordEmittedPin(tc.Effects.Out, pin, sink, pipe, recordrelations.RecordsDatabase, "$db/records.db", "")
+								recordEmittedPin(tc.Effects.Out, pin, sink, pipe, recordrelations.RecordsDatabase, `"$db/records.db"`, "")
 							},
 						}
 						res, err := shell.Run(ctx, shell.Invocation{
@@ -123,7 +123,6 @@ func wireRecordsSQLiteFixture(t *testing.T, readers *recordrelations.Readers) *p
 								Relation:     u.Relation,
 								EvidenceKind: u.EvidenceKind,
 								Reason:       u.Reason,
-								DirectQuery:  u.DirectQuery,
 							})
 						}
 						if err != nil {
@@ -388,11 +387,12 @@ func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
 }
 
 func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
+	rows := []recordrelations.MessagesRow{
+		{MessageId: "m1", Ord: 1, Role: "assistant", CreatedAt: "2026-12-20T00:00:00Z", SourceSeq: 1, Body: "line one\nline two"},
+	}
 	readers := &recordrelations.Readers{
 		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
-			return []recordrelations.MessagesRow{
-				{MessageId: "m1", Ord: 1, Role: "assistant", CreatedAt: "2026-12-20T00:00:00Z", SourceSeq: 1, Body: "line one\nline two"},
-			}, nil, nil
+			return rows, nil, nil
 		},
 	}
 	f := wireRecordsSQLiteFixture(t, readers)
@@ -429,11 +429,12 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 		name       string
 		script     string
 		wantReason string
+		oneRow     bool
 	}{
-		{"aggregated", `sqlite3 -readonly "$db/records.db" "SELECT count(*) FROM messages"`, "aggregated"},
-		{"transformed", `sqlite3 -readonly "$db/records.db" "SELECT message_id, substr(body, 1, 4) FROM messages"`, "transformed"},
-		{"not_identified", `sqlite3 -readonly "$db/records.db" "SELECT a.message_id, b.body FROM messages a JOIN messages b"`, "not_identified"},
-		{"cut", `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages" | head -n 1`, "cut"},
+		{"aggregated", `sqlite3 -readonly "$db/records.db" "SELECT count(*) FROM messages"`, "aggregated", false},
+		{"transformed", `sqlite3 -readonly "$db/records.db" "SELECT message_id, substr(body, 1, 4) FROM messages"`, "transformed", false},
+		{"not_identified", `sqlite3 -readonly "$db/records.db" "SELECT a.message_id, b.body FROM messages a JOIN messages b"`, "not_identified", false},
+		{"cut", `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages" | head -n 1`, "cut", true},
 	}
 
 	for _, tc := range cases {
@@ -449,32 +450,32 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 			auth, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(rel, rootID string) bool {
 				return authorizedReach.RecordRelation(rel, rootID, bothRoots)
 			})
-			if !ok || auth.Reason != tc.wantReason || auth.Relation != "messages" || auth.DirectQuery == "" {
-				t.Fatalf("authorized resolution=%+v ok=%v want reason=%s with DirectQuery", auth, ok, tc.wantReason)
+			if !ok || auth.Reason != tc.wantReason || auth.Relation != "messages" || (auth.Query != "") != tc.oneRow {
+				t.Fatalf("authorized resolution=%+v ok=%v want reason=%s and a query only for one known row", auth, ok, tc.wantReason)
 			}
 
 			// Kind denial (sqlite3 still offered, SessionKind denied) omits direct query.
 			kindDenied, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(rel, rootID string) bool {
 				return kindDeniedReach.RecordRelation(rel, rootID, bothRoots)
 			})
-			if !ok || kindDenied.Reason != tc.wantReason || kindDenied.DirectQuery != "" {
-				t.Fatalf("kind-denied resolution=%+v ok=%v want empty DirectQuery", kindDenied, ok)
+			if !ok || kindDenied.Reason != tc.wantReason || kindDenied.Query != "" {
+				t.Fatalf("kind-denied resolution=%+v ok=%v want empty Query", kindDenied, ok)
 			}
 
 			// Unavailable record authority (real Metadata.ProgramTable, sqlite3 still offered) fails closed.
 			unbound, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(rel, rootID string) bool {
 				return unboundReach.RecordRelation(rel, rootID, bothRoots)
 			})
-			if !ok || unbound.Reason != tc.wantReason || unbound.DirectQuery != "" {
-				t.Fatalf("unbound resolution=%+v ok=%v want empty DirectQuery", unbound, ok)
+			if !ok || unbound.Reason != tc.wantReason || unbound.Query != "" {
+				t.Fatalf("unbound resolution=%+v ok=%v want empty Query", unbound, ok)
 			}
 
 			// Unauthorized recipient omits the direct query.
 			unauth, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(rel, rootID string) bool {
 				return unauthorizedReach.RecordRelation(rel, rootID, bothRoots)
 			})
-			if !ok || unauth.Reason != tc.wantReason || unauth.DirectQuery != "" {
-				t.Fatalf("unauthorized resolution=%+v ok=%v want empty DirectQuery", unauth, ok)
+			if !ok || unauth.Reason != tc.wantReason || unauth.Query != "" {
+				t.Fatalf("unauthorized resolution=%+v ok=%v want empty Query", unauth, ok)
 			}
 
 			// Unrelated command, kind-only handle, file citation, or different kind omits the reason.
@@ -484,11 +485,14 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 				}
 			}
 
-			// Executing the returned DirectQuery actually credits the record and clears
-			// the uncredited attribution so subsequent unrelated failures don't blame it.
-			_, recovered := runRecordsCommand(t, f, auth.DirectQuery)
+			if !tc.oneRow {
+				return
+			}
+			// Running the returned query credits the record and clears the
+			// attribution, so a later unrelated failure does not blame it.
+			_, recovered := runRecordsCommand(t, f, "sqlite3 -readonly "+auth.Database+` "`+auth.Query+`"`)
 			if len(recovered) != 1 || recovered[0].Kind != "recall" {
-				t.Fatalf("executing DirectQuery %q delivered %+v, want 1 recall", auth.DirectQuery, recovered)
+				t.Fatalf("running %q delivered %+v, want 1 recall", auth.Query, recovered)
 			}
 			if after, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(string, string) bool { return true }); ok {
 				t.Fatalf("successful recovery did not clear uncredited entry: %+v", after)
@@ -496,23 +500,30 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 		})
 	}
 
+	t.Run("a newer row does not replace the cited one", func(t *testing.T) {
+		evidence.ClearUncreditedRecords(f.Session)
+		rows = append(rows, recordrelations.MessagesRow{MessageId: "m2", Ord: 2, Role: "assistant", CreatedAt: "2026-12-21T00:00:00Z", SourceSeq: 2, Body: "newer"})
+		runRecordsCommand(t, f, `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages" | head -n 1`)
+		cited, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/m1"}, func(string, string) bool { return true })
+		if !ok || cited.Query == "" {
+			t.Fatalf("cited row resolved to %+v ok=%v", cited, ok)
+		}
+		_, delivered := runRecordsCommand(t, f, "sqlite3 -readonly "+cited.Database+` "`+cited.Query+`"`)
+		if len(delivered) != 1 || !strings.Contains(strings.Join(delivered[0].Body, "\n"), "line two") {
+			t.Fatalf("running %q delivered %+v, want only the cited row", cited.Query, delivered)
+		}
+	})
+
 	// Losing the specific root ("root-a") while retaining another ("root-b") removes
 	// the recovery proposal for a root-bound entry.
 	t.Run("losing specific root removes recovery while another root remains", func(t *testing.T) {
 		evidence.ClearUncreditedRecords(f.Session)
-		scanRel, ok := recordrelations.Lookup("scan_findings")
-		if !ok {
-			t.Fatal("scan_findings missing from catalog")
-		}
-		scanQuery := shell.DirectRecordQueryForDatabase(scanRel, scanRel.Database, "$db/records.db")
-		if scanQuery == "" {
-			t.Fatal("DirectRecordQueryForDatabase(scan_findings) returned empty query")
-		}
 		evidence.RecordUncreditedRecord(f.Session, evidence.UncreditedRecordEntry{
 			Relation:     "scan_findings",
 			EvidenceKind: "scan",
 			Reason:       "aggregated",
-			DirectQuery:  scanQuery,
+			RecordID:     "scan-1/fingerprint-1",
+			Database:     `"$db/root-a.db"`,
 			RootID:       "root-a",
 			ProgramID:    "prog-root-a",
 			Turn:         0,
@@ -521,14 +532,14 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 		kept, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#7"}, func(rel, rootID string) bool {
 			return authorizedReach.RecordRelation(rel, rootID, bothRoots)
 		})
-		if !ok || kept.DirectQuery == "" {
-			t.Fatalf("with root-a visible: %+v ok=%v want DirectQuery", kept, ok)
+		if !ok || kept.Query == "" {
+			t.Fatalf("with root-a visible: %+v ok=%v want Query", kept, ok)
 		}
 		lost, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#7"}, func(rel, rootID string) bool {
 			return authorizedReach.RecordRelation(rel, rootID, onlyRootB)
 		})
-		if !ok || lost.Reason != "aggregated" || lost.DirectQuery != "" {
-			t.Fatalf("after losing root-a while keeping root-b: %+v ok=%v want empty DirectQuery", lost, ok)
+		if !ok || lost.Reason != "aggregated" || lost.Query != "" {
+			t.Fatalf("after losing root-a while keeping root-b: %+v ok=%v want empty Query", lost, ok)
 		}
 	})
 }

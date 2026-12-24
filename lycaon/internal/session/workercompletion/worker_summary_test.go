@@ -749,14 +749,15 @@ func TestParentReportCarriesTheHostCitation(t *testing.T) {
 
 func TestWorkerSummaryScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	const sessID = "worker-uncredited-scope"
-	const directQuery = `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`
+	const citedQuery = `SELECT message_id, body FROM messages WHERE message_id = 'm1'`
 	evidence.ClearUncreditedRecords(sessID)
 	t.Cleanup(func() { evidence.ClearUncreditedRecords(sessID) })
 	evidence.RecordUncreditedRecord(sessID, evidence.UncreditedRecordEntry{
 		Relation:     "messages",
 		EvidenceKind: "recall",
 		Reason:       "aggregated",
-		DirectQuery:  directQuery,
+		RecordID:     "m1",
+		Database:     `"$db/records.db"`,
 		ProgramID:    "prog-1",
 		Turn:         0,
 	})
@@ -768,7 +769,7 @@ func TestWorkerSummaryScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		basePrograms.WithRecordRelations(func(rel, _ string) bool { return rel != "messages" }),
 	)
 
-	// Bound command#1 with authorized reach populates reason + direct query.
+	// Bound command#1 with authorized reach populates reason + cited query.
 	eval, err := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType:      orchestration.ProfilePathExplorer,
 		ChildSessionID: sessID,
@@ -782,11 +783,11 @@ func TestWorkerSummaryScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	if eval.HintCode != policycode.WorkerEvidenceHandleUnknown {
 		t.Fatalf("hint code = %q want %q", eval.HintCode, policycode.WorkerEvidenceHandleUnknown)
 	}
-	if eval.HintData["citation_uncredited_reason"] != "aggregated" || eval.HintData["citation_uncredited_query"] != directQuery {
-		t.Fatalf("authorized HintData = %+v want reason=aggregated + directQuery", eval.HintData)
+	if eval.HintData["citation_uncredited_reason"] != "aggregated" || eval.HintData["citation_uncredited_query"] != citedQuery {
+		t.Fatalf("authorized HintData = %+v want reason=aggregated + citedQuery", eval.HintData)
 	}
 
-	// Narrowed reader (sqlite3 still offered, messages denied) omits direct query.
+	// Narrowed reader (sqlite3 still offered, messages denied) omits cited query.
 	evalNarrowed, err := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType:      orchestration.ProfilePathExplorer,
 		ChildSessionID: sessID,

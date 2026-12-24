@@ -36,6 +36,14 @@ func (f *Frame) Operand(rootID, label string) (shell, basename string, readOnly 
 	return "", "", false
 }
 
+// RecordsOperand is the command word for the session records.
+func (f *Frame) RecordsOperand() string {
+	if f == nil {
+		return ""
+	}
+	return QuotedOperand(f.namespace, RecordsName)
+}
+
 func (e Entry) RootID() string { return e.root.ID }
 
 // Visible snapshots only current active identities and the records entry.

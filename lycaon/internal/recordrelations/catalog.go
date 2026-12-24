@@ -90,6 +90,20 @@ type Evidence struct {
 	Content  []string `yaml:"content,omitempty"`
 }
 
+// Carried reports a relation whose delivered rows can ground a citation.
+func (e Evidence) Carried() bool { return e.Kind != "" && e.Kind != NoEvidence }
+
+// Columns are the columns a read selects unchanged to earn credit.
+func (e Evidence) Columns() []string {
+	out := slices.Clone(e.Identity)
+	for _, column := range e.Content {
+		if !slices.Contains(out, column) {
+			out = append(out, column)
+		}
+	}
+	return out
+}
+
 // Source names where a host-built example takes a required value from.
 type Source struct {
 	Relation Name   `yaml:"relation"`

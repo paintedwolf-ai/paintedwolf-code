@@ -233,8 +233,9 @@ type UncreditedRecordRead struct {
 	EvidenceKind string
 	Reason       string
 	RecordID     string
-	DirectQuery  string
-	RootID       string
+	// Database is the quoted command word of the database that served it.
+	Database string
+	RootID   string
 }
 
 // RecordSink classifies the immediate stdout destination of a sqlite3 stage.
@@ -278,10 +279,11 @@ type EmittedRecordPin struct {
 	Relation     string
 	EvidenceKind string
 	RecordID     string
-	DirectQuery  string
-	RootID       string
-	Sink         RecordSink
-	Pipe         any
+	// Database is the quoted command word of the database that served it.
+	Database string
+	RootID   string
+	Sink     RecordSink
+	Pipe     any
 }
 
 // InvocationSource carries the source workspace and mutation services.

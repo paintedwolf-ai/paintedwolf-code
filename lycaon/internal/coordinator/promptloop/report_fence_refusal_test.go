@@ -186,14 +186,15 @@ func TestUnreadReportFencePrecedesArtifactEmbed(t *testing.T) {
 
 func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	const sessID = "closeout-uncredited-scope"
-	const directQuery = `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`
+	const citedQuery = `SELECT message_id, body FROM messages WHERE message_id = 'm1'`
 	evidence.ClearUncreditedRecords(sessID)
 	t.Cleanup(func() { evidence.ClearUncreditedRecords(sessID) })
 	evidence.RecordUncreditedRecord(sessID, evidence.UncreditedRecordEntry{
 		Relation:     "messages",
 		EvidenceKind: "recall",
 		Reason:       "aggregated",
-		DirectQuery:  directQuery,
+		RecordID:     "m1",
+		Database:     `"$db/records.db"`,
 		ProgramID:    "prog-1",
 		Turn:         1,
 	})
@@ -207,7 +208,7 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	narrowedReach := toolreach.Offered([]string{"command"}).WithProgramTable(narrowedPrograms)
 	turn1Sess := &api.Session{ID: sessID, CurrentTurn: 1}
 
-	// Bound command#1 with authorized reach attaches both reason and direct query.
+	// Bound command#1 with authorized reach attaches both reason and cited query.
 	readMatch := guidance.CloseoutRead{Draft: guidance.ParseCloseoutDraft("Observed [command#1].", guidance.DraftParseOptions(evidence.CitationRoots{}, evidence.InitLedger()))}
 	obsMatch, err := loop.Closeout.observeCloseoutReport(t.Context(), turn1Sess, nil, "implement_investigate", readMatch, false, authReach)
 	testutil.FailErr(t, "observe closeout with command#1", err)
@@ -215,8 +216,8 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		t.Fatalf("missing reject data: %+v", obsMatch.facts)
 	}
 	data := obsMatch.facts.RejectData[policycode.InvestHandleNotObserved.String()]
-	if data["citation_uncredited_reason"] != "aggregated" || data["citation_uncredited_query"] != directQuery {
-		t.Fatalf("associated reject data = %+v, want aggregated + directQuery", data)
+	if data["citation_uncredited_reason"] != "aggregated" || data["citation_uncredited_query"] != citedQuery {
+		t.Fatalf("associated reject data = %+v, want aggregated + citedQuery", data)
 	}
 
 	// Unavailable record authority with sqlite3 still offered fails closed (omits query).
@@ -227,7 +228,7 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		t.Fatalf("unbound authority reject data = %+v, want reason only without query", unboundData)
 	}
 
-	// With sqlite3 still offered but reader narrowed away from messages, omit direct query.
+	// With sqlite3 still offered but reader narrowed away from messages, omit cited query.
 	obsNarrowed, err := loop.Closeout.observeCloseoutReport(t.Context(), turn1Sess, nil, "implement_investigate", readMatch, false, narrowedReach)
 	testutil.FailErr(t, "observe closeout with narrowed reader", err)
 	narrowedData := obsNarrowed.facts.RejectData[policycode.InvestHandleNotObserved.String()]

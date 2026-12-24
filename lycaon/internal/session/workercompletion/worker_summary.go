@@ -299,10 +299,7 @@ func putWorkerRejectData(gc *oar.GuardContext, sessionID string, currentTurn int
 		if resolved, ok := evidence.ResolveUncreditedCitation(sessionID, currentTurn, obs.UnobservedCitedHandles, func(relation, rootID string) bool {
 			return reach.RecordRelation(relation, rootID, visibleRoots)
 		}); ok {
-			handleData["citation_uncredited_reason"] = resolved.Reason
-			if resolved.DirectQuery != "" {
-				handleData["citation_uncredited_query"] = resolved.DirectQuery
-			}
+			maps.Copy(handleData, resolved.Facts())
 		}
 		gc.PutRejectData(policycode.WorkerEvidenceHandleUnknown.String(), handleData)
 	}

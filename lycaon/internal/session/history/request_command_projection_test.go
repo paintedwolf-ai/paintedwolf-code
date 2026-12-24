@@ -29,29 +29,29 @@ func largeRecordedCommand() []api.Message {
 
 func TestCompletedCommandProjectionPreservesFactsAndRecovery(t *testing.T) {
 	rows := largeRecordedCommand()
-	got := projectCompletedCommands(recallReachCtx(t), true, rows)
+	got := projectCompletedCommands(recordsReachCtx(t), rows)
 	if len(got) != 2 || len(got[1].ToolCalls) != 0 || got[1].ToolResult != nil {
 		t.Fatalf("exchange was not replaced atomically: %+v", got)
 	}
-	if !strings.Contains(got[1].Content, "recall(history=") {
-		t.Fatalf("positive witness missing recall(history=...) when recallAvailable=true: %s", got[1].Content)
+	if !strings.Contains(got[1].Content, recordQuery) {
+		t.Fatalf("positive witness names no record query: %s", got[1].Content)
 	}
-	for _, text := range []string{`"exit_code":1`, `"source_revision":"source-revision"`, `"message_id":"call-row"`, `"message_id":"result-row"`, `command#1`, `output:program-source:program`} {
+	for _, text := range []string{`"exit_code":1`, `"source_revision":"source-revision"`, `message_id = 'call-row'`, `"message_id":"result-row"`, `command#1`, `output:program-source:program`} {
 		if !strings.Contains(got[1].Content, text) {
 			t.Fatalf("missing %s: %s", text, got[1].Content)
 		}
 	}
-	withoutRecall := projectCompletedCommands(t.Context(), false, rows)
-	if len(withoutRecall) != 2 || strings.Contains(withoutRecall[1].Content, "recall(history=") {
-		t.Fatalf("negative witness leaked recall(history=...) when recallAvailable=false: %s", withoutRecall[1].Content)
+	withoutRecords := projectCompletedCommands(t.Context(), rows)
+	if len(withoutRecords) != 2 || strings.Contains(withoutRecords[1].Content, recordQuery) {
+		t.Fatalf("negative witness names a query its reader cannot run: %s", withoutRecords[1].Content)
 	}
-	if !strings.Contains(withoutRecall[1].Content, "Original arguments and full output are omitted on this turn") {
-		t.Fatalf("negative witness missing specific non-recall omission notice: %s", withoutRecall[1].Content)
+	if !strings.Contains(withoutRecords[1].Content, "Original arguments and full output are omitted on this turn") {
+		t.Fatalf("negative witness missing specific non-recall omission notice: %s", withoutRecords[1].Content)
 	}
 	if len(rows[1].ToolCalls[0].Args["command"].(string)) < 60000 || rows[2].ToolResult.CommandProgram == nil {
 		t.Fatal("canonical exchange changed")
 	}
-	if got := projectCompletedCommands(t.Context(), true, rows, 100000); len(got) != 3 {
+	if got := projectCompletedCommands(t.Context(), rows, 100000); len(got) != 3 {
 		t.Fatal("fitting exchange projected needlessly")
 	}
 	newest := largeRecordedCommand()[1:]
@@ -59,13 +59,13 @@ func TestCompletedCommandProjectionPreservesFactsAndRecovery(t *testing.T) {
 	newest[1].ID, newest[1].Ord = "next-output", 6
 	newest[1].Content = strings.Repeat("output ", 500)
 	newest[1].ToolResult.Content = newest[1].Content
-	overflow := projectOlderToolBodies(recallReachCtx(t), true, append(rows, newest...))
+	overflow := projectOlderToolBodies(recordsReachCtx(t), append(rows, newest...))
 	if len(overflow) != 4 || overflow[1].ToolResult != nil || len(overflow[2].ToolCalls) != 1 ||
 		overflow[3].ToolResult == nil || overflow[3].Content != newest[1].Content {
 		t.Fatalf("overflow lost active exchange or retained superseded command: %d messages", len(overflow))
 	}
 	rows[2].ToolResult.CommandProgram.SettledAt = nil
-	if got := projectCompletedCommands(t.Context(), true, rows); len(got) != 3 {
+	if got := projectCompletedCommands(t.Context(), rows); len(got) != 3 {
 		t.Fatal("live program was projected as settled")
 	}
 }
@@ -82,7 +82,7 @@ func TestCommandProjectionRequiresCompleteMatchingReceipts(t *testing.T) {
 	} {
 		rows := largeRecordedCommand()
 		mutate(rows)
-		if got := projectCompletedCommands(t.Context(), true, rows); len(got) != 3 {
+		if got := projectCompletedCommands(t.Context(), rows); len(got) != 3 {
 			t.Fatal("unmatched exchange was projected")
 		}
 	}
@@ -91,15 +91,15 @@ func TestCommandProjectionRequiresCompleteMatchingReceipts(t *testing.T) {
 func TestFittingLargeCompletedSourceLeavesRoomForContinuation(t *testing.T) {
 	rows := largeRecordedCommand()
 	sessionRepositories := storetest.New(t, testdbseed.DefaultProjectID)
-	svc := &Service{sessionStore: sessionRepositories.Sessions, transcriptStore: sessionRepositories.Transcript, compactionStore: sessionRepositories.Compaction, recallAvailable: func(context.Context, *api.Session) bool { return true }}
+	svc := &Service{sessionStore: sessionRepositories.Sessions, transcriptStore: sessionRepositories.Transcript, compactionStore: sessionRepositories.Compaction, recordsReadable: func(context.Context, *api.Session) bool { return true }}
 	cfg := compaction.DefaultCompactionConfig()
 	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 8192, HardCeilingPct: 73})
 	svc.Compactor = compaction.NewSimpleCompactor(cfg, nil)
 	req := modelcall.CompletionRequest{
 		Messages: append([]api.Message{{ID: "standing", Role: api.MessageRoleSystem, Content: strings.Repeat("standing ", 100)}}, rows...),
-		Tools:    []tools.ToolMeta{recallToolMeta(t)},
+		Tools:    []tools.ToolMeta{commandToolMeta(t)},
 	}
-	fitted, err := svc.FitRequest(t.Context(), &api.Session{ID: "s"}, rows, req, nil, nil)
+	fitted, err := svc.FitRequest(recordsReachCtx(t), &api.Session{ID: "s"}, rows, req, nil, nil)
 	testutil.FailErr(t, "fit settled source", err)
 	if modelcall.EstimateRequestInput(fitted) >= 6000 || !strings.Contains(fitted.Messages[len(fitted.Messages)-1].Content, `"exit_code":1`) {
 		t.Fatalf("settled source still blocks continuation: %+v", fitted)

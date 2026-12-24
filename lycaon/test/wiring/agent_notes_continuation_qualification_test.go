@@ -776,8 +776,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	pendingCompactor := compaction.NewSimpleCompactor(qualCompactCfg, pendingSummarizer)
 	pendingRecallCtx := toolreach.WithRequest(ownerCtx, promptstest.StockToolReach(t, recall.ToolName))
 	_, pendingReport, err := pendingCompactor.Compact(pendingRecallCtx, compaction.SessionInfo{
-		ID:              sess.ID + "-pending-check",
-		RecallAvailable: true,
+		ID: sess.ID + "-pending-check",
 	}, compaction.ContextMessagesFromAPI(canonicalAfterT1), qualCompactCfg.TargetTokens)
 	testutil.FailErr(t, "compact with pending array", err)
 	if !pendingReport.SessionCompacted || pendingReport.Continuation == nil {

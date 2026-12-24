@@ -627,6 +627,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	}
 	surface, err := r.Executor.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{
 		ProfileID: tc.ProfileID(), SurfaceID: tc.Turn.TurnSurfaceID, ProjectID: tc.Identity.ProjectID, ProjectDir: tc.ActiveRootPath(),
+		RecordsDatabase: tc.Host.Databases.RecordsOperand(),
 	}, active)
 	if err != nil {
 		return nil, nil, nil, err

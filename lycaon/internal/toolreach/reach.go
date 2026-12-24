@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
@@ -67,6 +69,7 @@ type Request struct {
 	recordRelations     RecordRelations
 	databaseCommands    DatabaseCommands
 	redirectPublication bool
+	recordsDatabase     string
 	schemas             map[string]map[string]any
 	known               bool
 }
@@ -93,6 +96,16 @@ func Freeze(offered []string, plan toolsurface.Plan) Request {
 // Offered freezes a request that defers nothing.
 func Offered(names []string) Request { return Freeze(names, toolsurface.Plan{}) }
 
+// Offering returns r for a request that carries exactly these tools, keeping
+// what r knows of its deferred tools and programs.
+func (r Request) Offering(names []string, schemas map[string]map[string]any) Request {
+	merged := make(map[string]map[string]any, len(r.schemas)+len(schemas))
+	maps.Copy(merged, r.schemas)
+	maps.Copy(merged, schemas)
+	r.offered, r.schemas, r.known = slices.Clone(names), merged, true
+	return r
+}
+
 // WithPrograms attaches a frozen program predicate to the request.
 func (r Request) WithPrograms(programs Programs) Request {
 	r.programs = programs
@@ -107,6 +120,7 @@ func (r Request) WithProgramTable(table *ProgramTable) Request {
 		r.recordRelations = nil
 		r.databaseCommands = nil
 		r.redirectPublication = false
+		r.recordsDatabase = ""
 		return r
 	}
 	r.programs = table.Program
@@ -114,6 +128,7 @@ func (r Request) WithProgramTable(table *ProgramTable) Request {
 	r.recordRelations = table.RecordRelations()
 	r.databaseCommands = table.databaseCommands
 	r.redirectPublication = table.RedirectPublication()
+	r.recordsDatabase = table.recordsDatabase
 	return r
 }
 
@@ -273,6 +288,24 @@ func ProgramCallWithOperands(words []string, operands []int) (Call, bool) {
 	}
 	call.Args = map[string]any{ProgramTool: strings.Join(quoted, " ")}
 	return call, true
+}
+
+// RecordsDatabase is the command word under which this request can query the
+// relation now, or empty when it cannot.
+func (r Request) RecordsDatabase(relation recordrelations.Name) string {
+	if r.Status(ProgramTool) != Callable || !r.RecordRelation(string(relation), "", nil) {
+		return ""
+	}
+	return r.recordsDatabase
+}
+
+// RecordCall runs one statement on the session records, addressed as this turn
+// addresses them. It reports false when the turn has no such database.
+func (r Request) RecordCall(statement string) (Call, bool) {
+	if statement == "" || r.recordsDatabase == "" {
+		return Call{}, false
+	}
+	return ProgramCallWithOperands([]string{"sqlite3", "-readonly", r.recordsDatabase, statement}, []int{2})
 }
 
 var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./:=@%+,-]+$`)
@@ -452,6 +485,10 @@ func matchFolderVar(abs string, folders map[string]string) (name, suffix string,
 func quoteWord(word string) string {
 	if plainWord.MatchString(word) && !strings.HasPrefix(word, "@") {
 		return word
+	}
+	// A quoted value inside the word stays readable between double quotes.
+	if strings.Contains(word, "'") && !strings.ContainsAny(word, "\\\"$`") && !strings.HasPrefix(word, "@") {
+		return `"` + word + `"`
 	}
 	return singleQuoteWord(word)
 }

@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -251,13 +250,13 @@ func TestRecordCreditRejectsInferredIdentityAggregatesAndTransforms(t *testing.T
 			}
 			found := false
 			for _, u := range res.UncreditedRecordReads {
-				if u.Relation == "messages" && u.Reason == tc.wantReason && u.EvidenceKind == "recall" && u.DirectQuery != "" {
+				if u.Relation == "messages" && u.Reason == tc.wantReason && u.EvidenceKind == "recall" {
 					found = true
 					break
 				}
 			}
 			if !found {
-				t.Fatalf("uncredited=%+v want messages/recall/%s with DirectQuery", res.UncreditedRecordReads, tc.wantReason)
+				t.Fatalf("uncredited=%+v want messages/recall/%s", res.UncreditedRecordReads, tc.wantReason)
 			}
 		})
 	}
@@ -434,34 +433,5 @@ func TestRecordCreditHeaderOnlyAndPythonReaderEarnNothing(t *testing.T) {
 	// Leave cursor unread and close: earns nothing and does not panic.
 	if err := cursor.Close(); err != nil {
 		t.Fatalf("close unread cursor: %v", err)
-	}
-}
-
-func TestDirectRecordQueryTargetsActualDatabaseOrOmits(t *testing.T) {
-	msgRel, ok := recordrelations.Lookup("messages")
-	if !ok {
-		t.Fatal("messages relation missing from catalog")
-	}
-	if q := DirectRecordQuery(msgRel); !strings.Contains(q, `"$db/records.db"`) {
-		t.Fatalf("DirectRecordQuery(messages) = %q, want $db/records.db", q)
-	}
-	if q := DirectRecordQueryForDatabase(msgRel, recordrelations.RootDatabase, "$db/root.db"); q != "" {
-		t.Fatalf("RecordsDatabase relation must not target RootDatabase, got %q", q)
-	}
-
-	rootRel := recordrelations.Relation{
-		Name:     "root_evidence",
-		Database: recordrelations.RootDatabase,
-		Kind:     recordrelations.RootKind,
-		Evidence: recordrelations.Evidence{Kind: "provenance", Identity: []string{"id"}, Content: []string{"body"}},
-	}
-	if q := DirectRecordQuery(rootRel); q != "" {
-		t.Fatalf("RootDatabase relation must not default to records.db, got %q", q)
-	}
-	if q := DirectRecordQueryForDatabase(rootRel, recordrelations.RecordsDatabase, "$db/records.db"); q != "" {
-		t.Fatalf("RootDatabase relation must not target RecordsDatabase, got %q", q)
-	}
-	if q := DirectRecordQueryForDatabase(rootRel, recordrelations.RootDatabase, "$db/alpha.db"); !strings.Contains(q, `"$db/alpha.db"`) {
-		t.Fatalf("DirectRecordQueryForDatabase(rootRel, RootDatabase, $db/alpha.db) = %q, want $db/alpha.db", q)
 	}
 }

@@ -162,7 +162,7 @@ func commitRecordDelivery(ctx context.Context, recorder *invocation.SQLRecorder,
 		return
 	}
 	rel, ok := recordrelations.Lookup(relName)
-	if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
+	if !ok || !rel.Evidence.Carried() {
 		return
 	}
 	if credited[first.Source.SourceID] {
@@ -484,7 +484,7 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 			EvidenceKind: pin.EvidenceKind,
 			Reason:       reason,
 			RecordID:     pin.RecordID,
-			DirectQuery:  pin.DirectQuery,
+			Database:     pin.Database,
 			RootID:       pin.RootID,
 		}
 		run.tc.Effects.Out.AddUncreditedRecordRead(read)
@@ -493,7 +493,7 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 			EvidenceKind: read.EvidenceKind,
 			Reason:       read.Reason,
 			RecordID:     read.RecordID,
-			DirectQuery:  read.DirectQuery,
+			Database:     read.Database,
 			RootID:       read.RootID,
 			ProgramID:    programID,
 			Turn:         turn,
@@ -508,7 +508,7 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 			EvidenceKind: u.EvidenceKind,
 			Reason:       u.Reason,
 			RecordID:     u.RecordID,
-			DirectQuery:  u.DirectQuery,
+			Database:     u.Database,
 			RootID:       u.RootID,
 			ProgramID:    programID,
 			Turn:         turn,
@@ -523,7 +523,7 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 			continue
 		}
 		rel, ok := recordrelations.Lookup(relName)
-		if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
+		if !ok || !rel.Evidence.Carried() {
 			continue
 		}
 		seenUncredited[m.Source.SourceID] = true
@@ -539,7 +539,7 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 			EvidenceKind: read.EvidenceKind,
 			Reason:       read.Reason,
 			RecordID:     read.RecordID,
-			DirectQuery:  read.DirectQuery,
+			Database:     read.Database,
 			RootID:       read.RootID,
 			ProgramID:    programID,
 			Turn:         turn,

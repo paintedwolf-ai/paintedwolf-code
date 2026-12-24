@@ -10,6 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolvocab"
@@ -122,10 +124,6 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 	t.Run("continuation_record_names_recall_only_when_offered", func(t *testing.T) {
 		t.Parallel()
 		gr := prompts.NewGuidanceRenderer(s.Engine())
-		recallMeta, ok := s.Schemas.ToolMeta("recall")
-		if !ok {
-			t.Fatal("no recall schema")
-		}
 		occ := map[string]any{
 			"level": "references", "omitted_through_ord": 8, "through_ord": 10,
 			"compacted_sources": []map[string]any{{"tool": "command", "handles": []string{"read#1"}, "message_id": "m-1"}},
@@ -134,15 +132,15 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 			reach toolreach.Request
 			want  bool
 		}{
-			{toolreach.Offered([]string{"recall"}).WithSchemas(map[string]map[string]any{"recall": recallMeta.ArgsSchema}), true},
+			{promptstest.RecordsReach(t, recordrelations.Reach{}, "command"), true},
 			{toolreach.Offered(nil), false},
 		} {
 			out, err := gr.RenderWithReach(t.Context(), tc.reach, "compaction/continuation-record", occ)
 			if err != nil {
 				t.Fatalf("RenderWithReach: %v", err)
 			}
-			if got := slices.Contains(toolvocab.ToolsIn(s.Names, out), "recall"); got != tc.want {
-				t.Errorf("recall named=%t, offered=%t", got, tc.want)
+			if got := strings.Contains(out, "sqlite3 -readonly"); got != tc.want {
+				t.Errorf("records query named=%t, readable=%t", got, tc.want)
 			}
 		}
 	})

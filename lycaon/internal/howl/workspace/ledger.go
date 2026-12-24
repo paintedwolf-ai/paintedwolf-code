@@ -47,10 +47,14 @@ type mapping struct {
 	namespace string
 }
 
+// DefaultNamespace is the shell variable of the databases, unless a folder
+// already uses it.
+const DefaultNamespace = "db"
+
 func (inv Inventory) AvailableNamespace() string {
-	name := "db"
+	name := DefaultNamespace
 	for i := 2; inv.occupied(name); i++ {
-		name = fmt.Sprintf("db_%d", i)
+		name = fmt.Sprintf("%s_%d", DefaultNamespace, i)
 	}
 	return name
 }

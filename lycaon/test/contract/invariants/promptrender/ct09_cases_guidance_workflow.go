@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -533,11 +532,11 @@ func skillProcedureCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 // beyond it. Handles are ones the recipient mints.
 func citationGroundingCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := coordinatorRepsBy(e.cReps, func(cr coordRep) bool { return cr.auth.Reader.Mints()["read"] },
-		func(cr coordRep) string { return offers(cr.auth, "recall") })
+		func(cr coordRep) string { return offers(cr.auth, "command") })
 	sizes := []int{1, 0, guidance.MaxOffenderDisplay + 2}
 	sizeLabels := []string{"one", "none", "over-cap"}
 	knobs := []casegen.Knob{
-		repKnob([]string{"can_recall", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
+		repKnob([]string{"session_records", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("handles", []string{"observed_handles_sample", "observed_handles_omitted"}, sizeLabels),
 		indexKnob("paths", []string{"observed_paths_sample", "observed_paths_omitted"}, sizeLabels),
 		indexKnob("urls", []string{"observed_urls_sample", "observed_urls_omitted"}, sizeLabels),
@@ -565,8 +564,6 @@ func citationGroundingCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCa
 				report := guidance.FormatOffenderReport(list(sizes[knobValue[int](knobs, set, part.knob)], part.item))
 				data[part.key+"_count"], data[part.key+"_sample"], data[part.key+"_omitted"] = report.Count, report.Sample, report.Omitted
 			}
-			// The closeout retry sets it from the request's recall reach.
-			data["can_recall"] = cr.auth.Reach.Status("recall") == toolreach.Callable
 			if err := prompts.MergeCoordinatorKickVarsForTools(data, cr.auth.Reader); err != nil {
 				return guidanceRender{}, err
 			}

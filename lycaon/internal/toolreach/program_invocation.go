@@ -16,6 +16,7 @@ type ProgramTable struct {
 	recordRelations     RecordRelations
 	databaseCommands    DatabaseCommands
 	redirectPublication bool
+	recordsDatabase     string
 }
 
 // NewProgramTable builds a frozen program and effect-mode table from admitted maps.
@@ -46,6 +47,17 @@ func (t *ProgramTable) WithRedirectPublication(allowed bool) *ProgramTable {
 // write owner is admitted in the table.
 func (t *ProgramTable) RedirectPublication() bool {
 	return t != nil && t.redirectPublication
+}
+
+// WithRecordsDatabase returns a copy of t whose turn addresses the session
+// records by this quoted command word.
+func (t *ProgramTable) WithRecordsDatabase(operand string) *ProgramTable {
+	if t == nil {
+		return nil
+	}
+	cp := *t
+	cp.recordsDatabase = operand
+	return &cp
 }
 
 // WithRecordRelations returns a copy of t with per-relation record read

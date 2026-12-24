@@ -96,7 +96,7 @@ func currentUserTurn(sess *api.Session, history []api.Message) int {
 }
 
 // attachUncreditedCitationFacts scopes an uncredited record read reason and
-// authorized direct query onto rejection hint data when an unambiguous
+// the statement that reads the cited record onto rejection hint data when an unambiguous
 // association exists.
 func attachUncreditedCitationFacts(sessionID string, currentTurn int, offenders []string, reach toolreach.Request, visibleRoots map[string]bool, data map[string]any) map[string]any {
 	resolved, ok := evidence.ResolveUncreditedCitation(sessionID, currentTurn, offenders, func(relation, rootID string) bool {
@@ -108,10 +108,7 @@ func attachUncreditedCitationFacts(sessionID string, currentTurn int, offenders 
 	if data == nil {
 		data = map[string]any{}
 	}
-	data["citation_uncredited_reason"] = resolved.Reason
-	if resolved.DirectQuery != "" {
-		data["citation_uncredited_query"] = resolved.DirectQuery
-	}
+	maps.Copy(data, resolved.Facts())
 	return data
 }
 

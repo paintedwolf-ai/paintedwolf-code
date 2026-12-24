@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/requestframe"
@@ -19,11 +20,19 @@ import (
 // and parser.
 const omissionSignalPrefix = "history-omission:"
 
-func effectiveRecallAvailable(ctx context.Context, recallAvailable func(context.Context, *api.Session) bool, sess *api.Session) bool {
+// turnReach is what the reader of this text can call. History loaded outside a
+// request has no reader yet; fitting renders its notices again for one.
+func turnReach(ctx context.Context) toolreach.Request {
 	if req := toolreach.FromContext(ctx); req.Known() {
-		return req.Status("recall") == toolreach.Callable
+		return req
 	}
-	return recallAvailable != nil && recallAvailable(ctx, sess)
+	return toolreach.Offered(nil)
+}
+
+// recordsReadable reports whether the reader can query what this session said
+// and saw, so a body left out of the request can still be read.
+func recordsReadable(ctx context.Context) bool {
+	return turnReach(ctx).RecordsDatabase(recordrelations.Messages) != ""
 }
 
 func formatOmissionSignal(from, through int64) string {
@@ -48,16 +57,6 @@ func parseOmissionSignal(signalID string) (int64, int64, bool) {
 		return 0, 0, false
 	}
 	return from, through, true
-}
-
-func recallReach(ctx context.Context, recallAvailable bool) toolreach.Request {
-	if !recallAvailable {
-		return toolreach.Offered(nil)
-	}
-	if req := toolreach.FromContext(ctx); req.Known() {
-		return req
-	}
-	return toolreach.Offered(nil)
 }
 
 func historyCoverageNoticeIDForInterval(iv modelcall.HistoryOmissionInterval, isLast bool) string {
@@ -96,26 +95,22 @@ func omittedIntervalsInRange(covered, oldest int64, retained []api.Message) []mo
 	return intervals
 }
 
-// tailOmissionNotices renders one coverage notice per disjoint omitted ordinal
+// omissionNoticesInRange renders one coverage notice per disjoint omitted ordinal
 // interval strictly inside (covered, oldest), excluding every retained row.
 // When multiple disjoint gaps exist, earlier notices carry distinct bounded
 // IDs so provenance SourceIDs never collide.
-func tailOmissionNotices(ctx context.Context, recallAvailable func(context.Context, *api.Session) bool, sess *api.Session, covered, oldest int64, retained []api.Message) ([]api.Message, error) {
-	return omissionNoticesForRecallInRange(ctx, recallAvailable != nil && recallAvailable(ctx, sess), covered, oldest, retained)
+func omissionNoticesInRange(ctx context.Context, covered, oldest int64, retained []api.Message) ([]api.Message, error) {
+	return renderOmissionNoticesForIntervals(ctx, omittedIntervalsInRange(covered, oldest, retained), false)
 }
 
-func omissionNoticesForRecallInRange(ctx context.Context, recall bool, covered, oldest int64, retained []api.Message) ([]api.Message, error) {
-	return renderOmissionNoticesForIntervals(ctx, recall, omittedIntervalsInRange(covered, oldest, retained), false)
-}
-
-func renderOmissionNoticesForIntervals(ctx context.Context, recall bool, intervals []modelcall.HistoryOmissionInterval, reserveBareID bool) ([]api.Message, error) {
+func renderOmissionNoticesForIntervals(ctx context.Context, intervals []modelcall.HistoryOmissionInterval, reserveBareID bool) ([]api.Message, error) {
 	if len(intervals) == 0 {
 		return nil, nil
 	}
 	out := make([]api.Message, 0, len(intervals))
 	for i, iv := range intervals {
 		id := historyCoverageNoticeIDForInterval(iv, !reserveBareID && i == len(intervals)-1)
-		notice, err := omissionNoticeForRecall(ctx, recall, id, iv.From, iv.Through)
+		notice, err := omissionNotice(ctx, id, iv.From, iv.Through)
 		if err != nil {
 			return nil, err
 		}
@@ -187,7 +182,7 @@ func mergeOmissionIntervals(raw []modelcall.HistoryOmissionInterval) []modelcall
 // re-rendered (preserving any ContentSourceAuthorityNotice prefix once on the
 // first rendered notice); unparseable notices are kept verbatim so request
 // fitting can recover coordinates or fall back safely.
-func postViewOmissionNotices(ctx context.Context, recall bool, notices []api.Message, covered int64, combined []api.Message) ([]api.Message, error) {
+func postViewOmissionNotices(ctx context.Context, notices []api.Message, covered int64, combined []api.Message) ([]api.Message, error) {
 	var (
 		raw              []modelcall.HistoryOmissionInterval
 		unparseable      []api.Message
@@ -212,7 +207,7 @@ func postViewOmissionNotices(ctx context.Context, recall bool, notices []api.Mes
 		}
 		raw = append(raw, omittedIntervalsInRange(from-1, through+1, combined)...)
 	}
-	rendered, err := renderOmissionNoticesForIntervals(ctx, recall, mergeOmissionIntervals(raw), len(unparseable) > 0)
+	rendered, err := renderOmissionNoticesForIntervals(ctx, mergeOmissionIntervals(raw), len(unparseable) > 0)
 	if err != nil {
 		return nil, err
 	}
@@ -244,8 +239,8 @@ func insertHistoryCoverageNotices(history []api.Message, notices []api.Message, 
 	return out
 }
 
-func omissionNoticeForRecall(ctx context.Context, recall bool, id string, from, through int64) (*api.Message, error) {
-	text, err := guidance.RenderGuidanceWithReach(ctx, recallReach(ctx, recall), guidance.CompactionContinuationRecordRef, map[string]any{
+func omissionNotice(ctx context.Context, id string, from, through int64) (*api.Message, error) {
+	text, err := guidance.RenderGuidanceWithReach(ctx, turnReach(ctx), guidance.CompactionContinuationRecordRef, map[string]any{
 		"level": messageview.ContinuationLevelReferences, "through_ord": through, "omitted_from_ord": from, "omitted_through_ord": through,
 	})
 	if err != nil {
@@ -258,12 +253,12 @@ func omissionNoticeForRecall(ctx context.Context, recall bool, id string, from, 
 	}, nil
 }
 
-func omissionFallbackNoticeForRecall(ctx context.Context, recall bool, id string, coveredThroughOrd int64) (*api.Message, error) {
+func omissionFallbackNotice(ctx context.Context, id string, coveredThroughOrd int64) (*api.Message, error) {
 	vars := map[string]any{"level": messageview.ContinuationLevelReferences}
 	if coveredThroughOrd > 0 {
 		vars["through_ord"] = coveredThroughOrd
 	}
-	text, err := guidance.RenderGuidanceWithReach(ctx, recallReach(ctx, recall), guidance.CompactionContinuationRecordRef, vars)
+	text, err := guidance.RenderGuidanceWithReach(ctx, turnReach(ctx), guidance.CompactionContinuationRecordRef, vars)
 	if err != nil {
 		return nil, err
 	}

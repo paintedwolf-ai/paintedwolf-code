@@ -6,13 +6,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
-// Grounding repair names recall only when the request offered it; producer
-// data claiming otherwise cannot change that.
-func TestGroundingRejectionsNameRecallOnlyWhenOffered(t *testing.T) {
+// Grounding repair names a record query only when the request can run it.
+func TestGroundingRejectionsReadRecordsOnlyWhenReadable(t *testing.T) {
 	bp := stockBlockPlane(t)
 	for _, tc := range []struct {
 		code     policycode.Code
@@ -24,30 +25,28 @@ func TestGroundingRejectionsNameRecallOnlyWhenOffered(t *testing.T) {
 		{policycode.SubmitVerdictCitationsRequired, "submit_verdict", "Cite only handles shown", nil},
 		{policycode.FindingUngrounded, "record_finding", "acquire missing evidence through an available tool", map[string]any{"offenders_sample": "grep#9"}},
 	} {
-		for _, offered := range [][]string{{"read", "recall"}, {"read"}, nil} {
-			callable := len(offered) == 2
-			t.Run(tc.code.String()+"/"+strings.Join(offered, ","), func(t *testing.T) {
+		for name, reach := range map[string]*toolreach.Request{
+			"readable":   new(promptstest.RecordsReach(t, recordrelations.Reach{}, "command")),
+			"withheld":   new(promptstest.RecordsReach(t, recordrelations.Reach{DeniedKinds: recordrelations.AllKinds()}, "command")),
+			"no command": new(promptstest.StockToolReach(t, "read")),
+			"no request": nil,
+		} {
+			readable := name == "readable"
+			t.Run(tc.code.String()+"/"+name, func(t *testing.T) {
 				ctx := t.Context()
-				if offered != nil {
-					ctx = toolreach.WithRequest(ctx, toolreach.Offered(offered))
+				if reach != nil {
+					ctx = toolreach.WithRequest(ctx, *reach)
 				}
-				data := map[string]any{"can_recall": !callable}
-				for k, v := range tc.data {
-					data[k] = v
-				}
-				err := bp.RejectObservation(ctx, tc.tool, "coordinator", nil, &toolrejection.ToolReject{Code: tc.code, Data: data})
+				err := bp.RejectObservation(ctx, tc.tool, "coordinator", nil, &toolrejection.ToolReject{Code: tc.code, Data: tc.data})
 				refusal, ok := guidance.RefusalFromError(err)
 				if !ok || refusal.Copy == nil {
 					t.Fatalf("missing evaluated refusal: %v", err)
 				}
 				fix := refusal.Copy["fix"]
-				if callable && !strings.Contains(fix, `recall(query="`) {
-					t.Fatalf("offered recall missing from repair: %q", fix)
+				if strings.Contains(fix, "sqlite3") != readable {
+					t.Fatalf("record query offered = %t, want %t: %q", !readable, readable, fix)
 				}
-				if !callable && strings.Contains(fix, "recall") {
-					t.Fatalf("repair names recall without offering it: %q", fix)
-				}
-				if !callable && !strings.Contains(fix, tc.fallback) {
+				if !readable && !strings.Contains(fix, tc.fallback) {
 					t.Fatalf("fallback %q missing: %q", tc.fallback, fix)
 				}
 			})

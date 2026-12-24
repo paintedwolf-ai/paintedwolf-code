@@ -42,16 +42,18 @@ func recordEmittedPin(out *tools.ToolInvocationOut, pin toolcontract.SourcePin, 
 		return
 	}
 	rel, ok := recordrelations.Lookup(relName)
-	if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
+	if !ok || !rel.Evidence.Carried() {
 		return
 	}
-	directQuery := shell.DirectRecordQueryForDatabase(rel, dbKind, dbOperand)
+	if rel.Database != dbKind {
+		dbOperand = ""
+	}
 	out.AddEmittedRecordPin(tools.EmittedRecordPin{
 		SourceID:     pin.SourceID,
 		Relation:     relName,
 		EvidenceKind: string(rel.Evidence.Kind),
 		RecordID:     id,
-		DirectQuery:  directQuery,
+		Database:     dbOperand,
 		RootID:       rootID,
 		Sink:         sink,
 		Pipe:         pipe,
@@ -64,7 +66,6 @@ func recordDatabaseUncreditedReads(out *tools.ToolInvocationOut, reads []shell.U
 			Relation:     u.Relation,
 			EvidenceKind: u.EvidenceKind,
 			Reason:       u.Reason,
-			DirectQuery:  u.DirectQuery,
 			RootID:       rootID,
 		})
 	}

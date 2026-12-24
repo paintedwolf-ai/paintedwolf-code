@@ -746,6 +746,15 @@ host_facts:
  - name: paintedwolf.citation_uncredited_reason
    type: string
    diagnostic: true
+ - name: paintedwolf.citation_uncredited_relation
+   type: string
+   diagnostic: true
+ - name: paintedwolf.citation_uncredited_columns
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.citation_uncredited_database
+   type: string
+   diagnostic: true
  - name: paintedwolf.citation_uncredited_query
    type: string
    diagnostic: true
@@ -1780,8 +1789,6 @@ host_facts:
  - name: paintedwolf.can_find
    type: bool
  - name: paintedwolf.can_grep
-   type: bool
- - name: paintedwolf.can_recall
    type: bool
  - name: paintedwolf.entries
    type: string
