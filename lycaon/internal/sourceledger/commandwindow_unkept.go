@@ -39,24 +39,42 @@ func (s *Commands) SetLateObservation(fn func(context.Context, LateObservation))
 	s.lateObservation = fn
 }
 
-func (s *Commands) readUnkeptContent(ctx context.Context, w *openCommandWindow) (UnkeptContent, error) {
-	rows, err := s.queries.ListSourceCommandWindowUnkeptContent(ctx, sql.NullString{String: w.id, Valid: true})
+// windowFolders names what a window recorded by host path.
+type windowFolders struct {
+	attached map[string]string
+	outside  string
+}
+
+func newWindowFolders(outsideID string, roots []projectroot.RootRef) windowFolders {
+	out := windowFolders{attached: make(map[string]string, len(roots)), outside: outsideID}
+	for _, root := range roots {
+		out.attached[root.ID] = root.Path
+	}
+	return out
+}
+
+// path is empty for a root that is no longer attached.
+func (f windowFolders) path(rootID, rel string) string {
+	if folder, ok := f.attached[rootID]; ok {
+		return filepath.Join(folder, filepath.FromSlash(rel))
+	}
+	if rootID == f.outside {
+		return projectroot.OutsideAbs(rel)
+	}
+	return ""
+}
+
+func (s *Commands) readUnkeptContent(ctx context.Context, windowID string, folders windowFolders) (UnkeptContent, error) {
+	rows, err := s.queries.ListSourceCommandWindowUnkeptContent(ctx, sql.NullString{String: windowID, Valid: true})
 	if err != nil {
 		return UnkeptContent{}, err
 	}
-	folders := make(map[string]string, len(w.roots))
-	for _, root := range w.roots {
-		folders[root.ID] = root.Path
-	}
 	var out UnkeptContent
 	for _, row := range rows {
-		if len(out.Paths) == maxUnkeptPaths {
+		path := folders.path(row.RootID, row.Path)
+		if path == "" || len(out.Paths) == maxUnkeptPaths {
 			out.Omitted++
 			continue
-		}
-		path := projectroot.OutsideAbs(row.Path)
-		if folder, attached := folders[row.RootID]; attached {
-			path = filepath.Join(folder, filepath.FromSlash(row.Path))
 		}
 		out.Paths = append(out.Paths, path)
 	}
@@ -65,7 +83,7 @@ func (s *Commands) readUnkeptContent(ctx context.Context, w *openCommandWindow) 
 
 // settleUnkeptContent decides what the window's receipt says about lost content.
 func (s *Commands) settleUnkeptContent(ctx context.Context, w *openCommandWindow) {
-	unkept, err := s.readUnkeptContent(ctx, w)
+	unkept, err := s.readUnkeptContent(ctx, w.id, newWindowFolders(w.outside.rootID, rootRefsOf(w.roots)))
 	if err != nil {
 		slog.WarnContext(ctx, "command window unkept content", "window_id", w.id, "err", err)
 	}
@@ -86,16 +104,23 @@ func (s *Commands) reportLate(ctx context.Context, o *OpenCommandWindow) {
 	if !due || report == nil {
 		return
 	}
-	late := LateObservation{SessionID: w.sessionID, ToolCallID: w.toolCallID, CommandLine: w.commandLine, Unkept: o.UnkeptContent()}
-	for _, folder := range o.Coverage() {
-		if folder.State != api.SourceWindowCoverageComplete {
-			late.Uncompared = append(late.Uncompared, folder.Folder)
-		}
-	}
-	late.UnkeptUnread = !w.unkeptKnown()
-	if len(late.Uncompared) > 0 || len(late.Unkept.Paths) > 0 || late.UnkeptUnread {
+	late := LateObservation{SessionID: w.sessionID, ToolCallID: w.toolCallID, CommandLine: w.commandLine, Unkept: o.UnkeptContent(), UnkeptUnread: !w.unkeptKnown()}
+	late.addUncompared(o.Coverage())
+	if late.hasFinding() {
 		report(context.WithoutCancel(ctx), late)
 	}
+}
+
+func (l *LateObservation) addUncompared(coverage []FolderCoverage) {
+	for _, folder := range coverage {
+		if folder.State != api.SourceWindowCoverageComplete && folder.Folder != "" {
+			l.Uncompared = append(l.Uncompared, folder.Folder)
+		}
+	}
+}
+
+func (l *LateObservation) hasFinding() bool {
+	return len(l.Uncompared) > 0 || len(l.Unkept.Paths) > 0 || l.UnkeptUnread
 }
 
 func (w *openCommandWindow) unkeptKnown() bool {

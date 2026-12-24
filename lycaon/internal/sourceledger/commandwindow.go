@@ -578,14 +578,26 @@ func (s *Commands) RecoverInterruptedWindows(ctx context.Context) error {
 	}
 	s.recordMu.Lock()
 	defer s.recordMu.Unlock()
+	tx, err := s.sqlDB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.queries.WithTx(tx)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if err := s.queries.InterruptRunningSourceCommandWindows(ctx, now); err != nil {
+	if err := q.InterruptRunningSourceCommandWindows(ctx, now); err != nil {
 		return err
 	}
-	if _, err := s.queries.DeleteSettledSourceCommandWindowObjects(ctx); err != nil {
+	if _, err := q.DeleteSettledSourceCommandWindowObjects(ctx); err != nil {
 		return err
 	}
-	if _, err := s.queries.DeleteUnreferencedEndedSourceCommandWindows(ctx); err != nil {
+	if _, err := q.DeleteUnreferencedEndedSourceCommandWindows(ctx); err != nil {
+		return err
+	}
+	if err := q.CoverInterruptedSourceCommandWindows(ctx, now); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
 		return err
 	}
 	s.windowsRecovered = true

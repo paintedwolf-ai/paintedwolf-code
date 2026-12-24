@@ -902,11 +902,54 @@ WHERE state != 'running'
     SELECT 1 FROM messages m,
       json_each(m.tool_result_json, '$.card_facts') fact,
       json_each(fact.value, '$.source_windows') ref
-    WHERE source_command_windows.state = 'ended' AND m.session_id = source_command_windows.session_id
+    WHERE m.session_id = source_command_windows.session_id
       AND m.tool_result_call_id != '' AND m.tool_result_call_id = source_command_windows.tool_call_id
       AND json_extract(fact.value, '$.kind') = 'source_observation'
       AND ref.value = source_command_windows.id
   );
+
+-- The comparison of an interrupted window never ended, so none of the project's
+-- folders was compared.
+-- name: CoverInterruptedSourceCommandWindows :exec
+INSERT INTO source_command_window_coverage (window_id, root_id, path, coverage, reason)
+SELECT w.id, r.id, '', 'not_observed', 'canceled'
+FROM source_command_windows w
+JOIN project_roots r ON r.project_id = w.project_id AND r.kind != 'outside'
+WHERE w.state = 'interrupted' AND w.ended_ts = sqlc.arg(ended_ts)
+ON CONFLICT(window_id, root_id, path) DO NOTHING;
+
+-- Finished windows whose command's result was published before they ended, in
+-- chats where no later turn was answered: a turn opens with what was queued.
+-- name: ListUnheardSourceCommandWindows :many
+SELECT w.id, w.project_id, w.session_id, w.tool_call_id, w.command_line
+FROM source_command_windows w
+WHERE w.state != 'running' AND w.tool_call_id != ''
+  AND EXISTS (
+    SELECT 1 FROM messages m,
+      json_each(m.tool_result_json, '$.card_facts') fact,
+      json_each(fact.value, '$.source_windows') ref
+    WHERE m.session_id = w.session_id AND m.tool_result_call_id != '' AND m.tool_result_call_id = w.tool_call_id
+      AND json_extract(fact.value, '$.kind') = 'source_observation'
+      AND ref.value = w.id
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM messages
+    WHERE session_id = w.session_id AND
+      -- codegen:UserIntentMessage:start
+      role IN ('user') AND visibility NOT IN ('internal') AND kind NOT IN ('workflow_boundary', 'user_continuation') AND compaction_checkpoint = 0
+      -- codegen:UserIntentMessage:end
+      AND julianday(ts) > julianday(w.ended_ts)
+      AND EXISTS (
+        SELECT 1 FROM messages answer
+        WHERE answer.session_id = w.session_id AND answer.role = 'assistant' AND answer.ord > messages.ord
+      )
+  )
+ORDER BY w.project_id, w.ordinal;
+
+-- name: SessionHasHostSignal :one
+SELECT EXISTS (
+    SELECT 1 FROM messages WHERE session_id = sqlc.arg(session_id) AND host_signal_id = sqlc.arg(host_signal_id)
+) AS found;
 
 -- name: UpsertSourceCommandWindowCoverage :exec
 INSERT INTO source_command_window_coverage (
