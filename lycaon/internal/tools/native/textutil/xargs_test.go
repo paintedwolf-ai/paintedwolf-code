@@ -82,7 +82,7 @@ func TestXargsRefusals(t *testing.T) {
 	for _, c := range []struct{ source, stdin, code string }{
 		{"xargs -n 0 echo", "a", "COMMAND_OPERAND_INVALID"},
 		{"xargs -n x echo", "a", "COMMAND_OPERAND_INVALID"},
-		{"xargs -n 1 -I {} echo {}", "a", "COMMAND_OPERAND_INVALID"},
+		{"xargs -n 2 -I {} echo {}", "a", "COMMAND_OPERAND_INVALID"},
 		{"xargs -I '' echo", "a", "COMMAND_OPERAND_INVALID"},
 		{"xargs echo", "'unterminated", "COMMAND_OPERAND_INVALID"},
 		{"xargs echo", "\"split\nline\"", "COMMAND_OPERAND_INVALID"},
