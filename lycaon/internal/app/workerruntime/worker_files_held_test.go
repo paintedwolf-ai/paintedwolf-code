@@ -80,6 +80,10 @@ func (w *keptWorker) start() {
 func (w *keptWorker) startRound() *api.WorkerTask {
 	w.t.Helper()
 	ctx := w.t.Context()
+	if w.steps > 0 { // The next round waits until the coordinator has the last one's outcome.
+		last := fmt.Sprintf("job-%d", w.steps)
+		testutil.FailErr(w.t, "deliver "+last, w.engine.Queue.MarkOutcomeDelivered(ctx, last))
+	}
 	w.steps++
 	id := fmt.Sprintf("job-%d", w.steps)
 	_, err := w.engine.Queue.Enqueue(ctx, api.WorkerTask{

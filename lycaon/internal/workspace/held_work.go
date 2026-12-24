@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	pathpkg "path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -39,11 +40,8 @@ func (m *Manager) keepUnheldWork(ctx context.Context, jobID, root string) error 
 		return nil
 	}
 	if delta.unlisted == nil {
-		held, err := heldByCheckpoint(root, delta.changed)
-		if err != nil {
-			return unresolvedRetention(jobID, jobID, root, err)
-		}
-		if held {
+		checkpointed, ok := loadCheckpointedFiles(root, delta.meta)
+		if len(delta.changed) == 0 || (ok && checkpointed.hold(delta.changed)) {
 			return nil
 		}
 	}
@@ -64,18 +62,22 @@ func refuseUnheldWork(ctx context.Context, root string) error {
 	if !delta.compared {
 		return nil
 	}
-	held, err := heldByCheckpoint(root, delta.changed)
-	if err != nil {
-		return fmt.Errorf("%w: compare the tree with its checkpoint: %w", ErrBranchRetained, err)
+	checkpointed, ok := loadCheckpointedFiles(root, delta.meta)
+	if !ok {
+		if len(delta.changed) == 0 {
+			return nil
+		}
+		return fmt.Errorf("%w: no readable checkpoint holds the changes of the tree", ErrBranchRetained)
 	}
-	if !held {
-		return fmt.Errorf("%w: the tree holds changes its checkpoint does not", ErrBranchRetained)
+	if !checkpointed.hold(delta.changed) || !checkpointed.rebuild(root, delta.meta, delta.changed) {
+		return fmt.Errorf("%w: the tree is not what its checkpoint would rebuild", ErrBranchRetained)
 	}
 	return nil
 }
 
 // treeDelta is what a copied tree holds beyond its base.
 type treeDelta struct {
+	meta   JobMeta
 	viewID string
 	// compared is false for a tree that holds nothing of its own: an absent one, one no worker was given
 	// or whose removal had begun, a mounted view, whose settlement keeps its work, and a tree of an
@@ -102,7 +104,7 @@ func treeDeltaOf(ctx context.Context, root string) (treeDelta, error) {
 	if !meta.SnapshotComplete || meta.PreparationKind == adapter.PreparationMounted || meta.SelectionReason == "" {
 		return treeDelta{}, nil
 	}
-	delta := treeDelta{viewID: strings.TrimSpace(meta.ViewID), compared: true}
+	delta := treeDelta{meta: meta, viewID: strings.TrimSpace(meta.ViewID), compared: true}
 	if delta.viewID == "" {
 		delta.viewID = jobIDForBranch(root)
 	}
@@ -110,56 +112,128 @@ func treeDeltaOf(ctx context.Context, root string) (treeDelta, error) {
 	return delta, ctx.Err()
 }
 
-// heldByCheckpoint reports that the branch's last checkpoint has every changed file as it is now.
-func heldByCheckpoint(root string, changed []recovery.ChangedWorkingFile) (bool, error) {
-	if len(changed) == 0 {
-		return true, nil
+// checkpointedFiles is what a branch's checkpoints hold beyond the base of its tree.
+type checkpointedFiles map[layeredfs.QualifiedPath]checkpoint.ManifestEntry
+
+// loadCheckpointedFiles reads the branch's last checkpoint and, where that lists only what changed since
+// an earlier checkpoint of the branch, that one too. ok is false without a readable checkpoint, which
+// holds nothing.
+func loadCheckpointedFiles(root string, meta JobMeta) (files checkpointedFiles, ok bool) {
+	pending := []string{strings.TrimSpace(meta.LastPublishedCheckpointID)}
+	if pending[0] == "" {
+		return nil, false
 	}
-	storeDir, checkpointID, ok := BranchCheckpoint(root)
-	if !ok {
-		return false, nil
+	files = checkpointedFiles{}
+	seen := map[string]bool{}
+	for _, base := range meta.ParentCheckpointIDs {
+		seen[base] = true
 	}
-	store, err := checkpoint.NewStore(storeDir)
-	if err != nil {
-		return false, err
+	for len(pending) > 0 {
+		id := pending[0]
+		pending = pending[1:]
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		storeDir := branchCheckpointStoreDir(root, meta, id)
+		if storeDir == "" {
+			return nil, false
+		}
+		store, err := checkpoint.NewStore(storeDir)
+		if err != nil {
+			return nil, false
+		}
+		manifest, err := store.LoadManifest(id)
+		if err != nil {
+			return nil, false
+		}
+		for _, entry := range manifest.Entries {
+			if _, newer := files[entry.Path]; !newer {
+				files[entry.Path] = entry
+			}
+		}
+		pending = append(pending, manifest.ParentCheckpoints...)
 	}
-	manifest, err := store.LoadManifest(checkpointID)
-	if err != nil {
-		// A checkpoint that cannot be read holds nothing.
-		return false, nil //nolint:nilerr // The caller then keeps the work itself.
-	}
-	entries := make(map[layeredfs.QualifiedPath]checkpoint.ManifestEntry, len(manifest.Entries))
-	for _, entry := range manifest.Entries {
-		entries[entry.Path] = entry
-	}
-	return !slices.ContainsFunc(changed, func(file recovery.ChangedWorkingFile) bool {
-		entry, ok := entries[file.Path]
-		return !ok || !sameAsEntry(file, entry)
-	}), nil
+	return files, true
 }
 
-func sameAsEntry(file recovery.ChangedWorkingFile, entry checkpoint.ManifestEntry) bool {
-	if file.Source == "" {
-		return entry.Deleted
+// hold reports that every changed file is checkpointed as it is now.
+func (f checkpointedFiles) hold(changed []recovery.ChangedWorkingFile) bool {
+	return !slices.ContainsFunc(changed, func(file recovery.ChangedWorkingFile) bool {
+		entry, ok := f[file.Path]
+		if !ok {
+			return file.Source != "" || !f.deletesAbove(file.Path)
+		}
+		return !sameAsEntry(file.Source, entry)
+	})
+}
+
+// deletesAbove reports that a directory above the path was deleted or replaced as a whole.
+func (f checkpointedFiles) deletesAbove(path layeredfs.QualifiedPath) bool {
+	for dir := pathpkg.Dir(path.Rel); dir != "." && dir != "/"; dir = pathpkg.Dir(dir) {
+		if entry, ok := f[layeredfs.QualifiedPath{RootID: path.RootID, Rel: dir}]; ok && (entry.Deleted || entry.Kind != layeredfs.EntryDirectory) {
+			return true
+		}
 	}
-	if entry.Deleted {
-		return false
-	}
-	info, err := os.Lstat(file.Source)
+	return false
+}
+
+// rebuild reports that no checkpointed file was put back to its base since, which would undo that.
+func (f checkpointedFiles) rebuild(root string, meta JobMeta, changed []recovery.ChangedWorkingFile) bool {
+	layout, err := layoutFromJobMeta(meta)
 	if err != nil {
 		return false
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		target, err := os.Readlink(file.Source)
-		return err == nil && entry.Kind == layeredfs.EntrySymlink && target == entry.Final.LinkTarget
-	}
-	if !info.Mode().IsRegular() {
-		return true
-	}
-	if entry.Kind != layeredfs.EntryRegular || info.Size() != entry.Final.Size || info.Mode().Perm() != entry.Final.Mode.Perm() {
+	dirs, err := branchTargetDirs(root, grantsForSources(layout.Roots))
+	if err != nil {
 		return false
 	}
-	in, err := os.Open(file.Source)
+	listed := make(map[layeredfs.QualifiedPath]bool, len(changed))
+	for _, file := range changed {
+		listed[file.Path] = true
+	}
+	for path, entry := range f {
+		if listed[path] || layeredfs.IsGitMetadataPath(path.Rel) {
+			continue
+		}
+		abs := filepath.Join(dirs[path.RootID], filepath.FromSlash(path.Rel))
+		present, err := entryInBranchTree(dirs[path.RootID], abs)
+		if err != nil {
+			return false
+		}
+		if !present {
+			abs = ""
+		}
+		if !sameAsEntry(abs, entry) {
+			return false
+		}
+	}
+	return true
+}
+
+// sameAsEntry compares a file of the tree, or its absence, with a checkpoint's entry.
+func sameAsEntry(source string, entry checkpoint.ManifestEntry) bool {
+	absent := entry.Deleted || entry.Kind == layeredfs.EntryAbsent
+	if source == "" || absent {
+		return source == "" && absent
+	}
+	info, err := os.Lstat(source)
+	if err != nil {
+		return false
+	}
+	switch {
+	case info.IsDir():
+		return entry.Kind == layeredfs.EntryDirectory
+	case info.Mode()&os.ModeSymlink != 0:
+		target, err := os.Readlink(source)
+		return err == nil && entry.Kind == layeredfs.EntrySymlink && target == entry.Final.LinkTarget
+	case !info.Mode().IsRegular():
+		// A special file has no bytes of its own.
+		return true
+	case entry.Kind != layeredfs.EntryRegular || info.Size() != entry.Final.Size || info.Mode().Perm() != entry.Final.Mode.Perm():
+		return false
+	}
+	in, err := os.Open(source)
 	if err != nil {
 		return false
 	}

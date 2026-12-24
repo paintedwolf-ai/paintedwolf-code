@@ -91,6 +91,9 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, branch StoppedBranch) 
 		}
 		roots = layout.Roots
 	}
+	if m.recovery == nil {
+		return unresolvedRetention(jobID, viewID, root, errNoRecoveryCoordinator)
+	}
 	changed, err := m.changedWorkingFilesOf(ctx, root, branch.BaselinePath, roots)
 	return m.keepTree(ctx, branch, viewID, changed, err)
 }
