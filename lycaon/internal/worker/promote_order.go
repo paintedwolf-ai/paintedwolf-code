@@ -157,8 +157,8 @@ func orderConflictingPath(
 			}
 		}
 	}
-	// With several siblings, others of their combinations were not tried.
-	if undecided || len(landed) > 1 {
+	// Of several siblings, only this one order was tried.
+	if undecided || len(landed) > 0 && len(siblingIDs) > 1 {
 		return undecidedPathOrder(rel)
 	}
 	return PromotePathOrder{Path: rel, Order: api.WorkerPromoteOrderIndependent}
