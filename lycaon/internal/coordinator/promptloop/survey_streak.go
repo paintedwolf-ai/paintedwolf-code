@@ -75,8 +75,7 @@ func parseStatusCursor(res *api.ToolResult) statusCursorInfo {
 	return info
 }
 
-// Rejected and errored calls do not affect the survey streak. A command counts by
-// what it did, since its contract covers every program it could run.
+// Rejected and errored calls do not affect the survey streak.
 func judgeBatch(reg tools.ToolRegistry, history []api.Message, assistantMessageID string) (batchSurvey, []string, statusCursorInfo) {
 	assistantMessageID = strings.TrimSpace(assistantMessageID)
 	if assistantMessageID == "" {
@@ -102,10 +101,6 @@ func judgeBatch(reg tools.ToolRegistry, history []api.Message, assistantMessageI
 			return batchActed, nil, statusCursorInfo{}
 		case contract.SurveyNeutral:
 			continue
-		case name == commandToolName:
-			if commandHadEffects(msg.ToolResult) {
-				return batchActed, nil, statusCursorInfo{}
-			}
 		case contract.Lifecycle != toolcontract.LifecycleReadOnly:
 			return batchActed, nil, statusCursorInfo{}
 		}
