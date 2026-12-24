@@ -51,6 +51,15 @@ func (s *stubLiveEditorDocuments) OpenDocument(
 	return tools.EditorDocumentText{}, false, nil
 }
 
+func (s *stubLiveEditorDocuments) DraftFile(_ context.Context, _, documentID string, revision int64) (tools.EditorDraftFile, error) {
+	for _, doc := range s.docs {
+		if doc.ID == documentID && doc.Revision == revision {
+			return tools.EditorDraftFile{Document: doc, Content: doc.Text, Bytes: []byte(doc.Text)}, nil
+		}
+	}
+	return tools.EditorDraftFile{}, tools.ErrEditorDocumentMoved
+}
+
 func (s *stubLiveEditorDocuments) FreezeAgentReads(_, _ string) map[string]documentcore.ReadBasis {
 	return nil
 }
