@@ -74,13 +74,7 @@ func TestStructuralBudgetDoesNotHideLateScript(t *testing.T) {
 	for _, n := range []int{maxStructuralUnits - 1, maxStructuralUnits, maxStructuralUnits + 1} {
 		src := []byte(strings.Repeat("<div>\nbody\n</div>\n", n) + "<script>late()</script>")
 		out := navigationTags(t.Context(), "example.html", src)
-		if n > maxStructuralUnits {
-			if out.Failure == nil || !out.Failure.Incomplete() || out.Failure.ResourceLimit != maxStructuralUnits || len(out.Calls)+len(out.Units) != 0 {
-				t.Fatalf("overflow reported a successful or partial capture: %v", out.Failure)
-			}
-			continue
-		}
-		if out.Failure != nil || len(out.Units) != n || len(out.Calls) != 1 || out.Calls[0].Name != "late" || out.Calls[0].Line != n*3+1 {
+		if out.Failure != nil || len(out.Units) != min(n, maxStructuralUnits) || out.UnitsTruncated != (n > maxStructuralUnits) || len(out.Calls) != 1 || out.Calls[0].Name != "late" || out.Calls[0].Line != n*3+1 {
 			t.Fatalf("failed boundary %d: units=%d calls=%v failure=%v", n, len(out.Units), out.Calls, out.Failure)
 		}
 	}
@@ -112,11 +106,10 @@ func TestScopedGrammarHonorsDistinctProjectionBudgets(t *testing.T) {
 					if int(count.Load()) != want {
 						t.Fatalf("scope=%d count=%d want=%d", scope, count.Load(), want)
 					}
-					if scope == NavigationFacts && n > tc.limit {
-						if out.Skip.ParseIncomplete != 1 || out.Failure == nil || out.Failure.ResourceLimit != int64(tc.limit) || tree != nil || len(out.Definitions)+len(out.Units)+len(out.Calls) != 0 {
-							t.Fatalf("budget loss not reported: %v", out.Failure)
-						}
-						continue
+					// A limit marks its own facts as cut and nothing else.
+					cut := scope == NavigationFacts && n > tc.limit
+					if (out.UnitsTruncated || len(out.Gaps) != 0) != cut {
+						t.Fatalf("scope=%d n=%d: truncated=%v gaps=%v", scope, n, out.UnitsTruncated, out.Gaps)
 					}
 					if out.Failure != nil || len(out.Definitions) != n || (tree != nil) != (tc.parses != 0) {
 						t.Fatalf("definitions=%d want=%d failure=%v", len(out.Definitions), n, out.Failure)
@@ -126,7 +119,7 @@ func TestScopedGrammarHonorsDistinctProjectionBudgets(t *testing.T) {
 							t.Fatalf("heading %d has wrong span: %+v", i, d)
 						}
 					}
-					if scope == DefinitionFacts && len(out.Units)+len(out.Calls) != 0 || scope == NavigationFacts && len(out.Units) != n {
+					if scope == DefinitionFacts && len(out.Units)+len(out.Calls) != 0 || scope == NavigationFacts && len(out.Units) != min(n, maxStructuralUnits) {
 						t.Fatalf("scope=%d units=%d calls=%d", scope, len(out.Units), len(out.Calls))
 					}
 				}

@@ -16,11 +16,11 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
-// The A4 inventory already asserts exact source witnesses for all supported
+// The language inventory already asserts exact source witnesses for all supported
 // languages plus TSX. Compare each independent acquisition with both orders of
 // borrowing the same live tree. The parser observer is below every consumer.
 func TestBorrowedTreeParity(t *testing.T) {
-	for _, fx := range a4LanguageFixtures {
+	for _, fx := range languageFixtures {
 		t.Run(fx.lang, func(t *testing.T) {
 			entry := filekind.Detect(t.Context(), filekind.DetectReq{Filename: fx.filename, HeadSample: []byte(fx.src), Mode: filekind.DepthDeep}).Grammar
 			if entry == nil || entry.Name != fx.lang {
@@ -37,7 +37,7 @@ func TestBorrowedTreeParity(t *testing.T) {
 	}
 }
 
-func borrowAndCompare(t *testing.T, fx a4LanguageFixture, entry grammars.LangEntry, want repomap.FileTagOutcome, first repomap.FactScope) {
+func borrowAndCompare(t *testing.T, fx languageFixture, entry grammars.LangEntry, want repomap.FileTagOutcome, first repomap.FactScope) {
 	t.Helper()
 	src := []byte(fx.src)
 	hosts, embedded := 0, 0

@@ -17,11 +17,11 @@ const (
 	journalSizeLimit = 64 << 20
 )
 
-// declarationStates is every persisted state. issueStates are the states
-// whose files carry no usable declarations; the partial index covers them.
+// declarationStates is every persisted state. issueStates are the states whose
+// files can miss declarations; the partial index covers them.
 var (
-	declarationStates = []DeclarationState{DeclarationStateComplete, DeclarationStateEmpty, DeclarationStateError, DeclarationStateOversized}
-	issueStates       = []DeclarationState{DeclarationStateError, DeclarationStateOversized}
+	declarationStates = []DeclarationState{DeclarationStateComplete, DeclarationStateEmpty, DeclarationStatePartial, DeclarationStateError, DeclarationStateOversized}
+	issueStates       = []DeclarationState{DeclarationStatePartial, DeclarationStateError, DeclarationStateOversized}
 	issueStateList    = sqlStateList(issueStates)
 	withIssueStates   = strings.NewReplacer("{issue_states}", issueStateList)
 
@@ -267,9 +267,6 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 		}
 		batcher := newDeclRowBatcher(ctx, tx)
 		for _, u := range updates {
-			if u.state != DeclarationStateComplete {
-				continue
-			}
 			if err := batcher.Add(u.rows); err != nil {
 				return 0, nil, err
 			}
@@ -348,14 +345,6 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 					return 0, nil, err
 				}
 				publishedPaths = append(publishedPaths, u.path)
-				if confirmed {
-					continue
-				}
-				changed = true
-				// Never persist declaration rows for errored/partial/oversized files.
-				if u.state != DeclarationStateComplete {
-					continue
-				}
 				if err := batcher.Add(u.rows); err != nil {
 					return 0, nil, err
 				}
@@ -415,7 +404,7 @@ func settleFiles(ctx context.Context, db *sql.DB, recs []fileRecord) error {
 	return tx.Commit()
 }
 
-// loadFileIssues scans ONLY errored or oversized files via the partial
+// loadFileIssues scans only the files that can miss declarations via the partial
 // decl_files_issues index (0 rows on a healthy repository), avoiding an O(N)
 // full decl_files load on the warm selective fast path.
 func loadFileIssues(ctx context.Context, db *sql.DB) ([]fileIssue, error) {
@@ -558,11 +547,6 @@ func queryPersisted(ctx context.Context, q queryer, req Query, keep func(relPath
 		}
 		if !keep(r.Path) {
 			continue
-		}
-		if req.RowBudget != nil {
-			if err := req.RowBudget(DeclarationRowBytes(r)); err != nil {
-				return nil, examined, subseqSteps, err
-			}
 		}
 		out = append(out, r)
 	}

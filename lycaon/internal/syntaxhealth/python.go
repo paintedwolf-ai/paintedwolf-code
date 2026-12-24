@@ -40,8 +40,7 @@ func pythonStructuralFaults(root *gotreesitter.Node, language *gotreesitter.Lang
 }
 
 func pythonTryHasHandler(statement *gotreesitter.Node, language *gotreesitter.Language) bool {
-	for i := 0; i < statement.NamedChildCount(); i++ {
-		child := statement.NamedChild(i)
+	for _, child := range statement.Children() {
 		if child == nil {
 			continue
 		}

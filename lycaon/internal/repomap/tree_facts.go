@@ -24,6 +24,10 @@ type EmbedGapReason string
 const (
 	EmbedUnsupported EmbedGapReason = "unsupported_embedded_language"
 	EmbedMalformed   EmbedGapReason = "malformed_embedded_source"
+	// EmbedLimit marks the first region past the limit; the later ones are left out too.
+	EmbedLimit EmbedGapReason = "embedded_region_limit"
+	// EmbedUnfinished marks a region whose parse stopped early.
+	EmbedUnfinished EmbedGapReason = "unfinished_embedded_analysis"
 )
 
 // EmbedElement is what holds embedded source.
@@ -55,8 +59,10 @@ type TreeFacts struct {
 	Definitions []DefinitionSpan
 	Calls       []CallReference
 	Units       []StructuralUnit
-	Callables   []CallableFact
-	Gaps        []EmbeddedGap
+	// UnitsTruncated reports that the unit limit left some out.
+	UnitsTruncated bool
+	Callables      []CallableFact
+	Gaps           []EmbeddedGap
 }
 
 // AnalyzeTree borrows a live, exclusively held tree for the duration of the
@@ -110,7 +116,7 @@ func (s *taggerSlot) failure(name string, size int) *tsparse.Failure {
 
 func (s *taggerSlot) extract(ctx context.Context, name string, tree *gotreesitter.Tree, scope FactScope) (TreeFacts, *tsparse.Failure) {
 	src := tree.Source()
-	facts := TreeFacts{HasTagger: true, Tags: tagTreeWithQuery(s.query, tree)}
+	facts := TreeFacts{HasTagger: true, Tags: tagTreeWithQuery(newTreeWalk(ctx, name, tree), s.query, tree)}
 	facts.Definitions = definitionSpans(facts.Tags)
 	if scope == NavigationFacts {
 		return facts.navigation(ctx, name, tree)
@@ -118,22 +124,15 @@ func (s *taggerSlot) extract(ctx context.Context, name string, tree *gotreesitte
 	return facts, tsparse.CancellationFailure(ctx, name, len(src))
 }
 
+// navigation adds what a reader needs to move through a file. Its limits mark
+// their own facts as cut and leave the definitions as they are.
 func (facts TreeFacts) navigation(ctx context.Context, name string, tree *gotreesitter.Tree) (TreeFacts, *tsparse.Failure) {
-	src := tree.Source()
-	if ctx.Err() == nil {
-		lang := tree.Language()
-		facts.Calls = callReferences(name, lang, tree, src, facts.Tags, facts.Definitions)
-		var embedded embeddedAnalysis
-		facts.Units, embedded = extractStructuralUnits(ctx, name, lang, tree, src, facts.Definitions)
-		if embedded.failure != nil {
-			return TreeFacts{}, embedded.failure
-		}
-		if ctx.Err() == nil {
-			facts.Callables = extractCallableFacts(name, lang, tree, src, facts.Definitions)
-			facts.Calls = append(facts.Calls, embedded.calls...)
-			facts.Callables = append(facts.Callables, embedded.callables...)
-			facts.Gaps = embedded.gaps
-		}
-	}
+	src, root, w := tree.Source(), tree.RootNode(), newTreeWalk(ctx, name, tree)
+	embedded := analyzeEmbedded(ctx, name, tree, src)
+	facts.Units, facts.UnitsTruncated = extractStructuralUnits(w, root, facts.Definitions, embedded.units)
+	facts.UnitsTruncated = facts.UnitsTruncated || embedded.truncated
+	facts.Calls = append(callReferences(w, root, facts.Tags, facts.Definitions), embedded.calls...)
+	facts.Callables = append(extractCallableFacts(w, root, facts.Definitions), embedded.callables...)
+	facts.Gaps = embedded.gaps
 	return facts, tsparse.CancellationFailure(ctx, name, len(src))
 }

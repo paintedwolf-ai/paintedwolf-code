@@ -8407,7 +8407,7 @@ export interface components {
             limit?: number;
             /** @description Affected-item count for reasons that carry one (files_skipped, catalog_warming, catalog_incomplete, catalog_bounded, index_warming, symbol_budget, and result_limit from the symbol leg) */
             count?: number;
-            /** @description Underlying failure for executor_error */
+            /** @description Underlying failure for executor_error; for files_skipped, up to 20 of the skipped files with what is wrong with each */
             message?: string;
         };
         SearchInterpretation: {

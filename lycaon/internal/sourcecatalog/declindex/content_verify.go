@@ -35,6 +35,9 @@ type persistedRows struct {
 	stampOf  func(os.FileInfo) FileStamp
 	floorOf  func(*os.File) ChangeFloor
 	maxBytes int64
+	// keepFailures also accepts a stored failure to read or analyze a file that
+	// has not changed. A lookup that scans tries such a file again instead.
+	keepFailures bool
 }
 
 // verdict is the outcome of checking one stored row. settles marks a
@@ -48,11 +51,15 @@ type verdict struct {
 // matching metadata; a provisional row also needs a matching digest. Any error
 // or mismatch returns no reuse, so the caller scans the file again.
 func (p persistedRows) check(f DiscoveredFile, rec fileRecord) verdict {
-	if rec.contentSHA256 == "" || rec.revisionKey == "" {
+	if rec.revisionKey == "" {
 		return verdict{}
 	}
-	// The stored outcome must suit this lookup's byte limit.
-	if (f.Size > p.maxBytes) != (rec.state == DeclarationStateOversized) {
+	if rec.contentSHA256 == "" {
+		unchanged := f.RevisionKey == rec.revisionKey || f.CatalogMetaOnly && strings.HasPrefix(rec.revisionKey, f.RevisionKey)
+		return verdict{reuse: p.keepFailures && rec.state == DeclarationStateError && unchanged}
+	}
+	// This lookup reads files that an earlier one found too large.
+	if rec.state == DeclarationStateOversized && f.Size <= p.maxBytes {
 		return verdict{}
 	}
 	if f.CatalogMetaOnly {
@@ -62,9 +69,6 @@ func (p persistedRows) check(f DiscoveredFile, rec fileRecord) verdict {
 	} else {
 		if rec.revisionKey != f.RevisionKey {
 			return verdict{}
-		}
-		if f.ContentSHA256 != "" {
-			return verdict{reuse: rec.contentSHA256 == f.ContentSHA256}
 		}
 		if rec.settled {
 			return verdict{reuse: true}

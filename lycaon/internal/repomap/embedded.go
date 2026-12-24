@@ -2,10 +2,10 @@ package repomap
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
@@ -32,19 +32,19 @@ type EmbeddedRegion struct {
 	Scoped bool
 }
 
-func tooManyRegions(host string, size int) *tsparse.Failure {
-	return &tsparse.Failure{Reason: string(gotreesitter.ParseStopIterationLimit), Language: host, SourceBytes: size, Detail: "embedded analysis limit", ResourceLimit: MaxEmbeddedRegions, ResourceUnit: "embedded regions"}
-}
-
 // EmbeddedRegions lists the scripts, styles and Vue event handlers of a host
 // file in source order. Blank regions and scripts that hold data are left
 // out. Readers choose from this list, so they agree on where code is. It
 // stops after one region more than a reader may parse.
-func EmbeddedRegions(host string, tree *gotreesitter.Tree) []EmbeddedRegion {
+func EmbeddedRegions(ctx context.Context, host string, tree *gotreesitter.Tree) []EmbeddedRegion {
 	if host != "html" && host != "vue" || tree == nil || tree.RootNode() == nil {
 		return nil
 	}
-	w := regionWalk{vue: host == "vue", lang: tree.Language(), src: tree.Source()}
+	return embeddedRegions(newTreeWalk(ctx, host, tree), tree)
+}
+
+func embeddedRegions(t *treeWalk, tree *gotreesitter.Tree) []EmbeddedRegion {
+	w := regionWalk{walk: t, vue: t.name == "vue"}
 	w.visit(tree.RootNode(), false)
 	setup, handler := false, "javascript"
 	for _, r := range w.out {
@@ -65,9 +65,8 @@ func EmbeddedRegions(host string, tree *gotreesitter.Tree) []EmbeddedRegion {
 }
 
 type regionWalk struct {
+	walk *treeWalk
 	vue  bool
-	lang *gotreesitter.Language
-	src  []byte
 	out  []EmbeddedRegion
 	// parsed counts the regions a reader would parse.
 	parsed int
@@ -77,36 +76,34 @@ func (w *regionWalk) visit(node *gotreesitter.Node, scoped bool) {
 	if node == nil || !node.IsNamed() || node.IsError() || node.IsMissing() || w.parsed > MaxEmbeddedRegions {
 		return
 	}
-	switch kind := node.Type(w.lang); kind {
+	switch kind := node.Type(w.walk.lang); kind {
 	case "script_element", "style_element":
 		w.element(node, kind == "script_element")
 		return
 	case "directive_attribute":
-		if text := node.Text(w.src); w.vue && (strings.HasPrefix(text, "@") || strings.HasPrefix(text, "v-on:")) {
+		if text := node.Text(w.walk.src); w.vue && (strings.HasPrefix(text, "@") || strings.HasPrefix(text, "v-on:")) {
 			w.add(EmbeddedRegion{Element: EmbedHandler, Language: "javascript", Scoped: scoped}, w.attributeValue(node))
 		}
 		return
 	default:
 	}
 	scoped = scoped || w.opensScope(node)
-	for i := range node.NamedChildCount() {
-		w.visit(node.NamedChild(i), scoped)
+	for child := range w.walk.named(node) {
+		w.visit(child, scoped)
 	}
 }
 
 // opensScope reports an element whose tag binds names for its subtree.
 func (w *regionWalk) opensScope(element *gotreesitter.Node) bool {
-	for i := range element.NamedChildCount() {
-		tag := element.NamedChild(i)
-		if kind := tag.Type(w.lang); kind != "start_tag" && kind != "self_closing_tag" {
+	for tag := range w.walk.named(element) {
+		if kind := tag.Type(w.walk.lang); kind != "start_tag" && kind != "self_closing_tag" {
 			continue
 		}
-		for k := range tag.NamedChildCount() {
-			attr := tag.NamedChild(k)
-			if attr.Type(w.lang) != "directive_attribute" {
+		for attr := range w.walk.named(tag) {
+			if attr.Type(w.walk.lang) != "directive_attribute" {
 				continue
 			}
-			text := attr.Text(w.src)
+			text := attr.Text(w.walk.src)
 			if strings.HasPrefix(text, "v-slot") || strings.HasPrefix(text, "v-for") || strings.HasPrefix(text, "#") {
 				return true
 			}
@@ -116,9 +113,8 @@ func (w *regionWalk) opensScope(element *gotreesitter.Node) bool {
 }
 
 func (w *regionWalk) attributeValue(node *gotreesitter.Node) *gotreesitter.Node {
-	for i := range node.NamedChildCount() {
-		child := node.NamedChild(i)
-		switch child.Type(w.lang) {
+	for child := range w.walk.named(node) {
+		switch child.Type(w.walk.lang) {
 		case "attribute_value":
 			return child
 		case "quoted_attribute_value":
@@ -132,14 +128,12 @@ func (w *regionWalk) attributeValue(node *gotreesitter.Node) *gotreesitter.Node 
 func (w *regionWalk) element(node *gotreesitter.Node, script bool) {
 	var raw *gotreesitter.Node
 	var attrs EmbedAttributes
-	for i := range node.NamedChildCount() {
-		child := node.NamedChild(i)
-		switch child.Type(w.lang) {
+	for child := range w.walk.named(node) {
+		switch child.Type(w.walk.lang) {
 		case "start_tag":
-			for k := range child.NamedChildCount() {
-				attr := child.NamedChild(k)
-				if kind := attr.Type(w.lang); kind == "attribute" || kind == "directive_attribute" {
-					attrs.Add(attr.Text(w.src))
+			for attr := range w.walk.named(child) {
+				if kind := attr.Type(w.walk.lang); kind == "attribute" || kind == "directive_attribute" {
+					attrs.Add(attr.Text(w.walk.src))
 				}
 			}
 		case "raw_text":
@@ -162,7 +156,7 @@ func (w *regionWalk) add(r EmbeddedRegion, code *gotreesitter.Node) {
 		return
 	}
 	r.Start, r.End = int(code.StartByte()), int(code.EndByte())
-	if r.End > len(w.src) || len(bytes.TrimSpace(w.src[r.Start:r.End])) == 0 {
+	if r.End > len(w.walk.src) || len(bytes.TrimSpace(w.walk.src[r.Start:r.End])) == 0 {
 		return
 	}
 	at := code.StartPoint()
@@ -176,43 +170,41 @@ func (w *regionWalk) add(r EmbeddedRegion, code *gotreesitter.Node) {
 func analyzeEmbedded(ctx context.Context, host string, tree *gotreesitter.Tree, src []byte) embeddedAnalysis {
 	var out embeddedAnalysis
 	parsed := 0
-	for _, r := range EmbeddedRegions(host, tree) {
+	for _, r := range EmbeddedRegions(ctx, host, tree) {
 		if ctx.Err() != nil {
 			return out
 		}
 		if r.Language != "" {
 			if parsed == MaxEmbeddedRegions {
-				return embeddedAnalysis{failure: tooManyRegions(host, len(src))}
+				out.gaps = append(out.gaps, r.gap(EmbedLimit))
+				return out
 			}
 			parsed++
 		}
 		region := analyzeRegion(ctx, r, src)
-		if region.failure != nil {
-			return region
-		}
 		out.units = append(out.units, region.units...)
 		out.calls = append(out.calls, region.calls...)
 		out.callables = append(out.callables, region.callables...)
 		out.gaps = append(out.gaps, region.gaps...)
+		out.truncated = out.truncated || region.truncated
 	}
 	return out
 }
 
+func (r EmbeddedRegion) gap(reason EmbedGapReason) EmbeddedGap {
+	return EmbeddedGap{
+		Element:   r.Element,
+		Language:  cmp.Or(r.Language, r.Declared),
+		Reason:    reason,
+		FirstLine: r.Row + 1,
+		LastLine:  r.LastRow + 1,
+	}
+}
+
 func analyzeRegion(ctx context.Context, host EmbeddedRegion, src []byte) embeddedAnalysis {
-	gap := EmbeddedGap{
-		Element:   host.Element,
-		Language:  host.Declared,
-		Reason:    EmbedUnsupported,
-		FirstLine: host.Row + 1,
-		LastLine:  host.LastRow + 1,
-	}
-	if host.Language == "" {
-		return embeddedAnalysis{gaps: []EmbeddedGap{gap}}
-	}
-	gap.Language = host.Language
 	entry := grammars.DetectLanguageByName(host.Language)
-	if entry == nil || entry.Language() == nil {
-		return embeddedAnalysis{gaps: []EmbeddedGap{gap}}
+	if host.Language == "" || entry == nil || entry.Language() == nil {
+		return embeddedAnalysis{gaps: []EmbeddedGap{host.gap(EmbedUnsupported)}}
 	}
 	baseStartByte, baseRow, baseCol := host.Start, host.Row, host.Column
 	embSrc := src[host.Start:host.End]
@@ -226,16 +218,15 @@ func analyzeRegion(ctx context.Context, host EmbeddedRegion, src []byte) embedde
 		return nil
 	})
 	if err != nil {
-		return embeddedAnalysis{failure: parseFailure(err, entry.Name, len(embSrc))}
+		return embeddedAnalysis{gaps: []EmbeddedGap{host.gap(EmbedUnfinished)}}
 	}
 	if !child.HasTagger {
-		return embeddedAnalysis{gaps: []EmbeddedGap{gap}}
+		return embeddedAnalysis{gaps: []EmbeddedGap{host.gap(EmbedUnsupported)}}
 	}
 
-	var out embeddedAnalysis
+	out := embeddedAnalysis{truncated: child.UnitsTruncated}
 	if malformed {
-		gap.Reason = EmbedMalformed
-		out.gaps = append(out.gaps, gap)
+		out.gaps = append(out.gaps, host.gap(EmbedMalformed))
 	}
 	for _, u := range child.Units {
 		mapped := u

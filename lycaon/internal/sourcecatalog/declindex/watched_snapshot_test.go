@@ -16,6 +16,8 @@ type stubWatchExtractor struct{}
 
 func (stubWatchExtractor) ParserVersion() string { return "watch-v1" }
 
+func (stubWatchExtractor) Provides(context.Context, string, []byte) bool { return true }
+
 func (stubWatchExtractor) ExtractDeclarations(_ context.Context, _ string, _ []byte) DeclarationExtraction {
 	return DeclarationExtraction{
 		Supported: true,
@@ -116,29 +118,8 @@ func TestDeclWatchProofTransitionsLossReattachIncompleteAndFault(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// Ensure we start from a valid warm summary before transitioning.
-			snap, warmOK, err := mgr.QueryWarmWithSummary(ctx, "k-watch", makeQuery(), false, false)
-			testutil.FailErr(t, "pre-transition warm summary", err)
-			if !warmOK {
-				t.Fatal("expected warm summary before transition")
-			}
-			defer snap.Close()
-			if !snap.Revalidate(ctx) {
-				t.Fatal("expected Revalidate=true before transition")
-			}
-
 			// Apply the watch-state transition.
 			setProof(tc.nextProof)
-
-			if snap.Revalidate(ctx) {
-				t.Fatalf("Revalidate returned true after %s", tc.name)
-			}
-			if snap2, ok2, wErr := mgr.QueryWarmWithSummary(ctx, "k-watch", makeQuery(), false, false); wErr != nil {
-				testutil.FailErr(t, "post-transition warm summary", wErr)
-			} else if ok2 {
-				snap2.Close()
-				t.Fatalf("QueryWarmWithSummary returned true after %s", tc.name)
-			}
 
 			// Enumerate must walk to re-verify under the new state.
 			res, err := mgr.Enumerate(ctx, "k-watch", makeQuery())
@@ -171,8 +152,8 @@ func TestDeclWatchProofTransitionsLossReattachIncompleteAndFault(t *testing.T) {
 	}
 }
 
-// The row reservation runs inside the query, after the initial proof check.
-// A transition there must invalidate the whole answer without a second charge.
+// The caller's file check runs inside the query, after the first proof check.
+// A transition there must expire the whole answer.
 func TestWatchedRowsExpireDuringCollection(t *testing.T) {
 	for _, change := range []string{"coverage", "dirty", "detach"} {
 		t.Run(change, func(t *testing.T) {
@@ -193,10 +174,9 @@ func TestWatchedRowsExpireDuringCollection(t *testing.T) {
 			if len(cold.Rows) != 1 {
 				t.Fatalf("initial rows %v", cold.Rows)
 			}
-			var charged int64
-			q.RowBudget = func(size int64) error {
-				charged += size
-				if charged == size {
+			asked := 0
+			q.Admits = func(string) bool {
+				if asked++; asked == 1 {
 					testutil.FailErr(t, "remove source", os.Remove(source))
 					switch change {
 					case "coverage":
@@ -207,14 +187,14 @@ func TestWatchedRowsExpireDuringCollection(t *testing.T) {
 						fenced = true
 					}
 				}
-				return nil
+				return true
 			}
 			got, err := mgr.Enumerate(ctx, "key", q)
-			if !errors.Is(err, pagedview.ErrExpired) || len(got.Rows) != 0 || charged != DeclarationRowBytes(cold.Rows[0]) {
-				t.Fatalf("expired lookup rows=%v err=%v charge=%d", got.Rows, err, charged)
+			if !errors.Is(err, pagedview.ErrExpired) || len(got.Rows) != 0 || asked != 1 {
+				t.Fatalf("expired lookup rows=%v err=%v asked=%d", got.Rows, err, asked)
 			}
 			if !fenced {
-				q.RowBudget = nil
+				q.Admits = nil
 				next, err := mgr.Enumerate(ctx, "key", q)
 				testutil.FailErr(t, "rediscover after expiry", err)
 				if next.Incomplete || len(next.Rows) != 0 || next.TreeWalks != 1 {
@@ -230,9 +210,9 @@ type countedCatalog struct {
 	discoveries int
 }
 
-func (c *countedCatalog) DiscoverFiles(ctx context.Context, subtree string) ([]DiscoveredFile, error) {
+func (c *countedCatalog) DiscoverFiles(ctx context.Context) ([]DiscoveredFile, error) {
 	c.discoveries++
-	return c.stubCleanIndex.DiscoverFiles(ctx, subtree)
+	return c.stubCleanIndex.DiscoverFiles(ctx)
 }
 
 // Human visibility and hidden visibility are independent dimensions. Neither
@@ -334,12 +314,6 @@ func TestDeclarationProofRequiresLiveOwner(t *testing.T) {
 	testutil.FailErr(t, "capture old db", err)
 	testutil.FailErr(t, "retain previous inode", os.Rename(owner.File(), owner.File()+".old"))
 	testutil.FailErr(t, "replace database", os.WriteFile(owner.File(), saved, 0o600))
-	if res, ok, e := first.QueryWarmWithSummary(ctx, "k", q, false, false); ok || e != nil {
-		if res.Close != nil {
-			res.Close()
-		}
-		t.Fatalf("replacement unexpectedly certified: ok=%v err=%v", ok, e)
-	}
 	check(first, "NameOne", 1)
 	first.Clear(ctx)
 	check(first, "NameOne", 1)
@@ -369,12 +343,6 @@ func TestDeclarationsAreVerifiedAgainInARecreatedDatabase(t *testing.T) {
 	_, err = db.ExecContext(ctx, "UPDATE decl_incarnation SET token=randomblob(16)")
 	testutil.FailErr(t, "recreate database", err)
 	testutil.FailErr(t, "close", db.Close())
-	if res, ok, e := mgr.QueryWarmWithSummary(ctx, "k", q, false, false); ok || e != nil {
-		if res.Close != nil {
-			res.Close()
-		}
-		t.Fatalf("probe ok=%t err=%v", ok, e)
-	}
 	verified, err := mgr.Enumerate(ctx, "k", q)
 	testutil.FailErr(t, "reopen and verify", err)
 	if verified.TreeWalks != 1 || verified.FilesScanned != 0 || verified.FilesReused != 1 || len(verified.Rows) != 1 || verified.Rows[0].Name != "WatchSym" {

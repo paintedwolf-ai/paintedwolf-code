@@ -400,11 +400,6 @@ type Store struct {
 	warmCancel      context.CancelFunc
 	coverage        *coverageSnapshot
 
-	// summaryMu guards cachedSummary for O(1) warm summary reuse on unchanged
-	// complete snapshots.
-	summaryMu     sync.Mutex
-	cachedSummary *declWarmSummaryCache
-
 	// test-only hooks.
 	beforePublish       func(paths []string)
 	beforeRecordWatched func()
@@ -504,10 +499,8 @@ type coverageSnapshot struct {
 	parserVersion string
 	revision      uint64
 	// verifiedSeq is the invalidationSeq from before the files were checked.
-	verifiedSeq    uint64
-	verifiedScope  int
-	completeRoot   bool
-	admitsCacheKey string
+	verifiedSeq   uint64
+	verifiedScope int
 }
 
 func (s *Store) recordCoverage(ws coverageSnapshot) {
@@ -535,9 +528,6 @@ func (s *Store) matchesCoverage(proof coverageProof, meta metaRecord, req Query)
 	if s.retired || ws == nil || !proof.valid() || ws.proof != proof ||
 		ws.parserVersion != meta.parserVersion || ws.revision != meta.revision ||
 		req.Scope.Mask()&^ws.verifiedScope != 0 {
-		return 0, false
-	}
-	if !ws.completeRoot && (ws.admitsCacheKey == "" || ws.admitsCacheKey != req.AdmitsCacheKey) {
 		return 0, false
 	}
 	return ws.verifiedSeq, true
@@ -794,8 +784,5 @@ func (s *Store) bindDatabaseFile(ctx context.Context, db *sql.DB) bool {
 	s.mu.Lock()
 	s.coverage = nil
 	s.mu.Unlock()
-	s.summaryMu.Lock()
-	s.cachedSummary = nil
-	s.summaryMu.Unlock()
 	return false
 }

@@ -1,8 +1,11 @@
 package repomap
 
 import (
+	"bytes"
 	"iter"
+	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/lycaon/lycaon/internal/callform"
 	"github.com/lycaon/lycaon/internal/tsparse"
@@ -10,10 +13,12 @@ import (
 )
 
 // recognized decides which definitions and calls of a file with a parse error
-// count. One counts when its own header is whole. An error around it says
-// nothing about it: one missing brace can put a whole file inside an error. An
-// error in a body takes away only what the error node holds.
-func recognized(m gotreesitter.QueryMatch, lang *gotreesitter.Language) bool {
+// count. A definition counts when its own name and parameters are whole. An
+// error around it says nothing about it: one missing brace can put a whole file
+// inside an error. Nor does an error before its name, where a grammar may not
+// know a modifier or a macro. An error in a body takes away only what the error
+// node holds.
+func recognized(m gotreesitter.QueryMatch, w *treeWalk) bool {
 	var definition, reference, name *gotreesitter.Node
 	for _, c := range m.Captures {
 		switch {
@@ -35,18 +40,18 @@ func recognized(m gotreesitter.QueryMatch, lang *gotreesitter.Language) bool {
 				return false
 			}
 		}
-		return !fault(definition) && !headerBroken(definition, name, lang)
+		return !fault(definition) && !signatureBroken(definition, name, w)
 	case reference != nil:
 		if name == nil {
 			name = reference
 		}
 		return callform.Counts(func(yield func(callform.Damage) bool) {
 			for node := range upTo(name, reference) {
-				if !yield(DamageOf(node, lang)) {
+				if !yield(w.damage(node)) {
 					return
 				}
 			}
-			yield(DamageOf(reference, lang))
+			yield(w.damage(reference))
 		})
 	}
 	return true
@@ -100,7 +105,12 @@ func PlaceOf(node *gotreesitter.Node, lang *gotreesitter.Language) Place {
 }
 
 // DamageOf finds what recovery did to a node.
-func DamageOf(node *gotreesitter.Node, lang *gotreesitter.Language) callform.Damage {
+func DamageOf(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) callform.Damage {
+	w := treeWalk{name: lang.Name, lang: lang, src: src, ended: func() bool { return false }}
+	return w.damage(node)
+}
+
+func (w *treeWalk) damage(node *gotreesitter.Node) callform.Damage {
 	var damage callform.Damage
 	if fault(node) {
 		damage = callform.Lost
@@ -109,18 +119,18 @@ func DamageOf(node *gotreesitter.Node, lang *gotreesitter.Language) callform.Dam
 		return damage
 	}
 	last := node.ChildCount() - 1
-	for i := range node.ChildCount() {
-		if child := node.Child(i); child != nil && (child.IsError() || child.IsMissing() && (child.IsNamed() || i < last)) {
+	i := -1
+	for child := range w.children(node) {
+		if i++; child.IsError() || child.IsMissing() && (child.IsNamed() || i < last) {
 			damage |= callform.Split
 			break
 		}
 	}
-	name := node.ChildByFieldName("name", lang)
+	name := node.ChildByFieldName("name", w.lang)
 	if name == nil {
 		name = node
 	}
-	_, _, hasBody := findBodySpan(lang.Name, lang, node)
-	if (hasBody || parameters(node, lang) != nil) && headerBroken(node, name, lang) {
+	if signatureBroken(node, name, w) {
 		damage |= callform.Header
 	}
 	return damage
@@ -128,46 +138,87 @@ func DamageOf(node *gotreesitter.Node, lang *gotreesitter.Language) callform.Dam
 
 func fault(node *gotreesitter.Node) bool { return node.IsError() || node.IsMissing() }
 
-// parameters is the last child that declares parameters. Swift has no list
-// around them.
-func parameters(node *gotreesitter.Node, lang *gotreesitter.Language) *gotreesitter.Node {
-	for i := node.ChildCount() - 1; i >= 0; i-- {
-		if child := node.Child(i); child != nil && strings.Contains(child.Type(lang), "parameter") {
-			return child
-		}
+// signatureBroken looks from the name to the last parameter list before the
+// body. Without one, only a skipped word directly after the name counts: that
+// word can be the name. Skipped punctuation stands behind a whole name.
+func signatureBroken(definition, name *gotreesitter.Node, w *treeWalk) bool {
+	end := definition.EndByte()
+	if start, _, ok := findBodySpan(w, definition); ok {
+		end = uint32(start) //nolint:gosec // the start of a node is a uint32
 	}
-	return nil
-}
-
-// headerBroken looks from the definition's start to its body. Where no body is
-// known, the header ends with the parameters or the name.
-func headerBroken(definition, name *gotreesitter.Node, lang *gotreesitter.Language) bool {
-	end := int(name.EndByte())
-	start, _, hasBody := findBodySpan(lang.Name, lang, definition)
-	if hasBody {
-		end = start
-	} else if list := parameters(definition, lang); list != nil {
-		end = max(end, int(list.EndByte()))
-	}
-	var broken func(node *gotreesitter.Node) bool
-	broken = func(node *gotreesitter.Node) bool {
-		for i := range node.ChildCount() {
-			child := node.Child(i)
-			if child == nil {
-				continue
-			}
-			start := int(child.StartByte())
-			if start > end {
+	var header []*gotreesitter.Node
+	last := -1
+	collect := func(nodes iter.Seq[*gotreesitter.Node]) {
+		for next := range nodes {
+			if next.StartByte() >= end {
 				break
 			}
-			// A missing token has no width, so one directly before the body
-			// or at the end of the parameters starts where the header ends.
-			before := start < end || child.IsMissing() && (hasBody || node != definition)
-			if before && (fault(child) || broken(child)) {
-				return true
+			if isParameters(next, w) {
+				last = len(header)
 			}
+			header = append(header, next)
 		}
+	}
+	if name == definition {
+		collect(w.children(definition))
+	}
+	for node := name; node != nil && node != definition; node = node.Parent() {
+		collect(w.after(node))
+	}
+	if last < 0 {
+		return name != definition && len(header) > 0 && header[0].IsError() && holdsWord(header[0], w)
+	}
+	return slices.ContainsFunc(header[:last+1], func(node *gotreesitter.Node) bool {
+		return unreadable(node) || isParameters(node, w) && listBroken(node, w)
+	})
+}
+
+func holdsWord(node *gotreesitter.Node, w *treeWalk) bool {
+	return bytes.ContainsFunc(w.src[node.StartByte():node.EndByte()], isWordRune)
+}
+
+func isWordRune(r rune) bool {
+	return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+// isParameters excludes the columns of an SQL table, which are its content.
+func isParameters(node *gotreesitter.Node, w *treeWalk) bool {
+	kind := node.Type(w.lang)
+	return kind != "table_parameters" && strings.Contains(kind, "parameter")
+}
+
+// unreadable reports skipped text or a missing token. A missing named node is an
+// optional part that the grammar expected, as in an empty parameter list.
+func unreadable(node *gotreesitter.Node) bool {
+	return node.IsError() || node.IsMissing() && !node.IsNamed()
+}
+
+// listBroken reports a parameter list whose extent is in doubt. A skipped sign
+// inside one parameter leaves the list closed, such as the & of a C++ reference
+// in a header that is read as C.
+func listBroken(list *gotreesitter.Node, w *treeWalk) bool {
+	if !list.HasErrorOrMissing() {
 		return false
 	}
-	return broken(definition)
+	for child := range w.children(list) {
+		if unreadable(child) || parameterBroken(child, w) {
+			return true
+		}
+	}
+	return false
+}
+
+func parameterBroken(node *gotreesitter.Node, w *treeWalk) bool {
+	if !node.HasErrorOrMissing() {
+		return false
+	}
+	for child := range w.children(node) {
+		if child.IsError() && !holdsWord(child, w) {
+			continue
+		}
+		if unreadable(child) || parameterBroken(child, w) {
+			return true
+		}
+	}
+	return false
 }

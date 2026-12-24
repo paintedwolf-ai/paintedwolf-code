@@ -54,10 +54,8 @@ func InclusiveLineSpan(startByte, endByte, startRow, endRow, endCol int) (firstL
 // capture whose name span coincides with a definition's own name span or lies
 // inside non-executable syntax (such as Scheme quoted data or signature lists).
 func callReferences(
-	langName string,
-	lang *gotreesitter.Language,
-	tree *gotreesitter.Tree,
-	src []byte,
+	w *treeWalk,
+	root *gotreesitter.Node,
 	raw []gotreesitter.Tag,
 	defs []DefinitionSpan,
 ) []CallReference {
@@ -82,7 +80,11 @@ func callReferences(
 	sites := newCallTree(langName, lang, tree, src)
 	seen := make(map[dedupKey]struct{})
 	out := make([]CallReference, 0)
+	sites := newCallTree(w, root)
 	for _, t := range raw {
+		if w.ended() {
+			return nil
+		}
 		if t.Kind != "reference.call" {
 			continue
 		}

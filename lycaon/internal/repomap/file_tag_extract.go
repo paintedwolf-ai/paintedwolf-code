@@ -15,11 +15,13 @@ type FileTagOutcome struct {
 	Definitions []DefinitionSpan
 	Calls       []CallReference
 	Units       []StructuralUnit
-	Callables   []CallableFact
-	Gaps        []EmbeddedGap
-	Language    string
-	Failure     *tsparse.Failure
-	Skip        SkipStats
+	// UnitsTruncated reports that the unit limit left some out.
+	UnitsTruncated bool
+	Callables      []CallableFact
+	Gaps           []EmbeddedGap
+	Language       string
+	Failure        *tsparse.Failure
+	Skip           SkipStats
 }
 
 func definitionTags(rel, langName string, raw []gotreesitter.Tag, src []byte) []Tag {
@@ -134,22 +136,18 @@ func definitionSpans(raw []gotreesitter.Tag) []DefinitionSpan {
 	return out
 }
 
-func tagTreeWithQuery(q *gotreesitter.Query, tree *gotreesitter.Tree) []gotreesitter.Tag {
+func tagTreeWithQuery(w *treeWalk, q *gotreesitter.Query, tree *gotreesitter.Tree) []gotreesitter.Tag {
 	if q == nil || tree == nil || tree.RootNode() == nil {
 		return nil
 	}
-	matches := q.Execute(tree)
-	if len(matches) == 0 {
-		return nil
-	}
-	source := tree.Source()
 	recovered := tree.RootNode().HasErrorOrMissing()
-	tags := make([]gotreesitter.Tag, 0, len(matches))
-	for _, m := range matches {
-		if recovered && !recognized(m, tree.Language()) {
+	var tags []gotreesitter.Tag
+	cursor := q.Exec(tree.RootNode(), w.lang, w.src)
+	for m, more := cursor.NextMatch(); more && !w.ended(); m, more = cursor.NextMatch() {
+		if recovered && !recognized(m, w) {
 			continue
 		}
-		tag := extractTagFromMatch(m, source)
+		tag := extractTagFromMatch(m, w.src)
 		if tag.Kind != "" {
 			tags = append(tags, tag)
 		}
@@ -207,13 +205,14 @@ func (f TreeFacts) FileTags(rel, language string, src []byte) FileTagOutcome {
 		return FileTagOutcome{Language: language, Skip: SkipStats{NoTagger: 1}}
 	}
 	out := FileTagOutcome{
-		Tags:        definitionTags(rel, language, f.Tags, src),
-		Definitions: f.Definitions,
-		Calls:       f.Calls,
-		Units:       f.Units,
-		Callables:   f.Callables,
-		Gaps:        f.Gaps,
-		Language:    language,
+		Tags:           definitionTags(rel, language, f.Tags, src),
+		Definitions:    f.Definitions,
+		Calls:          f.Calls,
+		Units:          f.Units,
+		UnitsTruncated: f.UnitsTruncated,
+		Callables:      f.Callables,
+		Gaps:           f.Gaps,
+		Language:       language,
 	}
 	if len(out.Tags) == 0 {
 		out.Skip.NoTags = 1

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -138,7 +139,7 @@ func TestCanceledBorrowerLeavesPeerAndAuthorityIsolated(t *testing.T) {
 	})
 }
 
-func TestFailedNavigationStillYieldsDefinitions(t *testing.T) {
+func TestRegionLimitLeavesTheRestOfTheFile(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, release, calls := blockedScope(t)
 		src := []byte("<h1>Title</h1>" + strings.Repeat("<script>run()</script>\n", MaxEmbeddedRegions+1))
@@ -152,7 +153,7 @@ func TestFailedNavigationStillYieldsDefinitions(t *testing.T) {
 		close(release)
 		synctest.Wait()
 		testutil.FailErr(t, "read definitions despite exhausted navigation", err)
-		if calls.Load() != 1+MaxEmbeddedRegions || !incompleteFailure(navErr) || len(out.Units) > 0 || len(decl) == 0 {
+		if calls.Load() != 1+MaxEmbeddedRegions || navErr != nil || len(out.Gaps) != 1 || out.Gaps[0].Reason != EmbedLimit || len(out.Calls) != MaxEmbeddedRegions || len(decl) == 0 || !slices.Equal(out.Definitions, decl) {
 			t.Fatalf("hidden gap, extra parse or lost declarations (%d): %v %+v %+v", calls.Load(), navErr, out, decl)
 		}
 		requireDrained(t, ctx, MaxEmbeddedRegions+1)
@@ -218,9 +219,9 @@ func TestParseFailureIsOwnedPerReader(t *testing.T) {
 	})
 }
 
-func TestEmbeddedFailureIsNotAnEmptyCapture(t *testing.T) {
+func TestEmbeddedFailureIsAGap(t *testing.T) {
 	entry := *grammars.DetectLanguageByName("html")
-	src := []byte(strings.Repeat("<script></script>", MaxEmbeddedRegions+1) + "<script>emit()</script>")
+	src := []byte("<h1>Title</h1><script>emit()</script>")
 	var regions atomic.Int32
 	ctx := WithAnalysisScope(tsparse.WithParseObserver(t.Context(), func(lang *gotreesitter.Language, _ []byte) {
 		if lang != entry.Language() {
@@ -229,8 +230,7 @@ func TestEmbeddedFailureIsNotAnEmptyCapture(t *testing.T) {
 		}
 	}), "v1")
 	out, err := borrowedTags(ctx, "child.html", src)
-	var failure *tsparse.Failure
-	if !errors.As(err, &failure) || failure.Reason != "panic" || len(out.Units) != 0 || regions.Load() != 1 {
+	if err != nil || len(out.Gaps) != 1 || out.Gaps[0].Reason != EmbedUnfinished || len(out.Definitions) == 0 || regions.Load() != 1 {
 		t.Fatalf("lost region failure: %v %+v, parses=%d", err, out, regions.Load())
 	}
 	requireDrained(t, ctx, 1)

@@ -32,11 +32,12 @@ var generalTagsQueries = map[string]string{
 (preproc_function_def name: (identifier) @name) @definition.macro
 `,
 	"c_sharp": `
-(method_declaration name: (identifier) @name) @definition.method
-(class_declaration name: (identifier) @name) @definition.class
-(interface_declaration name: (identifier) @name) @definition.interface
-(enum_declaration name: (identifier) @name) @definition.type
-(constructor_declaration name: (identifier) @name) @definition.constructor
+; Recovery can leave a declaration without its field names.
+(method_declaration (identifier) @name . [(type_parameter_list) (parameter_list)]) @definition.method
+(class_declaration (identifier) @name) @definition.class
+(interface_declaration (identifier) @name) @definition.interface
+(enum_declaration (identifier) @name) @definition.type
+(constructor_declaration (identifier) @name) @definition.constructor
 (invocation_expression
   function: (identifier) @name) @reference.call
 (invocation_expression

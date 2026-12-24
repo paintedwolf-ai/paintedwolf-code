@@ -50,16 +50,21 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax, li
 	if len(leaves) == 0 {
 		return outer, nil
 	}
-	if len(leaves) > repomap.MaxEmbeddedRegions {
-		return graph.Syntax{}, graph.ErrLimit
-	}
 	var gaps []graph.SyntaxGap
+	parses := 0
 	parsedLeaves := make(map[int]graph.Syntax, len(leaves))
 	nodes, decls := len(outer.Nodes), len(outer.Declarations)
 	for i, n := range outer.Nodes {
 		region, ok := leaves[i]
 		if !ok {
 			continue
+		}
+		if region.Language != "" {
+			if parses == repomap.MaxEmbeddedRegions {
+				gaps = append(gaps, graph.SyntaxGap{Reason: string(repomap.EmbedLimit), Line: n.Line, Column: n.Column})
+				break
+			}
+			parses++
 		}
 		parsed, reason, err := p.region(ctx, src[n.Start:n.End], region, held+len(outer.Nodes))
 		if err != nil {
