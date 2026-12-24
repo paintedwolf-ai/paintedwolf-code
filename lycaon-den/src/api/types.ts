@@ -11724,6 +11724,26 @@ export interface components {
          * @constant
          */
         DefaultWorkflowId: "default";
+        /**
+         * @description The min_gap_minutes of a standing watch whose request names none.
+         * @constant
+         */
+        DefaultWatchMinGapMinutes: 15;
+        /**
+         * @description The run_spend_limit_nano_usd of a standing watch whose request names none.
+         * @constant
+         */
+        DefaultWatchRunSpendLimitNanoUsd: 2000000000;
+        /**
+         * @description The daily_run_cap of a standing watch whose request names none.
+         * @constant
+         */
+        DefaultWatchDailyRunCap: 8;
+        /**
+         * @description The lifecycle of one standing watch run.
+         * @enum {string}
+         */
+        WatchRunStatus: "pending" | "queued" | "running" | "waiting_for_owner" | "completed" | "failed" | "fenced" | "canceled" | "skipped_overlap" | "skipped_unchanged" | "skipped_daily_cap" | "skipped_busy" | "missed";
         WatchCalendarSchedule: {
             days: ("every_day" | "weekdays" | "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday")[];
             times: string[];
@@ -11850,8 +11870,7 @@ export interface components {
             watch_name: string;
             /** Format: uuid */
             project_id: string;
-            /** @enum {string} */
-            status: "pending" | "queued" | "running" | "waiting_for_owner" | "completed" | "failed" | "fenced" | "canceled" | "skipped_overlap" | "skipped_unchanged" | "skipped_daily_cap" | "skipped_busy" | "missed";
+            status: components["schemas"]["WatchRunStatus"];
             /** Format: date-time */
             scheduled_at: string;
             /** Format: uuid */
@@ -35450,6 +35469,10 @@ export type WorkflowSummary = components["schemas"]["WorkflowSummary"];
 export type WorkflowTemplateParameter = components["schemas"]["WorkflowTemplateParameter"];
 export type WorkflowTemplateSummary = components["schemas"]["WorkflowTemplateSummary"];
 export type DefaultWorkflowId = components["schemas"]["DefaultWorkflowId"];
+export type DefaultWatchMinGapMinutes = components["schemas"]["DefaultWatchMinGapMinutes"];
+export type DefaultWatchRunSpendLimitNanoUsd = components["schemas"]["DefaultWatchRunSpendLimitNanoUsd"];
+export type DefaultWatchDailyRunCap = components["schemas"]["DefaultWatchDailyRunCap"];
+export type WatchRunStatus = components["schemas"]["WatchRunStatus"];
 export type WatchCalendarSchedule = components["schemas"]["WatchCalendarSchedule"];
 export type WatchCondition = components["schemas"]["WatchCondition"];
 export type WatchGate = components["schemas"]["WatchGate"];

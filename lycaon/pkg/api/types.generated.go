@@ -12883,7 +12883,7 @@ type WatchRun struct {
 	WatchID           string             `json:"watch_id"`
 	WatchName         string             `json:"watch_name"`
 	ProjectID         string             `json:"project_id"`
-	Status            string             `json:"status"`
+	Status            WatchRunStatus     `json:"status"`
 	ScheduledAt       time.Time          `json:"scheduled_at"`
 	SessionID         string             `json:"session_id,omitempty"`
 	MissedCount       int                `json:"missed_count"`
@@ -13819,6 +13819,15 @@ func GetProjectSourceRawImageMediaTypes() []string {
 
 // DefaultWorkflowID is the workflow_id that runs a standing watch with the chat's default workflow. A watch that targets an existing chat always uses it.
 const DefaultWorkflowID = "default"
+
+// DefaultWatchMinGapMinutes is the min_gap_minutes of a standing watch whose request names none.
+const DefaultWatchMinGapMinutes = 15
+
+// DefaultWatchRunSpendLimitNanoUSD is the run_spend_limit_nano_usd of a standing watch whose request names none.
+const DefaultWatchRunSpendLimitNanoUSD = 2000000000
+
+// DefaultWatchDailyRunCap is the daily_run_cap of a standing watch whose request names none.
+const DefaultWatchDailyRunCap = 8
 
 // Bounds declared by the schemas marked x-export-bounds.
 const (
