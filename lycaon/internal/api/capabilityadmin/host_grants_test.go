@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostresources"
@@ -107,6 +108,28 @@ func TestSettingsHostGrantPersistsAndAnnouncesOnlyAdmittedLeases(t *testing.T) {
 	want := wire.SettingsEvent{Area: wire.SettingsAreaApprovals, Scope: wire.SettingsScopeGlobal, Action: "updated"}
 	if len(got) != 1 || got[0] != want || facets[0] != string(wire.SettingsAreaApprovals) {
 		t.Fatalf("announced %+v on %v, want one approvals change", got, facets)
+	}
+}
+
+// A site approved for this device in Settings names no project and holds in
+// every one.
+func TestSettingsDeviceHostApprovalHoldsInEveryProject(t *testing.T) {
+	s, chat, _ := elevatedTestHandler(t)
+	rec := createGrantHTTP(t, s, wire.CreateApprovalGrantRequest{
+		Category: wire.ApprovalGrantCategoryHost, Scope: wire.ApprovalGrantScopeDevice, HostPattern: "docs.example.com",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("device approval answered %d %s", rec.Code, rec.Body.String())
+	}
+	for _, projectID := range []string{chat.ProjectID, "another-project"} {
+		action := hitl.ProposedAction{
+			Invocation: hitl.ActionInvocation{Tool: hitl.NetworkEgressTool, Args: map[string]any{
+				"host": "docs.example.com", "transport": string(egressproxy.TransportHTTPRequest)}},
+			Scope: hitl.ActionScope{SessionID: "chat", ProjectID: projectID},
+		}
+		if !s.Access.Gate.GrantCovers(action) {
+			t.Errorf("the approval does not hold in %s", projectID)
+		}
 	}
 }
 

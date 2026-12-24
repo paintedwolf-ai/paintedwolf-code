@@ -1,4 +1,4 @@
-import type { ApprovalGrantCategory } from "../../api/types.ts";
+import type { ApprovalGrantCategory, ApprovalGrantReach } from "../../api/types.ts";
 
 /** Shared labels for lease rows and filters. */
 export const GRANT_KIND_LABELS: Record<ApprovalGrantCategory, string> = {
