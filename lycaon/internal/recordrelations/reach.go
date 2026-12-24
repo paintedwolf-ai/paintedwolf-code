@@ -3,6 +3,7 @@ package recordrelations
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -275,23 +276,50 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 	return true, nil
 }
 
-// CheckWidening validates a requested hidden scope value on observations.
-// Root sessions may request "project" or "all"; workers are refused.
+// Width is how far a read of session records goes.
+type Width int
+
+const (
+	// WidthOwned covers the session and its workers' sessions.
+	WidthOwned Width = iota
+	WidthSession
+	WidthProject
+	WidthAll
+)
+
+// Width reads the hidden scope value a relation was asked for. Only results
+// widen, and never for a worker; ok is false for a value the caller may not use.
+func (top Topology) Width(rel Name, asked string) (width Width, ok bool) {
+	if rel != Observations && rel != ObservationLines {
+		return WidthOwned, true
+	}
+	switch asked = strings.TrimSpace(asked); {
+	case asked == "":
+		return WidthOwned, true
+	case asked == "session":
+		return WidthSession, true
+	case top.IsWorker:
+		return WidthOwned, false
+	case asked == "subtree":
+		return WidthOwned, true
+	case asked == "project":
+		return WidthProject, true
+	case asked == "all":
+		return WidthAll, true
+	default:
+		return WidthOwned, false
+	}
+}
+
+// CheckWidening refuses a hidden scope value the caller may not use.
 func (r Reach) CheckWidening(rel Name, scopeVal string) *NotAvailableError {
-	if rel != Observations {
-		return nil
-	}
-	s := strings.TrimSpace(scopeVal)
-	if s == "" || s == "session" {
-		return nil
-	}
-	if (s == "project" || s == "all") && !r.Topology.IsWorker {
+	if _, ok := r.Topology.Width(rel, scopeVal); ok {
 		return nil
 	}
 	return &NotAvailableError{
 		Relation: rel,
 		Kind:     SessionKind,
-		Scope:    s,
+		Scope:    strings.TrimSpace(scopeVal),
 		Reader:   r.ReaderRole(),
 		Reason:   "scope_widening",
 	}
@@ -324,7 +352,8 @@ func filterPermitted[R any](r Reach, rel Name, rows []R, values func(R) []any, s
 		assignment: slices.Index(meta.Columns, "assignment_id"),
 		sandbox:    slices.Index(meta.Columns, "sandbox_id"),
 	}
-	widened := rel == Observations && !r.Topology.IsWorker && (scopeVal == "project" || scopeVal == "all")
+	width, _ := r.Topology.Width(rel, scopeVal)
+	widened := width == WidthProject || width == WidthAll
 	out := make([]R, 0, len(rows))
 	for _, row := range rows {
 		if r.rowPermitted(meta, values(row), cols, widened) {
@@ -457,11 +486,19 @@ func (top Topology) ownsSession(sid string) bool {
 		return true
 	}
 	for _, csid := range top.ChildWorkerSessions {
-		if csid != "" && csid == sid {
+		if csid == sid {
 			return true
 		}
 	}
 	return false
+}
+
+// OwnedSessions lists the sessions whose records belong to the caller.
+func (top Topology) OwnedSessions() []string {
+	sessions := append(slices.Collect(maps.Values(top.ChildWorkerSessions)), top.SessionID)
+	sessions = slices.DeleteFunc(sessions, func(sid string) bool { return !top.ownsSession(sid) })
+	slices.Sort(sessions)
+	return slices.Compact(sessions)
 }
 
 func (top Topology) ownsWorker(wid string) bool {

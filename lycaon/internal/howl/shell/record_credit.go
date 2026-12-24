@@ -229,9 +229,9 @@ func DirectRecordQueryForDatabase(rel recordrelations.Relation, dbKind recordrel
 		}
 	}
 	q := "SELECT " + strings.Join(cols, ", ") + " FROM " + string(rel.Name)
-	if len(rel.Requires) > 0 {
-		preds := make([]string, 0, len(rel.Requires))
-		for _, req := range rel.Requires {
+	if pins := rel.Pins(); len(pins) > 0 {
+		preds := make([]string, 0, len(pins))
+		for _, req := range pins {
 			if req.Column == "" || req.From.Relation == "" || req.From.Column == "" {
 				return ""
 			}

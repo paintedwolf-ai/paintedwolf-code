@@ -58,28 +58,28 @@ func TestReachRulesAndWidening(t *testing.T) {
 		},
 	}
 
-	// Observations scope widening: worker refused, root session granted.
-	if err := worker.CheckWidening(recordrelations.Observations, ""); err != nil {
-		t.Fatalf("empty scope refused: %v", err)
-	}
-	if err := worker.CheckWidening(recordrelations.Observations, "session"); err != nil {
-		t.Fatalf("session scope refused: %v", err)
-	}
-	for _, wide := range []string{"project", "all"} {
-		err := worker.CheckWidening(recordrelations.Observations, wide)
-		if err == nil || err.Scope != wide || err.Reader != "coordinator" || err.Kind != recordrelations.SessionKind {
-			t.Fatalf("worker widening %q = %+v, want refused", wide, err)
-		}
-	}
+	// Requested widening: a worker is refused and a root session granted, for
+	// the listed results and for their lines alike.
 	rootSess := worker
 	rootSess.Topology.IsWorker = false
-	for _, wide := range []string{"project", "all"} {
-		if err := rootSess.CheckWidening(recordrelations.Observations, wide); err != nil {
-			t.Fatalf("root session widening %q refused: %v", wide, err)
+	for _, rel := range []recordrelations.Name{recordrelations.Observations, recordrelations.ObservationLines} {
+		for _, own := range []string{"", "session"} {
+			if err := worker.CheckWidening(rel, own); err != nil {
+				t.Fatalf("%s scope %q refused: %v", rel, own, err)
+			}
 		}
-	}
-	if err := rootSess.CheckWidening(recordrelations.Observations, "bogus"); err == nil {
-		t.Fatal("unknown scope accepted")
+		for _, wide := range []string{"subtree", "project", "all"} {
+			err := worker.CheckWidening(rel, wide)
+			if err == nil || err.Scope != wide || err.Reader != "coordinator" || err.Kind != recordrelations.SessionKind {
+				t.Fatalf("worker widening %s to %q = %+v, want refused", rel, wide, err)
+			}
+			if err := rootSess.CheckWidening(rel, wide); err != nil {
+				t.Fatalf("root session widening %s to %q refused: %v", rel, wide, err)
+			}
+		}
+		if err := rootSess.CheckWidening(rel, "bogus"); err == nil {
+			t.Fatalf("unknown scope of %s accepted", rel)
+		}
 	}
 
 	// Topology row filtering on observations: worker sees only own leg, root sees subtree or widened.

@@ -105,7 +105,7 @@ func ObservedURLsSorted(ev Ledger) []string {
 // touchPath records a path token the tool result observed, resolved to its
 // durable (root, scope-relative) identity. The first observed path becomes
 // the record's primary Path/RootID; paths rooted elsewhere are recorded in
-// rooted.owners so assembly can key them independently of the primary.
+// paths.owners so assembly can key them independently of the primary.
 func (rec *Record) touchPath(roots CitationRoots, token, tier string) {
 	if rec == nil {
 		return
@@ -128,22 +128,22 @@ func (rec *Record) touchPath(roots CitationRoots, token, tier string) {
 	} else {
 		rec.Fidelity = mergePathFidelity(rec.Fidelity, tier)
 	}
-	if rec.pathTiers == nil {
-		rec.pathTiers = make(map[string]string)
+	if rec.paths.tiers == nil {
+		rec.paths.tiers = make(map[string]string)
 	}
-	rec.pathTiers[id.ScopeRel] = mergePathFidelity(rec.pathTiers[id.ScopeRel], tier)
+	rec.paths.tiers[id.ScopeRel] = mergePathFidelity(rec.paths.tiers[id.ScopeRel], tier)
 	if id.RootID != rec.RootID {
-		if rec.rooted.owners == nil {
-			rec.rooted.owners = make(map[string]string)
+		if rec.paths.owners == nil {
+			rec.paths.owners = make(map[string]string)
 		}
-		rec.rooted.owners[id.ScopeRel] = id.RootID
+		rec.paths.owners[id.ScopeRel] = id.RootID
 	}
-	for _, existing := range rec.pathsTouched {
+	for _, existing := range rec.paths.touched {
 		if existing == id.ScopeRel {
 			return
 		}
 	}
-	rec.pathsTouched = append(rec.pathsTouched, id.ScopeRel)
+	rec.paths.touched = append(rec.paths.touched, id.ScopeRel)
 }
 
 // touchURL records a URL the tool result named: the first becomes the primary (the
@@ -275,8 +275,8 @@ func GrepMatchStats(rec Record) (lines, paths int) {
 
 func pathTrustOnRecord(rec Record, path string) string {
 	path = NormalizeLedgerPath(path)
-	if rec.pathTiers != nil {
-		if t, ok := rec.pathTiers[path]; ok && t != "" {
+	if rec.paths.tiers != nil {
+		if t, ok := rec.paths.tiers[path]; ok && t != "" {
 			return t
 		}
 	}
@@ -300,7 +300,7 @@ func IndexedPathsForRecord(rec Record) []string {
 		out = append(out, p)
 	}
 	add(rec.Path)
-	for _, p := range rec.pathsTouched {
+	for _, p := range rec.paths.touched {
 		add(p)
 	}
 	for p := range rec.grepLines {

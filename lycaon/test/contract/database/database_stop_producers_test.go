@@ -247,7 +247,7 @@ func TestRecordsFilterRequiredFacts(t *testing.T) {
 	}
 	for _, name := range catalog.Names() {
 		rel, _ := recordrelations.Lookup(string(name))
-		for _, q := range rel.Requires {
+		for _, q := range rel.Pins() {
 			seen++
 			cause := toolhost.DatabaseStop(shell.RecordsFilterRequired, &shell.StatementError{Index: 2, Err: &recordrelations.FilterRequiredError{Relation: rel.Name, Column: q.Column}}, shell.Result{})
 			if cause.Code != policycode.CommandRecordsFilterRequired || cause.Data["database_relation"] != string(rel.Name) ||

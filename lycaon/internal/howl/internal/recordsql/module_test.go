@@ -211,7 +211,7 @@ func TestRequiredValuesAndHostExamples(t *testing.T) {
 			t.Fatalf("%s example called its reader %d times", rel.Name, rec.calls[rel.Name])
 		}
 		got := rec.reqs[rel.Name][0].Equal
-		for _, q := range rel.Requires {
+		for _, q := range rel.Pins() {
 			if got[q.Column] != "x" && got[q.Column] != int64(1) {
 				t.Errorf("%s example did not pass %s: %v", rel.Name, q.Column, got)
 			}
@@ -236,7 +236,15 @@ func TestArgumentsReachTheReaderAndTheRow(t *testing.T) {
 		for i := range values {
 			values[i] = "'x'"
 		}
-		query := "SELECT " + strings.Join(rel.Arguments, ", ") + " FROM " + string(rel.Name) + "(" + strings.Join(values, ", ") + ")"
+		// A required column that is not an argument is pinned beside them.
+		pinned, pins := " WHERE TRUE", 0
+		for _, q := range rel.Requires {
+			if !slices.Contains(rel.Arguments, q.Column) {
+				pinned += " AND " + q.Column + " = 'x'"
+				pins++
+			}
+		}
+		query := "SELECT " + strings.Join(rel.Arguments, ", ") + " FROM " + string(rel.Name) + "(" + strings.Join(values, ", ") + ")" + pinned
 		got, err := firstRow(ctx, c, query, len(rel.Arguments))
 		testutil.FailErr(t, query, err)
 		for i, v := range got {
@@ -244,7 +252,7 @@ func TestArgumentsReachTheReaderAndTheRow(t *testing.T) {
 				t.Errorf("%s argument %s read back %v", rel.Name, rel.Arguments[i], v)
 			}
 		}
-		if req := rec.reqs[rel.Name]; len(req) != 1 || len(req[0].Equal) != len(rel.Arguments) {
+		if req := rec.reqs[rel.Name]; len(req) != 1 || len(req[0].Equal) != len(rel.Arguments)+pins {
 			t.Errorf("%s reader requests %v", rel.Name, req)
 		}
 		m.End()
@@ -264,7 +272,7 @@ func TestArgumentsReachTheReaderAndTheRow(t *testing.T) {
 				malformed := slices.Clone(values)
 				malformed[i] = bad
 				m.Begin(ctx)
-				_, err := drain(ctx, c, "SELECT * FROM "+string(rel.Name)+"("+strings.Join(malformed, ", ")+")")
+				_, err := drain(ctx, c, "SELECT * FROM "+string(rel.Name)+"("+strings.Join(malformed, ", ")+")"+pinned)
 				var refused *recordrelations.FilterRequiredError
 				if err == nil || !errors.As(m.Failure(), &refused) || refused.Column != arg {
 					t.Errorf("%s(%s=%s): err %v failure %v", rel.Name, arg, bad, err, m.Failure())

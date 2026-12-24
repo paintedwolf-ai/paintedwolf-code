@@ -189,6 +189,7 @@ var tableLifetimes = map[string]tableLifetime{
 	"session_entries":                 cascadeOwnedBy("sessions"),
 	"session_model_limits":            cascadeOwnedBy("sessions"),
 	"command_completions":             cascadeOwnedBy("sessions"),
+	"process_runs":                    cascadeOwnedBy("sessions"),
 	"session_progress":                cascadeOwnedBy("sessions"),
 	"session_progress_items":          cascadeOwnedBy("session_progress"),
 	"session_scan_bindings":           cascadeOwnedBy("sessions"),

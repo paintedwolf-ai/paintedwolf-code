@@ -15,6 +15,8 @@
 # completeness  delivery_only | retained_body | ledger_window | git_history | inventory_revision
 # requires      columns a read must pin by equality, each with the relation and
 #               column a host-built example takes a value from (newest by order)
+# disambiguates columns a reader asks for only when the required values name more
+#               than one record; the example pins them too
 # fields        fields of the reader's typed result that are not a same-named
 #               column of the relation their declaring type becomes rows of
 #               (a sibling relation's column does not count), keyed by Go type
@@ -145,21 +147,10 @@ relations:
     completeness: retained_body
     requires:
       - { column: handle_id, from: { relation: observations, column: handle_id, order: created_at } }
+    disambiguates:
+      - { column: session_id, from: { relation: observations, column: session_id, order: created_at } }
     fields:
       - { field: recall.Hit.body, column: text }
-  held_calls:
-    database: records
-    kind: session
-    owner: held_calls
-    evidence: { kind: none }
-    untrusted: []
-    persistable: false
-    completeness: delivery_only
-    fields:
-      - { field: heldtools.resultPayload.handle, column: held_id }
-      - { field: heldtools.resultPayload.codes, column: rejection_codes }
-      - { field: heldtools.resultPayload.result, column: result_handle }
-
   source_files:
     database: root
     kind: root

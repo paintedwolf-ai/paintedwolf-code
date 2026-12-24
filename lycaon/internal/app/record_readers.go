@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/toolhost"
@@ -24,7 +25,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// recordReaders answers the coordination, review, overlay, catalog, cost,
+// recordReaders answers the transcript, coordination, review, overlay, catalog, cost,
 // secret, source and Git record relations of one invocation from the owners of
 // that state.
 type recordReaders struct {
@@ -52,8 +53,17 @@ func (b *serveBuilder) wireRecordReaders() {
 	}
 	readers := b.recordReaders()
 	b.sessions.Manager.ToolContext.AddRecordReaderBinder(readers.bindCoordination)
+	b.sessions.Manager.ToolContext.AddRecordReaderBinder(readers.bindTranscript)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindSource)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindGit)
+}
+
+// bindTranscript attaches the session's messages and recorded results.
+func (r recordReaders) bindTranscript(_ context.Context, tctx tools.ToolContext, readers *recordrelations.Readers) {
+	if r.boards == nil || r.boards.Recall == nil {
+		return
+	}
+	r.boards.Recall.BindRelations(readers, recall.RelationCaller{ProjectID: tctx.Identity.ProjectID, Topology: recordaccess.Topology(tctx)})
 }
 
 // bindGit attaches one visible root's Git history and status, read from

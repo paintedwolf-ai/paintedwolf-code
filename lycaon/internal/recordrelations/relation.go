@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -38,6 +39,7 @@ type Relation struct {
 	Persistable         bool
 	Completeness        Completeness
 	Requires            []Require
+	Disambiguates       []Require
 	// Columns are the visible DDL columns in order; Arguments are the hidden
 	// columns that carry table-valued arguments, after them.
 	Columns   []string
@@ -76,6 +78,14 @@ func Lookup(name string) (Relation, bool) {
 // []byte or nil).
 type Request struct {
 	Equal map[string]any
+	// Columns are the columns the statement reads, or nil when they are not
+	// known. A reader may skip the work behind a column that is not read.
+	Columns map[string]bool
+}
+
+// Reads reports whether the statement may read any of these columns.
+func (r Request) Reads(columns ...string) bool {
+	return r.Columns == nil || slices.ContainsFunc(columns, func(c string) bool { return r.Columns[c] })
 }
 
 // FilterRequiredError reports a read without a value it requires. Column is a
@@ -102,11 +112,15 @@ type CodedError interface {
 	RejectData() map[string]any
 }
 
+// Pins lists the columns that together name one record of the relation.
+func (r Relation) Pins() []Require { return slices.Concat(r.Requires, r.Disambiguates) }
+
 // Example is a query of the right shape for a relation that requires a value:
-// each required value comes from the newest row of its declared source.
+// each value that names the record comes from the newest row of its declared source.
 // Names are catalog identifiers, never model text.
 func (r Relation) Example() string {
-	if len(r.Requires) == 0 {
+	pins := r.Pins()
+	if len(pins) == 0 {
 		return ""
 	}
 	type group struct {
@@ -116,8 +130,8 @@ func (r Relation) Example() string {
 		as      []string
 	}
 	var groups []*group
-	pin := make([]string, 0, len(r.Requires))
-	for _, q := range r.Requires {
+	pin := make([]string, 0, len(pins))
+	for _, q := range pins {
 		var g *group
 		for _, candidate := range groups {
 			if candidate.source == q.From.Relation && candidate.order == q.From.Order {
