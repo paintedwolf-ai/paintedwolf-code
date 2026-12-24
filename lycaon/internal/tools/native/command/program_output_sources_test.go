@@ -554,7 +554,7 @@ func TestRecordSourceNavReadDeliveryReusesParseAndSkipsWhenDisabled(t *testing.T
 		}
 
 		time.Sleep(time.Hour)
-		svc := sourcenav.NewService()
+		svc := sourcenav.NewService(nil)
 		cand, ok := prepareInTurn(ctx, svc, sourcenav.EvaluateInput{
 			SessionID:   "s-e2e",
 			TurnID:      "t1",
@@ -745,7 +745,7 @@ func checkRecordSourceNavReadDeliveryPreservesAreaContextForSmallDirArmBAndNeste
 	if len(nestedNav.AreaReads) == 0 {
 		t.Fatalf("expected AreaReads preserved for complete inner unit nested inside outer section")
 	}
-	svc := sourcenav.NewService()
+	svc := sourcenav.NewService(nil)
 	cand, ok := prepareInTurn(ctx, svc, sourcenav.EvaluateInput{
 		SessionID:   "s-nested",
 		TurnID:      "t1",

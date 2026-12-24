@@ -415,8 +415,10 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 					SessionOutputDir: run.toolCtx.Host.SessionOutputDir,
 					Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
 				})
+				raised := result.facts
+				raised.SourceNav.Edits = captures.fileEdits
 				content, facts := l.Deps.EnrichToolOutput(enrichCtx, sess, run.call.Name, run.call.Args,
-					result.content, result.facts, captures.completion, run.doomPreCount+1)
+					result.content, raised, captures.completion, run.doomPreCount+1)
 				result.content, result.facts = content, facts
 			}
 			if result.facts.ContentReplaced {

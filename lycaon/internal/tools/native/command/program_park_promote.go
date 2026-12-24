@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -37,6 +38,7 @@ func (r *ProgramRuntime) renderParkedResult(ctx context.Context, run *programRun
 			facts.Confine.Refusals = confine.SandboxRefusals{}
 		}
 		facts = facts.Merge(extra)
+		facts.SourceNav.Edits = slices.Clone(out.FileEdits)
 	})
 	content, _ = r.PostTool(ctx, sess, run.tool, run.envelope, content, 0, facts)
 	return content

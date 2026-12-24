@@ -36,7 +36,7 @@ func TestFinalFramedNoteBoundedAcrossAllVariants(t *testing.T) {
 	longName := "VeryLongFunctionNameWithEscaped" + strings.Repeat("Segment", 8)
 	goSrc := "package demo\n\nfunc " + longName + "() {\n\ta := 1\n\tb := 2\n\tc := a + b\n\t_ = c\n}\n"
 
-	svc := sourcenav.NewService()
+	svc := sourcenav.NewService(nil)
 	svc.BeginTurn("s-frame", "t-1")
 	budget := guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes)
 	ctx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
@@ -98,7 +98,7 @@ func TestFinalFramedNoteBoundedAcrossAllVariants(t *testing.T) {
 	}
 
 	// 3. SOURCE_AREA_CONTEXT with a long directory name.
-	areaSvc := sourcenav.NewService()
+	areaSvc := sourcenav.NewService(nil)
 	areaSvc.BeginTurn("s-area-frame", "t-1")
 	p3, ok := areaSvc.Prepare(ctx, sourcenav.EvaluateInput{
 		EnabledPolicies: everyPolicy,
@@ -211,7 +211,7 @@ func TestDetectGeneratedSourceAuthoritative(t *testing.T) {
 func TestDisplaySanitizationAndExactPathIdentity(t *testing.T) {
 	warmGoGrammar(t)
 	goSrc := []byte("package demo\n\nfunc Outer() {\n\ta := 1\n\tb := 2\n\tc := a + b\n\t_ = c\n}\n")
-	svc := sourcenav.NewService()
+	svc := sourcenav.NewService(nil)
 
 	// Two distinct paths whose display spellings would collide if invisible/whitespace were stripped or collapsed:
 	// path1 has U+200B zero-width space + bidi RLO U+202E; path2 has literal `\u200b` + `\u202e`.
@@ -305,7 +305,7 @@ func TestTurnLifecycleFencesLatePrepareSettleAndCancel(t *testing.T) {
 	goSrc := []byte("package demo\n\nfunc Outer() {\n\ta := 1\n\tb := 2\n\tc := a + b\n\t_ = c\n}\n")
 	enteredOldPrepare := make(chan struct{})
 	releaseOldPrepare := make(chan struct{})
-	svc := sourcenav.NewService()
+	svc := sourcenav.NewService(nil)
 
 	// Use non-monotonic opaque turn IDs ("turn-z" followed by "turn-a") to prove no lexical ordering is used.
 	svc.BeginTurn("s-turn", "turn-z")

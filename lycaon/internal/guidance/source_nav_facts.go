@@ -3,6 +3,9 @@ package guidance
 import (
 	"context"
 	"maps"
+	"slices"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SourceNavStructuralUnit mirrors one parsed structural unit carried within a
@@ -96,7 +99,9 @@ type SourceNavObservation struct {
 	CallerID     string
 	Reads        []SourceNavReadWindow
 	AreaReads    []SourceNavAreaRead
-	readCache    map[sourceNavReadCacheKey]sourceNavReadCacheEntry
+	// Edits holds the text changes of a finished result, one for each file.
+	Edits     []api.FileEditSnapshot
+	readCache map[sourceNavReadCacheKey]sourceNavReadCacheEntry
 }
 
 // LookupReadCache returns the invocation-scoped cached source bytes and parsed
@@ -149,7 +154,7 @@ func (o *SourceNavObservation) StoreReadCache(rootID, viewID, path, revision str
 
 // Empty reports whether no source navigation observations were recorded.
 func (o SourceNavObservation) Empty() bool {
-	return len(o.Reads) == 0 && len(o.AreaReads) == 0
+	return len(o.Reads) == 0 && len(o.AreaReads) == 0 && len(o.Edits) == 0
 }
 
 // Merge combines observations from staged tool execution and settlement while
@@ -169,6 +174,7 @@ func (o SourceNavObservation) Merge(other SourceNavObservation) SourceNavObserva
 			Reads:        mergeDistinctReadWindows(o.Reads, other.Reads),
 			AreaReads:    mergeDistinctAreaReads(o.AreaReads, other.AreaReads),
 			readCache:    mergeReadCaches(o.readCache, other.readCache),
+			Edits:        append(slices.Clone(o.Edits), other.Edits...),
 		}
 		if out.TurnID == "" {
 			out.TurnID = other.TurnID
@@ -185,6 +191,7 @@ func (o SourceNavObservation) Merge(other SourceNavObservation) SourceNavObserva
 		Reads:        append(append([]SourceNavReadWindow(nil), o.Reads...), other.Reads...),
 		AreaReads:    append(append([]SourceNavAreaRead(nil), o.AreaReads...), other.AreaReads...),
 		readCache:    mergeReadCaches(o.readCache, other.readCache),
+		Edits:        append(slices.Clone(o.Edits), other.Edits...),
 	}
 	if out.InvocationID == "" {
 		out.InvocationID = other.InvocationID

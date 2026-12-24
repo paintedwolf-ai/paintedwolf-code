@@ -4,12 +4,15 @@ import "github.com/lycaon/lycaon/internal/guidance"
 
 // Stable OAR post-invoke policy identifiers for source navigation notes.
 const (
+	PolicyCallers     = "SOURCE_WRITE_CALLS"
 	PolicyReadContext = "SOURCE_READ_CONTEXT"
 	PolicyAreaContext = "SOURCE_AREA_CONTEXT"
 )
 
 // Note variant discriminators for structured telemetry and policy projection.
 const (
+	VariantCallers         = "callers"
+	VariantManyFiles       = "many_files"
 	VariantMissingName     = "missing_name"
 	VariantMissingBoundary = "missing_boundary"
 	VariantAreaContext     = "area_context"
@@ -19,9 +22,13 @@ const (
 const (
 	MaxReadWindowLines = 40
 	MaxRevisionBytes   = 128 * 1024
-	// MaxInvocationParseBytes bounds the source one tool call's notes parse, or
-	// read again to check it.
+	// MaxInvocationParseBytes bounds the source one tool call's notes parse for
+	// each kind of note.
 	MaxInvocationParseBytes = 4 * MaxRevisionBytes
+	// MaxCallerFiles and MaxCallerBytes bound what is read to find the callers
+	// of the functions that one tool call changed.
+	MaxCallerFiles = 16
+	MaxCallerBytes = 256 * 1024
 )
 
 // Note is the single winning source navigation note selected for one tool result.

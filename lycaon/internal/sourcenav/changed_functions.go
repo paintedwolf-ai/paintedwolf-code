@@ -23,6 +23,8 @@ type changedFunction struct {
 	line int
 }
 
+func (f changedFunction) removed() bool { return f.line == 0 }
+
 // functionText is one function of a file with the text that is its own:
 // without the functions inside it, which are listed by themselves.
 type functionText struct {

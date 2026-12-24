@@ -69,7 +69,7 @@ type readCandidate struct {
 	lastLine  int
 	unit      repomap.StructuralUnit
 	summary   string
-	unitKey   turnUnitKey
+	claim     claim
 }
 
 type readParseKey struct {
@@ -89,10 +89,10 @@ func evaluateReadContext(
 	in EvaluateInput,
 	available int,
 	priorDelivered map[turnReadKey]lineSet,
-	claimedReads map[turnUnitKey]struct{},
-) (readCandidate, bool) {
-	if len(in.Observation.Reads) == 0 {
-		return readCandidate{}, false
+	claimed map[claim]struct{},
+) (Note, claim, bool) {
+	if !in.EnabledPolicies[PolicyReadContext] || len(in.Observation.Reads) == 0 {
+		return Note{}, claim{}, false
 	}
 	var best readCandidate
 	hasBest := false
@@ -100,9 +100,9 @@ func evaluateReadContext(
 
 	for _, w := range in.Observation.Reads {
 		if ctx.Err() != nil {
-			return readCandidate{}, false
+			return Note{}, claim{}, false
 		}
-		cand, ok := evaluateReadWindow(ctx, in, w, available, priorDelivered, claimedReads, invParsed)
+		cand, ok := evaluateReadWindow(ctx, in, w, available, priorDelivered, claimed, invParsed)
 		if !ok {
 			continue
 		}
@@ -111,7 +111,7 @@ func evaluateReadContext(
 			hasBest = true
 		}
 	}
-	return best, hasBest
+	return Note{Policy: PolicyReadContext, Variant: best.variant, Summary: best.summary, Path: best.path}, best.claim, hasBest
 }
 
 func evaluateReadWindow(
@@ -120,7 +120,7 @@ func evaluateReadWindow(
 	w guidance.SourceNavReadWindow,
 	available int,
 	priorDelivered map[turnReadKey]lineSet,
-	claimedReads map[turnUnitKey]struct{},
+	claimed map[claim]struct{},
 	invParsed map[readParseKey]readParseCacheEntry,
 ) (readCandidate, bool) {
 	if w.Clipped || w.FirstLine < 1 || w.LastLine < w.FirstLine {
@@ -165,7 +165,8 @@ func evaluateReadWindow(
 		return readCandidate{}, false
 	}
 
-	unitKey := turnUnitKey{
+	about := claim{
+		policy:    PolicyReadContext,
 		sessionID: in.SessionID,
 		turnID:    in.TurnID,
 		callerID:  in.CallerID,
@@ -176,7 +177,7 @@ func evaluateReadWindow(
 		firstLine: unit.FirstLine,
 		lastLine:  unit.LastLine,
 	}
-	if _, already := claimedReads[unitKey]; already {
+	if _, already := claimed[about]; already {
 		return readCandidate{}, false
 	}
 
@@ -212,7 +213,7 @@ func evaluateReadWindow(
 		lastLine:  w.LastLine,
 		unit:      unit,
 		summary:   summary,
-		unitKey:   unitKey,
+		claim:     about,
 	}, true
 }
 

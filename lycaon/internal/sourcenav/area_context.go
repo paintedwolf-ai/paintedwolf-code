@@ -16,7 +16,7 @@ type areaFileKey struct {
 }
 
 type areaCandidate struct {
-	key           sessionAreaKey
+	key           claim
 	observedLines int
 	unrangedLines int
 	fileSpans     map[areaFileKey]lineSet
@@ -51,13 +51,13 @@ func evaluateAreaContext(
 	ctx context.Context,
 	in EvaluateInput,
 	available int,
-	claimedAreas map[sessionAreaKey]struct{},
-) (Note, sessionAreaKey, bool) {
-	if len(in.Observation.AreaReads) == 0 {
-		return Note{}, sessionAreaKey{}, false
+	claimed map[claim]struct{},
+) (Note, claim, bool) {
+	if !in.EnabledPolicies[PolicyAreaContext] || len(in.Observation.AreaReads) == 0 {
+		return Note{}, claim{}, false
 	}
 
-	agg := make(map[sessionAreaKey]*areaCandidate, len(in.Observation.AreaReads))
+	agg := make(map[claim]*areaCandidate, len(in.Observation.AreaReads))
 	for _, ar := range in.Observation.AreaReads {
 		if ar.Generated || (ar.ObservedLines <= 0 && (ar.FirstLine <= 0 || ar.LastLine < ar.FirstLine)) || ar.Dir == "" {
 			continue
@@ -66,13 +66,14 @@ func evaluateAreaContext(
 		if dir == "" {
 			continue
 		}
-		k := sessionAreaKey{
+		k := claim{
+			policy:    PolicyAreaContext,
 			sessionID: in.SessionID,
 			rootID:    ar.RootID,
 			viewID:    ar.ViewID,
-			dir:       dir,
+			path:      dir,
 		}
-		if _, seen := claimedAreas[k]; seen {
+		if _, seen := claimed[k]; seen {
 			continue
 		}
 		entry := agg[k]
@@ -97,7 +98,7 @@ func evaluateAreaContext(
 			cand.directory, _ = optionalwork.Do(ctx, "source_nav.directory", func() guidance.SourceNavDirectory { return cand.list(ctx) })
 		}
 		if ctx.Err() != nil {
-			return Note{}, sessionAreaKey{}, false
+			return Note{}, claim{}, false
 		}
 		if cand.directory.Known || len(cand.directory.NearestGuides) > 0 {
 			best = cand
@@ -105,14 +106,14 @@ func evaluateAreaContext(
 		}
 	}
 	if best == nil {
-		return Note{}, sessionAreaKey{}, false
+		return Note{}, claim{}, false
 	}
 
 	summary := formatAreaContextSummary(ctx, best, available)
 	if summary == "" {
-		return Note{}, sessionAreaKey{}, false
+		return Note{}, claim{}, false
 	}
-	return Note{Policy: PolicyAreaContext, Variant: VariantAreaContext, Summary: summary, Path: best.key.dir}, best.key, true
+	return Note{Policy: PolicyAreaContext, Variant: VariantAreaContext, Summary: summary, Path: best.key.path}, best.key, true
 }
 
 func areaCandidateBetter(a, b *areaCandidate) bool {
@@ -122,11 +123,11 @@ func areaCandidateBetter(a, b *areaCandidate) bool {
 	if a.key.rootID != b.key.rootID {
 		return a.key.rootID < b.key.rootID
 	}
-	return a.key.dir < b.key.dir
+	return a.key.path < b.key.path
 }
 
 func formatAreaContextSummary(ctx context.Context, cand *areaCandidate, available int) string {
-	dir := sanitizeDisplay(cand.key.dir)
+	dir := sanitizeDisplay(cand.key.path)
 	if dir == "" {
 		return ""
 	}

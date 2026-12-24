@@ -1,0 +1,26 @@
+spec_version: "1.0"
+id: SOURCE_WRITE_CALLS
+kind: invariant
+on: tool.post_invoke
+selector:
+  tools: [command, python]
+requires_facts: [paintedwolf.source_nav_policy, paintedwolf.source_nav_summary]
+when: paintedwolf.source_nav_policy == "SOURCE_WRITE_CALLS"
+effect: warn
+x-paintedwolf-category: informational
+x-paintedwolf-emit: guard:source_nav
+message: calls of a changed function
+what: '{{ paintedwolf.source_nav_summary }}'
+x-paintedwolf-scenarios:
+  - id: removed
+    vars:
+      tool: command
+      profile: implement
+      source_nav_policy: SOURCE_WRITE_CALLS
+      source_nav_summary: 'Compute is gone from pkg/a.go and still called at pkg/use.go:18.'
+  - id: many_files
+    vars:
+      tool: python
+      profile: implement
+      source_nav_policy: SOURCE_WRITE_CALLS
+      source_nav_summary: 'Get in pkg/a.go changed. The name stands in 240 files; its calls were not looked up.'

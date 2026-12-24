@@ -54,7 +54,7 @@ func TestNoteCountsAsDeliveredOnlyWhenItsWholeTextIsPrinted(t *testing.T) {
 
 func TestSettleSourceNavigationRetainsVerifiedLinesWhenNoteSuppressed(t *testing.T) {
 	guidancetestsetup.Install()
-	nav := sourcenav.NewService()
+	nav := sourcenav.NewService(nil)
 	nav.BeginTurn("s-retain", "t-1")
 	svc := &Service{sourceNav: nav}
 

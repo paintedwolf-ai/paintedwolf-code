@@ -72,7 +72,7 @@ func (m *Service) SetScratchAvailable(fn func(ctx context.Context, sess *api.Ses
 func New(profiles Profiles) *Service {
 	return &Service{
 		profiles:  profiles,
-		sourceNav: sourcenav.NewService(),
+		sourceNav: sourcenav.NewService(nil),
 	}
 }
 func (m *Service) FillSessionFacts(ctx context.Context, gc *oar.GuardContext, sess *api.Session, tool string, args map[string]any) {
