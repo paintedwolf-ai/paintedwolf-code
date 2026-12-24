@@ -220,7 +220,9 @@ func runManagedPython(
 		}
 		refused := refusedResult(resp.StopCode)
 		refused.EffectCertainty = resp.certainty()
-		return refused, toolrejection.RejectInvalidArguments(resp.StopCode, facts)
+		reject := toolrejection.RejectInvalidArguments(resp.StopCode, facts)
+		reject.BeforeEffect = refused.EffectCertainty == toolcontract.EffectNone
+		return refused, reject
 	}
 	return toolcontract.ProducerResult{
 		Status:              resp.ExitCode,

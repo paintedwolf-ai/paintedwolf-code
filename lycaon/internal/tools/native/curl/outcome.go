@@ -129,40 +129,10 @@ func (inv *invocation) settle(err error) (toolcontract.ProducerResult, error) {
 	return result, err
 }
 
-func preWireFailure(err error) bool {
-	var dns *net.DNSError
-	var op *net.OpError
-	var tlsFault *outboundhttp.TLSFault
-	if errors.As(err, &dns) || errors.As(err, &tlsFault) {
-		return true
-	}
-	return errors.As(err, &op) && op.Op == "dial"
-}
-
-func exchangeCertainty(err error) toolcontract.EffectCertainty {
-	var exchange *outboundhttp.ExchangeError
-	if !errors.As(err, &exchange) || exchange.RequestsStarted <= 0 {
-		return toolcontract.EffectNone
-	}
-	if exchange.RequestsStarted > exchange.ResponsesReceived {
-		if preWireFailure(err) {
-			if exchange.ResponsesReceived > 0 {
-				return toolcontract.EffectCompleted
-			}
-			return toolcontract.EffectNone
-		}
-		return toolcontract.EffectUnknown
-	}
-	if exchange.ResponsesReceived > 0 {
-		return toolcontract.EffectCompleted
-	}
-	return toolcontract.EffectNone
-}
-
 // failure settles an unsuccessful run as a host refusal or curl's exit.
 func (inv *invocation) failure(err error) (toolcontract.ProducerResult, error) {
 	var hopRefusal *httpaction.HopRefusal
-	if _, denied := egressgate.Denied(inv.ctx); denied || errors.As(err, &hopRefusal) || (errors.Is(err, context.Canceled) && exchangeCertainty(err) != toolcontract.EffectUnknown) {
+	if _, denied := egressgate.Denied(inv.ctx); denied || errors.As(err, &hopRefusal) || (errors.Is(err, context.Canceled) && outboundhttp.EffectCertainty(err) != toolcontract.EffectUnknown) {
 		return inv.refused(err, 7)
 	}
 	var transport *httpaction.TransportFailure
@@ -205,7 +175,7 @@ func (inv *invocation) refused(err error, code int) (toolcontract.ProducerResult
 			}})
 		}
 	}
-	certainty := exchangeCertainty(err)
+	certainty := outboundhttp.EffectCertainty(err)
 	if certainty == toolcontract.EffectNone && inv.exchange != nil {
 		certainty = toolcontract.EffectCompleted
 	}

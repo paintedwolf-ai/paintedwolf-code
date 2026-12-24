@@ -5,8 +5,11 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // Permanent identifies request failures that retries cannot resolve.
@@ -225,3 +228,30 @@ type ExchangeError struct {
 
 func (e *ExchangeError) Error() string { return e.Err.Error() }
 func (e *ExchangeError) Unwrap() error { return e.Err }
+
+// EffectCertainty reports what a failed exchange is known to have done at its
+// servers. A request that started and got no response may have been acted on,
+// unless it failed before a connection could carry it.
+func EffectCertainty(err error) toolcontract.EffectCertainty {
+	var exchange *ExchangeError
+	if !errors.As(err, &exchange) || exchange.RequestsStarted <= 0 {
+		return toolcontract.EffectNone
+	}
+	if exchange.RequestsStarted > exchange.ResponsesReceived && !failedBeforeSending(err) {
+		return toolcontract.EffectUnknown
+	}
+	if exchange.ResponsesReceived > 0 {
+		return toolcontract.EffectCompleted
+	}
+	return toolcontract.EffectNone
+}
+
+func failedBeforeSending(err error) bool {
+	var dns *net.DNSError
+	var op *net.OpError
+	var tlsFault *TLSFault
+	if errors.As(err, &dns) || errors.As(err, &tlsFault) {
+		return true
+	}
+	return errors.As(err, &op) && op.Op == "dial"
+}

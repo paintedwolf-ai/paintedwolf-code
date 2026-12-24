@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func TestPythonEffectsCountWhatIsKnown(t *testing.T) {
@@ -24,9 +25,9 @@ func TestPythonEffectsCountWhatIsKnown(t *testing.T) {
 		{name: "published", settlement: &pythonruntime.SettlementReport{Published: published}, completed: 1},
 		{name: "conflict after a file", settlement: &pythonruntime.SettlementReport{Published: published, Conflicts: []pythonruntime.RevisionConflict{{}}, PartialFailure: failure}, completed: 1},
 		{name: "failed write", settlement: &pythonruntime.SettlementReport{PartialFailure: failure}, uncertain: 1},
-		{name: "answered request", request: &pythonadmission.HTTPRecord{Status: 200}, completed: 1},
-		{name: "refused request", request: &pythonadmission.HTTPRecord{Error: "denied"}},
-		{name: "interrupted request", request: &pythonadmission.HTTPRecord{BytesSent: 3, PartialFailure: true, Error: "reset"}, uncertain: 1},
+		{name: "answered request", request: &pythonadmission.HTTPRecord{Status: 200, EffectCertainty: toolcontract.EffectCompleted}, completed: 1},
+		{name: "refused request", request: &pythonadmission.HTTPRecord{Error: "denied", EffectCertainty: toolcontract.EffectNone}},
+		{name: "unanswered request", request: &pythonadmission.HTTPRecord{Error: "reset", EffectCertainty: toolcontract.EffectUnknown}, uncertain: 1},
 		{name: "shared temp", temp: true, completed: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

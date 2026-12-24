@@ -74,10 +74,11 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 func pythonEffects(resp *portablepython.ToolResponse) (completed, uncertain int) {
 	if receipts := resp.AdmissionEvidence; receipts != nil {
 		for _, request := range receipts.HTTPRecords() {
-			switch {
-			case request.PartialFailure:
+			switch request.EffectCertainty {
+			case toolcontract.EffectNone:
+			case toolcontract.EffectAttempted, toolcontract.EffectUnknown:
 				uncertain++
-			case request.Status != 0 && request.Error == "":
+			case toolcontract.EffectCompleted:
 				completed++
 			}
 		}
