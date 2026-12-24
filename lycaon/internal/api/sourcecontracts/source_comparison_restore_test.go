@@ -166,6 +166,19 @@ func newComparedProject(t *testing.T) *comparedProject {
 	return &comparedProject{srv: srv, ledger: ledger, p: contractfixture.CreateProjectForTest(t, srv, nested), repo: repo, root: nested}
 }
 
+// offersRestore reads whether the list of changes since the last commit has
+// this file as one whose content can be restored.
+func (f comparedFile) offersRestore(t *testing.T) bool {
+	t.Helper()
+	for _, file := range contractfixture.ReadCommitReview(t, f.srv, f.p.ID, "", "100").Files {
+		if file.Path == f.path && file.Commit != nil {
+			return wire.SourceContentAvailability(file.Commit.Availability).IsRestorable()
+		}
+	}
+	t.Fatalf("%s is not among the changes since the last commit", f.path)
+	return false
+}
+
 func (c *comparedProject) file(before, after []byte) comparedFile {
 	c.files++
 	path := fmt.Sprintf("src/note-%d.txt", c.files)
@@ -178,42 +191,45 @@ func (c *comparedProject) file(before, after []byte) comparedFile {
 // Restoring the start of a comparison and undoing it are exact for every form
 // of content, whichever comparison names the change.
 func TestRestoringAComparisonAndUndoingItKeepEveryByte(t *testing.T) {
-	text := fileContents["text"]
+	type change struct {
+		name          string
+		before, after []byte
+	}
+	changes := []change{{"from one binary file to another", fileContents["bytes, not text"], []byte{0x00, 0xfe, 0x80, 0x00}}}
+	for name, content := range fileContents {
+		changes = append(changes, change{"from " + name, content, []byte("something else\n")},
+			change{"to " + name, []byte("start one\ntwo\n"), content})
+	}
 	for start, selectComparison := range comparisonStarts {
 		project := newComparedProject(t)
-		for name, content := range fileContents {
-			for _, change := range []struct {
-				name          string
-				before, after []byte
-			}{
-				{"from " + name, content, []byte("something else\n")},
-				{"to " + name, append([]byte("start "), text...), content},
-			} {
-				t.Run(start+"/"+change.name, func(t *testing.T) {
-					f := project.file(change.before, change.after)
-					request := wire.SourceComparisonRestoreRequest{
-						OperationID: uuid.NewString(), RootID: f.p.Roots[0].ID, Path: f.path,
-						Comparison: selectComparison(t, f), Base: tipOf(f.after),
-					}
-					target := "/v1/projects/" + f.p.ID + "/source/comparison/restore"
-					var restored wire.SourceComparisonRestoreResponse
-					if code := postRestore(t, f.srv, target, request, &restored); code != http.StatusOK {
-						t.Fatalf("restore status = %d", code)
-					}
-					f.holds(t, "after the restore", f.before)
+		for _, change := range changes {
+			t.Run(start+"/"+change.name, func(t *testing.T) {
+				f := project.file(change.before, change.after)
+				request := wire.SourceComparisonRestoreRequest{
+					OperationID: uuid.NewString(), RootID: f.p.Roots[0].ID, Path: f.path,
+					Comparison: selectComparison(t, f), Base: tipOf(f.after),
+				}
+				if commit := request.Comparison.Commit; commit != nil && commit.Stage == "" && !f.offersRestore(t) {
+					t.Error("the list of changes does not offer to restore the file")
+				}
+				target := "/v1/projects/" + f.p.ID + "/source/comparison/restore"
+				var restored wire.SourceComparisonRestoreResponse
+				if code := postRestore(t, f.srv, target, request, &restored); code != http.StatusOK {
+					t.Fatalf("restore status = %d", code)
+				}
+				f.holds(t, "after the restore", f.before)
 
-					var undone wire.SourceVersionRestoreResponse
-					code := postRestore(t, f.srv, "/v1/projects/"+f.p.ID+"/source/versions/"+restored.PreviousVersionID+"/restore",
-						wire.SourceVersionRestoreRequest{
-							OperationID: uuid.NewString(), FileID: restored.FileID, RootID: restored.RootID,
-							Path: restored.Path, Base: wire.SourceTip{State: restored.State, Sha256: restored.Sha256},
-						}, &undone)
-					if code != http.StatusOK {
-						t.Fatalf("undo status = %d", code)
-					}
-					f.holds(t, "after the undo", f.after)
-				})
-			}
+				var undone wire.SourceVersionRestoreResponse
+				code := postRestore(t, f.srv, "/v1/projects/"+f.p.ID+"/source/versions/"+restored.PreviousVersionID+"/restore",
+					wire.SourceVersionRestoreRequest{
+						OperationID: uuid.NewString(), FileID: restored.FileID, RootID: restored.RootID,
+						Path: restored.Path, Base: wire.SourceTip{State: restored.State, Sha256: restored.Sha256},
+					}, &undone)
+				if code != http.StatusOK {
+					t.Fatalf("undo status = %d", code)
+				}
+				f.holds(t, "after the undo", f.after)
+			})
 		}
 	}
 }

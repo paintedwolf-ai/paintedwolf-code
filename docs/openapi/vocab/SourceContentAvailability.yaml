@@ -15,5 +15,5 @@ values:
   - id: unavailable
   - id: not_captured
   - id: binary
-    groups: [readable]
+    groups: [readable, restorable]
   - id: unresolved

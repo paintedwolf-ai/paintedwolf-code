@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
+import type { SourceContentAvailability } from "../../api/types.ts";
 import type { ReviewListRow } from "./review-model.ts";
 import { ReviewFileRow } from "./ReviewFileRow.tsx";
 import { TEST_OWNER_PERSON_ID } from "../../platform/connection/host-identity-test.ts";
@@ -65,5 +66,18 @@ describe("ReviewFileRow revert", () => {
     expect(button.textContent).toBe("");
     fireEvent.click(button);
     expect(onRevert).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[SourceContentAvailability, boolean]>([
+    ["available", true], ["binary", true], ["absent", true], ["unavailable", false], ["not_captured", false],
+  ])("offers the last commit for %s content: %s", (availability, offered) => {
+    render(() => (
+      <ReviewFileRow
+        row={listRow({ op: "write", headMatch: "differs", commit: { head: "head-1", status: " M", op: "write", availability, history_truncated: false } })}
+        reserveStat={false} expanded={false} stepsOpen={false} onOpen={() => {}} onRevert={() => {}}
+        onToggleSteps={() => {}} onOpenStep={() => {}} onRowMenu={() => {}}
+      />
+    ));
+    expect(screen.queryByTestId("changes-row-revert") !== null).toBe(offered);
   });
 });
