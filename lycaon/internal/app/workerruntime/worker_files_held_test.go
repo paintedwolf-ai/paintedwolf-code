@@ -102,17 +102,17 @@ func (w *keptWorker) startRound() *api.WorkerTask {
 }
 
 // closeStore refuses every write to the checkpoint store, as a volume that went read-only does.
-func (w *keptWorker) closeStore() (reopen func()) {
-	w.t.Helper()
-	root := filepath.Join(enginepaths.WorkerRecoveryRootUnder(w.stateRoot), "checkpoints")
+func (f *engineFixture) closeStore() (reopen func()) {
+	f.t.Helper()
+	root := filepath.Join(enginepaths.WorkerRecoveryRootUnder(f.stateRoot), "checkpoints")
 	dirs := []string{filepath.Join(root, "blobs"), filepath.Join(root, "checkpoints")}
 	set := func(mode os.FileMode) {
 		for _, dir := range dirs {
-			testutil.FailErr(w.t, "set mode of the checkpoint store", os.Chmod(dir, mode))
+			testutil.FailErr(f.t, "set mode of the checkpoint store", os.Chmod(dir, mode))
 		}
 	}
 	set(0o500)
-	w.t.Cleanup(func() { set(0o700) })
+	f.t.Cleanup(func() { set(0o700) })
 	return func() { set(0o700) }
 }
 

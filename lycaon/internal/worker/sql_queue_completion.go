@@ -106,6 +106,16 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
+	// An attempt that lost its claim shares its branch with the one that replaced it, so it must not
+	// release anything. Renewing asks and holds the claim until the failure commits.
+	var current bool
+	err := q.Branches.retryOnFullDisk(func() (err error) {
+		current, err = q.store.RenewClaim(ctx, claimed.ID, claimed.ClaimToken)
+		return err
+	})
+	if err != nil || !current {
+		return false, err
+	}
 	msg, failure := q.executionFailure(claimed, runErr, false)
 	task := claimed
 	if strings.TrimSpace(task.WorkspaceRoot) == "" {
@@ -119,11 +129,15 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 		return false, err
 	}
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, false, "", nil)
-	recovered, err := q.Branches.recoverFailedChanges(ctx, task, kept)
+	reported, err := q.Branches.recoverFailedChanges(ctx, task, kept)
 	if err != nil {
 		return false, err
 	}
-	won, err := q.store.FailJob(ctx, claimed, msg, failure, recovered, kept.checkpointID, criteriaJSON)
+	var won bool
+	err = q.Branches.retryOnFullDisk(func() (err error) {
+		won, err = q.store.FailJob(ctx, claimed, msg, failure, reported, kept.checkpointID, criteriaJSON)
+		return err
+	})
 	if err != nil {
 		return false, err
 	}

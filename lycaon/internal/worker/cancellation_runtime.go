@@ -84,17 +84,27 @@ func (b *BranchService) releaseStoppedRuntime(ctx context.Context, task *api.Wor
 	return recovered, err
 }
 
-// recoverFailedChanges moves a failed round's changes to the recovery folder when no checkpoint could
-// hold them and its branch goes away, and reports them. A lane stays, and its next round goes on with them.
+// recoverFailedChanges reports the changes of a failed round that no checkpoint holds. A lane whose
+// workspace is there keeps them for its next round. Otherwise the branch is released as a stopped one is,
+// which moves them to the recovery folder or finds what an earlier release moved there.
 func (b *BranchService) recoverFailedChanges(ctx context.Context, task *api.WorkerTask, kept keptChanges) (*api.WorkerChangeReport, error) {
-	if !kept.unpublished {
+	if kept.checkpointID != "" || !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return nil, nil
 	}
-	if held, err := b.holdsLane(ctx, task); err != nil || held {
+	present, err := workspace.BranchTreePresent(task.WorkspaceRoot)
+	if err != nil || (present && !kept.unpublished) {
+		return nil, err
+	}
+	held, err := b.holdsLane(ctx, task)
+	if err != nil {
 		return nil, err
 	}
 	result := &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{}}
 	b.recordStoppedChanges(ctx, task, kept, result)
+	if present && held {
+		result.ChangeReport.WorkspaceDirty = true
+		return result.ChangeReport, nil
+	}
 	recovered, err := b.releaseStoppedRuntime(ctx, task, kept)
 	if err != nil || recovered == nil {
 		return nil, err

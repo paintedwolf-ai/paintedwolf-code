@@ -2,6 +2,7 @@ package workerruntime
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -173,6 +174,12 @@ type laneWorker struct {
 	workerID string
 }
 
+func bindLanes(engine *Runtime, records *workerrecords.Store) {
+	engine.Queue.Branches.SetWorkerLanes(&worker.WorkerLanes{
+		Lanes: workerlane.New(engine.Workspace, records), Records: records, State: workerlane.NewM14State(engine.Queue),
+	})
+}
+
 func newLaneWorker(t *testing.T) *laneWorker {
 	t.Helper()
 	f := newEngineFixture(t)
@@ -183,9 +190,7 @@ func newLaneWorker(t *testing.T) *laneWorker {
 		VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
 	testutil.FailErr(t, "insert child session", err)
 	records := workerrecords.New(f.database)
-	f.engine.Queue.Branches.SetWorkerLanes(&worker.WorkerLanes{
-		Lanes: workerlane.New(f.engine.Workspace, records), Records: records, State: workerlane.NewM14State(f.engine.Queue),
-	})
+	bindLanes(f.engine, records)
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{
 		Name: "fixer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child",
@@ -289,4 +294,93 @@ func TestARetriedStopKeepsThePublishedChanges(t *testing.T) {
 	testutil.FailErr(t, "accept results", err)
 	testutil.FailErr(t, "retry", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 	assertChangesKept(t, f, task.ID)
+}
+
+func assertNamesRecoveryFolder(t *testing.T, task *api.WorkerTask) {
+	t.Helper()
+	if task.Result == nil || task.Result.ChangeReport == nil || !task.Result.ChangeReport.ChangesInRecoveryFolder ||
+		!slices.Contains(task.Result.ChangeReport.ChangedPaths, "app.txt") {
+		t.Fatalf("the result does not say where the changes are: %+v", task.Result)
+	}
+}
+
+// A lane has the name of its worker and not of the job in it, and its round still ends when its view
+// was lost.
+func TestARestartEndsTheRoundOfALostLane(t *testing.T) {
+	w := newLaneWorker(t)
+	mutate(t, w.liveView(w.startRound("job-1", "").WorkspaceRoot), "edit\n")
+	engine := w.boot()
+	bindLanes(engine, w.records)
+	testutil.FailErr(t, "startup recovery", engine.RecoverWorkerViews(t.Context()))
+	got, _ := engine.Queue.Get("job-1")
+	if got.Status != api.WorkerStatusFailed {
+		t.Fatalf("round after recovery = %+v", got)
+	}
+	assertNamesRecoveryFolder(t, got)
+}
+
+// The first attempt to end a failed round releases its view. The next one still finds the changes.
+func TestARetriedFailureNamesTheRecoveryFolder(t *testing.T) {
+	f := newEngineFixture(t)
+	task := f.claimMountedWorker()
+	mutate(t, f.liveView(task.WorkspaceRoot), "edit\n")
+	_, err := f.database.ExecContext(t.Context(), `CREATE TRIGGER refuse_result BEFORE INSERT ON worker_results BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+	testutil.FailErr(t, "refuse results", err)
+	reopen := f.closeStore()
+	if _, err := f.engine.Queue.Fail(t.Context(), task, errors.New("provider failed")); err == nil {
+		t.Fatal("the failure was recorded without its result")
+	}
+	_, err = f.database.ExecContext(t.Context(), `DROP TRIGGER refuse_result`)
+	testutil.FailErr(t, "accept results", err)
+	reopen()
+	won, err := f.engine.Queue.Fail(t.Context(), task, errors.New("provider failed"))
+	if err != nil || !won {
+		t.Fatalf("retry: won=%t err=%v", won, err)
+	}
+	got, _ := f.engine.Queue.Get(task.ID)
+	assertNamesRecoveryFolder(t, got)
+}
+
+// An attempt that lost its claim leaves the workspace to the attempt that replaced it.
+func TestAStaleAttemptLeavesTheWorkspaceOfItsReplacement(t *testing.T) {
+	f := newEngineFixture(t)
+	stale := f.claimMaterializedWorker()
+	writeTreeFile(t, stale.WorkspaceRoot, "app.txt", "edit\n")
+	blockPublication(t, stale.WorkspaceRoot)
+	retried, err := f.engine.Queue.Retry(t.Context(), stale, errors.New("claim lost"))
+	if err != nil || !retried {
+		t.Fatalf("retry: %t %v", retried, err)
+	}
+	_, err = f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET failure_json = NULL WHERE id = ?`, stale.ID)
+	testutil.FailErr(t, "make the job due", err)
+	current, err := f.engine.Queue.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "next", ExecutionTarget: api.ExecutionTargetLocal})
+	if err != nil || current == nil || current.ID != stale.ID {
+		t.Fatalf("claim: %+v %v", current, err)
+	}
+
+	won, err := f.engine.Queue.Fail(t.Context(), stale, errors.New("late failure"))
+	if err != nil || won {
+		t.Fatalf("stale failure: won=%t err=%v", won, err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(stale.WorkspaceRoot, "app.txt")); err != nil || string(raw) != "edit\n" {
+		t.Fatalf("workspace of the running attempt: %q %v", raw, err)
+	}
+	if records, err := f.engine.Recovery.ListInterruptedRecords(stale.ID); err != nil || len(records) != 0 {
+		t.Fatalf("work was moved away: %+v err=%v", records, err)
+	}
+}
+
+// A failed round whose changes could not be published says so while its lane keeps them.
+func TestAFailedRoundReportsWhatStaysUnpublished(t *testing.T) {
+	w := newKeptWorker(t)
+	task := w.startRound()
+	reopen := w.closeStore()
+	_, err := w.engine.Queue.Fail(t.Context(), task, errors.New("provider failed"))
+	reopen()
+	testutil.FailErr(t, "fail", err)
+	got, _ := w.engine.Queue.Get(task.ID)
+	if got.Result == nil || got.Result.ChangeReport == nil || !got.Result.ChangeReport.WorkspaceDirty ||
+		!slices.Contains(got.Result.ChangeReport.ChangedPaths, task.ID+".txt") {
+		t.Fatalf("result of the failed round = %+v", got.Result)
+	}
 }
