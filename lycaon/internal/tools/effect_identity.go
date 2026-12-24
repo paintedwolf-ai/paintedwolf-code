@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func (tc ToolContext) PermitIdentity() hitl.EffectPermitIdentity {
@@ -33,22 +34,11 @@ func (tc ToolContext) NativeControlPlaneReadIdentity() confine.ControlPlaneInvoc
 	identity := confine.ControlPlaneInvocation{
 		ProjectID: tc.Identity.ProjectID, SessionID: tc.Identity.SessionID, ToolCallID: tc.Identity.ToolCallID,
 	}
-	if tc.Invocation.NativeOperation != nil && SupportsNativeControlPlaneRead(tc.Invocation.NativeOperation.Command()) {
+	if tc.Invocation.NativeOperation != nil && toolcontract.OpensExactFiles(tc.Invocation.NativeOperation.Command()) {
 		identity.ExecutionID = tc.EffectActionID()
 		identity.NativeRead = true
 	}
 	return identity
-}
-
-// SupportsNativeControlPlaneRead identifies native literal owners with a held
-// exact-file descriptor path at the effect boundary.
-func SupportsNativeControlPlaneRead(command string) bool {
-	switch command {
-	case "cat", "head", "tail", "nl":
-		return true
-	default:
-		return false
-	}
 }
 
 // ExactControlPlaneReadPath resolves an explicit native operand. Qualified

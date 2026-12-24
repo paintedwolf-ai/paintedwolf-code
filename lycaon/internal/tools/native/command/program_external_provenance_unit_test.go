@@ -87,7 +87,7 @@ func TestNativeReviewPathTargetsIsIdempotentUnderSymlinkedCwd(t *testing.T) {
 	}
 
 	// Drive idempotence across the entire compiled command catalog using the
-	// capability owner (SupportsNativeControlPlaneRead), verifying both classes.
+	// declared property (OpensExactFiles), verifying both classes.
 	catalog, err := toolcontract.ReadOnlyLanguageV1()
 	if err != nil {
 		t.Fatalf("ReadOnlyLanguageV1: %v", err)
@@ -106,7 +106,7 @@ func TestNativeReviewPathTargetsIsIdempotentUnderSymlinkedCwd(t *testing.T) {
 		if once[3].Path != filepath.Join(symlinkCwd, "out.txt") {
 			t.Fatalf("%s: write target = %q, want %q", cmd, once[3].Path, filepath.Join(symlinkCwd, "out.txt"))
 		}
-		if tools.SupportsNativeControlPlaneRead(cmd) {
+		if spec.OpensExactFiles {
 			controlPlaneCount++
 			if once[0].Path != filepath.Join(canonicalRealDir, "existing.txt") {
 				t.Fatalf("%s: relative target = %q, want canonical %q", cmd, once[0].Path, filepath.Join(canonicalRealDir, "existing.txt"))

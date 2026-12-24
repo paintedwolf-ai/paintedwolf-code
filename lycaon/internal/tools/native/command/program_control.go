@@ -111,7 +111,7 @@ func (d *ProgramDispatcher) invokeHosted(ctx context.Context, spec toolcontract.
 		request.EffectMode = prepared.Mode
 	}
 	var exactReads []string
-	if tools.SupportsNativeControlPlaneRead(spec.Name) {
+	if toolcontract.OpensExactFiles(spec.Name) {
 		tc := d.paths.ToolContext()
 		for _, target := range prepared.Review.PathTargets {
 			if !target.Write && confine.ControlPlanePathDenied(target.Path, false, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir) {
