@@ -438,24 +438,10 @@ func writeProcessAllows(b *strings.Builder, processControl bool) {
 	b.WriteString("(allow pseudo-tty)\n")
 }
 
+// writeBrowserAllows adds the one thing Chromium needs beyond a command: its
+// processes find each other through a port the first one registers.
 func writeBrowserAllows(b *strings.Builder) {
-	b.WriteString("(allow process*)\n")
-	b.WriteString("(allow process-info-pidinfo)\n")
-	b.WriteString("(allow sysctl*)\n")
-	b.WriteString("(allow mach*)\n")
-	b.WriteString("(allow iokit*)\n")
-	b.WriteString("(allow ipc*)\n")
-	b.WriteString("(allow system-socket)\n")
-	b.WriteString("(allow user-preference-read)\n")
-	b.WriteString("(allow distributed-notification-post)\n")
-	b.WriteString("(allow dynamic-code-generation)\n")
-	b.WriteString("(allow hid-control)\n")
-	b.WriteString("(allow file-map-executable)\n")
-	b.WriteString("(allow file-clone)\n")
-	b.WriteString("(allow nvram-get)\n")
-	b.WriteString("(allow appleevent-send)\n")
-	b.WriteString("(allow device-microphone)\n")
-	b.WriteString("(allow device-camera)\n")
+	b.WriteString("(allow mach-register (global-name-regex " + sbplString(`^[A-Za-z0-9.-]+\.MachPortRendezvousServer\.[0-9]+$`) + "))\n")
 }
 
 func writeFilesystemRules(b *strings.Builder, c Confinement, deny, denyDir string) error {
