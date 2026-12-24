@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/planrows"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretcap"
@@ -192,6 +193,8 @@ type Deps struct {
 	Workers           WorkerRosterSource
 	Overlays          OverlaySource
 	Findings          findings.Store
+	// Plan is nil for a worker, which has no plan of its own.
+	Plan              planrows.Source
 	Reviews           ReviewSource
 	Costs             CostSource
 	WorkflowResolver  *workflowcatalog.Resolver
@@ -220,6 +223,9 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 	}
 	if deps.Findings != nil {
 		target.SharedFindings = recordrelations.CompleteReader(deps.readSharedFindings)
+	}
+	if deps.Plan != nil {
+		planrows.Bind(target, deps.Plan, deps.effectiveRootSession())
 	}
 	if deps.Reviews != nil {
 		target.ReviewRuns = recordrelations.CompleteReader(deps.readReviewRuns)
