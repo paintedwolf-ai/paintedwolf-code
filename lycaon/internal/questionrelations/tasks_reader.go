@@ -79,6 +79,10 @@ func readWorkerTasks(ctx context.Context, rc ReaderContext, sessionID, jobIDFilt
 	if err != nil {
 		return nil, err
 	}
+	carriesOn, err := readCarriesOn(ctx, rc, results)
+	if err != nil {
+		return nil, err
+	}
 	now := rc.nowUTC()
 	out := make([]recordrelations.TasksRow, 0, len(results))
 	for _, r := range results {
@@ -89,6 +93,17 @@ func readWorkerTasks(ctx context.Context, rc ReaderContext, sessionID, jobIDFilt
 		startedSeq, settledSeq, err := readTaskBounds(ctx, rc, r.JobID, activeEpoch, permScope, mapped.State)
 		if err != nil {
 			return nil, err
+		}
+		var goesOn *int64
+		if mapped.State == questionledgers.TaskDone {
+			on, known := carriesOn[r.JobID]
+			if !known {
+				return nil, fmt.Errorf("finished job %s has no standing", r.JobID)
+			}
+			goesOn = new(int64)
+			if on {
+				*goesOn = 1
+			}
 		}
 		acc := int64(0)
 		if r.Accounted {
@@ -109,12 +124,29 @@ func readWorkerTasks(ctx context.Context, rc ReaderContext, sessionID, jobIDFilt
 			Outcome:    optString(string(mapped.Outcome)),
 			ResultRef:  optString(r.ResultRef),
 			Accounted:  &acc,
+			CarriesOn:  goesOn,
 			StartedSeq: startedSeq,
 			SettledSeq: settledSeq,
 			RunningMs:  runningMS,
 		})
 	}
 	return out, nil
+}
+
+// readCarriesOn asks the host's one derivation about every job read, in the
+// transaction that read them.
+func readCarriesOn(ctx context.Context, rc ReaderContext, results []workerrecords.WorkerResultRow) (map[string]bool, error) {
+	if len(results) == 0 {
+		return nil, nil
+	}
+	if rc.Guards.ResultCarriesOn == nil {
+		return nil, fmt.Errorf("%w: ResultCarriesOn", ErrGuardUnavailable)
+	}
+	ids := make([]string, 0, len(results))
+	for _, r := range results {
+		ids = append(ids, r.JobID)
+	}
+	return rc.Guards.ResultCarriesOn(ctx, rc.Tx, ids)
 }
 
 // sessionScanPredicate selects the scans a session asked for. A scan that

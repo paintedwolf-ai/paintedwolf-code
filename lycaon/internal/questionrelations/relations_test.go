@@ -65,6 +65,17 @@ func idleGuards(idle, pendingInput bool) questionrelations.GuardFacts {
 	}
 }
 
+// settledGuards answers for tasks whose workers all stop at their result.
+func settledGuards() questionrelations.GuardFacts {
+	return questionrelations.GuardFacts{ResultCarriesOn: func(_ context.Context, _ *sql.Tx, jobIDs []string) (map[string]bool, error) {
+		out := make(map[string]bool, len(jobIDs))
+		for _, id := range jobIDs {
+			out[id] = false
+		}
+		return out, nil
+	}}
+}
+
 func TestStatusMappingsAreTotalAndRejectUnknown(t *testing.T) {
 	for _, job := range api.AllWorkerStatusValues() {
 		results := []string{""}
@@ -258,8 +269,9 @@ func TestReadEventsAndTaskWatermarksScopedToActiveEpoch(t *testing.T) {
 	defer func() { _ = rtx.Rollback() }()
 
 	rc := questionrelations.ReaderContext{
-		Tx:    rtx,
-		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
+		Tx:     rtx,
+		Reach:  recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
+		Guards: settledGuards(),
 	}
 	// ReadEvents must return only the active visibility epoch (1 row, seq=1), never spanning old epoch.
 	fullBasis, _ := questionledgers.CanonicalBasis(nil)
@@ -389,8 +401,9 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSurvivePruning(t *t
 	// (preventing cursor confusion across grant narrowing/widening), and
 	// ordinary query filtering (kind = 'notice') preserves stable seq (5).
 	fullRC := questionrelations.ReaderContext{
-		Tx:    rtx,
-		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
+		Tx:     rtx,
+		Reach:  recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
+		Guards: settledGuards(),
 	}
 	noticeEvs, err := questionrelations.ReadEvents(ctx, fullRC, recordrelations.Request{Equal: map[string]any{"kind": "notice"}})
 	if err != nil || len(noticeEvs) != 1 || noticeEvs[0].Seq != 5 {
@@ -426,8 +439,9 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSurvivePruning(t *t
 	}
 	defer func() { _ = rtx2.Rollback() }()
 	tasksAfterPrune, err := questionrelations.ReadTasks(ctx, questionrelations.ReaderContext{
-		Tx:    rtx2,
-		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
+		Tx:     rtx2,
+		Reach:  recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
+		Guards: settledGuards(),
 	}, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
 	if err != nil || len(tasksAfterPrune) != 1 || tasksAfterPrune[0].StartedSeq == nil || *tasksAfterPrune[0].StartedSeq != 1 || tasksAfterPrune[0].SettledSeq == nil || *tasksAfterPrune[0].SettledSeq != 4 {
 		t.Fatalf("job-1 watermarks after prune = %+v, want unchanged started_seq=1 settled_seq=4", tasksAfterPrune)
@@ -672,7 +686,7 @@ func TestRestrictedBasisStableAcrossKindFilterPruningAndRestart(t *testing.T) {
 	if err != nil {
 		testutil.FailErr(t, "begin read tx", err)
 	}
-	rc := questionrelations.ReaderContext{Tx: rtx, Reach: restrictedReach}
+	rc := questionrelations.ReaderContext{Tx: rtx, Reach: restrictedReach, Guards: settledGuards()}
 
 	// Unfiltered restricted read: seq = 1 (notice), 2 (worker_finished), 3 (result_published).
 	allEvs, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{})
@@ -720,7 +734,7 @@ func TestRestrictedBasisStableAcrossKindFilterPruningAndRestart(t *testing.T) {
 		testutil.FailErr(t, "begin post-prune read tx", err)
 	}
 	defer func() { _ = rtx2.Rollback() }()
-	rc2 := questionrelations.ReaderContext{Tx: rtx2, Reach: restrictedReach}
+	rc2 := questionrelations.ReaderContext{Tx: rtx2, Reach: restrictedReach, Guards: settledGuards()}
 
 	afterEvs, err := questionrelations.ReadEvents(ctx, rc2, recordrelations.Request{})
 	if err != nil || len(afterEvs) == 0 {
@@ -810,8 +824,9 @@ func TestLateChildBindingCapturesTrueStartBoundary(t *testing.T) {
 
 	// Parent sees started_seq=0, settled_seq=1 (its original start boundary preserved).
 	parentTasks, err := questionrelations.ReadTasks(ctx, questionrelations.ReaderContext{
-		Tx:    rtx,
-		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
+		Tx:     rtx,
+		Reach:  recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
+		Guards: settledGuards(),
 	}, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
 	if err != nil || len(parentTasks) != 1 || parentTasks[0].StartedSeq == nil || *parentTasks[0].StartedSeq != 0 || parentTasks[0].SettledSeq == nil || *parentTasks[0].SettledSeq != 1 {
 		t.Fatalf("parent tasks = (%+v, %v), want started_seq=0 settled_seq=1", parentTasks, err)
@@ -819,8 +834,9 @@ func TestLateChildBindingCapturesTrueStartBoundary(t *testing.T) {
 
 	// Late-bound child sees started_seq=2 (its true boundary after 2 prior events, NOT 0!) and settled_seq=3.
 	childTasks, err := questionrelations.ReadTasks(ctx, questionrelations.ReaderContext{
-		Tx:    rtx,
-		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "worker-reused", IsWorker: true}},
+		Tx:     rtx,
+		Reach:  recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "worker-reused", IsWorker: true}},
+		Guards: settledGuards(),
 	}, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
 	if err != nil || len(childTasks) != 1 || childTasks[0].StartedSeq == nil || *childTasks[0].StartedSeq != 2 || childTasks[0].SettledSeq == nil || *childTasks[0].SettledSeq != 3 {
 		t.Fatalf("late child tasks = (%+v, %v), want started_seq=2 settled_seq=3", childTasks, err)
