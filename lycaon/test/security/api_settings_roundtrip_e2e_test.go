@@ -103,8 +103,8 @@ func testSettingsModelPolicy(t *testing.T, base string) {
 	providerID, _ := SeedTestProvider(t, base, false)
 	newPolicy := wire.ModelPolicyPatch{
 		ListsVersion: stored.ListsVersion,
-		Coordinator: &wire.ModelRefDTO{ProviderID: providerID, Model: TestProviderModel},
-		Lite:        &wire.ModelRefDTO{ProviderID: providerID, Model: TestProviderModel},
+		Coordinator:  &wire.ModelRefDTO{ProviderID: providerID, Model: TestProviderModel},
+		Lite:         &wire.ModelRefDTO{ProviderID: providerID, Model: TestProviderModel},
 		AgentPool: wire.AgentPoolDTO{
 			Selection: "round_robin",
 			Models: []wire.ModelRefDTO{
@@ -125,7 +125,7 @@ func testSettingsModelPolicy(t *testing.T, base string) {
 
 	coordOnly, err := json.Marshal(map[string]any{
 		"lists_version": getAfter.ListsVersion,
-		"coordinator": wire.ModelRefDTO{ProviderID: providerID, Model: TestProviderModel},
+		"coordinator":   wire.ModelRefDTO{ProviderID: providerID, Model: TestProviderModel},
 		"agent_pool": wire.AgentPoolDTO{
 			Selection: "round_robin",
 			Models:    []wire.ModelRefDTO{{ProviderID: providerID, Model: TestProviderModel}},

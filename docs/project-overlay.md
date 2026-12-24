@@ -68,15 +68,17 @@ An unknown surface id is refused rather than given a fallback meaning. Read base
 
 ## Policy files
 
+A settings file, the device's or a project's, is the one source of what it sets. The host reads it where a setting is used and keeps no copy, so an edit by hand applies at the next use. A save in Settings changes only what the person changed on the content the file has at that moment, and stores no inherited or default value. A list that is replaced whole (review paths, worker models, thinking overrides) carries the version it was read in; when the file's list is newer, the save is refused as `settings_changed`. A file that cannot be read is reported and never saved over, and its settings count as unknown: review asks for every edit, approvals apply Strict, and work that needs a limit, a check command or a model choice is refused until the file is fixed.
+
 ### `approvals.yaml` — additive tightening
 
 A repository `approvals.yaml` may add ask and deny rules, raise the posture, turn approvals back on when the device has them off, and suppress generated rationale. It cannot grant, allow, lower the posture, or turn approvals off. Saved approvals are path grants held in the device's own configuration; a repository `grants` section is refused.
 
-The host reads the file at every decision. A part that tries to grant or loosen (`grants`, an `allow` rule, `never_ask: true`) is refused as `project_fields_forbidden`, and a malformed rule or posture as `invalid_entry`; the rules beside it still apply. Because the file can only tighten, what the host cannot apply fails closed: an unknown posture applies Strict, and an unreadable file (`project_unreadable`) applies Strict with approvals on and none of its rules. The host will not save project approvals over refused parts, so a write never erases what a person wrote.
+A part that tries to grant or loosen (`grants`, an `allow` rule, `never_ask: true`) is refused as `project_fields_forbidden`, and a malformed rule or posture as `invalid_entry`; the rules beside it still apply. Because the file can only tighten, what the host cannot apply fails closed: an unknown posture applies Strict, and an unreadable file (`project_unreadable`) applies Strict with approvals on and none of its rules. The host will not save project approvals over refused parts, so a write never erases what a person wrote.
 
 ### `limits.yaml` — spend tightening only
 
-A project `limits.yaml` holds only a spend guardrail (`session_spend_ceiling_usd`, `spend_ceiling_enabled`, `spend_warning_ratio`, `spend_soft_stop`) and can only tighten the device's: arm or lower a ceiling, set the warning share, or turn the soft landing off. Other limits are device settings. An earlier release's file that sets them still loads with its guardrail; those keys are ignored and reported as `project_fields_forbidden`, and the host will not save over them.
+A project `limits.yaml` holds only a spend guardrail (`session_spend_ceiling_usd`, `spend_ceiling_enabled`, `spend_warning_ratio`, `spend_soft_stop`) and can only tighten the device's: arm or lower a ceiling, set the warning share, or turn the soft landing off. Other limits are device settings. An earlier release's file that sets them still loads with its guardrail; those keys are ignored and reported as `project_fields_forbidden`, and the host will not save over them. While the file cannot be read, model calls in the project are refused, because a tighter ceiling may be in it.
 
 ### Detection packs — project enable-only
 
