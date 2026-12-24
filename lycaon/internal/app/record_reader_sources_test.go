@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/board"
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -23,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/recordaccess"
@@ -32,6 +34,22 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// admitRunningRound gives a worker a round for a job that runs; a job that ended takes no round.
+func admitRunningRound(t *testing.T, records *workerrecords.Store, coord workerrecords.Actor, workerID, jobID string) {
+	t.Helper()
+	_, err := records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "admit-" + jobID}, workerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
+	testutil.FailErr(t, "admit round for "+jobID, err)
+}
+
+// endRunningRound completes a job and settles its round.
+func endRunningRound(t *testing.T, sqlDB *db.Store, jobID, endedAt string) {
+	t.Helper()
+	_, err := sqlDB.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, jobID)
+	testutil.FailErr(t, "complete "+jobID, err)
+	_, err = sqlDB.ExecContext(t.Context(), `UPDATE worker_rounds SET settled_at = ? WHERE job_id = ?`, endedAt, jobID)
+	testutil.FailErr(t, "settle the round of "+jobID, err)
+}
 
 type stubReviewAssignmentsRepo struct {
 	runstate.AssignmentsRepository
@@ -305,7 +323,7 @@ func TestBoundCommandReaderWorkerMissingIDAndMultiRoot(t *testing.T) {
 			_, err := recStore.AppendMessage(ctx, coord, workerrecords.Op{ID: fmt.Sprintf("more-%s-%d", round.jobID, i)}, round.workerID, workerrecords.MessageSpec{Body: "more"})
 			testutil.FailErr(t, fmt.Sprintf("append message %d for %s", i, round.jobID), err)
 		}
-		endRunningRound(t, sqlDB, round.jobID, "", now)
+		endRunningRound(t, sqlDB, round.jobID, now)
 	}
 
 	findingsStore := findings.NewSQLStore(sqlDB)
