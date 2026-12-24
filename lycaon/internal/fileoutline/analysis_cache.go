@@ -20,7 +20,7 @@ import (
 const (
 	analysisCacheMaxEntries = 512
 	analysisCacheByteBudget = 32 << 20
-	analysisCacheKeyVersion = "2"
+	analysisCacheKeyVersion = "3"
 )
 
 type analysisCacheEntry struct {

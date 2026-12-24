@@ -5,7 +5,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/repomap"
 )
@@ -109,7 +108,8 @@ func sourceSymbolsFromAnalysis(analysis fileoutline.Result) ([]SourceSymbol, err
 			Line: span.StartRow + 1,
 		})
 	}
-	if len(out) == 0 && symbolsStandIn(analysis) {
+	// A diff and a file without a grammar have no definitions, only an outline.
+	if analysis.Source == "diff" || analysis.Language == "" {
 		for _, symbol := range analysis.Symbols {
 			name := strings.TrimSpace(symbol.Name)
 			kind, known := sourceSymbolKind(symbol.Kind)
@@ -120,14 +120,6 @@ func sourceSymbolsFromAnalysis(analysis fileoutline.Result) ([]SourceSymbol, err
 		}
 	}
 	return out, nil
-}
-
-// symbolsStandIn reports whether a file without definitions is described by its
-// outline symbols: a diff, a file without a grammar, or a page whose grammar
-// does not read the scripts in it. Elsewhere those symbols are guesses from
-// text, and a grammar that found no definition has answered.
-func symbolsStandIn(analysis fileoutline.Result) bool {
-	return analysis.Source == "diff" || analysis.Language == "" || filekind.EmbedsScripts(analysis.Language)
 }
 
 // Symbol categories are coarser than parser definition kinds.

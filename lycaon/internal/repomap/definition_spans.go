@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/filekind"
-	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
@@ -40,25 +39,6 @@ func DefinitionSpans(ctx context.Context, langName, filename string, src []byte)
 	parsed := defaultTaggerCache.tag(ctx, *entry, src)
 	spans, err = parsed.definitions()
 	return spans, language, true, err
-}
-
-// DefinitionSpansWithTree returns parser definition spans and the parsed tree
-// when available. Callers own any non-nil returned tree and must call Release.
-func DefinitionSpansWithTree(ctx context.Context, langName, filename string, src []byte) (spans []DefinitionSpan, language string, supported bool, tree *gotreesitter.Tree, err error) {
-	entry := detectLangEntry(langName, filename)
-	if entry == nil {
-		return nil, "", false, nil, nil
-	}
-	language = entry.Name
-	parsed := defaultTaggerCache.tagWithOptions(ctx, *entry, src, DefinitionFacts, true)
-	spans, err = parsed.definitions()
-	if err != nil {
-		if parsed.tree != nil {
-			parsed.tree.Release()
-		}
-		return nil, language, true, nil, err
-	}
-	return spans, language, true, parsed.tree, nil
 }
 
 func (parsed tagParseResult) definitions() ([]DefinitionSpan, error) {

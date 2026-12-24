@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
@@ -300,7 +301,7 @@ func (w *borrowWork) consume(ctx context.Context, name string, slot *taggerSlot,
 				return failure
 			}
 			w.nav = &facts
-		} else if region != nil && (name == "html" || name == "vue") {
+		} else if region != nil && filekind.EmbedsScripts(name) {
 			// A prior visitor could not retain the child trees. Run the
 			// canonical region walk on this live host for the new visitor,
 			// including its own syntax health and admission checks.
@@ -326,6 +327,10 @@ func (f TreeFacts) clone() TreeFacts {
 	f.Calls = slices.Clone(f.Calls)
 	f.Units = slices.Clone(f.Units)
 	f.Callables = slices.Clone(f.Callables)
+	f.Embedded = slices.Clone(f.Embedded)
+	for i := range f.Embedded {
+		f.Embedded[i].Tags = slices.Clone(f.Embedded[i].Tags)
+	}
 	f.Gaps = slices.Clone(f.Gaps)
 	return f
 }

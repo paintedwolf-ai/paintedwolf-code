@@ -22,9 +22,8 @@ type FileTagOutcome struct {
 	Skip        SkipStats
 }
 
-func definitionTags(rel, langName string, raw []gotreesitter.Tag, src []byte) []Tag {
+func definitionTags(rel, langName string, raw []gotreesitter.Tag, lines []string) []Tag {
 	out := make([]Tag, 0, len(raw))
-	lines := strings.Split(string(src), "\n")
 	for _, t := range raw {
 		if !strings.HasPrefix(t.Kind, "definition.") {
 			continue
@@ -40,7 +39,6 @@ func definitionTags(rel, langName string, raw []gotreesitter.Tag, src []byte) []
 			Doc:       leadingComment(lines, line),
 		})
 	}
-	sortTags(out)
 	return out
 }
 
@@ -179,13 +177,17 @@ func extractTagFromMatch(m gotreesitter.QueryMatch, source []byte) gotreesitter.
 func tagSourceWithGrammarTree(ctx context.Context, rel string, src []byte, entry grammars.LangEntry, scope FactScope, retainTree bool) (FileTagOutcome, *gotreesitter.Tree) {
 	parsed := defaultTaggerCache.tagWithOptions(ctx, entry, src, scope, retainTree)
 	if parsed.failure != nil {
-		skip := SkipStats{ParseFailed: 1}
-		if parsed.failure.Incomplete() {
-			skip = SkipStats{ParseIncomplete: 1}
-		}
-		return FileTagOutcome{Language: entry.Name, Skip: skip, Failure: parsed.failure}, nil
+		return failedTags(entry.Name, parsed.failure), nil
 	}
 	return parsed.facts.FileTags(rel, entry.Name, src), parsed.tree
+}
+
+func failedTags(language string, failure *tsparse.Failure) FileTagOutcome {
+	skip := SkipStats{ParseFailed: 1}
+	if failure.Incomplete() {
+		skip = SkipStats{ParseIncomplete: 1}
+	}
+	return FileTagOutcome{Language: language, Skip: skip, Failure: failure}
 }
 
 // FileTags projects successful extraction into the same file-relative
@@ -194,8 +196,9 @@ func (f TreeFacts) FileTags(rel, language string, src []byte) FileTagOutcome {
 	if !f.HasTagger {
 		return FileTagOutcome{Language: language, Skip: SkipStats{NoTagger: 1}}
 	}
+	lines := strings.Split(string(src), "\n")
 	out := FileTagOutcome{
-		Tags:        definitionTags(rel, language, f.Tags, src),
+		Tags:        definitionTags(rel, language, f.Tags, lines),
 		Definitions: f.Definitions,
 		Calls:       f.Calls,
 		Units:       f.Units,
@@ -203,6 +206,11 @@ func (f TreeFacts) FileTags(rel, language string, src []byte) FileTagOutcome {
 		Gaps:        f.Gaps,
 		Language:    language,
 	}
+	for _, script := range f.Embedded {
+		out.Tags = append(out.Tags, definitionTags(rel, script.Language, script.Tags, lines)...)
+		out.Definitions = append(out.Definitions, definitionSpans(script.Tags)...)
+	}
+	sortTags(out.Tags)
 	if len(out.Tags) == 0 {
 		out.Skip.NoTags = 1
 	}

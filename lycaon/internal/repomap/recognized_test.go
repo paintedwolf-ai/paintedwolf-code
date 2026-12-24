@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/filekind"
 )
 
 // One wrong place takes away what stands in it, not the rest of the file.
@@ -39,14 +39,16 @@ func TestBrokenFileKeepsWhatWasRecognized(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			spans, _, supported, tree, err := DefinitionSpansWithTree(t.Context(), "", tc.file, []byte(tc.source))
-			testutil.FailErr(t, "read definitions", err)
+			outcome, tree := DocumentTags(t.Context(), tc.file, []byte(tc.source), *filekind.GrammarForPath(tc.file))
+			if tree == nil {
+				t.Fatalf("analysis failed: %v", outcome.Failure)
+			}
 			defer tree.Release()
-			if !supported || !tree.RootNode().HasErrorOrMissing() {
+			if !tree.RootNode().HasErrorOrMissing() {
 				t.Fatal("the source must have a parse error")
 			}
 			var names []string
-			for _, span := range spans {
+			for _, span := range outcome.Definitions {
 				names = append(names, span.Name)
 			}
 			for _, want := range tc.keeps {

@@ -2,7 +2,6 @@ package fileoutline
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -34,7 +33,7 @@ type Result struct {
 	Path         string               `json:"path"`
 	TotalLines   int                  `json:"total_lines"`
 	SizeBytes    int64                `json:"size_bytes"`
-	Source       string               `json:"source"` // tree_sitter | tree_sitter+regex | markdown | regex | log | diff
+	Source       string               `json:"source"` // tree_sitter | markdown | regex | log | diff
 	Language     string               `json:"language,omitempty"`
 	Symbols      []Symbol             `json:"symbols"`
 	LogDigest    *logoutline.Digest   `json:"log_digest,omitempty"`
@@ -50,11 +49,6 @@ type Result struct {
 	Calls       []repomap.CallReference  `json:"-"`
 	Units       []repomap.StructuralUnit `json:"-"`
 	Callables   []repomap.CallableFact   `json:"-"`
-}
-
-var markupStructureKinds = map[string]bool{
-	"section": true,
-	"tag":     true,
 }
 
 var regexOutlinePatterns = []struct {
@@ -166,17 +160,10 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 	}
 	// Direct document analysis exceeds the repository-map size cap.
 	if tags.Skip.Oversized != 0 && detectRes.Grammar != nil {
-		var err error
-		tags.Definitions, tags.Language, _, tree, err = repomap.DefinitionSpansWithTree(ctx, detectRes.Grammar.Name, hint, src)
+		tags, tree = repomap.DocumentTags(ctx, hint, src, *detectRes.Grammar)
 		if tree != nil {
 			defer tree.Release()
 		}
-		if errors.Is(err, repomap.ErrDefinitionIncomplete) {
-			tags.Skip.ParseIncomplete++
-		} else if err != nil {
-			tags.Skip.ParseFailed++
-		}
-		errors.As(err, &tags.Failure)
 	}
 	fillFromTags(ctx, &res, text, src, tags, tree)
 	if isConfigLanguage(res.Language, base) {
@@ -214,7 +201,8 @@ func fillFromTags(ctx context.Context, res *Result, text string, src []byte, out
 			res.Errors = outlineSyntaxDiagnostics(report.Diagnostics)
 		}
 	}
-	if len(outcome.Tags) > 0 {
+	// Patterns stand in only where no grammar answered.
+	if outcome.Language != "" && outcome.Failure == nil && outcome.Skip.NoTagger == 0 {
 		res.Source = "tree_sitter"
 		for _, tag := range outcome.Tags {
 			res.Symbols = append(res.Symbols, Symbol{
@@ -223,47 +211,11 @@ func fillFromTags(ctx context.Context, res *Result, text string, src []byte, out
 				Line: tag.Line,
 			})
 		}
-		if filekind.EmbedsScripts(outcome.Language) && markupOnly(res.Symbols) {
-			res.Symbols = mergeSymbols(res.Symbols, regexSymbols(text))
-			res.Source = "tree_sitter+regex"
-		}
 		return
 	}
 	res.Source = "regex"
 	res.Symbols = regexSymbols(text)
 	res.Diagnostics = outlineDiagnostics(res.Source, outcome.Skip)
-}
-
-// markupOnly reports whether every symbol is document structure.
-func markupOnly(symbols []Symbol) bool {
-	for _, s := range symbols {
-		if !markupStructureKinds[s.Kind] {
-			return false
-		}
-	}
-	return true
-}
-
-// mergeSymbols keeps primary symbols on line collisions and sorts the result.
-func mergeSymbols(primary, extra []Symbol) []Symbol {
-	taken := make(map[int]struct{}, len(primary))
-	for _, s := range primary {
-		taken[s.Line] = struct{}{}
-	}
-	out := append([]Symbol(nil), primary...)
-	for _, s := range extra {
-		if _, ok := taken[s.Line]; ok {
-			continue
-		}
-		out = append(out, s)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Line != out[j].Line {
-			return out[i].Line < out[j].Line
-		}
-		return out[i].Name < out[j].Name
-	})
-	return out
 }
 
 func regexSymbols(text string) []Symbol {

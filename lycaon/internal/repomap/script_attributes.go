@@ -79,10 +79,10 @@ func (a EmbedAttributes) StyleLanguage() string {
 	return "css"
 }
 
-// ScriptLanguage returns the registered grammar name of a script element.
-// Empty means it holds data or has an unsupported, dynamic or conflicting
+// ScriptLanguage returns the registered grammar name of a script element, or
+// undeclared for one that names none. Empty means it holds data or has an unsupported, dynamic or conflicting
 // language declaration.
-func (a EmbedAttributes) ScriptLanguage() string {
+func (a EmbedAttributes) ScriptLanguage(undeclared string) string {
 	if a.unsupported {
 		return ""
 	}
@@ -117,5 +117,5 @@ func (a EmbedAttributes) ScriptLanguage() string {
 	if mime != "" {
 		return mime
 	}
-	return "javascript"
+	return undeclared
 }

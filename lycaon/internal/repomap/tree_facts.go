@@ -56,7 +56,10 @@ type TreeFacts struct {
 	Calls       []CallReference
 	Units       []StructuralUnit
 	Callables   []CallableFact
-	Gaps        []EmbeddedGap
+	// Embedded holds the declarations of the scripts in a page or component.
+	// Definitions are the host's own.
+	Embedded []EmbeddedDeclarations
+	Gaps     []EmbeddedGap
 }
 
 // AnalyzeTree borrows a live, exclusively held tree for the duration of the
@@ -132,6 +135,7 @@ func (facts TreeFacts) navigation(ctx context.Context, name string, tree *gotree
 			facts.Callables = extractCallableFacts(name, lang, tree, src, facts.Definitions)
 			facts.Calls = append(facts.Calls, embedded.calls...)
 			facts.Callables = append(facts.Callables, embedded.callables...)
+			facts.Embedded = embedded.declarations
 			facts.Gaps = embedded.gaps
 		}
 	}

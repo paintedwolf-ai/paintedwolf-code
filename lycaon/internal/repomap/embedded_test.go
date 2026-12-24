@@ -98,7 +98,7 @@ func TestScriptSetupRequiresExactAttribute(t *testing.T) {
 		t.Fatal("lost setup flag")
 	}
 	a.Add(`:lang="value"`)
-	if a.ScriptLanguage() != "" {
+	if a.ScriptLanguage("javascript") != "" {
 		t.Fatal("resolved dynamic script")
 	}
 }

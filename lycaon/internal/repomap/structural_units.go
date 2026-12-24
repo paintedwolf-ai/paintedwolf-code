@@ -53,11 +53,12 @@ var parserWrapperKinds = map[string]bool{
 }
 
 type embeddedAnalysis struct {
-	failure   *tsparse.Failure
-	units     []StructuralUnit
-	calls     []CallReference
-	callables []CallableFact
-	gaps      []EmbeddedGap
+	failure      *tsparse.Failure
+	declarations []EmbeddedDeclarations
+	units        []StructuralUnit
+	calls        []CallReference
+	callables    []CallableFact
+	gaps         []EmbeddedGap
 }
 
 // extractStructuralUnits walks the parsed CST to emit syntax-verified
@@ -164,7 +165,7 @@ func extractStructuralUnits(
 
 	walk(root, "")
 	if embedded.failure == nil {
-		embedded = analyzeEmbedded(ctx, langName, tree, src, region)
+		embedded = analyzeEmbedded(ctx, langName, tree, src, NavigationFacts, region)
 	}
 	if embedded.failure != nil {
 		return nil, embedded

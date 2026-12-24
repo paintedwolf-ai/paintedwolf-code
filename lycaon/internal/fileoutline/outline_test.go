@@ -70,8 +70,8 @@ func TestBuildHTMLInlineScriptOutline(t *testing.T) {
 
 	out, err := fileoutline.Build(context.Background(), dir, "index.html")
 	testutil.FailErr(t, "Build", err)
-	if out.Source != "tree_sitter+regex" {
-		t.Fatalf("source = %q want tree_sitter+regex", out.Source)
+	if out.Source != "tree_sitter" {
+		t.Fatalf("source = %q want tree_sitter", out.Source)
 	}
 	byName := map[string]int{}
 	for _, sym := range out.Symbols {

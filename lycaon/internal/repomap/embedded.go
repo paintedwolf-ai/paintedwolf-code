@@ -5,6 +5,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
@@ -13,7 +14,7 @@ import (
 // MaxEmbeddedRegions bounds the child parses of one host file.
 const MaxEmbeddedRegions = 256
 
-// EmbeddedRegion is a stretch of another language inside an HTML or Vue file.
+// EmbeddedRegion is a stretch of another language inside a page or component.
 type EmbeddedRegion struct {
 	Element EmbedElement
 	// Language is the registered grammar. It is empty when the element
@@ -32,19 +33,51 @@ type EmbeddedRegion struct {
 	Scoped bool
 }
 
+// EmbeddedDeclarations are the tags of one script, at their place in the file.
+type EmbeddedDeclarations struct {
+	Language string
+	Tags     []gotreesitter.Tag
+}
+
+// fileTags moves tags of the region's own source to their place in the file.
+func (r EmbeddedRegion) fileTags(tags []gotreesitter.Tag) []gotreesitter.Tag {
+	out := make([]gotreesitter.Tag, 0, len(tags))
+	for _, tag := range tags {
+		tag.Range, tag.NameRange = r.fileRange(tag.Range), r.fileRange(tag.NameRange)
+		out = append(out, tag)
+	}
+	return out
+}
+
+func (r EmbeddedRegion) fileRange(at gotreesitter.Range) gotreesitter.Range {
+	at.StartByte += uint32(r.Start)
+	at.EndByte += uint32(r.Start)
+	for _, point := range []*gotreesitter.Point{&at.StartPoint, &at.EndPoint} {
+		if point.Row == 0 {
+			point.Column += uint32(r.Column)
+		}
+		point.Row += uint32(r.Row)
+	}
+	return at
+}
+
 func tooManyRegions(host string, size int) *tsparse.Failure {
 	return &tsparse.Failure{Reason: string(gotreesitter.ParseStopIterationLimit), Language: host, SourceBytes: size, Detail: "embedded analysis limit", ResourceLimit: MaxEmbeddedRegions, ResourceUnit: "embedded regions"}
 }
 
 // EmbeddedRegions lists the scripts, styles and Vue event handlers of a host
-// file in source order. Blank regions and scripts that hold data are left
-// out. Readers choose from this list, so they agree on where code is. It
-// stops after one region more than a reader may parse.
+// file in source order. The support catalog says which hosts have them. Blank
+// regions and scripts that hold data are left out. Readers choose from this
+// list, so they agree on where code is. It stops after one region more than a
+// reader may parse.
 func EmbeddedRegions(host string, tree *gotreesitter.Tree) []EmbeddedRegion {
-	if host != "html" && host != "vue" || tree == nil || tree.RootNode() == nil {
+	if !filekind.EmbedsScripts(host) || tree == nil || tree.RootNode() == nil {
 		return nil
 	}
-	w := regionWalk{vue: host == "vue", lang: tree.Language(), src: tree.Source()}
+	w := regionWalk{vue: host == "vue", script: "javascript", lang: tree.Language(), src: tree.Source()}
+	if host == "astro" { // Astro compiles every script as TypeScript.
+		w.script = "typescript"
+	}
 	w.visit(tree.RootNode(), false)
 	setup, handler := false, "javascript"
 	for _, r := range w.out {
@@ -65,10 +98,12 @@ func EmbeddedRegions(host string, tree *gotreesitter.Tree) []EmbeddedRegion {
 }
 
 type regionWalk struct {
-	vue  bool
-	lang *gotreesitter.Language
-	src  []byte
-	out  []EmbeddedRegion
+	vue bool
+	// script is the language of a script that declares none.
+	script string
+	lang   *gotreesitter.Language
+	src    []byte
+	out    []EmbeddedRegion
 	// parsed counts the regions a reader would parse.
 	parsed int
 }
@@ -80,6 +115,9 @@ func (w *regionWalk) visit(node *gotreesitter.Node, scoped bool) {
 	switch kind := node.Type(w.lang); kind {
 	case "script_element", "style_element":
 		w.element(node, kind == "script_element")
+		return
+	case "frontmatter_js_block":
+		w.add(EmbeddedRegion{Element: EmbedScript, Language: w.script}, node)
 		return
 	case "directive_attribute":
 		if text := node.Text(w.src); w.vue && (strings.HasPrefix(text, "@") || strings.HasPrefix(text, "v-on:")) {
@@ -152,7 +190,7 @@ func (w *regionWalk) element(node *gotreesitter.Node, script bool) {
 		if attrs.Data() {
 			return
 		}
-		region.Element, region.Language, region.Setup = EmbedScript, attrs.ScriptLanguage(), w.vue && attrs.Setup()
+		region.Element, region.Language, region.Setup = EmbedScript, attrs.ScriptLanguage(w.script), w.vue && attrs.Setup()
 	}
 	w.add(region, raw)
 }
@@ -173,12 +211,15 @@ func (w *regionWalk) add(r EmbeddedRegion, code *gotreesitter.Node) {
 	w.out = append(w.out, r)
 }
 
-func analyzeEmbedded(ctx context.Context, host string, tree *gotreesitter.Tree, src []byte, visit RegionVisitor) embeddedAnalysis {
+func analyzeEmbedded(ctx context.Context, host string, tree *gotreesitter.Tree, src []byte, scope FactScope, visit RegionVisitor) embeddedAnalysis {
 	var out embeddedAnalysis
 	parsed := 0
 	for _, r := range EmbeddedRegions(host, tree) {
 		if ctx.Err() != nil {
 			return out
+		}
+		if scope == DefinitionFacts && r.Element != EmbedScript {
+			continue // Only scripts declare names.
 		}
 		if r.Language != "" {
 			if parsed == MaxEmbeddedRegions {
@@ -186,10 +227,11 @@ func analyzeEmbedded(ctx context.Context, host string, tree *gotreesitter.Tree, 
 			}
 			parsed++
 		}
-		region := analyzeRegion(ctx, r, src, visit)
+		region := analyzeRegion(ctx, r, src, scope, visit)
 		if region.failure != nil {
 			return region
 		}
+		out.declarations = append(out.declarations, region.declarations...)
 		out.units = append(out.units, region.units...)
 		out.calls = append(out.calls, region.calls...)
 		out.callables = append(out.callables, region.callables...)
@@ -198,7 +240,7 @@ func analyzeEmbedded(ctx context.Context, host string, tree *gotreesitter.Tree, 
 	return out
 }
 
-func analyzeRegion(ctx context.Context, host EmbeddedRegion, src []byte, region RegionVisitor) embeddedAnalysis {
+func analyzeRegion(ctx context.Context, host EmbeddedRegion, src []byte, scope FactScope, region RegionVisitor) embeddedAnalysis {
 	gap := EmbeddedGap{
 		Element:   host.Element,
 		Language:  host.Declared,
@@ -219,7 +261,7 @@ func analyzeRegion(ctx context.Context, host EmbeddedRegion, src []byte, region 
 
 	var child TreeFacts
 	malformed := false
-	err := borrowRegion(ctx, *entry, embSrc, func(tree *gotreesitter.Tree, f TreeFacts) error {
+	err := borrowRegion(ctx, *entry, embSrc, scope, func(tree *gotreesitter.Tree, f TreeFacts) error {
 		child = f
 		root := tree.RootNode()
 		malformed = root == nil || root.HasErrorOrMissing()
@@ -239,6 +281,9 @@ func analyzeRegion(ctx context.Context, host EmbeddedRegion, src []byte, region 
 	if malformed {
 		gap.Reason = EmbedMalformed
 		out.gaps = append(out.gaps, gap)
+	}
+	if host.Element == EmbedScript {
+		out.declarations = []EmbeddedDeclarations{{Language: entry.Name, Tags: host.fileTags(child.Tags)}}
 	}
 	for _, u := range child.Units {
 		mapped := u
@@ -284,10 +329,10 @@ func analyzeRegion(ctx context.Context, host EmbeddedRegion, src []byte, region 
 // parses are synchronous and non-recursive (CSS/JS/TS/TSX). Borrow its
 // source slice directly: at most one live child per active host and no
 // independent reservation that could starve every host at saturation.
-func borrowRegion(ctx context.Context, entry grammars.LangEntry, src []byte, visit func(*gotreesitter.Tree, TreeFacts) error) error {
+func borrowRegion(ctx context.Context, entry grammars.LangEntry, src []byte, scope FactScope, visit func(*gotreesitter.Tree, TreeFacts) error) error {
 	owner, _ := ctx.Value(activeHostKey{}).(*analysisScope)
 	if owner == nil {
-		return BorrowFacts(ctx, entry, src, NavigationFacts, visit)
+		return BorrowFacts(ctx, entry, src, scope, visit)
 	}
 	child, cancel, err := owner.lease(ctx)
 	if err != nil {
@@ -296,5 +341,5 @@ func borrowRegion(ctx context.Context, entry grammars.LangEntry, src []byte, vis
 	defer cancel()
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
-	return borrowDirect(child, entry, src, NavigationFacts, nil, visit, owner)
+	return borrowDirect(child, entry, src, scope, nil, visit, owner)
 }
