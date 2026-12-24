@@ -263,6 +263,7 @@ func TestEvaluationFaultMatrixPreservesLiveStateAndRecovers(t *testing.T) {
 	// Clear CommitEvaluationAtomic fault, inject CommitPresentation fault -> commits durably, presentation uncommitted.
 	fStore.failCommitEval = nil
 	fStore.failCommitPres = errors.New("pres commit failed")
+	clk.Advance(retryDelays[0])
 	eng.StepScheduler(t.Context())
 	if len(deliveries) != 1 {
 		t.Fatalf("expected 1 delivery on retry, got %d", len(deliveries))
@@ -317,6 +318,7 @@ func TestEvaluationFaultMatrixPreservesLiveStateAndRecovers(t *testing.T) {
 	}
 
 	fStore.failCommitEval = nil
+	clk.Advance(retryDelays[0])
 	engOcc.StepScheduler(t.Context())
 	if occSub.ExaminedThrough != 1 || occSub.DeliveredThrough != 1 || len(occDeliveries) != 1 {
 		t.Fatalf("retry did not commit/deliver occurrence: examined=%d delivered=%d deliveries=%d",
