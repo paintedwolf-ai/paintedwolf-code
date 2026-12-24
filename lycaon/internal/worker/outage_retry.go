@@ -11,8 +11,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// executionFailure keeps upstream HTML and local network paths out of worker receipts.
-func (q *SQLQueue) executionFailure(task *api.WorkerTask, err error, retry bool) (string, *api.WorkerFailure) {
+// executionFailure keeps upstream HTML and local network paths out of worker
+// receipts. A failure to retry names the attempts spent on it; 0 is final.
+func (q *SQLQueue) executionFailure(task *api.WorkerTask, err error, spent int) (string, *api.WorkerFailure) {
 	if err == nil {
 		return "", nil
 	}
@@ -49,9 +50,9 @@ func (q *SQLQueue) executionFailure(task *api.WorkerTask, err error, retry bool)
 	}
 	rendered.ProviderRoute = route
 	rendered.UpstreamStatus = status
-	if retry && window {
+	if spent > 0 && window {
 		// At least ten seconds separates attempts even on a fast gateway failure.
-		base := 10 * time.Second << min(max(task.Attempt-1, 0), 2)
+		base := 10 * time.Second << min(spent-1, 2)
 		h := fnv.New32a()
 		_, _ = h.Write([]byte(task.ClaimToken))
 		jitter := time.Duration(h.Sum32()%2001) * time.Millisecond

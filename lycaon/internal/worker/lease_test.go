@@ -386,7 +386,7 @@ func TestOutagePacingPreservesOtherUpstreamPolicies(t *testing.T) {
 	for _, status := range []int{400, 429, 503} {
 		err := providerretry.ExhaustedHTTPError("route", "model", status, 1, errors.New("<html>private gateway</html>"))
 		task := &api.WorkerTask{Attempt: 1, ClaimToken: "claim"}
-		msg, f := q.executionFailure(task, err, true)
+		msg, f := q.executionFailure(task, err, 1)
 		if f.UpstreamStatus != status || f.RetryNotBeforeMs != 0 || strings.Contains(msg, "<html>") {
 			t.Fatalf("status %d: %s %+v", status, msg, f)
 		}
