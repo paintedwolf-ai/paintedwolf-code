@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -29,7 +30,8 @@ func (c *jobChanges) byID(ctx context.Context, jobID string) {
 	// Read the committed job even if its caller has canceled.
 	lookupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sqlQueueGetTimeout)
 	defer cancel()
-	if task, ok := c.store.getTask(lookupCtx, jobID); ok {
+	task, _, err := c.store.readTask(lookupCtx, jobID)
+	if task, err = jobstate.Readable(task, err); err == nil && task != nil {
 		c.board(ctx, *task, task.ProjectID)
 	}
 }

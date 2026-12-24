@@ -183,13 +183,24 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 			return false, err
 		}
 	}
+	job, err := q.GetWorkerJob(ctx, claimed.ID)
+	if db.IsNoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	keepWorkspace, err := s.keepsWorkspace(ctx, tx, job, kept)
+	if err != nil {
+		return false, err
+	}
 	n, err := q.FailWorkerJob(ctx, db.FailWorkerJobParams{
 		PartialResult:  resultJSON,
 		Error:          db.NullString(errMsg),
 		FailureJson:    failureJSON,
 		CompletedAt:    sql.NullString{String: completedAt, Valid: true},
 		KeptCheckpoint: kept.checkpointID,
-		KeepWorkspace:  kept.keepWorkspace(),
+		KeepWorkspace:  keepWorkspace,
 		ID:             claimed.ID,
 		ClaimToken:     db.NullString(claimed.ClaimToken),
 	})

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +18,8 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/workerlane"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -69,15 +72,8 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	} else if pending {
 		return nil, ErrWorkerPrerequisitesPending
 	}
-	if strings.TrimSpace(task.WorkspaceRoot) != "" {
-		if task.EffectiveScope().IsWrite() {
-			if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
-				return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
-			}
-		}
-		return task, nil
-	}
-	if !task.EffectiveScope().IsWrite() {
+	unclaimed := strings.TrimSpace(task.WorkspaceRoot) == ""
+	if unclaimed && !task.EffectiveScope().IsWrite() {
 		reviewer, err := b.ReviewsWorker(ctx, task)
 		if err != nil {
 			return nil, err
@@ -91,14 +87,33 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	if err := b.provisionWorkerBranch(claimCtx, task); err != nil {
 		return nil, err
 	}
+	if err := b.restoreClaimedTree(claimCtx, task); err != nil {
+		return nil, err
+	}
 	if task.EffectiveScope().IsWrite() {
 		if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+			return nil, branchClaimError(err)
 		}
 	}
 	stopPreparation()
-	b.changes.board(ctx, *task, task.ProjectID)
+	if unclaimed {
+		b.changes.board(ctx, *task, task.ProjectID)
+	}
 	return task, nil
+}
+
+// restoreClaimedTree rebuilds a workspace whose tree was lost since an earlier claim recorded it,
+// as a restart or retention loses it.
+func (b *BranchService) restoreClaimedTree(ctx context.Context, task *api.WorkerTask) error {
+	b.mu.Lock()
+	ws := b.workerWorkspace
+	b.mu.Unlock()
+	lease, _, err := ensureBranchTree(ctx, task, ws)
+	if err != nil {
+		return branchClaimError(err)
+	}
+	lease.Release()
+	return nil
 }
 
 // ReviewsWorker reports a read job that reviews a sealed result: it runs in
@@ -117,12 +132,32 @@ func (b *BranchService) holdsLane(ctx context.Context, task *api.WorkerTask) (bo
 	return lanes.Holds(ctx, task)
 }
 
-// branchClaimError refuses a claim for good, unless a read failed: the attempt can then be repeated.
+// branchRefusals are the stated reasons why a job cannot have a branch.
+var branchRefusals = []error{
+	ErrStackedBaseUnavailable, ErrWorkerBranchGone,
+	workerlane.ErrHeld, workerlane.ErrNotPrepared, workerlane.ErrClosed,
+	workerlane.ErrResultUnsettled, workerlane.ErrHandleStale,
+	workerrecords.ErrWorkerNotFound, workerrecords.ErrResultNotFound, workerrecords.ErrRoundNotFound,
+}
+
+func branchRefused(err error) bool {
+	if errors.Is(err, ErrWorkerBranchUnread) || errors.Is(err, recovery.ErrCheckpointUnread) {
+		return false
+	}
+	return workspace.PreparationRefused(err) ||
+		slices.ContainsFunc(branchRefusals, func(refusal error) bool { return errors.Is(err, refusal) })
+}
+
+// branchClaimError refuses a claim for good only when the error states why. Any other error is a
+// question without an answer, which the next attempt asks again.
 func branchClaimError(err error) error {
+	if branchRefused(err) {
+		return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+	}
 	if errors.Is(err, ErrWorkerBranchUnread) {
 		return err
 	}
-	return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+	return fmt.Errorf("%w: %w", ErrWorkerBranchUnread, err)
 }
 
 func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.WorkerTask) error {
@@ -152,17 +187,14 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 	ctx = workspace.WithWorkspaceProject(ctx, task.ProjectID)
 	if lanes != nil {
 		root, ok, err := lanes.Prepare(ctx, task, roots)
+		if err != nil {
+			return branchClaimError(err)
+		}
 		if ok {
-			if err != nil {
-				return branchClaimError(err)
-			}
 			if err := b.KeepEndedChanges(ctx, root); err != nil {
 				workerWorkspaceLog.Warn("an earlier round's changes stay in the worker's workspace", "job_id", task.ID, "workspace", root, "error", err)
 			}
 			return b.bindWorkerBranch(ctx, task, &workspace.Binding{ID: task.ID, Root: root}, workspace.SandboxLayout{}, baselines, ws, false)
-		}
-		if err != nil {
-			return branchClaimError(err)
 		}
 	}
 	if reviewer {
@@ -176,7 +208,7 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 	activeID := strings.TrimSpace(task.WorkspaceRootID)
 	binding, layout, err := createTaskBranch(ctx, ws, roots, activeID, task.ID, parentCheckpoint)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+		return branchClaimError(err)
 	}
 	if binding == nil || strings.TrimSpace(binding.Root) == "" {
 		return ErrWorkerBranchClaimFailed
@@ -201,14 +233,14 @@ func (b *BranchService) bindWorkerBranch(ctx context.Context, task *api.WorkerTa
 		if !owned {
 			roots, err := workspace.BranchRootRefs(binding.Root)
 			if err != nil {
-				return fmt.Errorf("%w: lane roots: %w", ErrWorkerBranchClaimFailed, err)
+				return branchClaimError(fmt.Errorf("lane roots: %w", err))
 			}
 			layout = workspace.SandboxLayout{Roots: roots}
 		}
 		var err error
 		baselinePath, err = baselines.Capture(ctx, task.ID, workspacebaseline.Branch(layout.Roots, binding.Root))
 		if err != nil {
-			return fmt.Errorf("%w: snapshot workspace: %w", ErrWorkerBranchClaimFailed, err)
+			return branchClaimError(fmt.Errorf("snapshot workspace: %w", err))
 		}
 		defer func() {
 			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

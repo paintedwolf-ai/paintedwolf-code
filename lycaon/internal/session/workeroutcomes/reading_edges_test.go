@@ -37,7 +37,7 @@ func TestUnboundedUnresolvedEffectsAbove256(t *testing.T) {
 	testutil.FailErr(t, "BeginTx seed 260 effects", err)
 	for i := 1; i <= 260; i++ {
 		id := fmt.Sprintf("job-u-%03d", i)
-		rel := fmt.Sprintf("%s/wt-%03d", enginepaths.WorkerBranchesDirName, i)
+		rel := enginepaths.WorkerBranchesDirName + "/project/" + id
 		_, err := tx.ExecContext(t.Context(),
 			`INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, scope_json, workspace_path, workspace_root_id, workspace_relpath, merge_status, prompt, brief, created_at, completed_at) VALUES(?, ?, ?, 'implementer', 'complete', ?, ?, ?, ?, 'pending', 'p', 'b', ?, ?)`,
 			id, f.projectID, f.parentID, writeScopeJSON, f.workspaceDir, f.rootID, rel, now, now)

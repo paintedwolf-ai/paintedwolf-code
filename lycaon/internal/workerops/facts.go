@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -38,6 +39,34 @@ type Reader struct {
 	Readiness Readiness
 	// ApprovalWait reports a tool approval pending in the child session.
 	ApprovalWait func(ctx context.Context, childSessionID string) bool
+}
+
+// readableJobs also gives the readable part of a damaged job, which no other read makes whole.
+type readableJobs struct{ Jobs }
+
+func (j readableJobs) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
+	task, _, err := j.Jobs.ReadTask(ctx, jobID)
+	readable, err := jobstate.Readable(task, err)
+	return readable, readable != nil, err
+}
+
+// forStop reads a worker to stop it. That needs to know which round runs, not what its result or
+// an earlier landing says, so a damaged job does not hide it.
+func (r Reader) forStop() Reader {
+	if r.Jobs != nil {
+		r.Jobs = readableJobs{r.Jobs}
+	}
+	if readiness := r.Readiness; readiness != nil {
+		r.Readiness = func(ctx context.Context, actor workerrecords.Actor, workerID string) (bool, error) {
+			recovery, err := readiness(ctx, actor, workerID)
+			var damaged *jobstate.DamagedError
+			if errors.As(err, &damaged) {
+				return false, nil
+			}
+			return recovery, err
+		}
+	}
+	return r
 }
 
 // Snapshot is one worker with its rounds, dispositions and derived state.
@@ -295,7 +324,7 @@ func (r Reader) readJob(ctx context.Context, jobID string) (api.WorkerTask, bool
 	if r.Jobs == nil {
 		return api.WorkerTask{}, false, nil
 	}
-	job, ok, err := r.Jobs.ReadTask(ctx, jobID)
+	job, ok, err := jobstate.Ended(r.Jobs.ReadTask(ctx, jobID))
 	if err != nil || !ok || job == nil {
 		return api.WorkerTask{}, false, err
 	}

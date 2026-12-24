@@ -422,7 +422,7 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 	testutil.FailErr(t, "ClaimNext "+jobID, err)
 
 	if scopeMode == string(api.TaskScopeModeWrite) {
-		branch := filepath.Join(h.dataDir, "worker-branches", jobID)
+		branch := filepath.Join(h.dataDir, "worker-branches", "project", jobID)
 		overlayCopyDirFiles(t, h.primary, branch)
 		baseline := testbaseline.Durable(t, "root", h.sqlDB, jobID, h.primary)
 		testbaseline.RecordBranch(t, "root", h.primary, branch)

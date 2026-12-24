@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -94,7 +95,7 @@ func (p *ParentReadStore) hydrateJobIDs(ctx context.Context, ids []string) ([]ap
 	}
 	out := make([]api.WorkerTask, 0, len(ids))
 	for _, id := range ids {
-		task, found, err := p.store.readTask(ctx, id)
+		task, found, err := jobstate.Ended(p.store.readTask(ctx, id))
 		if err != nil {
 			return nil, err
 		}

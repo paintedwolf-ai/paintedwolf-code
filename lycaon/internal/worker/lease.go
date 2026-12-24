@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -29,25 +30,35 @@ func (s *SQLStore) RenewClaim(ctx context.Context, jobID, claimToken string) (bo
 	return rows == 1, nil
 }
 
-// Lease recovery uses ordinary queue transitions, including session admission.
+// Lease recovery uses ordinary queue transitions, including session admission. A damaged job fails
+// with its damage as the reason: no later attempt reads it whole. A lease that does not say when it
+// ends counts as expired, since an execution that still runs writes a new one.
 func recoverExpiredWorkerJobs(ctx context.Context, queue WorkerQueue, ids []string) ([]api.WorkerTask, error) {
 	var recovered []api.WorkerTask
 	var errs []error
 	for _, id := range ids {
-		task, ok, err := queue.ReadTask(ctx, id)
+		task, ok, damage := queue.ReadTask(ctx, id)
+		task, err := jobstate.Readable(task, damage)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("read worker %s to recover its claim: %w", id, err))
 			continue
 		}
+		ok = ok || damage != nil
 		canceled, err := isJobCancellationRequested(ctx, queue, id)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("read worker %s cancellation: %w", id, err))
 			continue
 		}
-		if !ok || task.Status != api.WorkerStatusRunning || canceled || task.LeaseExpiresAt == nil || task.LeaseExpiresAt.After(time.Now()) {
+		if !ok || task.Status != api.WorkerStatusRunning || canceled || (task.LeaseExpiresAt == nil && damage == nil) ||
+			(task.LeaseExpiresAt != nil && task.LeaseExpiresAt.After(time.Now())) {
 			continue
 		}
-		won, _, err := settleFailedClaim(ctx, queue, task, errors.New(workerClaimExpiredError))
+		var won bool
+		if damage != nil {
+			won, err = queue.Fail(ctx, task, fmt.Errorf("%s: %w", workerClaimExpiredError, damage))
+		} else {
+			won, _, err = settleFailedClaim(ctx, queue, task, errors.New(workerClaimExpiredError))
+		}
 		if errors.Is(err, lifecycle.ErrStopping) {
 			won, err = queue.RequestClaimCancellation(ctx, task)
 			if err == nil && won {
@@ -61,7 +72,10 @@ func recoverExpiredWorkerJobs(ctx context.Context, queue WorkerQueue, ids []stri
 			continue
 		}
 		if won {
-			if current, ok := queue.Get(id); ok && current.Status.IsUnsuccessful() {
+			current, ok, err := readForStop(ctx, queue, id)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("read recovered worker %s: %w", id, err))
+			} else if ok && current.Status.IsUnsuccessful() {
 				recovered = append(recovered, *current)
 			}
 		}
@@ -93,7 +107,9 @@ func recoverCancellationJobs(ctx context.Context, queue WorkerQueue, ids []strin
 			errs = append(errs, fmt.Errorf("recover worker %s cancellation: %w", id, err))
 			continue
 		}
-		if task, ok := queue.Get(id); ok && task.Status == api.WorkerStatusCanceled {
+		if task, ok, err := readForStop(ctx, queue, id); err != nil {
+			errs = append(errs, fmt.Errorf("read stopped worker %s: %w", id, err))
+		} else if ok && task.Status == api.WorkerStatusCanceled {
 			recovered = append(recovered, *task)
 		}
 	}

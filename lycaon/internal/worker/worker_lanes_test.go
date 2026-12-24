@@ -493,8 +493,8 @@ func TestI6ClaimRefusesMutationOnNonENOENTInvalidationFailure(t *testing.T) {
 	testutil.FailErr(t, "chmod mark dir read-only", os.Chmod(markDir, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(markDir, 0o700) })
 
-	if _, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), completed.ID); !errors.Is(err, ErrWorkerBranchClaimFailed) {
-		t.Fatalf("ClaimWorkerBranch error = %v, want ErrWorkerBranchClaimFailed", err)
+	if _, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), completed.ID); !errors.Is(err, ErrWorkerBranchUnread) {
+		t.Fatalf("ClaimWorkerBranch error = %v, want ErrWorkerBranchUnread", err)
 	}
 
 	// Restore mark dir perms: old mark must still be unusable (sync forces full rebuild) and claim succeeds.

@@ -26,6 +26,7 @@ type fakeWorkspaces struct {
 	base     string
 	created  []createCall
 	evicted  []string
+	lost     map[string]bool
 	failNext error
 	onCreate func()
 	inFlight atomic.Int32
@@ -65,6 +66,8 @@ func (f *fakeWorkspaces) CreateWorkerBranch(_ context.Context, _ []projectroot.R
 func (f *fakeWorkspaces) CreateStackedWorkerBranch(_ context.Context, _ []projectroot.RootRef, _, viewID, parent string) (*workspace.Binding, workspace.SandboxLayout, error) {
 	return f.create(viewID, parent)
 }
+
+func (f *fakeWorkspaces) BranchUsable(root string) (bool, error) { return !f.lost[root], nil }
 
 func (f *fakeWorkspaces) EvictWorkerBranch(_ context.Context, root string) error {
 	f.mu.Lock()
@@ -203,24 +206,29 @@ func TestLaneOperationsSerializePerWorker(t *testing.T) {
 }
 
 // A reviewer's lane is a view of its sealed subject, prepared once and kept
-// across its rounds.
+// across its rounds, unless it was lost.
 func TestReviewerLaneIsAViewOfItsSubject(t *testing.T) {
 	f := newLaneFixture(t)
-	admit := func(op string) (workerlane.Binding, error) {
+	admit := func(op string, hasLane bool) (workerlane.Binding, error) {
 		return f.lanes.Admit(t.Context(), workerlane.Request{
 			Actor: f.actor, Op: workerrecords.Op{ID: op}, WorkerID: f.workerID,
-			Facts: workerlane.Facts{Reviewer: true, SubjectCheckpoint: "cp-subject"},
+			Facts: workerlane.Facts{Reviewer: true, SubjectCheckpoint: "cp-subject", HasLane: hasLane},
 		})
 	}
-	first, err := admit("review-1")
+	first, err := admit("review-1", false)
 	testutil.FailErr(t, "first review round", err)
 	if first.Action != workerlane.ActionSubject || first.Root == "" || len(f.ws.created) != 1 || f.ws.created[0].parent != "cp-subject" {
 		t.Fatalf("review view = %+v, created %+v", first, f.ws.created)
 	}
-	again, err := admit("review-2")
+	again, err := admit("review-2", true)
 	testutil.FailErr(t, "second review round", err)
 	if again.Root != first.Root || len(f.ws.created) != 1 || len(f.ws.evicted) != 0 {
 		t.Fatalf("second round moved the view: %+v, created %+v", again, f.ws.created)
+	}
+	fresh, err := admit("review-3", false)
+	testutil.FailErr(t, "round after the view was lost", err)
+	if fresh.Root == first.Root || f.ws.created[1].parent != "cp-subject" {
+		t.Fatalf("view after the loss = %+v, created %+v", fresh, f.ws.created)
 	}
 }
 

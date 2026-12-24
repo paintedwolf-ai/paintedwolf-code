@@ -1000,7 +1000,7 @@ func TestRetryReusesJobChildSessionAndWorkspace(t *testing.T) {
 	}
 
 	testutil.FailErr(t, "bind child session", q.SetChildSessionID(t.Context(), jobID, "rounds-child-retry"))
-	branchRoot := filepath.Join(testbaseline.DataDir(t, database), "worker-branches", jobID)
+	branchRoot := filepath.Join(testbaseline.DataDir(t, database), "worker-branches", "project", jobID)
 	testutil.FailErr(t, "mkdir branch root", os.MkdirAll(branchRoot, 0o755))
 	markerPath := filepath.Join(branchRoot, "progress.txt")
 	testutil.FailErr(t, "write workspace marker", os.WriteFile(markerPath, []byte("attempt-1-progress\n"), 0o644))

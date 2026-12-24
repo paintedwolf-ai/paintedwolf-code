@@ -216,7 +216,7 @@ func normalizeRootGrants(grants []adapter.RootGrant) ([]layeredfs.RootSpec, stri
 	var primaryRoot string
 	for i, g := range grants {
 		if strings.TrimSpace(g.RootID) == "" || strings.TrimSpace(g.SourcePath) == "" {
-			return nil, "", nil, &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "prepare", ReasonCode: adapter.ReasonMountDenied, Diagnostic: "grant RootID and SourcePath are required"}
+			return nil, "", nil, &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "prepare", ReasonCode: adapter.ReasonMountDenied, Diagnostic: "grant RootID and SourcePath are required", Cause: adapter.ErrRefused}
 		}
 		absTrunk, err := filepath.Abs(g.SourcePath)
 		if err != nil {

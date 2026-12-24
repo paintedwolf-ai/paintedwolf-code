@@ -243,7 +243,7 @@ func (a *seedAccumulator) handleDiscoveredGit(g RootGrant, gitRel, srcGitPath st
 		spec.MaxEntries = max(remaining/max(budget.EntryCost, 1), 1)
 	}
 	if d.Type()&fs.ModeSymlink != 0 {
-		return &AdapterError{AdapterID: AdapterEagerCopy, Op: "seed_git", ReasonCode: ReasonUnauthorizedRoot, Diagnostic: ".git symlink is forbidden", Cause: privategit.ErrUnauthorizedGitTarget}
+		return &AdapterError{AdapterID: AdapterEagerCopy, Op: "seed_git", ReasonCode: ReasonUnauthorizedRoot, Diagnostic: ".git symlink is forbidden", Cause: errors.Join(ErrRefused, privategit.ErrUnauthorizedGitTarget)}
 	}
 	if spec.IsGitlink {
 		raw, err := os.ReadFile(srcGitPath)

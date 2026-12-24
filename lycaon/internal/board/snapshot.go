@@ -117,7 +117,7 @@ func (b *SnapshotBuilder) Build(ctx context.Context, projectID, workspacePath, s
 	var tasks []api.WorkerTask
 	if b.Workers != nil && sessionID != "" {
 		var err error
-		tasks, err = b.Workers.ListBySession(ctx, projectID, sessionID)
+		tasks, err = b.Workers.ListReadable(ctx, worker.JobScope{ProjectID: projectID, SessionID: sessionID})
 		if err != nil {
 			return nil, err
 		}

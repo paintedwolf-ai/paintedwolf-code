@@ -63,9 +63,10 @@ func (l *cancellationLog) Append(_ context.Context, _ string, in workeroutcomes.
 
 func (*cancellationLog) Terminal(context.Context, string, string) {}
 
-// A stop that could not read its worker fails, and the same stop asked for
-// again releases the runtime and leaves one record.
-func TestAStopIsRefusedWhileItsWorkerCannotBeRead(t *testing.T) {
+// One worker's stop is refused with the read error until it is recorded, and accepted from then
+// on. A stop of a whole run answers with the error either way. Asked for again, or left to
+// maintenance once accepted, it releases the runtime and ends the worker.
+func TestAStopIsRefusedOnlyUntilItIsRecorded(t *testing.T) {
 	stops := map[string]func(*CancelService, context.Context, string) (api.WorkerCancelResult, error){
 		"person": func(s *CancelService, ctx context.Context, id string) (api.WorkerCancelResult, error) {
 			return s.CancelJob(ctx, id, "stop")
@@ -97,9 +98,20 @@ func TestAStopIsRefusedWhileItsWorkerCannotBeRead(t *testing.T) {
 					if !testdbfixture.IsArmedFailure(err) {
 						t.Fatalf("an unreadable worker was answered with %v", err)
 					}
+					if name != "workflow run" && stopRequested(t, q, id) {
+						t.Fatalf("a recorded stop was refused with %v", err)
+					}
 					got, err = stop(service, t.Context(), id)
 				}
 				testutil.FailErr(t, "stop", err)
+				if got.Status != api.WorkerStatusCanceled {
+					_, err := q.recoverCancellations(t.Context())
+					testutil.FailErr(t, "finish the accepted stop", err)
+					if jobStatus(t, q, id) != api.WorkerStatusCanceled || executor.stopped != "child" {
+						t.Fatalf("the accepted stop left the worker %s, released=%q", jobStatus(t, q, id), executor.stopped)
+					}
+					return
+				}
 				if got.Status != api.WorkerStatusCanceled || jobStatus(t, q, id) != api.WorkerStatusCanceled ||
 					executor.stopped != "child" || !slices.Equal(log, []string{id}) {
 					t.Fatalf("stop=%+v released=%q records=%v", got, executor.stopped, log)
@@ -109,6 +121,25 @@ func TestAStopIsRefusedWhileItsWorkerCannotBeRead(t *testing.T) {
 					t.Fatalf("the stopped worker has no report: %+v", task.Result)
 				}
 			})
+		})
+	}
+}
+
+// A stop whose caller has no time left is accepted only if it was recorded.
+func TestAStopOutOfTimeIsAcceptedOnlyWhenRecorded(t *testing.T) {
+	for nth, fired := 1, true; fired; nth++ {
+		t.Run(fmt.Sprintf("read %d", nth), func(t *testing.T) {
+			q, database := queueThatFailsOnce(t)
+			database.TimesOut = true
+			id := enqueueCancellationWorker(t, q)
+			expired, cancel := context.WithDeadline(t.Context(), time.Unix(0, 0))
+			defer cancel()
+			var err error
+			database.During(jobRead, nth, func() { _, err = (&CancelService{Queue: q}).CancelJob(expired, id, "stop") })
+			fired = database.Fired()
+			if recorded := stopRequested(t, q, id); (err == nil) != recorded {
+				t.Fatalf("recorded=%v, answered with %v", recorded, err)
+			}
 		})
 	}
 }

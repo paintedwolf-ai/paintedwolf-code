@@ -341,9 +341,31 @@ func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root str
 	return nil
 }
 
-// RebuildRecoveredBranch reconstructs a branch from its worker's last published checkpoint on
-// whichever adapter selection now chooses. It reports false when no checkpoint could apply, so
-// the caller's other rebuild source still gets its turn.
+// rebuildCheckpoint is the checkpoint a lost view is rebuilt from: the last one it published, else
+// the sealed one it started on, which a reviewer's view never leaves.
+func rebuildCheckpoint(journal recovery.WorkerLifecycleJournal) string {
+	if journal.LastPublishedCheckpointID == "" && len(journal.ParentCheckpointIDs) > 0 {
+		return journal.ParentCheckpointIDs[0]
+	}
+	return journal.LastPublishedCheckpointID
+}
+
+// BranchUsable reports whether a branch's tree is there or can be rebuilt from a checkpoint.
+func (m *Manager) BranchUsable(root string) (bool, error) {
+	present, err := BranchTreePresent(root)
+	if err != nil || present {
+		return present, err
+	}
+	coord, journal, err := m.recoveryCoordinatorForJob(filepath.Base(filepath.Clean(root)))
+	if errors.Is(err, os.ErrNotExist) || coord == nil {
+		return false, nil
+	}
+	return err == nil && rebuildCheckpoint(journal) != "", err
+}
+
+// RebuildRecoveredBranch reconstructs a branch from its checkpoint on whichever adapter selection
+// now chooses. It reports false when no checkpoint could apply, so the caller's other rebuild
+// source still gets its turn.
 func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string) (bool, error) {
 	coord, journal, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if errors.Is(err, os.ErrNotExist) || coord == nil {
@@ -352,7 +374,7 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 	if err != nil {
 		return false, err
 	}
-	if journal.LastPublishedCheckpointID == "" {
+	if rebuildCheckpoint(journal) == "" {
 		return false, nil
 	}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
@@ -386,7 +408,7 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 		}
 		result, _, err := m.RebuildWorkerWorkspaceFromCheckpoint(ctx, root, coord, recovery.RecoverRequest{
 			WorkerID: jobID, ExpectedTaskID: journal.TaskID, ExpectedProjectID: journal.ProjectID, NewViewID: viewID,
-			Adapter: choice.Adapter, PrepareReq: req,
+			FallbackCheckpointID: rebuildCheckpoint(journal), Adapter: choice.Adapter, PrepareReq: req,
 		})
 		if errors.As(err, &overrun) && choice.CopyBudget != nil {
 			continue

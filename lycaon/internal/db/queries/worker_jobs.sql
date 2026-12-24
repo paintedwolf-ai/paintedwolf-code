@@ -167,7 +167,7 @@ WHERE cancel_requested_at IS NOT NULL
       'pending', 'waiting', 'held'
       -- codegen:WorkerStatus.unleased:end
   ) OR
-       (status = 'running' AND (lease_expires_at IS NULL OR lease_expires_at < sqlc.arg(expired_before))))
+       (status = 'running' AND (lease_expires_at IS NULL OR julianday(lease_expires_at) IS NULL OR lease_expires_at < sqlc.arg(expired_before))))
 ORDER BY created_at, id LIMIT 256;
 
 -- name: InsertWorkerAttempt :exec
@@ -484,7 +484,7 @@ WHERE id = sqlc.arg(id) AND status = 'running' AND claim_token = sqlc.arg(claim_
 -- name: ListExpiredWorkerJobIDs :many
 SELECT id FROM worker_jobs
 WHERE status = 'running' AND lease_expires_at IS NOT NULL
-  AND lease_expires_at < sqlc.arg(expired_before)
+  AND (julianday(lease_expires_at) IS NULL OR lease_expires_at < sqlc.arg(expired_before))
 ORDER BY created_at, id;
 
 -- name: ListPendingWorkerOutcomeIDs :many

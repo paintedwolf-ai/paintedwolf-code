@@ -49,14 +49,15 @@ func (s *CancelService) CancelJob(ctx context.Context, jobID, reason string) (ap
 	if s == nil || s.Queue == nil {
 		return api.WorkerCancelResult{}, fmt.Errorf("worker cancel not configured")
 	}
-	task, ok, err := s.Queue.ReadTask(context.WithoutCancel(ctx), jobID)
+	task, ok, err := readForStop(context.WithoutCancel(ctx), s.Queue, jobID)
 	if err != nil {
 		return api.WorkerCancelResult{}, err
 	}
 	if !ok {
 		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelNotFound, map[string]any{"job_id": jobID})
 	}
-	return s.cancelTask(ctx, task, strings.TrimSpace(task.ParentSessionID), reason, CancelImmediate)
+	got, err := s.cancelTask(ctx, task, strings.TrimSpace(task.ParentSessionID), reason, CancelImmediate)
+	return acceptRecordedStop(ctx, task, got, err)
 }
 
 // CancelForSession cancels jobID when it belongs to sessionID (coordinator worker_cancel tool).
@@ -66,7 +67,7 @@ func (s *CancelService) CancelForSession(ctx context.Context, sessionID, jobID, 
 	if s == nil || s.Queue == nil {
 		return api.WorkerCancelResult{}, fmt.Errorf("worker cancel not configured")
 	}
-	task, ok, err := s.Queue.ReadTask(context.WithoutCancel(ctx), jobID)
+	task, ok, err := readForStop(context.WithoutCancel(ctx), s.Queue, jobID)
 	if err != nil {
 		return api.WorkerCancelResult{}, err
 	}
@@ -76,7 +77,21 @@ func (s *CancelService) CancelForSession(ctx context.Context, sessionID, jobID, 
 	if strings.TrimSpace(task.ParentSessionID) != sessionID {
 		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelSessionMismatch, map[string]any{"job_id": jobID})
 	}
-	return s.cancelTask(ctx, task, sessionID, reason, CancelGraceful)
+	got, err := s.cancelTask(ctx, task, sessionID, reason, CancelGraceful)
+	return acceptRecordedStop(ctx, task, got, err)
+}
+
+// acceptRecordedStop answers one worker's stop. A recorded stop is finished by the queue's
+// maintenance, so asking again would add nothing. Callers that stop several workers before
+// they go on still get the error.
+func acceptRecordedStop(ctx context.Context, task *api.WorkerTask, got api.WorkerCancelResult, err error) (api.WorkerCancelResult, error) {
+	var unfinished *unfinishedStopError
+	if !errors.As(err, &unfinished) {
+		return got, err
+	}
+	slog.WarnContext(ctx, "worker stop is recorded but not finished; queue maintenance will finish it",
+		"component", "worker", "job_id", task.ID, "error", err)
+	return api.WorkerCancelResult{JobID: task.ID, Status: task.Status, AgentType: task.AgentType}, nil
 }
 
 // AbortWorkersForRoot immediately aborts in-flight jobs whose sandbox includes rootID.
@@ -95,7 +110,7 @@ func (s *CancelService) AbortWorkersForRoot(ctx context.Context, projectID, root
 	}
 	fenceCtx, cancel := cancellationFenceContext(ctx)
 	defer cancel()
-	tasks, err := s.Queue.List(fenceCtx, projectID,
+	tasks, err := s.Queue.ListReadable(fenceCtx, JobScope{ProjectID: projectID},
 		api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld)
 	if err != nil {
 		return err
@@ -121,10 +136,9 @@ func (s *CancelService) AbortAllWorkers(ctx context.Context, sessionID, projectI
 	}
 	fenceCtx, cancel := cancellationFenceContext(ctx)
 	defer cancel()
-	tasks, err := s.Queue.ListBySession(
+	tasks, err := s.Queue.ListReadable(
 		fenceCtx,
-		projectID,
-		sessionID,
+		JobScope{ProjectID: projectID, SessionID: sessionID},
 		api.WorkerStatusPending,
 		api.WorkerStatusRunning,
 		api.WorkerStatusWaiting,
@@ -203,9 +217,9 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		if isWorkerReleaseTimeout(ctx, err) {
 			slog.WarnContext(ctx, "fenced worker did not exit within release timeout; poller will settle cancellation",
 				"component", "worker", "job_id", jobID, "session_id", sessionID)
-			current, ok, err := s.Queue.ReadTask(context.WithoutCancel(ctx), jobID)
+			current, ok, err := readForStop(context.WithoutCancel(ctx), s.Queue, jobID)
 			if err != nil {
-				return api.WorkerCancelResult{}, err
+				return api.WorkerCancelResult{}, &unfinishedStopError{err: err}
 			}
 			if ok {
 				task = current
@@ -219,9 +233,9 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		return api.WorkerCancelResult{}, err
 	}
 	settleCtx := context.WithoutCancel(ctx)
-	current, ok, err := s.Queue.ReadTask(settleCtx, jobID)
+	current, ok, err := readForStop(settleCtx, s.Queue, jobID)
 	if err != nil {
-		return api.WorkerCancelResult{}, err
+		return api.WorkerCancelResult{}, &unfinishedStopError{err: err}
 	}
 	if ok {
 		task = current
@@ -233,7 +247,7 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 	result := hostCancellationResult(settleCtx, *task, reason, s.reports())
 	report := *result.ChangeReport
 	if err := s.Queue.FinishCanceled(settleCtx, jobID, &result); err != nil {
-		return api.WorkerCancelResult{}, err
+		return api.WorkerCancelResult{}, &unfinishedStopError{err: err}
 	}
 	if s.OnJobRetired != nil {
 		s.OnJobRetired(settleCtx, task.ChildSessionID, jobID)
@@ -260,6 +274,13 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 	}, nil
 }
 
+// unfinishedStopError is a failure after the stop was recorded, before the worker settled.
+type unfinishedStopError struct{ err error }
+
+func (e *unfinishedStopError) Error() string { return "finish worker stop: " + e.err.Error() }
+func (e *unfinishedStopError) Unwrap() error { return e.err }
+
+// cancellationFenceError is a failure before the stop was recorded.
 type cancellationFenceError struct {
 	err error
 }

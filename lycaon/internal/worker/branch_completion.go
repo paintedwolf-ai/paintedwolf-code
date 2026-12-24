@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -79,13 +80,6 @@ type keptChanges struct {
 
 func (k keptChanges) any() bool { return k.checkpointID != "" || k.unsaved != nil }
 
-func (k keptChanges) keepWorkspace() int64 {
-	if k.unsaved != nil {
-		return 1
-	}
-	return 0
-}
-
 // record states in a result why its changes are not saved.
 func (k keptChanges) record(result *api.WorkerResult) {
 	if k.unsaved != nil && result != nil {
@@ -137,8 +131,8 @@ func (b *BranchService) KeepEndedChanges(ctx context.Context, root string) error
 	if err != nil || jobID == "" {
 		return err
 	}
-	task, ok, err := b.store.readTask(ctx, jobID)
-	if err != nil || !ok {
+	task, _, err := b.store.readTask(ctx, jobID)
+	if task, err = jobstate.Readable(task, err); err != nil || task == nil || task.KeptWorkspace == "" {
 		return err
 	}
 	kept, err := b.keepChanges(ctx, task)
@@ -170,12 +164,12 @@ func (b *BranchService) KeepAllEndedChanges(ctx context.Context) error {
 		if _, asked := seen[relpath]; asked || relpath == "" || db.StringFromNull(row.MergeStatus) != string(api.WorkerMergeStatusAborted) {
 			continue
 		}
-		task, ok, err := b.store.readTask(ctx, row.ID)
-		if err != nil {
+		task, _, err := b.store.readTask(ctx, row.ID)
+		if task, err = jobstate.Readable(task, err); err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if ok && task.KeptWorkspace != "" {
+		if task != nil && task.KeptWorkspace != "" {
 			seen[relpath] = struct{}{}
 			errs = append(errs, b.KeepEndedChanges(ctx, task.WorkspaceRoot))
 		}

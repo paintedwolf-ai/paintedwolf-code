@@ -1,6 +1,7 @@
 package workeridentity
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -16,6 +17,21 @@ func WorkspaceKey(projectID, workerRecordID, jobID string) string {
 		id = strings.TrimSpace(jobID)
 	}
 	return uuid.NewSHA1(keyNamespace, []byte(strings.TrimSpace(projectID)+":"+id)).String()
+}
+
+// LaneName names one generation of a worker's workspace lane.
+func LaneName(workerRecordID string, generation int64) string {
+	return strings.TrimSpace(workerRecordID) + "." + strconv.FormatInt(generation, 10)
+}
+
+// IsLane reports whether name is one of a worker's lanes.
+func IsLane(workerRecordID, name string) bool {
+	i := strings.LastIndexByte(name, '.')
+	if i < 0 {
+		return false
+	}
+	generation, err := strconv.ParseInt(name[i+1:], 10, 64)
+	return err == nil && strings.TrimSpace(workerRecordID) != "" && name == LaneName(workerRecordID, generation)
 }
 
 // DisplayLabel prefers the roster name, then the agent type and stable workspace key.

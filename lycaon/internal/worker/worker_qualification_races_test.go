@@ -764,3 +764,7 @@ func assertCollaborationSchemasExcludeInternalTokens(t *testing.T) {
 		}
 	}
 }
+
+func (w *faultWorkspaces) BranchUsable(branchRoot string) (bool, error) {
+	return w.inner.BranchUsable(branchRoot)
+}

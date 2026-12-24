@@ -21,7 +21,7 @@ func (a *Mounted) Probe(ctx context.Context, cfg adapter.ProbeConfig) (adapter.P
 		return fail(adapter.ReasonContextCanceled, err)
 	}
 	if a.cfg.MountProbeFn == nil && a.cfg.TargetOS != "" && a.cfg.TargetOS != runtime.GOOS {
-		return fail(adapter.ReasonUnsupportedPlatform, fmt.Errorf("fixture requires %s", a.cfg.TargetOS))
+		return fail(adapter.ReasonUnsupportedPlatform, fmt.Errorf("%w: fixture requires %s", adapter.ErrRefused, a.cfg.TargetOS))
 	}
 	if cfg.RuntimeDir != "" {
 		if err := os.MkdirAll(cfg.RuntimeDir, 0o700); err != nil {
@@ -51,7 +51,7 @@ func (a *Mounted) Probe(ctx context.Context, cfg adapter.ProbeConfig) (adapter.P
 			return fail(reason, err)
 		}
 	} else if a.cfg.MountViewFn == nil {
-		return fail(adapter.ReasonMountHelperUnavailable, fmt.Errorf("fixture mount outcome is not configured"))
+		return fail(adapter.ReasonMountHelperUnavailable, fmt.Errorf("%w: fixture mount outcome is not configured", adapter.ErrRefused))
 	}
 	result.MountExercised = true
 	core, err := layeredfs.New(layeredfs.Config{ViewID: "probe", BackingDir: backing, Roots: []layeredfs.RootSpec{{ID: "root", TrunkPath: source, IsPrimary: true}}})
