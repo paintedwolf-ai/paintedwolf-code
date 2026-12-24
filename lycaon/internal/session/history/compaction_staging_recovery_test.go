@@ -145,7 +145,12 @@ func seedMultiPassCompactionSession(t *testing.T, h *durableHistoryHarness, pair
 	sess, err := h.store.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create staging recovery session", err)
 
-	var msgs []api.Message
+	msgs := []api.Message{{
+		ID:      "vf06-opener-request",
+		Role:    api.MessageRoleUser,
+		Origin:  api.MessageOriginUser,
+		Content: "Inspect repository boundaries and retain verification evidence.",
+	}}
 	exitZero := 0
 	for i := 1; i <= pairCount; i++ {
 		callID := fmt.Sprintf("vf06-call-%03d", i)
@@ -175,11 +180,6 @@ func seedMultiPassCompactionSession(t *testing.T, h *durableHistoryHarness, pair
 			},
 		)
 	}
-	msgs = append(msgs, api.Message{
-		ID:      "vf06-current-request",
-		Role:    api.MessageRoleUser,
-		Content: "Continue verification after compaction recovery.",
-	})
 	testutil.FailErr(t, "append multi-pass history", h.store.Transcript.AppendMessages(ctx, sess.ID, msgs...))
 	canonical, err := h.store.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "read canonical messages", err)
@@ -364,6 +364,8 @@ func runUninterruptedBaseline(t *testing.T, cfg compaction.CompactionConfig, pai
 	if baselineCalls <= cfg.ChunkMaxPerPass {
 		t.Fatalf("fixture must require multiple passes (>%d calls) with default limits, got %d", cfg.ChunkMaxPerPass, baselineCalls)
 	}
+	// Reopen once so any staged settlement adopts cleanly on cold open before capturing the public outcome.
+	baseH = baseH.reopen(t)
 	baselineOutcome := capturePublicOutcome(t, baseH, baseSess.ID, cfg)
 	if baselineOutcome.reason != messageview.ContinuationReasonSummarized ||
 		baselineOutcome.summaryThroughOrd != baselineOutcome.throughOrd ||
