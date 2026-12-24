@@ -147,7 +147,9 @@ func TestSourceRecordsSayWhatTheyLack(t *testing.T) {
 	files := func(path string) string {
 		return fmt.Sprintf("SELECT change_count, baseline_path FROM source_files WHERE path = '%s'", path)
 	}
-	changes := func(path string) string { return fmt.Sprintf("SELECT op FROM source_changes WHERE path = '%s'", path) }
+	changes := func(path string) string {
+		return fmt.Sprintf("SELECT effect_kind FROM source_changes WHERE path = '%s'", path)
+	}
 	lines := func(path string) string {
 		return fmt.Sprintf("SELECT start_line, end_line, actor FROM source_lines WHERE path = '%s'", path)
 	}
@@ -157,9 +159,9 @@ func TestSourceRecordsSayWhatTheyLack(t *testing.T) {
 		{State: "changed", SQL: changes("src/plain.go"), Rows: 3},
 		{State: "changed", SQL: lines("src/plain.go"), Rows: 3, First: "1|1|you"},
 		{State: "changed", SQL: diff("src/plain.go", "baseline", "head"), Rows: 3, First: "+|zero|you"},
-		// The older version's own lines have moved since.
+		// Authors follow the newest version; those of an older one are not known.
 		{State: "older version", SQL: diff("src/plain.go", plain[0], plain[1]), Rows: 2, First: "-|two|"},
-		{State: "older version", SQL: diff("src/plain.go", plain[0], plain[1]) + " WHERE op = '+' AND actor = 'you'", Rows: 1},
+		{State: "older version", SQL: diff("src/plain.go", plain[0], plain[1]) + " WHERE op = '+' AND actor IS NULL", Rows: 1},
 		{State: "no history", SQL: files("src/never.go"), Lacks: recordrelations.ReasonUnrecordedHistory},
 		{State: "no history", SQL: changes("src/never.go"), Lacks: recordrelations.ReasonUnrecordedHistory},
 		{State: "no history", SQL: lines("src/never.go"), Lacks: recordrelations.ReasonUnrecordedHistory},
@@ -184,7 +186,7 @@ func TestSourceRecordsSayWhatTheyLack(t *testing.T) {
 		{State: "deleted and made again", SQL: diff("src/again.go", "baseline", "head"), Rows: 2, First: "-|one|"},
 		{State: "long file", SQL: diff("src/long.txt", "baseline", "head"), Rows: 2, First: "-|tail|"},
 	})
-	every := []string{"SELECT path FROM source_files", "SELECT op FROM source_changes", "SELECT path FROM source_lines", diff("src/plain.go", "baseline", "head")}
+	every := []string{"SELECT path FROM source_files", "SELECT effect_kind FROM source_changes", "SELECT path FROM source_lines", diff("src/plain.go", "baseline", "head")}
 	for state, window := range map[string]struct {
 		open  sourceledger.SessionWindow
 		lacks recordrelations.IncompleteReason

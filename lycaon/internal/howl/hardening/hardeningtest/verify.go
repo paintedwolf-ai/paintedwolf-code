@@ -212,6 +212,10 @@ func CheckFunctionClosure(ctx context.Context, live *LiveConnection) error {
 // connection registers, that no other can be read, and that virtual table
 // creation fails with a typed admission refusal.
 func CheckModuleClosure(ctx context.Context, live *LiveConnection) error {
+	// SQLite registers its JSON tables when a statement first names one.
+	if _, err := live.Eval(ctx, "SELECT 1 FROM json_each('[]'), json_tree('[]')"); err != nil {
+		return fmt.Errorf("read JSON tables: %w", err)
+	}
 	rows, err := live.RawConn.QueryContext(ctx, "SELECT DISTINCT lower(name) FROM pragma_module_list")
 	if err != nil {
 		return fmt.Errorf("query pragma_module_list: %w", err)

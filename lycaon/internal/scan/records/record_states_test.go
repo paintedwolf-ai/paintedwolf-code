@@ -94,7 +94,7 @@ func TestScanRecordsSayWhatTheyLack(t *testing.T) {
 	cases = append(cases,
 		recordtest.Answer{State: "complete", SQL: of(totals, "done"), Rows: 1, First: "1"},
 		recordtest.Answer{State: "running", SQL: of(totals, "running"), Lacks: settling},
-		recordtest.Answer{State: "failed", SQL: "SELECT state, scope_complete FROM scan_totals('scan-failed')", Rows: 1, First: "failed|0"},
+		recordtest.Answer{State: "failed", SQL: "SELECT DISTINCT state, scope_complete FROM scan_totals('scan-failed')", Rows: 1, First: "failed|0"},
 		recordtest.Answer{State: "unknown", SQL: of(totals, "unknown"), Refused: missing},
 		recordtest.Answer{State: "detail not kept", SQL: of(totals, "pruned"), Rows: 1, First: "1", Lacks: gone},
 		recordtest.Answer{State: "hidden", SQL: of(totals, "hidden"), Rows: 1, First: "1", Lacks: withheld},

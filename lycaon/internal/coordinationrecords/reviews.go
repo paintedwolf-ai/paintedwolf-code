@@ -30,14 +30,15 @@ func (d Deps) readReviewRuns(ctx context.Context, req recordrelations.Request) (
 		if filterRun != "" && r.RunID != filterRun {
 			continue
 		}
+		questions := jsonPtr(r.Questions)
 		out = append(out, recordrelations.ReviewRunsRow{
 			RunId:              r.RunID,
 			Phase:              r.Phase,
 			Revision:           strPtr(r.Revision),
 			WorkIds:            jsonPtr(r.WorkIDs),
-			Questions:          jsonPtr(r.Questions),
+			Questions:          questions,
 			ReviewPrerequisite: jsonPtr(r.ReviewPrerequisite),
-			RowUntrusted:       len(r.Questions) > 0,
+			RowUntrusted:       questions != nil,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].RunId < out[j].RunId })
