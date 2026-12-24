@@ -261,18 +261,21 @@ func TestRefusalWitnessDegradesWhenReportsMayBeMissing(t *testing.T) {
 	w := newTestWatch(t, source)
 	<-source.opened
 	early := w.register(testTag, FilesystemRules{})
-	if early.snapshot().Witness != WitnessIncomplete {
-		t.Fatalf("an action bound before the stream was live claimed %s", early.snapshot().Witness)
+	if got := early.snapshot(); got.Witness != WitnessIncomplete || got.Counted() != nil {
+		t.Fatalf("an action bound before the stream was live claimed %+v", got)
 	}
 	source.muted.Store(false)
 	waitFor(t, "stream live", func() bool { return w.currentState() == watchLive })
 
 	late := w.register("fedcba9876543210fedcba9876543210", FilesystemRules{})
+	if counted := late.snapshot().Counted(); counted == nil || *counted != 0 {
+		t.Fatalf("an action on a live stream counts %v refusals, want none", counted)
+	}
 	var probeCtx context.Context
 	source.probeCheck = func(ctx context.Context) { probeCtx = ctx }
 	source.muted.Store(true)
 	w.settle(t.Context(), late)
-	if late.snapshot().Witness != WitnessIncomplete || probeCtx == nil || !errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
+	if late.snapshot().Witness != WitnessIncomplete || late.snapshot().Counted() != nil || probeCtx == nil || !errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
 		t.Fatalf("a settle whose probe never streamed left witness %s (probeErr=%v)", late.snapshot().Witness, probeCtx.Err())
 	}
 }
@@ -289,13 +292,35 @@ func TestRefusalWitnessDegradesOnLossAndRestart(t *testing.T) {
 	waitFor(t, "stream reopened", func() bool { return source.opens.Load() >= 2 && w.currentState() == watchLive })
 }
 
+// Where the platform never reports some refusals, its normal reports still
+// count, and a report that breaks off does not.
+func TestSupervisedReportsCountUntilOneIsLost(t *testing.T) {
+	w := &refusalWatchT{feeds: map[string]*refusalFeed{}, lineages: map[string]*refusalFeed{}, probes: map[string]*refusalProbe{}}
+	w.startSupervised()
+	feed := w.register(testTag, FilesystemRules{})
+	feed.record(kernelRefusal{Operation: "network-outbound", Target: "10.0.0.1:80", Count: 1})
+	whole := feed.snapshot()
+	if counted := whole.Counted(); whole.Witness != WitnessIncomplete || counted == nil || *counted != 1 {
+		t.Fatalf("whole reports = %+v, count = %v, want one", whole, counted)
+	}
+	feed.degrade(WitnessIncomplete)
+	broken := feed.snapshot()
+	for name, got := range map[string]SandboxRefusals{
+		"broken": broken, "merged before": broken.Merge(whole), "merged after": whole.Merge(broken), "alone": SandboxRefusals{}.Merge(broken),
+	} {
+		if got.Counted() != nil || len(got.Refusals) != 1 {
+			t.Errorf("%s: %+v, want one refusal and no count", name, got)
+		}
+	}
+}
+
 func TestRefusalWatchGivesUpWhenTheStreamNeverGoesLive(t *testing.T) {
 	source := newFakeRefusalSource()
 	source.failing.Store(true)
 	w := newTestWatch(t, source)
 	waitFor(t, "unavailable", func() bool { return w.currentState() == watchUnavailable })
-	if got := w.register(testTag, FilesystemRules{}).snapshot().Witness; got != WitnessUnavailable {
-		t.Fatalf("witness = %s, want unavailable", got)
+	if got := w.register(testTag, FilesystemRules{}).snapshot(); got.Witness != WitnessUnavailable || got.Counted() != nil {
+		t.Fatalf("reports = %+v, want unavailable and uncounted", got)
 	}
 	if source.opens.Load() != refusalStreamFailures {
 		t.Fatalf("opened %d streams, want %d", source.opens.Load(), refusalStreamFailures)

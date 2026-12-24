@@ -61,8 +61,8 @@ func TestKernelRefusalOfAWriteReachesItsAction(t *testing.T) {
 
 	project := t.TempDir()
 	refusals, out := refusalsOf(t, self, []string{project}, "/usr/bin/touch", target)
-	if refusals.Witness != liveRefusalWitness {
-		t.Fatalf("witness = %s, want %s", refusals.Witness, liveRefusalWitness)
+	if refusals.Witness != liveRefusalWitness || refusals.Counted() == nil {
+		t.Fatalf("reports = %+v, want a counted %s witness", refusals, liveRefusalWitness)
 	}
 	if liveRefusalWitness != confine.WitnessKernel {
 		t.Skip("Landlock has no stream of its own refusals; the floor's refusal below is what reaches the action")
