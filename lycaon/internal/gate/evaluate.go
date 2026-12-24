@@ -3,6 +3,7 @@ package gate
 import (
 	"path/filepath"
 	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -672,9 +673,17 @@ func sensitiveLocation(f Facts) (bool, []Fact, string) {
 	if !f.File.ProtectedSubject && !(f.File.OutsideRoots && f.File.Sensitive) {
 		return false, nil, ""
 	}
-	return true, append(fileFacts(*f.File),
-		fact("location.catalog", firstNonEmpty(f.File.CatalogTitle, f.File.CatalogID, "protected path"), "sensitive_locations"),
-	), f.File.CatalogID
+	facts := fileFacts(*f.File)
+	for _, target := range append([]FileTarget{*f.File}, f.File.Others...) {
+		if !target.ProtectedSubject && !target.Sensitive {
+			continue
+		}
+		catalog := fact("location.catalog", firstNonEmpty(target.CatalogTitle, target.CatalogID, "protected path"), "sensitive_locations")
+		if !slices.Contains(facts, catalog) {
+			facts = append(facts, catalog)
+		}
+	}
+	return true, facts, f.File.CatalogID
 }
 
 func outsideRootsWrite(f Facts) (bool, []Fact, string) {
@@ -697,7 +706,17 @@ func outsideRootsRead(f Facts) (bool, []Fact, string) {
 	return true, fileFacts(*f.File), string(f.File.Mode) + ":" + filepath.Dir(f.File.Path)
 }
 
+// fileFacts names every crossing the action makes, each path followed by what
+// happens to it.
 func fileFacts(t FileTarget) []Fact {
+	facts := oneFileFacts(t)
+	for _, other := range t.Others {
+		facts = append(facts, oneFileFacts(other)...)
+	}
+	return facts
+}
+
+func oneFileFacts(t FileTarget) []Fact {
 	path := t.Path
 	if t.ResolvedPath != "" {
 		path = t.ResolvedPath
@@ -710,9 +729,6 @@ func fileFacts(t FileTarget) []Fact {
 	// Only a missing target is notable; an existing one cites no existence fact.
 	if t.Exists != nil && !*t.Exists {
 		facts = append(facts, fact(FactKeyFileExists, "this path doesn't exist", "boundary"))
-	}
-	if t.OtherTargetCount > 0 {
-		facts = append(facts, fact("file.other_count", strconv.Itoa(t.OtherTargetCount), "tool_args"))
 	}
 	return facts
 }

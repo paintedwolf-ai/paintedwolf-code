@@ -29,6 +29,7 @@ func ExplainGate(base ApprovalExplanation, decision *gate.Decision) ApprovalExpl
 		base.IfWrong = "Effects on the far side of this channel are not recorded and cannot be shown to you afterwards."
 	case api.GateAuthorityMisuse:
 		base.What = withDetail(base.What, strings.Join(citedValues(decision, "detection.rule"), "; "))
+		base.What = withBatchNote(base.What, decision)
 		base.IfWrong = authorityMisuseIfWrong(
 			citedValues(decision, "effect.location"), citedValues(decision, "effect.recovery"),
 		)
@@ -130,18 +131,43 @@ func firstNonEmptyCopy(values ...string) string {
 	return ""
 }
 
-// withBatchNote adds the remaining crossing count for batch actions.
+// maxNamedPaths bounds the paths one sentence names; the cited facts list all.
+const maxNamedPaths = 5
+
+// withBatchNote says what the action does to each file when it names several.
 func withBatchNote(what string, decision *gate.Decision) string {
-	count := CitedValue(decision, "file.other_count")
-	if count == "" {
+	paths := map[gate.FileMode][]string{}
+	total := 0
+	for i, f := range decision.Cited {
+		if f.Key != "file.path" || i+1 >= len(decision.Cited) || decision.Cited[i+1].Key != "file.mode" {
+			continue
+		}
+		mode := gate.FileMode(decision.Cited[i+1].Value)
+		if !slices.Contains(paths[mode], f.Value) {
+			paths[mode] = append(paths[mode], f.Value)
+			total++
+		}
+	}
+	if total < 2 {
 		return what
 	}
-	plural := "s"
-	if count == "1" {
-		plural = ""
+	var notes []string
+	for _, kind := range []struct {
+		mode gate.FileMode
+		verb string
+	}{{gate.ModeWrite, "changes "}, {gate.ModeRead, "reads "}} {
+		named := paths[kind.mode]
+		if len(named) == 0 {
+			continue
+		}
+		more := ""
+		if len(named) > maxNamedPaths {
+			more = " and " + strconv.Itoa(len(named)-maxNamedPaths) + " more"
+			named = named[:maxNamedPaths]
+		}
+		notes = append(notes, kind.verb+strings.Join(named, ", ")+more)
 	}
-	note := "this batch also names " + count + " other path" + plural
-	return withDetail(what, note)
+	return withDetail(what, strings.Join(notes, "; "))
 }
 
 // packageExecutionCopy states how many packages the one approval covers.

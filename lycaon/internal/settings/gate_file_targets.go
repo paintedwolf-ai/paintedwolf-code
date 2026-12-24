@@ -43,10 +43,14 @@ func (g *RuleApprovalGate) declaredFileTarget(cfg ApprovalConfig, action hitl.Pr
 	if len(targets) == 1 {
 		return worst
 	}
-	// Copy the target before adding batch display metadata.
-	withCount := *worst
-	withCount.OtherTargetCount = len(targets) - 1
-	return &withCount
+	// Copy the target before adding the rest of the batch.
+	batch := *worst
+	for _, target := range targets {
+		if target != worst {
+			batch.Others = append(batch.Others, *target)
+		}
+	}
+	return &batch
 }
 
 // worstFileTarget picks the highest-risk crossing among candidates.

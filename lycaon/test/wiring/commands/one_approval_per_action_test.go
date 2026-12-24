@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,25 +45,22 @@ func allowEveryCard(t *testing.T, s *commandProgramSession) []wire.ApprovalPlan 
 }
 
 // A person answers one action once: the approval of a command holds for the
-// files it named, and only a file it did not name asks again.
+// files it named, also when a script names one of them.
 func TestOneActionAsksOnce(t *testing.T) {
 	home := outsideCommandFolder(t)
 	t.Setenv("HOME", home)
 	project := outsideCommandFolder(t)
 	p := newProgramHost(t, gate.PostureBalanced)
 	const protected, second = ".ssh/config", ".ssh/authorized_keys"
-	for name, action := range map[string]struct {
-		line  string
-		cards int
-	}{
-		"edit in place":              {"sed -i 's/alpha/beta/' ~/.ssh/config", 1},
-		"copy onto":                  {"cp notes.txt ~/.ssh/config", 1},
-		"redirect":                   {"echo beta > ~/.ssh/config", 1},
-		"remove":                     {"rm ~/.ssh/config", 1},
-		"move away":                  {"mv ~/.ssh/config moved.txt", 1},
-		"change mode":                {"chmod 700 ~/.ssh/config", 1},
-		"script from a file":         {"sed -i -f edit.sed ~/.ssh/config", 1},
-		"script names a second file": {"sed -n -f second.sed ~/.ssh/config", 2},
+	for name, action := range map[string]string{
+		"edit in place":              "sed -i 's/alpha/beta/' ~/.ssh/config",
+		"copy onto":                  "cp notes.txt ~/.ssh/config",
+		"redirect":                   "echo beta > ~/.ssh/config",
+		"remove":                     "rm ~/.ssh/config",
+		"move away":                  "mv ~/.ssh/config moved.txt",
+		"change mode":                "chmod 700 ~/.ssh/config",
+		"script from a file":         "sed -i -f edit.sed ~/.ssh/config",
+		"script names a second file": "sed -n -f second.sed ~/.ssh/config",
 	} {
 		for place, folder := range map[string]string{"inside the folder": home, "outside the folder": project} {
 			t.Run(name+"/"+place, func(t *testing.T) {
@@ -77,21 +73,30 @@ func TestOneActionAsksOnce(t *testing.T) {
 					testutil.FailErr(t, "seed file", os.WriteFile(path, []byte(body), 0o644))
 				}
 				model := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
-					Pattern: "run the program", ToolCalls: []llm.MockToolCall{{ID: "program-1", Name: "command", Args: map[string]any{"command": action.line}}}, FollowUpText: "Done.",
+					Pattern: "run the program", ToolCalls: []llm.MockToolCall{{ID: "program-1", Name: "command", Args: map[string]any{"command": action}}}, FollowUpText: "Done.",
 				}}})
 				s := p.withClientAt(t, folder, model, wire.CreateSessionRequest{}, "")
 				s.h.SeedProgress(t, t.Context(), s.session)
 				plans := allowEveryCard(t, s)
-				shown, err := json.Marshal(plans)
-				testutil.FailErr(t, "read the approvals", err)
+				var named []string
+				for _, plan := range plans {
+					named = append(named, plan.Presentation.Impact)
+					for _, fact := range plan.Presentation.Cited {
+						named = append(named, fact.Value)
+					}
+				}
+				shown := strings.Join(named, "\n")
+				if name == "script names a second file" && !strings.Contains(shown, second) {
+					t.Errorf("no approval names %s", second)
+				}
 				for _, rel := range []string{protected, second} {
 					body, err := os.ReadFile(filepath.Join(home, rel))
-					if (err != nil || string(body) != "alpha\n") && !strings.Contains(string(shown), rel) {
+					if (err != nil || string(body) != "alpha\n") && !strings.Contains(shown, rel) {
 						t.Errorf("%s changed and no approval named it", rel)
 					}
 				}
-				if len(plans) != action.cards {
-					t.Errorf("%d approvals, want %d: %s", len(plans), action.cards, shown)
+				if len(plans) != 1 {
+					t.Errorf("%d approvals, want 1:\n%s", len(plans), shown)
 				}
 			})
 		}
