@@ -57,7 +57,8 @@ func (l *OwedTurns) results(ctx context.Context, sessionID string) ([]OwedResult
 // Ask starts a turn when the session is owed a result that starts one, or ends
 // the wait the result satisfies. It is asked after a result commits, when a
 // turn ends, and at boot; whatever refuses the turn ends with one of those.
-// Rows that cannot be read are asked for again by the host's read recovery.
+// Rows or a turn state that cannot be read are asked for again by the host's
+// read recovery.
 func (l *OwedTurns) Ask(ctx context.Context, sessionID string) {
 	sessionID = strings.TrimSpace(sessionID)
 	if l == nil || sessionID == "" {
@@ -73,7 +74,12 @@ func (l *OwedTurns) Ask(ctx context.Context, sessionID string) {
 
 func (l *OwedTurns) ask(ctx context.Context, sessionID string) error {
 	owed, err := l.results(ctx, sessionID)
-	if err != nil {
+	if err != nil || len(owed) == 0 {
+		return err
+	}
+	// Past this point an unreadable turn counts as a blocked one, and nothing
+	// asks again for a blocked session.
+	if _, err := l.Nudges.Turns.hostTurnBlockedStatus(ctx, sessionID); err != nil {
 		return err
 	}
 	for _, result := range owed {

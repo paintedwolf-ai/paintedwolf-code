@@ -437,10 +437,13 @@ func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscri
 }
 
 func endpointEvidence(cond awaitstore.Condition) map[string]any {
+	ev := map[string]any{"kind": cond.Kind}
 	if cond.Kind == "http_ready" {
-		return map[string]any{"kind": cond.Kind, "url": cond.URL, "method": cond.Method}
+		ev["url"], ev["method"] = cond.URL, cond.Method
+	} else {
+		ev["host"], ev["port"] = cond.Host, cond.Port
 	}
-	return map[string]any{"kind": cond.Kind, "host": cond.Host, "port": cond.Port}
+	return ev
 }
 
 func updateWatchCursor(s *Store, ctx context.Context, watchID, key, val string) error {
