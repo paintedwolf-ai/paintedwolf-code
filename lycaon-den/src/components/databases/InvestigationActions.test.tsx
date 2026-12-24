@@ -132,7 +132,7 @@ describe("worker investigations", () => {
         adopt: true, owner: "a".repeat(64), digest: "d".repeat(64), table: "tasks", worker: "Worker", partial: false,
         source_generation: 1, destination_generation: 3,
       }], coverage: { gaps: [] } }),
-      transferSessionInvestigation: async (_session, request) => transfer(request),
+      transferSessionInvestigation: async (_session: string, request: InvestigationTransfer) => transfer(request),
     });
     render(() => <InvestigationActions pending={pending} client={client} projectId="p" sessionId="s" rootId="r" name="src.db" generation={3} />);
     flush();
