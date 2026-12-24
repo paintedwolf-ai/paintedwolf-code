@@ -412,7 +412,7 @@ func verifyPythonAddresses(t *testing.T, f *databaseFixture, run func(map[string
 	}
 	tc := tools.ToolContext{Identity: tools.InvocationIdentity{Agent: "fixture", ProjectID: testdbseed.DefaultProjectID, SessionID: f.Session}}
 	f.Configure(&tc)
-	paths, err := projectpaths.NewProgramPaths(t.Context(), f.Boundary, tc, ".")
+	paths, err := projectpaths.NewProgramPaths(sandbox.WithSessionID(t.Context(), f.Session), f.Boundary, tc, ".")
 	testutil.FailErr(t, "bind command paths", err)
 	addresses := slices.Sorted(maps.Keys(managed))
 	encoded, err := json.Marshal(addresses)

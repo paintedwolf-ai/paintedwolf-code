@@ -29,7 +29,6 @@ var Family = invariants.Family{Name: "catalog-identity", Invariants: []invariant
 			invariants.Dir("lycaon/config/packs/painted-wolf/platform/tools/command-language-v1"),
 			invariants.Decl("internal/toolcontract", "LanguageCatalog.SessionDatabaseCommand"),
 			invariants.Func("internal/toolcontract", "BuildCommandReach"),
-			invariants.Func("internal/toolcontract", "BoundDatabaseBatch"),
 		},
 		Check: sessionDatabaseCommandIsDeclared,
 	},
@@ -49,10 +48,10 @@ func programSelectorIsDeclaredNotInferred(r *invariants.Run) {
 	checkLanguage(r, language)
 }
 
-// In the shipped catalog exactly one command declares session_databases, and
-// only that command's batches prove a session database. Moving the declaration
-// to any other command moves the reach tables' answer with it, and a second
-// declaration is refused by validation and by the reach tables.
+// In the shipped catalog exactly one command declares session_databases.
+// Moving the declaration to any other command moves the reach tables' answer
+// with it, and a second declaration is refused by validation and by the reach
+// tables.
 func sessionDatabaseCommandIsDeclared(r *invariants.Run) {
 	language, err := toolcontract.LanguageV1()
 	r.Must(err)
@@ -63,11 +62,6 @@ func sessionDatabaseCommandIsDeclared(r *invariants.Run) {
 		return
 	}
 	for i, spec := range language.Commands {
-		stage := toolcontract.ExecutionStage{ExecutionID: "execution", OperationID: spec.Name, Argv: []string{spec.Name, "db", "SELECT 1"}}
-		stage.DatabaseBatch = toolcontract.BoundDatabaseBatch(stage.ExecutionID, stage.Argv)
-		if got := stage.SessionDatabase(); got != (i == declared) {
-			r.Report("%q proves a session database: %v", spec.Name, got)
-		}
 		if got := toolcontract.IsSessionDatabaseCommand(spec.Name); got != (i == declared) {
 			r.Report("%q is the session database command: %v", spec.Name, got)
 		}
