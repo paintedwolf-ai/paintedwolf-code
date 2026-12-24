@@ -133,13 +133,17 @@ func TestSourceChangesOrderAndReplayAcrossRootsAndPageBoundaries(t *testing.T) {
 	}
 }
 
-func TestSourceChangesResetDetectsLowerSortingEpoch(t *testing.T) {
+func TestSourceChangesReaderDetectsAnotherEpoch(t *testing.T) {
 	store := openEpochTestStore(t, "p1")
 	ctx := t.Context()
 	now := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
 
-	_, err := store.resetSourceHistory(ctx, "p1", "ffff-epoch-high")
-	testutil.FailErr(t, "seed high epoch", err)
+	setEpoch := func(epoch string) {
+		t.Helper()
+		_, err := store.sqlDB.ExecContext(ctx, `UPDATE projects SET source_history_epoch = ? WHERE id = 'p1'`, epoch)
+		testutil.FailErr(t, "set epoch", err)
+	}
+	setEpoch("ffff-epoch-high")
 	testutil.FailErr(t, "create before reset", store.Record(ctx, RecordInput{
 		RecordLocation: RecordLocation{RootID: "r1", Path: "a.go", EntryKind: EntryKindFile},
 		ProjectID:      "p1", Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginAgent,
@@ -151,12 +155,9 @@ func TestSourceChangesResetDetectsLowerSortingEpoch(t *testing.T) {
 	testutil.FailErr(t, "query before reset", err)
 	heldSeq := beforeSnap.Effects[0].Ordinal
 
-	// Reset to an opaque epoch that sorts lexicographically LOWER than the old one.
-	newEpoch, err := store.resetSourceHistory(ctx, "p1", "0000-epoch-low")
-	testutil.FailErr(t, "reset to lower epoch", err)
-	if !(newEpoch < beforeSnap.Epoch) {
-		t.Fatalf("test fixture requires lower-sorting new epoch: %q vs %q", newEpoch, beforeSnap.Epoch)
-	}
+	// Epochs are opaque: one that sorts lower is still a different history.
+	const newEpoch = "0000-epoch-low"
+	setEpoch(newEpoch)
 	testutil.FailErr(t, "create after reset", store.Record(ctx, RecordInput{
 		RecordLocation: RecordLocation{RootID: "r1", Path: "b.go", EntryKind: EntryKindFile},
 		ProjectID:      "p1", Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginAgent,
