@@ -126,7 +126,7 @@ func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
 			}
 
 			vars["held_call_handle"] = ""
-			vars["command_completion"] = "handle=cmd-1 exit_code=0"
+			vars["command_completion"], vars["commands_finished"] = "handle=cmd-1 exit_code=0", true
 			finRendered, fErr := engine.Render(context.Background(), "guidance/coordinator-process-finished.md", vars)
 			contractcheck.FailErr(t, "render coordinator-process-finished", fErr)
 			if !strings.Contains(finRendered, "stopped_by_user") {

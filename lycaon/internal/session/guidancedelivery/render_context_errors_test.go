@@ -2,6 +2,7 @@ package guidancedelivery
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -43,6 +45,9 @@ type stubCycleState struct{}
 func (stubCycleState) ForSession(context.Context, *api.Session) surface.ImplementSessionState {
 	return surface.ImplementSessionState{}
 }
+func (stubCycleState) WorkerRounds(context.Context, string) ([]workeroutcomes.WorkerRoundFact, bool, error) {
+	return nil, false, nil
+}
 
 type stubFrameSource struct {
 	frame inject.CoordinatorTurnFrame
@@ -51,6 +56,19 @@ type stubFrameSource struct {
 
 func (s stubFrameSource) BuildCoordinatorTurnFrame(context.Context, string, *api.Session) (inject.CoordinatorTurnFrame, error) {
 	return s.frame, s.err
+}
+
+type recordedSignals []string
+
+func (r *recordedSignals) Append(_ context.Context, _ string, messages ...api.Message) error {
+	for _, msg := range messages {
+		*r = append(*r, msg.HostSignalID)
+	}
+	return nil
+}
+
+func (r *recordedSignals) AppendWith(ctx context.Context, session string, _ func(*sql.Tx) error, messages ...api.Message) error {
+	return r.Append(ctx, session, messages...)
 }
 
 func newRenderContextErrorHarness(t *testing.T, sessions Sessions, transcripts TranscriptStore, frame inject.CoordinatorTurnFrameSource, reader RequestReader) (*Service, *recordedSignals) {
@@ -151,7 +169,7 @@ func TestRenderContextErrorsPropagateAndSkipCleanly(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, signals := newRenderContextErrorHarness(t, tc.sessions, tc.transcripts, tc.frame, tc.reader)
 
-			err := svc.DeliverPending(t.Context(), "sess-1")
+			err := svc.DeliverPending(t.Context(), "sess-1", nil)
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("DeliverPending err = %v, want %v", err, tc.wantErr)

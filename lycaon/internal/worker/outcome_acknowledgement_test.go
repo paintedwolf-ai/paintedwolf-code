@@ -46,7 +46,7 @@ func TestCanceledOutcomeRetainsItsResultAcrossDeliveryRetry(t *testing.T) {
 				result = &want
 			}
 			testutil.FailErr(t, "cancel worker", queue.Cancel(t.Context(), id, result))
-			task, ok := queue.Get(id)
+			task, ok := queue.reads.Get(id)
 			if !ok || task.Result == nil {
 				t.Fatal("canceled worker missing")
 			}
@@ -59,12 +59,12 @@ func TestCanceledOutcomeRetainsItsResultAcrossDeliveryRetry(t *testing.T) {
 				want.ChangeReport = report
 			}
 			recorder := &cancellationOutcomeRecorder{}
-			poller := NewLocalWorkerPoller(queue, panicExecutor{}, DefaultWorkersConfig(), recorder)
-			if err := poller.deliverOutcome(t.Context(), *task); !errors.Is(err, queue.ackError) {
+			poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
+			if err := poller.Outcomes.deliver(t.Context(), *task); !errors.Is(err, queue.ackError) {
 				t.Fatalf("delivery error=%v", err)
 			}
 			queue.ackError = nil
-			testutil.FailErr(t, "retry canceled outcome", poller.deliverOutcome(t.Context(), *task))
+			testutil.FailErr(t, "retry canceled outcome", poller.Outcomes.deliver(t.Context(), *task))
 			if recorder.failures != 0 || len(recorder.results) != 2 {
 				t.Fatalf("results=%d failures=%d", len(recorder.results), recorder.failures)
 			}
@@ -91,14 +91,14 @@ func (q *acknowledgementQueue) MarkOutcomeDelivered(ctx context.Context, id stri
 
 type acknowledgementRecorder struct {
 	discardOutcomeRecorder
-	queue     WorkerQueue
+	tasks     WorkerTasks
 	released  int
 	pending   int
 	readError error
 }
 
 func (r *acknowledgementRecorder) OnOutcomeDelivered(ctx context.Context, _ api.WorkerTask) {
-	items, err := r.queue.ListPendingOutcomes(ctx)
+	items, err := r.tasks.ListPendingOutcomes(ctx)
 	r.pending, r.readError = len(items), err
 	r.released++
 }
@@ -119,20 +119,20 @@ func TestParentReleaseFollowsCommittedOutcomeAcknowledgement(t *testing.T) {
 	if !completed {
 		t.Fatal("worker completion lost its claim")
 	}
-	task, ok := queue.Get(id)
+	task, ok := queue.reads.Get(id)
 	if !ok {
 		t.Fatal("completed worker missing")
 	}
-	recorder := &acknowledgementRecorder{queue: queue}
-	poller := NewLocalWorkerPoller(queue, panicExecutor{}, DefaultWorkersConfig(), recorder)
-	if err := poller.deliverOutcome(t.Context(), *task); !errors.Is(err, queue.ackError) {
+	recorder := &acknowledgementRecorder{tasks: queue.reads}
+	poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
+	if err := poller.Outcomes.deliver(t.Context(), *task); !errors.Is(err, queue.ackError) {
 		t.Fatalf("delivery error = %v, want acknowledgement failure", err)
 	}
 	if recorder.released != 0 {
 		t.Fatal("parent released before acknowledgement committed")
 	}
 	queue.ackError = nil
-	testutil.FailErr(t, "retry acknowledgement", poller.deliverOutcome(t.Context(), *task))
+	testutil.FailErr(t, "retry acknowledgement", poller.Outcomes.deliver(t.Context(), *task))
 	testutil.FailErr(t, "read outcomes at release", recorder.readError)
 	if recorder.released != 1 || recorder.pending != 0 {
 		t.Fatalf("parent release: calls=%d pending outcomes=%d", recorder.released, recorder.pending)
@@ -142,8 +142,8 @@ func TestParentReleaseFollowsCommittedOutcomeAcknowledgement(t *testing.T) {
 func TestSessionBridgeReleasesCycleOnlyAfterDeliveryAcknowledgement(t *testing.T) {
 	for _, status := range api.WorkerStatusTerminalValues() {
 		t.Run(string(status), func(t *testing.T) {
-			sessions := &proofCountSessions{shouldNudge: true}
-			bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions}
+			sessions := &proofCountSessions{}
+			bridge := &SessionOutcomeBridge{Workers: sessions, Results: sessions, Closure: sessions}
 			var err error
 			switch status {
 			case api.WorkerStatusComplete:
@@ -187,13 +187,13 @@ func TestPendingCompletionDeliversOnceUnderTheDeclaredRule(t *testing.T) {
 	for name, stored := range storedCompletionShapes() {
 		t.Run(name, func(t *testing.T) {
 			queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
-			_, err := queue.db.ExecContext(t.Context(), `INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, result_json, created_at, completed_at) VALUES ('job', ?, 'parent', 'implementer', 'complete', 'work', 'work', ?, ?, ?)`,
+			_, err := queue.store.db.ExecContext(t.Context(), `INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, result_json, created_at, completed_at) VALUES ('job', ?, 'parent', 'implementer', 'complete', 'work', 'work', ?, ?, ?)`,
 				testdbseed.DefaultProjectID, stored, time.Now().UTC().Format(time.RFC3339Nano), time.Now().UTC().Format(time.RFC3339Nano))
 			testutil.FailErr(t, "insert settled job", err)
 			recorder := &cancellationOutcomeRecorder{}
-			poller := NewLocalWorkerPoller(queue, panicExecutor{}, DefaultWorkersConfig(), recorder)
+			poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
 			for range 2 {
-				testutil.FailErr(t, "deliver pending outcomes", poller.deliverPendingOutcomes(t.Context()))
+				testutil.FailErr(t, "deliver pending outcomes", poller.Outcomes.DeliverPending(t.Context()))
 			}
 			if len(recorder.results) != 1 {
 				t.Fatalf("delivered %d times, want once", len(recorder.results))

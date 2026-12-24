@@ -46,9 +46,6 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 			return "", missingCommandHandleReject(t.Registry, tctx.Identity.SessionID, handle)
 		}
 		if reject := rejectOutputScreenLimit(captureprojection.ScreeningLimit(err), snapshot.Output.ExitCode, nil); reject != nil {
-			if snapshot.Output.ExitCode != nil {
-				t.Registry.Observe(tctx.Identity.SessionID, handle)
-			}
 			return "", reject
 		}
 		return "", err
@@ -63,7 +60,9 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 	if err != nil {
 		return "", fmt.Errorf("command_output encode: %w", err)
 	}
-	snapshot.ExitObservation.Observe()
+	if snapshot.Output.ExitCode != nil {
+		tctx.Effects.Out.AddShownEnd(handle)
+	}
 	return string(encoded), nil
 }
 
@@ -190,15 +189,7 @@ func observeBackgroundOutput(
 	if confinement.Boundary.Applied {
 		stamped := confine.StampRefusal(
 			"command_output", tctx.Identity.SessionID, confinement.Boundary,
-			confine.RefusalContext{
-				MediatedNetwork:        network,
-				RemotePackageExecution: report.RemotePackageExecution,
-				Running:                out.Running,
-				TerminationReason:      string(terminationReason),
-				SettledProcesses:       settledProcesses,
-				Refusals:               refusals,
-				GitTransports:          confinement.GitTransports(),
-			},
+			confinement.RefusalContext(out.Running, terminationReason, settledProcesses),
 		)
 		stamped.Observation = confinement.MergedObservation(stamped.Observation)
 		if !out.Running {
@@ -240,9 +231,9 @@ func (t *CommandStopTool) Run(ctx context.Context, args map[string]any, tctx too
 	if err != nil {
 		return "", fmt.Errorf("command_stop encode: %w", err)
 	}
-	// The job's completion still delivers refusals this result does not show.
-	if out.ExitCode != nil {
-		t.Registry.ObserveStopResult(tctx.Identity.SessionID, handle)
+	// Refusals this result does not show stay owed.
+	if out.ExitCode != nil && t.Registry.Output.UnshownRefusals(tctx.Identity.SessionID, handle) == 0 {
+		tctx.Effects.Out.AddShownEnd(handle)
 	}
 	return string(encoded), nil
 }

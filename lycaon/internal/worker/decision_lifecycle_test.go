@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -35,13 +36,16 @@ func TestPendingDecisionControlsDurableWorkerCompletion(t *testing.T) {
 			branch := filepath.Join(testbaseline.DataDir(t, database), "worker-branches", jobID)
 			_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET child_session_id = ?, workspace_relpath = ? WHERE id = ?`, "child", "worker-branches/"+jobID, jobID)
 			testutil.FailErr(t, "bind child", err)
+			testdbseed.InsertWorkerRound(t, database, jobID)
 			decisions := sessiondecisions.NewSQL(database)
-			testutil.FailErr(t, "request decision", decisions.Put(t.Context(), api.WorkerDecisionRequest{
+			if _, putErr := decisions.Put(t.Context(), api.WorkerDecisionRequest{
 				ChildSessionID: "child", WorkerID: jobID, Question: "Choose the contract", Options: []string{"A", "B"},
-			}))
+			}); putErr != nil {
+				testutil.FailErr(t, "request decision", putErr)
+			}
 			won, err := queue.Complete(t.Context(), claimed, api.WorkerResult{Status: status, Summary: "Waiting for a decision"})
 			testutil.FailErr(t, "settle worker", err)
-			job, ok := NewSQLServices(database, 1).Queue.Get(jobID)
+			job, ok := NewSQLServices(database, 1).Queue.reads.Get(jobID)
 			if !won || !ok || job.Status != api.WorkerStatusHeld || job.Result == nil || job.Result.Status != "needs_decision" || job.MergeStatus != "" || job.WorkspaceRoot != branch {
 				t.Fatalf("decision lifecycle after reopen: won=%v job=%+v", won, job)
 			}
@@ -61,40 +65,34 @@ func TestPendingDecisionControlsDurableWorkerCompletion(t *testing.T) {
 func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisions.Store, resolver *SQLDecisionResolver, decision api.WorkerDecisionRequest, held *api.WorkerTask) {
 	t.Helper()
 	ctx := t.Context()
-	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: queue, Decisions: decisions, Digests: workeroutcomes.NewDigests()})
-	sink := &invariantMockSessions{}
-	bridge := SessionOutcomeBridge{Workers: sink, State: sink, Closure: sink, Results: results}
-	deliver := func(status api.WorkerSummaryStatus, claim *api.WorkerTask) {
+	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: queue.reads, Decisions: decisions, Digests: workeroutcomes.NewDigests()})
+	checkNotice := func(status api.WorkerSummaryStatus, claim *api.WorkerTask) {
 		t.Helper()
-		input, ok := results.TaskByID(held.ID)
-		if !ok {
-			t.Fatal("worker task unavailable")
-		}
-		bridge.scheduleParentWake(ctx, input, held.ID, string(status))
-		env := sink.terminalEnvelope
-		if env.Subject != held.ID || env.WorkerAttempt != claim.Attempt || env.HasWorkerDecision() != (status == api.WorkerSummaryStatusNeedsDecision) {
+		env, err := results.EnvelopeForTerminal(ctx, held.ParentSessionID, held.ID)
+		testutil.FailErr(t, "read the worker's envelope", err)
+		if env.Subject != held.ID || env.HasWorkerDecision() != (status == api.WorkerSummaryStatusNeedsDecision) {
 			t.Fatalf("attempt %d guidance = %+v", claim.Attempt, env)
 		}
 	}
-	deliver(api.WorkerSummaryStatusNeedsDecision, held)
+	checkNotice(api.WorkerSummaryStatusNeedsDecision, held)
 	reads := 0
-	results.SetResultNotices(func(ctx context.Context, id string) (map[string]any, int, error) {
+	results.SetResultNotices(func(ctx context.Context, id string) (*anchor.FinishedWorker, int, error) {
 		reads++
-		task, ok := queue.Get(id)
+		task, ok := queue.reads.Get(id)
 		if !ok {
 			t.Fatal("missing worker during observation")
 		}
 		if reads == 1 {
 			testutil.FailErr(t, "answer decision", resolver.Resolve(ctx, decision, api.Message{Role: api.MessageRoleUser, Content: "A"}))
 		}
-		return map[string]any{"leg_status": api.WorkerTaskLegStatus(*task)}, task.Attempt, nil
+		return &anchor.FinishedWorker{LegStatus: api.WorkerTaskLegStatus(*task)}, task.Attempt, nil
 	})
 	obs, err := results.ObserveCompletion(ctx, held.ParentSessionID, held.ID)
 	testutil.FailErr(t, "observe resumed job", err)
 	if reads != 2 || obs.Facts.DecisionPending {
 		t.Fatalf("reads=%d observation=%+v", reads, obs)
 	}
-	resumed, ok := queue.Get(held.ID)
+	resumed, ok := queue.reads.Get(held.ID)
 	if !ok || resumed.Status != api.WorkerStatusPending || resumed.Result != nil || resumed.WorkspaceRoot != held.WorkspaceRoot {
 		t.Fatalf("answered worker did not resume: %+v", resumed)
 	}
@@ -103,11 +101,11 @@ func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisi
 	if pending {
 		t.Fatal("answered decision remains pending")
 	}
-	before, err := queue.ParentReads.ParentGeneration(ctx, held.ParentSessionID)
+	before, err := queue.reads.ParentReads.ParentGeneration(ctx, held.ParentSessionID)
 	testutil.FailErr(t, "read pending generation", err)
 	claim, err := queue.ClaimNext(ctx, ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "reclaim worker", err)
-	after, err := queue.ParentReads.ParentGeneration(ctx, held.ParentSessionID)
+	after, err := queue.reads.ParentReads.ParentGeneration(ctx, held.ParentSessionID)
 	testutil.FailErr(t, "read claim generation", err)
 	if claim == nil || claim.ID != held.ID || held.Attempt <= 0 || claim.Attempt <= held.Attempt || after <= before {
 		t.Fatalf("resumed claim=%+v prior attempt=%d generation=%d→%d", claim, held.Attempt, before, after)
@@ -117,7 +115,7 @@ func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisi
 	if !won {
 		t.Fatal("resumed claim lost")
 	}
-	deliver(api.WorkerSummaryStatusComplete, claim)
+	checkNotice(api.WorkerSummaryStatusComplete, claim)
 }
 
 func TestDecisionResolutionDistinguishesJobStateFromChangedQuestion(t *testing.T) {
@@ -126,8 +124,11 @@ func TestDecisionResolutionDistinguishesJobStateFromChangedQuestion(t *testing.T
 	testdbseed.InsertSession(t, database, "child", testdbseed.DefaultProjectID)
 	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at) VALUES ('job', ?, 'parent', 'child', 'implementer', 'complete', 'work', 'work', ?)`, testdbseed.DefaultProjectID, time.Now().UTC().Format(time.RFC3339Nano))
 	testutil.FailErr(t, "insert terminal job", err)
+	testdbseed.InsertWorkerRound(t, database, "job")
 	decisions := sessiondecisions.NewSQL(database)
-	testutil.FailErr(t, "store decision", decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: "job", Question: "Choose", Options: []string{"A", "B"}}))
+	if _, putErr := decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: "job", Question: "Choose", Options: []string{"A", "B"}}); putErr != nil {
+		testutil.FailErr(t, "store decision", putErr)
+	}
 	decision, _, err := decisions.Get(t.Context(), "child")
 	testutil.FailErr(t, "read decision", err)
 	resolver := NewSQLDecisionResolver(sessionstore.NewSQL(database), NewSQLServices(database, 1).Queue)

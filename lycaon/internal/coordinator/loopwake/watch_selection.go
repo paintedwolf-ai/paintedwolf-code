@@ -191,9 +191,7 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 		if status == "" {
 			return "", fmt.Errorf("wait settled without a condition kind")
 		}
-		if status == string(WaitTriggerProcessDone) {
-			ObserveProcessWait(sessionID, selResult.Winner, loop.loopDeps().ObserveProcess)
-		}
+		showCommandEnds(tctx, selResult.Winner)
 		out, err := literaljson.Marshal(WaitToolResult{
 			Status:        status,
 			Conditions:    []awaitstore.Condition{selResult.Winner},

@@ -4,45 +4,104 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/watch"
 )
 
-func (m *Service) recordReport(ctx context.Context, sessionID string, fact watch.ProcessCompletionFact, finishedAt, publishedAt time.Time, observed bool) (bool, error) {
+// recordReport stores what an ended handle reports. The first report of an
+// attempt stands.
+func (m *Service) recordReport(ctx context.Context, sessionID string, attempt int, fact watch.ProcessCompletionFact, finishedAt, publishedAt time.Time) error {
 	ctx = context.WithoutCancel(ctx)
-	tx, err := m.database.BeginTx(ctx, nil)
-	if err != nil {
-		slog.ErrorContext(ctx, "begin command completion", "session_id", sessionID, "handle", fact.Handle, "err", err)
-		return false, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO command_completions (session_id, handle, occurrence_id, outcome, code, digest, finished_at, published_at, observed)
+	_, err := m.database.ExecContext(ctx, `
+		INSERT INTO command_completions (session_id, handle, attempt, occurrence_id, outcome, code, digest, finished_at, published_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(session_id, handle) DO UPDATE SET observed = (command_completions.observed OR excluded.observed)
-		RETURNING observed
-	`, sessionID, fact.Handle, fact.OccurrenceID, fact.Outcome, fact.Code, fact.Report,
-		timelayout.Format(finishedAt), timelayout.Format(publishedAt), observed).Scan(&observed)
-	if err == nil {
-		err = tx.Commit()
-	}
+		ON CONFLICT(session_id, handle, attempt) DO NOTHING
+	`, sessionID, fact.Handle, attempt, fact.OccurrenceID, fact.Outcome, fact.Code, fact.Report,
+		timelayout.Format(finishedAt), timelayout.Format(publishedAt))
 	if err != nil {
 		slog.ErrorContext(ctx, "publish command completion", "session_id", sessionID, "handle", fact.Handle, "err", err)
 	}
-	return observed, err
+	return err
 }
 
-// ProcessCompletion reads the terminal fact for one exact session handle.
+// EndedCommand describes one ended attempt of a command.
+type EndedCommand struct {
+	// Report is the stored report, or the run's record when the app closed
+	// before a report was written. Line says only how the command ended.
+	Report, Line string
+	// Interrupted reports a command that the app's own end cut short.
+	Interrupted bool
+	EndedAt     time.Time
+}
+
+// EndedCommand reads what one ended attempt reports.
+func (m *Service) EndedCommand(ctx context.Context, sessionID, handle string, attempt int) (EndedCommand, error) {
+	run, err := processruns.ReadEnded(ctx, m.database, handle, attempt)
+	if err != nil {
+		return EndedCommand{}, err
+	}
+	ended := EndedCommand{
+		Line:        endedRunLine(handle, run) + commandLine(run.Command, 120),
+		Interrupted: run.SubState == processruns.SubStateLost || run.Reason == processruns.ReasonAppQuit,
+		EndedAt:     run.At,
+	}
+	err = m.database.QueryRowContext(ctx, `
+		SELECT digest FROM command_completions WHERE session_id = ? AND handle = ? AND attempt = ?
+	`, sessionID, handle, attempt).Scan(&ended.Report)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return EndedCommand{}, err
+	}
+	if ended.Report == "" {
+		ended.Report = endedRunLine(handle, run) + commandLine(run.Command, maxReportedCommandBytes)
+		if run.Failure != "" {
+			ended.Report += "\nfailure=" + truncateUTF8Head(run.Failure, maxReportedCommandBytes)
+		}
+	}
+	return ended, nil
+}
+
+func commandLine(command string, maxBytes int) string {
+	if command == "" {
+		return ""
+	}
+	return "\ncommand=" + truncateUTF8Head(command, maxBytes)
+}
+
+func endedRunLine(handle string, run processruns.EndedAttempt) string {
+	line := fmt.Sprintf("handle=%s mode=%s state=%s outcome=%s", handle, run.Mode, run.SubState, run.Outcome)
+	if run.Reason != "" {
+		line += " reason=" + string(run.Reason)
+	}
+	if run.ExitCode != nil {
+		line += fmt.Sprintf(" exit_code=%d", *run.ExitCode)
+	}
+	if run.Signal != "" {
+		line += " signal=" + run.Signal
+	}
+	if run.Refusals > 0 {
+		line += fmt.Sprintf(" sandbox_refusals=%d", run.Refusals)
+	}
+	if run.SubState != processruns.SubStateLost {
+		line += " finished_at=" + run.At.UTC().Format(time.RFC3339Nano)
+	}
+	return line
+}
+
+// ProcessCompletion reads what the current attempt of a session's handle
+// reported. A held call has no attempts.
 func (m *Service) ProcessCompletion(ctx context.Context, sessionID, handle string) (watch.ProcessCompletionFact, bool, error) {
 	handle = strings.TrimSpace(handle)
 	fact := watch.ProcessCompletionFact{Handle: handle}
 	err := m.database.QueryRowContext(ctx, `
 		SELECT occurrence_id, outcome, code, digest FROM command_completions
 		WHERE session_id = ? AND handle = ?
+		  AND attempt = COALESCE((SELECT MAX(run.attempt) FROM process_runs run WHERE run.handle = command_completions.handle), 0)
 	`, sessionID, handle).Scan(&fact.OccurrenceID, &fact.Outcome, &fact.Code, &fact.Report)
 	if errors.Is(err, sql.ErrNoRows) {
 		return watch.ProcessCompletionFact{}, false, nil

@@ -34,7 +34,6 @@ type derivedWatchTestEnv struct {
 	mu          sync.Mutex
 	workerChild bool
 	emitted     []string
-	dropped     []string
 }
 
 func (e *derivedWatchTestEnv) setWorkerChild(v bool) {
@@ -64,25 +63,6 @@ func (e *derivedWatchTestEnv) Emit(_ context.Context, _ string, id anchor.ID, en
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.emitted = append(e.emitted, string(id)+":"+env.Subject)
-}
-
-func (e *derivedWatchTestEnv) DropSubject(_ string, _ anchor.ID, subject string) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	var kept []string
-	removed := false
-	for _, item := range e.emitted {
-		if strings.HasSuffix(item, ":"+subject) {
-			removed = true
-			continue
-		}
-		kept = append(kept, item)
-	}
-	e.emitted = kept
-	if removed {
-		e.dropped = append(e.dropped, subject)
-	}
-	return removed
 }
 
 func (e *derivedWatchTestEnv) activeKicks() []string {

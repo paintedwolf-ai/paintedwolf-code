@@ -35,7 +35,6 @@ def _sample_bundle(run_id: str, *, presentations: int = 1, verdict: str = "pass"
             },
             "storage": {
                 "counts": {
-                    "watch_presentation_claims": 1,
                     "watch_deliveries": 1,
                     "watch_registrations": 1,
                     "wait_leases": 1,

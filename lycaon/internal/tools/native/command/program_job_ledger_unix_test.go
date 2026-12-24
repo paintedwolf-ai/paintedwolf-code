@@ -4,6 +4,7 @@ package command_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -16,20 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// exitedLedgerJob waits for the session's one & job to end and returns its
-// ledger row, or false when the ledger no longer lists it.
-func exitedLedgerJob(t *testing.T, f *programFixture, handle string) (bgprocess.JobSnapshot, bool) {
-	t.Helper()
-	_, _, err := f.Background.Lifecycle.Wait(t.Context(), f.Session, handle)
-	testutil.FailErr(t, "wait for & job", err)
-	for _, job := range f.Background.LedgerJobs(f.Session) {
-		if job.Handle == handle {
-			return job, true
-		}
-	}
-	return bgprocess.JobSnapshot{}, false
-}
 
 // onlyLedgerJob is the session's one & job, running or exited.
 func onlyLedgerJob(t *testing.T, f *programFixture) string {
@@ -81,31 +68,41 @@ func TestBackgroundActivityPreservesClassifiedComparisonStatus(t *testing.T) {
 	}
 }
 
-func TestExitedJobStaysInTheLedgerUntilItsOutputIsRead(t *testing.T) {
+// The call whose result shows how a job ended says so, once the job has ended.
+func TestTheResultThatShowsAJobsEndSaysSo(t *testing.T) {
 	f := newProgramFixture(t)
-	_, err := f.call(t, t.Context(), "external -- /bin/sh -c 'exit 3' &")
-	testutil.FailErr(t, "launch & job", err)
-	handle := onlyLedgerJob(t, f)
-	job, listed := exitedLedgerJob(t, f, handle)
-	if !listed || !job.Exited || job.ExitCode != 3 {
-		t.Fatalf("unobserved exit missing from ledger: %+v listed=%v", job, listed)
-	}
-	reader := &command.CommandOutputTool{Registry: f.Background}
-	_, err = reader.Run(t.Context(), map[string]any{"handle": handle}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: f.Session}})
-	testutil.FailErr(t, "read job output", err)
-	if _, listed := exitedLedgerJob(t, f, handle); listed {
-		t.Fatal("read job stayed in the ledger")
-	}
-}
-
-func TestJobWaitedInTheShellNeverReachesTheLedger(t *testing.T) {
-	f := newProgramFixture(t)
+	shown := &tools.ToolInvocationOut{}
+	f.Configure = func(tc *tools.ToolContext) { tc.Effects.Out = shown }
 	out, err := f.call(t, t.Context(), "external -- /bin/sh -c 'exit 3' &\nwait $!")
 	testutil.FailErr(t, "launch and wait & job", err)
-	if outcome := decodeOutcome(t, out); outcome.Status != 3 {
-		t.Fatalf("wait status = %d, want the job's exit", outcome.Status)
+	if outcome := decodeOutcome(t, out); outcome.Status != 3 || len(shown.ShownEnds) != 1 {
+		t.Fatalf("wait status = %d with shown ends %v, want the job's exit", outcome.Status, shown.ShownEnds)
 	}
-	if jobs := f.Background.LedgerJobs(f.Session); len(jobs) != 0 {
-		t.Fatalf("waited job listed as an unobserved exit: %+v", jobs)
+
+	f = newProgramFixture(t)
+	started := &tools.ToolInvocationOut{}
+	f.Configure = func(tc *tools.ToolContext) { tc.Effects.Out = started }
+	_, err = f.call(t, t.Context(), "sleep 30 &")
+	testutil.FailErr(t, "launch & job", err)
+	handle := onlyLedgerJob(t, f)
+	reader := &command.CommandOutputTool{Registry: f.Background}
+	read := func() []string {
+		t.Helper()
+		result := &tools.ToolInvocationOut{}
+		_, err := reader.Run(t.Context(), map[string]any{"handle": handle}, tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: f.Session}, Effects: tools.InvocationEffects{Out: result},
+		})
+		testutil.FailErr(t, "read job output", err)
+		return result.ShownEnds
+	}
+	if running := read(); len(running) != 0 || len(started.ShownEnds) != 0 {
+		t.Fatalf("a running job was shown as ended: %v, %v", started.ShownEnds, running)
+	}
+	_, err = f.Background.Lifecycle.Stop(f.Session, handle, bgprocess.TerminationStoppedByUser)
+	testutil.FailErr(t, "stop job", err)
+	_, _, err = f.Background.Lifecycle.Wait(t.Context(), f.Session, handle)
+	testutil.FailErr(t, "wait for & job", err)
+	if ended := read(); !slices.Equal(ended, []string{handle}) {
+		t.Fatalf("shown ends = %v, want %s", ended, handle)
 	}
 }

@@ -60,22 +60,22 @@ WHERE turn_attempts.status = 'running' AND EXISTS (
 UPDATE turns
 SET status = CASE WHEN origin IN (
     -- codegen:TurnOrigin.resumable:start
-    'user', 'worker'
+    'user', 'loop_wake', 'worker'
     -- codegen:TurnOrigin.resumable:end
-) THEN 'recovering' ELSE 'interrupted' END,
+) AND loss_recovered = 0 THEN 'recovering' ELSE 'interrupted' END,
     revision = revision + 1, updated_at = ?,
     completed_at = CASE WHEN origin IN (
         -- codegen:TurnOrigin.resumable:start
-        'user', 'worker'
+        'user', 'loop_wake', 'worker'
         -- codegen:TurnOrigin.resumable:end
-    ) THEN NULL ELSE ? END,
-    error = 'host stopped during turn execution'
+    ) AND loss_recovered = 0 THEN NULL ELSE ? END,
+    error = 'host stopped during turn execution', stopped_by = 'app_loss', loss_recovered = 1
 WHERE turns.session_id = ? AND turns.status = 'running';
 
 -- name: ListRecoveringTurnsForSession :many
 SELECT id, session_id, project_id, origin, input_json, status, revision,
        active_attempt_id, final_output_id, result_json, error,
-       created_at, updated_at, completed_at, progressed_at
+       created_at, updated_at, completed_at, progressed_at, stopped_by, loss_recovered
 FROM turns
 WHERE status = 'recovering' AND session_id = ?
 ORDER BY created_at, id
@@ -92,7 +92,7 @@ WHERE (sqlc.arg(session_filter) = '' OR t.session_id = sqlc.arg(session_filter))
   AND t.origin = 'user' AND a.phase = 'model'
   AND ((t.status = 'running' AND a.status = 'running')
        OR (t.status = 'recovering' AND a.status = 'interrupted'
-           AND t.error = 'host stopped during turn execution'))
+           AND t.stopped_by = 'app_loss'))
   AND NOT EXISTS (
       SELECT 1 FROM model_outputs m
       WHERE m.turn_attempt_id = a.id AND m.session_id = t.session_id
@@ -111,7 +111,7 @@ WHERE id = sqlc.arg(attempt_id) AND turn_id = sqlc.arg(turn_id)
   );
 
 -- name: InterruptUnpublishedTurn :execrows
-UPDATE turns SET status = 'interrupted', error = sqlc.arg(reason), revision = revision + 1,
+UPDATE turns SET status = 'interrupted', stopped_by = 'app_loss', error = sqlc.arg(reason), revision = revision + 1,
     updated_at = sqlc.arg(stamp), completed_at = sqlc.arg(stamp)
 WHERE id = sqlc.arg(turn_id) AND active_attempt_id = sqlc.arg(attempt_id)
   AND status IN (

@@ -116,9 +116,10 @@ func TestWorkerRoundConsumptionReportsMeasuredAndFallbackFacts(t *testing.T) {
 		Nudges:     &turnnudges.Service{},
 		Workers:    ledger,
 		RoundUsage: usage,
-		RoundNotice: func(_ context.Context, parentID string, facts kick.WorkerRoundNoticeFacts) {
+		RoundNotice: func(_ context.Context, parentID string, facts kick.WorkerRoundNoticeFacts) error {
 			gotParent = parentID
 			gotFacts = append(gotFacts, facts)
+			return nil
 		},
 	}
 	deps := nudges.Build()

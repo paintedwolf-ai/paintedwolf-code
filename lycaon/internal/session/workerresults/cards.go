@@ -34,7 +34,11 @@ type Cards struct {
 	messages   MessageReader
 	transcript TranscriptWriter
 	queue      TaskLookup
-	names      workercompletion.WorkerNames
+	// investigationTasks and investigations verify and apply reviewed
+	// investigation transfers.
+	investigationTasks InvestigationTasks
+	investigations     InvestigationAssignments
+	names              workercompletion.WorkerNames
 }
 
 // SetWorkerNames names the worker a held job's round belongs to.
@@ -320,6 +324,14 @@ func populateSummaryRoundWire(ws *api.WorkerSummaryMeta, task *api.WorkerTask) {
 	}
 	if ws.Round == 0 && task.Round > 0 {
 		ws.Round = task.Round
+	}
+	if task.Result != nil {
+		if ws.NextRound == 0 && task.Result.NextRound > 0 {
+			ws.NextRound = task.Result.NextRound
+		}
+		if ws.NextRefused == "" && task.Result.NextRefused != "" {
+			ws.NextRefused = task.Result.NextRefused
+		}
 	}
 	if ws.ResultHandle == "" {
 		ws.ResultHandle = task.ResultHandle

@@ -1,0 +1,256 @@
+// Package processrelations reads the session's command jobs as rows of the records database.
+package processrelations
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"slices"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/processruns"
+	"github.com/lycaon/lycaon/internal/questionledgers"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/timelayout"
+)
+
+// Source is one session's view of its handles.
+type Source struct {
+	SessionID string
+	Jobs      *bgprocess.Registry
+	// Snapshot runs a read in one transaction of the main database.
+	Snapshot func(context.Context, func(*sql.Tx) error) error
+}
+
+// Bind attaches the relations this source reads.
+func Bind(readers *recordrelations.Readers, s Source) {
+	readers.ProcessDetails = recordrelations.CompleteReader(s.processDetails)
+	readers.Output = s.output
+	readers.Network = confinementReader(s, networkRows, func(task bgprocess.TaskConfinement) int { return task.NetworkOmitted })
+	readers.Confinement = confinementReader(s, confinementRow, func(bgprocess.TaskConfinement) int { return 0 })
+	readers.SandboxRefusals = confinementReader(s, refusalRows, func(task bgprocess.TaskConfinement) int { return task.Report.SandboxRefusalsOmitted })
+}
+
+func (s Source) processDetails(ctx context.Context, _ recordrelations.Request) ([]recordrelations.ProcessDetailsRow, error) {
+	var details []processruns.Details
+	live, now := s.Jobs.LiveRuns(s.SessionID)
+	err := s.Snapshot(ctx, func(tx *sql.Tx) (err error) {
+		details, err = processruns.ReadDetails(ctx, tx, s.SessionID, live, now)
+		return err
+	})
+	rows := make([]recordrelations.ProcessDetailsRow, len(details))
+	for i, d := range details {
+		rows[i] = recordrelations.ProcessDetailsRow{
+			Id: d.ID, Incarnation: d.Incarnation, Mode: d.Mode, Command: d.Command,
+			ExitCode: integer(d.ExitCode), Signal: optional(d.Signal), Refusals: integer(d.Refusals),
+			Reason: optional(string(d.Reason)), Failure: optional(d.Failure), StartedAt: timelayout.Format(d.StartedAt),
+			RowUntrusted: true,
+		}
+		if d.EndedAt != nil {
+			rows[i].EndedAt = new(timelayout.Format(*d.EndedAt))
+		}
+		if d.Quiet != nil {
+			rows[i].QuietMs = new(int64(*d.Quiet / time.Millisecond))
+		}
+	}
+	return rows, err
+}
+
+func (s Source) output(ctx context.Context, req recordrelations.Request) ([]recordrelations.OutputRow, []recordrelations.Incomplete, error) {
+	got, err := s.Jobs.Output.Rows(ctx, s.SessionID, pinned(req, "task_id")...)
+	if err != nil {
+		return nil, nil, err
+	}
+	epoch, ok := req.Equal["epoch"].(string)
+	if ok && epoch != got.Epoch {
+		// Only the host start that wrote an epoch held it.
+		return nil, []recordrelations.Incomplete{{Reason: recordrelations.ReasonUnrecordedHistory, Subject: epoch, Count: 1}}, nil
+	}
+	if _, continued := req.Above["seq"]; continued {
+		got = got.ByNumber()
+	}
+	var gaps []recordrelations.Incomplete
+	retained := make([]string, len(got.Tasks))
+	for i, task := range got.Tasks {
+		retained[i] = task.ID
+		gaps = append(gaps, outputGaps(req, task)...)
+	}
+	rows := make([]recordrelations.OutputRow, len(got.Rows))
+	for i, row := range got.Rows {
+		rows[i] = recordrelations.OutputRow{
+			Seq:   int64(row.Seq), //nolint:gosec // A count of chunks fits.
+			Epoch: got.Epoch, TaskId: row.TaskID, Offset: row.Offset, EndOffset: row.EndOffset, Text: row.Text, RowUntrusted: true,
+		}
+	}
+	gone, err := s.notRetained(ctx, req, retained)
+	return rows, append(gaps, gone...), err
+}
+
+// outputGaps counts the bytes of a task that the read asked for and did not
+// get: those the host has dropped and those it holds back until they can be
+// screened.
+func outputGaps(req recordrelations.Request, task bgprocess.OutputTask) []recordrelations.Incomplete {
+	first, last := req.Above["end_offset"], task.End
+	if start, bounded := req.Above["offset"]; bounded {
+		first = max(first, start+1)
+	}
+	if start, one := req.Equal["offset"].(int64); one {
+		first, last = max(first, start), min(last, start+1)
+	}
+	dropped := task.Head
+	if number, bounded := req.Above["seq"]; bounded && number >= int64(task.Evicted) { //nolint:gosec // A count of chunks fits.
+		dropped = 0
+	}
+	var gaps []recordrelations.Incomplete
+	if gone := min(dropped, last) - first; gone > 0 {
+		gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory, Subject: task.ID, Count: gone})
+	}
+	if held := last - max(task.Held, first); held > 0 {
+		gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: task.ID, Count: held})
+	}
+	return gaps
+}
+
+// notRetained counts the session's ended commands whose job this host no longer
+// holds. It reads after the jobs, so a run that ends meanwhile is not missed.
+func (s Source) notRetained(ctx context.Context, req recordrelations.Request, retained []string) ([]recordrelations.Incomplete, error) {
+	var tasks []processruns.Task
+	live, _ := s.Jobs.LiveRuns(s.SessionID)
+	err := s.Snapshot(ctx, func(tx *sql.Tx) (err error) {
+		tasks, err = processruns.Tasks(ctx, tx, s.SessionID, live)
+		return err
+	})
+	wanted := pinned(req, "task_id")
+	gone := recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory}
+	for _, task := range tasks {
+		if task.State != questionledgers.TaskDone || task.SubState == processruns.SubStateUnavailable ||
+			slices.Contains(retained, task.ID) || len(wanted) > 0 && !slices.Contains(wanted, task.ID) {
+			continue
+		}
+		gone.Count++
+		if len(wanted) > 0 {
+			gone.Subject = task.ID
+		}
+	}
+	if gone.Count == 0 {
+		return nil, err
+	}
+	return []recordrelations.Incomplete{gone}, err
+}
+
+// confinementReader reads one relation of the retained jobs. omitted counts
+// what the host saw of a job and had no room to keep.
+func confinementReader[R any](s Source, project func(bgprocess.TaskConfinement) []R, omitted func(bgprocess.TaskConfinement) int) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
+	return func(ctx context.Context, req recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
+		tasks, err := s.Jobs.Output.Confinements(ctx, s.SessionID, pinned(req, "task_id")...)
+		if err != nil {
+			return nil, nil, err
+		}
+		var rows []R
+		var gaps []recordrelations.Incomplete
+		retained := make([]string, len(tasks))
+		for i, task := range tasks {
+			retained[i] = task.TaskID
+			rows = append(rows, project(task)...)
+			if count := omitted(task); count > 0 {
+				gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory, Subject: task.TaskID, Count: int64(count)})
+			}
+		}
+		gone, err := s.notRetained(ctx, req, retained)
+		return rows, append(gaps, gone...), err
+	}
+}
+
+func networkRows(task bgprocess.TaskConfinement) []recordrelations.NetworkRow {
+	rows := make([]recordrelations.NetworkRow, len(task.Network))
+	for i, host := range task.Network {
+		rows[i] = recordrelations.NetworkRow{
+			TaskId: task.TaskID, Host: host.Host, Port: int64(host.Port), Transport: host.Transport,
+			RequestMethod: host.RequestMethod, RequestPath: host.RequestPath,
+			Outcome: optional(host.Outcome), Allowed: flag(host.Allowed), Inherited: flag(host.Inherited),
+			Attempts: int64(host.Attempts), DialError: optional(host.DialError), RowUntrusted: true,
+		}
+		if host.ResponseStatus != 0 {
+			rows[i].ResponseStatus = new(int64(host.ResponseStatus))
+		}
+		if held := host.Detection; held != nil {
+			rows[i].RulePack, rows[i].RuleId, rows[i].RuleTitle = optional(held.PackID), optional(held.RuleID), optional(held.RuleTitle)
+		}
+	}
+	return rows
+}
+
+func confinementRow(task bgprocess.TaskConfinement) []recordrelations.ConfinementRow {
+	r := task.Report
+	row := recordrelations.ConfinementRow{
+		TaskId: task.TaskID, Confined: flag(r.Confined), HostExecution: flag(r.HostExecution),
+		NetworkMode: optional(r.NetworkMode), NetworkPosture: optional(r.NetworkPosture), BoundaryRefusal: optional(r.BoundaryRefusal),
+		SocksProxy: flag(r.SocksProxy), ProcessControl: flag(r.ProcessControl), CredentialStore: flag(r.CredentialStore),
+		LocalListen: flag(r.ListenGranted), LocalListenPorts: list(r.ListenPorts),
+		LoopbackConnect: flag(r.LoopbackGranted), LoopbackConnectPorts: list(r.LoopbackPorts),
+		SettledProcesses: int64(task.SettledProcesses), SandboxRefusalsOmitted: int64(r.SandboxRefusalsOmitted),
+		RefusalWitness: optional(string(r.SandboxRefusalWitness)),
+	}
+	if downloaded := r.RemotePackageExecution; downloaded != nil {
+		row.RemotePackageEnvironment = optional(downloaded.Environment)
+		row.RemotePackageHosts, row.RemotePackageReadPaths = list(downloaded.AllowedHosts), list(downloaded.ApprovedReadPaths)
+	}
+	return []recordrelations.ConfinementRow{row}
+}
+
+func refusalRows(task bgprocess.TaskConfinement) []recordrelations.SandboxRefusalsRow {
+	rows := make([]recordrelations.SandboxRefusalsRow, len(task.Report.SandboxRefusals))
+	for i, refusal := range task.Report.SandboxRefusals {
+		rows[i] = refusalRow(task.TaskID, refusal)
+	}
+	return rows
+}
+
+func refusalRow(taskID string, r confine.SandboxRefusal) recordrelations.SandboxRefusalsRow {
+	return recordrelations.SandboxRefusalsRow{
+		TaskId: taskID, Operation: r.Operation, Target: r.Target, Process: r.Process, Count: int64(r.Count),
+		Recovery: string(r.Recovery), Grant: optional(r.Grant), Layer: optional(string(r.Layer)),
+		PeerRefusal: string(r.PeerRefusal), OwnSocketReference: optional(r.OwnSocketReference), RowUntrusted: true,
+	}
+}
+
+// pinned returns the value a read asks for by equality, if it names one.
+func pinned(req recordrelations.Request, column string) []string {
+	if value, ok := req.Equal[column].(string); ok {
+		return []string{value}
+	}
+	return nil
+}
+
+func optional(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return &value
+}
+
+func integer(value *int) *int64 {
+	if value == nil {
+		return nil
+	}
+	return new(int64(*value))
+}
+
+func flag(set bool) int64 {
+	if set {
+		return 1
+	}
+	return 0
+}
+
+// list encodes values for json_each, sorted, or nothing for none.
+func list[T cmp.Ordered](values []T) *string {
+	if len(values) == 0 {
+		return nil
+	}
+	encoded, _ := json.Marshal(slices.Sorted(slices.Values(values))) //nolint:errchkjson // Ports and paths always encode.
+	return new(string(encoded))
+}

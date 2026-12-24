@@ -1,6 +1,7 @@
 package kick
 
 import (
+	"slices"
 	"sync"
 	"sync/atomic"
 )
@@ -65,23 +66,15 @@ func (q *sessionKickQueue) pushLatest(item kickQueueItem, leases *atomic.Uint64)
 
 // Subjectless guidance covers all subjects of its kind.
 func (item kickQueueItem) covers(other kickQueueItem) bool {
-	return item.kickID == other.kickID && (item.subject == "" ||
-		(item.subject == other.subject && item.meta.workerAttempt >= other.meta.workerAttempt))
+	return item.kickID == other.kickID && (item.subject == "" || item.subject == other.subject)
 }
 
 func (q *sessionKickQueue) pushLocked(item kickQueueItem) {
 	if q.staged != nil && q.staged.covers(item) {
 		return
 	}
-	// Only unstaged guidance may be replaced. A rendered lease owns its acknowledgment.
-	for i, existing := range q.items {
-		if existing.covers(item) {
-			return
-		}
-		if item.subject != "" && item.covers(existing) {
-			q.items[i] = item
-			return
-		}
+	if slices.ContainsFunc(q.items, func(existing kickQueueItem) bool { return existing.covers(item) }) {
+		return
 	}
 	if len(q.items) >= MaxQueuedGuidance {
 		q.items = q.items[1:]
@@ -115,24 +108,10 @@ func (q *sessionKickQueue) has(kickID string) bool {
 	return false
 }
 
-const processFinishedKickID = "coordinator-process-finished"
-
 func (q *sessionKickQueue) clear() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	var kept []kickQueueItem
-	if q.staged != nil && q.staged.kickID == processFinishedKickID {
-		item := *q.staged
-		item.lease = 0
-		kept = append(kept, item)
-	}
-	q.staged = nil
-	for _, item := range q.items {
-		if item.kickID == processFinishedKickID {
-			kept = append(kept, item)
-		}
-	}
-	q.items = kept
+	q.staged, q.items = nil, nil
 }
 
 func (q *sessionKickQueue) dropKickID(kickID string) {
@@ -155,32 +134,6 @@ func (q *sessionKickQueue) dropKickID(kickID string) {
 		kept = append(kept, item)
 	}
 	q.items = kept
-}
-
-func (q *sessionKickQueue) dropKickSubject(kickID, subject string) bool {
-	if kickID == "" || subject == "" {
-		return false
-	}
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	dropped := false
-	if q.staged != nil && q.staged.kickID == kickID && q.staged.subject == subject {
-		q.staged = nil
-		dropped = true
-	}
-	if len(q.items) == 0 {
-		return dropped
-	}
-	kept := q.items[:0]
-	for _, item := range q.items {
-		if item.kickID == kickID && item.subject == subject {
-			dropped = true
-			continue
-		}
-		kept = append(kept, item)
-	}
-	q.items = kept
-	return dropped
 }
 
 func (q *sessionKickQueue) dropForBatchSeq(seq int) {
@@ -233,10 +186,6 @@ func (k *KickEngine) sessionKickQueue(sessionID string) *sessionKickQueue {
 	return actual.(*sessionKickQueue)
 }
 
-func (item kickQueueItem) observed() bool {
-	return item.meta.observation != nil && item.meta.observation.Observed()
-}
-
 // KickSkip reports queued guidance whose live obligation has cleared.
 type KickSkip func(kickID, subject string) bool
 
@@ -244,7 +193,7 @@ func (q *sessionKickQueue) stage(skip KickSkip, leases *atomic.Uint64) string {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.staged != nil {
-		if !q.staged.observed() && (skip == nil || !skip(q.staged.kickID, q.staged.subject)) {
+		if skip == nil || !skip(q.staged.kickID, q.staged.subject) {
 			return q.staged.kickID
 		}
 		q.staged = nil
@@ -252,7 +201,7 @@ func (q *sessionKickQueue) stage(skip KickSkip, leases *atomic.Uint64) string {
 	for len(q.items) > 0 {
 		item := q.items[0]
 		q.items = q.items[1:]
-		if item.observed() || (skip != nil && skip(item.kickID, item.subject)) {
+		if skip != nil && skip(item.kickID, item.subject) {
 			continue
 		}
 		item.lease = leases.Add(1)
@@ -268,7 +217,7 @@ func (q *sessionKickQueue) prune(skip KickSkip) []string {
 	defer q.mu.Unlock()
 	var ids []string
 	if q.staged != nil {
-		if q.staged.observed() || (skip != nil && skip(q.staged.kickID, q.staged.subject)) {
+		if skip != nil && skip(q.staged.kickID, q.staged.subject) {
 			q.staged = nil
 		} else {
 			ids = append(ids, q.staged.kickID)
@@ -276,7 +225,7 @@ func (q *sessionKickQueue) prune(skip KickSkip) []string {
 	}
 	kept := q.items[:0]
 	for _, item := range q.items {
-		if item.observed() || (skip != nil && skip(item.kickID, item.subject)) {
+		if skip != nil && skip(item.kickID, item.subject) {
 			continue
 		}
 		kept = append(kept, item)
@@ -316,9 +265,6 @@ func (q *sessionKickQueue) ack(lease uint64) string {
 	defer q.mu.Unlock()
 	if q.staged != nil && q.staged.lease == lease {
 		subject := q.staged.subject
-		if observation := q.staged.meta.observation; observation != nil {
-			observation.Observe()
-		}
 		q.staged = nil
 		return subject
 	}

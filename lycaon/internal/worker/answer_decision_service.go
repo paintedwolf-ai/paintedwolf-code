@@ -17,6 +17,7 @@ import (
 // AnswerDecisionService resolves worker decisions.
 type AnswerDecisionService struct {
 	Queue     WorkerQueue
+	Tasks     WorkerTasks
 	Decisions sessiondecisions.Store
 	Resolver  DecisionResolver
 	Reject    *guidance.StaticRejectFormatter
@@ -48,7 +49,7 @@ func (s *AnswerDecisionService) AnswerJob(ctx context.Context, sessionID, worker
 	default:
 		return AnswerDecisionResult{}, fmt.Errorf("resolved_by must be coordinator or user")
 	}
-	if s == nil || s.Queue == nil || s.Decisions == nil || s.Resolver == nil || s.Shown == nil {
+	if s == nil || s.Queue == nil || s.Tasks == nil || s.Decisions == nil || s.Resolver == nil || s.Shown == nil {
 		return AnswerDecisionResult{}, fmt.Errorf("answer decision not configured")
 	}
 	if jobID == "" {
@@ -57,7 +58,7 @@ func (s *AnswerDecisionService) AnswerJob(ctx context.Context, sessionID, worker
 	if option == "" {
 		return AnswerDecisionResult{}, fmt.Errorf("answer is required")
 	}
-	task, ok := s.Queue.Get(jobID)
+	task, ok := s.Tasks.Get(jobID)
 	if !ok || task == nil {
 		return AnswerDecisionResult{}, s.reject(policycode.DecisionNotFound, map[string]any{"worker": worker})
 	}

@@ -78,6 +78,9 @@ func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now t
 	if live.PartialWorkers > 0 {
 		data["partial_workers"] = live.PartialWorkers
 	}
+	if len(live.PartialWorkerNames) > 0 {
+		data["partial_worker_names"] = append([]string(nil), live.PartialWorkerNames...)
+	}
 	if len(meta.promotedPaths) > 0 {
 		data["promoted_paths"] = append([]string(nil), meta.promotedPaths...)
 	}
@@ -160,6 +163,21 @@ func (k *KickEngine) resolveHintTarget(ctx context.Context, sessionID, kickID st
 	}
 }
 
+// RenderNow renders a template for the turn opening being written, without
+// queueing it.
+func (k *KickEngine) RenderNow(ctx context.Context, sessionID, templateID string, live CoordinatorKickRenderContext, opts ...KickOption) (RenderedKick, error) {
+	templateID = strings.TrimSpace(templateID)
+	var meta kickMeta
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&meta)
+		}
+	}
+	return renderKickParts(templateID, meta, live, func(live CoordinatorKickRenderContext) (string, error) {
+		return k.renderCoordinatorKick(ctx, sessionID, templateID, meta, live)
+	})
+}
+
 func (k *KickEngine) renderCoordinatorKick(ctx context.Context, sessionID, kickID string, meta kickMeta, live CoordinatorKickRenderContext) (string, error) {
 	if text, handled, err := k.resolveHintTarget(ctx, sessionID, kickID, meta.renderTarget); handled {
 		return text, err
@@ -175,6 +193,7 @@ func (k *KickEngine) renderCoordinatorKick(ctx context.Context, sessionID, kickI
 	if err := prompts.MergeCoordinatorKickVarsForTools(data, live.Reader); err != nil {
 		return "", fmt.Errorf("kick policy vars: %w", err)
 	}
+	k.refreshRootRows(ctx, sessionID, strings.TrimSpace(kickID), live.Reader, data)
 	return cfg.engine.RenderKick(ctx, live.Reader, strings.TrimSpace(kickID), data)
 }
 

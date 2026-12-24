@@ -235,7 +235,11 @@ func copyWorkingTree(srcDir, dstDir string) (int64, error) {
 			}
 			return os.Symlink(link, target)
 		case d.Type().IsRegular():
-			n, err := copyWorkingFile(p, target)
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			n, err := copyWorkingFile(p, target, info.Mode().Perm())
 			total += n
 			return err
 		}
@@ -244,7 +248,15 @@ func copyWorkingTree(srcDir, dstDir string) (int64, error) {
 	return total, err
 }
 
-func copyWorkingFile(src, dst string) (written int64, err error) {
+// copyWorkingFile reads a file even if the worker removed its read permission, and leaves its mode as
+// it was.
+func copyWorkingFile(src, dst string, mode fs.FileMode) (written int64, err error) {
+	if mode&0o400 == 0 {
+		if err := os.Chmod(src, mode|0o400); err != nil {
+			return 0, err
+		}
+		defer func() { err = errors.Join(err, os.Chmod(src, mode)) }()
+	}
 	in, err := os.Open(src)
 	if err != nil {
 		return 0, err

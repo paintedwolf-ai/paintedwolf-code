@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/indexwatch"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/processruns"
 )
 
 // JobMode describes how a command enters the process registry.
@@ -135,6 +136,8 @@ type Hooks struct {
 	Complete       CompletionPublisher
 	// Refused hears refusals the kernel made to a running visible job.
 	Refused RefusalPublisher
+	// Runs keeps the durable record of each command job. Terminals have none.
+	Runs processruns.Recorder
 }
 
 // CompletionPublisher receives one terminal result for every visible command job.
@@ -163,13 +166,14 @@ type PipelineSpec struct {
 // JobSnapshot is the bounded command ledger exposed to coordinator assembly.
 type JobSnapshot struct {
 	Handle      string
+	Attempt     int
 	WatchHandle string
 	Mode        JobMode
 	OriginTool  string
 	StartedAt   time.Time
 	Timeout     time.Duration
 	Stages      []hostcmd.StageResult
-	// Exited marks a job that ended on its own before the agent observed it.
+	// Exited marks a job that ended on its own.
 	Exited   bool
 	ExitCode int
 	// Refusals counts what the sandbox refused the job.
@@ -208,9 +212,8 @@ type ProgramReceipt struct {
 
 // Completion is the terminal, host-authoritative result for one command job.
 type Completion struct {
-	ExitObservation *ExitObservation
-	ProgramStop     ProgramStop
-	ProgramReceipt  *ProgramReceipt
+	ProgramStop    ProgramStop
+	ProgramReceipt *ProgramReceipt
 	// ReleaseNotices returns admission after the completion consumer finishes.
 	ReleaseNotices   func()
 	IsCheck          bool
@@ -218,6 +221,7 @@ type Completion struct {
 	SourceRootDigest string
 	Cwd              string
 	Handle           string
+	Attempt          int
 	SessionID        string
 	RootSessionID    string
 	ProjectID        string
@@ -243,8 +247,6 @@ type Completion struct {
 	GuidanceCodes []policycode.Code
 	// Observation records the confinement boundary.
 	Observation confine.Observation
-	// UnshownRefusals counts the refusals no result or notice showed.
-	UnshownRefusals int
 	// IndexWatch is the Git index captured at spawn; the consumer releases it.
 	IndexWatch indexwatch.Snapshot
 }

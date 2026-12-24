@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
@@ -207,6 +209,7 @@ func TestSourceRewindResolvesEachRootAndRenamedFile(t *testing.T) {
 }
 
 type stubProjectWorkerLister struct {
+	unboundWorkerTasks
 	tasks []api.WorkerTask
 }
 
@@ -285,7 +288,7 @@ func TestRootDependentsInFlightWorkerAndBusySession(t *testing.T) {
 		WorkspacePath:   dir,
 		AgentType:       "implementer",
 		Status:          api.WorkerStatusRunning,
-	}}}, nil)
+	}}}, nil, nil, nil)
 
 	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, p.ID)
 	testutil.FailErr(t, "create session", err)
@@ -427,6 +430,7 @@ func TestRootDetachStopsOnlyStrandedCommandsAndQueuesCompletionAfterAbort(t *tes
 		Complete: func(cctx context.Context, c bgprocess.Completion) {
 			mgr.Processes.HandleCommandCompletion(cctx, c)
 		},
+		Runs: mgr.Processes.Runs,
 	})
 	t.Cleanup(func() { _ = bgReg.Lifecycle.Close(context.Background()) })
 	mgr.SetBackgroundRegistry(bgReg)
@@ -503,10 +507,15 @@ func TestRootDetachStopsOnlyStrandedCommandsAndQueuesCompletionAfterAbort(t *tes
 		t.Fatal("expected handleB under rootB to keep running after detaching rootA")
 	}
 
-	// Because StopUnderRoot runs after Stops.Abort, the completion notice for the
-	// stopped rootA command must remain queued for the next turn.
-	if kickID, ok := mgr.Runner.Coordinator.Kicks().PeekPendingKickID(sess.ID); !ok || kickID != "coordinator-process-finished" {
-		t.Fatalf("pending kick after root detach = (%q, %v), want coordinator-process-finished", kickID, ok)
+	owed, err := owedresults.Open(ctx, sessionFixture.DB(), sess.ID)
+	testutil.FailErr(t, "read owed results", err)
+	var ends []string
+	for _, row := range owed {
+		ends = append(ends, row.SourceID)
+	}
+	slices.Sort(ends)
+	if want := slices.Sorted(slices.Values([]string{handleA, promotedA})); !slices.Equal(ends, want) {
+		t.Fatalf("owed after root detach = %+v, want the ends of %v", owed, want)
 	}
 }
 

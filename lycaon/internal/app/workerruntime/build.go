@@ -3,6 +3,8 @@ package workerruntime
 import (
 	"context"
 	"log/slog"
+	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/app/configuration"
 	"github.com/lycaon/lycaon/internal/app/execution"
@@ -71,6 +73,7 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 
 	r.Cancel = &worker.CancelService{
 		Queue:         r.Queue,
+		Tasks:         r.Tasks,
 		Graceful:      deps.Sessions.Manager.Workers.Cancel,
 		Cancellations: deps.Sessions.Manager.Workers.Cancellations,
 		Events:        deps.Sessions.Manager.Coordinator.Workers,
@@ -83,6 +86,7 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	}
 	deps.Workflows.Manager.Controls.Cleanup.Workers = &worker.RunStopService{
 		Queue:         r.Queue,
+		Tasks:         r.Tasks,
 		Holds:         deps.Sessions.Manager.Workers.Cards,
 		Cancellations: deps.Sessions.Manager.Workers.Cancellations,
 		Reports:       r.Cancel.Reports,
@@ -113,7 +117,7 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 		HeadSHA:       deps.Git,
 		GitDiff:       workerplan.NewGitDiffAdapter(deps.Git),
 		SourceRuns:    deps.Sessions.Manager.Verification,
-		Jobs:          r.Queue,
+		Jobs:          r.Tasks,
 		Security:      deps.Scanning.Closeout,
 		HostDataDir: func(_ context.Context, projectID string) (string, error) {
 			return project.EnsureHostDataDir(deps.Storage.Directory, projectID)
@@ -126,9 +130,25 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	deps.Workflows.Manager.Fanout.PlannedWorkKnown = r.Plan.HasPlannedWorker
 	deps.Sessions.Manager.Coordinator.Guards.SetPlanCloseout(r.Plan)
 	r.Queue.SetRoundDeliveryHooks(r.roundCriteriaOutcomes, r.NotifySettledPlanCloseout)
+	worker.SetSettlementContinuation(r.Queue, r.Records, r.checkSettlementAdmission)
+	r.Executor.SettlementRounds = r.Records
+	if deps.Sessions != nil && deps.Sessions.Manager != nil && deps.Sessions.Manager.Coordinator.Loading != nil {
+		deps.Sessions.Manager.Coordinator.Loading.SetWorkerBriefs(r.lookupWorkerBrief)
+	}
 
 	if err := r.configureWorkflow(deps); err != nil {
 		return err
 	}
 	return r.wireWorkerContext(deps)
+}
+
+func (r *Runtime) lookupWorkerBrief(jobID string) (string, bool) {
+	readCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	round, ok, err := r.Records.RoundByJob(readCtx, jobID)
+	if err != nil || !ok {
+		return "", false
+	}
+	brief := strings.TrimSpace(round.Brief)
+	return brief, brief != ""
 }

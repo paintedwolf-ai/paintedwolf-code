@@ -364,13 +364,17 @@ func TestWorkflowPhaseExitAllowsAnotherAsk(t *testing.T) {
 // content the worker's model reads and its provenance stay as rendered.
 func TestPromptWorkerTypesTheAssignmentRow(t *testing.T) {
 	mgr, sessions := newReceiptTestManager(t)
-	sess := newReceiptTestSession(t, mgr, sessions)
+	sess, err := sessions.repositories.Sessions.CreateChild(t.Context(), newReceiptTestSession(t, mgr, sessions), api.SpawnChildRequest{AgentType: "implementer"})
+	testutil.FailErr(t, "create worker session", err)
 	const jobID = "worker-job-1"
 	testdbseed.InsertWorkerJob(t, sessions.repositories.DB(), jobID, sess.ID)
+	mgr.SetWorkerQueue(&queueRoundWorkerQueue{jobs: []api.WorkerTask{{
+		ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: sess.ParentSessionID, ChildSessionID: sess.ID, Status: api.WorkerStatusRunning,
+	}}}, nil, nil, nil)
 	ctx := workercontext.WithJob(context.Background(), jobID)
 
 	const text = "Host guidance.\n\nAlso cover the lexer"
-	_, err := mgr.Submissions.PromptWorker(ctx, sess.ID, jobID, text)
+	_, err = mgr.Submissions.PromptWorker(ctx, sess.ID, jobID, text)
 	testutil.FailErr(t, "prompt worker", err)
 
 	msgs, err := sessions.repositories.Transcript.GetWorkerJobMessages(ctx, sess.ID, jobID)

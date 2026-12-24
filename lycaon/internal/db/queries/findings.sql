@@ -42,3 +42,8 @@ ON CONFLICT(worker_job_id) DO UPDATE SET
   response_id = excluded.response_id, cursor = excluded.cursor, notes_json = excluded.notes_json
 WHERE excluded.cursor > worker_finding_delivery.cursor
   AND excluded.response_id != worker_finding_delivery.response_id;
+
+-- name: FindFindingID :one
+SELECT id FROM findings
+WHERE session_id = ? AND agent = ? AND summary = ? AND ref = ? AND body = ?
+ORDER BY id ASC LIMIT 1;

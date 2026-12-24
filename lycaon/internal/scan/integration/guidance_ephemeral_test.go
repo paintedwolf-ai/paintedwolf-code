@@ -45,6 +45,7 @@ func TestScanGuidancePrependDoesNotPersistMessages(t *testing.T) {
 	pipeline.EnableAnchor(oar.AnchorCoordinatorCloseoutCheck)
 	mgr.SetOARPipeline(pipeline, oar.NewRenderer(nil, nil))
 	mgr.SetScanGuidance(adapter)
+	mgr.Coordinator.Owed.Scan = scanStore.Reads.Get
 
 	ctx := context.Background()
 	sess, err := mgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureBuild)
