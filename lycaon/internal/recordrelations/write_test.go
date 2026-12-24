@@ -277,7 +277,7 @@ func TestAuthorizeWriteCoordinationDenyAndSessionVsWorkerOwnership(t *testing.T)
 	// A rule against coordination bars new rounds only. The statement reaches the
 	// service, which names the rule, and no reader is told that it may start one.
 	start := WriteAttempt{
-		Form: WriteFormInsert, Columns: []string{"name"}, TargetRow: map[string]any{"worker_id": "w1"},
+		Form: WriteFormInsert, Columns: []string{"name"}, TargetRow: map[string]any{"name": "w1"},
 		Context: WriteContextForegroundSQLite, Mode: WriteModeNormal,
 	}
 	served := func(string) bool { return true }
