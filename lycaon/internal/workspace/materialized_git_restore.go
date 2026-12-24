@@ -206,7 +206,6 @@ func refreshMaterializedRepoAlternates(ctx context.Context, services *layeredSer
 		srcDirs := []string{
 			store.ObjectsDir(),
 			adapterRetainedObjects,
-			objectsDir,
 		}
 		if gitView.TrunkDir != "" {
 			trunk := gitView.TrunkDir
@@ -237,7 +236,7 @@ func refreshMaterializedRepoAlternates(ctx context.Context, services *layeredSer
 			addTip(oid)
 		}
 		if len(tips) > 0 {
-			if _, _, err := store.ImportRepositoryObjects(ctx, srcDirs, tips); err != nil {
+			if _, _, err := store.ImportRepositoryObjects(ctx, srcDirs, tips, objectsDir); err != nil {
 				return fmt.Errorf("%w: materialized repository objects unavailable for view %s: %w", recovery.ErrIncompleteCheckpoint, gitView.ViewID, err)
 			}
 		}
