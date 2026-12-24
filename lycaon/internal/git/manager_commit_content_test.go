@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -62,7 +63,7 @@ func commitContentFixture(t *testing.T) string {
 func committedFiles(t *testing.T, dir, tree string) map[string]string {
 	t.Helper()
 	files := map[string]string{}
-	for _, path := range splitNonEmptyLines(gittest.Run(t, dir, "ls-tree", "-r", "--name-only", tree)) {
+	for _, path := range strings.Fields(gittest.Run(t, dir, "ls-tree", "-r", "--name-only", tree)) {
 		files[path] = gittest.Run(t, dir, "show", tree+":"+path)
 	}
 	return files
