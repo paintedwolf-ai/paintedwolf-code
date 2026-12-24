@@ -64,16 +64,21 @@ func (l *loss) bytes() int64 {
 	return n
 }
 
+const errorKind = "ERROR"
+
 // markLost records the nodes and the text that the parser could not read.
-func (u *unit) markLost() {
+func (u *unit) markLost(unread [][2]int) {
 	if !u.malformed {
 		return
 	}
 	u.loss = &loss{}
+	for _, span := range unread {
+		u.loss.read(u.text[span[0]:span[1]])
+	}
 	u.lost = make([]bool, len(u.nodes))
 	for i, n := range u.nodes {
 		inside := n.Parent >= 0 && u.lost[n.Parent]
-		u.lost[i] = inside || n.Kind == "ERROR"
+		u.lost[i] = inside || n.Kind == errorKind
 		if u.lost[i] && !inside {
 			u.loss.read(u.raw(i))
 		}
@@ -94,7 +99,36 @@ func (u *unit) headerUnread(i int) bool {
 		end = u.nodes[body].Start
 	}
 	for j := i + 1; j < len(u.nodes) && u.nodes[j].Start < end; j++ {
-		if u.nodes[j].Kind == "ERROR" {
+		if u.nodes[j].Kind == errorKind {
+			return true
+		}
+	}
+	return false
+}
+
+// callUnread reports a call that an error holds or separates from its name. An
+// error in its receiver or arguments leaves it a call.
+func (u *unit) callUnread(i int) bool {
+	return u.malformed && (u.lost[i] || u.holdsError(i) || u.holdsError(u.callee(i)))
+}
+
+// holdsError reports an error directly in a node.
+func (u *unit) holdsError(i int) bool {
+	if i < 0 {
+		return false
+	}
+	for j := u.first[i]; j != 0; j = u.next[j] {
+		if u.nodes[j].Kind == errorKind {
+			return true
+		}
+	}
+	return u.nodes[i].Kind == errorKind
+}
+
+// argumentsUnread reports a call whose arguments cannot be counted.
+func (u *unit) argumentsUnread(i int) bool {
+	for j := u.first[i]; j != 0; j = u.next[j] {
+		if u.holdsError(j) {
 			return true
 		}
 	}
@@ -103,12 +137,12 @@ func (u *unit) headerUnread(i int) bool {
 
 // settle keeps a reference of a file with a syntax error only when the lost
 // text cannot change what it names.
-func (d *document) settle(c callReference) callReference {
+func (d *document) settle(i int, c callReference) callReference {
 	u := d.unit
 	if !u.malformed || c.deferred.kind == deferNone && len(c.options) == 0 && c.basis != relation.ReasonUnresolvedTarget {
 		return c
 	}
-	if c.basis == relation.ReasonUnresolvedTarget || u.loss.rebinds() || slices.ContainsFunc(strings.Split(c.target, "."), u.loss.hides) {
+	if c.basis == relation.ReasonUnresolvedTarget || u.loss.rebinds() || u.argumentsUnread(i) || slices.ContainsFunc(strings.Split(c.target, "."), u.loss.hides) {
 		return callReference{target: c.target, args: c.args, basis: relation.ReasonParseRecovery}
 	}
 	return c

@@ -38,6 +38,11 @@ func compact(f File, src []byte, syn Syntax) (*unit, error) {
 		}
 		end = c.End
 	}
+	for _, span := range syn.Unread {
+		if span[0] < 0 || span[1] < span[0] || span[1] > len(src) {
+			return nil, ErrSyntax
+		}
+	}
 	u := &unit{comments: syn.Comments, file: f, text: string(src), nodes: syn.Nodes, first: make([]int, n), next: make([]int, n), decls: syn.Declarations, malformed: syn.Malformed, gaps: syn.Gaps}
 	for i := n - 1; i >= 0; i-- {
 		v := u.nodes[i]
@@ -60,7 +65,7 @@ func compact(f File, src []byte, syn Syntax) (*unit, error) {
 		u.next[i] = u.first[v.Parent]
 		u.first[v.Parent] = i
 	}
-	u.markLost()
+	u.markLost(syn.Unread)
 	u.generated = f.Generated || u.hasGeneratorDirective()
 	return u, nil
 }

@@ -68,7 +68,7 @@ func (a *analysis) resolve(ctx context.Context, s *Source) error {
 }
 
 func (d *document) callSite(i int) bool {
-	if !d.provider.call(d.unit.nodes[i].Kind) || d.unit.unread(i) {
+	if !d.provider.call(d.unit.nodes[i].Kind) || d.unit.callUnread(i) {
 		return false
 	}
 	if _, def := d.definitions[i]; def {
@@ -322,7 +322,7 @@ type callReference struct {
 	deferred deferredRef
 }
 
-func (d *document) callReference(i int) callReference { return d.settle(d.readReference(i)) }
+func (d *document) callReference(i int) callReference { return d.settle(i, d.readReference(i)) }
 
 // readReference is a call site as the readable part of its file has it.
 func (d *document) readReference(i int) callReference {

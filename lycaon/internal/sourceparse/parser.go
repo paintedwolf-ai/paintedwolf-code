@@ -96,7 +96,18 @@ func projectTree(ctx context.Context, out *graph.Syntax, name string, tree *ts.T
 		return graph.ErrSyntax
 	}
 	lang, src := tree.Language(), tree.Source()
-	out.Malformed = syntaxhealth.AnalyzeWithTree(ctx, name, "", src, tsparse.Analysis, tree).Status != syntaxhealth.StatusClean
+	health := syntaxhealth.AnalyzeWithTree(ctx, name, "", src, tsparse.Analysis, tree)
+	out.Malformed = health.Status != syntaxhealth.StatusClean
+	switch {
+	case health.DiagnosticsTruncated || out.Malformed && len(health.Diagnostics) == 0:
+		out.Unread = [][2]int{{0, len(src)}}
+	default:
+		for _, d := range health.Diagnostics {
+			if start, end := max(d.StartByte, 0), min(d.EndByte, len(src)); start < end {
+				out.Unread = append(out.Unread, [2]int{start, end})
+			}
+		}
+	}
 	base += len(facts.Definitions)
 	if err := graph.AdmitSyntax(ctx, base+1); err != nil {
 		return err

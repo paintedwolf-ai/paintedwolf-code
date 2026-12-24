@@ -6,27 +6,47 @@ import (
 	"github.com/odvcencio/gotreesitter"
 )
 
-// recognized decides which definitions of a file with a parse error count.
+// recognized decides which definitions and calls of a file with a parse error count.
 // Recovery can assemble a declaration from unrelated text, so its name must
 // stand outside every error node and nothing may be wrong in its header. An
-// error in its body takes away only what the error node holds.
+// error in its body takes away only what the error node holds. A call counts
+// when it and its name stand outside every error and none separates them; an
+// error in its receiver or arguments leaves it a call.
 func recognized(m gotreesitter.QueryMatch, lang *gotreesitter.Language) bool {
-	var definition, name *gotreesitter.Node
+	var definition, reference, name *gotreesitter.Node
 	for _, c := range m.Captures {
 		switch {
 		case c.Name == "name":
 			name = c.Node
 		case strings.HasPrefix(c.Name, "definition."):
 			definition = c.Node
+		case strings.HasPrefix(c.Name, "reference."):
+			reference = c.Node
 		}
 	}
 	if definition == nil {
-		return true
+		if name == nil {
+			name = reference
+		}
+		return !insideError(name) && !insideError(reference) && !holdsError(reference) && !holdsError(name.Parent())
 	}
 	if name == nil {
 		name = definition
 	}
 	return !insideError(name) && !insideError(definition) && !headerBroken(definition, name, lang)
+}
+
+// holdsError reports an error directly in a node.
+func holdsError(node *gotreesitter.Node) bool {
+	if node == nil {
+		return false
+	}
+	for i := range node.ChildCount() {
+		if child := node.Child(i); child != nil && child.IsError() {
+			return true
+		}
+	}
+	return false
 }
 
 func insideError(node *gotreesitter.Node) bool {

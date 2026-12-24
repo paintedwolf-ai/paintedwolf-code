@@ -75,7 +75,7 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax, li
 	if err := graph.AdmitSyntax(ctx, held+len(outer.Nodes)+nodes+decls); err != nil {
 		return graph.Syntax{}, err
 	}
-	out := graph.Syntax{Malformed: outer.Malformed, Gaps: gaps, Nodes: make([]graph.Node, 0, nodes), Declarations: make([]graph.Declaration, len(outer.Declarations), decls)}
+	out := graph.Syntax{Malformed: outer.Malformed, Unread: outer.Unread, Gaps: gaps, Nodes: make([]graph.Node, 0, nodes), Declarations: make([]graph.Declaration, len(outer.Declarations), decls)}
 	copy(out.Declarations, outer.Declarations)
 	positions := make([]int, len(outer.Nodes))
 	for i, n := range outer.Nodes {
