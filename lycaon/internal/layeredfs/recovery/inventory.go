@@ -1,6 +1,7 @@
 package recovery
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -158,7 +159,7 @@ func listInterruptedRecords(c *Coordinator, workerID string) ([]InterruptedWorki
 		}
 	}
 	slices.SortFunc(out, func(a, b InterruptedWorkingRecord) int {
-		return strings.Compare(a.ID, b.ID)
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
 	})
 	return out, nil
 }

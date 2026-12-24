@@ -54,6 +54,13 @@ func writeTreeFile(t *testing.T, root, rel, content string) {
 	testutil.FailErr(t, "write "+rel, os.WriteFile(path, []byte(content), 0o644))
 }
 
+func endedTree(task *api.WorkerTask) workspace.EndedTree {
+	return workspace.EndedTree{
+		JobID: task.ID, Root: task.WorkspaceRoot, BaselinePath: task.WorkspaceBaselinePath,
+		Primary: projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath},
+	}
+}
+
 func retainedFile(t *testing.T, record recovery.InterruptedWorkingRecord, rel string) string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(record.QuarantineDir, "changed", fixtureRootID, filepath.FromSlash(rel)))
@@ -318,7 +325,7 @@ func TestAnExpiredCallerDoesNotRetainTheWholeTree(t *testing.T) {
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	err := f.engine.Workspace.RetainCanceledWork(ctx, task.ID, task.WorkspaceRoot, task.WorkspaceBaselinePath, projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath})
+	err := f.engine.Workspace.RetainCanceledWork(ctx, endedTree(task))
 	assertRetentionBlocked(t, f, task, err)
 }
 
@@ -422,11 +429,34 @@ func TestRetentionRetriesAcrossARestartWithoutDuplicating(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMaterializedWorker()
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
-	testutil.FailErr(t, "retain", f.engine.Workspace.RetainCanceledWork(t.Context(), task.ID, task.WorkspaceRoot, task.WorkspaceBaselinePath, projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath}))
+	testutil.FailErr(t, "retain", f.engine.Workspace.RetainCanceledWork(t.Context(), endedTree(task)))
 
 	engine := f.boot()
 	testutil.FailErr(t, "cancel on the next engine", engine.Queue.Cancel(t.Context(), task.ID, nil))
 	if got := retainedFile(t, onlyRecord(t, engine, task.ID), "app.txt"); got != "unpromoted edit\n" {
+		t.Fatalf("retained %q", got)
+	}
+}
+
+// A job that could not end goes on in the same tree. What it writes then is kept as well.
+func TestWorkDoneAfterARetentionIsRetainedToo(t *testing.T) {
+	f := newEngineFixture(t)
+	task := f.claimMaterializedWorker()
+	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "first attempt\n")
+	testutil.FailErr(t, "retain", f.engine.Workspace.RetainCanceledWork(t.Context(), endedTree(task)))
+	writeTreeFile(t, task.WorkspaceRoot, "second.txt", "second attempt\n")
+
+	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+
+	records, err := f.engine.Recovery.ListInterruptedRecords(task.ID)
+	testutil.FailErr(t, "records", err)
+	if len(records) != 2 {
+		t.Fatalf("records %+v", records)
+	}
+	if got := retainedFile(t, records[1], "second.txt"); got != "second attempt\n" {
+		t.Fatalf("retained %q", got)
+	}
+	if got := retainedFile(t, records[0], "app.txt"); got != "first attempt\n" {
 		t.Fatalf("retained %q", got)
 	}
 }

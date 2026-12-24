@@ -306,6 +306,14 @@ func (a *EagerCopyAdapter) LoadedView(viewID string) (*PreparedView, bool) {
 	return st.view, true
 }
 
+// Forget drops a view that was opened only to read the tree. Unlike Release it leaves the tree alone.
+func (a *EagerCopyAdapter) Forget(viewID string) {
+	if st, ok := lookupEagerViewState(viewID); ok {
+		_ = st.view.Core.ReleaseView()
+		sharedEagerViews.CompareAndDelete(viewID, st)
+	}
+}
+
 // ChangedPaths lists what differs from the exact base now, reading only files whose stat differs.
 func (a *EagerCopyAdapter) ChangedPaths(ctx context.Context, viewID string) ([]layeredfs.QualifiedPath, CaptureStats, error) {
 	st, ok := lookupEagerViewState(viewID)

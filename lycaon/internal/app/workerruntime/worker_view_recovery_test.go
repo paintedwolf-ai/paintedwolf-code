@@ -262,7 +262,7 @@ func TestRestartWithUnresolvedConnectionRetainsDataAndRetries(t *testing.T) {
 	if claims := unresolvedClaims(t, engine, task.ID); len(claims) != 1 {
 		t.Fatalf("unresolved custody claims %+v", claims)
 	}
-	if !workspace.BranchTreePresent(task.WorkspaceRoot) {
+	if !branchPresent(t, task.WorkspaceRoot) {
 		t.Fatal("an unresolved branch must not be marked for rebuild")
 	}
 	fenced, ok := engine.Queue.Get(task.ID)
@@ -655,4 +655,11 @@ func TestSettlingALiveViewWithdrawsItsEngine(t *testing.T) {
 	if _, _, live := f.views.AdapterForView(viewID); live {
 		t.Fatal("settlement left the view registered")
 	}
+}
+
+func branchPresent(t *testing.T, root string) bool {
+	t.Helper()
+	present, err := workspace.BranchTreePresent(root)
+	testutil.FailErr(t, "read branch", err)
+	return present
 }

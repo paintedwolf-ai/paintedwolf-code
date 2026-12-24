@@ -121,7 +121,12 @@ func ensureWorkerBranch(ctx context.Context, task *api.WorkerTask, ws WorkerWork
 	if err != nil {
 		return nil, BranchEnsureReport{}, err
 	}
-	if workspace.BranchTreePresent(root) {
+	present, err := workspace.BranchTreePresent(root)
+	if err != nil {
+		release()
+		return nil, BranchEnsureReport{}, fmt.Errorf("worker branch %s: %w", task.ID, err)
+	}
+	if present {
 		workspace.TouchBranchUse(root)
 		return &BranchLease{Root: root, release: release}, BranchEnsureReport{Rebuilt: false}, nil
 	}
@@ -212,7 +217,12 @@ func LeaseExistingBranch(ctx context.Context, task *api.WorkerTask, opts BranchL
 	if err != nil {
 		return nil, err
 	}
-	if workspace.BranchTreePresent(root) {
+	present, err := workspace.BranchTreePresent(root)
+	if err != nil {
+		release()
+		return nil, fmt.Errorf("worker branch %s: %w", task.ID, err)
+	}
+	if present {
 		if opts.Touch {
 			workspace.TouchBranchUse(root)
 		}

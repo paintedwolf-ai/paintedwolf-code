@@ -24,7 +24,7 @@ type WorkerRuntimeSettler interface {
 
 // CanceledWorkRetainer keeps a canceled worker's unpromoted bytes before its tree is deleted.
 type CanceledWorkRetainer interface {
-	RetainCanceledWork(ctx context.Context, jobID, root, baselinePath string, primary projectroot.RootRef) error
+	RetainCanceledWork(ctx context.Context, tree workspace.EndedTree) error
 }
 
 var _ CanceledWorkRetainer = (*workspace.Manager)(nil)
@@ -54,7 +54,7 @@ func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string)
 		return nil
 	}
 	b.mu.Lock()
-	ws := b.workerWorkspace
+	ws, lanes := b.workerWorkspace, b.lanes
 	b.mu.Unlock()
 	if settler, ok := ws.(WorkerRuntimeSettler); ok {
 		if err := settler.SettleBranchRuntime(ctx, jobID, task.WorkspaceRoot); err != nil {
@@ -66,7 +66,9 @@ func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string)
 	}
 	if retainer, ok := ws.(CanceledWorkRetainer); ok {
 		primary := projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true}
-		return retainer.RetainCanceledWork(ctx, jobID, task.WorkspaceRoot, task.WorkspaceBaselinePath, primary)
+		return retainer.RetainCanceledWork(ctx, workspace.EndedTree{
+			JobID: jobID, Root: task.WorkspaceRoot, BaselinePath: task.WorkspaceBaselinePath, Primary: primary, Stays: lanes.Holds(ctx, task),
+		})
 	}
 	return nil
 }
