@@ -129,7 +129,7 @@ func markedForMerge(ctx context.Context, dir string, operands []string) (PullSou
 }
 
 func nothingMarkedReason(ctx context.Context, dir string, operands []string) (string, error) {
-	branch, remote, merge, err := branchUpstream(ctx, dir)
+	branch, remote, merge, err := currentUpstream(ctx, dir)
 	switch {
 	case err != nil:
 		return "", err
@@ -143,9 +143,9 @@ func nothingMarkedReason(ctx context.Context, dir string, operands []string) (st
 	return PullUpstreamMissing, nil
 }
 
-// branchUpstream reads the current branch and the upstream configured for it;
+// currentUpstream reads the current branch and the upstream configured for it;
 // a detached HEAD has neither.
-func branchUpstream(ctx context.Context, dir string) (branch, remote, merge string, err error) {
+func currentUpstream(ctx context.Context, dir string) (branch, remote, merge string, err error) {
 	branch, err = ReadBranch(dir)
 	if err != nil || branch == "" {
 		return "", "", "", err
