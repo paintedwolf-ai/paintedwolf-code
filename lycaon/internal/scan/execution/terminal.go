@@ -18,13 +18,26 @@ import (
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
-func (r *Runner) cancel(ctx context.Context, job *api.CodeScan, reason string) {
+// cancelStopped cancels a scan whose context ended, and says who ended it.
+func (r *Runner) cancelStopped(ctx context.Context, job *api.CodeScan) {
+	if r.Settings != nil && !r.Settings.Effective().Enabled {
+		r.cancel(ctx, job, scanbase.FailureCanceled, scannersDisabledReason)
+		return
+	}
+	if reason := r.preemptionReason(job.ID); reason != "" {
+		r.cancel(ctx, job, scanbase.FailurePreempted, reason)
+		return
+	}
+	r.cancel(ctx, job, scanbase.FailureInterrupted, "scan interrupted")
+}
+
+func (r *Runner) cancel(ctx context.Context, job *api.CodeScan, code, reason string) {
 	if r == nil || r.runs == nil || job == nil {
 		return
 	}
 	ctx, stop := terminalCallbackContext(ctx)
 	defer stop()
-	won, err := r.runs.FinalizeFailure(ctx, job, api.CodeScanStatusCanceled, "SCAN_CANCELED", reason)
+	won, err := r.runs.FinalizeFailure(ctx, job, api.CodeScanStatusCanceled, code, reason)
 	if err != nil {
 		slog.ErrorContext(ctx, "record scan cancellation", "scan_id", job.ID, "error", err)
 		return
@@ -34,7 +47,7 @@ func (r *Runner) cancel(ctx context.Context, job *api.CodeScan, reason string) {
 	}
 	job.Status = api.CodeScanStatusCanceled
 	job.Error = reason
-	job.FailureCode = "SCAN_CANCELED"
+	job.FailureCode = code
 	job.CoverageStatus = api.ScanCoverageUnavailable
 	now := time.Now().UTC()
 	job.CompletedAt = &now
@@ -76,7 +89,7 @@ func (r *Runner) failTerminal(ctx context.Context, job *api.CodeScan, cause erro
 		return
 	}
 	if ctx.Err() != nil {
-		r.cancel(ctx, job, "scan interrupted")
+		r.cancelStopped(ctx, job)
 		return
 	}
 	ctx, stop := terminalCallbackContext(ctx)
@@ -98,7 +111,7 @@ func (r *Runner) fail(ctx context.Context, job *api.CodeScan, cause error) {
 
 func (r *Runner) failWithCode(ctx context.Context, job *api.CodeScan, code string, cause error) {
 	if ctx.Err() != nil {
-		r.cancel(ctx, job, "scan interrupted")
+		r.cancelStopped(ctx, job)
 		return
 	}
 	ctx, stop := terminalCallbackContext(ctx)

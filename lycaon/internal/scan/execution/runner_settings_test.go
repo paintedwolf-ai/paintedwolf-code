@@ -128,46 +128,58 @@ func TestRunnerClaimsOnlyAvailableCapacity(t *testing.T) {
 	runner.inflight.Wait()
 }
 
-func TestRunnerMainOffCancelsRunningScannerContext(t *testing.T) {
-	sqlDB := testdbfixture.Open(t, "store.db")
-	store := scanbase.NewSQLStore(sqlDB)
-	snapshots := testSnapshots(t, store)
-	projectDir := t.TempDir()
-	rec := api.CodeScan{
-		ID: "scan-running", CanonicalPath: projectDir, Categories: []api.ScanCategory{api.ScanCategorySAST},
-		ScannerID: "cancel-probe", Status: api.CodeScanStatusRunning, CreatedAt: time.Now().UTC(),
-		SourceSnapshotID: publishTestSnapshot(t, snapshots, projectDir), ClaimToken: "claim-scan-running",
-	}
-	testutil.FailErr(t, "Insert", store.Runs.Insert(t.Context(), rec, nil, ""))
-	settingsStore, err := settings.NewSecurityScannersStoreAt(filepath.Join(t.TempDir(), "security.yaml"))
-	testutil.FailErr(t, "NewSecurityScannersStoreAt", err)
-	probe := &cancellationProbeScanner{started: make(chan struct{}), stopped: make(chan struct{})}
-	runner := NewRunner(store, &scantest.MockRegistry{Scanner: probe}, scantest.DiscardIngester{}, scancfg.DefaultRunnerConfig(), nil)
-	runner.Snapshots = snapshots
-	runner.Settings = settingsStore
+// A stopped scan says who stopped it, whatever the scanner returns.
+func TestRunnerRecordsWhoStoppedARunningScan(t *testing.T) {
+	for code, stop := range map[string]func(*testing.T, *Runner, *settings.SecurityScannersStore){
+		scanbase.FailureCanceled: func(t *testing.T, _ *Runner, store *settings.SecurityScannersStore) {
+			off := false
+			testutil.FailErr(t, "PutGlobal", store.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: &off}))
+		},
+		scanbase.FailurePreempted: func(t *testing.T, runner *Runner, _ *settings.SecurityScannersStore) {
+			runner.Preempt(t.Context(), "scan-running", "superseded by a full pass")
+		},
+	} {
+		t.Run(code, func(t *testing.T) {
+			sqlDB := testdbfixture.Open(t, "store.db")
+			store := scanbase.NewSQLStore(sqlDB)
+			snapshots := testSnapshots(t, store)
+			projectDir := t.TempDir()
+			rec := api.CodeScan{
+				ID: "scan-running", CanonicalPath: projectDir, Categories: []api.ScanCategory{api.ScanCategorySAST},
+				ScannerID: "cancel-probe", Status: api.CodeScanStatusRunning, CreatedAt: time.Now().UTC(),
+				SourceSnapshotID: publishTestSnapshot(t, snapshots, projectDir), ClaimToken: "claim-scan-running",
+			}
+			testutil.FailErr(t, "Insert", store.Runs.Insert(t.Context(), rec, nil, ""))
+			settingsStore, err := settings.NewSecurityScannersStoreAt(filepath.Join(t.TempDir(), "security.yaml"))
+			testutil.FailErr(t, "NewSecurityScannersStoreAt", err)
+			probe := &cancellationProbeScanner{started: make(chan struct{}), stopped: make(chan struct{})}
+			runner := NewRunner(store, &scantest.MockRegistry{Scanner: probe}, scantest.DiscardIngester{}, scancfg.DefaultRunnerConfig(), nil)
+			runner.Snapshots = snapshots
+			runner.Settings = settingsStore
 
-	done := make(chan struct{})
-	go func() {
-		runner.execute(t.Context(), &rec)
-		close(done)
-	}()
-	select {
-	case <-probe.started:
-	case <-t.Context().Done():
-		t.Fatal("scanner did not start")
-	}
-	off := false
-	testutil.FailErr(t, "PutGlobal", settingsStore.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: &off}))
-	select {
-	case <-probe.stopped:
-	case <-t.Context().Done():
-		t.Fatal("main switch did not cancel scanner context")
-	}
-	<-done
-	got, err := store.Reads.Get(t.Context(), rec.ID)
-	testutil.FailErr(t, "Get", err)
-	if got == nil || got.Status != api.CodeScanStatusCanceled {
-		t.Fatalf("running scan after main off = %#v", got)
+			done := make(chan struct{})
+			go func() {
+				runner.execute(t.Context(), &rec)
+				close(done)
+			}()
+			select {
+			case <-probe.started:
+			case <-t.Context().Done():
+				t.Fatal("scanner did not start")
+			}
+			stop(t, runner, settingsStore)
+			select {
+			case <-probe.stopped:
+			case <-t.Context().Done():
+				t.Fatal("the scanner was not stopped")
+			}
+			<-done
+			got, err := store.Reads.Get(t.Context(), rec.ID)
+			testutil.FailErr(t, "Get", err)
+			if got == nil || got.Status != api.CodeScanStatusCanceled || got.FailureCode != code {
+				t.Fatalf("stopped scan = %#v, want code %s", got, code)
+			}
+		})
 	}
 }
 
@@ -251,7 +263,7 @@ func TestRunnerInterruptedExecutionCommitsTerminalState(t *testing.T) {
 			testutil.FailErr(t, "load terminal scan", err)
 			wantStatus, wantCode := api.CodeScanStatusTimedOut, scanbase.FailureTimeout
 			if tc.shutdown {
-				wantStatus, wantCode = api.CodeScanStatusCanceled, "SCAN_CANCELED"
+				wantStatus, wantCode = api.CodeScanStatusCanceled, scanbase.FailureInterrupted
 			}
 			if got == nil || got.Status != wantStatus || got.FailureCode != wantCode || got.CompletedAt == nil || got.CoverageStatus != api.ScanCoverageUnavailable || got.FindingsCount != 0 {
 				t.Fatalf("durable interrupted scan = %#v", got)

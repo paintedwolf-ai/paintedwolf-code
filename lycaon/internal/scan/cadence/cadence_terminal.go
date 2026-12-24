@@ -50,7 +50,22 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 			row.DesiredTrigger = api.ScanTriggerAuthorityRefresh
 		}
 	}
+	if scanbase.WorkStillOwed(scan) {
+		return p.oweAgainLocked(ctx, row, scan)
+	}
 	return p.storeLocked(ctx, row)
+}
+
+func (p seriesPlanner) oweAgainLocked(ctx context.Context, row *scanbase.SeriesRow, scan api.CodeScan) error {
+	pass, err := p.c.fullPasses.FullPass(ctx, scan.AssessmentID)
+	if err != nil {
+		return err
+	}
+	if pass != nil {
+		return fullPassAdmission(p).oweAgainLocked(ctx, row, *pass)
+	}
+	// The comparison with the baseline names what the scan would have covered.
+	return p.requestRefreshLocked(ctx, row, cadenceCfg(p.c).RefreshSettle())
 }
 
 func (p seriesPlanner) scanGenerationBehind(ctx context.Context, scan api.CodeScan) bool {
