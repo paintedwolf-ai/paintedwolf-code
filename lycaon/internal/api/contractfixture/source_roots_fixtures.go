@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 
@@ -35,7 +36,12 @@ func DeleteProject(t *testing.T, srv *hostapi.Server, projectID string) {
 
 func EnqueueBranchJob(t *testing.T, q *worker.SQLQueue, database db.Handle, projectID, branchRoot string) string {
 	t.Helper()
+	jobID := ""
+	if branchRoot != "" {
+		jobID = filepath.Base(branchRoot)
+	}
 	id, err := q.EnqueueWithProjectID(context.Background(), projectID, wire.WorkerTask{
+		ID:            jobID,
 		AgentType:     "implementer",
 		Prompt:        "fixture",
 		Brief:         "fixture",

@@ -2,6 +2,7 @@ package session_test
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -176,6 +177,7 @@ func TestAppendWorkerSummaryWriteWorkerOpenStatus(t *testing.T) {
 	child, err := store.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "create child", err)
 	jobID, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+		ID:              filepath.Base(overlay),
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: parent.ID,
@@ -233,6 +235,7 @@ func TestAppendWorkerSummaryUnmetEvidenceKeepsDeliveredWork(t *testing.T) {
 	child, err := sessionStore.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "create child", err)
 	jobID, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+		ID:              filepath.Base(overlay),
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: parent.ID,
@@ -293,6 +296,7 @@ func TestAppendWorkerSummaryEligibleOverlayOpens(t *testing.T) {
 	child, err := sessionStore.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "CreateChild", err)
 	jobID, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+		ID:              filepath.Base(overlay),
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: parent.ID,

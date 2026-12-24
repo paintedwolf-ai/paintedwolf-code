@@ -88,6 +88,7 @@ func TestDescriptorsMembershipAndExclusions(t *testing.T) {
 	branchA := workertest.NewBranch(t, database)
 	writeBranchMeta(t, branchA, p, true)
 	jobA, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		ID:        filepath.Base(branchA),
 		AgentType: "implementer",
 		Prompt:    "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
@@ -126,6 +127,7 @@ func TestDescriptorsMembershipAndExclusions(t *testing.T) {
 	branchOther := workertest.NewBranch(t, database)
 	writeBranchMeta(t, branchOther, p, true)
 	jobOther, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		ID:        filepath.Base(branchOther),
 		AgentType: "implementer",
 		Prompt:    "other", Brief: "other", ProjectID: p.ID, ParentSessionID: otherSess.ID, WorkspacePath: primary,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
@@ -178,6 +180,7 @@ func TestLiveReadsDoNotRenewRetentionAfter50Reads(t *testing.T) {
 	writeBranchMeta(t, branch, p, true)
 	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(branch, "a.txt"), []byte("hello"), 0o600))
 	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		ID:        filepath.Base(branch),
 		AgentType: "implementer",
 		Prompt:    "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
@@ -590,6 +593,7 @@ func TestMembershipFailsClosedOnPerson(t *testing.T) {
 	branch := workertest.NewBranch(t, database)
 	writeBranchMeta(t, branch, p, true)
 	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		ID:        filepath.Base(branch),
 		AgentType: "implementer",
 		Prompt:    "a", Brief: "secret-brief", WorkerName: "secret-worker",
 		ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
@@ -667,6 +671,7 @@ func TestStoreFailuresReturnUnavailableNotNotFound(t *testing.T) {
 	branch := workertest.NewBranch(t, database)
 	writeBranchMeta(t, branch, p, true)
 	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		ID:        filepath.Base(branch),
 		AgentType: "implementer",
 		Prompt:    "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
@@ -768,6 +773,7 @@ func TestFamilyReadScansOnlyFamilyJobsV2(t *testing.T) {
 		branch := workertest.NewBranch(t, database)
 		writeBranchMeta(t, branch, p, true)
 		jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+			ID:        filepath.Base(branch),
 			AgentType: "implementer",
 			Prompt:    "fam", Brief: "fam", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
 			Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
@@ -941,6 +947,7 @@ func TestAnUnreadBranchIsNotReportedGone(t *testing.T) {
 	branch := workertest.NewBranch(t, database)
 	writeBranchMeta(t, branch, p, true)
 	id, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		ID:        filepath.Base(branch),
 		AgentType: "implementer", Prompt: "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
