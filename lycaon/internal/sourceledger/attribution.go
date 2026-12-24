@@ -1,9 +1,9 @@
 package sourceledger
 
 import (
-	"strings"
-
 	"github.com/aymanbagabas/go-udiff/lcs"
+
+	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 // Interval is one [start,end] inclusive 1-based line attribution span.
@@ -15,7 +15,7 @@ type Interval struct {
 
 // ApplyAttribution transfers surviving lines and attributes insertions.
 func ApplyAttribution(existing []Interval, before, after, changeID string) []Interval {
-	beforeLines, afterLines := splitLines(before), splitLines(after)
+	beforeLines, afterLines := textfile.SplitLines(before), textfile.SplitLines(after)
 	tokens := lineTokens{ids: make(map[string]rune)}
 	edits := lcs.DiffRunes(tokens.of(beforeLines), tokens.of(afterLines))
 	cursor := attributionCursor{intervals: NormalizeIntervals(existing, len(beforeLines))}
@@ -96,17 +96,6 @@ func NormalizeIntervals(ivs []Interval, fileLen int) []Interval {
 		out = append(out, iv)
 	}
 	return out
-}
-
-func splitLines(s string) []string {
-	if s == "" {
-		return nil
-	}
-	parts := strings.Split(s, "\n")
-	if len(parts) > 0 && parts[len(parts)-1] == "" {
-		parts = parts[:len(parts)-1]
-	}
-	return parts
 }
 
 // lineTokens gives each distinct line one rune so the line diff runs on runes.

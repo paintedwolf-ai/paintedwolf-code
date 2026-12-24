@@ -239,14 +239,6 @@ func intArg(args map[string]any, key string, defaultVal int) int {
 	return defaultVal
 }
 
-func CountTextLines(text string) int {
-	text = strings.TrimRight(text, "\n")
-	if text == "" {
-		return 0
-	}
-	return strings.Count(text, "\n") + 1
-}
-
 func jsonToolPayload(content string) (map[string]any, bool) {
 	_, payload, _, ok := hostmarker.SplitToolJSONBody(content)
 	if !ok {
