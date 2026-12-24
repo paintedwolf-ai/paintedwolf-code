@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -102,7 +103,7 @@ func settleRecoveredTask(ctx context.Context, queue WorkerQueue, branches Worker
 // fenceUnresolvedTask stops any claim. Cancellation recovery then retries settlement until the
 // job can finish without deleting what custody still protects.
 func fenceUnresolvedTask(ctx context.Context, queue WorkerQueue, jobID string) error {
-	_, err := queue.RequestCancellation(ctx, jobID)
+	_, err := queue.RequestCancellation(ctx, jobID, workerrecords.NewStop(workerrecords.StopByHost, ""))
 	return err
 }
 

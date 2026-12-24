@@ -53,7 +53,7 @@ func (s *RunStopService) CancelWorkersByRunID(ctx context.Context, runID, reason
 	releaseCtx, cancel := s.releaseContext(ctx)
 	defer cancel()
 	var errs []error
-	if err := requestWorkerCancellations(releaseCtx, s.Queue, tasks); err != nil {
+	if err := requestWorkerCancellations(releaseCtx, s.Queue, tasks, workerrecords.NewStop(workerrecords.StopByHost, reason)); err != nil {
 		errs = append(errs, err)
 	}
 	for _, task := range tasks {

@@ -290,7 +290,7 @@ func TestCancelMidRound(t *testing.T) {
 	// Wait until the worker's execution context is canceled while still held at release barrier.
 	<-ctxCanceled
 	during, ok := q.Get(jobID)
-	if !ok || during.Status != api.WorkerStatusRunning || during.Result != nil || !isJobCancellationRequested(t.Context(), q, jobID) {
+	if !ok || during.Status != api.WorkerStatusRunning || during.Result != nil || !jobFenced(t, q, jobID) {
 		t.Fatalf("mid-round job before runtime join = %+v, want running with cancellation requested and nil result", during)
 	}
 
@@ -814,7 +814,7 @@ func TestRaceCancelVsProviderResponse(t *testing.T) {
 			<-inProviderCall
 
 			// Fence cancellation intent first, then let the provider response land concurrently with CancelJob.
-			fenced, err := q.RequestCancellation(t.Context(), jobID)
+			fenced, err := q.RequestCancellation(t.Context(), jobID, askedByPerson())
 			testutil.FailErr(t, "fence cancellation", err)
 			if !fenced {
 				t.Fatal("expected cancellation fence to succeed on running job")
@@ -963,7 +963,7 @@ func TestStaleAttemptCannotCancelReplacement(t *testing.T) {
 	if won {
 		t.Fatal("stale attempt requested cancellation on replacement")
 	}
-	if isJobCancellationRequested(t.Context(), q, jobID) {
+	if jobFenced(t, q, jobID) {
 		t.Fatal("stale attempt set cancellation_requested on replacement")
 	}
 
@@ -1175,7 +1175,7 @@ func TestTypedRefusalsAndRestartMidCancellation(t *testing.T) {
 		}
 
 		// Persist cancellation intent and simulate process crash before runtime cleanup/settlement.
-		fenced, err := qBeforeRestart.RequestCancellation(t.Context(), jobID)
+		fenced, err := qBeforeRestart.RequestCancellation(t.Context(), jobID, askedByPerson())
 		testutil.FailErr(t, "fence cancellation before restart", err)
 		if !fenced {
 			t.Fatal("expected cancellation fence to succeed")

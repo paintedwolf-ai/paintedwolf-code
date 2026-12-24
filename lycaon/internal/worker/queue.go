@@ -50,7 +50,8 @@ type WorkerQueue interface {
 	Park(ctx context.Context, claimed *api.WorkerTask) (bool, error)
 	ResumeReadyWaits(ctx context.Context) (int, error)
 	Fail(ctx context.Context, claimed *api.WorkerTask, err error) (bool, error)
-	RequestCancellation(ctx context.Context, id string) (bool, error)
+	// RequestCancellation records a stop and fences the job's claims and outcomes.
+	RequestCancellation(ctx context.Context, id string, stop workerrecords.Stop) (bool, error)
 	RequestClaimCancellation(ctx context.Context, claimed *api.WorkerTask) (bool, error)
 	// StopExecution fences the job and joins runtime without discarding its workspace.
 	StopExecution(ctx context.Context, id string) error

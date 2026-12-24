@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -184,7 +185,7 @@ func TestCancellationIntentSurvivesInterruptedRuntimeCleanup(t *testing.T) {
 			if state == "held" {
 				testutil.FailErr(t, "hold worker", q.Hold(t.Context(), id))
 			}
-			_, err := q.RequestCancellation(t.Context(), id)
+			_, err := q.RequestCancellation(t.Context(), id, askedByPerson())
 			testutil.FailErr(t, "persist stop intent", err)
 			if state == "running" {
 				expireCancellationClaim(t, q, id)
@@ -427,4 +428,15 @@ func TestCancellationFencesRetainDeadlinesAndSeparateReleaseTimeouts(t *testing.
 	if !isWorkerReleaseTimeout(expired, errWorkerReleaseTimeout) {
 		t.Fatal("physical release timeout lost deferred settlement")
 	}
+}
+
+func askedByPerson() workerrecords.Stop {
+	return workerrecords.NewStop(workerrecords.StopByPerson, "")
+}
+
+func jobFenced(t *testing.T, queue WorkerQueue, jobID string) bool {
+	t.Helper()
+	state, err := readJobStopState(t.Context(), queue, jobID)
+	testutil.FailErr(t, "read stop state", err)
+	return state.fenced
 }

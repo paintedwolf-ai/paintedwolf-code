@@ -72,16 +72,19 @@ BEGIN
     WHERE id = NEW.session_id;
 END;
 
-CREATE TRIGGER worker_parent_gen_workers_update AFTER UPDATE OF closed_at, child_session_id, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator ON workers
+CREATE TRIGGER worker_parent_gen_workers_update AFTER UPDATE OF closed_at, child_session_id, results_ahead ON workers
 WHEN OLD.closed_at IS NOT NEW.closed_at
   OR OLD.child_session_id IS NOT NEW.child_session_id
   OR OLD.results_ahead IS NOT NEW.results_ahead
-  OR OLD.stop_requested_at IS NOT NEW.stop_requested_at
-  OR OLD.stop_requested_seq IS NOT NEW.stop_requested_seq
-  OR OLD.stopped_by_coordinator IS NOT NEW.stopped_by_coordinator
 BEGIN
     UPDATE sessions SET worker_generation = worker_generation + 1
     WHERE id = NEW.session_id;
+END;
+
+CREATE TRIGGER worker_parent_gen_stops_insert AFTER INSERT ON worker_stops
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = (SELECT j.parent_session_id FROM worker_jobs j WHERE j.id = NEW.worker_job_id);
 END;
 
 CREATE TRIGGER worker_parent_gen_rounds_insert AFTER INSERT ON worker_rounds

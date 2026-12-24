@@ -207,9 +207,19 @@ WHERE id = sqlc.arg(id) AND status NOT IN (
     -- codegen:WorkerStatus.terminal:end
 );
 
+-- name: FenceIdleWorkerJob :execrows
+-- A stopped job that no executor holds has no turn left to close out.
+UPDATE worker_jobs SET cancel_requested_at = COALESCE(cancel_requested_at, sqlc.arg(requested_at))
+WHERE id = sqlc.arg(id) AND status IN (
+    -- codegen:WorkerStatus.unleased:start
+    'pending', 'waiting', 'held'
+    -- codegen:WorkerStatus.unleased:end
+);
+
 -- name: ListInterruptedWorkerCancellationIDs :many
+-- Jobs whose stop nobody is carrying out.
 SELECT id FROM worker_jobs
-WHERE cancel_requested_at IS NOT NULL
+WHERE (cancel_requested_at IS NOT NULL OR EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id))
   AND (status IN (
       -- codegen:WorkerStatus.unleased:start
       'pending', 'waiting', 'held'
@@ -260,14 +270,15 @@ SET status = 'complete', result_json = sqlc.arg(result_json), error = NULL, fail
 WHERE id = sqlc.arg(id) AND status = 'running'
   AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
 
--- Decision requests suspend the worker.
+-- Decision requests suspend the worker. A stopped worker is not left asking.
 -- name: SuspendWorkerJobForDecision :execrows
 UPDATE worker_jobs
 SET status = 'held', result_json = sqlc.arg(result_json), error = NULL, failure_json = NULL,
     completed_at = COALESCE(completed_at, sqlc.arg(completed_at)),
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL
 WHERE id = sqlc.arg(id) AND status = 'running'
-  AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
+  AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id);
 
 -- A failed write round with changes keeps them pending on its branch.
 -- name: FailWorkerJob :execrows
@@ -281,13 +292,14 @@ SET status = 'failed', result_json = sqlc.narg(partial_result), error = sqlc.arg
 WHERE id = sqlc.arg(id) AND status = 'running'
   AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
 
--- Retry preserves the child session and workspace.
+-- Retry preserves the child session and workspace. A stopped job is never repeated.
 -- name: RetryWorkerJob :execrows
 UPDATE worker_jobs
 SET status = 'pending', error = sqlc.arg(error), failure_json = sqlc.arg(failure_json),
     claimed_by = NULL, claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL
 WHERE id = sqlc.arg(id) AND status = 'running'
-  AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
+  AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id);
 
 -- A stopped write round with changes keeps them pending on its branch.
 -- name: CancelWorkerJob :execrows
@@ -581,11 +593,13 @@ INSERT INTO landed_changes (
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- ParkWorkerJob releases a worker claim while a durable wait lease owns its wakeup.
+-- A stopped job does not wait.
 -- name: ParkWorkerJob :execrows
 UPDATE worker_jobs
 SET status = 'waiting', claimed_by = NULL, claim_token = NULL,
     heartbeat_at = NULL, lease_expires_at = NULL
-WHERE id = sqlc.arg(id) AND status = 'running' AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
+WHERE id = sqlc.arg(id) AND status = 'running' AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id);
 
 -- name: SuspendWorkerAttempt :execrows
 UPDATE worker_attempts

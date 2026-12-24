@@ -52,8 +52,6 @@ type Worker struct {
 	NextRoundOrdinal  int64                 `json:"next_round_ordinal,omitempty"`
 	NextMessageSeq    int64                 `json:"next_message_seq,omitempty"`
 	ResultsAhead      int64                 `json:"results_ahead"`
-	StopRequestedAt   string                `json:"stop_requested_at,omitempty"`
-	StopRequestedSeq  int64                 `json:"stop_requested_seq,omitempty"`
 	CreatedAt         string                `json:"created_at"`
 	UpdatedAt         string                `json:"updated_at,omitempty"`
 }
@@ -68,8 +66,8 @@ func workerFromRow(w db.Workers) Worker {
 		Files: decodeStringSlice(w.FilesJson), Criteria: decodeStringSlice(w.CriteriaJson),
 		ClosedAt: w.ClosedAt.String, ClosedReason: w.ClosedReason,
 		NextRoundOrdinal: w.NextRoundOrdinal, NextMessageSeq: w.NextMessageSeq,
-		ResultsAhead: w.ResultsAhead, StopRequestedAt: w.StopRequestedAt.String, StopRequestedSeq: w.StopRequestedSeq.Int64,
-		CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt,
+		ResultsAhead: w.ResultsAhead,
+		CreatedAt:    w.CreatedAt, UpdatedAt: w.UpdatedAt,
 	}
 }
 
@@ -453,8 +451,7 @@ type ResultsAheadReceipt struct {
 }
 
 // SetResultsAhead updates a worker's results_ahead bound in any worker state.
-// It sends no message, starts and stops no round, accounts for nothing, and
-// does not clear a recorded stop request.
+// It sends no message, starts and stops no round, and accounts for nothing.
 func (s *Store) SetResultsAhead(ctx context.Context, actor Actor, op Op, workerID string, resultsAhead int64) (ResultsAheadReceipt, error) {
 	if resultsAhead < 0 {
 		return ResultsAheadReceipt{}, ErrInvalidResultsAhead
@@ -473,43 +470,6 @@ func (s *Store) SetResultsAhead(ctx context.Context, actor Actor, op Op, workerI
 		}
 		return ResultsAheadReceipt{WorkerID: w.ID, Name: w.Name, ResultsAhead: resultsAhead}, nil
 	})
-}
-
-// RequestStop records a stop request on the worker's row and returns the job
-// ID of its unsettled round as read in the same transaction, or empty when
-// the worker currently has no unsettled round.
-func (s *Store) RequestStop(ctx context.Context, actor Actor, workerID string) (string, error) {
-	if err := actor.check(); err != nil {
-		return "", err
-	}
-	tx, err := s.handle.BeginTx(ctx, nil)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = tx.Rollback() }()
-	q := s.q.WithTx(tx)
-	w, err := coordinatorWorker(ctx, q, actor, workerID)
-	if err != nil {
-		return "", err
-	}
-	now := s.stamp()
-	if _, err := q.RecordWorkerStopRequested(ctx, db.RecordWorkerStopRequestedParams{
-		RequestedAt: now,
-		ID:          w.ID,
-	}); err != nil {
-		return "", err
-	}
-	var jobID string
-	round, err := q.GetUnsettledWorkerRound(ctx, w.ID)
-	if err == nil {
-		jobID = round.JobID
-	} else if !db.IsNoRows(err) {
-		return "", err
-	}
-	if err := tx.Commit(); err != nil {
-		return "", err
-	}
-	return jobID, nil
 }
 
 // OpenLaneRoots lists the current lane of every open worker, for the host

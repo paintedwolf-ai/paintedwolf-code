@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -35,7 +36,14 @@ func recoverExpiredWorkerJobs(ctx context.Context, queue WorkerQueue, ids []stri
 	var errs []error
 	for _, id := range ids {
 		task, ok := queue.Get(id)
-		if !ok || task.Status != api.WorkerStatusRunning || isJobCancellationRequested(ctx, queue, id) || task.LeaseExpiresAt == nil || task.LeaseExpiresAt.After(time.Now()) {
+		if !ok || task.Status != api.WorkerStatusRunning || task.LeaseExpiresAt == nil || task.LeaseExpiresAt.After(time.Now()) {
+			continue
+		}
+		// A stopped job is settled by its stop, not repeated.
+		if state, err := readJobStopState(ctx, queue, id); err != nil {
+			errs = append(errs, fmt.Errorf("recover worker %s claim: %w", id, err))
+			continue
+		} else if state.stopped {
 			continue
 		}
 		var won bool
@@ -115,28 +123,39 @@ func queueHasActiveExecution(queue WorkerQueue, jobID string) bool {
 	return fn != nil && fn(jobID)
 }
 
-func isJobCancellationRequested(ctx context.Context, queue WorkerQueue, jobID string) bool {
-	switch q := queue.(type) {
-	case *SQLQueue:
-		if q == nil || q.store == nil {
-			return false
-		}
-		fenceCtx, cancelFence := cancellationFenceContext(ctx)
-		defer cancelFence()
-		queryCtx, cancel := context.WithTimeout(fenceCtx, sqlQueueGetTimeout)
-		defer cancel()
-		row, err := q.store.queries.GetWorkerJob(queryCtx, jobID)
-		if err != nil {
-			return false
-		}
-		return row.CancelRequestedAt.Valid || row.Status == string(api.WorkerStatusCanceled)
-	default:
+// jobStopState is what the records say about ending a job.
+type jobStopState struct {
+	// fenced means no execution outcome of the job may commit any more.
+	fenced bool
+	// stopped means somebody asked for the job's end. A running worker may still
+	// deliver, but the job never starts or repeats work.
+	stopped bool
+}
+
+func readJobStopState(ctx context.Context, queue WorkerQueue, jobID string) (jobStopState, error) {
+	q, ok := queue.(*SQLQueue)
+	if !ok {
 		if queue == nil {
-			return false
+			return jobStopState{}, nil
 		}
-		cur, ok := queue.Get(jobID)
-		return ok && cur != nil && cur.Status == api.WorkerStatusCanceled
+		task, found, err := queue.ReadTask(ctx, jobID)
+		canceled := found && task.Status == api.WorkerStatusCanceled
+		return jobStopState{fenced: canceled, stopped: canceled}, err
 	}
+	fenceCtx, cancelFence := cancellationFenceContext(ctx)
+	defer cancelFence()
+	row, err := q.store.queries.GetWorkerJob(fenceCtx, jobID)
+	if db.IsNoRows(err) {
+		return jobStopState{}, nil
+	}
+	if err != nil {
+		return jobStopState{}, err
+	}
+	if row.CancelRequestedAt.Valid || row.Status == string(api.WorkerStatusCanceled) {
+		return jobStopState{fenced: true, stopped: true}, nil
+	}
+	stop, err := workerrecords.ReadJobStop(fenceCtx, q.store.queries, jobID)
+	return jobStopState{stopped: stop != nil}, err
 }
 
 func (q *SQLQueue) RenewClaim(ctx context.Context, jobID, claimToken string) (bool, error) {

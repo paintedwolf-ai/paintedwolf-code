@@ -47,7 +47,7 @@ var queueStatusTransitions = map[string]queueStatusTransition{
 		return q.Fail(ctx, task, errors.New("fail error"))
 	},
 	"RequestCancellation": func(ctx context.Context, q worker.WorkerQueue, jobID string, _ *api.WorkerTask) (bool, error) {
-		return q.RequestCancellation(ctx, jobID)
+		return q.RequestCancellation(ctx, jobID, askedByPerson())
 	},
 	"RequestClaimCancellation": func(ctx context.Context, q worker.WorkerQueue, _ string, task *api.WorkerTask) (bool, error) {
 		return q.RequestClaimCancellation(ctx, task)

@@ -187,9 +187,20 @@ func TestDecideSettlementRecordsRefusals(t *testing.T) {
 	})
 }
 
-// A round ended by a stop is followed only by instructions sent after the stop.
+// A stopped round is followed only by instructions sent after the stop, however
+// it ended.
 func TestDecideSettlementStoppedRound(t *testing.T) {
 	checkSettlementRows(t, []settlementRow{
+		{
+			name:  "delivered_after_stop_with_post_stop_instruction_admits_instruction",
+			facts: workerstate.SettlementFacts{StopRequested: true, Provenance: api.WorkerResultProvenanceCompleteLeg, LegStatus: "partial", PostStopInstructions: 1},
+			want:  admitInst,
+		},
+		{
+			name:  "failed_after_stop_with_post_stop_instruction_admits_instruction",
+			facts: workerstate.SettlementFacts{JobFailed: true, StopRequested: true, PostStopInstructions: 1},
+			want:  admitInst,
+		},
 		{
 			name:  "canceled_by_stop_with_post_stop_instruction_admits_instruction",
 			facts: workerstate.SettlementFacts{JobCanceled: true, StopRequested: true, Provenance: api.WorkerResultProvenanceStopped, PostStopInstructions: 1},

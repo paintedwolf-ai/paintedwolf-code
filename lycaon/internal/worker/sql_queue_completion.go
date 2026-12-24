@@ -134,8 +134,9 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 		return false, err
 	}
 	var won bool
+	var next settlementOutcome
 	err = q.Branches.retryOnFullDisk(func() (err error) {
-		won, err = q.store.FailJob(ctx, claimed, msg, failure, reported, kept.checkpointID, criteriaJSON)
+		won, next, err = q.store.FailJob(ctx, claimed, msg, failure, reported, kept.checkpointID, criteriaJSON)
 		return err
 	})
 	if err != nil {
@@ -148,6 +149,9 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
 	q.changes.byID(ctx, claimed.ID)
+	if next.nextJobID != "" {
+		q.changes.byID(ctx, next.nextJobID)
+	}
 	notifyRoundSettled(ctx, q, task)
 	q.outcomes.raise()
 	return true, nil

@@ -311,7 +311,7 @@ func fillWorkers(t *testing.T, d *Deps) {
 		d.Branches = queue.Branches
 	}
 	if d.WorkerCancel == nil {
-		d.WorkerCancel = &worker.CancelService{Queue: d.Workers, Events: d.Sessions.Coordinator.Workers, Graceful: d.Sessions.Workers.Cancel, Cancellations: d.Sessions.Workers.Cancellations}
+		d.WorkerCancel = &worker.CancelService{Queue: d.Workers, Events: d.Sessions.Coordinator.Workers, Cancellations: d.Sessions.Workers.Cancellations}
 	}
 	if d.Board == nil {
 		d.Board = &board.SnapshotBuilder{Workers: d.Workers}

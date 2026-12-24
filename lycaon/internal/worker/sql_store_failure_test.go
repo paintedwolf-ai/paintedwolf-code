@@ -52,12 +52,12 @@ func TestSQLStoreFailureJSONRoundtrip(t *testing.T) {
 	}
 	stale := *claimed
 	stale.ClaimToken = "stale"
-	won, err := store.FailJob(context.Background(), &stale, "stale failure", failure, nil, "", "")
+	won, _, err := store.FailJob(context.Background(), &stale, "stale failure", failure, nil, "", "")
 	testutil.FailErr(t, "store.FailJob stale", err)
 	if won {
 		t.Fatal("stale claim failed the worker")
 	}
-	won, err = store.FailJob(
+	won, _, err = store.FailJob(
 		context.Background(),
 		claimed,
 		"llm turn timed out: context deadline exceeded",

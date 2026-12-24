@@ -216,7 +216,7 @@ func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
 	}
 	fenceCtx, cancel := cancellationFenceContext(ctx)
 	defer cancel()
-	requested, err := q.RequestCancellation(fenceCtx, jobID)
+	requested, err := q.fence(fenceCtx, jobID, fenceJobTx)
 	if err != nil {
 		return &cancellationFenceError{err: err}
 	}
@@ -243,79 +243,66 @@ func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
 	return nil
 }
 
-// RequestCancellation durably fences claims and execution outcomes before joining runtime.
-// When the job is fenced in this transaction and belongs to a worker round,
-// the stop is recorded on the worker's row in the same transaction so
-// settlement cannot admit a successor round.
-func (q *SQLQueue) RequestCancellation(ctx context.Context, jobID string) (bool, error) {
+// RequestCancellation records a stop and fences claims and execution outcomes
+// in one transaction, before anything is joined or interrupted.
+func (q *SQLQueue) RequestCancellation(ctx context.Context, jobID string, stop workerrecords.Stop) (bool, error) {
+	return q.fence(ctx, jobID, func(ctx context.Context, queries *db.Queries, jobID, at string) (bool, error) {
+		return workerrecords.RecordStopTx(ctx, queries, jobID, stop, at)
+	})
+}
+
+func (q *SQLQueue) fence(ctx context.Context, jobID string, record func(ctx context.Context, queries *db.Queries, jobID, at string) (bool, error)) (bool, error) {
 	var won bool
 	err := q.Branches.retryOnFullDisk(func() error {
-		return q.store.inTx(ctx, func(queries *db.Queries, _ *sql.Tx) error {
-			now := timelayout.Format(time.Now().UTC())
-			n, err := queries.RequestWorkerCancellation(ctx, db.RequestWorkerCancellationParams{
-				ID: jobID, RequestedAt: db.NullString(now),
-			})
-			if err != nil {
-				return err
-			}
-			won = n == 1
-			if !won {
-				return nil
-			}
-			round, rErr := queries.GetWorkerRoundByJob(ctx, jobID)
-			if db.IsNoRows(rErr) {
-				return nil
-			}
-			if rErr != nil {
-				return rErr
-			}
-			_, err = queries.SetWorkerStopRequested(ctx, db.SetWorkerStopRequestedParams{
-				RequestedAt: now,
-				ID:          round.WorkerID,
-			})
+		return q.store.inTx(ctx, func(queries *db.Queries, _ *sql.Tx) (err error) {
+			won, err = record(ctx, queries, jobID, timelayout.Format(time.Now().UTC()))
 			return err
 		})
 	})
 	return won, err
 }
 
-// requestWorkerStopByJob handles a cancellation that raced with settlement of
-// jobID: if jobID settled and admitted a next round, it records stop_requested_at
-// on the worker row, fences the worker's current unsettled round in the same
-// transaction, and returns that unsettled round's job ID. If jobID did not
-// admit a next round, raced is false and the worker row is untouched.
-func requestWorkerStopByJob(ctx context.Context, q *SQLQueue, jobID string) (unsettledJobID string, raced bool, err error) {
+// fenceJobTx fences a job for the stop already recorded for it. Without one the
+// host itself ends the job.
+func fenceJobTx(ctx context.Context, queries *db.Queries, jobID, at string) (bool, error) {
+	stop, err := workerrecords.ReadJobStop(ctx, queries, jobID)
+	if err != nil {
+		return false, err
+	}
+	if stop == nil {
+		return workerrecords.RecordStopTx(ctx, queries, jobID, workerrecords.NewStop(workerrecords.StopByHost, ""), at)
+	}
+	n, err := queries.RequestWorkerCancellation(ctx, db.RequestWorkerCancellationParams{ID: jobID, RequestedAt: db.NullString(at)})
+	return n == 1, err
+}
+
+// requestWorkerStopByJob handles a stop that raced with the settlement of
+// jobID. If jobID admitted a next round, the stop is recorded for the worker's
+// unsettled round, whose job ID it returns. Otherwise raced is false and
+// nothing is recorded.
+func requestWorkerStopByJob(ctx context.Context, q *SQLQueue, jobID string, stop workerrecords.Stop) (unsettledJobID string, raced bool, err error) {
 	err = q.Branches.retryOnFullDisk(func() error {
 		return q.store.inTx(ctx, func(queries *db.Queries, _ *sql.Tx) error {
-			round, rErr := queries.GetWorkerRoundByJob(ctx, jobID)
-			if db.IsNoRows(rErr) {
+			round, err := queries.GetWorkerRoundByJob(ctx, jobID)
+			if db.IsNoRows(err) {
 				return nil
 			}
-			if rErr != nil {
-				return rErr
+			if err != nil {
+				return err
 			}
 			if !round.NextRound.Valid {
 				return nil
 			}
 			raced = true
-			now := timelayout.Format(time.Now().UTC())
-			if _, err := queries.SetWorkerStopRequested(ctx, db.SetWorkerStopRequestedParams{
-				RequestedAt: now,
-				ID:          round.WorkerID,
-			}); err != nil {
-				return err
-			}
-			unsettled, uErr := queries.GetUnsettledWorkerRound(ctx, round.WorkerID)
-			if db.IsNoRows(uErr) {
+			unsettled, err := queries.GetUnsettledWorkerRound(ctx, round.WorkerID)
+			if db.IsNoRows(err) {
 				return nil
 			}
-			if uErr != nil {
-				return uErr
+			if err != nil {
+				return err
 			}
 			unsettledJobID = unsettled.JobID
-			_, err := queries.RequestWorkerCancellation(ctx, db.RequestWorkerCancellationParams{
-				ID: unsettled.JobID, RequestedAt: db.NullString(now),
-			})
+			_, err = workerrecords.RecordStopTx(ctx, queries, unsettled.JobID, stop, timelayout.Format(time.Now().UTC()))
 			return err
 		})
 	})
@@ -340,10 +327,7 @@ func (q *SQLQueue) RequestClaimCancellation(ctx context.Context, claimed *api.Wo
 			if api.WorkerStatus(job.Status) != api.WorkerStatusRunning || db.StringFromNull(job.ClaimToken) != claimed.ClaimToken || job.CancelRequestedAt.Valid {
 				return nil
 			}
-			n, err := queries.RequestWorkerCancellation(ctx, db.RequestWorkerCancellationParams{
-				ID: claimed.ID, RequestedAt: db.NullString(timelayout.Format(time.Now().UTC())),
-			})
-			won = n == 1
+			won, err = fenceJobTx(ctx, queries, claimed.ID, timelayout.Format(time.Now().UTC()))
 			return err
 		})
 	})
@@ -377,7 +361,15 @@ func finishCanceledTransition(ctx context.Context, q *SQLQueue, jobID string, re
 	deps := q.cancelReports
 	q.mu.Unlock()
 	if result == nil {
-		stopped := hostCancellationResult(ctx, *task, "", deps)
+		stop, err := workerrecords.ReadJobStop(ctx, q.store.queries, jobID)
+		if err != nil {
+			return false, err
+		}
+		reason := ""
+		if stop != nil {
+			reason = stop.Reason
+		}
+		stopped := hostCancellationResult(ctx, *task, reason, deps)
 		result = &stopped
 	} else if result.ChangeReport == nil {
 		report := BuildChangeReport(ctx, *task, deps)

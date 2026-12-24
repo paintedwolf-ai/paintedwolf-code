@@ -203,9 +203,6 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 		return RoundReceipt{}, ErrInvalidRound
 	}
 	now := s.stamp()
-	if _, err := q.ClearWorkerStopRequested(ctx, db.ClearWorkerStopRequestedParams{UpdatedAt: now, ID: w.ID}); err != nil {
-		return RoundReceipt{}, err
-	}
 	charterJSON, err := applyRoundProfileChange(ctx, q, w, spec, now)
 	if err != nil {
 		return RoundReceipt{}, err

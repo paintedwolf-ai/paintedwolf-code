@@ -21,7 +21,7 @@ func TestCancellationRecoveryContinuesPastCleanupFailure(t *testing.T) {
 	for range 2 {
 		id := enqueueCancellationWorker(t, q)
 		claimCancellationWorker(t, q)
-		_, err := q.RequestCancellation(t.Context(), id)
+		_, err := q.RequestCancellation(t.Context(), id, askedByPerson())
 		testutil.FailErr(t, "request cancellation", err)
 		expireCancellationClaim(t, q, id)
 	}

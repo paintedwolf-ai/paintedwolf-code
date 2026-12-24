@@ -18,11 +18,11 @@ type SettlementFacts struct {
 	// OutstandingInstructions is the count of unshown coordinator instructions.
 	OutstandingInstructions int
 	// PostStopInstructions is the count of unshown coordinator instructions
-	// sent after the stop was requested (seq > stop_requested_seq).
+	// sent after the job's last stop was requested.
 	PostStopInstructions int
 	// WorkerClosed is true when the worker is closed.
 	WorkerClosed bool
-	// StopRequested is true when a stop was requested on the worker.
+	// StopRequested is true when a stop was requested for the job.
 	StopRequested bool
 	// ChangedFiles is true when the round produced workspace changes to seal.
 	ChangedFiles bool
@@ -47,29 +47,21 @@ type SettlementDecision struct {
 }
 
 // DecideSettlement is the single decision table for what follows a settled
-// worker round. Only a non-canceled, non-failed job with an accepted
-// complete_leg report counts as delivered; cancellation wins over any report,
-// except that a round canceled by a stop with one or more outstanding
-// instructions sent after the stop starts a new round with started_by = instruction.
+// worker round. A stop decides first, however the round ended: only an
+// instruction sent after it starts another round. Without a stop, only a job
+// that was neither canceled nor failed, with an accepted complete_leg report,
+// counts as delivered.
 func DecideSettlement(f SettlementFacts) SettlementDecision {
-	if f.JobFailed {
-		return SettlementDecision{}
-	}
 	var startedBy api.WorkerRoundStartedBy
-	hasCoordinatorAct := f.OutstandingInstructions > 0
 	switch {
-	case f.JobCanceled:
-		if !f.StopRequested || f.PostStopInstructions == 0 {
+	case f.StopRequested:
+		if f.PostStopInstructions == 0 {
 			return SettlementDecision{}
 		}
 		startedBy = api.WorkerRoundStartedByInstruction
-		hasCoordinatorAct = true
-	case f.StopRequested:
+	case f.JobCanceled, f.JobFailed, f.Provenance != api.WorkerResultProvenanceCompleteLeg:
 		return SettlementDecision{}
 	default:
-		if f.Provenance != api.WorkerResultProvenanceCompleteLeg {
-			return SettlementDecision{}
-		}
 		switch f.LegStatus {
 		case "partial":
 			startedBy = api.WorkerRoundStartedByContinuation
@@ -81,6 +73,7 @@ func DecideSettlement(f SettlementFacts) SettlementDecision {
 			return SettlementDecision{}
 		}
 	}
+	hasCoordinatorAct := f.OutstandingInstructions > 0 || f.PostStopInstructions > 0
 	if startedBy == "" || f.WorkerClosed {
 		return SettlementDecision{}
 	}

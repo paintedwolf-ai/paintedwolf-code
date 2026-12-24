@@ -18,7 +18,6 @@ type WorkerRoundFact struct {
 	WorkerRecordID    string
 	WorkerHandle      string
 	WorkerClosed      bool
-	StopRequested     bool
 	JobID             string
 	Round             int
 	Settled           bool

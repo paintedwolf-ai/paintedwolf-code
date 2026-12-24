@@ -128,7 +128,7 @@ func TestAWorkerStoppedAtALimitKeepsItsChanges(t *testing.T) {
 // stopAcrossRestart requests a stop that only the next engine gets to finish.
 func stopAcrossRestart(t *testing.T, f *engineFixture, task *api.WorkerTask) {
 	t.Helper()
-	requested, err := f.engine.Queue.RequestCancellation(t.Context(), task.ID)
+	requested, err := f.engine.Queue.RequestCancellation(t.Context(), task.ID, workerrecords.NewStop(workerrecords.StopByPerson, ""))
 	if err != nil || !requested {
 		t.Fatalf("request stop: %t %v", requested, err)
 	}

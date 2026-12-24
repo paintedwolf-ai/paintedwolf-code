@@ -37,7 +37,6 @@ func QuerySessionWorkerRoundRows(ctx context.Context, sqlDB RoundQuerier, sessio
 		        COALESCE(r.worker_id, ''),
 		        COALESCE(w.name, ''),
 		        COALESCE(w.closed_at, ''),
-		        COALESCE(w.stop_requested_at, ''),
 		        COALESCE(r.ordinal, 0),
 		        COALESCE(r.settled_at, ''),
 		        COALESCE(r.checkpoint_id, ''),
@@ -63,14 +62,14 @@ func QuerySessionWorkerRoundRows(ctx context.Context, sqlDB RoundQuerier, sessio
 		var (
 			id, child, status, mergeStatus, resultJSON string
 			workerRecordID, workerName                 string
-			closedAt, stopRequestedAt                  string
+			closedAt                                   string
 			ordinal, nextRound                         int
 			settledAt, checkpointID, nextRefused       string
 			resultID, accountedAt, changeState         string
 		)
 		if err := rows.Scan(
 			&id, &child, &status, &mergeStatus, &resultJSON,
-			&workerRecordID, &workerName, &closedAt, &stopRequestedAt,
+			&workerRecordID, &workerName, &closedAt,
 			&ordinal, &settledAt, &checkpointID, &nextRound, &nextRefused,
 			&resultID, &accountedAt, &changeState,
 		); err != nil {
@@ -90,7 +89,6 @@ func QuerySessionWorkerRoundRows(ctx context.Context, sqlDB RoundQuerier, sessio
 				WorkerRecordID:    strings.TrimSpace(workerRecordID),
 				WorkerHandle:      strings.TrimSpace(workerName),
 				WorkerClosed:      strings.TrimSpace(closedAt) != "",
-				StopRequested:     strings.TrimSpace(stopRequestedAt) != "",
 				JobID:             strings.TrimSpace(id),
 				Round:             ordinal,
 				Settled:           strings.TrimSpace(settledAt) != "",

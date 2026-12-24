@@ -321,7 +321,6 @@ func (r Reader) roundFact(w workerrecords.Worker, dispositions map[string]worker
 		WorkerRecordID: w.ID,
 		WorkerHandle:   w.Name,
 		WorkerClosed:   w.ClosedAt != "",
-		StopRequested:  w.StopRequestedAt != "",
 		JobID:          round.JobID,
 		Round:          int(round.Ordinal),
 		Settled:        round.SettledAt != "",
