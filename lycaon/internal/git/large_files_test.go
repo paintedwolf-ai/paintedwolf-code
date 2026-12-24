@@ -3,6 +3,7 @@ package git
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -176,4 +177,58 @@ func TestLargeFilesArriveBeforeAnythingChanges(t *testing.T) {
 			run(t, s)
 		})
 	}
+}
+
+// An agent's operation leaves large files as pointers, so one that would write
+// such a file is refused before it changes anything.
+func TestAgentOperationsNeverWriteLargeFiles(t *testing.T) {
+	t.Parallel()
+	for _, change := range repositoryChanges {
+		if change.kind == "" {
+			continue
+		}
+		t.Run(change.name, func(t *testing.T) {
+			t.Parallel()
+			run := func(large bool) (wrote, same bool, err error) {
+				s := newChangeScene(t)
+				if change.prepare != nil {
+					change.prepare(t, s)
+				}
+				if large {
+					testutil.FailErr(t, "create attributes folder", os.MkdirAll(filepath.Join(s.repo, ".git", "info"), 0o755))
+					testutil.FailErr(t, "mark every file", os.WriteFile(filepath.Join(s.repo, ".git", "info", "attributes"), []byte("* filter=lfs\n"), 0o644))
+				}
+				state, before := s.state(t), s.committedFilesOnDisk(t)
+				err = change.run(t.Context(), s)
+				return !maps.Equal(before, s.committedFilesOnDisk(t)), s.state(t) == state, err
+			}
+			writes, _, err := run(false)
+			testutil.FailErr(t, "run without large files", err)
+			wrote, same, err := run(true)
+			var refused *OperationError
+			lfs := errors.As(err, &refused) && refused.Reason == "lfs_change_unsupported"
+			if err != nil && !lfs {
+				t.Fatalf("with large files: %v", err)
+			}
+			if lfs && !same || wrote || writes && !lfs {
+				t.Fatalf("writes files %v: refused %v, wrote %v, unchanged %v", writes, lfs, wrote, same)
+			}
+		})
+	}
+}
+
+// committedFilesOnDisk reads the files that any branch knows; an operation may
+// remove other files without reading their content.
+func (s changeScene) committedFilesOnDisk(t *testing.T) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	for _, path := range []string{"shared.txt", "kept.txt", "feature.txt"} {
+		content, err := os.ReadFile(filepath.Join(s.repo, path))
+		if err == nil {
+			files[path] = string(content)
+		} else if !os.IsNotExist(err) {
+			testutil.FailErr(t, "read "+path, err)
+		}
+	}
+	return files
 }
