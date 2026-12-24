@@ -12,7 +12,7 @@ GO_TERMINAL_ACTIONS = (*GO_EXECUTED_ACTIONS, "skip")
 
 
 def package_results(raw, process_code, digest_code):
-    packages, tests, paused = {}, {}, set()
+    packages, seen, paused, elapsed = {}, set(), set(), {}
     for line in raw.splitlines():
         try:
             event = json.loads(line)
@@ -26,11 +26,26 @@ def package_results(raw, process_code, digest_code):
         if not test:
             if action in GO_TERMINAL_ACTIONS:
                 packages[package] = action
-        elif action == "pause":
+            continue
+        seen.add((package, test))
+        if action == "pause":
             paused.add((package, test))
-        # Go counts a subtest in its parent's time unless it paused to run beside others.
-        elif action in GO_TERMINAL_ACTIONS and ("/" not in test or (package, test) in paused):
-            tests[package] = tests.get(package, 0) + event.get("Elapsed", 0)
+        elif action in GO_TERMINAL_ACTIONS:
+            elapsed[package, test] = elapsed.get((package, test), 0) + event.get("Elapsed", 0)
+
+    def outside_other_tests(package, test):
+        """A test's clock runs while it waits for a subtest, unless that subtest paused to run beside others."""
+        parent = test
+        while "/" in parent:
+            parent = parent.rpartition("/")[0]
+            if (package, parent) in seen:
+                return (package, test) in paused and outside_other_tests(package, parent)
+        return True
+
+    tests = {}
+    for (package, test), seconds in elapsed.items():
+        if outside_other_tests(package, test):
+            tests[package] = tests.get(package, 0) + seconds
     # Only normal test exits establish package outcomes.
     valid = bool(packages) and process_code in {0, 1} and digest_code in {0, 1}
     if process_code != 0 or digest_code != 0:

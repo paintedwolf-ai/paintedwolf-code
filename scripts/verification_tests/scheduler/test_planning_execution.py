@@ -514,14 +514,17 @@ class PlanningTests(unittest.TestCase):
         def passed(test, seconds):
             return {"Package": "a", "Test": test, "Action": "pass", "Elapsed": seconds}
         raw = "\n".join(json.dumps(event) for event in [
-            # The serial subtest ran inside its parent's own five seconds; the paused ones ran after them.
+            # TestA's own five seconds hold its serial subtest and all below that. The paused ones ran after them.
+            {"Package": "a", "Test": "TestA/serial/beside", "Action": "pause"}, passed("TestA/serial/beside", 2),
             {"Package": "a", "Test": "TestA/beside", "Action": "pause"}, passed("TestA/serial", 3),
             {"Package": "a", "Test": "TestA/beside/inner", "Action": "pause"},
             passed("TestA/beside/inner", 7), passed("TestA/beside", 11), passed("TestA", 5),
             {"Package": "a", "Test": "TestB", "Action": "pause"}, passed("TestB", 13),
+            # A subtest's own name can hold slashes.
+            {"Package": "a", "Test": "TestB/one/two", "Action": "pause"}, passed("TestB/one/two", 17),
             {"Package": "a", "Test": "TestC", "Action": "skip", "Elapsed": 2},
             {"Package": "a", "Action": "pass", "Elapsed": 20}, {"Package": "b", "Action": "pass", "Elapsed": 1}])
-        self.assertEqual(package_results(raw, 0, 0)["test_seconds"], {"a": 38})
+        self.assertEqual(package_results(raw, 0, 0)["test_seconds"], {"a": 55})
 
     def test_a_large_follower_does_not_expand_a_small_oldest_request_without_bound(self):
         stage = planning.expand(["test:digest"])[0]

@@ -251,13 +251,6 @@ class SelectionShardTests(unittest.TestCase):
         # An unmeasured package counts as the median measured one.
         self.assertEqual(len(hosted_schedule.selection_shards(self.LANE, ["./internal/new"] * 1 + packages, timings, 12)), 3)
 
-    def test_every_lane_is_cut_by_packages_measured_the_way_it_runs_them(self):
-        for profile in ("fast", "integration", "nightly"):
-            for row in ci.matrix(profile)["include"]:
-                with self.subTest(profile=profile, lane=row["lane"], shard=row["shard"]):
-                    race = "test:race" in ci.lanes()[row["lane"]]["targets"]
-                    self.assertEqual(row["package_timings"], "race_packages" if race else "packages")
-
     def test_shards_never_exceed_the_profile_capacity_or_the_package_count(self):
         many = [f"./internal/p{index:03d}" for index in range(200)]
         self.assertEqual(len(hosted_schedule.selection_shards(self.LANE, many, None, 12)), 12)
