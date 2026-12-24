@@ -151,7 +151,7 @@ func rowRefusal(r recordrelations.WriteRequest, err error) error {
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		return &recordrelations.RequestRefusedError{Relation: r.Relation, Position: r.Position, Code: reject.Code, Data: reject.Data}
 	}
-	reason := ""
+	var reason string
 	switch {
 	case errors.Is(err, workerrecords.ErrWorkerNotFound):
 		reason = "worker_not_found"

@@ -89,11 +89,17 @@ func selectDatabaseOperationMode(ctx context.Context, boundary *sandbox.Boundary
 		return "", false
 	}
 	mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-	recordsScoped := false
-	if reach, ok := boundary.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), recordrelations.Topology{}); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
-		recordsScoped = true
+	return commandmode.SelectModeUnder(spec, bound, entry.Records() || onlyReadsRecords(ctx, boundary, tc) || tc.Source.AskMode || tc.Source.ReadOnly || !effects.Allows(mutation))
+}
+
+// onlyReadsRecords reports whether the profile's commands reach the records and
+// nothing else.
+func onlyReadsRecords(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext) bool {
+	if boundary == nil {
+		return false
 	}
-	return commandmode.SelectModeUnder(spec, bound, entry.Records() || recordsScoped || tc.Source.AskMode || tc.Source.ReadOnly || !effects.Allows(mutation))
+	reach, ok := boundary.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), recordrelations.Topology{})
+	return ok && reach.CommandScope == recordrelations.CommandScopeRecords
 }
 
 func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths, copyState *shell.CopyState, records func() *shell.RecordRequests) command.NativeOperation {
@@ -129,12 +135,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 			return command.NativePrepared{}, err
 		}
 		scope := command.DatabaseScopeFor(dispatch, request)
-		recordsScoped := false
-		if tc := paths.ToolContext(); boundary != nil {
-			if reach, ok := boundary.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), recordrelations.Topology{}); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
-				recordsScoped = true
-			}
-		}
+		recordsScoped := onlyReadsRecords(ctx, boundary, paths.ToolContext())
 		mode, known := commandmode.SelectModeUnder(spec, bound, entry.Records() || recordsScoped || !scope.Writable)
 		if !known {
 			return command.NativePrepared{}, workspace.ErrUnavailable

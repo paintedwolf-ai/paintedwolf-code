@@ -100,7 +100,7 @@ func LoadToolProfilesWithCatalog(catalog *extpacks.EffectiveCatalog) ([]ToolProf
 			return nil, fmt.Errorf("%s: %w", at, err)
 		}
 		if len(p.DenyTools) > 0 {
-			deniedOps, err := TranslateReleasedSelectors(p.DenyTools, nil, nil, nil)
+			deniedOps, _, err := TranslateReleasedSelectors(p.DenyTools, nil, nil, nil)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", at, err)
 			}
