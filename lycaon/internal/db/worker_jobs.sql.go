@@ -417,6 +417,10 @@ WHERE worker_results.worker_job_id = ?1
   AND worker_results.status = ?2
   AND worker_attempts.attempt = ?3
   AND worker_attempts.status = ?4
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_result_dispositions
+    WHERE worker_result_dispositions.result_id = worker_results.id
+      AND worker_result_dispositions.change_state = sqlc.arg(rejected_state))
 `
 
 type GetWorkerAttemptResultIDParams struct {
