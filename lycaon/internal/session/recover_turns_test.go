@@ -96,13 +96,19 @@ func readIdleDisposition(ctx context.Context, ch <-chan api.EventEnvelope) (api.
 }
 
 func TestAwaitIdleDispositionHandlesUnrelatedEventsCloseAndCancel(t *testing.T) {
+	marshalEvent := func(v any) json.RawMessage {
+		t.Helper()
+		raw, err := json.Marshal(v)
+		testutil.FailErr(t, "marshal fixture event", err)
+		return raw
+	}
 	ch := make(chan api.EventEnvelope, 3)
-	ch <- api.EventEnvelope{Data: "unrelated-non-session-payload"}
-	ch <- api.EventEnvelope{Data: api.SessionEvent{Status: api.SessionStatusBusy}}
-	ch <- api.EventEnvelope{Data: api.SessionEvent{
+	ch <- api.EventEnvelope{Data: marshalEvent("unrelated-non-session-payload")}
+	ch <- api.EventEnvelope{Data: marshalEvent(api.SessionEvent{Status: api.SessionStatusBusy})}
+	ch <- api.EventEnvelope{Data: marshalEvent(api.SessionEvent{
 		Status:          api.SessionStatusIdle,
 		IdleDisposition: api.SessionIdleDispositionCompleted,
-	}}
+	})}
 	if got := awaitIdleDisposition(t, ch); got != api.SessionIdleDispositionCompleted {
 		t.Fatalf("disposition = %q, want completed", got)
 	}
