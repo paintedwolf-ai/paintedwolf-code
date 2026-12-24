@@ -304,8 +304,11 @@ func (f creationFloors) create(dirfd int, call pathCall) pathResult {
 	}
 	defer p.close()
 	kind := createEntry
-	if call.Op == callMkdir {
+	switch call.Op {
+	case callMkdir:
 		kind = createDirectory
+	case callSymlink:
+		kind = placeEntry
 	}
 	if f.refuses(kind, p.path) {
 		return refusal(refusalCreate, p)
@@ -384,7 +387,7 @@ func (f creationFloors) link(olddir, newdir int, call pathCall) pathResult {
 		return errnoResult(err)
 	}
 	defer p.close()
-	if f.refuses(createEntry, p.path) {
+	if f.refuses(placeEntry, p.path) {
 		return refusal(refusalCreate, p)
 	}
 	return f.writeResult(unix.Linkat(linkDir, linkName, p.fd, p.base, linkFlags), refusalCreate, p)
@@ -420,7 +423,7 @@ func (f creationFloors) rename(olddir, newdir int, call pathCall) pathResult {
 	switch {
 	case f.refuses(renameSource, old.path), exchange && f.refuses(renameSource, target.path):
 		return refusal(refusalUnlink, old)
-	case f.refuses(renameTarget, target.path), exchange && f.refuses(renameTarget, old.path):
+	case f.refuses(placeEntry, target.path), exchange && f.refuses(placeEntry, old.path):
 		return refusal(refusalCreate, target)
 	case (exchange || crosses) && f.dirHoldsNamedFloor(old):
 		if exchange {

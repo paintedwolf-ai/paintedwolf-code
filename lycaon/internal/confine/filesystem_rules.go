@@ -97,6 +97,8 @@ const (
 	opWrite
 	opWriteData
 	opUnlink
+	// opCreate decides what may newly take a name. Writing there is opWrite's.
+	opCreate
 )
 
 func (op fsOperation) sbpl() string {
@@ -109,6 +111,8 @@ func (op fsOperation) sbpl() string {
 		return "file-write-data"
 	case opUnlink:
 		return "file-write-unlink"
+	case opCreate:
+		return fileWriteCreateOperation
 	default:
 		return "file-write*"
 	}
@@ -121,6 +125,9 @@ type fsMatch struct {
 	regex   string
 	except  []string
 	layer   FloorLayer
+	// newFolder leaves an opCreate denial open to a new folder, which leads to
+	// an approved path below it.
+	newFolder bool
 }
 
 // fsRule is one SBPL filesystem block; later blocks override earlier ones.
@@ -172,6 +179,9 @@ func literalMatches(paths []string, layer FloorLayer) []fsMatch {
 // denyDir carries the directory-creation modifier for file-write-create twins.
 func (r FilesystemRules) render(b *strings.Builder, deny, denyDir string) {
 	for _, rule := range r.rules {
+		if rule.op == opCreate {
+			continue
+		}
 		effect, modifier := "allow", ""
 		if !rule.allow {
 			effect, modifier = "deny", deny
@@ -189,6 +199,8 @@ func (r FilesystemRules) render(b *strings.Builder, deny, denyDir string) {
 		}
 		b.WriteString(")\n")
 	}
+	// These follow the directory rules below, whose allows would reopen them.
+	defer r.renderCreations(b, deny, denyDir)
 	if denyDir == "" {
 		return
 	}
@@ -274,6 +286,28 @@ func (r FilesystemRules) render(b *strings.Builder, deny, denyDir string) {
 			b.WriteString("  " + modifier + "\n")
 		}
 		b.WriteString(")\n")
+	}
+}
+
+// renderCreations writes the denials of what may take a name. Seatbelt does not
+// tell a new folder from one that is moved, exchanged or cloned to the name, so
+// a name refuses both or neither.
+func (r FilesystemRules) renderCreations(b *strings.Builder, deny, denyDir string) {
+	write := func(m fsMatch, kind, modifier string) {
+		b.WriteString("(deny " + opCreate.sbpl() + "\n  (require-all\n    " + kind + "\n")
+		m.render(b, "    ")
+		b.WriteString("  )\n  " + strings.TrimSpace(modifier) + "\n)\n")
+	}
+	for _, rule := range r.rules {
+		if rule.op != opCreate {
+			continue
+		}
+		for _, m := range rule.matches {
+			write(m, "(require-not (vnode-type DIRECTORY))", deny)
+			if !m.newFolder {
+				write(m, "(vnode-type DIRECTORY)", denyDir)
+			}
+		}
 	}
 }
 

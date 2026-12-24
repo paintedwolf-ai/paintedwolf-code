@@ -39,11 +39,11 @@ func TestCreationFloorsHoldProtectedLocationsByName(t *testing.T) {
 		{renameSource, "/p/.paintedwolf", false},
 		{renameSource, "/p/.paintedwolf/mcp.yaml", true},
 		{renameSource, "/p/doc/AGENTS.md", true},
-		{renameTarget, "/p/.paintedwolf", true},
-		{renameTarget, "/p/.agents", true},
-		{renameTarget, "/p", true},
-		{renameTarget, "/p/src2", false},
-		{renameTarget, "/p/x/AGENTS.md", true},
+		{placeEntry, "/p/.paintedwolf", true},
+		{placeEntry, "/p/.agents", true},
+		{placeEntry, "/p", true},
+		{placeEntry, "/p/src2", false},
+		{placeEntry, "/p/x/AGENTS.md", true},
 	} {
 		if got := f.refuses(tc.kind, tc.path); got != tc.want {
 			t.Errorf("refuses(%d, %q) = %v, want %v", tc.kind, tc.path, got, tc.want)
