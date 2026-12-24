@@ -9,6 +9,7 @@ const (
 	NoticeCodeHostFault                    NoticeCode = "host_fault"
 	NoticeCodeModelRefused                 NoticeCode = "model_refused"
 	NoticeCodeProjectMutationInProgress    NoticeCode = "project_mutation_in_progress"
+	NoticeCodeProjectSettingsUnreadable    NoticeCode = "project_settings_unreadable"
 	NoticeCodePromptFailed                 NoticeCode = "prompt_failed"
 	NoticeCodePromptFileLimit              NoticeCode = "prompt_file_limit"
 	NoticeCodeProviderContextTooSmall      NoticeCode = "provider_context_too_small"

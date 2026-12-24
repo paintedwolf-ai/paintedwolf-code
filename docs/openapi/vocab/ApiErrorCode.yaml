@@ -607,6 +607,11 @@ values:
       the project's .paintedwolf/limits.yaml, verify.yaml, or review.yaml has
       content the host did not apply; saving would replace it, so the file must
       be fixed first
+  - id: project_settings_unreadable
+    status: 503
+    comment: >-
+      the project's record could not be read, so whether its rules, limits and
+      postures apply is unknown; nothing ran without them
   - id: project_limits_device_only
     status: 400
     comment: >-

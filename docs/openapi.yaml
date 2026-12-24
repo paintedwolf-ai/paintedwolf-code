@@ -31589,6 +31589,7 @@ components:
         - overlay_format_unsupported
         - overlay_format_invalid
         - project_settings_need_repair
+        - project_settings_unreadable
         - project_limits_device_only
         - project_spend_looser
         - project_spend_ceiling_required
@@ -32452,6 +32453,7 @@ components:
         - host_fault
         - model_refused
         - project_mutation_in_progress
+        - project_settings_unreadable
         - prompt_failed
         - prompt_file_limit
         - provider_context_too_small

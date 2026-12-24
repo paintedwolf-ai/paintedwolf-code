@@ -212,7 +212,10 @@ func (m *Service) Begin(
 		return nil
 	}
 	sessionID := sess.ID
-	rootCount := m.Workspace.RootCount(ctx, sess)
+	rootCount, err := m.Workspace.RootCount(ctx, sess)
+	if err != nil {
+		return nil
+	}
 	surf, cards := m.turnToolSets(ctx, sess, profileID, surfaceID, rootCount)
 	var availability turnload.RankingFailure
 	if !m.Decider().Available() {

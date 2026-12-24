@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -46,9 +47,9 @@ type EngineDeps struct {
 	RejectFormatter  *guidance.ToolRejectFormatter
 	BlockPlane       *toolfeedback.BlockPlane
 	PreInvoke        PreInvokeGuard
-	ProjectRootCount func(context.Context, *api.Session) int
-	ProjectChat      func(context.Context, *api.Session) bool
-	OverlayRootPaths func(context.Context, *api.Session) []string
+	ProjectRootCount func(context.Context, *api.Session) (int, error)
+	ProjectChat      func(context.Context, *api.Session) (bool, error)
+	OverlayRootPaths func(context.Context, *api.Session) ([]string, error)
 	WorkspaceRoots   func(context.Context, *api.Session) ([]projectroot.RootRef, error)
 }
 
@@ -80,13 +81,18 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 		filter.ProjectRootCount = roots
 		filter.Rootless = roots == 0
 	} else if e.deps.ProjectRootCount != nil && sess != nil {
-		filter.ProjectRootCount = e.deps.ProjectRootCount(ctx, sess)
+		count, err := e.deps.ProjectRootCount(ctx, sess)
+		if err != nil {
+			return nil
+		}
+		filter.ProjectRootCount = count
 		filter.Rootless = filter.ProjectRootCount == 0
 	}
 	if profileID != toolcontract.CoordinatorProfileID {
 		filter.OmitStandingDraft = true
 	} else if e.deps.ProjectChat != nil && sess != nil {
-		filter.OmitStandingDraft = !e.deps.ProjectChat(ctx, sess)
+		projectChat, err := e.deps.ProjectChat(ctx, sess)
+		filter.OmitStandingDraft = err != nil || !projectChat
 	} else if sess != nil && strings.TrimSpace(sess.ProjectID) == "" {
 		filter.OmitStandingDraft = true
 	}
@@ -140,12 +146,21 @@ func (e *engine) checkInvocation(ctx context.Context, sess *api.Session, tool st
 	}
 	facts, err := capture()
 	if err != nil {
-		return rules.EvalContext{}, nil, err
+		return unreadProject(rules.EvalContext{}, nil, err)
 	}
 	eval := facts.forTool(sess, tool, args)
 	outcome, err := e.deps.Rules.Evaluate(ctx, eval)
 	if err != nil && errors.Is(err, settingsoverlay.ErrFormatInvalid) && isOverlayRemediationWrite(ctx, e.deps, sess, eval, tool, args) {
 		return eval, outcome, nil
+	}
+	return unreadProject(eval, outcome, err)
+}
+
+// unreadProject refuses the call with its own code when the project's rules,
+// postures or roots could not be read.
+func unreadProject(eval rules.EvalContext, outcome *rules.RuleOutcome, err error) (rules.EvalContext, *rules.RuleOutcome, error) {
+	if errors.Is(err, project.ErrUnread) {
+		return eval, &rules.RuleOutcome{Code: policycode.ProjectSettingsUnreadable, Message: project.ErrUnread.Error()}, nil
 	}
 	return eval, outcome, err
 }

@@ -53,12 +53,18 @@ func TestSourceContentPolicyUsesProjectRootAndOutsideAddresses(t *testing.T) {
 		{"attached credential", proj.Roots[0].ID, protectedFile, true},
 		{"outside credential", outsideRoot.ID, outsideFile, true},
 		{"outside ordinary file", outsideRoot.ID, outsideOrdinary, false},
-		{"unknown root", "unknown", outsideFile, false},
+		{"ordinary file below a root that is gone", "unknown", "notes.txt", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := withheld(t.Context(), proj.ID, tc.rootID, tc.path); got != tc.want {
 				t.Fatalf("content withheld = %t, want %t", got, tc.want)
 			}
 		})
+	}
+	testutil.FailErr(t, "close store", database.Close())
+	for _, rootID := range []string{proj.Roots[0].ID, outsideRoot.ID} {
+		if !withheld(t.Context(), proj.ID, rootID, protectedFile) {
+			t.Fatalf("root %s could not be read, and its contents would be kept", rootID)
+		}
 	}
 }

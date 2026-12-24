@@ -119,7 +119,9 @@ func TestPromptCacheBreakpointPlacementTable(t *testing.T) {
 			deps: AssemblyDeps{
 				Prompts: pe,
 				Injects: inj,
-				Limits:  func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+				Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+					return settings.DefaultSessionLimits(), nil
+				},
 				CoordinatorFrame: prefixStabilityCoordCtx{ctx: api.CoordinatorRunContext{
 					AllowedAgents: spawn.AmbientAllowedAgents(),
 				}},
@@ -137,7 +139,9 @@ func TestPromptCacheBreakpointPlacementTable(t *testing.T) {
 			deps: AssemblyDeps{
 				Prompts: pe,
 				Injects: inj,
-				Limits:  func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+				Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+					return settings.DefaultSessionLimits(), nil
+				},
 				CoordinatorFrame: prefixStabilityCoordCtx{ctx: api.CoordinatorRunContext{
 					WorkflowID: "implement", CurrentPhase: "work",
 					AllowedAgents: spawn.AmbientAllowedAgents(),
@@ -158,7 +162,9 @@ func TestPromptCacheBreakpointPlacementTable(t *testing.T) {
 				return AssemblyDeps{
 					Prompts: pe,
 					Injects: inj,
-					Limits:  func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+					Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+						return settings.DefaultSessionLimits(), nil
+					},
 					Workers: Workers{Leg: placementWorkerCtx{leg: inject.WorkerLegContext{LegID: "leg-1", Checklist: []string{"step"}}}},
 					Board:   boardEng,
 				}

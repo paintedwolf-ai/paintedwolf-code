@@ -77,7 +77,9 @@ func TestLoopRepairsMixedResponseFailuresWithoutExecutingRejectedCalls(t *testin
 			client := &recoverySequence{failures: tc.failures, completedCall: tc.completedCall}
 			var codes []string
 			loop := NewPromptLoopForTest(PromptLoopDeps{
-				Context: ContextDeps{Tools: reg, Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() }, BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+				Context: ContextDeps{Tools: reg, Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+					return settings.DefaultSessionLimits(), nil
+				}, BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 					return h, nil
 				}},
 				Model: ModelDeps{LLM: client, FitRequest: func(_ context.Context, _ *api.Session, _ []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {

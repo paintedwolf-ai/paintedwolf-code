@@ -138,6 +138,7 @@ components:
         - overlay_format_unsupported
         - overlay_format_invalid
         - project_settings_need_repair
+        - project_settings_unreadable
         - project_limits_device_only
         - project_spend_looser
         - project_spend_ceiling_required

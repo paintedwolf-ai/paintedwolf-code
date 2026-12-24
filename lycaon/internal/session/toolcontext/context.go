@@ -91,7 +91,11 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 		tctx.Host.HostDataDir = project.HostDataDir(m.dataDir, tctx.Identity.ProjectID)
 	}
 	if m != nil {
-		tctx.Host.MaxToolSpillBytes = m.limits.Effective(ctx, sess).MaxToolSpillBytes
+		limits, err := m.limits.Effective(ctx, sess)
+		if err != nil {
+			return tools.ToolContext{}, err
+		}
+		tctx.Host.MaxToolSpillBytes = limits.MaxToolSpillBytes
 		tctx.Host.ModelContextWindow = m.limits.Compaction(ctx, sess).ModelContextWindow
 		tctx.Source.MutationRecorder = m.captures
 		tctx.Source.SourceLedger = m.SourceLedger

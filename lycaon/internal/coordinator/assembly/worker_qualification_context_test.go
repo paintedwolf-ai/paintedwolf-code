@@ -68,7 +68,9 @@ func newContextQualEnv(t *testing.T) *contextQualEnv {
 		Prompts:    pe,
 		Injects:    inj,
 		TurnReader: turnreadertest.Fixture{}.TurnReader,
-		Limits:     func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		Deliveries: assembly.Deliveries{Messages: delivery},
 	})
 	return &contextQualEnv{

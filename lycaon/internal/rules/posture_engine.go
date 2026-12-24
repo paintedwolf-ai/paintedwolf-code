@@ -24,8 +24,9 @@ type PostureRuleEngine struct {
 	RulesByPath map[string]*RulesConfig
 	Registry    *conditions.ConditionRegistry
 	Overlay     *ProjectRulesOverlay
-	// ProjectSettingsApply controls project rules. Nil is closed.
-	ProjectSettingsApply func(ctx context.Context, projectID string) bool
+	// ProjectSettingsApply controls project rules. Nil is closed; an error
+	// refuses the call, because the rules that bind it are unknown.
+	ProjectSettingsApply func(ctx context.Context, projectID string) (bool, error)
 }
 
 // NewPostureRuleEngine wires posture-scoped rule evaluation for Prompt tool gating.
@@ -120,7 +121,14 @@ func (e *PostureRuleEngine) Evaluate(ctx context.Context, eval EvalContext) (*Ru
 	if outcome != nil && !outcome.Allowed {
 		return outcome, nil
 	}
-	if e.Overlay != nil && e.projectSettingsApply(ctx, eval) {
+	if e.Overlay == nil {
+		return outcome, nil
+	}
+	applies, err := e.projectSettingsApply(ctx, eval)
+	if err != nil {
+		return nil, err
+	}
+	if applies {
 		hasOverlay := len(eval.OverlayRootPaths) > 0 || strings.TrimSpace(eval.ProjectDir) != ""
 		if hasOverlay {
 			overlayOutcome, err := e.Overlay.Evaluate(e.Registry, eval)
@@ -148,13 +156,13 @@ func (e *PostureRuleEngine) rulesForPaths(paths []string) ([]RuleEntry, error) {
 	return out, nil
 }
 
-func (e *PostureRuleEngine) projectSettingsApply(ctx context.Context, eval EvalContext) bool {
+func (e *PostureRuleEngine) projectSettingsApply(ctx context.Context, eval EvalContext) (bool, error) {
 	if e == nil || e.ProjectSettingsApply == nil {
-		return false
+		return false, nil
 	}
 	projectID := strings.TrimSpace(eval.ProjectID)
 	if projectID == "" {
-		return false
+		return false, nil
 	}
 	return e.ProjectSettingsApply(ctx, projectID)
 }

@@ -293,9 +293,13 @@ func (s stubPlanCloseout) CheckSessionCloseout(context.Context, string, string) 
 type stubWorkspace struct{ path string }
 
 func (w stubWorkspace) ActivePath(context.Context, *api.Session) (string, error) { return w.path, nil }
-func (w stubWorkspace) SettingsPath(context.Context, *api.Session) string        { return w.path }
-func (w stubWorkspace) RootCount(context.Context, *api.Session) int              { return 1 }
-func (w stubWorkspace) SettingsRoots(context.Context, *api.Session) []string     { return []string{w.path} }
+func (w stubWorkspace) SettingsPath(context.Context, *api.Session) (string, error) {
+	return w.path, nil
+}
+func (w stubWorkspace) RootCount(context.Context, *api.Session) int { return 1 }
+func (w stubWorkspace) SettingsRoots(context.Context, *api.Session) ([]string, error) {
+	return []string{w.path}, nil
+}
 
 func TestPlanCloseoutBlocksUnmetCriteriaAndAssertCompletion(t *testing.T) {
 	testutil.FailErr(t, "install anchors", anchorcatalog.InstallBundled())
