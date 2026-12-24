@@ -289,7 +289,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			Args:                eval.ToolArgs,
 			Files:               append(filesFromArgs(eval.ToolName, eval.ToolArgs, eval.PathArguments, eval.NativeOperation), policyWritePaths(confReq)...),
 			ResolvedFiles:       append(append([]string(nil), eval.ResolvedFiles...), policyWritePaths(confReq)...),
-			NativePathTargets:   append([]hitl.NativePathTarget(nil), eval.NativePathTargets...),
+			NativePathTargets:   slices.Clone(eval.NativePathTargets),
 			ApprovedFileAccess:  append([]pathgrant.Path(nil), eval.ApprovedFileAccess...),
 			CurrentActionReview: eval.CurrentActionReview,
 			ActionID:            eval.ActionID,

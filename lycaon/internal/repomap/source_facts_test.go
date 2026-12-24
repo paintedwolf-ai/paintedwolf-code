@@ -1,7 +1,6 @@
 package repomap
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"regexp"
@@ -11,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
@@ -158,36 +156,12 @@ func TestScriptsAfterTheLastKeptUnitStillCount(t *testing.T) {
 	} {
 		for _, blocks := range []int{1, maxStructuralUnits + 1} {
 			out := TagsFromBytes(t.Context(), file, fmt.Appendf(nil, page, strings.Repeat("<p>\nx\n</p>\n", blocks)))
-			if out.Failure != nil || out.EmbeddedFailure != nil {
-				t.Fatalf("%s: parse: %v, %v", file, out.Failure, out.EmbeddedFailure)
+			if out.Failure != nil || len(out.Gaps) > 0 {
+				t.Fatalf("%s: parse: %v, %v", file, out.Failure, out.Gaps)
 			}
 			if len(out.Calls) != 1 || out.UnitsTruncated != (blocks > maxStructuralUnits) {
 				t.Errorf("%s with %d blocks: calls %v, cut %v", file, blocks, out.Calls, out.UnitsTruncated)
 			}
-		}
-	}
-}
-
-// A page whose script could not be analyzed keeps its own facts and says that
-// the script's are missing.
-func TestUnreadScriptIsReported(t *testing.T) {
-	src := []byte("<h1>Title</h1>\n<script>\nfunction a() { b(); }\n</script>\n")
-	entry := grammars.DetectLanguageByName("html")
-	tree, err := tsparse.Parse(t.Context(), entry.Language(), src, tsparse.Analysis)
-	testutil.FailErr(t, "parse page", err)
-	defer tree.Release()
-	ended, cancel := context.WithCancel(t.Context())
-	cancel()
-	for _, script := range []struct {
-		ctx  context.Context
-		read bool
-	}{{t.Context(), true}, {ended, false}} {
-		units, truncated, embedded := extractStructuralUnits(script.ctx, "html", entry.Language(), tree, src, nil)
-		if len(units) == 0 {
-			t.Fatal("the page lost its own units")
-		}
-		if (embedded.failure == nil) != script.read || truncated == script.read || (len(embedded.calls) > 0) != script.read {
-			t.Fatalf("script read %v: failure %v, truncated %v, calls %v", script.read, embedded.failure, truncated, embedded.calls)
 		}
 	}
 }

@@ -17,6 +17,7 @@ with vulnerable and safe examples for every rule in the
 |------------|------|----------|
 | Security findings | `scan_*` (OpenGrep rules) | Languages with a scan path |
 | Outline, structural search, mutation syntax health | `read(symbol=…)`, `grep(structural: true)`, `write` | Every listed language; see [what an outline names](#what-an-outline-names) |
+| Go to definition | Den editor | Every listed language: [what the name refers to](#what-a-name-refers-to), else the declarations with that name |
 | Name of the function or section around a partial read | Notes on reads | Every listed language; see [what an outline names](#what-an-outline-names) |
 | Syntax highlighting | Den source viewer and diff | Every listed language |
 | Package registry | Egress baseline and package-action review | [Package registries](#package-registries) |
@@ -25,7 +26,8 @@ with vulnerable and safe examples for every rule in the
 
 `Grammar` is the `lang` value for `grep`; `—` means no
 security rules are selected. JSP is also scanned as an embedded format.
-`filekind.LanguageForPath` decides which file gets which grammar.
+`filekind.Detect` decides which file gets which grammar: by its name, else by
+its first line, and for a single file also by its text.
 
 | Language | Grammar | OpenGrep scan path |
 |----------|---------|---------------|
@@ -83,7 +85,7 @@ Rule selection and grammar detection may disagree: the Perl rules also scan
 
 | Language | Why |
 |----------|-----|
-| TSX (`.tsx`) | Its `tsx` grammar is not in the list, so only highlighting applies; plain `.ts` is supported. |
+| TSX (`.tsx`) | Its `tsx` grammar is not in the list. It gets highlighting, outlines, structural search, and call reach with JavaScript and TypeScript, but no mutation syntax verdict, SQL source relations or security rules; plain `.ts` has them all. |
 | Visual Basic | No security policy or editor grammar is selected. |
 
 ## What an outline names
@@ -131,6 +133,48 @@ a supported grammar stay writable without a verdict. Timeouts live in
 [`source-parsing.yaml`](../lycaon/config/packs/painted-wolf/platform/host/source-parsing.yaml).
 An explicit `syntax_override_reason` skips final validation for one invocation
 and records why; prompts and recovery advice never suggest it.
+
+## What counts as a call
+
+Call notes and the call relations of the workspace database share one rule per
+language, and a test compares them over every supported language. A special
+form, quoted data or the head of a definition is not a call. Creating an object
+is a call; the database names its type but never resolves it to a function of
+that name, except in JavaScript, TypeScript and Vue, where classes and functions
+share their names. Two languages differ on purpose: notes show the calls in HTML
+scripts and the database does not, and the database lists PromQL functions while
+notes do not, since PromQL cannot declare one.
+
+## What a name refers to
+
+Go to definition and the workspace database's `calls` bind names with the same
+rules per language: scopes, imports, packages and the types of the receiver. In
+Terraform, Protocol Buffers and the document languages, go to definition follows
+the references that `refs` lists. A test compares both over every language with
+call relations. `calls` can leave a call open where go to definition answers,
+because a write to a module from another file changes what runs, not what the
+name refers to.
+
+## Which files the workspace database reads
+
+A listing takes the files that are neither hidden nor ignored and whose name or
+first line states a supported language, so a script such as `bin/deploy` belongs
+to it. Its history takes the same files.
+
+A query that spells out a path reaches further. It reads a hidden or ignored
+file, and it recognizes a language from the text as an outline does. Spelling
+out a hidden or ignored directory reads the files in it. When a spelled path has
+no supported language, is a symbolic link or may not be read, the answer is
+marked incomplete.
+
+## Scripts inside HTML and Vue files
+
+One reader lists the scripts, styles and Vue event handlers of a file, and
+outlines, call notes and the workspace database all use that list. The database
+has the functions and calls of every Vue script and handler. It has none for
+HTML, whose relations describe the document itself; notes still show the calls
+in an HTML script. A script that is malformed or in an unsupported language is
+reported as a gap and leaves the rest of the file readable.
 
 ## Highlighting
 

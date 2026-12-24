@@ -200,6 +200,9 @@ func analysisResultBytes(key string, result Result) int64 {
 	for _, unit := range result.Units {
 		size += int64(64 + len(unit.Kind) + len(unit.Name))
 	}
+	for _, gap := range result.EmbeddedGaps {
+		size += int64(64 + len(gap.Language))
+	}
 	for _, diagnostic := range result.Errors {
 		size += int64(32 + len(diagnostic.Snippet) + len(diagnostic.Kind))
 	}
@@ -248,6 +251,7 @@ func cloneResult(result Result) Result {
 	cloned.Definitions = append([]repomap.DefinitionSpan(nil), result.Definitions...)
 	cloned.Calls = append([]repomap.CallReference(nil), result.Calls...)
 	cloned.Units = append([]repomap.StructuralUnit(nil), result.Units...)
+	cloned.EmbeddedGaps = append([]repomap.EmbeddedGap(nil), result.EmbeddedGaps...)
 	cloned.Errors = append([]SyntaxDiagnostic(nil), result.Errors...)
 	if result.Parses != nil {
 		parses := *result.Parses

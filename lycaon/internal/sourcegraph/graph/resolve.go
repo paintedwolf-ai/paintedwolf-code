@@ -1,0 +1,530 @@
+package graph
+
+import (
+	"context"
+	"path"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/callform"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+)
+
+func (a *analysis) resolve(ctx context.Context, s *Source) error {
+	if !a.request.bindings() {
+		return nil
+	}
+	a.namespaces()
+	if err := a.prepareOrigins(ctx, s); err != nil {
+		return err
+	}
+	var structures *structuralIndex
+	if a.request["refs"] || a.request["edges"] || a.request["imports"] {
+		structures = indexStructures(a.docs)
+	}
+	for _, d := range a.docs {
+		for i := range d.unit.nodes {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if d.unit.unread(i) {
+				continue
+			}
+			if d.unit.file.Lang == "circom" && d.unit.nodes[i].Kind == "signal_declaration_statement" {
+				d.signal(i)
+			}
+			d.formImport(i)
+			d.loadImport(i)
+			d.slots(i)
+		}
+		a.writes.include(d.modifiedModules())
+		if d.unit.file.Lang == "python" {
+			d.finalizePythonExports()
+		}
+	}
+	for _, d := range a.docs {
+		pass := flowPass{doc: d}
+		if a.request["edges"] && d.unit.file.Lang == "python" && !d.unit.malformed {
+			pass.versionLimits()
+		}
+		if !d.unit.malformed && (a.request["refs"] || a.request["edges"] || d.unit.file.Lang == "proto" && a.request["imports"]) {
+			structures.resolve(d)
+		}
+		for i, n := range d.unit.nodes {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if d.unit.file.Lang == "circom" && n.Kind == "member_expression" && !d.unit.malformed && (a.request["refs"] || a.request["edges"]) {
+				d.wire(i)
+			}
+			if a.request.calls() && d.callSite(i) {
+				d.invoke(i)
+			}
+			if a.request["edges"] && !d.unit.malformed {
+				pass.flow(i)
+			}
+		}
+	}
+	return nil
+}
+
+func (d *document) callSite(i int) bool {
+	if !d.provider.call(d.unit.nodes[i].Kind) || d.unit.callUnread(i) {
+		return false
+	}
+	if _, def := d.definitions[i]; def {
+		return false
+	}
+	return d.unit.formSite(i)
+}
+func (u *unit) target(i int) string {
+	if u.file.Lang == "dart" && u.nodes[i].Kind == "selector" {
+		return u.dartTarget(i)
+	}
+
+	j := u.callee(i)
+	target := strings.TrimPrefix(u.name(j), "new ")
+	if u.nodes[i].Kind == "macrocall_expression" {
+		target = strings.TrimPrefix(target, "@")
+		if _, module := u.macroCallee(i); module > 0 {
+			target = u.name(module) + "." + target
+		}
+	}
+	if obj := u.field(i, "object", "receiver"); obj >= 0 && obj != j {
+		target = u.name(obj) + "." + target
+	}
+	switch u.file.Lang {
+	case "apex", "c_sharp", "cairo", "cpp", "java", "rust":
+		target = withoutArguments(target, '<', '>')
+	case "scala":
+		target = withoutArguments(target, '[', ']')
+	case "solidity":
+		target = withoutArguments(target, '{', '}')
+	}
+	return strings.ReplaceAll(target, "::", ".")
+}
+
+// constructs reports a call that creates an object of a type. JavaScript is
+// left out: its classes and functions share one namespace, so the name of the
+// type binds as any other callee does.
+func (u *unit) constructs(i int) bool {
+	if has("javascript typescript vue", u.file.Lang) {
+		return false
+	}
+	const kinds = "object_creation_expression new_expression instance_expression"
+	if has(kinds, u.nodes[i].Kind) {
+		return true
+	}
+	if u.file.Lang == "groovy" {
+		p := u.nodes[i].Parent
+		return p > 0 && u.nodes[p].Kind == "unary_op" && strings.HasPrefix(u.raw(p), "new ")
+	}
+	j := u.callee(i)
+	for j > 0 && u.nodes[j].Kind == "expression" {
+		j = u.first[j]
+	}
+	return j > 0 && has(kinds, u.nodes[j].Kind)
+}
+
+// withoutArguments drops the bracketed arguments written after a callee's
+// name, as the type arguments of parse::<u64>.
+func withoutArguments(target string, open, closing byte) string {
+	if !strings.HasSuffix(target, string(closing)) {
+		return target
+	}
+	depth := 0
+	for i := len(target) - 1; i >= 0; i-- {
+		switch target[i] {
+		case closing:
+			depth++
+		case open:
+			if depth--; depth == 0 {
+				return strings.TrimSpace(strings.TrimSuffix(target[:i], "::"))
+			}
+		}
+	}
+	return target
+}
+
+// callee is the node naming what a call invokes, or -1. A Dart argument
+// selector follows its callee instead of containing it.
+func (u *unit) callee(i int) int {
+	if u.file.Lang == "dart" && u.nodes[i].Kind == "selector" {
+		return -1
+	}
+	if u.nodes[i].Kind == "macrocall_expression" {
+		j, _ := u.macroCallee(i)
+		return j
+	}
+	j := u.field(i, "function", "name", "command", "callee", "method", "target", "command_name", "constructor", "type", "macro")
+	if j < 0 && u.first[i] > 0 {
+		j = u.first[i]
+	}
+	return j
+}
+
+// lookup binds target within its own file. A target other files decide is left
+// in deferred for bindDeferred.
+func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, relation.UnresolvedCallReason) {
+	if d.unit.file.Lang == "vue" {
+		for p := d.unit.nodes[i].Parent; p > 0; p = d.unit.nodes[p].Parent {
+			if d.unit.nodes[p].Field == "scoped_event" {
+				return nil, relation.ReasonTemplateScope
+			}
+		}
+	}
+	if target == "" || d.unit.invokesReceiver(i) || d.unit.computed(d.unit.callee(i)) {
+		return nil, relation.ReasonDynamicDispatch
+	}
+	target, valid := d.formLookup(i, target)
+	if !valid {
+		return nil, relation.ReasonDynamicReceiver
+	}
+	if d.unit.file.Lang == "commonlisp" && d.unit.lispLocalFunction(i, target) {
+		return nil, relation.ReasonShadowedBinding
+	}
+	runs := d.runs(i)
+	head, suffix, qualified := strings.Cut(target, ".")
+	if d.unit.file.Lang == "move" && qualified {
+		module, method, ok := strings.Cut(suffix, ".")
+		if ok {
+			head += "::" + module
+			suffix = method
+		}
+	}
+	for owner := d.owner[i]; ; owner = d.owner[owner] {
+		if d.unit.file.Lang == "python" {
+			// An enclosing class is not a closure for a method's free names.
+			if owner != d.owner[i] && d.definitions[owner].kind == "class" {
+				continue
+			}
+			if _, wildcard := d.imports[symbol{owner, "*"}]; wildcard {
+				return nil, relation.ReasonWildcardImport
+			}
+		}
+		k := symbol{owner, head}
+		if d.pyWrites[k] || runs == callform.Function && d.shadowed(k, i) {
+			return nil, relation.ReasonShadowedBinding
+		}
+		local := d.symbols[k]
+		if !qualified {
+			local = d.visible(i, runs, local)
+		}
+		if owner == 0 && d.unit.file.Lang == "go" && !qualified && d.packageName != "" {
+			if imp, ok := d.imports[k]; ok {
+				if len(local) > 0 {
+					return nil, relation.ReasonConflictingBinding
+				}
+				return d.lookupImport(imp, i, "", false, deferred)
+			}
+			*deferred = deferredRef{
+				kind: deferGoPackage,
+				lang: "go",
+				dir:  path.Dir(d.unit.file.Path),
+				pkg:  d.packageName,
+				name: head,
+			}
+			return nil, relation.ReasonLexicalBinding
+		}
+		imp, ok := d.imports[k]
+		if ok && len(local) > 0 {
+			return nil, relation.ReasonConflictingBinding
+		}
+		if ok {
+			return d.lookupImport(imp, i, suffix, qualified, deferred)
+		}
+		if len(local) > 0 {
+			if qualified {
+				if len(local) != 1 || local[0].kind != "class" {
+					return nil, relation.ReasonDynamicReceiver
+				}
+				matches := d.visible(i, runs, d.symbols[symbol{local[0].index, suffix}])
+				if len(matches) == 1 && !d.decls[matches[0].index].static {
+					return nil, relation.ReasonDynamicReceiver
+				}
+				return declsFor(d, matches), relation.ReasonStaticMember
+			}
+			return declsFor(d, local), relation.ReasonLexicalBinding
+		}
+		if owner == 0 {
+			break
+		}
+	}
+	if runs != callform.Function {
+		*deferred = deferredRef{kind: deferNamed, runs: runs, lang: d.unit.file.Lang, module: d.module, name: target}
+		if qualified {
+			// Textual scope holds only names written without a path.
+			deferred.module, deferred.name = "", target[strings.LastIndexByte(target, '.')+1:]
+		}
+	}
+	return nil, undeclared(runs)
+}
+
+func declsFor(d *document, list []binding) []decl {
+	out := make([]decl, 0, len(list))
+	for _, b := range list {
+		out = append(out, d.decls[b.index])
+	}
+	return out
+}
+
+func (d *document) lookupImport(imp imported, i int, suffix string, qualified bool, deferred *deferredRef) ([]decl, relation.UnresolvedCallReason) {
+	if imp.invalid {
+		return importedMember(d.analysis.origins, d.analysis.noteLeftOut, d.unit.file.Lang, d.runs(i), nil, certain, "", imp.name)
+	}
+	name := imp.name
+	if qualified {
+		if name != "" && !d.usesModulePaths() {
+			return d.lookupChild(imp, i, suffix, deferred)
+		}
+		name = suffix
+	}
+	if d.usesModulePaths() {
+		return d.lookupPath(imp, d.runs(i), name, qualified, deferred)
+	}
+	*deferred = deferredRef{kind: deferImport, runs: d.runs(i), lang: d.unit.file.Lang, module: imp.module, name: name}
+	return nil, relation.ReasonImportBinding
+}
+
+// usesModulePaths reports a language whose import names one path that can be
+// a module, a member of its parent module, or both.
+func (d *document) usesModulePaths() bool { return has("rust cairo", d.unit.file.Lang) }
+
+// lookupPath takes the meaning of an imported path from its use: alias::name
+// needs the path to be a module, and alias() needs it to be a member.
+func (d *document) lookupPath(imp imported, runs, name string, qualified bool, deferred *deferredRef) ([]decl, relation.UnresolvedCallReason) {
+	full := imp.module
+	if imp.name != "" {
+		full += "." + imp.name
+	}
+	ref := deferredRef{kind: deferModulePath, runs: runs, lang: d.unit.file.Lang, module: full, name: name}
+	if !qualified {
+		cut := strings.LastIndexByte(full, '.')
+		if cut < 0 {
+			return nil, relation.ReasonImportBinding
+		}
+		ref.kind, ref.module, ref.name = deferImport, full[:cut], full[cut+1:]
+	}
+	matched := d.localModule(ref.module)
+	if matched == nil {
+		*deferred = ref
+		return nil, relation.ReasonImportBinding
+	}
+	return importedMember(d.analysis.origins, d.analysis.noteLeftOut, ref.lang, ref.runs, matched, certain, "", ref.name)
+}
+
+// callReference is what a call site names, as its own file reads it. When
+// deferred is set, bindDeferred supplies the options instead.
+type callReference struct {
+	target   string
+	args     []int
+	options  []decl
+	basis    relation.UnresolvedCallReason
+	deferred deferredRef
+}
+
+func (d *document) callReference(i int) callReference { return d.settle(i, d.readReference(i)) }
+
+// readReference is a call site as the readable part of its file has it.
+func (d *document) readReference(i int) callReference {
+	c := callReference{target: d.unit.target(i), args: d.unit.args(i)}
+	if d.unit.constructs(i) {
+		c.basis = relation.ReasonConstructorCall
+		return c
+	}
+	recv, member := d.unit.receiver(i)
+	if recv >= 0 && member >= 0 && has(memberSyntax[d.unit.file.Lang].invocations, d.unit.nodes[i].Kind) {
+		c.target = d.unit.name(recv) + "." + d.unit.name(member)
+	}
+	if recv >= 0 && d.dynamicReceiver(i, recv) {
+		c.basis = relation.ReasonDynamicReceiver
+		return c
+	}
+	c.options, c.basis = d.lookup(i, c.target, &c.deferred)
+	if c.deferred.kind != deferNone {
+		c.deferred.args = d.unit.argShape(c.args)
+	} else {
+		c.options = d.narrow(c.options, c.args)
+	}
+	return c
+}
+
+func (d *document) invoke(i int) {
+	n := d.unit.nodes[i]
+	owner := d.definitions[d.owner[i]]
+	site := d.callReference(i)
+	target, candidates, basis := site.target, site.options, site.basis
+	if site.deferred.kind != deferNone {
+		candidates, basis = bindDeferred(d.analysis.origins, d.analysis.noteLeftOut, d.module, site.deferred)
+	}
+	if !proven(candidates, basis) {
+		d.unresolved(i, target, candidates, basis)
+		return
+	}
+	dec := candidates[0]
+	returned, use := d.result(i)
+	if returned == nil {
+		d.gap(i, "calls", "unknown_result_use")
+	}
+	if d.unit.file.Lang == "circom" && (d.analysis.request["refs"] || d.analysis.request["edges"]) {
+		if b, ok := d.analysis.bindingOf(dec); ok {
+			d.component(i, b)
+		}
+	}
+	r := d.analysis
+	r.emit("calls", owner.qualified, dec.qualified, d.unit.file.Path, int64(n.Line), returned, d.ids[i], owner.id(), dec.id, int64(n.Column), use, d.unit.file.Lang)
+	r.emit("refs", d.ids[i], target, dec.id, owner.id(), d.unit.file.Path, int64(n.Line), int64(n.Column), "resolved")
+	r.emit("edges", owner.id(), dec.id, relation.EdgeInvokes, "proven", d.ids[i])
+	r.emit("edges", d.ids[i], dec.id, relation.EdgeResolves, "proven", d.ids[i])
+	if d.analysis.request["edges"] || d.analysis.request["arguments"] {
+		if b, ok := d.analysis.bindingOf(dec); ok {
+			d.connect(i, b, site.args)
+		}
+	}
+}
+
+// classifyUnresolved maps an unresolved call site's candidate option count and
+// basis to its canonical resolution reason. Both full-document resolution and
+// file-summary projection share this single owner.
+func classifyUnresolved(optionCount int, basis relation.UnresolvedCallReason) relation.UnresolvedCallReason {
+	switch {
+	case optionCount > MaxCandidates:
+		return relation.ReasonCandidateOverflow
+	case namedOnly(basis):
+		return basis
+	case optionCount > 1:
+		return relation.ReasonAmbiguousTarget
+	case optionCount == 1:
+		return relation.ReasonUnknownCallable
+	default:
+		return basis
+	}
+}
+
+func (d *document) unresolved(i int, name string, options []decl, basis relation.UnresolvedCallReason) {
+	r := d.analysis
+	n := d.unit.nodes[i]
+	limit := min(len(options), MaxCandidates, d.candidateRemaining)
+	d.candidateRemaining -= limit
+	bounded := len(options) > 1 && limit == len(options) && basis == relation.ReasonLexicalBinding && d.unit.file.Lang == "ql" && len(r.omissions) == 0
+	reason := classifyUnresolved(len(options), basis)
+	if len(options) > limit && limit < MaxCandidates {
+		reason = relation.ReasonCandidateBudget
+		d.gap(i, "call_candidates", string(reason))
+	} else if reason == relation.ReasonCandidateOverflow {
+		d.gap(i, "call_candidates", string(reason))
+	}
+	r.emit("unresolved_calls", d.ids[i], d.ids[d.owner[i]], nullable(name), d.unit.file.Path, int64(n.Line), int64(n.Column), string(reason), bit(bounded))
+	r.emit("refs", d.ids[i], name, nil, d.ids[d.owner[i]], d.unit.file.Path, int64(n.Line), int64(n.Column), string(reason))
+	for _, dec := range options[:limit] {
+		r.emit("call_candidates", d.ids[i], dec.id, string(basis))
+	}
+	for _, rel := range []string{"calls", "refs", "edges", "arguments"} {
+		d.gap(i, rel, string(reason))
+	}
+}
+
+func (d *document) result(i int) (any, string) {
+	if d.runs(i) == callform.Event {
+		return int64(0), "discarded"
+	}
+	owner := d.owner[i]
+	for child := i; ; {
+		parent := d.unit.nodes[child].Parent
+		if parent < 0 {
+			return nil, "unknown"
+		}
+		n := d.unit.nodes[parent]
+		switch n.Kind {
+		case "let_binding":
+			if d.unit.file.Lang == "ocaml" && d.unit.nodes[child].Field == "body" && (parent == owner || n.Parent == owner) {
+				return int64(1), "implicit"
+			}
+			return int64(0), "wrapped"
+		case "function_definition":
+			if d.unit.file.Lang == "r" && d.unit.nodes[child].Field == "body" {
+				return int64(1), "implicit"
+			}
+			if parent == owner && d.provider.tail {
+				return int64(1), "implicit"
+			}
+			return int64(0), "wrapped"
+		case "list", "list_lit":
+			if d.unit.file.Lang == "clojure" && parent == owner && d.unit.next[child] == 0 {
+				return int64(1), "implicit"
+			}
+			if d.unit.file.Lang == "scheme" && d.unit.raw(d.unit.first[parent]) == "letrec" && d.unit.next[child] == 0 {
+				return int64(1), "implicit"
+			}
+			return int64(0), "wrapped"
+		case "parenthesized_expression", "expression_list", "arguments_list", "expression":
+			if d.unit.next[child] != 0 || d.unit.first[parent] != child {
+				return int64(0), "wrapped"
+			}
+		case "return_statement", "return_expression", "return", "arrow_expression_clause":
+			return int64(1), "return"
+		case "await", "await_expression":
+			return int64(0), "awaited"
+		case "assignment", "assignment_expression", "short_var_declaration", "variable_declarator", "assignment_statement":
+			if d.unit.file.Lang == "julia" && parent == owner && d.unit.next[child] == 0 {
+				return int64(1), "implicit"
+			}
+			return int64(0), "assigned"
+		case "argument_list", "arguments", "argument", "value_arguments", "value_argument":
+			return int64(0), "argument"
+		case "block", "body_statement", "expression_statement", "statements", "function_body", "do_block":
+			if n.Kind == "function_body" && has("kotlin dart", d.unit.file.Lang) && strings.HasPrefix(strings.TrimSpace(d.unit.raw(parent)), "=") {
+				return int64(1), "implicit"
+			}
+			if !d.provider.tail || d.unit.next[child] != 0 || strings.HasSuffix(strings.TrimSpace(d.unit.raw(parent)), ";") {
+				return int64(0), "discarded"
+			}
+		default:
+			if parent == owner && owner != 0 && (d.provider.tail || n.Kind == "arrow_function" || n.Kind == "lambda") {
+				return int64(1), "implicit"
+			}
+			if d.provider.call(n.Kind) {
+				return int64(0), "argument"
+			}
+			return int64(0), "wrapped"
+		}
+		child = parent
+	}
+}
+
+// Lua local declarations take effect after the initializer and expire at
+// the end of the enclosing block. Parameters shadow the whole function.
+func (d *document) shadowed(k symbol, site int) bool {
+	masks := d.masks[k]
+	if len(masks) == 0 {
+		return false
+	}
+	if d.unit.file.Lang != "lua" {
+		return masks[0] <= site || d.unit.file.Lang == "python"
+	}
+	for index, mask := range masks {
+		if mask > site {
+			break
+		}
+		if index >= MaxCandidates {
+			return true
+		}
+		stmt := d.unit.ancestor(mask, "variable_declaration assignment_statement parameters")
+		if stmt < 0 || d.unit.nodes[stmt].Kind == "parameters" {
+			return true
+		}
+		if d.unit.nodes[stmt].End > d.unit.nodes[site].Start {
+			continue
+		}
+		parent := d.unit.nodes[stmt].Parent
+		if parent > 0 && d.unit.nodes[parent].Kind == "variable_declaration" {
+			stmt = parent
+		}
+		if d.unit.nodes[stmt].Kind == "variable_declaration" {
+			if block := d.unit.ancestor(stmt, "block"); block > 0 && d.unit.nodes[block].End <= d.unit.nodes[site].Start {
+				continue
+			}
+		}
+		return true
+	}
+	return false
+}

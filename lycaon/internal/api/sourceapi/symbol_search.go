@@ -3,6 +3,9 @@ package sourceapi
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,7 +29,7 @@ type SymbolLegBudget func(ctx context.Context, budget search.SearchBudget) (cont
 
 // SymbolExecutor is search federation's symbol leg. In each project, content
 // discovery nominates files, their cached outlines confirm declarations, and
-// names rank by how they match, the pipeline Go to definition shares.
+// names rank by how they match.
 type SymbolExecutor struct {
 	registry      project.Registry
 	progress      symbolProgressCache
@@ -175,18 +178,29 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 	if outlineLeft > 0 {
 		outlineLeft = max(outlineLeft-time.Since(started), time.Nanosecond)
 	}
+	var indexedLookup symbolsearch.IndexedDeclarationLookup
+	var pendingWarm []sourcecatalog.Root
+	if !leg.IncludeDependencies {
+		indexedLookup = indexedDeclarationsForProject(p.ID, filter.DeclarationScope(), leg.ExcludeDirs, func(r sourcecatalog.Root) {
+			if target.retainProgress {
+				pendingWarm = append(pendingWarm, r)
+			}
+		})
+	}
 	result, err := symbolsearch.Run(ctx, p, symbolsearch.Request{
-		Query:            leg.Name,
-		RootIDs:          target.rootIDs,
-		Limit:            leg.Cap,
-		CaseSensitive:    leg.Flags.CaseSensitive,
-		Exact:            leg.Flags.WholeWord,
-		ExcludeDirs:      leg.ExcludeDirs,
-		Admits:           admits,
-		Wall:             allocation.Discovery,
-		AbbreviationWall: allocation.Abbreviation,
-		OutlineWall:      outlineLeft,
-		Progress:         &entry.state,
+		Query:                 leg.Name,
+		RootIDs:               target.rootIDs,
+		Limit:                 leg.Cap,
+		CaseSensitive:         leg.Flags.CaseSensitive,
+		Exact:                 leg.Flags.WholeWord,
+		ExcludeDirs:           leg.ExcludeDirs,
+		Admits:                admits,
+		Wall:                  allocation.Discovery,
+		AbbreviationWall:      allocation.Abbreviation,
+		OutlineWall:           outlineLeft,
+		Progress:              &entry.state,
+		IndexedDeclarations:   indexedLookup,
+		VerifyIndexedRevision: indexedRevisionCurrent,
 	}, entry.discovery)
 	if err != nil {
 		return symbolProjectResult{err: err}
@@ -203,6 +217,7 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 		entry.reset("", nil)
 		return symbolProjectResult{coverage: projectsource.DeclarationCoverage{Gaps: []projectsource.DeclarationGap{{Reason: projectsource.DeclarationCatalogRefreshing}}}}
 	}
+	warmDeclarations(ctx, p.ID, pendingWarm)
 	if hasDeclarationGap(result.Coverage.Gaps, projectsource.DeclarationCatalogRefreshing) {
 		entry.reset("", nil)
 		gaps := make([]projectsource.DeclarationGap, 0, len(result.Coverage.Gaps))
@@ -254,6 +269,30 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 	return out
 }
 
+// indexedRevisionCurrent reports whether an indexed file is still the one on disk.
+func indexedRevisionCurrent(rootPath, relPath, revisionKey string) bool {
+	if rootPath == "" || relPath == "" || revisionKey == "" {
+		return false
+	}
+	r, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = r.Close() }()
+	info, err := r.Lstat(filepath.FromSlash(relPath))
+	if err != nil {
+		return false
+	}
+	return sourcecatalog.FileRevisionKey(info) == revisionKey
+}
+
+func warmDeclarations(ctx context.Context, projectID string, roots []sourcecatalog.Root) {
+	extractor := projectsource.DefaultDeclarationExtractor()
+	for _, root := range roots {
+		sourcecatalog.Process().Trees.WarmDeclarations(ctx, projectID, root, sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true}, extractor)
+	}
+}
+
 func hasDeclarationGap(gaps []projectsource.DeclarationGap, reason projectsource.DeclarationGapReason) bool {
 	for _, gap := range gaps {
 		if gap.Reason == reason {
@@ -299,4 +338,79 @@ func logSymbolSearchDone(projectID string, result symbolsearch.Result, started t
 		"incomplete", result.Incomplete,
 		"passes", strings.Join(passes, " "),
 	)
+}
+
+func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileScope, excludeDirs []string, onColdRoot func(sourcecatalog.Root)) symbolsearch.IndexedDeclarationLookup {
+	// A warm inventory proves completeness only within its own scope.
+	// Wider requests must keep the live discovery path, even on zero hits.
+	if scope != (sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience}) {
+		return nil
+	}
+	extractor := projectsource.DefaultDeclarationExtractor()
+	var admits func(string) bool
+	if len(excludeDirs) > 0 {
+		excluded := make([]string, 0, len(excludeDirs))
+		for _, dir := range excludeDirs {
+			dir = strings.Trim(strings.ReplaceAll(strings.TrimSpace(dir), "\\", "/"), "/")
+			if dir != "" {
+				excluded = append(excluded, dir)
+			}
+		}
+		if len(excluded) > 0 {
+			admits = func(rel string) bool {
+				for _, dir := range excluded {
+					if rel == dir || strings.HasPrefix(rel, dir+"/") {
+						return false
+					}
+				}
+				return true
+			}
+		}
+	}
+	return func(ctx context.Context, roots []projectsource.DeclarationSearchRoot, query string, exact, caseSensitive bool) ([]symbolsearch.IndexedDeclaration, bool, error) {
+		trees := sourcecatalog.Process().Trees
+		if trees == nil {
+			return nil, false, nil
+		}
+		var out []symbolsearch.IndexedDeclaration
+		for _, root := range roots {
+			catRoot := sourcecatalog.Root{ID: root.ID, Path: root.Path}
+			q := sourcecatalog.DeclarationQuery{
+				ProjectID: projectID,
+				Root:      catRoot,
+				Scope:     scope,
+				Extractor: extractor,
+				Admits:    admits,
+				WarmOnly:  true,
+			}
+			if exact {
+				q.Name = query
+				q.FoldCase = !caseSensitive
+			} else if query != "" {
+				q.Subseq = query
+				q.FoldCase = !caseSensitive
+			}
+			res, err := trees.EnumerateDeclarations(ctx, q)
+			if err != nil {
+				return nil, false, err
+			}
+			if res.Incomplete {
+				if onColdRoot != nil && !slices.Contains(res.IncompleteReasons, "warm_only_warming") {
+					onColdRoot(catRoot)
+				}
+				return nil, false, nil
+			}
+			for _, row := range res.Rows {
+				out = append(out, symbolsearch.IndexedDeclaration{
+					RootID:      root.ID,
+					Path:        row.Path,
+					Line:        row.Line,
+					Name:        row.Name,
+					Kind:        projectsource.SourceSymbolKind(row.Kind),
+					RevisionKey: row.RevisionKey,
+				})
+			}
+		}
+		return out, true, nil
+	}
 }

@@ -134,10 +134,10 @@ func (d *ProgramDispatcher) invokeHosted(ctx context.Context, spec toolcontract.
 
 func (d *ProgramDispatcher) bindHostStage(ctx context.Context, definition toolcontract.OperationDefinition, spec toolcontract.CommandSpecification, request commandprogram.OperationRequest) (toolcontract.BoundOperation, error) {
 	if request.EffectMode == toolcontract.HelpEffectMode {
-		return toolcontract.BindHelp(definition, request.Invocation, spec.Name, d.childEffectSet(ctx, spec, request.EffectMode, request))
+		return toolcontract.BindHelp(definition, request.Invocation, spec.Name, d.effects.effectSet(ctx, spec, request.EffectMode, request))
 	}
 	mode := selectEffectMode(spec, request.EffectMode)
-	return toolcontract.BindOperation(definition, request.Invocation, spec.Name, mode, d.childEffectSet(ctx, spec, mode, request))
+	return toolcontract.BindOperation(definition, request.Invocation, spec.Name, mode, d.effects.effectSet(ctx, spec, mode, request))
 }
 
 func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, launches bool, exactReads []string, body func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
@@ -185,7 +185,7 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 		if !tracker.wrote {
 			d.writeStatementRefusal(streams, spec.Name, runErr)
 		}
-		d.recordRejection(bound, runErr)
+		d.shared.recordRejection(bound, runErr)
 	}
 	return result.Producer, joinSettle(runErr, d.settle(ctx, child, result.Producer, result.OwnerInvoked || marker.OwnerStartRecorded, result.HostStopCode))
 }
@@ -193,7 +193,7 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 // runProducer opens the evaluator's descriptor scope only after reached-owner
 // admission and accepted-draft preparation. Capture then owns the actual streams.
 func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (result toolcontract.ProducerResult, err error) {
-	if err := d.publishAcceptedDocuments(ctx, request.Invocation); err != nil {
+	if err := d.publication.publishAccepted(ctx, request.Invocation); err != nil {
 		result := ownerFailure(err)
 		// Preparation has its own child receipt; this producer never ran.
 		result.EffectCertainty, result.Evidence = toolcontract.EffectNone, toolcontract.OperationEvidence{}

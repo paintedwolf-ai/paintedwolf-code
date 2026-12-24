@@ -46,6 +46,10 @@ func TestProjectedSourceNavPolicySuppressesEmptySummaryAndRendersAllRoutes(t *te
 			policy:  "SOURCE_READ_CONTEXT",
 			summary: "Read pkg/a.go:10-20 is inside func Handle (lines 5-40).",
 		},
+		{
+			policy:  "SOURCE_WRITE_CALLS",
+			summary: "Compute in pkg/a.go is called at pkg/use.go:14.",
+		},
 	}
 
 	for _, tc := range routes {

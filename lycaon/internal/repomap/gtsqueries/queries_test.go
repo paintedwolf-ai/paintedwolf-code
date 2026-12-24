@@ -52,7 +52,6 @@ var querySamples = map[string]string{
 	"csv":             "a,b,c\n1,2,3\n",
 	"pem":             "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n",
 	"dockerfile":      "FROM alpine AS build\n",
-	"cairo":           "fn add(x: felt252) -> felt252 { x }\n",
 	"earthfile":       "build:\n    FROM alpine\n",
 	"hcl":             "resource \"aws_s3\" \"b\" {\n}\n",
 	"cmake":           "function(my_func)\nendfunction()\n",
@@ -175,6 +174,7 @@ var querySamples = map[string]string{
 	"scheme":          "(define (foo x) x)\n(define bar 2)\n",
 	"requirements":    "flask==2.0.1\nrequests>=1.0\n",
 	"yuck":            "(defwidget foo []\n  (box))\n(defvar bar 1)\n",
+	"cairo":           "pub fn f(x: felt252) -> felt252 { x }\n",
 }
 
 // Queries need both valid node types and a definition match.

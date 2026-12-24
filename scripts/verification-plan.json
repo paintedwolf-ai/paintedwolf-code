@@ -75,6 +75,7 @@
       "codegen:tool-command-equivalence:check",
       "codegen:toolchain-catalog:check",
       "codegen:vocabulary-catalog:check",
+      "codegen:workspace-schema:check",
       "codegen:guidance-registry:check",
       "oar:vendor:check",
       "scan:rules:vendor:check",
@@ -148,7 +149,8 @@
     "test:nativegen:macos": {
       "options": [],
       "packages": [
-        "./internal/llm/providers/nativegen"
+        "./internal/llm/providers/nativegen",
+        "./internal/sourcecatalog/declindex"
       ]
     },
     "test:wiring": {
@@ -160,11 +162,12 @@
       },
       "named_selectors": {
         "portable-python-managed-secrets": {
-          "minimum_outcomes": 265,
+          "minimum_outcomes": 274,
           "tests": [
             "TestCommandCurlCodedEmptyAndStreamLimit",
             "TestCommandCurlManagedDeliveryAcross307And308",
             "TestCommandCurlRefusesProtectedRedirect",
+            "TestComposedPythonRegistry",
             "TestGuestEnvironmentRunnerEntries",
             "TestInstalledPythonOnlyProfileLoopbackOncePerPortAndCall",
             "TestManagedRedirectRetainsValueFreeAdmissionHop",
@@ -261,7 +264,15 @@
             "TestPythonStrictFirstContactNamesTheInvokingTool",
             "TestPythonStrictFirstContactOncePerCall",
             "TestPythonUnresolvedPlaceListBound",
-            "TestPythonUnsupportedMethodInStoredHTTPRecord"
+            "TestPythonUnsupportedMethodInStoredHTTPRecord",
+            "TestWorkspaceFrameAuthority",
+            "TestWorkspaceGuest",
+            "TestWorkspaceGuestCleanup",
+            "TestWorkspaceGuestImportPriority",
+            "TestWorkspaceGuestRedaction",
+            "TestWorkspaceGuestRevocation",
+            "TestWorkspaceImporterCoverage",
+            "TestWorkspaceRuntimeInventory"
           ]
         }
       },
@@ -513,6 +524,9 @@
     ],
     "codegen:vocabulary-catalog:check": [
       "codegen:vocabulary-catalog:check"
+    ],
+    "codegen:workspace-schema:check": [
+      "codegen:workspace-schema:check"
     ],
     "codegen:tool-presentation:check": [
       "codegen:tool-presentation:check"
@@ -993,6 +1007,10 @@
       "workers": "shared"
     },
     "codegen:vocabulary-catalog:check": {
+      "locks": [],
+      "workers": "shared"
+    },
+    "codegen:workspace-schema:check": {
       "locks": [],
       "workers": "shared"
     },
@@ -1912,7 +1930,8 @@
       "runner": "macos-15",
       "changes": [
         "updater-native",
-        "nativegen-macos"
+        "nativegen-macos",
+        "declindex-macos"
       ]
     }
   },
@@ -1927,6 +1946,16 @@
         "schemas/agent-public-retirements.json",
         "lycaon/internal/vocabulary/denied_terms.yaml",
         "lycaon/internal/vocabulary/denied_terms.generated.go"
+      ]
+    },
+    "codegen:workspace-schema:check": {
+      "run": [
+        "codegen:workspace-schema:check"
+      ],
+      "generators": ["./cmd/codegen-workspace-schema"],
+      "inputs": [
+        "docs/openapi/vocab/UnresolvedCallReason.yaml",
+        "lycaon/internal/howl/schema/*"
       ]
     },
     "codegen:toolchain-catalog:check": {
@@ -2251,6 +2280,11 @@
       },
       "command-scale": {
         "lane_arguments": true
+      },
+      "declindex-macos": {
+        "paths": [
+          "lycaon/internal/sourcecatalog/declindex/*"
+        ]
       },
       "nativegen-macos": {
         "paths": [

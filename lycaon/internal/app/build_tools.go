@@ -77,7 +77,7 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 		wireWatchProducers(b, watchStore)
 		wireStandingWatchHost(b, watchStore)
 	}
-	workerKnownFn := waitWorkerKnown(b.boards.WorkerRecords, b.workerRuntime.Queue)
+	workerKnownFn := waitWorkerKnown(b.boards.WorkerRecords, b.workerRuntime.Tasks)
 	if err := loopwake.RegisterWaitTool(b.execution.Host.Registry, subscriptions, loopwake.WaitToolDeps{
 		Store: waitStore, Watches: watchStore, ProfileConditions: waitConditions,
 		SecretMatcher: b.security.Matcher, RuntimeContext: b.startup.ctx,
@@ -258,7 +258,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		return fmt.Errorf("answer_decision tool: %w", err)
 	}
 	if err := worker.RegisterWorkerTools(b.execution.Host.Registry, worker.WorkerToolDeps{
-		Ops: workerOps, Queue: b.workerRuntime.Queue, Workers: b.worker.cfg, Plan: b.workerRuntime.Plan, BindWorkflowTask: b.workflows.Manager.Fanout.BindWorkflowTask, ComposePrompt: b.composeWorkerAssignment,
+		Ops: workerOps, Queue: b.workerRuntime.Queue, Tasks: b.workerRuntime.Tasks, Workers: b.worker.cfg, Plan: b.workerRuntime.Plan, BindWorkflowTask: b.workflows.Manager.Fanout.BindWorkflowTask, ComposePrompt: b.composeWorkerAssignment,
 	}); err != nil {
 		return fmt.Errorf("worker tools: %w", err)
 	}
@@ -266,15 +266,15 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	lanes := &worker.WorkerLanes{
 		Lanes:   workerlane.New(b.workerRuntime.Workspace, b.boards.WorkerRecords),
 		Records: b.boards.WorkerRecords,
-		State:   workerlane.NewM14State(b.workerRuntime.Queue),
+		State:   workerlane.NewM14State(b.workerRuntime.Tasks),
 	}
 	if b.workerRuntime.Recovery != nil {
 		lanes.Checkpoints = b.workerRuntime.Recovery
 	}
 	b.workerRuntime.Queue.Branches.SetWorkerLanes(lanes)
 	workerMergeSvc := &worker.MergeService{
-		Lanes: lanes, Queue: b.workerRuntime.Queue, Branches: b.workerRuntime.Queue.Branches, Store: b.workerRuntime.Promotions, Workspace: b.workerRuntime.Workspace,
-		Reject: b.execution.Rejections, Names: b.boards.WorkerRecords, Sessions: b.workerRuntime.Queue,
+		Lanes: lanes, Queue: b.workerRuntime.Tasks, Branches: b.workerRuntime.Queue.Branches, Store: b.workerRuntime.Promotions, Workspace: b.workerRuntime.Workspace,
+		Reject: b.execution.Rejections, Names: b.boards.WorkerRecords, Sessions: b.workerRuntime.Tasks,
 		Reconcile: b.sessions.Manager.Promotion, Captures: b.sessions.Manager.Chats.Captures,
 		Coord:      b.sessions.Manager.Workers.Workspaces,
 		OnPromoted: b.workerRuntime.NotifyPromotedTask, Projects: b.storage.Projects, Scans: b.scanning.Triggers,
@@ -340,7 +340,7 @@ func taskToolDeps(b *serveBuilder) worker.TaskToolDeps {
 		Workers:          b.worker.cfg,
 		BindWorkflowTask: b.workflows.Manager.Fanout.BindWorkflowTask,
 		WorkflowWork:     b.workflows.Manager.Fanout.WorkflowWork,
-		TaskReceipt:      b.workerRuntime.Queue.TaskReceipt,
+		TaskReceipt:      b.workerRuntime.Tasks.TaskReceipt,
 		WorkerRecords:    b.boards.WorkerRecords,
 		Plan:             b.workerRuntime.Plan,
 		HeadSHA:          b.git.mgr,
@@ -402,13 +402,14 @@ func (b *serveBuilder) wireMCP() error {
 	if matcher, err := b.security.LoadMatcher(b.startup.ctx, b.startup.cfg.TestSecretMatcher); err != nil {
 		return err
 	} else {
+		capabilities := b.security.Capabilities()
 		var capturePrimer captureprojection.ManagedSecretPrimer
-		if b.security.Capabilities != nil {
-			capturePrimer = b.security.Capabilities.RememberProjectValues
+		if capabilities != nil {
+			capturePrimer = capabilities.RememberProjectValues
 		}
 		captureProjector := captureprojection.New(matcher, capturePrimer)
-		if b.security.Capabilities != nil {
-			captureProjector.SetManagedSecretGeneration(b.security.Capabilities.ScreeningGeneration)
+		if capabilities != nil {
+			captureProjector.SetManagedSecretGeneration(capabilities.ScreeningGeneration)
 		}
 		if b.interactions.Processes != nil {
 			b.interactions.Processes.Output.SetCaptureProjector(captureProjector)
@@ -459,7 +460,7 @@ func (b *serveBuilder) wireMCP() error {
 		b.security.BindTranscript(matcher, b.sessions.Manager.Runner.Transcript)
 		if b.providers.Service != nil && b.providers.Service.Registry != nil {
 			screen := llm.NewModelSecretScreen(matcher, b.security.Ask(b.execution.Host.Executor.Secrets, b.execution.Host.Authority.ApprovalsDisabled))
-			if b.security.Capabilities != nil {
+			if capabilities != nil {
 				screen.SetManagedSecretEvidence(func(ctx context.Context, projectID, rootSessionID string) ([]secretmatch.Remembered, error) {
 					return b.security.ModelScreeningValuesForWait(ctx, tools.CredentialWait{
 						ProjectID: projectID, SessionID: rootSessionID, ObserveRootWait: llm.CredentialRootWaitRecorder(ctx),
@@ -469,7 +470,7 @@ func (b *serveBuilder) wireMCP() error {
 					return b.security.ModelScreeningValuesIfCurrent(ctx, projectID, rootSessionID)
 				})
 				screen.SetManagedSecretAdopter(func(ctx context.Context, req llm.ManagedSecretAdoptRequest) (string, error) {
-					put, putErr := b.security.Capabilities.Put(ctx, secretcap.PutRequest{
+					put, putErr := capabilities.Put(ctx, secretcap.PutRequest{
 						ProjectID: req.ProjectID, ChatSessionID: req.RootSessionID, SessionID: req.SessionID,
 						OperationID: req.OperationID, Name: req.Name, Purpose: req.Purpose,
 						Scope: secretcap.ScopeChat, Origin: secretcap.OriginDetected, Value: req.Value,

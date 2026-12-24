@@ -3693,6 +3693,99 @@ type CurrentComparisonSource struct {
 	DecodeAs   string `json:"decode_as,omitempty"`
 }
 
+// DatabaseArchiveRequest
+type DatabaseArchiveRequest struct {
+	Action      string `json:"action"`
+	Mode        string `json:"mode"`
+	RootID      string `json:"root_id"`
+	Generation  int64  `json:"generation"`
+	OperationID string `json:"operation_id"`
+	Table       string `json:"table"`
+	Digest      string `json:"digest"`
+	// Base64 of the approved SQLite file for import
+	Image string `json:"image"`
+}
+
+// DatabaseArchiveResult
+type DatabaseArchiveResult struct {
+	Generation       int64    `json:"generation"`
+	SourceGeneration int64    `json:"source_generation"`
+	Digest           string   `json:"digest"`
+	Tables           []string `json:"tables"`
+	Sources          []string `json:"sources"`
+	ReplacedRows     int64    `json:"replaced_rows"`
+	Partial          bool     `json:"partial"`
+	// Base64 SQLite image only on approved export
+	Image string `json:"image"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DatabaseArchiveResult) MarshalJSON() ([]byte, error) {
+	type wire DatabaseArchiveResult
+	value := wire(v)
+	if value.Tables == nil {
+		value.Tables = []string{}
+	}
+	if value.Sources == nil {
+		value.Sources = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// DatabaseImpact
+type DatabaseImpact struct {
+	Table        string `json:"table"`
+	Effect       string `json:"effect"`
+	ExistingRows int64  `json:"existing_rows"`
+}
+
+// DatabasePlan
+type DatabasePlan struct {
+	ProposalID     string           `json:"proposal_id"`
+	Digest         string           `json:"digest"`
+	Operation      string           `json:"operation"`
+	State          string           `json:"state"`
+	Files          int              `json:"files"`
+	Reason         string           `json:"reason"`
+	Generation     int64            `json:"generation"`
+	ParameterCount int              `json:"parameter_count"`
+	Impacts        []DatabaseImpact `json:"impacts"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DatabasePlan) MarshalJSON() ([]byte, error) {
+	type wire DatabasePlan
+	value := wire(v)
+	if value.Impacts == nil {
+		value.Impacts = []DatabaseImpact{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// DatabaseReviewRequest
+type DatabaseReviewRequest struct {
+	RootID     string `json:"root_id"`
+	ProposalID string `json:"proposal_id"`
+	Digest     string `json:"digest"`
+	Action     string `json:"action"`
+}
+
+// DatabaseReviewResult
+type DatabaseReviewResult struct {
+	Plan    DatabasePlan         `json:"plan"`
+	Changes []ApprovalFileChange `json:"changes"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DatabaseReviewResult) MarshalJSON() ([]byte, error) {
+	type wire DatabaseReviewResult
+	value := wire(v)
+	if value.Changes == nil {
+		value.Changes = []ApprovalFileChange{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // DenPerfEvent
 type DenPerfEvent struct {
 	// Den-side observation time (RFC 3339)
@@ -5858,6 +5951,51 @@ type IndexWarmingMeta struct {
 	DurationMs int64                `json:"duration_ms,omitempty"`
 	SkipKind   IndexWarmingSkipKind `json:"skip_kind,omitempty"`
 	SkipReason string               `json:"skip_reason,omitempty"`
+}
+
+// InvestigationOffer
+type InvestigationOffer struct {
+	Owner                 string `json:"owner"`
+	Digest                string `json:"digest"`
+	Worker                string `json:"worker"`
+	Table                 string `json:"table"`
+	Adopt                 bool   `json:"adopt"`
+	SourceGeneration      int64  `json:"source_generation"`
+	DestinationGeneration int64  `json:"destination_generation"`
+	Partial               bool   `json:"partial"`
+}
+
+// InvestigationOptions
+type InvestigationOptions struct {
+	NextCursor string               `json:"next_cursor,omitempty"`
+	Offers     []InvestigationOffer `json:"offers"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v InvestigationOptions) MarshalJSON() ([]byte, error) {
+	type wire InvestigationOptions
+	value := wire(v)
+	if value.Offers == nil {
+		value.Offers = []InvestigationOffer{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// InvestigationReceipt
+type InvestigationReceipt struct {
+	Generation int64 `json:"generation"`
+	Partial    bool  `json:"partial"`
+}
+
+// InvestigationTransfer
+type InvestigationTransfer struct {
+	Action      string `json:"action"`
+	RootID      string `json:"root_id"`
+	Adopt       bool   `json:"adopt"`
+	OperationID string `json:"operation_id"`
+	Owner       string `json:"owner"`
+	Digest      string `json:"digest"`
+	Destination string `json:"destination"`
 }
 
 // InvocationEvidence
@@ -9543,6 +9681,44 @@ type SessionContextResponse struct {
 	OversizedChunks      int `json:"oversized_chunks"`
 }
 
+// SessionDatabase
+type SessionDatabase struct {
+	RootID     string         `json:"root_id"`
+	Label      string         `json:"label"`
+	Name       string         `json:"name"`
+	Generation int64          `json:"generation"`
+	Bytes      int64          `json:"bytes"`
+	LastCommit string         `json:"last_commit"`
+	Partial    bool           `json:"partial"`
+	ReadOnly   bool           `json:"read_only"`
+	Plans      []DatabasePlan `json:"plans"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SessionDatabase) MarshalJSON() ([]byte, error) {
+	type wire SessionDatabase
+	value := wire(v)
+	if value.Plans == nil {
+		value.Plans = []DatabasePlan{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// SessionDatabases
+type SessionDatabases struct {
+	Entries []SessionDatabase `json:"entries"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SessionDatabases) MarshalJSON() ([]byte, error) {
+	type wire SessionDatabases
+	value := wire(v)
+	if value.Entries == nil {
+		value.Entries = []SessionDatabase{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SessionEvent
 type SessionEvent struct {
 	ID string `json:"id"`
@@ -10323,7 +10499,7 @@ type SourceContributor struct {
 	WorkerID   string `json:"worker_id,omitempty"`
 }
 
-// SourceDefinitionCandidate One AST-confirmed declaration. Mentions never appear here.
+// SourceDefinitionCandidate One declaration. Mentions never appear here.
 type SourceDefinitionCandidate struct {
 	RootID string `json:"root_id"`
 	// Root-relative path of the declaring file
@@ -10335,23 +10511,26 @@ type SourceDefinitionCandidate struct {
 	Snippet string `json:"snippet"`
 }
 
-// SourceDefinitionRequest Resolve declarations for one identifier under the active root. Den
-// sends the word under the caret; the host narrows whole-word search
-// hits to AST-confirmed declarations. Empty symbol is a client no-op.
+// SourceDefinitionRequest The name at a place in a file. Its unsaved text counts when the file is
+// open. Without a line the answer is every declaration with
+// that name.
 type SourceDefinitionRequest struct {
-	// Walk dependency, build and nested checkout directories on demand for this request. Omitted means false.
+	// Also look for declarations with this name in dependency, build and nested checkout directories. Omitted means false.
 	IncludeDependencies bool `json:"include_dependencies,omitempty"`
-	// Pin resolution to one attached root (active root)
+	// Attached root of the file (active root)
 	RootID string `json:"root_id,omitempty"`
-	// Root-relative path of the buffer that issued the request
+	// Root-relative path of the file that holds the name
 	Path string `json:"path"`
-	// Identifier under the caret (client word grab)
+	// The name as the file spells it
 	Symbol string `json:"symbol"`
-	// 1-based caret line (ranking origin; optional)
+	// 1-based line of the name
 	Line int `json:"line,omitempty"`
+	// 1-based column of the name's first character, in UTF-16 units. Omitted takes the first occurrence on the line.
+	Column int `json:"column,omitempty"`
 }
 
-// SourceDefinitionResponse Ranked declaration candidates for go-to-definition. Zero candidates
+// SourceDefinitionResponse The declarations the name refers to. When the source does not decide
+// that, every declaration with the name, nearest first. Zero candidates
 // is a successful answer. truncated is true when caps, incomplete discovery,
 // read failures, or unavailable roots prevent an exhaustive lookup.
 type SourceDefinitionResponse struct {

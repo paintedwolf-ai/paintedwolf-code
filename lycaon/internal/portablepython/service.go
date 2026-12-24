@@ -472,6 +472,7 @@ type AdmissionOptions struct {
 
 // ToolRequest configures one invocation of Service.ExecuteTool.
 type ToolRequest struct {
+	Databases DatabaseAccess
 	// RawArgs, when non-nil, is validated via pythoncatalog.ValidateDirectToolArgs
 	// and populates Mode, Code, Script, Module, CWD, and Args.
 	RawArgs map[string]any
@@ -530,6 +531,7 @@ type TempLayoutConfig struct {
 
 // ToolResponse carries the complete trusted host outcome of ExecuteTool.
 type ToolResponse struct {
+	Workspace                WorkspaceUsage                           `json:"workspace"`
 	UnresolvedPlaces         []pythonruntime.ReferencePlace           `json:"-"`
 	OutsidePaths             *pythonruntime.OutsidePathSummary        `json:"-"`
 	ExecutionID              string                                   `json:"execution_id"`
@@ -556,6 +558,30 @@ type ToolResponse struct {
 	Preview                  *pythonadmission.PreviewListener         `json:"-"`
 	AdmissionEvidence        *pythonadmission.MemoryEvidenceStore     `json:"-"`
 	DocumentEvidence         *pythondocuments.EvidenceLog             `json:"-"`
+}
+
+func (s *Service) packageHelp(ctx context.Context, req ToolRequest, execID string) (string, error) {
+	if len(req.Args) == 0 {
+		return s.PackageHelp(), ctx.Err()
+	}
+	ordinary := pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "), req.ManagedRequestHelp)
+	if len(req.Args) != 1 || !strings.EqualFold(req.Args[0], "sqlite3") || req.Databases.Open == nil || req.Databases.Help == nil || !s.WorkspaceAvailable() {
+		return ordinary, ctx.Err()
+	}
+	// A refused or revoked optional frame must not suppress ordinary
+	// sqlite3 help or expose host diagnostics. Preserve caller cancellation.
+	d, err := req.Databases.Open(ctx, execID)
+	if err != nil || len(d.Order) == 0 || d.Validate == nil || d.Validate(ctx) != nil {
+		return ordinary, ctx.Err()
+	}
+	text, err := req.Databases.Help(ctx, d.Namespace, d.Order[0])
+	if err != nil {
+		return "", err
+	}
+	if d.Validate(ctx) != nil {
+		return ordinary, ctx.Err()
+	}
+	return ordinary + "\n" + text, ctx.Err()
 }
 
 // ExecuteTool validates direct tool arguments (when RawArgs is supplied),
@@ -598,11 +624,9 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		return s.executePipModule(execID, req.Args, req.ManagedRequestHelp)
 	}
 	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == pythoncatalog.ModulePackageHelp {
-		var help string
-		if len(req.Args) == 0 {
-			help = s.PackageHelp()
-		} else {
-			help = pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "), req.ManagedRequestHelp)
+		help, err := s.packageHelp(ctx, req, execID)
+		if err != nil {
+			return nil, err
 		}
 		return &ToolResponse{
 			ExecutionID:     execID,
@@ -753,10 +777,11 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	if tempHostFS != nil {
 		inv.TempHostFS = tempHostFS
 	}
+	workspace := s.attachWorkspace(execCtx, req, &inv, stopLatch, observer)
 	startedAt := s.clock.Now().UTC()
 	res, err := func() (*pythonruntime.ExecutionResult, error) {
 		defer guestHTTPAdapter.CloseAll()
-		return s.runtime.Execute(execCtx, inv)
+		return s.runWithWorkspace(execCtx, inv, workspace)
 	}()
 	if err != nil {
 		return nil, err
@@ -782,6 +807,9 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		Usage:              res.Usage,
 		AdmissionEvidence:  memAdm,
 		DocumentEvidence:   memDoc,
+	}
+	if workspace != nil {
+		resp.Workspace = workspace.session.usage
 	}
 	s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
 	return resp, nil

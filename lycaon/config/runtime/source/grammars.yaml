@@ -5,7 +5,6 @@
 # embedded_scripts: the grammar's documents carry inline scripts, so an
 #   outline that finds only markup also runs the regex definition pass.
 # embedded_elements: elements whose content is parsed as another grammar.
-#   language_attribute names the start-tag attribute that selects a dialect.
 # comments: node kinds that hold only comments. Required for navigation.
 #
 # A name the grammar registry does not hold, a repeated name, an entry with no
@@ -65,7 +64,7 @@ grammars:
     structural_navigation: true
     embedded_scripts: true
     embedded_elements:
-      - {element: script_element, default_language: javascript, language_attribute: lang}
+      - {element: script_element, default_language: javascript}
       - {element: style_element, default_language: css}
     comments: [comment]
   - name: java
@@ -146,7 +145,7 @@ grammars:
     structural_navigation: true
     embedded_scripts: true
     embedded_elements:
-      - {element: script_element, default_language: javascript, language_attribute: lang}
+      - {element: script_element, default_language: javascript}
       - {element: style_element, default_language: css}
     comments: [comment]
   - name: xml

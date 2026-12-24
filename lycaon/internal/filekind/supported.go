@@ -1,6 +1,7 @@
 package filekind
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,9 +14,8 @@ import (
 // EmbeddedElementSpec declares one sub-language element hosted by a document
 // grammar, such as <script> or <style> in HTML.
 type EmbeddedElementSpec struct {
-	ElementKind string `yaml:"element"`            // CST node kind in the host grammar
-	DefaultLang string `yaml:"default_language"`   // grammar used when no attribute selects one
-	LangAttr    string `yaml:"language_attribute"` // start-tag attribute that selects a dialect
+	ElementKind string `yaml:"element"`          // CST node kind in the host grammar
+	DefaultLang string `yaml:"default_language"` // grammar used when no attribute selects one
 }
 
 type grammarSupport struct {
@@ -128,21 +128,33 @@ func EmbedsScripts(language string) bool {
 	return supportFor(language).EmbeddedScripts
 }
 
-// EmbeddedElement returns the sub-language contract for elementKind inside
-// host grammar lang.
-func EmbeddedElement(lang, elementKind string) (EmbeddedElementSpec, bool) {
-	for _, spec := range supportFor(parentGrammar(lang)).EmbeddedElements {
-		if spec.ElementKind == elementKind {
-			return spec, true
-		}
-	}
-	return EmbeddedElementSpec{}, false
+// EmbeddedElements returns the sub-language elements lang's documents host.
+func EmbeddedElements(lang string) []EmbeddedElementSpec {
+	return slices.Clone(supportFor(parentGrammar(lang)).EmbeddedElements)
 }
 
 // LanguageForPath resolves a path to a supported grammar name, or "" when the
 // file maps to no supported language.
 func LanguageForPath(path string) string {
-	entry := GrammarForPath(path)
+	return supportedName(GrammarForPath(path))
+}
+
+// Language is Detect's answer as a supported grammar name, or "" when the file
+// is in no supported language.
+func Language(ctx context.Context, req DetectReq) string {
+	return supportedName(Detect(ctx, req).Grammar)
+}
+
+// SupportedGrammar returns the grammar of a supported language, or nil.
+func SupportedGrammar(language string) *grammars.LangEntry {
+	entry := grammars.DetectLanguageByName(language)
+	if language == "" || supportedName(entry) != language {
+		return nil
+	}
+	return entry
+}
+
+func supportedName(entry *grammars.LangEntry) string {
 	if entry == nil {
 		return ""
 	}

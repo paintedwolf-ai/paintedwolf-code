@@ -391,7 +391,7 @@ tasks:
       - python3 {{.SCRIPTS_DIR}}/test-execution.py plan -- test:contract -- {{.CLI_ARGS}}
 
   test:nativegen:macos:
-    desc: Native generation lifecycle and Apple crash diagnostic tests
+    desc: Native generation lifecycle, Apple crash diagnostics and macOS declaration metadata tests
     cmds:
       - python3 {{.SCRIPTS_DIR}}/test-execution.py plan -- test:nativegen:macos -- {{.CLI_ARGS}}
 
@@ -1392,6 +1392,25 @@ tasks:
         --retirements ../schemas/agent-public-retirements.json
         --out-denials-go ./internal/vocabulary/denied_terms.generated.go
         --check
+
+  codegen:workspace-schema:
+    desc: Regenerate the workspace SQLite schema reference
+    dir: '{{.GO_DIR}}'
+    sources:
+      - internal/howl/schema/schema.sql
+      - internal/howl/schema/schema.go
+      - ../docs/openapi/vocab/UnresolvedCallReason.yaml
+      - cmd/codegen-workspace-schema/**/*
+    generates:
+      - internal/howl/schema/README.md
+    cmds:
+      - go run ./cmd/codegen-workspace-schema --root ..
+
+  codegen:workspace-schema:check:
+    desc: Check the workspace SQLite schema reference
+    dir: '{{.GO_DIR}}'
+    cmds:
+      - go run ./cmd/codegen-workspace-schema --root .. --check
 
   codegen:native-tool-contracts:
     desc: >-

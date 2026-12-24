@@ -412,6 +412,9 @@ func renderStructuralGuidanceVariants(
 		data map[string]any
 	}{
 		{"enrich/overlay-parent-rejected", map[string]any{"overlay_id": "ov-1", "parent_id": "ov-0"}},
+		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": true, "truncated_output": false, "unresolved_calls": int64(0)}},
+		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": true, "truncated_output": true, "unresolved_calls": int64(3)}},
+		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": false, "truncated_output": true, "unresolved_calls": int64(0)}},
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectWarn), "code": "W1", "what": "Warn", "cause": "Cause", "why": "Why", "fix": "Adjust.", "instead": "Stop.", "execution": map[string]any{"not_started": true}}},
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectBlock), "code": "B1", "what": "Same", "cause": "Same", "why": "Same", "fix": "", "instead": "", "execution": map[string]any{"active": true}}},
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectBlock), "code": "B2", "what": "What", "execution": map[string]any{"observed": true}}},
@@ -421,6 +424,13 @@ func renderStructuralGuidanceVariants(
 		{"source-nav/read", map[string]any{"path": "demo.go", "name": "Build", "kind": "func", "read_first": 3, "read_last": 4, "first": 2, "last": 5, "name_line": 2, "missing_name": true, "named": true}},
 		{"source-nav/read", map[string]any{"path": "demo.go", "name": "Build", "kind": "func", "read_first": 2, "read_last": 4, "first": 2, "last": 5, "named": true}},
 		{"source-nav/read", map[string]any{"path": "demo.md", "kind": "section", "read_first": 2, "read_last": 4, "first": 1, "last": 5}},
+		{"source-nav/write", map[string]any{"options": []map[string]any{{"files": 240}}, "name": "Build", "path": "demo.go", "changed": 1}},
+		{"source-nav/write", map[string]any{"options": []map[string]any{{"files": 240}}, "name": "Build", "path": "demo.go", "removed": true, "changed": 2}},
+		{"source-nav/write", map[string]any{"options": []map[string]any{{"places": "use.go:3, b.go:4", "certain": true}, {"places": "use.go:3", "certain": true, "more": 1}}, "name": "Build", "path": "demo.go", "changed": 1}},
+		{"source-nav/write", map[string]any{"options": []map[string]any{{"places": "use.go:3", "certain": true, "more": 2, "uncertain": 1}}, "name": "Build", "path": "demo.go", "removed": true, "changed": 2}},
+		{"source-nav/write", map[string]any{"options": []map[string]any{{"places": "use.go:3", "certain": true, "uncertain": 2}}, "name": "Build", "path": "demo.go", "changed": 1}},
+		{"source-nav/write", map[string]any{"options": []map[string]any{{"places": "use.go:3"}}, "name": "Build", "path": "demo.go", "removed": true, "changed": 1}},
+		{"source-nav/write", map[string]any{"options": []map[string]any{{"places": "use.go:3", "more": 2, "in_part": 1}}, "name": "Build", "path": "demo.go", "changed": 1}},
 		{"source-nav/area", map[string]any{"options": []map[string]any{{"counts": true, "guides": "doc.md"}, {"counts": true}}, "dir": "pkg", "files": 1, "dirs": 1}},
 		{"source-nav/area", map[string]any{"options": []map[string]any{{"counts": true, "guides": "doc.md"}, {"counts": true}}, "dir": "pkg", "truncated": true, "files": 2, "dirs": 3}},
 		{"source-nav/area", map[string]any{"options": []map[string]any{{"guides": "doc.md"}}, "dir": "pkg"}},

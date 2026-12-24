@@ -148,8 +148,13 @@ func TestSymbolExecutorAdvancesThenInvalidatesContent(t *testing.T) {
 			t.Fatalf("stale declaration=%+v", hit)
 		}
 	}
-	if len(changed.Hits) != 48 {
-		t.Fatalf("changed source did not restart bounded progress: %d", len(changed.Hits))
+	// The first run also starts warming the inventory. The next answer is a
+	// fresh bounded slice, or complete if the inventory already caught up.
+	switch {
+	case len(changed.Hits) == 48 && len(changed.Issues) != 0:
+	case len(changed.Hits) == 59 && len(changed.Issues) == 0:
+	default:
+		t.Fatalf("changed source gave neither a fresh slice nor a complete answer: hits=%d issues=%+v", len(changed.Hits), changed.Issues)
 	}
 }
 

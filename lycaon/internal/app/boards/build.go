@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
+	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
@@ -76,6 +77,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 	provider := r.RepoProvider
 	r.deps.Resources.Track("repo-provider", 70, func(context.Context) error { return provider.Close() })
 	r.deps.Resources.Track("source-catalog", 86, sourcecatalog.Process().Drain)
+	sourcecatalog.Process().Trees.SetDeclarationExtractor(projectsource.DefaultDeclarationExtractor())
 	r.deps.Sessions.Manager.SetRepoProvider(r.RepoProvider)
 	r.deps.Workers.SetRepoProvider(r.RepoProvider)
 
@@ -86,7 +88,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 	})
 
 	r.Snapshot = &board.SnapshotBuilder{
-		Workers:                r.deps.Workers.Queue,
+		Tasks:                  r.deps.Workers.Tasks,
 		Workflow:               &board.WorkflowRunSource{Runs: r.deps.Workflows.Manager.Store.Runs, Presentation: r.deps.Workflows.Manager.Presentation},
 		Repo:                   r.RepoProvider,
 		Git:                    r.deps.GitMgr,
@@ -204,7 +206,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		return fmt.Errorf("web research tools: %w", err)
 	}
 	httpDeps := httpaction.Deps{Boundary: r.deps.Execution.Host.Boundary, SecretMatcher: deps.SecretMatcher, SecretAsk: deps.SecretAsk}
-	if capabilities := r.deps.Security.Capabilities; capabilities != nil {
+	if capabilities := r.deps.Security.Capabilities(); capabilities != nil {
 		httpDeps.Secrets, httpDeps.Jars = capabilities, capabilities.Jars
 		httpDeps.ResolveSecrets = capabilities.Resolve
 	}

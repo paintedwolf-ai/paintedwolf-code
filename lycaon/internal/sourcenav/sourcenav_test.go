@@ -60,7 +60,7 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 		"}",
 	}, "\n") + "\n"
 
-	svc := sourcenav.NewService()
+	svc := sourcenav.NewService(nil)
 
 	// Mid-body slice missing name line -> missing_name variant within 25 ms default cap.
 	note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
@@ -165,7 +165,7 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 func TestSuppressedDeliveryReleasesReservationForNextEligibleCall(t *testing.T) {
 	warmGoGrammar(t)
 	goSrc := "package demo\n\nfunc Outer() {\n\tx := 1\n\ty := 2\n}\n"
-	svc := sourcenav.NewService()
+	svc := sourcenav.NewService(nil)
 	in := sourcenav.EvaluateInput{
 		EnabledPolicies: everyPolicy,
 		SessionID:       "s-rel",
@@ -214,7 +214,7 @@ func TestReadContextMarkdownSectionExtent(t *testing.T) {
 	lines = append(lines, "peer body")
 	mdSrc := strings.Join(lines, "\n") + "\n"
 
-	svc := sourcenav.NewService()
+	svc := sourcenav.NewService(nil)
 	note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
 		EnabledPolicies: everyPolicy,
 		SessionID:       "s-md",
@@ -265,7 +265,7 @@ func TestCanceledCallLeavesNoClaim(t *testing.T) {
 			if step != "in the folder listing" {
 				cancel()
 			}
-			svc := sourcenav.NewService()
+			svc := sourcenav.NewService(nil)
 			svc.BeginTurn("s-cancel", "t1")
 			in := sourcenav.EvaluateInput{EnabledPolicies: everyPolicy, SessionID: "s-cancel", TurnID: "t1", CallerID: "c1", Observation: observation}
 			if p, _ := svc.Prepare(ctx, in); p.HasNote() {
@@ -283,7 +283,7 @@ func TestCanceledCallLeavesNoClaim(t *testing.T) {
 func TestNoteFollowsFromFactsNotFromSpeed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		note := func(session string, delay time.Duration) sourcenav.Note {
-			got, _ := evalAndCommit(t, sourcenav.NewService(), sourcenav.EvaluateInput{
+			got, _ := evalAndCommit(t, sourcenav.NewService(nil), sourcenav.EvaluateInput{
 				EnabledPolicies: everyPolicy, SessionID: session, TurnID: "t1", CallerID: "c1",
 				Observation: guidance.SourceNavObservation{AreaReads: []guidance.SourceNavAreaRead{{
 					RootID: "r1", ViewID: "v1", Dir: "pkg", ObservedLines: 10, Directory: func(ctx context.Context) guidance.SourceNavDirectory {
@@ -305,7 +305,7 @@ func TestNoteFollowsFromFactsNotFromSpeed(t *testing.T) {
 // not wait for the first one's listing.
 func TestParallelCallsGiveOneFolderNote(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
-	svc := sourcenav.NewService()
+	svc := sourcenav.NewService(nil)
 	svc.BeginTurn("s-par", "turn-1")
 	input := func(list func(context.Context) guidance.SourceNavDirectory) sourcenav.EvaluateInput {
 		return sourcenav.EvaluateInput{
@@ -337,7 +337,7 @@ func TestParallelCallsGiveOneFolderNote(t *testing.T) {
 func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testing.T) {
 	warmGoGrammar(t)
 	goSrc := "package demo\n\nfunc Outer() {\n\tx := 1\n\ty := 2\n\tz := x + y\n\t_ = z\n}\n"
-	svc := sourcenav.NewService()
+	svc := sourcenav.NewService(nil)
 
 	// 1. Prepare turn A (read + area), do not settle yet.
 	readA := sourcenav.EvaluateInput{
@@ -459,7 +459,7 @@ func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testi
 func TestSettleDistinguishesSourceLineDeliveryFromNoteDelivery(t *testing.T) {
 	warmGoGrammar(t)
 	goSrc := "package demo\n\nfunc Outer() {\n\tx := 1\n\ty := 2\n}\n" // lines 3-6
-	svc := sourcenav.NewService()
+	svc := sourcenav.NewService(nil)
 
 	firstHalf := sourcenav.EvaluateInput{
 		EnabledPolicies: everyPolicy,
@@ -508,7 +508,7 @@ func TestSettleDistinguishesSourceLineDeliveryFromNoteDelivery(t *testing.T) {
 }
 
 func TestAreaContextAggregationDeduplicatesOverlappingWindowsAndTruncatedCounts(t *testing.T) {
-	svc := sourcenav.NewService()
+	svc := sourcenav.NewService(nil)
 	svc.BeginTurn("s-agg", "t1")
 
 	// pkgA has two overlapping reads (1..20 and 10..25 => 25 distinct lines, NOT 36).

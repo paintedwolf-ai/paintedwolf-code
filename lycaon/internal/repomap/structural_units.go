@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 const maxStructuralUnits = 4096
@@ -58,6 +57,7 @@ var parserWrapperKinds = map[string]bool{
 type embeddedAnalysis struct {
 	units     []StructuralUnit
 	calls     []CallReference
+	gaps      []EmbeddedGap
 	truncated bool
 	failure   *tsparse.Failure
 }
@@ -89,7 +89,6 @@ func extractStructuralUnits(
 	}
 
 	var units []StructuralUnit
-	var embedded embeddedAnalysis
 	emittedDefSpans := make(map[byteSpan]struct{}, len(defs))
 	walkTruncated := false
 	root := tree.RootNode()
@@ -100,23 +99,15 @@ func extractStructuralUnits(
 		if node == nil || !node.IsNamed() || node.HasError() && node.IsError() || node.IsMissing() {
 			return
 		}
+		if ctx.Err() != nil {
+			return
+		}
 		kind := node.Type(lang)
 		startByte := int(node.StartByte())
 		endByte := int(node.EndByte())
 		startPt := node.StartPoint()
 		endPt := node.EndPoint()
 		firstLine, lastLine := InclusiveLineSpan(startByte, endByte, int(startPt.Row), int(endPt.Row), int(endPt.Column))
-
-		// Handle embedded blocks declared by the shared filekind grammar contract.
-		if embSpec, ok := filekind.EmbeddedElement(langName, kind); ok {
-			emb := analyzeEmbeddedElement(ctx, lang, node, src, embSpec)
-			embedded.units = append(embedded.units, emb.units...)
-			embedded.calls = append(embedded.calls, emb.calls...)
-			embedded.truncated = embedded.truncated || emb.truncated
-			if embedded.failure == nil {
-				embedded.failure = emb.failure
-			}
-		}
 
 		nextPrefix := keyPrefix
 		span := byteSpan{start: startByte, end: endByte}
@@ -180,6 +171,10 @@ func extractStructuralUnits(
 	}
 
 	walk(root, "")
+	embedded := analyzeEmbedded(ctx, langName, tree, src)
+	if embedded.failure != nil {
+		return nil, false, embedded
+	}
 
 	// Ensure any tagged definition that wasn't matched to a CST node by exact byte
 	// span is still represented, without re-adding bare duplicates for spans
@@ -205,7 +200,7 @@ func extractStructuralUnits(
 	units = append(units, embedded.units...)
 
 	normalized, normTruncated := normalizeStructuralUnits(units)
-	return normalized, walkTruncated || normTruncated || embedded.truncated || embedded.failure != nil, embedded
+	return normalized, walkTruncated || normTruncated || embedded.truncated, embedded
 }
 
 func shouldEmitStructuralUnit(isRoot bool, comments []string, kind string, namedChildren int, firstLine, lastLine int, hasDef bool) bool {
@@ -337,118 +332,4 @@ func normalizeStructuralUnits(units []StructuralUnit) ([]StructuralUnit, bool) {
 		}
 	}
 	return out, truncated
-}
-
-func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language, elem *gotreesitter.Node, src []byte, spec filekind.EmbeddedElementSpec) embeddedAnalysis {
-	var rawNode *gotreesitter.Node
-	embLangName := spec.DefaultLang
-	for i := 0; i < int(elem.NamedChildCount()); i++ {
-		child := elem.NamedChild(i)
-		ct := child.Type(hostLang)
-		if ct == "start_tag" && spec.LangAttr != "" {
-			if langVal, ok := startTagAttributeValue(hostLang, child, src, spec.LangAttr); ok {
-				switch strings.ToLower(langVal) {
-				case "ts", "typescript":
-					embLangName = "typescript"
-				case "tsx":
-					embLangName = "tsx"
-				}
-			}
-		}
-		if ct == "raw_text" {
-			rawNode = child
-		}
-	}
-	if rawNode == nil {
-		return embeddedAnalysis{}
-	}
-	baseStartByte := int(rawNode.StartByte())
-	baseEndByte := int(rawNode.EndByte())
-	if baseEndByte <= baseStartByte || baseEndByte > len(src) {
-		return embeddedAnalysis{}
-	}
-	embSrc := src[baseStartByte:baseEndByte]
-	if len(strings.TrimSpace(string(embSrc))) == 0 {
-		return embeddedAnalysis{}
-	}
-	entry := grammars.DetectLanguageByName(embLangName)
-	if entry == nil || entry.Language() == nil {
-		return embeddedAnalysis{}
-	}
-	baseRow := int(rawNode.StartPoint().Row)
-	baseCol := int(rawNode.StartPoint().Column)
-
-	parsed := bundledTaggers.tag(ctx, *entry, embSrc)
-	if parsed.failure != nil || parsed.noTagger {
-		return embeddedAnalysis{failure: parsed.failure}
-	}
-
-	out := embeddedAnalysis{truncated: parsed.unitsTruncated, failure: parsed.embedded}
-	for _, u := range parsed.units {
-		mapped := u
-		mapped.FirstLine += baseRow
-		mapped.LastLine += baseRow
-		if mapped.NameLine > 0 {
-			mapped.NameLine += baseRow
-		}
-		mapped.StartByte += baseStartByte
-		mapped.EndByte += baseStartByte
-		out.units = append(out.units, mapped)
-	}
-	for _, c := range parsed.calls {
-		mapped := c
-		mapped.Line += baseRow
-		if mapped.StartRow == 0 {
-			mapped.StartCol += baseCol
-		}
-		if mapped.EndRow == 0 {
-			mapped.EndCol += baseCol
-		}
-		mapped.StartRow += baseRow
-		mapped.EndRow += baseRow
-		mapped.StartByte += baseStartByte
-		mapped.EndByte += baseStartByte
-		out.calls = append(out.calls, mapped)
-	}
-	return out
-}
-
-// startTagAttributeValue reads an exact attribute name and its unquoted value
-// from an HTML/Vue start_tag CST node instead of matching substrings over raw text.
-func startTagAttributeValue(lang *gotreesitter.Language, startTag *gotreesitter.Node, src []byte, wantName string) (string, bool) {
-	if startTag == nil {
-		return "", false
-	}
-	for i := 0; i < int(startTag.NamedChildCount()); i++ {
-		attr := startTag.NamedChild(i)
-		if attr == nil || attr.Type(lang) != "attribute" {
-			continue
-		}
-		var name, val string
-		var hasVal bool
-		for j := 0; j < int(attr.NamedChildCount()); j++ {
-			part := attr.NamedChild(j)
-			if part == nil {
-				continue
-			}
-			switch part.Type(lang) {
-			case "attribute_name":
-				name = strings.TrimSpace(part.Text(src))
-			case "attribute_value":
-				val = strings.TrimSpace(part.Text(src))
-				hasVal = true
-			case "quoted_attribute_value":
-				raw := strings.TrimSpace(part.Text(src))
-				if len(raw) >= 2 && ((raw[0] == '"' && raw[len(raw)-1] == '"') || (raw[0] == '\'' && raw[len(raw)-1] == '\'')) {
-					raw = raw[1 : len(raw)-1]
-				}
-				val = strings.TrimSpace(raw)
-				hasVal = true
-			}
-		}
-		if strings.EqualFold(name, wantName) && hasVal {
-			return val, true
-		}
-	}
-	return "", false
 }
