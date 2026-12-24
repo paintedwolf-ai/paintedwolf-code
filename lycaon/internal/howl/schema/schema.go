@@ -27,6 +27,30 @@ var ddl string
 // generator's region markers are left out of the reference.
 var reference = regexp.MustCompile(`\n-- codegen:\S+:(?:start|end)\n`).ReplaceAllString(ddl, "")
 
+// closedBy matches a column whose CHECK lists one vocabulary's values.
+var closedBy = regexp.MustCompile(`CHECK\(([a-z_]+) IN \(\n-- codegen:([A-Za-z0-9]+):start\n`)
+
+// Vocabularies names the vocabulary that closes each column of a relation in
+// the records or root database, keyed by relation name and column.
+func Vocabularies() map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for _, statement := range strings.Split(ddl, ";\n") {
+		_, rest, ok := strings.Cut(statement, "CREATE TABLE ")
+		if !ok {
+			continue
+		}
+		name, _, _ := strings.Cut(rest, "(")
+		name = strings.TrimPrefix(name, RecordsSchema+".")
+		for _, m := range closedBy.FindAllStringSubmatch(rest, -1) {
+			if out[name] == nil {
+				out[name] = map[string]string{}
+			}
+			out[name][m[1]] = m[2]
+		}
+	}
+	return out
+}
+
 // Reference is executable with stock SQLite on an empty connection.
 func Reference() string { return reference }
 
@@ -61,7 +85,9 @@ type Column struct {
 	Key        int
 	// Hidden columns carry table-valued arguments of a record relation.
 	Hidden bool
-	domain map[any]bool
+	// Allowed lists every value of a closed text column, in declared order.
+	Allowed []string
+	domain  map[any]bool
 }
 type Object struct {
 	Name, Owner string

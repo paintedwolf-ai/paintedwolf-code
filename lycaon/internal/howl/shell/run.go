@@ -253,6 +253,7 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	if p.Intent != "" && deps.incomplete() {
 		return errors.New("incomplete edit selection")
 	}
+	s.empty = false
 	var ask askDemand
 	ask.add(s.records, p)
 	if err := ask.check(ctx); err != nil {
@@ -271,6 +272,9 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	if s.records.Untrusted() {
 		s.result.Untrusted = true
 		s.copyState.MarkUntrusted()
+	}
+	if s.empty {
+		s.noteUnlistedValues(p)
 	}
 	for _, cov := range s.records.StatementCoverage() {
 		deps.add(Source{Root: cov.RootID, Snapshot: cov.Snapshot, Relation: string(cov.Entry.Relation), Reason: string(cov.Entry.Reason)})
@@ -422,6 +426,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 		return streamErr
 	}
 	s.delivered += out.rows
+	s.empty = out.rows == 0 && !out.truncated
 	if out.truncated {
 		s.store.tracing = nil
 		if len(p.Writes) > 0 {

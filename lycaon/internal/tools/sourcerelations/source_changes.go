@@ -119,7 +119,7 @@ func (b *rootBinder) readSourceChangesSnapshot(ctx context.Context, req recordre
 			RootId:            optString(eff.RootID),
 			Path:              eff.Path,
 			Actor:             actor,
-			EffectKind:        string(eff.Op),
+			EffectKind:        eff.Op,
 			ChangeClass:       changeClass,
 			Detail:            optString(detail),
 			Turn:              optInt64(eff.AuthoredTurn()),

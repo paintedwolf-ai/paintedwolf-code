@@ -52,6 +52,8 @@ type session struct {
 	opts                         Options
 	bindings                     map[string]any
 	delivered, bytes, statements int
+	// empty reports that the current statement ran to its end without a row.
+	empty                        bool
 	retired                      map[string]bool
 	result                       Result
 	module                       *graphsql.Module

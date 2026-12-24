@@ -211,11 +211,11 @@ func (r *Readers) Read(ctx context.Context, name Name, req Request) ([][]any, []
 	return out, cov, nil
 }
 
-func text(v *string) any {
+func text[T ~string](v *T) any {
 	if v == nil {
 		return nil
 	}
-	return *v
+	return string(*v)
 }
 
 func integer(v *int64) any {

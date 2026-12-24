@@ -192,7 +192,7 @@ func (p *Provider) BindSession(readers *recordrelations.Readers, scope SessionSu
 	}
 }
 
-func stringPtr(s string) *string {
+func stringPtr[T ~string](s T) *T {
 	if s == "" {
 		return nil
 	}
@@ -200,11 +200,11 @@ func stringPtr(s string) *string {
 	return &v
 }
 
-func textOrEmpty(s *string) string {
+func textOrEmpty[T ~string](s *T) string {
 	if s == nil {
 		return ""
 	}
-	return *s
+	return string(*s)
 }
 
 func int64Ptr(n int) *int64 {
@@ -234,34 +234,34 @@ func marshalJSONPtr(v any) *string {
 	return &s
 }
 
-func normalizeSeverity(level api.FindingLevel) string {
+func normalizeSeverity(level api.FindingLevel) api.FindingLevel {
 	switch strings.ToLower(strings.TrimSpace(string(level))) {
 	case "critical":
-		return "critical"
+		return api.FindingLevelCritical
 	case "high", "error":
-		return "high"
+		return api.FindingLevelHigh
 	case "medium", "warning":
-		return "medium"
+		return api.FindingLevelMedium
 	case "low", "note":
-		return "low"
+		return api.FindingLevelLow
 	case "info":
-		return "info"
+		return api.FindingLevelInfo
 	default:
-		return "unknown"
+		return api.FindingLevelUnknown
 	}
 }
 
-func severityRank(sev string) int64 {
+func severityRank(sev api.FindingLevel) int64 {
 	switch sev {
-	case "critical":
+	case api.FindingLevelCritical:
 		return 0
-	case "high":
+	case api.FindingLevelHigh:
 		return 1
-	case "medium":
+	case api.FindingLevelMedium:
 		return 2
-	case "low":
+	case api.FindingLevelLow:
 		return 3
-	case "info":
+	case api.FindingLevelInfo:
 		return 4
 	default:
 		return 5

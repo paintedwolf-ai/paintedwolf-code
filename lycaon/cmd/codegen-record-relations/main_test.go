@@ -12,7 +12,8 @@ import (
 
 func TestGeneratedCatalogMatchesCommitted(t *testing.T) {
 	outGo := filepath.Join(t.TempDir(), "relations.generated.go")
-	if err := run([]string{"--out-go", outGo}, &bytes.Buffer{}); err != nil {
+	vocab := filepath.Join("..", "..", "..", "docs", "openapi", "vocab")
+	if err := run([]string{"--out-go", outGo, "--vocab", vocab}, &bytes.Buffer{}); err != nil {
 		t.Fatalf("run codegen: %v", err)
 	}
 	generated, err := os.ReadFile(outGo) // #nosec G304 -- test temp path
@@ -23,13 +24,13 @@ func TestGeneratedCatalogMatchesCommitted(t *testing.T) {
 	if err != nil || !bytes.Equal(generated, committed) {
 		t.Fatalf("committed generation is stale: %v", err)
 	}
-	if err := run([]string{"--out-go", outGo, "--check"}, &bytes.Buffer{}); err != nil {
+	if err := run([]string{"--out-go", outGo, "--vocab", vocab, "--check"}, &bytes.Buffer{}); err != nil {
 		t.Fatalf("check: %v", err)
 	}
 	if err := os.WriteFile(outGo, []byte("stale"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if run([]string{"--out-go", outGo, "--check"}, &bytes.Buffer{}) == nil {
+	if run([]string{"--out-go", outGo, "--vocab", vocab, "--check"}, &bytes.Buffer{}) == nil {
 		t.Fatal("stale output passed the check")
 	}
 	if run(nil, &bytes.Buffer{}) == nil || run([]string{"--unknown"}, &bytes.Buffer{}) == nil {

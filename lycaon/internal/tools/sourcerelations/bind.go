@@ -226,7 +226,7 @@ func shortSHA(sha string) string {
 	return sha
 }
 
-func optString(s string) *string {
+func optString[T ~string](s T) *T {
 	if s == "" {
 		return nil
 	}

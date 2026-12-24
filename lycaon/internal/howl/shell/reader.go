@@ -367,6 +367,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 	c.captureCoverage(c.owner.s.records.StatementCoverage())
 	defer func() { c.captureCoverage(c.owner.s.records.StatementCoverage()) }()
 	close(c.ready)
+	delivered := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -381,6 +382,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 			if err := rows.Err(); err != nil {
 				return err
 			}
+			c.owner.s.empty = !delivered
 			return c.Guard(func() error { return nil })
 		}
 		s := c.owner.s
@@ -403,6 +405,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 			return err
 		}
 		s.delivered++
+		delivered = true
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

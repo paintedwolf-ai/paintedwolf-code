@@ -168,8 +168,7 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: missing})
 		}
 		counts, known := openCounts(scans)
-		for _, level := range closedSeverities {
-			sev := string(level)
+		for _, sev := range closedSeverities {
 			row := recordrelations.ScanStatusRow{
 				PassId:            pass.PassID,
 				StartedAt:         pass.StartedAt,
@@ -207,8 +206,8 @@ func missingResults(pass PassRecord, scans []api.CodeScan) int64 {
 
 // openCounts counts open findings by severity. It reports false when a scan's
 // findings are no longer stored, so which of them are open is unknown.
-func openCounts(scans []api.CodeScan) (map[string]int64, bool) {
-	counts := map[string]int64{}
+func openCounts(scans []api.CodeScan) (map[api.FindingLevel]int64, bool) {
+	counts := map[api.FindingLevel]int64{}
 	for _, s := range scans {
 		if s.Status != api.CodeScanStatusComplete {
 			continue

@@ -6,6 +6,8 @@ import "github.com/lycaon/lycaon/internal/howl/hardening"
 type TableRef struct {
 	Count          int
 	Nullable       bool
+	// Nested marks a table a subquery outside FROM reads.
+	Nested         bool
 	Schemas        map[string]int
 	SchemaNullable map[string]bool
 }
@@ -176,7 +178,17 @@ func classifySelectCore(toks []string, tables map[string]TableRef, parentNullabl
 	}
 	// Also count any tables referenced inside scalar/WHERE/ORDER subqueries so
 	// self-references through subqueries are accounted for.
+	before := map[string]int{}
+	for name, ref := range tables {
+		before[name] = ref.Count
+	}
 	scanNestedSubqueries(toks, tables)
+	for name, ref := range tables {
+		if ref.Count > before[name] {
+			ref.Nested = true
+			tables[name] = ref
+		}
+	}
 	return plain, aggregated
 }
 

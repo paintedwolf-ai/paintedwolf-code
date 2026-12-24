@@ -107,6 +107,16 @@ type Result struct {
 	// Coverage holds typed incompleteness entries reported by record readers.
 	Coverage              []recordrelations.CoverageEntry
 	UncreditedRecordReads []UncreditedRecordRead
+	// UnlistedValues names the closed columns whose compared value left a
+	// completed statement without rows.
+	UnlistedValues []UnlistedValue
+}
+
+// UnlistedValue is one closed column with the values it can hold. The compared
+// value itself is not carried.
+type UnlistedValue struct {
+	Relation, Column string
+	Allowed          []string
 }
 
 // UncreditedRecordRead records an evidence relation read that did not earn

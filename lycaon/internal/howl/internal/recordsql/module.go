@@ -4,6 +4,7 @@
 package recordsql
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -58,8 +59,27 @@ type Module struct {
 	statementCoverageReads []CoverageRecord
 	sessionCoverage        []CoverageRecord
 	failure                error
+	// filters counts the statement's reads of a relation, and unlisted those
+	// that compared a closed column with a value its declaration does not list.
+	filters  map[tableRead]int
+	unlisted map[columnRead]*UnlistedValue
 	// Calls counts reader calls in the current statement.
 	Calls int
+}
+
+type tableRead struct{ alias, relation string }
+
+type columnRead struct {
+	tableRead
+	column string
+}
+
+// UnlistedValue is a closed column every read of its relation compared with
+// values outside its declared list.
+type UnlistedValue struct {
+	Alias, Relation, Column string
+	Values, Allowed         []string
+	reads                   int
 }
 
 type relation struct {
@@ -228,6 +248,42 @@ func (m *Module) BeginStatement(ctx context.Context, statement int) {
 	m.statementCoverageReads = nil
 	m.Calls = 0
 	m.failure = nil
+	m.filters, m.unlisted = map[tableRead]int{}, map[columnRead]*UnlistedValue{}
+}
+
+// UnlistedValues returns the closed columns that no read of the current
+// statement could match, in declared order.
+func (m *Module) UnlistedValues() []UnlistedValue {
+	var out []UnlistedValue
+	for key, found := range m.unlisted {
+		if found.reads == m.filters[key.tableRead] {
+			out = append(out, *found)
+		}
+	}
+	slices.SortFunc(out, func(a, b UnlistedValue) int {
+		return cmp.Or(cmp.Compare(a.Alias, b.Alias), cmp.Compare(a.Relation, b.Relation), cmp.Compare(a.Column, b.Column))
+	})
+	return out
+}
+
+// noteFilter compares one read's pushed equalities with the closed columns.
+func (m *Module) noteFilter(alias string, object schema.Object, equal map[string]any) {
+	table := tableRead{alias: strings.ToLower(alias), relation: object.Name}
+	m.filters[table]++
+	for _, column := range object.Columns {
+		value, compared := equal[column.Name].(string)
+		if !compared || len(column.Allowed) == 0 || slices.Contains(column.Allowed, value) {
+			continue
+		}
+		key := columnRead{tableRead: table, column: column.Name}
+		found := m.unlisted[key]
+		if found == nil {
+			found = &UnlistedValue{Alias: table.alias, Relation: object.Name, Column: column.Name, Allowed: column.Allowed}
+			m.unlisted[key] = found
+		}
+		found.reads++
+		found.Values = append(found.Values, value)
+	}
 }
 
 // StatementCoverage returns the typed incompleteness records recorded during
@@ -491,6 +547,7 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 		}
 		t.m.reads[key] = rows
 	}
+	t.m.noteFilter(t.alias, t.rel.object, req.Equal)
 	c.rows, c.offset = rows, 0
 	c.untrustedEligible = t.hasUntrustedRead()
 	c.observeRow()

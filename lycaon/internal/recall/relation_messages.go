@@ -20,11 +20,12 @@ const (
 )
 
 type transcriptRow struct {
-	id, role, kind, workerID, createdAt, body string
-	ord, seq                                  int64
-	trust                                     api.ContentTrustTier
-	shortened                                 bool
-	handles, parts, calls, result             string
+	id, kind, workerID, createdAt, body string
+	role                                api.MessageRole
+	ord, seq                            int64
+	trust                               api.ContentTrustTier
+	shortened                           bool
+	handles, parts, calls, result       string
 }
 
 func (r transcriptRow) untrusted() bool { return r.trust != api.ContentTrustTierTrusted }
@@ -121,7 +122,7 @@ func (m transcriptRow) split() ([]recordrelations.MessagePartsRow, error) {
 		}
 	}
 	first := recordrelations.MessagePartsRow{Kind: partText, Body: &m.body, RowUntrusted: m.untrusted()}
-	if m.role == string(api.MessageRoleTool) {
+	if m.role == api.MessageRoleTool {
 		args, err := argumentText(result.ToolArgs)
 		if err != nil {
 			return nil, err

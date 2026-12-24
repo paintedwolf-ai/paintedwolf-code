@@ -249,7 +249,7 @@ func (d Deps) effectiveRootSession() string {
 	return strings.TrimSpace(d.SessionID)
 }
 
-func strPtr(s string) *string {
+func strPtr[T ~string](s T) *T {
 	if s == "" {
 		return nil
 	}

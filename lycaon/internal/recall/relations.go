@@ -108,7 +108,7 @@ func equalText(req recordrelations.Request, columns map[string]string) (where []
 	return where, args
 }
 
-func optional(value string) *string {
+func optional[T ~string](value T) *T {
 	if value == "" {
 		return nil
 	}
