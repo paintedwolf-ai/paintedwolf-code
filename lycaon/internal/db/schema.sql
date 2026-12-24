@@ -2377,7 +2377,7 @@ CREATE INDEX IF NOT EXISTS idx_worker_jobs_workflow ON worker_jobs(workflow_run_
 CREATE INDEX IF NOT EXISTS idx_worker_jobs_child_session_created
     ON worker_jobs(child_session_id, created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_worker_jobs_source_tool_call
-    ON worker_jobs(parent_session_id, source_tool_call_id)
+    ON worker_jobs(parent_session_id, source_tool_call_id, source_args_digest)
     WHERE parent_session_id IS NOT NULL AND source_tool_call_id != '';
 CREATE INDEX IF NOT EXISTS idx_worker_jobs_claim
     ON worker_jobs(status, execution_target, project_id, created_at);

@@ -119,7 +119,7 @@ func (r Assignments) AssertInitial(ctx context.Context, run *api.WorkflowRun, ta
 		return err
 	}
 	for _, prior := range tasks {
-		if prior.ID == task.ID || prior.SourceToolCallID != "" && prior.SourceToolCallID == task.SourceToolCallID {
+		if prior.ID == task.ID || prior.SameStart(*task) {
 			continue
 		}
 		if prior.WorkflowPhase == task.WorkflowPhase && prior.AgentType == task.AgentType && prior.WorkflowWorkID == task.WorkflowWorkID && !prior.Status.IsTerminal() {

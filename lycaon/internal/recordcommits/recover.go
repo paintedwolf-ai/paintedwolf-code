@@ -131,12 +131,16 @@ func (s *Store) settleEnd(ctx context.Context, r Record) error {
 	return s.setAsideService(ctx, r, err)
 }
 
-// setAsideService sets a record aside when its service is missing. Any other
+// setAsideService sets a record aside when its service is missing or cannot
+// read what an earlier version prepared. Any other
 // error leaves it as it was, to be tried again.
 func (s *Store) setAsideService(ctx context.Context, r Record, err error) error {
 	var missing *ServiceError
 	if errors.As(err, &missing) {
 		return s.setAside(ctx, r, ApplyUnavailable)
+	}
+	if errors.Is(err, ErrPreparedUnreadable) {
+		return s.setAside(ctx, r, RequestsUnreadable)
 	}
 	return err
 }

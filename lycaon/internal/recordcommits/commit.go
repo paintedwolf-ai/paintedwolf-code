@@ -76,11 +76,15 @@ func (p *Proposal) Requests() []recordrelations.WriteRequest {
 // the commit settles and the approval shows it.
 const MaxPrepared = 256 << 10
 
-// running fails once the call's session was stopped.
+// running fails once the call has ended or its session was stopped.
 func (c *Call) running() error {
 	c.store.mu.Lock()
 	defer c.store.mu.Unlock()
-	if c.store.live[callKey{c.sessionID, c.id}].stopped {
+	call := c.store.live[callKey{c.sessionID, c.id}]
+	switch {
+	case call == nil:
+		return ErrCallRequired
+	case call.stopped:
 		return ErrStopped
 	}
 	return nil

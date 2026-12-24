@@ -218,6 +218,10 @@ var ErrUncertain = errors.New("record commit outcome is not known")
 // applied.
 var ErrStopped = errors.New("the session was stopped during this call")
 
+// ErrPreparedUnreadable reports a prepared value that this version of its
+// service cannot read. The record is set aside and never worked out again.
+var ErrPreparedUnreadable = errors.New("prepared record request is unreadable")
+
 // errStale reports a record another claim has taken over.
 var errStale = errors.New("record commit was claimed elsewhere")
 

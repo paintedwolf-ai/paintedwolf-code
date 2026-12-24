@@ -157,7 +157,7 @@ func (m *Fanout) AssertWorkerTask(ctx context.Context, task *api.WorkerTask) err
 	}
 	isContinuation := false
 	for _, prior := range tasks {
-		if prior.SourceToolCallID != "" && prior.SourceToolCallID == task.SourceToolCallID && prior.ParentSessionID == task.ParentSessionID {
+		if prior.SameStart(*task) {
 			return nil
 		}
 		if task.ChildSessionID != "" && prior.ChildSessionID == task.ChildSessionID {

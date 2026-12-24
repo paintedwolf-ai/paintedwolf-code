@@ -179,6 +179,12 @@ func (q *SQLQueue) CommitStart(ctx context.Context, task api.WorkerTask, write f
 	})
 }
 
+// CheckStart refuses a prepared job whose prerequisites or workflow no longer
+// admit it. The caller holds the session's admission.
+func (q *SQLQueue) CheckStart(ctx context.Context, task api.WorkerTask) error {
+	return q.checkAdmission(ctx, &task)
+}
+
 // InsertTaskTx adds a prepared task to the caller's transaction.
 func (q *SQLQueue) InsertTaskTx(ctx context.Context, tx *sql.Tx, task api.WorkerTask) error {
 	if err := insertTask(ctx, tx, q.store.queries.WithTx(tx), task, false); err != nil {
