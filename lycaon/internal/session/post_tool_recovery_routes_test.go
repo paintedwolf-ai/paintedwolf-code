@@ -64,7 +64,7 @@ func TestSandboxRecoveryRoutesDeclaredCapabilityFacts(t *testing.T) {
 					}
 					contract, known := toolcontract.Lookup(tool)
 					canRequest := tc.capability != "" && known && slices.Contains(contract.CapabilityRequestFields(), tc.capability)
-					if state == "failed" && !canRequest && strings.Contains(out, "Fix:") {
+					if state == "failed" && !canRequest && strings.Contains(out, "capability_request.") {
 						t.Fatalf("unsupported or ungrounded request acquired a recipe: %s", out)
 					}
 					if canRequest && (!strings.Contains(out, "capability_request."+tc.capability) || !strings.Contains(out, "Preserve completed effects")) {
