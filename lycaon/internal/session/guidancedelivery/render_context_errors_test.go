@@ -2,6 +2,7 @@ package guidancedelivery
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 
@@ -66,11 +67,8 @@ func (r *recordedSignals) Append(_ context.Context, _ string, messages ...api.Me
 	return nil
 }
 
-func (r *recordedSignals) AppendWorkerNotice(ctx context.Context, session string, message api.Message, _ api.WorkerResultRef) (api.Message, error) {
-	if err := r.Append(ctx, session, message); err != nil {
-		return api.Message{}, err
-	}
-	return message, nil
+func (r *recordedSignals) AppendWith(ctx context.Context, session string, _ func(*sql.Tx) error, messages ...api.Message) error {
+	return r.Append(ctx, session, messages...)
 }
 
 func newRenderContextErrorHarness(t *testing.T, sessions Sessions, transcripts TranscriptStore, frame inject.CoordinatorTurnFrameSource, reader RequestReader) (*Service, *recordedSignals) {
