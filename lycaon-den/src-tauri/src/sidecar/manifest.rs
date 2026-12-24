@@ -8,7 +8,25 @@ use std::path::{Component, Path, PathBuf};
 
 pub(crate) const FORMAT_VERSION: u32 = 2;
 pub(crate) const PACKAGE_NAME: &str = "painted-wolf-code";
-pub(crate) const MANIFEST_LIMIT: u64 = 16 << 20;
+const MANIFEST_LIMIT: u64 = 16 << 20;
+pub(crate) const TOO_LARGE_GUIDANCE: &str = "The file list of this installation is larger than Painted Wolf Code accepts. Install the current package again.";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ManifestError {
+    ReadFailed(String),
+    TooLarge,
+    Invalid(String),
+}
+
+impl std::fmt::Display for ManifestError {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ReadFailed(reason) => write!(output, "manifest unreadable: {reason}"),
+            Self::TooLarge => write!(output, "manifest exceeds {MANIFEST_LIMIT} bytes"),
+            Self::Invalid(reason) => write!(output, "manifest invalid: {reason}"),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -84,22 +102,25 @@ fn resolve_relative(base_dir: &str, target: &str) -> Option<String> {
 }
 
 impl Manifest {
-    pub(crate) fn from_reader(reader: impl Read, max: u64, root: &Path) -> Result<Self, String> {
+    pub(crate) fn from_reader(reader: impl Read, root: &Path) -> Result<Self, ManifestError> {
         let mut raw = Vec::new();
-        reader.take(max + 1).read_to_end(&mut raw).map_err(|e| e.to_string())?;
-        if raw.len() as u64 > max {
-            return Err("manifest exceeds size limit".into());
+        reader
+            .take(MANIFEST_LIMIT + 1)
+            .read_to_end(&mut raw)
+            .map_err(|e| ManifestError::ReadFailed(e.to_string()))?;
+        if raw.len() as u64 > MANIFEST_LIMIT {
+            return Err(ManifestError::TooLarge);
         }
-        Self::from_slice(&raw, root)
+        Self::from_slice(&raw, root).map_err(ManifestError::Invalid)
     }
 
-    pub(crate) fn from_slice(raw: &[u8], root: &Path) -> Result<Self, String> {
+    fn from_slice(raw: &[u8], root: &Path) -> Result<Self, String> {
         let manifest: Self = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
         manifest.validate(root)?;
         Ok(manifest)
     }
 
-    pub(crate) fn validate(&self, root: &Path) -> Result<(), String> {
+    fn validate(&self, root: &Path) -> Result<(), String> {
         if self.format_version != FORMAT_VERSION
             || self.package != PACKAGE_NAME
             || self.version.is_empty()
@@ -226,6 +247,16 @@ impl Executable {
         }
         Ok(())
     }
+}
+
+/// The same manifest at the largest size every reader admits, then one byte beyond it.
+#[cfg(test)]
+pub(crate) fn at_and_beyond_limit(raw: &[u8]) -> [Vec<u8>; 2] {
+    [MANIFEST_LIMIT as usize, MANIFEST_LIMIT as usize + 1].map(|size| {
+        let mut padded = raw.to_vec();
+        padded.resize(size, b' ');
+        padded
+    })
 }
 
 #[cfg(test)]

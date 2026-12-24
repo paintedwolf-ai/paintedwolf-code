@@ -2,7 +2,7 @@
 //! Unprotected native packages refuse fresh child work when package replacement
 //! changes the running desktop's installation.
 
-use super::manifest::{Manifest, VerifyError, MANIFEST_LIMIT};
+use super::manifest::{Manifest, ManifestError, VerifyError, TOO_LARGE_GUIDANCE};
 use std::io::Read;
 use std::path::Path;
 
@@ -17,6 +17,8 @@ pub(super) enum RestartReason {
     ManifestUnavailable,
     DesktopIdentityChanged,
     RunningImageUnavailable,
+    /// Not a restart requirement: the same installation is read again.
+    ManifestTooLarge,
     /// Not a restart requirement: the replacement check could not run, and a retry asks again.
     OwnershipUnknown(QueryReason),
 }
@@ -27,13 +29,14 @@ impl RestartReason {
             Self::ManifestUnavailable => (RESTART_GUIDANCE, "manifest_unavailable"),
             Self::DesktopIdentityChanged => (RESTART_GUIDANCE, "desktop_identity_changed"),
             Self::RunningImageUnavailable => (RESTART_GUIDANCE, "running_image_unavailable"),
+            Self::ManifestTooLarge => (TOO_LARGE_GUIDANCE, "manifest_too_large"),
             Self::OwnershipUnknown(_) => (UNVERIFIED_GUIDANCE, "package_ownership_unknown"),
         };
         format!("{copy} ({code})")
     }
 
     pub(super) fn restart_required(self) -> bool {
-        !matches!(self, Self::OwnershipUnknown(_))
+        !matches!(self, Self::ManifestTooLarge | Self::OwnershipUnknown(_))
     }
 
     pub(super) fn start_error(self) -> SidecarStartError {
@@ -102,8 +105,12 @@ fn verify_current(
     manifest: impl Read,
     running: impl Read,
 ) -> Result<(), RestartReason> {
-    let manifest = Manifest::from_reader(manifest, MANIFEST_LIMIT, root)
-        .map_err(|_| RestartReason::ManifestUnavailable)?;
+    let manifest = Manifest::from_reader(manifest, root).map_err(|error| match error {
+        ManifestError::TooLarge => RestartReason::ManifestTooLarge,
+        ManifestError::ReadFailed(_) | ManifestError::Invalid(_) => {
+            RestartReason::ManifestUnavailable
+        }
+    })?;
     if manifest.architecture != std::env::consts::ARCH {
         return Err(RestartReason::ManifestUnavailable);
     }
@@ -214,6 +221,20 @@ mod tests {
             ),
             Err(RestartReason::ManifestUnavailable)
         );
+    }
+
+    #[test]
+    fn a_manifest_beyond_the_limit_does_not_ask_for_a_restart() {
+        let root = Path::new("/opt/painted-wolf-code");
+        let [largest, beyond] =
+            crate::sidecar::manifest::at_and_beyond_limit(&manifest(b"desktop"));
+        assert_eq!(verify_current(root, largest.as_slice(), b"desktop".as_slice()), Ok(()));
+        let refused = verify_current(root, beyond.as_slice(), b"desktop".as_slice()).unwrap_err();
+        assert_eq!(refused, RestartReason::ManifestTooLarge);
+        assert!(matches!(
+            refused.start_error(),
+            SidecarStartError::InstallationUnverified(_)
+        ));
     }
 
     #[test]

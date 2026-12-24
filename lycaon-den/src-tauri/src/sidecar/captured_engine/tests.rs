@@ -150,25 +150,21 @@ fn changed_open_engine_and_invalid_manifest_are_refused() {
         capture(&root, &desktop, false),
         Err(AdmissionError::ManifestUnavailable)
     ));
-    std::fs::write(
-        root.join("manifest.json"),
-        vec![b' '; MANIFEST_LIMIT as usize + 1],
-    )
-    .unwrap();
-    assert!(matches!(
-        capture(&root, &desktop, false),
-        Err(AdmissionError::ManifestUnavailable)
-    ));
 }
 
 #[test]
 fn every_manifest_size_the_package_may_have_is_admitted() {
     let (root, desktop) = fixture();
     let path = root.join("manifest.json");
-    let mut raw = std::fs::read(&path).unwrap();
-    raw.resize(crate::sidecar::manifest::MANIFEST_LIMIT as usize, b' ');
-    std::fs::write(&path, raw).unwrap();
+    let [largest, beyond] =
+        crate::sidecar::manifest::at_and_beyond_limit(&std::fs::read(&path).unwrap());
+    std::fs::write(&path, largest).unwrap();
     assert!(capture(&root, &desktop, false).is_ok());
+    std::fs::write(&path, beyond).unwrap();
+    assert!(matches!(
+        capture(&root, &desktop, false),
+        Err(AdmissionError::ManifestTooLarge)
+    ));
 }
 
 #[test]

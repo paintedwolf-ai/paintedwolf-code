@@ -1,19 +1,18 @@
 //! Auxiliary children execute a retained engine from the running desktop generation.
-use super::manifest::{Executable, Manifest};
+use super::manifest::{Executable, Manifest, ManifestError, TOO_LARGE_GUIDANCE};
 use sha2::{Digest, Sha256};
 use std::fs::File;
-use std::io::Read;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::Path;
 use std::sync::OnceLock;
 
 static ENGINE: OnceLock<Result<CapturedEngine, AdmissionError>> = OnceLock::new();
-const MANIFEST_LIMIT: u64 = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AdmissionError {
     ManifestUnavailable,
+    ManifestTooLarge,
     GenerationMismatch,
     EngineUnavailable,
     UnqualifiedInstallation,
@@ -25,6 +24,7 @@ impl AdmissionError {
             Self::UnqualifiedInstallation => {
                 "This installation has no verified native update transport"
             }
+            Self::ManifestTooLarge => TOO_LARGE_GUIDANCE,
             _ => "Restart Painted Wolf Code to use the installed update transport",
         }
     }
@@ -90,19 +90,15 @@ fn capture(
     let metadata = file
         .metadata()
         .map_err(|_| AdmissionError::ManifestUnavailable)?;
-    if !metadata.is_file() || metadata.len() > MANIFEST_LIMIT || package_owned && !owned(&metadata)
-    {
+    if !metadata.is_file() || package_owned && !owned(&metadata) {
         return Err(AdmissionError::ManifestUnavailable);
     }
-    let mut raw = Vec::new();
-    file.take(MANIFEST_LIMIT + 1)
-        .read_to_end(&mut raw)
-        .map_err(|_| AdmissionError::ManifestUnavailable)?;
-    if raw.len() as u64 > MANIFEST_LIMIT {
-        return Err(AdmissionError::ManifestUnavailable);
-    }
-    let manifest =
-        Manifest::from_slice(&raw, root).map_err(|_| AdmissionError::ManifestUnavailable)?;
+    let manifest = Manifest::from_reader(file, root).map_err(|error| match error {
+        ManifestError::TooLarge => AdmissionError::ManifestTooLarge,
+        ManifestError::ReadFailed(_) | ManifestError::Invalid(_) => {
+            AdmissionError::ManifestUnavailable
+        }
+    })?;
     if manifest.architecture != std::env::consts::ARCH {
         return Err(AdmissionError::ManifestUnavailable);
     }

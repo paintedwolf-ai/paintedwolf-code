@@ -1,7 +1,7 @@
 //! The immutable package that contains this process. These facts describe
 //! layout; only the identity service's administrator-selected manifest is trust.
 
-use crate::sidecar::manifest::{Manifest, VerifyError, MANIFEST_LIMIT};
+use crate::sidecar::manifest::{Manifest, VerifyError};
 use serde::Deserialize;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -66,7 +66,7 @@ fn capture(executable: &Path, mut image: File) -> Result<Option<Generation>, Str
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("Nix layout unavailable: {e}")),
     };
-    let receipt: LayoutReceipt = read_json(receipt, 16384, "layout")?;
+    let receipt = read_layout(receipt)?;
     if receipt.format_version != 1
         || !receipt.output.is_absolute()
         || !receipt.nix_store.is_absolute()
@@ -78,10 +78,10 @@ fn capture(executable: &Path, mut image: File) -> Result<Option<Generation>, Str
     }
     let file = File::open(root.join("manifest.json"))
         .map_err(|e| format!("Nix manifest unavailable: {e}"))?;
-    let manifest: Manifest = read_json(file, MANIFEST_LIMIT, "manifest")?;
-    manifest
-        .validate(root)
-        .map_err(|_| "Nix manifest does not describe the running generation".to_string())?;
+    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+        return Err("Nix manifest must be a regular file".into());
+    }
+    let manifest = Manifest::from_reader(file, root).map_err(|e| format!("Nix {e}"))?;
     verify(&manifest, executable, &mut image)?;
     Ok(Some(Generation {
         root: root.to_path_buf(),
@@ -92,22 +92,19 @@ fn capture(executable: &Path, mut image: File) -> Result<Option<Generation>, Str
     }))
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(
-    file: File,
-    max: u64,
-    label: &str,
-) -> Result<T, String> {
+fn read_layout(file: File) -> Result<LayoutReceipt, String> {
+    const LIMIT: u64 = 16384;
     if !file.metadata().map_err(|e| e.to_string())?.is_file() {
-        return Err(format!("Nix {label} must be a regular file"));
+        return Err("Nix layout must be a regular file".into());
     }
     let mut raw = Vec::new();
-    file.take(max + 1)
+    file.take(LIMIT + 1)
         .read_to_end(&mut raw)
         .map_err(|e| e.to_string())?;
-    if raw.len() as u64 > max {
-        return Err(format!("Nix {label} too large"));
+    if raw.len() as u64 > LIMIT {
+        return Err("Nix layout too large".into());
     }
-    serde_json::from_slice(&raw).map_err(|e| format!("Nix {label} invalid: {e}"))
+    serde_json::from_slice(&raw).map_err(|e| format!("Nix layout invalid: {e}"))
 }
 
 fn verify(manifest: &Manifest, path: &Path, image: &mut File) -> Result<(), String> {
