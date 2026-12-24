@@ -26,7 +26,8 @@ type Unread struct {
 	settled map[nameWant]bool
 }
 
-type nameWant struct{ lang, name string }
+// nameWant is a name in one set of files, such as those of a language.
+type nameWant struct{ set, name string }
 
 func NewUnread(total int, paths []string) *Unread {
 	u := &Unread{Total: total, left: make(map[string]bool, len(paths)), paths: map[string]bool{}, names: map[nameWant][]string{}, settled: map[nameWant]bool{}}
@@ -58,14 +59,15 @@ func (u *Unread) Paths() []string {
 // Read asks for a file.
 func (u *Unread) Read(path string) { u.paths[path] = true }
 
-// Settled reports whether no file left of a language can declare name.
-func (u *Unread) Settled(lang, name string) bool {
-	return u.settled[nameWant{lang, strings.ToLower(name)}]
+// Settled reports whether no file left of a set can declare name.
+func (u *Unread) Settled(set, name string) bool {
+	return u.settled[nameWant{set, strings.ToLower(name)}]
 }
 
-// Search asks for the files among these that spell name.
-func (u *Unread) Search(lang, name string, among []string) {
-	u.names[nameWant{lang, strings.ToLower(name)}] = among
+// Search asks for the files of a set that spell name. Without a name it asks
+// for all of them.
+func (u *Unread) Search(set, name string, among []string) {
+	u.names[nameWant{set, strings.ToLower(name)}] = among
 }
 
 // Wanted reports whether anything was asked for.
@@ -83,7 +85,9 @@ func (u *Unread) Next(words func(paths []string, of map[string]bool) map[string]
 			of[part] = true
 		}
 		for _, path := range among {
-			if u.left[path] && !u.paths[path] {
+			if len(parts[want]) == 0 {
+				u.paths[path] = true
+			} else if u.left[path] && !u.paths[path] {
 				search[path] = true
 			}
 		}

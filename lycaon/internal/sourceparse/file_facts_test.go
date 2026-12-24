@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path"
 	"reflect"
 	"slices"
 	"strings"
@@ -375,16 +376,17 @@ func putFacts(t *testing.T, tx *sql.Tx, path, text string) {
 }
 
 // answerReading answers from a store whose rows are all out of date, and reads
-// only the files that the question asks for. It also gives those left unread.
-// The rows are nil when the question needs every file.
-func answerReading(t *testing.T, tx *sql.Tx, files workspace, q relation.Question, tables ...string) (map[string][][]any, []string) {
+// only the files that the question asks for. It also gives those left unread and
+// how often it had to read more. The rows are nil when the question needs every
+// file.
+func answerReading(t *testing.T, tx *sql.Tx, files workspace, q relation.Question, tables ...string) (rows map[string][][]any, left []string, rounds int) {
 	t.Helper()
 	paths := slices.Sorted(maps.Keys(files))
 	unread := filefacts.NewUnread(len(files), paths)
 	for i, path := range paths {
 		putFacts(t, tx, path, files[paths[(i+1)%len(paths)]])
 	}
-	for {
+	for ; ; rounds++ {
 		listed, err := files.Files(t.Context())
 		testutil.FailErr(t, "list files", err)
 		r := filefacts.NewReader(t.Context(), tx)
@@ -400,10 +402,10 @@ func answerReading(t *testing.T, tx *sql.Tx, files workspace, q relation.Questio
 		})
 		testutil.FailErr(t, "close reader", r.Close())
 		if err == nil {
-			return all, unread.Paths()
+			return all, unread.Paths(), rounds
 		}
 		if filling := (*relation.Filling)(nil); errors.As(err, &filling) {
-			return nil, unread.Paths()
+			return nil, unread.Paths(), rounds
 		}
 		if !errors.Is(err, filefacts.ErrUnread) {
 			t.Fatalf("answer %v with %q unread: %v", q, unread.Paths(), err)
@@ -445,7 +447,7 @@ func TestQuestionsReadWhatTheyNeed(t *testing.T) {
 		whole, tx := openStored(t, files), factStore(t, nil)
 		for path := range files {
 			q := relation.Question{Path: path}
-			got, unread := answerReading(t, tx, files, q, storedTables...)
+			got, unread, _ := answerReading(t, tx, files, q, storedTables...)
 			spared.Add(int64(len(unread)))
 			for table, rows := range answer(t, whole, q, storedTables...) {
 				if a, b := lines(rows), lines(got[table]); table != "coverage" && !slices.Equal(a, b) {
@@ -457,7 +459,7 @@ func TestQuestionsReadWhatTheyNeed(t *testing.T) {
 			if a, b := lines(rows), lines(answer(t, whole, q, table)[table]); !slices.Equal(a, b) {
 				t.Errorf("%s of %+v:\n%s\nwant\n%s", table, q, strings.Join(b, "\n"), strings.Join(a, "\n"))
 			}
-			got, unread := answerReading(t, tx, files, q, table)
+			got, unread, _ := answerReading(t, tx, files, q, table)
 			if got == nil {
 				for path, text := range files {
 					if strings.Contains(text, q.Name) {
@@ -492,6 +494,31 @@ func TestQuestionsReadWhatTheyNeed(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// Each time that a question reads more it goes over the whole project again.
+// How often depends on what the files refer to, not on how many lie together.
+func TestNeighboursAreReadTogether(t *testing.T) {
+	t.Parallel()
+	const neighbours = 5
+	for _, fx := range originRouteFixtures {
+		t.Run(fx.route+"/"+fx.lang, func(t *testing.T) {
+			t.Parallel()
+			crowded := maps.Clone(fx.files)
+			for name := range fx.files {
+				dir, ext := path.Dir(name), path.Ext(name)
+				for i := range neighbours {
+					crowded[path.Join(dir, fmt.Sprintf("neighbour%d%s", i, ext))] = fx.files[name][:strings.Index(fx.files[name], "\n")+1]
+				}
+			}
+			tx := factStore(t, nil)
+			_, _, alone := answerReading(t, tx, fx.files, relation.Question{Path: fx.callerFile}, "calls")
+			_, _, among := answerReading(t, tx, crowded, relation.Question{Path: fx.callerFile}, "calls")
+			if among > alone+1 {
+				t.Errorf("%d neighbours of each file raise the rounds of reading from %d to %d", neighbours, alone, among)
+			}
+		})
 	}
 }
 
