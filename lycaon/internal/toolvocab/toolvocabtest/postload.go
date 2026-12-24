@@ -14,10 +14,12 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessionprofiles "github.com/lycaon/lycaon/internal/session/profiles"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -28,6 +30,10 @@ import (
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// recordsOperand is how a turn without a renamed namespace addresses the
+// session records.
+var recordsOperand = workspace.QuotedOperand(workspace.DefaultNamespace, workspace.RecordsName)
 
 func currentCommandReach(auth ActorAuthority, held map[string]bool) toolreach.Request {
 	if !held[toolreach.ProgramTool] {
@@ -158,6 +164,7 @@ func ResolveCoordinatorTurnAuthority(ctx context.Context, spec CoordinatorTurnSp
 		Catalog: eff, SessionMode: string(mode), Profiles: narrowed, Schemas: schemas, RootCount: spec.RootCount,
 		HasGit: spec.HasGit, HasAnyGitRoot: spec.HasGit, WebSearch: spec.WebSearch,
 		SpawnAllowlist: spec.SpawnAllowlist, CommandExternalHidden: spec.CommandExternalHidden,
+		RecordsDatabase: recordsOperand,
 	}
 	deps := promptloop.ContextDeps{
 		Tools:              reg,
@@ -194,7 +201,7 @@ func ResolveCoordinatorTurnAuthority(ctx context.Context, spec CoordinatorTurnSp
 		return ActorAuthority{}, err
 	}
 	metas, surfaceID := turn.Metas, turn.SurfaceID
-	filter := platform.ToolFilter{ProfileID: prompts.CoordinatorProfileID, SurfaceID: surfaceID, ProjectRootCount: spec.RootCount}
+	filter := platform.ToolFilter{ProfileID: prompts.CoordinatorProfileID, SurfaceID: surfaceID, ProjectRootCount: spec.RootCount, RecordsDatabase: recordsOperand}
 	progReach, err := exec.Metadata.ProgramReach(ctx, filter)
 	if err != nil {
 		return ActorAuthority{}, err
@@ -255,6 +262,7 @@ func ResolveWorkerAuthorityForSession(
 		Catalog: eff, SessionMode: string(sessionMode), Profiles: narrowed, Schemas: schemas, RootCount: rc,
 		HasGit: hasGit, HasAnyGitRoot: hasGit, OnWorkerBranch: onWorkerBranch,
 		WebSearch: webSearch, CommandExternalHidden: externalHidden,
+		RecordsDatabase: recordsOperand,
 	}
 	deps := promptloop.ContextDeps{
 		Tools:              reg,
@@ -271,7 +279,7 @@ func ResolveWorkerAuthorityForSession(
 		return ActorAuthority{}, err
 	}
 	metas := turn.Metas
-	filter := platform.ToolFilter{ProfileID: target.ToolProfile, ProjectRootCount: rc}
+	filter := platform.ToolFilter{ProfileID: target.ToolProfile, ProjectRootCount: rc, RecordsDatabase: recordsOperand}
 	progReach, err := exec.Metadata.ProgramReach(ctx, filter)
 	if err != nil {
 		return ActorAuthority{}, err
@@ -328,7 +336,8 @@ func buildTurnExecutor(
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	exec := toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(sandbox.NewBoundary(sandboxCfg, narrowed)), reg, toolprofiles.DefaultToolProfileID)
+	exec := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(
+		toolprofiles.NewProfilePolicyEngine(sandbox.NewBoundary(sandboxCfg, narrowed)), settings.NewBypassApprovalGate()), reg, toolprofiles.DefaultToolProfileID)
 	exec.Metadata.SetToolSchemas(schemas)
 	exec.Metadata.SetCommandExternalHidden(externalHidden)
 	return narrowed, schemas, reg, exec, nil

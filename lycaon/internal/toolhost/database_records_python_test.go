@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -94,7 +95,8 @@ func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
 		"command": {"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string"}}},
 		"python":  {"type": "object", "properties": map[string]any{"code": map[string]any{"type": "string"}, "module": map[string]any{"type": "string"}}},
 	}).WithProgramTable(
-		toolreach.NewProgramTable(
+		promptstest.DatabasePrograms(
+			recordrelations.Reach{},
 			map[string]bool{"sqlite3": true},
 			map[string]map[string]bool{"sqlite3": {"query": true, "session": true}},
 		),

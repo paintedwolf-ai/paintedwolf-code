@@ -261,7 +261,7 @@ func TestRecordsEntrySideBySideCommandPythonAndRecovery(t *testing.T) {
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(engine))
 
 	// Shared stock reach with writable command + python profile (both query and write sqlite3 modes).
-	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true, "write": true}})
+	programs := promptstest.DatabasePrograms(recordrelations.Reach{}, map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true, "write": true}})
 	ctx := toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "command", "python").WithProgramTable(programs))
 	writableProfile := sandbox.ToolProfile{ID: "fixture", Tools: map[string]bool{"command": true, "python": true}, CommandEffects: toolcontract.AllCommandEffects()}
 

@@ -9,7 +9,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -215,9 +214,7 @@ func TestBuildTurnRequestBoundsOptionalToolsWithoutMutatingDurableState(t *testi
 // the session they were resolved for.
 func TestRequestHistoryIsFittedWithTheTurnsPrograms(t *testing.T) {
 	f := newBudgetTestFixture(budgetTestCase{durable: map[string]bool{"verify": true}, wantProcText: "verify procedure"})
-	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}}).
-		WithRecordsDatabase(workspace.QuotedOperand(workspace.DefaultNamespace, workspace.RecordsName)).
-		WithRecordRelations(func(string, string) bool { return true })
+	programs := promptstest.DatabasePrograms(recordrelations.Reach{}, map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
 	var resolvedFor string
 	f.loop.Tools.Deps.ProgramReach = func(ctx context.Context, _, _ string) *toolreach.ProgramTable {
 		resolvedFor = sandbox.SessionIDFromContext(ctx)
