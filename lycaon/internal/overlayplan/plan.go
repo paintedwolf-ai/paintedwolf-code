@@ -1,17 +1,24 @@
 package overlayplan
 
 import (
+	"cmp"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/idset"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // PreviewSnapshot is overlay-level fields from the latest preview_overlay / promote_overlay.
 type PreviewSnapshot struct {
+	ID string
+	// Current reports that the project files and the other results the preview
+	// read are unchanged.
+	Current       bool
 	PromoteOrder  api.WorkerPromoteOrderKind
 	PromoteAfter  []string
 	BlockedBy     []string
@@ -19,110 +26,225 @@ type PreviewSnapshot struct {
 	ConflictPaths []string
 }
 
-// LatestResult names a job whose result is its worker's latest.
-type LatestResult struct {
-	Worker, Handle string
+// PreviewState is whether a result's latest preview still holds.
+type PreviewState string
+
+const (
+	PreviewCurrent       PreviewState = "current"
+	PreviewStale         PreviewState = "stale"
+	PreviewNeverComputed PreviewState = "never_computed"
+)
+
+// Result is what a worker's records say about one job's result.
+type Result struct {
+	WorkerID, Worker, Handle string
+	// Round orders the results of one worker.
+	Round int64
+	// Refused is why the worker's state admits no promotion, or empty.
+	Refused Reason
+	// Shelved reports changes left unlanded on purpose.
+	Shelved bool
 }
 
-// Build assembles a session-level promote sequence and overlap graph over each
-// worker's latest pending result, named by handle. Landing that result
-// disposes the worker's earlier rounds, so they take no place of their own.
-func Build(
-	sessionID string,
-	tasks []api.WorkerTask,
-	preview func(sessionID, jobID string) (PreviewSnapshot, bool),
-	latest map[string]LatestResult,
-) api.OverlayMergePlan {
+// Sources are the host facts a plan reads.
+type Sources struct {
+	// Preview is the job's latest preview, if one ran.
+	Preview func(jobID string) (PreviewSnapshot, bool)
+	// Results maps each job with unlanded changes to its result.
+	Results map[string]Result
+	// Roots are the roots a job's paths are spelled against.
+	Roots func(task api.WorkerTask) []projectroot.RootRef
+	// Stored lists the files the host stored a job's result as changing, by root.
+	// When it is nil or holds no list, the plan reads the paths the worker reported.
+	Stored func(task api.WorkerTask) ([]Path, bool)
+	// Lineage says what each result carries. When it is nil, each carries only
+	// its own changes.
+	Lineage *resultlineage.Lineage
+}
+
+// Path is one changed path. RootID and Rel identify it; Display is how the
+// result spells it.
+type Path struct {
+	RootID, Rel, Display string
+}
+
+type pathKey struct{ root, rel string }
+
+func (p Path) key() pathKey { return pathKey{p.RootID, p.Rel} }
+
+func comparePaths(a, b Path) int {
+	return cmp.Or(cmp.Compare(a.RootID, b.RootID), cmp.Compare(a.Rel, b.Rel))
+}
+
+// SharedPath is a path two or more pending results change.
+type SharedPath struct {
+	Path
+	Handles []string
+}
+
+// Entry is one result whose changes have not landed.
+type Entry struct {
+	JobID, Handle, Worker, AgentType string
+	Paths                            []Path
+	// Preview says whether the result's latest preview still holds, and
+	// PreviewID names it. Only a current one orders results and sorts paths.
+	Preview                   PreviewState
+	PreviewID                 string
+	Order                     api.WorkerPromoteOrderKind
+	CleanPaths, ConflictPaths []string
+	// After must land before this result: the results it builds on, and those
+	// its preview puts first. Before are those its preview puts after it.
+	After, Before []string
+	// Promotable reports that the host would land the result now.
+	Promotable bool
+	// Position is the result's place in the landing order from 1, or 0 when it has none.
+	Position int
+	// Reason is why the result has no place, and BlockedBy the results that hold it back.
+	Reason    Reason
+	BlockedBy []string
+
+	// current is a result no later one carries, from a worker that takes more
+	// work, and finished one whose round completed.
+	current, finished bool
+	// whole reports that the host stored the full list of Paths, each with its root.
+	whole bool
+}
+
+// Plan orders the landing of the results whose changes have not landed.
+type Plan struct {
+	Entries  []Entry
+	Shared   []SharedPath
+	Sequence []string
+	// Partial are the results whose list of files may lack some or name some
+	// under no root, so Shared and Sequence may miss an overlap.
+	Partial []string
+}
+
+// Build plans the landing of every unlanded result, named by handle. A round
+// that a later one of its worker carries lands with it, so only the last of them
+// takes a place, and a result built on an earlier one lands after the last.
+func Build(sessionID string, tasks []api.WorkerTask, src Sources) Plan {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return api.OverlayMergePlan{}
+		return Plan{}
 	}
-	var pending []api.WorkerTask
+	var open []api.WorkerTask
 	for _, task := range tasks {
-		if strings.TrimSpace(task.ParentSessionID) != sessionID {
+		named := src.Results[task.ID]
+		if strings.TrimSpace(task.ParentSessionID) != sessionID || !task.MergeStatus.IsInFlight() || named.Handle == "" {
 			continue
 		}
-		// A future merge phase holds review open, but cannot authorize
-		// previewing an overlay or recommending it for promotion.
-		if task.Status != api.WorkerStatusComplete || !task.MergeStatus.IsInFlight() {
-			continue
-		}
-		if latest[task.ID].Handle == "" {
-			continue
-		}
-		pending = append(pending, task)
+		open = append(open, task)
 	}
-	handles := func(jobIDs []string) []string {
+	if len(open) == 0 {
+		return Plan{}
+	}
+	slices.SortFunc(open, func(a, b api.WorkerTask) int { return cmp.Compare(a.ID, b.ID) })
+	holds := map[string]carried{}
+	// last is the latest round of the same worker that carries a job.
+	last := map[string]Result{}
+	for _, task := range open {
+		named := src.Results[task.ID]
+		holds[task.ID] = src.carried(task.ID)
+		for _, id := range holds[task.ID].jobs {
+			if at := src.Results[id]; at.WorkerID == named.WorkerID && named.Round > max(at.Round, last[id].Round) {
+				last[id] = named
+			}
+		}
+	}
+	// carriers names the other workers' results that land what the jobs changed.
+	carriers := func(jobIDs []string, of Result) []string {
 		var out []string
 		for _, id := range jobIDs {
-			if h := latest[strings.TrimSpace(id)].Handle; h != "" {
-				out = append(out, h)
+			id = strings.TrimSpace(id)
+			if at := src.Results[id]; at.WorkerID != of.WorkerID {
+				out = appendMissing(out, []string{cmp.Or(last[id].Handle, at.Handle)}, of.Handle)
 			}
 		}
 		return out
 	}
-	if len(pending) == 0 {
-		return api.OverlayMergePlan{}
+
+	plan := Plan{Entries: make([]Entry, 0, len(open))}
+	bases := map[string][]string{}
+	for _, task := range open {
+		named := src.Results[task.ID]
+		entry := Entry{
+			JobID: task.ID, Handle: named.Handle, Worker: named.Worker, AgentType: strings.TrimSpace(task.AgentType),
+			finished: task.Status == api.WorkerStatusComplete,
+			current:  last[task.ID].Handle == "" && named.Refused != ReasonWorkerClosed,
+		}
+		entry.Paths, entry.whole = src.paths(task)
+		line := holds[task.ID]
+		bases[named.Handle] = carriers(line.jobs, named)
+		entry.After = slices.Clone(bases[named.Handle])
+		if snap := src.preview(&entry); snap.Current {
+			entry.Order = snap.PromoteOrder
+			entry.After = appendMissing(entry.After, carriers(snap.PromoteAfter, named), named.Handle)
+			// A result never lands before what it builds on, whatever a preview of one round found.
+			entry.Before = slices.DeleteFunc(carriers(snap.BlockedBy, named), func(id string) bool {
+				return slices.Contains(bases[named.Handle], id)
+			})
+			entry.ConflictPaths, entry.CleanPaths = slices.Clone(snap.ConflictPaths), slices.Clone(snap.CleanPaths)
+		}
+		entry.Reason = refuse(task.MergeStatus, named.Refused, line.refusal)
+		entry.Promotable = entry.Reason == ""
+		switch carrier := last[task.ID]; {
+		case entry.Reason == ReasonBaseLanding:
+			for _, id := range line.landings {
+				entry.BlockedBy = appendMissing(entry.BlockedBy, []string{src.Results[id].Handle}, named.Handle)
+			}
+		case entry.Reason != "":
+		case carrier.Handle != "":
+			entry.Reason, entry.BlockedBy = ReasonSuperseded, []string{carrier.Handle}
+		case named.Shelved:
+			entry.Reason = ReasonShelved
+		case !entry.finished || !promotableOverlayLeg(task):
+			entry.Reason = ReasonUnfinished
+		}
+		plan.Entries = append(plan.Entries, entry)
 	}
-	sort.Slice(pending, func(i, j int) bool { return pending[i].ID < pending[j].ID })
-
-	promotableSet := map[string]struct{}{}
-	pathToHandles := map[string][]string{}
-	entries := make([]api.OverlayMergePlanEntry, 0, len(pending))
-	promotableEntries := make([]api.OverlayMergePlanEntry, 0, len(pending))
-
-	for _, task := range pending {
-		named := latest[task.ID]
-		paths := planPaths(task)
-		for _, p := range paths {
-			pathToHandles[p] = append(pathToHandles[p], named.Handle)
-		}
-		entry := api.OverlayMergePlanEntry{
-			OverlayID:    named.Handle,
-			Worker:       named.Worker,
-			AgentType:    strings.TrimSpace(task.AgentType),
-			ChangedPaths: paths,
-		}
-		if snap, ok := preview(sessionID, task.ID); ok {
-			entry.PromoteOrder = snap.PromoteOrder
-			entry.PromoteAfter = handles(snap.PromoteAfter)
-			entry.BlockedBy = handles(snap.BlockedBy)
-			entry.ConflictPaths = append([]string(nil), snap.ConflictPaths...)
-			entry.CleanPaths = append([]string(nil), snap.CleanPaths...)
-		} else {
-			entry.PreviewStale = true
-		}
-		entries = append(entries, entry)
-		if promotableOverlayLeg(task) {
-			promotableSet[named.Handle] = struct{}{}
-			promotableEntries = append(promotableEntries, entry)
-		}
+	plan.Shared = sharedPaths(plan.listed(func(e Entry) bool { return e.current }))
+	for _, e := range plan.listed(func(e Entry) bool { return e.current && !e.whole }) {
+		plan.Partial = append(plan.Partial, e.Handle)
 	}
+	withholdOnBases(plan.Entries, bases)
+	plan.Sequence = place(plan.Entries, bases, plan.Shared)
+	return plan
+}
 
-	for path := range pathToHandles {
-		pathToHandles[path] = idset.UnionSorted(nil, pathToHandles[path])
+func (p Plan) listed(keep func(Entry) bool) []Entry {
+	return slices.DeleteFunc(slices.Clone(p.Entries), func(e Entry) bool { return !keep(e) })
+}
+
+// Wire is the plan as clients and the board read it: the current results of finished rounds.
+func (p Plan) Wire() api.OverlayMergePlan {
+	listed := p.listed(func(e Entry) bool { return e.current && e.finished })
+	out := api.OverlayMergePlan{PendingCount: len(listed), PromoteSequence: p.Sequence}
+	for _, s := range sharedPaths(listed) {
+		out.SharedPaths = append(out.SharedPaths, api.OverlayMergeSharedPath{Path: s.Display, OverlayIDs: s.Handles})
 	}
-
-	var shared []api.OverlayMergeSharedPath
-	for path, ids := range pathToHandles {
-		if len(ids) < 2 {
-			continue
+	for _, e := range listed {
+		var changed []string
+		for _, path := range e.Paths {
+			changed = append(changed, path.Display)
 		}
-		shared = append(shared, api.OverlayMergeSharedPath{
-			Path:       path,
-			OverlayIDs: ids,
+		slices.Sort(changed)
+		out.Entries = append(out.Entries, api.OverlayMergePlanEntry{
+			OverlayID: e.Handle, Worker: e.Worker, AgentType: e.AgentType, ChangedPaths: changed,
+			CleanPaths: e.CleanPaths, ConflictPaths: e.ConflictPaths, PromoteOrder: e.Order,
+			PromoteAfter: e.After, BlockedBy: e.Before, PreviewStale: e.Preview != PreviewCurrent,
 		})
 	}
-	sort.Slice(shared, func(i, j int) bool { return shared[i].Path < shared[j].Path })
+	return out
+}
 
-	sequence := promoteSequence(promotableEntries, promotableSet, shared)
-
-	return api.OverlayMergePlan{
-		PendingCount:    len(pending),
-		PromoteSequence: sequence,
-		SharedPaths:     shared,
-		Entries:         entries,
+func appendMissing(into, add []string, self string) []string {
+	for _, id := range add {
+		if id != "" && id != self && !slices.Contains(into, id) {
+			into = append(into, id)
+		}
 	}
+	return into
 }
 
 // Legacy results without an envelope or report retain their prior behavior.
@@ -141,191 +263,93 @@ func promotableOverlayLeg(task api.WorkerTask) bool {
 	return declared && status.IsSucceeded()
 }
 
-func planPaths(task api.WorkerTask) []string {
-	if task.Result != nil && task.Result.ChangeReport != nil {
-		if paths := normalizePlanPaths(task.Result.ChangeReport.ChangedPaths); len(paths) > 0 {
-			return paths
-		}
+// preview reads the entry's latest preview and records its state.
+func (src Sources) preview(e *Entry) PreviewSnapshot {
+	e.Preview = PreviewNeverComputed
+	if src.Preview == nil {
+		return PreviewSnapshot{}
 	}
-	if len(task.TouchedPaths) > 0 {
-		return normalizePlanPaths(task.TouchedPaths)
+	snap, ok := src.Preview(e.JobID)
+	switch {
+	case !ok:
+		return PreviewSnapshot{}
+	case snap.Current:
+		e.Preview = PreviewCurrent
+	default:
+		e.Preview = PreviewStale
 	}
-	return nil
+	e.PreviewID = snap.ID
+	return snap
 }
 
-func normalizePlanPaths(paths []string) []string {
-	seen := map[string]struct{}{}
-	var out []string
-	for _, raw := range paths {
-		p := filepath.ToSlash(filepath.Clean(strings.TrimSpace(raw)))
-		if p == "" || p == "." || sandbox.HasParentTraversal(p) {
-			continue
-		}
-		if _, ok := seen[p]; ok {
-			continue
-		}
-		seen[p] = struct{}{}
-		out = append(out, p)
+// paths lists what a result changes. whole reports that the host stored the
+// list and every path in it has a root.
+func (src Sources) paths(task api.WorkerTask) (paths []Path, whole bool) {
+	var roots []projectroot.RootRef
+	if src.Roots != nil {
+		roots = src.Roots(task)
 	}
-	sort.Strings(out)
+	if src.Stored != nil {
+		if stored, ok := src.Stored(task); ok {
+			stored = slices.Clone(stored)
+			for i, p := range stored {
+				stored[i].Display = projectroot.BaselineDisplayPath(roots, p.RootID, p.Rel)
+			}
+			slices.SortFunc(stored, comparePaths)
+			return stored, !slices.ContainsFunc(stored, func(p Path) bool { return p.RootID == "" })
+		}
+	}
+	raw := task.TouchedPaths
+	if task.Result != nil && task.Result.ChangeReport != nil && len(task.Result.ChangeReport.ChangedPaths) > 0 {
+		raw = task.Result.ChangeReport.ChangedPaths
+	}
+	if len(raw) == 0 {
+		return nil, false
+	}
+	return ResolvePaths(roots, raw), false
+}
+
+// ResolvePaths identifies display paths by root. A path no root resolves keeps
+// its spelling under no root, so it is never taken for another root's file.
+func ResolvePaths(roots []projectroot.RootRef, displays []string) []Path {
+	seen := map[pathKey]bool{}
+	var out []Path
+	for _, raw := range displays {
+		display := filepath.ToSlash(filepath.Clean(strings.TrimSpace(raw)))
+		if display == "." || sandbox.HasParentTraversal(display) {
+			continue
+		}
+		p := Path{Rel: display, Display: display}
+		if root, rel, ok := projectroot.ParseBaselinePath(roots, display); ok {
+			p.RootID, p.Rel = root.ID, rel
+		}
+		if !seen[p.key()] {
+			seen[p.key()] = true
+			out = append(out, p)
+		}
+	}
+	slices.SortFunc(out, comparePaths)
 	return out
 }
 
-func promoteSequence(
-	entries []api.OverlayMergePlanEntry,
-	pending map[string]struct{},
-	shared []api.OverlayMergeSharedPath,
-) []string {
-	if len(entries) == 0 {
-		return nil
-	}
-	inDegree := map[string]int{}
-	blockedBy := map[string][]string{}
-	for id := range pending {
-		inDegree[id] = 0
-	}
-	for _, entry := range entries {
-		for _, sibling := range entry.BlockedBy {
-			sibling = strings.TrimSpace(sibling)
-			if sibling == "" {
-				continue
+func sharedPaths(entries []Entry) []SharedPath {
+	index := map[pathKey]*SharedPath{}
+	for _, e := range entries {
+		for _, p := range e.Paths {
+			row := index[p.key()]
+			if row == nil {
+				row = &SharedPath{Path: p}
+				index[p.key()] = row
 			}
-			if _, ok := pending[sibling]; !ok {
-				continue
-			}
-			// blocked_by: promote this overlay before listed siblings land.
-			blockedBy[sibling] = append(blockedBy[sibling], entry.OverlayID)
-		}
-		for _, after := range entry.PromoteAfter {
-			after = strings.TrimSpace(after)
-			if after == "" {
-				continue
-			}
-			if _, ok := pending[after]; !ok {
-				continue
-			}
-			// promote_after: this overlay becomes clean only after listed siblings promote.
-			blockedBy[entry.OverlayID] = append(blockedBy[entry.OverlayID], after)
+			row.Handles = append(row.Handles, e.Handle)
 		}
 	}
-	for jobID, blockers := range blockedBy {
-		seen := map[string]struct{}{}
-		for _, b := range blockers {
-			if _, ok := pending[b]; !ok {
-				continue
-			}
-			if b == jobID {
-				continue
-			}
-			if _, ok := seen[b]; ok {
-				continue
-			}
-			seen[b] = struct{}{}
-			inDegree[jobID]++
-		}
-		blockedBy[jobID] = idset.UnionSorted(nil, blockers)
-	}
-
-	if len(shared) > 0 {
-		sharedCount := map[string]int{}
-		for _, row := range shared {
-			for _, id := range row.OverlayIDs {
-				sharedCount[id]++
-			}
-		}
-		for i := 0; i < len(entries); i++ {
-			for j := i + 1; j < len(entries); j++ {
-				a, b := entries[i], entries[j]
-				if !entriesSharePath(a, b) {
-					continue
-				}
-				if a.PreviewStale && b.PreviewStale {
-					first, second := a.OverlayID, b.OverlayID
-					if sharedCount[a.OverlayID] > sharedCount[b.OverlayID] {
-						first, second = b.OverlayID, a.OverlayID
-					} else if sharedCount[a.OverlayID] == sharedCount[b.OverlayID] && a.OverlayID > b.OverlayID {
-						first, second = b.OverlayID, a.OverlayID
-					}
-					if !hasBlocker(blockedBy, second, first) {
-						blockedBy[second] = append(blockedBy[second], first)
-						inDegree[second]++
-					}
-				}
-			}
+	var out []SharedPath
+	for _, row := range index {
+		if row.Handles = idset.UnionSorted(nil, row.Handles); len(row.Handles) > 1 {
+			out = append(out, *row)
 		}
 	}
-
-	var queue []string
-	for id, deg := range inDegree {
-		if deg == 0 {
-			queue = append(queue, id)
-		}
-	}
-	sort.Strings(queue)
-
-	var sequence []string
-	for len(queue) > 0 {
-		id := queue[0]
-		queue = queue[1:]
-		sequence = append(sequence, id)
-		for blockedID, blockers := range blockedBy {
-			for _, b := range blockers {
-				if b != id {
-					continue
-				}
-				inDegree[blockedID]--
-				if inDegree[blockedID] == 0 {
-					queue = append(queue, blockedID)
-				}
-				break
-			}
-		}
-		sort.Strings(queue)
-	}
-	if len(sequence) < len(entries) {
-		seen := map[string]struct{}{}
-		for _, id := range sequence {
-			seen[id] = struct{}{}
-		}
-		var rest []string
-		for id := range pending {
-			if _, ok := seen[id]; ok {
-				continue
-			}
-			rest = append(rest, id)
-		}
-		sort.Slice(rest, func(i, j int) bool {
-			if inDegree[rest[i]] != inDegree[rest[j]] {
-				return inDegree[rest[i]] < inDegree[rest[j]]
-			}
-			return rest[i] < rest[j]
-		})
-		sequence = append(sequence, rest...)
-	}
-	return sequence
-}
-
-func entriesSharePath(a, b api.OverlayMergePlanEntry) bool {
-	if len(a.ChangedPaths) == 0 || len(b.ChangedPaths) == 0 {
-		return false
-	}
-	set := map[string]struct{}{}
-	for _, p := range a.ChangedPaths {
-		set[p] = struct{}{}
-	}
-	for _, p := range b.ChangedPaths {
-		if _, ok := set[p]; ok {
-			return true
-		}
-	}
-	return false
-}
-
-func hasBlocker(blockedBy map[string][]string, jobID, blocker string) bool {
-	for _, b := range blockedBy[jobID] {
-		if b == blocker {
-			return true
-		}
-	}
-	return false
+	slices.SortFunc(out, func(a, b SharedPath) int { return comparePaths(a.Path, b.Path) })
+	return out
 }

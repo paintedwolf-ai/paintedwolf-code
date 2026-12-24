@@ -196,11 +196,11 @@ func TestPackBoardFieldTableParity(t *testing.T) {
 		t.Fatalf("asking worker missing reason: got state=%q reason=%v", rows[0].State, rows[0].Reason)
 	}
 
-	// A reply names the message it answers as a JSON array.
+	// A reply names every message it answers as a JSON array.
 	src.rounds["w-01"] = []workerrecords.Round{{Ordinal: 1}}
 	src.messages["w-01"] = []workerrecords.Message{
 		{Seq: 4, RoundOrdinal: 1, SenderRole: workerrecords.RoleCoordinator, Body: "q", CreatedAt: "2026-12-22T00:00:00Z"},
-		{Seq: 5, RoundOrdinal: 1, SenderRole: workerrecords.RoleWorker, Body: "a", ReplyToSeq: 4, CreatedAt: "2026-12-22T00:01:00Z"},
+		{Seq: 5, RoundOrdinal: 1, SenderRole: workerrecords.RoleWorker, Body: "a", ReplyTo: []int64{3, 4}, CreatedAt: "2026-12-22T00:01:00Z"},
 	}
 	roundRows, _, err := readers.WorkerRounds(t.Context(), recordrelations.Request{Equal: map[string]any{"worker_id": "w-01"}})
 	if err != nil || len(roundRows) != 2 {
@@ -209,8 +209,8 @@ func TestPackBoardFieldTableParity(t *testing.T) {
 	if roundRows[0].ReplyTo != nil {
 		t.Fatalf("non-reply message reply_to = %v, want nil", *roundRows[0].ReplyTo)
 	}
-	if roundRows[1].ReplyTo == nil || *roundRows[1].ReplyTo != "[4]" {
-		t.Fatalf("singleton reply_to = %v, want \"[4]\"", roundRows[1].ReplyTo)
+	if roundRows[1].ReplyTo == nil || *roundRows[1].ReplyTo != "[3,4]" {
+		t.Fatalf("reply_to = %v, want \"[3,4]\"", roundRows[1].ReplyTo)
 	}
 }
 

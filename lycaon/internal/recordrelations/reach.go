@@ -342,6 +342,7 @@ func filterPermitted[R any](r Reach, rel Name, rows []R, values func(R) []any, s
 		leg:        slices.Index(meta.Columns, "leg_id"),
 		worker:     slices.Index(meta.Columns, "worker_id"),
 		root:       slices.Index(meta.Columns, "root_id"),
+		path:       slices.Index(meta.Columns, "path"),
 		assignment: slices.Index(meta.Columns, "assignment_id"),
 		sandbox:    slices.Index(meta.Columns, "sandbox_id"),
 	}
@@ -357,7 +358,7 @@ func filterPermitted[R any](r Reach, rel Name, rows []R, values func(R) []any, s
 
 // authorityColumns holds the position of each identity a row can carry, or -1.
 type authorityColumns struct {
-	session, leg, worker, root, assignment, sandbox int
+	session, leg, worker, root, path, assignment, sandbox int
 }
 
 func textAt(row []any, idx int) string {
@@ -370,9 +371,11 @@ func textAt(row []any, idx int) string {
 
 func (r Reach) rowPermitted(meta Relation, row []any, cols authorityColumns, widened bool) bool {
 	top := r.Topology
-	// Visible-root filter applies whenever a row carries a root_id and VisibleRoots is configured.
+	// A row about a file must name a visible root. A row without a root is
+	// visible only when it is not about a place.
 	if cols.root >= 0 && top.VisibleRoots != nil {
-		if rid := textAt(row, cols.root); rid != "" && !top.VisibleRoots[rid] {
+		rid := textAt(row, cols.root)
+		if !top.VisibleRoots[rid] && (rid != "" || textAt(row, cols.path) != "") {
 			return false
 		}
 	}

@@ -178,17 +178,16 @@ func (s *RunStopService) cancelTask(ctx context.Context, task api.WorkerTask, re
 		return nil
 	}
 	result := hostCancellationResult(settleCtx, task, reason, s.reports())
-	report := *result.ChangeReport
 	if err := s.Queue.FinishCanceled(settleCtx, jobID, &result); err != nil {
 		return err
 	}
+	report := *result.ChangeReport
 	sessionID := strings.TrimSpace(task.ParentSessionID)
 	if s.Cancellations != nil && sessionID != "" {
 		return s.Cancellations.Append(settleCtx, sessionID, workeroutcomes.CancellationInput{
 			JobID:          jobID,
 			AgentType:      task.AgentType,
 			ChildSessionID: task.ChildSessionID,
-			Reason:         reason,
 			Report:         report,
 			Result:         result,
 		})

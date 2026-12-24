@@ -485,25 +485,34 @@ func (s *Service) classifyLaneState(
 	laneGen int64,
 	volumePresent func(branchRoot string) bool,
 ) (State, string) {
+	state := LaneState(latest, bindingTask, branchRoot, volumePresent)
+	if state != StateReady {
+		return state, ""
+	}
+	return state, s.incarnations.TokenForLane(branchRoot, laneGen)
+}
+
+// LaneState classifies a worker's lane from its recorded and on-disk facts.
+func LaneState(latest, bindingTask *wire.WorkerTask, branchRoot string, volumePresent func(branchRoot string) bool) State {
 	if branchRoot != "" {
 		if snap, _, ok := workspace.BranchWorkspaceState(branchRoot); ok && snap.Readiness == claim.StateRecoveryRequired {
-			return StateRecovering, ""
+			return StateRecovering
 		}
 	}
 	if latest != nil && (latest.WorkspacePreparation != nil ||
 		(branchRoot == "" && latest.Status.IsExecuting())) {
-		return StatePreparing, ""
+		return StatePreparing
 	}
 	if branchRoot != "" && !volumePresent(branchRoot) {
-		return StateVolumeUnavailable, ""
+		return StateVolumeUnavailable
 	}
 	if branchRoot != "" && workspace.BranchTreePresent(branchRoot) {
-		return StateReady, s.incarnations.TokenForLane(branchRoot, laneGen)
+		return StateReady
 	}
 	if worker.BranchRecoverable(bindingTask) {
-		return StateCleared, ""
+		return StateCleared
 	}
-	return StateGone, ""
+	return StateGone
 }
 
 func (s *Service) descriptorRoots(ctx context.Context, task *wire.WorkerTask, branchRoot string) []Root {

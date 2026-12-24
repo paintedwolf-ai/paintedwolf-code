@@ -1,4 +1,4 @@
-// Package coordinationrecords backs the coordination, review, overlay, cost,
+// Package coordinationrecords backs the coordination, review, cost,
 // workflow, secret, and root worktree record relations over existing host
 // services without duplicating state collection.
 package coordinationrecords
@@ -81,47 +81,6 @@ type ReviewSubjectRecord struct {
 	Candidate        ReviewSubjectCandidate
 }
 
-// OverlayPathEntry is one root-resolved overlay path from the overlay plan owner.
-type OverlayPathEntry struct {
-	OverlayID  string
-	WorkerID   string
-	RootID     string
-	Path       string
-	ChangeKind string
-	Complete   bool
-}
-
-// OverlaySource supplies root-resolved overlay paths from the overlay owner.
-type OverlaySource interface {
-	OverlayPaths(ctx context.Context, sessionID string) ([]OverlayPathEntry, error)
-}
-
-// OverlayDataUnavailableError reports that an authorized overlay's durable
-// result, round, or checkpoint manifest could not be loaded, distinguishing
-// unavailable overlay data from a legitimately empty result.
-type OverlayDataUnavailableError struct {
-	OverlayID string
-	Stage     string
-	Cause     error
-}
-
-func (e *OverlayDataUnavailableError) Error() string {
-	if e == nil {
-		return "overlay data unavailable"
-	}
-	if e.Cause != nil {
-		return "overlay " + e.OverlayID + " " + e.Stage + " unavailable: " + e.Cause.Error()
-	}
-	return "overlay " + e.OverlayID + " " + e.Stage + " unavailable"
-}
-
-func (e *OverlayDataUnavailableError) Unwrap() error {
-	if e == nil {
-		return nil
-	}
-	return e.Cause
-}
-
 // WorkflowPhaseRecord is one phase of a workflow run's resolved manifest.
 type WorkflowPhaseRecord struct {
 	RunID                 string
@@ -186,7 +145,6 @@ type Deps struct {
 	ReviewAssignments map[string]bool
 
 	Workers           WorkerRosterSource
-	Overlays          OverlaySource
 	Findings          findings.Store
 	Reviews           ReviewSource
 	Costs             CostSource
@@ -198,7 +156,7 @@ type Deps struct {
 	GitWorktree       func(ctx context.Context) (*api.BoardGitWorktree, error)
 }
 
-// Bind wires every coordination, review, overlay, cost, workflow, secret, and
+// Bind wires every coordination, review, cost, workflow, secret, and
 // worktree reader present in deps onto target.
 func Bind(target *recordrelations.Readers, deps Deps) {
 	if target == nil {
@@ -210,9 +168,6 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 		target.WorkerReports = recordrelations.CompleteReader(deps.readWorkerReports)
 		target.WorkerPaths = recordrelations.CompleteReader(deps.readWorkerPaths)
 		target.PathReservations = recordrelations.CompleteReader(deps.readPathReservations)
-	}
-	if deps.Overlays != nil {
-		target.OverlayPaths = recordrelations.CompleteReader(deps.readOverlayPaths)
 	}
 	if deps.Findings != nil {
 		target.SharedFindings = recordrelations.CompleteReader(deps.readSharedFindings)

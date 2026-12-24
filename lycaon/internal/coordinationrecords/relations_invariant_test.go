@@ -11,51 +11,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type stubOverlaySource struct {
-	entries []OverlayPathEntry
-}
-
-func (s *stubOverlaySource) OverlayPaths(_ context.Context, _ string) ([]OverlayPathEntry, error) {
-	return s.entries, nil
-}
-
-// TestOverlapsPerRoot proves overlay_paths resolves each path's own selected
-// root from OverlaySource so identical relative paths in distinct roots never
-// overlap; keying by path alone fails the control.
-func TestOverlapsPerRoot(t *testing.T) {
-	ovSrc := &stubOverlaySource{
-		entries: []OverlayPathEntry{
-			{OverlayID: "ov-a", WorkerID: "w-a", RootID: "root-1", Path: "main.go", ChangeKind: "modified", Complete: true},
-			{OverlayID: "ov-a", WorkerID: "w-a", RootID: "root-1", Path: "shared.go", ChangeKind: "modified", Complete: true},
-			{OverlayID: "ov-b", WorkerID: "w-b", RootID: "root-2", Path: "main.go", ChangeKind: "modified", Complete: true},
-			{OverlayID: "ov-c", WorkerID: "w-c", RootID: "root-1", Path: "shared.go", ChangeKind: "modified", Complete: true},
-		},
-	}
-	readers := &recordrelations.Readers{}
-	Bind(readers, Deps{SessionID: "sess-1", Overlays: ovSrc})
-
-	rows, _, err := readers.OverlayPaths(t.Context(), recordrelations.Request{})
-	if err != nil {
-		t.Fatalf("read overlay_paths: %v", err)
-	}
-	if len(rows) != 4 {
-		t.Fatalf("got %d overlay_paths rows, want 4", len(rows))
-	}
-	type place struct{ root, path string }
-	byPlace, byPath := map[place]int{}, map[string]int{}
-	for _, r := range rows {
-		byPlace[place{r.RootId, r.Path}]++
-		byPath[r.Path]++
-	}
-	if byPlace[place{"root-1", "shared.go"}] != 2 || byPlace[place{"root-1", "main.go"}] != 1 || byPlace[place{"root-2", "main.go"}] != 1 {
-		t.Fatalf("changes by root and path = %v, want only shared.go changed twice", byPlace)
-	}
-	// Failing control: without the root, main.go of both roots counts as one file.
-	if byPath["main.go"] != 2 {
-		t.Fatalf("changes by path alone = %v, want main.go twice", byPath)
-	}
-}
-
 type stubReviewSource struct {
 	runs        []ReviewRunRecord
 	assignments []ReviewAssignmentRecord

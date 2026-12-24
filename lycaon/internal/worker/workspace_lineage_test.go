@@ -171,7 +171,8 @@ func TestWorkerBranchClaimAndReusePreservesSnapshotLineage(t *testing.T) {
 
 	// 3. Round 2 reuses the same lane (still holding "A\n" from v1, NOT refreshed).
 	enqueue("job-round-2")
-	_, err = records.StartRound(ctx, coord, workerrecords.Op{ID: "start-2"}, w.WorkerID, workerrecords.RoundStart{
+	testutil.FailErr(t, "deliver round 1 outcome", q.MarkOutcomeDelivered(ctx, "job-round-1"))
+	_, err = records.AdmitRound(ctx, coord, workerrecords.Op{ID: "start-2"}, w.WorkerID, workerrecords.RoundSpec{
 		JobID: "job-round-2", ExecutionTarget: "local", Instruction: "retry on reused lane",
 	})
 	testutil.FailErr(t, "start round 2", err)

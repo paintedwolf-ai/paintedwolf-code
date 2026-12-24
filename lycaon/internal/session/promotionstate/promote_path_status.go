@@ -1,30 +1,33 @@
 package promotionstate
 
 import (
+	"context"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type overlayPreviewSnapshot struct {
-	PromoteOrder  api.WorkerPromoteOrderKind
-	PromoteAfter  []string
-	BlockedBy     []string
-	CleanPaths    []string
-	ConflictPaths []string
+// heldPreview is a result's latest preview, and what tells whether everything it
+// read is unchanged.
+type heldPreview struct {
+	found     overlayplan.PreviewSnapshot
+	unchanged func(context.Context) bool
 }
 
 // promotePathSessionStore holds one session's promote bookkeeping.
 type promotePathSessionStore struct {
 	byJob      map[string][]api.WorkerPromotePathStatus // jobID -> path status
-	previewJob map[string]overlayPreviewSnapshot        // jobID -> preview snapshot
+	previewJob map[string]heldPreview                   // jobID -> latest preview
 }
 
-// RecordPromotePathStatus caches path status for board injection.
-func (m *Service) RecordPromotePathStatus(sessionID, jobID string, statuses []api.WorkerPromotePathStatus) {
+// RecordPromotePathStatus caches path status for board injection. When statuses
+// are not of the whole result, the other paths keep theirs.
+func (m *Service) RecordPromotePathStatus(sessionID, jobID string, statuses []api.WorkerPromotePathStatus, whole bool) {
 	if m == nil {
 		return
 	}
@@ -40,22 +43,27 @@ func (m *Service) RecordPromotePathStatus(sessionID, jobID string, statuses []ap
 	if !ok || store == nil {
 		store = &promotePathSessionStore{
 			byJob:      map[string][]api.WorkerPromotePathStatus{},
-			previewJob: map[string]overlayPreviewSnapshot{},
+			previewJob: map[string]heldPreview{},
 		}
 	}
 	if store.byJob == nil {
 		store.byJob = map[string][]api.WorkerPromotePathStatus{}
 	}
 	if store.previewJob == nil {
-		store.previewJob = map[string]overlayPreviewSnapshot{}
+		store.previewJob = map[string]heldPreview{}
 	}
-	store.byJob[jobID] = append([]api.WorkerPromotePathStatus(nil), statuses...)
+	statuses = slices.Clone(statuses)
+	if !whole {
+		statuses = NormalizePromotePathStatusRows(append(statuses, store.byJob[jobID]...))
+	}
+	store.byJob[jobID] = statuses
 	m.promotePathStatus.Store(sessionID, store)
 }
 
-// RecordOverlayPreviewSummary caches merge-planning fields.
-func (m *Service) RecordOverlayPreviewSummary(sessionID, jobID string, out *api.WorkerMergeResult) {
-	if m == nil || out == nil {
+// RecordPreview keeps what a result's latest preview found. unchanged reports
+// whether everything the preview read is as it was then.
+func (m *Service) RecordPreview(sessionID, jobID string, found overlayplan.PreviewSnapshot, unchanged func(context.Context) bool) {
+	if m == nil {
 		return
 	}
 
@@ -68,80 +76,45 @@ func (m *Service) RecordOverlayPreviewSummary(sessionID, jobID string, out *api.
 	}
 	store, ok := m.promotePathStatus.Load(sessionID)
 	if !ok || store == nil {
-		store = &promotePathSessionStore{
-			byJob:      map[string][]api.WorkerPromotePathStatus{},
-			previewJob: map[string]overlayPreviewSnapshot{},
-		}
+		store = &promotePathSessionStore{byJob: map[string][]api.WorkerPromotePathStatus{}}
 	}
 	if store.previewJob == nil {
-		store.previewJob = map[string]overlayPreviewSnapshot{}
+		store.previewJob = map[string]heldPreview{}
 	}
-	snap := overlayPreviewSnapshot{
-		PromoteOrder: out.PromoteOrder,
-		PromoteAfter: append([]string(nil), out.PromoteAfter...),
-		BlockedBy:    append([]string(nil), out.BlockedBy...),
-		CleanPaths:   append([]string(nil), out.CleanPaths...),
-	}
-	for _, row := range out.PathStatus {
-		if row.Status == api.WorkerPromotePathOutcomeConflict {
-			snap.ConflictPaths = append(snap.ConflictPaths, row.Path)
-		}
-	}
-	for _, row := range out.ConflictDigest {
-		if row.Path != "" {
-			snap.ConflictPaths = append(snap.ConflictPaths, row.Path)
-		}
-	}
-	sort.Strings(snap.ConflictPaths)
-	snap.ConflictPaths = dedupeSortedStrings(snap.ConflictPaths)
-	store.previewJob[jobID] = snap
+	store.previewJob[jobID] = heldPreview{found: clonePreview(found), unchanged: unchanged}
 	m.promotePathStatus.Store(sessionID, store)
 }
 
-// OverlayPreviewSnapshot returns cached overlay-level preview fields for merge planning.
-func (m *Service) OverlayPreviewSnapshot(sessionID, jobID string) (api.WorkerPromoteOrderKind, []string, []string, []string, []string, bool) {
-	if m == nil {
-		return "", nil, nil, nil, nil, false
-	}
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	sessionID = strings.TrimSpace(sessionID)
-	jobID = strings.TrimSpace(jobID)
-	if sessionID == "" || jobID == "" {
-		return "", nil, nil, nil, nil, false
-	}
-	store, ok := m.promotePathStatus.Load(sessionID)
-	if !ok || store == nil || store.previewJob == nil {
-		return "", nil, nil, nil, nil, false
-	}
-	snap, ok := store.previewJob[jobID]
+// Preview returns a result's latest preview and whether it is current. It
+// reads what the preview read and never runs one.
+func (m *Service) Preview(ctx context.Context, sessionID, jobID string) (overlayplan.PreviewSnapshot, bool) {
+	held, ok := m.heldPreview(strings.TrimSpace(sessionID), strings.TrimSpace(jobID))
 	if !ok {
-		return "", nil, nil, nil, nil, false
+		return overlayplan.PreviewSnapshot{}, false
 	}
-	return snap.PromoteOrder,
-		append([]string(nil), snap.PromoteAfter...),
-		append([]string(nil), snap.BlockedBy...),
-		append([]string(nil), snap.CleanPaths...),
-		append([]string(nil), snap.ConflictPaths...),
-		true
+	held.found.Current = held.unchanged(ctx)
+	return held.found, true
 }
 
-func dedupeSortedStrings(in []string) []string {
-	if len(in) == 0 {
-		return nil
+func (m *Service) heldPreview(sessionID, jobID string) (heldPreview, bool) {
+	if m == nil {
+		return heldPreview{}, false
 	}
-	out := append([]string(nil), in...)
-	sort.Strings(out)
-	compact := out[:0]
-	var prev string
-	for i, s := range out {
-		if i == 0 || s != prev {
-			compact = append(compact, s)
-			prev = s
-		}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	store, ok := m.promotePathStatus.Load(sessionID)
+	if !ok || store == nil {
+		return heldPreview{}, false
 	}
-	return compact
+	held, ok := store.previewJob[jobID]
+	held.found = clonePreview(held.found)
+	return held, ok
+}
+
+func clonePreview(p overlayplan.PreviewSnapshot) overlayplan.PreviewSnapshot {
+	p.PromoteAfter, p.BlockedBy = slices.Clone(p.PromoteAfter), slices.Clone(p.BlockedBy)
+	p.CleanPaths, p.ConflictPaths = slices.Clone(p.CleanPaths), slices.Clone(p.ConflictPaths)
+	return p
 }
 
 // ClearPromotePathStatus drops cached path status when a job fully merges or aborts.

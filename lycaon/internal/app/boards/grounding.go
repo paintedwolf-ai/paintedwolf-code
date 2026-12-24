@@ -16,13 +16,16 @@ import (
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/grounding"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/promptattach"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/decisions"
+	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/toolhost"
@@ -38,6 +41,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // WireGroundingAndFindings wires grounding coordinators, progress, visual, and decision tools.
@@ -92,7 +96,8 @@ func (r *Runtime) wireFindingAndProgressTools() error {
 	if r.deps.Workers.Cancel != nil {
 		r.deps.Workers.Cancel.Names = r.WorkerRecords
 	}
-	r.deps.Sessions.Manager.SetWorkerMessages(&workermessaging.Delivery{Records: r.WorkerRecords})
+	r.WorkerMessages = &workermessaging.Delivery{Records: r.WorkerRecords}
+	r.deps.Sessions.Manager.SetWorkerMessages(r.WorkerMessages)
 	r.deps.Sessions.Manager.SetWorkerNames(r.WorkerRecords.NameByJob)
 	if workers := r.deps.Sessions.Manager.Coordinator.Workers; workers != nil {
 		workers.RoundProvenance = func(ctx context.Context, jobID string) (string, int64, string, int64, bool, error) {
@@ -275,14 +280,23 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		ChangedSummary: r.deps.Sessions.Manager.Workers.Digests.ChangedSummary,
 	}
 	r.deps.Sessions.Manager.SetWorkerRoster(roster.Template)
-	r.deps.Sessions.Manager.Promotion.SetLatestResults(roster.LatestResults)
+	baseCtx := context.WithoutCancel(ctx)
+	r.deps.Sessions.Manager.Promotion.SetPlanSources(promotionstate.PlanSources{
+		Results: roster.Results,
+		Roots: func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
+			return worker.TaskRootRefs(ctx, task, r.deps.Storage.Projects)
+		},
+		Stored: func(ctx context.Context, task *api.WorkerTask) ([]overlayplan.Path, bool, error) {
+			return session.StoredPaths(ctx, task, worker.TaskRootRefs(ctx, task, r.deps.Storage.Projects))
+		},
+		Lineage: r.deps.Workers.Queue.Branches.Lineage,
+	})
 	if r.Snapshot != nil {
 		r.Snapshot.NamedWorkers = roster.Board
 	}
 	r.deps.Sessions.Manager.SetWorkerResultNotices(roster.ResultNotice)
 	r.deps.Sessions.Manager.SetWorkerResultFacts(roster.ResultFacts)
 	records := r.WorkerRecords
-	baseCtx := context.WithoutCancel(ctx)
 	session.SetRoundCheckpoints(func(jobID string) (string, bool) {
 		lookupCtx, cancel := context.WithTimeout(baseCtx, 5*time.Second)
 		defer cancel()
@@ -339,6 +353,15 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 			ObservedRounds: aff.ObservedRounds,
 		}, nil
 	})
+	if r.deps.Storage.Database != nil {
+		sqlDB := r.deps.Storage.Database
+		r.deps.Sessions.Manager.SetWorkerRoundFacts(func(ctx context.Context, sessionID string) ([]workeroutcomes.WorkerRoundFact, error) {
+			return workeroutcomes.QuerySessionWorkerRounds(ctx, sqlDB, sessionID)
+		})
+	}
+	if r.deps.Sessions.Manager.Coordinator.ProgressClosure != nil {
+		r.deps.Sessions.Manager.Coordinator.ProgressClosure.SetStoppedWithWorkLeft(roster.Reader.WorkerStoppedWithWorkLeft)
+	}
 
 	if err := call.RegisterHandoffTools(r.deps.Execution.Host.Registry, call.HandoffToolDeps{Calls: r.Calls}); err != nil {
 		return fmt.Errorf("handoff tools: %w", err)

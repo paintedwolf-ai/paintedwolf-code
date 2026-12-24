@@ -20,23 +20,23 @@ func TestBuildOverlayMergePlanPromoteSequenceFromBlockedBy(t *testing.T) {
 		{ID: "job-alias", ParentSessionID: "sess-1", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending,
 			Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"prompt.py", "history.py", "aliases.py"}}}, WorkspaceRoot: "/tmp/o4"},
 	}
-	preview := func(_ string, jobID string) (overlayplan.PreviewSnapshot, bool) {
+	preview := func(jobID string) (overlayplan.PreviewSnapshot, bool) {
 		switch jobID {
 		case "job-timing":
-			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanIfFirst, BlockedBy: []string{"job-alias"}}, true
+			return overlayplan.PreviewSnapshot{Current: true, PromoteOrder: api.WorkerPromoteOrderCleanIfFirst, BlockedBy: []string{"job-alias"}}, true
 		case "job-history":
-			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanIfFirst, BlockedBy: []string{"job-alias"}}, true
+			return overlayplan.PreviewSnapshot{Current: true, PromoteOrder: api.WorkerPromoteOrderCleanIfFirst, BlockedBy: []string{"job-alias"}}, true
 		case "job-alias":
-			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanIfFirst, BlockedBy: []string{"job-timing", "job-history"}}, true
+			return overlayplan.PreviewSnapshot{Current: true, PromoteOrder: api.WorkerPromoteOrderCleanIfFirst, BlockedBy: []string{"job-timing", "job-history"}}, true
 		default:
-			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
+			return overlayplan.PreviewSnapshot{Current: true, PromoteOrder: api.WorkerPromoteOrderIndependent}, true
 		}
 	}
-	latest := map[string]overlayplan.LatestResult{
-		"job-themes": {Worker: "themes", Handle: "r-themes"}, "job-timing": {Worker: "timing", Handle: "r-timing"},
-		"job-history": {Worker: "history", Handle: "r-history"}, "job-alias": {Worker: "alias", Handle: "r-alias"},
+	results := map[string]overlayplan.Result{
+		"job-themes": {WorkerID: "themes", Worker: "themes", Handle: "r-themes"}, "job-timing": {WorkerID: "timing", Worker: "timing", Handle: "r-timing"},
+		"job-history": {WorkerID: "history", Worker: "history", Handle: "r-history"}, "job-alias": {WorkerID: "alias", Worker: "alias", Handle: "r-alias"},
 	}
-	plan := overlayplan.Build("sess-1", tasks, preview, latest)
+	plan := overlayplan.Build("sess-1", tasks, overlayplan.Sources{Preview: preview, Results: results}).Wire()
 	if plan.PendingCount != 4 {
 		t.Fatalf("pending_count=%d", plan.PendingCount)
 	}
@@ -55,46 +55,45 @@ func TestBuildOverlayMergePlanPromoteSequenceFromBlockedBy(t *testing.T) {
 	}
 }
 
+// Only a result still on its way to landing is previewed or listed, and only
+// one the promotion would accept is suggested.
 func TestOverlayPlansOnlyPreviewRecognizedLiveJobs(t *testing.T) {
 	t.Parallel()
-	var eligible, excluded []api.WorkerTask
-	latest := make(map[string]overlayplan.LatestResult)
-	expected := make(map[string]string)
+	var tasks []api.WorkerTask
+	results := map[string]overlayplan.Result{}
+	var live, listed, suggested []string
 	for _, status := range append(api.AllWorkerMergeStatusValues(), "", "future") {
-		id := "job-" + string(status)
-		task := api.WorkerTask{ID: id, ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: status}
-		latest[id] = overlayplan.LatestResult{Handle: "result-" + id}
-		if slices.Contains(api.WorkerMergeStatusInFlightValues(), status) {
-			eligible = append(eligible, task)
-			expected[id] = latest[id].Handle
-			task.Status = api.WorkerStatusRunning
-			task.ID += "-active"
-			latest[task.ID] = overlayplan.LatestResult{Handle: "result-" + task.ID}
+		for _, job := range []api.WorkerStatus{api.WorkerStatusComplete, api.WorkerStatusRunning} {
+			id := string(status) + "/" + string(job)
+			tasks = append(tasks, api.WorkerTask{ID: id, ParentSessionID: "s", Status: job, MergeStatus: status})
+			results[id] = overlayplan.Result{WorkerID: id, Handle: id}
+			if !slices.Contains(api.WorkerMergeStatusInFlightValues(), status) {
+				continue
+			}
+			live = append(live, id)
+			if job == api.WorkerStatusComplete {
+				listed = append(listed, id)
+				if status == api.WorkerMergeStatusPending {
+					suggested = append(suggested, id)
+				}
+			}
 		}
-		excluded = append(excluded, task)
 	}
-	if len(eligible) == 0 {
-		t.Fatal("no recognized live merge phases")
+	var previewed []string
+	plan := overlayplan.Build("s", tasks, overlayplan.Sources{Results: results, Preview: func(id string) (overlayplan.PreviewSnapshot, bool) {
+		previewed = append(previewed, id)
+		return overlayplan.PreviewSnapshot{Current: true, PromoteOrder: api.WorkerPromoteOrderIndependent}, true
+	}})
+	wire := plan.Wire()
+	var shown []string
+	for _, e := range wire.Entries {
+		shown = append(shown, e.OverlayID)
 	}
-	previewed := make(map[string]bool)
-	preview := func(session, id string) (overlayplan.PreviewSnapshot, bool) {
-		if session != "s" || expected[id] == "" || previewed[id] {
-			t.Fatalf("unexpected preview for %q/%q", session, id)
-		}
-		previewed[id] = true
-		return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
-	}
-	empty := overlayplan.Build("s", excluded, preview, latest)
-	if empty.PendingCount != 0 || len(empty.Entries) != 0 || len(empty.PromoteSequence) != 0 || len(previewed) != 0 {
-		t.Fatalf("excluded tasks entered the plan: %+v", empty)
-	}
-	plan := overlayplan.Build("s", append(excluded, eligible...), preview, latest)
-	if plan.PendingCount != len(eligible) || len(plan.Entries) != len(eligible) || len(plan.PromoteSequence) != len(eligible) {
-		t.Fatalf("mixed plan: %+v", plan)
-	}
-	for id, handle := range expected {
-		if !previewed[id] || !slices.Contains(plan.PromoteSequence, handle) {
-			t.Errorf("missing preview or promotion of %q", id)
+	for name, got := range map[string][2][]string{"previewed": {previewed, live}, "listed": {shown, listed}, "suggested": {wire.PromoteSequence, suggested}} {
+		slices.Sort(got[0])
+		slices.Sort(got[1])
+		if len(got[1]) == 0 || !slices.Equal(got[0], got[1]) {
+			t.Fatalf("%s %v, want %v", name, got[0], got[1])
 		}
 	}
 }
@@ -104,9 +103,9 @@ func TestPromotionRequiresEachSuppliedWorkerGradeToAgree(t *testing.T) {
 	task := api.WorkerTask{ID: "job", ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending}
 	check := func(want bool) {
 		t.Helper()
-		plan := overlayplan.Build("s", []api.WorkerTask{task}, func(string, string) (overlayplan.PreviewSnapshot, bool) {
-			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
-		}, map[string]overlayplan.LatestResult{"job": {Handle: "result"}})
+		plan := overlayplan.Build("s", []api.WorkerTask{task}, overlayplan.Sources{
+			Results: map[string]overlayplan.Result{"job": {Handle: "result"}},
+		}).Wire()
 		if plan.PendingCount != 1 || len(plan.Entries) != 1 || plan.Entries[0].OverlayID != "result" {
 			t.Fatalf("unresolved overlay disappeared: %+v", plan)
 		}
@@ -151,9 +150,12 @@ func TestBuildOverlayMergePlanExcludesUnfinishedLegsFromPromoteSequence(t *testi
 			WorkspaceRoot: "/tmp/o-blocked",
 		},
 	}
-	plan := overlayplan.Build("sess-1", tasks, func(string, string) (overlayplan.PreviewSnapshot, bool) {
-		return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
-	}, map[string]overlayplan.LatestResult{"job-partial": {Worker: "a", Handle: "r-a"}, "job-blocked": {Worker: "b", Handle: "r-b"}})
+	plan := overlayplan.Build("sess-1", tasks, overlayplan.Sources{
+		Preview: func(string) (overlayplan.PreviewSnapshot, bool) {
+			return overlayplan.PreviewSnapshot{Current: true, PromoteOrder: api.WorkerPromoteOrderIndependent}, true
+		},
+		Results: map[string]overlayplan.Result{"job-partial": {WorkerID: "a", Worker: "a", Handle: "r-a"}, "job-blocked": {WorkerID: "b", Worker: "b", Handle: "r-b"}},
+	}).Wire()
 	if plan.PendingCount != 2 {
 		t.Fatalf("pending_count = %d, want 2", plan.PendingCount)
 	}
@@ -173,12 +175,16 @@ func TestMergePlanCoversEachWorkersLatestResult(t *testing.T) {
 			Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: paths}}, WorkspaceRoot: "/tmp/" + id}
 	}
 	tasks := []api.WorkerTask{pending("fixer-1", "total.go"), pending("fixer-2", "total.go"), pending("docs-1", "total.go")}
-	plan := overlayplan.Build("s", tasks, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
-		if jobID == "fixer-2" {
-			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanAfter, PromoteAfter: []string{"docs-1", "fixer-1"}}, true
-		}
-		return overlayplan.PreviewSnapshot{}, false
-	}, map[string]overlayplan.LatestResult{"fixer-2": {Worker: "fixer", Handle: "r-fixer"}, "docs-1": {Worker: "docs", Handle: "r-docs"}})
+	plan := overlayplan.Build("s", tasks, overlayplan.Sources{
+		Preview: func(jobID string) (overlayplan.PreviewSnapshot, bool) {
+			if jobID == "fixer-2" {
+				return overlayplan.PreviewSnapshot{Current: true, PromoteOrder: api.WorkerPromoteOrderCleanAfter, PromoteAfter: []string{"docs-1", "fixer-1"}}, true
+			}
+			return overlayplan.PreviewSnapshot{}, false
+		},
+		Lineage: recorded([]stacked{{id: "fixer-1", status: api.WorkerMergeStatusPending}, {id: "fixer-2", base: "fixer-1", status: api.WorkerMergeStatusPending}, {id: "docs-1", status: api.WorkerMergeStatusPending}}),
+		Results: map[string]overlayplan.Result{"fixer-1": {WorkerID: "fixer", Worker: "fixer", Handle: "r-fixer-1", Round: 1}, "fixer-2": {WorkerID: "fixer", Worker: "fixer", Handle: "r-fixer", Round: 2}, "docs-1": {WorkerID: "docs", Worker: "docs", Handle: "r-docs"}},
+	}).Wire()
 	if plan.PendingCount != 2 || len(plan.Entries) != 2 {
 		t.Fatalf("plan = %+v", plan)
 	}

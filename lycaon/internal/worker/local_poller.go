@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
-	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -42,7 +41,7 @@ type LocalWorkerPoller struct {
 	Queue               WorkerQueue
 	Tasks               WorkerTasks
 	Executor            WorkerExecutor
-	Outcomes            OutcomeRecorder
+	Outcomes            *OutcomeDelivery
 	InstanceID          string
 	MaintenanceInterval time.Duration
 	// Quiet raises notices for working rounds without recent progress.
@@ -54,7 +53,6 @@ type LocalWorkerPoller struct {
 	sem              chan struct{}
 	capacityWake     chan struct{}
 	inflight         sync.WaitGroup
-	outcomeLocks     promptstate.MutexRegistry
 	cancelMu         sync.Mutex
 	cancels          map[string]*pollerExecution
 	abortReasons     map[string]bgprocess.TerminationReason
@@ -149,7 +147,7 @@ func NewLocalWorkerPoller(queue WorkerQueue, tasks WorkerTasks, executor WorkerE
 		Queue:               queue,
 		Tasks:               tasks,
 		Executor:            executor,
-		Outcomes:            outcomes,
+		Outcomes:            NewOutcomeDelivery(queue, tasks, outcomes),
 		InstanceID:          ResolveInstanceID(cfg),
 		MaintenanceInterval: interval,
 		terminalRetryMin:    workerTerminalRetryMin,
@@ -161,13 +159,23 @@ func NewLocalWorkerPoller(queue WorkerQueue, tasks WorkerTasks, executor WorkerE
 	return poller
 }
 
-// Run claims signaled work and repairs missed notifications.
+// Run claims signaled work and delivers committed outcomes. Maintenance recovers
+// what an earlier process or a failed delivery left behind.
 func (p *LocalWorkerPoller) Run(ctx context.Context) error {
-	if p.Queue == nil || p.Tasks == nil || p.Executor == nil || p.Outcomes == nil {
+	if p.Queue == nil || p.Tasks == nil || p.Executor == nil || p.Outcomes == nil || p.Outcomes.recorder == nil {
 		return errors.New("local worker poller: queue, tasks, executor, and outcome recorder required")
 	}
 	if err := p.maintain(ctx); err != nil {
 		workerPollerLog.Warn("worker queue maintenance failed", "error", err)
+	}
+	// Delivery has its own goroutine, so a slow one does not hold back claims.
+	var delivering sync.WaitGroup
+	defer delivering.Wait()
+	var wakes QueueWakes
+	if source, ok := p.Queue.(WakeSource); ok {
+		wakes = source.Wakes()
+		deliverCtx := ctx
+		delivering.Go(func() { p.Outcomes.deliverCommitted(deliverCtx, wakes.Outcomes) })
 	}
 	p.claimAvailable(ctx)
 	interval := p.MaintenanceInterval
@@ -182,17 +190,13 @@ func (p *LocalWorkerPoller) Run(ctx context.Context) error {
 	// An idle round runs queue maintenance and one claim attempt: nine reads
 	// and the wait-lease expiry.
 	tick.DeclareStatements(9)
-	var runnable <-chan struct{}
-	if source, ok := p.Queue.(RunnableWakeSource); ok {
-		runnable = source.RunnableWake()
-	}
 
 	for {
 		select {
 		case <-ctx.Done():
 			p.inflight.Wait()
 			return ctx.Err()
-		case <-runnable:
+		case <-wakes.Runnable:
 			p.claimAvailable(ctx)
 		case <-p.capacityWake:
 			p.claimAvailable(ctx)
@@ -209,7 +213,7 @@ func (p *LocalWorkerPoller) Run(ctx context.Context) error {
 func (p *LocalWorkerPoller) maintain(ctx context.Context) error {
 	// Renew live claims before the expiry sweep after scheduling pauses.
 	p.renewActiveClaims(ctx)
-	if err := p.deliverPendingOutcomes(ctx); err != nil {
+	if err := p.Outcomes.DeliverPending(ctx); err != nil {
 		workerPollerLog.Warn("worker outcome delivery failed", "error", err)
 	}
 	if _, err := p.Queue.ResumeReadyWaits(ctx); err != nil {
@@ -684,7 +688,7 @@ func (p *LocalWorkerPoller) publishCommittedOutcome(ctx context.Context, jobID s
 		workerPollerLog.Warn("committed worker outcome missing", "job_id", jobID)
 		return
 	}
-	if err := p.deliverOutcome(ctx, *task); err != nil {
+	if err := p.Outcomes.deliver(ctx, *task); err != nil {
 		workerPollerLog.Warn("worker terminal outcome failed", "job_id", jobID, "error", err)
 	}
 }

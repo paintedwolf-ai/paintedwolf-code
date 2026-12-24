@@ -2,12 +2,18 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/idset"
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -39,31 +45,43 @@ func (s *MergeService) pendingOverlayByID(ctx context.Context, sessionID, jobID 
 	return nil
 }
 
-func siblingVerdictForPath(ctx context.Context, svc *MergeService, task *api.WorkerTask, rel string) (promotePathVerdict, bool) {
+func siblingVerdictForPath(ctx context.Context, svc *MergeService, chat ChatResults, task *api.WorkerTask, rel string) (promotePathVerdict, bool) {
 	if task == nil {
 		return promotePathVerdict{}, false
 	}
-	baseline, err := workspacebaseline.Open(ctx, task.WorkspaceBaselinePath, workspacebaseline.ContentStore(task.WorkspaceBaselinePath))
+	text, done, err := svc.openResultText(ctx, chat, task, "")
 	if err != nil {
 		return promotePathVerdict{}, false
 	}
-	defer func() { _ = baseline.Close() }()
-	roots := []projectroot.RootRef(nil)
-	if svc != nil {
-		roots = svc.taskRootRefs(ctx, task)
+	defer done()
+	return text.verdict(ctx, rel), true
+}
+
+// apart leaves out the jobs that share changes with task by building on each
+// other: what it carries, and what carries it.
+func (c ChatResults) apart(ctx context.Context, jobID string, jobIDs []string) []string {
+	shared := []string{jobID}
+	if line, err := c.Of(jobID); err != nil {
+		slog.WarnContext(ctx, "read what a result carries to order its landing", "job_id", jobID, "error", err)
+	} else {
+		for _, r := range line.Unlanded {
+			shared = append(shared, r.JobID)
+		}
 	}
-	promote := PromoteRootsForTask(task, roots)
-	verdict := assessPromotePath3Way(ctx, promote, task, rel, baseline)
-	return verdict, true
+	carriers, _ := c.CarriedBy(jobID)
+	for _, r := range carriers {
+		shared = append(shared, r.JobID)
+	}
+	return slices.DeleteFunc(slices.Clone(jobIDs), func(id string) bool { return slices.Contains(shared, id) })
 }
 
 func computePathPromoteOrder(
 	ctx context.Context,
 	svc *MergeService,
-	sessionID string,
+	chat ChatResults,
 	task *api.WorkerTask,
 	rel string,
-	baseline *workspacebaseline.Reader,
+	text resultText,
 	verdict promotePathVerdict,
 	siblingIDs []string,
 ) PromotePathOrder {
@@ -72,23 +90,13 @@ func computePathPromoteOrder(
 	if len(siblingIDs) == 0 {
 		return out
 	}
-	if svc == nil {
+	branch, present, err := text.left(rel)
+	if err != nil || !present {
 		return tierAPathOrder(rel, siblingIDs)
 	}
-
-	promote := PromoteRootsForTask(task, svc.taskRootRefs(ctx, task))
-	_, branchRaw, branchPresent, err := promote.ReadPairBytes(task, rel)
-	if err != nil || !branchPresent {
-		return tierAPathOrder(rel, siblingIDs)
-	}
-	branchText, ok := openPromoteText(branchRaw)
-	if !ok {
-		return tierAPathOrder(rel, siblingIDs)
-	}
-	branch := branchText.content
 
 	if verdict.isConflict {
-		return simulateCleanAfter(ctx, svc, sessionID, task, rel, baseline, branch, siblingIDs)
+		return simulateCleanAfter(ctx, svc, chat, task, rel, text, branch, siblingIDs)
 	}
 	if verdict.noop {
 		return out
@@ -97,8 +105,8 @@ func computePathPromoteOrder(
 	var blockedBy []string
 	inconclusive := false
 	for _, sibID := range siblingIDs {
-		sibTask := svc.pendingOverlayByID(ctx, sessionID, sibID)
-		sibVerdict, ok := siblingVerdictForPath(ctx, svc, sibTask, rel)
+		sibTask := svc.pendingOverlayByID(ctx, chat.SessionID, sibID)
+		sibVerdict, ok := siblingVerdictForPath(ctx, svc, chat, sibTask, rel)
 		if !ok {
 			inconclusive = true
 			continue
@@ -110,7 +118,7 @@ func computePathPromoteOrder(
 			inconclusive = true
 			continue
 		}
-		after := assessPromotePathWithContent(ctx, sibVerdict.merged, branch, rel, baseline, true, true)
+		after := assessPromotePathWithContent(ctx, sibVerdict.merged, branch, rel, text, true, true)
 		if after.isConflict {
 			blockedBy = append(blockedBy, sibID)
 		}
@@ -141,28 +149,22 @@ func tierAPathOrder(rel string, siblingIDs []string) PromotePathOrder {
 func simulateCleanAfter(
 	ctx context.Context,
 	svc *MergeService,
-	sessionID string,
+	chat ChatResults,
 	task *api.WorkerTask,
 	rel string,
-	baseline *workspacebaseline.Reader,
+	text baseText,
 	branch string,
 	siblingIDs []string,
 ) PromotePathOrder {
 	out := PromotePathOrder{Path: rel, Order: api.WorkerPromoteOrderIndependent}
-	promote := PromoteRootsForTask(task, svc.taskRootRefs(ctx, task))
-	primaryRaw, _, branchPresent, err := promote.ReadPairBytes(task, rel)
-	if err != nil || !branchPresent {
+	simulated, err := projectText(PromoteRootsForTask(task, svc.taskRootRefs(ctx, task)), task, rel)
+	if err != nil {
 		return out
 	}
-	primaryText, ok := openPromoteText(primaryRaw)
-	if !ok {
-		return out
-	}
-	simulated := primaryText.content
 	var promoteAfter []string
 	for _, sibID := range siblingIDs {
-		sibTask := svc.pendingOverlayByID(ctx, sessionID, sibID)
-		sibVerdict, ok := siblingVerdictForPath(ctx, svc, sibTask, rel)
+		sibTask := svc.pendingOverlayByID(ctx, chat.SessionID, sibID)
+		sibVerdict, ok := siblingVerdictForPath(ctx, svc, chat, sibTask, rel)
 		if !ok || sibVerdict.noop || sibVerdict.isConflict {
 			continue
 		}
@@ -172,7 +174,7 @@ func simulateCleanAfter(
 	if len(promoteAfter) == 0 {
 		return out
 	}
-	after := assessPromotePathWithContent(ctx, simulated, branch, rel, baseline, true, true)
+	after := assessPromotePathWithContent(ctx, simulated, branch, rel, text, true, true)
 	if after.isConflict || after.noop {
 		return out
 	}
@@ -185,47 +187,35 @@ func simulateCleanAfter(
 func enrichAssessmentPromoteOrders(
 	ctx context.Context,
 	svc *MergeService,
-	sessionID string,
+	chat ChatResults,
 	task *api.WorkerTask,
 	assessment *PromoteAssessment,
 ) {
-	if assessment == nil || task == nil {
+	if assessment == nil || task == nil || svc == nil {
 		return
 	}
-	baseline, err := workspacebaseline.Open(ctx, task.WorkspaceBaselinePath, workspacebaseline.ContentStore(task.WorkspaceBaselinePath))
+	text, done, err := svc.openResultText(ctx, chat, task, assessment.checkpointID)
 	if err != nil {
+		slog.WarnContext(ctx, "read a result to order its landing", "job_id", task.ID, "error", err)
 		return
 	}
-	defer func() { _ = baseline.Close() }()
+	defer done()
 	assessment.PathOrders = nil
 
-	addOrder := func(rel string, verdict promotePathVerdict, siblings []string) {
-		order := computePathPromoteOrder(ctx, svc, sessionID, task, rel, baseline, verdict, siblings)
-		if order.Order == api.WorkerPromoteOrderIndependent && order.PromoteOrderNote == "" && len(siblings) == 0 {
-			return
+	addOrder := func(rel string, siblings []string, verdict func() promotePathVerdict) {
+		if siblings = chat.apart(ctx, task.ID, siblings); len(siblings) > 0 {
+			assessment.PathOrders = append(assessment.PathOrders, computePathPromoteOrder(ctx, svc, chat, task, rel, text, verdict(), siblings))
 		}
-		assessment.PathOrders = append(assessment.PathOrders, order)
 	}
-
-	promote := PromoteRootsForTask(task, svc.taskRootRefs(ctx, task))
 	for _, rel := range assessment.CleanPaths {
-		var siblings []string
-		if svc != nil {
-			siblings = svc.overlapJobsForPath(ctx, sessionID, rel, task.ID)
-		}
-		if len(siblings) == 0 {
-			continue
-		}
-		verdict := assessPromotePath3Way(ctx, promote, task, rel, baseline)
-		addOrder(rel, verdict, siblings)
+		addOrder(rel, svc.overlapJobsForPath(ctx, chat, rel, task.ID), func() promotePathVerdict { return text.verdict(ctx, rel) })
 	}
 	for _, c := range assessment.Conflicts {
-		verdict := promotePathVerdict{isConflict: true, conflict: c}
 		siblings := c.OverlapJobIDs
-		if svc != nil && len(siblings) == 0 {
-			siblings = svc.overlapJobsForPath(ctx, sessionID, c.Path, task.ID)
+		if len(siblings) == 0 {
+			siblings = svc.overlapJobsForPath(ctx, chat, c.Path, task.ID)
 		}
-		addOrder(c.Path, verdict, siblings)
+		addOrder(c.Path, siblings, func() promotePathVerdict { return promotePathVerdict{isConflict: true, conflict: c} })
 	}
 }
 
@@ -284,4 +274,149 @@ func applyPathOrderToStatus(row api.WorkerPromotePathStatus, order PromotePathOr
 	row.BlockedBy = append([]string(nil), order.BlockedBy...)
 	row.PromoteOrderNote = order.PromoteOrderNote
 	return row
+}
+
+var errNotMergeableText = errors.New("not mergeable text")
+
+// baseText reads a file as a result started from it.
+type baseText interface {
+	Content(ctx context.Context, rel string) (content string, existed bool, err error)
+}
+
+// resultText reads the text files a result changes, however the host stores it.
+type resultText interface {
+	baseText
+	// left is the file as the result leaves it; present is false when it deletes it.
+	left(rel string) (content string, present bool, err error)
+	// verdict is what landing the file now would do.
+	verdict(ctx context.Context, rel string) promotePathVerdict
+}
+
+// openResultText opens a job's result: its checkpoint, composed with the
+// unlanded results it builds on, or its workspace against the stored baseline.
+func (s *MergeService) openResultText(ctx context.Context, chat ChatResults, task *api.WorkerTask, checkpointID string) (resultText, func(), error) {
+	var roots []projectroot.RootRef
+	if s != nil {
+		roots = s.taskRootRefs(ctx, task)
+	}
+	promote := PromoteRootsForTask(task, roots)
+	store, manifest, promoter, stored, err := session.NewTaskCheckpointPromoter(task, roots, checkpointID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !stored {
+		baseline, err := workspacebaseline.Open(ctx, task.WorkspaceBaselinePath, workspacebaseline.ContentStore(task.WorkspaceBaselinePath))
+		if err != nil {
+			return nil, nil, err
+		}
+		return workspaceText{Reader: baseline, promote: promote, task: task}, func() { _ = baseline.Close() }, nil
+	}
+	if len(manifest.ParentCheckpoints) > 0 {
+		plan, err := s.stackedPromotionPlan(ctx, chat, task, roots, manifest, promoter)
+		if err != nil {
+			return nil, nil, err
+		}
+		manifest = plan.EffectiveManifest
+	}
+	files := make(map[string]checkpoint.ManifestEntry, len(manifest.Entries))
+	for _, entry := range manifest.Entries {
+		files[session.QualifyCheckpointPath(entry.Path, roots)] = entry
+	}
+	return checkpointText{store: store, files: files, promote: promote, task: task}, func() {}, nil
+}
+
+// workspaceText is a result still in its workspace.
+type workspaceText struct {
+	*workspacebaseline.Reader
+	promote PromoteRoots
+	task    *api.WorkerTask
+}
+
+func (w workspaceText) left(rel string) (string, bool, error) {
+	_, raw, present, err := w.promote.ReadPairBytes(w.task, rel)
+	if err != nil || !present {
+		return "", false, err
+	}
+	return mergeableText(rel, raw)
+}
+
+func (w workspaceText) verdict(ctx context.Context, rel string) promotePathVerdict {
+	return assessPromotePath3Way(ctx, w.promote, w.task, rel, w.Reader)
+}
+
+// checkpointText is a result stored as a checkpoint.
+type checkpointText struct {
+	store   *checkpoint.Store
+	files   map[string]checkpoint.ManifestEntry
+	promote PromoteRoots
+	task    *api.WorkerTask
+}
+
+func (c checkpointText) Content(_ context.Context, rel string) (string, bool, error) {
+	entry, ok := c.files[rel]
+	if !ok {
+		return "", false, fmt.Errorf("the result does not change %s", rel)
+	}
+	return c.blob(rel, entry.Base.Kind, entry.Base.SHA256)
+}
+
+func (c checkpointText) left(rel string) (string, bool, error) {
+	entry, ok := c.files[rel]
+	if !ok {
+		return "", false, fmt.Errorf("the result does not change %s", rel)
+	}
+	if entry.Deleted {
+		return "", false, nil
+	}
+	return c.blob(rel, entry.Kind, entry.Final.SHA256)
+}
+
+func (c checkpointText) blob(rel string, kind layeredfs.EntryKind, sha string) (string, bool, error) {
+	switch kind {
+	case layeredfs.EntryAbsent:
+		return "", false, nil
+	case layeredfs.EntryRegular:
+		raw, err := c.store.ReadBlob(sha)
+		if err != nil {
+			return "", true, err
+		}
+		return mergeableText(rel, raw)
+	default:
+		return "", true, fmt.Errorf("%s: %w", rel, errNotMergeableText)
+	}
+}
+
+func (c checkpointText) verdict(ctx context.Context, rel string) promotePathVerdict {
+	unreadable := promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: "unreadable merge inputs"}}
+	now, err := projectText(c.promote, c.task, rel)
+	if err != nil {
+		return unreadable
+	}
+	left, present, err := c.left(rel)
+	if err != nil {
+		return unreadable
+	}
+	return assessPromotePathWithContent(ctx, now, left, rel, c, present, true)
+}
+
+// projectText is the project's file now, empty when there is none.
+func projectText(promote PromoteRoots, task *api.WorkerTask, rel string) (string, error) {
+	identity, err := promote.locateIdentity(task, rel)
+	if err != nil {
+		return "", err
+	}
+	raw, _, _, err := readOptionalPromoteFile(identity.Primary)
+	if err != nil {
+		return "", err
+	}
+	content, _, err := mergeableText(rel, raw)
+	return content, err
+}
+
+func mergeableText(rel string, raw []byte) (string, bool, error) {
+	text, ok := openPromoteText(raw)
+	if !ok {
+		return "", true, fmt.Errorf("%s: %w", rel, errNotMergeableText)
+	}
+	return text.content, true, nil
 }

@@ -31,6 +31,7 @@ type Runtime struct {
 	Promotions      *worker.PromotionStore
 	Executor        *worker.LocalWorkerExecutor
 	Cancel          *worker.CancelService
+	Outcomes        *worker.OutcomeDelivery
 	Workspace       *workspace.Manager
 	Incarnations    *branchgen.Registry
 	Recovery        *recovery.Coordinator
@@ -102,7 +103,10 @@ func (r *Runtime) SandboxSettler() workspace.SandboxSettler {
 	if r.Workspace == nil {
 		return nil
 	}
-	return r.Workspace.SettleBranchRuntime
+	return func(ctx context.Context, _, root string) error {
+		_, err := r.Workspace.SettleBranchRuntime(ctx, root)
+		return err
+	}
 }
 
 // RegisterPlanTools registers coordinator blueprint planning tools.

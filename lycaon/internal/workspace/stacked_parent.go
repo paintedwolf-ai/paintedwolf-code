@@ -26,6 +26,8 @@ type SealedOverlay struct {
 	ParentCheckpointID string
 }
 
+const sealedCheckpointPrefix = "sealed-"
+
 // CheckpointCoordinator returns the recovery coordinator this Manager's checkpoints live under.
 func (m *Manager) CheckpointCoordinator() (*recovery.Coordinator, error) {
 	services, err := m.layered()
@@ -44,7 +46,7 @@ func (m *Manager) PublishSealedOverlayCheckpoint(ctx context.Context, sealed Sea
 		return "", err
 	}
 	store := services.recovery.CheckpointStore()
-	checkpointID := "sealed-" + filepath.Base(sealed.OverlayPath)
+	checkpointID := sealedCheckpointPrefix + filepath.Base(sealed.OverlayPath)
 	if _, err := store.LoadManifest(checkpointID); err == nil {
 		return checkpointID, nil
 	} else if !errors.Is(err, checkpoint.ErrCheckpointNotFound) {
@@ -188,7 +190,17 @@ func recoveredParentCheckpointIDs(services *layeredServices, branchRoot, jobID s
 	}
 	if services != nil && jobID != "" {
 		if j, err := services.recovery.LoadWorkerJournal(jobID); err == nil && len(j.ParentCheckpointIDs) > 0 {
-			return append([]string(nil), j.ParentCheckpointIDs...)
+			store := services.recovery.CheckpointStore()
+			var external []string
+			for _, id := range j.ParentCheckpointIDs {
+				if store != nil {
+					if m, mErr := store.LoadManifest(id); mErr == nil && m.WorkerID == jobID {
+						continue
+					}
+				}
+				external = append(external, id)
+			}
+			return external
 		}
 	}
 	return nil

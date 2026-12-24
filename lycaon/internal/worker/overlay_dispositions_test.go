@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -239,7 +240,7 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 	beforeHash := overlayHashTree(t, f.primary)
 	missingBaselineTask := *task
 	missingBaselineTask.WorkspaceBaselinePath = ""
-	if _, err := AssessPromotePaths3Way(ctx, f.merge, f.parent, &missingBaselineTask, []string{"edit.go"}); err == nil {
+	if _, err := AssessPromotePaths3Way(ctx, f.merge, ChatResults{SessionID: f.parent}, &missingBaselineTask, []string{"edit.go"}); err == nil {
 		t.Fatal("AssessPromotePaths3Way accepted absent baseline")
 	}
 
@@ -247,7 +248,7 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 	testutil.FailErr(t, "write corrupt baseline", os.WriteFile(corruptBaseline, []byte("not-a-sqlite-manifest"), 0o600))
 	unreadableBaselineTask := *task
 	unreadableBaselineTask.WorkspaceBaselinePath = corruptBaseline
-	if _, err := AssessPromotePaths3Way(ctx, f.merge, f.parent, &unreadableBaselineTask, []string{"edit.go"}); err == nil {
+	if _, err := AssessPromotePaths3Way(ctx, f.merge, ChatResults{SessionID: f.parent}, &unreadableBaselineTask, []string{"edit.go"}); err == nil {
 		t.Fatal("AssessPromotePaths3Way accepted unreadable baseline")
 	}
 	// Work remains pending and primary tree is untouched.
@@ -270,7 +271,7 @@ func TestOverlayGroundingSourceVersionsSHA256AndScopeRejection(t *testing.T) {
 		"outside.go": []byte("package p\nconst Out = 1\n"),
 	})
 	ledger := sourceledger.New(f.sqlDB, filepath.Join(f.dataDir, "source-content"), sourceledger.Timing{})
-	f.merge.SourceLedger = ledger
+	f.merge.Sources.Ledger = ledger
 	f.merge.Scans = overlayStaticScanHook{planID: "overlay-lc-w02"}
 
 	f.seedPendingWorker(
@@ -337,6 +338,7 @@ func TestOverlayGroundingSourceVersionsSHA256AndScopeRejection(t *testing.T) {
 // =============================================================================
 
 type overlayDispositionHarness struct {
+	checkpoints *checkpoint.Store
 	*overlaySQLFixture
 	rootID    string
 	records   *workerrecords.Store
@@ -361,17 +363,19 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
 		Release:    f.svcs.Queue.ReleaseAdmitted,
+		Cancel:     f.svcs.Queue.Cancel,
 	}
 	f.merge.Names = records
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "RegisterWorkerTools", RegisterWorkerTools(reg, WorkerToolDeps{
-		Ops: ops, Queue: f.svcs.Queue, Tasks: f.svcs.Queue.reads, Plan: plantest.New(t, plantest.Deps(records)),
+		Ops: ops, Queue: f.svcs.Queue, Tasks: f.svcs.Queue.reads, Plan: plantest.New(t, plantest.Deps(records)), ComposePrompt: testComposePrompt,
 	}))
 	testutil.FailErr(t, "RegisterOverlayTools", RegisterOverlayTools(reg, OverlayToolDeps{
 		Merge: f.merge, Results: ops,
 	}))
 	return &overlayDispositionHarness{
 		overlaySQLFixture: f,
+		checkpoints:       openRecoveryCheckpointStore(t, f.svcs.Queue.Branches),
 		rootID:            rootID,
 		records:           records,
 		decisions:         decisions,
@@ -437,6 +441,9 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 	}
 
 	if scopeMode == string(api.TaskScopeModeWrite) && len(branchEdits) > 0 {
+		testutil.FailErr(t, "publish result", h.checkpoints.PublishComposedManifest(ctx, checkpoint.Manifest{
+			CheckpointID: "chk-" + jobID, WorkerID: jobID, TaskID: jobID, ProjectID: testdbseed.DefaultProjectID,
+		}, nil))
 		comp, err := h.svcs.Queue.store.CompleteJob(
 			ctx, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID},
 			claimed.ClaimToken, api.WorkerMergeStatusPending, false, "", "chk-"+jobID, "",
@@ -719,18 +726,21 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 		testutil.FailErr(t, "preview plan-2", err)
 
 		previews := map[string]overlayplan.PreviewSnapshot{
-			"overlay-plan-1": {PromoteOrder: p1.PromoteOrder, PromoteAfter: p1.PromoteAfter, BlockedBy: p1.BlockedBy, CleanPaths: p1.CleanPaths},
-			"overlay-plan-2": {PromoteOrder: p2.PromoteOrder, PromoteAfter: p2.PromoteAfter, BlockedBy: p2.BlockedBy, CleanPaths: p2.CleanPaths},
+			"overlay-plan-1": {Current: true, PromoteOrder: p1.PromoteOrder, PromoteAfter: p1.PromoteAfter, BlockedBy: p1.BlockedBy, CleanPaths: p1.CleanPaths},
+			"overlay-plan-2": {Current: true, PromoteOrder: p2.PromoteOrder, PromoteAfter: p2.PromoteAfter, BlockedBy: p2.BlockedBy, CleanPaths: p2.CleanPaths},
 		}
 		handleToJob := map[string]string{"r-plan-1": "overlay-plan-1", "r-plan-2": "overlay-plan-2"}
-		latest := map[string]overlayplan.LatestResult{
-			"overlay-plan-1": {Worker: "w-one", Handle: "r-plan-1"},
-			"overlay-plan-2": {Worker: "w-two", Handle: "r-plan-2"},
+		results := map[string]overlayplan.Result{
+			"overlay-plan-1": {WorkerID: "w-one", Worker: "w-one", Handle: "r-plan-1"},
+			"overlay-plan-2": {WorkerID: "w-two", Worker: "w-two", Handle: "r-plan-2"},
 		}
-		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
-			snap, ok := previews[jobID]
-			return snap, ok
-		}, latest)
+		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, overlayplan.Sources{
+			Preview: func(jobID string) (overlayplan.PreviewSnapshot, bool) {
+				snap, ok := previews[jobID]
+				return snap, ok
+			},
+			Results: results,
+		}).Wire()
 		if plan.PendingCount != 2 || len(plan.PromoteSequence) != 2 {
 			t.Fatalf("disjoint overlay_merge_plan = %+v, want 2 pending in promote_sequence", plan)
 		}
@@ -782,18 +792,21 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 		}
 
 		previews := map[string]overlayplan.PreviewSnapshot{
-			"overlay-ov-1": {PromoteOrder: p1.PromoteOrder, PromoteAfter: p1.PromoteAfter, BlockedBy: []string{"overlay-ov-2"}, CleanPaths: p1.CleanPaths},
-			"overlay-ov-2": {PromoteOrder: p2.PromoteOrder, PromoteAfter: p2.PromoteAfter, BlockedBy: []string{"overlay-ov-1"}, CleanPaths: p2.CleanPaths},
+			"overlay-ov-1": {Current: true, PromoteOrder: p1.PromoteOrder, PromoteAfter: p1.PromoteAfter, BlockedBy: []string{"overlay-ov-2"}, CleanPaths: p1.CleanPaths},
+			"overlay-ov-2": {Current: true, PromoteOrder: p2.PromoteOrder, PromoteAfter: p2.PromoteAfter, BlockedBy: []string{"overlay-ov-1"}, CleanPaths: p2.CleanPaths},
 		}
 		handleToJob := map[string]string{"r-ov-1": "overlay-ov-1", "r-ov-2": "overlay-ov-2"}
-		latest := map[string]overlayplan.LatestResult{
-			"overlay-ov-1": {Worker: "w-ov-1", Handle: "r-ov-1"},
-			"overlay-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2"},
+		results := map[string]overlayplan.Result{
+			"overlay-ov-1": {WorkerID: "w-ov-1", Worker: "w-ov-1", Handle: "r-ov-1"},
+			"overlay-ov-2": {WorkerID: "w-ov-2", Worker: "w-ov-2", Handle: "r-ov-2"},
 		}
-		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
-			snap, ok := previews[jobID]
-			return snap, ok
-		}, latest)
+		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, overlayplan.Sources{
+			Preview: func(jobID string) (overlayplan.PreviewSnapshot, bool) {
+				snap, ok := previews[jobID]
+				return snap, ok
+			},
+			Results: results,
+		}).Wire()
 		if plan.PendingCount != 2 || len(plan.PromoteSequence) != 2 {
 			t.Fatalf("overlapping overlay_merge_plan = %+v, want 2 pending in promote_sequence", plan)
 		}

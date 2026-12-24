@@ -45,6 +45,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workernotice"
 	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -319,7 +320,7 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 	}
 	editorDocuments := editordoc.New(editorStore, b.storage.SourceLedger, b.storage.SourceLedger.History, b.storage.Projects, documentcore.New)
 	if b.worker.merge != nil {
-		b.worker.merge.Documents = editorDocuments
+		b.worker.merge.Sources.Documents = editorDocuments
 	}
 	b.startup.resources.Track("editor-documents", 86, editorDocuments.Close)
 	if err := b.registerRecovery(bootrecovery.Entry{
@@ -363,6 +364,9 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 	// A file the person has open is the document, for reads and writes alike.
 	b.sessions.Manager.ToolContext.SetEditorDocuments(editorDocumentsAdapter{service: editorDocuments})
 	b.wireRecordReaders()
+	if err := b.wireResultReaders(); err != nil {
+		return err
+	}
 	projectViews := viewstate.New(nil)
 	deps.Source.ProjectViews = projectViews
 	b.sessions.Manager.ViewContexts.SetSources(projectViews, visibleEditorsAdapter{service: editorDocuments})
@@ -427,6 +431,7 @@ func (b *serveBuilder) wireOrchestrator() error {
 		executor = scripted
 	}
 	b.worker.poller = worker.NewLocalWorkerPoller(b.workerRuntime.Queue, b.workerRuntime.Tasks, executor, b.worker.cfg, workerOutcomes)
+	b.workerRuntime.Outcomes = b.worker.poller.Outcomes
 	b.workerRuntime.Queue.SetRunningCancel(b.worker.poller.Abort)
 	b.worker.poller.Quiet = b.quietRounds()
 	b.worker.poller.Blocked = b.blockedPrerequisites()
@@ -479,7 +484,9 @@ func (b *serveBuilder) quietRounds() *worker.QuietRounds {
 		Notify: b.sessions.Manager.Coordinator.Workers.RoundNotice,
 		After:  b.worker.cfg.RoundPolicy().QuietNoticeAfter,
 		Waiting: func(ctx context.Context, task *wire.WorkerTask) bool {
-			pending, err := workerops.PrerequisitePending(ctx, queries.LatestRoundJobForJob, b.workerRuntime.Tasks.Get, *task)
+			pending, err := workerops.PrerequisitePending(ctx, func(ctx context.Context, id string) (workerrecords.ProducerState, error) {
+				return workerrecords.ProducerStateFromQueries(ctx, queries, id)
+			}, b.workerRuntime.Tasks.Get, *task)
 			return err == nil && pending
 		},
 	}

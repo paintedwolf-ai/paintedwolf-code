@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 d5e54ef10a16d6a5775dc6ceb047f7dc166709c866661e2fc9f03276112c32bc
+DDL SHA-256 f03f885d56b1d6e02d1a1435ef7cc84701f2e7f5004bbb8c3d8b077c26e5643f
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -462,7 +462,7 @@ CREATE TABLE workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, ag
 ## records.worker_rounds
 
 ```sql
-CREATE TABLE worker_rounds(worker_id TEXT NOT NULL, round INTEGER NOT NULL, seq INTEGER NOT NULL, agent_type TEXT, scope_mode TEXT, from_actor TEXT NOT NULL, text TEXT, settled INTEGER NOT NULL, changed INTEGER NOT NULL, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT, result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
+CREATE TABLE worker_rounds(worker_id TEXT NOT NULL, round INTEGER NOT NULL, seq INTEGER NOT NULL, agent_type TEXT, scope_mode TEXT, from_actor TEXT NOT NULL, text TEXT, settled INTEGER NOT NULL, changed INTEGER NOT NULL, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT, reply_state TEXT, result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
 ```
 
 ## records.worker_reports
@@ -486,7 +486,7 @@ CREATE TABLE path_reservations(path TEXT NOT NULL, task_id TEXT NOT NULL, leg_la
 ## records.overlay_paths
 
 ```sql
-CREATE TABLE overlay_paths(overlay_id TEXT NOT NULL, worker_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, change_kind TEXT NOT NULL, complete INTEGER NOT NULL, PRIMARY KEY(overlay_id,root_id,path));
+CREATE TABLE overlay_paths(overlay_id TEXT NOT NULL, worker_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, change_kind TEXT NOT NULL, renamed_from TEXT, complete INTEGER NOT NULL, PRIMARY KEY(overlay_id,root_id,path));
 ```
 
 ## records.shared_findings
@@ -607,4 +607,40 @@ CREATE TABLE workflow_phases(run_id TEXT NOT NULL, phase_id TEXT NOT NULL, ordin
 
 ```sql
 CREATE TABLE secrets(reference TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, variable TEXT, purpose TEXT, scope TEXT NOT NULL, chat_title TEXT, chat_deleted INTEGER NOT NULL, origin TEXT NOT NULL, custody TEXT, format TEXT, entropy_bits INTEGER, state TEXT NOT NULL, version INTEGER NOT NULL, created_at TEXT NOT NULL, agent_use_ends_at TEXT, value_replaced_at TEXT, last_used_at TEXT, use_count INTEGER NOT NULL, last_revealed_at TEXT, reveal_count INTEGER NOT NULL);
+```
+
+## records.workspaces
+
+```sql
+CREATE TABLE workspaces(workspace_id TEXT NOT NULL PRIMARY KEY, task_id TEXT, kind TEXT NOT NULL, state TEXT NOT NULL, restorable INTEGER NOT NULL, origin_id TEXT, created_at TEXT);
+```
+
+## records.workspace_origins
+
+```sql
+CREATE TABLE workspace_origins(origin_id TEXT NOT NULL PRIMARY KEY, task_id TEXT, kind TEXT NOT NULL, result_ref TEXT, root_ids TEXT);
+```
+
+## records.included_results
+
+```sql
+CREATE TABLE included_results(workspace_id TEXT NOT NULL, result_ref TEXT NOT NULL, task_id TEXT, how TEXT NOT NULL, PRIMARY KEY(workspace_id,result_ref));
+```
+
+## records.promotion_order
+
+```sql
+CREATE TABLE promotion_order(overlay_id TEXT NOT NULL PRIMARY KEY, task_id TEXT, position INTEGER, order_kind TEXT, "after" TEXT, "before" TEXT, blocked_by TEXT, promotable INTEGER NOT NULL, reason TEXT, preview TEXT NOT NULL);
+```
+
+## records.overlay_overlaps
+
+```sql
+CREATE TABLE overlay_overlaps(root_id TEXT NOT NULL, path TEXT NOT NULL, overlay_count INTEGER NOT NULL, complete INTEGER NOT NULL, PRIMARY KEY(root_id,path));
+```
+
+## records.overlay_conflicts
+
+```sql
+CREATE TABLE overlay_conflicts(overlay_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL, preview TEXT NOT NULL, preview_id TEXT, complete INTEGER NOT NULL, PRIMARY KEY(overlay_id,root_id,path));
 ```

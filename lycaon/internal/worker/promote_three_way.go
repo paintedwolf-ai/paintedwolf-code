@@ -3,8 +3,10 @@ package worker
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/idset"
@@ -96,7 +98,7 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 	return verdict
 }
 
-func assessPromotePathWithContent(ctx context.Context, primary, branch, rel string, baseline *workspacebaseline.Reader, branchPresent, branchAvailable bool) promotePathVerdict {
+func assessPromotePathWithContent(ctx context.Context, primary, branch, rel string, baseline baseText, branchPresent, branchAvailable bool) promotePathVerdict {
 	rel = filepath.ToSlash(strings.TrimSpace(rel))
 	if rel == "" {
 		return promotePathVerdict{}
@@ -150,11 +152,11 @@ func truncateMergeText(s string) string {
 	return runeclamp.CutBytes(s, max) + "\n" + runeclamp.Marker
 }
 
-func (s *MergeService) overlapJobsForPath(ctx context.Context, sessionID, path string, skipJobID string) []string {
+func (s *MergeService) overlapJobsForPath(ctx context.Context, chat ChatResults, path string, skipJobID string) []string {
 	if s == nil || s.Sessions == nil {
 		return nil
 	}
-	tasks, err := s.Sessions.ListPendingOverlayPromote(ctx, sessionID)
+	tasks, err := s.Sessions.ListPendingOverlayPromote(ctx, chat.SessionID)
 	if err != nil {
 		return nil
 	}
@@ -164,24 +166,30 @@ func (s *MergeService) overlapJobsForPath(ctx context.Context, sessionID, path s
 		if task.ID == skipJobID {
 			continue
 		}
-		for _, root := range s.jobPromotePaths(ctx, &task, "") {
-			promote := PromoteRootsForTask(&task, s.taskRootRefs(ctx, &task))
-			files, err := expandOverlayPromoteFiles(promote, []string{root})
-			if err != nil {
-				continue
-			}
-			for _, f := range files {
-				if f == path {
-					ids = append(ids, task.ID)
-					break
-				}
-			}
+		files, err := s.jobPromoteFiles(ctx, chat, &task)
+		if err != nil {
+			slog.WarnContext(ctx, "read what another result changes", "job_id", task.ID, "error", err)
+			continue
+		}
+		if slices.Contains(files, path) {
+			ids = append(ids, task.ID)
 		}
 	}
 	return ids
 }
 
-func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID string, task *api.WorkerTask, mergePaths []string) (PromoteAssessment, error) {
+// jobPromoteFiles lists the files a job's result changes. Only a result still in
+// its workspace names folders, whose files it reads there.
+func (s *MergeService) jobPromoteFiles(ctx context.Context, chat ChatResults, task *api.WorkerTask) ([]string, error) {
+	roots := s.taskRootRefs(ctx, task)
+	composed, err := s.resolveComposedResult(ctx, chat, task, roots, "")
+	if err != nil || composed.hasCheckpoint {
+		return composed.paths, err
+	}
+	return expandOverlayPromoteFiles(PromoteRootsForTask(task, roots), normalizeMergePaths(ctx, nil, *task, roots, ""))
+}
+
+func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, chat ChatResults, task *api.WorkerTask, mergePaths []string) (PromoteAssessment, error) {
 	if task == nil {
 		return PromoteAssessment{}, nil
 	}
@@ -201,7 +209,7 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 		if svc == nil {
 			return
 		}
-		ids := svc.overlapJobsForPath(ctx, sessionID, rel, task.ID)
+		ids := svc.overlapJobsForPath(ctx, chat, rel, task.ID)
 		out.OverlapJobIDs = idset.UnionSorted(out.OverlapJobIDs, ids)
 	}
 	for _, rel := range mergePaths {
@@ -232,7 +240,7 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 		if verdict.isConflict {
 			conflict := verdict.conflict
 			if svc != nil {
-				conflict.OverlapJobIDs = svc.overlapJobsForPath(ctx, sessionID, rel, task.ID)
+				conflict.OverlapJobIDs = svc.overlapJobsForPath(ctx, chat, rel, task.ID)
 			}
 			out.Conflicts = append(out.Conflicts, conflict)
 			out.OverlapJobIDs = idset.UnionSorted(out.OverlapJobIDs, conflict.OverlapJobIDs)
@@ -247,7 +255,7 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 			recordSiblingOverlap(rel)
 		}
 	}
-	enrichAssessmentPromoteOrders(ctx, svc, sessionID, task, &out)
+	enrichAssessmentPromoteOrders(ctx, svc, chat, task, &out)
 	return out, nil
 }
 

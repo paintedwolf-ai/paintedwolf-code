@@ -5,12 +5,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
-	"github.com/lycaon/lycaon/internal/layeredfs"
-	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
@@ -93,7 +89,7 @@ func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, workerID string
 	}
 	var msgs []workerrecords.Message
 	for before := int64(0); ; before = msgs[len(msgs)-1].Seq {
-		page, err := s.records.History(ctx, actor, workerID, before, workerrecords.MaxPageMessages)
+		page, err := s.records.Messages.History(ctx, actor, workerID, before, workerrecords.MaxPageMessages)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -109,186 +105,6 @@ func (s appWorkerRosterSource) Reservations(ctx context.Context, sessionID strin
 		return nil, nil
 	}
 	return s.reservations(ctx, sessionID)
-}
-
-type checkpointManifestLoader interface {
-	LoadManifest(checkpointID string) (checkpoint.Manifest, error)
-}
-
-type appOverlaySource struct {
-	projectID      string
-	isWorker       bool
-	workerID       string
-	childSessionID string
-	mergePlan      func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan
-	tasks          *worker.TaskReads
-	records        *workerrecords.Store
-	checkpoints    checkpointManifestLoader
-}
-
-func (r recordReaders) newOverlaySource(tctx tools.ToolContext, top recordrelations.Topology) coordinationrecords.OverlaySource {
-	if r.sessions == nil || r.sessions.Manager == nil || r.sessions.Manager.Promotion == nil {
-		return nil
-	}
-	if r.workers == nil || r.workers.Tasks == nil || r.workers.Records == nil {
-		return nil
-	}
-	var checkpoints checkpointManifestLoader
-	if r.workers.Recovery != nil && r.workers.Recovery.CheckpointStore() != nil {
-		checkpoints = r.workers.Recovery.CheckpointStore()
-	}
-	return appOverlaySource{
-		projectID:      tctx.Identity.ProjectID,
-		isWorker:       top.IsWorker,
-		workerID:       top.WorkerID,
-		childSessionID: top.SessionID,
-		mergePlan:      r.sessions.Manager.Promotion.MergePlan(),
-		tasks:          r.workers.Tasks,
-		records:        r.workers.Records,
-		checkpoints:    checkpoints,
-	}
-}
-
-// OverlayPaths projects each authorized pending overlay strictly from its
-// durable result, job, round, and published checkpoint manifest so every row
-// carries the overlay owner's actual per-path root, change kind, and stale
-// state. For a scoped worker, authorized overlay handles are projected from
-// positive task and round bindings before calling Result so a denied peer
-// never leaks or affects completeness, while an unavailable own Result, round,
-// or manifest returns a typed OverlayDataUnavailableError.
-func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([]coordinationrecords.OverlayPathEntry, error) {
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" || s.mergePlan == nil || s.tasks == nil || s.records == nil {
-		return nil, nil
-	}
-	if s.isWorker && s.workerID == "" {
-		return nil, nil
-	}
-	tasks, err := s.tasks.ListBySession(ctx, s.projectID, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	plan := s.mergePlan(ctx, sessionID, tasks)
-	if plan == nil || len(plan.Entries) == 0 {
-		return nil, nil
-	}
-	actor := workerrecords.Actor{
-		SessionID:   sessionID,
-		Role:        workerrecords.RoleCoordinator,
-		PrincipalID: sessionID,
-	}
-
-	var authorizedHandles map[string]bool
-	if s.isWorker {
-		workerActor := actor
-		if s.childSessionID != "" {
-			workerActor = workerrecords.Actor{
-				SessionID:   s.childSessionID,
-				Role:        workerrecords.RoleWorker,
-				PrincipalID: s.childSessionID,
-			}
-		}
-		rounds, err := s.records.Rounds(ctx, workerActor, s.workerID)
-		if err != nil {
-			return nil, &coordinationrecords.OverlayDataUnavailableError{
-				OverlayID: s.workerID,
-				Stage:     "round",
-				Cause:     err,
-			}
-		}
-		ownedJobs := make(map[string]bool, len(rounds))
-		authorizedHandles = make(map[string]bool, len(rounds))
-		for _, r := range rounds {
-			if jid := strings.TrimSpace(r.JobID); jid != "" {
-				ownedJobs[jid] = true
-			}
-			if rid := strings.TrimSpace(r.ResultID); rid != "" {
-				authorizedHandles[rid] = true
-			}
-		}
-		for _, task := range tasks {
-			if strings.TrimSpace(task.WorkerRecordID) != s.workerID && !ownedJobs[strings.TrimSpace(task.ID)] {
-				continue
-			}
-			if h := strings.TrimSpace(task.ResultHandle); h != "" {
-				authorizedHandles[h] = true
-			}
-			if ov := strings.TrimSpace(task.OverlayID); ov != "" {
-				authorizedHandles[ov] = true
-			}
-		}
-	}
-
-	var out []coordinationrecords.OverlayPathEntry
-	for _, entry := range plan.Entries {
-		overlayID := strings.TrimSpace(entry.OverlayID)
-		if overlayID == "" {
-			continue
-		}
-		// Prove worker ownership from positive task/round bindings before calling
-		// Result so denied peers neither leak nor affect completeness.
-		if s.isWorker && !authorizedHandles[overlayID] {
-			continue
-		}
-		resRef, err := s.records.Result(ctx, actor, overlayID)
-		if err != nil || strings.TrimSpace(resRef.WorkerID) == "" || strings.TrimSpace(resRef.JobID) == "" || (s.isWorker && resRef.WorkerID != s.workerID) {
-			return nil, &coordinationrecords.OverlayDataUnavailableError{
-				OverlayID: overlayID,
-				Stage:     "result",
-				Cause:     err,
-			}
-		}
-		round, ok, err := s.records.RoundByJob(ctx, resRef.JobID)
-		if err != nil || !ok || strings.TrimSpace(round.WorkerID) == "" || round.WorkerID != resRef.WorkerID {
-			return nil, &coordinationrecords.OverlayDataUnavailableError{
-				OverlayID: overlayID,
-				Stage:     "round",
-				Cause:     err,
-			}
-		}
-		checkpointID := strings.TrimSpace(round.CheckpointID)
-		if checkpointID == "" || s.checkpoints == nil {
-			return nil, &coordinationrecords.OverlayDataUnavailableError{
-				OverlayID: overlayID,
-				Stage:     "checkpoint",
-			}
-		}
-		manifest, err := s.checkpoints.LoadManifest(checkpointID)
-		if err != nil {
-			return nil, &coordinationrecords.OverlayDataUnavailableError{
-				OverlayID: overlayID,
-				Stage:     "manifest",
-				Cause:     err,
-			}
-		}
-		for _, me := range manifest.Entries {
-			rootID := strings.TrimSpace(me.Path.RootID)
-			relPath := strings.TrimSpace(me.Path.Rel)
-			if rootID == "" || relPath == "" {
-				continue
-			}
-			out = append(out, coordinationrecords.OverlayPathEntry{
-				OverlayID:  overlayID,
-				WorkerID:   round.WorkerID,
-				RootID:     rootID,
-				Path:       relPath,
-				ChangeKind: manifestEntryChangeKind(me),
-				Complete:   !entry.PreviewStale,
-			})
-		}
-	}
-	return out, nil
-}
-
-func manifestEntryChangeKind(me checkpoint.ManifestEntry) string {
-	switch {
-	case me.Deleted:
-		return "deleted"
-	case me.Base.Kind == layeredfs.EntryAbsent:
-		return "added"
-	default:
-		return "modified"
-	}
 }
 
 type appReviewSource struct {

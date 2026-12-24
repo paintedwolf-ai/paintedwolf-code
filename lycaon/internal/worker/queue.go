@@ -175,20 +175,30 @@ type RunnableNotifier interface {
 	NotifyRunnable()
 }
 
-// RunnableWakeSource exposes process-local runnable notifications to a claimer.
-type RunnableWakeSource interface {
-	RunnableWake() <-chan struct{}
+// QueueWakes are a queue's process-local notifications. Runnable follows new
+// claimable work. Outcomes follows every commit that leaves an outcome to
+// deliver, whichever operation ended the job.
+type QueueWakes struct {
+	Runnable <-chan struct{}
+	Outcomes <-chan struct{}
 }
 
-type runnableSignal struct {
+// WakeSource exposes a queue's notifications to its poller.
+type WakeSource interface {
+	Wakes() QueueWakes
+}
+
+// wakeSignal tells one reader that durable state changed. Raises coalesce, so
+// the reader reads all of that state for each wake.
+type wakeSignal struct {
 	wake chan struct{}
 }
 
-func newRunnableSignal() *runnableSignal {
-	return &runnableSignal{wake: make(chan struct{}, 1)}
+func newWakeSignal() *wakeSignal {
+	return &wakeSignal{wake: make(chan struct{}, 1)}
 }
 
-func (s *runnableSignal) NotifyRunnable() {
+func (s *wakeSignal) raise() {
 	if s == nil {
 		return
 	}
@@ -198,7 +208,7 @@ func (s *runnableSignal) NotifyRunnable() {
 	}
 }
 
-func (s *runnableSignal) RunnableWake() <-chan struct{} {
+func (s *wakeSignal) raised() <-chan struct{} {
 	if s == nil {
 		return nil
 	}

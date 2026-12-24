@@ -281,6 +281,7 @@ relations:
     completeness: delivery_only
     fields:
       - { field: worker.workerHistoryMessage.from, column: from_actor }
+      - { field: worker.workerHistoryRound.operations, drop: unhomed }
   worker_reports:
     database: records
     kind: coordination
@@ -315,7 +316,7 @@ relations:
     evidence: { kind: none }
     untrusted: [worker_id, path]
     persistable: false
-    completeness: delivery_only
+    completeness: retained_body
     reader: none
   shared_findings:
     database: records
@@ -788,3 +789,57 @@ relations:
       - { field: native.secretListResult.count, drop: derived }
       - { field: native.secretListResult.values_disclosed, drop: derived }
       - { field: secretcap.Metadata.chat_session_id, drop: unhomed }
+  workspaces:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  workspace_origins:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  included_results:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  promotion_order:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: retained_body
+    reader: none
+  overlay_overlaps:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: [path]
+    persistable: false
+    completeness: retained_body
+    reader: none
+  overlay_conflicts:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: [path]
+    persistable: false
+    completeness: retained_body
+    reader: none

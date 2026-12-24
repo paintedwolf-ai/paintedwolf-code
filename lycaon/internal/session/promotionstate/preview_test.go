@@ -1,9 +1,12 @@
 package promotionstate
 
 import (
-	"github.com/lycaon/lycaon/pkg/api"
+	"context"
 	"reflect"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/overlayplan"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestPreviewRetainsConflictsAndClearsCompletedJobs(t *testing.T) {
@@ -12,28 +15,32 @@ func TestPreviewRetainsConflictsAndClearsCompletedJobs(t *testing.T) {
 	if len(rows) != 2 || rows[0].Path != "a.go" {
 		t.Fatalf("normalized rows = %+v", rows)
 	}
-	s.RecordPromotePathStatus("session", "job", rows)
-	s.RecordOverlayPreviewSummary("session", "job", &api.WorkerMergeResult{CleanPaths: []string{"b.go"}, PathStatus: rows, ConflictDigest: []api.WorkerPromoteConflictDigest{{Path: "a.go"}}})
-	_, _, _, clean, conflicts, ok := s.OverlayPreviewSnapshot("session", "job")
-	if !ok || !reflect.DeepEqual(clean, []string{"b.go"}) || !reflect.DeepEqual(conflicts, []string{"a.go"}) {
-		t.Fatalf("preview clean=%v conflicts=%v available=%v", clean, conflicts, ok)
+	s.RecordPromotePathStatus("session", "job", rows, true)
+	unchanged := true
+	want := overlayplan.PreviewSnapshot{ID: "p", Current: true, CleanPaths: []string{"b.go"}, ConflictPaths: []string{"a.go"}}
+	s.RecordPreview("session", "job", want, func(context.Context) bool { return unchanged })
+	got, ok := s.Preview(t.Context(), "session", "job")
+	if !ok || !reflect.DeepEqual(got, want) {
+		t.Fatalf("preview = %+v available=%v", got, ok)
 	}
-	clean[0] = "changed"
+	got.CleanPaths[0] = "changed"
+	unchanged = false
+	if got, ok = s.Preview(t.Context(), "session", "job"); !ok || got.Current {
+		t.Fatalf("a preview of changed files is current: %+v", got)
+	}
 	board := s.PromotePathBoardLines("session")
 	if len(board) != 1 || board[0].WorkerID != "job" || len(board[0].Paths) != 2 {
 		t.Fatalf("board = %+v", board)
 	}
 	board[0].Paths[0].Path = "changed"
-	_, _, _, clean, _, _ = s.OverlayPreviewSnapshot("session", "job")
-	if clean[0] != "b.go" || s.PromotePathBoardLines("session")[0].Paths[0].Path != "a.go" {
+	if got.CleanPaths[0] != "b.go" || s.PromotePathBoardLines("session")[0].Paths[0].Path != "a.go" {
 		t.Fatal("caller mutated retained preview")
 	}
 	s.ClearPromotePathStatus("session", "job")
 	if len(s.PromotePathBoardLines("session")) != 0 {
 		t.Fatal("completed job retained on board")
 	}
-	_, _, _, _, _, ok = s.OverlayPreviewSnapshot("session", "job")
-	if ok {
+	if _, ok = s.Preview(t.Context(), "session", "job"); ok {
 		t.Fatal("completed preview retained")
 	}
 	s.SetMergeReconcilePaths("session", []string{"./a.go", "a.go", "../escape"})

@@ -27,31 +27,38 @@ const (
 
 // Row is one worker as the coordinator's request shows it.
 type Row struct {
-	WorkerID           string
-	ChildSessionID     string
-	LatestJobID        string
-	Round              int
-	Name               string
-	Agent              string
-	ScopeMode          string
-	WorkspaceState     api.WorkerRosterWorkspaceState
-	State              workerstate.State
-	Reason             workerstate.Reason
-	StateLabel         string
-	DispositionLabel   string
-	WorkspaceLabel     string
-	UpdatedAt          string
-	ParkedReason       string
-	ParkedUntilAt      string
-	ShelveReason       string
-	UnreadMessageCount int
+	WorkerID               string
+	ChildSessionID         string
+	LatestJobID            string
+	Round                  int
+	Name                   string
+	Agent                  string
+	ScopeMode              string
+	WorkspaceState         api.WorkerRosterWorkspaceState
+	State                  workerstate.State
+	Reason                 workerstate.Reason
+	StateLabel             string
+	DispositionLabel       string
+	WorkspaceLabel         string
+	UpdatedAt              string
+	ParkedReason           string
+	ParkedUntilAt          string
+	ShelveReason           string
+	UnreadMessageCount     int
+	RepliesWaiting         int
+	MessageHistoryRevision int64
 	// About is what the worker is on: its latest instruction, else its brief.
 	About string
 	// Question is the pending decision a worker in asking waits on.
 	Question string
 	Result   *Result
-	Read     Paths
-	Changed  Paths
+	// ResultOps are the operations admitted on Result from workerstate.DeriveResult.
+	ResultOps []workerstate.Operation
+	// EarlierUnresolvedCount counts earlier settled results with changes
+	// neither landed nor rejected.
+	EarlierUnresolvedCount int
+	Read                   Paths
+	Changed                Paths
 
 	asked    *api.WorkerDecisionRequest
 	askedJob string
@@ -126,6 +133,7 @@ func (s Source) Board(ctx context.Context, sessionID string) ([]api.BoardWorker,
 			About: row.About, Question: row.Question,
 			ParkedReason: row.ParkedReason, ParkedUntilAt: row.ParkedUntilAt,
 			ShelveReason: row.ShelveReason, UnreadMessageCount: row.UnreadMessageCount,
+			RepliesWaiting: row.RepliesWaiting, MessageHistoryRevision: row.MessageHistoryRevision,
 			ReadPaths: row.Read.Shown, ReadOmitted: row.Read.Omitted,
 			ChangedPaths: row.Changed.Shown, ChangedOmitted: row.Changed.Omitted,
 		}
@@ -139,25 +147,40 @@ func (s Source) Board(ctx context.Context, sessionID string) ([]api.BoardWorker,
 	return out, nil
 }
 
-// LatestResults maps the job of each open worker's latest result to the
-// worker's name and that result's handle.
-func (s Source) LatestResults(ctx context.Context, sessionID string) (map[string]overlayplan.LatestResult, error) {
+// Results maps each job with unlanded changes to its result.
+func (s Source) Results(ctx context.Context, sessionID string) (map[string]overlayplan.Result, error) {
+	return Results(ctx, s.Reader, sessionID)
+}
+
+// Results reads a session's results whose changes have not landed, each with
+// what its worker's state says of landing it.
+func Results(ctx context.Context, reader workerops.Reader, sessionID string) (map[string]overlayplan.Result, error) {
 	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
-	workers, err := s.Reader.Records.Workers(ctx, actor)
+	unlanded, err := reader.Records.UnlandedResults(ctx, actor)
+	if err != nil || len(unlanded) == 0 {
+		return nil, err
+	}
+	workers, err := reader.Records.Workers(ctx, actor)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]overlayplan.LatestResult{}
-	for _, w := range workers {
-		snap, err := s.Reader.ReadBounded(ctx, actor, w, 0)
-		if err != nil {
-			return nil, err
+	facts := map[string]workerstate.Facts{}
+	out := make(map[string]overlayplan.Result, len(unlanded))
+	for _, res := range unlanded {
+		if _, known := facts[res.WorkerID]; !known {
+			at := slices.IndexFunc(workers, func(w workerrecords.Worker) bool { return w.ID == res.WorkerID })
+			if at < 0 {
+				return nil, workerrecords.ErrWorkerNotFound
+			}
+			snap, err := reader.ReadBounded(ctx, actor, workers[at], 0)
+			if err != nil {
+				return nil, err
+			}
+			facts[res.WorkerID] = snap.Facts
 		}
-		if snap.View.State == workerstate.Closed {
-			continue
-		}
-		if round, ok := snap.LatestResult(); ok {
-			out[round.JobID] = overlayplan.LatestResult{Worker: w.Name, Handle: round.ResultID}
+		out[res.JobID] = overlayplan.Result{
+			WorkerID: res.WorkerID, Worker: res.Worker, Handle: res.ResultID, Round: res.Round,
+			Refused: overlayplan.WorkerRefuses(facts[res.WorkerID], res.Stored), Shelved: res.ChangeState == workerrecords.ChangeShelved,
 		}
 	}
 	return out, nil
@@ -234,11 +257,21 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 			}
 		}
 	}
-	unread, err := s.Reader.Records.UnreadCoordinatorCount(ctx, actor, w.ID)
+	unread, err := s.Reader.Records.Messages.UnreadCoordinatorCount(ctx, actor, w.ID)
 	if err != nil {
 		return Row{}, err
 	}
 	row.UnreadMessageCount = unread
+	repliesWaiting, err := s.Reader.Records.Messages.RepliesWaitingCount(ctx, actor, w.ID)
+	if err != nil {
+		return Row{}, err
+	}
+	row.RepliesWaiting = repliesWaiting
+	historyRevision, err := s.Reader.Records.Messages.HistoryRevision(ctx, actor, w.ID)
+	if err != nil {
+		return Row{}, err
+	}
+	row.MessageHistoryRevision = historyRevision
 	about, err := s.about(ctx, actor, snap)
 	if err != nil {
 		return Row{}, err
@@ -256,6 +289,15 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 			}
 		}
 	}
+	if snap.Facts.OpenChanges || snap.Facts.ShelvedChanges {
+		dispositions, err := s.Reader.Records.Dispositions(ctx, actor, w.ID)
+		if err != nil {
+			return Row{}, err
+		}
+		for _, d := range dispositions {
+			snap.Dispositions[d.ResultID] = d
+		}
+	}
 	if round, ok := snap.LatestResult(); ok {
 		d := snap.Dispositions[round.ResultID]
 		disp := workerrecords.ResultDisposition(d.ChangeState, round.CheckpointID, d.AccountedAt)
@@ -268,7 +310,13 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 		row.Result = &Result{Handle: round.ResultID, Status: status, Disposition: disp}
 		row.DispositionLabel = dispositionLabel(disp)
 		row.ShelveReason = d.ShelveReason
+		ops, err := s.Reader.ResultOps(ctx, snap, round.ResultID)
+		if err != nil {
+			return Row{}, err
+		}
+		row.ResultOps = ops
 	}
+	row.EarlierUnresolvedCount = countEarlierUnresolved(snap, row.Result)
 	start := 0
 	if len(snap.Rounds) > MaxRoundPathScan {
 		start = len(snap.Rounds) - MaxRoundPathScan
@@ -313,6 +361,14 @@ func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, s
 				return api.WorkerRosterWorkspaceStateReset, nil
 			}
 		} else if !hadPrep && change == workerrecords.ChangeRejected {
+			return api.WorkerRosterWorkspaceStateReset, nil
+		}
+	} else if prep.BindingGeneration > 1 {
+		start, _, err := s.Reader.Records.StartBase(ctx, actor, snap.Worker.ID)
+		if err != nil {
+			return "", err
+		}
+		if start.RejectedBefore(prep.CreatedAt) {
 			return api.WorkerRosterWorkspaceStateReset, nil
 		}
 	}
@@ -381,7 +437,7 @@ func workspaceLabel(ws api.WorkerRosterWorkspaceState) string {
 // about is the latest instruction a worker was started with, else its brief.
 func (s Source) about(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot) (string, error) {
 	if latest, ok := snap.Latest(); ok && latest.InstructionLastSeq > 0 {
-		msgs, err := s.Reader.Records.History(ctx, actor, snap.Worker.ID, latest.InstructionLastSeq+1, 1)
+		msgs, err := s.Reader.Records.Messages.History(ctx, actor, snap.Worker.ID, latest.InstructionLastSeq+1, 1)
 		if err != nil {
 			return "", err
 		}
@@ -450,10 +506,39 @@ func (r Roster) Vars() []map[string]any {
 			m["result_status"] = row.Result.Status
 			m["result_disposition"] = row.Result.Disposition
 			m["disposition_label"] = row.DispositionLabel
+			ops := make([]string, 0, len(row.ResultOps))
+			for _, op := range row.ResultOps {
+				ops = append(ops, string(op))
+			}
+			m["result_ops"] = ops
+		}
+		if row.EarlierUnresolvedCount > 0 {
+			m["earlier_unresolved_count"] = row.EarlierUnresolvedCount
 		}
 		out = append(out, m)
 	}
 	return out
+}
+
+// countEarlierUnresolved counts earlier settled results with open or shelved
+// changes. While a later round is unsettled, every settled result is earlier;
+// between rounds, results before the latest result are earlier.
+func countEarlierUnresolved(snap workerops.Snapshot, latest *Result) int {
+	laterUnsettled := snap.Facts.Latest != nil && !snap.Facts.Latest.Settled
+	count := 0
+	for _, r := range snap.Rounds {
+		if r.SettledAt == "" || r.ResultID == "" || r.CheckpointID == "" {
+			continue
+		}
+		if !laterUnsettled && latest != nil && r.ResultID == latest.Handle {
+			continue
+		}
+		switch snap.Dispositions[r.ResultID].ChangeState {
+		case "", workerrecords.ChangeShelved:
+			count++
+		}
+	}
+	return count
 }
 
 // Template builds the roster as template rows for a request frame.

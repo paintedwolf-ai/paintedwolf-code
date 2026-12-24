@@ -86,7 +86,7 @@ func (m *Workers) PrerequisiteBlocked(ctx context.Context, parentID, consumerJob
 	}
 	workerName := m.Names.Name(ctx, consumerJobID)
 	if m.OnWatchRunning != nil {
-		occ := "worker_prereq_blocked:" + consumerJobID + ":" + producerJobID
+		occ := "worker_prereq_blocked:" + consumerJobID + ":" + producerJobID + ":" + reason
 		m.OnWatchRunning(ctx, parentID, consumerJobID, workerName, watchkind.WorkerEventNotice, "notice", occ, reason)
 	}
 	env := anchor.Envelope{Vars: map[string]any{

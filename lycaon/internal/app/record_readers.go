@@ -24,9 +24,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// recordReaders answers the coordination, review, overlay, catalog, cost,
-// secret, source and Git record relations of one invocation from the owners of
-// that state.
+// recordReaders answers the coordination, review, catalog, cost, secret, source
+// and Git record relations of one invocation from the owners of that state.
 type recordReaders struct {
 	host      *toolhost.Runtime
 	git       *git.Manager
@@ -176,9 +175,6 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 	}
 	if roster := r.newWorkerRosterSource(tctx.Identity.ProjectID, rootSession); roster != nil {
 		deps.Workers = roster
-	}
-	if overlays := r.newOverlaySource(tctx, top); overlays != nil {
-		deps.Overlays = overlays
 	}
 	if r.workflows != nil {
 		resolver := r.workflows.Resolver
