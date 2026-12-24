@@ -3,6 +3,7 @@ package promptrender
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -128,6 +129,9 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 		if err := databaseCellError(projected, roots, read, save); err != nil {
 			return fmt.Errorf("database projection %s topology %d: %w", label, axis, err)
 		}
+		if err := checkUnreadDatabases(ctx, engine, auth, rows, roots, read); err != nil {
+			return fmt.Errorf("unread databases %s topology %d: %w", label, axis, err)
+		}
 		vars := map[string]any{"root_count": len(rows), "profile_has_command": auth.Reader.Held()["command"]}
 		prompts.SetWorkspaceRootRows(vars, projected, omitted)
 		key := renderCacheKeyForVars("database-workspace", revision, nil, vars)
@@ -183,6 +187,38 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 		if reused {
 			sum.DatabaseReuses++
 		}
+	}
+	return nil
+}
+
+// checkUnreadDatabases renders folders whose databases the host failed to read.
+// A reader that could have used one is told, once, and nobody else is.
+func checkUnreadDatabases(ctx context.Context, engine *prompts.FileTemplateEngine, auth hoststate.TurnAuthority, rows []map[string]any, roots []databaseAxis, read bool) error {
+	bare := make([]map[string]any, len(rows))
+	told := false
+	for i, row := range rows {
+		bare[i] = maps.Clone(row)
+		prompts.ClearDatabaseClaims(bare[i])
+		told = told || read && !roots[i].hidden
+	}
+	render := func() (string, error) {
+		return engine.Render(ctx, "partials/workspace-folders.md", map[string]any{"folders": prompts.DatabaseClaims(auth.Reader, bare)})
+	}
+	silent, err := render()
+	if err != nil {
+		return err
+	}
+	prompts.MarkDatabasesUnread(bare)
+	unread, err := render()
+	if err != nil {
+		return err
+	}
+	want := strings.Count(silent, "\n")
+	if told {
+		want++
+	}
+	if (unread != silent) != told || strings.Count(unread, "\n") != want {
+		return fmt.Errorf("told=%t: %q after %q", told, unread, silent)
 	}
 	return nil
 }
