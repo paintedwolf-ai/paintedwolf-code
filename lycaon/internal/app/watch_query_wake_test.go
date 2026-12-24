@@ -125,40 +125,56 @@ func TestCommittedScanWakesRootSubscriptions(t *testing.T) {
 	}
 }
 
-// requireOneWakeTold waits until both subscriptions fired. Only the one that
-// wakes starts a turn, and the turn's opening tells of both once.
+// requireOneWakeTold waits until both subscriptions fired. The session, which
+// runs no workflow, gets one turn from its watches, and the turn's opening tells
+// of both fires once.
 func requireOneWakeTold(t *testing.T, app *ServeApp, sessionID string, handles map[string]string) {
 	t.Helper()
 	ctx, coordinator := t.Context(), app.Sessions.Manager.Coordinator
-	starts := map[string]bool{}
 	testutil.WaitFor(t, "both subscriptions fire", func() bool {
 		owed, err := coordinator.Owed.List(ctx, sessionID)
 		testutil.FailErr(t, "list owed results", err)
-		for _, result := range owed {
-			starts[result.Subject] = result.StartsTurn
-		}
-		return len(starts) == len(handles)
+		return len(owed) == len(handles)
 	})
-	if !starts[handles["root"]] || starts[handles["attached"]] {
-		t.Fatalf("turns started = %v, handles %v", starts, handles)
+	loop := coordinator.Runtime.CoordinatorLoop()
+	watches, gate := loop.Waits.Subscriptions.WatchStore(), ambientWakeGate(app.Sessions.Manager, loop)
+	// The turn ends with its opening, before the model is asked.
+	gate.DispatchTurn = func(ctx context.Context, sessionID, _, _ string, admission *sessionstore.SubmissionAdmission) error {
+		if !admission.Eligible(ctx) {
+			return errors.New("the wake is not admitted")
+		}
+		tx, err := app.DB.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		if err := admission.BeforeCommit(ctx, tx); err != nil {
+			return err
+		}
+		if err := errors.Join(tx.Commit(), admission.AfterCommit()); err != nil {
+			return err
+		}
+		return coordinator.Guidance.DeliverPending(ctx, sessionID, nil)
 	}
-	told := func() (texts []string) {
-		messages, err := sessionstore.NewSQL(app.DB).Transcript.GetMessages(ctx, sessionID)
-		testutil.FailErr(t, "read transcript", err)
+	watches.SetAmbientWakeGate(gate)
+	for _, want := range []bool{true, false} {
+		woke, err := watches.TriggerAmbientWake(ctx, sessionID)
+		testutil.FailErr(t, "wake", err)
+		if woke != want {
+			t.Fatalf("woke = %t, want %t", woke, want)
+		}
+	}
+	messages, err := sessionstore.NewSQL(app.DB).Transcript.GetMessages(ctx, sessionID)
+	testutil.FailErr(t, "read transcript", err)
+	for name, handle := range handles {
+		told := 0
 		for _, message := range messages {
-			if message.HostSignalID == "watch.fired" {
-				texts = append(texts, message.Content)
+			if message.HostSignalID == "watch.fired" && strings.Contains(message.Content, handle) {
+				told++
 			}
 		}
-		return texts
-	}
-	for range 2 {
-		testutil.FailErr(t, "open a turn", coordinator.Guidance.DeliverPending(ctx, sessionID, nil))
-		texts := told()
-		for name, handle := range handles {
-			if n := len(slices.DeleteFunc(slices.Clone(texts), func(text string) bool { return !strings.Contains(text, handle) })); n != 1 {
-				t.Fatalf("%s was told %d times: %v", name, n, texts)
-			}
+		if told != 1 {
+			t.Errorf("%s was told %d times", name, told)
 		}
 	}
 }

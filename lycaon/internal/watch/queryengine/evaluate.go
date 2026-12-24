@@ -112,7 +112,7 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) ([]D
 			return nil, nil, nil
 		}
 		sub.Armed = false
-		env := e.buildEnvelope(sub, snap, DeliverySatisfied, snap.Rows, nil, nil, nil)
+		env := e.buildEnvelope(sub, snap, DeliverySatisfied, snap.Rows, nil, nil)
 		if !sub.Repeat {
 			sub.end(TerminalCompleted)
 		}
@@ -135,12 +135,6 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 	newRoute := sub.PendingNewRoute
 	catVer := sub.PendingCatalogVer
 	dueReached := sub.PendingDueReached
-	hasExternal := sub.HasExternalAdvance
-	causalSet := make([]string, 0, len(sub.PendingCausalIDs))
-	for id := range sub.PendingCausalIDs {
-		causalSet = append(causalSet, id)
-	}
-	slices.Sort(causalSet)
 
 	// Clear pending flags before running (new advances arriving during eval will re-set).
 	sub.PendingEval = false
@@ -148,8 +142,6 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 	sub.PendingNewRoute = nil
 	sub.PendingCatalogVer = 0
 	sub.PendingDueReached = false
-	sub.PendingCausalIDs = nil
-	sub.HasExternalAdvance = false
 
 	// Default-retain ALL uncommitted pending facts on EVERY exit unless this
 	// evaluation explicitly commits durably or completes as a clean no-op
@@ -159,7 +151,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 		if !committed {
 			e.mu.Lock()
 			if sub.State != StateTerminal {
-				restorePendingFactsLocked(sub, visReason, newRoute, catVer, dueReached, hasExternal, causalSet)
+				restorePendingFactsLocked(sub, visReason, newRoute, catVer, dueReached)
 				if now := e.clock.Now(); !sub.RetryAt.After(now) {
 					sub.RetryAt = now.Add(retryDelays[0])
 				}
@@ -168,15 +160,6 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 		}
 	}()
 
-	// Causal cycle check (SD21 §12): persist cancellation + owed terminal notice
-	// BEFORE mutating live sub.
-	if len(causalSet) > 0 && !hasExternal && slices.Contains(causalSet, sub.WatchID) {
-		e.mu.Unlock()
-		if e.terminateWithNotice(ctx, sub, TerminalFeedsOwnDelivery) {
-			committed = true
-		}
-		return
-	}
 	e.mu.Unlock()
 
 	// The live route and the fires of another view are read for every evaluation,
@@ -216,7 +199,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 			committed = true
 			e.mu.Lock()
 			if sub.State != StateTerminal {
-				restorePendingFactsLocked(sub, visReason, newRoute, catVer, dueReached, hasExternal, causalSet)
+				restorePendingFactsLocked(sub, visReason, newRoute, catVer, dueReached)
 			}
 			e.mu.Unlock()
 			return
@@ -328,7 +311,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 		committed = true
 		e.mu.Lock()
 		if sub.State != StateTerminal {
-			restorePendingFactsLocked(sub, visReason, newRoute, catVer, dueReached, hasExternal, causalSet)
+			restorePendingFactsLocked(sub, visReason, newRoute, catVer, dueReached)
 			sub.PendingEval = false
 		}
 		e.mu.Unlock()
@@ -399,24 +382,21 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 		cand.Position = snap.Position.Clone()
 		cand.Complete = snap.Complete
 		cand.State = StateArmed
-		notice := e.buildEnvelope(cand, snap, DeliveryBasisChanged, nil, nil, nil, causalSet)
+		notice := e.buildEnvelope(cand, snap, DeliveryBasisChanged, nil, nil, nil)
 		notice.VisibilityReason = visReason
 		switch cand.Analysis.Mode {
 		case sqlshape.ModeChange:
 			cand.takeBaseline(key, snap)
 			envelopes = append(envelopes, notice)
 		case sqlshape.ModeSatisfied:
-			env := e.applySatisfiedEval(cand, snap, causalSet)
+			env := e.applySatisfiedEval(cand, snap)
 			if env == nil {
 				env = &notice
 			}
 			envelopes = append(envelopes, *env)
 		case sqlshape.ModeOccurrence:
 			envelopes = append(envelopes, notice)
-			for _, env := range e.applyOccurrenceEval(cand, snap, unread) {
-				env.CausalWatchIDs = appendSelfCausal(causalSet, cand.WatchID)
-				envelopes = append(envelopes, env)
-			}
+			envelopes = append(envelopes, e.applyOccurrenceEval(cand, snap, unread)...)
 			if snap.HasMorePages && cand.State != StateTerminal {
 				cand.PendingEval = true
 			}
@@ -438,12 +418,12 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 		}
 		switch cand.Analysis.Mode {
 		case sqlshape.ModeSatisfied:
-			if env := e.applySatisfiedEval(cand, snap, causalSet); env != nil {
+			if env := e.applySatisfiedEval(cand, snap); env != nil {
 				envelopes = append(envelopes, *env)
 			}
 
 		case sqlshape.ModeChange:
-			if env := e.applyChangeEval(cand, snap, key, causalSet); env != nil {
+			if env := e.applyChangeEval(cand, snap, key); env != nil {
 				envelopes = append(envelopes, *env)
 				if !cand.Repeat {
 					cand.end(TerminalCompleted)
@@ -451,10 +431,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 			}
 
 		case sqlshape.ModeOccurrence:
-			for _, env := range e.applyOccurrenceEval(cand, snap, unread) {
-				env.CausalWatchIDs = appendSelfCausal(causalSet, cand.WatchID)
-				envelopes = append(envelopes, env)
-			}
+			envelopes = append(envelopes, e.applyOccurrenceEval(cand, snap, unread)...)
 			if snap.HasMorePages && cand.State != StateTerminal {
 				cand.PendingEval = true
 			}
@@ -506,7 +483,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 }
 
 // applySatisfiedEval reports the condition when it starts to hold.
-func (e *Engine) applySatisfiedEval(sub *Subscription, snap EvalSnapshot, causalSet []string) *DeliveryEnvelope {
+func (e *Engine) applySatisfiedEval(sub *Subscription, snap EvalSnapshot) *DeliveryEnvelope {
 	if len(snap.Rows) == 0 {
 		sub.Armed = sub.Armed || sub.Repeat
 		return nil
@@ -515,7 +492,7 @@ func (e *Engine) applySatisfiedEval(sub *Subscription, snap EvalSnapshot, causal
 		return nil
 	}
 	sub.Armed = false
-	env := e.buildEnvelope(sub, snap, DeliverySatisfied, snap.Rows, nil, nil, causalSet)
+	env := e.buildEnvelope(sub, snap, DeliverySatisfied, snap.Rows, nil, nil)
 	if !sub.Repeat {
 		sub.end(TerminalCompleted)
 	} else if sub.Analysis.HasClockInput {
@@ -570,7 +547,7 @@ func (s *Subscription) takeBaseline(key []byte, snap EvalSnapshot) {
 	s.ResultDigest = ResultDigest(snap.Columns, s.Multiset)
 }
 
-func (e *Engine) applyChangeEval(sub *Subscription, snap EvalSnapshot, key []byte, causalSet []string) *DeliveryEnvelope {
+func (e *Engine) applyChangeEval(sub *Subscription, snap EvalSnapshot, key []byte) *DeliveryEnvelope {
 	want := map[sqlshape.Transition]bool{}
 	for _, t := range sub.Analysis.Transitions {
 		want[t] = true
@@ -603,7 +580,7 @@ func (e *Engine) applyChangeEval(sub *Subscription, snap EvalSnapshot, key []byt
 	if !fired {
 		return nil
 	}
-	env := e.buildEnvelope(sub, snap, DeliveryChanged, deliveredRows, &desc, nil, causalSet)
+	env := e.buildEnvelope(sub, snap, DeliveryChanged, deliveredRows, &desc, nil)
 	return &env
 }
 
@@ -660,7 +637,7 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, unrea
 		if snap.LatestOccurrenceSeq > 0 || hasUnexaminedOccRows(snap.Rows, 0) {
 			sub.PendingEval = true
 		}
-		env := e.buildEnvelope(sub, snap, DeliveryEpochReset, nil, nil, nil, nil)
+		env := e.buildEnvelope(sub, snap, DeliveryEpochReset, nil, nil, nil)
 		return []DeliveryEnvelope{env}
 	}
 	if sub.OccurrenceEpoch == "" && snap.OccurrenceEpoch != "" {
@@ -680,7 +657,7 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, unrea
 			GapLastSeq:   gapLast,
 			EligibleLost: "unknown",
 		}
-		env := e.buildEnvelope(sub, snap, DeliveryOverflow, nil, nil, overflow, nil)
+		env := e.buildEnvelope(sub, snap, DeliveryOverflow, nil, nil, overflow)
 		return []DeliveryEnvelope{env}
 	}
 
@@ -705,7 +682,7 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, unrea
 	})
 	if len(newRows) == 0 {
 		if snap.EndOfOutput {
-			env := e.buildEnvelope(sub, snap, DeliveryEndOfOutput, nil, nil, nil, nil)
+			env := e.buildEnvelope(sub, snap, DeliveryEndOfOutput, nil, nil, nil)
 			if !sub.Repeat {
 				sub.end(TerminalCompleted)
 			}
@@ -736,7 +713,7 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, unrea
 		n, size := fittingRows(toDeliver)
 		unread += size
 		told := toDeliver[:n]
-		env := e.buildEnvelope(sub, snap, DeliveryOccurrences, told, nil, nil, nil)
+		env := e.buildEnvelope(sub, snap, DeliveryOccurrences, told, nil, nil)
 		env.Missed = missed
 		sub.DeliveredThrough = max(sub.DeliveredThrough, told[n-1].OccurrenceSeq)
 		toDeliver = toDeliver[n:]
@@ -925,7 +902,7 @@ func resolveKeyIndices(columns, keyCols []string) []int {
 }
 
 // restorePendingFactsLocked restores consumed pending route, visibility,
-// catalog, deadline, and causal-ancestry facts on failure without overwriting
+// catalog, and deadline facts on failure without overwriting
 // any newer advance that arrived concurrently while the attempt was in flight.
 func restorePendingFactsLocked(
 	sub *Subscription,
@@ -933,8 +910,6 @@ func restorePendingFactsLocked(
 	newRoute *RouteContext,
 	catVer int64,
 	dueReached bool,
-	hasExternal bool,
-	causalSet []string,
 ) {
 	sub.PendingEval = true
 	if visReason != "" && sub.PendingVisReason == "" {
@@ -946,16 +921,5 @@ func restorePendingFactsLocked(
 	}
 	if dueReached {
 		sub.PendingDueReached = true
-	}
-	if hasExternal {
-		sub.HasExternalAdvance = true
-	}
-	if len(causalSet) > 0 {
-		if sub.PendingCausalIDs == nil {
-			sub.PendingCausalIDs = map[string]bool{}
-		}
-		for _, id := range causalSet {
-			sub.PendingCausalIDs[id] = true
-		}
 	}
 }

@@ -115,15 +115,14 @@ const (
 type TerminalReason string
 
 const (
-	TerminalCompleted        TerminalReason = "completed"
-	TerminalExpired          TerminalReason = "expired"
-	TerminalCanceled         TerminalReason = "canceled"
-	TerminalAuthorityLost    TerminalReason = "authority_lost"
-	TerminalUnsettledInputs  TerminalReason = "unsettled_inputs"
-	TerminalFeedsOwnDelivery TerminalReason = "feeds_own_delivery"
-	TerminalRelationRemoved  TerminalReason = "relation_removed"
-	TerminalBudget           TerminalReason = "budget"
-	TerminalSQLError         TerminalReason = "sql_error"
+	TerminalCompleted       TerminalReason = "completed"
+	TerminalExpired         TerminalReason = "expired"
+	TerminalCanceled        TerminalReason = "canceled"
+	TerminalAuthorityLost   TerminalReason = "authority_lost"
+	TerminalUnsettledInputs TerminalReason = "unsettled_inputs"
+	TerminalRelationRemoved TerminalReason = "relation_removed"
+	TerminalBudget          TerminalReason = "budget"
+	TerminalSQLError        TerminalReason = "sql_error"
 	// TerminalSessionStopped is the end that a person's stop of the session gives.
 	TerminalSessionStopped TerminalReason = "session_stopped"
 	// TerminalUnreadable ends a subscription whose stored state does not decode.
@@ -376,7 +375,6 @@ type DeliveryEnvelope struct {
 	RecipientOwnerID      string             `json:"recipient_owner_id,omitempty"`
 	CapturedBootID        string             `json:"captured_boot_id,omitempty"`
 	PresentationID        string             `json:"presentation_id,omitempty"`
-	CausalWatchIDs        []string           `json:"causal_watch_ids,omitempty"`
 	DeliveredAt           time.Time          `json:"delivered_at"`
 }
 
@@ -388,7 +386,6 @@ type AdvanceEvent struct {
 	VisibilityReason VisibilityReason
 	NewRoute         *RouteContext
 	CatalogVersion   int64
-	CausalWatchIDs   []string
 	// SessionID limits an observed advance to one session; empty reaches all.
 	SessionID string
 }

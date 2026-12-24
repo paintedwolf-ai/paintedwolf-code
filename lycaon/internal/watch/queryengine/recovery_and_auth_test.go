@@ -206,7 +206,7 @@ ON CONFLICT(presentation_id) DO UPDATE SET envelope_json = excluded.envelope_jso
 	if err != nil {
 		t.Fatalf("insert pending delivery: %v", err)
 	}
-	_, err = database.ExecContext(t.Context(), `INSERT INTO watch_wake_work (store, table_name, revision, advance_kind, causal_watch_ids_json, created_at) VALUES ('main', 'event_log', 2, 'data', '[]', ?)`, clk.Now().Format(time.RFC3339Nano))
+	_, err = database.ExecContext(t.Context(), `INSERT INTO watch_wake_work (store, table_name, revision, created_at) VALUES ('main', 'event_log', 2, ?)`, clk.Now().Format(time.RFC3339Nano))
 	if err != nil {
 		t.Fatalf("insert durable wake work: %v", err)
 	}

@@ -37,15 +37,13 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 	}
 	retained := queryengine.NewSQLRetainedBodyStoreStrict(b.storage.Database, nil, screenFn)
 	store := queryengine.NewSQLStoreWithRetained(b.storage.Database, retained)
-	// A fire asks for its turn once it is offered, and again when a wait that
-	// held it ended.
-	ask := func(sessionID string) {
-		if b.sessions != nil && b.sessions.Manager != nil {
-			b.sessions.Manager.Coordinator.Owed.Ask(context.Background(), sessionID)
-		}
-	}
-	arbiter := queryengine.NewSQLDeliveryArbiter(b.storage.Database, retained, func(env queryengine.DeliveryEnvelope) { ask(env.RecipientSessionID) })
-	arbiter.OnRelease(ask)
+	// The session's watches start the turn of a fire, within their wake budget:
+	// once it is offered, when a wait that held it ends, and when its subscription
+	// starts to wake.
+	watches := b.watchStore()
+	arbiter := queryengine.NewSQLDeliveryArbiter(b.storage.Database, retained, func(env queryengine.DeliveryEnvelope) { watches.OfferAmbientWake(env.RecipientSessionID) })
+	arbiter.OnRelease(watches.OfferAmbientWake)
+	watches.SetQueryFires(arbiter.OwesTurn)
 
 	evaluator := newAppWatchQueryEvaluator(appWatchEvaluatorConfig{
 		hostDB:      b.storage.Database,
@@ -57,6 +55,7 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 	pump := &watchQueryPump{store: store, evaluator: evaluator, arbiter: arbiter, wake: make(chan struct{}, 1)}
 	engine := queryengine.NewEngine(queryengine.Config{
 		OnScheduled:       pump.signal,
+		OnDeliverWake:     watches.OfferAmbientWake,
 		Clock:             watch.RealClock{},
 		Catalog:           catalog,
 		Evaluator:         evaluator,

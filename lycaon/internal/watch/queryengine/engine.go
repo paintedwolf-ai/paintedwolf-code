@@ -119,17 +119,14 @@ type Subscription struct {
 	exceededLimit          string // the budget that ends the subscription
 	RetryAt                time.Time
 
-	// Pending evaluation & causal ancestry (SD21 §12).
-	evaluating               bool // has its turn now
-	Registering              bool // serializes initial reconciling eval against StepScheduler
-	PendingEval              bool
-	PendingVisReason         VisibilityReason
-	PendingNewRoute          *RouteContext
-	PendingCatalogVer        int64
-	PendingDueReached        bool
-	PendingAdvancesAllCausal bool
-	PendingCausalIDs         map[string]bool
-	HasExternalAdvance       bool
+	// Pending evaluation.
+	evaluating        bool // has its turn now
+	Registering       bool // serializes initial reconciling eval against StepScheduler
+	PendingEval       bool
+	PendingVisReason  VisibilityReason
+	PendingNewRoute   *RouteContext
+	PendingCatalogVer int64
+	PendingDueReached bool
 
 	// Unreadable says why the stored state did not decode.
 	Unreadable error
@@ -154,6 +151,7 @@ type Engine struct {
 	liveRouteResolver func(ctx context.Context, sub *Subscription) (RouteContext, error)
 	onDelivery        func(DeliveryEnvelope) error
 	onScheduled       func()
+	onDeliverWake     func(sessionID string)
 
 	subsByID     map[string]*Subscription
 	subsByHandle map[string]*Subscription
@@ -178,6 +176,9 @@ type Config struct {
 	// OnScheduled is called when work or a deadline was added outside a step. It
 	// must not block or call the engine.
 	OnScheduled func()
+	// OnDeliverWake is called when a subscription of the session starts to wake
+	// it, for the fires it already has.
+	OnDeliverWake func(sessionID string)
 }
 
 // NewEngine creates a query subscription engine.
@@ -211,6 +212,7 @@ func NewEngine(cfg Config) *Engine {
 		liveRouteResolver: cfg.LiveRouteResolver,
 		onDelivery:        cfg.OnDelivery,
 		onScheduled:       cfg.OnScheduled,
+		onDeliverWake:     cfg.OnDeliverWake,
 		subsByID:          map[string]*Subscription{},
 		subsByHandle:      map[string]*Subscription{},
 		byInvocation:      map[string]string{},
@@ -601,10 +603,9 @@ func (e *Engine) collectAgain(sessionID string) {
 // SignalHostAdvance signals one durable advance of a table in the host store.
 func (e *Engine) SignalHostAdvance(row db.WakeWorkRow) {
 	e.SignalAdvance(AdvanceEvent{
-		Kind:           AdvanceData,
-		Store:          StoreKey{Database: HostStoreDatabase, Store: row.Store, Table: row.Table},
-		Revision:       row.Revision,
-		CausalWatchIDs: row.CausalWatchIDs,
+		Kind:     AdvanceData,
+		Store:    StoreKey{Database: HostStoreDatabase, Store: row.Store, Table: row.Table},
+		Revision: row.Revision,
 	})
 }
 
@@ -637,24 +638,6 @@ func (e *Engine) markAdvanced(ev AdvanceEvent) bool {
 		}
 		if ev.Kind == AdvanceCatalog && ev.CatalogVersion > sub.PendingCatalogVer {
 			sub.PendingCatalogVer = ev.CatalogVersion
-		}
-		// Causal ancestry tracking for cycle detection of any length (SD21 §12).
-		if len(ev.CausalWatchIDs) == 0 {
-			sub.HasExternalAdvance = true
-		} else {
-			if sub.PendingCausalIDs == nil {
-				sub.PendingCausalIDs = map[string]bool{}
-			}
-			carriesSelf := false
-			for _, id := range ev.CausalWatchIDs {
-				sub.PendingCausalIDs[id] = true
-				if id == sub.WatchID {
-					carriesSelf = true
-				}
-			}
-			if !carriesSelf {
-				sub.HasExternalAdvance = true
-			}
 		}
 	}
 	return matched
@@ -1073,6 +1056,9 @@ func (e *Engine) SetDeliveryModeForRoute(ctx context.Context, caller RouteContex
 	e.mu.Lock()
 	sub.DeliveryMode = deliveryMode
 	e.mu.Unlock()
+	if deliveryMode == DeliverWake && e.onDeliverWake != nil {
+		e.onDeliverWake(caller.SessionID)
+	}
 	return nil
 }
 

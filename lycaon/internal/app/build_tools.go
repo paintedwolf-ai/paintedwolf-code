@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretspan"
+	"github.com/lycaon/lycaon/internal/session"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolhost"
@@ -174,6 +175,21 @@ func newCoordinatorWatchStore(
 	return watchStore
 }
 
+// ambientWakeGate admits the turns that watches start, with and without a
+// workflow.
+func ambientWakeGate(mgr *session.Host, coordLoop *loopwake.LoopEngine) watch.AmbientWakeGate {
+	return watch.AmbientWakeGate{
+		SessionEligible: mgr.Submissions.AmbientWakeEligible,
+		WorkflowAdmit:   coordLoop.Admission.AdmitAmbientWatchWake,
+		DispatchTurn: func(ctx context.Context, sessionID, submissionID, text string, admission *sessionstore.SubmissionAdmission) error {
+			return coordLoop.Nudges.RunWatchWake(ctx, sessionID, "ambient_watch", func(ctx context.Context) error {
+				_, err := mgr.Submissions.AmbientWatchWake(ctx, sessionID, submissionID, text, admission)
+				return err
+			})
+		},
+	}
+}
+
 func wireCoordinatorWatchDelivery(
 	watchStore *watch.Store,
 	database *db.Store,
@@ -198,16 +214,7 @@ func wireCoordinatorWatchDelivery(
 		},
 	})
 	if coordLoop != nil {
-		watchStore.SetAmbientWakeGate(watch.AmbientWakeGate{
-			SessionEligible: mgr.Submissions.AmbientWakeEligible,
-			WorkflowAdmit:   coordLoop.Admission.AdmitAmbientWatchWake,
-			DispatchTurn: func(ctx context.Context, sessionID, submissionID, text string, admission *sessionstore.SubmissionAdmission) error {
-				return coordLoop.Nudges.RunWatchWake(ctx, sessionID, "ambient_watch", func(ctx context.Context) error {
-					_, err := mgr.Submissions.AmbientWatchWake(ctx, sessionID, submissionID, text, admission)
-					return err
-				})
-			},
-		})
+		watchStore.SetAmbientWakeGate(ambientWakeGate(mgr, coordLoop))
 	}
 	if mgr.Submissions != nil && mgr.Submissions.Gate != nil {
 		gate := mgr.Submissions.Gate

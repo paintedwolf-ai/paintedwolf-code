@@ -212,7 +212,6 @@ type workConn struct {
 	flushing               bool
 	revisionsFlushed       bool
 	unobservedWriteAborted bool
-	txCausalIDs            []string
 	// writes are the open transaction's table writes, kept only when observed.
 	writes     []TableWrite
 	statements statementCache
@@ -383,11 +382,6 @@ func (c *workConn) QueryContext(ctx context.Context, query string, args []driver
 
 func (c *workConn) execWithOwner(ctx context.Context, query string, run func() (driver.Result, error)) (driver.Result, error) {
 	if c.inTx {
-		if c.revTracker != nil {
-			if ids := causalWatchIDsFromContext(ctx); len(ids) > 0 {
-				c.txCausalIDs = append(c.txCausalIDs, ids...)
-			}
-		}
 		return c.exec(ctx, run)
 	}
 	if c.revTracker == nil {
@@ -416,7 +410,7 @@ func (c *workConn) execWithOwner(ctx context.Context, query string, run func() (
 		_ = tx.Rollback()
 		return nil, err
 	}
-	if err := c.commitObservedTx(ctx, tx, causalWatchIDsFromContext(ctx)); err != nil {
+	if err := c.commitObservedTx(ctx, tx); err != nil {
 		return nil, err
 	}
 	return res, nil
@@ -424,11 +418,6 @@ func (c *workConn) execWithOwner(ctx context.Context, query string, run func() (
 
 func (c *workConn) queryWithOwner(ctx context.Context, query string, run func(*workRows) (driver.Rows, error)) (driver.Rows, error) {
 	if c.inTx {
-		if c.revTracker != nil {
-			if ids := causalWatchIDsFromContext(ctx); len(ids) > 0 {
-				c.txCausalIDs = append(c.txCausalIDs, ids...)
-			}
-		}
 		return c.query(ctx, run)
 	}
 	if c.revTracker == nil || isConnectionMaintenance(ctx) || isNonTransactionalSQL(query) {
@@ -447,7 +436,6 @@ func (c *workConn) queryWithOwner(ctx context.Context, query string, run func(*w
 	wr := rows.(*workRows)
 	wr.autoTx = tx
 	wr.autoCtx = ctx
-	wr.autoCausalIDs = causalWatchIDsFromContext(ctx)
 	return wr, nil
 }
 
@@ -480,10 +468,7 @@ func (c *workConn) Prepare(query string) (driver.Stmt, error) {
 func (c *workConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
 	tx, err := c.inner.BeginTx(ctx, opts)
 	if err == nil {
-		c.inTx, c.settled, c.txTally, c.txCausalIDs = true, c.changed, contextTally(ctx), nil
-		if ids := causalWatchIDsFromContext(ctx); len(ids) > 0 {
-			c.txCausalIDs = append(c.txCausalIDs, ids...)
-		}
+		c.inTx, c.settled, c.txTally = true, c.changed, contextTally(ctx)
 		if c.revTracker != nil {
 			return &workTx{inner: tx, conn: c, ctx: ctx}, nil
 		}
@@ -498,13 +483,10 @@ type workTx struct {
 }
 
 func (t *workTx) Commit() error {
-	causalIDs := t.conn.txCausalIDs
-	t.conn.txCausalIDs = nil
-	return t.conn.commitObservedTx(t.ctx, t.inner, causalIDs)
+	return t.conn.commitObservedTx(t.ctx, t.inner)
 }
 
 func (t *workTx) Rollback() error {
-	t.conn.txCausalIDs = nil
 	return t.inner.Rollback()
 }
 
@@ -566,7 +548,6 @@ type workRows struct {
 	closed        bool
 	autoTx        driver.Tx
 	autoCtx       context.Context
-	autoCausalIDs []string
 	nextErr       error
 }
 
@@ -599,7 +580,7 @@ func (r *workRows) Close() error {
 		_ = tx.Rollback()
 		return err
 	}
-	return r.conn.commitObservedTx(r.autoCtx, tx, r.autoCausalIDs)
+	return r.conn.commitObservedTx(r.autoCtx, tx)
 }
 
 func (r *workRows) ColumnTypeDatabaseTypeName(index int) string {

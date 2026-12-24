@@ -381,44 +381,6 @@ func TestContentionBackoffEndsUnsettledInputsInSilence(t *testing.T) {
 	}
 }
 
-func TestCausalCycleDetectionThreeWatches(t *testing.T) {
-	clk := &manualClock{now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}
-	var deliveries []DeliveryEnvelope
-	eval := &mockEvaluator{
-		validateOK: true,
-		authFn: func(_ RouteContext, _ sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts {
-			return sqlshape.AuthorizerFacts{Compiled: true, Reads: []sqlshape.AuthorizerRead{{Schema: "main", Relation: "scan_findings", Column: "id"}}}
-		},
-		evalFn: func(_ RouteContext, _ *Subscription) (EvalSnapshot, error) {
-			pos := NewPositionVector()
-			pos.Entries[StoreKey{Store: "main", Table: "scan_findings"}] = 2
-			return EvalSnapshot{Columns: []string{"id"}, Complete: true, Position: pos, WallClock: clk.Now()}, nil
-		},
-	}
-	eng := NewEngine(Config{
-		Clock: clk, Catalog: baseCatalog(), Evaluator: eval, KeyProvider: staticKeyProvider{key: []byte("k")},
-		OnDelivery: func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil },
-	})
-	_, _, _ = eng.Register(t.Context(), RegisterInput{
-		WatchID: "w-A", Handle: "watch#A", Repeat: true,
-		Route:   RouteContext{ProjectID: "p1", SessionID: "s1", VisibilityFingerprint: "v1"},
-		Request: sqlshape.AnalyzeRequest{SQL: "SELECT id FROM scan_findings", Mode: sqlshape.ModeSatisfied},
-	})
-
-	// Advance carrying ancestry [w-A, w-B, w-C] (3-watch cycle returning to w-A)
-	eng.SignalAdvance(AdvanceEvent{
-		Kind:           AdvanceData,
-		Store:          StoreKey{Store: "main", Table: "scan_findings"},
-		Revision:       3,
-		CausalWatchIDs: []string{"w-A", "w-B", "w-C"},
-	})
-	eng.StepScheduler(t.Context())
-	sub, _ := eng.Subscription("w-A")
-	if sub.State != StateTerminal || sub.Terminal != TerminalFeedsOwnDelivery {
-		t.Fatalf("expected feeds_own_delivery termination on 3-watch cycle, got %q/%q", sub.State, sub.Terminal)
-	}
-}
-
 func TestDueTimeORNestedMonotonicQuietMS(t *testing.T) {
 	now := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
 	mono := 100 * time.Second

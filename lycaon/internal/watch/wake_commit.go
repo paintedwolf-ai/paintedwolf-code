@@ -13,6 +13,16 @@ func sessionWaitArmedTx(ctx context.Context, tx *sql.Tx, sessionID string) (bool
 	return armed, err
 }
 
+// queryFiresOwedTx reports whether the fires that batch wakes for are still
+// untold.
+func queryFiresOwedTx(ctx context.Context, tx *sql.Tx, sessionID string, batch CollectedBatch) (owed bool, err error) {
+	if !batch.QueryFires {
+		return false, nil
+	}
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM watch_fires_owed_turn WHERE session_id=?)`, sessionID).Scan(&owed)
+	return owed, err
+}
+
 // commitAmbientWakeTx runs inside the prompt insertion. The caller publishes
 // diagnostics only when the prompt and the delivery have both committed.
 func commitAmbientWakeTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID string, batch CollectedBatch) (func(), error) {
@@ -68,7 +78,10 @@ func commitAmbientWakeTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID st
 	if count != int64(len(batch.Matches)) {
 		return nil, errWakeWithdrawn
 	}
-	demand := false
+	demand, err := queryFiresOwedTx(ctx, tx, sessionID, batch)
+	if err != nil {
+		return nil, err
+	}
 	owners := map[string]regOwnerFact{}
 	for _, m := range batch.Matches {
 		if _, ok := owners[m.WatchID]; ok {

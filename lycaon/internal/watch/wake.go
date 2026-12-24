@@ -42,8 +42,12 @@ func TryScheduleAmbientWake(ctx context.Context, s *Store, sessionID string, gat
 		}
 	}
 
+	fires, err := s.queryFiresOwed(ctx, sessionID)
+	if err != nil {
+		return false, err
+	}
 	now := s.clock.Now()
-	batch, retryAt, hasWork, err := prepareAmbientWakeBatch(ctx, s, sessionID, now)
+	batch, retryAt, hasWork, err := prepareAmbientWakeBatch(ctx, s, sessionID, now, fires)
 	if err != nil || !hasWork {
 		return false, err
 	}
@@ -133,7 +137,7 @@ func WithdrawAmbientWakeIfNoDemand(ctx context.Context, s *Store, sessionID stri
 	return nil
 }
 
-func prepareAmbientWakeBatch(ctx context.Context, s *Store, sessionID string, now time.Time) (CollectedBatch, time.Time, bool, error) {
+func prepareAmbientWakeBatch(ctx context.Context, s *Store, sessionID string, now time.Time, fires bool) (CollectedBatch, time.Time, bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return CollectedBatch{}, time.Time{}, false, err
@@ -167,7 +171,7 @@ func prepareAmbientWakeBatch(ctx context.Context, s *Store, sessionID string, no
 	}
 
 	hasWakePending, err := hasPendingWakeMatchesTx(ctx, tx, sessionID)
-	if err == nil && !hasWakePending {
+	if err == nil && !hasWakePending && !fires {
 		return CollectedBatch{}, time.Time{}, false, tx.Commit()
 	}
 	if err != nil {
@@ -192,7 +196,7 @@ func prepareAmbientWakeBatch(ctx context.Context, s *Store, sessionID string, no
 		return CollectedBatch{}, retryAt, true, nil
 	}
 
-	batch, ok, err := reserveWakeMatchesTx(ctx, s, tx, sessionID, now)
+	batch, ok, err := reserveWakeMatchesTx(ctx, s, tx, sessionID, now, fires)
 	if err == nil && !ok {
 		return CollectedBatch{}, time.Time{}, false, tx.Commit()
 	}
@@ -243,7 +247,7 @@ func checkHourlyWakeBudget(rawJSON string, now time.Time) ([]string, time.Time) 
 	return kept, time.Time{}
 }
 
-func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID string, now time.Time) (CollectedBatch, bool, error) {
+func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID string, now time.Time, fires bool) (CollectedBatch, bool, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations
 		WHERE session_id = ? AND owner_kind = 'session' ORDER BY (delivery='wake') DESC,seq ASC`, sessionID)
 	if err != nil {
@@ -321,7 +325,7 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 			watchIDs = append(watchIDs, reg.WatchID)
 		}
 	}
-	if len(claimed) == 0 {
+	if len(claimed) == 0 && !fires {
 		return CollectedBatch{}, false, nil
 	}
 	projectID := ""
@@ -345,6 +349,7 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 		Matches:       claimed,
 		Overflow:      overflow,
 		ActiveHandles: activeHandleNames(regs),
+		QueryFires:    fires,
 	}
 	mJSON, err := json.Marshal(matchIDs)
 	if err != nil {

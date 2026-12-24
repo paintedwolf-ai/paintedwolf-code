@@ -71,7 +71,6 @@ func (e *Engine) buildEnvelope(
 	rows []Row,
 	change *ChangeDescription,
 	overflow *OverflowNotice,
-	causalSet []string,
 ) DeliveryEnvelope {
 	told, size := fittingRows(rows)
 	var columns []string
@@ -102,7 +101,6 @@ func (e *Engine) buildEnvelope(
 		RecipientOwnerID:      sub.Route.OwnerID,
 		CapturedBootID:        e.bootID,
 		PresentationID:        fmt.Sprintf("pres_%s_%s", sub.WatchID, uuid.NewString()),
-		CausalWatchIDs:        appendSelfCausal(causalSet, sub.WatchID),
 		DeliveredAt:           e.clock.Now(),
 	}
 }
@@ -338,14 +336,4 @@ func (e *Engine) retryDeliveries(ctx context.Context, watchID string) {
 	sub.Undelivered = nil
 	e.mu.Unlock()
 	e.deliverOrRetry(ctx, sub, fires...)
-}
-
-func appendSelfCausal(existing []string, selfID string) []string {
-	out := make([]string, 0, len(existing)+1)
-	out = append(out, existing...)
-	if !slices.Contains(out, selfID) {
-		out = append(out, selfID)
-	}
-	slices.Sort(out)
-	return out
 }

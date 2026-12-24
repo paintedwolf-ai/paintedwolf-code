@@ -6967,7 +6967,6 @@ CREATE TABLE IF NOT EXISTS watch_wake_work (
     store TEXT NOT NULL CHECK (store != ''),
     table_name TEXT NOT NULL CHECK (table_name != ''),
     revision INTEGER NOT NULL CHECK (revision >= 1),
-    causal_watch_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(causal_watch_ids_json)),
     created_at TEXT NOT NULL
 ) STRICT;
 
@@ -7068,3 +7067,12 @@ CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_open ON watch_query_delive
 CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_unread ON watch_query_deliveries(session_id) WHERE shown_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_watch ON watch_query_deliveries(watch_id);
 CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_shown_ref ON watch_query_deliveries(session_id, shown_ref) WHERE shown_ref IS NOT NULL;
+
+-- The fires of --deliver wake subscriptions that a session was not told of. Its
+-- workers read theirs with wait.
+CREATE VIEW watch_fires_owed_turn AS
+SELECT fire.session_id, fire.presentation_id
+FROM watch_query_deliveries fire
+JOIN owed_results owed
+  ON owed.session_id = fire.session_id AND owed.kind = 'watch_fire' AND owed.source_id = fire.presentation_id
+WHERE fire.owner_id = fire.session_id AND owed.starts_turn = 1 AND owed.closed_at IS NULL AND fire.offered_at IS NOT NULL AND fire.shown_at IS NULL;

@@ -35,6 +35,15 @@ CREATE TABLE owed_results (
 CREATE INDEX idx_owed_results_open ON owed_results(session_id, opened_at) WHERE closed_at IS NULL;
 CREATE INDEX idx_owed_results_closed_ref ON owed_results(session_id, closed_ref) WHERE closed_ref IS NOT NULL;
 
+-- The fires of --deliver wake subscriptions that a session was not told of. Its
+-- workers read theirs with wait.
+CREATE VIEW watch_fires_owed_turn AS
+SELECT fire.session_id, fire.presentation_id
+FROM watch_query_deliveries fire
+JOIN owed_results owed
+  ON owed.session_id = fire.session_id AND owed.kind = 'watch_fire' AND owed.source_id = fire.presentation_id
+WHERE fire.owner_id = fire.session_id AND owed.starts_turn = 1 AND owed.closed_at IS NULL AND fire.offered_at IS NOT NULL AND fire.shown_at IS NULL;
+
 -- A settled job the host never finished handling was never shown. It starts no
 -- turn: the person's next turn shows it.
 INSERT INTO owed_results (session_id, kind, source_id, attempt, opened_at, starts_turn)

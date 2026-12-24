@@ -277,7 +277,6 @@ CREATE TABLE IF NOT EXISTS watch_wake_work (
     store TEXT NOT NULL CHECK (store != ''),
     table_name TEXT NOT NULL CHECK (table_name != ''),
     revision INTEGER NOT NULL CHECK (revision >= 1),
-    causal_watch_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(causal_watch_ids_json)),
     created_at TEXT NOT NULL
 ) STRICT;
 

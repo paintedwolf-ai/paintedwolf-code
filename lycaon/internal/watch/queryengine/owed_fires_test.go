@@ -44,8 +44,10 @@ func TestAFireStartsATurnAsItsSubscriptionDelivers(t *testing.T) {
 				f.deliverBy(t, after)
 				asked, err := owedresults.SessionsToAsk(t.Context(), f.sessions.DB())
 				testutil.FailErr(t, "sessions to ask", err)
-				if (len(asked) == 1) != (after == DeliverWake) {
-					t.Fatalf("after a change to %s the sessions to ask are %v", after, asked)
+				owes, err := f.arbiter.OwesTurn(t.Context(), f.route.SessionID)
+				testutil.FailErr(t, "read the owed turn", err)
+				if wakes := after == DeliverWake; (len(asked) == 1) != wakes || owes != wakes {
+					t.Fatalf("after a change to %s the sessions to ask are %v, owes a turn = %t", after, asked, owes)
 				}
 				testutil.FailErr(t, "stop session", f.watches().FenceSessions(t.Context(), []string{f.route.SessionID}))
 				if asked, err = owedresults.SessionsToAsk(t.Context(), f.sessions.DB()); err != nil || len(asked) != 0 {
@@ -105,13 +107,16 @@ func TestAReleasedFireIsAskedForAgain(t *testing.T) {
 	f.fire(t, "f1", true)
 	var asked []string
 	f.arbiter.OnRelease(func(sessionID string) {
-		waiting, err := f.arbiter.Waiting(t.Context(), sessionID, "w_watch")
-		testutil.FailErr(t, "count waiting", err)
-		if waiting == 1 {
+		owes, err := f.arbiter.OwesTurn(t.Context(), sessionID)
+		testutil.FailErr(t, "read the owed turn", err)
+		if owes {
 			asked = append(asked, sessionID)
 		}
 	})
 	fire, _ := f.reserve(t, "wide")
+	if owes, err := f.arbiter.OwesTurn(t.Context(), f.route.SessionID); err != nil || owes {
+		t.Fatalf("a held fire owes a turn: %t, %v", owes, err)
+	}
 	fire.Release()
 	if len(asked) != 1 || asked[0] != f.route.SessionID {
 		t.Fatalf("asked %v", asked)

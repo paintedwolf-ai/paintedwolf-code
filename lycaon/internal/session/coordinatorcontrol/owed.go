@@ -66,7 +66,8 @@ func (o *Owed) List(ctx context.Context, sessionID string) ([]loopwake.OwedResul
 		case owedresults.KindScan:
 			result, err = o.scanStands(ctx, row)
 		case owedresults.KindWatchFire:
-			result, err = o.watchStands(ctx, sessionID, row)
+			// The session's watches start its turn, within their wake budget.
+			result = loopwake.OwedResult{Wake: anchor.WatchFired, Subject: row.Handle}
 		case owedresults.KindProcess:
 			continue
 		}
@@ -137,18 +138,6 @@ func (o *Owed) scanStands(ctx context.Context, row owedresults.Row) (loopwake.Ow
 		Wake: anchor.ScanFinished, Subject: scan.ID,
 		EndsWait: row.StartsTurn, StartsTurn: row.StartsTurn && asked,
 	}, nil
-}
-
-// watchStands lets a fire start a turn unless a wait holds it; the end of that
-// wait asks again.
-func (o *Owed) watchStands(ctx context.Context, sessionID string, row owedresults.Row) (loopwake.OwedResult, error) {
-	result := loopwake.OwedResult{Wake: anchor.WatchFired, Subject: row.Handle}
-	if !row.StartsTurn {
-		return result, nil
-	}
-	unread, err := o.unread(ctx, sessionID, row.Handle)
-	result.StartsTurn = unread > 0
-	return result, err
 }
 
 func (o *Owed) presentWatchFires(ctx context.Context, sessionID string, entry guidancedelivery.OwedEntry) (guidancedelivery.OwedNotice, error) {

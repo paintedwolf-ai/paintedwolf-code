@@ -192,6 +192,7 @@ func (m *Service) AmbientWakeEligible(ctx context.Context, id string) (eligible 
 }
 
 // AmbientWatchWake admits and executes an ambient watch turn behind a stable batch receipt.
+// Without text, the opening of the turn tells what it is for.
 func (m *Service) AmbientWatchWake(ctx context.Context, id, submissionID, text string, admission *store.SubmissionAdmission) (*promptresult.Result, error) {
 	if !DispatchHeld(ctx, id) {
 		lock := m.dispatch.Acquire(id)
@@ -204,10 +205,13 @@ func (m *Service) AmbientWatchWake(ctx context.Context, id, submissionID, text s
 	if eligible, _ := m.AmbientWakeEligible(ctx, id); !eligible {
 		return nil, nil
 	}
+	if text = strings.TrimSpace(text); text == "" {
+		text = surface.HostLoopWakeSentinel
+	}
 	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
 		TurnKind:     turnkind.HostSignal,
 		SubmissionID: strings.TrimSpace(submissionID),
-		Text:         strings.TrimSpace(text),
+		Text:         text,
 		HostSignal:   &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: string(anchor.LoopWake)},
 	}, admission)
 }

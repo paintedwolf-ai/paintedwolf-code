@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -39,35 +38,11 @@ type WakeHintEntry struct {
 
 // WakeWorkRow is one durable row in watch_wake_work awaiting scheduler drain.
 type WakeWorkRow struct {
-	ID             int64
-	Store          string
-	Table          string
-	Revision       int64
-	CausalWatchIDs []string
-	CreatedAt      string
-}
-
-type causalAncestryKey struct{}
-
-// WithCausalWatchIDs attaches causal watch ancestry IDs to ctx so any watched
-// table write committed under ctx stamps them on its durable wake-work row.
-func WithCausalWatchIDs(ctx context.Context, ids []string) context.Context {
-	if len(ids) == 0 {
-		return ctx
-	}
-	cp := make([]string, len(ids))
-	copy(cp, ids)
-	slices.Sort(cp)
-	cp = slices.Compact(cp)
-	return context.WithValue(ctx, causalAncestryKey{}, cp)
-}
-
-func causalWatchIDsFromContext(ctx context.Context) []string {
-	if ctx == nil {
-		return nil
-	}
-	ids, _ := ctx.Value(causalAncestryKey{}).([]string)
-	return ids
+	ID        int64
+	Store     string
+	Table     string
+	Revision  int64
+	CreatedAt string
 }
 
 type revisionTracker struct {
@@ -156,8 +131,8 @@ func isConnectionMaintenance(ctx context.Context) bool {
 // PreUpdateHook write set BEFORE committing, marks revisionsFlushed for the
 // CommitHook invariant guard, rolls back atomically on any failure (including
 // deferred constraint failures), and emits wake hints ONLY after Commit returns nil.
-func (c *workConn) commitObservedTx(ctx context.Context, tx driver.Tx, causalIDs []string) error {
-	hints, err := c.flushWatchedRevisions(ctx, causalIDs)
+func (c *workConn) commitObservedTx(ctx context.Context, tx driver.Tx) error {
+	hints, err := c.flushWatchedRevisions(ctx)
 	if err != nil {
 		_ = tx.Rollback()
 		return err
@@ -176,7 +151,7 @@ func (c *workConn) commitObservedTx(ctx context.Context, tx driver.Tx, causalIDs
 
 // flushWatchedRevisions writes the revision bump and durable wake-work row for
 // every watched table in the current open transaction, BEFORE COMMIT.
-func (c *workConn) flushWatchedRevisions(ctx context.Context, causalIDs []string) ([]WakeHintEntry, error) {
+func (c *workConn) flushWatchedRevisions(ctx context.Context) ([]WakeHintEntry, error) {
 	if c.revTracker == nil || len(c.writes) == 0 {
 		return nil, nil
 	}
@@ -188,15 +163,6 @@ func (c *workConn) flushWatchedRevisions(ctx context.Context, causalIDs []string
 		ctx = context.Background()
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	causalJSON := "[]"
-	if len(causalIDs) > 0 {
-		dedup := append([]string(nil), causalIDs...)
-		slices.Sort(dedup)
-		dedup = slices.Compact(dedup)
-		if b, err := json.Marshal(dedup); err == nil {
-			causalJSON = string(b)
-		}
-	}
 	c.flushing = true
 	defer func() { c.flushing = false }()
 
@@ -230,14 +196,13 @@ ON CONFLICT(table_name) DO UPDATE SET revision = revision + 1, updated_at = excl
 		_ = rows.Close()
 
 		_, err = c.inner.ExecContext(ctx, `
-INSERT INTO watch_wake_work (store, table_name, revision, causal_watch_ids_json, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5)`,
+INSERT INTO watch_wake_work (store, table_name, revision, created_at)
+VALUES (?1, ?2, ?3, ?4)`,
 			[]driver.NamedValue{
 				{Ordinal: 1, Value: c.revTracker.storeName},
 				{Ordinal: 2, Value: tbl},
 				{Ordinal: 3, Value: rev},
-				{Ordinal: 4, Value: causalJSON},
-				{Ordinal: 5, Value: now},
+				{Ordinal: 4, Value: now},
 			})
 		if err != nil {
 			return nil, fmt.Errorf("insert watch_wake_work for %s: %w", tbl, err)
@@ -281,7 +246,7 @@ func DrainWakeWork(ctx context.Context, tx *sql.Tx, limit int) ([]WakeWorkRow, e
 		limit = 512
 	}
 	rows, err := tx.QueryContext(ctx, `
-SELECT id, store, table_name, revision, causal_watch_ids_json, created_at
+SELECT id, store, table_name, revision, created_at
 FROM watch_wake_work
 ORDER BY id ASC
 LIMIT ?`, limit)
@@ -294,12 +259,8 @@ LIMIT ?`, limit)
 	var maxID int64
 	for rows.Next() {
 		var r WakeWorkRow
-		var causalRaw string
-		if err := rows.Scan(&r.ID, &r.Store, &r.Table, &r.Revision, &causalRaw, &r.CreatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.Store, &r.Table, &r.Revision, &r.CreatedAt); err != nil {
 			return nil, err
-		}
-		if causalRaw != "" && causalRaw != "[]" {
-			_ = json.Unmarshal([]byte(causalRaw), &r.CausalWatchIDs)
 		}
 		if r.ID > maxID {
 			maxID = r.ID

@@ -22,6 +22,9 @@ type CollectedBatch struct {
 	Overflow       *OverflowSummary             `json:"overflow,omitempty"`
 	ActiveHandles  []string                     `json:"active_handles,omitempty"`
 	DecisionStatus map[string]map[string]string `json:"decision_status,omitempty"`
+	// QueryFires marks a wake for fires of query subscriptions. The opening of
+	// its turn tells of them.
+	QueryFires bool `json:"query_fires,omitempty"`
 }
 
 type redactedMatchEvidence struct {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/owedresults"
+	"github.com/lycaon/lycaon/internal/watch"
 )
 
 // SQLDeliveryArbiter offers a subscription's fires to the waits of its session.
@@ -116,6 +117,9 @@ FROM watch_query_deliveries fire JOIN watch_query_subscriptions sub ON sub.watch
 WHERE fire.presentation_id = ?1`, id).Scan(&sessionID, &mode); err != nil {
 			return err
 		}
+		if err := watch.EnsureSessionStateTx(ctx, tx, sessionID); err != nil {
+			return err
+		}
 		return owedresults.OpenWatchFireTx(ctx, tx, sessionID, id, mode == DeliverWake, at)
 	})
 	return offered && err == nil, err
@@ -148,6 +152,26 @@ WHERE handle = ?1 AND session_id = ?2 AND offered_at IS NOT NULL AND shown_at IS
 		}
 	}
 	return waiting, rows.Err()
+}
+
+// OwesTurn reports whether a fire of a --deliver wake subscription was not told
+// to the session and no wait holds it.
+func (a *SQLDeliveryArbiter) OwesTurn(ctx context.Context, sessionID string) (owes bool, err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	rows, err := a.db.QueryContext(ctx, `SELECT presentation_id FROM watch_fires_owed_turn WHERE session_id = ?`, sessionID)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return false, err
+		}
+		owes = owes || !a.reserved[id]
+	}
+	return owes, rows.Err()
 }
 
 // TakeBack forgets the rows held in memory for a fire that is withdrawn. It

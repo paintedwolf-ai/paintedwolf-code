@@ -39,7 +39,6 @@ CREATE TABLE watch_wake_work (
     store TEXT NOT NULL CHECK (store != ''),
     table_name TEXT NOT NULL CHECK (table_name != ''),
     revision INTEGER NOT NULL CHECK (revision >= 1),
-    causal_watch_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(causal_watch_ids_json)),
     created_at TEXT NOT NULL
 ) STRICT;
 CREATE TABLE parents (id TEXT PRIMARY KEY);
@@ -73,11 +72,10 @@ CREATE TABLE unwatched_table (id TEXT PRIMARY KEY);`)
 		t.Fatalf("deferred commit failure emitted %d hints, want 0", len(hints))
 	}
 
-	// 3. Explicit committed tx with causal ancestry.
-	causalCtx := WithCausalWatchIDs(ctx, []string{"w-1", "w-2"})
-	tx2, err := database.BeginTx(causalCtx, nil)
+	// 3. Explicit committed tx.
+	tx2, err := database.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin commit tx", err)
-	_, err = tx2.ExecContext(causalCtx, `INSERT INTO worker_jobs (id, status) VALUES ('j-1', 'done')`)
+	_, err = tx2.ExecContext(ctx, `INSERT INTO worker_jobs (id, status) VALUES ('j-1', 'done')`)
 	testutil.FailErr(t, "insert j-1", err)
 	testutil.FailErr(t, "commit", tx2.Commit())
 	if len(hints) != 1 || hints[0][0].Revision != 1 {
@@ -178,8 +176,5 @@ END;`)
 	testutil.FailErr(t, "commit drain", rtx.Commit())
 	if len(drained) != 5 {
 		t.Fatalf("drained %d durable wake rows, want 5", len(drained))
-	}
-	if len(drained[0].CausalWatchIDs) != 2 || drained[0].CausalWatchIDs[0] != "w-1" {
-		t.Fatalf("first wake row causal IDs = %+v, want [w-1 w-2]", drained[0].CausalWatchIDs)
 	}
 }

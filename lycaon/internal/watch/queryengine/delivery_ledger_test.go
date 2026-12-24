@@ -47,7 +47,7 @@ func newFireFixture(t *testing.T) *fireFixture {
 	sess, err := sessions.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 	f := &fireFixture{sessions: sessions, revision: 1, route: RouteContext{
-		ProjectID: testdbseed.DefaultProjectID, SessionID: sess.ID, OwnerID: "owner", Role: "coordinator", VisibilityFingerprint: "wide",
+		ProjectID: testdbseed.DefaultProjectID, SessionID: sess.ID, OwnerID: sess.ID, Role: "coordinator", VisibilityFingerprint: "wide",
 	}}
 	f.start(t)
 	_, refusal, err := f.engine.Register(t.Context(), RegisterInput{
@@ -239,7 +239,7 @@ func TestAnEndedSubscriptionStillOwesItsFires(t *testing.T) {
 	takesBack := []TerminalReason{TerminalCanceled, TerminalAuthorityLost, TerminalRelationRemoved}
 	for _, reason := range []TerminalReason{
 		TerminalCompleted, TerminalExpired, TerminalCanceled, TerminalAuthorityLost, TerminalUnsettledInputs,
-		TerminalFeedsOwnDelivery, TerminalRelationRemoved, TerminalBudget, TerminalSQLError, TerminalSessionStopped,
+		TerminalRelationRemoved, TerminalBudget, TerminalSQLError, TerminalSessionStopped,
 	} {
 		for _, offered := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/offered=%t", reason, offered), func(t *testing.T) {
