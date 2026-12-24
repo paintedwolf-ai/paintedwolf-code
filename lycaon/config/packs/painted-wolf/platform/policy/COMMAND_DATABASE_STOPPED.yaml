@@ -247,7 +247,7 @@ x-paintedwolf-scenarios:
       database_lost_attachments: true
       database_lost_temporary: true
       database_lost_parameters: true
-      database_lost_functions: "changes() = 1, last_insert_rowid() = 7"
+      database_lost_functions: ['changes() = 1', 'last_insert_rowid() = 7']
       program_effects_final: true
       program_completed_effects: 1
       program_uncertain_effects: 0

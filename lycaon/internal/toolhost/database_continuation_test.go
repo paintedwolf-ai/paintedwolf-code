@@ -86,11 +86,13 @@ func quoted(t *testing.T, fact any) string {
 // statement gives each function a new result.
 func writeLostResults(t *testing.T, steps []scriptStep, facts map[string]any) []scriptStep {
 	t.Helper()
-	lost, _ := facts["database_lost_functions"].(string)
-	for _, result := range strings.Split(lost, ", ") {
-		if result == "" {
-			continue
-		}
+	var lost []string
+	if fact, ok := facts["database_lost_functions"]; ok {
+		encoded, err := json.Marshal(fact)
+		testutil.FailErr(t, "encode the lost results", err)
+		testutil.FailErr(t, "read the lost results", json.Unmarshal(encoded, &lost))
+	}
+	for _, result := range lost {
 		call, value, ok := strings.Cut(result, " = ")
 		if !ok {
 			t.Fatalf("unreadable result %q", result)

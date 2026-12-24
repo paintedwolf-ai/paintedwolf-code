@@ -163,7 +163,7 @@ func stoppedAt(data map[string]any, statement *shell.StatementError, reason shel
 		lost = append(lost, fmt.Sprintf("%s() = %d", f.Name, f.Value))
 	}
 	if len(lost) > 0 {
-		data["database_lost_functions"] = strings.Join(lost, ", ")
+		data["database_lost_functions"] = lost
 	}
 }
 
