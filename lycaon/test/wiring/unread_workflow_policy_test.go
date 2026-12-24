@@ -9,11 +9,11 @@ import (
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
-	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -148,7 +148,7 @@ func TestUnreadWorkflowPolicyHoldsWhatItGoverns(t *testing.T) {
 	for _, failing := range []string{"", readRun, readWorkflow, readVars, readPhase, ""} {
 		runs.failing = failing
 		for name, place := range places {
-			var unread *workflowfacts.UnreadError
+			var unread *noticeerr.UnreadError
 			held := errors.As(place.ask(), &unread)
 			if want := slices.Contains(place.reads, failing); held != want {
 				t.Errorf("%s held for the failed read = %v while the %q read fails, want %v", name, held, failing, want)

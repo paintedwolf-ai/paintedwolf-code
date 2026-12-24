@@ -8,8 +8,8 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
-	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -156,7 +156,7 @@ func TestLoopReturnsAnUnreadRun(t *testing.T) {
 			deps.Context.Policy = &recordingToolPolicy{}
 			deps.Control.AssertRunnable = func(context.Context, string) error {
 				if reads--; reads < 0 {
-					return &workflowfacts.UnreadError{Fact: "run", Cause: errors.New("store cannot be read")}
+					return &noticeerr.UnreadError{Fact: "run", Cause: errors.New("store cannot be read")}
 				}
 				return nil
 			}
@@ -165,7 +165,7 @@ func TestLoopReturnsAnUnreadRun(t *testing.T) {
 			_, err = promptloop.NewPromptLoopForTest(deps).Run(t.Context(), promptloop.PromptRunInput{
 				SessionID: sess.ID, Session: sess, History: userHistory("go"), ProfileID: "coordinator",
 			})
-			var unread *workflowfacts.UnreadError
+			var unread *noticeerr.UnreadError
 			if !errors.As(err, &unread) || len(client.requests) != 1 {
 				t.Fatalf("turn = %v after %d requests", err, len(client.requests))
 			}

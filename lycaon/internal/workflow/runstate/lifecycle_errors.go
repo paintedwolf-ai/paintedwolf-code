@@ -6,7 +6,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -106,7 +105,7 @@ func Unread(fact string, err error) error {
 	if err == nil || errors.As(err, &unavailable) {
 		return err
 	}
-	return &workflowfacts.UnreadError{Fact: fact, Cause: err}
+	return &noticeerr.UnreadError{Fact: fact, Cause: err}
 }
 
 // WorkflowVersionUnavailableError reports a run whose pinned workflow
