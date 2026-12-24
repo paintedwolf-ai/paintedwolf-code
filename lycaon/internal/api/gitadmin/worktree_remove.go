@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -38,7 +39,7 @@ func deleteSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 	defer unlock()
 	if s.Sessions.Runner.Execution.HasRunningProcess(sessionID) {
 		s.responses.FailDetails(w, wire.ApiErrorCodeSessionNotIdle, map[string]any{
-			"blocker":          "active_work",
+			"blocker":          httpio.BlockerActiveWork,
 			"actor_session_id": sessionID,
 		}, "This chat has a running command or terminal process — stop it first.")
 		return
@@ -95,7 +96,7 @@ func deleteSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 	}
 	if blockedReason != "" {
 		s.responses.FailDetails(w, wire.ApiErrorCodeSessionNotIdle, map[string]any{
-			"blocker":          "active_work",
+			"blocker":          httpio.BlockerActiveWork,
 			"repo_id":          b.RepoID,
 			"worktree_id":      primaryCheckoutID,
 			"actor_session_id": blockedActor,
@@ -111,7 +112,7 @@ func deleteSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 	}
 	if otherSessionID != "" {
 		s.responses.FailDetails(w, wire.ApiErrorCodeSessionNotIdle, map[string]any{
-			"blocker":          "bound_elsewhere",
+			"blocker":          httpio.BlockerBoundElsewhere,
 			"repo_id":          b.RepoID,
 			"worktree_id":      primaryCheckoutID,
 			"actor_session_id": otherSessionID,
