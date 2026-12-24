@@ -1,6 +1,7 @@
 package pythonruntime
 
 import (
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -376,7 +377,7 @@ func (hf *confinedTempFile) Read(buf []byte) (int, experimentalsys.Errno) {
 		return 0, errno
 	}
 	n, err := hf.f.Read(buf)
-	if err == io.EOF {
+	if errors.Is(err, io.EOF) {
 		return n, 0
 	}
 	return n, osErrToSysErrno(err)
@@ -387,7 +388,7 @@ func (hf *confinedTempFile) Pread(buf []byte, off int64) (int, experimentalsys.E
 		return 0, errno
 	}
 	n, err := hf.f.ReadAt(buf, off)
-	if err == io.EOF {
+	if errors.Is(err, io.EOF) {
 		return n, 0
 	}
 	return n, osErrToSysErrno(err)
@@ -473,7 +474,7 @@ func (hf *confinedTempFile) Readdir(n int) ([]experimentalsys.Dirent, experiment
 		return nil, errno
 	}
 	entries, err := hf.f.ReadDir(n)
-	if err != nil && err != io.EOF {
+	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, osErrToSysErrno(err)
 	}
 	out := make([]experimentalsys.Dirent, 0, len(entries))
