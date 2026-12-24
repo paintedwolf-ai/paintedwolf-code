@@ -13,12 +13,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// CancelJob finalizes a job as canceled (CAS on non-terminal status). A
-// non-empty keptCheckpoint keeps the stopped round's changes pending.
-func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerResult, keptCheckpoint string) (bool, error) {
+// CancelJob finalizes a job as canceled (CAS on non-terminal status) and
+// records what became of the stopped round's changes.
+func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerResult, kept keptChanges) (bool, error) {
 	if result == nil {
 		result = &api.WorkerResult{Status: "canceled"}
 	}
+	kept.record(result)
 	resultJSON, err := db.MarshalJSON(result)
 	if err != nil {
 		return false, err
@@ -38,14 +39,14 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 	}
 
 	completedAt := timelayout.Format(time.Now().UTC())
-	keepWorkspace, err := s.keepsUnreadWorkspace(ctx, tx, job)
+	keepWorkspace, err := s.keepsWorkspace(ctx, tx, job, kept)
 	if err != nil {
 		return false, err
 	}
 	n, err := q.CancelWorkerJob(ctx, db.CancelWorkerJobParams{
 		ResultJson:     resultJSON,
 		CompletedAt:    sql.NullString{String: completedAt, Valid: true},
-		KeptCheckpoint: keptCheckpoint,
+		KeptCheckpoint: kept.checkpointID,
 		KeepWorkspace:  keepWorkspace,
 		ID:             id,
 	})
@@ -72,7 +73,10 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 	if err := insertCanceledWorkerResult(ctx, tx, id, claimToken, resultJSON, completedAt); err != nil {
 		return false, err
 	}
-	if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(completedAt), CheckpointID: keptCheckpoint, JobID: id}); err != nil {
+	if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(completedAt), CheckpointID: kept.checkpointID, JobID: id}); err != nil {
+		return false, err
+	}
+	if err := releaseCarriedChanges(ctx, q, id, kept.checkpointID); err != nil {
 		return false, err
 	}
 	// A stopped worker's unanswered question goes with its round.
@@ -95,9 +99,13 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 	return true, nil
 }
 
-// keepsUnreadWorkspace is 1 when a damaged job does not make sure which workspace it names: that was
-// not looked at, so the ended job's row keeps naming it.
-func (s *SQLStore) keepsUnreadWorkspace(ctx context.Context, tx *sql.Tx, job db.WorkerJobs) (int64, error) {
+// keepsWorkspace is 1 when an ended job's row goes on naming its workspace without a checkpoint. Either
+// the workspace alone has the changes, or a damaged job does not make sure which workspace it names, so
+// that was not looked at.
+func (s *SQLStore) keepsWorkspace(ctx context.Context, tx *sql.Tx, job db.WorkerJobs, kept keptChanges) (int64, error) {
+	if kept.unsaved != nil {
+		return 1, nil
+	}
 	task, err := jobstate.Readable(s.jobs.FromRow(ctx, tx, job))
 	if err != nil {
 		return 0, err

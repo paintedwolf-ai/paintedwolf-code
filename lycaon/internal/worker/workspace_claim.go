@@ -191,6 +191,9 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 			return branchClaimError(err)
 		}
 		if ok {
+			if err := b.KeepEndedChanges(ctx, root); err != nil {
+				workerWorkspaceLog.Warn("an earlier round's changes stay in the worker's workspace", "job_id", task.ID, "workspace", root, "error", err)
+			}
 			return b.bindWorkerBranch(ctx, task, &workspace.Binding{ID: task.ID, Root: root}, workspace.SandboxLayout{}, baselines, ws, false)
 		}
 	}
@@ -222,7 +225,11 @@ func (b *BranchService) bindWorkerBranch(ctx context.Context, task *api.WorkerTa
 	}
 	// A view captured by checkpoint keeps nothing here: hashing the tree is what claiming must not do.
 	baselinePath := ""
-	if !workspace.BranchUsesCheckpoints(binding.Root) {
+	uses, err := workspace.BranchUsesCheckpoints(binding.Root)
+	if err != nil {
+		return fmt.Errorf("%w: branch record: %w", ErrWorkerBranchClaimFailed, err)
+	}
+	if !uses {
 		if !owned {
 			roots, err := workspace.BranchRootRefs(binding.Root)
 			if err != nil {
@@ -333,7 +340,8 @@ func (b *BranchService) decorateWorkspacePreparations(tasks []api.WorkerTask) {
 	}
 }
 
-// overlayDivergesFromProject checks the full branch against the project.
+// overlayDivergesFromProject checks the full branch against the project. A branch that cannot be compared
+// may diverge.
 func (b *BranchService) overlayDivergesFromProject(ctx context.Context, task *api.WorkerTask) bool {
 	if task == nil || !task.EffectiveScope().IsWrite() {
 		return false
@@ -341,7 +349,8 @@ func (b *BranchService) overlayDivergesFromProject(ctx context.Context, task *ap
 	b.mu.Lock()
 	projects := b.projects
 	b.mu.Unlock()
-	return len(session.OverlayWorkspaceDivergencePaths(task, TaskRootRefs(ctx, task, projects))) > 0 //nolint:contextcheck // The divergence summary reads the core, which takes no context.
+	paths, err := session.OverlayWorkspaceDivergencePaths(ctx, task, TaskRootRefs(ctx, task, projects))
+	return err != nil || len(paths) > 0
 }
 
 func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.WorkerTask) {
@@ -365,8 +374,21 @@ func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.Wo
 	if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
 		workerWorkspaceLog.Warn("failed to clear workspace checkpoint mark before destroy", "job_id", task.ID, "error", err)
 	}
-	if err := ws.DestroyWorkerWorkspace(context.WithoutCancel(ctx), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}); err != nil {
+	if err := ws.DestroyWorkerWorkspace(context.WithoutCancel(ctx), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot, Unsealed: UnsealedBaselineOf(task)}); err != nil {
 		workerWorkspaceLog.Warn("worker workspace left in custody", "job_id", task.ID, "error", err)
+	}
+}
+
+// UnsealedBaselineOf names the base of an ended round's tree when nothing sealed what the round
+// changed, or nil. Only a tree of an earlier format needs it.
+func UnsealedBaselineOf(task *api.WorkerTask) *workspace.UnsealedBaseline {
+	if task == nil || strings.TrimSpace(task.WorkspaceOverlayPath) != "" ||
+		(task.Status == api.WorkerStatusComplete && strings.TrimSpace(task.WorkspaceBaselinePath) == "") {
+		return nil
+	}
+	return &workspace.UnsealedBaseline{
+		Path:    task.WorkspaceBaselinePath,
+		Primary: projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true},
 	}
 }
 

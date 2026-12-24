@@ -196,3 +196,18 @@ func TestEvictVerifiedCheckpointBranchAndRebuildWithLocalDataInventory(t *testin
 		t.Fatal("expected inventory entries")
 	}
 }
+
+// A branch whose record cannot be read is neither present nor gone.
+func TestAnUnreadableBranchRecordIsNotAnAbsentTree(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "job")
+	if present, err := workspace.BranchTreePresent(root); err != nil || present {
+		t.Fatal("an absent tree reads as present")
+	}
+	testutil.FailErr(t, "create tree", os.MkdirAll(root, 0o755))
+	meta := enginepaths.MetaDirForBranchRoot(root)
+	testutil.FailErr(t, "create record", os.MkdirAll(meta, 0o700))
+	testutil.FailErr(t, "damage record", os.WriteFile(filepath.Join(meta, "state.json"), []byte("{"), 0o600))
+	if present, err := workspace.BranchTreePresent(root); err == nil {
+		t.Fatalf("present=%v without an error", present)
+	}
+}

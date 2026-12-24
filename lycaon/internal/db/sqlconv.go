@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -81,4 +82,16 @@ func INPlaceholders(n int) string {
 		b[2*i] = '?'
 	}
 	return string(b)
+}
+
+// ErrDamaged marks a stored value that was read and that no reader can use.
+var ErrDamaged = errors.New("damaged stored value")
+
+// IsDamaged reports whether a read failed on what is stored rather than on the
+// store: reading it again gives the same answer until the value is repaired.
+func IsDamaged(err error) bool {
+	var syntax *json.SyntaxError
+	var kind *json.UnmarshalTypeError
+	var at *time.ParseError
+	return errors.Is(err, ErrDamaged) || isCorrupt(err) || errors.As(err, &syntax) || errors.As(err, &kind) || errors.As(err, &at)
 }

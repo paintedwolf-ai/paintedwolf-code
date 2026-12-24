@@ -78,15 +78,8 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 		return err
 	}
 	for _, lease := range leases {
-		if programID, parked := leaseProgram(lease); parked {
-			if err := loop.recoverParkedProgram(ctx, store, lease, programID); err != nil {
-				return err
-			}
-			continue
-		}
-		if woken, err := loop.WakeParkedWorker(ctx, lease.WorkerJobID); err != nil {
-			return err
-		} else if woken {
+		if programID, parked := lease.Program(); parked {
+			loop.recoverParkedProgram(ctx, lease, programID)
 			continue
 		}
 		triggers := []WaitTrigger{WaitTriggerTimer}
@@ -123,7 +116,9 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 		})
 		startConditionMonitor(ctx, loop, store, lease)
 		if outcome == recoveredWholeSetNeedsRecheck {
-			startRecoveredWholeSetRecheck(ctx, loop, store, lease, triggers, recErr)
+			slog.WarnContext(ctx, "the workers of a recovered wait could not be read; asked again with the next pass",
+				"component", loopLogComponent, "session_id", lease.SessionID, "lease_id", lease.ID, "error", recErr)
+			loop.Nudges.hold(lease.SessionID, &pendingLoopWake{wake: anchor.LoopWake, recoveredWait: &lease, dedupKey: wakeDedupKey{owner: lease.SessionID, leaseID: lease.ID}}, true)
 		}
 	}
 	for _, lease := range pending {
@@ -143,10 +138,10 @@ func recoverOwedWorkerWakesForStore(ctx context.Context, loop *WaitSubscriptions
 	}
 	for _, sessionID := range parents {
 		if err := recoverOwedWorkerWakesForSession(ctx, loop, store, sessionID); err != nil {
-			slog.WarnContext(ctx, "owed worker wake recovery deferred for bounded retry",
+			slog.WarnContext(ctx, "owed worker wake recovery held for the next pass",
 				"component", loopLogComponent, "session_id", sessionID, "error", err)
 			if loop.Nudges != nil {
-				loop.Nudges.deferForReadRetry(ctx, sessionID, pendingLoopWake{
+				loop.Nudges.holdUnread(ctx, sessionID, pendingLoopWake{
 					wake:               anchor.LoopWake,
 					inform:             anchor.LoopWake,
 					recoverOwedOnRetry: true,

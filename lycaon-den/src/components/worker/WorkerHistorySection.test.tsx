@@ -302,4 +302,30 @@ describe("WorkerHistorySection", () => {
     expect(reveal).toHaveBeenCalledWith(700 - (62 + 32));
     expect(target.classList.contains("den-worker-history-item--highlight")).toBe(true);
   });
+
+  it("says for a round whose changes could not be saved where they are and why", async () => {
+    const getWorkerHistory = vi.fn().mockResolvedValue({
+      worker_id: "rec-1",
+      name: "reviewer-alpha",
+      agent_type: "implementer",
+      state: "failed",
+      messages: [],
+      rounds: [
+        {
+          ordinal: 1,
+          worker_id: "job-1",
+          status: "canceled",
+          result: { status: "canceled", unsaved_changes: "no space left on device" },
+          kept_workspace: "/data/workers/fixer.1",
+          created_at: "2026-11-15T01:01:00Z",
+        },
+      ],
+    } satisfies WorkerHistoryResponse);
+    setLycaonClientForTest({ getWorkerHistory } as never);
+    render(() => <WorkerHistorySection worker={() => activeWorker} onSelect={vi.fn()} />);
+
+    const line = await screen.findByTestId("worker-round-kept-changes");
+    expect(line.textContent).toContain("/data/workers/fixer.1");
+    expect(line.textContent).toContain("no space left on device");
+  });
 });

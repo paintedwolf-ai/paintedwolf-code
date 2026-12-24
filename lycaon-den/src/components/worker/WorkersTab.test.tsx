@@ -97,6 +97,15 @@ describe("WorkersTab", () => {
     expect(onSelect).toHaveBeenCalled();
   });
 
+  it("marks a worker whose changes only its folder has, until they are saved", () => {
+    const [worker, setWorker] = createSignal<WorkerTask>({ ...failed, kept_workspace: "/data/workers/fixer.1" });
+    render(() => <WorkersTab workers={[worker()]} selectedId={null} onSelect={noop} onCancel={noop} />);
+    expect(screen.getByTestId("worker-kept-changes")).toBeTruthy();
+    setWorker({ ...failed, merge_status: "pending" });
+    flush();
+    expect(screen.queryByTestId("worker-kept-changes")).toBeNull();
+  });
+
   it("shows pending child checkpoint status on the worker row", () => {
     render(() => (
       <WorkersTab

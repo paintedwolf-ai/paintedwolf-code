@@ -37,6 +37,9 @@ components:
         report_evaluated:
           type: boolean
           description: The host evaluated the worker report at closeout; delivery evaluates a result that was not.
+        unsaved_changes:
+          type: string
+          description: Why the changes of this round could not be saved for landing when it ended.
     WorkerPolicyFeedback:
       x-go-generate: true
       description: Policy feedback frozen when the worker report was evaluated; retained through queue persistence and parent delivery.
@@ -649,6 +652,9 @@ components:
         merge_status:
           $ref: worker.yaml#/components/schemas/WorkerMergeStatus
           description: Lifecycle of this write overlay; every transition is an explicit event
+        kept_workspace:
+          type: string
+          description: Folder that still has the changes of this ended round, because they could not be saved for landing yet.
         overlay_id:
           type: string
           pattern: '^[a-zA-Z0-9_-]+$'
@@ -794,6 +800,9 @@ components:
         brief:
           type: string
           description: The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded.
+        kept_workspace:
+          type: string
+          description: Folder that still has the changes of this ended round, because they could not be saved for landing yet.
         result:
           x-go-pointer: true
           $ref: worker.yaml#/components/schemas/WorkerResult

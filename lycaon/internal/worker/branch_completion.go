@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -46,32 +49,145 @@ func (b *BranchService) resolveWriteCompletionTarget(ctx context.Context, claime
 	}
 }
 
-// keptCheckpoint publishes the checkpoint of a write round that ends
-// without delivering, so its changes stay under its result.
-func (b *BranchService) keptCheckpoint(ctx context.Context, task *api.WorkerTask) string {
-	if task == nil || !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" ||
-		strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
-		return ""
+// settledCheckpoints names the checkpoints that hold the results of a job's worker.
+func (b *BranchService) settledCheckpoints(ctx context.Context, jobID string) (workspace.SettledCheckpoint, error) {
+	var held []string
+	round, err := b.store.queries.GetWorkerRoundByJob(ctx, jobID)
+	if err != nil && !db.IsNoRows(err) {
+		return nil, err
 	}
-	// The workspace is known here, so this reads no job.
-	if _, status, _, err := b.resolveWriteCompletionTarget(ctx, task, api.WorkerResult{}); err != nil || status != api.WorkerMergeStatusPending {
-		return ""
-	}
-	published, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
-	if err != nil {
-		workerWorkspaceLog.Warn("ended round kept its branch without a checkpoint", "job_id", task.ID, "error", err)
-		return ""
-	}
-	if !published {
-		return ""
-	}
-	_, checkpointID, _ := workspace.BranchCheckpoint(task.WorkspaceRoot)
-	if checkpointID != "" {
-		if err := session.MarkWorkspaceAtCheckpoint(task, checkpointID); err != nil {
-			workerWorkspaceLog.Warn("failed to mark workspace at kept checkpoint", "job_id", task.ID, "checkpoint_id", checkpointID, "error", err)
+	if err == nil {
+		rounds, err := b.store.queries.ListWorkerRounds(ctx, round.WorkerID)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rounds {
+			held = append(held, r.CheckpointID)
 		}
 	}
-	return checkpointID
+	return func(checkpointID string) bool { return slices.Contains(held, checkpointID) }, nil
+}
+
+// keptChanges is what became of the changes of a round that ended without delivering. The zero value
+// says that its result has none to decide on.
+type keptChanges struct {
+	// checkpointID holds the round's changes under its result, which then waits for a decision.
+	checkpointID string
+	// unsaved is why no checkpoint could take the changes yet. The workspace stays, and
+	// KeepEndedChanges tries again.
+	unsaved error
+}
+
+func (k keptChanges) any() bool { return k.checkpointID != "" || k.unsaved != nil }
+
+// record states in a result why its changes are not saved.
+func (k keptChanges) record(result *api.WorkerResult) {
+	if k.unsaved != nil && result != nil {
+		result.UnsavedChanges = k.unsaved.Error()
+	}
+}
+
+// keepChanges publishes the checkpoint of a write round that ends without delivering, so its changes
+// stay under its result. The round's view must still be held.
+func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) (keptChanges, error) {
+	if task == nil || !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" ||
+		strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
+		return keptChanges{}, nil
+	}
+	if !workspace.BranchHasView(task.WorkspaceRoot) {
+		// Only an earlier attempt to end this round can have published it.
+		settled, err := b.settledCheckpoints(ctx, task.ID)
+		if err != nil {
+			return keptChanges{}, err
+		}
+		checkpointID, err := workspace.UnsettledCheckpoint(task.WorkspaceRoot, settled)
+		if err != nil {
+			workerWorkspaceLog.Warn("ended round's checkpoint could not be read", "job_id", task.ID, "workspace", task.WorkspaceRoot, "error", err)
+			return keptChanges{unsaved: err}, nil
+		}
+		if checkpointID != "" {
+			return keptChanges{checkpointID: checkpointID}, nil
+		}
+		if uses, err := workspace.BranchUsesCheckpoints(task.WorkspaceRoot); err == nil && uses && !workspace.IsMaterializedBranch(task.WorkspaceRoot) {
+			// A mounted view that is gone leaves what it never published to the recovery folder.
+			return keptChanges{}, nil
+		}
+	}
+	if _, status, _, err := b.resolveWriteCompletionTarget(ctx, task, api.WorkerResult{}); err != nil || status != api.WorkerMergeStatusPending {
+		return keptChanges{}, err
+	}
+	checkpointID, err := publishRound(ctx, task)
+	if err != nil {
+		workerWorkspaceLog.Warn("ended round's changes stay in its workspace: they could not be published", "job_id", task.ID, "workspace", task.WorkspaceRoot, "error", err)
+	}
+	return keptChanges{checkpointID: checkpointID, unsaved: err}, nil
+}
+
+// KeepEndedChanges publishes what an ended round left in a workspace that is opened again, when no
+// checkpoint could take it at the end of the round. The last such round answers for the workspace,
+// which holds the changes of the earlier ones too. Without success the round stays as it is.
+func (b *BranchService) KeepEndedChanges(ctx context.Context, root string) error {
+	jobID, err := b.store.lastRoundKeptInWorkspace(ctx, root)
+	if err != nil || jobID == "" {
+		return err
+	}
+	task, _, err := b.store.readTask(ctx, jobID)
+	if task, err = jobstate.Readable(task, err); err != nil || task == nil || task.KeptWorkspace == "" {
+		return err
+	}
+	kept, err := b.keepChanges(ctx, task)
+	if err != nil || kept.unsaved != nil {
+		return err
+	}
+	if !kept.any() && workspace.IsMaterializedBranch(root) && !workspace.BranchHasView(root) {
+		// Nothing could look for the changes.
+		return nil
+	}
+	changed, err := b.store.settleKeptChanges(ctx, jobID, kept.checkpointID)
+	if err == nil && changed {
+		b.changes.byID(ctx, jobID)
+	}
+	return err
+}
+
+// KeepAllEndedChanges asks KeepEndedChanges for every workspace that has such changes. It runs at
+// startup, once the views that an earlier process left can be opened again.
+func (b *BranchService) KeepAllEndedChanges(ctx context.Context) error {
+	rows, err := b.store.queries.ListWorkerJobsForBranchRetention(ctx)
+	if err != nil {
+		return err
+	}
+	seen := make(map[string]struct{})
+	var errs []error
+	for _, row := range rows {
+		relpath := db.StringFromNull(row.WorkspaceRelpath)
+		if _, asked := seen[relpath]; asked || relpath == "" || db.StringFromNull(row.MergeStatus) != string(api.WorkerMergeStatusAborted) {
+			continue
+		}
+		task, _, err := b.store.readTask(ctx, row.ID)
+		if task, err = jobstate.Readable(task, err); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if task != nil && task.KeptWorkspace != "" {
+			seen[relpath] = struct{}{}
+			errs = append(errs, b.KeepEndedChanges(ctx, task.WorkspaceRoot))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// publishRound publishes what a round changed and returns the checkpoint that holds it. It is empty for
+// a branch of an earlier format.
+func publishRound(ctx context.Context, task *api.WorkerTask) (string, error) {
+	checkpointID, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
+	if err != nil || checkpointID == "" {
+		return "", err
+	}
+	if err := session.MarkWorkspaceAtCheckpoint(task, checkpointID); err != nil {
+		workerWorkspaceLog.Warn("failed to mark workspace at published checkpoint", "job_id", task.ID, "checkpoint_id", checkpointID, "error", err)
+	}
+	return checkpointID, nil
 }
 
 type branchCompletion struct {
@@ -91,19 +207,11 @@ func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.Work
 	// Checkpoint-backed views publish directly; baseline-backed branches capture their delta.
 	// A budget-exceeded overlay stays unsealed for review.
 	if mergeStatus == api.WorkerMergeStatusPending && strings.TrimSpace(task.WorkspaceOverlayPath) == "" {
-		published, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
+		checkpointID, err = publishRound(ctx, task)
 		if err != nil {
 			return branchCompletion{}, fmt.Errorf("worker %s: publish checkpoint: %w", task.ID, err)
 		}
-		if published {
-			_, checkpointID, _ = workspace.BranchCheckpoint(task.WorkspaceRoot)
-			if checkpointID != "" {
-				if err := session.MarkWorkspaceAtCheckpoint(task, checkpointID); err != nil {
-					workerWorkspaceLog.Warn("failed to mark workspace at published checkpoint", "job_id", task.ID, "checkpoint_id", checkpointID, "error", err)
-				}
-			}
-		}
-		if !published && strings.TrimSpace(task.WorkspaceBaselinePath) != "" {
+		if checkpointID == "" && strings.TrimSpace(task.WorkspaceBaselinePath) != "" {
 			captured, err := b.captureOverlay(ctx, task)
 			if err != nil {
 				if errors.Is(err, workspacebaseline.ErrOverlayBudgetExceeded) {

@@ -15,7 +15,7 @@ import (
 type SessionFactsDeps struct {
 	GetSession              func(ctx context.Context, sessionID string) (*api.Session, error)
 	Limits                  func(context.Context, *api.Session) settings.SessionLimits
-	WorkflowObligationsOpen func(ctx context.Context, sessionID string) bool
+	WorkflowObligationsOpen func(ctx context.Context, sessionID string) (bool, error)
 	WorkflowSource          *WorkflowDomains
 }
 type SessionFacts struct {
@@ -36,13 +36,13 @@ func (l *SessionFacts) loopDeps() SessionFactsDeps {
 	defer l.depsMu.RUnlock()
 	return l.deps
 }
-func (l *SessionFacts) workflowObligationsOpen(ctx context.Context, sessionID string) bool {
+func (l *SessionFacts) workflowObligationsOpen(ctx context.Context, sessionID string) (bool, error) {
 	if l == nil {
-		return false
+		return false, nil
 	}
 	deps := l.loopDeps()
 	if deps.WorkflowObligationsOpen == nil {
-		return false
+		return false, nil
 	}
 	return deps.WorkflowObligationsOpen(ctx, sessionID)
 }

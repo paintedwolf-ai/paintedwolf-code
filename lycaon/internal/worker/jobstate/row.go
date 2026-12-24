@@ -28,6 +28,9 @@ func (e *DamagedError) Error() string {
 }
 func (e *DamagedError) Unwrap() error { return e.Err }
 
+// Is reports the job as a damaged stored value, whichever of its values it is.
+func (e *DamagedError) Is(target error) bool { return target == db.ErrDamaged }
+
 // Readable gives the readable part of a damaged job, and passes on every other answer.
 func Readable(task *api.WorkerTask, err error) (*api.WorkerTask, error) {
 	var damaged *DamagedError
@@ -108,6 +111,10 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		} else {
 			task.MergeStatus = status
 		}
+	}
+	// An aborted round gives its workspace up unless the workspace alone has its changes.
+	if task.Status.IsUnsuccessful() && task.MergeStatus == api.WorkerMergeStatusAborted {
+		task.KeptWorkspace = task.WorkspaceRoot
 	}
 	if r.ToolLoopsUsed.Valid && r.ToolLoopsUsed.Int64 >= 0 {
 		task.ToolLoopsUsed = int(r.ToolLoopsUsed.Int64)

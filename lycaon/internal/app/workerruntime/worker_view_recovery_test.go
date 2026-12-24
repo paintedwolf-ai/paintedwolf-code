@@ -325,7 +325,7 @@ func TestRestartGivesALaneBackToItsRound(t *testing.T) {
 	w.publish(&lane, view, "cp-A")
 
 	engine := w.boot()
-	w.useRecords(w.records)
+	w.bindRecords()
 	testutil.FailErr(t, "startup recovery", engine.RecoverWorkerViews(t.Context()))
 	if present, err := workspace.BranchTreePresent(round.WorkspaceRoot); err != nil || present {
 		t.Fatalf("the restart did not lose the view: present=%v err=%v", present, err)
@@ -371,7 +371,7 @@ func (w *laneWorker) loseLane(round *api.WorkerTask) {
 	w.recordConnection(round.WorkspaceRoot)
 
 	engine := w.boot()
-	w.useRecords(w.records)
+	w.bindRecords()
 	testutil.FailErr(w.t, "startup recovery", engine.RecoverWorkerViews(ctx))
 	_, err := engine.Queue.Branches.ClaimWorkerBranch(ctx, round.ID)
 	if !errors.Is(err, worker.ErrWorkerBranchClaimFailed) {
@@ -409,7 +409,7 @@ func TestALaneThatCannotBeRebuiltIsReplaced(t *testing.T) {
 			lost := w.startRound("job-1")
 			w.loseLane(lost)
 			w.bindWorkspace(materializedSelector())
-			w.useRecords(w.records)
+			w.bindRecords()
 
 			next := w.startRound("job-2")
 			if next.WorkspaceRoot == lost.WorkspaceRoot {
@@ -592,8 +592,8 @@ func TestCancelReleasesAViewThisEngineServesThroughItsAdapter(t *testing.T) {
 	if idents, err := f.engine.Recovery.ListMountIdentities(task.ID); err != nil || len(idents) != 0 {
 		t.Fatalf("identity after release: %+v err=%v", idents, err)
 	}
-	if records, err := f.engine.Recovery.ListInterruptedRecords(task.ID); err != nil || len(records) != 1 || !quarantineHolds(t, records[0].QuarantineDir, "unsealed\n") {
-		t.Fatalf("unsealed work after cancellation: %+v err=%v", records, err)
+	if got := f.land(nil, task); got != "unsealed\n" {
+		t.Fatalf("landed %q", got)
 	}
 }
 
@@ -839,13 +839,13 @@ func TestRebuiltMountedViewPublishesAndSettlesLikeAClaimedOne(t *testing.T) {
 		t.Fatalf("view %s was not rebuilt", rebuilt.ViewID)
 	}
 	mutate(t, rebuilt, "after-rebuild\n")
-	handled, err := workspace.PublishBranchCheckpoint(t.Context(), root)
+	published, err := workspace.PublishBranchCheckpoint(t.Context(), root)
 	testutil.FailErr(t, "publish rebuilt view", err)
 	journal, err := engine.Recovery.LoadWorkerJournal(task.ID)
 	testutil.FailErr(t, "journal", err)
 	_, recorded, ok := workspace.BranchCheckpoint(root)
-	if !handled || !ok || journal.LastPublishedCheckpointID != recorded || recorded == "cp-A" {
-		t.Fatalf("handled=%v recorded=%q journal=%q", handled, recorded, journal.LastPublishedCheckpointID)
+	if !ok || published != recorded || journal.LastPublishedCheckpointID != recorded || recorded == "cp-A" {
+		t.Fatalf("published=%q recorded=%q journal=%q", published, recorded, journal.LastPublishedCheckpointID)
 	}
 
 	testutil.FailErr(t, "destroy", engine.Workspace.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: root}))

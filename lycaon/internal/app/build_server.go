@@ -437,7 +437,6 @@ func (b *serveBuilder) wireOrchestrator() error {
 	b.workerRuntime.Queue.SetRunningCancel(b.worker.poller.Abort)
 	b.worker.poller.Quiet = b.quietRounds()
 	b.worker.poller.Blocked = b.blockedPrerequisites()
-	b.worker.poller.Parked = b.wakeParkedWorker
 	b.worker.poller.RecheckRuns = b.workflows.Manager.Recovery.RecheckUndecided
 	return nil
 }

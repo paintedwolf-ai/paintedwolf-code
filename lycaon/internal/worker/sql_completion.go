@@ -119,6 +119,9 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 		}); err != nil {
 			return JobCompletion{}, err
 		}
+		if err := releaseCarriedChanges(ctx, q, id, checkpointID); err != nil {
+			return JobCompletion{}, err
+		}
 	}
 	if mergeStatus != "" {
 		n, err := q.SetWorkerJobMergeStatus(ctx, db.SetWorkerJobMergeStatusParams{
@@ -147,9 +150,9 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 	return JobCompletion{Committed: true, Suspended: suspended}, nil
 }
 
-// FailJob atomically fails the active claim. A non-empty keptCheckpoint is
-// the checkpoint the round's branch published; its changes stay pending.
-func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg string, failure *api.WorkerFailure, keptCheckpoint, criteriaOutcomesJSON string) (bool, error) {
+// FailJob atomically fails the active claim and records what became of the
+// round's changes.
+func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg string, failure *api.WorkerFailure, kept keptChanges, criteriaOutcomesJSON string) (bool, error) {
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
@@ -174,6 +177,7 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 		if err != nil {
 			return false, err
 		}
+		kept.record(&partial)
 		resultJSON, err = db.MarshalJSON(partial)
 		if err != nil {
 			return false, err
@@ -186,7 +190,7 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 	if err != nil {
 		return false, err
 	}
-	keepWorkspace, err := s.keepsUnreadWorkspace(ctx, tx, job)
+	keepWorkspace, err := s.keepsWorkspace(ctx, tx, job, kept)
 	if err != nil {
 		return false, err
 	}
@@ -195,7 +199,7 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 		Error:          db.NullString(errMsg),
 		FailureJson:    failureJSON,
 		CompletedAt:    sql.NullString{String: completedAt, Valid: true},
-		KeptCheckpoint: keptCheckpoint,
+		KeptCheckpoint: kept.checkpointID,
 		KeepWorkspace:  keepWorkspace,
 		ID:             claimed.ID,
 		ClaimToken:     db.NullString(claimed.ClaimToken),
@@ -229,7 +233,10 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 			return false, err
 		}
 	}
-	if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(completedAt), CheckpointID: keptCheckpoint, JobID: claimed.ID}); err != nil {
+	if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(completedAt), CheckpointID: kept.checkpointID, JobID: claimed.ID}); err != nil {
+		return false, err
+	}
+	if err := releaseCarriedChanges(ctx, q, claimed.ID, kept.checkpointID); err != nil {
 		return false, err
 	}
 	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, claimed.ID); err != nil {

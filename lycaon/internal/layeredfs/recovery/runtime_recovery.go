@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -59,6 +60,11 @@ func (c *Coordinator) AdoptRecordedView(v RecordedView) error {
 		ident.Connections = v.Connections
 		ident.Mounted = ident.Mounted || v.Mounted
 	} else {
+		if j.released(v.ViewID) {
+			if err := c.RecordTransition(v.WorkerID, v.ViewID, PhasePreparation, StateCommitted, "", "adopt_view", nil, false); err != nil {
+				return err
+			}
+		}
 		ident = MountIdentityRecord{
 			ViewID: v.ViewID, WorkerID: v.WorkerID, AdapterID: v.AdapterID, Mounted: v.Mounted,
 			Connections: v.Connections, MountPaths: v.MountPaths, RuntimeViewDir: v.RuntimeViewDir,
@@ -66,6 +72,26 @@ func (c *Coordinator) AdoptRecordedView(v RecordedView) error {
 		}
 	}
 	return c.RecordMountIdentity(ident)
+}
+
+// ViewReleased reports that the journal records the view's release and no new preparation of it. Adopting
+// such a view again would report its work as interrupted.
+func (c *Coordinator) ViewReleased(workerID, viewID string) (bool, error) {
+	j, err := c.LoadWorkerJournal(workerID)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil && j.released(viewID), err
+}
+
+func (j WorkerLifecycleJournal) released(viewID string) bool {
+	for _, transition := range slices.Backward(j.Transitions) {
+		// What was salvaged of the view can be noted after its release.
+		if transition.ViewID == viewID && (transition.Phase == PhaseRelease || transition.Phase == PhasePreparation) {
+			return transition.Phase == PhaseRelease && transition.State == StateCommitted
+		}
+	}
+	return false
 }
 
 // AdoptMaterializedView gives a materialized worker a journal, so its checkpoints have a record and
@@ -147,6 +173,12 @@ type WorkerRuntimeReport struct {
 // Deletable reports that nothing recorded can still reach the worker's data.
 func (r WorkerRuntimeReport) Deletable() bool { return r.Disposition == RuntimeSettled }
 
+// OnlyFilesUnsettled reports that the worker's recorded programs have ended, or that no readable record
+// could ever name them, so only its files keep it from being settled.
+func (r WorkerRuntimeReport) OnlyFilesUnsettled() bool {
+	return r.Reason == ReasonSalvageFailed || r.Reason == ReasonInvalidMetadata
+}
+
 // RuntimeBlockedError carries a report that forbids deleting or evicting the worker's data.
 type RuntimeBlockedError struct {
 	Report WorkerRuntimeReport
@@ -179,7 +211,7 @@ func (c *Coordinator) RecoverWorkerRuntime(ctx context.Context, workerID string)
 	report.HadRuntime = len(idents) > 0
 	if report.HadRuntime {
 		if err := noteUnreleasedRuntime(c, &j); err != nil {
-			report.Disposition, report.Reason, report.Err = RuntimeUnresolved, ReasonSalvageFailed, err
+			report.Disposition, report.Reason, report.Err = RuntimeUnresolved, ReasonUnresolvedSettlement, err
 			return report
 		}
 	}

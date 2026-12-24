@@ -225,7 +225,8 @@ SET status = 'held', result_json = sqlc.arg(result_json), error = NULL, failure_
 WHERE id = sqlc.arg(id) AND status = 'running'
   AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
 
--- A failed write round with changes keeps them pending on its branch.
+-- A failed write round with changes keeps them pending on its branch, or in
+-- its workspace while no checkpoint holds them.
 -- name: FailWorkerJob :execrows
 UPDATE worker_jobs
 SET status = 'failed', result_json = sqlc.narg(partial_result), error = sqlc.arg(error), failure_json = sqlc.arg(failure_json),
@@ -253,7 +254,8 @@ SET status = 'pending', claimed_by = NULL, claim_token = NULL,
 WHERE id = sqlc.arg(id) AND status = 'running'
   AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
 
--- A stopped write round with changes keeps them pending on its branch.
+-- A stopped write round with changes keeps them pending on its branch, or in
+-- its workspace while no checkpoint holds them.
 -- name: CancelWorkerJob :execrows
 UPDATE worker_jobs
 SET status = 'canceled', result_json = sqlc.arg(result_json), error = NULL, failure_json = NULL,
@@ -379,6 +381,45 @@ WHERE id = sqlc.arg(id) AND (workspace_relpath IS NULL OR TRIM(workspace_relpath
 
 -- name: ClearWorkerJobWorkspaceRoot :exec
 UPDATE worker_jobs SET workspace_relpath = NULL WHERE id = ?;
+
+-- An ended round whose changes no checkpoint could take still names the
+-- workspace that has them, until no other round runs there.
+-- name: LastWorkerJobKeptInWorkspace :one
+SELECT job.id FROM worker_jobs AS job
+WHERE job.workspace_relpath = CAST(sqlc.arg(workspace_relpath) AS TEXT)
+  AND job.merge_status = 'aborted' AND job.status IN ('failed', 'canceled')
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_jobs AS live
+    WHERE live.workspace_relpath = job.workspace_relpath AND live.status NOT IN (
+        -- codegen:WorkerStatus.terminal:start
+        'complete', 'failed', 'canceled'
+        -- codegen:WorkerStatus.terminal:end
+    )
+  )
+ORDER BY job.created_at DESC, job.id DESC LIMIT 1;
+
+-- A later checkpoint keeps such changes pending under their result; without
+-- changes the workspace is given up.
+-- name: SettleWorkerJobKeptInWorkspace :execrows
+UPDATE worker_jobs
+SET merge_status = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN 'pending' ELSE merge_status END,
+    workspace_relpath = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN workspace_relpath ELSE NULL END
+WHERE id = sqlc.arg(id) AND workspace_relpath IS NOT NULL
+  AND merge_status = 'aborted' AND status IN ('failed', 'canceled')
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_jobs AS live
+    WHERE live.workspace_relpath = worker_jobs.workspace_relpath AND live.status NOT IN (
+        -- codegen:WorkerStatus.terminal:start
+        'complete', 'failed', 'canceled'
+        -- codegen:WorkerStatus.terminal:end
+    )
+  );
+
+-- A round's checkpoint holds what earlier rounds left in the same workspace.
+-- name: ReleaseCarriedWorkerJobWorkspaces :exec
+UPDATE worker_jobs SET workspace_relpath = NULL
+WHERE id != sqlc.arg(id) AND merge_status = 'aborted' AND status IN ('failed', 'canceled')
+  AND workspace_relpath = (SELECT carrier.workspace_relpath FROM worker_jobs AS carrier WHERE carrier.id = sqlc.arg(id));
 
 -- SetWorkerJobMergeStatus is the unconditioned merge-state write; any explicit
 -- status set exits a merge-apply claim, so the claim fields clear with it.
@@ -559,8 +600,16 @@ SET status = 'timed_out', winner_json = '{"kind":"timer"}',
 WHERE status = 'armed' AND worker_job_id IS NOT NULL
   AND deadline_at <= sqlc.arg(expired_before);
 
--- name: ListReadyWaitingWorkerJobIDs :many
-SELECT DISTINCT wl.worker_job_id
+-- name: ListParkedWorkerWaits :many
+-- The armed waits of jobs that are parked on them. A job still running is not parked yet.
+SELECT wl.id, wl.session_id, w.id AS worker_job_id, wl.conditions_json
+FROM wait_leases wl
+JOIN worker_jobs w ON w.id = wl.worker_job_id
+WHERE wl.status = 'armed' AND w.status = 'waiting'
+ORDER BY wl.id;
+
+-- name: ListReadyWaitingWorkerJobs :many
+SELECT DISTINCT w.id AS worker_job_id, wl.session_id
 FROM wait_leases wl
 JOIN worker_jobs w ON w.id = wl.worker_job_id
 WHERE wl.status IN (
@@ -570,7 +619,7 @@ WHERE wl.status IN (
 )
   AND wl.resume_delivered_at IS NULL
   AND w.status = 'waiting'
-ORDER BY wl.worker_job_id;
+ORDER BY w.id;
 
 -- name: ResumeWaitingWorkerJob :execrows
 UPDATE worker_jobs SET status = 'pending'

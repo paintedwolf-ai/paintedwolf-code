@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -243,20 +244,52 @@ func (q *SQLQueue) RequestClaimCancellation(ctx context.Context, claimed *api.Wo
 }
 
 // FinishCanceled records cancellation after execution exits and its runtime settled.
+//
+// What the round changed is published while its view is held, so the changes stay with its result; then
+// the runtime is released and the end recorded.
 func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api.WorkerResult) error {
-	if err := q.Branches.settleCanceledRuntime(ctx, jobID); err != nil {
+	task, ok, err := readForStop(context.WithoutCancel(ctx), q, jobID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("job not found: %s", jobID)
+	}
+	if task.Status.IsTerminal() {
+		return nil
+	}
+	kept, err := q.Branches.keepStoppedChanges(ctx, task)
+	if err != nil {
 		return err
 	}
 	if result == nil {
 		q.mu.Lock()
 		deps := q.cancelReports
 		q.mu.Unlock()
-		var err error
 		if result, err = cancellationResultForJob(ctx, q, jobID, deps); err != nil {
 			return err
 		}
 	}
-	return q.finalizeCanceled(ctx, jobID, result)
+	nothingKept, held := !kept.any(), workspace.BranchHasView(task.WorkspaceRoot)
+	if err := q.Branches.releaseStoppedRuntime(ctx, task, kept); err != nil {
+		return err
+	}
+	if held && !workspace.BranchHasView(task.WorkspaceRoot) {
+		// A mounted view's files went to the recovery folder with it.
+		kept.unsaved = nil
+	}
+	var won bool
+	if err := q.Branches.retryOnFullDisk(func() (err error) {
+		won, err = q.store.CancelJob(ctx, jobID, result, kept)
+		return err
+	}); err != nil || !won {
+		return err
+	}
+	if nothingKept {
+		q.Branches.destroyWorkerWorkspace(ctx, task)
+	}
+	q.changes.byID(ctx, jobID)
+	return nil
 }
 
 // ReleaseAdmitted makes a job enqueued held claimable once its worker round
@@ -290,35 +323,5 @@ func (q *SQLQueue) Hold(ctx context.Context, jobID string) error {
 	if held {
 		q.changes.byID(ctx, jobID)
 	}
-	return nil
-}
-
-func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *api.WorkerResult) error {
-	// Read the workspace before the cancel clears it.
-	task, ok, err := readForStop(context.WithoutCancel(ctx), q, jobID)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return fmt.Errorf("job not found: %s", jobID)
-	}
-	if task.Status.IsTerminal() {
-		return nil
-	}
-	kept := q.Branches.keptCheckpoint(ctx, task)
-	var won bool
-	if err := q.Branches.retryOnFullDisk(func() (err error) {
-		won, err = q.store.CancelJob(ctx, jobID, result, kept)
-		return err
-	}); err != nil {
-		return err
-	}
-	if !won {
-		return nil
-	}
-	if kept == "" {
-		q.Branches.destroyWorkerWorkspace(ctx, task)
-	}
-	q.changes.byID(ctx, jobID)
 	return nil
 }

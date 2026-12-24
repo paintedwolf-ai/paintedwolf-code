@@ -48,9 +48,6 @@ type LocalWorkerPoller struct {
 	Quiet *QuietRounds
 	// Blocked raises notices for waiting jobs whose prerequisite cannot be met.
 	Blocked *BlockedPrerequisites
-	// Parked hears of a job once it is parked, so an instruction stored
-	// before that wakes it.
-	Parked func(ctx context.Context, jobID string) error
 	// RecheckRuns judges workflow runs again that could not be read at the start.
 	RecheckRuns func(ctx context.Context)
 	// terminalRetryMin is the first wait before a terminal write retries.
@@ -182,9 +179,9 @@ func (p *LocalWorkerPoller) Run(ctx context.Context) error {
 	tick := workcount.StartPeriodic("worker.LocalWorkerPoller.Run", interval)
 	defer tick.Stop()
 	ctx = tick.Context(ctx)
-	// An idle round runs queue maintenance and one claim attempt: nine reads
+	// An idle round runs queue maintenance and one claim attempt: ten reads
 	// and the wait-lease expiry.
-	tick.DeclareStatements(9)
+	tick.DeclareStatements(10)
 	var runnable <-chan struct{}
 	if source, ok := p.Queue.(RunnableWakeSource); ok {
 		runnable = source.RunnableWake()
@@ -500,10 +497,8 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 			}
 			return
 		}
-		if p.Parked != nil {
-			if err := p.Parked(settleCtx, task.ID); err != nil {
-				workerPollerLog.Warn("parked worker instruction check failed", "job_id", task.ID, "error", err)
-			}
+		if _, err := p.Queue.ResumeReadyWaits(settleCtx); err != nil {
+			workerPollerLog.Warn("waits not checked after parking; the next maintenance asks again", "job_id", task.ID, "error", err)
 		}
 		return
 	}
