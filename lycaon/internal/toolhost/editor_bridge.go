@@ -91,7 +91,7 @@ func (b *editorDocumentsBridge) bridge() pythondocuments.EditorBridge {
 }
 
 // UnreadVersion implements pythondocuments.EditorBridge. A document that is new
-// since the start has no revision there, so all text written in it counts.
+// since the start has no revision there, so all text typed in it counts.
 func (b *editorDocumentsBridge) UnreadVersion(ctx context.Context, documentID string, current int64) (int64, error) {
 	if b.startErr != nil {
 		return 0, b.startErr

@@ -129,6 +129,9 @@ func (a *OverlayAdapter) openWorkspaceLocked(ctx context.Context, parentOpID str
 		if truncate || isWrite && req.Flags&pythonruntime.OpenRead == 0 {
 			origin = PinOriginBlindWrite
 		}
+		if !truncate {
+			a.pins.forgetAbsence(target)
+		}
 		var snapErrno pythonruntime.Errno
 		snap, snapErrno = a.pinHostStateLocked(ctx, target, origin)
 		if snapErrno == pythonruntime.ErrnoSuccess {
@@ -362,7 +365,9 @@ func (a *OverlayAdapter) statImpl(ctx context.Context, rawPath string, follow bo
 	if symErrno != pythonruntime.ErrnoSuccess {
 		return pythonruntime.StatInfo{}, symErrno
 	}
-	return a.statTargetLocked(ctx, resolved)
+	info, errno := a.statTargetLocked(ctx, resolved)
+	a.lookedLocked(resolved, errno)
+	return info, errno
 }
 
 func (a *OverlayAdapter) ReadDir(ctx context.Context, rawPath string) ([]pythonruntime.DirEntry, pythonruntime.Errno) {

@@ -28,11 +28,11 @@ func (s *Service) DocumentRevisions(ctx context.Context, projectID string) (map[
 
 // FirstTextSince returns the first revision after since in which a person or
 // another tool call wrote in the document. Text that came from the file does not
-// count: nobody is known to have written it here.
+// count, so neither does the first revision, whoever once wrote that text.
 func (s *Service) FirstTextSince(ctx context.Context, projectID, documentID string, since int64, toolCallID string) (int64, bool, error) {
 	var first sql.NullInt64
 	err := s.store.db.QueryRowContext(ctx, `SELECT MIN(revision) FROM source_text_contributions
-		WHERE document_id=? AND project_id=? AND revision>? AND (origin='user' OR (origin='agent' AND tool_call_id<>?))`,
+		WHERE document_id=? AND project_id=? AND revision>max(?, 1) AND (origin='user' OR (origin='agent' AND tool_call_id<>?))`,
 		documentID, projectID, since, toolCallID).Scan(&first)
 	if err != nil {
 		return 0, false, fmt.Errorf("read who wrote in document %s: %w", documentID, err)

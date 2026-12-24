@@ -43,8 +43,12 @@ type personWindow struct {
 	rel     string
 }
 
+// open makes the file first if there is none.
 func (p personWindow) open(t *testing.T) *editordoc.Document {
 	t.Helper()
+	made, err := os.OpenFile(p.path(), os.O_CREATE|os.O_WRONLY, 0o600)
+	testutil.FailErr(t, "make the file", err)
+	testutil.FailErr(t, "close the new file", made.Close())
 	d, err := p.service.Open(t.Context(), p.project, p.rel, p.project.Roots[0].ID, "", "window", nil)
 	testutil.FailErr(t, "open the document", err)
 	return d
@@ -80,7 +84,8 @@ func (d *signalingDocuments) OpenDocument(ctx context.Context, projectID string,
 // What someone writes in a file while a program runs stays, whatever the
 // program knew of the file and whoever holds its text. The program saves its
 // change beside it, or leaves it in the document and names it, or changes
-// nothing and says so.
+// nothing and says so. Only a file that another program wrote before this one
+// first looked at it is replaced: opening it to write asks for that.
 func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 	useStagedPythonImageInTestApp(t)
 	if _, err := documentcore.Binary(); err != nil {
@@ -111,25 +116,34 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 	programs := map[string]struct {
 		code   string
 		exists bool
+		// blind marks a program that replaces the file without having looked at it.
+		blind bool
 	}{
-		"reads, then writes":      {"text = open(name).read()\nopen('now.txt').read()\nopen(name, 'w').write(text.replace('base', " + strconv.Quote(programText) + "))", true},
-		"only writes":             {"open('now.txt').read()\nopen(name, 'w').write(" + strconv.Quote(programText) + ")", true},
-		"writes, then goes on":    {"open(name, 'w').write(" + strconv.Quote(programText) + ")\nopen('now.txt').read()", true},
-		"makes the file":          {"open('now.txt').read()\nopen(name, 'w').write(" + strconv.Quote(programText) + ")", false},
-		"makes it, then goes on":  {"open(name, 'w').write(" + strconv.Quote(programText) + ")\nopen('now.txt').read()", false},
-		"looks, then makes it":    {"import os\nassert not os.path.exists(name)\nopen('now.txt').read()\nopen(name, 'w').write(" + strconv.Quote(programText) + ")", false},
-		"appends without reading": {"open('now.txt').read()\nopen(name, 'a').write(" + strconv.Quote(programText) + ")", true},
+		"reads, then writes":      {"text = open(name).read()\nopen('now.txt').read()\nopen(name, 'w').write(text.replace('base', " + strconv.Quote(programText) + "))", true, false},
+		"only writes":             {"open('now.txt').read()\nopen(name, 'w').write(" + strconv.Quote(programText) + ")", true, true},
+		"writes, then goes on":    {"open(name, 'w').write(" + strconv.Quote(programText) + ")\nopen('now.txt').read()", true, false},
+		"makes the file":          {"open('now.txt').read()\nopen(name, 'w').write(" + strconv.Quote(programText) + ")", false, true},
+		"makes it, then goes on":  {"open(name, 'w').write(" + strconv.Quote(programText) + ")\nopen('now.txt').read()", false, false},
+		"looks, then makes it":    {"import os\nassert not os.path.exists(name)\nopen('now.txt').read()\nopen(name, 'w').write(" + strconv.Quote(programText) + ")", false, false},
+		"appends without reading": {"open('now.txt').read()\nopen(name, 'a').write(" + strconv.Quote(programText) + ")", true, false},
 	}
-	starts := map[string]func(*testing.T, personWindow){
-		"closed":  func(*testing.T, personWindow) {},
-		"open":    func(t *testing.T, p personWindow) { p.open(t) },
-		"unsaved": func(t *testing.T, p personWindow) { p.write(t, func(s string) string { return s + "earlier\n" }) },
+	starts := map[string]struct {
+		happens func(*testing.T, personWindow)
+		exists  bool
+	}{
+		"closed":  {func(*testing.T, personWindow) {}, true},
+		"open":    {func(t *testing.T, p personWindow) { p.open(t) }, true},
+		"unsaved": {func(t *testing.T, p personWindow) { p.write(t, func(s string) string { return s + "earlier\n" }) }, true},
+		"deleted": {func(t *testing.T, p personWindow) {
+			p.open(t)
+			testutil.FailErr(t, "delete the file", os.Remove(p.path()))
+		}, false},
 		// The document waits for its person to merge both texts.
-		"changed outside": func(t *testing.T, p personWindow) {
+		"changed outside": {func(t *testing.T, p personWindow) {
 			p.write(t, func(s string) string { return s + "earlier\n" })
 			testutil.FailErr(t, "change the file", os.WriteFile(p.path(), []byte("base\noutside\n"), 0o600))
 			p.open(t)
-		},
+		}, true},
 	}
 	add := func(s string) string { return s + personText + "\n" }
 	replace := func(string) string { return personText + "\n" }
@@ -167,7 +181,7 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 	calls := 0
 	for programName, program := range programs {
 		for startName, start := range starts {
-			if startName == "changed outside" && !program.exists {
+			if program.exists != start.exists && startName != "closed" {
 				continue
 			}
 			for eventName, event := range events {
@@ -181,7 +195,7 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 					if program.exists {
 						testutil.FailErr(t, "write the file", os.WriteFile(person.path(), []byte("base\n"), 0o600))
 					}
-					start(t, person)
+					start.happens(t, person)
 					happened := false
 					documents := &signalingDocuments{editorDocumentsAdapter: editorDocumentsAdapter{service: service}, signal: func() {
 						happened = true
@@ -208,6 +222,7 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 						saved = response.CleanCompletion && response.Settlement != nil && response.Settlement.CleanCompletion
 					}
 
+					stays := event.writes && !(program.blind && eventName == "written by another program")
 					onDisk, err := os.ReadFile(person.path())
 					if err != nil && !os.IsNotExist(err) {
 						testutil.FailErr(t, "read the file", err)
@@ -222,7 +237,7 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 					if ok {
 						text = document.Text
 					}
-					if held := string(onDisk) + string(moved) + text; event.writes && !strings.Contains(held, personText) {
+					if held := string(onDisk) + string(moved) + text; stays && !strings.Contains(held, personText) {
 						t.Errorf("the person's text is lost; saved=%t, left %q", saved, held)
 					}
 					if strings.Contains(string(onDisk), programText) != saved {
@@ -233,7 +248,7 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 						if reject == nil || !slices.Equal(namedUnsaved(reject), []string{person.rel}) || reject.Data["program_completed_effects"] != int64(1) {
 							t.Errorf("only the document holds the change, and the answer is %v", runErr)
 						}
-					} else if !event.writes && !saved {
+					} else if !event.writes && !(eventName == "opened" && !program.exists) && !saved {
 						t.Errorf("a change that meets nothing is not saved: %v, %s", runErr, raw)
 					}
 				})

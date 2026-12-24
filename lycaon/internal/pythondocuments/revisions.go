@@ -49,6 +49,8 @@ const (
 	PinOriginRead       PinOrigin = "read"
 	PinOriginBlindWrite PinOrigin = "blind_write"
 	PinOriginStat       PinOrigin = "stat"
+	// PinOriginAbsence: the program looked and found nothing.
+	PinOriginAbsence PinOrigin = "absence"
 )
 
 // RevisionPin records the earliest unretired base revision for one canonical
@@ -62,7 +64,8 @@ type RevisionPin struct {
 
 // RevisionPinTable maintains canonical earliest-base revision pins for a
 // program execution. Once pinned, later probes and rereads MUST NEVER refresh
-// an unretired pin; only an authoritative host commit advances it.
+// an unretired pin; only an authoritative host commit advances it. An absence
+// lasts until the program finds the file.
 type RevisionPinTable struct {
 	mu    sync.Mutex
 	pins  map[CanonicalKey]RevisionPin
@@ -128,6 +131,16 @@ func (t *RevisionPinTable) Get(target pythonruntime.CanonicalTarget) (RevisionPi
 	defer t.mu.Unlock()
 	pin, ok := t.pins[t.keyOf(target)]
 	return pin, ok
+}
+
+// forgetAbsence drops the pin of a target that the program looked for in vain
+// and has now found.
+func (t *RevisionPinTable) forgetAbsence(target pythonruntime.CanonicalTarget) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if k := t.keyOf(target); t.pins[k].Origin == PinOriginAbsence {
+		delete(t.pins, k)
+	}
 }
 
 // unread reports the base of a target whose text the program has not read.
