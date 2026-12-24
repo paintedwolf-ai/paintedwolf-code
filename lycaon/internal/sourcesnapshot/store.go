@@ -296,11 +296,16 @@ func (s *Store) EnsurePath(ctx context.Context, projectDir string, verify Verify
 
 // HeadIDForPath returns the last manifest for projectDir.
 func (s *Store) HeadIDForPath(ctx context.Context, projectDir string) (string, error) {
+	return HeadIDForPath(ctx, s.queries, projectDir)
+}
+
+// HeadIDForPath returns the last manifest for projectDir, empty when there is none.
+func HeadIDForPath(ctx context.Context, q *db.Queries, projectDir string) (string, error) {
 	abs, err := filepath.Abs(strings.TrimSpace(projectDir))
 	if err != nil {
 		return "", err
 	}
-	id, err := s.queries.GetSourceSnapshotHeadID(ctx, rootsKey([]Root{{Path: filepath.Clean(abs)}}))
+	id, err := q.GetSourceSnapshotHeadID(ctx, rootsKey([]Root{{Path: filepath.Clean(abs)}}))
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

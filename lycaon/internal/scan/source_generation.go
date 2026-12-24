@@ -18,6 +18,8 @@ type SourceGeneration struct {
 	PreviousID    string
 	UpsertedPaths []string
 	DeletedPaths  []string
+	// Reopened are the places the previous generation could not look at and this one did.
+	Reopened []sourcesnapshot.Boundary
 }
 
 // DiffSourceGenerations derives executable targets and deletions from
@@ -31,16 +33,22 @@ func DiffSourceGenerations(ctx context.Context, store *sourcesnapshot.Store, pre
 		return SourceGeneration{}, fmt.Errorf("source snapshot store required")
 	}
 	out := SourceGeneration{Snapshot: current, PreviousID: previous.ID}
+	gaps := current.Gaps()
 	err := store.Diff(ctx, previous.ID, current.ID, func(change sourcesnapshot.Change) error {
 		if change.After != nil {
 			out.UpsertedPaths = append(out.UpsertedPaths, change.After.Path)
-		} else {
+		} else if _, unread := gaps.Unread(change.RootPath(), change.Path()); !unread {
 			out.DeletedPaths = append(out.DeletedPaths, change.Before.Path)
 		}
 		return nil
 	})
 	if err != nil {
 		return SourceGeneration{}, err
+	}
+	for _, boundary := range previous.Unobserved() {
+		if _, unread := gaps.Unread(boundary.RootPath, boundary.Path); !unread {
+			out.Reopened = append(out.Reopened, boundary)
+		}
 	}
 	sort.Strings(out.UpsertedPaths)
 	sort.Strings(out.DeletedPaths)

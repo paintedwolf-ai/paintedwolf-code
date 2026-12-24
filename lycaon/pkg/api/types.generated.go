@@ -4969,7 +4969,7 @@ type FindingLedgerEntry struct {
 	State       FindingLedgerState `json:"state"`
 	ScannerID   string             `json:"scanner_id"`
 	FirstSeenAt time.Time          `json:"first_seen_at"`
-	// The newest observation that still stands behind the row: for an open finding, the completion of the scan whose authoritative set holds it; for one that left, the last time a scanner reported it present.
+	// The newest observation that still stands behind the row: for an open finding, the completion of the scan whose authoritative set holds it; for one whose file could not be checked again, its last event; for one that left, the last time a scanner reported it present.
 	LastSeenAt   time.Time `json:"last_seen_at"`
 	Observations int       `json:"observations"`
 	// The run that recorded the row's last event, for drill-down.
@@ -5023,6 +5023,13 @@ func (v FindingLedgerResponse) MarshalJSON() ([]byte, error) {
 		value.ByLevel = map[string]int{}
 	}
 	return literaljson.Marshal(value)
+}
+
+// FindingUnread Why a finding from an earlier scan was not checked again: the generation left its file out. Nothing is known about the file since.
+type FindingUnread struct {
+	// The file, or the folder above it, that was left out.
+	Path   string                     `json:"path"`
+	Reason SourceWindowBoundaryReason `json:"reason"`
 }
 
 // FindingsDigest
@@ -9226,6 +9233,7 @@ type SecurityFinding struct {
 	Tool         ToolDescriptor              `json:"tool"`
 	Properties   *SecurityFindingProperties  `json:"properties,omitempty"`
 	History      *SecurityFindingHistory     `json:"history,omitempty"`
+	Unread       *FindingUnread              `json:"unread,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.

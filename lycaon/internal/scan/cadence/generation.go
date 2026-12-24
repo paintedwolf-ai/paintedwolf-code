@@ -68,11 +68,16 @@ func (d rootDispatcher) dispatchTargetSelections(ctx context.Context, claimed []
 			}
 			generations[row.LastCoveredSnapshotID] = generation
 		}
-		if len(generation.UpsertedPaths) == 0 && len(generation.DeletedPaths) == 0 {
+		selection := scanbase.GenerationTargetSelection(generation)
+		goneUnseen, err := d.c.findings.GoneWhileUnread(ctx, store, row, generation)
+		if err != nil {
+			return nil, err
+		}
+		selection.DeletedPaths = unionSorted(selection.DeletedPaths, goneUnseen)
+		if len(selection.Paths) == 0 && len(selection.DeletedPaths) == 0 {
 			out[row.ScannerID] = dispatchSelection{}
 			continue
 		}
-		selection := scanbase.GenerationTargetSelection(generation)
 		out[row.ScannerID] = dispatchSelection{target: &selection}
 	}
 	return out, nil

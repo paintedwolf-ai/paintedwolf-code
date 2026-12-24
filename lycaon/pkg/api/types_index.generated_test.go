@@ -326,6 +326,7 @@ var generatedDTOs = map[string]any{
 	"FindingLedgerEntry":                    api.FindingLedgerEntry{},
 	"FindingLedgerQueryRequest":             api.FindingLedgerQueryRequest{},
 	"FindingLedgerResponse":                 api.FindingLedgerResponse{},
+	"FindingUnread":                         api.FindingUnread{},
 	"FindingsDigest":                        api.FindingsDigest{},
 	"FindingsEvent":                         api.FindingsEvent{},
 	"FireWorkflowTransitionRequest":         api.FireWorkflowTransitionRequest{},

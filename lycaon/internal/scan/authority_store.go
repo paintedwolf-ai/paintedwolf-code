@@ -479,6 +479,9 @@ func commitFindingSetTx(ctx context.Context, tx *sql.Tx, scan *api.CodeScan, fin
 			return "", nil, coverage, err
 		}
 	}
+	if findings, err = withUnread(ctx, qtx, scan, findings); err != nil {
+		return "", nil, coverage, err
+	}
 	SortFindingsByIdentity(findings)
 	warningsJSON, err := literaljson.Marshal(warnings)
 	if err != nil {

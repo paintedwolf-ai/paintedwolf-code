@@ -206,7 +206,7 @@ components:
           $ref: "#/components/schemas/SecurityFindingCallTrace"
     SecurityFinding:
       x-go-generate: true
-      x-go-field-order: ["rule_id", "level", "message", "locations", "dataflow", "fingerprints", "tool", "properties", "history"]
+      x-go-field-order: ["rule_id", "level", "message", "locations", "dataflow", "fingerprints", "tool", "properties", "history", "unread"]
       type: object
       required:
       - rule_id
@@ -242,6 +242,23 @@ components:
         history:
           x-go-pointer: true
           $ref: "#/components/schemas/SecurityFindingHistory"
+        unread:
+          x-go-pointer: true
+          $ref: "#/components/schemas/FindingUnread"
+    FindingUnread:
+      x-go-generate: true
+      type: object
+      description: >-
+        Why a finding from an earlier scan was not checked again: the
+        generation left its file out. Nothing is known about the file since.
+      required: [path, reason]
+      additionalProperties: false
+      properties:
+        path:
+          type: string
+          description: The file, or the folder above it, that was left out.
+        reason:
+          $ref: ../project/source-walk.yaml#/components/schemas/SourceWindowBoundaryReason
     ScanIgnoredFinding:
       x-go-generate: true
       type: object

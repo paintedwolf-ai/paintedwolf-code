@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	scanignore "github.com/lycaon/lycaon/internal/scan/ignores"
+	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -56,7 +57,15 @@ func (s *IgnoreStore) FindingLedger(ctx context.Context, canonicalPath string, r
 	if err != nil {
 		return nil, err
 	}
-	entries, err := s.ledgerPage(ctx, filter, order, limit, offset)
+	headID, err := sourcesnapshot.HeadIDForPath(ctx, s.tx.queries, canonicalPath)
+	if err != nil {
+		return nil, fmt.Errorf("read newest source generation: %w", err)
+	}
+	view, err := readSourceView(ctx, s.tx.queries, canonicalPath, headID)
+	if err != nil {
+		return nil, fmt.Errorf("read newest source generation: %w", err)
+	}
+	entries, err := s.ledgerPage(ctx, view, filter, order, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +95,7 @@ func (s *IgnoreStore) countLedger(ctx context.Context, filter db.CountFindingLed
 	return int(total), nil
 }
 
-func (s *IgnoreStore) ledgerPage(ctx context.Context, filter db.CountFindingLedgerParams, order ledgerOrder, limit, offset int) ([]api.FindingLedgerEntry, error) {
+func (s *IgnoreStore) ledgerPage(ctx context.Context, view sourceView, filter db.CountFindingLedgerParams, order ledgerOrder, limit, offset int) ([]api.FindingLedgerEntry, error) {
 	descending := int64(0)
 	if order.descending {
 		descending = 1
@@ -101,7 +110,7 @@ func (s *IgnoreStore) ledgerPage(ctx context.Context, filter db.CountFindingLedg
 	}
 	out := make([]api.FindingLedgerEntry, 0, len(rows))
 	for _, row := range rows {
-		entry, err := ledgerEntryFrom(row)
+		entry, err := ledgerEntryFrom(row, view)
 		if err != nil {
 			return nil, err
 		}
@@ -110,7 +119,7 @@ func (s *IgnoreStore) ledgerPage(ctx context.Context, filter db.CountFindingLedg
 	return out, nil
 }
 
-func ledgerEntryFrom(row db.ListFindingLedgerRow) (api.FindingLedgerEntry, error) {
+func ledgerEntryFrom(row db.ListFindingLedgerRow, view sourceView) (api.FindingLedgerEntry, error) {
 	var finding api.SecurityFinding
 	if err := json.Unmarshal([]byte(row.FindingJson), &finding); err != nil {
 		return api.FindingLedgerEntry{}, fmt.Errorf("decode ledger finding %s: %w", row.Fingerprint, err)
@@ -137,7 +146,12 @@ func ledgerEntryFrom(row db.ListFindingLedgerRow) (api.FindingLedgerEntry, error
 		return api.FindingLedgerEntry{}, fmt.Errorf("parse last_event_at for %s: %w", row.Fingerprint, err)
 	}
 	entry.LastSeenAt = ledgerLastSeen(entry.State, lastEvent, row.SeriesCompletedAt)
-	if !entry.State.IsPresent() {
+	entry.Finding.Unread = nil
+	if entry.State.IsPresent() {
+		if entry.Finding.Unread = view.unread(finding); entry.Finding.Unread != nil {
+			entry.LastSeenAt = lastEvent
+		}
+	} else {
 		entry.Absence = &api.FindingAbsence{
 			ObservedAt:     lastEvent,
 			ScanID:         row.LastScanID,
