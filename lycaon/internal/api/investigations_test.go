@@ -378,7 +378,8 @@ func TestUnreadDatabaseAssignmentIsNotAnAbsentDatabase(t *testing.T) {
 	if tc.Host.Databases != nil || !errors.Is(tc.Host.DatabasesUnread, unread.err) {
 		t.Fatalf("tool context frame=%v err=%v", tc.Host.Databases, tc.Host.DatabasesUnread)
 	}
-	paths, err := projectpaths.NewProgramPaths(ctx, sandbox.NewBoundary(sandbox.Config{}, nil), tc, "")
+	folder := tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: t.TempDir(), IsPrimary: true}}}
+	paths, err := projectpaths.NewProgramPaths(ctx, nil, tools.ToolContext{Source: folder, Host: tc.Host}, "")
 	testutil.FailErr(t, "program paths", err)
 	if _, _, err := projectpaths.DatabaseOperand(paths, "$db/root.db"); !errors.Is(err, unread.err) {
 		t.Fatalf("operand of unread databases: %v", err)
