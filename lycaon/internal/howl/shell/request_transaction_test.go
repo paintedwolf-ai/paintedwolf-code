@@ -492,13 +492,13 @@ func TestRecordsTransactionAuthorizesEachRow(t *testing.T) {
 		t.Fatalf("records %+v", res.Records)
 	}
 
-	h.reach.DeniedWriteOperations = map[string]bool{"host_resources.share": true}
+	delete(h.reach.WriteOperations, "host_resources.share")
 	_, _, err = h.run("denied", relations, recordsPath, rows)
 	if invalid, ok := PlanInvalidRefusal(err); !ok || invalid.Reason != string(recordrelations.ReasonOperationDenied) || h.bench.Records("denied") != 0 {
 		t.Fatalf("denied second row: %v with %d records", err, h.bench.Records("denied"))
 	}
 	resources("denied")
-	h.reach.DeniedWriteOperations = nil
+	h.reach.WriteOperations["host_resources.share"] = true
 
 	_, _, err = h.run("unknown", relations, recordsPath, "INSERT INTO host_resources(name, kind) VALUES ('other', 'other')")
 	if invalid, ok := PlanInvalidRefusal(err); !ok || invalid.Reason != string(recordrelations.ReasonUnknownOperation) {

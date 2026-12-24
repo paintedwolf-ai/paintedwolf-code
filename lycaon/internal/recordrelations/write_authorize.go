@@ -206,10 +206,10 @@ func (r Reach) operationRefusal(rel Relation, op WriteOperation) WriteRefusalRea
 	if r.DeniedKinds[rel.Kind] && (rel.Kind != CoordinationKind || !r.Topology.IsWorker || op.OpensNewRound) {
 		return ReasonRoleDenied
 	}
-	if !r.AllowedWriteKind(rel.Kind) {
+	if !r.AllowedKind(rel.Kind) {
 		return ReasonWithheldKind
 	}
-	if !r.AllowedWriteOperation(rel.Kind, op.ID) {
+	if !r.WriteOperations[op.ID] {
 		return ReasonOperationDenied
 	}
 	return ""

@@ -832,11 +832,11 @@ func recordWriteFixture(t *testing.T) (*programtest.Fixture, *recordcommitstest.
 	f, _, _, _ := recordsFixture(t, []string{"root"})
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
 		return []sandbox.ToolProfile{{
-			ID:             "fixture",
-			Tools:          map[string]bool{"command": true},
-			CommandEffects: toolcontract.AllCommandEffects(),
-			Records:        []recordrelations.Kind{"session", "root", "coordination", "sandbox"},
-			RecordWrites:   []recordrelations.Kind{"coordination", "sandbox"},
+			ID:                    "fixture",
+			Tools:                 map[string]bool{"command": true},
+			CommandEffects:        toolcontract.AllCommandEffects(),
+			Records:               []recordrelations.Kind{"session", "root", "coordination", "sandbox"},
+			RecordWriteOperations: recordcommitstest.Operations,
 		}}
 	})
 	bench := recordcommitstest.New(t, f.Session)

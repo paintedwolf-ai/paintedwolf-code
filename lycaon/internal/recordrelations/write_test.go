@@ -74,9 +74,9 @@ func TestAuthorizeWriteDecidesEachRowByItsValues(t *testing.T) {
 	}
 
 	reach := Reach{
-		Kinds:      AllKinds(),
-		WriteKinds: map[Kind]bool{SessionKind: true},
-		Topology:   Topology{SessionID: "sess-1"},
+		Kinds:           AllKinds(),
+		WriteOperations: map[string]bool{"user_questions.ask": true, "user_questions.ask_secret": true},
+		Topology:        Topology{SessionID: "sess-1"},
 	}
 
 	// Two rows of one statement can be two operations with different effects.
@@ -90,7 +90,7 @@ func TestAuthorizeWriteDecidesEachRowByItsValues(t *testing.T) {
 		})
 	}
 	narrowed := reach
-	narrowed.DeniedWriteOperations = map[string]bool{"user_questions.ask_secret": true}
+	narrowed.WriteOperations = map[string]bool{"user_questions.ask": true}
 	for _, tc := range []struct {
 		reach  Reach
 		kind   string
@@ -193,8 +193,8 @@ func TestAuthorizeWriteStrictTargetPolicyAndInFlightPreservation(t *testing.T) {
 	}
 
 	worker := Reach{
-		Kinds:      AllKinds(),
-		WriteKinds: map[Kind]bool{SessionKind: true, CoordinationKind: true},
+		Kinds:           AllKinds(),
+		WriteOperations: map[string]bool{"notes.write": true},
 		Topology: Topology{
 			SessionID: "sess-w1",
 			WorkerID:  "w1",
@@ -203,16 +203,16 @@ func TestAuthorizeWriteStrictTargetPolicyAndInFlightPreservation(t *testing.T) {
 		},
 	}
 
-	// Absent WriteKinds grants no write authority (no default write assumption).
+	// A profile that grants no operation writes nothing.
 	noGrant := worker
-	noGrant.WriteKinds = nil
+	noGrant.WriteOperations = nil
 	if dec := noGrant.AuthorizeWrite(rel, WriteAttempt{
 		Form:    WriteFormInsert,
 		Columns: []string{"text"},
 		Context: WriteContextForegroundSQLite,
 		Mode:    WriteModeNormal,
-	}); dec.Allowed || dec.Reason != ReasonWithheldKind {
-		t.Fatalf("nil WriteKinds = %+v, want withheld_kind", dec)
+	}); dec.Allowed || dec.Reason != ReasonOperationDenied {
+		t.Fatalf("no granted operation = %+v, want operation_denied", dec)
 	}
 
 	// A mode that the host has not stated writes nothing.
@@ -275,9 +275,9 @@ func TestAuthorizeWriteCoordinationDenyAndSessionVsWorkerOwnership(t *testing.T)
 		},
 	}
 	deniedCoord := Reach{
-		Kinds:       AllKinds(),
-		WriteKinds:  map[Kind]bool{SessionKind: true, CoordinationKind: true},
-		DeniedKinds: map[Kind]bool{CoordinationKind: true},
+		Kinds:           AllKinds(),
+		WriteOperations: map[string]bool{"workers.start": true},
+		DeniedKinds:     map[Kind]bool{CoordinationKind: true},
 		Topology: Topology{
 			SessionID:           "sess-coord",
 			ChildWorkerSessions: map[string]string{"w1": "sess-w1"},
@@ -321,8 +321,8 @@ func TestAuthorizeWriteCoordinationDenyAndSessionVsWorkerOwnership(t *testing.T)
 		},
 	}
 	coord := Reach{
-		Kinds:      AllKinds(),
-		WriteKinds: map[Kind]bool{SessionKind: true, CoordinationKind: true},
+		Kinds:           AllKinds(),
+		WriteOperations: map[string]bool{"dual_coord.insert": true},
 		Topology: Topology{
 			SessionID:           "sess-coord",
 			ChildWorkerSessions: map[string]string{"w1": "sess-w1"},

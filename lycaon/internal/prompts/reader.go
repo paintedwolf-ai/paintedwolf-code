@@ -511,9 +511,7 @@ func computeReaderFingerprint(
 		Requestable            []string
 		DenyTools              []string
 		RecordKinds            map[recordrelations.Kind]bool
-		RecordWriteKinds       map[recordrelations.Kind]bool
-		AllowedRecordWrites    map[string]bool
-		DeniedRecordWrites     map[string]bool
+		RecordWrites           map[string]bool
 		DeniedRecordKinds      map[recordrelations.Kind]bool
 		RecordServices         []string
 		WaitConditions         []string
@@ -542,9 +540,7 @@ func computeReaderFingerprint(
 		Requestable:            requestable,
 		DenyTools:              normalizedSortedStrings(profile.DenyTools),
 		RecordKinds:            recordReach.Kinds,
-		RecordWriteKinds:       recordReach.WriteKinds,
-		AllowedRecordWrites:    recordReach.AllowedWriteOperations,
-		DeniedRecordWrites:     recordReach.DeniedWriteOperations,
+		RecordWrites:           recordReach.WriteOperations,
 		DeniedRecordKinds:      recordReach.DeniedKinds,
 		RecordServices:         normalizedSortedStrings(host.RecordServices),
 		WaitConditions:         normalizedSortedStrings(profile.WaitConditions),
