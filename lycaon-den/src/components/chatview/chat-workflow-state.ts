@@ -14,6 +14,8 @@ import {
 } from "../../chat/workflow/workflow-arm.ts";
 import { WORKFLOW_NEEDS_AGENT_NOTICE } from "./session-mode-copy.ts";
 import { sessionModeView } from "../../chat/session/session-mode-state.ts";
+import { reportUnfinishedPlanMove } from "../../blueprint/plan-move-notice.ts";
+import { projectIdForPath } from "../../store/app-state.ts";
 import { clearPendingArmWorkflow } from "../../chat/workflow/pending-arm.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import {
@@ -111,7 +113,10 @@ export function createChatWorkflowState(
     try {
       await fn();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const projectId = projectIdForPath(deps.projects, deps.projectDir());
+      if (!projectId || !reportUnfinishedPlanMove(err, projectId)) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
       setBusy(false);
     }

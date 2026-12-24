@@ -5,6 +5,9 @@ values:
   - id: open_ai_providers
     comment: >-
       navigates to Settings → AI providers so the user can reconfigure or select a different model.
+  - id: show_in_file_manager
+    comment: >-
+      shows the project file named by details.reveal_path in the desktop's file manager; offered only where the desktop can.
   - id: retry_contribution_frame
     comment: >-
       re-fetches the active contribution frame from the host.

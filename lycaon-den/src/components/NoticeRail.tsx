@@ -48,7 +48,7 @@ function summaryLine(notice: AppNotice): string {
 }
 
 function actionsFor(notice: AppNotice) {
-  return notice.interaction?.actions ?? noticeActions(notice).map((action) => ({ ...action, dismiss: true }));
+  return notice.interaction?.actions ?? noticeActions(notice).map((action) => ({ ...action, dismiss: !action.keepNotice }));
 }
 
 /** Inline status rail — document flow, never modal or fixed overlay. */

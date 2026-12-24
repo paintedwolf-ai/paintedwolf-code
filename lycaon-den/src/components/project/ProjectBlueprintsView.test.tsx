@@ -8,6 +8,8 @@ import {
   clearPendingArmWorkflow,
   peekArmWorkflow,
 } from "../../chat/workflow/pending-arm.ts";
+import { createNoticeStore, registerNoticePublisher } from "../../notices/notice-store.ts";
+import { deleteBlueprints } from "./project-blueprints-delete.ts";
 import { ProjectBlueprintsView } from "./ProjectBlueprintsView.tsx";
 import {
   blueprintListTitle,
@@ -661,6 +663,27 @@ describe("ProjectBlueprintsView", () => {
     });
     expect(screen.queryByTestId("project-blueprints-error")).toBeNull();
     expect(screen.queryByTestId("project-blueprint-delete-failure")).toBeNull();
+  });
+
+  it("reports a plan between two paths with the file to show", async () => {
+    const notices = createNoticeStore();
+    registerNoticePublisher(notices);
+    try {
+      deleteBlueprint.mockRejectedValue(new LycaonApiError("In the way.", 409, "blueprint_move_unfinished", {
+        title: "Between two places", actions: ["show_in_file_manager"], scope: "project",
+        details: { reveal_path: ".paintedwolf/blueprints/plan.md" },
+      }));
+      await deleteBlueprints(mockClient, "proj-1", fixtureRows());
+      flush();
+      const rows = [...notices.index().values()].flat();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        code: "blueprint_move_unfinished", revealPath: ".paintedwolf/blueprints/plan.md",
+        actions: ["show_in_file_manager"], scope: { kind: "project", projectId: "proj-1" },
+      });
+    } finally {
+      registerNoticePublisher(null);
+    }
   });
 
   it("marks the row when a single delete is refused", async () => {

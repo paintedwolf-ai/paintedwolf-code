@@ -6,6 +6,7 @@ context_schema:
     - expected_path
     - path_occupied
     - reason
+    - reveal_path
 title: "This plan is between two places"
 retryable: true
 message: >-
@@ -16,6 +17,8 @@ message: >-
   {%- endif %}
 suggested_action: >-
   {% if path_occupied %}Move the file at {{ expected_path }} to another folder, then try again.{% else %}Resolve the reported problem, then try again.{% endif %}
+actions:
+  - '{% if path_occupied %}show_in_file_manager{% endif %}'
 scenarios:
   - id: default
     vars:

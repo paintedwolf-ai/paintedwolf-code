@@ -15,9 +15,13 @@ func (s *Responder) planPathError(w http.ResponseWriter, err error) bool {
 	if !errors.As(err, &unfinished) {
 		return false
 	}
-	s.FailDetails(w, wire.ApiErrorCodeBlueprintMoveUnfinished, map[string]any{
+	details := map[string]any{
 		"plan_path": unfinished.To, "expected_path": unfinished.From,
 		"path_occupied": unfinished.Occupied, "reason": unfinished.Cause.Error(),
-	}, unfinished.Error())
+	}
+	if unfinished.Occupied {
+		details["reveal_path"] = unfinished.From
+	}
+	s.FailDetails(w, wire.ApiErrorCodeBlueprintMoveUnfinished, details, unfinished.Error())
 	return true
 }
