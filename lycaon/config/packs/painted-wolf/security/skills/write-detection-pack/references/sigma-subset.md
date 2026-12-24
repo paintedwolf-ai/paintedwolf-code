@@ -81,7 +81,7 @@ Argument content — populated for **every** tool, including MCP tools and nativ
 
 `ToolArg`, `TargetFile`, `WrittenFile`
 
-`ToolArg` holds one `name=value` entry per short scalar argument, nested keys dotted (`nested.url=https://…`), so a rule reads `ToolArg|contains: 'query=169.254.169.254'`. Values over 256 bytes are dropped, not truncated — file bodies never reach a rule. Capped at 32 entries. `TargetFile` holds the paths the action names; `WrittenFile` those it writes, replaces, removes or changes the mode of, by any tool or program. Command-family tools also carry `CommandLine`, the real argv.
+`ToolArg` holds one `name=value` entry per short scalar argument, nested keys dotted (`nested.url=https://…`), so a rule reads `ToolArg|contains: 'query=169.254.169.254'`. Values over 256 bytes are dropped, not truncated — file bodies never reach a rule. Capped at 32 entries. `TargetFile` holds the files the action names; `WrittenFile` those it writes, replaces, removes or changes the mode of. Each has its written and physical name. Command-family tools also carry `CommandLine`, the real argv.
 
 Containment and capability context:
 
