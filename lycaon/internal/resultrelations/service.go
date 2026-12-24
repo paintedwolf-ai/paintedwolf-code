@@ -43,8 +43,8 @@ type Sources struct {
 	Workers func(tx *sql.Tx) workerops.Reader
 	// Lineage reads what each result of a chat carries through a snapshot.
 	Lineage func(ctx context.Context, tx *sql.Tx, projectID, sessionID string) (*resultlineage.Lineage, error)
-	// Roots are the roots a job's paths are spelled against.
-	Roots     func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef
+	// Roots are the roots a job's paths are spelled against, through a snapshot.
+	Roots     func(ctx context.Context, tx *sql.Tx, task *api.WorkerTask) []projectroot.RootRef
 	Promotion Promotion
 }
 
@@ -115,6 +115,10 @@ type reader struct {
 func (r reader) results(ctx context.Context, asked filter) ([]workerrecords.ChangedResult, error) {
 	rows, err := workerrecords.ReadChangedResultsTx(ctx, r.tx, r.session, r.isWorker)
 	return slices.DeleteFunc(rows, func(row workerrecords.ChangedResult) bool { return !asked.wants(row.ResultID) }), err
+}
+
+func (r reader) roots(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
+	return r.src.Roots(ctx, r.tx, task)
 }
 
 // task loads the job of a recorded result.

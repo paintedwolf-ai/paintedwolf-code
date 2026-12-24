@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
@@ -91,26 +92,14 @@ func (s *MergeService) preparePromoteOverlayPlans(
 	work promoteWork,
 	in api.PromoteOverlayInput,
 ) (promotePlans, []string, api.WorkerMergeResult, error) {
-	allowed, err := allowedPromotePathSet(work.task, work.roots, work.paths)
+	merge, err := s.mergeToLand(ctx, work, in.Resolutions)
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
-	expanded := expandResolutionDropFolders(in.Resolutions, allowed)
-	callerResolutions := closeDroppedDirectories(work, in.Resolutions, expanded, allowed)
-	assessment, err := s.assessPromoteOverlay(ctx, work, callerResolutions)
-	if err != nil {
-		return promotePlans{}, nil, api.WorkerMergeResult{}, err
-	}
-	resolutionByPath := make(map[string]api.WorkerPromoteResolution, len(callerResolutions))
-	for _, resolution := range callerResolutions {
-		if path := strings.TrimSpace(resolution.Path); path != "" {
-			resolutionByPath[path] = resolution
-		}
-	}
-	for _, conflict := range assessment.Conflicts {
-		if _, resolved := resolutionByPath[conflict.Path]; resolved {
-			continue
-		}
+	switch merge.needs {
+	case overlayplan.NeedsPreview:
+		return promotePlans{}, nil, api.WorkerMergeResult{}, merge.stale
+	case overlayplan.NeedsResolution:
 		out := api.WorkerMergeResult{
 			JobID:          work.overlayID,
 			Mode:           "merge",
@@ -124,14 +113,61 @@ func (s *MergeService) preparePromoteOverlayPlans(
 		} else if entries, entriesErr := session.InspectOverlayChangedEntries(ctx, work.task, work.roots, work.checkpointID); entriesErr == nil {
 			attachOverlayChangedEntries(&out, entries, work.paths)
 		}
-		fillMergeResult(&out, assessment, promoteOutputOpts{Detail: in.Detail})
-		s.attachPromoteSpill(out.SpillHostDir, work.overlayID, &out, assessment)
+		fillMergeResult(&out, merge.assessment, promoteOutputOpts{Detail: in.Detail})
+		s.attachPromoteSpill(out.SpillHostDir, work.overlayID, &out, merge.assessment)
 		if work.review == nil {
-			s.reviews.replace(work.overlayID, assessment.checkpointPreview)
+			s.reviews.replace(work.overlayID, merge.assessment.checkpointPreview)
 		}
-		return promotePlans{}, nil, out, s.rejectConflict(ctx, work.overlayID, assessment, out.SpillPath)
+		return promotePlans{}, nil, out, s.rejectConflict(ctx, work.overlayID, merge.assessment, out.SpillPath)
+	case overlayplan.NeedsValidSyntax:
+		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteSyntaxUnhealthy, merge.syntax.rejectData(work.overlayID))
 	}
-	return s.buildValidatedPromotePlans(ctx, work, assessment, callerResolutions, resolutionByPath)
+	return merge.plans, merge.applied, api.WorkerMergeResult{}, nil
+}
+
+// landingMerge is what a landing with some resolutions would write.
+type landingMerge struct {
+	assessment PromoteAssessment
+	plans      promotePlans
+	applied    []string
+	// needs is what the landing wants first. It is empty when the plans can be applied.
+	needs overlayplan.Reason
+	// stale is how the project or the result left the preview that was held.
+	stale  error
+	syntax *promoteSyntaxIssue
+}
+
+// mergeToLand merges a result as a landing with these resolutions does. A
+// landing applies what it returns, and whether a result can land is asked here too.
+func (s *MergeService) mergeToLand(ctx context.Context, work promoteWork, given []api.WorkerPromoteResolution) (landingMerge, error) {
+	stale := session.RevalidateTaskCheckpointPreview(ctx, work.task, work.roots, work.review, work.chat.checkpointOf(work.task))
+	if stale != nil && !errors.Is(stale, checkpoint.ErrStalePreviewTargetChanged) && !errors.Is(stale, checkpoint.ErrStalePreviewCheckpointChanged) {
+		return landingMerge{}, stale
+	}
+	allowed, err := allowedPromotePathSet(work.task, work.roots, work.paths)
+	if err != nil {
+		return landingMerge{}, err
+	}
+	resolutions := closeDroppedDirectories(work, given, expandResolutionDropFolders(given, allowed), allowed)
+	assessment, err := s.assessPromoteOverlay(ctx, work, resolutions)
+	if stale != nil {
+		return landingMerge{assessment: assessment, needs: overlayplan.NeedsPreview, stale: stale}, nil
+	}
+	if err != nil {
+		return landingMerge{}, err
+	}
+	resolutionByPath := make(map[string]api.WorkerPromoteResolution, len(resolutions))
+	for _, resolution := range resolutions {
+		if path := strings.TrimSpace(resolution.Path); path != "" {
+			resolutionByPath[path] = resolution
+		}
+	}
+	for _, conflict := range assessment.Conflicts {
+		if _, resolved := resolutionByPath[conflict.Path]; !resolved {
+			return landingMerge{assessment: assessment, needs: overlayplan.NeedsResolution}, nil
+		}
+	}
+	return s.planLanding(ctx, work, assessment, resolutions, resolutionByPath)
 }
 
 func (s *MergeService) assessPromoteOverlay(
@@ -157,16 +193,16 @@ func (s *MergeService) assessPromoteOverlay(
 	return s.assessMerge(ctx, work.chat, work.task, mergePaths, work.checkpointID)
 }
 
-func (s *MergeService) buildValidatedPromotePlans(
+func (s *MergeService) planLanding(
 	ctx context.Context,
 	work promoteWork,
 	assessment PromoteAssessment,
 	resolutions []api.WorkerPromoteResolution,
 	resolutionByPath map[string]api.WorkerPromoteResolution,
-) (promotePlans, []string, api.WorkerMergeResult, error) {
+) (landingMerge, error) {
 	validated, err := validatePromoteResolutionPaths(work.task, work.roots, work.paths, resolutions)
 	if err != nil {
-		return promotePlans{}, nil, api.WorkerMergeResult{}, err
+		return landingMerge{}, err
 	}
 	resolutionPlans, err := preparePromoteResolutions(work.task, work.roots, work.checkpointID, validated, resolutionByPath,
 		func(rel string) (base, left checkpoint.FileVersion, err error) {
@@ -178,14 +214,14 @@ func (s *MergeService) buildValidatedPromotePlans(
 			return files.versions(ctx, rel)
 		})
 	if err != nil {
-		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteResolutionsRequired, map[string]any{
+		return landingMerge{}, s.reject(ctx, policycode.OverlayPromoteResolutionsRequired, map[string]any{
 			"job_id": work.overlayID,
 			"reason": err.Error(),
 		})
 	}
 	mergePlans, err := prepareMergeMutations(assessment)
 	if err != nil {
-		return promotePlans{}, nil, api.WorkerMergeResult{}, err
+		return landingMerge{}, err
 	}
 	plans := append(append([]promoteMutation(nil), mergePlans...), resolutionPlans...)
 	var scopePaths []string
@@ -193,14 +229,14 @@ func (s *MergeService) buildValidatedPromotePlans(
 		scopePaths = work.task.EffectiveScope().Paths
 	}
 	if issue := validatePromoteSyntax(ctx, plans, scopePaths); issue != nil {
-		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteSyntaxUnhealthy, issue.rejectData(work.overlayID))
+		return landingMerge{assessment: assessment, needs: overlayplan.NeedsValidSyntax, syntax: issue}, nil
 	}
 	appliedValidated, droppedValidated := partitionPromoteResolutions(validated, resolutionByPath)
 	out := promotePlans{all: plans, direct: plans, resolved: validated, dropped: droppedValidated}
 	if assessment.checkpointID != "" {
 		out.direct = resolutionPlans
 	}
-	return out, unionPromotePaths(assessment.CleanPaths, appliedValidated), api.WorkerMergeResult{}, nil
+	return landingMerge{assessment: assessment, plans: out, applied: unionPromotePaths(assessment.CleanPaths, appliedValidated)}, nil
 }
 
 func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promoteWork, in api.PromoteOverlayInput, plans promotePlans, applied []string) (api.WorkerMergeResult, error) {
@@ -210,7 +246,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 		return api.WorkerMergeResult{}, err
 	}
 	defer documents.release(ctx, false)
-	if err := session.RevalidateTaskCheckpointPreview(ctx, work.task, work.roots, work.review); err != nil {
+	if err := session.RevalidateTaskCheckpointPreview(ctx, work.task, work.roots, work.review, work.chat.checkpointOf(work.task)); err != nil {
 		return api.WorkerMergeResult{}, err
 	}
 	claim, claimCtx, err := s.beginMergeClaim(ctx, work.overlayID)
@@ -317,10 +353,6 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 	}
 	roots := s.taskRootRefs(ctx, task)
 	review := s.reviews.get(overlayID)
-	if err := session.RevalidateTaskCheckpointPreview(ctx, task, roots, review); err != nil {
-		lease.Release()
-		return promoteWork{}, err
-	}
 	checkpointID, err := promotionCheckpointID(task, review)
 	if err != nil {
 		lease.Release()
@@ -360,7 +392,7 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 		return out, errors.Join(err, s.releaseMergeClaim(ctx, claim))
 	}
 	out.Rebased = rebased
-	if err := session.RevalidateTaskCheckpointPreview(claimCtx, work.task, work.roots, work.review); err != nil {
+	if err := session.RevalidateTaskCheckpointPreview(claimCtx, work.task, work.roots, work.review, work.chat.checkpointOf(work.task)); err != nil {
 		return out, errors.Join(err, s.releaseMergeClaim(ctx, claim))
 	}
 	zeroTx, err := beginPromoteTransactionWith(s.hostDataDirFor(work.task), work.overlayID, nil, checkpoint.TransactionConfig{

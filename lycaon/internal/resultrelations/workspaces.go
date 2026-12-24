@@ -133,7 +133,7 @@ func (r reader) projectWorkspace(ctx context.Context) (recordrelations.Workspace
 		return recordrelations.WorkspacesRow{}, err
 	}
 	state := Unknown
-	if roots := r.src.Roots(ctx, &api.WorkerTask{ProjectID: projectID}); len(roots) > 0 {
+	if roots := r.roots(ctx, &api.WorkerTask{ProjectID: projectID}); len(roots) > 0 {
 		state = StateLive
 		for _, root := range roots {
 			switch folderState(ctx, root.Path) {

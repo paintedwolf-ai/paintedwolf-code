@@ -28,8 +28,8 @@ func (b *serveBuilder) wireResultReaders() error {
 			return workerops.NewReader(workerrecords.New(db.InSnapshot(tx)), b.workerRuntime.Tasks.In(tx), nil, nil, nil)
 		},
 		Lineage: b.workerRuntime.Queue.Branches.LineageTx,
-		Roots: func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
-			return worker.TaskRootRefs(ctx, task, b.storage.Projects)
+		Roots: func(ctx context.Context, tx *sql.Tx, task *api.WorkerTask) []projectroot.RootRef {
+			return worker.TaskRootRefs(ctx, task, b.storage.Projects.In(tx))
 		},
 		Promotion: b.sessions.Manager.Promotion,
 	})

@@ -22,7 +22,8 @@ type PlanSources struct {
 	Roots func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef
 	// Stored lists the files the host stored a settled job's result as changing.
 	// ok is false when the host holds no list.
-	Stored func(ctx context.Context, task *api.WorkerTask) (paths []overlayplan.Path, ok bool, err error)
+	// round is the checkpoint the job's round published, or empty.
+	Stored func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, round string) (paths []overlayplan.Path, ok bool, err error)
 	// Lineage reads what each result of a chat carries.
 	Lineage func(ctx context.Context, projectID, sessionID string) (*resultlineage.Lineage, error)
 	// Judge says how the results of one plan merge now.
@@ -56,6 +57,8 @@ const (
 	SharedFiles
 	// AllFiles adds which files of a result merge cleanly.
 	AllFiles
+	// Landings adds whether each result would land now, as its landing decides it.
+	Landings
 )
 
 // storedKey names one settlement of a job. What the host stored for it never
@@ -110,7 +113,11 @@ func (m *Service) Plan(ctx context.Context, sessionID string, tasks []api.Worker
 			paths, ok := known[key]
 			if !ok {
 				var readErr error
-				if paths, ok, readErr = stored(ctx, &task); readErr != nil {
+				var roots []projectroot.RootRef
+				if src.Roots != nil {
+					roots = src.Roots(task)
+				}
+				if paths, ok, readErr = stored(ctx, &task, roots, src.Lineage.CheckpointOf(task.ID)); readErr != nil {
 					unread = errors.Join(unread, fmt.Errorf("read what job %s changed: %w", task.ID, readErr))
 					return nil, false
 				}
@@ -133,7 +140,7 @@ func (m *Service) Plan(ctx context.Context, sessionID string, tasks []api.Worker
 			SessionID: sessionID, Lineage: src.Lineage, Tasks: tasks, Files: files,
 			Shelved: func(jobID string) bool { return results[jobID].Shelved },
 		})
-		src.JudgeUnshared = files == AllFiles
+		src.JudgeUnshared, src.JudgeLandings = files != SharedFiles, files == Landings
 		src.Judge = func(task api.WorkerTask) (overlayplan.Judgement, error) { return judge(ctx, &task) }
 	}
 	plan = overlayplan.Build(sessionID, tasks, src)

@@ -38,15 +38,17 @@ type ResultChange struct {
 // ResultChanges lists the paths a settled result changes from what the host
 // stored for it: its checkpoint or its sealed overlay. ok is false when the
 // host holds neither, so the caller has no inventory rather than an empty one.
-func ResultChanges(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) (changes []ResultChange, ok bool, err error) {
+func ResultChanges(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, round string) (changes []ResultChange, ok bool, err error) {
 	if err := ctx.Err(); err != nil || task == nil {
 		return nil, false, err
 	}
-	_, manifest, found, err := OpenTaskCheckpointStore(task, "")
+	stored := TaskCheckpointID(task, round)
 	switch {
-	case err != nil:
-		return nil, false, err
-	case found:
+	case stored != "":
+		_, manifest, _, err := OpenTaskCheckpointStore(task, stored)
+		if err != nil {
+			return nil, false, err
+		}
 		for _, e := range manifest.Entries {
 			if c, file := checkpointChange(e); file {
 				changes = append(changes, c)
@@ -75,8 +77,8 @@ func ResultChanges(ctx context.Context, task *api.WorkerTask, roots []projectroo
 
 // StoredPaths lists the files a settled result changes, for the landing plan.
 // ok is false when the host holds no list.
-func StoredPaths(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) (paths []overlayplan.Path, ok bool, err error) {
-	changes, ok, err := ResultChanges(ctx, task, roots)
+func StoredPaths(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, round string) (paths []overlayplan.Path, ok bool, err error) {
+	changes, ok, err := ResultChanges(ctx, task, roots, round)
 	if err != nil {
 		return nil, false, err
 	}

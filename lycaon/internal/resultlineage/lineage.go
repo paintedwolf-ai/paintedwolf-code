@@ -119,6 +119,14 @@ func (l *Lineage) Result(jobID string) (Result, bool) {
 	return r, ok
 }
 
+// CheckpointOf names the checkpoint jobID's result settled on, or nothing.
+func (l *Lineage) CheckpointOf(jobID string) string {
+	if l == nil {
+		return ""
+	}
+	return l.byJob[jobID].CheckpointID
+}
+
 // Landed returns the lineage as it reads once jobIDs are in the project.
 func (l *Lineage) Landed(jobIDs ...string) *Lineage {
 	after := *l

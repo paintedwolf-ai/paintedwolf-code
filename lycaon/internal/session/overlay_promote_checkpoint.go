@@ -15,7 +15,8 @@ import (
 )
 
 // RevalidateTaskCheckpointPreview checks whether any bound PromotionPreview target observations drifted.
-func RevalidateTaskCheckpointPreview(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, bound *checkpoint.PromotionPreview) error {
+// latest names the checkpoint the task's result is stored in now, as TaskCheckpointID gives it.
+func RevalidateTaskCheckpointPreview(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, bound *checkpoint.PromotionPreview, latest string) error {
 	if task == nil || bound == nil {
 		return nil
 	}
@@ -26,9 +27,10 @@ func RevalidateTaskCheckpointPreview(ctx context.Context, task *api.WorkerTask, 
 	// A worker has one durable promotion completion. Refresh review before applying
 	// a superseded checkpoint rather than marking newer, unreviewed work merged.
 	// The recovery store is shared, so only the branch's own record can name its newest checkpoint.
-	latest, err := taskLatestCheckpointID(task, store)
-	if err != nil {
-		return err
+	if latest == "" {
+		if latest, err = store.LatestCheckpointID(); err != nil {
+			return err
+		}
 	}
 	if latest != bound.CheckpointID {
 		return checkpoint.ErrStalePreviewCheckpointChanged
@@ -37,13 +39,6 @@ func RevalidateTaskCheckpointPreview(ctx context.Context, task *api.WorkerTask, 
 		return err
 	}
 	return promoter.RevalidatePreviewTargets(bound)
-}
-
-func taskLatestCheckpointID(task *api.WorkerTask, store *checkpoint.Store) (string, error) {
-	if _, published, ok := taskBranchCheckpoint(task); ok {
-		return published, nil
-	}
-	return store.LatestCheckpointID()
 }
 
 // taskPrimaryRoot names the root that holds a task's top-level checkpoint Git refs: the project's

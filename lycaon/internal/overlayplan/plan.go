@@ -22,6 +22,8 @@ type Judgement struct {
 	After, Before []string
 	// CleanPaths and ConflictPaths sort the files that were judged.
 	CleanPaths, ConflictPaths []string
+	// Needs is what a landing without further input wants first, or empty.
+	Needs Reason
 }
 
 // Result is what a worker's records say about one job's result.
@@ -43,6 +45,9 @@ type Sources struct {
 	// JudgeUnshared also judges results that share no file with another. How
 	// they merge changes no order.
 	JudgeUnshared bool
+	// JudgeLandings judges every result the host would admit, also those the
+	// plan does not suggest, and says of each whether it can land now.
+	JudgeLandings bool
 	// Results maps each job with unlanded changes to its result.
 	Results map[string]Result
 	// Roots are the roots a job's paths are spelled against.
@@ -87,8 +92,11 @@ type Entry struct {
 	// After must land before this result: the results it builds on, and those
 	// it merges cleanly only after. Before no longer merge cleanly once it landed.
 	After, Before []string
-	// Promotable reports that the host would land the result now.
+	// Promotable reports that the host admits a landing of the result and, once
+	// JudgeLandings asked, that it would land now without further input.
 	Promotable bool
+	// Needs is what it wants first when it is admitted and would not land.
+	Needs Reason
 	// Position is the result's place in the landing order from 1, or 0 when it has none.
 	Position int
 	// Reason is why the result has no place, and BlockedBy the results that hold it back.
@@ -196,15 +204,26 @@ func Build(sessionID string, tasks []api.WorkerTask, src Sources) Plan {
 	}
 	for i := range plan.Entries {
 		e, named := &plan.Entries[i], src.Results[open[i].ID]
-		if src.Judge == nil || !merges[i] {
+		if src.Judge == nil || !merges[i] && (!src.JudgeLandings || !e.Promotable) {
 			continue
 		}
-		if !src.JudgeUnshared && len(plan.Partial) == 0 && !plan.shares(e.Handle) {
+		if !src.JudgeUnshared && !src.JudgeLandings && len(plan.Partial) == 0 && !plan.shares(e.Handle) {
 			e.Order = api.WorkerPromoteOrderIndependent
 			continue
 		}
 		var judged Judgement
 		judged, e.Unjudged = src.Judge(open[i])
+		if src.JudgeLandings {
+			if e.Needs = judged.Needs; e.Unjudged != nil {
+				e.Needs = ReasonUnreadable
+			}
+			if e.Promotable = e.Needs == ""; e.Needs == NeedsOthersFirst {
+				e.BlockedBy = carriers(judged.After, named)
+			}
+		}
+		if !merges[i] {
+			continue
+		}
 		e.Order, e.CleanPaths, e.ConflictPaths = judged.Order, judged.CleanPaths, judged.ConflictPaths
 		e.After = appendMissing(e.After, carriers(judged.After, named), e.Handle)
 		// A result never lands before what it builds on, whatever judging one round found.
@@ -216,6 +235,9 @@ func Build(sessionID string, tasks []api.WorkerTask, src Sources) Plan {
 	plan.Sequence = place(plan.Entries, bases, plan.Shared)
 	return plan
 }
+
+// Waits is why a result cannot land now or, when it can, why it has no place.
+func (e Entry) Waits() Reason { return cmp.Or(e.Needs, e.Reason) }
 
 func (p Plan) shares(handle string) bool {
 	return slices.ContainsFunc(p.Shared, func(s SharedPath) bool { return slices.Contains(s.Handles, handle) })

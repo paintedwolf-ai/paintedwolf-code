@@ -34,11 +34,11 @@ func (s *MergeService) Judge(of promotionstate.OpenResults) promotionstate.Judge
 	chat := ChatResults{SessionID: of.SessionID, Lineage: of.Lineage, open: &openResults{judging: true, read: true, tasks: open}}
 	return func(ctx context.Context, task *api.WorkerTask) (overlayplan.Judgement, error) {
 		ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
-		assessment, err := s.assessOpen(ctx, chat, task, func(files []string) ([]string, error) {
-			if len(files) > maxJudgedFiles {
+		work, done, err := s.openWork(ctx, chat, task, func(files []string) ([]string, error) {
+			if len(files) > maxJudgedFiles && of.Files != promotionstate.Landings {
 				return nil, &TooManyFilesError{Files: len(files), Limit: maxJudgedFiles}
 			}
-			if of.Files == promotionstate.AllFiles {
+			if of.Files != promotionstate.SharedFiles {
 				return files, nil
 			}
 			return slices.DeleteFunc(slices.Clone(files), func(file string) bool {
@@ -48,10 +48,32 @@ func (s *MergeService) Judge(of promotionstate.OpenResults) promotionstate.Judge
 		if err != nil {
 			return overlayplan.Judgement{}, err
 		}
-		out := overlayplan.Judgement{CleanPaths: assessment.CleanPaths, ConflictPaths: conflictPaths(assessment)}
-		out.Order, out.After, out.Before, _ = aggregateOverlayPromoteOrder(assessment.PathOrders)
+		defer done()
+		var merge landingMerge
+		if of.Files == promotionstate.Landings {
+			work.review = s.reviews.get(task.ID)
+			merge, err = s.mergeToLand(ctx, work, nil)
+		} else {
+			merge.assessment, err = s.assessPromoteOverlay(ctx, work, nil)
+		}
+		if err != nil {
+			return overlayplan.Judgement{}, err
+		}
+		out := overlayplan.Judgement{CleanPaths: merge.assessment.CleanPaths, ConflictPaths: conflictPaths(merge.assessment), Needs: merge.needs}
+		out.Order, out.After, out.Before, _ = aggregateOverlayPromoteOrder(merge.assessment.PathOrders)
+		if merge.needs == overlayplan.NeedsResolution && settledByOthers(merge.assessment) {
+			out.Needs = overlayplan.NeedsOthersFirst
+		}
 		return out, nil
 	}
+}
+
+// settledByOthers reports that every conflict is gone once other results landed.
+func settledByOthers(assessment PromoteAssessment) bool {
+	orders := pathOrderByPath(assessment.PathOrders)
+	return !slices.ContainsFunc(assessment.Conflicts, func(c PromoteConflict) bool {
+		return orders[c.Path].Order != api.WorkerPromoteOrderCleanAfter
+	})
 }
 
 // Allowed reports whether an open result of the chat conflicts on a project
@@ -76,9 +98,7 @@ func (s *MergeService) Allowed(ctx context.Context, sessionID, rootDir, relPath 
 		if !ok {
 			continue
 		}
-		assessment, err := s.assessOpen(ctx, chat, &task, func(files []string) ([]string, error) {
-			return slices.DeleteFunc(slices.Clone(files), func(at string) bool { return at != file }), nil
-		})
+		assessment, err := s.assessFile(ctx, chat, &task, file)
 		if err != nil {
 			unread = errors.Join(unread, fmt.Errorf("read what job %s conflicts on: %w", task.ID, err))
 			continue
@@ -109,28 +129,45 @@ func conflictPaths(assessment PromoteAssessment) []string {
 	return out
 }
 
-// assessOpen merges the files of an open result that among keeps with the
-// project as it is now. Without one, it merges nothing.
-func (s *MergeService) assessOpen(ctx context.Context, chat ChatResults, task *api.WorkerTask, among func(files []string) ([]string, error)) (PromoteAssessment, error) {
-	result, err := chat.openCheckpoint(task, s.taskRootRefs(ctx, task), "")
+// assessFile merges one file of an open result with the project as it is now.
+func (s *MergeService) assessFile(ctx context.Context, chat ChatResults, task *api.WorkerTask, file string) (PromoteAssessment, error) {
+	work, done, err := s.openWork(ctx, chat, task, func(files []string) ([]string, error) {
+		return slices.DeleteFunc(slices.Clone(files), func(at string) bool { return at != file }), nil
+	})
 	if err != nil {
 		return PromoteAssessment{}, err
 	}
+	defer done()
+	return s.assessPromoteOverlay(ctx, work, nil)
+}
+
+// openWork opens an open result with the files that among keeps, until done is called.
+func (s *MergeService) openWork(ctx context.Context, chat ChatResults, task *api.WorkerTask, among func(files []string) ([]string, error)) (work promoteWork, done func(), err error) {
+	if strings.TrimSpace(task.WorkspaceRoot) == "" {
+		return work, nil, fmt.Errorf("job %s has no workspace to read its result from", task.ID)
+	}
+	work = promoteWork{sessionID: chat.SessionID, overlayID: task.ID, chat: chat, task: task, roots: s.taskRootRefs(ctx, task)}
+	result, err := chat.openCheckpoint(task, work.roots, "")
+	if err != nil {
+		return work, nil, err
+	}
+	work.checkpointID, done = result.manifest.CheckpointID, func() {}
 	if !result.stored {
 		lease, err := LeaseExistingBranch(ctx, task, BranchLeaseOptions{})
 		if err != nil {
-			return PromoteAssessment{}, err
+			return work, nil, err
 		}
-		defer lease.Release()
+		done = lease.Release
 	}
 	files, err := s.openFiles(ctx, chat, task)
+	if err == nil {
+		work.paths, err = among(files)
+	}
 	if err != nil {
-		return PromoteAssessment{}, err
+		done()
+		return work, nil, err
 	}
-	if files, err = among(files); err != nil || len(files) == 0 {
-		return PromoteAssessment{}, err
-	}
-	return s.assessMerge(ctx, chat, task, files, result.manifest.CheckpointID)
+	return work, done, nil
 }
 
 // awaitingPromotion keeps the finished write results that wait to land. Shelved
@@ -164,6 +201,11 @@ type openedCheckpoint struct {
 	stored   bool
 }
 
+// checkpointOf names the checkpoint a job's result is stored in, or nothing.
+func (c ChatResults) checkpointOf(task *api.WorkerTask) string {
+	return session.TaskCheckpointID(task, c.CheckpointOf(task.ID))
+}
+
 // openCheckpoint verifies everything the checkpoint holds.
 func (c ChatResults) openCheckpoint(task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) (openedCheckpoint, error) {
 	judging := c.open != nil && c.open.judging
@@ -173,6 +215,11 @@ func (c ChatResults) openCheckpoint(task *api.WorkerTask, roots []projectroot.Ro
 		}
 	}
 	var opened openedCheckpoint
+	if checkpointID == "" {
+		if checkpointID = c.checkpointOf(task); checkpointID == "" {
+			return opened, nil
+		}
+	}
 	var err error
 	opened.store, opened.manifest, opened.promoter, opened.stored, err = session.NewTaskCheckpointPromoter(task, roots, checkpointID)
 	if err == nil && judging {

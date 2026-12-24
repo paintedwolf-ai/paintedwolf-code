@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -38,7 +39,7 @@ func TestResultReadersNeedEverySource(t *testing.T) {
 			return workerops.NewReader(workerrecords.New(db.InSnapshot(tx)), tasks.In(tx), nil, nil, nil)
 		},
 		Lineage:   services.Queue.Branches.LineageTx,
-		Roots:     func(context.Context, *api.WorkerTask) []projectroot.RootRef { return nil },
+		Roots:     func(context.Context, *sql.Tx, *api.WorkerTask) []projectroot.RootRef { return nil },
 		Promotion: promotionstate.New(),
 	}
 	if _, err := resultReaderBinder(store, whole); err != nil {
@@ -118,6 +119,14 @@ func TestTheApplicationAnswersForAFinishedWorker(t *testing.T) {
 	testutil.FailErr(t, "build tool context", err)
 	testutil.FailErr(t, "bind records", tctx.Host.BindRecords(ctx, &tctx))
 	readers := tctx.Host.RecordReaders
+	// A relation that needs a second connection to answer would never get one.
+	for range app.DB.Stats().Reader.MaxOpenConnections - 1 {
+		held, err := app.DB.BeginReadTx(ctx)
+		testutil.FailErr(t, "hold a connection", err)
+		t.Cleanup(func() { _ = held.Rollback() })
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
 	paths, gaps, err := readers.OverlayPaths(ctx, recordrelations.Request{})
 	testutil.FailErr(t, "read changed files", err)
 	if len(gaps) != 0 || len(paths) != 1 || paths[0].Path != "main.go" || paths[0].RootId != root.ID {
@@ -125,7 +134,7 @@ func TestTheApplicationAnswersForAFinishedWorker(t *testing.T) {
 	}
 	order, gaps, err := readers.PromotionOrder(ctx, recordrelations.Request{})
 	testutil.FailErr(t, "read landing order", err)
-	if len(gaps) != 0 || len(order) != 1 || order[0].OverlayId != paths[0].OverlayId {
+	if len(gaps) != 0 || len(order) != 1 || order[0].OverlayId != paths[0].OverlayId || order[0].Promotable != 1 {
 		t.Errorf("one result can land, and the order lists %+v, missing %+v", order, gaps)
 	}
 	spaces, _, err := readers.Workspaces(ctx, recordrelations.Request{})

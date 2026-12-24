@@ -2,6 +2,7 @@ package resultrelations_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/overlayplan"
@@ -31,6 +33,25 @@ func (h *host) round(t *testing.T, w *hired, base *hired, end func(*testing.T, *
 	h.start(t, w, base)
 	write(t, h.edit(t, w, "root-a", w.session+".go"), "package changed // "+w.task.ID+"\n")
 	end(t, w)
+}
+
+// write has the worker leave one file with body and end its round.
+func (h *host) write(t *testing.T, w *hired, file, body string) {
+	t.Helper()
+	h.start(t, w, nil)
+	write(t, h.edit(t, w, "root-a", file), body)
+	h.finish(t, w)
+}
+
+// editLine gives one line of a shared file a text nothing else holds.
+func (h *host) editLine(t *testing.T, path string, rng *rand.Rand) {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	testutil.FailErr(t, "read shared file", err)
+	lines := strings.SplitAfter(string(body), "\n")
+	h.edits++
+	lines[rng.IntN(len(lines)-1)] = fmt.Sprintf("edit %d\n", h.edits)
+	write(t, path, strings.Join(lines, ""))
 }
 
 // stored is the folder that holds a worker's last result, and no other.
@@ -113,6 +134,8 @@ func TestPromotableIsWhatThePromotionAccepts(t *testing.T) {
 		// settled reports a result with nothing left to land, which has no row.
 		settled    bool
 		promotable bool
+		// superseded reports a result that a later round carries.
+		superseded bool
 		reason     overlayplan.Reason
 	}{
 		"finished": {promotable: true, arrange: func(t *testing.T, h *host) (string, string) {
@@ -192,6 +215,48 @@ func TestPromotableIsWhatThePromotionAccepts(t *testing.T) {
 			unreadable(t, h, base)
 			return h.handle(t, child), ""
 		}},
+		"the project changed after its preview": {reason: overlayplan.NeedsPreview, arrange: func(t *testing.T, h *host) (string, string) {
+			w := h.hire(t, "one")
+			h.write(t, w, "main.go", "package main // one\n")
+			_, err := h.merge.PreviewForSession(t.Context(), coordinator, w.task.ID, "", nil)
+			testutil.FailErr(t, "preview", err)
+			write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
+			return h.handle(t, w), ""
+		}},
+		"a conflict nobody looked at": {reason: overlayplan.NeedsResolution, arrange: func(t *testing.T, h *host) (string, string) {
+			w := h.hire(t, "one")
+			h.write(t, w, "main.go", "package main // one\n")
+			write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
+			return h.handle(t, w), ""
+		}},
+		"a conflict its preview showed": {reason: overlayplan.NeedsResolution, arrange: func(t *testing.T, h *host) (string, string) {
+			w := h.hire(t, "one")
+			h.write(t, w, "main.go", "package main // one\n")
+			write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
+			_, err := h.merge.PreviewForSession(t.Context(), coordinator, w.task.ID, "", nil)
+			testutil.FailErr(t, "preview", err)
+			return h.handle(t, w), ""
+		}},
+		"another result undoes what it conflicts with": {reason: overlayplan.NeedsOthersFirst, arrange: func(t *testing.T, h *host) (string, string) {
+			w, undo := h.hire(t, "one"), h.hire(t, "undo")
+			h.write(t, w, "main.go", "package main // one\n")
+			write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
+			h.write(t, undo, "main.go", "package main\n")
+			return h.handle(t, w), h.handle(t, undo)
+		}},
+		"a merge that would not parse": {reason: overlayplan.NeedsValidSyntax, arrange: func(t *testing.T, h *host) (string, string) {
+			w := h.hire(t, "one")
+			h.write(t, w, "main.go", "package main\n\nfunc broken( {\n")
+			return h.handle(t, w), ""
+		}},
+		"earlier work that conflicts": {superseded: true, reason: overlayplan.NeedsResolution, arrange: func(t *testing.T, h *host) (string, string) {
+			w := h.hire(t, "one")
+			h.write(t, w, "main.go", "package main // one\n")
+			first := h.handle(t, w)
+			h.round(t, w, nil, h.finish)
+			write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
+			return first, h.handle(t, w)
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHost(t)
@@ -212,7 +277,9 @@ func TestPromotableIsWhatThePromotionAccepts(t *testing.T) {
 			if blockedBy != "" {
 				want = `["` + blockedBy + `"]`
 			}
-			if ok && ((row.Promotable == 1) != tc.promotable || text(row.Reason) != string(tc.reason) || (row.Position != nil) != (tc.reason == "") || text(row.BlockedBy) != want) {
+			// What a landing needs first takes no place away.
+			placed := tc.reason == "" || strings.HasPrefix(string(tc.reason), "needs_") && !tc.superseded
+			if ok && ((row.Promotable == 1) != tc.promotable || text(row.Reason) != string(tc.reason) || (row.Position != nil) != placed || text(row.BlockedBy) != want) {
 				t.Fatalf("%s reads promotable=%d position=%v reason=%q blocked_by=%s, want %v, %q, %s",
 					handle, row.Promotable, row.Position, text(row.Reason), text(row.BlockedBy), tc.promotable, tc.reason, want)
 			}
@@ -342,13 +409,25 @@ func TestAWorkerNamesOnlyItsOwnLineage(t *testing.T) {
 	}
 }
 
-// Over random rounds, stacks, rejections, shelvings and landings, a result
-// lands exactly when it reads as promotable, and with exactly the results its
-// row puts first, or earlier rounds of those.
+// Over random rounds, stacks, rejections, shelvings, landings, previews, shared
+// files and changes to the project, a result lands exactly when it reads as
+// promotable, and with exactly the results its row puts first, or earlier
+// rounds of those.
 func TestTheOrderSaysWhatEveryLandingDoes(t *testing.T) {
 	for seed := range uint64(6) {
 		t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
 			h, rng := newHost(t), rand.New(rand.NewPCG(seed, 25))
+			shared := filepath.Join(h.roots["root-a"], "shared.txt")
+			write(t, shared, "a\nb\nc\nd\ne\nf\ng\nh\n")
+			// begin has a worker change a file of its own, and now and then the shared one.
+			begin := func(w, base *hired) {
+				t.Helper()
+				h.start(t, w, base)
+				write(t, h.edit(t, w, "root-a", w.session+".go"), "package changed // "+w.task.ID+"\n")
+				if rng.IntN(2) == 0 {
+					h.editLine(t, h.edit(t, w, "root-a", "shared.txt"), rng)
+				}
+			}
 			var workers []*hired
 			running := map[*hired]bool{}
 			free := func() (out []*hired) {
@@ -359,8 +438,8 @@ func TestTheOrderSaysWhatEveryLandingDoes(t *testing.T) {
 				}
 				return out
 			}
-			for step := range 30 {
-				switch roll := rng.IntN(10); {
+			for step := range 40 {
+				switch roll := rng.IntN(13); {
 				case len(workers) < 2 || roll == 0 && len(workers) < 5:
 					var base *hired
 					if idle := free(); len(idle) > 0 && rng.IntN(3) > 0 {
@@ -370,13 +449,13 @@ func TestTheOrderSaysWhatEveryLandingDoes(t *testing.T) {
 						}
 					}
 					w := h.hire(t, fmt.Sprintf("w%d", len(workers)))
-					h.round(t, w, base, h.finish)
+					begin(w, base)
+					h.finish(t, w)
 					workers = append(workers, w)
 				case roll < 4:
 					if idle := free(); len(idle) > 0 {
 						w := idle[rng.IntN(len(idle))]
-						h.start(t, w, nil)
-						write(t, h.edit(t, w, "root-a", w.session+".go"), "package changed // "+w.task.ID+"\n")
+						begin(w, nil)
 						running[w] = true
 					}
 				case roll < 6:
@@ -401,6 +480,13 @@ func TestTheOrderSaysWhatEveryLandingDoes(t *testing.T) {
 							break
 						}
 					}
+				case roll < 10:
+					if idle := free(); len(idle) > 0 {
+						// The merge service refuses what cannot be previewed.
+						_, _ = h.merge.PreviewForSession(t.Context(), coordinator, idle[rng.IntN(len(idle))].task.ID, "", nil)
+					}
+				case roll == 10:
+					h.editLine(t, shared, rng)
 				default:
 					h.landOne(t, rng)
 				}
@@ -545,11 +631,11 @@ func TestARelationReadsOnlyWhatIsAsked(t *testing.T) {
 	// An unread result is not read for a statement about another.
 	unread := h.source
 	failing := base.task.ID
-	unread.Roots = func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
+	unread.Roots = func(ctx context.Context, tx *sql.Tx, task *api.WorkerTask) []projectroot.RootRef {
 		if task.ID == failing {
 			t.Fatalf("a statement about %s read %s", child.task.ID, failing)
 		}
-		return h.source.Roots(ctx, task)
+		return h.source.Roots(ctx, tx, task)
 	}
 	var readersOfOne recordrelations.Readers
 	resultrelations.Bind(&readersOfOne, unread, recordrelations.Topology{SessionID: coordinator})

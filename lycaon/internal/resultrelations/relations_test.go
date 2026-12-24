@@ -60,6 +60,7 @@ type host struct {
 	// worker is the worker each job belongs to.
 	worker map[string]string
 	rounds int
+	edits  int
 }
 
 // hired is a worker with the latest job it ran.
@@ -117,9 +118,7 @@ func newHost(t *testing.T) *host {
 	roster := workerroster.Source{Reader: workerops.Reader{Records: h.records, Jobs: h.services.Tasks, Decisions: h.decisions}}
 	promotion.SetPlanSources(promotionstate.PlanSources{
 		Results: roster.Results, Roots: roots, Lineage: branches.Lineage,
-		Stored: func(ctx context.Context, task *api.WorkerTask) ([]overlayplan.Path, bool, error) {
-			return session.StoredPaths(ctx, task, roots(ctx, task))
-		},
+		Stored: session.StoredPaths,
 	})
 	promotion.SetJudge(h.merge.Judge)
 	h.source = resultrelations.Sources{
@@ -135,7 +134,9 @@ func newHost(t *testing.T) *host {
 			return workerops.NewReader(workerrecords.New(db.InSnapshot(tx)), h.services.Tasks.In(tx), nil, nil, nil)
 		},
 		Lineage: branches.LineageTx,
-		Roots:   roots, Promotion: promotion,
+		Roots: func(ctx context.Context, _ *sql.Tx, task *api.WorkerTask) []projectroot.RootRef {
+			return roots(ctx, task)
+		}, Promotion: promotion,
 	}
 	return h
 }
@@ -410,7 +411,7 @@ func TestWhatCannotBeReachedIsNotKnown(t *testing.T) {
 		"its folder is there":        {at(t.TempDir()), resultrelations.StateLive},
 	} {
 		src := h.source
-		src.Roots = func(context.Context, *api.WorkerTask) []projectroot.RootRef { return tc.roots }
+		src.Roots = func(context.Context, *sql.Tx, *api.WorkerTask) []projectroot.RootRef { return tc.roots }
 		var readers recordrelations.Readers
 		resultrelations.Bind(&readers, src, recordrelations.Topology{SessionID: coordinator})
 		all, gaps := listed(t, readers.Workspaces)
@@ -547,7 +548,7 @@ type adrift struct{ resultrelations.Promotion }
 
 func (a adrift) PlanSources() promotionstate.PlanSources {
 	from := a.Promotion.PlanSources()
-	from.Stored = func(context.Context, *api.WorkerTask) ([]overlayplan.Path, bool, error) {
+	from.Stored = func(context.Context, *api.WorkerTask, []projectroot.RootRef, string) ([]overlayplan.Path, bool, error) {
 		return []overlayplan.Path{{RootID: "root-a", Rel: "main.go"}, {Rel: "lost.go"}}, true, nil
 	}
 	return from
@@ -564,6 +565,54 @@ func TestAnOverlapNamesItsRoot(t *testing.T) {
 	shared, gaps := listed(t, h.readers(coordinator).OverlayOverlaps)
 	if len(shared) != 1 || shared[0].RootId != "root-a" || len(gaps) != 2 {
 		t.Fatalf("results that share a file under no root read %+v, missing %+v", shared, gaps)
+	}
+}
+
+// Every fact of an answer comes from its statement's snapshot: with no other
+// connection left, results that carry, share and conflict still read the same.
+func TestAnAnswerReadsOnlyItsSnapshot(t *testing.T) {
+	h := newHost(t)
+	base, child, rival := h.hire(t, "base"), h.hire(t, "child"), h.hire(t, "rival")
+	h.round(t, base, nil, h.finish)
+	h.round(t, base, nil, h.finish)
+	h.start(t, child, base)
+	h.start(t, rival, nil)
+	for _, w := range []*hired{child, rival} {
+		write(t, h.edit(t, w, "root-a", "main.go"), "package main // "+w.session+"\n")
+		h.finish(t, w)
+		_, err := h.merge.PreviewForSession(t.Context(), coordinator, w.task.ID, "", nil)
+		testutil.FailErr(t, "preview", err)
+	}
+	write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
+	read := func() []any {
+		t.Helper()
+		var all []any
+		for _, session := range []string{coordinator, child.session} {
+			from := h.readers(session)
+			paths, pathGaps := listed(t, from.OverlayPaths)
+			overlaps, overlapGaps := listed(t, from.OverlayOverlaps)
+			order, orderGaps := listed(t, from.PromotionOrder)
+			conflicts, conflictGaps := listed(t, from.OverlayConflicts)
+			spaces, spaceGaps := listed(t, from.Workspaces)
+			origins, originGaps := listed(t, from.WorkspaceOrigins)
+			included, includedGaps := listed(t, from.IncludedResults)
+			all = append(all, paths, pathGaps, overlaps, overlapGaps, order, orderGaps, conflicts, conflictGaps,
+				spaces, spaceGaps, origins, originGaps, included, includedGaps)
+		}
+		return all
+	}
+	want := read()
+	for range h.db.Stats().Reader.MaxOpenConnections - 1 {
+		held, err := h.db.BeginReadTx(t.Context())
+		testutil.FailErr(t, "hold a connection", err)
+		t.Cleanup(func() { _ = held.Rollback() })
+	}
+	session.SetRoundCheckpoints(func(jobID string) (string, bool) {
+		t.Errorf("an answer looked up job %s outside its snapshot", jobID)
+		return "", false
+	})
+	if got := read(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("with one connection the relations read %+v, want %+v", got, want)
 	}
 }
 

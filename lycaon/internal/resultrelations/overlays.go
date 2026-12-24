@@ -35,7 +35,7 @@ func (r reader) overlayPaths(ctx context.Context, req recordrelations.Request) (
 		if err != nil {
 			return nil, nil, err
 		}
-		changes, complete := r.changes(ctx, task)
+		changes, complete := r.changes(ctx, task, res.CheckpointID)
 		if !complete {
 			gaps = append(gaps, unlisted(res.ResultID, 1))
 		}
@@ -53,9 +53,9 @@ func (r reader) overlayPaths(ctx context.Context, req recordrelations.Request) (
 // worker's change report names paths without saying how they changed, or
 // whether it names them all. A path that fits no root is left out and the list
 // is not complete.
-func (r reader) changes(ctx context.Context, task *api.WorkerTask) (changes []session.ResultChange, complete bool) {
-	roots := r.src.Roots(ctx, task)
-	changes, ok, readErr := session.ResultChanges(ctx, task, roots)
+func (r reader) changes(ctx context.Context, task *api.WorkerTask, round string) (changes []session.ResultChange, complete bool) {
+	roots := r.roots(ctx, task)
+	changes, ok, readErr := session.ResultChanges(ctx, task, roots, round)
 	if readErr == nil && ok {
 		placed := slices.DeleteFunc(slices.Clone(changes), func(c session.ResultChange) bool { return c.RootID == "" })
 		return placed, len(placed) == len(changes)
@@ -86,6 +86,7 @@ func rooted(roots []projectroot.RootRef, reported []string) (paths []overlayplan
 type planned struct {
 	overlayplan.Plan
 	sight
+	lineage *resultlineage.Lineage
 }
 
 // gaps marks what the plan decided from results without a full list of files.
@@ -124,6 +125,7 @@ func (r reader) plan(ctx context.Context, files promotionstate.JudgedFiles) (pla
 	}
 	from := r.src.Promotion.PlanSources()
 	from.Lineage = func(context.Context, string, string) (*resultlineage.Lineage, error) { return c.lineage, nil }
+	from.Roots = r.roots
 	from.Results = func(ctx context.Context, sessionID string) (map[string]overlayplan.Result, error) {
 		return workerroster.Results(ctx, r.src.Workers(r.tx), sessionID)
 	}
@@ -134,7 +136,7 @@ func (r reader) plan(ctx context.Context, files promotionstate.JudgedFiles) (pla
 	if unread != nil {
 		slog.WarnContext(ctx, "plan from reported paths", "session_id", c.coordinator, "error", unread)
 	}
-	return planned{Plan: plan, sight: seen}, nil
+	return planned{Plan: plan, sight: seen, lineage: c.lineage}, nil
 }
 
 func (r reader) overlayOverlaps(ctx context.Context, _ recordrelations.Request) (out []recordrelations.OverlayOverlapsRow, gaps []recordrelations.Incomplete, err error) {
@@ -154,7 +156,7 @@ func (r reader) overlayOverlaps(ctx context.Context, _ recordrelations.Request) 
 }
 
 func (r reader) promotionOrder(ctx context.Context, req recordrelations.Request) (out []recordrelations.PromotionOrderRow, gaps []recordrelations.Incomplete, err error) {
-	plan, err := r.plan(ctx, promotionstate.SharedFiles)
+	plan, err := r.plan(ctx, promotionstate.Landings)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -165,7 +167,7 @@ func (r reader) promotionOrder(ctx context.Context, req recordrelations.Request)
 		}
 		row := recordrelations.PromotionOrderRow{
 			OverlayId: e.Handle, TaskId: stringPtr(e.JobID), OrderKind: stringPtr(string(e.Order)),
-			Promotable: flag(e.Promotable), Reason: stringPtr(string(e.Reason)),
+			Promotable: flag(e.Promotable), Reason: stringPtr(string(e.Waits())),
 		}
 		if e.Position > 0 {
 			position := int64(e.Position)
@@ -194,7 +196,7 @@ func (r reader) overlayConflicts(ctx context.Context, req recordrelations.Reques
 		if !plan.owns(e.Handle) || !asked.wants(e.Handle) {
 			continue
 		}
-		rows, complete, err := r.conflicts(ctx, e)
+		rows, complete, err := r.conflicts(ctx, e, plan.lineage.CheckpointOf(e.JobID))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -216,18 +218,18 @@ func (r reader) judged(ctx context.Context, e overlayplan.Entry) bool {
 
 // conflicts is how each path a result changes merges now. A path that was
 // judged has a row even when the result's list lacks it.
-func (r reader) conflicts(ctx context.Context, e overlayplan.Entry) (out []recordrelations.OverlayConflictsRow, complete bool, err error) {
+func (r reader) conflicts(ctx context.Context, e overlayplan.Entry, round string) (out []recordrelations.OverlayConflictsRow, complete bool, err error) {
 	task, err := r.task(ctx, e.JobID)
 	if err != nil {
 		return nil, false, err
 	}
-	changes, complete := r.changes(ctx, task)
+	changes, complete := r.changes(ctx, task, round)
 	type path struct{ root, rel string }
 	status := map[path]string{}
 	for _, c := range changes {
 		status[path{c.RootID, c.Rel}] = StatusUnknown
 	}
-	roots := r.src.Roots(ctx, task)
+	roots := r.roots(ctx, task)
 	clean, cleanPlaced := rooted(roots, e.CleanPaths)
 	conflicting, conflictsPlaced := rooted(roots, e.ConflictPaths)
 	complete = complete && cleanPlaced && conflictsPlaced && r.judged(ctx, e)

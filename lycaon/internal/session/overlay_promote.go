@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -26,26 +27,28 @@ func CheckpointStoreDirForTask(task *api.WorkerTask) string {
 	if task == nil {
 		return ""
 	}
-	dir, _, _ := taskBranchCheckpoint(task)
+	dir, _, _ := branchCheckpoint(task)
 	return dir
 }
 
-// taskBranchCheckpoint names the checkpoint a task's mounted branch published. A sealed overlay is
-// newer: a view rebuilt as a materialized tree after that checkpoint captures its result there. A
-// worker's rounds share one lane, whose record holds only its latest checkpoint, so a round's job
-// names the checkpoint its round published.
-func taskBranchCheckpoint(task *api.WorkerTask) (storeDir, checkpointID string, ok bool) {
+// branchCheckpoint names the checkpoint a task's mounted branch last published. A sealed overlay is
+// newer: a view rebuilt as a materialized tree after that checkpoint captures its result there.
+func branchCheckpoint(task *api.WorkerTask) (storeDir, checkpointID string, ok bool) {
 	if strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
 		return "", "", false
 	}
-	storeDir, checkpointID, ok = workspace.BranchCheckpoint(task.WorkspaceRoot)
+	return workspace.BranchCheckpoint(task.WorkspaceRoot)
+}
+
+// TaskCheckpointID names the checkpoint a task's result is stored in, or nothing for a result that
+// is not in one. A worker's rounds share one lane, whose record holds only its latest checkpoint, so
+// round is the one the task's own round published, or empty.
+func TaskCheckpointID(task *api.WorkerTask, round string) string {
+	_, checkpointID, ok := branchCheckpoint(task)
 	if !ok {
-		return storeDir, checkpointID, ok
+		return ""
 	}
-	if round, found := roundCheckpoint(task.ID); found {
-		checkpointID = round
-	}
-	return storeDir, checkpointID, ok
+	return cmp.Or(round, checkpointID)
 }
 
 var (
@@ -83,7 +86,8 @@ func OpenTaskCheckpointStore(task *api.WorkerTask, checkpointID string) (*checkp
 	}
 	// The store is shared across workers, so only the branch's own record can name its checkpoint.
 	if checkpointID == "" {
-		_, checkpointID, _ = taskBranchCheckpoint(task)
+		round, _ := roundCheckpoint(task.ID)
+		checkpointID = TaskCheckpointID(task, round)
 	}
 	manifest, err := store.LoadManifest(checkpointID)
 	if err != nil {

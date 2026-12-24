@@ -28,6 +28,19 @@ const (
 	ReasonNotAdmitted    Reason = "changes_not_admitted"
 )
 
+// A landing without further input is refused until this has happened. The result
+// keeps its place in the order.
+const (
+	// NeedsPreview means the project or the result changed since its preview.
+	NeedsPreview Reason = "needs_preview"
+	// NeedsResolution means a file conflicts and somebody has to choose.
+	NeedsResolution Reason = "needs_resolution"
+	// NeedsOthersFirst means its conflicts are gone once other results landed.
+	NeedsOthersFirst Reason = "needs_others_first"
+	// NeedsValidSyntax means the merged files would not parse.
+	NeedsValidSyntax Reason = "needs_valid_syntax"
+)
+
 // The host would land a result with one of these, and the plan does not suggest it.
 const (
 	ReasonSuperseded    Reason = "superseded"
