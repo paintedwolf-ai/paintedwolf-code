@@ -60,7 +60,7 @@ func endpointAskSubject(cmd confine.EgressCommand, ep egressproxy.Endpoint) egre
 			Who:     egressActor(cmd),
 			IfWrong: "It could upload data to or fetch code from this host.",
 			// Reusable grants cover the registrable domain shown here.
-			AllowLine: hostscope.AllowLine(host),
+			AllowLine: hostscope.AllowLine(ep.Host),
 		},
 	}
 	if tunnelled, verb := egressTunnelTransport(ep.Transport); tunnelled {

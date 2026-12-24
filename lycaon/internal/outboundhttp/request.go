@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"time"
 )
 
 // ResolveMapping sends hops for Host:Port to another destination while the
@@ -21,6 +22,8 @@ type ResolveMapping struct {
 type preparedRequest struct {
 	Request
 	Target *url.URL
+	// TimeAllowed is what Request.Timeout grants to all hops together.
+	TimeAllowed time.Duration
 }
 
 func prepareRequest(in Request, method string) (preparedRequest, error) {
@@ -40,7 +43,7 @@ func prepareRequest(in Request, method string) (preparedRequest, error) {
 	if err != nil {
 		return preparedRequest{}, err
 	}
-	timeout, err := in.Timeout.Duration()
+	allowed, err := in.Timeout.Duration()
 	if err != nil {
 		return preparedRequest{}, err
 	}
@@ -66,7 +69,6 @@ func prepareRequest(in Request, method string) (preparedRequest, error) {
 		redirectLimit = MaxRedirectLimit
 	}
 	in.Method = method
-	in.Timeout = timeout
 	in.MaxBodyBytes = limit
 	in.Redirects = redirectMode
 	in.RedirectLimit = redirectLimit
@@ -74,5 +76,5 @@ func prepareRequest(in Request, method string) (preparedRequest, error) {
 	in.OriginHeaders = append([]Header(nil), in.OriginHeaders...)
 	in.HopHeaders = append([]Header(nil), in.HopHeaders...)
 	in.Resolve = append([]ResolveMapping(nil), in.Resolve...)
-	return preparedRequest{Request: in, Target: current}, nil
+	return preparedRequest{Request: in, Target: current, TimeAllowed: allowed}, nil
 }

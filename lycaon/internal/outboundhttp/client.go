@@ -264,7 +264,7 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 		return Response{}, err
 	}
 	current := prepared.Target
-	timeout := prepared.Timeout
+	timeout := prepared.TimeAllowed
 	body := prepared.Body
 	originHeaders := prepared.OriginHeaders
 	hostHeader := in.HostHeader
