@@ -175,7 +175,7 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 
 // FailJob atomically fails the active claim. A non-empty keptCheckpoint is
 // the checkpoint the round's branch published; its changes stay pending.
-func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg string, failure *api.WorkerFailure, keptCheckpoint, criteriaOutcomesJSON string) (bool, error) {
+func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg string, failure *api.WorkerFailure, recovered *api.WorkerChangeReport, keptCheckpoint, criteriaOutcomesJSON string) (bool, error) {
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
@@ -201,6 +201,7 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 		if err != nil {
 			return false, err
 		}
+		partial.ChangeReport = recovered
 		resultJSON, err = db.MarshalJSON(partial)
 		if err != nil {
 			return false, err

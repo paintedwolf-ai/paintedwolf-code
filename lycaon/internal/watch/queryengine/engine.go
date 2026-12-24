@@ -812,8 +812,9 @@ func (e *Engine) pickPendingAgentsLocked(now time.Time) []string {
 	}
 	perProject := map[string]int{}
 	var picked []string
+	first := e.rrAgent
 	for i := 0; i < n; i++ {
-		idx := (e.rrAgent + i) % n
+		idx := (first + i) % n
 		id := e.orderAgent[idx]
 		sub := e.subsByID[id]
 		if sub == nil || !sub.runnable() || sub.RetryAt.After(now) {
