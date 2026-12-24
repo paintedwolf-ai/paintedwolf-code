@@ -26,6 +26,19 @@ type ConfinedTempFS struct {
 	root       *os.Root
 	readOnly   bool
 	checkFresh func() error
+
+	// Files learns what the program reads and changes in the directory.
+	Files TempFileObserver
+}
+
+// TempFileObserver learns what a program does to the files of a temporary
+// directory. Names are relative to it.
+type TempFileObserver interface {
+	// Opened reports a file that the program may read or, with written, change.
+	// With emptied, nothing of its earlier content is left.
+	Opened(name string, read, written, emptied bool)
+	Moved(from, to string, folder bool)
+	Removed(name string, folder bool)
 }
 
 // NewConfinedTempFS opens dir as an OS-confined root for temporary storage.
@@ -144,6 +157,10 @@ func (f *ConfinedTempFS) OpenFile(p string, flag experimentalsys.Oflag, perm fs.
 			}
 		}
 	}
+	if f.Files != nil {
+		written := osFlag&(os.O_WRONLY|os.O_RDWR) != 0
+		f.Files.Opened(rel, osFlag&os.O_WRONLY == 0, written, wantTrunc)
+	}
 	return &confinedTempFile{fs: f, f: of, rel: rel, readOnly: f.readOnly}, 0
 }
 
@@ -195,6 +212,14 @@ func (f *ConfinedTempFS) Mkdir(p string, perm fs.FileMode) experimentalsys.Errno
 }
 
 func (f *ConfinedTempFS) Rmdir(p string) experimentalsys.Errno {
+	return f.remove(p, true)
+}
+
+func (f *ConfinedTempFS) Unlink(p string) experimentalsys.Errno {
+	return f.remove(p, false)
+}
+
+func (f *ConfinedTempFS) remove(p string, folder bool) experimentalsys.Errno {
 	if errno := f.checkReady(); errno != 0 {
 		return errno
 	}
@@ -205,11 +230,13 @@ func (f *ConfinedTempFS) Rmdir(p string) experimentalsys.Errno {
 	if errno != 0 {
 		return errno
 	}
-	return osErrToSysErrno(f.root.Remove(filepath.FromSlash(rel)))
-}
-
-func (f *ConfinedTempFS) Unlink(p string) experimentalsys.Errno {
-	return f.Rmdir(p)
+	if err := f.root.Remove(filepath.FromSlash(rel)); err != nil {
+		return osErrToSysErrno(err)
+	}
+	if f.Files != nil {
+		f.Files.Removed(rel, folder)
+	}
+	return 0
 }
 
 func (f *ConfinedTempFS) Rename(from, to string) experimentalsys.Errno {
@@ -227,7 +254,17 @@ func (f *ConfinedTempFS) Rename(from, to string) experimentalsys.Errno {
 	if e2 != 0 {
 		return e2
 	}
-	return osErrToSysErrno(f.root.Rename(filepath.FromSlash(src), filepath.FromSlash(dst)))
+	info, err := f.root.Lstat(filepath.FromSlash(src))
+	if err != nil {
+		return osErrToSysErrno(err)
+	}
+	if err := f.root.Rename(filepath.FromSlash(src), filepath.FromSlash(dst)); err != nil {
+		return osErrToSysErrno(err)
+	}
+	if f.Files != nil {
+		f.Files.Moved(src, dst, info.IsDir())
+	}
+	return 0
 }
 
 func (f *ConfinedTempFS) Readlink(p string) (string, experimentalsys.Errno) {

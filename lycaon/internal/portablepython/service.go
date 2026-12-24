@@ -687,6 +687,12 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		tempHostFS = ctfs
 		tempGuestPath = req.TempLayout.SharedTempDir
 		defer cleanupSharedTemp()
+		origins, err := followTempFiles(ctx, filepath.FromSlash(req.TempLayout.SharedTempDir))
+		if err != nil {
+			return nil, fmt.Errorf("follow the files in the shared temp directory: %w", err)
+		}
+		ctfs.Files = origins
+		defer origins.end()
 	}
 
 	var stdoutBuf, stderrBuf bytes.Buffer

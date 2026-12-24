@@ -23,6 +23,7 @@ type programCustodyReader interface {
 
 type ProgramProvenance interface {
 	BeginProgramPublication(ctx context.Context, sessionID, programID string) error
+	CommitProgramHTTPProvenance(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) (string, error)
 	StageProgramPublication(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) error
 	CommitProgramPublication(ctx context.Context, sessionID, programID string) error
 	MarkProgramPublicationMaterialized(ctx context.Context, sessionID, programID string) error
@@ -47,8 +48,8 @@ type opProvenanceTracker struct {
 	mu        sync.Mutex
 	exchanges []evidence.ExchangeProvenance
 	readPaths []string
-	// networkURLs are destinations an external process of the op reached;
-	// what it read from them may be in any stream it wrote.
+	// networkURLs are destinations a program the op ran has reached;
+	// what it read from them may be in anything it wrote.
 	networkURLs []string
 }
 
@@ -73,12 +74,18 @@ func (t *opProvenanceTracker) addExchange(ex evidence.ExchangeProvenance) {
 	if t == nil {
 		return
 	}
+	if ex.AnyOutput {
+		if ex.External {
+			t.addNetworkRead(ex.ObservedURLs)
+		}
+		return
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.exchanges = append(t.exchanges, ex)
 }
 
-// addNetworkRead records destinations an external process of the op reached.
+// addNetworkRead records destinations a program the op ran has reached.
 func (t *opProvenanceTracker) addNetworkRead(urls []string) {
 	if t == nil || len(urls) == 0 {
 		return
@@ -86,6 +93,16 @@ func (t *opProvenanceTracker) addNetworkRead(urls []string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.networkURLs = appendUniqueProvenanceStrings(t.networkURLs, urls...)
+}
+
+// contentOrigins is where the content came from that the operation has read from
+// files, or received itself. It may be in anything that the operation writes.
+func (t *opProvenanceTracker) contentOrigins(lookup func(paths []string) ([]string, error)) ([]string, error) {
+	t.mu.Lock()
+	readPaths, networkURLs := slices.Clone(t.readPaths), slices.Clone(t.networkURLs)
+	t.mu.Unlock()
+	urls, err := lookup(readPaths)
+	return appendUniqueProvenanceStrings(urls, networkURLs...), err
 }
 
 func (t *opProvenanceTracker) addReadPath(path string) {
@@ -201,6 +218,15 @@ func (r *programRun) beginOpTracker() *opProvenanceTracker {
 	return t
 }
 
+// observeSources lets an operation report what it reads, receives and changes.
+func (r *programRun) observeSources(ctx context.Context, tracker *opProvenanceTracker) context.Context {
+	changes := r.fileChangeObserver(ctx, tracker)
+	ctx = withOpTracker(ctx, tracker)
+	ctx = evidence.WithExchangeProvenanceObserver(ctx, tracker.addExchange)
+	ctx = evidence.WithContentReadObserver(ctx, func(path string) { tracker.addReadPath(r.normalizeProvenancePath("", path)) })
+	return evidence.WithFileChangeObserver(ctx, changes)
+}
+
 func (r *programRun) wrapProducerStreams(ctx context.Context, tracker *opProvenanceTracker, outClass, errClass outputStreamClass, streams commandprogram.Streams) (commandprogram.Streams, func()) {
 	var outCounter, errCounter *countingStreamWriter
 	streams.Output, outCounter = countProducerStream(streams.Output)
@@ -225,8 +251,6 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 
 	tracker.mu.Lock()
 	exchanges := append([]evidence.ExchangeProvenance(nil), tracker.exchanges...)
-	readPaths := append([]string(nil), tracker.readPaths...)
-	networkURLs := append([]string(nil), tracker.networkURLs...)
 	tracker.mu.Unlock()
 
 	var opExternalURLs []string
@@ -260,18 +284,12 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 		}
 	}
 
-	// Content read from custody files or by an external process from the
-	// network reaches whichever streams the op wrote.
-	var streamURLs []string
-	if len(readPaths) > 0 {
-		urls, err := r.lookupCustodyURLs(ctx, readPaths)
-		if err != nil {
-			r.recordCustodyError(err)
-			return
-		}
-		streamURLs = urls
+	// What the op read or received itself reaches whichever streams it wrote.
+	streamURLs, err := tracker.contentOrigins(func(paths []string) ([]string, error) { return r.lookupCustodyURLs(ctx, paths) })
+	if err != nil {
+		r.recordCustodyError(err)
+		return
 	}
-	streamURLs = appendUniqueProvenanceStrings(streamURLs, networkURLs...)
 	if len(streamURLs) > 0 {
 		if outWrote {
 			r.routeExternalStream(outClass, streamURLs)

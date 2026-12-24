@@ -12,6 +12,9 @@ type FileChange struct {
 	Path string
 	// From are the files and folders that gave Path its content.
 	From []string
+	// Program says that a program gave Path its content, which may be of all
+	// that the operation has read and received so far.
+	Program bool
 	// Folder says that Path is a folder, and that the change holds for everything
 	// in it that has none of its own.
 	Folder bool

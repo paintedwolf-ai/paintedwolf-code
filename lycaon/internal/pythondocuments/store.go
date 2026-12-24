@@ -142,6 +142,7 @@ type RootSpec struct {
 // including unsaved editor bytes when present.
 type DocumentSnapshot struct {
 	Target     pythonruntime.CanonicalTarget
+	HostPath   string // where the content is on the host, when it is a file there
 	Revision   DocumentRevision
 	Bytes      []byte
 	Mode       fs.FileMode

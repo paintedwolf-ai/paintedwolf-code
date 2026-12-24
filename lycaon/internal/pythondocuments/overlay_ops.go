@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -133,6 +134,9 @@ func (a *OverlayAdapter) openWorkspaceLocked(ctx context.Context, parentOpID str
 	}
 
 	if hostExists {
+		if !snap.IsDir && req.Flags&pythonruntime.OpenTruncate == 0 {
+			evidence.ReportContentRead(ctx, snap.HostPath)
+		}
 		return a.openHostSnapshotLocked(parentOpID, k, snap, req, isWrite)
 	}
 	return a.createOverlayFileLocked(ctx, parentOpID, k, target, req)

@@ -52,6 +52,14 @@ func (o *fileOrigins) of(file string, stored evidence.RecordedOrigins) []string 
 	return o.entries.of(file, stored)
 }
 
+func (o *fileOrigins) ofAll(files []string, stored evidence.RecordedOrigins) []string {
+	var urls []string
+	for _, file := range files {
+		urls = appendUniqueProvenanceStrings(urls, o.of(file, stored)...)
+	}
+	return urls
+}
+
 func (e originEntries) of(file string, stored evidence.RecordedOrigins) []string {
 	entry, changed := e.nearest(file)
 	if changed && !entry.joined {

@@ -46,6 +46,8 @@ type portablePythonRunner struct {
 	boundary *sandbox.Boundary
 	http     pythonhttp.HTTPAuthority
 	secrets  *toolexecution.Secrets
+	// programs records where the files came from that a direct call writes.
+	programs *command.ProgramRuntime
 }
 
 func (p *portablePythonRunner) SetService(svc *portablepython.Service) {
@@ -160,8 +162,9 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		return "", err
 	}
 	req.Env = env
-	resp, err := executePortablePython(ctx, svc, tc, req)
-	if err != nil {
+	tracked, finishSources := p.programs.TrackSources(ctx, "python", tc)
+	resp, err := executePortablePython(tracked, svc, tc, req)
+	if err := errors.Join(err, finishSources()); err != nil {
 		return "", err
 	}
 	recordDirectPythonPlaces(tc.Effects.Out, resp)
@@ -570,6 +573,7 @@ func registerCommandToolsWithPython(
 			return hostUtilities.Builtins(tc, nested, bound)
 		},
 	}
+	pyHandler.programs = programs
 	*commandTool = &command.CommandTool{Runner: runner, Boundary: boundary, FailureTracker: ft, Programs: programs}
 	*verifyTool = &native.VerifyTool{Programs: programs, Inputs: native.ExecutionRevisions{Boundary: boundary}}
 	*commandOutputTool = &command.CommandOutputTool{}

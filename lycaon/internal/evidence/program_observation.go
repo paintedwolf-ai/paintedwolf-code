@@ -1,6 +1,7 @@
 package evidence
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strconv"
@@ -25,6 +26,9 @@ type ExchangeProvenance struct {
 	JoinedFiles  []string
 	// WrittenTrees are directories whose whole contents the read placed.
 	WrittenTrees []string
+	// AnyOutput says that the receiver was a program, which may have put what
+	// it received in anything the operation wrote.
+	AnyOutput bool
 	// Page is the remote HTML document the read wrote to its stdout.
 	Page *DeliveredPage
 }
@@ -58,7 +62,7 @@ func WithExchangeProvenanceObserver(ctx context.Context, fn func(ExchangeProvena
 type contentReadObserverKey struct{}
 
 // WithContentReadObserver attaches a callback to ctx that receives the absolute
-// path of stored content that an owner reads for its streams.
+// path of stored content that an owner reads for what it writes.
 func WithContentReadObserver(ctx context.Context, fn func(path string)) context.Context {
 	return context.WithValue(ctx, contentReadObserverKey{}, fn)
 }
@@ -181,6 +185,7 @@ type ProgramProvenanceTarget struct {
 // observed during a command program run.
 type ProgramHTTPProvenance struct {
 	ProgramID        string
+	Tool             string `json:",omitempty"` // the tool that ran, when it is not command
 	UntrustedContent bool
 	ObservedURLs     []string // where the content in the output came from
 	Origins          []FileOrigin
@@ -201,7 +206,7 @@ type FileOrigin struct {
 func BuildProgramProvenanceRecords(roots CitationRoots, prov ProgramHTTPProvenance) []Record {
 	var recs []Record
 	if prov.UntrustedContent || len(prov.ObservedURLs) > 0 {
-		rec := programHTTPRecord(prov.ProgramID, prov.ObservedURLs)
+		rec := programHTTPRecord(prov, prov.ObservedURLs)
 		rec.UntrustedContent = prov.UntrustedContent
 		recs = append(recs, rec)
 	}
@@ -212,9 +217,9 @@ func BuildProgramProvenanceRecords(roots CitationRoots, prov ProgramHTTPProvenan
 		key := strconv.FormatBool(origin.Folder) + "\n" + id.RootID + "\n" + strings.Join(origin.URLs, "\n")
 		at, ok := shared[key]
 		if !ok {
-			rec := programLocalRecord(prov.ProgramID)
+			rec := programLocalRecord(prov)
 			if len(origin.URLs) > 0 {
-				rec = programHTTPRecord(prov.ProgramID, origin.URLs)
+				rec = programHTTPRecord(prov, origin.URLs)
 				rec.Custody.External = true
 			}
 			rec.Custody.Tree = origin.Folder
@@ -227,25 +232,25 @@ func BuildProgramProvenanceRecords(roots CitationRoots, prov ProgramHTTPProvenan
 	return recs
 }
 
-func programHTTPRecord(programID string, urls []string) Record {
+func programHTTPRecord(prov ProgramHTTPProvenance, urls []string) Record {
 	rec := Record{
 		Kind:       "http_response",
 		Shape:      ShapeSurfaceSnapshot,
 		Fidelity:   FidelityStructured,
 		Surface:    SurfaceHTTP,
-		SourceTool: "command",
+		SourceTool: cmp.Or(prov.Tool, "command"),
 	}
 	for _, u := range urls {
 		rec.touchURL(u)
 	}
-	captureProgramID(&rec, programID)
+	captureProgramID(&rec, prov.ProgramID)
 	return rec
 }
 
 // programLocalRecord replaces whatever origin its paths had with none.
-func programLocalRecord(programID string) Record {
-	rec := Record{Kind: "write", Shape: ShapeStructuredEvent, Fidelity: FidelityStructured, SourceTool: "command"}
-	captureProgramID(&rec, programID)
+func programLocalRecord(prov ProgramHTTPProvenance) Record {
+	rec := Record{Kind: "write", Shape: ShapeStructuredEvent, Fidelity: FidelityStructured, SourceTool: cmp.Or(prov.Tool, "command")}
+	captureProgramID(&rec, prov.ProgramID)
 	return rec
 }
 

@@ -17,11 +17,7 @@ func (r *programRun) lookupCustodyURLs(ctx context.Context, normPaths []string) 
 	if err != nil {
 		return nil, err
 	}
-	var urls []string
-	for _, p := range normPaths {
-		urls = appendUniqueProvenanceStrings(urls, r.provenance.origins.of(p, stored)...)
-	}
-	return urls, nil
+	return r.provenance.origins.ofAll(normPaths, stored), nil
 }
 
 // storedCustody reads what the session and its chat had recorded about files.
@@ -63,9 +59,9 @@ func (s sessionOrigins) Within(folder string) []evidence.FileOrigin {
 	return within
 }
 
-// fileChangeObserver follows the origin of files through the operations of one
+// fileChangeObserver follows the origin of files through one operation of a
 // command. The stored record is read once.
-func (r *programRun) fileChangeObserver(ctx context.Context) func() (func(...evidence.FileChange), error) {
+func (r *programRun) fileChangeObserver(ctx context.Context, tracker *opProvenanceTracker) func() (func(...evidence.FileChange), error) {
 	return sync.OnceValues(func() (func(...evidence.FileChange), error) {
 		stored, err := r.storedCustody(ctx)
 		if err != nil {
@@ -73,22 +69,22 @@ func (r *programRun) fileChangeObserver(ctx context.Context) func() (func(...evi
 		}
 		return func(changes ...evidence.FileChange) {
 			for _, change := range changes {
-				r.recordFileChange(change, stored)
+				r.recordFileChange(change, tracker, stored)
 			}
 		}, nil
 	})
 }
 
-func (r *programRun) recordFileChange(change evidence.FileChange, stored evidence.RecordedOrigins) {
+func (r *programRun) recordFileChange(change evidence.FileChange, tracker *opProvenanceTracker, stored evidence.RecordedOrigins) {
 	origins := &r.provenance.origins
 	path := r.normalizeProvenancePath("", change.Path)
 	switch change.Kind {
 	case evidence.FileWritten:
-		if urls := r.originsOfContent(change.From, stored); !slices.Equal(origins.of(path, stored), urls) {
+		if urls := r.originsOfContent(change, tracker, stored); !slices.Equal(origins.of(path, stored), urls) {
 			origins.replace(path, urls, change.Folder)
 		}
 	case evidence.FileJoined:
-		urls := r.originsOfContent(change.From, stored)
+		urls := r.originsOfContent(change, tracker, stored)
 		for _, from := range change.From {
 			for _, inside := range origins.within(r.normalizeProvenancePath("", from), stored) {
 				urls = appendUniqueProvenanceStrings(urls, inside.URLs...)
@@ -102,9 +98,13 @@ func (r *programRun) recordFileChange(change evidence.FileChange, stored evidenc
 	}
 }
 
-func (r *programRun) originsOfContent(paths []string, stored evidence.RecordedOrigins) []string {
+func (r *programRun) originsOfContent(change evidence.FileChange, tracker *opProvenanceTracker, stored evidence.RecordedOrigins) []string {
 	var urls []string
-	for _, path := range paths {
+	if change.Program {
+		urls, _ = tracker.contentOrigins(func(paths []string) ([]string, error) { return r.provenance.origins.ofAll(paths, stored), nil })
+		urls = appendUniqueProvenanceStrings(urls, r.pipedExternalURLs()...)
+	}
+	for _, path := range change.From {
 		urls = appendUniqueProvenanceStrings(urls, r.provenance.origins.of(r.normalizeProvenancePath("", path), stored)...)
 		if content, err := filepath.EvalSymlinks(path); err == nil && content != path {
 			urls = appendUniqueProvenanceStrings(urls, r.provenance.origins.of(r.normalizeProvenancePath("", content), stored)...)

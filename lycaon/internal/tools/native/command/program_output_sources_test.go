@@ -77,6 +77,10 @@ func (noopProgramProvenance) BeginProgramPublication(context.Context, string, st
 	return nil
 }
 
+func (noopProgramProvenance) CommitProgramHTTPProvenance(context.Context, evidence.ProgramProvenanceTarget, evidence.ProgramHTTPProvenance) (string, error) {
+	return "", nil
+}
+
 func (noopProgramProvenance) StageProgramPublication(context.Context, evidence.ProgramProvenanceTarget, evidence.ProgramHTTPProvenance) error {
 	return nil
 }
