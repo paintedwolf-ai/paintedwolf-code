@@ -1,5 +1,6 @@
 """Declared verification recipes and deterministic request compatibility."""
 
+import fnmatch
 import hashlib
 import json
 import os
@@ -12,6 +13,9 @@ import sys
 CATALOG = Path(__file__).with_name("verification-plan.json")
 GO_MODULE = CATALOG.parent.parent / "lycaon"
 DEN = CATALOG.parent.parent / "lycaon-den"
+TASKFILE = CATALOG.parent.parent / "Taskfile.yml"
+# Queue controls never wait for admission.
+CONTROL_TASKS = {"test:pause", "test:resume", "test:status", "test:cancel"}
 PLATFORM_FLOOR = GO_MODULE / "internal" / "platformfloor" / "linux_floor.txt"
 # Every descriptor and per-operation path the scheduler exports to what it runs; a nested request never
 # forwards them, and fixtures clear them from the host's environment.
@@ -217,7 +221,27 @@ def catalog():
                                             or "*" in spec["locks"]
                                             or "floor" in spec or "ceiling" in spec))):
             raise ValueError(f"invalid resource recipe: {name}")
+    if missing := undeclared_targets(value):
+        raise ValueError(f"declare under resources in {CATALOG.name} what these targets hold: {', '.join(missing)}")
     return value
+
+
+def queued_target(name, scheduling):
+    return name in scheduling["interactive"] or any(fnmatch.fnmatchcase(name, glob) for glob in scheduling["scheduled"])
+
+
+def taskfile_targets():
+    """The targets a person can name; Task refuses its internal ones."""
+    _, _, tasks = TASKFILE.read_text().partition("\ntasks:\n")
+    found = re.split(r"^  (\w[\w:.-]*):[ ]*$", tasks, flags=re.M)
+    return {name for name, body in zip(found[1::2], found[2::2]) if not re.search(r"^    internal: true$", body, re.M)}
+
+
+def undeclared_targets(data):
+    """What waits for admission without a declaration of the locks and workers it holds."""
+    stages = set(data["tasks"]) | {"go:bundled" if recipe.get("bundled") else "go" for recipe in data["go"].values()}
+    queued = {name for name in taskfile_targets() - CONTROL_TASKS if queued_target(name, data["scheduling"])}
+    return sorted((stages | queued - set(data["groups"]) - set(data["go"])) - set(data["resources"]))
 
 
 def strings(items):
@@ -576,19 +600,17 @@ def expand(names, cli=(), data=None):
 
 def invocation_profile(names, cli=()):
     """What an invocation outside a shared batch holds for its whole run: the union of its stages'
-    declarations. A name neither the catalog nor a resource declaration describes holds every resource."""
-    from verification_resources import EXCLUSIVE, combine, profile
+    declarations. A target outside the queue declares nothing, so it cannot run beside a queued one."""
+    from verification_resources import combine, profile
     data = catalog()
     specs = []
     for name in names or ["default"]:
         if name in data["resources"] and name not in declared_names(data):
             specs.append(data["resources"][name])
             continue
-        try:
-            stages = expand([name], cli if len(names) == 1 else ())
-        except ValueError:
-            return EXCLUSIVE
-        specs.extend(profile(stage, data) for stage in stages)
+        if name not in declared_names(data):
+            raise ValueError(f"{name} does not wait for admission; run it separately from queued targets")
+        specs.extend(profile(stage, data) for stage in expand([name], cli if len(names) == 1 else ()))
     return combine(specs)
 
 

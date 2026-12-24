@@ -276,8 +276,9 @@ Local verification shares one queue across checkouts and agents
   without a history of completed runs backfills nothing.
 - **Declared resources, not guesses.** Every stage declares its locks and
   worker reservation; a `"shared"` resource may declare an integer `ceiling`
-  (>= 2) to cap its grant on larger hosts. Undeclared operations hold the host,
-  and child locks survive a parent crash.
+  (>= 2) to cap its grant on larger hosts. The plan refuses to load while a
+  queued target has no declaration, so only a target that declares it holds the
+  whole host. Child locks survive a parent crash.
 - **Refuse before admission.** Unsupported selection arguments are rejected
   before queuing ([selection arguments](dev-tasks.md#selection-arguments)).
 - **A receipt is the result.** Each requester gets its own receipt and exit

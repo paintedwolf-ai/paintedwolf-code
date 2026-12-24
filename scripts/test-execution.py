@@ -3,7 +3,6 @@
 
 import argparse
 import contextlib
-import fnmatch
 import json
 import os
 import re
@@ -54,7 +53,6 @@ def lock_file(file, blocking=True):
         file.seek(position)
 
 
-CONTROL_TASKS = {"test:pause", "test:resume", "test:status", "test:cancel"}
 INFO_FLAGS = {"--help", "-h", "--list", "-l", "--list-all", "-a", "--version", "--summary", "--status", "--dry", "-n", "--completion", "--experiments"}
 VALUE_FLAGS = {"-d", "--dir", "-t", "--taskfile", "-o", "--output", "--sort", "-I", "--interval", "-C", "--concurrency", "--output-group-begin", "--output-group-end", "--completion"}
 TASK_BOOL_FLAGS = (INFO_FLAGS - {"--completion"}) | {
@@ -129,7 +127,7 @@ def scheduled_task(arguments):
     if any(parsed["options"].get(flag) for flag in INFO_FLAGS):
         return False
     names = parsed["names"]
-    from verification_plan import catalog, declared_names
+    from verification_plan import CONTROL_TASKS, catalog, declared_names, queued_target
     data = catalog()
     scheduling = data["scheduling"]
     interactive = [name for name in names if name in scheduling["interactive"]]
@@ -151,7 +149,7 @@ def scheduled_task(arguments):
 
     declared = declared_names(data)
     return not names or any(
-        name in declared or any(fnmatch.fnmatchcase(name, pattern) for pattern in scheduling["scheduled"])
+        name in declared or queued_target(name, scheduling)
         for name in names if admitted(name)
     )
 
