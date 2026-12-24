@@ -1022,7 +1022,13 @@ func landCases(t *testing.T, source string, cases []landingCase, name func(strin
 	}
 	for i, c := range cases {
 		path := folder(i) + "/out/p"
-		if other := folder(i) + "/out/P"; name(path) == name(other) && named[path] && named[other] && c.choice != "" && c.second != "" && c.choice != c.second && !refused[i] {
+		other := folder(i) + "/out/P"
+		first, choseFirst := sent[path]
+		second, choseSecond := sent[other]
+		keeps := func(choice api.WorkerPromoteResolutionAction) bool {
+			return choice == api.WorkerPromoteResolutionActionKeepOurs || choice == api.WorkerPromoteResolutionActionDrop
+		}
+		if name(path) == name(other) && choseFirst && choseSecond && first != second && !(keeps(first) && keeps(second)) && !refused[i] {
 			t.Errorf("%+v: two different choices for one file were taken for one", c)
 		}
 		if refused[i] || !named[path] || c.second != "" {
@@ -1036,7 +1042,7 @@ func landCases(t *testing.T, source string, cases []landingCase, name func(strin
 				}
 			}
 		case api.WorkerPromoteResolutionActionKeepBoth:
-			if got := after[path]; at(before, path).Kind != "dir" && string(got.Bytes) != landingMerged {
+			if got := at(after, path); at(before, path).Kind != "dir" && string(got.Bytes) != landingMerged {
 				t.Errorf("%+v: merged content was chosen and %s %q landed", c, got.Kind, got.Bytes)
 			}
 		}
