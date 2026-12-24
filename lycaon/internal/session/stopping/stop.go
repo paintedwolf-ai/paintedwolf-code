@@ -57,6 +57,13 @@ func (m *Service) SetWatchStop(stop WatchStop) {
 	}
 }
 
+// SetStopEnded wires what waits for a stop to end, whatever its outcome.
+func (m *Service) SetStopEnded(ended func(context.Context)) {
+	if m != nil {
+		m.stopEnded = ended
+	}
+}
+
 // Abort stops a session tree and retains its queued turns.
 func (m *Service) Abort(ctx context.Context, id, reason string) error {
 	id = strings.TrimSpace(id)
@@ -114,6 +121,9 @@ func (m *Service) runSessionStopLeader(ctx context.Context, rootID string, fligh
 				"panic", fmt.Sprintf("%v", r), "stack", string(debug.Stack()))
 		}
 		m.gate.Finish(rootID, flight, err)
+		if m.stopEnded != nil {
+			m.stopEnded(ctx)
+		}
 	}()
 	err = m.stopSessionTree(ctx, rootID, reason, options)
 	return err

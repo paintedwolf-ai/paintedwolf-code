@@ -100,12 +100,9 @@ func TestFinishAndSettlePendingPreservesCloseoutBlockedWithoutFailingTurn(t *tes
 	}
 }
 
-type unreadGate struct {
-	stopping bool
-	err      error
-}
+type unreadGate struct{ err error }
 
-func (g *unreadGate) InProgress(context.Context, string) (bool, error) { return g.stopping, g.err }
+func (g *unreadGate) InProgress(context.Context, string) (bool, error) { return false, g.err }
 
 type unreadableChats struct {
 	loopwakeSessions
@@ -159,36 +156,38 @@ func TestARunningTurnSettlesWithoutReadingItsChat(t *testing.T) {
 	}
 }
 
-// Without a turn of its own a settlement may not know of a stop. It then keeps
-// its place, and either of a person's next acts ends it: a message, or a stop.
-func TestAPersonEndsASettlementWhoseStopIsNotKnown(t *testing.T) {
+// A settlement that cannot learn whether its chat is stopping keeps its place
+// through every stop that ends before the store works again. The blocked
+// settlement of an exhausted read recovery waits the same way.
+func TestTheEndOfAStopSettlesWhatWaitedForIt(t *testing.T) {
 	ctx := t.Context()
-	for name, act := range map[string]func(*Service, *unreadGate, string) error{
-		"message": func(svc *Service, _ *unreadGate, id string) error {
+	for name, settle := range map[string]func(*Service, string) error{
+		"finished turn": func(svc *Service, id string) error {
 			svc.Begin(id)
-			return svc.Finish(ctx, id, false, false, "")
+			return errors.Join(svc.Finish(ctx, id, false, false, ""), svc.SettlePending(ctx, id))
 		},
-		"stop": func(_ *Service, gate *unreadGate, _ string) error { gate.stopping = true; return nil },
+		"exhausted recovery": func(svc *Service, id string) error {
+			return svc.SettleBlocked(ctx, id, api.SessionIdleDispositionTurnError, ReadFailureCode)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			gate := &unreadGate{err: errors.New("store cannot be read")}
 			svc, sessionStore, id := busySettlement(t, func(*store.Repositories) Gate { return gate })
-			svc.Begin(id)
-			testutil.FailErr(t, "finish turn", svc.Finish(ctx, id, false, false, ""))
-			if err := svc.SettlePending(ctx, id); !errors.Is(err, gate.err) || !svc.Pending(id) {
-				t.Fatalf("settle while the stop is not known: %v, pending %v", err, svc.Pending(id))
+			if err := settle(svc, id); !errors.Is(err, gate.err) {
+				t.Fatalf("settle while the stop is not known: %v", err)
 			}
+			svc.SettleAfterStop(ctx)
 			held, err := sessionStore.Sessions.Get(ctx, id)
 			testutil.FailErr(t, "read held session", err)
-			if held.Status != api.SessionStatusBusy {
-				t.Fatalf("session is %s before the store could be read", held.Status)
+			if held.Status != api.SessionStatusBusy || !svc.Pending(id) {
+				t.Fatalf("session is %s, pending %v, before the store could be read", held.Status, svc.Pending(id))
 			}
-
 			gate.err = nil
-			testutil.FailErr(t, name, act(svc, gate, id))
-			testutil.FailErr(t, "settle after the act", svc.SettlePending(ctx, id))
-			if svc.Pending(id) {
-				t.Fatal("the settlement is still pending")
+			svc.SettleAfterStop(ctx)
+			settled, err := sessionStore.Sessions.Get(ctx, id)
+			testutil.FailErr(t, "read settled session", err)
+			if settled.Status != api.SessionStatusIdle || svc.Pending(id) {
+				t.Fatalf("session is %s, pending %v", settled.Status, svc.Pending(id))
 			}
 		})
 	}
