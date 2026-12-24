@@ -2,9 +2,15 @@ import { createSignal, flush } from "solid-js";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { LycaonApiError } from "../../api/http.ts";
-import type { DatabaseArchiveRequest, DatabaseGap, DatabaseGapReason, DatabasePlan, DatabaseReviewResult, SessionDatabase } from "../../api/types.ts";
+import type {
+  DatabaseArchiveRequest, DatabaseGap, DatabaseGapReason, DatabasePlan, DatabaseReviewAction, DatabaseReviewResult, SessionDatabase,
+} from "../../api/types.ts";
+import {
+  DATABASE_REVIEW_OPERATION, DATABASE_REVIEW_REASON, DATABASE_REVIEW_STATE, DATABASE_WRITE_EFFECT,
+} from "../../api/vocab.generated.ts";
 import { installLiveRegionBridge } from "../../platform/desktop/live-region-bridge.ts";
 import { stubClient } from "../../test/client-fixture.ts";
+import { databaseReviewReasonCopy } from "./database-review-copy.ts";
 import { SessionDatabasesPanel } from "./SessionDatabasesPanel.tsx";
 
 afterEach(cleanup);
@@ -12,7 +18,7 @@ afterEach(cleanup);
 const projectId = "1dd5c389-3595-4cdb-ab67-3d08834aa6a9";
 const sessionId = "ac3ef519-145d-4d44-9be5-27fe293614ce";
 const rootId = "bcb12cca-7aa0-4a6b-bc6f-f75b4b3cb190";
-const plan: DatabasePlan = { proposal_id: "a".repeat(64), digest: "b".repeat(64), operation: "rename", state: "ready", reason: "", files: 1, impacts: [], generation: 0, parameter_count: 0 };
+const plan: DatabasePlan = { proposal_id: "a".repeat(64), digest: "b".repeat(64), operation: "rename", state: "ready", files: 1, impacts: [], generation: 0, parameter_count: 0, allowed_actions: ["inspect", "apply", "cancel"] };
 const row: SessionDatabase = {
   name: "app.db", root_id: rootId, label: "App", generation: 3, bytes: 512,
   partial: false, read_only: false, last_commit: "", plans: [plan],
@@ -32,14 +38,14 @@ function mount(read: () => Promise<DatabaseReviewResult>) {
 }
 const click = async (name: string) => fireEvent.click(await screen.findByRole("button", { name }));
 
-it.each(["failed", "partial"])("keeps a %s disposition visible after refresh", async (state) => {
+it.each(["failed", "partial"] as const)("keeps a %s disposition visible after refresh", async (state) => {
   const announce = vi.fn();
   onTestFinished(installLiveRegionBridge(document.body, announce));
   const { review, list } = mount(async () => preview);
   await click("Review source changes");
   await screen.findByRole("button", { name: /View diff/ });
   expect(review).toHaveBeenCalledTimes(1);
-  review.mockResolvedValueOnce({ plan: { ...plan, state }, changes: [] });
+  review.mockResolvedValueOnce({ plan: { ...plan, state, allowed_actions: state === "partial" ? ["reconcile"] : [] }, changes: [] });
   await click("Apply source changes");
   await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
   expect(review).toHaveBeenLastCalledWith(sessionId, { root_id: row.root_id, proposal_id: plan.proposal_id, digest: plan.digest, action: "apply" });
@@ -64,21 +70,61 @@ it("drops an obsolete inspect response across a root or policy transition", asyn
 });
 
 it.each([["Authorize one retry", "authorize"], ["Decline", "decline"]])("binds %s to the displayed SQL challenge", async (button, action) => {
-  const sql = { ...plan, operation: "SQL", state: "approval", reason: "DROP TABLE secret_sql :secret_binding", files: 0, generation: row.generation, parameter_count: 1, impacts: [{ table: "work", effect: "drop table", existing_rows: 6 }] };
-  const review = vi.fn(async () => ({ plan: { ...sql, state: "settled" }, changes: [] }));
+  const sql: DatabasePlan = {
+    ...plan, operation: "sql", state: "awaiting_approval", files: 0, generation: row.generation, parameter_count: 1,
+    impacts: [{ table: "work", effect: "drop_table", existing_rows: 6 }], allowed_actions: ["authorize", "decline"],
+  };
+  const review = vi.fn(async () => ({ plan: { ...sql, state: action === "decline" ? "declined" as const : "authorized" as const, allowed_actions: [] }, changes: [] }));
   const list = vi.fn(async () => ({ entries: [{ ...row, plans: [sql] }], coverage: { gaps: [] } }));
   const client = stubClient({ listSessionDatabases: list, reviewSessionDatabase: review });
   render(() => <SessionDatabasesPanel client={client} projectId={projectId} sessionId={sessionId} revision="1" review />);
   await click("Database reviews");
   await screen.findByText("work");
-  expect(document.body.textContent).not.toMatch(/secret_sql|secret_binding/);
-  expect(document.body.textContent).toContain("drop table");
   expect(document.body.textContent).toContain("Existing rows 6");
   expect(screen.queryByRole("button", { name: "Apply source changes" })).toBeNull();
   expect(review).not.toHaveBeenCalled();
   await click(button);
   await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
   expect(review).toHaveBeenCalledWith(sessionId, { root_id: row.root_id, proposal_id: sql.proposal_id, digest: sql.digest, action });
+});
+
+it.each<[DatabaseReviewAction, string]>([
+  ["inspect", "Review source changes"], ["cancel", "Cancel"], ["reconcile", "Check file history"],
+  ["authorize", "Authorize one retry"], ["decline", "Decline"],
+])("shows the control for %s only when the host offers it", async (action, button) => {
+  const plans: DatabasePlan[] = [
+    { ...plan, allowed_actions: [] },
+    { ...plan, operation: "sql", state: "awaiting_approval", generation: row.generation, allowed_actions: [] },
+  ];
+  const shown = async (allowed: DatabaseReviewAction[]) => {
+    const list = vi.fn(async () => ({ entries: [{ ...row, plans: plans.map((item) => ({ ...item, allowed_actions: allowed })) }], coverage: { gaps: [] } }));
+    const client = stubClient({ listSessionDatabases: list });
+    render(() => <SessionDatabasesPanel client={client} projectId={projectId} sessionId={sessionId} revision="1" review />);
+    await click("Database reviews");
+    await screen.findByText(row.name);
+    const names = screen.queryAllByRole("button").map((node) => node.textContent);
+    cleanup();
+    return names;
+  };
+  expect(await shown([])).not.toContain(button);
+  const offered = await shown([action]);
+  expect(offered.filter((name) => name === button)).toHaveLength(plans.length);
+  expect(offered).toHaveLength((await shown([])).length + plans.length);
+});
+
+it("words every value of a proposal", async () => {
+  const items: DatabasePlan[] = [
+    ...Object.values(DATABASE_REVIEW_OPERATION).map((operation) => ({ ...plan, operation })),
+    ...Object.values(DATABASE_REVIEW_STATE).map((state) => ({ ...plan, state })),
+    ...Object.values(DATABASE_REVIEW_REASON).map((reason) => ({ ...plan, state: "refused" as const, reason })),
+    { ...plan, operation: "sql", impacts: Object.values(DATABASE_WRITE_EFFECT).map((effect) => ({ table: "work", effect, existing_rows: 1 })) },
+  ];
+  const list = vi.fn(async () => ({ entries: [{ ...row, plans: items }], coverage: { gaps: [] } }));
+  const client = stubClient({ listSessionDatabases: list });
+  render(() => <SessionDatabasesPanel client={client} projectId={projectId} sessionId={sessionId} revision="1" review />);
+  await click("Database reviews");
+  await screen.findByText(row.name);
+  expect(document.body.textContent).not.toMatch(/[a-z]_[a-z]|undefined/);
 });
 
 it("announces changes from the active database owner and prioritizes lost access", async () => {
@@ -206,11 +252,12 @@ it.each<[string, Partial<SessionDatabase>, string]>([
 });
 
 it.each([
-  [new LycaonApiError("The proposal cannot change this file yet.", 409, "database_source_refused"), /cannot change this file yet/],
-  [new Error("offline"), /Refresh before continuing/],
+  [new LycaonApiError("diagnostic", 409, "database_source_refused", { details: { reason: "destination_read_only" } }), databaseReviewReasonCopy.destination_read_only],
+  [new LycaonApiError("The database is busy.", 409, "database_busy"), "The database is busy."],
+  [new Error("offline"), "Refresh before continuing"],
 ])("gives the reason a review could not be opened", async (failure, reason) => {
   const { review } = mount(async () => preview);
   review.mockRejectedValueOnce(failure);
   await click("Review source changes");
-  expect((await screen.findByRole("alert")).textContent).toMatch(reason);
+  expect((await screen.findByRole("alert")).textContent).toContain(reason);
 });

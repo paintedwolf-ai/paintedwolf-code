@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -23,8 +24,10 @@ import (
 
 // PathError carries a catalog diagnostic without deriving control from its text.
 type PathError struct {
-	Code         policycode.Code
-	Operand      string
+	Code    policycode.Code
+	Operand string
+	// Reason says why a COMMAND_OPERAND_INVALID operand cannot be used.
+	Reason       OperandReason
 	Cause        error
 	LimitID      string
 	Maximum      int64
@@ -34,8 +37,32 @@ type PathError struct {
 	ResourceUnit string
 }
 
-func (e *PathError) Error() string { return fmt.Sprintf("%s: path %q: %v", e.Code, e.Operand, e.Cause) }
+func (e *PathError) Error() string {
+	text := fmt.Sprintf("%s: path %q", e.Code, e.Operand)
+	if e.Reason != "" {
+		text += ": " + string(e.Reason)
+	}
+	if e.Cause != nil {
+		text += ": " + e.Cause.Error()
+	}
+	return text
+}
 func (e *PathError) Unwrap() error { return e.Cause }
+
+// Facts are the facts a refusal of the operand gives its policy.
+func (e *PathError) Facts() map[string]any {
+	facts := map[string]any{"path": e.Operand, "command": e.Command, "expected_form": e.ExpectedForm, "limit_id": e.LimitID, "maximum": e.Maximum, "observed": e.Observed, "resource_unit": e.ResourceUnit}
+	if e.Reason != "" {
+		facts["operand_reason"] = string(e.Reason)
+	}
+	return facts
+}
+
+// RefusedFor reports an operand refused for this reason.
+func RefusedFor(err error, reason OperandReason) bool {
+	var refused *PathError
+	return errors.As(err, &refused) && refused.Reason == reason
+}
 
 // BoundPath keeps root identity separate from native and display spellings.
 // Resolved contains addressed coordinates; Open and MutationTarget establish
@@ -70,7 +97,7 @@ func (p BoundPath) Validate() error {
 		return err
 	}
 	if identity != p.rootIdentity {
-		return &PathError{Code: policycode.CommandOperandInvalid, Operand: p.Resolved.DisplayPath, Cause: errors.New("bound root identity changed")}
+		return invalidOperand(p.Resolved.DisplayPath, OperandFolderChanged)
 	}
 	return nil
 }
@@ -374,6 +401,11 @@ func (p *ProgramPaths) HasReadScope(ctx context.Context) bool {
 	return p.boundary.ReadScopeRestricted(ctx, p.context.ProfileID())
 }
 
+// notDirectory is the answer the system gives when it opens a file as a folder.
+func notDirectory(path BoundPath) error {
+	return &os.PathError{Op: "open", Path: path.Resolved.DisplayPath, Err: syscall.ENOTDIR}
+}
+
 func directoryInfo(path BoundPath) (os.FileInfo, error) {
 	file, err := path.Open()
 	if err != nil {
@@ -385,7 +417,7 @@ func directoryInfo(path BoundPath) (os.FileInfo, error) {
 		return nil, err
 	}
 	if !info.IsDir() {
-		return nil, &PathError{Code: policycode.CommandOperandInvalid, Operand: path.Resolved.DisplayPath, Cause: errors.New("directory required")}
+		return nil, notDirectory(path)
 	}
 	return info, nil
 }
@@ -454,7 +486,7 @@ func (p *ProgramPaths) nativePath(ctx context.Context, operand string, nul bool)
 		return "", err
 	}
 	if bound.Null {
-		return "", invalidOperand(operand, "null device has no ordinary path identity")
+		return "", invalidOperand(operand, OperandNullDevice)
 	}
 	if bound.Resolved.Root.ID == hostDataRootID {
 		if err := holdConvertedSpill(p.context.Host.HostDataDir, bound); err != nil {
@@ -463,7 +495,7 @@ func (p *ProgramPaths) nativePath(ctx context.Context, operand string, nul bool)
 	}
 	native := bound.Resolved.Abs
 	if !nul && strings.HasSuffix(native, "\n") {
-		return "", invalidOperand(operand, "native path ending LF is not representable in scalar substitution")
+		return "", invalidOperand(operand, OperandLineBreak)
 	}
 	if err := validateOutputPath(native, nul); err != nil {
 		return "", err
@@ -472,7 +504,7 @@ func (p *ProgramPaths) nativePath(ctx context.Context, operand string, nul bool)
 }
 
 func pathLimit(id, unit string, maximum, observed int64) error {
-	return &PathError{Code: policycode.CommandLimitExceeded, LimitID: id, ResourceUnit: unit, Maximum: maximum, Observed: observed, Cause: errors.New("path resource limit exceeded")}
+	return &PathError{Code: policycode.CommandLimitExceeded, LimitID: id, ResourceUnit: unit, Maximum: maximum, Observed: observed}
 }
 
 // OpenReader exposes a typed null input as EOF, retaining ordinary file opens.

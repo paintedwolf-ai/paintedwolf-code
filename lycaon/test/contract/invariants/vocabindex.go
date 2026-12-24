@@ -117,7 +117,7 @@ type wireVocabFile struct {
 	GoPackage   string   `yaml:"go_package"`
 	GoUntyped   bool     `yaml:"go_untyped"`
 	GoFile      string   `yaml:"go_file"`
-	GoPrefix    string   `yaml:"go_const_prefix"`
+	GoPrefix    *string  `yaml:"go_const_prefix"`
 	ToolSchemas []string `yaml:"tool_schemas"`
 	Values      []struct {
 		ID      string   `yaml:"id"`

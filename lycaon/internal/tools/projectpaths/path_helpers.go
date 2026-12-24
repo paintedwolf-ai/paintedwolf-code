@@ -55,7 +55,7 @@ func (p *ProgramPaths) openBound(ctx context.Context, operand string) (BoundPath
 		return BoundPath{}, nil, PathOperationError(operand, err)
 	}
 	if bound.Null {
-		return BoundPath{}, nil, invalidOperand(operand, "null device is not a directory entry")
+		return BoundPath{}, nil, invalidOperand(operand, OperandNullDevice)
 	}
 	root, err := bound.openRoot()
 	if err != nil {

@@ -105,11 +105,8 @@ func (s *workspaceStore) listed(ctx context.Context, db, kind, name string, live
 // omitted reports an object the caller cannot use, which a listing leaves
 // out. A failure to find that out is never a shorter listing.
 func omitted(err error) bool {
-	switch Kind(err) {
-	case "", Execution, Unreadable, Busy, Recovery, BudgetExceeded, Interrupted:
-		return false
-	}
-	return true
+	kind := Kind(err)
+	return kind != "" && kind != Execution && !kind.IsUndecided()
 }
 
 type dotAction struct {

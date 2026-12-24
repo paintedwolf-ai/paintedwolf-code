@@ -41,7 +41,7 @@ func databaseReviews(tc tools.ToolContext, entry workspace.Entry, broker shell.B
 			bases, err := revisions.DatabaseBases(ctx, tc, entry, preview)
 			var refused *workspace.SourceError
 			if errors.As(err, &refused) {
-				return relation.Preview{Reason: string(refused.Reason)}, nil, nil
+				return relation.Preview{Reason: refused.Reason}, nil, nil
 			}
 			if err != nil {
 				return relation.Preview{}, nil, err

@@ -98,7 +98,7 @@ func TestGroupsAreDeclaredAndPopulated(t *testing.T) {
 func TestRenderGoEmitsGroupMembership(t *testing.T) {
 	e := groupedFixture()
 	e.Values[2].ID = "rebasing"
-	e.GoConstPrefix = e.Name
+	e.GoConstPrefix = new(e.Name)
 	body, err := renderGo(e)
 	testutil.FailErr(t, "renderGo", err)
 	s := string(body)
@@ -189,7 +189,7 @@ func TestRanksRefuseMissingDuplicateAndUndeclaredPositions(t *testing.T) {
 // and refuses values its vocabulary does not declare.
 func TestPredicatesRenderEveryClauseInSQLAndGo(t *testing.T) {
 	e := groupedFixture()
-	e.GoConstPrefix = e.Name
+	e.GoConstPrefix = new(e.Name)
 	p := PredicateDef{Name: "OpenMerge", Description: "A merge still open.", GoType: "Row", All: []PredicateClause{
 		{Column: "state", Field: "State", Vocabulary: e.Name, NotIn: []string{"merged"}},
 		{Column: "held", Field: "Held", Unset: true},
@@ -244,7 +244,7 @@ func TestSQLValueRegionsRenderOnlyCurrentValues(t *testing.T) {
 // that needs a named type.
 func TestUntypedVocabularyRendersPlainConstants(t *testing.T) {
 	e := rankedFixture()
-	e.GoUntyped, e.GoPackage, e.goPackageName, e.GoConstPrefix = true, "lycaon/internal/example", "example", "ledger"
+	e.GoUntyped, e.GoPackage, e.goPackageName, e.GoConstPrefix = true, "lycaon/internal/example", "example", new("ledger")
 	out, err := renderGo(e)
 	testutil.FailErr(t, "render untyped", err)
 	for _, value := range e.Values {
@@ -263,7 +263,7 @@ func TestUntypedVocabularyRendersPlainConstants(t *testing.T) {
 // an explicit constant; neither is open to a wire vocabulary.
 func TestStorageVocabularyGoShapes(t *testing.T) {
 	storage := func() EnumDef {
-		return EnumDef{Name: "WatchState", GoPackage: "lycaon/internal/watch", GoType: "State", GoConstPrefix: "State",
+		return EnumDef{Name: "WatchState", GoPackage: "lycaon/internal/watch", GoType: "State", GoConstPrefix: new("State"),
 			Values: []EnumValue{{ID: "", Go: "None"}, {ID: "live"}}}
 	}
 	e := storage()

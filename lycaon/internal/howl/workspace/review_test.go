@@ -47,7 +47,7 @@ func submitIntent(t *testing.T, ctx context.Context, reviews *workspace.Reviews,
 		testutil.FailErr(t, "enqueue", err)
 	}
 	list, err := reviews.List(ctx)
-	if err != nil || len(list) == 0 || list[0].State != "ready" || list[0].Digest == "" || list[0].Intent.PlanID != in.PlanID || list[0].Intent.Origin != in.Origin {
+	if err != nil || len(list) == 0 || list[0].State != workspace.ReviewReady || list[0].Digest == "" || list[0].Intent.PlanID != in.PlanID || list[0].Intent.Origin != in.Origin {
 		t.Fatalf("proposal %+v err %v", list, err)
 	}
 	return list[0]
@@ -132,7 +132,7 @@ func TestReviewedIntentDisposition(t *testing.T) {
 	}
 	for i := 0; i < 2; i++ {
 		result, err := reviews.Decide(ctx, third.Intent.PlanID, third.Digest, true, apply)
-		if err != nil || result.State != "applied" || publications != 1 || len(result.JournalIDs) != 1 {
+		if err != nil || result.State != workspace.ReviewApplied || publications != 1 || len(result.JournalIDs) != 1 {
 			t.Fatal(result, err, publications)
 		}
 		if err := d.Close(); err != nil {
@@ -152,7 +152,7 @@ func TestReviewedIntentDisposition(t *testing.T) {
 		}
 		return 0, true, context.Canceled
 	})
-	if !errors.Is(err, context.Canceled) || result.State != "partial" {
+	if !errors.Is(err, context.Canceled) || result.State != workspace.ReviewPartial {
 		t.Fatal("lost uncertainty", result, err)
 	}
 	for _, prepared := range []bool{false, true} {
@@ -197,7 +197,7 @@ func TestReviewedIntentDisposition(t *testing.T) {
 			t.Fatal("read-only altered disposition")
 		}
 		got, err := reviews.Reconcile(ctx, item.Intent.PlanID, item.Digest, observe)
-		if err != nil || prepared && got.State != "applied" || !prepared && got.State != "failed" {
+		if err != nil || prepared && got.State != workspace.ReviewApplied || !prepared && got.State != workspace.ReviewFailed {
 			t.Fatal("bad recovery", err, got)
 		}
 	}
@@ -226,7 +226,7 @@ func TestReviewEndsOnlyWhenTheSourceChanged(t *testing.T) {
 	r, _, d, f, key := reviewFixture(t)
 	defer d.Close()
 	var answer error
-	reason := ""
+	var reason relation.ReviewReason
 	reviews, err := f.Reviews(key, reviewBudget{}, func(_ context.Context, in relation.Intent) (relation.Preview, []string, error) {
 		if answer != nil || reason != "" {
 			return relation.Preview{Reason: reason}, nil, answer
@@ -258,7 +258,7 @@ func TestReviewEndsOnlyWhenTheSourceChanged(t *testing.T) {
 		return reviews.Decide(ctx, item.Intent.PlanID, item.Digest, true, p)
 	}
 	open := []error{workspace.ErrUnreadable, workspace.ErrBusy}
-	for _, why := range []workspace.SourceReason{workspace.SourceReadOnly, workspace.SourceTooLarge, workspace.SourceOutOfScope, workspace.SourceUnavailable, workspace.SourceIncomplete} {
+	for _, why := range relation.ReviewReasonUndecidedValues() {
 		open = append(open, &workspace.SourceError{Reason: why})
 	}
 	stillReady := func(item workspace.Review, step string, err, want error) {
@@ -266,7 +266,7 @@ func TestReviewEndsOnlyWhenTheSourceChanged(t *testing.T) {
 		if !errors.Is(err, want) || errors.Is(err, workspace.ErrStale) {
 			t.Errorf("%s with %v answered %v", step, want, err)
 		}
-		if done, err := apply(item, publish(nil, true)); err != nil || done.State != "applied" {
+		if done, err := apply(item, publish(nil, true)); err != nil || done.State != workspace.ReviewApplied {
 			t.Errorf("after %s with %v: %+v, %v", step, want, done, err)
 		}
 	}
@@ -286,7 +286,7 @@ func TestReviewEndsOnlyWhenTheSourceChanged(t *testing.T) {
 			stillReady(item, "publication", err, want)
 		}
 	}
-	for _, why := range []string{relation.IncompleteInventory, relation.IncompleteSource, relation.IncompleteRecheck} {
+	for _, why := range relation.ReviewReasonUndecidedValues() {
 		item := submit()
 		reason = why
 		_, err := apply(item, publish(nil, true))
@@ -295,20 +295,20 @@ func TestReviewEndsOnlyWhenTheSourceChanged(t *testing.T) {
 		if !errors.As(err, &refused) {
 			t.Fatalf("%s answered %v", why, err)
 		}
-		stillReady(item, why, err, refused)
+		stillReady(item, string(why), err, refused)
 	}
 	item := submit()
 	answer = workspace.ErrSourceChanged
 	ended, err := apply(item, publish(nil, true))
 	answer = nil
-	if ended.State != "failed" || !errors.Is(err, workspace.ErrStale) {
+	if ended.State != workspace.ReviewFailed || !errors.Is(err, workspace.ErrStale) {
 		t.Errorf("changed source: %+v, %v", ended, err)
 	}
 	item = submit()
-	if ended, _ = apply(item, publish(workspace.ErrSourceChanged, true)); ended.State != "failed" {
+	if ended, _ = apply(item, publish(workspace.ErrSourceChanged, true)); ended.State != workspace.ReviewFailed {
 		t.Errorf("source changed during publication: %+v", ended)
 	}
-	if again, err := apply(item, publish(nil, true)); err != nil || again.State != "failed" {
+	if again, err := apply(item, publish(nil, true)); err != nil || again.State != workspace.ReviewFailed {
 		t.Errorf("an ended approval was published: %+v, %v", again, err)
 	}
 

@@ -1,6 +1,8 @@
 package projectpaths
 
 import (
+	"errors"
+	"io/fs"
 	"path/filepath"
 	"strings"
 )
@@ -9,8 +11,11 @@ import (
 // write door runs. It checks the shared mutation floor without recording or
 // publishing effects. Callers must publish and record through that door.
 func (p BoundPath) MutationTarget() (Resolved, error) {
-	if p.Null || p.admitMutation == nil {
-		return Resolved{}, invalidOperand(p.Resolved.DisplayPath, "ordinary mutation path binding required")
+	if p.Null {
+		return Resolved{}, invalidOperand(p.Resolved.DisplayPath, OperandNullDevice)
+	}
+	if p.admitMutation == nil {
+		return Resolved{}, errors.New("path is not bound for a change")
 	}
 	split := strings.LastIndexByte(p.exactRelative, byte(filepath.Separator))
 	parent, name := ".", p.exactRelative
@@ -18,7 +23,7 @@ func (p BoundPath) MutationTarget() (Resolved, error) {
 		parent, name = p.exactRelative[:split], p.exactRelative[split+1:]
 	}
 	if name == "" || name == "." || name == ".." {
-		return Resolved{}, invalidOperand(p.Resolved.DisplayPath, "mutation requires a leaf entry")
+		return Resolved{}, &fs.PathError{Op: "change", Path: p.Resolved.DisplayPath, Err: fs.ErrInvalid}
 	}
 	root, err := p.openRoot()
 	if err != nil {

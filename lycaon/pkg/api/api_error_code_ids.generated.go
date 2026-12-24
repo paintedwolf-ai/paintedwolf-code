@@ -1076,7 +1076,8 @@ const (
 	// the same operation_id for its receipt.
 	ApiErrorCodeDatabaseCommitUnconfirmed ApiErrorCode = "database_commit_unconfirmed"
 	// ApiErrorCodeDatabaseSourceRefused A source file in the proposal cannot be
-	// changed or checked as it is. The proposal stays open.
+	// changed or checked as it is; details.reason is the DatabaseReviewReason. The
+	// proposal stays open.
 	ApiErrorCodeDatabaseSourceRefused ApiErrorCode = "database_source_refused"
 	// ApiErrorCodeDatabaseUnreadable The host could not read the chat database;
 	// nothing was changed.

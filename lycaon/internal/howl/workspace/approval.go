@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 )
 
@@ -32,8 +33,9 @@ type WriteChallenge struct {
 // WriteImpact is the entire table-level projection presented for review.
 // SQL, literals, parameter names and values remain solely in the command.
 type WriteImpact struct {
-	Table, Effect string
-	Rows          int64
+	Table  string
+	Effect schema.WriteEffect
+	Rows   int64
 }
 
 type writeQueue struct {
@@ -118,10 +120,10 @@ func (f *Frame) currentPeers(ctx context.Context, c WriteChallenge, budget relat
 // peerFailure keeps a failure to read an input apart from an answer that the
 // input is gone, and from the state of the database being written.
 func peerFailure(err error) error {
-	switch shell.Kind(err) {
-	case shell.UnknownObject, shell.UnknownName, shell.Stale:
+	switch kind := shell.Kind(err); {
+	case kind == shell.UnknownObject || kind == shell.UnknownName || kind == shell.Stale:
 		return nil
-	case shell.Interrupted:
+	case kind == shell.Interrupted:
 		return err
 	}
 	return fmt.Errorf("%w: write input: %w", ErrUnreadable, err)
@@ -206,7 +208,6 @@ type WriteGate struct {
 	entry   Entry
 	chain   string
 	claimed []WriteChallenge
-	stopped bool
 }
 
 func (f *Frame) WriteGate(e Entry, args []string) *WriteGate {
@@ -242,7 +243,7 @@ func (g *WriteGate) Admit(ctx context.Context, w shell.Write) error {
 		if display > 8192 {
 			return ErrUnavailable
 		}
-		impacts = append(impacts, WriteImpact{Table: strings.Clone(name), Effect: strings.Clone(effect), Rows: w.PriorRows[name]})
+		impacts = append(impacts, WriteImpact{Table: strings.Clone(name), Effect: effect, Rows: w.PriorRows[name]})
 	}
 	f, e := g.frame, g.entry
 	return f.withWrites(ctx, e, w.Peers, func(q *writeQueue) error {
@@ -257,8 +258,7 @@ func (g *WriteGate) Admit(ctx context.Context, w shell.Write) error {
 				q.items = append(q.items[:i], q.items[i+1:]...)
 				return nil
 			}
-			g.stopped = true
-			return ErrUnavailable
+			return ErrReviewRequired
 		}
 		var nonce [32]byte
 		if _, err := rand.Read(nonce[:]); err != nil {
@@ -267,8 +267,7 @@ func (g *WriteGate) Admit(ctx context.Context, w shell.Write) error {
 		if err := q.add(WriteChallenge{ID: hex.EncodeToString(nonce[:]), Digest: digest, Parameters: len(w.Parameters), Impacts: impacts, key: e.Key, authority: authority, actor: f.area.scope.Principal, Generation: w.Generation, peers: maps.Clone(w.Peers), peerAuthority: peerAuthority}); err != nil {
 			return err
 		}
-		g.stopped = true
-		return ErrUnavailable
+		return ErrReviewRequired
 	})
 }
 
@@ -291,10 +290,6 @@ func (q *writeQueue) add(c WriteChallenge) error {
 	q.items = append(q.items, c)
 	return nil
 }
-
-// Challenged reports whether the gate observed or posted a challenge,
-// not whether it is still pending when the rejection is delivered.
-func (g *WriteGate) Challenged() bool { return g.stopped }
 
 // Finish gives back the approvals of a run that saved nothing. An approval
 // covers one saved change, and its digest still allows no other. Without a
