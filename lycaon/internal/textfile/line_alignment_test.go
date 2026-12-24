@@ -73,6 +73,22 @@ func TestAlignLinesPairsEveryLineThatCanStayInPlace(t *testing.T) {
 	}
 }
 
+func TestBothWaysToCompareAGapPairTheSameLines(t *testing.T) {
+	random := rand.New(rand.NewSource(3))
+	for range 5000 {
+		kinds := 1 + random.Intn(12)
+		before := randomLines(random, 1+random.Intn(60), kinds)
+		after := editLines(random, before, 1+random.Intn(6), 6, kinds)
+		gap := LineGap{BeforeEnd: len(before), AfterEnd: len(after)}
+		table := lineAligner{before: before, after: after, out: LineAlignment{Before: make([]int, len(after))}}
+		differences := lineAligner{before: before, after: after, out: LineAlignment{Before: make([]int, len(after))}}
+		table.pairByTable(gap)
+		if !differences.pairByDifferences(gap) || !slices.Equal(table.out.Before, differences.out.Before) {
+			t.Fatalf("before %q after %q: table %v, differences %v", before, after, table.out.Before, differences.out.Before)
+		}
+	}
+}
+
 func TestAlignLinesWorkGrowsWithLinesAndDifferences(t *testing.T) {
 	const count = 20000
 	random := rand.New(rand.NewSource(2))

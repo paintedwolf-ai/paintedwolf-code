@@ -26,9 +26,10 @@ type LineGap struct {
 	AfterStart, AfterEnd   int
 }
 
-// AlignLines compares two versions of a text. Common ends are paired first, then
-// the longest series of lines that both versions hold once, then the gaps in
-// between. Memory grows with the lines, and time with the lines and differences.
+// AlignLines compares two versions of a text. It pairs the common ends and as
+// many lines between them as possible. When the middle is large and differs too
+// much for that, it is divided at lines that both versions hold once. Memory
+// grows with the lines, and time with the lines and the differences.
 func AlignLines(before, after []string) LineAlignment {
 	a := lineAligner{before: before, after: after}
 	a.out.Before = make([]int, len(after))
@@ -36,8 +37,13 @@ func AlignLines(before, after []string) LineAlignment {
 		a.out.Before[i] = -1
 	}
 	middle := a.pairEnds(LineGap{BeforeEnd: len(before), AfterEnd: len(after)})
+	if a.pairMost(middle) {
+		return a.out
+	}
 	for _, gap := range a.pairLinesHeldOnce(middle) {
-		a.pairGap(a.pairEnds(gap))
+		if gap = a.pairEnds(gap); !a.pairMost(gap) {
+			a.out.Unresolved = append(a.out.Unresolved, gap)
+		}
 	}
 	return a.out
 }
@@ -146,18 +152,18 @@ func (a *lineAligner) pairLinesHeldOnce(within LineGap) []LineGap {
 	return gaps
 }
 
-func (a *lineAligner) pairGap(gap LineGap) {
+// pairMost pairs as many lines of a gap as can be paired in order. It pairs
+// nothing and returns false when the gap is large and differs too much.
+func (a *lineAligner) pairMost(gap LineGap) bool {
 	before, after := gap.sizes()
 	if before == 0 || after == 0 {
-		return
+		return true
 	}
 	if int64(before)*int64(after) <= maxTableCells {
 		a.pairByTable(gap)
-		return
+		return true
 	}
-	if !a.pairByDifferences(gap) {
-		a.out.Unresolved = append(a.out.Unresolved, gap)
-	}
+	return a.pairByDifferences(gap)
 }
 
 // pairByTable pairs a longest common subsequence of a small gap.
@@ -195,11 +201,13 @@ func (a *lineAligner) pairByTable(gap LineGap) {
 	}
 }
 
-// pairByDifferences pairs a longest common subsequence with Myers' greedy
-// comparison. It pairs nothing and returns false above maxGapDifferences.
+// pairByDifferences pairs the same lines as pairByTable with Myers' greedy
+// comparison, from the end of the gap to its start. It pairs nothing and returns
+// false above maxGapDifferences.
 func (a *lineAligner) pairByDifferences(gap LineGap) bool {
 	before, after := gap.sizes()
-	// reach[d][(d+k)/2] is the furthest line of before on diagonal k with d differences.
+	// reach[d][(d+k)/2] is the most lines from the end of before that d
+	// differences cover while they cover k fewer lines of after.
 	var reach [][]int32
 	for d := 0; d <= maxGapDifferences; d++ {
 		row := make([]int32, d+1)
@@ -207,11 +215,11 @@ func (a *lineAligner) pairByDifferences(gap LineGap) bool {
 		for k := -d; k <= d; k += 2 {
 			x := 0
 			if d > 0 {
-				x, _ = furthest(reach[d-1], d, k)
+				x = furthest(reach[d-1], d, k)
 			}
 			y := x - k
 			a.out.Steps++
-			for x < before && y < after && a.before[gap.BeforeStart+x] == a.after[gap.AfterStart+y] {
+			for x < before && y < after && a.before[gap.BeforeEnd-1-x] == a.after[gap.AfterEnd-1-y] {
 				x++
 				y++
 				a.out.Steps++
@@ -226,35 +234,32 @@ func (a *lineAligner) pairByDifferences(gap LineGap) bool {
 	return false
 }
 
-// furthest continues diagonal k with difference d from the row before it. It
-// returns where the diagonal starts in before and the diagonal it came from.
-func furthest(previous []int32, d, k int) (x, from int) {
+// furthest continues to diagonal k with difference d from the row before it.
+func furthest(previous []int32, d, k int) int {
 	at := (d + k) / 2 // the row before has diagonal k-1 at at-1 and k+1 at at
 	if k == -d || k != d && previous[at-1] < previous[at] {
-		return int(previous[at]), k + 1
+		return int(previous[at])
 	}
-	return int(previous[at-1]) + 1, k - 1
+	return int(previous[at-1]) + 1
 }
 
+// pairPath walks from the start of a gap. Between equally short ways it removes
+// a line before it adds one, as pairByTable does.
 func (a *lineAligner) pairPath(gap LineGap, reach [][]int32) {
 	x, y := gap.sizes()
-	for d := len(reach) - 1; d >= 0; d-- {
-		start, from := 0, 0
-		if d > 0 {
-			start, from = furthest(reach[d-1], d, x-y)
-		}
-		for x > start && y > 0 {
+	for d := len(reach) - 1; x > 0 && y > 0; {
+		a.out.Steps++
+		if a.before[gap.BeforeEnd-x] == a.after[gap.AfterEnd-y] {
+			a.out.Before[gap.AfterEnd-y] = gap.BeforeEnd - x
 			x--
 			y--
-			a.out.Before[gap.AfterStart+y] = gap.BeforeStart + x
-			a.out.Steps++
+			continue
 		}
-		if d > 0 {
-			if from < x-y {
-				x--
-			} else {
-				y--
-			}
+		d--
+		if k := x - 1 - y; -d <= k && k <= d && int(reach[d][(d+k)/2]) >= x-1 {
+			x--
+		} else {
+			y--
 		}
 	}
 }
