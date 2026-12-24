@@ -151,8 +151,10 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	if len(requestable) > 0 {
 		reachable = readerProfileHeldSet(profile, toolNameSet(slices.Concat(offered, requestable)), effects, host.CommandExternalHidden)
 	}
+	recordReach := sandbox.ProfileReach(profile, nil, host.DeniedRecordKinds, nil,
+		recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker})
 	mode := surfacecatalog.ExecutionMode(surfaceID)
-	facts, factTools, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects)
+	facts, factTools, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects, recordReach)
 	if err != nil {
 		return Reader{}, err
 	}
@@ -160,9 +162,6 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	if hostKind == promptunit.HostCoordinator {
 		role = ReaderRoleCoordinator
 	}
-
-	recordReach := sandbox.ProfileReach(profile, nil, host.DeniedRecordKinds, nil,
-		recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker})
 
 	retained := resolved
 	retained.ProjectedSchemas = nil
@@ -430,12 +429,7 @@ func (r Reader) CanReadRecordRelation(name recordrelations.Name) bool {
 	if !r.Valid() || !r.CanReachProgram("sqlite3") {
 		return false
 	}
-	rel, ok := recordrelations.Lookup(string(name))
-	if !ok {
-		return false
-	}
-	allowed, _ := r.recordReach.CanReadObject(string(name), rel.Database == recordrelations.RootDatabase)
-	return allowed
+	return r.recordReach.CanRead(name)
 }
 
 // CanWriteRecordRelation reports whether r can run a statement of that form

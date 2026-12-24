@@ -237,6 +237,17 @@ func LookupRecordsCommandForm(name string) (RecordsCommandForm, bool) {
 	return RecordsCommandForm{}, false
 }
 
+// CanRead reports whether the actor may read relation name in the database that
+// serves it. A kind that asks first counts: the read itself brings the question.
+func (r Reach) CanRead(name Name) bool {
+	rel, ok := Lookup(string(name))
+	if !ok {
+		return false
+	}
+	allowed, _ := r.CanReadObject(string(name), rel.Database == RootDatabase)
+	return allowed
+}
+
 // CanReadObject decides whether the actor may read object name on either a
 // root database (isRootDB=true) or the reserved records database (isRootDB=false).
 // The decision depends only on the catalog and this Reach — never on whether
