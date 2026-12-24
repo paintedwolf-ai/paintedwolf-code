@@ -14,6 +14,20 @@ import (
 )
 
 // topologyCase models one principal-to-row relationship in the W1 matrix.
+// The matrix covers every form, execution context and session mode.
+var (
+	writeForms = []recordrelations.WriteFormKind{
+		recordrelations.WriteFormInsert, recordrelations.WriteFormInsertSelect,
+		recordrelations.WriteFormUpdate, recordrelations.WriteFormDelete,
+	}
+	writeContexts = []recordrelations.WriteContext{
+		recordrelations.WriteContextForegroundSQLite, recordrelations.WriteContextForegroundPython,
+		recordrelations.WriteContextBackgroundJob, recordrelations.WriteContextSavedView,
+		recordrelations.WriteContextWait, recordrelations.WriteContextSubscribe, recordrelations.WriteContextTrigger,
+	}
+	writeModes = []recordrelations.WriteMode{recordrelations.WriteModeNormal, recordrelations.WriteModeAsk}
+)
+
 type topologyCase struct {
 	name      string
 	topology  recordrelations.Topology
@@ -496,7 +510,7 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 							}
 						}
 					}
-					for _, form := range recordrelations.WriteForms() {
+					for _, form := range writeForms {
 						for _, cols := range colSets {
 							if form == recordrelations.WriteFormDelete && len(cols) > 0 {
 								continue
@@ -504,8 +518,8 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 							if form != recordrelations.WriteFormDelete && len(cols) == 0 && rel.Write != nil {
 								continue
 							}
-							for _, wctx := range recordrelations.WriteContexts() {
-								for _, mode := range recordrelations.WriteModes() {
+							for _, wctx := range writeContexts {
+								for _, mode := range writeModes {
 									if denyCoord && (mode != recordrelations.WriteModeNormal || !wctx.AdmitsWrite()) {
 										continue
 									}

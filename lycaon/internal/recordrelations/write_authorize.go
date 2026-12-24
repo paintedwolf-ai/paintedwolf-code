@@ -18,22 +18,6 @@ const (
 	WriteContextTrigger          WriteContext = "trigger"
 )
 
-// allWriteContexts lists every execution context in the authority matrix.
-var allWriteContexts = []WriteContext{
-	WriteContextForegroundSQLite,
-	WriteContextForegroundPython,
-	WriteContextBackgroundJob,
-	WriteContextSavedView,
-	WriteContextWait,
-	WriteContextSubscribe,
-	WriteContextTrigger,
-}
-
-// WriteContexts returns a copy of every execution context in the matrix.
-func WriteContexts() []WriteContext {
-	return slices.Clone(allWriteContexts)
-}
-
 // AdmitsWrite reports whether ctx is an interactive foreground context that may
 // stage record writes.
 func (c WriteContext) AdmitsWrite() bool {
@@ -48,17 +32,6 @@ const (
 	WriteModeAsk    WriteMode = "ask"
 )
 
-// allWriteModes lists every session mode in the authority matrix.
-var allWriteModes = []WriteMode{
-	WriteModeNormal,
-	WriteModeAsk,
-}
-
-// WriteModes returns a copy of every session mode in the authority matrix.
-func WriteModes() []WriteMode {
-	return slices.Clone(allWriteModes)
-}
-
 // admits reports whether op may be asked for at all in mode m.
 func (m WriteMode) admits(op WriteOperation) bool {
 	return m == WriteModeNormal || m == WriteModeAsk && op.Ask != AskNone
@@ -67,11 +40,6 @@ func (m WriteMode) admits(op WriteOperation) bool {
 // opens reports whether mode m leaves any operation of w to ask for.
 func (m WriteMode) opens(w *WriteSpec) bool {
 	return m == WriteModeNormal || w != nil && slices.ContainsFunc(w.Operations, m.admits)
-}
-
-// ValidWriteMode reports whether m is one of the closed session write modes.
-func ValidWriteMode(m WriteMode) bool {
-	return slices.Contains(allWriteModes, m)
 }
 
 // WriteRefusalReason says why a write was refused before its service saw it.
