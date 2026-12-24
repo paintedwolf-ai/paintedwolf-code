@@ -54,8 +54,7 @@ func TestTrunkBranchDeleteAndPruneDoesNotBreakWorkerCheckpointOrImport(t *testin
 	_, err = exec.Run(t.Context(), ".", "fsck", "--full")
 	testutil.FailErr(t, "worker git fsck after trunk prune", err)
 
-	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "worker_child.txt"}, []byte("built-on-pruned-base\n"), 0o644)
-	testutil.FailErr(t, "write worker_child.txt", err)
+	testutil.FailErr(t, "write worker_child.txt", os.WriteFile(filepath.Join(copiedWorktree(mgr, "view-prune"), "worker_child.txt"), []byte("built-on-pruned-base\n"), 0o644))
 	_, err = exec.Run(t.Context(), ".", "add", "worker_child.txt")
 	testutil.FailErr(t, "git add worker_child.txt", err)
 	_, err = exec.Run(t.Context(), ".", "commit", "-m", "worker commit on top of pruned trunk branch")
@@ -198,8 +197,7 @@ func TestInjectedCaptureAndObjectRetentionFailuresPreserveRecovery(t *testing.T)
 	}
 	testutil.FailErr(t, "finish after repair", finish())
 
-	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "recover_me.txt"}, []byte("precious-worker-work\n"), 0o644)
-	testutil.FailErr(t, "write recover_me.txt", err)
+	testutil.FailErr(t, "write recover_me.txt", os.WriteFile(filepath.Join(copiedWorktree(mgr, "view-fail-recover"), "recover_me.txt"), []byte("precious-worker-work\n"), 0o644))
 	injectedRetainErr := errors.New("injected retention failure")
 	mgr.cfg.FailObjectRetentionHook = func(vID, _ string) error {
 		if vID == "view-fail-recover" {

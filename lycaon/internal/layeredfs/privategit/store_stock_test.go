@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
@@ -218,7 +217,7 @@ func TestCheckpointCreatedObjectsUpdateRetainedStockAndReopen(t *testing.T) {
 
 	mgr := newTestManager(t, fix.tmpDir)
 	const viewID = "view-checkpoint-stock"
-	core := newMountedViewWithManager(t, mgr, viewID, fix.trunkDir)
+	newMountedViewWithManager(t, mgr, viewID, fix.trunkDir)
 	exec := NewGitExecutor(mgr, viewID)
 
 	// Lazy-init private repository on mounted view and check baseline retained stock.
@@ -233,8 +232,7 @@ func TestCheckpointCreatedObjectsUpdateRetainedStockAndReopen(t *testing.T) {
 	}
 
 	// Create a new worker file and commit inside the view, then capture checkpoint Git state.
-	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "checkpoint-stock.txt"}, []byte("new-checkpoint-payload\n"), 0o644)
-	testutil.FailErr(t, "core.WriteFile checkpoint-stock.txt", err)
+	testutil.FailErr(t, "write checkpoint-stock.txt", os.WriteFile(filepath.Join(copiedWorktree(mgr, viewID), "checkpoint-stock.txt"), []byte("new-checkpoint-payload\n"), 0o644))
 	_, err = exec.Run(ctx, ".", "add", "checkpoint-stock.txt")
 	testutil.FailErr(t, "exec.Run add", err)
 	_, err = exec.Run(ctx, ".", "commit", "-m", "worker checkpoint commit")

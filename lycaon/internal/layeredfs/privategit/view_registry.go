@@ -147,8 +147,8 @@ func lookupManagerView(mgr *Manager, rootOrBranchDir, workerID string) (*managed
 }
 
 // PrepareViewGitOperation ensures private Git metadata is initialized on first use for an
-// active worker view, synchronizes layeredfs.Core overlay changes into the private worktree
-// stage before a Git operation, and returns a finish callback to sync worktree mutations back.
+// active worker view, brings private Git state up to date before a Git operation, and returns a
+// callback that settles it afterwards. The worktree itself is never written.
 func PrepareViewGitOperation(
 	ctx context.Context,
 	rootOrBranchDir, workerID string,
@@ -210,15 +210,8 @@ func prepareManagedViewOperation(
 			})
 		}
 	}
-	if err := syncCoreOverlayToWorktree(view); err != nil {
-		return "", noop, true, err
-	}
-	before := captureWorktreeMutationBaseline(view, view.worktreeDir)
 	finish := func() error {
-		overlayErr := syncViewGitOverlay(view)
-		syncErr := syncWorktreeMutationsToCore(view, ".", before)
-		retainErr := retainNewPrivateObjects(ctx, mgr, view, ".")
-		return errors.Join(overlayErr, syncErr, retainErr)
+		return errors.Join(syncViewGitOverlay(view), retainNewPrivateObjects(ctx, mgr, view, "."))
 	}
 	return view.worktreeDir, finish, true, nil
 }

@@ -48,7 +48,7 @@ func TestPrepareViewGitOperationMountedBindingAndCopiedWorktreeDoubleIsolation(t
 
 	// (c) Verify private Git metadata initialization and copied-worktree unit-test double / materialized seed isolation.
 	// Note: newMountedViewWithManager uses populateCopiedWorktreeTestDouble (a unit-test double, not a kernel mount).
-	core := newMountedViewWithManager(t, mgr, "view-mounted", trunk)
+	newMountedViewWithManager(t, mgr, "view-mounted", trunk)
 	wtDir, finish, managed, err := PrepareViewGitOperation(t.Context(), trunk, "worker-view-mounted")
 	testutil.FailErr(t, "PrepareViewGitOperation", err)
 	if !managed || wtDir == "" || wtDir == trunk {
@@ -70,8 +70,7 @@ func TestPrepareViewGitOperationMountedBindingAndCopiedWorktreeDoubleIsolation(t
 		t.Fatalf("expected direct git diff with glob pathspec to observe clean_042.txt edit, got (code %d, err %v):\n%s", code, err, string(directDiff))
 	}
 
-	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "worker_edit.txt"}, []byte("worker-new\n"), 0o644)
-	testutil.FailErr(t, "core.WriteFile worker_edit.txt", err)
+	testutil.FailErr(t, "write worker_edit.txt", os.WriteFile(filepath.Join(wtDir, "worker_edit.txt"), []byte("worker-new\n"), 0o644))
 	exec := NewGitExecutor(mgr, "view-mounted")
 	_, err = exec.Run(t.Context(), ".", "add", "worker_edit.txt")
 	testutil.FailErr(t, "git add", err)

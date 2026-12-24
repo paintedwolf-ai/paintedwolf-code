@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -283,6 +284,99 @@ func TestRestartReDerivesChangesAndRepositoryState(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("the worker's commit left the checkpoint: refs=%v want %s", manifest.PrivateGit.Refs, commit)
+	}
+	testutil.FailErr(t, "destroy", next.DestroyWorkerWorkspace(t.Context(), &Binding{ID: "job-restart", Root: root}))
+}
+
+// A restart rebuilds the view's record from the folder, so what the worker did after its last capture
+// survives the restart and the Git operation that follows it.
+func TestRestartKeepsTheFolderAsTheWorkerLeftIt(t *testing.T) {
+	source := materializedSource(t)
+	gittest.InitCommit(t, source, "initial")
+	branches := t.TempDir()
+	first := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
+	binding, err := first.CreateWorkerWorkspace(t.Context(), source, "job-restart")
+	testutil.FailErr(t, "create", err)
+	root := binding.Root
+	path := func(name string) string { return filepath.Join(root, name) }
+	write := func(name, content string) {
+		testutil.FailErr(t, "write "+name, os.WriteFile(path(name), []byte(content), 0o644))
+	}
+	for _, name := range []string{"main.go", "deleted", "linked", "executable"} {
+		write(name, "captured\n")
+	}
+	testutil.FailErr(t, "delete", os.Remove(path("gone.go")))
+	if _, err := PublishBranchCheckpoint(t.Context(), root); err != nil {
+		t.Fatalf("capture: %v", err)
+	}
+	write("main.go", "latest!!\n")
+	write("gone.go", "back\n")
+	testutil.FailErr(t, "delete", os.Remove(path("deleted")))
+	testutil.FailErr(t, "delete", os.Remove(path("linked")))
+	testutil.FailErr(t, "link", os.Symlink("main.go", path("linked")))
+	testutil.FailErr(t, "change mode", os.Chmod(path("executable"), 0o755))
+
+	releaseBranchClaimState(root)
+	sharedBranchViews.Delete(filepath.Clean(root))
+	next := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
+	_, err = next.RecoverWorkerViews(t.Context())
+	testutil.FailErr(t, "startup recovery", err)
+	requireFolder := func(when string) {
+		t.Helper()
+		for name, want := range map[string]string{"main.go": "latest!!\n", "gone.go": "back\n", "linked": "latest!!\n", "executable": "captured\n"} {
+			raw, err := os.ReadFile(path(name))
+			testutil.FailErr(t, "read "+name, err)
+			if string(raw) != want {
+				t.Fatalf("%s: %s = %q, want %q", when, name, raw, want)
+			}
+		}
+		if _, err := os.Lstat(path("deleted")); !os.IsNotExist(err) {
+			t.Fatalf("%s: a deleted file is back: %v", when, err)
+		}
+		if target, err := os.Readlink(path("linked")); err != nil || target != "main.go" {
+			t.Fatalf("%s: link = %q, %v", when, target, err)
+		}
+		if info, err := os.Lstat(path("executable")); err != nil || info.Mode().Perm() != 0o755 {
+			t.Fatalf("%s: mode = %v, %v", when, info, err)
+		}
+	}
+	requireFolder("after restart")
+	// The first capture reopens the view, which the Git operation then finds.
+	for _, when := range []string{"first capture", "second capture"} {
+		if _, err := PublishBranchCheckpoint(t.Context(), root); err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		_, finish, managed, err := privategit.PrepareViewGitOperation(t.Context(), root, "job-restart")
+		testutil.FailErr(t, "prepare Git operation", err)
+		if !managed {
+			t.Fatal("the reopened view does not serve Git")
+		}
+		requireFolder(when)
+		testutil.FailErr(t, "finish Git operation", finish())
+		requireFolder(when)
+	}
+	storeDir, checkpointID, ok := BranchCheckpoint(root)
+	if !ok {
+		t.Fatal("no checkpoint after restart")
+	}
+	store, err := checkpoint.NewStore(storeDir)
+	testutil.FailErr(t, "open store", err)
+	entries := manifestByPath(t, store, checkpointID)
+	if entry, ok := entries["deleted"]; ok && !entry.Deleted {
+		t.Fatalf("the checkpoint holds the deleted file: %+v", entry)
+	}
+	if got := entries["linked"].Final.LinkTarget; got != "main.go" {
+		t.Fatalf("captured link = %q", got)
+	}
+	if got := entries["executable"].Final.Mode.Perm(); got != 0o755 {
+		t.Fatalf("captured mode = %v", got)
+	}
+	for name, want := range map[string]string{"main.go": "latest!!\n", "gone.go": "back\n"} {
+		raw, err := store.ReadBlob(entries[name].Final.SHA256)
+		testutil.FailErr(t, "read captured "+name, err)
+		if string(raw) != want {
+			t.Fatalf("checkpoint holds %s = %q, want %q", name, raw, want)
+		}
 	}
 	testutil.FailErr(t, "destroy", next.DestroyWorkerWorkspace(t.Context(), &Binding{ID: "job-restart", Root: root}))
 }
