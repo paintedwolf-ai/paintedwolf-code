@@ -205,7 +205,7 @@ func (s *workspaceStore) recordDroppedTables(ctx context.Context) error {
 
 func (s *workspaceStore) isStaged() bool { return s.leases["main"].Staged != nil }
 
-func (s *session) beginStaged(ctx context.Context, p *admit.Plan, deps proof) (bool, error) {
+func (s *session) beginStaged(ctx context.Context, deps proof) (bool, error) {
 	all := proof{}
 	all.merge(s.store.tx.deps)
 	all.merge(deps)
