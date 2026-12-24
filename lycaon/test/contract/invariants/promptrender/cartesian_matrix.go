@@ -492,6 +492,14 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	tracker.ExpectZeroRuleBranch("COMMAND_DATABASE_STOPPED", "steps[1].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
 	tracker.ExpectZeroRuleBranch(policycode.CommandRecordsNotAvailable.String(), "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
 	tracker.ExpectZeroRuleBranch(policycode.PythonDatabaseProtected.String(), "steps[1].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
+	const citedRecordReach = "ResolveUncreditedCitation fills citation_uncredited_query only when gc.Reach.RecordRelation admits the cited relation, which requires ProgramMode(\"sqlite3\", \"query\") on the same request, and the step runs exactly that query"
+	for _, code := range []policycode.Code{
+		policycode.InvestCitationUnverifiable, policycode.InvestHandleNotObserved, policycode.MidTurnNoteHandleUnground,
+		policycode.SubmitVerdictCitationUngrounded, policycode.SynthCitationUnverifiable, policycode.SynthHandleNotInLegs,
+		policycode.WorkerEvidenceHandleUnknown,
+	} {
+		tracker.ExpectZeroRuleBranch(code.String(), "steps[0].reach", hoststate.ExpectedZeroFalse, citedRecordReach)
+	}
 	tracker.ExpectZeroRuleBranch(policycode.CommandDatabaseOperandProtected.String(), "steps[1].reach", hoststate.ExpectedZeroFalse,
 		"step.when paintedwolf.database_python requires gc.Reach.AcceptsField(\"python\", \"module\") in BlockPlane, which structurally implies Sequence(python, module=portablepython.help) == true")
 	tracker.ExpectZeroRuleBranch(policycode.PythonDatabaseProtected.String(), "steps[0].reach", hoststate.ExpectedZeroFalse,
