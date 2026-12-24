@@ -53,6 +53,8 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		code = policycode.CommandDatabaseStateUnverified
 	case shell.Busy:
 		data["database_busy"] = true
+	case shell.SourceChanged:
+		data["database_source_changed"] = true
 	case shell.Stale, shell.Missing:
 		data["database_stale"] = true
 		code = policycode.CommandDatabaseStateUnverified
