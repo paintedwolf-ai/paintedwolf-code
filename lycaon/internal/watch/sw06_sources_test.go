@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -425,6 +426,46 @@ func TestSW06SamplerDeduplicationDomainIsolationOwnerTeardownAndRevocation(t *te
 		t.Fatalf("revoked probe must transition watch to source_lost: %+v", afterProbeRevoke)
 	}
 	revoked.Store(false)
+}
+
+// An endpoint the session may not reach ends the watch, once or repeating, and
+// the watch says which barrier it met.
+func TestAWatchSaysWhichBarrierEndedIt(t *testing.T) {
+	store, clock, _, owner := openTestWatchStore(t)
+	confine.SetEgressResolver(func(context.Context, confine.EgressCommand, egressproxy.Endpoint, *confine.EgressDetectionCitation) bool {
+		return false
+	})
+	t.Cleanup(func() { confine.SetEgressResolver(nil) })
+	granted := Authority{LoopbackGranted: true, LoopbackPorts: []uint16{8080}}
+	for _, tc := range []struct {
+		condition awaitstore.Condition
+		reason    string
+	}{
+		{awaitstore.Condition{Kind: "port_ready", Host: "127.0.0.1", Port: 8081}, "out_of_reach"},
+		{awaitstore.Condition{Kind: "http_ready", URL: "http://127.0.0.1:8081/", Method: "GET"}, "out_of_reach"},
+		{awaitstore.Condition{Kind: "http_ready", URL: "http://127.0.0.1:8080/", Method: "GET"}, "host_denied"},
+	} {
+		for _, repeat := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/%s/repeat=%t", tc.condition.Kind, tc.reason, repeat), func(t *testing.T) {
+				registered, err := store.Register(t.Context(), RegisterRequest{
+					Owner: owner, Authority: granted, Repeat: repeat, Conditions: []awaitstore.Condition{tc.condition},
+				})
+				testutil.FailErr(t, "register", err)
+				clock.Advance(SamplerMinInterval)
+				testutil.FailErr(t, "probe", store.AdvanceDue(t.Context()))
+				view, err := store.Inspect(t.Context(), owner, registered.Handle)
+				testutil.FailErr(t, "inspect", err)
+				if view.State != StateTerminal || view.Outcome != OutcomeSourceLost || view.LatestMatch == nil {
+					t.Fatalf("watch = %+v, want it ended without its source", view)
+				}
+				var evidence struct{ Reason string }
+				testutil.FailErr(t, "decode evidence", json.Unmarshal(view.LatestMatch.Evidence, &evidence))
+				if view.LatestMatch.Outcome != string(awaitstore.OutcomeDenied) || evidence.Reason != tc.reason {
+					t.Fatalf("last match = %+v (%s), want denied for %s", view.LatestMatch, view.LatestMatch.Evidence, tc.reason)
+				}
+			})
+		}
+	}
 }
 
 func TestSW06SamplerFairRoundRobinAndOwnerTeardown(t *testing.T) {

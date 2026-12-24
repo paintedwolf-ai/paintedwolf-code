@@ -16,7 +16,9 @@ import (
 type TaskConfinement struct {
 	TaskID  string
 	Network []confine.EgressHost
-	Report  confine.Report
+	// NetworkOmitted counts connections that Network does not name.
+	NetworkOmitted int
+	Report         confine.Report
 	// SettledProcesses counts processes the host ended with the job.
 	SettledProcesses int
 }
@@ -29,17 +31,20 @@ func (r *Output) Confinements(ctx context.Context, sessionID string, handles ...
 		r.jobs.mu.Lock()
 		confinement, running := proc.confinementLocked(), !proc.ended
 		reason, settled := proc.reason, proc.settledProcesses
+		network, omitted := proc.destinationsLocked()
 		projector := r.projector
 		r.jobs.mu.Unlock()
 		if running {
 			reason, settled = "", 0
 		}
 		screen := taskScreen{projector: projector, scope: processCaptureScope(proc)}
-		refusal := confine.AttributeRefusal(confinement.Boundary, confinement.RefusalContext(running, reason, settled))
+		observed := confinement.RefusalContext(running, reason, settled)
+		observed.MediatedNetwork = network
+		refusal := confine.AttributeRefusal(confinement.Boundary, observed)
 		if confinement.Boundary.Applied && !running {
 			settled = confinement.MergedObservation(refusal.Observation).SettledProcesses
 		}
-		task := TaskConfinement{TaskID: job.ID, Network: confinement.Network(), SettledProcesses: settled}
+		task := TaskConfinement{TaskID: job.ID, Network: network, NetworkOmitted: omitted, SettledProcesses: settled}
 		task.Report = confinement.Report.WithSandboxRefusals(confinement.Refusals())
 		task.Report.BoundaryRefusal = string(refusal.Attribution)
 		if err := screen.confinement(ctx, &task); err != nil {

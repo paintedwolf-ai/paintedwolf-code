@@ -75,3 +75,32 @@ func TestConfinementReadsAreScreenedDistinctAndComplete(t *testing.T) {
 		t.Fatalf("the read changed the job's refusals to %+v", got)
 	}
 }
+
+// A read counts every connection of a job, whether its stage has settled, is
+// still running or ran before the job existed.
+func TestConfinementReadsCountConnectionsOfEveryStage(t *testing.T) {
+	r := NewRegistry(DefaultConfig(), Hooks{})
+	r.Output.SetCaptureProjector(projectionProjector())
+	stage := func(name string) *recordingLease {
+		return &recordingLease{hosts: []confine.EgressHost{{Host: name, Port: 443, Allowed: true, Attempts: 1}}, omitted: 2}
+	}
+	var history ProgramHistory
+	before := stage("before.example")
+	history.Settle(appliedStage(before), confine.SandboxRefusals{}, before.hosts)
+	handle, _ := runningProgram(t, r, history)
+	running := stage("running.example")
+	settle := r.AttachProgramStage(t.Context(), "session", handle, appliedStage(running))
+	read := func() TaskConfinement {
+		tasks, err := r.Output.Confinements(t.Context(), "session", handle)
+		testutil.FailErr(t, "read confinement", err)
+		return tasks[0]
+	}
+	live := read()
+	settle(confine.SandboxRefusals{}, running.hosts)
+	if len(live.Network) != 2 || live.NetworkOmitted != 4 {
+		t.Fatalf("network = %+v and %d omitted, want two destinations and four connections", live.Network, live.NetworkOmitted)
+	}
+	if settled := read(); !reflect.DeepEqual(settled, live) {
+		t.Fatalf("settling the stage changed the read from %+v to %+v", live, settled)
+	}
+}
