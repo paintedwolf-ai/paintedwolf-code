@@ -53,6 +53,7 @@ type Worker struct {
 	ResultsAhead      int64                 `json:"results_ahead"`
 	StopRequestedAt   string                `json:"stop_requested_at,omitempty"`
 	StopRequestedSeq  int64                 `json:"stop_requested_seq,omitempty"`
+	StopReason        string                `json:"stop_reason,omitempty"`
 	CreatedAt         string                `json:"created_at"`
 	UpdatedAt         string                `json:"updated_at,omitempty"`
 }
@@ -67,7 +68,7 @@ func workerFromRow(w db.Workers) Worker {
 		Files: decodeStringSlice(w.FilesJson), Criteria: decodeStringSlice(w.CriteriaJson),
 		ClosedAt: w.ClosedAt.String, ClosedReason: w.ClosedReason,
 		NextRoundOrdinal: w.NextRoundOrdinal, NextMessageSeq: w.NextMessageSeq,
-		ResultsAhead: w.ResultsAhead, StopRequestedAt: w.StopRequestedAt.String, StopRequestedSeq: w.StopRequestedSeq.Int64,
+		ResultsAhead: w.ResultsAhead, StopRequestedAt: w.StopRequestedAt.String, StopRequestedSeq: w.StopRequestedSeq.Int64, StopReason: w.StopReason,
 		CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt,
 	}
 }
@@ -357,18 +358,36 @@ func (s *Store) Close(ctx context.Context, actor Actor, op Op, workerID, reason 
 		} else if !db.IsNoRows(err) {
 			return CloseReceipt{}, err
 		}
-		if err := q.DeleteRoundlessWorkerProducerDependencies(ctx, w.ID); err != nil {
-			return CloseReceipt{}, err
-		}
 		now := s.stamp()
-		if _, err := q.CloseWorker(ctx, db.CloseWorkerParams{ClosedAt: nullString(now), ClosedReason: reason, ID: w.ID}); err != nil {
-			return CloseReceipt{}, err
-		}
-		if _, err := q.EndWorkerReplyRequests(ctx, db.EndWorkerReplyRequestsParams{ClosedBy: actor.PrincipalID, ClosedAt: nullString(now), WorkerID: w.ID}); err != nil {
-			return CloseReceipt{}, err
-		}
-		return CloseReceipt{WorkerID: w.ID, ClosedAt: now}, nil
+		return CloseReceipt{WorkerID: w.ID, ClosedAt: now}, closeWorker(ctx, q, w.ID, actor.PrincipalID, reason, now)
 	})
+}
+
+func closeWorker(ctx context.Context, q *db.Queries, workerID, closedBy, reason, now string) error {
+	if err := q.DeleteRoundlessWorkerProducerDependencies(ctx, workerID); err != nil {
+		return err
+	}
+	if _, err := q.CloseWorker(ctx, db.CloseWorkerParams{ClosedAt: nullString(now), ClosedReason: reason, ID: workerID}); err != nil {
+		return err
+	}
+	_, err := q.EndWorkerReplyRequests(ctx, db.EndWorkerReplyRequestsParams{ClosedBy: closedBy, ClosedAt: nullString(now), WorkerID: workerID})
+	return err
+}
+
+// SettleWithdrawal closes a worker whose withdrawal its last round has now
+// settled for. Any other worker stays open.
+func SettleWithdrawal(ctx context.Context, q *db.Queries, w db.Workers, now string) error {
+	if w.StopWithdraws == 0 || w.ClosedAt.Valid {
+		return nil
+	}
+	return closeWorker(ctx, q, w.ID, w.SessionID, withdrawalReason(w.StopReason), now)
+}
+
+func withdrawalReason(reason string) string {
+	if reason = strings.TrimSpace(reason); reason != "" {
+		return reason
+	}
+	return CloseWithdrawn
 }
 
 // Self returns the worker whose child session the actor runs in.
@@ -444,8 +463,27 @@ func (s *Store) SetResultsAhead(ctx context.Context, actor Actor, op Op, workerI
 // the request before its next step and closes out; a round that no executor
 // holds is fenced here, so nothing can claim it afterwards.
 func (s *Store) RequestStop(ctx context.Context, actor Actor, workerID, reason string) (string, error) {
+	return s.requestStop(ctx, actor, workerID, reason, false)
+}
+
+// Withdraw stops a worker that has not run and closes it, at once or together
+// with the settlement of its waiting round, whose job it returns.
+func (s *Store) Withdraw(ctx context.Context, actor Actor, op Op, workerID, reason string) (string, error) {
+	jobID, err := s.requestStop(ctx, actor, workerID, reason, true)
+	if err != nil || jobID != "" {
+		return jobID, err
+	}
+	_, err = s.Close(ctx, actor, op, workerID, withdrawalReason(reason))
+	return "", err
+}
+
+func (s *Store) requestStop(ctx context.Context, actor Actor, workerID, reason string, withdraw bool) (string, error) {
 	if err := actor.check(); err != nil {
 		return "", err
+	}
+	withdraws := int64(0)
+	if withdraw {
+		withdraws = 1
 	}
 	var jobID string
 	err := s.transact(ctx, func(q *db.Queries, _ *sql.Tx) error {
@@ -457,6 +495,7 @@ func (s *Store) RequestStop(ctx context.Context, actor Actor, workerID, reason s
 		if _, err := q.RecordWorkerStopRequested(ctx, db.RecordWorkerStopRequestedParams{
 			RequestedAt: now,
 			Reason:      strings.TrimSpace(reason),
+			Withdraws:   withdraws,
 			ID:          w.ID,
 		}); err != nil {
 			return err

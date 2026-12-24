@@ -200,6 +200,9 @@ func (s *SQLStore) settleWorkerRoundTx(
 				return settlementOutcome{}, err
 			}
 		}
+		if err := workerrecords.SettleWithdrawal(ctx, q, w, completedAt); err != nil {
+			return settlementOutcome{}, err
+		}
 		return settlementOutcome{nextRefused: decision.Refused}, nil
 	}
 

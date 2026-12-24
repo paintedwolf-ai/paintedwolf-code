@@ -30,16 +30,18 @@ type startAdmission interface {
 	PublishEnqueued(ctx context.Context, jobID string)
 }
 
-// WorkerRows applies writes to the workers relation. A start goes through the
-// service the task tool uses.
+// WorkerRows applies writes to the workers relation. A start and a stop go
+// through the services that the task and worker_cancel tools use.
 type WorkerRows struct {
 	starts *WorkerStarts
 	queue  startAdmission
+	stops  CancelToolDeps
 }
 
-// NewWorkerRows binds the relation's writes to the start service's parts.
-func NewWorkerRows(deps TaskToolDeps, queue *SQLQueue) *WorkerRows {
-	return &WorkerRows{starts: &WorkerStarts{deps: deps, identity: deps.IdentityResolver()}, queue: queue}
+// NewWorkerRows binds the relation's writes to what the task and worker_cancel
+// tools run on.
+func NewWorkerRows(starts TaskToolDeps, stops CancelToolDeps, queue *SQLQueue) *WorkerRows {
+	return &WorkerRows{starts: &WorkerStarts{deps: starts, identity: starts.IdentityResolver()}, stops: stops, queue: queue}
 }
 
 var (
@@ -50,9 +52,13 @@ var (
 )
 
 const (
-	// Outcomes of a started row.
 	workerStarted = "started"
 	workerQueued  = "queued"
+	// workerStopping is a stopped worker whose round has yet to settle.
+	workerStopping  = "stopping"
+	workerWithdrawn = "withdrawn"
+
+	stopRequested = "requested"
 )
 
 // WorkerRowPreparer completes the starts that one tool call's rows ask for.
@@ -229,39 +235,78 @@ func (w *WorkerRows) start(ctx context.Context, tx *sql.Tx, r recordrelations.Wr
 
 func (w *WorkerRows) update(ctx context.Context, tx *sql.Tx, c recordcommits.Commit, r recordrelations.WriteRequest) (recordcommits.RowResult, error) {
 	id, _ := r.Before["worker_id"].(string)
-	ahead, ok := r.Values["results_ahead"].(int64)
-	if !ok {
-		return recordcommits.RowResult{}, workerrecords.ErrInvalidResultsAhead
-	}
-	if r.Before["results_ahead"] == ahead {
-		return recordcommits.RowResult{RowID: id}, nil
-	}
 	op := workerrecords.Op{ID: fmt.Sprintf("workers:%s:%s/%d/%d", c.SessionID, c.OperationID, c.Position, r.Position)}
-	actor := workerrecords.Actor{SessionID: c.SessionID, Role: workerrecords.RoleCoordinator, PrincipalID: c.SessionID}
-	receipt, err := w.starts.deps.WorkerRecords.Within(tx).SetResultsAhead(ctx, actor, op, id, ahead)
-	return recordcommits.RowResult{RowID: receipt.WorkerID, Changed: true}, err
+	out := recordcommits.RowResult{RowID: id}
+	if value, given := r.Values["results_ahead"]; given && value != r.Before["results_ahead"] {
+		ahead, ok := value.(int64)
+		if !ok {
+			return out, workerrecords.ErrInvalidResultsAhead
+		}
+		if _, err := w.starts.deps.WorkerRecords.Within(tx).SetResultsAhead(ctx, rowActor(c), op, id, ahead); err != nil {
+			return out, err
+		}
+		out.Changed = true
+	}
+	if r.Values["stop"] != stopRequested {
+		return out, nil
+	}
+	reason, _ := r.Values["stop_reason"].(string)
+	stop, err := w.stops.Workers.StopTx(ctx, tx, rowActor(c), workerrecords.Op{ID: op.ID + ":stop"}, id, reason)
+	if err != nil {
+		name, _ := r.Before["name"].(string)
+		return out, ToolRejectFromError("worker_cancel", name, "", err)
+	}
+	out.Changed, out.JobID, out.Outcome = true, stop.JobID, workerStopping
+	if stop.Withdrawn {
+		out.Outcome = workerWithdrawn
+	}
+	return out, nil
 }
 
-// Committed shows the started jobs and lets an executor claim them. A claimer
-// that misses this finds the pending job by itself.
+// rowActor is the coordinator whose command made the commit.
+func rowActor(c recordcommits.Commit) workerrecords.Actor {
+	return workerrecords.Actor{SessionID: c.SessionID, Role: workerrecords.RoleCoordinator, PrincipalID: c.SessionID}
+}
+
+// Committed carries out what the rows recorded. Whatever it does not reach is
+// found by itself: a claimer looks for pending jobs, a running worker reads its
+// stop, and recovery settles a stopped round that nobody runs.
 func (w *WorkerRows) Committed(ctx context.Context, c recordcommits.Commit, rows []recordcommits.RowResult) {
 	for _, row := range rows {
 		if row.JobID == "" {
 			continue
 		}
-		w.queue.PublishEnqueued(ctx, row.JobID)
-		round, ok, err := w.starts.deps.WorkerRecords.RoundByJob(ctx, row.JobID)
+		var err error
+		if row.Outcome == workerStopping || row.Outcome == workerWithdrawn {
+			err = w.cancelStopped(ctx, c, row)
+		} else {
+			err = w.announceStarted(ctx, c, row)
+		}
 		if err != nil {
-			slog.WarnContext(ctx, "started worker's round was not read", "component", "worker_rows", "job_id", row.JobID, "error", err)
-			continue
-		}
-		if !ok {
-			continue
-		}
-		if subject, reviews := round.Subject(); reviews {
-			w.starts.deps.Reviews.ReviewStarted(workerrecords.Actor{SessionID: c.SessionID, Role: workerrecords.RoleCoordinator, PrincipalID: c.SessionID}, subject)
+			slog.WarnContext(ctx, "worker row was not followed up", "component", "worker_rows", "job_id", row.JobID, "outcome", row.Outcome, "error", err)
 		}
 	}
+}
+
+func (w *WorkerRows) cancelStopped(ctx context.Context, c recordcommits.Commit, row recordcommits.RowResult) error {
+	worker, err := w.starts.deps.WorkerRecords.Worker(ctx, rowActor(c), row.RowID)
+	if err != nil {
+		return err
+	}
+	_, err = w.stops.Cancel.CancelForSession(ctx, c.SessionID, row.JobID, worker.StopReason)
+	return err
+}
+
+func (w *WorkerRows) announceStarted(ctx context.Context, c recordcommits.Commit, row recordcommits.RowResult) error {
+	w.queue.PublishEnqueued(ctx, row.JobID)
+	round, ok, err := w.starts.deps.WorkerRecords.RoundByJob(ctx, row.JobID)
+	if err != nil || !ok {
+		return err
+	}
+	if subject, reviews := round.Subject(); reviews {
+		w.starts.deps.Reviews.ReviewStarted(rowActor(c), subject)
+	}
+	return nil
 }
 
 func decodeStart(r recordrelations.WriteRequest) (PreparedStart, error) {

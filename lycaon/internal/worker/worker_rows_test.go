@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -43,7 +44,9 @@ func newRowsFixture(t *testing.T) *rowsFixture {
 		Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt, TaskReceipt: f.queue.reads.TaskReceipt,
 	}
 	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, deps))
-	return &rowsFixture{workerToolsFixture: f, rows: NewWorkerRows(deps, f.queue)}
+	stops := CancelToolDeps{Cancel: &CancelService{Queue: f.queue, Tasks: f.queue.reads}, Workers: f.ops}
+	testutil.FailErr(t, "register worker_cancel", RegisterWorkerCancelTool(f.reg, stops))
+	return &rowsFixture{workerToolsFixture: f, rows: NewWorkerRows(deps, stops, f.queue)}
 }
 
 func (f *rowsFixture) store() *recordcommits.Store {
@@ -293,6 +296,112 @@ func TestOneCommitStartsAllItsWorkersOrNone(t *testing.T) {
 	var refused *recordrelations.RequestRefusedError
 	if !errors.As(err, &refused) || refused.Position != 2 || countJobs(t, f.db) != before {
 		t.Fatalf("a taken name: %v, %d jobs", err, countJobs(t, f.db))
+	}
+}
+
+// stop stops the named worker by a row.
+func (f *rowsFixture) stop(t *testing.T, call, name, reason string) error {
+	t.Helper()
+	w, err := f.records.Resolve(t.Context(), f.coord, name)
+	testutil.FailErr(t, "resolve "+name, err)
+	c := f.store().Begin("coord", call, "coordinator")
+	p, err := c.Propose(t.Context(), "op-"+call, []recordrelations.WriteRequest{{
+		Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestUpdate, Settles: recordrelations.SettleCommit,
+		Before: map[string]any{"worker_id": w.ID, "name": w.Name, "stop": nil}, Values: map[string]any{"stop": stopRequested, "stop_reason": reason},
+	}}, map[string]recordcommits.Preparer{workersService: f.preparer(call)})
+	if err != nil {
+		return err
+	}
+	_, err = c.Commit(t.Context(), p)
+	return err
+}
+
+// A stop by a row leaves what worker_cancel leaves, in every state a worker can
+// be stopped in, and refuses the others alike.
+func TestStoppedRowIsTheToolsStop(t *testing.T) {
+	start := func(t *testing.T, f *rowsFixture, name string, after ...any) string {
+		t.Helper()
+		args := map[string]any{"name": name, "agent_type": "repo-researcher", "brief": map[string]any{"goal": "look", "done_when": []any{"seen"}}}
+		if len(after) > 0 {
+			args["after_workers"] = after
+		}
+		_, effects, err := f.runOut(t, "task", "start-"+name, args)
+		testutil.FailErr(t, "start "+name, err)
+		return effects.Dispatch.WorkerID
+	}
+	states := map[string]func(*testing.T, *rowsFixture){
+		"queued": func(t *testing.T, f *rowsFixture) { start(t, f, "target") },
+		"waiting": func(t *testing.T, f *rowsFixture) {
+			start(t, f, "producer")
+			start(t, f, "target", "producer")
+		},
+		"running": func(t *testing.T, f *rowsFixture) {
+			job := start(t, f, "target")
+			_, err := f.db.ExecContext(t.Context(), `DELETE FROM workers WHERE id = ?`, f.workerID)
+			testutil.FailErr(t, "free the child session", err)
+			claimed, err := f.queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+			testutil.FailErr(t, "claim", err)
+			if claimed.ID != job {
+				t.Fatalf("claimed %s, want %s", claimed.ID, job)
+			}
+			testutil.FailErr(t, "bind child", f.queue.store.SetChildSessionID(t.Context(), job, "child"))
+		},
+		"stopped before": func(t *testing.T, f *rowsFixture) {
+			start(t, f, "target")
+			_, err := f.run(t, "worker_cancel", "first-stop", map[string]any{"worker": "target"})
+			testutil.FailErr(t, "stop once", err)
+		},
+	}
+	for state, reach := range states {
+		for _, reason := range []string{"", "with `backticks`\nand a line"} {
+			t.Run(fmt.Sprintf("%s/%t", state, reason != ""), func(t *testing.T) {
+				byTool, byRow := newRowsFixture(t), newRowsFixture(t)
+				reach(t, byTool)
+				reach(t, byRow)
+				args := map[string]any{"worker": "target"}
+				if reason != "" {
+					args["reason"] = reason
+				}
+				_, toolErr := byTool.run(t, "worker_cancel", "stop", args)
+				rowErr := byRow.stop(t, "stop", "target", reason)
+				if toolErr != nil || rowErr != nil {
+					sameRefusal(t, args, toolErr, rowErr)
+				}
+				if tool, rows := byTool.started(t), byRow.started(t); !slices.Equal(tool, rows) {
+					t.Fatalf("tool %s\nrows %s", strings.Join(tool, "\n"), strings.Join(rows, "\n"))
+				}
+			})
+		}
+	}
+}
+
+// A withdrawn worker is closed with the settlement of its waiting round, also
+// when the host ends before it carried out the stop.
+func TestAWithdrawnWorkerClosesAfterARestart(t *testing.T) {
+	f := newRowsFixture(t)
+	for _, args := range []map[string]any{
+		{"name": "producer", "agent_type": "repo-researcher", "brief": map[string]any{"goal": "look", "done_when": []any{"seen"}}},
+		{"name": "target", "agent_type": "repo-researcher", "brief": map[string]any{"goal": "look", "done_when": []any{"seen"}}, "after_workers": []any{"producer"}},
+	} {
+		_, err := f.run(t, "task", "start-"+args["name"].(string), args)
+		testutil.FailErr(t, "start", err)
+	}
+	w, err := f.records.Resolve(t.Context(), f.coord, "target")
+	testutil.FailErr(t, "resolve", err)
+	tx, err := f.db.BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin", err)
+	stop, err := f.ops.StopTx(t.Context(), tx, f.coord, workerrecords.Op{ID: "stop"}, w.ID, "not needed")
+	testutil.FailErr(t, "record the stop", err)
+	testutil.FailErr(t, "commit", tx.Commit())
+	if !stop.Withdrawn || stop.JobID == "" {
+		t.Fatalf("stop = %+v", stop)
+	}
+	_, err = NewSQLServices(f.db, 1).Queue.RecoverExpiredClaims(t.Context())
+	testutil.FailErr(t, "recover after restart", err)
+	w, err = f.records.Worker(t.Context(), f.coord, w.ID)
+	testutil.FailErr(t, "worker", err)
+	if w.ClosedAt == "" || w.ClosedReason != "not needed" {
+		t.Fatalf("withdrawn worker = %+v", w)
 	}
 }
 
