@@ -41,7 +41,7 @@ func (s *workspaceStore) openCatalog(ctx context.Context) error {
 	if err := s.acquireWriter(ctx); err != nil {
 		return err
 	}
-	if _, err = s.c.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+	if err = s.boundary(ctx, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
 	if err := s.pin(ctx); err != nil {
@@ -61,8 +61,7 @@ func (s *workspaceStore) openCatalog(ctx context.Context) error {
 		return err
 	}
 	if err := s.publish(ctx, []string{s.leases["main"].RootID}, func() error {
-		_, e := s.c.ExecContext(ctx, "COMMIT")
-		return e
+		return s.boundary(ctx, "COMMIT")
 	}); err != nil {
 		return err
 	}
