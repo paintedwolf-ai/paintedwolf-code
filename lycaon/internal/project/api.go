@@ -25,7 +25,7 @@ func ToAPI(p *Project) api.Project {
 			DestinationPath: p.Promotion.DestinationPath,
 			InitGit:         p.Promotion.InitGit,
 			Phase:           string(p.Promotion.Phase),
-			RecoveryCode:    string(reportedRecoveryCode(p.Promotion)),
+			RecoveryCode:    reportedRecoveryCode(p.Promotion),
 			WaitingFor:      string(p.Promotion.Outcome.WaitingFor),
 			UpdatedAt:       p.Promotion.UpdatedAt,
 		}
@@ -87,14 +87,18 @@ func ToFolderDetectProject(p *Project, resolved string) api.FolderDetectProject 
 	}
 }
 
-// reportedRecoveryCode adds the one stop that has no stored code. A promotion
-// that waits has not stopped.
-func reportedRecoveryCode(promotion *Promotion) PromotionRecoveryCode {
+// storeFailedCode is reported beside the stored PromotionRecoveryCode values and
+// is never one of them: the store is what failed.
+const storeFailedCode = "store_failed"
+
+// reportedRecoveryCode is the reason a promotion stopped. One that waits has not
+// stopped.
+func reportedRecoveryCode(promotion *Promotion) string {
 	switch {
 	case promotion.Outcome.WaitingFor != PromotionWaitNone:
-		return PromotionRecoveryNone
+		return ""
 	case promotion.RecoveryCode == PromotionRecoveryNone && promotion.Outcome.StoreFailed:
-		return PromotionRecoveryStoreFailed
+		return storeFailedCode
 	}
-	return promotion.RecoveryCode
+	return string(promotion.RecoveryCode)
 }
