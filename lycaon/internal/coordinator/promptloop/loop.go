@@ -352,11 +352,7 @@ func (l *PromptLoop) preparePromptLoop(ctx context.Context, in PromptRunInput) (
 	if err := l.Projection.seedModelIteration(ctx, in.AttemptID, setup.state); err != nil {
 		return nil, err
 	}
-	history, err := l.Nudges.expireSettledRepairs(ctx, in.SessionID, in.History)
-	if err != nil {
-		return nil, err
-	}
-	setup.state.history = history
+	setup.state.markCarried(in.History)
 	if err := l.reconcileMidTurnNoteRepairOnStart(ctx, setup.sess, setup.sessionID, setup.state); err != nil {
 		return nil, err
 	}
@@ -370,7 +366,7 @@ func (l *PromptLoop) preparePromptLoop(ctx context.Context, in PromptRunInput) (
 	if l.Context.Deps.Limits != nil {
 		setup.limits = l.Context.Deps.Limits(ctx, setup.sess)
 	}
-	err = l.Context.refreshCoordinatorSurface(
+	err := l.Context.refreshCoordinatorSurface(
 		ctx, setup.sess, setup.sessionID, setup.profileID, setup.state)
 	if err != nil {
 		return nil, err

@@ -71,7 +71,9 @@ type turnStreamState struct {
 	lastAssistantContent string
 	// deferredUserNudges flush when the draft slot closes.
 	deferredUserNudges []api.Message
-	turnsRanThisRun    int
+	// carriedThrough is the last history row a request has carried.
+	carriedThrough  string
+	turnsRanThisRun int
 	// offeredToolNames distinguishes unstamped requests from an empty tool set.
 	offeredToolNames      []string
 	offeredToolSchemas    map[string]map[string]any
@@ -335,10 +337,6 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 		return out, err
 	}
 	st.history[len(st.history)-1] = committed
-	st.history, err = l.Nudges.retireToolFreeDraftRecovery(ctx, sessionID, st.history, committed.ID)
-	if err != nil {
-		return out, err
-	}
 	if err := l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, committed.ID); err != nil {
 		return out, err
 	}

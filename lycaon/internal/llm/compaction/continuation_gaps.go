@@ -103,7 +103,7 @@ func scanOmittedSources(ctx context.Context, info SessionInfo, removed []Context
 		for _, raw := range page {
 			presentIDs[raw.ID] = true
 		}
-		filtered := api.DropDerivedMidTurnNotes(api.FilterPromptHistory(page))
+		filtered := api.FilterSummaryHistory(page)
 		for _, row := range filtered {
 			if offered[row.ID] || summarized[row.ID] || row.CompactionCheckpoint || messageview.IsCompactionSummary(row.ContentParts) {
 				continue

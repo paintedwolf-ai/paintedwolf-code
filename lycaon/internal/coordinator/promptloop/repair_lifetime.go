@@ -2,28 +2,44 @@ package promptloop
 
 import (
 	"context"
-	"strings"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// supersedeHostNudges retires rows that nudge replaces so current instructions
-// follow the latest evidence. A repair replaces every active repair; stored rows
-// stay for audit.
-func (l *turnNudges) supersedeHostNudges(
+// markCarried records that a request carries history. What a request has
+// carried stays as it was sent.
+func (st *promptLoopTurnState) markCarried(history []api.Message) {
+	if st != nil && len(history) > 0 {
+		st.carriedThrough = history[len(history)-1].ID
+	}
+}
+
+// uncarriedStart returns the index of the first row no request has carried.
+func (st *promptLoopTurnState) uncarriedStart(history []api.Message) int {
+	if st == nil || st.carriedThrough == "" {
+		return len(history)
+	}
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].ID == st.carriedThrough {
+			return i + 1
+		}
+	}
+	return len(history)
+}
+
+// replaceUnsentNudges retires the rows that nudge replaces before any request
+// carried them.
+func (l *turnNudges) replaceUnsentNudges(
 	ctx context.Context,
 	sessionID string,
 	history []api.Message,
 	nudge api.Message,
 	st *promptLoopTurnState,
 ) ([]api.Message, error) {
-	signalID := strings.TrimSpace(nudge.HostSignalID)
-	repair := api.IsActiveRepair(nudge)
-	out := make([]api.Message, 0, len(history)+1)
-	for _, msg := range history {
-		superseded := msg.Origin == api.MessageOriginHost && msg.DraftStatus != api.DraftStatusWithdrawn &&
-			((signalID != "" && strings.TrimSpace(msg.HostSignalID) == signalID) || (repair && api.IsActiveRepair(msg)))
-		if !superseded {
+	from := st.uncarriedStart(history)
+	out := append(make([]api.Message, 0, len(history)+1), history[:from]...)
+	for _, msg := range history[from:] {
+		if !api.ReplacesGuidance(nudge, msg) {
 			out = append(out, msg)
 			continue
 		}
@@ -36,21 +52,6 @@ func (l *turnNudges) supersedeHostNudges(
 		out = append(out, msg)
 	}
 	return out, nil
-}
-
-// expireSettledRepairs withdraws repair guidance left by settled turns, so a new
-// user request never inherits instructions aimed at an earlier attempt.
-func (l *turnNudges) expireSettledRepairs(ctx context.Context, sessionID string, history []api.Message) ([]api.Message, error) {
-	boundary := api.UserIntentBoundary(history)
-	for i := 0; i < boundary; i++ {
-		if !api.IsActiveRepair(history[i]) {
-			continue
-		}
-		if err := l.withdrawHostRow(ctx, sessionID, &history[i]); err != nil {
-			return nil, err
-		}
-	}
-	return history, nil
 }
 
 func (l *turnNudges) withdrawHostRow(ctx context.Context, sessionID string, msg *api.Message) error {

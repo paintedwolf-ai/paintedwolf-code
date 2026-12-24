@@ -2,6 +2,8 @@ package promptloop
 
 import (
 	"context"
+	"fmt"
+	"reflect"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -41,96 +43,61 @@ func TestAppendUserNudgeDefersStoreWhileDraftSlotOpen(t *testing.T) {
 	}
 }
 
-func TestAppendHostNudgeSupersedesSameCode(t *testing.T) {
-	var updated []api.Message
-	loop := NewPromptLoopForTest(PromptLoopDeps{
-		Projection: ProjectionDeps{
-			AppendMessages: func(_ context.Context, _ string, msgs ...api.Message) error {
-				return nil
-			},
-			UpdateMessage: func(_ context.Context, _, _ string, msg api.Message) error {
-				updated = append(updated, msg)
-				return nil
-			},
-		},
-	})
-	first := "Rejected: first\nCode: SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT\nRun verify"
-	history, err := loop.Nudges.appendHostNudge(context.Background(), "s1", nil, HostNudge{Content: first, Feedback: &api.ToolFeedback{Code: "SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT"}}, "", nil)
-	testutil.FailErr(t, "first nudge", err)
-	second := "Rejected: second\nCode: SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT\nUse command"
-	history, err = loop.Nudges.appendHostNudge(context.Background(), "s1", history, HostNudge{Content: second, Feedback: &api.ToolFeedback{Code: "SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT"}}, "", nil)
-	testutil.FailErr(t, "second nudge", err)
-	if len(history) != 2 || history[0].DraftStatus != api.DraftStatusWithdrawn || history[1].Content != second {
-		t.Fatalf("history = %+v want withdrawn first and active second", history)
-	}
-	if len(updated) != 1 || updated[0].Content != first || updated[0].DraftStatus != api.DraftStatusWithdrawn {
-		t.Fatalf("UpdateMessage = %+v want withdrawn first row", updated)
-	}
-	prompt := api.FilterPromptHistory(history)
-	if len(prompt) != 1 || prompt[0].Content != second {
-		t.Fatalf("prompt history = %+v want only the latest repair", prompt)
-	}
-}
-
-func TestAppendHostNudgeSupersedesStoredRowWhileSlotOpen(t *testing.T) {
-	var appended []api.Message
-	var updated []api.Message
-	loop := NewPromptLoopForTest(PromptLoopDeps{
-		Projection: ProjectionDeps{
-			AppendMessages: func(_ context.Context, _ string, msgs ...api.Message) error {
-				appended = append(appended, msgs...)
-				return nil
-			},
-			UpdateMessage: func(_ context.Context, _, _ string, msg api.Message) error {
-				updated = append(updated, msg)
-				return nil
-			},
-		},
-	})
-	first := "Rejected: first\nCode: SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT\nRun verify"
-	history, err := loop.Nudges.appendHostNudge(context.Background(), "s1", nil, HostNudge{Content: first, Feedback: &api.ToolFeedback{Code: "SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT"}}, "", nil)
-	testutil.FailErr(t, "persist first", err)
-	st := &promptLoopTurnState{draftSlotID: "slot-1", draftSlotAppended: true}
-	second := "Rejected: second\nCode: SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT\nUse command"
-	history, err = loop.Nudges.appendHostNudge(context.Background(), "s1", history, HostNudge{Content: second, Feedback: &api.ToolFeedback{Code: "SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT"}}, "", st)
-	testutil.FailErr(t, "same-code while slot open", err)
-	if len(history) != 2 || history[0].DraftStatus != api.DraftStatusWithdrawn || history[1].Content != second {
-		t.Fatalf("history = %+v", history)
-	}
-	if len(updated) != 1 || updated[0].DraftStatus != api.DraftStatusWithdrawn {
-		t.Fatalf("UpdateMessage = %+v want the stored row withdrawn", updated)
-	}
-	if len(st.deferredUserNudges) != 1 {
-		t.Fatalf("deferred = %d want the replacement", len(st.deferredUserNudges))
-	}
-	testutil.FailErr(t, "close slot", loop.Nudges.closeCoordinatorDraftSlot(context.Background(), "s1", st, "slot-1"))
-	if len(appended) != 2 || appended[1].Content != second {
-		t.Fatalf("appended = %+v want the replacement after the stored row", appended)
-	}
-}
-
-func TestAppendHostNudgeDropsDeferredRowItSupersedes(t *testing.T) {
-	var appended []api.Message
-	loop := NewPromptLoopForTest(PromptLoopDeps{
-		Projection: ProjectionDeps{
-			AppendMessages: func(_ context.Context, _ string, msgs ...api.Message) error {
-				appended = append(appended, msgs...)
-				return nil
-			},
-		},
-	})
-	st := &promptLoopTurnState{draftSlotID: "slot-1", draftSlotAppended: true}
-	feedback := &api.ToolFeedback{Code: "SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT"}
-	history, err := loop.Nudges.appendHostNudge(context.Background(), "s1", nil, HostNudge{Content: "first", Feedback: feedback}, "", st)
-	testutil.FailErr(t, "first", err)
-	history, err = loop.Nudges.appendHostNudge(context.Background(), "s1", history, HostNudge{Content: "second", Feedback: feedback}, "", st)
-	testutil.FailErr(t, "second", err)
-	if len(history) != 1 || history[0].Content != "second" || len(st.deferredUserNudges) != 1 {
-		t.Fatalf("history = %+v deferred = %d want only the replacement", history, len(st.deferredUserNudges))
-	}
-	testutil.FailErr(t, "close slot", loop.Nudges.closeCoordinatorDraftSlot(context.Background(), "s1", st, "slot-1"))
-	if len(appended) != 1 || appended[0].Content != "second" {
-		t.Fatalf("appended = %+v want only the replacement", appended)
+// A repeated notice replaces the earlier one only while no request has carried
+// it, wherever the earlier one is held.
+func TestRepeatedNoticeReplacesOnlyWhatNoRequestCarried(t *testing.T) {
+	const code = "SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT"
+	for _, deferred := range []bool{false, true} {
+		for _, carried := range []bool{false, true} {
+			t.Run(fmt.Sprintf("deferred=%v/carried=%v", deferred, carried), func(t *testing.T) {
+				stored := map[string]api.Message{}
+				loop := NewPromptLoopForTest(PromptLoopDeps{
+					Projection: ProjectionDeps{
+						AppendMessages: func(_ context.Context, _ string, msgs ...api.Message) error {
+							for _, msg := range msgs {
+								stored[msg.ID] = msg
+							}
+							return nil
+						},
+						UpdateMessage: func(_ context.Context, _, id string, msg api.Message) error {
+							stored[id] = msg
+							return nil
+						},
+					},
+				})
+				st := &promptLoopTurnState{history: []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "go"}}}
+				st.markCarried(st.history)
+				if deferred {
+					st.draftSlotID, st.draftSlotAppended = "slot-1", true
+				}
+				notice := func(content string) {
+					var err error
+					st.history, err = loop.Nudges.appendHostNudge(t.Context(), "s1", st.history,
+						HostNudge{Content: content, Feedback: &api.ToolFeedback{Code: code}}, api.MessageKindCoordinatorGuidance, st)
+					testutil.FailErr(t, "append notice", err)
+				}
+				notice("first")
+				before := api.FilterPromptHistory(st.history)
+				if carried {
+					st.markCarried(st.history)
+				}
+				notice("second")
+				after := api.FilterPromptHistory(st.history)
+				if carried {
+					if len(after) != 3 || !reflect.DeepEqual(after[:2], before) {
+						t.Fatalf("history = %+v, want %+v and the second notice", after, before)
+					}
+				} else if len(after) != 2 || after[1].Content != "second" {
+					t.Fatalf("history = %+v, want only the second notice", after)
+				}
+				testutil.FailErr(t, "close slot", loop.Nudges.closeCoordinatorDraftSlot(t.Context(), "s1", st, st.draftSlotID))
+				for _, msg := range after[1:] {
+					if row, ok := stored[msg.ID]; !ok || row.DraftStatus.IsDiscarded() {
+						t.Fatalf("stored row of %q = %+v", msg.Content, row)
+					}
+				}
+			})
+		}
 	}
 }
 
