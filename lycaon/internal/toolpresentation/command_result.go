@@ -72,7 +72,14 @@ type commandResultMetadata struct {
 	ChangedFilesTruncated    bool                           `json:"changed_files_truncated,omitempty"`
 	UnlistedEffects          []string                       `json:"unlisted_effects,omitempty"`
 	CPUTimeUnmeasured        bool                           `json:"cpu_time_unmeasured,omitempty"`
+	Resume                   *commandResume                 `json:"resume,omitempty"`
 	Refusal                  *commandRefusalMetadata        `json:"refusal,omitempty"`
+}
+
+// commandResume is how to continue an interrupted command, or why it cannot be.
+type commandResume struct {
+	Command     string `json:"command,omitempty"`
+	Unavailable string `json:"unavailable,omitempty"`
 }
 
 type commandStreamMetadata struct {

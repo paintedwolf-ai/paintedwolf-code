@@ -70,6 +70,9 @@ type frame struct {
 	// errexitIgnored marks contexts whose failure never exits: conditions,
 	// the non-final side of && and ||, and negated statements.
 	errexitIgnored bool
+	// resumable marks the submitted list itself, whose commands an interrupted
+	// program can continue from.
+	resumable bool
 }
 
 // substitutionStatus retains the ordinary statuses of the substitutions one
@@ -109,15 +112,11 @@ func (p *eligibility) eligible() bool {
 	return p.ok
 }
 
-func (e *evaluation) rootFrame(ctx context.Context) (*frame, func(), error) {
-	latch := &OutcomeLatch{}
-	control, err := NewStatusControl(latch)
-	if err != nil {
-		return nil, nil, err
-	}
+// rootVariables are the variables a program of this call starts with.
+func (e *evaluation) rootVariables(ctx context.Context) (*Variables, error) {
 	vars, err := NewVariables(ctx, e.ports.Memory, e.programName, e.ports.Environment, nil)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if len(e.ports.ShellVariables) > 0 {
 		names := make([]string, 0, len(e.ports.ShellVariables))
@@ -128,17 +127,30 @@ func (e *evaluation) rootFrame(ctx context.Context) (*frame, func(), error) {
 		for _, name := range names {
 			if err := vars.Assign(ctx, name, e.ports.ShellVariables[name]); err != nil {
 				vars.Close()
-				return nil, nil, err
+				return nil, err
 			}
 		}
 	}
 	if len(e.ports.SecretBindings) > 0 {
 		if err := vars.SeedSecrets(ctx, e.ports.SecretBindings); err != nil {
 			vars.Close()
-			return nil, nil, err
+			return nil, err
 		}
 	} else if e.ports.SecretBindingLoader != nil {
 		vars.SetSecretBindingLoader(e.ports.SecretBindingLoader)
+	}
+	return vars, nil
+}
+
+func (e *evaluation) rootFrame(ctx context.Context) (*frame, func(), error) {
+	latch := &OutcomeLatch{}
+	control, err := NewStatusControl(latch)
+	if err != nil {
+		return nil, nil, err
+	}
+	vars, err := e.rootVariables(ctx)
+	if err != nil {
+		return nil, nil, err
 	}
 	state := &frameState{vars: vars, functions: map[string]declaredFunction{}, latch: latch, control: control, dispatch: e.ports.Dispatch, limits: &childLimits{}}
 	f := &frame{e: e, state: state, parent: e.ports.Invocation, unit: e.programName, io: descriptorFrame{streams: e.ports.Streams.withDefaults()}, publish: newEligibility()}

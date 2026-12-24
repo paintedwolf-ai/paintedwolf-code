@@ -1,0 +1,253 @@
+package command_test
+
+import (
+	"context"
+	"fmt"
+	"math/rand"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
+)
+
+// observedWaits passes a program's waits to the host and keeps the last one.
+type observedWaits struct {
+	commandprogram.ProgramWaits
+	mu      sync.Mutex
+	state   commandprogram.WaitState
+	waiting int
+}
+
+func (w *observedWaits) Block(ctx context.Context, state commandprogram.WaitState) (func(), error) {
+	unblock, err := w.ProgramWaits.Block(ctx, state)
+	if err != nil {
+		return nil, err
+	}
+	w.mu.Lock()
+	w.state, w.waiting = state, w.waiting+1
+	w.mu.Unlock()
+	return func() {
+		w.mu.Lock()
+		w.waiting--
+		w.mu.Unlock()
+		unblock()
+	}, nil
+}
+
+func (w *observedWaits) current() (commandprogram.WaitState, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.state, w.waiting > 0
+}
+
+// resumeFixture runs submitted text through the real evaluator on a clock the
+// test moves.
+type resumeFixture struct {
+	*parkFixture
+	waits *observedWaits
+}
+
+func newResumeFixture(t *testing.T) *resumeFixture {
+	t.Helper()
+	f := &resumeFixture{parkFixture: &parkFixture{Fixture: programtest.New(t, programtest.Options{}), clock: programtest.NewManualClock(), parking: newRecordingParking()}}
+	f.Runtime.Clock, f.Runtime.Parking = f.clock, f.parking
+	f.Runtime.Evaluate = func(ctx context.Context, plan commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
+		waits := &observedWaits{ProgramWaits: ports.Waits}
+		f.waits, ports.Waits = waits, waits
+		return commandprogram.Evaluate(ctx, plan, ports)
+	}
+	testutil.FailErr(t, "create a directory to enter", os.Mkdir(filepath.Join(f.Dir, "sub"), 0o755))
+	return f
+}
+
+// park runs source until its call parks, and returns what it waits for.
+func (f *resumeFixture) park(t *testing.T, source string) (*recordedPark, commandprogram.WaitState) {
+	t.Helper()
+	f.waits = nil
+	done := f.start(t, map[string]any{"command": source})
+	var parked *recordedPark
+	for parked == nil {
+		select {
+		case parked = <-f.parking.parked:
+		case result := <-done:
+			select {
+			case parked = <-f.parking.parked:
+			default:
+				t.Fatalf("%s ended without parking: %s %v", source, result.content, result.err)
+			}
+		case <-time.After(time.Millisecond):
+			// A wait with no time of its own parks when the inline budget ends.
+			for _, due := range f.clock.TimersDue() {
+				if due == toolcontract.ProgramInlineWait && f.parking.count() == 0 && f.jobWait() {
+					f.clock.Advance(due)
+					break
+				}
+			}
+		}
+	}
+	state, _ := f.waits.current()
+	return parked, state
+}
+
+func (f *resumeFixture) jobWait() bool {
+	if f.waits == nil {
+		return false
+	}
+	state, waiting := f.waits.current()
+	return waiting && state.Until.IsZero() && len(state.Jobs) > 0
+}
+
+// end moves the clock from timer to timer until the parked program ends.
+func (f *resumeFixture) end(t *testing.T, parked *recordedPark) command.ProgramOutcome {
+	t.Helper()
+	for {
+		select {
+		case settled := <-parked.settled:
+			testutil.FailErr(t, "settle program", settled.err)
+			return decodeOutcome(t, settled.result)
+		case <-time.After(time.Millisecond):
+			if _, waiting := f.waits.current(); waiting {
+				if due := f.clock.TimersDue(); len(due) > 0 {
+					f.clock.Advance(due[0])
+				}
+			}
+		}
+	}
+}
+
+// interrupted is what a program printed up to its interruption, the wait it
+// was in and the way to continue it.
+func (f *resumeFixture) interrupted(t *testing.T, source string, after time.Duration) (command.ProgramOutcome, commandprogram.WaitState) {
+	t.Helper()
+	parked, state := f.park(t, source)
+	f.clock.Advance(after)
+	outcome := decodeOutcome(t, parked.park.Interrupt(t.Context()))
+	if outcome.State != "interrupted" || outcome.Resume == nil || (outcome.Resume.Command == "") == (outcome.Resume.Unavailable == "") {
+		t.Fatalf("interrupting %q gave %+v with resume %+v", source, outcome.State, outcome.Resume)
+	}
+	return outcome, state
+}
+
+// requireResumes interrupts source and requires that the command it leaves
+// waits for the same thing until the same moment, and that both parts together
+// print and return what the program does undisturbed.
+func requireResumes(t *testing.T, source string, after time.Duration) {
+	t.Helper()
+	whole := newResumeFixture(t)
+	parked, _ := whole.park(t, source)
+	want := whole.end(t, parked)
+
+	f := newResumeFixture(t)
+	first, waited := f.interrupted(t, source, after)
+	if first.Resume.Command == "" {
+		t.Fatalf("%q has no resume command: %s", source, first.Resume.Unavailable)
+	}
+	resumed, state := f.park(t, first.Resume.Command)
+	if !slices.Equal(state.Jobs, waited.Jobs) || !state.Until.Equal(waited.Until) {
+		t.Fatalf("%q waited for %+v, but %q waits for %+v", source, waited, first.Resume.Command, state)
+	}
+	rest := f.end(t, resumed)
+	got := strings.ReplaceAll(first.Stdout+rest.Stdout, f.Dir, whole.Dir)
+	if got != want.Stdout || rest.Status != want.Status || rest.State != want.State {
+		t.Fatalf("%q resumed by %q:\ngot %q status %d %s\nwant %q status %d %s", source, first.Resume.Command, got, rest.Status, rest.State, want.Stdout, want.Status, want.State)
+	}
+}
+
+// resumableWaits are the forms a program can wait in.
+var resumableWaits = []string{
+	`sleep 600`,
+	`sleep 5m 5m`,
+	`n=600; sleep $n`,
+	`n="300 300"; sleep $n`,
+	`! sleep 600`,
+	`sleep 600 && echo slept || echo not`,
+	`false || sleep 600`,
+	`sleep 300 | sleep 600`,
+	`v=$(sleep 600)`,
+	`time sleep 600`,
+	`timeout 900 sleep 600`,
+	`timeout 600 sleep 900`,
+	`timeout -k 5 600 sleep 900`,
+	`i=0; while [ $i -lt 3 ]; do i=$((i+1)); echo "$i"; sleep 600; done`,
+	`i=0; until [ $i -ge 2 ]; do i=$((i+1)); echo "$i"; sleep 600; done`,
+	`sleep 900 & wait $!`,
+	`sleep 900 & wait "$!"`,
+	`sleep 900 & job=$!; wait $job`,
+	`sleep 900 & wait %1`,
+	`sleep 900 & wait`,
+	`sleep 700 & sleep 900 & wait %1 %2`,
+	`sleep 700 & sleep 900 & wait`,
+	`sleep 900 & timeout 600 wait %1`,
+	`sleep 900 & sleep 600; wait $!`,
+	`sleep 900 & sleep 600; wait`,
+}
+
+func TestInterruptedWaitResumesWithTheTimeLeft(t *testing.T) {
+	for _, wait := range resumableWaits {
+		t.Run(wait, func(t *testing.T) {
+			t.Parallel()
+			requireResumes(t, wait+`; echo "status $?"`, 100*time.Second)
+		})
+	}
+}
+
+func TestInterruptedProgramResumesWithItsState(t *testing.T) {
+	before := []string{
+		`x='two  words'`, `export x="it's"`, `x=1; unset x`, `cd sub`, `cd sub; cd ..`, `set -e`, `set -u`,
+		`a=(one 'two words')`, `f() { echo "f:$1:${x-none}"; }`, `sleep 800 & true`, `true && echo early`, `IFS=:`,
+	}
+	after := []string{
+		`echo "${x-none}"`, `echo "$PWD ${OLDPWD-none}"`, `cd -`, `echo "${a[1]-none}"`, `f() { echo again; }; f`,
+		`sleep 100; echo later`, `false; echo reached`, `echo "$?"`, `y=a:b; echo $y`, `sleep 50 & wait $!; echo done`,
+	}
+	for seed := range int64(40) {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+			t.Parallel()
+			random := rand.New(rand.NewSource(seed))
+			var program []string
+			for range random.Intn(4) {
+				program = append(program, before[random.Intn(len(before))])
+			}
+			program = append(program, resumableWaits[random.Intn(len(resumableWaits))])
+			for range 1 + random.Intn(3) {
+				program = append(program, after[random.Intn(len(after))])
+			}
+			requireResumes(t, strings.Join(program, []string{"; ", "\n"}[random.Intn(2)]), time.Duration(1+random.Intn(200))*time.Second)
+		})
+	}
+}
+
+// Where the rest cannot be continued exactly, the result says why.
+func TestInterruptedProgramStatesWhyItCannotResume(t *testing.T) {
+	for source, want := range map[string]commandprogram.ResumeGap{
+		`if true; then sleep 600; echo in; fi; echo out`:                   commandprogram.ResumeGapPosition,
+		`{ sleep 600; echo in; }`:                                          commandprogram.ResumeGapPosition,
+		`for i in 1 2; do sleep 600; done`:                                 commandprogram.ResumeGapPosition,
+		`i=0; while [ $i -lt 2 ]; do sleep 600; i=$((i+1)); done`:          commandprogram.ResumeGapPosition,
+		`v=$(sleep 1; sleep 600)`:                                          commandprogram.ResumeGapPosition,
+		`f() { sleep 600; }; f`:                                            commandprogram.ResumeGapPosition,
+		`sleep 900 & v=$(kill $!; sleep 600)`:                              commandprogram.ResumeGapEffects,
+		`trap 'echo bye' EXIT; sleep 600`:                                  commandprogram.ResumeGapState,
+		`sleep 900 & timeout 600 wait`:                                     commandprogram.ResumeGapState,
+		"read v <<E; sleep 600\nbody\nE\necho $v":                          commandprogram.ResumeGapSource,
+		`x=` + strings.Repeat("long", 2<<10) + `; sleep 600; echo "${#x}"`: commandprogram.ResumeGapLength,
+	} {
+		t.Run(string(want), func(t *testing.T) {
+			t.Parallel()
+			outcome, _ := newResumeFixture(t).interrupted(t, source, 100*time.Second)
+			if outcome.Resume.Unavailable != want {
+				t.Fatalf("%.80q resume %+v, want %s", source, *outcome.Resume, want)
+			}
+		})
+	}
+}

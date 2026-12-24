@@ -1,0 +1,462 @@
+package commandprogram
+
+import (
+	"context"
+	"slices"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+)
+
+// ResumeGap is why an interrupted program has no resume command.
+type ResumeGap string
+
+const (
+	// ResumeGapPosition is an interruption inside a compound command whose
+	// remainder has no command of its own.
+	ResumeGapPosition ResumeGap = "inside_compound_command"
+	// ResumeGapEffects is an interrupted command that may already have changed
+	// something, so running it again could repeat the change.
+	ResumeGapEffects ResumeGap = "command_had_effects"
+	// ResumeGapState is shell state the remainder may read and no command restores.
+	ResumeGapState ResumeGap = "shell_state"
+	// ResumeGapSource is a remainder that means something else on its own, such
+	// as one an earlier here-document reaches into.
+	ResumeGapSource ResumeGap = "source_form"
+	ResumeGapLength ResumeGap = "too_long"
+	// ResumeGapWithheld is a command that holds text the host may not show.
+	ResumeGapWithheld ResumeGap = "withheld"
+)
+
+// Resume is the command that continues an interrupted program: the command it
+// waited at, with the time left, and everything after it. Exactly one field is
+// set.
+type Resume struct {
+	Command     string    `json:"command,omitempty"`
+	Unavailable ResumeGap `json:"unavailable,omitempty"`
+}
+
+// maximumResumeBytes keeps the command short enough to deliver whole beside
+// the program's output.
+const maximumResumeBytes = 4 << 10
+
+// resumePoint is the root command a program is at, and the shell state that
+// command started with. Root commands are the operands of the submitted list's
+// ; && and ||; anything nested belongs to the root command that contains it.
+type resumePoint struct {
+	statement commandsurface.Statement
+	changes   int
+	directory string
+	options   shellOptions
+}
+
+// isRootList reports a statement that only joins root commands.
+func isRootList(s commandsurface.Statement) (commandsurface.BinaryCommand, bool) {
+	binary, ok := s.Command.(commandsurface.BinaryCommand)
+	return binary, ok && binary.Operator != "|" && !s.Negated && !s.Background && len(s.Redirects) == 0
+}
+
+// atRootCommand records s as the program's position. It returns the frame that
+// runs s and the function that leaves it; an interrupted command stays.
+func (f *frame) atRootCommand(s commandsurface.Statement) (*frame, func()) {
+	_, list := isRootList(s)
+	if _, stopped := f.state.latch.Stop(); list || stopped {
+		return f, func() {}
+	}
+	inner := *f
+	inner.resumable = false
+	e, state := f.e, f.state
+	e.position = &resumePoint{statement: s, changes: state.vars.changes, directory: state.directory, options: state.options}
+	return &inner, func() {
+		if _, stopped := state.latch.Stop(); !stopped {
+			e.position = nil
+		}
+	}
+}
+
+// resume writes the command that continues an interrupted program, or why
+// there is none.
+func (e *evaluation) resume(ctx context.Context, root *frame, plan commandsurface.ProgramSnapshot) *Resume {
+	stop, stopped := root.state.latch.Stop()
+	if !stopped || stop.Kind != StopInterrupted || e.ports.Source == "" {
+		return nil
+	}
+	command, gap := e.resumeCommand(context.WithoutCancel(ctx), root, plan)
+	if gap != "" {
+		return &Resume{Unavailable: gap}
+	}
+	return &Resume{Command: command}
+}
+
+func (e *evaluation) resumeCommand(ctx context.Context, root *frame, plan commandsurface.ProgramSnapshot) (string, ResumeGap) {
+	if e.position == nil {
+		return "", ResumeGapPosition
+	}
+	tail, release := e.parseTail(ctx, plan)
+	defer release()
+	if tail == nil {
+		return "", ResumeGapSource
+	}
+	edits, prelude, gap := e.resumeWait(root, tail)
+	if gap != "" {
+		return "", gap
+	}
+	jobs, gap := e.resumeJobs(root, tail, edits)
+	if gap != "" {
+		return "", gap
+	}
+	statements, ok := e.restoreState(ctx, root)
+	if !ok {
+		return "", ResumeGapState
+	}
+	statements = append(statements, prelude...)
+	statements = append(statements, strings.TrimSpace(applyEdits(tail.source, append(edits, jobs...))))
+	command := strings.Join(statements, "; ")
+	switch {
+	case len(command) > maximumResumeBytes:
+		return "", ResumeGapLength
+	case toolcontract.SecretReferenceTokenPattern.MatchString(command):
+		return "", ResumeGapWithheld
+	}
+	parsed, err := commandsurface.ParseAdmitted(ctx, e.ports.Memory, []byte(command), commandsurface.ParseOptions{SourceName: e.programName})
+	if err != nil {
+		return "", ResumeGapSource
+	}
+	_ = parsed.Close()
+	return command, ""
+}
+
+// programTail is the submitted source from the interrupted command on, parsed
+// by itself. Spans in it start at that command.
+type programTail struct {
+	start    int
+	source   string
+	commands []rootCommand
+}
+
+type rootCommand struct {
+	statement       commandsurface.Statement
+	connector, text string
+}
+
+// parseTail parses the source from the interrupted command on. It is nil unless
+// that text holds the same commands and connectors by itself as it does within
+// the program.
+func (e *evaluation) parseTail(ctx context.Context, plan commandsurface.ProgramSnapshot) (*programTail, func()) {
+	tail := &programTail{start: e.position.statement.Span.StartByte}
+	if tail.start >= len(e.ports.Source) {
+		return nil, func() {}
+	}
+	tail.source = e.ports.Source[tail.start:]
+	parsed, err := commandsurface.ParseAdmitted(ctx, e.ports.Memory, []byte(tail.source), commandsurface.ParseOptions{SourceName: e.programName})
+	if err != nil {
+		return nil, func() {}
+	}
+	defer func() { _ = parsed.Close() }()
+	lease, err := parsed.SnapshotWithMemory(ctx, e.ports.Memory)
+	if err != nil {
+		return nil, func() {}
+	}
+	release := func() { _ = lease.Close() }
+	tail.commands = rootCommands(lease.Plan.Statements, tail.source)
+	whole := rootCommands(plan.Statements, e.ports.Source)
+	first := slices.IndexFunc(whole, func(c rootCommand) bool { return c.statement.Span.StartByte == tail.start })
+	if first < 0 || !slices.EqualFunc(whole[first:], tail.commands, func(a, b rootCommand) bool {
+		start := b.statement.Span.StartByte
+		return a.statement.Span.StartByte-tail.start == start && a.text == b.text && (start == 0 || a.connector == b.connector)
+	}) {
+		return nil, release
+	}
+	return tail, release
+}
+
+// rootCommands lists a program's root commands in order, each with the
+// connector before it.
+func rootCommands(statements []commandsurface.Statement, source string) []rootCommand {
+	var out []rootCommand
+	var add func(commandsurface.Statement, string)
+	add = func(s commandsurface.Statement, connector string) {
+		if binary, ok := isRootList(s); ok {
+			add(binary.Left, connector)
+			add(binary.Right, binary.Operator)
+			return
+		}
+		out = append(out, rootCommand{statement: s, connector: connector, text: source[s.Span.StartByte:s.Span.EndByte]})
+	}
+	for _, s := range statements {
+		add(s, ";")
+	}
+	return out
+}
+
+// resumeWait restates the interrupted command so that running it again waits
+// only for what was left. prelude is the rest of a sleep a loop was in.
+func (e *evaluation) resumeWait(root *frame, tail *programTail) (edits []sourceEdit, prelude []string, gap ResumeGap) {
+	at := tail.commands[0]
+	if strings.Contains(at.text, "$?") || strings.Contains(at.text, "${?") || strings.Contains(at.text, "PIPESTATUS") {
+		return nil, nil, ResumeGapState
+	}
+	held := e.waits.heldWords()
+	now := e.clock().Now()
+	if loop, ok := at.statement.Command.(commandsurface.WhileLoop); ok {
+		sleep, ok := e.resumeLoop(loop, tail, held)
+		if !ok {
+			return nil, nil, ResumeGapPosition
+		}
+		return nil, []string{"sleep " + strings.Join(sleep.texts(now), " ")}, ""
+	}
+	switch at.statement.Command.(type) {
+	case commandsurface.SimpleCommand, commandsurface.BinaryCommand, commandsurface.TimedCommand, commandsurface.TestExpression:
+	default:
+		return nil, nil, ResumeGapPosition
+	}
+	if e.hadEffects(e.position.statement.Span) {
+		return nil, nil, ResumeGapEffects
+	}
+	if root.state.vars.changes != e.position.changes || root.state.directory != e.position.directory || root.state.options != e.position.options {
+		return nil, nil, ResumeGapState
+	}
+	words := onceRunWords(at.statement)
+	for _, entry := range held {
+		restated, ok := e.restate(entry, tail, words, entry.texts(now))
+		if !ok {
+			return nil, nil, ResumeGapPosition
+		}
+		edits = append(edits, restated...)
+	}
+	return edits, nil, ""
+}
+
+// resumeLoop finds the sleep that ends the body of the interrupted loop. From
+// there the loop continues exactly by testing its condition again; anywhere
+// else, starting it over would run part of its body twice.
+func (e *evaluation) resumeLoop(loop commandsurface.WhileLoop, tail *programTail, held []*heldWords) (*heldWords, bool) {
+	if len(tail.commands[0].statement.Redirects) > 0 || len(loop.Body) == 0 || len(held) != 1 {
+		return nil, false
+	}
+	last := loop.Body[len(loop.Body)-1]
+	command, simple := last.Command.(commandsurface.SimpleCommand)
+	if !simple || last.Negated || last.Background || len(command.Words) == 0 || len(command.Assignments) > 0 {
+		return nil, false
+	}
+	if name, literal := commandsurface.StaticWordText(command.Words[0]); !literal || name != "sleep" {
+		return nil, false
+	}
+	_, ok := e.restate(held[0], tail, command.Words[1:], held[0].texts(e.clock().Now()))
+	return held[0], ok
+}
+
+// restate turns the new texts of a live command's words into edits of the
+// words they came from. A word that expanded to several takes all their texts.
+func (e *evaluation) restate(held *heldWords, tail *programTail, words []commandsurface.DeferredWord, texts []string) ([]sourceEdit, bool) {
+	if held.unit != e.ports.Invocation.SourceUnitID {
+		return nil, false
+	}
+	var edits []sourceEdit
+	for i, field := range held.fields {
+		span := field.Span
+		span.StartByte -= tail.start
+		span.EndByte -= tail.start
+		at := slices.IndexFunc(words, func(word commandsurface.DeferredWord) bool {
+			return word.Span.StartByte == span.StartByte && word.Span.EndByte == span.EndByte
+		})
+		if at < 0 {
+			return nil, false
+		}
+		option, ok := attachedOption(words[at], field.Value)
+		if !ok {
+			return nil, false
+		}
+		text := option + texts[i]
+		if last := len(edits) - 1; last >= 0 && edits[last].span == span {
+			edits[last].text += " " + text
+			continue
+		}
+		edits = append(edits, sourceEdit{span: span, text: text})
+	}
+	return edits, true
+}
+
+// attachedOption is the option a word gives together with its value, as in -t5.
+func attachedOption(word commandsurface.DeferredWord, value string) (string, bool) {
+	if text, literal := commandsurface.StaticWordText(word); literal {
+		option, ok := strings.CutSuffix(text, value)
+		return option, ok
+	}
+	literal, ok := word.Parts[0].(commandsurface.LiteralPart)
+	return "", !ok || !strings.HasPrefix(literal.Value, "-")
+}
+
+// onceRunWords lists the words of the commands s runs at most once and with
+// nothing of s before them.
+func onceRunWords(s commandsurface.Statement) []commandsurface.DeferredWord {
+	var out []commandsurface.DeferredWord
+	var statement func(commandsurface.Statement)
+	var parts func([]commandsurface.WordNode)
+	parts = func(nodes []commandsurface.WordNode) {
+		for _, node := range nodes {
+			switch node := node.(type) {
+			case commandsurface.DoubleQuotedPart:
+				parts(node.Parts)
+			case commandsurface.SubstitutionPart:
+				if len(node.Statements) == 1 {
+					statement(node.Statements[0])
+				}
+			}
+		}
+	}
+	statement = func(s commandsurface.Statement) {
+		switch command := s.Command.(type) {
+		case commandsurface.SimpleCommand:
+			for _, assignment := range command.Assignments {
+				parts(assignment.Value.Parts)
+			}
+			for _, word := range command.Words {
+				parts(word.Parts)
+			}
+			out = append(out, command.Words...)
+		case commandsurface.BinaryCommand:
+			if command.Operator == "|" {
+				statement(command.Left)
+				statement(command.Right)
+			}
+		case commandsurface.TimedCommand:
+			if len(command.Pipeline) == 1 {
+				statement(command.Pipeline[0])
+			}
+		}
+	}
+	statement(s)
+	return out
+}
+
+// resumeJobs names the jobs the program started wherever the remainder reaches
+// them through the program itself: by $! and by a wait without operands.
+func (e *evaluation) resumeJobs(root *frame, tail *programTail, restated []sourceEdit) ([]sourceEdit, ResumeGap) {
+	if !root.state.hasJob {
+		return nil, ""
+	}
+	e.mu.Lock()
+	jobs := slices.Clone(e.jobs)
+	e.mu.Unlock()
+	if !plainToken(root.state.lastJob) || slices.ContainsFunc(jobs, func(job string) bool { return !plainToken(job) }) {
+		return nil, ResumeGapState
+	}
+	var edits []sourceEdit
+	startsJobs := false
+	for _, command := range tail.commands {
+		startsJobs = startsJobs || startsJob(command.text)
+		lastJob, unresolved := 0, false
+		commandsurface.WalkSimpleCommands([]commandsurface.Statement{command.statement}, func(simple commandsurface.SimpleCommand) {
+			for i, word := range simple.Words {
+				for _, span := range lastJobSpans(word.Parts) {
+					lastJob++
+					if !slices.ContainsFunc(restated, func(edit sourceEdit) bool { return within(edit.span, span) }) {
+						edits = append(edits, sourceEdit{span: span, text: root.state.lastJob})
+					}
+				}
+				if name, literal := commandsurface.StaticWordText(word); !literal || name != "wait" || waitNamesJob(simple.Words[i+1:]) {
+					continue
+				}
+				if len(simple.Words) > 1 || len(simple.Assignments) > 0 {
+					unresolved = true
+					continue
+				}
+				// A wait without operands is status 0 whatever its jobs returned.
+				edits = append(edits, sourceEdit{span: word.Span, text: "{ wait " + strings.Join(jobs, " ") + " || true; }"})
+				unresolved = unresolved || startsJobs
+			}
+		})
+		reads := strings.Count(command.text, "$!") + strings.Count(command.text, "${!")
+		if startsJobs && lastJob > 0 {
+			if startsJob(command.text) {
+				return nil, ResumeGapState
+			}
+			// $! is a job the remainder starts itself.
+			edits = slices.DeleteFunc(edits, func(edit sourceEdit) bool {
+				return edit.text == root.state.lastJob && within(command.statement.Span, edit.span)
+			})
+		}
+		if unresolved || reads > lastJob {
+			return nil, ResumeGapState
+		}
+	}
+	return edits, ""
+}
+
+// startsJob reports whether source may hold a trailing &.
+func startsJob(source string) bool {
+	for i := range len(source) {
+		if source[i] == '&' && (i == 0 || !strings.ContainsRune("&<>", rune(source[i-1]))) && (i+1 == len(source) || !strings.ContainsRune("&>", rune(source[i+1]))) {
+			return true
+		}
+	}
+	return false
+}
+
+func waitNamesJob(words []commandsurface.DeferredWord) bool {
+	return slices.ContainsFunc(words, func(word commandsurface.DeferredWord) bool {
+		text, literal := commandsurface.StaticWordText(word)
+		return !literal || !strings.HasPrefix(text, "-")
+	})
+}
+
+func lastJobSpans(parts []commandsurface.WordNode) []toolcontract.SourceSpan {
+	var spans []toolcontract.SourceSpan
+	for _, part := range parts {
+		switch part := part.(type) {
+		case commandsurface.DoubleQuotedPart:
+			spans = append(spans, lastJobSpans(part.Parts)...)
+		case commandsurface.ParameterPart:
+			if part.Name == "!" && part.Operator == "" && !part.Length && part.Slice == nil {
+				spans = append(spans, part.Span)
+			}
+		}
+	}
+	return spans
+}
+
+// hadEffects reports whether an execution under span may have changed
+// something. An execution inside a function or sourced file counts through the
+// call that reached it.
+func (e *evaluation) hadEffects(span toolcontract.SourceSpan) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	byID := make(map[string]ChildRecord, len(e.children))
+	for _, child := range e.children {
+		byID[child.Identity.ExecutionID] = child
+	}
+	for _, child := range e.children {
+		if child.Result.EffectCertainty == toolcontract.EffectNone {
+			continue
+		}
+		for reached, ok := child, true; ok; reached, ok = byID[reached.Identity.ParentExecutionID] {
+			if reached.SourceUnitID == e.ports.Invocation.SourceUnitID && within(span, reached.Span) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+type sourceEdit struct {
+	span toolcontract.SourceSpan
+	text string
+}
+
+func applyEdits(source string, edits []sourceEdit) string {
+	slices.SortFunc(edits, func(a, b sourceEdit) int { return b.span.StartByte - a.span.StartByte })
+	for _, edit := range edits {
+		source = source[:edit.span.StartByte] + edit.text + source[edit.span.EndByte:]
+	}
+	return source
+}
+
+func within(outer, inner toolcontract.SourceSpan) bool {
+	return inner.StartByte >= outer.StartByte && inner.EndByte <= outer.EndByte
+}
+
+func plainToken(text string) bool {
+	return text != "" && text[0] != '-' && strings.Trim(text, "-_.0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") == ""
+}

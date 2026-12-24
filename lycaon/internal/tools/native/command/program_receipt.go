@@ -6,6 +6,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -70,6 +71,8 @@ type ProgramOutcome struct {
 	Refusal *ProgramRefusal `json:"refusal,omitempty"`
 	// ProgressUpdate is the independently settled optional progress_update result.
 	ProgressUpdate *ProgramProgressOutcome `json:"progress_update,omitempty"`
+	// Resume is how to continue an interrupted program from where it waited.
+	Resume *commandprogram.Resume `json:"resume,omitempty"`
 	// SourceWindow is the observation window of a program that launched an
 	// external process.
 	SourceWindow *hostcmd.SourceWindow `json:"source_window,omitempty"`
@@ -132,6 +135,7 @@ const receiptNonzeroExecutions = 4
 type receiptFacts struct {
 	refusal       *ProgramRefusal
 	cpuUnmeasured bool
+	resume        *commandprogram.Resume
 	sourceWindow  *hostcmd.SourceWindow
 	drafts        toolcontract.LaunchDrafts
 	resultVersion int
@@ -147,6 +151,7 @@ type receiptFacts struct {
 func (f receiptFacts) apply(out *ProgramOutcome) {
 	out.Refusal = f.refusal
 	out.CPUTimeUnmeasured = f.cpuUnmeasured
+	out.Resume = f.resume
 	out.SourceWindow = f.sourceWindow
 	out.LaunchDrafts = f.drafts
 	out.ResultVersion = f.resultVersion

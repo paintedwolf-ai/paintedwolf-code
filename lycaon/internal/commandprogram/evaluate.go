@@ -61,6 +61,12 @@ type EvaluationPorts struct {
 	ShellVariables map[string]string
 	// ScratchDir is the session scratch directory used for process-substitution files.
 	ScratchDir string
+	// Source is the submitted text, from which an interrupted program states how
+	// to continue. Empty states nothing.
+	Source string
+	// DirectoryNamed reports that the call chose the directory the program
+	// started in, so a resume command has to enter it.
+	DirectoryNamed bool
 	// Clock times time reports; nil is the system clock.
 	Clock Clock
 	// ResourceLimits is the host's resource-limit owner; nil provides none.
@@ -81,6 +87,8 @@ type ProgramOutcome struct {
 	// CPUTimeUnmeasured reports a time report that counted native
 	// operations, whose processor time the host does not attribute, as zero.
 	CPUTimeUnmeasured bool
+	// Resume is set for an interrupted program.
+	Resume *Resume
 }
 
 // ChildRecord is one dynamic execution: a dispatched operation, an in-process
@@ -182,7 +190,10 @@ func Evaluate(ctx context.Context, plan commandsurface.ProgramSnapshot, ports Ev
 		_ = root.state.latch.Record(root.parent.Identity.ExecutionID, ownerResult(cause), true)
 		cancelWait(cause)
 	}
+	e.directory, root.resumable = root.state.directory, true
 	_, err = root.statements(ctx, plan.Statements)
+	root.resumable = false
+	resume := e.resume(ctx, root, plan)
 	if trapErr := runExitTrap(ctx, root, err); trapErr != nil && err == nil {
 		err = trapErr
 	}
@@ -193,6 +204,7 @@ func Evaluate(ctx context.Context, plan commandsurface.ProgramSnapshot, ports Ev
 		err = waitErr
 	}
 	outcome := e.outcome(root)
+	outcome.Resume = resume
 	if err != nil && outcome.Stop == nil {
 		failure := failedEntry(ports.Invocation, err)
 		outcome.Status, outcome.Stop = failure.Status, failure.Stop

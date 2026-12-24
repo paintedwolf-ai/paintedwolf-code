@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -450,6 +453,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	facts := receiptFacts{
 		refusal:        refusal,
 		cpuUnmeasured:  evaluated.CPUTimeUnmeasured,
+		resume:         r.screenResume(context.WithoutCancel(ctx), run, evaluated.Resume),
 		sourceWindow:   run.window.fact(),
 		drafts:         run.drafts.Unsaved(),
 		verified:       run.tc.Execution.VerificationCheck,
@@ -495,6 +499,21 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		releaseFeedback()
 	}
 	return settlement, nil
+}
+
+// screenResume withholds a resume command that carries text the program's own
+// output would have been screened for.
+func (r *ProgramRuntime) screenResume(ctx context.Context, run *programRun, resume *commandprogram.Resume) *commandprogram.Resume {
+	if resume == nil || resume.Command == "" {
+		return resume
+	}
+	screening := run.capture.Screening
+	screening.Policy = secretmatch.StreamPolicy{ManagedEchoes: true}
+	screened, err := r.Projector.ScreenStream(ctx, run.capture.Scope, "capture.native", strings.NewReader(resume.Command), io.Discard, screening)
+	if err != nil || screened.Redacted {
+		return &commandprogram.Resume{Unavailable: commandprogram.ResumeGapWithheld}
+	}
+	return resume
 }
 
 // programLifetime releases a program's plan and frame once both the tool call

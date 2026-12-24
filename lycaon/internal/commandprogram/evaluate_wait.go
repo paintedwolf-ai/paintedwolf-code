@@ -20,6 +20,8 @@ type executionWaits struct {
 	err        error
 	cancel     context.CancelCauseFunc
 	unblock    func()
+	// held keeps the words of the commands an interruption ended.
+	held []*heldWords
 }
 
 type blockedActivity struct {

@@ -41,6 +41,11 @@ func (f *frame) statements(ctx context.Context, list []commandsurface.Statement)
 // so even an empty loop body is bounded by host counters. Inside a pipeline
 // stage, eligible redirect scopes are deferred to the enclosing pipeline fence.
 func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (signal, error) {
+	if f.resumable {
+		inner, leave := f.atRootCommand(s)
+		defer leave()
+		f = inner
+	}
 	if err := ctx.Err(); err != nil {
 		return signal{}, f.interrupt(err)
 	}

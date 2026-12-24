@@ -154,11 +154,13 @@ type programRun struct {
 	root          toolcontract.OperationInvocation
 	parentReceipt string
 	source        string
-	sourcesMu     sync.RWMutex
-	sources       map[string]string
-	catalog       toolcontract.LanguageCatalog
-	commands      map[string]toolcontract.CommandSpecification
-	launch        programLaunch
+	// directoryNamed reports that the call chose its directory.
+	directoryNamed bool
+	sourcesMu      sync.RWMutex
+	sources        map[string]string
+	catalog        toolcontract.LanguageCatalog
+	commands       map[string]toolcontract.CommandSpecification
+	launch         programLaunch
 
 	// envelope carries the call's launch transport flags (socks_proxy) to each launch.
 	// Call-level capability_request declarations are reviewed once before the program starts.
@@ -356,6 +358,8 @@ func buildProgramEvaluationPorts(
 		Executions: dispatcher, Supervision: runSupervision{ProgramSupervisor: supervisor, run: run}, Predicates: commandprogram.PredicateRuntime{Patterns: commandprogram.NativePredicatePatterns{Memory: memory}},
 		Memory:              memory,
 		Clock:               clock,
+		Source:              run.source,
+		DirectoryNamed:      run.directoryNamed,
 		ResourceLimits:      confineLimits{},
 		Environment:         run.launch.environment,
 		ShellVariables:      paths.FolderVariables(),
@@ -417,6 +421,7 @@ func (o ProgramOwners) sourceCapture() commandprogram.SourceCapture {
 func (r *ProgramRuntime) bindProgramFrame(ctx context.Context, run *programRun, args map[string]any, catalogDigest string) (*projectpaths.ProgramPaths, error) {
 	tc := run.tc
 	cwd, _ := args["cwd"].(string)
+	run.directoryNamed = cwd != ""
 	scratchOnly := tc.Files.ResolveProtectedAttachment != nil && len(tc.Source.Roots) == 0 &&
 		tc.Source.WorkerBranchRoot == "" && tc.Host.SessionScratchDir != ""
 	if scratchOnly && cwd == "" {

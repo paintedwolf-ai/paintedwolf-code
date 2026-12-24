@@ -75,6 +75,10 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 			}
 			return ordinaryResult(1), nil
 		}
+		if timed {
+			option, _ := bound.Last("-t")
+			defer f.wait.holdDuration(f.parent.SourceUnitID, option.Values, f.e.clock().Now().Add(duration), "")()
+		}
 		record, escaped, sawDelim, timedOut, readErr := readRecordWithTimeout(ctx, f, s, fields, duration, timed, delim, raw)
 		if readErr != nil {
 			return ownerResult(readErr), readErr
