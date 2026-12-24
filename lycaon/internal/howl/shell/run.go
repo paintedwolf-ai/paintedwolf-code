@@ -214,6 +214,7 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 	s.records.BeginStatement(ctx, s.statements)
 	defer s.records.End()
 	s.records.SetReadColumns(recordReadColumns(s.store.policy, p))
+	s.records.SetStated(s.statedText(p))
 	defer func() { s.store.tracing = nil }()
 	if len(p.Writes) != 0 {
 		// Any write may add temp pages: its own, or the evidence the
@@ -475,6 +476,26 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []too
 		}
 	}
 	return nil
+}
+
+// statedText returns the text values the statement contains, as literals or
+// parameters.
+func (s *session) statedText(p *admit.Plan) map[string]bool {
+	out := map[string]bool{}
+	for _, token := range p.Tokens {
+		if len(token) > 1 && token[0] == '\'' {
+			out[strings.ReplaceAll(token[1:len(token)-1], "''", "'")] = true
+		}
+	}
+	for _, value := range s.arguments {
+		if named, ok := value.(sql.NamedArg); ok {
+			value = named.Value
+		}
+		if text, ok := value.(string); ok {
+			out[text] = true
+		}
+	}
+	return out
 }
 
 func (s *session) bind(p *admit.Plan) error {

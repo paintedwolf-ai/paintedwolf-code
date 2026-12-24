@@ -237,9 +237,6 @@ type Constraint struct {
 	Column    int
 	Op        ConstraintOp
 	Usable    bool
-	// Constant reports that an equality's value is known while planning: the
-	// statement states it, instead of taking it from another table's row.
-	Constant bool
 	// ArgIndex selects which position in argv[] (0-based) should contain the
 	// RHS value for this constraint when Filter is called. Set to -1 to ignore.
 	ArgIndex int
