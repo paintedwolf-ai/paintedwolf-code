@@ -78,7 +78,7 @@ func ensureGitHostNodeLocked(c *Core, qpath QualifiedPath, hostPath string, base
 		c.state.setPrivatePath(qpath, nid)
 		markDirtyBackingFileLocked(c, hostPath)
 		if ino := fileInfoIno(info); ino != 0 {
-			recordOriginLocked(c, node, syntheticNodeID(qpath, ino))
+			recordNewOriginLocked(c, node, syntheticNodeID(qpath, ino))
 		}
 		bumpParentDirGenLocked(c, qpath)
 		recordJournalLocked(c, JournalOpCreate, qpath, nil, node, 0)
@@ -163,7 +163,7 @@ func ensureGitHostNodeLocked(c *Core, qpath QualifiedPath, hostPath string, base
 	c.state.setPrivatePath(qpath, nid)
 	markDirtyBackingFileLocked(c, hostPath)
 	if ino := fileInfoIno(cInfo); ino != 0 {
-		recordOriginLocked(c, node, syntheticNodeID(qpath, ino))
+		recordNewOriginLocked(c, node, syntheticNodeID(qpath, ino))
 	}
 	bumpParentDirGenLocked(c, qpath)
 	recordJournalLocked(c, JournalOpCreate, qpath, nil, node, 0)

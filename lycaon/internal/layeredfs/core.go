@@ -124,12 +124,15 @@ type idAllocator struct {
 }
 
 type viewState struct {
-	released     bool
-	nsGen        uint64
-	dirtySeq     uint64
-	seq          idAllocator
-	nodesByID    map[NodeID]*privateNode
-	originIndex  map[NodeID]NodeID
+	released    bool
+	nsGen       uint64
+	dirtySeq    uint64
+	seq         idAllocator
+	nodesByID   map[NodeID]*privateNode
+	originIndex map[NodeID]NodeID
+	// keptIDs gives an object the host took over into a private repository the identity it had in the
+	// view, by the one its place on the host has: a client may still hold a handle to it.
+	keptIDs      map[NodeID]NodeID
 	pathIndex    map[QualifiedPath]NodeID
 	transient    map[QualifiedPath]struct{}
 	lowerDirMod  map[QualifiedPath]time.Time
@@ -293,6 +296,7 @@ func newCore(cfg Config) (*Core, error) {
 		state: &viewState{
 			nodesByID:         make(map[NodeID]*privateNode),
 			originIndex:       make(map[NodeID]NodeID),
+			keptIDs:           make(map[NodeID]NodeID),
 			pathIndex:         make(map[QualifiedPath]NodeID),
 			transient:         make(map[QualifiedPath]struct{}),
 			lowerDirMod:       make(map[QualifiedPath]time.Time),

@@ -236,6 +236,7 @@ func (c *Core) SyncGitOverlayTo(rootID, repoRel, privGitDir string) error {
 			}
 		}
 
+		keepIdentityLocked(c, node, qp, target)
 		c.state.dropPrivatePath(qp)
 		delete(c.state.transient, qp)
 		if base, ok := c.state.basesByPath[qp]; ok {
