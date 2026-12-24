@@ -45,10 +45,8 @@ type session struct {
 	store                        workspaceStore
 	prefix                       string
 	progress                     progress
-	tempDefined                  bool
-	tempFilled                   bool
+	connected                    connected
 	pending                      []pendingOutput
-	changes, rowID               int64
 	reader                       *Cursor
 	params                       Parameters
 	arguments                    []any
