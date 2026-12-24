@@ -23,7 +23,7 @@ func TestPendingDecisionControlsDurableWorkerCompletion(t *testing.T) {
 		t.Run(status, func(t *testing.T) {
 			database := testdbfixture.Open(t, "store.db")
 			testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
-			testdbseed.InsertSession(t, database, "child", testdbseed.DefaultProjectID)
+			testdbseed.InsertChildSession(t, database, "child", "parent")
 			queue := NewSQLServices(database, 1).Queue
 			jobID, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
 				ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
@@ -127,7 +127,7 @@ func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisi
 func TestDecisionResolutionDistinguishesJobStateFromChangedQuestion(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, database, "child", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, database, "child", "parent")
 	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at) VALUES ('job', ?, 'parent', 'child', 'implementer', 'complete', 'work', 'work', ?)`, testdbseed.DefaultProjectID, time.Now().UTC().Format(time.RFC3339Nano))
 	testutil.FailErr(t, "insert terminal job", err)
 	testdbseed.InsertWorkerRound(t, database, "job")
