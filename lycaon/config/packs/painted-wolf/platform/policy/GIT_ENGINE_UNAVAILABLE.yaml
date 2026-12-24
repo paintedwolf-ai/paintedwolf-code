@@ -3,7 +3,7 @@ id: GIT_ENGINE_UNAVAILABLE
 kind: invariant
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.worker_leg]
 when: paintedwolf.rejection_code == "GIT_ENGINE_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
@@ -12,8 +12,13 @@ message: The bundled Git engine is unavailable
 what: The bundled Git engine is unavailable.
 cause: The host could not locate or validate the engine required for this operation.
 why: Repository operations require the bundled engine and its host-controlled execution boundary.
-fix: Report the dependency to the user so they can repair or reinstall the application. Preserve the repository and any prior changes; repeating the same tool call cannot repair the engine.
+fix: Report the dependency to the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} so they can repair or reinstall the application. Preserve the repository and any prior changes; repeating the same tool call cannot repair the engine.
 instead: Stop the dependent operation and report the unavailable engine without substituting another executable
 x-paintedwolf-scenarios:
   - id: default
     vars: {tool: git_status, profile: coordinator}
+  - id: worker_leg
+    vars:
+      tool: git_status
+      profile: implement
+      worker_leg: true

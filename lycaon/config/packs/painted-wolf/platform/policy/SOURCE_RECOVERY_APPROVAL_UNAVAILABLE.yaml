@@ -3,7 +3,7 @@ id: SOURCE_RECOVERY_APPROVAL_UNAVAILABLE
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.path, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.path, paintedwolf.rejection_code, paintedwolf.worker_leg]
 when: paintedwolf.rejection_code == "SOURCE_RECOVERY_APPROVAL_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
@@ -11,10 +11,15 @@ x-paintedwolf-emit: guard:tool
 message: approval is required before removing without recovery
 what: Removing {{ paintedwolf.path }} without recovery needs approval.
 cause: Approval is unavailable for this call.
-fix: Ask the person to make this change or enable approvals.
+fix: Ask the person{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to make this change or enable approvals.
 instead: Do not discard the source through another command without recovery approval.
 x-paintedwolf-scenarios:
   - id: default
     vars:
       tool: delete
       path: build
+  - id: worker_leg
+    vars:
+      tool: delete
+      path: build
+      worker_leg: true

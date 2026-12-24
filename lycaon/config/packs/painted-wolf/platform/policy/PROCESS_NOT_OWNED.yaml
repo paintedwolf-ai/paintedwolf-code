@@ -3,7 +3,7 @@ id: PROCESS_NOT_OWNED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.worker_leg]
 when: paintedwolf.rejection_code == "PROCESS_NOT_OWNED"
 effect: block
 x-paintedwolf-category: policy
@@ -12,8 +12,11 @@ message: The target process was not started by this session.
 what: The target process was not started by this session.
 cause: The host signals only processes descended from this session's own launches, and no launch of this session started this one.
 why: Other processes on this computer belong to the person or to other work; approval does not make them this session's to signal.
-fix: Signal only processes this session started, using command job handles. Ask the user to stop any other process themselves.
-instead: Branch on Code; do not retry with another reference, PID, name, or command for the same process. Ask the user to stop it themselves.
+fix: Signal only processes this session started, using command job handles. Ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to stop any other process themselves.
+instead: Branch on Code; do not retry with another reference, PID, name, or command for the same process. Ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to stop it themselves.
 x-paintedwolf-scenarios:
   - id: default
     vars: {}
+  - id: worker_leg
+    vars:
+      worker_leg: true
