@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -227,15 +228,18 @@ type BatchAbortUnit struct {
 // CloseForBatchAbort closes the worker of a unit that has no job left to cancel
 // and reports whether the abort closed it rather than finding it closed.
 func (s *Store) CloseForBatchAbort(ctx context.Context, actor Actor, batchID, reason string, unit BatchAbortUnit) (bool, error) {
-	receipt, err := s.Close(ctx, actor, Op{ID: batchAbortOpID(batchID, abortWorker, unit.UnitID)}, unit.WorkerID, reason)
-	return err == nil && !receipt.AlreadyClosed, err
+	_, err := s.Close(ctx, actor, Op{ID: batchAbortOpID(batchID, abortWorker, unit.UnitID)}, unit.WorkerID, reason)
+	if errors.Is(err, ErrWorkerClosed) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // BatchAbortEnded reports whether the abort itself ended any of the units,
 // rather than finding all of them ended.
 func (s *Store) BatchAbortEnded(ctx context.Context, actor Actor, batchID string, units []BatchAbortUnit) (bool, error) {
 	for _, u := range units {
-		ids := []string{batchAbortOpID(batchID, abortHeldJob, u.UnitID)}
+		ids := []string{batchAbortOpID(batchID, abortHeldJob, u.UnitID), batchAbortOpID(batchID, abortWorker, u.UnitID)}
 		if u.JobID != "" {
 			ids = append(ids, batchAbortOpID(batchID, abortJob, u.JobID))
 		}
@@ -243,20 +247,6 @@ func (s *Store) BatchAbortEnded(ctx context.Context, actor Actor, batchID string
 			if _, _, found, err := s.Operation(ctx, actor, id); err != nil || found {
 				return found, err
 			}
-		}
-		_, raw, found, err := s.Operation(ctx, actor, batchAbortOpID(batchID, abortWorker, u.UnitID))
-		if err != nil {
-			return false, err
-		}
-		if !found {
-			continue
-		}
-		var receipt CloseReceipt
-		if err := json.Unmarshal(raw, &receipt); err != nil {
-			return false, fmt.Errorf("decode worker close: %w", err)
-		}
-		if !receipt.AlreadyClosed {
-			return true, nil
 		}
 	}
 	return false, nil
