@@ -18,7 +18,7 @@ The worker may explain its work. It may not certify facts the host can observe.
 
 ## Why the handoff is structured
 
-Worker transcripts are long, private and full of dead ends, and prose alone cannot tell a verified result from a confident claim. So the handoff combines a bounded narrative with typed identity and host proof. Anything left out for size stays addressable through [recall](search.md), with the worker's attribution; anything a gate needs is structured host state, because recall cannot repair a missing required field after the host has accepted the result.
+Worker transcripts are long, private and full of dead ends, and prose alone cannot tell a verified result from a confident claim. So the handoff combines a bounded narrative with typed identity and host proof. Anything left out for size stays addressable in the session records, with the worker's attribution; anything a gate needs is structured host state, because a query cannot repair a missing required field after the host has accepted the result.
 
 ## Lifecycle
 

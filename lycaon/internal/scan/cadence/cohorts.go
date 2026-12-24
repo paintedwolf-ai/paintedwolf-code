@@ -43,10 +43,11 @@ func dispatchCohorts(claimed []scanbase.SeriesRow) []dispatchCohort {
 }
 
 type cohortAssessment struct {
-	id       string
-	required []string
-	trigger  api.ScanTrigger
-	draft    *scanbase.AssessmentDraft
+	id                 string
+	required           []string
+	trigger            api.ScanTrigger
+	draft              *scanbase.AssessmentDraft
+	multiRootSecondary bool
 }
 
 func hasExecutableMember(rows []scanbase.SeriesRow, executionErrors map[string]error) bool {
@@ -109,6 +110,7 @@ func (d rootDispatcher) enqueueCohort(ctx context.Context, generation dispatchGe
 			AssessmentID: assessment.id, RequiredScanners: assessment.required,
 			ExecutionManifest: &execution.Manifest, ExecutionFingerprint: execution.Fingerprint,
 			BaseSnapshotID: selection.BaseSnapshotID, Assessment: assessment.draft,
+			MultiRootPass: assessment.multiRootSecondary,
 		})
 		if enqueueErr != nil {
 			failures = append(failures, newDispatchFailure(row.ScannerID, enqueueErr))
@@ -146,6 +148,24 @@ func (d rootDispatcher) ensureCohortAssessment(ctx context.Context, generation d
 			ID: assessment.id, CanonicalPath: generation.canonical, SourceSnapshotID: generation.snapshot.ID,
 			RequiredScanners: assessment.required, Target: scanbase.FullTargetSelection(generation.snapshot),
 			Trigger: request.Trigger,
+		}
+		if generation.canonical != request.CanonicalPath {
+			frozenRoots, _, err := d.c.fullPasses.RequiredRootsForPass(ctx, cohort.passID)
+			if err != nil {
+				return cohortAssessment{}, err
+			}
+			if _, member := scanbase.FrozenRootAt(frozenRoots, generation.canonical); member && len(frozenRoots) > 1 {
+				if err := d.c.fullPasses.BindPassRootSnapshot(ctx, cohort.passID, generation.canonical, generation.snapshot.ID); err != nil {
+					return assessment, err
+				}
+				// The assessment belongs to the pass's own root, which may start later.
+				assessment.draft.CanonicalPath, assessment.draft.SourceSnapshotID = request.CanonicalPath, ""
+				assessment.draft.SnapshotPending = true
+				_, err := d.c.runs.EnsureAssessment(ctx, *assessment.draft)
+				assessment.draft = nil
+				assessment.multiRootSecondary = true
+				return assessment, err
+			}
 		}
 		_, err = d.c.runs.EnsureAssessment(ctx, *assessment.draft)
 		return assessment, err

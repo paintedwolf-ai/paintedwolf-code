@@ -6,36 +6,34 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func recallTestCtx(t *testing.T) context.Context {
+func recordsTestCtx(t *testing.T) context.Context {
 	t.Helper()
-	return toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "recall"))
+	return toolreach.WithRequest(t.Context(), promptstest.RecordsReach(t, recordrelations.Reach{}, "command"))
 }
 
-var renderedRecallCallRE = regexp.MustCompile("`(recall\\([^`]*\\))`")
-
-// recallCalls returns the executable recall calls a record emits.
-func recallCalls(text string) []string {
-	var calls []string
-	for _, m := range renderedRecallCallRE.FindAllStringSubmatch(text, -1) {
-		calls = append(calls, m[1])
-	}
-	return calls
+// otherToolCtx is a reader that cannot open the session records.
+func otherToolCtx(t *testing.T) context.Context {
+	t.Helper()
+	return toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "read"))
 }
 
-func TestContinuationRecordNamesRecallByHandle(t *testing.T) {
+// recordQuery opens the command that reads this session's records back.
+const recordQuery = `sqlite3 -readonly "$db/records.db" "SELECT `
+
+func TestContinuationRecordNamesItsRecords(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	summary := compactionSummary{
 		Facts:     []messageview.ContinuationSummaryItem{{Text: "registry listens on 127.0.0.1:8200"}},
@@ -52,34 +50,28 @@ func TestContinuationRecordNamesRecallByHandle(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name          string
-		ctx           context.Context
-		recall        bool
-		wantReacquire []string
-		wantCalls     []string
+		name  string
+		ctx   context.Context
+		reads bool
 	}{
-		{"established reach with recall", recallTestCtx(t), true, []string{"config.toml (read#4) before editing the registry block"}, []string{`recall(query="handle:read#4")`}},
-		{"unestablished reach", context.Background(), true, nil, nil},
-		{"profile without recall", recallTestCtx(t), false, nil, nil},
+		{"reader of session records", recordsTestCtx(t), true},
+		{"no request yet", t.Context(), false},
+		{"reader without session records", otherToolCtx(t), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			reach, occurrence := continuationOccurrence(tc.ctx, summary, sources, tc.recall, 0)
+			_, occurrence := continuationOccurrence(tc.ctx, summary, sources, 0)
 			if got := occurrence["compacted_sources"]; !reflect.DeepEqual(got, wantRows) {
 				t.Fatalf("source rows = %#v, want %#v", got, wantRows)
 			}
-			if got := occurrence["facts"].([]string); !reflect.DeepEqual(got, []string{"registry listens on 127.0.0.1:8200"}) {
-				t.Fatalf("facts = %v", got)
-			}
-			if got := occurrence["reacquire"].([]string); !reflect.DeepEqual(got, tc.wantReacquire) {
-				t.Fatalf("reacquire = %v, want %v", got, tc.wantReacquire)
-			}
-			if offersRecall := slices.Contains(reach.OfferedNames(), "recall"); offersRecall != (tc.wantCalls != nil) {
-				t.Fatalf("reach offers recall = %v", offersRecall)
-			}
-			text, err := renderContinuation(tc.ctx, summary, sources, tc.recall, 0)
+			text, err := renderContinuation(tc.ctx, summary, sources, 0)
 			testutil.FailErr(t, "render continuation record", err)
-			if got := recallCalls(text); !reflect.DeepEqual(got, tc.wantCalls) {
-				t.Fatalf("recall calls = %v, want %v", got, tc.wantCalls)
+			for _, want := range []string{summary.Facts[0].Text, "`read#4`", "`t2`"} {
+				if !strings.Contains(text, want) {
+					t.Fatalf("record lost %q:\n%s", want, text)
+				}
+			}
+			if got := strings.Contains(text, summary.Reacquire[0].Text); got != tc.reads {
+				t.Fatalf("records to read back shown = %v, want %v:\n%s", got, tc.reads, text)
 			}
 		})
 	}
@@ -89,9 +81,9 @@ func TestContinuationExplicitQuotaKeepsCanonicalRecovery(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	record := &messageview.Continuation{Format: messageview.ContinuationFormat, Window: 1_000_000, ThroughOrd: 700,
 		Summary: messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: strings.Repeat("Recorded fact. ", 40)}}}}
-	text, err := RenderContinuation(recallTestCtx(t), record, true, 96)
+	text, err := RenderContinuation(recordsTestCtx(t), record, 96)
 	testutil.FailErr(t, "render bounded continuation", err)
-	if record.Level != "references" || !strings.Contains(text, `"through_ord":700`) {
+	if record.Level != "references" || !strings.Contains(text, "ord <= 700") {
 		t.Fatalf("quota lost recovery coordinates: %s", text)
 	}
 	if len(record.Summary.Facts) != 1 {
@@ -102,9 +94,9 @@ func TestContinuationExplicitQuotaKeepsCanonicalRecovery(t *testing.T) {
 		{MessageID: "original-result", Tool: "read", Handles: []string{"read#1"}},
 		{MessageID: "later-acknowledgment"},
 	}
-	text, err = RenderContinuation(recallTestCtx(t), record, true, 192)
+	text, err = RenderContinuation(recordsTestCtx(t), record, 192)
 	testutil.FailErr(t, "render useful recovery addresses", err)
-	for _, want := range []string{"original-call", `recall(query="handle:read#1")`, `format="record"`} {
+	for _, want := range []string{"original-call", "`read#1`", recordQuery} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("references lost %s: %s", want, text)
 		}
@@ -131,7 +123,7 @@ func TestSessionCompactionRecordCarriesRemovedHandles(t *testing.T) {
 		msgs[i].Ord = int64(i + 1)
 	}
 	c := NewSimpleCompactor(cfg, llmtest.Summarizer{Structured: SummaryFormatRequested, Text: "compacted context"})
-	out, report, err := c.Compact(recallTestCtx(t), SessionInfo{ID: "s1", RecallAvailable: true}, msgs, 100)
+	out, report, err := c.Compact(recordsTestCtx(t), SessionInfo{ID: "s1"}, msgs, 100)
 	testutil.FailErr(t, "Compact", err)
 	if !report.SessionCompacted {
 		t.Fatalf("expected a session summary, got %+v", report)
@@ -145,7 +137,7 @@ func TestSessionCompactionRecordCarriesRemovedHandles(t *testing.T) {
 	if record == "" {
 		t.Fatalf("no compaction summary row in %d messages", len(out))
 	}
-	if !strings.Contains(record, "`read#7` (read)") || !strings.Contains(record, `recall(history=`) {
+	if !strings.Contains(record, "`read#7` (read)") || !strings.Contains(record, recordQuery) {
 		t.Fatalf("record must name the removed row's handle and the way back to it:\n%s", record)
 	}
 }
@@ -153,7 +145,7 @@ func TestSessionCompactionRecordCarriesRemovedHandles(t *testing.T) {
 // The banner body excludes closing brackets so the transcript can parse it.
 var compactionBannerRE = regexp.MustCompile(`^\[compacted [^\]]*\]`)
 
-func TestShrunkChunkBannerNamesRecallHandle(t *testing.T) {
+func TestShrunkChunkBannerNamesItsHandle(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	cfg := testCompactionConfig()
 	cfg.ChunkTokenThreshold = 100
@@ -167,15 +159,15 @@ func TestShrunkChunkBannerNamesRecallHandle(t *testing.T) {
 	if banner == "" {
 		t.Fatalf("shrunk chunk lost its banner shape: %q", out[:minInt(120, len(out))])
 	}
-	if !strings.Contains(banner, "; recall handle:command#3]") {
-		t.Fatalf("banner must name the handle so the full observation stays one recall away: %q", banner)
+	if !strings.Contains(banner, "; command#3]") {
+		t.Fatalf("banner must name the handle so the full observation can be read back: %q", banner)
 	}
 
 	bare := ContentChunk{Class: testChunkDiet("", ""), MessageIndex: 0, Kind: ChunkKindUserPaste, Tokens: 500}
 	out, _, err = compactor.CompactChunk(context.Background(), bare, content)
 	testutil.FailErr(t, "CompactChunk without handles", err)
-	if strings.Contains(out, "recall") {
-		t.Fatalf("a row that minted no handle must not point at recall: %q", out[:minInt(160, len(out))])
+	if banner := compactionBannerRE.FindString(out); banner == "" || strings.Contains(banner, "#") {
+		t.Fatalf("a row that minted no handle must not name one: %q", out[:minInt(160, len(out))])
 	}
 }
 
@@ -193,7 +185,7 @@ func TestChunkPassForwardsRowHandlesToBanner(t *testing.T) {
 	if n == 0 {
 		t.Fatal("aged oversized tool result must shrink")
 	}
-	if !strings.Contains(out[2].Content, "recall handle:git_diff#12") {
+	if !strings.Contains(out[2].Content, "; git_diff#12]") {
 		t.Fatalf("shrunk row must carry its handle: %q", out[2].Content[:minInt(200, len(out[2].Content))])
 	}
 }
@@ -208,7 +200,7 @@ func TestContinuationWithoutSummarizerKeepsInstructionsAndRecovery(t *testing.T)
 		messages = append(messages, ContextMessage{ID: fmt.Sprintf("source-%d", i), Ord: int64(i), Role: "assistant", Content: strings.Repeat("observation ", 400)})
 	}
 	messages = append(messages, ContextMessage{ID: "continue", Ord: 24, Role: "user", Content: "Continue", ContextPinned: true})
-	out, report, err := NewSimpleCompactor(cfg, nil).Compact(recallTestCtx(t), SessionInfo{ID: "session", RecallAvailable: true}, messages, 100)
+	out, report, err := NewSimpleCompactor(cfg, nil).Compact(recordsTestCtx(t), SessionInfo{ID: "session"}, messages, 100)
 	testutil.FailErr(t, "compact without synthesis", err)
 	if !report.SessionCompacted || report.Continuation == nil || report.Continuation.Reason != "references_only" {
 		t.Fatalf("missing recoverable fallback: %+v", report)
@@ -222,7 +214,7 @@ func TestContinuationWithoutSummarizerKeepsInstructionsAndRecovery(t *testing.T)
 			t.Fatalf("lost retained row %s", id)
 		}
 	}
-	if !strings.Contains(out[1].Content, `recall(history={"after_ord":0,"through_ord":13})`) {
+	if !strings.Contains(out[1].Content, "ord <= 13") {
 		t.Fatal("fallback does not explain canonical recovery")
 	}
 }
@@ -311,7 +303,7 @@ func TestDurableCompactionScalesRecentTailToReceiverBudget(t *testing.T) {
 		{ID: "answer", Ord: 4, Role: "assistant", Content: "Read complete"},
 		{ID: "current", Ord: 5, Role: "user", Content: "Continue", ContextPinned: true},
 	}
-	reduction, err := NewSimpleCompactor(cfg, nil).compactSession(t.Context(), SessionInfo{RecallAvailable: true}, rows, 1000)
+	reduction, err := NewSimpleCompactor(cfg, nil).compactSession(t.Context(), SessionInfo{}, rows, 1000)
 	out, record := reduction.messages, reduction.continuation
 	testutil.FailErr(t, "compact receiver-sized recent tail", err)
 	if len(out) == 0 || record == nil || record.ThroughOrd < 3 {
@@ -339,12 +331,12 @@ func TestContinuationRepresentationScalesWithReceiver(t *testing.T) {
 		for range 5 {
 			record.Summary.Completed = append(record.Summary.Completed, messageview.ContinuationSummaryItem{Text: strings.Repeat("completed ", 25)})
 		}
-		text, err := RenderContinuation(recallTestCtx(t), record, true, 0)
+		text, err := RenderContinuation(recordsTestCtx(t), record, 0)
 		testutil.FailErr(t, "render receiver representation", err)
 		if record.Level != tc.level {
 			t.Fatalf("window %d selected %s, want %s", tc.window, record.Level, tc.level)
 		}
-		if !strings.Contains(text, `"through_ord":500`) {
+		if !strings.Contains(text, "ord <= 500") {
 			t.Fatal("representation omitted its recovery coordinates")
 		}
 	}
@@ -400,9 +392,9 @@ func TestContinuationSourcesProvideExecutableRecovery(t *testing.T) {
 		{MessageID: "first-result", Ord: 4, Tool: "read", Handles: []string{"read#1"}},
 	}}
 	for _, quota := range []int{0, 192} {
-		text, err := RenderContinuation(recallTestCtx(t), record, true, quota)
+		text, err := RenderContinuation(recordsTestCtx(t), record, quota)
 		testutil.FailErr(t, "render direct recovery", err)
-		for _, want := range []string{`recall(query="handle:read#1")`, `recall(history={"through_ord":42,"message_id":"first-call","format":"record"})`} {
+		for _, want := range []string{"`read#1`", "`first-call`", "ord <= 42"} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("recovery address missing %q: %s", want, text)
 			}

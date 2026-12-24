@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
@@ -29,6 +30,34 @@ func (m *Service) SetCalls(cm call.CallManager) {
 
 // ErrTaskUnavailable stops a worker whose confinement could not be established.
 var ErrTaskUnavailable = errors.New("worker task unavailable")
+
+// heldReviewAssignments lists the review assignments of one worker job.
+func (m *Service) heldReviewAssignments(ctx context.Context, jobID string) (map[string]bool, error) {
+	if m.reviewAssignments == nil {
+		return nil, nil
+	}
+	binding, err := m.reviewAssignments.ReviewBinding(ctx, jobID)
+	if err != nil {
+		return nil, fmt.Errorf("review assignment lookup: %w", err)
+	}
+	if binding == nil || strings.TrimSpace(binding.ID) == "" {
+		return nil, nil
+	}
+	return map[string]bool{strings.TrimSpace(binding.ID): true}, nil
+}
+
+// RecordTopology is what decides which record relations a session can have rows
+// of before any call runs: whether it is a worker, and the reviews it holds.
+func (m *Service) RecordTopology(ctx context.Context, sess *api.Session) (recordrelations.Topology, error) {
+	top := recordrelations.Topology{SessionID: sess.ID, IsWorker: sess.IsWorkerChild()}
+	jobID := workercontext.Job(ctx)
+	if !top.IsWorker || jobID == "" {
+		return top, nil
+	}
+	var err error
+	top.ReviewAssignments, err = m.heldReviewAssignments(ctx, jobID)
+	return top, err
+}
 
 // Enrich binds child-session worker state.
 func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.ToolContext) (tools.ToolContext, error) {
@@ -72,6 +101,13 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	}
 	tctx.Source.ReadOnly = tctx.Source.ReadOnly || !task.EffectiveScope().IsWrite()
 	tctx.Identity.WorkerJobID = task.ID
+	tctx.Identity.WorkerRecordID = strings.TrimSpace(task.WorkerRecordID)
+	tctx.Identity.WorkerLegID = strings.TrimSpace(task.LegID)
+	// SandboxID is left empty until an actual isolation-owner binding supplies it;
+	// task.RunnerID selects an execution runner and does not establish distinct sandbox ownership.
+	if tctx.Host.ReviewAssignments, err = m.heldReviewAssignments(ctx, task.ID); err != nil {
+		return tctx, err
+	}
 	// A worker addresses its own workspace only once it has a private branch;
 	// a read-scoped worker reads the project tree and its open documents.
 	tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject

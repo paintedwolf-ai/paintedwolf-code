@@ -25,8 +25,8 @@ import (
 func TestPackBoardToolReturnsSnapshot(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	builder := &SnapshotBuilder{
-		Workers: workertest.NewQueue(t, 10, testdbseed.DefaultProjectID),
-		Repo:    repotest.NewProvider(t),
+		Tasks: workertest.NewTasks(t, 10, testdbseed.DefaultProjectID),
+		Repo:  repotest.NewProvider(t),
 	}
 	if err := RegisterBoardTools(reg, ToolDeps{Builder: builder}); err != nil {
 		testutil.FailErr(t, "RegisterBoardTools failed", err)
@@ -54,8 +54,8 @@ func TestPackBoardToolReturnsSnapshot(t *testing.T) {
 func TestPackBoardToolFiltersWorkersByPlan(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	builder := &SnapshotBuilder{
-		Workers: workertest.NewQueue(t, 10, testdbseed.DefaultProjectID),
-		Repo:    repotest.NewProvider(t),
+		Tasks: workertest.NewTasks(t, 10, testdbseed.DefaultProjectID),
+		Repo:  repotest.NewProvider(t),
 		NamedWorkers: func(_ context.Context, _ string) ([]api.BoardWorker, error) {
 			return []api.BoardWorker{
 				{Name: "leg-auth", AgentType: "implementer", State: api.WorkerStatePlanned},
@@ -134,7 +134,7 @@ func TestPackBoardToolPagesFiftyWorkersAndFiltersBeforePaging(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register board tools", RegisterBoardTools(reg, ToolDeps{
 		Builder: &SnapshotBuilder{
-			Workers:      workertest.NewQueue(t, 10, testdbseed.DefaultProjectID),
+			Tasks:        workertest.NewTasks(t, 10, testdbseed.DefaultProjectID),
 			Repo:         repotest.NewProvider(t),
 			NamedWorkers: func(_ context.Context, _ string) ([]api.BoardWorker, error) { return all, nil },
 		},
@@ -219,8 +219,8 @@ func TestPackBoardToolCarriesChangedSummaryNotChangedPaths(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register board tools", RegisterBoardTools(reg, ToolDeps{
 		Builder: &SnapshotBuilder{
-			Workers: workertest.NewQueue(t, 10, testdbseed.DefaultProjectID),
-			Repo:    repotest.NewProvider(t),
+			Tasks: workertest.NewTasks(t, 10, testdbseed.DefaultProjectID),
+			Repo:  repotest.NewProvider(t),
 			NamedWorkers: func(_ context.Context, _ string) ([]api.BoardWorker, error) {
 				return []api.BoardWorker{{
 					Name: "builder", AgentType: "implementer", State: api.WorkerStateDelivered,
@@ -304,8 +304,8 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register board tools", RegisterBoardTools(reg, ToolDeps{
 		Builder: &SnapshotBuilder{
-			Workers: workertest.NewQueue(t, 10, testdbseed.DefaultProjectID),
-			Repo:    repotest.NewProvider(t),
+			Tasks: workertest.NewTasks(t, 10, testdbseed.DefaultProjectID),
+			Repo:  repotest.NewProvider(t),
 			NamedWorkers: func(_ context.Context, _ string) ([]api.BoardWorker, error) {
 				return []api.BoardWorker{{
 					Name: "builder", AgentType: "implementer", State: api.WorkerStateDelivered,
@@ -423,7 +423,7 @@ func TestPackBoardToolForensicBoundsLargeChangeReportAndNestedPaths(t *testing.T
 	rawPaths = append(rawPaths, inScope...)
 
 	dir := t.TempDir()
-	q := workertest.NewQueue(t, 10, testdbseed.DefaultProjectID, "sess-forensic")
+	q, qReads := workertest.NewQueue(t, 10, testdbseed.DefaultProjectID, "sess-forensic")
 	task := api.WorkerTask{
 		ID:              "job-forensic-3574",
 		ProjectID:       testdbseed.DefaultProjectID,
@@ -474,8 +474,8 @@ func TestPackBoardToolForensicBoundsLargeChangeReportAndNestedPaths(t *testing.T
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register board tools", RegisterBoardTools(reg, ToolDeps{
 		Builder: &SnapshotBuilder{
-			Workers: q,
-			Repo:    repotest.NewProvider(t),
+			Tasks: qReads,
+			Repo:  repotest.NewProvider(t),
 		},
 	}))
 

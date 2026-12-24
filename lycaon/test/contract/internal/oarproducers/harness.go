@@ -585,8 +585,33 @@ func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell
 	if err := h.observeFindingBreaker(ctx, cells, &outcomes); err != nil {
 		return nil, err
 	}
+	h.observeCitedRecordVerdict(ctx, cells, &outcomes)
 	outcomes = append(outcomes, h.runDoomLoopRejectedProducers(ctx, cells)...)
 	return outcomes, nil
+}
+
+// observeCitedRecordVerdict refuses a verdict whose citation names a record the
+// reviewer read without earning credit. The query that repeats the read
+// depends on the reader, so no fixed occurrence sample can carry it.
+func (h *Harness) observeCitedRecordVerdict(ctx context.Context, cells []AuthCell, outcomes *[]FiredOutcome) {
+	for idx, cell := range cells {
+		if !slices.Contains(cell.Auth.Offered, toolcontract.ToolSubmitVerdict) && !cell.IsBoundary {
+			continue
+		}
+		sessID := fmt.Sprintf("verdict-cited-%d", idx)
+		h.bindSession(sessID, cell)
+		data := citedRecordFacts(sessID, cell)
+		data["ungrounded_sample"] = []string{uncreditedHandle}
+		_ = h.takeAdvisories()
+		h.resetExercisedEdges()
+		err := RejectObservation(cell.Context(ctx, sessID), h.BlockPlane, toolcontract.ToolSubmitVerdict, cell.ProfileID, sessID, nil,
+			&toolrejection.ToolReject{Code: policycode.SubmitVerdictCitationUngrounded, Data: data})
+		h.EvalCount++
+		if ref, ok := guidance.RefusalFromError(err); ok && ref != nil {
+			h.recordRefusal(outcomes, oar.AnchorToolRejected, "tool.rejected/cited_record_verdict", cell, ref, !cell.IsBoundary)
+		}
+		h.drainAdvisoriesTo(outcomes, oar.AnchorToolRejected, "tool.rejected/cited_record_verdict", cell, !cell.IsBoundary)
+	}
 }
 
 // A diagnostic sample cannot stand in for a finding breaker's state. Use

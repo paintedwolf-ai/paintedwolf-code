@@ -14,17 +14,27 @@ import (
 const maxReservationPromptRunes = 48
 
 // ReservationEntries returns handoff reservations for pack_board peer digest.
+// The board is advisory, so it shows no holds when they cannot be read.
 func (m *Service) ReservationEntries(sessionID string) []api.BoardReservationEntry {
-	if m == nil || m.calls == nil {
+	entries, err := m.Reservations(context.Background(), sessionID)
+	if err != nil {
 		return nil
+	}
+	return entries
+}
+
+// Reservations returns a coordinator session's active path holds.
+func (m *Service) Reservations(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error) {
+	if m == nil || m.calls == nil {
+		return nil, nil
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return nil
+		return nil, nil
 	}
-	rows, err := m.calls.ListActiveReservations(context.Background(), sessionID)
+	rows, err := m.calls.ListActiveReservations(ctx, sessionID)
 	if err != nil || len(rows) == 0 {
-		return nil
+		return nil, err
 	}
 	out := make([]api.BoardReservationEntry, 0, len(rows))
 	for _, row := range rows {
@@ -39,7 +49,7 @@ func (m *Service) ReservationEntries(sessionID string) []api.BoardReservationEnt
 			LegLabel: m.legLabel(jobID),
 		})
 	}
-	return out
+	return out, nil
 }
 
 // PeerReservations returns path holds by sibling workers for worker-leg inject.

@@ -265,10 +265,11 @@ func skillPreviewReader(profileID, surfaceID string) (Reader, error) {
 		return Reader{}, err
 	}
 	return NewReader(HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
+		Profiles:       profiles,
+		RootCount:      1,
+		FolderDatabase: true,
+		HasGit:         true,
+		WebSearch:      true,
 	}, TurnProjection{ProfileID: profileID, SurfaceID: surfaceID, Offered: plan.AddressableNames(), Declared: true})
 }
 
@@ -723,6 +724,7 @@ func resolveTemplatePreviewReader(eff *extpacks.EffectiveCatalog, target Preview
 	return NewReader(HostFacts{
 		Profiles:              adjusted,
 		RootCount:             1,
+		FolderDatabase:        true,
 		HasGit:                true,
 		WebSearch:             true,
 		CommandExternalHidden: vars["command_external_hidden"] == true,

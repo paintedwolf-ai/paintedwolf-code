@@ -3,7 +3,10 @@ package toolreach
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/commandmode"
 )
 
 func TestQuoteProgramKeepsLiteralArgumentsUnchanged(t *testing.T) {
@@ -22,6 +25,22 @@ func TestQuoteProgramKeepsLiteralArgumentsUnchanged(t *testing.T) {
 		if got := QuoteProgram(tc.words); got != tc.want {
 			t.Errorf("QuoteProgram(%q) = %q, want %q", tc.words, got, tc.want)
 		}
+	}
+}
+
+func TestQuotedProgramSplitsBackIntoItsWords(t *testing.T) {
+	for _, words := range [][]string{
+		{"sqlite3", "-readonly", "$db/records.db", "SELECT 1 FROM t WHERE id = 'a b' AND n > 1; SELECT 2"},
+		{"printf", "%s", `it's "quoted" and \ escaped`, "'", `\`, "", "a\tb"},
+	} {
+		quoted := QuoteProgram(words)
+		if got := commandmode.Words(quoted); !slices.Equal(got, words) {
+			t.Errorf("Words(%s) = %q, want %q", quoted, got, words)
+		}
+	}
+	path := `$scratch/my $file "q" \ it's`
+	if got := commandmode.Words("cat " + QuotePath(path, nil)); !slices.Equal(got, []string{"cat", path}) {
+		t.Errorf("a quoted path splits into %q, want %q", got, path)
 	}
 }
 
@@ -123,5 +142,26 @@ func TestQuoteProgramPathsPreservesSymlinksTrailingSlashSiblingsNestedAndMissing
 	wantPrintf := `printf '%s %s' '` + tricky + `' '$output/prog.stdout'`
 	if literalPrintf != wantPrintf {
 		t.Fatalf("QuoteProgramPaths(printf) =\n  %s\nwant:\n  %s", literalPrintf, wantPrintf)
+	}
+}
+
+func TestProgramCallShowsOnlyHostQuotedOperandsUnescaped(t *testing.T) {
+	quoted := `"$db/my \$notes.db"`
+	call, ok := ProgramCallWithOperands([]string{"sqlite3", quoted, "select '$x'"}, []int{1})
+	want := QuoteProgram([]string{"sqlite3"}) + " " + quoted + " " + QuoteProgram([]string{"select '$x'"})
+	if got := call.Args[ProgramTool]; !ok || got != want {
+		t.Fatalf("call = %v, %t; want %q", got, ok, want)
+	}
+	for _, operand := range []string{
+		`$db/notes.db`, `"/abs/notes.db"`, `"$db/$(id)"`, "\"$db/`id`\"", `"$db/a" "b"`, `"$db/a"; id`,
+	} {
+		if call, ok := ProgramCallWithOperands([]string{"sqlite3", operand}, []int{1}); ok {
+			t.Errorf("operand %s was accepted as %v", operand, call.Args)
+		}
+	}
+	for _, position := range []int{-1, 0, 2} {
+		if _, ok := ProgramCallWithOperands([]string{quoted, quoted}, []int{position}); ok {
+			t.Errorf("position %d was accepted", position)
+		}
 	}
 }

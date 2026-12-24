@@ -516,6 +516,7 @@ func (h *Harness) runCoordinatorCloseoutHook(ctx context.Context, cells []AuthCe
 			})
 			h.EvalCount++
 		}
+		cited := citedRecordFacts(sessID, cell)
 		closeoutCases := []struct {
 			name string
 			fn   func(*oar.GuardContext) error
@@ -555,6 +556,21 @@ func (h *Harness) runCoordinatorCloseoutHook(ctx context.Context, cells []AuthCe
 			{"citation_unverifiable", func(gc *oar.GuardContext) error {
 				gc.Grounding.CitationUnverifiable = true
 				gc.ObservationData = map[string]any{"path": "README.md"}
+				return nil
+			}},
+			{"cited_record_unverifiable", func(gc *oar.GuardContext) error {
+				gc.Grounding.CitationUnverifiable = true
+				putCitedRecord(gc, cited, policycode.SynthCitationUnverifiable, policycode.InvestCitationUnverifiable)
+				return nil
+			}},
+			{"handle_not_observed", func(gc *oar.GuardContext) error {
+				gc.Grounding.UnobservedCitedHandles = []string{uncreditedHandle}
+				putCitedRecord(gc, nil, policycode.SynthHandleNotInLegs, policycode.InvestHandleNotObserved)
+				return nil
+			}},
+			{"cited_record_not_observed", func(gc *oar.GuardContext) error {
+				gc.Grounding.UnobservedCitedHandles = []string{uncreditedHandle}
+				putCitedRecord(gc, cited, policycode.SynthHandleNotInLegs, policycode.InvestHandleNotObserved)
 				return nil
 			}},
 			{"pending_overlays", func(gc *oar.GuardContext) error {
@@ -627,6 +643,7 @@ func (h *Harness) runWorkerReportHook(ctx context.Context, cells []AuthCell) []F
 		})
 		h.EvalCount++
 
+		cited := citedRecordFacts(sessID, wCell)
 		workerChecks := []struct {
 			name string
 			fn   func(*oar.GuardContext) error
@@ -646,6 +663,16 @@ func (h *Harness) runWorkerReportHook(ctx context.Context, cells []AuthCell) []F
 			}},
 			{"url_not_observed", func(gc *oar.GuardContext) error {
 				gc.Grounding.UnobservedCitedURLs = []string{"https://example.com"}
+				return nil
+			}},
+			{"handle_unknown", func(gc *oar.GuardContext) error {
+				gc.Grounding.UnobservedCitedHandles = []string{uncreditedHandle}
+				putCitedRecord(gc, nil, policycode.WorkerEvidenceHandleUnknown)
+				return nil
+			}},
+			{"cited_record_unknown", func(gc *oar.GuardContext) error {
+				gc.Grounding.UnobservedCitedHandles = []string{uncreditedHandle}
+				putCitedRecord(gc, cited, policycode.WorkerEvidenceHandleUnknown)
 				return nil
 			}},
 			{"page_measure_ungrounded", func(gc *oar.GuardContext) error { gc.Grounding.PageMeasureUngrounded = true; return nil }},
@@ -698,6 +725,16 @@ func (h *Harness) runCoordinatorMidTurnNoteHook(ctx context.Context, cells []Aut
 			_ = h.Policy.MidTurnNoteFeedback(cctx, sess, gc)
 			h.EvalCount++
 			h.drainAdvisoriesTo(&out, oar.AnchorCoordinatorMidTurnNote, "mid_turn_note/"+obsCode, cell, len(cell.Auth.Offered) > 0)
+		}
+		for _, facts := range []map[string]any{nil, citedRecordFacts(sessID, cell)} {
+			_ = h.takeAdvisories()
+			gc := oar.NewGuardContext()
+			gc.Rejection.RejectObservation = guidance.MidTurnObservation(policycode.MidTurnNoteHandleUnground.String())
+			gc.Session.MidTurnCitationsRequired, gc.Session.MidTurnCitationAttempted = true, true
+			putCitedRecord(gc, facts, policycode.MidTurnNoteHandleUnground)
+			_ = h.Policy.MidTurnNoteFeedback(cctx, sess, gc)
+			h.EvalCount++
+			h.drainAdvisoriesTo(&out, oar.AnchorCoordinatorMidTurnNote, "mid_turn_note/handle_unground", cell, len(cell.Auth.Offered) > 0)
 		}
 	}
 	return out

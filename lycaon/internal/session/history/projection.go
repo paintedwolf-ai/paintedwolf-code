@@ -108,13 +108,12 @@ func (m *Service) applyViewWithSnapshot(ctx context.Context, sess *api.Session, 
 	if restored, ok := m.applyRestoredReceiverView(ctx, sess, view, history, cfg, preview); ok {
 		return restored
 	}
-	recall := effectiveRecallAvailable(ctx, m.recallAvailable, sess)
 	continuationText := ""
 	if view.Continuation != nil {
 		record := messageview.CloneContinuation(view.Continuation)
 		record.Window = cfg.ModelContextWindow
 		record.Receiver = sess.Model
-		text, renderErr := compaction.RenderContinuation(ctx, record, recall, 0)
+		text, renderErr := compaction.RenderContinuation(ctx, record, 0)
 		if renderErr != nil {
 			if !preview {
 				sess.CompactionGeneration = origGen
@@ -131,7 +130,7 @@ func (m *Service) applyViewWithSnapshot(ctx context.Context, sess *api.Session, 
 	} else {
 		workStart = m.cutoffs.holdWorkingSet(key, sess.ID, history, alloc)
 	}
-	out, err := spliceView(ctx, history, view, continuationText, workStart, m.recallAvailable != nil && m.recallAvailable(ctx, sess))
+	out, err := spliceView(ctx, history, view, continuationText, workStart)
 	if err != nil {
 		if !preview {
 			sess.CompactionGeneration = origGen
@@ -143,7 +142,7 @@ func (m *Service) applyViewWithSnapshot(ctx context.Context, sess *api.Session, 
 
 // spliceView composes the persisted view with canonical rows beyond its
 // replaced range, keeping the request intent and coverage notices in place.
-func spliceView(ctx context.Context, history []api.Message, view *store.CompactionView, continuationText string, workStart int64, recall bool) ([]api.Message, error) {
+func spliceView(ctx context.Context, history []api.Message, view *store.CompactionView, continuationText string, workStart int64) ([]api.Message, error) {
 	byID := make(map[string]api.Message, len(history))
 	for _, msg := range history {
 		byID[msg.ID] = msg
@@ -218,7 +217,7 @@ func spliceView(ctx context.Context, history []api.Message, view *store.Compacti
 	combined := append(append(out, within...), tail...)
 	if len(notices) > 0 {
 		effectiveCovered := viewEffectiveCoveredThrough(view, history)
-		postNotices, noticeErr := postViewOmissionNotices(ctx, recall, notices, effectiveCovered, combined)
+		postNotices, noticeErr := postViewOmissionNotices(ctx, notices, effectiveCovered, combined)
 		if noticeErr != nil {
 			return nil, noticeErr
 		}

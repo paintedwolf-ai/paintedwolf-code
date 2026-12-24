@@ -367,7 +367,6 @@ func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals 
 		MaxToolSpillBytes:    m.Limits.Effective(ctx, sess).MaxToolSpillBytes,
 		Posture:              sess.Posture,
 		CompactionGeneration: sess.CompactionGeneration,
-		RecallAvailable:      m.recallAvailable(ctx, sess),
 		ChunkProjections:     m.compactionStore,
 		Attempts:             m.compactionStore,
 		Model:                sess.Model,

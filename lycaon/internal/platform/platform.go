@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -117,4 +118,12 @@ type ToolFilter struct {
 	PythonSession     toolcontract.PythonSession
 	Rootless          bool
 	OmitStandingDraft bool
+	// ProjectID and ProjectDir select the approval rules a turn runs under.
+	ProjectID, ProjectDir string
+	// RecordsDatabase is the quoted command word by which the turn addresses the
+	// session records, or empty when it cannot.
+	RecordsDatabase string
+	// RecordTopology is the turn's session position, which decides the record
+	// relations it can have rows of.
+	RecordTopology recordrelations.Topology
 }

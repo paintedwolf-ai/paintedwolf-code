@@ -31,6 +31,7 @@ var declaredReaderFactScalarNames = []string{
 	"command_external_hidden",
 	"command_external_shown",
 	"command_on_floor",
+	"coordination_records",
 	"execution_mode",
 	"has_any_git_root",
 	"has_file_tools",
@@ -42,6 +43,7 @@ var declaredReaderFactScalarNames = []string{
 	"multi_root",
 	"native_edit_limit_mib",
 	"on_worker_branch",
+	"private_tmp_programs",
 	"profile_can_park_command",
 	"profile_command_external_exec",
 	"profile_command_mutation",
@@ -82,6 +84,7 @@ var declaredReaderFactScalarNames = []string{
 	"runner_write_root_tools",
 	"secret_process_env_admitted",
 	"session_mode",
+	"session_records",
 	"session_scratch_dir",
 	"surface_card_label",
 	"surface_card_rule",
@@ -130,6 +133,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"command_external_hidden":            {Name: "command_external_hidden", Type: "bool", States: "The explicit external selector on command is hidden for this session."},
 	"command_external_shown":             {Name: "command_external_shown", Type: "bool", States: "The explicit external selector on command is visible for this session."},
 	"command_on_floor":                   {Name: "command_on_floor", Type: "bool", States: "Command is immediately offered on the floor without request_tools."},
+	"coordination_records":               {Name: "coordination_records", Type: "string", States: "Quoted sqlite3 operand of the session records when this reader can query worker and board relations there; empty otherwise."},
 	"execution_mode":                     {Name: "execution_mode", Type: "string", States: "Active coordinator execution mode family."},
 	"has_any_git_root":                   {Name: "has_any_git_root", Type: "bool", States: "At least one attached workspace root is a Git repository."},
 	"has_file_tools":                     {Name: "has_file_tools", Type: "bool", States: "Workspace roots are attached and at least one project-file tool or command is offered."},
@@ -141,6 +145,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"multi_root":                         {Name: "multi_root", Type: "bool", States: "More than one workspace root is attached to the session."},
 	"native_edit_limit_mib":              {Name: "native_edit_limit_mib", Type: "int", States: "Maximum file size in MiB accepted by native file edit tools."},
 	"on_worker_branch":                   {Name: "on_worker_branch", Type: "bool", States: "The workspace is on an isolated worker branch."},
+	"private_tmp_programs":               {Name: "private_tmp_programs", Type: "[]string", States: "Reachable command programs that run in Portable Python on a read-only surface, where each run gets a private temporary folder instead of the session program temporary folder."},
 	"profile_can_park_command":           {Name: "profile_can_park_command", Type: "bool", States: "The offered command schema accepts until_complete."},
 	"profile_command_external_exec":      {Name: "profile_command_external_exec", Type: "bool", States: "The executor admits command programs that run external executables."},
 	"profile_command_mutation":           {Name: "profile_command_mutation", Type: "bool", States: "The executor admits command programs that change the workspace."},
@@ -181,6 +186,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"runner_write_root_tools":            {Name: "runner_write_root_tools", Type: "[]string", States: "Offered host-runner tools that can write inside workspace roots."},
 	"secret_process_env_admitted":        {Name: "secret_process_env_admitted", Type: "bool", States: "A tool in runner_secret_variable_tools admits external execution so NAME=\"$VAR\" ./program is usable."},
 	"session_mode":                       {Name: "session_mode", Type: "string", States: "Active session mode (agent or ask)."},
+	"session_records":                    {Name: "session_records", Type: "string", States: "Quoted sqlite3 operand of the session records when this reader can query messages and observations there; empty otherwise."},
 	"session_scratch_dir":                {Name: "session_scratch_dir", Type: "string", States: "Session-private scratch directory path when allocated."},
 	"surface_card_label":                 {Name: "surface_card_label", Type: "string", States: "Human-readable label for the active coordinator surface card."},
 	"surface_card_rule":                  {Name: "surface_card_rule", Type: "string", States: "Operating rule summary for the active coordinator surface card."},
@@ -209,6 +215,7 @@ var readerFactFamilies = []readerfactspec.Family{
 	{Pattern: "receipt_kind.{tool}", Prefix: "receipt_kind", Nested: true, Over: "receipt_tools", Type: "string", States: "Evidence kind minted by tool when called on this reader."},
 	{Pattern: "agent_has_skill_{skill}", Prefix: "agent_has_skill_", Nested: false, Over: "skills", Type: "bool", States: "Active skill roster includes the named stock skill."},
 	{Pattern: "can_run.{program}", Prefix: "can_run", Nested: true, Over: "command_programs", Type: "bool", States: "Reader can run the named program under command on this turn."},
+	{Pattern: "can_read.{table}", Prefix: "can_read", Nested: true, Over: "database_tables", Type: "bool", States: "Reader can query the named table with sqlite3 on this turn, in the session records or in at least one attached folder."},
 }
 
 var reservedReaderFactPrefixes = []string{
@@ -223,6 +230,7 @@ var reservedReaderFactPrefixes = []string{
 	"can_git_",
 	"can_spawn_",
 	"can_run",
+	"can_read",
 }
 
 var capabilityBindingPrefixes = []string{
@@ -258,6 +266,7 @@ var (
 	ReaderFactCommandExternalHidden          = ReaderScalarKey[bool]{Name: "command_external_hidden", Type: "bool"}
 	ReaderFactCommandExternalShown           = ReaderScalarKey[bool]{Name: "command_external_shown", Type: "bool"}
 	ReaderFactCommandOnFloor                 = ReaderScalarKey[bool]{Name: "command_on_floor", Type: "bool"}
+	ReaderFactCoordinationRecords            = ReaderScalarKey[string]{Name: "coordination_records", Type: "string"}
 	ReaderFactExecutionMode                  = ReaderScalarKey[string]{Name: "execution_mode", Type: "string"}
 	ReaderFactHasAnyGitRoot                  = ReaderScalarKey[bool]{Name: "has_any_git_root", Type: "bool"}
 	ReaderFactHasFileTools                   = ReaderScalarKey[bool]{Name: "has_file_tools", Type: "bool"}
@@ -269,6 +278,7 @@ var (
 	ReaderFactMultiRoot                      = ReaderScalarKey[bool]{Name: "multi_root", Type: "bool"}
 	ReaderFactNativeEditLimitMiB             = ReaderScalarKey[int]{Name: "native_edit_limit_mib", Type: "int"}
 	ReaderFactOnWorkerBranch                 = ReaderScalarKey[bool]{Name: "on_worker_branch", Type: "bool"}
+	ReaderFactPrivateTmpPrograms             = ReaderScalarKey[[]string]{Name: "private_tmp_programs", Type: "[]string"}
 	ReaderFactProfileCanParkCommand          = ReaderScalarKey[bool]{Name: "profile_can_park_command", Type: "bool"}
 	ReaderFactProfileCommandExternalExec     = ReaderScalarKey[bool]{Name: "profile_command_external_exec", Type: "bool"}
 	ReaderFactProfileCommandMutation         = ReaderScalarKey[bool]{Name: "profile_command_mutation", Type: "bool"}
@@ -309,6 +319,7 @@ var (
 	ReaderFactRunnerWriteRootTools           = ReaderScalarKey[[]string]{Name: "runner_write_root_tools", Type: "[]string"}
 	ReaderFactSecretProcessEnvAdmitted       = ReaderScalarKey[bool]{Name: "secret_process_env_admitted", Type: "bool"}
 	ReaderFactSessionMode                    = ReaderScalarKey[string]{Name: "session_mode", Type: "string"}
+	ReaderFactSessionRecords                 = ReaderScalarKey[string]{Name: "session_records", Type: "string"}
 	ReaderFactSessionScratchDir              = ReaderScalarKey[string]{Name: "session_scratch_dir", Type: "string"}
 	ReaderFactSurfaceCardLabel               = ReaderScalarKey[string]{Name: "surface_card_label", Type: "string"}
 	ReaderFactSurfaceCardRule                = ReaderScalarKey[string]{Name: "surface_card_rule", Type: "string"}
@@ -338,4 +349,5 @@ var (
 	ReaderFamilyReceiptKind       = ReaderFamilyKey[string]{Pattern: "receipt_kind.{tool}", Prefix: "receipt_kind", Nested: true, Over: "receipt_tools", Type: "string"}
 	ReaderFamilyAgentHasSkill     = ReaderFamilyKey[bool]{Pattern: "agent_has_skill_{skill}", Prefix: "agent_has_skill_", Nested: false, Over: "skills", Type: "bool"}
 	ReaderFamilyCanRun            = ReaderFamilyKey[bool]{Pattern: "can_run.{program}", Prefix: "can_run", Nested: true, Over: "command_programs", Type: "bool"}
+	ReaderFamilyCanRead           = ReaderFamilyKey[bool]{Pattern: "can_read.{table}", Prefix: "can_read", Nested: true, Over: "database_tables", Type: "bool"}
 )
