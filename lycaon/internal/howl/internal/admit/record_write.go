@@ -48,11 +48,11 @@ func (a Policy) checkRecordWriteRefusal(p *Plan, v Action) *Refusal {
 	case sqlite.AuthInsert, sqlite.AuthUpdate, sqlite.AuthDelete:
 		rel, ok := a.writable(db, x)
 		// A trigger never writes a record relation.
-		if v.Origin != "" && (ok || a.Objects[x].Kind == schema.Record) {
+		if v.Origin != "" && (ok || a.Object(db, x).Kind == schema.Record) {
 			return requestInvalid(v.Code, x, recordrelations.ReasonSchemaProtected, v.Origin)
 		}
 		if ok {
-			return a.checkRequestDML(p, v, rel, x, y)
+			return a.checkRequestDML(p, v, rel, db, x, y)
 		}
 	default:
 	}
@@ -63,7 +63,6 @@ func (a Policy) checkProtectedDDL(v Action, db, x, y string) *Refusal {
 	var schemaName, target string
 	switch v.Code {
 	case sqlite.AuthCreateTable, sqlite.AuthCreateView:
-		// Elsewhere a relation's name is refused as reserved.
 		if a.isRecordsSchema(db) {
 			return requestInvalid(v.Code, x, recordrelations.ReasonSchemaProtected, "")
 		}
@@ -77,7 +76,7 @@ func (a Policy) checkProtectedDDL(v Action, db, x, y string) *Refusal {
 	default:
 		return nil
 	}
-	if a.isRecordsSchema(schemaName) || a.Objects[target].Kind == schema.Record {
+	if a.isRecordsSchema(schemaName) || a.Object(schemaName, target).Kind == schema.Record {
 		return requestInvalid(v.Code, target, recordrelations.ReasonSchemaProtected, "")
 	}
 	return nil
@@ -85,7 +84,7 @@ func (a Policy) checkProtectedDDL(v Action, db, x, y string) *Refusal {
 
 // checkRequestDML checks a statement's shape against the relation's write
 // declaration. Each row is authorized again with its values when it is staged.
-func (a Policy) checkRequestDML(p *Plan, v Action, rel recordrelations.Relation, table, col string) *Refusal {
+func (a Policy) checkRequestDML(p *Plan, v Action, rel recordrelations.Relation, db, table, col string) *Refusal {
 	var form recordrelations.WriteFormKind
 	var cols []string
 	switch v.Code {
@@ -98,7 +97,7 @@ func (a Policy) checkRequestDML(p *Plan, v Action, rel recordrelations.Relation,
 		if insertUsesSelect(p.Tokens) {
 			form = recordrelations.WriteFormInsertSelect
 		}
-		cols = a.insertColumns(p.Tokens, table)
+		cols = a.insertColumns(p.Tokens, db, table)
 	}
 	err := rel.Write.CheckStatement(recordrelations.Name(table), form, cols, hasConflictClause(p.Tokens))
 	var hostOwned *recordrelations.HostOwnedError
@@ -115,12 +114,12 @@ func (a Policy) checkRequestDML(p *Plan, v Action, rel recordrelations.Relation,
 
 // insertColumns lists the columns an INSERT names. One without a column list
 // names every visible column.
-func (a Policy) insertColumns(tokens []string, table string) []string {
+func (a Policy) insertColumns(tokens []string, db, table string) []string {
 	cols, explicit := extractInsertColumns(tokens, table)
 	if explicit || insertsDefaults(tokens) {
 		return cols
 	}
-	for _, c := range a.Objects[table].Columns {
+	for _, c := range a.Object(db, table).Columns {
 		if !c.Hidden {
 			cols = append(cols, c.Name)
 		}
@@ -151,7 +150,7 @@ func (a Policy) recordRequestWrite(p *Plan, v Action) bool {
 			p.RequestWriteCols[o][y] = true
 		}
 	case sqlite.AuthInsert:
-		for _, c := range a.insertColumns(p.Tokens, x) {
+		for _, c := range a.insertColumns(p.Tokens, db, x) {
 			p.RequestWriteCols[o][c] = true
 		}
 	default:
