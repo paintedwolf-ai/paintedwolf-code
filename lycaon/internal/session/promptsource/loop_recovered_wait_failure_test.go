@@ -233,7 +233,7 @@ func TestRecoveredWaitFailureOnDamagedStateRoutesWithDurableProjectOnFaultedSess
 	fresh := loopwake.NewLoopEngine()
 	fresh.Subscriptions.SetWaitStore(awaitDB)
 	fresh.SetDeps(loopwake.LoopDeps{
-		GetSession:           faulted.Get,
+		GetSession:           st.Sessions.Get,
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
@@ -378,8 +378,8 @@ func TestRecoveredWaitFailureMissingDurableProjectFallsBackAndPreservesOnLookupF
 	if hookCalls.Load() != 1 {
 		t.Fatalf("hookCalls = %d, want 1 (no unbounded retry)", hookCalls.Load())
 	}
-	if fresh.Nudges.HasPendingLoopWakes(sess.ID) {
-		t.Fatal("HasPendingLoopWakes = true after explicit failure, want false")
+	if !fresh.Nudges.HasPendingLoopWakes(sess.ID) {
+		t.Fatal("the session no longer owes the notice that could not be delivered")
 	}
 	if prompts.Load() != 0 || resumes.Load() != 0 {
 		t.Fatalf("model dispatches prompts=%d resumes=%d, want 0/0", prompts.Load(), resumes.Load())
@@ -400,6 +400,9 @@ func TestRecoveredWaitFailureMissingDurableProjectFallsBackAndPreservesOnLookupF
 
 	if errPtr := lastHookErr.Load(); errPtr == nil || *errPtr != nil {
 		t.Fatalf("expected nil error on recovered fallback delivery, got %v", *errPtr)
+	}
+	if fresh.Nudges.HasPendingLoopWakes(sess.ID) {
+		t.Fatal("the session still owes the delivered notice")
 	}
 	if prompts.Load() != 0 || resumes.Load() != 0 {
 		t.Fatalf("model dispatches after recovery prompts=%d resumes=%d, want 0/0", prompts.Load(), resumes.Load())

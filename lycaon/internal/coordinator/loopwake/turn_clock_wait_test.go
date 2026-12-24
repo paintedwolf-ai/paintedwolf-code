@@ -219,17 +219,17 @@ func waitSources() []waitSource {
 	}
 }
 
-// waitEnding takes the turn from its parked state to the point where the
+// turnClockEnding takes the turn from its parked state to the point where the
 // session settles. It returns the session whose clock settles, which is a new
 // one after a restart.
-type waitEnding struct {
+type turnClockEnding struct {
 	name    string
 	applies func(waitSource) bool
 	end     func(t *testing.T, s *clockedSession, source waitSource) *clockedSession
 }
 
-func waitEndings() []waitEnding {
-	return []waitEnding{
+func turnClockEndings() []turnClockEnding {
+	return []turnClockEnding{
 		{
 			name:    "resolved and resumed",
 			applies: func(w waitSource) bool { return w.resolve != nil },
@@ -306,7 +306,7 @@ func TestTurnClockSpansHostOwedWaits(t *testing.T) {
 			t.Run(source.name, func(t *testing.T) { checkPersonWait(t, source) })
 			continue
 		}
-		for _, ending := range waitEndings() {
+		for _, ending := range turnClockEndings() {
 			if ending.applies(source) {
 				t.Run(source.name+"/"+ending.name, func(t *testing.T) { checkHostOwedWait(t, source, ending) })
 			}
@@ -314,7 +314,7 @@ func TestTurnClockSpansHostOwedWaits(t *testing.T) {
 	}
 }
 
-func checkHostOwedWait(t *testing.T, source waitSource, ending waitEnding) {
+func checkHostOwedWait(t *testing.T, source waitSource, ending turnClockEnding) {
 	t.Helper()
 	s := newClockedSession(t)
 	finish := s.clocks.Begin(t.Context(), s.id, true)
