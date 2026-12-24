@@ -712,25 +712,29 @@ func TestReductionCoveragePreservesEvidenceAndZeroReplayCallsAfterReload(t *test
 		return NewSimpleCompactor(cfg, sum)
 	}
 
-	// 1. Uninterrupted multi-pass enrichment baseline.
+	// 1. Uninterrupted multi-pass enrichment baseline across two baseline
+	// reduction pages so total synthesis work exceeds ChunkMaxPerPass without
+	// changing call or source limits.
 	baseSum := &sourceCoverageSummarizer{}
 	baseC := makeCompactor(baseSum)
-	_, baseReport, err := baseC.Baseline().Compact(t.Context(), info, rows, 1)
-	testutil.FailErr(t, "baseline compact", err)
+	out1, report1, err := baseC.Baseline().Compact(t.Context(), info, rows, 1)
+	testutil.FailErr(t, "baseline compact page 1", err)
+	if !report1.SessionCompacted || report1.Continuation == nil {
+		t.Fatalf("expected baseline session compaction page 1, got %+v", report1)
+	}
+	info2 := info
+	info2.PriorContinuation = report1.Continuation
+	_, baseReport, err := baseC.Baseline().Compact(t.Context(), info2, out1, 1)
+	testutil.FailErr(t, "baseline compact page 2", err)
 	if !baseReport.SessionCompacted || baseReport.Continuation == nil {
-		t.Fatalf("expected baseline session compaction, got %+v", baseReport)
+		t.Fatalf("expected baseline session compaction page 2, got %+v", baseReport)
 	}
 	if len(baseReport.Continuation.Sources) > defaults.MaxContinuationSources {
 		t.Fatalf("baseline sources = %d, exceeds limit %d", len(baseReport.Continuation.Sources), defaults.MaxContinuationSources)
 	}
-	apiSources := ContextMessagesToAPI(baseReport.SynthesisSources, allAPI)
 	baseCont := baseReport.Continuation
 	for pass := 0; pass < 16 && baseCont.Reason != messageview.ContinuationReasonSummarized; pass++ {
-		var passRows []api.Message
-		if pass == 0 {
-			passRows = apiSources
-		}
-		baseCont, err = baseC.EnrichContinuation(t.Context(), info, passRows, baseCont, nil)
+		baseCont, err = baseC.EnrichContinuation(t.Context(), info, nil, baseCont, nil)
 		testutil.FailErr(t, fmt.Sprintf("baseline enrich pass %d", pass), err)
 	}
 	if baseCont.Reason != messageview.ContinuationReasonSummarized ||
@@ -747,7 +751,7 @@ func TestReductionCoveragePreservesEvidenceAndZeroReplayCallsAfterReload(t *test
 	// evidence handles under MaxContinuationSources, and spend 0 calls on replay.
 	recSum := &sourceCoverageSummarizer{}
 	recC := makeCompactor(recSum)
-	pass1, err := recC.EnrichContinuation(t.Context(), info, apiSources, baseReport.Continuation, nil)
+	pass1, err := recC.EnrichContinuation(t.Context(), info, nil, baseReport.Continuation, nil)
 	testutil.FailErr(t, "pass 1 enrich", err)
 	pass1Calls := recSum.calls
 	if pass1Calls == 0 || pass1Calls > defaults.ChunkMaxPerPass {
