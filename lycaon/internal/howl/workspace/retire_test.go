@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -76,6 +77,59 @@ func TestDirectoryRetirement(t *testing.T) {
 			testutil.FailErr(t, "repeat retirement", d.Retire())
 		})
 	}
+}
+
+// interruptedContext is canceled when it is asked for its channel once too often.
+type interruptedContext struct {
+	context.Context
+	cancel context.CancelFunc
+	left   *atomic.Int64
+}
+
+func (c interruptedContext) Done() <-chan struct{} {
+	if c.left.Add(-1) < 0 {
+		c.cancel()
+	}
+	return c.Context.Done()
+}
+
+// A request may be canceled at any point while a chat's names are saved. The
+// databases stay open for the next one.
+func TestCanceledRequestLeavesDatabasesOpen(t *testing.T) {
+	d := NewDirectory(t.TempDir(), nil)
+	r := retirementInventory{Inventory{
+		Scope: Scope{Project: "project", Session: "chat", Actor: "coordinator"},
+		Roots: []Root{{ID: "one", Label: "One", Authority: "v1", Visible: true}},
+	}}
+	_, err := d.Capture(t.Context(), r, r.Scope)
+	testutil.FailErr(t, "capture", err)
+	save := func(checks int64) (int64, error) {
+		parent, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ctx := interruptedContext{parent, cancel, new(atomic.Int64)}
+		ctx.left.Store(checks)
+		release, err := d.pin(ctx, true)
+		if err == nil {
+			release()
+		}
+		return ctx.left.Load(), err
+	}
+	const plenty = 1 << 40
+	left, err := save(plenty)
+	testutil.FailErr(t, "save", err)
+	checks := plenty - left
+	if checks <= 0 {
+		t.Fatal("saving never asks whether it was canceled")
+	}
+	for round := range int64(20) {
+		for cut := range checks {
+			_, canceled := save(cut)
+			if _, err := save(plenty); err != nil {
+				t.Fatalf("round %d, canceled at check %d of %d (%v): the next request: %v", round, cut, checks, canceled, err)
+			}
+		}
+	}
+	testutil.FailErr(t, "close", d.Close())
 }
 
 type failedReleaseConnector struct {
