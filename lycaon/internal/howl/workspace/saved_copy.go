@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/fssync"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
@@ -18,6 +19,7 @@ import (
 
 // A write transaction and a copy of the same file exclude each other. SQLite
 // would refuse one of the two, and a chat must not lose a commit to a backup.
+// Both may reach the file through different links, so a claim names its real path.
 var fileClaims = struct {
 	sync.Mutex
 	held map[string]*fileClaim
@@ -29,6 +31,10 @@ type fileClaim struct {
 }
 
 func claimFile(ctx context.Context, path string, copying bool) (func(), error) {
+	path = fspath.CanonicalPath(path)
+	if path == "" {
+		return nil, ErrUnavailable
+	}
 	for {
 		fileClaims.Lock()
 		prior := fileClaims.held[path]
@@ -60,8 +66,9 @@ func claimWrite(ctx context.Context, path string) (func(), error) { return claim
 
 // CopySaved writes a consistent copy of every chat's saved investigations below
 // destination and reports each file. A chat's ledger is copied before its
-// databases, so the copy never records a database it does not hold. A chat
-// deleted meanwhile leaves nothing.
+// databases, so the copy never records a database it does not hold. A review
+// that is applied between the two is in neither. A chat deleted meanwhile leaves
+// nothing.
 func CopySaved(ctx context.Context, source, destination string, copied func(path string) error) error {
 	chats, err := os.ReadDir(source)
 	if errors.Is(err, os.ErrNotExist) {
@@ -76,14 +83,14 @@ func CopySaved(ctx context.Context, source, destination string, copied func(path
 		}
 		from, to := filepath.Join(source, chat.Name()), filepath.Join(destination, chat.Name())
 		files, err := copyChat(ctx, from, to)
-		if err != nil {
-			if _, gone := os.Lstat(from); !errors.Is(gone, os.ErrNotExist) {
-				return fmt.Errorf("copy saved investigations of %s: %w", chat.Name(), err)
-			}
-			files = nil
+		if _, gone := os.Lstat(from); errors.Is(gone, os.ErrNotExist) {
 			if err := os.RemoveAll(to); err != nil {
 				return err
 			}
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("copy saved investigations of %s: %w", chat.Name(), err)
 		}
 		for _, file := range files {
 			if err := copied(file); err != nil {
@@ -94,32 +101,30 @@ func CopySaved(ctx context.Context, source, destination string, copied func(path
 	return nil
 }
 
+// copyChat keeps the databases the chat's ledger records, or all of them if the
+// ledger is lost, damaged or empty and cannot say.
 func copyChat(ctx context.Context, from, to string) ([]string, error) {
-	ledger := filepath.Join(to, ledgerName)
-	if _, err := os.Lstat(filepath.Join(from, ledgerName)); errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err := os.MkdirAll(to, 0o700); err != nil {
-		return nil, err
-	}
-	if err := copyFile(ctx, filepath.Join(from, ledgerName), ledger); err != nil {
-		return nil, err
-	}
-	// A damaged ledger cannot say which databases it records: keep them all.
-	known, err := activated(ctx, ledger)
-	var refused *sqlite.Error
-	damaged := errors.As(err, &refused)
-	if err != nil && !damaged {
+	var files []string
+	var known map[string]bool
+	if _, err := os.Lstat(filepath.Join(from, ledgerName)); err == nil {
+		ledger := filepath.Join(to, ledgerName)
+		if err := copyFile(ctx, filepath.Join(from, ledgerName), ledger); err != nil {
+			return nil, err
+		}
+		if known, err = activated(ctx, ledger); err != nil && !damaged(err) {
+			return nil, err
+		}
+		files = append(files, ledger)
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	entries, err := os.ReadDir(from)
 	if err != nil {
 		return nil, err
 	}
-	files := []string{ledger}
 	for _, entry := range entries {
 		key, image := strings.CutSuffix(entry.Name(), ".sqlite")
-		if !image || entry.Name() == ledgerName || !damaged && !known[key] {
+		if !image || entry.Name() == ledgerName || known != nil && !known[key] {
 			continue
 		}
 		if info, err := entry.Info(); err != nil {
@@ -136,7 +141,14 @@ func copyChat(ctx context.Context, from, to string) ([]string, error) {
 	return files, nil
 }
 
-// activated lists the databases a copied ledger records.
+// damaged reports a file SQLite cannot read as a database.
+func damaged(err error) bool {
+	var refused *sqlite.Error
+	return errors.As(err, &refused) && (refused.Code()&0xff == sqlite3.SQLITE_NOTADB || refused.Code()&0xff == sqlite3.SQLITE_CORRUPT)
+}
+
+// activated lists the databases a copied ledger records, or nil if the ledger
+// has no such record yet.
 func activated(ctx context.Context, ledger string) (known map[string]bool, err error) {
 	uri, err := ledgerURI(ledger, "ro")
 	if err != nil {
@@ -147,6 +159,10 @@ func activated(ctx context.Context, ledger string) (known map[string]bool, err e
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
+	var recorded bool
+	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='activations')").Scan(&recorded); err != nil || !recorded {
+		return nil, err
+	}
 	rows, err := db.QueryContext(ctx, "SELECT owner FROM activations")
 	if err != nil {
 		return nil, err
@@ -160,7 +176,10 @@ func activated(ctx context.Context, ledger string) (known map[string]bool, err e
 		}
 		known[key] = true
 	}
-	return known, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return known, nil
 }
 
 // copyFile reads through SQLite, which finishes an interrupted transaction and
@@ -173,12 +192,13 @@ func copyFile(ctx context.Context, from, to string) error {
 		return err
 	}
 	defer free()
-	err = copyDatabase(ctx, from, to)
-	var refused *sqlite.Error
-	if errors.As(err, &refused) && (refused.Code()&0xff == sqlite3.SQLITE_NOTADB || refused.Code()&0xff == sqlite3.SQLITE_CORRUPT) {
-		return copyBytes(from, to)
+	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+		return err
 	}
-	return err
+	if err := copyDatabase(ctx, from, to); !damaged(err) {
+		return err
+	}
+	return copyBytes(from, to)
 }
 
 func copyDatabase(ctx context.Context, from, to string) (err error) {
