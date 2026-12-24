@@ -4,8 +4,32 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/flosch/pongo2/v6"
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/pongoplain"
 )
+
+// helpPage is one page of help as a template over host facts.
+type helpPage struct{ template *pongo2.Template }
+
+func (p *helpPage) UnmarshalYAML(node *yaml.Node) error {
+	template, err := pongoplain.Compile(node.Value)
+	if err != nil {
+		return fmt.Errorf("line %d: %w", node.Line, err)
+	}
+	p.template = template
+	return nil
+}
+
+func (p helpPage) render(facts map[string]any) string {
+	text, err := pongoplain.ExecuteDetached(p.template, facts)
+	if err != nil {
+		panic(fmt.Errorf("python help page: %w", err))
+	}
+	return text
+}
 
 // helpText is the text about packages that the pack declares.
 type helpText struct {

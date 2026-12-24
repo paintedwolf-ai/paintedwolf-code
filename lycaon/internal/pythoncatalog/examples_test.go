@@ -1,6 +1,7 @@
 package pythoncatalog
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -47,6 +48,49 @@ func TestWithheldCapabilityTakesItsExamplesAway(t *testing.T) {
 			text, _ := RenderPackageExamples(manifest, ex.ID)
 			if got := strings.Contains(text, ex.Snippet); got != want {
 				t.Errorf("%s with %s%s withheld: offered=%v want %v", ex.ID, withheld.Distribution, withheld.StdlibModule, got, want)
+			}
+		}
+	}
+}
+
+// Names of distributions that other packages' texts use as ordinary words.
+var ordinaryWords = []string{"Markdown", "parse", "dns", "yaml"}
+
+// Neither the short summary, the full help nor any answer to a query names a
+// distribution that the image lacks.
+func TestWithheldDistributionIsNamedInNoHelp(t *testing.T) {
+	t.Parallel()
+	shipped := DefaultLaunchManifest()
+	var queries []string
+	for _, d := range shipped.Distributions {
+		queries = append(queries, d.NormalizedName)
+	}
+	for _, ex := range OnDemandExamples() {
+		queries = append(queries, ex.ID)
+	}
+	for _, withheld := range shipped.Distributions {
+		manifest := shipped
+		manifest.Distributions = slices.DeleteFunc(slices.Clone(shipped.Distributions), func(d DistributionRecord) bool {
+			return d.NormalizedName == withheld.NormalizedName
+		})
+		var names []string
+		for _, name := range append([]string{withheld.Name, withheld.NormalizedName}, withheld.Imports...) {
+			if !slices.Contains(ordinaryWords, name) {
+				names = append(names, regexp.QuoteMeta(name))
+			}
+		}
+		texts := []string{RenderCompactDiscoverySummary(manifest), RenderPackageHelp(manifest)}
+		for _, query := range queries {
+			texts = append(texts, RenderTargetedHelp(manifest, query, true))
+		}
+		entry := regexp.MustCompile(`(?m)^- ` + regexp.QuoteMeta(withheld.Name) + ` |[:;] ` + regexp.QuoteMeta(withheld.Imports[0]) + ` — `)
+		named := regexp.MustCompile(`(^|[^\w.-])(` + strings.Join(names, "|") + `)($|[^\w-])`)
+		for _, text := range texts {
+			if entry.MatchString(text) {
+				t.Errorf("%s is withheld and still listed:\n%s", withheld.Name, text)
+			}
+			if len(names) > 0 && named.MatchString(text) {
+				t.Errorf("%s is withheld and still named %q:\n%s", withheld.Name, named.FindString(text), text)
 			}
 		}
 	}

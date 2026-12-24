@@ -17,7 +17,6 @@ var pythonExampleInputs = map[string]string{
 	"chart.png":     "py10/sample.png",
 	"upload.bin":    "py10/sample.png",
 	"input.docx":    "py10/input_report.docx",
-	"legacy.txt":    "py10/legacy_cp1252.txt",
 	"config.yaml":   "py11/dup_keys.yaml",
 	"change.diff":   "py11/sample.diff",
 	"legacy.xls":    "py11/legacy.xls",
@@ -40,6 +39,7 @@ var pythonExampleInputs = map[string]string{
 // pythonExampleText are the short inputs no fixture holds in the columns or
 // keys the examples read.
 var pythonExampleText = map[string]string{
+	"legacy.txt":     "Le caf\xe9 de la gare a \xe9t\xe9 r\xe9nov\xe9 \xe0 No\xebl. Les \xe9l\xe8ves pr\xe9f\xe8rent la cr\xe8me br\xfbl\xe9e, m\xeame si le prix a doubl\xe9 : 12 \x80 l\x92unit\xe9.\n",
 	"feed.xml":       `<feed xmlns="urn:example"><item>one</item><item>two</item></feed>`,
 	"users.csv":      "id,name\nu1,Ada\nu2,Grace\n",
 	"events.jsonl":   "{\"user_id\": \"u1\", \"amount\": 2.5}\n{\"user_id\": \"u1\", \"amount\": 4}\n",

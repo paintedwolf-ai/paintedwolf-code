@@ -1,6 +1,7 @@
 package pythoncatalog
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -34,13 +35,30 @@ type substitute struct {
 	ManagedRequestSuggestion string            `yaml:"managed_request_suggestion"`
 }
 
+// highlightGroup is one line of the short summary.
+type highlightGroup struct {
+	Title         string   `yaml:"title"`
+	Distributions []string `yaml:"distributions"`
+}
+
+type helpPages struct {
+	Inventory helpPage `yaml:"inventory"`
+	Summary   helpPage `yaml:"summary"`
+	NoMatch   helpPage `yaml:"no_match"`
+	Packages  helpPage `yaml:"packages"`
+	Example   helpPage `yaml:"example"`
+}
+
 // distributionGuidance is the discovery text the pack declares per distribution.
 type distributionGuidance struct {
-	Summaries     map[string]string           `yaml:"summaries"`
-	Guidance      map[string]distributionHelp `yaml:"guidance"`
-	ImportAliases map[string]string           `yaml:"import_aliases"`
-	Substitutes   []substitute                `yaml:"substitutes"`
-	substituteFor map[string]int
+	Summaries      map[string]string           `yaml:"summaries"`
+	Guidance       map[string]distributionHelp `yaml:"guidance"`
+	ImportAliases  map[string]string           `yaml:"import_aliases"`
+	Substitutes    []substitute                `yaml:"substitutes"`
+	Highlights     []highlightGroup            `yaml:"highlights"`
+	ExampleQueries []string                    `yaml:"example_queries"`
+	Pages          helpPages                   `yaml:"pages"`
+	substituteFor  map[string]int
 }
 
 func parseDistributionGuidance(data []byte) (distributionGuidance, error) {
@@ -63,6 +81,13 @@ func parseDistributionGuidance(data []byte) (distributionGuidance, error) {
 			return distributionGuidance{}, fmt.Errorf("distribution guidance: import alias %q needs a lowercase name and a target", alias)
 		}
 	}
+	for _, group := range out.Highlights {
+		for _, name := range group.Distributions {
+			if out.Summaries[name] == "" {
+				return distributionGuidance{}, fmt.Errorf("distribution guidance: highlight %q needs a summary", name)
+			}
+		}
+	}
 	out.substituteFor = map[string]int{}
 	for i, entry := range out.Substitutes {
 		if _, ok := absenceWording[entry.Absence]; !ok || len(entry.Requested) == 0 || strings.TrimSpace(entry.Suggestion) == "" {
@@ -73,6 +98,11 @@ func parseDistributionGuidance(data []byte) (distributionGuidance, error) {
 				return distributionGuidance{}, fmt.Errorf("distribution guidance: substitute name %q is repeated or not lowercase", name)
 			}
 			out.substituteFor[name] = i
+		}
+	}
+	for _, page := range []helpPage{out.Pages.Inventory, out.Pages.Summary, out.Pages.NoMatch, out.Pages.Packages, out.Pages.Example} {
+		if page.template == nil {
+			return distributionGuidance{}, errors.New("distribution guidance: every help page needs a template")
 		}
 	}
 	return out, nil

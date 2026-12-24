@@ -41,7 +41,7 @@ examples:
       from dateutil.relativedelta import relativedelta
       thirs = list(rrule(MONTHLY, byweekday=TU(3), count=4, dtstart=datetime(2026, 1, 1)))
   - id: sympy
-    title: "Solve and verify exact symbolic math (pure-Python + mpmath)"
+    title: "Solve and verify exact symbolic math (pure Python)"
     distribution: sympy
     tasks:
       - "exact symbolic math"
@@ -198,7 +198,7 @@ examples:
       tbl = Table(rows, colWidths=[340, 120], repeatRows=1)
       tbl.setStyle(TableStyle([('FONTNAME', (0, 0), (-1, -1), 'DejaVu'), ('GRID', (0, 0), (-1, -1), 0.5, colors.grey)]))
       doc.build([Paragraph(escape('Quarterly Summary — Zurich & Tokyo'), style), Image('chart.png', width=180, height=90), tbl])
-      # Use reportlab.pdfgen.canvas.Canvas for fixed-coordinate drawing and pypdf.PdfReader to verify written pages.
+      # Use reportlab.pdfgen.canvas.Canvas for fixed-coordinate drawing.
   - id: pygments
     title: "Tokenize source code with Pygments"
     distribution: pygments
