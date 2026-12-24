@@ -16,8 +16,10 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -211,14 +213,11 @@ func (b *serveBuilder) resolveLiveWatchRouteForBase(ctx context.Context, base qu
 		rootFingerprintParts = append(rootFingerprintParts, rootIDs...)
 	}
 
-	// 3. Live effective profile grants & visibility owner (Boundary / Executor.Metadata).
+	// 3. Live record access: profile grants and approval rules.
 	profileID := b.watchProfile(sess, base)
-	reach, ok, gErr := b.resolveEffectiveProfileReach(ctx, sess.ID, profileID)
-	if gErr != nil {
-		return queryengine.RouteContext{}, gErr
-	}
-	if !ok {
-		return queryengine.RouteContext{}, queryengine.ErrAuthorityRevoked
+	reach, err := b.watchReach(ctx, sess, profileID)
+	if err != nil {
+		return queryengine.RouteContext{}, err
 	}
 	grantParts := formatReachFingerprintParts(profileID, reach)
 
@@ -243,16 +242,26 @@ func (b *serveBuilder) resolveLiveWatchRouteForBase(ctx context.Context, base qu
 	return out, nil
 }
 
-func (b *serveBuilder) resolveEffectiveProfileReach(ctx context.Context, sessionID, profileID string) (recordrelations.Reach, bool, error) {
-	if b.execution.Host != nil && b.execution.Host.Boundary != nil {
-		reach, ok := b.execution.Host.Boundary.ProfileRecordsReach(ctx, sessionID, profileID, recordrelations.Topology{})
-		return reach, ok, nil
+// watchReach is the decision an ordinary read of the session gets: the profile,
+// narrowed by the approval rules. Without its authority nothing is disclosed.
+func (b *serveBuilder) watchReach(ctx context.Context, sess *wire.Session, profileID string) (recordrelations.Reach, error) {
+	if b.execution.Host == nil || b.execution.Host.Boundary == nil || b.sessions == nil || b.sessions.ApprovalGate == nil {
+		return recordrelations.Reach{}, fmt.Errorf("%w: records authority unavailable", queryengine.ErrAuthorityOutage)
 	}
-	if b.execution.Host != nil && b.execution.Host.Executor != nil && b.execution.Host.Executor.Metadata != nil {
-		reach, ok := b.execution.Host.Executor.Metadata.ProfileRecordsReach(ctx, sessionID, profileID, recordrelations.Topology{})
-		return reach, ok, nil
+	reach, err := recordaccess.Reach(ctx, tools.ToolContext{
+		Identity: tools.InvocationIdentity{
+			ProjectID: sess.ProjectID, SessionID: sess.ID, Agent: profileID,
+			RootSessionID: sessiontree.RootID(ctx, b.storage.Sessions.Sessions, sess.ID),
+		},
+		Host: tools.InvocationHost{RecordsApprovalGate: b.sessions.ApprovalGate},
+	}, b.execution.Host.Boundary)
+	if errors.Is(err, recordaccess.ErrUnavailable) {
+		return recordrelations.Reach{}, fmt.Errorf("%w: %w", queryengine.ErrAuthorityRevoked, err)
 	}
-	return recordrelations.Reach{}, false, fmt.Errorf("%w: effective profile grant owner unavailable", queryengine.ErrAuthorityOutage)
+	if err != nil {
+		return recordrelations.Reach{}, watchAuthorityError("records rules", err)
+	}
+	return reach, nil
 }
 
 func formatReachFingerprintParts(profileID string, reach recordrelations.Reach) []string {

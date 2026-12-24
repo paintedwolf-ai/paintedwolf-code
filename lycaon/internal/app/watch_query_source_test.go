@@ -21,6 +21,8 @@ import (
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/scope"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -100,6 +102,7 @@ func newWatchReadFixture(t *testing.T, bind func(rowIdentity) *recordrelations.R
 	}
 	readers := bind(rowIdentity{"SessionId": sess.ID, "RootId": f.tools.Source.ActiveRootID, "WorkerId": ""})
 	f.tools.Host.Databases = frame
+	f.tools.Host.RecordsApprovalGate = settings.NewRuleApprovalGate(nil, settingstest.EmptySources())
 	f.tools.Host.SessionScratchDir = filepath.Join(dir, "scratch")
 	f.tools.Host.RecordReaders = readers
 	f.tools.Host.RootRecordReaders = func(string, string) *recordrelations.Readers { return readers }

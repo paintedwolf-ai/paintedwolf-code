@@ -64,6 +64,7 @@ func (b *serveBuilder) openWatchSource(ctx context.Context, route queryengine.Ro
 		return nil, watchAuthorityError("worker workspace", err)
 	}
 	tc.Source.ReadOnly = true
+	tc.Host.RecordsApprovalGate = b.sessions.ApprovalGate
 	if tc.Host.Databases == nil {
 		if manager.Workspace.DatabasesWithheld(ctx, sess, profile) {
 			return nil, fmt.Errorf("%w: databases withheld", queryengine.ErrAuthorityRevoked)
