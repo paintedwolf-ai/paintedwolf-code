@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"sync"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -173,25 +175,28 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 		if !allowed || permit != writable || live != policy || current.OwnerPersonID != person || current.AgentType != agent {
 			return nil, workspace.ErrStale
 		}
-		return func(root project.Root) (string, bool, bool) {
+		return func(root project.Root) (string, bool, bool, error) {
 			path := root.Path
 			if bound {
 				path = checkout[root.ID]
 			}
 			var info os.FileInfo
+			var unread error
 			if path != "" && root.Kind != project.RootKindOutside && !confine.PathObservationRestricted(root.Path) && !confine.PathObservationRestricted(path) {
-				if found, err := os.Lstat(path); err == nil && found.IsDir() {
-					info = found
-				}
+				info, unread = checkoutFolder(path)
 			}
 			rootsMu.Lock()
 			defer rootsMu.Unlock()
-			if prior, seen := roots[root.ID]; seen && (prior == nil || info == nil || !os.SameFile(prior, info)) {
+			if prior, seen := roots[root.ID]; seen && prior == nil {
+				info, unread = nil, nil
+			} else if seen && info != nil && !os.SameFile(prior, info) {
 				info = nil
 			}
-			roots[root.ID] = info
-			visible := info != nil
-			return fmt.Sprintf("%q/%q/%q/%q", now.ID, path, active.mode, current.Posture), visible, !writable || active.mode == api.SessionModeAsk || active.status == api.WorkerStatusComplete
+			if unread == nil {
+				roots[root.ID] = info
+			}
+			readonly := !writable || active.mode == api.SessionModeAsk || active.status == api.WorkerStatusComplete
+			return fmt.Sprintf("%q/%q/%q/%q", now.ID, path, active.mode, current.Posture), info != nil, readonly, unread
 		}, nil
 	})
 	if err := m.databaseViews.restore(ctx, r, sess.ProjectID, name, dir); err != nil {
@@ -202,6 +207,16 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 		return nil, errDatabasesClosed
 	}
 	return d.Capture(ctx, reg, scope)
+}
+
+// checkoutFolder reads a folder without following a link. Nil without an error
+// means that no folder is there; any other failure is not an answer.
+func checkoutFolder(path string) (os.FileInfo, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || err == nil && !info.IsDir() {
+		return nil, nil
+	}
+	return info, err
 }
 
 type databaseViews struct {

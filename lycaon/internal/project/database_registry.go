@@ -14,8 +14,9 @@ import (
 type DatabaseView func(context.Context, *Project) (DatabaseRootView, error)
 
 // DatabaseRootView may retain actor authority only for one inventory
-// projection. The next capture or guard must resolve that authority anew.
-type DatabaseRootView func(Root) (authority string, visible, readonly bool)
+// projection. The next capture or guard must resolve that authority anew. An
+// error says that the folder could not be checked, which is not an answer.
+type DatabaseRootView func(Root) (authority string, visible, readonly bool, err error)
 
 // errNameHistory reports a session whose saved database names cannot be
 // restored. Its databases still exist.
@@ -49,6 +50,7 @@ func (d *databaseRegistry) project(ctx context.Context) (*Project, error) {
 type observedRoot struct {
 	authority         string
 	visible, readonly bool
+	unread            string
 }
 
 // WithInventory holds the project's folder lock through fn, so no folder change
@@ -121,7 +123,10 @@ func (d *databaseRegistry) observe(ctx context.Context, p *Project) ([]observedR
 	}
 	out := make([]observedRoot, len(p.Roots))
 	for i, root := range p.Roots {
-		out[i].authority, out[i].visible, out[i].readonly = view(root)
+		var unread error
+		if out[i].authority, out[i].visible, out[i].readonly, unread = view(root); unread != nil {
+			out[i].visible, out[i].unread = true, unread.Error()
+		}
 		if out[i].authority == "" {
 			return nil, workspace.ErrUnavailable
 		}
@@ -146,7 +151,7 @@ func (d *databaseRegistry) inventory(p *Project, observed []observedRoot) (works
 		inv.Roots = append(inv.Roots, workspace.Root{
 			ID: root.ID, Label: root.Label, Variable: root.Variable,
 			Authority: fmt.Sprintf("%d/%q/%q", r.databases.epoch(root.ID), root.Path, observed[i].authority),
-			Visible:   observed[i].visible, ReadOnly: observed[i].readonly, Frozen: p.Promotion != nil && p.Promotion.Phase != PromotionCommitted,
+			Visible:   observed[i].visible, ReadOnly: observed[i].readonly, Unread: observed[i].unread, Frozen: p.Promotion != nil && p.Promotion.Phase != PromotionCommitted,
 		})
 	}
 	inv.Reserve = func(name string) error {
