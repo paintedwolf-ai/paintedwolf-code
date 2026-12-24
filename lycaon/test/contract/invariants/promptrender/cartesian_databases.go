@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
@@ -188,7 +189,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 		}
 		listed, index := roots, !first
 		if records, ok := vars["records_database"].(prompts.RecordsClaim); ok && records.Index {
-			listed, index = []databaseAxis{{"records", "db", workspace.RecordsName, records.Operand, false, false}}, true
+			listed, index = []databaseAxis{{"records", "db", recordrelations.RecordsName, records.Operand, false, false}}, true
 		}
 		if err := checkDatabasePrograms(rendered, listed, read, index); err != nil {
 			return fmt.Errorf("database commands %s axis %d: %w", label, axis, err)
