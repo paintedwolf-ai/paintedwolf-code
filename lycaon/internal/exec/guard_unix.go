@@ -3,6 +3,7 @@
 package exec
 
 import (
+	"context"
 	"errors"
 	"os/exec"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // DefaultBelowNormalNice is the nice value applied for ProcessPriorityBelowNormal.
@@ -85,8 +87,12 @@ type unixGuard struct {
 	// stateChanged is closed under mu whenever exit or escalation state advances.
 	stateChanged chan struct{}
 	settledCount int
-	snapshot     []osprocess.Incarnation
-	served       int
+	// stopFailure is the first failure to end every program after a stop.
+	stopFailure error
+	snapshot    []osprocess.Incarnation
+	// snapshotErr says why the last snapshot before the reap is incomplete.
+	snapshotErr error
+	served      int
 	// terminated marks a tree that was asked to exit; release then sweeps
 	// whatever outlived the leader.
 	terminated bool
@@ -198,20 +204,56 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 	g.mu.Lock()
 	g.snapshotMembersLocked()
 	if exited && g.terminated && !g.supervised && g.leader.PID > 0 {
-		g.ops.end(g.leader.PID, true, g.snapshot)
+		g.finishSessionLocked(true)
 	}
 	if exited && !g.reaped {
 		g.reaped = true
 		g.notifyStateLocked()
 	}
 	g.mu.Unlock()
-	ended, err := waitWithLaunchMark(cmd)
+	ended, stopErr, waitErr := waitWithLaunchMark(cmd)
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.reaped = true
 	g.settledCount = ended
+	g.stopFailure = joinStopError(g.stopFailure, stopErr)
 	g.notifyStateLocked()
-	g.mu.Unlock()
-	return err
+	return joinStopError(waitErr, g.stopFailure)
+}
+
+func (g *unixGuard) stopErr() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.stopFailure
+}
+
+// finishSessionLocked gives a terminated session whose leader has exited the
+// rest of its grace, then ends what remains. The kill that closes the grace needs
+// g.mu, so waiting releases it.
+func (g *unixGuard) finishSessionLocked(held bool) {
+	grace := g.ops.newSessionEnd(g.leader.PID, held, g.snapshot)
+	for g.timers.kill != nil && !g.killAttempted && grace.finishing() {
+		g.mu.Unlock()
+		workcount.Polled(context.Background(), "exec.finishSession")
+		time.Sleep(sessionEndPoll)
+		g.mu.Lock()
+	}
+	for _, inc := range grace.known {
+		g.snapshot = appendIncarnation(g.snapshot, inc)
+	}
+	g.endSessionLocked(held)
+}
+
+// endSessionLocked kills the rest of the session and reports whether it killed any.
+func (g *unixGuard) endSessionLocked(held bool) bool {
+	end := g.ops.newSessionEnd(g.leader.PID, held, g.snapshot)
+	if !held {
+		end.failed = g.snapshotErr
+	}
+	g.snapshotErr = nil
+	g.stopFailure = joinStopError(g.stopFailure, end.run())
+	g.snapshot = end.known
+	return len(end.killed) > 0
 }
 
 func (g *unixGuard) servedPID() int {
@@ -233,7 +275,8 @@ func (g *unixGuard) snapshotMembersLocked() {
 		return
 	}
 	if g.leader.PID > 0 && !g.supervised {
-		members, _ := g.ops.sessionMembers(g.leader.PID)
+		var members []osprocess.Incarnation
+		members, g.snapshotErr = g.ops.sessionMembers(g.leader.PID)
 		for _, inc := range members {
 			if inc.PID != g.leader.PID {
 				g.snapshot = appendIncarnation(g.snapshot, inc)
@@ -397,9 +440,9 @@ func (g *unixGuard) confirmEnding(cmd *exec.Cmd, waitDone <-chan struct{}) bool 
 // proof that the leader itself accepted the signal. Before the leader is reaped,
 // the group and session are reserved and signalled through verified incarnations.
 // After the leader is reaped, only snapshotted member incarnations (plus any new
-// session members discovered while a snapshot member stays alive across the scan)
-// are signalled. A SIGKILL then ends the session; before the reap, wait does that
-// once the leader has exited.
+// session members discovered while a snapshot member stays in the session across
+// the scan) are signalled. A SIGKILL then ends the session; before the reap, wait
+// does that once the leader has exited.
 func (g *unixGuard) signalLocked(cmd *exec.Cmd, sig syscall.Signal) signalDelivery {
 	if g.supervised {
 		if g.reaped {
@@ -431,7 +474,7 @@ func (g *unixGuard) signalLocked(cmd *exec.Cmd, sig syscall.Signal) signalDelive
 		return signalDelivery{any: ok, leader: ok}
 	}
 	if !g.reaped {
-		for _, inc := range g.scanSessionLocked(g.leader) {
+		for _, inc := range g.scanSessionLocked(g.leaderAlive) {
 			g.snapshot = appendIncarnation(g.snapshot, inc)
 		}
 		// Tree cleanup signals the process group and every snapshotted member;
@@ -447,10 +490,10 @@ func (g *unixGuard) signalLocked(cmd *exec.Cmd, sig syscall.Signal) signalDelive
 		return signalDelivery{any: anyOK, leader: leaderOK}
 	}
 	if sig == syscall.SIGKILL {
-		return signalDelivery{any: len(g.ops.end(g.leader.PID, false, g.snapshot)) > 0}
+		return signalDelivery{any: g.endSessionLocked(false)}
 	}
-	if witness, ok := g.aliveSnapshotMemberLocked(); ok {
-		discovered := g.scanSessionLocked(witness)
+	if keeper, ok := g.ops.newSessionEnd(g.leader.PID, false, nil).keeper(g.snapshot); ok {
+		discovered := g.scanSessionLocked(func() bool { return g.ops.inSession(keeper, g.leader.PID) })
 		if len(discovered) > 0 {
 			trackReaperMembers(g.leader.PID, discovered)
 			for _, inc := range discovered {
@@ -467,12 +510,13 @@ func (g *unixGuard) signalLocked(cmd *exec.Cmd, sig syscall.Signal) signalDelive
 	return signalDelivery{any: anyOK}
 }
 
-func (g *unixGuard) scanSessionLocked(witness osprocess.Incarnation) []osprocess.Incarnation {
-	if !g.ops.incarnationAlive(witness) {
-		return nil
-	}
+func (g *unixGuard) leaderAlive() bool { return g.ops.incarnationAlive(g.leader) }
+
+// scanSessionLocked lists the session without its leader if reserved still holds
+// afterwards: until then the session ID named no other session.
+func (g *unixGuard) scanSessionLocked(reserved func() bool) []osprocess.Incarnation {
 	members, _ := g.ops.sessionMembers(g.leader.PID)
-	if !g.ops.incarnationAlive(witness) {
+	if !reserved() {
 		return nil
 	}
 	return slices.DeleteFunc(members, func(inc osprocess.Incarnation) bool { return inc.PID == g.leader.PID })
@@ -487,10 +531,15 @@ func (g *unixGuard) aliveSnapshotMemberLocked() (osprocess.Incarnation, bool) {
 	return osprocess.Incarnation{}, false
 }
 
-// release runs after the leader is reaped. A terminated tree gets one final
-// sweep so nothing that outlived the leader survives the command.
 func (g *unixGuard) release() {
 	g.mu.Lock()
+	switch {
+	case !g.terminated:
+	case g.reaped && !g.supervised && g.leader.PID > 0:
+		g.finishSessionLocked(false)
+	default:
+		g.signalLocked(nil, syscall.SIGKILL)
+	}
 	g.timers.released = true
 	if g.timers.launch != nil {
 		g.timers.launch()
@@ -499,9 +548,6 @@ func (g *unixGuard) release() {
 	if g.timers.kill != nil {
 		g.timers.kill()
 		g.timers.kill = nil
-	}
-	if g.terminated {
-		g.signalLocked(nil, syscall.SIGKILL)
 	}
 	untrack := g.untrack
 	if !g.terminated {
@@ -533,7 +579,7 @@ func (g *unixGuard) relay(cmd *exec.Cmd, sig syscall.Signal) bool {
 		return g.signalLocked(cmd, sig).any
 	}
 	delivered := false
-	for _, inc := range g.scanSessionLocked(g.leader) {
+	for _, inc := range g.scanSessionLocked(g.leaderAlive) {
 		if g.ops.signalProcess(inc, sig) == nil {
 			delivered = true
 		}

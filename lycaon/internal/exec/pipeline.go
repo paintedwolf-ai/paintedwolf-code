@@ -617,6 +617,17 @@ func terminateWired(stages []wiredStage) {
 	}
 }
 
+// wiredStopErr joins what stops could not end in the released stages.
+func wiredStopErr(stages []wiredStage) error {
+	var errs []error
+	for i := range stages {
+		if stages[i].guard != nil {
+			errs = append(errs, stages[i].guard.stopErr())
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func releaseWired(stages []wiredStage) {
 	for i := range stages {
 		if stages[i].stdout != nil {

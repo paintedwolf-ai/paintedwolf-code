@@ -29,6 +29,8 @@ type sequenceRun struct {
 	killed    bool
 	// commitErr stops the plan: a later group must not read a file that did not land.
 	commitErr error
+	// stopErr is what a stop could not end.
+	stopErr error
 
 	waitErrs []error
 	// cpu is each waited stage's user and system processor time.
@@ -158,7 +160,7 @@ func (s *sequenceRun) startGroup(ctx context.Context, group StageGroup) error {
 		s.mu.Unlock()
 		releaseWired(wired)
 		files.close()
-		return err
+		return joinStopError(err, wiredStopErr(wired))
 	}
 	for i := group.Start; i < group.End; i++ {
 		s.skipped[i] = false
@@ -241,6 +243,7 @@ func (s *sequenceRun) waitGroup(ctx context.Context, group StageGroup) {
 	s.live, s.liveFiles = nil, nil
 	s.mu.Unlock()
 	releaseWired(wired)
+	s.stopErr = joinStopError(s.stopErr, wiredStopErr(wired))
 	// The commit outlives the run deadline so output written before it still lands.
 	if err := files.commit(context.WithoutCancel(ctx)); err != nil {
 		// A group whose output did not land failed, whatever its exit status.
@@ -381,10 +384,13 @@ func (s *sequenceRun) finalize(buf []byte, truncated bool, maxOut int) (*Pipelin
 		SettledProcesses: settledTotal,
 	}
 	if s.timeout != nil {
-		return res, s.timeout
+		return res, joinStopError(s.timeout, s.stopErr)
 	}
 	if s.commitErr != nil {
-		return res, s.commitErr
+		return res, joinStopError(s.commitErr, s.stopErr)
+	}
+	if s.stopErr != nil {
+		return res, s.stopErr
 	}
 	if err := s.opts.Launch.Confinement.SocketError(); err != nil {
 		return res, err

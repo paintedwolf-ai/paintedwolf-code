@@ -142,7 +142,7 @@ func (p *ptySession) Close() error {
 		<-waitDone
 		err := p.closeMain()
 		p.settle()
-		return err
+		return joinStopError(err, p.guard.stopErr())
 	}
 	_ = p.Wait()
 	err := p.closeMain()

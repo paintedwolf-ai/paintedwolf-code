@@ -70,7 +70,8 @@ func (g *ProcessGroup) release(err error) error {
 func (g *ProcessGroup) abort(err error) error {
 	g.guard.kill(g.command)
 	_ = g.guard.wait(g.command)
-	return g.release(fmt.Errorf("process group: %w", err))
+	err = g.release(fmt.Errorf("process group: %w", err))
+	return joinStopError(err, g.guard.stopErr())
 }
 
 func (g *ProcessGroup) start() error {
@@ -104,6 +105,7 @@ func (g *ProcessGroup) Wait() error {
 		g.settled = true
 		g.guard.kill(g.command)
 		g.guard.release()
+		g.waitErr = joinStopError(g.waitErr, g.guard.stopErr())
 		g.cleanup()
 		g.mu.Unlock()
 		close(g.done)

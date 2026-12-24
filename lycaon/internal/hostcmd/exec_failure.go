@@ -25,10 +25,11 @@ type ExecFailure struct {
 }
 
 // ExecFailureOf classifies the error a finished run returned. A timeout is
-// reported by the termination reason, so it is not a failure here.
+// reported by the termination reason, so it is a failure here only if its stop
+// left something running.
 func ExecFailureOf(err error) *ExecFailure {
 	var timeout *exec.TimeoutError
-	if err == nil || errors.As(err, &timeout) {
+	if err == nil || errors.As(err, &timeout) && !errors.Is(err, exec.ErrStopIncomplete) {
 		return nil
 	}
 	kind := ExecFailureRun

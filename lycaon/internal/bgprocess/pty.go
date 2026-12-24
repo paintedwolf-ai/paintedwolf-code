@@ -58,6 +58,8 @@ type PTYCloseResult struct {
 	Running  bool
 	Liveness api.JobLiveness
 	ExitCode *int
+	// Failure names what the stop could not end.
+	Failure  *hostcmd.ExecFailure
 	Boundary confine.Boundary
 	Report   confine.Report
 	Network  []confine.EgressHost
