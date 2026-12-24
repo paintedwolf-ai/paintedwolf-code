@@ -9,11 +9,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/promptresult"
-	"github.com/lycaon/lycaon/internal/session/lifecycle"
-	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -76,6 +73,15 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonUserStopped, "", "")
 		return true
 	}
+	if pending.receiptID != "" {
+		if l.Admission.PromptExecutionActive(sessionID) {
+			l.Nudges.deferPromptWake(ctx, sessionID, pending)
+			return false
+		}
+		var done bool
+		done, retryErr = l.runWakeTurn(ctx, sessionID, &pending)
+		return done
+	}
 	if l.Observations.wakeConsumed(ctx, sessionID, pending) {
 		return true
 	}
@@ -135,43 +141,51 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 		return true
 	}
 
-	promptCtx, err := l.Subscriptions.withWaitPreemption(ctx, sessionID, pending)
-	if err != nil {
-		retryErr = fmt.Errorf("read the wait this turn overtakes: %w", err)
-		return false
-	}
-	runID := l.Facts.activeRunID(ctx, sessionID)
-	if reason := l.Admission.ConsumeBudget(ctx, sessionID, runID); reason != "" {
-		if reason == api.WakeReasonLookupFailed {
-			retryErr = errors.New("host wake budget lookup failed")
+	if !pending.budgeted {
+		runID := l.Facts.activeRunID(ctx, sessionID)
+		if reason := l.Admission.ConsumeBudget(ctx, sessionID, runID); reason != "" {
+			if reason == api.WakeReasonLookupFailed {
+				retryErr = errors.New("host wake budget lookup failed")
+				return false
+			}
+			pending.ticket.Record(api.WakeStateDropped, reason, "", "")
 			return false
 		}
-		pending.ticket.Record(api.WakeStateDropped, reason, "", "")
-		return false
+		pending.budgeted = true
 	}
-	loopLogRunPrompt(sessionID, wake)
-	deps := l.loopDeps()
-	if deps.RunPrompt != nil {
-		_, err := deps.RunPrompt(actionoutcome.WithTicket(promptCtx, pending.ticket), pending.actionableInput(sessionID))
-		pending.ticket.RefuseBeforeAdmission(preAdmissionReason(err))
-	} else {
-		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonDefect, "", "")
-	}
-	return true
+	var done bool
+	done, retryErr = l.runWakeTurn(ctx, sessionID, &pending)
+	return done
 }
-func preAdmissionReason(err error) api.WakeReason {
-	switch {
-	case err == nil, errors.Is(err, context.Canceled):
-		return api.WakeReasonTurnSettled
-	case errors.Is(err, store.ErrSessionNotFound):
-		return api.WakeReasonSessionMissing
-	case errors.Is(err, lifecycle.ErrStopping):
-		return api.WakeReasonUserStopped
+
+// runWakeTurn asks for the turn of a wake that passed every gate. The wake ends
+// if its turn began or was refused; unread is what kept it from either.
+func (l *HostTurns) runWakeTurn(ctx context.Context, sessionID string, pending *pendingLoopWake) (done bool, unread error) {
+	promptCtx, err := l.Subscriptions.withWaitPreemption(ctx, sessionID, *pending)
+	if err != nil {
+		return false, fmt.Errorf("read the wait this turn overtakes: %w", err)
 	}
-	if _, ok := noticeerr.CodeOf(err); ok {
-		return api.WakeReasonPolicyDenied
+	loopLogRunPrompt(sessionID, pending.wake)
+	run := l.loopDeps().RunPrompt
+	if run == nil {
+		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonDefect, "", "")
+		return true, nil
 	}
-	return api.WakeReasonLookupFailed
+	_, err = run(pending.ticket.Dispatched(promptCtx), pending.actionableInput(sessionID))
+	var unbegun *UnbegunTurnError
+	if errors.As(err, &unbegun) {
+		pending.unbegun++
+		if unbegun.ReceiptID != "" {
+			pending.receiptID = unbegun.ReceiptID
+		}
+		return false, unbegun
+	}
+	if err == nil && pending.ticket.Open() && l.hostTurnBlocked(ctx, sessionID) {
+		l.Nudges.enqueuePending(sessionID, *pending)
+		return false, nil
+	}
+	endWithoutTurn(pending.ticket, err)
+	return true, nil
 }
 
 func (l *HostTurns) releasePromptActiveAndRedrain(ctx context.Context, sessionID string) {

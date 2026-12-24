@@ -503,7 +503,12 @@ func (l *WaitSubscriptions) routeWaitWake(ctx context.Context, sessionID string,
 			l.Nudges.deferNudge(ctx, sessionID, pending)
 			return true
 		}
-		if holdKind := l.Waits.activeGenuineHoldKind(ctx, sessionID); holdKind != SleepHoldNone && isOwedParentWorkerWake(wake, completingJobID) {
+		holdKind, err := l.Waits.activeGenuineHoldKind(ctx, sessionID)
+		if err != nil {
+			l.Nudges.holdUnread(ctx, sessionID, pending, err)
+			return true
+		}
+		if holdKind != SleepHoldNone && isOwedParentWorkerWake(wake, completingJobID) {
 			l.Nudges.holdWakeUntilRelease(ctx, sessionID, pending, holdReasonForKind(holdKind))
 			return true
 		}

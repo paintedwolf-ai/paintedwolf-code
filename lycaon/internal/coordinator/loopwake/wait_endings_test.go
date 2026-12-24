@@ -71,6 +71,10 @@ type endingFixture struct {
 	probed bool
 	// opened counts the results that turns opened with.
 	opened int
+	// host changes what the engine asks its host, if set.
+	host func(*loopwake.LoopDeps)
+	// unbegun is a delivery whose receipt is stored and whose turn has not begun.
+	unbegun loopwake.WaitDelivery
 }
 
 // ask is a read the host makes for the engine.
@@ -117,7 +121,7 @@ func (f *endingFixture) start() {
 	f.loop.Subscriptions.SetWaitStore(f.waits)
 	f.watches = watch.NewStore(f.faults, nil, func(context.Context, watch.Registration) (bool, watch.AuthorityReason, error) { return true, "", nil })
 	f.loop.Subscriptions.SetWatchStore(f.watches)
-	f.loop.SetDeps(loopwake.LoopDeps{
+	deps := loopwake.LoopDeps{
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 		ParentWorkerReading: func(ctx context.Context, _ *api.Session) (workeroutcomes.ParentReading, error) {
@@ -159,10 +163,21 @@ func (f *endingFixture) start() {
 			if err := delivery.Admitted(); err != nil {
 				return nil, err
 			}
-			f.resumed = append(f.resumed, delivery)
-			return &promptresult.Result{}, nil
+			f.unbegun = delivery
+			return f.beginResumed(ctx)
 		},
-	})
+		RunPrompt: func(ctx context.Context, wake loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+			if wake.ReceiptID == "" || wake.ReceiptID != f.unbegun.LeaseID {
+				f.t.Errorf("a turn was asked for with %+v", wake)
+				return nil, nil
+			}
+			return f.beginResumed(ctx)
+		},
+	}
+	if f.host != nil {
+		f.host(&deps)
+	}
+	f.loop.SetDeps(deps)
 	loop := f.loop
 	f.t.Cleanup(func() { loop.ForgetSession(context.Background(), endingSession) })
 	f.queue.SetWaitLoop(loop.Subscriptions)
@@ -171,6 +186,15 @@ func (f *endingFixture) start() {
 			loop.Deliveries.NotifyWatchLeaseResolved(ctx, lease.SessionID, lease.ID, winner)
 		}
 	})
+}
+
+// beginResumed begins the turn whose receipt is stored, if the store takes it.
+func (f *endingFixture) beginResumed(ctx context.Context) (*promptresult.Result, error) {
+	if err := f.ask(ctx); err != nil {
+		return nil, loopwake.UnbegunTurn(f.unbegun.LeaseID, err)
+	}
+	f.resumed = append(f.resumed, f.unbegun)
+	return &promptresult.Result{}, nil
 }
 
 func (f *endingFixture) exec(query string, args ...any) {

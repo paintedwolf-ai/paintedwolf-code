@@ -8,6 +8,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 )
 
@@ -150,20 +151,30 @@ func (l *Waits) hasActiveGenuineHold(ctx context.Context, sessionID string) bool
 }
 
 // activeGenuineHoldKind returns the active genuine hold kind, if any.
-func (l *Waits) activeGenuineHoldKind(ctx context.Context, sessionID string) SleepHoldKind {
+func (l *Waits) activeGenuineHoldKind(ctx context.Context, sessionID string) (SleepHoldKind, error) {
 	if l == nil || l.Facts == nil {
-		return SleepHoldNone
+		return SleepHoldNone, nil
 	}
-	if l.Facts.sessionHasPendingUserInput(ctx, sessionID) {
-		return SleepHoldPendingAsk
+	source := l.Facts.loopDeps().WorkflowSource
+	if source == nil {
+		return SleepHoldNone, nil
 	}
-	if l.Facts.sessionHumanApprovalAwaiting(ctx, sessionID) {
-		return SleepHoldHumanApproval
+	if _, vars, err := l.Facts.activeRunAndVarsStrict(ctx, sessionID); err != nil {
+		return SleepHoldNone, err
+	} else if vars != nil && scaffoldvars.HasPendingUserInput(vars) {
+		return SleepHoldPendingAsk, nil
 	}
-	if l.Facts.sessionHostObligationHeld(ctx, sessionID) {
-		return SleepHoldHostObligation
+	if awaiting, err := source.Approvals.HumanApprovalAwaiting(ctx, sessionID); err != nil {
+		return SleepHoldNone, err
+	} else if awaiting {
+		return SleepHoldHumanApproval, nil
 	}
-	return SleepHoldNone
+	if held, err := source.Obligations.HostObligationHeld(ctx, sessionID); err != nil {
+		return SleepHoldNone, err
+	} else if held {
+		return SleepHoldHostObligation, nil
+	}
+	return SleepHoldNone, nil
 }
 
 // isStaleIdleAfterHostSleep reports whether the session's currently armed sleep
@@ -381,7 +392,13 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, facts Turn
 	cycleIdle := readErr == nil && elig.Known && elig.WholeSet.Known && elig.WholeSet.Satisfied
 
 	// Unmet phase obligations re-arm a workflow wake instead of the awaiting-user park.
-	if cycleIdle && l.Facts.workflowObligationsOpen(ctx, sessionID) {
+	obligationsOpen := false
+	if cycleIdle {
+		if obligationsOpen, readErr = l.Facts.workflowObligationsOpen(ctx, sessionID); readErr != nil {
+			return l.retrySettlement(ctx, sessionID, facts, readErr)
+		}
+	}
+	if obligationsOpen {
 		overlayPromoteDue := l.Subscriptions.overlayMayBeDue(ctx, sessionID)
 		l.enterSleep(ctx, sessionID, sleepArm{
 			until:          l.nowUTC().Add(defaultWorkflowObligationInterval),

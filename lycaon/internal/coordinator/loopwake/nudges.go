@@ -86,8 +86,14 @@ func (l *Nudges) RunWatchWake(ctx context.Context, sessionID, source string, dis
 	}
 	defer finish()
 	ticket := l.outcomes.For(sessionID).Receive(ctx, sessionID, seq, source)
-	err := dispatch(actionoutcome.WithSuppliedRequest(ctx, ticket))
-	ticket.RefuseBeforeAdmission(preAdmissionReason(err))
+	ticket = ticket.Supplied("", nil)
+	err := dispatch(ticket.Dispatched(ctx))
+	var unbegun *UnbegunTurnError
+	if errors.As(err, &unbegun) && unbegun.ReceiptID != "" {
+		l.holdReceipt(ctx, sessionID, ticket, unbegun)
+		return err
+	}
+	endWithoutTurn(ticket, err)
 	return err
 }
 
@@ -160,7 +166,7 @@ func buildWakeDedupKey(sessionID, runID string, wake anchor.ID, legID, completin
 
 func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pendingLoopWake) {
 	// Retried and released continuations follow the same dispatch path as their first attempt.
-	if pending.settlementContinuation {
+	if pending.settlementContinuation || pending.receiptID != "" {
 		l.enqueuePending(sessionID, pending)
 		l.schedulePendingDrain(ctx, sessionID, true)
 		return
@@ -214,7 +220,11 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	if l.Subscriptions.matchesActiveWait(ctx, sessionID, pending) && l.Subscriptions.routeWaitWake(ctx, sessionID, pending) {
 		return
 	}
-	liveBatch := l.Policy.coordinatorBatchState(ctx, sessionID)
+	liveBatch, err := l.Policy.coordinatorBatchStateStrict(ctx, sessionID)
+	if err != nil {
+		l.holdUnread(ctx, sessionID, pending, err)
+		return
+	}
 	if isStaleBatchSeq(liveBatch, env) {
 		l.Policy.dropStaleBatchWake(ctx, sessionID, liveBatch)
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonStaleBatch, "", "")

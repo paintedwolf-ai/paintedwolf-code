@@ -2,6 +2,7 @@ package loopwake
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
 	"slices"
@@ -225,12 +226,17 @@ func (l *WaitDeliveries) runWaitResume(ctx context.Context, sessionID string, wi
 	})
 	requeue = l.takeRecoveryBatchWakes(sessionID, batchEntry)
 	if !l.sameWaitWinner(sessionID, winner) {
+		redrain = true
+		var unbegun *UnbegunTurnError
+		if errors.As(err, &unbegun) && unbegun.ReceiptID != "" {
+			l.Subscriptions.Nudges.holdWaitReceipt(ctx, sessionID, winner, unbegun)
+			return
+		}
 		result := actionoutcome.WakeResult(api.WakeReasonTurnSettled)
 		if err != nil {
 			result = actionoutcome.WakeResult(api.WakeReasonLookupFailed)
 		}
 		winner.handoff.Resolve(result)
-		redrain = true
 		return
 	}
 	if !l.Turns.hostTurnBlocked(ctx, sessionID) {
@@ -463,12 +469,11 @@ func (l *WaitDeliveries) holdResume(ctx context.Context, sessionID string, winne
 		"component", loopLogComponent, "session_id", sessionID, "lease_id", winner.LeaseID, "cause", cause)
 }
 
-// askAgain delivers every held result anew.
+// askAgain delivers every result that no turn has had.
 func (l *WaitDeliveries) askAgain(ctx context.Context) {
 	l.waitWinners.Range(func(key, value any) bool {
-		if value.(*waitWinner).waiting.CompareAndSwap(true, false) {
-			l.runWaitResumeAsync(context.WithoutCancel(ctx), key.(string))
-		}
+		value.(*waitWinner).waiting.Store(false)
+		l.runWaitResumeAsync(context.WithoutCancel(ctx), key.(string))
 		return true
 	})
 }

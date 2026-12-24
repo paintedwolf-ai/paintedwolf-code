@@ -282,7 +282,7 @@ func TestHostWakeActionableObligationsOverrideStaleCloseout(t *testing.T) {
 		ActiveRun: func(context.Context, string) (*api.WorkflowRun, error) {
 			return &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning}, nil
 		},
-		WorkflowObligationsOpen: func(context.Context, string) bool { return true },
+		WorkflowObligationsOpen: func(context.Context, string) (bool, error) { return true, nil },
 	})
 	if fn(context.Background(), loopwake.HostWakeActionableInput{SessionID: "sess"}) != "" {
 		t.Fatal("open workflow obligations must keep the host wake actionable past a stale closeout")
@@ -314,7 +314,7 @@ func TestHostWakeWithoutRequestIsNeverActionable(t *testing.T) {
 					GetSession:              func(context.Context, string) (*api.Session, error) { return &api.Session{ID: "chat"}, nil },
 					ImplementSessionState:   func(context.Context, *api.Session) surface.ImplementSessionState { return tc.state },
 					ActiveRun:               func(context.Context, string) (*api.WorkflowRun, error) { return tc.run, nil },
-					WorkflowObligationsOpen: func(context.Context, string) bool { return tc.obligations },
+					WorkflowObligationsOpen: func(context.Context, string) (bool, error) { return tc.obligations, nil },
 					HasRequest: func(_ context.Context, _ string, history []api.Message) bool {
 						if len(history) != len(tc.history) {
 							t.Fatalf("request check read %d messages, want the chat's %d", len(history), len(tc.history))

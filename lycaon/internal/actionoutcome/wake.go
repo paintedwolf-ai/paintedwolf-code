@@ -40,6 +40,8 @@ type Ticket struct {
 	key             string
 	path            *Path
 	requestSupplied bool
+	// lease is the ended wait whose result the wake's turn delivers, if any.
+	lease leaseWitness
 }
 
 func (s *Session) Receive(ctx context.Context, sessionID string, seq uint64, anchor string) *Ticket {
@@ -112,7 +114,17 @@ func (t *Ticket) Record(state api.WakeState, reason api.WakeReason, turnID, leas
 		return
 	}
 	if terminal && state != api.WakeStateDelivered && state != api.WakeStateConsumed && state != api.WakeStateRoutedToWait {
-		t.path.Resolve(WakeResult(reason))
+		t.endWithoutTurn(reason)
+	}
+}
+
+// Open reports whether the wake has neither raised a turn nor ended.
+func (t *Ticket) Open() bool { return t != nil && t.history.open(t.key) }
+
+func (t *Ticket) endWithoutTurn(reason api.WakeReason) {
+	t.path.Resolve(WakeResult(reason))
+	if t.lease.delivery != nil {
+		t.lease.delivery.Resolve(WakeResult(reason))
 	}
 }
 
@@ -122,14 +134,23 @@ func WithTicket(ctx context.Context, t *Ticket) context.Context {
 	return context.WithValue(ctx, ticketKey{}, t)
 }
 
-// WithSuppliedRequest carries a producer's already-admitted host request.
-func WithSuppliedRequest(ctx context.Context, t *Ticket) context.Context {
+// Supplied is the ticket of a wake whose turn has its request already: from the
+// wake's producer, or from the ended wait leaseID whose result it delivers.
+func (t *Ticket) Supplied(leaseID string, delivery *Handoff) *Ticket {
 	if t == nil {
-		return ctx
+		return nil
 	}
 	ticket := *t
-	ticket.requestSupplied = true
-	return WithTicket(ctx, &ticket)
+	ticket.requestSupplied, ticket.lease = true, leaseWitness{leaseID, delivery}
+	return &ticket
+}
+
+// Dispatched carries the wake to the turn that it asks for.
+func (t *Ticket) Dispatched(ctx context.Context) context.Context {
+	if t != nil && t.lease.delivery != nil {
+		ctx = WithLease(ctx, t.lease.id, t.lease.delivery)
+	}
+	return WithTicket(ctx, t)
 }
 
 func (t *Ticket) RefuseBeforeAdmission(reason api.WakeReason) {
@@ -145,7 +166,7 @@ func (t *Ticket) RefuseBeforeAdmission(reason api.WakeReason) {
 		r.Reason = reason
 		return r, true
 	}) {
-		t.path.Resolve(WakeResult(reason))
+		t.endWithoutTurn(reason)
 	}
 }
 

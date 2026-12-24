@@ -107,7 +107,7 @@ func endInstructedWaits(ctx context.Context, tx *sql.Tx, queries *db.Queries) ([
 		lease := awaitstore.Lease{ID: wait.ID}
 		if err := json.Unmarshal([]byte(wait.ConditionsJson), &lease.Conditions); err != nil {
 			// The other waits are still asked; this one stays as it is.
-			workerPollerLog.Error("a parked wait's conditions cannot be read", "lease_id", wait.ID, "job_id", wait.WorkerJobID, "error", err)
+			workerPollerLog.Warn("a parked wait's conditions cannot be read", "lease_id", wait.ID, "job_id", wait.WorkerJobID, "error", err)
 			continue
 		}
 		if _, command := lease.Program(); command {

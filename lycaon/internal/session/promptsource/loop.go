@@ -64,12 +64,15 @@ func (m *Loop) Build() loopwake.LoopDeps {
 		DetachDispatch: submissions.Detached,
 		RunPrompt: func(ctx context.Context, wake loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			// The user turn can commit while this wake waits for the same dispatch lane.
+			if wake.ReceiptID != "" {
+				return m.Submissions.ResumeHostTurn(ctx, wake.SessionID, wake.ReceiptID)
+			}
 			ctx, unlock := m.Submissions.LockDispatch(ctx, wake.SessionID)
 			defer unlock()
 			if wake.WorkflowBackstop() {
 				stopped, err := m.Turns.RetryStoppedAt(ctx, wake.SessionID)
 				if err != nil {
-					return nil, err
+					return nil, loopwake.UnbegunTurn("", err)
 				}
 				if !stopped.IsZero() && (wake.Wake == anchor.WaitTimerFired || !wake.RaisedAt.After(stopped)) {
 					slog.InfoContext(ctx, "workflow wake superseded by stopped turn", "session_id", wake.SessionID, "wake", wake.Wake)

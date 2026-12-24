@@ -57,7 +57,7 @@ type LoopWakeSignalDeps struct {
 	CoordinatorFrame          inject.CoordinatorTurnFrameSource
 	BoardWillForceInject      func(ctx context.Context, sess *api.Session, run api.CoordinatorRunContext) bool
 	HasQueuedKick             func(sessionID, kickID string) bool
-	WorkflowObligationsOpen   func(ctx context.Context, sessionID string) bool
+	WorkflowObligationsOpen   func(ctx context.Context, sessionID string) (bool, error)
 	HostWakeOverlayPromoteDue func(ctx context.Context, sessionID string) (bool, error)
 	// WorkerName names the worker whose round a job runs, which is how
 	// waits address workers.

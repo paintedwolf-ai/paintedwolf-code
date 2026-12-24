@@ -81,7 +81,10 @@ func (l *HostWakePolicy) hostWakeSkipReason(ctx context.Context, in HostWakeActi
 	// Always-wake facts bypass worker-idle gating.
 	// Dormant terminal transitions do not start another model turn.
 	if isAlwaysWakeInform(in.Inform) || (isAlwaysWakeNudge(in.Wake) && strings.TrimSpace(in.CompletingJobID) != "") {
-		finished := l.workflowRunFinished(ctx, in.SessionID)
+		finished, err := l.workflowRunFinished(ctx, in.SessionID)
+		if err != nil {
+			return api.WakeReasonLookupFailed, true
+		}
 		if in.Env.HasWorkerDecision() || !finished && !phaseAdvancedWake(in) {
 			return "", false
 		}
@@ -96,14 +99,21 @@ func (l *HostWakePolicy) hostWakeSkipReason(ctx context.Context, in HostWakeActi
 		reason := l.actionabilityReason(ctx, in)
 		return reason, reason != ""
 	}
-	live := l.coordinatorBatchState(ctx, in.SessionID)
+	live, err := l.coordinatorBatchStateStrict(ctx, in.SessionID)
+	if err != nil {
+		return api.WakeReasonLookupFailed, true
+	}
 	if isStaleBatchSeq(live, in.Env) {
 		l.dropStaleBatchWake(ctx, in.SessionID, live)
 		return api.WakeReasonStaleBatch, true
 	}
 	// Open workflow obligations keep timer wakes actionable.
-	if in.Wake == anchor.WaitTimerFired && l.Facts.workflowObligationsOpen(ctx, in.SessionID) {
-		return "", false
+	if in.Wake == anchor.WaitTimerFired {
+		if open, err := l.Facts.workflowObligationsOpen(ctx, in.SessionID); err != nil {
+			return api.WakeReasonLookupFailed, true
+		} else if open {
+			return "", false
+		}
 	}
 	if in.Wake == anchor.WaitTimerFired && live.Phase == batch.PhaseClosed {
 		l.Waits.disarmTimerOnClosedBatch(ctx, in.SessionID, live)
@@ -138,7 +148,12 @@ func (l *HostWakePolicy) hostWakeSkipReason(ctx context.Context, in HostWakeActi
 	// An owed worker completion with a live job ID must not be swallowed by a racing closeout draft.
 	if in.PostTurnDrain && in.Wake == anchor.WorkerTaskFinished {
 		if strings.TrimSpace(in.CompletingJobID) == "" || reason == api.WakeReasonLookupFailed ||
-			reason == api.WakeReasonNoRequest || live.Phase == batch.PhaseClosed || l.workflowRunFinished(ctx, in.SessionID) {
+			reason == api.WakeReasonNoRequest || live.Phase == batch.PhaseClosed {
+			return reason, true
+		}
+		if finished, err := l.workflowRunFinished(ctx, in.SessionID); err != nil {
+			return api.WakeReasonLookupFailed, true
+		} else if finished {
 			return reason, true
 		}
 	}
@@ -167,17 +182,17 @@ func (l *HostWakePolicy) actionabilityReason(ctx context.Context, in HostWakeAct
 	}
 	return deps.HostWakeActionable(ctx, in)
 }
-func (l *HostWakePolicy) workflowRunFinished(ctx context.Context, sessionID string) bool {
+func (l *HostWakePolicy) workflowRunFinished(ctx context.Context, sessionID string) (bool, error) {
 	if l == nil {
-		return false
+		return false, nil
 	}
 	deps := l.loopDeps()
 	if deps.WorkflowSource == nil {
-		return false
+		return false, nil
 	}
 	run, err := deps.WorkflowSource.Runs.ActiveBySession(ctx, sessionID)
 	if err != nil {
-		return false
+		return false, err
 	}
-	return run == nil || run.Status != api.WorkflowRunStatusRunning
+	return run == nil || run.Status != api.WorkflowRunStatusRunning, nil
 }

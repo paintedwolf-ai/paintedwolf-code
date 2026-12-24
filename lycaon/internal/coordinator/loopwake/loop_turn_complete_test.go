@@ -127,7 +127,7 @@ func TestOnTurnCompleteParksForHostObligation(t *testing.T) {
 		ParentWorkerReading: idleParentReading,
 		// Host holds outrank workflow retry timers.
 		LoopWakeSignalDeps: LoopWakeSignalDeps{
-			WorkflowObligationsOpen: func(context.Context, string) bool { return true },
+			WorkflowObligationsOpen: func(context.Context, string) (bool, error) { return true, nil },
 		},
 		WorkflowSource: workflowFixturePorts(hostObligationParkWF{
 			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "ingest"},
@@ -243,7 +243,7 @@ func TestOnTurnCompleteObligationsOpenArmsWorkflowRetry(t *testing.T) {
 		},
 		ParentWorkerReading: idleParentReading,
 		LoopWakeSignalDeps: LoopWakeSignalDeps{
-			WorkflowObligationsOpen: func(context.Context, string) bool { return true },
+			WorkflowObligationsOpen: func(context.Context, string) (bool, error) { return true, nil },
 		},
 	})
 	continuation := loop.Waits.OnTurnComplete(context.Background(), "sess-oblig", HostTurnFacts())
@@ -274,7 +274,7 @@ func TestOnTurnCompleteObligationsOpenAppliesToUserTurns(t *testing.T) {
 		},
 		ParentWorkerReading: idleParentReading,
 		LoopWakeSignalDeps: LoopWakeSignalDeps{
-			WorkflowObligationsOpen: func(context.Context, string) bool { return true },
+			WorkflowObligationsOpen: func(context.Context, string) (bool, error) { return true, nil },
 		},
 	})
 	loop.Waits.OnTurnComplete(context.Background(), "sess-oblig-user", UserTurnFacts())
@@ -294,7 +294,7 @@ func TestOnTurnCompleteObligationsSettledParksForUser(t *testing.T) {
 		},
 		ParentWorkerReading: idleParentReading,
 		LoopWakeSignalDeps: LoopWakeSignalDeps{
-			WorkflowObligationsOpen: func(context.Context, string) bool { return false },
+			WorkflowObligationsOpen: func(context.Context, string) (bool, error) { return false, nil },
 		},
 	})
 	loop.Waits.OnTurnComplete(context.Background(), "sess-settled", HostTurnFacts())

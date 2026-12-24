@@ -45,6 +45,9 @@ type pendingLoopWake struct {
 	postTurnDrain          bool
 	settlementContinuation bool
 	recoverOwedOnRetry     bool
+	budgeted               bool              // the wake has used its place in the workflow's budget
+	receiptID              string            // the stored receipt that owes this wake's turn
+	unbegun                int               // how often this wake's turn did not begin
 	endsWaitOnly           bool              // a delivered worker outcome that may end a wait but raises no turn
 	recoveredWait          *awaitstore.Lease // a recovered wait on all workers whose state could not be read
 	dedupKey               wakeDedupKey

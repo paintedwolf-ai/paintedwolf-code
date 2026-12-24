@@ -126,7 +126,7 @@ func TestLoopDropPhaseAdvanceWhenIntentAlreadySettled(t *testing.T) {
 			return &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning}, nil
 		},
 		// The entered worker-cycle phase is dormant until a worker event.
-		WorkflowObligationsOpen: func(context.Context, string) bool { return false },
+		WorkflowObligationsOpen: func(context.Context, string) (bool, error) { return false, nil },
 	})
 	deps.QueueInform = func(context.Context, string, anchor.ID, anchor.Envelope) {
 		kicks.Add(1)
@@ -178,7 +178,7 @@ func TestLoopPhaseAdvanceKeepsNewWorkflowWorkActionable(t *testing.T) {
 		ActiveRun: func(context.Context, string) (*api.WorkflowRun, error) {
 			return &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning}, nil
 		},
-		WorkflowObligationsOpen: func(context.Context, string) bool { return true },
+		WorkflowObligationsOpen: func(context.Context, string) (bool, error) { return true, nil },
 	})
 	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
@@ -215,7 +215,7 @@ func TestLoopPhaseAdvanceStartsEnteredPhaseBeforeCloseout(t *testing.T) {
 		ActiveRun: func(context.Context, string) (*api.WorkflowRun, error) {
 			return &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning}, nil
 		},
-		WorkflowObligationsOpen: func(context.Context, string) bool { return false },
+		WorkflowObligationsOpen: func(context.Context, string) (bool, error) { return false, nil },
 	})
 	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
@@ -320,7 +320,7 @@ func TestLoopScheduledRunsWhenObligationsOpenOnClosedBatch(t *testing.T) {
 		return &api.Session{ID: "s1", Status: api.SessionStatusIdle, WorkspacePath: workspaceDir}, nil
 	}
 	deps.WorkflowSource = workflowFixturePorts(closedBatchLoopWF(2))
-	deps.WorkflowObligationsOpen = func(context.Context, string) bool { return true }
+	deps.WorkflowObligationsOpen = func(context.Context, string) (bool, error) { return true, nil }
 	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
 	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)

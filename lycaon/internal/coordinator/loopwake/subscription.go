@@ -473,4 +473,6 @@ type HostWakeActionableInput struct {
 	Env             anchor.Envelope
 	// PostTurnDrain marks wakes released after a host prompt.
 	PostTurnDrain bool
+	// ReceiptID names the stored receipt of a turn that did not begin.
+	ReceiptID string
 }

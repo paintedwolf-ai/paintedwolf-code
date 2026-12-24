@@ -40,7 +40,7 @@ func (l *WaitSubscriptions) checkWorkerCompletion(ctx context.Context, sessionID
 func (pending pendingLoopWake) actionableInput(sessionID string) HostWakeActionableInput {
 	return HostWakeActionableInput{
 		SessionID: sessionID, RaisedAt: pending.raisedAt, Wake: pending.wake, Inform: pending.inform,
-		CompletingJobID: pending.completingJobID, Env: pending.env, PostTurnDrain: pending.postTurnDrain,
+		CompletingJobID: pending.completingJobID, Env: pending.env, PostTurnDrain: pending.postTurnDrain, ReceiptID: pending.receiptID,
 	}
 }
 

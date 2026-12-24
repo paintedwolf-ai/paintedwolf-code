@@ -44,10 +44,11 @@ func NeedsRepair(err error) bool {
 	return db.IsDamaged(err)
 }
 
-// holdUnread keeps a wake whose state could not be read. The person hears only
-// of state that needs repair; the wake stays held for when it is repaired.
+// holdUnread keeps a wake whose state could not be read. The person hears of
+// state that needs repair, and of a turn that does not begin when it is asked
+// for again; the wake stays held for when it can.
 func (l *Nudges) holdUnread(ctx context.Context, sessionID string, wake pendingLoopWake, cause error) {
-	repair := NeedsRepair(cause)
+	repair := NeedsRepair(cause) || wake.unbegun > 1 && !passes(cause)
 	if !l.hold(sessionID, &wake, !repair) {
 		return
 	}
@@ -125,9 +126,24 @@ func (l *Nudges) hold(sessionID string, wake *pendingLoopWake, expected bool) bo
 // askAgain judges every held wake against the store as it is now.
 func (l *Nudges) askAgain(ctx context.Context) {
 	l.pendingQueues.Range(func(key, value any) bool {
-		l.deliverUnread(context.WithoutCancel(ctx), key.(string), &value.(*sessionNudgeQueue).unread)
+		sessionID, q := key.(string), value.(*sessionNudgeQueue)
+		l.deliverUnread(context.WithoutCancel(ctx), sessionID, &q.unread)
+		l.drainStranded(context.WithoutCancel(ctx), sessionID, q)
 		return true
 	})
+}
+
+// drainStranded goes on with wakes whose drain stopped at a read that failed.
+func (l *Nudges) drainStranded(ctx context.Context, sessionID string, q *sessionNudgeQueue) {
+	_, ready := q.peek()
+	if !ready && !q.hasDeferred() || l.Turns.Active(sessionID) || l.Admission.PromptExecutionActive(sessionID) || l.Turns.hostTurnBlocked(ctx, sessionID) {
+		return
+	}
+	if ready {
+		l.schedulePendingDrain(ctx, sessionID, true)
+		return
+	}
+	l.flushDeferredWhenWorkerCycleIdle(ctx, sessionID, "")
 }
 
 func (l *Nudges) deliverUnread(ctx context.Context, sessionID string, st *unreadState) {

@@ -76,7 +76,7 @@ type HostWakeActionableDeps struct {
 	ActiveRun             func(ctx context.Context, sessionID string) (*api.WorkflowRun, error)
 	// WorkflowObligationsOpen reports unmet phase gates on the active running
 	// workflow; open obligations keep every host wake actionable.
-	WorkflowObligationsOpen func(ctx context.Context, sessionID string) bool
+	WorkflowObligationsOpen func(ctx context.Context, sessionID string) (bool, error)
 	// HasRequest reports whether the chat holds a request a turn could serve.
 	HasRequest func(ctx context.Context, sessionID string, history []api.Message) bool
 }
@@ -109,8 +109,12 @@ func BuildHostWakeActionable(deps HostWakeActionableDeps) func(ctx context.Conte
 			}
 			return ""
 		}
-		if deps.WorkflowObligationsOpen != nil && deps.WorkflowObligationsOpen(ctx, in.SessionID) {
-			return ""
+		if deps.WorkflowObligationsOpen != nil {
+			if open, err := deps.WorkflowObligationsOpen(ctx, in.SessionID); err != nil {
+				return api.WakeReasonLookupFailed
+			} else if open {
+				return ""
+			}
 		}
 		if deps.GetMessages == nil {
 			return ""
