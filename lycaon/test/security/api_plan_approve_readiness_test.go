@@ -304,11 +304,11 @@ func writePlanHTTP(t *testing.T, h *wiring.Harness, runID, content string) wire.
 			raw, err := json.Marshal(event.Data)
 			testutil.FailErr(t, "encode run event", err)
 			var update wire.WorkflowEvent
-			if json.Unmarshal(raw, &update) != nil || update.WorkflowRunID != runID || update.Run == nil || update.Run.Ui == nil {
+			if json.Unmarshal(raw, &update) != nil || update.WorkflowRunID != runID || update.Run == nil || update.Run.UI == nil {
 				continue
 			}
-			if at := update.Run.Ui.PlanRevisionAt; at != nil && !at.Before(saved.UpdatedAt) {
-				return *update.Run.Ui
+			if at := update.Run.UI.PlanRevisionAt; at != nil && !at.Before(saved.UpdatedAt) {
+				return *update.Run.UI
 			}
 		case <-t.Context().Done():
 			t.Fatal("saving the plan published no run view")
