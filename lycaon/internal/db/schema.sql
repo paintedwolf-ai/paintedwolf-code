@@ -6898,10 +6898,14 @@ CREATE INDEX IF NOT EXISTS idx_task_visible_watermarks_session
 CREATE INDEX IF NOT EXISTS idx_task_visible_watermarks_epoch
     ON task_visible_watermarks(visible_epoch);
 
--- Immutable decision requests and lifecycle transitions (opened, answered, cleared).
+-- Immutable decision requests and lifecycle transitions.
 CREATE TABLE IF NOT EXISTS worker_decision_log (
     decision_id TEXT NOT NULL CHECK (decision_id != ''),
-    transition TEXT NOT NULL CHECK (transition IN ('opened', 'answered', 'cleared')),
+    transition TEXT NOT NULL CHECK (transition IN (
+        -- codegen:DecisionTransition:start
+        'opened', 'answered', 'cleared'
+        -- codegen:DecisionTransition:end
+    )),
     parent_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     child_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     job_id TEXT NOT NULL REFERENCES worker_jobs(id) ON DELETE CASCADE,
