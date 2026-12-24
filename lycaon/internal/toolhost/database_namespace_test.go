@@ -371,8 +371,8 @@ func TestDatabaseNamespaceInPortablePython(t *testing.T) {
 		}
 		unknown, err := run("import sqlite3\ntry:\n    sqlite3.connect(\"$db/djnago.db\")\nexcept sqlite3.DatabaseError as e:\n    print(e)\n")
 		testutil.FailErr(t, "unknown", err)
-		if unknown.Workspace.Refused != 1 || strings.TrimSpace(unknown.Stdout) != databaseGuestRefusal(shell.ErrUnknownName) {
-			t.Fatalf("%s: guest refusal %q refused=%d want %q", mode, unknown.Stdout, unknown.Workspace.Refused, databaseGuestRefusal(shell.ErrUnknownName))
+		if _, text := databaseGuestRefusal(shell.ErrUnknownName); unknown.Workspace.Refused != 1 || strings.TrimSpace(unknown.Stdout) != text {
+			t.Fatalf("%s: guest refusal %q refused=%d want %q", mode, unknown.Stdout, unknown.Workspace.Refused, text)
 		}
 		for _, attempt := range []string{
 			"open(os.environ[\"db\"] + \"/django.db\", \"rb\").read(16)",

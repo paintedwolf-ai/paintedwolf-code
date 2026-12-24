@@ -50,7 +50,7 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 	}
 	refused := func(err error) (portablepython.Databases, error) {
 		budget, budgetErr := databaseMemory()
-		return portablepython.Databases{Namespace: guestNamespace(tc), Fault: err, Budget: budget, Refusal: databaseGuestRefusal, RefusalCode: databaseGuestRefusalCode}, budgetErr
+		return portablepython.Databases{Namespace: guestNamespace(tc), Fault: err, Budget: budget, Refusal: databaseGuestRefusal}, budgetErr
 	}
 	if fault != nil {
 		return func(context.Context, string) (portablepython.Databases, error) { return refused(fault) }
@@ -106,7 +106,7 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 		if err != nil {
 			return none, err
 		}
-		return portablepython.Databases{Namespace: f.Namespace(), Roots: bindings, Order: order, Budget: budget, Broker: broker, Validate: validate, Refusal: databaseGuestRefusal, RefusalCode: databaseGuestRefusalCode}, nil
+		return portablepython.Databases{Namespace: f.Namespace(), Roots: bindings, Order: order, Budget: budget, Broker: broker, Validate: validate, Refusal: databaseGuestRefusal}, nil
 	}
 }
 
@@ -133,22 +133,15 @@ func guestNamespace(tc tools.ToolContext) string {
 	return folders.AvailableNamespace()
 }
 
-func databaseGuestRefusalCode(err error) string {
-	return databaseGuestStop(err).Code.String()
-}
-
-func databaseGuestStop(err error) *toolrejection.ToolReject {
-	return projectpaths.DatabaseStop(shell.Kind(err), err, shell.Result{})
-}
-
-// databaseGuestRefusal is the token a guest exception carries: the database
-// stop's code and, where its policy explains one, the reason.
-func databaseGuestRefusal(err error) string {
-	stop := databaseGuestStop(err)
+// databaseGuestRefusal is what a guest exception carries: the database stop's
+// code, and as text that code with the reason where its policy explains one.
+func databaseGuestRefusal(err error) (code, text string) {
+	stop := projectpaths.DatabaseStop(shell.Kind(err), err, shell.Result{})
+	code = stop.Code.String()
 	if reason, ok := stop.Data["database_reason"].(string); ok {
-		return stop.Code.String() + ": " + reason
+		return code, code + ": " + reason
 	}
-	return stop.Code.String()
+	return code, code
 }
 
 // pythonRecordsStop builds the same DatabaseStop and live DatabaseRecovery

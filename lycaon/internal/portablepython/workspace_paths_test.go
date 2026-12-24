@@ -44,7 +44,7 @@ func openWorkspaceBootstrapGuest(t *testing.T) (*Service, string, func(string) *
 					Broker:    p,
 					Budget:    p,
 					Validate:  func(ctx context.Context) error { return ctx.Err() },
-					Refusal:   func(err error) string { return string(shell.Kind(err)) },
+					Refusal:   func(err error) (string, string) { return string(shell.Kind(err)), string(shell.Kind(err)) },
 				}, nil
 			}},
 		})
@@ -196,7 +196,7 @@ except OSError:
 					}
 					return ctx.Err()
 				},
-				Refusal: func(err error) string { return string(shell.Kind(err)) },
+				Refusal: func(err error) (string, string) { return string(shell.Kind(err)), string(shell.Kind(err)) },
 			}, nil
 		}},
 	})
