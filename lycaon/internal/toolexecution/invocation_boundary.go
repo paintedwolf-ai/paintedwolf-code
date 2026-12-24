@@ -27,7 +27,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	args map[string]any,
 	tc tools.ToolContext,
 ) (map[string]any, tools.ToolContext, bool, error) {
-	err := e.Boundary.settleProjectPlans(ctx, tc)
+	err := e.Boundary.settleProjectPlans(ctx, tool, profileID, args, tc)
 	if err != nil {
 		return nil, tc, false, err
 	}

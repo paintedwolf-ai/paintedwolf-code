@@ -553,6 +553,10 @@ values:
     status: 409
     comment: >-
       a blueprint already exists at the minted path; create never replaces
+  - id: blueprint_move_unfinished
+    status: 409
+    comment: >-
+      the plan could not finish moving to its new path; every later use tries again
   - id: blueprint_run_active
     status: 409
     comment: >-

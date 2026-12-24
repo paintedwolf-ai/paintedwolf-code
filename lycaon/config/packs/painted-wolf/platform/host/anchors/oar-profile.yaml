@@ -2318,3 +2318,15 @@ host_facts:
    type: bool
    observation: True when the coordinator flow table selects a surface admitting product writes once all workers finish and all results settle.
    diagnostic: true
+ - name: paintedwolf.plan_path
+   type: string
+   observation: Path a plan was moving to when its move could not be finished.
+   diagnostic: true
+ - name: paintedwolf.plan_expected_path
+   type: string
+   observation: Path the project's records still name for a plan whose move could not be finished.
+   diagnostic: true
+ - name: paintedwolf.plan_path_occupied
+   type: bool
+   observation: True when another file at the expected path keeps the plan from moving back.
+   diagnostic: true

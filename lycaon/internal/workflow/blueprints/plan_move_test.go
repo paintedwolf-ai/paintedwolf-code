@@ -295,19 +295,49 @@ func TestAPlanMoveNeverReplacesAnotherFile(t *testing.T) {
 
 	t.Run("at the old path", func(t *testing.T) {
 		m := newPlanMove(t)
-		accept := m.reject(t, "workers")
+		m.reject(t, "workers")
 		m.retargetUntil(t, journalStop{step: "commit"})
 		m.write(t, m.from, other)
 		m.restart()
 		for range 2 {
-			var occupied *blueprint.PathOccupiedError
-			_, err := m.plans.Get(t.Context(), testdbseed.DefaultProjectID, m.to)
-			if !errors.As(err, &occupied) || occupied.From != m.from || occupied.To != m.to {
-				t.Fatalf("read = %v, want both paths named", err)
+			for name, use := range map[string]func() error{
+				"open the plan":     func() error { _, err := m.plans.Get(t.Context(), testdbseed.DefaultProjectID, m.to); return err },
+				"open the old path": func() error { _, err := m.plans.Get(t.Context(), testdbseed.DefaultProjectID, m.from); return err },
+				"use any plan":      func() error { return m.plans.Settle(t.Context(), testdbseed.DefaultProjectID) },
+			} {
+				var unfinished *blueprint.UnfinishedMoveError
+				if err := use(); !errors.As(err, &unfinished) || !unfinished.Occupied || unfinished.From != m.from || unfinished.To != m.to {
+					t.Fatalf("%s = %v, want both paths named", name, err)
+				}
+			}
+			listed, _, err := m.plans.List(t.Context(), testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "list plans", err)
+			if len(listed) != 2 {
+				t.Fatalf("listed plans = %+v, want both files", listed)
 			}
 			m.requireFile(t, m.from, other)
 			m.requireFile(t, m.to, m.content)
 		}
+		another, err := m.plans.Create(t.Context(), testdbseed.DefaultProjectID, "Another plan", "", "", "")
+		testutil.FailErr(t, "write another plan meanwhile", err)
+		_, err = m.plans.Get(t.Context(), testdbseed.DefaultProjectID, another.Path)
+		testutil.FailErr(t, "open another plan meanwhile", err)
+
+		// Moving the other file away is enough, although the records still
+		// can't change: the plan goes back.
+		testutil.FailErr(t, "move the other file away", os.Rename(
+			filepath.Join(m.dir, filepath.FromSlash(m.from)), filepath.Join(m.dir, "kept.md")))
+		testutil.FailErr(t, "use any plan", m.plans.Settle(t.Context(), testdbseed.DefaultProjectID))
+		m.requireFile(t, m.from, m.content)
+		m.requireRecords(t, m.from)
+	})
+
+	t.Run("at the old path until the records can change", func(t *testing.T) {
+		m := newPlanMove(t)
+		accept := m.reject(t, "workers")
+		m.retargetUntil(t, journalStop{step: "commit"})
+		m.write(t, m.from, other)
+		m.restart()
 		accept()
 		testutil.FailErr(t, "recover", m.plans.RecoverMoves(t.Context()))
 		m.requireFile(t, m.from, other)

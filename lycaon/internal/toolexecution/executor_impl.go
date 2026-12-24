@@ -327,7 +327,7 @@ func (e *Executor) invokeProgramEntry(ctx context.Context, tool, profileID strin
 	} else if reject != nil {
 		return "", e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
 	}
-	if err := e.Boundary.settleProjectPlans(ctx, tc); err != nil {
+	if err := e.Boundary.settleProjectPlans(ctx, tool, profileID, args, tc); err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(tc.Invocation.Contract.Owner) == "" {

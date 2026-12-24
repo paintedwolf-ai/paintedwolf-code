@@ -24,8 +24,9 @@ type RootResolver func(ctx context.Context, projectID string) (string, error)
 // FileStore implements Store against `<overlay>/blueprints/**/*.md` on disk.
 type FileStore struct {
 	ResolveRoot RootResolver
-	// settle runs before every use of a project's plan files.
-	settle func(ctx context.Context, projectID string) error
+	// settle runs before every use of a project's plan files, with the paths
+	// of the plans in use.
+	settle func(ctx context.Context, projectID string, paths ...string) error
 }
 
 // NewFileStore creates a convention filesystem blueprint store.
@@ -33,14 +34,14 @@ func NewFileStore(resolve RootResolver) *FileStore {
 	return &FileStore{ResolveRoot: resolve}
 }
 
-// root settles the project's plan files before it hands out their folder.
-func (s *FileStore) root(ctx context.Context, projectID string) (string, error) {
+// root settles the plan at path before it hands out the project's folder.
+func (s *FileStore) root(ctx context.Context, projectID, path string) (string, error) {
 	root, err := s.resolveRoot(ctx, projectID)
 	if err != nil {
 		return "", err
 	}
 	if s.settle != nil {
-		if err := s.settle(ctx, strings.TrimSpace(projectID)); err != nil {
+		if err := s.settle(ctx, strings.TrimSpace(projectID), path); err != nil {
 			return "", err
 		}
 	}
@@ -77,7 +78,7 @@ func (s *FileStore) Create(ctx context.Context, bp *api.Blueprint) error {
 	if bp.ID == "" {
 		bp.ID = uuid.NewString()
 	}
-	root, err := s.root(ctx, bp.ProjectID)
+	root, err := s.root(ctx, bp.ProjectID, bp.Path)
 	if err != nil {
 		return err
 	}
@@ -144,7 +145,7 @@ func (s *FileStore) Get(ctx context.Context, projectID, path string) (*api.Bluep
 	if err := ValidateConventionPath(path); err != nil {
 		return nil, ErrNotFound
 	}
-	root, err := s.root(ctx, projectID)
+	root, err := s.root(ctx, projectID, path)
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +184,7 @@ func (s *FileStore) UpdateContent(ctx context.Context, projectID, path, content,
 	if strings.TrimSpace(expectDigest) == "" {
 		return nil, fmt.Errorf("blueprint update requires the digest it was computed from")
 	}
-	root, err := s.root(ctx, projectID)
+	root, err := s.root(ctx, projectID, path)
 	if err != nil {
 		return nil, err
 	}
@@ -212,7 +213,7 @@ func (s *FileStore) UpdateContent(ctx context.Context, projectID, path, content,
 
 // FreePath returns an unused convention path for title, treating except as free.
 func (s *FileStore) FreePath(ctx context.Context, projectID, title, except string) (string, error) {
-	root, err := s.root(ctx, projectID)
+	root, err := s.root(ctx, projectID, except)
 	if err != nil {
 		return "", err
 	}
@@ -368,7 +369,7 @@ func (s *FileStore) Delete(ctx context.Context, projectID, path string) error {
 	if err := ValidateConventionPath(path); err != nil {
 		return ErrNotFound
 	}
-	root, err := s.root(ctx, projectID)
+	root, err := s.root(ctx, projectID, path)
 	if err != nil {
 		return err
 	}
@@ -396,7 +397,9 @@ func (s *FileStore) Delete(ctx context.Context, projectID, path string) error {
 
 // List walks the convention tree, newest first.
 func (s *FileStore) List(ctx context.Context, projectID string) ([]api.BlueprintSummary, error) {
-	root, err := s.root(ctx, projectID)
+	// The list names files as they are. Opening the plan of an unfinished move
+	// reports it.
+	root, err := s.root(ctx, projectID, BlueprintsDir())
 	if err != nil {
 		return nil, err
 	}

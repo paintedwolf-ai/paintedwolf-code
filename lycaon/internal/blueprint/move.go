@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
+	"slices"
+	"strings"
 )
 
 // Move is the note of a plan file on its way to another path. It is stored
@@ -31,18 +34,32 @@ type MoveJournal interface {
 	DropMove(ctx context.Context, projectID string) error
 }
 
-// PathOccupiedError means that a plan whose records could not follow it cannot
-// move back, because another file is at its old path.
-type PathOccupiedError struct {
+// UnfinishedMoveError means that a move of a plan was tried just now and its
+// note is still open. The next Settle tries again.
+type UnfinishedMoveError struct {
 	From, To string
-	cause    error
+	// Occupied: the plan is at To, its records name From, and another file at
+	// From keeps it from moving back. Moving that file away ends the move.
+	Occupied bool
+	Cause    error
 }
 
-func (e *PathOccupiedError) Error() string {
-	return fmt.Sprintf("the plan is now at %s, but another file is at %s, where the project expects the plan; move that other file away", e.To, e.From)
+func (e *UnfinishedMoveError) Error() string {
+	if e.Occupied {
+		return fmt.Sprintf("the plan is at %s, and another file is at %s, where the project expects the plan: %v", e.To, e.From, e.Cause)
+	}
+	return fmt.Sprintf("move the plan from %s to %s: %v", e.From, e.To, e.Cause)
 }
 
-func (e *PathOccupiedError) Unwrap() error { return e.cause }
+func (e *UnfinishedMoveError) Unwrap() error { return e.Cause }
+
+// stops reports whether the open move is in the way of a use of these plans.
+func (e *UnfinishedMoveError) stops(paths []string) bool {
+	return len(paths) == 0 || slices.ContainsFunc(paths, func(path string) bool {
+		path = filepath.ToSlash(filepath.Clean(strings.TrimSpace(path)))
+		return path == e.From || path == e.To
+	})
+}
 
 // unmovedError means that the plan and its records still have the old path and
 // that no note is left.
@@ -52,8 +69,10 @@ func (e *unmovedError) Error() string { return e.cause.Error() }
 func (e *unmovedError) Unwrap() error { return e.cause }
 
 // Settle carries out the open move of a project's plan, if there is one. Every
-// use of the project's plans starts with it.
-func (m *Manager) Settle(ctx context.Context, projectID string) error {
+// use of the project's plans starts with it. A move that can't be finished
+// stops only a use of the plan that moves; paths names the plans of the use,
+// and without paths it may be any of them.
+func (m *Manager) Settle(ctx context.Context, projectID string, paths ...string) error {
 	if m == nil || m.Moves == nil {
 		return nil
 	}
@@ -64,6 +83,10 @@ func (m *Manager) Settle(ctx context.Context, projectID string) error {
 	announce, err := m.settleHeld(ctx, projectID)
 	release()
 	announce(ctx)
+	var unfinished *UnfinishedMoveError
+	if errors.As(err, &unfinished) && !unfinished.stops(paths) {
+		return nil
+	}
 	return err
 }
 
@@ -139,13 +162,13 @@ func silent(context.Context) {}
 func (m *Manager) carryOut(ctx context.Context, move Move) (func(context.Context), error) {
 	path, entry, err := m.files.locate(ctx, move)
 	if err != nil {
-		return silent, err
+		return silent, unfinished(move, err)
 	}
 	if path == move.From {
 		cause := m.files.move(ctx, move.ProjectID, move.From, move.To, entry)
 		// The file may have moved although the move reported an error.
 		if path, entry, err = m.files.locate(ctx, move); err != nil {
-			return silent, errors.Join(cause, err)
+			return silent, unfinished(move, errors.Join(cause, err))
 		}
 		if path == move.From {
 			return silent, m.keepOldPath(ctx, move, cause)
@@ -160,16 +183,20 @@ func (m *Manager) carryOut(ctx context.Context, move Move) (func(context.Context
 	}
 	if err := m.files.move(ctx, move.ProjectID, move.To, move.From, entry); err != nil {
 		if errors.Is(err, ErrPathTaken) {
-			return silent, &PathOccupiedError{From: move.From, To: move.To, cause: cause}
+			return silent, &UnfinishedMoveError{From: move.From, To: move.To, Occupied: true, Cause: cause}
 		}
-		return silent, errors.Join(cause, err)
+		return silent, unfinished(move, errors.Join(cause, err))
 	}
 	return silent, m.keepOldPath(ctx, move, cause)
 }
 
 func (m *Manager) keepOldPath(ctx context.Context, move Move, cause error) error {
 	if err := m.Moves.DropMove(ctx, move.ProjectID); err != nil {
-		return errors.Join(cause, err)
+		return unfinished(move, errors.Join(cause, err))
 	}
 	return &unmovedError{cause: cause}
+}
+
+func unfinished(move Move, cause error) error {
+	return &UnfinishedMoveError{From: move.From, To: move.To, Cause: cause}
 }

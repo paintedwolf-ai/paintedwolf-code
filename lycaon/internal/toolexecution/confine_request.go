@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -58,11 +59,15 @@ func (e *Boundary) SetPlanSettlement(fn PlanSettlement) {
 	}
 }
 
-func (e *Boundary) settleProjectPlans(ctx context.Context, tc tools.ToolContext) error {
+func (e *Boundary) settleProjectPlans(ctx context.Context, tool, profileID string, args map[string]any, tc tools.ToolContext) error {
 	if e == nil || e.settlePlans == nil || tc.Identity.ProjectID == "" {
 		return nil
 	}
-	return e.settlePlans(ctx, tc.Identity.ProjectID)
+	err := e.settlePlans(ctx, tc.Identity.ProjectID)
+	if reject := toolrejection.AsToolReject(err); reject != nil && e.Rejections != nil {
+		return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
+	}
+	return err
 }
 
 // SessionReadPathOverlay returns the session tree's live protected-read leases.

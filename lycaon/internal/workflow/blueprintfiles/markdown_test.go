@@ -12,7 +12,7 @@ import (
 
 type settled struct{}
 
-func (settled) Settle(context.Context, string) error { return nil }
+func (settled) Settle(context.Context, string, ...string) error { return nil }
 
 func TestBlueprintViewAndContentUsePersistedMarkdown(t *testing.T) {
 	root := t.TempDir()

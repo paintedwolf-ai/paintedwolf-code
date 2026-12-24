@@ -319,7 +319,7 @@ func (g failedPolicyBlueprint) Get(context.Context, string, string) (*wire.Bluep
 	return nil, g.err
 }
 
-func (g failedPolicyBlueprint) Settle(context.Context, string) error { return nil }
+func (g failedPolicyBlueprint) Settle(context.Context, string, ...string) error { return nil }
 
 func TestPolicySourcePropagatesBlueprintFailure(t *testing.T) {
 	_, sess, runs, _ := setupCoordinatorTurnFrameLoader(t)

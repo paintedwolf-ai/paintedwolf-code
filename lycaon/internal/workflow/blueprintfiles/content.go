@@ -51,7 +51,7 @@ func LoadBlueprintView(ctx context.Context, plans Settler, projectID, projectDir
 // path, creating the convention directory and refusing symlink traversal at any
 // component beneath projectDir.
 func WriteBlueprintFile(ctx context.Context, plans Settler, projectID, projectDir, relPath, content string) error {
-	if err := plans.Settle(ctx, projectID); err != nil {
+	if err := plans.Settle(ctx, projectID, relPath); err != nil {
 		return err
 	}
 	projectDir = strings.TrimSpace(projectDir)
@@ -92,7 +92,7 @@ var maxBlueprintFileBytes int64 = 4 << 20
 
 // ReadBlueprintFile reads a project-relative blueprint path confined to projectDir.
 func ReadBlueprintFile(ctx context.Context, plans Settler, projectID, projectDir, relPath string) (string, error) {
-	if err := plans.Settle(ctx, projectID); err != nil {
+	if err := plans.Settle(ctx, projectID, relPath); err != nil {
 		return "", err
 	}
 	projectDir = strings.TrimSpace(projectDir)

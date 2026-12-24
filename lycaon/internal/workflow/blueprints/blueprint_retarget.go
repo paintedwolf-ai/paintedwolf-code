@@ -91,9 +91,9 @@ func (m *Service) announceMove(ctx context.Context, move blueprint.Move, moved r
 }
 
 // Settle carries out an open move of the project's plan before its files are used.
-func (m *Service) Settle(ctx context.Context, projectID string) error {
+func (m *Service) Settle(ctx context.Context, projectID string, paths ...string) error {
 	if m == nil || m.Getter == nil {
 		return nil
 	}
-	return m.Getter.Settle(ctx, projectID)
+	return m.Getter.Settle(ctx, projectID, paths...)
 }
