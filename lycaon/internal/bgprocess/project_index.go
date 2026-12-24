@@ -562,9 +562,7 @@ func (r *ProcessLifecycle) DisposeProject(ctx context.Context, projectID string,
 	var drains []*sessionDrain
 	for sessionID, drain := range r.jobs.drains {
 		if r.jobs.drainInProjectLocked(sessionID, projectID) {
-			if reason == TerminationProjectDeleted {
-				r.jobs.abandonOwedLocked(sessionID)
-			}
+			r.jobs.abandonOwedLocked(sessionID, reason)
 			drains = append(drains, drain)
 		}
 	}

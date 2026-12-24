@@ -348,8 +348,7 @@ func (r *ProcessLifecycle) awaitSettled(ctx context.Context, proc *Process) erro
 }
 
 // OnExit releases process-scoped resources after exit, or immediately for an absent handle.
-// Disposing the session, its project or the registry waits for fn. fn's context outlives
-// ctx and ends when the chat or project is deleted or the registry closes.
+// Until then the session owes fn, as in Owe.
 func (r *ProcessLifecycle) OnExit(ctx context.Context, sessionID, handle string, fn func(context.Context)) {
 	if r == nil || fn == nil {
 		return
@@ -362,7 +361,7 @@ func (r *ProcessLifecycle) OnExit(ctx context.Context, sessionID, handle string,
 		return
 	}
 	defer r.jobs.mu.Unlock()
-	r.jobs.oweLocked(ctx, proc, func(ctx context.Context) {
+	r.jobs.oweLocked(ctx, proc.SessionID, proc.ProjectID, func(ctx context.Context) {
 		<-proc.done
 		fn(ctx)
 	})

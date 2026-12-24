@@ -11,48 +11,60 @@ import (
 // until the session owes no more work for them or for jobs dropped earlier.
 type sessionDrain struct {
 	procs map[string]*Process
-	// abandoned cancels the work still owed, because nothing is left to record it for.
-	abandoned bool
+	// abandoned is why the work still owed is canceled; empty lets it finish.
+	abandoned TerminationReason
 	done      chan struct{}
 }
 
-// owedWork follows from a job, such as closing its records, and can outlive the
-// job's handle.
+// owedWork follows from a job or call, such as closing its records, and can outlive
+// the job's handle.
 type owedWork struct {
 	projectID string
-	cancel    context.CancelFunc
+	cancel    context.CancelCauseFunc
 	ended     chan struct{}
 }
 
-// oweLocked runs work outside r.mu. The job's session owes it until it ends, so
-// that disposal can join it.
-func (r *processTable) oweLocked(ctx context.Context, proc *Process, work func(context.Context)) {
-	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	owed := &owedWork{projectID: proc.ProjectID, cancel: cancel, ended: make(chan struct{})}
-	if r.owed[proc.SessionID] == nil {
-		r.owed[proc.SessionID] = make(map[*owedWork]struct{})
+// oweLocked runs work outside r.mu. The session owes it until it ends, so that
+// disposal can join it.
+func (r *processTable) oweLocked(ctx context.Context, sessionID, projectID string, work func(context.Context)) {
+	ctx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
+	owed := &owedWork{projectID: projectID, cancel: cancel, ended: make(chan struct{})}
+	if r.owed[sessionID] == nil {
+		r.owed[sessionID] = make(map[*owedWork]struct{})
 	}
-	r.owed[proc.SessionID][owed] = struct{}{}
-	if drain := r.drains[proc.SessionID]; drain != nil && drain.abandoned {
-		cancel()
+	r.owed[sessionID][owed] = struct{}{}
+	if drain := r.drains[sessionID]; drain != nil && drain.abandoned != "" {
+		cancel(WithCauseReason(context.Canceled, drain.abandoned))
+	} else if r.closed {
+		cancel(WithCauseReason(context.Canceled, TerminationAppQuit))
 	}
 	go func() {
 		defer close(owed.ended)
-		defer cancel()
+		defer cancel(nil)
 		work(ctx)
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		delete(r.owed[proc.SessionID], owed)
-		if len(r.owed[proc.SessionID]) == 0 {
-			delete(r.owed, proc.SessionID)
+		delete(r.owed[sessionID], owed)
+		if len(r.owed[sessionID]) == 0 {
+			delete(r.owed, sessionID)
 		}
 	}()
+}
+
+// Owe runs work that a session's call leaves behind when it returns. Disposing the
+// session, its project or the registry waits for it. Its context outlives ctx and is
+// canceled, with the reason as its cause, when the chat or project is deleted or the
+// registry closes.
+func (r *ProcessLifecycle) Owe(ctx context.Context, sessionID, projectID string, work func(context.Context)) {
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	r.jobs.oweLocked(ctx, strings.TrimSpace(sessionID), strings.TrimSpace(projectID), work)
 }
 
 // noticeForgottenLocked reports a dropped job.
 func (r *processTable) noticeForgottenLocked(proc *Process) {
 	if notice := r.onHandleEvicted; notice != nil {
-		r.oweLocked(context.Background(), proc, func(context.Context) { notice(proc.SessionID, proc.Handle) })
+		r.oweLocked(context.Background(), proc.SessionID, proc.ProjectID, func(context.Context) { notice(proc.SessionID, proc.Handle) })
 	}
 }
 
@@ -75,14 +87,14 @@ func (r *processTable) drainInProjectLocked(sessionID, projectID string) bool {
 }
 
 // abandonOwedLocked cancels what a draining session still owes, now and later.
-func (r *processTable) abandonOwedLocked(sessionID string) {
+func (r *processTable) abandonOwedLocked(sessionID string, reason TerminationReason) {
 	drain := r.drains[sessionID]
-	if drain == nil {
+	if drain == nil || !reason.EndsOwner() {
 		return
 	}
-	drain.abandoned = true
+	drain.abandoned = reason
 	for owed := range r.owed[sessionID] {
-		owed.cancel()
+		owed.cancel(WithCauseReason(context.Canceled, reason))
 	}
 }
 
@@ -172,9 +184,7 @@ func (r *ProcessLifecycle) DisposeSession(ctx context.Context, sessionID string,
 	}
 	r.jobs.mu.Lock()
 	drain := r.jobs.beginDrainLocked(sessionID)
-	if reason == TerminationChatDeleted || reason == TerminationProjectDeleted {
-		r.jobs.abandonOwedLocked(sessionID)
-	}
+	r.jobs.abandonOwedLocked(sessionID, reason)
 	r.jobs.mu.Unlock()
 	if drain == nil {
 		return nil
@@ -201,7 +211,7 @@ func (r *ProcessLifecycle) Close(ctx context.Context) error {
 	}
 	drains := make([]*sessionDrain, 0, len(r.jobs.drains))
 	for sessionID, drain := range r.jobs.drains {
-		r.jobs.abandonOwedLocked(sessionID)
+		r.jobs.abandonOwedLocked(sessionID, TerminationAppQuit)
 		drains = append(drains, drain)
 	}
 	r.jobs.mu.Unlock()
