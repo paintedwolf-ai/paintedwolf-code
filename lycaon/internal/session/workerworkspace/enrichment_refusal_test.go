@@ -176,7 +176,7 @@ func TestWriteWorkerEnrichmentBindsPersistedBranchRoots(t *testing.T) {
 
 func TestWorkerBranchProviderRequiredBeforeMutation(t *testing.T) {
 	service := New(nil, nil, nil)
-	defer service.Close()
+	defer service.Stop()
 	jobs := &enrichmentJobs{task: &api.WorkerTask{ID: "write-job", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}}
 	service.SetTasks(jobs)
 	input := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "write-job", RootSessionID: "root"}}

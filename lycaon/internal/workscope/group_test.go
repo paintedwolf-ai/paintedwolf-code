@@ -66,3 +66,16 @@ func TestSealPreservesWorkUntilShutdown(t *testing.T) {
 		t.Fatal("shutdown did not cancel sealed work")
 	}
 }
+
+func TestStoppedGroupNoLongerCallsItsObserver(t *testing.T) {
+	var group Group
+	calls := 0
+	observe := Observer(&group, func(context.Context, struct{}) { calls++ })
+	observe(t.Context(), struct{}{})
+	group.Stop()
+	testutil.FailErr(t, "drain the group", group.Wait(t.Context()))
+	observe(t.Context(), struct{}{})
+	if calls != 1 {
+		t.Fatalf("calls = %d, want 1", calls)
+	}
+}

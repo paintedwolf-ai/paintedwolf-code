@@ -26,7 +26,7 @@ type matchedWorkspaceRoot struct {
 	rootPath string
 }
 
-func handleWorkspaceRepoChange(s *Service, _ context.Context, ev repochange.Event) {
+func handleWorkspaceRepoChange(s *Service, ctx context.Context, ev repochange.Event) {
 	if s == nil || strings.TrimSpace(ev.ProjectDir) == "" {
 		return
 	}
@@ -43,6 +43,9 @@ func handleWorkspaceRepoChange(s *Service, _ context.Context, ev repochange.Even
 				continue
 			}
 			for _, change := range ev.Changes {
+				if ctx.Err() != nil {
+					return
+				}
 				rel := filepath.ToSlash(filepath.Clean(strings.TrimPrefix(strings.TrimSpace(change.Path), "/")))
 				if change.Kind == repochange.WorktreeChangeResync || rel == "" || rel == "." {
 					s.RecordWatcherOverflow(m.stateKey, m.rootID, sourceReason)
@@ -57,6 +60,9 @@ func handleWorkspaceRepoChange(s *Service, _ context.Context, ev repochange.Even
 				continue
 			}
 			for _, p := range ev.Paths {
+				if ctx.Err() != nil {
+					return
+				}
 				rel := filepath.ToSlash(filepath.Clean(strings.TrimPrefix(strings.TrimSpace(p), "/")))
 				if rel == "" || rel == "." {
 					s.RecordWatcherOverflow(m.stateKey, m.rootID, "head_moved")

@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workscope"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -43,6 +44,7 @@ type Service struct {
 	events                 *events.Publisher
 	Touches                *TouchLedger
 	branchState            func(string) (tools.BranchWorkspace, error)
+	repositoryChanges      workscope.Group
 	unregisterRepoObserver func()
 	names                  workercompletion.WorkerNames
 }
@@ -55,17 +57,21 @@ func New(sessions Sessions, workspace Workspace, branchState func(string) (tools
 	s.WorkspaceTrackerRegistry.svc = s
 	s.WorkspaceObservationOps.svc = s
 	s.SetViewCapabilitiesResolver(resolvePreparedBranchViewCapabilities)
-	s.unregisterRepoObserver = repochange.RegisterObserver(func(ctx context.Context, ev repochange.Event) {
+	s.unregisterRepoObserver = repochange.RegisterObserver(workscope.Observer(&s.repositoryChanges, func(ctx context.Context, ev repochange.Event) {
 		handleWorkspaceRepoChange(s, ctx, ev)
-	})
+	}))
 	return s
 }
 
-func (m *Service) Close() {
-	if m != nil && m.unregisterRepoObserver != nil {
-		m.unregisterRepoObserver()
-	}
+// Stop ends the service's reading of repository changes.
+func (m *Service) Stop() {
+	m.repositoryChanges.Stop()
+	m.unregisterRepoObserver()
 }
+
+// Wait returns once no repository change is being read.
+func (m *Service) Wait(ctx context.Context) error { return m.repositoryChanges.Wait(ctx) }
+
 func (m *Service) SetTasks(tasks Tasks)                     { m.tasks = tasks }
 func (m *Service) SetPublisher(publisher *events.Publisher) { m.events = publisher }
 
