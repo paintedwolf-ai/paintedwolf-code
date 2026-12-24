@@ -18,7 +18,7 @@ func TestExecFailureOfClassifiesRunErrors(t *testing.T) {
 		{"redirect commit", fmt.Errorf("%w: %w", exec.ErrRedirectCommit, cause), ExecFailureRedirectCommit},
 		{"stage launch", fmt.Errorf("%w: %w", exec.ErrStageNotLaunched, cause), ExecFailureStageLaunch},
 		{"other", cause, ExecFailureRun},
-		{"timeout whose stop left something running", errors.Join(&exec.TimeoutError{}, exec.ErrStopIncomplete), ExecFailureRun},
+		{"timeout whose stop left something running", errors.Join(&exec.TimeoutError{}, exec.ErrStopIncomplete), ExecFailureStopIncomplete},
 		{"timeout whose output did not land", errors.Join(&exec.TimeoutError{}, exec.ErrRedirectCommit), ExecFailureRedirectCommit},
 	} {
 		got := ExecFailureOf(tc.err)

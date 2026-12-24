@@ -37,7 +37,7 @@ func launchBrowserProcess(ctx context.Context, l *launcher.Launcher, chromePath 
 	go func() {
 		// Whoever closes a browser has nobody to tell; its own exit status says nothing.
 		if err := group.Wait(); errors.Is(err, execpkg.ErrStopIncomplete) {
-			slog.Warn("the managed browser did not end completely", "component", "browser", "err", err)
+			slog.WarnContext(ctx, "the managed browser did not end completely", "component", "browser", "err", err)
 		}
 		cleanup()
 		close(exit)

@@ -166,6 +166,8 @@ func pipelineOutcome(result *PipelineResult, err error) (int, error) {
 // A stop ends every program of a command or says that it did not, however the
 // command was started and whatever keeps the stop from doing it. Beside that its
 // caller learns the shell's own exit code and every other failure.
+//
+//nolint:tparallel // It sets a process-wide config directory.
 func TestStopEndsEveryProgramOrSaysThatItDidNot(t *testing.T) {
 	testutil.RequireConfinement(t, confine.Available())
 	t.Setenv(configdir.EnvDev, "1")
@@ -241,6 +243,8 @@ func TestStopEndsEveryProgramOrSaysThatItDidNot(t *testing.T) {
 }
 
 // A program that is asked to end hears it once.
+//
+//nolint:tparallel // It sets a process-wide config directory.
 func TestStopAsksAProgramOnce(t *testing.T) {
 	t.Setenv(configdir.EnvDev, "1")
 	t.Setenv(configdir.EnvConfigDir, t.TempDir())

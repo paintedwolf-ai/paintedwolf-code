@@ -229,14 +229,13 @@ func reportLaunch(reports *json.Encoder, started error) error {
 	return reports.Encode(launch)
 }
 
-// reportEnd tells the engine what is left of the command. An engine that is gone
-// reads nothing.
+// reportEnd tells the engine what is left of the command.
 func reportEnd(reports *json.Encoder, left error) {
 	var result supervisorEndResult
 	if left != nil {
 		result.Left = left.Error()
 	}
-	_ = reports.Encode(result)
+	_ = reports.Encode(result) //nolint:errchkjson // An engine still there takes a missing report as an incomplete stop.
 }
 
 // awaitEngineLoss closes the returned channel once the engine's end of the

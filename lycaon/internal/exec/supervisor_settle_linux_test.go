@@ -22,6 +22,7 @@ import (
 // A supervisor ends its command's programs whatever makes it end, and tells an
 // engine that still listens that none is left.
 func TestSupervisorSettlesItsTree(t *testing.T) {
+	t.Parallel()
 	type started struct {
 		cmd     *exec.Cmd
 		stdin   io.Closer

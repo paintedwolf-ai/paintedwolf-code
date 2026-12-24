@@ -14,6 +14,8 @@ const (
 	ExecFailureRedirectCommit ExecFailureKind = "redirect_commit"
 	// ExecFailureStageLaunch: a sequenced stage's process never started.
 	ExecFailureStageLaunch ExecFailureKind = "stage_launch"
+	// ExecFailureStopIncomplete: a program of the stopped command may still run.
+	ExecFailureStopIncomplete ExecFailureKind = "stop_incomplete"
 	// ExecFailureRun: the run ended with an error of its own.
 	ExecFailureRun ExecFailureKind = "run"
 )
@@ -37,6 +39,8 @@ func ExecFailureOf(err error) *ExecFailure {
 		kind = ExecFailureRedirectCommit
 	case errors.Is(err, exec.ErrStageNotLaunched):
 		kind = ExecFailureStageLaunch
+	case errors.Is(err, exec.ErrStopIncomplete):
+		kind = ExecFailureStopIncomplete
 	}
 	return &ExecFailure{Kind: kind, Detail: err.Error()}
 }
