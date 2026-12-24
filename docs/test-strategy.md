@@ -278,12 +278,6 @@ Local verification shares one queue across checkouts and agents
   worker reservation; a `"shared"` resource may declare an integer `ceiling`
   (>= 2) to cap its grant on larger hosts. Undeclared operations hold the host,
   and child locks survive a parent crash.
-- **Evict what nobody can hold.** The Go build cache is trimmed beside running
-  work. Go renews an entry when it uses it, at most once an hour, so nothing
-  running holds an entry last renewed more than an hour before the oldest
-  operation started. Everything newer stays, even over the limit: on a host that
-  compiles many branches, the length of the longest operation decides the size of
-  the cache, and `test:status` names that operation.
 - **Refuse before admission.** Unsupported selection arguments are rejected
   before queuing ([selection arguments](dev-tasks.md#selection-arguments)).
 - **A receipt is the result.** Each requester gets its own receipt and exit
