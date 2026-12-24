@@ -177,8 +177,6 @@ else
     PKGS=("${FILTERED[@]}")
   fi
 
-  # The exec wrapper scales each package's memory ceiling for the detector's overhead.
-  if ((${#RACE_FLAG[@]})); then export PW_TEST_RACE=1; else unset PW_TEST_RACE; fi
   P_PKGS="${GO_TEST_P:?verification admission must set GO_TEST_P}"
   P_INTRA="${GO_TEST_PARALLEL:?verification admission must set GO_TEST_PARALLEL}"
   if [[ -z "${GO_TEST_TIMEOUT_SECONDS}" ]]; then
@@ -209,7 +207,9 @@ done <"${RUN_DIR}/bounded-go.argv"
 P_PKGS="${BOUNDED_GO[0]}"
 P_INTRA="${BOUNDED_GO[1]}"
 EFFECTIVE_GOMAXPROCS="${BOUNDED_GO[2]}"
-TEST_ARGS=("${BOUNDED_GO[@]:3}")
+# The exec wrapper scales each package's memory ceiling for the detector's overhead.
+if [[ "${BOUNDED_GO[3]}" == 1 ]]; then export PW_TEST_RACE=1; else unset PW_TEST_RACE; fi
+TEST_ARGS=("${BOUNDED_GO[@]:4}")
 if [[ -n "${REPLAY_MANIFEST}" ]]; then
   printf 'go-test-digest: replaying with package limit=%s, parallel test limit=%s, GOMAXPROCS=%s\n' \
     "${P_PKGS}" "${P_INTRA}" "${EFFECTIVE_GOMAXPROCS}" >&2
@@ -238,7 +238,7 @@ python3 "${MANIFEST_TOOL}" create \
 # the plain invocation, which does not depend on this snapshot's scripts.
 if [[ -z "${PW_TEST_STAGE_RESULT:-}" && -z "${REPLAY_MANIFEST}" && -n "${PW_TEST_NESTED_PACKAGES:-}" && \
       -n "${PW_TEST_NESTED_PACKAGE_STARTS:-}" && -n "${PW_TEST_NESTED_STAGE_EVENTS:-}" && \
-      -n "${PW_TEST_NESTED_STAGE_RAW:-}" && ${#RACE_FLAG[@]} -eq 0 ]]; then
+      -n "${PW_TEST_NESTED_STAGE_RAW:-}" && -z "${PW_TEST_RACE:-}" ]]; then
   if python3 -c '
 import json, os, sys
 pkgs = [p for p in json.loads(os.environ["PW_TEST_NESTED_PACKAGES"]) if isinstance(p, str) and p]

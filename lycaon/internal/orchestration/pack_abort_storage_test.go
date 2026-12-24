@@ -28,12 +28,7 @@ type packInterceptQueue struct {
 	onAfterCancelE func(ctx context.Context, jobID string) error
 }
 
-func (q *packInterceptQueue) Cancel(ctx context.Context, jobID string, result *api.WorkerResult) error {
-	_, err := q.CancelTransition(ctx, jobID, result)
-	return err
-}
-
-func (q *packInterceptQueue) CancelTransition(ctx context.Context, jobID string, result *api.WorkerResult) (bool, error) {
+func (q *packInterceptQueue) CancelTransition(ctx context.Context, jobID string, result *api.WorkerResult, abort *workerrecords.JobAbort) (bool, error) {
 	q.mu.Lock()
 	before := q.onBeforeCancel
 	after := q.onAfterCancel
@@ -44,7 +39,7 @@ func (q *packInterceptQueue) CancelTransition(ctx context.Context, jobID string,
 			return false, err
 		}
 	}
-	won, err := q.WorkerQueue.CancelTransition(ctx, jobID, result)
+	won, err := q.WorkerQueue.CancelTransition(ctx, jobID, result, abort)
 	if err != nil {
 		return false, err
 	}
