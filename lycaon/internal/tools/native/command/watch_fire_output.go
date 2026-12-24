@@ -5,9 +5,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/literaljson"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // watchFire is what a wait prints of a fire: what the reader needs, without the

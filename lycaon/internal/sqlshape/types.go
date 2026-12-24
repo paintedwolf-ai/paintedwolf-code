@@ -202,6 +202,7 @@ type Refusal struct {
 	ExpectedParams int                `json:"expected_params,omitempty"`
 	GotParams      int                `json:"got_params,omitempty"`
 	HorizonDays    int                `json:"horizon_days,omitempty"`
+	Limit          string             `json:"limit,omitempty"`
 	Suggestion     string             `json:"suggestion,omitempty"`
 }
 

@@ -9899,7 +9899,7 @@ type SettingsLimitsPatch struct {
 	LLMTurnTimeoutMs *int `json:"llm_turn_timeout_ms,omitempty"`
 	// Wall-clock cap (milliseconds) for one host-initiated coordinator prompt turn, in whole seconds.
 	CoordinatorHostTurnTimeoutMs *int `json:"coordinator_host_turn_timeout_ms,omitempty"`
-	// Maximum wait() sleep duration (milliseconds) for the coordinator loop, in whole seconds.
+	// Longest time one sleep or wait may stay parked, in milliseconds (whole seconds).
 	CoordinatorMaxSleepMs *int `json:"coordinator_max_sleep_ms,omitempty"`
 	// Wall-clock cap (milliseconds) blocking until parent-session workers finish, in whole seconds.
 	AwaitParentWorkersTimeoutMs *int `json:"await_parent_workers_timeout_ms,omitempty"`
@@ -9930,7 +9930,7 @@ type SettingsLimitsResponse struct {
 	LLMTurnTimeoutMs int `json:"llm_turn_timeout_ms"`
 	// Wall-clock cap (milliseconds) for one host-initiated coordinator prompt turn, in whole seconds.
 	CoordinatorHostTurnTimeoutMs int `json:"coordinator_host_turn_timeout_ms"`
-	// Maximum wait() sleep duration (milliseconds) for the coordinator loop, in whole seconds.
+	// Longest time one sleep or wait may stay parked, in milliseconds (whole seconds).
 	CoordinatorMaxSleepMs int `json:"coordinator_max_sleep_ms"`
 	// Wall-clock cap (milliseconds) blocking until parent-session workers finish, in whole seconds.
 	AwaitParentWorkersTimeoutMs int `json:"await_parent_workers_timeout_ms"`

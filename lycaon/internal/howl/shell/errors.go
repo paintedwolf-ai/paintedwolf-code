@@ -125,6 +125,22 @@ func classify(kind ErrorKind, err error) error {
 	return &failure{kind, err}
 }
 func fail(kind ErrorKind, msg string) error { return classify(kind, errors.New(msg)) }
+
+// Limit names the budget a BudgetExceeded error ran out of.
+func Limit(err error) string {
+	switch {
+	case errors.Is(err, sqlconn.ErrBudget):
+		return "instructions"
+	case errors.Is(err, sqlite.ErrRowLimit):
+		return "rows"
+	case errors.Is(err, graph.ErrLimit):
+		return "graph"
+	case errors.Is(err, ErrQuota):
+		return "storage"
+	}
+	return "statement"
+}
+
 func Kind(err error) ErrorKind {
 	if err == nil {
 		return ""

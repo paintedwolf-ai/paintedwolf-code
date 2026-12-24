@@ -130,6 +130,8 @@ func KickFixture() map[string]any {
 		"scan_status":          "complete",
 		"scan_categories":      "sast, secret",
 		"scan_findings_count":  7,
+		"watch_handle":         "w_fixture",
+		"watch_unread":         2,
 		"failed_leaves":        []string{"hitl_consulted:intake"},
 		"gate_obligations": []map[string]any{{
 			"id":      "hitl_consulted:intake",

@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/watch"
@@ -39,7 +38,15 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 	}
 	retained := queryengine.NewSQLRetainedBodyStoreStrict(b.storage.Database, nil, screenFn)
 	store := queryengine.NewSQLStoreWithRetained(b.storage.Database, retained)
-	arbiter := queryengine.NewSQLDeliveryArbiter(b.storage.Database, retained, nil)
+	// A fire asks for its turn once it is offered, and again when a wait that
+	// held it ended.
+	ask := func(sessionID string) {
+		if b.sessions != nil && b.sessions.Manager != nil {
+			b.sessions.Manager.Coordinator.Owed.Ask(context.Background(), sessionID)
+		}
+	}
+	arbiter := queryengine.NewSQLDeliveryArbiter(b.storage.Database, retained, func(env queryengine.DeliveryEnvelope) { ask(env.RecipientSessionID) })
+	arbiter.OnRelease(ask)
 
 	clock := watch.RealClock{}
 	evaluator := newAppWatchQueryEvaluator(appWatchEvaluatorConfig{
@@ -77,13 +84,19 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 				Shown:       tc.Effects.Out.AddShownFire,
 			}
 		})
-		b.execution.Host.Commands.SetProgramMaxSleep(func(_ context.Context, _ string) time.Duration {
-			sec := b.settings.SessionLimits.CoordinatorMaxSleepSec
-			if sec <= 0 {
-				return 0
+		b.execution.Host.Commands.SetProgramMaxSleep(func(ctx context.Context, sessionID string) time.Duration {
+			limits := b.settings.SessionLimits
+			if b.sessions != nil && b.sessions.Manager != nil {
+				if sess, err := b.storage.Sessions.Sessions.Get(ctx, sessionID); err == nil {
+					limits = b.sessions.Manager.Limits.Effective(ctx, sess)
+				}
 			}
-			return time.Duration(sec) * time.Second
+			return limits.CoordinatorMaxSleep()
 		})
+	}
+
+	if b.sessions != nil && b.sessions.Manager != nil && b.sessions.Manager.Coordinator.Owed != nil {
+		b.sessions.Manager.Coordinator.Owed.Unread = arbiter.Waiting
 	}
 
 	pump.engine = engine
@@ -103,14 +116,6 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 func newWatchCatalog() *queryengine.RecordRelationsCatalog {
 	return queryengine.NewRecordRelationsCatalog(queryengine.CatalogAdapterOptions{
 		Kinds: map[recordrelations.Name][]sqlshape.KindSpec{recordrelations.Events: eventKinds()},
-		DeliveryEffects: map[string][]sqlshape.DeliveryEffect{
-			"session_wake": {
-				{Relation: "messages"},
-				{Relation: "message_parts"},
-				{Relation: "watches"},
-				{Relation: "watch_history"},
-			},
-		},
 	})
 }
 

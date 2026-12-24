@@ -139,6 +139,32 @@ func (j *journey) try(ctx context.Context, id string) (*sqlshape.Refusal, error)
 	return refusal, err
 }
 
+// One subscription whose stored state is damaged ends with its notice and keeps
+// no other from going on.
+func TestADamagedSubscriptionHoldsUpNoOther(t *testing.T) {
+	j := newJourney(t, sqlshape.ModeChange)
+	j.register()
+	refusal, err := j.try(t.Context(), "damaged")
+	testutil.FailErr(t, "register", err)
+	if refusal != nil {
+		t.Fatalf("register: %v", refusal)
+	}
+	_, err = j.database.ExecContext(t.Context(), `UPDATE watch_query_subscriptions SET position_json = '{}' WHERE watch_id = 'damaged'`)
+	testutil.FailErr(t, "damage", err)
+	j.write()
+	j.boot()
+	j.settle()
+	if !slices.Equal(j.told, []int{1}) {
+		t.Fatalf("the other subscription told %v, want row 1", j.told)
+	}
+	fire, ok, err := j.arbiter.Reserve(t.Context(), "w_damaged", j.route())
+	testutil.FailErr(t, "reserve", err)
+	if !ok || fire.Envelope.TerminalReason != TerminalUnreadable {
+		t.Fatalf("the damaged subscription told %+v, want its end", fire.Envelope)
+	}
+	fire.Release()
+}
+
 // A registration that is given up leaves nothing for a restart to bring back.
 func TestAGivenUpRegistrationIsNotRestored(t *testing.T) {
 	for _, step := range []string{"read the revision", "read the rows", "validate", "save the registration"} {

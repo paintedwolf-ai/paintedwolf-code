@@ -9,28 +9,22 @@ import (
 )
 
 // CatalogAdapterOptions configures how RecordRelationsCatalog projects the
-// compiled recordrelations catalog and delivery_effects into sqlshape.CatalogView.
+// compiled recordrelations catalog into sqlshape.CatalogView.
 type CatalogAdapterOptions struct {
 	// Relations overrides recordrelations.All() when non-nil (useful for tests
 	// or custom catalog snapshots).
 	Relations []recordrelations.Relation
-	// DeliveryEffects maps destination key ("session_wake", "standing_chat", etc.)
-	// to the relations/kinds written when a delivery runs, for static feedback refusal.
-	DeliveryEffects map[string][]sqlshape.DeliveryEffect
 	// Kinds adds the kinds of a relation whose vocabulary another module owns.
 	Kinds map[recordrelations.Name][]sqlshape.KindSpec
 	// TargetChecker validates a bound target for relations requiring named targets.
 	TargetChecker func(relation string, target sqlshape.ParamValue) sqlshape.TargetCheckResult
-	// Reachable filters whether a relation is reachable in the recipient's view.
-	// Nil means all catalog relations are reachable.
-	Reachable func(rel recordrelations.Relation) bool
 }
 
 // RecordRelationsCatalog adapts recordrelations into sqlshape.CatalogView
 // without duplicating SD22's relation readers.
 type RecordRelationsCatalog struct {
 	byName          map[string]sqlshape.RelationSpec
-	deliveryEffects map[string][]sqlshape.DeliveryEffect
+	deliveryEffects []sqlshape.DeliveryEffect
 	targetChecker   func(relation string, target sqlshape.ParamValue) sqlshape.TargetCheckResult
 }
 
@@ -49,10 +43,8 @@ func NewRecordRelationsCatalog(opts CatalogAdapterOptions) *RecordRelationsCatal
 		rels = recordrelations.All()
 	}
 	byName := make(map[string]sqlshape.RelationSpec, len(rels))
+	var effects []sqlshape.DeliveryEffect
 	for _, r := range rels {
-		if opts.Reachable != nil && !opts.Reachable(r) {
-			continue
-		}
 		spec := relationToSpec(r)
 		for _, kind := range opts.Kinds[r.Name] {
 			if spec.Kinds == nil {
@@ -61,10 +53,9 @@ func NewRecordRelationsCatalog(opts CatalogAdapterOptions) *RecordRelationsCatal
 			spec.Kinds[kind.Kind] = kind
 		}
 		byName[strings.ToLower(string(r.Name))] = spec
-	}
-	effects := map[string][]sqlshape.DeliveryEffect{}
-	for dest, list := range opts.DeliveryEffects {
-		effects[dest] = slices.Clone(list)
+		if spec.NonWatchableReason == sqlshape.NonWatchableFeedsDelivery {
+			effects = append(effects, sqlshape.DeliveryEffect{Relation: string(r.Name)})
+		}
 	}
 	return &RecordRelationsCatalog{
 		byName:          byName,
@@ -85,8 +76,9 @@ func (c *RecordRelationsCatalog) CheckTarget(relation string, target sqlshape.Pa
 	return c.targetChecker(relation, target)
 }
 
-func (c *RecordRelationsCatalog) DeliveryEffects(destination string) []sqlshape.DeliveryEffect {
-	return c.deliveryEffects[destination]
+// DeliveryEffects returns what every delivery writes, whatever its destination.
+func (c *RecordRelationsCatalog) DeliveryEffects(string) []sqlshape.DeliveryEffect {
+	return c.deliveryEffects
 }
 
 func relationToSpec(r recordrelations.Relation) sqlshape.RelationSpec {
@@ -167,15 +159,6 @@ func revisionInput(inp recordrelations.WatchRevisionInput) sqlshape.RevisionInpu
 }
 
 func defaultNonWatchableReason(r recordrelations.Relation) sqlshape.NonWatchableReason {
-	switch string(r.Name) {
-	case "messages", "message_parts", "held_calls", "observations", "diagnostics",
-		"watches", "watch_alternatives", "watch_history", "watch_condition_text":
-		return sqlshape.NonWatchableFeedsDelivery
-	case "scan_accounting":
-		return sqlshape.NonWatchableHostOperation
-	case "git_commits", "git_commit_files", "verification_inputs", "method_choices":
-		return sqlshape.NonWatchableHistory
-	}
 	if r.Completeness == recordrelations.GitHistory {
 		return sqlshape.NonWatchableHistory
 	}

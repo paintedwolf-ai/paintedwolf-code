@@ -159,7 +159,6 @@ func (e *Engine) reconsider(sub *Subscription) bool {
 	if live {
 		sub.PendingEval = true
 		sub.HasExternalAdvance = true
-		sub.PendingVisReason = VisReadGrantChanged
 		sub.Full = false
 	}
 	e.mu.Unlock()
@@ -189,20 +188,45 @@ func (e *Engine) ReconsiderFires(ctx context.Context, reader RouteContext, handl
 	if e.reconsider(sub) || e.store == nil {
 		return nil
 	}
-	fires, err := e.store.FiresUnderOtherVisibility(ctx, sub.WatchID, reader.VisibilityFingerprint)
+	fires, err := e.staleFires(ctx, sub.WatchID, reader.VisibilityFingerprint)
 	if err != nil {
 		return err
 	}
 	for _, env := range fires {
-		if env.Reason == DeliveryTerminal || env.Reason == DeliveryBasisChanged || e.arbiter != nil && !e.arbiter.TakeBack(env.PresentationID) {
-			continue
-		}
 		if err := e.store.ReplaceFireWithNotice(ctx, basisChangedInPlace(env, reader)); err != nil {
 			return err
 		}
 	}
 	e.collectAgain(reader.SessionID)
 	return nil
+}
+
+// ReconsiderVisibility evaluates again every subscription whose reader sees
+// more or less than at its last evaluation. A wider view may already hold the
+// answer, and no data advance would tell.
+func (e *Engine) ReconsiderVisibility(ctx context.Context) {
+	e.mu.Lock()
+	var live []*Subscription
+	for _, id := range e.order {
+		if sub := e.subsByID[id]; sub != nil && sub.State != StateTerminal {
+			live = append(live, sub)
+		}
+	}
+	e.mu.Unlock()
+	changed := false
+	for _, sub := range live {
+		route, err := e.resolveLiveRoute(ctx, sub)
+		e.mu.Lock()
+		// An unreadable authority is settled by the evaluation, which retries it.
+		if err != nil || route.VisibilityFingerprint != sub.Route.VisibilityFingerprint {
+			sub.PendingEval, sub.HasExternalAdvance = true, true
+			changed = true
+		}
+		e.mu.Unlock()
+	}
+	if changed {
+		e.scheduled()
+	}
 }
 
 // withholdRevoked drops a fire that its reader may no longer see. A live

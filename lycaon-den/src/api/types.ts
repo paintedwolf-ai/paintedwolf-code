@@ -10877,7 +10877,7 @@ export interface components {
             llm_turn_timeout_ms?: number | null;
             /** @description Wall-clock cap (milliseconds) for one host-initiated coordinator prompt turn, in whole seconds. */
             coordinator_host_turn_timeout_ms?: number | null;
-            /** @description Maximum wait() sleep duration (milliseconds) for the coordinator loop, in whole seconds. */
+            /** @description Longest time one sleep or wait may stay parked, in milliseconds (whole seconds). */
             coordinator_max_sleep_ms?: number | null;
             /** @description Wall-clock cap (milliseconds) blocking until parent-session workers finish, in whole seconds. */
             await_parent_workers_timeout_ms?: number | null;
@@ -10910,7 +10910,7 @@ export interface components {
             llm_turn_timeout_ms: number;
             /** @description Wall-clock cap (milliseconds) for one host-initiated coordinator prompt turn, in whole seconds. */
             coordinator_host_turn_timeout_ms: number;
-            /** @description Maximum wait() sleep duration (milliseconds) for the coordinator loop, in whole seconds. */
+            /** @description Longest time one sleep or wait may stay parked, in milliseconds (whole seconds). */
             coordinator_max_sleep_ms: number;
             /** @description Wall-clock cap (milliseconds) blocking until parent-session workers finish, in whole seconds. */
             await_parent_workers_timeout_ms: number;

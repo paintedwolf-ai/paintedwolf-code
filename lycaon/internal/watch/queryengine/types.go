@@ -129,6 +129,8 @@ const (
 	TerminalSQLError         TerminalReason = "sql_error"
 	// TerminalSessionStopped is the end that a person's stop of the session gives.
 	TerminalSessionStopped TerminalReason = "session_stopped"
+	// TerminalUnreadable ends a subscription whose stored state does not decode.
+	TerminalUnreadable TerminalReason = "stored_state_unreadable"
 )
 
 // withdrawsFires reports whether a subscription that ends for this reason takes
@@ -163,7 +165,7 @@ const (
 // EvalError is returned by SourceEvaluator.Evaluate on budget or SQL failure.
 type EvalError struct {
 	Code    EvalErrorCode
-	Limit   string // which budget limit was exceeded (instructions, deadline, heap, temp, rows, lifetime)
+	Limit   string // the budget that ran out, such as "rows"
 	Message string
 }
 
@@ -190,18 +192,14 @@ func (r Row) size() int64 {
 	return int64(len(encoded))
 }
 
-// BranchResult holds one branch's rows and completeness for UNION/UNION ALL in satisfied mode.
-type BranchResult struct {
-	Complete bool
-	Rows     []Row
-}
-
 // EvalSnapshot is the result of evaluating a subscription at one read basis.
 type EvalSnapshot struct {
-	Columns               []string
-	Rows                  []Row
-	Branches              []BranchResult // non-empty for compound queries in satisfied mode
-	Complete              bool
+	Columns  []string
+	Rows     []Row
+	Complete bool
+	// CompleteBranches says that the snapshot is not complete, and that its rows
+	// are those of the statement's branches that are.
+	CompleteBranches      bool
 	IncompleteReason      string
 	Position              PositionVector
 	VisibilityFingerprint string
@@ -232,6 +230,9 @@ type ClockValue struct {
 	Column   string
 	Ms       int64
 }
+
+// decides reports whether the snapshot can settle the subscription's condition.
+func (s EvalSnapshot) decides() bool { return s.Complete || s.CompleteBranches }
 
 // OccurrenceWatermark captures an occurrence relation's state at registration.
 type OccurrenceWatermark struct {
@@ -324,6 +325,13 @@ type RetainedBodyStore interface {
 	DeleteRetainedRows(ctx context.Context, handle string) error
 }
 
+// How a subscription's fires reach the session: with its next turn, or by
+// starting one.
+const (
+	DeliverCollect = "collect"
+	DeliverWake    = "wake"
+)
+
 // PresentationArbiter owns recipient-visible presentation under a stable
 // reservation ID so acknowledgement loss after presentation never produces a
 // duplicate recipient-visible effect (SD22 §5).
@@ -332,7 +340,7 @@ type PresentationArbiter interface {
 	// TakeBack forgets an offer that is withdrawn. It returns false while a wait
 	// holds the fire.
 	TakeBack(reservationID string) bool
-	// OnRelease sets what runs when a wait of a session is done with a fire.
+	// OnRelease adds what runs when a wait of a session is done with a fire.
 	OnRelease(func(sessionID string))
 }
 
@@ -345,11 +353,13 @@ type DeliveryEnvelope struct {
 	Reason           DeliveryReason   `json:"reason"`
 	VisibilityReason VisibilityReason `json:"visibility_reason,omitempty"`
 	TerminalReason   TerminalReason   `json:"terminal_reason,omitempty"`
-	PositionToken    string           `json:"position_token"`
-	Complete         bool             `json:"complete"`
-	TotalCount       int              `json:"total_count"`
-	DeliveredCount   int              `json:"delivered_count"`
-	CompactedCount   int              `json:"compacted_count,omitempty"`
+	// ExceededLimit names the budget that ended the subscription.
+	ExceededLimit  string `json:"exceeded_limit,omitempty"`
+	PositionToken  string `json:"position_token"`
+	Complete       bool   `json:"complete"`
+	TotalCount     int    `json:"total_count"`
+	DeliveredCount int    `json:"delivered_count"`
+	CompactedCount int    `json:"compacted_count,omitempty"`
 	// OmittedCount is how many rows did not fit into the fire.
 	OmittedCount int `json:"omitted_count,omitempty"`
 	// CollectingStopped says that the session's subscriptions collect nothing more

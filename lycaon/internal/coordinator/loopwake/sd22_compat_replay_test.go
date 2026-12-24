@@ -450,6 +450,7 @@ func TestReleasedWaitLeaseRecoveredAcrossRestart(t *testing.T) {
 	rec2 := attachRecorder(&deps2)
 	owed := trackOwed(&deps2)
 	loop2.SetDeps(deps2)
+	loop2.Subscriptions.SetWaitStore(waitStore)
 	testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(ctx, loop2.Subscriptions, waitStore))
 	if !loop2.Waits.IsSleeping("s14") {
 		t.Fatal("expected s14 to be sleeping after RecoverWaitLeases")

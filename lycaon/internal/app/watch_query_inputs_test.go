@@ -2,6 +2,7 @@ package app
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -93,6 +94,8 @@ func TestWatchedRelationsDeclareTheTablesTheyRead(t *testing.T) {
 
 	tc, err := app.Sessions.Manager.ToolContext.Build(ctx, sess, "coordinator", inject.Machine{})
 	testutil.FailErr(t, "tool context", err)
+	testutil.FailErr(t, "bind records", tc.Host.BindRecords(ctx, &tc))
+	var unread []recordrelations.Name
 	for _, relation := range watchedSources(t) {
 		readers := tc.Host.RecordReaders
 		if relation.Database != recordrelations.RecordsDatabase {
@@ -110,6 +113,10 @@ func TestWatchedRelationsDeclareTheTablesTheyRead(t *testing.T) {
 		reads.set(true)
 		rows, _, err := readers.ReadRows(ctx, relation.Name, request)
 		reads.set(false)
+		if errors.Is(err, recordrelations.ErrNoReader) {
+			unread = append(unread, relation.Name)
+			continue
+		}
 		testutil.FailErr(t, "read "+relation.String(), err)
 
 		declared, transactional := map[string]bool{}, false
@@ -126,6 +133,9 @@ func TestWatchedRelationsDeclareTheTablesTheyRead(t *testing.T) {
 			}
 			t.Errorf("%s reads %s and does not declare it as a revision input", relation, table)
 		}
+	}
+	if noReaderYet := []recordrelations.Name{recordrelations.CommandResults, recordrelations.EndpointReadiness}; !slices.Equal(unread, noReaderYet) {
+		t.Errorf("relations without a reader: %v, want %v", unread, noReaderYet)
 	}
 }
 

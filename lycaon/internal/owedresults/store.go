@@ -25,6 +25,10 @@ const (
 	KindWorkerQuestion Kind = "worker_question"
 	KindScan           Kind = "scan"
 	KindProcess        Kind = "process"
+	// KindWatchFire is a fire of a query subscription, by its presentation id.
+	// Its row says that the session was not told; the fire itself says whether
+	// its rows were read.
+	KindWatchFire Kind = "watch_fire"
 )
 
 // ClosedBy is what showed a result.
@@ -56,6 +60,8 @@ type Row struct {
 	// for a job that runs no worker round.
 	WorkerID string
 	Round    int64
+	// Handle names the subscription of a watch fire.
+	Handle string
 	// OutcomeHandled reports that the host finished its own steps for the job.
 	OutcomeHandled bool
 }
@@ -76,6 +82,7 @@ func Open(ctx context.Context, conn db.DBTX, sessionID string) ([]Row, error) {
 			Occurrence: Occurrence{Kind: Kind(row.Kind), SourceID: row.SourceID, Attempt: row.Attempt},
 			OpenedAt:   openedAt, StartsTurn: row.StartsTurn != 0,
 			WorkerID: row.WorkerID, Round: row.RoundOrdinal,
+			Handle:         row.WatchHandle,
 			OutcomeHandled: row.OutcomeHandled != 0,
 		})
 	}
@@ -128,6 +135,27 @@ func OpenProcessTx(ctx context.Context, tx *sql.Tx, sessionID, handle string, at
 		return fmt.Errorf("owed command %s needs its attempt", handle)
 	}
 	return openTx(ctx, tx, sessionID, Occurrence{Kind: KindProcess, SourceID: handle, Attempt: attempt}, false, at)
+}
+
+// OpenWatchFireTx records that the session was not told of a fire, in the
+// transaction that offers it. Without wakes the next turn tells it.
+func OpenWatchFireTx(ctx context.Context, tx *sql.Tx, sessionID, presentationID string, wakes bool, at time.Time) error {
+	return openTx(ctx, tx, sessionID, Occurrence{Kind: KindWatchFire, SourceID: presentationID}, wakes, at)
+}
+
+// SetWatchFiresWakeTx applies a subscription's new delivery to the fires the
+// session was not told of.
+func SetWatchFiresWakeTx(ctx context.Context, tx *sql.Tx, watchID string, wakes bool) error {
+	arg := db.SetOwedWatchFiresWakeParams{WatchID: watchID}
+	if wakes {
+		arg.StartsTurn = 1
+	}
+	return db.New(tx).SetOwedWatchFiresWake(ctx, arg)
+}
+
+// WithdrawWatchFireTx drops the row of a fire that is taken back.
+func WithdrawWatchFireTx(ctx context.Context, tx *sql.Tx, presentationID string) error {
+	return db.New(tx).WithdrawOwedWatchFire(ctx, presentationID)
 }
 
 func openTx(ctx context.Context, tx *sql.Tx, sessionID string, occurrence Occurrence, startsTurn bool, at time.Time) error {

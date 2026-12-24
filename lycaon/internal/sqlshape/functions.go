@@ -78,6 +78,20 @@ var watchFunctions = map[string]FunctionSpec{
 	"json_group_array":  {Name: "json_group_array", Class: FuncDeterministic, Aggregate: true, OrderSensitive: true},
 	"json_group_object": {Name: "json_group_object", Class: FuncDeterministic, Aggregate: true, OrderSensitive: true},
 
+	// Window functions. Rows that are equal in the window's order get the same rank,
+	// and any order among them otherwise.
+	"rank":         {Name: "rank", Class: FuncDeterministic},
+	"dense_rank":   {Name: "dense_rank", Class: FuncDeterministic},
+	"percent_rank": {Name: "percent_rank", Class: FuncDeterministic},
+	"cume_dist":    {Name: "cume_dist", Class: FuncDeterministic},
+	"row_number":   {Name: "row_number", Class: FuncDeterministic, OrderSensitive: true},
+	"ntile":        {Name: "ntile", Class: FuncDeterministic, OrderSensitive: true},
+	"lag":          {Name: "lag", Class: FuncDeterministic, OrderSensitive: true},
+	"lead":         {Name: "lead", Class: FuncDeterministic, OrderSensitive: true},
+	"first_value":  {Name: "first_value", Class: FuncDeterministic, OrderSensitive: true},
+	"last_value":   {Name: "last_value", Class: FuncDeterministic, OrderSensitive: true},
+	"nth_value":    {Name: "nth_value", Class: FuncDeterministic, OrderSensitive: true},
+
 	// Nondeterministic functions
 	"random":            {Name: "random", Class: FuncNondeterministic},
 	"randomblob":        {Name: "randomblob", Class: FuncNondeterministic},

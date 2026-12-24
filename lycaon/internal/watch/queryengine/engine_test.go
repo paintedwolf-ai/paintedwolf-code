@@ -2,6 +2,7 @@ package queryengine
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -234,6 +235,56 @@ func TestChangeModeBaselineAdvancesEvenWithoutFiring(t *testing.T) {
 	}
 }
 
+// Without keys a fire holds the rows that were added, also when equal rows were
+// there before, and none for a removal.
+func TestAChangeWithoutKeysTellsTheRowsThatWereAdded(t *testing.T) {
+	row := func(name string) Row {
+		return Row{Values: []sqlshape.ParamValue{sqlshape.TextParam(name)}, Persistable: true}
+	}
+	rows, rev := []Row{row("A"), row("B")}, int64(1)
+	store := StoreKey{Store: "main", Table: "scan_findings"}
+	var fires []DeliveryEnvelope
+	eng := NewEngine(Config{
+		Clock:   &manualClock{now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)},
+		Catalog: baseCatalog(),
+		Evaluator: &mockEvaluator{
+			validateOK: true,
+			authFn: func(RouteContext, sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts {
+				return sqlshape.AuthorizerFacts{Compiled: true, Reads: []sqlshape.AuthorizerRead{{Schema: "main", Relation: "scan_findings", Column: "id"}}}
+			},
+			evalFn: func(RouteContext, *Subscription) (EvalSnapshot, error) {
+				return EvalSnapshot{Columns: []string{"id"}, Rows: rows, Complete: true, Position: PositionVector{Entries: map[StoreKey]int64{store: rev}}}, nil
+			},
+		},
+		KeyProvider: staticKeyProvider{key: []byte("root-key")},
+		OnDelivery:  func(env DeliveryEnvelope) error { fires = append(fires, env); return nil },
+	})
+	_, ref, err := eng.Register(t.Context(), RegisterInput{
+		WatchID: "w1", Handle: "watch#1", Repeat: true,
+		Route:   RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "o1", Role: "coordinator", VisibilityFingerprint: "v1"},
+		Request: sqlshape.AnalyzeRequest{SQL: "SELECT id FROM scan_findings", Mode: sqlshape.ModeChange, On: []sqlshape.Transition{sqlshape.TransitionAdded, sqlshape.TransitionRemoved}},
+	})
+	if err != nil || ref != nil {
+		t.Fatalf("register: %+v, %v", ref, err)
+	}
+	for _, step := range []struct {
+		rows  []Row
+		added []Row
+	}{
+		{rows: []Row{row("A"), row("B"), row("C")}, added: []Row{row("C")}},
+		{rows: []Row{row("A"), row("A"), row("C")}, added: []Row{row("A")}},
+		{rows: []Row{row("C")}},
+	} {
+		rows, fires = step.rows, nil
+		rev++
+		eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: store, Revision: rev})
+		eng.StepScheduler(t.Context())
+		if len(fires) != 1 || !reflect.DeepEqual(fires[0].Rows, step.added) {
+			t.Fatalf("after %+v the fires are %+v, want the rows %+v", step.rows, fires, step.added)
+		}
+	}
+}
+
 func TestVisibilityNarrowingDeliversBasisChangedNoFalseRemovals(t *testing.T) {
 	clk := &manualClock{now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}
 	var deliveries []DeliveryEnvelope
@@ -416,5 +467,27 @@ func TestBuiltinParsing(t *testing.T) {
 		if _, _, err := ParseWaitArgs([]string{"--change", "--on", on, "$db/records.db", "SELECT 1"}, true); (err == nil) != valid {
 			t.Errorf("--on %s: %v", on, err)
 		}
+	}
+
+	// A flag of another mode would have no effect.
+	for _, flags := range [][]string{{"--on", "added"}, {"--key", "id"}, {"--since", "start"}, {"--new", "--key", "id"}, {"--change", "--since", "open"}} {
+		if parsed, _, err := ParseWaitArgs(append(flags, "$db/records.db", "SELECT 1"), true); err == nil {
+			t.Errorf("%v gives %+v", flags, parsed)
+		}
+	}
+}
+
+func TestMissedInstantsLeaveOutTheDeliveredOne(t *testing.T) {
+	at := func(hour int) Row {
+		due := time.Date(2026, 12, 20, hour, 0, 0, 0, time.UTC)
+		return Row{DueInstant: &due}
+	}
+	rows := []Row{at(9), at(7), at(8), at(8), at(9)}
+	missed := missedInstants(rows, rows[4])
+	if missed == nil || missed.Count != 2 || missed.First.Hour() != 7 || missed.Last.Hour() != 8 {
+		t.Fatalf("missed %+v", missed)
+	}
+	if missed := missedInstants([]Row{at(9), at(9)}, at(9)); missed != nil {
+		t.Fatalf("one due instant gives %+v", missed)
 	}
 }

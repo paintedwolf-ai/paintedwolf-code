@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/watch"
 )
@@ -12,9 +13,9 @@ import (
 // fire no message has shown, and the fires that were never offered into a fresh
 // Engine. It returns the number of live ones.
 //
-// It fails closed when evaluator or catalog bindings are missing, when durable
-// state is malformed, and when an end cannot be stored. A revoked subscription
-// ends in the store with its owed notice and shows nothing else.
+// It fails closed when evaluator or catalog bindings are missing and when an end
+// cannot be stored. A subscription that is revoked or whose stored state does not
+// decode ends in the store with its owed notice and shows nothing else.
 func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 	if e.store == nil {
 		return 0, nil
@@ -69,6 +70,12 @@ func (e *Engine) restoreSubscription(ctx context.Context, sub *Subscription) err
 	if sub.State == StateTerminal {
 		e.mu.Unlock()
 		return nil
+	}
+	if sub.Unreadable != nil {
+		e.mu.Unlock()
+		slog.ErrorContext(ctx, "restore watched query", "watch_id", sub.WatchID, "error", sub.Unreadable)
+		_, err := e.endWithNotice(ctx, sub, TerminalUnreadable)
+		return err
 	}
 	if !sub.ExpiresAt.IsZero() {
 		e.deadlines.Upsert(watch.KindWatchExpiry, sub.WatchID, sub.ExpiresAt)
@@ -158,6 +165,7 @@ func (e *Engine) buildOwedTerminalNotice(sub *Subscription, reason TerminalReaso
 		Mode:                  mode,
 		Reason:                DeliveryTerminal,
 		TerminalReason:        reason,
+		ExceededLimit:         sub.exceededLimit,
 		PositionToken:         opaquePositionToken(sub.Position, sub.LastEvalID),
 		Complete:              sub.Complete,
 		VisibilityFingerprint: sub.Route.VisibilityFingerprint,

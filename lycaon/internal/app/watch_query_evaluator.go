@@ -338,7 +338,8 @@ func (e *appWatchQueryEvaluator) Evaluate(ctx context.Context, route queryengine
 		return queryengine.EvalSnapshot{}, &queryengine.EvalError{Code: queryengine.EvalErrSQLError, Message: "missing subscription analysis"}
 	}
 	clock := &questionrelations.Clock{Now: e.clock.Now(), Since: sub.AnchorTime}
-	reader, err := e.openReader(questionrelations.WithClock(ctx, clock), route, sub.Request)
+	ctx = questionrelations.WithClock(ctx, clock)
+	reader, err := e.openReader(ctx, route, sub.Request)
 	if err != nil {
 		return queryengine.EvalSnapshot{}, watchReadError(ctx, err)
 	}
@@ -348,7 +349,60 @@ func (e *appWatchQueryEvaluator) Evaluate(ctx context.Context, route queryengine
 		return queryengine.EvalSnapshot{}, watchReadError(ctx, err)
 	}
 	snap.VisibilityFingerprint = route.VisibilityFingerprint
+	if !snap.Complete && sub.Analysis.Mode == sqlshape.ModeSatisfied {
+		if err := e.readCompleteBranches(ctx, route, sub.Request, &snap); err != nil {
+			return queryengine.EvalSnapshot{}, watchReadError(ctx, err)
+		}
+	}
 	return snap, nil
+}
+
+// readCompleteBranches replaces the rows of an incomplete UNION with those of its
+// complete branches, when these have any. Each branch is read on a connection of
+// its own, because a connection says only whether all it has read is complete.
+func (e *appWatchQueryEvaluator) readCompleteBranches(ctx context.Context, route queryengine.RouteContext, req sqlshape.AnalyzeRequest, snap *queryengine.EvalSnapshot) error {
+	compound, ok := sqlshape.SplitCompound(req.SQL)
+	if !ok {
+		return nil
+	}
+	read := func(branches ...int) ([]queryengine.Row, bool, error) {
+		reader, err := e.openReader(ctx, route, req)
+		if err != nil {
+			return nil, false, err
+		}
+		defer func() { _ = reader.Close() }()
+		statement, params := compound.Only(snap.Columns, req.Params, branches...)
+		prepared, _, err := prepareWatch(reader, statement)
+		if err != nil {
+			return nil, false, err
+		}
+		columns, rows, err := reader.query(prepared, watchArgs(params)...)
+		if err != nil {
+			return nil, false, err
+		}
+		return watchRows(columns, rows, occurrenceSource{}, reader.Untrusted(), !reader.CopyState().HasNonPersistable()), !reader.IncompleteEvidence(), nil
+	}
+	var complete []int
+	for i := range compound.Branches() {
+		_, whole, err := read(i)
+		if err != nil {
+			return err
+		}
+		if whole {
+			complete = append(complete, i)
+		}
+	}
+	if len(complete) == 0 {
+		return nil
+	}
+	rows, whole, err := read(complete...)
+	if err != nil {
+		return err
+	}
+	if whole && len(rows) > 0 {
+		snap.Rows, snap.CompleteBranches = rows, true
+	}
+	return nil
 }
 
 func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchReader, clock *questionrelations.Clock, sub *queryengine.Subscription) (queryengine.EvalSnapshot, error) {
@@ -397,10 +451,7 @@ func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchRead
 			return snap, err
 		}
 	}
-	args := make([]any, len(req.Params))
-	for i, param := range req.Params {
-		args[i] = param.Any()
-	}
+	args := watchArgs(req.Params)
 	if occurrence.zone != nil {
 		// Before registration has read a watermark there is nothing to catch up on.
 		clock.Zone, clock.After, clock.Until = occurrence.zone.String(), clock.Now, clock.Now
@@ -450,6 +501,14 @@ func nextGenerated(reader *watchReader, clock *questionrelations.Clock, prepared
 		}
 	}
 	return nil
+}
+
+func watchArgs(params []sqlshape.ParamValue) []any {
+	args := make([]any, len(params))
+	for i, param := range params {
+		args[i] = param.Any()
+	}
+	return args
 }
 
 // occurrencePage limits an occurrence statement to its owed rows and the next

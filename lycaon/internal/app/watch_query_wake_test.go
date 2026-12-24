@@ -67,6 +67,7 @@ func TestCommittedScanWakesRootSubscriptions(t *testing.T) {
 		}
 		raw, err := app.ToolRegistry.Run(ctx, "command", args, tc)
 		testutil.FailErr(t, program, err)
+		t.Logf("%s: %s", program, raw)
 		var result struct {
 			Stdout string `json:"stdout"`
 		}
@@ -85,7 +86,7 @@ func TestCommittedScanWakesRootSubscriptions(t *testing.T) {
 	attached := strings.Replace(query, "scan_runs", "watched.scan_runs", 1)
 	handles := map[string]string{}
 	for name, program := range map[string]string{
-		"root":     `subscribe --deliver collect "$db/watched.db" "` + query + `"`,
+		"root":     `subscribe --deliver wake "$db/watched.db" "` + query + `"`,
 		"attached": `subscribe --deliver collect --attach watched="$db/watched.db" "$db/records.db" "` + attached + `"`,
 	} {
 		handles[name], _, _ = strings.Cut(run(program), "\n")
@@ -102,6 +103,7 @@ func TestCommittedScanWakesRootSubscriptions(t *testing.T) {
 		t.Fatal("scan completion lost its claim")
 	}
 
+	requireOneWakeTold(t, app, sess.ID, handles)
 	queried := run(`sqlite3 "$db/watched.db" "` + query + `"`)
 	for name, handle := range handles {
 		var delivery struct {
@@ -115,6 +117,44 @@ func TestCommittedScanWakesRootSubscriptions(t *testing.T) {
 		}
 		if got := strings.Join(delivery.Rows[0], "|"); got != queried || queried != "watched-scan|complete" {
 			t.Errorf("%s delivered %q, a query returns %q", name, got, queried)
+		}
+	}
+}
+
+// requireOneWakeTold waits until both subscriptions fired. Only the one that
+// wakes starts a turn, and the turn's opening tells of both once.
+func requireOneWakeTold(t *testing.T, app *ServeApp, sessionID string, handles map[string]string) {
+	t.Helper()
+	ctx, coordinator := t.Context(), app.Sessions.Manager.Coordinator
+	starts := map[string]bool{}
+	testutil.WaitFor(t, "both subscriptions fire", func() bool {
+		owed, err := coordinator.Owed.List(ctx, sessionID)
+		testutil.FailErr(t, "list owed results", err)
+		for _, result := range owed {
+			starts[result.Subject] = result.StartsTurn
+		}
+		return len(starts) == len(handles)
+	})
+	if !starts[handles["root"]] || starts[handles["attached"]] {
+		t.Fatalf("turns started = %v, handles %v", starts, handles)
+	}
+	told := func() (texts []string) {
+		messages, err := sessionstore.NewSQL(app.DB).Transcript.GetMessages(ctx, sessionID)
+		testutil.FailErr(t, "read transcript", err)
+		for _, message := range messages {
+			if message.HostSignalID == "watch.fired" {
+				texts = append(texts, message.Content)
+			}
+		}
+		return texts
+	}
+	for range 2 {
+		testutil.FailErr(t, "open a turn", coordinator.Guidance.DeliverPending(ctx, sessionID, nil))
+		texts := told()
+		for name, handle := range handles {
+			if n := len(slices.DeleteFunc(slices.Clone(texts), func(text string) bool { return !strings.Contains(text, handle) })); n != 1 {
+				t.Fatalf("%s was told %d times: %v", name, n, texts)
+			}
 		}
 	}
 }

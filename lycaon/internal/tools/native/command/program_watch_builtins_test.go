@@ -23,6 +23,8 @@ import (
 
 type stubWatchEval struct {
 	snap queryengine.EvalSnapshot
+	// answer replaces snap where the test's answers differ by statement or time.
+	answer func(sql string) queryengine.EvalSnapshot
 }
 
 func (s *stubWatchEval) Authorize(_ context.Context, _ queryengine.RouteContext, req sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error) {
@@ -49,7 +51,10 @@ func (stubWatchMark) Read(_ context.Context) (queryengine.PositionVector, querye
 	return queryengine.PositionVector{Entries: map[queryengine.StoreKey]int64{{Store: "main", Table: "scan_findings"}: 1}}, queryengine.OccurrenceWatermark{}, nil
 }
 
-func (s *stubWatchEval) Evaluate(_ context.Context, _ queryengine.RouteContext, _ *queryengine.Subscription) (queryengine.EvalSnapshot, error) {
+func (s *stubWatchEval) Evaluate(_ context.Context, _ queryengine.RouteContext, sub *queryengine.Subscription) (queryengine.EvalSnapshot, error) {
+	if s.answer != nil {
+		return s.answer(sub.Request.SQL), nil
+	}
 	return s.snap, nil
 }
 

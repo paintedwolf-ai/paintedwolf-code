@@ -1,6 +1,7 @@
 package sqlshape
 
 import (
+	"maps"
 	"slices"
 	"strings"
 )
@@ -336,18 +337,7 @@ func orderByCoversUniqueKey(orderBy []OrderItem, aliases map[string]string, spec
 			orderedCols[strings.ToLower(col.Column)] = true
 		}
 	}
-	for _, rel := range aliases {
-		spec, ok := specs[rel]
-		if !ok {
-			continue
-		}
-		for _, k := range spec.Keys {
-			if allColsInSet(k.Columns, orderedCols) {
-				return true
-			}
-		}
-	}
-	return false
+	return namesKeyOfEach(slices.Collect(maps.Values(aliases)), orderedCols, specs)
 }
 
 func checkBranchQuestionKinds(req AnalyzeRequest, br *SelectBranch, aliases map[string]string, specs map[string]RelationSpec, auth AuthorizerFacts, out *Analysis, rc *refusalCollector) {
@@ -558,60 +548,6 @@ func orderIsTotal(orderCols, projectedCols, keyCols []string) bool {
 		return false
 	}
 	return allColsInSet(projectedCols, orderSet)
-}
-
-func checkFullSQL(req AnalyzeRequest, tokens []Token, specs map[string]RelationSpec, readCols map[string]map[string]bool, out *Analysis, rc *refusalCollector) {
-	for rel, cols := range readCols {
-		spec, ok := specs[rel]
-		if !ok {
-			continue
-		}
-		for col := range cols {
-			if slices.Contains(spec.SnapshotScoped, col) {
-				rc.add(Refusal{Reason: RefusalSnapshotScopedID, Relation: rel, Column: col})
-			}
-		}
-		if spec.QuestionRelation {
-			rc.add(Refusal{Reason: RefusalKindRequired, Relation: rel})
-		}
-		if spec.RequiresTarget {
-			rc.add(Refusal{Reason: RefusalTargetUnbound, Relation: rel})
-		}
-	}
-	if req.Mode == ModeChange {
-		hasLimit, hasOrder := scanTopLevelLimitOrder(tokens)
-		out.HasLimit = hasLimit
-		if hasLimit && !hasOrder {
-			rc.add(Refusal{Reason: RefusalUnstableOrder})
-		}
-	}
-}
-
-func scanTopLevelLimitOrder(tokens []Token) (hasLimit, hasOrder bool) {
-	depth := 0
-	for i := 0; i < len(tokens); i++ {
-		tok := tokens[i]
-		if tok.Raw == "(" {
-			depth++
-			continue
-		}
-		if tok.Raw == ")" {
-			if depth > 0 {
-				depth--
-			}
-			continue
-		}
-		if depth != 0 || tok.Kind != TokIdent {
-			continue
-		}
-		if tok.Upper == "LIMIT" {
-			hasLimit = true
-		}
-		if tok.Upper == "ORDER" && i+1 < len(tokens) && tokens[i+1].Upper == "BY" {
-			hasOrder = true
-		}
-	}
-	return hasLimit, hasOrder
 }
 
 func branchTables(br *SelectBranch) []TableRef {

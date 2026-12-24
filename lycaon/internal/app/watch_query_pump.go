@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -19,6 +20,10 @@ const (
 	// deadline is measured again this often.
 	watchQueryLongestWait = time.Minute
 )
+
+// visibilityTopics report changes of what a session's reader may see: its own
+// record, the roots of its project and the grants in the settings.
+var visibilityTopics = []wire.EventTopic{wire.EventTopicSession, wire.EventTopicProject, wire.EventTopicSettings}
 
 var errWatchEventsClosed = errors.New("watch event subscription closed")
 
@@ -60,6 +65,7 @@ func (p *watchQueryPump) Run(ctx context.Context) error {
 		observed = ch
 		p.observe(observedStores())
 	}
+	p.engine.ReconsiderVisibility(ctx)
 	if err := p.drainAndStep(ctx); err != nil {
 		return err
 	}
@@ -80,6 +86,9 @@ func (p *watchQueryPump) Run(ctx context.Context) error {
 			}
 			p.forgetDeleted(event)
 			p.observe(observedStoresForEvent(event.Topic))
+			if slices.Contains(visibilityTopics, event.Topic) {
+				p.engine.ReconsiderVisibility(ctx)
+			}
 		case <-p.wake:
 			if err := p.drainAndStep(ctx); err != nil {
 				return err

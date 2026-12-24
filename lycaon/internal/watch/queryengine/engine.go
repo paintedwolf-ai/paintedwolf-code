@@ -114,6 +114,7 @@ type Subscription struct {
 	ConsecutiveSQLFailures int
 	Contended              bool
 	ContentionRetryIdx     int
+	exceededLimit          string // the budget that ends the subscription
 	RetryAt                time.Time
 
 	// Pending evaluation & causal ancestry (SD21 §12).
@@ -128,6 +129,8 @@ type Subscription struct {
 	PendingCausalIDs         map[string]bool
 	HasExternalAdvance       bool
 
+	// Unreadable says why the stored state did not decode.
+	Unreadable error
 	// Undelivered holds fires that could not be offered, oldest first.
 	Undelivered     []DeliveryEnvelope
 	EvaluationCount int64
@@ -255,6 +258,7 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 				Admitted: false,
 				Refusal: &sqlshape.Refusal{
 					Reason: sqlshape.RefusalBudget,
+					Limit:  ee.Limit,
 				},
 			}, nil
 		}
@@ -290,16 +294,7 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 		KeyStability:     analysis.KeyStability,
 	}
 	if analysis.Mode == sqlshape.ModeSatisfied {
-		holds := len(snap.Rows) > 0
-		if len(snap.Branches) > 0 {
-			holds = false
-			for _, br := range snap.Branches {
-				if br.Complete && len(br.Rows) > 0 {
-					holds = true
-					break
-				}
-			}
-		}
+		holds := snap.decides() && len(snap.Rows) > 0
 		res.HoldsNow = &holds
 		res.TransientCoalesce = true
 	} else if analysis.Mode == sqlshape.ModeChange {
@@ -340,6 +335,9 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 
 	return res, nil
 }
+
+// Now reads the clock that decides when subscriptions expire and come due.
+func (e *Engine) Now() time.Time { return e.clock.Now() }
 
 // Register admits, takes the atomic watermark + retention pin (plus observed
 // handshake), runs the initial reconciling evaluation, and commits armed or
@@ -383,7 +381,7 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 
 	deliveryMode := in.DeliveryMode
 	if deliveryMode == "" {
-		deliveryMode = "wake"
+		deliveryMode = DeliverWake
 	}
 	now := e.clock.Now()
 	sub := &Subscription{
@@ -1050,7 +1048,7 @@ func (e *Engine) setPaused(ctx context.Context, sub *Subscription, paused bool) 
 // SetDeliveryModeForRoute updates delivery_mode ("collect" or "wake") for a
 // live subscription owned by caller.
 func (e *Engine) SetDeliveryModeForRoute(ctx context.Context, caller RouteContext, handle, deliveryMode string) error {
-	if deliveryMode != "collect" && deliveryMode != "wake" {
+	if deliveryMode != DeliverCollect && deliveryMode != DeliverWake {
 		return fmt.Errorf("invalid delivery mode %q", deliveryMode)
 	}
 	if caller.SessionID == "" || caller.OwnerID == "" {

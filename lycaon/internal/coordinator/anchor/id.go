@@ -26,6 +26,7 @@ const (
 	OverlayPromoteComplete        ID = "overlay.promote.complete"
 	ScanFinished                  ID = "scan.finished"
 	ScanDelta                     ID = "scan.delta"
+	WatchFired                    ID = "watch.fired"
 	ProcessFinished               ID = "process.finished"
 	ProcessRefused                ID = "process.refused"
 	WorkerRoundNotice             ID = "worker.round.notice"
@@ -127,4 +128,10 @@ func (id ID) String() string { return string(id) }
 // that job without satisfying it.
 func AboutRunningWorker(id ID) bool {
 	return anchorcatalog.HasLoopWake(string(id), anchorcatalog.LoopWakeRunningWorker)
+}
+
+// ActsBesideWorkers reports a wake that does not wait for the session's
+// workers to settle.
+func ActsBesideWorkers(id ID) bool {
+	return AboutRunningWorker(id) || anchorcatalog.HasLoopWake(string(id), anchorcatalog.LoopWakeBesideWorkers)
 }

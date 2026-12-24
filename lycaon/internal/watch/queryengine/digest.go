@@ -176,6 +176,19 @@ func DiffMultiset(prev, curr RowMultiset) ChangeDescription {
 	}
 }
 
+// addedRows returns the rows that prev does not hold, or holds fewer times.
+func addedRows(watchKey []byte, prev RowMultiset, rows []Row) []Row {
+	seen := make(RowMultiset, len(prev))
+	var added []Row
+	for _, r := range rows {
+		h := RowHash(watchKey, r.Values)
+		if seen[h]++; seen[h] > prev[h] {
+			added = append(added, r)
+		}
+	}
+	return added
+}
+
 // KeyedEntry stores a keyed row's hash and, when KeyDisclosureRetained, its key values.
 type KeyedEntry struct {
 	RowHash   [32]byte

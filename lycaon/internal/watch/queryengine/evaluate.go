@@ -45,7 +45,7 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) ([]D
 			}
 			var ee *EvalError
 			if errors.As(err, &ee) && ee.Code == EvalErrBudget {
-				return nil, &sqlshape.Refusal{Reason: sqlshape.RefusalBudget}, nil
+				return nil, &sqlshape.Refusal{Reason: sqlshape.RefusalBudget, Limit: ee.Limit}, nil
 			}
 			return nil, &sqlshape.Refusal{Reason: sqlshape.RefusalInvalidSQL}, nil
 		}
@@ -87,7 +87,7 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) ([]D
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !snap.Complete && len(snap.Branches) == 0 {
+	if !snap.decides() {
 		sub.State = StateWaitingForCompleteness
 		sub.Position = snap.Position.Clone()
 		sub.Complete = false
@@ -111,13 +111,12 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) ([]D
 		return nil, nil, nil
 
 	case sqlshape.ModeSatisfied:
-		rows, holds := satisfiedRows(snap)
-		if !holds {
+		if len(snap.Rows) == 0 {
 			sub.Armed = true
 			return nil, nil, nil
 		}
 		sub.Armed = false
-		env := e.buildEnvelope(sub, snap, DeliverySatisfied, rows, nil, nil, nil)
+		env := e.buildEnvelope(sub, snap, DeliverySatisfied, snap.Rows, nil, nil, nil)
 		if !sub.Repeat {
 			sub.end(TerminalCompleted)
 		}
@@ -184,24 +183,29 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 	}
 	e.mu.Unlock()
 
-	// The live route is read for every evaluation, so a change of what the reader
-	// may see needs no signal of its own.
-	if e.liveRouteResolver != nil {
-		live, err := e.resolveLiveRoute(ctx, sub)
-		if errors.Is(err, ErrAuthorityRevoked) {
-			committed = e.handleAuthorityFailure(ctx, sub, err)
-			return
-		}
-		if err != nil {
-			e.postpone(sub)
-			return
-		}
-		if live.VisibilityFingerprint != sub.Route.VisibilityFingerprint && visReason == "" {
-			visReason = VisReadGrantChanged
-		}
-		if visReason != "" {
-			newRoute = &live
-		}
+	// The live route and the fires of another view are read for every evaluation,
+	// so a change of what the reader may see needs no signal of its own.
+	live, err := e.resolveLiveRoute(ctx, sub)
+	if errors.Is(err, ErrAuthorityRevoked) {
+		committed = e.handleAuthorityFailure(ctx, sub, err)
+		return
+	}
+	if err != nil {
+		e.postpone(sub)
+		return
+	}
+	if e.liveRouteResolver == nil && newRoute != nil {
+		live = *newRoute
+	}
+	stale, err := e.staleFires(ctx, sub.WatchID, live.VisibilityFingerprint)
+	if err != nil {
+		return
+	}
+	if visReason == "" && (len(stale) > 0 || live.VisibilityFingerprint != sub.Route.VisibilityFingerprint) {
+		visReason = VisReadGrantChanged
+	}
+	if visReason != "" {
+		newRoute = &live
 	}
 
 	// Marked before the count is read, so a fire that is read meanwhile finds the
@@ -277,6 +281,12 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 		cand.Analysis = analysis
 	}
 
+	// Taken back before the read, which then includes what is owed again.
+	takenBack, freed, err := e.takeBackFires(ctx, cand, stale)
+	if err != nil {
+		return
+	}
+
 	// Execute evaluation at one read basis against the candidate.
 	snap, err := e.evaluator.Evaluate(ctx, cand.Route, cand)
 	e.mu.Lock()
@@ -290,19 +300,15 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 	if err != nil {
 		var ee *EvalError
 		if errors.As(err, &ee) && ee.Code == EvalErrBudget {
+			e.mu.Lock()
+			sub.exceededLimit = ee.Limit
+			e.mu.Unlock()
 			if e.terminateWithNotice(ctx, sub, TerminalBudget) {
 				committed = true
 			}
 			return
 		}
 		if e.handleSQLError(ctx, sub) {
-			committed = true
-		}
-		return
-	}
-
-	if len(snap.Rows) > MaxEvaluationRows {
-		if e.terminateWithNotice(ctx, sub, TerminalBudget) {
 			committed = true
 		}
 		return
@@ -321,7 +327,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 		return
 	}
 
-	if isVisAdvance && !snap.Complete && len(snap.Branches) == 0 {
+	if isVisAdvance && !snap.decides() {
 		// What the reader sees now is not known yet. The next advance asks again.
 		committed = true
 		e.mu.Lock()
@@ -333,17 +339,6 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 		return
 	}
 
-	var takenBack []string
-	var freed int64
-	if isVisAdvance && e.store != nil {
-		stale, err := e.store.FiresUnderOtherVisibility(ctx, sub.WatchID, cand.Route.VisibilityFingerprint)
-		if err != nil {
-			return
-		}
-		if takenBack, freed, err = e.takeBackFires(ctx, cand, stale); err != nil {
-			return
-		}
-	}
 	unread -= freed
 	goesOn := held && unread < MaxUnreadBytes
 	if goesOn && (dueReached || snap.Position.AnyAdvanced(cand.Position)) {
@@ -431,7 +426,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 			}
 		}
 
-	case !snap.Complete && len(snap.Branches) == 0:
+	case !snap.decides():
 		cand.Position = snap.Position.Clone()
 		cand.Complete = false
 
@@ -516,8 +511,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 
 // applySatisfiedEval reports the condition when it starts to hold.
 func (e *Engine) applySatisfiedEval(sub *Subscription, snap EvalSnapshot, causalSet []string) *DeliveryEnvelope {
-	rows, holds := satisfiedRows(snap)
-	if !holds {
+	if len(snap.Rows) == 0 {
 		sub.Armed = sub.Armed || sub.Repeat
 		return nil
 	}
@@ -525,7 +519,7 @@ func (e *Engine) applySatisfiedEval(sub *Subscription, snap EvalSnapshot, causal
 		return nil
 	}
 	sub.Armed = false
-	env := e.buildEnvelope(sub, snap, DeliverySatisfied, rows, nil, nil, causalSet)
+	env := e.buildEnvelope(sub, snap, DeliverySatisfied, snap.Rows, nil, nil, causalSet)
 	if !sub.Repeat {
 		sub.end(TerminalCompleted)
 	} else if sub.Analysis.HasClockInput {
@@ -535,14 +529,22 @@ func (e *Engine) applySatisfiedEval(sub *Subscription, snap EvalSnapshot, causal
 	return &env
 }
 
-// takeBackFires undoes on cand what its unshown fires had settled under another
-// visibility. It returns the fires to delete and the bytes of their rows. A fire
-// that a wait holds is being shown and stays.
+// staleFires returns the unshown fires of a watch that were captured under
+// another visibility. One that a wait holds is being shown and stays.
+func (e *Engine) staleFires(ctx context.Context, watchID, fingerprint string) ([]DeliveryEnvelope, error) {
+	if e.store == nil {
+		return nil, nil
+	}
+	fires, err := e.store.FiresUnderOtherVisibility(ctx, watchID, fingerprint)
+	return slices.DeleteFunc(fires, func(env DeliveryEnvelope) bool {
+		return env.Reason == DeliveryTerminal || env.Reason == DeliveryBasisChanged || e.arbiter != nil && !e.arbiter.TakeBack(env.PresentationID)
+	}), err
+}
+
+// takeBackFires undoes on cand what these fires had settled. It returns the
+// fires to delete and the bytes of their rows.
 func (e *Engine) takeBackFires(ctx context.Context, cand *Subscription, fires []DeliveryEnvelope) (takenBack []string, freed int64, err error) {
 	for _, env := range fires {
-		if env.Reason == DeliveryTerminal || env.Reason == DeliveryBasisChanged || e.arbiter != nil && !e.arbiter.TakeBack(env.PresentationID) {
-			continue
-		}
 		switch env.Reason {
 		case DeliverySatisfied:
 			cand.Armed = true
@@ -589,9 +591,11 @@ func (e *Engine) applyChangeEval(sub *Subscription, snap EvalSnapshot, key []byt
 	} else {
 		curr := BuildRowMultiset(key, snap.Rows)
 		desc = DiffMultiset(sub.Multiset, curr)
+		if want[sqlshape.TransitionAdded] || want[sqlshape.TransitionBecameNonEmpty] {
+			deliveredRows = addedRows(key, sub.Multiset, snap.Rows)
+		}
 		sub.Multiset = curr
 		sub.ResultDigest = ResultDigest(snap.Columns, curr)
-		deliveredRows = snap.Rows
 	}
 
 	fired := (want[sqlshape.TransitionAdded] && desc.Added > 0) ||
@@ -718,32 +722,7 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, unrea
 	toDeliver := newRows
 	if e.isCoalesceNewest(sub) && len(toDeliver) > 1 {
 		newest := toDeliver[len(toDeliver)-1]
-		distinct := map[int64]time.Time{}
-		for _, r := range toDeliver {
-			if r.DueInstant != nil {
-				distinct[r.DueInstant.UnixNano()] = *r.DueInstant
-			}
-		}
-		if len(distinct) > 1 {
-			var times []time.Time
-			for _, t := range distinct {
-				times = append(times, t)
-			}
-			slices.SortFunc(times, func(a, b time.Time) int {
-				if a.Before(b) {
-					return -1
-				}
-				if a.After(b) {
-					return 1
-				}
-				return 0
-			})
-			missed = &MissedInstants{
-				Count: len(times) - 1,
-				First: times[0],
-				Last:  times[len(times)-1],
-			}
-		}
+		missed = missedInstants(toDeliver, newest)
 		toDeliver = []Row{newest}
 	}
 
@@ -897,20 +876,20 @@ func (e *Engine) updateDueTime(sub *Subscription, snap EvalSnapshot) {
 	}
 }
 
-func satisfiedRows(snap EvalSnapshot) ([]Row, bool) {
-	if len(snap.Branches) > 0 {
-		var combined []Row
-		for _, br := range snap.Branches {
-			if br.Complete && len(br.Rows) > 0 {
-				combined = append(combined, br.Rows...)
-			}
+// missedInstants counts the due instants of rows other than the delivered one's.
+func missedInstants(rows []Row, delivered Row) *MissedInstants {
+	var times []time.Time
+	for _, r := range rows {
+		if r.DueInstant != nil && (delivered.DueInstant == nil || !r.DueInstant.Equal(*delivered.DueInstant)) {
+			times = append(times, *r.DueInstant)
 		}
-		return combined, len(combined) > 0
 	}
-	if !snap.Complete {
-		return nil, false
+	slices.SortFunc(times, time.Time.Compare)
+	times = slices.CompactFunc(times, time.Time.Equal)
+	if len(times) == 0 {
+		return nil
 	}
-	return snap.Rows, len(snap.Rows) > 0
+	return &MissedInstants{Count: len(times), First: times[0], Last: times[len(times)-1]}
 }
 
 func hasUnexaminedOccRows(rows []Row, examinedThrough int64) bool {

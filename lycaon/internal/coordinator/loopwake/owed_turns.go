@@ -13,7 +13,8 @@ import (
 // now.
 type OwedResult struct {
 	Wake anchor.ID
-	// Subject is the scan or worker job that finished.
+	// Subject is the scan or worker job that finished, or the subscription that
+	// fired.
 	Subject string
 	Env     anchor.Envelope
 	// EndsWait lets the result end a wait on its kind of work.
@@ -23,10 +24,12 @@ type OwedResult struct {
 }
 
 func (r OwedResult) jobID() string {
-	if r.Wake == anchor.ScanFinished {
+	switch r.Wake {
+	case anchor.WorkerTaskFinished, anchor.LegFinished:
+		return r.Subject
+	default:
 		return ""
 	}
-	return r.Subject
 }
 
 // OwedResults lists what a session is owed.

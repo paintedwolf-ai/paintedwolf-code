@@ -251,7 +251,7 @@ ON CONFLICT(presentation_id) DO UPDATE SET envelope_json = excluded.envelope_jso
 
 // Proves Decision 273: Cancel persists terminal state so a fresh engine cannot
 // reactivate a canceled watch, failed delivery ack leaves presentation uncommitted,
-// and RestoreFromStore fails closed on missing bindings, revoked authority, or malformed JSON.
+// and RestoreFromStore fails closed on missing bindings or revoked authority.
 func TestCancelPersistenceFailClosedRestoreAndDeliveryAck(t *testing.T) {
 	database := openQueryEngineTestDB(t)
 	store := NewSQLStore(database)

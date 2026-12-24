@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/watch"
 )
 
@@ -190,6 +191,9 @@ func (s *SQLStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscription
 			} else if gone == 0 {
 				return ErrFireShown
 			}
+			if err := owedresults.WithdrawWatchFireTx(ctx, tx, id); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -337,18 +341,23 @@ func (s *SQLStore) SetPaused(ctx context.Context, watchID string, paused bool) e
 	if s == nil || s.db == nil {
 		return nil
 	}
-	return s.updateLive(ctx, `paused = ?1`, boolToInt(paused), watchID)
+	return updateLive(ctx, s.db, `paused = ?1`, boolToInt(paused), watchID)
 }
 
 func (s *SQLStore) SetDeliveryMode(ctx context.Context, watchID, deliveryMode string) error {
 	if s == nil || s.db == nil {
 		return nil
 	}
-	return s.updateLive(ctx, `delivery_mode = ?1`, deliveryMode, watchID)
+	return db.InTx(ctx, s.db, db.New(s.db), nil, func(_ *db.Queries, tx *sql.Tx) error {
+		if err := updateLive(ctx, tx, `delivery_mode = ?1`, deliveryMode, watchID); err != nil {
+			return err
+		}
+		return owedresults.SetWatchFiresWakeTx(ctx, tx, watchID, deliveryMode == DeliverWake)
+	})
 }
 
-func (s *SQLStore) updateLive(ctx context.Context, set string, value any, watchID string) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE watch_query_subscriptions SET `+set+`, updated_at = ?2
+func updateLive(ctx context.Context, conn db.DBTX, set string, value any, watchID string) error {
+	res, err := conn.ExecContext(ctx, `UPDATE watch_query_subscriptions SET `+set+`, updated_at = ?2
 WHERE watch_id = ?3 AND state != 'terminal'`, value, time.Now().UTC().Format(time.RFC3339Nano), watchID)
 	if err != nil {
 		return err
@@ -358,7 +367,7 @@ WHERE watch_id = ?3 AND state != 'terminal'`, value, time.Now().UTC().Format(tim
 		return err
 	}
 	if affected == 0 {
-		return notLiveError(ctx, s.db, watchID)
+		return notLiveError(ctx, conn, watchID)
 	}
 	return nil
 }
@@ -496,7 +505,7 @@ func insertSubscriptionTx(ctx context.Context, tx *sql.Tx, sub *Subscription) er
 	}
 	deliveryMode := sub.DeliveryMode
 	if deliveryMode == "" {
-		deliveryMode = "wake"
+		deliveryMode = DeliverWake
 	}
 	_, err = tx.ExecContext(ctx, `
 INSERT INTO watch_query_subscriptions (
