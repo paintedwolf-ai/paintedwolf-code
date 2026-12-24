@@ -155,3 +155,27 @@ func checkFolderProbe(t *testing.T, confined, held bool, forbidden, done, failed
 		}
 	}
 }
+
+func TestCommandDoesNotStartInAFolderItsSandboxHides(t *testing.T) {
+	admissiontest.Enable(t)
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve the test folder", err)
+	project, hidden := filepath.Join(base, "project"), filepath.Join(base, "hidden")
+	for _, dir := range []string{project, hidden} {
+		testutil.FailErr(t, "create a folder", os.Mkdir(dir, 0o700))
+	}
+	testutil.FailErr(t, "write the hidden file", os.WriteFile(filepath.Join(hidden, "key"), []byte("hidden"), 0o600))
+	run := func(c *confine.Confinement) (string, error) {
+		plan := AgentLaunch(LaunchAgentCommand, "hidden working folder", c).WithPathAuthority(confine.NativeLaunchPaths(hidden))
+		out, _, err := Run(t.Context(), "/bin/sh", []string{"-c", "echo started; stat -c %n key; cat key"}, ExecOpts{Launch: plan, Dir: hidden, Timeout: time.Minute})
+		return string(out), err
+	}
+	c := confine.Confinement{Roots: []string{project}, Network: confine.NetworkDeny}
+	if out, err := run(&c); err != nil || out != "started\nkey\nhidden" && out != "started\nkey\nhidden\n" {
+		t.Fatalf("the folder is not readable before it is hidden: %v: %q", err, out)
+	}
+	c.ReadDenyPaths = []string{hidden}
+	if out, err := run(&c); err == nil || out != "" {
+		t.Fatalf("the command started in the hidden folder: %v: %q", err, out)
+	}
+}
