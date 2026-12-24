@@ -2,6 +2,7 @@ package survey
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -122,11 +123,11 @@ func TestSurveyDoesNotTakeTheListBehindAFailedBuildForCurrent(t *testing.T) {
 	testutil.FailErr(t, "take the disk away", os.Rename(root.Path, away))
 
 	roots := []sourcecatalog.Root{{ID: root.ID, Path: root.Path}}
-	if snapshot, err := catalog.Snapshot(t.Context(), root.Path, roots); err == nil {
-		t.Errorf("Snapshot = revision %d without an error, want the failure of the build", snapshot.Revision)
+	if snapshot, err := catalog.Snapshot(t.Context(), root.Path, roots); !errors.Is(err, sourcecatalog.ErrRefreshUnresolved) {
+		t.Errorf("Snapshot = revision %d with error %v, want an unresolved refresh", snapshot.Revision, err)
 	}
-	if snapshot, err := catalog.Observe(t.Context(), root.Path, roots); err == nil {
-		t.Errorf("Observe = revision %d without an error, want the failure of the build", snapshot.Revision)
+	if snapshot, err := catalog.Observe(t.Context(), root.Path, roots); !errors.Is(err, sourcecatalog.ErrRefreshUnresolved) {
+		t.Errorf("Observe = revision %d with error %v, want an unresolved refresh", snapshot.Revision, err)
 	}
 
 	observed := diskBackAfterObserve{Catalog: catalog, restore: func() {

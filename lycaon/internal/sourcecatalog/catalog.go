@@ -26,8 +26,8 @@ const (
 // detachedRefreshMaxWait bounds speculative refresh admission.
 const detachedRefreshMaxWait = 30 * time.Second
 
-// ErrRefreshUnresolved reports that bounded catalog refresh attempts ended
-// without settling a current generation.
+// ErrRefreshUnresolved reports a refresh that ended without settling a current
+// generation. The last complete generation, if any, comes with it.
 var ErrRefreshUnresolved = errors.New("source catalog refresh unresolved")
 
 // buildAttempt is one build. err holds its failure once done is closed.

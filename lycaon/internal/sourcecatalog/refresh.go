@@ -57,14 +57,18 @@ func (c *Catalog) snapshotRoot(ctx context.Context, projectID string, root Root,
 			}
 			select {
 			case <-ctx.Done():
-				return c.snapshotAfterCancel(key, root, ctx.Err())
+				return c.held(key, root), fmt.Errorf("catalog root %s: %w", root.ID, ctx.Err())
 			case <-claim.attempt.done:
 			}
 			if err := claim.attempt.err; unresolvedBuild(err) {
 				lastUnresolved = err
 				continue
 			} else if err != nil {
-				return c.held(key, root), fmt.Errorf("catalog root %s: %w", root.ID, err)
+				held := c.held(key, root)
+				if held.State == StateReady {
+					err = fmt.Errorf("%w: %w", ErrRefreshUnresolved, err)
+				}
+				return held, fmt.Errorf("catalog root %s: %w", root.ID, err)
 			}
 		}
 		if published := c.published(key); published.State == StateReady {
@@ -100,14 +104,6 @@ func (c *Catalog) runRootBuild(ctx context.Context, projectID string, root Root,
 			"entries", len(snapshot.Entries), "moving", snapshot.Moving)
 	}
 	c.publish(key, snapshot, buildErr)
-}
-
-func (c *Catalog) snapshotAfterCancel(key string, root Root, err error) (Snapshot, error) {
-	held := c.held(key, root)
-	if held.State == StateReady {
-		return held, nil
-	}
-	return held, fmt.Errorf("catalog root %s: %w", root.ID, err)
 }
 
 // Current returns the last complete generation immediately and starts refresh

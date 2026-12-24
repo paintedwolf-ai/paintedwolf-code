@@ -360,6 +360,11 @@ func TestObserveWithinServesTheCompleteGenerationWhileItIsStale(t *testing.T) {
 	case <-t.Context().Done():
 		t.Fatal("the replacing build did not start")
 	}
+	left, leave := context.WithCancel(t.Context())
+	leave()
+	if held, err := catalog.Snapshot(left, "project", roots); held.State != StateReady || !errors.Is(err, context.Canceled) {
+		t.Fatalf("read that left the rebuild = {state:%s err:%v}, want the older generation with its reason", held.State, err)
+	}
 
 	close(releaseRebuild)
 	current, fresh, err := catalog.ObserveWithin(t.Context(), "project", roots, 5*time.Second)
