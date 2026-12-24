@@ -5,7 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -72,10 +71,10 @@ func TestExecuteAssignmentHistoryFailureStopsPrompt(t *testing.T) {
 // report is the result: the model gets no further turn. Another job's report,
 // or one that was refused, delivers nothing for this job.
 func TestExecuteSettlesAReclaimedJobFromItsAcceptedReport(t *testing.T) {
-	statuses := map[string]string{
-		workercompletion.LegStatusComplete: string(api.WorkerSummaryStatusComplete),
-		workercompletion.LegStatusPartial:  string(api.WorkerSummaryStatusPartial),
-		workercompletion.LegStatusBlocked:  string(api.WorkerSummaryStatusPartial),
+	statuses := map[api.CompletionLegStatus]api.WorkerSummaryStatus{
+		api.CompletionLegStatusComplete: api.WorkerSummaryStatusComplete,
+		api.CompletionLegStatusPartial:  api.WorkerSummaryStatusPartial,
+		api.CompletionLegStatusBlocked:  api.WorkerSummaryStatusPartial,
 	}
 	for leg, want := range statuses {
 		for _, reporter := range []string{"job-1", "earlier-job"} {
@@ -99,7 +98,7 @@ func TestExecuteSettlesAReclaimedJobFromItsAcceptedReport(t *testing.T) {
 				if got := len(runner.promptCalls) == 0; got != delivered {
 					t.Fatalf("%s report of %s, outcome %s: prompts=%+v", leg, reporter, outcome, runner.promptCalls)
 				}
-				if delivered && (result.Status != want || result.CompletionReport == nil || result.CompletionReport.Brief != "delivered before the restart") {
+				if delivered && (result.Status != string(want) || result.CompletionReport == nil || result.CompletionReport.Brief != "delivered before the restart") {
 					t.Fatalf("%s report settled as %+v", leg, result)
 				}
 			}
