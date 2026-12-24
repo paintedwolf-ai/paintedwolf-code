@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -24,17 +25,13 @@ func TestReusedSessionPromptFollowsRecordRules(t *testing.T) {
 	dir := t.TempDir()
 	contractcheck.FailErr(t, "write fixture file", os.WriteFile(filepath.Join(dir, "README.md"), []byte("fixture\n"), 0o600))
 	gittest.InitCommit(t, dir, "fixture")
-	contractcheck.FailErr(t, "create overlay", os.MkdirAll(filepath.Join(dir, ".paintedwolf"), 0o700))
-
+	approvals := h.Server.Admin.Settings.Service.Approvals
 	deny := func(kinds ...recordrelations.Kind) {
-		rules := "rules: []\n"
-		if len(kinds) > 0 {
-			rules = "rules:\n"
-		}
+		var config settings.ApprovalConfig
 		for _, kind := range kinds {
-			rules += "  - category: records\n    pattern: " + string(kind) + "\n    effect: deny\n"
+			config.Rules = append(config.Rules, settings.ApprovalRule{Category: settings.ApprovalCategoryRecords, Pattern: string(kind), Effect: settings.ApprovalEffectDeny})
 		}
-		contractcheck.FailErr(t, "write repository rules", os.WriteFile(filepath.Join(dir, ".paintedwolf", "approvals.yaml"), []byte(rules), 0o600))
+		contractcheck.FailErr(t, "write the device's rules", approvals.PutGlobal(config))
 	}
 	first, err := h.CreateHarnessSession(t, api.CreateSessionRequest{ProviderID: "mock", Model: "mock"}, dir)
 	contractcheck.FailErr(t, "create session", err)
