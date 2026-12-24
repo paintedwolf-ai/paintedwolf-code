@@ -142,6 +142,7 @@ func NewRuntime(opts RuntimeOptions) (*Runtime, error) {
 	r.Credentials.Catalog = r.Catalog
 	r.Credentials.Connections = r.Connections
 	r.Credentials.Tools = r.Tools
+	r.Connections.Catalog = r.Catalog
 	r.Connections.Credentials = r.Credentials
 	r.Connections.Tools = r.Tools
 	r.Tools.Calls = r.Calls
