@@ -46,8 +46,9 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 	if filekind.Detect(ctx, filekind.DetectReq{Filename: relPath, HeadSample: head}).Grammar == nil {
 		return declindex.DeclarationExtraction{Err: ctx.Err()}
 	}
-	// The outline and the facts share one parse.
-	ctx = e.parser.Scope(ctx)
+	// The outline and the facts share one parse. What is stored outlives the
+	// question that asked, so the parse is not part of the question's scope.
+	ctx = e.parser.FreshScope(ctx)
 	out := e.declarations(ctx, relPath, content)
 	if out.Err == nil || out.SyntaxError || len(content) > graph.MaxFileBytes {
 		out.Facts = e.parser.Facts(ctx, relPath, content)

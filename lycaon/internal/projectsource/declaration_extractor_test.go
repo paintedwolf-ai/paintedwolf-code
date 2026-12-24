@@ -2,9 +2,11 @@ package projectsource
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
+	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -275,5 +278,20 @@ func TestExtractorStoresNoGuessesWhereAGrammarAnswers(t *testing.T) {
 		[]byte("print(\"\"\"\ndef quoted():\n    pass\n\"\"\")\n"))
 	if !got.Supported || got.Err != nil || len(got.Declarations) != 0 {
 		t.Fatalf("extraction = %+v, want no declarations", got)
+	}
+}
+
+// What the index stores of a file says nothing about the question that had it
+// read: neither that the question ended, nor that its scope was full.
+func TestExtractedFactsAreIndependentOfTheAsker(t *testing.T) {
+	src := []byte("package a\n\nfunc A() { B() }\n\nfunc B() {}\n")
+	question, end := context.WithCancel(t.Context())
+	asked := sourceparse.New().FreshScope(question)
+	end()
+	want := DefaultDeclarationExtractor().ExtractDeclarations(t.Context(), "a.go", src)
+	got := DefaultDeclarationExtractor().ExtractDeclarations(context.WithoutCancel(asked), "a.go", src)
+	testutil.FailErr(t, "extract", errors.Join(want.Err, got.Err))
+	if want.Facts == nil || len(want.Facts.Sites) != 1 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("after the question ended: %+v, want %+v", got, want)
 	}
 }
