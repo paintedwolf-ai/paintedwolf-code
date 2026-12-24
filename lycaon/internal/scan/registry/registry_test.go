@@ -18,7 +18,8 @@ func TestRunBestSelectsScalibrForSCA(t *testing.T) {
 	root := configlayout.FindModuleRoot()
 	reg, err := registry.New(t.Context(), registry.Options{ModuleRoot: root})
 	testutil.FailErr(t, "registry.New failed", err)
-	candidates := reg.List(api.ScanCategorySCA)
+	candidates, err := reg.List(api.ScanCategorySCA)
+	testutil.FailErr(t, "list scanners", err)
 	if len(candidates) == 0 {
 		t.Fatal("expected sca scanner")
 	}
@@ -41,7 +42,8 @@ func TestRunBestSelectsOpenGrepForSAST(t *testing.T) {
 	root := configlayout.FindModuleRoot()
 	reg, err := registry.New(t.Context(), registry.Options{ModuleRoot: root})
 	testutil.FailErr(t, "registry.New failed", err)
-	candidates := reg.List(api.ScanCategorySAST)
+	candidates, err := reg.List(api.ScanCategorySAST)
+	testutil.FailErr(t, "list scanners", err)
 	found := false
 	for _, c := range candidates {
 		if c.ID == "lycaon-sast" {
@@ -78,7 +80,8 @@ func TestReloadMakesDeviceSlotReplacementImmediatelyRunnable(t *testing.T) {
 	testutil.FailErr(t, "SaveDeviceScannerEntry", err)
 	testutil.FailErr(t, "Reload", reg.Reload())
 
-	candidates := reg.List(api.ScanCategorySCA)
+	candidates, err := reg.List(api.ScanCategorySCA)
+	testutil.FailErr(t, "list scanners", err)
 	if len(candidates) != 1 || candidates[0].ID != "custom-sca" {
 		t.Fatalf("SCA selection = %+v, want custom-sca", candidates)
 	}
@@ -110,11 +113,13 @@ func TestListForProjectAppliesSlotOverrideWithoutChangingDeviceSelection(t *test
 	})
 	testutil.FailErr(t, "registry.New", err)
 
-	device := reg.List(api.ScanCategorySCA)
+	device, err := reg.List(api.ScanCategorySCA)
+	testutil.FailErr(t, "list scanners", err)
 	if len(device) != 1 || device[0].ID != "lycaon-sca" {
 		t.Fatalf("device SCA selection = %+v, want lycaon-sca", device)
 	}
-	projectSelection := reg.ListForProject(t.Context(), projectDir, api.ScanCategorySCA)
+	projectSelection, err := reg.ListForProject(t.Context(), projectDir, api.ScanCategorySCA)
+	testutil.FailErr(t, "ListForProject", err)
 	if len(projectSelection) != 1 || projectSelection[0].ID != "custom-sca" {
 		t.Fatalf("project SCA selection = %+v, want custom-sca", projectSelection)
 	}

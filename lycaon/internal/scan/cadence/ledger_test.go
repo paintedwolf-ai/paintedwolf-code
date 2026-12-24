@@ -6,6 +6,7 @@ import (
 	"time"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/scan/scantest"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -21,7 +22,7 @@ func ledgerRoot(t *testing.T) string {
 func ledgerFixture(t *testing.T, root, scanner, execution string) *scanbase.SQLStore {
 	t.Helper()
 	store := authorityTestStore(t)
-	testutil.FailErr(t, "upsert series", store.Series.UpsertSeries(t.Context(), scanbase.SeriesRow{
+	testutil.FailErr(t, "upsert series", scantest.SetSeries(t.Context(), store.Series, scanbase.SeriesRow{
 		CanonicalPath:                   root,
 		ScannerID:                       scanner,
 		Categories:                      []api.ScanCategory{api.ScanCategorySAST},
@@ -254,7 +255,7 @@ func TestLedgerScopesToSelectedScanners(t *testing.T) {
 		t.Fatalf("a deselected scanner still reported %d rows", page.TotalMatch)
 	}
 
-	testutil.FailErr(t, "reselect scanner", store.Series.UpsertSeries(t.Context(), scanbase.SeriesRow{
+	testutil.FailErr(t, "reselect scanner", scantest.SetSeries(t.Context(), store.Series, scanbase.SeriesRow{
 		CanonicalPath: root, ScannerID: "sast",
 		Categories:                      []api.ScanCategory{api.ScanCategorySAST},
 		LastCoveredExecutionFingerprint: "execution-1",

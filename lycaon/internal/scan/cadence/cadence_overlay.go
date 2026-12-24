@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	scanbase "github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -39,7 +38,11 @@ func (p seriesPlanner) dropDesiredPaths(ctx context.Context, canonical, scannerI
 	}
 	p.c.mu.Lock()
 	defer p.c.mu.Unlock()
-	_, err := p.c.series.ChangeSeries(ctx, canonical, scannerID, func(row *scanbase.SeriesRow) bool {
+	row, err := p.c.series.GetSeries(ctx, canonical, scannerID)
+	if err != nil || row == nil {
+		return err
+	}
+	return p.storeLocked(ctx, func(row *scanbase.SeriesRow) bool {
 		if row.DesiredPassID != "" {
 			return false
 		}
@@ -50,10 +53,8 @@ func (p seriesPlanner) dropDesiredPaths(ctx context.Context, canonical, scannerI
 			row.MaxDueAt = time.Time{}
 			row.DesiredTrigger = ""
 		}
-		row.UpdatedAt = nowUTC(p.c)
 		return true
-	})
-	return err
+	}, row)
 }
 
 func formatDispatchFailures(failures []dispatchFailure) error {

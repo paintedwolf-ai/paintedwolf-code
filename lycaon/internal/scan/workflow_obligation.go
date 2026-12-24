@@ -97,7 +97,10 @@ func (o *WorkflowObligation) OnPhaseEnter(ctx context.Context, run *api.Workflow
 		bind.WorkflowRunID = run.ID
 		bind.SessionID = strings.TrimSpace(run.SessionID)
 	}
-	scanners := ListSelectedScanners(ctx, o.Triggers.Registry, projectDir, parsed.Categories...)
+	scanners, err := ListSelectedScanners(ctx, o.Triggers.Registry, projectDir, parsed.Categories...)
+	if err != nil {
+		return err
+	}
 	if len(scanners) == 0 {
 		return fmt.Errorf("%w %v", scancatalog.ErrNoScannerForCategories, parsed.Categories)
 	}

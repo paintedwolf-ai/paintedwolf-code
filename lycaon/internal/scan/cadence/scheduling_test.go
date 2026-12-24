@@ -7,6 +7,7 @@ import (
 	"time"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scanfixtures "github.com/lycaon/lycaon/internal/scan/scantest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/scantest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -49,7 +50,7 @@ func TestCadenceDeadlinesIgnoreWorkBlockedByActiveScan(t *testing.T) {
 		ID: "active", CanonicalPath: root, ScannerID: "mock", Status: api.CodeScanStatusRunning,
 		Categories: []api.ScanCategory{api.ScanCategorySecurity}, SourceSnapshotID: "snapshot",
 	}, nil, ""))
-	testutil.FailErr(t, "record pending successor", store.Series.UpsertSeries(t.Context(), scanbase.SeriesRow{
+	testutil.FailErr(t, "record pending successor", scanfixtures.SetSeries(t.Context(), store.Series, scanbase.SeriesRow{
 		CanonicalPath: root, ScannerID: "mock", DueAt: time.Now().Add(-time.Second),
 		DesiredTrigger: api.ScanTriggerWriteBurst, DesiredPaths: []string{"main.go"},
 	}))
@@ -60,7 +61,7 @@ func TestCadenceDeadlinesIgnoreWorkBlockedByActiveScan(t *testing.T) {
 	testutil.FailErr(t, "read series", err)
 	row.DispatchToken = "abandoned"
 	row.ClaimHeartbeatAt = time.Now().Add(-scanbase.DispatchClaimTTL + 2*time.Second)
-	testutil.FailErr(t, "record dispatch lease", store.Series.UpsertSeries(t.Context(), *row))
+	testutil.FailErr(t, "record dispatch lease", scanfixtures.SetSeries(t.Context(), store.Series, *row))
 	if delay := (rootDispatcher{c: cadence}).nextWake(t.Context(), time.Minute); delay <= 0 || delay > 2*time.Second {
 		t.Fatalf("dispatch recovery deadline = %s", delay)
 	}

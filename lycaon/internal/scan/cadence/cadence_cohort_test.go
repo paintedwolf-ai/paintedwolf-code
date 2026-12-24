@@ -8,6 +8,7 @@ import (
 	"time"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/scan/scantest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -48,7 +49,7 @@ func TestCadenceAssessmentMembersKeepTheirOwnDeltaAndTrigger(t *testing.T) {
 				if tc.differentTrigger && scanner == "lycaon-secrets" {
 					row.DesiredTrigger = api.ScanTriggerAuthorityRefresh
 				}
-				testutil.FailErr(t, "retain scanner state", store.Series.UpsertSeries(ctx, *row))
+				testutil.FailErr(t, "retain scanner state", scantest.SetSeries(ctx, store.Series, *row))
 			}
 			clock.Advance(5 * time.Second)
 			records, failures := (rootDispatcher{c: cadence}).dispatchRoot(ctx, canonical)

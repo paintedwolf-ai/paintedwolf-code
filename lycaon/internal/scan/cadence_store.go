@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"time"
 
@@ -198,46 +199,62 @@ func (s *SeriesStore) DeleteSeries(ctx context.Context, canonicalPath, scannerID
 	return finishDeleteSeries(s, canonicalPath, scannerID, err)
 }
 
-// ChangeSeries changes the stored series in one transaction and returns it as
-// stored, or nil when there is none. change reports whether it changed the row
-// and must not use the database.
-func (s *SeriesStore) ChangeSeries(ctx context.Context, canonicalPath, scannerID string, change func(*SeriesRow) bool) (*SeriesRow, error) {
-	tx, err := s.tx.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
+// ChangeSeries changes rows in one transaction, all or none, and leaves in each
+// what is stored. change gets the stored row, must not use the database, and
+// reports whether it changed the row. A row without UpdatedAt was never stored
+// and is created; one that was deleted since the caller read it stays deleted.
+func (s *SeriesStore) ChangeSeries(ctx context.Context, change func(*SeriesRow) bool, rows ...*SeriesRow) error {
+	if len(rows) == 0 {
+		return nil
 	}
-	defer func() { _ = tx.Rollback() }()
-	queries := s.tx.queries.WithTx(tx)
-	stored, err := queries.GetScanSeries(ctx, db.GetScanSeriesParams{
-		CanonicalPath: canonicalPath, ScannerID: scannerID,
+	current := make(map[*SeriesRow]SeriesRow, len(rows))
+	changed := make([]SeriesRow, 0, len(rows))
+	return db.InTx(ctx, s.tx.db, s.tx.queries, func() {
+		for row, stored := range current {
+			*row = stored
+		}
+		for _, row := range changed {
+			storeSeriesRuntimeState(s, row)
+		}
+		if len(changed) > 0 {
+			s.Changed.Notify()
+		}
+	}, func(q *db.Queries, _ *sql.Tx) error {
+		for _, row := range rows {
+			next := *row
+			stored, err := q.GetScanSeries(ctx, db.GetScanSeriesParams{
+				CanonicalPath: row.CanonicalPath, ScannerID: row.ScannerID,
+			})
+			switch {
+			case err == nil:
+				next = seriesFromDB(s, stored)
+			case !db.IsNoRows(err):
+				return err
+			case !row.UpdatedAt.IsZero():
+				continue
+			}
+			if change(&next) {
+				params, err := seriesParams(next)
+				if err != nil {
+					return err
+				}
+				if err := q.UpsertScanSeries(ctx, params); err != nil {
+					return err
+				}
+				changed = append(changed, next)
+			}
+			current[row] = next
+		}
+		return nil
 	})
-	if db.IsNoRows(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	row := seriesFromDB(s, stored)
-	if !change(&row) {
-		return &row, nil
-	}
-	if err := writeSeries(ctx, queries, row); err != nil {
-		return nil, err
-	}
-	return &row, finishUpsertSeries(s, row, tx.Commit())
 }
 
-// UpsertSeries stores a series the caller composed. ChangeSeries changes a stored one.
-func (s *SeriesStore) UpsertSeries(ctx context.Context, row SeriesRow) error {
-	return finishUpsertSeries(s, row, writeSeries(ctx, s.tx.queries, row))
-}
-
-func writeSeries(ctx context.Context, queries *db.Queries, row SeriesRow) error {
+func seriesParams(row SeriesRow) (db.UpsertScanSeriesParams, error) {
 	categories, err := categoriesJSON(row.Categories)
 	if err != nil {
-		return err
+		return db.UpsertScanSeriesParams{}, err
 	}
-	return queries.UpsertScanSeries(ctx, db.UpsertScanSeriesParams{
+	return db.UpsertScanSeriesParams{
 		CanonicalPath: row.CanonicalPath, ScannerID: row.ScannerID, CategoriesJson: categories,
 		DesiredPassID:    row.DesiredPassID,
 		DesiredPathsJson: seriesPathsJSON(row.DesiredPaths), DesiredTrigger: string(row.DesiredTrigger),
@@ -250,7 +267,7 @@ func writeSeries(ctx context.Context, queries *db.Queries, row SeriesRow) error 
 		LastCompletedAt: formatCadenceTime(row.LastCompletedAt), LastSuccessfulScanID: row.LastSuccessfulScanID,
 		LastCoveredSnapshotID:           row.LastCoveredSnapshotID,
 		LastCoveredExecutionFingerprint: row.LastCoveredExecutionFingerprint, UpdatedAt: formatCadenceTime(row.UpdatedAt),
-	})
+	}, nil
 }
 
 // DispatchClaimTTL bounds a persisted dispatch lease without a heartbeat.
