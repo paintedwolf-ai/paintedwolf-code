@@ -57,7 +57,7 @@ func (m *gitDiffStatusManager) Status(ctx context.Context, projectDir string) (*
 	if err != nil {
 		return nil, err
 	}
-	branch, entries, err := readPorcelainStatus(ctx, dir, true)
+	read, err := readPorcelainStatus(ctx, dir, true)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +79,7 @@ func (m *gitDiffStatusManager) Status(ctx context.Context, projectDir string) (*
 		if entry.Status[0] != ' ' && entry.Status[0] != '?' {
 			status.StagedCount++
 		}
-		if entry.status[1] != ' ' && entry.status[1] != '!' {
+		if entry.Status[1] != ' ' && entry.Status[1] != '!' {
 			status.UnstagedCount++
 		}
 	}
