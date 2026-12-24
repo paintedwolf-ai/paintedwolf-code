@@ -227,7 +227,7 @@ def catalog():
 
 
 def queued_target(name, scheduling):
-    return name in scheduling["interactive"] or any(fnmatch.fnmatchcase(name, glob) for glob in scheduling["scheduled"])
+    return any(fnmatch.fnmatchcase(name, glob) for glob in scheduling["scheduled"])
 
 
 def taskfile_targets():
@@ -240,8 +240,11 @@ def taskfile_targets():
 def undeclared_targets(data):
     """What waits for admission without a declaration of the locks and workers it holds."""
     stages = set(data["tasks"]) | {"go:bundled" if recipe.get("bundled") else "go" for recipe in data["go"].values()}
-    queued = {name for name in taskfile_targets() - CONTROL_TASKS if queued_target(name, data["scheduling"])}
-    return sorted((stages | queued - set(data["groups"]) - set(data["go"])) - set(data["resources"]))
+    scheduling = data["scheduling"]
+    queued = {name for name in taskfile_targets() - CONTROL_TASKS if queued_target(name, scheduling)}
+    # A group or Go recipe holds what its stages declare.
+    targets = (queued | set(scheduling["interactive"])) - set(data["groups"]) - set(data["go"])
+    return sorted((stages | targets) - set(data["resources"]))
 
 
 def strings(items):

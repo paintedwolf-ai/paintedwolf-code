@@ -311,7 +311,8 @@ sys.exit(code)
     def save_catalog(self):
         """Targets whose test declares nothing hold the whole host."""
         stages = {"go:bundled" if recipe.get("bundled") else "go" for recipe in self.catalog["go"].values()}
-        for name in {*stages, *self.catalog["tasks"], "test:exclusive", "test:forwards"}:
+        for name in {*stages, *self.catalog["tasks"], *self.catalog["scheduling"]["interactive"],
+                     "test:exclusive", "test:forwards"}:
             self.catalog["resources"].setdefault(name, {"locks": ["*"], "workers": "all"})
         (self.scripts / "verification-plan.json").write_text(json.dumps(self.catalog))
 
