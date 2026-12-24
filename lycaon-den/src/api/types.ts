@@ -8136,6 +8136,8 @@ export interface components {
             baseline?: components["schemas"]["SecurityBaseline"];
             last_full?: components["schemas"]["SecurityFullPass"];
             running?: components["schemas"]["SecurityFullPass"];
+            /** @description Set while the project's scanner selection can't be read, with the file and its fault. scanners then holds the last selection that was read, which goes on; none are added or retired. */
+            selection_unread_reason?: string;
             scanners: components["schemas"]["SecurityScannerState"][];
             introduced_since_baseline: number;
             fixed_since_baseline: number;

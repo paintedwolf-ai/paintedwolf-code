@@ -9320,12 +9320,14 @@ type SecurityFullPassMember struct {
 
 // SecurityOverview What the Security stage states above its findings: what change is measured against, whether a full pass exists, and what is running now.
 type SecurityOverview struct {
-	ProjectID               string                 `json:"project_id"`
-	Enabled                 bool                   `json:"enabled"`
-	Coverage                ScanCoverageStatus     `json:"coverage_status,omitempty"`
-	Baseline                *SecurityBaseline      `json:"baseline,omitempty"`
-	LastFull                *SecurityFullPass      `json:"last_full,omitempty"`
-	Running                 *SecurityFullPass      `json:"running,omitempty"`
+	ProjectID string             `json:"project_id"`
+	Enabled   bool               `json:"enabled"`
+	Coverage  ScanCoverageStatus `json:"coverage_status,omitempty"`
+	Baseline  *SecurityBaseline  `json:"baseline,omitempty"`
+	LastFull  *SecurityFullPass  `json:"last_full,omitempty"`
+	Running   *SecurityFullPass  `json:"running,omitempty"`
+	// Set while the project's scanner selection can't be read, with the file and its fault. scanners then holds the last selection that was read, which goes on; none are added or retired.
+	SelectionUnread         string                 `json:"selection_unread_reason,omitempty"`
 	Scanners                []SecurityScannerState `json:"scanners"`
 	IntroducedSinceBaseline int                    `json:"introduced_since_baseline"`
 	FixedSinceBaseline      int                    `json:"fixed_since_baseline"`

@@ -13,15 +13,15 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// partialRegistry can read only some of the selected scanners.
-type partialRegistry struct {
+// unreadRegistry can't read the selection and knows the last one.
+type unreadRegistry struct {
 	scantest.MockRegistry
-	readable []scan.ScannerMeta
-	unread   error
+	last   []scan.ScannerMeta
+	unread error
 }
 
-func (r *partialRegistry) List(...api.ScanCategory) ([]scan.ScannerMeta, error) {
-	return slices.Clone(r.readable), r.unread
+func (r *unreadRegistry) SelectForProject(context.Context, string, ...api.ScanCategory) scan.Selection {
+	return scan.UnreadSelection(slices.Clone(r.last), r.unread)
 }
 
 type fullScanRecorder struct{ scannerIDs []string }
@@ -31,18 +31,18 @@ func (r *fullScanRecorder) RequestFull(_ context.Context, _ string, scannerIDs [
 	return scan.FullPass{}, nil
 }
 
-// Whoever needs a scanner uses those that can be read, and is told of the
-// unreadable selection when there is none.
+// Whoever needs a scanner uses the last selection, and is told of the unreadable
+// one when there is none.
 func TestUnreadableSelectionIsNotTakenForNoScanner(t *testing.T) {
 	unread := errors.New("scanner settings can't be read")
-	complete, err := (&scantest.MockRegistry{Scanner: &scantest.MockScanner{IDVal: "readable", CategoryList: []api.ScanCategory{api.ScanCategorySAST}}}).List()
+	complete, err := (&scantest.MockRegistry{Scanner: &scantest.MockScanner{IDVal: "known", CategoryList: []api.ScanCategory{api.ScanCategorySAST}}}).List()
 	testutil.FailErr(t, "list scanners", err)
-	for name, readable := range map[string][]scan.ScannerMeta{"none readable": nil, "one readable": complete} {
+	for name, last := range map[string][]scan.ScannerMeta{"none known": nil, "one known": complete} {
 		t.Run(name, func(t *testing.T) {
-			registry := &partialRegistry{readable: readable, unread: unread}
+			registry := &unreadRegistry{last: last, unread: unread}
 			triggers := &scan.TriggerService{Registry: registry, Gates: scancfg.DefaultGatesConfig()}
 			want := unread
-			if len(readable) > 0 {
+			if len(last) > 0 {
 				want = nil
 			}
 
@@ -50,18 +50,18 @@ func TestUnreadableSelectionIsNotTakenForNoScanner(t *testing.T) {
 			err := (&scan.WorkflowObligation{Triggers: triggers, Full: full}).OnPhaseEnter(t.Context(), nil, t.TempDir(), map[string]any{
 				"categories": []any{string(api.ScanCategorySAST)}, "full": true,
 			})
-			if !errors.Is(err, want) || len(full.scannerIDs) != len(readable) {
+			if !errors.Is(err, want) || len(full.scannerIDs) != len(last) {
 				t.Errorf("phase entry = %v for %v, want %v", err, full.scannerIDs, want)
 			}
 
 			plan, err := triggers.PrepareOverlayPromotion(t.Context(), api.WorkerTask{ID: "job", WorkspacePath: t.TempDir()}, []string{"main.go"}, nil)
 			testutil.FailErr(t, "PrepareOverlayPromotion", err)
-			if want != nil && plan.InitialFailure != want.Error() || want == nil && plan.ScannerID != "readable" {
+			if want != nil && plan.InitialFailure != want.Error() || want == nil && plan.ScannerID != "known" {
 				t.Errorf("landed change plan = %+v", plan)
 			}
 
-			if _, err := scan.SelectedScannerContract(t.Context(), registry, "", "readable"); !errors.Is(err, want) {
-				t.Errorf("contract of the readable scanner = %v, want %v", err, want)
+			if _, err := scan.SelectedScannerContract(t.Context(), registry, "", "known"); !errors.Is(err, want) {
+				t.Errorf("contract of the last known scanner = %v, want %v", err, want)
 			}
 			if _, err := scan.SelectedScannerContract(t.Context(), registry, "", "another"); !errors.Is(err, unread) {
 				t.Errorf("contract of a scanner that may be selected = %v, want %v", err, unread)

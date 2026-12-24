@@ -39,10 +39,10 @@ func (v ResultViews) runScanPack(
 	if err != nil {
 		return "", err
 	}
-	selected, err := scanbase.ListSelectedScanners(ctx, scannerReg, projectDir)
-	if err != nil && len(selected) == 0 {
-		return "", err
-	}
+	selectionFault := ""
+	selected := scanbase.SelectedScanners(ctx, scannerReg, projectDir).Scanners(func(cause *scancatalog.UnreadSelectionError) {
+		selectionFault = cause.Error()
+	})
 	categories, err := scanbase.ParseScanCategoryArgs(args["categories"])
 	if err != nil {
 		return "", scanbase.FormatPackReject(&scanbase.PackReject{
@@ -53,19 +53,16 @@ func (v ResultViews) runScanPack(
 			},
 		}, rejectFmt)
 	}
-	_, err = scanbase.RequireSelectedScanners(ctx, scannerReg, projectDir, categories...)
-	if err != nil && !errors.Is(err, scancatalog.ErrNoScannerForCategories) {
-		return "", err
-	}
-	if err != nil {
+	if _, err := scanbase.RequireSelectedScanners(ctx, scannerReg, projectDir, categories...); err != nil {
 		return "", scanbase.FormatPackReject(&scanbase.PackReject{
 			Code: policycode.ScanPackNoHostEngine,
 			Data: map[string]any{
-				"categories":       categoryStrings(categories),
-				"project_dir":      scanRootDisplay(tctx),
-				"engines":          strings.Join(ScannerIDs(selected), ", "),
-				"scan_no_engines":  len(ScannerIDs(selected)) == 0,
-				"valid_categories": packCategoryHintList(selected),
+				"categories":           categoryStrings(categories),
+				"project_dir":          scanRootDisplay(tctx),
+				"engines":              strings.Join(ScannerIDs(selected), ", "),
+				"scan_no_engines":      len(ScannerIDs(selected)) == 0,
+				"scan_selection_fault": selectionFault,
+				"valid_categories":     packCategoryHintList(selected),
 			},
 		}, rejectFmt)
 	}
@@ -75,6 +72,7 @@ func (v ResultViews) runScanPack(
 	}
 	completion, _ := args["completion"].(string)
 	waits := strings.TrimSpace(completion) == "summary"
+	options := ReceiptOptions{selectionFault: selectionFault}
 	sessionID := strings.TrimSpace(tctx.Identity.SessionID)
 	if len(paths) > 0 {
 		ids, err := enqueuePathScanPack(ctx, coord, scannerReg, projectDir, categories, paths, sessionID)
@@ -85,9 +83,9 @@ func (v ResultViews) runScanPack(
 			tctx.Effects.Out.OwnerRef = ids[0]
 		}
 		if !waits {
-			return v.scanPackReceipt(ctx, ids, ReceiptOptions{})
+			return v.scanPackReceipt(ctx, ids, options)
 		}
-		return v.waitForScanPackReceipt(ctx, ids, scanPackWaitDuration(args["timeout_ms"]))
+		return v.waitForScanPackReceipt(ctx, ids, options, scanPackWaitDuration(args["timeout_ms"]))
 	}
 	pass, err := requestScanPackPass(ctx, scannerReg, full, projectDir, categories, sessionID)
 	if err != nil {
@@ -97,9 +95,9 @@ func (v ResultViews) runScanPack(
 		tctx.Effects.Out.OwnerRef = pass.ID
 	}
 	if !waits {
-		return v.FullPassReceipt(ctx, pass, ReceiptOptions{})
+		return v.FullPassReceipt(ctx, pass, options)
 	}
-	return v.waitForFullPassReceipt(ctx, pass, scanPackWaitDuration(args["timeout_ms"]))
+	return v.waitForFullPassReceipt(ctx, pass, options, scanPackWaitDuration(args["timeout_ms"]))
 }
 
 // scanRootDisplay renders the scan root the way the model addresses the
@@ -113,12 +111,12 @@ func scanRootDisplay(tctx tools.ToolContext) string {
 	return "@" + active.Label
 }
 
-func (v ResultViews) waitForFullPassReceipt(ctx context.Context, pass scanbase.FullPass, timeout time.Duration) (string, error) {
+func (v ResultViews) waitForFullPassReceipt(ctx context.Context, pass scanbase.FullPass, options ReceiptOptions, timeout time.Duration) (string, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	latest, waitErr := v.waitForFullPass(waitCtx, pass.ID)
 	cancel()
 	if waitErr == nil {
-		return v.FullPassReceipt(ctx, latest, ReceiptOptions{})
+		return v.FullPassReceipt(ctx, latest, options)
 	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()
@@ -127,12 +125,13 @@ func (v ResultViews) waitForFullPassReceipt(ctx context.Context, pass scanbase.F
 		if latest.ID == "" {
 			latest = pass
 		}
-		return v.FullPassReceipt(ctx, latest, ReceiptOptions{waitTimedOut: true})
+		options.waitTimedOut = true
+		return v.FullPassReceipt(ctx, latest, options)
 	}
 	return "", waitErr
 }
 
-func (v ResultViews) waitForScanPackReceipt(ctx context.Context, ids []string, timeout time.Duration) (string, error) {
+func (v ResultViews) waitForScanPackReceipt(ctx context.Context, ids []string, options ReceiptOptions, timeout time.Duration) (string, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	completedIDs, waitErr := v.waitForScanPack(waitCtx, ids)
 	cancel()
@@ -140,13 +139,14 @@ func (v ResultViews) waitForScanPackReceipt(ctx context.Context, ids []string, t
 		ids = completedIDs
 	}
 	if waitErr == nil {
-		return v.scanPackReceipt(ctx, ids, ReceiptOptions{})
+		return v.scanPackReceipt(ctx, ids, options)
 	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
 	if errors.Is(waitErr, context.DeadlineExceeded) || errors.Is(waitErr, context.Canceled) {
-		return v.scanPackReceipt(ctx, ids, ReceiptOptions{waitTimedOut: true})
+		options.waitTimedOut = true
+		return v.scanPackReceipt(ctx, ids, options)
 	}
 	return "", waitErr
 }
@@ -189,10 +189,11 @@ func enqueuePathScanPack(ctx context.Context, coord scanbase.ScanCoordinator, sc
 
 // requestScanPackPass asks the cadence for a full pass by every selected scanner of the categories.
 func requestScanPackPass(ctx context.Context, scannerReg scanbase.CodeScannerRegistry, full scanbase.FullScanRequester, projectDir string, categories []api.ScanCategory, sessionID string) (scanbase.FullPass, error) {
-	scanners, err := scanbase.RequireSelectedScanners(ctx, scannerReg, projectDir, categories...)
+	selection, err := scanbase.RequireSelectedScanners(ctx, scannerReg, projectDir, categories...)
 	if err != nil {
 		return scanbase.FullPass{}, err
 	}
+	scanners := selection.Scanners(scanbase.LogUnreadSelection(ctx, projectDir))
 	scannerIDs := make([]string, 0, len(scanners))
 	for _, meta := range scanners {
 		scannerIDs = append(scannerIDs, meta.ID)

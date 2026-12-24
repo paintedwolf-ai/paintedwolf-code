@@ -46,7 +46,7 @@ const runningOverview: SecurityOverview = {
 
 function mount(value: SecurityOverview, onStart = vi.fn(async () => undefined)) {
   const onToggle = vi.fn();
-  render(() => (
+  const { unmount } = render(() => (
     <SecurityCoverage
       projectId={value.project_id}
       overview={value}
@@ -58,10 +58,26 @@ function mount(value: SecurityOverview, onStart = vi.fn(async () => undefined)) 
       starting={false}
     />
   ));
-  return { onStart, onToggle };
+  return { onStart, onToggle, unmount };
 }
 
 describe("SecurityCoverage", () => {
+  it("says why the scanner selection can't be read, with and without scanners", () => {
+    const reason = "could not read .paintedwolf/scanners.yaml: line 2";
+    const note = () => screen.queryByTestId("scans-selection-unread")?.textContent ?? "";
+    const first = mount({ ...overview, selection_unread_reason: reason });
+    const withScanners = note();
+    first.unmount();
+    const second = mount({ ...overview, scanners: [], selection_unread_reason: reason });
+    const withoutScanners = note();
+    second.unmount();
+    expect(withScanners).toContain(reason);
+    expect(withoutScanners).toContain(reason);
+    expect(withScanners).not.toBe(withoutScanners);
+    mount(overview);
+    expect(note()).toBe("");
+  });
+
   it.each([
     ["sast", "Code scanner"],
     ["sca", "Dependency scanner"],

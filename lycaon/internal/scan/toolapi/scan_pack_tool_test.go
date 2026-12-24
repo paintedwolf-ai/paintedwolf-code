@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -159,35 +161,64 @@ func TestScanPackToolCanWaitForSummary(t *testing.T) {
 type projectRegistry struct {
 	fanOutMockRegistry
 	unread error
+	// last answers while the selection can't be read.
+	last bool
 }
 
 func (*projectRegistry) List(...api.ScanCategory) ([]scanbase.ScannerMeta, error) { return nil, nil }
 
-func (r *projectRegistry) ListForProject(_ context.Context, _ string, categories ...api.ScanCategory) ([]scanbase.ScannerMeta, error) {
-	if r.unread != nil {
-		return nil, r.unread
+func (r *projectRegistry) SelectForProject(_ context.Context, _ string, categories ...api.ScanCategory) scanbase.Selection {
+	scanners, err := r.fanOutMockRegistry.List(categories...)
+	switch {
+	case err != nil:
+		return scanbase.UnreadSelection(nil, err)
+	case r.unread == nil:
+		return scanbase.ReadSelection(scanners)
+	case r.last:
+		return scanbase.UnreadSelection(scanners, r.unread)
+	default:
+		return scanbase.UnreadSelection(nil, r.unread)
 	}
-	return r.fanOutMockRegistry.List(categories...)
 }
 
 func TestScanPackAsksTheProjectsSelection(t *testing.T) {
-	for name, unread := range map[string]error{"readable": nil, "unreadable": errors.New("scanner settings can't be read")} {
+	broken := errors.New("scanner settings can't be read")
+	for name, tc := range map[string]struct {
+		unread error
+		last   bool
+	}{"readable": {}, "unreadable": {unread: broken}, "unreadable with a last selection": {unread: broken, last: true}} {
 		t.Run(name, func(t *testing.T) {
 			projectDir := t.TempDir()
 			testutil.FailErr(t, "write fixture file", os.WriteFile(filepath.Join(projectDir, "main.go"), []byte("package main\n"), 0o600))
 			store := scanbase.NewSQLStore(testdbfixture.Open(t, "store.db"))
 			coord := newTestCoordinator(t, store, nil)
-			registry := &projectRegistry{unread: unread}
+			registry := &projectRegistry{unread: tc.unread, last: tc.last}
 			registry.scanners = []scanbase.CodeScanner{
 				&scantest.MockScanner{IDVal: "project-sast", CategoryList: []api.ScanCategory{api.ScanCategorySAST}},
 			}
 			toolReg := tools.NewDefaultRegistry()
 			testutil.FailErr(t, "RegisterScanTools", scantoolapi.RegisterScanTools(toolReg, coord, scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}, registry, scancadence.New(store, coord, registry, nil, scancfg.DefaultGatesConfig(), nil), nil, nil, nil))
-			_, err := toolReg.Run(t.Context(), "scan_pack", map[string]any{
-				"categories": []any{string(api.ScanCategorySAST)},
-			}, scanToolContext("", projectDir))
-			if !errors.Is(err, unread) {
-				t.Fatalf("scan_pack error = %v, want %v", err, unread)
+			for form, extra := range map[string]map[string]any{"full pass": nil, "paths": {"paths": []any{"main.go"}}} {
+				args := map[string]any{"categories": []any{string(api.ScanCategorySAST)}}
+				maps.Copy(args, extra)
+				out, err := toolReg.Run(t.Context(), "scan_pack", args, scanToolContext("", projectDir))
+				if tc.unread != nil && !tc.last {
+					var reject *toolrejection.ToolReject
+					if !errors.As(err, &reject) || reject.Data["scan_selection_fault"] != tc.unread.Error() {
+						t.Errorf("%s: error = %v, want a rejection with the cause", form, err)
+					}
+					continue
+				}
+				testutil.FailErr(t, "scan_pack", err)
+				var receipt scantoolapi.ScanPackToolResult
+				testutil.FailErr(t, "decode receipt", json.Unmarshal([]byte(out), &receipt))
+				want := ""
+				if tc.unread != nil {
+					want = tc.unread.Error()
+				}
+				if receipt.SelectionUnread != want || len(receipt.PerScan) != 1 {
+					t.Errorf("%s: receipt = %+v, want one scanner and the cause %q", form, receipt, want)
+				}
 			}
 		})
 	}
