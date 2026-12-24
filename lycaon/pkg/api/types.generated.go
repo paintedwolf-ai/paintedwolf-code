@@ -12883,7 +12883,7 @@ type WatchRun struct {
 	WatchID           string             `json:"watch_id"`
 	WatchName         string             `json:"watch_name"`
 	ProjectID         string             `json:"project_id"`
-	Status            WatchRunStatus     `json:"status"`
+	Status            string             `json:"status"`
 	ScheduledAt       time.Time          `json:"scheduled_at"`
 	SessionID         string             `json:"session_id,omitempty"`
 	MissedCount       int                `json:"missed_count"`
