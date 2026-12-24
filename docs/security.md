@@ -104,7 +104,7 @@ Project trust admits content, not authority: repository policy may tighten the h
 
 Every agent-spawned subprocess crosses one typed launch boundary carrying executable, arguments, environment, filesystem scope, signal rules, egress mode and approved capabilities. The engine applies it: a Seatbelt profile on macOS; on Linux, user, mount, PID, network and IPC namespaces with Landlock and seccomp. Descendants inherit it. A file gets the same answer by relative and by absolute path. If it cannot be applied or attested, the launch fails closed, uniformly across commands, terminals, background jobs, scanners, local MCP servers and the managed browser, because the posture would otherwise report a sandbox that is not there. A reviewed `host_execution` action runs unconfined and its receipt says so.
 
-Agent commands start from a reduced environment; the engine's inherited environment never reaches them. Third-party processes the host starts receive only the credentials the person named for them. Environment switches that move the boundary itself are readable by anything that can set the engine's environment; each widening one raises a visible notice.
+Agent commands start from a reduced environment; the engine's inherited environment never reaches them. No program inherits the engine's open descriptors. Third-party processes the host starts receive only the credentials the person named for them. Environment switches that move the boundary itself are readable by anything that can set the engine's environment; each widening one raises a visible notice.
 
 ### Filesystem
 
