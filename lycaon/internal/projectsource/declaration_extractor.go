@@ -18,7 +18,7 @@ import (
 
 // declarationRules counts the changes to the code that turns query matches into
 // declarations: which matches count, and the name, kind and line of each.
-const declarationRules = 3
+const declarationRules = 4
 
 // declarationVersion names everything that decides a stored declaration, so a
 // build that would answer differently does not read the rows of another one.
@@ -88,9 +88,13 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 	return out
 }
 
-// contentDeclarations lists the declarations of one file. broken is its syntax
-// error, with which more of them can be missing.
+// contentDeclarations lists the declarations of one file, or none when it does
+// not say what it is. broken is its syntax error, with which more of them can
+// be missing.
 func contentDeclarations(ctx context.Context, relPath string, content []byte) (symbols []SourceSymbol, broken, err error) {
+	if !fileoutline.StatesFormat(ctx, relPath, content) {
+		return nil, nil, nil
+	}
 	analysis := fileoutline.AnalyzeText(ctx, relPath, content)
 	symbols, err = sourceSymbolsFromAnalysis(analysis)
 	if err == nil && analysis.Parses != nil && !*analysis.Parses {
