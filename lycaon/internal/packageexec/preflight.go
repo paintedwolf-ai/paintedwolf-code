@@ -39,12 +39,8 @@ func (s *Service) resolveExecution(ctx context.Context, execution *Execution, fo
 	}
 	registries := map[string]string{}
 	for _, match := range execution.matches {
-		settings, refusal := readRegistrySettings(match.manager, match.rule.Executable, s.home, folder, projectDir)
-		if refusal != nil {
-			execution.RegistryRefusal = refusal
-			return execution, nil
-		}
-		private, environment, refusal := match.settleRegistries(settings)
+		settings, unknown := readRegistrySettings(match.manager, match.rule, s.home, folder, projectDir)
+		private, environment, refusal := match.settleRegistries(settings, unknown)
 		if refusal != nil {
 			execution.RegistryRefusal = refusal
 			return execution, nil

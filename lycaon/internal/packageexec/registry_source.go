@@ -69,10 +69,10 @@ type registrySettings struct {
 // readRegistrySettings merges the settings files a manager reads. A registry
 // named differently in two of them is a conflict, since the closed file cannot
 // take part in the manager's own order of precedence.
-func readRegistrySettings(m manager, executable, home, folder, project string) (registrySettings, *RegistryRefusal) {
+func readRegistrySettings(m manager, rule commandRule, home, folder, project string) (registrySettings, *RegistryRefusal) {
 	out := registrySettings{Settings: pkgregistry.Settings{Scopes: map[string]string{}}, scopeFiles: map[string]string{}}
 	for _, declared := range m.RegistryFiles {
-		if len(declared.Executables) > 0 && !slices.Contains(declared.Executables, executable) {
+		if len(declared.Executables) > 0 && !slices.Contains(declared.Executables, rule.Executable) {
 			continue
 		}
 		for _, path := range registryFilePaths(declared.Path, home, folder, project) {
@@ -81,7 +81,7 @@ func readRegistrySettings(m manager, executable, home, folder, project string) (
 				continue
 			}
 			refuse := func(reason RegistryRefusalReason) *RegistryRefusal {
-				return &RegistryRefusal{Reason: reason, Manager: m.ID, File: declared.Path, Flag: m.registryFlag()}
+				return &RegistryRefusal{Reason: reason, Manager: m.ID, File: declared.Path, Flag: rule.registryFlag(false)}
 			}
 			if err != nil {
 				return out, refuse(RegistryUnreadable)
@@ -144,9 +144,9 @@ func registryFilePaths(declared, home, folder, project string) []string {
 // from the command first and the settings second. It returns the private
 // registry of each package, empty for the public one, and the variables that
 // tell the manager about registries of names it may meet on the way.
-func (m classified) settleRegistries(settings registrySettings) (map[string]string, []string, *RegistryRefusal) {
-	refuse := func(reason RegistryRefusalReason, file, address string) (map[string]string, []string, *RegistryRefusal) {
-		return nil, nil, &RegistryRefusal{Reason: reason, Manager: m.manager.ID, File: file, Address: address, Flag: m.manager.registryFlag()}
+func (m classified) settleRegistries(settings registrySettings, unknown *RegistryRefusal) (map[string]string, []string, *RegistryRefusal) {
+	refuse := func(reason RegistryRefusalReason, file, address, flag string) (map[string]string, []string, *RegistryRefusal) {
+		return nil, nil, &RegistryRefusal{Reason: reason, Manager: m.manager.ID, File: file, Address: address, Flag: flag}
 	}
 	private := func(address string) bool {
 		return address != "" && !slices.Contains(m.manager.registryHosts, registryHost(address))
@@ -154,21 +154,32 @@ func (m classified) settleRegistries(settings registrySettings) (map[string]stri
 	named := func(address string) bool { return slices.Contains(m.registryHosts, registryHost(address)) }
 
 	fallback := ""
-	if private(settings.Default) && !m.replacesDefault {
-		if !named(settings.Default) {
-			return refuse(RegistryNotNamed, settings.defaultFile, settings.Default)
-		}
-		// Named beside the public registry only, so both would be asked.
-		return refuse(RegistryUnsupported, settings.defaultFile, settings.Default)
-	}
 	for _, address := range m.registryAddresses {
 		if private(address) {
 			fallback = address
 		}
 	}
+	if unknown != nil {
+		// The command settles the default registry. A scope may still have its own.
+		if !m.replacesDefault {
+			return nil, nil, unknown
+		}
+		registries := map[string]string{}
+		for _, spec := range m.packages {
+			name, _ := splitPackageSpec(m.manager.SpecSyntax, spec, m.version)
+			if fallback == "" && strings.HasPrefix(name, "@") {
+				return refuse(unknown.Reason, unknown.File, "", "")
+			}
+			registries[name] = fallback
+		}
+		return registries, nil, nil
+	}
+	if private(settings.Default) && !m.replacesDefault {
+		return refuse(RegistryNotNamed, settings.defaultFile, settings.Default, m.rule.registryFlag(false))
+	}
 	for _, address := range settings.Extra {
 		if private(address) && !named(address) {
-			return refuse(RegistryNotNamed, settings.extraFile, address)
+			return refuse(RegistryNotNamed, settings.extraFile, address, m.rule.registryFlag(true))
 		}
 	}
 	var environment []string
@@ -176,7 +187,7 @@ func (m classified) settleRegistries(settings registrySettings) (map[string]stri
 		address := settings.Scopes[scope]
 		if m.manager.ScopeEnvironment == "" {
 			if private(address) {
-				return refuse(RegistryUnsupported, settings.scopeFiles[scope], address)
+				return refuse(RegistryUnsupported, settings.scopeFiles[scope], address, "")
 			}
 			continue
 		}
@@ -193,7 +204,7 @@ func (m classified) settleRegistries(settings registrySettings) (map[string]stri
 		case !private(address):
 			registries[name] = ""
 		case !named(address):
-			return refuse(RegistryNotNamed, settings.scopeFiles[scope], address)
+			return refuse(RegistryNotNamed, settings.scopeFiles[scope], address, m.rule.registryFlag(false))
 		default:
 			registries[name] = address
 		}
@@ -201,11 +212,12 @@ func (m classified) settleRegistries(settings registrySettings) (map[string]stri
 	return registries, environment, nil
 }
 
-// registryFlag is the first flag with which a command of m names a registry.
-func (m manager) registryFlag() string {
-	for _, command := range m.Commands {
-		if len(command.RegistryFlags) > 0 {
-			return command.RegistryFlags[0]
+// registryFlag is the first flag with which the command names a registry:
+// beside the default one when added is set, otherwise instead of it.
+func (r commandRule) registryFlag(added bool) string {
+	for _, flag := range r.RegistryFlags {
+		if slices.Contains(r.AddedRegistryFlags, flag) == added {
+			return flag
 		}
 	}
 	return ""

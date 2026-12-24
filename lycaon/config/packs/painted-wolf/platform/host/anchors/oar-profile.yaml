@@ -2017,6 +2017,19 @@ host_facts:
  - name: paintedwolf.glob_limit
    type: string
    diagnostic: true
+ - name: paintedwolf.registry_refusal
+   type: string
+   diagnostic: true
+   observation: Why the host cannot settle which registry a package comes from - not_named, unreadable, conflict or unsupported.
+ - name: paintedwolf.registry_file
+   type: string
+   diagnostic: true
+ - name: paintedwolf.registry_address
+   type: string
+   diagnostic: true
+ - name: paintedwolf.registry_flag
+   type: string
+   diagnostic: true
  - name: paintedwolf.ref
    type: string
    diagnostic: true

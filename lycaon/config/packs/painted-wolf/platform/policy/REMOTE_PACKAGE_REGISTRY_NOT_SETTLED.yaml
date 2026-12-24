@@ -1,0 +1,51 @@
+spec_version: "1.0"
+id: REMOTE_PACKAGE_REGISTRY_NOT_SETTLED
+kind: policy
+on: tool.rejected
+selector:
+  x-paintedwolf-tools:
+    - {class: command_surface}
+requires_facts: [paintedwolf.command, paintedwolf.registry_address, paintedwolf.registry_file, paintedwolf.registry_flag, paintedwolf.registry_refusal, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "REMOTE_PACKAGE_REGISTRY_NOT_SETTLED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-families: [isolation]
+message: the package could come from the wrong registry
+what: 'the package action `{{ paintedwolf.command }}` did not start.'
+cause: '{% if paintedwolf.registry_refusal == "not_named" %}`{{ paintedwolf.registry_file }}` names the registry `{{ paintedwolf.registry_address }}`, and the command does not use it.{% elif paintedwolf.registry_refusal == "conflict" %}`{{ paintedwolf.registry_file }}` and another settings file name different registries.{% elif paintedwolf.registry_refusal == "unsupported" %}`{{ paintedwolf.registry_file }}` names the registry `{{ paintedwolf.registry_address }}`, which this package manager cannot be given here.{% else %}`{{ paintedwolf.registry_file }}` may name a registry in a form the host does not read.{% endif %}'
+why: 'downloaded code cannot read that file, so the package manager would look for the same name in the public registry and could run a different package.'
+fix: '{% if paintedwolf.registry_refusal == "unsupported" or not paintedwolf.registry_flag %}Report which package is needed and that its registry is named in `{{ paintedwolf.registry_file }}`.{% elif paintedwolf.registry_address %}Name the registry in the command: `{{ paintedwolf.registry_flag }} {{ paintedwolf.registry_address }}`.{% else %}Name the intended registry in the command with `{{ paintedwolf.registry_flag }} <address>`.{% endif %}'
+instead: ''
+x-paintedwolf-scenarios:
+  - id: not_named
+    vars:
+      command: npx report-tool
+      registry_refusal: not_named
+      registry_file: ~/.npmrc
+      registry_address: https://npm.example.test/
+      registry_flag: --registry
+  - id: unreadable
+    vars:
+      command: npx report-tool
+      registry_refusal: unreadable
+      registry_file: ~/.npmrc
+      registry_flag: --registry
+  - id: conflict
+    vars:
+      command: npx report-tool
+      registry_refusal: conflict
+      registry_file: .npmrc
+      registry_flag: --registry
+  - id: unsupported
+    vars:
+      command: bunx report-tool
+      registry_refusal: unsupported
+      registry_file: ~/.npmrc
+      registry_address: https://npm.example.test/
+      registry_flag: --registry
+  - id: without_flag
+    vars:
+      command: mvn org.example:report-plugin:1.0:run
+      registry_refusal: unreadable
+      registry_file: ~/.m2/settings.xml
