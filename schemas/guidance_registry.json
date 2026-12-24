@@ -581,6 +581,11 @@
       "emit": "guard:command_composition_redirect",
       "summary": "{% if paintedwolf.database_statement %}Statement {{ paintedwolf.database_statement }}{% else %}The statement{% endif %} tried to change {% if paintedwolf.records_write_target %}{{ paintedwolf.records_write_target }} in {% endif %}host records and did not run."
     },
+    "COMMAND_RECORDS_VERSION_UNREADABLE": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "{% if paintedwolf.records_version_lost %}The text of version {{ paintedwolf.records_version }} is not kept{% else %}Version {{ paintedwolf.records_version }} is not recorded{% if paintedwolf.path %} for {{ paintedwolf.path }}{% endif %} on your branch{% endif %}, so the statement did not run."
+    },
     "COMMAND_REDIRECTION_UNSUPPORTED": {
       "branch_instruction": "{% if paintedwolf.can_command %}The offered command tool accepts Bash redirections in program text without capture.{% endif %}",
       "category": "recoverable",
