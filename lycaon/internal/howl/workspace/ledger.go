@@ -72,7 +72,7 @@ func namespace(ctx context.Context, tx *sql.Tx, scope string, inv Inventory) (st
 		return "", err
 	}
 	if !validNamespace.MatchString(name) || inv.occupied(name) || inv.Namespace != "" && name != inv.Namespace {
-		return "", damaged("conflicting database namespace")
+		return "", corrupt("conflicting database namespace")
 	}
 	return name, nil
 }
@@ -101,7 +101,7 @@ func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 			continue
 		}
 		if change.Generation > inv.Generation || change.ID == "" {
-			return nil, damaged("invalid name history")
+			return nil, corrupt("invalid name history")
 		}
 		key := opaque(scope, change.ID)
 		if _, err := reserve(ctx, tx, scope, key, change.Label); err != nil {
@@ -121,7 +121,7 @@ func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 	if n, err := updated.RowsAffected(); err != nil {
 		return nil, err
 	} else if n != 1 {
-		return nil, damaged("ledger is newer than the registry")
+		return nil, corrupt("ledger is newer than the registry")
 	}
 	ns, err := namespace(ctx, tx, scope, inv)
 	if err != nil {
@@ -179,7 +179,7 @@ func reserveRecords(ctx context.Context, tx *sql.Tx, scope string) (string, erro
 		return "", err
 	}
 	if owner != key {
-		return "", damaged("records name belongs to another database")
+		return "", corrupt("records name belongs to another database")
 	}
 	return key, nil
 }
@@ -247,7 +247,7 @@ func ReadNamespace(ctx context.Context, db *sql.DB, project, session string) (st
 		return "", err
 	}
 	if !validNamespace.MatchString(name) {
-		return "", damaged("invalid stored namespace")
+		return "", corrupt("invalid stored namespace")
 	}
 	return name, nil
 }
