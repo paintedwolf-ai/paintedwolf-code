@@ -74,12 +74,13 @@ func (s unreadableChat) Get(ctx context.Context, id string) (*wire.Session, erro
 }
 
 // Recovery settles every interrupted chat. One that cannot be read ends as
-// failed wherever it comes in the list, and the others become ready.
+// failed wherever it comes in the list, and the others become ready with the
+// boundary their work is reviewed against.
 func TestResumePreparingSessionsSettlesEveryChat(t *testing.T) {
 	const chats = 3
 	for failing := range chats {
 		t.Run(fmt.Sprintf("chat %d unreadable", failing), func(t *testing.T) {
-			_, _, withLedger := contractfixture.TestSourceLedger(t)
+			_, database, withLedger := contractfixture.TestSourceLedger(t)
 			server := contractfixture.NewTestServer(t, withLedger)
 			project := contractfixture.CreateProjectForTest(t, server, t.TempDir())
 			lifecycle := server.Admin.SessionAdmin.Lifecycle
@@ -97,9 +98,14 @@ func TestResumePreparingSessionsSettlesEveryChat(t *testing.T) {
 			testutil.FailErr(t, "resume chats", lifecycle.ResumePreparingSessions(t.Context()))
 			contractfixture.DrainBackground(t, server)
 			for i, id := range ids {
-				want := wire.SessionStatusIdle
+				want, wantStarts := wire.SessionStatusIdle, 1
 				if i == failing {
-					want = wire.SessionStatusError
+					want, wantStarts = wire.SessionStatusError, 0
+				}
+				var starts int
+				testutil.FailErr(t, "count task starts", database.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM source_checkpoints WHERE kind = 'session' AND session_id = ?`, id).Scan(&starts))
+				if starts != wantStarts {
+					t.Errorf("chat %d has %d task starts, want %d", i, starts, wantStarts)
 				}
 				sess, err := sessions.Get(t.Context(), id)
 				testutil.FailErr(t, "read resumed chat", err)

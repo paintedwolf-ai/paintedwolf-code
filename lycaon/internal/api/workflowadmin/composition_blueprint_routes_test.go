@@ -1,12 +1,14 @@
 package workflowadmin_test
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -101,5 +103,37 @@ func TestLaunchBlueprintRefusesIncompatibleTargets(t *testing.T) {
 	testutil.FailErr(t, "list sessions", err)
 	if len(sessions) != 0 {
 		t.Fatalf("refused launch materialized %d sessions", len(sessions))
+	}
+}
+
+// A launch the engine stopped in leaves no chat behind; every chat a launch
+// finished, or a person has written in, stays.
+func TestAnInterruptedLaunchLeavesNoChat(t *testing.T) {
+	f := newRoutesFixture(t, nil)
+	bp, err := f.blueprints.Create(t.Context(), f.project.ID, "Launch plan", "", "", "# Plan\n")
+	testutil.FailErr(t, "create blueprint", err)
+	kept := map[string]string{"created": f.createSession(t).ID}
+	for name, body := range map[string]string{"armed": `{"target_workflow_id":"plan","defer_start":true}`, "started": `{"target_workflow_id":"plan"}`} {
+		launched := decodeOK[wire.LaunchBlueprintResponse](t, f.postJSON(t, "/v1/projects/"+f.project.ID+"/blueprints/"+bp.ID+"/launch", body), http.StatusCreated)
+		kept[name] = launched.SessionID
+	}
+	stopped := func() string {
+		chat, err := f.lifecycle.MaterializeSession(t.Context(), wire.CreateSessionRequest{ProjectID: f.project.ID, Posture: wire.SessionPostureSpec})
+		testutil.FailErr(t, "store the launch's chat", err)
+		return chat.ID
+	}
+	written := stopped()
+	testutil.FailErr(t, "write in the chat", f.sessions.Transcript.AppendMessages(t.Context(), written, wire.Message{Role: wire.MessageRoleUser, Content: "hello"}))
+	kept["written in"] = written
+	empty := stopped()
+
+	testutil.FailErr(t, "recover chats", f.lifecycle.ResumePreparingSessions(t.Context()))
+	if _, err := f.sessions.Sessions.Get(t.Context(), empty); !errors.Is(err, store.ErrSessionNotFound) {
+		t.Errorf("interrupted launch's chat read = %v, want it gone", err)
+	}
+	for name, id := range kept {
+		if _, err := f.sessions.Sessions.Get(t.Context(), id); err != nil {
+			t.Errorf("%s chat: %v", name, err)
+		}
 	}
 }

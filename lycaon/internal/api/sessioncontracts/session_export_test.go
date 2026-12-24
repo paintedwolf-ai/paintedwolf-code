@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -181,5 +183,78 @@ func TestExportSessionTranscriptIsWholeOrAnError(t *testing.T) {
 		if got := export(format); got.Code != http.StatusInternalServerError || got.Header().Get("Content-Disposition") != "" {
 			t.Fatalf("%s export of an unreadable transcript = %d with %d bytes", format, got.Code, got.Body.Len())
 		}
+	}
+}
+
+// Both formats carry what a worker reported and what changed in each file. The
+// file has no later read, so it cannot point to either.
+func TestExportCarriesWorkerResultsAndFileChanges(t *testing.T) {
+	repositories := storetest.New(t)
+	srv := contractfixture.NewTestServer(t, contractfixture.WithSessionStore(repositories))
+	chat := contractfixture.CreateSessionAtPathOnServer(t, srv, t.TempDir(), wire.SessionPostureBuild)
+	const job = "job-1"
+	_, err := repositories.DB().ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, prompt, brief, created_at) VALUES (?, ?, ?, 'implementer', 'p', 'b', '2026-12-20T00:00:00Z')`, job, chat.ProjectID, chat.ID)
+	testutil.FailErr(t, "insert worker job", err)
+	envelope := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
+		Worker: "Ada", AgentType: "implementer", State: string(wire.WorkerSummaryStatusComplete),
+		Summary: "Parser repaired", Body: "The <empty> input is accepted & tested.",
+	})
+	before := "package a\n\nfunc old() {}\n"
+	after := "package a\n\nfunc renamed() {}\n"
+	rows := []wire.Message{
+		{ID: "calls", Role: wire.MessageRoleAssistant, ToolCalls: []wire.ToolCall{
+			{ID: "c1", Name: "task"}, {ID: "c2", Name: "write", Args: map[string]any{"path": "a.go", "content": after}},
+		}},
+		{ID: "dispatched", Role: wire.MessageRoleTool, ToolResult: &wire.ToolResult{
+			Tool: "task", ToolCallID: "c1", AssistantMessageID: "calls", Content: "started", Dispatch: &wire.WorkerDispatch{WorkerID: job},
+		}},
+		{ID: "written", Role: wire.MessageRoleTool, ToolResult: &wire.ToolResult{
+			Tool: "write", ToolCallID: "c2", AssistantMessageID: "calls", Content: "ok",
+			FileEdits:        []wire.FileEditSnapshot{{Path: "a.go", Before: &before, After: after}, {Path: "new.go", After: "package fresh\n"}},
+			OverlayPromotion: &wire.OverlayPromotion{Files: []wire.FileEditSnapshot{{Path: "gone.go", Before: &before, Deleted: true}}},
+		}},
+		{ID: "reported", Role: wire.MessageRoleUser, Visibility: wire.MessageVisibilityInternal, WorkerID: job, Content: envelope, WorkerSummary: &wire.WorkerSummaryMeta{
+			WorkerID: job, WorkerName: "Ada", ChildSessionID: "child", AgentType: "implementer", Status: wire.WorkerSummaryStatusComplete, Envelope: envelope,
+		}},
+	}
+	testutil.FailErr(t, "append transcript", repositories.Transcript.AppendMessages(t.Context(), chat.ID, rows...))
+	export := func(format string) string {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/sessions/"+chat.ID+"/export?format="+format, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s export = %d %s", format, w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+
+	var page wire.SessionTranscriptPage
+	testutil.FailErr(t, "decode JSON export", json.Unmarshal([]byte(export("json")), &page))
+	byID := map[string]wire.Message{}
+	for _, msg := range page.Messages {
+		byID[msg.ID] = msg
+	}
+	if got := byID["dispatched"].WorkerSummary; got == nil || got.Envelope != envelope {
+		t.Errorf("JSON export worker result = %+v", got)
+	}
+	if calls := byID["calls"].ToolCalls; len(calls) != 2 || calls[1].Args["content"] != after {
+		t.Errorf("JSON export call = %+v", calls)
+	}
+	written := byID["written"].ToolResult
+	if written == nil || !reflect.DeepEqual(written.FileEdits, rows[2].ToolResult.FileEdits) || !reflect.DeepEqual(written.OverlayPromotion, rows[2].ToolResult.OverlayPromotion) {
+		t.Errorf("JSON export file changes = %+v", written)
+	}
+
+	markdown := export("md")
+	for _, line := range []string{
+		"Parser repaired", "The <empty> input is accepted & tested.",
+		"+++ b/a.go", "-func old() {}", "+func renamed() {}",
+		"+++ b/new.go", "+package fresh", "--- a/gone.go", "-package a",
+	} {
+		if strings.Count(markdown, line+"\n") != 1 {
+			t.Errorf("Markdown export does not carry %q once", line)
+		}
+	}
+	if t.Failed() {
+		t.Log(markdown)
 	}
 }
