@@ -2,6 +2,7 @@ package security
 
 import (
 	"context"
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -152,7 +153,16 @@ func TestAFileValueReachesAChatThatIsNotOpen(t *testing.T) {
 	const token = "orchard-file-token-6b7a"
 	testutil.FailErr(t, "store a message", r.store.Transcript.AppendMessages(t.Context(), "root-1", wire.Message{ID: "said", Role: wire.MessageRoleUser, Content: "It is " + token}))
 	r.restart()
-	r.runtime.Harvest.OnFilesChanged(r.runtime.sweepProject)
+	r.runtime.Harvest.OnFilesChanged(r.runtime.announceSweeps)
+	running, stop := context.WithCancel(t.Context())
+	ended := make(chan error, 1)
+	go func() { ended <- r.runtime.RunSweeps(running) }()
+	defer func() {
+		stop()
+		if err := <-ended; !errors.Is(err, context.Canceled) {
+			t.Errorf("the sweeps ended with %v", err)
+		}
+	}()
 	capture := r.runtime.Harvest.CaptureFiles(testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "read a credential file", capture.Observe(secretharvest.FileContent{ProjectID: testdbseed.DefaultProjectID, RootID: "root", Path: ".env", Content: []byte("TOKEN=" + token)}))
 	testutil.FailErr(t, "publish its values", capture.Commit())

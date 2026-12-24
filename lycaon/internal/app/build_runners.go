@@ -71,7 +71,7 @@ func registerBackgroundRunners(b *serveBuilder, app *ServeApp) {
 		byName["managed-secret-maintenance"] = registration{run: service.RunMaintenance}
 	}
 	if b.security.Matcher != nil {
-		byName["stored-text-screening"] = registration{run: b.security.RunSweeps, mode: runnerBackgroundOnce}
+		byName["stored-text-screening"] = registration{run: b.security.RunSweeps}
 	}
 	if b.security.Unlocks != nil {
 		byName["vault-unlock-sweep"] = registration{run: b.security.Unlocks.RunSweeper}

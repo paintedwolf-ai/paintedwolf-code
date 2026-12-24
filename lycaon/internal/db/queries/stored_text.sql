@@ -16,7 +16,11 @@ RETURNING CAST(EXISTS (
     JOIN sessions member ON member.root_session_id = swept.root_session_id
     JOIN turns ON turns.session_id = member.id
     WHERE swept.id = stored_text_screenings.session_id
-      AND turns.status IN ('running', 'recovering')
+      AND turns.status IN (
+        -- codegen:TurnStatus.unpublished:start
+        'running', 'recovering'
+        -- codegen:TurnStatus.unpublished:end
+      )
 ) AS INTEGER) AS writing;
 
 -- name: EndStoredTextScreening :exec
@@ -42,7 +46,11 @@ WHERE s.id = ?
   )
   AND NOT EXISTS (
     SELECT 1 FROM turns JOIN sessions member ON member.id = turns.session_id
-    WHERE member.root_session_id = s.root_session_id AND turns.status IN ('running', 'recovering')
+    WHERE member.root_session_id = s.root_session_id AND turns.status IN (
+      -- codegen:TurnStatus.unpublished:start
+      'running', 'recovering'
+      -- codegen:TurnStatus.unpublished:end
+    )
   );
 
 -- name: ListSweepFindings :many

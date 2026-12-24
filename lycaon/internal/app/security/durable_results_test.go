@@ -25,7 +25,6 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/settings"
-	"github.com/lycaon/lycaon/internal/storedtext"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -94,7 +93,7 @@ func (r *recordedResults) startOn(database db.ReadHandle) {
 func (r *recordedResults) resume() {
 	r.t.Helper()
 	testutil.FailErr(r.t, "resume the sweeps", r.runtime.ResumeSweeps(r.t.Context()))
-	testutil.FailErr(r.t, "run the sweeps", r.runtime.RunSweeps(r.t.Context()))
+	testutil.FailErr(r.t, "run the sweeps", r.service.SweepAnnounced(r.t.Context()))
 }
 
 // find is a discovery in the chat, which only memory keeps.

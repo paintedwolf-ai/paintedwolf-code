@@ -36,12 +36,12 @@ func (b *Runtime) BindTranscript(matcher *secretmatch.Matcher, service *transcri
 		return err
 	}
 	b.transcript.Store(service)
-	b.Harvest.OnFilesChanged(b.sweepProject)
+	b.Harvest.OnFilesChanged(b.announceSweeps)
 	if capabilities := b.Capabilities(); capabilities != nil {
 		service.SetSweepEvidence(capabilities.ScreeningValues)
 		// Scheduling runs after writer release and completes within the request drain.
 		capabilities.AddScreeningInvalidationObserver(func(_ context.Context, projectID string) {
-			b.sweepProject(projectID)
+			b.announceSweeps(projectID)
 		})
 	}
 	return nil
@@ -66,20 +66,17 @@ func (b *Runtime) ResumeSweeps(ctx context.Context) error {
 	return nil
 }
 
-// RunSweeps does the announced sweeps.
+// RunSweeps does the announced sweeps until ctx ends.
 func (b *Runtime) RunSweeps(ctx context.Context) error {
-	return b.transcript.Load().SweepAnnounced(ctx)
+	return b.transcript.Load().RunAnnouncedSweeps(ctx)
 }
 
-// sweepProject sweeps a project's chats after a change to its evidence, which
+// announceSweeps names a project's chats after a change to its evidence, which
 // outlives the request that made it.
-func (b *Runtime) sweepProject(projectID string) {
-	service := b.transcript.Load()
-	if err := service.AnnounceSweeps(b.ctx, projectID, b.Harvest.Advance); err != nil {
+func (b *Runtime) announceSweeps(projectID string) {
+	if err := b.transcript.Load().AnnounceSweeps(b.ctx, projectID, b.Harvest.Advance); err != nil {
 		slog.WarnContext(b.ctx, "could not find the chats to screen again", "error", err)
-		return
 	}
-	go func() { _ = service.SweepAnnounced(b.ctx) }()
 }
 
 func storedTextRedactor(matcher *secretmatch.Matcher) sessionstore.TextRedactor {

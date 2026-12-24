@@ -184,7 +184,8 @@ var bootRecovery = []invariants.Invariant{{
 				}
 				if call, ok := n.(*ast.CallExpr); ok {
 					name := invariants.CalleeName(call)
-					if (strings.HasPrefix(name, "Recover") || strings.HasPrefix(name, "runRecover")) &&
+					// Recovery* names a thing, such as a cipher, not the act.
+					if (strings.HasPrefix(name, "Recover") && !strings.HasPrefix(name, "Recovery") || strings.HasPrefix(name, "runRecover")) &&
 						!insideEntry(r, f, stack) {
 						r.ReportAt(call.Pos(), "calls %s inline; register a bootrecovery.Entry", name)
 					}
