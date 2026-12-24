@@ -45,6 +45,7 @@ var (
 	CaptureActionFieldsUnused                   = Code{"CAPTURE_ACTION_FIELDS_UNUSED", api.ToolResultUiVisibilityBenign}
 	CaptureActionsBounds                        = Code{"CAPTURE_ACTIONS_BOUNDS", api.ToolResultUiVisibilityBenign}
 	CaptureDownloadDirDenied                    = Code{"CAPTURE_DOWNLOAD_DIR_DENIED", api.ToolResultUiVisibilityBenign}
+	CaptureDownloadRefused                      = Code{"CAPTURE_DOWNLOAD_REFUSED", api.ToolResultUiVisibilityBenign}
 	CaptureModeInvalid                          = Code{"CAPTURE_MODE_INVALID", api.ToolResultUiVisibilityBenign}
 	CaptureNavigationDenied                     = Code{"CAPTURE_NAVIGATION_DENIED", api.ToolResultUiVisibilityBenign}
 	CaptureOutputOversized                      = Code{"CAPTURE_OUTPUT_OVERSIZED", api.ToolResultUiVisibilityBenign}

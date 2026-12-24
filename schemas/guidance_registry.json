@@ -205,6 +205,13 @@
       "emit": "guard:visual_capture",
       "summary": "The host refused download_dir {{ paintedwolf.path }} as a destination for page attachments."
     },
+    "CAPTURE_DOWNLOAD_REFUSED": {
+      "branch_instruction": "Continue without the refused file, or ask the user where it belongs.",
+      "category": "informational",
+      "emit": "banner",
+      "severity": "info",
+      "summary": "The capture is complete. A file with a refusal in downloads was not saved; the completed ones were. Do not repeat the capture for a refused file."
+    },
     "CAPTURE_MODE_INVALID": {
       "branch_instruction": "Branch on Code CAPTURE_MODE_INVALID; use screenshot, filmstrip, or timeline",
       "category": "recoverable",
