@@ -49,7 +49,7 @@ func TestStateOfObservesRunningStoppedAndExited(t *testing.T) {
 	}
 }
 
-func TestSessionMembersCheckedAndInSession(t *testing.T) {
+func TestSessionMembershipFollowsTheProcess(t *testing.T) {
 	cmd := exec.Command("sleep", "30")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	testutil.FailErr(t, "start session leader", cmd.Start())
@@ -64,9 +64,9 @@ func TestSessionMembersCheckedAndInSession(t *testing.T) {
 	if !ok {
 		t.Fatal("leader incarnation unavailable")
 	}
-	members, status := osprocess.SessionMembersChecked(inc.PID)
+	members, status := osprocess.SessionMembers(inc.PID)
 	if status != osprocess.SessionListingComplete {
-		t.Fatalf("SessionMembersChecked status = %v, want SessionListingComplete", status)
+		t.Fatalf("SessionMembers status = %v, want SessionListingComplete", status)
 	}
 	found := false
 	for _, pid := range members {
@@ -78,9 +78,6 @@ func TestSessionMembersCheckedAndInSession(t *testing.T) {
 	if !found {
 		t.Fatalf("session %d members = %v, want leader %d", inc.PID, members, inc.PID)
 	}
-	if !osprocess.InSession(inc, inc.PID) {
-		t.Fatal("InSession(leader, leader.PID) = false, want true")
-	}
 	gotInc, inspection := osprocess.InspectSessionMember(inc.PID, inc.PID)
 	if inspection != osprocess.SessionMemberVerified || gotInc != inc {
 		t.Fatalf("InspectSessionMember(leader, leader.PID) = (%+v, %v), want (%+v, SessionMemberVerified)", gotInc, inspection, inc)
@@ -91,14 +88,8 @@ func TestSessionMembersCheckedAndInSession(t *testing.T) {
 	if _, got := osprocess.InspectSessionMember(0, inc.PID); got != osprocess.SessionMemberAbsentOrReplaced {
 		t.Fatalf("InspectSessionMember(0, sid) = %v, want SessionMemberAbsentOrReplaced", got)
 	}
-	if osprocess.InSession(osprocess.Incarnation{PID: inc.PID, Start: inc.Start - 1}, inc.PID) {
-		t.Fatal("InSession matched mismatched start time")
-	}
-	if osprocess.InSession(inc, inc.PID+1) {
-		t.Fatal("InSession matched wrong session id")
-	}
-	if _, status := osprocess.SessionMembersChecked(0); status != osprocess.SessionListingFailed {
-		t.Fatalf("SessionMembersChecked(0) status = %v, want SessionListingFailed", status)
+	if _, status := osprocess.SessionMembers(0); status != osprocess.SessionListingFailed {
+		t.Fatalf("SessionMembers(0) status = %v, want SessionListingFailed", status)
 	}
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -171,6 +172,54 @@ func TestReconcileCheckpointRootsKeepsAttachedRoots(t *testing.T) {
 	}
 	if _, err := os.Stat(New(stateRoot, orphanRoot, storetest.New(t, testdbseed.DefaultProjectID).Checkpoints).root); !os.IsNotExist(err) {
 		t.Fatalf("orphan checkpoint root survived: %v", err)
+	}
+}
+
+// A link to a disk that is away still names its folder, and a root that cannot
+// be resolved may name any.
+func TestReconcileCheckpointRootsKeepsWhatARootMayName(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve base", err)
+	disk, link, file := filepath.Join(base, "disk"), filepath.Join(base, "link"), filepath.Join(base, "file")
+	testutil.FailErr(t, "link disk", os.Symlink(disk, link))
+	testutil.FailErr(t, "create file", os.WriteFile(file, nil, 0o600))
+	for name, tc := range map[string]struct {
+		live         string
+		disk, orphan bool
+	}{
+		"link to a missing disk": {link, true, false},
+		"root below a file":      {filepath.Join(file, "root"), true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stateRoot := t.TempDir()
+			kept := map[string]bool{disk: tc.disk, filepath.Join(base, "orphan"): tc.orphan}
+			trees := map[string]string{}
+			for folder := range kept {
+				trees[folder] = enginepaths.ProjectCheckpointDir(enginepaths.SessionCheckpointsRootUnder(stateRoot), folder)
+				testutil.FailErr(t, "seed checkpoints", os.MkdirAll(trees[folder], 0o700))
+			}
+			_, err := ReconcileRoots(stateRoot, []string{tc.live})
+			testutil.FailErr(t, "reconcile checkpoint roots", err)
+			for folder, want := range kept {
+				if _, err := os.Stat(trees[folder]); (err == nil) != want {
+					t.Errorf("checkpoints of %s kept: %v, want %v", filepath.Base(folder), err == nil, want)
+				}
+			}
+		})
+	}
+}
+
+// A root is stored with the letters somebody typed. Where the disk ignores case
+// the folder's own name may differ, and the files are saved under the stored one.
+func TestReconcileCheckpointRootsKeepsARootTypedInOtherLetters(t *testing.T) {
+	stateRoot, base := t.TempDir(), t.TempDir()
+	stored := testutil.FolderTypedInOtherLetters(t, base)
+	store := New(stateRoot, stored, storetest.New(t, testdbseed.DefaultProjectID).Checkpoints)
+	testutil.FailErr(t, "save checkpoints", os.MkdirAll(store.root, 0o700))
+	removed, err := ReconcileRoots(stateRoot, []string{stored})
+	testutil.FailErr(t, "reconcile checkpoint roots", err)
+	if _, statErr := os.Stat(store.root); statErr != nil || removed != 0 {
+		t.Fatalf("an attached root lost its checkpoints: removed %d, %v", removed, statErr)
 	}
 }
 
