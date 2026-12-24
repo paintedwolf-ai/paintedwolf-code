@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflow/persistence"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -116,4 +117,38 @@ func TestBlueprintRelocationRollsBackWhenEventCannotCommit(t *testing.T) {
 	if count != 0 {
 		t.Fatalf("failed relocation retained events: %d", count)
 	}
+}
+
+func TestBlueprintRelocationMovesRunAndWaitingLaunchTogether(t *testing.T) {
+	const from, to = "blueprints/old.md", "blueprints/new.md"
+	db := testdbfixture.Open(t, "relocation-waiting.db")
+	testdbseed.InsertSessionWithRoot(t, db, "session", testdbseed.DefaultProjectID, t.TempDir())
+	store, scaffold := persistence.New(db), persistence.NewSessionScaffoldSQLStore(db)
+	run := &api.WorkflowRun{SessionID: "session", ProjectID: testdbseed.DefaultProjectID, WorkflowID: "plan", WorkflowVersion: "1.0.0", Status: api.WorkflowRunStatusRunning, CurrentPhase: "research", BlueprintPath: from}
+	testutil.FailErr(t, "create run", store.State.CreateState(t.Context(), run, "", nil))
+	testutil.FailErr(t, "store waiting path", scaffold.ChangeVars(t.Context(), "session", func(vars map[string]any) map[string]any {
+		return runstate.SetPendingBlueprintLaunchPath(vars, from)
+	}))
+	requirePaths := func(want string) {
+		t.Helper()
+		current, err := store.Runs.Get(t.Context(), run.ID)
+		testutil.FailErr(t, "read run", err)
+		vars, err := scaffold.GetVars(t.Context(), "session")
+		testutil.FailErr(t, "read start record", err)
+		if waiting := runstate.PendingBlueprintLaunchPath(vars); current.BlueprintPath != want || waiting != want {
+			t.Fatalf("run path = %q, waiting path = %q, want both %q", current.BlueprintPath, waiting, want)
+		}
+	}
+	for _, reading := range []bool{true, false} {
+		restore := testdbfixture.RejectScaffoldChange(t, db, reading)
+		_, err := store.Blueprints.RelocateBlueprintPath(t.Context(), run.ProjectID, from, to)
+		restore()
+		if err == nil {
+			t.Fatalf("relocation hid a failure (reading = %t)", reading)
+		}
+		requirePaths(from)
+	}
+	_, err := store.Blueprints.RelocateBlueprintPath(t.Context(), run.ProjectID, from, to)
+	testutil.FailErr(t, "relocate", err)
+	requirePaths(to)
 }

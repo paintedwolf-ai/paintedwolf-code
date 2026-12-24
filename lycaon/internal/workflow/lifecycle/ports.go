@@ -86,7 +86,7 @@ type FeedbackNotifications interface {
 	NotifyPending(context.Context, string, map[string]any)
 }
 type StartScaffold interface {
-	ClearStartState(context.Context, string)
+	ClearStartState(context.Context, string) error
 }
 type AskCancellation interface {
 	CancelPendingAsk(map[string]any, string) map[string]any

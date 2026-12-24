@@ -39,47 +39,37 @@ func (m *Scaffold) SetPendingBlueprintLaunchPath(ctx context.Context, sessionID,
 	})
 }
 
-// TakePendingBlueprintLaunchPath returns and clears a deferred launch seed path.
-func (m *Scaffold) TakePendingBlueprintLaunchPath(ctx context.Context, sessionID string) string {
+// TakePendingBlueprintLaunchPath returns the waiting launch path once it is no longer stored.
+func (m *Scaffold) TakePendingBlueprintLaunchPath(ctx context.Context, sessionID string) (string, error) {
 	if m == nil || m.Store == nil {
-		return ""
+		return "", nil
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return ""
+		return "", nil
 	}
 	path := ""
-	_ = m.Store.ChangeVars(ctx, sessionID, func(vars map[string]any) map[string]any {
+	if err := m.Store.ChangeVars(ctx, sessionID, func(vars map[string]any) map[string]any {
 		path = runstate.PendingBlueprintLaunchPath(vars)
 		if path == "" {
 			return nil
 		}
 		return runstate.SetPendingBlueprintLaunchPath(vars, "")
-	})
-	return path
+	}); err != nil {
+		return "", err
+	}
+	return path, nil
 }
 
-func (m *Scaffold) ClearStartState(ctx context.Context, sessionID string) {
+func (m *Scaffold) ClearStartState(ctx context.Context, sessionID string) error {
 	if m == nil || m.Store == nil {
-		return
+		return nil
 	}
-	_ = m.Store.ChangeVars(ctx, sessionID, runstate.ClearWorkflowStartState)
+	return m.Store.ChangeVars(ctx, sessionID, runstate.ClearWorkflowStartState)
 }
 
 // Scaffold holds a chat's proposed workflow and its waiting plan path.
 type Scaffold struct{ Store runstate.ScaffoldRepository }
-
-func (m *Scaffold) RebindPendingLaunchPath(ctx context.Context, sessionID, from, to string) {
-	if m == nil || m.Store == nil {
-		return
-	}
-	_ = m.Store.ChangeVars(ctx, sessionID, func(vars map[string]any) map[string]any {
-		if runstate.PendingBlueprintLaunchPath(vars) != from {
-			return nil
-		}
-		return runstate.SetPendingBlueprintLaunchPath(vars, to)
-	})
-}
 
 // ProposedStart reads the pending catalog selection from the session scaffold.
 func (m *Scaffold) ProposedStart(ctx context.Context, sessionID string) (workflowID, version, presetID string, ok bool, err error) {

@@ -3,11 +3,13 @@ package inputs
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestScaffoldWritersKeepEachOthersChanges(t *testing.T) {
@@ -17,27 +19,30 @@ func TestScaffoldWritersKeepEachOthersChanges(t *testing.T) {
 		launch    = "plans/launch.md"
 		moved     = "plans/moved.md"
 	)
-	propose := func(m *Scaffold) error {
-		return m.NoteWorkflowStartProposal(t.Context(), sessionID, "plan", "1.0.1")
+	scaffoldOn := func(database db.Handle) *Scaffold {
+		return &Scaffold{Store: workflowpersistence.NewSessionScaffoldSQLStore(database)}
+	}
+	propose := func(database db.Handle) error {
+		return scaffoldOn(database).NoteWorkflowStartProposal(t.Context(), sessionID, "plan", "1.0.1")
 	}
 	pathWriters := map[string]struct {
-		write func(*Scaffold) error
+		write func(db.Handle) error
 		want  string
 	}{
-		"set": {want: launch, write: func(m *Scaffold) error {
-			return m.SetPendingBlueprintLaunchPath(t.Context(), sessionID, launch)
+		"set": {want: launch, write: func(database db.Handle) error {
+			return scaffoldOn(database).SetPendingBlueprintLaunchPath(t.Context(), sessionID, launch)
 		}},
-		"take": {want: "", write: func(m *Scaffold) error {
-			m.TakePendingBlueprintLaunchPath(t.Context(), sessionID)
-			return nil
+		"take": {want: "", write: func(database db.Handle) error {
+			_, err := scaffoldOn(database).TakePendingBlueprintLaunchPath(t.Context(), sessionID)
+			return err
 		}},
-		"rebind": {want: moved, write: func(m *Scaffold) error {
-			m.RebindPendingLaunchPath(t.Context(), sessionID, seeded, moved)
-			return nil
+		"move": {want: moved, write: func(database db.Handle) error {
+			_, err := workflowpersistence.New(database).Blueprints.RelocateBlueprintPath(t.Context(), testdbseed.DefaultProjectID, seeded, moved)
+			return err
 		}},
 	}
 	for name, path := range pathWriters {
-		orders := map[string][2]func(*Scaffold) error{
+		orders := map[string][2]func(db.Handle) error{
 			"proposal before " + name: {propose, path.write},
 			name + " before proposal": {path.write, propose},
 		}
@@ -45,12 +50,15 @@ func TestScaffoldWritersKeepEachOthersChanges(t *testing.T) {
 			t.Run(order, func(t *testing.T) {
 				database := testdbfixture.Open(t, "scaffold.db")
 				testdbseed.InsertSession(t, database, sessionID, testdbseed.DefaultProjectID)
-				scaffold := &Scaffold{Store: workflowpersistence.NewSessionScaffoldSQLStore(database)}
+				scaffold := scaffoldOn(database)
+				testutil.FailErr(t, "bind run", workflowpersistence.New(database).State.CreateState(t.Context(), &api.WorkflowRun{
+					SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkflowID: "plan", WorkflowVersion: "1.0.1",
+					Status: api.WorkflowRunStatusRunning, CurrentPhase: "research", BlueprintPath: seeded,
+				}, "", nil))
 				testutil.FailErr(t, "seed path", scaffold.SetPendingBlueprintLaunchPath(t.Context(), sessionID, seeded))
-				contended := &Scaffold{Store: workflowpersistence.NewSessionScaffoldSQLStore(testdbfixture.BeforeWrite(database, func() {
-					testutil.FailErr(t, "first write", writes[0](scaffold))
-				}))}
-				testutil.FailErr(t, "second write", writes[1](contended))
+				testutil.FailErr(t, "second write", writes[1](testdbfixture.BeforeWrite(database, func() {
+					testutil.FailErr(t, "first write", writes[0](database))
+				})))
 
 				vars, err := scaffold.Store.GetVars(t.Context(), sessionID)
 				testutil.FailErr(t, "read vars", err)

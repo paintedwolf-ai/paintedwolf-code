@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -95,6 +96,8 @@ func (s *Blueprints) BlueprintApprovalMatches(ctx context.Context, projectID, pa
 	return count == 1, err
 }
 
+// RelocateBlueprintPath moves every run bound to from, and the waiting launch
+// path of those runs' chats, in one transaction.
 func (s *Blueprints) RelocateBlueprintPath(ctx context.Context, projectID, from, to string) ([]string, error) {
 	projectID = strings.TrimSpace(projectID)
 	from = strings.TrimSpace(from)
@@ -107,7 +110,8 @@ func (s *Blueprints) RelocateBlueprintPath(ctx context.Context, projectID, from,
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := s.transactions.queries.WithTx(tx).RelocateWorkflowRunBlueprintPaths(ctx, db.RelocateWorkflowRunBlueprintPathsParams{
+	queries := s.transactions.queries.WithTx(tx)
+	rows, err := queries.RelocateWorkflowRunBlueprintPaths(ctx, db.RelocateWorkflowRunBlueprintPathsParams{
 		ToPath:    db.NullString(to),
 		UpdatedAt: timelayout.Format(time.Now().UTC()),
 		ProjectID: projectID,
@@ -134,6 +138,14 @@ func (s *Blueprints) RelocateBlueprintPath(ctx context.Context, projectID, from,
 			continue
 		}
 		seen[sessionID] = struct{}{}
+		if err := changeScaffoldVars(ctx, queries, sessionID, func(vars map[string]any) map[string]any {
+			if runstate.PendingBlueprintLaunchPath(vars) != from {
+				return nil
+			}
+			return runstate.SetPendingBlueprintLaunchPath(vars, to)
+		}); err != nil {
+			return nil, err
+		}
 		out = append(out, sessionID)
 	}
 	if err := tx.Commit(); err != nil {

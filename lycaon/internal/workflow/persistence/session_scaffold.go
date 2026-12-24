@@ -58,7 +58,13 @@ func (s *SessionScaffoldSQLStore) ChangeVars(ctx context.Context, sessionID stri
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	queries := s.queries.WithTx(tx)
+	if err := changeScaffoldVars(ctx, s.queries.WithTx(tx), sessionID, change); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func changeScaffoldVars(ctx context.Context, queries *db.Queries, sessionID string, change func(vars map[string]any) map[string]any) error {
 	vars, err := readScaffoldVars(ctx, queries, sessionID)
 	if err != nil {
 		return err
@@ -71,12 +77,9 @@ func (s *SessionScaffoldSQLStore) ChangeVars(ctx context.Context, sessionID stri
 	if err != nil {
 		return err
 	}
-	if err := queries.UpsertSessionScaffoldVars(ctx, db.UpsertSessionScaffoldVarsParams{
+	return queries.UpsertSessionScaffoldVars(ctx, db.UpsertSessionScaffoldVarsParams{
 		SessionID: sessionID,
 		VarsJson:  string(payload),
 		UpdatedAt: timelayout.Format(time.Now().UTC()),
-	}); err != nil {
-		return err
-	}
-	return tx.Commit()
+	})
 }

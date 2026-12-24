@@ -97,7 +97,9 @@ func (m *Commands) exitRun(ctx context.Context, sessionID, runID string, expecte
 		return nil, fmt.Errorf("%w: run %s expected revision %d, actual %d", runstate.ErrRevisionConflict, runID, expectedRevision, target.Revision)
 	}
 	if reason != runstate.ExitReasonSupersededByWorkflowStart {
-		m.Scaffold.ClearStartState(ctx, sessionID)
+		if err := m.Scaffold.ClearStartState(ctx, sessionID); err != nil {
+			return nil, err
+		}
 	}
 	if target.ParentRunID != nil && strings.TrimSpace(*target.ParentRunID) != "" {
 		run, err := m.CancelRun(ctx, target.ID, expectedRevision, reason, true)

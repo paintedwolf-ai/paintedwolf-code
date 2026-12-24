@@ -62,7 +62,11 @@ func (m *Service) ResolvePlanForStart(ctx context.Context, req api.StartWorkflow
 		}
 		return m.retargetDraft(ctx, projectID, blueprintPath, title)
 	}
-	if pending := m.Scaffold.TakePendingBlueprintLaunchPath(ctx, sessionID); pending != "" {
+	pending, err := m.Scaffold.TakePendingBlueprintLaunchPath(ctx, sessionID)
+	if err != nil {
+		return "", err
+	}
+	if pending != "" {
 		if err := m.Creator.ResolveDraft(ctx, projectID, pending); err != nil {
 			if errors.Is(err, blueprint.ErrNotFound) {
 				return "", runstate.ErrPlanNotFound

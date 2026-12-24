@@ -61,7 +61,6 @@ func (m *Service) RebindBlueprintPath(ctx context.Context, projectID, from, to s
 	}
 	for _, sessionID := range sessions {
 		_ = m.retargetBlueprintTranscriptPath(ctx, sessionID, from, to)
-		m.Scaffold.RebindPendingLaunchPath(ctx, sessionID, from, to)
 	}
 	if run, err := m.Runs.ActiveByProjectForBlueprint(ctx, projectID, to); err == nil && run != nil {
 		stamped, _ := m.Vars.Stamp(ctx, run.ID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
