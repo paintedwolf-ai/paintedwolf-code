@@ -25761,6 +25761,7 @@ components:
             $ref: '#/components/schemas/DatabaseImpact'
         review:
           $ref: '#/components/schemas/DatabaseStagedReview'
+          x-go-pointer: true
     DatabaseReviewRequest:
       type: object
       x-go-generate: true
