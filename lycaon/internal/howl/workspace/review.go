@@ -236,15 +236,19 @@ func (r *Reviews) Enqueue(ctx context.Context, in relation.Intent) error {
 		}
 		review = Review{Intent: in, State: ReviewFailed, Reason: relation.ReasonCannotValidateSource}
 	}
-	return r.save(ctx, review, ReviewPending)
+	_, err = r.save(ctx, review, ReviewPending)
+	return err
 }
 
-func (r *Reviews) save(ctx context.Context, item Review, from ReviewState) error {
+// save moves a proposal on and returns it in the state it was given. A new
+// proposal replaces the ready one for the same target. One that goes back to
+// ready is itself canceled when another took its place.
+func (r *Reviews) save(ctx context.Context, item Review, from ReviewState) (Review, error) {
 	b, err := json.Marshal(item)
 	if err != nil {
-		return Unreadable(err)
+		return Review{}, Unreadable(err)
 	}
-	return r.access(ctx, true, func(tx *sql.Tx) error {
+	err = r.access(ctx, true, func(tx *sql.Tx) error {
 		in := item.Intent
 		_, size, hunks, err := reviewUsage(ctx, tx, in.PlanID)
 		if err != nil {
@@ -252,6 +256,15 @@ func (r *Reviews) save(ctx context.Context, item Review, from ReviewState) error
 		}
 		if size+len(b) > maxReviewBytes || hunks+len(item.Preview.Hunks) > maxReviewRows {
 			return shell.ErrQuota
+		}
+		if item.State == ReviewReady && from == ReviewApplying {
+			var replaced bool
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM reviews WHERE owner=? AND authority=? AND target=? AND plan<>? AND state=?)", r.entry.Key, r.entry.root.Authority, target(in), in.PlanID, ReviewReady).Scan(&replaced); err != nil {
+				return err
+			}
+			if replaced {
+				item.State = ReviewCanceled
+			}
 		}
 		res, err := tx.ExecContext(ctx, "UPDATE reviews SET state=?,payload=?,hunks=? WHERE plan=? AND owner=? AND authority=? AND state=?", item.State, b, len(item.Preview.Hunks), in.PlanID, r.entry.Key, r.entry.root.Authority, from)
 		if err != nil {
@@ -267,4 +280,8 @@ func (r *Reviews) save(ctx context.Context, item Review, from ReviewState) error
 		}
 		return err
 	})
+	if err != nil {
+		return Review{}, err
+	}
+	return item, nil
 }
