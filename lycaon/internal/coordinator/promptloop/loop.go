@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/hostctx"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -181,7 +183,8 @@ loop:
 		}
 		if l.Control.Deps.AssertRunnable != nil {
 			if err := l.Control.Deps.AssertRunnable(turnCtx, id); err != nil {
-				if st.lastAssistantID != "" {
+				var unread *workflowfacts.UnreadError
+				if st.lastAssistantID != "" && !errors.As(err, &unread) {
 					loopExit = loopExitAssertRunnable
 					break
 				}

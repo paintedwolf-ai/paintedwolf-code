@@ -18,7 +18,6 @@ type HostObligationHold struct {
 }
 
 // HostObligationHolds returns the active run's unsettled host obligations.
-// Callers leave turns enabled on read errors so the session can report failures.
 func (m *Obligations) HostObligationHolds(ctx context.Context, sessionID string) ([]HostObligationHold, error) {
 	if m == nil || m.Runs == nil {
 		return nil, nil
@@ -85,10 +84,7 @@ func (m *Obligations) HostObligationHolds(ctx context.Context, sessionID string)
 // HostObligationHeld reports whether a host observer holds the current phase.
 func (m *Obligations) HostObligationHeld(ctx context.Context, sessionID string) (bool, error) {
 	holds, err := m.HostObligationHolds(ctx, sessionID)
-	if err != nil {
-		return false, err
-	}
-	return len(holds) > 0, nil
+	return len(holds) > 0, runstate.Unread("host obligations of phase", err)
 }
 
 // HostObligationHoldKinds names the holding kinds for park reasons and copy.

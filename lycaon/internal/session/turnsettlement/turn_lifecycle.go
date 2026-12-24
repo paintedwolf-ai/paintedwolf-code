@@ -16,11 +16,12 @@ import (
 const (
 	ReadFailureCode           = "COORDINATOR_STATE_READ_UNKNOWN"
 	ContinuationExhaustedCode = "COORDINATOR_CONTINUATION_EXHAUSTED"
+	WorkflowUnreadCode        = "WORKFLOW_STATE_UNREAD"
 )
 
 // NoticeCodes lists every settlement notice code.
 func NoticeCodes() []string {
-	return []string{ReadFailureCode, ContinuationExhaustedCode}
+	return []string{ReadFailureCode, ContinuationExhaustedCode, WorkflowUnreadCode}
 }
 
 // SetNotices binds the copy of every settlement notice and refuses a catalog
@@ -54,6 +55,19 @@ func (m *Service) exhaustedSettlement() deferredTurnSettlement {
 		disposition:     api.SessionIdleDispositionCompleted,
 		closeoutBlocked: m.blockedNotice(ContinuationExhaustedCode),
 	}
+}
+
+// Hold settles a finished turn as held because its workflow could not be read.
+// The session goes idle with the notice and stays open to its next wake.
+func (m *Service) Hold(ctx context.Context, sessionID string) *promptresult.CloseoutBlocked {
+	blocked := m.blockedNotice(WorkflowUnreadCode)
+	if !m.gate.InProgress(ctx, sessionID) {
+		m.deferredTurnSettlement.putEntry(sessionID, deferredTurnSettlement{
+			disposition:     api.SessionIdleDispositionCompleted,
+			closeoutBlocked: blocked,
+		})
+	}
+	return blocked
 }
 
 type deferredTurnSettlement struct {

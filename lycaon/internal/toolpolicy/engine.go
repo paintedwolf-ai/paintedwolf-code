@@ -6,7 +6,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"log/slog"
 	"strings"
 	"sync"
 
@@ -24,7 +23,7 @@ import (
 
 // Engine answers whether a tool may appear in the LLM schema and whether it may run.
 type Engine interface {
-	ListForPrompt(ctx context.Context, sess *api.Session, profileID string) []tools.ToolMeta
+	ListForPrompt(ctx context.Context, sess *api.Session, profileID string) ([]tools.ToolMeta, error)
 	EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error
 }
 
@@ -62,9 +61,9 @@ func NewEngine(deps EngineDeps) Engine {
 	return &engine{deps: deps}
 }
 
-func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID string) []tools.ToolMeta {
+func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID string) ([]tools.ToolMeta, error) {
 	if e == nil || e.deps.ToolLister == nil {
-		return nil
+		return nil, nil
 	}
 	if sess != nil && strings.TrimSpace(sess.ID) != "" {
 		ctx = sandbox.WithSessionID(ctx, sess.ID)
@@ -77,8 +76,7 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 	if e.deps.ToolAccess != nil {
 		access, err := e.deps.ToolAccess(ctx, sess)
 		if err != nil {
-			slog.WarnContext(ctx, "Read workflow tool access; only the profile's tools are offered", "session_id", sess.ID, "error", err)
-			access = sandbox.ToolAccessProfile
+			return nil, err
 		}
 		filter.ToolAccess = access
 	}
@@ -119,7 +117,7 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 		}
 		out = append(out, meta)
 	}
-	return out
+	return out, nil
 }
 
 func (e *engine) EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error {

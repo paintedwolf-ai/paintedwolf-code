@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -116,7 +117,8 @@ func TestWorkflowPolicyIsKnownOrAnError(t *testing.T) {
 				t.Helper()
 				*slot = unread
 				defer func() { *slot = nil }()
-				if got, err := reader.read("sess-1"); !errors.Is(err, unread) {
+				var held *workflowfacts.UnreadError
+				if got, err := reader.read("sess-1"); !errors.Is(err, unread) || !errors.As(err, &held) {
 					t.Fatalf("unread %s: got %#v, %v", read, got, err)
 				}
 			}
@@ -131,5 +133,43 @@ func TestWorkflowPolicyIsKnownOrAnError(t *testing.T) {
 			}
 			answers("sess-1", reader.declared)
 		})
+	}
+}
+
+type unreadableSessions struct {
+	SessionLookup
+	err error
+}
+
+func (s *unreadableSessions) Get(ctx context.Context, id string) (*api.Session, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.SessionLookup.Get(ctx, id)
+}
+
+// A plan is ready to implement by its run and session as they are. One that
+// cannot be read is an error, never readiness.
+func TestPlanReadinessNeedsReadFacts(t *testing.T) {
+	ctx := t.Context()
+	mgr, _, _, _ := testManager(t)
+	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"obligationtest@1.0.0": obligationTestManifest()})
+	wireTestObligation(t, mgr, &stubWorkflowObligation{status: api.WorkflowRunObligation{Kind: "scan", Status: api.ObligationStatusPending}})
+	_, err := startRun(ctx, mgr, "sess-1", "obligationtest", "1.0.0")
+	testutil.FailErr(t, "start run", err)
+
+	sessions := &unreadableSessions{SessionLookup: mgr.Policy.Sessions}
+	runs := &policyRuns{RunsRepository: mgr.Store.Runs}
+	ready := RegistryWorkflowReadyChecker{Registry: conditions.NewConditionRegistry(), Sessions: sessions, Runs: runs}
+	unread := errors.New("store cannot be read")
+	for read, slot := range map[string]*error{"session": &sessions.err, "run": &runs.runErr, "variables": &runs.varsErr} {
+		*slot = unread
+		if met, err := ready.ImplementWorkflowReady(ctx, "sess-1", "plan.md"); met || !errors.Is(err, unread) {
+			t.Errorf("unread %s: ready = %v, %v", read, met, err)
+		}
+		*slot = nil
+		if _, err := ready.ImplementWorkflowReady(ctx, "sess-1", "plan.md"); err != nil {
+			t.Errorf("after the %s can be read: %v", read, err)
+		}
 	}
 }

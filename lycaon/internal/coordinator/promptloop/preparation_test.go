@@ -196,8 +196,8 @@ type i7PolicyStub struct {
 	metas []tools.ToolMeta
 }
 
-func (p i7PolicyStub) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return p.metas
+func (p i7PolicyStub) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return p.metas, nil
 }
 
 func (i7PolicyStub) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {

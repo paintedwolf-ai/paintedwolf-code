@@ -51,7 +51,7 @@ func (m *SessionPolicy) AssertSessionRunnable(ctx context.Context, sessionID str
 	}
 	mode, err := m.sessionMode(ctx, sessionID)
 	if err != nil {
-		return err
+		return runstate.Unread("chat mode", err)
 	}
 	active, err := m.activeRunForPolicy(ctx, sessionID)
 	if err != nil {
@@ -63,7 +63,7 @@ func (m *SessionPolicy) AssertSessionRunnable(ctx context.Context, sessionID str
 		}
 		sess, err := m.Sessions.Get(ctx, sessionID)
 		if err != nil {
-			return err
+			return runstate.Unread("session of workflow", err)
 		}
 		if sess != nil && sess.IsWorkerChild() {
 			return nil
@@ -104,7 +104,7 @@ func (m *SessionPolicy) CurrentPhase(ctx context.Context, sessionID string) (str
 	}
 	active, err := m.activeRunForPolicy(ctx, sessionID)
 	if err != nil {
-		return "", fmt.Errorf("read active workflow run: %w", err)
+		return "", err
 	}
 	if active == nil {
 		return "", nil
@@ -129,15 +129,12 @@ func (m *SessionPolicy) activeManifest(ctx context.Context, sessionID string) (*
 		return nil, workflowdef.Manifest{}, nil
 	}
 	active, err := m.activeRunForPolicy(ctx, sessionID)
-	if err != nil {
-		return nil, workflowdef.Manifest{}, fmt.Errorf("read active workflow run: %w", err)
-	}
-	if active == nil {
-		return nil, workflowdef.Manifest{}, nil
+	if err != nil || active == nil {
+		return nil, workflowdef.Manifest{}, err
 	}
 	manifest, err := m.Resolver.ForRun(ctx, active)
 	if err != nil {
-		return nil, workflowdef.Manifest{}, fmt.Errorf("read workflow of run: %w", err)
+		return nil, workflowdef.Manifest{}, runstate.Unread("workflow of run", err)
 	}
 	return active, manifest, nil
 }
@@ -174,11 +171,11 @@ func (m *SessionPolicy) PendingObligations(ctx context.Context, sessionID string
 	}
 	vars, err := m.Runs.GetScaffoldVars(ctx, active.ID)
 	if err != nil {
-		return workflowfacts.PendingObligations{}, fmt.Errorf("read phase obligations: %w", err)
+		return workflowfacts.PendingObligations{}, runstate.Unread("phase obligations", err)
 	}
 	sess, err := m.Sessions.Get(ctx, active.SessionID)
 	if err != nil {
-		return workflowfacts.PendingObligations{}, fmt.Errorf("read phase obligations: %w", err)
+		return workflowfacts.PendingObligations{}, runstate.Unread("phase obligations", err)
 	}
 	// Check only obligation gates.
 	ec := conditions.EvalContextFromRun(ctx, sess, active, vars)
@@ -193,7 +190,7 @@ func (m *SessionPolicy) PendingObligations(ctx context.Context, sessionID string
 		}
 	}
 	if len(pending.Kinds) == 0 && unread != nil {
-		return workflowfacts.PendingObligations{}, fmt.Errorf("read phase obligations: %w", unread)
+		return workflowfacts.PendingObligations{}, runstate.Unread("phase obligations", unread)
 	}
 	return pending, nil
 }
@@ -214,7 +211,7 @@ func (m *SessionPolicy) ActiveReviewVerdictPending(ctx context.Context, sessionI
 	}
 	vars, err := m.Runs.GetScaffoldVars(ctx, active.ID)
 	if err != nil {
-		return false, fmt.Errorf("read review verdict: %w", err)
+		return false, runstate.Unread("review verdict", err)
 	}
 	return !workflowgates.SatisfiedInVars(vars, "evidence_passed:"+key), nil
 }
@@ -242,7 +239,7 @@ func (m *SessionPolicy) ResolvedRequest(ctx context.Context, sessionID string) (
 	}
 	active, vars, err := m.Runs.ActiveStateBySession(ctx, sessionID)
 	if err != nil {
-		return workflowfacts.ResolvedWorkflowRequest{}, fmt.Errorf("read active workflow run: %w", err)
+		return workflowfacts.ResolvedWorkflowRequest{}, runstate.Unread("active workflow run", err)
 	}
 	if active == nil {
 		return workflowfacts.ResolvedWorkflowRequest{}, nil
@@ -265,7 +262,7 @@ func (m *SessionPolicy) requestOpeningMessageID(ctx context.Context, run *api.Wo
 	for run.StartMessageID == "" && run.ParentRunID != nil {
 		parent, err := m.Runs.Get(ctx, *run.ParentRunID)
 		if err != nil {
-			return "", fmt.Errorf("read parent workflow run %s: %w", *run.ParentRunID, err)
+			return "", runstate.Unread("parent workflow run "+*run.ParentRunID, err)
 		}
 		run = parent
 	}
@@ -277,14 +274,17 @@ func (m *SessionPolicy) AssertRunnable(ctx context.Context, runID string) error 
 		return nil
 	}
 	run, err := m.Runs.Get(ctx, runID)
-	if err != nil {
+	if errors.Is(err, runstate.ErrNotFound) {
 		return err
+	}
+	if err != nil {
+		return runstate.Unread("workflow run", err)
 	}
 	switch run.Status {
 	case api.WorkflowRunStatusRunning:
 		if m != nil && m.Resolver != nil {
 			_, err := m.Resolver.ForRun(ctx, run)
-			return err
+			return runstate.Unread("workflow of run", err)
 		}
 		return nil
 	case api.WorkflowRunStatusPaused:
@@ -331,7 +331,8 @@ func (m *SessionPolicy) HumanApprovalAwaiting(ctx context.Context, sessionID str
 	}
 	vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
 	if err != nil {
-		return false, err
+		return false, runstate.Unread("approval of phase", err)
 	}
-	return m.Approvals.AwaitsHumanApproval(ctx, run, vars)
+	awaiting, err := m.Approvals.AwaitsHumanApproval(ctx, run, vars)
+	return awaiting, runstate.Unread("approval of phase", err)
 }

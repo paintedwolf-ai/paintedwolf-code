@@ -96,14 +96,14 @@ func (m *Ambient) activePhaseDef(ctx context.Context, sessionID string) (workflo
 	}
 	active, err := m.Runs.ActiveBySession(ctx, sessionID)
 	if err != nil {
-		return workflowdef.PhaseDef{}, fmt.Errorf("read active workflow run: %w", err)
+		return workflowdef.PhaseDef{}, runstate.Unread("active workflow run", err)
 	}
 	if active == nil {
 		return workflowdef.PhaseDef{}, nil
 	}
 	manifest, err := m.Resolver.ForRun(ctx, active)
 	if err != nil {
-		return workflowdef.PhaseDef{}, fmt.Errorf("read workflow of run: %w", err)
+		return workflowdef.PhaseDef{}, runstate.Unread("workflow of run", err)
 	}
 	phase, _ := manifest.PhaseByID(active.CurrentPhase)
 	return phase, nil

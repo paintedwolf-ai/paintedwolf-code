@@ -358,9 +358,18 @@ func (l *toolBatch) executeToolCallsInTurn(
 		result.history, result.turnTools, err = l.closeBatchForHostFault(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st, fault)
 		return result, err
 	}
+	// The next turn that opens reads again.
+	holdBatch := func(unread error) (toolBatchOutcome, error) {
+		var err error
+		result.history, result.turnTools, err = l.settleUnattemptedCalls(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st, true)
+		if err != nil {
+			return result, err
+		}
+		return result, unread
+	}
 	startHolds, err := l.Control.batchStartHolds(ctx, sessionID, turnSurfaceID)
 	if err != nil {
-		return endBatch(err)
+		return holdBatch(err)
 	}
 	// Batch closure survives request cancellation.
 	l.Nudges.publishWorkerProgress(ctx, sess, st.workerRunID(), st.progress().BeginBatch(toolCallNames(toolCalls), time.Now()), false)
@@ -412,11 +421,11 @@ func (l *toolBatch) executeToolCallsInTurn(
 				native.WorkerToolEndsCycle(out.toolName, out.toolMsg.ToolResult)
 			if !ends {
 				if ends, err = l.Control.hostHITLParked(ctx, sessionID, startHolds); err != nil {
-					return endBatch(err)
+					return holdBatch(err)
 				}
 			}
 			if ends {
-				result.history, result.turnTools, err = l.settleUnattemptedCalls(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st)
+				result.history, result.turnTools, err = l.settleUnattemptedCalls(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st, false)
 				result.breakToolLoop = true
 				return result, err
 			}
@@ -447,10 +456,10 @@ func (l *toolBatch) executeToolCallsInTurn(
 		}
 		parked, err := l.Control.hostHITLParked(ctx, sessionID, startHolds)
 		if err != nil {
-			return endBatch(err)
+			return holdBatch(err)
 		}
 		if parked {
-			result.history, result.turnTools, err = l.settleUnattemptedCalls(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st)
+			result.history, result.turnTools, err = l.settleUnattemptedCalls(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st, false)
 			result.breakToolLoop = true
 			return result, err
 		}
