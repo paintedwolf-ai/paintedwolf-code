@@ -10,3 +10,4 @@ components:
         - resource_limit
         - preparation_failed
         - expired
+        - confinement_unavailable

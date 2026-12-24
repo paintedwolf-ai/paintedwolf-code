@@ -1,11 +1,12 @@
 import type { Message, VisualArtifactSource } from "../../api/types.ts";
+import { ATTACHMENT_KIND, MESSAGE_ORIGIN, MESSAGE_ROLE, VISUAL_ARTIFACT_SOURCE } from "../../api/vocab.generated.ts";
 import { isDenTranscriptMessage } from "../transcript/projection/message-transcript.ts";
 import { isMessageRoleConversational } from "../../api/vocab-groups.generated.ts";
 
 /** Transcript projection face. */
 export type ArtifactFace = "producer" | "present";
 
-/** Mime, caption, source, and pixel size from a tool_result.visual that named this id. */
+/** Producer metadata for one visual. */
 export type VisualArtifactMeta = {
   mime: string;
   caption: string;
@@ -113,14 +114,23 @@ export function buildCanonicalArtifactPlacement(
     sites.set(key, { ...placement, artifactId: id });
   };
 
-  for (const msg of messages) {
+  const collectMetadata = (msg: Message) => {
     const visual = msg.tool_result?.visual;
     if (visual) recordVisualMeta(metas, visual);
-  }
-  for (const msg of options?.metaMessages ?? []) {
-    const visual = msg.tool_result?.visual;
-    if (visual) recordVisualMeta(metas, visual);
-  }
+    if (msg.role !== MESSAGE_ROLE.USER) return;
+    // Uploaded images carry their producer facts on the attachment part.
+    for (const part of msg.content_parts ?? []) {
+      if (part.origin !== MESSAGE_ORIGIN.ATTACHMENT || part.attachment_kind !== ATTACHMENT_KIND.IMAGE) continue;
+      if (!part.artifact_id || !part.media_type?.trim()) continue;
+      recordVisualMeta(metas, {
+        id: part.artifact_id,
+        mime: part.media_type,
+        source: VISUAL_ARTIFACT_SOURCE.USER,
+      });
+    }
+  };
+  messages.forEach(collectMetadata);
+  options?.metaMessages?.forEach(collectMetadata);
 
   for (const msg of sortMessagesByOrd(messages)) {
     const visual = msg.tool_result?.visual;
