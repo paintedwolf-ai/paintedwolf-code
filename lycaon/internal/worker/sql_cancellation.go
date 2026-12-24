@@ -2,59 +2,21 @@ package worker
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// CancelOwnership identifies the host-owned operation that won a job's
-// cancellation transition. When attached via WithCancelOwnership and the caller
-// wins CancelJob, the ownership record is inserted into worker_operations inside
-// the same SQLite transaction as the job's canceled status update.
-type CancelOwnership struct {
-	OperationID string
-	SessionID   string
-	Kind        string
-	BatchID     string
-}
-
-type cancelOwnershipContextKey struct{}
-
-// WithCancelOwnership attaches structured cancellation ownership metadata to ctx.
-func WithCancelOwnership(ctx context.Context, owner CancelOwnership) context.Context {
-	return context.WithValue(ctx, cancelOwnershipContextKey{}, owner)
-}
-
-func cancelOwnershipFromContext(ctx context.Context) (CancelOwnership, bool) {
-	if ctx == nil {
-		return CancelOwnership{}, false
-	}
-	owner, ok := ctx.Value(cancelOwnershipContextKey{}).(CancelOwnership)
-	if !ok {
-		return CancelOwnership{}, false
-	}
-	owner.OperationID = strings.TrimSpace(owner.OperationID)
-	owner.SessionID = strings.TrimSpace(owner.SessionID)
-	owner.Kind = strings.TrimSpace(owner.Kind)
-	owner.BatchID = strings.TrimSpace(owner.BatchID)
-	if owner.OperationID == "" || owner.SessionID == "" || owner.Kind == "" {
-		return CancelOwnership{}, false
-	}
-	return owner, true
-}
-
 // CancelJob finalizes a job as canceled (CAS on non-terminal status). A
-// non-empty keptCheckpoint keeps the stopped round's changes pending.
-func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerResult, keptCheckpoint string) (bool, error) {
+// non-empty keptCheckpoint keeps the stopped round's changes pending,
+// and the receipt of a batch abort commits with the cancellation it made.
+func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerResult, keptCheckpoint string, abort *workerrecords.JobAbort) (bool, error) {
 	if result == nil {
 		result = &api.WorkerResult{Status: "canceled"}
 	}
@@ -86,27 +48,9 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 	if err != nil || n != 1 {
 		return n == 1, err
 	}
-	if owner, hasOwner := cancelOwnershipFromContext(ctx); hasOwner {
-		receiptBytes, marshalErr := json.Marshal(struct {
-			BatchID string `json:"batch_id,omitempty"`
-			JobID   string `json:"job_id"`
-		}{
-			BatchID: owner.BatchID,
-			JobID:   id,
-		})
-		if marshalErr != nil {
-			return false, marshalErr
-		}
-		sum := sha256.Sum256(receiptBytes)
-		if opErr := q.InsertWorkerOperation(ctx, db.InsertWorkerOperationParams{
-			OperationID:   owner.OperationID,
-			SessionID:     owner.SessionID,
-			Kind:          owner.Kind,
-			RequestDigest: hex.EncodeToString(sum[:]),
-			ReceiptJson:   string(receiptBytes),
-			CreatedAt:     completedAt,
-		}); opErr != nil {
-			return false, opErr
+	if abort != nil {
+		if err := abort.Record(ctx, q, id, completedAt); err != nil {
+			return false, err
 		}
 	}
 	claimToken := db.StringFromNull(job.ClaimToken)

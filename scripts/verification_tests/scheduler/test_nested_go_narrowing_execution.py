@@ -160,6 +160,81 @@ class NestedGoNarrowingUnitTests(TerminalFixture):
             self.assertEqual(stage.entry["workers"], 6)
             self.assertNotIn("released", job["result"])
 
+    def digest_fixture(self):
+        """The real go-test-digest.sh with a `go` that records how it was called."""
+        repo = self.root / "digest-repo"
+        (repo / "scripts").mkdir(parents=True)
+        (repo / "lycaon").mkdir()
+        for path in SCRIPT_DIR.glob("verification_*.py"):
+            shutil.copy2(path, repo / "scripts" / path.name)
+        for script_name in (
+            "go-test-digest.sh", "go-test-exec.py", "artifact-paths.sh", "checkout-cache-dir.sh", "sha256.sh",
+            "digest-run-lock.sh", "test-run-isolation.sh", "test-run-lease.py", "document-core-env.sh",
+            "process-group-watchdog.py", "test-run-manifest.py", "test-digest.py",
+            "test-execution.py", "artifact_paths.py",
+        ):
+            src = SCRIPT_DIR / script_name
+            if src.exists():
+                shutil.copy2(src, repo / "scripts" / script_name)
+        for subdir in ("verification_lifecycle", "ci_policy"):
+            shutil.copytree(SCRIPT_DIR / subdir, repo / "scripts" / subdir,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+        (repo / "scripts" / "verification-plan.json").write_text(
+            (SCRIPT_DIR / "verification-plan.json").read_text())
+        for stub in ("test-source-snapshot.sh", "repo-snapshot-lock.sh"):
+            path = repo / "scripts" / stub
+            path.write_text("#!/usr/bin/env bash\nexit 0\n")
+            path.chmod(0o755)
+        (repo / "scripts" / "document-core-env.sh").write_text("#!/usr/bin/env bash\n")
+
+        tools = self.root / "fake-goroot" / "bin"
+        tools.mkdir(parents=True)
+        go_calls = self.root / "go-calls.jsonl"
+        (tools / "go").write_text(f'''#!/usr/bin/env python3
+import json, os, sys
+if len(sys.argv) >= 2 and sys.argv[1] == "env":
+    print({str(tools.parent)!r})
+    sys.exit(0)
+with open({str(go_calls)!r}, "a") as f:
+    f.write(json.dumps({{
+        "argv": sys.argv[1:],
+        "stage_events": os.environ.get("PW_TEST_STAGE_EVENTS"),
+        "package_starts": os.environ.get("PW_TEST_PACKAGE_STARTS"),
+        "nested_packages": os.environ.get("PW_TEST_NESTED_PACKAGES"),
+        "race": os.environ.get("PW_TEST_RACE"),
+    }}) + "\\n")
+print(json.dumps({{"Action": "pass", "Package": "fixture/a"}}))
+''')
+        (tools / "go").chmod(0o755)
+
+        base_env = {
+            **os.environ,
+            "PATH": str(tools) + os.pathsep + os.environ["PATH"],
+            "PW_ARTIFACT_ROOT": str(self.root / "digest-artifacts"),
+            "PW_SOURCE_SNAPSHOT_COMMIT": "0" * 40,
+            "PW_TEST_EXECUTION_ROOT": str(self.queue.root),
+            "PW_TEST_WORKERS": "6",
+            "PW_TEST_CAPACITY": "6",
+            "GO_TEST_P": "6",
+            "GO_TEST_PARALLEL": "1",
+            "GOMAXPROCS": "1",
+            "PW_GO_TEST_TIMEOUT_SECONDS": "30",
+        }
+        for key in ("PW_TEST_STAGE_RESULT", "PW_TEST_STAGE_RAW", "PW_TEST_STAGE_EVENTS",
+                    "PW_TEST_PACKAGE_STARTS", "PW_TEST_NESTED_PACKAGES", "GOFLAGS"):
+            base_env.pop(key, None)
+
+        def run(lease, ticket, arguments, **extra):
+            """Return the recorded call; the held lease stands in for admission."""
+            result = subprocess.run(
+                ["bash", str(repo / "scripts" / "go-test-digest.sh"), *arguments], cwd=repo,
+                env={**base_env, "PW_TEST_EXECUTION_TICKET": ticket, "PW_TEST_EXECUTION_FD": str(lease.fileno()), **extra},
+                pass_fds=(lease.fileno(),), capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return json.loads(go_calls.read_text().splitlines()[-1])
+        return run
+
     def test_plan_task_stages_keep_unmarked_nested_runs_off_exec_wrapper_and_narrowing(self):
         plan_tasks = sorted(verification_plan.catalog()["tasks"])
         self.assertTrue(plan_tasks)
@@ -205,94 +280,21 @@ class NestedGoNarrowingUnitTests(TerminalFixture):
             self.assertIn("PW_TEST_NESTED_PACKAGE_STARTS", env, name)
 
         # Exercise the real go-test-digest.sh with an unmarked vs marked nested run.
-        repo = self.root / "digest-repo"
-        (repo / "scripts").mkdir(parents=True)
-        (repo / "lycaon").mkdir()
-        for path in SCRIPT_DIR.glob("verification_*.py"):
-            shutil.copy2(path, repo / "scripts" / path.name)
-        for script_name in (
-            "go-test-digest.sh", "go-test-exec.py", "artifact-paths.sh", "checkout-cache-dir.sh", "sha256.sh",
-            "digest-run-lock.sh", "test-run-isolation.sh", "test-run-lease.py", "document-core-env.sh",
-            "process-group-watchdog.py", "test-run-manifest.py", "test-digest.py",
-            "test-execution.py", "artifact_paths.py",
-        ):
-            src = SCRIPT_DIR / script_name
-            if src.exists():
-                shutil.copy2(src, repo / "scripts" / script_name)
-        for subdir in ("verification_lifecycle", "ci_policy"):
-            shutil.copytree(SCRIPT_DIR / subdir, repo / "scripts" / subdir,
-                            ignore=shutil.ignore_patterns("__pycache__"))
-        (repo / "scripts" / "verification-plan.json").write_text(
-            (SCRIPT_DIR / "verification-plan.json").read_text())
-        for stub in ("test-source-snapshot.sh", "repo-snapshot-lock.sh"):
-            path = repo / "scripts" / stub
-            path.write_text("#!/usr/bin/env bash\nexit 0\n")
-            path.chmod(0o755)
-        (repo / "scripts" / "document-core-env.sh").write_text("#!/usr/bin/env bash\n")
-
-        tools = self.root / "fake-goroot" / "bin"
-        tools.mkdir(parents=True)
-        go_calls = self.root / "go-calls.jsonl"
-        (tools / "go").write_text(f'''#!/usr/bin/env python3
-import json, os, sys
-if len(sys.argv) >= 2 and sys.argv[1] == "env":
-    print({str(tools.parent)!r})
-    sys.exit(0)
-with open({str(go_calls)!r}, "a") as f:
-    f.write(json.dumps({{
-        "argv": sys.argv[1:],
-        "stage_events": os.environ.get("PW_TEST_STAGE_EVENTS"),
-        "package_starts": os.environ.get("PW_TEST_PACKAGE_STARTS"),
-        "nested_packages": os.environ.get("PW_TEST_NESTED_PACKAGES"),
-    }}) + "\\n")
-print(json.dumps({{"Action": "pass", "Package": "fixture/a"}}))
-''')
-        (tools / "go").chmod(0o755)
-
+        run = self.digest_fixture()
         unmarked_dir = self.root / "unmarked"
         unmarked_dir.mkdir()
         marked_dir = self.root / "marked"
         marked_dir.mkdir()
-        base_env = {
-            **os.environ,
-            "PATH": str(tools) + os.pathsep + os.environ["PATH"],
-            "PW_ARTIFACT_ROOT": str(self.root / "digest-artifacts"),
-            "PW_SOURCE_SNAPSHOT_COMMIT": "0" * 40,
-            "PW_TEST_EXECUTION_ROOT": str(self.queue.root),
-            "PW_TEST_WORKERS": "6",
-            "PW_TEST_CAPACITY": "6",
-            "GO_TEST_P": "6",
-            "GO_TEST_PARALLEL": "1",
-            "GOMAXPROCS": "1",
-            "PW_GO_TEST_TIMEOUT_SECONDS": "30",
-        }
-        for key in ("PW_TEST_STAGE_RESULT", "PW_TEST_STAGE_RAW", "PW_TEST_STAGE_EVENTS",
-                    "PW_TEST_PACKAGE_STARTS", "PW_TEST_NESTED_PACKAGES", "GOFLAGS"):
-            base_env.pop(key, None)
-
-        # Stub holding check so go-test-digest.sh runs directly inside this fixture.
         with lease_path.open("r+") as lease:
             execution.lock_file(lease)
-            for label, target_dir, extra in (
-                ("unmarked", unmarked_dir, {}),
-                ("marked", marked_dir, {"PW_TEST_NESTED_PACKAGES": json.dumps(["fixture/a"])}),
-            ):
-                env = {
-                    **base_env,
-                    "PW_TEST_EXECUTION_TICKET": batch_ticket,
-                    "PW_TEST_EXECUTION_FD": str(lease.fileno()),
-                    "PW_TEST_NESTED_STAGE_EVENTS": str(target_dir / "events.jsonl"),
-                    "PW_TEST_NESTED_STAGE_RAW": str(target_dir / "go.json"),
-                    "PW_TEST_NESTED_PACKAGE_STARTS": str(target_dir / "events.starts"),
-                    **extra,
-                }
-                result = subprocess.run(
-                    ["bash", str(repo / "scripts" / "go-test-digest.sh"), "--name", label, "--", "fixture/a"],
-                    cwd=repo, env=env, pass_fds=(lease.fileno(),), capture_output=True, text=True,
-                )
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
-        unmarked_call, marked_call = [json.loads(line) for line in go_calls.read_text().splitlines()]
+            unmarked_call, marked_call = [
+                run(lease, batch_ticket, ["--name", target_dir.name, "--", "fixture/a"],
+                    PW_TEST_NESTED_STAGE_EVENTS=str(target_dir / "events.jsonl"),
+                    PW_TEST_NESTED_STAGE_RAW=str(target_dir / "go.json"),
+                    PW_TEST_NESTED_PACKAGE_STARTS=str(target_dir / "events.starts"), **extra)
+                for target_dir, extra in ((unmarked_dir, {}),
+                                          (marked_dir, {"PW_TEST_NESTED_PACKAGES": json.dumps(["fixture/a"])}))
+            ]
         self.assertNotIn("-exec", unmarked_call["argv"])
         self.assertIsNone(unmarked_call["stage_events"])
         self.assertIsNone(unmarked_call["package_starts"])
@@ -307,6 +309,36 @@ print(json.dumps({{"Action": "pass", "Package": "fixture/a"}}))
         selection = json.loads((marked_dir / "events.starts").read_text().strip())
         self.assertEqual(selection, {"packages": ["fixture/a"]})
         self.assertTrue((marked_dir / "go.json").exists())
+
+    def test_the_finished_go_arguments_decide_the_race_budget_and_the_nested_stage(self):
+        run = self.digest_fixture()
+        ticket = "00000000000000000001-race"
+        lease_path = self.queue.root / f"{ticket}.lease"
+        lease_path.write_text(json.dumps({"ticket": ticket, "kind": "batch", "state": "running", "pid": os.getpid()}))
+        manifest = self.root / "manifest.json"
+        manifest.write_text(json.dumps({"version": 1, "effective_go_argv": ["-json", "-race", "fixture/a"]}))
+        replay = {"PW_TEST_REPLAY_MANIFEST": str(manifest)}
+        nested = {"PW_TEST_NESTED_PACKAGES": json.dumps(["fixture/a"])}
+        for name in ("STAGE_EVENTS", "STAGE_RAW", "PACKAGE_STARTS"):
+            nested[f"PW_TEST_NESTED_{name}"] = str(self.root / f"nested-{name}")
+        with lease_path.open("r+") as lease:
+            execution.lock_file(lease)
+            for arguments, extra, race in (
+                (["--race", "--", "fixture/a"], {}, True),
+                (["--", "fixture/a", "-race"], {}, True),
+                (["--", "--race", "fixture/a"], {}, True),
+                (["--", "fixture/a"], {"GOFLAGS": "-race"}, True),
+                (["--", "fixture/a"], replay, True),
+                (["--", "fixture/a"], {"PW_TEST_RACE": "1"}, False),
+                (["--race", "--", "fixture/a", "-race=false"], {}, False),
+                (["--", "fixture/a", "-run", "-race"], {}, False),
+                (["--", "fixture/a", "-args", "-race"], {}, False),
+            ):
+                with self.subTest(arguments=arguments, extra=extra):
+                    call = run(lease, ticket, arguments, **extra, **nested)
+                    self.assertEqual(call["race"], "1" if race else None)
+                    # A race run keeps its whole grant, so it never joins the narrowing stage.
+                    self.assertEqual("-exec" in call["argv"], not race)
 
 
 class NestedGoNarrowingBatchTests(BatchFixture):

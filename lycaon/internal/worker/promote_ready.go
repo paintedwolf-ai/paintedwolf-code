@@ -38,7 +38,10 @@ func readyResolutionForConflict(c PromoteConflict) api.WorkerReadyResolution {
 			Advisory:     "Binary/opaque path — keep_ours or drop skips the worker's bytes.",
 		}
 	}
-	proposed, reconciled := ProposeReconciledContent(c)
+	proposed, reconciled := "", false
+	if c.comparable {
+		proposed, reconciled = ProposeReconciledContent(c)
+	}
 	ready := api.WorkerReadyResolution{
 		Path:         c.Path,
 		Status:       api.WorkerPromotePathOutcomeConflict,
