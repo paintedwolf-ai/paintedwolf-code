@@ -545,7 +545,7 @@ func runRuleMatrixMode(t *testing.T, ctx context.Context, tc ruleMatrixCase, com
 	testutil.FailErr(t, "Close cursor", cur.Close())
 }
 
-// Complete A05 rule × composition matrix: exercises both complete and
+// Exercises both complete and
 // incomplete inputs for every registered completeness rule through count,
 // grouped aggregation, NOT EXISTS, LEFT JOIN, saved view, and cursor, while
 // distinguishing stored incompleteness from genuine delivery cuts.
