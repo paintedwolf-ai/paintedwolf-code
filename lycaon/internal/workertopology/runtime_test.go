@@ -2,6 +2,7 @@ package workertopology_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -144,5 +145,45 @@ func TestRuntimeDispatchAndSettleFailedStage(t *testing.T) {
 	testutil.FailErr(t, "GetBatch failed", err)
 	if gotBatch.Status != orchestration.TopologyBatchFailed {
 		t.Fatalf("batch status = %q, want failed", gotBatch.Status)
+	}
+}
+
+// unreadableAfterRelease makes the worker records unreadable once a job is out.
+type unreadableAfterRelease struct {
+	worker.WorkerQueue
+	release func()
+}
+
+func (q unreadableAfterRelease) ReleaseAdmitted(ctx context.Context, jobID string) error {
+	defer q.release()
+	return q.WorkerQueue.ReleaseAdmitted(ctx, jobID)
+}
+
+// A worker that went out was dispatched, whether or not it can be read again.
+func TestDispatchDoesNotDependOnALaterRead(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "dispatch.db")
+	const sessionID = "coord-dispatch"
+	testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
+	records := workerrecords.New(sqlDB)
+	queue := worker.NewSQLServices(sqlDB, 8).Queue
+	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: allowWorkflow{}, Tasks: allowWorkflow{}})
+	rt := workertopology.New(records, unreadableAfterRelease{WorkerQueue: queue, release: func() {
+		_, err := sqlDB.ExecContext(t.Context(), "ALTER TABLE worker_rounds RENAME TO unreadable_rounds")
+		testutil.FailErr(t, "make the rounds unreadable", err)
+	}})
+	batch, units, err := rt.CreateBatch(t.Context(), orchestration.TopologyBatch{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir()},
+		[]orchestration.TopologyUnit{{WorkID: "scan", AgentType: "path-explorer", Prompt: "Scan paths"}})
+	testutil.FailErr(t, "create batch", err)
+
+	unit, err := rt.DispatchUnit(t.Context(), batch.ID, units[0].ID)
+	testutil.FailErr(t, "dispatch unit", err)
+	if unit.JobID == "" || unit.Status != api.LegStatusDispatched {
+		t.Fatalf("dispatched unit = %+v", unit)
+	}
+	if _, err := rt.GetUnit(t.Context(), batch.ID, units[0].ID); err == nil || errors.Is(err, orchestration.ErrTopologyUnitNotFound) {
+		t.Fatalf("unreadable unit = %v", err)
+	}
+	if _, err := rt.GetUnit(t.Context(), "absent", units[0].ID); !errors.Is(err, orchestration.ErrTopologyUnitNotFound) {
+		t.Fatalf("absent batch = %v", err)
 	}
 }

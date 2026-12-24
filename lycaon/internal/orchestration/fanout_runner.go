@@ -224,7 +224,7 @@ func (o *OrchestratorImpl) dispatchFanOutUnit(
 	ctx context.Context,
 	batchID, unitID, workflowRunID string,
 ) error {
-	unit, err := o.workers.GetUnit(ctx, batchID, unitID)
+	unit, err := o.readUnit(ctx, batchID, unitID)
 	if err != nil {
 		return err
 	}

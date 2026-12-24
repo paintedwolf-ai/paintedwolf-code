@@ -39,7 +39,7 @@ func (o *OrchestratorImpl) bindUnitWorkspacesIfIsolated(
 	}
 	bindings := make([]*workspace.Binding, 0, len(unitIDs))
 	for _, unitID := range unitIDs {
-		unit, err := o.workers.GetUnit(ctx, batchID, unitID)
+		unit, err := o.readUnit(ctx, batchID, unitID)
 		if err != nil {
 			o.destroyBindings(ctx, bindings)
 			return nil, err

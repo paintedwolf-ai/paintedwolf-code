@@ -12,7 +12,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/hostctx"
-	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -519,7 +518,7 @@ func (o *OrchestratorImpl) setupPipelineBatch(
 	if batchID == "" {
 		if state.workflowRunID != "" {
 			var err error
-			batchID, _, err = o.workers.BatchByWorkflowRun(ctx, state.workflowRunID)
+			batchID, _, err = o.batchByWorkflowRun(ctx, state.workflowRunID)
 			if err != nil {
 				return "", err
 			}
@@ -671,7 +670,7 @@ func (o *OrchestratorImpl) executePipelineStage(
 		return pipelineStageResult{}, newRunFailure(RunFailureCodeStageMissing, stage.Name, fmt.Errorf("pipeline stage %q missing unit", stage.Name))
 	}
 	if len(stage.InputFrom) > 0 {
-		unit, err := o.workers.GetUnit(ctx, batchID, unitID)
+		unit, err := o.readUnit(ctx, batchID, unitID)
 		if err != nil {
 			return pipelineStageResult{}, err
 		}
@@ -683,7 +682,7 @@ func (o *OrchestratorImpl) executePipelineStage(
 		}
 	}
 	for {
-		unit, err := o.workers.GetUnit(ctx, batchID, unitID)
+		unit, err := o.readUnit(ctx, batchID, unitID)
 		if err != nil {
 			return pipelineStageResult{}, err
 		}
@@ -711,13 +710,6 @@ func (o *OrchestratorImpl) executePipelineStage(
 	}
 }
 
-func (o *OrchestratorImpl) assertWorkflowRunnable(ctx context.Context, workflowRunID string) error {
-	if o.workflows != nil && strings.TrimSpace(workflowRunID) != "" {
-		return o.workflows.Policy.AssertRunnable(ctx, workflowRunID)
-	}
-	return nil
-}
-
 func (o *OrchestratorImpl) refreshRunPhase(ctx context.Context, state *runState) {
 	if o == nil || o.workflows == nil || state == nil || state.workflowRunID == "" {
 		return
@@ -731,100 +723,6 @@ func (o *OrchestratorImpl) refreshRunPhase(ctx context.Context, state *runState)
 		state.phase = run.CurrentPhase
 	}
 	o.mu.Unlock()
-}
-
-func (o *OrchestratorImpl) waitForWorkflowStagePhase(ctx context.Context, state *runState, stage string) error {
-	if o == nil || o.workflows == nil || state == nil || strings.TrimSpace(state.workflowRunID) == "" {
-		return nil
-	}
-	allowed := state.stagePhases[strings.TrimSpace(stage)]
-	if len(allowed) == 0 {
-		return nil
-	}
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	tick := workcount.StartPoll(ctx, "orchestration.OrchestratorImpl.waitForWorkflowStagePhase", 100*time.Millisecond)
-	defer tick.Stop()
-	for {
-		if err := o.workflows.Policy.AssertRunnable(ctx, state.workflowRunID); err != nil {
-			return err
-		}
-		run, err := o.workflows.Runs.Get(ctx, state.workflowRunID)
-		if err != nil {
-			return err
-		}
-		phase := strings.TrimSpace(run.CurrentPhase)
-		o.mu.Lock()
-		if !state.cancelRequested {
-			state.phase = phase
-		}
-		o.mu.Unlock()
-		if allowed[phase] {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-			tick.Wake()
-		}
-	}
-}
-
-func (o *OrchestratorImpl) settleUnits(ctx context.Context, batchID string, unitIDs []string) ([]*TopologyUnit, error) {
-	settled := make([]*TopologyUnit, len(unitIDs))
-	ticker := time.NewTicker(25 * time.Millisecond)
-	defer ticker.Stop()
-	tick := workcount.StartPoll(ctx, "orchestration.OrchestratorImpl.settleUnits", 25*time.Millisecond)
-	defer tick.Stop()
-	for {
-		open := 0
-		for i, unitID := range unitIDs {
-			if settled[i] != nil {
-				continue
-			}
-			unit, err := o.workers.GetUnit(ctx, batchID, unitID)
-			if err != nil {
-				return nil, err
-			}
-			if unit.Status.IsTerminal() {
-				settled[i] = unit
-				continue
-			}
-			open++
-		}
-		if open == 0 {
-			return settled, nil
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-ticker.C:
-			tick.Wake()
-		}
-	}
-}
-
-func (o *OrchestratorImpl) waitForUnit(ctx context.Context, batchID, unitID string) (*TopologyUnit, error) {
-	ticker := time.NewTicker(25 * time.Millisecond)
-	defer ticker.Stop()
-	tick := workcount.StartPoll(ctx, "orchestration.OrchestratorImpl.waitForUnit", 25*time.Millisecond)
-	defer tick.Stop()
-	for {
-		unit, err := o.workers.GetUnit(ctx, batchID, unitID)
-		if err != nil {
-			return nil, err
-		}
-		if unit.Status.IsTerminal() {
-			return unit, nil
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-ticker.C:
-			tick.Wake()
-		}
-	}
 }
 
 func copyStringMap(in map[string]string) map[string]string {
