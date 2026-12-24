@@ -49,6 +49,7 @@ describe("createChatTabsState", () => {
       getActiveWorkflowRun,
       listSessionWorkflowRuns: async () => ({ runs: [] }),
       listWorkflows: async () => [],
+      listBlueprints: async () => [],
     });
     const dispose = createRoot((dispose) => {
       createChatTabsState({

@@ -150,7 +150,6 @@ describe("stopChatActivity", () => {
   it("refreshes session workers after a successful abort", async () => {
     const appStore = createAppStore();
     appStore.actions.setCurrentSession(busySession("s1", "/tmp/p"));
-    bindAppConnection(connectionServicesFixture({ projects: testProjectsStore(projectRows) }));
 
     const listWorkers = vi.fn().mockResolvedValue([]);
     const client = stubClient({
@@ -160,7 +159,7 @@ describe("stopChatActivity", () => {
 
     await stopChatActivity(appStore, client, "s1", "p1");
 
-    expect(listWorkers).toHaveBeenCalledWith("proj-1", { sessionId: "s1", scope: "family" });
+    expect(listWorkers).toHaveBeenCalledWith("p1", { sessionId: "s1", scope: "family" });
   });
 
   it("a disconnected stop does not clear llm turn chrome", async () => {

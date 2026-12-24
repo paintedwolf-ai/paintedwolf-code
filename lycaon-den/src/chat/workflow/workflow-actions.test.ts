@@ -41,6 +41,7 @@ it("binds the current draft mode when starting a workflow by request", async () 
     getActiveWorkflowRun: async () => undefined,
     listSessionWorkflowRuns: async () => ({ runs: [] }),
     listWorkflows: async () => [],
+    listBlueprints: async () => [],
   });
   await startWorkflowForSession(store, client, "s1", "p1", {
     operation_id: "read-workflow", workflow_id: "inspect", workflow_version: "1",
@@ -127,6 +128,7 @@ describe("refreshWorkflowState", () => {
       getActiveWorkflowRun: () => active,
       listSessionWorkflowRuns: async () => ({ runs: [oldRun] }),
       listWorkflows: async () => [plan],
+      listBlueprints: async () => [],
     }), "s1", "p1", { messages: [], watermark: 1, turn_clocks: {}, turn_loads: {} });
     store.actions.applyWorkflowRunEvent({ run: { ...oldRun, revision: 2, status: "paused" } });
     finish(oldRun);
@@ -155,6 +157,7 @@ describe("refreshWorkflowState", () => {
       getActiveWorkflowRun: () => active,
       listSessionWorkflowRuns: async () => ({ runs: [oldRun] }),
       listWorkflows: async () => [plan],
+      listBlueprints: async () => [],
     }), "s1", "p1");
     store.actions.applyWorkflowRunEvent({ run: { ...oldRun, revision: 2, status: "paused" } });
     finish(oldRun);
@@ -179,6 +182,7 @@ describe("refreshWorkflowState", () => {
       getActiveWorkflowRun: () => active,
       listSessionWorkflowRuns: async () => ({ runs: [oldRun] }),
       listWorkflows: async () => [stalePlan],
+      listBlueprints: async () => [],
     }), "s1", "p1");
     store.actions.applyWorkflowRunEvent({ run: { ...oldRun, revision: 2, status: "paused" } });
     resetSessionSnapshotReads(store.actions);
@@ -204,6 +208,7 @@ describe("refreshWorkflowState", () => {
       getActiveWorkflowRun: () => active,
       listSessionWorkflowRuns: async () => ({ runs: [oldRun] }),
       listWorkflows: async () => [olderPlan],
+      listBlueprints: async () => [],
     }), "s1", "p1");
     await refreshWorkflowCatalog(store, stubClient({
       listWorkflows: async () => [newerPlan],
@@ -276,7 +281,7 @@ describe("refreshWorkflowState", () => {
       listBlueprints: vi.fn().mockResolvedValue([]),
     });
 
-    await refreshWorkflowState(appStore, client, "sess-1", "p1", {
+    await refreshWorkflowState(appStore, client, "sess-1", "proj-1", {
       catalog: false,
       history: false,
       blueprints: false,
@@ -364,7 +369,7 @@ describe("refreshWorkflowCatalog", () => {
       listWorkflows: vi.fn().mockResolvedValue([planEntry]),
     });
 
-    await refreshWorkflowCatalog(store, client, "sess-1", "p1");
+    await refreshWorkflowCatalog(store, client, "sess-1", "proj-1");
 
     expect(client.listWorkflows).toHaveBeenCalledWith({ projectId: "proj-1", sessionId: "sess-1" });
     expect(client.getActiveWorkflowRun).not.toHaveBeenCalled();
@@ -400,8 +405,8 @@ describe("refreshWorkflowCatalog", () => {
       listWorkflows: vi.fn(() => pickerCatalog.promise),
     });
 
-    const fullRefresh = refreshWorkflowState(store, fullClient, "sess-1", "p1");
-    const pickerRefresh = refreshWorkflowCatalog(store, pickerClient, "sess-1", "p1");
+    const fullRefresh = refreshWorkflowState(store, fullClient, "sess-1", "proj-1");
+    const pickerRefresh = refreshWorkflowCatalog(store, pickerClient, "sess-1", "proj-1");
 
     pickerCatalog.resolve([reviewEntry]);
     await pickerRefresh;
@@ -437,8 +442,8 @@ describe("refreshWorkflowCatalog", () => {
       listBlueprints: vi.fn().mockResolvedValue([blueprintEntry]),
     });
 
-    const pickerRefresh = refreshWorkflowCatalog(store, pickerClient, "sess-1", "p1");
-    await refreshWorkflowState(store, fullClient, "sess-1", "p1");
+    const pickerRefresh = refreshWorkflowCatalog(store, pickerClient, "sess-1", "proj-1");
+    await refreshWorkflowState(store, fullClient, "sess-1", "proj-1");
     expect(store.state.workflowCatalog).toEqual([reviewEntry]);
 
     stalePicker.resolve([planEntry]);
@@ -470,10 +475,10 @@ describe("refreshWorkflowCatalog", () => {
       store,
       hydrateClient,
       "sess-1",
-      "p1",
+      "proj-1",
       { messages: [], watermark: 4, turn_clocks: {}, turn_loads: {} },
     );
-    const pickerRefresh = refreshWorkflowCatalog(store, pickerClient, "sess-1", "p1");
+    const pickerRefresh = refreshWorkflowCatalog(store, pickerClient, "sess-1", "proj-1");
 
     pickerCatalog.resolve([reviewEntry]);
     await pickerRefresh;
@@ -498,7 +503,7 @@ describe("refreshWorkflowCatalog", () => {
       listWorkflows: vi.fn(() => pendingCatalog.promise),
     });
 
-    const refreshing = refreshWorkflowCatalog(store, client, "sess-1", "p1");
+    const refreshing = refreshWorkflowCatalog(store, client, "sess-1", "proj-1");
     store.actions.setCurrentSession(sessionFixture("sess-2", "proj-2"));
     store.actions.setCurrentSession(sessionFixture("sess-1", "proj-1"));
 
@@ -516,7 +521,7 @@ describe("refreshWorkflowCatalog", () => {
       listWorkflows: vi.fn(() => pendingCatalog.promise),
     });
 
-    const refreshing = refreshWorkflowCatalog(store, client, "sess-1", "p1");
+    const refreshing = refreshWorkflowCatalog(store, client, "sess-1", "proj-1");
     resetSessionSnapshotReads(store.actions);
 
     pendingCatalog.resolve([planEntry]);

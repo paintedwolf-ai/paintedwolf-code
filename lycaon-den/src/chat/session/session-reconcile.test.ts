@@ -50,6 +50,7 @@ describe("reconcileActiveScope", () => {
       getActiveWorkflowRun: async () => undefined,
       listSessionWorkflowRuns: async () => ({ runs: [] }),
       listWorkflows: async () => [],
+      listBlueprints: async () => [],
     });
     await reconcileActiveScope(store, client);
     expect(store.state.currentSession).toMatchObject({ mode: "agent", started: true });

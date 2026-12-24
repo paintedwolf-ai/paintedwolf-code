@@ -99,6 +99,7 @@ describe("chat Git binding", () => {
     });
     setLycaonClientForTest(client);
     const appStore = createAppStore();
+    appStore.actions.setCurrentSession(catalogSession("session-1", project.id));
     appStore.actions.setGitRepos([repo], REPO_ID);
     const reportError = vi.fn();
 
@@ -134,6 +135,7 @@ describe("chat Git binding", () => {
     });
     setLycaonClientForTest(client);
     const appStore = createAppStore();
+    appStore.actions.setCurrentSession(catalogSession("session-1", project.id));
     appStore.actions.setGitRepos([repo], REPO_ID);
     const reportError = vi.fn();
 
@@ -161,6 +163,7 @@ describe("chat Git binding", () => {
     });
     setLycaonClientForTest(client);
     const appStore = createAppStore();
+    appStore.actions.setCurrentSession(catalogSession("session-1", project.id));
     appStore.actions.setGitStatus({
       available: true,
       repo_id: REPO_ID,
@@ -212,6 +215,7 @@ describe("chat Git binding", () => {
     });
     setLycaonClientForTest(client);
     const appStore = createAppStore();
+    appStore.actions.setCurrentSession(catalogSession("session-1", project.id));
     appStore.actions.setGitRepos([repo], REPO_ID);
     const reportError = vi.fn();
 
@@ -254,6 +258,7 @@ describe("chat Git binding", () => {
     });
     setLycaonClientForTest(client);
     const appStore = createAppStore();
+    appStore.actions.setCurrentSession(catalogSession("session-1", project.id));
     const { revision: _revision, refreshing: _refreshing, ...shown } = summaryOf({});
     appStore.actions.setGitStatus({ ...shown, files: [] });
     const reportError = vi.fn();
@@ -294,6 +299,7 @@ describe("chat Git binding", () => {
     });
     setLycaonClientForTest(client);
     const appStore = createAppStore();
+    appStore.actions.setCurrentSession(catalogSession("session-1", project.id));
     const { revision: _revision, refreshing: _refreshing, ...shown } = summaryOf({});
     appStore.actions.setGitStatus({ ...shown, files: [] });
     const reportError = vi.fn();
@@ -344,6 +350,7 @@ describe("chat Git binding", () => {
     });
     setLycaonClientForTest(client);
     const appStore = createAppStore();
+    appStore.actions.setCurrentSession(catalogSession("session-1", project.id));
     appStore.actions.setGitRepos([repo], REPO_ID);
     const { revision: _revision, refreshing: _refreshing, ...shown } = summaryOf({});
     appStore.actions.setGitStatus({ ...shown, files: [] });
@@ -384,6 +391,7 @@ describe("chat Git binding", () => {
     });
     setLycaonClientForTest(client);
     const appStore = createAppStore();
+    appStore.actions.setCurrentSession(catalogSession("session-1", project.id));
     appStore.actions.setGitRepos([repo], REPO_ID);
     appStore.actions.setGitWorktreeTarget(project.id, "", REPO_ID, "wt-pin");
     const reportError = vi.fn();

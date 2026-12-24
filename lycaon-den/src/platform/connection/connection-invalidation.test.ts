@@ -128,7 +128,7 @@ describe("connection invalidation", () => {
     const appStore = foregroundStore();
     const { costs } = bound(appStore);
 
-    const [, getClient, , isCostLive] = mocks.createSessionInvalidationSchedulers.mock.calls[0]!;
+    const [, getClient, isCostLive] = mocks.createSessionInvalidationSchedulers.mock.calls[0]!;
     expect(getClient()).toBe(client);
     expect(isCostLive()).toBe(false);
     const release = costs!.holdLiveRefresh();
