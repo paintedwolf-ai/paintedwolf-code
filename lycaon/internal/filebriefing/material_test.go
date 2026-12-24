@@ -6,8 +6,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/odvcencio/gotreesitter"
+
+	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tsparse"
 )
 
 func TestBuildMaterialReturnsImmediatePreviewAndBoundedPrompt(t *testing.T) {
@@ -54,6 +58,27 @@ func TestBuildMaterialCarriesExactOutlineLocationsOutsideThePrompt(t *testing.T)
 	}
 	if !strings.Contains(material.Prompt, `"name":"Serve"`) {
 		t.Fatalf("prompt outline omitted navigable declaration: %s", material.Prompt)
+	}
+}
+
+func TestStoppedParseLeavesDeclarationsUnknown(t *testing.T) {
+	input := Input{Path: "Long.cs", Source: "class Long {}\n"}
+	for name, tc := range map[string]struct {
+		failure  *tsparse.Failure
+		complete bool
+	}{
+		"parsed":  {nil, true},
+		"stopped": {&tsparse.Failure{Reason: string(gotreesitter.ParseStopTimeout)}, false},
+		"failed":  {&tsparse.Failure{Reason: "panic"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			outline := fileoutline.Result{Language: "c_sharp", ParseFailure: tc.failure}
+			facts := factsForMaterial(input, outline)
+			coverage := coverageForMaterial(outline, facts, leadingExcerpt{}, nil, summarize.ContextPack{})
+			if known := facts.DeclarationsTotal != nil; known != tc.complete || coverage.OutlineComplete != tc.complete {
+				t.Fatalf("total known = %t, outline complete = %t, want %t", known, coverage.OutlineComplete, tc.complete)
+			}
+		})
 	}
 }
 

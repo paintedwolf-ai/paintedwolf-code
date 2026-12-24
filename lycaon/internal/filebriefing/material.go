@@ -28,11 +28,12 @@ type Material struct {
 }
 
 type fileFacts struct {
-	Path              string `json:"path"`
-	Language          string `json:"language,omitempty"`
-	PhysicalLines     int    `json:"physical_lines"`
-	Bytes             int    `json:"bytes"`
-	DeclarationsTotal int    `json:"declarations_total"`
+	Path          string `json:"path"`
+	Language      string `json:"language,omitempty"`
+	PhysicalLines int    `json:"physical_lines"`
+	Bytes         int    `json:"bytes"`
+	// DeclarationsTotal is nil when the file could not be read to its end.
+	DeclarationsTotal *int   `json:"declarations_total,omitempty"`
 	OutlineSource     string `json:"outline_source,omitempty"`
 }
 
@@ -50,7 +51,7 @@ type materialCoverage struct {
 	LeadingTruncated     bool          `json:"leading_excerpt_truncated"`
 	SelectedSymbolRanges []sourceRange `json:"selected_symbol_ranges"`
 	DeclarationsSupplied int           `json:"declarations_supplied"`
-	DeclarationsTotal    int           `json:"declarations_total"`
+	DeclarationsTotal    *int          `json:"declarations_total,omitempty"`
 }
 
 type leadingExcerpt struct {
@@ -86,10 +87,7 @@ func BuildMaterial(ctx context.Context, input Input, cfg Config) (Material, erro
 	if err != nil {
 		return Material{}, err
 	}
-	facts := fileFacts{
-		Path: input.Path, Language: outline.Language, PhysicalLines: physicalLineCount(input.Source),
-		Bytes: len(input.Source), DeclarationsTotal: len(outline.Symbols), OutlineSource: outline.Source,
-	}
+	facts := factsForMaterial(input, outline)
 	preview := Preview{Language: outline.Language, LineCount: facts.PhysicalLines}
 	coverage := coverageForMaterial(outline, facts, header, outlineSymbols, result.Pack)
 	prompt := renderPrompt(input, header, facts, coverage, outlineInventory, result.Pack)
@@ -99,6 +97,18 @@ func BuildMaterial(ctx context.Context, input Input, cfg Config) (Material, erro
 		Prompt:    prompt,
 		Manifest:  materialManifest(input, facts, coverage, prompt, cfg),
 	}, nil
+}
+
+func factsForMaterial(input Input, outline fileoutline.Result) fileFacts {
+	facts := fileFacts{
+		Path: input.Path, Language: outline.Language, PhysicalLines: physicalLineCount(input.Source),
+		Bytes: len(input.Source), OutlineSource: outline.Source,
+	}
+	if outline.DefinitionError() == nil {
+		total := len(outline.Symbols)
+		facts.DeclarationsTotal = &total
+	}
+	return facts
 }
 
 func physicalLineCount(source string) int {
@@ -188,7 +198,7 @@ func coverageForMaterial(outline fileoutline.Result, facts fileFacts, header lea
 	}
 	coverage := materialCoverage{
 		SelectionMethod:      method,
-		OutlineComplete:      len(outlineSymbols) == facts.DeclarationsTotal,
+		OutlineComplete:      facts.DeclarationsTotal != nil && len(outlineSymbols) == *facts.DeclarationsTotal,
 		LeadingExcerpt:       headerRange,
 		LeadingTruncated:     !header.Complete,
 		DeclarationsSupplied: len(outlineSymbols), DeclarationsTotal: facts.DeclarationsTotal,
