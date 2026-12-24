@@ -18,13 +18,10 @@ type WorkflowRunScanLister interface {
 	ListByWorkflowRunID(ctx context.Context, workflowRunID string) ([]api.CodeScan, error)
 }
 
-type WorkflowRunPassLister interface {
+// WorkflowPassReader supplies a run's full passes with the frozen records and
+// per-root proofs its gate is checked against.
+type WorkflowPassReader interface {
 	FullPassesForWorkflowRun(ctx context.Context, workflowRunID string) ([]FullPass, error)
-}
-
-// PassRecordLister supplies durable frozen pass records and per-root proofs for
-// project-wide gate proof verification.
-type PassRecordLister interface {
 	ListAllPasses(ctx context.Context) ([]PassRecord, error)
 	ListPassRootProofs(ctx context.Context, passID string) ([]PassRootProof, error)
 	PassScans(ctx context.Context, passID string) ([]api.CodeScan, error)
@@ -38,7 +35,7 @@ type ProjectDirLookup func(ctx context.Context, projectID string) (string, error
 type WorkflowObligation struct {
 	Triggers        *TriggerService
 	Reads           WorkflowRunScanLister
-	Passes          WorkflowRunPassLister
+	Passes          WorkflowPassReader
 	Settings        *settings.SecurityScannersStore
 	Full            FullScanRequester
 	Runs            WorkflowRunLookup
@@ -164,11 +161,7 @@ func (o *WorkflowObligation) VerifyPassProofs(ctx context.Context, passID string
 	if o == nil || o.Passes == nil {
 		return &GateProofError{Reason: "pass_store_unavailable"}
 	}
-	lister, ok := o.Passes.(PassRecordLister)
-	if !ok {
-		return &GateProofError{Reason: "pass_records_unavailable"}
-	}
-	passes, err := lister.ListAllPasses(ctx)
+	passes, err := o.Passes.ListAllPasses(ctx)
 	if err != nil {
 		return err
 	}
@@ -337,18 +330,14 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 
 // verifyPassGateOnCompletion checks durable per-root proofs for every pass
 // bound to the workflow run against its frozen required roots and independently
-// computed per-root expectations before allowing completion. Missing listers or
-// pass records fail closed; genuine historical rows without frozen required
-// roots remain distinguishable.
+// computed per-root expectations before allowing completion. Missing pass
+// records fail closed. Historical rows without frozen required roots remain
+// distinguishable.
 func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, workflowRunID string, passes []FullPass) error {
 	if len(passes) == 0 {
 		return nil
 	}
-	lister, ok := o.Passes.(PassRecordLister)
-	if !ok {
-		return &GateProofError{Reason: "pass_records_unavailable"}
-	}
-	records, err := lister.ListAllPasses(ctx)
+	records, err := o.Passes.ListAllPasses(ctx)
 	if err != nil {
 		return err
 	}
@@ -372,7 +361,7 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 			// Genuine historical row without frozen required roots.
 			continue
 		}
-		storedProofs, err := lister.ListPassRootProofs(ctx, passID)
+		storedProofs, err := o.Passes.ListPassRootProofs(ctx, passID)
 		if err != nil {
 			return err
 		}
@@ -380,10 +369,10 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 		// settled pass; reconcile once and read again.
 		if o.ReconcileProofs != nil && countCompleteProofs(storedProofs, audience) < len(passRec.RequiredRoots) {
 			if rErr := o.ReconcileProofs(ctx, passID); rErr == nil {
-				if refreshed, lErr := lister.ListPassRootProofs(ctx, passID); lErr == nil {
+				if refreshed, lErr := o.Passes.ListPassRootProofs(ctx, passID); lErr == nil {
 					storedProofs = refreshed
 				}
-				if refreshedRecs, lErr := lister.ListAllPasses(ctx); lErr == nil {
+				if refreshedRecs, lErr := o.Passes.ListAllPasses(ctx); lErr == nil {
 					for _, r := range refreshedRecs {
 						if r.PassID == passID {
 							passRec = r
@@ -414,7 +403,7 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 				Digest:            sp.ProofDigest,
 			})
 		}
-		passScans, err := lister.PassScans(ctx, passID)
+		passScans, err := o.Passes.PassScans(ctx, passID)
 		if err != nil {
 			return err
 		}
