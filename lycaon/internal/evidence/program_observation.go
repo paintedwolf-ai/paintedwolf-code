@@ -207,7 +207,9 @@ func BuildProgramProvenanceRecords(roots CitationRoots, prov ProgramHTTPProvenan
 	}
 	shared := map[string]int{}
 	for _, origin := range prov.Origins {
-		key := strconv.FormatBool(origin.Folder) + "\n" + strings.Join(origin.URLs, "\n")
+		id := custodyIdentity(roots, origin.Path)
+		// A record can hold one path of each name, so every root has its own.
+		key := strconv.FormatBool(origin.Folder) + "\n" + id.RootID + "\n" + strings.Join(origin.URLs, "\n")
 		at, ok := shared[key]
 		if !ok {
 			rec := programLocalRecord(prov.ProgramID)
@@ -220,7 +222,7 @@ func BuildProgramProvenanceRecords(roots CitationRoots, prov ProgramHTTPProvenan
 			shared[key] = at
 			recs = append(recs, rec)
 		}
-		addRecordPath(roots, &recs[at], origin.Path, FidelityStructured)
+		recs[at].touchIdentity(id, FidelityStructured)
 	}
 	return recs
 }
