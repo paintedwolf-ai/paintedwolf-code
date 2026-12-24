@@ -92,3 +92,34 @@ func TestEveryChangeOfAReviewedFileAsks(t *testing.T) {
 		})
 	}
 }
+
+// A reviewed file that an approval rule also covers raises one card. The rule
+// and the review ask about the same change, so one answer settles both.
+func TestReviewedChangesUnderAnApprovalRuleAskOnce(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("fetched\n")) }))
+	t.Cleanup(server.Close)
+	template := newRefusalTemplate(t)
+	host := newProgramHost(t)
+	placement := reviewPlacement{openIsPrimary: true, ruleIsInOpen: true}
+	for _, w := range mutatingWitnesses(t, server.URL) {
+		if unreviewedWitnesses[w.covers] != "" {
+			continue
+		}
+		t.Run(w.covers, func(t *testing.T) {
+			var cards []wire.CheckpointEvent
+			before, after, s := runWitness(t, host, w, refusalMode{
+				rules: func(w refusalWitness) string { return w.rule("ask") }, folders: placement.folders,
+				decide: func(t *testing.T, s *commandProgramSession, card wire.CheckpointEvent) {
+					cards = append(cards, card)
+					approveCard(t, s, card)
+				},
+			}, template)
+			asked := slices.DeleteFunc(slices.Clone(cards), func(card wire.CheckpointEvent) bool {
+				return !isReview(card) && !slices.Contains(card.ToolApproval.Plan.Reasons, wire.GateUserRule)
+			})
+			if len(asked) != 1 || !isReview(asked[0]) || len(before.diff(after)) == 0 {
+				t.Errorf("%d cards for the review and the rule, want one, and the change landed = %v: %s", len(asked), len(before.diff(after)) > 0, describeWitness(t, s, w))
+			}
+		})
+	}
+}
