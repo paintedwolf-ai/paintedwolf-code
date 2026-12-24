@@ -78,8 +78,17 @@ func TestNavigationUsesExactScriptAttributes(t *testing.T) {
 	}
 }
 
-func TestDynamicScriptLanguageIsUnsupported(t *testing.T) {
+func TestScriptSetupRequiresExactAttribute(t *testing.T) {
 	var a EmbedAttributes
+	a.Add("data-setup")
+	a.Add(`title="setup"`)
+	if a.Setup() {
+		t.Fatal("accepted lookalike setup")
+	}
+	a.Add("setup")
+	if !a.Setup() {
+		t.Fatal("lost setup flag")
+	}
 	a.Add(`:lang="value"`)
 	if a.ScriptLanguage() != "" {
 		t.Fatal("resolved dynamic script")

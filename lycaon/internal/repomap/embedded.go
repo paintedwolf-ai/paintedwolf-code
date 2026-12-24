@@ -211,7 +211,7 @@ func analyzeRegion(ctx context.Context, host EmbeddedRegion, src []byte) embedde
 
 	var child TreeFacts
 	malformed := false
-	err := BorrowFacts(ctx, *entry, embSrc, func(tree *gotreesitter.Tree, f TreeFacts) error {
+	err := BorrowFacts(ctx, *entry, embSrc, NavigationFacts, func(tree *gotreesitter.Tree, f TreeFacts) error {
 		child = f
 		root := tree.RootNode()
 		malformed = root == nil || root.HasErrorOrMissing()

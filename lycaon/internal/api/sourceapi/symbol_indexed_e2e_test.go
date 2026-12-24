@@ -3,6 +3,7 @@ package sourceapi
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -139,6 +140,10 @@ func TestIndexedSymbolsSurviveUnusableFiles(t *testing.T) {
 		slices.Sort(paths)
 		return report, paths
 	}
+	live, _ := ask()
+	if live.Symbol.FilesOutlined == 0 {
+		t.Fatal("the first request did not read the files")
+	}
 	var report search.ExecutorReport
 	var paths []string
 	testutil.WaitFor(t, "the declaration index answers", func() bool {
@@ -147,6 +152,9 @@ func TestIndexedSymbolsSurviveUnusableFiles(t *testing.T) {
 	})
 	if want := []string{"broken.go", "good.go"}; !slices.Equal(paths, want) {
 		t.Fatalf("hits = %v, want %v", paths, want)
+	}
+	if !reflect.DeepEqual(report.Hits, live.Hits) {
+		t.Fatalf("index answered %+v, reading the files answered %+v", report.Hits, live.Hits)
 	}
 	if len(report.Issues) != 1 || report.Issues[0].Reason != search.IssueFilesSkipped || report.Issues[0].Count != 1 ||
 		!strings.HasPrefix(report.Issues[0].Message, "huge.go: ") {

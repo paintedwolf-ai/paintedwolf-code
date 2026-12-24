@@ -6,8 +6,8 @@ import "strings"
 // style start tag. A data attribute containing language-like text is not a
 // selector.
 type EmbedAttributes struct {
-	language, mime string
-	unsupported    bool
+	language, mime     string
+	setup, unsupported bool
 }
 
 // Add accepts the source slice for one attribute or directive_attribute.
@@ -15,6 +15,9 @@ func (a *EmbedAttributes) Add(raw string) {
 	key, value, assigned := strings.Cut(raw, "=")
 	key = strings.ToLower(strings.TrimSpace(key))
 	switch key {
+	case "setup":
+		a.setup = true
+		return
 	case ":lang", "v-bind:lang", ":type", "v-bind:type", "v-bind":
 		a.unsupported = true
 		return
@@ -43,6 +46,8 @@ func (a *EmbedAttributes) Add(raw string) {
 		a.language = value
 	}
 }
+
+func (a EmbedAttributes) Setup() bool { return a.setup }
 
 // Declared returns the language or type written on the element, for reporting.
 func (a EmbedAttributes) Declared() string {
