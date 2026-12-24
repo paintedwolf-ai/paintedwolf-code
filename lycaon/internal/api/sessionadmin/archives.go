@@ -15,13 +15,25 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // Uploads and downloads share one bounded transport account. SQLite has its
 // own shared working account. Neither limit multiplies by concurrent requests.
-var archiveWire = sync.OnceValues(databaseBudget)
-var archiveSQLite = sync.OnceValues(databaseBudget)
+var archiveWire, archiveSQLite sharedBudget
+
+// sharedBudget opens one database budget on first use and keeps the result.
+type sharedBudget struct {
+	once   sync.Once
+	budget projectpaths.DatabaseBudget
+	err    error
+}
+
+func (b *sharedBudget) open() (projectpaths.DatabaseBudget, error) {
+	b.once.Do(func() { b.budget, b.err = databaseBudget() })
+	return b.budget, b.err
+}
 
 // The wire bound is the base64 length of the largest transfer image.
 var _ [wire.DatabaseArchiveRequestImageMaxLength]struct{} = [(shell.ImageBytes + 2) / 3 * 4]struct{}{}
@@ -50,7 +62,7 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 	if n < 0 || n > maxWire {
 		n = maxWire
 	}
-	wireBudget, err := archiveWire()
+	wireBudget, err := archiveWire.open()
 	if err != nil {
 		fail(err)
 		return
@@ -77,7 +89,7 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		deny()
 		return
 	}
-	budget, err := archiveSQLite()
+	budget, err := archiveSQLite.open()
 	if err != nil {
 		fail(err)
 		return

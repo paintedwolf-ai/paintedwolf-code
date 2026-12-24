@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 	"github.com/tetratelabs/wazero/sys"
 )
@@ -49,7 +49,7 @@ func assembleSQLite(image *verifiedImage, pin *BundledImageSpec) []byte {
 	if err != nil || hex.EncodeToString(sum[:]) != sqliteModuleDigest {
 		return nil
 	}
-	return append(append(src, "\n_namespace = "+strconv.Quote(workspace.NamespacePattern)+"\n"...), sqliteWorkspace...)
+	return append(append(src, "\n_namespace = "+strconv.Quote(enginepaths.DatabaseVariablePattern)+"\n"...), sqliteWorkspace...)
 }
 
 type sqliteStdlib struct {
