@@ -15,7 +15,7 @@ import (
 
 // statementPasses returns the authorized passes and pass-ID index for scope,
 // sharing bounded work only within an explicit SQL statement lifetime.
-func (p *Provider) statementPasses(ctx context.Context, scope RootScope, cache *statementScopeCache) ([]PassRecord, map[string]bool, error) {
+func (p *Provider) statementPasses(ctx context.Context, scope RootScope, cache *statementScopeCache) ([]scanbase.PassRecord, map[string]bool, error) {
 	if p.Passes == nil || scope.ProjectID == "" || scope.RootID == "" || scope.CanonicalPath == "" {
 		return nil, nil, nil
 	}

@@ -2,9 +2,11 @@ package security
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -18,11 +20,15 @@ import (
 type capabilityAuthority struct {
 	service *secretcap.Service
 	calls   int
+	observe func()
 }
 
 func (a *capabilityAuthority) SetSecretResolver(service *secretcap.Service) {
 	a.service = service
 	a.calls++
+	if a.observe != nil {
+		a.observe()
+	}
 }
 
 func TestCapabilityBootstrapRegistersScreenedDurableSecretsOnce(t *testing.T) {
@@ -53,7 +59,56 @@ func TestCapabilityBootstrapRegistersScreenedDurableSecretsOnce(t *testing.T) {
 	}
 	service := authority.service
 	testutil.FailErr(t, "repeat capability bootstrap", runtime.BuildCapabilities(registry, authority))
-	if authority.calls != 1 || runtime.Capabilities != service {
+	if authority.calls != 1 || runtime.Capabilities() != service {
 		t.Fatal("repeat bootstrap replaced the live secret resolver")
+	}
+}
+
+func TestCaptureScreensHarvestDuringBootstrapAndDurableValuesAtResolverHandoff(t *testing.T) {
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	database := testdbfixture.Open(t, "screening.db")
+	testdbseed.InsertSession(t, database, "root", testdbseed.DefaultProjectID)
+	previous, err := secretcap.New(database, nil)
+	testutil.FailErr(t, "open previous store", err)
+	const retained = "orchard-retained-credential"
+	_, err = previous.Put(t.Context(), secretcap.PutRequest{
+		ProjectID: testdbseed.DefaultProjectID, OperationID: "mark", Name: "retained value",
+		Purpose: "capture screening", Scope: secretcap.ScopeProject, Origin: secretcap.OriginFileMarked,
+		PersonID: testdbseed.OwnerID(t, database), Value: retained,
+	})
+	testutil.FailErr(t, "seed retained evidence", err)
+
+	runtime := New(t.Context(), database, nil, nil, nil)
+	matcher, err := secretmatch.BuildMatcher()
+	testutil.FailErr(t, "build matcher", err)
+	const live = "orchard-live-credential"
+	const diagnostic = "diagnostic " + live + " " + retained
+	if control, _ := matcher.RedactLabeledSpansWhere(t.Context(), "", diagnostic, nil); control != diagnostic {
+		t.Fatal("catalog alone matched the evidence fixture")
+	}
+	_, err = runtime.LoadMatcher(t.Context(), matcher)
+	testutil.FailErr(t, "install capture screening", err)
+	t.Cleanup(runtime.ReleaseRedactors)
+	runtime.Harvest.Remember("root", secretmatch.Remembered{Secret: live, NonDisclosable: true})
+	screen := func() string { return observability.RedactCaptureText(diagnostic) }
+	before := screen()
+	if strings.Contains(before, live) || !strings.Contains(before, "diagnostic") {
+		t.Fatal("initial capture did not isolate harvested evidence")
+	}
+
+	var handoff string
+	authority := &capabilityAuthority{observe: func() { handoff = screen() }}
+	concurrent := make(chan string, 1)
+	go func() { concurrent <- screen() }()
+	err = runtime.BuildCapabilities(tools.NewDefaultRegistry(), authority)
+	during := <-concurrent
+	testutil.FailErr(t, "restore capabilities", err)
+	if strings.Contains(during, live) || !strings.Contains(during, "diagnostic") {
+		t.Fatal("concurrent capture lost harvested evidence")
+	}
+	for _, result := range []string{handoff, screen()} {
+		if !strings.Contains(result, "diagnostic") || strings.Contains(result, live) || strings.Contains(result, retained) {
+			t.Fatal("capture did not protect both sources after resolver publication")
+		}
 	}
 }

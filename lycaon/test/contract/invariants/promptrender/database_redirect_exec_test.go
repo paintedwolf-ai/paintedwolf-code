@@ -25,6 +25,8 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -34,6 +36,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -239,8 +242,14 @@ func (h *redirectExecHarness) invokeRaw(t *testing.T, exec DatabaseRedirectExecu
 	tc.Invocation.ID = parent.ID
 	tc.Host.SessionScratchDir, tc.Host.SessionOutputDir = h.fixture.ScratchDir, h.fixture.OutputDir
 	tc.Host.Databases = frame
+	tc.Host.RecordsApprovalGate = settings.NewRuleApprovalGate(nil, settingstest.EmptySources())
 	tc.Turn.TurnSurfaceID = exec.SurfaceID
-	tc.Turn.TurnOfferedToolNames = offered
+	// This runtime has no external server, so its tools are left out of the offer.
+	native := slices.DeleteFunc(offered, func(name string) bool {
+		_, known := tools.ToolMeta{Name: name}.BindingIdentity()
+		return !known
+	})
+	toolstest.OfferNative(t, &tc.Turn, native...)
 	tc.Turn.TurnToolPlan = spec.Auth.Plan
 
 	return rt.Executor.Invoke(callCtx, exec.Tool, args, tc)
@@ -261,8 +270,8 @@ func (h *redirectExecHarness) execute(t *testing.T, exec DatabaseRedirectExecuti
 		if out.Status != 0 {
 			return fmt.Errorf("command %q exited %d (stop=%s): stderr=%q raw=%s", exec.Command, out.Status, out.StopCode, out.Stderr, raw)
 		}
-		if exec.Command == `ls "$db"` && len(strings.Fields(out.Stdout)) != exec.VisibleCount {
-			return fmt.Errorf("ls listed %q, want %d visible databases", out.Stdout, exec.VisibleCount)
+		if exec.Command == `ls "$db"` && len(strings.Fields(out.Stdout)) != exec.VisibleCount+1 {
+			return fmt.Errorf("ls listed %q, want %s and %d visible databases", out.Stdout, workspace.RecordsName, exec.VisibleCount)
 		}
 	case "python":
 		var resp portablepython.ToolResponse

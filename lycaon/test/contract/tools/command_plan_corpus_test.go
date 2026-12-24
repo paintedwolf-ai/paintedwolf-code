@@ -37,7 +37,7 @@ SQL
 `}},
 		{name: "managed cwd", args: map[string]any{"cwd": "@db", "command": `sqlite3 root.db 'select 4'`}},
 		{name: "managed pipeline", args: map[string]any{"pipeline": []any{`printf 'select 5;'`, `sqlite3 "$db/root.db"`, "cat"}}},
-		{name: "managed glob", args: map[string]any{"command": `sqlite3 "$db"/*.db 'select 6' > out.txt`}, output: "out.txt"},
+		{name: "managed glob", args: map[string]any{"command": `sqlite3 "$db"/roo*.db 'select 6' > out.txt`}, output: "out.txt"},
 		{name: "managed sequence", args: map[string]any{"command": `sqlite3 "$db/root.db" 'select 7' && sqlite3 "$db/root.db" 'select 8'`}},
 		{name: "managed quoted address", args: map[string]any{"command": `sqlite3 "$db/dir space.db" 'select 9'`}},
 		{name: "ordinary device", args: map[string]any{"command": `sqlite3 ./root.db 'select 10'`}},
