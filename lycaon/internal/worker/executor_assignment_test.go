@@ -1344,7 +1344,7 @@ func TestResultsAheadIgnoresFailedCanceledAndHostWrittenResults(t *testing.T) {
 		ID:    "job-fail-1",
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 	}, nil)
-	won, err := f.q.store.FailJob(t.Context(), claimed1, "boom", nil, "", "")
+	won, err := f.q.store.FailJob(t.Context(), claimed1, "boom", nil, nil, "", "")
 	testutil.FailErr(t, "fail round 1", err)
 	if !won {
 		t.Fatalf("expected FailJob to win")

@@ -269,7 +269,8 @@ func TestOverlayDivergencePathsSafetyNet(t *testing.T) {
 		WorkspaceRoot: overlay,
 		Scope:         &scope,
 	}
-	div := session.OverlayWorkspaceDivergencePaths(task, nil)
+	div, err := session.OverlayWorkspaceDivergencePaths(t.Context(), task, nil)
+	testutil.FailErr(t, "compare with the project", err)
 	if len(div) != 2 {
 		t.Fatalf("divergence = %v want index.html + extra.js", div)
 	}

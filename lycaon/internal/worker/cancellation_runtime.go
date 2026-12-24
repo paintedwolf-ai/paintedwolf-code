@@ -19,16 +19,12 @@ type SpaceReserve interface {
 	ReleaseSpaceReserve() bool
 }
 
-var _ SpaceReserve = (*workspace.Manager)(nil)
-
 // StoppedBranchReleaser ends a stopped worker's writers, then proves its view is gone and keeps what
 // no checkpoint holds before cancellation commits.
 type StoppedBranchReleaser interface {
 	EndBranchWriters(ctx context.Context, root string) error
 	ReleaseStoppedBranch(ctx context.Context, branch workspace.StoppedBranch) (*recovery.InterruptedWorkingRecord, error)
 }
-
-var _ StoppedBranchReleaser = (*workspace.Manager)(nil)
 
 // retryOnFullDisk gives a cancellation write one more try with the reserve freed. A worker that
 // filled the volume the database shares must still be cancelable, or nothing can free the space.
@@ -37,17 +33,10 @@ func (b *BranchService) retryOnFullDisk(write func() error) error {
 	if !db.IsDiskFull(err) && !errors.Is(err, syscall.ENOSPC) {
 		return err
 	}
-	if reserve, ok := b.spaceReserve(); ok && reserve.ReleaseSpaceReserve() {
+	if ws := b.workspaces(); ws != nil && ws.ReleaseSpaceReserve() {
 		return write()
 	}
 	return err
-}
-
-func (b *BranchService) spaceReserve() (SpaceReserve, bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	reserve, ok := b.workerWorkspace.(SpaceReserve)
-	return reserve, ok
 }
 
 // keepStoppedChanges publishes what a stopped round changed. It runs while the view is held, because
@@ -57,8 +46,8 @@ func (b *BranchService) keepStoppedChanges(ctx context.Context, task *api.Worker
 	if strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return keptChanges{}, nil
 	}
-	if releaser, ok := b.stoppedBranchReleaser(); ok {
-		if err := releaser.EndBranchWriters(ctx, task.WorkspaceRoot); err != nil {
+	if ws := b.workspaces(); ws != nil {
+		if err := ws.EndBranchWriters(ctx, task.WorkspaceRoot); err != nil {
 			return keptChanges{}, err
 		}
 	}
@@ -72,30 +61,43 @@ func (b *BranchService) releaseStoppedRuntime(ctx context.Context, task *api.Wor
 	if strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return nil, nil
 	}
-	releaser, ok := b.stoppedBranchReleaser()
-	if !ok {
+	ws := b.workspaces()
+	if ws == nil {
 		return nil, workspace.RefuseMountedBranch(task.WorkspaceRoot)
 	}
-	b.mu.Lock()
-	lanes := b.lanes
-	b.mu.Unlock()
+	held, err := b.holdsLane(ctx, task)
+	if err != nil {
+		return nil, err
+	}
 	branch := workspace.StoppedBranch{
 		JobID: task.ID, Root: task.WorkspaceRoot, BaselinePath: task.WorkspaceBaselinePath,
 		Primary: projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true},
 		// A tree about to be deleted is compared even when the view reported no changes.
-		Unpublished: kept.unpublished || (kept.checkpointID == "" && !lanes.Holds(ctx, task)),
+		Unpublished: kept.unpublished || (kept.checkpointID == "" && !held),
 	}
 	var recovered *recovery.InterruptedWorkingRecord
-	err := b.retryOnFullDisk(func() (err error) {
-		recovered, err = releaser.ReleaseStoppedBranch(ctx, branch)
+	err = b.retryOnFullDisk(func() (err error) {
+		recovered, err = ws.ReleaseStoppedBranch(ctx, branch)
 		return err
 	})
 	return recovered, err
 }
 
-func (b *BranchService) stoppedBranchReleaser() (StoppedBranchReleaser, bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	releaser, ok := b.workerWorkspace.(StoppedBranchReleaser)
-	return releaser, ok
+// recoverFailedChanges moves a failed round's changes to the recovery folder when no checkpoint could
+// hold them and its branch goes away, and reports them. A lane stays, and its next round goes on with them.
+func (b *BranchService) recoverFailedChanges(ctx context.Context, task *api.WorkerTask, kept keptChanges) (*api.WorkerChangeReport, error) {
+	if !kept.unpublished {
+		return nil, nil
+	}
+	if held, err := b.holdsLane(ctx, task); err != nil || held {
+		return nil, err
+	}
+	result := &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{}}
+	b.recordStoppedChanges(ctx, task, kept, result)
+	recovered, err := b.releaseStoppedRuntime(ctx, task, kept)
+	if err != nil || recovered == nil {
+		return nil, err
+	}
+	b.recordRecoveredChanges(ctx, task, recovered, result)
+	return result.ChangeReport, nil
 }
