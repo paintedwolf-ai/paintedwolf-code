@@ -105,11 +105,7 @@ export function RemovedLinesPopover(props: Props) {
                   compact
                   disabled={!props.canReject}
                   data-testid="files-removed-lines-reject"
-                  data-tip={
-                    props.canReject
-                      ? "Restore these lines"
-                      : "Save first. Reject writes against the file on disk."
-                  }
+                  data-tip="Restore these lines"
                   onClick={() => props.onReject()}
                 >
                   <ThemeIcon slot="rewind" size={14} />

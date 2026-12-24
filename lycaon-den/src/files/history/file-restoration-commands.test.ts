@@ -1,5 +1,13 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { applyEditorScopeDiff, scopeDiffExtension } from "../../components/source/diff/scope-diff.ts";
+import { DocumentFixture } from "../../test/document-fixture.ts";
+import { memoryDocumentOutbox } from "../../test/memory-document-outbox.ts";
+import { DocumentReplica } from "../documents/document-replica.ts";
+import { beginFilesEditorAttach, completeFilesEditorAttach, resetFilesEditorHostForTests } from "../editor/files-editor-host.ts";
+import { computeDiffHunks } from "../review/line-diff.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { loadedBuffer, resetProjectFilesViewTest } from "../components/project-files-view-test-harness.ts";
 import { createFileRestoration } from "./file-restoration-commands.ts";
@@ -107,5 +115,73 @@ describe("createFileRestoration undo toast handling", () => {
     expect(setSaveError).not.toHaveBeenCalledWith(expect.any(String));
     expect(returnToCurrent).toHaveBeenCalledWith(bufferWithEncoding.key);
     expect(reloadBuffer).toHaveBeenCalledWith(bufferWithEncoding.key);
+  });
+});
+
+describe("restoring lines in an open document", () => {
+  const project = "project-1";
+  const saved = "first\nsecond\nthird\n";
+  const comparisons: [string, string, string][] = [
+    ["a changed line", "first\nSECOND\nthird\n", "first\nsecond\nthird\n"],
+    ["a removed line", "first\nthird\n", "first\nsecond\nthird\n"],
+    ["an added line", "first\nsecond\nadded\nthird\n", "first\nsecond\nthird\n"],
+  ];
+  const cleanups: (() => Promise<void>)[] = [];
+  beforeEach(resetProjectFilesViewTest);
+  afterEach(async () => {
+    for (const clean of cleanups.splice(0)) await clean();
+    resetFilesEditorHostForTests();
+  });
+
+  async function open(content: string, readOnly = false) {
+    const fixture = new DocumentFixture(content, { eol: "crlf", base_eol: "crlf" });
+    const replica = new DocumentReplica(fixture.snapshot(), () => stubClient({ syncEditorDocument: fixture.sync,
+      submitEditorDocumentUpdate: fixture.submit }), () => undefined, memoryDocumentOutbox());
+    await replica.initialize();
+    const buffer = { ...loadedBuffer({ content }), encoding: "utf-8" as const };
+    const host = document.createElement("div");
+    document.body.append(host);
+    const view = new EditorView({ parent: host, state: EditorState.create({ doc: replica.text.toString(),
+      extensions: [scopeDiffExtension, replica.extension, EditorState.readOnly.of(readOnly)] }) });
+    const place = { projectId: project, key: buffer.key, path: buffer.path, host };
+    const { handlers } = beginFilesEditorAttach({ ...place, draft: content });
+    completeFilesEditorAttach({ ...place, view, handlers });
+    cleanups.push(async () => { view.destroy(); host.remove(); await replica.close(); });
+    applyEditorScopeDiff(view, { original: saved });
+    const write = vi.fn(async () => ({ sha256: "written", size_bytes: 1 }));
+    const { runEditorHunkReject } = createFileRestoration({
+      projectId: () => project, client: () => stubClient({ replaceProjectSource: write }), sourceSessionId: () => undefined,
+      activeBuffer: () => buffer, versionHistoryForBuffer: () => readyHistory(buffer.baseSha256), restoringVersion: () => false,
+      setRestoringVersion: vi.fn(), setSaveError: vi.fn(), returnToCurrent: vi.fn(), reloadBuffer: vi.fn(),
+      refreshScopeMarks: async () => undefined,
+    });
+    const restore = async () => {
+      const hunk = computeDiffHunks(saved, view.state.doc.toString()).find((h) => h.kind === "change" && h.afterStart < 4);
+      await runEditorHunkReject(hunk);
+    };
+    return { fixture, replica, view, write, restore };
+  }
+
+  it.each(comparisons)("puts %s back, keeps the rest of the draft and leaves the file alone", async (_name, content, restored) => {
+    const { fixture, replica, view, write, restore } = await open(content);
+    const typed = "third\nfourth\nfifth\ntyped, not saved\n";
+    const from = content.indexOf("third\n");
+    view.dispatch({ changes: { from, to: content.length, insert: typed }, userEvent: "input.type" });
+    await restore();
+    const want = restored.replace("third\n", typed);
+    expect(view.state.doc.toString()).toBe(want);
+    await replica.flush();
+    expect(fixture.text.toString()).toBe(want);
+    expect(fixture.wire).toMatchObject({ dirty: true, eol: "crlf", base_eol: "crlf", base_content: content });
+    expect(write).not.toHaveBeenCalled();
+    replica.stepHistory("undo");
+    expect(view.state.doc.toString()).toBe(content.slice(0, from) + typed);
+  });
+
+  it("changes nothing in a document that cannot be edited", async () => {
+    const { view, write, restore } = await open("first\nSECOND\nthird\n", true);
+    await restore();
+    expect(view.state.doc.toString()).toBe("first\nSECOND\nthird\n");
+    expect(write).not.toHaveBeenCalled();
   });
 });

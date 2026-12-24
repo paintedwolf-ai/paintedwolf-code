@@ -90,10 +90,7 @@ export function observeEditorDocumentMarks(options: Pick<FilesEditorScope, "proj
   rejectHunk: () => ((hunk: DiffLineHunk) => void) | undefined;
   deletedLines: () => ReturnType<typeof getDeletedLines>;
 }) {
-  // Hunk rejection uses the saved file and waits for unsaved edits.
-  createEffect(() => ({
-    view: options.editorView(), reject: options.buffer().dirty ? undefined : options.rejectHunk(),
-  }), ({ view, reject }) => {
+  createEffect(() => ({ view: options.editorView(), reject: options.rejectHunk() }), ({ view, reject }) => {
     if (view) setLineGutterRestoreHandler(view, reject ? { onReject: reject } : null);
   });
 

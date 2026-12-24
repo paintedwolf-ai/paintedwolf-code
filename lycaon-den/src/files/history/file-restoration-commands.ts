@@ -1,14 +1,15 @@
+import { isolateHistory } from "@codemirror/commands";
 import type { SourceFileVersion } from "../../api/types.ts";
 import { focusedRestoreHunk } from "../../components/source/annotations/line-gutter.ts";
-import { editorScopeDiffOriginal } from "../../components/source/diff/scope-diff.ts";
+import { editorScopeDiffOriginalDoc } from "../../components/source/diff/scope-diff.ts";
 import type { FileHistoryCommit } from "../history/file-history-model.ts";
 import { applyFileUndos, type FileMutationOutcome, type FileUndo } from "../commands/file-mutations.ts";
-import { rejectHunkInFile, revertFileToBaseline } from "../history/file-revert.ts";
+import { revertFileToBaseline } from "../history/file-revert.ts";
 import { showFileUndoToast } from "../history/file-undo-toast.ts";
 import { listedRestoreDisabledReason, restoreListedCommit, restoreRetainedVersion, versionRestoreDisabledReason } from "../history/file-version-restore.ts";
 import { type FileVersionView } from "../history/file-version.ts";
 import { getFilesEditorView } from "../editor/files-editor-host.ts";
-import type { DiffLineHunk } from "../review/line-diff.ts";
+import { hunkRestoreChange, type DiffLineHunk } from "../review/line-diff.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
 import { type FileBuffer } from "../documents/files-buffer-state.ts";
 import { type FileBufferKey } from "../components/project-files-model.ts";
@@ -178,32 +179,20 @@ export function createFileRestoration({ projectId, client, sourceSessionId, acti
     void refreshScopeMarks();
   };
 
-  const runEditorHunkReject = async (hunkArg?: DiffLineHunk) => {
-    const c = client();
+  /** Restoring lines is an edit like typing: it leaves the other lines and the file on disk alone. */
+  const runEditorHunkReject = (hunkArg?: DiffLineHunk) => {
     const buf = activeBuffer();
-    if (!c || !buf || isComposedBufferKind(buf.kind)) return;
+    if (!buf || isComposedBufferKind(buf.kind)) return;
     const view = getFilesEditorView(projectId(), buf.key);
-    if (!view) return;
-    const before = editorScopeDiffOriginal(view.state);
+    if (!view || view.state.readOnly) return;
+    const original = editorScopeDiffOriginalDoc(view.state);
     const hunk = hunkArg ?? focusedRestoreHunk(view);
-    if (before == null || !hunk) return;
-    const res = await rejectHunkInFile(c, projectId(), {
-      rootId: buf.rootId,
-      path: buf.path,
-      hunk,
-      sessionId: sourceSessionId(),
-      before,
-      after: view.state.doc.toString(),
-      encoding: buf.encoding ?? undefined,
-      baseSha256: buf.baseSha256 ?? undefined,
-      tip: scopeEffectFor(projectId(), buf.rootId, buf.path)?.tip ?? null,
+    if (!original || !hunk) return;
+    view.dispatch({
+      changes: hunkRestoreChange(view.state.doc, original, hunk),
+      userEvent: "input.restore",
+      annotations: isolateHistory.of("full"),
     });
-    if (!res.ok) {
-      setSaveError(res.conflict ? "Disk changed — review again." : res.error);
-      return;
-    }
-    notifyUndo(res.label, res.undo);
-    void refreshScopeMarks();
   };
 
   return { runFileRevert, runSelectedVersionRestore, runListedRestore, runDeletedFileRestore, runFileUndo, runEditorHunkReject };

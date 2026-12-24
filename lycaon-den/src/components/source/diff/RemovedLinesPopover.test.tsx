@@ -63,7 +63,7 @@ describe("RemovedLinesPopover", () => {
     expect(on.onReject).toHaveBeenCalledTimes(1);
   });
 
-  it("holds Reject while typing is unsaved", () => {
+  it("holds Reject in a document that cannot be edited", () => {
     render(() => <RemovedLinesPopover preview={preview()} canReject={false} {...handlers()} />);
     const reject = screen.getByTestId("files-removed-lines-reject") as HTMLButtonElement;
     expect(reject.disabled).toBe(true);

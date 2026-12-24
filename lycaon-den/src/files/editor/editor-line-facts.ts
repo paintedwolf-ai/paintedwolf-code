@@ -150,7 +150,7 @@ export function createEditorLineFacts(options: EditorLineFactsOptions) {
     const held = removedPreview();
     const v = editorView();
     hideRemovedPreview();
-    if (!held || !v || buffer().dirty) return;
+    if (!held || !v) return;
     const hunk = restoreHunkForFold(v, held.fold);
     if (hunk) callbacks.onRejectHunk?.(hunk);
   };

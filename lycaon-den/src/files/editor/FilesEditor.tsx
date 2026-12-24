@@ -105,6 +105,7 @@ export function FilesEditor(props: FilesEditorProps) {
   onCleanup(() => props.onDockMount?.(null));
   const editorBand = createLayoutBandRef(LAYOUT_BAND_SCALES.filesEditor);
   const historicalActive = () => props.version != null;
+  const restoreLines = () => props.editable ? props.onRejectHunk : undefined;
   const cm = useFilesEditorCodeMirror({
     projectId: () => props.projectId, sessionId: () => props.sessionId,
     client: () => props.client, buffer: () => props.buffer, editable: () => props.editable,
@@ -112,7 +113,7 @@ export function FilesEditor(props: FilesEditorProps) {
     onCursor: (line, col) => props.onCursor(line, col),
     onCursorTeleport: (line) => props.onCursorTeleport(line),
     onGoToDefinitionAt: (pos) => props.onGoToDefinitionAt(pos),
-    onRejectHunk: () => props.onRejectHunk, saveError: () => props.saveError,
+    onRejectHunk: restoreLines, saveError: () => props.saveError,
     conflict: () => props.conflict, stateActionBusy: () => props.stateActionBusy,
     versionRestoreDisabledReason: () => props.versionRestoreDisabledReason,
     onRestoreVersion: (version) => props.onRestoreVersion(version),
@@ -132,7 +133,7 @@ export function FilesEditor(props: FilesEditorProps) {
   const annotations = useFilesEditorAnnotations({
     ...cm.editor, version: () => props.version, initialMarkdownView: () => props.initialMarkdownView,
     cursorLine: () => props.cursor.line, scanUpdate: () => props.scanUpdate,
-    revealInTranscript: () => props.onRevealInTranscript, rejectHunk: () => props.onRejectHunk,
+    revealInTranscript: () => props.onRevealInTranscript, rejectHunk: restoreLines,
     onSymbolJump: (line) => props.onSymbolJump(line), definitionPicker: () => props.definitionPicker,
     currentAbsent: history.currentAbsent, lastDeletionKind: () => history.lastDeletion().kind,
     deletionReady: history.deletionReady, historyPending: history.historyPending,
@@ -388,7 +389,7 @@ export function FilesEditor(props: FilesEditorProps) {
             </div>
           </Show>
         </Show>
-        <FilesEditorOverlays lineFacts={annotations.lineFacts} canRejectRemoved={!props.buffer.dirty && !!props.onRejectHunk} />
+        <FilesEditorOverlays lineFacts={annotations.lineFacts} canRejectRemoved={!!restoreLines()} />
         <Show when={annotations.previewActive()}>
           <FileMarkdownPreview
             source={props.previewSource?.(annotations.previewText()) ?? annotations.previewText()}

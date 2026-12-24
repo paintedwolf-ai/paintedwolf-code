@@ -2,7 +2,6 @@ import { stubClient } from "../../test/client-fixture.ts";
 import { describe, expect, it, vi } from "vitest";
 import { LycaonApiError } from "../../api/http.ts";
 import type { SourceComparison } from "../../api/types.ts";
-import { computeDiffHunks } from "../review/line-diff.ts";
 import {
   applyFilePutBatch,
   applyFileUndo,
@@ -14,7 +13,6 @@ import {
   isCreateDiff,
   isTombstoneDiff,
   planFileRevert,
-  rejectHunkInFile,
   revertFileToBaseline,
 } from "../history/file-revert.ts";
 import {
@@ -240,29 +238,6 @@ describe("file actions", () => {
     expect(client.deleteProjectSource).toHaveBeenCalled();
   });
 
-  it("rejects a hunk with a put and holds the previous after for undo", async () => {
-    const before = "a\nb\n";
-    const after = "a\nB\n";
-    const hunk = computeDiffHunks(before, after).find((h) => h.kind === "change")!;
-    const client = stubClient({
-      replaceProjectSource: vi.fn().mockResolvedValue({ sha256: "next", size_bytes: 4 }),
-    });
-    const res = await rejectHunkInFile(client, "p1", {
-      rootId: "r1",
-      path: "a.ts",
-      hunk,
-      before,
-      after,
-      encoding: "utf-8",
-      baseSha256: "old",
-    });
-    expect(res).toMatchObject({
-      ok: true,
-      label: "Rejected hunk in a.ts",
-      undo: { kind: "put", content: after, baseSha256: "next" },
-    });
-  });
-
   it("undoes a deleted-file revert and remembers its bytes", async () => {
     const client = stubClient({
       getProjectSource: vi.fn().mockResolvedValue({
@@ -313,25 +288,6 @@ describe("file actions", () => {
     });
     expect(res).toEqual({ ok: false, conflict: false, error: "Could not determine the file encoding." });
     expect(client.deleteProjectSource).not.toHaveBeenCalled();
-  });
-
-  it("fails closed when rejecting a hunk on an absent tip without encoding", async () => {
-    const before = "a\nb\n";
-    const after = "a\nB\n";
-    const hunk = computeDiffHunks(before, after).find((h) => h.kind === "change")!;
-    const client = stubClient({
-      createProjectSourceEntry: vi.fn(),
-    });
-    const res = await rejectHunkInFile(client, "p1", {
-      rootId: "r1",
-      path: "a.ts",
-      hunk,
-      before,
-      after,
-      tip: { state: "absent" },
-    });
-    expect(res).toEqual({ ok: false, conflict: false, error: "File is no longer editable." });
-    expect(client.createProjectSourceEntry).not.toHaveBeenCalled();
   });
 
   it("applies exact-version Undo through the version restore endpoint", async () => {

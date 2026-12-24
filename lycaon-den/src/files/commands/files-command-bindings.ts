@@ -278,7 +278,7 @@ export function bindFilesCommands(options: CommandBindings): void {
     });
     on("files.rejectHunk", () => {
       if (isWorkerFileBuffer(activeBuffer())) return;
-      void runEditorHunkReject();
+      runEditorHunkReject();
     });
     for (const id of EDITOR_EDITING_COMMAND_IDS) on(id, withEditor((view) => EDITOR_COMMAND_IMPL[id](view), true));
     on("editor.convertIndentationToSpaces", convertIndent("spaces"));

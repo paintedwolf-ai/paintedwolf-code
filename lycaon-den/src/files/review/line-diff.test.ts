@@ -1,8 +1,10 @@
+import { Text } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import {
   applyHunkReject,
   changeHunkAtAfterLine,
   computeDiffHunks,
+  hunkRestoreChange,
 } from "./line-diff.ts";
 
 describe("line-diff", () => {
@@ -70,5 +72,28 @@ describe("line-diff", () => {
     expect(hunks).toEqual([
       { kind: "change", beforeStart: 1, beforeEnd: 2, afterStart: 1, afterEnd: 2 },
     ]);
+  });
+
+  it("puts back exactly the lines of the chosen hunk, for every pair of short texts", () => {
+    const texts = ["", "a", "b", "a\n", "b\n", "\n"];
+    const pieces = ["a", "b", "c", "d", ""];
+    for (const x of pieces) for (const y of pieces) for (const z of pieces) {
+      texts.push(`${x}\n${y}\n${z}`, `${x}\n${y}\nsame\nsame\nsame\n${z}\n`);
+    }
+    for (const before of texts) for (const after of texts) {
+      for (const hunk of computeDiffHunks(before, after)) {
+        if (hunk.kind !== "change") continue;
+        const change = hunkRestoreChange(Text.of(after.split("\n")), Text.of(before.split("\n")), hunk);
+        const got = after.slice(0, change.from) + change.insert.toString() + after.slice(change.to);
+        const lines = after.split("\n");
+        lines.splice(hunk.afterStart, hunk.afterEnd - hunk.afterStart, ...before.split("\n").slice(hunk.beforeStart, hunk.beforeEnd));
+        expect({ before, after, hunk, got }).toEqual({ before, after, hunk, got: lines.join("\n") });
+      }
+      const only = computeDiffHunks(before, after).filter((hunk) => hunk.kind === "change");
+      if (only.length !== 1) continue;
+      const change = hunkRestoreChange(Text.of(after.split("\n")), Text.of(before.split("\n")), only[0]!);
+      expect({ before, after, got: after.slice(0, change.from) + change.insert.toString() + after.slice(change.to) })
+        .toEqual({ before, after, got: before });
+    }
   });
 });

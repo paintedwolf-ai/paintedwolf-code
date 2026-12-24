@@ -96,6 +96,24 @@ export function applyHunkReject(
     currentAfter.slice(afterTo);
 }
 
+/** The edit that puts a hunk's original lines back and touches no other line. */
+export function hunkRestoreChange(
+  doc: Text,
+  original: Text,
+  hunk: DiffLineHunk,
+): { from: number; to: number; insert: Text } {
+  const lines: string[] = [];
+  for (let line = hunk.beforeStart; line < hunk.beforeEnd; line++) lines.push(original.line(line + 1).text);
+  // A line goes with the break after it, and the last line with the break before it.
+  if (hunk.afterEnd < doc.lines) {
+    return { from: doc.line(hunk.afterStart + 1).from, to: doc.line(hunk.afterEnd + 1).from,
+      insert: lines.length ? Text.of([...lines, ""]) : Text.empty };
+  }
+  if (hunk.afterStart === 0) return { from: 0, to: doc.length, insert: lines.length ? Text.of(lines) : Text.empty };
+  return { from: doc.line(hunk.afterStart).to, to: doc.length,
+    insert: lines.length ? Text.of(["", ...lines]) : Text.empty };
+}
+
 /** Includes a deletion at the requested after-side line. */
 export function changeHunkAtAfterLine(
   hunks: readonly DiffLineHunk[],
