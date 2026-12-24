@@ -1,7 +1,6 @@
 package app
 
 import (
-	"encoding/json"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -102,17 +101,15 @@ func TestResultsFollowTheFoldersOfTheirProject(t *testing.T) {
 	testdbseed.InsertSession(t, sqlDB, "other", there)
 	found := func(session string, folders ...string) string {
 		t.Helper()
-		var matches []any
+		var paths []any
 		for _, folder := range folders {
-			matches = append(matches, map[string]any{"path": "@" + folder + "/in-" + folder + ".go", "line": 3, "content": "text"})
+			paths = append(paths, "@"+folder+"/in-"+folder+".go")
 		}
-		content, err := json.Marshal(map[string]any{"matches": matches})
-		testutil.FailErr(t, "encode matches", err)
-		handle, patched, err := st.Evidence.CommitEvidenceToolResult(ctx, session, dir, "grep", map[string]any{"pattern": "text"}, string(content))
+		handle, patched, err := st.Evidence.CommitEvidenceToolResult(ctx, session, dir, "code_rewrite", map[string]any{"paths": paths}, "rewritten")
 		testutil.FailErr(t, "record result", err)
 		testutil.FailErr(t, "append result", st.Transcript.AppendMessages(ctx, session, api.Message{
 			ID: uuid.NewString(), Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: patched, EvidenceHandles: []string{handle},
-			ToolResult: &api.ToolResult{Tool: "grep", ToolCallID: uuid.NewString(), Content: patched, Outcome: api.ToolResultOutcomeCompleted},
+			ToolResult: &api.ToolResult{Tool: "code_rewrite", ToolCallID: uuid.NewString(), Content: patched, Outcome: api.ToolResultOutcomeCompleted},
 		}))
 		return session + "/" + handle
 	}
