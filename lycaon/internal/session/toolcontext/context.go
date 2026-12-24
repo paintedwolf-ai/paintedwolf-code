@@ -27,7 +27,7 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 		tctx.Identity.SessionID = sess.ID
 		tctx.Identity.ParentSessionID = sess.ParentSessionID
 		if m != nil && (m.sessionStore != nil && m.transcriptStore != nil) {
-			tctx.Identity.RootSessionID = sessiontree.RootID(ctx, m.sessionStore, sess.ID)
+			tctx.Identity.RootSessionID = sessiontree.Root(sess)
 		}
 		if tctx.Identity.RootSessionID == "" {
 			tctx.Identity.RootSessionID = sess.ID

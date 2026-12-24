@@ -91,7 +91,7 @@ func (m *Service) ReadSourceRecords(ctx context.Context, sess *api.Session) ([]e
 	if m == nil || m.evidenceStore == nil || sess == nil {
 		return nil, nil
 	}
-	runID := sessiontree.RootID(ctx, m.sessionStore, sess.ID)
+	runID := sessiontree.Root(sess)
 	return m.evidenceStore.ReadAll(ctx, m.EvidenceRootFor(sess), runID, VerifySlot, evidence.GateTypeVerify)
 }
 func (m *Service) RequiresPhaseVerify(ctx context.Context, sessionID string) bool {

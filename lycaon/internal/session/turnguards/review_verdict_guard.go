@@ -22,7 +22,7 @@ func (m *Service) MissingVerdict(ctx context.Context, sess *api.Session, workers
 		return nil, false
 	}
 	verdictPending := m.workflows.Policy.ActiveReviewVerdictPending(ctx, sess.ID)
-	root := sessiontree.RootID(ctx, m.store, sess.ID)
+	root := sessiontree.Root(sess)
 	delayCount, delayed := m.closeouts.Delay(sess.ID, root, closeouts.VerdictDelay, workersIdle && verdictPending, verdictDelayMaxPerPrompt)
 	return m.ToolPolicy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {
 		gc.Workers.WorkersIdle = workersIdle

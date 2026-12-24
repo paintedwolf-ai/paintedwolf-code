@@ -235,7 +235,7 @@ func (m *Service) verificationSummary(ctx context.Context, sess *api.Session, hi
 	if m == nil || sess == nil {
 		return nil
 	}
-	rootID := sessiontree.RootID(ctx, m.sessionStore, sess.ID)
+	rootID := sessiontree.Root(sess)
 	if strings.TrimSpace(rootID) == "" {
 		rootID = sess.ID
 	}

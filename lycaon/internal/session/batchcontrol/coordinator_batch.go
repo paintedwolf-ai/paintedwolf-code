@@ -100,7 +100,7 @@ func (m *Service) Reconcile(ctx context.Context, sessionID string) {
 	var progressSnapshot progress.Snapshot
 	if m.progress != nil {
 		var snapErr error
-		progressSnapshot, snapErr = m.progress.Snapshot(ctx, sessiontree.RootID(ctx, m.sessionStore, sess.ID))
+		progressSnapshot, snapErr = m.progress.Snapshot(ctx, sessiontree.Root(sess))
 		if snapErr != nil {
 			return
 		}

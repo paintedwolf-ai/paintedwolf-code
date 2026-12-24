@@ -126,7 +126,7 @@ func (m *State) AffordancesForSession(ctx context.Context, sess *api.Session, hi
 func (m *State) buildAffordanceScope(ctx context.Context, sess *api.Session, history []api.Message) AffordanceScope {
 	var scope AffordanceScope
 	if m.progress != nil {
-		rootID := sessiontree.RootID(ctx, m.sessionStore, sess.ID)
+		rootID := sessiontree.Root(sess)
 		if strings.TrimSpace(rootID) == "" {
 			rootID = sess.ID
 		}
@@ -564,7 +564,7 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 	var progressSnapshot progress.Snapshot
 	var progressErr error
 	if m.progress != nil {
-		rootID := sessiontree.RootID(ctx, m.sessionStore, sess.ID)
+		rootID := sessiontree.Root(sess)
 		snapshot, err := m.progress.Snapshot(ctx, rootID)
 		if err != nil {
 			progressErr = err
