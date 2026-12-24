@@ -25,9 +25,9 @@ func (m *SessionPolicy) ActiveCloseoutGateState(ctx context.Context, sessionID s
 	if err != nil {
 		return state, runstate.Unread("workflow of run", err)
 	}
-	def, ok := manifest.PhaseForRun(active, active.CurrentPhase)
-	if !ok {
-		return state, fmt.Errorf("workflow closeout phase %s unavailable", active.CurrentPhase)
+	def, err := manifest.CurrentPhase(active)
+	if err != nil {
+		return state, runstate.Unread("phase of run", err)
 	}
 	if !def.Closeout.Gated() && def.ReviewLoop == nil {
 		return state, nil

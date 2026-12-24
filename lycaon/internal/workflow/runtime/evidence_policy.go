@@ -15,12 +15,12 @@ func (m *SessionPolicy) ActivePhaseRequiresEvidence(ctx context.Context, session
 	if strings.TrimSpace(evidenceType) == "" {
 		return false, nil
 	}
-	active, manifest, err := m.activeManifest(ctx, sessionID)
+	active, manifest, phase, err := m.activePhase(ctx, sessionID)
 	if err != nil || active == nil {
 		return false, err
 	}
 	want := strings.TrimSpace(evidenceType)
-	for _, kind := range workflowdef.PhaseEvidenceRequirements(manifest, active.CurrentPhase) {
+	for _, kind := range workflowdef.PhaseEvidenceRequirements(manifest, phase.ID) {
 		if kind == want {
 			return true, nil
 		}

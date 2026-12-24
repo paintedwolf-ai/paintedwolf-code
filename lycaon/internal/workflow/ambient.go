@@ -104,6 +104,6 @@ func (m *Ambient) activePhaseDef(ctx context.Context, sessionID string) (workflo
 	if err != nil {
 		return workflowdef.PhaseDef{}, runstate.Unread("workflow of run", err)
 	}
-	phase, _ := manifest.PhaseByID(active.CurrentPhase)
-	return phase, nil
+	phase, err := manifest.CurrentPhase(active)
+	return phase, runstate.Unread("phase of run", err)
 }

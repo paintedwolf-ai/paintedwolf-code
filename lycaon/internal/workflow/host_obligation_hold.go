@@ -34,9 +34,9 @@ func (m *Obligations) HostObligationHolds(ctx context.Context, sessionID string)
 	if err != nil {
 		return nil, err
 	}
-	def, ok := manifest.PhaseByID(run.CurrentPhase)
-	if !ok {
-		return nil, nil
+	def, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return nil, err
 	}
 	if !def.MayHostHold() {
 		return nil, nil

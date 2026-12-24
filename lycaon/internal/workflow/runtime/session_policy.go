@@ -113,12 +113,8 @@ func (m *SessionPolicy) CurrentPhase(ctx context.Context, sessionID string) (str
 
 // ActivePhaseHasReviewLoop reports whether the active phase declares a review_loop.
 func (m *SessionPolicy) ActivePhaseHasReviewLoop(ctx context.Context, sessionID string) (bool, error) {
-	active, manifest, err := m.activeManifest(ctx, sessionID)
-	if err != nil || active == nil {
-		return false, err
-	}
-	def, ok := manifest.PhaseByID(active.CurrentPhase)
-	return ok && def.ReviewLoop != nil, nil
+	_, _, phase, err := m.activePhase(ctx, sessionID)
+	return phase.ReviewLoop != nil, err
 }
 
 // activeManifest returns the session's active run and its workflow, nil when no
@@ -138,18 +134,31 @@ func (m *SessionPolicy) activeManifest(ctx context.Context, sessionID string) (*
 	return active, manifest, nil
 }
 
+// activePhase returns the session's active run, its workflow and the phase it is
+// in. The run is nil and the phase empty when no run is active.
+func (m *SessionPolicy) activePhase(ctx context.Context, sessionID string) (*api.WorkflowRun, workflowdef.Manifest, workflowdef.PhaseDef, error) {
+	active, manifest, err := m.activeManifest(ctx, sessionID)
+	if err != nil || active == nil {
+		return nil, workflowdef.Manifest{}, workflowdef.PhaseDef{}, err
+	}
+	phase, err := manifest.CurrentPhase(active)
+	if err != nil {
+		return nil, workflowdef.Manifest{}, workflowdef.PhaseDef{}, runstate.Unread("phase of run", err)
+	}
+	return active, manifest, phase, nil
+}
+
 // ReportPhase reports whether the active run still has to reach its report phase.
 func (m *SessionPolicy) ReportPhase(ctx context.Context, sessionID string) (workflowfacts.ReportPhase, error) {
-	active, manifest, err := m.activeManifest(ctx, sessionID)
+	active, manifest, current, err := m.activePhase(ctx, sessionID)
 	if err != nil || active == nil {
 		return workflowfacts.ReportPhase{}, err
 	}
 	state := workflowfacts.ReportPhase{Phase: strings.TrimSpace(active.CurrentPhase)}
-	current, found := manifest.PhaseByID(active.CurrentPhase)
 	for _, phase := range manifest.PhaseDefs {
 		if workflowdef.PhaseHasGate(phase, "topology_report_delivered") {
 			state.Declared = true
-			state.Ahead = !found || !workflowdef.PhaseHasGate(current, "topology_report_delivered")
+			state.Ahead = !workflowdef.PhaseHasGate(current, "topology_report_delivered")
 			break
 		}
 	}
@@ -159,13 +168,12 @@ func (m *SessionPolicy) ReportPhase(ctx context.Context, sessionID string) (work
 // PendingObligations names the unsettled obligations of the active phase. One
 // that could not be read is an error unless another is known to be unsettled.
 func (m *SessionPolicy) PendingObligations(ctx context.Context, sessionID string) (workflowfacts.PendingObligations, error) {
-	active, manifest, err := m.activeManifest(ctx, sessionID)
+	active, _, current, err := m.activePhase(ctx, sessionID)
 	if err != nil || active == nil {
 		return workflowfacts.PendingObligations{}, err
 	}
 	pending := workflowfacts.PendingObligations{Phase: strings.TrimSpace(active.CurrentPhase)}
-	current, ok := manifest.PhaseByID(active.CurrentPhase)
-	if !ok || !current.HasOnEnterObligations() {
+	if !current.HasOnEnterObligations() {
 		return pending, nil
 	}
 	vars, err := m.Runs.GetScaffoldVars(ctx, active.ID)
@@ -196,15 +204,14 @@ func (m *SessionPolicy) PendingObligations(ctx context.Context, sessionID string
 
 // ActiveReviewVerdictPending reports an unsatisfied review-loop evidence gate.
 func (m *SessionPolicy) ActiveReviewVerdictPending(ctx context.Context, sessionID string) (bool, error) {
-	active, manifest, err := m.activeManifest(ctx, sessionID)
+	active, _, phase, err := m.activePhase(ctx, sessionID)
 	if err != nil || active == nil || active.Status != api.WorkflowRunStatusRunning {
 		return false, err
 	}
-	def, ok := manifest.PhaseByID(active.CurrentPhase)
-	if !ok || def.ReviewLoop == nil {
+	if phase.ReviewLoop == nil {
 		return false, nil
 	}
-	key := strings.TrimSpace(def.ReviewLoop.EvidenceKey)
+	key := strings.TrimSpace(phase.ReviewLoop.EvidenceKey)
 	if key == "" {
 		return false, nil
 	}
@@ -218,14 +225,14 @@ func (m *SessionPolicy) ActiveReviewVerdictPending(ctx context.Context, sessionI
 // ActiveManifest returns coordinator_profile and rules from the active workflow
 // manifest, the zero value when no run is active.
 func (m *SessionPolicy) ActiveManifest(ctx context.Context, sessionID string) (workflowfacts.ActiveWorkflowManifest, error) {
-	active, manifest, err := m.activeManifest(ctx, sessionID)
+	active, manifest, phase, err := m.activePhase(ctx, sessionID)
 	if err != nil || active == nil {
 		return workflowfacts.ActiveWorkflowManifest{}, err
 	}
 	return workflowfacts.ActiveWorkflowManifest{
 		CoordinatorProfile: strings.TrimSpace(manifest.CoordinatorProfile),
 		Rules:              append([]string(nil), manifest.Rules...),
-		HostPhaseAdvance:   workflowdef.PhaseHostPhaseAdvance(manifest, active.CurrentPhase),
+		HostPhaseAdvance:   workflowdef.EffectiveAdvancePolicy(manifest, phase) == api.AdvanceWhenGateMetAuto,
 		Archive:            runArchive(manifest),
 	}, nil
 }

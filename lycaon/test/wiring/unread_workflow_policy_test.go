@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
+	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -26,6 +27,8 @@ const (
 	readRun      = "run"
 	readWorkflow = "workflow"
 	readVars     = "variables"
+	// The run is read, and its workflow does not have the phase it names.
+	readPhase = "phase"
 )
 
 // unreadableRuns fails the one read it names.
@@ -45,7 +48,11 @@ func (r *unreadableRuns) ActiveBySession(ctx context.Context, sessionID string) 
 	if err := r.fail(readRun); err != nil {
 		return nil, err
 	}
-	return r.RunsRepository.ActiveBySession(ctx, sessionID)
+	run, err := r.RunsRepository.ActiveBySession(ctx, sessionID)
+	if run != nil && r.failing == readPhase {
+		run.CurrentPhase = "gone"
+	}
+	return run, err
 }
 
 func (r *unreadableRuns) RunManifest(ctx context.Context, runID string) (string, error) {
@@ -105,27 +112,27 @@ func TestUnreadWorkflowPolicyHoldsWhatItGoverns(t *testing.T) {
 		reads []string
 		ask   func() error
 	}{
-		"finish without a review verdict": {[]string{readRun, readWorkflow, readVars}, func() error {
+		"finish without a review verdict": {[]string{readRun, readWorkflow, readVars, readPhase}, func() error {
 			return refusal(guards.MissingVerdict(ctx, sess, true, true))
 		}},
-		"finish before the report phase": {[]string{readRun, readWorkflow}, func() error {
+		"finish before the report phase": {[]string{readRun, readWorkflow, readPhase}, func() error {
 			return refusal(guards.BeforeReportPhase(ctx, sess, draft, surface, true))
 		}},
-		"finish without the phase's check": {[]string{readRun, readWorkflow}, func() error {
+		"finish without the phase's check": {[]string{readRun, readWorkflow, readPhase}, func() error {
 			return refusal(guards.SourceEvidence(ctx, sess, nil, draft.Verification, surface, true))
 		}},
-		"task dispatch": {[]string{readRun, readWorkflow}, func() error {
+		"task dispatch": {[]string{readRun, readWorkflow, readPhase}, func() error {
 			return workeradmission.ObserveTaskDispatch(ctx, guards.WorkerAdmission(), sess, workeradmission.TaskIdentity{}, oartest.ToolCallContext("task", nil))
 		}},
 		"task while a question may be open": {[]string{readRun, readWorkflow, readVars}, func() error {
 			_, _, err := guards.BeforeTool(ctx, sess, nil, "task", TaskToolArgs(orchestration.ProfilePathExplorer, "Read the project.", "."))
 			return err
 		}},
-		"plan prerequisite": {[]string{readRun, readWorkflow}, func() error {
+		"plan prerequisite": {[]string{readRun, readWorkflow, readPhase}, func() error {
 			_, err := guards.ProgramProgressState(ctx, sess.ID)
 			return err
 		}},
-		"tool profile": {[]string{readRun, readWorkflow}, func() error {
+		"tool profile": {[]string{readRun, readWorkflow, readPhase}, func() error {
 			_, err := host.Profiles.PromptToolProfile(ctx, sess)
 			return err
 		}},
@@ -138,10 +145,11 @@ func TestUnreadWorkflowPolicyHoldsWhatItGoverns(t *testing.T) {
 			return err
 		}},
 	}
-	for _, failing := range []string{"", readRun, readWorkflow, readVars, ""} {
+	for _, failing := range []string{"", readRun, readWorkflow, readVars, readPhase, ""} {
 		runs.failing = failing
 		for name, place := range places {
-			held := errors.Is(place.ask(), errUnreadable)
+			var unread *workflowfacts.UnreadError
+			held := errors.As(place.ask(), &unread)
 			if want := slices.Contains(place.reads, failing); held != want {
 				t.Errorf("%s held for the failed read = %v while the %q read fails, want %v", name, held, failing, want)
 			}

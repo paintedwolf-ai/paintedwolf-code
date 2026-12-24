@@ -1,6 +1,7 @@
 package definition
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -428,6 +429,16 @@ func (m Manifest) PhaseForRun(run *api.WorkflowRun, id string) (PhaseDef, bool) 
 	def.CompleteWhen = strings.TrimSpace(def.ChildCompleteWhen)
 	def.Gates = append([]string(nil), def.ChildGates...)
 	return def, true
+}
+
+// CurrentPhase returns the phase the run is in. A run whose phase its workflow
+// does not have is an error, never a phase without requirements.
+func (m Manifest) CurrentPhase(run *api.WorkflowRun) (PhaseDef, error) {
+	def, ok := m.PhaseForRun(run, run.CurrentPhase)
+	if !ok {
+		return PhaseDef{}, fmt.Errorf("workflow %q has no current phase %q", run.WorkflowID, run.CurrentPhase)
+	}
+	return def, nil
 }
 
 func copyPhaseTransitions(in []PhaseTransitionDef) []PhaseTransitionDef {
