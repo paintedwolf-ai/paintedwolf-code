@@ -387,10 +387,6 @@ type fileRenameInformation struct {
 	FileName        [1]uint16
 }
 
-func renameWindowsHandle(handle, parent windows.Handle, name string) error {
-	return renameWindowsEntry(handle, parent, name, true)
-}
-
 func renameWindowsEntry(handle, parent windows.Handle, name string, replace bool) error {
 	encoded, err := windows.UTF16FromString(name)
 	if err != nil {
