@@ -473,3 +473,18 @@ func TestBuiltinParsing(t *testing.T) {
 		}
 	}
 }
+
+func TestMissedInstantsLeaveOutTheDeliveredOne(t *testing.T) {
+	at := func(hour int) Row {
+		due := time.Date(2026, 12, 20, hour, 0, 0, 0, time.UTC)
+		return Row{DueInstant: &due}
+	}
+	rows := []Row{at(9), at(7), at(8), at(8), at(9)}
+	missed := missedInstants(rows, rows[4])
+	if missed == nil || missed.Count != 2 || missed.First.Hour() != 7 || missed.Last.Hour() != 8 {
+		t.Fatalf("missed %+v", missed)
+	}
+	if missed := missedInstants([]Row{at(9), at(9)}, at(9)); missed != nil {
+		t.Fatalf("one due instant gives %+v", missed)
+	}
+}

@@ -9,18 +9,11 @@ import (
 )
 
 // CatalogAdapterOptions configures how RecordRelationsCatalog projects the
-// compiled recordrelations catalog (plus SD22/SD24 extra relations and
-// delivery_effects) into sqlshape.CatalogView.
+// compiled recordrelations catalog into sqlshape.CatalogView.
 type CatalogAdapterOptions struct {
 	// Relations overrides recordrelations.All() when non-nil (useful for tests
 	// or custom catalog snapshots).
 	Relations []recordrelations.Relation
-	// ExtraRelations adds relations owned by other modules (e.g. SD22 question
-	// and time relations, SD24 root relations) keyed by lowercase relation name.
-	ExtraRelations map[string]sqlshape.RelationSpec
-	// DeliveryEffects maps destination key ("session_wake", "standing_chat", etc.)
-	// to the relations/kinds written when a delivery runs, for static feedback refusal.
-	DeliveryEffects map[string][]sqlshape.DeliveryEffect
 	// KnownIDResolver resolves an id = ? bound parameter on a question relation
 	// to its kind (returns "", false if the ID does not exist -> target_unbound).
 	KnownIDResolver func(relation string, id sqlshape.ParamValue) (kind string, exists bool)
@@ -29,16 +22,13 @@ type CatalogAdapterOptions struct {
 	// CalendarDueChecker validates whether a calendar query has a due instant
 	// within the watch horizon.
 	CalendarDueChecker func(predicates []sqlshape.CalendarPredicate, horizonDays int) bool
-	// Reachable filters whether a relation is reachable in the recipient's view.
-	// Nil means all catalog relations are reachable.
-	Reachable func(rel recordrelations.Relation) bool
 }
 
 // RecordRelationsCatalog adapts recordrelations into sqlshape.CatalogView
 // without duplicating SD22's relation readers.
 type RecordRelationsCatalog struct {
 	byName             map[string]sqlshape.RelationSpec
-	deliveryEffects    map[string][]sqlshape.DeliveryEffect
+	deliveryEffects    []sqlshape.DeliveryEffect
 	knownIDResolver    func(relation string, id sqlshape.ParamValue) (string, bool)
 	targetChecker      func(relation string, target sqlshape.ParamValue) sqlshape.TargetCheckResult
 	calendarDueChecker func(predicates []sqlshape.CalendarPredicate, horizonDays int) bool
@@ -58,19 +48,14 @@ func NewRecordRelationsCatalog(opts CatalogAdapterOptions) *RecordRelationsCatal
 	if rels == nil {
 		rels = recordrelations.All()
 	}
-	byName := make(map[string]sqlshape.RelationSpec, len(rels)+len(opts.ExtraRelations))
+	byName := make(map[string]sqlshape.RelationSpec, len(rels))
+	var effects []sqlshape.DeliveryEffect
 	for _, r := range rels {
-		if opts.Reachable != nil && !opts.Reachable(r) {
-			continue
+		spec := relationToSpec(r)
+		byName[strings.ToLower(string(r.Name))] = spec
+		if spec.NonWatchableReason == sqlshape.NonWatchableFeedsDelivery {
+			effects = append(effects, sqlshape.DeliveryEffect{Relation: string(r.Name)})
 		}
-		byName[strings.ToLower(string(r.Name))] = relationToSpec(r)
-	}
-	for name, spec := range opts.ExtraRelations {
-		byName[strings.ToLower(name)] = spec
-	}
-	effects := map[string][]sqlshape.DeliveryEffect{}
-	for dest, list := range opts.DeliveryEffects {
-		effects[dest] = slices.Clone(list)
 	}
 	return &RecordRelationsCatalog{
 		byName:             byName,
@@ -100,8 +85,9 @@ func (c *RecordRelationsCatalog) CheckTarget(relation string, target sqlshape.Pa
 	return c.targetChecker(relation, target)
 }
 
-func (c *RecordRelationsCatalog) DeliveryEffects(destination string) []sqlshape.DeliveryEffect {
-	return c.deliveryEffects[destination]
+// DeliveryEffects returns what every delivery writes, whatever its destination.
+func (c *RecordRelationsCatalog) DeliveryEffects(string) []sqlshape.DeliveryEffect {
+	return c.deliveryEffects
 }
 
 func (c *RecordRelationsCatalog) HasCalendarDueInstant(predicates []sqlshape.CalendarPredicate, horizonDays int) bool {
@@ -193,15 +179,6 @@ func revisionInput(inp recordrelations.WatchRevisionInput) sqlshape.RevisionInpu
 }
 
 func defaultNonWatchableReason(r recordrelations.Relation) sqlshape.NonWatchableReason {
-	switch string(r.Name) {
-	case "messages", "message_parts", "held_calls", "observations", "diagnostics",
-		"watches", "watch_alternatives", "watch_history", "watch_condition_text":
-		return sqlshape.NonWatchableFeedsDelivery
-	case "scan_accounting":
-		return sqlshape.NonWatchableHostOperation
-	case "git_commits", "git_commit_files", "verification_inputs", "method_choices":
-		return sqlshape.NonWatchableHistory
-	}
 	if r.Completeness == recordrelations.GitHistory {
 		return sqlshape.NonWatchableHistory
 	}

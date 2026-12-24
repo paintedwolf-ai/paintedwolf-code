@@ -718,32 +718,7 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, unrea
 	toDeliver := newRows
 	if e.isCoalesceNewest(sub) && len(toDeliver) > 1 {
 		newest := toDeliver[len(toDeliver)-1]
-		distinct := map[int64]time.Time{}
-		for _, r := range toDeliver {
-			if r.DueInstant != nil {
-				distinct[r.DueInstant.UnixNano()] = *r.DueInstant
-			}
-		}
-		if len(distinct) > 1 {
-			var times []time.Time
-			for _, t := range distinct {
-				times = append(times, t)
-			}
-			slices.SortFunc(times, func(a, b time.Time) int {
-				if a.Before(b) {
-					return -1
-				}
-				if a.After(b) {
-					return 1
-				}
-				return 0
-			})
-			missed = &MissedInstants{
-				Count: len(times) - 1,
-				First: times[0],
-				Last:  times[len(times)-1],
-			}
-		}
+		missed = missedInstants(toDeliver, newest)
 		toDeliver = []Row{newest}
 	}
 
@@ -908,6 +883,22 @@ func (e *Engine) updateDueTime(sub *Subscription, snap EvalSnapshot) {
 		return
 	}
 	sub.DueAt = &dueAt
+}
+
+// missedInstants counts the due instants of rows other than the delivered one's.
+func missedInstants(rows []Row, delivered Row) *MissedInstants {
+	var times []time.Time
+	for _, r := range rows {
+		if r.DueInstant != nil && (delivered.DueInstant == nil || !r.DueInstant.Equal(*delivered.DueInstant)) {
+			times = append(times, *r.DueInstant)
+		}
+	}
+	slices.SortFunc(times, time.Time.Compare)
+	times = slices.CompactFunc(times, time.Time.Equal)
+	if len(times) == 0 {
+		return nil
+	}
+	return &MissedInstants{Count: len(times), First: times[0], Last: times[len(times)-1]}
 }
 
 func hasUnexaminedOccRows(rows []Row, examinedThrough int64) bool {

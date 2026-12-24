@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/watch"
@@ -28,16 +27,7 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 	if b.storage.Database == nil {
 		return nil, nil
 	}
-	catalog := queryengine.NewRecordRelationsCatalog(queryengine.CatalogAdapterOptions{
-		DeliveryEffects: map[string][]sqlshape.DeliveryEffect{
-			"session_wake": {
-				{Relation: "messages"},
-				{Relation: "message_parts"},
-				{Relation: "watches"},
-				{Relation: "watch_history"},
-			},
-		},
-	})
+	catalog := queryengine.NewRecordRelationsCatalog(queryengine.CatalogAdapterOptions{})
 	// Fail closed: missing secret-screening authority must NEVER permit unscreened retention.
 	screenFn := func(ctx context.Context, text string) (string, error) {
 		if b.security == nil || b.security.Matcher == nil {

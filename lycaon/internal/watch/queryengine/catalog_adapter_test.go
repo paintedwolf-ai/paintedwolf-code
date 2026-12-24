@@ -15,6 +15,7 @@ func TestRecordRelationsCatalogAdapterAndDiscovery(t *testing.T) {
 			Kind:        recordrelations.SessionKind,
 			Persistable: false,
 			Columns:     []string{"message_id", "body"},
+			Watch:       &recordrelations.Watch{UnwatchableReason: recordrelations.UnwatchableFeedsDelivery},
 		},
 		{
 			Name:        "scan_findings",
@@ -35,12 +36,7 @@ func TestRecordRelationsCatalogAdapterAndDiscovery(t *testing.T) {
 		},
 	}
 
-	cat := NewRecordRelationsCatalog(CatalogAdapterOptions{
-		Relations: customRels,
-		DeliveryEffects: map[string][]sqlshape.DeliveryEffect{
-			"session_wake": {{Relation: "messages"}},
-		},
-	})
+	cat := NewRecordRelationsCatalog(CatalogAdapterOptions{Relations: customRels})
 
 	// 1. Watchable relation admitted cleanly via sqlshape.Analyze.
 	authOK := sqlshape.AuthorizerFacts{
@@ -72,7 +68,7 @@ func TestRecordRelationsCatalogAdapterAndDiscovery(t *testing.T) {
 		Mode:        sqlshape.ModeSatisfied,
 		Destination: "session_wake",
 	}, cat, authMsg)
-	if ref == nil || ref.Reason != sqlshape.RefusalRelationNotWatchable {
+	if ref == nil || ref.Reason != sqlshape.RefusalRelationNotWatchable || ref.CatalogReason != sqlshape.NonWatchableFeedsDelivery {
 		t.Fatalf("expected relation_not_watchable for messages, got %+v", ref)
 	}
 }
