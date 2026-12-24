@@ -749,9 +749,6 @@ host_facts:
  - name: paintedwolf.records_required
    type: string
    diagnostic: true
- - name: paintedwolf.records_reserved_name
-   type: string
-   diagnostic: true
  - name: paintedwolf.records_save_target
    type: string
    diagnostic: true
