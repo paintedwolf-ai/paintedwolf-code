@@ -2,9 +2,12 @@ package workerruntime
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -89,4 +92,27 @@ func TestAFailedWorkersUnpublishedChangesGoToTheRecoveryFolder(t *testing.T) {
 		!slices.Contains(got.Result.ChangeReport.ChangedPaths, "app.txt") {
 		t.Fatalf("result of the failed worker = %+v", got.Result)
 	}
+}
+
+func (f *engineFixture) failableQueue() *testdbfixture.FailOnce {
+	database := &testdbfixture.FailOnce{Handle: f.database}
+	f.engine.Queue = worker.NewSQLServices(database, 0).Queue
+	f.engine.Queue.Branches.SetBaselineStore(sourceledger.New(f.database, filepath.Join(f.dataRoot, "source-content"), sourceledger.Timing{}).Baselines)
+	return database
+}
+
+// keptChange reads a file the worker changed from its workspace or from the recovery folder.
+func (f *engineFixture) keptChange(task *api.WorkerTask, rel string) string {
+	f.t.Helper()
+	raw, err := os.ReadFile(filepath.Join(task.WorkspaceRoot, rel))
+	if errors.Is(err, os.ErrNotExist) {
+		records, listErr := f.engine.Recovery.ListInterruptedRecords(task.ID)
+		testutil.FailErr(f.t, "list the recovery folder", listErr)
+		if len(records) == 0 {
+			f.t.Fatal("the worker's changes are gone: its workspace was deleted and the recovery folder has nothing")
+		}
+		return retainedFile(f.t, onlyRecord(f.t, f.engine, task.ID), rel)
+	}
+	testutil.FailErr(f.t, "read the workspace", err)
+	return string(raw)
 }

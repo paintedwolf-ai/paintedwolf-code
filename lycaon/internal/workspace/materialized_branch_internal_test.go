@@ -354,8 +354,7 @@ func TestCanceledWorkKeepsOnlyWhatChanged(t *testing.T) {
 	testutil.FailErr(t, "create", err)
 	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(binding.Root, "main.go"), []byte("package edited\n"), 0o644))
 	testutil.FailErr(t, "delete", os.Remove(filepath.Join(binding.Root, "gone.go")))
-	_, err = mgr.RetainCanceledWork(t.Context(), StoppedBranch{JobID: "job-cancel", Root: binding.Root, Primary: projectroot.RootRef{ID: projectroot.SingleRootID}})
-	testutil.FailErr(t, "retain", err)
+	testutil.FailErr(t, "retain", mgr.SettleForRemoval(t.Context(), "job-cancel", binding.Root, nil))
 	records, err := mgr.recovery.ListInterruptedRecords("job-cancel")
 	testutil.FailErr(t, "list", err)
 	if len(records) != 1 || records[0].UnknownScope || len(records[0].AffectedPaths) != 2 {
