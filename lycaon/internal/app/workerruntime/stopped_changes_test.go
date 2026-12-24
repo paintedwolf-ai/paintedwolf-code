@@ -321,8 +321,9 @@ func TestARestartEndsTheRoundOfALostLane(t *testing.T) {
 
 // The first attempt to end a failed round releases its view. The next one still finds the changes.
 func TestARetriedFailureNamesTheRecoveryFolder(t *testing.T) {
-	f := newEngineFixture(t)
-	task := f.claimMountedWorker()
+	f := newLaneWorker(t)
+	f.startRound("job-1", "")
+	task, _ := f.engine.Queue.Get("job-1")
 	mutate(t, f.liveView(task.WorkspaceRoot), "edit\n")
 	_, err := f.database.ExecContext(t.Context(), `CREATE TRIGGER refuse_result BEFORE INSERT ON worker_results BEGIN SELECT RAISE(ABORT, 'refused'); END`)
 	testutil.FailErr(t, "refuse results", err)

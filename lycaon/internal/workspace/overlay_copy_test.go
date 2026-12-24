@@ -270,12 +270,13 @@ func TestProductionCreateWorkerWorkspaceRoutesThroughAdapterAndMountedSelector(t
 	mountedSel := adapter.NewSelector("", mountedAdp, mountedAdp, adapter.NewEagerCopyAdapter())
 	mountedSel.BudgetFor = adaptertest.ZeroBudget
 	mountedSel.Confinement = fixtureConfinement{}
-	mBinding, err := workspace.NewManager(branches, mountedSel, workspace.Filesystem{}).CreateWorkerWorkspace(ctx, primary, "prod-mounted")
+	mountedMgr := workspace.NewManager(branches, mountedSel, workspace.Filesystem{})
+	mBinding, err := mountedMgr.CreateWorkerWorkspace(ctx, primary, "prod-mounted")
 	testutil.FailErr(t, "CreateWorkerWorkspace mounted", err)
 	if !mountedPrepared || mBinding.View == nil || mBinding.Selection.Facts.PreparationKind != adapter.PreparationMounted {
 		t.Fatalf("expected mounted adapter Prepare via CreateWorkerWorkspace, got prepared=%v binding=%+v", mountedPrepared, mBinding)
 	}
-	testutil.FailErr(t, "DestroyWorkerWorkspace mounted", mgr.DestroyWorkerWorkspace(t.Context(), mBinding))
+	testutil.FailErr(t, "DestroyWorkerWorkspace mounted", mountedMgr.DestroyWorkerWorkspace(t.Context(), mBinding))
 	if !mountedReleased {
 		t.Fatalf("expected DestroyWorkerWorkspace to release mounted view")
 	}

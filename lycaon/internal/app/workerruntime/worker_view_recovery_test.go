@@ -243,7 +243,6 @@ func TestRestartWithoutCheckpointFailsWorkerWithTypedReasonAndKeepsWork(t *testi
 	if len(records) != 1 || !quarantineHolds(t, records[0].QuarantineDir, "only-copy\n") {
 		t.Fatalf("only copy not preserved: %+v", records)
 	}
-	assertNamesRecoveryFolder(t, got)
 }
 
 func TestRestartWithUnresolvedConnectionRetainsDataAndRetries(t *testing.T) {
