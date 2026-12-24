@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/apitestdeps"
+	"github.com/lycaon/lycaon/internal/usernotice"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -91,6 +93,29 @@ func TestSessionRefusalsPreserveWrappedDomainFailureCodes(t *testing.T) {
 			}
 			assertSessionRefusal(t, rec, tc.code)
 		})
+	}
+}
+
+// The notice names what a person can stop: the turn, or the work that outlives it.
+func TestRewindRefusalNamesWhatIsStillRunning(t *testing.T) {
+	cfg, err := usernotice.LoadNoticeDir(filepath.Join("..", "..", "..", "config", "packs", "painted-wolf", "platform", "host", "user-notices"))
+	testutil.FailErr(t, "load user notices", err)
+	rewind := &Rewind{responses: &httpio.Responder{Notices: usernotice.NewCatalog(cfg)}}
+	refusal := func(failure error) wire.ErrorResponse {
+		rec := httptest.NewRecorder()
+		rewind.writeRewindError(rec, httptest.NewRequest(http.MethodPost, "/v1/sessions/session/rewind", nil), fmt.Errorf("rewind: %w", failure))
+		assertSessionRefusal(t, rec, wire.ApiErrorCodeSessionNotIdle)
+		var response wire.ErrorResponse
+		testutil.FailErr(t, "decode refusal", json.Unmarshal(rec.Body.Bytes(), &response))
+		return response
+	}
+	turn, workers := refusal(checkpointcontrol.ErrSessionNotIdle), refusal(checkpointcontrol.ErrWorkersInFlight)
+	if turn.Details["blocker"] != nil || workers.Details["blocker"] != httpio.BlockerActiveWork {
+		t.Fatalf("blockers = %v and %v", turn.Details, workers.Details)
+	}
+	bound := rewind.responses.ErrorResponse(wire.ApiErrorCodeSessionNotIdle, map[string]any{"blocker": httpio.BlockerBoundElsewhere}, "")
+	if turn.Message == workers.Message || turn.Message == bound.Message || workers.Message == bound.Message {
+		t.Fatalf("different blockers read the same: %q, %q, %q", turn.Message, workers.Message, bound.Message)
 	}
 }
 

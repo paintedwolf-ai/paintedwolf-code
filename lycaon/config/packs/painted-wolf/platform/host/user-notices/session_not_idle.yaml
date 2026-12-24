@@ -6,11 +6,34 @@ context_schema:
     - blocker
     - repo_id
     - worktree_id
-title: Still working
+title: >-
+  {% if blocker == "bound_elsewhere" -%}
+  Worktree in use
+  {%- else -%}
+  Still working
+  {%- endif %}
 message: >-
-  This chat is in the middle of a turn, so it cannot be rewound yet.
-  Rewinding now would undo files while they are still being written.
-suggested_action: Stop the current turn, then try again.
+  {% if blocker == "bound_elsewhere" -%}
+  Another chat is using this worktree.
+  {%- elif blocker == "active_work" -%}
+  Work for this chat or its worktree is still running.
+  {%- else -%}
+  This chat is in the middle of a turn.
+  {%- endif %}
+suggested_action: >-
+  {% if blocker == "bound_elsewhere" -%}
+  Return that chat to the project folder, then try again.
+  {%- elif blocker == "active_work" -%}
+  Stop it or let it finish, then try again.
+  {%- else -%}
+  Stop the current turn, then try again.
+  {%- endif %}
 scenarios:
   - id: default
     vars: {}
+  - id: active_work
+    vars:
+      blocker: active_work
+  - id: bound_elsewhere
+    vars:
+      blocker: bound_elsewhere
