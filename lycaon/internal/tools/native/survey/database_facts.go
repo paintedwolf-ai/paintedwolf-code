@@ -1,6 +1,7 @@
 package survey
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -17,8 +18,9 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-// maxUnreadFacts is how many changed files a question may read before it
-// answers. A project with more of them is read in the background.
+// maxUnreadFacts is how many changed files are read before any question. With
+// more of them a question reads those it needs, and the rest is read in the
+// background.
 const maxUnreadFacts = 512
 
 var _ graph.FactView = (*DatabaseView)(nil)
@@ -51,10 +53,7 @@ func (v *DatabaseView) ReadFacts(ctx context.Context, q relation.Question, read 
 			return false, ctx.Err()
 		}
 		switch {
-		case errors.Is(err, declindex.ErrUnfilled):
-			v.fillFacts(ctx)
-			return false, nil
-		case errors.Is(err, errNotListed), errors.Is(err, pagedview.ErrExpired):
+		case errors.Is(err, declindex.ErrUnfilled), errors.Is(err, errNotListed), errors.Is(err, pagedview.ErrExpired):
 			return false, nil
 		case err != nil || current:
 			return err == nil, err
@@ -81,7 +80,9 @@ func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, read 
 	sel := v.resolve(scanSelection{prefix: q.Prefix})
 	query, facts := v.factQuery()
 	facts.Drafts, facts.Unwatched, facts.MaxUnread = drafts, !v.catalogProven, maxUnreadFacts
+	filling := false
 	_, err = v.Catalog.Trees.ReadFacts(ctx, query, facts, func(s declindex.FactSnapshot) error {
+		filling = s.Reader.Unread.Left() > 0
 		files, partial, err := v.storedFiles(s)
 		if err != nil {
 			return err
@@ -94,6 +95,9 @@ func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, read 
 		}
 		return read(files, partial, s.Reader)
 	})
+	if filling {
+		v.fillFacts(ctx)
+	}
 	return err
 }
 
@@ -158,6 +162,11 @@ func (v *DatabaseView) storedFiles(s declindex.FactSnapshot) (files []graph.File
 		switch head := stored[f.Path]; {
 		case f.Path == "go.mod":
 			continue
+		case s.Reader.Unread.Has(f.Path):
+			// Only its text can tell the language of some files.
+			if file.Lang = filekind.LanguageForPath(f.Path); file.Lang == "" {
+				s.Reader.Unread.Read(f.Path)
+			}
 		case head != nil:
 			file.Lang, file.Size = head.Lang, head.Size
 		case head == nil && f.State == declindex.DeclarationStateError:
@@ -171,6 +180,9 @@ func (v *DatabaseView) storedFiles(s declindex.FactSnapshot) (files []graph.File
 			return files, true, nil
 		}
 		files = append(files, file)
+	}
+	if s.Reader.Unread.Wanted() {
+		return nil, false, filefacts.ErrUnread
 	}
 	return files, partial, nil
 }
@@ -193,16 +205,21 @@ func (v *DatabaseView) lists(q relation.Question, sel scanSelection, files []gra
 	return v.answeredByIndex(sel, matched)
 }
 
-// pinStored holds every statement of an invocation to one state of the files.
+// pinStored holds every statement of an invocation to one state of the files. A
+// file that is not read has no digest until a statement needs it.
 func (v *DatabaseView) pinStored(files []graph.File) error {
 	digests := make(map[string]string, len(files))
 	for _, f := range files {
-		digests[f.Path] = f.Digest
-		if read := v.files[f.Path]; read != nil && read.file.Digest != f.Digest {
+		before, listed := v.stored[f.Path]
+		if v.stored != nil && !listed || before != "" && f.Digest != "" && before != f.Digest {
 			return graph.ErrRevoked
 		}
+		if read := v.files[f.Path]; read != nil && f.Digest != "" && read.file.Digest != f.Digest {
+			return graph.ErrRevoked
+		}
+		digests[f.Path] = cmp.Or(f.Digest, before)
 	}
-	if v.stored != nil && !maps.Equal(v.stored, digests) {
+	if v.stored != nil && len(v.stored) != len(digests) {
 		return graph.ErrRevoked
 	}
 	v.stored = digests

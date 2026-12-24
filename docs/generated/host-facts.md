@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 834 |
+| OAR host facts | 836 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 97 |
 | Reader fact families | 6 |
@@ -258,6 +258,8 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.database_denied` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_DATABASE_STOPPED (copy)` |
 | `paintedwolf.database_discovery` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_DATABASE_STOPPED`, `COMMAND_DATABASE_STOPPED (next-steps)` |
 | `paintedwolf.database_execution` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_DATABASE_STOPPED (copy)` |
+| `paintedwolf.database_files_read` | `int` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_DATABASE_STOPPED (copy)` |
+| `paintedwolf.database_files_total` | `int` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_DATABASE_STOPPED (copy)` |
 | `paintedwolf.database_generation` | `int` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | 0 shipped consumers; available to extensions |
 | `paintedwolf.database_interrupted` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_DATABASE_STOPPED (copy)` |
 | `paintedwolf.database_invalid` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_DATABASE_STOPPED (copy)` |

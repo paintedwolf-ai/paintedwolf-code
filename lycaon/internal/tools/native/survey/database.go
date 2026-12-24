@@ -443,7 +443,7 @@ func (v *DatabaseView) pin(ctx context.Context, name string) (*databaseCapture, 
 		return nil, false, graph.ErrRevoked
 	}
 	source, err := v.captureHeld(ctx, name)
-	if digest, answered := v.stored[name]; err == nil && answered && digest != source.file.Digest {
+	if digest, answered := v.stored[name]; err == nil && answered && digest != "" && digest != source.file.Digest {
 		v.heldText().drop(map[string]*databaseCapture{name: source})
 		return nil, false, graph.ErrRevoked
 	}

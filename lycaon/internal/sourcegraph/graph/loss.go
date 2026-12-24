@@ -4,9 +4,9 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/lycaon/lycaon/internal/callform"
+	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -17,13 +17,15 @@ type loss struct {
 	words map[string]bool
 	// imports is set when the lost text can bring in names it does not spell.
 	imports bool
+	// unread stands in for the text of a file that is not read yet.
+	unread func(name string) bool
 }
 
 // importWords begin the forms that bind names from elsewhere.
 const importWords = "import from use using include require load open source library alias extern export"
 
 func (l *loss) read(text string) {
-	for word := range strings.FieldsFuncSeq(text, func(r rune) bool { return !wordRune(r) }) {
+	for word := range strings.FieldsFuncSeq(text, func(r rune) bool { return !filefacts.WordRune(r) }) {
 		if l.words[word] {
 			continue
 		}
@@ -47,15 +49,16 @@ func recordedLoss(words []string, imports bool) *loss {
 	return l
 }
 
-func wordRune(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
-
 // hides reports whether the lost text can declare a name. Only a name it does
 // not spell is certain. A nil loss is a file with nothing known about it.
 func (l *loss) hides(name string) bool {
+	if l != nil && l.unread != nil {
+		return l.unread(name)
+	}
 	if l == nil || name == "" {
 		return true
 	}
-	parts := strings.FieldsFunc(name, func(r rune) bool { return !wordRune(r) })
+	parts := strings.FieldsFunc(name, func(r rune) bool { return !filefacts.WordRune(r) })
 	for _, part := range parts {
 		if !l.words[part] {
 			return false
@@ -65,7 +68,7 @@ func (l *loss) hides(name string) bool {
 }
 
 // rebinds reports whether the lost text can bring in names it does not spell.
-func (l *loss) rebinds() bool { return l == nil || l.imports }
+func (l *loss) rebinds() bool { return l == nil || l.unread != nil || l.imports }
 
 func (l *loss) bytes() int64 {
 	if l == nil {
@@ -109,9 +112,9 @@ func (u *unit) readLoss(unread [][2]int) {
 // after the name of a broken declaration.
 func (u *unit) around(n Node) string {
 	before := strings.TrimRight(u.text[:n.Start], " \t")
-	before = strings.TrimRightFunc(before, wordRune)
+	before = strings.TrimRightFunc(before, filefacts.WordRune)
 	after := strings.TrimLeft(u.text[n.End:], " \t")
-	after = strings.TrimLeftFunc(after, wordRune)
+	after = strings.TrimLeftFunc(after, filefacts.WordRune)
 	return u.text[len(before) : len(u.text)-len(after)]
 }
 

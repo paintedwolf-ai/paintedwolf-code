@@ -2,9 +2,11 @@ package graph
 
 import (
 	"maps"
+	"path"
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -21,12 +23,83 @@ type storedQuestion struct {
 	sites bool
 	// targets are the positions of the asked declaration in each file that has it.
 	targets map[int64][]int
+	// names are what the asked declaration can be called while files are unread.
+	names map[string]bool
 }
 
 func (q *storedQuestion) named() bool { return q.Callee != "" }
 
 // takes reports whether calls of a declaration belong to the answer.
 func (q *storedQuestion) takes(callee decl) bool { return !q.named() || callee.qualified == q.Callee }
+
+// asks reports whether a reference can mean the asked declaration, so that
+// files which decide it have to be read.
+func (q *storedQuestion) asks(ref filefacts.Reference) bool {
+	return q.names == nil || ref.Name == "" || q.names[strings.ToLower(lastSegment(ref.Name))]
+}
+
+// need asks for the unread files that the question is about: all in its path,
+// and otherwise those that can declare, pass on or call the asked declaration.
+// Nothing less than every file answers a question over everything.
+func (s *Stored) need(q *storedQuestion, tables []string) error {
+	unread := s.facts.Unread
+	if unread.Left() == 0 || !slices.ContainsFunc(tables, func(t string) bool { return t != "files" && t != "coverage" && t != "diagnostics" }) {
+		return nil
+	}
+	if q.Path != "" || q.Prefix != "" {
+		for _, file := range q.files {
+			if file.unread {
+				unread.Read(file.Path)
+			}
+		}
+	} else if !q.named() {
+		return &relation.Filling{Read: unread.Total - unread.Left(), Total: unread.Total}
+	} else if err := s.search(q); err != nil {
+		return err
+	}
+	if unread.Wanted() {
+		return filefacts.ErrUnread
+	}
+	return nil
+}
+
+// search follows the asked name through every module that passes it on.
+func (s *Stored) search(q *storedQuestion) error {
+	var paths []string
+	for _, file := range q.files {
+		if file.unread {
+			paths = append(paths, file.Path)
+		}
+	}
+	q.names = map[string]bool{}
+	find := func(name string) {
+		if name = strings.ToLower(name); !s.facts.Unread.Settled("", name) {
+			s.facts.Unread.Search("", name, paths)
+		}
+	}
+	for names := []string{lastSegment(q.Callee)}; len(names) > 0; names = names[1:] {
+		name := names[0]
+		if q.names[strings.ToLower(name)] {
+			continue
+		}
+		q.names[strings.ToLower(name)] = true
+		find(name)
+		if err := s.facts.Aliases(name, func(alias, file string) {
+			names = append(names, alias)
+			// An import of this kind says the module and a name of its own.
+			if alias == "default" {
+				stem := strings.TrimSuffix(path.Base(file), path.Ext(file))
+				if stem == "index" {
+					stem = path.Base(path.Dir(file))
+				}
+				find(stem)
+			}
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // question finds the files and calls that a question can touch.
 func (s *Stored) question(asked relation.Question, tables []string) (*storedQuestion, error) {
@@ -90,6 +163,9 @@ func (s *Stored) Answer(asked relation.Question, tables []string, visit func(map
 	for _, table := range tables {
 		want[table] = true
 	}
+	if err := s.need(q, tables); err != nil {
+		return err
+	}
 	if want.calls() {
 		if err := q.admit(MaxQuestionCalls); err != nil {
 			return err
@@ -108,6 +184,7 @@ func (s *Stored) Answer(asked relation.Question, tables []string, visit func(map
 	// What is left out anywhere is known before the first call is bound.
 	a.omissions = slices.Clone(s.omitted)
 	for _, file := range q.files {
+		s.asks = true
 		s.cover(a, file)
 		if want["imports"] {
 			s.imports(a, file)
@@ -122,6 +199,9 @@ func (s *Stored) Answer(asked relation.Question, tables []string, visit func(map
 			return err
 		}
 		clear(a.rows)
+	}
+	if s.facts.Unread.Wanted() {
+		return filefacts.ErrUnread
 	}
 	for table := range want {
 		a.rows[table] = nil

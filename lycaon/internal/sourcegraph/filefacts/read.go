@@ -160,10 +160,12 @@ func Load(ctx context.Context, q Queryer, path string) (*File, error) {
 // Reader looks up stored facts within one transaction, so that all answers to
 // a question come from one state of the tables.
 type Reader struct {
-	ctx   context.Context
-	tx    *sql.Tx
-	stmts map[string]*sql.Stmt
-	heads []Head
+	// Unread are the files whose stored facts are missing or out of date.
+	Unread *Unread
+	ctx    context.Context
+	tx     *sql.Tx
+	stmts  map[string]*sql.Stmt
+	heads  []Head
 }
 
 func NewReader(ctx context.Context, tx *sql.Tx) *Reader {
@@ -287,6 +289,19 @@ func (r *Reader) Forward(file int64, scope int, alias string) (found *Forward, e
 	}, `SELECT m.name, n.name, r.invalid FROM fact_forwards r JOIN fact_names m ON m.id=r.module JOIN fact_names n ON n.id=r.name
  WHERE r.file=? AND r.scope=? AND r.alias=`+nameID, file, scope, alias)
 	return found, err
+}
+
+// Aliases are the names that modules give to something they call name when
+// they pass it on, with the path of each module.
+func (r *Reader) Aliases(name string, visit func(alias, path string)) error {
+	return r.each(func(rows *sql.Rows) error {
+		var alias, path string
+		err := rows.Scan(&alias, &path)
+		if err == nil {
+			visit(alias, path)
+		}
+		return err
+	}, "SELECT a.name, f.path FROM fact_forwards r JOIN fact_names a ON a.id=r.alias JOIN fact_files f ON f.id=r.file WHERE r.name="+nameID, name)
 }
 
 // Changed calls visit for every module whose members some file assigns.

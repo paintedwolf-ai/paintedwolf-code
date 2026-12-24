@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 )
 
 func contentSHA256Hex(data []byte) string {
@@ -108,6 +110,30 @@ func (p persistedRows) checkAll(ctx context.Context, files []DiscoveredFile, rec
 	out := make([]verdict, len(files))
 	eachIndex(ctx, len(files), workers, func(i int) { out[i] = p.check(files[i], recs[i]) })
 	return out, ctx.Err()
+}
+
+// wordsIn gives which of the words each file holds. A file that cannot be
+// looked through is left out.
+func (p persistedRows) wordsIn(ctx context.Context, paths []string, of map[string]bool) map[string]map[string]bool {
+	held := make([]map[string]bool, len(paths))
+	eachIndex(ctx, len(paths), boundedWorkers(false), func(i int) {
+		file, err := openRegularInRoot(p.osRoot, p.opener, filepath.FromSlash(paths[i]))
+		if err != nil {
+			return
+		}
+		defer func() { _ = file.Close() }()
+		text, err := io.ReadAll(io.LimitReader(file, MaxFileBytes+1))
+		if err == nil && int64(len(text)) <= MaxFileBytes {
+			held[i] = filefacts.WordsOf(string(text), of)
+		}
+	})
+	found := make(map[string]map[string]bool, len(paths))
+	for i, words := range held {
+		if words != nil {
+			found[paths[i]] = words
+		}
+	}
+	return found
 }
 
 // eachIndex calls work for 0 to count-1 with bounded concurrency. It starts no

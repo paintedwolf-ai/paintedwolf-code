@@ -163,3 +163,9 @@ type TooLarge struct {
 }
 
 func (e *TooLarge) Error() string { return "question needs more than one answer may hold" }
+
+// Filling refuses a question over everything while the files are read for the
+// first time. Read of Total files have been.
+type Filling struct{ Read, Total int }
+
+func (e *Filling) Error() string { return "the files are still being read for the first time" }

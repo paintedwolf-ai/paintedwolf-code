@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"path"
@@ -204,7 +205,7 @@ func uncertain(list []omission, name string) bool {
 
 func (l *leftOutIndex) moduleLeftOut(lang, module, name string) (string, bool) {
 	if moduleIdentityOf(lang) == pythonLayout {
-		return l.pythonLeftOut(name)
+		return l.pythonLeftOut(cmp.Or(name, module))
 	}
 	k := moduleKey(lang, module)
 	om := l.byModule[k]
@@ -221,6 +222,7 @@ func (l *leftOutIndex) moduleLeftOut(lang, module, name string) (string, bool) {
 }
 
 func (l *leftOutIndex) packageLeftOut(lang, pkg, name string) (string, bool) {
+	name = cmp.Or(name, pkg)
 	if moduleIdentityOf(lang) == headerPackage {
 		if l.partial || uncertain(l.byLang[lang], name) {
 			return "*", true

@@ -207,6 +207,8 @@ var (
 	KeyDatabaseDenied                           = NewFactKey[bool]("paintedwolf.database_denied", oarcore.TypeBool)
 	KeyDatabaseDiscovery                        = NewFactKey[string]("paintedwolf.database_discovery", oarcore.TypeString)
 	KeyDatabaseExecution                        = NewFactKey[bool]("paintedwolf.database_execution", oarcore.TypeBool)
+	KeyDatabaseFilesRead                        = NewFactKey[int64]("paintedwolf.database_files_read", oarcore.TypeInt)
+	KeyDatabaseFilesTotal                       = NewFactKey[int64]("paintedwolf.database_files_total", oarcore.TypeInt)
 	KeyDatabaseGeneration                       = NewFactKey[int64]("paintedwolf.database_generation", oarcore.TypeInt)
 	KeyDatabaseInterrupted                      = NewFactKey[bool]("paintedwolf.database_interrupted", oarcore.TypeBool)
 	KeyDatabaseInvalid                          = NewFactKey[bool]("paintedwolf.database_invalid", oarcore.TypeBool)

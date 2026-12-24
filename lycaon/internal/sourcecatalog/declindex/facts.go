@@ -22,14 +22,14 @@ type FactFile struct {
 // documents in place of their files.
 type FactSnapshot struct {
 	Reader *filefacts.Reader
-	// Files are in path order.
+	// Files are in path order. Those that the reader calls unread have no digest.
 	Files []FactFile
 	// Partial says that Files can lack some, or that a listed file could not
 	// be read.
 	Partial bool
 }
 
-// ErrUnfilled reports that too many files have no stored facts yet.
+// ErrUnfilled reports that nothing reads the facts of these files.
 var ErrUnfilled = errors.New("sourcecatalog: stored facts are incomplete")
 
 // FactQuery is what a question about facts says beside the files it selects.
@@ -43,10 +43,12 @@ type FactQuery struct {
 	Drafts map[string][]byte
 	// Unwatched checks every file, because the watch may not have caught up.
 	Unwatched bool
-	// MaxUnread is how many files may be read before the answer. With more to
-	// read there is ErrUnfilled. Zero sets no limit.
+	// MaxUnread is how many files are read before the answer. With more to read,
+	// read is told which facts are missing, and is called again with those that
+	// it asks for with filefacts.ErrUnread. Zero reads all.
 	MaxUnread int
 	read      func(FactSnapshot) error
+	unread    *filefacts.Unread
 }
 
 // ReadFacts brings the rows of req's files up to date and gives read one state
@@ -75,11 +77,16 @@ func readFacts(ctx context.Context, db *sql.DB, q FactQuery, extractor Declarati
 
 	snapshot := FactSnapshot{Partial: partial}
 	if err := listFactFiles(ctx, tx, func(f FactFile) {
-		if _, unsaved := drafts[f.Path]; !unsaved && keep(f.Path) {
+		if _, unsaved := drafts[f.Path]; !unsaved && keep(f.Path) && !q.unread.Has(f.Path) {
 			snapshot.Files = append(snapshot.Files, f)
 		}
 	}); err != nil {
 		return err
+	}
+	for _, path := range q.unread.Paths() {
+		if _, unsaved := drafts[path]; !unsaved {
+			snapshot.Files = append(snapshot.Files, FactFile{Path: path})
+		}
 	}
 	if len(drafts) > 0 {
 		added, err := putDrafts(ctx, tx, extractor, drafts)
@@ -87,9 +94,10 @@ func readFacts(ctx context.Context, db *sql.DB, q FactQuery, extractor Declarati
 			return err
 		}
 		snapshot.Files = append(snapshot.Files, added...)
-		slices.SortFunc(snapshot.Files, func(a, b FactFile) int { return strings.Compare(a.Path, b.Path) })
 	}
+	slices.SortFunc(snapshot.Files, func(a, b FactFile) int { return strings.Compare(a.Path, b.Path) })
 	snapshot.Reader = filefacts.NewReader(ctx, tx)
+	snapshot.Reader.Unread = q.unread
 	defer func() { err = errors.Join(err, snapshot.Reader.Close()) }()
 	return q.read(snapshot)
 }

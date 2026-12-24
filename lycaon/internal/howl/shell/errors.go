@@ -38,6 +38,7 @@ const (
 	Interrupted      ErrorKind = "interrupted"
 	BudgetExceeded   ErrorKind = "budget_exceeded"
 	AlreadyPublished ErrorKind = "already_published"
+	Filling          ErrorKind = "filling"
 )
 
 // ErrUnknownName reports an operand that names no database in the caller's
@@ -72,6 +73,10 @@ func Kind(err error) ErrorKind {
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrClosedPipe) {
 		return Interrupted
+	}
+	var filling *relation.Filling
+	if errors.As(err, &filling) {
+		return Filling
 	}
 	var large *relation.TooLarge
 	if errors.As(err, &large) {

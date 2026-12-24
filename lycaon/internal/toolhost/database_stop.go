@@ -39,6 +39,10 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			data["database_narrower_path"] = strings.ReplaceAll(large.Within, "'", "''") + "%"
 		}
 	}
+	var filling *relation.Filling
+	if errors.As(err, &filling) {
+		data["database_files_read"], data["database_files_total"] = int64(filling.Read), int64(filling.Total)
+	}
 	if len(result.Commits) > 0 {
 		data["database_generation"] = result.Commits[len(result.Commits)-1].Generation
 	}

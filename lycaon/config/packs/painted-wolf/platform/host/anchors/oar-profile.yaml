@@ -677,6 +677,12 @@ host_facts:
  - name: paintedwolf.database_calls_limit
    type: int
    diagnostic: true
+ - name: paintedwolf.database_files_read
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_files_total
+   type: int
+   diagnostic: true
  - name: paintedwolf.database_narrower_path
    type: string
    diagnostic: true

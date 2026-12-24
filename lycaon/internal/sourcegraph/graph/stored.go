@@ -33,14 +33,20 @@ type Stored struct {
 	goFuncs  map[string][]storedFunction
 	// bound holds what references of the current question were found to mean.
 	bound map[boundKey]boundReference
+	// asks is set while files that are not read may be asked for.
+	asks bool
 	// narrower is a directory that holds at most half of the last question.
 	narrower string
 	err      error
 }
 
-// storedFile is a listed file. Its facts are missing when problem is set.
+const notRead = "not_read"
+
+// storedFile is a listed file. Its facts are missing when problem is set, and
+// can still be asked for when it is unread.
 type storedFile struct {
 	File
+	unread  bool
 	id      int64
 	calls   int
 	head    filefacts.File
@@ -72,7 +78,8 @@ func NewStored(ctx context.Context, facts *filefacts.Reader, id Identity, versio
 		members: map[memberKey][]decl{}, forwards: map[memberKey]*filefacts.Forward{}, packages: map[string][]decl{}, goFuncs: map[string][]storedFunction{},
 	}
 	for _, f := range files {
-		file := &storedFile{File: f, problem: "not_read"}
+		file := &storedFile{File: f, problem: notRead}
+		file.unread = facts.Unread.Has(f.Path)
 		if _, ok := providers[f.Lang]; !ok {
 			file.problem = "missing_grammar"
 		}
@@ -85,13 +92,17 @@ func NewStored(ctx context.Context, facts *filefacts.Reader, id Identity, versio
 		return nil, err
 	}
 	for _, h := range heads {
-		if file := s.byPath[h.Path]; file != nil && file.Lang == h.Lang {
+		if file := s.byPath[h.Path]; file != nil && file.Lang == h.Lang && !file.unread {
 			file.id, file.calls, file.head, file.problem = h.ID, h.Calls, h.File, h.Problem
 			s.byID[h.ID] = file
 		}
 	}
+	unread := map[string][]string{}
 	for _, file := range s.files {
 		s.place(file)
+		if file.unread {
+			unread[file.Lang] = append(unread[file.Lang], file.Path)
+		}
 	}
 	if err := facts.Changed(func(id int64, m filefacts.Module) {
 		if file := s.byID[id]; file != nil {
@@ -112,6 +123,9 @@ func NewStored(ctx context.Context, facts *filefacts.Reader, id Identity, versio
 			}
 			o.reason = "parse_recovery"
 		}
+		if file.unread {
+			o.loss = s.unreadLoss(file, unread[file.Lang])
+		}
 		s.omitted = append(s.omitted, o)
 		// Without a source the header of a file comes from its facts.
 		if err := s.leftOut.add(ctx, nil, s.layout, o); err != nil {
@@ -121,8 +135,34 @@ func NewStored(ctx context.Context, facts *filefacts.Reader, id Identity, versio
 	return s, nil
 }
 
+// unreadLoss knows of a file that is not read what the search of its text told.
+// Where the path says what a file is called, the file itself is asked for.
+func (s *Stored) unreadLoss(file *storedFile, beside []string) *loss {
+	unread, lang := s.facts.Unread, file.Lang
+	byPath := moduleIdentityOf(lang) == pathModule || moduleIdentityOf(lang) == goDirectory
+	return &loss{unread: func(name string) bool {
+		if !byPath && unread.Settled(lang, name) {
+			return false
+		}
+		if s.asks && byPath {
+			unread.Read(file.Path)
+		} else if s.asks {
+			unread.Search(lang, name, beside)
+		}
+		return true
+	}}
+}
+
+// asked reports whether a file is not read, and asks for it when that is allowed.
+func (s *Stored) asked(file *storedFile) bool {
+	if file.unread && s.asks {
+		s.facts.Unread.Read(file.Path)
+	}
+	return file.unread
+}
+
 func (s *Stored) place(file *storedFile) {
-	if file.problem != "" {
+	if file.problem != "" && !file.unread {
 		return
 	}
 	file.prefix = filePrefix(s.root, file.File)
@@ -185,7 +225,7 @@ func (s *Stored) moduleOrigins(lang, module, name string) ([]decl, certainty, st
 	}
 	var matched []decl
 	for _, file := range s.modules[moduleKey(lang, module)] {
-		if file.head.Broken && file.loss.rebinds() {
+		if s.asked(file) || file.head.Broken && file.loss.rebinds() {
 			return nil, uncertainLeftOut, module
 		}
 		// The first declaration of a file is the module itself.
@@ -295,6 +335,9 @@ func (s *Stored) pythonModuleKind(module string) (pythonModule, certainty, strin
 	if len(candidates) != 1 || s.writes[module] {
 		return pythonUnknown, certain, ""
 	}
+	if s.asked(candidates[0]) {
+		return pythonUnknown, uncertainLeftOut, module
+	}
 	return moduleKind(pythonModule(candidates[0].head.Python), candidates[0].head.Broken)
 }
 
@@ -360,6 +403,7 @@ func (s *Stored) calls(a *analysis, file *storedFile, q *storedQuestion) {
 	means, open := make([]boundReference, len(references)), openCalls{}
 	var asked []int
 	for i, ref := range references {
+		s.asks = q.asks(ref)
 		means[i] = s.bind(a, file, ref)
 		switch {
 		case !proven(means[i].options, means[i].basis):
