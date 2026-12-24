@@ -526,10 +526,7 @@ func computeTombstones(
 ) []string {
 	var tombstones []string
 	for p := range existing {
-		if restrictedCaller && !admit.file(p) {
-			continue
-		}
-		if _, ok := broadSet[p]; ok {
+		if _, ok := broadSet[p]; ok || restrictedCaller && !admit.file(p) {
 			continue
 		}
 		if catalogClean {
