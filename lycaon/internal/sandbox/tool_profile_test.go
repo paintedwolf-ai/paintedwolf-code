@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -203,12 +204,12 @@ tools:
 }
 
 // A profile that can start background commands and wait can wait on its own
-// processes finishing.
+// processes finishing. A command scoped to records starts none.
 func TestShippedProfilesWithCommandAndWaitAdmitProcessDone(t *testing.T) {
 	profiles, err := LoadToolProfiles()
 	testutil.FailErr(t, "load shipped profiles", err)
 	for _, p := range profiles {
-		if !p.ToolAllowed("command") || !p.ToolAllowed("wait") {
+		if !p.ToolAllowed("command") || !p.ToolAllowed("wait") || p.CommandScope == recordrelations.CommandScopeRecords {
 			continue
 		}
 		found := false

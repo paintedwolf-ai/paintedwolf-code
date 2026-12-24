@@ -139,6 +139,12 @@ func NewProgramPaths(ctx context.Context, boundary *sandbox.Boundary, tc tools.T
 	if !tc.Source.RecordsOnly() {
 		p.rootParents = rootParentChains(actionRootPaths(tc))
 	}
+	if tc.Source.RecordsOnly() && tc.Host.Databases == nil {
+		// Without records either, a project without a folder has nothing to run in.
+		if reject := tools.ValidateAttachedRootsForAction(actionRootPaths(tc)); reject != nil {
+			return nil, reject
+		}
+	}
 	if cwd == "" {
 		if (len(tc.Source.Roots) == 0 || tc.Source.RecordsOnly()) && tc.Host.Databases != nil {
 			cwd = DatabaseDir(tc)

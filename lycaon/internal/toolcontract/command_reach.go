@@ -5,8 +5,6 @@ import (
 	"regexp"
 	"slices"
 	"sync"
-
-	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
 // Reach marks represent command effect axes and profile operation exclusions in
@@ -17,8 +15,10 @@ const (
 	ReachCommandExternalExecSelector = "command_external_exec_selector"
 	ReachCommandNetworkEgress        = "command_network_egress"
 	ReachCommandDeniedPrefix         = "command_denied:"
-	// ReachCommandRecordsOnly leaves only the forms a reader of host records runs.
-	ReachCommandRecordsOnly = "command_records_only"
+	// ReachCommandRecordsOnly leaves only the forms named under
+	// ReachCommandRecordsFormPrefix.
+	ReachCommandRecordsOnly       = "command_records_only"
+	ReachCommandRecordsFormPrefix = "command_records_form:"
 )
 
 // ReachCommandMarks returns every synthetic command effect-axis mark.
@@ -41,6 +41,15 @@ func ReachMarks(holdsCommand bool, effects CommandEffects) map[string]bool {
 	}
 	if effects.Allows(commandEffectBit(CommandNetworkEgress)) {
 		out[ReachCommandNetworkEgress] = true
+	}
+	return out
+}
+
+// RecordsOnlyMarks returns the reach marks of a command that runs only forms.
+func RecordsOnlyMarks(forms []string) map[string]bool {
+	out := map[string]bool{ReachCommandRecordsOnly: true}
+	for _, form := range forms {
+		out[ReachCommandRecordsFormPrefix+form] = true
 	}
 	return out
 }
@@ -248,7 +257,7 @@ func (t *CommandReach) Reachable(name string, held map[string]bool) bool {
 		if t.formDenied(form, held) {
 			continue
 		}
-		if _, records := recordrelations.LookupRecordsCommandForm(form); held[ReachCommandRecordsOnly] && !records {
+		if held[ReachCommandRecordsOnly] && !held[ReachCommandRecordsFormPrefix+form] {
 			continue
 		}
 		if spec, found := t.specs[form]; found && specAllowsEffects(spec, allowed) {

@@ -119,9 +119,12 @@ func IsProjectFileTool(name string) bool {
 	}
 }
 
-func offeredProjectFileTools(offeredSet map[string]bool) []string {
+func offeredProjectFileTools(offeredSet map[string]bool, scope recordrelations.CommandScope) []string {
 	var out []string
 	for name, ok := range offeredSet {
+		if name == toolcontract.ToolCommand && scope == recordrelations.CommandScopeRecords {
+			continue
+		}
 		if ok && IsProjectFileTool(name) {
 			out = append(out, name)
 		}
@@ -388,7 +391,7 @@ func publishTurnReaderScalars(
 	runnerSecretVariableTools, canNameSecretVariableContributors, secretProcessEnvAdmitted := secretVariableReaderFacts(
 		offered, offeredSet, effectiveSchemas, command.externalExec,
 	)
-	projectFileTools := offeredProjectFileTools(offeredSet)
+	projectFileTools := offeredProjectFileTools(offeredSet, authority.Scope)
 	orientTools := orderedEnabledTools([]string{"list_dir"}, offeredSet)
 	canQueryRecords := offeredSet["command"] && toolcontract.CommandLanguageReachable("sqlite3", reachHeld)
 	for _, fact := range recordDatabaseFacts {
@@ -482,7 +485,6 @@ func publishProfileAndRunnerScalars(
 		privateTmpPrograms = toolcontract.PortablePythonPrograms(reachHeld)
 	}
 	deps.bool("private_tmp_programs", len(privateTmpPrograms) > 0, "command")
-	surveyTools := orderedEnabledTools(surveyToolDisplayOrder, offeredSet)
 	allReachable := toolNameSet(append(slices.Clone(offered), requestable...))
 	mutationCapable := toolSetMutationCapable(allReachable, runnerMutates)
 	connects := command.mutation && command.externalExec
@@ -524,7 +526,7 @@ func publishProfileAndRunnerScalars(
 		PublishReaderScalar(buildPub, ReaderFactRunnerSocksProxyTools, deps.tools("runner_socks_proxy_tools", projectedSchemaTools(offered, effectiveSchemas, "socks_proxy", false))),
 		PublishReaderScalar(buildPub, ReaderFactRunnerWriteRootTools, deps.tools("runner_write_root_tools", runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityWriteRoot, "capability_request.write_root", command.mutation && command.externalExec))),
 		PublishReaderScalar(buildPub, ReaderFactToolCheckScanDrilldownTools, deps.tools("tool_check_scan_drilldown_tools", scanDrilldownTools)),
-		PublishReaderScalar(buildPub, ReaderFactToolCheckSurveyTools, deps.tools("tool_check_survey_tools", surveyTools)),
+		PublishReaderScalar(buildPub, ReaderFactToolCheckSurveyTools, deps.tools("tool_check_survey_tools", surveyTools(offeredSet, authority.Scope))),
 		PublishReaderScalar(buildPub, ReaderFactToolCheckVerifyTools, deps.tools("tool_check_verify_tools", verifyToolsForCheck(offeredSet, command.externalExec))),
 		PublishReaderScalar(buildPub, ReaderFactToolCheckWriteTools, deps.tools("tool_check_write_tools", writeTools)),
 	)

@@ -23,6 +23,7 @@ func CommandGuidanceFactKeys() []string {
 		"command_external_hidden",
 		"command_external_shown",
 		"command_on_floor",
+		"command_records_only",
 		"is_coordinator",
 		"platform_os",
 		"private_tmp_programs",
@@ -101,6 +102,7 @@ func BuildCommandGuidanceSnapshot(reader Reader, in CommandGuidanceSnapshotInput
 	hasCommandOffered := slices.Contains(offered, "command")
 	hasCommandAny := hasCommandOffered || slices.Contains(deferred, "command")
 	cmdMutation, _ := vars["profile_command_mutation"].(bool)
+	recordsOnly, _ := vars["command_records_only"].(bool)
 	hasVerify, _ := vars["profile_has_verify"].(bool)
 	hasTerminal, _ := vars["profile_has_terminal_open"].(bool)
 
@@ -112,7 +114,9 @@ func BuildCommandGuidanceSnapshot(reader Reader, in CommandGuidanceSnapshotInput
 		if !isCoordinator {
 			templates = append(templates, "partials/command-surface.md")
 		}
-		templates = append(templates, "partials/temporary-storage.md")
+		if !recordsOnly {
+			templates = append(templates, "partials/temporary-storage.md")
+		}
 	}
 	if agentTemplateIncludes(in.AgentType, sandboxConfinementPartial) {
 		templates = append(templates, sandboxConfinementPartial)

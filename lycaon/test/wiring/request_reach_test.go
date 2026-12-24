@@ -80,7 +80,10 @@ func commandReach(t *testing.T, profiles []sandbox.ToolProfile, profileID, surfa
 	}
 	authority, err := surfacecatalog.AdmittedCommandAuthority(profiles, profileID, surfaceID, false)
 	testutil.FailErr(t, "admitted command authority", err)
-	held := map[string]bool{toolcontract.ReachCommandRecordsOnly: authority.Scope == recordrelations.CommandScopeRecords}
+	held := map[string]bool{}
+	if authority.Scope == recordrelations.CommandScopeRecords {
+		held = toolcontract.RecordsOnlyMarks(recordrelations.RecordsCommandForms())
+	}
 	for class, markers := range map[toolcontract.CommandEffectClass][]string{
 		toolcontract.CommandMutation:      {toolcontract.ReachCommandMutation},
 		toolcontract.CommandExternalExec:  {toolcontract.ReachCommandExternalExec, toolcontract.ReachCommandExternalExecSelector},

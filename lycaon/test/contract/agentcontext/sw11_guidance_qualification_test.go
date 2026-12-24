@@ -59,8 +59,9 @@ func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
 
 	planNoFolder, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_investigate"}, 0)
 	contractcheck.FailErr(t, "compile implement_investigate no folder", err)
-	if slices.Contains(planNoFolder.ImmediateNames(), "command") || slices.Contains(planNoFolder.DeferredNames(), "command") {
-		t.Fatalf("0-folder surface must omit command: immediate=%v deferred=%v", planNoFolder.ImmediateNames(), planNoFolder.DeferredNames())
+	noFolderNames := slices.Concat(planNoFolder.ImmediateNames(), planNoFolder.DeferredNames())
+	if !slices.Contains(planNoFolder.ImmediateNames(), "command") || slices.Contains(noFolderNames, "command_output") || slices.Contains(noFolderNames, "command_stop") {
+		t.Fatalf("0-folder surface offers command for records and no job tools: immediate=%v deferred=%v", planNoFolder.ImmediateNames(), planNoFolder.DeferredNames())
 	}
 
 	// Verify locked web_research worker profile excludes watch and watch_control.

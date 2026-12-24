@@ -76,7 +76,7 @@ facts:
     states: Command is immediately offered on the floor without request_tools.
   - name: command_records_only
     type: bool
-    states: Command reaches only host records and skill files on this turn.
+    states: Command runs only the forms open to a reader without project access on this turn.
   - name: coordination_records
     type: string
     states: Quoted sqlite3 operand of the session records when this reader can query worker and board relations there; empty otherwise.

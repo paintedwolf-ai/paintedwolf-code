@@ -234,6 +234,15 @@ var recordsCommandForms = []RecordsCommandForm{
 	{Name: "sed", RequireQuietFlag: true, SkillReadOnlyTargets: true},
 }
 
+// RecordsCommandForms names the command forms a reader of host records runs.
+func RecordsCommandForms() []string {
+	names := make([]string, 0, len(recordsCommandForms))
+	for _, form := range recordsCommandForms {
+		names = append(names, form.Name)
+	}
+	return names
+}
+
 // LookupRecordsCommandForm returns the typed records-scope form policy for name.
 func LookupRecordsCommandForm(name string) (RecordsCommandForm, bool) {
 	for _, f := range recordsCommandForms {

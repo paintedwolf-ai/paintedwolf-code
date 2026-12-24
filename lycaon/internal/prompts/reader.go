@@ -352,7 +352,7 @@ func readerProfileHeldSet(
 		}
 	}
 	if held["command"] && authority.Scope == recordrelations.CommandScopeRecords {
-		held[toolcontract.ReachCommandRecordsOnly] = true
+		maps.Copy(held, toolcontract.RecordsOnlyMarks(recordrelations.RecordsCommandForms()))
 	}
 	if externalHidden {
 		delete(held, toolcontract.ReachCommandExternalExecSelector)
