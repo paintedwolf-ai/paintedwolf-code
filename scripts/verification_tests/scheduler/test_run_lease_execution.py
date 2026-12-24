@@ -362,6 +362,23 @@ class PruneExecution(unittest.TestCase):
         self.assertEqual(self.prune(), "")
         self.assertFalse(stuck.exists())
 
+    def test_folders_too_deep_to_spell_and_closed_to_their_owner_are_removed(self):
+        run = self.root / "stale"
+        run.mkdir()
+        held = os.open(run, os.O_RDONLY)
+        name = "d" * 200
+        for _ in range(os.pathconf(run, "PC_PATH_MAX") // len(name) + 2):
+            os.mkdir(name, dir_fd=held)
+            below = os.open(name, os.O_RDONLY, dir_fd=held)
+            os.close(held)
+            held = below
+        os.mkdir("closed", dir_fd=held)
+        os.mkdir("closed/content", dir_fd=held)
+        os.chmod("closed", 0o600, dir_fd=held)
+        os.close(held)
+        run_lease.prune(self.root)
+        self.assertFalse(run.exists())
+
     def test_mount_inside_a_stale_run_is_never_changed_or_crossed(self):
         mounted_run = self.run_dir("go-test.lease.mounted")
         stale = self.run_dir("go-test.lease.stale")
