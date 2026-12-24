@@ -3,7 +3,8 @@
 A tier's runs come from the catalog's CI lanes and from `./task` steps of the workflows events start
 (and Qualification). A test is reached when one run builds its file (GOOS, GOARCH, tags), selects its
 package and name, and no skip site of the test or of a function it calls is certain to be taken under
-that run's -short mode and the environment the scheduler passes on."""
+that run's -short mode and the environment the scheduler passes on. The same holds for each subtest a
+test starts with a function literal."""
 
 import re
 import sys
@@ -49,11 +50,24 @@ class Reach:
         runs = [r for r in runs if r.selects_name(function.name)]
         if not runs:
             return "no run's -run selects it"
+        clause = self.always_skipped(function, runs)
+        return None if clause is None else f"every run that builds it skips it ({describe(clause)})"
+
+    def always_skipped(self, function, runs):
+        """The clause that skips the function in the last run, when every run skips it."""
         clauses = self.index.clauses(function, test=True)
-        taken = [self.skipped(clauses, r) for r in runs]
-        if all(taken):
-            return f"every run that builds it skips it ({describe(taken[-1])})"
-        return None
+        taken = [self.skipped(clauses, run) for run in runs]
+        return None if None in taken else taken[-1]
+
+    def skipped_subtests(self, file, function):
+        """The subtests that skip in every run that reaches their test, each with its reason."""
+        clauses = self.index.clauses(function, test=True)
+        runs = [r for r in self.runs if r.selects_package(file.directory) and file.builds(r.goos, r.goarch, r.tags)
+                and r.selects_name(function.name) and self.skipped(clauses, r) is None]
+        for subtest in self.index.subtests(function):
+            clause = self.always_skipped(subtest, runs) if runs else None
+            if clause is not None:
+                yield subtest.name, f"every run that reaches its test skips it ({describe(clause)})"
 
 
 def describe(clause):
@@ -96,6 +110,13 @@ def unreached(index, runs, tags, named):
             findings.append(f"{key}: {reason}")
         elif not reason and key in named:
             findings.append(f"{key}: declared not run, yet {next(r.label for r in runs if r.selects_package(file.directory))} reaches it")
+        if reason is None:
+            for name, skipped in reach.skipped_subtests(file, function):
+                subkey = f"{file.directory}/{file.path.name}:{name}"
+                if subkey in named:
+                    matched.add(subkey)
+                elif not exempt:
+                    findings.append(f"{subkey}: {skipped}")
     for key in sorted(set(named) - matched):
         findings.append(f"{key}: declared not run but no such test")
     return findings
