@@ -569,7 +569,7 @@ const (
 	// ApiErrorCodeSourceTrashFailed delete could not complete the operating system
 	// trash move; recovery content is retained
 	ApiErrorCodeSourceTrashFailed ApiErrorCode = "source_trash_failed"
-	// ApiErrorCodeSourceUnavailable a source root or file cannot be read right now
+	// ApiErrorCodeSourceUnavailable a source root or file cannot be used right now
 	ApiErrorCodeSourceUnavailable ApiErrorCode = "source_unavailable"
 	// ApiErrorCodeWorkerWorkspaceNotFound unknown worker workspace key, or outside
 	// the session family or project

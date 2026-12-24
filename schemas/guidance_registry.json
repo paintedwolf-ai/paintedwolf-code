@@ -882,6 +882,12 @@
       "emit": "guard:editor_document",
       "summary": "The file `{{ paintedwolf.path }}` cannot be read, so this call did not change it."
     },
+    "EDITOR_DOCUMENT_MOVE_UNFINISHED": {
+      "branch_instruction": "Branch on Code; work on another file. Creating a file at the old path would get in the way of the move",
+      "category": "recoverable",
+      "emit": "guard:editor_document",
+      "summary": "The file `{{ paintedwolf.path }}` is partly moved, so this call did not change it."
+    },
     "EDITOR_DOCUMENT_READ_REQUIRED": {
       "branch_instruction": "Read this file now; retry the mutation in your next response.",
       "category": "recoverable",
