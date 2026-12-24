@@ -286,7 +286,8 @@ class Maintenance:
 
     def due(self, budget):
         state = read_state(self.root / STATE)
-        if (state.get("maximum_bytes"), state.get("target_bytes")) != (budget.maximum, budget.target):
+        limits = (state.get("maximum_bytes"), state.get("target_bytes"))
+        if "failure" in state or limits != (budget.maximum, budget.target):
             return True
         return not 0 <= time.time() - state.get("checked_at", 0) < SCAN_INTERVAL
 
