@@ -522,7 +522,6 @@ var (
 	SourceVersionPathMismatch                   = Code{"SOURCE_VERSION_PATH_MISMATCH", api.ToolResultUiVisibilityBenign}
 	SourceVersionRequired                       = Code{"SOURCE_VERSION_REQUIRED", api.ToolResultUiVisibilityBenign}
 	SourceVersionUnavailable                    = Code{"SOURCE_VERSION_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
-	SpecPostureBreakingRequired                 = Code{"SPEC_POSTURE_BREAKING_REQUIRED", api.ToolResultUiVisibilityNormal}
 	SpecPostureDelegationForbidden              = Code{"SPEC_POSTURE_DELEGATION_FORBIDDEN", api.ToolResultUiVisibilityNormal}
 	SpecPostureHandoffForbidden                 = Code{"SPEC_POSTURE_HANDOFF_FORBIDDEN", api.ToolResultUiVisibilityNormal}
 	SpecPostureImplementForbidden               = Code{"SPEC_POSTURE_IMPLEMENT_FORBIDDEN", api.ToolResultUiVisibilityNormal}
@@ -531,7 +530,6 @@ var (
 	SpecPostureProgress                         = Code{"SPEC_POSTURE_PROGRESS", api.ToolResultUiVisibilityBenign}
 	SpecPostureResearchRequired                 = Code{"SPEC_POSTURE_RESEARCH_REQUIRED", api.ToolResultUiVisibilityNormal}
 	SpecPostureReviewDepthRequired              = Code{"SPEC_POSTURE_REVIEW_DEPTH_REQUIRED", api.ToolResultUiVisibilityNormal}
-	SpecPostureScopeRequired                    = Code{"SPEC_POSTURE_SCOPE_REQUIRED", api.ToolResultUiVisibilityNormal}
 	SpecPostureStateForbidden                   = Code{"SPEC_POSTURE_STATE_FORBIDDEN", api.ToolResultUiVisibilityNormal}
 	SpecPostureStubRequired                     = Code{"SPEC_POSTURE_STUB_REQUIRED", api.ToolResultUiVisibilityNormal}
 	SpecPostureUnresolved                       = Code{"SPEC_POSTURE_UNRESOLVED", api.ToolResultUiVisibilityNormal}
