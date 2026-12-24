@@ -175,8 +175,8 @@ func (s *Store) IsSessionStopped(ctx context.Context, sessionID string) (bool, e
 	if sessionID == "" {
 		return false, nil
 	}
-	if isTreeStopping(s, sessionID) {
-		return true, nil
+	if stopping, err := isTreeStopping(ctx, s, sessionID); err != nil || stopping {
+		return stopping, err
 	}
 	var stoppedAt sql.NullString
 	err := s.db.QueryRowContext(ctx,

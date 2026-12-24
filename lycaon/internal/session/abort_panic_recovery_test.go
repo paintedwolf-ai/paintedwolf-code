@@ -53,7 +53,7 @@ func TestAbortRecoversPanicAndClearsStopState(t *testing.T) {
 		t.Fatal("Abort returned no error; want the panic surfaced as an error, not swallowed or left to crash the process")
 	}
 
-	if mgr.Chats.Gate.InProgress(ctx, sess.ID) {
+	if stopping, err := mgr.Chats.Gate.InProgress(ctx, sess.ID); err != nil || stopping {
 		t.Fatal("stop state stuck active after panic recovery; finishSessionStop did not run")
 	}
 

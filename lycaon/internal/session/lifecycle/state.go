@@ -33,17 +33,6 @@ type State struct {
 
 func New(store tree.Reader) *State { return &State{store: store} }
 
-func (m *State) RootID(ctx context.Context, sessionID string) string {
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" || m == nil || m.store == nil {
-		return sessionID
-	}
-	if root := strings.TrimSpace(tree.RootID(ctx, m.store, sessionID)); root != "" {
-		return root
-	}
-	return sessionID
-}
-
 type admissionGate struct {
 	mu   sync.RWMutex
 	refs int
@@ -87,7 +76,10 @@ func (m *State) Finish(rootID string, flight *Flight, err error) {
 }
 
 func (m *State) Capture(ctx context.Context, sessionID string) (Turn, error) {
-	rootID := m.RootID(ctx, sessionID)
+	rootID, err := tree.RootOf(ctx, m.store, sessionID)
+	if err != nil {
+		return Turn{}, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.active[rootID] != nil {
@@ -105,11 +97,26 @@ func (m *State) MayDrain(token Turn) bool {
 	return m.active[token.root] == nil && m.generations[token.root] == token.generation
 }
 
-func (m *State) InProgress(ctx context.Context, sessionID string) bool {
-	rootID := m.RootID(ctx, sessionID)
-	if m == nil {
-		return false
+// InProgress reports whether the chat of a session is stopping. While any chat
+// is stopping, a session whose chat cannot be read is neither answer.
+func (m *State) InProgress(ctx context.Context, sessionID string) (bool, error) {
+	if m == nil || !m.anyStopping() {
+		return false, nil
 	}
+	rootID, err := tree.RootOf(ctx, m.store, sessionID)
+	if err != nil {
+		return false, err
+	}
+	return m.stopping(rootID), nil
+}
+
+func (m *State) anyStopping() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.active) > 0
+}
+
+func (m *State) stopping(rootID string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.active[rootID] != nil
@@ -117,17 +124,17 @@ func (m *State) InProgress(ctx context.Context, sessionID string) bool {
 
 // WithSessionTreeAdmission serializes new work against session stop.
 func (m *State) WithSessionTreeAdmission(ctx context.Context, sessionID string, fn func() error) error {
-	rootID := m.RootID(ctx, sessionID)
+	rootID, err := tree.RootOf(ctx, m.store, sessionID)
+	if err != nil {
+		return err
+	}
 	gate := m.retainGate(rootID)
 	defer m.releaseGate(rootID, gate)
 	gate.mu.RLock()
 	defer gate.mu.RUnlock()
-	m.mu.Lock()
-	if m.active[rootID] != nil {
-		m.mu.Unlock()
+	if m.stopping(rootID) {
 		return ErrStopping
 	}
-	m.mu.Unlock()
 	return fn()
 }
 
@@ -177,7 +184,7 @@ func (m *State) Commit(ctx context.Context, rootID string, transition func(conte
 	defer m.releaseGate(rootID, gate)
 	gate.mu.Lock()
 	defer gate.mu.Unlock()
-	if m.InProgress(ctx, rootID) {
+	if m.stopping(rootID) {
 		return nil, ErrStopping
 	}
 	// Only a committed decision advances the turn generation.

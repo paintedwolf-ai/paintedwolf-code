@@ -53,8 +53,12 @@ func (m *Lifetime) Attach(parent context.Context, sessionID string) context.Cont
 		stopCancel()
 	})
 	// Catch stop beginning before cancellation registration.
-	if m.Gate != nil && m.Gate.InProgress(parent, sessionID) {
-		m.CancelByUser(sessionID)
+	if m.Gate != nil {
+		if stopping, err := m.Gate.InProgress(parent, sessionID); err != nil {
+			m.cancelWithCause(sessionID, err)
+		} else if stopping {
+			m.CancelByUser(sessionID)
+		}
 	}
 	return hitl.WithStopContext(ctx, stop)
 }

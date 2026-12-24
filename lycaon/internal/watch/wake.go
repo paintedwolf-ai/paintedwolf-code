@@ -28,8 +28,11 @@ func TryScheduleAmbientWake(ctx context.Context, s *Store, sessionID string, gat
 		return false, nil
 	}
 	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" || isTreeStopping(s, sessionID) {
+	if sessionID == "" {
 		return false, nil
+	}
+	if stopping, err := isTreeStopping(ctx, s, sessionID); err != nil || stopping {
+		return false, err
 	}
 	if !s.wakes.begin(sessionID) {
 		return false, nil

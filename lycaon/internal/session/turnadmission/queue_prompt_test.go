@@ -11,7 +11,15 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
+	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// chatsByID holds a chat for every id.
+type chatsByID struct{}
+
+func (chatsByID) Get(_ context.Context, id string) (*api.Session, error) {
+	return &api.Session{ID: id}, nil
+}
 
 func TestRunLockedClassifiesCancellationBeforeReporting(t *testing.T) {
 	cleanup := errors.New("cleanup failed")
@@ -34,7 +42,7 @@ func TestRunLockedClassifiesCancellationBeforeReporting(t *testing.T) {
 		{name: "completed result", stop: "finished"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			gate := lifecycle.New(nil)
+			gate := lifecycle.New(chatsByID{})
 			turns := &recordingTurns{}
 			settlement := &recordingSettlement{}
 			service := &Service{Gate: gate, Workspace: readyWorkspace{}, Turns: turns, Settlement: settlement}

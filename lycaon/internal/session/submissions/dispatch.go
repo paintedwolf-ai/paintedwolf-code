@@ -149,8 +149,10 @@ func (m *Service) AmbientWakeEligible(ctx context.Context, id string) (eligible 
 	if m.hostBlocked != nil && m.hostBlocked(ctx, id) {
 		return false, false
 	}
-	if m.Gate != nil && m.Gate.InProgress(ctx, id) {
-		return false, false
+	if m.Gate != nil {
+		if stopping, err := m.Gate.InProgress(ctx, id); err != nil || stopping {
+			return false, err != nil
+		}
 	}
 	if queued, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, id); err != nil || len(queued) > 0 {
 		return false, true

@@ -4,7 +4,6 @@ import (
 	"context"
 	"github.com/lycaon/lycaon/internal/cost"
 	"log/slog"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -33,7 +32,7 @@ func (s *Service) ClaimWarning(ctx context.Context, sess *api.Session, ceilingUS
 	if s == nil || s.cost == nil || sess == nil || sess.IsWorkerChild() || ceilingUSD <= 0 {
 		return false
 	}
-	scopeID := s.scopeID(ctx, sess.ID, sess)
+	scopeID := tree.Root(sess)
 	claimed, err := s.cost.ClaimSpendWarning(ctx, scopeID, ceilingUSD)
 	if err != nil {
 		slog.WarnContext(ctx, "claim spend warning", "session_id", scopeID, "error", err)
@@ -112,7 +111,11 @@ func (m *Service) State(ctx context.Context, sessionID string, sess *api.Session
 	if m.cost == nil || !cfg.SpendCeilingEnabled || cfg.SessionSpendCeilingUSD <= 0 {
 		return execution, nil
 	}
-	summary, err := m.cost.Summary(ctx, api.CostScopeSession, m.scopeID(ctx, sessionID, sess), "")
+	scopeID, err := m.scopeID(ctx, sessionID, sess)
+	if err != nil {
+		return CeilingState{}, err
+	}
+	summary, err := m.cost.Summary(ctx, api.CostScopeSession, scopeID, "")
 	if err != nil {
 		return CeilingState{}, err
 	}
@@ -162,13 +165,10 @@ func (m *Service) Check(ctx context.Context, sessionID string, sess *api.Session
 	return nil
 }
 
-// scopeID resolves the root billing scope.
-func (m *Service) scopeID(ctx context.Context, sessionID string, sess *api.Session) string {
-	if sess != nil && strings.TrimSpace(sess.ParentSessionID) == "" {
-		return sessionID
+// scopeID names the chat whose spend the ceiling counts.
+func (m *Service) scopeID(ctx context.Context, sessionID string, sess *api.Session) (string, error) {
+	if sess != nil {
+		return tree.Root(sess), nil
 	}
-	if root := tree.RootID(ctx, m.store, sessionID); strings.TrimSpace(root) != "" {
-		return root
-	}
-	return sessionID
+	return tree.RootOf(ctx, m.store, sessionID)
 }

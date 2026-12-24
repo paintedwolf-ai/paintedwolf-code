@@ -237,7 +237,14 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 	// OnTurnComplete so wake/sleep admission observes the exact same
 	// disposition without reconstructing booleans.
 	eligibility := m.deferredTurnSettlement.peekEligibility(sessionID)
-	if m.gate.InProgress(hostCtx, sessionID) {
+	stopping, err := m.gate.InProgress(hostCtx, sessionID)
+	if err != nil {
+		slog.ErrorContext(hostCtx, "read whether the chat of a finished turn is stopping", "session_id", sessionID, "error", err)
+		m.deferredTurnSettlement.clearEligibility(sessionID)
+		m.deferredTurnSettlement.putEntry(sessionID, m.readFailureSettlement())
+		return nil
+	}
+	if stopping {
 		m.deferredTurnSettlement.remove(sessionID)
 		rt.CoordinatorLoop().Nudges.ClearPending(sessionID, api.WakeReasonTurnSettled)
 		rt.Kicks().ClearPending(sessionID)
@@ -366,8 +373,10 @@ func (m *Service) SettleBlocked(ctx context.Context, sessionID string, dispositi
 		}
 		defer lock.Unlock()
 	}
-	if m.gate != nil && m.gate.InProgress(ctx, sessionID) {
-		return nil
+	if m.gate != nil {
+		if stopping, err := m.gate.InProgress(ctx, sessionID); err != nil || stopping {
+			return err
+		}
 	}
 	if m.runtime != nil {
 		loop := m.runtime.CoordinatorLoop()
@@ -445,7 +454,11 @@ func (m *Service) settlePendingAfterUnlock(ctx context.Context, sessionID string
 
 func (m *Service) settlePendingLocked(ctx context.Context, sessionID string) (err error, keepChecking bool) {
 	m.deferredTurnSettlement.consumeRetry(sessionID)
-	if m.gate.InProgress(ctx, sessionID) {
+	stopping, err := m.gate.InProgress(ctx, sessionID)
+	if err != nil {
+		return err, false
+	}
+	if stopping {
 		m.deferredTurnSettlement.remove(sessionID)
 		m.deferredWorkflowCompletions.Delete(sessionID)
 		return nil, false
