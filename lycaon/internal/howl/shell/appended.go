@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
 )
@@ -78,7 +79,7 @@ func (s *workspaceStore) remember(ctx context.Context, p *admit.Plan, w Write) e
 	}
 	for _, name := range w.Objects {
 		if _, exists := w.PriorRows[name]; !exists {
-			if w.Effects[name] == "create table" {
+			if w.Effects[name] == schema.EffectCreateTable {
 				s.tx.cover(name)
 			}
 			continue

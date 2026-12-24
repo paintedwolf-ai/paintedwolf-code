@@ -191,8 +191,8 @@ func checkNewNames(p *admit.Plan) error {
 		return checkNewName(to)
 	}
 	for o := range p.Writes {
-		switch effect, _ := p.Effect(o, nil); effect {
-		case "create table", "create view", "create index":
+		switch p.Effect(o, nil) {
+		case schema.EffectCreateTable, schema.EffectCreateView, schema.EffectCreateIndex:
 			if err := checkNewName(o.Name); err != nil {
 				return err
 			}
