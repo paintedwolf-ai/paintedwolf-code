@@ -253,7 +253,13 @@ func TestNativePathOffersLeaveTheEntryToTheCommand(t *testing.T) {
 					store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 					testutil.FailErr(t, "approval store", err)
 					inst := &Installation{Gate: settings.NewRuleApprovalGate(store, settingstest.EmptySources()), authorityMu: &sync.Mutex{}}
-					undo, err := inst.InstallApprovalOption(t.Context(), "native", hitl.GrantOption(offers[chosen]))
+					option := hitl.GrantOption(offers[chosen])
+					for _, delta := range option.Authority {
+						if delta.Grant != nil {
+							delta.Grant.GrantedByPersonID = testutil.HostOwner().ID
+						}
+					}
+					undo, err := inst.InstallApprovalOption(t.Context(), "native", option)
 					testutil.FailErr(t, "install native offer", err)
 
 					if info, err := os.Lstat(parent); err != nil || !info.IsDir() {
