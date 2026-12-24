@@ -164,6 +164,9 @@ func (s outputSample) window(ctx context.Context, reach toolreach.Request, strea
 			return "", window, nil, err
 		}
 		window.Truncated = true
+		if s.total > 0 && s.last != '\n' {
+			notice = "\n" + notice
+		}
 		return string(s.head) + notice + "\n", window, []deliveredOutputPart{{0, s.head}}, nil
 	}
 	headEnd := snapHeadEnd(s.head, s.budget/2)

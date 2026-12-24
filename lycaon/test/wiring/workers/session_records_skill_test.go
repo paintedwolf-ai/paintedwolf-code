@@ -50,6 +50,10 @@ func TestSessionRecordsSkillQueriesRun(t *testing.T) {
 	testutil.FailErr(t, "label the folder", err)
 
 	f.seed("main.go", "package main\n")
+	job := api.ToolCall{ID: uuid.NewString(), Name: "command", Args: map[string]any{"command": "printf 'built\\n' & wait"}}
+	if out := coordinatorCalls(t, f.h, f.scripts, f.sess.ID, job); out.Outcome != api.ToolResultOutcomeCompleted {
+		t.Fatalf("run a job: %s", out.Content)
+	}
 	for _, text := range []string{"one\n", "one\ntwo\n"} {
 		if out := coordinatorCalls(t, f.h, f.scripts, f.sess.ID, writes("notes.txt", text)); out.Outcome != api.ToolResultOutcomeCompleted {
 			t.Fatalf("write notes: %s", out.Content)
@@ -85,8 +89,9 @@ func TestSessionRecordsSkillQueriesRun(t *testing.T) {
 		texts = append(texts, r.read(resource))
 	}
 	folder := []string{"source_changes", "source_lines", "source_diff"}
-	// No worker holds a path any more, and no workflow or job of this session runs.
-	empty := []string{"path_reservations", "workflow_run_details", "listening_ports"}
+	// No worker holds a path any more, no workflow or job of this session runs,
+	// and its one job neither connected nor was refused anything.
+	empty := []string{"path_reservations", "workflow_run_details", "listening_ports", "network", "sandbox_refusals"}
 	var read []string
 	for _, text := range texts {
 		for _, block := range taughtSQL.FindAllStringSubmatch(text, -1) {

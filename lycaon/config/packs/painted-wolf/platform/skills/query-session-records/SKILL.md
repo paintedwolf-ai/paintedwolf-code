@@ -1,8 +1,8 @@
 ---
 name: query-session-records
-description: Answer a question about this session with SQL on the host's records, such as an earlier result, a worker's report, or who changed a file.
+description: Answer a question about this session with SQL on the host's records, such as an earlier result, how a command ended, a worker's report, or who changed a file.
 metadata:
-  paintedwolf.any_of_relations: messages, message_parts, observations, observation_lines, workers, worker_rounds, worker_reports, worker_paths, overlay_paths, path_reservations, shared_findings, workflow_run_details, costs, source_changes, source_lines, source_diff, host_resources, sandbox_roots, grants, listening_ports
+  paintedwolf.any_of_relations: messages, message_parts, observations, observation_lines, process_details, output, network, confinement, sandbox_refusals, workers, worker_rounds, worker_reports, worker_paths, overlay_paths, path_reservations, shared_findings, workflow_run_details, costs, source_changes, source_lines, source_diff, host_resources, sandbox_roots, grants, listening_ports
 ---
 
 # Query session records
@@ -35,8 +35,12 @@ SELECT handle_id, session_id, worker_id, tool, path, status, line_count FROM obs
 ```
 
 ```sql
-SELECT line_no, text FROM observation_lines WHERE session_id = 'SESSION_ID' AND handle_id = 'HANDLE_ID' AND line_no BETWEEN 1 AND 200 ORDER BY line_no
+SELECT line_no, stream, text FROM observation_lines WHERE session_id = 'SESSION_ID' AND handle_id = 'HANDLE_ID' ORDER BY line_no LIMIT 200
 ```
+{% endif %}{% if can_read.process_details %}
+## Commands
+
+See [commands of this session](references/commands.md) for how a command ended, what it printed and why it could not connect.
 {% endif %}{% if can_read.workers %}
 ## Workers
 
