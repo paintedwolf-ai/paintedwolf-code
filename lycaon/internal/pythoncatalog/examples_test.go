@@ -119,6 +119,9 @@ func lockedManifest(t *testing.T) ImageManifest {
 	testutil.FailErr(t, "decode image lock", json.Unmarshal(data, &lock))
 	manifest := DefaultLaunchManifest()
 	manifest.Distributions = lock.Distributions
+	for i, d := range manifest.Distributions {
+		manifest.Distributions[i].DistInfoPath = "packages/" + d.NormalizedName + ".dist-info"
+	}
 	return manifest
 }
 
