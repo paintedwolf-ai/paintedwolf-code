@@ -161,10 +161,13 @@ func (s *SQLStore) databaseJob(ctx context.Context, q *db.Queries, project, pare
 	} else {
 		row, err = q.GetWorkerJob(ctx, settled)
 	}
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
+		return db.WorkerJobs{}, false, nil
+	}
+	if err != nil {
 		return db.WorkerJobs{}, false, err
 	}
-	if err != nil || !s.validDatabaseJob(row, project, parent, child) || settled != "" && row.Status != string(api.WorkerStatusComplete) {
+	if !s.validDatabaseJob(row, project, parent, child) || settled != "" && row.Status != string(api.WorkerStatusComplete) {
 		return db.WorkerJobs{}, false, nil
 	}
 	return row, true, nil

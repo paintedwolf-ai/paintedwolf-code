@@ -1,6 +1,7 @@
 package scope
 
 import (
+	"context"
 	"errors"
 	"os"
 	"testing"
@@ -15,7 +16,8 @@ import (
 // the worker runs any more.
 func TestRecordRootsNeedNoRunningJob(t *testing.T) {
 	folders := scratch.New(t.TempDir())
-	_, err := folders.Ensure("root")
+	folders.BindNames(namedChat{session: "root", name: "chat"})
+	_, err := folders.Ensure("chat")
 	testutil.FailErr(t, "session folder", err)
 	service := New(&databaseAuthorityStore{authority: store.RootAuthority{RootSessionID: "root", Mode: api.SessionModeAgent}})
 	service.databases = folders
@@ -28,4 +30,15 @@ func TestRecordRootsNeedNoRunningJob(t *testing.T) {
 	if _, err := service.RecordRoots().HoldRoot(t.Context(), "worker", "missing"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a database that is not in the folder: %v", err)
 	}
+}
+
+// namedChat is one chat and the name of its folder.
+type namedChat struct{ session, name string }
+
+func (c namedChat) NameFor(_ context.Context, session string) (string, bool, error) {
+	return c.name, session == c.session, nil
+}
+
+func (c namedChat) SessionFor(_ context.Context, name string) (string, bool, error) {
+	return c.session, name == c.name, nil
 }
