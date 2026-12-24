@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	scannerfixture "github.com/lycaon/lycaon/internal/scan/scantest"
@@ -225,7 +226,14 @@ func startOwedWork(t *testing.T, h *Harness, m *owedModel) string {
 	}
 	switch m.state {
 	case owedIdle:
-		WaitForSessionIdleGate(t, h, t.Context(), sess.ID)
+		// A session can stay busy while its worker runs, so its turn is read.
+		loop := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop()
+		testutil.WaitFor(t, "the session's turn has ended", func() bool {
+			var open bool
+			testutil.FailErr(t, "read open turns", h.DB.QueryRowContext(t.Context(),
+				`SELECT EXISTS (SELECT 1 FROM turns WHERE session_id = ? AND status = 'running')`, sess.ID).Scan(&open))
+			return !open && !loop.Admission.PromptExecutionActive(sess.ID) && !loop.Turns.Active(sess.ID)
+		})
 	case owedBusy:
 		testutil.Receive(t, "the session's turn is open", m.turn.reached)
 	case owedWaiting:
@@ -243,20 +251,28 @@ func owedCounts(t *testing.T, h *Harness, sessionID string) (all, open int) {
 	return all, open
 }
 
-// finishes is how many results the kind of work ends with: a question that is
-// answered leads to the worker's result.
-func (k owedKind) finishes() int {
-	if k == owedQuestion {
-		return 2
+// last is the result the kind of work ends with: an answered question leads to
+// the worker's result.
+func (k owedKind) last() owedresults.Kind {
+	if k == owedScan {
+		return owedresults.KindScan
 	}
-	return 1
+	return owedresults.KindWorkerResult
 }
 
-func waitForOwedShown(t *testing.T, h *Harness, sessionID string, finishes int) {
+func owedRowExists(t *testing.T, h *Harness, sessionID string, kind owedresults.Kind) bool {
+	t.Helper()
+	var found bool
+	testutil.FailErr(t, "look for an owed result", h.DB.QueryRowContext(t.Context(),
+		`SELECT EXISTS (SELECT 1 FROM owed_results WHERE session_id = ? AND kind = ?)`, sessionID, kind).Scan(&found))
+	return found
+}
+
+func waitForOwedShown(t *testing.T, h *Harness, sessionID string, last owedresults.Kind) {
 	t.Helper()
 	testutil.WaitFor(t, "the session is shown what it is owed", func() bool {
-		all, open := owedCounts(t, h, sessionID)
-		return all >= finishes && open == 0
+		_, open := owedCounts(t, h, sessionID)
+		return open == 0 && owedRowExists(t, h, sessionID, last)
 	})
 	WaitForSessionIdleGate(t, h, t.Context(), sessionID)
 }
@@ -264,7 +280,7 @@ func waitForOwedShown(t *testing.T, h *Harness, sessionID string, finishes int) 
 // continueOwed waits until a restarted session was shown what it is owed. A
 // person's turn that ended before the model answered waits for the person, and
 // so does everything after it; the person then goes on.
-func continueOwed(t *testing.T, h *Harness, sessionID string, finishes int) {
+func continueOwed(t *testing.T, h *Harness, sessionID string, last owedresults.Kind) {
 	t.Helper()
 	var stopped int
 	testutil.WaitFor(t, "the session is shown what it is owed or waits for the person", func() bool {
@@ -272,13 +288,13 @@ func continueOwed(t *testing.T, h *Harness, sessionID string, finishes int) {
 		testutil.FailErr(t, "read the last turn", h.DB.QueryRowContext(t.Context(),
 			`SELECT count(*) FROM session_turn_heads head JOIN turns turn ON turn.id = head.turn_id
 			 WHERE head.session_id = ? AND turn.origin = 'user' AND turn.status = 'interrupted'`, sessionID).Scan(&stopped))
-		return all > 0 && (stopped > 0 || all >= finishes && open == 0)
+		return all > 0 && stopped > 0 || open == 0 && owedRowExists(t, h, sessionID, last)
 	})
 	if stopped > 0 {
 		_, err := h.Sessions.Manager.Submissions.Prompt(h.OwnerCtx(t, t.Context()), sessionID, "Go on.")
 		testutil.FailErr(t, "go on", err)
 	}
-	waitForOwedShown(t, h, sessionID, finishes)
+	waitForOwedShown(t, h, sessionID, last)
 }
 
 var owedSignals = []string{anchor.WorkerTaskFinished.String(), anchor.LegFinished.String(), anchor.ScanFinished.String()}
