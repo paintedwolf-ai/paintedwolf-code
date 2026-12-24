@@ -87,8 +87,7 @@ func asWritten(check Check) VerificationRecord {
 // comparison.
 func TestChecksReadBackAsWrittenInEveryOrder(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "checks.db")
-	store, err := db.Open(path)
-	testutil.FailErr(t, "open store", err)
+	store := testdbfixture.OpenPath(t, path)
 	steps := []struct {
 		name  string
 		apply func(check *VerificationRecord, receipt string) *VerificationRecord
@@ -148,9 +147,7 @@ func TestChecksReadBackAsWrittenInEveryOrder(t *testing.T) {
 		return nil
 	}))
 	testutil.FailErr(t, "close store", store.Close())
-	store, err = db.Open(path)
-	testutil.FailErr(t, "reopen store", err)
-	t.Cleanup(func() { _ = store.Close() })
+	store = testdbfixture.OpenPath(t, path)
 	for session, checks := range want {
 		got := readChecks(t, store, session)
 		if len(got) != len(checks) {
