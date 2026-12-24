@@ -1,8 +1,10 @@
 package workers
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // A coordinator call that changes project files without naming one obeys a
@@ -43,13 +46,21 @@ phases:
 `})
 	rule := filepath.Join(f.dir, settingsoverlay.DirName(), "rules", "rules.yaml")
 	testutil.FailErr(t, "create rules folder", os.MkdirAll(filepath.Dir(rule), 0o755))
+	var reviewed []string
+	f.call.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+		for _, change := range changes {
+			reviewed = append(reviewed, filepath.FromSlash(change.Preview.Path))
+		}
+		return nil
+	}
+	manifest := filepath.Join(settingsoverlay.DirName(), "workflows", "hotfix", "workflow.yaml")
 	policy := f.h.Sessions.Manager.Coordinator.Guards.Policy()
 	for _, change := range []struct {
 		tool, path, before, after string
 		args                      map[string]any
 	}{
 		{"promote_overlay", "app.go", before, after, map[string]any{"overlay_id": f.result("app", 1).ResultID}},
-		{"workflow_persist", filepath.Join(settingsoverlay.DirName(), "workflows", "hotfix", "workflow.yaml"), "", "id: hotfix",
+		{"workflow_persist", manifest, "", "id: hotfix",
 			map[string]any{"workflow_id": "hotfix", "version": "1.0.0", "trigger": "/hotfix", "confirm": true}},
 	} {
 		testutil.FailErr(t, "write rule", os.WriteFile(rule, []byte("rules:\n  - when: tool_is_write\n    code: PROJECT_DENY_WRITE\n    message: blocked\n"), 0o644))
@@ -65,5 +76,9 @@ phases:
 		if got, _ := f.primary(change.path); !strings.Contains(got, change.after) {
 			t.Fatalf("%s left %s = %q, want %q in it", change.tool, change.path, got, change.after)
 		}
+	}
+	// The worker's own change was reviewed where the worker made it.
+	if want := []string{manifest}; !slices.Equal(reviewed, want) {
+		t.Fatalf("reviewed files = %q, want %q", reviewed, want)
 	}
 }
