@@ -37,20 +37,15 @@ func TestGrammarSupportFollowsTheCatalog(t *testing.T) {
 	}
 }
 
-func TestEmbeddedElementsResolveInTheirHostGrammarOnly(t *testing.T) {
+func TestEmbeddedElementsBelongToTheirHostGrammarOnly(t *testing.T) {
 	declared := 0
 	for _, entry := range supportCatalog() {
-		for _, spec := range entry.EmbeddedElements {
-			declared++
-			if got, ok := EmbeddedElement(entry.Name, spec.ElementKind); !ok || got != spec {
-				t.Errorf("%s %s = %+v, %v; want %+v", entry.Name, spec.ElementKind, got, ok, spec)
-			}
-			if _, ok := EmbeddedElement("go", spec.ElementKind); ok {
-				t.Errorf("go hosts %s", spec.ElementKind)
-			}
+		declared += len(entry.EmbeddedElements)
+		if got := EmbeddedElements(entry.Name); !slices.Equal(got, entry.EmbeddedElements) {
+			t.Errorf("%s hosts %+v, want %+v", entry.Name, got, entry.EmbeddedElements)
 		}
 	}
-	if declared == 0 {
-		t.Error("the catalog declares no embedded element")
+	if declared == 0 || len(EmbeddedElements("go")) > 0 {
+		t.Errorf("the catalog declares %d embedded elements, go hosts %+v", declared, EmbeddedElements("go"))
 	}
 }

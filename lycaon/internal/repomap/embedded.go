@@ -282,5 +282,5 @@ func borrowRegion(ctx context.Context, entry grammars.LangEntry, src []byte, vis
 	defer cancel()
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
-	return borrowDirect(child, entry, src, NavigationFacts, nil, visit, owner)
+	return borrowDirect(child, entry, src, NavigationFacts, visit, owner)
 }

@@ -52,7 +52,6 @@ var querySamples = map[string]string{
 	"csv":             "a,b,c\n1,2,3\n",
 	"pem":             "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n",
 	"dockerfile":      "FROM alpine AS build\n",
-	"cairo":           "fn add(x: felt252) -> felt252 { x }\n",
 	"earthfile":       "build:\n    FROM alpine\n",
 	"hcl":             "resource \"aws_s3\" \"b\" {\n}\n",
 	"cmake":           "function(my_func)\nendfunction()\n",
