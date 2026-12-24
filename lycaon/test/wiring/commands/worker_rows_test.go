@@ -22,6 +22,18 @@ func insertsWorkers(agent, scope string, names ...string) string {
 	return `sqlite3 "$db/records.db" "` + sql.String() + `COMMIT"`
 }
 
+// startsWorkers starts a session whose program starts workers, oriented as a
+// coordinator's first turn leaves it.
+func (p *programHost) startsWorkers(t *testing.T, program string, request wire.CreateSessionRequest, rules string) *commandProgramSession {
+	t.Helper()
+	s := p.withClient(t, programModel(map[string]any{"command": program}), request, rules)
+	if request.Mode == nil {
+		s.h.SeedProgress(t, t.Context(), s.session)
+		testutil.FailErr(t, "orient", s.h.Workflows.Manager.Fanout.RecordBoardOrientReady(t.Context(), s.session, "program-orient"))
+	}
+	return s
+}
+
 const readScope = `{"mode":"read"}`
 
 // startedWorkers names the session's workers in the order they were started.
@@ -61,7 +73,7 @@ func TestRowsThatStartWorkersAskAsOneTaskApproval(t *testing.T) {
 	p := newProgramHost(t)
 	for _, approve := range []bool{true, false} {
 		t.Run(fmt.Sprintf("approved=%t", approve), func(t *testing.T) {
-			s := p.program(t, insertsWorkers("code-explorer", readScope, "one", "two"), askForTask)
+			s := p.startsWorkers(t, insertsWorkers("code-explorer", readScope, "one", "two"), wire.CreateSessionRequest{}, askForTask)
 			checkpoint, done := s.promptUntilApproval(t)
 			if got := s.startedWorkers(t); len(got) != 0 {
 				t.Errorf("started %v before the approval", got)
@@ -110,7 +122,7 @@ func TestRowsThatStartWorkersFollowTheTaskRules(t *testing.T) {
 		{name: "writer in Ask", program: insertsWorkers("implementer", `{"mode":"write","paths":["notes.txt"]}`, "one"), rules: allow, request: wire.CreateSessionRequest{Mode: new(wire.SessionModeAsk)}, code: policycode.SessionAskModeActive.String()},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			s := p.programWithArgs(t, map[string]any{"command": c.program}, c.request, c.rules)
+			s := p.startsWorkers(t, c.program, c.request, c.rules)
 			testutil.FailErr(t, "prompt", s.prompt(t.Context()))
 			if got := s.startedWorkers(t); !slices.Equal(got, c.want) {
 				t.Errorf("started %v, want %v: %s", got, c.want, s.toolText(t))
@@ -128,7 +140,7 @@ func TestRowsThatStartWorkersFollowTheTaskRules(t *testing.T) {
 // Stopping the session while the approval waits starts nothing.
 func TestStopDuringTheApprovalStartsNoWorker(t *testing.T) {
 	p := newProgramHost(t)
-	s := p.program(t, insertsWorkers("code-explorer", readScope, "one"), askForTask)
+	s := p.startsWorkers(t, insertsWorkers("code-explorer", readScope, "one"), wire.CreateSessionRequest{}, askForTask)
 	_, done := s.promptUntilApproval(t)
 	testutil.FailErr(t, "stop", s.h.Sessions.Manager.Stops.Abort(s.h.OwnerCtx(t, t.Context()), s.session, "stop"))
 	<-done
