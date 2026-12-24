@@ -130,21 +130,18 @@ func expandHomePath(raw, home string) (string, error) {
 }
 
 // Intersects reports whether root is at, under, or an ancestor of a catalog entry.
-// Comparison uses path segments, not string prefixes.
+// Comparison uses path segments, not string prefixes. A root that cannot be
+// resolved is not known to miss the catalog, so it intersects.
 func (d ConsequenceBandPaths) Intersects(root string) bool {
 	root = strings.TrimSpace(root)
 	if root == "" {
 		return false
 	}
-	p, err := expandHomePath(root, d.home)
-	if err != nil {
-		return false
+	p, err := normalizeDestinationPath(root, d.home)
+	if err != nil || p == "" {
+		return true
 	}
-	p = fspath.CanonicalPath(p)
 	rootSegs := pathSegments(p)
-	if len(rootSegs) == 0 {
-		return false
-	}
 	for _, entry := range d.entries {
 		if segmentsIntersect(rootSegs, pathSegments(entry)) {
 			return true
@@ -166,9 +163,6 @@ func pathSegments(p string) []string {
 }
 
 func segmentsIntersect(a, b []string) bool {
-	if len(a) == 0 || len(b) == 0 {
-		return false
-	}
 	shorter, longer := a, b
 	if len(shorter) > len(longer) {
 		shorter, longer = longer, shorter

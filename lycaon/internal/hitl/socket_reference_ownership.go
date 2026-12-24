@@ -30,13 +30,8 @@ func approvalSocketBindings(plan *ApprovalPlan) []socketref.Binding {
 	for _, option := range plan.Options {
 		for _, delta := range option.Authority {
 			if delta.Grant != nil {
-				if delta.Grant.Predicate.Category == ApprovalGrantCategorySocketPath {
-					add(delta.Grant.Binding)
-				}
-				if delta.Grant.Predicate.Socket != nil {
-					for _, target := range delta.Grant.Predicate.Socket.Targets {
-						add(target.Binding)
-					}
+				for _, target := range delta.Grant.SocketTargets() {
+					add(target.Binding)
 				}
 			}
 		}

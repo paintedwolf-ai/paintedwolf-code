@@ -25,6 +25,8 @@ func rewriteCapabilityDeltaMap(d map[string]any) (map[string]any, bool, error) {
 	switch kind {
 	case "socket_chat":
 		return rewriteSocketChatDelta(d)
+	case "generic_grant":
+		return rewriteSocketGrantDelta(d)
 	case "direct_ip_chat":
 		return rewriteDirectIPChatDelta(d)
 	case "socket_permit":
@@ -58,6 +60,32 @@ func socketPatternFromTargets(targets []any) string {
 	}
 	sort.Strings(paths)
 	return strings.Join(paths, ", ")
+}
+
+// rewriteSocketGrantDelta moves the one socket a saved grant named beside its
+// predicate into the predicate.
+func rewriteSocketGrantDelta(d map[string]any) (map[string]any, bool, error) {
+	grant, _ := d["grant"].(map[string]any)
+	predicate, _ := grant["predicate"].(map[string]any)
+	if predicate["category"] != "socket_path" {
+		return d, false, nil
+	}
+	approved, _ := grant["approved_path"].(string)
+	resolved, _ := grant["resolved_path"].(string)
+	if approved == "" && resolved == "" {
+		return d, false, nil
+	}
+	if predicate["socket"] == nil {
+		target := map[string]any{"approved_path": strings.TrimSpace(approved), "resolved_path": strings.TrimSpace(resolved)}
+		if binding := grant["socket_binding"]; binding != nil {
+			target["binding"] = binding
+		}
+		predicate["socket"] = map[string]any{"targets": []any{target}}
+	}
+	delete(grant, "approved_path")
+	delete(grant, "resolved_path")
+	delete(grant, "socket_binding")
+	return d, true, nil
 }
 
 func rewriteSocketChatDelta(d map[string]any) (map[string]any, bool, error) {
@@ -98,19 +126,6 @@ func rewriteSocketChatDelta(d map[string]any) (map[string]any, bool, error) {
 		pred["socket"] = map[string]any{"targets": targets}
 	}
 	g["predicate"] = pred
-	if len(targets) == 1 {
-		if first, ok := targets[0].(map[string]any); ok {
-			if ap, _ := first["approved_path"].(string); strings.TrimSpace(ap) != "" {
-				g["approved_path"] = strings.TrimSpace(ap)
-			}
-			if rp, _ := first["resolved_path"].(string); strings.TrimSpace(rp) != "" {
-				g["resolved_path"] = strings.TrimSpace(rp)
-			}
-			if binding := first["binding"]; binding != nil {
-				g["socket_binding"] = binding
-			}
-		}
-	}
 	next["grant"] = g
 	return next, true, nil
 }
@@ -224,19 +239,6 @@ func rewriteSocketPermitDelta(d map[string]any) (map[string]any, bool, error) {
 	}
 	if strings.TrimSpace(chatSession) != "" {
 		g["chat_session_id"] = strings.TrimSpace(chatSession)
-	}
-	if len(targets) == 1 {
-		if first, ok := targets[0].(map[string]any); ok {
-			if ap, _ := first["approved_path"].(string); strings.TrimSpace(ap) != "" {
-				g["approved_path"] = strings.TrimSpace(ap)
-			}
-			if rp, _ := first["resolved_path"].(string); strings.TrimSpace(rp) != "" {
-				g["resolved_path"] = strings.TrimSpace(rp)
-			}
-			if binding := first["binding"]; binding != nil {
-				g["socket_binding"] = binding
-			}
-		}
 	}
 	return map[string]any{"kind": "generic_grant", "grant": g}, true, nil
 }

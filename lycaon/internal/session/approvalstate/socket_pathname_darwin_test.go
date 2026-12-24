@@ -27,9 +27,6 @@ func TestKernelPathnameIntentCannotBecomeProcessBoundAuthority(t *testing.T) {
 			Scope:         hitl.ApprovalGrantScopeChat,
 			ChatSessionID: "root",
 			Predicate:     hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: path, Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{target}}},
-			ApprovedPath:  path,
-			ResolvedPath:  resolved,
-			Binding:       binding,
 			Unavailable:   true,
 		}
 		if !store.RestoreUnavailableSocketGrant(saved) {
@@ -58,9 +55,6 @@ func TestKernelPathnameIntentCannotBecomeProcessBoundAuthority(t *testing.T) {
 			Scope:            hitl.ApprovalGrantScopeChat,
 			ChatSessionID:    "root",
 			Predicate:        hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: grant.ApprovedPath, Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{freshTarget}}},
-			ApprovedPath:     grant.ApprovedPath,
-			ResolvedPath:     grant.ResolvedPath,
-			Binding:          grant.Binding,
 			OwnerOperationID: "checkpoint",
 		}); err != nil || !created {
 			t.Fatalf("fresh retained approval was refused: created=%v err=%v", created, err)

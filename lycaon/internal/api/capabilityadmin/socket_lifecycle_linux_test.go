@@ -81,7 +81,6 @@ func TestSocketRestartIntentIsVisibleButNeverExecutable(t *testing.T) {
 	subj := &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{{ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: target.Binding}}}
 	savedGrant := &hitl.ApprovalGrant{
 		ID: "saved", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat", GrantedAt: now,
-		ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: target.Binding,
 		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: target.ApprovedPath, Socket: subj},
 	}
 	saved := hitl.ChatGrant{ID: "saved", CheckpointID: "checkpoint-old", Delta: hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityGrant, Grant: savedGrant}}
@@ -156,7 +155,6 @@ func TestSocketPermitOwnershipAndRetiredReferenceRefusal(t *testing.T) {
 		Kind: hitl.AuthorityGrant,
 		Grant: &hitl.ApprovalGrant{
 			ID: "retired-chat", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat",
-			ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: binding,
 			Predicate: hitl.ApprovalGrantPredicate{
 				Category: hitl.ApprovalGrantCategorySocketPath, Pattern: target.ApprovedPath,
 				Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{{ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: binding}}},

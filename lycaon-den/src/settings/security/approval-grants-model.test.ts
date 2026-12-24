@@ -14,7 +14,7 @@ import {
   savedApprovalRowView,
   unavailableGrants,
 } from "./approval-grants-model.ts";
-import { GRANT_KIND_LABELS } from "./saved-approvals-copy.ts";
+import { GRANT_KIND_LABELS, SAVED_APPROVALS_COPY } from "./saved-approvals-copy.ts";
 
 function defaultSubject(label: string, kind: ApprovalSubject["kind"] = "action"): ApprovalSubject {
   return { kind, title: label, targets: [{ kind: "action", label }] };
@@ -107,6 +107,36 @@ describe("grantCategoryFilterOptions", () => {
 
   it("offers only the all chip for an empty list", () => {
     expect(grantCategoryFilterOptions([])).toEqual([{ id: "all", count: 0 }]);
+  });
+});
+
+describe("savedApprovalRowView for sockets", () => {
+  it("shows every socket of an approval and the state of each", () => {
+    const states = [{}, { unavailable: true }, { repointed: true }];
+    for (const first of states) {
+      for (const second of states) {
+        const view = savedApprovalRowView(
+          grant({
+            category: "socket_path",
+            subject: {
+              kind: "socket_set",
+              title: "/tmp/a.sock, /tmp/b.sock",
+              targets: [first, second].map((state, index) => {
+                const path = index === 0 ? "/tmp/a.sock" : "/tmp/b.sock";
+                return { kind: "socket", label: path, details: { approved_path: path, resolved_path: path, ...state } };
+              }),
+            },
+          }),
+        );
+        expect(view.chips).toHaveLength(2);
+        for (const [index, state] of [first, second].entries()) {
+          const chip = view.chips[index] ?? "";
+          expect(chip.startsWith(index === 0 ? "/tmp/a.sock" : "/tmp/b.sock")).toBe(true);
+          expect(chip.includes(SAVED_APPROVALS_COPY.unavailableSocketBadge)).toBe("unavailable" in state);
+          expect(chip.includes(SAVED_APPROVALS_COPY.repointedBadge)).toBe("repointed" in state);
+        }
+      }
+    }
   });
 });
 

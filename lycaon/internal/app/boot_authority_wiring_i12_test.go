@@ -489,7 +489,6 @@ func verifySocketGrantI12(t *testing.T, rng *rand.Rand, unsealed *settings.Defer
 	grantID, restoreID := randTag(rng, "grant_sock"), randTag(rng, "grant_sock_rest")
 	grant := hitl.ApprovalGrant{
 		ID: grantID, Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: chat,
-		ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: target.Binding,
 		Predicate: hitl.ApprovalGrantPredicate{
 			Category: hitl.ApprovalGrantCategorySocketPath, Pattern: target.ApprovedPath,
 			Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{target}},

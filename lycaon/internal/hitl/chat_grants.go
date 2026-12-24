@@ -139,16 +139,9 @@ func (s *SQLStore) eachChatGrant(ctx context.Context, state toolcontract.ReviewS
 				return fmt.Errorf("decode chat grant %s: unknown authority delta %q", row.ID, grant.Delta.Kind)
 			}
 			if grant.Delta.Grant != nil {
-				if grant.Delta.Grant.Predicate.Category == ApprovalGrantCategorySocketPath || grant.Delta.Grant.Predicate.Socket != nil {
-					if err := grant.Delta.Grant.Binding.ValidateShape(); err != nil {
+				for _, target := range grant.Delta.Grant.SocketTargets() {
+					if err := target.Binding.ValidateShape(); err != nil {
 						return fmt.Errorf("decode chat grant %s: %w", row.ID, err)
-					}
-					if grant.Delta.Grant.Predicate.Socket != nil {
-						for _, target := range grant.Delta.Grant.Predicate.Socket.Targets {
-							if err := target.Binding.ValidateShape(); err != nil {
-								return fmt.Errorf("decode chat grant %s: %w", row.ID, err)
-							}
-						}
 					}
 				}
 				if err := ValidateElevatedEffects(grant.Delta.Grant.ElevatedEffects); err != nil {
