@@ -74,7 +74,7 @@ export type SettingsStore = {
   /** Puts each value into the store that shows it. */
   receive: (values: Partial<SettingsState>) => void;
   reads: SettingsReads;
-  load: (client: object, panel: string, fetch: () => Promise<Partial<SettingsState>>) => Promise<void>;
+  load: (client: object, panel: string, read: () => Promise<Partial<SettingsState>>) => Promise<void>;
   panelReady: (client: object, panel: string) => boolean;
   panelError: (client: object, panel: string) => string | undefined;
   invalidate: () => void;
@@ -171,7 +171,7 @@ function buildSettingsStore(
     invalidate: reads.invalidate,
     panelReady: (client, panel) => isResolved(reads.for(client).get(readKey(panel)).state()),
     panelError: (client, panel) => errorOf(reads.for(client).get(readKey(panel)).state()),
-    async load(client, panel, fetch) {
+    async load(client, panel, read) {
       const requested = reads.for(client);
       const record = requested.get(readKey(panel));
       const release = record.retain();
@@ -179,7 +179,7 @@ function buildSettingsStore(
       try {
         const snapshot = await record.read(() => {
           asked = true;
-          return fetch();
+          return read();
         });
         if (!reads.isCurrent(requested)) return;
         const result = record.state();
