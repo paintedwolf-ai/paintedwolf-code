@@ -302,7 +302,10 @@ Both Go lint modes accept repeatable `--scope <package-pattern>` arguments. Fast
 ### Receipts, retention, and background jobs
 
 A request's result is its receipt under `verification/<batch-id>/` in the artifact
-root: source identity, stage evidence and anything left unverified. Shared logs
+root: source identity, stage evidence and anything left unverified. Normal
+completion summaries, failure digests, and `--wait` results display the tested
+source tree, commit, target, and selection, and present prior results as
+historical by default. Shared logs
 can hold unrelated failures, so judge a request only by its own receipt. A
 failing request ends its output with a bounded failure digest built from that
 receipt. Exit status is the runner's verdict: `0` passed, `1` failed, `2`
@@ -339,7 +342,14 @@ runs without detached maintenance under a lease, so no daemon inherits it.
 ### Health and queue advisories
 
 `./task test:status` shows active and waiting work, resource locks, worker slots
-and advisories. Process health flags are `supervision_lost`,
+and advisories. For local development on the same host and account,
+`./task test:status -- --compare <batch-id>/<ticket> <target> [-- <selection>]`
+compares an owned completed receipt against the current worktree's complete
+captured inputs without queuing or executing verification: `0` equivalent, `1`
+changed, `2` unverified. Any changed captured tree, missing comparison, or
+uncertain provenance requires fresh execution for claimed verification; an
+explicit risk-based decision to omit a test is recorded as untested. Hosted CI,
+coverage, queue, and release checks never consume comparison status. Process health flags are `supervision_lost`,
 `supervisor_stopped` and `suspected_stall`, the last from unchanged CPU,
 process trees and output over a sustained window. Queue advisories describe
 waiting rather than processes: `holding_queue`, `queue_backlog`,

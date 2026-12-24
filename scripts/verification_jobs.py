@@ -14,6 +14,7 @@ import uuid
 
 from artifact_paths import artifact_root
 from verification_lifecycle.digest import deliver, job_digest
+from verification_lifecycle.provenance import job_evidence_metadata
 from verification_plan import EXIT_UNVERIFIED, outcome_exit
 from verification_state import read_json, write_json
 
@@ -101,7 +102,8 @@ def supervise(directory, binary, root, arguments, script, lock_file):
                 error = str(failure)
             result = {"job_id": directory.name, "state": "completed" if error is None else "unverified",
                       "exit_code": code if code >= 0 else 128 - code,
-                      "finished_at": time.time(), "log": str(directory / "output.log")}
+                      "finished_at": time.time(), "log": str(directory / "output.log"),
+                      **job_evidence_metadata(root, arguments, directory / "output.log")}
             if error:
                 result["reason"] = error
             write_json(directory / "result.json", result)

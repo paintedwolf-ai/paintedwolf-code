@@ -120,7 +120,7 @@ class Witness:
                     self.requests[value["request"]] = value["digest"]
                     if self.directory is not None:
                         write_json(self.directory / (value["request"] + ".seal"),
-                                   {"source_commit": self.source, "digest": value["digest"]})
+                                   {"source_commit": self.source, "digest": value["digest"], "witnessed": True})
                 elif value.get("kind") == "executor_complete":
                     self.final = value
             if len(self.pending) > 65536:
