@@ -4,11 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/protectedpath"
 )
 
 type secretExposureCount struct {
@@ -81,25 +81,18 @@ func inheritSecretExposureRecord() evidence.Record {
 	}
 }
 
-// MarkSecretExposureOnRead records a successful credential-path read.
-func (ev *sqlEvidence) MarkSecretExposureOnRead(ctx context.Context, sessionID, relPath string) error {
-	rec, ok := secretExposureReadRecord(relPath)
-	if !ok {
-		return nil
+// MarkSecretExposureOnRead records that the session read the credential file at
+// path. Which files hold credentials is decided where the file is read.
+func (ev *sqlEvidence) MarkSecretExposureOnRead(ctx context.Context, sessionID, path string) error {
+	path = filepath.ToSlash(strings.TrimSpace(path))
+	if path == "" {
+		return errors.New("secret exposure needs the file that was read")
 	}
-	return upsertEvidenceRecordSQL(ctx, ev.core, sessionID, rec)
-}
-
-func secretExposureReadRecord(relPath string) (evidence.Record, bool) {
-	rel := filepath.ToSlash(strings.TrimSpace(relPath))
-	if rel == "" || !protectedpath.IsCredentialFile(rel) {
-		return evidence.Record{}, false
-	}
-	sum := sha256.Sum256([]byte(rel))
-	return evidence.Record{
+	sum := sha256.Sum256([]byte(path))
+	return upsertEvidenceRecordSQL(ctx, ev.core, sessionID, evidence.Record{
 		Handle:   evidence.SecretExposureHandlePrefix + hex.EncodeToString(sum[:8]),
 		Kind:     "file",
 		Fidelity: evidence.FidelityStructured,
-		Path:     rel,
-	}, true
+		Path:     path,
+	})
 }

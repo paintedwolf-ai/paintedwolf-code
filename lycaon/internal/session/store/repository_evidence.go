@@ -21,7 +21,7 @@ type EvidenceRepository interface {
 	ListRecoverableProgramPublications(ctx context.Context, afterProgramID string, limit int) ([]evidence.ProgramPublicationKey, error)
 	LoadLedger(ctx context.Context, sessionID string) (evidence.Ledger, error)
 	MarkProgramPublicationMaterialized(ctx context.Context, sessionID, programID string) error
-	MarkSecretExposureOnRead(ctx context.Context, sessionID, relPath string) error
+	MarkSecretExposureOnRead(ctx context.Context, sessionID, path string) error
 	MintWatchMatchReceiptTx(ctx context.Context, tx *sql.Tx, sessionID, projectID, delivered string) (string, error)
 	RecordContact(ctx context.Context, sessionID, host string, contact evidence.Contact) error
 	RescreenEvidence(ctx context.Context, sessionID string) (int, error)
