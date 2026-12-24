@@ -138,12 +138,22 @@ func TestOpenEmptyStoreWithoutRecoveryArtifactsInitializesBaseline(t *testing.T)
 	}
 }
 
-func TestOpenEmptyStoreBesideJournalRoutesToRecovery(t *testing.T) {
-	for _, suffix := range []string{"-wal", "-shm"} {
-		t.Run(suffix, func(t *testing.T) {
+func TestOpenWithoutAStoreBesideItsJournalRoutesToRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name, suffix string
+		empty        bool
+	}{
+		{"empty store, wal", "-wal", true},
+		{"empty store, shm", "-shm", true},
+		{"missing store, wal", "-wal", false},
+		{"missing store, rollback journal", "-journal", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			dbPath := filepath.Join(t.TempDir(), "store.db")
-			testutil.FailErr(t, "write empty store", os.WriteFile(dbPath, nil, 0o600))
-			testutil.FailErr(t, "write recovery artifact", os.WriteFile(dbPath+suffix, []byte("present"), 0o600))
+			if tc.empty {
+				testutil.FailErr(t, "write empty store", os.WriteFile(dbPath, nil, 0o600))
+			}
+			testutil.FailErr(t, "write recovery artifact", os.WriteFile(dbPath+tc.suffix, []byte("present"), 0o600))
 
 			_, err := Open(dbPath)
 			var incompatible *StoreIncompatibleError
@@ -152,6 +162,11 @@ func TestOpenEmptyStoreBesideJournalRoutesToRecovery(t *testing.T) {
 			}
 			if incompatible.Reason != RecoveryReasonIntegrityFailed {
 				t.Fatalf("reason = %q want %q", incompatible.Reason, RecoveryReasonIntegrityFailed)
+			}
+			kept, err := os.ReadFile(dbPath + tc.suffix)
+			testutil.FailErr(t, "read recovery artifact", err)
+			if string(kept) != "present" {
+				t.Fatalf("recovery artifact = %q", kept)
 			}
 		})
 	}
