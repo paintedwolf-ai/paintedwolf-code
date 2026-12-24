@@ -171,6 +171,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	turnSubmissionState := submissionstate.New(store.Sessions, store.Transcript, store.Submissions, queueStore)
 	drafts := draftqueue.New(store.Sessions, store.Submissions, queueStore, turnSubmissionState.Publish)
 	turnTranscript := transcript.New(store.Sessions, store.Transcript, store.Turns, store.People, m.Workspace)
+	turnTranscript.SetResults(store.Evidence)
 	workerNotes := workeroutcomes.NewNotes(store.Sessions, store.Transcript, nil, nil, nil)
 	m.Verification = sessionverification.New(store.Sessions, store.Transcript, m.Workspace, turnTranscript)
 	m.Verification.Evidence = closeoutevidence.New(store.Sessions, store.Evidence)
