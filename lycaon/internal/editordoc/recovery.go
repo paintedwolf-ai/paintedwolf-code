@@ -4,20 +4,30 @@ import (
 	"context"
 	"errors"
 	"fmt"
-
-	"github.com/lycaon/lycaon/internal/project"
 )
 
-// Recover completes pending save intents.
+// Recover follows files that moved and then finishes pending saves there.
 func (c saveCommitter) Recover(ctx context.Context) error {
 	s := c.s
 	s.ops.Lock()
 	defer s.ops.Unlock()
-	mutations, err := s.store.PendingMutations(ctx, "")
+	var failures []error
+	if _, err := s.store.db.ExecContext(ctx, `DELETE FROM editor_retargets WHERE NOT EXISTS(SELECT 1 FROM source_mutations m WHERE m.id=editor_retargets.source_operation_id)`); err != nil {
+		return err
+	}
+	retargets, err := s.pendingRetargets(ctx)
 	if err != nil {
 		return err
 	}
-	var failures []error
+	for _, id := range retargets {
+		if err := s.reconcileRetargetLocked(ctx, id); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	mutations, err := s.store.PendingMutations(ctx, "")
+	if err != nil {
+		return errors.Join(append(failures, err)...)
+	}
 	recovered := make(map[string]bool, len(mutations))
 	for _, mutation := range mutations {
 		if recovered[mutation.DocumentID] {
@@ -37,24 +47,11 @@ func (c saveCommitter) Recover(ctx context.Context) error {
 			continue
 		}
 		recovered[mutation.DocumentID] = true
-		// Saves end before the file moves recorded below.
-		held, err := s.holdSource(ctx, p, mutation.DocumentID)
+		held, err := s.holdDocument(ctx, p, mutation.DocumentID)
 		if err == nil {
 			held.release()
-		} else if !errors.Is(err, ErrRecoveryUnavailable) && !errors.Is(err, ErrFileUnread) {
+		} else if !errors.Is(err, ErrRecoveryUnavailable) && !errors.Is(err, ErrFileUnread) && !errors.Is(err, errMoveUnsettled) {
 			failures = append(failures, fmt.Errorf("editor document %s: %w", mutation.DocumentID, err))
-		}
-	}
-	if _, err := s.store.db.ExecContext(ctx, `DELETE FROM editor_retargets WHERE NOT EXISTS(SELECT 1 FROM source_mutations m WHERE m.id=editor_retargets.source_operation_id)`); err != nil {
-		return err
-	}
-	retargets, err := s.pendingRetargets(ctx)
-	if err != nil {
-		return errors.Join(append(failures, err)...)
-	}
-	for _, id := range retargets {
-		if err := s.reconcileRetargetLocked(ctx, id); err != nil {
-			failures = append(failures, err)
 		}
 	}
 	return errors.Join(failures...)

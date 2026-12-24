@@ -31,7 +31,7 @@ type ConflictResolution struct {
 // Resolve verifies both versions shown in the merge. Acceptance and the save
 // intent commit together so interruption cannot strand a half-applied merge.
 func (r *RewindService) Resolve(ctx context.Context, p *project.Project, id string, in ConflictResolution) (*Document, error) {
-	return whenFree(ctx, func() (*Document, error) { return r.resolve(ctx, p, id, in) })
+	return whenFree(ctx, r.s, func() (*Document, error) { return r.resolve(ctx, p, id, in) })
 }
 
 func (r *RewindService) resolve(ctx context.Context, p *project.Project, id string, in ConflictResolution) (*Document, error) {

@@ -20,11 +20,17 @@ type Ledger interface {
 }
 
 type serviceCore struct {
-	replicas      replicaRuntime
-	store         *Store
-	ledger        Ledger
-	history       *sourceledger.History
-	sourcePaths   *projectsource.SourcePaths
+	replicas    replicaRuntime
+	store       *Store
+	ledger      Ledger
+	history     *sourceledger.History
+	sourcePaths *projectsource.SourcePaths
+	moves       sourceMoves
+	closing     chan struct{}
+	// movedAt holds the revisions at which a document only followed its file.
+	// The ops lock guards it.
+	movedAt       map[string]map[int64]bool
+	closeOnce     sync.Once
 	roots         RootSource
 	ops           sync.RWMutex
 	docLocks      keyedLocks
@@ -97,8 +103,10 @@ type LifecycleService struct {
 type filesystemSynchronizer struct{ s *Service }
 type externalReconciler struct{ s *Service }
 
-func (l *LifecycleService) SetSourcePaths(paths *projectsource.SourcePaths) {
-	l.s.sourcePaths = paths
+// SetSourceMutations makes the documents share their files with the project's
+// file operations.
+func (l *LifecycleService) SetSourceMutations(mutations *projectsource.SourceMutationService) {
+	l.s.sourcePaths, l.s.moves = mutations.Paths, mutations
 }
 
 // Change describes the projection needed after one document transition.
@@ -127,6 +135,8 @@ func New(store *Store, ledger Ledger, history *sourceledger.History, roots RootS
 		serviceCore: serviceCore{
 			replicas: replicaRuntime{newEngine: startEngine},
 			store:    store,
+			closing:  make(chan struct{}),
+			movedAt:  make(map[string]map[int64]bool),
 			ledger:   ledger,
 			history:  history,
 			roots:    roots,

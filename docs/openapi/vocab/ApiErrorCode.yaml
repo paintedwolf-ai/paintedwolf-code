@@ -890,7 +890,7 @@ values:
     groups: [document_command_unsettled]
     status: 503
     comment: >-
-      a source root or file cannot be read right now
+      a source root or file cannot be used right now
   - id: worker_workspace_not_found
     status: 404
     comment: >-

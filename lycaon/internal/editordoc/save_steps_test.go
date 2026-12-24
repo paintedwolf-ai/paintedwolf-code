@@ -308,8 +308,9 @@ func TestAnEditOfSeveralDocumentsHoldsAllFilesOrNone(t *testing.T) {
 	for _, busy := range names {
 		t.Run(busy+" is busy", func(t *testing.T) {
 			f := newAgentFixture(t, map[string]string{"a.txt": "before\n", "b.txt": "before\n"})
-			paths := &projectsource.SourcePaths{}
-			f.service.SetSourcePaths(paths)
+			mutations := projectsource.NewSourceMutationService(f.store.db, f.recorder.Store)
+			f.service.SetSourceMutations(mutations)
+			paths := mutations.Paths
 			var edits []AgentEdit
 			for _, name := range names {
 				edits = append(edits, agentEdit(f.open(t, name), "after\n"))

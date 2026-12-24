@@ -264,6 +264,7 @@ func TestDocumentErrorsMapToStructuredCodes(t *testing.T) {
 		{projectsource.ErrSourceEncodingInvalid, wire.ApiErrorCodeInvalidRequest},
 		{projectsource.ErrSourceBusy, wire.ApiErrorCodeSourcePathBusy},
 		{editordoc.ErrFileUnread, wire.ApiErrorCodeSourceUnavailable},
+		{&editordoc.UnfinishedMove{Path: "a.txt"}, wire.ApiErrorCodeSourceUnavailable},
 		{editordoc.ErrInvalidEOL, wire.ApiErrorCodeInvalidRequest},
 		{textfile.ErrRawTooLarge, wire.ApiErrorCodeSourceContentTooLarge},
 		{projectsource.ErrSourceWriteTooLarge, wire.ApiErrorCodeSourceContentTooLarge},

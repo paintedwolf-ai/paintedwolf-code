@@ -37,6 +37,16 @@ func (s *SourceMutationService) Recover(ctx context.Context) error {
 	return errors.Join(recoveryErr, s.WaitReclamation(ctx))
 }
 
+// SettleOperation ends one operation now, as Recover would at the next start. It
+// waits for an operation that still runs. An operation that needs a person stays.
+func (s *SourceMutationService) SettleOperation(ctx context.Context, operationID string) error {
+	memory, err := newSourceOperationMemory()
+	if err != nil {
+		return err
+	}
+	return s.recoverOne(ctx, &sourceMutationRow{ID: operationID}, memory)
+}
+
 func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutationRow, memory sourceeffect.Memory) error {
 	s.History.policyMu.RLock()
 	defer s.History.policyMu.RUnlock()
@@ -56,6 +66,11 @@ func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutat
 	if !found || !current.Status.IsInFlight() {
 		return nil
 	}
+	release, err := s.Paths.reserveSourcePlan(current.Plan)
+	if err != nil {
+		return err
+	}
+	defer release()
 	current.memory = memory
 	if current.Plan.AgentEffect != nil {
 		return s.recoverAgentEffect(ctx, current)

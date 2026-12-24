@@ -126,9 +126,17 @@ func launchSaveCause(ctx context.Context, err error) (UnsavedCause, error) {
 // saveForAgent publishes one draft for an agent's call. A mutation at the
 // path passes no launch rule and publishes what the document holds.
 func (s *Service) saveForAgent(ctx context.Context, p *project.Project, documentID string, call AgentCall, launch *launchSave) error {
-	_, err := whenFree(ctx, func() (struct{}, error) {
+	_, err := whenFree(ctx, s, func() (struct{}, error) {
 		return struct{}{}, s.saveDraftForAgent(ctx, p, documentID, call, launch)
 	})
+	var unread *UnreadFile
+	var unfinished *UnfinishedMove
+	switch {
+	case errors.As(err, &unread):
+		return &PublicationFailure{RootID: unread.RootID, Path: unread.Path, Err: err}
+	case errors.As(err, &unfinished):
+		return &PublicationFailure{RootID: unfinished.RootID, Path: unfinished.Path, Err: err}
+	}
 	return err
 }
 
@@ -149,9 +157,6 @@ func (s *Service) saveDraftForAgent(ctx context.Context, p *project.Project, doc
 		return nil
 	}
 	held, err := s.holdDocument(ctx, p, documentID)
-	if errors.Is(err, ErrFileUnread) {
-		return &PublicationFailure{RootID: current.RootID, Path: current.Path, Err: err}
-	}
 	if err != nil {
 		return err
 	}

@@ -40,22 +40,24 @@ func (e *EditorFileChanged) Error() string {
 
 func (e *EditorFileChanged) Unwrap() error { return ErrEditorExecutionConflict }
 
-// EditorFileUnread reports a document whose earlier save waits because its file
-// cannot be read. The document takes no further change until that save ends.
-type EditorFileUnread struct {
+// EditorFileUnavailable reports a document whose file takes no change now: its
+// earlier save, or a move of the file, waits for something a person can repair.
+type EditorFileUnavailable struct {
+	// Code is the refusal an agent sees.
+	Code         string
 	RootID, Path string
 	Cause        error
 }
 
-func (e *EditorFileUnread) Error() string {
-	return "the file at " + e.Path + " cannot be read: " + e.Cause.Error()
+func (e *EditorFileUnavailable) Error() string {
+	return "the file at " + e.Path + " is unavailable: " + e.Cause.Error()
 }
 
-func (e *EditorFileUnread) Unwrap() []error { return []error{e.Reject(e.Path), e.Cause} }
+func (e *EditorFileUnavailable) Unwrap() []error { return []error{e.Reject(e.Path), e.Cause} }
 
-// Reject is the refusal an agent sees for the file under its displayed path.
-func (e *EditorFileUnread) Reject(path string) *toolrejection.ToolReject {
-	return &toolrejection.ToolReject{Code: policycode.EditorDocumentFileUnread, Data: map[string]any{"path": path}}
+// Reject is that refusal for the file under its displayed path.
+func (e *EditorFileUnavailable) Reject(path string) *toolrejection.ToolReject {
+	return &toolrejection.ToolReject{Code: e.Code, Data: map[string]any{"path": path}}
 }
 
 // EditorAgentCall names the agent tool call that causes a document save.

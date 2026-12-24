@@ -73,6 +73,10 @@ func (l *LifecycleService) ReconcilePendingRetargets(ctx context.Context) error 
 func (r externalReconciler) reconcileRetargetLocked(ctx context.Context, id string) error {
 	s := r.s
 	intent, err := s.retargetIntent(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		// A change that waited for the move already settled it.
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -158,12 +162,21 @@ func (r externalReconciler) retargetDocumentsLocked(ctx context.Context, intent 
 		if affected != 1 {
 			return ErrRevisionConflict
 		}
+		// Unfinished saves follow the file.
+		if _, err := tx.ExecContext(ctx, `UPDATE editor_mutations SET path=? WHERE document_id=? AND status IN (?,?)`,
+			row.path, row.id, MutationPrepared, MutationFileApplied); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
 	s.forgetDocuments(ctx, superseded)
 	for _, row := range updates {
+		if s.movedAt[row.id] == nil {
+			s.movedAt[row.id] = make(map[int64]bool)
+		}
+		s.movedAt[row.id][row.revision+1] = true
 		document, err := s.store.Get(ctx, row.id)
 		// Retargeted metadata is already durable. A foreign-vault document has
 		// no readable draft to broadcast to active editor clients.
@@ -221,6 +234,9 @@ func (r externalReconciler) forgetDocuments(ctx context.Context, ids []string) {
 		return
 	}
 	s.ForgetRemoved(ids)
+	for _, id := range ids {
+		delete(s.movedAt, id)
+	}
 	s.replicas.mu.Lock()
 	for _, id := range ids {
 		s.replicas.evict(ctx, id)

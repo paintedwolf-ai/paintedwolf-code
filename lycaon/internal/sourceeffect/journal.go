@@ -3,6 +3,7 @@ package sourceeffect
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -86,6 +87,18 @@ type Removal struct {
 type Pending interface {
 	ID() string
 	Finish(context.Context, error) error
+}
+
+// ErrUnreported is the result of an effect whose change stopped without one.
+var ErrUnreported = errors.New("the file change stopped before it reported a result")
+
+// FinishUnreported ends an effect whose change stopped without a result, as a
+// panic does, so nobody waits for its file. Defer it before the change;
+// reported tells whether Finish was reached.
+func FinishUnreported(ctx context.Context, effect *Pending, reported *bool) {
+	if !*reported && *effect != nil {
+		_ = (*effect).Finish(ctx, ErrUnreported)
+	}
 }
 
 // Plan contains the postcondition and attribution used to recover an effect

@@ -5,14 +5,21 @@ import (
 	"strings"
 )
 
-// A completed save advances the revision and the saved base, not the text. A
-// caller at an earlier revision has therefore seen what the document holds when
-// only saves of text it had seen came after.
+// A completed save advances the revision and the saved base, not the text, and a
+// move of the file advances the revision and the path. A caller at an earlier
+// revision has therefore seen what the document holds when only moves and saves
+// of text it had seen came after.
 
 // textSeenAt reports whether the document still holds the text it held at
 // revision. A save whose receipt no longer names its revision is no evidence.
 func (c saveCommitter) textSeenAt(ctx context.Context, d *Document, revision int64) (bool, error) {
 	reached := d.Revision
+	passMoves := func() {
+		for reached > revision && c.s.movedAt[d.ID][reached] {
+			reached--
+		}
+	}
+	passMoves()
 	if revision >= reached {
 		return revision == reached, nil
 	}
@@ -25,6 +32,7 @@ func (c saveCommitter) textSeenAt(ctx context.Context, d *Document, revision int
 			return false, err
 		}
 		reached--
+		passMoves()
 		return reached > revision, nil
 	})
 	return reached == revision, err
@@ -55,8 +63,9 @@ func publishedBase(d *Document) string {
 	return d.BaseSHA256
 }
 
-// onBase puts a pinned text on the base the document has now.
+// onBase puts a pinned text on the file and the base the document has now.
 func (d *Document) onBase(current *Document) {
+	d.Path = current.Path
 	d.FileID, d.Absent = current.FileID, current.Absent
 	d.BaseContent, d.BaseSHA256, d.SizeBytes = current.BaseContent, current.BaseSHA256, current.SizeBytes
 	d.BaseEOL, d.BaseMixedEOL = current.BaseEOL, current.BaseMixedEOL

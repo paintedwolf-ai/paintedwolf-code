@@ -498,6 +498,7 @@ func (s *Handler) writeConfinedDocumentError(w http.ResponseWriter, r *http.Requ
 
 func (s *Handler) writeEditorDocumentError(w http.ResponseWriter, r *http.Request, err error) {
 	var rejected *documentcore.Rejected
+	var unfinished *editordoc.UnfinishedMove
 	if errors.As(err, &rejected) {
 		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest,
 			map[string]any{"reject_code": rejected.Code, "reason": "the document update could not be accepted"},
@@ -512,6 +513,8 @@ func (s *Handler) writeEditorDocumentError(w http.ResponseWriter, r *http.Reques
 		s.responses.Fail(w, wire.ApiErrorCodeWorktreeNotFound, "That checkout is not registered for this repository.")
 	case errors.Is(err, worktrees.ErrCheckoutRetired), errors.Is(err, worktrees.ErrCheckoutUnavailable):
 		s.responses.Fail(w, wire.ApiErrorCodeWorktreeUnavailable, "That checkout is no longer available on disk.")
+	case errors.As(err, &unfinished):
+		s.responses.Fail(w, wire.ApiErrorCodeSourceUnavailable, "The move of this file isn't finished, so your changes aren't in it yet. They're kept here. Retry the move in Files, then save again.")
 	case errors.Is(err, projectsource.ErrSourceBusy):
 		s.responses.Fail(w, wire.ApiErrorCodeSourcePathBusy, "another file operation is using this path")
 	case errors.Is(err, editordoc.ErrFileUnread):

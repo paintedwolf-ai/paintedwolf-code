@@ -20,24 +20,13 @@ type heldDocument struct {
 // holdDocument reserves the document's file, finishes its pending saves in the
 // order they were made and reads the document again. The caller holds the
 // document lock and releases the file after its change.
-func (c saveCommitter) holdDocument(ctx context.Context, p *project.Project, id string) (*heldDocument, error) {
-	d, err := c.s.checked(ctx, id, p.ID)
-	if err != nil {
-		return nil, err
-	}
-	if err := c.s.noPendingRetarget(ctx, d); err != nil {
-		return nil, err
-	}
-	return c.holdSource(ctx, p, d.ID)
-}
-
-func (c saveCommitter) holdSource(ctx context.Context, p *project.Project, id string) (_ *heldDocument, err error) {
+func (c saveCommitter) holdDocument(ctx context.Context, p *project.Project, id string) (_ *heldDocument, err error) {
 	s := c.s
 	d, err := s.checked(ctx, id, p.ID)
 	if err != nil {
 		return nil, err
 	}
-	release, err := s.sourcePaths.ReserveSourcePath(rootPath(p, d.RootID), d.Path)
+	release, err := s.reserveDocumentSource(ctx, p, d)
 	if err != nil {
 		return nil, err
 	}
@@ -98,10 +87,17 @@ func (c saveCommitter) finishPending(ctx context.Context, p *project.Project, m 
 }
 
 // whenFree runs a change again when the operation that holds its file lets go.
-// The change keeps no lock and no file while it waits.
-func whenFree[T any](ctx context.Context, change func() (T, error)) (T, error) {
+// The change keeps no lock and no file while it waits. The wait ends with that
+// operation, with the caller's request or turn, or with the service.
+func whenFree[T any](ctx context.Context, s *Service, change func() (T, error)) (T, error) {
 	for {
 		out, err := change()
+		var moving *moveUnsettled
+		if errors.As(err, &moving) {
+			if err = s.settleMove(ctx, moving); err == nil {
+				continue
+			}
+		}
 		var reserved *projectsource.PathReserved
 		if !errors.As(err, &reserved) {
 			return out, err
@@ -110,6 +106,8 @@ func whenFree[T any](ctx context.Context, change func() (T, error)) (T, error) {
 		case <-reserved.Released:
 		case <-ctx.Done():
 			return out, errors.Join(err, ctx.Err())
+		case <-s.closing:
+			return out, errors.Join(err, ErrServiceClosed)
 		}
 	}
 }

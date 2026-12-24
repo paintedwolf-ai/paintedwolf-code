@@ -56,10 +56,13 @@ func prepareAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation 
 }
 
 func applyPreparedAgentMutation(ctx context.Context, tc tools.ToolContext, mutation agentMutation, journal sourceeffect.Pending, apply func() error) error {
+	reported := false
+	defer sourceeffect.FinishUnreported(ctx, &journal, &reported)
 	err := checkAgentMutationPolicies(ctx, tc, mutation)
 	if err == nil {
 		err = apply()
 	}
+	reported = true
 	return finishAgentMutation(ctx, tc, mutation, journal, err)
 }
 

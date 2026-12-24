@@ -22,7 +22,7 @@ import (
 
 // Save publishes an exact accepted snapshot and deduplicates operation retries.
 func (c savePublisher) Save(ctx context.Context, p *project.Project, id, clientID, operationID, sessionID string, turn int, expected int64) (*Document, error) {
-	return whenFree(ctx, func() (*Document, error) {
+	return whenFree(ctx, c.s, func() (*Document, error) {
 		return c.save(ctx, p, id, clientID, operationID, sessionID, turn, expected)
 	})
 }

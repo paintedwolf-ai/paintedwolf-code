@@ -17,7 +17,7 @@ type AgentPreview struct {
 // PreviewAgentEdits resolves the complete edit set against one accepted head per
 // document. Acceptance fences these revisions after prepared-content review.
 func (a *AgentService) PreviewAgentEdits(ctx context.Context, inputs []AgentEdit) ([]AgentPreview, error) {
-	return whenFree(ctx, func() ([]AgentPreview, error) { return a.previewAgentEdits(ctx, inputs) })
+	return whenFree(ctx, a.s, func() ([]AgentPreview, error) { return a.previewAgentEdits(ctx, inputs) })
 }
 
 func (a *AgentService) previewAgentEdits(ctx context.Context, inputs []AgentEdit) ([]AgentPreview, error) {

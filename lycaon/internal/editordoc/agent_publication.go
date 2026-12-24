@@ -38,7 +38,7 @@ func (s *Service) VisitAgentPublications(ctx context.Context, projectID string, 
 }
 
 func (s *Service) publishOneAgentEdit(ctx context.Context, p *project.Project, docID string, expected int64, sessionID string, turn int, toolCallID string) (*Document, error) {
-	return whenFree(ctx, func() (*Document, error) {
+	return whenFree(ctx, s, func() (*Document, error) {
 		return s.publishAgentDraft(ctx, p, docID, expected, sessionID, turn, toolCallID)
 	})
 }

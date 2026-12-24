@@ -73,6 +73,8 @@ func applyAgentFileAdmitted(ctx context.Context, tctx tools.ToolContext, target 
 		BeforeSHA256: hashExistingBytes(before), AfterSHA256: textfile.SHA256(after)}
 	var journal sourceeffect.Pending
 	var delivery *secretcap.PreparedDelivery
+	reported := false
+	defer sourceeffect.FinishUnreported(ctx, &journal, &reported)
 	result, err := fseffect.Replace(fseffect.ReplaceRequest{
 		Location: target.Location, Source: bytes.NewReader(after), Mode: 0o644, PreserveMode: true,
 		ReviewStaged: func(current fseffect.Target, _ fseffect.Result) error {
@@ -119,6 +121,7 @@ func applyAgentFileAdmitted(ctx context.Context, tctx tools.ToolContext, target 
 		delivery.Commit(ctx)
 		observeCommittedWorkerWrite(ctx, tctx, target.Abs, mutation.AfterSHA256, int64(len(after)))
 	}
+	reported = true
 	return finishAgentMutation(ctx, tctx, mutation, journal, err)
 }
 
@@ -655,6 +658,12 @@ func publishAgentStreams(ctx context.Context, tc tools.ToolContext, memory *tool
 		return completions, nil, err
 	}
 	ids := pending.IDs()
+	reported := false
+	defer func() {
+		if !reported {
+			pending.Close()
+		}
+	}()
 	var publicationErr error
 	for i, stream := range streams {
 		stream.batchPrepared = true
@@ -669,6 +678,7 @@ func publishAgentStreams(ctx context.Context, tc tools.ToolContext, memory *tool
 		}
 	}
 	err = pending.Record(ctx, completions)
+	reported = true
 	if err != nil {
 		pending.Close()
 		pending = nil
@@ -687,9 +697,7 @@ func publishIndividualStreams(ctx context.Context, tc tools.ToolContext, streams
 	completions := make([]sourceeffect.Completion, len(streams))
 	for i, stream := range streams {
 		completions[i].Attempted = true
-		result, err := stream.publish(ctx, tc)
-		completions[i].Result = result
-		completions[i].Err = finishAgentMutation(ctx, tc, stream.mutation, stream.journal, err)
+		completions[i].Result, completions[i].Err = stream.Commit(ctx, tc)
 		if completions[i].Err != nil {
 			return completions, completions[i].Err
 		}
@@ -699,6 +707,9 @@ func publishIndividualStreams(ctx context.Context, tc tools.ToolContext, streams
 
 // Commit publishes and settles one attributed stream.
 func (s *agentStreamStage) Commit(ctx context.Context, tc tools.ToolContext) (fseffect.Result, error) {
+	reported := false
+	defer sourceeffect.FinishUnreported(ctx, &s.journal, &reported)
 	result, err := s.publish(ctx, tc)
+	reported = true
 	return result, finishAgentMutation(ctx, tc, s.mutation, s.journal, err)
 }

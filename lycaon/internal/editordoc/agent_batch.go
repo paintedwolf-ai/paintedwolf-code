@@ -35,7 +35,7 @@ func (a *AgentService) ApplyAgentEdits(ctx context.Context, inputs []AgentEdit) 
 	if len(inputs) == 0 {
 		return []*AgentEditResult{}, nil
 	}
-	return whenFree(ctx, func() ([]*AgentEditResult, error) { return a.applyAgentEdits(ctx, inputs) })
+	return whenFree(ctx, a.s, func() ([]*AgentEditResult, error) { return a.applyAgentEdits(ctx, inputs) })
 }
 
 func (a *AgentService) applyAgentEdits(ctx context.Context, inputs []AgentEdit) ([]*AgentEditResult, error) {
