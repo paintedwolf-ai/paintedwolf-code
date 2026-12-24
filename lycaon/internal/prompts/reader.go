@@ -194,7 +194,10 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	if toolcontract.CommandLanguageReachable("sqlite3", held) {
 		reach := sandbox.ProfileReach(profile, nil, host.DeniedRecordKinds, nil,
 			recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker})
-		readable, err = readableTables(reach, host.RootCount > 0)
+		readable, err = readableTables(reach, map[recordrelations.Database]bool{
+			recordrelations.RootDatabase:    host.RootCount > 0,
+			recordrelations.RecordsDatabase: host.RecordsDatabase != "",
+		})
 		if err != nil {
 			return Reader{}, err
 		}
@@ -486,20 +489,19 @@ func (r Reader) CanQueryTable(name string) bool {
 	return slices.Contains(r.view.ReadableTables, name)
 }
 
-// readableTables lists the tables that reach admits. Without a folder there is
-// no database that holds the folder tables.
-func readableTables(reach recordrelations.Reach, folders bool) ([]string, error) {
+// readableTables lists the tables that reach admits in the databases that the
+// session has.
+func readableTables(reach recordrelations.Reach, present map[recordrelations.Database]bool) ([]string, error) {
 	tables, err := schema.Tables()
 	if err != nil {
 		return nil, err
 	}
 	var out []string
 	for _, t := range tables {
-		inFolder := t.Database == recordrelations.RootDatabase
-		if inFolder && !folders {
+		if !present[t.Database] {
 			continue
 		}
-		if allowed, _ := reach.CanReadObject(t.Name, inFolder); allowed {
+		if allowed, _ := reach.CanReadObject(t.Name, t.Database == recordrelations.RootDatabase); allowed {
 			out = append(out, t.Name)
 		}
 	}
