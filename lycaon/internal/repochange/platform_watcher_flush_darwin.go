@@ -40,13 +40,16 @@ func (w *fseventsPlatformWatcher) drainStream(stream *fsevents.EventStream) bool
 func (w *fseventsPlatformWatcher) enqueueBatch(batch []fsevents.Event) {
 	sawResync := false
 	for _, event := range batch {
-		// Loss applies to the whole stream. Queue one invalidation at the
-		// first loss in the batch.
-		if event.Flags&(fsevents.MustScanSubDirs|fsevents.KernelDropped|fsevents.UserDropped|fsevents.EventIDsWrapped|fsevents.RootChanged) != 0 {
+		// Loss applies to the whole stream, and a mount changes everything
+		// below its folder. Queue one invalidation at the first in the batch.
+		if event.Flags&(fsevents.MustScanSubDirs|fsevents.KernelDropped|fsevents.UserDropped|fsevents.EventIDsWrapped|fsevents.RootChanged|fsevents.Mount|fsevents.Unmount) != 0 {
 			if !sawResync {
 				w.enqueue(fseventsDelivery{resync: true})
 				sawResync = true
 			}
+			continue
+		}
+		if w.opening.covers(event.Path) {
 			continue
 		}
 		if translated := w.translate(event); translated.event.Op != 0 {

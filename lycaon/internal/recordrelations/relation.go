@@ -70,6 +70,8 @@ type Relation struct {
 	Persistable         bool
 	Completeness        Completeness
 	Requires            []Require
+	// Pattern is the column whose LIKE and GLOB patterns reach the reader.
+	Pattern string
 	// Columns are the visible DDL columns in order; Arguments are the hidden
 	// columns that carry table-valued arguments, after them.
 	Columns   []string
@@ -110,7 +112,52 @@ func Lookup(name string) (Relation, bool) {
 // []byte or nil).
 type Request struct {
 	Equal map[string]any
+	// Patterns are the LIKE and GLOB patterns on the relation's pattern column.
+	// A reader may use them to read less; SQLite applies them to its rows.
+	Patterns []Pattern
+	// Columns are the columns the statement reads, or nil when unknown.
+	Columns map[string]bool
 }
+
+// Reads reports whether the statement may read column.
+func (r Request) Reads(column string) bool { return r.Columns == nil || r.Columns[column] }
+
+// Pattern is one SQLite LIKE or GLOB pattern.
+type Pattern struct {
+	Text string
+	Glob bool
+}
+
+// literal is the text before the first wildcard. LIKE ignores ASCII case.
+func (p Pattern) literal() string {
+	wildcards := "%_"
+	if p.Glob {
+		wildcards = "*?["
+	}
+	text := p.Text
+	if i := strings.IndexAny(text, wildcards); i >= 0 {
+		text = text[:i]
+	}
+	return p.fold(text)
+}
+
+func (p Pattern) fold(s string) string {
+	if p.Glob {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, s)
+}
+
+// Starts reports whether value begins with the pattern's literal start.
+func (p Pattern) Starts(value string) bool { return strings.HasPrefix(p.fold(value), p.literal()) }
+
+// Within reports whether the pattern's literal start begins with value.
+func (p Pattern) Within(value string) bool { return strings.HasPrefix(p.literal(), p.fold(value)) }
 
 // FilterRequiredError reports a read without a value it requires. Column is a
 // required column or table-valued argument.

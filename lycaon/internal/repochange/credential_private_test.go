@@ -49,7 +49,7 @@ func TestPrivateCredentialEntryKeepsParentIdentity(t *testing.T) {
 	testutil.FailErr(t, "add outside sibling", os.WriteFile(filepath.Join(other, ".paintedwolf", ".env"), nil, 0o600))
 	check(".paintedwolf", false)
 	check(".paintedwolf/recovery", true)
-	if !privateWatcherNotice(root, "moved/.paintedwolf") || privateCredentialWatch(root, "moved/.paintedwolf") {
+	if !privateWatcherNotice(root, "moved/.paintedwolf") || privateCredentialPathKnown(root, "moved/.paintedwolf") {
 		t.Fatal("recovery-only overlay must be watched without publishing its private creation")
 	}
 }
@@ -115,11 +115,8 @@ func TestWatcherPrivateFilterDoesNotFollowOverlayLinks(t *testing.T) {
 		}
 	}
 	t.Cleanup(RegisterObserver(observe))
-	t.Cleanup(RegisterCredentialObserver(observe))
-	for _, bus := range []*eventBus{sharedBus, credentialBus} {
-		bus.notify(t.Context(), Event{ProjectDir: root, Source: SourceWatcher, Kind: WorktreeChanged, Changes: slices.Clone(changes)})
-	}
-	if delivered != 2 {
-		t.Fatal("expected both shared and credential-only publication")
+	Notify(t.Context(), Event{ProjectDir: root, Source: SourceWatcher, Kind: WorktreeChanged, Changes: slices.Clone(changes)})
+	if delivered != 1 {
+		t.Fatal("expected one publication")
 	}
 }

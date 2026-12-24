@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/app/security"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/llm"
@@ -25,14 +26,16 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/history"
+	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -133,11 +136,6 @@ func rotateCoverageCandidate(t *testing.T, root, relPath, secret string) {
 	t.Helper()
 	abs := filepath.Join(root, filepath.FromSlash(relPath))
 	testutil.FailErr(t, "rotate "+relPath, os.WriteFile(abs, []byte("TOKEN="+secret+"\n"), 0o600))
-	repochange.Notify(t.Context(), repochange.Event{
-		ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
-		Paths:   []string{relPath},
-		Changes: []repochange.WorktreeChange{{Path: relPath, Kind: repochange.WorktreeChangeContent}},
-	})
 }
 
 // coverageOverflowClient forwards both attempts through the real screened Anthropic
@@ -199,13 +197,6 @@ func runCoverageOverflowRetryControl(
 		rotErrMu.Lock()
 		rotErr = err
 		rotErrMu.Unlock()
-		if err == nil {
-			repochange.Notify(context.Background(), repochange.Event{
-				ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
-				Paths:   []string{"worktrees/a/deep/.env"},
-				Changes: []repochange.WorktreeChange{{Path: "worktrees/a/deep/.env", Kind: repochange.WorktreeChangeContent}},
-			})
-		}
 	})
 	reg := buildCoverageScreenedRegistry(t, map[string]string{"anthropic-overflow": overflowRec.srv.URL}, rt, nil)
 	prov, err := reg.Get("anthropic-overflow")
@@ -458,7 +449,6 @@ func runCoverageCommandAndTerminalControls(
 	files *credentialFiles,
 	root string,
 	scanCalls *atomic.Int64,
-	setCoverage func(repochange.CredentialWatchCoverage),
 ) {
 	t.Helper()
 	var cmdRan, termRan atomic.Int64
@@ -516,9 +506,8 @@ func runCoverageCommandAndTerminalControls(
 	}
 
 	// Definite unresolved coverage failure fails closed with OutboundSecretScreenFailedCode and zero handler entries.
-	setCoverage(repochange.CredentialWatchCoverage{
-		Root: root, Watching: false, Registered: false, Complete: false, LossEpoch: 5, Incarnation: 99,
-	})
+	oversized := filepath.Join(root, "build", ".env")
+	testutil.FailErr(t, "make a credential file too large to screen", os.Truncate(oversized, credentialFileBytes+1))
 	for _, call := range []struct {
 		name string
 		args map[string]any
@@ -569,25 +558,11 @@ func TestCredentialRetryFallbackWorkerTitleAndTerminalConsumers(t *testing.T) {
 	repochangetest.Acquire(t)
 	logs := captureRedactedLogs(t)
 	files, rt := coverageCredentialRuntime(t)
-	files.index.register = func(context.Context, string) func() { return func() {} }
 	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
 	buildEightDirFixture(t, root)
 	// Seed build/.env before baseline so title and terminal controls rotate an existing fixture path.
 	testutil.FailErr(t, "mkdir build", os.MkdirAll(filepath.Join(root, "build"), 0o755))
 	testutil.FailErr(t, "seed build/.env", os.WriteFile(filepath.Join(root, "build", ".env"), []byte("TOKEN=recipient-build-init-1122\n"), 0o600))
-
-	var covMu sync.Mutex
-	curCov := repochange.CredentialWatchCoverage{Root: root, Watching: true, Registered: true, Complete: true, Incarnation: 1}
-	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
-		covMu.Lock()
-		defer covMu.Unlock()
-		return curCov
-	}
-	setCoverage := func(next repochange.CredentialWatchCoverage) {
-		covMu.Lock()
-		curCov = next
-		covMu.Unlock()
-	}
 
 	var scanCalls atomic.Int64
 	var stepMu sync.Mutex
@@ -598,7 +573,6 @@ func TestCredentialRetryFallbackWorkerTitleAndTerminalConsumers(t *testing.T) {
 		stepRecords = append(stepRecords, rec)
 		stepMu.Unlock()
 	})
-	files.startCredentialIndex()
 	t.Cleanup(func() {
 		testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background()))
 	})
@@ -618,7 +592,7 @@ func TestCredentialRetryFallbackWorkerTitleAndTerminalConsumers(t *testing.T) {
 	observability.CloseLLMDebug()
 	t.Cleanup(observability.CloseLLMDebug)
 	runCoverageFallbackWorkerAndTitleControls(t, rt, root, sess, &scanCalls)
-	runCoverageCommandAndTerminalControls(t, files, root, &scanCalls, setCoverage)
+	runCoverageCommandAndTerminalControls(t, files, root, &scanCalls)
 
 	stepMu.Lock()
 	gotSteps := append([]credentialStepRecord(nil), stepRecords...)
@@ -668,5 +642,63 @@ func assertCoverageArtifacts(t *testing.T, dir string, forbidden []string) {
 	}
 	if len(required) > 0 {
 		t.Fatal("missing provider or session diagnostic capture")
+	}
+}
+
+// Create one immutable matcher configuration before indexing or starting
+// providers. Stream lifecycle logging may overlap setup of the next recipient.
+func coverageCredentialRuntime(t *testing.T) (*credentialFiles, *security.Runtime) {
+	t.Helper()
+	files := credentialFilesFixture(t)
+	matcher, err := secretmatch.BuildMatcher()
+	testutil.FailErr(t, "build matcher", err)
+	rt := &security.Runtime{CredentialFiles: files}
+	_, err = rt.LoadMatcher(t.Context(), matcher)
+	testutil.FailErr(t, "load runtime evidence", err)
+	t.Cleanup(rt.ReleaseRedactors)
+	files.harvest, files.fp = rt.Harvest, rt.Fingerprinter
+	return files, rt
+}
+
+func coverageModelScreen(rt *security.Runtime, ask secretmatch.AskFunc) *llm.ModelSecretScreen {
+	if ask == nil {
+		ask = func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
+			return secretmatch.Resolution{Decision: secretmatch.SendRedacted}, nil
+		}
+	}
+	screen := llm.NewModelSecretScreen(rt.Matcher, ask)
+	screen.SetManagedSecretEvidence(func(ctx context.Context, projectID, rootSessionID string) ([]secretmatch.Remembered, error) {
+		return rt.ModelScreeningValuesForWait(ctx, tools.CredentialWait{
+			ProjectID: projectID, SessionID: rootSessionID, ObserveRootWait: llm.CredentialRootWaitRecorder(ctx),
+		})
+	})
+	return screen
+}
+
+func buildCoveragePromptLoopDeps(provider modelcall.Provider) promptloop.PromptLoopDeps {
+	histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
+	return promptloop.PromptLoopDeps{
+		Context: promptloop.ContextDeps{
+			Tools:  toolstest.NewRegistry(),
+			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
+				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
+			},
+			BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+				return h, nil
+			},
+		},
+		Model: promptloop.ModelDeps{
+			LLM: &incidentRoutingClient{provider: provider, model: "claude-opus-4-7"},
+			FitRequest: func(ctx context.Context, s *api.Session, h []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
+				return histSvc.FitRequest(ctx, s, h, req, incidentBudgetFunc(func(_ context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
+					return modelcall.RequestBudget{Window: 200000, Input: 256, Output: 1024, Headroom: 512}
+				}), nil)
+			},
+		},
+		Projection: promptloop.ProjectionDeps{
+			AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
+			UpdateMessage:  func(context.Context, string, string, api.Message) error { return nil },
+		},
 	}
 }

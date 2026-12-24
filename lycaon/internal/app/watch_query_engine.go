@@ -99,6 +99,7 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 	}
 	b.sessions.Manager.Workspace.OnDatabaseCommit(pump.Committed)
 	b.storage.SetWatchWakeHintHandler(func([]db.WakeHintEntry) { pump.signal() })
+	evaluator.followed.changed = pump.Noticed
 	evaluator.OnObserved(func(part observedStore) {
 		engine.SignalAdvance(queryengine.AdvanceEvent{
 			Kind: queryengine.AdvanceObserved, Store: queryengine.StoreKey{Root: part.root, Store: part.store},

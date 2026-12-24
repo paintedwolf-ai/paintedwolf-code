@@ -41,6 +41,7 @@ type watchQueryPump struct {
 
 	mu      sync.Mutex
 	commits []workspace.Commit
+	noticed []observedStore
 }
 
 // Committed notes a commit to a managed database. It never waits, because the
@@ -54,11 +55,27 @@ func (p *watchQueryPump) Committed(commit workspace.Commit) {
 	p.signal()
 }
 
-func (p *watchQueryPump) signalCommits() {
+// Noticed notes a change to followed files. It never waits, because every
+// notice passes through its caller.
+func (p *watchQueryPump) Noticed(parts []observedStore) {
 	p.mu.Lock()
-	commits := p.commits
-	p.commits = nil
+	for _, part := range parts {
+		if !slices.Contains(p.noticed, part) {
+			p.noticed = append(p.noticed, part)
+		}
+	}
 	p.mu.Unlock()
+	p.signal()
+}
+
+func (p *watchQueryPump) signalNoted() {
+	p.mu.Lock()
+	commits, noticed := p.commits, p.noticed
+	p.commits, p.noticed = nil, nil
+	p.mu.Unlock()
+	for _, part := range noticed {
+		p.observe([]string{part.store}, []observedStore{part})
+	}
 	for _, commit := range commits {
 		p.engine.SignalAdvance(queryengine.AdvanceEvent{
 			Kind: queryengine.AdvanceData, SessionID: commit.Session,
@@ -79,6 +96,7 @@ func (p *watchQueryPump) signal() {
 func (p *watchQueryPump) Run(ctx context.Context) error {
 	p.followed, p.drafts = map[string]func(){}, map[string]draftState{}
 	defer p.releaseProjects()
+	defer p.evaluator.followed.release(func(string) bool { return false })
 	var observed <-chan wire.EventEnvelope
 	if p.hub != nil {
 		ch, unsubscribe, err := p.hub.Subscribe(ctx, events.Subscription{
@@ -98,6 +116,7 @@ func (p *watchQueryPump) Run(ctx context.Context) error {
 	defer timer.Stop()
 	for {
 		p.followProjects(ctx)
+		p.evaluator.followed.release(p.engine.Live)
 		var due <-chan time.Time
 		if at, ok := p.engine.NextStep(); ok {
 			timer.Reset(min(time.Until(at), watchQueryLongestWait))
@@ -139,7 +158,7 @@ func (p *watchQueryPump) step(ctx context.Context) {
 }
 
 func (p *watchQueryPump) drainAndStep(ctx context.Context) error {
-	p.signalCommits()
+	p.signalNoted()
 	for {
 		rows, err := p.store.DrainWakeWork(ctx, watchQueryWakeBatch)
 		if err != nil {

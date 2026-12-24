@@ -40,7 +40,7 @@ type View struct {
 	workers       sync.WaitGroup
 	notify        func()
 	closed        bool
-	loading       map[Address]chan struct{}
+	loading       map[Address]struct{}
 	prepareDone   chan struct{}
 	prepareCancel context.CancelFunc
 	prepareError  error
@@ -59,7 +59,7 @@ func New(ctx context.Context, scope pagedview.Scope, roots []Root, catalog *sour
 		notify:         notify,
 		rootOrder:      append([]Root(nil), roots...),
 		revision:       uuid.NewString(),
-		loading:        make(map[Address]chan struct{}),
+		loading:        make(map[Address]struct{}),
 		demandReleases: make(map[string]func()),
 		workersByKey:   make(map[string]WorkerWorkspace),
 		workerMounts:   make(map[string]*workerMount),
@@ -212,7 +212,7 @@ func (v *View) changeDisclosures(ctx context.Context, change func(*Rules) []Inte
 				continue
 			}
 			if v.rules.At(change.Address).Open {
-				v.loadLocked(v.roots[change.Address.Root].Root, change.Address.Path)
+				v.loadLocked(v.roots[change.Address.Root].Root, change.Address.Path, false)
 			}
 		}
 		v.mu.Unlock()
@@ -363,21 +363,23 @@ func (v *View) Reveal(ctx context.Context, address Address) error {
 	return v.Disclose(ctx, nil, parents...)
 }
 
-func (v *View) loadLocked(root sourcecatalog.Root, dir string) <-chan struct{} {
+func (v *View) loadLocked(root sourcecatalog.Root, dir string, relist bool) {
 	address := Address{Root: root.ID, Path: dir}
-	if existing := v.loading[address]; existing != nil {
-		return existing
+	if _, reading := v.loading[address]; reading {
+		return
 	}
-	done := make(chan struct{})
-	v.loading[address] = done
+	v.loading[address] = struct{}{}
 	v.workers.Add(1)
-	go v.load(root, dir, done)
-	return done
+	go v.load(root, dir, relist)
 }
-func (v *View) load(root sourcecatalog.Root, dir string, done chan struct{}) {
+
+func (v *View) load(root sourcecatalog.Root, dir string, relist bool) {
 	defer v.workers.Done()
-	defer close(done)
-	_, _ = v.catalog.Directories.ObserveDirectory(v.ctx, v.scope.Project, root, dir, sourcecatalog.DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+	observe := v.catalog.Directories.ObserveDirectory
+	if relist {
+		observe = v.catalog.Directories.RelistDirectory
+	}
+	_, _ = observe(v.ctx, v.scope.Project, root, dir, sourcecatalog.DirectoryRead{Priority: backgroundwork.PriorityInteractive})
 	v.mu.Lock()
 	delete(v.loading, Address{Root: root.ID, Path: dir})
 	v.mu.Unlock()
@@ -402,6 +404,7 @@ func (v *View) Close() {
 	for _, mount := range mounts {
 		mount.close()
 	}
+	v.unfollowAll()
 	for _, unsubscribe := range v.live.unsubscribe {
 		unsubscribe()
 	}

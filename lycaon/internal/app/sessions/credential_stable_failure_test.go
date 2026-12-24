@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -32,10 +31,6 @@ func coverageControlledCoverage(t *testing.T) (*credentialFiles, string, *securi
 	repochangetest.Acquire(t)
 	files, rt := coverageCredentialRuntime(t)
 	root := attachCredentialRoot(t, files)
-	files.index.register = func(context.Context, string) func() { return func() {} }
-	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
-		return repochange.CredentialWatchCoverage{Root: root, Watching: true, Registered: true, Complete: true, Incarnation: 3}
-	}
 	t.Cleanup(func() {
 		testutil.FailErr(t, "close credential index", files.closeCredentialIndex(context.Background()))
 	})

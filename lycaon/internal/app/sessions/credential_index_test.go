@@ -6,9 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -32,16 +30,11 @@ func awaitCredentials(ctx context.Context, files *credentialFiles) error {
 	return files.Await(ctx, tools.CredentialWait{ProjectID: "proj-1"})
 }
 
-// Synthetic coverage and epochs must not compete with an unobserved
-// native registration advancing the same root's real epochs.
-func noNativeCredentialRegistration(context.Context, string) func() { return func() {} }
-
 func TestCredentialStartupDefersDiscoveryUntilProviderAdmission(t *testing.T) {
 	files := credentialFilesFixture(t)
 	root := attachCredentialRoot(t, files)
 	path := filepath.Join(root, ".env")
 	testutil.FailErr(t, "write startup credential", os.WriteFile(path, []byte("TOKEN=before-admission-4411"), 0600))
-	files.startCredentialIndex()
 	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 	if len(files.index.roots) != 0 || len(files.harvest.FileValues("proj-1")) != 0 || repochange.Coverage(root).Watching {
 		t.Fatal("startup discovered project files or registered a filesystem watcher")
@@ -56,14 +49,13 @@ func TestCredentialStartupDefersDiscoveryUntilProviderAdmission(t *testing.T) {
 		t.Fatal("provider admission did not capture current credential evidence")
 	}
 	testutil.FailErr(t, "rotate admitted credential", os.WriteFile(path, []byte("TOKEN=after-admission-6633"), 0600))
-	repochange.Notify(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{".env"}})
 	testutil.FailErr(t, "settle refresh", awaitCredentials(t.Context(), files))
 	for _, value := range files.harvest.FileValues("proj-1") {
 		if value.Secret() == "after-admission-6633" && !value.Retired {
 			return
 		}
 	}
-	t.Fatal("startup subscription did not refresh the admitted project's evidence")
+	t.Fatal("admission did not refresh the project's evidence")
 }
 
 func TestCredentialIndexPrecedesAnyDelivery(t *testing.T) {
@@ -95,7 +87,6 @@ func TestCredentialIndexRetainsRemovedBindings(t *testing.T) {
 	testutil.FailErr(t, "write first binding", os.WriteFile(path, []byte("DB_PASSWORD=first-value-4411"), 0600))
 	testutil.FailErr(t, "admit root", awaitCredentials(t.Context(), files))
 	testutil.FailErr(t, "rotate file binding", os.WriteFile(path, []byte("DB_PASSWORD=second-value-5533"), 0600))
-	files.index.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{".env"}})
 	testutil.FailErr(t, "observe changed credential", awaitCredentials(t.Context(), files))
 	values := files.harvest.FileValues("proj-1")
 	retired, active := false, false
@@ -107,7 +98,6 @@ func TestCredentialIndexRetainsRemovedBindings(t *testing.T) {
 		t.Fatalf("rotation evidence = %+v", values)
 	}
 	testutil.FailErr(t, "delete credential fixture", os.Remove(path))
-	files.index.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{".env"}})
 	testutil.FailErr(t, "observe deletion", awaitCredentials(t.Context(), files))
 	for _, value := range files.harvest.FileValues("proj-1") {
 		if !value.Retired {
@@ -124,7 +114,6 @@ func TestCredentialIndexWaitsForAnAppliedChange(t *testing.T) {
 	testutil.FailErr(t, "hold root access", err)
 	defer release()
 	testutil.FailErr(t, "write credential", os.WriteFile(filepath.Join(root, ".env"), []byte("DB_PASSWORD=held-value-7788"), 0600))
-	files.index.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{".env"}})
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	// The runner holds the change off the queue while it waits for access.
@@ -154,7 +143,6 @@ func TestCredentialIndexFailedPassKeepsReadBindings(t *testing.T) {
 	testutil.FailErr(t, "create oversize fixture", err)
 	testutil.FailErr(t, "size fixture", file.Truncate(credentialFileBytes+1))
 	testutil.FailErr(t, "close fixture", file.Close())
-	files.startCredentialIndex()
 	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 	runtime := &security.Runtime{CredentialFiles: files}
 	if _, err := runtime.ModelScreeningValuesForWait(t.Context(), tools.CredentialWait{ProjectID: "proj-1", SessionID: "chat"}); err == nil {
@@ -179,7 +167,7 @@ func TestCredentialIndexFailedPassKeepsReadBindings(t *testing.T) {
 	}
 }
 
-func TestCredentialIndexPartialEventCannotRepairFailedCapture(t *testing.T) {
+func TestCredentialIndexAnotherFileCannotRepairFailedCapture(t *testing.T) {
 	files := credentialFilesFixture(t)
 	root := attachCredentialRoot(t, files)
 	file, err := os.Create(filepath.Join(root, ".env"))
@@ -190,98 +178,8 @@ func TestCredentialIndexPartialEventCannotRepairFailedCapture(t *testing.T) {
 		t.Fatal("capture succeeded")
 	}
 	testutil.FailErr(t, "write another credential", os.WriteFile(filepath.Join(root, ".env.local"), []byte("TOKEN=another-value-4411"), 0600))
-	files.index.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{".env.local"}})
 	if err := awaitCredentials(t.Context(), files); err == nil {
 		t.Fatal("failed root became ready")
-	}
-}
-
-func TestCredentialIndexWaitsForPublishingPath(t *testing.T) {
-	repochangetest.Acquire(t)
-	files := credentialFilesFixture(t)
-	path := attachCredentialRoot(t, files)
-	rows, err := files.queries.ListProjectRoots(t.Context(), "proj-1")
-	testutil.FailErr(t, "load attached root", err)
-
-	// Drive the watcher notification explicitly so its publication is held
-	// across the next epoch and the credential runner's decision.
-	index := files.index
-	index.coverage = func(string) repochange.CredentialWatchCoverage {
-		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true}
-	}
-	files.startCredentialIndex()
-	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
-	var scans []string
-	index.onScan = func(_, path string) { scans = append(scans, path) }
-	root := index.reconcileRootsWithRegistrations(t.Context(), "proj-1", rows, nil)[0]
-	_, err = index.await(t.Context(), root, nil, time.Time{}, nil)
-	testutil.FailErr(t, "index initial root", err)
-
-	restore := sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Hour))
-	t.Cleanup(restore)
-	testutil.FailErr(t, "write credential", os.WriteFile(filepath.Join(path, ".env.local"), []byte("TOKEN=pending-path-value-9811"), 0600))
-	repochange.NotifyWorktreeDebounced(t.Context(), path, []string{".env.local"}, repochange.SourceWatcher)
-	index.mu.Lock()
-	step, ok := index.nextLocked(root, index.sampleCoverage(root.path))
-	index.mu.Unlock()
-	if !ok || step.publication == nil {
-		t.Fatal("the dirty epoch still has a path event to publish")
-	}
-
-	repochange.Notify(t.Context(), repochange.Event{ProjectDir: path, Kind: repochange.IndexChanged})
-	index.mu.Lock()
-	step, ok = index.nextLocked(root, index.sampleCoverage(root.path))
-	index.mu.Unlock()
-	if !ok || step.publication == nil {
-		t.Fatal("a later event should wait for the in-flight path event")
-	}
-
-	restore()
-	_, err = index.await(t.Context(), root, nil, time.Time{}, nil)
-	testutil.FailErr(t, "settle path and later index event", err)
-	if !slices.Equal(scans, []string{".", ".env.local"}) {
-		t.Fatalf("scans = %v, want only the changed path after admission", scans)
-	}
-	values := files.harvest.FileValues("proj-1")
-	if len(values) != 1 || values[0].Secret() != "pending-path-value-9811" {
-		t.Fatal("the delivered path did not refresh the credential evidence")
-	}
-}
-
-// An unstarted index subscribes only for this publication.
-func publishToCredentialIndex(t *testing.T, files *credentialFiles, ev repochange.Event) {
-	t.Helper()
-	stop := repochange.RegisterObserver(files.index.changed)
-	defer stop()
-	repochangetest.Publish(t, ev)
-}
-
-func TestCredentialIndexReconcilesMissedGenerations(t *testing.T) {
-	files := credentialFilesFixture(t)
-	root := attachCredentialRoot(t, files)
-	testutil.FailErr(t, "admit root", awaitCredentials(t.Context(), files))
-	testutil.FailErr(t, "write missed credential", os.WriteFile(filepath.Join(root, ".env"), []byte("TOKEN=missed-value-4411"), 0600))
-	repochangetest.Touch(t, root)
-	publishToCredentialIndex(t, files, repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{"unrelated.txt"}})
-	testutil.FailErr(t, "process later event", awaitCredentials(t.Context(), files))
-	values := files.harvest.FileValues("proj-1")
-	if len(values) != 1 || values[0].Secret() != "missed-value-4411" {
-		t.Fatalf("missed evidence=%+v", values)
-	}
-}
-
-func TestCredentialIndexRevalidatesIncompleteWatchCoverage(t *testing.T) {
-	now := time.Unix(1700000000, 0)
-	root := &credentialRoot{validated: now}
-	incomplete := repochange.CredentialWatchCoverage{Watching: true, Registered: true, StableIncomplete: true}
-	if root.coverageInvalid(incomplete, now.Add(repochange.CoverageRevalidationInterval-time.Nanosecond)) {
-		t.Fatal("recent incomplete coverage expired")
-	}
-	if !root.coverageInvalid(incomplete, now.Add(repochange.CoverageRevalidationInterval)) {
-		t.Fatal("incomplete coverage never expired")
-	}
-	if root.coverageInvalid(repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true}, now.Add(2*repochange.CoverageRevalidationInterval)) {
-		t.Fatal("complete coverage needs periodic recapture")
 	}
 }
 
@@ -299,41 +197,6 @@ func TestCredentialIndexDecodesExplicitTextEncodings(t *testing.T) {
 				t.Fatal("encoded credential binding was not admitted")
 			}
 		})
-	}
-}
-
-func TestCredentialIndexEpochOnlyEventsSkipWalks(t *testing.T) {
-	files := credentialFilesFixture(t)
-	root := attachCredentialRoot(t, files)
-	complete := false
-	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
-	files.index.register = noNativeCredentialRegistration
-	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
-		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: complete, StableIncomplete: !complete}
-	}
-	testutil.FailErr(t, "admit root", awaitCredentials(t.Context(), files))
-	passes := func() int {
-		files.index.mu.Lock()
-		defer files.index.mu.Unlock()
-		return files.index.roots[credentialRootKey("proj-1", "r1")].passes
-	}
-	notify := func(kind repochange.Kind) {
-		publishToCredentialIndex(t, files, repochange.Event{ProjectDir: root, Kind: kind})
-		testutil.FailErr(t, "settle event", awaitCredentials(t.Context(), files))
-	}
-	notify(repochange.IndexChanged)
-	if got := passes(); got != 1 {
-		t.Fatalf("index change walked the root: passes=%d", got)
-	}
-	complete = true
-	notify(repochange.HeadMoved)
-	if got := passes(); got != 1 {
-		t.Fatalf("head move under complete coverage walked the root: passes=%d", got)
-	}
-	complete = false
-	notify(repochange.HeadMoved)
-	if got := passes(); got != 2 {
-		t.Fatalf("head move under incomplete coverage skipped its walk: passes=%d", got)
 	}
 }
 
@@ -385,7 +248,7 @@ func TestCredentialIndexRejectsPreDeletionRootSnapshot(t *testing.T) {
 	rows, err := files.queries.ListProjectRoots(t.Context(), "proj-1")
 	testutil.FailErr(t, "capture roots before deletion", err)
 	testutil.FailErr(t, "forget project", files.ForgetProject(t.Context(), "proj-1"))
-	if roots := files.index.reconcileRootsWithRegistrations(t.Context(), "proj-1", rows, nil); len(roots) != 0 {
+	if roots := files.index.reconcileRoots(t.Context(), "proj-1", rows); len(roots) != 0 {
 		t.Fatal("deletion did not fence admission from the earlier snapshot")
 	}
 	testutil.FailErr(t, "drain work", files.closeCredentialIndex(t.Context()))
@@ -407,7 +270,9 @@ func TestCredentialFilesCurrentAnswersWithoutWaiting(t *testing.T) {
 		t.Fatal("unadmitted project reported current")
 	}
 
-	// After Await, every admitted root is current.
+	// After Await, every admitted root is current. A file read in the clock tick
+	// of its last change never is, so let that tick pass.
+	repochangetest.Settle(t, root)
 	testutil.FailErr(t, "admit root", awaitCredentials(t.Context(), files))
 	current, err = files.Current(t.Context(), "proj-1")
 	testutil.FailErr(t, "check after admission", err)
@@ -420,7 +285,6 @@ func TestCredentialFilesCurrentAnswersWithoutWaiting(t *testing.T) {
 	release, err := files.index.access.Acquire(t.Context(), credentialRootKey("proj-1", "r1"))
 	testutil.FailErr(t, "hold root access", err)
 	testutil.FailErr(t, "update credential", os.WriteFile(path, []byte("TOKEN=updated-value-5522"), 0600))
-	files.index.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{".env"}})
 
 	current, err = files.Current(t.Context(), "proj-1")
 	testutil.FailErr(t, "check while refresh blocked", err)
@@ -428,6 +292,7 @@ func TestCredentialFilesCurrentAnswersWithoutWaiting(t *testing.T) {
 		t.Fatal("project with blocked refresh reported current")
 	}
 
+	repochangetest.Settle(t, root)
 	release()
 	testutil.FailErr(t, "settle refresh", awaitCredentials(t.Context(), files))
 	current, err = files.Current(t.Context(), "proj-1")
