@@ -33,3 +33,7 @@ func nativeArgumentBudget() (int, error) {
 	maximum, err := unix.SysctlUint32("kern.argmax")
 	return int(maximum), err
 }
+
+// enterPinnedCwd enters the working folder the host holds open; every process
+// here shares one view of the disk.
+func enterPinnedCwd(fd int) error { return unix.Fchdir(fd) }

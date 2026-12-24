@@ -79,3 +79,13 @@ func closePinnedHelperInputs() {
 	}
 	helperPinnedCwdFDArg, helperPinnedReadyFDArg, helperPinnedReleaseFDArg, helperPinnedExecutableFDArg = -1, -1, -1, -1
 }
+
+// enterPinnedCwd enters the working folder the host holds open. In the sandbox
+// that is the folder in the sandbox's own view; a launch outside it has no other
+// view than the host's.
+func enterPinnedCwd(fd int) error {
+	if helperPinnedFinal {
+		return linuxsandbox.EnterWorkingDirectory(fd)
+	}
+	return unix.Fchdir(fd)
+}

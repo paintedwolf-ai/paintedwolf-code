@@ -4,6 +4,7 @@ package linuxsandbox
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -143,32 +144,34 @@ func applyFilesystem(fs Filesystem) error {
 			}
 		}
 	}
-	return restoreWorkingDirectory(cwd)
+	if err := EnterWorkingDirectory(cwd); err != nil {
+		return mountFailure("enter working directory", err)
+	}
+	return nil
 }
 
-// A retained cwd still names the old mount after an allow-back covers its
-// path. Re-enter the identical directory through the completed private view.
-func restoreWorkingDirectory(held int) error {
+// EnterWorkingDirectory enters the directory held names, as it stands in this
+// process's own view of the disk. held may come from before that view existed
+// and still lead into the host's: it proves which directory is meant, but it is
+// never entered itself.
+func EnterWorkingDirectory(held int) error {
 	name, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(held))
 	if err != nil {
-		return mountFailure("resolve working directory", err)
+		return err
 	}
 	fd, err := unix.Open(name, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return mountFailure("reopen working directory", err)
+		return fmt.Errorf("reopen %s: %w", name, err)
 	}
 	defer func() { _ = unix.Close(fd) }()
 	var before, after unix.Stat_t
 	if err := errors.Join(unix.Fstat(held, &before), unix.Fstat(fd, &after)); err != nil {
-		return mountFailure("inspect working directory", err)
+		return err
 	}
 	if before.Dev != after.Dev || before.Ino != after.Ino {
-		return mountFailure("restore working directory", errors.New("working directory object changed"))
+		return fmt.Errorf("%s holds another directory: %w", name, unix.ESTALE)
 	}
-	if err := unix.Fchdir(fd); err != nil {
-		return mountFailure("enter working directory", err)
-	}
-	return nil
+	return unix.Fchdir(fd)
 }
 
 // metadataWritable interprets the same ordered grants and masks for a restored

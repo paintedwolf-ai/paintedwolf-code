@@ -35,7 +35,7 @@ func execNativeTarget(path string, argv []string) (err error) {
 		binary.LittleEndian.PutUint32(record[1:], uint32(errno))
 		_, _ = unix.Write(readyFD, record[:])
 	}()
-	if err := unix.Fchdir(helperPinnedCwdFDArg); err != nil {
+	if err := enterPinnedCwd(helperPinnedCwdFDArg); err != nil {
 		return err
 	}
 	_ = unix.Close(helperPinnedCwdFDArg)
