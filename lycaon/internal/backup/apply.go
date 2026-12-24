@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,13 +19,12 @@ type pendingRestore struct {
 	marker              PendingMarker
 	pendingSet          map[string]struct{}
 	stagedFiles         map[string]string
-	applied             []string
-	appliedSet          map[string]struct{}
 	progressFiles       int
 	progressBytes       int64
 	progressIdentity    string
 	progressUnavailable bool
-	completed           int
+	// completed counts finished steps: the files in order, then the deletions.
+	completed int
 }
 
 // ApplyPending resumes a staged restore before the store opens.
@@ -43,8 +43,14 @@ func ApplyPending(ctx context.Context, configDir string) error {
 	}
 	defer release()
 	if err := restore.apply(ctx, configDir); err != nil {
-		restore.recordFailure(err)
-		return unapplicableRestore(err)
+		if ctx.Err() != nil {
+			// An ended start says nothing about the restore, which resumes at the next one.
+			return err
+		}
+		return unapplicableRestore(errors.Join(err, restore.recordFailure(err)))
+	}
+	if err := os.RemoveAll(restore.marker.StagingDir); err != nil {
+		slog.WarnContext(ctx, "could not remove staging of a completed restore", "path", restore.marker.StagingDir, "error", err)
 	}
 	return nil
 }
@@ -81,7 +87,7 @@ func (r *pendingRestore) apply(ctx context.Context, configDir string) error {
 			return fmt.Errorf("clear replaced-store dependents: %w", err)
 		}
 	}
-	return r.finish()
+	return r.commit()
 }
 
 func (r *pendingRestore) prepareFileDestinations(configDir string) error {
@@ -118,10 +124,8 @@ func (r *pendingRestore) prepareFileDestinations(configDir string) error {
 }
 
 func (r *pendingRestore) installFiles(ctx context.Context, configDir string) error {
-	for index, fe := range r.marker.Files {
-		if _, done := r.appliedSet[fe.RelPath]; done {
-			continue
-		}
+	for r.completed < len(r.marker.Files) {
+		fe := r.marker.Files[r.completed]
 		src := r.stagedFiles[fe.RelPath]
 		dest := filepath.Join(configDir, filepath.FromSlash(r.marker.liveRelPath(fe.RelPath)))
 		if err := installFileAtomic(ctx, configDir, src, dest, fe); err != nil {
@@ -138,7 +142,7 @@ func (r *pendingRestore) installFiles(ctx context.Context, configDir string) err
 		if sum != fe.SHA256 || size != fe.Size {
 			return fmt.Errorf("hash mismatch after install %s", fe.RelPath)
 		}
-		if err := r.recordApplied(fe.RelPath, fe.Size, index+1); err != nil {
+		if err := r.recordCompleted(fe.Size); err != nil {
 			return fmt.Errorf("record progress: %w", err)
 		}
 	}
@@ -160,10 +164,8 @@ func makeTreeWritable(root string) {
 }
 
 func (r *pendingRestore) deleteFiles(configDir string) error {
-	for index, rel := range r.marker.DeleteRelPaths {
-		if _, done := r.appliedSet[rel]; done {
-			continue
-		}
+	for r.completed < len(r.marker.Files)+len(r.marker.DeleteRelPaths) {
+		rel := r.marker.DeleteRelPaths[r.completed-len(r.marker.Files)]
 		dest, err := joinUnder(configDir, rel)
 		if err != nil {
 			return fmt.Errorf("resolve delete %s: %w", rel, err)
@@ -181,7 +183,7 @@ func (r *pendingRestore) deleteFiles(configDir string) error {
 				return fmt.Errorf("sync delete %s: %w", rel, err)
 			}
 		}
-		if err := r.recordApplied(rel, 0, len(r.marker.Files)+index+1); err != nil {
+		if err := r.recordCompleted(0); err != nil {
 			return fmt.Errorf("record delete progress: %w", err)
 		}
 	}
@@ -249,15 +251,14 @@ func (r *pendingRestore) keepsDirectoryEntry(rel string) bool {
 	return false
 }
 
-func (r *pendingRestore) finish() error {
+// commit ends the transaction. Staging stays complete until the marker's removal
+// is durable, because a marker that comes back needs every staged file again.
+func (r *pendingRestore) commit() error {
 	if err := os.Remove(r.markerPath); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("clear marker: %w", err)
 	}
 	if err := syncDirectory(filepath.Dir(r.markerPath)); err != nil {
 		return fmt.Errorf("sync cleared marker: %w", err)
-	}
-	if err := os.RemoveAll(r.marker.StagingDir); err != nil {
-		return fmt.Errorf("clear staging: %w", err)
 	}
 	return nil
 }

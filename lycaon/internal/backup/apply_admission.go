@@ -119,31 +119,13 @@ func loadPendingRestore(configDir string) (*pendingRestore, error) {
 		return nil, err
 	}
 
-	applied := append([]string{}, marker.Applied...)
-	appliedSet := make(map[string]struct{}, len(applied))
-	for _, rel := range applied {
-		if _, installs := pendingSet[rel]; !installs {
-			if _, deletes := deleteSet[rel]; !deletes {
-				return nil, fmt.Errorf("refusing applied path %q — not a pending operation", rel)
-			}
-		}
-		if _, duplicate := appliedSet[rel]; duplicate {
-			return nil, fmt.Errorf("refusing duplicate applied path %q", rel)
-		}
-		appliedSet[rel] = struct{}{}
-	}
-
 	restore := &pendingRestore{
 		markerPath:  markerPath,
 		marker:      marker,
 		pendingSet:  pendingSet,
 		stagedFiles: stagedFiles,
-		applied:     applied,
-		appliedSet:  appliedSet,
 	}
-	if err := restore.loadProgress(); err != nil {
-		return nil, err
-	}
+	restore.loadProgress()
 	return restore, nil
 }
 
