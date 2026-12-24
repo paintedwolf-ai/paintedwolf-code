@@ -7,8 +7,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/editoroutbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -35,20 +37,27 @@ func TestRestoreStaysRepeatableUntilItsEndIsDurable(t *testing.T) {
 
 func TestUnrecordedRestoreFailureIsReported(t *testing.T) {
 	t.Parallel()
-	root, decision := stageDraftRestore(t, 3)
-	blocked := filepath.Join(root, filepath.FromSlash(decision.DeleteRelPaths[len(decision.DeleteRelPaths)-1]))
-	testutil.FailErr(t, "block deletion", os.MkdirAll(filepath.Join(blocked, "child"), 0o700))
-	restore, err := loadPendingRestore(root)
-	testutil.FailErr(t, "load pending restore", err)
-	testutil.FailErr(t, "prepare destinations", restore.prepareFileDestinations(root))
-	testutil.FailErr(t, "install files", restore.installFiles(t.Context(), root))
-	testutil.FailErr(t, "checkpoint installed files", restore.checkpointProgress())
+	root, decision := stageSmallRestore(t)
+	last := len(decision.DeleteRelPaths) - 1
+	stopRestoreAfter(t, root, len(decision.Files)+last, func(restore *pendingRestore) {
+		testutil.FailErr(t, "checkpoint progress", restore.checkpointProgress())
+	})
+	blocked := filepath.Join(root, filepath.FromSlash(decision.DeleteRelPaths[last]))
+	testutil.FailErr(t, "clear last deletion", os.Remove(blocked))
+	testutil.FailErr(t, "block last deletion", os.MkdirAll(filepath.Join(blocked, "child"), 0o700))
+	release, err := editoroutbox.Acquire(t.Context(), root)
+	testutil.FailErr(t, "create editor lock", err)
+	release()
 
-	// With every file in place, only the marker still needs the root to be writable.
+	// Only the blocked deletion is left, and its folder is not the root, so
+	// nothing but the marker needs the root to be writable.
 	testutil.FailErr(t, "deny marker replacement", os.Chmod(root, 0o500)) //nolint:gosec // A directory needs its search bit.
 	t.Cleanup(func() { _ = os.Chmod(root, 0o700) })                       //nolint:gosec // A directory needs its search bit.
 	err = ApplyPending(t.Context(), root)
-	if err == nil || (os.Geteuid() != 0 && !errors.Is(err, fs.ErrPermission)) {
-		t.Fatalf("restore error = %v, want the marker that could not be written", err)
+	if err == nil {
+		t.Fatal("restore completed although a deletion is blocked")
+	}
+	if os.Geteuid() != 0 && (!errors.Is(err, syscall.ENOTEMPTY) || !errors.Is(err, fs.ErrPermission)) {
+		t.Fatalf("restore error = %v, want the blocked deletion and the marker that could not be written", err)
 	}
 }

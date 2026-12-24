@@ -162,8 +162,7 @@ func TestStoppedRestoreEndsAtItsDecisionFromEveryStep(t *testing.T) {
 		},
 	}
 	_, shape := stageSmallRestore(t)
-	paths := decisionPaths(shape)
-	for steps := range len(paths) + 2 {
+	for steps := range len(decisionPaths(shape)) + 2 {
 		for recordName, record := range records {
 			t.Run(fmt.Sprintf("after %d steps/%s", steps, recordName), func(t *testing.T) {
 				t.Parallel()
@@ -180,10 +179,13 @@ func TestStoppedRestoreEndsAtItsDecisionFromEveryStep(t *testing.T) {
 					}
 				}
 				resume("untouched", "", func(*testing.T, string) {})
-				for changeName, change := range changes {
-					for _, rel := range paths {
-						resume(changeName, rel, change)
+				for _, entry := range shape.Files {
+					for changeName, change := range changes {
+						resume(changeName, entry.RelPath, change)
 					}
+				}
+				for _, rel := range shape.DeleteRelPaths {
+					resume("changed", rel, changes["changed"])
 				}
 			})
 		}
