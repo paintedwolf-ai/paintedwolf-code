@@ -6,12 +6,12 @@ import type { LocalDataStatus } from "../../../api/types.ts";
 
 const sampleStatus = (): LocalDataStatus => ({
   buckets: [
-    { id: "web_index", present: true, bytes: 2048 },
-    { id: "fetch_cache", present: false },
-    { id: "osv_cache", present: false },
-    { id: "modelfeed", present: false },
-    { id: "browser_cache", present: false },
-    { id: "debug_logs", present: false },
+    { id: "web_index", present: true, rebuildable: true, bytes: 2048 },
+    { id: "fetch_cache", present: false, rebuildable: true },
+    { id: "osv_cache", present: false, rebuildable: true },
+    { id: "modelfeed", present: false, rebuildable: true },
+    { id: "browser_cache", present: false, rebuildable: true },
+    { id: "debug_logs", present: false, rebuildable: false },
   ],
 });
 

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
@@ -77,6 +78,11 @@ func (f *Frame) ledgerAccess(ctx context.Context, keys []string, write bool, fn 
 		mode := "ro"
 		if write {
 			mode = "rw"
+			free, err := claimWrite(ctx, filepath.Join(d.dir, ledgerName))
+			if err != nil {
+				return err
+			}
+			defer free()
 		}
 		db, err := privateDB(d.dir, mode)
 		if err != nil {

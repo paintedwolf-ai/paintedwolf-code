@@ -111,6 +111,7 @@ type Prepared struct {
 	Operation string
 	Mode      string
 	Argv      commandprogram.BoundArgv
+	operands  queryOperands
 	Review    commandprogram.ArgvReview
 	owners    *Owners
 	program   Program
@@ -152,8 +153,9 @@ func (o *Owners) Prepare(program Program, request commandprogram.OperationReques
 	if command == "jq-edit" {
 		review.PairSinks = map[string]string{"--arg": editVarsSlot}
 	}
-	review.PathTargets = queryPathTargets(bound, program.Paths)
-	return Prepared{Operation: o.ops[command], Mode: mode, Argv: bound, Review: review, owners: o, program: program, request: request, spec: spec, run: utilities[command]}, nil
+	operands := readOperands(context.Background(), bound, program.Paths)
+	review.PathTargets = queryPathTargets(bound, operands)
+	return Prepared{Operation: o.ops[command], Mode: mode, Argv: bound, operands: operands, Review: review, owners: o, program: program, request: request, spec: spec, run: utilities[command]}, nil
 }
 
 // InvokeOwner runs the bound utility once and settles its producer outcome.

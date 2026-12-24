@@ -26,9 +26,8 @@ var (
 	issueStateList    = sqlStateList(issueStates)
 	withIssueStates   = strings.NewReplacer("{issue_states}", issueStateList)
 
-	// The issue queries read through the partial decl_files_issues index.
+	// The issue query reads through the partial decl_files_issues index.
 	selectFileIssuesSQL = withIssueStates.Replace(`SELECT path, state, error_msg FROM decl_files INDEXED BY decl_files_issues WHERE state IN ({issue_states}) ORDER BY path`)
-	countFileIssuesSQL  = withIssueStates.Replace(`SELECT COUNT(*) FROM decl_files INDEXED BY decl_files_issues WHERE state IN ({issue_states})`)
 )
 
 // sqlStateList renders states as a SQL literal list such as 'error','oversized'.
@@ -89,19 +88,10 @@ CREATE INDEX IF NOT EXISTS decl_by_path ON decl_rows(path);
 
 // openDB opens and initializes a declaration SQLite database in a single DDL transaction.
 func openDB(ctx context.Context, file string) (*sql.DB, error) {
-	return connectDB(ctx, file, true)
-}
-
-// Warm probes can lease an existing database but must not initialize one.
-func connectDB(ctx context.Context, file string, initialize bool) (*sql.DB, error) {
 	u := url.URL{Scheme: "file", Path: file}
-	mode := "rw"
-	if initialize {
-		mode = "rwc&_pragma=auto_vacuum(INCREMENTAL)&_pragma=journal_mode(WAL)"
-	}
 	db, err := catalogdb.OpenCatalog(u.String() + fmt.Sprintf(
-		"?mode=%s&_txlock=immediate&_pragma=busy_timeout(%d)&_pragma=cache_size(-4096)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(%d)&_pragma=temp_store(MEMORY)",
-		mode, busyTimeoutMS, journalSizeLimit,
+		"?mode=rwc&_pragma=auto_vacuum(INCREMENTAL)&_pragma=journal_mode(WAL)&_txlock=immediate&_pragma=busy_timeout(%d)&_pragma=cache_size(-4096)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(%d)&_pragma=temp_store(MEMORY)",
+		busyTimeoutMS, journalSizeLimit,
 	))
 	if err != nil {
 		return nil, err
@@ -111,9 +101,6 @@ func connectDB(ctx context.Context, file string, initialize bool) (*sql.DB, erro
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
-	}
-	if !initialize {
-		return db, nil
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {

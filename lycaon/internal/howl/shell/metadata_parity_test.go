@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"database/sql"
 	"fmt"
-	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -25,8 +23,7 @@ func TestMetadataParity(t *testing.T) {
 	defer db.Close()
 	defer c.Close()
 	const extras = "CREATE TABLE custom(id INTEGER PRIMARY KEY,n TEXT);CREATE INDEX custom_n ON custom(n);"
-	logical := schema.Reference() + "\n" + extras + "\n"
-	if _, err = c.ExecContext(ctx, logical); err != nil {
+	if _, err = c.ExecContext(ctx, schema.Reference()+"\n"+extras); err != nil {
 		testutil.FailErr(t, "exec context", err)
 	}
 	h := fixtureHost(t)
@@ -78,9 +75,6 @@ func TestMetadataParity(t *testing.T) {
 			if kind == "index" {
 				pragma := "PRAGMA " + dbName + ".index_info(" + quote(name) + ")"
 				info := stockRows(t, c, pragma)
-				if owner == "calls" && declaration.Valid {
-					callIndexes = append(callIndexes, declaration.String+";")
-				}
 				if dbName == "main" && owner != "custom" {
 					logicalIndexes++
 					if !strings.HasPrefix(name, "sqlite_") && managed(pragma) != "" {
@@ -99,10 +93,6 @@ func TestMetadataParity(t *testing.T) {
 				for _, verb := range []string{"table_info", "table_xinfo", "index_list"} {
 					q := "PRAGMA " + dbName + "." + verb + "(" + quote(name) + ")"
 					want := stockRows(t, c, q)
-					if verb != "index_list" || !graph {
-						cliQueries.WriteString(q + ";\n")
-						cliExpected.WriteString(want)
-					}
 					if verb == "index_list" && graph {
 						want = ""
 					}

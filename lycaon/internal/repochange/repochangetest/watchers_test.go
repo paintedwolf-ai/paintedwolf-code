@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/repochange"
 )
 
 func TestAwaitDeliveryHeldReturnsWhenEnteredWithoutReleasing(t *testing.T) {
@@ -69,5 +71,27 @@ func TestAwaitDeliveryHeldCanceledContextUnblocksObserverBeforeReturning(t *test
 	case <-observerDone:
 	case <-time.After(time.Second):
 		t.Fatal("release did not unblock blocked observer on cancellation")
+	}
+}
+
+func TestControlledStreamsIsolateDeliveryAndBarrierByRoot(t *testing.T) {
+	quiet, delayed := t.TempDir(), t.TempDir()
+	ControlStream(t, quiet, repochange.SettleQuiet)
+	ControlStream(t, delayed, repochange.SettleUnproven)
+	Watch(t, quiet)
+	Watch(t, delayed)
+
+	quietEpoch, delayedEpoch := repochange.CurrentEpoch(quiet), repochange.CurrentEpoch(delayed)
+	Touch(t, delayed)
+	for root, want := range map[string]repochange.SettleStatus{
+		quiet:   repochange.SettleQuiet,
+		delayed: repochange.SettleUnproven,
+	} {
+		if got := repochange.SettleRootStatus(t.Context(), root, 5*time.Second); got != want {
+			t.Errorf("barrier for %s = %v, want %v", root, got, want)
+		}
+	}
+	if !repochange.EpochCurrent(quiet, quietEpoch) || repochange.EpochCurrent(delayed, delayedEpoch) {
+		t.Fatal("only the notified root should advance its epoch")
 	}
 }

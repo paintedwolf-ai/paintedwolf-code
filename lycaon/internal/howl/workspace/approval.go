@@ -92,6 +92,9 @@ func (f *Frame) currentPeers(ctx context.Context, c WriteChallenge, budget relat
 	if c.peerAuthority == "" || f.peerStamp(c.peers) != c.peerAuthority {
 		return false, nil
 	}
+	if err := f.Guard(ctx, slices.Sorted(maps.Keys(c.peers)), func() error { return nil }); err != nil {
+		return false, peerFailure(err)
+	}
 	for _, e := range f.entries {
 		generation, needed := c.peers[e.Key]
 		if !needed || generation < 0 {
