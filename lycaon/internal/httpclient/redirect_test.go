@@ -26,6 +26,7 @@ func exchangeClients(t *testing.T) map[egressclass.ID]*http.Client {
 			out[class.ID] = Bounded(class.ID, time.Minute)
 		case egressclass.HTTPStreaming:
 			out[class.ID] = Streaming(class.ID)
+		case egressclass.HTTPDownload, egressclass.GitCLI:
 		}
 	}
 	if len(out) == 0 {
@@ -52,15 +53,19 @@ func redirecting(t *testing.T, status int, target func(self string) string) *htt
 	return srv
 }
 
-func credentialedPost(t *testing.T, client *http.Client, target string) *http.Response {
+// credentialedPost sends a secret in a header and in the body and returns the
+// status and body of the answer.
+func credentialedPost(t *testing.T, client *http.Client, target string) (status int, answer string) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, target, strings.NewReader("refresh_token=secret"))
 	testutil.FailErr(t, "build request", err)
 	req.Header.Set("X-Api-Key", "secret")
 	resp, err := client.Do(req)
 	testutil.FailErr(t, "send request", err)
-	t.Cleanup(func() { _ = resp.Body.Close() })
-	return resp
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	testutil.FailErr(t, "read response", err)
+	return resp.StatusCode, string(body)
 }
 
 func TestExchangesDoNotFollowARedirectOutOfTheirOrigin(t *testing.T) {
@@ -86,9 +91,9 @@ func TestExchangesDoNotFollowARedirectOutOfTheirOrigin(t *testing.T) {
 			for _, status := range statuses {
 				t.Run(string(id)+"/"+part+"/"+strconv.Itoa(status), func(t *testing.T) {
 					srv := redirecting(t, status, target)
-					resp := credentialedPost(t, client, srv.URL+"/start")
-					if resp.StatusCode != status {
-						t.Fatalf("status = %d, want the redirect itself (%d)", resp.StatusCode, status)
+					got, _ := credentialedPost(t, client, srv.URL+"/start")
+					if got != status {
+						t.Fatalf("status = %d, want the redirect itself (%d)", got, status)
 					}
 				})
 			}
@@ -108,10 +113,7 @@ func TestExchangesFollowARedirectThatKeepsTheRequestInItsOrigin(t *testing.T) {
 					testutil.FailErr(t, "parse server url", err)
 					return "HTTP://" + u.Host + "/within"
 				})
-				resp := credentialedPost(t, client, srv.URL+"/start")
-				body, err := io.ReadAll(resp.Body)
-				testutil.FailErr(t, "read response", err)
-				if got := string(body); got != "POST secret refresh_token=secret" {
+				if _, got := credentialedPost(t, client, srv.URL+"/start"); got != "POST secret refresh_token=secret" {
 					t.Fatalf("redirected request arrived as %q", got)
 				}
 			})
