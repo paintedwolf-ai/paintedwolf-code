@@ -152,7 +152,7 @@ func (d *Directory) open(ctx context.Context) error {
 	stored, err := os.Lstat(filepath.Join(d.dir, ledgerName))
 	if err == nil {
 		if !stored.Mode().IsRegular() || stored.Size() == 0 {
-			return damaged("empty ledger")
+			return corrupt("empty ledger")
 		}
 		if err := d.transfer(ctx, db, true); err != nil {
 			return err
@@ -354,7 +354,7 @@ func checkLedger(dir string) error {
 			return unreadable("ledger is not a private file")
 		}
 		if info.Size() == 0 {
-			return damaged("empty ledger")
+			return corrupt("empty ledger")
 		}
 		return nil
 	}

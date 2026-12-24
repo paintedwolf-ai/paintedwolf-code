@@ -2,6 +2,7 @@ package backup_test
 
 import (
 	"database/sql"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -51,7 +52,16 @@ func TestSavedInvestigationsReturnWithARestore(t *testing.T) {
 	_, err = image.ExecContext(t.Context(), "CREATE TABLE saved(value); INSERT INTO saved VALUES('archived')")
 	testutil.FailErr(t, "save table", err)
 
-	archive, _, err := createArchive(t, t.Context(), backup.CreateOpts{ConfigDir: root, DBPath: storePath, SQLDB: store, SchemaUserVersion: db.SchemaVersion, AppVersion: "test"})
+	opts := backup.CreateOpts{ConfigDir: root, DBPath: storePath, SQLDB: store, SchemaUserVersion: db.SchemaVersion, AppVersion: "test"}
+	_, err = image.ExecContext(t.Context(), "BEGIN EXCLUSIVE")
+	testutil.FailErr(t, "keep the database from being read", err)
+	if _, _, err := createArchive(t, t.Context(), opts); !errors.Is(err, backup.ErrCaptureIncomplete) {
+		t.Errorf("back up without one investigation: %v", err)
+	}
+	_, err = image.ExecContext(t.Context(), "ROLLBACK")
+	testutil.FailErr(t, "let the database be read", err)
+
+	archive, _, err := createArchive(t, t.Context(), opts)
 	testutil.FailErr(t, "back up with the databases open", err)
 	_, err = image.ExecContext(t.Context(), "UPDATE saved SET value='later'")
 	testutil.FailErr(t, "change after the backup", err)
