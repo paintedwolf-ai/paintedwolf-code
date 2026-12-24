@@ -273,10 +273,10 @@ func TestApprovalRationaleNeedsTheEngine(t *testing.T) {
 func TestStoppingBriefingsEndsAnApprovalEvidenceRead(t *testing.T) {
 	generator := &scriptedGenerator{out: "Unused."}
 	h := newHarness(t, generator)
-	entered := make(chan struct{})
+	entered := make(chan struct{}, 1)
 	var ended atomic.Bool
 	h.deps.Cause = memCause{read: cause(), hold: func(ctx context.Context) {
-		close(entered)
+		entered <- struct{}{}
 		<-ctx.Done()
 		ended.Store(true)
 	}}

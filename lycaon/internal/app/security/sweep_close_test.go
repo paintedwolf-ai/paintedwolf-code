@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -37,6 +38,7 @@ func startHeldSweep(t *testing.T, release <-chan struct{}, ended *atomic.Bool) (
 		wire.Message{ID: "old-tool", Role: wire.MessageRoleTool, Content: "token=" + sweptValue}))
 	mgr := session.NewHost(store, session.Models{Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
 	b.BindTranscript(matcher, mgr.Runner.Transcript)
+	evidence := secretmatch.Remembered{Secret: sweptValue, Name: "token"}
 	entered := make(chan struct{}, 1)
 	mgr.Runner.Transcript.SetSweepEvidence(func(ctx context.Context, _, _ string) ([]secretmatch.Remembered, error) {
 		entered <- struct{}{}
@@ -45,9 +47,9 @@ func startHeldSweep(t *testing.T, release <-chan struct{}, ended *atomic.Bool) (
 		case <-ctx.Done():
 			ended.Store(true)
 		}
-		return nil, ctx.Err()
+		return []secretmatch.Remembered{evidence}, ctx.Err()
 	})
-	b.Harvest.Remember("root-1", secretmatch.Remembered{Secret: sweptValue, Name: "token"})
+	b.Harvest.Remember("root-1", evidence)
 	testutil.Receive(t, "the sweep starts", entered)
 	return b, func() string {
 		message, err := store.Transcript.GetMessage(t.Context(), "root-1", "old-tool")
@@ -59,7 +61,7 @@ func startHeldSweep(t *testing.T, release <-chan struct{}, ended *atomic.Bool) (
 func TestCloseLetsARunningSweepRemoveTheSecret(t *testing.T) {
 	release := make(chan struct{})
 	b, stored := startHeldSweep(t, release, &atomic.Bool{})
-	testutil.FailErr(t, "close sweeps", b.CloseSweeps(waitedContext{Context: t.Context(), waited: func() { close(release) }}))
+	testutil.FailErr(t, "close sweeps", b.CloseSweeps(waitedContext{Context: t.Context(), waited: sync.OnceFunc(func() { close(release) })}))
 	if strings.Contains(stored(), sweptValue) {
 		t.Fatal("closing left the secret in the stored message")
 	}
