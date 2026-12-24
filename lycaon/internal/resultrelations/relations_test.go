@@ -155,9 +155,13 @@ func (h *host) hire(t *testing.T, name string) *hired {
 	return w
 }
 
-// start claims the worker's next round, stacked on base when it is given.
+// start claims the worker's next round, stacked on base when it is given. The
+// coordinator has read the round before it.
 func (h *host) start(t *testing.T, w *hired, base *hired) {
 	t.Helper()
+	if w.task != nil {
+		testutil.FailErr(t, "deliver the last round", h.services.Queue.MarkOutcomeDelivered(t.Context(), w.task.ID))
+	}
 	h.rounds++
 	job := fmt.Sprintf("job-%02d", h.rounds)
 	scope := &api.TaskScope{Mode: api.TaskScopeModeWrite}

@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/promotionstate"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -56,6 +57,18 @@ func (s *MergeService) recordPreview(ctx context.Context, chat ChatResults, task
 	project := projectUnchanged(task, assessment, s.taskRootRefs(ctx, task))
 	rivals := s.rivalsUnchanged(ctx, chat, task, slices.Collect(maps.Keys(assessment.primary)))
 	s.Reconcile.RecordPreview(chat.SessionID, task.ID, found, func(ctx context.Context) bool { return project() && rivals(ctx) })
+}
+
+// changedFiles leaves out the folders among the paths a result changes. They
+// land with the files in them, so naming every file names the whole result.
+func changedFiles(paths []string, entries []workercompletion.ChangedEntry) []string {
+	folders := map[string]bool{}
+	for _, entry := range entries {
+		if entry.Kind == workercompletion.ChangedEntryKindDirectory {
+			folders[entry.Path] = true
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(paths), func(path string) bool { return folders[path] })
 }
 
 // covers reports whether each of paths was assessed.

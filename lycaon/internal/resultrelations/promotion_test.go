@@ -130,9 +130,15 @@ func TestPromotableIsWhatThePromotionAccepts(t *testing.T) {
 			h.round(t, w, nil, h.fail)
 			return h.handle(t, w), ""
 		}},
-		"stopped, which keeps nothing to land": {settled: true, arrange: func(t *testing.T, h *host) (string, string) {
+		"stopped with changes": {promotable: true, reason: overlayplan.ReasonUnfinished, arrange: func(t *testing.T, h *host) (string, string) {
 			w := h.hire(t, "one")
 			h.round(t, w, nil, h.stop)
+			return h.handle(t, w), ""
+		}},
+		"stopped before it changed anything": {settled: true, arrange: func(t *testing.T, h *host) (string, string) {
+			w := h.hire(t, "one")
+			h.start(t, w, nil)
+			h.stop(t, w)
 			return h.handle(t, w), ""
 		}},
 		"shelved": {promotable: true, reason: overlayplan.ReasonShelved, arrange: func(t *testing.T, h *host) (string, string) {
@@ -190,9 +196,17 @@ func TestPromotableIsWhatThePromotionAccepts(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newHost(t)
 			handle, blockedBy := tc.arrange(t, h)
-			row, ok := h.order(t)[handle]
+			order, gaps := listed(t, h.readers(coordinator).PromotionOrder)
+			if (len(gaps) > 0) != (tc.reason == overlayplan.ReasonUnreadable) {
+				t.Fatalf("the order misses %+v", gaps)
+			}
+			at := slices.IndexFunc(order, func(row recordrelations.PromotionOrderRow) bool { return row.OverlayId == handle })
+			ok, row := at >= 0, recordrelations.PromotionOrderRow{}
+			if ok {
+				row = order[at]
+			}
 			if ok == tc.settled {
-				t.Fatalf("%s has a row: %v, in %+v", handle, ok, h.order(t))
+				t.Fatalf("%s has a row: %v, in %+v", handle, ok, order)
 			}
 			want := "[]"
 			if blockedBy != "" {
@@ -522,8 +536,23 @@ func TestAnUnreadableResultIsNotAnEmptyOne(t *testing.T) {
 			t.Errorf("%s with an unreadable result miss %+v", relation, gaps)
 		}
 	}
-	if len(paths) != 1 || paths[0].OverlayId != read || paths[0].Complete != 1 || len(conflicts) != 1 || conflicts[0].OverlayId != read || conflicts[0].Complete != 1 {
-		t.Errorf("the readable result changes %+v and conflicts on %+v", paths, conflicts)
+	// Its worker's report still names the file, and not how it changed.
+	kinds := map[string]string{}
+	for _, row := range paths {
+		if kinds[row.OverlayId] = row.ChangeKind; (row.Complete == 1) != (row.OverlayId == read) {
+			t.Errorf("%+v says it is complete", row)
+		}
+	}
+	if len(paths) != 2 || kinds[read] != string(session.ChangeModified) || kinds[lost] != string(session.ChangeUnknown) {
+		t.Errorf("the results change %+v", paths)
+	}
+	for _, row := range conflicts {
+		if (row.Complete == 1) != (row.OverlayId == read) {
+			t.Errorf("%+v says it is complete", row)
+		}
+	}
+	if len(conflicts) != 2 {
+		t.Errorf("the results conflict on %+v", conflicts)
 	}
 	testutil.FailErr(t, "restore stored results", os.Rename(store+".away", store))
 	if shared := rows(t, readers.OverlayOverlaps); len(shared) != 1 || shared[0].OverlayCount != 2 || shared[0].Complete != 1 {
@@ -531,8 +560,8 @@ func TestAnUnreadableResultIsNotAnEmptyOne(t *testing.T) {
 	}
 }
 
-// A result the host cannot read leaves the overlaps it does know, and says that
-// more may exist. A worker is never told whose result that is.
+// A result the host cannot read counts where its worker's report names a file,
+// and the overlaps say that more may exist. A worker is never told whose result that is.
 func TestOverlapsSurviveAnotherUnreadableResult(t *testing.T) {
 	h := newHost(t)
 	one, two, broken := h.hire(t, "one"), h.hire(t, "two"), h.hire(t, "broken")
@@ -551,7 +580,7 @@ func TestOverlapsSurviveAnotherUnreadableResult(t *testing.T) {
 		if len(gaps) != 1 || gaps[0].Subject != subject || gaps[0].Count != 1 {
 			t.Errorf("%s reads overlaps that miss %+v, want %q", reader, gaps, subject)
 		}
-		if known := reader != broken.session; known != (len(shared) == 1) || known && (shared[0].OverlayCount != 2 || shared[0].Complete != 0) {
+		if len(shared) != 1 || shared[0].OverlayCount != 3 || shared[0].Complete != 0 {
 			t.Errorf("%s reads overlaps %+v", reader, shared)
 		}
 	}
