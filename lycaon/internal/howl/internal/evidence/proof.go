@@ -195,6 +195,7 @@ type positions struct {
 	siteID, siteCaller, sitePath, siteReason, siteBounded int
 	candidateSite, candidateID                            int
 	gapReason, gapStage, gapRelation, gapPath, gapEntity  int
+	gapSites                                              int
 	definitionID, definitionName                          int
 	coveragePath, coverageRelation, coverageComplete      int
 }
@@ -224,6 +225,7 @@ var columns = sync.OnceValue(func() positions {
 		gapRelation:      at("diagnostics", "relation"),
 		gapPath:          at("diagnostics", "path"),
 		gapEntity:        at("diagnostics", "entity_id"),
+		gapSites:         at("diagnostics", "sites"),
 		definitionID:     at("definitions", "id"),
 		definitionName:   at("definitions", "qualified_name"),
 		coveragePath:     at("coverage", "path"),
@@ -361,7 +363,7 @@ func Reason(s relation.Snapshot, name string, cols map[string]bool, scope Scope)
 // Unresolved counts the call sites that may belong to the answer and are absent
 // from calls because no unique callee was proven. Each such site has a
 // resolution diagnostic.
-// A compact projection records the sites without their identities.
+// A compact projection records only how many sites there are.
 func Unresolved(s relation.Snapshot, scope Scope) int64 {
 	at := columns()
 	g := index(s, scope)
@@ -372,7 +374,7 @@ func Unresolved(s relation.Snapshot, scope Scope) int64 {
 		}
 		for _, d := range rows {
 			if path != "" && d[at.gapStage] == "resolution" && d[at.gapEntity] == nil {
-				n++
+				n += d[at.gapSites].(int64)
 				continue
 			}
 			id, _ := d[at.gapEntity].(string)

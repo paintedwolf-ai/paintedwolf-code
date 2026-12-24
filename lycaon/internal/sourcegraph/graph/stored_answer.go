@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -20,32 +19,14 @@ type storedQuestion struct {
 	files []*storedFile
 	// sites is set when every open call is wanted, not only how many there are.
 	sites bool
-	// spellings are the names that the asked declaration can be called by, words
-	// are theirs and the one of a callee without a name, and mentions are the
-	// calls of each file that are written with one of them.
-	spellings map[string]bool
-	words     map[string]bool
-	mentions  map[int64][]int
+	// targets are the positions of the asked declaration in each file that has it.
+	targets map[int64][]int
 }
 
 func (q *storedQuestion) named() bool { return q.Callee != "" }
 
-// takes reports whether a call that says a spelling, or no name, belongs to the
-// answer or can belong to it when nothing proves what it runs.
-func (q *storedQuestion) takes(options []decl, found bool) bool {
-	return !q.named() || !found || options[0].qualified == q.Callee
-}
-
-// sitesOf reads the calls of a file that have to be bound.
-func (q *storedQuestion) sitesOf(facts *filefacts.Reader, file *storedFile) ([]filefacts.Site, error) {
-	if q.named() {
-		if len(q.mentions[file.id]) == 0 {
-			return nil, nil
-		}
-		return facts.SitesAt(file.id, q.mentions[file.id])
-	}
-	return facts.Sites(file.id)
-}
+// takes reports whether calls of a declaration belong to the answer.
+func (q *storedQuestion) takes(callee decl) bool { return !q.named() || callee.qualified == q.Callee }
 
 // question finds the files and calls that a question can touch.
 func (s *Stored) question(asked relation.Question, tables []string) (*storedQuestion, error) {
@@ -63,71 +44,38 @@ func (s *Stored) question(asked relation.Question, tables []string) (*storedQues
 	if !q.named() {
 		return q, nil
 	}
-	if err := s.spell(q); err != nil {
-		return nil, err
-	}
-	q.words = map[string]bool{"": true}
-	for name := range q.spellings {
-		q.words[filefacts.Word(name)] = true
-	}
-	var err error
-	q.mentions, err = s.facts.Mentions(q.words)
-	return q, err
-}
-
-// spell finds what the asked declaration can be called by. The name after the
-// last dot stands for one that nothing read declares.
-func (s *Stored) spell(q *storedQuestion) error {
-	q.spellings = map[string]bool{}
-	name := func(spelled string) error {
-		names, err := s.facts.Spellings(spelled)
-		for _, other := range names {
-			q.spellings[other] = true
-		}
-		return err
-	}
-	for own := q.Callee; ; {
+	q.targets = map[int64][]int{}
+	// A file calls the declaration by some last part of its whole name.
+	for own, dotted := q.Callee, true; dotted; _, own, dotted = strings.Cut(own, ".") {
 		placed, err := s.facts.Qualified(own)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		for _, dec := range s.decls(placed, nil) {
-			if dec.qualified == q.Callee && !q.spellings[dec.name] {
-				if err := name(dec.name); err != nil {
-					return err
-				}
+		for i, p := range placed {
+			if dec := s.decls(placed[i:i+1], nil); len(dec) > 0 && dec[0].qualified == q.Callee {
+				q.targets[p.File] = append(q.targets[p.File], p.Slot)
 			}
 		}
-		_, rest, dotted := strings.Cut(own, ".")
-		if !dotted {
-			return name(own)
-		}
-		own = rest
 	}
-}
-
-// calls is how many calls have to be bound for the question.
-func (q *storedQuestion) calls(file *storedFile) int {
-	if q.named() {
-		return len(q.mentions[file.id])
-	}
-	return file.calls
+	return q, s.err
 }
 
 // openCalls counts calls that nothing is proven for. One row stands for all of
-// a file with the same reason, repeated once for each call.
+// a file with the same reason.
 type openCalls map[relation.UnresolvedCallReason][]any
 
 func (o openCalls) add(a *analysis, file File, reason relation.UnresolvedCallReason, count int) {
-	for range count {
-		if row := o[reason]; row != nil {
-			a.rows["diagnostics"] = append(a.rows["diagnostics"], row)
-			continue
-		}
-		a.gap(file, "calls", string(reason), "resolution", nil, nil, nil)
-		found := a.rows["diagnostics"]
-		o[reason] = found[len(found)-1]
+	if count == 0 {
+		return
 	}
+	if row := o[reason]; row != nil {
+		row[diagnosticSites] = row[diagnosticSites].(int64) + int64(count)
+		return
+	}
+	a.gap(file, "calls", string(reason), "resolution", nil, nil, nil)
+	found := a.rows["diagnostics"]
+	o[reason] = found[len(found)-1]
+	o[reason][diagnosticSites] = int64(count)
 }
 
 // Answer gives visit the rows of one file after the other, so that nobody has
@@ -185,13 +133,17 @@ func (s *Stored) Answer(asked relation.Question, tables []string, visit func(map
 func (q *storedQuestion) total() int {
 	total := 0
 	for _, file := range q.files {
-		total += q.calls(file)
+		total += file.calls
 	}
 	return total
 }
 
-// admit refuses a question that needs more than limit calls.
+// admit refuses a question that needs more than limit calls. One about a single
+// declaration reads only the calls that run it.
 func (q *storedQuestion) admit(limit int) error {
+	if q.named() {
+		return nil
+	}
 	if total := q.total(); total > limit {
 		return &relation.TooLarge{Question: q.Question, Calls: total, Limit: limit, Within: q.within(limit)}
 	}
@@ -204,7 +156,7 @@ func (q *storedQuestion) admit(limit int) error {
 func (q *storedQuestion) within(limit int) string {
 	own := map[string]int{}
 	for _, file := range q.files {
-		calls := q.calls(file)
+		calls := file.calls
 		for i, r := range file.Path {
 			if r == '/' && i+1 > len(q.Prefix) {
 				own[file.Path[:i+1]] += calls
@@ -219,7 +171,7 @@ func (q *storedQuestion) within(limit int) string {
 		total := 0
 		for _, file := range q.files {
 			if relation.MatchesPrefix(file.Path, dir) {
-				total += q.calls(file)
+				total += file.calls
 			}
 		}
 		if total <= limit {

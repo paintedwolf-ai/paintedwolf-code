@@ -3,8 +3,6 @@
 // files decide is stored as the file writes it, and is bound when it is asked for.
 package filefacts
 
-import "strings"
-
 // File is everything a file says about its declarations, calls and imports.
 type File struct {
 	Path, Lang string
@@ -26,8 +24,9 @@ type File struct {
 	LostImports bool
 	Gaps        []Gap
 	// Decls starts with the module that the file is.
-	Decls []Decl
-	Sites []Site
+	Decls      []Decl
+	Sites      []Site
+	References []Reference
 	// Open counts, by reason, the sites that the file itself leaves open.
 	Open        map[string]int
 	Imports     []Import
@@ -81,61 +80,33 @@ type Module struct {
 }
 
 // Site is one call. Its own file decides it when Target or Reason is set, and
-// other files do when Reference is.
+// other files do when it has a reference.
 type Site struct {
 	Node
 	// Owner is the position in Decls of the declaration the call is in.
 	Owner int
-	// Word is what Word gives for the callee, on line WordLine. A computed callee has none.
-	Word     string
-	WordLine int
 	// Spelling is the callee as far as it can be written as a name.
 	Spelling string
 	// Returned is unset when the use of the result is not known.
 	Returned *bool
 	Use      string
-	// Target is a position in Decls, or negative.
-	Target    int
-	Reference *Reference
-	Reason    string
+	// Target is a position in Decls and Reference one in References. Either is
+	// negative when there is none.
+	Target, Reference int
+	Reason            string
 	// Options are the positions in Decls of the declarations it can mean.
 	Options []int
 }
 
-// Reference is a callee that other files decide.
+// Reference is a callee that other files decide, and how many calls of the file
+// are written that way.
 type Reference struct {
 	Kind                uint8
 	Runs, Name, Package string
 	Module              Module
 	Relative            bool
 	Arguments           Shape
-}
-
-// Group is every site of a file that is written with one word and refers to the
-// same thing elsewhere.
-type Group struct {
-	Word string
-	Reference
-	Count int
-}
-
-// wanted is the name that the declaration a call runs is found by.
-func (s Site) wanted(decls []Decl) string {
-	if s.Target >= 0 && s.Target < len(decls) {
-		return Word(decls[s.Target].Name)
-	}
-	if s.Reference != nil {
-		return s.Reference.Wanted(s.Word)
-	}
-	return s.Word
-}
-
-// Wanted is the word of what a call written with word refers to.
-func (r Reference) Wanted(word string) string {
-	if r.Name != "" {
-		return Word(r.Name)
-	}
-	return word
+	Calls               int
 }
 
 // Import is a name that a file takes from a module. Name is empty for the
@@ -168,14 +139,4 @@ type Package struct {
 type GoFunction struct {
 	Name, Package string
 	Decl          int
-}
-
-// Word is the part of a name that every way to write it has in common. It is
-// without what qualifies the name, and in lower case, because some languages
-// call a function in any case.
-func Word(name string) string {
-	if at := strings.LastIndexAny(name, `.:/\`); at+1 < len(name) {
-		name = name[at+1:]
-	}
-	return strings.ToLower(name)
 }

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"slices"
 )
 
 // Queryer is a database or a transaction.
@@ -49,10 +48,10 @@ const (
 	fileColumns = "id, path, lang, size, problem, nodes, sites, python, flags, header, lost, gaps, open"
 	declSelect  = `SELECT d.file, d.slot, d.idx, d.parent, d.start, d.stop, d.line, d.col, t.name, d.scope, n.name, q.name, k.name, d.flags, d.shape FROM fact_decls d
  JOIN fact_names t ON t.id=d.node JOIN fact_names n ON n.id=d.name JOIN fact_names q ON q.id=d.qualified JOIN fact_names k ON k.id=d.kind`
-	siteSelect = `SELECT s.file, s.ord, s.idx, s.parent, s.start, s.stop, s.line, s.col, t.name, s.owner, w.name, s.word_line, l.name, u.name, s.target, s.flags,
- r.name, s.options, x.name, m.name, s.own, n.name, p.name, s.arguments FROM fact_sites s
- JOIN fact_names t ON t.id=s.node JOIN fact_names w ON w.id=s.word JOIN fact_names l ON l.id=s.spelling JOIN fact_names u ON u.id=s.use
- JOIN fact_names r ON r.id=s.reason JOIN fact_names x ON x.id=s.runs JOIN fact_names m ON m.id=s.module JOIN fact_names n ON n.id=s.name JOIN fact_names p ON p.id=s.package`
+	siteSelect = `SELECT s.idx, s.parent, s.start, s.stop, s.line, s.col, t.name, s.owner, l.name, u.name, s.target, s.ref, s.flags, r.name, s.options FROM fact_sites s
+ JOIN fact_names t ON t.id=s.node JOIN fact_names l ON l.id=s.spelling JOIN fact_names u ON u.id=s.use JOIN fact_names r ON r.id=s.reason WHERE s.file=?`
+	refSelect = `SELECT r.calls, r.flags, x.name, m.name, r.own, n.name, p.name, r.arguments FROM fact_refs r JOIN fact_names x ON x.id=r.runs
+ JOIN fact_names m ON m.id=r.module JOIN fact_names n ON n.id=r.name JOIN fact_names p ON p.id=r.package WHERE r.file=? ORDER BY r.ord`
 	importSelect = `SELECT i.file, i.idx, i.parent, i.start, i.stop, i.line, i.col, t.name, m.name, i.anchor, i.own, n.name, a.name, i.flags, p.name FROM fact_imports i
  JOIN fact_names t ON t.id=i.node JOIN fact_names m ON m.id=i.module JOIN fact_names n ON n.id=i.name JOIN fact_names a ON a.id=i.alias JOIN fact_names p ON p.id=i.problem`
 )
@@ -75,24 +74,21 @@ func scanDecl(rows *sql.Rows) (file int64, slot int, d Decl, err error) {
 	return file, slot, d, err
 }
 
-func scanSite(rows *sql.Rows) (file int64, s Site, err error) {
-	var ref Reference
-	var ord, flags int
-	err = rows.Scan(&file, &ord, &s.Index, &s.Parent, &s.Start, &s.End, &s.Line, &s.Column, &s.Kind, &s.Owner, &s.Word, &s.WordLine, &s.Spelling, &s.Use, &s.Target, &flags,
-		&s.Reason, packed{&s.Options}, &ref.Runs, &ref.Module.Name, &ref.Module.Own, &ref.Name, &ref.Package, packed{&ref.Arguments})
+func scanSite(rows *sql.Rows) (s Site, err error) {
+	var flags int
+	err = rows.Scan(&s.Index, &s.Parent, &s.Start, &s.End, &s.Line, &s.Column, &s.Kind, &s.Owner, &s.Spelling, &s.Use, &s.Target, &s.Reference, &flags, &s.Reason, packed{&s.Options})
 	if flags&siteUnknownUse == 0 {
 		returned := flags&siteReturned != 0
 		s.Returned = &returned
 	}
-	if flags&siteRefers != 0 {
-		ref.setFlags(flags)
-		s.Reference = &ref
-	}
-	return file, s, err
+	return s, err
 }
 
-func (r *Reference) setFlags(flags int) {
-	r.Kind, r.Module.From, r.Relative = uint8(flags&(siteAnchor-1)), uint8(flags>>siteKindBits&7), flags&siteRelative != 0
+func scanReference(rows *sql.Rows) (r Reference, err error) {
+	var flags int
+	err = rows.Scan(&r.Calls, &flags, &r.Runs, &r.Module.Name, &r.Module.Own, &r.Name, &r.Package, packed{&r.Arguments})
+	r.Kind, r.Module.From, r.Relative = uint8(flags&(refAnchor-1)), uint8(flags>>refKindBits&7), flags&refRelative != 0
+	return r, err
 }
 
 func scanImport(rows *sql.Rows) (file int64, m Import, err error) {
@@ -119,10 +115,15 @@ func Load(ctx context.Context, q Queryer, path string) (*File, error) {
 			return err
 		}, declSelect+" WHERE d.file=? ORDER BY d.slot", id),
 		each(ctx, q, func(rows *sql.Rows) error {
-			_, s, err := scanSite(rows)
+			s, err := scanSite(rows)
 			f.Sites = append(f.Sites, s)
 			return err
-		}, siteSelect+" WHERE s.file=? ORDER BY s.ord", id),
+		}, siteSelect+" ORDER BY s.ord", id),
+		each(ctx, q, func(rows *sql.Rows) error {
+			r, err := scanReference(rows)
+			f.References = append(f.References, r)
+			return err
+		}, refSelect, id),
 		each(ctx, q, func(rows *sql.Rows) error {
 			_, m, err := scanImport(rows)
 			f.Imports = append(f.Imports, m)
@@ -303,39 +304,37 @@ func (r *Reader) Changed(visit func(file int64, m Module)) error {
 
 // Sites are the calls of one file.
 func (r *Reader) Sites(file int64) ([]Site, error) {
-	return r.sites(" WHERE s.file=? ORDER BY s.ord", file)
+	return r.sites(" ORDER BY s.ord", file)
 }
 
-// SitesAt are the calls at these positions of a file.
-func (r *Reader) SitesAt(file int64, at []int) ([]Site, error) {
-	list, err := json.Marshal(at)
-	if err != nil {
-		return nil, err
-	}
-	return r.sites(" WHERE s.file=? AND s.ord IN (SELECT value FROM json_each(?)) ORDER BY s.ord", file, string(list))
+// SitesOf are the calls of one file that run one of these declarations or have
+// one of these references.
+func (r *Reader) SitesOf(file int64, targets, references []int) ([]Site, error) {
+	return r.sites(" AND (s.target IN (SELECT value FROM json_each(?)) OR s.ref IN (SELECT value FROM json_each(?))) ORDER BY s.ord",
+		file, positions(targets), positions(references))
+}
+
+func positions(at []int) string {
+	list, _ := json.Marshal(append([]int{}, at...))
+	return string(list)
 }
 
 func (r *Reader) sites(which string, args ...any) (out []Site, err error) {
 	err = r.each(func(rows *sql.Rows) error {
-		_, s, err := scanSite(rows)
+		s, err := scanSite(rows)
 		out = append(out, s)
 		return err
 	}, siteSelect+which, args...)
 	return out, err
 }
 
-// Groups are what the calls of one file refer to in other files.
-func (r *Reader) Groups(file int64) (out []Group, err error) {
+// References are what the calls of one file refer to in other files.
+func (r *Reader) References(file int64) (out []Reference, err error) {
 	err = r.each(func(rows *sql.Rows) error {
-		var g Group
-		var flags int
-		err := rows.Scan(&g.Count, &g.Word, &flags, &g.Runs, &g.Module.Name, &g.Module.Own, &g.Name, &g.Package, packed{&g.Arguments})
-		g.setFlags(flags)
-		out = append(out, g)
+		ref, err := scanReference(rows)
+		out = append(out, ref)
 		return err
-	}, `SELECT g.count, w.name, g.flags, x.name, m.name, g.own, n.name, p.name, g.arguments FROM fact_groups g JOIN fact_names w ON w.id=g.word
- JOIN fact_names x ON x.id=g.runs JOIN fact_names m ON m.id=g.module JOIN fact_names n ON n.id=g.name JOIN fact_names p ON p.id=g.package
- WHERE g.file=? ORDER BY g.ord`, file)
+	}, refSelect, file)
 	return out, err
 }
 
@@ -347,52 +346,4 @@ func (r *Reader) Imports(file int64) (out []Import, err error) {
 		return err
 	}, importSelect+" WHERE i.file=? ORDER BY i.ord", file)
 	return out, err
-}
-
-// Spellings are the names that a declaration called name can be called by:
-// its own, and each one that a module gives it when it passes it on.
-func (r *Reader) Spellings(name string) ([]string, error) {
-	names, seen := []string{name}, map[string]bool{name: true}
-	for i := 0; i < len(names); i++ {
-		if err := r.each(func(rows *sql.Rows) error {
-			var alias string
-			err := rows.Scan(&alias)
-			if err == nil && !seen[alias] {
-				seen[alias] = true
-				names = append(names, alias)
-			}
-			return err
-		}, "SELECT a.name FROM fact_forwards r JOIN fact_names a ON a.id=r.alias WHERE r.name="+nameID, names[i]); err != nil {
-			return nil, err
-		}
-	}
-	return names, nil
-}
-
-// Mentions are the calls of each file, by position, that are written with one of
-// the words, or refer to something under one.
-func (r *Reader) Mentions(words map[string]bool) (map[int64][]int, error) {
-	files := map[int64][]int{}
-	for name := range words {
-		for _, column := range []string{"want", "word"} {
-			query := "SELECT file, ord FROM fact_sites WHERE " + column + "=" + nameID
-			if column == "word" {
-				query += " AND word<>want"
-			}
-			if err := r.each(func(rows *sql.Rows) error {
-				var file int64
-				var ord int
-				err := rows.Scan(&file, &ord)
-				files[file] = append(files[file], ord)
-				return err
-			}, query, name); err != nil {
-				return nil, err
-			}
-		}
-	}
-	for file, sites := range files {
-		slices.Sort(sites)
-		files[file] = slices.Compact(sites)
-	}
-	return files, nil
 }

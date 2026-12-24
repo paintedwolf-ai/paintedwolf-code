@@ -59,7 +59,7 @@ func (s *Source) compare(ctx context.Context, out rows) error {
 	complete = compareDeclarations(out, before, after, complete)
 	valuesComplete := seedChanges(out, base.live, s.live)
 	if !complete {
-		out.add("diagnostics", "uncertain_declarations", "comparison", "changes", nil, nil, nil, nil, nil, nil)
+		out.add("diagnostics", "uncertain_declarations", "comparison", "changes", nil, nil, nil, nil, nil, nil, int64(1))
 	}
 	out.add("comparison", id.SnapshotID, s.id.SnapshotID, s.id.Label, bit(complete))
 	for _, name := range historical {
@@ -83,7 +83,7 @@ func (s *Source) compare(ctx context.Context, out rows) error {
 func missingBase(r rows) error {
 	for _, name := range historical {
 		r.add("coverage", "", name, int64(0), int64(0), nil)
-		r.add("diagnostics", "history_unavailable", "comparison", name, nil, nil, nil, nil, nil, nil)
+		r.add("diagnostics", "history_unavailable", "comparison", name, nil, nil, nil, nil, nil, nil, int64(1))
 	}
 	return nil
 }

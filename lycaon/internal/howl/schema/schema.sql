@@ -26,7 +26,7 @@ CREATE VIEW dependencies AS SELECT source_id AS producer_id,target_id AS consume
 -- codegen:GraphEdgeKind.dependency:end
 );
 CREATE TABLE coverage(path TEXT NOT NULL, relation TEXT NOT NULL, complete INTEGER NOT NULL CHECK(complete IN (0,1)), examined INTEGER NOT NULL, omitted INTEGER, PRIMARY KEY(path,relation));
-CREATE TABLE diagnostics(reason TEXT NOT NULL, stage TEXT NOT NULL, relation TEXT NOT NULL, lang TEXT, path TEXT, line INTEGER, col INTEGER, entity_id TEXT, detail TEXT);
+CREATE TABLE diagnostics(reason TEXT NOT NULL, stage TEXT NOT NULL, relation TEXT NOT NULL, lang TEXT, path TEXT, line INTEGER, col INTEGER, entity_id TEXT, detail TEXT, sites INTEGER NOT NULL);
 CREATE INDEX calls_by_target ON calls(callee,caller_id);
 CREATE INDEX calls_by_id ON calls(callee_id,caller_id);
 CREATE INDEX calls_by_owner ON calls(caller_id,callee_id);

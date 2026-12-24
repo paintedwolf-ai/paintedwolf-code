@@ -9,6 +9,10 @@ import (
 var semantic = []string{"nodes", "definitions", "refs", "imports", packageRelation, "calls", "unresolved_calls", "call_candidates", "parameters", "arguments", "returns", "edges"}
 var historical = []string{"comparison", "changes", "base_calls", "definition_pairs", "changed_values"}
 
+// diagnosticSites is the column that says how many call sites a diagnostic
+// stands for.
+const diagnosticSites = 9
+
 type scope struct{ path, relation string }
 type tally struct {
 	count   int64
@@ -62,7 +66,7 @@ func (a *analysis) files(files []File, partial bool) {
 	}
 	if partial {
 		a.incomplete = true
-		a.rows.add("diagnostics", "inventory_partial", "inventory", "files", nil, nil, nil, nil, nil, nil)
+		a.rows.add("diagnostics", "inventory_partial", "inventory", "files", nil, nil, nil, nil, nil, nil, int64(1))
 		a.omit(File{}, "inventory_partial")
 	}
 }
@@ -91,7 +95,7 @@ func (a *analysis) gap(f File, rel, reason, stage string, line, col, id any) {
 	old := a.counts[k]
 	old.partial = true
 	a.counts[k] = old
-	a.rows.add("diagnostics", reason, stage, rel, nullable(f.Lang), nullable(f.Path), line, col, id, nil)
+	a.rows.add("diagnostics", reason, stage, rel, nullable(f.Lang), nullable(f.Path), line, col, id, nil, int64(1))
 }
 
 // partial reports whether any of the relations is incomplete for some path.

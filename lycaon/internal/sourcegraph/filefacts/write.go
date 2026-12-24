@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 )
 
 // maxNames bounds the names a Writer remembers between files.
@@ -99,9 +98,14 @@ func (w *Writer) Put(f *File) error {
 			d.Scope, w.name(d.Name), w.name(d.Qualified), w.name(d.Kind), flags, w.text(d.Shape, d.Shape.empty()))
 	}
 	for ord, s := range f.Sites {
-		w.site(id, ord, s, f.Decls)
+		w.exec("INSERT INTO fact_sites VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, ord, s.Index, s.Parent, s.Start, s.End, s.Line, s.Column, w.name(s.Kind),
+			s.Owner, w.name(s.Spelling), w.name(s.Use), s.Target, s.Reference, bit(s.Returned == nil, siteUnknownUse)|bit(s.Returned != nil && *s.Returned, siteReturned),
+			w.name(s.Reason), w.text(s.Options, len(s.Options) == 0))
 	}
-	w.groups(id, f.Sites)
+	for ord, r := range f.References {
+		w.exec("INSERT INTO fact_refs VALUES(?,?,?,?,?,?,?,?,?,?)", id, ord, r.Calls, int(r.Kind)|int(r.Module.From)*refAnchor|bit(r.Relative, refRelative),
+			w.name(r.Runs), w.name(r.Module.Name), r.Module.Own, w.name(r.Name), w.name(r.Package), w.text(r.Arguments, r.Arguments.empty()))
+	}
 	for ord, m := range f.Imports {
 		w.exec("INSERT INTO fact_imports VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, ord, m.Index, m.Parent, m.Start, m.End, m.Line, m.Column, w.name(m.Kind),
 			w.name(m.Module.Name), m.Module.From, m.Module.Own, w.name(m.Name), w.name(m.Alias), bit(m.Invalid, importInvalid)|bit(m.Local, importLocal), w.name(m.Problem))
@@ -119,44 +123,6 @@ func (w *Writer) Put(f *File) error {
 		w.exec("INSERT INTO fact_changed_modules VALUES(?,?,?,?,?)", id, ord, w.name(m.Name), m.From, m.Own)
 	}
 	return w.err
-}
-
-func (w *Writer) site(file int64, ord int, s Site, decls []Decl) {
-	ref := Reference{}
-	if s.Reference != nil {
-		ref = *s.Reference
-	}
-	flags := ref.flags() | bit(s.Reference != nil, siteRefers) |
-		bit(s.Returned == nil, siteUnknownUse) | bit(s.Returned != nil && *s.Returned, siteReturned)
-	w.exec("INSERT INTO fact_sites VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", file, ord, s.Index, s.Parent, s.Start, s.End, s.Line, s.Column, w.name(s.Kind),
-		s.Owner, w.name(s.Word), s.WordLine, w.name(s.wanted(decls)), w.name(s.Spelling), w.name(s.Use), s.Target, flags, w.name(s.Reason),
-		w.text(s.Options, len(s.Options) == 0), w.name(ref.Runs), w.name(ref.Module.Name), ref.Module.Own, w.name(ref.Name), w.name(ref.Package),
-		w.text(ref.Arguments, ref.Arguments.empty()))
-}
-
-func (r Reference) flags() int {
-	return int(r.Kind) | int(r.Module.From)*siteAnchor | bit(r.Relative, siteRelative)
-}
-
-func (w *Writer) groups(file int64, sites []Site) {
-	var groups []Group
-	at := map[string]int{}
-	for _, s := range sites {
-		if s.Reference == nil {
-			continue
-		}
-		key := fmt.Sprintf("%q %#v", s.Word, *s.Reference)
-		if i, ok := at[key]; ok {
-			groups[i].Count++
-			continue
-		}
-		at[key] = len(groups)
-		groups = append(groups, Group{Word: s.Word, Reference: *s.Reference, Count: 1})
-	}
-	for ord, g := range groups {
-		w.exec("INSERT INTO fact_groups VALUES(?,?,?,?,?,?,?,?,?,?,?)", file, ord, g.Count, w.name(g.Word), g.flags(), w.name(g.Runs),
-			w.name(g.Module.Name), g.Module.Own, w.name(g.Name), w.name(g.Package), w.text(g.Arguments, g.Arguments.empty()))
-	}
 }
 
 // clear drops the rows of a path's file and returns its number, which is new

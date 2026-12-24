@@ -122,20 +122,12 @@ func (s *Source) tooLarge() error {
 	return &relation.TooLarge{Question: s.answer.asked, Within: s.answer.within}
 }
 
-// rowBytes is what the rows of an answer hold. Rows that stand for the same
-// gap share their values.
+// rowBytes is what the rows of an answer hold.
 func rowBytes(part map[string][][]any) int64 {
 	n := int64(0)
-	for table, found := range part {
+	for _, found := range part {
 		n += int64(len(found)) * 24
-		charged := map[*any]bool{}
-		for i, row := range found {
-			if len(row) == 0 || i > 0 && &row[0] == &found[i-1][0] || charged[&row[0]] {
-				continue
-			}
-			if table == "diagnostics" {
-				charged[&row[0]] = true
-			}
+		for _, row := range found {
 			n += int64(len(row)) * 16
 			for _, v := range row {
 				if text, ok := v.(string); ok {

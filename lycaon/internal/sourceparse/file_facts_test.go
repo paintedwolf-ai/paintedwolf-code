@@ -92,8 +92,19 @@ func assertStoredRows(t *testing.T, files workspace) {
 		slices.Sort(out)
 		return out
 	}
+	gaps := schemaCols(t, "diagnostics")
+	// One row of the stored facts stands for several calls.
+	single := func(rows [][]any) (out [][]any) {
+		for _, row := range rows {
+			one := slices.Clone(row)
+			one[gaps["sites"]] = int64(1)
+			out = append(out, slices.Repeat([][]any{one}, int(row[gaps["sites"]].(int64)))...)
+		}
+		return out
+	}
 	stored, want := openStored(t, files), loadTables(t, files, storedTables...).Tables
 	got := answer(t, stored, relation.Question{}, storedTables...)
+	got["diagnostics"] = single(got["diagnostics"])
 	for _, table := range []string{"definitions", "imports", "calls", "unresolved_calls", "call_candidates", "diagnostics", "coverage"} {
 		if a, b := lines(want[table]), lines(got[table]); !slices.Equal(a, b) {
 			t.Errorf("%s from stored facts:\n%s\nwant\n%s", table, strings.Join(b, "\n"), strings.Join(a, "\n"))
@@ -103,7 +114,6 @@ func assertStoredRows(t *testing.T, files workspace) {
 	// one about a file. It leaves the same open: any call that nothing is proven
 	// for can run the asked declaration.
 	calls, defs := schemaCols(t, "calls"), schemaCols(t, "definitions")
-	gaps := schemaCols(t, "diagnostics")
 	missing := func(rows [][]any) []string {
 		out := []string{}
 		for _, row := range rows {
@@ -129,7 +139,7 @@ func assertStoredRows(t *testing.T, files workspace) {
 		if a, b := lines(rows), lines(found["calls"]); !slices.Equal(a, b) {
 			t.Errorf("calls to %s:\n%s\nwant\n%s", name, strings.Join(b, "\n"), strings.Join(a, "\n"))
 		}
-		if left := missing(found["diagnostics"]); !slices.Equal(left, open) {
+		if left := missing(single(found["diagnostics"])); !slices.Equal(left, open) {
 			t.Errorf("calls to %s leave open:\n%s\nwant\n%s", name, strings.Join(left, "\n"), strings.Join(open, "\n"))
 		}
 	}

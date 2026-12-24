@@ -3,6 +3,7 @@ package graph
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
@@ -10,7 +11,7 @@ import (
 )
 
 // FactsVersion changes when the facts of an unchanged file change.
-const FactsVersion = "2"
+const FactsVersion = "3"
 
 // FileFacts is what one file says by itself, in the form that is stored.
 func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.File, error) {
@@ -21,7 +22,7 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 	var open []filefacts.Site
 	m, d, err := summarizeWith(ctx, u, func(d *document, i int, ref callReference) {
 		site := d.siteFacts(i, ref.target)
-		site.Target, site.Reason = -1, string(ref.basis)
+		site.Reason = string(ref.basis)
 		// One more than can be compared shows that there are too many.
 		for _, dec := range ref.options[:min(len(ref.options), MaxCandidates+1)] {
 			site.Options = append(site.Options, dec.index)
@@ -51,14 +52,23 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 			Shape: shapeFacts(dec.params),
 		})
 	}
+	references := map[string]int{}
 	for _, call := range m.sites.calls {
 		site := d.siteFacts(call.index, d.readReference(call.index).target)
 		site.Target = call.target
 		if ref := call.deferred; ref.kind != deferNone {
-			site.Reference = &filefacts.Reference{Kind: uint8(ref.kind), Runs: ref.runs, Name: ref.name, Package: ref.pkg, Module: ref.module.facts(), Relative: ref.relative}
+			stored := filefacts.Reference{Kind: uint8(ref.kind), Runs: ref.runs, Name: ref.name, Package: ref.pkg, Module: ref.module.facts(), Relative: ref.relative}
 			if has(narrowedByArguments, f.Lang) {
-				site.Reference.Arguments = shapeFacts(paramShape{count: ref.args.count, labels: ref.args.labels, literal: ref.args.literal, exact: ref.args.exact})
+				stored.Arguments = shapeFacts(paramShape{count: ref.args.count, labels: ref.args.labels, literal: ref.args.literal, exact: ref.args.exact})
 			}
+			key := fmt.Sprintf("%#v", stored)
+			at, known := references[key]
+			if !known {
+				at = len(out.References)
+				references[key], out.References = at, append(out.References, stored)
+			}
+			out.References[at].Calls++
+			site.Reference = at
 		}
 		out.Sites = append(out.Sites, site)
 	}
@@ -72,7 +82,7 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 		}
 	}
 	for _, site := range out.Sites {
-		if site.Target < 0 && site.Reference == nil {
+		if site.Target < 0 && site.Reference < 0 {
 			if out.Open == nil {
 				out.Open = map[string]int{}
 			}
@@ -130,11 +140,7 @@ func (m moduleRef) facts() filefacts.Module {
 // siteFacts is what is known of a call before it is bound.
 func (d *document) siteFacts(i int, target string) filefacts.Site {
 	u := d.unit
-	site := filefacts.Site{Node: nodeFacts(i, u.nodes[i]), Spelling: target, WordLine: u.nodes[i].Line}
-	if word := u.calledNode(i); word != i {
-		site.WordLine = u.nodes[word].Line
-		site.Word = filefacts.Word(u.name(word))
-	}
+	site := filefacts.Site{Node: nodeFacts(i, u.nodes[i]), Spelling: target, Target: -1, Reference: -1}
 	returned, use := d.result(i)
 	site.Use = use
 	if value, ok := returned.(int64); ok {
