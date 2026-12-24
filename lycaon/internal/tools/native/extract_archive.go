@@ -78,17 +78,21 @@ func (t *ExtractArchiveTool) Extract(ctx context.Context, in ExtractInput, tctx 
 	if err != nil {
 		return ExtractResult{}, err
 	}
-	dest, relDest, err := t.prepareDest(ctx, tctx, in.Dest, prof)
+	budget, err := newExtractBudget(size)
 	if err != nil {
 		return ExtractResult{}, err
 	}
-	budget, err := newExtractBudget(size)
+	recordOrigins, err := evidence.BeginFileDerivation(ctx, evidence.FileDerivation{Sources: []string{archive.Abs}, Rewrites: true})
+	if err != nil {
+		return ExtractResult{}, err
+	}
+	defer func() { recordOrigins(budget.made...) }()
+	dest, relDest, err := t.prepareDest(ctx, tctx, in.Dest, prof, budget)
 	if err != nil {
 		return ExtractResult{}, err
 	}
 	sink := extractSink{ctx: ctx, tctx: tctx, dest: resolvedMutationTarget(dest), strip: in.StripComponents, overwrite: in.Overwrite, selected: in.Select, flatten: in.Flatten}
 	err = spec.extract(sink, archive.EffectLocation(), budget, protectedEntryGuard)
-	evidence.ReportContentFlow(ctx, evidence.ContentFlow{Sources: []string{archive.Abs}, Files: budget.files, Rewritten: true})
 	if err != nil {
 		afterSuccessfulMutationResolved(ctx, tctx, dest)
 		return ExtractResult{}, extractionFailure(err, relArchive, relDest, budget)
@@ -200,7 +204,7 @@ func (t *ExtractArchiveTool) loadArchive(ctx context.Context, tctx tools.ToolCon
 	return resolved, relSlash, info.Size(), nil
 }
 
-func (t *ExtractArchiveTool) prepareDest(ctx context.Context, tctx tools.ToolContext, relPath, profileID string) (projectpaths.Resolved, string, error) {
+func (t *ExtractArchiveTool) prepareDest(ctx context.Context, tctx tools.ToolContext, relPath, profileID string, budget *extractBudget) (projectpaths.Resolved, string, error) {
 	if sandbox.HasParentTraversal(relPath) {
 		return projectpaths.Resolved{}, "", toolkit.PathEscapeReject(relPath)
 	}
@@ -213,7 +217,7 @@ func (t *ExtractArchiveTool) prepareDest(ctx context.Context, tctx tools.ToolCon
 	info, err := os.Lstat(fullPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			if _, err := mkdirAgentPath(ctx, tctx, resolvedMutationTarget(resolved), 0o755); err != nil {
+			if err := budget.makeFolder(ctx, tctx, resolvedMutationTarget(resolved)); err != nil {
 				return projectpaths.Resolved{}, "", fmt.Errorf("extract dest %s: %w", relPath, err)
 			}
 			return resolved, relSlash, nil

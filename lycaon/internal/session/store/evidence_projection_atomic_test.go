@@ -54,7 +54,7 @@ func TestProgramProvenanceFailureRollsBackAllRecords(t *testing.T) {
 	testutil.FailErr(t, "install custody failure", err)
 	commit := func() error {
 		_, err := st.Evidence.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}, evidence.ProgramHTTPProvenance{
-			UntrustedContent: true, ObservedURLs: []string{"https://example.invalid/"}, ClearedPaths: []string{"replaced.go"},
+			UntrustedContent: true, ObservedURLs: []string{"https://example.invalid/"}, Origins: []evidence.FileOrigin{{Path: "replaced.go"}},
 		})
 		return err
 	}
@@ -90,7 +90,7 @@ func TestProgramProvenanceRollsBackBothSessionLedgers(t *testing.T) {
 	testutil.FailErr(t, "install chat write failure", err)
 	target := evidence.ProgramProvenanceTarget{SessionID: child.ID, ChatSessionID: chat.ID, ProjectDir: child.WorkspacePath}
 	const url = "https://example.invalid/file"
-	prov := evidence.ProgramHTTPProvenance{ProgramID: "program:atomic", UntrustedContent: true, ObservedURLs: []string{url}, CustodyPaths: []string{"file.txt"}}
+	prov := evidence.ProgramHTTPProvenance{ProgramID: "program:atomic", UntrustedContent: true, ObservedURLs: []string{url}, Origins: []evidence.FileOrigin{{Path: "file.txt", URLs: []string{url}}}}
 	if _, err := st.Evidence.CommitProgramHTTPProvenance(ctx, target, prov); err == nil {
 		t.Fatal("chat failure did not abort publication")
 	}

@@ -2,6 +2,7 @@ package gitcmd
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // A Git transfer reports its network remotes without credentials, and only
@@ -40,35 +40,52 @@ func TestNetworkReadsReportTheirRemotes(t *testing.T) {
 	}
 }
 
-// A Git command reports its repository's object store as what it reads, and
-// a mutation that fills the work tree from the store reports those files as
-// derived from it; other mutations report none.
+type followedObjects struct {
+	begun []evidence.FileDerivation
+	made  []evidence.DerivedFile
+	err   error
+}
+
+func (f *followedObjects) BeginDerivation(d evidence.FileDerivation) (func(...evidence.DerivedFile), error) {
+	f.begun = append(f.begun, d)
+	return func(made ...evidence.DerivedFile) { f.made = append(f.made, made...) }, f.err
+}
+
+func (*followedObjects) BeginTransfer(evidence.FileTransfer) (func(...evidence.FileTransfer), error) {
+	return nil, errors.New("not a transfer")
+}
+
+// A Git command reports its repository's object store as what it reads. One
+// that fills the work tree from the store asks for the store's origin first and
+// reports those files as derived from it; other commands report none.
 func TestGitCommandsReportTheirObjectStore(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve temp root", err)
 	for _, dir := range []string{".git/objects", ".git/refs", "sub"} {
-		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
-			testutil.FailErr(t, "create object-store dirs", err)
-		}
+		testutil.FailErr(t, "create object-store dirs", os.MkdirAll(filepath.Join(root, dir), 0o755))
 	}
-	if err := os.WriteFile(filepath.Join(root, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
-		testutil.FailErr(t, "write HEAD", err)
-	}
-	var flows []evidence.ContentFlow
-	ctx := evidence.WithContentFlowObserver(context.Background(), func(f evidence.ContentFlow) { flows = append(flows, f) })
-	ctx = reportRepositoryRead(ctx, filepath.Join(root, "sub"))
+	testutil.FailErr(t, "write HEAD", os.WriteFile(filepath.Join(root, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644))
 	store := filepath.Join(root, ".git")
-	if len(flows) != 1 || flows[0].Source != store || len(flows[0].Files) != 0 {
-		t.Fatalf("read flows = %+v, want the object store", flows)
+	var reads []string
+	follower := &followedObjects{}
+	base := evidence.WithContentReadObserver(t.Context(), func(path string) { reads = append(reads, path) })
+	base = evidence.WithFileOriginFollower(base, follower)
+
+	ctx, err := followObjects(base, "git add", filepath.Join(root, "sub"))
+	testutil.FailErr(t, "follow git add", err)
+	reportPlacedFiles(ctx, []string{"src/b.go"})
+	if !slices.Equal(reads, []string{store}) || len(follower.begun) != 0 || len(follower.made) != 0 {
+		t.Fatalf("git add read %v, derived %+v from %+v", reads, follower.made, follower.begun)
 	}
-	merge := Prepared{command: &command{spec: toolcontract.CommandSpecification{Name: "git merge"}}}
-	reportObjectFlow(ctx, merge, []string{"src/a.go"})
-	if len(flows) != 2 || !slices.Equal(flows[1].Files, []string{filepath.Join(root, "src", "a.go")}) {
-		t.Fatalf("merge flows = %+v", flows)
+	ctx, err = followObjects(base, "git merge", filepath.Join(root, "sub"))
+	testutil.FailErr(t, "follow git merge", err)
+	reportPlacedFiles(ctx, []string{"src/a.go"})
+	if len(follower.begun) != 1 || !slices.Equal(follower.begun[0].Sources, []string{store}) || follower.begun[0].Rewrites ||
+		!slices.Equal(follower.made, []evidence.DerivedFile{{Path: filepath.Join(root, "src", "a.go")}}) {
+		t.Fatalf("git merge derived %+v from %+v", follower.made, follower.begun)
 	}
-	add := Prepared{command: &command{spec: toolcontract.CommandSpecification{Name: "git add"}}}
-	reportObjectFlow(ctx, add, []string{"src/b.go"})
-	if len(flows) != 2 {
-		t.Fatalf("git add reported derived files: %+v", flows)
+	follower.err = errors.New("origins cannot be read")
+	if _, err := followObjects(base, "git merge", root); !errors.Is(err, follower.err) {
+		t.Fatalf("git merge goes on without the store's origin: %v", err)
 	}
 }

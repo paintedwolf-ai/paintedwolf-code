@@ -282,12 +282,10 @@ func TestFinishOpTrackerRouting(t *testing.T) {
 	if !slices.Equal(run.provenance.externalURLs, wantURLs) {
 		t.Fatalf("externalURLs = %v, want %v", run.provenance.externalURLs, wantURLs)
 	}
-	if got := run.provenance.custodyFiles["dl.txt"]; !slices.Equal(got, []string{"https://ext.example/dl.txt"}) {
-		t.Fatalf("custodyFiles[dl.txt] = %v, want the exchange URLs", got)
+	if got := run.provenance.origins.entries["dl.txt"].urls; !slices.Equal(got, []string{"https://ext.example/dl.txt"}) {
+		t.Fatalf("origin of dl.txt = %v, want the exchange URLs", got)
 	}
-	if run.provenance.clearedFiles["local.txt"] != true {
-		t.Fatalf("clearedFiles = %v, want local.txt cleared by non-external exchange", run.provenance.clearedFiles)
-	}
+	requireNoOutsideOrigin(t, run, "local.txt")
 }
 
 func TestFinishOpTrackerRedirectFallback(t *testing.T) {
@@ -296,22 +294,20 @@ func TestFinishOpTrackerRedirectFallback(t *testing.T) {
 	redirect := outputStreamClass{redirectPath: "out.txt", redirectOperator: ">"}
 
 	run.finishOpTracker(context.Background(), tracker, redirect, true, outputStreamClass{}, false)
-	if run.provenance.clearedFiles["out.txt"] != true {
-		t.Fatalf("clearedFiles = %v, want out.txt cleared by > redirect", run.provenance.clearedFiles)
-	}
+	requireNoOutsideOrigin(t, run, "out.txt")
 
 	run2 := &programRun{}
 	run2.markPipedExternalOutput([]string{"https://piped.example/x.txt"})
 	tracker2 := run2.beginOpTracker()
 	run2.finishOpTracker(context.Background(), tracker2, redirect, true, outputStreamClass{}, false)
-	if got := run2.provenance.custodyFiles["out.txt"]; !slices.Equal(got, []string{"https://piped.example/x.txt"}) {
-		t.Fatalf("custodyFiles[out.txt] = %v, want piped URLs attached", got)
+	if got := run2.provenance.origins.entries["out.txt"].urls; !slices.Equal(got, []string{"https://piped.example/x.txt"}) {
+		t.Fatalf("origin of out.txt = %v, want piped URLs attached", got)
 	}
 
 	run3 := &programRun{}
 	tracker3 := run3.beginOpTracker()
 	run3.finishOpTracker(context.Background(), tracker3, redirect, false, outputStreamClass{}, false)
-	if _, ok := run3.provenance.clearedFiles["out.txt"]; ok {
+	if _, ok := run3.provenance.origins.entries["out.txt"]; ok {
 		t.Fatal("silent redirect must not clear custody")
 	}
 }
@@ -319,7 +315,7 @@ func TestFinishOpTrackerRedirectFallback(t *testing.T) {
 func TestRouteExternalStreamClasses(t *testing.T) {
 	run := &programRun{}
 	run.routeExternalStream(outputStreamClass{}, []string{"https://x.example"})
-	if run.provenance.directExternalOutput || run.provenance.pipedExternalOutput || len(run.provenance.custodyFiles) != 0 {
+	if run.provenance.directExternalOutput || run.provenance.pipedExternalOutput || len(run.provenance.origins.entries) != 0 {
 		t.Fatal("unclassified stream with URLs must not route anywhere")
 	}
 
@@ -329,7 +325,7 @@ func TestRouteExternalStreamClasses(t *testing.T) {
 	}
 
 	run.routeExternalStream(outputStreamClass{redirectPath: "out.bin"}, []string{"https://x.example/bin"})
-	if got := run.provenance.custodyFiles["out.bin"]; !slices.Equal(got, []string{"https://x.example/bin"}) {
+	if got := run.provenance.origins.entries["out.bin"].urls; !slices.Equal(got, []string{"https://x.example/bin"}) {
 		t.Fatalf("redirect routing custody = %v", got)
 	}
 
@@ -339,33 +335,25 @@ func TestRouteExternalStreamClasses(t *testing.T) {
 	}
 }
 
-func TestCustodyFileStateAndLookup(t *testing.T) {
+func TestFileOriginStateAndLookup(t *testing.T) {
 	run := &programRun{}
-	run.addCustodyFile("", []string{"https://x.example"})
-	run.addCustodyFile("f.txt", nil)
-	if len(run.provenance.custodyFiles) != 0 {
-		t.Fatalf("empty-path/URL adds must be no-ops, got %v", run.provenance.custodyFiles)
+	origins := &run.provenance.origins
+	origins.add("", []string{"https://x.example"}, false)
+	origins.add("f.txt", nil, false)
+	if len(origins.entries) != 0 {
+		t.Fatalf("empty-path/URL adds must be no-ops, got %v", origins.entries)
 	}
 
-	run.addCustodyFile("f.txt", []string{"https://x.example/1"})
-	run.addCustodyFile("f.txt", []string{"https://x.example/1", " https://x.example/2 "})
-	if got := run.provenance.custodyFiles["f.txt"]; !slices.Equal(got, []string{"https://x.example/1", "https://x.example/2"}) {
-		t.Fatalf("custodyFiles[f.txt] = %v, want deduped trimmed URLs", got)
+	origins.add("f.txt", []string{"https://x.example/1"}, false)
+	origins.add("f.txt", []string{"https://x.example/1", " https://x.example/2 "}, false)
+	if got := origins.entries["f.txt"].urls; !slices.Equal(got, []string{"https://x.example/1", "https://x.example/2"}) {
+		t.Fatalf("origin of f.txt = %v, want deduped trimmed URLs", got)
 	}
 
-	run.clearCustodyFile("")
-	run.clearCustodyFile("f.txt")
-	if _, ok := run.provenance.custodyFiles["f.txt"]; ok {
-		t.Fatal("cleared file must leave custodyFiles")
-	}
-	if run.provenance.clearedFiles["f.txt"] != true {
-		t.Fatal("cleared file must be recorded in clearedFiles")
-	}
-	run.addCustodyFile("f.txt", []string{"https://x.example/3"})
-	if run.provenance.clearedFiles["f.txt"] {
-		t.Fatal("re-adding custody must clear the cleared flag")
-	}
-
+	origins.replace("", nil, false)
+	origins.replace("f.txt", nil, false)
+	requireNoOutsideOrigin(t, run, "f.txt")
+	origins.add("f.txt", []string{"https://x.example/3"}, false)
 	if got := mustLookupCustody(t, run, []string{"f.txt", ""}); !slices.Equal(got, []string{"https://x.example/3"}) {
 		t.Fatalf("in-process lookup = %v, want [https://x.example/3]", got)
 	}
@@ -383,9 +371,20 @@ func TestCustodyFileStateAndLookup(t *testing.T) {
 	}
 
 	cleared := &programRun{custody: store}
-	cleared.clearCustodyFile("alpha.txt")
+	cleared.provenance.origins.replace("alpha.txt", nil, false)
 	if got := mustLookupCustody(t, cleared, []string{"alpha.txt"}); len(got) != 0 {
 		t.Fatalf("cleared path lookup = %v, want empty (cleared paths skip the store)", got)
+	}
+	cleared.provenance.origins.add("alpha.txt", []string{"https://ext.example/new.txt"}, false)
+	if got := mustLookupCustody(t, cleared, []string{"alpha.txt"}); !slices.Equal(got, []string{"https://ext.example/new.txt"}) {
+		t.Fatalf("new content after local content: origin %v", got)
+	}
+}
+
+func requireNoOutsideOrigin(t *testing.T, run *programRun, path string) {
+	t.Helper()
+	if entry, stated := run.provenance.origins.entries[path]; !stated || len(entry.urls) != 0 {
+		t.Fatalf("%s: stated=%t origin %v, want none", path, stated, entry.urls)
 	}
 }
 

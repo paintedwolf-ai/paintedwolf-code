@@ -100,11 +100,18 @@ func (inv *invocation) publishCreated(operand string, data []byte, sources []str
 		inv.fail(operand, "already exists")
 		return false, nil
 	}
-	if _, err := inv.owners.publish(inv.ctx, inv.tc, target, data); err != nil {
+	recordOrigins, err := evidence.BeginFileDerivation(inv.ctx, evidence.FileDerivation{Sources: sources, Rewrites: true})
+	if err != nil {
+		return false, err
+	}
+	result, err := inv.owners.publish(inv.ctx, inv.tc, target, data)
+	if result.Accepted {
+		recordOrigins(evidence.DerivedFile{Path: bound.Resolved.Abs})
+	}
+	if err != nil {
 		return false, err
 	}
 	inv.effects++
-	evidence.ReportContentFlow(inv.ctx, evidence.ContentFlow{Sources: sources, Files: []string{bound.Resolved.Abs}, Rewritten: true})
 	return true, nil
 }
 

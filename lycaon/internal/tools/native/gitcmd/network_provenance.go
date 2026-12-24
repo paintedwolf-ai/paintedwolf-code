@@ -70,8 +70,6 @@ func mergedPaths(repoRoot string, paths []string) []string {
 	return out
 }
 
-type flowRepositoryKey struct{}
-
 // objectWriters place committed content from the object store in the work
 // tree.
 var objectWriters = map[string]bool{
@@ -79,24 +77,37 @@ var objectWriters = map[string]bool{
 	"git switch": true, "git restore": true, "git reset": true, "git stash": true,
 }
 
-// reportRepositoryRead tells the program's provenance that the command reads
-// the repository's object store, which a network transfer may have filled,
-// and keeps the repository for the files a mutation then places.
-func reportRepositoryRead(ctx context.Context, dir string) context.Context {
+type placedFilesKey struct{}
+
+// followObjects tells the program's provenance that the command reads the
+// repository's object store, which a network transfer may have filled. A
+// command that places files from the store then reports them with
+// reportPlacedFiles.
+func followObjects(ctx context.Context, command, dir string) (context.Context, error) {
 	repo, ok := gitrepo.Discover(dir)
 	if !ok || repo.CommonDir == "" {
-		return ctx
+		return ctx, nil
 	}
-	evidence.ReportContentFlow(ctx, evidence.ContentFlow{Sources: []string{repo.CommonDir}})
-	return context.WithValue(ctx, flowRepositoryKey{}, repo)
+	evidence.ReportContentRead(ctx, repo.CommonDir)
+	if !objectWriters[command] {
+		return ctx, nil
+	}
+	recordOrigins, err := evidence.BeginFileDerivation(ctx, evidence.FileDerivation{Sources: []string{repo.CommonDir}})
+	if err != nil {
+		return nil, err
+	}
+	return context.WithValue(ctx, placedFilesKey{}, func(paths []string) {
+		var made []evidence.DerivedFile
+		for _, file := range mergedPaths(repo.Root, paths) {
+			made = append(made, evidence.DerivedFile{Path: file})
+		}
+		recordOrigins(made...)
+	}), nil
 }
 
-// reportObjectFlow records the work-tree files a mutation filled from the
-// object store as content derived from it.
-func reportObjectFlow(ctx context.Context, p Prepared, paths []string) {
-	repo, ok := ctx.Value(flowRepositoryKey{}).(gitrepo.Repo)
-	if !ok || !objectWriters[p.command.spec.Name] || len(paths) == 0 {
-		return
+// reportPlacedFiles records the work-tree files a mutation filled.
+func reportPlacedFiles(ctx context.Context, paths []string) {
+	if report, ok := ctx.Value(placedFilesKey{}).(func([]string)); ok {
+		report(paths)
 	}
-	evidence.ReportContentFlow(ctx, evidence.ContentFlow{Sources: []string{repo.CommonDir}, Files: mergedPaths(repo.Root, paths)})
 }

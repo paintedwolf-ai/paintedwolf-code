@@ -22,7 +22,7 @@ func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out
 	if err != nil {
 		return settleGitError(err, stderr, toolcontract.EffectNone)
 	}
-	reportObjectFlow(ctx, p, res.Paths)
+	reportPlacedFiles(ctx, res.Paths)
 	diag := strings.TrimSpace(res.Diagnostics)
 	diagnostics := io.Writer(out)
 	if p.command.spec.Name == "git add" {

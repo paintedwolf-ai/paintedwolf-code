@@ -199,11 +199,8 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 	tracker := d.run.beginOpTracker()
 	ctx = withOpTracker(ctx, tracker)
 	ctx = evidence.WithExchangeProvenanceObserver(ctx, tracker.addExchange)
-	stored := sync.OnceValues(func() (evidence.CustodyLookup, error) { return d.run.storedCustody(ctx) })
-	ctx = evidence.WithContentFlowObserver(ctx, func(flow evidence.ContentFlow) { d.run.observeContentFlow(tracker, flow, stored) })
-	ctx = evidence.WithFileTransferObserver(ctx, func(transfer evidence.FileTransfer) (func(done ...evidence.FileTransfer), error) {
-		return d.run.beginFileTransfer(transfer, stored)
-	})
+	ctx = evidence.WithContentReadObserver(ctx, func(path string) { tracker.addReadPath(d.run.normalizeProvenancePath("", path)) })
+	ctx = evidence.WithFileOriginFollower(ctx, d.run.followOrigins(ctx, tracker))
 	if request.StreamPreparation != nil {
 		var err error
 		streams, err = request.StreamPreparation.PrepareStreams(ctx)

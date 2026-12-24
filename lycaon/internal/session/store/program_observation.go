@@ -46,25 +46,10 @@ func (ev *sqlEvidence) CommitProgramObservation(ctx context.Context, sessionID, 
 	return rec.Handle, nil
 }
 
-// Preserve custody order across the records from one program.
-func programProvenanceRecords(roots evidence.CitationRoots, prov evidence.ProgramHTTPProvenance) []evidence.Record {
-	var recs []evidence.Record
-	for _, rec := range [programCustodyRecordSlots]evidence.Record{
-		evidence.BuildProgramHTTPRecord(roots, prov),
-		evidence.BuildProgramTreeRecord(roots, prov),
-		evidence.BuildProgramCustodyReplacementRecord(roots, prov),
-	} {
-		if rec.Kind != "" {
-			recs = append(recs, rec)
-		}
-	}
-	return recs
-}
-
 // CommitProgramHTTPProvenance persists what a command program received from
-// the network, the directories it filled, and the custody it replaced.
+// the network and the origins it gave files and folders.
 func (ev *sqlEvidence) CommitProgramHTTPProvenance(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) (string, error) {
-	if len(programProvenanceRecords(evidence.CitationRoots{ProjectDir: target.ProjectDir}, prov)) == 0 {
+	if len(evidence.BuildProgramProvenanceRecords(evidence.CitationRoots{ProjectDir: target.ProjectDir}, prov)) == 0 {
 		return "", nil
 	}
 	intent := programPublicationIntent{Target: target, Provenance: prov}
@@ -124,7 +109,7 @@ func (ev *sqlEvidence) writeProgramProvenanceTargets(ctx context.Context, q *db.
 	if chatProjectID != projectID {
 		return writes, fmt.Errorf("program provenance spans different projects")
 	}
-	prov.UntrustedContent = false
+	prov.UntrustedContent, prov.ObservedURLs = false, nil
 	writes.shared, err = ev.writeProgramProvenance(ctx, q, target.ChatSessionID, chatProjectID, target.ProjectDir, prov, reservation.shared)
 	return writes, err
 }
@@ -149,12 +134,12 @@ func (s *sqlCore) lockProvenanceTarget(sessionID, chatID string, shared bool) fu
 	}
 }
 
-func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries, sessionID, projectID, projectDir string, prov evidence.ProgramHTTPProvenance, nextSeq int) ([]evidence.Record, error) {
+func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries, sessionID, projectID, projectDir string, prov evidence.ProgramHTTPProvenance, custodySeq int) ([]evidence.Record, error) {
 	roots, err := sessionCitationRoots(ctx, q, sessionID, projectDir)
 	if err != nil {
 		return nil, err
 	}
-	recs := programProvenanceRecords(roots, prov)
+	recs := evidence.BuildProgramProvenanceRecords(roots, prov)
 	var inserted []evidence.Record
 	for i := range recs {
 		rec := &recs[i]
@@ -164,13 +149,13 @@ func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries
 		}
 		rec.Handle = evidence.FormatHandle(rec.Kind, ordinal)
 		if evidence.ReplacesWholeFileCustody(*rec) && rec.CustodySeq() == 0 {
-			if nextSeq == 0 {
-				if nextSeq, err = nextCustodySeq(ctx, q, sessionID); err != nil {
+			// One number for all of them: within a program the nearest origin holds.
+			if custodySeq == 0 {
+				if custodySeq, err = nextCustodySeq(ctx, q, sessionID); err != nil {
 					return nil, err
 				}
 			}
-			rec.SetCustodySeq(nextSeq)
-			nextSeq++
+			rec.SetCustodySeq(custodySeq)
 		}
 		ok, err := writeEvidenceRecord(ctx, q, ev.core.dataDir, sessionID, projectID, *rec)
 		if err != nil {

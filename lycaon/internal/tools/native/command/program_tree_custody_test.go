@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -28,7 +29,7 @@ func TestProgramTreeCustodyReachesLaterReads(t *testing.T) {
 	if urls := mustLookupCustody(t, run, []string{outside}); len(urls) != 0 {
 		t.Fatalf("file outside the tree held custody %v", urls)
 	}
-	run.clearCustodyFile(inside)
+	run.provenance.origins.replace(inside, nil, false)
 	if urls := mustLookupCustody(t, run, []string{inside}); len(urls) != 0 {
 		t.Fatalf("replaced file kept the tree's custody %v", urls)
 	}
@@ -37,7 +38,7 @@ func TestProgramTreeCustodyReachesLaterReads(t *testing.T) {
 // An owner that reads a store a network read filled, a Git repository's
 // object store after a quiet fetch, delivers that custody to the streams it
 // writes, and the files it fills from the store inherit it.
-func TestContentFlowCarriesTheStoresCustody(t *testing.T) {
+func TestContentReadCarriesTheStoresCustody(t *testing.T) {
 	root := t.TempDir()
 	run := &programRun{tc: tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}}}}
 	const origin = "https://git.example.test/org/repo.git"
@@ -47,8 +48,7 @@ func TestContentFlowCarriesTheStoresCustody(t *testing.T) {
 	run.finishOpTracker(t.Context(), fetch, outputStreamClass{}, false, outputStreamClass{}, false)
 
 	show := run.beginOpTracker()
-	stored := func() (evidence.CustodyLookup, error) { return run.storedCustody(t.Context()) }
-	run.observeContentFlow(show, evidence.ContentFlow{Sources: []string{objects}}, stored)
+	show.addReadPath(run.normalizeProvenancePath("", objects))
 	if urls := mustLookupCustody(t, run, show.readPaths); !slices.Equal(urls, []string{origin}) {
 		t.Fatalf("a read of the fetched store carries custody %v", urls)
 	}
@@ -56,16 +56,23 @@ func TestContentFlowCarriesTheStoresCustody(t *testing.T) {
 
 	merged := filepath.Join(root, "repo", "src", "main.go")
 	merge := run.beginOpTracker()
-	run.observeContentFlow(merge, evidence.ContentFlow{Sources: []string{objects}, Files: []string{merged}}, stored)
+	deriveFile(t, run, merge, objects, merged)
 	run.finishOpTracker(t.Context(), merge, outputStreamClass{}, false, outputStreamClass{}, false)
 	if urls := mustLookupCustody(t, run, []string{run.normalizeProvenancePath("", merged)}); !slices.Equal(urls, []string{origin}) {
 		t.Fatalf("a file merged from the fetched store: custody %v", urls)
 	}
 
 	local := run.beginOpTracker()
-	run.observeContentFlow(local, evidence.ContentFlow{Sources: []string{filepath.Join(root, "own", ".git")}, Files: []string{filepath.Join(root, "own", "a.go")}}, stored)
+	deriveFile(t, run, local, filepath.Join(root, "own", ".git"), filepath.Join(root, "own", "a.go"))
 	run.finishOpTracker(t.Context(), local, outputStreamClass{}, false, outputStreamClass{}, false)
 	if urls := mustLookupCustody(t, run, []string{run.normalizeProvenancePath("", filepath.Join(root, "own", "a.go"))}); len(urls) != 0 {
 		t.Fatalf("a store no network read filled gave custody %v", urls)
 	}
+}
+
+func deriveFile(t *testing.T, run *programRun, tracker *opProvenanceTracker, source, file string) {
+	t.Helper()
+	recordOrigins, err := run.followOrigins(t.Context(), tracker).BeginDerivation(evidence.FileDerivation{Sources: []string{source}})
+	testutil.FailErr(t, "read the source's origin", err)
+	recordOrigins(evidence.DerivedFile{Path: file})
 }
