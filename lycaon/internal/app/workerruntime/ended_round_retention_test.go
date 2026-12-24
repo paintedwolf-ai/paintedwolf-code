@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -26,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -40,8 +42,14 @@ type laneWorker struct {
 
 func newLaneWorker(t *testing.T) *laneWorker {
 	t.Helper()
+	return newLaneWorkerIn(t, mountedSelector())
+}
+
+func newLaneWorkerIn(t *testing.T, workspaces *adapter.Selector) *laneWorker {
+	t.Helper()
 	f := newEngineFixture(t)
-	f.bindWorkspace(mountedSelector())
+	f.selector = workspaces
+	f.bindWorkspace(workspaces)
 	return f.newLaneWorker()
 }
 
@@ -53,20 +61,28 @@ func (f *engineFixture) newLaneWorker() *laneWorker {
 	_, err := f.database.ExecContext(ctx, `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
 		VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
 	testutil.FailErr(f.t, "insert child session", err)
-	records := workerrecords.New(f.database)
-	lanes := f.useRecords(records)
-	f.engine.LaneRoots = records.OpenLaneRoots
-	session.SetRoundCheckpoints(func(jobID string) (string, bool) {
-		round, ok, err := records.RoundByJob(ctx, jobID)
-		return round.CheckpointID, err == nil && ok && round.SettledAt != ""
-	})
-	f.t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
-	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
-	w, err := records.CreateWorker(ctx, coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{
+	w := &laneWorker{
+		engineFixture: f, records: workerrecords.New(f.database),
+		coord: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"},
+	}
+	w.bindRecords()
+	created, err := w.records.CreateWorker(ctx, w.coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{
 		Name: "fixer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child",
 	})
 	testutil.FailErr(f.t, "create worker", err)
-	return &laneWorker{engineFixture: f, records: records, lanes: lanes, coord: coord, workerID: w.WorkerID}
+	w.workerID = created.WorkerID
+	return w
+}
+
+// bindRecords gives the running engine the worker records, as its start does.
+func (w *laneWorker) bindRecords() {
+	w.engine.LaneRoots = w.records.OpenLaneRoots
+	w.useRecords(w.records)
+	session.SetRoundCheckpoints(func(jobID string) (string, bool) {
+		round, ok, err := w.records.RoundByJob(w.t.Context(), jobID)
+		return round.CheckpointID, err == nil && ok && round.SettledAt != ""
+	})
+	w.t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
 }
 
 func (w *laneWorker) admitRound(jobID string) string {
@@ -105,16 +121,15 @@ func (w *laneWorker) loseRecords() (restore func()) {
 	closed := testdbfixture.Open(w.t, "records.db")
 	testutil.FailErr(w.t, "close the records", closed.Close())
 	w.useRecords(workerrecords.New(closed))
-	return func() { w.useRecords(w.records) }
+	return w.bindRecords
 }
 
 // useRecords gives the running engine the lanes that records name.
-func (f *engineFixture) useRecords(records *workerrecords.Store) *worker.WorkerLanes {
-	lanes := &worker.WorkerLanes{
-		Lanes: workerlane.New(f.engine.Workspace, records), Records: records, State: workerlane.NewM14State(f.engine.Queue),
+func (w *laneWorker) useRecords(records *workerrecords.Store) {
+	w.lanes = &worker.WorkerLanes{
+		Lanes: workerlane.New(w.engine.Workspace, records), Records: records, State: workerlane.NewM14State(w.engine.Queue),
 	}
-	f.engine.Queue.Branches.SetWorkerLanes(lanes)
-	return lanes
+	w.engine.Queue.Branches.SetWorkerLanes(w.lanes)
 }
 
 // Records that cannot be read do not say that a workspace belongs to no worker, so a stop then
@@ -138,6 +153,103 @@ func TestAnUnreadableRecordDoesNotDeleteAWorkersWorkspace(t *testing.T) {
 	testutil.FailErr(t, "find the workspace after the stop", err)
 	if got, _ := w.engine.Queue.Get(round.ID); got.Status != api.WorkerStatusCanceled {
 		t.Fatalf("the stopped round is %s", got.Status)
+	}
+}
+
+// deletedWorkspaces notes every workspace the engine deletes as a finished job's own.
+type deletedWorkspaces struct {
+	*workspace.Manager
+	roots []string
+}
+
+func (d *deletedWorkspaces) DestroyWorkerWorkspace(ctx context.Context, binding *workspace.Binding) error {
+	d.roots = append(d.roots, binding.Root)
+	return d.Manager.DestroyWorkerWorkspace(ctx, binding)
+}
+
+// A worker's workspace outlives its rounds. However a round ends, and whatever becomes of its
+// changes, no failed read of the job or of the worker's round makes that workspace look like one
+// that belongs to the job alone and goes with it.
+func TestAWorkersWorkspaceIsNeverDeletedOnAnUnansweredRead(t *testing.T) {
+	const edit = "unpromoted edit\n"
+	finish := func(w *laneWorker, round *api.WorkerTask) error {
+		_, err := w.engine.Queue.Complete(t.Context(), round, api.WorkerResult{Status: "complete", Summary: "done"})
+		return err
+	}
+	fail := func(w *laneWorker, round *api.WorkerTask) error {
+		_, err := w.engine.Queue.Fail(t.Context(), round, errors.New("provider failed"))
+		return err
+	}
+	stop := func(w *laneWorker, round *api.WorkerTask) error {
+		return w.engine.Queue.Cancel(t.Context(), round.ID, nil)
+	}
+	for name, c := range map[string]struct {
+		unchanged, noCheckpoint bool
+		end                     func(*laneWorker, *api.WorkerTask) error
+		decide                  func(*worker.MergeService, string) error
+	}{
+		"finished without changes":    {end: finish, unchanged: true},
+		"failed without changes":      {end: fail, unchanged: true},
+		"failed without a checkpoint": {end: fail, noCheckpoint: true},
+		"stopped without changes":     {end: stop, unchanged: true},
+		"stopped without checkpoint":  {end: stop, noCheckpoint: true},
+		"landed": {decide: func(merge *worker.MergeService, job string) error {
+			_, err := merge.PromoteOverlay(t.Context(), "coord", job, api.PromoteOverlayInput{})
+			return err
+		}},
+		"rejected": {decide: func(merge *worker.MergeService, job string) error {
+			_, err := merge.RejectOverlay(t.Context(), "coord", job, "wrong approach")
+			return err
+		}},
+	} {
+		for _, record := range []string{"worker_jobs", "worker_rounds"} {
+			for nth, fired := 1, true; fired; nth++ {
+				t.Run(fmt.Sprintf("%s/%s read %d", name, record, nth), func(t *testing.T) {
+					f := newEngineFixture(t)
+					if c.noCheckpoint {
+						f.losePublications()
+					}
+					database := f.failableQueue()
+					defer func() { fired = database.Fired() }()
+					f.bindWorkspace(adapter.NewSelector("", nil, nil, adapter.NewEagerCopyAdapter()))
+					deleted := &deletedWorkspaces{Manager: f.engine.Workspace}
+					f.engine.Queue.Branches.SetWorkerWorkspaceManager(deleted)
+					w := f.newLaneWorker()
+					w.useRecords(workerrecords.New(database))
+					round := w.startRound("job-1")
+					if !c.unchanged {
+						writeTreeFile(t, round.WorkspaceRoot, "app.txt", edit)
+					}
+					// The round was claimed before it had a workspace.
+					claimed := *round
+					claimed.WorkspaceRoot = ""
+					end := func() error { return c.end(w, &claimed) }
+					if c.decide != nil {
+						testutil.FailErr(t, "finish the round", finish(w, round))
+						merge := &worker.MergeService{
+							Queue: f.engine.Queue, Branches: f.engine.Queue.Branches, Store: f.engine.Promotions,
+							Workspace: deleted, Lanes: w.lanes, DataDir: f.dataRoot,
+						}
+						end = func() error { return c.decide(merge, round.ID) }
+					}
+
+					var err error
+					database.During("FROM "+record, nth, func() { err = end() })
+					if err != nil && !database.Fired() {
+						testutil.FailErr(t, "end the round", err)
+					}
+					if len(deleted.roots) != 0 {
+						t.Fatalf("deleted %v", deleted.roots)
+					}
+					lane, ok, err := w.records.LatestPreparation(t.Context(), w.coord, w.workerID)
+					if err != nil || !ok {
+						t.Fatalf("the worker's workspace: %v, %v", ok, err)
+					}
+					_, err = os.Lstat(lane.PreparationRef)
+					testutil.FailErr(t, "find the worker's workspace", err)
+				})
+			}
+		}
 	}
 }
 
@@ -243,7 +355,7 @@ func TestAFailedReadDoesNotRefuseARoundItsLane(t *testing.T) {
 			w := newLaneWorker(t)
 			database := w.failableQueue()
 			w.records = workerrecords.New(database)
-			w.useRecords(w.records)
+			w.bindRecords()
 			queue := w.engine.Queue
 			id := w.admitRound("job-1")
 			service := workerworkspace.New(nil, nil, func(string) (tools.BranchWorkspace, error) { return nil, nil })
@@ -425,10 +537,23 @@ func TestAReviewerInItsViewNeedsNoRecord(t *testing.T) {
 	}
 }
 
+// losePublications starts an engine that cannot publish a checkpoint.
+func (f *engineFixture) losePublications() {
+	f.t.Helper()
+	f.faults = func(phase recovery.TransitionPhase, _ string) error {
+		if phase == recovery.PhasePublication {
+			return errors.New("the checkpoint cannot be published")
+		}
+		return nil
+	}
+	f.boot()
+}
+
 // failableQueue gives the engine a queue whose job reads can be made to fail once.
 func (f *engineFixture) failableQueue() *testdbfixture.FailOnce {
 	database := &testdbfixture.FailOnce{Handle: f.database}
-	f.engine.Queue = worker.NewSQLServices(database, 0).Queue
+	services := worker.NewSQLServices(database, 0)
+	f.engine.Queue, f.engine.Promotions = services.Queue, services.Promotions
 	f.engine.Queue.Branches.SetWorkerWorkspaceManager(f.engine.Workspace)
 	f.engine.Queue.Branches.SetBaselineStore(sourceledger.New(f.database, filepath.Join(f.dataRoot, "source-content"), sourceledger.Timing{}).Baselines)
 	return database
@@ -520,13 +645,7 @@ func TestARoundsChangesSurviveAFailedReadOfItsJob(t *testing.T) {
 				t.Run(fmt.Sprintf("read %d", nth), func(t *testing.T) {
 					f := newEngineFixture(t)
 					if c.noCheckpoint {
-						f.faults = func(phase recovery.TransitionPhase, _ string) error {
-							if phase == recovery.PhasePublication {
-								return errors.New("the checkpoint cannot be published")
-							}
-							return nil
-						}
-						f.boot()
+						f.losePublications()
 					}
 					database := f.failableQueue()
 					defer func() { fired = database.Fired() }()
@@ -570,9 +689,7 @@ func TestARoundsChangesSurviveAFailedReadOfItsJob(t *testing.T) {
 func TestAnUnreadFileDoesNotEndTheRoundThatNeedsAWorkspace(t *testing.T) {
 	for _, lane := range []bool{false, true} {
 		t.Run(fmt.Sprintf("lane=%v", lane), func(t *testing.T) {
-			w := newLaneWorker(t)
-			w.bindWorkspace(materializedSelector())
-			w.useRecords(w.records)
+			w := newLaneWorkerIn(t, materializedSelector())
 			queue := w.engine.Queue
 			var id string
 			if lane {
@@ -610,9 +727,7 @@ func TestAnUnreadFileDoesNotEndTheRoundThatNeedsAWorkspace(t *testing.T) {
 
 // A stop that cannot tell whether its worker may write leaves the worker's lane to a person.
 func TestStoppingAWorkerWithAnUnknownScopeKeepsItsLane(t *testing.T) {
-	w := newLaneWorker(t)
-	w.bindWorkspace(materializedSelector())
-	w.useRecords(w.records)
+	w := newLaneWorkerIn(t, materializedSelector())
 	round := w.startRound("job-1")
 	writeTreeFile(t, round.WorkspaceRoot, "app.txt", "unpromoted edit\n")
 	before := treeFiles(t, round.WorkspaceRoot)

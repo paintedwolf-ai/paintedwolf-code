@@ -42,7 +42,7 @@ func TestWorkerRoundNoticeAndMessageNeedsReplyWakeWaitingCoordinator(t *testing.
 		RoundProvenance: func(context.Context, string) (string, int64, string, int64, bool, error) {
 			return "fixer", 1, "", 3, true, nil
 		},
-		OnWatchRunning: func(_ context.Context, parentID, jobID, _ string, kind watchkind.WorkerEvent, _, _, _ string) {
+		OnWatchRunning: func(_ context.Context, parentID, jobID string, kind watchkind.WorkerEvent, _, _, _ string) {
 			watchRunning = append(watchRunning, parentID+":"+jobID+":"+string(kind))
 		},
 	}

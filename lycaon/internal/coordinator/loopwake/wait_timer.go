@@ -24,7 +24,7 @@ func (l *Waits) enterSleep(ctx context.Context, sessionID string, arm sleepArm) 
 	}
 	triggers := arm.triggers
 	if triggers == nil {
-		triggers = DefaultCoordinatorWaitTriggers(l.Subscriptions.overlayPromoteDue(ctx, sessionID))
+		triggers = DefaultCoordinatorWaitTriggers(l.Subscriptions.overlayMayBeDue(ctx, sessionID))
 	}
 	st := l.sleep.state(sessionID)
 	// Preserve context values for the later timer wake.
@@ -113,22 +113,23 @@ func (l *Waits) armSleepTimerLocked(st *sessionSleep, wakeCtx context.Context, s
 		st.mu.Unlock()
 		// A parked program in this session stops; this wake's turn receives its result.
 		l.Subscriptions.interruptParkedProgram(wakeCtx, sessionID, true)
-		if store := l.Subscriptions.durableWaitStore(); store != nil {
-			winner := awaitstore.Condition{Kind: string(WaitTriggerTimer), Outcome: awaitstore.OutcomeTimedOut}
-			if lease, active, _ := store.ForSession(wakeCtx, sessionID); active {
-				if won, _ := store.SettleLease(wakeCtx, lease.ID, "timed_out", winner); won {
-					l.Subscriptions.settleRefreshLease(lease)
-					l.Deliveries.rememberWaitWinner(wakeCtx, sessionID, lease.ProjectID, lease.ID, winner)
-				}
-			}
-		}
 		if hadLease {
 			l.publishWaitLease(wakeCtx, expired)
 		}
-		if wakeCtx.Err() != nil {
-			return
-		}
-		loopLogSleep(sessionID, "timer_fire", reason, until)
-		_ = l.Nudges.Nudge(wakeCtx, sessionID, anchor.WaitTimerFired, anchor.WaitTimerFired, "", anchor.Envelope{})
+		winner := awaitstore.Condition{Kind: string(WaitTriggerTimer), Outcome: awaitstore.OutcomeTimedOut}
+		l.Subscriptions.end(wakeCtx, &waitEnding{
+			lease: awaitstore.Lease{SessionID: sessionID}, status: "timed_out", winner: winner,
+			settled: func(ctx context.Context, answer waitAnswer) {
+				if answer.won {
+					l.Subscriptions.settleRefreshLease(answer.lease)
+					l.Deliveries.rememberWaitWinner(ctx, sessionID, answer.lease.ProjectID, answer.lease.ID, winner)
+				}
+				if ctx.Err() != nil {
+					return
+				}
+				loopLogSleep(sessionID, "timer_fire", reason, until)
+				_ = l.Nudges.Nudge(ctx, sessionID, anchor.WaitTimerFired, anchor.WaitTimerFired, "", anchor.Envelope{})
+			},
+		})
 	})
 }

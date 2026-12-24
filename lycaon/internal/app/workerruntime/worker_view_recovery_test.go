@@ -325,7 +325,7 @@ func TestRestartGivesALaneBackToItsRound(t *testing.T) {
 	w.publish(&lane, view, "cp-A")
 
 	engine := w.boot()
-	w.useRecords(w.records)
+	w.bindRecords()
 	testutil.FailErr(t, "startup recovery", engine.RecoverWorkerViews(t.Context()))
 	if present, err := workspace.BranchTreePresent(round.WorkspaceRoot); err != nil || present {
 		t.Fatalf("the restart did not lose the view: present=%v err=%v", present, err)
@@ -371,7 +371,7 @@ func (w *laneWorker) loseLane(round *api.WorkerTask) {
 	w.recordConnection(round.WorkspaceRoot)
 
 	engine := w.boot()
-	w.useRecords(w.records)
+	w.bindRecords()
 	testutil.FailErr(w.t, "startup recovery", engine.RecoverWorkerViews(ctx))
 	_, err := engine.Queue.Branches.ClaimWorkerBranch(ctx, round.ID)
 	if !errors.Is(err, worker.ErrWorkerBranchClaimFailed) {
@@ -409,7 +409,7 @@ func TestALaneThatCannotBeRebuiltIsReplaced(t *testing.T) {
 			lost := w.startRound("job-1")
 			w.loseLane(lost)
 			w.bindWorkspace(materializedSelector())
-			w.useRecords(w.records)
+			w.bindRecords()
 
 			next := w.startRound("job-2")
 			if next.WorkspaceRoot == lost.WorkspaceRoot {

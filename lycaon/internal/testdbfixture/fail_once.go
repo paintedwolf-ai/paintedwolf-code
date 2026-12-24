@@ -30,8 +30,9 @@ func (c refusingConnector) Connect(context.Context) (driver.Conn, error) { retur
 func (c refusingConnector) Driver() driver.Driver                        { return c }
 func (c refusingConnector) Open(string) (driver.Conn, error)             { return nil, c.err }
 
-// FailOnce is a database whose armed statement fails once. Statements inside a
-// transaction are not affected.
+// FailOnce is a database whose armed statement fails once. The opening of a
+// transaction fails only when any statement may; statements inside one are not
+// affected.
 type FailOnce struct {
 	db.Handle
 	// TimesOut makes the armed statement run out of time.
@@ -50,15 +51,19 @@ func (f *FailOnce) Arm(text string, nth int) {
 	f.text, f.nth, f.fired = text, nth, false
 }
 
+// ArmAny makes the nth statement from now fail, whatever it is.
+func (f *FailOnce) ArmAny(nth int) { f.Arm("", nth) }
+
 // During runs operation with its nth statement that contains text failing. A
 // statement after operation succeeds, even when operation made fewer than nth.
 func (f *FailOnce) During(text string, nth int, operation func()) {
 	f.Arm(text, nth)
-	defer f.disarm()
+	defer f.Disarm()
 	operation()
 }
 
-func (f *FailOnce) disarm() {
+// Disarm lets every later statement succeed.
+func (f *FailOnce) Disarm() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.nth = 0
@@ -99,6 +104,13 @@ func (f *FailOnce) QueryRowContext(ctx context.Context, query string, args ...an
 		return failedRow(ctx, f.failure())
 	}
 	return f.Handle.QueryRowContext(ctx, query, args...)
+}
+
+func (f *FailOnce) BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error) {
+	if f.fails("") {
+		return nil, f.failure()
+	}
+	return f.Handle.BeginTx(ctx, opts)
 }
 
 func (f *FailOnce) fails(query string) bool {

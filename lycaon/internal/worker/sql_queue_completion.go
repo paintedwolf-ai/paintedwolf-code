@@ -2,11 +2,8 @@ package worker
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session"
@@ -157,50 +154,6 @@ func (q *SQLQueue) parkAdmitted(ctx context.Context, claimed *api.WorkerTask) (b
 		q.changes.byID(ctx, claimed.ID)
 	}
 	return won, err
-}
-
-// ResumeReadyWaits atomically expires deadlines and makes every resolved worker runnable.
-func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
-	now := timelayout.Format(time.Now().UTC())
-	tx, err := q.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	queries := q.store.queries.WithTx(tx)
-	if _, err := queries.ExpireWorkerWaitLeases(ctx, db.ExpireWorkerWaitLeasesParams{
-		UpdatedAt: now, ResolvedAt: sql.NullString{String: now, Valid: true}, ExpiredBefore: sql.NullString{String: now, Valid: true},
-	}); err != nil {
-		return 0, err
-	}
-	ready, err := queries.ListReadyWaitingWorkerJobIDs(ctx)
-	if err != nil {
-		return 0, err
-	}
-	jobIDs := make([]string, 0, len(ready))
-	for _, value := range ready {
-		if jobID := db.StringFromNull(value); jobID != "" {
-			jobIDs = append(jobIDs, jobID)
-		}
-	}
-	for _, jobID := range jobIDs {
-		changed, err := queries.ResumeWaitingWorkerJob(ctx, jobID)
-		if err != nil {
-			return 0, err
-		}
-		if changed == 1 {
-			if err := q.store.jobs.EnqueueJobEventTx(ctx, tx, q.store.outbox, jobID); err != nil {
-				return 0, err
-			}
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	if len(jobIDs) > 0 {
-		q.NotifyRunnable()
-	}
-	return len(jobIDs), nil
 }
 
 // hasLayeredOverlayDivergence answers from a branch's view when it has one: whether the worker changed
