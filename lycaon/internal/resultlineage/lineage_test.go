@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/resultlineage"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -89,9 +90,7 @@ func (h *history) nextStart(worker int) (string, bool) {
 		return "", true
 	case api.WorkerMergeStatusRejected, api.WorkerMergeStatusOrphaned:
 		start, err := h.lineage().BuildOn(last.result.JobID)
-		if err != nil {
-			h.t.Fatal(err)
-		}
+		testutil.FailErr(h.t, "find what the worker builds on", err)
 		h.checkRestart(last, start)
 		return start, true
 	default:
@@ -158,9 +157,7 @@ func (h *history) land(job string, interrupt bool) {
 	r := h.results[job]
 	h.checkLandings(job)
 	line, err := h.lineage().Of(job)
-	if err != nil {
-		h.t.Fatal(err)
-	}
+	testutil.FailErr(h.t, "read what "+job+" carries", err)
 	want := resultlineage.Block("")
 	switch {
 	case h.blocked(r):
@@ -378,9 +375,8 @@ func TestAStartLeavesOutOnlyRejectedWork(t *testing.T) {
 		}
 		from := len(open)
 		if start != "" {
-			if _, err := fmt.Sscanf(start, "cp-%d", &from); err != nil {
-				t.Fatal(err)
-			}
+			_, err := fmt.Sscanf(start, "cp-%d", &from)
+			testutil.FailErr(t, fmt.Sprintf("read the start of %q", chain), err)
 		}
 		if from > len(open) || from > 0 && !open[from-1].IsRefused() || slices.ContainsFunc(open[from:], api.WorkerMergeStatus.IsRefused) {
 			t.Fatalf("%q starts from %q", chain, start)

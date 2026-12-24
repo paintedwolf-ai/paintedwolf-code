@@ -657,7 +657,12 @@ func TestAnUnreadableResultIsNotAnEmptyOne(t *testing.T) {
 		}
 	}
 	// What it changes is not known, so neither is whether the other must land first.
-	order := h.order(t)[read]
+	orders, _ := listed(t, readers.PromotionOrder)
+	at := slices.IndexFunc(orders, func(row recordrelations.PromotionOrderRow) bool { return row.OverlayId == read })
+	if at < 0 {
+		t.Fatalf("the order leaves out %s: %+v", read, orders)
+	}
+	order := orders[at]
 	if text(order.OrderKind) != string(api.WorkerPromoteOrderSequential) || order.Promotable != 1 {
 		t.Errorf("beside an unreadable result, the other is ordered %+v", order)
 	}

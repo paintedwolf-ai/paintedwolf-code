@@ -80,7 +80,7 @@ func TestAPreviewIsWhatLandingTheResultsDoes(t *testing.T) {
 	b := h.stage(t, "b", a, map[string]string{"b.txt": "b\n"})
 	c := h.stage(t, "c", b, map[string]string{"c.txt": "c\n", "shared.txt": "one by a\nkept\ntwo by c\nkept\nthree\n"})
 	side := h.stage(t, "side", a, map[string]string{"side.txt": "side\n"})
-	apart := h.stage(t, "apart", nil, map[string]string{"shared.txt": "one\nkept\ntwo\nkept\nthree by apart\n"})
+	apart := h.stage(t, "apart", nil, map[string]string{"apart.txt": "apart\n", "shared.txt": "one\nkept\ntwo\nkept\nthree by apart\n"})
 	rival := h.stage(t, "rival", nil, map[string]string{"rival.txt": "rival\n", "shared.txt": "one\nkept\ntwo\nkept\nthree by rival\n"})
 	name := func(w *hired) string { return h.handle(t, w) }
 

@@ -91,9 +91,10 @@ func (s *storedResults) land(t *testing.T, result string, task api.WorkerTask, o
 	testutil.FailErr(t, "commit "+result, txn.Commit())
 	left := checkpoint.FileVersion{}
 	left.Body, err = os.ReadFile(filepath.Join(s.project, orderedFile))
-	if left.Exists = err == nil; !left.Exists && !os.IsNotExist(err) {
-		t.Fatal(err)
+	if left.Exists = err == nil; os.IsNotExist(err) {
+		err = nil
 	}
+	testutil.FailErr(t, "read what "+result+" left", err)
 	s.landed[key] = checkpoint.FileMerge{Result: left}
 	return left, true
 }
