@@ -250,7 +250,7 @@ func (p *preparedOperation) checkTreeBudget(ctx context.Context, dir string) err
 		var refBytes int64
 		refEntries := 0
 		refVisits := 0
-		err := gitexec.RunRecords(ctx, dir, []string{"ls-tree", "-r", "-l", "-z", ref}, p.opts, func(raw []byte) error {
+		err := gitexec.ReadPaths(ctx, dir, []string{"ls-tree", "-r", "-l", ref}, p.opts, func(raw []byte) error {
 			recordOperationVisits(ctx, 1)
 			refVisits++
 			meta, _, ok := strings.Cut(string(raw), "\t")

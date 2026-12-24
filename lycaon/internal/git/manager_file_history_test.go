@@ -129,28 +129,18 @@ func TestFileHistoryFailureSeparatesBudgetFromEveryOtherOutcome(t *testing.T) {
 		parent context.Context
 		walk   context.Context
 		err    error
-		code   int
 		want   error
 	}{
-		{"clean run", live, live, nil, 0, nil},
-		{"nonzero exit is read from output, not here", live, live, boom, 128, nil},
-		{"our budget elapsed", live, expired, boom, -1, ErrFileHistoryTimeout},
+		{"our budget elapsed", live, expired, boom, ErrFileHistoryTimeout},
 		{"subprocess reported its own deadline", live, live,
-			fmt.Errorf("%w after 5s", exec.ErrTimeout), -1, ErrFileHistoryTimeout},
-		{"caller went away", canceled, canceled, boom, -1, context.Canceled},
-		{"genuine failure", live, live, boom, -1, boom},
-		{"truncated successful process", live, live, exec.ErrOutputTruncated, 0, exec.ErrOutputTruncated},
+			fmt.Errorf("%w after 5s", exec.ErrTimeout), ErrFileHistoryTimeout},
+		{"caller went away", canceled, canceled, boom, context.Canceled},
+		{"genuine failure", live, live, boom, boom},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := fileHistoryFailure(tc.parent, tc.walk, tc.err, tc.code)
-			if tc.want == nil {
-				if got != nil {
-					t.Fatalf("got %v, want nil", got)
-				}
-				return
-			}
+			got := fileHistoryFailure(tc.parent, tc.walk, tc.err)
 			if !errors.Is(got, tc.want) {
 				t.Fatalf("got %v, want %v", got, tc.want)
 			}

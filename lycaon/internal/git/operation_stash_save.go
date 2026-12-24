@@ -120,8 +120,8 @@ func (p *operationPlan) stashUntracked(ctx context.Context, dir string, opts git
 		return nil, nil, nil
 	}
 	paths := []string{}
-	args := append([]string{"--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z", "--"}, p.request.Paths...)
-	err := gitexec.RunRecords(ctx, dir, args, p.opts, func(raw []byte) error {
+	args := append([]string{"--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "--"}, p.request.Paths...)
+	err := gitexec.ReadPaths(ctx, dir, args, p.opts, func(raw []byte) error {
 		path, err := parseRepoPath(raw)
 		if err != nil {
 			return err

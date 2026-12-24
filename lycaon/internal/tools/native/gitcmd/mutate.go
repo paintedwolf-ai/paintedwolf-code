@@ -221,7 +221,7 @@ func runRestore(ctx context.Context, p Prepared, tc tools.ToolContext, dir strin
 	worktree := has(p.Argv, "-W")
 	paths, err := expandRestorePaths(ctx, p, dir, repo.Root, p.Argv.Operands().Values(), source)
 	if err != nil {
-		return settleMutationError(err, toolcontract.EffectNone)
+		return settleRestoreError(err, stderr)
 	}
 	if len(paths) == 0 {
 		return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil

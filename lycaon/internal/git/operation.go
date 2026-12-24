@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/gitargv"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -290,7 +291,7 @@ func readRepositoryStateAndStatus(ctx context.Context, dir string) (RepositorySt
 	if err != nil {
 		return state, "", err
 	}
-	raw, err := restoreGit(ctx, dir, hermeticOpts(0), "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	raw, err := readPathList(ctx, dir, "status", "--porcelain=v1", "--untracked-files=all")
 	if err != nil {
 		return state, "", err
 	}
@@ -310,7 +311,7 @@ func readRepositoryStateAndStatus(ctx context.Context, dir string) (RepositorySt
 	state.Dirty = len(entries) > 0
 	for _, entry := range entries {
 		if entry.status[0] == 'U' || entry.status[1] == 'U' || entry.status == "AA" || entry.status == "DD" {
-			state.Conflicts, err = gitPaths(ctx, dir, "diff", "--name-only", "--diff-filter=U", "-z", "--")
+			state.Conflicts, err = gitPaths(ctx, dir, "diff", "--name-only", "--diff-filter=U", "--")
 			break
 		}
 	}
@@ -402,9 +403,34 @@ func resolveOptionalObjectFast(ctx context.Context, dir, ref string) (string, bo
 	return "", false, nil
 }
 
+// PathsDifferingFrom lists the paths under within whose worktree or index
+// content differs from revision. Paths are relative to root.
+func PathsDifferingFrom(ctx context.Context, root, revision, within string) ([]string, error) {
+	var paths []string
+	for _, side := range [][]string{nil, {"--cached"}} {
+		args := append([]string{"--literal-pathspecs", "diff", "--name-only", "--no-renames"}, side...)
+		differing, err := gitPaths(ctx, root, append(args, gitargv.EndOfOptions, revision, "--", within)...)
+		if err != nil {
+			return nil, err
+		}
+		paths = append(paths, differing...)
+	}
+	return uniquePaths(paths), nil
+}
+
+// readPathList returns a list of paths as Git prints it, each record ended by NUL.
+func readPathList(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	var list bytes.Buffer
+	err := gitexec.ReadPaths(ctx, dir, args, hermeticOpts(0), func(record []byte) error {
+		list.Write(record)
+		return list.WriteByte(0)
+	})
+	return list.Bytes(), err
+}
+
 func gitPaths(ctx context.Context, dir string, args ...string) ([]string, error) {
 	paths := []string{}
-	err := gitexec.RunRecords(ctx, dir, args, hermeticOpts(0), func(raw []byte) error {
+	err := gitexec.ReadPaths(ctx, dir, args, hermeticOpts(0), func(raw []byte) error {
 		p, err := parseRepoPath(raw)
 		if err != nil {
 			return err

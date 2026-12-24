@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -149,24 +150,21 @@ func (r *applyRun) capture(s *applySection) (string, error) {
 
 type indexRecord struct{ mode, oid string }
 
-// indexEntry reads one path's stage-0 index entry through the read door.
+// indexEntry reads one path's stage-0 index entry.
 func (r *applyRun) indexEntry(rel string) (indexRecord, error) {
-	var out bytes.Buffer
-	diagnostics, code, err := (git.CommandReader{}).ReadCommand(r.ctx, r.repo.Root, []string{"ls-files", "--stage", "-z", "--", ":(literal)" + rel}, nil, &out)
-	if err != nil {
-		return indexRecord{}, err
-	}
-	if code != 0 {
-		return indexRecord{}, fmt.Errorf("read index entry: %s", bytes.TrimSpace(diagnostics))
-	}
-	for _, record := range strings.Split(out.String(), "\x00") {
-		meta, path, ok := strings.Cut(record, "\t")
+	var entry indexRecord
+	err := gitexec.ReadPaths(r.ctx, r.repo.Root, []string{"ls-files", "--stage", "--", ":(literal)" + rel}, gitexec.Opts{Profile: gitexec.ProfileHermetic}, func(record []byte) error {
+		meta, path, ok := strings.Cut(string(record), "\t")
 		fields := strings.Fields(meta)
 		if ok && path == rel && len(fields) == 3 && fields[2] == "0" {
-			return indexRecord{mode: fields[0], oid: fields[1]}, nil
+			entry = indexRecord{mode: fields[0], oid: fields[1]}
 		}
+		return nil
+	})
+	if err != nil {
+		return indexRecord{}, fmt.Errorf("read index entry: %w", err)
 	}
-	return indexRecord{}, nil
+	return entry, nil
 }
 
 // direct applies a section exactly (offsets allowed, no fuzz) and reports

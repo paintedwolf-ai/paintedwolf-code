@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 
@@ -60,7 +59,7 @@ func prepareOperation(ctx context.Context, repo gitrepo.Repo, plan operationPlan
 	if len(p.addPaths()) == 0 && p.inputs[filepath.Join(repo.GitDir, "index")].SHA256 == p.result.Before.Index {
 		p.status = rawStatus
 	} else {
-		raw, err := restoreGit(ctx, repo.Root, hermeticOpts(0), p.statusArgs()...)
+		raw, err := p.readStatus(ctx, repo.Root)
 		if err != nil {
 			return nil, err
 		}
@@ -75,55 +74,18 @@ func prepareOperation(ctx context.Context, repo gitrepo.Repo, plan operationPlan
 		p.close()
 		return nil, err
 	}
-	if err = p.keepsUnnamedText(); err != nil {
-		p.close()
-		return nil, err
+	// A stash holds what it takes away.
+	if p.request.Kind != "stash" {
+		if err = refuseUnkeptText(ctx, repo, p.files, false); err != nil {
+			p.close()
+			return nil, err
+		}
 	}
 	if err = p.validate(ctx, repo); err != nil {
 		p.close()
 		return nil, err
 	}
 	return p, nil
-}
-
-// keepsUnnamedText refuses an operation that ends with less text than it began:
-// history has no path for these files. A stash holds what it takes away.
-func (p *preparedOperation) keepsUnnamedText() error {
-	if p.request.Kind == "stash" {
-		return nil
-	}
-	local, err := p.localChanges()
-	if err != nil {
-		return err
-	}
-	return refuseUnkeptText(p.files, local)
-}
-
-func (p *preparedOperation) localChanges() ([]porcelainEntry, error) {
-	var parser porcelainParser
-	for record := range bytes.SplitSeq([]byte(p.status), []byte{0}) {
-		if len(record) == 0 {
-			continue
-		}
-		if err := parser.record(record); err != nil {
-			return nil, err
-		}
-	}
-	_, entries, err := parser.finish()
-	return entries, err
-}
-
-// refuseUnkeptText refuses to replace or remove local text of an unnamed file.
-func refuseUnkeptText(files []RestoreFile, local []porcelainEntry) error {
-	for _, file := range files {
-		if NamedPath(file.Path) || file.IndexOnly || !file.Before.Exists || file.After.Exists && file.Before.SHA256 == file.After.SHA256 {
-			continue
-		}
-		if slices.ContainsFunc(local, func(change porcelainEntry) bool { return change.path == file.Path }) {
-			return operationRefusal("uncommitted_text_would_be_lost", PathText(file.Path))
-		}
-	}
-	return nil
 }
 
 func (p *preparedOperation) checkState(ctx context.Context, repo gitrepo.Repo) error {
@@ -289,9 +251,9 @@ func (p *preparedOperation) copyLocalChanges(ctx context.Context, repo gitrepo.R
 		return nil, nil
 	}
 	var staged []string
-	stagedArgs := []string{"diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD", "--"}
+	stagedArgs := []string{"diff", "--cached", "--name-only", "--no-renames", "HEAD", "--"}
 	if p.result.Before.Head == "" {
-		stagedArgs = []string{"ls-files", "--cached", "-z", "--"}
+		stagedArgs = []string{"ls-files", "--cached", "--"}
 	}
 	stagedArgs = append(stagedArgs, p.addPaths()...)
 	staged, err := gitPaths(ctx, repo.Root, stagedArgs...)
@@ -309,7 +271,7 @@ func (p *preparedOperation) copyLocalChanges(ctx context.Context, repo gitrepo.R
 			return nil, err
 		}
 	}
-	dirtyArgs := []string{"ls-files", "--modified", "--deleted", "--others", "--exclude-standard", "-z"}
+	dirtyArgs := []string{"ls-files", "--modified", "--deleted", "--others", "--exclude-standard"}
 	if paths := p.addPaths(); len(paths) > 0 {
 		dirtyArgs = append(dirtyArgs, "--")
 		dirtyArgs = append(dirtyArgs, paths...)
@@ -320,7 +282,7 @@ func (p *preparedOperation) copyLocalChanges(ctx context.Context, repo gitrepo.R
 	}
 	recordOperationVisits(ctx, len(dirty))
 	if paths := p.addPaths(); len(paths) > 0 {
-		trackedArgs := append([]string{"ls-files", "--cached", "-z", "--"}, paths...)
+		trackedArgs := append([]string{"ls-files", "--cached", "--"}, paths...)
 		tracked, err := gitPaths(ctx, repo.Root, trackedArgs...)
 		if err != nil {
 			return nil, err
@@ -396,14 +358,14 @@ func (p *preparedOperation) rehearseResult(ctx context.Context, repo gitrepo.Rep
 			candidates = append(candidates, diffOperationIndexPaths(indexBefore, indexAfter)...)
 		} else {
 			if p.result.Before.Head != "" && after.Head != "" && p.result.Before.Head != after.Head {
-				changed, err := gitPaths(ctx, scratch, "diff", "--name-only", "--no-renames", "-z", p.result.Before.Head, after.Head, "--")
+				changed, err := gitPaths(ctx, scratch, "diff", "--name-only", "--no-renames", p.result.Before.Head, after.Head, "--")
 				if err != nil {
 					return err
 				}
 				candidates = append(candidates, changed...)
 			}
 			if after.Dirty {
-				changedArgs := []string{"ls-files", "--modified", "--deleted", "--others", "--exclude-standard", "-z"}
+				changedArgs := []string{"ls-files", "--modified", "--deleted", "--others", "--exclude-standard"}
 				changed, err := gitPaths(ctx, scratch, changedArgs...)
 				if err != nil {
 					return err
@@ -511,7 +473,7 @@ func (p *preparedOperation) validate(ctx context.Context, repo gitrepo.Repo) err
 	if state.Head != p.result.Before.Head || state.Branch != p.result.Before.Branch || state.Stash != p.result.Before.Stash || state.MergeHead != p.result.Before.MergeHead {
 		return operationRefusal("repository_changed_during_review")
 	}
-	raw, err := restoreGit(ctx, repo.Root, hermeticOpts(0), p.statusArgs()...)
+	raw, err := p.readStatus(ctx, repo.Root)
 	if err != nil {
 		return err
 	}

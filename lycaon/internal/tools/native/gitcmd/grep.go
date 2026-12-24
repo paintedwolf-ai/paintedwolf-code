@@ -267,15 +267,15 @@ func (g *gitGrep) search(source grepSource) error {
 
 // files lists blobs and symbolic links in Git's path order.
 func (g *gitGrep) files(source grepSource) ([]grepFile, error) {
-	args := []string{"--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree", source.tree, "--"}
+	args := []string{"--literal-pathspecs", "ls-tree", "-r", "--full-tree", source.tree, "--"}
 	if source.tree == "worktree" || source.tree == "index" {
-		args = []string{"--literal-pathspecs", "ls-files", "-s", "-z", "--"}
+		args = []string{"--literal-pathspecs", "ls-files", "-s", "--"}
 	}
 	if source.prefix {
 		args = append(args, g.pathspec...)
 	}
 	var files []grepFile
-	err := gitexec.RunRecords(g.ctx, g.root, args, gitexec.Opts{Profile: gitexec.ProfileHermetic}, func(raw []byte) error {
+	err := gitexec.ReadPaths(g.ctx, g.root, args, gitexec.Opts{Profile: gitexec.ProfileHermetic}, func(raw []byte) error {
 		meta, name, ok := strings.Cut(string(raw), "\t")
 		fields := strings.Fields(meta)
 		if !ok || len(fields) != 3 {

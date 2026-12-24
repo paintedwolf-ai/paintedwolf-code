@@ -27,7 +27,7 @@ func (m *gitDiffStatusManager) CommitStatus(ctx context.Context, projectDir stri
 		return CommitStatus{}, err
 	}
 	var p commitStatusParser
-	err = gitexec.RunRecords(ctx, dir, []string{"status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignore-submodules=none"}, hermeticOpts(0), p.record)
+	err = gitexec.ReadPaths(ctx, dir, []string{"status", "--porcelain=v2", "--branch", "--untracked-files=all", "--ignore-submodules=none"}, hermeticOpts(0), p.record)
 	if err != nil {
 		return CommitStatus{}, err
 	}

@@ -121,7 +121,7 @@ func readFileHistory(ctx context.Context, dir string, opts GitFileHistoryOpts) (
 			"path", opts.Path, "revision", opts.Revision, "skip", opts.Skip, "limit", opts.Limit)
 	}()
 	args := []string{
-		"--no-replace-objects", "--literal-pathspecs", "log", "--raw", "-z", "--no-abbrev", "--no-renames",
+		"--no-replace-objects", "--literal-pathspecs", "log", "--raw", "--no-abbrev", "--no-renames",
 		"--no-show-signature", "--no-notes", "--no-follow", "--no-use-mailmap", "--no-color", "--encoding=UTF-8", "--root", "--no-relative", "--diff-merges=off",
 		"--format=%x00%H%x00%an%x00%at%x00%ct%x00%s%x00",
 		fmt.Sprintf("--max-count=%d", opts.Limit), fmt.Sprintf("--skip=%d", opts.Skip),
@@ -129,14 +129,15 @@ func readFileHistory(ctx context.Context, dir string, opts GitFileHistoryOpts) (
 	}
 	walkCtx, cancel := context.WithTimeout(ctx, fileHistoryBudget)
 	defer cancel()
-	out, code, err := gitexec.Run(walkCtx, dir, args, hermeticOpts(fileHistoryBudget))
-	if failure := fileHistoryFailure(ctx, walkCtx, err, code); failure != nil {
-		return nil, failure
+	var log strings.Builder
+	err = gitexec.ReadPaths(walkCtx, dir, args, hermeticOpts(fileHistoryBudget), func(record []byte) error {
+		log.Write(record)
+		return log.WriteByte(0)
+	})
+	if err != nil {
+		return nil, fileHistoryFailure(ctx, walkCtx, err)
 	}
-	if code != 0 {
-		return nil, fmt.Errorf("git log failed: %s", strings.TrimSpace(string(out)))
-	}
-	return parseFileHistory(string(out))
+	return parseFileHistory(log.String())
 }
 
 func fileHistoryOutcome(err error) string {
@@ -152,20 +153,15 @@ func fileHistoryOutcome(err error) string {
 	}
 }
 
-func fileHistoryFailure(parent, walk context.Context, err error, code int) error {
-	if err == nil {
-		return nil
-	}
+func fileHistoryFailure(parent, walk context.Context, err error) error {
 	switch {
 	case parent.Err() != nil:
 		return parent.Err()
 	case errors.Is(err, exec.ErrTimeout),
 		errors.Is(walk.Err(), context.DeadlineExceeded):
 		return ErrFileHistoryTimeout
-	case code <= 0:
-		return err
 	}
-	return nil
+	return err
 }
 
 // IsAncestor reports whether descendant reaches ancestor.

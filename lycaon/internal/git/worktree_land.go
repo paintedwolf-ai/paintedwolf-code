@@ -138,8 +138,7 @@ func mergeCommit(ctx context.Context, dir, source, message string) error {
 }
 
 func abortFailedMerge(ctx context.Context, dir string, mergeOut []byte) error {
-	conflictOut, _, _ := gitexec.Run(ctx, dir, []string{"diff", "--name-only", "--diff-filter=U"}, hermeticOpts(0))
-	paths := splitNonEmptyLines(string(conflictOut))
+	paths, readErr := gitPaths(ctx, dir, "diff", "--name-only", "--diff-filter=U", "--")
 	abortOut, abortCode, abortErr := gitexec.Run(ctx, dir, []string{"merge", "--abort"}, hermeticOpts(0))
 	if abortErr != nil {
 		return fmt.Errorf("git merge failed: %s; merge --abort failed: %w",
@@ -148,6 +147,9 @@ func abortFailedMerge(ctx context.Context, dir string, mergeOut []byte) error {
 	if abortCode != 0 {
 		return fmt.Errorf("git merge failed: %s; merge --abort failed: %s",
 			strings.TrimSpace(string(mergeOut)), strings.TrimSpace(string(abortOut)))
+	}
+	if readErr != nil {
+		return fmt.Errorf("git merge failed: %s; read conflicts: %w", strings.TrimSpace(string(mergeOut)), readErr)
 	}
 	return &MergeConflictError{Paths: paths}
 }

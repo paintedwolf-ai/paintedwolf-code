@@ -86,8 +86,8 @@ func readOperationIndexWithLimit(ctx context.Context, dir string, opts gitexec.O
 		}
 	}
 	entries := operationIndex{}
-	args := append([]string{"--literal-pathspecs", "ls-files", "--stage", "-z", "--"}, paths...)
-	err := gitexec.RunRecords(ctx, dir, args, opts, func(raw []byte) error {
+	args := append([]string{"--literal-pathspecs", "ls-files", "--stage", "--"}, paths...)
+	err := gitexec.ReadPaths(ctx, dir, args, opts, func(raw []byte) error {
 		meta, path, ok := strings.Cut(string(raw), "\t")
 		fields := strings.Fields(meta)
 		if !ok || len(fields) != 3 || !validObjectID(fields[1]) {
