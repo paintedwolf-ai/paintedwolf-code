@@ -416,6 +416,7 @@ var stock = map[string]Code{
 	"RECALL_QUERY_INVALID":                             {"RECALL_QUERY_INVALID", api.ToolResultUiVisibilityBenign},
 	"RECALL_SCOPE_NOT_PERMITTED":                       {"RECALL_SCOPE_NOT_PERMITTED", api.ToolResultUiVisibilityBenign},
 	"RECALL_UNAVAILABLE":                               {"RECALL_UNAVAILABLE", api.ToolResultUiVisibilityBenign},
+	"RECORDS_VALUE_UNKNOWN":                            {"RECORDS_VALUE_UNKNOWN", api.ToolResultUiVisibilityBenign},
 	"REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED":       {"REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED", api.ToolResultUiVisibilityBenign},
 	"REMOTE_PACKAGE_EXECUTION_DESTINATION_DENIED":      {"REMOTE_PACKAGE_EXECUTION_DESTINATION_DENIED", api.ToolResultUiVisibilityBenign},
 	"REMOTE_PACKAGE_EXECUTION_REQUIRES_FRESH_BOUNDARY": {"REMOTE_PACKAGE_EXECUTION_REQUIRES_FRESH_BOUNDARY", api.ToolResultUiVisibilityBenign},

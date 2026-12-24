@@ -2236,6 +2236,11 @@
       "emit": "guard:recall",
       "summary": "The recorded index could not be read."
     },
+    "RECORDS_VALUE_UNKNOWN": {
+      "category": "informational",
+      "emit": "guard:records_value_unknown",
+      "summary": "A query returned no rows because `{{ paintedwolf.database_column }}` in `{{ paintedwolf.database_relation }}` never holds the value it was compared with."
+    },
     "REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED": {
       "branch_instruction": "Separate package acquisition from the later local-tool action that needs the extra capability",
       "category": "recoverable",
