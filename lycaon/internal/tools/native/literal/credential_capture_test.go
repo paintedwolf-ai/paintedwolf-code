@@ -1,29 +1,57 @@
 package literal
 
 import (
-	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/tools"
+	"strings"
 	"testing"
+
+	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 )
 
-type noAttributedInputDelivery struct{}
+const credentialText = "VISIBLE=ok\nSECRET=person-secret-value\n"
 
-func (noAttributedInputDelivery) Start(string)                                      {}
-func (noAttributedInputDelivery) Current(context.Context, string) (bool, error)     { return true, nil }
-func (noAttributedInputDelivery) Await(context.Context, tools.CredentialWait) error { return nil }
-func (noAttributedInputDelivery) ForgetProject(context.Context, string) error       { return nil }
-func (noAttributedInputDelivery) Authored(context.Context, tools.AuthoredCredentialValues) error {
-	return nil
-}
-func (noAttributedInputDelivery) Delivered(context.Context, tools.CredentialFileRead) error {
-	return errors.New("captured command input is not an attributed delivery")
+// Every utility that hands a named credential file's bytes to its output
+// records that the chat read it, whole or streamed.
+func TestUtilitiesRecordTheCredentialFilesTheyRead(t *testing.T) {
+	for _, argv := range [][]string{
+		{"cat", ".env"}, {"cat", "-n", ".env"}, {"head", "-n", "1", ".env"}, {"tail", "-n", "1", ".env"},
+		{"nl", ".env"}, {"od", "-c", ".env"}, {"xxd", ".env"}, {"hexdump", "-C", ".env"}, {"strings", ".env"},
+		{"base64", ".env"}, {"diff", "notes.txt", ".env"}, {"cat", "linked.txt"},
+	} {
+		t.Run(strings.Join(argv, " "), func(t *testing.T) {
+			h := newHarness(t, map[string]string{".env": credentialText, "notes.txt": "plain\n"})
+			symlink(t, ".env", h.root+"/linked.txt")
+			reads := &nativefixture.CredentialReads{}
+			h.tc.Effects.CredentialFiles = reads
+			out := h.exec("", argv...)
+			if out.err != nil || out.stdout == "" {
+				t.Fatalf("utility produced nothing: stdout=%q stderr=%q err=%v", out.stdout, out.stderr, out.err)
+			}
+			if got := reads.Files(); len(got) != 1 || reads.Content(got[0]) != credentialText {
+				t.Fatalf("recorded reads = %q", got)
+			}
+		})
+	}
 }
 
-func TestCapturingInputDoesNotReportAttributedDelivery(t *testing.T) {
-	h := newHarness(t, map[string]string{".env": "VISIBLE=ok\nSECRET=person-secret-value\n"})
-	h.tc.Effects.CredentialFiles = noAttributedInputDelivery{}
-	h.exec("", "cat", ".env").expect(t, "credential input", "VISIBLE=ok\nSECRET=person-secret-value\n", "", 0)
+func TestOrdinaryFilesAreNotCredentialReads(t *testing.T) {
+	h := newHarness(t, map[string]string{"notes.txt": "plain\n", ".env.example": "SECRET=\n"})
+	reads := &nativefixture.CredentialReads{}
+	h.tc.Effects.CredentialFiles = reads
+	h.exec("", "cat", "notes.txt", ".env.example").expect(t, "ordinary input", "plain\nSECRET=\n", "", 0)
+	if got := reads.Files(); len(got) != 0 {
+		t.Fatalf("recorded reads = %q", got)
+	}
 }
 
-func (noAttributedInputDelivery) RetryCoverage(string) {}
+// A credential file's text reaches no one until its exposure is recorded.
+func TestUnrecordedCredentialReadDeliversNothing(t *testing.T) {
+	refused := errors.New("record unavailable")
+	h := newHarness(t, map[string]string{".env": credentialText})
+	h.tc.Effects.CredentialFiles = &nativefixture.CredentialReads{Refuse: refused}
+	for _, argv := range [][]string{{"cat", ".env"}, {"base64", ".env"}} {
+		if out := h.exec("", argv...); !errors.Is(out.err, refused) || out.stdout != "" {
+			t.Fatalf("%v delivered %q with error %v", argv, out.stdout, out.err)
+		}
+	}
+}
