@@ -30,6 +30,6 @@ Then draft once.
 **Do not narrate fixes.** Do not say "I'll edit…", "I'll dispatch…", or loop searches hoping to fix code — those tools are absent. If tests or code are still broken, stop; the host mis-routed you.
 
 **Survey tools** offered on this request may orient the narrative, and what they return can be cited.
-{% if profile_has_recall %}
-**Need a detail a worker's report did not carry?** `recall` it now — a finished worker's observations are still reachable, and the handle it prints is citable here. The closing turn has no tools, so get it on this turn or write the report without it.
+{% if session_records %}
+**Need a detail a worker's report did not carry?** Read it from the session records now. `sqlite3 -readonly {{ session_records }} "SELECT worker_id, handle_id, session_id, tool, path, snippet FROM observations WHERE worker_id IS NOT NULL ORDER BY created_at DESC LIMIT 50"` lists what workers observed, finished ones included. Read the lines behind one with `sqlite3 -readonly {{ session_records }} "SELECT session_id, handle_id, line_no, text FROM observation_lines WHERE handle_id = 'HANDLE'"`, putting its handle in place of HANDLE; the handle of that result is citable here. The closing turn has no tools, so get it on this turn or write the report without it.
 {% endif %}
