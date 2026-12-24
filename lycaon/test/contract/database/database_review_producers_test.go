@@ -223,8 +223,9 @@ var reviewProducers = map[relation.ReviewReason]struct {
 		request: renaming("old", "offsetof"), state: workspace.ReviewRefused,
 	},
 	relation.ReasonIncompleteRecheck: {
-		source:  map[string]string{"a.js": "function old(a){ return a; }\nfunction run(){ return old(2); }\n"},
-		request: renaming("old", "class"), state: workspace.ReviewRefused,
+		// The new name is a keyword, so the declaration no longer parses.
+		source:  map[string]string{"a.c": "static int old(int a, int b){ return a; }\nint run(int a, int b){ return old(a, b); }\n"},
+		request: renaming("old", "constexpr"), state: workspace.ReviewRefused,
 	},
 	relation.ReasonPreviewTooLarge: {
 		source:  map[string]string{"source.go": callingOften(2600)},
