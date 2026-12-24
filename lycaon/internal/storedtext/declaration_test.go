@@ -26,14 +26,8 @@ func TestEveryTextColumnIsDeclared(t *testing.T) {
 	}
 }
 
-func TestDeclaredReasonsAndOwnersAreDefined(t *testing.T) {
-	declared := Declared()
-	for name, table := range declared.Tables {
-		for reason := range table.Reasons {
-			if declared.Reasons[reason] == "" {
-				t.Errorf("%s gives the undefined reason %q", name, reason)
-			}
-		}
+func TestDeclaredOwnersNameTheirColumns(t *testing.T) {
+	for name, table := range Declared().Tables {
 		if (table.Owner == "") != (len(table.Owned) == 0) {
 			t.Errorf("%s must name an owner together with its columns", name)
 		}

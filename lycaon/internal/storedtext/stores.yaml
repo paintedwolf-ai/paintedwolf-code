@@ -7,15 +7,14 @@
 #   column that holds the digest of another one.
 # owner, owned: columns their own store rewrites, with files and other tables.
 # The other keys say why a column is not screened again:
-reasons:
-  record: An identifier, digest, time, state or name the host writes itself.
-  place: A path or name of the user's files that the host opens; a masked one names nothing.
-  files: The user's own files, their history and their editor state, kept exact.
-  project: What a scan or a briefing found in the project's files; belongs to no chat.
-  exact: What a person approved or wrote, or what the host will run; one changed byte breaks it.
-  sealed: Encrypted with a key from the device's credential store.
-  audit: Part of a record that is never rewritten; screened when it is written.
-  transit: Held only until it is published, and screened again before that.
+#  record: An identifier, digest, time, state or name the host writes itself.
+#  place: A path or name of the user's files that the host opens; a masked one names nothing.
+#  files: The user's own files, their history and their editor state, kept exact.
+#  project: What a scan or a briefing found in the project's files; belongs to no chat.
+#  exact: What a person approved or wrote, or what the host will run; one changed byte breaks it.
+#  sealed: Encrypted with a key from the device's credential store.
+#  audit: Part of a record that is never rewritten; screened when it is written.
+#  transit: Held only until it is published, and screened again before that.
 tables:
   approval_operations:
     screened:

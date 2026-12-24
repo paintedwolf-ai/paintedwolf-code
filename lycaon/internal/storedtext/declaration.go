@@ -17,18 +17,29 @@ var storesYAML []byte
 
 // Declaration covers every text column of the store.
 type Declaration struct {
-	// Reasons says why a column under that name is not screened again.
-	Reasons map[string]string `yaml:"reasons"`
-	Tables  map[string]Table  `yaml:"tables"`
+	Tables map[string]Table `yaml:"tables"`
 }
 
 // Table declares the text columns of one table.
 type Table struct {
 	Screened []Rows `yaml:"screened"`
 	// Owner is the bound store that rewrites the Owned columns.
-	Owner   string              `yaml:"owner"`
-	Owned   []string            `yaml:"owned"`
-	Reasons map[string][]string `yaml:",inline"`
+	Owner string   `yaml:"owner"`
+	Owned []string `yaml:"owned"`
+	// Unscreened are the other columns, under the reason stores.yaml explains.
+	Unscreened Unscreened `yaml:",inline"`
+}
+
+// Unscreened lists columns a sweep leaves as they are.
+type Unscreened struct {
+	Record  []string `yaml:"record"`
+	Place   []string `yaml:"place"`
+	Files   []string `yaml:"files"`
+	Project []string `yaml:"project"`
+	Exact   []string `yaml:"exact"`
+	Sealed  []string `yaml:"sealed"`
+	Audit   []string `yaml:"audit"`
+	Transit []string `yaml:"transit"`
 }
 
 // Rows are the columns to screen in the rows a session holds.
@@ -43,16 +54,14 @@ type Rows struct {
 
 // Columns lists every column the table declares, repeats included.
 func (t Table) Columns() []string {
-	columns := slices.Clone(t.Owned)
+	left := t.Unscreened
+	columns := slices.Concat(t.Owned, left.Record, left.Place, left.Files, left.Project, left.Exact, left.Sealed, left.Audit, left.Transit)
 	for _, rows := range t.Screened {
 		columns = append(columns, rows.Text...)
 		columns = append(columns, rows.JSON...)
 		for digest := range rows.SHA256 {
 			columns = append(columns, digest)
 		}
-	}
-	for _, reason := range t.Reasons {
-		columns = append(columns, reason...)
 	}
 	return columns
 }
