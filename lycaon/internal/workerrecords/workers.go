@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -188,14 +189,8 @@ func checkCreateBindings(ctx context.Context, q *db.Queries, sessionID string, s
 			return err
 		}
 	}
-	if spec.WorkflowRunID != "" {
-		owner, err := q.GetWorkflowRunSessionID(ctx, spec.WorkflowRunID)
-		if db.IsNoRows(err) || (err == nil && owner != sessionID) {
-			return ErrBindingInvalid
-		}
-		if err != nil {
-			return err
-		}
+	if err := checkRun(ctx, q, sessionID, spec.WorkflowRunID); err != nil {
+		return err
 	}
 	if spec.WorkflowWorkID == "" {
 		return nil
@@ -216,6 +211,21 @@ func checkCreateBindings(ctx context.Context, q *db.Queries, sessionID string, s
 		}
 	}
 	return nil
+}
+
+// checkRun confirms the run belongs to the session and still takes workers.
+func checkRun(ctx context.Context, q *db.Queries, sessionID, runID string) error {
+	if runID == "" {
+		return nil
+	}
+	owner, err := q.GetWorkflowRunSessionID(ctx, runID)
+	if db.IsNoRows(err) || (err == nil && owner != sessionID) {
+		return ErrBindingInvalid
+	}
+	if err != nil {
+		return err
+	}
+	return runstate.RequireOpenRun(ctx, q, runID)
 }
 
 func checkChildSession(ctx context.Context, q *db.Queries, sessionID, childSessionID string) error {
@@ -483,14 +493,8 @@ func (s *Store) UpdatePlanned(ctx context.Context, actor Actor, op Op, workerID 
 		if err != nil {
 			return Worker{}, err
 		}
-		if spec.WorkflowRunID != "" {
-			owner, oErr := q.GetWorkflowRunSessionID(ctx, spec.WorkflowRunID)
-			if db.IsNoRows(oErr) || (oErr == nil && owner != w.SessionID) {
-				return Worker{}, ErrBindingInvalid
-			}
-			if oErr != nil {
-				return Worker{}, oErr
-			}
+		if err := checkRun(ctx, q, w.SessionID, spec.WorkflowRunID); err != nil {
+			return Worker{}, err
 		}
 		now := s.stamp()
 		var runID sql.NullString
