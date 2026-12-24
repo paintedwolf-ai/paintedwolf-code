@@ -201,6 +201,7 @@ func (c countdownContext) Done() <-chan struct{} {
 // A cancelled read is a cancellation wherever it was reached, never damage, a
 // changed database or an unknown name.
 func TestCancellationKeepsItsMeaningOnEveryRoute(t *testing.T) {
+	t.Parallel()
 	for name, route := range databaseRoutes() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
