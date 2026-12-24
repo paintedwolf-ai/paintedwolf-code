@@ -145,7 +145,7 @@ func (h *scriptedHarness) outcome(jobID string) Outcome {
 
 func (h *scriptedHarness) promote(jobID string) string {
 	h.t.Helper()
-	service := &worker.MergeService{Queue: h.tasks, Branches: h.queue.Branches, Store: worker.NewSQLStore(h.database), Projects: h.projects, Workspace: h.manager, DataDir: h.t.TempDir(), SourceLedger: h.ledger, SourceHistory: h.ledger.Walk}
+	service := &worker.MergeService{Queue: h.tasks, Branches: h.queue.Branches, Store: worker.NewSQLStore(h.database), Projects: h.projects, Workspace: h.manager, DataDir: h.t.TempDir(), Sources: worker.PromotionSources{Ledger: h.ledger, History: h.ledger.Walk}}
 	promoted, err := service.PromoteOverlay(h.t.Context(), h.parent.ID, jobID, api.PromoteOverlayInput{})
 	testutil.FailErr(h.t, "promote", err)
 	if promoted.Status != api.WorkerMergeStatusMerged {
