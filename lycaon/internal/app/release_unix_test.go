@@ -63,7 +63,7 @@ type heldSweep struct {
 func holdSweeps(matcher *secretmatch.Matcher) *heldSweep {
 	held := &heldSweep{entered: make(chan struct{}, 1)}
 	matcher.SetHarvestSource(func(ctx context.Context) []secretmatch.HarvestedValue {
-		if secretmatch.AskAttributionFrom(ctx).RootSessionID != releaseChat {
+		if secretmatch.AskAttributionFrom(ctx).SessionID != releaseChat {
 			return nil
 		}
 		select {
