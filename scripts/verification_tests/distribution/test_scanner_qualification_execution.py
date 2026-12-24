@@ -27,7 +27,7 @@ class ScannerQualificationTests(unittest.TestCase):
         (self.scripts / "test-execution.py").write_text("import sys\nassert sys.argv[1:] == ['holding']\n")
         (self.scripts / "resolve-opengrep.sh").write_text('''#!/bin/sh
 case "$1" in
- --dir-only) [ "$FIXTURE_MISSING" != directory ] || exit 41; printf '%s\\n' "$FIXTURE_ENGINE_DIR" ;;
+ --dir-only) [ "$FIXTURE_MISSING" != directory ] || exit 41; printf '%s\\n' "${OPENGREP_STAGE_DIR:-$FIXTURE_STAGE_DIR}/bundled/engine" ;;
  --identity-only) [ "$FIXTURE_MISSING" != identity ] || exit 42; printf '%s\\n' "$FIXTURE_IDENTITY" ;;
  *) exit 43 ;;
 esac
@@ -42,13 +42,15 @@ pathlib.Path(os.environ['FIXTURE_RESULT']).write_text(json.dumps({
  'required': os.environ.get('LYCAON_SCANNER_SUITE_REQUIRED'),
  'engine_root': os.environ.get('LYCAON_ENGINE_ROOT')}))
 ''')
-        self.env = {**os.environ, "FIXTURE_ENGINE_DIR": str(self.root / "engine/bin/opengrep"),
+        inherited = {name: value for name, value in os.environ.items()
+                     if name not in ("LYCAON_ENGINE_ROOT", "OPENGREP_STAGE_DIR")}
+        self.env = {**inherited, "FIXTURE_STAGE_DIR": str(self.root / "engine"),
                     "FIXTURE_IDENTITY": IDENTITY, "FIXTURE_RESULT": str(self.result),
                     "FIXTURE_MISSING": "", "GOFLAGS": "-mod=readonly"}
 
-    def invoke(self, command, missing=""):
+    def invoke(self, command, missing="", **env):
         return subprocess.run(command, cwd=self.root,
-                              env={**self.env, "FIXTURE_MISSING": missing},
+                              env={**self.env, "FIXTURE_MISSING": missing, **env},
                               text=True, capture_output=True)
 
     def test_full_catalog_recipe_carries_authenticated_identity_and_requires_scanners(self):
@@ -66,6 +68,13 @@ pathlib.Path(os.environ['FIXTURE_RESULT']).write_text(json.dumps({
         self.assertIn("--full", invocation["arguments"])
         self.assertIn("integration", invocation["arguments"])
         self.assertIn("fixture/scanners", invocation["arguments"])
+
+    def test_scanner_joins_the_engine_folder_it_was_given(self):
+        given = self.root / "installed engines"
+        stage = next(s for s in planning.expand(["test:full"]) if s["kind"] == "go")
+        result = self.invoke(planning.digest_command(stage, ["fixture/scanners"]), LYCAON_ENGINE_ROOT=str(given))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(self.result.read_text())["engine_root"], str(given))
 
     def test_missing_engine_or_identity_fails_before_any_scanner_test_runs(self):
         stage = planning.expand(["test:full"])[0]
