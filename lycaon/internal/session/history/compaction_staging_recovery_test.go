@@ -146,27 +146,27 @@ func seedMultiPassCompactionSession(t *testing.T, h *durableHistoryHarness, pair
 	testutil.FailErr(t, "create staging recovery session", err)
 
 	msgs := []api.Message{{
-		ID:      "vf06-opener-request",
+		ID:      "stage-opener-request",
 		Role:    api.MessageRoleUser,
 		Origin:  api.MessageOriginUser,
 		Content: "Inspect repository boundaries and retain verification evidence.",
 	}}
 	exitZero := 0
 	for i := 1; i <= pairCount; i++ {
-		callID := fmt.Sprintf("vf06-call-%03d", i)
+		callID := fmt.Sprintf("stage-call-%03d", i)
 		handles := []string{
-			fmt.Sprintf("command#vf06-handle-%03d", i),
-			fmt.Sprintf("read#vf06-handle-%03d", i),
+			fmt.Sprintf("command#stage-handle-%03d", i),
+			fmt.Sprintf("read#stage-handle-%03d", i),
 		}
 		msgs = append(msgs,
 			api.Message{
-				ID:        fmt.Sprintf("vf06-asst-%03d", i),
+				ID:        fmt.Sprintf("stage-asst-%03d", i),
 				Role:      api.MessageRoleAssistant,
 				Content:   fmt.Sprintf("Step %03d observation: %s", i, strings.Repeat("module boundary detail ", 150)),
 				ToolCalls: []api.ToolCall{{ID: callID, Name: "command", Args: map[string]any{"command": fmt.Sprintf("cat pkg/mod_%03d.go", i)}}},
 			},
 			api.Message{
-				ID:              fmt.Sprintf("vf06-tool-%03d", i),
+				ID:              fmt.Sprintf("stage-tool-%03d", i),
 				Role:            api.MessageRoleTool,
 				EvidenceHandles: handles,
 				ToolResult: &api.ToolResult{
@@ -174,8 +174,8 @@ func seedMultiPassCompactionSession(t *testing.T, h *durableHistoryHarness, pair
 					Tool:           "command",
 					Outcome:        api.ToolResultOutcomeCompleted,
 					Content:        fmt.Sprintf("Tool %03d output: %s", i, strings.Repeat("verified line ", 200)),
-					Invocation:     &api.InvocationReceipt{ID: fmt.Sprintf("vf06-rcpt-%03d", i), ToolCallID: callID, Tool: "command", Invoked: true, Status: "completed", SourceVerdict: "passed"},
-					CommandProgram: &api.CommandProgramReceipt{ID: fmt.Sprintf("vf06-prog-%03d", i), ParentReceiptID: fmt.Sprintf("vf06-rcpt-%03d", i), State: "completed", StatusCode: &exitZero},
+					Invocation:     &api.InvocationReceipt{ID: fmt.Sprintf("stage-rcpt-%03d", i), ToolCallID: callID, Tool: "command", Invoked: true, Status: "completed", SourceVerdict: "passed"},
+					CommandProgram: &api.CommandProgramReceipt{ID: fmt.Sprintf("stage-prog-%03d", i), ParentReceiptID: fmt.Sprintf("stage-rcpt-%03d", i), State: "completed", StatusCode: &exitZero},
 				},
 			},
 		)
@@ -479,7 +479,65 @@ func (f stagingRecoveryFixture) testInterruptAfterStagingUnchanged(t *testing.T)
 	assertEquivalentPublicOutcome(t, "interrupt_after_durable_staging_unchanged", capturePublicOutcome(t, h, sessID, f.cfg), f.baselineOutcome)
 }
 
+func postReopenCanonicalRows() []api.Message {
+	rows := []api.Message{{
+		ID:      "post-reopen-oversized",
+		Role:    api.MessageRoleAssistant,
+		Content: "Post-reopen analysis: " + strings.Repeat("new canonical evidence ", 420),
+	}}
+	for i := range 18 {
+		rows = append(rows, api.Message{
+			ID:      fmt.Sprintf("post-reopen-tail-%02d", i),
+			Role:    api.MessageRoleAssistant,
+			Content: fmt.Sprintf("post-reopen tail note %02d", i),
+		})
+	}
+	return rows
+}
+
+func earliestPendingSourceOrd(c *messageview.Continuation) int64 {
+	var minOrd int64
+	for _, src := range c.Sources {
+		if src.IsPendingReference() && (minOrd == 0 || src.Ord < minOrd) {
+			minOrd = src.Ord
+		}
+	}
+	return minOrd
+}
+
+func survivingPageIDs(c *messageview.Continuation) []uint64 {
+	var ids []uint64
+	for _, f := range c.Summary.Facts {
+		if f.PageID > 0 && !slices.Contains(ids, f.PageID) {
+			ids = append(ids, f.PageID)
+		}
+	}
+	return ids
+}
+
 func (f stagingRecoveryFixture) testInterruptAfterStagingNewCanonicalRows(t *testing.T) {
+	newRows := postReopenCanonicalRows()
+
+	// Uninterrupted equivalent control with the same appended rows after Pass 1.
+	ctrlDir := t.TempDir()
+	ctrlH := openDurableHistoryHarness(t, ctrlDir, filepath.Join(ctrlDir, "ctrl.db"), t.TempDir(), f.cfg, true)
+	ctrlSess, _ := seedMultiPassCompactionSession(t, ctrlH, f.pairCount)
+	buildMultiPassReferencesBaseline(t, ctrlH, ctrlSess.ID, 140)
+	runPassAndWait(t, ctrlH.svc, ctrlSess.ID)
+	testutil.FailErr(t, "append equivalent control rows", ctrlH.store.Transcript.AppendMessages(t.Context(), ctrlSess.ID, newRows...))
+	for pass := 0; pass < f.maxPasses; pass++ {
+		runPassAndWait(t, ctrlH.svc, ctrlSess.ID)
+		_, cont, _ := effectiveViewContinuation(t, ctrlH.store, ctrlSess.ID)
+		if cont.Reason == messageview.ContinuationReasonSummarized {
+			break
+		}
+	}
+	ctrlCalls := ctrlH.summarizer.synthCalls()
+	ctrlH = ctrlH.reopen(t)
+	ctrlOutcome := capturePublicOutcome(t, ctrlH, ctrlSess.ID, f.cfg)
+	ctrlH.close(t)
+
+	// Interrupted path: stage Pass 1 behind held prefix, reopen, append the same rows, and recover.
 	h, sessID, _, summaryBefore := f.prepareHeldBaseline(t)
 	runPassAndWait(t, h.svc, sessID)
 	callsAfterStage := h.summarizer.synthCalls()
@@ -491,39 +549,34 @@ func (f stagingRecoveryFixture) testInterruptAfterStagingNewCanonicalRows(t *tes
 
 	h = h.reopen(t)
 	defer h.close(t)
-	newRows := []api.Message{{
-		ID:      "vf06-post-reopen-oversized",
-		Role:    api.MessageRoleAssistant,
-		Content: "Post-reopen analysis: " + strings.Repeat("new canonical evidence ", 420),
-	}}
-	for i := range 18 {
-		newRows = append(newRows, api.Message{
-			ID:      fmt.Sprintf("vf06-post-reopen-tail-%02d", i),
-			Role:    api.MessageRoleAssistant,
-			Content: fmt.Sprintf("post-reopen tail note %02d", i),
-		})
-	}
 	testutil.FailErr(t, "append new canonical rows after reopen", h.store.Transcript.AppendMessages(t.Context(), sessID, newRows...))
 
 	for pass := 0; pass < f.maxPasses; pass++ {
 		runPassAndWait(t, h.svc, sessID)
 		_, cont, _ := effectiveViewContinuation(t, h.store, sessID)
 		if cont.SummaryThroughOrd < stagedOrd {
-			t.Fatalf("pass %d regressed below proven staged coverage %d (staged gap=%d sources=%d): got summary=%d gap=%d through=%d sources=%d",
-				pass, stagedOrd, stagedCont.UnsummarizedGapOrd, len(stagedCont.Sources),
-				cont.SummaryThroughOrd, cont.UnsummarizedGapOrd, cont.ThroughOrd, len(cont.Sources))
+			t.Fatalf("pass %d regressed below proven staged coverage %d (staged gap=%d earliestPending=%d pages=%v): got summary=%d gap=%d earliestPending=%d pages=%v through=%d",
+				pass, stagedOrd, stagedCont.UnsummarizedGapOrd, earliestPendingSourceOrd(stagedCont), survivingPageIDs(stagedCont),
+				cont.SummaryThroughOrd, cont.UnsummarizedGapOrd, earliestPendingSourceOrd(cont), survivingPageIDs(cont), cont.ThroughOrd)
 		}
 		if cont.Reason == messageview.ContinuationReasonSummarized {
 			break
 		}
 	}
-	if got, want := h.summarizer.synthCalls(), f.baselineCalls-callsAfterStage; got > want {
-		t.Fatalf("reopen with new canonical rows re-summarized staged coverage: got %d synth calls, want <= %d", got, want)
+	if gotTotal := callsAfterStage + h.summarizer.synthCalls(); gotTotal > ctrlCalls {
+		t.Fatalf("reopen with new canonical rows spent %d total synthesis calls, exceeding equivalent uninterrupted control %d", gotTotal, ctrlCalls)
 	}
 	got := capturePublicOutcome(t, h, sessID, f.cfg)
-	if got.reason != messageview.ContinuationReasonSummarized || got.summaryThroughOrd != got.throughOrd ||
-		got.unsummarizedGap != 0 || !slices.Contains(got.tailMessageIDs, "vf06-post-reopen-tail-17") {
-		t.Fatalf("reopen with new canonical rows did not settle cleanly: %+v", got)
+	assertEquivalentPublicOutcome(t, "interrupt_after_durable_staging_new_canonical_rows", got, ctrlOutcome)
+
+	// Verify the complete ordered appended suffix derived from generated rows.
+	wantSuffixIDs := make([]string, 0, len(newRows))
+	for _, r := range newRows {
+		wantSuffixIDs = append(wantSuffixIDs, r.ID)
+	}
+	if len(got.tailMessageIDs) < len(wantSuffixIDs) ||
+		!slices.Equal(got.tailMessageIDs[len(got.tailMessageIDs)-len(wantSuffixIDs):], wantSuffixIDs) {
+		t.Fatalf("appended canonical suffix mismatch:\n got tail=%v\nwant suffix=%v", got.tailMessageIDs, wantSuffixIDs)
 	}
 }
 

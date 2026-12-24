@@ -223,10 +223,10 @@ func testRequestEfficiencyStagedRecovery(t *testing.T) {
 	ownerCtx := h.OwnerCtx(t, ctx)
 
 	seedReplayLongHistory(t, h, ownerCtx, sess.ID, "stage", 64, false)
-	stagedBeforeClose, genBeforeClose, callsBeforeClose := stageEnrichmentBehindHeldPrefix(t, ctx, h, ownerCtx, sess.ID, synth, passBudget)
+	stagedBeforeClose, genBeforeClose, _ := stageEnrichmentBehindHeldPrefix(t, ctx, h, ownerCtx, sess.ID, synth, passBudget)
 	testutil.FailErr(t, "close host with durable staged enrichment", h.Close())
 
-	callsAfterSettle, wantGen, _ := verifyReopenedStagedRecovery(t, ctx, storeDir, workspace, sess.ID, client, replayCompaction, stagedBeforeClose, genBeforeClose)
+	_, wantGen, _ := verifyReopenedStagedRecovery(t, ctx, storeDir, workspace, sess.ID, client, replayCompaction, stagedBeforeClose, genBeforeClose)
 
 	reopen2 := BuildForTestAt(t, storeDir, WithLLMClient(client))
 	reopen2.Start(t)
@@ -239,7 +239,4 @@ func testRequestEfficiencyStagedRecovery(t *testing.T) {
 			ok, finalView.Generation, wantGen)
 	}
 	testutil.FailErr(t, "close reopen2 host", reopen2.Close())
-
-	t.Logf("VF06_STAGED_RECOVERY_METRICS calls_before_close=%d calls_after_reopen=%d final_gen=%d through_ord=%d sources=%d",
-		callsBeforeClose, callsAfterSettle, finalView.Generation, finalView.Continuation.ThroughOrd, len(finalView.Continuation.Sources))
 }
