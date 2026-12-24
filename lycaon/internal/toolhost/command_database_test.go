@@ -17,9 +17,11 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -430,7 +432,11 @@ func TestDatabaseStopNamesOneExplainedReason(t *testing.T) {
 		if noCommandStop[kind] {
 			continue
 		}
-		stop := projectpaths.DatabaseStop(kind, limit, result)
+		stopped := *limit
+		if kind == shell.RecordsCoded {
+			stopped.Err = &scan.DrilldownReject{Code: policycode.ScanNotFound}
+		}
+		stop := projectpaths.DatabaseStop(kind, &stopped, result)
 		// A stop that leaves the saved state unverified must reach the person.
 		if quiet := stop.Code.UIVisibility() == api.ToolResultUiVisibilityBenign; quiet == kind.IsStateUnverified() {
 			t.Fatalf("%s: %s quiet=%v", kind, stop.Code, quiet)

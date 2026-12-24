@@ -30,3 +30,48 @@ var allReviewActionValues = []ReviewAction{
 func AllReviewActionValues() []ReviewAction {
 	return append([]ReviewAction(nil), allReviewActionValues...)
 }
+
+// IsAwaitingApproval reports whether the value is in the awaiting_approval
+// group: A person can do it with a write that waits for approval.
+func (v ReviewAction) IsAwaitingApproval() bool {
+	switch v {
+	case ActionAuthorize, ActionDecline:
+		return true
+	}
+	return false
+}
+
+// ReviewActionAwaitingApprovalValues returns the awaiting_approval group in vocab order.
+func ReviewActionAwaitingApprovalValues() []ReviewAction {
+	return []ReviewAction{ActionAuthorize, ActionDecline}
+}
+
+// IsReady reports whether the value is in the ready group: A person can do it
+// with a proposal whose changes were checked.
+func (v ReviewAction) IsReady() bool {
+	switch v {
+	case ActionInspect, ActionApply, ActionCancel:
+		return true
+	}
+	return false
+}
+
+// ReviewActionReadyValues returns the ready group in vocab order.
+func ReviewActionReadyValues() []ReviewAction {
+	return []ReviewAction{ActionInspect, ActionApply, ActionCancel}
+}
+
+// IsUnsettled reports whether the value is in the unsettled group: A person
+// can do it when a publication did not finish.
+func (v ReviewAction) IsUnsettled() bool {
+	switch v {
+	case ActionReconcile:
+		return true
+	}
+	return false
+}
+
+// ReviewActionUnsettledValues returns the unsettled group in vocab order.
+func ReviewActionUnsettledValues() []ReviewAction {
+	return []ReviewAction{ActionReconcile}
+}

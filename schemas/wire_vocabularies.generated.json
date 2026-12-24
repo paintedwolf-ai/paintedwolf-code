@@ -1381,6 +1381,27 @@
         "records_coded"
       ],
       "groups": {
+        "recovery_safe": [
+          "unknown_name",
+          "attach_refused",
+          "records_read_only",
+          "records_filter_required",
+          "records_not_available",
+          "records_copy_refused",
+          "records_coded"
+        ],
+        "request": [
+          "read_only",
+          "unsupported",
+          "syntax",
+          "unknown_object",
+          "unknown_name",
+          "attach_refused",
+          "missing",
+          "stale",
+          "review_denied",
+          "admission"
+        ],
         "state_unverified": [
           "recovery",
           "stale",
@@ -1397,6 +1418,13 @@
           "review_denied",
           "admission",
           "execution",
+          "busy",
+          "interrupted",
+          "budget_exceeded"
+        ],
+        "undecided": [
+          "recovery",
+          "unreadable",
           "busy",
           "interrupted",
           "budget_exceeded"
@@ -1427,7 +1455,21 @@
         "reconcile",
         "authorize",
         "decline"
-      ]
+      ],
+      "groups": {
+        "awaiting_approval": [
+          "authorize",
+          "decline"
+        ],
+        "ready": [
+          "inspect",
+          "apply",
+          "cancel"
+        ],
+        "unsettled": [
+          "reconcile"
+        ]
+      }
     },
     "DatabaseReviewOperation": {
       "values": [

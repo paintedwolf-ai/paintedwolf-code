@@ -384,7 +384,7 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 		for _, c := range changes {
 			out.Changes = append(out.Changes, c.Preview)
 		}
-	default:
+	case workspace.ActionApply, workspace.ActionCancel:
 		enter := func(dir string, paths []string) (func(), error) {
 			return s.enterDatabaseReview(ctx, sess, profile, tc, origin, f, entry, dir, paths)
 		}
@@ -395,6 +395,8 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 		if out.Plan, err = reviewer.sourcePlan(ctx, item); err != nil {
 			return out, err
 		}
+	default:
+		return out, workspace.ErrUnavailable
 	}
 	err = f.Guard(ctx, []string{entry.Key}, func() error { return nil })
 	if action != workspace.ActionInspect {

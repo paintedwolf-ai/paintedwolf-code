@@ -122,12 +122,26 @@ func (w reviewWorld) decide(t *testing.T, around func(workspace.Publish) workspa
 
 const (
 	reviewedSource = "package src\nfunc Caller(){ Callee() }\nfunc Callee(){}\n"
-	renameCallee   = "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'NEW' FROM definitions d CROSS JOIN snapshot s WHERE d.path='source.go' AND d.name='Callee'"
 	retargetCall   = "INSERT INTO retarget_requests(snapshot_id,site_id,expected_callee_id,replacement_id) SELECT s.snapshot_id,c.site_id,c.callee_id,d.id FROM calls c CROSS JOIN snapshot s CROSS JOIN definitions d WHERE d.name='Other'"
-	renameJava     = "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'NEW' FROM definitions d CROSS JOIN snapshot s WHERE d.name='old'"
 )
 
-func renaming(request, name string) string { return strings.Replace(request, "NEW", name, 1) }
+// renaming reads the definition first and names it in the request, so that a
+// gap in the source reaches the proposal and not the selection.
+func renaming(name, next string) func(*testing.T, reviewWorld) string {
+	return func(t *testing.T, w reviewWorld) string {
+		t.Helper()
+		found := w.run(t, "SELECT id FROM definitions WHERE name='"+name+"'")
+		id := strings.TrimSpace(found.Stdout)
+		if id == "" {
+			t.Fatalf("no definition %s: %+v", name, found.Refusal)
+		}
+		return "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT snapshot_id,'" + id + "','" + next + "' FROM snapshot"
+	}
+}
+
+func asking(request string) func(*testing.T, reviewWorld) string {
+	return func(*testing.T, reviewWorld) string { return request }
+}
 
 func unchanged(p workspace.Publish) workspace.Publish { return p }
 
@@ -136,57 +150,58 @@ func unchanged(p workspace.Publish) workspace.Publish { return p }
 // was made come from sourceAnswers.
 var reviewProducers = map[relation.ReviewReason]struct {
 	source  map[string]string
-	request string
+	request func(*testing.T, reviewWorld) string
 	before  func(*testing.T, reviewWorld)
 	after   func(*testing.T, reviewWorld)
 	state   workspace.ReviewState
 }{
 	relation.ReasonStaleSnapshot: {
-		request: "SELECT 1", state: workspace.ReviewRefused,
+		request: asking("SELECT 1"), state: workspace.ReviewRefused,
 		// The first command saves a request that it cannot hand over, and the
 		// source changes before the next command does.
 		before: func(t *testing.T, w reviewWorld) {
 			w.run(t, "CREATE TABLE kept(i)")
+			request := renaming("Callee", "Next")(t, w)
 			w.execLedger(t, "ALTER TABLE reviews RENAME TO away")
-			w.run(t, renaming(renameCallee, "Next"))
+			w.run(t, request)
 			w.execLedger(t, "ALTER TABLE away RENAME TO reviews")
 			w.write(t, "source.go", reviewedSource+"func Added(){}\n")
 		},
 	},
 	relation.ReasonIncompleteInventory: {
 		source:  map[string]string{"source.go": reviewedSource, "large.go": "package src\n//" + strings.Repeat("x", graph.MaxFileBytes) + "\n"},
-		request: renaming(renameCallee, "Next"), state: workspace.ReviewRefused,
+		request: renaming("Callee", "Next"), state: workspace.ReviewRefused,
 	},
 	relation.ReasonIncompleteSource: {
 		source:  map[string]string{"source.go": reviewedSource + "func Open(){ elsewhere.Missing() }\n"},
-		request: renaming(renameCallee, "Next"), state: workspace.ReviewRefused,
+		request: renaming("Callee", "Next"), state: workspace.ReviewRefused,
 	},
 	relation.ReasonUnsafeRename: {
 		source:  map[string]string{"source.go": reviewedSource + "func Taken(){}\n"},
-		request: renaming(renameCallee, "Taken"), state: workspace.ReviewRefused,
+		request: renaming("Callee", "Taken"), state: workspace.ReviewRefused,
 	},
 	relation.ReasonUnsafeRetarget: {
 		source:  map[string]string{"source.go": reviewedSource + "func Other(n int){}\n"},
-		request: retargetCall, state: workspace.ReviewRefused,
+		request: asking(retargetCall), state: workspace.ReviewRefused,
 	},
 	relation.ReasonResultTooLarge: {
 		source:  map[string]string{"source.go": reviewedSource + "//" + strings.Repeat("x", graph.MaxFileBytes-len(reviewedSource)-10) + "\n"},
-		request: renaming(renameCallee, "Replacement"), state: workspace.ReviewRefused,
+		request: renaming("Callee", "Replacement"), state: workspace.ReviewRefused,
 	},
 	relation.ReasonBindingChanged: {
 		source:  map[string]string{"A.java": "class A {\n  static void old(){}\n  static void run(){ old(); }\n}\n"},
-		request: renaming(renameJava, "assert"), state: workspace.ReviewRefused,
+		request: renaming("old", "assert"), state: workspace.ReviewRefused,
 	},
 	relation.ReasonIncompleteRecheck: {
 		source:  map[string]string{"A.java": "class A {\n  private static void old(){}\n  static void run(){ old(); elsewhere.missing(); String s = \"NextStep\"; }\n}\n"},
-		request: renaming(renameJava, "Next"), state: workspace.ReviewRefused,
+		request: renaming("old", "Next"), state: workspace.ReviewRefused,
 	},
 	relation.ReasonPreviewTooLarge: {
 		source:  map[string]string{"source.go": "package src\nfunc Caller(){\n" + strings.Repeat("Callee()\n", 3000) + "}\nfunc Callee(){}\n"},
-		request: renaming(renameCallee, "N"+strings.Repeat("n", 250)), state: workspace.ReviewRefused,
+		request: renaming("Callee", "N"+strings.Repeat("n", 250)), state: workspace.ReviewRefused,
 	},
 	relation.ReasonCannotValidateSource: {
-		request: renaming(renameCallee, "Next"), state: workspace.ReviewFailed,
+		request: renaming("Callee", "Next"), state: workspace.ReviewFailed,
 		// The source changes between the saved request and its proposal.
 		before: func(t *testing.T, w reviewWorld) {
 			w.run(t, "CREATE TABLE kept(i)")
@@ -205,7 +220,7 @@ var reviewProducers = map[relation.ReviewReason]struct {
 		},
 	},
 	relation.ReasonDestinationScope: {
-		request: renaming(renameCallee, "Next"), state: workspace.ReviewRefused,
+		request: renaming("Callee", "Next"), state: workspace.ReviewRefused,
 		before: func(_ *testing.T, w reviewWorld) {
 			profile := w.f.defaultProfile
 			profile.WriteGlobs = []string{"docs/**"}
@@ -213,20 +228,20 @@ var reviewProducers = map[relation.ReviewReason]struct {
 		},
 	},
 	relation.ReasonDestinationReadOnly: {
-		request: renaming(renameCallee, "Next"), state: workspace.ReviewRefused,
+		request: renaming("Callee", "Next"), state: workspace.ReviewRefused,
 		before: func(t *testing.T, w reviewWorld) {
 			testutil.FailErr(t, "protect source", os.Chmod(filepath.Join(w.f.Dir, "source.go"), 0o400))
 		},
 	},
 	relation.ReasonSourceChanged: {
-		request: renaming(renameCallee, "Next"), state: workspace.ReviewFailed,
+		request: renaming("Callee", "Next"), state: workspace.ReviewFailed,
 		after: func(t *testing.T, w reviewWorld) {
 			w.write(t, "source.go", reviewedSource+"func Added(){}\n")
 			w.decide(t, unchanged)
 		},
 	},
 	relation.ReasonNoPublication: {
-		request: renaming(renameCallee, "Next"), state: workspace.ReviewFailed,
+		request: renaming("Callee", "Next"), state: workspace.ReviewFailed,
 		// The host stops after the approval and before it changes a file.
 		after: func(t *testing.T, w reviewWorld) {
 			reviews, item := w.decide(t, func(workspace.Publish) workspace.Publish {
@@ -246,7 +261,7 @@ var reviewProducers = map[relation.ReviewReason]struct {
 			"caller.go": "package src\nfunc Caller(){ Callee() }\n",
 			"source.go": "package src\nfunc Callee(){}\n",
 		},
-		request: renaming(renameCallee, "Next"), state: workspace.ReviewPartial,
+		request: renaming("Callee", "Next"), state: workspace.ReviewPartial,
 		// Another program edits the second file while the first is saved.
 		after: func(t *testing.T, w reviewWorld) {
 			w.decide(t, func(publish workspace.Publish) workspace.Publish {
@@ -283,7 +298,7 @@ func TestEveryDatabaseReviewReasonHasARealProducer(t *testing.T) {
 			if producer.before != nil {
 				producer.before(t, w)
 			}
-			if out := w.run(t, producer.request); out.Status != 0 {
+			if out := w.run(t, producer.request(t, w)); out.Status != 0 {
 				t.Fatalf("request %+v refusal=%+v", out, out.Refusal)
 			}
 			if producer.after != nil {

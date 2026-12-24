@@ -86,6 +86,37 @@ func AllErrorKindValues() []ErrorKind {
 	return append([]ErrorKind(nil), allErrorKindValues...)
 }
 
+// IsRecoverySafe reports whether the value is in the recovery_safe group: A
+// correct next command cannot repeat or extend a write that was already
+// committed.
+func (v ErrorKind) IsRecoverySafe() bool {
+	switch v {
+	case UnknownName, AttachRefused, RecordsReadOnly, RecordsFilterRequired, RecordsNotAvailable, RecordsCopyRefused, RecordsCoded:
+		return true
+	}
+	return false
+}
+
+// ErrorKindRecoverySafeValues returns the recovery_safe group in vocab order.
+func ErrorKindRecoverySafeValues() []ErrorKind {
+	return []ErrorKind{UnknownName, AttachRefused, RecordsReadOnly, RecordsFilterRequired, RecordsNotAvailable, RecordsCopyRefused, RecordsCoded}
+}
+
+// IsRequest reports whether the value is in the request group: The answer is
+// about the request or the caller, not about the state of the saved data.
+func (v ErrorKind) IsRequest() bool {
+	switch v {
+	case ReadOnly, Unsupported, Syntax, UnknownObject, UnknownName, AttachRefused, Missing, Stale, ReviewDenied, Admission:
+		return true
+	}
+	return false
+}
+
+// ErrorKindRequestValues returns the request group in vocab order.
+func ErrorKindRequestValues() []ErrorKind {
+	return []ErrorKind{ReadOnly, Unsupported, Syntax, UnknownObject, UnknownName, AttachRefused, Missing, Stale, ReviewDenied, Admission}
+}
+
 // IsStateUnverified reports whether the value is in the state_unverified
 // group: A command stopped by it says so with
 // COMMAND_DATABASE_STATE_UNVERIFIED, which the person sees.
@@ -116,4 +147,19 @@ func (v ErrorKind) IsStopped() bool {
 // ErrorKindStoppedValues returns the stopped group in vocab order.
 func ErrorKindStoppedValues() []ErrorKind {
 	return []ErrorKind{ReadOnly, Unsupported, Syntax, UnknownObject, AttachRefused, ReviewRequired, ReviewDenied, Admission, Execution, Busy, Interrupted, BudgetExceeded}
+}
+
+// IsUndecided reports whether the value is in the undecided group: The host
+// could not read or reach what the answer needs, so nothing was decided.
+func (v ErrorKind) IsUndecided() bool {
+	switch v {
+	case Recovery, Unreadable, Busy, Interrupted, BudgetExceeded:
+		return true
+	}
+	return false
+}
+
+// ErrorKindUndecidedValues returns the undecided group in vocab order.
+func ErrorKindUndecidedValues() []ErrorKind {
+	return []ErrorKind{Recovery, Unreadable, Busy, Interrupted, BudgetExceeded}
 }

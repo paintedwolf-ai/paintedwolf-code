@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -58,6 +59,9 @@ func publicationFailure(err error) error {
 		return err
 	}
 	var conflict *ExecutionRevisionConflict
+	if outsideScope(err) {
+		return &workspace.SourceError{Reason: relation.ReasonDestinationScope}
+	}
 	rejected := toolrejection.AsToolReject(err)
 	if rejected == nil || errors.As(err, &conflict) || rejected.Code == policycode.TextWriteConflict || rejected.Code == policycode.EditFileTooLarge {
 		return destinationFailure(err)
@@ -70,10 +74,16 @@ func publicationFailure(err error) error {
 func refusedOr(err error, reason relation.ReviewReason) error {
 	var rejected *toolrejection.ToolReject
 	var path *projectpaths.PathError
-	if errors.As(err, &rejected) || errors.As(err, &path) || errors.Is(err, projectroot.ErrPathEscape) {
+	if errors.As(err, &rejected) || errors.As(err, &path) || errors.Is(err, projectroot.ErrPathEscape) || outsideScope(err) {
 		return &workspace.SourceError{Reason: reason}
 	}
 	return workspace.Unreadable(err)
+}
+
+// outsideScope reports that the profile of this chat may not reach the path.
+func outsideScope(err error) bool {
+	var scope *sandbox.ScopeError
+	return errors.As(err, &scope)
 }
 
 func (e ExecutionRevisions) DatabaseBases(ctx context.Context, tc tools.ToolContext, entry workspace.Entry, p relation.Preview) ([]string, error) {

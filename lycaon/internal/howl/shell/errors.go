@@ -272,17 +272,6 @@ func Discovery(err error) (string, bool) {
 	return e.relation, true
 }
 
-// RecoverySafeAfterCommit reports whether recovery for this stop kind cannot
-// replay or extend an earlier committed write in the same batch (for example,
-// a prose-only refusal or a read-only example query).
-func (k ErrorKind) RecoverySafeAfterCommit() bool {
-	switch k {
-	case UnknownName, AttachRefused, RecordsReadOnly, RecordsFilterRequired, RecordsNotAvailable, RecordsCopyRefused, RecordsCoded:
-		return true
-	}
-	return false
-}
-
 // RecoveryTarget extracts the public relation name, if any, that recovery
 // should target for this stop error, and reports whether recovery may be
 // attached for this stop kind.
@@ -296,12 +285,7 @@ func RecoveryTarget(reason ErrorKind, err error) (string, bool) {
 	if denied, ok := RecordsDenied(err); ok {
 		return string(denied.Relation), true
 	}
-	switch reason {
-	case ReadOnly, AttachRefused, UnknownName, RecordsReadOnly, RecordsNotAvailable, RecordsCopyRefused, RecordsCoded:
-		return "", true
-	default:
-		return "", false
-	}
+	return "", reason == ReadOnly || reason.IsRecoverySafe()
 }
 
 // Use SQLite lexer tokens only to narrow a failed lookup, never to infer

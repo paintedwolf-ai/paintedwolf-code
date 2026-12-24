@@ -21,15 +21,17 @@ import (
 var operandReasonPrograms = map[projectpaths.OperandReason]string{
 	projectpaths.OperandArguments:    `dirname one two`,
 	projectpaths.OperandEmptyOrNUL:   `cat ""`,
-	projectpaths.OperandNotUTF8:      `realpath -m $'n\xff'`,
-	projectpaths.OperandLineBreak:    `native_path -- $'name\n'`,
+	projectpaths.OperandLineBreak:    "native_path -- \"name\n\"",
 	projectpaths.OperandNullDevice:   `readlink /dev/null`,
-	projectpaths.OperandReadOnlyFile: `printf one > kept.txt; chmod 444 kept.txt; printf two > kept.txt`,
+	projectpaths.OperandReadOnlyFile: `printf two > locked.txt`,
 }
 
 // operandReasonPaths holds the path operation for each reason that takes
 // another platform, or a folder that changes between two steps.
 var operandReasonPaths = map[projectpaths.OperandReason]func(*testing.T) error{
+	projectpaths.OperandNotUTF8: func(*testing.T) error {
+		return projectpaths.ValidateOperand("n\xff", fspath.WindowsOperandNames())
+	},
 	projectpaths.OperandWindowsPath: func(*testing.T) error {
 		return projectpaths.ValidateOperand(`C:name.txt`, fspath.WindowsOperandNames())
 	},
@@ -39,8 +41,9 @@ var operandReasonPaths = map[projectpaths.OperandReason]func(*testing.T) error{
 	projectpaths.OperandNotAFolder: func(t *testing.T) error {
 		tc := operandContext(t)
 		testutil.FailErr(t, "write a file", os.WriteFile(filepath.Join(tc.Source.Roots[0].Path, "file.txt"), nil, 0600))
-		_, err := projectpaths.NewProgramPaths(t.Context(), nil, tc, "file.txt")
-		return err
+		paths, err := projectpaths.NewProgramPaths(t.Context(), nil, tc, "")
+		testutil.FailErr(t, "bind the folder", err)
+		return paths.Chdir(t.Context(), "file.txt", false)
 	},
 	projectpaths.OperandFolderChanged: func(t *testing.T) error {
 		tc := operandContext(t)
@@ -78,7 +81,9 @@ func TestEveryOperandReasonHasARealProducer(t *testing.T) {
 			if program == "" {
 				t.Fatal("nothing makes the host give this reason")
 			}
-			out := callComposedProgram(t, newComposedProgramFixture(t), program)
+			f := newComposedProgramFixture(t)
+			testutil.FailErr(t, "write a read-only file", os.WriteFile(filepath.Join(f.Dir, "locked.txt"), nil, 0400))
+			out := callComposedProgram(t, f, program)
 			if out.Refusal == nil || out.Refusal.Code != policycode.CommandOperandInvalid.String() || out.Refusal.DeliveryFailure != nil || out.Refusal.Details["operand_reason"] != string(reason) {
 				t.Fatalf("outcome=%+v refusal=%+v", out, out.Refusal)
 			}
