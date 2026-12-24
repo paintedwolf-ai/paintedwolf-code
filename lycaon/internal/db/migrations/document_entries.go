@@ -38,11 +38,12 @@ func DocumentEntries() Part {
 }
 
 // settleEditorRetargets moves the documents of each rename that reached disk.
-// A document stays where another one already holds the new path.
+// A document stays where another one already holds the new path. Its unfinished
+// saves go with it.
 func settleEditorRetargets(ctx context.Context, tx *sql.Tx) error {
 	rows, err := tx.QueryContext(ctx, `SELECT r.project_id, r.branch_id, r.root_id, r.from_path, r.to_path
  FROM editor_retargets r JOIN source_mutations m ON m.id=r.source_operation_id AND m.project_id=r.project_id
- WHERE m.status='committed' ORDER BY r.created_at, r.id`)
+ WHERE m.status='committed' ORDER BY r.rowid`)
 	if err != nil {
 		return err
 	}
@@ -73,5 +74,10 @@ func settleEditorRetargets(ctx context.Context, tx *sql.Tx) error {
 			return fmt.Errorf("settle a renamed editor document: %w", err)
 		}
 	}
-	return nil
+	if len(retargets) == 0 {
+		return nil
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE editor_mutations SET path=(SELECT path FROM editor_documents WHERE id=document_id)
+ WHERE status IN ('prepared','file_applied')`)
+	return err
 }

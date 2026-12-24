@@ -102,11 +102,10 @@ func (s *SourceMutationService) prepareAgentEffectOpt(ctx context.Context, effec
 			return nil, err
 		}
 	}
-	if effect.Record.Op == api.SourceChangeOpRename {
-		if err := s.Journal.requireNoUnsavedText(ctx, effect.Record.ProjectID, effect.Record.BranchID, effect.Record.RootID, effect.Record.Path); err != nil {
-			return nil, err
-		}
+	if err := s.CheckMove(ctx, effect.Record, effect.Target.Root); err != nil {
+		return nil, err
 	}
+	effect.Change.BranchID = effect.Record.BranchID
 	// The operation ID identifies one admitted filesystem effect.
 	effect.Record.OperationID = id
 	var digestHex string

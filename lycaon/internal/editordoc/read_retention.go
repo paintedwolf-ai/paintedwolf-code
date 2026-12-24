@@ -139,15 +139,17 @@ func (o documentOpener) reserveDocumentSource(ctx context.Context, p *project.Pr
 
 func (o documentOpener) requireDocumentPlace(ctx context.Context, d *Document) error {
 	s := o.s
-	moving, err := s.sourcePaths.MoveUnsettled(ctx, d.ProjectID, d.BranchID, d.RootID, d.Path)
-	if err != nil {
-		return err
-	}
-	if moving {
-		return projectsource.ErrSourceBusy
+	if s.operations != nil {
+		unsettled, err := s.operations.UnsettledOperation(ctx, d.ProjectID, d.BranchID, d.RootID, d.Path)
+		if err != nil {
+			return err
+		}
+		if unsettled != "" {
+			return projectsource.ErrSourceBusy
+		}
 	}
 	var rootID, path string
-	err = s.store.db.QueryRowContext(ctx, `SELECT root_id, path FROM editor_documents WHERE id=?`, d.ID).Scan(&rootID, &path)
+	err := s.store.db.QueryRowContext(ctx, `SELECT root_id, path FROM editor_documents WHERE id=?`, d.ID).Scan(&rootID, &path)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}

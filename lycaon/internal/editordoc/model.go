@@ -82,7 +82,8 @@ type DocumentReplica struct {
 	replicaCommit       *replicaCommit
 }
 
-// HoldsDraft reports whether the document carries text the file does not.
+// HoldsDraft reports whether the document carries text the file does not. A
+// query asks the same with db.UnsavedEditorText.
 func (d *Document) HoldsDraft() bool { return d.Dirty || d.HeldAgentVersionID != "" }
 
 // DraftSHA256 hashes the encoded draft or reuses the clean file's hash.

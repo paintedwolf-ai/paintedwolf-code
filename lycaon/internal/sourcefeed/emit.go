@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceworkspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -26,6 +29,7 @@ type Change struct {
 	ProjectID     string                  `json:",omitempty"`
 	WorkspaceID   string                  `json:",omitempty"`
 	WorkspaceKind api.SourceWorkspaceKind `json:",omitempty"`
+	BranchID      sourcebranch.ID         `json:",omitempty"`
 	RootID        string                  `json:",omitempty"`
 	FromRootID    string                  `json:",omitempty"`
 	Path          string                  `json:",omitempty"`
@@ -47,6 +51,8 @@ type Change struct {
 	EchoGitOID   string      `json:"-"`
 	AfterMode    os.FileMode `json:"-"`
 	HasAfterMode bool        `json:"-"`
+	// staying are the paths of open documents that did not go with a rename.
+	staying []string
 	TS           time.Time   `json:",omitempty"`
 }
 
@@ -191,13 +197,13 @@ func projectSignal(projectID, workspaceID string, resync, gitChanged bool) (api.
 	}, nil
 }
 
-// EmitProjectBatch publishes changes in a project's attached roots as one event.
-func EmitProjectBatch(ctx context.Context, projectID string, roots []projectroot.RootRef, changes []Change) error {
+// EmitProjectBatchTx stages changes in a project's attached roots as one event.
+func EmitProjectBatchTx(ctx context.Context, tx *sql.Tx, projectID string, roots []projectroot.RootRef, changes []Change) (*StagedDelivery, error) {
 	workspaceID := sourceworkspace.ID(projectID, roots)
 	for i := range changes {
 		changes[i].ProjectID, changes[i].WorkspaceID, changes[i].WorkspaceKind = projectID, workspaceID, api.SourceWorkspaceKindProject
 	}
-	return EmitBatch(ctx, changes)
+	return EmitBatchTx(ctx, tx, changes)
 }
 
 // EmitTx stages one source event in the caller's transaction.
@@ -205,8 +211,13 @@ func EmitTx(ctx context.Context, tx *sql.Tx, c Change) (*StagedDelivery, error) 
 	return EmitBatchTx(ctx, tx, []Change{c})
 }
 
-// EmitBatchTx stages one bounded batch in the caller's transaction.
+// EmitBatchTx stages one bounded batch in the caller's transaction, which
+// already holds the records of the changes.
 func EmitBatchTx(ctx context.Context, tx *sql.Tx, changes []Change) (*StagedDelivery, error) {
+	changes, err := withStayingDocuments(ctx, tx, changes)
+	if err != nil {
+		return nil, err
+	}
 	prepared, err := prepareChanges(changes, false)
 	if err != nil {
 		return nil, err
@@ -215,6 +226,27 @@ func EmitBatchTx(ctx context.Context, tx *sql.Tx, changes []Change) (*StagedDeli
 		return nil, nil
 	}
 	return stageDelivery(ctx, tx, prepared)
+}
+
+// withStayingDocuments names the open documents that a recorded rename left at
+// their old path.
+func withStayingDocuments(ctx context.Context, tx *sql.Tx, changes []Change) ([]Change, error) {
+	out := slices.Clone(changes)
+	for i, change := range out {
+		if change.Op != api.SourceChangeOpRename || change.FromPath == "" {
+			continue
+		}
+		from := db.EditorPlace{ProjectID: change.ProjectID, BranchID: change.BranchID.String(), RootID: change.FromRootID, Path: change.FromPath}
+		if from.RootID == "" {
+			from.RootID = change.RootID
+		}
+		paths, err := db.EditorDocumentPathsAt(ctx, tx, from)
+		if err != nil {
+			return nil, err
+		}
+		out[i].staying = paths
+	}
+	return out, nil
 }
 
 func stageDelivery(ctx context.Context, tx *sql.Tx, prepared preparedChanges) (*StagedDelivery, error) {
@@ -279,6 +311,7 @@ func (c Change) event() api.SourceChange {
 		Path:        filepath.ToSlash(strings.TrimSpace(c.Path)),
 		FromRootID:  strings.TrimSpace(c.FromRootID),
 		FromPath:    filepath.ToSlash(strings.TrimSpace(c.FromPath)),
+		StayingDocuments: c.staying,
 		Op:          c.Op,
 		Origin:      c.Origin,
 		IsDir:       isDir,

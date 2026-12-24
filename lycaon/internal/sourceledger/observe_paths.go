@@ -91,7 +91,7 @@ func (s *Inventory) observePaths(ctx context.Context, projectID string, roots []
 	if err != nil {
 		failures = append(failures, err)
 	}
-	recorded := moved + len(landed)
+	recorded := moved + landed
 	// History moved without a path batch of its own; projections re-read.
 	if recorded > 0 {
 		if err := sourcefeed.EmitProjectSignal(ctx, projectID, rootRefsOf(roots)); err != nil {
@@ -101,11 +101,11 @@ func (s *Inventory) observePaths(ctx context.Context, projectID string, roots []
 	return recorded, errors.Join(failures...)
 }
 
-// recordPathDrift lands one batch of observations in one transaction and
-// returns those that still held.
-func (s *Inventory) recordPathDrift(ctx context.Context, projectID string, roots []RootSpec, drifts []pathDrift, transitionByRoot map[string]string, actor *Contributor) ([]pathDrift, error) {
+// recordPathDrift lands one batch of observations in one transaction, with
+// the event about those that moved. It returns how many still held.
+func (s *Inventory) recordPathDrift(ctx context.Context, projectID string, roots []RootSpec, drifts []pathDrift, transitionByRoot map[string]string, actor *Contributor) (int, error) {
 	if len(drifts) == 0 {
-		return nil, nil
+		return 0, nil
 	}
 	cause := observationCause{actor: actor, batchID: newID(), window: s.commands.attributionWindow(projectID, roots)}
 	prepared := make([]*preparedObservation, 0, len(drifts))
@@ -118,7 +118,7 @@ func (s *Inventory) recordPathDrift(ctx context.Context, projectID string, roots
 		cause.gitTransitionID = transitionByRoot[drift.rootID]
 		item, err := s.prepareObservation(ctx, projectID, drift, newID(), cause)
 		if err != nil {
-			return nil, fmt.Errorf("prepare %s: %w", drift.head.Path, err)
+			return 0, fmt.Errorf("prepare %s: %w", drift.head.Path, err)
 		}
 		prepared = append(prepared, item)
 	}
@@ -126,25 +126,30 @@ func (s *Inventory) recordPathDrift(ctx context.Context, projectID string, roots
 	defer s.recordMu.Unlock()
 	tx, err := s.sqlDB.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	scope, err := s.writer.mutationObservationScope(ctx, tx, projectID)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	var recorded []pathDrift
 	for i, item := range prepared {
 		landed, err := item.commit(ctx, tx, scope)
 		if err != nil {
-			return nil, fmt.Errorf("record %s: %w", item.head.Path, err)
+			return 0, fmt.Errorf("record %s: %w", item.head.Path, err)
 		}
 		if landed {
 			recorded = append(recorded, drifts[i])
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
+	delivery, err := sourcefeed.EmitProjectBatchTx(ctx, tx, projectID, rootRefsOf(roots), observedMoves(recorded))
+	if err != nil {
+		return 0, fmt.Errorf("announce moves: %w", err)
 	}
-	return recorded, nil
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	delivery.DeliverCommitted()
+	return len(recorded), nil
 }

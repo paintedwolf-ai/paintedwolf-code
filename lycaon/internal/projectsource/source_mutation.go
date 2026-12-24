@@ -52,7 +52,7 @@ func NewSourceMutationService(database db.Handle, ledger *sourceledger.Store) *S
 	history := &SourceHistory{db: database, recovery: recovery, history: make(map[string]*sourceHistoryEntry)}
 	recovery.quota = history.recoveryQuotaBytes
 	service := &SourceMutationService{
-		recorder: recorder, Journal: journal, Paths: &SourcePaths{journal: journal}, History: history, recovery: recovery,
+		recorder: recorder, Journal: journal, Paths: &SourcePaths{}, History: history, recovery: recovery,
 		Effects:    &SourceEffects{Journal: journal, recovery: recovery, trash: desktoptrash.Move, sameFilesystem: fspath.SameFilesystem, relocate: fseffect.RelocateGuarded},
 		settlement: &sourceSettlement{db: database, recorder: recorder, Journal: journal, History: history},
 	}
@@ -255,6 +255,14 @@ func (s *SourceMutationService) execute(ctx context.Context, operationID, projec
 		return append(json.RawMessage(nil), row.Response...), nil
 	}
 	defer release()
+	if row.Status == SourceMutationPrepared {
+		for _, record := range row.Plan.ledgerInputs(operationID) {
+			if err := s.CheckMove(ctx, record, row.Plan.RootPath); err != nil {
+				row.Status, row.Error = SourceMutationFailed, err.Error()
+				return nil, errors.Join(err, s.Journal.update(context.WithoutCancel(ctx), row))
+			}
+		}
+	}
 	return s.resume(ctx, row)
 }
 

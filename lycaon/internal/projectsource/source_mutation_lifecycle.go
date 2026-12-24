@@ -50,11 +50,6 @@ func (s *SourceMutationService) lifecycle(ctx context.Context, operationID strin
 		if resolveErr != nil {
 			return nil, resolveErr
 		}
-		if kind == sourcePlanRename {
-			if err := s.Journal.requireNoUnsavedText(ctx, p.SourceID(), p.BranchForRoot(root.ID), root.ID, toRel); err != nil {
-				return nil, err
-			}
-		}
 		identity, identityErr := fspath.EntryIdentity(fromAbs)
 		if identityErr != nil {
 			return nil, identityErr

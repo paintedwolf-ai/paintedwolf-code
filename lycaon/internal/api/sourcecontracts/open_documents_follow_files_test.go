@@ -14,6 +14,7 @@ import (
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/project"
@@ -50,9 +51,9 @@ func newMovedDocuments(t *testing.T) *movedDocuments {
 	ledger, database, withLedger := contractfixture.TestSourceLedger(t)
 	f.ledger, f.database = ledger, database
 	f.srv = contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sessionstore.NewSQL(database)), func(d *hostapi.Dependencies) {
-		f.editors = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects)
+		f.editors = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects, documentcore.New)
 		f.mutations = d.Source.SourceMutations
-		f.editors.SetSourcePaths(f.mutations.Paths)
+		f.editors.SetSourceMutations(f.mutations)
 		d.Source.EditorDocuments = f.editors
 	})
 	roots := make([]project.AttachRootParams, 2)

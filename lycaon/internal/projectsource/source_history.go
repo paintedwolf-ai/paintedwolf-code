@@ -196,11 +196,6 @@ func (s *SourceMutationService) applyHistory(ctx context.Context, operationID st
 			return nil, ErrSourceMutationDiverged
 		}
 		plan.BranchID = p.BranchForRoot(plan.RootID)
-		if plan.Kind == sourcePlanRename {
-			if err := s.Journal.requireNoUnsavedText(ctx, p.SourceID(), plan.BranchID, plan.RootID, plan.ToPath); err != nil {
-				return nil, err
-			}
-		}
 		plan.SessionID, plan.Turn = strings.TrimSpace(req.SessionID), req.Turn
 		plan.HistoryEntryID, plan.HistoryTransition = entry.ID, direction
 		plan.Cause = "source_history_" + direction

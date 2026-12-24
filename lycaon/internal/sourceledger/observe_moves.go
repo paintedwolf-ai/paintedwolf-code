@@ -48,13 +48,7 @@ func (s *Inventory) observeMoves(ctx context.Context, projectID string, roots []
 		}
 	}
 	landed, err := s.recordPathDrift(ctx, projectID, roots, drifts, transitionByRoot, actor)
-	if err != nil {
-		return 0, errors.Join(append(failures, err)...)
-	}
-	if err := sourcefeed.EmitProjectBatch(ctx, projectID, rootRefsOf(roots), observedMoves(landed)); err != nil {
-		failures = append(failures, fmt.Errorf("signal: %w", err))
-	}
-	return len(landed), errors.Join(failures...)
+	return landed, errors.Join(append(failures, err)...)
 }
 
 // leftEntries returns the open documents whose entry has gone, and notes the
@@ -210,11 +204,16 @@ func (s *Inventory) recordedSize(ctx context.Context, head db.SourceBranchHeads)
 	return version.ByteSize, err
 }
 
+// observedMoves announces the recorded files that are at another place.
 func observedMoves(drifts []pathDrift) []sourcefeed.Change {
 	changes := make([]sourcefeed.Change, 0, len(drifts))
 	isDir := false
 	for _, drift := range drifts {
+		if drift.movedTo == nil {
+			continue
+		}
 		changes = append(changes, sourcefeed.Change{
+			BranchID: sourcebranch.ID(drift.head.BranchID),
 			RootID: drift.movedTo.RootID, Path: drift.movedTo.Path, FromRootID: drift.head.RootID, FromPath: drift.head.Path,
 			Op: api.SourceChangeOpRename, Origin: api.SourceChangeOriginExternal, IsDir: &isDir, AfterSHA256: drift.observed.sha,
 		})

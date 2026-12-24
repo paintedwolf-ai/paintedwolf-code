@@ -186,6 +186,7 @@ func (s *MergeService) promotedSourceFacts(
 		changes:   make([]sourcefeed.Change, 0, len(ordered)),
 		documents: documents,
 	}
+	identities := make([]string, 0, len(ordered))
 	for _, raw := range ordered {
 		target, ok := targets[strings.TrimSpace(raw)]
 		if !ok || target.abs == "" {
@@ -244,7 +245,9 @@ func (s *MergeService) promotedSourceFacts(
 			facts.recordFile(*snapshot)
 		}
 		facts.changes = append(facts.changes, promotedChange(record, workspaceID, target.abs))
+		identities = append(identities, record.FileID)
 	}
+	facts.changes = joinMovedFiles(facts.changes, identities)
 	return facts, nil
 }
 
@@ -252,11 +255,39 @@ func (s *MergeService) promotedSourceFacts(
 func promotedChange(record sourceledger.RecordInput, workspaceID, abs string) sourcefeed.Change {
 	return sourcefeed.Change{
 		ProjectID: record.ProjectID, WorkspaceID: workspaceID, RootID: record.RootID, Path: record.Path,
-		WorkspaceKind: api.SourceWorkspaceKindProject,
-		Op:            record.Op, Origin: record.Origin,
+		WorkspaceKind: api.SourceWorkspaceKindProject, BranchID: record.BranchID,
+		Op: record.Op, Origin: record.Origin,
 		SessionID: record.SessionID, JobID: record.JobID, Turn: record.Turn, ToolCallID: record.ToolCallID,
 		AfterSHA256: record.AfterSHA256, AbsPath: abs,
 	}
+}
+
+// joinMovedFiles announces the deletion and the creation of one file as its
+// move. fileIDs names the file of each change.
+func joinMovedFiles(changes []sourcefeed.Change, fileIDs []string) []sourcefeed.Change {
+	left := map[string]int{}
+	for i, change := range changes {
+		if change.Op == api.SourceChangeOpDelete && fileIDs[i] != "" {
+			left[fileIDs[i]] = i
+		}
+	}
+	joined := map[int]bool{}
+	for i := range changes {
+		from, moved := left[fileIDs[i]]
+		if !moved || changes[i].Op != api.SourceChangeOpCreate {
+			continue
+		}
+		changes[i].Op = api.SourceChangeOpRename
+		changes[i].FromRootID, changes[i].FromPath, changes[i].FromAbsPath = changes[from].RootID, changes[from].Path, changes[from].AbsPath
+		joined[from] = true
+	}
+	out := changes[:0]
+	for i, change := range changes {
+		if !joined[i] {
+			out = append(out, change)
+		}
+	}
+	return out
 }
 
 // Text snapshots require retained, decodable bytes.

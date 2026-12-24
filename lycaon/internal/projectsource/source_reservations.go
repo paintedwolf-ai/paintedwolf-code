@@ -15,7 +15,6 @@ import (
 )
 
 type SourcePaths struct {
-	journal      *SourceMutationJournal
 	stateMu      sync.Mutex
 	reservations map[*sourceReservation]struct{}
 	historyLocks keylock.Group

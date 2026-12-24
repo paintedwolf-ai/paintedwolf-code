@@ -48,7 +48,7 @@ type Store struct {
 	recordMu       sync.Mutex
 	outsideRoots   sync.Map
 	mutationScopes MutationScopeProvider
-	documentsMoved atomic.Pointer[func(context.Context, []string)]
+	documentsMoved atomic.Pointer[func(context.Context, []db.MovedEditorDocument)]
 	Content        *sourceblob.Store
 	Baselines      *workspacebaseline.Store
 	Snapshots      *sourcesnapshot.Store
