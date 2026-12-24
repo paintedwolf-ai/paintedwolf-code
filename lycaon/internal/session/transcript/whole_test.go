@@ -13,7 +13,8 @@ import (
 )
 
 // A transcript read from end to end is one moment of the chat: rows removed and
-// appended while it is read change nothing in it, and no batch grows with it.
+// appended while it is read change nothing in it, and no batch grows with it. A
+// worker's call carries the summary of that moment, however far below it stands.
 func TestReadWholeTranscriptIsOneMomentInBoundedBatches(t *testing.T) {
 	ctx := t.Context()
 	repositories := storetest.New(t, testdbseed.DefaultProjectID)
@@ -24,6 +25,16 @@ func TestReadWholeTranscriptIsOneMomentInBoundedBatches(t *testing.T) {
 	for i := range cap(rows) {
 		rows = append(rows, api.Message{ID: fmt.Sprintf("m%d", i), Role: api.MessageRoleUser, Content: "original"})
 	}
+	const job = "job-1"
+	_, err = repositories.DB().ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, prompt, brief, created_at) VALUES (?, ?, ?, 'implementer', 'p', 'b', '2026-12-20T00:00:00Z')`, job, testdbseed.DefaultProjectID, sess.ID)
+	testutil.FailErr(t, "insert worker job", err)
+	summary := func(id string, status api.WorkerSummaryStatus) api.Message {
+		return api.Message{ID: id, Role: api.MessageRoleUser, WorkerID: job, WorkerSummary: &api.WorkerSummaryMeta{WorkerID: job, AgentType: "implementer", Status: status}}
+	}
+	// The call comes in a batch read after the change, its summary in the last one.
+	rows[wholeTranscriptBatch] = api.Message{ID: rows[wholeTranscriptBatch].ID, Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "task", Dispatch: &api.WorkerDispatch{WorkerID: job}}}
+	last := len(rows) - 1
+	rows[last] = summary(rows[last].ID, api.WorkerSummaryStatusHeld)
 	testutil.FailErr(t, "append transcript", repositories.Transcript.AppendMessages(ctx, sess.ID, rows...))
 	stored, err := repositories.Transcript.GetTranscriptPage(ctx, sess.ID, api.TranscriptPageQuery{Limit: 1})
 	testutil.FailErr(t, "read watermark", err)
@@ -33,7 +44,7 @@ func TestReadWholeTranscriptIsOneMomentInBoundedBatches(t *testing.T) {
 		if batches == 0 {
 			_, err := repositories.DB().ExecContext(ctx, `DELETE FROM messages WHERE session_id = ? AND ord > ?`, sess.ID, wholeTranscriptBatch/2)
 			testutil.FailErr(t, "rewind while reading", err)
-			testutil.FailErr(t, "append while reading", repositories.Transcript.AppendMessages(ctx, sess.ID, api.Message{ID: "later", Role: api.MessageRoleUser, Content: "later"}))
+			testutil.FailErr(t, "append while reading", repositories.Transcript.AppendMessages(ctx, sess.ID, summary("later", api.WorkerSummaryStatusComplete)))
 		}
 		batches++
 		if len(page.Messages) > wholeTranscriptBatch {
@@ -45,6 +56,9 @@ func TestReadWholeTranscriptIsOneMomentInBoundedBatches(t *testing.T) {
 		for _, msg := range page.Messages {
 			if seen >= len(rows) || msg.ID != rows[seen].ID {
 				t.Fatalf("row %d = %s", seen, msg.ID)
+			}
+			if msg.ToolResult != nil && (msg.WorkerSummary == nil || msg.WorkerSummary.Status != api.WorkerSummaryStatusHeld) {
+				t.Fatalf("worker's call shows %+v, want the summary of the moment", msg.WorkerSummary)
 			}
 			seen++
 		}
