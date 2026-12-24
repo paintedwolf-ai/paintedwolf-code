@@ -28,12 +28,12 @@ func TestVacuumPreservesIdleStoreLastUse(t *testing.T) {
 	lastUsed := time.Now().Add(-time.Hour)
 	testutil.FailErr(t, "mark old store idle", os.Chtimes(old, lastUsed, lastUsed))
 	lastUsed = lastTreeUse(old)
-	_, err := catalog.Trees.reconcileTreeStores(t.Context(), treeStorePolicy{retention: 24 * time.Hour, maxBytes: 1 << 30, vacuumPages: 2048})
+	_, err := catalog.Trees.reconcileTreeStores(t.Context(), nil, treeStorePolicy{retention: 24 * time.Hour, maxBytes: 1 << 30, vacuumPages: 2048})
 	testutil.FailErr(t, "reclaim idle stores without eviction", err)
 	if got := lastTreeUse(old); !got.Equal(lastUsed) {
 		t.Fatalf("vacuum renewed idle store use: got %s, want %s", got, lastUsed)
 	}
-	removed, err := catalog.Trees.reconcileTreeStores(t.Context(), treeStorePolicy{retention: 24 * time.Hour, maxBytes: treeStoreBytes(recent), vacuumPages: 2048})
+	removed, err := catalog.Trees.reconcileTreeStores(t.Context(), nil, treeStorePolicy{retention: 24 * time.Hour, maxBytes: treeStoreBytes(recent), vacuumPages: 2048})
 	testutil.FailErr(t, "reconcile old and recent stores", err)
 	if removed != 1 {
 		t.Fatalf("removed=%d, want one oldest idle store", removed)

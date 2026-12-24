@@ -24,25 +24,66 @@ const treeTouchInterval = 24 * time.Hour
 // long after its last write was left behind by an interrupted engine.
 const structuralScratchGrace = time.Minute
 
-// ReconcileTreeStores expires unused generations and reclaims inactive storage toward the retention target.
-func (c *TreeStores) ReconcileTreeStores(ctx context.Context) (int, error) {
-	return c.reconcileTreeStores(ctx, defaultTreeStorePolicy())
+// ReconcileTreeStores expires unused generations, removes declarations of roots
+// that attached does not hold, and reclaims inactive storage toward the
+// retention target.
+func (c *TreeStores) ReconcileTreeStores(ctx context.Context, attached []string) (int, error) {
+	return c.reconcileTreeStores(ctx, attached, defaultTreeStorePolicy())
 }
 
-func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePolicy) (int, error) {
+// storedFile is one entry of the folders that hold rebuildable storage.
+type storedFile struct {
+	os.DirEntry
+	path string
+	// database is path without a sidecar's suffix.
+	database   string
+	unattached bool
+}
+
+// storedFiles lists generations and declarations. Only a declaration file's
+// name says which attached root it belongs to.
+func (c *TreeStores) storedFiles(attached []string) ([]storedFile, error) {
+	treeDir, err := c.treeDirPath()
+	if err != nil {
+		return nil, err
+	}
+	declarationDir, err := c.declarationDirPath()
+	if err != nil {
+		return nil, err
+	}
+	held := make(map[string]bool, len(attached))
+	for _, root := range attached {
+		held[declindex.AttachmentOf(cleanAbs(root))] = true
+	}
+	var files []storedFile
+	for _, dir := range []string{treeDir, declarationDir} {
+		holds.filesystemCall()
+		entries, err := os.ReadDir(dir)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			file := storedFile{DirEntry: entry, path: filepath.Join(dir, entry.Name())}
+			file.database = file.path
+			for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
+				file.database = strings.TrimSuffix(file.database, suffix)
+			}
+			file.unattached = dir == declarationDir && !held[declindex.FileAttachment(entry.Name())]
+			files = append(files, file)
+		}
+	}
+	return files, nil
+}
+
+func (c *TreeStores) reconcileTreeStores(ctx context.Context, attached []string, policy treeStorePolicy) (int, error) {
 	if c == nil || policy.retention <= 0 {
 		return 0, nil
 	}
-	dir, err := c.treeDirPath()
-	if err != nil {
-		return 0, err
-	}
-	holds.filesystemCall()
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return 0, nil
-	}
-	if err != nil {
+	entries, err := c.storedFiles(attached)
+	if err != nil || len(entries) == 0 {
 		return 0, err
 	}
 	// Generations no store has open are claimed before their files are
@@ -60,11 +101,15 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePo
 		}
 	}
 	c.mu.Unlock()
+	for _, file := range c.declManager().Files() {
+		open[file] = struct{}{}
+	}
 	gate.files = map[string]bool{}
+	present := make(map[string]bool, len(entries))
 	for _, entry := range entries {
-		file := filepath.Join(dir, entry.Name())
-		if _, live := open[file]; !live {
-			gate.files[file] = true
+		present[entry.path] = true
+		if _, live := open[entry.database]; !live {
+			gate.files[entry.database] = true
 		}
 	}
 	c.treeLifecycle.Unlock()
@@ -84,11 +129,7 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePo
 		if err := ctx.Err(); err != nil {
 			return removed, err
 		}
-		name := entry.Name()
-		if entry.IsDir() {
-			continue
-		}
-		file := filepath.Join(dir, name)
+		name, file := entry.Name(), entry.path
 		if strings.HasPrefix(name, "structural-") && strings.HasSuffix(name, ".tmp") {
 			info, err := entry.Info()
 			if err != nil || time.Since(info.ModTime()) < structuralScratchGrace {
@@ -102,6 +143,13 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePo
 			scratch++
 			continue
 		}
+		if file != entry.database {
+			// A sidecar alone is what a failed removal left.
+			if _, live := open[entry.database]; !live && !present[entry.database] {
+				errs = append(errs, removeTreeStore(entry.database))
+			}
+			continue
+		}
 		if !strings.HasSuffix(name, treeFileSuffix) && !strings.HasSuffix(name, structuralFileSuffix) {
 			continue
 		}
@@ -109,7 +157,7 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePo
 			total += treeStoreBytes(file)
 			continue
 		}
-		if lastTreeUse(file).Before(cutoff) {
+		if entry.unattached || lastTreeUse(file).Before(cutoff) {
 			if err := removeTreeStore(file); err != nil {
 				errs = append(errs, err)
 				continue
@@ -217,8 +265,7 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 	retirement := c.beginRootRetirement("", rootPath)
 	c.treeLifecycle.Unlock()
 	defer c.closeGate(gate)
-	c.releaseDeclarationRoot(ctx, rootPath)
-	return retirement.finish(ctx)
+	return errors.Join(c.releaseDeclarationRoot(ctx, rootPath), retirement.finish(ctx))
 }
 
 // beginRootRetirement runs with the tree lifecycle locked. Physical checkpoint

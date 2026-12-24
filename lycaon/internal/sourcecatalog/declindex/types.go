@@ -1,9 +1,11 @@
 package declindex
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -183,6 +185,8 @@ type Host struct {
 	StampOf         func(os.FileInfo) FileStamp
 	PathAllowed     func(rel string, scope Scope) bool
 	MaxOpenStores   int
+	// AwaitFile waits until no maintenance is about to remove the store file.
+	AwaitFile func(ctx context.Context, file string) error
 	// YieldBackground gives up the scan's admission and waits to be admitted
 	// again, so that more urgent work goes first.
 	YieldBackground func(ctx context.Context) error
@@ -191,11 +195,26 @@ type Host struct {
 	ChangeFloor func(*os.File) ChangeFloor
 }
 
+// Tree names the files one store holds the declarations of.
+type Tree struct {
+	Key       string
+	ProjectID string
+	RootID    string
+	RootPath  string
+	// Within is the attached root that holds RootPath. Empty means RootPath.
+	Within string
+}
+
+func (t Tree) attached() string {
+	return filepath.Clean(cmp.Or(t.Within, t.RootPath))
+}
+
 // Query selects declarations from a root's declaration inventory.
 type Query struct {
 	ProjectID      string
 	RootID         string
 	RootPath       string
+	Within         string
 	Scope          Scope
 	Name           string
 	Prefix         string

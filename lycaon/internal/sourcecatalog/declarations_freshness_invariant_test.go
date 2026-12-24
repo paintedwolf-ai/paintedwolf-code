@@ -341,7 +341,7 @@ func checkDeclarationMode(t *testing.T, catalogMetaOnly bool) {
 func checkSingleScannerBeforePublish(t *testing.T, h *declHarness) {
 	t.Helper()
 	h.overwritePreservedMtime(t, "DECL function PRE1\n")
-	store, err := h.mgr.StoreFor("p1:r1", "p1", h.rootID, h.rootDir)
+	store, err := h.mgr.StoreFor(declindex.Tree{Key: "p1:r1", ProjectID: "p1", RootID: h.rootID, RootPath: h.rootDir})
 	testutil.FailErr(t, "store for single-scanner beforePublish", err)
 
 	var replaced atomic.Bool
@@ -383,7 +383,7 @@ func checkSingleScannerBeforePublish(t *testing.T, h *declHarness) {
 
 func clearPersistedDigest(t *testing.T, h *declHarness) {
 	t.Helper()
-	store, err := h.mgr.StoreFor("p1:r1", "p1", h.rootID, h.rootDir)
+	store, err := h.mgr.StoreFor(declindex.Tree{Key: "p1:r1", ProjectID: "p1", RootID: h.rootID, RootPath: h.rootDir})
 	testutil.FailErr(t, "store for digest clear", err)
 	dbFile := store.File()
 	h.reopenManager(t)
@@ -402,7 +402,7 @@ func clearPersistedDigest(t *testing.T, h *declHarness) {
 func checkCompetingPublication(t *testing.T, h *declHarness) {
 	t.Helper()
 	h.overwritePreservedMtime(t, "DECL function OLD1\n")
-	store, err := h.mgr.StoreFor("p1:r1", "p1", h.rootID, h.rootDir)
+	store, err := h.mgr.StoreFor(declindex.Tree{Key: "p1:r1", ProjectID: "p1", RootID: h.rootID, RootPath: h.rootDir})
 	testutil.FailErr(t, "store for competing publication", err)
 
 	paused := make(chan struct{})

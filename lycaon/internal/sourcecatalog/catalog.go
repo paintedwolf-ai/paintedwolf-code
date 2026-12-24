@@ -303,6 +303,7 @@ func (c *TreeStores) declManager() *declindex.Manager {
 				})
 			},
 			YieldBackground: yieldMetadata,
+			AwaitFile:       c.awaitReclaim,
 			StampOf:         fileStampOf,
 			PathAllowed: func(rel string, scope declindex.Scope) bool {
 				if skippedIndexPath(rel) {
@@ -415,7 +416,7 @@ func (c *TreeStores) WarmDeclarations(ctx context.Context, projectID string, roo
 		return
 	}
 	root = cleaned[0]
-	c.declManager().Warm(ctx, rootKey(projectID, root), projectID, root.ID, root.Path, extractor, func(runCtx context.Context) {
+	c.declManager().Warm(ctx, declarationTree(projectID, root), extractor, func(runCtx context.Context) {
 		_, _ = c.EnumerateDeclarations(runCtx, DeclarationQuery{
 			ProjectID:      projectID,
 			Root:           root,
@@ -424,6 +425,10 @@ func (c *TreeStores) WarmDeclarations(ctx context.Context, projectID string, roo
 			backgroundWarm: true,
 		})
 	})
+}
+
+func declarationTree(projectID string, root Root) declindex.Tree {
+	return declindex.Tree{Key: rootKey(projectID, root), ProjectID: projectID, RootID: root.ID, RootPath: root.Path, Within: root.Within}
 }
 
 func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root Root) declindex.Query {
@@ -438,6 +443,7 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 		ProjectID: req.ProjectID,
 		RootID:    root.ID,
 		RootPath:  root.Path,
+		Within:    root.Within,
 		Scope:     toDeclScope(req.Scope),
 		Name:      req.Name,
 		Prefix:    req.Prefix,
@@ -544,8 +550,8 @@ func (c *TreeStores) clearDeclarationStores(ctx context.Context) {
 	c.declManager().Clear(ctx)
 }
 
-func (c *TreeStores) releaseDeclarationRoot(ctx context.Context, rootPath string) {
-	c.declManager().ReleaseRoot(ctx, rootPath)
+func (c *TreeStores) releaseDeclarationRoot(ctx context.Context, rootPath string) error {
+	return c.declManager().ReleaseRoot(ctx, rootPath)
 }
 
 func (c *TreeStores) suspendProjectDeclarations(projectID string) {
