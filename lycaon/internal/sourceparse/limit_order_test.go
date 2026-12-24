@@ -159,19 +159,36 @@ func project(lang, path, text string, files, repeat int) workspace {
 	return w
 }
 
-// fileCost is the analysis every copy of one file holds at once.
-func fileCost(t *testing.T, seen map[int64]int, files int) int64 {
-	t.Helper()
-	var cost int64
+// heldPerFile adds up the sizes that are reserved once for each file.
+func heldPerFile(seen map[int64]int, files int) (cost int64) {
 	for n, count := range seen {
 		if count == files {
 			cost += n
 		}
 	}
+	return cost
+}
+
+// fileCost is the analysis every copy of one file holds at once.
+func fileCost(t *testing.T, seen map[int64]int, files int) int64 {
+	t.Helper()
+	cost := heldPerFile(seen, files)
 	if cost == 0 {
 		t.Fatalf("no reservation held once per file: %v", seen)
 	}
 	return cost
+}
+
+// tightLimits gives accounts too small for a statement that was measured
+// without one. Where it holds an analysis of each file, they have room for half
+// of the files and for one. It analyzes one of the given numbers of files.
+func tightLimits(full statement, numbers ...int) []int64 {
+	for _, files := range numbers {
+		if cost := heldPerFile(full.analysis, files); cost > 0 {
+			return []int64{full.peak - int64(files-files/2)*cost, full.peak - int64(files-1)*cost}
+		}
+	}
+	return []int64{full.peak * 3 / 4, full.peak / 4}
 }
 
 // The same statement over the same snapshot and account gives the same rows
@@ -182,7 +199,7 @@ func TestRelationsIndependentOfEarlierStatements(t *testing.T) {
 	const files, inside = 24, 12
 	tables := prefixTables(t)
 	scopes := []string{"", " WHERE path LIKE 'in/%'"}
-	var partials int
+	partials := map[string]int{}
 	for _, s := range grammar.Samples {
 		t.Run(s.Lang, func(t *testing.T) {
 			w := workspace{}
@@ -193,70 +210,80 @@ func TestRelationsIndependentOfEarlierStatements(t *testing.T) {
 				}
 				w[fmt.Sprintf("%s/m%02d/%s", dir, i, s.Path)] = s.Text
 			}
-			for _, table := range tables {
-				for _, where := range scopes {
-					query := "SELECT * FROM " + table + where + ";"
-					// Every other relation, in both scopes, asked first.
-					var others []string
-					for _, other := range tables {
-						for _, scope := range scopes {
-							if other != table || scope != where {
-								others = append(others, "SELECT count(*) FROM "+other+scope+";")
+			stored := storedView(t, prefixView{workspace: w})
+			for name, view := range map[string]func(key string) graph.View{
+				"files": func(key string) graph.View { return leased{w, key, 1} },
+				"facts": func(key string) graph.View { return stored.at(key) },
+			} {
+				open := func() *session { return openSessionOver(t, 0, view) }
+				for _, table := range tables {
+					for _, where := range scopes {
+						query := "SELECT * FROM " + table + where + ";"
+						// Every other relation, in both scopes, asked first.
+						var others []string
+						for _, other := range tables {
+							for _, scope := range scopes {
+								if other != table || scope != where {
+									others = append(others, "SELECT count(*) FROM "+other+scope+";")
+								}
 							}
 						}
-					}
-					probe := openSession(t, w)
-					full := probe.run(1<<40, query)
-					probe.close()
-					if full.kind != "" || len(full.rows) == 0 {
-						continue // this sample publishes no rows here
-					}
-					analyzed := files
-					if where != "" {
-						analyzed = inside
-					}
-					cost := fileCost(t, full.analysis, analyzed)
-					for _, keep := range []int64{int64(analyzed) / 2, 1} {
-						limit := full.peak - (int64(analyzed)-keep)*cost
-						var want *statement
-						for _, earlier := range [][]string{nil, others} {
-							fresh := openSession(t, w)
-							together := fresh.run(limit, append(slices.Clone(earlier), query)...)
-							fresh.close()
-							warm := openSession(t, w)
-							stopped := false
-							for _, sql := range earlier {
-								stopped = stopped || warm.run(limit, sql).kind != ""
-							}
-							alone := warm.run(limit, query)
-							warm.close()
-							slices.Sort(together.rows)
-							slices.Sort(alone.rows)
-							if want == nil {
-								want = &alone
-							}
-							// Status covers the whole invocation, so it is
-							// compared only where the statement ran alone.
-							if !slices.Equal(alone.rows, want.rows) || alone.kind != want.kind || alone.status != want.status {
-								t.Fatalf("%s keep %d after %d earlier invocations: rows %d status %d %s, first answer rows %d status %d %s", query, keep, len(earlier), len(alone.rows), alone.status, alone.kind, len(want.rows), want.status, want.kind)
-							}
-							// An earlier statement that stops by itself ends
-							// the invocation before the last one runs.
-							if !stopped && (!slices.Equal(together.rows, want.rows) || together.kind != want.kind) {
-								t.Fatalf("%s keep %d after %d statements in one invocation: rows %d %s, alone rows %d %s", query, keep, len(earlier), len(together.rows), together.kind, len(want.rows), want.kind)
-							}
+						probe := open()
+						full := probe.run(1<<40, query)
+						probe.close()
+						if full.kind != "" || len(full.rows) == 0 {
+							continue // this sample publishes no rows here
 						}
-						if want.status == 3 && len(want.rows) > 0 {
-							partials++
+						for _, limit := range tightLimits(full, files, inside) {
+							if sameAnswer(t, open, name, query, limit, others) {
+								partials[name]++
+							}
 						}
 					}
 				}
 			}
 		})
 	}
-	if partials == 0 {
-		t.Error("no limit produced a partial answer with rows")
+	for _, name := range []string{"files", "facts"} {
+		if partials[name] == 0 {
+			t.Errorf("%s: no limit produced a partial answer with rows", name)
+		}
 	}
+}
+
+// sameAnswer asks a statement alone, after others and together with them. It
+// reports whether the answer has some rows and leaves others out.
+func sameAnswer(t *testing.T, open func() *session, name, query string, limit int64, others []string) bool {
+	t.Helper()
+	var want *statement
+	for _, earlier := range [][]string{nil, others} {
+		fresh := open()
+		together := fresh.run(limit, append(slices.Clone(earlier), query)...)
+		fresh.close()
+		warm := open()
+		stopped := false
+		for _, sql := range earlier {
+			stopped = stopped || warm.run(limit, sql).kind != ""
+		}
+		alone := warm.run(limit, query)
+		warm.close()
+		slices.Sort(together.rows)
+		slices.Sort(alone.rows)
+		if want == nil {
+			want = &alone
+		}
+		// Status covers the whole invocation, so it is compared only where the
+		// statement ran alone.
+		if !slices.Equal(alone.rows, want.rows) || alone.kind != want.kind || alone.status != want.status {
+			t.Fatalf("%s: %s with %d bytes after %d earlier invocations: rows %d status %d %s, first answer rows %d status %d %s", name, query, limit, len(earlier), len(alone.rows), alone.status, alone.kind, len(want.rows), want.status, want.kind)
+		}
+		// An earlier statement that stops by itself ends the invocation before
+		// the last one runs.
+		if !stopped && (!slices.Equal(together.rows, want.rows) || together.kind != want.kind) {
+			t.Fatalf("%s: %s with %d bytes after %d statements in one invocation: rows %d %s, alone rows %d %s", name, query, limit, len(earlier), len(together.rows), together.kind, len(want.rows), want.kind)
+		}
+	}
+	return want.status == 3 && len(want.rows) > 0
 }
 
 // prefixTables lists the graph relations a path prefix can scope.

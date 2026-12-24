@@ -40,6 +40,8 @@ func (f *calleeLeaseFixture) LoadQuestion(_ context.Context, _ []string, q relat
 	return snap, true, nil
 }
 
+func (*calleeLeaseFixture) TooLarge() error { return nil }
+
 // A live SQLite virtual-table cursor over callee = A fetches one row;
 // a statement for B runs and closes; the cursor for A resumes and reads the
 // remaining rows intact, then releases both image and source leases on close.

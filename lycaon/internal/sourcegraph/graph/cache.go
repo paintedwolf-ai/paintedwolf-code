@@ -18,7 +18,6 @@ type key struct {
 }
 
 type entry struct {
-	summary *declarationSummary
 	key     key
 	data    *unit
 	release func()
@@ -48,7 +47,6 @@ type Cache struct {
 }
 
 type Stats struct {
-	DeclarationHits               uint64
 	Hits, Misses, Joined, Evicted uint64
 	Bytes, HighWater              int64
 }

@@ -222,7 +222,7 @@ func TestApprovalRejectsPriorBindingsButSharesSyntax(t *testing.T) {
 // A prefix demand answers from matching files only, each prefix afresh,
 // and a demand that needs the whole inventory is answered unscoped.
 func TestPrefixDemandAnalyzesOnlyMatchingFiles(t *testing.T) {
-	v := fixture(map[string]string{"a/x.py": "one", "b/y.py": "two"})
+	v := &cappedPrefixLease{cappedPathLease: &cappedPathLease{lease: fixture(map[string]string{"a/x.py": "one", "b/y.py": "two"})}}
 	c, p := NewCacheWithBudget(nil), &countedParser{}
 	src := NewSourceWithBudget(c, v, p, c.memory.external)
 	paths := func(tables []string, prefix string) map[string]bool {
