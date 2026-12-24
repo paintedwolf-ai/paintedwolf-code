@@ -46,19 +46,6 @@ func callerLesson(t *testing.T, help string) (program, query, symbol string) {
 	return blocks[0], query, symbol
 }
 
-func databasePythonHeader(t *testing.T, text string) string {
-	t.Helper()
-	blocks := databaseBlocks(t, text)["python"]
-	if len(blocks) == 0 {
-		return ""
-	}
-	header, _, ok := strings.Cut(blocks[0], "\n    ")
-	if !ok || len(blocks) != 1 {
-		t.Fatal("expected one executable Python connection")
-	}
-	return header
-}
-
 func databaseBlocks(t *testing.T, text string) map[string][]string {
 	t.Helper()
 	blocks := map[string][]string{}
