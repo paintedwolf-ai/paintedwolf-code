@@ -363,8 +363,16 @@ func captureRawRevision(resolved projectpaths.Resolved, revision toolcontract.Ex
 func (e ExecutionRevisions) captureDestinationBytes(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, appendExisting bool) (sourceview.Text, toolcontract.ExecutionRevision, []byte, func(), error) {
 	st, revision, err := captureDestinationRevision(ctx, tctx, resolved)
 	empty := func() {}
-	if err != nil || !appendExisting || revision.Mode == toolcontract.AbsentRevision || st.Editor != nil || st.Disk == nil {
+	if err != nil || !appendExisting || revision.Mode == toolcontract.AbsentRevision || (st.Editor == nil && st.Disk == nil) {
 		return st, revision, nil, empty, err
+	}
+	if doc := st.Editor; doc != nil && (doc.Dirty || doc.Absent) {
+		release, err := e.reserveWorking(ctx, 4*int64(len(doc.Text)))
+		if err != nil {
+			return st, revision, nil, empty, err
+		}
+		raw, err := textfile.EncodeDocument(doc.Text, doc.EOL, doc.Encoding, textfile.LimitsForRaw(sourceview.AccessCommand.MaxBytes()))
+		return st, revision, raw, release, err
 	}
 	raw, release, err := e.readCapturedBytes(ctx, tctx, resolved, sourceview.AccessCommand.MaxBytes())
 	if err != nil {
