@@ -3,6 +3,8 @@ package bgprocess
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -10,7 +12,33 @@ import (
 // It exists only until those exact jobs finish exiting and draining output.
 type sessionDrain struct {
 	procs map[string]*Process
-	done  chan struct{}
+	// forgotten holds the ends of the hand-overs that forgetLocked started.
+	forgotten []<-chan struct{}
+	done      chan struct{}
+}
+
+// forgetLocked drops a finished job and hands over its files outside r.mu. The
+// session keeps the hand-over until it ends, so that disposal can join it.
+func (r *processTable) forgetLocked(proc *Process) {
+	delete(r.sessions[proc.SessionID], proc.Handle)
+	r.cleanupHandleAuxLocked(proc.SessionID, proc.ProjectID, proc.Handle)
+	proc.liveOut.closed.Store(true)
+	ended := make(chan struct{})
+	if r.forgetting[proc.SessionID] == nil {
+		r.forgetting[proc.SessionID] = make(map[*Process]<-chan struct{})
+	}
+	r.forgetting[proc.SessionID][proc] = ended
+	go func() {
+		defer close(ended)
+		proc.liveOut.stop()
+		r.onLiveFilesReleased(proc)
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		delete(r.forgetting[proc.SessionID], proc)
+		if len(r.forgetting[proc.SessionID]) == 0 {
+			delete(r.forgetting, proc.SessionID)
+		}
+	}()
 }
 
 func (r *processTable) beginDrainLocked(sessionID string) *sessionDrain {
@@ -18,11 +46,11 @@ func (r *processTable) beginDrainLocked(sessionID string) *sessionDrain {
 		return drain
 	}
 	procs := r.sessions[sessionID]
-	if len(procs) == 0 {
-		delete(r.sessions, sessionID)
+	delete(r.sessions, sessionID)
+	forgotten := slices.Collect(maps.Values(r.forgetting[sessionID]))
+	if len(procs) == 0 && len(forgotten) == 0 {
 		return nil
 	}
-	delete(r.sessions, sessionID)
 	for handle, proc := range procs {
 		r.unindexProjectProcessLocked(proc)
 		delete(r.workDirs, handle)
@@ -32,7 +60,7 @@ func (r *processTable) beginDrainLocked(sessionID string) *sessionDrain {
 			go fn(sessionID, handle)
 		}
 	}
-	drain := &sessionDrain{procs: procs, done: make(chan struct{})}
+	drain := &sessionDrain{procs: procs, forgotten: forgotten, done: make(chan struct{})}
 	if r.drains == nil {
 		r.drains = make(map[string]*sessionDrain)
 	}
@@ -42,6 +70,9 @@ func (r *processTable) beginDrainLocked(sessionID string) *sessionDrain {
 }
 
 func (r *processTable) finishDrain(sessionID string, drain *sessionDrain) {
+	for _, ended := range drain.forgotten {
+		<-ended
+	}
 	for _, proc := range drain.procs {
 		<-proc.done
 	}
@@ -119,6 +150,9 @@ func (r *ProcessLifecycle) Close(ctx context.Context) error {
 	r.jobs.mu.Lock()
 	r.jobs.closed = true
 	for sessionID := range r.jobs.sessions {
+		r.jobs.beginDrainLocked(sessionID)
+	}
+	for sessionID := range r.jobs.forgetting {
 		r.jobs.beginDrainLocked(sessionID)
 	}
 	drains := make([]*sessionDrain, 0, len(r.jobs.drains))

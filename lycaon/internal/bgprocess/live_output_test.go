@@ -33,6 +33,8 @@ type testLiveOutputSink struct {
 	maxBytes int64
 	running  map[string]int64
 	ended    []string
+	// beforeEnd runs before the files of a job that left are taken over.
+	beforeEnd func()
 }
 
 func (s *testLiveOutputSink) SessionOutputDir(sessionID string) (string, bool) {
@@ -81,6 +83,9 @@ func (s *testLiveOutputSink) SettleLiveFiles(files LiveFiles, held int64) {
 }
 
 func (s *testLiveOutputSink) EndLiveFiles(_ context.Context, files LiveFiles, _ TerminationReason) error {
+	if s.beforeEnd != nil {
+		s.beforeEnd()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.running, files.HostID)
@@ -673,6 +678,46 @@ func TestPruneWaitsForFinalFiles(t *testing.T) {
 		}
 	}
 	t.Fatalf("the job's final files were not retained: %+v", sink.retained)
+}
+
+// Closing the registry or deleting the chat is not finished while the files of
+// a forgotten job are still being handed over.
+func TestDisposalJoinsForgottenJobs(t *testing.T) {
+	for name, dispose := range map[string]func(context.Context, *Registry) error{
+		"registry": func(ctx context.Context, reg *Registry) error { return reg.Lifecycle.Close(ctx) },
+		"chat": func(ctx context.Context, reg *Registry) error {
+			return reg.Lifecycle.DisposeSession(ctx, "sess", TerminationChatDeleted)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			handOver := make(chan struct{})
+			sink := &testLiveOutputSink{dirs: map[string]string{"sess": t.TempDir()}, beforeEnd: func() { <-handOver }}
+			reg := newTestLiveReg(1024, sink, testProjectorWithLiterals())
+			proc := newLiveTestProcess("job-forgotten", "sess", processKindPipeline, 1024)
+			registerLiveTestProcess(reg, proc)
+			proc.buffer.Append("stdout", []byte("hello"))
+			testutil.FailErr(t, "publish live", reg.Output.publishLiveOutput(t.Context(), proc, false))
+			markLiveTestProcessExited(reg, proc)
+			reg.jobs.mu.Lock()
+			proc.terminalFilesSettled = true
+			reg.jobs.maxRecent = 0
+			reg.jobs.pruneCompletedLocked("sess")
+			reg.jobs.mu.Unlock()
+
+			ended, cancel := context.WithCancel(t.Context())
+			cancel()
+			if err := dispose(ended, reg); !errors.Is(err, context.Canceled) {
+				t.Errorf("disposal during the hand-over = %v, want it to wait until its caller leaves", err)
+			}
+			close(handOver)
+			testutil.FailErr(t, "dispose", dispose(t.Context(), reg))
+			sink.mu.Lock()
+			defer sink.mu.Unlock()
+			if !slices.Equal(sink.ended, []string{proc.Handle}) {
+				t.Fatalf("handed over %v when disposal ended, want %s", sink.ended, proc.Handle)
+			}
+		})
+	}
 }
 
 // The call that started a job may end while the job is handed to the session;
