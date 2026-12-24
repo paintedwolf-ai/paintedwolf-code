@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -24,9 +25,23 @@ type WorkerDeliverySubmission struct {
 	ValidateCoverage func(context.Context, *wire.WorkerTask, *wire.CoverageReview) error
 }
 
-// DecodeCompleteLeg decodes complete_leg tool arguments and delegates to
-// SubmitWorkerDelivery.
+// DecodeCompleteLeg accepts a report given as complete_leg arguments and records
+// it as what the job delivered.
 func (r *Runtime) DecodeCompleteLeg(ctx context.Context, args map[string]any, tctx tools.ToolContext, validateCoverage func(context.Context, *wire.WorkerTask, *wire.CoverageReview) error) (*wire.WorkerReportAcceptance, error) {
+	report, err := r.CheckCompleteLeg(ctx, args, tctx, validateCoverage)
+	if err != nil {
+		return nil, err
+	}
+	err = r.deps.Storage.Sessions.Deliveries.Accept(ctx, workerdeliveries.Delivery{JobID: report.WorkerID, Report: report, ToolCallID: tctx.Identity.ToolCallID})
+	if err != nil {
+		return nil, err
+	}
+	return report, nil
+}
+
+// CheckCompleteLeg decides whether a report given as complete_leg arguments is
+// acceptable. It records nothing.
+func (r *Runtime) CheckCompleteLeg(ctx context.Context, args map[string]any, tctx tools.ToolContext, validateCoverage func(context.Context, *wire.WorkerTask, *wire.CoverageReview) error) (*wire.WorkerReportAcceptance, error) {
 	report, err := workercompletion.DecodeCompleteLegArgs(args)
 	if err != nil {
 		return nil, err
@@ -39,11 +54,13 @@ func (r *Runtime) DecodeCompleteLeg(ctx context.Context, args map[string]any, tc
 	})
 }
 
-// SubmitWorkerDelivery is the single submission entry point for accepting a
-// worker's result values before settlement. Both complete_leg and non-tool
-// delivery callers invoke it directly.
+// SubmitWorkerDelivery decides whether a worker's result is acceptable, for the
+// complete_leg tool and for a deliveries row.
 func (r *Runtime) SubmitWorkerDelivery(ctx context.Context, sub WorkerDeliverySubmission) (*wire.WorkerReportAcceptance, error) {
-	task, ok := r.Tasks.Lookup(ctx, sub.WorkerJobID)
+	task, ok, err := r.Tasks.ReadTask(ctx, sub.WorkerJobID)
+	if err != nil {
+		return nil, fmt.Errorf("read worker job %q: %w", sub.WorkerJobID, err)
+	}
 	if !ok {
 		return nil, fmt.Errorf("worker job %q unavailable", sub.WorkerJobID)
 	}

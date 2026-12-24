@@ -37,6 +37,8 @@ type RecordRequestHost struct {
 	// the commit. It returns the approval a person resolved, or nothing when no
 	// person was asked.
 	Approve func(context.Context, []recordrelations.WriteRequest) (string, error)
+	// Settled hears what became of the work a call left for its end.
+	Settled func(context.Context, []recordcommits.Record) error
 }
 
 // AdmitsWrites reports whether the session's mode and the kind of call allow
@@ -109,6 +111,9 @@ func (r *RecordRequests) End(ctx context.Context) ([]recordcommits.Record, error
 	records, err := r.call.End(ctx)
 	for _, rec := range records {
 		err = errors.Join(err, rec.Err())
+	}
+	if len(records) > 0 && r.host.Settled != nil {
+		err = errors.Join(err, r.host.Settled(ctx, records))
 	}
 	return records, recordFailure(err)
 }

@@ -17,13 +17,18 @@ const CompleteLegTool = "complete_leg"
 // CompleteLegDecoder accepts a report against the live worker context.
 type CompleteLegDecoder func(context.Context, map[string]any, tools.ToolContext) (*api.WorkerReportAcceptance, error)
 
+// CheckLegSession refuses a report from a session that has no round to report on.
+func CheckLegSession(tctx tools.ToolContext) error {
+	if !tools.OutOfSessionScope(CompleteLegTool, tctx) {
+		return nil
+	}
+	return &toolrejection.ToolReject{Code: policycode.CompleteLegAddressedSession, Data: map[string]any{"tool": CompleteLegTool}}
+}
+
 func CompleteLegHandler(decode CompleteLegDecoder) tools.ToolHandler {
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		if tools.OutOfSessionScope(CompleteLegTool, tctx) {
-			return "", &toolrejection.ToolReject{
-				Code: policycode.CompleteLegAddressedSession,
-				Data: map[string]any{"tool": CompleteLegTool},
-			}
+		if err := CheckLegSession(tctx); err != nil {
+			return "", err
 		}
 		accepted, err := decode(ctx, args, tctx)
 		if err != nil {

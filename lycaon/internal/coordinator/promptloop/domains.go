@@ -120,13 +120,16 @@ type ModelDeps struct {
 
 type ToolsDeps struct {
 	// ProgramReach freezes which native programs and modes a model turn admits.
-	ProgramReach                func(ctx context.Context, profileID, surfaceID string) *toolreach.ProgramTable
-	Invocations                 invocation.Recorder
-	VisualStore                 visual.Store
-	AgentPresence               *agentpresence.Tracker
-	DesignateProjectCover       func(ctx context.Context, projectID, rootSessionID, artifactID string) error
-	BlockPlane                  *toolfeedback.BlockPlane
-	BeforeToolRun               func(ctx context.Context, sess *api.Session, history []api.Message, tool string, args map[string]any) (output string, skipRun bool, err error)
+	ProgramReach          func(ctx context.Context, profileID, surfaceID string) *toolreach.ProgramTable
+	Invocations           invocation.Recorder
+	VisualStore           visual.Store
+	AgentPresence         *agentpresence.Tracker
+	DesignateProjectCover func(ctx context.Context, projectID, rootSessionID, artifactID string) error
+	BlockPlane            *toolfeedback.BlockPlane
+	BeforeToolRun         func(ctx context.Context, sess *api.Session, history []api.Message, tool string, args map[string]any) (output string, skipRun bool, err error)
+	// SealWorkerReport names the workspace content that a delivered report was
+	// settled against.
+	SealWorkerReport            func(ctx context.Context, jobID, revision, rootDigest string) error
 	AfterToolRun                func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, succeeded bool, out *tools.ToolInvocationOut) string
 	EnrichToolOutput            func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, raised guidance.ToolResultFacts, completion *api.ToolCompletion, doomCompletionCountAfter int) (string, guidance.ToolResultFacts)
 	DataDir                     string

@@ -433,7 +433,10 @@ func (l *toolBatch) executeToolCallsInTurn(
 		if err != nil {
 			return result, err
 		}
-		if l.Control.hostHITLParked(ctx, sessionID, startHolds) {
+		delivered := slices.ContainsFunc(outcomes, func(out toolCallOutcome) bool {
+			return native.WorkerToolEndsCycle(out.toolName, out.toolMsg.ToolResult)
+		})
+		if delivered || l.Control.hostHITLParked(ctx, sessionID, startHolds) {
 			result.history, result.turnTools, err = l.settleUnattemptedCalls(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st)
 			result.breakToolLoop = true
 			return result, err

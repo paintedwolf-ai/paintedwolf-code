@@ -173,7 +173,7 @@ func (b *BranchService) recordRecoveredChanges(ctx context.Context, task *api.Wo
 }
 
 func setReportedChanges(task *api.WorkerTask, result *api.WorkerResult, entries []workercompletion.ChangedEntry) {
-	proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(nil, entries, reportedPaths(task), workercompletion.SourceRevision{})
+	proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(nil, nil, entries, reportedPaths(task), workercompletion.SourceRevision{})
 	if err != nil {
 		workerWorkspaceLog.Warn("stopped round's report has no change summary", "job_id", task.ID, "error", err)
 	}

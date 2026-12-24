@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -391,7 +390,7 @@ func workerCompletionAccepted(history []api.Message, assistantMessageID string) 
 		}
 		result := msg.ToolResult
 		if strings.TrimSpace(result.AssistantMessageID) == strings.TrimSpace(assistantMessageID) &&
-			result.Tool == workertools.CompleteLegTool && result.Outcome == api.ToolResultOutcomeCompleted {
+			result.WorkerReport != nil {
 			return true
 		}
 	}

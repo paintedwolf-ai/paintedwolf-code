@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerops"
@@ -63,6 +64,7 @@ func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeRepo
 	entries, inspectErr := session.InspectOverlayChangedEntries(ctx, &task, nil, "")
 	proof, summaryErr := workercompletion.BuildWorkerCompletionProofWithEntries(
 		childMessages,
+		nil,
 		entries,
 		reportedPaths(&task),
 		workercompletion.SourceRevision{Revision: revision, RootDigest: rootDigest},
@@ -91,6 +93,20 @@ type SourceEvidenceContext struct {
 	Workspaces      *workerworkspace.Service
 	DeclaredCommand func(context.Context, *api.WorkerTask) string
 	SourceRevision  func(context.Context, *api.WorkerTask) workercompletion.SourceRevision
+	// Deliveries finds the report a job delivered. Without it no report counts
+	// as evidence.
+	Deliveries workerdeliveries.Reader
+}
+
+func (g SourceEvidenceContext) delivery(ctx context.Context, task *api.WorkerTask) (*workerdeliveries.Delivery, error) {
+	if g.Deliveries == nil {
+		return nil, nil
+	}
+	d, found, err := g.Deliveries.Get(ctx, task.ID)
+	if err != nil || !found {
+		return nil, err
+	}
+	return &d, nil
 }
 
 func (g SourceEvidenceContext) command(ctx context.Context, task *api.WorkerTask) string {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/runeclamp"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/internal/verification"
@@ -35,12 +36,21 @@ type WorkerCompletionProof struct {
 	SourceRootDigest string                   `json:"source_root_digest,omitempty"`
 	DeclaredCommand  *string                  `json:"declared_command,omitempty"`
 	Verification     *verification.Assessment `json:"verification,omitempty"`
+	// Delivery is the call that delivered the report and the source it saw.
+	Delivery *DeliveredSource `json:"delivery,omitempty"`
+}
+
+// DeliveredSource names the call that delivered a report and the source content
+// it was settled against.
+type DeliveredSource struct {
+	CallID string         `json:"call_id"`
+	Source SourceRevision `json:"source"`
 }
 
 // SourceRevision identifies host-observed source content within a workspace root.
 type SourceRevision struct {
-	Revision   string
-	RootDigest string
+	Revision   string `json:"revision,omitempty"`
+	RootDigest string `json:"root_digest,omitempty"`
 }
 
 // WorkerInvocationReceipt is a host-observed terminal receipt.
@@ -63,8 +73,10 @@ type WorkerInvocationReceipt struct {
 const maxSuggestedNextBytes = 240
 
 // BuildWorkerCompletionProof compiles host proof from child history.
+// delivery is what the worker's job delivered, or nothing.
 func BuildWorkerCompletionProof(
 	childMessages []api.Message,
+	delivery *workerdeliveries.Delivery,
 	changedPaths []string,
 	currentRevision SourceRevision,
 ) WorkerCompletionProof {
@@ -77,8 +89,12 @@ func BuildWorkerCompletionProof(
 	}
 	proof.SourceRevision = strings.TrimSpace(currentRevision.Revision)
 	proof.SourceRootDigest = strings.TrimSpace(currentRevision.RootDigest)
-	if report, _, ok := LastCompleteLegReport(childMessages); ok {
-		proof.Verification = report.Verification
+	if delivery != nil {
+		proof.Delivery = &DeliveredSource{
+			CallID: delivery.ToolCallID,
+			Source: SourceRevision{Revision: delivery.SourceRevision, RootDigest: delivery.SourceRootDigest},
+		}
+		proof.Verification = ReportFromWire(delivery.Report.Report).Verification
 	}
 	if len(changedPaths) > 0 {
 		proof.ChangedPaths = changedPaths

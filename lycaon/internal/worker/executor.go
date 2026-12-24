@@ -171,6 +171,18 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	stopCancelWatch := watchWorkerPromptCancel(ctx, e.Cancellations, child.ID)
 	defer stopCancelWatch()
 
+	finalizeOpts, err := e.workerFinalizeOpts(ctx, task, child, run.ProjectDir)
+	if err != nil {
+		return api.WorkerResult{}, err
+	}
+	// A job claimed again whose report was accepted needs no turn. It only settles.
+	delivered := false
+	if reused {
+		if _, delivered, err = finalizeOpts.Deliveries.Get(ctx, task.ID); err != nil {
+			return api.WorkerResult{}, err
+		}
+	}
+
 	var turn *promptresult.Result
 	var waitLeaseID string
 	var condition awaitstore.Condition
@@ -181,7 +193,9 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	if err != nil {
 		return api.WorkerResult{}, err
 	}
-	if resumedWait {
+	if delivered {
+		// Its wait, if it has one, ends with the job.
+	} else if resumedWait {
 		turn, err = e.Prompts.PromptWorkerResume(ctx, child.ID, task.ID, waitLeaseID, condition, func() error {
 			return e.Waits.MarkResumeDelivered(ctx, waitLeaseID)
 		})
@@ -202,7 +216,7 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	if err != nil {
 		return api.WorkerResult{}, err
 	}
-	if e.Waits != nil {
+	if e.Waits != nil && !delivered {
 		if _, active, waitErr := e.Waits.ForSession(ctx, child.ID); waitErr != nil {
 			return api.WorkerResult{}, waitErr
 		} else if active {
@@ -210,10 +224,6 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 		}
 	}
 
-	finalizeOpts, err := e.workerFinalizeOpts(ctx, task, child, run.ProjectDir)
-	if err != nil {
-		return api.WorkerResult{}, err
-	}
 	finalizeOpts.Reach = turn.RequestReach()
 	finalizeOpts.SpendLimitReached = turn != nil && turn.Outcome == promptresult.OutcomeSpendLimit
 	reason, stopped, err := e.Stops.RequestedStop(ctx, child.ID)

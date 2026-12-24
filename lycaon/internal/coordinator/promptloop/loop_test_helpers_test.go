@@ -81,7 +81,7 @@ func StoreDeps(st *store.Repositories) PromptLoopDeps {
 			CountDraftVersions:          st.Transcript.CountDraftVersions,
 			SettledModelOutputIteration: st.Turns.SettledModelOutputIteration,
 		},
-		Tools: ToolsDeps{PolicyCode: stockPolicyCode},
+		Tools: ToolsDeps{PolicyCode: stockPolicyCode, SealWorkerReport: st.Deliveries.Seal},
 	}
 }
 

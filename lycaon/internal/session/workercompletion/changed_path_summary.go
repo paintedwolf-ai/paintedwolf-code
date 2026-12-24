@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
@@ -335,6 +336,7 @@ func matchesSuggested(p string, suggested []string) bool {
 // the refusal.
 func BuildWorkerCompletionProofWithEntries(
 	childMessages []api.Message,
+	delivery *workerdeliveries.Delivery,
 	entries []ChangedEntry,
 	suggested []string,
 	currentRevision SourceRevision,
@@ -348,7 +350,7 @@ func BuildWorkerCompletionProofWithEntries(
 			}
 		}
 	}
-	proof := BuildWorkerCompletionProof(childMessages, nil, currentRevision)
+	proof := BuildWorkerCompletionProof(childMessages, delivery, nil, currentRevision)
 	proof.ChangedPaths = paths
 	if len(entries) > 0 {
 		summary, err := SummarizeChangedEntries(entries, suggested)

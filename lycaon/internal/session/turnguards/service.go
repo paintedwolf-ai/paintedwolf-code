@@ -21,6 +21,7 @@ import (
 	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -85,6 +86,7 @@ type PlanCloseoutChecker interface {
 type Service struct {
 	PythonSource        func(context.Context, *api.Session) toolcontract.PythonSource
 	store               Sessions
+	deliveries          workerdeliveries.Reader
 	progress            Progress
 	closeouts           *closeouts.Service
 	ToolPolicy          *policyfacts.Service
@@ -116,8 +118,8 @@ type Service struct {
 	planCloseout        PlanCloseoutChecker
 }
 
-func New(store Sessions, policy *policyfacts.Service, verification *sessionverification.Service, feedback *policyfeedback.Service, state State, decisions Decisions, workspace Workspace, batch *batchcontrol.Service, closure *progressclosure.Service, closeouts *closeouts.Service, profiles *profiles.Service, limits *sessionlimits.Service) *Service {
-	return &Service{store: store, ToolPolicy: policy, Verification: verification, Feedback: feedback, state: state, decisions: decisions, Workspace: workspace, Batch: batch, ProgressClosure: closure, closeouts: closeouts, Profiles: profiles, Limits: limits}
+func New(store Sessions, deliveries workerdeliveries.Reader, policy *policyfacts.Service, verification *sessionverification.Service, feedback *policyfeedback.Service, state State, decisions Decisions, workspace Workspace, batch *batchcontrol.Service, closure *progressclosure.Service, closeouts *closeouts.Service, profiles *profiles.Service, limits *sessionlimits.Service) *Service {
+	return &Service{store: store, deliveries: deliveries, ToolPolicy: policy, Verification: verification, Feedback: feedback, state: state, decisions: decisions, Workspace: workspace, Batch: batch, ProgressClosure: closure, closeouts: closeouts, Profiles: profiles, Limits: limits}
 }
 func (m *Service) SetSurface(surface Surface)                    { m.surface = surface }
 func (m *Service) SetWorkflow(workflow *WorkflowDomains)         { m.workflows = workflow }

@@ -22,6 +22,8 @@ type RecordWrites struct {
 	Store *recordcommits.Store
 	// Preparers make the preparer of a tool call, by service.
 	Preparers map[string]func(tools.ToolContext) recordcommits.Preparer
+	// Settled hears what became of the work that a tool call left for its end.
+	Settled func(context.Context, tools.ToolContext, []recordcommits.Record) error
 }
 
 // SetRecordWrites makes record relations writable for the calls that run here.
@@ -44,6 +46,11 @@ func (e *Executor) recordRequests(tc tools.ToolContext) *shell.RecordRequestHost
 		Approve: func(ctx context.Context, requests []recordrelations.WriteRequest) (string, error) {
 			return e.approveRecordRequests(ctx, tc, requests)
 		},
+	}
+	if e.recordWrites.Settled != nil {
+		host.Settled = func(ctx context.Context, records []recordcommits.Record) error {
+			return e.recordWrites.Settled(ctx, tc, records)
+		}
 	}
 	// A read scope is about files. A worker that has one still writes its records.
 	if tc.Source.AskMode {

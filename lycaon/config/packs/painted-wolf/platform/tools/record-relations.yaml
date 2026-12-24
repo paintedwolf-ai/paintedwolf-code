@@ -373,6 +373,44 @@ relations:
     persistable: false
     completeness: delivery_only
     reader: none
+  deliveries:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [summary, suggested_next_task, objectives_met, remaining_risk, findings, coverage_gaps]
+    persistable: false
+    completeness: delivery_only
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        task_id: host
+        leg_status: agent
+        summary: agent
+        findings: { authority: agent, shape: json }
+        coverage_gaps: { authority: agent, shape: json }
+        coverage_review: { authority: agent, shape: json }
+        verification: { authority: agent, shape: json }
+        cited_urls: { authority: agent, shape: json }
+        cited_results: { authority: agent, shape: json }
+        objectives_met: { authority: agent, shape: json }
+        remaining_risk: { authority: agent, shape: json }
+        suggested_next_task: agent
+        delivered_at: host
+      operations:
+        - id: deliveries.insert
+          owner:
+            - role: worker_leg
+          forms: [insert]
+          settles: invocation_end
+          service: github.com/lycaon/lycaon/internal/session/workerdeliveries.(*Rows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [task_id]
+          permanent_rows: true
+          immutable_rows: true
+          released_tools: [complete_leg]
   worker_paths:
     database: records
     kind: coordination

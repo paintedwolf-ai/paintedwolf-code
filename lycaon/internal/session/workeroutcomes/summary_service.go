@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -32,6 +33,7 @@ type SummaryDelivery interface {
 type Summaries struct {
 	sessionStore    Sessions
 	transcriptStore Transcript
+	deliveries      workerdeliveries.Reader
 	evidenceStore   Evidence
 	tasks           TaskReader
 	limits          SummaryLimits
@@ -62,6 +64,7 @@ func (m *Summaries) SetScratch(folders *scratch.Folders) { m.scratch = folders }
 type SummaryPorts struct {
 	SessionStore    Sessions
 	TranscriptStore Transcript
+	Deliveries      workerdeliveries.Reader
 	EvidenceStore   Evidence
 	Tasks           TaskReader
 	Limits          SummaryLimits
@@ -78,7 +81,7 @@ type SummaryPorts struct {
 }
 
 func NewSummaries(p SummaryPorts) *Summaries {
-	return &Summaries{sessionStore: p.SessionStore, transcriptStore: p.TranscriptStore, evidenceStore: p.EvidenceStore, tasks: p.Tasks, limits: p.Limits, decisions: p.Decisions, verification: p.Verification, resources: p.Resources, delivery: p.Delivery, cards: p.Cards, digests: p.Digests, inspectChanges: p.InspectChanges, inspectEntries: p.InspectEntries, overlayStatus: p.OverlayStatus, overlayPending: p.OverlayPending}
+	return &Summaries{sessionStore: p.SessionStore, transcriptStore: p.TranscriptStore, deliveries: p.Deliveries, evidenceStore: p.EvidenceStore, tasks: p.Tasks, limits: p.Limits, decisions: p.Decisions, verification: p.Verification, resources: p.Resources, delivery: p.Delivery, cards: p.Cards, digests: p.Digests, inspectChanges: p.InspectChanges, inspectEntries: p.InspectEntries, overlayStatus: p.OverlayStatus, overlayPending: p.OverlayPending}
 }
 func (m *Summaries) SetTasks(p TaskReader)           { m.tasks = p }
 func (m *Summaries) SetDecisions(p SummaryDecisions) { m.decisions = p }

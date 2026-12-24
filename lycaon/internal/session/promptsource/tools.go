@@ -19,6 +19,7 @@ import (
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/turnguards"
 	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/visual"
@@ -39,6 +40,7 @@ type Tools struct {
 	Projects      project.Registry
 	SessionStore  Sessions
 	EvidenceStore Evidence
+	Deliveries    *workerdeliveries.Store
 	Verification  *sessionverification.Service
 	Visual        visual.Store
 	Workers       workeroutcomes.CycleLedger
@@ -79,6 +81,7 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 		BlockPlane:       &toolfeedback.BlockPlane{Pipeline: m.Results.Policy.Pipeline, Renderer: m.Feedback.Renderer()},
 		BeforeToolRun:    m.Guards.BeforeTool,
 		AfterToolRun:     m.Results.AfterTool,
+		SealWorkerReport: m.Deliveries.Seal,
 		EnrichToolOutput: m.Results.EnrichTool,
 	}
 	if m.SessionStore != nil {

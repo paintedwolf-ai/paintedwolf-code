@@ -75,6 +75,7 @@ var rejectCodeObservation = map[string]string{
 	policycode.CommandScratchOperandRetired.String():         "retired_word",
 	policycode.CompleteLegAddressedSession.String():          "leg_addressed_session",
 	policycode.CompleteLegResultNotEarlier.String():          "result_not_earlier",
+	policycode.CompleteLegRoundDelivered.String():            "round_delivered",
 	policycode.CompleteLegStatusRequired.String():            "complete_leg_status",
 	policycode.CoordinatorInvestigateDeniedPath.String():     "investigate_denied_path",
 	policycode.CoordinatorOrchestrateWriteDenied.String():    "orchestrate_write_denied",

@@ -6,9 +6,22 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/verification"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// delivered returns what the task's job delivered, or nothing.
+func (m *Summaries) delivered(ctx context.Context, task *api.WorkerTask) (*workerdeliveries.Delivery, error) {
+	if task == nil {
+		return nil, nil
+	}
+	d, found, err := m.deliveries.Get(ctx, task.ID)
+	if err != nil || !found {
+		return nil, err
+	}
+	return &d, nil
+}
 
 func (m *Summaries) Proof(ctx context.Context, task *api.WorkerTask, messages []api.Message, projectDir string) (workercompletion.WorkerCompletionProof, workercompletion.WorkspaceChangeObservation) {
 	var (
@@ -36,7 +49,8 @@ func (m *Summaries) Proof(ctx context.Context, task *api.WorkerTask, messages []
 	if task != nil && len(changed) > 0 {
 		source.Revision, source.RootDigest = m.verification.Revision(ctx, task.WorkspaceRoot)
 	}
-	proof, summaryErr := workercompletion.BuildWorkerCompletionProofWithEntries(messages, entries, taskSuggestedPaths(task), source)
+	delivery, deliveryErr := m.delivered(ctx, task)
+	proof, summaryErr := workercompletion.BuildWorkerCompletionProofWithEntries(messages, delivery, entries, taskSuggestedPaths(task), source)
 	if summaryErr != nil {
 		changeErr = summaryErr
 		observation.Err = summaryErr
@@ -54,6 +68,11 @@ func (m *Summaries) Proof(ctx context.Context, task *api.WorkerTask, messages []
 		slog.WarnContext(ctx, "worker baseline unavailable", "error", changeErr)
 		proof.WorkspaceDirty = true
 		proof.Verification = &verification.Assessment{Method: verification.Blocked, Reason: "Workspace changes could not be determined from the worker baseline."}
+		return proof, observation
+	}
+	if deliveryErr != nil {
+		slog.WarnContext(ctx, "worker delivery unavailable", "error", deliveryErr)
+		proof.Verification = &verification.Assessment{Method: verification.Blocked, Reason: "The report that the worker delivered could not be read."}
 		return proof, observation
 	}
 	if task == nil {

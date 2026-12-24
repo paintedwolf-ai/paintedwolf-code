@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -23,7 +24,9 @@ import (
 type WorkerSummaryFinalizeOpts struct {
 	hostTurns HostTurnRunner
 	// WorkerJobID scopes every transcript read.
-	WorkerJobID      string
+	WorkerJobID string
+	// Deliveries finds the report the job delivered.
+	Deliveries       workerdeliveries.Reader
 	MaxChars         int
 	WorkflowHints    *guidance.HintConfig
 	RenderWorkerKick WorkerKickRenderer
@@ -112,6 +115,11 @@ func FinalizeWorkerSummaryForChild(
 		}, nil
 	}
 
+	if delivery, ok, err := opts.Deliveries.Get(ctx, opts.WorkerJobID); err != nil {
+		return WorkerSummaryOutcome{}, err
+	} else if ok {
+		return acceptedWorkerOutcome(delivery.Report), nil
+	}
 	var msgs []api.Message
 	if resolver != nil {
 		loaded, err := loadChildMessages(ctx, resolver, childSessionID)
@@ -119,9 +127,6 @@ func FinalizeWorkerSummaryForChild(
 			return WorkerSummaryOutcome{}, fmt.Errorf("load worker finalization transcript: %w", err)
 		}
 		msgs = loaded
-	}
-	if accepted, _, ok := workercompletion.AcceptedWorkerReport(msgs, opts.WorkerJobID); ok {
-		return acceptedWorkerOutcome(accepted), nil
 	}
 	return missingReportOutcome(ctx, childSessionID, agentType, msgs, opts)
 }
@@ -139,14 +144,10 @@ func FinalizeWorkerSummaryForCanceled(
 	ctx = workercontext.WithJob(ctx, opts.WorkerJobID)
 	opts = scopeWorkerFinalizeLedger(resolver, opts)
 
-	if resolver != nil {
-		messages, err := loadChildMessages(ctx, resolver, childSessionID)
-		if err != nil {
-			return WorkerSummaryOutcome{}, fmt.Errorf("load canceled worker transcript: %w", err)
-		}
-		if accepted, _, ok := workercompletion.AcceptedWorkerReport(messages, opts.WorkerJobID); ok {
-			return canceledWorkerOutcome(acceptedWorkerOutcome(accepted), cancelReason), nil
-		}
+	if delivery, ok, err := opts.Deliveries.Get(ctx, opts.WorkerJobID); err != nil {
+		return WorkerSummaryOutcome{}, err
+	} else if ok {
+		return canceledWorkerOutcome(acceptedWorkerOutcome(delivery.Report), cancelReason), nil
 	}
 
 	if resolver != nil {
@@ -158,12 +159,12 @@ func FinalizeWorkerSummaryForCanceled(
 		closeout := RenderWorkerKick(ctx, opts.RenderWorkerKick, reader, anchor.InformRenderFor(ctx, anchor.WorkerCancelCloseout, anchor.MatchContext{Surface: "worker", SessionID: childSessionID}), kickData)
 		if closeout != "" {
 			if _, err := opts.hostTurns.PromptHostTurn(ctx, childSessionID, store.PromptSubmissionOriginWorkerCloseout, closeout); err == nil {
-				messages, err := loadChildMessages(ctx, resolver, childSessionID)
+				delivery, ok, err := opts.Deliveries.Get(ctx, opts.WorkerJobID)
 				if err != nil {
-					return WorkerSummaryOutcome{}, fmt.Errorf("load canceled worker transcript: %w", err)
+					return WorkerSummaryOutcome{}, err
 				}
-				if accepted, _, ok := workercompletion.AcceptedWorkerReport(messages, opts.WorkerJobID); ok {
-					outcome := acceptedWorkerOutcome(accepted)
+				if ok {
+					outcome := acceptedWorkerOutcome(delivery.Report)
 					outcome.Provenance = api.WorkerResultProvenanceCancelCompleteLeg
 					return canceledWorkerOutcome(outcome, cancelReason), nil
 				}

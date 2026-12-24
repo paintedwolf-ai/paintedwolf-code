@@ -190,6 +190,7 @@ type Deps struct {
 	ReviewAssignments map[string]bool
 
 	Workers           WorkerRosterSource
+	Deliveries        DeliverySource
 	Overlays          OverlaySource
 	Findings          findings.Store
 	Reviews           ReviewSource
@@ -214,6 +215,9 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 		target.WorkerReports = recordrelations.CompleteReader(deps.readWorkerReports)
 		target.WorkerPaths = recordrelations.CompleteReader(deps.readWorkerPaths)
 		target.PathReservations = recordrelations.CompleteReader(deps.readPathReservations)
+	}
+	if deps.Deliveries != nil {
+		target.Deliveries = recordrelations.CompleteReader(deps.readDeliveries)
 	}
 	if deps.Overlays != nil {
 		target.OverlayPaths = recordrelations.CompleteReader(deps.readOverlayPaths)

@@ -8,6 +8,13 @@ SELECT job_id, report_json, tool_call_id, source_revision, source_root_digest, a
 FROM worker_deliveries
 WHERE job_id = ?;
 
+-- name: ListSessionWorkerDeliveries :many
+SELECT d.job_id, d.report_json, d.tool_call_id, d.source_revision, d.source_root_digest, d.accepted_at
+FROM worker_deliveries d
+JOIN worker_jobs w ON w.id = d.job_id
+WHERE w.child_session_id = sqlc.arg(child_session_id)
+ORDER BY d.accepted_at, d.job_id;
+
 -- name: SealWorkerDelivery :exec
 UPDATE worker_deliveries
 SET source_revision = sqlc.arg(source_revision), source_root_digest = sqlc.arg(source_root_digest)
