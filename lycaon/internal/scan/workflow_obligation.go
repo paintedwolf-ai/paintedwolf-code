@@ -368,10 +368,9 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 		}
 		// A failed write can leave this recipient's proof missing or behind a
 		// settled pass; reconcile once and read again.
+		var unrecorded error
 		if o.ReconcileProofs != nil && countCompleteProofs(storedProofs, audience) < len(passRec.RequiredRoots) {
-			if err := o.ReconcileProofs(ctx, passID); err != nil {
-				return fmt.Errorf("record pass proofs: %w", err)
-			}
+			unrecorded = o.ReconcileProofs(ctx, passID)
 			if storedProofs, err = o.Passes.ListPassRootProofs(ctx, passID); err != nil {
 				return err
 			}
@@ -389,9 +388,13 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 		// Filter strictly to the requesting recipient's bound audience so another
 		// recipient's proof cannot satisfy this workflow gate.
 		proofs := make([]PassProof, 0, len(passRec.RequiredRoots))
+		settled := 0
 		for _, sp := range storedProofs {
 			if audience != "" && sp.Audience != audience {
 				continue
+			}
+			if sp.Complete || sp.Withheld {
+				settled++
 			}
 			proofs = append(proofs, PassProof{
 				Operation:         sp.Operation,
@@ -406,6 +409,9 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 				IsSubtotal:        !sp.Complete || sp.Withheld,
 				Digest:            sp.ProofDigest,
 			})
+		}
+		if unrecorded != nil && settled < len(passRec.RequiredRoots) {
+			return fmt.Errorf("record pass proofs: %w", unrecorded)
 		}
 		passScans, err := o.Passes.PassScans(ctx, passID)
 		if err != nil {

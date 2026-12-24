@@ -270,22 +270,26 @@ func TestProofWaitsUntilVisibilityCanBeRead(t *testing.T) {
 		return scanbase.RequiredRoot{RootID: "root-own", Incarnation: "v1", CanonicalPath: canonical}, true, nil
 	}
 	unread := true
-	cadence.RootVisible = func(context.Context, string, string) (bool, error) {
-		if unread {
+	cadence.RootVisible = func(_ context.Context, sessionID, _ string) (bool, error) {
+		if unread && sessionID == "sess-a" {
 			return false, errors.New("session unread")
 		}
 		return true, nil
 	}
-	testdbseed.InsertSession(t, store.DB(), "sess-a", testdbseed.DefaultProjectID)
-	pass, err := cadence.RequestFull(t.Context(), dir, []string{"lycaon-sast"}, api.ScanTriggerManual,
-		scanbase.FullScanContext{ProjectID: testdbseed.DefaultProjectID, SessionID: "sess-a"})
-	testutil.FailErr(t, "request full", err)
-	proofs := func() (out []scanbase.PassRootProof) {
+	var pass scanbase.FullPass
+	for _, sessionID := range []string{"sess-a", "sess-b"} {
+		testdbseed.InsertSession(t, store.DB(), sessionID, testdbseed.DefaultProjectID)
+		var err error
+		pass, err = cadence.RequestFull(t.Context(), dir, []string{"lycaon-sast"}, api.ScanTriggerManual,
+			scanbase.FullScanContext{ProjectID: testdbseed.DefaultProjectID, SessionID: sessionID})
+		testutil.FailErr(t, "request full for "+sessionID, err)
+	}
+	proofs := func(sessionID string) (out []scanbase.PassRootProof) {
 		t.Helper()
 		all, err := store.FullPasses.ListPassRootProofs(t.Context(), pass.ID)
 		testutil.FailErr(t, "list proofs", err)
 		for _, proof := range all {
-			if proof.Audience == scanbase.SessionProofAudience("sess-a") {
+			if proof.Audience == scanbase.SessionProofAudience(sessionID) {
 				out = append(out, proof)
 			}
 		}
@@ -293,12 +297,15 @@ func TestProofWaitsUntilVisibilityCanBeRead(t *testing.T) {
 	}
 
 	completeCadenceScans(t, cadence, store)
-	if got := proofs(); len(got) != 0 {
+	if got := proofs("sess-a"); len(got) != 0 {
 		t.Fatalf("proofs while the session is unread = %+v, want none", got)
+	}
+	if got := proofs("sess-b"); len(got) != 1 || !got[0].Complete {
+		t.Fatalf("proofs of the other session = %+v, want one complete", got)
 	}
 	unread = false
 	cadence.Tick(t.Context())
-	if got := proofs(); len(got) != 1 || !got[0].Complete || got[0].Withheld {
+	if got := proofs("sess-a"); len(got) != 1 || !got[0].Complete || got[0].Withheld {
 		t.Fatalf("proofs once the session is read = %+v, want one complete", got)
 	}
 }
