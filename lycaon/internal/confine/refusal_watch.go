@@ -314,9 +314,9 @@ func (w *refusalWatchT) register(tag string, rules FilesystemRules) *refusalFeed
 			feed.witness = WitnessIncomplete
 		}
 	case watchStarting:
-		feed.witness = WitnessIncomplete
+		feed.witness, feed.lost = WitnessIncomplete, true
 	default:
-		feed.witness = WitnessUnavailable
+		feed.witness, feed.lost = WitnessUnavailable, true
 	}
 	w.feeds[tag] = feed
 	return feed
@@ -381,6 +381,7 @@ type refusalFeed struct {
 	rules      FilesystemRules
 	ownSockets map[string]string
 	witness    RefusalWitness
+	lost       bool
 	refusals   []SandboxRefusal
 	keys       map[refusalIdentity]int
 	omitted    int
@@ -469,6 +470,7 @@ func (f *refusalFeed) snapshot() SandboxRefusals {
 		Witness:  f.witness,
 		Refusals: append([]SandboxRefusal(nil), f.refusals...),
 		Omitted:  f.omitted,
+		Lost:     f.lost,
 	}
 }
 
@@ -478,10 +480,12 @@ func (f *refusalFeed) currentWitness() RefusalWitness {
 	return f.witness
 }
 
-// degrade lowers the witness; it never restores completeness.
+// degrade records lost reports and lowers the witness; it never restores
+// completeness.
 func (f *refusalFeed) degrade(to RefusalWitness) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.lost = true
 	if f.witness == WitnessUnavailable {
 		return
 	}

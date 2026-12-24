@@ -26,14 +26,16 @@ type Source struct {
 
 // Bind attaches the relations this source reads.
 func Bind(readers *recordrelations.Readers, s Source) {
-	readers.ProcessDetails = recordrelations.CompleteReader(s.processDetails)
+	readers.ProcessDetails = s.processDetails
 	readers.Output = s.output
 	readers.Network = confinementReader(s, networkRows, func(task bgprocess.TaskConfinement) int { return task.NetworkOmitted })
 	readers.Confinement = confinementReader(s, confinementRow, func(bgprocess.TaskConfinement) int { return 0 })
-	readers.SandboxRefusals = confinementReader(s, refusalRows, func(task bgprocess.TaskConfinement) int { return task.Report.SandboxRefusalsOmitted })
+	readers.SandboxRefusals = confinementReader(s, refusalRows, unlistedRefusals)
 }
 
-func (s Source) processDetails(ctx context.Context, _ recordrelations.Request) ([]recordrelations.ProcessDetailsRow, error) {
+// processDetails reports an end that is not recorded yet as unsettled: if the
+// app stops before it is, the next start does not know it.
+func (s Source) processDetails(ctx context.Context, req recordrelations.Request) ([]recordrelations.ProcessDetailsRow, []recordrelations.Incomplete, error) {
 	var details []processruns.Details
 	live, now := s.Jobs.LiveRuns(s.SessionID)
 	err := s.Snapshot(ctx, func(tx *sql.Tx) (err error) {
@@ -41,6 +43,8 @@ func (s Source) processDetails(ctx context.Context, _ recordrelations.Request) (
 		return err
 	})
 	rows := make([]recordrelations.ProcessDetailsRow, len(details))
+	var gaps []recordrelations.Incomplete
+	wanted := pinned(req, "id")
 	for i, d := range details {
 		rows[i] = recordrelations.ProcessDetailsRow{
 			Id: d.ID, Incarnation: d.Incarnation, Mode: d.Mode, Command: d.Command,
@@ -54,8 +58,11 @@ func (s Source) processDetails(ctx context.Context, _ recordrelations.Request) (
 		if d.Quiet != nil {
 			rows[i].QuietMs = new(int64(*d.Quiet / time.Millisecond))
 		}
+		if d.Unrecorded && (len(wanted) == 0 || slices.Contains(wanted, d.ID)) {
+			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: d.ID, Count: 1})
+		}
 	}
-	return rows, err
+	return rows, gaps, err
 }
 
 func (s Source) output(ctx context.Context, req recordrelations.Request) ([]recordrelations.OutputRow, []recordrelations.Incomplete, error) {
@@ -68,6 +75,9 @@ func (s Source) output(ctx context.Context, req recordrelations.Request) ([]reco
 		// Only the host start that wrote an epoch held it.
 		return nil, []recordrelations.Incomplete{{Reason: recordrelations.ReasonUnrecordedHistory, Subject: epoch, Count: 1}}, nil
 	}
+	if number, one := req.Equal["seq"].(int64); one && slices.ContainsFunc(got.Rows, func(row bgprocess.OutputRow) bool { return int64(row.Seq) == number }) { //nolint:gosec // A count of chunks fits.
+		return outputRows(got), nil, nil
+	}
 	if _, continued := req.Above["seq"]; continued {
 		got = got.ByNumber()
 	}
@@ -77,6 +87,11 @@ func (s Source) output(ctx context.Context, req recordrelations.Request) ([]reco
 		retained[i] = task.ID
 		gaps = append(gaps, outputGaps(req, task)...)
 	}
+	gone, err := s.notRetained(ctx, req, retained)
+	return outputRows(got), append(gaps, gone...), err
+}
+
+func outputRows(got bgprocess.OutputRows) []recordrelations.OutputRow {
 	rows := make([]recordrelations.OutputRow, len(got.Rows))
 	for i, row := range got.Rows {
 		rows[i] = recordrelations.OutputRow{
@@ -84,30 +99,43 @@ func (s Source) output(ctx context.Context, req recordrelations.Request) ([]reco
 			Epoch: got.Epoch, TaskId: row.TaskID, Offset: row.Offset, EndOffset: row.EndOffset, Text: row.Text, RowUntrusted: true,
 		}
 	}
-	gone, err := s.notRetained(ctx, req, retained)
-	return rows, append(gaps, gone...), err
+	return rows
 }
 
 // outputGaps counts the bytes of a task that the read asked for and did not
 // get: those the host has dropped and those it holds back until they can be
 // screened.
 func outputGaps(req recordrelations.Request, task bgprocess.OutputTask) []recordrelations.Incomplete {
-	first, last := req.Above["end_offset"], task.End
+	first, last := req.Above["end_offset"], task.End+task.Unfinished
+	number, fromNumber := req.Above["seq"]
+	one, oneNumber := req.Equal["seq"].(int64)
+	if oneNumber {
+		number, fromNumber = one-1, true
+	}
+	if fromNumber && number > 0 {
+		// What has no number yet comes with a later one.
+		last = task.End
+	}
 	if start, bounded := req.Above["offset"]; bounded {
 		first = max(first, start+1)
 	}
 	if start, one := req.Equal["offset"].(int64); one {
 		first, last = max(first, start), min(last, start+1)
 	}
-	dropped := task.Head
-	if number, bounded := req.Above["seq"]; bounded && number >= int64(task.Evicted) { //nolint:gosec // A count of chunks fits.
+	// A bound may lie before the first byte, where nothing can be missing.
+	first = max(first, 0)
+	dropped, kept := task.Head, task.Held
+	if fromNumber && number >= int64(task.Evicted) { //nolint:gosec // A count of chunks fits.
 		dropped = 0
+	}
+	if oneNumber && one < int64(task.HeldSeq) { //nolint:gosec // A count of chunks fits.
+		kept = last
 	}
 	var gaps []recordrelations.Incomplete
 	if gone := min(dropped, last) - first; gone > 0 {
 		gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory, Subject: task.ID, Count: gone})
 	}
-	if held := last - max(task.Held, first); held > 0 {
+	if held := last - max(kept, first); held > 0 {
 		gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: task.ID, Count: held})
 	}
 	return gaps
@@ -206,6 +234,15 @@ func refusalRows(task bgprocess.TaskConfinement) []recordrelations.SandboxRefusa
 		rows[i] = refusalRow(task.TaskID, refusal)
 	}
 	return rows
+}
+
+// unlistedRefusals counts the refusals past the retained bound, and a report
+// that was lost as one.
+func unlistedRefusals(task bgprocess.TaskConfinement) int {
+	if task.RefusalsLost {
+		return task.Report.SandboxRefusalsOmitted + 1
+	}
+	return task.Report.SandboxRefusalsOmitted
 }
 
 func refusalRow(taskID string, r confine.SandboxRefusal) recordrelations.SandboxRefusalsRow {

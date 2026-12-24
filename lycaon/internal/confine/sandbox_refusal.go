@@ -82,6 +82,18 @@ type SandboxRefusals struct {
 	Refusals []SandboxRefusal
 	// Omitted counts distinct refusals past the retained bound.
 	Omitted int
+	// Lost means the host's reports broke off or could not be read. A refusal
+	// this platform never reports is not one of them.
+	Lost bool
+}
+
+// Counted returns how many distinct refusals were reported, or nil when
+// reports were lost.
+func (s SandboxRefusals) Counted() *int {
+	if s.Lost {
+		return nil
+	}
+	return new(len(s.Refusals) + s.Omitted)
 }
 
 // Merge folds another stage's refusal reports into s within the retained cap.
@@ -94,12 +106,14 @@ func (s SandboxRefusals) Merge(other SandboxRefusals) SandboxRefusals {
 			Witness:  other.Witness,
 			Refusals: append([]SandboxRefusal(nil), other.Refusals...),
 			Omitted:  other.Omitted,
+			Lost:     s.Lost || other.Lost,
 		}
 	}
 	out := SandboxRefusals{
 		Witness:  mergeWitness(s.Witness, other.Witness),
 		Refusals: append([]SandboxRefusal(nil), s.Refusals...),
 		Omitted:  s.Omitted + other.Omitted,
+		Lost:     s.Lost || other.Lost,
 	}
 	keys := make(map[refusalIdentity]int, len(out.Refusals))
 	for i, r := range out.Refusals {
