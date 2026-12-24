@@ -257,12 +257,12 @@ func (r *Impl) Get(id string) (scan.CodeScanner, error) {
 }
 
 // List returns the current device selection filtered by categories (empty = all).
-func (r *Impl) List(categories ...api.ScanCategory) []scan.ScannerMeta {
+func (r *Impl) List(categories ...api.ScanCategory) ([]scan.ScannerMeta, error) {
 	return r.ListForProject(context.Background(), "", categories...)
 }
 
 // ListForProject applies trusted project scanner settings.
-func (r *Impl) ListForProject(ctx context.Context, projectDir string, categories ...api.ScanCategory) []scan.ScannerMeta {
+func (r *Impl) ListForProject(ctx context.Context, projectDir string, categories ...api.ScanCategory) ([]scan.ScannerMeta, error) {
 	overlayDir := ""
 	if strings.TrimSpace(projectDir) != "" && r.opts.ProjectTierApplies != nil && r.opts.ProjectTierApplies(ctx, projectDir) {
 		overlayDir = projectDir

@@ -42,7 +42,7 @@ type CodeScanner interface {
 type CodeScannerRegistry interface {
 	Register(s CodeScanner) error
 	Get(id string) (CodeScanner, error)
-	List(categories ...api.ScanCategory) []ScannerMeta
+	List(categories ...api.ScanCategory) ([]ScannerMeta, error)
 	RunBest(ctx context.Context, categories []api.ScanCategory, req ScanRequest) (*scanoutput.Result, error)
 }
 
@@ -57,7 +57,7 @@ func ListSelectedScanners(ctx context.Context, registry CodeScannerRegistry, pro
 	if projectRegistry, ok := registry.(ProjectScannerRegistry); ok {
 		return projectRegistry.ListForProject(ctx, projectDir, categories...)
 	}
-	return registry.List(categories...), nil
+	return registry.List(categories...)
 }
 
 // SelectedScannerContract resolves the selected scanner definition.

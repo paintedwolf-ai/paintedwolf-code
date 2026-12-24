@@ -135,7 +135,7 @@ func (r *unreadableRegistry) ListForProject(_ context.Context, _ string, categor
 	if r.unreadable {
 		return nil, errors.New("scanner settings can't be read")
 	}
-	return r.List(categories...), nil
+	return r.List(categories...)
 }
 
 func TestUnreadableScannerSettingsRetireNothing(t *testing.T) {
