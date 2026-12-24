@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -81,14 +80,14 @@ func TestRowsThatStartWorkersAskAsOneTaskApproval(t *testing.T) {
 			if n := s.toolApprovals(t); n != 1 {
 				t.Errorf("one commit asks %d times", n)
 			}
-			_, err := s.h.Sessions.Checkpoints.ResolveCheckpoint(s.h.OwnerCtx(t, t.Context()), s.session, checkpoint.ID, wire.CheckpointKindToolApproval, &hitl.DecisionResult{Approved: approve}, nil)
-			testutil.FailErr(t, "resolve", err)
-			testutil.FailErr(t, "prompt", <-done)
-
+			decide := declineCard
 			var workers, approvals []string
 			if approve {
-				workers, approvals = []string{"one", "two"}, []string{checkpoint.ID}
+				decide, workers, approvals = approveCard, []string{"one", "two"}, []string{checkpoint.ID}
 			}
+			decide(t, s, checkpoint)
+			testutil.FailErr(t, "prompt", <-done)
+
 			if got := s.startedWorkers(t); !slices.Equal(got, workers) {
 				t.Errorf("started %v, want %v", got, workers)
 			}
