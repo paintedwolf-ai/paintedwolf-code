@@ -79,9 +79,9 @@ When Python leaves unresolved references in published files or delivered streams
 
 A command's result can end with one short note about source: the declaration a partial read sits in, where a function that an edit changed or removed is called, or what surrounds the first file read in a folder. [`internal/sourcenav`](../lycaon/internal/sourcenav) selects it, and the pack's `SOURCE_*` policies turn each kind on or off.
 
-- **Recorded facts decide, not speed.** Files, bytes and entries bound the work. A note about calls says when files are still being indexed, and its `@output` list is updated as they are read.
+- **Recorded facts decide, not speed.** Files, bytes and entries bound the work.
 - **A call never waits past its own end.** Its optional parse may finish after it left.
-- **The host names only what the agent may read.** The agent's policy covers sibling names and guides. Files under a path rule that denies them, or that would ask first, are left out of counts, lists, sibling names and guides, and the list says that it is not complete. A list made under other path rules can no longer be read.
+- **The host names only what the agent may read.** The agent's policy covers sibling names and guides. Files under a path rule that denies them, or that would ask first, are left out of counts, sibling names and guides.
 
 ## Assistant text beside tool calls
 
