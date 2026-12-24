@@ -36089,7 +36089,7 @@ components:
           type: boolean
         changes_in_recovery_folder:
           type: boolean
-          description: A stopped worker changed files that no checkpoint could hold, so they are in the recovery folder and not in its result.
+          description: A worker that was stopped or failed changed files that no checkpoint could hold, so they are in the recovery folder and not in its result.
         mutation_tools:
           type: array
           items:

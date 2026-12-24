@@ -14,9 +14,9 @@ type PendingApprovals interface {
 }
 
 // NewReader reads workers with every fact their state derives from: records,
-// jobs, decisions, lane recovery and tool approvals pending in the child.
+// jobs, decisions, lane recovery, landings and tool approvals pending in the child.
 // approvals may be nil when no checkpoint store is configured.
-func NewReader(records *workerrecords.Store, jobs Jobs, decisions Decisions, approvals PendingApprovals) Reader {
+func NewReader(records *workerrecords.Store, jobs Jobs, decisions Decisions, landings Landings, approvals PendingApprovals) Reader {
 	lanes := workerlane.NewM14State(jobs)
 	toolApproval := api.CheckpointKindToolApproval
 	return Reader{
@@ -38,7 +38,7 @@ func NewReader(records *workerrecords.Store, jobs Jobs, decisions Decisions, app
 			}
 			return lanes.PromotionUnsettled(ctx, round.JobID)
 		},
-		PromotionInFlight: lanes.PromotionUnsettled,
+		Landings: landings,
 		ApprovalWait: func(ctx context.Context, childSessionID string) bool {
 			if approvals == nil {
 				return false

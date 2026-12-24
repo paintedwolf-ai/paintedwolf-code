@@ -2,7 +2,9 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -11,12 +13,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// SpaceReserveReleaser frees room set aside for finishing a cancel on a full volume.
-type SpaceReserveReleaser interface {
+// SpaceReserve is room set aside for finishing a cancel on a full volume.
+type SpaceReserve interface {
+	HoldSpaceReserve() bool
 	ReleaseSpaceReserve() bool
 }
 
-var _ SpaceReserveReleaser = (*workspace.Manager)(nil)
+var _ SpaceReserve = (*workspace.Manager)(nil)
 
 // StoppedBranchReleaser ends a stopped worker's writers, then proves its view is gone and keeps what
 // no checkpoint holds before cancellation commits.
@@ -31,16 +34,20 @@ var _ StoppedBranchReleaser = (*workspace.Manager)(nil)
 // filled the volume the database shares must still be cancelable, or nothing can free the space.
 func (b *BranchService) retryOnFullDisk(write func() error) error {
 	err := write()
-	if !db.IsDiskFull(err) {
+	if !db.IsDiskFull(err) && !errors.Is(err, syscall.ENOSPC) {
 		return err
 	}
-	b.mu.Lock()
-	ws := b.workerWorkspace
-	b.mu.Unlock()
-	if releaser, ok := ws.(SpaceReserveReleaser); ok && releaser.ReleaseSpaceReserve() {
+	if reserve, ok := b.spaceReserve(); ok && reserve.ReleaseSpaceReserve() {
 		return write()
 	}
 	return err
+}
+
+func (b *BranchService) spaceReserve() (SpaceReserve, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	reserve, ok := b.workerWorkspace.(SpaceReserve)
+	return reserve, ok
 }
 
 // keepStoppedChanges publishes what a stopped round changed. It runs while the view is held, because
@@ -69,15 +76,41 @@ func (b *BranchService) releaseStoppedRuntime(ctx context.Context, task *api.Wor
 	if !ok {
 		return nil, workspace.RefuseMountedBranch(task.WorkspaceRoot)
 	}
-	b.mu.Lock()
-	lanes := b.lanes
-	b.mu.Unlock()
-	return releaser.ReleaseStoppedBranch(ctx, workspace.StoppedBranch{
+	held, err := b.holdsLane(ctx, task)
+	if err != nil {
+		return nil, err
+	}
+	branch := workspace.StoppedBranch{
 		JobID: task.ID, Root: task.WorkspaceRoot, BaselinePath: task.WorkspaceBaselinePath,
 		Primary: projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true},
 		// A tree about to be deleted is compared even when the view reported no changes.
-		Unpublished: kept.unpublished || (kept.checkpointID == "" && !lanes.Holds(ctx, task)),
+		Unpublished: kept.unpublished || (kept.checkpointID == "" && !held),
+	}
+	var recovered *recovery.InterruptedWorkingRecord
+	err = b.retryOnFullDisk(func() (err error) {
+		recovered, err = releaser.ReleaseStoppedBranch(ctx, branch)
+		return err
 	})
+	return recovered, err
+}
+
+// recoverFailedChanges moves a failed round's changes to the recovery folder when no checkpoint could
+// hold them and its branch goes away, and reports them. A lane stays, and its next round goes on with them.
+func (b *BranchService) recoverFailedChanges(ctx context.Context, task *api.WorkerTask, kept keptChanges) (*api.WorkerChangeReport, error) {
+	if !kept.unpublished {
+		return nil, nil
+	}
+	if held, err := b.holdsLane(ctx, task); err != nil || held {
+		return nil, err
+	}
+	result := &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{}}
+	b.recordStoppedChanges(ctx, task, kept, result)
+	recovered, err := b.releaseStoppedRuntime(ctx, task, kept)
+	if err != nil || recovered == nil {
+		return nil, err
+	}
+	b.recordRecoveredChanges(ctx, task, recovered, result)
+	return result.ChangeReport, nil
 }
 
 func (b *BranchService) stoppedBranchReleaser() (StoppedBranchReleaser, bool) {
