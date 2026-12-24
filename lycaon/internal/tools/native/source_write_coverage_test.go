@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -92,7 +93,7 @@ func TestEveryMutatingToolRecordsAnAttributedRow(t *testing.T) {
 			tool: "chown",
 			seed: func(t *testing.T, dir string) { seedFile(t, dir, "a.go", "package a\n") },
 			run: func(t *testing.T, dir string, tctx tools.ToolContext) error {
-				if !chownSupported() {
+				if !(hostos.Host{}).Capabilities().NumericOwnership {
 					t.Skip("chown unsupported on this platform")
 				}
 				_, err := (&ChownTool{Boundary: nativefixture.Boundary(t)}).Chown(context.Background(),
