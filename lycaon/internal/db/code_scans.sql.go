@@ -250,6 +250,17 @@ func (q *Queries) CountRunningScans(ctx context.Context) (int64, error) {
 	return count, err
 }
 
+const countScanSessions = `-- name: CountScanSessions :one
+SELECT COUNT(*) FROM session_scan_bindings WHERE scan_id = ?
+`
+
+func (q *Queries) CountScanSessions(ctx context.Context, scanID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countScanSessions, scanID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteAssessmentScanBindings = `-- name: DeleteAssessmentScanBindings :exec
 DELETE FROM assessment_scan_bindings WHERE scan_id = ?
 `
@@ -883,7 +894,9 @@ INSERT INTO security_assessments (
     ?6, ?7,
     ?8, ?9
 )
-ON CONFLICT(id) DO NOTHING
+ON CONFLICT(id) DO UPDATE SET source_snapshot_id = excluded.source_snapshot_id
+WHERE security_assessments.source_snapshot_id = ''
+  AND security_assessments.canonical_path = excluded.canonical_path
 `
 
 type InsertSecurityAssessmentParams struct {
@@ -1268,6 +1281,33 @@ func (q *Queries) ListPendingTerminalWorkflowScanBindings(ctx context.Context, a
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listScanSessionIDs = `-- name: ListScanSessionIDs :many
+SELECT session_id FROM session_scan_bindings WHERE scan_id = ? ORDER BY session_id
+`
+
+func (q *Queries) ListScanSessionIDs(ctx context.Context, scanID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listScanSessionIDs, scanID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var session_id string
+		if err := rows.Scan(&session_id); err != nil {
+			return nil, err
+		}
+		items = append(items, session_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

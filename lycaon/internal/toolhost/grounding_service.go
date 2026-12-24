@@ -2,6 +2,7 @@ package toolhost
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/grounding"
@@ -80,6 +81,23 @@ func (s *GroundingService) AuditFinding(ctx context.Context, summary, ref string
 		s.Nudger.QueueNudge(ctx, sessionID, eval.Code.String(), guidance.OffenderHintData(eval.Offenders))
 	}
 	return nil
+}
+
+// AuditFindingRow grounds a finding written as a row. Its reference must be one
+// the author has observed in every grounding mode, and AuditFinding applies to it
+// as to the tool's.
+func (s *GroundingService) AuditFindingRow(ctx context.Context, summary, ref string, tctx tools.ToolContext) error {
+	if s == nil || s.Ledger == nil {
+		return errors.New("the evidence of this session is not available")
+	}
+	ev, err := s.Ledger.LoadLedger(ctx, strings.TrimSpace(tctx.Identity.SessionID))
+	if err != nil {
+		return err
+	}
+	if !guidance.EvaluateFindingSummary(tctx.ActiveRootPath(), summary, ref, ev).Grounded {
+		return findingReject(policycode.FindingUngrounded, false, map[string]any{"reason": "reference_unobserved", "ref": ref})
+	}
+	return s.AuditFinding(ctx, summary, ref, tctx)
 }
 
 func findingReject(code policycode.Code, blocked bool, data map[string]any) error {

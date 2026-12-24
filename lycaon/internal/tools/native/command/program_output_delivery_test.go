@@ -296,7 +296,7 @@ func TestRetentionQuotaKeepsTypedScreenedPrefix(t *testing.T) {
 	testutil.FailErr(t, "program memory", err)
 	run := &programRun{memory: memory}
 	run.root.Identity.ProgramID = "program"
-	spill, _, err := runtime.retainProgramStream(t.Context(), run, stream, "stdout", captureprojection.Scope{SessionID: "session"})
+	spill, _, err := runtime.retainProgramStream(t.Context(), run, stream, "stdout", captureprojection.Scope{SessionID: "session"}, nil)
 	testutil.FailErr(t, "retain screened prefix", err)
 	defer spill.Close()
 	limit := outputDeliveryLimit(spill.Failure)

@@ -120,7 +120,7 @@ func TestPreSpawnRefusalPreservesEarlierFailureAndSettlementIsIdempotent(t *test
 	obj := added.Snapshot.Rows[0].Verification.Objective
 
 	failObs := progress.VerificationObservation{
-		ReceiptID: "child-fail-1", Objective: obj, Method: "child_exit",
+		ReceiptID: "child-fail-1", CheckID: 1, Objective: obj, Method: "child_exit",
 		Selector: "full", Observed: "255", Executed: true,
 	}
 	failedSnap, err := store.Apply(t.Context(), "sess-1", progress.Mutation{}, progress.ApplyOptions{
@@ -134,7 +134,7 @@ func TestPreSpawnRefusalPreservesEarlierFailureAndSettlementIsIdempotent(t *test
 	settler := Settler{Recorder: recorder, ProgressStore: store}
 	binding := invocation.ProgramObjectiveBinding{
 		SessionID: "sess-1", RootSessionID: "sess-1", ToolCallID: "call-blocked-1", ToolName: "command",
-		RunDisposition: "exact", Objective: obj, DeclaredAt: time.Now().UTC(),
+		RunDisposition: "exact", CheckID: 1, Objective: obj, DeclaredAt: time.Now().UTC(),
 	}
 	var tc tools.ToolContext
 	tc.Identity.SessionID = "sess-1"
@@ -182,7 +182,7 @@ func TestSettlementScreensSecretsBeforePersistence(t *testing.T) {
 	settler := Settler{Recorder: recorder, ProgressStore: store}
 	binding := invocation.ProgramObjectiveBinding{
 		SessionID: "sess-1", RootSessionID: "sess-1", ToolCallID: "call-secret-refused", ToolName: "command",
-		RunDisposition: "related", Objective: obj, DeclaredAt: time.Now().UTC(),
+		RunDisposition: "related", CheckID: 1, Objective: obj, DeclaredAt: time.Now().UTC(),
 	}
 	var tc tools.ToolContext
 	tc.Identity.SessionID = "sess-1"
@@ -276,7 +276,7 @@ func TestSettlementCrossIntentAndMissingCurrentIdentityFailClosed(t *testing.T) 
 	binding := invocation.ProgramObjectiveBinding{
 		ProgramID: "prog-cross", SessionID: "sess-1", RootSessionID: "sess-1",
 		ToolCallID: "call-cross", ToolName: "command",
-		RunDisposition: "exact", Objective: obj, DeclaredAt: time.Now().UTC(),
+		RunDisposition: "exact", CheckID: 1, Objective: obj, DeclaredAt: time.Now().UTC(),
 	}
 	var crossTC tools.ToolContext
 	crossTC.Identity.SessionID = "sess-1"
@@ -323,7 +323,7 @@ func TestSettlementCrossIntentAndMissingCurrentIdentityFailClosed(t *testing.T) 
 	fcBinding := invocation.ProgramObjectiveBinding{
 		ProgramID: "prog-failclosed", SessionID: "sess-1", RootSessionID: "sess-1",
 		ToolCallID: "call-fc", ToolName: "command",
-		RunDisposition: "exact", Objective: liveObj, DeclaredAt: liveDeclared,
+		RunDisposition: "exact", CheckID: 2, Objective: liveObj, DeclaredAt: liveDeclared,
 	}
 	var fcTC tools.ToolContext
 	fcTC.Identity.SessionID = "sess-1"
@@ -349,7 +349,7 @@ func TestSettlementCrossIntentAndMissingCurrentIdentityFailClosed(t *testing.T) 
 	posBinding := invocation.ProgramObjectiveBinding{
 		ProgramID: "prog-pos", SessionID: "sess-1", RootSessionID: "sess-1",
 		ToolCallID: "call-pos", ToolName: "command",
-		RunDisposition: "exact", Objective: liveObj, DeclaredAt: liveDeclared,
+		RunDisposition: "exact", CheckID: 2, Objective: liveObj, DeclaredAt: liveDeclared,
 	}
 	posTC := fcTC
 	posTC.Identity.ToolCallID = "call-pos"
@@ -413,7 +413,7 @@ func TestSettlementProvisionalAndAuthoritativeOrdering(t *testing.T) {
 		ProgramID: "prog-interleave", SessionID: "sess-1", RootSessionID: "sess-1",
 		ToolCallID: "call-interleave", ToolName: "command",
 		RunDisposition: "exact", DisplayName: checkerSrc,
-		Objective: liveObj, DeclaredAt: liveDeclared, AdmittedAt: liveDeclared.Add(time.Second),
+		CheckID: 1, Objective: liveObj, DeclaredAt: liveDeclared, AdmittedAt: liveDeclared.Add(time.Second),
 	}
 	testutil.FailErr(t, "record interleave binding", bindings.RecordProgramObjective(t.Context(), interleaveBinding))
 	testutil.FailErr(t, "reconcile in gap", verification.ReconcileTerminalObjectives(t.Context(), "sess-1", bindings, store))
@@ -482,7 +482,7 @@ func TestSettlementProvisionalAndAuthoritativeOrdering(t *testing.T) {
 	lateProvisional := invocation.VerificationSettlement{
 		ProgramID: "prog-interleave", TerminalOccurrenceID: "reconciled:prog-interleave",
 		SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1",
-		ObjectiveID: liveObj.ItemID, ToolCallID: "call-interleave",
+		ObjectiveID: liveObj.ItemID, CheckID: 1, ToolCallID: "call-interleave",
 		RunDisposition: "exact", ExecutionState: "executed", ObservedVerdict: "unverifiable",
 		DisplayName: checkerSrc, SettledAt: time.Now().UTC(),
 	}
@@ -510,7 +510,7 @@ func TestSettlementProvisionalAndAuthoritativeOrdering(t *testing.T) {
 	reconciler1 := invocation.VerificationSettlement{
 		ProgramID: "prog-compete", TerminalOccurrenceID: "reconciled:prog-compete",
 		SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1",
-		ObjectiveID: liveObj.ItemID, ToolCallID: "call-compete",
+		ObjectiveID: liveObj.ItemID, CheckID: 1, ToolCallID: "call-compete",
 		RunDisposition: "exact", ExecutionState: "executed", ObservedVerdict: "unverifiable",
 		DisplayName: checkerSrc, SettledAt: time.Now().UTC(),
 	}
@@ -572,7 +572,7 @@ func TestSettlementStorageFailureConvergesOnReplay(t *testing.T) {
 	settler := Settler{Recorder: recorder, ProgressStore: flaky}
 	binding := invocation.ProgramObjectiveBinding{
 		SessionID: "sess-1", RootSessionID: "sess-1", ToolCallID: "call-flaky-1", ToolName: "command",
-		RunDisposition: "exact", Objective: obj, DeclaredAt: time.Now().UTC(),
+		RunDisposition: "exact", CheckID: 1, Objective: obj, DeclaredAt: time.Now().UTC(),
 	}
 	var tc tools.ToolContext
 	tc.Identity.SessionID = "sess-1"
@@ -688,7 +688,7 @@ func TestPreExecutionRefusalWithAdmittedActivityAndZeroChildrenIsUnstarted(t *te
 	obj := added.Snapshot.Rows[0].Verification.Objective
 	binding := invocation.ProgramObjectiveBinding{
 		ProgramID: "prog-denied-1", SessionID: "sess-1", RootSessionID: "sess-1",
-		ToolCallID: "call-denied-1", ToolName: "command", RunDisposition: "exact", Objective: obj,
+		ToolCallID: "call-denied-1", ToolName: "command", RunDisposition: "exact", CheckID: 1, Objective: obj,
 	}
 	seedRefusalProgramRows(t, storeDB, "prog-denied-1", "rec-denied-1", "call-denied-1", refusedChecker, false)
 	testutil.FailErr(t, "record denied binding", bindings.RecordProgramObjective(t.Context(), binding))

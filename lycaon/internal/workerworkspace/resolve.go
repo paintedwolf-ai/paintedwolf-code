@@ -338,10 +338,10 @@ func (s *Service) ResolveForJob(ctx context.Context, person people.Person, proje
 // jobWorkspaceKey names the workspace key of jobID's worker record.
 func (s *Service) jobWorkspaceKey(projectID, jobID string) (string, *wire.WorkerTask, error) {
 	jobID = strings.TrimSpace(jobID)
-	if jobID == "" || s == nil || s.workers == nil {
+	if jobID == "" || s == nil || s.tasks == nil {
 		return "", nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
 	}
-	task, ok := s.workers.Get(jobID)
+	task, ok := s.tasks.Get(jobID)
 	if !ok || task == nil {
 		return "", nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
 	}

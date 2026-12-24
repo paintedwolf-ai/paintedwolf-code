@@ -38,7 +38,10 @@ func (a editorDocumentsAdapter) ReadPinnedDocument(ctx context.Context, projectI
 
 func (a editorDocumentsAdapter) VisitUnsavedDocuments(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string, descendants bool, visit func(tools.EditorDocumentState) error) error {
 	return a.service.VisitUnsavedDocuments(ctx, projectID, branch, rootID, path, descendants, func(d editordoc.DocumentPathState) error {
-		return visit(tools.EditorDocumentState{ID: d.ID, RootID: d.RootID, Path: d.Path, Revision: d.Revision, BaseSHA256: d.BaseSHA256, Absent: d.Absent})
+		return visit(tools.EditorDocumentState{
+			ID: d.ID, RootID: d.RootID, Path: d.Path, Revision: d.Revision,
+			BaseSHA256: d.BaseSHA256, Absent: d.Absent, DraftBytes: d.DraftBytes, BaseBytes: d.BaseBytes,
+		})
 	})
 }
 
@@ -82,7 +85,7 @@ func (a editorDocumentsAdapter) DirtyDocuments(ctx context.Context, projectID st
 func agentEditInput(projectID string, edit tools.EditorDocumentEdit) editordoc.AgentEdit {
 	return editordoc.AgentEdit{
 		ProjectID: projectID, DocumentID: edit.DocumentID, ExpectedRevision: edit.ExpectedRevision, ReviewedRevision: edit.ReviewedRevision,
-		Content: edit.Content, OperationID: edit.OperationID, SessionID: edit.SessionID, Turn: edit.Turn,
+		Content: edit.Content, OperationID: edit.OperationID, RetainDraft: edit.RetainDraft, SessionID: edit.SessionID, Turn: edit.Turn,
 		ToolCallID: edit.ToolCallID, ToolName: edit.ToolName, Pin: executionPin(edit.Pin),
 	}
 }
@@ -163,7 +166,7 @@ func (a editorDocumentsAdapter) PreviewAgentEdits(ctx context.Context, projectID
 	inputs := make([]editordoc.AgentEdit, len(edits))
 	for i, edit := range edits {
 		inputs[i] = editordoc.AgentEdit{ProjectID: projectID, DocumentID: edit.DocumentID,
-			ExpectedRevision: edit.ExpectedRevision, Content: edit.Content, OperationID: edit.OperationID, Pin: executionPin(edit.Pin)}
+			ExpectedRevision: edit.ExpectedRevision, Content: edit.Content, OperationID: edit.OperationID, RetainDraft: edit.RetainDraft, Pin: executionPin(edit.Pin)}
 	}
 	previews, err := a.service.PreviewAgentEdits(ctx, inputs)
 	if err != nil {

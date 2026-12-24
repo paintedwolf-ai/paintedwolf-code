@@ -457,7 +457,7 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 				before:        []projectroot.RootRef{primary, spaced},
 				after:         []projectroot.RootRef{primary, renamed},
 				activeID:      primary.ID,
-				wantSubstrs:   []string{"renamed $client_app (client app) → $web_client (web client)", "variables no longer resolve"},
+				wantSubstrs:   []string{"renamed $client_app (client app) → $web_client (web client)", "$client_app no longer resolves"},
 				forbidSubstrs: []string{"/abs/client-app"},
 			},
 			{
@@ -465,7 +465,7 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 				before:        []projectroot.RootRef{primary, spaced},
 				after:         []projectroot.RootRef{primary},
 				activeID:      primary.ID,
-				wantSubstrs:   []string{"removed $client_app (client app)", "variables no longer resolve"},
+				wantSubstrs:   []string{"removed $client_app (client app)", "$client_app no longer resolves"},
 				forbidSubstrs: []string{"/abs/client-app"},
 			},
 			{
@@ -480,7 +480,7 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 				before:      []projectroot.RootRef{primary},
 				after:       manyRoots,
 				activeID:    manyRoots[0].ID,
-				wantSubstrs: []string{"3 more folders are omitted"},
+				wantSubstrs: []string{"3 more folders omitted"},
 			},
 		}
 		for _, tc := range transitions {

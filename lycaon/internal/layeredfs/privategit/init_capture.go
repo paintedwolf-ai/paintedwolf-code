@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -544,8 +545,12 @@ func setupPrivateLinkedWorktreeMetadata(privateGitDir, worktreeDir, wtName strin
 	return root.WriteFile(filepath.Join(wtRel, "gitdir"), []byte(filepath.Join(worktreeDir, ".git")+"\n"), 0o644)
 }
 
-func collectCapturedRefAndIndexOIDs(ctx context.Context, stageGitDir string) ([]string, map[string]string, error) {
-	refs := make(map[string]string)
+// collectCapturedRefAndIndexOIDs lists the objects a private repository's refs,
+// HEAD and index name, its refs, and a digest of what the index stages. The
+// digest leaves out the index's cached file times, which a read-only Git
+// command may rewrite.
+func collectCapturedRefAndIndexOIDs(ctx context.Context, stageGitDir string) (oids []string, refs map[string]string, indexDigest string, err error) {
+	refs = make(map[string]string)
 	if packed, err := os.ReadFile(filepath.Join(stageGitDir, "packed-refs")); err == nil {
 		for _, line := range strings.Split(string(packed), "\n") {
 			line = strings.TrimSpace(line)
@@ -558,7 +563,7 @@ func collectCapturedRefAndIndexOIDs(ctx context.Context, stageGitDir string) ([]
 			}
 		}
 	} else if !os.IsNotExist(err) {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	refsRoot := filepath.Join(stageGitDir, "refs")
 	walkErr := filepath.WalkDir(refsRoot, func(path string, d fs.DirEntry, err error) error {
@@ -594,15 +599,14 @@ func collectCapturedRefAndIndexOIDs(ctx context.Context, stageGitDir string) ([]
 		return fmt.Errorf("%w: invalid ref %s", ErrCorruptObjectStore, refName)
 	})
 	if walkErr != nil && !os.IsNotExist(walkErr) {
-		return nil, nil, walkErr
+		return nil, nil, "", walkErr
 	}
-	var oids []string
 	for _, oid := range refs {
 		oids = append(oids, oid)
 	}
 	headRaw, err := os.ReadFile(filepath.Join(stageGitDir, "HEAD"))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	headStr := strings.TrimSpace(string(headRaw))
 	if strings.HasPrefix(headStr, "ref:") {
@@ -613,18 +617,21 @@ func collectCapturedRefAndIndexOIDs(ctx context.Context, stageGitDir string) ([]
 	} else if len(headStr) == 40 && isHexString(headStr) {
 		oids = append(oids, strings.ToLower(headStr))
 	} else {
-		return nil, nil, fmt.Errorf("%w: invalid HEAD %q", ErrCorruptObjectStore, headStr)
+		return nil, nil, "", fmt.Errorf("%w: invalid HEAD %q", ErrCorruptObjectStore, headStr)
 	}
 	idxPath := filepath.Join(stageGitDir, "index")
 	if _, err := os.Stat(idxPath); err == nil {
-		sink := &lsFilesStageSink{seen: make(map[string]struct{})}
+		sink := &lsFilesStageSink{seen: make(map[string]struct{}), entries: sha256.New()}
 		out, code, gErr := gitexec.RunTo(ctx, filepath.Dir(stageGitDir), []string{"--git-dir=" + stageGitDir, "ls-files", "--stage"}, gitexec.Opts{
 			Profile:   gitexec.ProfileHermetic,
 			IndexFile: idxPath,
 		}, sink)
 		sink.flush()
 		if gErr != nil || code != 0 {
-			return nil, nil, fmt.Errorf("%w: invalid git index (exit %d): %w: %s", ErrCorruptObjectStore, code, gErr, strings.TrimSpace(string(out)))
+			return nil, nil, "", fmt.Errorf("%w: invalid git index (exit %d): %w: %s", ErrCorruptObjectStore, code, gErr, strings.TrimSpace(string(out)))
+		}
+		if sink.count > 0 {
+			indexDigest = hex.EncodeToString(sink.entries.Sum(nil))
 		}
 		seen := make(map[string]struct{}, len(oids)+len(sink.oids))
 		for _, oid := range oids {
@@ -637,16 +644,19 @@ func collectCapturedRefAndIndexOIDs(ctx context.Context, stageGitDir string) ([]
 			}
 		}
 	} else if !os.IsNotExist(err) {
-		return nil, nil, fmt.Errorf("%w: stat git index %s: %w", ErrCorruptObjectStore, idxPath, err)
+		return nil, nil, "", fmt.Errorf("%w: stat git index %s: %w", ErrCorruptObjectStore, idxPath, err)
 	}
 	sort.Strings(oids)
-	return oids, refs, nil
+	return oids, refs, indexDigest, nil
 }
 
 type lsFilesStageSink struct {
 	rem  []byte
 	seen map[string]struct{}
 	oids []string
+	// entries digests every listed entry, and count is how many there were.
+	entries hash.Hash
+	count   int
 }
 
 func (s *lsFilesStageSink) Write(p []byte) (int, error) {
@@ -670,6 +680,9 @@ func (s *lsFilesStageSink) flush() {
 }
 
 func (s *lsFilesStageSink) parseLine(line []byte) {
+	_, _ = s.entries.Write(line)
+	_, _ = s.entries.Write([]byte{'\n'})
+	s.count++
 	fields := bytes.Fields(line)
 	if len(fields) >= 2 && string(fields[0]) != "160000" && len(fields[1]) == 40 {
 		oid := strings.ToLower(string(fields[1]))

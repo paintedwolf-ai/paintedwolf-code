@@ -45,6 +45,7 @@ type fixture struct {
 	enqueued       []workerops.RoundJob
 	woken          []string
 	released       []string
+	withdrawn      []string
 	observedRounds map[string]int64
 }
 
@@ -68,6 +69,10 @@ func newFixture(t *testing.T) *fixture {
 		},
 		Release: func(_ context.Context, jobID string) error {
 			f.released = append(f.released, jobID)
+			return nil
+		},
+		Cancel: func(_ context.Context, jobID string, _ *api.WorkerResult) error {
+			f.withdrawn = append(f.withdrawn, jobID)
 			return nil
 		},
 		Agents: func(agent string) (bool, bool) {
@@ -435,7 +440,7 @@ func TestLostChildSessionMakesTheWorkerUnusable(t *testing.T) {
 
 // A pending round whose producer has not delivered waits on its
 // prerequisite and queues once the producer's output is ready; withdrawing
-// the waiting worker cancels that round first, so the worker can close.
+// the waiting worker cancels that round, whose settlement closes the worker.
 func TestWaitingOnAPrerequisiteAndWithdrawal(t *testing.T) {
 	f := newFixture(t)
 	f.job(t, "producer-job", api.WorkerStatusRunning, "")
@@ -455,8 +460,15 @@ func TestWaitingOnAPrerequisiteAndWithdrawal(t *testing.T) {
 	var cancelled []string
 	stop, err := f.svc.Stop(t.Context(), f.coord, op("withdraw"), "surveyor", "", func(_ context.Context, jobID string) error {
 		cancelled = append(cancelled, jobID)
-		_, err := db.New(f.db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now()), JobID: jobID})
-		return err
+		q := db.New(f.db)
+		if _, err := q.SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now()), JobID: jobID}); err != nil {
+			return err
+		}
+		w, err := q.GetWorker(t.Context(), f.workerID)
+		if err != nil {
+			return err
+		}
+		return workerrecords.SettleWithdrawal(t.Context(), q, w, now())
 	})
 	testutil.FailErr(t, "withdraw", err)
 	if !stop.Withdrawn || len(cancelled) != 1 || cancelled[0] != "job-1" {
@@ -608,7 +620,7 @@ func TestReadBoundedParityAndHistoryPagedBounds(t *testing.T) {
 	if p1.Before == 0 || len(p1.Messages) == 0 {
 		t.Fatalf("expected more message pages: len=%d before=%d", len(p1.Messages), p1.Before)
 	}
-	unread, err := f.records.OpenPageBounded(t.Context(), f.coord, f.workerID, 0, 5, workerrecords.MaxHistoryPageBytes)
+	unread, err := f.records.Messages.ListOutstanding(t.Context(), f.coord, f.workerID, workerrecords.OutstandingOptions{Limit: 5, MaxBytes: workerrecords.MaxHistoryPageBytes})
 	testutil.FailErr(t, "unread after history", err)
 	if len(unread.Messages) != 5 {
 		t.Fatalf("unread messages cleared by HistoryPaged: got %d", len(unread.Messages))

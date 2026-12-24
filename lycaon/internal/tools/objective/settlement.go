@@ -104,6 +104,7 @@ func (s Settler) RecordPreSpawnRefusal(
 			Version:  rev,
 		}
 		obs := progress.VerificationObservation{
+			CheckID:     binding.CheckID,
 			ReceiptID:   tc.Identity.ToolCallID,
 			Objective:   binding.Objective,
 			Method:      "child_exit",
@@ -118,12 +119,7 @@ func (s Settler) RecordPreSpawnRefusal(
 		if err != nil {
 			return err
 		}
-		for _, row := range applied.Snapshot.Rows {
-			if row.ID == binding.Objective.ItemID && row.Verification != nil {
-				decisionStatus = row.Verification.Decision.Status
-				break
-			}
-		}
+		decisionStatus = applied.ObservedCheck.Record.Decision.Status
 	}
 	if bindings := s.Recorder.VerificationBindings(); bindings != nil {
 		_, err := bindings.RecordVerificationSettlement(settleCtx, invocation.VerificationSettlement{
@@ -133,6 +129,7 @@ func (s Settler) RecordPreSpawnRefusal(
 			RootSessionID:        binding.RootSessionID,
 			TurnID:               binding.Objective.TurnID,
 			ObjectiveID:          binding.Objective.ItemID,
+			CheckID:              binding.CheckID,
 			ToolCallID:           tc.Identity.ToolCallID,
 			ChildReceiptID:       tc.Identity.ToolCallID,
 			RunDisposition:       binding.RunDisposition,
@@ -249,6 +246,7 @@ func (s Settler) SettleProgram(
 				RootSessionID:        binding.RootSessionID,
 				TurnID:               binding.Objective.TurnID,
 				ObjectiveID:          binding.Objective.ItemID,
+				CheckID:              binding.CheckID,
 				ToolCallID:           tc.Identity.ToolCallID,
 				RunDisposition:       api.VerificationRunDispositionRelated,
 				ExecutionState:       api.VerificationExecutionStateExecuted,
@@ -298,6 +296,7 @@ func (s Settler) evaluateExact(
 		RootSessionID:        binding.RootSessionID,
 		TurnID:               o.TurnID,
 		ObjectiveID:          o.ItemID,
+		CheckID:              binding.CheckID,
 		ToolCallID:           tc.Identity.ToolCallID,
 		RunDisposition:       api.VerificationRunDispositionExact,
 		ExecutionState:       api.VerificationExecutionStateExecuted,
@@ -351,6 +350,7 @@ func (s Settler) evaluateExact(
 	settlement.ChildReceiptID = childID
 
 	obs := progress.VerificationObservation{
+		CheckID:   binding.CheckID,
 		ReceiptID: childID,
 		Objective: o,
 		Selector:  o.Predicate.Selector,
@@ -358,7 +358,7 @@ func (s Settler) evaluateExact(
 		Observed:  strconv.Itoa(child.Status),
 		Executed:  true,
 	}
-	if o.Predicate.Kind == "suite" {
+	if o.Predicate.Kind == progress.VerificationPredicateSuite {
 		obs.Method = "test_suite"
 		obs.Observed = ""
 		single, scopeErr := receipts.SingleChild(ctx, o.SessionID, outcome.ProgramID)
@@ -381,7 +381,7 @@ func (s Settler) evaluateExact(
 	decision := o.Evaluate(actual, obs)
 	satisfied := decision.Status == api.VerificationDecisionVerified
 	settlement.AssertionSatisfied = &satisfied
-	if o.Predicate.Kind == "suite" && !satisfied && childExit == 0 && (decision.Reason == "no_tests_executed" || decision.Reason == "assertion_not_executed") {
+	if o.Predicate.Kind == progress.VerificationPredicateSuite && !satisfied && childExit == 0 && (decision.Reason == "no_tests_executed" || decision.Reason == "assertion_not_executed") {
 		settlement.ObservedVerdict = api.VerificationObservedVerdictUnverifiable
 	} else if decision.Status == api.VerificationDecisionSkipped {
 		settlement.ObservedVerdict = api.VerificationObservedVerdictSkipped
@@ -393,12 +393,7 @@ func (s Settler) evaluateExact(
 	if applyErr != nil {
 		return settlement, applyErr
 	}
-	for _, row := range applied.Snapshot.Rows {
-		if row.ID == o.ItemID && row.Verification != nil {
-			settlement.ObjectiveDecision = row.Verification.Decision.Status
-			break
-		}
-	}
+	settlement.ObjectiveDecision = applied.ObservedCheck.Record.Decision.Status
 	return settlement, nil
 }
 

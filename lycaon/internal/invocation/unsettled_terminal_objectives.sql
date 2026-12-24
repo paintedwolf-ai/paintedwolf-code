@@ -1,4 +1,4 @@
-SELECT o.program_id, o.session_id, o.root_session_id, o.turn_id, o.objective_id,
+SELECT o.program_id, o.session_id, o.root_session_id, o.turn_id, o.objective_id, o.check_id,
        o.tool_call_id, o.tool_name, o.run_disposition,
        o.artifact_kind, o.artifact_identity, o.artifact_version,
        o.predicate_kind, o.predicate_checker, o.predicate_selector, o.predicate_expected,

@@ -9,8 +9,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// hasWorkerWakeObligation reports a worker question, or open changes on a worker
+// that is not still carrying on.
 func hasWorkerWakeObligation(state surface.ImplementSessionState) bool {
-	return len(state.PendingOverlayIDs) > 0 || state.WorkersAsking > 0
+	return state.WorkersAsking > 0 || state.HasWakeablePendingOverlay ||
+		(len(state.PendingOverlayIDs) > 0 && state.WorkersInFlight == 0)
 }
 
 // HostWakeActionableFromHistory reports whether a host wake has new work for the LLM.

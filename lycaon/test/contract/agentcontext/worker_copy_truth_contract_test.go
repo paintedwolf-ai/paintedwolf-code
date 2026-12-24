@@ -42,12 +42,14 @@ func TestWorkerCopyInterpolationSensitivity(t *testing.T) {
 		t.Fatalf("worker-messages interpolation failed:\nm1=%+v\nm2=%+v", m1, m2)
 	}
 
-	r1 := inject.RenderWorkerRoundBlock(context.Background(), renderer, "c1", inject.WorkerRoundFrame{
+	r1, err := inject.RenderWorkerRoundBlock(context.Background(), renderer, "c1", inject.WorkerRoundFrame{
 		Ordinal: 2, Charter: api.WorkerTaskCharter{Goal: "brief-one"}, Workspace: "refreshed", EarlierResults: []string{"res-old-1"},
 	})
-	r2 := inject.RenderWorkerRoundBlock(context.Background(), renderer, "c2", inject.WorkerRoundFrame{
+	contractcheck.FailErr(t, "RenderWorkerRoundBlock r1", err)
+	r2, err := inject.RenderWorkerRoundBlock(context.Background(), renderer, "c2", inject.WorkerRoundFrame{
 		Ordinal: 5, Charter: api.WorkerTaskCharter{Goal: "brief-two"}, Workspace: "reset", EarlierResults: []string{"res-old-9"},
 	})
+	contractcheck.FailErr(t, "RenderWorkerRoundBlock r2", err)
 	if r1.Header == r2.Header || !strings.Contains(r1.Header, "res-old-1") || strings.Contains(r1.Header, "res-old-9") {
 		t.Fatalf("worker-round interpolation failed:\nr1=%+v\nr2=%+v", r1, r2)
 	}

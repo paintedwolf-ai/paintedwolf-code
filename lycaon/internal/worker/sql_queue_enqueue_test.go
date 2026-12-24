@@ -31,11 +31,11 @@ func TestSQLQueueEnqueueReturnsJobID(t *testing.T) {
 		t.Fatal("Enqueue returned empty job id")
 	}
 	select {
-	case <-q.RunnableWake():
+	case <-q.Wakes().Runnable:
 	default:
 		t.Fatal("committed enqueue did not wake the local claimer")
 	}
-	got, ok := q.Get(id)
+	got, ok := q.reads.Get(id)
 	if !ok || got.ID != id {
 		t.Fatalf("Get(%q) = %#v ok=%v", id, got, ok)
 	}
@@ -43,13 +43,13 @@ func TestSQLQueueEnqueueReturnsJobID(t *testing.T) {
 
 func TestReadTaskSeparatesAbsentRowFromReadFailure(t *testing.T) {
 	q := newTestQueue(t, 1, testdbseed.DefaultProjectID)
-	task, found, err := q.ReadTask(t.Context(), "absent")
+	task, found, err := q.reads.ReadTask(t.Context(), "absent")
 	if err != nil || found || task != nil {
 		t.Fatalf("absent task=%v found=%t err=%v", task, found, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	task, found, err = q.ReadTask(ctx, "absent")
+	task, found, err = q.reads.ReadTask(ctx, "absent")
 	if !errors.Is(err, context.Canceled) || found || task != nil {
 		t.Fatalf("canceled task=%v found=%t err=%v", task, found, err)
 	}
@@ -63,13 +63,13 @@ func TestReadTaskPreservesHydrationFailure(t *testing.T) {
 		ExecutionTarget: api.ExecutionTargetLocal,
 	})
 	testutil.FailErr(t, "enqueue review job", err)
-	task, found, err := q.ReadTask(t.Context(), id)
+	task, found, err := q.reads.ReadTask(t.Context(), id)
 	if err != nil || !found || task == nil || task.ID != id || task.EffectiveScope().IsWrite() {
 		t.Fatalf("persisted review task found=%t err=%v", found, err)
 	}
 	_, err = q.store.db.ExecContext(t.Context(), "UPDATE worker_jobs SET created_at = ? WHERE id = ?", "invalid timestamp", id)
 	testutil.FailErr(t, "set unreadable creation time", err)
-	task, found, err = q.ReadTask(t.Context(), id)
+	task, found, err = q.reads.ReadTask(t.Context(), id)
 	var parseErr *time.ParseError
 	if !errors.As(err, &parseErr) || found || task != nil {
 		t.Fatalf("task with unreadable timestamp found=%t err=%v", found, err)
@@ -82,7 +82,7 @@ func TestSQLQueuePublishEnqueuedWakesClaimer(t *testing.T) {
 	q := NewSQLServices(sqlDB, 1).Queue
 	q.PublishEnqueued(t.Context(), "job-1")
 	select {
-	case <-q.RunnableWake():
+	case <-q.Wakes().Runnable:
 	default:
 		t.Fatal("published enqueue did not wake the claimer")
 	}
@@ -109,13 +109,13 @@ func TestSQLQueuePersistsOutcomeDeliveryAcknowledgement(t *testing.T) {
 	}
 
 	reopened := NewSQLServices(database, 1).Queue
-	pending, err := reopened.ListPendingOutcomes(t.Context())
+	pending, err := reopened.reads.ListPendingOutcomes(t.Context())
 	testutil.FailErr(t, "list pending outcomes", err)
 	if len(pending) != 1 || pending[0].ID != id {
 		t.Fatalf("pending outcomes = %+v", pending)
 	}
 	testutil.FailErr(t, "acknowledge outcome", reopened.MarkOutcomeDelivered(t.Context(), id))
-	pending, err = NewSQLServices(database, 1).Queue.ListPendingOutcomes(t.Context())
+	pending, err = NewSQLServices(database, 1).Queue.reads.ListPendingOutcomes(t.Context())
 	testutil.FailErr(t, "list acknowledged outcomes", err)
 	if len(pending) != 0 {
 		t.Fatalf("pending outcomes after acknowledgement = %+v", pending)
@@ -140,13 +140,16 @@ func TestSQLQueueDecisionSuspendsWithoutTerminalResult(t *testing.T) {
 	testdbseed.InsertSession(t, database, "child-1", testdbseed.DefaultProjectID)
 	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET child_session_id = ? WHERE id = ?`, "child-1", id)
 	testutil.FailErr(t, "bind child", err)
-	testutil.FailErr(t, "record decision", sessiondecisions.NewSQL(database).Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child-1", WorkerID: id, Question: "Choose", Options: []string{"A", "B"}}))
+	testdbseed.InsertWorkerRound(t, database, id)
+	if _, putErr := sessiondecisions.NewSQL(database).Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child-1", WorkerID: id, Question: "Choose", Options: []string{"A", "B"}}); putErr != nil {
+		testutil.FailErr(t, "record decision", putErr)
+	}
 	won, err := queue.Complete(t.Context(), claimed, api.WorkerResult{Status: "needs_decision", Summary: "choose"})
 	testutil.FailErr(t, "suspend worker", err)
 	if !won {
 		t.Fatal("decision suspension lost its claim")
 	}
-	task, ok := queue.Get(id)
+	task, ok := queue.reads.Get(id)
 	if !ok || task.Status != api.WorkerStatusHeld {
 		t.Fatalf("decision task = %+v want held", task)
 	}
@@ -164,7 +167,7 @@ func TestSQLQueueDecisionSuspendsWithoutTerminalResult(t *testing.T) {
 	if attemptStatus != "suspended" {
 		t.Fatalf("attempt status = %q want suspended", attemptStatus)
 	}
-	pending, err := queue.ListPendingOutcomes(t.Context())
+	pending, err := queue.reads.ListPendingOutcomes(t.Context())
 	testutil.FailErr(t, "list pending checkpoint", err)
 	if len(pending) != 1 || pending[0].ID != id {
 		t.Fatalf("pending checkpoints = %+v", pending)

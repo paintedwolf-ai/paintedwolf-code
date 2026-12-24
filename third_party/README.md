@@ -409,3 +409,38 @@ The upstream `LICENSE` and source notices remain in the module directory.
 `lycaon/internal/layeredfs/nfsserver` translates NFSv3 and MOUNTv3 RPCs against
 `lycaon/internal/layeredfs` using this pinned module.
 
+
+## SQLite driver
+
+`sqlite/` is the production source of [modernc.org/sqlite v1.63.0](https://gitlab.com/cznic/sqlite/-/tree/v1.63.0),
+commit `65d59984f4cd1416aad39e11a0d25c20e7f190b5`. The complete upstream
+module was verified before applying [sqlite.patch](sqlite.patch).
+
+* Module checksum `h1:ClxazqRFNfr7XPHTVLbyzTVz2PjWPz+BfJNu2e8JDMs=`
+* Module metadata checksum `h1:Jzjh1mt4s0HuQ0KvtB1LIuHiGRmU2D5pgj8dUhW7/SE=`
+
+The replacement in `lycaon/go.mod` keeps one driver for application storage
+and workspace SQL. The patch exposes SQLite's tokenizer and single-statement
+prepare metadata, autocommit state, and statement effects. It keeps a scoped
+work limit active through prepare, stepping and finalization alongside normal
+context cancellation. Workspace connections opt into raw text and a row byte
+limit before copying variable-width results. Their private virtual table
+registrations must be released after closing all statements and connections.
+Ordinary application connections retain their conversions and module namespace.
+
+To refresh, verify the selected release with `go mod download -json` outside
+the replaced module. Record its commit, Sum and GoModSum above. In a writable
+copy of the verified source, review and apply the patch with `git apply`
+from the module root, removing changes already absorbed upstream. Retain
+`go.mod`, `go.sum`, `AUTHORS`, `CONTRIBUTORS`, `LICENSE*`, `vendor.json` and
+all non-test Go files in the root, `internal/`, `lib/`, `pcache/`, `vec/`,
+`vfs/` and `vtab/` except the port generator `addport.go`. Include every
+platform. Review new packages and embedded files before replacing the
+directory. [vendor.json](sqlite/vendor.json) records the upstream generated
+library inputs and digest before the local patch adds `lib/lex.go`.
+
+Update the require version and dependency inventory together. Exercise
+workspace query admission, cancellation, bounded reads and private registration
+teardown, and run the ordinary storage lifecycle and stress suites through
+`./task`. Remove the copy and local replacement once upstream supplies the
+required controls and both connection modes pass qualification.

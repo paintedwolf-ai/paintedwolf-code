@@ -26,7 +26,7 @@ func (m *Service) CurrentFailedVerificationRowIDs(ctx context.Context, sess *api
 			strings.TrimSpace(obj.ItemID) != id ||
 			strings.TrimSpace(obj.SessionID) == "" ||
 			strings.TrimSpace(obj.TurnID) == "" ||
-			obj.Artifact.Kind != "source_tree" ||
+			obj.Artifact.Kind != progress.VerificationArtifactSourceTree ||
 			row.Verification.Decision.Status != api.VerificationDecisionFailed ||
 			strings.TrimSpace(row.Verification.Decision.ReceiptID) == "" {
 			continue
@@ -59,7 +59,7 @@ func (m *Service) CurrentFailedVerificationRowIDs(ctx context.Context, sess *api
 		if sourceMatch(obj.Artifact.Version, obj.Artifact.Identity, currentRev, currentRoot) != api.VerificationSourceMatchCurrent {
 			continue
 		}
-		if !hasCurrentFailedSettlement(settlements, rootID, obj, receiptID, currentRev, currentRoot) {
+		if !hasCurrentFailedSettlement(settlements, rootID, row.Verification, receiptID, currentRev, currentRoot) {
 			continue
 		}
 		if out == nil {
@@ -73,17 +73,16 @@ func (m *Service) CurrentFailedVerificationRowIDs(ctx context.Context, sess *api
 func hasCurrentFailedSettlement(
 	settlements []invocation.VerificationSettlement,
 	rootID string,
-	obj progress.VerificationObjective,
+	check *progress.VerificationRecord,
 	receiptID, currentRev, currentRoot string,
 ) bool {
-	wantItem := strings.TrimSpace(obj.ItemID)
-	wantSession := strings.TrimSpace(obj.SessionID)
-	wantTurn := strings.TrimSpace(obj.TurnID)
+	wantSession := strings.TrimSpace(check.Objective.SessionID)
+	wantTurn := strings.TrimSpace(check.Objective.TurnID)
 	for _, s := range settlements {
 		if strings.TrimSpace(s.RootSessionID) != rootID ||
 			strings.TrimSpace(s.SessionID) != wantSession ||
 			strings.TrimSpace(s.TurnID) != wantTurn ||
-			strings.TrimSpace(s.ObjectiveID) != wantItem {
+			s.CheckID != check.CheckID {
 			continue
 		}
 		if s.RunDisposition != api.VerificationRunDispositionExact ||

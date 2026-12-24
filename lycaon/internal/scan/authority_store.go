@@ -76,6 +76,9 @@ type AssessmentDraft struct {
 	ID               string
 	CanonicalPath    string
 	SourceSnapshotID string
+	// SnapshotPending leaves the snapshot to the assessment's own root, which
+	// binds it once when it starts.
+	SnapshotPending  bool
 	RequiredScanners []string
 	Target           TargetSelection
 	Trigger          api.ScanTrigger
@@ -127,7 +130,7 @@ func (s *RunStore) EnsureAssessment(ctx context.Context, draft AssessmentDraft) 
 			return err
 		}
 		if identity.CanonicalPath != draft.CanonicalPath ||
-			identity.SourceSnapshotID != draft.SourceSnapshotID ||
+			!draft.SnapshotPending && identity.SourceSnapshotID != draft.SourceSnapshotID ||
 			identity.RequiredScannersJson != string(scannersJSON) ||
 			identity.TargetKind != string(draft.Target.Kind) ||
 			identity.TargetPathsJson != string(pathsJSON) ||
@@ -223,12 +226,22 @@ func scanReuseKey(scan api.CodeScan, baseSnapshotID string) (string, error) {
 func (s *RunStore) ensureAssessmentForScan(ctx context.Context, scan api.CodeScan) error {
 	identity, err := s.tx.queries.GetSecurityAssessmentIdentity(ctx, scan.AssessmentID)
 	if err == nil {
-		if identity.CanonicalPath != scan.CanonicalPath ||
-			identity.SourceSnapshotID != scan.SourceSnapshotID ||
-			identity.TargetKind != string(scan.TargetKind) {
-			return fmt.Errorf("security assessment %s does not match scan", scan.AssessmentID)
+		if identity.CanonicalPath == scan.CanonicalPath &&
+			identity.SourceSnapshotID == scan.SourceSnapshotID &&
+			identity.TargetKind == string(scan.TargetKind) {
+			return nil
 		}
-		return nil
+		// Secondary roots of a multi-root project pass carry their own
+		// canonical path and source snapshot while sharing the pass's
+		// assessment_id and target kind. Both root membership and snapshot
+		// consistency must match the pass's frozen membership.
+		if identity.CanonicalPath != scan.CanonicalPath && identity.TargetKind == string(scan.TargetKind) {
+			matches, err := s.matchesMultiRootPassMember(ctx, scan)
+			if err != nil || matches {
+				return err
+			}
+		}
+		return fmt.Errorf("security assessment %s does not match scan", scan.AssessmentID)
 	}
 	if !db.IsNoRows(err) {
 		return err
@@ -240,6 +253,27 @@ func (s *RunStore) ensureAssessmentForScan(ctx context.Context, scan api.CodeSca
 		Trigger: scan.Trigger, CreatedAt: scan.CreatedAt,
 	})
 	return err
+}
+
+func (s *RunStore) matchesMultiRootPassMember(ctx context.Context, scan api.CodeScan) (bool, error) {
+	passID := strings.TrimSpace(scan.AssessmentID)
+	canonical := strings.TrimSpace(scan.CanonicalPath)
+	snapshotID := strings.TrimSpace(scan.SourceSnapshotID)
+	if s == nil || s.tx.db == nil || passID == "" || canonical == "" || snapshotID == "" {
+		return false, nil
+	}
+	validated, err := frozenRoots(ctx, s.tx.queries, passID)
+	if err != nil || len(validated) <= 1 {
+		return false, err
+	}
+	// Verify authoritative membership and dispatch-bound snapshot directly from
+	// the pass's frozen required_roots_json rather than mutable scan_series rows.
+	for _, r := range validated {
+		if r.CanonicalPath == canonical {
+			return r.SnapshotID != "" && r.SnapshotID == snapshotID, nil
+		}
+	}
+	return false, nil
 }
 
 func insertRunFactsTx(ctx context.Context, tx *sql.Tx, scan api.CodeScan, baseSnapshotID string) error {

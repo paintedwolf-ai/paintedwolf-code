@@ -14,7 +14,6 @@ import (
 	"io"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 )
 
@@ -23,7 +22,7 @@ func (t *VerifyTool) verifyObjective(ctx context.Context, id string, args map[st
 	if err != nil {
 		return "", err
 	}
-	objective, declared := resolved.Objective, resolved.DeclaredAt
+	objective := resolved.Objective
 	if ref, ok := args["execution_id"].(string); ok && ref != "" {
 		if _, ok := args["command"]; ok {
 			return "", fmt.Errorf("an existing execution cannot start another command")
@@ -37,12 +36,12 @@ func (t *VerifyTool) verifyObjective(ctx context.Context, id string, args map[st
 			if err != nil {
 				return "", err
 			}
-			if child.StartedAt.Before(declared) {
+			if child.StartedAt.Before(resolved.DeclaredAt) {
 				return "", fmt.Errorf("receipt predates objective")
 			}
-			return t.publishVerification(ctx, objective.Artifact, progress.VerificationObservation{Objective: objective, ReceiptID: ref, Method: progress.VerificationMethodManualInspection, InspectionNote: note})
+			return t.publishVerification(ctx, objective.Artifact, progress.VerificationObservation{CheckID: resolved.CheckID, Objective: objective, ReceiptID: ref, Method: progress.VerificationMethodManualInspection, InspectionNote: note})
 		}
-		return t.verifyChild(ctx, tc, objective, declared, ref)
+		return t.verifyChild(ctx, tc, resolved, ref)
 	}
 	if source, ok := args["command"].(string); ok && source != "" && objective.Predicate.Checker != "" {
 		return t.runObjectiveChecker(ctx, tc, objective, args, source)
@@ -71,7 +70,7 @@ func (t *VerifyTool) verifyObjective(ctx context.Context, id string, args map[st
 	}
 	actual := objective.Artifact
 	actual.Version = stream.Revision.ContentSHA256
-	check := progress.VerificationObservation{ReceiptID: tc.Identity.ToolCallID, Objective: objective, Method: progress.VerificationMethodStructuralPDF}
+	check := progress.VerificationObservation{CheckID: resolved.CheckID, ReceiptID: tc.Identity.ToolCallID, Objective: objective, Method: progress.VerificationMethodStructuralPDF}
 	if actual == objective.Artifact {
 		result, err := docext.New(bounds).Extract(ctx, docext.Request{Filename: objective.Artifact.Identity, MIME: "application/pdf", Bytes: data})
 		if err != nil {
@@ -91,16 +90,19 @@ func (t *VerifyTool) publishVerification(ctx context.Context, actual progress.Ve
 	if err != nil {
 		return "", err
 	}
-	for _, r := range applied.Snapshot.Rows {
-		if r.ID == check.Objective.ItemID {
-			raw, err := literaljson.Marshal(r.Verification)
-			return string(raw), err
-		}
-	}
-	return "", fmt.Errorf("verified item disappeared during publication")
+	observed := applied.ObservedCheck
+	raw, err := literaljson.Marshal(struct {
+		CheckID uint64 `json:"check_id"`
+		// SupersededBy is set when the item has another check by now, which
+		// this result does not decide.
+		SupersededBy uint64 `json:"superseded_by,omitempty"`
+		*progress.VerificationRecord
+	}{observed.Record.CheckID, observed.SupersededBy, observed.Record})
+	return string(raw), err
 }
 
-func (t *VerifyTool) verifyChild(ctx context.Context, tc tools.ToolContext, o progress.VerificationObjective, declared time.Time, id string) (string, error) {
+func (t *VerifyTool) verifyChild(ctx context.Context, tc tools.ToolContext, check objective.ResolvedObjective, id string) (string, error) {
+	o, declared := check.Objective, check.DeclaredAt
 	if t.ChildReceipt == nil || o.Predicate.Kind != progress.VerificationPredicateExitStatus || o.Artifact.Kind != progress.VerificationArtifactFile {
 		return "", fmt.Errorf("child exit verification requires a versioned input file and an exit-status predicate")
 	}
@@ -119,13 +121,13 @@ func (t *VerifyTool) verifyChild(ctx context.Context, tc tools.ToolContext, o pr
 	current := stream.Revision
 	actual := o.Artifact
 	actual.Version = current.ContentSHA256
-	check := progress.VerificationObservation{Objective: o, ReceiptID: id, Method: progress.VerificationMethodChildExit, Selector: receipt.Selector}
+	observed := progress.VerificationObservation{CheckID: check.CheckID, Objective: o, ReceiptID: id, Method: progress.VerificationMethodChildExit, Selector: receipt.Selector}
 	for _, input := range receipt.Inputs {
 		if input.Role == toolcontract.SourceRevision && input.Path == current.Path && input.RootID == current.RootID && input.ContentSHA256 != "" && input.ContentSHA256 == o.Artifact.Version && input.Representation == current.Representation {
-			check.Executed = true
-			check.Observed = strconv.Itoa(receipt.Status)
+			observed.Executed = true
+			observed.Observed = strconv.Itoa(receipt.Status)
 			break
 		}
 	}
-	return t.publishVerification(ctx, actual, check)
+	return t.publishVerification(ctx, actual, observed)
 }

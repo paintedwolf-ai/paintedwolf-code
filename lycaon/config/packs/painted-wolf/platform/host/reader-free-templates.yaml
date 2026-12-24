@@ -25,6 +25,7 @@ templates:
   utility/worker-result-system: utility
   utility/worker-result-user: utility
   enrich/overlay-parent-rejected: structural_guidance
+  enrich/sqlite3-incomplete: structural_guidance
   reject/_reject: structural_guidance
   reject/spec-posture-block: structural_guidance
   survey/grep-empty-structural: structural_guidance
@@ -39,5 +40,6 @@ templates:
   scan-guidance-ephemeral: structural_inject
   synthesis-evidence: structural_inject
   view-context: structural_inject
+  worker-charter: structural_inject
   worker-messages: structural_inject
   worker-round: structural_inject

@@ -29,13 +29,21 @@ func (reader Reader) resolveWorkerWorkspace(row db.WorkerJobs, task *api.WorkerT
 		return err
 	}
 	if rel := db.StringFromNull(row.WorkspaceRelpath); rel != "" {
-		if !filepath.IsLocal(rel) || !strings.HasPrefix(rel, enginepaths.WorkerBranchesDirName+"/") || strings.Contains(rel, "\\") {
-			return fmt.Errorf("invalid worker branch reference")
-		}
-		task.WorkspaceRoot, err = workerplacement.PhysicalFromLogical(dataDir, rel)
-		if err != nil {
+		if task.WorkspaceRoot, err = reader.BranchRoot(rel); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// BranchRoot resolves a stored branch reference to its directory.
+func (reader Reader) BranchRoot(rel string) (string, error) {
+	if !filepath.IsLocal(rel) || !strings.HasPrefix(rel, enginepaths.WorkerBranchesDirName+"/") || strings.Contains(rel, "\\") {
+		return "", fmt.Errorf("invalid worker branch reference")
+	}
+	dataDir, err := reader.DataDir()
+	if err != nil {
+		return "", err
+	}
+	return workerplacement.PhysicalFromLogical(dataDir, rel)
 }

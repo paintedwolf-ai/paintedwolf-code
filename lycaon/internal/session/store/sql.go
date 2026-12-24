@@ -191,6 +191,11 @@ func (s *Repositories) AppendMessagesWith(ctx context.Context, id string, mutate
 	return s.Transcript.AppendMessagesWith(ctx, id, mutate)
 }
 
+// AppendMessagesTx appends messages in the caller's transaction.
+func (s *Repositories) AppendMessagesTx(ctx context.Context, tx *sql.Tx, id string, msgs ...api.Message) error {
+	return s.Transcript.AppendMessagesTx(ctx, tx, id, msgs...)
+}
+
 // GetMessages reads the canonical messages for a session.
 func (s *Repositories) GetMessages(ctx context.Context, id string) ([]api.Message, error) {
 	return s.Transcript.GetMessages(ctx, id)
