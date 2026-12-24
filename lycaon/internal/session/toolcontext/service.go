@@ -108,6 +108,9 @@ func (m *Service) SetScratchExport(svc *scratchexport.Service) {
 	m.scratchExport = svc
 }
 func (m *Service) ScratchExport() *scratchexport.Service {
+	if m == nil {
+		return nil
+	}
 	return m.scratchExport
 }
 func (m *Service) SetRepoProvider(provider repoinfo.Provider) { m.repoProvider = provider }

@@ -192,7 +192,7 @@ func TestQuotaFailureMissingBlobCrossSessionAndConcurrentReads(t *testing.T) {
 	blobRel, blobSHA := f.putRetainedBlob(t, body)
 
 	// Quota exceeded refuses without exposing a dangling path.
-	tightMgr := outputviews.New(f.sqlDB, f.dataDir, int64(len(body)-1))
+	tightMgr := outputviews.New(f.sqlDB, f.dataDir, int64(len(body)-1), nil)
 	_, err := tightMgr.Publish(t.Context(), outputviews.PublishRequest{
 		SessionID:      f.sessionID,
 		ProjectID:      f.projectID,

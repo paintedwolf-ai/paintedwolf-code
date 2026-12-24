@@ -605,7 +605,8 @@ SELECT (
 
 -- name: ListReleasableOutputViews :many
 -- The kept output of a session, oldest first, without the texts its project's
--- messages and compactions still name.
+-- messages and compactions still name, and without what was kept since the last
+-- model step but one began: a call may use what the step before it returned.
 SELECT v.host_id, v.occurrence_key, v.retained_bytes
 FROM session_output_views v
 WHERE v.session_id = sqlc.arg(session_id)
@@ -619,6 +620,10 @@ WHERE v.session_id = sqlc.arg(session_id)
   AND NOT EXISTS (
       SELECT 1 FROM pending_compaction_spill_refs pref
       WHERE pref.project_id = v.project_id AND pref.rel_path = v.blob_rel_path)
+  AND v.kept_at < COALESCE((
+      SELECT m.ts FROM messages m
+      WHERE m.session_id = v.session_id AND m.role = 'assistant' AND m.tool_calls_json <> ''
+      ORDER BY m.ord DESC LIMIT 1 OFFSET 1), '')
 ORDER BY v.kept_at, v.host_id;
 
 

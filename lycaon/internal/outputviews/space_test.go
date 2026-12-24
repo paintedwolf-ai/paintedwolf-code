@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/project"
@@ -37,6 +39,14 @@ func (f *outputViewFixture) publishResult(t *testing.T, mgr *outputviews.Manager
 	})
 	testutil.FailErr(t, "publish result", err)
 	return view, body
+}
+
+// nextStep appends a model step that calls a tool.
+func (f *outputViewFixture) nextStep(t *testing.T, sessionID string) {
+	t.Helper()
+	testutil.FailErr(t, "append model step", f.sessions.Transcript.AppendMessages(t.Context(), sessionID, api.Message{
+		Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: uuid.NewString(), Name: "command", Args: map[string]any{"command": "true"}}},
+	}))
 }
 
 func (f *outputViewFixture) bytesOnDisk(t *testing.T) int64 {
@@ -71,6 +81,7 @@ func TestNewResultsReplaceTheOldest(t *testing.T) {
 	var kept []int
 	views := map[int]outputviews.View{}
 	for _, n := range []int{0, 1, 2, 3, 4, 1, 5, 6, 0, 7, 8, 7, 9} {
+		f.nextStep(t, f.sessionID)
 		view, body := f.publishResult(t, mgr, n)
 		views[n] = view
 		assertDiskFileBytes(t, f.outputDir, view.RelPath, []byte(body))
@@ -120,6 +131,8 @@ func TestNamedTextsKeepTheirRoom(t *testing.T) {
 	named, _ := f.publishResult(t, mgr, 0)
 	f.nameInMessage(t, f.sessionID, named.BlobRelPath)
 	other, _ := f.publishResult(t, mgr, 1)
+	f.nextStep(t, f.sessionID)
+	f.nextStep(t, f.sessionID)
 	last, _ := f.publishResult(t, mgr, 2)
 	testutil.FailErr(t, "read the named result", mgr.VerifyAndRepairView(t.Context(), f.sessionID, f.outputDir, named.RelPath))
 	assertDiskFileAbsent(t, f.outputDir, other.RelPath)
@@ -137,6 +150,52 @@ func TestNamedTextsKeepTheirRoom(t *testing.T) {
 	for _, view := range []outputviews.View{named, last} {
 		testutil.FailErr(t, "read after the refusal", mgr.VerifyAndRepairView(t.Context(), f.sessionID, f.outputDir, view.RelPath))
 	}
+}
+
+// What a step returned is still there for a call of the next step, whatever else
+// wants its room meanwhile: results of the same step, a growing job, and the
+// output of the next step itself. The step after that may take it.
+func TestResultStaysForTheNextStep(t *testing.T) {
+	const limit = 4 * spaceBody
+	f := newFixture(t)
+	mgr := outputviews.New(f.sqlDB, f.dataDir, limit, f.sessions)
+	f.nextStep(t, f.sessionID)
+	named, _ := f.publishResult(t, mgr, 0)
+	f.nameInMessage(t, f.sessionID, named.BlobRelPath)
+	old, _ := f.publishResult(t, mgr, 1)
+	f.nextStep(t, f.sessionID)
+
+	f.nextStep(t, f.sessionID)
+	made, body := f.publishResult(t, mgr, 2)
+	f.publishResult(t, mgr, 3)
+	assertStays := func(when string) {
+		t.Helper()
+		testutil.FailErr(t, "read "+when, mgr.VerifyAndRepairView(t.Context(), f.sessionID, f.outputDir, made.RelPath))
+		assertDiskFileBytes(t, f.outputDir, made.RelPath, []byte(body))
+	}
+	grant, err := mgr.ReserveLive(t.Context(), f.sessionID, "job", f.outputDir, 10*limit)
+	testutil.FailErr(t, "grow a job", err)
+	assertDiskFileAbsent(t, f.outputDir, old.RelPath)
+	if grant != spaceBody {
+		t.Fatalf("job got %d bytes, want what is left beside the results in use, %d", grant, spaceBody)
+	}
+	assertStays("beside a growing job")
+
+	f.nextStep(t, f.sessionID)
+	refused := strings.Repeat("r", spaceBody)
+	rel, sha := f.putRetainedBlob(t, refused)
+	_, err = mgr.Publish(t.Context(), outputviews.PublishRequest{
+		SessionID: f.sessionID, ProjectID: f.projectID, OccurrenceKey: "next", BlobRelPath: rel, BlobSHA256: sha, Representation: "text",
+		Complete: true, RetainedBytes: spaceBody, OriginalBytes: spaceBody, OutputDir: f.outputDir,
+	})
+	if !errors.Is(err, outputviews.ErrSpaceInUse) {
+		t.Fatalf("publish into a space in use = %v, want ErrSpaceInUse", err)
+	}
+	assertStays("in the next step")
+
+	f.nextStep(t, f.sessionID)
+	f.publishResult(t, mgr, 4)
+	assertDiskFileAbsent(t, f.outputDir, made.RelPath)
 }
 
 // A stop after the release was committed leaves neither file nor text.
@@ -181,6 +240,8 @@ func TestStopWhileReclaimingIsFinishedAtStartup(t *testing.T) {
 			stopping := outputviews.New(f.sqlDB, f.dataDir, spaceBody, stoppingReclaimer{store: f.sessions, after: after})
 			old, _ := f.publishResult(t, stopping, 0)
 			f.ageStoredTexts(t)
+			f.nextStep(t, f.sessionID)
+			f.nextStep(t, f.sessionID)
 			func() {
 				defer func() {
 					if stopped := recover(); stopped != errStopped {
@@ -261,6 +322,7 @@ func TestStoredTextsAreExactlyTheNamedOnes(t *testing.T) {
 				f.ageStoredTexts(t)
 				which := random.IntN(len(sessions))
 				session := sessions[which]
+				f.nextStep(t, session)
 				dirs, err := f.folders.Ensure(session)
 				testutil.FailErr(t, "session folders", err)
 				body := strings.Repeat(string(rune('a'+random.IntN(12))), spaceBody)
@@ -350,6 +412,8 @@ func TestReserveWhileJobsEndNeverOverbooks(t *testing.T) {
 	f := newFixture(t)
 	mgr := outputviews.New(f.sqlDB, f.dataDir, limit, nil)
 	for round := range 10 {
+		f.nextStep(t, f.sessionID)
+		f.nextStep(t, f.sessionID)
 		ending, next := fmt.Sprintf("job-%d", round), fmt.Sprintf("job-%d", round+1)
 		held, err := mgr.ReserveLive(t.Context(), f.sessionID, ending, f.outputDir, 2*spaceBody)
 		testutil.FailErr(t, "reserve", err)

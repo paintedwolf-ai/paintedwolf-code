@@ -3,14 +3,20 @@ package toolhost
 import (
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/outputviews"
+	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Whoever looks through the folder is told what it no longer holds; who reads
@@ -45,6 +51,7 @@ func TestListingsStateHowManyFilesWereRemoved(t *testing.T) {
 			var first, last outputviews.View
 			for i := range results {
 				line := fmt.Sprintf("marker-%d\n", i)
+				nextModelStep(t, f)
 				view, _ := publishTestView(t, f, views, dataDir, fmt.Sprintf("space-%d", i), line+strings.Repeat("x", size-len(line)))
 				if i == 0 {
 					first = view
@@ -68,6 +75,45 @@ func TestListingsStateHowManyFilesWereRemoved(t *testing.T) {
 	}
 }
 
+// nextModelStep appends a model step that calls a tool.
+func nextModelStep(t *testing.T, f *programtest.Fixture) {
+	t.Helper()
+	testutil.FailErr(t, "append model step", store.NewSQL(f.Database).Transcript.AppendMessages(t.Context(), f.Session, api.Message{
+		Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: uuid.NewString(), Name: "command", Args: map[string]any{"command": "true"}}},
+	}))
+}
+
+// A copy in the next call finds a large result in a full session, also after
+// another result of the same step and beside a growing job.
+func TestCopyRightAfterTheCallFindsTheResult(t *testing.T) {
+	const limit = 1 << 20
+	f := newComposedProgramFixture(t)
+	dataDir := t.TempDir()
+	views := outputviews.New(f.Database, dataDir, limit, nil)
+	f.Context = func(_ string, tc *tools.ToolContext) { tc.Host.SessionOutputViews = views }
+	for i := range 8 {
+		nextModelStep(t, f)
+		publishTestView(t, f, views, dataDir, fmt.Sprintf("older-%d", i), strings.Repeat(string(rune('a'+i)), limit/8))
+	}
+	nextModelStep(t, f)
+	body := strings.Repeat("R", limit/2)
+	made, _ := publishTestView(t, f, views, dataDir, "made", body)
+	publishTestView(t, f, views, dataDir, "same-step", strings.Repeat("S", limit/4))
+	nextModelStep(t, f)
+	_, err := views.ReserveLive(t.Context(), f.Session, "job", f.OutputDir, limit)
+	testutil.FailErr(t, "grow a job", err)
+	raw, err := f.Call(t, t.Context(), `cp "$output/`+made.RelPath+`" "$scratch/kept.txt"`)
+	testutil.FailErr(t, "copy", err)
+	if outcome := decodeProgramOutcome(t, raw); outcome.Status != 0 {
+		t.Fatalf("status %d, stderr %q", outcome.Status, outcome.Stderr)
+	}
+	kept, err := os.ReadFile(filepath.Join(f.ScratchDir, "kept.txt"))
+	testutil.FailErr(t, "read the copy", err)
+	if string(kept) != body {
+		t.Fatalf("copied %d bytes, want the %d of the result", len(kept), len(body))
+	}
+}
+
 // A guest that lists the folder leaves the same fact as a host listing.
 func TestPythonListingsStateRemovedFiles(t *testing.T) {
 	svc := bundledPythonService(t)
@@ -83,6 +129,7 @@ func TestPythonListingsStateRemovedFiles(t *testing.T) {
 		tc.Effects.Out = out
 	}
 	for i := range results {
+		nextModelStep(t, f)
 		publishTestView(t, f, views, dataDir, fmt.Sprintf("python-%d", i), strings.Repeat(string(rune('a'+i)), size))
 	}
 	raw, err := f.Invoke(t, t.Context(), "python", map[string]any{

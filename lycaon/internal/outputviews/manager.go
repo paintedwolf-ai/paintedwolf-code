@@ -28,7 +28,7 @@ const (
 var (
 	// ErrQuotaExceeded marks output larger than the space a session has for it.
 	ErrQuotaExceeded = errors.New("session output view quota exceeded")
-	// ErrSpaceInUse marks output that would fit if messages did not name what fills the space.
+	// ErrSpaceInUse marks output that would fit beside less of what the conversation still uses.
 	ErrSpaceInUse = errors.New("session output space is in use by the conversation")
 	// ErrOutputViewNotFound marks a view path not bound to the caller's session.
 	ErrOutputViewNotFound = errors.New("session output view not found")

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 )
 
@@ -98,7 +99,7 @@ func (m *Manager) admitLocked(ctx context.Context, tx *sql.Tx, sessionID string,
 		return err
 	}
 	if left > allowed {
-		return fmt.Errorf("%w: %d bytes beside %d that messages name exceed %d", ErrSpaceInUse, need, left, m.maxSessionBytes)
+		return fmt.Errorf("%w: %d bytes beside %d still in use exceed %d", ErrSpaceInUse, need, left, m.maxSessionBytes)
 	}
 	return nil
 }
@@ -106,6 +107,8 @@ func (m *Manager) admitLocked(ctx context.Context, tx *sql.Tx, sessionID string,
 // releaseOldest gives up the views kept longest ago until at most allowed
 // bytes are left, and returns what is left. A text that a message or a
 // compaction names would stay on disk, so its view stays and keeps counting.
+// What the last two model steps returned stays too, so that the next call can
+// still copy it.
 // A program that is already running may miss a file it has not opened yet.
 func releaseOldest(ctx context.Context, tx *sql.Tx, sessionID string, except []string, allowed int64) (int64, error) {
 	encoded, err := json.Marshal(append([]string{}, except...))
@@ -196,10 +199,7 @@ func (m *Manager) setState(ctx context.Context, view View, state State) error {
 	return nil
 }
 
-// keptNow sorts as text in the order of time.
-func keptNow() string {
-	return time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z")
-}
+func keptNow() string { return timelayout.Format(time.Now()) }
 
 // CountReleased returns how many files under folders, paths relative to the
 // session's @output, were given up for newer ones.
