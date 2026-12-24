@@ -398,7 +398,7 @@ func (w *messageReadWorld) ask(answered bool) {
 		}
 		for _, message := range built {
 			if message.Origin == api.MessageOriginHost && strings.Contains(message.Content, m.body) {
-				w.reads[m.ref] = workerrecords.ReadSourcePresented
+				w.t.Fatalf("request %d shows message %v without a query", w.request, m.ref)
 			}
 		}
 	}
@@ -458,7 +458,6 @@ func TestAMessageIsReadOnlyWhenItsWholeBodyReachedAnAnsweredRequest(t *testing.T
 	queried, blocked, withheld := 0, 0, 0
 	for seed := range uint64(6) {
 		w := newMessageReadWorld(t, seed)
-		// More than one request presents, so a query can be the only carrier.
 		for range 24 {
 			w.send()
 		}

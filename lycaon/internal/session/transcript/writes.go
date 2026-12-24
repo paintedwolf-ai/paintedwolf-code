@@ -12,6 +12,14 @@ func (m *Service) Append(ctx context.Context, sessionID string, msgs ...api.Mess
 	return m.appendMessages(ctx, sessionID, nil, msgs)
 }
 
+// GetMessage reads one stored message, or store.ErrMessageNotFound.
+func (m *Service) GetMessage(ctx context.Context, sessionID, messageID string) (api.Message, error) {
+	if m == nil || m.transcriptStore == nil {
+		return api.Message{}, fmt.Errorf("session store not configured")
+	}
+	return m.transcriptStore.GetMessage(ctx, sessionID, messageID)
+}
+
 func (m *Service) AppendWorkerNotice(ctx context.Context, sessionID string, msg api.Message, notice api.WorkerResultRef) (api.Message, error) {
 	rows := []api.Message{msg}
 	if err := m.appendMessages(ctx, sessionID, &notice, rows); err != nil {

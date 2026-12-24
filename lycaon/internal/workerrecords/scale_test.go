@@ -2,6 +2,7 @@ package workerrecords_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -212,22 +213,22 @@ func TestRoundFrameCacheResidentEntriesStayBounded(t *testing.T) {
 	}
 }
 
-func TestPendingCoordinatorMessageWorkersOrdersByOldestUnreadAndBoundsBytes(t *testing.T) {
+func TestCoordinatorStatusNamesTheLongestWaitFirst(t *testing.T) {
 	f := newFixture(t)
 	wA, childA := f.workerWithRound(t, "alpha", "child-a", "job-a")
 	wB, childB := f.workerWithRound(t, "beta", "child-b", "job-b")
 
-	_, err := f.store.AppendMessage(t.Context(), childB, op("b-1"), wB.WorkerID, workerrecords.MessageSpec{Body: strings.Repeat("b", 7000)})
+	_, err := f.store.AppendMessage(t.Context(), childB, op("b-1"), wB.WorkerID, workerrecords.MessageSpec{Body: strings.Repeat("b", 7000), NeedsReply: true})
 	testutil.FailErr(t, "b-1", err)
 	_, err = f.store.AppendMessage(t.Context(), childB, op("b-2"), wB.WorkerID, workerrecords.MessageSpec{Body: strings.Repeat("c", 7000)})
 	testutil.FailErr(t, "b-2", err)
-	_, err = f.store.AppendMessage(t.Context(), childA, op("a-1"), wA.WorkerID, workerrecords.MessageSpec{Body: "from alpha"})
+	_, err = f.store.AppendMessage(t.Context(), childA, op("a-1"), wA.WorkerID, workerrecords.MessageSpec{Body: "from alpha", NeedsReply: true})
 	testutil.FailErr(t, "a-1", err)
 
-	pending, err := f.store.Messages.PendingCoordinatorMessageWorkers(t.Context(), f.coord)
-	testutil.FailErr(t, "pending workers", err)
-	if len(pending) != 2 || pending[0].ID != wB.WorkerID || pending[1].ID != wA.WorkerID {
-		t.Fatalf("pending order = %+v, want [%s %s]", pending, wB.WorkerID, wA.WorkerID)
+	status, err := f.store.Messages.CoordinatorStatus(t.Context(), f.coord)
+	testutil.FailErr(t, "status", err)
+	if status.UnreadMessages != 3 || status.UnreadWorkers != 2 || !slices.Equal(status.AwaitingReply, []string{"beta", "alpha"}) {
+		t.Fatalf("status = %+v", status)
 	}
 
 	page1, err := f.store.Messages.ListOutstanding(t.Context(), f.coord, wB.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: 12000})
@@ -246,10 +247,13 @@ func TestPendingCoordinatorMessageWorkersOrdersByOldestUnreadAndBoundsBytes(t *t
 	_, err = f.store.Messages.RecordOutcomes(t.Context(), f.coord, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: wB.WorkerID, Seq: page2.Messages[0].Seq}}}, "resp-2")
 	testutil.FailErr(t, "record page 2", err)
 
-	pendingAfter, err := f.store.Messages.PendingCoordinatorMessageWorkers(t.Context(), f.coord)
-	testutil.FailErr(t, "pending after beta drained", err)
-	if len(pendingAfter) != 1 || pendingAfter[0].ID != wA.WorkerID {
-		t.Fatalf("pending after = %+v, want [%s]", pendingAfter, wA.WorkerID)
+	status, err = f.store.Messages.CoordinatorStatus(t.Context(), f.coord)
+	testutil.FailErr(t, "status after reading beta", err)
+	if status.UnreadMessages != 1 || status.UnreadWorkers != 1 || !slices.Equal(status.AwaitingReply, []string{"beta", "alpha"}) {
+		t.Fatalf("status after reading beta = %+v", status)
+	}
+	if _, err := f.store.Messages.CoordinatorStatus(t.Context(), childA); err == nil {
+		t.Fatal("a worker read the coordinator's status")
 	}
 
 	unreadA, err := f.store.Messages.UnreadCoordinatorCount(t.Context(), f.coord, wA.WorkerID)

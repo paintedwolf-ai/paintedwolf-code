@@ -48,23 +48,40 @@ func TestWorkerCopyBranchCoverageAndMissingFacts(t *testing.T) {
 		t.Fatalf("worker-round conditional branches collapsed to %d distinct renders", len(roundBranches))
 	}
 
+	// Every state of the message lines renders its own text, and the read
+	// commands follow whether this reader can query the records.
+	records, err := prompts.DeclaredReader(nil, prompts.CoordinatorProfileID)
+	contractcheck.FailErr(t, "DeclaredReader coordinator", err)
 	msgBranches := map[string]bool{}
-	for _, recipient := range []inject.WorkerMessageRecipient{inject.RecipientCoordinator, inject.RecipientWorker} {
-		for _, needsReply := range []bool{false, true} {
-			for _, more := range []bool{false, true} {
-				block := inject.RenderWorkerMessagesBlock(context.Background(), renderer, "s-msg", recipient, []inject.WorkerMessageLine{
-					{Worker: "w1", Seq: 1, ReplyToSeq: 1, NeedsReply: needsReply, Body: "note", ArtifactRef: "art-1"},
-				}, more)
-				parts := inject.WorkerMessagesParts(block, recipient)
-				if len(parts) != 2 {
-					t.Fatalf("expected 2 message parts for %s, got %d", recipient, len(parts))
-				}
-				msgBranches[block.Header] = true
-			}
+	want := 0
+	for _, reader := range []prompts.Reader{{}, records} {
+		for _, status := range []inject.CoordinatorMessageStatus{
+			{UnreadMessages: 1, UnreadWorkers: 1},
+			{UnreadMessages: 3, UnreadWorkers: 2},
+			{AwaitingReply: []string{"w1"}},
+			{AwaitingReply: []string{"w1", "w2", "w3", "w4"}},
+			{UnreadMessages: 3, UnreadWorkers: 2, AwaitingReply: []string{"w1", "w2"}},
+		} {
+			text, err := inject.RenderCoordinatorMessageStatus(context.Background(), renderer, reader, "s-msg", status)
+			contractcheck.FailErr(t, "RenderCoordinatorMessageStatus", err)
+			msgBranches[text] = true
+			want++
+		}
+		for _, leftOut := range []int{1, 4} {
+			text, err := inject.RenderLeftOutInstructions(context.Background(), renderer, reader, "s-msg", 2, leftOut)
+			contractcheck.FailErr(t, "RenderLeftOutInstructions", err)
+			msgBranches[text] = true
+			want++
 		}
 	}
-	if len(msgBranches) < 6 {
-		t.Fatalf("worker-messages conditional branches collapsed to %d distinct renders", len(msgBranches))
+	for _, shownBefore := range []bool{false, true} {
+		block, err := inject.RenderWorkerInstruction(context.Background(), renderer, "s-msg", inject.WorkerMessageLine{Seq: 1, ReplyToSeq: 1, Body: "note", ArtifactRef: "art-1"}, shownBefore)
+		contractcheck.FailErr(t, "RenderWorkerInstruction", err)
+		msgBranches[block.Header] = true
+		want++
+	}
+	if len(msgBranches) != want {
+		t.Fatalf("worker message states render %d distinct texts, want %d", len(msgBranches), want)
 	}
 
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(engine))
@@ -246,9 +263,12 @@ func TestWorkerCopyAbsentStates(t *testing.T) {
 		t.Fatalf("expected empty turn-state block with no workers or gates, got %q", emptyTurnState)
 	}
 
-	emptyMsgs := inject.RenderWorkerMessagesBlock(context.Background(), renderer, "s-empty", "worker", nil, false)
-	if emptyMsgs.Header != "" || emptyMsgs.Messages != "" || inject.WorkerMessagesParts(emptyMsgs, "worker") != nil {
-		t.Fatalf("expected empty message block when no messages exist, got %+v", emptyMsgs)
+	emptyStatus, err := inject.RenderCoordinatorMessageStatus(context.Background(), renderer, prompts.Reader{}, "s-empty", inject.CoordinatorMessageStatus{})
+	contractcheck.FailErr(t, "empty message status", err)
+	emptyLeftOut, err := inject.RenderLeftOutInstructions(context.Background(), renderer, prompts.Reader{}, "s-empty", 1, 0)
+	contractcheck.FailErr(t, "no instruction left out", err)
+	if emptyStatus != "" || emptyLeftOut != "" {
+		t.Fatalf("lines with nothing to tell: %q, %q", emptyStatus, emptyLeftOut)
 	}
 
 	emptyRound, err := inject.RenderWorkerRoundBlock(context.Background(), renderer, "s-empty", inject.WorkerRoundFrame{Ordinal: 1})

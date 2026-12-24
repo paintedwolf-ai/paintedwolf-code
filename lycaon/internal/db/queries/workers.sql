@@ -545,8 +545,8 @@ SELECT w.name, r.ordinal, w.workflow_work_id,
 FROM worker_rounds r JOIN workers w ON w.id = r.worker_id
 WHERE r.job_id = ?;
 
--- name: ListPendingCoordinatorMessageWorkers :many
-SELECT w.id, w.name, CAST(COALESCE(MIN(m.created_at), '') AS TEXT) AS oldest_unread_at
+-- name: CountCoordinatorUnreadMessages :one
+SELECT COUNT(*) AS messages, COUNT(DISTINCT m.worker_id) AS workers
 FROM workers w
 JOIN worker_messages m ON m.worker_id = w.id
 LEFT JOIN worker_message_reads r
@@ -556,9 +556,36 @@ LEFT JOIN worker_message_blocks b
 WHERE w.session_id = sqlc.arg(session_id)
   AND m.recipient_role = 'coordinator'
   AND r.seq IS NULL
-  AND b.seq IS NULL
-GROUP BY w.id, w.name, w.created_at
-ORDER BY oldest_unread_at, w.created_at, w.id;
+  AND b.seq IS NULL;
+
+-- name: ListWorkersAwaitingReply :many
+-- The session's workers with a question still waiting for an answer, longest wait first.
+SELECT w.name
+FROM workers w
+JOIN worker_reply_requests q ON q.worker_id = w.id AND q.state = 'waiting'
+JOIN worker_messages m ON m.worker_id = q.worker_id AND m.seq = q.seq
+WHERE w.session_id = sqlc.arg(session_id) AND m.recipient_role = 'coordinator'
+GROUP BY w.id, w.name
+ORDER BY MIN(m.created_at), w.id;
+
+-- name: ListWorkerInstructionsToPlace :many
+-- The instructions a running round's conversation holds beside its opening set:
+-- those the round received while it ran, and any not shown yet.
+SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
+       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at,
+       CAST(r.seq IS NOT NULL OR b.seq IS NOT NULL AS INTEGER) AS was_shown
+FROM worker_messages m
+LEFT JOIN worker_round_openings o
+  ON o.worker_id = m.worker_id AND o.round = sqlc.arg(round_ordinal) AND o.seq = m.seq
+LEFT JOIN worker_message_reads r
+  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id)
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
+WHERE m.worker_id = sqlc.arg(worker_id)
+  AND m.recipient_role = 'worker'
+  AND o.seq IS NULL
+  AND ((r.seq IS NULL AND b.seq IS NULL) OR m.round_ordinal = sqlc.arg(round_ordinal))
+ORDER BY m.seq;
 
 -- name: GetWorkerRoundWireByJob :one
 SELECT w.id AS worker_record_id, w.name AS worker_name, r.ordinal,

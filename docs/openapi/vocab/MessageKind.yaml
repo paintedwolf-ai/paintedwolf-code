@@ -106,6 +106,10 @@ values:
     model_history: included
     den_presentation: hidden
     host_turn_origin: worker
+  - id: worker_instruction
+    comment: "tags an instruction the coordinator sent while the worker's round was running, stored where the worker was shown it. The row takes the instruction's own id. Den shows the instruction from the worker's messages."
+    model_history: included
+    den_presentation: hidden
   - id: worker_decision_answer
     comment: "tags the answer to a worker's request_decision; workflow_feedback carries the question, the answer and who gave it."
     model_history: included

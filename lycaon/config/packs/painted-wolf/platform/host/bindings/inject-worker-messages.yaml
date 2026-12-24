@@ -1,4 +1,4 @@
-# Inform Binding — assembly-only worker message page.
+# Inform Binding — assembly-only worker message status.
 'on': inject.worker_messages
 effect: inform
 render: worker-messages
@@ -7,4 +7,5 @@ when: 'true'
 invariants:
   trigger_class: assembly_inject
   fires_in:
-  - coordinator or worker assembly while undelivered messages exist
+  - coordinator assembly while a message is unread or a reply is waiting
+  - worker assembly while the conversation may lack an instruction of the running round

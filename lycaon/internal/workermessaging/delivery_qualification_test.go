@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/turnreadertest"
@@ -19,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/timelayout"
-	"github.com/lycaon/lycaon/internal/workermessaging"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -77,135 +75,6 @@ func newMultiWorkerMessagingFixture(t *testing.T) *multiWorkerMessagingFixture {
 	return f
 }
 
-func TestMultiWorkerOverflowProviderFailureRestartAndHistoryIsolation(t *testing.T) {
-	f := newMultiWorkerMessagingFixture(t)
-	delivery := &workermessaging.Delivery{Records: f.records}
-
-	for i := 1; i <= 40; i++ {
-		_, err := f.records.AppendMessage(t.Context(), f.alpha, workerrecords.Op{ID: "alpha-out-" + strconv.Itoa(i)}, f.alphaID, workerrecords.MessageSpec{
-			Body:       "alpha-obs-" + strconv.Itoa(i),
-			NeedsReply: i == 40,
-		})
-		testutil.FailErr(t, "append alpha", err)
-	}
-	for i := 1; i <= 15; i++ {
-		_, err := f.records.AppendMessage(t.Context(), f.beta, workerrecords.Op{ID: "beta-out-" + strconv.Itoa(i)}, f.betaID, workerrecords.MessageSpec{
-			Body: "beta-obs-" + strconv.Itoa(i),
-		})
-		testutil.FailErr(t, "append beta", err)
-	}
-
-	// Reading history before or during uncommitted delivery never advances unread cursors.
-	hist, err := f.records.Messages.History(t.Context(), f.coord, f.alphaID, 20, 10)
-	testutil.FailErr(t, "history alpha", err)
-	if len(hist) != 10 || hist[0].Seq != 19 || hist[9].Seq != 10 {
-		t.Fatalf("history slice = len %d [%d..%d], want 10 [19..10]", len(hist), hist[0].Seq, hist[len(hist)-1].Seq)
-	}
-
-	first, err := delivery.PrepareMessages(t.Context(), &api.Session{ID: "coord"})
-	testutil.FailErr(t, "prepare first", err)
-	if len(first.Lines) != 31 || !first.More || first.Lines[0].Worker != "alpha" || first.Lines[0].Seq != 1 || first.Lines[15].Seq != 16 || first.Lines[16].Worker != "beta" || first.Lines[30].Seq != 15 {
-		t.Fatalf("first page = %+v", first)
-	}
-
-	// Simulate provider failure (no CommitMessages) + history inspection + coordinator restart.
-	_, err = f.records.Messages.History(t.Context(), f.coord, f.betaID, 0, 5)
-	testutil.FailErr(t, "history beta", err)
-	restartedRecords := workerrecords.New(f.sqlDB)
-	restartedDelivery := &workermessaging.Delivery{Records: restartedRecords}
-
-	replayed, err := restartedDelivery.PrepareMessages(t.Context(), &api.Session{ID: "coord"})
-	testutil.FailErr(t, "replay after restart", err)
-	if len(replayed.Pending) != len(first.Pending) || replayed.Pending[0] != first.Pending[0] || len(replayed.Lines) != 31 || replayed.Lines[0].Seq != 1 {
-		t.Fatalf("replay = %+v, want pending %+v", replayed, first.Pending)
-	}
-
-	// Commit page 1; page 2 delivers the remaining 24 alpha messages.
-	testutil.FailErr(t, "commit page 1", restartedDelivery.CommitMessages(t.Context(), "coord", "resp-c1", replayed.Pending))
-	second, err := restartedDelivery.PrepareMessages(t.Context(), &api.Session{ID: "coord"})
-	testutil.FailErr(t, "prepare second", err)
-	if len(second.Lines) != 24 || second.More {
-		t.Fatalf("second page = %d lines (more=%v), want 24 (more=false)", len(second.Lines), second.More)
-	}
-	if second.Lines[0].Worker != "alpha" || second.Lines[0].Seq != 17 || !second.Lines[23].NeedsReply || second.Lines[23].Seq != 40 {
-		t.Fatalf("second page ordering = first:%+v last:%+v", second.Lines[0], second.Lines[23])
-	}
-	testutil.FailErr(t, "commit page 2", restartedDelivery.CommitMessages(t.Context(), "coord", "resp-c2", second.Pending))
-
-	// Compaction generations do not replay committed coordinator pages.
-	for _, gen := range []int{1, 2} {
-		after, err := restartedDelivery.PrepareMessages(t.Context(), &api.Session{ID: "coord", CompactionGeneration: gen})
-		testutil.FailErr(t, "after compaction", err)
-		if len(after.Lines) != 0 || len(after.Pending) != 0 {
-			t.Fatalf("gen %d replayed committed messages: %+v", gen, after)
-		}
-	}
-}
-
-func TestWorkerInstructionOverflowUnappliedSettlementRaceAndRestart(t *testing.T) {
-	f := newMultiWorkerMessagingFixture(t)
-	delivery := &workermessaging.Delivery{Records: f.records}
-	alphaSess := &api.Session{ID: "child-alpha", ParentSessionID: "coord"}
-
-	for i := 1; i <= 70; i++ {
-		_, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "in-" + strconv.Itoa(i)}, f.alphaID, workerrecords.MessageSpec{
-			Body: "step-" + strconv.Itoa(i),
-		})
-		testutil.FailErr(t, "append instruction", err)
-	}
-
-	page1, err := delivery.PrepareMessages(t.Context(), alphaSess)
-	testutil.FailErr(t, "prepare worker page 1", err)
-	if len(page1.Lines) != workerrecords.MaxPageMessages || !page1.More || page1.Lines[0].Seq != 1 || page1.Lines[63].Seq != 64 {
-		t.Fatalf("worker page 1 = len %d more=%v", len(page1.Lines), page1.More)
-	}
-
-	// Provider failure + restart replays page 1 identically; CommitMessages records reads through seq 64.
-	restarted := &workermessaging.Delivery{Records: workerrecords.New(f.sqlDB)}
-	replay1, err := restarted.PrepareMessages(t.Context(), alphaSess)
-	testutil.FailErr(t, "replay worker page 1", err)
-	if len(replay1.Pending) != len(page1.Pending) || replay1.Pending[0] != page1.Pending[0] {
-		t.Fatalf("worker replay mismatch: %+v vs %+v", replay1.Pending, page1.Pending)
-	}
-	testutil.FailErr(t, "commit worker page 1", restarted.CommitMessages(t.Context(), alphaSess.ID, "resp-w1", replay1.Pending))
-
-	// Open page 2 (seq 65..70) without committing, then race round delivery settlement.
-	page2, err := restarted.PrepareMessages(t.Context(), alphaSess)
-	testutil.FailErr(t, "prepare worker page 2", err)
-	if len(page2.Lines) != 6 || page2.Lines[0].Seq != 65 || page2.Lines[5].Seq != 70 {
-		t.Fatalf("worker page 2 = %+v", page2)
-	}
-
-	now := timelayout.Format(time.Now().UTC())
-	_, err = f.sqlDB.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('result-alpha-1', 'job-alpha-1', 'complete', ?)`, now)
-	testutil.FailErr(t, "insert result", err)
-	n, err := db.New(f.sqlDB).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
-		SettledAt: db.NullString(now), JobID: "job-alpha-1",
-	})
-	testutil.FailErr(t, "settle round 1", err)
-	if n != 1 {
-		t.Fatalf("settle round 1 touched %d rows", n)
-	}
-
-	outstanding, err := f.records.Messages.ListOutstanding(t.Context(), f.alpha, f.alphaID, workerrecords.OutstandingOptions{
-		Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes,
-	})
-	testutil.FailErr(t, "outstanding after settle", err)
-	if len(outstanding.Messages) != 6 || outstanding.Messages[0].Seq != 65 || outstanding.Messages[5].Seq != 70 {
-		t.Fatalf("outstanding = %+v, want seq 65..70", outstanding.Messages)
-	}
-
-	// Settled worker receives neither round frame nor undelivered round-1 pages.
-	settledPage, err := restarted.PrepareMessages(t.Context(), alphaSess)
-	testutil.FailErr(t, "settled prepare", err)
-	if len(settledPage.Lines) != 0 {
-		t.Fatalf("settled worker received messages: %+v", settledPage)
-	}
-	if _, ok, err := restarted.RoundFrame(t.Context(), alphaSess); err != nil || ok {
-		t.Fatalf("settled worker kept active round frame: ok=%v err=%v", ok, err)
-	}
-}
-
 type saturatedFindingsSpy struct {
 	pages     [][]inject.SiblingNote
 	cursor    int
@@ -234,14 +103,11 @@ func (c staticWorkerLegCtx) BuildWorkerPromptContext(context.Context, string, *a
 	return c.leg, nil
 }
 
-func TestFindingsAndMessagesStreamsNeverStarveOrCrossAcknowledge(t *testing.T) {
-	anchorReg, err := anchor.LoadRegistryFromConfigRoot()
-	testutil.FailErr(t, "load anchor registry", err)
-	anchor.SetDefaultRegistry(anchorReg)
-	t.Cleanup(func() { anchor.SetDefaultRegistry(nil) })
-
+// Findings page through requests while every instruction stays in the
+// conversation and the round keeps its brief; neither settles the other.
+func TestFindingsAndInstructionsNeverStarveOrCrossAcknowledge(t *testing.T) {
 	f := newMultiWorkerMessagingFixture(t)
-	delivery := &workermessaging.Delivery{Records: f.records}
+	delivery := newDelivery(t, f.sqlDB)
 
 	for i := 1; i <= 70; i++ {
 		_, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "sat-in-" + strconv.Itoa(i)}, f.alphaID, workerrecords.MessageSpec{
@@ -278,30 +144,36 @@ func TestFindingsAndMessagesStreamsNeverStarveOrCrossAcknowledge(t *testing.T) {
 		Posture: api.SessionPostureBuild, AgentType: "implementer", WorkspacePath: t.TempDir(),
 	}
 
-	// Failed turn (no CommitTurnContext): both findings page 1 and message page 1 appear and replay on retry.
-	for attempt := range 2 {
+	taken, err := delivery.TakeInstructions(t.Context(), sess.ID)
+	testutil.FailErr(t, "take instructions", err)
+	conversation := append([]api.Message{{Role: api.MessageRoleUser, Content: "work"}}, taken...)
+	request := func(finding string) []api.Message {
 		eng.BeginPromptTurn(sess.ID)
-		msgs, err := eng.BuildCompletionMessages(t.Context(), sess, []api.Message{{Role: api.MessageRoleUser, Content: "work"}}, nil)
-		testutil.FailErr(t, "assemble turn 1", err)
-		assertWorkerStreamParts(t, msgs, "finding-page-one", "instruction-token-1", "Fix parser alpha")
-		if findings.committed != 0 {
-			t.Fatalf("attempt %d committed findings before response", attempt)
+		msgs, err := eng.BuildCompletionMessages(t.Context(), sess, conversation, nil)
+		testutil.FailErr(t, "assemble request", err)
+		assertWorkerStreamParts(t, msgs, finding, "instruction-token-1", "Fix parser alpha")
+		assertWorkerStreamParts(t, msgs, finding, "instruction-token-70", "Fix parser alpha")
+		return msgs
+	}
+	reads := func() int {
+		stored, err := f.records.Messages.Reads(t.Context(), f.alpha, f.alphaID, sess.ID)
+		testutil.FailErr(t, "reads", err)
+		return len(stored)
+	}
+
+	// An unanswered request settles neither stream.
+	for range 2 {
+		request("finding-page-one")
+	}
+	if findings.committed != 0 || reads() != 0 {
+		t.Fatalf("unanswered request settled %d findings and %d instructions", findings.committed, reads())
+	}
+	for i, finding := range []string{"finding-page-one", "finding-page-two"} {
+		delivered := request(finding)
+		testutil.FailErr(t, "commit "+finding, eng.CommitTurnContext(t.Context(), sess.ID, "resp-"+strconv.Itoa(i+1), delivered))
+		if findings.committed != i+1 || reads() != 70 {
+			t.Fatalf("after answer %d: %d findings, %d instructions read", i+1, findings.committed, reads())
 		}
-	}
-
-	// Commit turn 1: findings and messages advance to page 2 while RoundFrame retains the brief.
-	testutil.FailErr(t, "commit turn 1", eng.CommitTurnContext(t.Context(), sess.ID, "resp-1", nil))
-	if findings.committed != 1 {
-		t.Fatalf("findings committed = %d, want 1", findings.committed)
-	}
-
-	eng.BeginPromptTurn(sess.ID)
-	msgs2, err := eng.BuildCompletionMessages(t.Context(), sess, []api.Message{{Role: api.MessageRoleUser, Content: "continue"}}, nil)
-	testutil.FailErr(t, "assemble turn 2", err)
-	assertWorkerStreamParts(t, msgs2, "finding-page-two", "instruction-token-65", "Fix parser alpha")
-	testutil.FailErr(t, "commit turn 2", eng.CommitTurnContext(t.Context(), sess.ID, "resp-2", nil))
-	if findings.committed != 2 {
-		t.Fatalf("findings committed = %d, want 2", findings.committed)
 	}
 }
 

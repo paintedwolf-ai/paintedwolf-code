@@ -2066,6 +2066,7 @@ export const MESSAGE_KIND = {
   USER_CONTINUATION: "user_continuation",
   WORKER_ASSIGNMENT: "worker_assignment",
   WORKER_CONTINUATION: "worker_continuation",
+  WORKER_INSTRUCTION: "worker_instruction",
   WORKER_DECISION_ANSWER: "worker_decision_answer",
   CLOSEOUT_BLOCKED: "closeout_blocked",
 } as const satisfies Record<string, MessageKind>;

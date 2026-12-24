@@ -97,10 +97,10 @@ func TestMessageReadsEnforcementFirstReadStandsAndOutstandingAgreement(t *testin
 	testutil.FailErr(t, "coord outstanding after block", err)
 	unreadCount, err := f.store.Messages.UnreadCoordinatorCount(t.Context(), f.coord, w.WorkerID)
 	testutil.FailErr(t, "unread count after block", err)
-	pendingWorkers, err := f.store.Messages.PendingCoordinatorMessageWorkers(t.Context(), f.coord)
-	testutil.FailErr(t, "pending workers after block", err)
-	if len(coordOut.Messages) != 0 || unreadCount != 0 || len(pendingWorkers) != 0 {
-		t.Fatalf("blocked message still outstanding: list=%d count=%d pending=%d", len(coordOut.Messages), unreadCount, len(pendingWorkers))
+	status, err := f.store.Messages.CoordinatorStatus(t.Context(), f.coord)
+	testutil.FailErr(t, "status after block", err)
+	if len(coordOut.Messages) != 0 || unreadCount != 0 || status.UnreadMessages != 0 {
+		t.Fatalf("blocked message still outstanding: list=%d count=%d pending=%d", len(coordOut.Messages), unreadCount, status.UnreadMessages)
 	}
 	clock = clock.Add(time.Minute)
 	n, err = f.store.Messages.RecordOutcomes(t.Context(), f.coord, workerrecords.MessageOutcomes{Queried: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m2.Seq}}}, "cmd-1")
@@ -117,7 +117,7 @@ func TestMessageReadsEnforcementFirstReadStandsAndOutstandingAgreement(t *testin
 
 // Generated state machine over sends, reads, repeats, and blocks verifies I2
 // and that ListOutstanding, UnreadCoordinatorCount, and
-// PendingCoordinatorMessageWorkers always agree with the model.
+// CoordinatorStatus always agree with the model.
 func TestMessageReadsGeneratedSequenceInvariant(t *testing.T) {
 	f := newFixture(t)
 	clock := time.Date(2026, 12, 21, 11, 0, 0, 0, time.UTC)
@@ -206,10 +206,10 @@ func TestMessageReadsGeneratedSequenceInvariant(t *testing.T) {
 			testutil.FailErr(t, "list worker outstanding", err)
 			cCount, err := f.store.Messages.UnreadCoordinatorCount(t.Context(), f.coord, w.WorkerID)
 			testutil.FailErr(t, "coord unread count", err)
-			pending, err := f.store.Messages.PendingCoordinatorMessageWorkers(t.Context(), f.coord)
-			testutil.FailErr(t, "pending workers", err)
-			if len(cOut.Messages) != wantCoordOut || cCount != wantCoordOut || (wantCoordOut > 0) != (len(pending) == 1) {
-				t.Fatalf("step %d: coordinator outstanding mismatch: list=%d count=%d pending=%d want=%d", step, len(cOut.Messages), cCount, len(pending), wantCoordOut)
+			status, err := f.store.Messages.CoordinatorStatus(t.Context(), f.coord)
+			testutil.FailErr(t, "coordinator status", err)
+			if len(cOut.Messages) != wantCoordOut || cCount != wantCoordOut || status.UnreadMessages != int64(wantCoordOut) || (wantCoordOut > 0) != (status.UnreadWorkers == 1) {
+				t.Fatalf("step %d: coordinator outstanding mismatch: list=%d count=%d pending=%d want=%d", step, len(cOut.Messages), cCount, status.UnreadMessages, wantCoordOut)
 			}
 			if len(wOut.Messages) != wantWorkerOut {
 				t.Fatalf("step %d: worker outstanding mismatch: list=%d want=%d", step, len(wOut.Messages), wantWorkerOut)
@@ -265,15 +265,24 @@ func TestOutstandingLookupsUseIndexes(t *testing.T) {
 			args: []any{"w1", "coord", "coord"},
 		},
 		{
-			name: "ListPendingCoordinatorMessageWorkers",
+			name: "CountCoordinatorUnreadMessages",
 			sql: `EXPLAIN QUERY PLAN
-				SELECT w.id, w.name, MIN(m.created_at)
+				SELECT COUNT(*), COUNT(DISTINCT m.worker_id)
 				FROM workers w JOIN worker_messages m ON m.worker_id = w.id
-				WHERE w.session_id = ? AND m.recipient_role = 'coordinator'
-				  AND NOT EXISTS (SELECT 1 FROM worker_message_reads r WHERE r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = ?)
-				  AND NOT EXISTS (SELECT 1 FROM worker_message_blocks b WHERE b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?)
-				GROUP BY w.id, w.name, w.created_at`,
+				LEFT JOIN worker_message_reads r ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = ?
+				LEFT JOIN worker_message_blocks b ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?
+				WHERE w.session_id = ? AND m.recipient_role = 'coordinator' AND r.seq IS NULL AND b.seq IS NULL`,
 			args: []any{"coord", "coord", "coord"},
+		},
+		{
+			name: "ListWorkerInstructionsToPlace",
+			sql: `EXPLAIN QUERY PLAN
+				SELECT m.id FROM worker_messages m
+				LEFT JOIN worker_round_openings o ON o.worker_id = m.worker_id AND o.round = 1 AND o.seq = m.seq
+				LEFT JOIN worker_message_reads r ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = ?
+				LEFT JOIN worker_message_blocks b ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?
+				WHERE m.worker_id = ? AND m.recipient_role = 'worker' AND o.seq IS NULL ORDER BY m.seq`,
+			args: []any{"child-1", "child-1", "w1"},
 		},
 	}
 	for _, tc := range queries {

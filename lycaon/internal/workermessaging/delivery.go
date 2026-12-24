@@ -1,7 +1,8 @@
-// Package workermessaging delivers messages between a coordinator and its
-// workers into model requests. Each recipient session gets the oldest
-// undelivered page before a request; the page commits only after the
-// response succeeds, so a failed request replays it.
+// Package workermessaging decides what model requests carry of the messages
+// between a coordinator and its workers. A worker's instructions are stored in
+// its conversation where they were first shown; a coordinator is told what is
+// waiting and reads it by query. A message counts as read only once a request
+// that carried it whole was answered.
 package workermessaging
 
 import (
@@ -9,29 +10,38 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/session/promptassembly"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Line and byte bounds across one coordinator or worker request; any remaining
-// messages stay queued for later requests.
-const (
-	maxCoordinatorLines = 32
-	maxCoordinatorBytes = workerrecords.MaxHistoryPageBytes
-)
+// Transcript stores placed instructions in the worker's conversation.
+type Transcript interface {
+	Append(ctx context.Context, sessionID string, messages ...api.Message) error
+	GetMessage(ctx context.Context, sessionID, messageID string) (api.Message, error)
+}
 
-// Delivery prepares and commits message pages through the worker records.
+// Delivery places instructions and records reads through the worker records.
 type Delivery struct {
-	Records *workerrecords.Store
+	Records    *workerrecords.Store
+	Transcript Transcript
+	Injects    *prompts.InjectRenderer
 	// CarriedSubscriptions lists the subscriptions a round has running.
 	CarriedSubscriptions func(ctx context.Context, childSessionID, jobID string) ([]string, error)
 }
 
 var _ assembly.MessageDeliveryRecorder = (*Delivery)(nil)
+
+func workerActor(sessionID string) workerrecords.Actor {
+	return workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleWorker, PrincipalID: sessionID}
+}
 
 func actorFor(sess *api.Session) workerrecords.Actor {
 	role := workerrecords.RoleCoordinator
@@ -41,131 +51,137 @@ func actorFor(sess *api.Session) workerrecords.Actor {
 	return workerrecords.Actor{SessionID: sess.ID, Role: role, PrincipalID: sess.ID}
 }
 
-// PrepareMessages lists the session's outstanding messages for the next
-// request. A worker gets the running round's non-opening instructions; a
-// coordinator gets fair, byte-bounded slices across its active workers ordered
-// by oldest unread message.
-func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (assembly.MessageDelivery, error) {
-	if d == nil || d.Records == nil || sess == nil {
-		return assembly.MessageDelivery{}, nil
+// CoordinatorStatus reads what a coordinator is told about its workers' messages.
+func (d *Delivery) CoordinatorStatus(ctx context.Context, sess *api.Session) (inject.CoordinatorMessageStatus, error) {
+	if d == nil || d.Records == nil || sess == nil || sess.IsWorkerChild() {
+		return inject.CoordinatorMessageStatus{}, nil
 	}
-	actor := actorFor(sess)
-	if sess.IsWorkerChild() {
-		w, err := d.Records.Self(ctx, actor)
-		if errors.Is(err, workerrecords.ErrWorkerNotFound) {
-			return assembly.MessageDelivery{}, nil
-		}
-		if err != nil {
-			return assembly.MessageDelivery{}, err
-		}
-		out := assembly.MessageDelivery{Recipient: inject.RecipientWorker}
-		_, err = d.collectOutstanding(ctx, actor, w.ID, w.Name, workerrecords.OutstandingOptions{
-			Limit:                workerrecords.MaxPageMessages,
-			MaxBytes:             maxCoordinatorBytes,
-			ExcludeRoundOpenings: true,
-		}, &out)
-		if err != nil {
-			return assembly.MessageDelivery{}, err
-		}
-		return out, nil
+	status, err := d.Records.Messages.CoordinatorStatus(ctx, actorFor(sess))
+	return inject.CoordinatorMessageStatus(status), err
+}
+
+// TakeInstructions stores, before a worker's next model call, the instructions
+// its conversation does not contain yet, in the order they were sent. Each
+// takes its own id, so it is stored once; after a rewind removed it, it is
+// stored again. What does not fit follows before the next call.
+func (d *Delivery) TakeInstructions(ctx context.Context, sessionID string) ([]api.Message, error) {
+	if d == nil || d.Records == nil {
+		return nil, nil
 	}
-	pending, err := d.Records.Messages.PendingCoordinatorMessageWorkers(ctx, actor)
-	if err != nil {
-		return assembly.MessageDelivery{}, err
+	_, instructions, err := d.Records.Messages.InstructionsToPlace(ctx, workerActor(sessionID))
+	if err != nil || len(instructions) == 0 {
+		return nil, err
 	}
-	out := assembly.MessageDelivery{Recipient: inject.RecipientCoordinator}
-	usedBytes := 0
-	for i, w := range pending {
-		remLines := maxCoordinatorLines - len(out.Lines)
-		remBytes := maxCoordinatorBytes - usedBytes
-		if remLines <= 0 || remBytes <= 0 {
-			out.More = true
-			break
-		}
-		sep := 0
-		if len(out.Lines) > 0 {
-			sep = 1
-		}
-		avail := remBytes - sep
-		if avail <= 0 {
-			out.More = true
-			break
-		}
-		remWorkers := len(pending) - i
-		lineQuota := max(1, remLines/remWorkers)
-		byteQuota := min(max(1, remBytes/remWorkers), avail)
-		prevMore := out.More
-		addedBytes, err := d.collectOutstanding(ctx, actor, w.ID, w.Name, workerrecords.OutstandingOptions{
-			Limit:    lineQuota,
-			MaxBytes: byteQuota,
-		}, &out)
+	if d.Transcript == nil || d.Injects == nil {
+		return nil, errors.New("worker instructions have no conversation to go into")
+	}
+	rows := make([]api.Message, 0, len(instructions))
+	for _, instruction := range instructions {
+		row, err := d.instructionMessage(ctx, sessionID, instruction)
 		if err != nil {
-			return assembly.MessageDelivery{}, err
+			return nil, err
 		}
-		if addedBytes == 0 && byteQuota < avail {
-			out.More = prevMore
-			addedBytes, err = d.collectOutstanding(ctx, actor, w.ID, w.Name, workerrecords.OutstandingOptions{
-				Limit:    lineQuota,
-				MaxBytes: avail,
-			}, &out)
-			if err != nil {
-				return assembly.MessageDelivery{}, err
-			}
+		rows = append(rows, row)
+	}
+	var out []api.Message
+	for i, chosen := range chooseInstructions(instructions, rows) {
+		if !chosen {
+			continue
 		}
-		if addedBytes > 0 {
-			usedBytes += sep + addedBytes
+		if _, err := d.Transcript.GetMessage(ctx, sessionID, rows[i].ID); err == nil {
+			continue
+		} else if !errors.Is(err, store.ErrMessageNotFound) {
+			return nil, err
 		}
+		stored := rows[i : i+1]
+		if err := d.Transcript.Append(ctx, sessionID, stored...); err != nil {
+			return nil, err
+		}
+		out = append(out, stored[0])
 	}
 	return out, nil
 }
 
-func (d *Delivery) collectOutstanding(ctx context.Context, actor workerrecords.Actor, workerID, workerName string, opts workerrecords.OutstandingOptions, out *assembly.MessageDelivery) (int, error) {
-	page, err := d.Records.Messages.ListOutstanding(ctx, actor, workerID, opts)
-	if err != nil {
-		return 0, err
-	}
-	if page.More {
-		out.More = true
-	}
-	if len(page.Messages) == 0 {
-		return 0, nil
-	}
-	framedName := ""
-	if out.Recipient == inject.RecipientCoordinator {
-		framedName = workerName
-	}
-	addedBytes := 0
-	for i, m := range page.Messages {
-		if i > 0 {
-			addedBytes++
+// chooseInstructions marks the instructions the conversation should contain
+// now: the oldest ones not shown yet and then the newest shown ones, within the bound
+// that keeps them pinned. One always fits, because a body is capped when sent.
+func chooseInstructions(instructions []workerrecords.PlacedInstruction, rows []api.Message) []bool {
+	left := workerrecords.MaxFrameInstructionBytes
+	chosen := make([]bool, len(instructions))
+	take := func(i int) bool {
+		if len(rows[i].Content) > left {
+			return false
 		}
-		addedBytes += workerrecords.FramedMessageBytes(m, framedName)
-		out.Lines = append(out.Lines, inject.WorkerMessageLine{
-			Worker: workerName, Seq: m.Seq, ReplyToSeq: m.ReplyTarget(), NeedsReply: m.NeedsReply,
-			Body: m.Body, ArtifactRef: m.ArtifactRef,
-		})
-		out.Pending = append(out.Pending, assembly.PendingMessageRead{
-			WorkerID:  workerID,
-			Seq:       m.Seq,
-			Recipient: out.Recipient,
-		})
+		left -= len(rows[i].Content)
+		chosen[i] = true
+		return true
 	}
-	return addedBytes, nil
+	for i := range instructions {
+		if !instructions[i].Shown && !take(i) {
+			return chosen
+		}
+	}
+	for i := len(instructions) - 1; i >= 0; i-- {
+		if instructions[i].Shown && !take(i) {
+			break
+		}
+	}
+	return chosen
+}
+
+func (d *Delivery) instructionMessage(ctx context.Context, sessionID string, instruction workerrecords.PlacedInstruction) (api.Message, error) {
+	block, err := inject.RenderWorkerInstruction(ctx, d.Injects, sessionID, instructionLine(instruction.Message), instruction.Shown)
+	if err != nil {
+		return api.Message{}, err
+	}
+	return api.Message{
+		ID: instruction.ID, Role: api.MessageRoleUser, Kind: api.MessageKindWorkerInstruction,
+		Content: block.Header + "\n\n" + block.Messages, ContentParts: inject.WorkerMessagesParts(block),
+		Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted,
+		Visibility: api.MessageVisibilityInternal, CreatedAt: time.Now().UTC(),
+	}, nil
+}
+
+func instructionLine(m workerrecords.Message) inject.WorkerMessageLine {
+	return inject.WorkerMessageLine{Seq: m.Seq, ReplyToSeq: m.ReplyTarget(), Body: m.Body, ArtifactRef: m.ArtifactRef}
+}
+
+// LeftOut counts the running round's instructions that history is not sure to
+// keep: those it lacks and those fitting the request may still remove. Counting
+// before the request is fitted, it never misses one that fitting then drops.
+func (d *Delivery) LeftOut(ctx context.Context, sess *api.Session, history []api.Message) (int64, int, error) {
+	if d == nil || d.Records == nil || sess == nil || !sess.IsWorkerChild() {
+		return 0, 0, nil
+	}
+	round, instructions, err := d.Records.Messages.InstructionsToPlace(ctx, actorFor(sess))
+	if err != nil {
+		return 0, 0, err
+	}
+	kept := promptassembly.PinnedInstructions(history)
+	leftOut := 0
+	for _, instruction := range instructions {
+		if !kept[instruction.ID] {
+			leftOut++
+		}
+	}
+	return round, leftOut, nil
 }
 
 // CommitMessages records read facts for the exact messages shown in an
 // answered request.
-func (d *Delivery) CommitMessages(ctx context.Context, sessionID, responseID string, pending []assembly.PendingMessageRead) error {
-	if d == nil || d.Records == nil || len(pending) == 0 {
+func (d *Delivery) CommitMessages(ctx context.Context, sessionID, responseID string, reads assembly.MessageReads) error {
+	if d == nil || d.Records == nil || len(reads.Pending)+len(reads.Placed) == 0 {
 		return nil
 	}
-	role := workerrecords.RoleCoordinator
-	if pending[0].Recipient == inject.RecipientWorker {
-		role = workerrecords.RoleWorker
+	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
+	if len(reads.Placed) > 0 || reads.Pending[0].Recipient == inject.RecipientWorker {
+		actor = workerActor(sessionID)
 	}
-	actor := workerrecords.Actor{SessionID: sessionID, Role: role, PrincipalID: sessionID}
 	var outcomes workerrecords.MessageOutcomes
-	for _, item := range pending {
+	if err := d.placedOutcomes(ctx, actor, reads.Placed, &outcomes); err != nil {
+		return err
+	}
+	for _, item := range reads.Pending {
 		ref := workerrecords.MessageRef{WorkerID: item.WorkerID, Seq: item.Seq}
 		switch item.Outcome {
 		case assembly.MessagePresented:
@@ -186,6 +202,35 @@ func (d *Delivery) CommitMessages(ctx context.Context, sessionID, responseID str
 	}
 	_, err = d.Records.Messages.RecordOutcomes(ctx, actor, outcomes, responseID)
 	return err
+}
+
+// placedOutcomes settles the stored instructions a request carried. One whose
+// words the request altered, as screening does, was not shown whole.
+func (d *Delivery) placedOutcomes(ctx context.Context, actor workerrecords.Actor, placed []assembly.DeliveredInstruction, outcomes *workerrecords.MessageOutcomes) error {
+	if len(placed) == 0 {
+		return nil
+	}
+	_, instructions, err := d.Records.Messages.InstructionsToPlace(ctx, actor)
+	if err != nil {
+		return err
+	}
+	content := make(map[string]string, len(placed))
+	for _, item := range placed {
+		content[item.MessageID] = item.Content
+	}
+	for _, instruction := range instructions {
+		shown, delivered := content[instruction.ID]
+		if !delivered || instruction.Shown {
+			continue
+		}
+		ref := workerrecords.MessageRef{WorkerID: instruction.WorkerID, Seq: instruction.Seq}
+		if strings.Contains(shown, strings.TrimSpace(instruction.Body)) {
+			outcomes.Presented = append(outcomes.Presented, ref)
+		} else {
+			outcomes.Screened = append(outcomes.Screened, ref)
+		}
+	}
+	return nil
 }
 
 // Unread keeps the messages that a coordinator session receives and has yet to
@@ -249,9 +294,7 @@ func (d *Delivery) RoundFrame(ctx context.Context, sess *api.Session) (assembly.
 		}
 	}
 	for _, m := range frame.Instructions {
-		out.Frame.Instructions = append(out.Frame.Instructions, inject.WorkerMessageLine{
-			Seq: m.Seq, ReplyToSeq: m.ReplyTarget(), Body: m.Body, ArtifactRef: m.ArtifactRef,
-		})
+		out.Frame.Instructions = append(out.Frame.Instructions, instructionLine(m))
 		out.Pending = append(out.Pending, assembly.PendingMessageRead{
 			WorkerID:  frame.WorkerID,
 			Seq:       m.Seq,
