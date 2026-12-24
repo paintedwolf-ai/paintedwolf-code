@@ -7,6 +7,8 @@ from pathlib import PurePosixPath
 import re
 import shlex
 
+from ci_policy.hosted_plan import PROFILES, matrix
+from ci_policy.tier_reach.workflow_values import Values
 from verification_plan import CATALOG, GO_MODULE, catalog, execution_environment, expand, module_path
 
 ROOT = CATALOG.parent.parent
@@ -241,16 +243,39 @@ def interpret(assigned, words, bundled):
     return frozenset(tags), "--full" not in options, environment, packages or (["./..."] if dynamic or not rest else []), run
 
 
+def lane_environments(workflows):
+    """The distinct environments each catalog lane runs under, over the matrix rows of every profile: the job's
+    variables, then those of the one step that takes the lane's name."""
+    document = workflows["verification.yml"]
+    job = document["jobs"]["verify"]
+    takers = [step for step in job["steps"] if "LANE" in step.get("env", {})]
+    if len(takers) != 1:
+        raise ValueError(f"{len(takers)} steps of the verification job take a lane; expected one")
+    environments = {}
+    for profile in sorted(PROFILES):
+        for row in matrix(profile)["include"]:
+            goos, _ = platform(row["runner"])
+            values = Values(row, {"profile": profile}, {"darwin": "macOS", "linux": "Linux"}[goos], job["steps"])
+            assigned = {}
+            for source in (document, job, takers[0]):
+                assigned.update(values.environment(source))
+            environment = execution_environment(assigned)
+            known = environments.setdefault(row["lane"], [])
+            if environment not in known:
+                known.append(environment)
+    return environments
+
+
 def lane_runs(workflows, module, taskfile):
-    """The catalog's CI lanes, run by the verification workflow's matrix job with its environment."""
-    job = workflows["verification.yml"]["jobs"]["verify"]
-    environment = declared({**workflows["verification.yml"].get("env", {}), **job.get("env", {})})
+    """The catalog's CI lanes, run by the verification workflow's matrix job."""
     runs = []
-    for name, lane in catalog()["ci"].items():
+    for name, environments in lane_environments(workflows).items():
+        lane = catalog()["ci"][name]
         goos, goarch = platform(lane.get("runner", "ubuntu-24.04"))
         for target in lane["targets"]:
             cli = lane.get("arguments", []) if len(lane["targets"]) == 1 else []
-            runs += go_runs([target], cli, f"lane {name}", goos, goarch, environment, module, taskfile)
+            for environment in environments:
+                runs += go_runs([target], cli, f"lane {name}", goos, goarch, environment, module, taskfile)
     return runs
 
 
