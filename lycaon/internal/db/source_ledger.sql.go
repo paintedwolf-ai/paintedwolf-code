@@ -74,6 +74,22 @@ func (q *Queries) CompleteSourceAgentPresentationsThrough(ctx context.Context, a
 	return err
 }
 
+const coverInterruptedSourceCommandWindows = `-- name: CoverInterruptedSourceCommandWindows :exec
+INSERT INTO source_command_window_coverage (window_id, root_id, path, coverage, reason)
+SELECT w.id, r.id, '', 'not_observed', 'canceled'
+FROM source_command_windows w
+JOIN project_roots r ON r.project_id = w.project_id AND r.kind != 'outside'
+WHERE w.state = 'interrupted' AND w.ended_ts = ?1
+ON CONFLICT(window_id, root_id, path) DO NOTHING
+`
+
+// The comparison of an interrupted window never ended, so none of the project's
+// folders was compared.
+func (q *Queries) CoverInterruptedSourceCommandWindows(ctx context.Context, endedTs string) error {
+	_, err := q.db.ExecContext(ctx, coverInterruptedSourceCommandWindows, endedTs)
+	return err
+}
+
 const deleteNamedSourceCheckpoint = `-- name: DeleteNamedSourceCheckpoint :execrows
 DELETE FROM source_checkpoints WHERE id = ? AND project_id = ? AND kind = 'named'
 `
@@ -192,7 +208,7 @@ WHERE state != 'running'
     SELECT 1 FROM messages m,
       json_each(m.tool_result_json, '$.card_facts') fact,
       json_each(fact.value, '$.source_windows') ref
-    WHERE source_command_windows.state = 'ended' AND m.session_id = source_command_windows.session_id
+    WHERE m.session_id = source_command_windows.session_id
       AND m.tool_result_call_id != '' AND m.tool_result_call_id = source_command_windows.tool_call_id
       AND json_extract(fact.value, '$.kind') = 'source_observation'
       AND ref.value = source_command_windows.id
@@ -4670,6 +4686,72 @@ func (q *Queries) ListSourceWalkTurns(ctx context.Context, arg ListSourceWalkTur
 	return items, nil
 }
 
+const listUnheardSourceCommandWindows = `-- name: ListUnheardSourceCommandWindows :many
+SELECT w.id, w.project_id, w.session_id, w.tool_call_id, w.command_line
+FROM source_command_windows w
+WHERE w.state != 'running' AND w.tool_call_id != ''
+  AND EXISTS (
+    SELECT 1 FROM messages m,
+      json_each(m.tool_result_json, '$.card_facts') fact,
+      json_each(fact.value, '$.source_windows') ref
+    WHERE m.session_id = w.session_id AND m.tool_result_call_id != '' AND m.tool_result_call_id = w.tool_call_id
+      AND json_extract(fact.value, '$.kind') = 'source_observation'
+      AND ref.value = w.id
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM messages
+    WHERE session_id = w.session_id AND
+      -- codegen:UserIntentMessage:start
+      role IN ('user') AND visibility NOT IN ('internal') AND kind NOT IN ('workflow_boundary', 'user_continuation') AND compaction_checkpoint = 0
+      -- codegen:UserIntentMessage:end
+      AND julianday(ts) > julianday(w.ended_ts)
+      AND EXISTS (
+        SELECT 1 FROM messages answer
+        WHERE answer.session_id = w.session_id AND answer.role = 'assistant' AND answer.ord > messages.ord
+      )
+  )
+ORDER BY w.project_id, w.ordinal
+`
+
+type ListUnheardSourceCommandWindowsRow struct {
+	ID          string `json:"id"`
+	ProjectID   string `json:"project_id"`
+	SessionID   string `json:"session_id"`
+	ToolCallID  string `json:"tool_call_id"`
+	CommandLine string `json:"command_line"`
+}
+
+// Finished windows whose command's result was published before they ended, in
+// chats where no later turn was answered: a turn opens with what was queued.
+func (q *Queries) ListUnheardSourceCommandWindows(ctx context.Context) ([]ListUnheardSourceCommandWindowsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listUnheardSourceCommandWindows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUnheardSourceCommandWindowsRow
+	for rows.Next() {
+		var i ListUnheardSourceCommandWindowsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.SessionID,
+			&i.ToolCallID,
+			&i.CommandLine,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markSourceInventoryError = `-- name: MarkSourceInventoryError :execrows
 UPDATE source_inventory_state SET phase = 'error', completed_ts = ?, last_error = ?
 WHERE project_id = ? AND branch_id = ? AND requested_generation = ?
@@ -5006,6 +5088,24 @@ func (q *Queries) RequeueSourceAgentPresentations(ctx context.Context, arg Reque
 		arg.ThroughOrdinal,
 	)
 	return err
+}
+
+const sessionHasHostSignal = `-- name: SessionHasHostSignal :one
+SELECT EXISTS (
+    SELECT 1 FROM messages WHERE session_id = ?1 AND host_signal_id = ?2
+) AS found
+`
+
+type SessionHasHostSignalParams struct {
+	SessionID    string `json:"session_id"`
+	HostSignalID string `json:"host_signal_id"`
+}
+
+func (q *Queries) SessionHasHostSignal(ctx context.Context, arg SessionHasHostSignalParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, sessionHasHostSignal, arg.SessionID, arg.HostSignalID)
+	var found int64
+	err := row.Scan(&found)
+	return found, err
 }
 
 const sourceBlobPathIsStored = `-- name: SourceBlobPathIsStored :one

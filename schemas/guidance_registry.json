@@ -493,7 +493,7 @@
     "COMMAND_OBSERVATION_INCOMPLETE": {
       "category": "informational",
       "emit": "guard:command_window",
-      "summary": "After `{{ paintedwolf.command }}` returned, the host finished comparing the files it changed.{% if paintedwolf.unrestorable_files %} The earlier content of these changed files was not kept: {{ paintedwolf.unrestorable_files }}{% if paintedwolf.unrestorable_files_omitted %} and {{ paintedwolf.unrestorable_files_omitted }} more{% endif %}.{% endif %}{% if paintedwolf.earlier_content_unread %} Whether the earlier content of every changed file was kept could not be read.{% endif %}{% if paintedwolf.uncompared_folders %} These folders were not compared completely: {{ paintedwolf.uncompared_folders }}.{% endif %}"
+      "summary": "After `{{ paintedwolf.command }}` returned, the comparison of the files it changed ended.{% if paintedwolf.unrestorable_files %} The earlier content of these changed files was not kept: {{ paintedwolf.unrestorable_files }}{% if paintedwolf.unrestorable_files_omitted %} and {{ paintedwolf.unrestorable_files_omitted }} more{% endif %}.{% endif %}{% if paintedwolf.earlier_content_unread %} Whether the earlier content of every changed file was kept could not be read.{% endif %}{% if paintedwolf.uncompared_folders %} These folders were not compared completely: {{ paintedwolf.uncompared_folders }}.{% endif %}"
     },
     "COMMAND_OPERAND_INVALID": {
       "category": "recoverable",
