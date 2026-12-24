@@ -82,7 +82,13 @@ A change that stands is reported as made even when recording it in the source hi
 
 A change that has begun has no time limit. Every other Git command keeps one, and so does a signed commit, which waits for a person or a key device and has changed nothing when it is cut. Hooks, editors, prompts, repository filters and merge drivers are off and large files were fetched before, so a change waits only for the disk. While it runs, the app's other Git actions and other changes to the same repository wait.
 
-Closing the app waits as well. The windows stay, with **Keep working** offered after a few seconds, until the change is finished, and the shell does not end an engine that reports a running change. Only an end by force (the person's force quit, a second stop signal to the engine, the system or a crash) can leave files half changed.
+Closing the app waits as well. The windows stay until the change is finished; after a few seconds a dialog names each running command and its project and offers **Keep working**. The engine tells the shell before the first change begins and after the last one ends, so the shell never has to ask:
+
+- An engine that answers nothing after it reported a change is still not ended. The dialog then says "a Git change" without a name, and the person decides.
+- An engine that answers nothing and reported no change has none, and is ended after its shutdown time.
+- An engine whose shell is gone finishes the change and then ends. It needs no answer.
+
+Only an end by force (the person's force quit, the system or a crash) can leave files half changed.
 
 Fast in-process reads of HEAD, branch and divergence respect Git's split: `HEAD` and per-worktree refs live in the worktree's Git directory, branches, tags, packed refs and config in the common one. When a `config.worktree` exists the fast path steps aside and Git answers.
 
