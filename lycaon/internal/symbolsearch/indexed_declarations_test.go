@@ -102,15 +102,11 @@ func TestSymbolSearchUsesIndexedDeclarationsAndPreservesCapsAndRanking(t *testin
 		t.Fatalf("symbols=%d limited=%v incomplete=%v, want %d limited=true incomplete=false",
 			len(got.Symbols), got.Limited, got.Incomplete, MaxLimit)
 	}
-	// Verify OutlineFileCap (48) bounded signature file reads.
-	sigFiles := map[string]bool{}
+	// Every match was read, so each one carries its source line.
 	for _, m := range got.Symbols {
-		if m.Signature != "" {
-			sigFiles[m.Path] = true
+		if m.Signature == "" {
+			t.Fatalf("%s in %s has no source line", m.Name, m.Path)
 		}
-	}
-	if len(sigFiles) > OutlineFileCap {
-		t.Fatalf("signature reads touched %d files, exceeds OutlineFileCap=%d", len(sigFiles), OutlineFileCap)
 	}
 }
 

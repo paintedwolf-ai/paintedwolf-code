@@ -46,6 +46,10 @@ func TestBrokenFileKeepsWhatWasRecognized(t *testing.T) {
 			"a.go", "package p\n\nfunc before() {}\n\nfunc open() {\n\trun(value, \n}\n\nfunc after() {}\n",
 			[]string{"before", "after"}, nil,
 		},
+		"Rust signature without a body": {
+			"a.rs", "trait Whole {\n    fn broken(a: u8, ;\n    fn after();\n}\n",
+			[]string{"after"}, []string{"broken"},
+		},
 		"Rust body": {
 			"a.rs", "fn before() {}\n\nfn broken() { let = ; }\n\nfn after() {}\n",
 			[]string{"before", "broken", "after"}, nil,

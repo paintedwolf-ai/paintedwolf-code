@@ -136,11 +136,10 @@ func definitionSpans(raw []gotreesitter.Tag) []DefinitionSpan {
 	return out
 }
 
-func tagTreeWithQuery(ctx context.Context, name string, q *gotreesitter.Query, tree *gotreesitter.Tree) []gotreesitter.Tag {
+func tagTreeWithQuery(w *treeWalk, q *gotreesitter.Query, tree *gotreesitter.Tree) []gotreesitter.Tag {
 	if q == nil || tree == nil || tree.RootNode() == nil {
 		return nil
 	}
-	w := newTreeWalk(ctx, name, tree)
 	recovered := tree.RootNode().HasErrorOrMissing()
 	var tags []gotreesitter.Tag
 	cursor := q.Exec(tree.RootNode(), w.lang, w.src)

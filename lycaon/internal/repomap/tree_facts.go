@@ -116,7 +116,7 @@ func (s *taggerSlot) failure(name string, size int) *tsparse.Failure {
 
 func (s *taggerSlot) extract(ctx context.Context, name string, tree *gotreesitter.Tree, scope FactScope) (TreeFacts, *tsparse.Failure) {
 	src := tree.Source()
-	facts := TreeFacts{HasTagger: true, Tags: tagTreeWithQuery(ctx, name, s.query, tree)}
+	facts := TreeFacts{HasTagger: true, Tags: tagTreeWithQuery(newTreeWalk(ctx, name, tree), s.query, tree)}
 	facts.Definitions = definitionSpans(facts.Tags)
 	if scope == NavigationFacts {
 		return facts.navigation(ctx, name, tree)

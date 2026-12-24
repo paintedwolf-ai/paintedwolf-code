@@ -40,7 +40,11 @@ func EmbeddedRegions(ctx context.Context, host string, tree *gotreesitter.Tree) 
 	if host != "html" && host != "vue" || tree == nil || tree.RootNode() == nil {
 		return nil
 	}
-	w := regionWalk{walk: newTreeWalk(ctx, host, tree), vue: host == "vue"}
+	return embeddedRegions(newTreeWalk(ctx, host, tree), tree)
+}
+
+func embeddedRegions(t *treeWalk, tree *gotreesitter.Tree) []EmbeddedRegion {
+	w := regionWalk{walk: t, vue: t.name == "vue"}
 	w.visit(tree.RootNode(), false)
 	setup, handler := false, "javascript"
 	for _, r := range w.out {

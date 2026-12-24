@@ -374,7 +374,7 @@ func symbolSignature(content string, line int) string {
 
 // tryIndexedDeclarations serves verified declarations from the persistent
 // inventory while preserving symbolsearch's exact UI ranking, MaxLimit, wall
-// allocations, cancellation propagation, and OutlineFileCap signature-read budget.
+// allocations, cancellation propagation, and one source line for every match.
 func (r *symbolSearchRun) tryIndexedDeclarations(
 	ctx context.Context,
 	query string,
@@ -531,8 +531,7 @@ func (r *symbolSearchRun) hydrateIndexedMatches(
 		rootPaths[root.ID] = root.Path
 	}
 	deadline := time.Now().Add(outlineWall)
-	contentCache := make(map[projectsource.DeclarationFileKey]string, min(len(matches), OutlineFileCap))
-	filesRead := 0
+	contentCache := make(map[projectsource.DeclarationFileKey]string, len(matches))
 
 	for i := range matches {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -549,10 +548,6 @@ func (r *symbolSearchRun) hydrateIndexedMatches(
 		}
 		content, ok := contentCache[key]
 		if !ok {
-			if filesRead >= OutlineFileCap {
-				verified = i + 1
-				continue
-			}
 			read, readErr := projectsource.ReadProjectSource(r.p, projectsource.SourceReadRequest{
 				RootID: key.RootID,
 				Path:   key.Path,
@@ -560,7 +555,6 @@ func (r *symbolSearchRun) hydrateIndexedMatches(
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return verified, true, false, ctxErr
 			}
-			filesRead++
 			if readErr != nil {
 				return 0, false, false, nil //nolint:nilerr // fall back to live outline when file read fails
 			}

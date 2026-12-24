@@ -6,18 +6,25 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/repomap"
+	"github.com/lycaon/lycaon/internal/repomap/gtsqueries"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
+	"github.com/lycaon/lycaon/internal/tsparse"
 )
 
-// DeclarationParserVersion identifies the current fileoutline + projectsource
-// declaration projection schema. Bumping this invalidates and rebuilds persisted
-// declaration rows cleanly.
-const DeclarationParserVersion = "fileoutline-v2"
+// declarationRules counts the changes to the code that turns query matches into
+// declarations: which matches count, and the name, kind and line of each.
+const declarationRules = 3
+
+// declarationVersion names everything that decides a stored declaration, so a
+// build that would answer differently does not read the rows of another one.
+var declarationVersion = sync.OnceValue(func() string {
+	return fmt.Sprintf("%d/%s/%s", declarationRules, tsparse.ParserRevision, gtsqueries.Digest())
+})
 
 type fileOutlineDeclarationExtractor struct {
 	version string
@@ -26,14 +33,11 @@ type fileOutlineDeclarationExtractor struct {
 // DefaultDeclarationExtractor returns the production DeclarationExtractor backed
 // by fileoutline.AnalyzeText and projectsource's symbol kind projection.
 func DefaultDeclarationExtractor() declindex.DeclarationExtractor {
-	return NewDeclarationExtractor(DeclarationParserVersion)
+	return NewDeclarationExtractor(declarationVersion())
 }
 
 // NewDeclarationExtractor returns a DeclarationExtractor stamped with version.
 func NewDeclarationExtractor(version string) declindex.DeclarationExtractor {
-	if strings.TrimSpace(version) == "" {
-		version = DeclarationParserVersion
-	}
 	return fileOutlineDeclarationExtractor{version: version}
 }
 

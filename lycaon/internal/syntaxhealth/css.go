@@ -394,9 +394,8 @@ func cssStructuralFaults(root *gotreesitter.Node, language *gotreesitter.Languag
 func cssDeclarationValueFault(node *gotreesitter.Node, language *gotreesitter.Language, src []byte) (fault, bool) {
 	var propName string
 	valueCount := 0
-	for i := 0; i < node.NamedChildCount(); i++ {
-		child := node.NamedChild(i)
-		if child == nil {
+	for _, child := range node.Children() {
+		if child == nil || !child.IsNamed() {
 			continue
 		}
 		typ := child.Type(language)
