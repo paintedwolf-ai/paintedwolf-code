@@ -24,11 +24,15 @@ type promotionProbe struct {
 	facts map[string][][]any
 }
 
-func (b *promotionProbe) Load(context.Context, []string) (relation.Snapshot, error) {
+func (b *promotionProbe) Load(_ context.Context, names []string) (relation.Snapshot, error) {
 	if b.facts == nil {
 		return relation.Snapshot{}, errors.New("unexpected source read")
 	}
-	return relation.Snapshot{ID: "pinned", Tables: b.facts}, nil
+	served := relation.Snapshot{ID: "pinned", Tables: map[string][][]any{}}
+	for _, name := range names {
+		served.Tables[name] = b.facts[name]
+	}
+	return served, nil
 }
 
 func (b *promotionProbe) Reserve(_ context.Context, _ string, n int64) (func(), error) {
