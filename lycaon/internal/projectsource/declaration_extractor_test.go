@@ -22,13 +22,13 @@ func writeDeclFixture(t *testing.T, root, rel, content string) {
 	testutil.FailErr(t, "write "+rel, os.WriteFile(abs, []byte(content), 0o644))
 }
 
-// TestA07MultiLanguageCompleteDeclarationInventory exercises A07 end to end:
+// TestMultiLanguageCompleteDeclarationInventory reads every language end to end:
 // Go, TypeScript, Python, Rust, C declarations; >250 matches across >60 files
 // (exceeding OutlineFileCap=48, MaxLimit=200, and DefinitionSearchHitCap=200);
 // duplicate names, 1-letter names, synthetic headings excluded, atomic edit/rename/delete,
 // session-scoped draft overlays, partial parse errors, a changed grammar,
 // and warm exact/prefix lookup opening zero unchanged files.
-func TestA07MultiLanguageCompleteDeclarationInventory(t *testing.T) {
+func TestMultiLanguageCompleteDeclarationInventory(t *testing.T) {
 	cat := sourcecatalog.New()
 	// Use a temporary directory via OpenIndex/WarmDeclarations? No, TreeStores
 	// uses configdir unless we set HOME / XDG_CONFIG_HOME to t.TempDir()!

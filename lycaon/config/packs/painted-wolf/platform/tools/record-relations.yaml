@@ -21,11 +21,8 @@
 #               and JSON name: mapped to a column of this relation (the
 #               fields below it are still accounted), or dropped with the reason
 #               derived | echo | paging | prose | receipt | related | unhomed
-# result_untyped_until
-#               the card that types a reader whose result is built from maps:
-#               SD10 | SD11; such an entry has no fields yet
 # reader        none: no current tool reads the relation
-# Every entry states exactly one of fields, result_untyped_until or reader.
+# Every entry states either fields or reader.
 
 relations:
   git_commits:

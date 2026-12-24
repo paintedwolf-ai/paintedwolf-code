@@ -115,7 +115,7 @@ func (b *copyFixtureBroker) Guard(_ context.Context, rootIDs []string, fn func()
 	return fn()
 }
 
-func sd07TestReaders() *recordrelations.Readers {
+func copyTestReaders() *recordrelations.Readers {
 	msgKind := "chat"
 	webSnip := "web observation payload"
 	localSnip := "local file snippet"
@@ -168,8 +168,8 @@ func runSQL(t *testing.T, broker Broker, cs *CopyState, opID, operand string, st
 	return res, out.String(), err
 }
 
-func TestSD07UntrustedMarkingThroughShell(t *testing.T) {
-	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", sd07TestReaders())
+func TestUntrustedMarkingThroughShell(t *testing.T) {
+	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", copyTestReaders())
 
 	// Web-sourced observation body marks invocation output untrusted.
 	res, out, err := runSQL(t, broker, nil, "op-u1", "records.db", "SELECT text FROM observation_lines WHERE handle_id='web#1'")
@@ -190,8 +190,8 @@ func TestSD07UntrustedMarkingThroughShell(t *testing.T) {
 	}
 }
 
-func TestSD07SavedCopyOneStatementAndIndirectRoutes(t *testing.T) {
-	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", sd07TestReaders())
+func TestSavedCopyOneStatementAndIndirectRoutes(t *testing.T) {
+	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", copyTestReaders())
 	if _, _, err := runSQL(t, broker, nil, "seed", "root.db", "CREATE TABLE notes(val TEXT)"); err != nil {
 		t.Fatalf("seed notes: %v", err)
 	}
@@ -263,8 +263,8 @@ func TestSD07SavedCopyOneStatementAndIndirectRoutes(t *testing.T) {
 	}
 }
 
-func TestSD07AcrossConnectionsAndPreparedStatements(t *testing.T) {
-	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", sd07TestReaders())
+func TestAcrossConnectionsAndPreparedStatements(t *testing.T) {
+	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", copyTestReaders())
 	if _, _, err := runSQL(t, broker, nil, "seed", "root.db", "CREATE TABLE notes(val TEXT)"); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -362,8 +362,8 @@ func TestSD07AcrossConnectionsAndPreparedStatements(t *testing.T) {
 	}
 }
 
-func TestSD07DiscardUncommittedWorkAndPreserveCommittedRequests(t *testing.T) {
-	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", sd07TestReaders())
+func TestDiscardUncommittedWorkAndPreserveCommittedRequests(t *testing.T) {
+	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", copyTestReaders())
 	if _, _, err := runSQL(t, broker, nil, "seed", "root.db", "CREATE TABLE notes(val TEXT)"); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -446,12 +446,12 @@ func TestSD07DiscardUncommittedWorkAndPreserveCommittedRequests(t *testing.T) {
 	}
 }
 
-// TestF25TransactionAndSavepointRequestOwnership proves F25: host request
+// TestTransactionAndSavepointRequestOwnership proves that host request
 // ownership and settlement belong to each connection's transaction and
 // savepoints, while protected-read and refusal latches span the invocation.
-func TestF25TransactionAndSavepointRequestOwnership(t *testing.T) {
-	brokerA := newCopyFixtureBroker(t, "root-A", "rec-actor-1", sd07TestReaders())
-	brokerB := newCopyFixtureBroker(t, "root-B", "rec-actor-1", sd07TestReaders())
+func TestTransactionAndSavepointRequestOwnership(t *testing.T) {
+	brokerA := newCopyFixtureBroker(t, "root-A", "rec-actor-1", copyTestReaders())
+	brokerB := newCopyFixtureBroker(t, "root-B", "rec-actor-1", copyTestReaders())
 	if _, _, err := runSQL(t, brokerA, nil, "seed-a", "root.db", "CREATE TABLE notes(val TEXT)"); err != nil {
 		t.Fatalf("seed A: %v", err)
 	}
@@ -482,7 +482,7 @@ func TestF25TransactionAndSavepointRequestOwnership(t *testing.T) {
 
 	cs := NewCopyState()
 	connA, err := OpenSession(t.Context(), Invocation{
-		Args: []string{"root.db"}, Broker: brokerA, Budget: copyBudget{}, OperationID: "f25-A",
+		Args: []string{"root.db"}, Broker: brokerA, Budget: copyBudget{}, OperationID: "copy-A",
 		CopyState: cs, AdmitWrite: func(context.Context, Write) error { return nil }, ValidateRequests: validate, ApplyRequests: apply,
 	}, false)
 	if err != nil {
@@ -491,7 +491,7 @@ func TestF25TransactionAndSavepointRequestOwnership(t *testing.T) {
 	defer func() { _ = connA.Close() }()
 
 	connB, err := OpenSession(t.Context(), Invocation{
-		Args: []string{"root.db"}, Broker: brokerB, Budget: copyBudget{}, OperationID: "f25-B",
+		Args: []string{"root.db"}, Broker: brokerB, Budget: copyBudget{}, OperationID: "copy-B",
 		CopyState: cs, AdmitWrite: func(context.Context, Write) error { return nil }, ValidateRequests: validate, ApplyRequests: apply,
 	}, false)
 	if err != nil {
@@ -575,7 +575,7 @@ func TestF25TransactionAndSavepointRequestOwnership(t *testing.T) {
 	}
 }
 
-func TestSD07FindingsAreCopiesAndContentFreeWritesAllowed(t *testing.T) {
+func TestFindingsAreCopiesAndContentFreeWritesAllowed(t *testing.T) {
 	minted := func(table, col, id string) bool {
 		return id == "minted-task-1" || id == "minted-plan-1"
 	}
@@ -595,7 +595,7 @@ func TestSD07FindingsAreCopiesAndContentFreeWritesAllowed(t *testing.T) {
 		})
 	}
 
-	// F26: enumerate EVERY writable column from the authoritative
+	// Enumerate every writable column from the authoritative
 	// writableColumnRegistry (no parallel list), verifying valid
 	// closed-domain values and genuinely minted IDs are accepted while
 	// protected, invalid, unminted, and unknown columns are refused.
@@ -678,8 +678,8 @@ func TestSD07FindingsAreCopiesAndContentFreeWritesAllowed(t *testing.T) {
 	}
 }
 
-func TestSD07PersistableCopyLineageReadableByAnotherWorker(t *testing.T) {
-	readers := sd07TestReaders()
+func TestPersistableCopyLineageReadableByAnotherWorker(t *testing.T) {
+	readers := copyTestReaders()
 	brokerActor1 := newCopyFixtureBroker(t, "root-A", "rec-actor-1", readers)
 
 	// Actor 1 copies persistable scan_findings into a root table.
@@ -948,7 +948,7 @@ func TestD236HostRequestIdentityAndFreezing(t *testing.T) {
 	}
 
 	// 4. Post-staging caller mutation of Columns and Payload must not alter the settled request.
-	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", sd07TestReaders())
+	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", copyTestReaders())
 	var settled []HostRequest
 	cs := NewCopyState()
 	cs.RecordRead("messages")
@@ -991,7 +991,7 @@ func TestD236HostRequestIdentityAndFreezing(t *testing.T) {
 // commit or on rollback, preservation of prior commits, and no duplicate
 // application on OperationID retry.
 func TestD236DurableSettlementBoundary(t *testing.T) {
-	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", sd07TestReaders())
+	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", copyTestReaders())
 	if _, _, err := runSQL(t, broker, nil, "seed-d236", "root.db", "CREATE TABLE notes(val TEXT)"); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -1112,7 +1112,7 @@ func TestD236DurableSettlementBoundary(t *testing.T) {
 //     idempotent owner applies zero duplicates and clears the outbox.
 //  3. Host-only commit retry with the same OperationID never duplicates effects.
 func TestD248DurableOutboxRecoveryAndIdempotency(t *testing.T) {
-	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", sd07TestReaders())
+	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", copyTestReaders())
 	if _, _, err := runSQL(t, broker, nil, "seed-d248", "root.db", "CREATE TABLE notes(val TEXT)"); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -1271,7 +1271,7 @@ func TestD257OutboxScalarRoundTripFidelity(t *testing.T) {
 
 	// 2. Commit all admitted scalar kinds into main.howl_outbox, fail initial
 	// delivery, reopen, and assert exact lossless round-trip on delivery.
-	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", sd07TestReaders())
+	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", copyTestReaders())
 	if _, _, err := runSQL(t, broker, nil, "seed-d257", "root.db", "CREATE TABLE notes(val TEXT)"); err != nil {
 		t.Fatalf("seed: %v", err)
 	}

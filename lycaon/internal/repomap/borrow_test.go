@@ -7,25 +7,24 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
-func blockedScope(t *testing.T) (context.Context, chan struct{}, *atomic.Int32) {
+// blockedScope counts the parses of a new scope and holds every Go parse until
+// the returned channel is closed.
+func blockedScope(t *testing.T) (context.Context, chan struct{}, *tsparsetest.Counter) {
 	release := make(chan struct{})
-	var calls atomic.Int32
-	ctx := tsparse.WithParseObserver(t.Context(), func(*gotreesitter.Language, []byte) {
-		calls.Add(1)
-		<-release
-	})
-	return WithAnalysisScope(ctx, "generation"), release, &calls
+	tsparsetest.AtStart(t, grammars.DetectLanguageByName("go").Language(), func() { <-release })
+	parses := new(tsparsetest.Counter)
+	return WithAnalysisScope(parses.Count(t.Context()), "generation"), release, parses
 }
 
 func requireDrained(t *testing.T, ctx context.Context) {
@@ -59,11 +58,11 @@ func incompleteFailure(err error) bool {
 func TestScopedReadersShareOneParse(t *testing.T) {
 	for _, spansFirst := range []bool{true, false} {
 		synctest.Test(t, func(t *testing.T) {
-			ctx, release, calls := blockedScope(t)
 			e := *grammars.DetectLanguageByName("go")
 			src := []byte("package p\nfunc Run() { next() }\n")
 			cold, err := borrowedTags(t.Context(), "sample.go", src)
 			testutil.FailErr(t, "unshared tags", err)
+			ctx, release, parses := blockedScope(t)
 			if len(cold.Definitions) != 1 {
 				t.Fatalf("incomplete control: %+v", cold)
 			}
@@ -98,8 +97,8 @@ func TestScopedReadersShareOneParse(t *testing.T) {
 			testutil.FailErr(t, "visit declaration tree", visitErr)
 			testutil.FailErr(t, "borrow tags", tagErr)
 			testutil.FailErr(t, "project spans", spansErr)
-			if calls.Load() != 1 || !reflect.DeepEqual(cold, out) || !reflect.DeepEqual(cold.Definitions, defs) || borrowed.Definitions[0].Name != "private" {
-				t.Fatalf("lost projection or repeated parse (%d): %+v, %+v", calls.Load(), defs, out)
+			if parses.Load() != 1 || !reflect.DeepEqual(cold, out) || !reflect.DeepEqual(cold.Definitions, defs) || borrowed.Definitions[0].Name != "private" {
+				t.Fatalf("lost projection or repeated parse (%d): %+v, %+v", parses.Load(), defs, out)
 			}
 			requireDrained(t, ctx)
 		})
@@ -108,10 +107,12 @@ func TestScopedReadersShareOneParse(t *testing.T) {
 
 func TestCanceledBorrowerLeavesPeerAndAuthorityIsolated(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ctx, release, calls := blockedScope(t)
+		ctx, release, parses := blockedScope(t)
 		peer := WithAnalysisScope(ctx, "generation")
 		src := []byte("package p\nfunc Run() {}\n")
-		owner, cancel := context.WithCancel(tsparse.WithParseObserver(ctx, func(*gotreesitter.Language, []byte) { panic("used waiter-specific observer") }))
+		var waiterParses tsparsetest.Counter
+		waiter := waiterParses.Count(ctx)
+		owner, cancel := context.WithCancel(waiter)
 		var left, kept, isolated FileTagOutcome
 		var leftErr, keptErr, isolatedErr error
 		go func() { left, leftErr = borrowedTags(owner, "owner.go", src) }()
@@ -130,8 +131,8 @@ func TestCanceledBorrowerLeavesPeerAndAuthorityIsolated(t *testing.T) {
 		synctest.Wait()
 		testutil.FailErr(t, "attached peer", keptErr)
 		testutil.FailErr(t, "isolated peer", isolatedErr)
-		if calls.Load() != 2 || len(kept.Tags) != 1 || len(isolated.Tags) != 1 || kept.Tags[0].File != "kept.go" || isolated.Tags[0].File != "peer.go" {
-			t.Fatalf("scope collision or repeated work (%d): %+v %+v", calls.Load(), kept, isolated)
+		if parses.Load() != 2 || waiterParses.Load() != 0 || len(kept.Tags) != 1 || len(isolated.Tags) != 1 || kept.Tags[0].File != "kept.go" || isolated.Tags[0].File != "peer.go" {
+			t.Fatalf("scope collision or repeated work (%d, waiter %d): %+v %+v", parses.Load(), waiterParses.Load(), kept, isolated)
 		}
 		requireDrained(t, ctx)
 		requireDrained(t, peer)
@@ -140,7 +141,7 @@ func TestCanceledBorrowerLeavesPeerAndAuthorityIsolated(t *testing.T) {
 
 func TestScopeRejectsOvercommitAndSupportsReentry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ctx, release, calls := blockedScope(t)
+		ctx, release, parses := blockedScope(t)
 		for i := range tsparse.MaxAnalysisFiles {
 			src := []byte("package p\nfunc " + string(rune('a'+i)) + "(){}\n")
 			go func() {
@@ -163,8 +164,8 @@ func TestScopeRejectsOvercommitAndSupportsReentry(t *testing.T) {
 			return err
 		})
 		testutil.FailErr(t, "reentrant visit", err)
-		if calls.Load() != tsparse.MaxAnalysisFiles+2 {
-			t.Fatalf("unexpected parse count %d", calls.Load())
+		if parses.Load() != tsparse.MaxAnalysisFiles+2 {
+			t.Fatalf("unexpected parse count %d", parses.Load())
 		}
 		requireDrained(t, ctx)
 	})
@@ -172,14 +173,15 @@ func TestScopeRejectsOvercommitAndSupportsReentry(t *testing.T) {
 
 func TestParseFailureIsOwnedPerReader(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		e := *grammars.DetectLanguageByName("go")
 		release := make(chan struct{})
-		var parses atomic.Int32
-		ctx := WithAnalysisScope(tsparse.WithParseObserver(t.Context(), func(*gotreesitter.Language, []byte) {
-			parses.Add(1)
+		tsparsetest.AtStart(t, e.Language(), func() {
 			<-release
 			panic("injected parser fault")
-		}), "v1")
-		e := *grammars.DetectLanguageByName("go")
+		})
+		var parses tsparsetest.Counter
+		counted := parses.Count(t.Context())
+		ctx := WithAnalysisScope(counted, "v1")
 		var results [2]error
 		for i := range results {
 			go func() {
