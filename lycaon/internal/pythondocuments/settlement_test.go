@@ -240,19 +240,19 @@ func TestPartialMultiFileCommitFifthTargetConflicts(t *testing.T) {
 		t.Fatalf("f5.txt = %q, want %q", string(eff5), "human-edit-5")
 	}
 
-	// Verify PY05 PublicationRecords reflect 4 commits + 1 partial-failure conflict and marshal cleanly.
+	// Nothing of the refused change was made, so its own record is not partial.
 	pubs := evidence.Publications()
 	if len(pubs) != 5 {
 		t.Fatalf("expected 5 PublicationRecords, got %d", len(pubs))
 	}
-	if !pubs[4].PartialFailure || pubs[4].Conflict == nil || pubs[4].CommittedRevision != nil {
+	if pubs[4].PartialFailure || pubs[4].Conflict == nil || pubs[4].CommittedRevision != nil {
 		t.Fatalf("unexpected 5th PublicationRecord: %+v", pubs[4])
 	}
 	raw, err := json.Marshal(pubs[4])
 	testutil.FailErr(t, "marshal PublicationRecord", err)
 	var decoded PublicationRecord
 	testutil.FailErr(t, "unmarshal PublicationRecord", json.Unmarshal(raw, &decoded))
-	if !decoded.PartialFailure || decoded.Conflict == nil || decoded.Target.RelPath != "f5.txt" {
+	if decoded.PartialFailure || decoded.Conflict == nil || decoded.Target.RelPath != "f5.txt" {
 		t.Fatalf("decoded PublicationRecord mismatch: %+v", decoded)
 	}
 }

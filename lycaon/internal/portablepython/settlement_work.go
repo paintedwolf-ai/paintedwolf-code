@@ -123,7 +123,7 @@ func (w settlementWork) makeChange(ctx context.Context, execution string, positi
 	next := *step
 	if len(made.Published) > 0 {
 		next.published = &made.Published[0]
-		next.expect(landing.Target(committed))
+		next.expect(landing.Entries(committed, err == nil))
 	}
 	var held *pythondocuments.UnsavedEditError
 	if errors.As(err, &held) {

@@ -23,7 +23,7 @@ func publishChanges(ctx context.Context, overlay *OverlayAdapter) (*pythonruntim
 			return report, err
 		}
 		landing.Folders(ctx)
-		landing.Target(committed)
+		landing.Entries(committed, true)
 	}
 	return report, nil
 }

@@ -25,7 +25,7 @@ func Publish(ctx context.Context, overlay *pythondocuments.OverlayAdapter) (*pyt
 			return report, err
 		}
 		landing.Folders(ctx)
-		landing.Target(committed)
+		landing.Entries(committed, true)
 	}
 	return report, nil
 }

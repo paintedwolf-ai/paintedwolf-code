@@ -190,9 +190,10 @@ func changeShapes() []change {
 		{
 			files: "open('old.txt', 'w').write('after')\nos.remove('gone.txt')\nos.rename('from.txt', 'to.txt')\nos.mkdir('made')\n" +
 				"open('made/new.bin', 'wb').write(bytes(range(256)))\nopen('named.txt', 'w').write('edited')\nos.rename('named.txt', 'renamed.txt')\n" +
-				"open('renamed.txt:move_write', 'w').write('a name like a step')\nfor name in ('old.txt', 'to.txt', 'made'): os.utime(name, (1600000000, 1600000000))",
-			before: map[string]string{"old.txt": "before", "gone.txt": "gone", "from.txt": "moved", "named.txt": "named"},
-			after:  map[string]string{"old.txt": "after", "to.txt": "moved", "made/new.bin": string(all), "renamed.txt": "edited", "renamed.txt:move_write": "a name like a step"},
+				"open('renamed.txt:move_write', 'w').write('a name like a step')\n" +
+				"os.rename('kept.txt', 'aside.txt')\nopen('kept.txt', 'w').write('fresh')\nfor name in ('old.txt', 'to.txt', 'made'): os.utime(name, (1600000000, 1600000000))",
+			before: map[string]string{"old.txt": "before", "gone.txt": "gone", "from.txt": "moved", "named.txt": "named", "kept.txt": "kept"},
+			after:  map[string]string{"old.txt": "after", "to.txt": "moved", "made/new.bin": string(all), "renamed.txt": "edited", "renamed.txt:move_write": "a name like a step", "aside.txt": "kept", "kept.txt": "fresh"},
 			timed:  []string{"old.txt", "to.txt", "made"},
 		},
 	}
