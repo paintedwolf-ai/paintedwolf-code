@@ -3,6 +3,7 @@ package project
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -570,5 +571,35 @@ func TestPromotionRemovalPathOutsideAgentConfinement(t *testing.T) {
 		GrantedWriteRoots: []string{dataDir},
 	}); ok || denied != nil {
 		t.Fatalf("confinement admitted write grant %s reaching control-plane data dir", dataDir)
+	}
+}
+
+// An empty folder in the draft's place holds nothing to keep, so it never stops
+// a save, whoever put it there.
+func TestPromotionFinishesOverAnEmptyFolderAtTheOldDraftPlace(t *testing.T) {
+	for _, finder := range []bool{false, true} {
+		for _, emptied := range []bool{false, true} {
+			t.Run(fmt.Sprintf("finder=%t/emptied=%t", finder, emptied), func(t *testing.T) {
+				f, reg := newPromotionCrashFixture(t)
+				_, err := NewPromotionEngine(&promotionWrites{Registry: reg, around: at(writeDraftIdentity, true, crash)}, nil).Run(t.Context(), f.projectID)
+				if !errors.Is(err, errPromotionCrash) {
+					t.Fatalf("run error = %v want crash", err)
+				}
+				if emptied {
+					entries, err := os.ReadDir(f.source)
+					testutil.FailErr(t, "list the draft", err)
+					for _, entry := range entries {
+						testutil.FailErr(t, "empty the draft", os.RemoveAll(filepath.Join(f.source, entry.Name())))
+					}
+				} else {
+					testutil.FailErr(t, "take the draft away", os.Rename(f.source, filepath.Join(t.TempDir(), "theirs")))
+					testutil.FailErr(t, "create an empty folder", os.Mkdir(f.source, 0o700))
+				}
+				if finder {
+					testutil.FailErr(t, "open it in Finder", os.WriteFile(filepath.Join(f.source, ".DS_Store"), []byte("view"), 0o600))
+				}
+				f.restart(t)
+			})
+		}
 	}
 }

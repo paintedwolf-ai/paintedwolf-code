@@ -26,6 +26,9 @@ type SQLRegistry struct {
 	rootVarMu            sync.Mutex
 	rootHistory          *projectroot.History
 	retiredVars          map[string]map[string]struct{}
+	// interrupted holds the projects whose last promotion run ended on a store
+	// failure. It is not stored: the store just failed, and a start resumes them.
+	interrupted sync.Map
 }
 
 // SetRootHistory binds the engine's in-memory root history so new attaches and
@@ -174,7 +177,7 @@ func (r *SQLRegistry) create(
 			return nil, err
 		}
 	}
-	p, err := loadProject(ctx, q, id)
+	p, err := r.loadProject(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}
@@ -212,14 +215,14 @@ func (r *SQLRegistry) Get(ctx context.Context, id string) (*Project, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return loadProject(ctx, r.queries, id)
+	return r.loadProject(ctx, r.queries, id)
 }
 
 func (r *SQLRegistry) GetForRemoval(ctx context.Context, id string) (*Project, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return loadProjectForRemoval(ctx, r.queries, id)
+	return r.loadProjectForRemoval(ctx, r.queries, id)
 }
 
 func fetchListProjectRows(ctx context.Context, q *db.Queries) (
@@ -283,6 +286,7 @@ func (r *SQLRegistry) List(ctx context.Context) ([]Project, error) {
 		if parseErr != nil {
 			return nil, parseErr
 		}
+		r.showInterruption(promotion)
 		promotions[promotion.ProjectID] = promotion
 	}
 	out := make([]Project, 0, len(rows))
@@ -344,7 +348,7 @@ func (r *SQLRegistry) Patch(ctx context.Context, id string, params PatchParams) 
 			return nil, err
 		}
 	}
-	after, err := loadProject(ctx, q, id)
+	after, err := r.loadProject(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}

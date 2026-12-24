@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 func isWindowsAbsPath(path string) bool {
@@ -48,7 +49,7 @@ func NewActionWorkspace() (ActionWorkspace, error) {
 	if err := os.MkdirAll(parent, 0700); err != nil {
 		return ActionWorkspace{}, err
 	}
-	path, err := os.MkdirTemp(parent, "action-")
+	path, err := os.MkdirTemp(parent, osprocess.TagWithBoot(enginepaths.ActionWorkPrefix))
 	return ActionWorkspace{path: path}, err
 }
 

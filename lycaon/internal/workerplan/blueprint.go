@@ -136,7 +136,7 @@ func (s *Service) reconcileBlueprintLegs(
 		roundsByWorker[w.ID] = rounds
 		if _, wanted := wantByWorkID[w.WorkflowWorkID]; !wanted && len(rounds) == 0 {
 			op := workerrecords.Op{ID: fmt.Sprintf("%s:withdraw:%s", req.OperationID, w.ID)}
-			done, cErr := s.records.Withdraw(ctx, req.Actor, op, w.ID)
+			done, cErr := s.records.CloseIfOpen(ctx, req.Actor, op, w.ID, workerrecords.CloseWithdrawn)
 			if cErr != nil {
 				return SeedResult{}, cErr
 			}

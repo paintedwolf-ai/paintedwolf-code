@@ -149,15 +149,15 @@ func parseOptionalActivityAt(raw interface{}) (*time.Time, error) {
 	}
 }
 
-func loadProject(ctx context.Context, q *db.Queries, id string) (*Project, error) {
-	return loadProjectRecord(ctx, q, id, false)
+func (r *SQLRegistry) loadProject(ctx context.Context, q *db.Queries, id string) (*Project, error) {
+	return r.loadProjectRecord(ctx, q, id, false)
 }
 
-func loadProjectForRemoval(ctx context.Context, q *db.Queries, id string) (*Project, error) {
-	return loadProjectRecord(ctx, q, id, true)
+func (r *SQLRegistry) loadProjectForRemoval(ctx context.Context, q *db.Queries, id string) (*Project, error) {
+	return r.loadProjectRecord(ctx, q, id, true)
 }
 
-func loadProjectRecord(ctx context.Context, q *db.Queries, id string, allowPartialRemoval bool) (*Project, error) {
+func (r *SQLRegistry) loadProjectRecord(ctx context.Context, q *db.Queries, id string, allowPartialRemoval bool) (*Project, error) {
 	row, err := q.GetProjectWithStats(ctx, id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -190,6 +190,7 @@ func loadProjectRecord(ctx context.Context, q *db.Queries, id string, allowParti
 		if err != nil {
 			return nil, err
 		}
+		r.showInterruption(p.Promotion)
 	} else if !errors.Is(promotionErr, sql.ErrNoRows) {
 		return nil, promotionErr
 	}

@@ -427,6 +427,52 @@ func TestReaperKeepsDirectoriesWhileAProcessIsUnaccountedFor(t *testing.T) {
 	}
 }
 
+// A leader that ended before the reaper looked leaves nobody to identify its
+// session's members by. Only an empty session, or a reused ID, is accounted for.
+func TestReaperAsksForTheSessionOfALeaderThatIsGone(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		arrange func(table *fakeProcessTable)
+		removed bool
+	}{
+		{name: "nobody is left", arrange: func(*fakeProcessTable) {}, removed: true},
+		{name: "a member was never handed over", arrange: func(table *fakeProcessTable) { table.add(101, fakeSession) }},
+		{name: "the ID belongs to a later process", removed: true, arrange: func(table *fakeProcessTable) {
+			table.add(fakeSession, fakeSession).inc.Start = 2 * fakeSession
+			table.add(101, fakeSession)
+		}},
+		{name: "the listing fails once", removed: true, arrange: func(table *fakeProcessTable) {
+			table.failures, table.failWith = 1, osprocess.SessionListingFailed
+		}},
+		{name: "the listing always fails", arrange: func(table *fakeProcessTable) {
+			table.failures, table.failWith = always, osprocess.SessionListingFailed
+		}},
+		{name: "the listing is never complete", arrange: func(table *fakeProcessTable) {
+			table.failures, table.failWith = always, osprocess.SessionListingIncomplete
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			table := &fakeProcessTable{}
+			tc.arrange(table)
+			scratch := filepath.Join(t.TempDir(), "scratch")
+			testutil.FailErr(t, "create scratch", os.Mkdir(scratch, 0o700))
+			ops := table.ops()
+			reapWithOps(strings.NewReader(fmt.Sprintf("+g%d:%d\n+d%s\n", fakeSession, fakeSession, scratch)), reaperOps{
+				processTable: ops.processTable, stopPoll: ops.stopPoll,
+				markedProcesses: func(string) ([]osprocess.Incarnation, error) { return nil, nil },
+			})
+			if _, err := os.Stat(scratch); errors.Is(err, os.ErrNotExist) != tc.removed {
+				t.Errorf("directory stat = %v want removed = %t", err, tc.removed)
+			}
+			for _, p := range table.procs {
+				if len(p.signals) != 0 {
+					t.Errorf("process %d is not a verified member but got %v", p.inc.PID, p.signals)
+				}
+			}
+		})
+	}
+}
+
 // The rule is the same for a mark whose processes cannot be listed.
 func TestReaperKeepsAMarkWhoseProcessesCannotBeListed(t *testing.T) {
 	for _, listErr := range []error{nil, syscall.EAGAIN} {

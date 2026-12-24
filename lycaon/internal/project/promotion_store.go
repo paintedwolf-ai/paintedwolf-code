@@ -59,7 +59,7 @@ func (r *SQLRegistry) CreatePromotion(
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := r.queries.WithTx(tx)
-	p, err := loadProject(ctx, q, projectID)
+	p, err := r.loadProject(ctx, q, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -100,8 +100,28 @@ func (r *SQLRegistry) CreatePromotion(
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	r.SetPromotionInterrupted(projectID, false)
 	r.notifyProjectEvents()
 	return promotion, nil
+}
+
+// SetPromotionInterrupted records whether the project's last promotion run ended
+// on a store failure, so that the project does not claim to be saving.
+func (r *SQLRegistry) SetPromotionInterrupted(projectID string, interrupted bool) {
+	if interrupted {
+		r.interrupted.Store(projectID, struct{}{})
+		return
+	}
+	r.interrupted.Delete(projectID)
+}
+
+func (r *SQLRegistry) showInterruption(promotion *Promotion) {
+	if promotion.RecoveryCode != PromotionRecoveryNone {
+		return
+	}
+	if _, interrupted := r.interrupted.Load(promotion.ProjectID); interrupted {
+		promotion.RecoveryCode = PromotionRecoveryStoreFailed
+	}
 }
 
 func (r *SQLRegistry) GetPromotion(ctx context.Context, projectID string) (*Promotion, error) {
@@ -159,7 +179,7 @@ func (r *SQLRegistry) AdvancePromotion(
 	if n != 1 {
 		return nil, ErrPromotionPhase
 	}
-	p, err := loadProject(ctx, q, projectID)
+	p, err := r.loadProject(ctx, q, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +215,7 @@ func (r *SQLRegistry) RecordPromotionDraftIdentity(ctx context.Context, projectI
 	if n != 1 {
 		return ErrPromotionPhase
 	}
-	p, err := loadProject(ctx, q, projectID)
+	p, err := r.loadProject(ctx, q, projectID)
 	if err != nil {
 		return err
 	}
@@ -226,7 +246,7 @@ func (r *SQLRegistry) MarkPromotionDraftMoved(ctx context.Context, projectID str
 	if n != 1 {
 		return ErrPromotionPhase
 	}
-	p, err := loadProject(ctx, q, projectID)
+	p, err := r.loadProject(ctx, q, projectID)
 	if err != nil {
 		return err
 	}
@@ -293,7 +313,7 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID strin
 	if promotion.Phase != PromotionInstalled {
 		return nil, nil, fmt.Errorf("%w: have %s want %s", ErrPromotionPhase, promotion.Phase, PromotionInstalled)
 	}
-	p, err := loadProject(ctx, q, projectID)
+	p, err := r.loadProject(ctx, q, projectID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -347,7 +367,7 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID strin
 	if n != 1 {
 		return nil, nil, ErrPromotionPhase
 	}
-	after, err := loadProject(ctx, q, projectID)
+	after, err := r.loadProject(ctx, q, projectID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -387,7 +407,7 @@ func (r *SQLRegistry) DeletePromotion(ctx context.Context, projectID string) err
 	if err := q.DeleteProjectPromotion(ctx, projectID); err != nil {
 		return err
 	}
-	p, err := loadProject(ctx, q, projectID)
+	p, err := r.loadProject(ctx, q, projectID)
 	if err != nil {
 		return err
 	}
@@ -415,7 +435,7 @@ func (r *SQLRegistry) CancelPromotion(ctx context.Context, projectID string) (*P
 	if n != 1 {
 		return nil, ErrPromotionPhase
 	}
-	p, err := loadProject(ctx, q, projectID)
+	p, err := r.loadProject(ctx, q, projectID)
 	if err != nil {
 		return nil, err
 	}
