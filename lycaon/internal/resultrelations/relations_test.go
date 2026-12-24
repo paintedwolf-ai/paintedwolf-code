@@ -172,11 +172,11 @@ func (h *host) start(t *testing.T, w *hired, base *hired) {
 		WorkspacePath: h.roots["root-a"], WorkspaceRootID: "root-a", Scope: scope, AgentType: "implementer", Prompt: "change it", Brief: "change it",
 	})
 	testutil.FailErr(t, "enqueue", err)
-	if w.task == nil {
-		_, err = h.records.AdmitRound(t.Context(), h.actor(), workerrecords.Op{ID: "admit-" + job}, w.id, workerrecords.RoundSpec{JobID: job, ExecutionTarget: "local"})
-	} else {
-		_, err = h.records.StartRound(t.Context(), h.actor(), workerrecords.Op{ID: "start-" + job}, w.id, workerrecords.RoundStart{JobID: job, ExecutionTarget: "local", Instruction: "go on"})
+	round := workerrecords.RoundSpec{JobID: job, ExecutionTarget: "local"}
+	if w.task != nil {
+		round.Instruction = "go on"
 	}
+	_, err = h.records.AdmitRound(t.Context(), h.actor(), workerrecords.Op{ID: "admit-" + job}, w.id, round)
 	testutil.FailErr(t, "admit round", err)
 	h.worker[job] = w.id
 	claimed, err := h.services.Queue.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})

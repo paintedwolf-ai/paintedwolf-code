@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/limits"
@@ -687,6 +688,7 @@ func (j *databaseReviewJourney) graphAuthorization(t *testing.T, ctx context.Con
 	blocked(change, "original\n")
 	authorize()
 	testutil.FailErr(t, "replace source", os.WriteFile(source, []byte("package src\nfunc Caller(){ Updated() }\nfunc Updated(){}\n"), 0600))
+	repochangetest.Touch(t, filepath.Dir(source))
 	if _, err := mutations.Versions.Restore(ctx, uuid.NewString(), current, request); err == nil {
 		t.Fatal("stale inverse overwrote an intervening edit")
 	}

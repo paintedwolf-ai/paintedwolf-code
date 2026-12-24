@@ -119,12 +119,12 @@ func TestEndedRoundIsAnnouncedByItsCommit(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c, end := ending.start(t)
 			select {
-			case <-c.queue.OutcomeWake():
+			case <-c.queue.Wakes().Outcomes:
 			default:
 			}
 			end()
 			select {
-			case <-c.queue.OutcomeWake():
+			case <-c.queue.Wakes().Outcomes:
 			default:
 				t.Fatal("the round ended without announcing its outcome")
 			}

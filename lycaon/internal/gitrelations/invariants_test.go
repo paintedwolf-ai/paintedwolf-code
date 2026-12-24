@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -384,6 +385,22 @@ func TestSD05CompletenessStatus3AndFramingErrors(t *testing.T) {
 		}
 	})
 
+	t.Run("unreadable_shallow_marker_is_a_gap", func(t *testing.T) {
+		repoDir := t.TempDir()
+		runGitFixture(t, repoDir, "init")
+		writeFixtureFile(t, filepath.Join(repoDir, "f.txt"), []byte("1\n"))
+		runGitFixture(t, repoDir, "add", "f.txt")
+		runGitFixture(t, repoDir, "commit", "-m", "first")
+		// A link to itself cannot be read, and it is not absent either.
+		testutil.FailErr(t, "link marker to itself", os.Symlink("shallow", filepath.Join(repoDir, ".git", "shallow")))
+
+		_, gaps, err := gitrelations.NewReader(gitrelations.Config{RootID: "root-unread", RootDir: repoDir}).Commits(t.Context(), recordrelations.Request{})
+		testutil.FailErr(t, "commits beside an unreadable marker", err)
+		if len(gaps) != 1 || gaps[0].Reason != recordrelations.ReasonLedgerUnavailable || gaps[0].Subject != "root-unread" {
+			t.Fatalf("unreadable marker gaps = %+v, want one ledger_unavailable", gaps)
+		}
+	})
+
 	t.Run("cancellation_and_malformed_output_preserved", func(t *testing.T) {
 		repoDir := t.TempDir()
 		runGitFixture(t, repoDir, "init")
@@ -595,7 +612,7 @@ func (s testStaticSource) Load(_ context.Context, _ []string) (relation.Snapshot
 	return relation.Snapshot{
 		ID: "snap-" + s.rootID,
 		Tables: map[string][][]any{
-			"snapshot": {{int64(relation.SchemaVersion), "snap-" + s.rootID, s.rootID}},
+			"snapshot": {{int64(relation.SchemaVersion), "snap-" + s.rootID, s.rootID, nil, int64(0)}},
 		},
 	}, nil
 }
