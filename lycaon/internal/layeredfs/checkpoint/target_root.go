@@ -1,10 +1,15 @@
 package checkpoint
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"sort"
 	"sync"
+
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
 // A promotion's target root is often on a remote volume, where every operation is a round trip.
@@ -76,6 +81,29 @@ func (r *targetRoot) Close() error {
 }
 
 func (r *targetRoot) Name() string { return r.root.Name() }
+
+// linkLocation names a file for a hard link. The root's other operations follow links among its
+// folders and a hard link follows none, so its folder is named by where it lies in the root.
+func (r *targetRoot) linkLocation(rel string) (fseffect.Location, error) {
+	folder := filepath.Dir(rel)
+	if folder == "." {
+		return fseffect.Location{Root: r.Name(), Rel: rel}, nil
+	}
+	r.ops.add("resolve")
+	root, err := filepath.EvalSymlinks(r.Name())
+	if err != nil {
+		return fseffect.Location{}, err
+	}
+	at, err := filepath.EvalSymlinks(filepath.Join(root, folder))
+	if err != nil {
+		return fseffect.Location{}, err
+	}
+	within, err := filepath.Rel(root, at)
+	if err != nil || !filepath.IsLocal(within) {
+		return fseffect.Location{}, fmt.Errorf("%w: the folder of %s is outside its root", layeredfs.ErrInvalidRoot, rel)
+	}
+	return fseffect.Location{Root: root, Rel: filepath.Join(within, filepath.Base(rel))}, nil
+}
 
 func (r *targetRoot) FS() fs.FS { return r.root.FS() }
 
