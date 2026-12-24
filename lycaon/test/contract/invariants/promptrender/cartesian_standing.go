@@ -619,23 +619,26 @@ func renderWorkerRunnerCapabilities(ctx context.Context, s *Stock, sum *Cartesia
 	return nil
 }
 
-// The records are withheld, and said to be, when their rules cannot be read.
-func renderUnreadableRecordRules(ctx context.Context, s *Stock, sum *CartesianSummary) error {
-	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles: s.Profiles, Schemas: s.Schemas, RootCount: 1,
-		DeniedRecordKinds: recordrelations.AllKinds(), RecordRulesUnreadable: true,
-	}, prompts.TurnProjection{ProfileID: "implement", Declared: true})
-	if err != nil {
-		return err
+// renderWithheldRecords covers readers who can query no session record: rules
+// that deny every kind, and rules that cannot be read.
+func renderWithheldRecords(ctx context.Context, s *Stock, sum *CartesianSummary) error {
+	for _, unreadable := range []bool{false, true} {
+		reader, err := prompts.NewReader(prompts.HostFacts{
+			Profiles: s.Profiles, Schemas: s.Schemas, RootCount: 1,
+			DeniedRecordKinds: recordrelations.AllKinds(), RecordRulesUnreadable: unreadable,
+		}, prompts.TurnProjection{ProfileID: "implement", Declared: true})
+		if err != nil {
+			return err
+		}
+		vars, err := prompts.Vars(reader, nil)
+		if err != nil {
+			return err
+		}
+		if _, err := s.Engine().Render(ctx, "partials/workspace-roots.md", vars); err != nil {
+			return err
+		}
+		sum.markCase(fmt.Sprintf("withheld records, rules unreadable %t", unreadable))
 	}
-	vars, err := prompts.Vars(reader, nil)
-	if err != nil {
-		return err
-	}
-	if _, err := s.Engine().Render(ctx, "partials/workspace-roots.md", vars); err != nil {
-		return err
-	}
-	sum.markCase("record rules that cannot be read")
 	return nil
 }
 
@@ -648,7 +651,7 @@ func runWorkerPersonaAndInjectMatrix(
 	if err := renderWorkerRunnerCapabilities(ctx, s, sum); err != nil {
 		return err
 	}
-	if err := renderUnreadableRecordRules(ctx, s, sum); err != nil {
+	if err := renderWithheldRecords(ctx, s, sum); err != nil {
 		return err
 	}
 	engine := s.Engine()
