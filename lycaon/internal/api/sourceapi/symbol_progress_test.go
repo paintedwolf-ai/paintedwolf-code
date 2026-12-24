@@ -2,7 +2,6 @@ package sourceapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -111,46 +110,38 @@ func TestSymbolExecutorAdvancesThenInvalidatesContent(t *testing.T) {
 		t.Helper()
 		result, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
 		testutil.FailErr(t, "run symbols", err)
+		// The live watcher may report the fixture's own writes at any time.
+		for _, issue := range result.Issues {
+			if issue.Reason != search.IssueCatalogRefreshing && issue.Reason != search.IssueSymbolPending {
+				t.Fatalf("unexpected gap: %+v", result.Issues)
+			}
+		}
 		return result
 	}
-	first := run()
-	if len(first.Hits) != 48 {
-		t.Fatalf("first=%+v", first)
+	if first := run(); len(first.Hits) != 48 {
+		t.Fatalf("first slice has %d hits, issues=%+v", len(first.Hits), first.Issues)
 	}
-	var firstEntries []string
-	for key, entry := range e.progress.entries {
-		firstEntries = append(firstEntries, fmt.Sprintf("%x %s", key, entry.stamp))
+	if second := run(); len(second.Hits) != 60 || hasSymbolIssue(second, search.IssueSymbolPending) {
+		t.Fatalf("second slice has %d hits, issues=%+v", len(second.Hits), second.Issues)
 	}
-	second := run()
-	if len(second.Hits) != 60 || len(second.Issues) != 0 {
-		var nextEntries []string
-		for key, entry := range e.progress.entries {
-			nextEntries = append(nextEntries, fmt.Sprintf("%x %s", key, entry.stamp))
-		}
-		t.Fatalf("second hits=%d issues=%+v first=%v next=%v", len(second.Hits), second.Issues, firstEntries, nextEntries)
-	}
-	before, err := symbolStamp(t.Context(), p, nil)
-	testutil.FailErr(t, "initial stamp", err)
 	root := p.Roots[0].Path
 	testutil.FailErr(t, "change source bytes", os.WriteFile(filepath.Join(root, "f000.go"), []byte("package p\nfunc Others() {}\n"), 0600))
 	repochangetest.Publish(t, repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Changes: []repochange.WorktreeChange{{Path: "f000.go", Kind: repochange.WorktreeChangeContent}}})
-	after, err := symbolStamp(t.Context(), p, nil)
-	testutil.FailErr(t, "changed stamp", err)
-	var oldStamp, newStamp []symbolSourceStamp
-	testutil.FailErr(t, "decode old stamp", json.Unmarshal([]byte(before), &oldStamp))
-	testutil.FailErr(t, "decode new stamp", json.Unmarshal([]byte(after), &newStamp))
-	if oldStamp[0].Revision != newStamp[0].Revision || symbolEpochsCurrent(before) {
-		t.Fatalf("content change should preserve membership and invalidate old epochs: %s => %s", before, after)
-	}
-	changed := run()
-	for _, hit := range changed.Hits {
-		if hit.Path == "f000.go" {
-			t.Fatalf("stale declaration=%+v", hit)
+	for _, want := range []int{48, 59} {
+		changed := run()
+		if len(changed.Hits) != want || symbolHitPaths(changed)["f000.go"] != "" {
+			t.Fatalf("search after the change has %d hits, want %d without f000.go; issues=%+v", len(changed.Hits), want, changed.Issues)
 		}
 	}
-	if len(changed.Hits) != 48 {
-		t.Fatalf("changed source did not restart bounded progress: %d", len(changed.Hits))
+}
+
+func hasSymbolIssue(report search.ExecutorReport, reason search.IssueReason) bool {
+	for _, issue := range report.Issues {
+		if issue.Reason == reason {
+			return true
+		}
 	}
+	return false
 }
 
 func TestSymbolProgressCacheBindsQueryAndExpires(t *testing.T) {
@@ -224,33 +215,25 @@ func TestSymbolProgressInvalidatesMembership(t *testing.T) {
 	}
 }
 
-func TestSymbolExecutorResetsOnCatalogRefreshingWithoutEndlessLoop(t *testing.T) {
+func TestSymbolSearchOfARebuildingIndexKeepsItsHitsAndEnds(t *testing.T) {
 	e, p, leg := symbolProgressFixture(t, 2)
 	entry, release, err := e.progress.acquire(t.Context(), p, leg, []string{p.Roots[0].ID}, true)
 	testutil.FailErr(t, "acquire progress", err)
-	called := 0
-	// Simulate a resumed discovery slice detecting an earlier-page change under
-	// incomplete watch coverage without advancing the root epoch.
 	entry.discovery = func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
-		called++
-		return nil, projectsource.DeclarationCoverage{
-			Gaps: []projectsource.DeclarationGap{{Reason: projectsource.DeclarationCatalogRefreshing}},
-		}, nil
+		return []projectsource.DeclarationSearchHit{{RootID: p.Roots[0].ID, Path: "f000.go"}},
+			projectsource.DeclarationCoverage{Gaps: []projectsource.DeclarationGap{{Reason: projectsource.DeclarationCatalogRefreshing}}}, nil
 	}
 	release()
 
 	first, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
-	testutil.FailErr(t, "refreshing slice", err)
-	if called != 1 {
-		t.Fatalf("injected discovery callback called %d times, want 1", called)
-	}
-	if len(first.Hits) != 0 || len(first.Issues) != 1 || first.Issues[0].Reason != search.IssueCatalogRefreshing {
-		t.Fatalf("expected catalog_refreshing without stale splice: %+v", first)
+	testutil.FailErr(t, "search during the rebuild", err)
+	if len(first.Hits) != 1 || len(first.Issues) != 1 || first.Issues[0].Reason != search.IssueCatalogRefreshing {
+		t.Fatalf("want the hit and the gap: hits=%d issues=%+v", len(first.Hits), first.Issues)
 	}
 	second, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
-	testutil.FailErr(t, "recovered slice", err)
-	if len(second.Hits) != 2 || len(second.Issues) != 0 {
-		t.Fatalf("expected clean recovery without endless refreshing: hits=%d issues=%+v", len(second.Hits), second.Issues)
+	testutil.FailErr(t, "search after the rebuild", err)
+	if len(second.Hits) != 2 {
+		t.Fatalf("the next search did not start over: hits=%d issues=%+v", len(second.Hits), second.Issues)
 	}
 }
 
@@ -295,7 +278,7 @@ func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
 				Gaps: []projectsource.DeclarationGap{
 					{Reason: projectsource.DeclarationWatchUnproven},
 					{Reason: "catalog_bounded", Count: 3},
-					{Reason: projectsource.DeclarationSymbolBudget, Count: 2, Limit: int(symbolRevalidateByteLimit)},
+					{Reason: projectsource.DeclarationSymbolBudget, Count: 2, Limit: 7},
 				},
 			}, nil
 		}
@@ -317,7 +300,7 @@ func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
 			case search.IssueCatalogBounded:
 				sawBounded = iss.Count == 3
 			case search.IssueSymbolBudget:
-				sawBudget = iss.Count == 2 && iss.Limit == int(symbolRevalidateByteLimit)
+				sawBudget = iss.Count == 2 && iss.Limit == 7
 			default:
 				t.Fatalf("unexpected mixed-gap issue reason: %+v", iss)
 			}

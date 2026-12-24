@@ -2,6 +2,7 @@ package symbolsearch
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -11,106 +12,30 @@ import (
 
 const retainedDeclarationBytes = 1 << 20
 
-// Progress is disposable, caller-serialized state. Its caller binds
-// it to query, scope, catalog revisions, and content epochs before every use.
+// Progress is disposable, caller-serialized state. Its caller binds it to one
+// query and scope; retained matches are confirmed against their files.
 // Only one candidate batch and the best bounded result set survive a request.
 type Progress struct {
 	phase         int
 	pending       []projectsource.DeclarationSearchHit
 	discoveryDone bool
+	pageFull      bool // better matches filled the last page
 	matches       []Match
-	fileDigests   map[projectsource.DeclarationFileKey]string
+	versions      map[projectsource.DeclarationFileKey]projectsource.DeclarationVersion
+	trimmed       bool // more matches were found than are retained
 	gaps          []projectsource.DeclarationGap
 	discoveryGaps []projectsource.DeclarationGap
 }
 
-// RetainedFileDigests returns the raw content SHA-256 digests observed at the
-// exact source reads that produced the currently retained matches.
-func (p *Progress) RetainedFileDigests() map[projectsource.DeclarationFileKey]string {
-	if p == nil || len(p.fileDigests) == 0 {
-		return nil
-	}
-	out := make(map[projectsource.DeclarationFileKey]string, len(p.fileDigests))
-	for k, v := range p.fileDigests {
-		out[k] = v
-	}
-	return out
+// Complete reports whether the same request has nothing left to resume.
+func (p *Progress) Complete() bool {
+	return p != nil && len(p.pending) == 0 && (p.phase >= 2 || p.pageFull)
 }
 
-// DropDeferredFiles discards retained matches for files whose revalidation was
-// deferred due to the validation byte/time budget WITHOUT prepending them to
-// pending, so forward continuation through later candidates is never starved.
-func (p *Progress) DropDeferredFiles(deferred map[projectsource.DeclarationFileKey]bool) {
-	if p == nil || len(deferred) == 0 {
-		return
-	}
-	kept := p.matches[:0]
-	for _, m := range p.matches {
-		if deferred[projectsource.DeclarationFileKey{RootID: m.RootID, Path: m.Path}] {
-			continue
-		}
-		kept = append(kept, m)
-	}
-	clear(p.matches[len(kept):])
-	p.matches = kept
-	for key := range deferred {
-		delete(p.fileDigests, key)
-	}
-}
-
-// DropAndRequeueFiles surgically discards retained matches for files whose
-// content changed and re-queues those paths into pending so the next slice
-// re-outlines them without discarding clean progress from earlier slices.
-func (p *Progress) DropAndRequeueFiles(stale map[projectsource.DeclarationFileKey]bool) {
-	if p == nil || len(stale) == 0 {
-		return
-	}
-	kept := p.matches[:0]
-	for _, m := range p.matches {
-		if stale[projectsource.DeclarationFileKey{RootID: m.RootID, Path: m.Path}] {
-			continue
-		}
-		kept = append(kept, m)
-	}
-	clear(p.matches[len(kept):])
-	p.matches = kept
-	for key := range stale {
-		delete(p.fileDigests, key)
-	}
-	alreadyPending := make(map[projectsource.DeclarationFileKey]bool, len(p.pending))
-	for _, hit := range p.pending {
-		alreadyPending[projectsource.DeclarationFileKey{
-			RootID: hit.RootID,
-			Path:   strings.ReplaceAll(strings.TrimSpace(hit.Path), "\\", "/"),
-		}] = true
-	}
-	requeued := make([]projectsource.DeclarationSearchHit, 0, len(stale))
-	for key := range stale {
-		if alreadyPending[key] {
-			continue
-		}
-		requeued = append(requeued, projectsource.DeclarationSearchHit{
-			RootID: key.RootID,
-			Path:   key.Path,
-		})
-	}
-	if len(requeued) > 0 {
-		sort.Slice(requeued, func(i, j int) bool {
-			if requeued[i].RootID != requeued[j].RootID {
-				return requeued[i].RootID < requeued[j].RootID
-			}
-			return requeued[i].Path < requeued[j].Path
-		})
-		p.pending = append(requeued, p.pending...)
-		if p.phase >= 2 {
-			p.phase = 0
-		}
-	}
-}
-
-func (r *symbolSearchRun) advance(ctx context.Context, query string, limit int, wall, abbreviationWall, outlineWall time.Duration, state *Progress, resume bool) (bool, error) {
+func (r *symbolSearchRun) advance(ctx context.Context, query string, limit int, wall, abbreviationWall, outlineWall time.Duration, state *Progress, resume bool) error {
 	discoveryEnd := time.Now().Add(wall)
 	outlineLeft := outlineWall
+	state.pageFull = false
 	for state.phase < 2 {
 		match, pattern := projectsource.DeclarationMatchSubstring, query
 		if r.exact {
@@ -123,13 +48,9 @@ func (r *symbolSearchRun) advance(ctx context.Context, query string, limit int, 
 				break
 			}
 			if r.countBetterThan(symbolTierHump) >= limit {
-				r.saveProgress(state)
-				for _, gap := range state.gaps {
-					r.coverage.Gaps = mergeDeclarationGap(r.coverage.Gaps, gap)
-				}
-				r.coverage.Gaps = append(r.coverage.Gaps, state.discoveryGaps...)
-				r.incomplete = r.coverage.Incomplete()
-				return true, nil
+				// Better matches fill the page; a larger limit resumes here.
+				state.pageFull = true
+				break
 			}
 			match, pattern = projectsource.DeclarationMatchRegexp, hump
 			discoveryEnd = time.Now().Add(abbreviationWall)
@@ -149,7 +70,7 @@ func (r *symbolSearchRun) advance(ctx context.Context, query string, limit int, 
 				if ctx.Err() != nil {
 					break
 				}
-				return false, err
+				return err
 			}
 			r.passes = append(r.passes, Pass{Match: match, Hits: len(hits), Partial: coverage.Incomplete(), Discovery: time.Since(started)})
 			state.pending = hits
@@ -182,6 +103,7 @@ func (r *symbolSearchRun) advance(ctx context.Context, query string, limit int, 
 		state.phase++
 		state.discoveryDone = false
 	}
+	r.confirmMatches(ctx, state)
 	r.saveProgress(state)
 	for _, gap := range state.gaps {
 		r.coverage.Gaps = mergeDeclarationGap(r.coverage.Gaps, gap)
@@ -190,7 +112,7 @@ func (r *symbolSearchRun) advance(ctx context.Context, query string, limit int, 
 	if ctx.Err() != nil {
 		r.coverage.Gaps = mergeDeclarationGap(r.coverage.Gaps, projectsource.DeclarationGap{Reason: projectsource.DeclarationTimeBudget})
 	}
-	if state.phase < 2 {
+	if state.phase < 2 && !state.pageFull {
 		reason := projectsource.DeclarationPending
 		if !resume {
 			reason = projectsource.DeclarationSymbolBudget
@@ -198,7 +120,7 @@ func (r *symbolSearchRun) advance(ctx context.Context, query string, limit int, 
 		r.coverage.Gaps = mergeDeclarationGap(r.coverage.Gaps, projectsource.DeclarationGap{Reason: reason})
 	}
 	r.incomplete = r.coverage.Incomplete()
-	return false, nil
+	return nil
 }
 
 func (r *symbolSearchRun) discoveryRoots() []projectsource.DeclarationSearchRoot {
@@ -216,29 +138,30 @@ func (r *symbolSearchRun) outlinePending(ctx context.Context, state *Progress) {
 		if r.filesLeft <= 0 || ctx.Err() != nil {
 			break
 		}
-		symbols, content, digest, ok := projectsource.ReadSourceDeclarationsVersioned(ctx, r.p, file.RootID, file.Path)
+		source, err := projectsource.ReadDeclarationSource(r.p, file.RootID, file.Path)
+		var symbols []projectsource.SourceSymbol
+		if err == nil {
+			symbols, err = source.Declarations(ctx)
+		}
 		if ctx.Err() != nil {
 			break
 		}
 		key := projectsource.DeclarationFileKey{RootID: file.RootID, Path: file.Path}
 		consumed[key] = true
 		r.filesLeft--
+		// A later pass may read a file again; its matches come from the last read.
+		r.matches = slices.DeleteFunc(r.matches, func(m Match) bool { return m.file() == key })
 		if n := len(r.passes); n > 0 {
 			r.passes[n-1].Files++
 		}
-		if !ok {
-			count := 1
-			for _, gap := range state.gaps {
-				if gap.Reason == projectsource.DeclarationFilesSkipped {
-					count += gap.Count
-				}
-			}
-			state.gaps = mergeDeclarationGap(state.gaps, projectsource.DeclarationGap{Reason: projectsource.DeclarationFilesSkipped, Count: count})
+		if err != nil {
+			state.skipUnread(err)
 			continue
 		}
-		picked := r.pick(file, symbols, content)
+		picked := r.pick(file, symbols, source.Content)
 		if len(picked) > 0 {
-			r.fileDigests[key] = digest
+			r.versions[key] = source.Version
+			r.readNow[key] = true
 			r.matches = append(r.matches, picked...)
 			// Keep only the strongest results plus one probe, independent of tree size.
 			r.trimMatches()
@@ -275,6 +198,7 @@ func (r *symbolSearchRun) trimMatches() {
 		match.Signature = strings.Clone(match.Signature)
 		unique = append(unique, match)
 		if len(unique) == MaxLimit+1 {
+			r.trimmed = true
 			break
 		}
 	}
@@ -284,15 +208,10 @@ func (r *symbolSearchRun) trimMatches() {
 func (r *symbolSearchRun) saveProgress(state *Progress) {
 	r.trimMatches()
 	state.matches = append([]Match(nil), r.matches...)
-	if len(state.matches) == 0 {
-		state.fileDigests = nil
-	} else {
-		digests := make(map[projectsource.DeclarationFileKey]string, len(state.matches))
-		for _, m := range state.matches {
-			key := projectsource.DeclarationFileKey{RootID: m.RootID, Path: m.Path}
-			digests[key] = r.fileDigests[key]
-		}
-		state.fileDigests = digests
+	state.trimmed = r.trimmed
+	state.versions = make(map[projectsource.DeclarationFileKey]projectsource.DeclarationVersion, len(state.matches))
+	for _, m := range state.matches {
+		state.versions[m.file()] = r.versions[m.file()]
 	}
 	for _, gap := range r.coverage.Gaps {
 		if !gap.Reason.Retryable() {

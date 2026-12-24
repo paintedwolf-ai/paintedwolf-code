@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -83,23 +84,33 @@ func TestDeclarationCandidatesAdvanceAcrossFreshDependencyReaders(t *testing.T) 
 	}
 }
 
-func TestDeclarationCandidatesDetectContentEpochChange(t *testing.T) {
+func TestDeclarationCandidatesNameAContentChangeAndContinue(t *testing.T) {
 	for name, include := range map[string]bool{"shared index": false, "private dependency index": true} {
 		t.Run(name, func(t *testing.T) {
 			e, leg := candidateFixture(t, 3)
 			leg.IncludeDependencies = include
 			_, err := e.Run(t.Context(), PlanLeg{Code: leg})
 			testutil.FailErr(t, "initial candidates", err)
-			before := *leg.Progress
 			repochangetest.Touch(t, leg.PathRoots[0].Path)
 			report, err := e.Run(t.Context(), PlanLeg{Code: leg})
 			testutil.FailErr(t, "changed candidates", err)
-			if len(report.Hits) != 0 || len(report.Issues) != 1 || report.Issues[0].Reason != IssueCatalogRefreshing || *leg.Progress != before {
-				t.Fatalf("changed result=%+v frontier=%+v", report, leg.Progress)
-			}
+			requireChangedContinuation(t, report, "002.go")
 		})
 	}
 }
+
+// requireChangedContinuation expects the rest of the walk and the named change.
+func requireChangedContinuation(t *testing.T, report ExecutorReport, paths ...string) {
+	t.Helper()
+	got := make([]string, 0, len(report.Hits))
+	for _, hit := range report.Hits {
+		got = append(got, hit.Path)
+	}
+	if !slices.Equal(got, paths) || !hasIssueReason(report.Issues, IssueCatalogRefreshing) {
+		t.Fatalf("continued with %v, want %v and the change named; issues=%+v", got, paths, report.Issues)
+	}
+}
+
 func TestDeclarationForegroundCompletionDoesNotRequirePreparation(t *testing.T) {
 	e, leg := candidateFixture(t, 2)
 	leg.Cap = 10
@@ -127,19 +138,16 @@ func TestSymbolBudgetAllocatesEveryPhase(t *testing.T) {
 	}
 }
 
-func TestDeclarationCandidatesRejectRetiredIndexInstance(t *testing.T) {
+func TestDeclarationCandidatesContinueInARebuiltIndex(t *testing.T) {
 	e, leg := candidateFixture(t, 3)
 	_, err := e.Run(t.Context(), PlanLeg{Code: leg})
 	testutil.FailErr(t, "initial candidate slice", err)
-	before := *leg.Progress
 	testutil.FailErr(t, "retire catalog", e.catalog.Trees.ClearTreeStores(t.Context(), func() error { return nil }))
 	root := leg.PathRoots[0]
 	testutil.FailErr(t, "reopen catalog", catalogtest.AwaitIndex(t.Context(), e.catalog, root.ProjectID, sourcecatalog.Root{ID: root.RootID, Path: root.Path}))
 	next, err := e.Run(t.Context(), PlanLeg{Code: leg})
 	testutil.FailErr(t, "retired continuation", err)
-	if len(next.Hits) != 0 || len(next.Issues) != 1 || next.Issues[0].Reason != IssueCatalogRefreshing || *leg.Progress != before {
-		t.Fatalf("retired index result=%+v", next)
-	}
+	requireChangedContinuation(t, next, "002.go")
 }
 
 func TestDeclarationCandidatesCanceledRetryKeepsFrontier(t *testing.T) {
@@ -226,7 +234,7 @@ func TestDeclarationCandidatesChangedEarlierAndEmptyRootsUnderIncompleteCoverage
 		}
 	})
 
-	t.Run("finished root epoch change invalidates continuation", func(t *testing.T) {
+	t.Run("finished root epoch change is named", func(t *testing.T) {
 		root0 := t.TempDir()
 		root1 := t.TempDir()
 		testutil.FailErr(t, "write root0", os.WriteFile(filepath.Join(root0, "000.go"), []byte("package p\nfunc Target() {}\n"), 0600))
@@ -254,13 +262,10 @@ func TestDeclarationCandidatesChangedEarlierAndEmptyRootsUnderIncompleteCoverage
 		if len(first.Hits) != 2 || !first.Limited || leg.Progress.Root != 1 {
 			t.Fatalf("first=%+v progress=%+v", first, leg.Progress)
 		}
-		before := *leg.Progress
 		repochangetest.Touch(t, root0)
 		next, err := e.Run(t.Context(), PlanLeg{Code: leg})
 		testutil.FailErr(t, "second slice after finished root epoch change", err)
-		if len(next.Hits) != 0 || len(next.Issues) != 1 || next.Issues[0].Reason != IssueCatalogRefreshing || *leg.Progress != before {
-			t.Fatalf("expected refreshing for edited finished root: next=%+v progress=%+v", next, leg.Progress)
-		}
+		requireChangedContinuation(t, next, "001.go", "002.go")
 	})
 }
 
@@ -340,7 +345,7 @@ func TestDeclarationCandidatesAdvanceAcrossWatchedAndUnwatchedCoverage(t *testin
 
 	t.Run("unproven continuation preserves real catalog_bounded count", func(t *testing.T) {
 		report := ExecutorReport{Code: CodeLegReport{UnobservedDirs: 4}}
-		appendUnprovenContinuationGap(&report)
+		appendContinuationGap(&report, IssueWatchUnproven)
 		issues := report.CoverageIssues(ExecutorCode)
 		var sawBounded, sawUnproven bool
 		for _, issue := range issues {
@@ -364,12 +369,9 @@ func TestDeclarationCandidatesAdvanceAcrossWatchedAndUnwatchedCoverage(t *testin
 		if len(first.Hits) != 2 || !first.Limited {
 			t.Fatalf("first=%+v", first)
 		}
-		before := *leg.Progress
 		repochange.CloseRoot(root)
 		next, err := e.Run(t.Context(), PlanLeg{Code: leg})
 		testutil.FailErr(t, "second page after watch close", err)
-		if len(next.Hits) != 0 || len(next.Issues) != 1 || next.Issues[0].Reason != IssueCatalogRefreshing || *leg.Progress != before {
-			t.Fatalf("expected refreshing when watch coverage drops mid-scan: next=%+v progress=%+v", next, leg.Progress)
-		}
+		requireChangedContinuation(t, next, "002.go", "003.go")
 	})
 }

@@ -116,3 +116,23 @@ func TestSymbolSearchAnswersEachFileFromOneStateAtEveryMoment(t *testing.T) {
 		})
 	}
 }
+
+// The abbreviation pass reads files the first pass has read already.
+func TestSymbolSearchReplacesTheMatchesOfAFileReadInTwoPasses(t *testing.T) {
+	p := symbolSearchFixture(t, map[string]string{"a.go": "package p\n\nfunc bigTop() {}\n\nfunc getThing() {}\n"})
+	path := filepath.Join(p.Roots[0].Path, "a.go")
+	passes := 0
+	result, err := Run(t.Context(), p, Request{
+		Query: "gt", Progress: &Progress{},
+		Wall: testSymbolWall, AbbreviationWall: testSymbolWall, OutlineWall: testSymbolWall,
+	}, func(ctx context.Context, q projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+		if passes++; passes == 2 {
+			testutil.FailErr(t, "write between the passes", os.WriteFile(path, []byte("package p\n\nfunc getTotal() {}\n"), 0o644))
+		}
+		return testDeclarationSearch(ctx, q)
+	})
+	testutil.FailErr(t, "search in two passes", err)
+	if got := symbolNames(result.Symbols); passes != 2 || !reflect.DeepEqual(got, []string{"getTotal function a.go:3"}) {
+		t.Fatalf("after %d passes got %q, want only the file's present declaration", passes, got)
+	}
+}

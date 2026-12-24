@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/symbolsearch"
+	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -122,11 +123,31 @@ func TestSymbolSearchClaimsNothingFoundOnlyAfterReadingEveryFile(t *testing.T) {
 	path := filepath.Join(p.Roots[0].Path, "f000.go")
 	duringDiscovery(t, e, p, leg, func() {
 		testutil.FailErr(t, "remove the file", os.Remove(path))
-		testutil.FailErr(t, "leave something unreadable in its place", os.Mkdir(path, 0700))
+		testutil.FailErr(t, "leave a link the reader refuses", os.Symlink("elsewhere.go", path))
 	})
 	report, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
 	testutil.FailErr(t, "search past an unreadable file", err)
 	if len(report.Hits) != 0 || len(report.Issues) == 0 {
 		t.Fatalf("an unread file passed for an answer: hits=%d issues=%+v", len(report.Hits), report.Issues)
+	}
+}
+
+// A page of better matches ends the search, so the next one looks at the
+// project again.
+func TestSymbolSearchWithAFullPageFindsANewFileNextTime(t *testing.T) {
+	e, p, leg := symbolProgressFixture(t, 3)
+	leg.Cap = 1
+	duringDiscovery(t, e, p, leg, func() {
+		path := filepath.Join(p.Roots[0].Path, "a.go")
+		testutil.FailErr(t, "create a file that ranks first", os.WriteFile(path, []byte("package p\ntype Target struct{}\n"), 0600))
+		repochangetest.Publish(t, repochange.Event{ProjectDir: p.Roots[0].Path, Kind: repochange.WorktreeChanged, Changes: []repochange.WorktreeChange{{Path: "a.go", Kind: repochange.WorktreeChangeStructural}}})
+	})
+	_, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
+	testutil.FailErr(t, "search while a file appears", err)
+	testutil.FailErr(t, "prepare the new index", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}))
+	next, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
+	testutil.FailErr(t, "search again", err)
+	if symbolHitPaths(next)["a.go"] == "" {
+		t.Fatalf("the new file is missing: hits=%v issues=%+v", symbolHitPaths(next), next.Issues)
 	}
 }
