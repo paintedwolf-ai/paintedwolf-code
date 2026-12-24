@@ -9,12 +9,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -62,6 +64,14 @@ func columnNumber(value *int64) int {
 		return 0
 	}
 	return int(*value)
+}
+
+// stampOf writes a relation's time the way source_history prints one.
+func stampOf(t *testing.T, value string) string {
+	t.Helper()
+	at, err := time.Parse(time.RFC3339Nano, value)
+	testutil.FailErr(t, "parse the relation's time", err)
+	return at.UTC().Format(sourceview.StampTimeLayout)
 }
 
 func readsFirstRoot() sourcerelations.VersionAuthority {
@@ -112,7 +122,7 @@ func TestSourceRelationsHoldWhatSourceHistoryAnswers(t *testing.T) {
 		}
 		for _, f := range relationRows(t, readers.SourceFiles, nil) {
 			newest := newestChange(changes, f.Path)
-			fromRelation = append(fromRelation, file{f.Path, columnText(f.LastActor), int(f.ChangeCount), newest.EffectKind, newest.Timestamp})
+			fromRelation = append(fromRelation, file{f.Path, columnText(f.LastActor), int(f.ChangeCount), newest.EffectKind, stampOf(t, newest.Timestamp)})
 		}
 		expectSameRows(t, 5, fromTool, fromRelation)
 	})
@@ -124,7 +134,7 @@ func TestSourceRelationsHoldWhatSourceHistoryAnswers(t *testing.T) {
 					continue
 				}
 				fromRelation = append(fromRelation, sourceHistoryEffect{
-					Actor: c.Actor, Detail: columnText(c.Detail), Op: c.EffectKind, At: c.Timestamp, Turn: columnNumber(c.Turn),
+					Actor: c.Actor, Detail: columnText(c.Detail), Op: c.EffectKind, At: stampOf(t, c.Timestamp), Turn: columnNumber(c.Turn),
 					Tool: columnText(c.Tool), Cause: columnText(c.Cause), VersionID: columnText(c.VersionId), Ordinal: c.Seq, FromPath: columnText(c.FromPath),
 				})
 			}
@@ -137,7 +147,7 @@ func TestSourceRelationsHoldWhatSourceHistoryAnswers(t *testing.T) {
 			for _, l := range relationRows(t, readers.SourceLines, map[string]any{"path": path}) {
 				fromRelation = append(fromRelation, sourceHistoryInterval{
 					StartLine: int(l.StartLine), EndLine: int(l.EndLine), Actor: l.Actor,
-					Detail: columnText(l.Detail), Turn: columnNumber(l.Turn), At: columnText(l.At),
+					Detail: columnText(l.Detail), Turn: columnNumber(l.Turn), At: stampOf(t, columnText(l.At)),
 				})
 			}
 			expectSameRows(t, 1, h.history(map[string]any{"mode": "lines", "path": path}).Intervals, fromRelation)
