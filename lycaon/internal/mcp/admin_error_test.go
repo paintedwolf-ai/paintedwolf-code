@@ -2,8 +2,11 @@ package mcp
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/confine"
 )
 
 // IsAdminCode reports whether err carries the admin code, for tests in this directory.
@@ -41,6 +44,9 @@ func TestSyncFailureCodeUnreachable(t *testing.T) {
 	}
 	if got := SyncFailureCode(errors.New("register_tool: duplicate")); got != CodeSyncFailed {
 		t.Fatalf("generic = %q", got)
+	}
+	if got := SyncFailureCode(fmt.Errorf("local mcp: %w", confine.ErrNotConfined)); got != CodeConfinementUnavailable {
+		t.Fatalf("confinement = %q, want %q", got, CodeConfinementUnavailable)
 	}
 }
 
