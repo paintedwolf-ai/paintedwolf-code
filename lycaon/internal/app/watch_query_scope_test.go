@@ -76,7 +76,7 @@ func TestSubscriptionScopesFollowSharedFiles(t *testing.T) {
 
 // A scan in a folder reaches the projects that hold the folder and those that
 // share any folder with one of them. A folder that nobody holds reaches all.
-func TestScanChangesReachTheProjectsOfTheirFolder(t *testing.T) {
+func TestWatchedScansReachTheProjectsOfTheirFolder(t *testing.T) {
 	folder := func(name string) project.Root { return project.Root{ID: name, Path: filepath.Join(t.TempDir(), name)} }
 	shared, second, apart, outside := folder("shared"), folder("second"), folder("apart"), project.Root{ID: "outside"}
 	projects := []project.Project{
