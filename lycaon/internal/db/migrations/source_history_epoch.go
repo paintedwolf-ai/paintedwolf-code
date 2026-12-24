@@ -27,24 +27,10 @@ func migrateSourceHistoryEpoch(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, string(sourceHistoryEpochSQL)); err != nil {
 		return err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM projects WHERE source_history_epoch = ''`)
+	projectIDs, err := projectsWithoutEpoch(ctx, tx)
 	if err != nil {
 		return err
 	}
-	var projectIDs []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		projectIDs = append(projectIDs, id)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	_ = rows.Close()
 	for _, id := range projectIDs {
 		// Derived from the project, so every way of rebuilding a store agrees.
 		epoch := uuid.NewSHA1(uuid.NameSpaceOID, []byte(id)).String()
@@ -69,6 +55,23 @@ func migrateSourceHistoryEpoch(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 	return nil
+}
+
+func projectsWithoutEpoch(ctx context.Context, tx *sql.Tx) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM projects WHERE source_history_epoch = ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 func validateSourceHistoryEpoch(ctx context.Context, tx *sql.Tx) error {
