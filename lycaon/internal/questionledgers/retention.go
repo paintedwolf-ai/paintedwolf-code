@@ -42,7 +42,7 @@ func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opt
 
 	rows, err := tx.QueryContext(ctx, `
 		SELECT e.global_seq, e.kind, COALESCE(e.requirement_id, ''),
-		       e.is_verification, e.audit_referenced,
+		       e.session_id IS NOT NULL, e.audit_referenced,
 		       EXISTS (
 		           SELECT 1 FROM worker_decision_log d
 		           WHERE d.decision_id = e.requirement_id
@@ -74,12 +74,12 @@ func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opt
 	for rows.Next() {
 		var globalSeq int64
 		var kind, reqID string
-		var isVerif, auditRef, openDec, unaccounted int
-		if err := rows.Scan(&globalSeq, &kind, &reqID, &isVerif, &auditRef, &openDec, &unaccounted); err != nil {
+		var kept, auditRef, openDec, unaccounted int
+		if err := rows.Scan(&globalSeq, &kind, &reqID, &kept, &auditRef, &openDec, &unaccounted); err != nil {
 			_ = rows.Close()
 			return 0, fmt.Errorf("scan retention candidate: %w", err)
 		}
-		if isVerif != 0 || auditRef != 0 || openDec != 0 || opts.PinnedGlobalSeqs[globalSeq] {
+		if kept != 0 || auditRef != 0 || openDec != 0 || opts.PinnedGlobalSeqs[globalSeq] {
 			continue
 		}
 		if unaccounted != 0 && (kind == "worker_finished" || kind == "result_published" || kind == "scan_finished") {
@@ -124,7 +124,7 @@ func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opt
 			DELETE FROM event_log
 			WHERE global_seq = ?
 			  AND epoch = ?
-			  AND is_verification = 0
+			  AND session_id IS NULL
 			  AND audit_referenced = 0
 			  AND NOT EXISTS (SELECT 1 FROM event_log_audience WHERE global_seq = event_log.global_seq)`,
 			globalSeq, activeEpoch,
@@ -135,7 +135,7 @@ func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opt
 	return pruned, nil
 }
 
-// CleanupOrphanedEventsTx deletes non-verification, non-audit event_log rows
+// CleanupOrphanedEventsTx deletes event_log rows, neither kept with a session nor audited,
 // that no session still references in event_log_audience (for example after
 // session deletion cascades event_log_audience).
 func CleanupOrphanedEventsTx(ctx context.Context, tx *sql.Tx) (int64, error) {
@@ -144,7 +144,7 @@ func CleanupOrphanedEventsTx(ctx context.Context, tx *sql.Tx) (int64, error) {
 	}
 	res, err := tx.ExecContext(ctx, `
 		DELETE FROM event_log
-		WHERE is_verification = 0
+		WHERE session_id IS NULL
 		  AND audit_referenced = 0
 		  AND NOT EXISTS (
 		      SELECT 1 FROM event_log_audience a WHERE a.global_seq = event_log.global_seq

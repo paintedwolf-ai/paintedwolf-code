@@ -7,16 +7,12 @@ CREATE TABLE IF NOT EXISTS event_log_state (
     updated_at TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
 
--- Permanent record of every minted ledger and visibility epoch so no epoch ID
--- is ever reused (preventing A -> B -> A collisions).
-CREATE TABLE IF NOT EXISTS event_log_epochs (
-    epoch TEXT PRIMARY KEY CHECK (epoch != ''),
-    created_at TEXT NOT NULL
-) STRICT, WITHOUT ROWID;
-
 CREATE TABLE IF NOT EXISTS event_log (
     global_seq INTEGER PRIMARY KEY AUTOINCREMENT,
     epoch TEXT NOT NULL CHECK (epoch != ''),
+    -- The session an event is kept with, for the kinds that are the only record
+    -- of what they say. NULL for every other kind.
+    session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
     kind TEXT NOT NULL CHECK (kind != ''),
     task_id TEXT,
     requirement_id TEXT,
@@ -26,13 +22,15 @@ CREATE TABLE IF NOT EXISTS event_log (
     requirement_state TEXT,
     reason TEXT,
     payload_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(payload_json)),
-    is_verification INTEGER NOT NULL DEFAULT 0 CHECK (is_verification IN (0, 1)),
     audit_referenced INTEGER NOT NULL DEFAULT 0 CHECK (audit_referenced IN (0, 1)),
     created_at TEXT NOT NULL
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_event_log_idempotency
-    ON event_log(epoch, kind, COALESCE(task_id, ''), round, source_record_id);
+    ON event_log(epoch, kind, COALESCE(task_id, ''), round, source_record_id)
+    WHERE session_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_event_log_session
+    ON event_log(session_id, kind, source_record_id) WHERE session_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_event_log_epoch_kind
     ON event_log(epoch, kind, global_seq);
 CREATE INDEX IF NOT EXISTS idx_event_log_task
