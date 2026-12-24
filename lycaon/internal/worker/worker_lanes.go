@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -20,9 +21,33 @@ type WorkerLanes struct {
 	Lanes   *workerlane.Service
 	Records *workerrecords.Store
 	State   workerlane.LaneState
-	// Checkpoints confirms a stacked worker's base result can still be
-	// reconstructed before its first lane is prepared from it.
-	Checkpoints workerlane.Checkpoints
+	// Checkpoints confirms a result can still be reconstructed before a lane
+	// is prepared from it.
+	Checkpoints CheckpointVerifier
+}
+
+// CheckpointVerifier confirms a checkpoint can still be reconstructed.
+type CheckpointVerifier interface {
+	VerifyCheckpointReconstructible(ctx context.Context, checkpointID string) (checkpoint.Manifest, error)
+}
+
+// laneCheckpoints reads the checkpoints lanes start from.
+type laneCheckpoints struct {
+	CheckpointVerifier
+	*BranchService
+}
+
+func (c laneCheckpoints) verified(ctx context.Context, checkpointID string) (string, error) {
+	if checkpointID == "" {
+		return "", nil
+	}
+	if c.CheckpointVerifier == nil {
+		return "", errors.New("no checkpoint store")
+	}
+	if _, err := c.VerifyCheckpointReconstructible(ctx, checkpointID); err != nil {
+		return "", err
+	}
+	return checkpointID, nil
 }
 
 // ErrStackedBaseUnavailable refuses a stacked worker whose base result
@@ -38,17 +63,15 @@ func (l *WorkerLanes) round(ctx context.Context, jobID string) (workerrecords.Ro
 
 // Prepare readies the lane a round's job runs in. ok is false for a job that
 // runs no worker round.
-func (l *WorkerLanes) Prepare(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) (string, bool, error) {
+func (l *WorkerLanes) Prepare(ctx context.Context, branches *BranchService, task *api.WorkerTask, roots []projectroot.RootRef) (string, bool, error) {
 	round, ok, err := l.round(ctx, task.ID)
 	if err != nil || !ok {
 		return "", false, err
 	}
 	actor := workerrecords.Actor{SessionID: task.ParentSessionID, Role: workerrecords.RoleCoordinator, PrincipalID: task.ParentSessionID}
-	assignment, err := l.assignment(ctx, task, round)
-	if err != nil {
-		return "", true, err
-	}
-	facts, err := l.Lanes.FactsFor(ctx, l.State, l.Checkpoints, actor, round.WorkerID, assignment)
+	checkpoints := laneCheckpoints{l.Checkpoints, branches}
+	assignment := assignmentFor(checkpoints, task, round, roots)
+	facts, err := l.Lanes.FactsFor(ctx, l.State, checkpoints, actor, round.WorkerID, assignment)
 	if err != nil {
 		return "", true, err
 	}
@@ -65,7 +88,7 @@ func (l *WorkerLanes) Prepare(ctx context.Context, task *api.WorkerTask, roots [
 // Refresh prepares a fresh lane view after a landing while the worker has no
 // unsettled round. ok is false when the job ran no write round or the worker
 // is already running another round.
-func (l *WorkerLanes) Refresh(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) (bool, error) {
+func (l *WorkerLanes) Refresh(ctx context.Context, branches *BranchService, task *api.WorkerTask, roots []projectroot.RootRef) (bool, error) {
 	if task == nil || !task.EffectiveScope().IsWrite() {
 		return false, nil
 	}
@@ -77,7 +100,10 @@ func (l *WorkerLanes) Refresh(ctx context.Context, task *api.WorkerTask, roots [
 		return false, nil
 	}
 	actor := workerrecords.Actor{SessionID: task.ParentSessionID, Role: workerrecords.RoleCoordinator, PrincipalID: task.ParentSessionID}
-	facts, err := l.Lanes.FactsFor(ctx, l.State, l.Checkpoints, actor, round.WorkerID, workerlane.Assignment{Write: true})
+	if _, hasLane, err := l.Records.LatestPreparation(ctx, actor, round.WorkerID); err != nil || !hasLane {
+		return false, err
+	}
+	facts, err := l.Lanes.FactsFor(ctx, l.State, laneCheckpoints{l.Checkpoints, branches}, actor, round.WorkerID, workerlane.Assignment{Write: true})
 	if err != nil {
 		return false, err
 	}
@@ -116,27 +142,20 @@ func (l *WorkerLanes) Reviews(ctx context.Context, task *api.WorkerTask) bool {
 	return reviewer
 }
 
-// assignment is a round's lane assignment: a reviewer reads its sealed
-// subject; a stacked write task starts on its base job's settled result.
-func (l *WorkerLanes) assignment(ctx context.Context, task *api.WorkerTask, round workerrecords.Round) (workerlane.Assignment, error) {
+// assignmentFor is a round's lane assignment: a reviewer reads its sealed
+// subject; a stacked write task starts on its base job's result.
+func assignmentFor(checkpoints laneCheckpoints, task *api.WorkerTask, round workerrecords.Round, roots []projectroot.RootRef) workerlane.Assignment {
 	if subject, ok := round.Subject(); ok {
-		return workerlane.Assignment{Reviewer: true, SubjectResultID: subject.ResultID}, nil
+		return workerlane.Assignment{Reviewer: true, SubjectResultID: subject.ResultID}
 	}
-	a := workerlane.Assignment{Write: true}
-	baseJob := strings.TrimSpace(task.EffectiveScope().BaseOverlayID)
-	if baseJob == "" {
-		return a, nil
-	}
-	names, ok, err := l.Records.NamesByJob(ctx, baseJob)
-	if err != nil {
-		return a, err
-	}
-	if !ok || names.Handle == "" {
-		return a, fmt.Errorf("%w: %s has no settled result", ErrStackedBaseUnavailable, baseJob)
-	}
-	if l.Checkpoints == nil {
-		return a, fmt.Errorf("%w: no checkpoint store", ErrStackedBaseUnavailable)
-	}
-	a.BaseResultID = names.Handle
-	return a, nil
+	return workerlane.Assignment{Write: true, Base: func(ctx context.Context) (string, error) {
+		checkpointID, err := checkpoints.stackedParentCheckpoint(ctx, task, roots)
+		if err == nil {
+			checkpointID, err = checkpoints.verified(ctx, checkpointID)
+		}
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", ErrStackedBaseUnavailable, err)
+		}
+		return checkpointID, nil
+	}}
 }

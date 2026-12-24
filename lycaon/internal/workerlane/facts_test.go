@@ -21,6 +21,8 @@ func (s fakeState) PromotionUnsettled(_ context.Context, jobID string) (bool, er
 	return s.unsettled[jobID], nil
 }
 
+func (fakeState) BuiltOn(context.Context, string) ([]string, error) { return nil, nil }
+
 func (s fakeState) Readiness(context.Context, string) (bool, bool, error) {
 	return s.recovery, s.holders, nil
 }
@@ -93,10 +95,6 @@ func TestFactsAfterALandingThatRefreshed(t *testing.T) {
 	}
 	if sel := workerlane.Select(got); sel.Action != workerlane.ActionKeep {
 		t.Fatalf("a refreshed lane was refreshed again: %+v", sel)
-	}
-	stacked := f.facts(t, fakeState{}, workerlane.Assignment{Write: true, BaseResultID: "result-1"})
-	if stacked.BaseCheckpoint != "cp-job-1" {
-		t.Fatalf("stacked start = %+v", stacked)
 	}
 }
 

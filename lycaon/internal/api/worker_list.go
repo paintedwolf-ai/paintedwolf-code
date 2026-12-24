@@ -284,7 +284,7 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 		switch {
 		case d.ChangeState != "":
 			out.ResultDisposition = wire.WorkerResultDisposition(d.ChangeState)
-		case r.CheckpointID != "":
+		case r.Changed:
 			out.ResultDisposition = wire.WorkerResultOpen
 		case d.AccountedAt != "":
 			out.ResultDisposition = wire.WorkerResultAccounted

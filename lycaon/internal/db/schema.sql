@@ -5663,12 +5663,19 @@ CREATE TABLE worker_rounds (
     operation_id TEXT NOT NULL CHECK (operation_id != ''),
     created_at TEXT NOT NULL,
     settled_at TEXT,
-    -- The checkpoint the round published at settlement; '' when it changed nothing.
+    -- Whether the settled round's result has changes.
+    changed INTEGER NOT NULL DEFAULT 0 CHECK (changed IN (0, 1)),
+    -- The checkpoint that stores those changes. '' on a changed round means no
+    -- checkpoint is recorded, as an upgrade leaves the results it finds.
     checkpoint_id TEXT NOT NULL DEFAULT '',
+    -- Whether the round ran in a branch of its own, as release 1.0 gave every
+    -- job. Its result then holds no earlier round's changes.
+    own_branch INTEGER NOT NULL DEFAULT 0 CHECK (own_branch IN (0, 1)),
     -- The worker's standing brief when the round was admitted, after any change the admission made.
     brief TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (worker_id, ordinal),
-    CHECK (settled_at IS NOT NULL OR checkpoint_id = ''),
+    CHECK (settled_at IS NOT NULL OR changed = 0),
+    CHECK (changed = 1 OR checkpoint_id = ''),
     CHECK ((instruction_first_seq IS NULL) = (instruction_last_seq IS NULL)),
     CHECK (instruction_first_seq IS NULL OR (instruction_first_seq > 0 AND instruction_last_seq >= instruction_first_seq))
 ) STRICT, WITHOUT ROWID;
@@ -5683,8 +5690,13 @@ WHEN NOT EXISTS (
       AND (j.child_session_id IS NULL OR w.child_session_id IS NULL OR j.child_session_id = w.child_session_id)
 )
 BEGIN SELECT RAISE(ABORT, 'round job belongs to another worker'); END;
+-- A settled round still takes the checkpoint of changes that had none recorded.
 CREATE TRIGGER worker_rounds_settled_once BEFORE UPDATE ON worker_rounds
-WHEN OLD.settled_at IS NOT NULL OR NEW.worker_id IS NOT OLD.worker_id OR NEW.ordinal IS NOT OLD.ordinal
+WHEN (OLD.settled_at IS NOT NULL AND NOT (
+        OLD.changed = 1 AND OLD.checkpoint_id = '' AND NEW.changed = 1 AND NEW.checkpoint_id != ''
+        AND NEW.settled_at IS OLD.settled_at))
+    OR NEW.own_branch IS NOT OLD.own_branch
+    OR NEW.worker_id IS NOT OLD.worker_id OR NEW.ordinal IS NOT OLD.ordinal
     OR NEW.job_id IS NOT OLD.job_id OR NEW.operation_id IS NOT OLD.operation_id
 BEGIN SELECT RAISE(ABORT, 'a settled round is immutable'); END;
 

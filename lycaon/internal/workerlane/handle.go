@@ -6,13 +6,17 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
-	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 )
 
-// Checkpoints confirms a checkpoint can still be reconstructed.
+// Checkpoints reads the checkpoints that store results.
 type Checkpoints interface {
+	// VerifyCheckpointReconstructible confirms a checkpoint can still be
+	// reconstructed.
 	VerifyCheckpointReconstructible(ctx context.Context, checkpointID string) (checkpoint.Manifest, error)
+	// StoredCheckpoint names the checkpoint of a changed result whose round
+	// records none, and records it. It refuses changes that nothing stores.
+	StoredCheckpoint(ctx context.Context, jobID string) (string, error)
 }
 
 var (
@@ -54,8 +58,11 @@ func (s *Service) Handle(ctx context.Context, checkpoints Checkpoints, actor wor
 			return Handle{}, ErrResultUnsettled
 		}
 		h := Handle{ResultID: ref.ResultID, WorkerID: ref.WorkerID, JobID: ref.JobID, Ordinal: r.Ordinal, CheckpointID: r.CheckpointID}
-		if h.CheckpointID == "" {
+		if !r.Changed {
 			return h, nil
+		}
+		if h.CheckpointID, err = checkpointOf(ctx, checkpoints, r); err != nil {
+			return Handle{}, err
 		}
 		if _, err := checkpoints.VerifyCheckpointReconstructible(ctx, h.CheckpointID); err != nil {
 			return Handle{}, fmt.Errorf("%w: %s: %w", ErrHandleStale, h.CheckpointID, err)
@@ -65,4 +72,9 @@ func (s *Service) Handle(ctx context.Context, checkpoints Checkpoints, actor wor
 	return Handle{}, workerrecords.ErrRoundNotFound
 }
 
-var _ Checkpoints = (*recovery.Coordinator)(nil)
+func checkpointOf(ctx context.Context, checkpoints Checkpoints, r workerrecords.Round) (string, error) {
+	if r.CheckpointID != "" {
+		return r.CheckpointID, nil
+	}
+	return checkpoints.StoredCheckpoint(ctx, r.JobID)
+}

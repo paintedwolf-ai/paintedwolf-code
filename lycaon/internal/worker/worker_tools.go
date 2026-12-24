@@ -278,7 +278,7 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 			row := map[string]any{"round": r.Ordinal, "settled": r.SettledAt != ""}
 			if r.ResultID != "" {
 				row["overlay_id"] = r.ResultID
-				row["changed"] = r.CheckpointID != ""
+				row["changed"] = r.Changed
 			}
 			rounds = append(rounds, row)
 		}

@@ -26,11 +26,11 @@ const (
 
 // ResultDisposition names what became of a settled result: its change state,
 // else open while its checkpoint holds changes, else whether it was accounted for.
-func ResultDisposition(changeState, checkpointID, accountedAt string) string {
+func ResultDisposition(changeState string, changed bool, accountedAt string) string {
 	switch {
 	case changeState != "":
 		return changeState
-	case checkpointID != "":
+	case changed:
 		return ResultOpen
 	case accountedAt != "":
 		return ResultAccounted

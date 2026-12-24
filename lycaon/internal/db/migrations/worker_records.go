@@ -65,7 +65,7 @@ type legacyWorkerJob struct {
 	id, projectID, childSessionID, agentType, scopeJSON, brief, status    string
 	executionTarget, workflowRunID, workflowPhase, workflowWorkID         string
 	delegationID, legID, createdAt, completedAt, landedChangeID, landedAt string
-	resultID                                                              string
+	resultID, mergeStatus, workspace                                      string
 }
 
 type legacyDelegation struct {
@@ -131,7 +131,8 @@ func loadLegacyWorkerJobs(ctx context.Context, tx *sql.Tx, sessionID string) (ou
 			j.agent_type, COALESCE(j.scope_json, ''), j.brief, j.status, j.execution_target,
 			CASE WHEN r.id IS NULL THEN '' ELSE r.id END, j.workflow_phase, j.workflow_work_id,
 			COALESCE(d.id, ''), COALESCE(dl.id, ''), j.created_at, COALESCE(j.completed_at, ''),
-			COALESCE(l.id, ''), COALESCE(l.created_at, ''), COALESCE(res.id, '')
+			COALESCE(l.id, ''), COALESCE(l.created_at, ''), COALESCE(res.id, ''), COALESCE(j.merge_status, ''),
+			COALESCE(j.workspace_relpath, '')
 		FROM worker_jobs j
 		LEFT JOIN sessions c ON c.id = j.child_session_id
 		LEFT JOIN workflow_runs r ON r.id = j.workflow_run_id
@@ -149,7 +150,7 @@ func loadLegacyWorkerJobs(ctx context.Context, tx *sql.Tx, sessionID string) (ou
 		var j legacyWorkerJob
 		if err := rows.Scan(&j.id, &j.projectID, &j.childSessionID, &j.agentType, &j.scopeJSON, &j.brief, &j.status,
 			&j.executionTarget, &j.workflowRunID, &j.workflowPhase, &j.workflowWorkID, &j.delegationID, &j.legID,
-			&j.createdAt, &j.completedAt, &j.landedChangeID, &j.landedAt, &j.resultID); err != nil {
+			&j.createdAt, &j.completedAt, &j.landedChangeID, &j.landedAt, &j.resultID, &j.mergeStatus, &j.workspace); err != nil {
 			return nil, err
 		}
 		out = append(out, j)
@@ -241,9 +242,10 @@ func insertLegacyWorker(ctx context.Context, tx *sql.Tx, sessionID, name string,
 	for i, job := range group {
 		settled := legacyRoundSettledAt(group, i)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO worker_rounds (
-				worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			workerID, i+1, job.id, job.executionTarget, "migration:round:"+job.id, job.createdAt, settled); err != nil {
+				worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, changed, own_branch
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			workerID, i+1, job.id, job.executionTarget, "migration:round:"+job.id, job.createdAt, settled, settled != nil && job.hasChanges(),
+			settled != nil || job.workspace != ""); err != nil {
 			return err
 		}
 		if job.landedChangeID != "" && job.resultID != "" {
@@ -256,6 +258,12 @@ func insertLegacyWorker(ctx context.Context, tx *sql.Tx, sessionID, name string,
 		}
 	}
 	return nil
+}
+
+// hasChanges reports a result whose changes landed or are still open. Where
+// open changes are stored is on disk, so no checkpoint is recorded here.
+func (j legacyWorkerJob) hasChanges() bool {
+	return j.landedChangeID != "" || api.WorkerMergeStatus(j.mergeStatus).IsInFlight()
 }
 
 // legacyRoundSettledAt settles a terminal job's round when it completed. A

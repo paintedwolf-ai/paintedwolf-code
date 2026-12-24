@@ -199,8 +199,8 @@ func (f *lifecycleFixture) settleJob(t *testing.T, w workerrecords.Worker, ordin
 	testutil.FailErr(t, "insert worker_results "+jobID, err)
 
 	_, err = f.db.ExecContext(t.Context(),
-		`UPDATE worker_rounds SET settled_at = ?, checkpoint_id = ? WHERE worker_id = ? AND ordinal = ?`,
-		now, checkpointID, w.ID, ordinal)
+		`UPDATE worker_rounds SET settled_at = ?, changed = (? != ''), checkpoint_id = ? WHERE worker_id = ? AND ordinal = ?`,
+		now, checkpointID, checkpointID, w.ID, ordinal)
 	testutil.FailErr(t, "settle worker_rounds "+jobID, err)
 
 	if deliver {

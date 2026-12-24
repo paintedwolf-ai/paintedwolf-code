@@ -3,6 +3,7 @@ package workerlane
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
@@ -56,6 +57,24 @@ func (s M14State) Readiness(_ context.Context, root string) (bool, bool, error) 
 	}
 	recovery := snap.Readiness == claim.StateRecoveryRequired || snap.Readiness == claim.StateFailedPreparation
 	return recovery, snap.Command == claim.CommandRunning, nil
+}
+
+// BuiltOn follows a result's bases while their changes are open.
+func (s M14State) BuiltOn(_ context.Context, jobID string) ([]string, error) {
+	var out []string
+	task, ok := s.Jobs.Get(strings.TrimSpace(jobID))
+	for ok && task != nil {
+		baseID := strings.TrimSpace(task.EffectiveScope().BaseOverlayID)
+		if baseID == "" || slices.Contains(out, baseID) {
+			break
+		}
+		if task, ok = s.Jobs.Get(baseID); ok && task != nil && task.MergeStatus.IsInFlight() {
+			out = append(out, baseID)
+		} else {
+			break
+		}
+	}
+	return out, nil
 }
 
 var _ LaneState = M14State{}
