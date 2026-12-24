@@ -97,7 +97,7 @@ func (m *Verdicts) RecordReviewLoopVerdict(
 		out.Terminal = true
 		out.Attempt = attemptSoFar
 		committedVars = runstate.StampReviewVerdict(questionVars, key, verdict)
-		committedVars = runstate.SatisfyGateInVars(committedVars, "evidence_passed:"+key)
+		committedVars = runstate.AcceptGate(committedVars, "evidence_passed:"+key, questionledgers.GateReviewVerdict, operationID)
 	case out.Valid && rl.FollowupAttempts > 0:
 		committedVars = questionVars
 		out.Attempt = attemptSoFar

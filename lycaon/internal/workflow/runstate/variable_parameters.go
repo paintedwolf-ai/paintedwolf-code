@@ -87,7 +87,7 @@ func StampDepthParamSkips(vars map[string]any, manifest workflowdef.Manifest) ma
 		if def.ReviewLoop != nil && conditions.DotPathTruthy(vars, "phase_skipped."+def.ID) {
 			key := strings.TrimSpace(def.ReviewLoop.EvidenceKey)
 			if key != "" {
-				vars = SetGateSatisfied(vars, "evidence_passed:"+key, true)
+				vars = PassGate(vars, "evidence_passed:"+key)
 			}
 		}
 	}

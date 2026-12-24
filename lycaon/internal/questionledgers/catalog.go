@@ -203,6 +203,7 @@ const (
 	AudienceWorkerJob         EventAudience = "worker_job"         // parent_session_id + child_session_id of worker_jobs(task_id)
 	AudienceWorkerCoordinator EventAudience = "worker_coordinator" // parent_session_id only of worker_jobs(task_id)
 	AudienceScanSession       EventAudience = "scan_session"       // session_id(s) in session_scan_bindings(task_id)
+	AudienceWorkflowRun       EventAudience = "workflow_run"       // session_id of workflow_runs(task_id)
 	AudienceOwnedSession      EventAudience = "owned_session"      // explicit SessionID verified against sessions(id)
 )
 
@@ -287,6 +288,24 @@ var eventCatalog = map[string]EventKindSpec{
 		Audience:       AudienceScanSession,
 		HasTaskID:      true,
 		HasTaskOutcome: true,
+	},
+	"gate_accepted": {
+		Kind:                "gate_accepted",
+		PermissionKind:      "session",
+		Audience:            AudienceWorkflowRun,
+		HasTaskID:           true,
+		HasRequirementID:    true,
+		HasRequirementState: true,
+		HasReason:           true,
+	},
+	"gate_withdrawn": {
+		Kind:                "gate_withdrawn",
+		PermissionKind:      "session",
+		Audience:            AudienceWorkflowRun,
+		HasTaskID:           true,
+		HasRequirementID:    true,
+		HasRequirementState: true,
+		HasReason:           true,
 	},
 }
 

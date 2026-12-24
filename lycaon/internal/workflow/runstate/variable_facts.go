@@ -49,18 +49,6 @@ func deepCloneVar(value any) any {
 	}
 }
 
-func SetGateSatisfied(vars map[string]any, gate string, satisfied bool) map[string]any {
-	vars = CloneVars(vars)
-	current, _ := vars["gates"].(map[string]any)
-	gates := make(map[string]any, len(current)+1)
-	for name, value := range current {
-		gates[name] = value
-	}
-	gates[gate] = satisfied
-	vars["gates"] = gates
-	return vars
-}
-
 func SaveBaselinePosture(vars map[string]any, posture api.SessionPosture) map[string]any {
 	vars = CloneVars(vars)
 	vars = SetHostVar(vars, BaselinePostureKey, string(posture))

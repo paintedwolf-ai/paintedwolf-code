@@ -48,7 +48,7 @@ func ApplyPhaseOnEnter(ctx context.Context, req PhaseEnterRequest) (map[string]a
 			if conditions.DotPathTruthy(vars, "phase_skipped."+req.PhaseID) {
 				key := strings.TrimSpace(def.ReviewLoop.EvidenceKey)
 				if key != "" {
-					vars = runstate.SetGateSatisfied(vars, "evidence_passed:"+key, true)
+					vars = runstate.PassGate(vars, "evidence_passed:"+key)
 				}
 			}
 		}

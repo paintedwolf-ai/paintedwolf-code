@@ -103,7 +103,7 @@ func RegisterFanoutPlanTool(reg *tools.DefaultRegistry, runs *Fanout) error {
 			return "", err
 		}
 		vars = runstate.StampFanoutPlan(vars, plan)
-		vars = runstate.SetGateSatisfied(vars, "fanout_planned", true)
+		vars = runstate.AcceptGate(vars, "fanout_planned", questionledgers.GateFanoutPlan, tctx.Identity.ToolCallID)
 		commandCtx := runstate.WithCommandOperation(runstate.WithExpectedRevision(ctx, active.Revision), tctx.Identity.ToolCallID)
 		if err := runs.Journal.Commit(commandCtx, active, "fanout_plan", args, vars, nil, "", runstate.WorkerMutation{}, nil); err != nil {
 			return "", err

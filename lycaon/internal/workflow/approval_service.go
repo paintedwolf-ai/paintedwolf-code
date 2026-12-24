@@ -129,7 +129,7 @@ func (m *Approvals) recordHumanApproval(ctx context.Context, runID, projectDir s
 		return run, runstate.ErrHumanApprovalNotReady
 	}
 	approvalDigest := workflowdef.HashBlueprintContent(approval.Content)
-	vars = recordApprovalInVars(vars, approvalDigest)
+	vars = recordApprovalInVars(vars, questionledgers.GateHumanApproval, approvalDigest)
 	channel := runstate.ApprovalChannel(ctx)
 	if strings.TrimSpace(channel) == "" {
 		channel = runstate.ApprovalChannelChat
@@ -199,10 +199,11 @@ func (m *Approvals) InheritedApprovalSnapshot(
 }
 
 // recordApprovalInVars records approval of the blueprint content with digest.
-func recordApprovalInVars(vars map[string]any, digest string) map[string]any {
+// kind says whether a person or the run's own setting approved it.
+func recordApprovalInVars(vars map[string]any, kind questionledgers.GateEvidenceKind, digest string) map[string]any {
 	vars = runstate.SetHumanApprovalIssued(vars, true)
 	vars = runstate.SetHumanApprovalHash(vars, digest)
-	return runstate.SatisfyGateInVars(vars, "human_approval")
+	return runstate.AcceptGate(vars, "human_approval", kind, digest)
 }
 
 func (m *Approvals) AutoApproveOnPhase(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, def workflowdef.PhaseDef, vars map[string]any) (map[string]any, error) {
@@ -226,7 +227,7 @@ func (m *Approvals) AutoApproveOnPhase(ctx context.Context, run *api.WorkflowRun
 	if !approval.Ready {
 		return vars, nil
 	}
-	return recordApprovalInVars(vars, workflowdef.HashBlueprintContent(approval.Content)), nil
+	return recordApprovalInVars(vars, questionledgers.GateAutoApproval, workflowdef.HashBlueprintContent(approval.Content)), nil
 }
 
 // HumanApprovalAdvancedHook reports executable work after an approval transition.

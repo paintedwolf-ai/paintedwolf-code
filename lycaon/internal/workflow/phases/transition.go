@@ -92,7 +92,7 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 		run.EndMessageID = boundary.ID
 		messages = append(messages, boundary)
 	}
-	if err := m.Journal.CommitMessages(ctx, run, "fire_transition", payload, vars, messages, posture, runstate.WorkerMutation{}, nil); err != nil {
+	if err := m.Journal.CommitPhaseEntry(ctx, run, "fire_transition", payload, vars, messages, posture); err != nil {
 		return nil, err
 	}
 	m.Feedback.NotifyPending(ctx, run.SessionID, vars)
@@ -161,7 +161,7 @@ func clearChoiceEntryProofs(vars map[string]any, target workflowdef.PhaseDef) ma
 		if gate == "" {
 			continue
 		}
-		vars = runstate.SetGateSatisfied(vars, gate, false)
+		vars = runstate.ResetGate(vars, gate)
 	}
 	conditions.DeleteDotPath(vars, "phase_skipped."+target.ID)
 	vars = runstate.SetHostVar(vars, runstate.ReviewLoopAttemptPath(target.ID), "0")
