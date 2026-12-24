@@ -250,12 +250,13 @@ func shelveOverlayHandler(deps WorkerToolDeps) tools.ToolHandler {
 		if err != nil {
 			return "", ToolRejectFromError(ShelveOverlayTool, "", "", err, handle)
 		}
-		payload := map[string]any{"overlay_id": d.ResultID, "status": d.ChangeState, "reason": d.ShelveReason, "accounted": d.AccountedAt != ""}
-		if workerName, stopped, _ := deps.Ops.Reader.WorkerStoppedWithWorkLeft(ctx, coordinatorActor(tctx), handle); stopped {
-			payload["worker"] = workerName
-			payload["worker_stopped_with_work_left"] = true
-		}
-		raw, err := json.Marshal(payload)
+		raw, err := json.Marshal(struct {
+			OverlayID string `json:"overlay_id"`
+			Status    string `json:"status"`
+			Reason    string `json:"reason"`
+			Accounted bool   `json:"accounted"`
+			api.ResultWorkerState
+		}{d.ResultID, d.ChangeState, d.ShelveReason, d.AccountedAt != "", resultWorkerState(ctx, deps.Ops, coordinatorActor(tctx), handle)})
 		return string(raw), err
 	}
 }
