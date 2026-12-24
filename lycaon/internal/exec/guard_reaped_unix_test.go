@@ -34,7 +34,11 @@ type fakeProcess struct {
 	refuses map[syscall.Signal]error
 	// uncertain inspections pass before the process can be identified.
 	uncertain int
-	signals   []syscall.Signal
+	// lingers keeps the process running after an accepted SIGKILL.
+	lingers bool
+	// unreadable hides the start time and the session of a running process.
+	unreadable bool
+	signals    []syscall.Signal
 }
 
 // fakeProcessTable is a host whose processes react to signals and whose
@@ -70,7 +74,7 @@ func (f *fakeProcessTable) live(pid int) *fakeProcess {
 
 func (f *fakeProcessTable) signal(inc osprocess.Incarnation, sig syscall.Signal) error {
 	p := f.live(inc.PID)
-	if p == nil || p.inc != inc {
+	if p == nil || p.inc != inc || p.unreadable {
 		return syscall.ESRCH
 	}
 	p.signals = append(p.signals, sig)
@@ -84,7 +88,9 @@ func (f *fakeProcessTable) signal(inc osprocess.Incarnation, sig syscall.Signal)
 	case syscall.SIGCONT:
 		p.state = osprocess.StateRunning
 	case syscall.SIGKILL:
-		p.state = osprocess.StateExited
+		if !p.lingers {
+			p.state = osprocess.StateExited
+		}
 	default:
 	}
 	return nil
@@ -131,7 +137,7 @@ func (f *fakeProcessTable) ops() guardOps {
 			incarnationOf: func(pid int) (osprocess.Incarnation, bool) {
 				f.mu.Lock()
 				defer f.mu.Unlock()
-				if p := f.live(pid); p != nil {
+				if p := f.live(pid); p != nil && !p.unreadable {
 					return p.inc, true
 				}
 				return osprocess.Incarnation{}, false
@@ -140,12 +146,15 @@ func (f *fakeProcessTable) ops() guardOps {
 				f.mu.Lock()
 				defer f.mu.Unlock()
 				p := f.live(inc.PID)
-				return p != nil && p.inc == inc
+				return p != nil && p.inc == inc && !p.unreadable
 			},
 			inspectSessionMember: func(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
 				f.mu.Lock()
 				defer f.mu.Unlock()
 				p := f.live(pid)
+				if p != nil && p.unreadable {
+					return osprocess.Incarnation{}, osprocess.SessionMemberUncertain
+				}
 				if p == nil || p.sid != sid {
 					return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
 				}
@@ -163,7 +172,11 @@ func (f *fakeProcessTable) ops() guardOps {
 			signalSessionMember: func(inc osprocess.Incarnation, sid int, sig syscall.Signal) error {
 				f.mu.Lock()
 				defer f.mu.Unlock()
-				if p := f.live(inc.PID); p == nil || p.sid != sid {
+				p := f.live(inc.PID)
+				if p != nil && p.unreadable {
+					return syscall.EAGAIN
+				}
+				if p == nil || p.sid != sid {
 					return syscall.ESRCH
 				}
 				return f.signal(inc, sig)
@@ -177,7 +190,9 @@ func (f *fakeProcessTable) ops() guardOps {
 		incarnationState: func(inc osprocess.Incarnation) osprocess.ProcessState {
 			f.mu.Lock()
 			defer f.mu.Unlock()
-			if p := f.live(inc.PID); p != nil && p.inc == inc {
+			if p := f.live(inc.PID); p != nil && p.unreadable {
+				return osprocess.StateUnknown
+			} else if p != nil && p.inc == inc {
 				return p.state
 			}
 			return osprocess.StateExited
@@ -198,6 +213,15 @@ func (f *fakeProcessTable) ops() guardOps {
 				}
 			}
 		},
+	}
+}
+
+// reaperOps is the same host as the companion sees it, with marked processes.
+func (f *fakeProcessTable) reaperOps(marked ...osprocess.Incarnation) reaperOps {
+	ops := f.ops()
+	return reaperOps{
+		processTable: ops.processTable, stopPoll: ops.stopPoll,
+		markedProcesses: func(string) ([]osprocess.Incarnation, error) { return marked, nil },
 	}
 }
 
@@ -241,10 +265,10 @@ func requireCleaned(t *testing.T, table *fakeProcessTable, spared []*fakeProcess
 			}
 			continue
 		}
-		if p.state == osprocess.StateStopped {
+		if p.state == osprocess.StateStopped && !p.lingers {
 			t.Errorf("process %d was left stopped after %v", p.inc.PID, p.signals)
 		}
-		if p.state != osprocess.StateExited && p.refuses[syscall.SIGKILL] == nil {
+		if p.state != osprocess.StateExited && !p.lingers && p.refuses[syscall.SIGKILL] == nil {
 			t.Errorf("member %d survived with %v", p.inc.PID, p.signals)
 		}
 		if resolved && slices.Index(p.signals, syscall.SIGKILL) == 0 {
@@ -306,6 +330,18 @@ func TestSweepOfAReapedSession(t *testing.T) {
 			table.stray = []int{300}
 			return []*fakeProcess{table.add(300, otherSession)}
 		}},
+		{name: "a known member left and the session ID is reused", arrange: func(table *fakeProcessTable, member *fakeProcess) []*fakeProcess {
+			member.sid = otherSession
+			return []*fakeProcess{member, table.add(300, fakeSession)}
+		}, unresolved: true, wantScans: func(scans int) bool { return scans == 0 }},
+		{name: "a member outlives its kill", arrange: func(_ *fakeProcessTable, member *fakeProcess) []*fakeProcess {
+			member.lingers = true
+			return nil
+		}, unresolved: true},
+		{name: "a member cannot be read", arrange: func(_ *fakeProcessTable, member *fakeProcess) []*fakeProcess {
+			member.unreadable = true
+			return []*fakeProcess{member}
+		}, unresolved: true},
 		{name: "a known member's PID was reused", arrange: func(table *fakeProcessTable, member *fakeProcess) []*fakeProcess {
 			member.state = osprocess.StateExited
 			reused := &fakeProcess{inc: osprocess.Incarnation{PID: member.inc.PID, Start: 999}, sid: otherSession, state: osprocess.StateRunning}
@@ -407,11 +443,7 @@ func TestReaperKeepsDirectoriesWhileAProcessIsUnaccountedFor(t *testing.T) {
 				apply(table, late, times)
 				scratch := filepath.Join(t.TempDir(), "scratch")
 				testutil.FailErr(t, "create scratch", os.Mkdir(scratch, 0o700))
-				ops := table.ops()
-				reapWithOps(strings.NewReader(fmt.Sprintf("+g%d\n+d%s\n", fakeSession, scratch)), reaperOps{
-					processTable: ops.processTable, stopPoll: ops.stopPoll,
-					markedProcesses: func(string) ([]osprocess.Incarnation, error) { return nil, nil },
-				})
+				reapWithOps(strings.NewReader(fmt.Sprintf("+g%d\n+d%s\n", fakeSession, scratch)), table.reaperOps())
 				if leader.state != osprocess.StateExited {
 					t.Error("the leader survived")
 				}
@@ -427,6 +459,102 @@ func TestReaperKeepsDirectoriesWhileAProcessIsUnaccountedFor(t *testing.T) {
 	}
 }
 
+// Listing a process and signalling it is not enough: a directory goes only when
+// each process the companion had to end is seen to have ended.
+func TestReaperKeepsDirectoriesUntilEveryProcessHasEnded(t *testing.T) {
+	kinds := map[string]struct {
+		line string
+		pid  int
+	}{
+		"group leader":   {fmt.Sprintf("+g%d:%d\n", fakeSession, fakeSession), fakeSession},
+		"group member":   {fmt.Sprintf("+g%d:%d\n+m%d:101:101\n", fakeSession, fakeSession, fakeSession), 101},
+		"process":        {"+p101:101\n", 101},
+		"marked process": {"+b/nowhere/mark\n", 101},
+	}
+	faults := map[string]func(*fakeProcess){
+		"none":                  func(*fakeProcess) {},
+		"refuses the signal":    func(p *fakeProcess) { p.refuses = map[syscall.Signal]error{syscall.SIGKILL: syscall.EPERM} },
+		"outlives the signal":   func(p *fakeProcess) { p.lingers = true },
+		"cannot be read":        func(p *fakeProcess) { p.unreadable = true },
+		"ended before the stop": func(p *fakeProcess) { p.state = osprocess.StateExited },
+	}
+	for kind, entry := range kinds {
+		for fault, apply := range faults {
+			t.Run(kind+"/"+fault, func(t *testing.T) {
+				table := &fakeProcessTable{}
+				table.add(fakeSession, fakeSession)
+				target := table.add(101, fakeSession)
+				if entry.pid == fakeSession {
+					target = table.procs[0]
+				}
+				apply(target)
+				scratch := filepath.Join(t.TempDir(), "scratch")
+				testutil.FailErr(t, "create scratch", os.Mkdir(scratch, 0o700))
+				ops := table.reaperOps()
+				if kind == "marked process" {
+					ops = table.reaperOps(target.inc)
+				}
+				reapWithOps(strings.NewReader(entry.line+"+d"+scratch+"\n"), ops)
+				ended := target.state == osprocess.StateExited
+				if _, err := os.Stat(scratch); errors.Is(err, os.ErrNotExist) != ended {
+					t.Errorf("directory stat = %v with the process ended = %t", err, ended)
+				}
+			})
+		}
+	}
+}
+
+// A process that left the session reserves nothing. What runs under the session
+// ID afterwards belongs to others, and the one that left may still use a directory.
+func TestReaperSparesAReusedSessionWhoseMemberLeft(t *testing.T) {
+	table := &fakeProcessTable{}
+	left, other := table.add(101, otherSession), table.add(300, fakeSession)
+	scratch := filepath.Join(t.TempDir(), "scratch")
+	testutil.FailErr(t, "create scratch", os.Mkdir(scratch, 0o700))
+	lines := fmt.Sprintf("+g%d:%d\n+m%d:101:101\n+d%s\n", fakeSession, fakeSession, fakeSession, scratch)
+	reapWithOps(strings.NewReader(lines), table.reaperOps())
+	for _, p := range []*fakeProcess{left, other} {
+		if len(p.signals) != 0 {
+			t.Errorf("process %d is not a member of the session but got %v", p.inc.PID, p.signals)
+		}
+	}
+	if _, err := os.Stat(scratch); err != nil {
+		t.Errorf("directory of a running process is gone: %v", err)
+	}
+}
+
+// Only a member that stays in the session through the listing makes it count.
+func TestASessionListingCountsOnlyWhileItsWitnessStays(t *testing.T) {
+	leave := func(p *fakeProcess) { p.sid = otherSession }
+	for name, tc := range map[string]struct {
+		before, during func(*fakeProcess)
+		counts         bool
+	}{
+		"stays":                {counts: true},
+		"left before":          {before: leave},
+		"leaves meanwhile":     {during: leave},
+		"ends meanwhile":       {during: func(p *fakeProcess) { p.state = osprocess.StateExited }},
+		"unreadable meanwhile": {during: func(p *fakeProcess) { p.unreadable = true }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			table := &fakeProcessTable{}
+			witness, listed := table.add(101, fakeSession), table.add(300, fakeSession)
+			if tc.before != nil {
+				tc.before(witness)
+			}
+			table.onList = func(int) {
+				if tc.during != nil {
+					tc.during(witness)
+				}
+			}
+			members, outcome := scanSession(fakeSession, witness.inc, table.ops().processTable)
+			if (outcome == scanValid) != tc.counts || slices.Contains(members, listed.inc) != tc.counts {
+				t.Errorf("outcome = %v members = %v want counted = %t", outcome, members, tc.counts)
+			}
+		})
+	}
+}
+
 // The rule is the same for a mark whose processes cannot be listed.
 func TestReaperKeepsAMarkWhoseProcessesCannotBeListed(t *testing.T) {
 	for _, listErr := range []error{nil, syscall.EAGAIN} {
@@ -435,10 +563,9 @@ func TestReaperKeepsAMarkWhoseProcessesCannotBeListed(t *testing.T) {
 		for _, name := range []string{"own", "foreign"} {
 			testutil.FailErr(t, "write marker", os.WriteFile(filepath.Join(mark, name), nil, 0o400))
 		}
-		reapWithOps(strings.NewReader("+b"+mark+"\n"), reaperOps{
-			processTable:    (&fakeProcessTable{}).ops().processTable,
-			markedProcesses: func(string) ([]osprocess.Incarnation, error) { return nil, listErr },
-		})
+		ops := (&fakeProcessTable{}).reaperOps()
+		ops.markedProcesses = func(string) ([]osprocess.Incarnation, error) { return nil, listErr }
+		reapWithOps(strings.NewReader("+b"+mark+"\n"), ops)
 		if _, err := os.Stat(mark); errors.Is(err, os.ErrNotExist) != (listErr == nil) {
 			t.Errorf("mark stat = %v after listing its processes returned %v", err, listErr)
 		}
