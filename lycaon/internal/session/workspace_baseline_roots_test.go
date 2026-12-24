@@ -67,7 +67,8 @@ func TestSnapshotWorkspaceFromRootsKeysBaselineGrammar(t *testing.T) {
 	testutil.FailErr(t, "secondary dir", err)
 	testutil.FailErr(t, "change branch file", os.WriteFile(filepath.Join(branch, secondaryDir, "y.txt"), []byte("changed\n"), 0o600))
 
-	changed := DiffBranchWorkspaceSnapshot(roots, branch, snapshot)
+	changed, err := DiffBranchWorkspaceSnapshot(roots, branch, snapshot)
+	testutil.FailErr(t, "compare with the snapshot", err)
 	if !slices.Equal(changed, []string{"@shared/y.txt"}) {
 		t.Fatalf("changed = %v", changed)
 	}

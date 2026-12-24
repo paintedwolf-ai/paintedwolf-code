@@ -1,6 +1,7 @@
 package session
 
 import (
+	"errors"
 	"io/fs"
 	"path/filepath"
 	"sort"
@@ -16,33 +17,26 @@ type WorkspaceFileFingerprint struct {
 	MtimeNano int64 `json:"mtime_ns"`
 }
 
-// SnapshotWorkspace fingerprints a project tree.
+// SnapshotWorkspace fingerprints a project tree. It fails if any part of the tree cannot be read.
 func SnapshotWorkspace(projectDir string) (map[string]WorkspaceFileFingerprint, error) {
+	out := make(map[string]WorkspaceFileFingerprint)
 	projectDir = strings.TrimSpace(projectDir)
 	if projectDir == "" {
-		return nil, nil
+		return out, nil
 	}
-	out := make(map[string]WorkspaceFileFingerprint)
 	if err := walkSnapshotDir(projectDir, out); err != nil {
 		return nil, err
-	}
-	if len(out) == 0 {
-		return nil, nil
 	}
 	return out, nil
 }
 
 // DiffWorkspaceSnapshot returns repo-relative paths that changed since baseline.
-func DiffWorkspaceSnapshot(projectDir string, baseline map[string]WorkspaceFileFingerprint) []string {
-	projectDir = strings.TrimSpace(projectDir)
-	if projectDir == "" || baseline == nil {
-		return nil
-	}
+func DiffWorkspaceSnapshot(projectDir string, baseline map[string]WorkspaceFileFingerprint) ([]string, error) {
 	current, err := SnapshotWorkspace(projectDir)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return diffWorkspaceSnapshots(baseline, current)
+	return diffWorkspaceSnapshots(baseline, current), nil
 }
 
 func diffWorkspaceSnapshots(baseline, current map[string]WorkspaceFileFingerprint) []string {
@@ -72,17 +66,22 @@ func diffWorkspaceSnapshots(baseline, current map[string]WorkspaceFileFingerprin
 	return changed
 }
 
+// walkSnapshotDir leaves out only what is gone: a tree without its unreadable
+// parts would compare as if nothing had changed there.
 func walkSnapshotDir(projectDir string, out map[string]WorkspaceFileFingerprint) error {
 	return filepath.WalkDir(projectDir, func(walked string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
+		if errors.Is(walkErr, fs.ErrNotExist) {
 			return oswalk.Skip(walkErr)
+		}
+		if walkErr != nil {
+			return walkErr
 		}
 		if walked == projectDir {
 			return nil
 		}
 		rel, err := filepath.Rel(projectDir, walked)
 		if err != nil {
-			return oswalk.Skip(err)
+			return err
 		}
 		relSlash := filepath.ToSlash(rel)
 		if d.IsDir() {
@@ -95,8 +94,11 @@ func walkSnapshotDir(projectDir string, out map[string]WorkspaceFileFingerprint)
 			return nil
 		}
 		info, err := d.Info()
-		if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
 			return oswalk.Skip(err)
+		}
+		if err != nil {
+			return err
 		}
 		recordFingerprint(out, relSlash, info)
 		return nil
