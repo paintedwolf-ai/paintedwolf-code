@@ -211,7 +211,7 @@ func analyzeRegion(ctx context.Context, host EmbeddedRegion, src []byte) embedde
 
 	var child TreeFacts
 	malformed := false
-	err := borrowRegion(ctx, *entry, embSrc, func(tree *gotreesitter.Tree, f TreeFacts) error {
+	err := BorrowFacts(ctx, *entry, embSrc, func(tree *gotreesitter.Tree, f TreeFacts) error {
 		child = f
 		root := tree.RootNode()
 		malformed = root == nil || root.HasErrorOrMissing()
@@ -266,23 +266,4 @@ func analyzeRegion(ctx context.Context, host EmbeddedRegion, src []byte) embedde
 		out.callables = append(out.callables, mapped)
 	}
 	return out
-}
-
-// A sealed cohort holds its host slot and a stable source copy. Embedded
-// parses are synchronous and non-recursive (CSS/JS/TS/TSX). Borrow its
-// source slice directly: at most one live child per active host and no
-// independent reservation that could starve every host at saturation.
-func borrowRegion(ctx context.Context, entry grammars.LangEntry, src []byte, visit func(*gotreesitter.Tree, TreeFacts) error) error {
-	owner, _ := ctx.Value(activeHostKey{}).(*analysisScope)
-	if owner == nil {
-		return BorrowFacts(ctx, entry, src, NavigationFacts, visit)
-	}
-	child, cancel, err := owner.lease(ctx)
-	if err != nil {
-		return err
-	}
-	defer cancel()
-	stop := context.AfterFunc(ctx, cancel)
-	defer stop()
-	return borrowDirect(child, entry, src, NavigationFacts, visit, owner)
 }

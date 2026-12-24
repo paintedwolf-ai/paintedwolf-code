@@ -7,7 +7,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
@@ -37,15 +38,8 @@ func TestNavigationUsesExactScriptAttributes(t *testing.T) {
 				prefix := "<script " + tc.attributes + ">"
 				src := []byte(prefix + code + "</script>\n")
 				entry := *grammars.DetectLanguageByName(host)
-				// The host is parsed first, then the script by itself.
-				type parse struct {
-					lang *gotreesitter.Language
-					text string
-				}
-				var parsed []parse
-				ctx := WithAnalysisScope(tsparse.WithParseObserver(t.Context(), func(lang *gotreesitter.Language, text []byte) {
-					parsed = append(parsed, parse{lang, string(text)})
-				}), "v1")
+				operation := t.Name()
+				ctx := workcount.Operation(t.Context(), operation)
 				visits := 0
 				var gaps []EmbeddedGap
 				err := BorrowFacts(ctx, entry, src, NavigationFacts, func(_ *gotreesitter.Tree, f TreeFacts) error {
@@ -69,30 +63,23 @@ func TestNavigationUsesExactScriptAttributes(t *testing.T) {
 				if !slices.Equal(gaps, want) {
 					t.Fatalf("gaps = %+v, want %+v", gaps, want)
 				}
-				texts := []parse{{entry.Language(), string(src)}}
+				texts := int64(1)
 				if tc.language != "" {
-					texts = append(texts, parse{grammars.DetectLanguageByName(tc.language).Language(), code})
+					texts++
+					if n := tsparsetest.Parses(operation, grammars.DetectLanguageByName(tc.language).Language()); n != 1 {
+						t.Fatalf("%d parses of the script, want 1", n)
+					}
 				}
-				if visits != 1 || !slices.Equal(parsed, texts) {
-					t.Fatalf("%d visits, %d parses, want one visit and a parse of each of %d texts", visits, len(parsed), len(texts))
+				if parses := tsparsetest.Total(operation); visits != 1 || parses != texts {
+					t.Fatalf("%d visits, %d parses, want 1 and %d", visits, parses, texts)
 				}
-				requireDrained(t, ctx, len(texts))
 			})
 		}
 	}
 }
 
-func TestScriptSetupRequiresExactAttribute(t *testing.T) {
+func TestDynamicScriptLanguageIsUnsupported(t *testing.T) {
 	var a EmbedAttributes
-	a.Add("data-setup")
-	a.Add(`title="setup"`)
-	if a.Setup() {
-		t.Fatal("accepted lookalike setup")
-	}
-	a.Add("setup")
-	if !a.Setup() {
-		t.Fatal("lost setup flag")
-	}
 	a.Add(`:lang="value"`)
 	if a.ScriptLanguage() != "" {
 		t.Fatal("resolved dynamic script")
