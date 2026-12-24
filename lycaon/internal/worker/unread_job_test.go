@@ -74,19 +74,25 @@ func TestAStopIsRefusedWhileItsWorkerCannotBeRead(t *testing.T) {
 		"coordinator": func(s *CancelService, ctx context.Context, id string) (api.WorkerCancelResult, error) {
 			return s.CancelForSession(ctx, "parent", id, "stop")
 		},
+		"workflow run": func(s *CancelService, ctx context.Context, id string) (api.WorkerCancelResult, error) {
+			run := &RunStopService{Queue: s.Queue, Cancellations: s.Cancellations}
+			err := run.CancelWorkersByRunID(ctx, "run", "stop")
+			return api.WorkerCancelResult{Status: api.WorkerStatusCanceled}, err
+		},
 	}
 	for name, stop := range stops {
 		t.Run(name, func(t *testing.T) {
 			eachFailedRead(t, func(t *testing.T, q *SQLQueue, during func(func())) {
 				id := enqueueCancellationWorker(t, q)
 				testutil.FailErr(t, "bind child", q.SetChildSessionID(t.Context(), id, "child"))
+				_, err := q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET workflow_run_id = 'run' WHERE id = ?`, id)
+				testutil.FailErr(t, "bind run", err)
 				executor := &parkedRuntimeExecutor{}
 				q.SetRunningCancel(NewLocalWorkerPoller(q, executor, DefaultWorkersConfig(), discardOutcomeRecorder{}).Abort)
 				var log cancellationLog
 				service := &CancelService{Queue: q, Cancellations: &log, Events: &log}
 
 				var got api.WorkerCancelResult
-				var err error
 				during(func() { got, err = stop(service, t.Context(), id) })
 				if err != nil {
 					var reject *toolrejection.ToolReject

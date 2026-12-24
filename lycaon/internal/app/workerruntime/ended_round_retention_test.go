@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -133,45 +134,58 @@ func (f *engineFixture) failableQueue() *testdbfixture.FailOnce {
 	return database
 }
 
-// Whichever read of its job fails while a round ends, the round's changes are kept.
+// keptChange reads a file the worker changed from its workspace or from the recovery folder.
+func (f *engineFixture) keptChange(task *api.WorkerTask, rel string) string {
+	f.t.Helper()
+	raw, err := os.ReadFile(filepath.Join(task.WorkspaceRoot, rel))
+	if errors.Is(err, os.ErrNotExist) {
+		records, listErr := f.engine.Recovery.ListInterruptedRecords(task.ID)
+		testutil.FailErr(f.t, "list the recovery folder", listErr)
+		if len(records) == 0 {
+			f.t.Fatal("the worker's changes are gone: its workspace was deleted and the recovery folder has nothing")
+		}
+		return retainedFile(f.t, onlyRecord(f.t, f.engine, task.ID), rel)
+	}
+	testutil.FailErr(f.t, "read the workspace", err)
+	return string(raw)
+}
+
+// Whichever read of its job fails while a round ends, the round's changes are kept, also when no
+// checkpoint can hold them.
 func TestARoundsChangesSurviveAFailedReadOfItsJob(t *testing.T) {
 	const edit = "unpromoted edit\n"
+	stop := func(t *testing.T, q *worker.SQLQueue, claimed *api.WorkerTask) error {
+		return q.Cancel(t.Context(), claimed.ID, nil)
+	}
 	for name, c := range map[string]struct {
-		end  func(*testing.T, *worker.SQLQueue, *api.WorkerTask) error
-		kept func(*testing.T, *engineFixture, *api.WorkerTask)
+		end          func(*testing.T, *worker.SQLQueue, *api.WorkerTask) error
+		noCheckpoint bool
+		want         api.WorkerStatus
 	}{
-		"finished": {
-			end: func(t *testing.T, q *worker.SQLQueue, claimed *api.WorkerTask) error {
-				_, err := q.Complete(t.Context(), claimed, api.WorkerResult{Status: "complete", Summary: "done"})
-				return err
-			},
-			kept: func(t *testing.T, f *engineFixture, task *api.WorkerTask) {
-				if got, _ := f.engine.Queue.Get(task.ID); got.MergeStatus != api.WorkerMergeStatusPending {
-					t.Fatalf("finished round = %+v", got)
-				}
-				if got := f.readBranch(task.WorkspaceRoot, "app.txt"); got != edit {
-					t.Fatalf("workspace holds %q", got)
-				}
-			},
-		},
-		"stopped": {
-			end: func(t *testing.T, q *worker.SQLQueue, claimed *api.WorkerTask) error {
-				return q.Cancel(t.Context(), claimed.ID, nil)
-			},
-			kept: func(t *testing.T, f *engineFixture, task *api.WorkerTask) {
-				if got := retainedFile(t, onlyRecord(t, f.engine, task.ID), "app.txt"); got != edit {
-					t.Fatalf("retained %q", got)
-				}
-				if _, err := os.Lstat(task.WorkspaceRoot); !errors.Is(err, os.ErrNotExist) {
-					t.Fatalf("workspace survives its stop: %v", err)
-				}
-			},
-		},
+		"finished": {want: api.WorkerStatusComplete, end: func(t *testing.T, q *worker.SQLQueue, claimed *api.WorkerTask) error {
+			_, err := q.Complete(t.Context(), claimed, api.WorkerResult{Status: "complete", Summary: "done"})
+			return err
+		}},
+		"failed": {want: api.WorkerStatusFailed, end: func(t *testing.T, q *worker.SQLQueue, claimed *api.WorkerTask) error {
+			_, err := q.Fail(t.Context(), claimed, errors.New("provider failed"))
+			return err
+		}},
+		"stopped":                      {want: api.WorkerStatusCanceled, end: stop},
+		"stopped without a checkpoint": {want: api.WorkerStatusCanceled, end: stop, noCheckpoint: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for nth, fired := 1, true; fired; nth++ {
 				t.Run(fmt.Sprintf("read %d", nth), func(t *testing.T) {
 					f := newEngineFixture(t)
+					if c.noCheckpoint {
+						f.faults = func(phase recovery.TransitionPhase, _ string) error {
+							if phase == recovery.PhasePublication {
+								return errors.New("the checkpoint cannot be published")
+							}
+							return nil
+						}
+						f.boot()
+					}
 					database := f.failableQueue()
 					defer func() { fired = database.Fired() }()
 					task := f.claimMaterializedWorker()
@@ -182,10 +196,23 @@ func TestARoundsChangesSurviveAFailedReadOfItsJob(t *testing.T) {
 
 					var err error
 					database.During("FROM worker_jobs", nth, func() { err = c.end(t, f.engine.Queue, &claimed) })
+					if got := f.keptChange(task, "app.txt"); got != edit {
+						t.Fatalf("kept %q", got)
+					}
 					if err != nil {
 						testutil.FailErr(t, "end the round again", c.end(t, f.engine.Queue, &claimed))
 					}
-					c.kept(t, f, task)
+					got, _ := f.engine.Queue.Get(task.ID)
+					if got.Status != c.want {
+						t.Fatalf("round ended as %s, want %s", got.Status, c.want)
+					}
+					if kept := f.keptChange(task, "app.txt"); kept != edit {
+						t.Fatalf("kept %q", kept)
+					}
+					// Nothing names an ended round's workspace unless its result is pending.
+					if _, err := os.Lstat(task.WorkspaceRoot); err == nil && got.MergeStatus != api.WorkerMergeStatusPending {
+						t.Fatalf("the changes are only in a workspace of a round with merge status %q", got.MergeStatus)
+					}
 				})
 			}
 		})
