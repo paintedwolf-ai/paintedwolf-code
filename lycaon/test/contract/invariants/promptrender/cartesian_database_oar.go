@@ -69,7 +69,11 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 						cause = errors.Join(cause, &recordrelations.FilterRequiredError{Relation: recordrelations.Name(variant.relation), Column: variant.required})
 					}
 					if variant.kind == shell.RecordsNotAvailable {
-						cause = errors.Join(cause, &recordrelations.NotAvailableError{Relation: recordrelations.Name(variant.relation), Kind: recordrelations.SandboxKind, Reason: "withheld_kind"})
+						_, unavailable := workerWithoutSandbox.CanReadObject(variant.relation, false)
+						if unavailable == nil {
+							return fmt.Errorf("%s: the worker may read this relation", variant.relation)
+						}
+						cause = errors.Join(cause, unavailable)
 					}
 					if variant.kind == shell.RecordsCopyRefused {
 						cause = errors.Join(cause, &shell.CopyRefusedError{Relations: []string{"messages"}, Target: "saved_notes"})
@@ -166,6 +170,13 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 // listScansQuery is the read an unknown scan id recovers with.
 const listScansQuery = "SELECT scan_id, scanner, state FROM scan_runs ORDER BY started_at DESC LIMIT 20"
 
+// workerWithoutSandbox is refused a relation for each reason a worker can have:
+// a kind its profile withholds, and rows only the coordinator or a reviewer has.
+var workerWithoutSandbox = recordrelations.Reach{
+	Kinds:    map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true, recordrelations.ReviewKind: true},
+	Topology: recordrelations.Topology{IsWorker: true},
+}
+
 type databaseStopCase struct {
 	kind              shell.ErrorKind
 	relation, command string
@@ -197,6 +208,8 @@ func databaseStops() ([]databaseStopCase, error) {
 		{kind: shell.UnknownObject, relation: "calls", command: ".schema calls", revoked: true},
 		{kind: shell.UnknownObject, partial: true},
 		{kind: shell.RecordsNotAvailable, relation: "processes", command: ".tables"},
+		{kind: shell.RecordsNotAvailable, relation: "workflows", command: ".tables"},
+		{kind: shell.RecordsNotAvailable, relation: "review_subjects", command: ".tables"},
 		{kind: shell.RecordsCoded, coded: policycode.ScanNotFound, command: listScansQuery},
 		{kind: shell.RecordsCoded, coded: policycode.ScanNotFound, command: listScansQuery, revoked: true},
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessionprofiles "github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -279,7 +280,8 @@ func ResolveWorkerAuthorityForSession(
 		return ActorAuthority{}, err
 	}
 	metas := turn.Metas
-	filter := platform.ToolFilter{ProfileID: target.ToolProfile, ProjectRootCount: rc, RecordsDatabase: recordsOperand}
+	filter := platform.ToolFilter{ProfileID: target.ToolProfile, ProjectRootCount: rc, RecordsDatabase: recordsOperand,
+		RecordTopology: recordrelations.Topology{IsWorker: true}}
 	progReach, err := exec.Metadata.ProgramReach(ctx, filter)
 	if err != nil {
 		return ActorAuthority{}, err

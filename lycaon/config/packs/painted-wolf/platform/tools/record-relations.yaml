@@ -10,6 +10,8 @@
 # execution_capability
 #               optional producer-starting capability: command_execution | loopback_probe
 # requires_tool a native tool the reader's profile must allow besides the kind
+# worker_rows   which workers can have rows: none, or review_assignment for a worker that
+#               holds one. Every other worker is refused. Omitted when any worker can
 # evidence      kind from guidance/evidence-kinds.yaml with identity and content columns, or kind none
 # untrusted     columns that may carry text the host did not write
 # persistable   rows may be copied into a root database
@@ -331,6 +333,7 @@ relations:
     database: records
     kind: review
     owner: board
+    worker_rows: none
     evidence: { kind: none }
     untrusted: []
     persistable: false
@@ -341,6 +344,7 @@ relations:
     database: records
     kind: review
     owner: board
+    worker_rows: none
     evidence: { kind: none }
     untrusted: []
     persistable: false
@@ -352,6 +356,7 @@ relations:
     database: records
     kind: review
     owner: board
+    worker_rows: review_assignment
     evidence: { kind: none }
     untrusted: []
     persistable: false
@@ -727,6 +732,7 @@ relations:
     database: records
     kind: coordination
     owner: workflows
+    worker_rows: none
     evidence: { kind: none }
     untrusted: [summary]
     persistable: false

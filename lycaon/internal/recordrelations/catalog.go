@@ -151,6 +151,21 @@ const (
 
 var drops = []Drop{DropDerived, DropEcho, DropPaging, DropProse, DropReceipt, DropRelated, DropUnhomed}
 
+// WorkerRows names the workers that can have rows of a relation.
+type WorkerRows string
+
+const (
+	// WorkerRowsAny is a relation any worker can have rows of.
+	WorkerRowsAny WorkerRows = ""
+	// WorkerRowsNone is a relation only the coordinator has rows of.
+	WorkerRowsNone WorkerRows = "none"
+	// WorkerRowsReviewAssignment is a relation only a worker holding a review
+	// assignment has rows of.
+	WorkerRowsReviewAssignment WorkerRows = "review_assignment"
+)
+
+var workerRows = []WorkerRows{WorkerRowsAny, WorkerRowsNone, WorkerRowsReviewAssignment}
+
 // Reader marks a relation that no current tool reads.
 type Reader string
 
@@ -165,6 +180,7 @@ type Entry struct {
 	ExecutionCapability ExecutionCapability `yaml:"execution_capability,omitempty"`
 	// RequiresTool is a native tool the reader's profile must allow besides the kind.
 	RequiresTool string       `yaml:"requires_tool,omitempty"`
+	WorkerRows   WorkerRows   `yaml:"worker_rows,omitempty"`
 	Evidence     Evidence     `yaml:"evidence"`
 	Untrusted    []string     `yaml:"untrusted"`
 	Persistable  *bool        `yaml:"persistable"`
@@ -245,6 +261,9 @@ func (e Entry) validate() error {
 	}
 	if !slices.Contains(executionCapabilities, e.ExecutionCapability) {
 		return fmt.Errorf("unknown execution_capability %q", e.ExecutionCapability)
+	}
+	if !slices.Contains(workerRows, e.WorkerRows) {
+		return fmt.Errorf("unknown worker_rows %q", e.WorkerRows)
 	}
 	if !slices.Contains(completenessRules, e.Completeness) {
 		return fmt.Errorf("unknown completeness rule %q", e.Completeness)
