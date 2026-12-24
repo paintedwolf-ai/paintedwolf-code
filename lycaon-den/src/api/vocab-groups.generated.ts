@@ -1627,7 +1627,7 @@ export const SOURCE_CONTENT_AVAILABILITY_GROUPS = {
   directory: [],
   unavailable: [],
   not_captured: [],
-  binary: ["readable"],
+  binary: ["readable", "restorable"],
   unresolved: [],
 } as const satisfies Record<SourceContentAvailability, readonly SourceContentAvailabilityGroup[]>;
 

@@ -50,7 +50,7 @@ func SourceContentAvailabilityReadableValues() []SourceContentAvailability {
 // endpoint state is exact enough to restore or revert.
 func (v SourceContentAvailability) IsRestorable() bool {
 	switch v {
-	case SourceContentAvailabilityAvailable, SourceContentAvailabilityAbsent:
+	case SourceContentAvailabilityAvailable, SourceContentAvailabilityAbsent, SourceContentAvailabilityBinary:
 		return true
 	}
 	return false
@@ -58,7 +58,7 @@ func (v SourceContentAvailability) IsRestorable() bool {
 
 // SourceContentAvailabilityRestorableValues returns the restorable group in vocab order.
 func SourceContentAvailabilityRestorableValues() []SourceContentAvailability {
-	return []SourceContentAvailability{SourceContentAvailabilityAvailable, SourceContentAvailabilityAbsent}
+	return []SourceContentAvailability{SourceContentAvailabilityAvailable, SourceContentAvailabilityAbsent, SourceContentAvailabilityBinary}
 }
 
 // IsTextComparable reports whether the value is in the text_comparable group:
