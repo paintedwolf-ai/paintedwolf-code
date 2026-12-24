@@ -39,6 +39,8 @@ CREATE TABLE watch_wake_work (
     store TEXT NOT NULL CHECK (store != ''),
     table_name TEXT NOT NULL CHECK (table_name != ''),
     revision INTEGER NOT NULL CHECK (revision >= 1),
+    project_id TEXT NOT NULL DEFAULT '',
+    folder TEXT NOT NULL DEFAULT '',
     advance_kind TEXT NOT NULL DEFAULT 'data' CHECK (advance_kind IN ('data', 'visibility', 'catalog')),
     causal_watch_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(causal_watch_ids_json)),
     created_at TEXT NOT NULL

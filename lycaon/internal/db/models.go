@@ -2812,6 +2812,8 @@ type WatchWakeWork struct {
 	Store              string `json:"store"`
 	TableName          string `json:"table_name"`
 	Revision           int64  `json:"revision"`
+	ProjectID          string `json:"project_id"`
+	Folder             string `json:"folder"`
 	AdvanceKind        string `json:"advance_kind"`
 	CausalWatchIdsJson string `json:"causal_watch_ids_json"`
 	CreatedAt          string `json:"created_at"`
