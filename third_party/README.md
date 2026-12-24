@@ -31,6 +31,10 @@ TypeScript and TSX finalization stays inside the active parse whenever a timeout
 or cancellation flag is set. The upstream lazy finalizer creates a new parser
 without those limits, so deferring it would escape the caller's budget.
 
+C# recovery parses a statement or member again inside a synthetic class. An
+unfinished block then takes the closing brace of that class, and the recovered
+node ends past the source. Such a node is refused, so the text stays an error.
+
 The Cairo grammar blob (`grammars/grammar_blobs/cairo.bin`) and highlight query
 are repinned from `https://github.com/amaanq/tree-sitter-cairo`
 (`6238f609bea233040fe927858156dee5515a0745`, which did not parse Cairo 2
