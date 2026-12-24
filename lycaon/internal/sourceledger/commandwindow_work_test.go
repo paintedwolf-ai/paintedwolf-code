@@ -73,6 +73,31 @@ func TestClosingEndsAWindowsBackgroundPasses(t *testing.T) {
 	}
 }
 
+// A turn waits for the pass of a window whose folder no watcher covers.
+func TestStoppingEndsThePassACallerWaitsFor(t *testing.T) {
+	for name, stop := range map[string]func(*Commands) error{
+		"ledger":  func(commands *Commands) error { commands.Stop(); return nil },
+		"project": func(commands *Commands) error { return commands.EndProjectPasses(t.Context(), "p1") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, _, root := openLedgerOnDisk(t)
+			window := openTestWindow(t, store, t.Context(), root, "make")
+			held := &heldInventory{commandsInventoryPort: store.Commands.inventory, entered: make(chan struct{}, 1)}
+			store.Commands.inventory = held
+			closed := make(chan error, 1)
+			go func() { closed <- window.Close(context.WithoutCancel(t.Context())) }()
+			testutil.Receive(t, "the pass starts", held.entered)
+			testutil.FailErr(t, "stop", stop(store.Commands))
+			if err := testutil.Receive(t, "the caller goes on", closed); !errors.Is(err, context.Canceled) {
+				t.Fatalf("window whose pass was stopped = %v, want context.Canceled", err)
+			}
+			if held.ended.Load() != 1 || window.IsSettled() {
+				t.Fatal("the pass was still running or the window reports complete")
+			}
+		})
+	}
+}
+
 func TestAClosedLedgerStartsNoWindowPass(t *testing.T) {
 	store, _, root := openLedgerOnDisk(t)
 	repochangetest.Watch(t, root)

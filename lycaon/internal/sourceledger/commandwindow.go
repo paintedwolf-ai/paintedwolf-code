@@ -403,28 +403,34 @@ func (s *Commands) closeCommandWindow(ctx context.Context, w *openCommandWindow)
 	idle := !w.active
 	anchoring := w.anchoring
 	s.windowsMu.Unlock()
+	background, finish, refused := s.background.begin(ctx, w.projectID)
+	if refused != nil {
+		// A closed ledger runs no pass, so the window ends incomplete.
+		background, finish = ctx, func() {}
+	}
+	// What the caller waits for ends with the caller, the project or the ledger.
+	awaited, cancel := context.WithCancel(background)
+	defer cancel()
+	defer context.AfterFunc(ctx, cancel)()
+	if refused != nil {
+		cancel()
+	}
 	if anchoring != nil {
 		select {
 		case <-anchoring.done:
-		case <-ctx.Done():
+		case <-awaited.Done():
 		}
 	}
 	// The process has exited, so its outside folders hold their final state now.
-	s.settleOutside(ctx, w)
+	s.settleOutside(awaited, w)
 	// Complete watcher coverage is a scheduling hint that allows close to defer
 	// its final pass behind awaitSettlePeriod; settleWindowObservations still
 	// forces a fresh pass whenever ChangeTokenTrusted is false.
-	if w.outsideOnly || !sourcesnapshot.WatcherCoverageComplete(snapshotRoots(w.roots)) {
-		settling, cancel := context.WithTimeout(ctx, windowSettlePassBudget)
+	if refused != nil || w.outsideOnly || !sourcesnapshot.WatcherCoverageComplete(snapshotRoots(w.roots)) {
+		defer finish()
+		settling, cancel := context.WithTimeout(awaited, windowSettlePassBudget)
 		defer cancel()
 		return s.settleCommandWindow(settling, w, ended)
-	}
-	background, finish, err := s.background.begin(ctx, w.projectID)
-	if err != nil {
-		// A closed ledger runs no pass, so the window ends incomplete.
-		refused, cancel := context.WithCancel(ctx)
-		cancel()
-		return s.settleCommandWindow(refused, w, ended)
 	}
 	go func() {
 		defer finish()

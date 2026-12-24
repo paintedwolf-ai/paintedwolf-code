@@ -7,8 +7,8 @@ import (
 	"github.com/lycaon/lycaon/internal/workscope"
 )
 
-// windowWork holds the passes a window runs beyond the call that started them,
-// so that the ledger or the window's project can end them.
+// windowWork holds the passes a window runs, so that the ledger or the window's project can
+// end them. A caller that waits for one has detached it from its own cancellation.
 type windowWork struct {
 	all      workscope.Group
 	mu       sync.Mutex
@@ -38,14 +38,17 @@ func (w *windowWork) begin(ctx context.Context, projectID string) (context.Conte
 	return work, func() { finish(); finishAll() }, nil
 }
 
-// Close refuses new background passes, cancels running ones and waits for them
-// to end. The next boot ends the windows they leave running.
+// Stop refuses new passes and cancels running ones. The next boot ends the windows they leave
+// running.
+func (s *Commands) Stop() { s.background.all.Stop() }
+
+// Close stops passes and waits for them to end.
 func (s *Commands) Close(ctx context.Context) error {
-	s.background.all.Stop()
+	s.Stop()
 	return s.background.all.Wait(ctx)
 }
 
-// EndProjectPasses cancels a project's background passes and waits for them to end.
+// EndProjectPasses cancels a project's passes and waits for them to end.
 // Windows opened afterwards are unaffected, so a removal that fails can be retried.
 func (s *Commands) EndProjectPasses(ctx context.Context, projectID string) error {
 	s.background.mu.Lock()

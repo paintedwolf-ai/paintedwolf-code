@@ -518,6 +518,7 @@ func (b *serveBuilder) serveApp() *ServeApp {
 		projects:             b.storage.Projects,
 		eventPub:             b.events.Publisher,
 		recovery:             b.startup.recovery,
+		sourceLedger:         b.storage.SourceLedger,
 	}
 	registerBackgroundRunners(b, app)
 	return app
