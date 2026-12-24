@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
@@ -238,7 +239,7 @@ func (s *Lifecycle) investigationChoices(ctx context.Context, parent *wire.Sessi
 			if err != nil {
 				return err
 			}
-			c.offer = wire.InvestigationOffer{Owner: owner, Digest: fmt.Sprintf("%x", sha256.Sum256(data)), Worker: workerLabel(task), Table: table, Adopt: adopt, SourceGeneration: src.meta.Generation, DestinationGeneration: dst.meta.Generation, Partial: src.meta.Partial}
+			c.offer = wire.InvestigationOffer{Owner: owner, Digest: fmt.Sprintf("%x", sha256.Sum256(data)), Worker: workerLabel(task), Round: task.Round, Table: table, Adopt: adopt, SourceGeneration: src.meta.Generation, DestinationGeneration: dst.meta.Generation, Partial: src.meta.Partial}
 			if !visit(c) {
 				return nil
 			}
@@ -345,7 +346,7 @@ func (s *Lifecycle) HandleTransferSessionInvestigation(w http.ResponseWriter, r 
 		s.responses.DecodeError(w, r, err)
 		return
 	}
-	if req.Action != "copy" && req.Action != "check" || uuid.Validate(req.OperationID) != nil || req.RootID == "" || len(req.Owner) != 64 || len(req.Digest) != 64 || strings.TrimSpace(req.Destination) == "" || len(req.Destination) > 256 || strings.ContainsRune(req.Destination, 0) {
+	if req.Action != "copy" && req.Action != "check" || uuid.Validate(req.OperationID) != nil || req.RootID == "" || len(req.Owner) != 64 || len(req.Digest) != wire.InvestigationTransferDigestMaxLength || strings.TrimSpace(req.Destination) == "" || utf8.RuneCountInString(req.Destination) > wire.InvestigationTransferDestinationMaxLength || strings.ContainsRune(req.Destination, 0) {
 		s.responses.InvalidField(w, "destination", "invalid investigation transfer")
 		return
 	}

@@ -193,17 +193,11 @@ func indexStructures(docs []*document) *structuralIndex {
 		}
 		switch d.unit.file.Lang {
 		case "hcl":
-			for i, n := range d.unit.nodes {
-				if n.Kind != "attribute" {
-					continue
+			for _, b := range d.definitions {
+				if b.kind == "local" {
+					k := fieldName{path.Dir(d.unit.file.Path), b.name}
+					idx.fields[k] = append(idx.fields[k], b)
 				}
-				group := d.unit.ancestor(i, "block")
-				if group < 0 || d.unit.raw(d.unit.first[group]) != "locals" || d.unit.ancestor(group, "block") >= 0 {
-					continue
-				}
-				key := d.unit.first[i]
-				k := fieldName{path.Dir(d.unit.file.Path), d.unit.name(key)}
-				idx.fields[k] = append(idx.fields[k], binding{doc: d, index: key})
 			}
 		case "proto":
 			idx.byPath[d.unit.file.Path] = d

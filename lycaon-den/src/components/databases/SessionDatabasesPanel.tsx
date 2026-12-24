@@ -4,6 +4,7 @@ import type { LycaonClient } from "../../api/client.ts";
 import type { DatabaseGap, DatabasePlan, DatabaseReviewAction, DatabaseReviewResult, SessionDatabase } from "../../api/types.ts";
 import { DATABASE_GAP_SCOPE } from "../../api/vocab.generated.ts";
 import { ApprovalFileChanges } from "../checkpoint/ApprovalFileChanges.tsx";
+import { formatBytes } from "../../format/format-bytes.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { databaseFailureCopy } from "./database-failure-copy.ts";
 import { databaseGapCopy } from "./database-gap-copy.ts";
@@ -127,7 +128,7 @@ export function SessionDatabasesPanel(props: Props) {
         <For each={entries()}>{(row) => (
           <section class="mb-2 wrap-break-word">
             <strong>{row.name}</strong> · {row.label}
-            <p>Generation {row.generation} · {row.bytes.toLocaleString()} bytes{row.read_only ? " · Read only" : ""}</p>
+            <p>Generation {row.generation}{row.bytes ? ` · ${formatBytes(row.bytes)}` : ""}{row.read_only ? " · Read only" : ""}</p>
             <Show when={row.last_commit}><p>Last saved {new Date(row.last_commit).toLocaleString()}</p></Show>
             <Show when={!props.review && !row.read_only}>
               <DatabaseArchiveActions pending={pendingArchives} projectId={props.projectId} client={props.client} sessionId={props.sessionId} row={row} />

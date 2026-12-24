@@ -51,15 +51,9 @@ func (b *serveBuilder) wireScan() error {
 	}
 	if b.scanning.Cadence != nil && b.storage.Projects != nil {
 		b.scanning.Cadence.RootIdentity = roots.identity
-		b.scanning.Cadence.RootIdentities = roots.identities
 		b.scanning.Cadence.RootVisible = roots.visible
 		if b.scanning.Obligation != nil {
 			b.scanning.Obligation.ProjectRoots = roots.projectPaths
-			b.scanning.Obligation.RootForPath = func(ctx context.Context, canonicalPath string) (string, bool) {
-				root, ok := roots.identity(ctx, "", canonicalPath)
-				return root.RootID, ok
-			}
-			b.scanning.Obligation.RootsForPath = roots.ids
 			b.scanning.Obligation.ReconcileProofs = b.scanning.Cadence.ReconcilePassRootProofs
 		}
 	}
@@ -85,8 +79,10 @@ func (b *serveBuilder) wireScan() error {
 			scanProvider.BindRoot(readers, scope, tctx.Identity.SessionID)
 		}
 	})
-	b.sessions.Manager.ToolContext.AddRecordReaderBinder(func(ctx context.Context, tctx tools.ToolContext, readers *recordrelations.Readers) {
-		scanProvider.BindSession(readers, roots.sessionScope(ctx, tctx.Identity))
+	b.sessions.Manager.ToolContext.AddRecordReaderBinder(func(_ context.Context, tctx tools.ToolContext, readers *recordrelations.Readers) {
+		scanProvider.BindSession(readers, func(ctx context.Context) (scanrecords.SessionSummaryScope, error) {
+			return roots.sessionScope(ctx, tctx.Identity)
+		})
 	})
 	if err := b.scanning.RegisterTools(b.execution.Host.Registry, b.execution.Rejections, b.settings.Service, b.workflows.Manager.Inventory); err != nil {
 		return err

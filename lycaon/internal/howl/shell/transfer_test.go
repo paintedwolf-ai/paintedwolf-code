@@ -63,6 +63,25 @@ func TestTableHandoff(t *testing.T) {
 	invoke(t, h, "hidden", 1, "", peer, "SELECT count(*) FROM queue")
 }
 
+// Every table that cannot be exported has its own reason, so the caller never
+// mistakes a refusal for a failure to read the database.
+func TestRefusedExportHasAReason(t *testing.T) {
+	h := graphHost(t)
+	invoke(t, h, "seed", 0, "", mainPath, `
+ BEGIN;
+ CREATE TABLE parent(id INTEGER PRIMARY KEY);
+ CREATE TABLE child(id INTEGER PRIMARY KEY,p REFERENCES parent(id));
+ CREATE TABLE payload AS SELECT zeroblob(8388609) AS v;
+ COMMIT;`)
+	for table, want := range map[string]ErrorKind{"absent": UnknownObject, "calls": Unsupported, "child": Unsupported, "payload": BudgetExceeded} {
+		var image bytes.Buffer
+		_, err := Export(t.Context(), transferOwner(h, "export-"+table, mainPath), table, &image, [32]byte{1})
+		if Kind(err) != want || image.Len() != 0 {
+			t.Errorf("%s: %v, want kind %v, %d bytes", table, err, want, image.Len())
+		}
+	}
+}
+
 func TestCheckpointRestore(t *testing.T) {
 	h := graphHost(t)
 	invoke(t, h, "seed", 0, "", mainPath, `

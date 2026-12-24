@@ -45,52 +45,38 @@ func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
 	testutil.FailErr(t, "canonical app", err)
 
 	wireProjectRoots := func(s *Service) {
-		s.RootIdentity = func(_ context.Context, projectID, cp string) (scanbase.RequiredRoot, bool) {
+		s.RootIdentity = func(_ context.Context, projectID, cp string) (scanbase.RequiredRoot, bool, error) {
 			switch projectID {
 			case "proj-1":
 				if cp == cpShared {
-					return scanbase.RequiredRoot{RootID: "root-p1-shared", Incarnation: "p1-v1"}, true
+					return scanbase.RequiredRoot{RootID: "root-p1-shared", Incarnation: "p1-v1"}, true, nil
 				}
 				if cp == cpApp {
-					return scanbase.RequiredRoot{RootID: "root-p1-app", Incarnation: "p1-v1"}, true
+					return scanbase.RequiredRoot{RootID: "root-p1-app", Incarnation: "p1-v1"}, true, nil
 				}
 			case "proj-2":
 				if cp == cpShared {
-					return scanbase.RequiredRoot{RootID: "root-p2-shared", Incarnation: "p2-v1"}, true
+					return scanbase.RequiredRoot{RootID: "root-p2-shared", Incarnation: "p2-v1"}, true, nil
 				}
 			}
 			// Ambiguous canonical path with no projectID must fail closed.
 			if projectID == "" && cp == cpApp {
-				return scanbase.RequiredRoot{RootID: "root-p1-app", Incarnation: "p1-v1"}, true
+				return scanbase.RequiredRoot{RootID: "root-p1-app", Incarnation: "p1-v1"}, true, nil
 			}
-			return scanbase.RequiredRoot{}, false
-		}
-		s.RootIdentities = func(_ context.Context, cp string) []scanbase.RequiredRoot {
-			switch cp {
-			case cpShared:
-				return []scanbase.RequiredRoot{
-					{RootID: "root-p1-shared", Incarnation: "p1-v1"},
-					{RootID: "root-p2-shared", Incarnation: "p2-v1"},
-				}
-			case cpApp:
-				return []scanbase.RequiredRoot{
-					{RootID: "root-p1-app", Incarnation: "p1-v1"},
-				}
-			}
-			return nil
+			return scanbase.RequiredRoot{}, false, nil
 		}
 		// sess-a can read both proj-1 roots; sess-b is withheld on root-p1-app;
 		// sess-p2 can only read proj-2's root-p2-shared.
-		s.RootVisible = func(_ context.Context, sessionID, rootID string) bool {
+		s.RootVisible = func(_ context.Context, sessionID, rootID string) (bool, error) {
 			switch sessionID {
 			case "sess-a":
-				return rootID == "root-p1-shared" || rootID == "root-p1-app"
+				return rootID == "root-p1-shared" || rootID == "root-p1-app", nil
 			case "sess-b":
-				return rootID == "root-p1-shared"
+				return rootID == "root-p1-shared", nil
 			case "sess-p2":
-				return rootID == "root-p2-shared"
+				return rootID == "root-p2-shared", nil
 			default:
-				return false
+				return false, nil
 			}
 		}
 	}
@@ -228,15 +214,6 @@ func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
 			Passes: reopenedStore.FullPasses,
 			Params: func(_ context.Context, _, _, _ string) (map[string]any, error) {
 				return map[string]any{"categories": []any{"sast"}, "full": true, "gate": "complete"}, nil
-			},
-			RootsForPath: func(_ context.Context, cp string) []string {
-				switch cp {
-				case cpShared:
-					return []string{"root-p1-shared", "root-p2-shared"}
-				case cpApp:
-					return []string{"root-p1-app"}
-				}
-				return nil
 			},
 			Runs: func(_ context.Context, runID string) (*api.WorkflowRun, error) {
 				return &api.WorkflowRun{ID: runID, SessionID: sessionID}, nil
@@ -383,6 +360,27 @@ func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
 	}, nil, ""); err == nil {
 		t.Fatal("ensureAssessmentForScan accepted stale first secondary result")
 	}
+	// Roots that cannot be read are reported as such, never as a scan that does not match.
+	var frozen string
+	testutil.FailErr(t, "read frozen roots", reopened.QueryRowContext(ctx,
+		`SELECT required_roots_json FROM security_full_passes WHERE id = ?`, freshPassID).Scan(&frozen))
+	setFrozen := func(value string) {
+		t.Helper()
+		_, err := reopened.ExecContext(ctx, `UPDATE security_full_passes SET required_roots_json = ? WHERE id = ?`, value, freshPassID)
+		testutil.FailErr(t, "write frozen roots", err)
+	}
+	setFrozen(`{"not":"an-array"}`)
+	if err := reopenedStore.Runs.Insert(ctx, api.CodeScan{
+		CanonicalPath:    cpApp,
+		ScannerID:        "lycaon-sast",
+		AssessmentID:     freshPassID,
+		SourceSnapshotID: "snap-app-live",
+		TargetKind:       api.ScanTargetFull,
+		Status:           api.CodeScanStatusPending,
+	}, nil, ""); !errors.Is(err, scanbase.ErrCorruptPassRoots) {
+		t.Fatalf("scan of a pass with unreadable roots: err = %v, want ErrCorruptPassRoots", err)
+	}
+	setFrozen(frozen)
 	// Rotate cpApp's series away from freshPassID, then verify a legitimate retry
 	// with the dispatch-bound snapshot snap-app-live succeeds.
 	testutil.FailErr(t, "rotate cpApp series", reopenedStore.Series.UpsertSeries(ctx, scanbase.SeriesRow{

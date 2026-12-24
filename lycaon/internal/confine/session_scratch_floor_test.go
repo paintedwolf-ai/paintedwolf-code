@@ -3,6 +3,7 @@ package confine_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -78,6 +79,30 @@ func TestBoundaryLetsSessionReadBackItsOwnScratch(t *testing.T) {
 	writeFixtureFile(t, otherFile)
 	if code := confinedExit(t, self, c, "/bin/cat", otherFile); code == 0 {
 		t.Fatal("other session scratch read exit = 0, want denied")
+	}
+}
+
+// A program that looks for the databases of a chat finds none, not even those
+// of its own chat, whose scratch it may use.
+func TestBoundaryHidesSessionDatabases(t *testing.T) {
+	self := requireLiveBoundary(t)
+	c, configDir, own, _ := sessionScratchFixture(t)
+	store := filepath.Join(configDir, enginepaths.SessionDatabaseDirName)
+	image := filepath.Join(store, "chat-own", "investigation.sqlite3")
+	testutil.FailErr(t, "create database folder", os.MkdirAll(filepath.Dir(image), 0o700))
+	testutil.FailErr(t, "create database", os.WriteFile(image, []byte("private rows"), 0o600))
+	writeFixtureFile(t, filepath.Join(own, "visible.sqlite3"))
+	_, found := confinedRun(t, self, c, "/usr/bin/find", own, configDir, "-name", "*.sqlite3")
+	if !strings.Contains(found, "visible.sqlite3") || strings.Contains(found, "investigation") {
+		t.Fatalf("a search of the state folder found: %s", found)
+	}
+	for _, script := range []string{`cat "$1"`, `echo changed >> "$1"`, `rm "$1"`, `mv "$2" "$2-moved"`, `ln "$1" "$3/linked"`} {
+		if code, out := confinedRun(t, self, c, "/bin/sh", "-c", script, "sh", image, store, own); code == 0 || strings.Contains(out, "private rows") {
+			t.Errorf("%s: exit %d: %s", script, code, out)
+		}
+	}
+	if got, err := os.ReadFile(image); err != nil || string(got) != "private rows" {
+		t.Fatalf("database after the attempts = %q, %v", got, err)
 	}
 }
 

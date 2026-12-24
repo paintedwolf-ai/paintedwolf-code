@@ -16,7 +16,7 @@ type batch struct {
 	text                                   strings.Builder
 	quote                                  byte
 	lineComment, blockComment, hasSQL, bol bool
-	read, lexed                            int
+	read                                   int
 	// line is the script line being read. The statement in text begins at
 	// byte start, on line first.
 	line, first, start int
@@ -171,7 +171,6 @@ func (b *batch) run(ctx context.Context, s *session) error {
 }
 func (b *batch) flush(ctx context.Context, s *session, terminated bool) error {
 	text := b.text.String()
-	b.lexed += len(text)
 	toks, complete, err := sqlconn.Lex(s.store.c, text)
 	if err != nil {
 		return err

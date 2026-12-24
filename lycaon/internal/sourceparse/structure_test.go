@@ -143,7 +143,7 @@ func TestStructuralSourceTargetsThroughSQL(t *testing.T) {
 					t.Fatalf("resolved %q, expected %q", got, want)
 				}
 			}
-			if int(c.p.ParseCount()) != len(w) {
+			if int(c.parses.Load()) != len(w) {
 				t.Fatal("reparsed unchanged document")
 			}
 		})

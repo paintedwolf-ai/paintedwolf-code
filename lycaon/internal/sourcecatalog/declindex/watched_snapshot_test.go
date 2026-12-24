@@ -116,29 +116,13 @@ func TestDeclWatchProofTransitionsLossReattachIncompleteAndFault(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// Ensure we start from a valid warm summary before transitioning.
-			snap, warmOK, err := mgr.QueryWarmWithSummary(ctx, "k-watch", makeQuery(), false, false)
-			testutil.FailErr(t, "pre-transition warm summary", err)
-			if !warmOK {
-				t.Fatal("expected warm summary before transition")
-			}
-			defer snap.Close()
-			if !snap.Revalidate(ctx) {
-				t.Fatal("expected Revalidate=true before transition")
+			before, err := mgr.Enumerate(ctx, "k-watch", makeQuery())
+			testutil.FailErr(t, "pre-transition enumerate", err)
+			if before.TreeWalks != 0 {
+				t.Fatalf("pre-transition walks = %d, want 0", before.TreeWalks)
 			}
 
-			// Apply the watch-state transition.
 			setProof(tc.nextProof)
-
-			if snap.Revalidate(ctx) {
-				t.Fatalf("Revalidate returned true after %s", tc.name)
-			}
-			if snap2, ok2, wErr := mgr.QueryWarmWithSummary(ctx, "k-watch", makeQuery(), false, false); wErr != nil {
-				testutil.FailErr(t, "post-transition warm summary", wErr)
-			} else if ok2 {
-				snap2.Close()
-				t.Fatalf("QueryWarmWithSummary returned true after %s", tc.name)
-			}
 
 			// Enumerate must walk to re-verify under the new state.
 			res, err := mgr.Enumerate(ctx, "k-watch", makeQuery())
@@ -224,6 +208,55 @@ func TestWatchedRowsExpireDuringCollection(t *testing.T) {
 		})
 	}
 }
+
+// An edit reported between the last proof and the recorded coverage must not
+// leave a warm answer behind, even though the watch proof itself still holds.
+func TestInvalidationBeforeCoverageIsRecordedPreventsWarmAnswers(t *testing.T) {
+	ctx := t.Context()
+	root, dir := t.TempDir(), t.TempDir()
+	testutil.FailErr(t, "create source", os.WriteFile(filepath.Join(root, "a.go"), []byte("package a\n"), 0o600))
+	mgr := NewManager(Host{DirPath: func() (string, error) { return dir, nil }})
+	t.Cleanup(func() { testutil.FailErr(t, "drain manager", mgr.Drain(context.Background())) })
+	proofs := 0
+	q := Query{ProjectID: "p", RootID: "r", RootPath: root, Prefix: "Watch", Extractor: stubWatchExtractor{}, WatchState: func(context.Context) WatchProof {
+		// A scan proves the watch before it starts and again after publishing.
+		if proofs++; proofs == 2 {
+			mgr.Invalidate(func(string) ([]string, bool) { return []string{"a.go"}, true })
+		}
+		return WatchProof{Valid: true, BootID: "boot", Epoch: 1, Opened: 1, PolicyIdentity: "policy"}
+	}}
+	first, err := mgr.Enumerate(ctx, "key", q)
+	testutil.FailErr(t, "enumerate during invalidation", err)
+	if first.Incomplete || len(first.Rows) != 1 || proofs != 2 {
+		t.Fatalf("first answer %+v after %d proofs", first, proofs)
+	}
+	for _, want := range []int{1, 0} {
+		next, err := mgr.Enumerate(ctx, "key", q)
+		testutil.FailErr(t, "enumerate after invalidation", err)
+		if next.TreeWalks != want || next.FilesScanned != want || len(next.Rows) != 1 {
+			t.Fatalf("walks=%d scanned=%d rows=%d, want %d walks and scans and 1 row", next.TreeWalks, next.FilesScanned, len(next.Rows), want)
+		}
+	}
+}
+
+type stubCleanIndex struct {
+	instance uint64
+	revision uint64
+	files    []DiscoveredFile
+}
+
+func (s *stubCleanIndex) Instance() uint64 { return s.instance }
+func (s *stubCleanIndex) Revision() uint64 { return s.revision }
+func (s *stubCleanIndex) ValidateCoverage(ctx context.Context) (uint64, uint64, bool) {
+	if ctx.Err() != nil {
+		return 0, 0, false
+	}
+	return s.instance, s.revision, true
+}
+func (s *stubCleanIndex) DiscoverFiles(_ context.Context, _ string) ([]DiscoveredFile, error) {
+	return append([]DiscoveredFile(nil), s.files...), nil
+}
+func (s *stubCleanIndex) Close() error { return nil }
 
 type countedCatalog struct {
 	stubCleanIndex
@@ -341,19 +374,13 @@ func TestDeclarationProofRequiresLiveOwner(t *testing.T) {
 	testutil.FailErr(t, "capture old db", err)
 	testutil.FailErr(t, "retain previous inode", os.Rename(owner.File(), owner.File()+".old"))
 	testutil.FailErr(t, "replace database", os.WriteFile(owner.File(), saved, 0o600))
-	if res, ok, e := first.QueryWarmWithSummary(ctx, "k", q, false, false); ok || e != nil {
-		if res.Close != nil {
-			res.Close()
-		}
-		t.Fatalf("replacement unexpectedly certified: ok=%v err=%v", ok, e)
-	}
 	check(first, "NameOne", 1)
 	first.Clear(ctx)
 	check(first, "NameOne", 1)
 }
 
-// Hold the inode, parser and revision fixed while retiring the generation.
-// Probe-only access must neither create metadata nor discard valid rows.
+// Hold the inode, parser and revision fixed while retiring the generation:
+// coverage is proved again, and valid rows are kept.
 func TestDeclarationLegacyStoreRecovery(t *testing.T) {
 	ctx := t.Context()
 	mgr := newTestManager(t)
@@ -372,27 +399,11 @@ func TestDeclarationLegacyStoreRecovery(t *testing.T) {
 	testutil.FailErr(t, "store", err)
 	for _, change := range []string{"UPDATE decl_incarnation SET token=randomblob(16)", "DROP TABLE decl_incarnation"} {
 		store.drainAndCloseDB()
-		db, err := connectDB(ctx, store.File(), false)
+		db, err := openDB(ctx, store.File())
 		testutil.FailErr(t, "open existing database", err)
 		_, err = db.ExecContext(ctx, change)
 		testutil.FailErr(t, "simulate replaced or legacy owner", err)
 		testutil.FailErr(t, "close", db.Close())
-		if res, ok, e := mgr.QueryWarmWithSummary(ctx, "k", q, false, false); ok || e != nil {
-			if res.Close != nil {
-				res.Close()
-			}
-			t.Fatalf("probe after %s ok=%t err=%v", change, ok, e)
-		}
-		if change == "DROP TABLE decl_incarnation" {
-			probe, err := connectDB(ctx, store.File(), false)
-			testutil.FailErr(t, "inspect legacy store", err)
-			var n int
-			testutil.FailErr(t, "probe must leave store unchanged", probe.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_schema WHERE name='decl_incarnation'").Scan(&n))
-			testutil.FailErr(t, "close inspection", probe.Close())
-			if n != 0 {
-				t.Fatal("probe changed schema")
-			}
-		}
 		verified, err := mgr.Enumerate(ctx, "k", q)
 		testutil.FailErr(t, "reopen and verify", err)
 		if verified.TreeWalks != 1 || verified.FilesScanned != 0 || verified.FilesReused != 1 || len(verified.Rows) != 1 || verified.Rows[0].Name != "WatchSym" {

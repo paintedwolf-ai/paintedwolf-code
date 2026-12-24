@@ -1,5 +1,6 @@
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
+import { SCHEMA_BOUNDS } from "../../api/schema-bounds.generated.ts";
 import type { InvestigationGap, InvestigationOffer, InvestigationTransfer } from "../../api/types.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { DenInput } from "../primitives/DenInput.tsx";
@@ -160,7 +161,7 @@ export function InvestigationActions(props: Props) {
           options={offers().map((item) => ({
             value: item.digest,
             label: `${item.table} · ${item.adopt ? "from" : "to"} ${item.worker}`,
-            description: `Generation ${item.source_generation} · ${item.digest.slice(0, 8)}`,
+            description: `${item.round ? `Round ${item.round} · ` : ""}Generation ${item.source_generation} · ${item.digest.slice(0, 8)}`,
           }))}
           onValueChange={(digest) => {
             const item = offers().find((entry) => entry.digest === digest);
@@ -180,7 +181,7 @@ export function InvestigationActions(props: Props) {
               aria-label="New table name"
               disabled={busy() || !!retry()}
               value={name()}
-              maxlength={256}
+              maxlength={SCHEMA_BOUNDS.InvestigationTransfer.destination.maxLength}
               onInput={(event) => setName(event.currentTarget.value)}
             />
             <DenButton variant="primary" disabled={busy() || !name().trim()} onClick={() => void (retry() ? reconcile() : copy(item))}>

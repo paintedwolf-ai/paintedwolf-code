@@ -22,6 +22,28 @@ const (
 	DeclarationStateOversized DeclarationState = "oversized"
 )
 
+// IncompleteReason names why a result may leave out declarations.
+type IncompleteReason string
+
+const (
+	// ReasonWarming, ReasonUncovered and ReasonUnproven answer a warm-only
+	// query: a scan is running, some files have none, or nothing shows whether
+	// the stored declarations still match the folder.
+	ReasonWarming   IncompleteReason = "warm_only_warming"
+	ReasonUncovered IncompleteReason = "warm_only_uncovered"
+	ReasonUnproven  IncompleteReason = "warm_only_unproven"
+
+	ReasonDiscoveryError         IncompleteReason = "discovery_error"
+	ReasonPermissionDenied       IncompleteReason = "permission_denied"
+	ReasonAuthorityRevoked       IncompleteReason = "authority_revoked"
+	ReasonNotRegular             IncompleteReason = "symlink_or_nonregular"
+	ReasonConcurrentModification IncompleteReason = "concurrent_modification"
+	ReasonFileOversized          IncompleteReason = "file_oversized"
+	ReasonUncoveredFile          IncompleteReason = "uncovered_file"
+	ReasonParseOrReadError       IncompleteReason = "parse_or_read_error"
+	ReasonDraftParseError        IncompleteReason = "draft_parse_error"
+)
+
 // ExtractedDeclaration is one verified declaration returned by a DeclarationExtractor.
 type ExtractedDeclaration struct {
 	Name    string
@@ -85,7 +107,7 @@ type DeclarationResult struct {
 	Rows              []DeclarationRow
 	Errors            []DeclarationFileError
 	Incomplete        bool
-	IncompleteReasons []string
+	IncompleteReasons []IncompleteReason
 	Limited           bool
 	FilesScanned      int
 	FilesReused       int
@@ -172,7 +194,6 @@ type Query struct {
 	Extractor        DeclarationExtractor
 	Admits           func(relPath string) bool
 	AdmitsDir        func(relPath string) bool
-	AdmitsCacheKey   string
 	Boundary         BoundaryFunc
 	OpenCleanIndex   func(ctx context.Context) (CleanIndex, bool)
 	WatchState       func(ctx context.Context) WatchProof
@@ -347,7 +368,7 @@ func matchesFilter(row DeclarationRow, req Query) bool {
 	return true
 }
 
-func appendUniqueReason(reasons []string, reason string) []string {
+func appendUniqueReason(reasons []IncompleteReason, reason IncompleteReason) []IncompleteReason {
 	if reason == "" || slices.Contains(reasons, reason) {
 		return reasons
 	}

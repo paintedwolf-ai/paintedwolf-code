@@ -13,9 +13,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 	"github.com/tetratelabs/wazero/sys"
 )
@@ -28,7 +30,7 @@ import (
 //go:embed sqlite_workspace.py
 var sqliteWorkspace []byte
 
-const sqliteModulePath = "python3.12/sqlite3/dbapi2.py"
+const sqliteModulePath = "python3.12/" + DatabaseModule + "/dbapi2.py"
 const sqliteModuleDigest = "7c5c8d98df1f2c50c4062a3be2c0f0499190c179fa4fc281507a1ef763a98f28"
 
 // sqliteWords is the pack's text for the module's exceptions as one Python
@@ -69,7 +71,8 @@ func assembleSQLite(image *verifiedImage, pin *BundledImageSpec, words []byte) [
 	if err != nil || hex.EncodeToString(sum[:]) != sqliteModuleDigest {
 		return nil
 	}
-	return slices.Concat(src, words, sqliteWorkspace)
+	namespace := "\n_namespace = " + strconv.Quote(enginepaths.DatabaseVariablePattern) + "\n"
+	return slices.Concat(src, words, []byte(namespace), sqliteWorkspace)
 }
 
 type sqliteStdlib struct {

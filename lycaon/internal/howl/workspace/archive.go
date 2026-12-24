@@ -118,6 +118,21 @@ func (f *Frame) seal(ctx context.Context, keys []string, image []byte, key *[32]
 // different request binding.
 var ErrConflict = errors.New("operation identity conflict")
 
+// committedArchive finds the result of an operation that already committed.
+func committedArchive(ctx context.Context, in shell.Invocation, digest string) (ArchiveReview, bool, error) {
+	commits, err := shell.Receipt(ctx, in)
+	if len(commits) == 1 {
+		return ArchiveReview{committed: true, Generation: commits[0].Generation, Partial: commits[0].Partial, Digest: digest}, true, nil
+	}
+	if errors.Is(err, shell.ErrOperationConflict) {
+		return ArchiveReview{}, false, ErrConflict
+	}
+	if err == nil && len(commits) != 0 {
+		err = damaged("invalid transfer receipt")
+	}
+	return ArchiveReview{}, false, err
+}
+
 // Archive returns a review of the exact operation before any file release,
 // table copy or restoration. Only a separate apply bound to that review may
 // publish. Check never initiates a transfer, even with a valid apply digest.
@@ -133,18 +148,8 @@ func (f *Frame) Archive(ctx context.Context, e Entry, budget relation.Budget, re
 	in.OperationID = "archive:" + req.OperationID
 	in.Binding = opaque(req.Action, e.Key, req.Digest, fmt.Sprint(req.Generation))
 	if req.Mode != "inspect" && req.Action != "export" {
-		commits, err := shell.Receipt(ctx, in)
-		if len(commits) == 1 {
-			return ArchiveReview{committed: true, Generation: commits[0].Generation, Partial: commits[0].Partial, Digest: req.Digest}, nil
-		}
-		if errors.Is(err, shell.ErrOperationConflict) {
-			return out, ErrConflict
-		}
-		if err != nil {
-			return out, err
-		}
-		if len(commits) != 0 {
-			return out, damaged("invalid transfer receipt")
+		if prior, found, err := committedArchive(ctx, in, req.Digest); found || err != nil {
+			return prior, err
 		}
 	}
 	if req.Mode == "check" {

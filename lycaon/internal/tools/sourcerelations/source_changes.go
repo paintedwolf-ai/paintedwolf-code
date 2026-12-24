@@ -166,15 +166,9 @@ func (b *rootBinder) workerRecords(ctx context.Context, effects []sourceledger.E
 	return workers, nil
 }
 
-// loadRootEffects reads the full retained range for this root from the
-// authoritative single-snapshot RootEffectsReader (no epochless fallback and
-// no silent 10,000-row prefix truncation).
+// loadRootEffects reads the full retained range for this root from one snapshot.
 func (b *rootBinder) loadRootEffects(ctx context.Context, pathFilter string) (sourceledger.RootEffectsSnapshot, error) {
-	qr, ok := b.cfg.History.Files.(RootEffectsReader)
-	if !ok {
-		return sourceledger.RootEffectsSnapshot{}, fmt.Errorf("source_changes requires authoritative RootEffectsReader")
-	}
-	snap, err := qr.QueryRootEffects(ctx, sourceledger.RootEffectsQuery{
+	snap, err := b.cfg.History.Files.QueryRootEffects(ctx, sourceledger.RootEffectsQuery{
 		ProjectID: b.cfg.ProjectID,
 		Branch:    b.cfg.Branch,
 		RootID:    b.cfg.Root.ID,

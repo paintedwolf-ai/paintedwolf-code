@@ -81,7 +81,8 @@ func ResolveWrite(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolConte
 	return resolved, nil
 }
 
-// ResolveReview checks staging scope without applying content-write policy or recording file edits.
+// ResolveReview resolves a path inside the attached roots that the caller may
+// both read and write. It records no edit.
 func ResolveReview(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
 	resolved, err := resolveMutationScope(ctx, b, tctx, modelPath)
 	if err != nil {
@@ -118,13 +119,9 @@ func resolveMutationScope(ctx context.Context, b *sandbox.Boundary, tctx tools.T
 func ChildResolved(tctx tools.ToolContext, parent Resolved, rel string) Resolved {
 	abs := filepath.Join(parent.Abs, rel)
 	scopeRel := projectroot.ScopeRel(parent.Root, abs)
-	return Resolved{
-		Abs:         abs,
-		DisplayPath: QualifyAbs(tctx, parent.Root, abs),
-		ScopeRel:    scopeRel,
-		Root:        parent.Root,
-		External:    parent.External,
-	}
+	child := parent
+	child.Abs, child.DisplayPath, child.ScopeRel = abs, QualifyAbs(tctx, parent.Root, abs), scopeRel
+	return child
 }
 
 // IsSpecialMutationRel reports whether rel names repository metadata or recovery paths.

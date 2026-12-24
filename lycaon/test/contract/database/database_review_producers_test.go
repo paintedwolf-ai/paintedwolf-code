@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -41,6 +43,8 @@ type reviewWorld struct {
 func newReviewWorld(t *testing.T, source map[string]string) reviewWorld {
 	t.Helper()
 	w := reviewWorld{f: newComposedProgramFixture(t), latest: new(tools.ToolContext)}
+	// Only write announces a change, so none arrives in the middle of a read.
+	repochangetest.ControlStream(t, w.f.Dir, repochange.SettleQuiet)
 	testdbseed.InsertProjectRootWithID(t, w.f.Database, testdbseed.DefaultProjectID, "r1", w.f.Dir)
 	reg := &databaseRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: w.f.Session, Actor: "agent"}, Roots: []workspace.Root{{ID: "r1", Label: "root", Variable: "root", Authority: "one", Visible: true}}}}
 	dir := filepath.Join(t.TempDir(), "private", "session")
@@ -78,6 +82,20 @@ func (w reviewWorld) write(t *testing.T, name, text string) {
 func (w reviewWorld) run(t *testing.T, sql string) command.ProgramOutcome {
 	t.Helper()
 	return callComposedProgram(t, w.f, `sqlite3 "$db/root.db" "`+sql+`"`)
+}
+
+// waiting tells whether a saved request has no proposal yet.
+func (w reviewWorld) waiting(t *testing.T) func() bool {
+	t.Helper()
+	w.run(t, "CREATE TABLE kept(i)")
+	db, err := sql.Open("sqlite", "file:"+w.ledger+"?mode=ro")
+	testutil.FailErr(t, "open ledger", err)
+	t.Cleanup(func() { testutil.FailErr(t, "close ledger", db.Close()) })
+	return func() bool {
+		var count int
+		err := db.QueryRowContext(context.WithoutCancel(t.Context()), "SELECT count(*) FROM reviews WHERE state='pending'").Scan(&count)
+		return err == nil && count > 0
+	}
 }
 
 func (w reviewWorld) execLedger(t *testing.T, statement string) {
@@ -145,6 +163,11 @@ func renamingID(name, next string) func(*testing.T, reviewWorld) string {
 	}
 }
 
+// callingOften calls one function many times from one file.
+func callingOften(times int) string {
+	return "package src\nfunc Caller(){\n" + strings.Repeat("Callee()\n", times) + "}\nfunc Callee(){}\n"
+}
+
 func asking(request string) func(*testing.T, reviewWorld) string {
 	return func(*testing.T, reviewWorld) string { return request }
 }
@@ -191,37 +214,34 @@ var reviewProducers = map[relation.ReviewReason]struct {
 		request: asking(retargetCall), state: workspace.ReviewRefused,
 	},
 	relation.ReasonResultTooLarge: {
-		source:  map[string]string{"source.go": reviewedSource + "//" + strings.Repeat("x", graph.MaxFileBytes-len(reviewedSource)-10) + "\n"},
-		request: renaming("Callee", "Replacement"), state: workspace.ReviewRefused,
+		// The longer name makes the file larger than one command can analyze.
+		source:  map[string]string{"source.go": callingOften(3000)},
+		request: renaming("Callee", "N"+strings.Repeat("n", 250)), state: workspace.ReviewRefused,
 	},
 	relation.ReasonBindingChanged: {
-		source:  map[string]string{"A.java": "class A {\n  static void old(){}\n  static void run(){ old(); }\n}\n"},
-		request: renaming("old", "assert"), state: workspace.ReviewRefused,
+		source:  map[string]string{"a.c": "static int old(int a, int b){ return a; }\nint run(int a, int b){ return old(a, b); }\n"},
+		request: renaming("old", "offsetof"), state: workspace.ReviewRefused,
 	},
 	relation.ReasonIncompleteRecheck: {
-		source:  map[string]string{"A.java": "class A {\n  private static void old(){}\n  static void run(){ old(); elsewhere.missing(); String s = \"NextStep\"; }\n}\n"},
-		request: renaming("old", "Next"), state: workspace.ReviewRefused,
+		source:  map[string]string{"a.js": "function old(a){ return a; }\nfunction run(){ return old(2); }\n"},
+		request: renaming("old", "class"), state: workspace.ReviewRefused,
 	},
 	relation.ReasonPreviewTooLarge: {
-		source:  map[string]string{"source.go": "package src\nfunc Caller(){\n" + strings.Repeat("Callee()\n", 3000) + "}\nfunc Callee(){}\n"},
-		request: renaming("Callee", "N"+strings.Repeat("n", 250)), state: workspace.ReviewRefused,
+		source:  map[string]string{"source.go": callingOften(2600)},
+		request: renaming("Callee", "N"+strings.Repeat("n", 130)), state: workspace.ReviewRefused,
 	},
 	relation.ReasonCannotValidateSource: {
 		request: renaming("Callee", "Next"), state: workspace.ReviewFailed,
-		// The source changes between the saved request and its proposal.
+		// What the chat may read keeps changing while the proposal is made.
 		before: func(t *testing.T, w reviewWorld) {
-			w.run(t, "CREATE TABLE kept(i)")
-			db, err := sql.Open("sqlite", "file:"+w.ledger+"?mode=ro")
-			testutil.FailErr(t, "open ledger", err)
-			t.Cleanup(func() { testutil.FailErr(t, "close ledger", db.Close()) })
-			profile, changed := w.f.defaultProfile, false
+			profile, waiting, looked := w.f.defaultProfile, w.waiting(t), 0
 			w.f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
-				var waiting int
-				if err := db.QueryRowContext(context.WithoutCancel(t.Context()), "SELECT count(*) FROM reviews WHERE state='pending'").Scan(&waiting); err == nil && waiting > 0 && !changed {
-					changed = true
-					w.write(t, "source.go", reviewedSource+"func Added(){}\n")
+				current := profile
+				if waiting() {
+					looked++
+					current.ReadGlobs = []string{"**", fmt.Sprintf("other%d/**", looked)}
 				}
-				return []sandbox.ToolProfile{profile}
+				return []sandbox.ToolProfile{current}
 			})
 		},
 	},
