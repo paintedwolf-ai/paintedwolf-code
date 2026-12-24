@@ -17,7 +17,7 @@ func browserBoundary(roots []string) (*confine.Confinement, bool, error) {
 		if caps, linux := confine.LinuxCapabilities(); linux {
 			data["linux_capabilities"] = caps
 		}
-		return nil, false, browserengine.Reject(policycode.BrowserUnavailable, data)
+		return nil, false, browserengine.RejectCause(policycode.BrowserUnavailable, data, err)
 	}
 	return conf, confined, nil
 }
