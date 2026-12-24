@@ -139,7 +139,7 @@ func TestExecuteToolCallsInTurnHumanApprovalEndsCycle(t *testing.T) {
 
 // While it is not known whether an approval is awaited or the host holds the
 // phase, the turn ends with that reason: before any call when the read fails at
-// the start, and before the next call when it fails later.
+// the start, and before the model goes on when it fails later.
 func TestUnreadHoldEndsTheBatchWithItsReason(t *testing.T) {
 	unread := errors.New("run cannot be read")
 	for name, control := range map[string]func(read func() (bool, error)) ControlDeps{
@@ -154,9 +154,9 @@ func TestUnreadHoldEndsTheBatchWithItsReason(t *testing.T) {
 			t.Run(fmt.Sprintf("%s unread after %d calls", name, failFrom), func(t *testing.T) {
 				ran := 0
 				reg := toolstest.NewRegistry()
-				testutil.FailErr(t, "register write", reg.Register("write", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+				testutil.FailErr(t, "register scan_list", reg.Register("scan_list", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 					ran++
-					return `{"ok":true}`, nil
+					return `{"scans":[]}`, nil
 				}))
 				loop := NewPromptLoopForTest(PromptLoopDeps{
 					Context:    ContextDeps{Tools: reg},
@@ -170,7 +170,7 @@ func TestUnreadHoldEndsTheBatchWithItsReason(t *testing.T) {
 				})
 				plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: toolcontract.SurfaceAwaitHost}, 1)
 				testutil.FailErr(t, "compile surface", err)
-				calls := []api.ToolCall{{ID: "call-1", Name: "write", Args: map[string]any{"path": "a.md"}}, {ID: "call-2", Name: "write", Args: map[string]any{"path": "b.md"}}}
+				calls := []api.ToolCall{{ID: "call-1", Name: "scan_list", Args: map[string]any{}}}
 				_, err = loop.Batch.executeToolCallsInTurn(
 					t.Context(), &api.Session{ID: "unread"}, "unread", calls, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "unread"}},
 					[]api.Message{{ID: "assistant-1", Role: api.MessageRoleAssistant, ToolCalls: calls}}, "continue", "assistant-1", toolcontract.SurfaceAwaitHost,
