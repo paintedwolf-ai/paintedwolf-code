@@ -43,6 +43,13 @@ func writeActorFile(t *testing.T, dir, path, body string) {
 	testutil.FailErr(t, "write file", os.WriteFile(full, []byte(body), 0o644))
 }
 
+// ignoredTree holds an ignored file where the feature branch tracks one. Git
+// replaces it without asking.
+func ignoredTree(t *testing.T, dir string) {
+	writeActorFile(t, dir, ".git/info/exclude", "feature.txt\n")
+	writeActorFile(t, dir, "feature.txt", "private\n")
+}
+
 func stashTree(t *testing.T, dir string) {
 	editTree(t, dir)
 	gittest.Run(t, dir, "stash", "push", "--include-untracked", "--message", "kept")
@@ -59,11 +66,15 @@ var actorSamples = map[string][]actorSample{
 		{request: OperationRequest{Branch: "feature"}},
 		{request: OperationRequest{Branch: "created", Create: true}},
 		{request: OperationRequest{Action: "detach", Ref: "feature"}},
+		{prepare: ignoredTree, request: OperationRequest{Branch: "feature"},
+			lost: map[string]string{"feature.txt": "private\n"}},
 		{prepare: editTree, request: OperationRequest{Action: "paths", Paths: []string{"shared.txt"}},
 			lost: map[string]string{"shared.txt": "edited\n"}},
 	},
 	"merge": {
 		{request: OperationRequest{Mode: "ff_only", Ref: "feature"}},
+		{prepare: ignoredTree, request: OperationRequest{Mode: "ff_only", Ref: "feature"},
+			lost: map[string]string{"feature.txt": "private\n"}},
 		{prepare: commitOnMain, request: OperationRequest{Mode: "no_ff", Ref: "feature"}},
 	},
 	"stash": {

@@ -3,10 +3,13 @@ package git
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -68,22 +71,11 @@ func (p *preparedOperation) affectedPaths(ctx context.Context, dir string) ([]st
 			}
 		}
 	}
-	for _, oid := range p.refs {
-		if oid == "" || oid == p.result.Before.Head || p.result.Before.Head == "" {
-			continue
-		}
-		collect := func(raw []byte) error {
-			if len(raw) == 0 {
-				return nil
-			}
-			path, err := parseRepoPath(raw)
-			if err == nil {
-				paths = append(paths, path)
-			}
-			return err
-		}
-		args := []string{"diff", "--name-only", "--no-renames", "-z", p.result.Before.Head, oid, "--"}
-		if err := gitexec.RunRecords(ctx, dir, args, hermeticOpts(0), collect); err != nil {
+	for _, oid := range p.targets() {
+		if err := p.differences(ctx, dir, oid, "", func(path string) error {
+			paths = append(paths, path)
+			return nil
+		}); err != nil {
 			return nil, err
 		}
 	}
@@ -134,7 +126,7 @@ func (p *preparedOperation) localChanges() ([]porcelainEntry, error) {
 
 // unsavedPaths are the files this operation changes whose present text no
 // commit holds.
-func (p *preparedOperation) unsavedPaths() ([]string, error) {
+func (p *preparedOperation) unsavedPaths(ctx context.Context, dir string) ([]string, error) {
 	if len(p.result.Paths) == 0 || p.request.indexOnly() {
 		return nil, nil
 	}
@@ -152,16 +144,74 @@ func (p *preparedOperation) unsavedPaths() ([]string, error) {
 			unsaved = append(unsaved, entry.path)
 		}
 	}
-	return unsaved, nil
+	replaced, err := p.replacedIgnoredFiles(ctx, dir, changed)
+	return uniquePaths(append(unsaved, replaced...)), err
+}
+
+// replacedIgnoredFiles are files on disk where a commit this operation goes to
+// adds one. Git refuses to replace an untracked file there, except an ignored
+// one, which it neither reports as a local change nor asks about.
+func (p *preparedOperation) replacedIgnoredFiles(ctx context.Context, dir string, changed map[string]bool) ([]string, error) {
+	var replaced []string
+	for _, oid := range p.targets() {
+		err := p.differences(ctx, dir, oid, "A", func(path string) error {
+			if !changed[path] {
+				return nil
+			}
+			_, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(path)))
+			if err == nil {
+				replaced = append(replaced, path)
+			} else if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+				return err
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return replaced, nil
+}
+
+// targets are the commits the operation goes to from the current one.
+func (p *preparedOperation) targets() []string {
+	head := p.result.Before.Head
+	var targets []string
+	for _, oid := range p.refs {
+		if oid != "" && head != "" && oid != head {
+			targets = append(targets, oid)
+		}
+	}
+	return targets
+}
+
+// differences visits the paths that differ between the current commit and oid,
+// limited to the kinds of difference filter names; empty means every kind.
+func (p *preparedOperation) differences(ctx context.Context, dir, oid, filter string, visit func(string) error) error {
+	args := []string{"diff", "--name-only", "--no-renames", "-z"}
+	if filter != "" {
+		args = append(args, "--diff-filter="+filter)
+	}
+	args = append(args, p.result.Before.Head, oid, "--")
+	return gitexec.RunRecords(ctx, dir, args, hermeticOpts(0), func(raw []byte) error {
+		if len(raw) == 0 {
+			return nil
+		}
+		path, err := parseRepoPath(raw)
+		if err != nil {
+			return err
+		}
+		return visit(path)
+	})
 }
 
 // markUnsaved names the reviewed files whose present text Git keeps nowhere. A
 // stash holds the text of the changes it takes away.
-func (p *preparedOperation) markUnsaved() error {
+func (p *preparedOperation) markUnsaved(ctx context.Context, dir string) error {
 	if p.request.Kind == "stash" {
 		return nil
 	}
-	unsaved, err := p.unsavedPaths()
+	unsaved, err := p.unsavedPaths(ctx, dir)
 	if err != nil {
 		return err
 	}

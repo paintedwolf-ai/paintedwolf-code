@@ -31,6 +31,7 @@ func TestGitChangeAsksBeforeLosingTheOnlyCopy(t *testing.T) {
 	clean := operate(git.OperationRequest{Kind: "clean"})
 	reset := operate(git.OperationRequest{Kind: "reset", Mode: "hard", Ref: "HEAD"})
 	stash := operate(git.OperationRequest{Kind: "stash", Action: "save", IncludeUntracked: true})
+	checkout := operate(git.OperationRequest{Kind: "checkout", Branch: "tracks-it"})
 	restore := func(ctx context.Context, m GitMutations, tc tools.ToolContext) error {
 		_, err := m.Restore(ctx, tc, git.GitRestoreOpts{Paths: []string{"tracked.txt"}, Worktree: true})
 		return err
@@ -48,6 +49,7 @@ func TestGitChangeAsksBeforeLosingTheOnlyCopy(t *testing.T) {
 		{"edited and too large for history", "tracked.txt", large, reset, true},
 		{"restored text", "tracked.txt", []byte("edit\n"), restore, false},
 		{"restored over a text too large for history", "tracked.txt", large, restore, true},
+		{"ignored and replaced by a branch that tracks it", "ignored.bin", large, checkout, true},
 		{"stashed", "new.bin", large, stash, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -56,6 +58,12 @@ func TestGitChangeAsksBeforeLosingTheOnlyCopy(t *testing.T) {
 			f.ledger.SetContentWithheld(func(_ context.Context, _, _, rel string) bool { return rel == "withheld.txt" })
 			testutil.FailErr(t, "write the committed file", os.WriteFile(filepath.Join(f.dir, "tracked.txt"), []byte("committed\n"), 0o644))
 			gittest.CommitAll(t, f.dir, "Initial")
+			gittest.Run(t, f.dir, "branch", "-M", "main")
+			gittest.Run(t, f.dir, "checkout", "-b", "tracks-it")
+			testutil.FailErr(t, "write the branch's file", os.WriteFile(filepath.Join(f.dir, "ignored.bin"), []byte("tracked\n"), 0o644))
+			gittest.CommitAll(t, f.dir, "Track it")
+			gittest.Run(t, f.dir, "checkout", "main")
+			testutil.FailErr(t, "ignore it here", os.WriteFile(filepath.Join(f.dir, ".git", "info", "exclude"), []byte("ignored.bin\n"), 0o644))
 			path := filepath.Join(f.dir, tc.path)
 			testutil.FailErr(t, "write uncommitted text", os.WriteFile(path, tc.body, 0o644))
 			mutations := GitMutations{Git: f.manager, Boundary: nativefixture.Boundary(t)}

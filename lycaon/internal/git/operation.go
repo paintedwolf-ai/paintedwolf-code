@@ -233,7 +233,7 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (Opera
 // execute runs the planned effect inside its history. The caller holds the lease.
 func (p *preparedOperation) execute(ctx context.Context, repo gitrepo.Repo) (result OperationResult, err error) {
 	result = p.result
-	unsaved, err := p.unsavedPaths()
+	unsaved, err := p.unsavedPaths(ctx, repo.Root)
 	if err != nil {
 		return result, err
 	}
