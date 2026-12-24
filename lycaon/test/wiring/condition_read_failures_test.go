@@ -264,7 +264,7 @@ func seedConditionSources(t *testing.T, h *Harness, dir string) rules.EvalContex
 	testutil.FailErr(t, "create blueprint folder", os.MkdirAll(filepath.Join(dir, filepath.Dir(blueprint)), 0o755))
 	testutil.FailErr(t, "write blueprint", os.WriteFile(filepath.Join(dir, blueprint), []byte(conditionstest.PlanWithTasks), 0o600))
 
-	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{WorkflowID: "security-survey", Request: "Review the project"})
+	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{WorkflowID: "security-survey", WorkflowVersion: "2.0.1", Request: "Review the project"})
 	testutil.FailErr(t, "start a run that waits on a scan", err)
 
 	now := timelayout.Format(time.Now().UTC())
