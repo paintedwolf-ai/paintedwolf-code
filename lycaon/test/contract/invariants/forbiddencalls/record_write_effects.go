@@ -100,7 +100,7 @@ func effectSinkTable(module string) map[effectOpKey]recordrelations.EffectClass 
 
 		// A stored message is host state. Its event is described by presenters
 		// that are registered while the program starts.
-		{pkg: module + "/internal/session/store", recv: "Repositories", name: "AppendMessagesTx"}: recordrelations.EffectHostState,
+		{pkg: module + "/internal/session/store", name: "appendMessagesTx"}: recordrelations.EffectHostState,
 
 		// Credential operations.
 		{pkg: module + "/internal/secretcap", name: "Resolve"}:            recordrelations.EffectCredential,

@@ -302,7 +302,7 @@ func TestCompetingWritersRefuseAnApprovedCommitWhole(t *testing.T) {
 		"another commit": func(f *fixture) error { return f.commit(f.update(0, map[string]any{"label": "renamed"})) },
 		"rewind":         func(f *fixture) error { return f.plans.Clear(f.t.Context(), session) },
 		"another workflow run": func(f *fixture) error {
-			_, err := f.bench.DB().ExecContext(f.t.Context(), `UPDATE workflow_runs SET status = 'complete' WHERE id = ?`, "run-"+session)
+			_, err := f.bench.DB().ExecContext(f.t.Context(), `UPDATE workflow_runs SET status = 'complete', completed_at = started_at WHERE id = ?`, "run-"+session)
 			if err != nil {
 				return err
 			}
