@@ -97,7 +97,7 @@ func TestRegistryWorkflowReadyCheckerAndPlannedWorkFanoutBinding(t *testing.T) {
 		return sessionID == "sess-1" && workID == "planned-leg", nil
 	}
 	task := api.WorkerTask{ParentSessionID: "sess-1", AgentType: "implementer"}
-	_, err := mgr.Fanout.BindWorkflowTask(t.Context(), tctx, "planned-leg", &task)
+	_, err = mgr.Fanout.BindWorkflowTask(t.Context(), tctx, "planned-leg", &task)
 	testutil.FailErr(t, "bind known planned leg without active run", err)
 	if task.WorkflowWorkID != "planned-leg" {
 		t.Fatalf("WorkflowWorkID = %q", task.WorkflowWorkID)

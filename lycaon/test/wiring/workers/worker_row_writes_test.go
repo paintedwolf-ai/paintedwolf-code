@@ -59,8 +59,11 @@ func TestEveryWorkerWritesItsOwnRows(t *testing.T) {
 	}
 	childOf := func(name string) string {
 		t.Helper()
-		task, err := f.h.Workers.Queue.Get(f.ctx, f.worker(name).Rounds[0].JobID)
+		task, found, err := f.h.Workers.Tasks.ReadTask(f.ctx, f.worker(name).Rounds[0].JobID)
 		testutil.FailErr(t, "load job of "+name, err)
+		if !found {
+			t.Fatalf("%s has no job", name)
+		}
 		return task.ChildSessionID
 	}
 	insert := func(summary string) string {
