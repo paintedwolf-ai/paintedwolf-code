@@ -25,7 +25,7 @@ const (
 // terminalProbe tries to read and write the terminal named first by its
 // name, uses its own ones, and records what it read and what it could not do.
 const terminalProbe = `
-import json, os, pty, sys
+import errno, json, os, pty, sys
 other, report, given = sys.argv[1], sys.argv[2], sys.argv[3] == "given"
 found = {"read": "", "failed": []}
 def attempt(flags, use):
@@ -67,11 +67,23 @@ def nested():
         os.waitpid(child, 0)
     if shown != b"nested":
         raise OSError("/dev/tty of a program on it leads elsewhere")
+def detached():
+    child = os.fork()
+    if child == 0:
+        try:
+            os.setsid()
+            os.open("/dev/tty", os.O_RDWR)
+            os._exit(1)
+        except OSError as error:
+            os._exit(0 if error.errno == errno.ENXIO else 2)
+    if os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) != 0:
+        raise OSError("/dev/tty of a program without a terminal leads somewhere")
 attempt(os.O_RDONLY, read)
 attempt(os.O_RDWR, read)
 attempt(os.O_WRONLY, lambda fd: os.write(fd, b"` + writtenByTheCommand + `"))
 own("a terminal it allocates", allocate)
 own("a program on a terminal it allocates", nested)
+own("a program that left its terminal", detached)
 if given:
     own("the controlling terminal", lambda: reopen("/dev/tty"))
     own("its terminal by name", lambda: reopen(os.ttyname(0)))

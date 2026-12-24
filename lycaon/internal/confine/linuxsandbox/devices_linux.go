@@ -3,6 +3,7 @@
 package linuxsandbox
 
 import (
+	"bytes"
 	"os"
 	"strconv"
 
@@ -105,16 +106,62 @@ func hostTerminalOnStandardStreams() string {
 		if unix.Fstat(fd, &stream) != nil || stream.Mode&unix.S_IFMT != unix.S_IFCHR {
 			continue
 		}
-		major, minor := unix.Major(uint64(stream.Rdev)), unix.Minor(uint64(stream.Rdev))
-		if major < unixPtySlaveMajorFirst || major > unixPtySlaveMajorLast {
+		index, ok := terminalIndex(uint64(stream.Rdev))
+		if !ok {
 			continue
 		}
-		path := "/dev/pts/" + strconv.FormatUint(uint64(major-unixPtySlaveMajorFirst)<<8|uint64(minor), 10)
+		path := "/dev/pts/" + strconv.FormatUint(index, 10)
 		if unix.Stat(path, &named) == nil && named.Dev == stream.Dev && named.Ino == stream.Ino {
 			return path
 		}
 	}
 	return ""
+}
+
+// controllingTerminal returns the path at which the performer reaches the
+// controlling terminal of process pid. /dev/tty is the performer's own, which
+// is that of every process still in the session the sandbox started in; any
+// other session's terminal was allocated in the sandbox's devpts instance.
+func controllingTerminal(pid int) (string, unix.Errno) {
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return "", unix.ENXIO
+	}
+	session, device, ok := parseSession(raw)
+	started, err := unix.Getsid(0)
+	if !ok || err != nil {
+		return "", unix.ENXIO
+	}
+	if session == started {
+		return "/dev/tty", 0
+	}
+	index, ok := terminalIndex(device)
+	if !ok {
+		return "", unix.ENXIO
+	}
+	return "/dev/pts/" + strconv.FormatUint(index, 10), 0
+}
+
+// parseSession reads the session and the controlling terminal's device from a
+// process's stat record. The command name before them may hold anything but
+// ends at the last parenthesis.
+func parseSession(stat []byte) (session int, device uint64, ok bool) {
+	fields := bytes.Fields(stat[bytes.LastIndexByte(stat, ')')+1:])
+	if len(fields) < 5 {
+		return 0, 0, false
+	}
+	session, sessionErr := strconv.Atoi(string(fields[3]))
+	device, deviceErr := strconv.ParseUint(string(fields[4]), 10, 32)
+	return session, device, sessionErr == nil && deviceErr == nil
+}
+
+// terminalIndex is a pseudo-terminal slave's number in its devpts instance.
+func terminalIndex(device uint64) (uint64, bool) {
+	major, minor := unix.Major(device), unix.Minor(device)
+	if major < unixPtySlaveMajorFirst || major > unixPtySlaveMajorLast {
+		return 0, false
+	}
+	return uint64(major-unixPtySlaveMajorFirst)<<8 | uint64(minor), true
 }
 
 // newDevpts creates a devpts instance only this sandbox can reach.
