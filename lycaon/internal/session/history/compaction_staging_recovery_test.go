@@ -2,7 +2,6 @@ package history
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -11,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/db"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
@@ -93,7 +94,7 @@ type durableHistoryHarness struct {
 	dataDir    string
 	dbPath     string
 	projectDir string
-	sqlDB      *sql.DB
+	sqlDB      *db.Store
 	store      *store.Repositories
 	svc        *Service
 	summarizer *countingFixtureSummarizer
