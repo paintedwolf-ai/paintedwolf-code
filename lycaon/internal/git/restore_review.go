@@ -222,6 +222,9 @@ func (r *restoreReview) prepareTree(effect gitstate.Effect, top, label, tree str
 	if !checkout {
 		return "", selected, nil
 	}
+	if err := bringLargeFiles(effect, top, "", tree, selected); err != nil {
+		return "", nil, err
+	}
 	for _, path := range selected {
 		for parent := filepath.Dir(path); ; parent = filepath.Dir(parent) {
 			if err := r.captureInput(filepath.Join(top, parent, ".gitattributes")); err != nil {

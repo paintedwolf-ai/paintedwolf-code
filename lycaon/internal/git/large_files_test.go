@@ -94,6 +94,20 @@ func TestLargeFilesArriveBeforeAnythingChanges(t *testing.T) {
 			},
 			run: func(ctx context.Context, s largeFileScene) error { return land("topic")(ctx, s.changeScene) },
 		},
+		"stash": {
+			prepare: func(t *testing.T, s largeFileScene) {
+				s.write(t, largeFile, "mine\n")
+				testutil.FailErr(t, "forget the committed content", os.RemoveAll(filepath.Join(s.repo, ".git", "lfs", "objects")))
+			},
+			run:  func(ctx context.Context, s largeFileScene) error { return s.mgr.Stash(ctx, s.repo, "Work") },
+			want: "one\n",
+		},
+		"restore a file": {
+			run: func(ctx context.Context, s largeFileScene) error {
+				return s.mgr.Restore(ctx, s.repo, GitRestoreOpts{Paths: []string{largeFile}, Source: "origin/feature", Worktree: true,
+					Review: func(context.Context, []RestoreFile) error { return nil }})
+			},
+		},
 		"discard": {
 			prepare: func(t *testing.T, s largeFileScene) {
 				testutil.FailErr(t, "delete the large file", os.Remove(filepath.Join(s.repo, largeFile)))
