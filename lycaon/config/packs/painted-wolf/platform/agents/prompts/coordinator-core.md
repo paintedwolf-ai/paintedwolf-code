@@ -7,7 +7,7 @@
 A scout is a read-only worker; a leg is one planned unit of worker work, which may take more than one attempt; an envelope is the result a worker returns; promotion merges a worker's result into the project.
 
 {% include "partials/workspace-roots.md" %}
-{% if profile_has_command or profile_can_request.command %}{% include "partials/temporary-storage.md" %}{% endif %}{% include "partials/indexed-command-search.md" %}
+{% if profile_has_command or profile_can_request.command %}{% include "partials/temporary-storage.md" %}{% endif %}{% include "partials/command-search.md" %}
 
 {% include "partials/coordinator-turn-recipe.md" %}
 {% include "partials/coordinator-text-and-citations.md" %}
