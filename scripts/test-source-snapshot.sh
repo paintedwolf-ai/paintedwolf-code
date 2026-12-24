@@ -242,7 +242,8 @@ run_commit() {
   export PW_SOURCE_ROOT_ORIGINAL="${PW_SOURCE_ROOT_ORIGINAL:-$ROOT}"
   export PW_SOURCE_SNAPSHOT_COMMIT="$commit"
   export PW_TEST_ARTIFACT_ROOT="${PW_TEST_ARTIFACT_ROOT:-$PW_ARTIFACT_ROOT}"
-  export OPENGREP_STAGE_DIR="${OPENGREP_STAGE_DIR:-$PW_BUILD_DIR/opengrep-bundle}"
+  # Runs of one checkout can pin different engines, so each slot stages its own.
+  export OPENGREP_STAGE_DIR="${OPENGREP_STAGE_DIR:-$PW_COMPILER_CACHE_DIR/slots/$(basename "$SNAPSHOT_DIR")/opengrep-bundle}"
   export OPENGREP_CACHE_DIR="${OPENGREP_CACHE_DIR:-$PW_BIN_DIR/opengrep-artifacts}"
   # Executables built from the snapshot must not replace the checkout's builds.
   export PW_BUILD_DIR="${TEST_RUN_DIR}/build"

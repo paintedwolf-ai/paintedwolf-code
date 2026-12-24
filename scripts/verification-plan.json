@@ -928,8 +928,7 @@
     },
     "go:bundled": {
       "locks": [
-        "go",
-        "scanners"
+        "go"
       ],
       "shared_locks": [
         "go"
@@ -1072,7 +1071,6 @@
     "build:lycaon-dev": {
       "locks": [
         "dev-engine",
-        "scanners",
         "generation-runtime",
         "rust"
       ],
@@ -1081,7 +1079,6 @@
     "upgrade:corpus:seed": {
       "locks": [
         "dev-engine",
-        "scanners",
         "generation-runtime",
         "rust"
       ],
@@ -1090,7 +1087,6 @@
     "upgrade:corpus:boot": {
       "locks": [
         "dev-engine",
-        "scanners",
         "generation-runtime",
         "rust"
       ],

@@ -170,7 +170,7 @@ func authenticateReleaseArchive(ctx context.Context, selection AttestedReleaseSe
 	if err != nil {
 		return proof, err
 	}
-	lock, err := lockReleaseCache(ctx, root, pin.SHA256)
+	lock, err := lockFile(ctx, filepath.Join(root, pin.SHA256+".lock"))
 	if err != nil {
 		return proof, err
 	}

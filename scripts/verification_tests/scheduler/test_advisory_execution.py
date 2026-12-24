@@ -256,9 +256,9 @@ class AdvisoryTests(unittest.TestCase):
 
     def test_admission_notice_names_what_a_declared_invocation_holds(self):
         notice = advisories.admission_notice(self.queue, self.status(), "build:lycaon-dev",
-                                             {"locks": ["dev-engine", "scanners"], "workers": 3})
+                                             {"locks": ["dev-engine", "rust"], "workers": 3})
         self.assertEqual(notice, "test execution: build:lycaon-dev runs outside a shared batch: it holds "
-                                 "dev-engine, scanners and 3 workers for its whole run; other work continues")
+                                 "dev-engine, rust and 3 workers for its whole run; other work continues")
 
 
 WHOLE = expand(["comments:check"])[0]

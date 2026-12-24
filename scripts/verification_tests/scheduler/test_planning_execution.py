@@ -117,6 +117,14 @@ class PlanningTests(unittest.TestCase):
             with self.subTest(invocation=name):
                 self.assertNotIn(name, planning.declared_names(catalog))
 
+    def test_no_go_run_keeps_another_from_starting(self):
+        catalog = planning.catalog()
+        profiles = {name: resources.profile({"kind": "go", **recipe}, catalog) for name, recipe in catalog["go"].items()}
+        for left in profiles:
+            for right in profiles:
+                with self.subTest(left=left, right=right):
+                    self.assertFalse(resources.resource_conflict(profiles[left], profiles[right]))
+
     def test_invocations_hold_what_their_stages_declare(self):
         catalog = planning.catalog()
         with patch.object(resources, "capacity", return_value=6):
