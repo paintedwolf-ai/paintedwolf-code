@@ -78,6 +78,7 @@ func readMaterializedEventsTx(ctx context.Context, tx *sql.Tx, visEpoch, activeL
 	for _, kind := range allowedKinds {
 		args = append(args, kind)
 	}
+	// #nosec G202 -- only placeholders are composed; every kind is bound.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT vs.seq, vs.visible_epoch, e.kind, e.task_id, e.requirement_id,
 		       e.task_outcome, e.requirement_state, e.reason

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -122,6 +123,30 @@ func TestQuestionLedgersUpgradeFromV102WithActiveDecisionAndWaitLease(t *testing
 	if audienceCount != 2 {
 		t.Fatalf("decision_opened audience count = %d, want 2 (parent + child)", audienceCount)
 	}
+
+	// The ledger takes the upgraded event for its own: the same opening is a
+	// repeat, and the next event follows it for both readers.
+	tx, err := upgraded.BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin ledger transaction", err)
+	defer func() { _ = tx.Rollback() }()
+	opening := questionledgers.EventInput{
+		Kind: "decision_opened", TaskID: jobID, RequirementID: decisionID, SourceRecordID: decisionID,
+		RequirementState: string(questionledgers.ReqOpen),
+	}
+	testutil.FailErr(t, "read round of the upgraded event", tx.QueryRow(
+		`SELECT round FROM event_log WHERE requirement_id = ?`, decisionID).Scan(&opening.Round))
+	repeat, err := questionledgers.AppendEventTx(t.Context(), tx, opening)
+	testutil.FailErr(t, "repeat the upgraded event", err)
+	if repeat.Inserted || repeat.SessionSeqs[parentID] != 1 || repeat.SessionSeqs[childID] != 1 {
+		t.Fatalf("repeated opening = %+v, want the upgraded event as each reader's first", repeat)
+	}
+	opening.RequirementID, opening.SourceRecordID = "later", "later"
+	later, err := questionledgers.AppendEventTx(t.Context(), tx, opening)
+	testutil.FailErr(t, "append after the upgraded event", err)
+	if !later.Inserted || later.SessionSeqs[parentID] != 2 || later.SessionSeqs[childID] != 2 {
+		t.Fatalf("next event = %+v, want each reader's second", later)
+	}
+	testutil.FailErr(t, "end ledger transaction", tx.Rollback())
 
 	// Verify the v1.0.2 armed wait_lease survived upgrade in its released format.
 	var leaseStatus, conds string

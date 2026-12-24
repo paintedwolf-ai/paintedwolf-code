@@ -198,38 +198,8 @@ func EnsureVisibilityBasisTx(ctx context.Context, tx *sql.Tx, sessionID, ledgerE
 	}
 
 	// Backfill retained events in ledgerEpoch that belong to sessionID and basisKey.
-	rows, err := tx.QueryContext(ctx, `
-		SELECT e.global_seq, e.kind
-		FROM event_log_audience a
-		JOIN event_log e ON e.global_seq = a.global_seq
-		WHERE a.session_id = ? AND e.epoch = ?
-		ORDER BY e.global_seq ASC`,
-		sessionID, ledgerEpoch,
-	)
+	seqs, err := retainedEventsOfBasisTx(ctx, tx, sessionID, ledgerEpoch, basisKey)
 	if err != nil {
-		return "", fmt.Errorf("backfill visibility epoch query: %w", err)
-	}
-	var seqs []int64
-	for rows.Next() {
-		var gseq int64
-		var kind string
-		if err := rows.Scan(&gseq, &kind); err != nil {
-			_ = rows.Close()
-			return "", err
-		}
-		spec, ok := LookupEventKind(kind)
-		if !ok {
-			_ = rows.Close()
-			return "", fmt.Errorf("questionledgers: unknown stored event kind %q", kind)
-		}
-		if basisContainsPermission(basisKey, spec.PermissionKind) {
-			seqs = append(seqs, gseq)
-		}
-	}
-	if err := rows.Close(); err != nil {
-		return "", err
-	}
-	if err := rows.Err(); err != nil {
 		return "", err
 	}
 
@@ -257,6 +227,38 @@ func EnsureVisibilityBasisTx(ctx context.Context, tx *sql.Tx, sessionID, ledgerE
 		return "", err
 	}
 	return visEpoch, nil
+}
+
+// retainedEventsOfBasisTx returns the events of ledgerEpoch that sessionID may
+// see under basisKey, oldest first.
+func retainedEventsOfBasisTx(ctx context.Context, tx *sql.Tx, sessionID, ledgerEpoch, basisKey string) (seqs []int64, err error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT e.global_seq, e.kind
+		FROM event_log_audience a
+		JOIN event_log e ON e.global_seq = a.global_seq
+		WHERE a.session_id = ? AND e.epoch = ?
+		ORDER BY e.global_seq ASC`,
+		sessionID, ledgerEpoch,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("backfill visibility epoch query: %w", err)
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	for rows.Next() {
+		var gseq int64
+		var kind string
+		if err := rows.Scan(&gseq, &kind); err != nil {
+			return nil, err
+		}
+		spec, ok := LookupEventKind(kind)
+		if !ok {
+			return nil, fmt.Errorf("questionledgers: unknown stored event kind %q", kind)
+		}
+		if basisContainsPermission(basisKey, spec.PermissionKind) {
+			seqs = append(seqs, gseq)
+		}
+	}
+	return seqs, rows.Err()
 }
 
 // LookupVisibilityBasisTx checks whether (sessionID, ledgerEpoch, basisKey)
