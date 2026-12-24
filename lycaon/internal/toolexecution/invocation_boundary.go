@@ -329,7 +329,10 @@ func (e *Executor) applyPreInvokePolicy(
 	if len(tc.Files.PolicyWriteGrants) != 0 && (e.Approvals.approvalGate == nil || e.Approvals.checkpointMgr == nil) {
 		return nil, fmt.Errorf("agent policy write requires the approval gate")
 	}
-	if tc.Invocation.Contract.Supports(toolcontract.CapabilityFileChange) {
+	// A file change is asked when it is prepared, with its content. What the
+	// action reads is opened before that, so such an action asks first.
+	asksToRead := decision.RequiresApproval && decision.Approval != nil && decision.Approval.Decision.ReadsFile()
+	if tc.Invocation.Contract.Supports(toolcontract.CapabilityFileChange) && !asksToRead {
 		if decision.RequiresApproval && (e.Approvals.approvalGate == nil || e.Approvals.checkpointMgr == nil) {
 			return nil, fmt.Errorf("file change approval checkpoints not configured")
 		}
