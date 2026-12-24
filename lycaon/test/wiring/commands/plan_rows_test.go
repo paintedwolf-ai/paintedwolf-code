@@ -69,3 +69,35 @@ func TestAProgramEditsThePlanInOneCommit(t *testing.T) {
 		})
 	}
 }
+
+// A Python program names an item by the number its insert returned. What it
+// rolled back leaves nothing but a used number; what it committed is the plan.
+func TestAPythonProgramEditsThePlanInOneCommit(t *testing.T) {
+	run, _ := newSecretSinkRun(t)
+	requirePythonHTTPRuntime(t, run)
+	s := &commandProgramSession{h: run.h, session: run.session}
+	run.h.SeedProgress(t, t.Context(), run.session)
+	results := runRecordSteps(t, run, recordScript(`import os, sqlite3
+con = sqlite3.connect(os.environ["db"] + "/records.db")
+
+def add(label):
+    item = con.execute("INSERT INTO plan(label) VALUES (?) RETURNING id", (label,)).fetchone()[0]
+    con.execute("INSERT INTO plan_checks(plan_id, kind, artifact_kind, artifact_identity, artifact_version, selector, expected) VALUES (?, 'suite', 'source_tree', 'tree', '1', './...', 'pass')", (item,))
+    return item
+
+add("withdrawn")
+con.rollback()
+kept = add("check the notes")
+con.execute("UPDATE plan SET state = 'done' WHERE id = 1")
+con.commit()
+for row in con.execute("SELECT p.id = ?, c.decision FROM plan p JOIN plan_checks c ON c.plan_id = p.id", (kept,)):
+    print("read back", *row)
+`))
+	if got := results[0].Content; !strings.Contains(got, "read back 1 unverified") {
+		t.Errorf("the program printed %s", got)
+	}
+	want := []string{"p1 done wiring test plan", "p3 pending check the notes"}
+	if got := s.plan(t); !slices.Equal(got, want) {
+		t.Errorf("plan %v, want %v", got, want)
+	}
+}
