@@ -271,6 +271,7 @@ func TestAReviewerInItsViewNeedsNoRecord(t *testing.T) {
 func (f *engineFixture) failableQueue() *testdbfixture.FailOnce {
 	database := &testdbfixture.FailOnce{Handle: f.database}
 	f.engine.Queue = worker.NewSQLServices(database, 0).Queue
+	f.engine.Queue.Branches.SetWorkerWorkspaceManager(f.engine.Workspace)
 	f.engine.Queue.Branches.SetBaselineStore(sourceledger.New(f.database, filepath.Join(f.dataRoot, "source-content"), sourceledger.Timing{}).Baselines)
 	return database
 }
