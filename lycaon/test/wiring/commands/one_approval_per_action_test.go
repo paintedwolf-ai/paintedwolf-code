@@ -93,9 +93,7 @@ func requireFileState(t *testing.T, path, want string) {
 }
 
 // A person answers one action once: the approval of a command holds for the
-// files it named, also when a script names one of them. A redirect to another
-// folder asks for the place before the command starts and for the rules on the
-// file at the write, because the first card names no rule.
+// files it named, also when a script names one of them.
 func TestOneActionAsksOnce(t *testing.T) {
 	home := outsideCommandFolder(t)
 	t.Setenv("HOME", home)
@@ -105,12 +103,10 @@ func TestOneActionAsksOnce(t *testing.T) {
 	for name, action := range map[string]struct {
 		command string
 		after   map[string]string
-		// cards is what the action asks from another folder, when not one.
-		cards int
 	}{
 		"edit in place":              {command: "sed -i 's/alpha/beta/' ~/.ssh/config", after: map[string]string{protected: "beta\n"}},
 		"copy onto":                  {command: "cp notes.txt ~/.ssh/config", after: map[string]string{protected: "beta\n"}},
-		"redirect":                   {command: "echo beta > ~/.ssh/config", after: map[string]string{protected: "beta\n"}, cards: 2},
+		"redirect":                   {command: "echo beta > ~/.ssh/config", after: map[string]string{protected: "beta\n"}},
 		"remove":                     {command: "rm ~/.ssh/config", after: map[string]string{protected: gone}},
 		"move away":                  {command: "mv ~/.ssh/config moved.txt", after: map[string]string{protected: gone, "moved.txt": "alpha\n"}},
 		"change mode":                {command: "chmod 700 ~/.ssh/config", after: map[string]string{protected: "mode 700"}},
@@ -152,12 +148,8 @@ func TestOneActionAsksOnce(t *testing.T) {
 					}
 					requireFileState(t, filepath.Join(place, path), want)
 				}
-				want := 1
-				if folder == project && action.cards != 0 {
-					want = action.cards
-				}
-				if len(plans) != want {
-					t.Errorf("%d approvals, want %d:\n%s", len(plans), want, shown)
+				if len(plans) != 1 {
+					t.Errorf("%d approvals, want 1:\n%s", len(plans), shown)
 				}
 				if t.Failed() {
 					t.Logf("outcome: %+v", s.outcome(t, "program-1"))

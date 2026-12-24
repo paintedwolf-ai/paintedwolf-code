@@ -110,7 +110,7 @@ func (d *ProgramDispatcher) prepareOutput(ctx context.Context, destination comma
 			},
 		}
 		tc := d.run.tc
-		tc.Files.ApprovedFileAccess = target.Approved
+		tc.Files.ApprovedFileAccess, tc.Files.OutputApproval = target.Approved, target.Approval
 		marker := &invocation.ProgramAdmissionRecorder{Recorder: d.run.recorder, Inputs: d.run.capture}
 		result, err := d.run.executor.InvokeNative(ctx, d.run.frame, d.run.surface, d.run.memory, d.run.progress, marker, effect, tc)
 		d.noteOutputRefusal(bound, err)
