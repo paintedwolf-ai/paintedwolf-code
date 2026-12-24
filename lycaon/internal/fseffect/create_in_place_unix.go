@@ -1,0 +1,64 @@
+//go:build darwin || linux
+
+package fseffect
+
+import (
+	"errors"
+	"io"
+	"os"
+
+	"golang.org/x/sys/unix"
+)
+
+// exclusiveRenameUnavailable reports a filesystem with neither exclusive
+// renames nor hard links, such as FAT and exFAT on macOS.
+func exclusiveRenameUnavailable(err error) bool {
+	for _, unsupported := range []error{unix.ENOTSUP, unix.EOPNOTSUPP, unix.EINVAL, unix.ENOSYS} {
+		if errors.Is(err, unsupported) {
+			return true
+		}
+	}
+	return false
+}
+
+// createInPlace copies a staged file into the parent's name, which it creates
+// exclusively, and removes the staged one. A plain rename could replace a file
+// another program saves there, so nothing is renamed over the name.
+func createInPlace(parent *openedParent, staged string, mode uint32, buffer []byte, inject func(stage) error) error {
+	in, err := unix.Openat(parent.fd, staged, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	source := os.NewFile(uintptr(in), staged)
+	defer func() { _ = source.Close() }()
+	out, err := unix.Openat(parent.fd, parent.name, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(out) }()
+	written, err := io.CopyBuffer(fdWriter(out), struct{ io.Reader }{source}, buffer)
+	if err == nil {
+		err = unix.Fchmod(out, mode)
+	}
+	if err == nil {
+		err = fsyncFD(out)
+	}
+	if err == nil {
+		err = injectAt(inject, stageCopied)
+	}
+	// Identities are compared only now: a FAT file changes its inode number with its first byte.
+	var created, current unix.Stat_t
+	ours := unix.Fstat(out, &created) == nil && unix.Fstatat(parent.fd, parent.name, &current, unix.AT_SYMLINK_NOFOLLOW) == nil &&
+		created.Dev == current.Dev && created.Ino == current.Ino && current.Size == written
+	switch {
+	case err != nil && ours:
+		_ = unix.Unlinkat(parent.fd, parent.name, 0)
+		return err
+	case err != nil:
+		return err
+	case !ours:
+		return unix.EEXIST
+	}
+	_ = unix.Unlinkat(parent.fd, staged, 0)
+	return nil
+}
