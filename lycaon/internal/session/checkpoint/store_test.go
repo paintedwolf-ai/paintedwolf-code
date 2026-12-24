@@ -209,6 +209,20 @@ func TestReconcileCheckpointRootsKeepsWhatARootMayName(t *testing.T) {
 	}
 }
 
+// A root is stored with the letters somebody typed. Where the disk ignores case
+// the folder's own name may differ, and the files are saved under the stored one.
+func TestReconcileCheckpointRootsKeepsARootTypedInOtherLetters(t *testing.T) {
+	stateRoot, base := t.TempDir(), t.TempDir()
+	stored := testutil.FolderTypedInOtherLetters(t, base)
+	store := New(stateRoot, stored, storetest.New(t, testdbseed.DefaultProjectID).Checkpoints)
+	testutil.FailErr(t, "save checkpoints", os.MkdirAll(store.root, 0o700))
+	removed, err := ReconcileRoots(stateRoot, []string{stored})
+	testutil.FailErr(t, "reconcile checkpoint roots", err)
+	if _, statErr := os.Stat(store.root); statErr != nil || removed != 0 {
+		t.Fatalf("an attached root lost its checkpoints: removed %d, %v", removed, statErr)
+	}
+}
+
 func projectTreeSnapshot(t *testing.T, root string) string {
 	t.Helper()
 	var paths []string

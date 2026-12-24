@@ -58,8 +58,8 @@ func attachmentKey(path string) (string, error) {
 	return abs, nil
 }
 
-// ErrFolderUnknown means that a path cannot be followed to the folder it names.
-var ErrFolderUnknown = errors.New("folder cannot be resolved")
+// ErrFolderUnknown means that a root cannot be resolved and may be any folder.
+var ErrFolderUnknown = errors.New("a project root cannot be resolved")
 
 // ProjectLister reads every registered project.
 type ProjectLister interface {
