@@ -191,10 +191,39 @@ func (m *Module) Unbind(alias string) {
 	delete(m.readers, alias)
 	delete(m.reach, alias)
 	if m.staging != nil {
-		delete(m.staging.specs, strings.ToLower(alias))
+		delete(m.staging.writable, strings.ToLower(alias))
 	}
 	delete(m.origins, alias)
 	delete(m.boundTables, strings.ToLower(alias))
+}
+
+// readsRow reports whether the actor behind alias can read the row that value
+// stands for.
+func (m *Module) readsRow(ctx context.Context, alias string, ref recordrelations.ColumnReference, value any) (bool, error) {
+	target, ok := recordrelations.Lookup(string(ref.Relation))
+	if !ok {
+		return false, nil
+	}
+	reach := m.reach[alias]
+	if reach != nil {
+		if allowed, _ := reach.CanReadObject(string(target.Name), target.Database == recordrelations.RootDatabase); !allowed {
+			return false, nil
+		}
+		if err := reach.CheckAsk(ctx, target.Kind, target.Name); err != nil {
+			return false, err
+		}
+	}
+	rows, _, err := m.readers[alias].ReadRows(ctx, target.Name, recordrelations.Request{Equal: map[string]any{ref.Column: value}})
+	if err != nil {
+		return false, err
+	}
+	if reach != nil {
+		rows = reach.FilterReadRows(target.Name, rows, "")
+	}
+	at := slices.Index(target.Columns, ref.Column)
+	return slices.ContainsFunc(rows, func(r recordrelations.ReadRow) bool {
+		return at >= 0 && at < len(r.Values) && recordrelations.SameScalar(r.Values[at], value)
+	}), nil
 }
 
 // HasBoundTable reports whether alias has a bound record virtual table named

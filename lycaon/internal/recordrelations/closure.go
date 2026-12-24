@@ -96,6 +96,9 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 		errs = append(errs, err)
 	}
 	for _, r := range out {
+		if r.Write != nil {
+			errs = append(errs, validateReferences(r, tables)...)
+		}
 		for _, q := range r.Requires {
 			src, ok := tables[q.From.Relation]
 			if !ok || src.Database != r.Database {
@@ -151,6 +154,21 @@ func validateWriteClosure(name Name, w *WriteSpec, visible, args []string) []err
 					errs = append(errs, fmt.Errorf("record relation %s: operation %s owner %s names undeclared column %s", name, op.ID, owner.Role, col))
 				}
 			}
+		}
+	}
+	return errs
+}
+
+func validateReferences(r Relation, tables map[Name]Table) []error {
+	var errs []error
+	for _, col := range r.Columns {
+		ref := r.Write.Columns[col].References
+		if ref == nil {
+			continue
+		}
+		target, ok := tables[ref.Relation]
+		if !ok || target.Database != r.Database || !slices.ContainsFunc(target.Columns, func(c Column) bool { return c.Name == ref.Column && !c.Hidden }) {
+			errs = append(errs, fmt.Errorf("record relation %s: %s references undeclared %s.%s in its database", r.Name, col, ref.Relation, ref.Column))
 		}
 	}
 	return errs

@@ -445,16 +445,47 @@ func (s *Store) settlePart(ctx context.Context, tx *sql.Tx, c Commit, check, app
 
 // validate shows each service all of its requests in the commit, in order.
 func (s *Store) validate(ctx context.Context, tx *sql.Tx, c Commit, requests []recordrelations.WriteRequest) error {
+	rows, err := s.queries.WithTx(tx).ListUnsettledRecordCommits(ctx, c.SessionID)
+	if err != nil {
+		return err
+	}
+	var earlier []Record
+	for _, row := range rows {
+		r := readRecord(row)
+		if r.Key == c.Key {
+			break
+		}
+		earlier = append(earlier, r)
+	}
 	for _, name := range servicesOf(requests) {
 		service := s.services[name]
 		if service == nil {
 			return &ServiceError{Service: name}
 		}
-		if err := service.Validate(ctx, tx, c, ofService(requests, name)); err != nil {
+		if err := service.Validate(ctx, tx, c, s.owedBy(earlier, name), ofService(requests, name)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// owedBy collects what records have yet to apply through a service. What a stop
+// of the session already refused is not owed.
+func (s *Store) owedBy(records []Record, service string) Owed {
+	var out Owed
+	for _, r := range records {
+		if r.unreadable {
+			out.Unreadable = true
+			continue
+		}
+		if r.State == Prepared && !(r.stopped && s.gated(r.CommitRequests)) {
+			out.Requests = append(out.Requests, ofService(r.CommitRequests, service)...)
+		}
+		if !r.stopped {
+			out.Requests = append(out.Requests, ofService(r.EndRequests, service)...)
+		}
+	}
+	return out
 }
 
 // apply keeps statement order across services.

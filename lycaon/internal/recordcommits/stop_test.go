@@ -105,3 +105,50 @@ func TestStopEndsOnlyWhatRan(t *testing.T) {
 		testutil.FailErr(t, operation, err)
 	}
 }
+
+// A service sees what the session's earlier commits still owe it, and nothing
+// that they applied, that a stop refused, or that another session or a later
+// commit owes.
+func TestValidateSeesWhatEarlierCommitsOwe(t *testing.T) {
+	b := recordcommitstest.New(t, "s", "other")
+	var told []string
+	b.Owed = func(service string, owed recordcommits.Owed) {
+		told = nil
+		for _, r := range owed.Requests {
+			if r.Service != service || owed.Unreadable {
+				t.Errorf("%s was told %+v", service, owed)
+			}
+			told = append(told, r.Values["name"].(string))
+		}
+	}
+	commit := func(c *recordcommits.Call, op string, requests []recordrelations.WriteRequest) {
+		t.Helper()
+		p, err := c.Propose(t.Context(), op, requests, nil)
+		testutil.FailErr(t, "propose "+op, err)
+		_, err = c.Commit(t.Context(), p)
+		testutil.FailErr(t, "commit "+op, err)
+	}
+	sees := func(when string, want ...string) {
+		t.Helper()
+		if !slices.Equal(told, want) {
+			t.Fatalf("%s: told %v, want %v", when, told, want)
+		}
+	}
+	call, other := b.Store.Begin("s", "call", "worker"), b.Store.Begin("other", "call", "worker")
+	commit(other, "elsewhere", atEnd("elsewhere"))
+	commit(call, "one", slices.Concat(finding("applied"), atEnd("first")))
+	sees("first commit")
+	commit(call, "two", atEnd("second"))
+	sees("second commit", "first")
+	commit(call, "three", finding("unrelated"))
+	sees("another service")
+
+	_, err := call.End(t.Context())
+	testutil.FailErr(t, "end", err)
+	next := b.Store.Begin("s", "next", "worker")
+	commit(next, "four", atEnd("third"))
+	sees("after the call settled")
+	testutil.FailErr(t, "stop", b.Store.Stop(t.Context(), []string{"s"}))
+	commit(b.Store.Begin("s", "last", "worker"), "five", atEnd("fourth"))
+	sees("after a stop")
+}

@@ -293,7 +293,11 @@ func writeSpec(w *recordrelations.WriteSpec) string {
 	cols := make([]string, len(colNames))
 	for i, col := range colNames {
 		spec := w.Columns[col]
-		cols[i] = fmt.Sprintf("%q: {Authority: %q, Shape: %q}", col, spec.Authority, spec.Shape)
+		ref := ""
+		if r := spec.References; r != nil {
+			ref = fmt.Sprintf(", References: &ColumnReference{Relation: %q, Column: %q}", r.Relation, r.Column)
+		}
+		cols[i] = fmt.Sprintf("%q: {Authority: %q, Shape: %q%s}", col, spec.Authority, spec.Shape, ref)
 	}
 	ops := make([]string, len(w.Operations))
 	for i, op := range w.Operations {

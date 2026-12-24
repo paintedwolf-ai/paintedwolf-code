@@ -153,6 +153,15 @@ var validColumnShapes = []ColumnShape{ShapeText, ShapeInteger, ShapeJSON}
 type WriteColumnSpec struct {
 	Authority ColumnAuthority `yaml:"authority"`
 	Shape     ColumnShape     `yaml:"shape,omitempty"`
+	// References names the existing row that a value of this column stands for.
+	// The value is refused unless the actor can read that row.
+	References *ColumnReference `yaml:"references,omitempty"`
+}
+
+// ColumnReference is a column of a relation in the same database.
+type ColumnReference struct {
+	Relation Name   `yaml:"relation"`
+	Column   string `yaml:"column"`
 }
 
 // UnmarshalYAML accepts either a scalar ("agent" | "host") or a mapping
@@ -463,8 +472,18 @@ var alwaysHostColumns = map[string]bool{
 	"replies_waiting":   true,
 }
 
-// IsAlwaysHostColumn reports whether col is a host-authority column that may
-// never be declared agent-writable.
+// rowIdentityColumns are the always-host columns whose value names a row. An
+// agent may write one where it is declared as a reference to an existing row,
+// because it then chooses a row and mints no identity.
+var rowIdentityColumns = map[string]bool{
+	"overlay_id":    true,
+	"result_handle": true,
+	"finding_id":    true,
+	"held_id":       true,
+}
+
+// IsAlwaysHostColumn reports whether col is a host-authority column. An agent
+// may write it at most as a reference to an existing row.
 func IsAlwaysHostColumn(col string) bool {
 	return alwaysHostColumns[col]
 }
@@ -483,7 +502,10 @@ func (w *WriteSpec) validate() error {
 		if spec.Shape != "" && !slices.Contains(validColumnShapes, spec.Shape) {
 			return fmt.Errorf("write column %q has unknown shape %q", col, spec.Shape)
 		}
-		if spec.Authority == ColumnAgent && alwaysHostColumns[col] {
+		if ref := spec.References; ref != nil && (spec.Authority != ColumnAgent || ref.Relation == "" || ref.Column == "") {
+			return fmt.Errorf("write column %q needs agent authority, a relation and a column to be a reference", col)
+		}
+		if spec.Authority == ColumnAgent && alwaysHostColumns[col] && !(spec.References != nil && rowIdentityColumns[col]) {
 			return fmt.Errorf("authority column %q cannot be agent-writable", col)
 		}
 	}

@@ -186,7 +186,7 @@ func (w *WorkerRows) Enter(ctx context.Context, c recordcommits.Commit, requests
 
 // Validate refuses a start that was never completed. What the records decide is
 // decided when the rows are applied.
-func (w *WorkerRows) Validate(_ context.Context, _ *sql.Tx, _ recordcommits.Commit, requests []recordrelations.WriteRequest) error {
+func (w *WorkerRows) Validate(_ context.Context, _ *sql.Tx, _ recordcommits.Commit, _ recordcommits.Owed, requests []recordrelations.WriteRequest) error {
 	for _, r := range requests {
 		if r.Op == recordrelations.RequestInsert {
 			if _, err := decodeStart(r); err != nil {
@@ -226,11 +226,12 @@ func (w *WorkerRows) start(ctx context.Context, tx *sql.Tx, r recordrelations.Wr
 	if err != nil {
 		return recordcommits.RowResult{}, err
 	}
-	outcome := workerStarted
-	if len(start.Task.AfterWorkers) > 0 {
-		outcome = workerQueued
+	out := startOutcome(start, round)
+	facts, err := json.Marshal(out)
+	if err != nil {
+		return recordcommits.RowResult{}, fmt.Errorf("encode worker start outcome: %w", err)
 	}
-	return recordcommits.RowResult{RowID: round.WorkerID, Changed: true, Outcome: outcome, Round: round.Round, JobID: start.Task.ID}, nil
+	return recordcommits.RowResult{RowID: out.WorkerID, Changed: true, Outcome: out.Outcome, Round: out.Round, JobID: out.JobID, Facts: facts}, nil
 }
 
 func (w *WorkerRows) update(ctx context.Context, tx *sql.Tx, c recordcommits.Commit, r recordrelations.WriteRequest) (recordcommits.RowResult, error) {

@@ -96,6 +96,9 @@ const (
 	ReasonHostOwnedColumn    WriteRefusalReason = "host_owned_column"
 	ReasonNotOwnWorker       WriteRefusalReason = "not_own_worker"
 	ReasonColumnNotAllowed   WriteRefusalReason = "column_not_allowed"
+	// ReasonReferenceNotFound is also the answer for a row the actor may not
+	// read, so that a refusal does not tell that it exists.
+	ReasonReferenceNotFound WriteRefusalReason = "reference_not_found"
 )
 
 // WriteAttempt is one row a statement wants to write. Policy lives on Reach;

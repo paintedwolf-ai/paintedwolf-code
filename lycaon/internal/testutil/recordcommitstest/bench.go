@@ -38,6 +38,8 @@ type Bench struct {
 	Serve func(name string, base recordcommits.Service) recordcommits.Service
 	// Missing names services the host does not have.
 	Missing map[string]bool
+	// Owed sees what each validation is told that earlier commits still owe.
+	Owed func(service string, owed recordcommits.Owed)
 	Store   *recordcommits.Store
 
 	t      testing.TB
@@ -103,7 +105,10 @@ type service struct {
 	name string
 }
 
-func (s service) Validate(_ context.Context, _ *sql.Tx, _ recordcommits.Commit, requests []recordrelations.WriteRequest) error {
+func (s service) Validate(_ context.Context, _ *sql.Tx, _ recordcommits.Commit, owed recordcommits.Owed, requests []recordrelations.WriteRequest) error {
+	if s.b.Owed != nil {
+		s.b.Owed(s.name, owed)
+	}
 	if s.b.Refuse == nil {
 		return nil
 	}
