@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/hostos"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
@@ -158,7 +159,8 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				return publication, publication
 			},
 		}
-		owners.Natives["sqlite3"] = databaseOperation(t.boundary, t.catalog, memory, paths)
+		// Every sqlite3 of one command shares it: what one read, none may save.
+		owners.Natives["sqlite3"] = databaseOperation(t.boundary, t.catalog, memory, paths, shell.NewCopyState())
 		for _, name := range textOwners.Commands() {
 			if !textutil.PathUtility(name) {
 				continue
