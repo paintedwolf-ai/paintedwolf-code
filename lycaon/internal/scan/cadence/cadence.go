@@ -152,19 +152,15 @@ func (c *Service) NoteWrites(ctx context.Context, projectDir string, paths []str
 		return err
 	}
 	cfg := cadenceCfg(c)
-	for i := range series {
-		row := &series[i]
+	return planner.storeLocked(ctx, func(row *scanbase.SeriesRow) bool {
 		if wholeTree {
-			if err := planner.requestRefreshLocked(ctx, row, cfg.RefreshSettle(), true); err != nil {
-				return err
-			}
-			continue
+			dropComparablePaths(row)
+			planner.wantRefresh(row, cfg.RefreshSettle())
+		} else {
+			planner.wantPaths(row, changed, cfg.WriteBurstSettle())
 		}
-		if err := planner.requestPathsLocked(ctx, row, changed, cfg.WriteBurstSettle()); err != nil {
-			return err
-		}
-	}
-	return nil
+		return true
+	}, rowPointers(series)...)
 }
 
 func (c *Service) NoteTree(ctx context.Context, projectDir string, fileCount int) error {
@@ -183,27 +179,23 @@ func (c *Service) NoteTree(ctx context.Context, projectDir string, fileCount int
 		return err
 	}
 	cfg := cadenceCfg(c)
-	for i := range series {
-		row := &series[i]
+	return planner.storeLocked(ctx, func(row *scanbase.SeriesRow) bool {
 		previous := row.LastFileCount
-		if err := planner.storeLocked(ctx, func(row *scanbase.SeriesRow) bool {
-			previous = row.LastFileCount
-			row.LastFileCount = fileCount
-			return true
-		}, row); err != nil {
-			return err
-		}
-		if fileCount <= 0 {
-			continue
-		}
+		row.LastFileCount = fileCount
 		// The first file count establishes the drift baseline.
-		if previous > 0 && drifted(absInt(fileCount-previous), previous, cfg) {
-			if err := planner.requestRefreshLocked(ctx, row, cfg.RefreshSettle(), false); err != nil {
-				return err
-			}
+		if fileCount > 0 && previous > 0 && drifted(absInt(fileCount-previous), previous, cfg) {
+			planner.wantRefresh(row, cfg.RefreshSettle())
 		}
+		return true
+	}, rowPointers(series)...)
+}
+
+func rowPointers(rows []scanbase.SeriesRow) []*scanbase.SeriesRow {
+	out := make([]*scanbase.SeriesRow, len(rows))
+	for i := range rows {
+		out[i] = &rows[i]
 	}
-	return nil
+	return out
 }
 
 func (c *Service) Tick(ctx context.Context) {

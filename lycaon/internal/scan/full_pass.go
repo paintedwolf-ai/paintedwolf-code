@@ -173,19 +173,108 @@ type FullPassDraft struct {
 	RequestedAt   time.Time
 }
 
-func (s *FullPassStore) InsertFullPass(ctx context.Context, draft FullPassDraft) error {
+// FullPassRequest is one request for a full pass.
+type FullPassRequest struct {
+	Pass FullPassDraft
+	// WaitingID names a pass that takes the scanners instead, unless it has started.
+	WaitingID string
+	Requester FullScanContext
+	// RequestersOf names a pass whose requesters ask again.
+	RequestersOf string
+}
+
+// RecordFullPass stores the pass, its requesters and the series that owe it, all
+// or nothing, and returns the ID of the pass that took the request. owe changes
+// series for that pass as in ChangeSeries.
+func (s *FullPassStore) RecordFullPass(ctx context.Context, request FullPassRequest, owe func(row *SeriesRow, passID string) bool, series ...*SeriesRow) (string, error) {
+	id := request.Pass.ID
+	change := seriesChange{store: s.series, rows: series}
+	err := s.tx.inTx(ctx, func(qtx *db.Queries, tx *sql.Tx) error {
+		widened, err := widenFullPassTx(ctx, qtx, request.WaitingID, request.Pass.Scanners)
+		if err != nil {
+			return err
+		}
+		if widened {
+			id = request.WaitingID
+		} else if err := insertFullPassTx(ctx, qtx, request.Pass); err != nil {
+			return err
+		}
+		requesters, err := fullPassRequestersTx(ctx, qtx, request.RequestersOf)
+		if err != nil {
+			return err
+		}
+		for _, requester := range append(requesters, request.Requester) {
+			if err := s.bindFullPassRequesterTx(ctx, qtx, tx, id, requester); err != nil {
+				return err
+			}
+		}
+		return change.applyTx(ctx, qtx, func(row *SeriesRow) bool { return owe(row, id) })
+	})
+	if err != nil {
+		return "", err
+	}
+	change.committed()
+	return id, nil
+}
+
+func insertFullPassTx(ctx context.Context, qtx *db.Queries, draft FullPassDraft) error {
 	scannersJSON, err := literaljson.Marshal(UniqueSortedStrings(draft.Scanners))
 	if err != nil {
 		return err
 	}
-	return s.tx.queries.InsertFullPass(ctx, db.InsertFullPassParams{
+	return qtx.InsertFullPass(ctx, db.InsertFullPassParams{
 		ID: draft.ID, CanonicalPath: draft.CanonicalPath, ScannersJson: string(scannersJSON),
 		Trigger: string(draft.Trigger), RequestedAt: timelayout.Format(draft.RequestedAt.UTC()),
 	})
 }
 
+// widenFullPassTx adds scanners to a pass while it has not started; false once it has.
+func widenFullPassTx(ctx context.Context, qtx *db.Queries, id string, scanners []string) (bool, error) {
+	if id == "" {
+		return false, nil
+	}
+	waiting, err := readFullPassRequest(ctx, qtx, id)
+	if err != nil {
+		return false, err
+	}
+	scannersJSON, err := literaljson.Marshal(UniqueSortedStrings(append(waiting.Scanners, scanners...)))
+	if err != nil {
+		return false, err
+	}
+	changed, err := qtx.WidenFullPass(ctx, db.WidenFullPassParams{ScannersJson: string(scannersJSON), ID: id})
+	return changed > 0, err
+}
+
+// fullPassRequestersTx reads who asked for a pass; an assessment that is no pass
+// has no requesters.
+func fullPassRequestersTx(ctx context.Context, qtx *db.Queries, passID string) ([]FullScanContext, error) {
+	if passID == "" {
+		return nil, nil
+	}
+	sessions, err := qtx.ListFullPassSessions(ctx, passID)
+	if err != nil {
+		return nil, err
+	}
+	workflowRuns, err := qtx.ListFullPassWorkflowRuns(ctx, passID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]FullScanContext, 0, len(sessions)+len(workflowRuns))
+	for _, id := range sessions {
+		out = append(out, FullScanContext{SessionID: id})
+	}
+	for _, id := range workflowRuns {
+		out = append(out, FullScanContext{WorkflowRunID: id})
+	}
+	return out, nil
+}
+
 func (s *FullPassStore) ReadFullPassRequest(ctx context.Context, id string) (FullPassDraft, error) {
-	row, err := s.tx.queries.GetFullPass(ctx, id)
+	return readFullPassRequest(ctx, s.tx.queries, id)
+}
+
+func readFullPassRequest(ctx context.Context, q *db.Queries, id string) (FullPassDraft, error) {
+	row, err := q.GetFullPass(ctx, id)
 	if err != nil {
 		return FullPassDraft{}, fmt.Errorf("read full pass %s: %w", id, err)
 	}
@@ -199,120 +288,57 @@ func (s *FullPassStore) ReadFullPassRequest(ctx context.Context, id string) (Ful
 	}, nil
 }
 
-// WidenFullPass sets a pass's scanners while it has not started; false once it has.
-func (s *FullPassStore) WidenFullPass(ctx context.Context, id string, scanners []string) (bool, error) {
-	scannersJSON, err := literaljson.Marshal(UniqueSortedStrings(scanners))
-	if err != nil {
-		return false, err
-	}
-	changed, err := s.tx.queries.WidenFullPass(ctx, db.WidenFullPassParams{ScannersJson: string(scannersJSON), ID: id})
-	return changed > 0, err
-}
-
 func (s *FullPassStore) MarkFullPassStarted(ctx context.Context, id string, at time.Time) error {
 	_, err := s.tx.queries.MarkFullPassStarted(ctx, db.MarkFullPassStartedParams{StartedAt: timelayout.Format(at.UTC()), ID: id})
 	return err
 }
 
-// Requesters joining a running pass inherit its existing evidence bindings.
+// BindFullPassRequester lets a requester join a running pass.
 func (s *FullPassStore) BindFullPassRequester(ctx context.Context, passID string, bind FullScanContext) error {
+	return s.tx.inTx(ctx, func(qtx *db.Queries, tx *sql.Tx) error {
+		return s.bindFullPassRequesterTx(ctx, qtx, tx, passID, bind)
+	})
+}
+
+// bindFullPassRequesterTx also binds the scans the pass already has; later ones
+// take the requesters as they join the pass.
+func (s *FullPassStore) bindFullPassRequesterTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, passID string, bind FullScanContext) error {
 	sessionID := strings.TrimSpace(bind.SessionID)
 	workflowRunID := strings.TrimSpace(bind.WorkflowRunID)
 	if sessionID == "" && workflowRunID == "" {
 		return nil
 	}
-	return s.tx.inTx(ctx, func(qtx *db.Queries, tx *sql.Tx) error {
-		now := time.Now().UTC()
-		if sessionID != "" {
-			if err := qtx.BindFullPassSession(ctx, db.BindFullPassSessionParams{
-				PassID: passID, SessionID: sessionID, CreatedAt: timelayout.Format(now),
-			}); err != nil {
-				return err
-			}
+	now := time.Now().UTC()
+	if sessionID != "" {
+		if err := qtx.BindFullPassSession(ctx, db.BindFullPassSessionParams{
+			PassID: passID, SessionID: sessionID, CreatedAt: timelayout.Format(now),
+		}); err != nil {
+			return err
 		}
-		if workflowRunID != "" {
-			if err := qtx.BindFullPassWorkflowRun(ctx, db.BindFullPassWorkflowRunParams{
-				PassID: passID, WorkflowRunID: workflowRunID, CreatedAt: timelayout.Format(now),
-			}); err != nil {
-				return err
-			}
+	}
+	if workflowRunID != "" {
+		if err := qtx.BindFullPassWorkflowRun(ctx, db.BindFullPassWorkflowRunParams{
+			PassID: passID, WorkflowRunID: workflowRunID, CreatedAt: timelayout.Format(now),
+		}); err != nil {
+			return err
 		}
-		scans, err := qtx.ListFullPassScans(ctx, passID)
+	}
+	scans, err := qtx.ListFullPassScans(ctx, passID)
+	if err != nil {
+		return err
+	}
+	for _, scan := range scans {
+		changed, err := bindScanContextsTx(ctx, qtx, scan.ID, "", workflowRunID, sessionID, now)
 		if err != nil {
 			return err
 		}
-		for _, scan := range scans {
-			changed, err := bindScanContextsTx(ctx, qtx, scan.ID, "", workflowRunID, sessionID, now)
-			if err != nil {
-				return err
-			}
-			if changed {
-				if err := s.tx.emitScanTx(ctx, tx, scan.ID); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	})
-}
-
-// CopyFullPassRequesters gives a pass that has not started the requesters of another.
-func (s *FullPassStore) CopyFullPassRequesters(ctx context.Context, from, to string) error {
-	return s.tx.inTx(ctx, func(qtx *db.Queries, _ *sql.Tx) error {
-		sessions, err := qtx.ListFullPassSessions(ctx, from)
-		if err != nil {
-			return err
-		}
-		workflowRuns, err := qtx.ListFullPassWorkflowRuns(ctx, from)
-		if err != nil {
-			return err
-		}
-		createdAt := timelayout.Format(time.Now().UTC())
-		for _, sessionID := range sessions {
-			if err := qtx.BindFullPassSession(ctx, db.BindFullPassSessionParams{PassID: to, SessionID: sessionID, CreatedAt: createdAt}); err != nil {
+		if changed {
+			if err := s.tx.emitScanTx(ctx, tx, scan.ID); err != nil {
 				return err
 			}
 		}
-		for _, workflowRunID := range workflowRuns {
-			if err := qtx.BindFullPassWorkflowRun(ctx, db.BindFullPassWorkflowRunParams{PassID: to, WorkflowRunID: workflowRunID, CreatedAt: createdAt}); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-func (s *FullPassStore) BindFullPassScan(ctx context.Context, passID, scanID string) error {
-	return s.tx.inTx(ctx, func(qtx *db.Queries, tx *sql.Tx) error {
-		sessions, err := qtx.ListFullPassSessions(ctx, passID)
-		if err != nil {
-			return err
-		}
-		workflowRuns, err := qtx.ListFullPassWorkflowRuns(ctx, passID)
-		if err != nil {
-			return err
-		}
-		now := time.Now().UTC()
-		changed := false
-		for _, sessionID := range sessions {
-			bound, err := bindScanContextsTx(ctx, qtx, scanID, "", "", sessionID, now)
-			if err != nil {
-				return err
-			}
-			changed = changed || bound
-		}
-		for _, workflowRunID := range workflowRuns {
-			bound, err := bindScanContextsTx(ctx, qtx, scanID, "", workflowRunID, "", now)
-			if err != nil {
-				return err
-			}
-			changed = changed || bound
-		}
-		if !changed {
-			return nil
-		}
-		return s.tx.emitScanTx(ctx, tx, scanID)
-	})
+	}
+	return nil
 }
 
 // FullPass reads one pass with its members' progress; nil when unknown.

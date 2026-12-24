@@ -186,10 +186,11 @@ func TestFullPassListsOrderEqualRequestTimesByAdmission(t *testing.T) {
 	firstID := "ffffffff-ffff-4fff-8fff-ffffffffffff"
 	secondID := "00000000-0000-4000-8000-000000000001"
 	for _, id := range []string{firstID, secondID} {
-		testutil.FailErr(t, "insert full pass "+id, store.FullPasses.InsertFullPass(t.Context(), scanbase.FullPassDraft{
+		_, err := store.FullPasses.RecordFullPass(t.Context(), scanbase.FullPassRequest{Pass: scanbase.FullPassDraft{
 			ID: id, CanonicalPath: canonical, Scanners: []string{"lycaon-sast"},
 			Trigger: api.ScanTriggerManual, RequestedAt: requestedAt,
-		}))
+		}}, nil)
+		testutil.FailErr(t, "record full pass "+id, err)
 	}
 	for _, id := range []string{secondID, firstID} {
 		testutil.FailErr(t, "bind full pass "+id, store.FullPasses.BindFullPassRequester(t.Context(), id,
@@ -223,12 +224,14 @@ func TestFullPassOwedForSessionCountsOnlyThePassesTheSessionRequested(t *testing
 	store := scanbase.NewSQLStore(sqlDB)
 	canonical := t.TempDir()
 	passID := "11111111-1111-4111-8111-111111111111"
-	testutil.FailErr(t, "insert full pass", store.FullPasses.InsertFullPass(t.Context(), scanbase.FullPassDraft{
-		ID: passID, CanonicalPath: canonical, Scanners: []string{"lycaon-sast"},
-		Trigger: api.ScanTriggerManual, RequestedAt: newTestClock().Now(),
-	}))
-	testutil.FailErr(t, "bind requester", store.FullPasses.BindFullPassRequester(t.Context(), passID,
-		scanbase.FullScanContext{SessionID: "session-requester"}))
+	_, err := store.FullPasses.RecordFullPass(t.Context(), scanbase.FullPassRequest{
+		Pass: scanbase.FullPassDraft{
+			ID: passID, CanonicalPath: canonical, Scanners: []string{"lycaon-sast"},
+			Trigger: api.ScanTriggerManual, RequestedAt: newTestClock().Now(),
+		},
+		Requester: scanbase.FullScanContext{SessionID: "session-requester"},
+	}, nil)
+	testutil.FailErr(t, "record full pass", err)
 	series := scanbase.SeriesRow{
 		CanonicalPath: canonical, ScannerID: "lycaon-sast", DesiredPassID: passID, DesiredTrigger: api.ScanTriggerManual,
 	}

@@ -91,9 +91,10 @@ func TestCadenceRecoversAbandonedDispatchClaims(t *testing.T) {
 		scannerIDs = append(scannerIDs, row.ScannerID)
 	}
 	const passID = "abandoned-pass"
-	testutil.FailErr(t, "record abandoned pass", store.FullPasses.InsertFullPass(context.Background(), scanbase.FullPassDraft{
+	_, err = store.FullPasses.RecordFullPass(context.Background(), scanbase.FullPassRequest{Pass: scanbase.FullPassDraft{
 		ID: passID, CanonicalPath: canonical, Scanners: scannerIDs, Trigger: api.ScanTriggerManual, RequestedAt: clock.Now(),
-	}))
+	}}, nil)
+	testutil.FailErr(t, "record abandoned pass", err)
 	for i := range rows {
 		rows[i].DispatchToken = "abandoned-" + rows[i].ScannerID
 		rows[i].DispatchPassID = passID

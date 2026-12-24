@@ -23,9 +23,8 @@ func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scan
 	if p.c.roots.isRetired(canonical) {
 		return nil, nil
 	}
-	// Scans serve agents, so a root agents do not use is never scheduled.
-	if refused, _ := confine.AttachedWriteRootRefused(canonical); refused {
-		return nil, nil
+	if refused, err := p.retireRefusedLocked(ctx, canonical); err != nil || refused {
+		return nil, err
 	}
 	selection := scanbase.SelectedScanners(ctx, p.c.Registry, canonical)
 	var unread error
@@ -87,22 +86,28 @@ func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scan
 // its due time. change works on the row as stored at that moment and reports
 // whether it changed it; rows then hold what is stored.
 func (p seriesPlanner) storeLocked(ctx context.Context, change func(*scanbase.SeriesRow) bool, rows ...*scanbase.SeriesRow) error {
+	return p.c.series.ChangeSeries(ctx, p.scheduled(change), rows...)
+}
+
+// scheduled completes a change of a row with its due time.
+func (p seriesPlanner) scheduled(change func(*scanbase.SeriesRow) bool) func(*scanbase.SeriesRow) bool {
 	now := nowUTC(p.c)
-	return p.c.series.ChangeSeries(ctx, func(row *scanbase.SeriesRow) bool {
+	return func(row *scanbase.SeriesRow) bool {
 		if !change(row) {
 			return false
 		}
 		p.keepDue(row, now)
 		row.UpdatedAt = now
 		return true
-	}, rows...)
+	}
 }
 
 // keepDue makes a scanner with work due, unless it is claimed or has a known
-// fault. A scanner without a baseline or a running scan always has work: it
-// records the baseline.
+// fault. A scanner without a baseline or a running scan has work: it records the
+// baseline, or scans the paths changed before it. After a scan that failed, those
+// wait for the next change.
 func (p seriesPlanner) keepDue(row *scanbase.SeriesRow, now time.Time) bool {
-	owesBaseline := row.LastCoveredSnapshotID == "" && row.ActiveScanID == ""
+	owesBaseline := row.LastCoveredSnapshotID == "" && row.ActiveScanID == "" && len(row.DesiredPaths) == 0
 	if !row.DueAt.IsZero() || row.DispatchToken != "" || row.Unavailable() || (!owesBaseline && !row.WantsDispatch()) {
 		return false
 	}
@@ -153,53 +158,61 @@ func (p seriesPlanner) retireLocked(ctx context.Context, row scanbase.SeriesRow)
 	return p.c.series.DeleteSeries(ctx, row.CanonicalPath, row.ScannerID)
 }
 
-// requestFullLocked makes the series owe passID its full scan and folds in pending paths.
-func (p seriesPlanner) requestFullLocked(ctx context.Context, row *scanbase.SeriesRow, passID string, trigger api.ScanTrigger) error {
-	if row == nil {
-		return nil
+// retireRefusedLocked deletes the schedule of a root agents may not use and
+// reports whether it is one. Scans serve agents.
+func (p seriesPlanner) retireRefusedLocked(ctx context.Context, canonical string) (bool, error) {
+	if refused, _ := confine.AttachedWriteRootRefused(canonical); !refused {
+		return false, nil
 	}
-	return p.storeLocked(ctx, func(row *scanbase.SeriesRow) bool {
-		row.ClearUnavailable()
-		row.DesiredPassID = passID
+	rows, err := p.c.series.ListSeriesForPath(ctx, canonical)
+	if err != nil {
+		return true, err
+	}
+	for _, row := range rows {
+		if err := p.retireLocked(ctx, row); err != nil {
+			return true, err
+		}
+	}
+	return true, nil
+}
+
+// wantFull makes the row owe passID its full scan, which covers the pending paths.
+func (p seriesPlanner) wantFull(row *scanbase.SeriesRow, passID string, trigger api.ScanTrigger) {
+	row.ClearUnavailable()
+	row.DesiredPassID = passID
+	dropComparablePaths(row)
+	row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, trigger)
+	p.arm(row, nowUTC(p.c), 0)
+}
+
+// wantRefresh requests what changed since the baseline, or a baseline.
+func (p seriesPlanner) wantRefresh(row *scanbase.SeriesRow, delay time.Duration) {
+	row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, api.ScanTriggerAuthorityRefresh)
+	p.arm(row, nowUTC(p.c), delay)
+}
+
+func (p seriesPlanner) wantPaths(row *scanbase.SeriesRow, paths []string, delay time.Duration) {
+	if !row.KeepsPaths() && burstIsWholeTree(paths, row.LastFileCount, cadenceCfg(p.c)) {
+		// Too many paths to carry; the comparison names them exactly.
 		row.DesiredPaths = nil
-		row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, trigger)
-		p.arm(row, nowUTC(p.c), 0)
-		return true
-	}, row)
+		p.wantRefresh(row, delay)
+		return
+	}
+	if row.DesiredPassID == "" || row.KeepsPaths() {
+		row.DesiredPaths = unionSorted(row.DesiredPaths, paths)
+	}
+	if row.DesiredPassID == "" {
+		row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, api.ScanTriggerWriteBurst)
+	}
+	p.arm(row, nowUTC(p.c), delay)
 }
 
-// requestRefreshLocked requests a generation delta, or a baseline if none exists.
-// The delta of a whole tree replaces the pending paths.
-func (p seriesPlanner) requestRefreshLocked(ctx context.Context, row *scanbase.SeriesRow, delay time.Duration, wholeTree bool) error {
-	if row == nil {
-		return nil
+// dropComparablePaths drops the pending paths that a comparison with the
+// baseline names as well.
+func dropComparablePaths(row *scanbase.SeriesRow) {
+	if !row.KeepsPaths() {
+		row.DesiredPaths = nil
 	}
-	return p.storeLocked(ctx, func(row *scanbase.SeriesRow) bool {
-		if wholeTree {
-			row.DesiredPaths = nil
-		}
-		row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, api.ScanTriggerAuthorityRefresh)
-		p.arm(row, nowUTC(p.c), delay)
-		return true
-	}, row)
-}
-
-func (p seriesPlanner) requestPathsLocked(ctx context.Context, row *scanbase.SeriesRow, paths []string, delay time.Duration) error {
-	if row == nil || len(paths) == 0 {
-		return nil
-	}
-	if burstIsWholeTree(paths, row.LastFileCount, cadenceCfg(p.c)) {
-		// Too many paths to carry; the generation diff names them exactly.
-		return p.requestRefreshLocked(ctx, row, delay, true)
-	}
-	return p.storeLocked(ctx, func(row *scanbase.SeriesRow) bool {
-		if row.DesiredPassID == "" {
-			row.DesiredPaths = unionSorted(row.DesiredPaths, paths)
-			row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, api.ScanTriggerWriteBurst)
-		}
-		p.arm(row, nowUTC(p.c), delay)
-		return true
-	}, row)
 }
 
 // Claimed rows retain pending work until the claim is released.

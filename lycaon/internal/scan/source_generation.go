@@ -77,6 +77,21 @@ func GenerationTargetSelection(generation SourceGeneration) TargetSelection {
 // directory holding one, against the manifest rather than the filesystem.
 func ValidateSnapshotTargets(ctx context.Context, store *sourcesnapshot.Store, snapshot sourcesnapshot.Snapshot, paths []string) ([]string, error) {
 	paths = NormalizeScanPaths(paths)
+	held, err := SnapshotTargets(ctx, store, snapshot, paths)
+	if err != nil {
+		return nil, err
+	}
+	for i, target := range paths {
+		if i >= len(held) || held[i] != target {
+			return nil, fmt.Errorf("scan target %q is not present in source snapshot %s", target, snapshot.ID)
+		}
+	}
+	return held, nil
+}
+
+// SnapshotTargets returns, in their order, the paths that name an admitted file of the snapshot or
+// a directory holding one.
+func SnapshotTargets(ctx context.Context, store *sourcesnapshot.Store, snapshot sourcesnapshot.Snapshot, paths []string) ([]string, error) {
 	if len(paths) == 0 {
 		return nil, nil
 	}
@@ -85,21 +100,16 @@ func ValidateSnapshotTargets(ctx context.Context, store *sourcesnapshot.Store, s
 	}
 	out := make([]string, 0, len(paths))
 	for _, target := range paths {
-		held := false
 		for _, root := range snapshot.Roots {
-			ok, err := store.HasPath(ctx, snapshot.ID, root.Path, target)
+			held, err := store.HasPath(ctx, snapshot.ID, root.Path, target)
 			if err != nil {
 				return nil, err
 			}
-			if ok {
-				held = true
+			if held {
+				out = append(out, target)
 				break
 			}
 		}
-		if !held {
-			return nil, fmt.Errorf("scan target %q is not present in source snapshot %s", target, snapshot.ID)
-		}
-		out = append(out, target)
 	}
 	return out, nil
 }

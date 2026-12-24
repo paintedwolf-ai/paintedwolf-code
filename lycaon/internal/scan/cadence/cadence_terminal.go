@@ -34,7 +34,7 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 	if scan.CompletedAt != nil {
 		completedAt = scan.CompletedAt.UTC()
 	}
-	if err := p.storeLocked(ctx, func(row *scanbase.SeriesRow) bool {
+	settle := func(row *scanbase.SeriesRow) bool {
 		if row.ActiveScanID != scan.ID {
 			return false
 		}
@@ -53,24 +53,31 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 			if behind && !row.WantsDispatch() {
 				row.DesiredTrigger = api.ScanTriggerAuthorityRefresh
 			}
+			if !row.WantsDispatch() {
+				dropComparablePaths(row)
+			}
 		}
 		return true
-	}, row); err != nil || !scanbase.WorkStillOwed(scan) {
-		return err
 	}
-	return p.oweAgainLocked(ctx, row, scan)
-}
-
-func (p seriesPlanner) oweAgainLocked(ctx context.Context, row *scanbase.SeriesRow, scan api.CodeScan) error {
+	if !scanbase.WorkStillOwed(scan) {
+		return p.storeLocked(ctx, settle, row)
+	}
 	pass, err := p.c.fullPasses.FullPass(ctx, scan.AssessmentID)
 	if err != nil {
 		return err
 	}
 	if pass != nil {
-		return fullPassAdmission(p).oweAgainLocked(ctx, row, *pass)
+		return fullPassAdmission(p).oweAgainLocked(ctx, row, *pass, settle)
 	}
-	// The comparison with the baseline names what the scan would have covered.
-	return p.requestRefreshLocked(ctx, row, cadenceCfg(p.c).RefreshSettle(), false)
+	return p.storeLocked(ctx, func(row *scanbase.SeriesRow) bool {
+		if !settle(row) {
+			return false
+		}
+		// The comparison with the baseline, or the kept paths, name what the scan
+		// would have covered.
+		p.wantRefresh(row, cadenceCfg(p.c).RefreshSettle())
+		return true
+	}, row)
 }
 
 func (p seriesPlanner) scanGenerationBehind(ctx context.Context, scan api.CodeScan) bool {

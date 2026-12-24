@@ -109,9 +109,11 @@ func (s *RunStore) MarkWorkflowTerminalNotified(ctx context.Context, scanID, wor
 	})
 }
 
+// bindScanContextsTx gives a scan that joins a full pass the pass's requesters as well.
 func bindScanContextsTx(ctx context.Context, qtx *db.Queries, scanID, assessmentID, workflowRunID, sessionID string, at time.Time) (bool, error) {
 	createdAt := timelayout.Format(at)
 	changed := false
+	contexts := []FullScanContext{{SessionID: strings.TrimSpace(sessionID), WorkflowRunID: strings.TrimSpace(workflowRunID)}}
 	if assessmentID = strings.TrimSpace(assessmentID); assessmentID != "" {
 		rows, err := qtx.BindScanAssessment(ctx, db.BindScanAssessmentParams{
 			AssessmentID: assessmentID, ScanID: scanID, CreatedAt: createdAt,
@@ -120,24 +122,31 @@ func bindScanContextsTx(ctx context.Context, qtx *db.Queries, scanID, assessment
 			return false, err
 		}
 		changed = rows > 0
-	}
-	if workflowRunID = strings.TrimSpace(workflowRunID); workflowRunID != "" {
-		rows, err := qtx.BindScanWorkflowRun(ctx, db.BindScanWorkflowRunParams{
-			WorkflowRunID: workflowRunID, ScanID: scanID, CreatedAt: createdAt,
-		})
+		requesters, err := fullPassRequestersTx(ctx, qtx, assessmentID)
 		if err != nil {
 			return false, err
 		}
-		changed = changed || rows > 0
+		contexts = append(contexts, requesters...)
 	}
-	if sessionID = strings.TrimSpace(sessionID); sessionID != "" {
-		rows, err := qtx.BindScanSession(ctx, db.BindScanSessionParams{
-			SessionID: sessionID, ScanID: scanID, CreatedAt: createdAt,
-		})
-		if err != nil {
-			return false, err
+	for _, bind := range contexts {
+		if bind.WorkflowRunID != "" {
+			rows, err := qtx.BindScanWorkflowRun(ctx, db.BindScanWorkflowRunParams{
+				WorkflowRunID: bind.WorkflowRunID, ScanID: scanID, CreatedAt: createdAt,
+			})
+			if err != nil {
+				return false, err
+			}
+			changed = changed || rows > 0
 		}
-		changed = changed || rows > 0
+		if bind.SessionID != "" {
+			rows, err := qtx.BindScanSession(ctx, db.BindScanSessionParams{
+				SessionID: bind.SessionID, ScanID: scanID, CreatedAt: createdAt,
+			})
+			if err != nil {
+				return false, err
+			}
+			changed = changed || rows > 0
+		}
 	}
 	return changed, nil
 }

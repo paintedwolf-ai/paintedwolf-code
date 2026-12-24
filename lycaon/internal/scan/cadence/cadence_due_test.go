@@ -99,6 +99,7 @@ func TestScannerWithoutABaselineIsAlwaysDue(t *testing.T) {
 					j.cadence.Tick(t.Context())
 					requireWorkDue(t, j.store, j.canonical, name+" and a schedule pass")
 				}
+				completeCadenceScans(t, j.cadence, j.store)
 				requireNextChangeScanned(t, j.cadence, j.store, clock, j.dir)
 			})
 		}
@@ -271,7 +272,7 @@ func requireWorkDue(t *testing.T, store *scanbase.SQLStore, canonical, after str
 		t.Fatalf("no scanner is stored after %s", after)
 	}
 	for _, row := range rows {
-		owes := row.WantsDispatch() || (row.LastCoveredSnapshotID == "" && row.ActiveScanID == "")
+		owes := row.WantsDispatch() || (row.LastCoveredSnapshotID == "" && row.ActiveScanID == "" && len(row.DesiredPaths) == 0)
 		if owes && row.DispatchToken == "" && !row.Unavailable() && row.DueAt.IsZero() {
 			t.Fatalf("after %s nothing makes %s due: %+v", after, row.ScannerID, row)
 		}

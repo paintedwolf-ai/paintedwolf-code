@@ -43,9 +43,15 @@ type SeriesRow struct {
 	UpdatedAt                       time.Time
 }
 
+// WantsDispatch reports requested work. Paths without a trigger are no request:
+// see KeepsPaths.
 func (row SeriesRow) WantsDispatch() bool {
-	return row.DesiredPassID != "" || len(row.DesiredPaths) > 0 || row.DesiredTrigger != ""
+	return row.DesiredPassID != "" || row.DesiredTrigger != ""
 }
+
+// KeepsPaths reports that nothing but the row remembers its changed paths. With
+// a baseline, comparing with it names them.
+func (row SeriesRow) KeepsPaths() bool { return row.LastCoveredSnapshotID == "" }
 
 // OwesPass reports whether the series still owes passID its member scan.
 func (row SeriesRow) OwesPass(passID string) bool {
@@ -224,47 +230,62 @@ func (s *SeriesStore) ChangeSeries(ctx context.Context, change func(*SeriesRow) 
 	if len(rows) == 0 {
 		return nil
 	}
-	current := make(map[*SeriesRow]SeriesRow, len(rows))
-	changed := make([]SeriesRow, 0, len(rows))
-	return db.InTx(ctx, s.tx.db, s.tx.queries, func() {
-		for row, stored := range current {
-			*row = stored
-		}
-		for _, row := range changed {
-			storeSeriesRuntimeState(s, row)
-		}
-		if len(changed) > 0 {
-			s.Changed.Notify()
-		}
-	}, func(q *db.Queries, _ *sql.Tx) error {
-		for _, row := range rows {
-			next := SeriesRow{CanonicalPath: row.CanonicalPath, ScannerID: row.ScannerID}
-			applySeriesRuntimeState(s, &next)
-			stored, err := q.GetScanSeries(ctx, db.GetScanSeriesParams{
-				CanonicalPath: row.CanonicalPath, ScannerID: row.ScannerID,
-			})
-			switch {
-			case err == nil:
-				next = seriesFromDB(s, stored)
-			case !db.IsNoRows(err):
-				return err
-			case !row.UpdatedAt.IsZero():
-				continue
-			}
-			if change(&next) {
-				params, err := seriesParams(next)
-				if err != nil {
-					return err
-				}
-				if err := q.UpsertScanSeries(ctx, params); err != nil {
-					return err
-				}
-				changed = append(changed, next)
-			}
-			current[row] = next
-		}
-		return nil
+	series := seriesChange{store: s, rows: rows}
+	return db.InTx(ctx, s.tx.db, s.tx.queries, series.committed, func(q *db.Queries, _ *sql.Tx) error {
+		return series.applyTx(ctx, q, change)
 	})
+}
+
+// seriesChange is one change of rows inside a transaction. The caller's rows
+// follow only once it has committed.
+type seriesChange struct {
+	store   *SeriesStore
+	rows    []*SeriesRow
+	current map[*SeriesRow]SeriesRow
+	changed []SeriesRow
+}
+
+func (c *seriesChange) applyTx(ctx context.Context, q *db.Queries, change func(*SeriesRow) bool) error {
+	c.current = make(map[*SeriesRow]SeriesRow, len(c.rows))
+	for _, row := range c.rows {
+		next := SeriesRow{CanonicalPath: row.CanonicalPath, ScannerID: row.ScannerID}
+		applySeriesRuntimeState(c.store, &next)
+		stored, err := q.GetScanSeries(ctx, db.GetScanSeriesParams{
+			CanonicalPath: row.CanonicalPath, ScannerID: row.ScannerID,
+		})
+		switch {
+		case err == nil:
+			next = seriesFromDB(c.store, stored)
+		case !db.IsNoRows(err):
+			return err
+		case !row.UpdatedAt.IsZero():
+			continue
+		}
+		if change(&next) {
+			params, err := seriesParams(next)
+			if err != nil {
+				return err
+			}
+			if err := q.UpsertScanSeries(ctx, params); err != nil {
+				return err
+			}
+			c.changed = append(c.changed, next)
+		}
+		c.current[row] = next
+	}
+	return nil
+}
+
+func (c *seriesChange) committed() {
+	for row, stored := range c.current {
+		*row = stored
+	}
+	for _, row := range c.changed {
+		storeSeriesRuntimeState(c.store, row)
+	}
+	if len(c.changed) > 0 {
+		c.store.Changed.Notify()
+	}
 }
 
 func seriesParams(row SeriesRow) (db.UpsertScanSeriesParams, error) {
