@@ -38,10 +38,7 @@ func newPY09NativeService(t *testing.T, cfg portablepython.ServiceConfig) *porta
 	}
 	svc, err := portablepython.NewService(context.Background(), cfg)
 	if err != nil {
-		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
-			t.Fatalf("failed to initialize Portable Python native service: %v", err)
-		}
-		t.Skipf("no staged Portable Python native engine/image discovered: %v", err)
+		missingService(t, err)
 	}
 	assertDefaultNativeAOT(t, svc)
 	return svc

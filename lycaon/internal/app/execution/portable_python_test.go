@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/configdir"
-	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/egressproxy"
@@ -45,15 +43,8 @@ import (
 //  3. Installed-session HTTP policy (the native HTTP authority) permits
 //     an authorized outbound POST and refuses a denied outbound POST with 0 hits.
 func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
-	engineRoot := strings.TrimSpace(os.Getenv(configlayout.EnvEngineRoot))
-	if engineRoot == "" || !fileExists(filepath.Join(engineRoot, "portable-python", "image", "image-manifest.json")) {
-		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
-			t.Fatal("installed discovery qualification requires a staged Portable Python image")
-		}
-		t.Skip("a staged Portable Python image is required for installed discovery")
-	}
+	stageExecutionPythonImage(t)
 	t.Setenv(configdir.EnvConfigDir, t.TempDir())
-	t.Setenv(portablepython.EnvImageDir, "")
 	t.Setenv(pythonruntime.EnvEngineDir, "")
 
 	discovered, err := portablepython.DiscoverImageDir()
