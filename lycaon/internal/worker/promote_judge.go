@@ -146,6 +146,8 @@ type openResults struct {
 	read  bool
 	tasks []api.WorkerTask
 	files map[string][]string
+	// stored holds the results read from their checkpoints.
+	stored map[string]resultFiles
 }
 
 func (s *MergeService) openTasks(ctx context.Context, chat ChatResults) ([]api.WorkerTask, error) {

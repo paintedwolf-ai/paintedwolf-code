@@ -6,12 +6,12 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"sort"
 	"strings"
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -29,7 +29,10 @@ type promoteMutation struct {
 	targetExists   bool
 }
 
-func preparePromoteResolutions(task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string, paths []string, byPath map[string]api.WorkerPromoteResolution) ([]promoteMutation, error) {
+// versionsOf reads a file as a result was given it and as the result left it.
+type versionsOf func(rel string) (base, left checkpoint.FileVersion, err error)
+
+func preparePromoteResolutions(task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string, paths []string, byPath map[string]api.WorkerPromoteResolution, versions versionsOf) ([]promoteMutation, error) {
 	if task == nil {
 		return nil, nil
 	}
@@ -40,7 +43,7 @@ func preparePromoteResolutions(task *api.WorkerTask, roots []projectroot.RootRef
 		if !ok {
 			return nil, fmt.Errorf("promote resolution missing for %q", path)
 		}
-		plan, mutates, err := preparePromoteResolution(promote, task, roots, checkpointID, res)
+		plan, mutates, err := preparePromoteResolution(promote, task, roots, checkpointID, res, versions)
 		if err != nil {
 			return nil, err
 		}
@@ -51,7 +54,7 @@ func preparePromoteResolutions(task *api.WorkerTask, roots []projectroot.RootRef
 	return plans, nil
 }
 
-func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string, res api.WorkerPromoteResolution) (promoteMutation, bool, error) {
+func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string, res api.WorkerPromoteResolution, versions versionsOf) (promoteMutation, bool, error) {
 	path := strings.TrimSpace(res.Path)
 	if path == "" {
 		return promoteMutation{}, false, nil
@@ -79,7 +82,7 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, roots 
 			plan.target, err = readPromoteFile(identity.Branch)
 		}
 	case "", api.WorkerPromoteResolutionActionKeepBoth:
-		plan.target, err = resolvedPrimaryBytes(original, originalExists, path, res)
+		plan.target, err = resolvedPrimaryBytes(original, originalExists, path, res, versions)
 	default:
 		err = fmt.Errorf("unknown promote resolution action %q for %q", action, path)
 	}
@@ -132,12 +135,13 @@ func readSealedCheckpointFile(task *api.WorkerTask, roots []projectroot.RootRef,
 	return nil, true, fmt.Errorf("checkpoint %s does not contain path %q: %w", manifest.CheckpointID, want, os.ErrNotExist)
 }
 
-func resolvedPrimaryBytes(original []byte, originalExists bool, path string, res api.WorkerPromoteResolution) ([]byte, error) {
+func resolvedPrimaryBytes(original []byte, originalExists bool, path string, res api.WorkerPromoteResolution, versions versionsOf) ([]byte, error) {
 	if len(res.Hunks) > 0 {
-		if !originalExists {
-			return nil, fmt.Errorf("hunk resolution for %q requires an existing primary file", path)
+		base, left, err := versions(path)
+		if err != nil {
+			return nil, fmt.Errorf("read the result's %q: %w", path, err)
 		}
-		return applyHunkResolutionsToBytes(original, path, res.Hunks)
+		return applyHunkResolutions(base, checkpoint.FileVersion{Exists: originalExists, Body: original}, left, path, res.Hunks)
 	}
 	if strings.TrimSpace(res.Content) == "" {
 		return nil, fmt.Errorf("keep_both for %q needs merged content or hunks; choose keep_theirs, keep_ours, or drop for an overlapping edit", path)
@@ -153,36 +157,16 @@ func resolvedPrimaryBytes(original []byte, originalExists bool, path string, res
 	return textfile.EncodeBounded(res.Content, encoding, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
 }
 
-func applyHunkResolutionsToBytes(data []byte, path string, hunks []api.WorkerPromoteHunkResolution) ([]byte, error) {
-	doc, _, err := textfile.Open(data, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
+func applyHunkResolutions(base, project, left checkpoint.FileVersion, path string, hunks []api.WorkerPromoteHunkResolution) ([]byte, error) {
+	replacements := make([]checkpoint.LineReplacement, len(hunks))
+	for i, h := range hunks {
+		replacements[i] = checkpoint.LineReplacement{StartLine: h.StartLine, EndLine: h.EndLine, Content: h.Content}
+	}
+	body, err := checkpoint.ResolveFile(base, project, left, replacements)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("hunks for %q: %w", path, err)
 	}
-	lines := splitMergeLines(doc.Text())
-	normalized := append([]api.WorkerPromoteHunkResolution(nil), hunks...)
-	sort.SliceStable(normalized, func(i, j int) bool {
-		return normalized[i].StartLine < normalized[j].StartLine
-	})
-	for i, h := range normalized {
-		if h.StartLine < 1 || h.EndLine < h.StartLine || h.StartLine > len(lines) || h.EndLine > len(lines) {
-			return nil, fmt.Errorf("hunk range %d-%d for %q is outside the %d-line primary snapshot", h.StartLine, h.EndLine, path, len(lines))
-		}
-		if i > 0 && h.StartLine <= normalized[i-1].EndLine {
-			return nil, fmt.Errorf("hunk range %d-%d for %q overlaps %d-%d", h.StartLine, h.EndLine, path, normalized[i-1].StartLine, normalized[i-1].EndLine)
-		}
-	}
-	for i := len(normalized) - 1; i >= 0; i-- {
-		h := normalized[i]
-		start := h.StartLine - 1
-		end := h.EndLine
-		replacement := splitMergeLines(h.Content)
-		out := make([]string, 0, len(lines)-(end-start)+len(replacement))
-		out = append(out, lines[:start]...)
-		out = append(out, replacement...)
-		out = append(out, lines[end:]...)
-		lines = out
-	}
-	return textfile.EncodeBounded(joinMergeLines(lines), doc.Encoding(), textfile.LimitsForRaw(promoteConflictMaxFileBytes))
+	return body, nil
 }
 
 func readOptionalPromoteFile(path string) ([]byte, bool, os.FileMode, error) {

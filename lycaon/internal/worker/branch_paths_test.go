@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -50,7 +49,7 @@ func TestPromoteRootsMapsNonPrimaryRoot(t *testing.T) {
 	if !present || string(primaryBytes) != "primary\n" || string(branchBytes) != "branch\n" {
 		t.Fatalf("pair = (%q, %q, %v)", primaryBytes, branchBytes, present)
 	}
-	testutil.FailErr(t, "WritePrimaryText", promote.WritePrimaryText(task, "@b/"+rel, "merged\n", textfile.UTF8))
+	testutil.FailErr(t, "WritePrimaryBytes", promote.WritePrimaryBytes(task, "@b/"+rel, []byte("merged\n")))
 	data, err := os.ReadFile(filepath.Join(secondary, rel))
 	testutil.FailErr(t, "read promoted", err)
 	if string(data) != "merged\n" {

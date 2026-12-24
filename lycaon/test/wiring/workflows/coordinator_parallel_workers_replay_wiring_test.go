@@ -72,7 +72,7 @@ func TestCoordinatorParallelWorkersReplayRootSessionKeyParity(t *testing.T) {
 	}
 }
 
-func TestCoordinatorParallelWorkersReplayLineShiftAtomicRejection(t *testing.T) {
+func TestCoordinatorParallelWorkersReplayConflictAtomicRejection(t *testing.T) {
 	fix := workerpeercoord.Load(t)
 	cfg, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "load hints", err)
@@ -86,7 +86,7 @@ func TestCoordinatorParallelWorkersReplayLineShiftAtomicRejection(t *testing.T) 
 	testutil.FailErr(t, "MkdirAll", os.MkdirAll(branch, 0o755))
 	testutil.FailErr(t, "WriteFile safe.go", os.WriteFile(filepath.Join(branch, "safe.go"), []byte("safe\n"), 0o644))
 
-	base, primary, branchBody := promotefix.LineShiftBodies()
+	base, primary, branchBody := promotefix.ConflictingBodies()
 	testutil.FailErr(t, "WriteFile shifted.py branch", os.WriteFile(filepath.Join(branch, "shifted.py"), []byte(branchBody), 0o644))
 	testutil.FailErr(t, "WriteFile shifted.py primary", os.WriteFile(filepath.Join(dir, "shifted.py"), []byte(primary), 0o644))
 

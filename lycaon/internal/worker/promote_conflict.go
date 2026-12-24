@@ -31,11 +31,10 @@ type PromoteConflict struct {
 	Summary       []string `json:"summary,omitempty"`
 }
 
-// PromoteMergeResult is a clean 3-way merge product for one path.
+// PromoteMergeResult is what the project's file holds once the result has landed.
 type PromoteMergeResult struct {
-	Path     string
-	Content  string
-	Encoding string
+	Path string
+	Body []byte
 }
 
 type promotePrimarySnapshot struct {
@@ -229,7 +228,7 @@ func buildConflictDigest(conflicts []PromoteConflict) []api.WorkerPromoteConflic
 		baseDelta := BranchDelta(c.Base, c.Branch)
 		out = append(out, tooloutput.BuildConflictDigestRow(
 			c.Path,
-			digestSummaryForConflict(c, tier),
+			buildConflictSummary(c),
 			c.Hunks,
 			shortenDeltaForInline(branchDelta),
 			shortenDeltaForInline(baseDelta),

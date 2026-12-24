@@ -190,9 +190,7 @@ const (
 type WorkerPromoteConflictTier string
 
 const (
-	// WorkerPromoteConflictTierLineShift — high hunk_count from offset drift after siblings landed.
-	WorkerPromoteConflictTierLineShift WorkerPromoteConflictTier = "line_shift"
-	// WorkerPromoteConflictTierOverlappingEdit — few hunks with distinct primary vs branch bodies.
+	// WorkerPromoteConflictTierOverlappingEdit — both sides changed the same lines.
 	WorkerPromoteConflictTierOverlappingEdit WorkerPromoteConflictTier = "overlapping_edit"
 	// WorkerPromoteConflictTierArtifact — binary or opaque bytes; host proposes keep_ours or drop.
 	WorkerPromoteConflictTierArtifact WorkerPromoteConflictTier = "artifact"
@@ -514,16 +512,13 @@ type WorkerPromoteHunkResolution struct {
 }
 
 type WorkerReadyResolution struct {
-	Path               string                        `json:"path"`
-	Status             WorkerPromotePathOutcome      `json:"status"`
-	PathClass          string                        `json:"path_class,omitempty"`
-	ConflictTier       WorkerPromoteConflictTier     `json:"conflict_tier,omitempty"`
-	Action             WorkerPromoteResolutionAction `json:"action,omitempty"`
-	ProposedContent    string                        `json:"proposed_content,omitempty"`
-	ProposedReconciled bool                          `json:"proposed_reconciled,omitempty"`
-	SuggestedHunks     []WorkerPromoteHunkResolution `json:"suggested_hunks,omitempty"`
-	NeedsReview        bool                          `json:"needs_review,omitempty"`
-	Advisory           string                        `json:"advisory,omitempty"`
+	Path         string                        `json:"path"`
+	Status       WorkerPromotePathOutcome      `json:"status"`
+	PathClass    string                        `json:"path_class,omitempty"`
+	ConflictTier WorkerPromoteConflictTier     `json:"conflict_tier,omitempty"`
+	Action       WorkerPromoteResolutionAction `json:"action,omitempty"`
+	NeedsReview  bool                          `json:"needs_review,omitempty"`
+	Advisory     string                        `json:"advisory,omitempty"`
 }
 
 type WorkerSourceEvidence struct {

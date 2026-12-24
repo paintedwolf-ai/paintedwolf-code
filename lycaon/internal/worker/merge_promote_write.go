@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
-	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -50,16 +49,7 @@ func prepareMergeMutations(assessment PromoteAssessment) ([]promoteMutation, err
 		if !ok {
 			continue
 		}
-		target, err := textfile.EncodeBounded(result.Content, result.Encoding,
-			textfile.LimitsForRaw(promoteConflictMaxFileBytes))
-		if err != nil {
-			if assessment.checkpointID != "" && (errors.Is(err, textfile.ErrBinary) || errors.Is(err, textfile.ErrUnsupported)) {
-				target = []byte(result.Content)
-			} else {
-				return nil, err
-			}
-		}
-		plan.target = target
+		plan.target = result.Body
 		plan.targetExists = true
 		plans = append(plans, plan)
 	}
@@ -302,7 +292,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, chat ChatResul
 		case checkpoint.ActionDelete:
 			out.DeletedPaths = append(out.DeletedPaths, rel)
 		case checkpoint.ActionWriteRegular, checkpoint.ActionReplaceDirWithRegular:
-			out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Content: string(ch.MergedBytes), Encoding: textfile.UTF8})
+			out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Body: ch.MergedBytes})
 		case checkpoint.ActionNoop, checkpoint.ActionMkdir, checkpoint.ActionReplaceWithDirectory, checkpoint.ActionSymlink, checkpoint.ActionHardLink:
 		default:
 			return PromoteAssessment{}, false, fmt.Errorf("promote preview: unknown checkpoint action %q for %s", ch.Action, rel)
@@ -338,22 +328,19 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, chat ChatResul
 }
 
 func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnapshot, conf checkpoint.PromotionConflict, rel string) PromoteConflict {
-	var baseStr, branchStr string
-	if conf.Base.Kind == layeredfs.EntryRegular && conf.Base.SHA256 != "" {
-		if b, err := store.ReadBlob(conf.Base.SHA256); err == nil {
-			baseStr = string(b)
+	stored := func(kind layeredfs.EntryKind, sha string) checkpoint.FileVersion {
+		if kind != layeredfs.EntryRegular || sha == "" {
+			return checkpoint.FileVersion{}
 		}
-	}
-	if conf.WorkerFinal.SHA256 != "" {
-		if b, err := store.ReadBlob(conf.WorkerFinal.SHA256); err == nil {
-			branchStr = string(b)
+		body, err := store.ReadBlob(sha)
+		if err != nil {
+			slog.Warn("read a version to show a conflict", "path", rel, "error", err)
 		}
+		return checkpoint.FileVersion{Exists: true, Body: body}
 	}
-	return PromoteConflict{
-		Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved,
-		Base: baseStr, Primary: string(prim.content), Branch: branchStr,
-		Summary: []string{fmt.Sprintf("%s: %s", conf.Kind, conf.Message)},
-	}
+	out := conflictOn(rel, conf.Kind, conf.Hunks, stored(conf.Base.Kind, conf.Base.SHA256), prim.version(), stored(layeredfs.EntryRegular, conf.WorkerFinal.SHA256))
+	out.Summary = append([]string{fmt.Sprintf("%s: %s", conf.Kind, conf.Message)}, out.Summary...)
+	return out
 }
 
 // taskCheckpointPreview previews what promoting a task's checkpoint would do. A stacked checkpoint

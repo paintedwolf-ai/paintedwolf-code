@@ -653,7 +653,7 @@ func testI21KeepTheirsMissingCheckpointPath(t *testing.T) {
 	promote := PromoteRootsForTask(r1Done, f.roots)
 	_, _, err := preparePromoteResolution(promote, r1Done, f.roots, "", api.WorkerPromoteResolution{
 		Path: "live_only.txt", Action: api.WorkerPromoteResolutionActionKeepTheirs,
-	})
+	}, nil)
 	if err == nil {
 		t.Fatal("expected preparePromoteResolution to fail for path missing from checkpoint instead of reading live workspace")
 	}

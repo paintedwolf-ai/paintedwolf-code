@@ -562,7 +562,7 @@ func TestPromoteOverlayMergesVacuousBranch(t *testing.T) {
 	}
 }
 
-func lineShiftMergeFixture(t *testing.T) (context.Context, string, *api.WorkerTask) {
+func conflictingMergeFixture(t *testing.T) (context.Context, string, *api.WorkerTask) {
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -594,7 +594,7 @@ func lineShiftMergeFixture(t *testing.T) (context.Context, string, *api.WorkerTa
 }
 
 func TestPromoteOverlayInvalidResolutionLeavesCleanPathsUntouched(t *testing.T) {
-	ctx, dir, task := lineShiftMergeFixture(t)
+	ctx, dir, task := conflictingMergeFixture(t)
 	dataDir := t.TempDir()
 	svc := &worker.MergeService{
 		Queue: &mergeQueueStub{task: task}, Branches: &mergeQueueStub{task: task},
@@ -617,7 +617,7 @@ func TestPromoteOverlayInvalidResolutionLeavesCleanPathsUntouched(t *testing.T) 
 		t.Fatalf("expected resolution rejection, got %v", err)
 	}
 	reason, _ := reject.Data["reason"].(string)
-	if !strings.Contains(reason, "hunk range 1000000-1000000") {
+	if !strings.Contains(reason, "lines 1000000-1000000") {
 		t.Fatalf("expected invalid hunk range, got %+v", reject.Data)
 	}
 	if _, statErr := os.Stat(filepath.Join(dir, "safe.go")); !os.IsNotExist(statErr) {

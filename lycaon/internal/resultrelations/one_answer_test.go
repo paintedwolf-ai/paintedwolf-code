@@ -3,9 +3,11 @@ package resultrelations_test
 import (
 	"encoding/json"
 	"maps"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/resultrelations"
@@ -147,4 +149,41 @@ func TestEveryReaderSeesHowResultsMergeNow(t *testing.T) {
 	testutil.FailErr(t, "land", err)
 	delete(open, one)
 	agree("the result landed", nil)
+}
+
+// Results whose changes to a file lie apart land in either order, and the order
+// says so before the first of them has landed.
+func TestResultsThatLandInEitherOrderDoNotBlockEachOther(t *testing.T) {
+	const file, body = "listed.txt", "one\ntwo\nthree\nfour\nfive\n"
+	changes := map[string]string{"top": "zero\n" + body, "end": strings.Replace(body, "five", "FIVE", 1)}
+	for _, order := range [][]string{{"top", "end"}, {"end", "top"}} {
+		t.Run(strings.Join(order, " then "), func(t *testing.T) {
+			h := newHost(t)
+			write(t, filepath.Join(h.roots["root-a"], file), body)
+			results := map[string]*hired{}
+			for _, name := range order {
+				results[name] = h.hire(t, name)
+				h.start(t, results[name], nil)
+			}
+			for name, w := range results {
+				write(t, h.edit(t, w, "root-a", file), changes[name])
+				h.finish(t, w)
+			}
+			for id, row := range h.order(t) {
+				if text(row.Before) != "[]" || text(row.After) != "[]" {
+					t.Errorf("%s lands before %s and after %s, want either order", id, text(row.Before), text(row.After))
+				}
+			}
+			for _, name := range order {
+				if _, err := h.merge.PromoteOverlay(t.Context(), coordinator, results[name].task.ID, api.PromoteOverlayInput{}); err != nil {
+					t.Fatalf("land %s: %v", name, err)
+				}
+			}
+			got, err := os.ReadFile(filepath.Join(h.roots["root-a"], file))
+			testutil.FailErr(t, "read", err)
+			if want := "zero\n" + changes["end"]; string(got) != want {
+				t.Fatalf("landed %q, want %q", got, want)
+			}
+		})
+	}
 }

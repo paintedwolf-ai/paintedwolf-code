@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -42,16 +43,21 @@ func (s *MergeService) pendingOverlayByID(ctx context.Context, chat ChatResults,
 	return nil
 }
 
-func siblingVerdictForPath(ctx context.Context, svc *MergeService, chat ChatResults, task *api.WorkerTask, rel string) (promotePathVerdict, bool) {
+// landSibling returns what a file would hold once a pending result had landed on
+// project. It reports false when the result cannot be read or does not merge.
+func (s *MergeService) landSibling(ctx context.Context, chat ChatResults, jobID, rel string, project checkpoint.FileVersion) (checkpoint.FileVersion, bool) {
+	task := s.pendingOverlayByID(ctx, chat, jobID)
 	if task == nil {
-		return promotePathVerdict{}, false
+		return checkpoint.FileVersion{}, false
 	}
-	text, done, err := svc.openResultText(ctx, chat, task, "")
+	files, done, err := s.openResultFiles(ctx, chat, task, "")
 	if err != nil {
-		return promotePathVerdict{}, false
+		slog.WarnContext(ctx, "read another result to order a landing", "job_id", jobID, "error", err)
+		return checkpoint.FileVersion{}, false
 	}
 	defer done()
-	return text.verdict(ctx, rel), true
+	merge, err := files.land(ctx, rel, project)
+	return merge.Result, err == nil && merge.Conflict == ""
 }
 
 // apart leaves out the jobs that share changes with task by building on each
@@ -78,107 +84,102 @@ func computePathPromoteOrder(
 	chat ChatResults,
 	task *api.WorkerTask,
 	rel string,
-	text resultText,
-	verdict promotePathVerdict,
+	files resultFiles,
+	conflicts bool,
 	siblingIDs []string,
 ) PromotePathOrder {
-	out := PromotePathOrder{Path: rel, Order: api.WorkerPromoteOrderIndependent}
+	snapshot, err := PromoteRootsForTask(task, svc.taskRootRefs(ctx, task)).projectSnapshot(task, rel)
+	if err != nil {
+		return undecidedPathOrder(rel)
+	}
+	project := snapshot.version()
 	siblingIDs = idset.UnionSorted(nil, siblingIDs)
-	if len(siblingIDs) == 0 {
-		return out
-	}
-	branch, present, err := text.left(rel)
-	if err != nil || !present {
-		return tierAPathOrder(rel, siblingIDs)
-	}
-
-	if verdict.isConflict {
-		return simulateCleanAfter(ctx, svc, chat, task, rel, text, branch, siblingIDs)
-	}
-	if verdict.noop {
-		return out
+	current, err := files.land(ctx, rel, project)
+	switch {
+	case err != nil || conflicts && current.Conflict == "":
+		return undecidedPathOrder(rel)
+	case current.Conflict != "":
+		return orderConflictingPath(ctx, svc, chat, files, rel, project, siblingIDs)
+	case current.Result.Equal(project):
+		return PromotePathOrder{Path: rel, Order: api.WorkerPromoteOrderIndependent}
 	}
 
 	var blockedBy []string
-	inconclusive := false
+	undecided := false
 	for _, sibID := range siblingIDs {
-		sibTask := svc.pendingOverlayByID(ctx, chat, sibID)
-		sibVerdict, ok := siblingVerdictForPath(ctx, svc, chat, sibTask, rel)
+		landed, ok := svc.landSibling(ctx, chat, sibID, rel, project)
 		if !ok {
-			inconclusive = true
+			undecided = true
 			continue
 		}
-		if sibVerdict.noop {
+		if landed.Equal(project) {
 			continue
 		}
-		if sibVerdict.isConflict {
-			inconclusive = true
-			continue
-		}
-		after := assessPromotePathWithContent(ctx, sibVerdict.merged, branch, rel, text, true, true)
-		if after.isConflict {
+		after, err := files.land(ctx, rel, landed)
+		undecided = undecided || err != nil
+		if after.Conflict != "" {
 			blockedBy = append(blockedBy, sibID)
 		}
 	}
-	blockedBy = idset.UnionSorted(nil, blockedBy)
 	if len(blockedBy) > 0 {
-		out.Order = api.WorkerPromoteOrderCleanIfFirst
-		out.BlockedBy = blockedBy
-		out.PromoteOrderNote = "clean vs current primary; promote before the results in blocked_by or re-preview after they land"
-		return out
+		return PromotePathOrder{
+			Path: rel, Order: api.WorkerPromoteOrderCleanIfFirst, BlockedBy: blockedBy,
+			PromoteOrderNote: "clean vs current primary; promote before the results in blocked_by or re-preview after they land",
+		}
 	}
-	if inconclusive {
-		return tierAPathOrder(rel, siblingIDs)
+	if undecided {
+		return undecidedPathOrder(rel)
 	}
-	out.PromoteOrderNote = "clean vs current primary; sibling order does not change outcome"
-	return out
-}
-
-func tierAPathOrder(rel string, siblingIDs []string) PromotePathOrder {
 	return PromotePathOrder{
-		Path:             rel,
-		Order:            api.WorkerPromoteOrderSequential,
-		PromoteAfter:     append([]string(nil), siblingIDs...),
-		PromoteOrderNote: fmt.Sprintf("shares `%s` with pending siblings — promote sequentially and re-preview after each landing", rel),
+		Path: rel, Order: api.WorkerPromoteOrderIndependent,
+		PromoteOrderNote: "clean vs current primary; sibling order does not change outcome",
 	}
 }
 
-func simulateCleanAfter(
+// undecidedPathOrder names no result to land first, because none is known to help.
+func undecidedPathOrder(rel string) PromotePathOrder {
+	return PromotePathOrder{
+		Path:  rel,
+		Order: api.WorkerPromoteOrderSequential,
+		PromoteOrderNote: fmt.Sprintf("shares `%s` with pending siblings, and what their landing would change could not be worked out — "+
+			"promote sequentially and re-preview after each landing", rel),
+	}
+}
+
+// orderConflictingPath lands the siblings on project one after the other until
+// the conflicting result merges. A sibling that does not merge is left out.
+func orderConflictingPath(
 	ctx context.Context,
 	svc *MergeService,
 	chat ChatResults,
-	task *api.WorkerTask,
+	files resultFiles,
 	rel string,
-	text baseText,
-	branch string,
+	project checkpoint.FileVersion,
 	siblingIDs []string,
 ) PromotePathOrder {
-	out := PromotePathOrder{Path: rel, Order: api.WorkerPromoteOrderIndependent}
-	simulated, err := projectText(PromoteRootsForTask(task, svc.taskRootRefs(ctx, task)), task, rel)
-	if err != nil {
-		return out
-	}
-	var promoteAfter []string
+	var landed []string
+	undecided := false
 	for _, sibID := range siblingIDs {
-		sibTask := svc.pendingOverlayByID(ctx, chat, sibID)
-		sibVerdict, ok := siblingVerdictForPath(ctx, svc, chat, sibTask, rel)
-		if !ok || sibVerdict.noop || sibVerdict.isConflict {
+		next, ok := svc.landSibling(ctx, chat, sibID, rel, project)
+		undecided = undecided || !ok
+		if !ok || next.Equal(project) {
 			continue
 		}
-		simulated = sibVerdict.merged
-		promoteAfter = append(promoteAfter, sibID)
+		project, landed = next, append(landed, sibID)
+		after, err := files.land(ctx, rel, project)
+		undecided = undecided || err != nil
+		if err == nil && after.Conflict == "" {
+			return PromotePathOrder{
+				Path: rel, Order: api.WorkerPromoteOrderCleanAfter, PromoteAfter: landed,
+				PromoteOrderNote: "conflict vs current primary; clean once the results in promote_after land",
+			}
+		}
 	}
-	if len(promoteAfter) == 0 {
-		return out
+	// Of several siblings, only this one order was tried.
+	if undecided || len(landed) > 0 && len(siblingIDs) > 1 {
+		return undecidedPathOrder(rel)
 	}
-	after := assessPromotePathWithContent(ctx, simulated, branch, rel, text, true, true)
-	if after.isConflict || after.noop {
-		return out
-	}
-	out.Order = api.WorkerPromoteOrderCleanAfter
-	out.PromoteAfter = idset.UnionSorted(nil, promoteAfter)
-	out.PromoteOrderNote = "conflict vs current primary; clean once the results in promote_after land"
-	return out
+	return PromotePathOrder{Path: rel, Order: api.WorkerPromoteOrderIndependent}
 }
 
 func enrichAssessmentPromoteOrders(
@@ -191,7 +192,7 @@ func enrichAssessmentPromoteOrders(
 	if assessment == nil || task == nil || svc == nil {
 		return
 	}
-	text, done, err := svc.openResultText(ctx, chat, task, assessment.checkpointID)
+	files, done, err := svc.openResultFiles(ctx, chat, task, assessment.checkpointID)
 	if err != nil {
 		slog.WarnContext(ctx, "read a result to order its landing", "job_id", task.ID, "error", err)
 		return
@@ -199,20 +200,19 @@ func enrichAssessmentPromoteOrders(
 	defer done()
 	assessment.PathOrders = nil
 
-	addOrder := func(rel string, siblings []string, verdict func() promotePathVerdict) {
+	addOrder := func(rel string, siblings []string, conflicts bool) {
+		if len(siblings) == 0 {
+			siblings = svc.overlapJobsForPath(ctx, chat, rel, task.ID)
+		}
 		if siblings = chat.apart(ctx, task.ID, siblings); len(siblings) > 0 {
-			assessment.PathOrders = append(assessment.PathOrders, computePathPromoteOrder(ctx, svc, chat, task, rel, text, verdict(), siblings))
+			assessment.PathOrders = append(assessment.PathOrders, computePathPromoteOrder(ctx, svc, chat, task, rel, files, conflicts, siblings))
 		}
 	}
 	for _, rel := range assessment.CleanPaths {
-		addOrder(rel, svc.overlapJobsForPath(ctx, chat, rel, task.ID), func() promotePathVerdict { return text.verdict(ctx, rel) })
+		addOrder(rel, nil, false)
 	}
 	for _, c := range assessment.Conflicts {
-		siblings := c.OverlapJobIDs
-		if len(siblings) == 0 {
-			siblings = svc.overlapJobsForPath(ctx, chat, c.Path, task.ID)
-		}
-		addOrder(c.Path, siblings, func() promotePathVerdict { return promotePathVerdict{isConflict: true, conflict: c} })
+		addOrder(c.Path, c.OverlapJobIDs, true)
 	}
 }
 
@@ -273,40 +273,35 @@ func applyPathOrderToStatus(row api.WorkerPromotePathStatus, order PromotePathOr
 	return row
 }
 
-var errNotMergeableText = errors.New("not mergeable text")
+var errNotAFile = errors.New("not a regular file with one known base")
 
-// baseText reads a file as a result started from it.
-type baseText interface {
-	Content(ctx context.Context, rel string) (content string, existed bool, err error)
+// resultFiles reads the files a result changes, however the host stores it.
+type resultFiles interface {
+	// versions is a file as the result was given it and as the result leaves it.
+	versions(ctx context.Context, rel string) (base, left checkpoint.FileVersion, err error)
+	// land is what landing the result's change to a file on project does.
+	land(ctx context.Context, rel string, project checkpoint.FileVersion) (checkpoint.FileMerge, error)
 }
 
-// resultText reads the text files a result changes, however the host stores it.
-type resultText interface {
-	baseText
-	// left is the file as the result leaves it; present is false when it deletes it.
-	left(rel string) (content string, present bool, err error)
-	// verdict is what landing the file now would do.
-	verdict(ctx context.Context, rel string) promotePathVerdict
-}
-
-// openResultText opens a job's result: its checkpoint, composed with the
+// openResultFiles opens a job's result: its checkpoint, composed with the
 // unlanded results it builds on, or its workspace against the stored baseline.
-func (s *MergeService) openResultText(ctx context.Context, chat ChatResults, task *api.WorkerTask, checkpointID string) (resultText, func(), error) {
+func (s *MergeService) openResultFiles(ctx context.Context, chat ChatResults, task *api.WorkerTask, checkpointID string) (resultFiles, func(), error) {
+	keep := chat.open != nil && checkpointID == ""
+	if keep {
+		if files, ok := chat.open.stored[task.ID]; ok {
+			return files, func() {}, nil
+		}
+	}
 	var roots []projectroot.RootRef
 	if s != nil {
 		roots = s.taskRootRefs(ctx, task)
 	}
-	promote := PromoteRootsForTask(task, roots)
 	store, manifest, promoter, stored, err := session.NewTaskCheckpointPromoter(task, roots, checkpointID)
 	if err != nil {
 		return nil, nil, err
 	}
 	if !stored {
-		baseline, err := workspacebaseline.Open(ctx, task.WorkspaceBaselinePath, workspacebaseline.ContentStore(task.WorkspaceBaselinePath))
-		if err != nil {
-			return nil, nil, err
-		}
-		return workspaceText{Reader: baseline, promote: promote, task: task}, func() { _ = baseline.Close() }, nil
+		return openWorkspaceFiles(ctx, PromoteRootsForTask(task, roots), task)
 	}
 	if len(manifest.ParentCheckpoints) > 0 {
 		plan, err := s.stackedPromotionPlan(ctx, chat, task, roots, manifest, promoter)
@@ -315,105 +310,100 @@ func (s *MergeService) openResultText(ctx context.Context, chat ChatResults, tas
 		}
 		manifest = plan.EffectiveManifest
 	}
-	files := make(map[string]checkpoint.ManifestEntry, len(manifest.Entries))
+	files := storedFiles{store: store, entries: make(map[string]checkpoint.ManifestEntry, len(manifest.Entries))}
 	for _, entry := range manifest.Entries {
-		files[session.QualifyCheckpointPath(entry.Path, roots)] = entry
+		files.entries[session.QualifyCheckpointPath(entry.Path, roots)] = entry
 	}
-	return checkpointText{store: store, files: files, promote: promote, task: task}, func() {}, nil
-}
-
-// workspaceText is a result still in its workspace.
-type workspaceText struct {
-	*workspacebaseline.Reader
-	promote PromoteRoots
-	task    *api.WorkerTask
-}
-
-func (w workspaceText) left(rel string) (string, bool, error) {
-	_, raw, present, err := w.promote.ReadPairBytes(w.task, rel)
-	if err != nil || !present {
-		return "", false, err
+	if keep {
+		if chat.open.stored == nil {
+			chat.open.stored = map[string]resultFiles{}
+		}
+		chat.open.stored[task.ID] = files
 	}
-	return mergeableText(rel, raw)
+	return files, func() {}, nil
 }
 
-func (w workspaceText) verdict(ctx context.Context, rel string) promotePathVerdict {
-	return assessPromotePath3Way(ctx, w.promote, w.task, rel, w.Reader)
+// workspaceFiles is a result still in its workspace.
+type workspaceFiles struct {
+	baseline *workspacebaseline.Reader
+	promote  PromoteRoots
+	task     *api.WorkerTask
 }
 
-// checkpointText is a result stored as a checkpoint.
-type checkpointText struct {
+func openWorkspaceFiles(ctx context.Context, promote PromoteRoots, task *api.WorkerTask) (resultFiles, func(), error) {
+	baseline, err := workspacebaseline.Open(ctx, task.WorkspaceBaselinePath, workspacebaseline.ContentStore(task.WorkspaceBaselinePath))
+	if err != nil {
+		return nil, nil, err
+	}
+	return workspaceFiles{baseline: baseline, promote: promote, task: task}, func() { _ = baseline.Close() }, nil
+}
+
+func (w workspaceFiles) versions(ctx context.Context, rel string) (base, left checkpoint.FileVersion, err error) {
+	identity, err := w.promote.locateIdentity(w.task, rel)
+	if err != nil {
+		return base, left, err
+	}
+	base.Body, base.Exists, err = w.baseline.Bytes(ctx, projectroot.BaselineDisplayPath(w.promote.Roots, identity.RootID, identity.ScopeRel))
+	if err != nil {
+		return base, left, err
+	}
+	left.Body, err = readPromoteFile(identity.Branch)
+	left.Exists = err == nil
+	if os.IsNotExist(err) {
+		err = nil
+	}
+	return base, left, err
+}
+
+func (w workspaceFiles) land(ctx context.Context, rel string, project checkpoint.FileVersion) (checkpoint.FileMerge, error) {
+	base, left, err := w.versions(ctx, rel)
+	if err != nil {
+		return checkpoint.FileMerge{}, err
+	}
+	// A path without a change, or a workspace that is gone, asks for nothing.
+	if left.Equal(base) || project.Equal(base) && !session.OverlayWorkspaceAvailable(w.task) {
+		return checkpoint.FileMerge{Result: project}, nil
+	}
+	return checkpoint.MergeFile(base, project, left), nil
+}
+
+// storedFiles is a result stored as a checkpoint.
+type storedFiles struct {
 	store   *checkpoint.Store
-	files   map[string]checkpoint.ManifestEntry
-	promote PromoteRoots
-	task    *api.WorkerTask
+	entries map[string]checkpoint.ManifestEntry
 }
 
-func (c checkpointText) Content(_ context.Context, rel string) (string, bool, error) {
-	entry, ok := c.files[rel]
+func (f storedFiles) versions(_ context.Context, rel string) (base, left checkpoint.FileVersion, err error) {
+	entry, ok := f.entries[rel]
 	if !ok {
-		return "", false, fmt.Errorf("the result does not change %s", rel)
+		return base, left, fmt.Errorf("the result does not change %s", rel)
 	}
-	return c.blob(rel, entry.Base.Kind, entry.Base.SHA256)
+	if len(entry.CandidateBases) > 0 || entry.DirectoryReplaced {
+		return base, left, fmt.Errorf("%s: %w", rel, errNotAFile)
+	}
+	if base, err = f.version(rel, entry.Base.Kind, entry.Base.SHA256); err != nil || entry.Deleted {
+		return base, left, err
+	}
+	left, err = f.version(rel, entry.Kind, entry.Final.SHA256)
+	return base, left, err
 }
 
-func (c checkpointText) left(rel string) (string, bool, error) {
-	entry, ok := c.files[rel]
-	if !ok {
-		return "", false, fmt.Errorf("the result does not change %s", rel)
-	}
-	if entry.Deleted {
-		return "", false, nil
-	}
-	return c.blob(rel, entry.Kind, entry.Final.SHA256)
-}
-
-func (c checkpointText) blob(rel string, kind layeredfs.EntryKind, sha string) (string, bool, error) {
+func (f storedFiles) version(rel string, kind layeredfs.EntryKind, sha string) (checkpoint.FileVersion, error) {
 	switch kind {
 	case layeredfs.EntryAbsent:
-		return "", false, nil
+		return checkpoint.FileVersion{}, nil
 	case layeredfs.EntryRegular:
-		raw, err := c.store.ReadBlob(sha)
-		if err != nil {
-			return "", true, err
-		}
-		return mergeableText(rel, raw)
+		body, err := f.store.ReadBlob(sha)
+		return checkpoint.FileVersion{Exists: err == nil, Body: body}, err
 	default:
-		return "", true, fmt.Errorf("%s: %w", rel, errNotMergeableText)
+		return checkpoint.FileVersion{}, fmt.Errorf("%s: %w", rel, errNotAFile)
 	}
 }
 
-func (c checkpointText) verdict(ctx context.Context, rel string) promotePathVerdict {
-	unreadable := promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: "unreadable merge inputs"}}
-	now, err := projectText(c.promote, c.task, rel)
+func (f storedFiles) land(ctx context.Context, rel string, project checkpoint.FileVersion) (checkpoint.FileMerge, error) {
+	base, left, err := f.versions(ctx, rel)
 	if err != nil {
-		return unreadable
+		return checkpoint.FileMerge{}, err
 	}
-	left, present, err := c.left(rel)
-	if err != nil {
-		return unreadable
-	}
-	return assessPromotePathWithContent(ctx, now, left, rel, c, present, true)
-}
-
-// projectText is the project's file now, empty when there is none.
-func projectText(promote PromoteRoots, task *api.WorkerTask, rel string) (string, error) {
-	identity, err := promote.locateIdentity(task, rel)
-	if err != nil {
-		return "", err
-	}
-	raw, _, _, err := readOptionalPromoteFile(identity.Primary)
-	if err != nil {
-		return "", err
-	}
-	content, _, err := mergeableText(rel, raw)
-	return content, err
-}
-
-func mergeableText(rel string, raw []byte) (string, bool, error) {
-	text, ok := openPromoteText(raw)
-	if !ok {
-		return "", true, fmt.Errorf("%s: %w", rel, errNotMergeableText)
-	}
-	return text.content, true, nil
+	return checkpoint.MergeFile(base, project, left), nil
 }

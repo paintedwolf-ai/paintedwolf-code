@@ -1,0 +1,241 @@
+package worker
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/resultlineage"
+	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// storedResults makes results that are stored as checkpoints and lands them on
+// one project for real.
+type storedResults struct {
+	store   *checkpoint.Store
+	project string
+	landed  map[string]checkpoint.FileMerge
+}
+
+const orderedFile = "shared.txt"
+
+func (s *storedResults) hold(t *testing.T, version checkpoint.FileVersion) {
+	t.Helper()
+	file := filepath.Join(s.project, orderedFile)
+	testutil.FailErr(t, "clear project file", os.RemoveAll(file))
+	if version.Exists {
+		testutil.FailErr(t, "write project file", os.WriteFile(file, version.Body, 0o644))
+	}
+}
+
+func (s *storedResults) publish(t *testing.T, id string, before, after checkpoint.FileVersion) api.WorkerTask {
+	t.Helper()
+	origin, branch := t.TempDir(), filepath.Join(t.TempDir(), "branch")
+	testutil.FailErr(t, "write origin", os.WriteFile(filepath.Join(origin, orderedFile), before.Body, 0o644))
+	testutil.FailErr(t, "create branch folder", os.MkdirAll(branch, 0o755))
+	core, err := layeredfs.New(layeredfs.Config{
+		ViewID: id, BackingDir: t.TempDir(),
+		Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: origin, IsPrimary: true}},
+	})
+	testutil.FailErr(t, "open view", err)
+	defer func() { _ = core.ReleaseView() }()
+	at := layeredfs.QualifiedPath{RootID: "primary", Rel: orderedFile}
+	if after.Exists {
+		_, err = core.WriteFile(at, after.Body, 0o644)
+	} else {
+		err = core.RemoveAll(at)
+	}
+	testutil.FailErr(t, "change file", err)
+	publisher, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{Core: core, Store: s.store, WorkerID: id, TaskID: id, ProjectID: testdbseed.DefaultProjectID})
+	testutil.FailErr(t, "open publisher", err)
+	_, err = publisher.Publish(t.Context(), checkpoint.PublishRequest{CheckpointID: "cp-" + id, Trigger: checkpoint.TriggerWorkerCompletion})
+	testutil.FailErr(t, "publish "+id, err)
+	bindRecoveryCheckpoint(t, branch, s.project, s.store, "cp-"+id)
+	return api.WorkerTask{
+		ID: id, ParentSessionID: "chat", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: s.project, WorkspaceRoot: branch, WorkspaceRootID: "primary",
+		Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
+	}
+}
+
+// land lands a result on what the project holds and says what that leaves.
+func (s *storedResults) land(t *testing.T, result string, task api.WorkerTask, on checkpoint.FileVersion) (checkpoint.FileVersion, bool) {
+	t.Helper()
+	key := fmt.Sprintf("%s on %v %q", result, on.Exists, on.Body)
+	if got, ok := s.landed[key]; ok {
+		return got.Result, got.Conflict == ""
+	}
+	s.hold(t, on)
+	_, manifest, promoter, _, err := session.NewTaskCheckpointPromoter(&task, nil, "")
+	testutil.FailErr(t, "open "+result, err)
+	preview, err := promoter.Preview(t.Context(), checkpoint.PreviewRequest{CheckpointID: manifest.CheckpointID})
+	testutil.FailErr(t, "preview "+result, err)
+	if len(preview.Conflicts) > 0 {
+		s.landed[key] = checkpoint.FileMerge{Conflict: preview.Conflicts[0].Kind}
+		return checkpoint.FileVersion{}, false
+	}
+	txn, err := checkpoint.BeginTransaction(checkpoint.TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "landing"})
+	testutil.FailErr(t, "begin", err)
+	_, err = txn.ApplyCheckpoint(t.Context(), promoter, checkpoint.ApplyRequest{TransactionID: "tx-" + uuid.NewString(), Preview: preview})
+	testutil.FailErr(t, "land "+result, err)
+	testutil.FailErr(t, "commit "+result, txn.Commit())
+	left := checkpoint.FileVersion{}
+	left.Body, err = os.ReadFile(filepath.Join(s.project, orderedFile))
+	if left.Exists = err == nil; !left.Exists && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	s.landed[key] = checkpoint.FileMerge{Result: left}
+	return left, true
+}
+
+// The order a preview gives must hold when the results land that way. Every case
+// is judged by landing stored results on the project for real.
+func TestPromotionOrderHoldsWhenTheResultsLand(t *testing.T) {
+	store, err := checkpoint.NewStore(t.TempDir())
+	testutil.FailErr(t, "open store", err)
+	s := &storedResults{store: store, project: t.TempDir(), landed: map[string]checkpoint.FileMerge{}}
+	file := func(body string) checkpoint.FileVersion {
+		return checkpoint.FileVersion{Exists: true, Body: []byte(body)}
+	}
+	lines := func(a, b, c string) string { return a + "\nkept\n" + b + "\nkept\n" + c + "\n" }
+	origin, held := file(lines("base", "base", "base")), file(lines("project", "project", "base"))
+	gone := checkpoint.FileVersion{}
+
+	type made struct {
+		name string
+		left checkpoint.FileVersion
+	}
+	changes := []made{
+		{"changes the end", file(lines("base", "base", "result"))},
+		{"changes the start", file(lines("result", "base", "base"))},
+		{"changes start and middle", file(lines("result", "result", "base"))},
+		{"inserts at the top", file("inserted\n" + lines("base", "base", "base"))},
+		{"cuts the end", file("base\nkept\nbase\n")},
+		{"deletes the file", gone},
+		{"empties the file", file("")},
+	}
+	others := []made{
+		{"undoes the start", file(lines("base", "project", "base"))},
+		{"undoes the middle", file(lines("project", "base", "base"))},
+		{"undoes both", file(lines("base", "base", "base"))},
+		{"agrees at the start", file(lines("result", "project", "base"))},
+		{"changes the end", file(lines("project", "project", "rival"))},
+		{"undoes both and changes the end", file(lines("base", "base", "rival"))},
+		{"inserts at the top", file("rival\n" + lines("project", "project", "base"))},
+		{"cuts the end", file("project\nkept\nproject\n")},
+		{"deletes the file", gone},
+		{"empties the file", file("")},
+		{"makes it binary", file("\x00\x01\x02")},
+		{"cannot be read", file("the store has lost this\n")},
+	}
+	var results, rivals []api.WorkerTask
+	for i, change := range changes {
+		results = append(results, s.publish(t, fmt.Sprintf("result-%d", i), origin, change.left))
+	}
+	for i, change := range others {
+		rivals = append(rivals, s.publish(t, fmt.Sprintf("rival-%d", i), held, change.left))
+	}
+	lost := len(rivals) - 1
+	manifest, err := store.LoadManifest("cp-" + rivals[lost].ID)
+	testutil.FailErr(t, "load manifest", err)
+	testutil.FailErr(t, "lose content", os.Remove(store.BlobPath(manifest.Entries[0].Final.SHA256)))
+
+	svc := &MergeService{}
+	seen := map[api.WorkerPromoteOrderKind]int{}
+	judge := func(result int, pair [2]int) {
+		task, names := results[result], map[string]int{}
+		open := []api.WorkerTask{task}
+		lineage := []resultlineage.Result{{JobID: task.ID, Status: task.MergeStatus}}
+		for i, rival := range pair {
+			job := rivals[rival]
+			job.ID = fmt.Sprintf("%d-%s", i, job.ID)
+			names[job.ID] = rival
+			open, lineage = append(open, job), append(lineage, resultlineage.Result{JobID: job.ID, Status: job.MergeStatus})
+		}
+		title := fmt.Sprintf("%s, with one that %s and one that %s", changes[result].name, others[pair[0]].name, others[pair[1]].name)
+		lands := func(rival int, on checkpoint.FileVersion) (checkpoint.FileVersion, bool) {
+			if rival == lost {
+				return checkpoint.FileVersion{}, false
+			}
+			return s.land(t, rivals[rival].ID, rivals[rival], on)
+		}
+		_, clean := s.land(t, task.ID, task, held)
+		s.hold(t, held)
+		chat := ChatResults{SessionID: "chat", Lineage: resultlineage.New(lineage, nil), open: &openResults{read: true, tasks: open}}
+		got, err := svc.assessMerge(t.Context(), chat, &task, []string{orderedFile}, "")
+		testutil.FailErr(t, "judge "+title, err)
+		if (len(got.Conflicts) == 0) != clean || len(got.PathOrders) != 1 {
+			t.Fatalf("%s: judged %+v, and landing it now succeeds = %v", title, got, clean)
+		}
+		order := got.PathOrders[0]
+		seen[order.Order]++
+		fail := func(why string) { t.Errorf("%s: %+v, but %s", title, order, why) }
+		switch order.Order {
+		case api.WorkerPromoteOrderCleanAfter:
+			on, ok := held, true
+			for _, id := range order.PromoteAfter {
+				if on, ok = lands(names[id], on); !ok {
+					fail(id + " does not land in that order")
+					return
+				}
+			}
+			if _, ok = s.land(t, task.ID, task, on); !ok || clean {
+				fail("it does not go from conflict to clean")
+			}
+		case api.WorkerPromoteOrderCleanIfFirst:
+			for _, id := range order.BlockedBy {
+				on, ok := lands(names[id], held)
+				if !ok {
+					fail(id + " does not land")
+				} else if _, ok = s.land(t, task.ID, task, on); ok || !clean {
+					fail("it does not go from clean to conflict after " + id)
+				}
+			}
+		case api.WorkerPromoteOrderIndependent:
+			for _, landing := range [][]int{{pair[0]}, {pair[1]}, {pair[0], pair[1]}, {pair[1], pair[0]}} {
+				on, ok := held, true
+				for _, rival := range landing {
+					if ok {
+						on, ok = lands(rival, on)
+					}
+				}
+				if !ok {
+					if len(landing) == 1 {
+						fail(others[landing[0]].name + " does not land")
+					}
+					continue
+				}
+				if _, after := s.land(t, task.ID, task, on); after != clean {
+					fail("landing others first changes whether it is clean")
+				}
+			}
+		case api.WorkerPromoteOrderSequential:
+			if len(order.PromoteAfter)+len(order.BlockedBy) > 0 || order.PromoteOrderNote == "" {
+				fail("an order that is not known must say so and name no result")
+			}
+		default:
+			fail("that order is not declared")
+		}
+	}
+	for result := range results {
+		for first := range rivals {
+			for second := range rivals {
+				judge(result, [2]int{first, second})
+			}
+		}
+	}
+	for _, order := range []api.WorkerPromoteOrderKind{
+		api.WorkerPromoteOrderCleanAfter, api.WorkerPromoteOrderCleanIfFirst, api.WorkerPromoteOrderIndependent, api.WorkerPromoteOrderSequential,
+	} {
+		if seen[order] == 0 {
+			t.Errorf("no case ended as %s", order)
+		}
+	}
+}
