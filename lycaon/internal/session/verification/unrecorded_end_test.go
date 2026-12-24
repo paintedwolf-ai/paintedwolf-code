@@ -13,7 +13,9 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 )
 
-func TestReconcileTerminalObjectivesTrueDBCloseAndReopen(t *testing.T) {
+// Programs that ended while the host was down are told from their own state after a
+// restart: never as running, never as passed.
+func TestRunsThatEndedUnrecordedAreToldFromTheirPrograms(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "reopen-reconcile.db")
 	storeDB := testdbfixture.OpenPath(t, dbPath)
 
@@ -34,8 +36,7 @@ func TestReconcileTerminalObjectivesTrueDBCloseAndReopen(t *testing.T) {
 	obj := added.Snapshot.Rows[0].Verification.Objective
 	declared := added.Snapshot.Rows[0].Verification.DeclaredAt
 
-	// Seed an unrelated earlier failed decision on the objective to verify
-	// reconciliation NEVER copies an unrelated attempt's objective_decision.
+	// An earlier failure of the check belongs to none of the runs below.
 	priorFail := progress.VerificationObservation{
 		ReceiptID: "unrelated-earlier-child", CheckID: 1, Objective: obj, Method: "child_exit",
 		Selector: "pkg", Observed: "1", Executed: true,
@@ -47,7 +48,7 @@ func TestReconcileTerminalObjectivesTrueDBCloseAndReopen(t *testing.T) {
 
 	// Simulate interrupted writes: three terminal invocation_programs rows
 	// (exit 255 failure, exit 0 suite without assertions, pre-spawn rejected)
-	// with bindings, and ZERO verification_settlements rows.
+	// that started for the check, and no recorded end.
 	now := declared.Add(2 * time.Second).UTC().Format(time.RFC3339Nano)
 	srcHash := textfile.StringSHA256("go test -json ./...")
 	_, err = storeDB.ExecContext(t.Context(), `
@@ -73,7 +74,7 @@ func TestReconcileTerminalObjectivesTrueDBCloseAndReopen(t *testing.T) {
 		       ('prog-zero', 'rec-zero', 'root-zero', 1, 'cat', 'submitted', ?, 'output:zero', 1, 'output:zero', 1, 'completed', 0, '', 'output:prog-zero:stdout', ?, ?),
 		       ('prog-rej', 'rec-rej', 'root-rej', 1, 'cat', 'submitted', ?, 'output:rej', 1, 'output:rej', 1, 'rejected', NULL, 'CAPABILITY_REFUSED', '', ?, ?)`,
 		srcHash, now, now, srcHash, now, now, srcHash, now, now)
-	testutil.FailErr(t, "seed terminal programs without settlements", err)
+	testutil.FailErr(t, "seed terminal programs without a recorded end", err)
 
 	testutil.FailErr(t, "record binding for crashed program", bindings.RecordProgramObjective(t.Context(), invocation.ProgramObjectiveBinding{
 		ProgramID: "prog-crash", SessionID: "sess-1", RootSessionID: "sess-1",
@@ -96,7 +97,6 @@ func TestReconcileTerminalObjectivesTrueDBCloseAndReopen(t *testing.T) {
 	reopenedDB := testdbfixture.OpenPath(t, dbPath)
 
 	reopenedBindings := invocation.NewSQLRecorder(reopenedDB).VerificationBindings()
-	reopenedProgress := progress.NewSQLStore(reopenedDB)
 
 	// Terminal programs must NEVER appear as pending/running after reopen.
 	pending, err := reopenedBindings.ListPendingProgramObjectives(t.Context(), "sess-1")
@@ -105,34 +105,30 @@ func TestReconcileTerminalObjectivesTrueDBCloseAndReopen(t *testing.T) {
 		t.Fatalf("terminal programs must never appear as running: %+v", pending)
 	}
 
-	// Reconcile converges durably without re-execution, and is idempotent on replay.
-	testutil.FailErr(t, "reconcile terminal objectives", ReconcileTerminalObjectives(t.Context(), "sess-1", reopenedBindings, reopenedProgress))
-	testutil.FailErr(t, "idempotent second reconcile", ReconcileTerminalObjectives(t.Context(), "sess-1", reopenedBindings, reopenedProgress))
-
 	settlements, err := reopenedBindings.ListVerificationSettlements(t.Context(), "sess-1")
-	testutil.FailErr(t, "list reconciled settlements", err)
+	testutil.FailErr(t, "list settlements", err)
 	if len(settlements) != 3 {
-		t.Fatalf("expected 3 reconciled settlements, got %d: %+v", len(settlements), settlements)
+		t.Fatalf("expected 3 settlements, got %d: %+v", len(settlements), settlements)
 	}
 	var sawCrash, sawZero, sawRej bool
 	for _, s := range settlements {
-		if s.ProgramID == "prog-crash" && s.TerminalOccurrenceID == "reconciled:prog-crash" &&
+		if s.ProgramID == "prog-crash" &&
 			s.ExecutionState == "executed" && s.ObservedVerdict == "failed" && s.ExitCode != nil && *s.ExitCode == 255 && s.ObjectiveDecision == "" {
 			sawCrash = true
 		}
 		// Exit 0 without authoritative suite evaluation MUST NOT invent "passed"
 		// and MUST NOT copy the unrelated earlier failure's objective_decision.
-		if s.ProgramID == "prog-zero" && s.TerminalOccurrenceID == "reconciled:prog-zero" &&
+		if s.ProgramID == "prog-zero" &&
 			s.ExecutionState == "executed" && s.ObservedVerdict == "unverifiable" && s.ExitCode != nil && *s.ExitCode == 0 &&
 			s.AssertionSatisfied == nil && s.ObjectiveDecision == "" {
 			sawZero = true
 		}
-		if s.ProgramID == "prog-rej" && s.TerminalOccurrenceID == "reconciled:prog-rej" &&
+		if s.ProgramID == "prog-rej" &&
 			s.ExecutionState == "unstarted" && s.ObservedVerdict == "" && s.RefusalCode == "CAPABILITY_REFUSED" {
 			sawRej = true
 		}
 	}
 	if !sawCrash || !sawZero || !sawRej {
-		t.Fatalf("reconciled settlements missing expected states: %+v", settlements)
+		t.Fatalf("settlements miss expected states: %+v", settlements)
 	}
 }

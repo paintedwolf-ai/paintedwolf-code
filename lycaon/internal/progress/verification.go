@@ -245,6 +245,8 @@ type VerificationRecord struct {
 type VerificationAttempt struct {
 	Observation VerificationObservation `json:"observation"`
 	Decision    VerificationDecision    `json:"decision"`
+	// Run is given when a program made the observation, until it is recorded.
+	Run *RunEnd `json:"-"`
 	// verificationID is the attempt's task, and empty until it is recorded.
 	verificationID string
 }
@@ -311,14 +313,25 @@ func applyVerificationEdits(session string, m Mutation, opts ApplyOptions, edit 
 }
 
 // observeCheckTx records an observation in the check it names and returns that
-// check. A check that its item no longer has keeps its own record; what is
-// observed of it never reaches the check that came after.
+// check. The first end recorded of a run stands. A check that its item no longer
+// has keeps its own record; what is observed of it never reaches the check that
+// came after.
 func observeCheckTx(ctx context.Context, tx *sql.Tx, session string, opts ApplyOptions, plan *plan) (Check, error) {
 	observed := *opts.Observation
+	ended := false
+	if opts.Run != nil {
+		var err error
+		if ended, err = runEndedTx(ctx, tx, opts.Run.Start.verificationID()); err != nil {
+			return Check{}, err
+		}
+	}
 	for i := range plan.rows {
 		row := &plan.rows[i]
 		if row.Verification != nil && row.Verification.CheckID == observed.CheckID {
-			next, err := row.Verification.observe(opts.CurrentArtifact, observed)
+			if ended {
+				return Check{ItemID: row.ID, Record: row.Verification}, nil
+			}
+			next, err := row.Verification.observe(opts.CurrentArtifact, observed, opts.Run)
 			if err != nil {
 				return Check{}, err
 			}
@@ -332,18 +345,25 @@ func observeCheckTx(ctx context.Context, tx *sql.Tx, session string, opts ApplyO
 	}
 	at, found := slices.BinarySearchFunc(checks, observed.CheckID, compareCheck)
 	if !found {
-		return Check{}, fmt.Errorf("%w: number %d was not declared", ErrCheckConflict, observed.CheckID)
+		return Check{}, undeclaredCheck(observed.CheckID)
 	}
 	check := checks[at]
-	if check.Record, err = check.Record.observe(opts.CurrentArtifact, observed); err != nil {
+	if ended {
+		return check, nil
+	}
+	if check.Record, err = check.Record.observe(opts.CurrentArtifact, observed, opts.Run); err != nil {
 		return Check{}, err
 	}
 	return check, WriteCheckTx(ctx, tx, check.Record, plan.nextCheck)
 }
 
+func undeclaredCheck(number uint64) error {
+	return fmt.Errorf("%w: number %d was not declared", ErrCheckConflict, number)
+}
+
 // observe adds an attempt and the decision it makes. Observing the same receipt
 // again changes nothing.
-func (v *VerificationRecord) observe(current VerificationArtifact, observed VerificationObservation) (*VerificationRecord, error) {
+func (v *VerificationRecord) observe(current VerificationArtifact, observed VerificationObservation, run *RunEnd) (*VerificationRecord, error) {
 	if observed.Objective != v.Objective || observed.ReceiptID == "" {
 		return nil, errors.New("verification receipt does not match the scoped objective")
 	}
@@ -357,7 +377,7 @@ func (v *VerificationRecord) observe(current VerificationArtifact, observed Veri
 	}
 	decision := v.Objective.Evaluate(current, observed)
 	next := *v
-	next.History = append(slices.Clone(v.History), VerificationAttempt{Observation: observed, Decision: decision})
+	next.History = append(slices.Clone(v.History), VerificationAttempt{Observation: observed, Decision: decision, Run: run})
 	decides := decision.Status != api.VerificationDecisionUnverified && decision.Status != api.VerificationDecisionSkipped
 	if decides || v.Decision.Status != api.VerificationDecisionFailed {
 		next.Decision = decision

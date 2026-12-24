@@ -1,36 +1,47 @@
 package questionrelations
 
 import (
+	"cmp"
 	"context"
 	"errors"
 
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const verificationTask = "verification"
-
-// readVerificationTasks lists every recorded run of the session's checks, those
-// of replaced checks and removed items included. The place of a run in the
-// event sequence is not recorded, so its bounds read NULL.
-func readVerificationTasks(ctx context.Context, rc ReaderContext, sessionID, id string) ([]recordrelations.TasksRow, error) {
+// readVerificationTasks lists every run of the session's checks, those of
+// replaced checks and removed items included.
+func readVerificationTasks(ctx context.Context, rc ReaderContext, sessionID, id, activeEpoch, permScope string) ([]recordrelations.TasksRow, error) {
 	var out []recordrelations.TasksRow
-	err := eachVerification(ctx, rc, sessionID, id, func(_ progress.Check, attempt progress.VerificationAttempt) error {
-		task, err := attempt.Task()
+	now := rc.nowUTC()
+	err := eachVerification(ctx, rc, sessionID, id, func(run invocation.VerificationRun) error {
+		task, err := run.Task()
 		if err != nil {
 			return err
 		}
-		out = append(out, recordrelations.TasksRow{
-			Id: attempt.VerificationID(), Kind: verificationTask,
+		started, settled, err := readTaskBounds(ctx, rc, run.VerificationID, activeEpoch, permScope, task.State)
+		if err != nil {
+			return err
+		}
+		row := recordrelations.TasksRow{
+			Id: run.VerificationID, Kind: progress.VerificationTask,
 			State: string(task.State), SubState: optString(task.SubState), Outcome: optString(string(task.Outcome)),
-		})
+			StartedSeq: started, SettledSeq: settled,
+		}
+		if task.State == questionledgers.TaskRunning {
+			row.RunningMs = new(max(int64(0), now.Sub(run.StartedAt).Milliseconds()))
+		}
+		out = append(out, row)
 		return nil
 	})
 	return out, err
 }
 
-// ReadVerificationDetails reads what each verification task observed and whether
-// that still describes the same content.
+// ReadVerificationDetails reads what each finished run of a check observed and
+// whether that still describes the same content.
 func ReadVerificationDetails(ctx context.Context, rc ReaderContext, req recordrelations.Request) ([]recordrelations.VerificationDetailsRow, error) {
 	if rc.Tx == nil {
 		return nil, errors.New("questionrelations: read transaction required")
@@ -40,22 +51,13 @@ func ReadVerificationDetails(ctx context.Context, rc ReaderContext, req recordre
 		return nil, nil
 	}
 	var out []recordrelations.VerificationDetailsRow
-	err := eachVerification(ctx, rc, sessionID, stringFilter(req, "id"), func(check progress.Check, attempt progress.VerificationAttempt) error {
-		same, err := attempt.SameContent(ctx, rc.Content)
+	err := eachVerification(ctx, rc, sessionID, stringFilter(req, "id"), func(run invocation.VerificationRun) error {
+		if run.EndedAt.IsZero() {
+			return nil
+		}
+		row, err := verificationDetails(ctx, rc, run)
 		if err != nil {
 			return err
-		}
-		observed := attempt.Observation
-		row := recordrelations.VerificationDetailsRow{
-			Id: attempt.VerificationID(), CheckId: int64(check.Record.CheckID), //nolint:gosec // G115 — the store counts in int64.
-			ReceiptId: observed.ReceiptID, Method: string(observed.Method), Executed: *optBool(&observed.Executed),
-			Observed: optString(observed.Observed), Decision: string(attempt.Decision.Status), Reason: optString(attempt.Decision.Reason),
-			RefusalCode: optString(observed.RefusalCode), Note: optString(observed.InspectionNote), SameContent: optBool(same),
-			RowUntrusted: true,
-		}
-		if observed.Count > 0 {
-			count := int64(observed.Count)
-			row.Count = &count
 		}
 		out = append(out, row)
 		return nil
@@ -63,19 +65,51 @@ func ReadVerificationDetails(ctx context.Context, rc ReaderContext, req recordre
 	return out, err
 }
 
-func eachVerification(ctx context.Context, rc ReaderContext, sessionID, id string, visit func(progress.Check, progress.VerificationAttempt) error) error {
-	checks, err := progress.ChecksTx(ctx, rc.Tx, sessionID)
+func verificationDetails(ctx context.Context, rc ReaderContext, run invocation.VerificationRun) (recordrelations.VerificationDetailsRow, error) {
+	row := recordrelations.VerificationDetailsRow{
+		Id: run.VerificationID, CheckId: int64(run.CheckID), RowUntrusted: true, //nolint:gosec // G115 — the store counts in int64.
+	}
+	if run.Start != nil {
+		row.ToolCallId, row.Disposition = optString(run.Start.ToolCallID), optString(string(run.Start.Disposition))
+	}
+	if end := run.End; end != nil {
+		row.RefusalCode = optString(end.RefusalCode)
+		if end.ExitCode != nil {
+			row.ExitStatus = new(int64(*end.ExitCode))
+		}
+		if end.ExecutionState != api.VerificationExecutionStateUnknown {
+			row.Executed = optBool(new(end.ExecutionState == api.VerificationExecutionStateExecuted))
+		}
+	}
+	if run.Attempt == nil {
+		return row, nil
+	}
+	same, err := run.Attempt.SameContent(ctx, rc.Content)
+	if err != nil {
+		return row, err
+	}
+	observed, decision := run.Attempt.Observation, run.Attempt.Decision
+	row.ReceiptId, row.Method, row.Executed = optString(observed.ReceiptID), optString(string(observed.Method)), optBool(&observed.Executed)
+	row.Observed, row.Note = optString(observed.Observed), optString(observed.InspectionNote)
+	row.RefusalCode = cmp.Or(row.RefusalCode, optString(observed.RefusalCode))
+	row.Decision, row.Reason, row.SameContent = optString(string(decision.Status)), optString(decision.Reason), optBool(same)
+	if observed.Count > 0 {
+		row.Count = new(int64(observed.Count))
+	}
+	return row, nil
+}
+
+func eachVerification(ctx context.Context, rc ReaderContext, sessionID, id string, visit func(invocation.VerificationRun) error) error {
+	runs, err := invocation.VerificationRuns(ctx, rc.Tx, sessionID)
 	if err != nil {
 		return err
 	}
-	for _, check := range checks {
-		for _, attempt := range check.Record.History {
-			if id != "" && id != attempt.VerificationID() {
-				continue
-			}
-			if err := visit(check, attempt); err != nil {
-				return err
-			}
+	for _, run := range runs {
+		if id != "" && id != run.VerificationID {
+			continue
+		}
+		if err := visit(run); err != nil {
+			return err
 		}
 	}
 	return nil

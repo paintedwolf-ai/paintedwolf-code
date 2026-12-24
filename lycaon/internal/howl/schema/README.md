@@ -660,7 +660,7 @@ CREATE TABLE scan_details(id TEXT NOT NULL PRIMARY KEY, categories TEXT, finding
 ## records.verification_details
 
 ```sql
-CREATE TABLE verification_details(id TEXT NOT NULL PRIMARY KEY, check_id INTEGER NOT NULL, receipt_id TEXT NOT NULL, method TEXT NOT NULL, executed INTEGER NOT NULL, observed TEXT, count INTEGER, decision TEXT NOT NULL, reason TEXT, refusal_code TEXT, note TEXT, same_content INTEGER);
+CREATE TABLE verification_details(id TEXT NOT NULL PRIMARY KEY, check_id INTEGER NOT NULL, tool_call_id TEXT, disposition TEXT, exit_status INTEGER, receipt_id TEXT, method TEXT, executed INTEGER, observed TEXT, count INTEGER, decision TEXT, reason TEXT, refusal_code TEXT, note TEXT, same_content INTEGER);
 ```
 
 ## records.decision_details

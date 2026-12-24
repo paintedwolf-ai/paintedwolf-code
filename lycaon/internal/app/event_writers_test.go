@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -209,12 +210,18 @@ func runEveryTransition(t *testing.T, store *db.Store) {
 	}}}}, progress.ApplyOptions{TurnID: "turn-1"})
 	testutil.FailErr(t, "declare a check", err)
 	check := declared.Snapshot.Rows[0].Verification
+	run := invocation.ProgramObjectiveBinding{
+		ProgramID: "program-1", SessionID: "coord-1", RootSessionID: "coord-1", ToolCallID: "call-1", ToolName: "command",
+		RunDisposition: api.VerificationRunDispositionExact, CheckID: check.CheckID, Objective: check.Objective, AdmittedAt: time.Now().UTC(),
+	}
+	testutil.FailErr(t, "start a run", invocation.NewSQLRecorder(store).VerificationBindings().RecordProgramObjective(ctx, run))
 	_, err = plans.Apply(ctx, "coord-1", progress.Mutation{}, progress.ApplyOptions{
 		CurrentArtifact: check.Objective.Artifact,
 		Observation: &progress.VerificationObservation{
 			CheckID: check.CheckID, ReceiptID: "receipt-1", Objective: check.Objective, Method: progress.VerificationMethodChildExit,
 			Selector: "unit", Observed: "0", Executed: true,
 		},
+		Run: &progress.RunEnd{Start: run.RunStart(), ExecutionState: api.VerificationExecutionStateExecuted, ExitCode: new(0)},
 	})
 	testutil.FailErr(t, "record a passed check", err)
 }

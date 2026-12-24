@@ -331,6 +331,13 @@ var eventCatalog = map[string]EventKindSpec{
 		HasReason:           true,
 		KeptWithSession:     true,
 	},
+	"verification_started": {
+		Kind:            "verification_started",
+		PermissionKind:  "session",
+		Audience:        AudienceOwnedSession,
+		HasTaskID:       true,
+		KeptWithSession: true,
+	},
 	"verification_recorded": {
 		Kind:            "verification_recorded",
 		PermissionKind:  "session",

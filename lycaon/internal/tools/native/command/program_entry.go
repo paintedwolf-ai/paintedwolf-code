@@ -672,7 +672,7 @@ func admitProgramCall(
 	ctx, args, tc, requestedWriteRoots, err := prepareProgramCallCapabilities(ctx, r.Executor, tool, args, tc)
 	if err != nil {
 		settler := objective.Settler{Recorder: r.Recorder, ProgressStore: r.ProgressStore}
-		return ctx, args, tc, nil, nil, nil, settler.RecordToolReject(ctx, pendingBinding, source, tc, err)
+		return ctx, args, tc, nil, nil, nil, settler.RecordToolReject(ctx, pendingBinding, tc, err)
 	}
 	progressUpdate, err := extractProgramProgressUpdate(tool, args)
 	if err != nil {

@@ -2,7 +2,6 @@ package verification
 
 import (
 	"context"
-	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -248,18 +247,14 @@ func (m *Service) verificationSummary(ctx context.Context, sess *api.Session, hi
 	var settlements []invocation.VerificationSettlement
 	var runningBindings []invocation.ProgramObjectiveBinding
 	if m.settlements != nil {
-		if reconciler, ok := m.settlements.(TerminalReconciler); ok {
-			if err := ReconcileTerminalObjectives(ctx, rootID, reconciler, m.progressStore); err != nil {
-				slog.WarnContext(ctx, "reconcile terminal verification objectives", "session_id", rootID, "error", err)
-			}
-		}
-		if loaded, err := m.settlements.ListVerificationSettlements(ctx, rootID); err == nil {
-			settlements = loaded
-		}
+		// A run that ends between the two reads is in both, never in neither.
 		if pendingReader, ok := m.settlements.(PendingBindingReader); ok {
 			if loaded, err := pendingReader.ListPendingProgramObjectives(ctx, rootID); err == nil {
 				runningBindings = loaded
 			}
+		}
+		if loaded, err := m.settlements.ListVerificationSettlements(ctx, rootID); err == nil {
+			settlements = loaded
 		}
 	}
 	var records []evidence.Record

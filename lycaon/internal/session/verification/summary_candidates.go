@@ -100,7 +100,7 @@ func relatedToReplacement(was api.VerificationRunDisposition) api.VerificationRu
 
 func (c *candidateCollector) addSettlements() {
 	for _, s := range c.in.Settlements {
-		key := "settlement:" + s.ProgramID + "|" + s.TerminalOccurrenceID
+		key := "settlement:" + s.ProgramID
 		if c.seenKeys[key] {
 			continue
 		}

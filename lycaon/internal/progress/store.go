@@ -27,10 +27,12 @@ type ApplyOptions struct {
 	TurnID          string
 	Observation     *VerificationObservation
 	CurrentArtifact VerificationArtifact
-	PrincipalID     string
-	RunID           string
-	Basis           PreparedProgressBasis
-	Reconciler      TxReconciler
+	// Run is the run that made the observation, or nil when no program did.
+	Run         *RunEnd
+	PrincipalID string
+	RunID       string
+	Basis       PreparedProgressBasis
+	Reconciler  TxReconciler
 }
 
 // Store persists root-session progress rows and workflow run bindings.

@@ -20,9 +20,6 @@ func SnapshotTx(ctx context.Context, q db.DBTX, sessionID string) (Snapshot, err
 	return querySnapshot(ctx, q, normalizeKey(sessionID))
 }
 
-// VerificationID is the attempt's task.
-func (a VerificationAttempt) VerificationID() string { return a.verificationID }
-
 // Task is the attempt as a finished task.
 func (a VerificationAttempt) Task() (questionledgers.TaskMapping, error) {
 	return questionledgers.MapVerification(a.Decision.Status, !a.Observation.Executed && a.Observation.RefusalCode != "")
