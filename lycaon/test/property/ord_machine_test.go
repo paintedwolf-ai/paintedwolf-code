@@ -107,8 +107,6 @@ func (m *ordMachine) Rewind(t *rapid.T) {
 		ID: op, SessionID: m.session, AnchorMessageID: anchor, InputDigest: "digest", ProjectDir: "/project",
 		CheckpointAnchorIDs: []string{anchor},
 	}))
-	failErr(t, "rewind applying", m.store.Rewind.SetRewindPhase(m.ctx, op, "applying", ""))
-	failErr(t, "rewind files applied", m.store.Rewind.SetRewindPhase(m.ctx, op, "files_applied", ""))
 	_, err := m.store.Rewind.CommitRewind(m.ctx, op, m.session, anchor, api.RewindSessionResponse{})
 	failErr(t, "commit rewind", err)
 	m.entries = m.entries[:i]

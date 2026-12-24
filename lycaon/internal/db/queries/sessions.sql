@@ -724,9 +724,9 @@ SELECT id, session_id, anchor_message_id, input_digest, project_dir,
        status, error, COALESCE(response_json, '') AS response_json, checkpoint_anchor_ids_json
 FROM rewind_operations WHERE id = ?;
 
--- name: SetRewindOperationPhase :execrows
+-- name: SettleRewindOperation :execrows
 UPDATE rewind_operations SET status = ?, error = ?, updated_at = ?
-WHERE id = ? AND status <> 'committed';
+WHERE id = ? AND status = 'prepared';
 
 -- name: GetRewindOperationStatus :one
 SELECT status FROM rewind_operations
@@ -752,9 +752,9 @@ LIMIT 1;
 
 -- name: CommitRewindOperation :execrows
 UPDATE rewind_operations SET status = 'committed', error = '', response_json = ?, updated_at = ?
-WHERE id = ? AND status = 'files_applied';
+WHERE id = ? AND status = 'prepared';
 
--- Committed rewinds are excluded: the sweep below cleans any journal a crash
+-- Finished rewinds are excluded: the sweep below removes any journal a crash
 -- left behind, so this listing stays proportional to in-flight rewinds.
 -- name: ListRewindOperationsForRecovery :many
 SELECT id, session_id, anchor_message_id, input_digest, project_dir, status, error,
@@ -762,7 +762,7 @@ SELECT id, session_id, anchor_message_id, input_digest, project_dir, status, err
 FROM rewind_operations
 WHERE status IN (
     -- codegen:RewindStatus.recoverable:start
-    'prepared', 'applying', 'files_applied'
+    'prepared'
     -- codegen:RewindStatus.recoverable:end
 )
 ORDER BY created_at, id;
@@ -773,22 +773,31 @@ SELECT id, session_id, anchor_message_id, input_digest, project_dir, status, err
 FROM rewind_operations
 WHERE status IN (
     -- codegen:RewindStatus.recoverable:start
-    'prepared', 'applying', 'files_applied'
+    'prepared'
     -- codegen:RewindStatus.recoverable:end
 ) AND session_id = ?
 ORDER BY created_at, id;
 
--- Bounded GC for committed rewinds: the sweep removes leftover journals and
--- checkpoint anchors, then deletes rows past retention.
--- name: ListCommittedRewindOperationsForSweep :many
-SELECT id, session_id, anchor_message_id, project_dir, checkpoint_anchor_ids_json, created_at
+-- Bounded GC for finished rewinds: the sweep removes leftover journals and
+-- checkpoint anchors, then deletes rows past retention. No other retention may
+-- delete these rows: they are the only record of files still to remove.
+-- name: ListSettledRewindOperationsForSweep :many
+SELECT id, session_id, anchor_message_id, project_dir, status, checkpoint_anchor_ids_json, created_at
 FROM rewind_operations
-WHERE status = 'committed'
+WHERE status IN (
+    -- codegen:RewindStatus.purgeable:start
+    'committed', 'rolled_back', 'diverged'
+    -- codegen:RewindStatus.purgeable:end
+)
 ORDER BY created_at, id
 LIMIT 256;
 
 -- name: DeleteRewindOperation :execrows
-DELETE FROM rewind_operations WHERE id = ? AND status = 'committed' AND created_at < ?;
+DELETE FROM rewind_operations WHERE id = ? AND created_at < ? AND status IN (
+    -- codegen:RewindStatus.purgeable:start
+    'committed', 'rolled_back', 'diverged'
+    -- codegen:RewindStatus.purgeable:end
+);
 
 -- Sweep support. The secret evidence base grows within a session, so rows
 -- screened at an earlier revision must be re-screened before they can be

@@ -2983,7 +2983,8 @@ CREATE TABLE IF NOT EXISTS chat_grants (
 
 CREATE INDEX IF NOT EXISTS idx_chat_grants_id ON chat_grants(id);
 
--- Database phase for a filesystem rewind journal.
+-- Whether a rewind is committed. While it is open, the journal beside the saved
+-- files alone says whether it goes forward or back.
 CREATE TABLE IF NOT EXISTS rewind_operations (
     id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -2993,7 +2994,7 @@ CREATE TABLE IF NOT EXISTS rewind_operations (
     status TEXT NOT NULL CHECK (
         status IN (
         -- codegen:RewindStatus:start
-        'prepared', 'applying', 'files_applied', 'committed', 'rolled_back', 'diverged'
+        'prepared', 'committed', 'rolled_back', 'diverged'
         -- codegen:RewindStatus:end
     )
     ),
@@ -5331,7 +5332,7 @@ CREATE VIEW IF NOT EXISTS history_busy_projects AS
  UNION SELECT s.project_id FROM pending_checkpoint_scopes p JOIN sessions s ON s.id = p.session_id
  UNION SELECT s.project_id FROM rewind_operations r JOIN sessions s ON s.id = r.session_id WHERE r.status IN (
      -- codegen:RewindStatus.holds_project:start
-     'prepared', 'applying', 'files_applied', 'diverged'
+     'prepared', 'diverged'
      -- codegen:RewindStatus.holds_project:end
  );
 CREATE INDEX IF NOT EXISTS idx_source_manifest_entries_sha ON source_manifest_entries(sha256) WHERE sha256 != '';

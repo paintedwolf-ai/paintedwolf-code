@@ -85,7 +85,7 @@ var silentMutators = []invariants.Exemption{
 	{Key: "internal/session/store/append.go:PatchLiveProjection", Reason: "patches the streaming draft behind stream.State.persistLiveProjection; the stream hub delivers the live projection"},
 	{Key: "internal/session/store/workspace_root_reassign.go:ReassignSessionsWorkspaceRoot", Reason: "repoints sessions at a new workspace root"},
 	{Key: "internal/session/store/rewind.go:PrepareRewind", Reason: "opens a rewind operation row"},
-	{Key: "internal/session/store/rewind.go:SetRewindPhase", Reason: "advances a rewind operation's phase"},
+	{Key: "internal/session/store/rewind.go:SettleRewind", Reason: "records how a rewind that did not commit ended"},
 	{Key: "internal/session/store/rewind.go:DeleteRewindOperation", Reason: "removes a committed rewind's internal recovery receipt after retention"},
 	// Pending compaction enrichments are private internal staging rows until
 	// PromotePendingCompactionEnrichment atomically publishes them and enqueues the transition.

@@ -8,7 +8,7 @@ CREATE VIEW IF NOT EXISTS history_busy_projects AS
  UNION SELECT project_id FROM worker_jobs WHERE status NOT IN ('complete', 'failed', 'canceled') OR merge_status IN ('pending', 'applying', 'rebasing')
  UNION SELECT project_id FROM workflow_runs WHERE status IN ('running', 'paused', 'paused_on_child')
  UNION SELECT s.project_id FROM pending_checkpoint_scopes p JOIN sessions s ON s.id = p.session_id
- UNION SELECT s.project_id FROM rewind_operations r JOIN sessions s ON s.id = r.session_id WHERE r.status IN ('prepared','applying','files_applied','diverged');
+ UNION SELECT s.project_id FROM rewind_operations r JOIN sessions s ON s.id = r.session_id WHERE r.status IN ('prepared','diverged');
 DROP TRIGGER IF EXISTS messages_fts_insert;
 CREATE TRIGGER IF NOT EXISTS messages_fts_insert AFTER INSERT ON messages BEGIN
     INSERT INTO messages_fts(rowid, content, kind)

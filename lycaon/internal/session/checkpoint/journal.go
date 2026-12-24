@@ -17,11 +17,16 @@ import (
 )
 
 const (
-	rewindJournalVersion = 2
+	rewindJournalVersion = 3
 	rewindDirName        = "rewinds"
 	rewindJournalName    = "journal.json"
+
+	// Version 2 repeated the phase of its source operation beside it.
+	rewindJournalVersionTwoPhases = 2
 )
 
+// Journal is the record of a rewind's file changes. The phase of its source operation alone says
+// whether an interrupted rewind goes forward or back.
 type Journal struct {
 	Version         int                     `json:"version"`
 	ID              string                  `json:"id"`
@@ -29,30 +34,34 @@ type Journal struct {
 	TranscriptID    string                  `json:"transcript_session_id"`
 	AnchorMessageID string                  `json:"anchor_message_id"`
 	ProjectDir      string                  `json:"project_dir"`
-	Phase           RewindStatus            `json:"phase"`
 	Source          *sourcerewind.Operation `json:"source"`
 	path            string
 	sourceApply     func() error
 	sourceRollback  func() error
 }
 
-func (s *Store) rewindsRoot() string { return filepath.Join(s.root, rewindDirName) }
-
 func LoadJournal(path string) (*Journal, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	var journal Journal
+	var stored struct {
+		Journal
+		RepeatedPhase *string `json:"phase"`
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&journal); err != nil {
+	if err := decoder.Decode(&stored); err != nil {
 		return nil, err
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return nil, fmt.Errorf("rewind journal has trailing data")
 	}
-	if journal.Version != rewindJournalVersion || strings.TrimSpace(journal.ID) == "" || journal.Source == nil {
+	journal := stored.Journal
+	if journal.Version == rewindJournalVersionTwoPhases && stored.RepeatedPhase != nil {
+		journal.Version, stored.RepeatedPhase = rewindJournalVersion, nil
+	}
+	if journal.Version != rewindJournalVersion || stored.RepeatedPhase != nil || strings.TrimSpace(journal.ID) == "" || journal.Source == nil {
 		return nil, fmt.Errorf("unsupported rewind journal")
 	}
 	journal.path = filepath.Clean(path)
@@ -89,30 +98,17 @@ func (j *Journal) Rollback() error {
 	}
 	return j.sourceRollback()
 }
-func (j *Journal) VerifyTargets() error {
-	if j.Source.Phase == sourcerewind.PhaseFilesApplied {
-		return nil
-	}
-	return j.Source.Verify()
-}
 
-func (j *Journal) Cleanup(checkpoint *Store) error {
-	if j == nil {
-		return nil
+// GoesForward reports that every file change is written, so only the commit is left.
+func (j *Journal) GoesForward() bool { return j.Source.Phase == sourcerewind.PhaseFilesApplied }
+
+// DropRewind removes the journal of one finished rewind. It does not need to read it.
+func (s *Store) DropRewind(operationID string) error {
+	rel, err := JournalRelPath(s.projectDir, operationID)
+	if err != nil {
+		return err
 	}
-	if checkpoint == nil {
-		return fmt.Errorf("rewind cleanup requires a checkpoint store")
-	}
-	id, ok := safeIDSegment(j.ID)
-	if !ok {
-		return fmt.Errorf("invalid rewind cleanup identity")
-	}
-	dir := filepath.Dir(filepath.Clean(j.path))
-	want := filepath.Join(checkpoint.rewindsRoot(), id)
-	if dir != want {
-		return fmt.Errorf("rewind cleanup path escaped operation directory")
-	}
-	return bloblifecycle.RemoveTree(checkpoint.stateRoot, dir)
+	return bloblifecycle.RemoveTree(s.stateRoot, filepath.Dir(filepath.Join(s.stateRoot, rel)))
 }
 
 func (j *Journal) Path() string { return j.path }
@@ -123,7 +119,7 @@ func NewJournal(cp *Store, man *Manifest, id, sessionID string, source *sourcere
 		return nil, err
 	}
 	j := &Journal{Version: rewindJournalVersion, ID: id, SessionID: man.SessionID, TranscriptID: sessionID,
-		AnchorMessageID: man.AnchorMessageID, ProjectDir: cp.projectDir, Phase: PhasePrepared, Source: source,
+		AnchorMessageID: man.AnchorMessageID, ProjectDir: cp.projectDir, Source: source,
 		path: filepath.Join(cp.stateRoot, rel)}
 	if err := os.MkdirAll(filepath.Dir(j.path), checkpointDirPerm); err != nil {
 		return nil, err
@@ -135,20 +131,7 @@ func (j *Journal) Bind(ctx context.Context, service *sourcerewind.Service, p *pr
 	if err := j.Source.ValidateWorkspace(p); err != nil {
 		return err
 	}
-	save := func() error {
-		switch j.Source.Phase {
-		case sourcerewind.PhaseFilesApplied:
-			j.Phase = PhaseFilesApplied
-		case sourcerewind.PhaseRolledBack:
-			j.Phase = PhaseRolledBack
-		case sourcerewind.PhasePrepared, sourcerewind.PhaseApplying, sourcerewind.PhaseRollingBack:
-			j.Phase = PhaseApplying
-		default:
-			return fmt.Errorf("unknown rewind phase %q", j.Source.Phase)
-		}
-		return j.Write()
-	}
-	j.sourceApply = func() error { return service.Apply(ctx, p, j.Source, save) }
-	j.sourceRollback = func() error { return service.RollbackProject(ctx, p, j.Source, save) }
+	j.sourceApply = func() error { return service.Apply(ctx, p, j.Source, j.Write) }
+	j.sourceRollback = func() error { return service.RollbackProject(ctx, p, j.Source, j.Write) }
 	return nil
 }

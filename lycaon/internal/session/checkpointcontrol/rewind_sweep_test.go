@@ -20,8 +20,8 @@ type agedStore struct{ Rewind }
 
 const rowAge = 365 * 24 * time.Hour
 
-func (s agedStore) CommittedRewindOperationsForSweep(ctx context.Context) ([]sessionstore.RewindOperationSweepItem, error) {
-	rows, err := s.Rewind.CommittedRewindOperationsForSweep(ctx)
+func (s agedStore) SettledRewindOperationsForSweep(ctx context.Context) ([]sessionstore.RewindOperationSweepItem, error) {
+	rows, err := s.Rewind.SettledRewindOperationsForSweep(ctx)
 	for i := range rows {
 		rows[i].CreatedAt = rows[i].CreatedAt.Add(-rowAge)
 	}
@@ -81,23 +81,23 @@ func TestSweepKeepsARewindUntilItsFilesAreGone(t *testing.T) {
 			var rewinds [2]committed
 			for i := range rewinds {
 				anchor := uuid.NewString()
-				testutil.FailErr(t, "append anchor", run.rewinds.transcriptStore.(sessionstore.TranscriptRepository).AppendMessages(run.ctx, run.sessionID, api.Message{
+				testutil.FailErr(t, "append anchor", run.rewinds.transcriptStore.(sessionstore.TranscriptRepository).AppendMessages(run.ctx, run.SessionID, api.Message{
 					ID: anchor, Role: api.MessageRoleUser, Content: "no file changes",
 					Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser, TrustTier: api.ContentTrustTierTrusted,
 				}))
-				testutil.FailErr(t, "save checkpoint", run.rewinds.captures.SealPromptCheckpoint(run.ctx, run.sessionID, anchor))
-				checkpoint, err := run.rewinds.captures.ForSession(run.ctx, run.sessionID)
+				testutil.FailErr(t, "save checkpoint", run.rewinds.captures.SealPromptCheckpoint(run.ctx, run.SessionID, anchor))
+				checkpoint, err := run.rewinds.captures.ForSession(run.ctx, run.SessionID)
 				testutil.FailErr(t, "checkpoint store", err)
 				operation := uuid.NewString()
 				rel, err := sessioncheckpoint.JournalRelPath(checkpoint.ProjectDir(), operation)
 				testutil.FailErr(t, "journal location", err)
 				journal := filepath.Join(run.rewinds.captures.dataDir, rel)
-				_, err = run.rewinds.executeRewind(run.ctx, checkpoint, run.sessionID, operation, rewindInputDigest(run.sessionID, anchor), run.sessionID, anchor, []string{anchor}, controlPreviewDigest(t, run.rewinds, run.ctx, run.sessionID, anchor), &RewindResult{})
+				_, err = run.rewinds.executeRewind(run.ctx, checkpoint, run.SessionID, operation, rewindInputDigest(run.SessionID, anchor), run.SessionID, anchor, []string{anchor}, controlPreviewDigest(t, run.rewinds, run.ctx, run.SessionID, anchor), &RewindResult{})
 				testutil.FailErr(t, "commit rewind", err)
 				// The engine stopped before any clean-up.
 				testutil.FailErr(t, "keep journal folder", os.MkdirAll(filepath.Dir(journal), 0o700))
 				testutil.FailErr(t, "keep journal", os.WriteFile(journal, []byte("{}"), 0o600))
-				saved := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(journal))), "anchors", run.sessionID, anchor)
+				saved := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(journal))), "anchors", run.SessionID, anchor)
 				rewinds[i] = committed{operation, anchor, journal, saved}
 				for _, path := range []string{journal, saved} {
 					_, err := os.Stat(path)

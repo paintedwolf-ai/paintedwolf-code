@@ -100,7 +100,7 @@ func (q *Queries) ClearProjectPinRanks(ctx context.Context, projectID string) er
 
 const commitRewindOperation = `-- name: CommitRewindOperation :execrows
 UPDATE rewind_operations SET status = 'committed', error = '', response_json = ?, updated_at = ?
-WHERE id = ? AND status = 'files_applied'
+WHERE id = ? AND status = 'prepared'
 `
 
 type CommitRewindOperationParams struct {
@@ -258,7 +258,11 @@ func (q *Queries) DeletePromptAttachmentBlob(ctx context.Context, arg DeleteProm
 }
 
 const deleteRewindOperation = `-- name: DeleteRewindOperation :execrows
-DELETE FROM rewind_operations WHERE id = ? AND status = 'committed' AND created_at < ?
+DELETE FROM rewind_operations WHERE id = ? AND created_at < ? AND status IN (
+    -- codegen:RewindStatus.purgeable:start
+    'committed', 'rolled_back', 'diverged'
+    -- codegen:RewindStatus.purgeable:end
+)
 `
 
 type DeleteRewindOperationParams struct {
@@ -1464,55 +1468,6 @@ func (q *Queries) ListBusySessionIDs(ctx context.Context, limit int64) ([]string
 	return items, nil
 }
 
-const listCommittedRewindOperationsForSweep = `-- name: ListCommittedRewindOperationsForSweep :many
-SELECT id, session_id, anchor_message_id, project_dir, checkpoint_anchor_ids_json, created_at
-FROM rewind_operations
-WHERE status = 'committed'
-ORDER BY created_at, id
-LIMIT 256
-`
-
-type ListCommittedRewindOperationsForSweepRow struct {
-	ID                      string `json:"id"`
-	SessionID               string `json:"session_id"`
-	AnchorMessageID         string `json:"anchor_message_id"`
-	ProjectDir              string `json:"project_dir"`
-	CheckpointAnchorIdsJson string `json:"checkpoint_anchor_ids_json"`
-	CreatedAt               string `json:"created_at"`
-}
-
-// Bounded GC for committed rewinds: the sweep removes leftover journals and
-// checkpoint anchors, then deletes rows past retention.
-func (q *Queries) ListCommittedRewindOperationsForSweep(ctx context.Context) ([]ListCommittedRewindOperationsForSweepRow, error) {
-	rows, err := q.db.QueryContext(ctx, listCommittedRewindOperationsForSweep)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListCommittedRewindOperationsForSweepRow
-	for rows.Next() {
-		var i ListCommittedRewindOperationsForSweepRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.SessionID,
-			&i.AnchorMessageID,
-			&i.ProjectDir,
-			&i.CheckpointAnchorIdsJson,
-			&i.CreatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listLatestFinishedTurns = `-- name: ListLatestFinishedTurns :many
 SELECT session_id, CAST(MAX(completed_at) AS TEXT) AS last_finished_at
 FROM turns
@@ -1930,7 +1885,7 @@ SELECT id, session_id, anchor_message_id, input_digest, project_dir, status, err
 FROM rewind_operations
 WHERE status IN (
     -- codegen:RewindStatus.recoverable:start
-    'prepared', 'applying', 'files_applied'
+    'prepared'
     -- codegen:RewindStatus.recoverable:end
 )
 ORDER BY created_at, id
@@ -1948,7 +1903,7 @@ type ListRewindOperationsForRecoveryRow struct {
 	CheckpointAnchorIdsJson string `json:"checkpoint_anchor_ids_json"`
 }
 
-// Committed rewinds are excluded: the sweep below cleans any journal a crash
+// Finished rewinds are excluded: the sweep below removes any journal a crash
 // left behind, so this listing stays proportional to in-flight rewinds.
 func (q *Queries) ListRewindOperationsForRecovery(ctx context.Context) ([]ListRewindOperationsForRecoveryRow, error) {
 	rows, err := q.db.QueryContext(ctx, listRewindOperationsForRecovery)
@@ -1989,7 +1944,7 @@ SELECT id, session_id, anchor_message_id, input_digest, project_dir, status, err
 FROM rewind_operations
 WHERE status IN (
     -- codegen:RewindStatus.recoverable:start
-    'prepared', 'applying', 'files_applied'
+    'prepared'
     -- codegen:RewindStatus.recoverable:end
 ) AND session_id = ?
 ORDER BY created_at, id
@@ -2817,6 +2772,62 @@ func (q *Queries) ListSessions(ctx context.Context) ([]ListSessionsRow, error) {
 			&i.RootSessionID,
 			&i.EffectiveMode,
 			&i.EffectiveStarted,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSettledRewindOperationsForSweep = `-- name: ListSettledRewindOperationsForSweep :many
+SELECT id, session_id, anchor_message_id, project_dir, status, checkpoint_anchor_ids_json, created_at
+FROM rewind_operations
+WHERE status IN (
+    -- codegen:RewindStatus.purgeable:start
+    'committed', 'rolled_back', 'diverged'
+    -- codegen:RewindStatus.purgeable:end
+)
+ORDER BY created_at, id
+LIMIT 256
+`
+
+type ListSettledRewindOperationsForSweepRow struct {
+	ID                      string `json:"id"`
+	SessionID               string `json:"session_id"`
+	AnchorMessageID         string `json:"anchor_message_id"`
+	ProjectDir              string `json:"project_dir"`
+	Status                  string `json:"status"`
+	CheckpointAnchorIdsJson string `json:"checkpoint_anchor_ids_json"`
+	CreatedAt               string `json:"created_at"`
+}
+
+// Bounded GC for finished rewinds: the sweep removes leftover journals and
+// checkpoint anchors, then deletes rows past retention. No other retention may
+// delete these rows: they are the only record of files still to remove.
+func (q *Queries) ListSettledRewindOperationsForSweep(ctx context.Context) ([]ListSettledRewindOperationsForSweepRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSettledRewindOperationsForSweep)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSettledRewindOperationsForSweepRow
+	for rows.Next() {
+		var i ListSettledRewindOperationsForSweepRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.AnchorMessageID,
+			&i.ProjectDir,
+			&i.Status,
+			&i.CheckpointAnchorIdsJson,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -3696,31 +3707,6 @@ func (q *Queries) SetMessageSeq(ctx context.Context, arg SetMessageSeqParams) er
 	return err
 }
 
-const setRewindOperationPhase = `-- name: SetRewindOperationPhase :execrows
-UPDATE rewind_operations SET status = ?, error = ?, updated_at = ?
-WHERE id = ? AND status <> 'committed'
-`
-
-type SetRewindOperationPhaseParams struct {
-	Status    string `json:"status"`
-	Error     string `json:"error"`
-	UpdatedAt string `json:"updated_at"`
-	ID        string `json:"id"`
-}
-
-func (q *Queries) SetRewindOperationPhase(ctx context.Context, arg SetRewindOperationPhaseParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, setRewindOperationPhase,
-		arg.Status,
-		arg.Error,
-		arg.UpdatedAt,
-		arg.ID,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const setRootSessionMode = `-- name: SetRootSessionMode :exec
 UPDATE sessions
 SET mode = ?1, started = ?2,
@@ -3795,6 +3781,31 @@ type SetSessionSourceTurnBriefParams struct {
 // A turn's source-change brief is written once, when the turn opens.
 func (q *Queries) SetSessionSourceTurnBrief(ctx context.Context, arg SetSessionSourceTurnBriefParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setSessionSourceTurnBrief, arg.SourceChangeBrief, arg.SessionID, arg.OpeningMessageID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const settleRewindOperation = `-- name: SettleRewindOperation :execrows
+UPDATE rewind_operations SET status = ?, error = ?, updated_at = ?
+WHERE id = ? AND status = 'prepared'
+`
+
+type SettleRewindOperationParams struct {
+	Status    string `json:"status"`
+	Error     string `json:"error"`
+	UpdatedAt string `json:"updated_at"`
+	ID        string `json:"id"`
+}
+
+func (q *Queries) SettleRewindOperation(ctx context.Context, arg SettleRewindOperationParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, settleRewindOperation,
+		arg.Status,
+		arg.Error,
+		arg.UpdatedAt,
+		arg.ID,
+	)
 	if err != nil {
 		return 0, err
 	}

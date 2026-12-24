@@ -12,18 +12,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// RewindStatus is the journal state of one session rewind operation.
-type RewindStatus string
-
-const (
-	RewindPrepared     RewindStatus = "prepared"
-	RewindApplying     RewindStatus = "applying"
-	RewindFilesApplied RewindStatus = "files_applied"
-	RewindRolledBack   RewindStatus = "rolled_back"
-	RewindDiverged     RewindStatus = "diverged"
-	RewindCommitted    RewindStatus = "committed"
-)
-
 type RewindOperation struct {
 	ID              string
 	SessionID       string
@@ -38,12 +26,13 @@ type RewindOperation struct {
 	CheckpointAnchorIDs []string
 }
 
-// RewindOperationSweepItem identifies committed journal and anchor cleanup.
+// RewindOperationSweepItem is a finished rewind whose files may still be there.
 type RewindOperationSweepItem struct {
 	ID              string
 	SessionID       string
 	AnchorMessageID string
 	ProjectDir      string
+	Status          RewindStatus
 
 	CheckpointAnchorIDs []string
 	CreatedAt           time.Time
@@ -123,16 +112,17 @@ func (r *sqlRewind) GetRewindOperation(ctx context.Context, id string) (*RewindO
 	}, nil
 }
 
-func (r *sqlRewind) SetRewindPhase(ctx context.Context, id string, status RewindStatus, detail string) error {
+// SettleRewind records how a rewind that did not commit ended.
+func (r *sqlRewind) SettleRewind(ctx context.Context, id string, status RewindStatus, detail string) error {
 	if r == nil || r.core == nil || r.core.db == nil {
 		return fmt.Errorf("rewind store not configured")
 	}
 	switch status {
-	case RewindApplying, RewindFilesApplied, RewindRolledBack, RewindDiverged:
+	case RewindRolledBack, RewindDiverged:
 	default:
-		return fmt.Errorf("invalid rewind phase %q", status)
+		return fmt.Errorf("a rewind cannot settle as %q", status)
 	}
-	rows, err := r.core.queries.SetRewindOperationPhase(ctx, db.SetRewindOperationPhaseParams{
+	rows, err := r.core.queries.SettleRewindOperation(ctx, db.SettleRewindOperationParams{
 		Status: string(status), Error: strings.TrimSpace(detail),
 		UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano), ID: id,
 	})
@@ -140,7 +130,7 @@ func (r *sqlRewind) SetRewindPhase(ctx context.Context, id string, status Rewind
 		return err
 	}
 	if rows != 1 {
-		return fmt.Errorf("rewind operation %s not mutable", id)
+		return fmt.Errorf("rewind operation %s is not open", id)
 	}
 	return nil
 }
@@ -173,7 +163,7 @@ func commitRewindSQL(ctx context.Context, s *sqlCore, id, sessionID, anchorMessa
 	if RewindStatus(status) == RewindCommitted {
 		return 0, nil
 	}
-	if RewindStatus(status) != RewindFilesApplied {
+	if RewindStatus(status) != RewindPrepared {
 		return 0, fmt.Errorf("rewind operation %s is %s", id, status)
 	}
 	removed, sess, spillRefs, err := truncateMessagesTx(ctx, s, tx, sessionID, anchorMessageID)
@@ -269,10 +259,9 @@ func (r *sqlRewind) RewindOperationsForRecoverySession(ctx context.Context, sess
 	return out, nil
 }
 
-// CommittedRewindOperationsForSweep lists committed rewinds awaiting the
-// boot-only disk GC pass (see Manager.sweepCommittedRewinds).
-func (r *sqlRewind) CommittedRewindOperationsForSweep(ctx context.Context) ([]RewindOperationSweepItem, error) {
-	rows, err := r.core.queries.ListCommittedRewindOperationsForSweep(ctx)
+// SettledRewindOperationsForSweep lists finished rewinds for the clean-up at start.
+func (r *sqlRewind) SettledRewindOperationsForSweep(ctx context.Context) ([]RewindOperationSweepItem, error) {
+	rows, err := r.core.queries.ListSettledRewindOperationsForSweep(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -288,16 +277,15 @@ func (r *sqlRewind) CommittedRewindOperationsForSweep(ctx context.Context) ([]Re
 		}
 		out = append(out, RewindOperationSweepItem{
 			ID: row.ID, SessionID: row.SessionID, AnchorMessageID: row.AnchorMessageID,
-			ProjectDir:          row.ProjectDir,
+			ProjectDir: row.ProjectDir, Status: RewindStatus(row.Status),
 			CheckpointAnchorIDs: anchorIDs, CreatedAt: createdAt,
 		})
 	}
 	return out, nil
 }
 
-// DeleteRewindOperation removes one committed rewind row once its retention
-// window (olderThan) has passed. A no-op (not an error) if the row already
-// moved past 'committed', or hasn't aged out yet.
+// DeleteRewindOperation removes one finished rewind row created before olderThan.
+// An open or younger row stays, without an error.
 func (r *sqlRewind) DeleteRewindOperation(ctx context.Context, id string, olderThan time.Time) error {
 	if r == nil || r.core == nil || r.core.db == nil {
 		return fmt.Errorf("rewind store not configured")

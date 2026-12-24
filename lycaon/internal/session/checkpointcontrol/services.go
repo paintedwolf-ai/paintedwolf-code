@@ -26,13 +26,13 @@ type Transcript interface {
 
 type Rewind interface {
 	CommitRewind(ctx context.Context, id, sessionID, anchorMessageID string, response api.RewindSessionResponse) (int, error)
-	CommittedRewindOperationsForSweep(ctx context.Context) ([]store.RewindOperationSweepItem, error)
+	SettledRewindOperationsForSweep(ctx context.Context) ([]store.RewindOperationSweepItem, error)
 	DeleteRewindOperation(ctx context.Context, id string, olderThan time.Time) error
 	GetRewindOperation(ctx context.Context, id string) (*store.RewindOperation, error)
 	PrepareRewind(ctx context.Context, op store.RewindOperation) error
 	RewindOperationsForRecovery(ctx context.Context) ([]store.RewindOperation, error)
 	RewindOperationsForRecoverySession(ctx context.Context, sessionID string) ([]store.RewindOperation, error)
-	SetRewindPhase(ctx context.Context, id string, status store.RewindStatus, detail string) error
+	SettleRewind(ctx context.Context, id string, status store.RewindStatus, detail string) error
 }
 
 // Capture binds anchor intervals to each session's active workspace.

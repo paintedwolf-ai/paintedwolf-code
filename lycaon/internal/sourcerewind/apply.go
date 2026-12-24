@@ -21,6 +21,9 @@ func (s *Service) Apply(ctx context.Context, p *project.Project, o *Operation, s
 	if err := o.ValidateWorkspace(p); err != nil {
 		return err
 	}
+	if o.Phase == PhaseRollingBack || o.Phase == PhaseRolledBack {
+		return fmt.Errorf("source rewind is %s and cannot be applied", o.Phase)
+	}
 	fresh := o.Phase == PhasePrepared
 	run := func() (err error) {
 		defer func() {
@@ -42,7 +45,9 @@ func (s *Service) Apply(ctx context.Context, p *project.Project, o *Operation, s
 	return run()
 }
 
+// RollbackProject finishes for a caller that is gone: its files are half way.
 func (s *Service) RollbackProject(ctx context.Context, p *project.Project, o *Operation, save func() error) error {
+	ctx = context.WithoutCancel(ctx)
 	if o.Phase == PhasePrepared && o.Applied == 0 && !o.Pending {
 		return s.Rollback(ctx, o, save)
 	}
@@ -185,22 +190,4 @@ func (s *Service) applyFile(ctx context.Context, o *Operation, index int, revers
 	}
 	applyErr := transition(f, before, after)
 	return errors.Join(applyErr, pending.Finish(ctx, applyErr))
-}
-
-func (o *Operation) Verify() error {
-	for _, f := range o.Files {
-		if err := matchState(f.RootPath, f.Target); err != nil {
-			return err
-		}
-		if f.Expected.Path != f.Target.Path {
-			absent := f.Expected
-			absent.State = api.SourceVersionStateAbsent
-			absent.Content = nil
-			absent.SHA256 = ""
-			if err := matchState(f.RootPath, absent); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }

@@ -8,27 +8,25 @@ import (
 
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourcerewind"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestRelocatedRewindRecoveryLeavesOriginalInstallationUntouched(t *testing.T) {
-	for _, phase := range []sessionstore.RewindStatus{sessionstore.RewindPrepared, sessionstore.RewindApplying, sessionstore.RewindFilesApplied} {
+	for _, phase := range []sourcerewind.Phase{sourcerewind.PhasePrepared, sourcerewind.PhaseApplying, sourcerewind.PhaseFilesApplied} {
 		for _, originalPresent := range []bool{false, true} {
 			t.Run(string(phase)+map[bool]string{false: "/original absent", true: "/original present"}[originalPresent], func(t *testing.T) {
 				mgr, journal, path := prepareJournalFixture(t)
-				if phase == sessionstore.RewindFilesApplied {
+				if phase == sourcerewind.PhaseFilesApplied {
 					_, err := journal.Apply()
 					testutil.FailErr(t, "apply before interruption", err)
 				}
-				if phase == sessionstore.RewindApplying {
-					journal.Phase = sessioncheckpoint.PhaseApplying
+				if phase == sourcerewind.PhaseApplying {
+					journal.Source.Phase = phase
 					testutil.FailErr(t, "record applying phase", journal.Write())
 				}
 				op := sessionstore.RewindOperation{ID: journal.ID, SessionID: journal.TranscriptID, AnchorMessageID: journal.AnchorMessageID, ProjectDir: journal.ProjectDir, InputDigest: rewindInputDigest(journal.TranscriptID, journal.AnchorMessageID)}
 				testutil.FailErr(t, "prepare receipt", mgr.rewindStore.PrepareRewind(t.Context(), op))
-				if phase != sessionstore.RewindPrepared {
-					testutil.FailErr(t, "record phase", mgr.rewindStore.SetRewindPhase(t.Context(), op.ID, phase, ""))
-				}
 				before, err := os.ReadFile(journal.Path())
 				testutil.FailErr(t, "read original", err)
 				destination := t.TempDir()
@@ -47,7 +45,7 @@ func TestRelocatedRewindRecoveryLeavesOriginalInstallationUntouched(t *testing.T
 				row, err := mgr.rewindStore.GetRewindOperation(t.Context(), op.ID)
 				testutil.FailErr(t, "read receipt", err)
 				wantStatus, wantBytes := sessionstore.RewindRolledBack, "after"
-				if phase == sessionstore.RewindFilesApplied {
+				if phase == sourcerewind.PhaseFilesApplied {
 					wantStatus, wantBytes = sessionstore.RewindCommitted, "before"
 				}
 				current, err := os.ReadFile(path)

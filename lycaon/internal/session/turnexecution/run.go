@@ -34,6 +34,9 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	}
 	ctx = m.Execution.Attach(ctx, id)
 	defer m.Execution.Cancel(id)
+	if err := m.Rewinds.SettleOpenRewinds(ctx, id); err != nil {
+		return nil, err
+	}
 	sess, err := m.sessionStore.Get(ctx, id)
 	if err != nil {
 		return nil, err
