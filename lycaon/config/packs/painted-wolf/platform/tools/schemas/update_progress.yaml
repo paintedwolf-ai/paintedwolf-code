@@ -22,8 +22,8 @@ schema:
               type: string
               enum: [file, source_tree, deployment]  # codegen:VerificationArtifactKind
               description: Artifact kind.
-            identity: {type: string, minLength: 1, description: Stable artifact ID.}
-            version: {type: string, minLength: 1, description: Exact artifact version.}
+            identity: {type: string, minLength: 1, maxLength: 512, description: Stable artifact ID.}
+            version: {type: string, minLength: 1, maxLength: 128, description: Exact artifact version.}
         predicate:
           description: Passing condition.
           type: object
@@ -34,10 +34,10 @@ schema:
               type: string
               enum: [page_count, transition, suite, exit_status]  # codegen:VerificationPredicateKind
               description: Check kind.
-            checker: {type: string, description: Predeclared command.}
-            action_selector: {type: string, description: Browser action.}
-            selector: {type: string, description: Exact result selector.}
-            expected: {type: string, description: Expected result.}
+            checker: {type: string, maxLength: 512, description: Predeclared command.}
+            action_selector: {type: string, maxLength: 512, description: Browser action.}
+            selector: {type: string, maxLength: 512, description: Exact result selector.}
+            expected: {type: string, maxLength: 512, description: Expected result.}
             minimum: {type: integer, minimum: 1, description: Minimum accepted pages.}
             maximum: {type: integer, minimum: 1, description: Maximum accepted pages.}
     replace:

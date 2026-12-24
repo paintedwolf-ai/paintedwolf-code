@@ -238,23 +238,19 @@ type VerificationAttempt struct {
 	verificationID string
 }
 
-// Limits of a declared check's texts, in characters.
-const (
-	maxCheckTextRunes    = 512
-	maxCheckVersionRunes = 128
-)
-
+// checkLengths holds a check's texts to the limits that the update_progress schema
+// states, in characters.
 func (s ObjectiveSpec) checkLengths() error {
 	for _, text := range []struct {
 		name, value string
 		limit       int
 	}{
-		{"artifact identity", s.Artifact.Identity, maxCheckTextRunes},
-		{"artifact version", s.Artifact.Version, maxCheckVersionRunes},
-		{"checker", s.Predicate.Checker, maxCheckTextRunes},
-		{"action_selector", s.Predicate.ActionSelector, maxCheckTextRunes},
-		{"selector", s.Predicate.Selector, maxCheckTextRunes},
-		{"expected", s.Predicate.Expected, maxCheckTextRunes},
+		{"artifact identity", s.Artifact.Identity, maxCheckArtifactIdentity},
+		{"artifact version", s.Artifact.Version, maxCheckArtifactVersion},
+		{"checker", s.Predicate.Checker, maxCheckPredicateChecker},
+		{"action_selector", s.Predicate.ActionSelector, maxCheckPredicateActionSelector},
+		{"selector", s.Predicate.Selector, maxCheckPredicateSelector},
+		{"expected", s.Predicate.Expected, maxCheckPredicateExpected},
 	} {
 		if utf8.RuneCountInString(text.value) > text.limit {
 			return fmt.Errorf("objective: %s exceeds %d characters", text.name, text.limit)
