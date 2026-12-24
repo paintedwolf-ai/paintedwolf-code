@@ -277,17 +277,17 @@ func (p *parkedProgram) finish(event parkedEvent) bool {
 	if event.interrupt {
 		ending.status = "interrupted"
 	}
-	ending.settled = func(ctx context.Context, lease awaitstore.Lease, won bool) {
+	ending.settled = func(ctx context.Context, answer waitAnswer) {
 		p.loop.parkedPrograms.CompareAndDelete(p.sessionID, p)
-		if won && ending.status == "resolved" {
-			p.loop.resumeResolvedLease(ctx, lease, ending.winner)
+		if answer.won && ending.status == "resolved" {
+			p.loop.resumeResolvedLease(ctx, answer.lease, ending.winner)
 		}
 	}
-	over := p.loop.end(context.WithoutCancel(event.ctx), ending)
+	answer, held := p.loop.end(context.WithoutCancel(event.ctx), ending)
 	if event.interrupt && event.deliver {
 		p.loop.Deliveries.rememberEndedWait(p.sessionID, EndedWait{MessageID: lease.ID, Condition: ending.winner})
 	}
-	return over
+	return answer.won || held
 }
 
 func (p *parkedProgram) lease() awaitstore.Lease {
@@ -451,9 +451,9 @@ func (l *WaitSubscriptions) recoverParkedProgram(ctx context.Context, lease awai
 		lease: lease, status: "resolved", recovered: true,
 		winner: programWinner(programID, awaitstore.OutcomeInterrupted, report),
 	}
-	ending.settled = func(ctx context.Context, lease awaitstore.Lease, won bool) {
-		if won && ending.status == "resolved" {
-			l.resumeResolvedLease(ctx, lease, ending.winner)
+	ending.settled = func(ctx context.Context, answer waitAnswer) {
+		if answer.won && ending.status == "resolved" {
+			l.resumeResolvedLease(ctx, answer.lease, ending.winner)
 		}
 	}
 	l.end(ctx, ending)

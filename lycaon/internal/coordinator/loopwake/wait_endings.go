@@ -2,6 +2,7 @@ package loopwake
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -19,13 +20,27 @@ type waitEnding struct {
 	lease  awaitstore.Lease
 	status string
 	winner awaitstore.Condition
+	// guard refuses the ending once the session's workers have moved on from
+	// the state it was read from.
+	guard *awaitstore.ParentGenerationGuard
 	// retired is why every open wait of the session is over; no winner ends it.
 	retired string
 	// recovered marks a wait found armed after a restart. If its chat already
 	// has the result, only the record was missing.
 	recovered bool
 	// settled follows the store's answer.
-	settled func(ctx context.Context, lease awaitstore.Lease, won bool)
+	settled func(ctx context.Context, answer waitAnswer)
+}
+
+// waitAnswer is what the store said to an ending.
+type waitAnswer struct {
+	lease awaitstore.Lease
+	// won holds if this ending is how the wait ends.
+	won bool
+	// stale holds if the guard refused it, so the wait is still open.
+	stale bool
+	// late holds if the answer came in a later pass than the event.
+	late bool
 }
 
 // waitEndings holds the endings the store has not answered yet, oldest first.
@@ -68,17 +83,30 @@ func (e *waitEndings) takeOver(leaseID string) (awaitstore.Condition, bool) {
 	return awaitstore.Condition{}, false
 }
 
+// overtaken reports whether a turn has gone on without this wait, which the
+// store has not taken yet. The wait then no longer holds the session.
+func (e *waitEndings) overtaken(lease awaitstore.Lease) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.ContainsFunc(e.held, func(ending *waitEnding) bool {
+		return ending.lease.SessionID == lease.SessionID && (ending.lease.ID == lease.ID || ending.lease.ID == "") &&
+			(ending.status == "interrupted" || ending.status == "canceled")
+	})
+}
+
 // answeredEnding is an ending the store has answered.
 type answeredEnding struct {
 	*waitEnding
-	lease awaitstore.Lease
-	won   bool
+	answer waitAnswer
 }
 
-func settleAnswered(ctx context.Context, answered []answeredEnding) {
+// settleAnswered lets each answered ending go on. All but the one that was
+// just raised were held since an earlier pass.
+func settleAnswered(ctx context.Context, answered []answeredEnding, raised *waitEnding) {
 	for _, a := range answered {
 		if a.settled != nil {
-			a.settled(ctx, a.lease, a.won)
+			a.answer.late = a.waitEnding != raised
+			a.settled(ctx, a.answer)
 		}
 	}
 }
@@ -91,12 +119,12 @@ func (l *WaitSubscriptions) RecordEndings(ctx context.Context) {
 	}
 	answered := l.recordHeldLocked(ctx)
 	l.endings.mu.Unlock()
-	settleAnswered(ctx, answered)
+	settleAnswered(ctx, answered, nil)
 }
 
-// end holds an ending and asks the store to take it. It reports whether this
-// ending is how the wait ends, recorded or still held.
-func (l *WaitSubscriptions) end(ctx context.Context, ending *waitEnding) bool {
+// end holds an ending and asks the store to take it. It returns the store's
+// answer, or held while there is none.
+func (l *WaitSubscriptions) end(ctx context.Context, ending *waitEnding) (answer waitAnswer, held bool) {
 	l.endings.mu.Lock()
 	if ending.retired != "" {
 		l.endings.dropUnnamedLocked(ending.lease.SessionID)
@@ -104,13 +132,13 @@ func (l *WaitSubscriptions) end(ctx context.Context, ending *waitEnding) bool {
 	l.endings.held = append(l.endings.held, ending)
 	answered := l.recordHeldLocked(ctx)
 	l.endings.mu.Unlock()
-	settleAnswered(ctx, answered)
+	settleAnswered(ctx, answered, ending)
 	for _, a := range answered {
 		if a.waitEnding == ending {
-			return a.won
+			return a.answer, false
 		}
 	}
-	return true
+	return waitAnswer{lease: ending.lease}, true
 }
 
 // recordHeldLocked asks the store for every held ending and keeps those it
@@ -125,7 +153,7 @@ func (l *WaitSubscriptions) recordHeldLocked(ctx context.Context) []answeredEndi
 			kept = append(kept, ending)
 			continue
 		}
-		lease, won, err := l.recordEnding(ctx, ending)
+		answer, err := l.recordEnding(ctx, ending)
 		if err != nil {
 			slog.WarnContext(ctx, "a wait's end is not recorded yet", "component", loopLogComponent,
 				"session_id", sessionID, "lease_id", ending.lease.ID, "error", err)
@@ -133,38 +161,47 @@ func (l *WaitSubscriptions) recordHeldLocked(ctx context.Context) []answeredEndi
 			kept = append(kept, ending)
 			continue
 		}
-		answered = append(answered, answeredEnding{waitEnding: ending, lease: lease, won: won})
+		answered = append(answered, answeredEnding{waitEnding: ending, answer: answer})
 	}
 	l.endings.held = kept
 	return answered
 }
 
-func (l *WaitSubscriptions) recordEnding(ctx context.Context, ending *waitEnding) (awaitstore.Lease, bool, error) {
+func (l *WaitSubscriptions) recordEnding(ctx context.Context, ending *waitEnding) (waitAnswer, error) {
 	store, lease := l.durableWaitStore(), ending.lease
 	if store == nil {
-		return lease, false, nil
+		return waitAnswer{lease: lease}, nil
 	}
 	if ending.retired != "" {
-		return lease, false, store.RetireSession(ctx, lease.SessionID, ending.status, ending.retired)
+		return waitAnswer{lease: lease}, store.RetireSession(ctx, lease.SessionID, ending.status, ending.retired)
 	}
 	if lease.ID == "" {
 		active, armed, err := store.ForSession(ctx, lease.SessionID)
 		if err != nil || !armed {
-			return lease, false, err
+			return waitAnswer{lease: lease}, err
 		}
 		lease = active
 	}
 	if ending.recovered {
 		delivered, err := l.chatHasWait(ctx, lease)
 		if err != nil {
-			return lease, false, err
+			return waitAnswer{lease: lease}, err
 		}
 		if delivered {
 			ending.status = "interrupted"
 		}
 	}
-	won, err := store.SettleLease(ctx, lease.ID, ending.status, ending.winner)
-	return lease, won, err
+	var won bool
+	var err error
+	if ending.guard != nil {
+		won, err = store.SettleLeaseIfGeneration(ctx, lease.ID, ending.status, ending.winner, *ending.guard)
+		if errors.Is(err, awaitstore.ErrGenerationMismatch) {
+			return waitAnswer{lease: lease, stale: true}, nil
+		}
+	} else {
+		won, err = store.SettleLease(ctx, lease.ID, ending.status, ending.winner)
+	}
+	return waitAnswer{lease: lease, won: won}, err
 }
 
 // chatHasWait reports whether a chat already holds the message that delivers a

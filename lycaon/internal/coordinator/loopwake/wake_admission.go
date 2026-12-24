@@ -62,10 +62,7 @@ func (p pendingLoopWake) recordPolicySkip(reason api.WakeReason) {
 	p.ticket.Record(state, reason, "", "")
 }
 
-func (p pendingLoopWake) recordLeaseRefusal(err error) {
-	reason := api.WakeReasonTurnSettled
-	if err != nil {
-		reason = api.WakeReasonLookupFailed
-	}
-	p.ticket.Record(api.WakeStateDropped, reason, "", "")
+// recordLeaseRefusal notes a wake whose wait had already ended.
+func (p pendingLoopWake) recordLeaseRefusal() {
+	p.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
 }

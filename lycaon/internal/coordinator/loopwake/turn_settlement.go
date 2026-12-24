@@ -169,29 +169,24 @@ func (l *Waits) activeGenuineHoldKind(ctx context.Context, sessionID string) Sle
 // isStaleIdleAfterHostSleep reports whether the session's currently armed sleep
 // is an idle-after-host user sleep with no active durable wait lease and no
 // genuine ask, approval, or host obligation hold.
-func (l *Waits) isStaleIdleAfterHostSleep(ctx context.Context, sessionID string) bool {
+func (l *Waits) isStaleIdleAfterHostSleep(ctx context.Context, sessionID string) (bool, error) {
 	if l == nil || strings.TrimSpace(sessionID) == "" {
-		return false
+		return false, nil
 	}
 	if l.hasActiveGenuineHold(ctx, sessionID) {
-		return false
+		return false, nil
 	}
-	if store := l.Subscriptions.durableWaitStore(); store != nil {
-		if lease, active, err := store.ForSession(ctx, sessionID); err != nil || (active && strings.TrimSpace(lease.WorkerJobID) == "") {
-			return false
-		}
+	if active, err := l.hasActiveCoordinatorLease(ctx, sessionID); err != nil || active {
+		return false, err
 	}
 	value, ok := l.sleep.Load(sessionID)
 	if !ok {
-		return false
+		return false, nil
 	}
 	st := value.(*sessionSleep)
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if !sleepArmedLocked(st, l.nowUTC()) {
-		return false
-	}
-	return st.holdKind == SleepHoldIdleAfterHost
+	return sleepArmedLocked(st, l.nowUTC()) && st.holdKind == SleepHoldIdleAfterHost, nil
 }
 
 // clearStaleGenuineHoldSleep breaks an armed genuine-hold sleep when its
@@ -325,7 +320,7 @@ func (l *Waits) hasActiveCoordinatorLease(ctx context.Context, sessionID string)
 	if err != nil {
 		return false, err
 	}
-	return found && strings.TrimSpace(lease.WorkerJobID) == "", nil
+	return found && strings.TrimSpace(lease.WorkerJobID) == "" && !l.Subscriptions.endings.overtaken(lease), nil
 }
 
 // OnTurnComplete decides whether the completed turn settles or continues based
@@ -365,7 +360,7 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, facts Turn
 			turnID:  facts.TurnID,
 			reason:  "durable wait lease unreadable",
 		})
-		return UserTurnContinues
+		return l.retrySettlement(ctx, sessionID, facts, leaseErr)
 	} else if activeLease {
 		loopLogSleepDecision(sessionID, "turn_complete_preserve_lease", sleepLogFields{
 			origin:  facts.Origin,
@@ -606,6 +601,10 @@ func (l *Waits) retryIdleSettlementRead(ctx context.Context, sessionID string, f
 		turnID:  facts.TurnID,
 		reason:  "idle settlement state unreadable",
 	})
+	return l.retrySettlement(ctx, sessionID, facts, cause)
+}
+
+func (l *Waits) retrySettlement(ctx context.Context, sessionID string, facts TurnSettlementFacts, cause error) UserTurnContinuation {
 	if l.Nudges == nil || (l.Nudges.Turns.loopDeps().RunPrompt == nil && l.Nudges.loopDeps().OnReadRecoveryExhausted == nil) {
 		return UserTurnContinues
 	}

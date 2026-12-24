@@ -44,6 +44,7 @@ type pendingLoopWake struct {
 	postTurnDrain          bool
 	settlementContinuation bool
 	recoverOwedOnRetry     bool
+	endsWaitOnly           bool // a delivered worker outcome that may end a wait but raises no turn
 	retryEpisode           uint64
 	dedupKey               wakeDedupKey
 }

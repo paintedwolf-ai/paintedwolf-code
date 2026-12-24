@@ -119,10 +119,10 @@ func (l *Waits) armSleepTimerLocked(st *sessionSleep, wakeCtx context.Context, s
 		winner := awaitstore.Condition{Kind: string(WaitTriggerTimer), Outcome: awaitstore.OutcomeTimedOut}
 		l.Subscriptions.end(wakeCtx, &waitEnding{
 			lease: awaitstore.Lease{SessionID: sessionID}, status: "timed_out", winner: winner,
-			settled: func(ctx context.Context, lease awaitstore.Lease, won bool) {
-				if won {
-					l.Subscriptions.settleRefreshLease(lease)
-					l.Deliveries.rememberWaitWinner(ctx, sessionID, lease.ProjectID, lease.ID, winner)
+			settled: func(ctx context.Context, answer waitAnswer) {
+				if answer.won {
+					l.Subscriptions.settleRefreshLease(answer.lease)
+					l.Deliveries.rememberWaitWinner(ctx, sessionID, answer.lease.ProjectID, answer.lease.ID, winner)
 				}
 				if ctx.Err() != nil {
 					return

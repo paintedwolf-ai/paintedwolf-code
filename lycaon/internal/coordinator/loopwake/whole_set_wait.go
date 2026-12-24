@@ -228,7 +228,7 @@ func reconcileRecoveredWholeSetLease(
 			continue
 		}
 		if settleErr != nil {
-			return recoveredWholeSetUnchanged, settleErr
+			return recoveredWholeSetNeedsRecheck, settleErr
 		}
 		if won {
 			loop.resumeResolvedLease(ctx, lease, winner)

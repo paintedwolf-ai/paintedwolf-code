@@ -132,8 +132,8 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 	for attempt := range maxGenerationCommitAttempts {
 		lease, active, err := store.ForSession(ctx, sessionID)
 		if err != nil {
-			pending.ticket.Record(api.WakeStateDropped, api.WakeReasonLookupFailed, "", "")
-			return true, false
+			l.Nudges.deferForReadRetry(ctx, sessionID, pending, err)
+			return true, true
 		}
 		if !active {
 			return false, false
@@ -164,14 +164,17 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 				pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
 				return true, false
 			}
-			won, settleErr := store.SettleLease(ctx, lease.ID, "resolved", condition)
-			if settleErr != nil || !won {
-				pending.recordLeaseRefusal(settleErr)
+			answer, held := l.end(ctx, &waitEnding{lease: lease, status: "resolved", winner: condition, settled: func(ctx context.Context, answer waitAnswer) {
+				if answer.won {
+					l.settleRefreshLease(lease)
+					l.Waits.breakSleep(ctx, sessionID, string(wake), true)
+				}
+			}})
+			if !held && !answer.won {
+				pending.recordLeaseRefusal()
 				return true, false
 			}
-			l.settleRefreshLease(lease)
 			pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
-			l.Waits.breakSleep(ctx, sessionID, string(wake), true)
 			return true, false
 		}
 		if !matched {
@@ -196,47 +199,81 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 			pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
 			return true, true
 		}
-		var won bool
-		if hasGen && conditionDependsOnWorkerGeneration(condition) {
-			won, err = store.SettleLeaseIfGeneration(ctx, lease.ID, "resolved", condition, awaitstore.ParentGenerationGuard{
-				ParentSessionID: sessionID,
-				Expected:        proj.Generation,
-			})
-			if errors.Is(err, awaitstore.ErrGenerationMismatch) {
-				if attempt+1 == maxGenerationCommitAttempts {
-					l.Nudges.deferForReadRetry(ctx, sessionID, pending, err)
-					return true, true
+		answer, held := l.end(ctx, &waitEnding{
+			lease: lease, status: "resolved", winner: condition, guard: generationGuard(sessionID, hasGen, proj, condition),
+			settled: func(ctx context.Context, answer waitAnswer) {
+				if !answer.won {
+					l.raiseAgain(ctx, sessionID, pending, answer)
+					return
 				}
-				continue
+				l.settleRefreshLease(lease)
+				activity := l.Waits.beginWaitDelivery(ctx, sessionID, lease.ToolCallID)
+				winner := l.Deliveries.rememberWaitDelivery(ctx, sessionID, lease.ProjectID, lease.ID, condition, activity, pending)
+				pending.ticket.Routed(lease.ID, &winner.handoff)
+				l.Waits.breakSleep(ctx, sessionID, string(wake), false)
+				l.Deliveries.runWaitResumeAsync(ctx, sessionID)
+			},
+		})
+		switch {
+		case held:
+			pending.ticket.Record(api.WakeStateDeferred, api.WakeReasonWorkerCycle, "", "")
+		case answer.stale:
+			if attempt+1 == maxGenerationCommitAttempts {
+				l.Nudges.deferForReadRetry(ctx, sessionID, pending, awaitstore.ErrGenerationMismatch)
+				return true, true
 			}
-		} else {
-			won, err = store.SettleLease(ctx, lease.ID, "resolved", condition)
+			continue
+		case !answer.won:
+			pending.recordLeaseRefusal()
 		}
-		if err != nil || !won {
-			pending.recordLeaseRefusal(err)
-			return true, false
-		}
-		l.settleRefreshLease(lease)
-		activity := l.Waits.beginWaitDelivery(ctx, sessionID, lease.ToolCallID)
-		winner := l.Deliveries.rememberWaitDelivery(ctx, sessionID, lease.ProjectID, lease.ID, condition, activity, pending)
-		pending.ticket.Routed(lease.ID, &winner.handoff)
-		l.Waits.breakSleep(ctx, sessionID, string(wake), false)
-		l.Deliveries.runWaitResumeAsync(ctx, sessionID)
 		return true, false
 	}
 	return false, false
 }
-func (l *WaitSubscriptions) resolveSubscribedWorkerWait(ctx context.Context, sessionID, jobID string) {
-	store := l.durableWaitStore()
+
+// raiseAgain gives back an event whose ending was held and then not taken: the
+// wait ended otherwise, or the workers moved on. The event is judged anew.
+func (l *WaitSubscriptions) raiseAgain(ctx context.Context, sessionID string, pending pendingLoopWake, answer waitAnswer) {
+	if !answer.late {
+		return
+	}
+	finish, open := l.Nudges.lifetimes.enter(sessionID)
+	if !open {
+		return
+	}
+	defer finish()
+	l.Nudges.deliverNudge(ctx, sessionID, pending)
+}
+
+// generationGuard is what an ending read from the state of all workers holds to.
+func generationGuard(sessionID string, known bool, proj workeroutcomes.WholeSetProjection, winner awaitstore.Condition) *awaitstore.ParentGenerationGuard {
+	if !known || !conditionDependsOnWorkerGeneration(winner) {
+		return nil
+	}
+	return &awaitstore.ParentGenerationGuard{ParentSessionID: sessionID, Expected: proj.Generation}
+}
+
+// resolveSubscribedWorkerWait ends the wait that a delivered worker outcome
+// answers. The outcome's own wake may be spent by then, and a canceled worker
+// raises none, so what cannot be read here is retried here.
+func (l *WaitSubscriptions) resolveSubscribedWorkerWait(ctx context.Context, sessionID string, delivered pendingLoopWake) {
+	store, jobID := l.durableWaitStore(), delivered.completingJobID
 	if store == nil || strings.TrimSpace(jobID) == "" {
 		return
 	}
-	if owed, err := l.completionOwed(ctx, sessionID, jobID); err != nil || !owed {
+	if owed, err := l.completionOwed(ctx, sessionID, jobID); err != nil {
+		l.Nudges.deferForReadRetry(ctx, sessionID, delivered, err)
+		return
+	} else if !owed {
 		return
 	}
 	for range maxGenerationCommitAttempts {
 		lease, active, err := store.ForSession(ctx, sessionID)
-		if err != nil || !active || lease.WorkerJobID != "" {
+		if err != nil {
+			l.Nudges.deferForReadRetry(ctx, sessionID, delivered, err)
+			return
+		}
+		if !active || lease.WorkerJobID != "" {
 			return
 		}
 		triggers, _ := triggersFromConditions(lease.Conditions)
@@ -254,24 +291,21 @@ func (l *WaitSubscriptions) resolveSubscribedWorkerWait(ctx context.Context, ses
 		if winner.Outcome == "" {
 			winner.Outcome = awaitstore.OutcomeSatisfied
 		}
-		var won bool
-		if hasGen && conditionDependsOnWorkerGeneration(winner) {
-			won, err = store.SettleLeaseIfGeneration(ctx, lease.ID, "resolved", winner, awaitstore.ParentGenerationGuard{
-				ParentSessionID: sessionID,
-				Expected:        proj.Generation,
-			})
-			if errors.Is(err, awaitstore.ErrGenerationMismatch) {
-				continue
-			}
-		} else {
-			won, err = store.SettleLease(ctx, lease.ID, "resolved", winner)
-		}
-		if err != nil || !won {
+		answer, _ := l.end(ctx, &waitEnding{
+			lease: lease, status: "resolved", winner: winner, guard: generationGuard(sessionID, hasGen, proj, winner),
+			settled: func(ctx context.Context, answer waitAnswer) {
+				if answer.won {
+					l.resumeResolvedLease(ctx, lease, winner)
+					return
+				}
+				l.raiseAgain(ctx, sessionID, delivered, answer)
+			},
+		})
+		if !answer.stale {
 			return
 		}
-		l.resumeResolvedLease(ctx, lease, winner)
-		return
 	}
+	l.Nudges.deferForReadRetry(ctx, sessionID, delivered, awaitstore.ErrGenerationMismatch)
 }
 func (l *WaitSubscriptions) processConditionOutcome(ctx context.Context, sessionID string, condition awaitstore.Condition) (awaitstore.Condition, bool) {
 	deps := l.loopDeps()
@@ -378,9 +412,6 @@ func (l *WaitSubscriptions) waitWakeAccepted(
 	if !l.Waits.IsSleeping(sessionID) {
 		return true
 	}
-	if isOwedParentWorkerWake(wake, completingJobID) && l.Waits.isStaleIdleAfterHostSleep(ctx, sessionID) {
-		return l.completionAdmittedNow(ctx, sessionID, wake, completingJobID)
-	}
 	triggers := l.Waits.Triggers(sessionID)
 	proj, _, _ := l.Cycles.WholeSetWait(ctx, sessionID, completingJobID)
 	in := waitMatchInput{
@@ -455,8 +486,13 @@ func (l *WaitSubscriptions) routeWaitWake(ctx context.Context, sessionID string,
 	// worker result so the coordinator reaches an ordinary decision without
 	// user input. Genuine asks, approvals, host obligations, and active durable
 	// leases never classify as stale idle-after-host.
-	if isOwedParentWorkerWake(wake, completingJobID) && l.Waits.isStaleIdleAfterHostSleep(ctx, sessionID) {
-		if l.completionAdmittedNow(ctx, sessionID, wake, completingJobID) {
+	if isOwedParentWorkerWake(wake, completingJobID) {
+		stale, err := l.Waits.isStaleIdleAfterHostSleep(ctx, sessionID)
+		if err != nil {
+			l.Nudges.deferForReadRetry(ctx, sessionID, pending, err)
+			return true
+		}
+		if stale && l.completionAdmittedNow(ctx, sessionID, wake, completingJobID) {
 			l.Waits.breakSleep(ctx, sessionID, "stale_idle_yield:"+string(wake), false)
 			return false
 		}

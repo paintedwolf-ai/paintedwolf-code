@@ -135,6 +135,11 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 		return true
 	}
 
+	promptCtx, err := l.Subscriptions.withWaitPreemption(ctx, sessionID, pending)
+	if err != nil {
+		retryErr = fmt.Errorf("read the wait this turn overtakes: %w", err)
+		return false
+	}
 	runID := l.Facts.activeRunID(ctx, sessionID)
 	if reason := l.Admission.ConsumeBudget(ctx, sessionID, runID); reason != "" {
 		if pending.settlementContinuation && reason == api.WakeReasonLookupFailed {
@@ -148,12 +153,7 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 	loopLogRunPrompt(sessionID, wake)
 	deps := l.loopDeps()
 	if deps.RunPrompt != nil {
-		promptCtx, err := l.Subscriptions.withWaitPreemption(ctx, sessionID, pending)
-		if err != nil {
-			pending.ticket.Record(api.WakeStateDropped, api.WakeReasonLookupFailed, "", "")
-			return false
-		}
-		_, err = deps.RunPrompt(actionoutcome.WithTicket(promptCtx, pending.ticket), pending.actionableInput(sessionID))
+		_, err := deps.RunPrompt(actionoutcome.WithTicket(promptCtx, pending.ticket), pending.actionableInput(sessionID))
 		pending.ticket.RefuseBeforeAdmission(preAdmissionReason(err))
 	} else {
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonDefect, "", "")

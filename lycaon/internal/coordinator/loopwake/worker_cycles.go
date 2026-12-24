@@ -139,7 +139,9 @@ func (l *WorkerCycles) workerCycleIdle(ctx context.Context, sessionID, completin
 }
 func (l *WorkerCycles) OnWorkerCycleTerminal(ctx context.Context, sessionID, completingJobID string) {
 	l.Nudges.dropDeferredRunningWorkerWakes(sessionID, completingJobID)
-	l.Subscriptions.resolveSubscribedWorkerWait(ctx, sessionID, completingJobID)
+	l.Subscriptions.resolveSubscribedWorkerWait(ctx, sessionID, pendingLoopWake{
+		wake: anchor.WorkerTaskFinished, completingJobID: completingJobID, endsWaitOnly: true,
+	})
 	l.Nudges.flushDeferredWhenWorkerCycleIdle(ctx, sessionID, completingJobID)
 	if !l.workerCycleIdle(ctx, sessionID, completingJobID) {
 		return
