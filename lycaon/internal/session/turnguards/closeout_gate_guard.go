@@ -158,7 +158,7 @@ func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session, mode 
 		return nil
 	}
 	decision, implState := m.evaluateFinishEligibility(ctx, sess, nil, "", nil)
-	if decision.Status == promptresult.EligibilityStatusUnknown || implState.WorkerReadUnknown {
+	if decision.Status == promptresult.EligibilityStatusUnknown || implState.WorkersUnread != nil {
 		cause := guidance.ErrCloseoutStopped
 		if decision.Inputs.Unknown != nil {
 			cause = errors.Join(cause, decision.Inputs.Unknown)

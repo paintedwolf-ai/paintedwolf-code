@@ -70,10 +70,9 @@ type ImplementSessionState struct {
 	PendingOverlayPaths []string
 	WorkersInFlight     int
 	WorkersAsking       int
-	// WorkerReadUnknown is true when the parent worker reading failed or
-	// required dependencies were unavailable; consumers must never treat this
-	// as established idle.
-	WorkerReadUnknown bool
+	// WorkersUnread is why the worker facts are not known; they are then no
+	// evidence of an idle coordinator.
+	WorkersUnread error
 	// WorkerGeneration carries the observed durable monotonic parent generation.
 	WorkerGeneration int64
 	// WorkersDelivered counts workers whose result awaits the coordinator.

@@ -41,11 +41,8 @@ func (s stubParentState) ForSession(context.Context, *api.Session) surface.Imple
 }
 
 func (s stubParentState) ForSessionWithReading(ctx context.Context, sess *api.Session) workeroutcomes.SessionReading {
-	sr := workeroutcomes.SessionReading{
-		State:     s.state,
-		Parent:    s.reading,
-		ParentErr: s.err,
-	}
+	s.state.WorkersUnread = s.err
+	sr := workeroutcomes.SessionReading{State: s.state, Parent: s.reading}
 	if s.progress != nil && sess != nil {
 		sr.Progress, sr.ProgressErr = s.progress.Snapshot(ctx, sess.ID)
 	}

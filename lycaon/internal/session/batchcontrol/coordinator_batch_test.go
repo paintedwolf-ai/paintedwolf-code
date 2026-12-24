@@ -104,9 +104,9 @@ func TestUnknownWorkerReadNeverDisarmsOrTransitionsBatch(t *testing.T) {
 	f := &reconcileFixture{
 		t: t,
 		state: surface.ImplementSessionState{
-			BatchSeq:          7,
-			BatchPhase:        batch.PhaseSynthesize,
-			WorkerReadUnknown: true,
+			BatchSeq:      7,
+			BatchPhase:    batch.PhaseSynthesize,
+			WorkersUnread: errors.New("workers cannot be read"),
 		},
 	}
 	s := New(f, f, f, f, f)

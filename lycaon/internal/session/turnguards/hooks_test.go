@@ -61,7 +61,7 @@ func (s stubState) ForSessionWithReading(ctx context.Context, sess *api.Session)
 func readingFromImplementState(state surface.ImplementSessionState) workeroutcomes.ParentReading {
 	reading := workeroutcomes.ParentReading{
 		Generation:         state.WorkerGeneration,
-		Known:              !state.WorkerReadUnknown,
+		Known:              state.WorkersUnread == nil,
 		PendingOverlayJobs: append([]string(nil), state.PendingOverlayIDs...),
 	}
 	for i := 0; i < state.WorkersInFlight; i++ {
