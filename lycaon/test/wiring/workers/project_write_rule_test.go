@@ -49,7 +49,7 @@ phases:
 	}{
 		{"promote_overlay", "app.go", before, after, map[string]any{"overlay_id": f.result("app", 1).ResultID}},
 		{"workflow_persist", filepath.Join(settingsoverlay.DirName(), "workflows", "hotfix", "workflow.yaml"), "", "id: hotfix",
-			map[string]any{"workflow_id": "hotfix", "version": "1.0.0", "confirm": true}},
+			map[string]any{"workflow_id": "hotfix", "version": "1.0.0", "trigger": "/hotfix", "confirm": true}},
 	} {
 		testutil.FailErr(t, "write rule", os.WriteFile(rule, []byte("rules:\n  - when: tool_is_write\n    code: PROJECT_DENY_WRITE\n    message: blocked\n"), 0o644))
 		err := policy.EvaluateInvoke(f.ctx, f.sess, change.tool, change.args)
