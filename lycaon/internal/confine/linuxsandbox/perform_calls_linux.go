@@ -59,6 +59,11 @@ func (result pathResult) withCreationKind(operation string) pathResult {
 	return result
 }
 
+func (result pathResult) waitingFor(o *fifoOpen) pathResult {
+	result.wait = o
+	return result
+}
+
 // createPlainName performs a call on a name that no floor can refuse where it
 // is (mayRefuse) directly on the caller's directory, with this copy of its
 // path. An open that would follow a final symlink is attempted without
@@ -81,11 +86,11 @@ func (f creationFloors) createPlainName(dirfd int, call pathCall) (pathResult, i
 		}
 		follows := call.Flags&unix.O_NOFOLLOW == 0 && call.Resolve&unix.RESOLVE_NO_SYMLINKS == 0
 		how := unix.OpenHow{Flags: call.Flags | unix.O_NOFOLLOW, Mode: uint64(call.Mode), Resolve: call.Resolve}
-		fd, err := unix.Openat2(dirfd, call.Path, &how)
+		fd, wait, err := openOrWait(dirfd, call.Path, &how)
 		if follows && errors.Is(err, unix.ELOOP) {
 			return pathResult{}, -1, false
 		}
-		return f.writeResult(err, refusalCreate, p), fd, true
+		return f.writeResult(err, refusalCreate, p).waitingFor(wait), fd, true
 	case callMkdir:
 		return f.writeResult(unix.Mkdirat(dirfd, call.Path, call.Mode), refusalCreate, p), -1, true
 	case callMknod:
@@ -260,8 +265,8 @@ func (f creationFloors) open(dirfd int, call pathCall) (pathResult, int) {
 	writes := call.Flags&unix.O_ACCMODE != unix.O_RDONLY || call.Flags&unix.O_TRUNC != 0
 	if call.Flags&unix.O_CREAT == 0 && !writes {
 		// An openat2 that neither creates nor writes is the caller's own open.
-		fd, err := unix.Openat2(dirfd, call.Path, &how)
-		return errnoResult(err), fd
+		fd, wait, err := openOrWait(dirfd, call.Path, &how)
+		return errnoResult(err).waitingFor(wait), fd
 	}
 	p, err := resolveParent(dirfd, call.Path, call.Resolve)
 	if errors.Is(err, errPlainName) || (err == nil && strings.HasSuffix(call.Path, "/")) {
@@ -270,8 +275,8 @@ func (f creationFloors) open(dirfd int, call pathCall) (pathResult, int) {
 			return refusal(refusalCreate, p), -1
 		}
 		p.close()
-		fd, err := unix.Openat2(dirfd, call.Path, &how)
-		return errnoResult(err), fd
+		fd, wait, err := openOrWait(dirfd, call.Path, &how)
+		return errnoResult(err).waitingFor(wait), fd
 	}
 	if err != nil {
 		return errnoResult(err), -1
@@ -290,8 +295,8 @@ func (f creationFloors) open(dirfd int, call pathCall) (pathResult, int) {
 	// The final component was resolved above; a symlink swapped in since then
 	// fails rather than redirecting the open.
 	final := unix.OpenHow{Flags: call.Flags | unix.O_NOFOLLOW, Mode: uint64(call.Mode), Resolve: call.Resolve & unix.RESOLVE_NO_XDEV}
-	fd, err := unix.Openat2(p.fd, p.base, &final)
-	return f.writeResult(err, refusalCreate, p), fd
+	fd, wait, err := openOrWait(p.fd, p.base, &final)
+	return f.writeResult(err, refusalCreate, p).waitingFor(wait), fd
 }
 
 func (f creationFloors) create(dirfd int, call pathCall) pathResult {
