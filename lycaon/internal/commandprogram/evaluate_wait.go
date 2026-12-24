@@ -4,6 +4,7 @@ import (
 	"context"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -104,6 +105,24 @@ func (a *ExecutionWait) Deadline(until time.Time, statement string) func() {
 			delete(w.deadlines, a)
 		}
 	}
+}
+
+// Expire returns a context that ends at until, and a function that releases the
+// timer and reports whether it ended the context.
+func (a *ExecutionWait) Expire(ctx context.Context, until time.Time, statement string) (context.Context, func() bool) {
+	limited, cancel := context.WithCancel(ctx)
+	var expired atomic.Bool
+	restore := a.Deadline(until, statement)
+	stop := a.clock().AfterFunc(until.Sub(a.Now()), func() {
+		expired.Store(true)
+		cancel()
+	})
+	return limited, sync.OnceValue(func() bool {
+		stop()
+		restore()
+		cancel()
+		return expired.Load()
+	})
 }
 
 // Block records one actual blocking interval and restores running state once.

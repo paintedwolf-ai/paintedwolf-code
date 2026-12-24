@@ -78,6 +78,9 @@ type ToolInvocationOut struct {
 	mu              sync.Mutex
 	sourceLocations map[string]struct{}
 	SourceContext   *api.SourceContext
+	// ShownFires lists the subscription fires the result shows. They cross to
+	// the call with the program's own result.
+	ShownFires []ShownFire
 	// ChangedFiles tracks observed completed file effect paths in effect order,
 	// capped in memory at MaxChangedFiles with overflow spilled to an anonymous spool.
 	ChangedFiles ChangedFilesState

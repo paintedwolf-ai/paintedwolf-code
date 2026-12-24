@@ -104,6 +104,32 @@ func TestWorkerBranchClaimFailurePreservesInvocation(t *testing.T) {
 	}
 }
 
+// A host read on a worker's behalf uses the branch the worker already has. It
+// neither claims one nor keeps a finished worker's authority.
+func TestObservingAWorkerNeverClaimsItsBranch(t *testing.T) {
+	jobs := &enrichmentJobs{task: &api.WorkerTask{ID: "job", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}}
+	service := New(nil, nil, nil)
+	service.SetTasks(jobs)
+	service.SetBranches(jobs)
+	input := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "job", RootSessionID: "root"}}
+	child := &api.Session{ID: "child", ParentSessionID: "parent"}
+	if _, err := service.Observe(t.Context(), child, input); !errors.Is(err, ErrBranchUnclaimed) || jobs.claims != 0 {
+		t.Fatalf("unclaimed branch: err=%v claims=%d", err, jobs.claims)
+	}
+	jobs.task.Scope = &api.TaskScope{Mode: api.TaskScopeModeRead}
+	observed, err := service.Observe(t.Context(), child, input)
+	testutil.FailErr(t, "observe read worker", err)
+	enriched, err := service.Enrich(t.Context(), child, input)
+	testutil.FailErr(t, "enrich read worker", err)
+	if !reflect.DeepEqual(observed, enriched) {
+		t.Fatalf("observed %+v, enriched %+v", observed, enriched)
+	}
+	jobs.task.Status = api.WorkerStatusComplete
+	if _, err := service.Observe(t.Context(), child, input); !errors.Is(err, ErrWorkerFinished) {
+		t.Fatalf("finished worker: %v", err)
+	}
+}
+
 type writeReservations struct {
 	Calls
 	paths          []string

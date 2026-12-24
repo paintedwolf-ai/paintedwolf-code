@@ -265,3 +265,116 @@ CREATE TABLE watch_session_state (
     wake_retry_due_at TEXT,
     queued_wake_batch_id TEXT
 ) STRICT, WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS watch_table_revisions (
+    table_name TEXT PRIMARY KEY CHECK (table_name != ''),
+    revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
+    updated_at TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS watch_wake_work (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    store TEXT NOT NULL CHECK (store != ''),
+    table_name TEXT NOT NULL CHECK (table_name != ''),
+    revision INTEGER NOT NULL CHECK (revision >= 1),
+    causal_watch_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(causal_watch_ids_json)),
+    created_at TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_watch_wake_work_store_table ON watch_wake_work(store, table_name, id);
+
+CREATE TABLE IF NOT EXISTS watch_query_subscriptions (
+    watch_id TEXT PRIMARY KEY CHECK (watch_id != ''),
+    handle TEXT NOT NULL CHECK (handle != ''),
+    invocation_id TEXT NOT NULL DEFAULT '',
+    project_id TEXT NOT NULL CHECK (project_id != ''),
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    owner_id TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT '',
+    visibility_fingerprint TEXT NOT NULL DEFAULT '',
+    root_id TEXT NOT NULL DEFAULT '',
+    baseline_id TEXT NOT NULL DEFAULT '',
+    included_results_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(included_results_json)),
+    catalog_version INTEGER NOT NULL DEFAULT 0 CHECK (catalog_version >= 0),
+    sql_text TEXT NOT NULL CHECK (sql_text != ''),
+    normalized_sql TEXT NOT NULL CHECK (normalized_sql != ''),
+    database_operand TEXT NOT NULL DEFAULT '',
+    mode TEXT NOT NULL CHECK (mode IN (
+        -- values:internal/sqlshape.Mode
+        'satisfied', 'change', 'occurrence'
+    )),
+    params_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(params_json)),
+    attached_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(attached_json)),
+    on_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(on_json)),
+    keys_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(keys_json)),
+    since TEXT NOT NULL DEFAULT '',
+    repeat INTEGER NOT NULL DEFAULT 0 CHECK (repeat IN (0, 1)),
+    delivery_mode TEXT NOT NULL DEFAULT 'wake' CHECK (delivery_mode IN (
+        -- values:internal/watch/queryengine.DeliveryMode
+        'collect', 'wake'
+    )),
+    expires_at TEXT NOT NULL DEFAULT '',
+    standing INTEGER NOT NULL DEFAULT 0 CHECK (standing IN (0, 1)),
+    state TEXT NOT NULL CHECK (state IN (
+        -- values:internal/watch/queryengine.SubscriptionState
+        'reconciling', 'waiting_for_completeness', 'armed', 'terminal'
+    )),
+    paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+    -- Set when a turn was held back because the session has too much unread.
+    held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)),
+    terminal_reason TEXT NOT NULL DEFAULT '',
+    position_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(position_json)),
+    complete INTEGER NOT NULL DEFAULT 0 CHECK (complete IN (0, 1)),
+    armed INTEGER NOT NULL DEFAULT 1 CHECK (armed IN (0, 1)),
+    multiset_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(multiset_json)),
+    keyed_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(keyed_json)),
+    result_digest TEXT NOT NULL DEFAULT '',
+    occurrence_epoch TEXT NOT NULL DEFAULT '',
+    examined_through INTEGER NOT NULL DEFAULT 0 CHECK (examined_through >= 0),
+    delivered_through INTEGER NOT NULL DEFAULT 0 CHECK (delivered_through >= 0),
+    pending_occ_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(pending_occ_json)),
+    consecutive_sql_failures INTEGER NOT NULL DEFAULT 0 CHECK (consecutive_sql_failures >= 0),
+    contention_retry_idx INTEGER NOT NULL DEFAULT 0 CHECK (contention_retry_idx >= 0),
+    anchor_time TEXT NOT NULL,
+    last_eval_id INTEGER NOT NULL DEFAULT 0 CHECK (last_eval_id >= 0),
+    last_boot_id TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_watch_query_subscriptions_project ON watch_query_subscriptions(project_id, state);
+CREATE INDEX IF NOT EXISTS idx_watch_query_subscriptions_session ON watch_query_subscriptions(session_id);
+
+CREATE TABLE IF NOT EXISTS watch_query_retained_bodies (
+    handle TEXT PRIMARY KEY CHECK (handle != ''),
+    watch_id TEXT NOT NULL REFERENCES watch_query_subscriptions(watch_id) ON DELETE CASCADE,
+    body_json TEXT NOT NULL CHECK (json_valid(body_json)),
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_watch_query_retained_bodies_watch ON watch_query_retained_bodies(watch_id);
+
+CREATE TABLE IF NOT EXISTS watch_query_deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    presentation_id TEXT NOT NULL UNIQUE CHECK (presentation_id != ''),
+    watch_id TEXT NOT NULL REFERENCES watch_query_subscriptions(watch_id) ON DELETE CASCADE,
+    handle TEXT NOT NULL CHECK (handle != ''),
+    session_id TEXT NOT NULL DEFAULT '',
+    owner_id TEXT NOT NULL DEFAULT '',
+    visibility_fingerprint TEXT NOT NULL DEFAULT '',
+    envelope_json TEXT NOT NULL CHECK (json_valid(envelope_json)),
+    row_bytes INTEGER NOT NULL DEFAULT 0 CHECK (row_bytes >= 0),
+    created_at TEXT NOT NULL,
+    -- Null until the engine offered it to its reader.
+    offered_at TEXT,
+    -- Set with the message that shows it, in the same transaction.
+    shown_at TEXT,
+    shown_ref TEXT,
+    CHECK ((shown_at IS NULL) = (shown_ref IS NULL)),
+    CHECK (shown_at IS NULL OR offered_at IS NOT NULL)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_open ON watch_query_deliveries(handle, id) WHERE shown_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_unread ON watch_query_deliveries(session_id) WHERE shown_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_watch ON watch_query_deliveries(watch_id);
+CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_shown_ref ON watch_query_deliveries(session_id, shown_ref) WHERE shown_ref IS NOT NULL;

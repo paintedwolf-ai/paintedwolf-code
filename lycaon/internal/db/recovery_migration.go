@@ -46,7 +46,7 @@ func MigrateRecoveryStorage(ctx context.Context, database *Store, key string, mi
 	default:
 		return fmt.Errorf("unexpected recovery storage migration state %q", state)
 	}
-	if _, err := database.ExecContext(ctx, "VACUUM"); err != nil {
+	if _, err := database.ExecContext(withConnectionMaintenance(ctx), "VACUUM"); err != nil {
 		return fmt.Errorf("compact recovery database: %w", err)
 	}
 	// Both external-content indexes use SQLite rowids, which VACUUM may

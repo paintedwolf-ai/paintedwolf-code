@@ -8,9 +8,10 @@ import (
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/owedresults"
+	"github.com/lycaon/lycaon/internal/watch/queryengine"
 )
 
-func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscriptions, store *awaitstore.Store) error {
+func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscriptions, store *awaitstore.Store, queryEngine *queryengine.Engine) error {
 	leases := bootrecovery.Entry{
 		Name: "agent-wait-leases", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
 		Run: func(ctx context.Context) error { return loopwake.RecoverWaitLeases(ctx, subscriptions, store) },
@@ -35,11 +36,26 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 	if err := b.registerRecovery(leases); err != nil {
 		return err
 	}
-	return b.registerRecovery(bootrecovery.Entry{
+	if err := b.registerRecovery(bootrecovery.Entry{
 		Name: "owed-results", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
 		// A resumed submission or wait shows what it covers itself.
 		After: []string{"prompt-submissions", leases.Name},
 		Run:   b.askOwedSessions,
+	}); err != nil {
+		return err
+	}
+	if queryEngine == nil {
+		return nil
+	}
+	return b.registerRecovery(bootrecovery.Entry{
+		Name:  "watch-query-subscriptions",
+		Kind:  bootrecovery.KindReconcile,
+		Phase: bootrecovery.PhaseServe,
+		After: []string{leases.Name},
+		Run: func(ctx context.Context) error {
+			_, err := queryEngine.RestoreFromStore(ctx)
+			return err
+		},
 	})
 }
 

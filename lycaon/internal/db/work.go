@@ -6,7 +6,9 @@ import (
 	"database/sql/driver"
 	"errors"
 	"github.com/lycaon/lycaon/internal/descriptors"
+	"io"
 	"reflect"
+	"strings"
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/workcount"
@@ -118,16 +120,25 @@ var preUpdateOps = map[int32]string{9: "delete", 18: "insert", 23: "update"}
 // openCounted opens dsn with every statement counted, and its commits
 // reported to observe when set.
 func openCounted(dsn string, observe CommitObserver) (*sql.DB, error) {
+	return openCountedWithRevisions(dsn, observe, nil)
+}
+
+func openCountedWithRevisions(dsn string, observe CommitObserver, revCfg *WatchRevisionConfig) (*sql.DB, error) {
 	inner, err := sqlite.NewConnector(dsn)
 	if err != nil {
 		return nil, err
 	}
-	return sql.OpenDB(workConnector{inner: boundedConnector{inner, descriptors.Primary}, observe: observe}), nil
+	return sql.OpenDB(workConnector{
+		inner:      boundedConnector{inner, descriptors.Primary},
+		observe:    observe,
+		revTracker: newRevisionTracker(revCfg),
+	}), nil
 }
 
 type workConnector struct {
-	inner   driver.Connector
-	observe CommitObserver
+	inner      driver.Connector
+	observe    CommitObserver
+	revTracker *revisionTracker
 }
 
 func (c workConnector) Driver() driver.Driver { return c.inner.Driver() }
@@ -158,14 +169,29 @@ func (c workConnector) Connect(ctx context.Context) (driver.Conn, error) {
 		_ = raw.Close()
 		return nil, errors.New("sqlite connection does not expose its work counters")
 	}
-	conn := &workConn{inner: inner, observe: c.observe}
+	conn := &workConn{inner: inner, observe: c.observe, revTracker: c.revTracker}
 	inner.RegisterPreUpdateHook(func(d sqlite.SQLitePreUpdateData) {
+		if conn.flushing {
+			return
+		}
 		conn.changed++
-		if conn.observe != nil {
+		if conn.observe != nil || conn.revTracker != nil {
 			conn.writes = append(conn.writes, TableWrite{Table: d.TableName, Op: preUpdateOps[d.Op]})
 		}
 	})
-	inner.RegisterCommitHook(func() int32 { conn.settle(true); return 0 })
+	inner.RegisterCommitHook(func() int32 {
+		// Fail-closed invariant: no write to a watched table may ever commit
+		// unless commitObservedTx already flushed its revision and wake-work
+		// rows in the same transaction. Returning 1 aborts the commit in SQLite.
+		if conn.revTracker != nil && !conn.flushing && !conn.revisionsFlushed {
+			if len(conn.revTracker.watchedFromWrites(conn.writes)) > 0 {
+				conn.unobservedWriteAborted = true
+				return 1
+			}
+		}
+		conn.settle(true)
+		return 0
+	})
 	inner.RegisterRollbackHook(func() { conn.settle(false) })
 	return conn, nil
 }
@@ -179,9 +205,14 @@ type workConn struct {
 	changed, settled int64
 	// txTally is the open explicit transaction's tally; stmtTally is the
 	// running statement's, which an autocommit transaction settles to.
-	txTally, stmtTally *WorkTally
-	inTx               bool
-	observe            CommitObserver
+	txTally, stmtTally     *WorkTally
+	inTx                   bool
+	observe                CommitObserver
+	revTracker             *revisionTracker
+	flushing               bool
+	revisionsFlushed       bool
+	unobservedWriteAborted bool
+	txCausalIDs            []string
 	// writes are the open transaction's table writes, kept only when observed.
 	writes     []TableWrite
 	statements statementCache
@@ -322,7 +353,7 @@ func (c *workConn) Close() error {
 }
 
 func (c *workConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
-	return c.exec(ctx, func() (driver.Result, error) {
+	return c.execWithOwner(ctx, query, func() (driver.Result, error) {
 		stmt, err := c.statements.acquire(ctx, c.inner, query)
 		if err != nil {
 			return nil, err
@@ -337,7 +368,7 @@ func (c *workConn) ExecContext(ctx context.Context, query string, args []driver.
 }
 
 func (c *workConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	return c.query(ctx, func(rows *workRows) (driver.Rows, error) {
+	return c.queryWithOwner(ctx, query, func(rows *workRows) (driver.Rows, error) {
 		stmt, err := c.statements.acquire(ctx, c.inner, query)
 		if err != nil {
 			return nil, err
@@ -350,12 +381,96 @@ func (c *workConn) QueryContext(ctx context.Context, query string, args []driver
 	})
 }
 
+func (c *workConn) execWithOwner(ctx context.Context, query string, run func() (driver.Result, error)) (driver.Result, error) {
+	if c.inTx {
+		if c.revTracker != nil {
+			if ids := causalWatchIDsFromContext(ctx); len(ids) > 0 {
+				c.txCausalIDs = append(c.txCausalIDs, ids...)
+			}
+		}
+		return c.exec(ctx, run)
+	}
+	if c.revTracker == nil {
+		return c.exec(ctx, run)
+	}
+	// Explicit connection maintenance path or PRAGMA/VACUUM (forbidden inside
+	// a SQLite transaction): runs outside a wrapper tx, with the CommitHook
+	// backstop still aborting any watched write.
+	if isConnectionMaintenance(ctx) || isNonTransactionalSQL(query) {
+		c.unobservedWriteAborted = false
+		res, err := c.exec(ctx, run)
+		if c.unobservedWriteAborted {
+			c.unobservedWriteAborted = false
+			return nil, ErrUnobservedWatchedWrite
+		}
+		return res, err
+	}
+	// Propagate BeginTx and statement errors directly with ZERO second execution.
+	tx, err := c.inner.BeginTx(ctx, driver.TxOptions{})
+	if err != nil {
+		return nil, err
+	}
+	c.inTx, c.settled, c.txTally = true, c.changed, contextTally(ctx)
+	res, err := c.exec(ctx, run)
+	if err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	if err := c.commitObservedTx(ctx, tx, causalWatchIDsFromContext(ctx)); err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+func (c *workConn) queryWithOwner(ctx context.Context, query string, run func(*workRows) (driver.Rows, error)) (driver.Rows, error) {
+	if c.inTx {
+		if c.revTracker != nil {
+			if ids := causalWatchIDsFromContext(ctx); len(ids) > 0 {
+				c.txCausalIDs = append(c.txCausalIDs, ids...)
+			}
+		}
+		return c.query(ctx, run)
+	}
+	if c.revTracker == nil || isConnectionMaintenance(ctx) || isNonTransactionalSQL(query) {
+		return c.query(ctx, run)
+	}
+	tx, err := c.inner.BeginTx(ctx, driver.TxOptions{})
+	if err != nil {
+		return nil, err
+	}
+	c.inTx, c.settled, c.txTally = true, c.changed, contextTally(ctx)
+	rows, err := c.query(ctx, run)
+	if err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	wr := rows.(*workRows)
+	wr.autoTx = tx
+	wr.autoCtx = ctx
+	wr.autoCausalIDs = causalWatchIDsFromContext(ctx)
+	return wr, nil
+}
+
+// isNonTransactionalSQL reports whether query is a SQLite maintenance statement
+// (PRAGMA or VACUUM) that SQLite forbids executing inside an explicit transaction.
+func isNonTransactionalSQL(query string) bool {
+	s := strings.TrimSpace(query)
+	if len(s) < 6 {
+		return false
+	}
+	head := strings.ToUpper(s[:6])
+	if head == "PRAGMA" || head == "VACUUM" {
+		return len(s) == 6 || s[6] == ' ' || s[6] == '\t' || s[6] == '\n' || s[6] == '\r' || s[6] == ';'
+	}
+	return false
+}
+
 func (c *workConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
 	stmt, err := c.inner.PrepareContext(ctx, query)
 	if err != nil {
 		return nil, err
 	}
-	return &workStmt{inner: stmt, conn: c}, nil
+	return &workStmt{inner: stmt, conn: c, query: query}, nil
 }
 
 func (c *workConn) Prepare(query string) (driver.Stmt, error) {
@@ -365,9 +480,32 @@ func (c *workConn) Prepare(query string) (driver.Stmt, error) {
 func (c *workConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
 	tx, err := c.inner.BeginTx(ctx, opts)
 	if err == nil {
-		c.inTx, c.settled, c.txTally = true, c.changed, contextTally(ctx)
+		c.inTx, c.settled, c.txTally, c.txCausalIDs = true, c.changed, contextTally(ctx), nil
+		if ids := causalWatchIDsFromContext(ctx); len(ids) > 0 {
+			c.txCausalIDs = append(c.txCausalIDs, ids...)
+		}
+		if c.revTracker != nil {
+			return &workTx{inner: tx, conn: c, ctx: ctx}, nil
+		}
 	}
 	return tx, err
+}
+
+type workTx struct {
+	inner driver.Tx
+	conn  *workConn
+	ctx   context.Context
+}
+
+func (t *workTx) Commit() error {
+	causalIDs := t.conn.txCausalIDs
+	t.conn.txCausalIDs = nil
+	return t.conn.commitObservedTx(t.ctx, t.inner, causalIDs)
+}
+
+func (t *workTx) Rollback() error {
+	t.conn.txCausalIDs = nil
+	return t.inner.Rollback()
 }
 
 func (c *workConn) Begin() (driver.Tx, error) {
@@ -382,19 +520,20 @@ func (c *workConn) NewBackup(dst string) (*sqlite.Backup, error) { return c.inne
 type workStmt struct {
 	inner driver.Stmt
 	conn  *workConn
+	query string
 }
 
 func (s *workStmt) Close() error  { return s.inner.Close() }
 func (s *workStmt) NumInput() int { return s.inner.NumInput() }
 
 func (s *workStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
-	return s.conn.exec(ctx, func() (driver.Result, error) {
+	return s.conn.execWithOwner(ctx, s.query, func() (driver.Result, error) {
 		return s.inner.(driver.StmtExecContext).ExecContext(ctx, args)
 	})
 }
 
 func (s *workStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
-	return s.conn.query(ctx, func(*workRows) (driver.Rows, error) {
+	return s.conn.queryWithOwner(ctx, s.query, func(*workRows) (driver.Rows, error) {
 		return s.inner.(driver.StmtQueryContext).QueryContext(ctx, args)
 	})
 }
@@ -425,6 +564,10 @@ type workRows struct {
 	changedBefore int64
 	returned      int64
 	closed        bool
+	autoTx        driver.Tx
+	autoCtx       context.Context
+	autoCausalIDs []string
+	nextErr       error
 }
 
 func (r *workRows) Columns() []string { return r.inner.Columns() }
@@ -433,6 +576,8 @@ func (r *workRows) Next(dest []driver.Value) error {
 	err := r.inner.Next(dest)
 	if err == nil {
 		r.returned++
+	} else if err != io.EOF {
+		r.nextErr = err
 	}
 	return err
 }
@@ -445,7 +590,16 @@ func (r *workRows) Close() error {
 	err := r.inner.Close()
 	r.conn.statements.release(r.statement, err)
 	r.conn.note(r.tally, r.changedBefore, r.returned)
-	return err
+	if r.autoTx == nil {
+		return err
+	}
+	tx := r.autoTx
+	r.autoTx = nil
+	if err != nil || r.nextErr != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return r.conn.commitObservedTx(r.autoCtx, tx, r.autoCausalIDs)
 }
 
 func (r *workRows) ColumnTypeDatabaseTypeName(index int) string {

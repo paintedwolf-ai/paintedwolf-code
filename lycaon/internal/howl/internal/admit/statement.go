@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -50,6 +51,17 @@ func (p *Plan) Persistent() bool {
 		}
 	}
 	return false
+}
+
+// Functions lists the SQL functions the statement calls, sorted.
+func (p *Plan) Functions() []string {
+	seen := map[string]bool{}
+	for action := range p.actions {
+		if name := Fold(action.Y); action.Code == sqlite.AuthFunction && name != "" {
+			seen[name] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
 }
 
 func (p *Plan) Check(code sqlite.AuthorizerActionCode, x, y, db, origin string) sqlite.AuthorizerReturnCode {

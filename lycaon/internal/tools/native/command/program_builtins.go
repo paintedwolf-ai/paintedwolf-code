@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -120,8 +121,8 @@ func preparedHostBuiltin(spec toolcontract.CommandSpecification, prepare func(co
 	}}
 }
 
-// jobBuiltins list and wait on session jobs and processes.
-func jobBuiltins(jobs *SessionJobs, commands map[string]toolcontract.CommandSpecification) map[string]commandprogram.OperationDispatcher {
+// jobBuiltins list and wait on session jobs, processes, and watch subscriptions.
+func jobBuiltins(jobs *SessionJobs, commands map[string]toolcontract.CommandSpecification, watchPort WatchBuiltinPort, maxSleep func(context.Context) time.Duration) map[string]commandprogram.OperationDispatcher {
 	listJobs := jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		bound, err := (commandprogram.CatalogBinder{}).Bind(commands["jobs"], request.Argv)
 		if err != nil {
@@ -168,43 +169,10 @@ func jobBuiltins(jobs *SessionJobs, commands map[string]toolcontract.CommandSpec
 		return readResult(0), nil
 	})
 	return map[string]commandprogram.OperationDispatcher{
-		"jobs": listJobs,
-		"ps":   psBuiltin(jobs, commands["ps"]),
-		"wait": jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
-			handles := request.Argv.Values()[1:]
-			named := len(handles) > 0
-			if !named {
-				var err error
-				handles, err = jobs.Unwaited(ctx)
-				if err != nil {
-					return ownerFailure(err), err
-				}
-			}
-			exact := make([]string, len(handles))
-			for i, reference := range handles {
-				handle, err := jobs.Resolve(reference)
-				if err != nil {
-					return ownerFailure(err), err
-				}
-				exact[i] = handle
-			}
-			last := readResult(0)
-			for _, handle := range exact {
-				result, err := jobs.Wait(ctx, handle, request.Wait, strings.Join(request.Argv.Values(), " "))
-				if err != nil {
-					if reject := toolrejection.AsToolReject(err); reject != nil && reject.Data != nil {
-						reject.Data["command"] = "wait"
-					}
-					return ownerFailure(err), err
-				}
-				// Only a named job's status is reported; a bare wait is status 0
-				// unless a job's refusal or host failure returned above.
-				if named {
-					last = toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: result.Status == 0, EffectCertainty: toolcontract.EffectNone}
-				}
-			}
-			return last, nil
-		}),
+		"jobs":      listJobs,
+		"ps":        psBuiltin(jobs, commands["ps"]),
+		"wait":      waitBuiltin(jobs, watchPort, maxSleep),
+		"subscribe": subscribeBuiltin(watchPort),
 	}
 }
 

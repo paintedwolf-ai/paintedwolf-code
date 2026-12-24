@@ -54,7 +54,7 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 			errs = append(errs, fmt.Errorf("record relation %s: unknown evidence kind %q", name, e.Evidence.Kind))
 		}
 		r := Relation{Name: name, Database: e.Database, Kind: e.Kind, Owner: e.Owner, ExecutionCapability: e.ExecutionCapability, Evidence: e.Evidence,
-			Untrusted: e.Untrusted, Persistable: *e.Persistable, Completeness: e.Completeness, Requires: e.Requires}
+			Untrusted: e.Untrusted, Persistable: *e.Persistable, Completeness: e.Completeness, Requires: e.Requires, Watch: e.Watch}
 		for _, col := range t.Columns {
 			if col.Hidden {
 				r.Arguments = append(r.Arguments, col.Name)
@@ -75,6 +75,7 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 				named = append(named, f.Column)
 			}
 		}
+		named = append(named, e.Watch.namedColumns()...)
 		for _, col := range named {
 			if !slices.Contains(all, col) {
 				errs = append(errs, fmt.Errorf("record relation %s names undeclared column %s", name, col))

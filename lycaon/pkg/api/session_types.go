@@ -421,15 +421,18 @@ type Message struct {
 	Blueprint        *BlueprintMeta        `json:"blueprint,omitempty"`
 	CompletionReport *CompletionReportMeta `json:"completion_report,omitempty"`
 	// An empty ToolCalls slice clears the client batch; nil preserves it.
-	ToolCalls            []ToolCall            `json:"tool_calls,omitempty"`
-	ToolResult           *ToolResult           `json:"tool_result,omitempty"`
-	WorkerSummary        *WorkerSummaryMeta    `json:"worker_summary,omitempty"`
-	Grounding            *CitationGrounding    `json:"grounding,omitempty"`
-	NavigationRefs       []NavigationReference `json:"navigation_refs,omitempty"`
-	SourceContext        *SourceContext        `json:"source_context,omitempty"`
-	CompactedChunk       *CompactedChunkMeta   `json:"compacted_chunk,omitempty"`
-	CompactionCheckpoint bool                  `json:"compaction_checkpoint,omitempty"`
-	Visibility           MessageVisibility     `json:"visibility,omitempty"`
+	ToolCalls      []ToolCall            `json:"tool_calls,omitempty"`
+	ToolResult     *ToolResult           `json:"tool_result,omitempty"`
+	WorkerSummary  *WorkerSummaryMeta    `json:"worker_summary,omitempty"`
+	Grounding      *CitationGrounding    `json:"grounding,omitempty"`
+	NavigationRefs []NavigationReference `json:"navigation_refs,omitempty"`
+	SourceContext  *SourceContext        `json:"source_context,omitempty"`
+	// ShownFires lists the subscription fires this message shows. Storing the
+	// message closes them.
+	ShownFires           []string            `json:"-"`
+	CompactedChunk       *CompactedChunkMeta `json:"compacted_chunk,omitempty"`
+	CompactionCheckpoint bool                `json:"compaction_checkpoint,omitempty"`
+	Visibility           MessageVisibility   `json:"visibility,omitempty"`
 	// PromptCacheBreakpoint marks a stable boundary a provider may cache up
 	// to, and which tier it closes.
 	PromptCacheBreakpoint PromptCacheTier `json:"prompt_cache_breakpoint,omitempty"`

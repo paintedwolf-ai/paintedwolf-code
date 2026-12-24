@@ -1,0 +1,291 @@
+package queryengine
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults"
+)
+
+// SQLDeliveryArbiter offers a subscription's fires to the waits of its session.
+// A fire is one row of watch_query_deliveries from the evaluation that produced
+// it until a stored message shows it. A wait reserves the row in memory, so a
+// refusal releases it and a restart holds none.
+type SQLDeliveryArbiter struct {
+	db       db.Handle
+	retained RetainedBodyStore
+	onEffect func(DeliveryEnvelope)
+	// released are told which session's wait is done with a fire.
+	released []func(sessionID string)
+
+	mu        sync.Mutex
+	nextToken int64
+	waiters   map[string]map[int64]chan struct{}
+	reserved  map[string]bool
+	// unstored holds the fires whose rows may not be written to disk.
+	unstored map[string]DeliveryEnvelope
+}
+
+var _ PresentationArbiter = (*SQLDeliveryArbiter)(nil)
+
+// NewSQLDeliveryArbiter creates a delivery arbiter backed by database, which
+// reads the rows of a fire from retained. Optional onEffect runs once for each
+// fire offered.
+func NewSQLDeliveryArbiter(database db.Handle, retained RetainedBodyStore, onEffect func(DeliveryEnvelope)) *SQLDeliveryArbiter {
+	return &SQLDeliveryArbiter{
+		db: database, retained: retained, onEffect: onEffect,
+		waiters:  map[string]map[int64]chan struct{}{},
+		reserved: map[string]bool{},
+		unstored: map[string]DeliveryEnvelope{},
+	}
+}
+
+// Fire is a reserved fire. Release ends the reservation: a message that shows
+// the fire has closed it by then, and otherwise the next wait gets it.
+type Fire struct {
+	ID       string
+	Envelope DeliveryEnvelope
+	Release  func()
+}
+
+// Present offers the fire that the evaluation recorded under reservationID.
+// Offering it again changes nothing. A row that is gone was withdrawn with its
+// subscription.
+func (a *SQLDeliveryArbiter) Present(ctx context.Context, reservationID string, env DeliveryEnvelope) error {
+	if a == nil || a.db == nil {
+		return errors.New("delivery arbiter database is nil")
+	}
+	if reservationID == "" {
+		return errors.New("presentation reservation ID is required")
+	}
+	offered := env
+	offered.Rows = nil
+	envelope, err := json.Marshal(offered)
+	if err != nil {
+		return err
+	}
+	keepStored := len(env.Rows) > 0
+	if slices.ContainsFunc(env.Rows, func(r Row) bool { return !r.Persistable }) {
+		a.mu.Lock()
+		a.unstored[reservationID] = env
+		a.mu.Unlock()
+	}
+	offeredNow, err := a.offer(ctx, reservationID, env, string(envelope), keepStored)
+	if err != nil || !offeredNow {
+		return err
+	}
+	if a.onEffect != nil {
+		a.onEffect(env)
+	}
+	a.wake(env.Handle)
+	return nil
+}
+
+// offer marks the fire offered and records that its session was not told of it.
+func (a *SQLDeliveryArbiter) offer(ctx context.Context, id string, env DeliveryEnvelope, envelope string, keepStored bool) (offered bool, err error) {
+	at := time.Now().UTC()
+	err = db.InTx(ctx, a.db, db.New(a.db), nil, func(_ *db.Queries, tx *sql.Tx) error {
+		// The recorded envelope says how its rows are stored. Only one without rows
+		// may have changed since, such as one a narrowed grant emptied.
+		res, err := tx.ExecContext(ctx, `
+UPDATE watch_query_deliveries
+SET offered_at = ?1, visibility_fingerprint = ?2,
+    envelope_json = CASE WHEN ?3 THEN envelope_json ELSE ?4 END
+WHERE presentation_id = ?5 AND offered_at IS NULL`,
+			at.Format(time.RFC3339Nano), env.VisibilityFingerprint, keepStored, envelope, id)
+		if err != nil {
+			return err
+		}
+		affected, err := res.RowsAffected()
+		if err != nil || affected == 0 {
+			return err
+		}
+		offered = true
+		var sessionID, mode string
+		if err := tx.QueryRowContext(ctx, `
+SELECT fire.session_id, sub.delivery_mode
+FROM watch_query_deliveries fire JOIN watch_query_subscriptions sub ON sub.watch_id = fire.watch_id
+WHERE fire.presentation_id = ?1`, id).Scan(&sessionID, &mode); err != nil {
+			return err
+		}
+		return owedresults.OpenWatchFireTx(ctx, tx, sessionID, id, mode == DeliverWake, at)
+	})
+	return offered && err == nil, err
+}
+
+// OnRelease adds what runs when a wait of a session is done with a fire.
+func (a *SQLDeliveryArbiter) OnRelease(released func(sessionID string)) {
+	a.released = append(a.released, released)
+}
+
+// Waiting counts the offered fires of handle that no message has shown and no
+// wait holds.
+func (a *SQLDeliveryArbiter) Waiting(ctx context.Context, sessionID, handle string) (waiting int, err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	rows, err := a.db.QueryContext(ctx, `
+SELECT presentation_id FROM watch_query_deliveries
+WHERE handle = ?1 AND session_id = ?2 AND offered_at IS NOT NULL AND shown_at IS NULL`, handle, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return 0, err
+		}
+		if !a.reserved[id] {
+			waiting++
+		}
+	}
+	return waiting, rows.Err()
+}
+
+// TakeBack forgets the rows held in memory for a fire that is withdrawn. It
+// returns false while a wait holds the fire.
+func (a *SQLDeliveryArbiter) TakeBack(reservationID string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.reserved[reservationID] {
+		return false
+	}
+	delete(a.unstored, reservationID)
+	return true
+}
+
+// ForgetSession drops the rows held in memory for a deleted session.
+func (a *SQLDeliveryArbiter) ForgetSession(sessionID string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	maps.DeleteFunc(a.unstored, func(_ string, env DeliveryEnvelope) bool { return env.RecipientSessionID == sessionID })
+}
+
+// RegisterWaiter subscribes to offers for a subscription handle. Several waits
+// on one handle coexist; cancel removes only this one.
+func (a *SQLDeliveryArbiter) RegisterWaiter(handle string) (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.nextToken++
+	token := a.nextToken
+	if a.waiters[handle] == nil {
+		a.waiters[handle] = map[int64]chan struct{}{}
+	}
+	a.waiters[handle][token] = ch
+	return ch, func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		delete(a.waiters[handle], token)
+		if len(a.waiters[handle]) == 0 {
+			delete(a.waiters, handle)
+		}
+	}
+}
+
+func (a *SQLDeliveryArbiter) wake(handle string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, ch := range a.waiters[handle] {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// Reserve holds the oldest fire of handle that caller may see and no message
+// has shown. It returns false when none waits, and ErrVisibilityChanged when the
+// only ones waiting were captured under another visibility; they stay.
+func (a *SQLDeliveryArbiter) Reserve(ctx context.Context, handle string, caller RouteContext) (Fire, bool, error) {
+	if a == nil || a.db == nil {
+		return Fire{}, false, errors.New("delivery arbiter database is nil")
+	}
+	if caller.SessionID == "" || caller.OwnerID == "" || caller.VisibilityFingerprint == "" {
+		return Fire{}, false, ErrAuthorityUnavailable
+	}
+	fire, found, withheld, err := a.holdOldest(ctx, handle, caller)
+	if err != nil {
+		return Fire{}, false, err
+	}
+	if !found {
+		if withheld {
+			return Fire{}, false, ErrVisibilityChanged
+		}
+		return Fire{}, false, nil
+	}
+	if err := loadRetainedRows(ctx, a.retained, &fire.Envelope); err != nil {
+		fire.Release()
+		return Fire{}, false, err
+	}
+	return fire, true, nil
+}
+
+// holdOldest reads and reserves under one lock. A reservation ends only after
+// the message closing its row is stored, so a row read as open and not reserved
+// is in no message.
+func (a *SQLDeliveryArbiter) holdOldest(ctx context.Context, handle string, caller RouteContext) (fire Fire, found, withheld bool, err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	rows, err := a.db.QueryContext(ctx, `
+SELECT presentation_id, envelope_json, visibility_fingerprint
+FROM watch_query_deliveries
+WHERE handle = ?1 AND session_id = ?2 AND owner_id = ?3 AND offered_at IS NOT NULL AND shown_at IS NULL
+ORDER BY id`, handle, caller.SessionID, caller.OwnerID)
+	if err != nil {
+		return Fire{}, false, false, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id, stored, visibility string
+		if err := rows.Scan(&id, &stored, &visibility); err != nil {
+			return Fire{}, false, false, err
+		}
+		if a.reserved[id] {
+			continue
+		}
+		var env DeliveryEnvelope
+		if err := json.Unmarshal([]byte(stored), &env); err != nil {
+			return Fire{}, false, false, fmt.Errorf("malformed delivery envelope %s: %w", id, err)
+		}
+		if env.Reason != DeliveryTerminal && env.Reason != DeliveryBasisChanged && visibility != caller.VisibilityFingerprint {
+			withheld = true
+			continue
+		}
+		if whole, ok := a.unstored[id]; ok {
+			env = whole
+		}
+		a.reserved[id] = true
+		release := func() { a.release(context.WithoutCancel(ctx), id, handle, caller.SessionID) }
+		return Fire{ID: id, Envelope: env, Release: release}, true, false, nil
+	}
+	return Fire{}, false, withheld, rows.Err()
+}
+
+func (a *SQLDeliveryArbiter) release(ctx context.Context, id, handle, sessionID string) {
+	a.mu.Lock()
+	held := a.reserved[id]
+	delete(a.reserved, id)
+	if _, ok := a.unstored[id]; ok {
+		var shown bool
+		if err := a.db.QueryRowContext(ctx, `SELECT shown_at IS NOT NULL FROM watch_query_deliveries WHERE presentation_id = ?1`, id).Scan(&shown); err != nil || shown {
+			delete(a.unstored, id)
+		}
+	}
+	a.mu.Unlock()
+	if !held {
+		return
+	}
+	a.wake(handle)
+	for _, released := range a.released {
+		released(sessionID)
+	}
+}

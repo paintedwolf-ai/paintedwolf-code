@@ -74,6 +74,8 @@ type Relation struct {
 	// columns that carry table-valued arguments, after them.
 	Columns   []string
 	Arguments []string
+	// Watch carries compiled watchability metadata when declared in the catalog.
+	Watch *Watch
 }
 
 // All returns a copy of every compiled relation in name order.
@@ -199,6 +201,9 @@ type ReadRow struct {
 
 // read dispatches one statement read to a bound reader.
 type reader func(context.Context, Request) ([]ReadRow, []CoverageEntry, error)
+
+// Serves reports whether a reader is bound for a relation.
+func (r *Readers) Serves(name Name) bool { return r != nil && r.reader(name) != nil }
 
 // ReadRows calls the reader bound for a relation once and returns its rows
 // with per-row untrusted flags in visible column order alongside any typed

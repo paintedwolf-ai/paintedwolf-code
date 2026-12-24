@@ -30,40 +30,23 @@ func (m *Service) SetCalls(cm call.CallManager) {
 // ErrTaskUnavailable stops a worker whose confinement could not be established.
 var ErrTaskUnavailable = errors.New("worker task unavailable")
 
-// Enrich binds child-session worker state.
+// ErrBranchUnclaimed reports a worker whose branch only its own run may claim.
+var ErrBranchUnclaimed = errors.New("worker branch unclaimed")
+
+// ErrWorkerFinished reports a worker job that has ended.
+var ErrWorkerFinished = errors.New("worker job finished")
+
+// Enrich binds child-session worker state, claiming the worker's branch.
 func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.ToolContext) (tools.ToolContext, error) {
-	if !sess.IsWorkerChild() {
-		return tctx, nil
+	task, err := m.workerTask(ctx, sess, tctx)
+	if err != nil || task == nil {
+		return tctx, err
 	}
-	parentID := strings.TrimSpace(sess.ParentSessionID)
-	jobID := strings.TrimSpace(tctx.Identity.WorkerJobID)
-	if jobID == "" {
-		jobID = workercontext.Job(ctx)
-	}
-	if m == nil || m.tasks == nil {
-		if jobID == "" {
-			return tctx, nil
-		}
-		return tctx, fmt.Errorf("%w: no task reader", ErrTaskUnavailable)
-	}
-	if jobID == "" {
-		return tctx, fmt.Errorf("worker job id required")
-	}
-	task, found, err := m.tasks.ReadTask(ctx, jobID)
+	claims, err := m.claimsBranch(ctx, task)
 	if err != nil {
-		return tctx, fmt.Errorf("%w: %w", ErrTaskUnavailable, err)
+		return tctx, err
 	}
-	if !found || task == nil {
-		return tctx, fmt.Errorf("%w: job not found", ErrTaskUnavailable)
-	}
-	// A write worker claims its branch; a reviewer its view of the subject.
-	ownWorkspace := task.EffectiveScope().IsWrite()
-	if !ownWorkspace && m.branches != nil {
-		if ownWorkspace, err = m.branches.ReviewsWorker(ctx, task); err != nil {
-			return tctx, fmt.Errorf("%w: %w", ErrTaskUnavailable, err)
-		}
-	}
-	if strings.TrimSpace(task.WorkspaceRoot) == "" && ownWorkspace {
+	if claims {
 		if m.branches == nil {
 			return tctx, fmt.Errorf("worker branch claim not available")
 		}
@@ -76,6 +59,85 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 		}
 		task = claimed
 	}
+	tctx, err = m.bindTask(ctx, sess, tctx, task)
+	if err != nil {
+		return tctx, err
+	}
+	root := strings.TrimSpace(task.WorkspaceRoot)
+	if root != "" && !tctx.Source.ReadOnly {
+		_, _ = m.BindPreparedBranch(root, task.ID, sess.ID)
+	}
+	m.EnsureTracker(task.ID, sess.ID, firstNonEmpty(task.WorkspacePath, sess.WorkspacePath), root, tctx.Source.Roots)
+	return tctx, nil
+}
+
+// Observe binds child-session worker state for a host read on the worker's
+// behalf. It never claims a branch or starts tracking.
+func (m *Service) Observe(ctx context.Context, sess *api.Session, tctx tools.ToolContext) (tools.ToolContext, error) {
+	task, err := m.workerTask(ctx, sess, tctx)
+	if err != nil || task == nil {
+		return tctx, err
+	}
+	if task.Status.IsTerminal() {
+		return tctx, ErrWorkerFinished
+	}
+	claims, err := m.claimsBranch(ctx, task)
+	if err != nil {
+		return tctx, err
+	}
+	if claims {
+		return tctx, ErrBranchUnclaimed
+	}
+	return m.bindTask(ctx, sess, tctx, task)
+}
+
+// claimsBranch reports a write worker without its branch, or a reviewer
+// without its view of the subject.
+func (m *Service) claimsBranch(ctx context.Context, task *api.WorkerTask) (bool, error) {
+	if strings.TrimSpace(task.WorkspaceRoot) != "" {
+		return false, nil
+	}
+	if task.EffectiveScope().IsWrite() || m.branches == nil {
+		return task.EffectiveScope().IsWrite(), nil
+	}
+	reviews, err := m.branches.ReviewsWorker(ctx, task)
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrTaskUnavailable, err)
+	}
+	return reviews, nil
+}
+
+// workerTask reads the job a worker session runs. It is nil outside a worker.
+func (m *Service) workerTask(ctx context.Context, sess *api.Session, tctx tools.ToolContext) (*api.WorkerTask, error) {
+	if !sess.IsWorkerChild() {
+		return nil, nil
+	}
+	jobID := strings.TrimSpace(tctx.Identity.WorkerJobID)
+	if jobID == "" {
+		jobID = workercontext.Job(ctx)
+	}
+	if m == nil || m.tasks == nil {
+		if jobID == "" {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("%w: no task reader", ErrTaskUnavailable)
+	}
+	if jobID == "" {
+		return nil, fmt.Errorf("worker job id required")
+	}
+	task, found, err := m.tasks.ReadTask(ctx, jobID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrTaskUnavailable, err)
+	}
+	if !found || task == nil {
+		return nil, fmt.Errorf("%w: job not found", ErrTaskUnavailable)
+	}
+	return task, nil
+}
+
+// bindTask scopes a tool context to a worker's task and workspace.
+func (m *Service) bindTask(ctx context.Context, sess *api.Session, tctx tools.ToolContext, task *api.WorkerTask) (tools.ToolContext, error) {
+	parentID := strings.TrimSpace(sess.ParentSessionID)
 	tctx.Source.ReadOnly = tctx.Source.ReadOnly || !task.EffectiveScope().IsWrite()
 	tctx.Identity.WorkerJobID = task.ID
 	tctx.Identity.WorkerRecordID = strings.TrimSpace(task.WorkerRecordID)
@@ -125,11 +187,7 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 			return tctx, err
 		}
 		tctx.Source.BranchWorkspace = branchState
-		if !tctx.Source.ReadOnly {
-			_, _ = m.BindPreparedBranch(root, task.ID, sess.ID)
-		}
 	}
-	m.EnsureTracker(task.ID, sess.ID, firstNonEmpty(task.WorkspacePath, sess.WorkspacePath), strings.TrimSpace(task.WorkspaceRoot), tctx.Source.Roots)
 	return tctx, nil
 }
 

@@ -1,0 +1,394 @@
+// Package queryengine implements the shared SQL query subscription engine
+// for agent wait/subscribe builtins and standing watches.
+package queryengine
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/sqlshape"
+)
+
+const (
+	MaxEvaluationRows = 10_000
+	// OccurrencePageSize is how many occurrences one evaluation reads.
+	OccurrencePageSize    = 1_000
+	MaxConcurrentAgentPer = 2
+	MaxConsecutiveSQLFail = 3
+	// MaxLiveSubscriptions is how many live subscriptions one session may hold.
+	MaxLiveSubscriptions = 8
+	// MaxFireBytes bounds the rows of one fire. A larger single row is told alone.
+	MaxFireBytes = 1 << 20
+	// MaxUnreadBytes is where the rows of a session's unread fires stop its
+	// subscriptions from collecting more until some are read.
+	MaxUnreadBytes = 8 << 20
+	// RetainedRowsLifetime is how long the rows of a fire are kept.
+	RetainedRowsLifetime = 7 * 24 * time.Hour
+)
+
+// retryDelays is the backoff of an evaluation that did not commit. A read that
+// is still contended after the last one ends the watch.
+var retryDelays = [...]time.Duration{250 * time.Millisecond, 500 * time.Millisecond, time.Second, 2 * time.Second}
+
+// StoreKey uniquely identifies one entry in a subscription's position vector.
+type StoreKey struct {
+	Database string `json:"database,omitempty"`
+	Store    string `json:"store"`
+	Table    string `json:"table,omitempty"`
+}
+
+// PositionVector holds the revision of every store/table in a read set.
+type PositionVector struct {
+	Entries map[StoreKey]int64 `json:"entries"`
+}
+
+// NewPositionVector returns an initialized PositionVector.
+func NewPositionVector() PositionVector {
+	return PositionVector{Entries: map[StoreKey]int64{}}
+}
+
+// Clone returns a deep copy of the position vector.
+func (v PositionVector) Clone() PositionVector {
+	out := NewPositionVector()
+	for k, rev := range v.Entries {
+		out.Entries[k] = rev
+	}
+	return out
+}
+
+// AtLeast reports whether every entry in v is >= the corresponding entry in other.
+func (v PositionVector) AtLeast(other PositionVector) bool {
+	for k, oRev := range other.Entries {
+		if v.Entries[k] < oRev {
+			return false
+		}
+	}
+	return true
+}
+
+// AnyAdvanced reports whether any entry in v is strictly > other.
+func (v PositionVector) AnyAdvanced(other PositionVector) bool {
+	for k, rev := range v.Entries {
+		if rev > other.Entries[k] {
+			return true
+		}
+	}
+	return false
+}
+
+// AdvanceKind is the closed set of subscription advance kinds.
+type AdvanceKind string
+
+const (
+	AdvanceData AdvanceKind = "data"
+	// AdvanceObserved is an advance of an in-memory store. It is never stored.
+	AdvanceObserved   AdvanceKind = "observed"
+	AdvanceVisibility AdvanceKind = "visibility"
+	AdvanceCatalog    AdvanceKind = "catalog"
+)
+
+// VisibilityReason is the typed reason carried by a basis_changed delivery.
+type VisibilityReason string
+
+const (
+	VisRootAttached     VisibilityReason = "root_attached"
+	VisRootDetached     VisibilityReason = "root_detached"
+	VisRootReplaced     VisibilityReason = "root_replaced"
+	VisRootHidden       VisibilityReason = "root_hidden"
+	VisReadGrantChanged VisibilityReason = "read_grant_changed"
+	VisRedactionChanged VisibilityReason = "redaction_changed"
+)
+
+// SubscriptionState is the lifecycle state of a query subscription.
+type SubscriptionState string
+
+const (
+	StateReconciling            SubscriptionState = "reconciling"
+	StateWaitingForCompleteness SubscriptionState = "waiting_for_completeness"
+	StateArmed                  SubscriptionState = "armed"
+	StateTerminal               SubscriptionState = "terminal"
+)
+
+// TerminalReason is the closed set of WATCH_TERMINAL reasons.
+type TerminalReason string
+
+const (
+	TerminalCompleted        TerminalReason = "completed"
+	TerminalExpired          TerminalReason = "expired"
+	TerminalCanceled         TerminalReason = "canceled"
+	TerminalAuthorityLost    TerminalReason = "authority_lost"
+	TerminalUnsettledInputs  TerminalReason = "unsettled_inputs"
+	TerminalFeedsOwnDelivery TerminalReason = "feeds_own_delivery"
+	TerminalRelationRemoved  TerminalReason = "relation_removed"
+	TerminalBudget           TerminalReason = "budget"
+	TerminalSQLError         TerminalReason = "sql_error"
+	// TerminalSessionStopped is the end that a person's stop of the session gives.
+	TerminalSessionStopped TerminalReason = "session_stopped"
+	// TerminalUnreadable ends a subscription whose stored state does not decode.
+	TerminalUnreadable TerminalReason = "stored_state_unreadable"
+)
+
+// withdrawsFires reports whether a subscription that ends for this reason takes
+// back the fires it has not offered yet: its owner stopped it, or may no longer
+// read what it read.
+func (r TerminalReason) withdrawsFires() bool {
+	return r == TerminalCanceled || r == TerminalAuthorityLost || r == TerminalRelationRemoved
+}
+
+// DeliveryReason is the typed reason on a DeliveryEnvelope.
+type DeliveryReason string
+
+const (
+	DeliveryChanged      DeliveryReason = "changed"
+	DeliverySatisfied    DeliveryReason = "satisfied"
+	DeliveryOccurrences  DeliveryReason = "occurrences"
+	DeliveryEpochReset   DeliveryReason = "epoch_reset"
+	DeliveryOverflow     DeliveryReason = "overflow"
+	DeliveryBasisChanged DeliveryReason = "basis_changed"
+	DeliveryEndOfOutput  DeliveryReason = "end_of_output"
+	DeliveryTerminal     DeliveryReason = "terminal"
+)
+
+// EvalErrorCode distinguishes budget vs runtime SQL errors.
+type EvalErrorCode string
+
+const (
+	EvalErrBudget   EvalErrorCode = "budget"
+	EvalErrSQLError EvalErrorCode = "sql_error"
+)
+
+// EvalError is returned by SourceEvaluator.Evaluate on budget or SQL failure.
+type EvalError struct {
+	Code    EvalErrorCode
+	Limit   string // the budget that ran out, such as "rows"
+	Message string
+}
+
+func (e *EvalError) Error() string {
+	if e.Limit != "" {
+		return "WATCH_QUERY_EVALUATION_FAILED (" + string(e.Code) + ": " + e.Limit + "): " + e.Message
+	}
+	return "WATCH_QUERY_EVALUATION_FAILED (" + string(e.Code) + "): " + e.Message
+}
+
+// Row is one typed result row produced by an evaluation.
+type Row struct {
+	Values          []sqlshape.ParamValue `json:"values"`
+	Untrusted       bool                  `json:"untrusted,omitempty"`
+	Persistable     bool                  `json:"persistable,omitempty"`
+	OccurrenceEpoch string                `json:"occurrence_epoch,omitempty"`
+	OccurrenceSeq   int64                 `json:"occurrence_seq,omitempty"`
+	DueInstant      *time.Time            `json:"due_instant,omitempty"`
+	StoredWall      *time.Time            `json:"stored_wall,omitempty"`
+	StoredMono      *time.Duration        `json:"stored_mono,omitempty"`
+	Enrichment      map[string]any        `json:"enrichment,omitempty"`
+}
+
+// size is what the values of the row take when they are stored or printed.
+func (r Row) size() int64 {
+	encoded, _ := json.Marshal(r.Values)
+	return int64(len(encoded))
+}
+
+// EvalSnapshot is the result of evaluating a subscription at one read basis.
+type EvalSnapshot struct {
+	Columns  []string
+	Rows     []Row
+	Complete bool
+	// CompleteBranches says that the snapshot is not complete, and that its rows
+	// are those of the statement's branches that are.
+	CompleteBranches      bool
+	IncompleteReason      string
+	Position              PositionVector
+	VisibilityFingerprint string
+	ViewDigests           map[string]string
+	AttachmentIDs         map[string]string
+	WallClock             time.Time
+	MonoClock             time.Duration
+	// Occurrence metadata at this snapshot.
+	OccurrenceEpoch string
+	// OnlyLaterRows is true when a write during the read can only add later rows,
+	// so the snapshot stands although its source moved on.
+	OnlyLaterRows       bool
+	OldestRetainedSeq   int64
+	LatestOccurrenceSeq int64
+	HasMorePages        bool
+	EndOfOutput         bool
+	// Produced clock rows (including rows filtered out by other WHERE predicates)
+	// so due-time calculation covers every produced row (SD21 §8).
+	ClockRows []Row
+	// NextGeneratedDue is the next due instant for a generated relation (calendar).
+	NextGeneratedDue *time.Time
+}
+
+// decides reports whether the snapshot can settle the subscription's condition.
+func (s EvalSnapshot) decides() bool { return s.Complete || s.CompleteBranches }
+
+// OccurrenceWatermark captures an occurrence relation's state at registration.
+type OccurrenceWatermark struct {
+	Epoch             string
+	LatestSeq         int64
+	OldestRetainedSeq int64
+	OpenKeys          []int64 // for --since open
+}
+
+// RouteContext identifies the recipient's authority and visibility scope.
+type RouteContext struct {
+	ProjectID             string
+	SessionID             string
+	OwnerID               string
+	Role                  string
+	VisibilityFingerprint string
+	RootID                string
+	BaselineID            string
+	IncludedResults       []string
+	CatalogVersion        int64
+}
+
+// SourceEvaluator is the Go interface bridging the subscription engine to
+// SQLite execution and relation readers (SD22 question/time relations, SD11
+// scan relations, SD24 root relations, etc.).
+type SourceEvaluator interface {
+	Authorize(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error)
+	// OpenWatermark opens the sources a registration watermark reads.
+	OpenWatermark(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest, analysis *sqlshape.Analysis) (WatermarkSource, error)
+	Evaluate(ctx context.Context, route RouteContext, sub *Subscription) (EvalSnapshot, error)
+	ValidateBasis(ctx context.Context, route RouteContext, snap EvalSnapshot) (bool, error)
+	// CheckKnownKeys optionally checks whether bound unique key values exist in
+	// the preview snapshot (SD21 §5b).
+	CheckKnownKeys(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest, analysis *sqlshape.Analysis) (map[string]bool, error)
+}
+
+// WatermarkSource reads one registration watermark.
+type WatermarkSource interface {
+	Read(ctx context.Context) (PositionVector, OccurrenceWatermark, error)
+	Close() error
+}
+
+// HostKeyProvider supplies the host watch root key from the credential store.
+// It is never persisted beside row hashes.
+type HostKeyProvider interface {
+	HostWatchKey(ctx context.Context) ([]byte, error)
+}
+
+// ChangeDescription reports exact multiset or keyed transition counts.
+type ChangeDescription struct {
+	Added          int                     `json:"added"`
+	Removed        int                     `json:"removed"`
+	Updated        int                     `json:"updated,omitempty"`
+	BecameEmpty    bool                    `json:"became_empty,omitempty"`
+	BecameNonEmpty bool                    `json:"became_non_empty,omitempty"`
+	KeyStability   sqlshape.KeyStability   `json:"key_stability,omitempty"`
+	RemovedKeys    [][]sqlshape.ParamValue `json:"removed_keys,omitempty"` // populated only for KeyDisclosureRetained
+}
+
+// OverflowNotice reports unexamined source rows evicted before evaluation.
+type OverflowNotice struct {
+	Epoch        string `json:"epoch"`
+	GapFirstSeq  int64  `json:"gap_first_seq"`
+	GapLastSeq   int64  `json:"gap_last_seq"`
+	EligibleLost string `json:"eligible_lost"` // always "unknown"; never reconstructed
+}
+
+// MissedInstants summarizes coalesced due instants across downtime (SD21 §8).
+type MissedInstants struct {
+	Count int       `json:"count"`
+	First time.Time `json:"first"`
+	Last  time.Time `json:"last"`
+}
+
+// OccurrenceKeyRef carries durable occurrence key metadata when non-persistable
+// row content cannot be persisted across a restart, without fabricating empty
+// row shells in DeliveryEnvelope.Rows (SD21 §13).
+type OccurrenceKeyRef struct {
+	Epoch string `json:"epoch,omitempty"`
+	Seq   int64  `json:"seq"`
+}
+
+// Execer is the transaction that stores rows with the fire they belong to.
+type Execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// RetainedBodyStore persists screened persistable row payloads through the
+// host retained-result store with explicit lifetime (SD21 §13).
+type RetainedBodyStore interface {
+	StoreRetainedRows(ctx context.Context, tx Execer, watchID, refID string, rows []Row, expiresAt time.Time) (handle string, err error)
+	LoadRetainedRows(ctx context.Context, handle string) ([]Row, error)
+	DeleteRetainedRows(ctx context.Context, handle string) error
+}
+
+// How a subscription's fires reach the session: with its next turn, or by
+// starting one.
+const (
+	DeliverCollect = "collect"
+	DeliverWake    = "wake"
+)
+
+// PresentationArbiter owns recipient-visible presentation under a stable
+// reservation ID so acknowledgement loss after presentation never produces a
+// duplicate recipient-visible effect (SD22 §5).
+type PresentationArbiter interface {
+	Present(ctx context.Context, reservationID string, env DeliveryEnvelope) error
+	// TakeBack forgets an offer that is withdrawn. It returns false while a wait
+	// holds the fire.
+	TakeBack(reservationID string) bool
+	// OnRelease adds what runs when a wait of a session is done with a fire.
+	OnRelease(func(sessionID string))
+}
+
+// DeliveryEnvelope is the structured output of a subscription fire or notice (SD21 §13).
+type DeliveryEnvelope struct {
+	Handle           string           `json:"handle"`
+	WatchID          string           `json:"watch_id"`
+	StatementHash    string           `json:"statement_hash"`
+	Mode             sqlshape.Mode    `json:"mode"`
+	Reason           DeliveryReason   `json:"reason"`
+	VisibilityReason VisibilityReason `json:"visibility_reason,omitempty"`
+	TerminalReason   TerminalReason   `json:"terminal_reason,omitempty"`
+	// ExceededLimit names the budget that ended the subscription.
+	ExceededLimit  string `json:"exceeded_limit,omitempty"`
+	PositionToken  string `json:"position_token"`
+	Complete       bool   `json:"complete"`
+	TotalCount     int    `json:"total_count"`
+	DeliveredCount int    `json:"delivered_count"`
+	CompactedCount int    `json:"compacted_count,omitempty"`
+	// OmittedCount is how many rows did not fit into the fire.
+	OmittedCount int `json:"omitted_count,omitempty"`
+	// CollectingStopped says that the session's subscriptions collect nothing more
+	// until its unread fires are read.
+	CollectingStopped bool               `json:"collecting_stopped,omitempty"`
+	EvidenceExpired   bool               `json:"evidence_expired,omitempty"`
+	Change            *ChangeDescription `json:"change,omitempty"`
+	Overflow          *OverflowNotice    `json:"overflow,omitempty"`
+	Missed            *MissedInstants    `json:"missed,omitempty"`
+	Columns           []string           `json:"columns,omitempty"`
+	Rows              []Row              `json:"rows,omitempty"`
+	// RowBytes is the size of the rows as they were made, also once they are gone.
+	RowBytes              int64              `json:"-"`
+	OccurrenceKeys        []OccurrenceKeyRef `json:"occurrence_keys,omitempty"`
+	Untrusted             bool               `json:"untrusted,omitempty"`
+	RetainedBodyHandle    string             `json:"retained_body_handle,omitempty"`
+	VisibilityFingerprint string             `json:"visibility_fingerprint,omitempty"`
+	RecipientSessionID    string             `json:"recipient_session_id,omitempty"`
+	RecipientOwnerID      string             `json:"recipient_owner_id,omitempty"`
+	CapturedBootID        string             `json:"captured_boot_id,omitempty"`
+	PresentationID        string             `json:"presentation_id,omitempty"`
+	CausalWatchIDs        []string           `json:"causal_watch_ids,omitempty"`
+	DeliveredAt           time.Time          `json:"delivered_at"`
+}
+
+// AdvanceEvent signals a source, visibility, or catalog change to the engine.
+type AdvanceEvent struct {
+	Kind             AdvanceKind
+	Store            StoreKey
+	Revision         int64
+	VisibilityReason VisibilityReason
+	NewRoute         *RouteContext
+	CatalogVersion   int64
+	CausalWatchIDs   []string
+	// SessionID limits an observed advance to one session; empty reaches all.
+	SessionID string
+}

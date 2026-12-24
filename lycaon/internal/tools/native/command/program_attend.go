@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
@@ -310,7 +311,7 @@ func (r *ProgramRuntime) interruptProgram(ctx context.Context, run *programRun, 
 func (r *ProgramRuntime) recordDetachedSettlement(ctx context.Context, run *programRun, ending *programEnding) {
 	ending.recordOnce.Do(func() {
 		r.recordParkedRun(ctx, run)
-		recordDetachedEffects(ctx, r.Effects, run)
+		recordDetachedEffects(ctx, r.Effects, run, ending.err)
 		r.reviewProgramPathRefusals(ctx, run)
 	})
 }
@@ -333,16 +334,35 @@ func recordDetachedRun(ctx context.Context, sourceRuns SourceRunRecorder, sessio
 	sourceRuns.RecordSourceRunEvidence(ctx, sess.ID, sess, tool, *capture)
 }
 
-// Commit effects recorded after the program's tool result was published.
-func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink, run *programRun) {
-	late := run.tc.Effects.Out.TakeCommitted()
+// Commit effects recorded after the program's tool result was published. The
+// settled program stored its output, so the fires it printed are shown; a
+// program that failed to settle showed none.
+func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink, run *programRun, failed error) {
+	late, fires := run.tc.Effects.Out.TakeCommitted(), run.tc.Effects.Out.TakeShownFires()
+	if effects == nil || failed != nil {
+		tools.ReleaseFires(fires)
+		fires = nil
+	}
 	if effects == nil {
 		return
 	}
 	effects.AppendProgramEffects(ctx, run.tc.Identity.SessionID, run.tc.Identity.ToolCallID, tools.ProgramEffects{
 		FileEdits: late.FileEdits, Omitted: late.FileEditsOmitted, OmittedEdits: late.OmittedFileEdits(),
-		SourceContext: late.SourceContext, Observation: observationFact(run.window.fact()),
+		SourceContext: late.SourceContext, Observation: observationFact(run.window.fact()), ShownFires: fires,
 	})
+}
+
+// recordJobFires records the fires that & jobs printed after their program
+// ended.
+func recordJobFires(ctx context.Context, effects tools.ProgramEffectSink, run *programRun, failed error) {
+	fires := run.tc.Effects.Out.TakeShownFires()
+	if effects == nil || failed != nil {
+		tools.ReleaseFires(fires)
+		return
+	}
+	if len(fires) > 0 {
+		effects.AppendProgramEffects(ctx, run.tc.Identity.SessionID, run.tc.Identity.ToolCallID, tools.ProgramEffects{ShownFires: fires})
+	}
 }
 
 // ReceiptResult is a program's result as its durable receipts record it, for
@@ -422,10 +442,14 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	lifetime := &programLifetime{release: e.release}
 	defer lifetime.callerDone()
 	settler := objective.Settler{Recorder: r.Recorder, ProgressStore: r.ProgressStore}
+	var jobsOutlive atomic.Bool
 	delayed := newDelayedVerificationHook(run, e, settler, r.SourceRuns, r.Sessions)
 	r.Supervisor.AfterJobs(run.root.Identity.ProgramID, func(stopped bool) {
 		settlement, err := settleProgram(ctx, r.Recorder, run, result, evaluated, stopped)
 		settled <- err
+		if jobsOutlive.Load() {
+			recordJobFires(context.WithoutCancel(ctx), r.Effects, run, err)
+		}
 		delayed.onAfterJobs(ctx, settlement, err)
 		lifetime.settled()
 	})
@@ -436,6 +460,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		settledNow = true
 	default:
 		// & jobs still run under supervision; the program settles when they end.
+		jobsOutlive.Store(true)
 	}
 	feedbackCtx := ctx
 	if errors.Is(evalErr, ErrProgramInterrupted) {

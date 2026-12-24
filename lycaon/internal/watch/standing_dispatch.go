@@ -315,7 +315,7 @@ func (e *StandingEngine) resumeRun(ctx context.Context, expected, sessionID stri
 	if err := requireActor(ctx, tx, projectID, owner, watchID); err != nil {
 		return err
 	}
-	if stopped, err := isStoppedTx(ctx, tx, sessionID); err != nil {
+	if stopped, err := SessionStoppedTx(ctx, tx, sessionID); err != nil {
 		return err
 	} else if stopped || isTreeStopping(e.store, sessionID) {
 		return ErrSessionStopped

@@ -42,7 +42,8 @@ type OwedEntry struct {
 	EarlierRounds []int
 }
 
-// OwedPresenter describes an owed result from the source's own record.
+// OwedPresenter describes an owed result from the source's own record. A notice
+// without an anchor leaves the result owed: another message is showing it.
 type OwedPresenter func(ctx context.Context, sessionID string, entry OwedEntry) (OwedNotice, error)
 
 // PresentOwed installs the presenter for a kind. A kind without one stays owed.
@@ -118,11 +119,20 @@ type owedEntry struct {
 	covers []owedresults.Occurrence
 }
 
-// owedEntries gives each worker one entry, for its latest round.
+// owedEntries gives each worker one entry, for its latest round, and each
+// subscription one for all its fires.
 func owedEntries(rows []owedresults.Row, standings map[string]workerstate.ResultStanding) []owedEntry {
 	entries := make([]owedEntry, 0, len(rows))
 	byWorker := map[string]int{}
+	byHandle := map[string]int{}
 	for _, row := range rows {
+		if row.Handle != "" {
+			if at, seen := byHandle[row.Handle]; seen {
+				entries[at].covers = append(entries[at].covers, row.Occurrence)
+				continue
+			}
+			byHandle[row.Handle] = len(entries)
+		}
 		at, seen := byWorker[row.WorkerID]
 		if row.WorkerID == "" || !seen {
 			if row.WorkerID != "" {
@@ -179,12 +189,16 @@ func (m *Service) deliverOwed(ctx context.Context, sessionID string, shows map[o
 
 func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []owedEntry, live kick.CoordinatorKickRenderContext) error {
 	msgs := make([]api.Message, 0, len(entries))
+	covers := make([][]owedresults.Occurrence, 0, len(entries))
 	var shown []func()
 	asked := map[string]bool{}
 	for _, entry := range entries {
 		notice, err := m.presenters[entry.Kind](ctx, sessionID, entry.OwedEntry)
 		if err != nil {
 			return fmt.Errorf("describe owed %s %s: %w", entry.Kind, entry.SourceID, err)
+		}
+		if notice.Anchor == "" {
+			continue
 		}
 		view := live
 		view.CompletedResult, view.DecisionPending, view.ObservedWorker = notice.Result, notice.DecisionPending, notice.Worker
@@ -196,18 +210,18 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []ow
 		}
 		msg := hostKickMessage(uuid.NewString(), notice.Anchor.String(), rendered.Text, rendered.Parts, time.Now().UTC())
 		msg.WorkerID = notice.WorkerJob
-		msgs = append(msgs, msg)
+		msgs, covers = append(msgs, msg), append(covers, entry.covers)
 		if notice.Shown != nil {
 			shown = append(shown, notice.Shown)
 		}
 	}
 	err := m.transcript.AppendWith(ctx, sessionID, func(tx *sql.Tx) error {
-		for i, entry := range entries {
-			closed, err := owedresults.CloseTx(ctx, tx, sessionID, owedresults.ClosedByOpening, msgs[i].ID, entry.covers)
+		for i, covered := range covers {
+			closed, err := owedresults.CloseTx(ctx, tx, sessionID, owedresults.ClosedByOpening, msgs[i].ID, covered)
 			if err != nil {
 				return err
 			}
-			if len(closed) != len(entry.covers) {
+			if len(closed) != len(covered) {
 				return errShownElsewhere
 			}
 		}

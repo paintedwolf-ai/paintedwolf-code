@@ -143,6 +143,9 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 			}
 			return err
 		}
+		if err := db.CloseShownFiresTx(ctx, tx, id, msg.ID, msg.ShownFires, now); err != nil {
+			return err
+		}
 		if msg.ID == AgentEnabledMessageID(id) {
 			if err := qtx.MarkRootSessionAgentNoticeDelivered(ctx, id); err != nil {
 				return err
@@ -296,6 +299,9 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 		return api.Message{}, err
 	}
 	msg.ID = messageID
+	if err := db.CloseShownFiresTx(ctx, tx, sessionID, messageID, msg.ShownFires, time.Now().UTC()); err != nil {
+		return api.Message{}, err
+	}
 	oldSpillRefs, err := replaceMessageSpillRefs(ctx, qtx, projectID, msg)
 	if err != nil {
 		return api.Message{}, err

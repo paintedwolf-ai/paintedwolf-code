@@ -56,6 +56,7 @@ var invocationOutRules = map[string]mergeRule{
 	"ProgramRefusal":        outerEnvelope,
 	"CommandStarted":        wholeProgramFact,
 	"CommandDeliveryReject": wholeProgramFact,
+	"ShownFires":            wholeProgramFact,
 	"SourceRun":             outerEnvelope,
 	"RetrievedFrom":         outerEnvelope,
 	"CardFacts":             outerEnvelope,

@@ -193,6 +193,18 @@ anchors:
         scan_categories: { type: "string[]" }
         scan_findings_count: { type: int }
 
+  - id: watch.fired
+    title: Watched query fired
+    description: A query the session subscribed to fired, and the session has not been told.
+    trigger_class: wait_trigger
+    surface: coordinator
+    planes: [inform]
+    loop_wake: [breaks_sleep, beside_workers]
+    envelope:
+      vars:
+        watch_handle: { type: string, required: true }
+        watch_unread: { type: int, required: true }
+
   - id: scan.delta
     title: Scan delta observed
     description: An automatic delta scan of files the session's project changed finished with findings introduced or fixed.

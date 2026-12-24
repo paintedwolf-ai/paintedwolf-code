@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/app/sessions"
@@ -30,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
@@ -115,7 +117,14 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 	}); err != nil {
 		return fmt.Errorf("watch tools: %w", err)
 	}
-	if err := b.wireWaitRecovery(subscriptions, waitStore); err != nil {
+	watchQueryEngine, err := b.wireWatchQueryEngine()
+	if err != nil {
+		return fmt.Errorf("watch query engine: %w", err)
+	}
+	if watchStore != nil && b.sessions.Manager.Stops != nil {
+		b.sessions.Manager.Stops.SetWatchStop(watchTreeStopAdapter{store: watchStore, queries: watchQueryEngine})
+	}
+	if err := b.wireWaitRecovery(subscriptions, waitStore, watchQueryEngine); err != nil {
 		return err
 	}
 	b.wireCacheRefresh()
@@ -205,9 +214,6 @@ func wireCoordinatorWatchDelivery(
 		watchStore.SetTreeStoppingFunc(func(sessionID string) bool {
 			return gate.InProgress(context.Background(), sessionID)
 		})
-	}
-	if mgr.Stops != nil {
-		mgr.Stops.SetWatchStop(watchTreeStopAdapter{store: watchStore})
 	}
 	if mgr.Runner != nil && mgr.Runner.Instructions != nil {
 		mgr.Runner.Instructions.SetWatchFenceClearer(watchStore.ClearSessionStopFence)
@@ -473,16 +479,28 @@ func (b *serveBuilder) wireMCP() error {
 	return nil
 }
 
+// watchTreeStopAdapter ends both kinds of watch when a person stops a session.
 type watchTreeStopAdapter struct {
-	store *watch.Store
+	store   *watch.Store
+	queries *queryengine.Engine
 }
 
 func (a watchTreeStopAdapter) FenceWatches(ctx context.Context, sessionIDs []string) error {
-	return a.store.FenceSessions(ctx, sessionIDs)
+	if a.queries == nil {
+		return a.store.FenceSessions(ctx, sessionIDs)
+	}
+	if err := a.store.FenceSessions(ctx, sessionIDs, a.queries.EndStoppedSessionsTx); err != nil {
+		return err
+	}
+	return a.queries.SessionsStopped(ctx, sessionIDs)
 }
 
 func (a watchTreeStopAdapter) ReconcileStoppedWatches(ctx context.Context, sessionIDs []string) (int, error) {
 	summary, err := a.store.ReconcileStoppedSessions(ctx, sessionIDs...)
+	if a.queries != nil {
+		// A registration that committed just before the stop is indexed by now.
+		err = errors.Join(err, a.queries.SessionsStopped(ctx, sessionIDs))
+	}
 	return summary.CanceledCount, err
 }
 

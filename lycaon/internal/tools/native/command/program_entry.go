@@ -88,6 +88,10 @@ type ProgramRuntime struct {
 	SourceRuns     SourceRunRecorder
 	FailureTracker *CommandFailureTracker
 	DerivedWatches DerivedWatchRegistrar
+	// WatchBuiltins binds the query subscription runtime for `wait` and `subscribe`.
+	WatchBuiltins func(tools.ToolContext) WatchBuiltinPort
+	// MaxSleep returns the session's coordinator_max_sleep_ms cap (0 means uncapped).
+	MaxSleep func(ctx context.Context, sessionID string) time.Duration
 	// PortablePython executes managed pytest and markdown-it
 	// command forms inside the curated Portable Python WASI image.
 	PortablePython PythonRunner
@@ -530,14 +534,25 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		}
 	}()
 	jobs := r.Supervisor.Jobs(tc.Identity.SessionID, tc.Identity.ProjectID)
-	builtins := jobBuiltins(jobs, run.commands)
+	var watchPort WatchBuiltinPort
+	if r.WatchBuiltins != nil {
+		watchPort = r.WatchBuiltins(tc)
+	}
+	var maxSleep func(context.Context) time.Duration
+	if r.MaxSleep != nil {
+		sessionID := tc.Identity.SessionID
+		maxSleep = func(callCtx context.Context) time.Duration {
+			return r.MaxSleep(callCtx, sessionID)
+		}
+	}
+	builtins := jobBuiltins(jobs, run.commands, watchPort, maxSleep)
 	listeners := listenerInspection{sessionID: tc.Identity.SessionID, jobs: jobs, ports: r.Ports, review: tc.Execution.ProcessReview}
 	natives := map[string]NativeOperation{
 		"kill":        killOperation(jobs, run.commands["kill"]),
 		"lsof":        listeners.operation(run.commands["lsof"]),
 		"pgrep":       pgrepOperation(jobs, run.commands["pgrep"]),
 		"pkill":       pkillOperation(jobs, run.commands["pkill"]),
-		"sleep":       sleepOperation(run.commands["sleep"]),
+		"sleep":       sleepOperation(run.commands["sleep"], maxSleep),
 		"pytest":      pytestNativeOperation(run.commands["pytest"], run.pythonRunner, run),
 		"markdown-it": markdownItNativeOperation(run.commands["markdown-it"], run.pythonRunner),
 	}

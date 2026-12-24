@@ -81,6 +81,9 @@ func registerBackgroundRunners(b *serveBuilder, app *ServeApp) {
 			}}
 		}
 	}
+	if b.watchQueries != nil {
+		byName["watch-queries"] = registration{run: b.watchQueries.Run}
+	}
 	if b.worker.poller != nil {
 		byName["worker-poller"] = registration{run: b.worker.poller.Run}
 	}

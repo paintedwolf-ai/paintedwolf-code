@@ -155,6 +155,8 @@ type Entry struct {
 	// Reader is none for a relation that no current tool reads. Every entry
 	// states either fields or reader none.
 	Reader Reader `yaml:"reader,omitempty"`
+	// Watch declares subscription watchability metadata for this relation.
+	Watch *Watch `yaml:"watch,omitempty"`
 }
 
 // Catalog is the authored relation catalog.
@@ -264,6 +266,9 @@ func (e Entry) validate() error {
 			return fmt.Errorf("field %q is accounted twice", f.Field)
 		}
 		seen[f.Field] = true
+	}
+	if err := e.Watch.validate(); err != nil {
+		return err
 	}
 	return nil
 }

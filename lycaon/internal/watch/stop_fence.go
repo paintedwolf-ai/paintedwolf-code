@@ -19,8 +19,12 @@ type StopSummary struct {
 	CanceledHandles []string
 }
 
-// FenceSessions writes a durable stop fence across sessionIDs.
-func (s *Store) FenceSessions(ctx context.Context, sessionIDs []string) error {
+// StopStep is work of another store that belongs to the transaction of a stop.
+type StopStep func(ctx context.Context, tx *sql.Tx, sessionIDs []string) error
+
+// FenceSessions writes a durable stop fence across sessionIDs and runs steps in
+// the same transaction.
+func (s *Store) FenceSessions(ctx context.Context, sessionIDs []string, steps ...StopStep) error {
 	if !s.Configured() {
 		return nil
 	}
@@ -47,6 +51,11 @@ func (s *Store) FenceSessions(ctx context.Context, sessionIDs []string) error {
 				stopped_at = excluded.stopped_at,
 				wake_retry_due_at = NULL`,
 			id, nowStr); err != nil {
+			return err
+		}
+	}
+	for _, step := range steps {
+		if err := step(ctx, tx, ids); err != nil {
 			return err
 		}
 	}
@@ -191,7 +200,9 @@ func (s *Store) IsSessionStopped(ctx context.Context, sessionID string) (bool, e
 	return stoppedAt.Valid && strings.TrimSpace(stoppedAt.String) != "", nil
 }
 
-func isStoppedTx(ctx context.Context, tx *sql.Tx, sessionID string) (bool, error) {
+// SessionStoppedTx reports whether a person has stopped sessionID since its last
+// turn, as tx sees it.
+func SessionStoppedTx(ctx context.Context, tx *sql.Tx, sessionID string) (bool, error) {
 	var stoppedAt sql.NullString
 	err := tx.QueryRowContext(ctx,
 		`SELECT stopped_at FROM watch_session_state WHERE session_id = ?`,
