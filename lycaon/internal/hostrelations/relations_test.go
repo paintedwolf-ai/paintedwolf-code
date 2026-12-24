@@ -165,6 +165,7 @@ func markStrings(v reflect.Value, name string) {
 	case reflect.Slice:
 		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
 		markStrings(v.Index(0), name)
+	default: // No other kind of these fields holds text.
 	}
 }
 

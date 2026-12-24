@@ -40,18 +40,26 @@ type runLedger struct {
 	mu        sync.Mutex
 	registry  *bgprocess.Registry
 	starts    []processruns.Start
-	running   []processruns.Run
 	ends      []processruns.End
 	early     []string
 	completed []bool
 	refuse    error
 	refuseEnd error
 	onEnd     func(processruns.Start)
+	// onStart runs once, before the first start is recorded.
+	onStart func()
 	// notices names what announced an ended job.
 	notices []string
 }
 
 func (l *runLedger) Start(ctx context.Context, start processruns.Start) (processruns.Run, error) {
+	l.mu.Lock()
+	before := l.onStart
+	l.onStart = nil
+	l.mu.Unlock()
+	if before != nil {
+		before()
+	}
 	known, _ := l.registry.State(start.SessionID, start.Handle)
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -63,13 +71,6 @@ func (l *runLedger) Start(ctx context.Context, start processruns.Start) (process
 	}
 	l.starts = append(l.starts, start)
 	return processruns.Discard.Start(ctx, start)
-}
-
-func (l *runLedger) Running(_ context.Context, run processruns.Run) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.running = append(l.running, run)
-	return nil
 }
 
 func (l *runLedger) End(_ context.Context, _ processruns.Run, end processruns.End) (bool, error) {
@@ -212,9 +213,6 @@ func TestEveryJobIsRecordedBeforeItIsVisibleAndOnceWhenItEnds(t *testing.T) {
 					if len(ledger.starts) != 1 || ledger.starts[0].Handle != handle || len(ledger.early) != 0 {
 						t.Fatalf("starts = %+v, visible before their record = %v", ledger.starts, ledger.early)
 					}
-					if ledger.starts[0].Running == (len(ledger.running) == 1) {
-						t.Fatalf("running recorded %d times for start %+v", len(ledger.running), ledger.starts[0])
-					}
 					if len(ledger.ends) != 1 {
 						t.Fatalf("terminal records = %+v, want one", ledger.ends)
 					}
@@ -310,8 +308,8 @@ func TestFailedStartsLeaveATypedRecordOrNoHandle(t *testing.T) {
 			if handle != "" || !errors.Is(err, tc.prepare) {
 				t.Fatalf("start = %q, %v; want the preparation error", handle, err)
 			}
-			if len(ledger.starts) != 1 || len(ledger.running) != 0 || len(ledger.ends) != 1 {
-				t.Fatalf("records = %d starts, %d running, %d ends", len(ledger.starts), len(ledger.running), len(ledger.ends))
+			if len(ledger.starts) != 1 || len(ledger.ends) != 1 {
+				t.Fatalf("records = %d starts, %d ends", len(ledger.starts), len(ledger.ends))
 			}
 			if end := ledger.ends[0]; end.SubState != processruns.SubStateUnavailable || end.Reason != tc.want {
 				t.Fatalf("terminal record = %+v, want unavailable for %q", end, tc.want)
@@ -327,6 +325,26 @@ func TestFailedStartsLeaveATypedRecordOrNoHandle(t *testing.T) {
 				t.Fatalf("start = %q, %v; want no handle and no job", handle, err)
 			}
 		})
+	}
+}
+
+// A start that another command overtakes while it is recorded ends as already
+// running, not as a full table.
+func TestAnOvertakenStartIsRecordedAsAlreadyRunning(t *testing.T) {
+	ledger, registry := newRunLedger(t)
+	awaited := string(bgprocess.JobModeAwaited)
+	ledger.onStart = func() {
+		_, err := startRun(t, registry, awaited, "exec sleep 60", nil)
+		testutil.FailErr(t, "start the overtaking job", err)
+	}
+	handle, err := startRun(t, registry, awaited, "exit 0", nil)
+	if handle != "" || !errors.Is(err, bgprocess.ErrCommandInFlight) {
+		t.Fatalf("start = %q, %v; want the job in flight", handle, err)
+	}
+	ledger.mu.Lock()
+	defer ledger.mu.Unlock()
+	if len(ledger.ends) != 1 || ledger.ends[0].Reason != processruns.ReasonAlreadyRunning {
+		t.Fatalf("terminal records = %+v, want one that is already running", ledger.ends)
 	}
 }
 
