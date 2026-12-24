@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
+	"github.com/lycaon/lycaon/internal/workflow/workflowtest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -86,7 +87,8 @@ type canceledRun struct {
 func newCanceledRun(t *testing.T, unitCount int) *canceledRun {
 	t.Helper()
 	sqlDB := testdbfixture.Open(t, "topology.db")
-	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
+	projectDir := t.TempDir()
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, projectDir)
 	sessions := store.NewSQL(sqlDB)
 	sess, err := sessions.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild, ProjectID: testdbseed.DefaultProjectID}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
@@ -95,7 +97,7 @@ func newCanceledRun(t *testing.T, unitCount int) *canceledRun {
 	services := worker.NewSQLServices(sqlDB, 8)
 	f.sql, f.tasks = services.Queue, services.Tasks
 	f.queue = &interceptQueue{WorkerQueue: f.sql}
-	f.manager(sessions)
+	f.manager(sessions, projectDir)
 	f.run, err = f.mgr.Starts.StartHuman(t.Context(), sess.ID, api.StartWorkflowRunRequest{WorkflowID: "options", WorkflowVersion: "1.0.1"})
 	testutil.FailErr(t, "start the run", err)
 	f.gate = &runGate{policy: f.mgr.Policy}
@@ -106,11 +108,12 @@ func newCanceledRun(t *testing.T, unitCount int) *canceledRun {
 	return f
 }
 
-func (f *canceledRun) manager(sessions *store.Repositories) {
+func (f *canceledRun) manager(sessions *store.Repositories, projectDir string) {
 	f.t.Helper()
 	manifests, err := workflowdef.RegistryFromDirs("")
 	testutil.FailErr(f.t, "read the workflows", err)
 	f.mgr = workflow.NewManager(workflowpersistence.New(f.sqlDB), sessions, manifests, nil)
+	workflowtest.WireBlueprintDeps(f.mgr, projectDir)
 	f.stop = &failingStop{RunStopService: &worker.RunStopService{Queue: f.queue, Tasks: f.tasks, Records: f.records}}
 	f.mgr.Controls.Cleanup.Workers = f.stop
 }
