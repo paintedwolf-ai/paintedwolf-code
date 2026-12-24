@@ -49,7 +49,7 @@ func gateWithDetection(
 	if posture != "" {
 		_ = store.PutGlobal(settings.ApprovalConfig{Posture: posture, Rules: rules})
 	}
-	g := settings.NewRuleApprovalGate(store, settings.Sources{Detections: func() settings.DetectionSource { return src }})
+	g := settings.NewRuleApprovalGate(store, settings.Sources{Detections: func(string) (settings.DetectionSource, error) { return src, nil }})
 	return g
 }
 

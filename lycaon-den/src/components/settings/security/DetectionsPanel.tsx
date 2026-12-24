@@ -102,11 +102,6 @@ export function DetectionsPanel(props: Props) {
     load: ({ client }) => client.listDetectionPacks(),
   });
   const packs = () => query.value()?.packs ?? [];
-  const rejected = () => {
-    const r = query.value()?.rejected;
-    if (!r) return [];
-    return Array.isArray(r) ? r : Object.values(r);
-  };
   const loading = query.loading;
   const loadError = () => query.error() !== undefined;
   const setPacks = (change: (previous: DetectionPack[]) => DetectionPack[]) =>
@@ -196,39 +191,6 @@ export function DetectionsPanel(props: Props) {
         <p class="den-settings-warn" data-testid="detection-picker-error" role="alert">
           {pickerError()}
         </p>
-      </Show>
-
-      {/* Show overlay diagnostics before the installed pack list. */}
-      <Show when={!loadError() && rejected().length > 0}>
-        <section class="den-approvals-block" data-testid="detection-rejected">
-          <h3 class="den-settings-overline">
-            {DETECTIONS_COPY.rejectedHeading}
-          </h3>
-          <p class="den-settings-hint">{DETECTIONS_COPY.rejectedHint}</p>
-          <ul class="den-detections-packs">
-            <For each={rejected()}>
-              {(row, index) => (
-                <li
-                  class="den-detections-pack"
-                  data-testid={`detection-rejected-row-${index()}`}
-                  data-code={row.code}
-                >
-                  <div class="den-detections-pack__copy">
-                    <strong>
-                      {DETECTIONS_COPY.rejectedRowLabel(row.id ?? "")}
-                    </strong>
-                    <span class="den-settings-hint">
-                      {DETECTIONS_COPY.rejectedReason(row.code)}
-                    </span>
-                    <Show when={row.detail}>
-                      <span class="den-settings-hint">{row.detail}</span>
-                    </Show>
-                  </div>
-                </li>
-              )}
-            </For>
-          </ul>
-        </section>
       </Show>
 
       <Show when={!loadError() && !loading() && packs().length === 0}>

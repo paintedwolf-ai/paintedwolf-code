@@ -5,10 +5,13 @@ package commands
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/detectionpack"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -76,6 +79,33 @@ func TestProjectDetectionPackRaisesItsCard(t *testing.T) {
 		}
 		if cited != enabled {
 			t.Errorf("card cites the pack = %v where the project turned it on = %v", cited, enabled)
+		}
+	}
+}
+
+// While a project's pack file cannot be read, a command asks at every posture,
+// and the card names the file.
+func TestUnreadableProjectDetectionPacksAsk(t *testing.T) {
+	host := newProgramHost(t)
+	for _, posture := range gate.AllPostures() {
+		host.usePosture(t, posture)
+		s := host.program(t, "printf ran > out.txt", "")
+		overlay := detectionpack.ProjectPacksPath(s.dir)
+		testutil.FailErr(t, "create the settings folder", os.MkdirAll(filepath.Dir(overlay), 0o700))
+		testutil.FailErr(t, "break the project's pack file", os.WriteFile(overlay, []byte("packs: [oh no\n"), 0o600))
+		cards := runCommandWithApprovals(t, s, "decline")
+		if len(cards) != 1 {
+			t.Errorf("%s: %d approvals, want 1", posture, len(cards))
+			continue
+		}
+		shown := cards[0].ToolApproval.Plan.Presentation
+		if shown.Gate != wire.GateIncompleteFacts || !slices.ContainsFunc(shown.Cited, func(fact wire.PresentedFact) bool {
+			return strings.Contains(fact.Value, detectionpack.ProjectPacksRelPath())
+		}) {
+			t.Errorf("%s: the card does not cite the file: %+v", posture, shown)
+		}
+		if _, err := os.Stat(filepath.Join(s.dir, "out.txt")); err == nil {
+			t.Errorf("%s: the declined command ran", posture)
 		}
 	}
 }

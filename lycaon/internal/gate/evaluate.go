@@ -360,6 +360,9 @@ func Evaluate(f Facts, p Posture) (Verdict, *Decision) {
 		}
 		if !f.Ran.Has(d.requires) {
 			missing = append(missing, fact("gate", string(d.gate), "evaluate"))
+			if d.requires.Has(ProducerDetection) && f.DetectionUnread != "" {
+				missing = append(missing, fact(FactKeyDetectionUnread, f.DetectionUnread, "detection"))
+			}
 			continue
 		}
 		var ok bool

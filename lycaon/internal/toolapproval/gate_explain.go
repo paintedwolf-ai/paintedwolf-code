@@ -81,6 +81,11 @@ func ExplainGate(base ApprovalExplanation, decision *gate.Decision) ApprovalExpl
 		base.What = withDetail(base.What, "this chat has not been granted this capability")
 		base.IfWrong = "Commands in this chat can use the granted local-network axis until the chat is deleted."
 	case api.GateIncompleteFacts:
+		if cause := CitedValue(decision, gate.FactKeyDetectionUnread); cause != "" {
+			base.What = withDetail(base.What, "the detection rules could not all be checked: "+cause)
+			base.IfWrong = "A rule that would have asked about this action was not checked."
+			break
+		}
 		base.What = withDetail(base.What, "a safety check could not run for this action")
 		base.IfWrong = "This is a fault in the app, not a judgement about the action. It asks rather than assuming the check would have passed."
 	}

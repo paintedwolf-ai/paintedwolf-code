@@ -30,7 +30,7 @@ func TestMintedWorkerOutputIsRememberedInItsParentChat(t *testing.T) {
 	_, err := db.ExecContext(t.Context(), "UPDATE sessions SET agent_type = 'implementer' WHERE id = 'worker'")
 	testutil.FailErr(t, "attach worker", err)
 	host := session.NewHost(store.NewSQL(db), session.Models{Limits: settings.DefaultSessionLimits()}, nil)
-	host.ToolPolicy.SetMintedCredentialSource(func() policyfacts.MintedCredentialSource { return workerMintRule{} })
+	host.ToolPolicy.SetMintedCredentialSource(func(string) policyfacts.MintedCredentialSource { return workerMintRule{} })
 	const value = "0123456789abcdef0123456789abcdef01234567"
 	calls := 0
 	host.ToolPolicy.SetRememberSecrets(func(root string, values []secretmatch.Remembered) {

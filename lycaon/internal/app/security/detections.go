@@ -1,6 +1,7 @@
 package security
 
 import (
+	"errors"
 	"log/slog"
 	"net/netip"
 	"strings"
@@ -10,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/gate"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolhost"
@@ -33,34 +33,33 @@ type detectionGeneration struct {
 
 // projectDirs returns a project's primary folder when its detection settings
 // apply, "" otherwise.
-type projectDirs func(projectID string) string
+type projectDirs func(projectID string) (string, error)
 
-func (g *detectionGeneration) forProject(projectID string) detectionSources {
+// forProject returns the matchers of one project. An error says that the
+// project's own choice is unknown; the sources then hold the device's packs.
+func (g *detectionGeneration) forProject(projectID string) (detectionSources, error) {
 	catalog := g.catalog
+	var unread error
 	if g.projects != nil && projectID != "" {
-		catalog = catalog.ForProject(g.projects(projectID))
+		var dir string
+		if dir, unread = g.projects(projectID); unread == nil {
+			catalog = catalog.ForProject(dir)
+			unread = catalog.ProjectUnread()
+		}
 	}
 	enabled := strings.Join(catalog.EnabledIDs(), " ")
 	if sources, ok := g.matchers.Load(enabled); ok {
-		return sources.(detectionSources)
+		return sources.(detectionSources), unread
 	}
 	matcher := detectionpack.NewMatcher(catalog)
 	sources, _ := g.matchers.LoadOrStore(enabled, detectionSources{
 		gate:   detectionpack.NewGateSource(matcher, g.semantics),
 		egress: detectionpack.NewEgressSource(matcher),
 	})
-	return sources.(detectionSources)
+	return sources.(detectionSources), unread
 }
 
-// MatchAction matches the packs that are on where the action runs.
-func (g *detectionGeneration) MatchAction(action hitl.ProposedAction, posture gate.Posture) (hitl.DetectionMatch, bool) {
-	return g.forProject(action.Scope.ProjectID).gate.MatchAction(action, posture)
-}
-
-// MintedCredentialRule reports the rule that identified credential issuance.
-func (g *detectionGeneration) MintedCredentialRule(action hitl.ProposedAction) (hitl.DetectionMatch, bool) {
-	return g.forProject(action.Scope.ProjectID).gate.MintedCredentialRule(action)
-}
+var errDetectionsNotLoaded = errors.New("the detection packs on this device did not load")
 
 // All detection consumers read one published catalog generation.
 type Detections struct {
@@ -78,31 +77,42 @@ func (r *Detections) Publish(catalog *detectionpack.Catalog) {
 	r.current.Store(&detectionGeneration{catalog: catalog, semantics: r.semantics, projects: r.projects})
 }
 
-func (r *Detections) GateSource() settings.DetectionSource {
+// GateSource returns the rules that hold in one project. An error means
+// detection did not fully report there, whether or not a source comes with it.
+func (r *Detections) GateSource(projectID string) (settings.DetectionSource, error) {
+	current := r.current.Load()
+	if current == nil {
+		return nil, errDetectionsNotLoaded
+	}
+	sources, err := current.forProject(projectID)
+	return sources.gate, err
+}
+
+// MintedCredentialSource returns the minting rules that hold in one project.
+func (r *Detections) MintedCredentialSource(projectID string) policyfacts.MintedCredentialSource {
 	if current := r.current.Load(); current != nil {
-		return current
+		// Provenance is additive: the device's rules serve while the project's
+		// choice is unknown.
+		sources, _ := current.forProject(projectID)
+		return sources.gate
 	}
 	return nil
 }
 
-func (r *Detections) MintedCredentialSource() policyfacts.MintedCredentialSource {
-	if current := r.current.Load(); current != nil {
-		return current
-	}
-	return nil
-}
-
-// EgressSource returns the source for one project's connections.
+// EgressSource returns the source for one project's connections. While the
+// project's choice is unknown the device's rules hold; the gate has asked about
+// the command that dials.
 func (r *Detections) EgressSource(projectID string) *detectionpack.EgressSource {
 	if current := r.current.Load(); current != nil {
-		return current.forProject(projectID).egress
+		sources, _ := current.forProject(projectID)
+		return sources.egress
 	}
 	return nil
 }
 
 // Load publishes the device's catalog. Load failures leave approval facts
 // incomplete. projects says where a project's own pack settings are read.
-func (b *Detections) Load(configDir string, contributed []detectionpack.Pack, projects func(projectID string) string, authority *toolhost.AuthorityServices) {
+func (b *Detections) Load(configDir string, contributed []detectionpack.Pack, projects func(projectID string) (string, error), authority *toolhost.AuthorityServices) {
 	semantics, semanticsErr := detectionpack.LoadActionSemantics(configDir)
 	if semanticsErr != nil {
 		slog.Warn("detection action semantics unavailable", "error", semanticsErr)

@@ -95,7 +95,7 @@ func TestCurrentReviewTracksDetectionEffectsRatherThanCorrelation(t *testing.T) 
 	testutil.FailErr(t, "create review policy store", err)
 	match := hitl.DetectionMatch{PackID: "fixture", RuleID: "same-rule", RuleTitle: "Declared local effect", Level: "high", Local: true, Tagged: true, CorrelationID: "first"}
 	sources := settingstest.EmptySources()
-	sources.Detections = func() settings.DetectionSource { return reviewDetectionSource{match: match} }
+	sources.Detections = func(string) (settings.DetectionSource, error) { return reviewDetectionSource{match: match}, nil }
 	approvals := settings.NewRuleApprovalGate(store, sources)
 	args := map[string]any{"command": "printf fixture"}
 	req := confine.Request{Roots: []string{root}}

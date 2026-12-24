@@ -314,7 +314,7 @@ func NewGateBuilder(store *ApprovalStore) (*GateBuilder, *DeferredGate) {
 	return &GateBuilder{store: store, handle: handle}, handle
 }
 
-func (b *GateBuilder) WithDetections(src func() DetectionSource) *GateBuilder {
+func (b *GateBuilder) WithDetections(src DetectionReader) *GateBuilder {
 	return b.with(func(s *Sources) {
 		if src != nil {
 			s.Detections = src

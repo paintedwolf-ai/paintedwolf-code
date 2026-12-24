@@ -75,11 +75,11 @@ func TestWiredDetectionSourceWithNoMatchStaysSilent(t *testing.T) {
 func TestDetectionSourceSnapshotsOncePerAction(t *testing.T) {
 	t.Parallel()
 	sources := settingstest.EmptySources()
-	source := sources.Detections()
+	read := sources.Detections
 	reads := 0
-	sources.Detections = func() settings.DetectionSource {
+	sources.Detections = func(projectID string) (settings.DetectionSource, error) {
 		reads++
-		return source
+		return read(projectID)
 	}
 	g := detectionGate(t, sources)
 	for attempt := range 3 {

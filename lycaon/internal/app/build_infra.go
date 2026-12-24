@@ -46,7 +46,7 @@ func (b *serveBuilder) wireToolRuntime() error {
 	detectionSettings := b.settings.ProjectSurfaceGate(projectcontrib.SurfaceScanConfig, b.storage.Projects)
 	hostContext := b.startup.ctx
 	b.security.Detections.Load(b.storage.Directory, b.catalog.DeviceView.DetectionPacks(),
-		func(projectID string) string { return detectionSettings.PrimaryDir(hostContext, projectID) }, b.execution.Host.Authority)
+		func(projectID string) (string, error) { return detectionSettings.PrimaryDir(hostContext, projectID) }, b.execution.Host.Authority)
 	return b.execution.LoadGuidance()
 }
 

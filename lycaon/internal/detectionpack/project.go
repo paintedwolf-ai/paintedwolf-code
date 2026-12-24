@@ -1,7 +1,9 @@
 package detectionpack
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -48,6 +50,11 @@ func loadProjectPackRows(projectDir string) ([]projectPackRow, []RejectedRow) {
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
+		}
+		// The path error would carry the absolute path to the person's screen.
+		var pathErr *fs.PathError
+		if errors.As(err, &pathErr) {
+			err = pathErr.Err
 		}
 		return nil, []RejectedRow{{
 			Code:   api.DetectionPackRejectProjectUnreadable,
@@ -131,6 +138,17 @@ func (c *Catalog) ForProject(projectDir string) *Catalog {
 	packs := slices.Clone(c.Packs)
 	rejected = append(rejected, applyProjectEnableOverlay(packs, rows)...)
 	return &Catalog{Packs: packs, Warnings: c.Warnings, Rejected: rejected}
+}
+
+// ProjectUnread says why the project's pack file could not be read, nil when it
+// was. The device's packs still run; which ones the project adds is unknown.
+func (c *Catalog) ProjectUnread() error {
+	for _, row := range c.Rejected {
+		if row.Code == api.DetectionPackRejectProjectUnreadable {
+			return errors.New(row.Detail)
+		}
+	}
+	return nil
 }
 
 // EnabledIDs returns the ids of the packs that are on, in catalog order.
