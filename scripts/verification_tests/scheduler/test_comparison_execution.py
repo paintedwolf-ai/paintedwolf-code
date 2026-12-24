@@ -267,9 +267,21 @@ else:
         self.assertIn("witness", payload["reason"])
         receipt_path.write_text(original_text)
 
-        # Malformed nested record shapes (e.g. truthy non-dict witness_seals) return 2 without traceback.
+        # Independent negative control: valid receipt + matching .seal, but mismatched supervisor witness_seals digest.
         finished_path = batch_dir / "finished.json"
         orig_finished = finished_path.read_text()
+        mismatched_witness = json.loads(orig_finished)
+        mismatched_witness["witness_seals"][receipt["request"]] = "0" * 64
+        finished_path.write_text(json.dumps(mismatched_witness))
+        try:
+            code, payload, _ = self.run_compare(ref, "test:digest", "--", "./good")
+            self.assertEqual(code, 2, payload)
+            self.assertEqual(payload["verdict"], "unverified")
+            self.assertIn("witness", payload["reason"])
+        finally:
+            finished_path.write_text(orig_finished)
+
+        # Malformed nested record shapes (e.g. truthy non-dict witness_seals) return 2 without traceback.
         malformed_finished = json.loads(orig_finished)
         malformed_finished["witness_seals"] = ["not", "a", "mapping"]
         finished_path.write_text(json.dumps(malformed_finished))
