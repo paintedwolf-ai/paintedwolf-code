@@ -20,8 +20,9 @@ import (
 
 // maxUnreadFacts is how many changed files are read before any question. With
 // more of them a question reads those it needs, and the rest is read in the
-// background.
-const maxUnreadFacts = 512
+// background. A busy machine reads some 50 files a second of VS Code, so this
+// many take under three seconds of the fifteen that a statement has.
+const maxUnreadFacts = 128
 
 var _ graph.FactView = (*DatabaseView)(nil)
 
