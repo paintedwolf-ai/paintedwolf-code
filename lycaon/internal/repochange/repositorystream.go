@@ -153,16 +153,28 @@ func (r *repositoryRefs) settle(ctx context.Context) {
 	}
 }
 
-// followOwn registers the folders of a checkout's index and logs.
+// followOwn registers the folders of a checkout's index and logs; the caller
+// compares those files next. A Git folder that is registered already stays as it
+// is: a new registration would swallow the notice that the folder was replaced.
 func (r *repositoryRefs) followOwn(reader *refObserver) {
-	r.follow(reader.surfaces.gitDir)
+	if !r.follows(reader.surfaces.gitDir) {
+		r.follow(reader.surfaces.gitDir)
+	}
 	if isFolder(reader.surfaces.logs()) {
 		r.follow(reader.surfaces.logs())
 	}
 }
 
-// follow registers one folder. One that exists and gets no watch is refused:
-// its files are compared at the next read of Git state.
+func (r *repositoryRefs) follows(folder string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, held := r.folders[folder]
+	return held
+}
+
+// follow registers one folder, again if it is registered already, so the caller
+// lists the folder next. One that exists and gets no watch is refused: its files
+// are compared at the next read of Git state.
 func (r *repositoryRefs) follow(folder string) {
 	if r.watches.recursive {
 		return

@@ -39,6 +39,7 @@ type repositoryFixture struct {
 	mu     sync.Mutex
 	reads  int
 	refuse func(folder string) bool
+	added  map[string]int
 	stream *folderStream
 }
 
@@ -51,6 +52,7 @@ type folderStream struct {
 func (s *folderStream) Add(folder string) error {
 	s.fixture.mu.Lock()
 	defer s.fixture.mu.Unlock()
+	s.fixture.added[folder]++
 	if s.fixture.refuse != nil && s.fixture.refuse(folder) {
 		return errors.New("registration refused")
 	}
@@ -59,7 +61,7 @@ func (s *folderStream) Add(folder string) error {
 
 func newRepositoryFixture(t *testing.T) *repositoryFixture {
 	t.Helper()
-	f := &repositoryFixture{t: t}
+	f := &repositoryFixture{t: t, added: map[string]int{}}
 	f.watches = newRepositoryWatches(descriptors.MaxWatchDirectories, nil, &f.work)
 	f.watches.recursive = false
 	f.watches.open = func(string) (PlatformWatcher, error) {
@@ -314,6 +316,26 @@ func TestAReplacedGitFolderIsFollowedAgain(t *testing.T) {
 		refs.repository.observe(t.Context(), fsnotify.Event{Name: head, Op: fsnotify.Write})
 		if takeChange(refs) != HeadMoved {
 			t.Fatalf("restored before the notice %t: a switched branch was not reported", back)
+		}
+	}
+}
+
+// Renewing the watch of a folder loses the pending notice that the folder was
+// replaced. Only a comparison of the whole folder makes up for that.
+func TestANoticeAboutLogsKeepsTheWatchOfTheGitFolder(t *testing.T) {
+	f := newRepositoryFixture(t)
+	main, linked := f.repository(t, 1, 1)
+	for _, root := range []string{main, linked[0]} {
+		refs := f.checkout(root)
+		gitDir, logs := refs.surfaces.gitDir, refs.surfaces.logs()
+		before := f.added[gitDir]
+		testutil.FailErr(t, "remove logs", os.RemoveAll(logs))
+		refs.repository.observe(t.Context(), fsnotify.Event{Name: logs, Op: fsnotify.Remove})
+		if got := takeChange(refs); got != HeadMoved {
+			t.Fatalf("removed logs were reported as %d", got)
+		}
+		if f.added[gitDir] != before {
+			t.Errorf("a notice about logs renewed the watch of %s", gitDir)
 		}
 	}
 }
