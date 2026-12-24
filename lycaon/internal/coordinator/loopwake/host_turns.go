@@ -298,13 +298,13 @@ func (l *HostTurns) BeginUserTurnSettlement(ctx context.Context, sessionID strin
 	if l == nil || strings.TrimSpace(sessionID) == "" {
 		return func() {}, false
 	}
-	if l.Admission.PromptExecutionActive(sessionID) || (!l.hostTurnBlocked(ctx, sessionID) && l.Nudges.HasPendingLoopWakes(sessionID)) {
+	if l.Admission.PromptExecutionActive(sessionID) || l.Nudges.ContinuationPending(ctx, sessionID) {
 		return func() {}, false
 	}
 	if _, loaded := l.promptActive.LoadOrStore(sessionID, struct{}{}); loaded {
 		return func() {}, false
 	}
-	if l.Admission.PromptExecutionActive(sessionID) || (!l.hostTurnBlocked(ctx, sessionID) && l.Nudges.HasPendingLoopWakes(sessionID)) {
+	if l.Admission.PromptExecutionActive(sessionID) || l.Nudges.ContinuationPending(ctx, sessionID) {
 		l.releasePromptActiveAndRedrain(ctx, sessionID)
 		return func() {}, false
 	}
