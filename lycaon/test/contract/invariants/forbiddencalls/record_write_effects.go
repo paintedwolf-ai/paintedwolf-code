@@ -171,6 +171,7 @@ var pureExternalOps = map[effectOpKey]bool{
 	{pkg: "os", name: "Readlink"}:                       true,
 	{pkg: "os", name: "SameFile"}:                       true,
 	{pkg: "os", name: "Stat"}:                           true,
+	{pkg: "syscall", recv: "Timespec", name: "Unix"}:    true,
 }
 
 // safeStdlibInterfaces lists stdlib interfaces whose methods are pure/host-state
