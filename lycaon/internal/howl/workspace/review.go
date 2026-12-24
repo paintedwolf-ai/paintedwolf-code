@@ -290,12 +290,8 @@ func (r *Reviews) prepare(ctx context.Context, in relation.Intent, waiting []rel
 				return err
 			}
 			use.rows, use.bytes, use.hunks = use.rows+1, use.bytes+len(b), use.hunks+len(item.Preview.Hunks)
-			replacing, err := jsonList(ReviewStateReplacingValues())
+			superseded, err := replaced(ctx, tx, in.PlanID)
 			if err != nil {
-				return err
-			}
-			var superseded bool
-			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM reviews AS mine JOIN reviews AS newer USING(owner,authority,target) WHERE mine.plan=? AND newer.rowid>mine.rowid AND newer.state IN (SELECT value FROM json_each(?)))", in.PlanID, replacing).Scan(&superseded); err != nil {
 				return err
 			}
 			switch {
@@ -322,9 +318,37 @@ func failedRead(err error) bool {
 	return err != nil && (!shell.Decided(err) || shell.Kind(err).IsUndecided())
 }
 
-// save records a decision or its outcome.
-func (r *Reviews) save(ctx context.Context, item Review, from ReviewState) error {
-	return r.access(ctx, true, func(tx *sql.Tx) error { return r.update(ctx, tx, item, from) })
+// replaced reports whether a newer proposal for the same target took the place
+// of this one.
+func replaced(ctx context.Context, tx *sql.Tx, plan string) (bool, error) {
+	replacing, err := jsonList(ReviewStateReplacingValues())
+	if err != nil {
+		return false, err
+	}
+	var found bool
+	err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM reviews AS mine JOIN reviews AS newer USING(owner,authority,target) WHERE mine.plan=? AND newer.rowid>mine.rowid AND newer.state IN (SELECT value FROM json_each(?)))", plan, replacing).Scan(&found)
+	return found, err
+}
+
+// save records a decision or its outcome and returns the proposal in the state
+// it was given. One that goes back to ready is canceled when it was replaced.
+func (r *Reviews) save(ctx context.Context, item Review, from ReviewState) (Review, error) {
+	err := r.access(ctx, true, func(tx *sql.Tx) error {
+		if item.State == ReviewReady && from == ReviewApplying {
+			superseded, err := replaced(ctx, tx, item.Intent.PlanID)
+			if err != nil {
+				return err
+			}
+			if superseded {
+				item.State = ReviewCanceled
+			}
+		}
+		return r.update(ctx, tx, item, from)
+	})
+	if err != nil {
+		return Review{}, err
+	}
+	return item, nil
 }
 
 func (r *Reviews) update(ctx context.Context, tx *sql.Tx, item Review, from ReviewState) error {
