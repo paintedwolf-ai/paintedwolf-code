@@ -19,8 +19,8 @@ var promotionErrorTextRetirement = Retirement{
 		"and a step that stops again records its recovery code",
 }
 
-// PromotionRecoveryState records whether a committed promotion already renamed
-// its draft out of place, and a typed code in place of a stopped step's error text.
+// PromotionRecoveryState records which folder a promotion installed, and a typed
+// code in place of a stopped step's error text.
 func PromotionRecoveryState() Part {
 	add := sqlPart(promotionRecoveryStateSQL, recoveryStorageWriteBytes)
 	return Part{

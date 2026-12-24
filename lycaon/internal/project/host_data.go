@@ -161,7 +161,8 @@ func EnsureOSVCacheDir(dataDir string) (string, error) {
 	return dir, nil
 }
 
-// RemoveDraftScratch deletes the project's engine-managed draft directory.
+// RemoveDraftScratch deletes the project's engine-managed draft, also where a
+// save left it aside.
 func RemoveDraftScratch(dataDir, projectID string) error {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
@@ -175,12 +176,13 @@ func RemoveDraftScratch(dataDir, projectID string) error {
 			return err
 		}
 	}
-	return bloblifecycle.RemoveTree(base, enginepaths.DraftWorkspaceUnder(base, projectID))
+	draft := enginepaths.DraftWorkspaceUnder(base, projectID)
+	return errors.Join(bloblifecycle.RemoveTree(base, draft), bloblifecycle.RemoveTree(base, promotedDraftRemovalPath(draft)))
 }
 
 // ReconcileHostStorage removes project and draft trees whose project IDs no
-// longer exist in the durable registry. Draft promotion removal paths for live
-// projects are preserved so promotion recovery owns any removal conflict.
+// longer exist in the durable registry. A live project keeps the draft that a
+// save moved aside.
 func ReconcileHostStorage(dataDir string, liveProjectIDs map[string]struct{}) (int, error) {
 	dataDir = strings.TrimSpace(dataDir)
 	if dataDir == "" {

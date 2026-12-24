@@ -222,11 +222,11 @@ type failingCommitRegistry struct {
 	projectID string
 }
 
-func (r failingCommitRegistry) CommitPromotion(ctx context.Context, projectID string) (*project.Project, error) {
+func (r failingCommitRegistry) CommitPromotion(ctx context.Context, projectID, identity string) (*project.Project, error) {
 	if projectID == r.projectID {
 		return nil, sql.ErrConnDone
 	}
-	return r.Registry.CommitPromotion(ctx, projectID)
+	return r.Registry.CommitPromotion(ctx, projectID, identity)
 }
 
 func TestPromotionRecoveryReturnsAStoreFailureAfterTheOtherProjects(t *testing.T) {
@@ -279,25 +279,11 @@ func (r writeHookRegistry) AdvancePromotion(ctx context.Context, id string, from
 	return r.Registry.AdvancePromotion(ctx, id, from, to, source, manifest, code)
 }
 
-func (r writeHookRegistry) CommitPromotion(ctx context.Context, id string) (*project.Project, error) {
+func (r writeHookRegistry) CommitPromotion(ctx context.Context, id, identity string) (*project.Project, error) {
 	if err := r.before(string(project.PromotionCommitted)); err != nil {
 		return nil, err
 	}
-	return r.Registry.CommitPromotion(ctx, id)
-}
-
-func (r writeHookRegistry) RecordPromotionDraftIdentity(ctx context.Context, id, identity string) error {
-	if err := r.before("draft identity"); err != nil {
-		return err
-	}
-	return r.Registry.RecordPromotionDraftIdentity(ctx, id, identity)
-}
-
-func (r writeHookRegistry) MarkPromotionDraftMoved(ctx context.Context, id string) error {
-	if err := r.before("draft moved"); err != nil {
-		return err
-	}
-	return r.Registry.MarkPromotionDraftMoved(ctx, id)
+	return r.Registry.CommitPromotion(ctx, id, identity)
 }
 
 func (r writeHookRegistry) DeletePromotion(ctx context.Context, id string) error {
@@ -307,7 +293,7 @@ func (r writeHookRegistry) DeletePromotion(ctx context.Context, id string) error
 	return r.Registry.DeletePromotion(ctx, id)
 }
 
-var promotionWriteNames = []string{"staged", "installed", "committed", "draft identity", "draft moved", "intent deleted"}
+var promotionWriteNames = []string{"staged", "installed", "committed", "intent deleted"}
 
 func requestPromotion(ctx context.Context, srv *hostapi.Server, projectID, destination string) int {
 	req := contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+projectID+"/promotion",

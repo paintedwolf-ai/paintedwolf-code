@@ -80,7 +80,6 @@ const (
 	PromotionRecoveryDraftChanged        PromotionRecoveryCode = "draft_changed"
 	PromotionRecoveryDestinationNotEmpty PromotionRecoveryCode = "destination_not_empty"
 	PromotionRecoveryCleanupFailed       PromotionRecoveryCode = "cleanup_failed"
-	PromotionRecoveryRemovalConflict     PromotionRecoveryCode = "removal_conflict"
 	PromotionRecoveryStepFailed          PromotionRecoveryCode = "step_failed"
 )
 
@@ -96,9 +95,10 @@ type Promotion struct {
 	Phase           PromotionPhase
 	SourceSHA256    string
 	ManifestSHA256  string
-	DraftIdentity   string
-	DraftMoved      bool
-	RecoveryCode    PromotionRecoveryCode
+	// DestinationIdentity names the installed folder from commit on. It holds the
+	// only copy once the draft is gone.
+	DestinationIdentity string
+	RecoveryCode        PromotionRecoveryCode
 	// Interrupted says that the last run in this engine ended on a store failure.
 	// It is not stored: the store is what failed.
 	Interrupted bool
@@ -176,10 +176,8 @@ type Registry interface {
 	GetPromotion(ctx context.Context, projectID string) (*Promotion, error)
 	ListPromotions(ctx context.Context) ([]Promotion, error)
 	AdvancePromotion(ctx context.Context, projectID string, from, to PromotionPhase, sourceSHA256, manifestSHA256 string, recoveryCode PromotionRecoveryCode) (*Promotion, error)
-	RecordPromotionDraftIdentity(ctx context.Context, projectID, identity string) error
-	MarkPromotionDraftMoved(ctx context.Context, projectID string) error
 	SetPromotionInterrupted(projectID string, interrupted bool)
-	CommitPromotion(ctx context.Context, projectID string) (*Project, error)
+	CommitPromotion(ctx context.Context, projectID, destinationIdentity string) (*Project, error)
 	DeletePromotion(ctx context.Context, projectID string) error
 	CancelPromotion(ctx context.Context, projectID string) (*Project, error)
 	TouchLastOpened(ctx context.Context, id string) (movedToFront bool, err error)

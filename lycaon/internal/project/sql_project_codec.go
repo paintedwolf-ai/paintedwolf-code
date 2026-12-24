@@ -210,21 +210,20 @@ func promotionFromRow(row db.ProjectPromotions) (*Promotion, error) {
 		return nil, err
 	}
 	return &Promotion{
-		ProjectID:       row.ProjectID,
-		RootID:          row.RootID,
-		SourcePath:      row.SourcePath,
-		DestinationPath: row.DestinationPath,
-		StagePath:       row.StagePath,
-		ReservationPath: row.ReservationPath,
-		InitGit:         row.InitGit != 0,
-		Phase:           PromotionPhase(row.Phase),
-		SourceSHA256:    row.SourceSha256,
-		ManifestSHA256:  row.ManifestSha256,
-		DraftIdentity:   row.DraftIdentity,
-		DraftMoved:      row.DraftMoved != 0,
-		RecoveryCode:    PromotionRecoveryCode(row.RecoveryCode),
-		CreatedAt:       createdAt,
-		UpdatedAt:       updatedAt,
+		ProjectID:           row.ProjectID,
+		RootID:              row.RootID,
+		SourcePath:          row.SourcePath,
+		DestinationPath:     row.DestinationPath,
+		StagePath:           row.StagePath,
+		ReservationPath:     row.ReservationPath,
+		InitGit:             row.InitGit != 0,
+		Phase:               PromotionPhase(row.Phase),
+		SourceSHA256:        row.SourceSha256,
+		ManifestSHA256:      row.ManifestSha256,
+		DestinationIdentity: row.DestinationIdentity,
+		RecoveryCode:        PromotionRecoveryCode(row.RecoveryCode),
+		CreatedAt:           createdAt,
+		UpdatedAt:           updatedAt,
 	}, nil
 }
 

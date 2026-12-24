@@ -15,10 +15,9 @@ import (
 )
 
 var (
-	ErrPromotionDraftChanged    = errors.New("draft workspace changed after staging; source was preserved")
-	ErrPromotionCleanupFailed   = errors.New("remove draft workspace")
-	ErrPromotionRemovalConflict = errors.New("unexpected entry at promotion removal path; preserved")
-	ErrPromotionInvalidPath     = errors.New("promotion work paths do not match the destination")
+	ErrPromotionDraftChanged  = errors.New("draft workspace changed after staging; source was preserved")
+	ErrPromotionCleanupFailed = errors.New("remove draft workspace")
+	ErrPromotionInvalidPath   = errors.New("promotion work paths do not match the destination")
 )
 
 // PromotionEngine rolls durable promotion intents forward to completion.
@@ -148,8 +147,6 @@ func promotionRecoveryCode(err error) PromotionRecoveryCode {
 		return PromotionRecoveryDestinationNotEmpty
 	case errors.Is(err, ErrPromotionCleanupFailed):
 		return PromotionRecoveryCleanupFailed
-	case errors.Is(err, ErrPromotionRemovalConflict):
-		return PromotionRecoveryRemovalConflict
 	default:
 		return PromotionRecoveryStepFailed
 	}
@@ -340,6 +337,10 @@ func (e *PromotionEngine) commit(ctx context.Context, promotion *Promotion) (*Pr
 	if err := verifyPromotionSource(ctx, promotion); err != nil {
 		return nil, err
 	}
+	identity, err := fspath.EntryIdentity(promotion.DestinationPath)
+	if err != nil {
+		return nil, fmt.Errorf("identify installed workspace: %w", err)
+	}
 	digest, err := workspace.TreeSHA256(ctx, promotion.DestinationPath)
 	if err != nil {
 		return nil, err
@@ -347,7 +348,7 @@ func (e *PromotionEngine) commit(ctx context.Context, promotion *Promotion) (*Pr
 	if digest != promotion.ManifestSHA256 {
 		return nil, fmt.Errorf("installed workspace changed before commit")
 	}
-	p, err := e.registry.CommitPromotion(ctx, promotion.ProjectID)
+	p, err := e.registry.CommitPromotion(ctx, promotion.ProjectID, identity)
 	if err != nil {
 		return nil, wrapPromotionStoreError("commit promotion", err)
 	}
@@ -363,11 +364,13 @@ func (e *PromotionEngine) cleanup(ctx context.Context, promotion *Promotion) (*P
 	if !ok || root.Kind != RootKindAttached || !SamePath(root.Path, promotion.DestinationPath) {
 		return nil, fmt.Errorf("committed promotion root does not match destination")
 	}
-	if err := e.removePromotedDraft(ctx, promotion); err != nil {
+	if err := removePromotedDraft(ctx, promotion); err != nil {
 		return nil, err
 	}
-	if err := removeEmptyFolder(promotion.ReservationPath); err != nil {
+	if gone, err := removeIfEmpty(promotion.ReservationPath); err != nil {
 		return nil, err
+	} else if !gone {
+		return nil, fmt.Errorf("%w: %s", ErrPromotionDestinationNotEmpty, promotion.ReservationPath)
 	}
 	p.Promotion = nil
 	if p.LeftoverDraft, err = leftoverDraft(p); err != nil {
@@ -379,143 +382,102 @@ func (e *PromotionEngine) cleanup(ctx context.Context, promotion *Promotion) (*P
 	return p, nil
 }
 
-// removePromotedDraft persists the draft's directory identity, renames it out of
-// place without overwriting any collision, verifies its files there, marks the
-// move durable, then deletes only a removal directory whose live identity still
-// matches the recorded one. Only the check after the rename permits deletion:
-// before it, a file can still be saved at the old path. Both initial cleanup and
-// crash recovery share one completion path. Anything at the old draft path after
-// the verified move belongs to whoever put it there and stays.
-func (e *PromotionEngine) removePromotedDraft(ctx context.Context, promotion *Promotion) error {
-	dataDir := filepath.Dir(filepath.Dir(promotion.SourcePath))
-	removal := promotedDraftRemovalPath(promotion.SourcePath)
-	removalOwned, err := verifyOwnedRemovalDir(removal, promotion.DraftIdentity)
-	if err != nil {
+// removePromotedDraft removes the draft once the project works in its folder.
+// It moves the draft aside first, so that nothing is saved into it by its path
+// any more, and removes it there only as it was copied. A first run and a restart
+// do the same. What was changed, or put there by somebody else, stays: the save
+// has ended all the same, and leftoverDraft names it.
+func removePromotedDraft(ctx context.Context, promotion *Promotion) error {
+	moved := promotedDraftRemovalPath(promotion.SourcePath)
+	movedGone, movedErr := removeIfEmpty(moved)
+	sourceGone, sourceErr := removeIfEmpty(promotion.SourcePath)
+	if err := errors.Join(movedErr, sourceErr); err != nil {
+		return fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
+	}
+	if movedGone && sourceGone {
+		return nil
+	}
+	if err := requireInstalledFolder(promotion); err != nil {
+		return fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
+	}
+	if !movedGone {
+		gone, err := removeUnchangedDraft(ctx, promotion, moved)
+		if err != nil || !gone || sourceGone {
+			return err
+		}
+	}
+	identity, err := unchangedDraft(ctx, promotion, promotion.SourcePath)
+	if err != nil || identity == "" {
 		return err
 	}
-	if !promotion.DraftMoved && !removalOwned {
-		sourceExists, err := promotionPathExists(promotion.SourcePath)
-		if err != nil || !sourceExists {
-			return err
-		}
-		info, err := os.Lstat(promotion.SourcePath)
-		if err != nil {
-			return fmt.Errorf("inspect draft workspace: %w", err)
-		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return ErrPromotionDraftChanged
-		}
-		// An empty folder holds nothing to keep, whoever put it there.
-		if empty, err := dirIsEmpty(promotion.SourcePath); err == nil && empty {
-			if err := removeEmptyFolder(promotion.SourcePath); err != nil {
-				return fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
-			}
-			return nil
-		}
-		identityBefore, err := fspath.EntryIdentity(promotion.SourcePath)
-		if err != nil {
-			return fmt.Errorf("identify draft workspace: %w", err)
-		}
-		if strings.TrimSpace(promotion.DraftIdentity) != "" &&
-			!fspath.SameEntryAcrossRestart(promotion.DraftIdentity, identityBefore) {
-			return ErrPromotionRemovalConflict
-		}
-		if err := verifyDraftForRemoval(ctx, promotion, promotion.SourcePath); err != nil {
-			return err
-		}
-		identityAfter, err := fspath.EntryIdentity(promotion.SourcePath)
-		if err != nil {
-			return fmt.Errorf("identify draft workspace: %w", err)
-		}
-		if !fspath.SameEntryAcrossRestart(identityBefore, identityAfter) {
-			return ErrPromotionRemovalConflict
-		}
-		if strings.TrimSpace(promotion.DraftIdentity) == "" {
-			if err := e.registry.RecordPromotionDraftIdentity(ctx, promotion.ProjectID, identityBefore); err != nil {
-				return wrapPromotionStoreError("record promotion draft identity", err)
-			}
-			promotion.DraftIdentity = identityBefore
-		}
-		draftsDir := filepath.Dir(promotion.SourcePath)
-		if err := fseffect.RenameGuarded(
-			draftsDir,
-			filepath.Base(promotion.SourcePath),
-			filepath.Base(removal),
-			promotion.DraftIdentity,
-		); err != nil {
-			if errors.Is(err, os.ErrExist) || errors.Is(err, fseffect.ErrPostcondition) {
-				return fmt.Errorf("%w: %w", ErrPromotionRemovalConflict, err)
-			}
-			return fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
-		}
-		removalOwned, err = verifyOwnedRemovalDir(removal, promotion.DraftIdentity)
-		if err != nil {
-			return err
-		}
-		if !removalOwned {
-			return ErrPromotionRemovalConflict
-		}
-	}
-	if !promotion.DraftMoved {
-		if err := verifyDraftForRemoval(ctx, promotion, removal); err != nil {
-			return errors.Join(err, restoreMovedDraft(promotion, removal))
-		}
-		if err := e.registry.MarkPromotionDraftMoved(ctx, promotion.ProjectID); err != nil {
-			return wrapPromotionStoreError("mark promotion draft moved", err)
-		}
-		promotion.DraftMoved = true
-	}
-	if removalOwned {
-		owned, err := verifyOwnedRemovalDir(removal, promotion.DraftIdentity)
-		if err != nil {
-			return err
-		}
-		if !owned {
-			return ErrPromotionRemovalConflict
-		}
-		if err := bloblifecycle.RemoveTree(dataDir, removal); err != nil {
-			return fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
-		}
-	}
-	return nil
-}
-
-// restoreMovedDraft puts a draft that must not be deleted back in its place.
-// Whatever occupies that place meanwhile stays, and so does the moved draft.
-func restoreMovedDraft(promotion *Promotion, removal string) error {
 	if err := fseffect.RenameGuarded(
 		filepath.Dir(promotion.SourcePath),
-		filepath.Base(removal),
 		filepath.Base(promotion.SourcePath),
-		promotion.DraftIdentity,
+		filepath.Base(moved),
+		identity,
 	); err != nil {
-		return fmt.Errorf("restore moved draft: %w", err)
+		return fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
+	}
+	_, err = removeUnchangedDraft(ctx, promotion, moved)
+	return err
+}
+
+// requireInstalledFolder refuses unless the folder the save installed is there
+// with something in it. Until then the draft may be the only copy. On a file
+// system that numbers its folders anew at each mount, the draft stays.
+func requireInstalledFolder(promotion *Promotion) error {
+	identity, err := fspath.EntryIdentity(promotion.DestinationPath)
+	if err != nil {
+		return fmt.Errorf("identify saved folder: %w", err)
+	}
+	if !fspath.SameEntryAcrossRestart(promotion.DestinationIdentity, identity) {
+		return fmt.Errorf("another entry is in place of the saved folder %s", promotion.DestinationPath)
+	}
+	empty, err := dirIsEmpty(promotion.DestinationPath)
+	if err != nil {
+		return fmt.Errorf("read saved folder: %w", err)
+	}
+	if empty {
+		return fmt.Errorf("saved folder %s was emptied", promotion.DestinationPath)
 	}
 	return nil
 }
 
-func verifyOwnedRemovalDir(path, recordedIdentity string) (bool, error) {
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+func removeUnchangedDraft(ctx context.Context, promotion *Promotion, path string) (gone bool, err error) {
+	identity, err := unchangedDraft(ctx, promotion, path)
+	if err != nil || identity == "" {
+		return false, err
 	}
-	if err != nil {
-		return false, fmt.Errorf("inspect promotion removal path: %w", err)
-	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return false, ErrPromotionRemovalConflict
-	}
-	if strings.TrimSpace(recordedIdentity) == "" {
-		return false, ErrPromotionRemovalConflict
-	}
-	currentIdentity, err := fspath.EntryIdentity(path)
-	if err != nil {
-		return false, fmt.Errorf("identify promotion removal path: %w", err)
-	}
-	if !fspath.SameEntryAcrossRestart(recordedIdentity, currentIdentity) {
-		return false, ErrPromotionRemovalConflict
+	dataDir := filepath.Dir(filepath.Dir(promotion.SourcePath))
+	if err := bloblifecycle.RemoveTree(dataDir, path); err != nil {
+		return false, fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
 	}
 	return true, nil
+}
+
+// unchangedDraft returns the identity of the folder at path if it holds the draft
+// as it was copied, and none if it holds something else. A draft it cannot read
+// is a failed cleanup.
+func unchangedDraft(ctx context.Context, promotion *Promotion, path string) (identity string, err error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
+	}
+	if !info.IsDir() {
+		return "", nil
+	}
+	identity, err = fspath.EntryIdentity(path)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
+	}
+	err = verifyDraftAt(ctx, promotion, path)
+	switch {
+	case errors.Is(err, ErrPromotionDraftChanged):
+		return "", nil
+	case err != nil && !isPromotionStoreFailure(err):
+		return "", fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
+	}
+	return identity, err
 }
 
 const promotedDraftRemovalSuffix = ".paintedwolf-promote-removal"
@@ -526,16 +488,6 @@ func promotedDraftRemovalPath(source string) string {
 
 func verifyPromotionSource(ctx context.Context, promotion *Promotion) error {
 	return verifyDraftAt(ctx, promotion, promotion.SourcePath)
-}
-
-// verifyDraftForRemoval reports a draft it cannot read as a failed cleanup: by
-// then the project already works in the chosen folder.
-func verifyDraftForRemoval(ctx context.Context, promotion *Promotion, path string) error {
-	err := verifyDraftAt(ctx, promotion, path)
-	if err == nil || errors.Is(err, ErrPromotionDraftChanged) || isPromotionStoreFailure(err) {
-		return err
-	}
-	return fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
 }
 
 func verifyDraftAt(ctx context.Context, promotion *Promotion, path string) error {
@@ -640,26 +592,6 @@ func verifyUninstalled(ctx context.Context, promotion *Promotion) error {
 		return fmt.Errorf("installed workspace changed; it was preserved")
 	}
 	return nil
-}
-
-// removeEmptyFolder removes a folder that holds nothing but Finder's own file.
-func removeEmptyFolder(path string) error {
-	entries, err := os.ReadDir(path)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if entry.Name() != ".DS_Store" {
-			return fmt.Errorf("%w: %s", ErrPromotionDestinationNotEmpty, path)
-		}
-		if err := os.Remove(filepath.Join(path, entry.Name())); err != nil {
-			return err
-		}
-	}
-	return os.Remove(path)
 }
 
 func promotionPathExists(path string) (bool, error) {
