@@ -24,7 +24,6 @@ import (
 )
 
 type toolOutputFitMeta struct {
-	toolCallID       string
 	occurrenceKey    string
 	sessionOutputDir string
 }
@@ -198,7 +197,6 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 		frameSource:     frameSource,
 		wireHeaderBytes: toolWireProjectionOverhead(sess, tc, toolOrigin, *run, toolCtx),
 		meta: toolOutputFitMeta{
-			toolCallID:       tc.ID,
 			occurrenceKey:    toolCtx.Invocation.ID,
 			sessionOutputDir: toolCtx.Host.SessionOutputDir,
 		},
