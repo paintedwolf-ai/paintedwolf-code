@@ -93,7 +93,7 @@ func (f *deliveryFixture) send(t *testing.T, from workerrecords.Actor, op, body 
 	t.Helper()
 	m, err := f.records.AppendMessage(t.Context(), from, workerrecords.Op{ID: op}, f.workerID, workerrecords.MessageSpec{Body: body, NeedsReply: needsReply})
 	testutil.FailErr(t, "send "+op, err)
-	return m.ID
+	return m.MessageID
 }
 
 // take stores what is due and answers one request that carried the conversation.

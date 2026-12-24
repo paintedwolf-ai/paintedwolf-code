@@ -242,7 +242,7 @@ func TestRenderWorkerRoundBlockShowsAcceptedCharterWholeAndReturnsRenderErrors(t
 			KnownFacts: facts,
 			DoneWhen:   []string{"done"},
 		},
-		Instructions: []WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "keep the instructions"}},
+		Instructions: []WorkerMessageLine{{Seq: 1, Body: "keep the instructions"}},
 	})
 	testutil.FailErr(t, "RenderWorkerRoundBlock at limit", err)
 	if block.Header == "" || !strings.Contains(block.Messages, "keep the brief") || !strings.Contains(block.Messages, fmt.Sprintf("f%d", spawn.MaxTaskCharterItems-1)) || !strings.Contains(block.Messages, "keep the instructions") {
