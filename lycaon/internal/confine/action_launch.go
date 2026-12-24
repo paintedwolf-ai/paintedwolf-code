@@ -54,12 +54,12 @@ func (l *ActionLease) captureLaunch(c *Confinement) {
 	frozen.OwnSockets = slices.Clone(c.OwnSockets)
 	frozen.HostServicePaths = slices.Clone(c.HostServicePaths)
 	frozen.socketEndpoints = maps.Clone(c.socketEndpoints)
-	frozen.DroppedSocketGrants = slices.Clone(c.DroppedSocketGrants)
+	frozen.Dropped = DroppedGrants{
+		Sockets: slices.Clone(c.Dropped.Sockets), ProtectedWrites: slices.Clone(c.Dropped.ProtectedWrites), ProtectedReads: slices.Clone(c.Dropped.ProtectedReads),
+	}
 	frozen.ProtectedWriteGrants = slices.Clone(c.ProtectedWriteGrants)
 	frozen.PolicyWriteGrants = slices.Clone(c.PolicyWriteGrants)
-	frozen.DroppedProtectedWriteGrants = slices.Clone(c.DroppedProtectedWriteGrants)
 	frozen.ProtectedReadGrants = slices.Clone(c.ProtectedReadGrants)
-	frozen.DroppedProtectedReadGrants = slices.Clone(c.DroppedProtectedReadGrants)
 	frozen.DirectIPPermits = slices.Clone(c.DirectIPPermits)
 	frozen.LocalListenPorts = slices.Clone(c.LocalListenPorts)
 	frozen.LoopbackConnectPorts = slices.Clone(c.LoopbackConnectPorts)

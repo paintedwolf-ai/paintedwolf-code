@@ -43,7 +43,6 @@ func (e *Boundary) preInvokePolicyContext(
 		CurrentActionReview:             tc.CurrentActionReview(args, confReq),
 		AuthorizedDirectIP:              tc.Direct.DirectIPAuthorized,
 		DirectIPRequested:               tc.Direct.DirectIPRequested,
-		DirectIPVisibility:              directIPVisibility(tc.Direct.DirectIPRequested),
 		DeclaredDestinations:            append([]string(nil), tc.Direct.DirectIPDeclared...),
 		PackageExecution:                tc.Files.PackageExecution,
 		WritesUnread:                    writesUnread(tool, tc),

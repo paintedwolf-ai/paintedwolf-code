@@ -60,7 +60,6 @@ type PolicyContext struct {
 	AuthorizedDirectIP bool
 	// DirectIPRequested is true when the would-be confinement selects NetworkDirectIP.
 	DirectIPRequested    bool
-	DirectIPVisibility   string
 	DeclaredDestinations []string
 	// BoundaryApprovalSatisfied is true when the current action's typed capability
 	// checkpoint already resolved the approval result produced for this boundary.

@@ -324,7 +324,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 		Egress: hitl.ActionEgress{
 			AuthorizedDirectIP:   eval.AuthorizedDirectIP,
 			DirectIPRequested:    eval.DirectIPRequested,
-			Visibility:           eval.DirectIPVisibility,
+			Visibility:           directIPVisibility(eval.DirectIPRequested),
 			DeclaredDestinations: append([]string(nil), eval.DeclaredDestinations...),
 		},
 	}

@@ -74,11 +74,6 @@ type Config struct {
 	DetachAfterBudget []string `yaml:"detach_after_budget"`
 	// MutatesPath names tools that write a path their own arguments declare.
 	MutatesPath []string `yaml:"mutates_path"`
-	// FileChangeWhenArg names the argument whose presence makes a call change files.
-	FileChangeWhenArg map[string]string `yaml:"file_change_when_arg"`
-	// ChangesFiles names tools whose every call changes files under an approval
-	// of the call itself.
-	ChangesFiles []string `yaml:"changes_files"`
 	// MutatesContent names tools whose arguments carry authored file content.
 	MutatesContent []string `yaml:"mutates_content"`
 	// MultiRoot maps path-handling capabilities to tool ids.
@@ -119,6 +114,11 @@ type ToolProperties struct {
 	DisplayOnlyArgs map[string][]string `yaml:"display_only_args"`
 	// ProgramResultVersion names a non-default command-program result version emitted by a tool.
 	ProgramResultVersion map[string]int `yaml:"program_result_version"`
+	// FileChangeWhenArg names the argument whose presence makes a call change files.
+	FileChangeWhenArg map[string]string `yaml:"file_change_when_arg"`
+	// ChangesFiles names tools whose every call changes files under an approval
+	// of the call itself.
+	ChangesFiles []string `yaml:"changes_files"`
 }
 
 // Load reads the native tool and operation manifests as one contract set.

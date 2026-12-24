@@ -80,7 +80,7 @@ func (c Config) ValidateToolContracts() error {
 			faults = append(faults, fmt.Sprintf("%s batch_serial_when_arg equals opt-in arg %q", tool, arg))
 		}
 	}
-	for tool, arg := range c.FileChangeWhenArg {
+	for tool, arg := range c.Properties.FileChangeWhenArg {
 		if _, ok := c.Reversibility(tool); !ok {
 			faults = append(faults, tool+" file_change_when_arg without approval_reversibility")
 		}
@@ -91,11 +91,11 @@ func (c Config) ValidateToolContracts() error {
 			faults = append(faults, tool+" file_change_when_arg on a tool whose every call changes files")
 		}
 	}
-	for _, tool := range c.ChangesFiles {
+	for _, tool := range c.Properties.ChangesFiles {
 		if _, ok := c.Reversibility(tool); !ok {
 			faults = append(faults, tool+" changes_files without approval_reversibility")
 		}
-		if c.FileChangeWhenArg[tool] != "" || slices.Contains(c.ExecutionCapabilities[tool], "file_change") {
+		if c.Properties.FileChangeWhenArg[tool] != "" || slices.Contains(c.ExecutionCapabilities[tool], "file_change") {
 			faults = append(faults, tool+" declares its file changes twice")
 		}
 	}
@@ -204,8 +204,8 @@ func (c Config) ToolContractRows() []ToolContractRow {
 			Lifecycle:             c.Lifecycle[tool],
 			AskAllowed:            slices.Contains(c.AskAllowed, tool),
 			Capabilities:          append([]string(nil), c.ExecutionCapabilities[tool]...),
-			ChangesFiles:          slices.Contains(c.ChangesFiles, tool),
-			FileChangeWhenArg:     strings.TrimSpace(c.FileChangeWhenArg[tool]),
+			ChangesFiles:          slices.Contains(c.Properties.ChangesFiles, tool),
+			FileChangeWhenArg:     strings.TrimSpace(c.Properties.FileChangeWhenArg[tool]),
 
 			ChunkablePayload:  chunkable[tool],
 			SurveyNeutral:     neutral[tool],
