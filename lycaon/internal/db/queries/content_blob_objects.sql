@@ -1,10 +1,17 @@
 -- Project-scoped content-addressed body objects for model_outputs,
--- evidence_records and briefing_manifests, and the reclaim queue their delete triggers populate.
+-- evidence_records and briefing_manifests, and the reclaim queue that deletes and
+-- replaced references populate.
 
 -- name: UpsertContentBlobObject :exec
 INSERT INTO content_blob_objects (project_id, sha256, byte_size, stored_size, created_at)
 VALUES (?, ?, ?, ?, ?)
 ON CONFLICT(project_id, sha256) DO NOTHING;
+
+-- QueueContentBlobReclaim offers a digest one row stopped referencing; the
+-- reclaim pass keeps it while any other row refers to it.
+-- name: QueueContentBlobReclaim :exec
+INSERT OR IGNORE INTO content_blob_reclaim_queue (project_id, sha256)
+VALUES (?, ?);
 
 -- ListContentBlobReclaimCandidates computes "referenced" in the same query so a
 -- bounded maintenance batch never needs a second round trip per candidate.
