@@ -47,9 +47,9 @@ func NewWorkflowBinding(in WorkflowInject, workflowID, version string) (*Binding
 		On: on, Selector: in.Selector, Effect: effect,
 		When: strings.TrimSpace(in.When), Render: strings.TrimSpace(in.Render),
 		HintCode: strings.TrimSpace(in.HintCode), Tier: BindingTierWorkflow,
-		workflowVersion: ver,
+		CurrentRoots: in.CurrentRoots, workflowVersion: ver,
 	}
-	if err := b.setTemplate(in.Parts, in.CurrentRoots); err != nil {
+	if err := b.setTemplate(in.Parts); err != nil {
 		return nil, fmt.Errorf("inject on %s: %w", on, err)
 	}
 	if b.Selector.Workflow == nil || strings.TrimSpace(*b.Selector.Workflow) == "" {
