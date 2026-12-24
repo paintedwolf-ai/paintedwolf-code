@@ -69,7 +69,11 @@ func signatureBroken(definition, name *gotreesitter.Node, w *treeWalk) bool {
 			header = append(header, next)
 		}
 	}
-	if behind := last + 1; behind < len(header) && (last < 0 || !hasBody) && header[behind].IsError() && holdsWord(header[behind], w) {
+	behind := last + 1
+	for last >= 0 && behind < len(header) && header[behind].Type(w.lang) == ")" {
+		behind++
+	}
+	if behind < len(header) && (last < 0 || !hasBody) && header[behind].IsError() && holdsWord(header[behind], w) {
 		return true
 	}
 	return slices.ContainsFunc(header[:last+1], func(node *gotreesitter.Node) bool {

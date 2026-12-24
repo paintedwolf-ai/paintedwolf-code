@@ -1091,8 +1091,8 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 	tx, err := db.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin bulk tx", err)
 	insFile, err := tx.PrepareContext(ctx,
-		`INSERT INTO decl_files(path, revision_key, content_sha256, parser_version, state, error_msg, write_gen)
-		 VALUES(?, 'rev1', 'rev1-sha', 'scale-v1', 'complete', '', 1)`)
+		`INSERT INTO decl_files(path, revision_key, content_sha256, settled, parser_version, state, error_msg, write_gen)
+		 VALUES(?, 'rev1', 'rev1-sha', 1, 'scale-v1', 'complete', '', 1)`)
 	testutil.FailErr(t, "prepare insFile", err)
 	defer func() { _ = insFile.Close() }()
 	insRow, err := tx.PrepareContext(ctx,
