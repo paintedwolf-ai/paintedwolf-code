@@ -408,6 +408,7 @@ var stock = map[string]Code{
 	"REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED":       {"REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED", api.ToolResultUiVisibilityBenign},
 	"REMOTE_PACKAGE_EXECUTION_DESTINATION_DENIED":      {"REMOTE_PACKAGE_EXECUTION_DESTINATION_DENIED", api.ToolResultUiVisibilityBenign},
 	"REMOTE_PACKAGE_EXECUTION_REQUIRES_FRESH_BOUNDARY": {"REMOTE_PACKAGE_EXECUTION_REQUIRES_FRESH_BOUNDARY", api.ToolResultUiVisibilityBenign},
+	"REMOTE_PACKAGE_REGISTRY_NOT_SETTLED":              {"REMOTE_PACKAGE_REGISTRY_NOT_SETTLED", api.ToolResultUiVisibilityBenign},
 	"RENDER_ASSET_DENIED":                              {"RENDER_ASSET_DENIED", api.ToolResultUiVisibilityBenign},
 	"RENDER_ASSET_NOT_FOUND":                           {"RENDER_ASSET_NOT_FOUND", api.ToolResultUiVisibilityBenign},
 	"RENDER_ASSET_TOO_LARGE":                           {"RENDER_ASSET_TOO_LARGE", api.ToolResultUiVisibilityBenign},
