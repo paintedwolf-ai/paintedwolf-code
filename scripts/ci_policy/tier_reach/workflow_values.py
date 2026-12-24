@@ -22,7 +22,8 @@ def written(value):
 
 
 def writes(step, name):
-    """Whether the step can write the output; only a step that shows all its outputs can rule it out."""
+    """Whether the step can write the output. Only a step that shows its outputs can rule one out: a program it
+    calls may write to the file unseen."""
     used = str(step.get("uses", ""))
     if used.startswith("./"):
         action = next((ROOT / used).glob("action.y*ml")).read_text()
@@ -33,7 +34,8 @@ def writes(step, name):
     script = str(step.get("run", ""))
     if re.search(rf"(?<![\w-]){re.escape(name)}(?:=|<<)", script):
         return True
-    return any(OUTPUT_FILE.search(line) and not WRITTEN_OUT.match(line + " ") for line in script.splitlines())
+    lines = [line for line in script.splitlines() if OUTPUT_FILE.search(line)]
+    return not lines or any(not WRITTEN_OUT.match(line) for line in lines)
 
 
 class Values:
