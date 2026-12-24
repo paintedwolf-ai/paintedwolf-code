@@ -183,9 +183,10 @@ def promoted_under_write(script, client, den, session, url, databases, root_id, 
                 and refused["generation"] == before["generation"], f"refused write generation {before} {refused}")
         require(draft.is_dir() and (moved / "origin.go").is_file(), "commit left no installed folder")
         draft_root, promoted_root = ((root_id, "Draft"),), ((root_id, "Promoted"),)
-        require(den.projects() == [(True, "queued", None, draft_root), (True, "staged", None, draft_root),
+        rendered = await_state(den.projects, lambda states: any(state[2] for state in states), "Den promotion states")
+        require(rendered == [(True, "queued", None, draft_root), (True, "staged", None, draft_root),
                                    (True, "installed", None, draft_root), (False, "committed", None, promoted_root),
-                                   (False, "committed", "cleanup_failed", promoted_root)], f"Den promotion states {den.projects()}")
+                                   (False, "committed", "cleanup_failed", promoted_root)], f"Den promotion states {rendered}")
         crash(client)
     finally:
         drafts.chmod(mode)
