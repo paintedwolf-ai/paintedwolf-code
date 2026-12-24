@@ -153,7 +153,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 			reason = strings.TrimSpace(wire.PromptFeedback.BlockReason)
 			retryable = reason == ""
 		}
-		return nil, &failure.ProviderEmptyCompletionError{
+		return mapVertexExpressResponse(&wire), &failure.ProviderEmptyCompletionError{
 			ProviderID: p.id,
 			Model:      model,
 			Retryable:  retryable,
@@ -218,9 +218,8 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 		defer close(ch)
 		defer func() { _ = resp.Body.Close() }()
 
-		var usage modelcall.TokenUsage
+		var end modelcall.StreamEnd
 		var toolCalls []api.ToolCall
-		var finishReason string
 		var promptBlockReason string
 		sawOutput := false
 		sawTerminal := false
@@ -238,11 +237,11 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 			}
 			var frame vertexExpressResponse
 			if err := json.Unmarshal([]byte(payload), &frame); err != nil {
-				modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Err: fmt.Errorf("vertex express: malformed SSE payload: %w", err), Done: true})
+				end.Send(ctx, ch, modelcall.StreamChunk{Err: fmt.Errorf("vertex express: malformed SSE payload: %w", err)})
 				return
 			}
 			if frame.UsageMetadata != nil {
-				usage = tokenUsageFromVertexExpress(frame.UsageMetadata)
+				end.Usage = tokenUsageFromVertexExpress(frame.UsageMetadata)
 			}
 			if frame.PromptFeedback != nil && strings.TrimSpace(frame.PromptFeedback.BlockReason) != "" {
 				promptBlockReason = strings.TrimSpace(frame.PromptFeedback.BlockReason)
@@ -251,7 +250,7 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 				continue
 			}
 			if r := strings.TrimSpace(frame.Candidates[0].FinishReason); r != "" {
-				finishReason = r
+				end.FinishReason = r
 				sawTerminal = true
 			}
 			for _, part := range frame.Candidates[0].Content.Parts {
@@ -284,25 +283,22 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 			}
 		}
 		if err := failure.ClassifyStreamEnd(ctx, p.id, model, scanner.Err(), sawTerminal, sawOutput || len(toolCalls) > 0, promptBlockReason, promptBlockReason == ""); err != nil {
-			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Err: err, Usage: usage, Done: true})
+			end.Send(ctx, ch, modelcall.StreamChunk{Err: err})
 			return
 		}
 		// Preserve the finish reason for an empty filtered stream.
-		if !sawOutput && failure.IsOutputLimitFinishReason(finishReason) {
+		if !sawOutput && failure.IsOutputLimitFinishReason(end.FinishReason) {
 			entry, _ := p.ModelEntry(model)
-			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
-				Err:          modelcall.NewOutputTruncatedError(p.id, model, finishReason, usage, modelcall.EffectiveOutputMaxTokens(req, entry), entry, toolCalls),
-				Usage:        usage,
-				FinishReason: finishReason,
-				Done:         true,
+			end.Send(ctx, ch, modelcall.StreamChunk{
+				Err: modelcall.NewOutputTruncatedError(p.id, model, end.FinishReason, end.Usage, modelcall.EffectiveOutputMaxTokens(req, entry), entry, toolCalls),
 			})
 			return
 		}
-		if err := vertexExpressEmptyOutputErr(p.id, model, finishReason, sawOutput); err != nil {
-			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Err: err, Usage: usage, FinishReason: finishReason, Done: true})
+		if err := vertexExpressEmptyOutputErr(p.id, model, end.FinishReason, sawOutput); err != nil {
+			end.Send(ctx, ch, modelcall.StreamChunk{Err: err})
 			return
 		}
-		modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{ToolCalls: toolCalls, Usage: usage, FinishReason: finishReason, Done: true, Err: modelcall.OutputTruncation(req, p.id, model, finishReason, usage, len(toolCalls) > 0)})
+		end.Send(ctx, ch, modelcall.StreamChunk{ToolCalls: toolCalls, Err: modelcall.OutputTruncation(req, p.id, model, end.FinishReason, end.Usage, len(toolCalls) > 0)})
 	}()
 	return ch
 }

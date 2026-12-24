@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
@@ -538,7 +539,7 @@ func mapChatCompletionWire(resp *chatCompletionResponseWire) *modelcall.Completi
 		RouteProvider:    boundedRouteField(resp.Provider),
 		GenerationID:     boundedRouteField(resp.ID),
 	}
-	lengthCapped := choice.FinishReason == openai.FinishReasonLength
+	lengthCapped := failure.IsOutputLimitFinishReason(string(choice.FinishReason))
 	if len(msg.ToolCalls) > 0 {
 		out.ToolArgsDiagnostics = make(map[string]toolcontract.ToolCallArgsDiagnostic, len(msg.ToolCalls))
 	}

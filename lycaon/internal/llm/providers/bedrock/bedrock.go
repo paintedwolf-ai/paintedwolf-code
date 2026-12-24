@@ -359,24 +359,17 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 	go func() {
 		defer close(ch)
 		completion, err := p.Complete(ctx, req)
-		if err != nil {
-			terminal := modelcall.StreamChunk{Err: err, Done: true}
-			if completion != nil {
-				terminal.Usage = completion.Usage
-				terminal.Reasoning = completion.Reasoning
-				terminal.Content = completion.Content
+		last := modelcall.StreamChunk{Err: err, Done: true}
+		if completion != nil {
+			if completion.Reasoning != "" {
+				ch <- modelcall.StreamChunk{Reasoning: completion.Reasoning}
 			}
-			ch <- terminal
-			return
+			last.Content = completion.Content
+			last.ToolCalls = completion.ToolCalls
+			last.Usage = completion.Usage
+			last.FinishReason = completion.FinishReason
 		}
-		if completion.Reasoning != "" {
-			ch <- modelcall.StreamChunk{Reasoning: completion.Reasoning}
-		}
-		if len(completion.ToolCalls) > 0 {
-			ch <- modelcall.StreamChunk{ToolCalls: completion.ToolCalls, Usage: completion.Usage, Done: true}
-			return
-		}
-		ch <- modelcall.StreamChunk{Content: completion.Content, Usage: completion.Usage, Done: true}
+		ch <- last
 	}()
 	return ch, nil
 }
