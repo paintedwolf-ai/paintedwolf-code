@@ -12,21 +12,15 @@ import (
 // epochBoot distinguishes generations created by different host processes.
 var epochBoot = uuid.NewString()
 
-// epochSequence numbers one stream's generations per physical root and tracks
-// the publication still delivering each generation.
+// epochSequence numbers one stream's generations per physical root.
 type epochSequence struct {
-	mu         sync.Mutex
-	byDir      map[string]uint64
-	publishing map[publicationKey]chan struct{}
+	mu    sync.Mutex
+	byDir map[string]uint64
 }
 
 func (s *epochSequence) advance(key string) Epoch {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.advanceLocked(key)
-}
-
-func (s *epochSequence) advanceLocked(key string) Epoch {
 	if s.byDir == nil {
 		s.byDir = map[string]uint64{}
 	}
@@ -47,50 +41,15 @@ func (s *epochSequence) current(key string) Epoch {
 	return Epoch{BootID: epochBoot, Value: s.byDir[key]}
 }
 
-// publicationAfter returns the completion channel of the publication carrying
-// the generation immediately after prior, or nil when none is in flight.
-func (s *epochSequence) publicationAfter(key string, prior Epoch) <-chan struct{} {
-	if key == "" || prior.BootID != epochBoot {
-		return nil
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.publishing[publicationKey{root: key, generation: prior.Value + 1}]
-}
-
-func (s *epochSequence) begin(key string, done chan struct{}) Epoch {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	epoch := s.advanceLocked(key)
-	if s.publishing == nil {
-		s.publishing = map[publicationKey]chan struct{}{}
-	}
-	s.publishing[publicationKey{root: key, generation: epoch.Value}] = done
-	return epoch
-}
-
-func (s *epochSequence) finish(key string, epoch Epoch, done chan struct{}) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.publishing, publicationKey{root: key, generation: epoch.Value})
-	close(done)
-}
-
 // eventBus normalizes, numbers and delivers one stream of change events.
-// The shared stream invalidates source caches; the credential stream carries
-// catalog-excluded paths only the credential consumer reads.
 type eventBus struct {
-	name      string
 	epochs    epochSequence
 	obsMu     sync.RWMutex
 	observers map[uint64]Observer
 	obsSeq    uint64
 }
 
-var (
-	sharedBus     = &eventBus{name: "shared"}
-	credentialBus = &eventBus{name: "credential"}
-)
+var sharedBus = &eventBus{}
 
 func (b *eventBus) register(obs Observer) func() {
 	if obs == nil {
@@ -142,29 +101,25 @@ func (b *eventBus) notify(ctx context.Context, ev Event) {
 	}
 	ev.ProjectDir = dir
 	if ev.Kind == WorktreeChanged {
-		ev.Changes = normalizeWorktreeChanges(dir, ev.Paths, ev.Changes)
-		ev.Paths = pathsFromChanges(ev.Changes)
-	}
-	if ev.Kind == WorktreeChanged && ev.Source == SourceWatcher && len(ev.Changes) > 0 {
-		changes := ev.Changes[:0]
-		for _, change := range ev.Changes {
-			if !privateWatcherNotice(dir, change.Path) {
-				changes = append(changes, change)
+		reported := normalizeWorktreeChanges(dir, ev.Paths, ev.Changes, ev.Source)
+		if len(reported) > 0 {
+			ev.Source = ""
+		}
+		ev.Changes = make([]WorktreeChange, 0, len(reported))
+		for _, change := range reported {
+			if change.Source != SourceWatcher || !privateWatcherNotice(dir, change.Path) {
+				ev.Changes = append(ev.Changes, change)
 			}
 		}
-		if len(changes) == 0 {
+		if len(reported) > 0 && len(ev.Changes) == 0 {
 			return
 		}
-		ev.Changes = changes
-		ev.Paths = pathsFromChanges(changes)
+		ev.Paths = pathsFromChanges(ev.Changes)
 	}
 	pubStarted := time.Now()
 	pubSeq := publicationSeq.Add(1)
 	if ev.WorktreeEpoch == 0 || ev.EpochBootID == "" {
-		root := physicalDir(dir)
-		done := make(chan struct{})
-		epoch := b.epochs.begin(root, done)
-		defer b.epochs.finish(root, epoch, done)
+		epoch := b.epochs.advance(physicalDir(dir))
 		ev.FirstWorktreeEpoch = epoch.Value
 		ev.WorktreeEpoch = epoch.Value
 		ev.EpochBootID = epoch.BootID
@@ -178,5 +133,5 @@ func (b *eventBus) notify(ctx context.Context, ev Event) {
 	for _, fn := range b.snapshot() {
 		fn(ctx, ev)
 	}
-	logPublicationEvent(ctx, b.name, ev, pubSeq, pubStarted)
+	logPublicationEvent(ctx, ev, pubSeq, pubStarted)
 }

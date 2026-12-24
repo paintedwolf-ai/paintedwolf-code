@@ -94,11 +94,6 @@ var errCredentialFileOversize = errors.New("credential file exceeds the read lim
 // walk checks against earlier observations. The index uses the real
 // operations; tests wrap them to change the tree between a check and its use.
 type credentialWalkFS struct {
-	// lstat stats rel component by component beneath root without following links.
-	lstat func(root *os.Root, rel string) (fs.FileInfo, error)
-	// lstatPath stats an absolute path without following a final link; a
-	// watch is seeded by path only once it still names the open directory.
-	lstatPath func(path string) (fs.FileInfo, error)
 	// openChild opens a child directory whose Lstat identity was just checked:
 	// its root when handle is nil, otherwise only its listing beneath handle.
 	openChild func(parent *os.Root, handle *os.File, name string) (*os.Root, *os.File, error)
@@ -106,25 +101,20 @@ type credentialWalkFS struct {
 	readDir func(rel string, listing *os.File, n int) ([]fs.DirEntry, error)
 	// readFile reads the regular file name, at rel, beneath parent. It must
 	// still be the file expect describes, and is read up to credentialFileBytes.
-	readFile func(rel string, parent *os.Root, name string, expect fs.FileInfo) ([]byte, fs.FileInfo, error)
+	// record receives what the file was before its bytes are read.
+	readFile func(rel string, parent *os.Root, name string, expect fs.FileInfo, record func(fs.FileInfo, fspath.ChangeFloor)) (credentialRead, error)
 	// openAnchor pins a root directory for later anchored access.
 	openAnchor func(capacity anchorCapacity, path string) (*pinnedRootAnchor, error)
-	// probe proves that structural changes beneath a pinned root touched no
-	// credential path.
-	probe func(rootPath string, anchor *pinnedRootAnchor, relPaths []string) bool
 }
 
 func osCredentialWalkFS() credentialWalkFS {
 	return credentialWalkFS{
-		lstat:     anchoredLstatByComponents,
-		lstatPath: os.Lstat,
 		openChild: openCheckedChild,
 		readDir:   func(_ string, listing *os.File, n int) ([]fs.DirEntry, error) { return listing.ReadDir(n) },
-		readFile: func(_ string, parent *os.Root, name string, expect fs.FileInfo) ([]byte, fs.FileInfo, error) {
-			return readAnchoredRegularFile(parent, name, expect)
+		readFile: func(_ string, parent *os.Root, name string, expect fs.FileInfo, record func(fs.FileInfo, fspath.ChangeFloor)) (credentialRead, error) {
+			return readAnchoredRegularFile(parent, name, expect, record)
 		},
 		openAnchor: openPinnedRootAnchor,
-		probe:      verifyStructuralIrrelevant,
 	}
 }
 
@@ -137,28 +127,38 @@ func openCheckedChild(parent *os.Root, handle *os.File, name string) (*os.Root, 
 	return nil, listing, err
 }
 
-func readAnchoredRegularFile(parent *os.Root, name string, expect fs.FileInfo) ([]byte, fs.FileInfo, error) {
+// credentialRead is one file's bytes and what the file was before they were read.
+type credentialRead struct {
+	raw  []byte
+	info fs.FileInfo
+}
+
+func readAnchoredRegularFile(parent *os.Root, name string, expect fs.FileInfo, record func(fs.FileInfo, fspath.ChangeFloor)) (credentialRead, error) {
 	file, err := openAnchoredRegularFile(parent, name)
 	if err != nil {
-		return nil, nil, err
+		return credentialRead{}, err
 	}
 	defer func() { _ = file.Close() }()
-	info, err := file.Stat()
+	floor := fspath.FileChangeFloor(file)
+	var read credentialRead
+	read.info, err = file.Stat()
 	if err != nil {
-		return nil, nil, err
+		return credentialRead{}, err
 	}
-	if !info.Mode().IsRegular() || !os.SameFile(expect, info) {
-		return nil, nil, errCredentialIdentityMismatch
+	if !read.info.Mode().IsRegular() || !os.SameFile(expect, read.info) {
+		return credentialRead{}, errCredentialIdentityMismatch
 	}
-	if info.Size() > credentialFileBytes {
-		return nil, info, errCredentialFileOversize
+	if read.info.Size() > credentialFileBytes {
+		return read, errCredentialFileOversize
 	}
-	raw, err := io.ReadAll(io.LimitReader(file, credentialFileBytes+1))
+	record(read.info, floor)
+	read.raw, err = io.ReadAll(io.LimitReader(file, credentialFileBytes+1))
 	if err != nil {
-		return nil, nil, err
+		return credentialRead{}, err
 	}
-	if len(raw) > credentialFileBytes {
-		return nil, info, errCredentialFileOversize
+	if len(read.raw) > credentialFileBytes {
+		read.raw = nil
+		return read, errCredentialFileOversize
 	}
-	return raw, info, nil
+	return read, nil
 }

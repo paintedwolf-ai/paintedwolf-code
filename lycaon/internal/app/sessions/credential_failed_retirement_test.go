@@ -12,7 +12,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -54,10 +53,6 @@ func coverageFailedRetirement(t *testing.T, added int, detach bool) {
 	files, root, _ := coverageControlledCoverage(t)
 	store := &coverageBatchStore{}
 	testutil.FailErr(t, "attach storage", files.harvest.RestoreFiles(store))
-	var loss atomic.Uint64
-	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
-		return repochange.CredentialWatchCoverage{Root: root, Watching: true, Registered: true, Complete: true, Incarnation: 3, LossEpoch: loss.Load()}
-	}
 	elapsed := make(chan time.Time)
 	close(elapsed)
 	files.index.after = func(time.Duration) <-chan time.Time { return elapsed }
@@ -81,7 +76,6 @@ func coverageFailedRetirement(t *testing.T, added int, detach bool) {
 	coverageWriteBatch(t, files, root, added)
 	committed := added / credentialBatchFiles
 	store.failAfter.Store(int32(1 + committed))
-	loss.Add(1)
 	if err := awaitCredentials(ctx, files); !errors.Is(err, projectroot.ErrCoverageStorage) {
 		t.Fatalf("unexpected persistence result %T", err)
 	}

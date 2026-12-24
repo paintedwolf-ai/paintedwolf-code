@@ -40,7 +40,6 @@ func (c *credentialFiles) ForgetProject(ctx context.Context, project string) err
 			return err
 		}
 		releases = append(releases, release)
-		i.unregisterRoot(root)
 	}
 	return c.harvest.ForgetProject(project)
 }

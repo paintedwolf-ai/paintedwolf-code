@@ -9,31 +9,18 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 )
 
-type publicationKey struct {
-	root       string
-	generation uint64
-}
-
 var publicationSeq atomic.Uint64
 
-// PublicationAfterByKey returns the completion channel for an event publishing
-// the generation immediately after prior using a pre-resolved physical key so
-// no filesystem canonicalization runs under caller locks.
-func PublicationAfterByKey(key string, prior Epoch) <-chan struct{} {
-	return sharedBus.epochs.publicationAfter(key, prior)
-}
-
-func logPublicationEvent(ctx context.Context, stream string, ev Event, pubSeq uint64, started time.Time) {
+func logPublicationEvent(ctx context.Context, ev Event, pubSeq uint64, started time.Time) {
 	scopeCount, maxDepth, rootIncluded, hasResync := summarizeEventScopes(ev)
 	slog.DebugContext(ctx, "repochange publication",
 		"phase", "repochange_publish",
 		"state", string(observability.PhaseStateCompleted),
 		"result", string(observability.PhaseResultOK),
 		"pub_seq", pubSeq,
-		"stream", stream,
 		"root_hash", observability.OpaqueRootHash(ev.ProjectDir),
 		"kind", eventKindName(ev.Kind),
-		"source", string(ev.Source),
+		"sources", ev.Sources(),
 		"producer_cause", string(ev.ProducerCause),
 		"debounce_collapsed", ev.DebounceCollapsed,
 		"epoch_boot_id", ev.EpochBootID,

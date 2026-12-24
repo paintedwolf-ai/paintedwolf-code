@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -231,7 +230,7 @@ func TestWorkspaceReportsFaultedOnRootOutageAndRecoversOnRebind(t *testing.T) {
 	var mu sync.Mutex
 	var observed []string
 	unbind := repochange.RegisterObserver(func(_ context.Context, event repochange.Event) {
-		if event.ProjectDir == mounted && event.Kind == repochange.WorktreeChanged && event.Source == repochange.SourceWatcher {
+		if event.ProjectDir == mounted && event.Kind == repochange.WorktreeChanged && slices.Contains(event.Sources(), repochange.SourceWatcher) {
 			mu.Lock()
 			observed = append(observed, event.Paths...)
 			mu.Unlock()
@@ -298,8 +297,6 @@ type heldDetachWatchOpener struct {
 
 func holdDetachWatchOpeners(t *testing.T, srv *hostapi.Server, projectID, detachedID, detached string) []heldDetachWatchOpener {
 	t.Helper()
-	contribInventory := projectcontrib.NewInventory()
-	t.Cleanup(contribInventory.Close)
 	gitStatusCache := git.NewStatusCache(git.NewManager())
 
 	openers := []struct {
@@ -316,12 +313,6 @@ func holdDetachWatchOpeners(t *testing.T, srv *hostapi.Server, projectID, detach
 			name: "sourcesnapshot.EnsurePath",
 			run: func(ctx context.Context) {
 				_, _ = srv.Sources.Workspace.SourceLedger.Snapshots.EnsurePath(ctx, detached, sourcesnapshot.VerifyStat)
-			},
-		},
-		{
-			name: "projectcontrib.Inventory.Scan",
-			run: func(ctx context.Context) {
-				_, _ = contribInventory.Scan(ctx, []string{detached})
 			},
 		},
 		{

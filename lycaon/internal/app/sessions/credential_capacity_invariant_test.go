@@ -12,7 +12,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -139,10 +138,6 @@ func newCapacityFixture(t *testing.T, secret string) *capacityFixture {
 	fx.root = attachCredentialRoot(t, fx.files)
 	testutil.FailErr(t, "seed credential", os.WriteFile(filepath.Join(fx.root, ".env"), []byte("TOKEN="+secret+"\n"), 0o600))
 	idx := fx.files.index
-	idx.register = noNativeCredentialRegistration
-	idx.coverage = func(string) repochange.CredentialWatchCoverage {
-		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 1}
-	}
 	idx.capacity = fx.capacity
 	idx.walkFS.openAnchor = func(capacity anchorCapacity, path string) (*pinnedRootAnchor, error) {
 		return pinRootAnchor(capacity, func(path string) (pinnedRootHandle, fs.FileInfo, error) {
@@ -214,13 +209,9 @@ func TestCredentialCapacityRefusalsAreRetryableAndRecover(t *testing.T) {
 			}
 
 			fx.free()
-			testutil.WaitFor(t, "refused root rescheduled once capacity freed", func() bool {
-				current, err := fx.files.Current(t.Context(), "proj-1")
-				return err == nil && current
+			testutil.WaitFor(t, "refused root read once capacity freed", func() bool {
+				return activeCredentialSecrets(fx.files, "proj-1")[secret]
 			})
-			if !activeCredentialSecrets(fx.files, "proj-1")[secret] {
-				t.Fatal("recovered root was not harvested")
-			}
 			testutil.FailErr(t, "admission after recovery", awaitCredentials(t.Context(), fx.files))
 		})
 	}
