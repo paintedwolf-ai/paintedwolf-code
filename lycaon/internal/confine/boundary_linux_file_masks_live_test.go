@@ -63,8 +63,9 @@ printf mask-applied
 	}
 }
 
-// A prepared launch gets the same answer for a file whether it names it from
-// the root or from the folder it starts in.
+// A program gets the same answer for a file whether it names it from the root
+// or from the folder it starts in, handed over by a prepared launch or taken
+// from the helper.
 func TestLinuxStartFolderFollowsTheBoundary(t *testing.T) {
 	self := requireLinuxSandbox(t)
 	home := t.TempDir()
@@ -116,40 +117,50 @@ func TestLinuxStartFolderFollowsTheBoundary(t *testing.T) {
 		path := seed(filepath.Join(home, name))
 		attempts = append(attempts, attempt{"read ~/" + name, path, read, false}, attempt{"change the mode of ~/" + name, path, mode, false})
 	}
-	for _, attempt := range attempts {
-		relative, err := filepath.Rel(project, attempt.path)
-		testutil.FailErr(t, "relative path", err)
-		for _, path := range []string{attempt.path, relative} {
-			out, stderr := startedIn(t, helper, project, c, `if ( `+attempt.script+` ); then echo worked; else echo refused; fi`, path)
-			if got := strings.TrimSpace(out) == "worked"; got != attempt.allowed {
-				t.Errorf("%s as %s: worked = %v, want %v: %s", attempt.name, path, got, attempt.allowed, stderr)
+	for name, prepared := range map[string]bool{"handed over": true, "taken from the helper": false} {
+		t.Run(name, func(t *testing.T) {
+			for _, attempt := range attempts {
+				relative, err := filepath.Rel(project, attempt.path)
+				testutil.FailErr(t, "relative path", err)
+				for _, path := range []string{attempt.path, relative} {
+					out, stderr := startedIn(t, helper, project, prepared, c, `if ( `+attempt.script+` ); then echo worked; else echo refused; fi`, path)
+					if got := strings.TrimSpace(out) == "worked"; got != attempt.allowed {
+						t.Errorf("%s as %s: worked = %v, want %v: %s", attempt.name, path, got, attempt.allowed, stderr)
+					}
+				}
 			}
-		}
+		})
 	}
 }
 
-// startedIn runs a shell script in dir through the handoff every prepared
-// launch takes, which hands the program its working directory.
-func startedIn(t *testing.T, helper, dir string, c confine.Confinement, script string, args ...string) (stdout, stderr string) {
+// startedIn runs a shell script in dir. A prepared start hands the program its
+// folder as every launch does; otherwise the program keeps the helper's own.
+func startedIn(t *testing.T, helper, dir string, prepared bool, c confine.Confinement, script string, args ...string) (stdout, stderr string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	limits, err := confine.NativeVectorLimits()
-	testutil.FailErr(t, "read launch limits", err)
-	inputs, err := confine.CaptureProcessInputs(ctx, "/bin/sh", confine.NativeLaunchPaths(dir), limits)
-	testutil.FailErr(t, "capture launch inputs", err)
-	defer func() { _ = inputs.Close() }()
 	argv := append([]string{"-c", script, "sh"}, args...)
 	cmd, cleanup, err := confinetest.Command(ctx, helper, "/bin/sh", argv, c)
 	testutil.FailErr(t, "build confined command", err)
 	defer cleanup()
-	release, err := confine.BindProcessInputs(ctx, cmd, inputs, "/bin/sh", "/bin/sh", argv, os.Environ(), func(context.Context) error { return nil })
-	testutil.FailErr(t, "bind launch inputs", err)
-	defer release()
+	confirm := func() error { return nil }
+	if prepared {
+		limits, err := confine.NativeVectorLimits()
+		testutil.FailErr(t, "read launch limits", err)
+		inputs, err := confine.CaptureProcessInputs(ctx, "/bin/sh", confine.NativeLaunchPaths(dir), limits)
+		testutil.FailErr(t, "capture launch inputs", err)
+		defer func() { _ = inputs.Close() }()
+		release, err := confine.BindProcessInputs(ctx, cmd, inputs, "/bin/sh", "/bin/sh", argv, os.Environ(), func(context.Context) error { return nil })
+		testutil.FailErr(t, "bind launch inputs", err)
+		defer release()
+		confirm = func() error { return confine.ConfirmProcessLaunch(ctx, cmd) }
+	} else {
+		cmd.Dir = dir
+	}
 	var out, errs strings.Builder
 	cmd.Stdout, cmd.Stderr = &out, &errs
 	testutil.FailErr(t, "start "+script, cmd.Start())
-	confirmed := confine.ConfirmProcessLaunch(ctx, cmd)
+	confirmed := confirm()
 	if err := errors.Join(confirmed, cmd.Wait()); err != nil {
 		t.Fatalf("%v: the shell did not run: %v: %s", args, err, errs.String())
 	}
