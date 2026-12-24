@@ -41,14 +41,22 @@ func TestRecordReachFollowsProfileAndRulesInTheComposedApplication(t *testing.T)
 			testutil.FailErr(t, "create overlay", os.MkdirAll(filepath.Join(dir, ".paintedwolf"), 0o700))
 			testutil.FailErr(t, "write repository rules", os.WriteFile(filepath.Join(dir, ".paintedwolf", "approvals.yaml"), []byte(rules), 0o600))
 
-			host, err := app.Sessions.Manager.ReaderFacts.HostFacts(t.Context(), sess)
+			host, err := app.Sessions.Manager.ReaderFacts.HostFacts(t.Context(), sess, prompts.CoordinatorProfileID)
 			testutil.FailErr(t, "resolve reader facts", err)
 			if host.DeniedRecordKinds[denied] != (denied != "") {
 				t.Errorf("prompts withhold %v, want %q", host.DeniedRecordKinds, denied)
 			}
 			checked := 0
 			for _, profile := range profiles {
+				host, err := app.Sessions.Manager.ReaderFacts.HostFacts(t.Context(), sess, profile.ID)
+				testutil.FailErr(t, "resolve reader facts of "+profile.ID, err)
+				if host.RecordsUnreadable {
+					t.Errorf("%s: readable records are reported as unreadable", profile.ID)
+				}
 				if !profile.ToolAllowed("command") {
+					if host.RecordsDatabase != "" || host.FolderDatabase {
+						t.Errorf("%s runs no commands and is told of databases: records %q, folder %t", profile.ID, host.RecordsDatabase, host.FolderDatabase)
+					}
 					continue
 				}
 				checked++
@@ -58,6 +66,14 @@ func TestRecordReachFollowsProfileAndRulesInTheComposedApplication(t *testing.T)
 				t.Fatal("no shipped profile runs commands")
 			}
 		})
+	}
+
+	// Records that cannot be opened are reported, not left out.
+	testutil.FailErr(t, "close the databases", app.Sessions.Manager.Workspace.CloseDatabases())
+	host, err := app.Sessions.Manager.ReaderFacts.HostFacts(t.Context(), sess, prompts.CoordinatorProfileID)
+	testutil.FailErr(t, "resolve reader facts without databases", err)
+	if !host.RecordsUnreadable || host.RecordsDatabase != "" {
+		t.Errorf("closed databases: unreadable %t, records at %q", host.RecordsUnreadable, host.RecordsDatabase)
 	}
 }
 

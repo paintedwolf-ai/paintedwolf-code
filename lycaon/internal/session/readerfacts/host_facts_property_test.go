@@ -112,7 +112,7 @@ func TestHostFactsTakesZeroStateReadings(t *testing.T) {
 		}
 
 		before := transcript.reads
-		facts, err := resolver.HostFacts(t.Context(), sess)
+		facts, err := resolver.HostFacts(t.Context(), sess, "")
 		testutil.FailErr(t, "HostFacts", err)
 		if transcript.reads != before {
 			t.Fatalf("trial %d (sess=%q child=%v): HostFacts triggered %d state transcript reads, want 0",

@@ -339,7 +339,7 @@ func newI7Fixture(
 		ImplementSessionState: stateSrc.ForSession,
 		LoadedTools:           func(string) map[string]bool { return map[string]bool{"command": true} },
 		ProjectRootCount:      func(context.Context, *api.Session) int { return 1 },
-		HostFacts:             func(context.Context, *api.Session) (prompts.HostFacts, error) { return hostFacts, nil },
+		HostFacts:             func(context.Context, *api.Session, string) (prompts.HostFacts, error) { return hostFacts, nil },
 		ContextSurfaceDeps: ContextSurfaceDeps{
 			WebSearchEnabled: func() bool { return true },
 			CoordinatorFrame: frameSrc,

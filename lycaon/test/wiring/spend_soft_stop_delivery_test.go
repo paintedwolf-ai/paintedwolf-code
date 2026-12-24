@@ -199,7 +199,7 @@ func newSpendSoftStopLoopFixture(
 				return history, nil
 			},
 			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
-			HostFacts: func(context.Context, *api.Session) (prompts.HostFacts, error) {
+			HostFacts: func(context.Context, *api.Session, string) (prompts.HostFacts, error) {
 				profiles, err := sandbox.LoadToolProfiles()
 				return prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true, SpawnAllowlist: spawn.AmbientAllowedAgents()}, err
 			},

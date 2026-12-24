@@ -52,12 +52,12 @@ func (m *Service) decisionReader(ctx context.Context, sess *api.Session, profile
 	if m == nil || m.hostFacts == nil {
 		return prompts.Reader{}, fmt.Errorf("turn load: session host facts not configured")
 	}
-	host, err := m.hostFacts(ctx, sess)
-	if err != nil {
-		return prompts.Reader{}, err
-	}
 	if profileID == "" {
 		return prompts.Reader{}, fmt.Errorf("skill preload: profile id required")
+	}
+	host, err := m.hostFacts(ctx, sess, profileID)
+	if err != nil {
+		return prompts.Reader{}, err
 	}
 	loaded := nameSet(decision.loadable)
 	if m.Ledger != nil && sess != nil {

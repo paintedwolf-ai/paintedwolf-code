@@ -243,8 +243,7 @@ func (v ReaderFactVocabulary) memberInDomain(spec readerfactspec.Family, member 
 	case "command_programs":
 		return toolcontract.IsDeclaredCommandProgram(member)
 	case "database_tables":
-		known := recordrelations.IsQueryTable(member)
-		return known
+		return recordrelations.IsQueryTable(member)
 	default:
 		return false
 	}
