@@ -137,9 +137,15 @@ func TestLoopNeedsDecisionWakesThroughAllWorkersIdleWait(t *testing.T) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
 	}
-	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason {
-		return api.WakeReasonNonActionable
-	}
+	// The answer already committed leaves nothing else to wake for.
+	deps.HostWakeActionable = BuildHostWakeActionable(HostWakeActionableDeps{
+		GetMessages: func(context.Context, string) ([]api.Message, error) {
+			return []api.Message{
+				{Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Scan the paths."},
+				{Role: api.MessageRoleAssistant, Kind: api.MessageKindDraft, DraftStatus: api.DraftStatusCommitted, Visibility: api.MessageVisibilityTranscript, Content: "The scan is running."},
+			}, nil
+		},
+	})
 	owed := trackOwed(&deps)
 	loop.SetDeps(deps)
 	loop.Waits.EnterSleep(context.Background(), "s1", time.Now().UTC().Add(30*time.Minute), "waiting for all workers", []WaitTrigger{WaitTriggerTimer, WaitTriggerAllWorkersIdle}, nil, SleepMoverHost, SleepHoldExplicitWait)
