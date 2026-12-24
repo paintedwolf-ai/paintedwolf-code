@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal } from "solid-js";
+import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { LycaonClient } from "../api/client.ts";
 import { watchWindowExit } from "../platform/windows/watch-window-exit.ts";
 import { structurallyEqual } from "../store/projection-store.ts";
@@ -196,7 +196,7 @@ export function useSettingsForm<T extends object>(
 ) {
   const form = createMemo(() => formOf(on.settingsStore));
   createEffect(() => [form(), on.client, form().ready()] as const, ([shown, client, ready]) => {
-    if (ready) shown.resume(client);
+    if (ready) untrack(() => shown.resume(client), false);
   });
   return {
     value: createMemo(() => form().value()),

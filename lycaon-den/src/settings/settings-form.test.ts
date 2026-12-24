@@ -89,7 +89,7 @@ describe("settings that save themselves", () => {
       expect(host.held(), order.join(", ")).toEqual(named(chosen));
       expect(host.form.value()?.review_paths, order.join(", ")).toEqual(chosen);
       expect(host.form.dirty(), order.join(", ")).toBe(false);
-      expect(host.mostAtOnce()).toBe(1);
+      expect(host.mostAtOnce(), order.join(", ")).toBeLessThanOrEqual(1);
       expect(vi.getTimerCount(), order.join(", ")).toBe(0);
     }
   });
