@@ -230,7 +230,7 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 					t.Fatalf("unexpected reject at cap=%d: %+v", maxCap, got.reject)
 				}
 				run := toolInvocation{content: got.content, facts: got.facts}
-				msg := loop.Tools.composeToolResultMessage(t.Context(), sess, sess.ID, api.ToolCall{ID: "tc-1", Name: "command"}, "asst-1", api.MessageOriginRetrieval, &run)
+				msg := loop.Tools.composeToolResultMessage(t.Context(), sess.ID, api.ToolCall{ID: "tc-1", Name: "command"}, "asst-1", api.MessageOriginRetrieval, &run)
 				if !utf8.ValidString(msg.Content) {
 					t.Fatalf("emitted framed content is invalid UTF-8")
 				}
@@ -261,7 +261,7 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 			t.Fatalf("unexpected reject for preframed payload: %+v", got.reject)
 		}
 		run := toolInvocation{content: got.content, facts: got.facts}
-		msg := loop.Tools.composeToolResultMessage(t.Context(), sess, sess.ID, api.ToolCall{ID: "tc-2", Name: "command"}, "asst-2", api.MessageOriginRetrieval, &run)
+		msg := loop.Tools.composeToolResultMessage(t.Context(), sess.ID, api.ToolCall{ID: "tc-2", Name: "command"}, "asst-2", api.MessageOriginRetrieval, &run)
 		if len(msg.Content) > maxCap {
 			t.Fatalf("reframed emitted content len=%d exceeds cap=%d", len(msg.Content), maxCap)
 		}
@@ -481,7 +481,7 @@ func TestCommandResultProjectedWireFitConverges(t *testing.T) {
 		if refused {
 			t.Fatalf("cap=%d unexpectedly refused valid command payload: %q", capBytes, run.content)
 		}
-		msg := loop.Tools.composeToolResultMessage(t.Context(), sess, sess.ID, tc, "asst-cmd-fit", api.MessageOriginTool, &run)
+		msg := loop.Tools.composeToolResultMessage(t.Context(), sess.ID, tc, "asst-cmd-fit", api.MessageOriginTool, &run)
 		msg.ToolResult.Invocation = &api.InvocationReceipt{
 			ID:         uuid.Nil.String(),
 			Tool:       tc.Name,

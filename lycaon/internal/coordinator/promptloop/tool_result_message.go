@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
-	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -28,49 +27,36 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// composeToolResultMessage builds the message of a settled call, whatever its
+// outcome, from its text and from everything the host knows about the call.
 func (l *toolInvocations) composeToolResultMessage(
 	ctx context.Context,
-	sess *api.Session,
 	sessionID string,
 	call api.ToolCall,
 	assistantMessageID string,
 	origin api.MessageOrigin,
 	run *toolInvocation,
 ) api.Message {
-	result := guidance.ComposeToolResult(run.content, run.facts)
-	if result != nil {
-		if refusal := run.captures.programRefusal; refusal != nil {
-			result.UiVisibility = api.ToolResultUiVisibilityNormal
-			if refusal.BeforeAdmission {
-				result.UiVisibility = l.storedCode(ctx, sessionID, refusal.Code).UIVisibility()
-			}
+	msg := l.toolResultMessage(call.Name, call.ID, assistantMessageID, call.Args, run.content, run.facts)
+	result := msg.ToolResult
+	if refusal := run.captures.programRefusal; refusal != nil {
+		result.UiVisibility = api.ToolResultUiVisibilityNormal
+		if refusal.BeforeAdmission {
+			result.UiVisibility = l.storedCode(ctx, sessionID, refusal.Code).UIVisibility()
 		}
-		result.Tool = call.Name
-		result.ToolCallID = call.ID
-		result.AssistantMessageID = strings.TrimSpace(assistantMessageID)
-		result.ToolArgs = call.Args
-		applyToolResultSidecars(call.Name, result, run.captures)
-		run.content = l.attachVisual(ctx, sess, sessionID, run.content, result, run.captures.visual)
 	}
+	applyToolResultSidecars(call.Name, result, run.captures)
+	run.content = l.attachVisual(ctx, sessionID, run.content, result, run.captures.visual)
 	// Metadata can rewrite content, so provenance framing comes last.
 	content := run.content
 	if origin.IsExternallyAuthored() && !datamark.Framed(content) {
 		content = datamark.Frame(retrievalSourceLabel(call.Name, run.captures.retrievedFrom), content, time.Now().UTC())
 	}
-	if result != nil {
-		result.Content = content
-	}
-	return api.Message{
-		SourceContext:   run.captures.sourceContext,
-		ID:              uuid.NewString(),
-		Role:            api.MessageRoleTool,
-		Origin:          origin,
-		Authority:       api.ContentAuthorityNone,
-		TrustTier:       api.ContentTrustTierUntrusted,
-		Content:         content,
-		EvidenceHandles: deliveryHandles(run.captures.sourceDeliveries),
-		ToolResult:      result,
-	}
+	msg.Content, result.Content = content, content
+	msg.SourceContext = run.captures.sourceContext
+	msg.Origin, msg.Authority, msg.TrustTier = origin, api.ContentAuthorityNone, api.ContentTrustTierUntrusted
+	msg.EvidenceHandles = deliveryHandles(run.captures.sourceDeliveries)
+	return msg
 }
 
 func applyToolResultSidecars(toolName string, tr *api.ToolResult, captures toolCaptures) {
@@ -112,18 +98,19 @@ func applyToolResultSidecars(toolName string, tr *api.ToolResult, captures toolC
 }
 
 // attachVisual stores the picture a call captured and stamps its ID into the
-// result and the returned content.
+// result and the returned content. The call has its picture already, so a turn
+// that is stopped now still keeps it.
 func (l *toolInvocations) attachVisual(
 	ctx context.Context,
-	sess *api.Session,
 	sessionID, content string,
 	result *api.ToolResult,
 	capture *tools.VisualCapture,
 ) string {
-	if capture == nil || l.Deps.VisualStore == nil || l.Context.Deps.RootSessionID == nil {
+	if capture == nil || l.Deps.VisualStore == nil {
 		return content
 	}
-	rootSessionID := strings.TrimSpace(l.Context.Deps.RootSessionID(ctx, sessionID))
+	ctx = context.WithoutCancel(ctx)
+	rootSessionID := l.pictureTree(ctx, sessionID)
 	if rootSessionID == "" {
 		return content
 	}
@@ -133,24 +120,39 @@ func (l *toolInvocations) attachVisual(
 			"session_id", sessionID, "tool_call_id", result.ToolCallID, "tool", result.Tool, "error", err)
 		return content
 	}
-	// Visual artifacts stay visible when textual output is benign.
-	result.UiVisibility = api.ToolResultUiVisibilityNormal
-	l.designateCover(ctx, sess, rootSessionID, result)
 	return stamped
 }
 
-// designateCover makes the still picture of an accepted capture the project's cover.
-func (l *toolInvocations) designateCover(ctx context.Context, sess *api.Session, rootSessionID string, result *api.ToolResult) {
-	if l.Deps.DesignateProjectCover == nil || sess == nil || strings.TrimSpace(sess.ProjectID) == "" ||
-		result.Outcome == api.ToolResultOutcomeRejected || !isCoverProducerTool(result.Tool) {
+// pictureTree is the root session whose tree holds the session's pictures.
+func (l *toolInvocations) pictureTree(ctx context.Context, sessionID string) string {
+	if l.Context.Deps.RootSessionID == nil {
+		return ""
+	}
+	return strings.TrimSpace(l.Context.Deps.RootSessionID(ctx, sessionID))
+}
+
+// discardPicture removes the picture stored for a result that a host fault
+// replaced. A picture that was only shown again stays.
+func (l *toolInvocations) discardPicture(ctx context.Context, sess *api.Session, result *api.ToolResult, capture *tools.VisualCapture) {
+	if result.Visual == nil || capture == nil || strings.TrimSpace(capture.ArtifactID) != "" {
 		return
 	}
-	picture := result.Visual
-	if (picture.Source == api.VisualArtifactSourceCapture || picture.Source == api.VisualArtifactSourceRender) &&
-		visual.IsRasterMime(picture.Mime) {
-		if err := l.Deps.DesignateProjectCover(ctx, sess.ProjectID, rootSessionID, picture.ID); err != nil {
-			visualLog.Warn("project cover was not set", "session_id", rootSessionID, "project_id", sess.ProjectID, "error", err)
-		}
+	if err := l.Deps.VisualStore.Discard(context.WithoutCancel(ctx), sess.ProjectID, result.Visual.ID); err != nil {
+		visualLog.Warn("picture of an unrecorded call was not removed", "session_id", sess.ID, "artifact_id", result.Visual.ID, "error", err)
+	}
+}
+
+// designateCover makes the still picture of a stored result the project's cover.
+func (l *toolInvocations) designateCover(ctx context.Context, sess *api.Session, sessionID string, result *api.ToolResult) {
+	picture := result.RepresentativeStill()
+	if picture == nil || !isCoverProducerTool(result.Tool) || !visual.IsRasterMime(picture.Mime) ||
+		(picture.Source != api.VisualArtifactSourceCapture && picture.Source != api.VisualArtifactSourceRender) ||
+		l.Deps.DesignateProjectCover == nil || sess == nil || strings.TrimSpace(sess.ProjectID) == "" {
+		return
+	}
+	rootSessionID := l.pictureTree(ctx, sessionID)
+	if err := l.Deps.DesignateProjectCover(ctx, sess.ProjectID, rootSessionID, picture.ID); err != nil {
+		visualLog.Warn("project cover was not set", "session_id", rootSessionID, "project_id", sess.ProjectID, "error", err)
 	}
 }
 

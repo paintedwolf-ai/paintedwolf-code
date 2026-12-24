@@ -30,7 +30,7 @@ func TestToolResultMessageRetainsProvenanceAfterMetadata(t *testing.T) {
 				captures: toolCaptures{completion: &api.ToolCompletion{Operation: "fetch", State: "completed"}},
 			}
 			call := api.ToolCall{ID: "call-1", Name: "fetch_url", Args: map[string]any{"url": "https://example.com"}}
-			message := loop.Tools.composeToolResultMessage(t.Context(), nil, "session-1", call, "assistant-1", origin, &run)
+			message := loop.Tools.composeToolResultMessage(t.Context(), "session-1", call, "assistant-1", origin, &run)
 			if datamark.Framed(message.Content) != (origin == api.MessageOriginRetrieval) {
 				t.Fatalf("origin %s lost its provenance framing: %q", origin, message.Content)
 			}
@@ -156,8 +156,8 @@ func TestApplyToolResultSidecars_leavesProcessUnsetWhenNothingRan(t *testing.T) 
 }
 
 func TestInvocationOwnerRefPrefersHandlerCapture(t *testing.T) {
-	result := &api.ToolResult{Dispatch: &api.WorkerDispatch{WorkerID: "projected-job"}}
-	if got := invocationOwnerRef("owner-job", result); got != "owner-job" {
+	captures := toolCaptures{ownerRef: "owner-job", dispatch: &api.WorkerDispatch{WorkerID: "projected-job"}}
+	if got := invocationOwnerRef(captures, nil); got != "owner-job" {
 		t.Fatalf("owner ref = %q", got)
 	}
 }

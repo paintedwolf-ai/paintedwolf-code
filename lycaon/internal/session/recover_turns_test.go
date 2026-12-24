@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
+	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
 )
@@ -146,6 +149,73 @@ func TestRecoverSettledToolResultsAppendsMissingToolRows(t *testing.T) {
 	}
 	if found != 1 {
 		t.Fatalf("interrupted tool-result count = %d want 1, messages=%+v", found, msgs)
+	}
+}
+
+// A picture stored before the host stopped comes back with the call that took
+// it, and no other picture that shares the call's ID does.
+func TestRecoveredResultCarriesThePictureItsCallStored(t *testing.T) {
+	ctx := t.Context()
+	database := testdbfixture.Open(t, "recover-picture.db")
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+	sqlStore := store.NewSQL(database)
+	mgr := NewHost(sqlStore, Models{Limits: settings.DefaultSessionLimits()}, nil)
+	recorder := invocation.NewSQLRecorder(database)
+	mgr.SetInvocationRecorder(recorder)
+	pictures := visual.NewMemoryStore()
+	mgr.SetVisualStore(pictures)
+	sess, err := sqlStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	contract, ok := toolcontract.Lookup("capture_page")
+	if !ok {
+		t.Fatal("capture_page contract is not declared")
+	}
+	calls := []string{"taken", "not-taken"}
+	assistant := api.Message{ID: "asst-1", Role: api.MessageRoleAssistant, Content: "Looking"}
+	for _, id := range calls {
+		assistant.ToolCalls = append(assistant.ToolCalls, api.ToolCall{ID: id, Name: "capture_page"})
+	}
+	testutil.FailErr(t, "append assistant", sqlStore.Transcript.AppendMessages(ctx, sess.ID, assistant))
+	put := func(meta api.VisualArtifact) string {
+		t.Helper()
+		meta.Mime, meta.Source, meta.Perceive = "image/png", api.VisualArtifactSourceCapture, true
+		stored, err := pictures.Put(ctx, sess.ID, visual.Entry{Meta: meta, Bytes: visual.TestPNG1x1Bytes(), ProducerSessionID: sess.ID})
+		testutil.FailErr(t, "store picture", err)
+		return stored.ID
+	}
+	for _, id := range calls {
+		put(api.VisualArtifact{ToolCallID: id, Caption: "an earlier call with the same ID"})
+	}
+	for _, id := range calls {
+		_, err = recorder.Begin(ctx, invocation.Start{
+			ProjectID: testdbseed.DefaultProjectID, SessionID: sess.ID, AssistantMessageID: assistant.ID,
+			ToolCallID: id, ToolName: "capture_page", Args: map[string]any{}, Contract: contract,
+		})
+		testutil.FailErr(t, "begin receipt", err)
+		recordedAt := time.Now()
+		put(api.VisualArtifact{ToolCallID: id, PageID: "page", RecordedAt: &recordedAt})
+	}
+	taken := put(api.VisualArtifact{ToolCallID: "taken"})
+	_, err = recorder.InterruptRunning(ctx)
+	testutil.FailErr(t, "interrupt", err)
+	testutil.FailErr(t, "recover", mgr.Stops.Recovery.RecoverSettledToolResults(ctx))
+
+	messages, err := sqlStore.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "read transcript", err)
+	pictureOf := map[string]string{}
+	for _, msg := range messages {
+		if result := msg.ToolResult; result != nil {
+			pictureOf[result.ToolCallID] = ""
+			if result.Visual != nil {
+				pictureOf[result.ToolCallID] = result.Visual.ID
+				if !strings.Contains(msg.Content, result.Visual.ID) || !result.Visual.Perceive {
+					t.Errorf("restored text or picture is incomplete: %q %+v", msg.Content, result.Visual)
+				}
+			}
+		}
+	}
+	if want := map[string]string{"taken": taken, "not-taken": ""}; !maps.Equal(pictureOf, want) {
+		t.Fatalf("restored pictures = %v, want %v", pictureOf, want)
 	}
 }
 

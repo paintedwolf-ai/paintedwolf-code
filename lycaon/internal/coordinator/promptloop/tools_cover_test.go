@@ -2,13 +2,22 @@ package promptloop
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -33,23 +42,8 @@ func newVisualFixture(t *testing.T, maxBytes int, coverErr error) *visualFixture
 	return f
 }
 
-// requirePicture returns the ID of the one stored picture, which the result
-// and the text the model reads must name.
-func (f *visualFixture) requirePicture(t *testing.T, msg api.Message) string {
-	t.Helper()
-	stored, err := f.store.ListTree(t.Context(), f.session.ID)
-	if err != nil || len(stored) != 1 {
-		t.Fatalf("stored pictures=%d err=%v", len(stored), err)
-	}
-	result := msg.ToolResult
-	if result == nil || result.Visual == nil || result.Visual.ID != stored[0].ID || !result.Visual.Perceive {
-		t.Fatalf("result does not carry the picture %s: %+v", stored[0].ID, result)
-	}
-	if msg.Content != result.Content || !strings.Contains(msg.Content, result.Visual.ID) {
-		t.Fatalf("text does not name the picture %s: %q", result.Visual.ID, msg.Content)
-	}
-	return result.Visual.ID
-}
+// capturedPage is what every tool of visualFixture returns or quotes.
+const capturedPage = `{"mime":"image/png","text":"text of the page"}`
 
 func pngCapture() *tools.VisualCapture {
 	return &tools.VisualCapture{
@@ -58,83 +52,174 @@ func pngCapture() *tools.VisualCapture {
 	}
 }
 
-func TestAcceptedCaptureStoresItsPictureAndDesignatesTheCover(t *testing.T) {
-	for name, tc := range map[string]struct {
-		tool     string
-		coverErr error
-		cover    bool
-	}{
-		"capture":             {tool: "capture_page", cover: true},
-		"cover not recorded":  {tool: "capture_page", cover: true, coverErr: errors.New("cover bind failed")},
-		"annotated measuring": {tool: "measure_page"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newVisualFixture(t, 4096, tc.coverErr)
-			call := api.ToolCall{ID: "call-1", Name: tc.tool}
-			run := toolInvocation{content: `{"mime":"image/png"}`, captures: toolCaptures{visual: pngCapture()}}
-			if _, refused := f.loop.Batch.fitToolOutputToProjectedWire(t.Context(), f.session, f.session.ID, call, "assistant", api.MessageOriginTool, tools.ToolContext{}, &run); refused {
-				t.Fatal("small result was refused")
-			}
-			if stored, err := f.store.ListTree(t.Context(), f.session.ID); err != nil || len(stored) != 0 || len(f.covers) != 0 {
-				t.Fatalf("measuring published %d pictures and %d covers, err=%v", len(stored), len(f.covers), err)
-			}
+// storeOfTheTurn refuses writes of an ended turn, as the durable store does.
+type storeOfTheTurn struct{ visual.Store }
 
-			msg := f.loop.Tools.composeToolResultMessage(t.Context(), f.session, f.session.ID, call, "assistant", api.MessageOriginTool, &run)
-
-			id := f.requirePicture(t, msg)
-			if !strings.HasPrefix(msg.Content, `{"artifact_id":"`+id+`"`) {
-				t.Fatalf("artifact_id must lead JSON for compaction survival: %s", msg.Content)
-			}
-			if msg.ToolResult.Outcome != api.ToolResultOutcomeCompleted {
-				t.Fatalf("outcome = %q", msg.ToolResult.Outcome)
-			}
-			covered := len(f.covers) == 1 && f.covers[0] == "proj-1/root-1/"+id
-			if covered != tc.cover || len(f.covers) > 1 {
-				t.Fatalf("covers = %v", f.covers)
-			}
-		})
+func (s storeOfTheTurn) Put(ctx context.Context, root string, entry visual.Entry) (api.VisualArtifact, error) {
+	if err := ctx.Err(); err != nil {
+		return api.VisualArtifact{}, err
 	}
+	return s.Store.Put(ctx, root, entry)
 }
 
-// A refused call keeps the picture it took, whichever step refused it, and
-// never becomes the project's cover.
-func TestRejectedCallKeepsItsPicture(t *testing.T) {
-	call := api.ToolCall{ID: "call-1", Name: "capture_page"}
-	for name, settle := range map[string]func(*visualFixture, toolInvocation) singleToolOutcome{
-		"by the tool": func(f *visualFixture, run toolInvocation) singleToolOutcome {
-			run = run.refusedBy(guidance.NewRefusal(policycode.CaptureActionFailed, "The step failed."))
-			return f.loop.Batch.settleRejectedToolCall(t.Context(), f.session, f.session.ID, call, "assistant", run)
-		},
-		"by its size": func(f *visualFixture, run toolInvocation) singleToolOutcome {
-			out, refused := f.loop.Batch.fitToolOutputToProjectedWire(t.Context(), f.session, f.session.ID, call, "assistant", api.MessageOriginTool, tools.ToolContext{}, &run)
-			if !refused {
-				t.Fatal("oversized result was accepted")
-			}
-			return out
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newVisualFixture(t, 16, nil)
-			out := settle(f, toolInvocation{content: `{"mime":"image/png"}`, captures: toolCaptures{visual: pngCapture()}})
-			f.requirePicture(t, out.toolMsg)
-			if out.toolMsg.ToolResult.Outcome != api.ToolResultOutcomeRejected || out.toolMsg.Origin != "" {
-				t.Fatalf("refusal changed: outcome=%q origin=%q", out.toolMsg.ToolResult.Outcome, out.toolMsg.Origin)
-			}
-			if len(f.covers) != 0 {
-				t.Fatalf("refused picture became the cover: %v", f.covers)
-			}
-		})
-	}
+// endings are the ways a call that took a picture can end.
+var endings = map[string]struct {
+	outcome api.ToolResultOutcome
+	finish  func() (string, error)
+}{
+	"accepted":  {api.ToolResultOutcomeCompleted, func() (string, error) { return capturedPage, nil }},
+	"failed":    {api.ToolResultOutcomeError, func() (string, error) { return "", errors.New("the page closed: " + capturedPage) }},
+	"refused":   {api.ToolResultOutcomeRejected, func() (string, error) { return "", refusedStep() }},
+	"too large": {api.ToolResultOutcomeRejected, func() (string, error) { return tooLargePage(), nil }},
+	"refused before its effect": {api.ToolResultOutcomeRejected, func() (string, error) {
+		return "", refusedStep().WithCause(&toolrejection.ToolReject{Code: policycode.CaptureActionFailed, BeforeEffect: true})
+	}},
 }
 
-// Content withheld by policy takes its picture with it.
-func TestWithheldContentLeavesNoPicture(t *testing.T) {
-	f := newVisualFixture(t, 4096, nil)
-	run := toolInvocation{content: `{"mime":"image/png"}`, captures: toolCaptures{visual: pngCapture()}}
-	run.replaceContent("Withheld.")
-	out := f.loop.Batch.settleRejectedToolCall(t.Context(), f.session, f.session.ID, api.ToolCall{ID: "call-1", Name: "capture_page"}, "assistant", run)
+func refusedStep() *guidance.Refusal {
+	return guidance.NewRefusal(policycode.CaptureActionFailed, "The step failed at "+capturedPage)
+}
+
+func tooLargePage() string {
+	return strings.TrimSuffix(capturedPage, "}") + `,"rest":"` + strings.Repeat("x", capPropertySpillBytes) + `"}`
+}
+
+// call runs one call of tool from its start to its stored message. stop ends
+// the turn while the tool still runs.
+func (f *visualFixture) call(t *testing.T, tool string, finish func() (string, error), stop bool) (singleToolOutcome, []api.Message) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	reg := toolstest.NewRegistry()
+	testutil.FailErr(t, "register tool", reg.Register(tool, func(_ context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+		tc.Effects.Out.Visual = pngCapture()
+		tc.Effects.Out.DisplaySubject = "npm run dev"
+		tc.Effects.Out.Process = &api.ToolProcessHandle{Handle: "process-1", Running: true}
+		if stop {
+			cancel()
+		}
+		return finish()
+	}))
+	f.loop.Tools.Context.Deps.Tools = reg
+	call := api.ToolCall{ID: "call-1", Name: tool, Args: map[string]any{}}
+	out := f.loop.Batch.executeOneToolCall(ctx, f.session, f.session.ID, "", nil, call,
+		tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: f.session.ID, Agent: "coordinator"}}, nil, "assistant", api.CoordinatorRunContext{}, false)
+	if len(f.covers) != 0 {
+		t.Fatalf("the cover was set before the result was stored: %v", f.covers)
+	}
+	last := time.Time{}
+	history, err := f.loop.Batch.persistClassifiedToolOutcome(ctx, f.session.ID, f.session, nil,
+		toolCallOutcome{toolName: tool, toolArgs: call.Args, toolMsg: out.toolMsg, outputBanner: out.outputBanner}, &last, &promptLoopTurnState{})
+	testutil.FailErr(t, "store the result", err)
+	if len(history) != 1 || history[0].ToolResult == nil {
+		t.Fatalf("stored history = %+v", history)
+	}
+	return out, history
+}
+
+func (f *visualFixture) storedPictures(t *testing.T) []string {
+	t.Helper()
 	stored, err := f.store.ListTree(t.Context(), f.session.ID)
-	if err != nil || len(stored) != 0 || out.toolMsg.ToolResult.Visual != nil {
-		t.Fatalf("withheld picture was published: stored=%d result=%+v err=%v", len(stored), out.toolMsg.ToolResult, err)
+	testutil.FailErr(t, "list pictures", err)
+	ids := make([]string, 0, len(stored))
+	for _, item := range stored {
+		ids = append(ids, item.ID)
+	}
+	return ids
+}
+
+// However a call ends, its result carries what the host knows about it. The
+// content rule reads what the call returned first, and what it withholds is
+// neither stored nor shown.
+func TestEverySettledCallKeepsWhatItLeftUnlessARuleWithholdsIt(t *testing.T) {
+	for name, ending := range endings {
+		for _, withheld := range []bool{false, true} {
+			for _, stop := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/withheld=%t/stopped=%t", name, withheld, stop), func(t *testing.T) {
+					f := newVisualFixture(t, capPropertyResultBytes, nil)
+					f.loop.Tools.Deps.VisualStore = storeOfTheTurn{f.store}
+					var read []string
+					f.loop.Batch.Closeout.Deps.EvaluateContentAnchor = func(_ context.Context, _ *api.Session, _ string, seen oar.ContentObservation, _ string, _ map[string]any) (*guidance.Refusal, bool) {
+						read = append(read, seen.Segments[0].Content)
+						return guidance.NewRefusal(policycode.ToolArgsInvalid, "Withheld"), withheld
+					}
+
+					_, history := f.call(t, toolcontract.ToolCapturePage, ending.finish, stop)
+
+					returned, err := ending.finish()
+					if err != nil {
+						returned = err.Error()
+					}
+					if len(read) != 1 || read[0] != returned {
+						t.Fatalf("the rule read %d results, want what the call returned, whole", len(read))
+					}
+					msg, result, stored := history[0], history[0].ToolResult, f.storedPictures(t)
+					if withheld {
+						encoded, err := json.Marshal(msg)
+						testutil.FailErr(t, "encode result", err)
+						if len(stored) != 0 || result.Visual != nil || result.Outcome != api.ToolResultOutcomeRejected ||
+							strings.Contains(string(encoded), "text of the page") || strings.Contains(string(encoded), "npm run dev") {
+							t.Fatalf("withheld content came out: pictures=%v result=%s", stored, encoded)
+						}
+						return
+					}
+					if result.Outcome != ending.outcome {
+						t.Fatalf("outcome = %q, want %q", result.Outcome, ending.outcome)
+					}
+					if len(stored) != 1 || result.Visual == nil || result.Visual.ID != stored[0] || !result.Visual.Perceive ||
+						msg.Content != result.Content || !strings.Contains(msg.Content, stored[0]) {
+						t.Fatalf("result does not carry its picture %v: %+v content=%.200q", stored, result.Visual, msg.Content)
+					}
+					if result.Process == nil || result.Process.Handle != "process-1" || result.DisplaySubject != "npm run dev" {
+						t.Fatalf("result lost what the call left: process=%+v subject=%q", result.Process, result.DisplaySubject)
+					}
+				})
+			}
+		}
+	}
+}
+
+// Only a stored result of a call that did what was asked sets the cover.
+func TestTheCoverIsThePictureOfAStoredSuccessfulCapture(t *testing.T) {
+	for _, tool := range []string{toolcontract.ToolCapturePage, toolcontract.ToolRenderView, toolcontract.ToolMeasurePage} {
+		for name, ending := range endings {
+			t.Run(tool+"/"+name, func(t *testing.T) {
+				f := newVisualFixture(t, capPropertyResultBytes, errors.New("a cover that cannot be set does not fail the call"))
+				f.call(t, tool, ending.finish, false)
+				var want []string
+				if ending.outcome == api.ToolResultOutcomeCompleted && tool != toolcontract.ToolMeasurePage {
+					want = []string{"proj-1/root-1/" + f.storedPictures(t)[0]}
+				}
+				if !slices.Equal(f.covers, want) {
+					t.Fatalf("covers = %v, want %v", f.covers, want)
+				}
+			})
+		}
+	}
+}
+
+// A call the host could not record leaves no picture and no cover behind.
+func TestAnUnrecordedCallLeavesNoPicture(t *testing.T) {
+	for name, ending := range endings {
+		t.Run(name, func(t *testing.T) {
+			f := newVisualFixture(t, capPropertyResultBytes, nil)
+			f.loop.Tools.Deps.Invocations = &refusingRecorder{}
+			out, history := f.call(t, toolcontract.ToolCapturePage, ending.finish, false)
+			if out.endTurn == nil {
+				t.Fatal("a refused settlement did not end the turn")
+			}
+			if stored := f.storedPictures(t); len(stored) != 0 || len(f.covers) != 0 || history[0].ToolResult.Visual != nil {
+				t.Fatalf("pictures=%v covers=%v result=%+v", stored, f.covers, history[0].ToolResult.Visual)
+			}
+		})
+	}
+}
+
+// The artifact ID leads JSON, so compaction keeps it.
+func TestArtifactIDLeadsTheResult(t *testing.T) {
+	f := newVisualFixture(t, capPropertyResultBytes, nil)
+	_, history := f.call(t, toolcontract.ToolCapturePage, endings["accepted"].finish, false)
+	if !strings.HasPrefix(history[0].Content, `{"artifact_id":"`+f.storedPictures(t)[0]+`"`) {
+		t.Fatalf("content = %s", history[0].Content)
 	}
 }
