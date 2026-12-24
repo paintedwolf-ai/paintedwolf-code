@@ -98,7 +98,7 @@ func TestWebResearchBundledProfileRecordsContract(t *testing.T) {
 			t.Fatalf("%s: no reach", effect)
 		}
 		allowed, _ := ruled.CanReadObject("endpoint_readiness", false)
-		ask := ruled.CheckAsk(context.Background(), recordrelations.SandboxKind, recordrelations.EndpointReadiness)
+		ask := ruled.CheckAskScope(context.Background(), []recordrelations.Kind{recordrelations.SandboxKind}, []recordrelations.Name{recordrelations.EndpointReadiness})
 		if allowed != (effect == "ask") || (ask != nil) != (effect == "ask") {
 			t.Errorf("%s: allowed %t, approval %v", effect, allowed, ask)
 		}

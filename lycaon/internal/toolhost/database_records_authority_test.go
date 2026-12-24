@@ -115,7 +115,7 @@ func TestDatabaseBrokerFailClosedRuleGateAndConcreteType(t *testing.T) {
 	if !lease.Reach.NeedsApproval(recordrelations.ReviewKind) {
 		t.Fatal("review ask rule not wired into Reach.AskKinds")
 	}
-	if err := lease.Reach.CheckAsk(ctx, recordrelations.ReviewKind, recordrelations.ReviewRuns); err != nil {
+	if err := lease.Reach.CheckAskScope(ctx, []recordrelations.Kind{recordrelations.ReviewKind}, []recordrelations.Name{recordrelations.ReviewRuns}); err != nil {
 		t.Fatalf("approved ask failed: %v", err)
 	}
 	if askPrompts.Load() != 1 {
@@ -213,6 +213,7 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 type recordsTestCheckpointMgr struct {
 	hitl.CheckpointManager
 	approve atomic.Bool
+	expire  atomic.Bool
 	cards   atomic.Int32
 	lastSub string
 }
@@ -224,6 +225,9 @@ func (m *recordsTestCheckpointMgr) checkpointResponse() *hitl.CheckpointResponse
 			Status:       hitl.DecisionStatusApproved,
 			Result:       &hitl.DecisionResult{Approved: true, OptionID: "approve_records_once"},
 		}
+	}
+	if m.expire.Load() {
+		return &hitl.CheckpointResponse{CheckpointID: "cp-records-1", Status: hitl.DecisionStatusExpired}
 	}
 	return &hitl.CheckpointResponse{
 		CheckpointID: "cp-records-1",
@@ -341,9 +345,15 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 	}
 	// Approval must NOT persist into the next invocation: a fresh call re-evaluates and denies.
 	cpMgr.approve.Store(false)
-	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != policycode.CommandRecordsNotAvailable.String() || cpMgr.cards.Load() != 3 {
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != policycode.CommandRecordsNotAvailable.String() || got.Refusal.Details["records_approval_denied"] != true || cpMgr.cards.Load() != 3 {
 		t.Fatalf("next invocation must not inherit prior call approval: status=%d cards=%d refusal=%+v", got.Status, cpMgr.cards.Load(), got.Refusal)
 	}
+	// A request that expires is no decision, and the refusal says so.
+	cpMgr.expire.Store(true)
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs'`); got.Refusal == nil || got.Refusal.Details["records_approval_unanswered"] != true {
+		t.Fatalf("expired request: refusal=%+v", got.Refusal)
+	}
+	cpMgr.expire.Store(false)
 
 	// Revoking session kind in profile immediately withholds observations.
 	profile.Records = []recordrelations.Kind{recordrelations.RootKind}
@@ -402,7 +412,8 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as con:
 		t.Fatalf("caught deny follow-up in python guest: exit=%d cards=%d (want %d) raw=%s", pyDenyOut.ExitCode, cpMgr.cards.Load(), beforeGuestDenied+1, rawDeny)
 	}
 
-	// Dynamic guest call 2: approved first ask (review) covers only review; unreviewed second ask (session) refuses WITHOUT re-prompting.
+	// Guest call 2: the approval covers only review, so session is refused
+	// without a second question.
 	cpMgr.approve.Store(true)
 	beforeGuestApproved := cpMgr.cards.Load()
 	guestApproveThenUnreviewed := `import os, sqlite3

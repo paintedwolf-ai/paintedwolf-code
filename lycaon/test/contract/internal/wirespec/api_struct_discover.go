@@ -313,6 +313,7 @@ var StructGoInternal = map[string]string{
 	"WorkerTaskCharter":       "task tool argument member",
 	"WorkerCancelResult":      "cancel tool response; Den renders worker events instead",
 	"OverlayRejectOutcome":    "reject_overlay tool response; Den renders worker events instead",
+	"ResultWorkerState":       "task, promote_overlay and reject_overlay tool response member",
 }
 
 // Union carriers use variant-level checks because their fields span multiple schemas.

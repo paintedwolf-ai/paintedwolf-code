@@ -143,27 +143,40 @@ func positiveAuth(rootIDs ...string) sourcerelations.VersionAuthority {
 	}
 }
 
-func TestSourceRelationsAndVersionFileMaterialization(t *testing.T) {
-	store, _, outputDir, tctx := newLedgerFixture(t)
-	ctx := t.Context()
-	now := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
+const serverEdited = "package srv\n\nfunc Run() { println(\"ok\") }\n"
 
-	testutil.FailErr(t, "create", store.Record(ctx, sourceledger.RecordInput{
-		RecordLocation: sourceledger.RecordLocation{RootID: "r1", Path: "src/server.go", EntryKind: sourceledger.EntryKindFile},
+// versionFixture holds src/server.go as the user created it and then as the
+// session edited it. editedPath is the edited version's path below the output
+// folder.
+type versionFixture struct {
+	outputDir  string
+	tctx       tools.ToolContext
+	readers    *recordrelations.Readers
+	created    recordrelations.SourceChangesRow
+	edited     recordrelations.SourceChangesRow
+	editedPath string
+}
+
+func newVersionFixture(t *testing.T) *versionFixture {
+	t.Helper()
+	store, _, outputDir, tctx := newLedgerFixture(t)
+	now := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
+	created := []byte("package srv\n\nfunc Run() {}\n")
+	location := sourceledger.RecordLocation{RootID: "r1", Path: "src/server.go", EntryKind: sourceledger.EntryKindFile}
+	testutil.FailErr(t, "create", store.Record(t.Context(), sourceledger.RecordInput{
+		RecordLocation: location,
 		ProjectID:      "p1", Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginUser,
-		After: []byte("package srv\n\nfunc Run() {}\n"), TS: now,
+		After: created, TS: now,
 	}))
-	testutil.FailErr(t, "edit", store.Record(ctx, sourceledger.RecordInput{
-		RecordLocation: sourceledger.RecordLocation{RootID: "r1", Path: "src/server.go", EntryKind: sourceledger.EntryKindFile},
+	testutil.FailErr(t, "edit", store.Record(t.Context(), sourceledger.RecordInput{
+		RecordLocation: location,
 		ProjectID:      "p1", Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginAgent,
 		SessionID: "s1", Turn: 1, ToolName: "edit",
-		Before: []byte("package srv\n\nfunc Run() {}\n"),
-		After:  []byte("package srv\n\nfunc Run() { println(\"ok\") }\n"),
-		TS:     now.Add(time.Second),
+		Before: created, After: []byte(serverEdited), TS: now.Add(time.Second),
 	}))
 
-	readers := &recordrelations.Readers{}
-	sourcerelations.BindRoot(readers, sourcerelations.RootConfig{
+	f := &versionFixture{outputDir: outputDir, tctx: tctx, readers: &recordrelations.Readers{}}
+	sourcerelations.BindRoot(f.readers, sourcerelations.RootConfig{
 		ProjectID: "p1",
 		SessionID: "s1",
 		Root:      tctx.Source.Roots[0],
@@ -172,9 +185,7 @@ func TestSourceRelationsAndVersionFileMaterialization(t *testing.T) {
 		History:   tctx.Source.History,
 		Readable:  everyPath,
 	})
-
-	// 1. source_changes returns both changes in seq order with version_path, without creating any file.
-	changes, gaps, err := readers.SourceChanges(ctx, recordrelations.Request{Equal: map[string]any{"path": "src/server.go"}})
+	changes, gaps, err := f.readers.SourceChanges(t.Context(), recordrelations.Request{Equal: map[string]any{"path": "src/server.go"}})
 	testutil.FailErr(t, "read source_changes", err)
 	if len(gaps) != 0 {
 		t.Fatalf("settled history reported gaps: %+v", gaps)
@@ -182,143 +193,118 @@ func TestSourceRelationsAndVersionFileMaterialization(t *testing.T) {
 	if len(changes) != 2 {
 		t.Fatalf("expected 2 source_changes rows, got %d", len(changes))
 	}
-	if changes[0].Actor != "user" || changes[1].Actor != "you" {
-		t.Fatalf("unexpected actors: %q, %q", changes[0].Actor, changes[1].Actor)
+	f.created, f.edited = changes[0], changes[1]
+	if f.edited.VersionPath == nil || f.edited.ParentVersionPath == nil {
+		t.Fatalf("expected non-NULL version paths for retained versions, got %+v", f.edited)
 	}
-	if changes[1].VersionPath == nil || changes[1].ParentVersionPath == nil {
-		t.Fatalf("expected non-NULL version paths for retained versions, got %+v", changes[1])
-	}
-	if _, err := os.Stat(filepath.Join(outputDir, "versions")); !os.IsNotExist(err) {
-		t.Fatalf("query created version file unexpectedly: %v", err)
-	}
-
-	// 2. Materializing by version_id with positive authority writes a confined regular read-only file.
-	ref, ok := sourcerelations.ParseVersionPath((*changes[1].VersionPath)[len("@output/"):])
+	ref, ok := sourcerelations.ParseVersionPath((*f.edited.VersionPath)[len("@output/"):])
 	if !ok {
-		t.Fatalf("failed to parse version path %q", *changes[1].VersionPath)
+		t.Fatalf("failed to parse version path %q", *f.edited.VersionPath)
 	}
-	relPath := "versions/" + ref.Version + "/" + ref.Label + "/" + ref.RelPath
-	auth := positiveAuth("r1")
-	absPath, meta, err := sourcerelations.MaterializeVersionFile(ctx, tctx, auth, outputDir, relPath)
-	testutil.FailErr(t, "materialize version_id", err)
-	gotBytes, err := os.ReadFile(absPath)
-	testutil.FailErr(t, "read materialized file", err)
-	if string(gotBytes) != "package srv\n\nfunc Run() { println(\"ok\") }\n" {
-		t.Fatalf("unexpected materialized content: %q", string(gotBytes))
-	}
-	info, err := os.Lstat(absPath)
+	f.editedPath = "versions/" + ref.Version + "/" + ref.Label + "/" + ref.RelPath
+	return f
+}
+
+// materializeEdited writes the edited version and requires a regular read-only file.
+func (f *versionFixture) materializeEdited(t *testing.T) (string, string) {
+	t.Helper()
+	path, meta, err := sourcerelations.MaterializeVersionFile(t.Context(), f.tctx, positiveAuth("r1"), f.outputDir, f.editedPath)
+	testutil.FailErr(t, "materialize version", err)
+	info, err := os.Lstat(path)
 	testutil.FailErr(t, "lstat materialized file", err)
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0o222 != 0 {
-		t.Fatalf("expected confined regular read-only file, got mode %v", info.Mode())
+		t.Fatalf("expected a regular read-only file, got mode %v", info.Mode())
 	}
-	if meta.VersionID != *changes[1].VersionId {
-		t.Fatalf("unexpected version meta: %+v", meta)
+	return path, meta.VersionID
+}
+
+func TestSourceChangesNameVersionsWithoutWritingThem(t *testing.T) {
+	f := newVersionFixture(t)
+	if f.created.Actor != "user" || f.edited.Actor != "you" {
+		t.Fatalf("unexpected actors: %q, %q", f.created.Actor, f.edited.Actor)
+	}
+	if _, err := os.Stat(filepath.Join(f.outputDir, "versions")); !os.IsNotExist(err) {
+		t.Fatalf("query created version file unexpectedly: %v", err)
+	}
+}
+
+func TestMaterializedVersionReplacesACachedEntryThatIsNotReadOnly(t *testing.T) {
+	f := newVersionFixture(t)
+	path, versionID := f.materializeEdited(t)
+	body, err := os.ReadFile(path)
+	testutil.FailErr(t, "read materialized file", err)
+	if string(body) != serverEdited {
+		t.Fatalf("unexpected materialized content: %q", string(body))
+	}
+	if versionID != *f.edited.VersionId {
+		t.Fatalf("materialized version %q, want %q", versionID, *f.edited.VersionId)
 	}
 
-	// 3. Cached-file contract: same-digest WRITABLE file must be replaced with read-only 0444.
-	testutil.FailErr(t, "make cached file writable", os.Chmod(absPath, 0o644))
-	absPath2, _, err := sourcerelations.MaterializeVersionFile(ctx, tctx, auth, outputDir, relPath)
-	testutil.FailErr(t, "rematerialize over writable", err)
-	info2, err := os.Lstat(absPath2)
-	testutil.FailErr(t, "lstat after writable replace", err)
-	if !info2.Mode().IsRegular() || info2.Mode().Perm()&0o222 != 0 {
-		t.Fatalf("writable cached file was not replaced with read-only regular file: mode %v", info2.Mode())
-	}
+	testutil.FailErr(t, "make cached file writable", os.Chmod(path, 0o644))
+	f.materializeEdited(t)
 
-	// 4. Cached-file contract: symlink pointing to same-digest bytes must be rejected and replaced with regular 0444 file.
+	// The link leads to the same bytes, so only the entry's kind gives it away.
 	decoy := filepath.Join(t.TempDir(), "decoy.go")
-	testutil.FailErr(t, "write decoy", os.WriteFile(decoy, gotBytes, 0o444))
-	testutil.FailErr(t, "remove original", os.Remove(absPath))
-	testutil.FailErr(t, "plant symlink", os.Symlink(decoy, absPath))
-	absPath3, _, err := sourcerelations.MaterializeVersionFile(ctx, tctx, auth, outputDir, relPath)
-	testutil.FailErr(t, "rematerialize over symlink", err)
-	info3, err := os.Lstat(absPath3)
-	testutil.FailErr(t, "lstat after symlink replace", err)
-	if !info3.Mode().IsRegular() || info3.Mode()&os.ModeSymlink != 0 || info3.Mode().Perm()&0o222 != 0 {
-		t.Fatalf("symlink cached entry was not replaced with regular read-only file: mode %v", info3.Mode())
-	}
+	testutil.FailErr(t, "write decoy", os.WriteFile(decoy, body, 0o444))
+	testutil.FailErr(t, "remove original", os.Remove(path))
+	testutil.FailErr(t, "plant symlink", os.Symlink(decoy, path))
+	f.materializeEdited(t)
+}
 
-	// 5. Fail-closed positive SD04 authority even AFTER prior successful materialization:
-	//    (a) missing evaluator / nil Reach -> COMMAND_RECORDS_NOT_AVAILABLE
-	var tr *toolrejection.ToolReject
-	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, sourcerelations.ResolveVersionAuthority(ctx, nil, tctx), outputDir, relPath)
-	if !errors.As(err, &tr) || tr.Code != policycode.CommandRecordsNotAvailable {
-		t.Fatalf("expected fail-closed COMMAND_RECORDS_NOT_AVAILABLE for nil evaluator, got %v", err)
+func TestCachedVersionStillNeedsCurrentAuthority(t *testing.T) {
+	f := newVersionFixture(t)
+	f.materializeEdited(t)
+	resolve := func(boundary staticBoundary) sourcerelations.VersionAuthority {
+		boundary.reach = recordrelations.Reach{Kinds: recordrelations.AllKinds()}
+		return sourcerelations.ResolveVersionAuthority(t.Context(), boundary, boundary.context(f.tctx))
 	}
-	//    (b) missing/unresolved profile -> COMMAND_RECORDS_NOT_AVAILABLE
-	missingProf := staticBoundary{profileOK: false}
-	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, sourcerelations.ResolveVersionAuthority(ctx, missingProf, missingProf.context(tctx)), outputDir, relPath)
-	if !errors.As(err, &tr) || tr.Code != policycode.CommandRecordsNotAvailable {
-		t.Fatalf("expected fail-closed COMMAND_RECORDS_NOT_AVAILABLE for missing profile, got %v", err)
+	rootKind := map[recordrelations.Kind]bool{recordrelations.RootKind: true}
+	for _, tc := range []struct {
+		name      string
+		authority sourcerelations.VersionAuthority
+		// hidden refusals look like a missing file; the rest name the refusal.
+		hidden         bool
+		approvalNeeded bool
+	}{
+		{name: "no evaluator", authority: sourcerelations.ResolveVersionAuthority(t.Context(), nil, f.tctx)},
+		{name: "unresolved profile", authority: resolve(staticBoundary{rulesOK: true})},
+		{name: "no visible root", authority: positiveAuth(), hidden: true},
+		{name: "approval rules unavailable", authority: resolve(staticBoundary{profileOK: true})},
+		{name: "no read scope", authority: sourcerelations.VersionAuthority{Reach: positiveAuth("r1").Reach}},
+		{name: "path denied in a visible root", authority: resolve(staticBoundary{profileOK: true, rulesOK: true, deniedPaths: map[string]bool{"src/server.go": true}}), hidden: true},
+		{name: "root records denied", authority: resolve(staticBoundary{profileOK: true, rulesOK: true, denied: rootKind})},
+		{name: "root records need approval", authority: resolve(staticBoundary{profileOK: true, rulesOK: true, asked: rootKind}), approvalNeeded: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := sourcerelations.MaterializeVersionFile(t.Context(), f.tctx, tc.authority, f.outputDir, f.editedPath)
+			if tc.hidden {
+				if !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("expected os.ErrNotExist, got %v", err)
+				}
+				return
+			}
+			var tr *toolrejection.ToolReject
+			if !errors.As(err, &tr) || tr.Code != policycode.CommandRecordsNotAvailable {
+				t.Fatalf("expected COMMAND_RECORDS_NOT_AVAILABLE, got %v", err)
+			}
+			if tc.approvalNeeded && tr.Data["records_approval_required"] != true {
+				t.Errorf("refusal data = %v, want the missing approval named", tr.Data)
+			}
+		})
 	}
-	//    (c) explicit empty visible scope -> os.ErrNotExist (never bypasses)
-	emptyScope := sourcerelations.VersionAuthority{
-		Reach: &recordrelations.Reach{
-			Kinds:    recordrelations.AllKinds(),
-			Topology: recordrelations.Topology{VisibleRoots: map[string]bool{}},
-		},
-		AssertReadScope: func(context.Context, string, string, string) error { return nil },
-	}
-	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, emptyScope, outputDir, relPath)
-	if !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("expected os.ErrNotExist for explicit empty visible scope, got %v", err)
-	}
-	//    (c2) unavailable approval rules or missing read-scope provider -> COMMAND_RECORDS_NOT_AVAILABLE
-	unavailableRules := staticBoundary{
-		profileOK: true,
-		rulesOK:   false,
-		reach:     recordrelations.Reach{Kinds: recordrelations.AllKinds()},
-	}
-	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, sourcerelations.ResolveVersionAuthority(ctx, unavailableRules, unavailableRules.context(tctx)), outputDir, relPath)
-	if !errors.As(err, &tr) || tr.Code != policycode.CommandRecordsNotAvailable {
-		t.Fatalf("expected COMMAND_RECORDS_NOT_AVAILABLE when approval rules are unavailable, got %v", err)
-	}
-	missingScope := sourcerelations.VersionAuthority{Reach: auth.Reach}
-	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, missingScope, outputDir, relPath)
-	if !errors.As(err, &tr) || tr.Code != policycode.CommandRecordsNotAvailable {
-		t.Fatalf("expected COMMAND_RECORDS_NOT_AVAILABLE when AssertReadScope is nil, got %v", err)
-	}
-	//    (d) denied path inside a visible root -> os.ErrNotExist
-	deniedPathBoundary := staticBoundary{
-		profileOK:   true,
-		rulesOK:     true,
-		reach:       recordrelations.Reach{Kinds: recordrelations.AllKinds()},
-		deniedPaths: map[string]bool{"src/server.go": true},
-	}
-	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, sourcerelations.ResolveVersionAuthority(ctx, deniedPathBoundary, deniedPathBoundary.context(tctx)), outputDir, relPath)
-	if !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("expected os.ErrNotExist for denied path inside visible root, got %v", err)
-	}
-	//    (e) approval rule revocation (deny or ask on RootKind) -> COMMAND_RECORDS_NOT_AVAILABLE
-	revokedByRule := staticBoundary{
-		profileOK: true,
-		rulesOK:   true,
-		reach:     recordrelations.Reach{Kinds: recordrelations.AllKinds()},
-		denied:    map[recordrelations.Kind]bool{recordrelations.RootKind: true},
-	}
-	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, sourcerelations.ResolveVersionAuthority(ctx, revokedByRule, revokedByRule.context(tctx)), outputDir, relPath)
-	if !errors.As(err, &tr) || tr.Code != policycode.CommandRecordsNotAvailable {
-		t.Fatalf("expected COMMAND_RECORDS_NOT_AVAILABLE after deny rule revocation, got %v", err)
-	}
-	askedByRule := staticBoundary{
-		profileOK: true,
-		rulesOK:   true,
-		reach:     recordrelations.Reach{Kinds: recordrelations.AllKinds()},
-		asked:     map[recordrelations.Kind]bool{recordrelations.RootKind: true},
-	}
-	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, sourcerelations.ResolveVersionAuthority(ctx, askedByRule, askedByRule.context(tctx)), outputDir, relPath)
-	if !errors.As(err, &tr) || tr.Code != policycode.CommandRecordsNotAvailable {
-		t.Fatalf("expected COMMAND_RECORDS_NOT_AVAILABLE when RootKind requires approval, got %v", err)
-	}
+}
 
-	// 6. Hidden root produces no file and os.ErrNotExist (no leak).
-	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, auth, outputDir, "versions/head/secret-root/src/server.go")
+func TestVersionOfAHiddenRootReadsAsMissing(t *testing.T) {
+	f := newVersionFixture(t)
+	_, _, err := sourcerelations.MaterializeVersionFile(t.Context(), f.tctx, positiveAuth("r1"), f.outputDir, "versions/head/secret-root/src/server.go")
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected os.ErrNotExist for hidden root, got %v", err)
 	}
+}
 
-	// 7. Unretained version returns VersionNotRetainedError -> READ_PATH_NOT_FOUND with version_not_retained.
-	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, auth, outputDir, "versions/nonexistent-ver/app/src/server.go")
+func TestUnretainedVersionIsReportedAsNotRetained(t *testing.T) {
+	f := newVersionFixture(t)
+	_, _, err := sourcerelations.MaterializeVersionFile(t.Context(), f.tctx, positiveAuth("r1"), f.outputDir, "versions/nonexistent-ver/app/src/server.go")
 	vnr, ok := sourcerelations.IsVersionNotRetained(err)
 	if !ok {
 		t.Fatalf("expected VersionNotRetainedError, got %v", err)
@@ -327,21 +313,23 @@ func TestSourceRelationsAndVersionFileMaterialization(t *testing.T) {
 	if rej.Code != policycode.ReadPathNotFound || rej.Data["version_not_retained"] != true {
 		t.Fatalf("unexpected ToolReject: %+v", rej)
 	}
+}
 
-	// 8. source_lines and source_diff return attributed rows.
-	lines, _, err := readers.SourceLines(ctx, recordrelations.Request{Equal: map[string]any{"path": "src/server.go"}})
+func TestSourceLinesAndDiffReadTheRecordedVersions(t *testing.T) {
+	f := newVersionFixture(t)
+	lines, _, err := f.readers.SourceLines(t.Context(), recordrelations.Request{Equal: map[string]any{"path": "src/server.go"}})
 	testutil.FailErr(t, "read source_lines", err)
 	if len(lines) == 0 {
-		t.Fatalf("expected non-empty source_lines")
+		t.Fatal("expected non-empty source_lines")
 	}
-	diffRows, _, err := readers.SourceDiff(ctx, recordrelations.Request{Equal: map[string]any{
+	diffRows, _, err := f.readers.SourceDiff(t.Context(), recordrelations.Request{Equal: map[string]any{
 		"path":            "src/server.go",
-		"base_version_id": *changes[0].VersionId,
-		"head_version_id": *changes[1].VersionId,
+		"base_version_id": *f.created.VersionId,
+		"head_version_id": *f.edited.VersionId,
 	}})
 	testutil.FailErr(t, "read source_diff", err)
 	if len(diffRows) == 0 {
-		t.Fatalf("expected non-empty source_diff rows")
+		t.Fatal("expected non-empty source_diff rows")
 	}
 }
 

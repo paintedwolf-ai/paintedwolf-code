@@ -559,6 +559,33 @@ func (f *workerToolsFixture) settleRound(t *testing.T, workerID, jobID string) {
 	testutil.FailErr(t, "settle", err)
 }
 
+type unreadableStoppedWorker struct{ *workerops.Service }
+
+func (unreadableStoppedWorker) WorkerStoppedWithWorkLeft(context.Context, workerrecords.Actor, string) (string, bool, error) {
+	return "", false, errors.New("database read failed")
+}
+
+// The review is admitted before its subject's worker is read, so a failed read is part of the reply.
+func TestReviewStartsAndReportsAnUnreadableSubjectWorker(t *testing.T) {
+	f := newWorkerToolsFixture(t)
+	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, TaskToolDeps{
+		Queue: f.queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records,
+		Reviews: unreadableStoppedWorker{f.ops}, Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt,
+	}))
+	f.deliverWith(t, "job-1", "cp-1")
+	out, err := f.run(t, "task", "review", map[string]any{"agent_type": "repo-researcher", "name": "checker", "scope": map[string]any{"mode": "read"},
+		"review_of": "result-job-1", "brief": map[string]any{"goal": "Review the change", "done_when": []any{"Findings reported"}}})
+	testutil.FailErr(t, "review", err)
+	var reply struct {
+		Status string `json:"status"`
+		api.ResultWorkerState
+	}
+	testutil.FailErr(t, "decode", json.Unmarshal([]byte(out), &reply))
+	if reply.Status != "enqueued" || reply.ResultWorkerState != (api.ResultWorkerState{Worker: "checker", WorkerStateUnavailable: true}) {
+		t.Fatalf("reply = %s", out)
+	}
+}
+
 // A review binds the exact result it names and accounts for it; only a
 // delivered result with changes can be reviewed, and the reviewer's later
 // rounds keep that subject while its agent stays sealed.

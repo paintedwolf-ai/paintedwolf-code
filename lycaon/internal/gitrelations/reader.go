@@ -121,12 +121,6 @@ func (r *Reader) Bind(readers *recordrelations.Readers) {
 	readers.GitStatus = r.Status
 }
 
-// IsRepository reports whether the configured root resides in a Git repository.
-func (r *Reader) IsRepository() bool {
-	state, _, _ := r.discover()
-	return state != gitstate.RepoAbsent
-}
-
 func (r *Reader) discover() (gitstate.RepoState, gitrepo.Repo, string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -421,8 +415,12 @@ func (r *Reader) isShallowRepo(ctx context.Context, repo gitrepo.Repo) (shallow 
 		if dir == "" {
 			continue
 		}
-		if _, statErr := os.Stat(filepath.Join(dir, "shallow")); statErr == nil {
+		_, statErr := os.Stat(filepath.Join(dir, "shallow"))
+		if statErr == nil {
 			return true, false, nil
+		}
+		if !errors.Is(statErr, os.ErrNotExist) {
+			return false, true, nil
 		}
 	}
 	if repo.Root == "" || (repo.GitDir != "" && repo.CommonDir != "") {

@@ -6,17 +6,16 @@ import (
 	"time"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
-	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// TestF16DurablePassLifecycleAndWorkflowGateProofs exercises the real
+// TestDurablePassLifecycleAndWorkflowGateProofs exercises the real
 // FullPassStore persistence of frozen required roots, incarnations, and start
 // order across reopen/restart, and verifies project-wide proofs through the
 // real WorkflowObligation.VerifyPassProofs gate.
-func TestF16DurablePassLifecycleAndWorkflowGateProofs(t *testing.T) {
+func TestDurablePassLifecycleAndWorkflowGateProofs(t *testing.T) {
 	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "passes.db")
 	store := testdbfixture.OpenPath(t, dbPath)
@@ -67,10 +66,10 @@ func TestF16DurablePassLifecycleAndWorkflowGateProofs(t *testing.T) {
 
 	// Verify project-wide gate through the real WorkflowObligation.VerifyPassProofs.
 	obligation := &scanbase.WorkflowObligation{Passes: scanStore.FullPasses}
-	resA := scanrecords.ComputeResultDigest("scan_totals_for_pass", "s1|opengrep|complete|high|1")
-	resB := scanrecords.ComputeResultDigest("scan_totals_for_pass", "s2|opengrep|complete|low|0")
-	mint := func(rootID, inc, op, resDigest string, complete, withheld, subtotal bool) scanrecords.Proof {
-		p := scanrecords.Proof{
+	resA := scanbase.ComputeResultDigest("scan_totals_for_pass", "s1|opengrep|complete|high|1")
+	resB := scanbase.ComputeResultDigest("scan_totals_for_pass", "s2|opengrep|complete|low|0")
+	mint := func(rootID, inc, op, resDigest string, complete, withheld, subtotal bool) scanbase.PassProof {
+		p := scanbase.PassProof{
 			Operation:         op,
 			ResultDigest:      resDigest,
 			Audience:          "coordinator",
@@ -83,12 +82,12 @@ func TestF16DurablePassLifecycleAndWorkflowGateProofs(t *testing.T) {
 			Withheld:          withheld,
 			IsSubtotal:        subtotal,
 		}
-		p.Digest = scanrecords.ComputeProofDigest(p)
+		p.Digest = scanbase.ComputeProofDigest(p)
 		return p
 	}
 	proofA := mint("root-a", "inc-a1", "scan_totals_for_pass", resA, true, false, false)
 	proofB := mint("root-b", "inc-b1", "scan_totals_for_pass", resB, true, false, false)
-	expect := scanrecords.GateExpectation{
+	expect := scanbase.GateExpectation{
 		Operation:           "scan_totals_for_pass",
 		Audience:            "coordinator",
 		BaselineScanID:      "scan-base",
@@ -97,51 +96,51 @@ func TestF16DurablePassLifecycleAndWorkflowGateProofs(t *testing.T) {
 	}
 
 	// Valid two-root pass satisfies the real workflow obligation gate.
-	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanrecords.Proof{proofA, proofB}, expect); err != nil {
+	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanbase.PassProof{proofA, proofB}, expect); err != nil {
 		t.Fatalf("valid two-root pass rejected by workflow gate: %v", err)
 	}
 
 	// Failing controls:
 	// 1. Missing root proof.
-	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanrecords.Proof{proofA}, expect); err == nil {
+	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanbase.PassProof{proofA}, expect); err == nil {
 		t.Fatal("control failed: gate accepted with root-b proof missing")
 	}
 	// 2. Duplicate root proof (two copies of root-a).
-	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanrecords.Proof{proofA, proofA}, expect); err == nil {
+	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanbase.PassProof{proofA, proofA}, expect); err == nil {
 		t.Fatal("control failed: gate accepted duplicate root proof")
 	}
 	// 3. Substituted result digest on root-b.
-	subB := mint("root-b", "inc-b1", "scan_totals_for_pass", scanrecords.ComputeResultDigest("scan_totals_for_pass", "forged"), true, false, false)
-	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanrecords.Proof{proofA, subB}, expect); err == nil {
+	subB := mint("root-b", "inc-b1", "scan_totals_for_pass", scanbase.ComputeResultDigest("scan_totals_for_pass", "forged"), true, false, false)
+	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanbase.PassProof{proofA, subB}, expect); err == nil {
 		t.Fatal("control failed: gate accepted substituted host result")
 	}
 	// 4. Withheld or partial proof.
-	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanrecords.Proof{proofA, mint("root-b", "inc-b1", "scan_totals_for_pass", resB, true, true, true)}, expect); err == nil {
+	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanbase.PassProof{proofA, mint("root-b", "inc-b1", "scan_totals_for_pass", resB, true, true, true)}, expect); err == nil {
 		t.Fatal("control failed: gate accepted withheld proof")
 	}
 	// 5. Rewound root incarnation.
-	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanrecords.Proof{proofA, mint("root-b", "inc-b2", "scan_totals_for_pass", resB, true, false, false)}, expect); err == nil {
+	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanbase.PassProof{proofA, mint("root-b", "inc-b2", "scan_totals_for_pass", resB, true, false, false)}, expect); err == nil {
 		t.Fatal("control failed: gate accepted proof after root incarnation rewind")
 	}
 	// 6. Incomplete pass P2 cannot satisfy gate even with proofs.
-	if err := obligation.VerifyPassProofs(ctx, "pass-2", []scanrecords.Proof{proofA, proofB}, expect); err == nil {
+	if err := obligation.VerifyPassProofs(ctx, "pass-2", []scanbase.PassProof{proofA, proofB}, expect); err == nil {
 		t.Fatal("control failed: gate accepted incomplete pass P2")
 	}
 	// 7. Missing ExpectedRootResults entry for a frozen required root is rejected.
 	missingExpect := expect
 	missingExpect.ExpectedRootResults = map[string]string{"root-a": resA}
-	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanrecords.Proof{proofA, proofB}, missingExpect); err == nil {
+	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanbase.PassProof{proofA, proofB}, missingExpect); err == nil {
 		t.Fatal("control failed: gate accepted absent ExpectedRootResults entry for root-b")
 	}
 	// 8. Missing expected operation or inventory revision is rejected.
 	noOp := expect
 	noOp.Operation = ""
-	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanrecords.Proof{proofA, proofB}, noOp); err == nil {
+	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanbase.PassProof{proofA, proofB}, noOp); err == nil {
 		t.Fatal("control failed: gate accepted empty expected Operation")
 	}
 	noRev := expect
 	noRev.InventoryRevision = ""
-	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanrecords.Proof{proofA, proofB}, noRev); err == nil {
+	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanbase.PassProof{proofA, proofB}, noRev); err == nil {
 		t.Fatal("control failed: gate accepted empty expected InventoryRevision")
 	}
 }

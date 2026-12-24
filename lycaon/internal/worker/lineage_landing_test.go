@@ -44,6 +44,19 @@ type lineageHistory struct {
 	steps   []string
 }
 
+func newLineageHistory(t *testing.T, seed uint64) *lineageHistory {
+	t.Helper()
+	f := newRetainedLaneFixture(t, map[string][]byte{"seed.txt": []byte("seed")}, false)
+	coordinator, err := f.manager.CheckpointCoordinator()
+	testutil.FailErr(t, "checkpoint coordinator", err)
+	f.lanes.Checkpoints = coordinator
+	return &lineageHistory{
+		retainedLaneFixture: f, rng: rand.New(rand.NewPCG(seed, 1)),
+		jobs: map[string]*modelJob{}, workers: map[string]string{}, base: map[string]string{},
+		latest: map[string]string{}, running: map[string]*api.WorkerTask{}, project: map[string]string{"seed.txt": "seed"},
+	}
+}
+
 func (h *lineageHistory) note(format string, args ...any) {
 	h.steps = append(h.steps, fmt.Sprintf(format, args...))
 }
@@ -111,8 +124,8 @@ func pick[T any](rng *rand.Rand, from []T) (T, bool) {
 	return from[rng.IntN(len(from))], true
 }
 
-// hire adds a worker, on a finished result half the time.
-func (h *lineageHistory) hire(t *testing.T) {
+// hire adds a worker whose first round starts on base, or on the project.
+func (h *lineageHistory) hire(t *testing.T, base string) string {
 	name := fmt.Sprintf("w%d", len(h.workers))
 	child := "child-" + name
 	now := timelayout.Format(time.Now().UTC())
@@ -123,11 +136,9 @@ func (h *lineageHistory) hire(t *testing.T) {
 		Name: name, AgentType: "implementer", ScopeMode: "write", ChildSessionID: child,
 	})
 	h.must(t, "create worker", err)
-	h.workers[name] = w.WorkerID
-	if base, ok := pick(h.rng, h.finished(func(*modelJob) bool { return true })); ok && h.rng.IntN(2) == 0 {
-		h.base[name] = base
-	}
-	h.note("hire %s on %q", name, h.base[name])
+	h.workers[name], h.base[name] = w.WorkerID, base
+	h.note("hire %s on %q", name, base)
+	return name
 }
 
 func (h *lineageHistory) start(t *testing.T, name string) {
@@ -217,10 +228,18 @@ func (h *lineageHistory) finish(t *testing.T, name string) {
 }
 
 // land previews and lands a result, and expects exactly the unlanded jobs it is
-// built on to land with it.
+// built on to land with it, and every other open result that holds one of them
+// to be compared with the project it moved.
 func (h *lineageHistory) land(t *testing.T, id string) {
 	chain := h.unlanded(id)
 	h.note("land %s with %v", id, chain[1:])
+	var affected []string
+	for _, other := range h.pending() {
+		held := h.unlanded(other)
+		if !slices.Contains(chain, other) && slices.ContainsFunc(chain, func(landing string) bool { return slices.Contains(held, landing) }) {
+			affected = append(affected, other)
+		}
+	}
 	if _, err := h.merge.PreviewForSession(t.Context(), "coord", id, "", nil); err != nil {
 		h.fail(t, "preview %s: %v", id, err)
 	}
@@ -230,6 +249,15 @@ func (h *lineageHistory) land(t *testing.T, id string) {
 	}
 	if got, want := slices.Sorted(slices.Values(out.CarriedJobIDs)), slices.Sorted(slices.Values(chain[1:])); !slices.Equal(got, want) {
 		h.fail(t, "%s landed with %v, want %v", id, got, want)
+	}
+	var compared []string
+	for _, rebased := range out.Rebased {
+		compared = append(compared, rebased.OverlayID)
+	}
+	slices.Sort(compared)
+	slices.Sort(affected)
+	if !slices.Equal(compared, affected) {
+		h.fail(t, "landing %s compared %v with the project, want %v", id, compared, affected)
 	}
 	for _, landed := range slices.Backward(chain) {
 		job := h.jobs[landed]
@@ -309,6 +337,11 @@ func (h *lineageHistory) reject(t *testing.T, id string) {
 	for _, other := range orphaned {
 		h.jobs[other].status = api.WorkerMergeStatusOrphaned
 	}
+	for _, refused := range slices.Concat([]string{id}, later, orphaned) {
+		if _, err := h.merge.PromoteOverlay(t.Context(), "coord", refused, api.PromoteOverlayInput{}); err == nil {
+			h.fail(t, "%s landed after it was refused", refused)
+		}
+	}
 	slices.Sort(later)
 	slices.Sort(orphaned)
 	if got := slices.Sorted(slices.Values(out.Later)); !slices.Equal(got, later) || !slices.Equal(out.Orphaned, orphaned) {
@@ -380,7 +413,11 @@ func (h *lineageHistory) step(t *testing.T) {
 	open := h.finished(func(j *modelJob) bool { return j.status == api.WorkerMergeStatusPending && !j.shelved })
 	switch roll := h.rng.IntN(20); {
 	case roll < 2 && len(h.workers) < 4 || len(h.workers) == 0:
-		h.hire(t)
+		base := ""
+		if h.rng.IntN(2) == 0 {
+			base, _ = pick(h.rng, h.finished(func(*modelJob) bool { return true }))
+		}
+		h.hire(t, base)
 	case roll < 7:
 		act(idle, h.start)
 	case roll < 12:
@@ -403,21 +440,29 @@ func (h *lineageHistory) step(t *testing.T) {
 func TestAResultLandsWithExactlyWhatItWasBuiltOn(t *testing.T) {
 	for seed := range uint64(16) {
 		t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
-			f := newRetainedLaneFixture(t, map[string][]byte{"seed.txt": []byte("seed")}, false)
-			coordinator, err := f.manager.CheckpointCoordinator()
-			testutil.FailErr(t, "checkpoint coordinator", err)
-			f.lanes.Checkpoints = coordinator
-			h := &lineageHistory{
-				retainedLaneFixture: f, rng: rand.New(rand.NewPCG(seed, 1)),
-				jobs: map[string]*modelJob{}, workers: map[string]string{}, base: map[string]string{},
-				latest: map[string]string{}, running: map[string]*api.WorkerTask{}, project: map[string]string{"seed.txt": "seed"},
-			}
+			h := newLineageHistory(t, seed)
 			for range 40 {
 				h.step(t)
 				h.check(t)
 			}
 		})
 	}
+}
+
+// A result that lands inside another one also moves the project for whatever was
+// built on it alone. Random histories seldom reach that shape.
+func TestALandingComparesWhatWasBuiltOnTheResultsItCarries(t *testing.T) {
+	h := newLineageHistory(t, 0)
+	round := func(worker string) string {
+		h.start(t, worker)
+		h.finish(t, worker)
+		return h.latest[worker]
+	}
+	first := h.hire(t, "")
+	shared := round(first)
+	round(h.hire(t, shared))
+	h.land(t, round(first))
+	h.check(t)
 }
 
 // A worker cannot start on a round that has no result yet.

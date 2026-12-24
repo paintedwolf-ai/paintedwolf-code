@@ -32,7 +32,7 @@ type countingPassStore struct {
 	passScansCalls    atomic.Int64
 }
 
-func (c *countingPassStore) ListPassesForScope(ctx context.Context, projectID, rootID, incarnation string) ([]scanrecords.PassRecord, error) {
+func (c *countingPassStore) ListPassesForScope(ctx context.Context, projectID, rootID, incarnation string) ([]scanbase.PassRecord, error) {
 	c.listForScopeCalls.Add(1)
 	return c.FullPassStore.ListPassesForScope(ctx, projectID, rootID, incarnation)
 }

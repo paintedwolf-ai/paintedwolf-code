@@ -34,18 +34,17 @@ func handleWorkspaceRepoChange(s *Service, _ context.Context, ev repochange.Even
 	if len(matches) == 0 {
 		return
 	}
-	sourceReason := firstNonEmpty(string(ev.Source), "repochange")
 	for _, m := range matches {
 		switch ev.Kind {
 		case repochange.WorktreeChanged:
 			if len(ev.Changes) == 0 {
-				s.RecordWatcherOverflow(m.stateKey, m.rootID, sourceReason)
+				s.RecordWatcherOverflow(m.stateKey, m.rootID, firstNonEmpty(string(ev.Source), "repochange"))
 				continue
 			}
 			for _, change := range ev.Changes {
 				rel := filepath.ToSlash(filepath.Clean(strings.TrimPrefix(strings.TrimSpace(change.Path), "/")))
 				if change.Kind == repochange.WorktreeChangeResync || rel == "" || rel == "." {
-					s.RecordWatcherOverflow(m.stateKey, m.rootID, sourceReason)
+					s.RecordWatcherOverflow(m.stateKey, m.rootID, firstNonEmpty(string(change.Source), "repochange"))
 					continue
 				}
 				trunkEv := buildTrunkChangeFromRepoEvent(m.rootID, m.rootPath, rel, change.Kind)
