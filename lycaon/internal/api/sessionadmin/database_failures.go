@@ -74,6 +74,7 @@ func gapReason(cause error) wire.DatabaseGapReason {
 		return wire.DatabaseGapRecovery
 	case kind == shell.BudgetExceeded:
 		return wire.DatabaseGapLimit
+	default:
+		return wire.DatabaseGapUnavailable
 	}
-	return wire.DatabaseGapUnavailable
 }
