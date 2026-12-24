@@ -351,11 +351,7 @@ func (m *Manager) reconcileStore(
 		}
 	}
 
-	maxBytes := req.MaxFileBytes
-	if maxBytes <= 0 {
-		maxBytes = maxDeclarationFileBytes
-	}
-	stored := persistedRows{osRoot: osRoot, opener: opener, stampOf: m.stampOf, floorOf: m.changeFloor, maxBytes: maxBytes, keepFailures: req.WarmOnly}
+	stored := persistedRows{osRoot: osRoot, opener: opener, stampOf: m.stampOf, floorOf: m.changeFloor, keepFailures: req.WarmOnly}
 	stale, reused, settled, err := partitionStaleFiles(ctx, stored, broadFiles, admittedSet, existing, parserVersion, boundedWorkers(req.BackgroundWarm))
 	if err != nil {
 		return state, err

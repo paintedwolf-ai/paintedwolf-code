@@ -269,7 +269,6 @@ type DeclarationQuery struct {
 	FoldCase       bool
 	Extractor      declindex.DeclarationExtractor
 	Admits         func(relPath string) bool
-	MaxFileBytes   int64
 	WarmOnly       bool
 	Limit          int
 	backgroundWarm bool
@@ -490,7 +489,7 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 			}
 			watchEpoch := epoch
 			if watchRoot != root.Path {
-				if c.isRootFenced(req.ProjectID, watchRoot) || !nestedDeclarationWatched(root) {
+				if c.isRootFenced(req.ProjectID, watchRoot) || !root.dirWatched(".") {
 					return declindex.WatchProof{}
 				}
 				watchEpoch = repochange.CurrentEpoch(watchRoot)
@@ -508,26 +507,10 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 				Valid:          true,
 			}
 		},
-		MaxFileBytes:   req.MaxFileBytes,
 		WarmOnly:       req.WarmOnly,
 		Limit:          req.Limit,
 		BackgroundWarm: req.backgroundWarm,
 	}
-}
-
-// A lexical child can resolve through a link outside the watch. Only
-// accept the directory at the same relative path under the physical root.
-func nestedDeclarationWatched(root Root) bool {
-	rel, err := filepath.Rel(root.Within, root.Path)
-	if err != nil || rel == "." || !filepath.IsLocal(rel) || !repochange.DirWatched(root.Within, filepath.ToSlash(rel)) {
-		return false
-	}
-	parent, err := filepath.EvalSymlinks(root.Within)
-	if err != nil {
-		return false
-	}
-	child, err := filepath.EvalSymlinks(root.Path)
-	return err == nil && child == filepath.Join(parent, rel)
 }
 
 // EnumerateDeclarations returns verified source declarations for req.Root.

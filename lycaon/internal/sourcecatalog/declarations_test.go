@@ -710,13 +710,12 @@ func TestDeclarationsOversizedAndGrowthPastCeilingNotCertifiedEmpty(t *testing.T
 	ext := &stubDeclExtractor{version: "test-v1"}
 	ctx := context.Background()
 
-	// File exceeding MaxFileBytes must record oversized (NOT empty) and mark Incomplete.
-	writeDeclFile(t, rootDir, "big.go", "DECL function BigSym\n"+strings.Repeat("// padding line\n", 10))
+	// A file above the limit must record oversized (NOT empty) and mark Incomplete.
+	writeDeclFile(t, rootDir, "big.go", "DECL function BigSym\n"+strings.Repeat("// padding line\n", int(declindex.MaxFileBytes)/16))
 	res, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID:    "p1",
-		Root:         root,
-		Extractor:    ext,
-		MaxFileBytes: 64,
+		ProjectID: "p1",
+		Root:      root,
+		Extractor: ext,
 	})
 	testutil.FailErr(t, "oversized enumerate", err)
 	if !res.Incomplete || !slices.Contains(res.IncompleteReasons, "file_oversized") || res.FilesErrored != 1 {
@@ -739,10 +738,9 @@ func TestDeclarationsOversizedAndGrowthPastCeilingNotCertifiedEmpty(t *testing.T
 		}
 	})
 	res2, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID:    "p1",
-		Root:         root,
-		Extractor:    ext,
-		MaxFileBytes: 64,
+		ProjectID: "p1",
+		Root:      root,
+		Extractor: ext,
 	})
 	testutil.FailErr(t, "growth enumerate", err)
 	if !res2.Incomplete || !slices.Contains(res2.IncompleteReasons, "concurrent_modification") {
@@ -1314,7 +1312,7 @@ func TestDeclarationForegroundParallelSafetyAndStatefulCallbacks(t *testing.T) {
 	}
 
 	// 2. Cancellation + overlapping queries + oversized ceiling enforcement.
-	writeDeclFile(t, rootDir, "pkg/big.go", strings.Repeat("a", 2048))
+	writeDeclFile(t, rootDir, "pkg/big.go", strings.Repeat("a", int(declindex.MaxFileBytes)+1))
 	cancelCtx, cancel := context.WithCancel(ctx)
 	var cancelCount atomic.Int32
 	cancelExt := &concurrentStubExtractor{
@@ -1326,18 +1324,17 @@ func TestDeclarationForegroundParallelSafetyAndStatefulCallbacks(t *testing.T) {
 		},
 	}
 	_, cancelErr := cat.Trees.EnumerateDeclarations(cancelCtx, DeclarationQuery{
-		ProjectID:    "p-par-cancel",
-		Root:         root,
-		Scope:        scope,
-		Extractor:    cancelExt,
-		MaxFileBytes: 1024,
+		ProjectID: "p-par-cancel",
+		Root:      root,
+		Scope:     scope,
+		Extractor: cancelExt,
 	})
 	if !errors.Is(cancelErr, context.Canceled) {
 		t.Fatalf("expected context.Canceled, got %v", cancelErr)
 	}
 
-	// Two simultaneous queries with tight MaxFileBytes must both observe oversized
-	// file as incomplete and return identical deterministic rows.
+	// Two simultaneous queries must both observe the oversized file
+	// as incomplete and return identical deterministic rows.
 	var wg sync.WaitGroup
 	results := make([]declindex.DeclarationResult, 2)
 	errs := make([]error, 2)
@@ -1346,11 +1343,10 @@ func TestDeclarationForegroundParallelSafetyAndStatefulCallbacks(t *testing.T) {
 		go func(idx int) {
 			defer wg.Done()
 			results[idx], errs[idx] = cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-				ProjectID:    "p-par-cancel",
-				Root:         root,
-				Scope:        scope,
-				Extractor:    &concurrentStubExtractor{inner: &stubDeclExtractor{version: "concurrent-cancel-v1"}},
-				MaxFileBytes: 1024,
+				ProjectID: "p-par-cancel",
+				Root:      root,
+				Scope:     scope,
+				Extractor: &concurrentStubExtractor{inner: &stubDeclExtractor{version: "concurrent-cancel-v1"}},
 			})
 		}(i)
 	}

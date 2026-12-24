@@ -23,7 +23,7 @@ const declarationRules = 3
 // declarationVersion names everything that decides a stored declaration, so a
 // build that would answer differently does not read the rows of another one.
 var declarationVersion = sync.OnceValue(func() string {
-	return fmt.Sprintf("%d/%s/%s", declarationRules, tsparse.ParserRevision, gtsqueries.Digest())
+	return fmt.Sprintf("%d/%d/%s/%s", declarationRules, declindex.MaxFileBytes, tsparse.ParserRevision, gtsqueries.Digest())
 })
 
 type fileOutlineDeclarationExtractor struct {
