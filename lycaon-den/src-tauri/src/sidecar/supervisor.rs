@@ -2,7 +2,7 @@
 //! reaped, recorded, and answered with a bounded run of restarts; every
 //! change is published so each window can follow the engine it talks to.
 
-use super::process::{kill_child, wait_for_exit};
+use super::process::{kill_child, wait_for_exit, EngineEnding};
 use super::{SidecarInfo, SidecarStartError, SidecarState};
 use serde::Serialize;
 use std::process::ExitStatus;
@@ -139,7 +139,7 @@ fn reap(state: &SidecarState) -> EngineExit {
         return describe_exit(status);
     }
     // Output closed but the process lives on; it can no longer be trusted.
-    kill_child(&mut slot);
+    kill_child(&mut slot, &EngineEnding::default());
     EngineExit {
         code: None,
         signal: None,

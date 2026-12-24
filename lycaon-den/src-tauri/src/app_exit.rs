@@ -24,6 +24,7 @@ struct ExitState {
     committing: bool,
     opening: usize,
     confirming: bool,
+    changing: bool,
 }
 
 impl ExitState {
@@ -68,7 +69,7 @@ impl ExitState {
             && self
                 .pending
                 .is_some_and(|pending| pending.request_id == request_id)
-            && (self.opening > 0 || !self.missing(labels).is_empty())
+            && (self.changing || self.opening > 0 || !self.missing(labels).is_empty())
     }
 
     fn preservation_request(&self) -> Option<ExitRequest> {
@@ -93,6 +94,7 @@ impl ExitState {
         self.pending = None;
         self.confirming = false;
         self.committing = false;
+        self.changing = false;
         self.ready.clear();
         true
     }
@@ -195,7 +197,21 @@ impl PreparedExit {
                 (state.missing(&labels), state.opening)
             };
             if missing.is_empty() && opening == 0 {
-                return Ok(());
+                // The windows stay until a running Git change is finished, so
+                // the person sees what the exit waits for. An engine that does
+                // not answer has its own time to end.
+                let changing = confirmation::active_work(&self.app)
+                    .await
+                    .is_ok_and(|facts| facts.git_change_running);
+                self.app
+                    .state::<ExitCoordinator>()
+                    .0
+                    .lock()
+                    .map_err(|_| "Application preservation lock failed.")?
+                    .changing = changing;
+                if !changing {
+                    return Ok(());
+                }
             }
             for label in missing {
                 // A listener may still be starting. Repeated requests and the
@@ -479,6 +495,9 @@ mod tests {
         assert!(state.preserving(request.request_id, &labels));
         state.acknowledge("main", request.request_id);
         assert!(!state.preserving(request.request_id, &labels));
+        state.changing = true;
+        assert!(state.preserving(request.request_id, &labels));
+        state.changing = false;
         state.opening = 1;
         assert!(state.preserving(request.request_id, &labels));
         state.cancel(request.request_id);

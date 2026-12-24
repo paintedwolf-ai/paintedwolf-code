@@ -21,6 +21,8 @@ func NewServeStartup() *ServeStartup {
 
 func (*ServeStartup) Phase(startupprotocol.Phase) error { return nil }
 func (*ServeStartup) Failed(string) error               { return nil }
+func (*ServeStartup) Finishing() error                  { return nil }
+func (*ServeStartup) Stopping() error                   { return nil }
 func (s *ServeStartup) Ready(int) error {
 	close(s.ready)
 	return nil

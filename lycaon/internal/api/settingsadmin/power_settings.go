@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/projectview"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/hostpower"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -43,6 +44,7 @@ func (s *Handler) powerSettingsResponse(ctx context.Context, status hostpower.St
 		Inhibiting:            status.Inhibiting,
 		ActiveWorkCount:       status.ActiveWorkCount,
 		LastError:             status.LastError,
+		GitChangeRunning:      gitstate.Running() != nil,
 	}
 	if s.Sessions != nil && s.Sessions.ProjectControl != nil {
 		if procs, err := s.Sessions.ProjectControl.AllRunningBackgroundProcesses(ctx); err == nil && len(procs) > 0 {

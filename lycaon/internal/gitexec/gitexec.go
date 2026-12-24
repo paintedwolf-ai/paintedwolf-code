@@ -3,6 +3,7 @@ package gitexec
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -41,7 +42,7 @@ type Opts struct {
 	Identity *Identity // commit and tag metadata
 	// RemoteURL overrides the repository-derived credential target.
 	RemoteURL   string
-	Timeout     time.Duration // defaults to exec.DefaultGitTimeout
+	Timeout     time.Duration // see execution.limit for the default
 	MaxOutput   int64         // defaults to exec.DefaultMaxOutputBytes
 	ExtraConfig []string      // key=value overrides
 	// HostSign explicitly authorizes a host-launched commit or tag to use the
@@ -146,6 +147,18 @@ func ChangeTo(effect gitstate.Effect, projectDir string, args []string, opts Opt
 	return RunTo(effect, projectDir, args, opts, stdout)
 }
 
+// limit is how long one invocation may take. A change that has begun has none,
+// not even one of its own: hooks, editors, prompts and repository programs are off and large files
+// were fetched before, so only the disk decides how long it takes, and Git cut
+// short leaves files half changed. A signature waits for a person or a key
+// device; cut short, the commit has changed nothing.
+func (e execution) limit(ctx context.Context, opts Opts) (time.Duration, bool) {
+	if gitstate.Changing(ctx) && !opts.HostSign {
+		return 0, false
+	}
+	return cmp.Or(opts.Timeout, e.timeLimit), true
+}
+
 func (e execution) run(ctx context.Context, projectDir string, args []string, opts Opts, stdout io.Writer) ([]byte, int, error) {
 	bin, err := e.binaryPath()
 	if err != nil {
@@ -217,10 +230,7 @@ func (e execution) run(ctx context.Context, projectDir string, args []string, op
 		started = func(pid int) { _ = service.bind(pid) }
 	}
 
-	timeout := opts.Timeout
-	if timeout <= 0 {
-		timeout = exec.DefaultGitTimeout
-	}
+	timeout, limited := e.limit(ctx, opts)
 	maxOut := int(opts.MaxOutput)
 	if maxOut <= 0 {
 		maxOut = exec.DefaultMaxOutputBytes
@@ -234,6 +244,7 @@ func (e execution) run(ctx context.Context, projectDir string, args []string, op
 		Launch:         launch,
 		Dir:            cwd,
 		Timeout:        timeout,
+		NoTimeout:      !limited,
 		MaxOutputBytes: maxOut,
 		Stdout:         stdout,
 		AppendEnv:      env,

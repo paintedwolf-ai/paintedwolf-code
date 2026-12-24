@@ -1,5 +1,5 @@
 use super::logging::engine_failure_message;
-use super::process::child_state;
+use super::process::{child_state, EngineEnding};
 use super::{ChildState, SidecarStartError, SidecarState};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read};
@@ -89,6 +89,10 @@ pub(super) enum StartupKind {
     Heartbeat,
     Ready,
     Failed,
+    /// A change runs that must not be cut short; the engine ends after it.
+    Finishing,
+    /// The engine's ordered shutdown began.
+    Stopping,
 }
 
 #[derive(Debug, Deserialize)]
@@ -178,13 +182,14 @@ pub(super) fn read_bounded_startup_line<R: BufRead>(
     }
 }
 
-/// Delivers startup records until the engine is ready, then holds its output
-/// open until end of file. `closed` drops with this reader, so its receiver
+/// Delivers startup records until the engine is ready, then follows how it ends
+/// until end of file. `closed` drops with this reader, so its receiver
 /// learns the moment a running engine exits.
 pub(super) fn read_startup_records<R: Read>(
     stdout: R,
     tx: mpsc::Sender<Result<StartupRecord, String>>,
     closed: mpsc::Sender<()>,
+    ending: &EngineEnding,
 ) {
     let _closed = closed;
     let mut reader = BufReader::new(stdout);
@@ -202,11 +207,14 @@ pub(super) fn read_startup_records<R: Read>(
                     }
                     match kind {
                         StartupKind::Ready => {
-                            let _ = std::io::copy(&mut reader, &mut std::io::sink());
+                            follow_ending(&mut reader, ending);
                             return;
                         }
                         StartupKind::Failed => return,
-                        StartupKind::Phase | StartupKind::Heartbeat => {}
+                        StartupKind::Phase
+                        | StartupKind::Heartbeat
+                        | StartupKind::Finishing
+                        | StartupKind::Stopping => {}
                     }
                 }
                 Err(err) => {
@@ -220,6 +228,18 @@ pub(super) fn read_startup_records<R: Read>(
             }
         }
     }
+}
+
+fn follow_ending<R: BufRead>(reader: &mut R, ending: &EngineEnding) {
+    while let Ok(Some(line)) = read_bounded_startup_line(reader) {
+        match serde_json::from_str::<StartupRecord>(&line).map(|record| record.kind) {
+            Ok(StartupKind::Finishing) => ending.finishing(),
+            Ok(StartupKind::Stopping) => ending.stopping(),
+            _ => {}
+        }
+    }
+    // The pipe stays open to its end, whatever else the engine writes.
+    let _ = std::io::copy(reader, &mut std::io::sink());
 }
 
 pub(super) fn validate_startup_record(
@@ -262,6 +282,9 @@ pub(super) fn validate_startup_record(
                 return Err("engine failure record carries ready fields".into());
             }
         }
+        StartupKind::Finishing | StartupKind::Stopping => {
+            return Err("engine reported its end before it was ready".into());
+        }
         StartupKind::Phase | StartupKind::Heartbeat => {
             if record.phase == StartupPhase::Ready || record.port != 0 || !record.code.is_empty() {
                 return Err("engine progress record carries terminal fields".into());
@@ -294,7 +317,8 @@ where
     F: Fn(StartupProgress),
 {
     let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || read_startup_records(stdout, tx, closed));
+    let ending = state.follow_ending();
+    std::thread::spawn(move || read_startup_records(stdout, tx, closed, &ending));
 
     let started = Instant::now();
     let mut last_record_at = started;
@@ -340,6 +364,7 @@ where
                     StartupKind::Ready => {
                         return Ok(record.port);
                     }
+                    StartupKind::Finishing | StartupKind::Stopping => {}
                     StartupKind::Phase | StartupKind::Heartbeat => {
                         emit(StartupProgress {
                             protocol: STARTUP_PROTOCOL_VERSION,

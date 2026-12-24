@@ -80,7 +80,9 @@ A request that ends, because its reader left or a turn was stopped, never leaves
 
 A change that stands is reported as made even when recording it in the source history fails: the agent is told not to repeat the command, the failure is logged, and the next observation adds the change to the history without its author.
 
-Two things still end a change early. Each Git command keeps a time limit, and a checkout, merge or restore that reaches it can leave some files changed. Ending the host by force does the same.
+A change that has begun has no time limit. Every other Git command keeps one, and so does a signed commit, which waits for a person or a key device and has changed nothing when it is cut. Hooks, editors, prompts, repository filters and merge drivers are off and large files were fetched before, so a change waits only for the disk. While it runs, the app's other Git actions and other changes to the same repository wait.
+
+Closing the app waits as well. The windows stay, with **Keep working** offered after a few seconds, until the change is finished, and the shell does not end an engine that reports a running change. Only an end by force (the person's force quit, a second stop signal to the engine, the system or a crash) can leave files half changed.
 
 Fast in-process reads of HEAD, branch and divergence respect Git's split: `HEAD` and per-worktree refs live in the worktree's Git directory, branches, tags, packed refs and config in the common one. When a `config.worktree` exists the fast path steps aside and Git answers.
 

@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/hostlock"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -236,8 +237,11 @@ func (a *ServeApp) Run(ctx context.Context) error {
 		}
 	}
 
+	requests, endRequests := context.WithCancel(context.WithoutCancel(ctx))
+	defer endRequests()
 	a.resources.setHTTPServer(&http.Server{
 		Handler:           a.Server,
+		BaseContext:       func(net.Listener) context.Context { return requests },
 		ConnContext:       descriptors.ConnectionContext,
 		IdleTimeout:       60 * time.Second,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -300,6 +304,7 @@ func (a *ServeApp) Run(ctx context.Context) error {
 
 	a.Server.StopBackground(context.WithoutCancel(ctx))
 
+	a.finishGitChanges(ctx, sigChan)
 	// One deadline covers runner and HTTP draining.
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), serveDrainTimeout)
 	defer cancel()
@@ -307,5 +312,38 @@ func (a *ServeApp) Run(ctx context.Context) error {
 	if err := a.resources.httpServer.Shutdown(shutdownCtx); err != nil && runErr == nil {
 		runErr = err
 	}
+	// A request that outlasted the drain may still have begun a change.
+	endRequests()
+	if gitstate.Running() != nil {
+		a.finishGitChanges(ctx, sigChan)
+	}
 	return runErr
+}
+
+// finishGitChanges waits for every Git change that has begun: ending the engine
+// ends Git with files half changed and its locks held. Only the disk decides
+// how long that takes, so there is no limit, but a person who asks again to
+// stop is not kept.
+func (a *ServeApp) finishGitChanges(ctx context.Context, again <-chan os.Signal) {
+	stopping := false
+	for changes := gitstate.Running(); changes != nil && !stopping; changes = gitstate.Running() {
+		slog.InfoContext(ctx, "shutdown waits for a running Git change")
+		a.reportEnding(ctx, startupprotocol.Sink.Finishing)
+		select {
+		case <-changes:
+		case sig := <-again:
+			slog.WarnContext(ctx, "shutdown leaves a running Git change", "signal", sig.String())
+			stopping = true
+		}
+	}
+	a.reportEnding(ctx, startupprotocol.Sink.Stopping)
+}
+
+func (a *ServeApp) reportEnding(ctx context.Context, report func(startupprotocol.Sink) error) {
+	if a.startup == nil {
+		return
+	}
+	if err := report(a.startup); err != nil {
+		slog.WarnContext(ctx, "shutdown progress was not reported", "err", err)
+	}
 }

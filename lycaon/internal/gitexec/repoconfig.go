@@ -16,6 +16,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/policycode"
 )
 
@@ -175,13 +176,12 @@ func (e execution) unsafeRepoConfigKeys(ctx context.Context, dir string) ([]stri
 	if err != nil {
 		return nil, err
 	}
-	auditCtx, cancel := context.WithTimeout(ctx, repoConfigAuditTimeout)
-	defer cancel()
-
-	out, code, err := exec.Run(auditCtx, bin, repoConfigAuditArgv(), exec.ExecOpts{
+	// An audit cut short between two commands of a change would stop it halfway.
+	out, code, err := exec.Run(ctx, bin, repoConfigAuditArgv(), exec.ExecOpts{
 		Launch:         exec.HostLaunch("git_repo_config_audit"),
 		Dir:            dir,
 		Timeout:        repoConfigAuditTimeout,
+		NoTimeout:      gitstate.Changing(ctx),
 		MaxOutputBytes: 4 << 20,
 		AppendEnv:      append(queryEnv(), toolchain...),
 	})

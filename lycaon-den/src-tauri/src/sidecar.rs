@@ -2,7 +2,7 @@
 
 use self::daemon::attach_existing_daemon_in;
 use self::layout::resolve_lycaon_binary;
-use self::process::{child_alive, kill_child, spawn_sidecar_process};
+use self::process::{child_alive, kill_child, spawn_sidecar_process, EngineEnding};
 use self::startup::{await_child_ready, StartupProgress};
 use self::supervisor::{EngineState, ExitWatch};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
@@ -15,7 +15,7 @@ use std::collections::VecDeque;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Instant;
 
 #[cfg(target_os = "linux")]
@@ -93,6 +93,7 @@ type EngineStateObserver = Box<dyn Fn(&EngineState) + Send>;
 
 pub struct SidecarState {
     pub process: Mutex<Option<Child>>,
+    ending: Mutex<Arc<EngineEnding>>,
     pub port: Mutex<u16>,
     pub api_token: Mutex<String>,
     /// Ephemeral key for this launch; it signs only presence payloads the
@@ -117,6 +118,7 @@ impl SidecarState {
         let (watches, watch_queue) = mpsc::channel();
         Self {
             process: Mutex::new(None),
+            ending: Mutex::default(),
             port: Mutex::new(0),
             api_token: Mutex::new(String::new()),
             presence_signing_key: generate_presence_signing_key(),
@@ -145,6 +147,13 @@ impl SidecarState {
     /// The exits of launched engines, in launch order; taken once by the supervisor.
     pub(crate) fn take_exit_watches(&self) -> Option<mpsc::Receiver<ExitWatch>> {
         self.watch_queue.lock().unwrap().take()
+    }
+
+    /// Starts following how the engine just launched ends.
+    fn follow_ending(&self) -> Arc<EngineEnding> {
+        let ending = Arc::new(EngineEnding::default());
+        *self.ending.lock().unwrap() = ending.clone();
+        ending
     }
 
     fn publish(&self, next: EngineState) {
@@ -370,7 +379,8 @@ pub(crate) fn stop_sidecar(state: &SidecarState) {
 }
 
 fn stop_sidecar_locked(state: &SidecarState) {
-    kill_child(&mut *state.process.lock().unwrap());
+    let ending = state.ending.lock().unwrap().clone();
+    kill_child(&mut *state.process.lock().unwrap(), &ending);
     state.retire();
     state.publish(EngineState::Idle);
 }

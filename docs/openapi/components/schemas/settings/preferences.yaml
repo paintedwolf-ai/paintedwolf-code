@@ -230,6 +230,9 @@ components:
         last_error:
           type: string
           description: Most recent assertion failure, omitted after a successful acquisition.
+        git_change_running:
+          type: boolean
+          description: Whether a Git change is running that quitting waits for.
         background_processes:
           type: array
           description: >-

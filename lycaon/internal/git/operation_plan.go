@@ -25,7 +25,7 @@ type operationPlan struct {
 }
 
 func planOperation(ctx context.Context, dir string, req OperationRequest) (operationPlan, error) {
-	p := operationPlan{request: req, refs: map[string]string{}, opts: hermeticOpts(2 * time.Minute)}
+	p := operationPlan{request: req, refs: map[string]string{}, opts: hermeticOpts(0)}
 	identity := commitIdentity(ctx, dir)
 	identity.Timestamp = time.Now().UTC().Truncate(time.Second)
 	p.opts.Identity = &identity

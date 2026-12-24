@@ -49,6 +49,8 @@ pub(super) struct WorkFacts {
     pub active_work_count: u64,
     #[serde(default)]
     pub background_processes: Vec<BackgroundCommandFact>,
+    #[serde(default)]
+    pub git_change_running: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -411,6 +413,7 @@ mod tests {
                 Ok(WorkFacts {
                     active_work_count: 3,
                     background_processes: Vec::new(),
+                    ..WorkFacts::default()
                 }),
             ),
             ("200 OK", "{}".to_string(), Err(())),
@@ -469,10 +472,12 @@ mod tests {
         let idle = WorkFacts {
             active_work_count: 0,
             background_processes: Vec::new(),
+            ..WorkFacts::default()
         };
         let active_fg = WorkFacts {
             active_work_count: 1,
             background_processes: Vec::new(),
+            ..WorkFacts::default()
         };
         assert_eq!(plan_confirmation(Ok(&idle), false), None);
         let fg_prompt = plan_confirmation(Ok(&active_fg), false).expect("active work prompts");
@@ -497,6 +502,7 @@ mod tests {
                 Ok(WorkFacts {
                     active_work_count: 2,
                     background_processes: Vec::new(),
+                    ..WorkFacts::default()
                 })
             );
         }
@@ -505,6 +511,7 @@ mod tests {
             Ok(WorkFacts {
                 active_work_count: 0,
                 background_processes: Vec::new(),
+                ..WorkFacts::default()
             })
         );
         for raw in [
@@ -542,6 +549,7 @@ mod tests {
                     ports: Vec::new(),
                 },
             ],
+            ..WorkFacts::default()
         };
         let prompt = plan_confirmation(Ok(&single_project), false).expect("background prompt");
         assert!(prompt.has_background_commands);
@@ -589,6 +597,7 @@ mod tests {
                     ports: vec!["127.0.0.1:5173".into()],
                 },
             ],
+            ..WorkFacts::default()
         };
         let grouped = plan_confirmation(Ok(&multi_project), false).expect("grouped prompt");
         assert_eq!(
@@ -628,6 +637,7 @@ mod tests {
                 command: "python3 -m http.server 8000".into(),
                 ports: vec!["127.0.0.1:8000".into()],
             }],
+            ..WorkFacts::default()
         };
         let prompt = plan_confirmation(Ok(&bg_only), false).expect("asks first time");
         let res = resolve_choice(
@@ -647,6 +657,7 @@ mod tests {
         let combined = WorkFacts {
             active_work_count: 1,
             background_processes: bg_only.background_processes.clone(),
+            ..WorkFacts::default()
         };
         let unsuppressed_combined =
             plan_confirmation(Ok(&combined), false).expect("combined prompt");
