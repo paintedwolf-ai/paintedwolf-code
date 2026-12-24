@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -16,18 +17,20 @@ type modeStore struct {
 	SessionRepository
 	SubmissionRepository
 	TurnRepository
+	db db.Handle
 }
 
 func runModeStoreCases(t *testing.T, check func(*testing.T, modeStore)) {
 	t.Helper()
 	t.Run("sqlite", func(t *testing.T) {
-		db := testdbfixture.Open(t, "mode.db")
-		testdbseed.InsertProjectRoot(t, db, testdbseed.DefaultProjectID, t.TempDir())
-		repos := NewSQL(db)
+		handle := testdbfixture.Open(t, "mode.db")
+		testdbseed.InsertProjectRoot(t, handle, testdbseed.DefaultProjectID, t.TempDir())
+		repos := NewSQL(handle)
 		check(t, modeStore{
 			SessionRepository:    repos.Sessions,
 			SubmissionRepository: repos.Submissions,
 			TurnRepository:       repos.Turns,
+			db:                   handle,
 		})
 	})
 }
@@ -144,7 +147,7 @@ func TestSessionModeDirectTurnLatchesAuthority(t *testing.T) {
 		mode := api.SessionModeAsk
 		root, err := st.Create(t.Context(), api.CreateSessionRequest{Mode: &mode}, testdbseed.DefaultProjectID)
 		testutil.FailErr(t, "create Ask session", err)
-		_, err = st.BeginTurn(t.Context(), TurnStart{SessionID: root.ID, ProjectID: root.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
+		_, err = st.BeginTurn(t.Context(), TurnStart{SessionID: root.ID, ProjectID: root.ProjectID, Origin: TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.db, root.ID, string(TurnOriginUser))}})
 		testutil.FailErr(t, "begin direct turn", err)
 		assertSessionMode(t, st, root.ID, root.ID, mode, true)
 	})

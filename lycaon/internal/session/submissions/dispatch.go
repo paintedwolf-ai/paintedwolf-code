@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
@@ -21,15 +22,18 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// Prompt admits a person's message and runs its turn.
 func (m *Service) Prompt(ctx context.Context, id string, text string) (*promptresult.Result, error) {
+	in := promptinput.Input{TurnKind: turnkind.User, Text: text}
+	row, _, err := m.AdmitPrompt(ctx, id, uuid.NewString(), in, in)
+	if err != nil {
+		return nil, err
+	}
 	ctx, unlockDispatch := m.LockDispatch(ctx, id)
 	defer unlockDispatch()
-	runCtx := context.WithValue(ctx, userPromptReceiptContextKey{}, true)
-	resp, err := m.Input(runCtx, id, promptinput.Input{TurnKind: turnkind.User, Text: text})
-	if drainErr := m.DrainPromptSubmissions(context.WithoutCancel(ctx), id); drainErr != nil {
-		return nil, errors.Join(err, drainErr)
-	}
-	return resp, err
+	lock := m.promptLocks.Acquire(id)
+	lock.Lock()
+	return m.RunClaimedLocked(ctx, row.ID, lock)
 }
 
 // PromptWorker runs a worker job's turn. A non-empty assignment is written as

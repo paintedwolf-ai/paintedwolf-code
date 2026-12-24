@@ -380,6 +380,7 @@ func (h *watchPromptHarness) run(t *testing.T, history []api.Message) (*promptlo
 	ctx := t.Context()
 	exec, err := h.store.Turns.BeginTurn(ctx, store.TurnStart{
 		SessionID: h.session.ID, ProjectID: h.session.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+		SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, h.store.DB(), h.session.ID, string(store.TurnOriginUser))},
 	})
 	testutil.FailErr(t, "begin turn", err)
 	res, err := promptloop.NewPromptLoopForTest(h.deps).Run(ctx, promptloop.PromptRunInput{

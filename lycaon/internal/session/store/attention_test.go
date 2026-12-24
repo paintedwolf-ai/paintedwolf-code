@@ -22,7 +22,7 @@ func TestAttentionCompletedTurn(t *testing.T) {
 	testutil.FailErr(t, "create attention session", err)
 	finish := func(status TurnStatus) Turn {
 		t.Helper()
-		opened, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
+		opened, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sess.ID, string(TurnOriginUser))}})
 		testutil.FailErr(t, "begin attention turn", err)
 		turn, err := st.Turns.FinishTurn(ctx, opened.Turn.ID, opened.Attempt.ID, status, "", "{}", "")
 		testutil.FailErr(t, "finish attention turn", err)
@@ -107,7 +107,7 @@ func TestSQLSeenStampPublishesOnlyWhenItCrossesCompletedTurn(t *testing.T) {
 	st := NewSQL(database)
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create chat", err)
-	turn, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
+	turn, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sess.ID, string(TurnOriginUser))}})
 	testutil.FailErr(t, "start turn", err)
 	st.SetEventOutbox(eventoutbox.New(database, events.NewMemoryHub()), &events.Publisher{})
 
@@ -135,7 +135,7 @@ func TestSQLSeenStampPublishesOnlyWhenItCrossesCompletedTurn(t *testing.T) {
 	countUpdates(0)
 	testutil.FailErr(t, "stamp just before finish", st.Sessions.MarkSessionSeen(ctx, sess.ID, finished.CompletedAt.Add(-time.Nanosecond)))
 	countUpdates(0)
-	latestTurn, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
+	latestTurn, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sess.ID, string(TurnOriginUser))}})
 	testutil.FailErr(t, "start another turn", err)
 	latest, err := st.Turns.FinishTurn(ctx, latestTurn.Turn.ID, latestTurn.Attempt.ID, TurnStatusComplete, "", "{}", "")
 	testutil.FailErr(t, "finish another turn", err)

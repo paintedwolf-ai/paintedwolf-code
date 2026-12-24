@@ -212,7 +212,7 @@ func TestSavedNoRetryTurnFencesOnlyItsOwnWorkflowRetry(t *testing.T) {
 	const receipt = `{"outcome":"output_truncated","output_truncated":{"finish_reason":"length","max_tokens":16384,"no_automatic_retry":true,"tool_name":"update_progress"}}`
 	capTurn := func() store.Turn {
 		t.Helper()
-		start, err := repos.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+		start, err := repos.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, repos.DB(), sess.ID, string(store.TurnOriginUser))}})
 		testutil.FailErr(t, "begin saved last turn", err)
 		last, err := repos.Turns.FinishTurn(ctx, start.Turn.ID, start.Attempt.ID, store.TurnStatusComplete, "", receipt, "")
 		testutil.FailErr(t, "finish capped turn", err)
