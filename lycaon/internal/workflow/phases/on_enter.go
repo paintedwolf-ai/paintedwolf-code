@@ -58,11 +58,9 @@ func ApplyPhaseOnEnter(ctx context.Context, req PhaseEnterRequest) (map[string]a
 	}
 	if def.HumanApproval != nil {
 		vars = runstate.StampHumanApprovalPhase(vars, def.HumanApproval, req.BlueprintPath)
-		projectDir := ""
-		if req.Sessions != nil && strings.TrimSpace(req.SessionID) != "" {
-			if sess, err := req.Sessions.Get(ctx, req.SessionID); err == nil && sess != nil {
-				projectDir = strings.TrimSpace(sess.WorkspacePath)
-			}
+		projectDir, err := runstate.ChatWorkspace(ctx, req.Sessions, req.SessionID)
+		if err != nil {
+			return nil, err
 		}
 		vars = RefreshHumanApprovalReady(ctx, req.Registry, def, vars, req.BlueprintPath, projectDir)
 	}

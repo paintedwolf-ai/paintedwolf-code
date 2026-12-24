@@ -37,7 +37,8 @@ func TestAutoAdvanceMarkerLifecycle(t *testing.T) {
 		testutil.FailErr(t, "startRun failed", err)
 
 		vars := runstate.SetHostVar(nil, workflowphases.HostAutoAdvancedFromKey, "stub")
-		projectDir := mgr.Resolver.ProjectDirForRun(ctx, run)
+		projectDir, err := mgr.Resolver.ProjectDirForRun(ctx, run)
+		testutil.FailErr(t, "resolve project folder", err)
 		if err := mgr.Store.State.UpdateVars(ctx, run, projectDir, vars); err != nil {
 			testutil.FailErr(t, "UpdateVars", err)
 		}
@@ -104,7 +105,8 @@ func TestAutoAdvanceMarkerLifecycle(t *testing.T) {
 
 		vars := runstate.SetHostVar(nil, workflowphases.HostAutoAdvancedFromKey, "stub")
 		vars = withPendingFeedback(vars, run.CurrentPhase, "clarify scope")
-		projectDir := mgr.Resolver.ProjectDirForRun(ctx, run)
+		projectDir, err := mgr.Resolver.ProjectDirForRun(ctx, run)
+		testutil.FailErr(t, "resolve project folder", err)
 		if err := mgr.Store.State.UpdateVars(ctx, run, projectDir, vars); err != nil {
 			testutil.FailErr(t, "mgr.Store.State.UpdateVars failed", err)
 		}
@@ -137,7 +139,8 @@ func TestAutoAdvanceMarkerLifecycle(t *testing.T) {
 		vars, err := mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
 		testutil.FailErr(t, "GetScaffoldVars failed", err)
 		delete(vars, workflowphases.HostAutoAdvancedFromKey)
-		projectDir := mgr.Resolver.ProjectDirForRun(ctx, run)
+		projectDir, err := mgr.Resolver.ProjectDirForRun(ctx, run)
+		testutil.FailErr(t, "resolve project folder", err)
 		if err := mgr.Store.State.UpdateVars(ctx, run, projectDir, vars); err != nil {
 			testutil.FailErr(t, "UpdateVars", err)
 		}
@@ -204,7 +207,8 @@ func TestAdvanceMarkerConsumeReplaysThroughCommandJournal(t *testing.T) {
 	testutil.FailErr(t, "startRun failed", err)
 
 	vars := runstate.SetHostVar(nil, workflowphases.HostAutoAdvancedFromKey, "stub")
-	projectDir := mgr.Resolver.ProjectDirForRun(ctx, run)
+	projectDir, err := mgr.Resolver.ProjectDirForRun(ctx, run)
+	testutil.FailErr(t, "resolve project folder", err)
 	testutil.FailErr(t, "UpdateVars", mgr.Store.State.UpdateVars(ctx, run, projectDir, vars))
 
 	first := runAdvanceToolWithCallID(t, reg, projectDir, "advance-call-1")

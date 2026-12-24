@@ -291,11 +291,9 @@ func (m *Approvals) AutoApproveOnPhase(ctx context.Context, run *api.WorkflowRun
 	if def.HumanApproval == nil || !runstate.ParameterIsTrue(vars, "auto_approve") {
 		return vars, nil
 	}
-	projectDir := ""
-	if m != nil && m.Sessions != nil && run != nil {
-		if sess, err := m.Sessions.Get(ctx, run.SessionID); err == nil && sess != nil {
-			projectDir = sess.WorkspacePath
-		}
+	projectDir, err := runstate.ChatWorkspace(ctx, m.Sessions, run.SessionID)
+	if err != nil {
+		return nil, err
 	}
 	content, err := workflowblueprintfiles.ResolveContent(ctx, run, projectDir, def.HumanApproval.Blueprint)
 	if err != nil {

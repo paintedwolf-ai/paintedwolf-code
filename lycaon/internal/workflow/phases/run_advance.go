@@ -98,7 +98,10 @@ func (m *Service) advanceToNextPhase(ctx context.Context, run *api.WorkflowRun, 
 		Auto  bool   `json:"auto"`
 	}{Phase: prevPhase, Auto: auto})
 	vars = runstate.RecordGateFailure(vars, nil)
-	projectDir := m.Resolver.ProjectDirForRun(ctx, run)
+	projectDir, err := m.Resolver.ProjectDirForRun(ctx, run)
+	if err != nil {
+		return nil, err
+	}
 	previousDef, hasPreviousDef := manifest.PhaseForRun(run, prevPhase)
 	if hasPreviousDef {
 		// Persist gate satisfaction before leaving the phase.

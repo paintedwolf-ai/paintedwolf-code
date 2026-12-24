@@ -47,9 +47,9 @@ func (r Resolver) ForSession(ctx context.Context, projectDir, sessionID, workflo
 	return registry.Get(workflowID, version)
 }
 
-func (r Resolver) SessionScoped(ctx context.Context, projectDir, sessionID, workflowID, version string) bool {
+func (r Resolver) SessionScoped(ctx context.Context, projectDir, sessionID, workflowID, version string) (bool, error) {
 	_, scopes, err := r.Resolve(ctx, projectDir, sessionID)
-	return err == nil && scopes[workflowdef.ManifestKey(workflowID, version)] == string(api.WorkflowScopeSession)
+	return scopes[workflowdef.ManifestKey(workflowID, version)] == string(api.WorkflowScopeSession), err
 }
 
 func (r Resolver) ForRun(ctx context.Context, run *api.WorkflowRun) (workflowdef.Manifest, error) {
@@ -72,34 +72,37 @@ func (r Resolver) ForRun(ctx context.Context, run *api.WorkflowRun) (workflowdef
 			return m, nil
 		}
 	}
-	manifest, err := r.ForSession(ctx, r.ProjectDirForRun(ctx, run), run.SessionID, run.WorkflowID, run.WorkflowVersion)
+	projectDir, err := r.ProjectDirForRun(ctx, run)
+	if err != nil {
+		return workflowdef.Manifest{}, err
+	}
+	manifest, err := r.ForSession(ctx, projectDir, run.SessionID, run.WorkflowID, run.WorkflowVersion)
 	if errors.Is(err, workflowdef.ErrUnknownWorkflow) {
 		return workflowdef.Manifest{}, &runstate.WorkflowVersionUnavailableError{WorkflowID: run.WorkflowID, Version: run.WorkflowVersion}
 	}
 	return manifest, err
 }
 
-func (r Resolver) ProjectDirForRun(ctx context.Context, run *api.WorkflowRun) string {
+func (r Resolver) ProjectDirForRun(ctx context.Context, run *api.WorkflowRun) (string, error) {
 	if run == nil {
-		return ""
+		return "", nil
 	}
 	return r.ProjectDir(ctx, run.SessionID)
 }
 
-func (r Resolver) ProjectDir(ctx context.Context, sessionID string) string {
+// ProjectDir returns the folder a chat works in, empty when it has none.
+func (r Resolver) ProjectDir(ctx context.Context, sessionID string) (string, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return ""
+		return "", nil
 	}
-	if r.Sessions != nil {
-		if session, err := r.Sessions.Get(ctx, sessionID); err == nil && session != nil && strings.TrimSpace(session.WorkspacePath) != "" {
-			return strings.TrimSpace(session.WorkspacePath)
-		}
+	dir, err := runstate.ChatWorkspace(ctx, r.Sessions, sessionID)
+	if err != nil || dir != "" || r.ProjectDirFallback == nil {
+		return dir, err
 	}
-	if r.ProjectDirFallback != nil {
-		if dir, err := r.ProjectDirFallback(ctx, sessionID); err == nil {
-			return strings.TrimSpace(dir)
-		}
+	dir, err = r.ProjectDirFallback(ctx, sessionID)
+	if err != nil {
+		return "", fmt.Errorf("resolve the project folder of chat %s: %w", sessionID, err)
 	}
-	return ""
+	return strings.TrimSpace(dir), nil
 }
