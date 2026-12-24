@@ -28,9 +28,7 @@ import (
 // header. The guest asserts opacity while the receiver checks exact bytes.
 func TestPythonManagedRequestPlacements(t *testing.T) {
 	run, sess := newSecretSinkRun(t)
-	if run.h.Commands.PortablePython() == nil {
-		t.Fatal("staged portable Python runtime is required for managed request qualification")
-	}
+	requirePythonHTTPRuntime(t, run)
 	value := "p@ss:" + "w\"or\\d&é"
 	svc := run.h.Server.Admin.Capabilities.CheckpointActions.ManagedSecrets
 	put, err := svc.Put(t.Context(), secretcap.PutRequest{ProjectID: sess.ProjectID, ChatSessionID: run.session, SessionID: run.session, OperationID: "placements", Name: "Request password", Purpose: "exercise encoding", Scope: secretcap.ScopeChat, Origin: secretcap.OriginGenerated, Value: value, Format: secretcap.FormatBase64URL, EntropyBits: 128})

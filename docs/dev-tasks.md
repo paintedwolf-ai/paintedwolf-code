@@ -210,7 +210,7 @@ sessions before you open the large provider log.
 - **Captures are redacted, not to zero.** Bodies are bounded, and one name list
   redacts bearer tokens, PEM blocks, secret-named fields and credential
   assignments in every capture. A bare opaque value in prose survives, so read a
-  capture before sharing it ([outbound secret guardrails](security.md#outbound-secret-guardrails)).
+  capture before sharing it ([outbound screening](secrets.md#outbound-screening-and-approval)).
 - **One layout source.** Every file name, switch and redirect is declared in
   [`lycaon/internal/debugpaths`](../lycaon/internal/debugpaths/debugpaths.go);
   the writer, the viewer and the shell helpers resolve through it, so adding a

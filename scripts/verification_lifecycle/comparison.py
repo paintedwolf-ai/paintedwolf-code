@@ -414,10 +414,9 @@ def compare_receipt(root, cli_args, environment=None, binary=None):
 def run_status(queue, root, cli_args, *, binary=None):
     if not cli_args:
         from verification_batch import status_details
-        from verification_cache import SCAN_INTERVAL
-        from verification_lifecycle.cache_lock import cache_advisories
+        from verification_lifecycle.cache_use import cache_advisories
         status = status_details(queue)
-        status["advisories"].extend(cache_advisories(os.environ, SCAN_INTERVAL))
+        status["advisories"].extend(cache_advisories(os.environ))
         print(json.dumps(status, indent=2))
         return 0
     try:

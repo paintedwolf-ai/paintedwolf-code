@@ -549,9 +549,10 @@ tasks:
     desc: 'Apply the Go cache size budget, trim compiled and diagnostic caches unused for more than a week, and remove abandoned Go temp'
     summary: |
       Verification already applies the Go cache budget (GOCACHE_MAX_GIB and
-      GOCACHE_TARGET_GIB) and the temp-directory sweep automatically; eviction waits
-      until no other operation holds a worker. This target does it now, also clears
-      week-old lint diagnostics, and takes GOCACHE_TRIM_UNUSED_HOURS.
+      GOCACHE_TARGET_GIB) and the temp-directory sweep automatically, beside other
+      work. Entries a running operation can hold are kept, even over the budget. This
+      target does it now, also clears week-old lint diagnostics, and takes
+      GOCACHE_TRIM_UNUSED_HOURS.
     cmds:
       - bash {{.SCRIPTS_DIR}}/gocache-trim.sh
 

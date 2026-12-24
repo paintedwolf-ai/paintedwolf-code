@@ -27,7 +27,6 @@ from verification_lifecycle.terminal import TerminalSettlement
 from verification_lifecycle.completion import Publisher
 from verification_lifecycle.provenance import build_receipt, completion_notice
 from verification_cache import Maintenance
-from verification_lifecycle.cache_lock import stage_cache
 from verification_results import GO_TERMINAL_ACTIONS
 from verification_state import read_json, read_state, write_json
 
@@ -215,18 +214,17 @@ def direct_packages(stage):
 def direct(names, cli, custody):
     """Execute the catalog for nested or exclusive invocations, honouring the same selection."""
     for stage in expand(names, cli):
-        with stage_cache(os.environ, stage["name"]) as readers:
-            if stage["kind"] == "task":
-                command = task_command(stage)
-            else:
-                packages = direct_packages(stage)
-                if not packages:
-                    continue
-                command = digest_command(stage, packages)
-                if stage["exclude"]:
-                    index = command.index("--name")
-                    command[index:index] = ["--exclude-pkg", stage["exclude"]]
-            code = run_direct(command, (*custody, *readers))
+        if stage["kind"] == "task":
+            command = task_command(stage)
+        else:
+            packages = direct_packages(stage)
+            if not packages:
+                continue
+            command = digest_command(stage, packages)
+            if stage["exclude"]:
+                index = command.index("--name")
+                command[index:index] = ["--exclude-pkg", stage["exclude"]]
+        code = run_direct(command, custody)
         if code:
             return code
     return 0
@@ -373,8 +371,7 @@ class Executor:
             if "floor" in reservation.entry:
                 env = limited_git(env)
             env["PW_TEST_RESOURCE_FD"] = str(reservation.file.fileno())
-            readers = files.enter_context(stage_cache(env, reservation.entry["name"], reservation.entry))
-            descriptors = (*self.custody, reservation.file.fileno(), *readers)
+            descriptors = (*self.custody, reservation.file.fileno())
             if os.name != "nt":
                 temp, temp_lease = files.enter_context(operation_temp("stage"))
                 env = temp_environment(env, temp)
@@ -705,8 +702,6 @@ class Executor:
         if "started_at" in job["reservation"].entry:
             result["started_at"] = job["reservation"].entry["started_at"]
             result["workers"] = job["reservation"].entry["admitted_workers"]
-            if "cache_lock_wait" in job["reservation"].entry:
-                result["cache_lock_wait"] = job["reservation"].entry["cache_lock_wait"]
         for request, index, _, _ in job["needs"]:
             self.running[request["ticket"]].discard(index)
         print(log.read_text(errors="replace"), end="", flush=True)
@@ -873,7 +868,7 @@ class Executor:
         trimming = []
         def maintain():
             if not trimming or trimming[0].done():
-                trimming[:] = [trimmer.submit(self.cache_maintenance.scheduled, self.plan["batch"]["ticket"])]
+                trimming[:] = [trimmer.submit(self.cache_maintenance.run)]
         try:
             maintain()
             # Early package discovery keeps asynchronous stage dispatch from blocking.
