@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
-	"github.com/lycaon/lycaon/test/promotefix"
 )
 
 // Invalid resolutions leave clean paths untouched.
@@ -34,7 +33,7 @@ func TestPromoteAtomicResolutionContractP4(t *testing.T) {
 	contractcheck.FailErr(t, "MkdirAll", os.MkdirAll(branch, 0o755))
 	contractcheck.FailErr(t, "WriteFile safe.go", os.WriteFile(filepath.Join(branch, "safe.go"), []byte("safe\n"), 0o644))
 
-	base, primary, branchBody := promotefix.ConflictingBodies()
+	base, primary, branchBody := "base\n", "project\n", "worker\n"
 	contractcheck.FailErr(t, "WriteFile shifted.py branch", os.WriteFile(filepath.Join(branch, "shifted.py"), []byte(branchBody), 0o644))
 	contractcheck.FailErr(t, "WriteFile shifted.py primary", os.WriteFile(filepath.Join(dir, "shifted.py"), []byte(primary), 0o644))
 
