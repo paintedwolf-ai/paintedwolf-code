@@ -167,11 +167,14 @@ func (w *projectWatch) observe(ctx context.Context, event repochange.Event) {
 		w.changes.queueResync(ctx)
 		return
 	}
-	if event.Kind != repochange.WorktreeChanged || event.Source != repochange.SourceWatcher {
+	if event.Kind != repochange.WorktreeChanged {
 		return
 	}
-	for _, rel := range event.Paths {
-		rel = filepath.ToSlash(filepath.Clean(strings.TrimSpace(rel)))
+	for _, change := range event.Changes {
+		if change.Source != repochange.SourceWatcher {
+			continue
+		}
+		rel := filepath.ToSlash(filepath.Clean(strings.TrimSpace(change.Path)))
 		if rel == "." {
 			w.changes.queueResync(ctx)
 			continue
