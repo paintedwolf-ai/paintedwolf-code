@@ -389,12 +389,12 @@ func TestSaveThatEndedOnAStoreFailureCanBeRetriedOrCanceled(t *testing.T) {
 				}
 				renamed, err := reg.Patch(t.Context(), p.ID, project.PatchParams{Name: new("Renamed")})
 				testutil.FailErr(t, "rename the project", err)
-				if renamed.Promotion.RecoveryCode != "store_failed" {
-					t.Fatalf("an unrelated change reports %q", renamed.Promotion.RecoveryCode)
+				if code := project.ToAPI(renamed).Promotion.RecoveryCode; code != "store_failed" {
+					t.Fatalf("an unrelated change reports %q", code)
 				}
 				listed, err := reg.List(t.Context())
 				testutil.FailErr(t, "list projects", err)
-				if len(listed) != 1 || listed[0].Promotion.RecoveryCode != "store_failed" {
+				if len(listed) != 1 || project.ToAPI(&listed[0]).Promotion.RecoveryCode != "store_failed" {
 					t.Fatalf("listed projects = %#v", listed)
 				}
 				fail = false

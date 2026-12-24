@@ -25,7 +25,7 @@ func ToAPI(p *Project) api.Project {
 			DestinationPath: p.Promotion.DestinationPath,
 			InitGit:         p.Promotion.InitGit,
 			Phase:           string(p.Promotion.Phase),
-			RecoveryCode:    string(p.Promotion.RecoveryCode),
+			RecoveryCode:    reportedRecoveryCode(p.Promotion),
 			UpdatedAt:       p.Promotion.UpdatedAt,
 		}
 	}
@@ -84,4 +84,12 @@ func ToFolderDetectProject(p *Project, resolved string) api.FolderDetectProject 
 		IsSingleRoot: IsSingleRootForPath(p, resolved),
 		LastOpenedAt: p.LastOpenedAt,
 	}
+}
+
+// reportedRecoveryCode adds the one stop that has no stored code.
+func reportedRecoveryCode(promotion *Promotion) string {
+	if promotion.RecoveryCode == PromotionRecoveryNone && promotion.Interrupted {
+		return "store_failed"
+	}
+	return string(promotion.RecoveryCode)
 }

@@ -82,8 +82,6 @@ const (
 	PromotionRecoveryCleanupFailed       PromotionRecoveryCode = "cleanup_failed"
 	PromotionRecoveryRemovalConflict     PromotionRecoveryCode = "removal_conflict"
 	PromotionRecoveryStepFailed          PromotionRecoveryCode = "step_failed"
-	// PromotionRecoveryStoreFailed is reported while this engine runs and never stored.
-	PromotionRecoveryStoreFailed PromotionRecoveryCode = "store_failed"
 )
 
 // Promotion is a restart-safe draft-to-folder transition intent.
@@ -101,8 +99,11 @@ type Promotion struct {
 	DraftIdentity   string
 	DraftMoved      bool
 	RecoveryCode    PromotionRecoveryCode
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	// Interrupted says that the last run in this engine ended on a store failure.
+	// It is not stored: the store is what failed.
+	Interrupted bool
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 // Project is a materialized chat workspace.

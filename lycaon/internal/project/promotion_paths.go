@@ -62,7 +62,7 @@ func dirIsEmpty(dir string) (bool, error) {
 // The folder itself is the record. Until cleanup ends or stops, the draft there
 // is only waiting to be removed.
 func leftoverDraft(p *Project) (string, error) {
-	if p.IsDraft || (p.Promotion != nil && p.Promotion.RecoveryCode == PromotionRecoveryNone) {
+	if p.IsDraft || (p.Promotion != nil && p.Promotion.RecoveryCode == PromotionRecoveryNone && !p.Promotion.Interrupted) {
 		return "", nil
 	}
 	base, err := configdir.UserConfigDir()
