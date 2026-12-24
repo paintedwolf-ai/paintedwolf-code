@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,7 +18,7 @@ type seriesPlanner struct {
 }
 
 // syncLocked matches the root's series to the selected scanners. While the
-// selection can't be read, the stored scanners stay as they are.
+// selection can't be read, none is retired.
 func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scanbase.SeriesRow, error) {
 	if p.c.roots.isRetired(canonical) {
 		return nil, nil
@@ -27,19 +28,20 @@ func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scan
 		return nil, nil
 	}
 	selected, unread := scanbase.ListSelectedScanners(ctx, p.c.Registry, canonical)
-	if unread != nil {
-		rows, err := p.c.series.ListSeriesForPath(ctx, canonical)
-		if err == nil && len(rows) == 0 {
-			err = unread
-		}
-		return rows, err
-	}
-	selectedIDs := make(map[string]struct{}, len(selected))
-	for _, scanner := range selected {
-		selectedIDs[scanner.ID] = struct{}{}
-	}
-	if err := p.retireUnselectedLocked(ctx, canonical, selectedIDs); err != nil {
+	stored, err := p.c.series.ListSeriesForPath(ctx, canonical)
+	if err != nil {
 		return nil, err
+	}
+	var out []scanbase.SeriesRow
+	for i := range stored {
+		if slices.ContainsFunc(selected, func(scanner scanbase.ScannerMeta) bool { return scanner.ID == stored[i].ScannerID }) {
+			continue
+		}
+		if unread != nil {
+			out = append(out, stored[i])
+		} else if err := p.retireLocked(ctx, &stored[i]); err != nil {
+			return nil, err
+		}
 	}
 	now := nowUTC(p.c)
 	categories := make(map[string][]api.ScanCategory, len(selected))
@@ -73,9 +75,11 @@ func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scan
 	}, changed...); err != nil {
 		return nil, err
 	}
-	out := make([]scanbase.SeriesRow, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, *row)
+	}
+	if len(out) == 0 {
+		return nil, unread
 	}
 	return out, nil
 }
@@ -141,22 +145,6 @@ func (p seriesPlanner) resume(ctx context.Context) error {
 		return err
 	}
 	p.c.resumed = true
-	return nil
-}
-
-func (p seriesPlanner) retireUnselectedLocked(ctx context.Context, canonical string, selected map[string]struct{}) error {
-	rows, err := p.c.series.ListSeriesForPath(ctx, canonical)
-	if err != nil {
-		return err
-	}
-	for i := range rows {
-		if _, ok := selected[rows[i].ScannerID]; ok {
-			continue
-		}
-		if err := p.retireLocked(ctx, &rows[i]); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 

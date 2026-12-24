@@ -56,7 +56,7 @@ func buildSecurityOverview(ctx context.Context, c *Service, projectDir string, l
 		out.LastFull = &wire
 	}
 	selected, err := scanbase.ListSelectedScanners(ctx, c.Registry, canonical)
-	if err != nil {
+	if err != nil && len(selected) == 0 {
 		return out, err
 	}
 	executions := make(map[string]string)

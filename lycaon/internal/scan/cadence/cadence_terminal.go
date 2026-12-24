@@ -28,10 +28,7 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 	if err != nil || row == nil {
 		return err
 	}
-	if selected, err := scanbase.ListSelectedScanners(ctx, p.c.Registry, row.CanonicalPath); err != nil {
-		slog.WarnContext(ctx, "scanner selection unreadable; keeping cadence series rather than deleting it",
-			"component", "scan_cadence", "path", row.CanonicalPath, "scanner_id", row.ScannerID, "error", err)
-	} else if !slices.ContainsFunc(selected, func(meta scanbase.ScannerMeta) bool { return meta.ID == row.ScannerID }) {
+	if selected, err := scanbase.ListSelectedScanners(ctx, p.c.Registry, row.CanonicalPath); err == nil && !slices.ContainsFunc(selected, func(meta scanbase.ScannerMeta) bool { return meta.ID == row.ScannerID }) {
 		return p.c.series.DeleteSeries(ctx, row.CanonicalPath, row.ScannerID)
 	}
 	completedAt := nowUTC(p.c)

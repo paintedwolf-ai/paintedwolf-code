@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -72,7 +73,8 @@ func stampFile(path string) fileStamp {
 }
 
 // mergedConfig returns the merged catalog for overlayDir, re-reading it only
-// when the user or project scanner file changed.
+// when the user or project scanner file changed. When the project's file can't
+// be read, it returns the catalog without it and the error.
 func (r *Impl) mergedConfig(overlayDir string) (*scancatalog.ScannerConfig, error) {
 	stamps := [2]fileStamp{stampFile(scancatalog.UserScannersPath(r.home))}
 	if overlayDir != "" {
@@ -83,9 +85,14 @@ func (r *Impl) mergedConfig(overlayDir string) (*scancatalog.ScannerConfig, erro
 	if cached, ok := r.merged[overlayDir]; ok && cached.stamps == stamps {
 		return cached.cfg, nil
 	}
-	cfg, err := scancatalog.LoadMergedScannerConfig(r.opts.ModuleRoot, overlayDir, r.home)
+	cfg, rejected, err := scancatalog.LoadMergedScannerCatalog(r.opts.ModuleRoot, overlayDir, r.home)
 	if err != nil {
 		return nil, err
+	}
+	for _, row := range rejected {
+		if row.Code == scancatalog.RejectProjectUnreadable {
+			return cfg, errors.New(row.Detail)
+		}
 	}
 	if r.merged == nil {
 		r.merged = make(map[string]mergedCatalog)
@@ -267,9 +274,12 @@ func (r *Impl) ListForProject(ctx context.Context, projectDir string, categories
 	if strings.TrimSpace(projectDir) != "" && r.opts.ProjectTierApplies != nil && r.opts.ProjectTierApplies(ctx, projectDir) {
 		overlayDir = projectDir
 	}
-	cfg, err := r.mergedConfig(overlayDir)
-	if err != nil {
-		return nil, fmt.Errorf("read scanner settings: %w", err)
+	cfg, unread := r.mergedConfig(overlayDir)
+	if unread != nil {
+		unread = fmt.Errorf("read scanner settings: %w", unread)
+	}
+	if cfg == nil {
+		return nil, unread
 	}
 	var out []scan.ScannerMeta
 	for _, entry := range cfg.Scanners {
@@ -290,7 +300,7 @@ func (r *Impl) ListForProject(ctx context.Context, projectDir string, categories
 			Contract:   entry.Contract(),
 		})
 	}
-	return out, nil
+	return out, unread
 }
 
 // RunBest selects the best enabled scanner for requested categories and runs it.
@@ -307,12 +317,9 @@ func (r *Impl) RunBest(ctx context.Context, categories []api.ScanCategory, req s
 		return nil, fmt.Errorf("project dir required")
 	}
 
-	candidates, err := r.ListForProject(ctx, req.ProjectDir, categories...)
+	candidates, err := scan.RequireSelectedScanners(ctx, r, req.ProjectDir, categories...)
 	if err != nil {
 		return nil, err
-	}
-	if len(candidates) == 0 {
-		return nil, fmt.Errorf("%w %v", scancatalog.ErrNoScannerForCategories, categories)
 	}
 	best := pickBestScanner(candidates, categories)
 	sc, err := r.Get(best.ID)
