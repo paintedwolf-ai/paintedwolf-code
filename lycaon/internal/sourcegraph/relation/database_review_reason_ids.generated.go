@@ -25,6 +25,9 @@ const (
 	ReasonIncompleteRecheck ReviewReason = "incomplete_recheck"
 	// ReasonPreviewTooLarge is a proposal with more places than a review can show.
 	ReasonPreviewTooLarge ReviewReason = "preview_too_large"
+	// ReasonReviewsFull is a proposal without room beside the ones a person has
+	// yet to decide.
+	ReasonReviewsFull ReviewReason = "reviews_full"
 	// ReasonCannotValidateSource is a source that changed or stopped answering
 	// while the proposal was made.
 	ReasonCannotValidateSource ReviewReason = "cannot_validate_source"
@@ -55,6 +58,7 @@ var allReviewReasonValues = []ReviewReason{
 	ReasonBindingChanged,
 	ReasonIncompleteRecheck,
 	ReasonPreviewTooLarge,
+	ReasonReviewsFull,
 	ReasonCannotValidateSource,
 	ReasonDestinationScope,
 	ReasonDestinationReadOnly,
