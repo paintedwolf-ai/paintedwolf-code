@@ -612,7 +612,7 @@ CREATE TABLE secrets(reference TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, va
 ## records.tasks
 
 ```sql
-CREATE TABLE tasks(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, parent_id TEXT, state TEXT NOT NULL, sub_state TEXT, outcome TEXT, result_ref TEXT, accounted INTEGER, started_seq INTEGER, settled_seq INTEGER, current_attempt INTEGER, running_ms INTEGER);
+CREATE TABLE tasks(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, parent_id TEXT, state TEXT NOT NULL, sub_state TEXT, outcome TEXT, result_ref TEXT, accounted INTEGER, carries_on INTEGER, started_seq INTEGER, settled_seq INTEGER, current_attempt INTEGER, running_ms INTEGER);
 ```
 
 ## records.events
