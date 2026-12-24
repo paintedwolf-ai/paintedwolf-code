@@ -59,12 +59,12 @@ func selectNodes(a *analysis) *selection {
 		}
 	}
 	for _, r := range a.rows["calls"] {
-		q.calls[r[5].(string)] = q.defs[r[7].(string)]
-		q.refs[r[5].(string)] = q.nodes[r[7].(string)]
+		q.calls[r[callSite].(string)] = q.defs[r[callCalleeID].(string)]
+		q.refs[r[callSite].(string)] = q.nodes[r[callCalleeID].(string)]
 	}
 	for _, r := range a.rows["refs"] {
-		if target, ok := r[2].(string); ok {
-			q.refs[r[0].(string)] = q.nodes[target]
+		if target, ok := r[refTarget].(string); ok {
+			q.refs[r[refID].(string)] = q.nodes[target]
 		}
 	}
 	return q
@@ -124,6 +124,9 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 		}
 		scoped = target.location()
 	}
+	if !q.holds(in) {
+		return refusal(relation.ReasonStaleSnapshot)
+	}
 	if in.Rename != nil {
 		if !q.rename(before.live, *in.Rename) {
 			return refusal(relation.ReasonUnsafeRename)
@@ -151,6 +154,11 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 	}
 	if err := after.charge(ctx, after.live.editBytes()); err != nil {
 		return relation.Preview{}, err
+	}
+	for _, gap := range after.live.omissions {
+		if gap.reason == "resource_limit" {
+			return refusal(relation.ReasonResultTooLarge)
+		}
 	}
 	if len(after.live.omissions) > 0 {
 		return refusal(relation.ReasonIncompleteRecheck)
@@ -181,12 +189,28 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 	return relation.Preview{Digest: hex.EncodeToString(digest.Sum(nil)), Hunks: q.hunks}, nil
 }
 
+// holds reports whether everything the request names is in this reading.
+func (q *selection) holds(in relation.Intent) bool {
+	if in.Rename != nil {
+		_, ok := q.defs[in.Rename.DefinitionID]
+		return ok
+	}
+	for _, request := range in.Retarget {
+		_, site := q.nodes[request.SiteID]
+		_, next := q.defs[request.ReplacementID]
+		if !site || !next {
+			return false
+		}
+	}
+	return true
+}
+
 func (a *analysis) editable() bool {
 	if len(a.omissions) > 0 || len(a.rows["unresolved_calls"]) > 0 {
 		return false
 	}
-	for _, r := range a.rows["coverage"] {
-		if r[2] != int64(1) {
+	for _, c := range a.counts {
+		if c.partial {
 			return false
 		}
 	}

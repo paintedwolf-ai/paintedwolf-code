@@ -4,14 +4,16 @@ package graph
 import (
 	"context"
 	"errors"
+
+	"github.com/lycaon/lycaon/internal/tsparse"
 )
 
 const (
 	MaxFiles      = 50000
-	MaxFileBytes  = 4 << 20
+	MaxFileBytes  = tsparse.MaxAnalysisBytes
 	MaxNodes      = 200000
 	MaxCandidates = 64
-	MaxWorkers    = 4
+	MaxWorkers    = tsparse.MaxAnalysisFiles
 )
 
 var (

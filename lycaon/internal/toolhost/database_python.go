@@ -42,7 +42,7 @@ func hasMatchedDatabaseRoot(f *workspace.Frame, roots []pythondocuments.HostRoot
 func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext, roots []pythondocuments.HostRootConfig, initiatingTool string) func(context.Context, string) (portablepython.Databases, error) {
 	f, fault := tc.Host.Databases, tc.Host.DatabaseFault
 	reach := toolreach.FromContext(ctx)
-	if f == nil && fault == nil || !reach.ProgramMode("sqlite3", "query") || reach.Status("command") != toolreach.Callable {
+	if f == nil && fault == nil || !reach.ProgramMode(toolcontract.SessionDatabaseCommand(), "query") || reach.Status("command") != toolreach.Callable {
 		return nil
 	}
 	if initiatingTool != "python" || reach.Status("python") != toolreach.Callable || !projectpaths.WorkspaceImportAvailable(ctx, tc, b) {
@@ -128,7 +128,7 @@ func guestNamespace(tc tools.ToolContext) string {
 	}
 	var folders workspace.Inventory
 	for _, root := range tc.Source.Roots {
-		folders.Roots = append(folders.Roots, workspace.Root{Label: root.Label, Variable: root.Variable})
+		folders.Roots = append(folders.Roots, workspace.Root{ID: root.ID, Label: root.Label, Variable: root.Variable})
 	}
 	return folders.AvailableNamespace()
 }

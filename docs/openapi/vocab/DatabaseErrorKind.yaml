@@ -45,6 +45,9 @@ values:
     groups: [stopped, request]
   - id: admission
     groups: [stopped, request]
+  - id: incomplete_selection
+    comment: is an edit request that does not select one change from one complete reading of one database's source.
+    groups: [stopped, request]
   - id: execution
     groups: [stopped]
   - id: uncertain

@@ -155,7 +155,7 @@ func indexedSymbolLeg(t *testing.T, content, query string, caseSensitive bool) (
 
 	root := fspath.CanonicalPath(t.TempDir())
 	testutil.FailErr(t, "write config.go", os.WriteFile(filepath.Join(root, "config.go"), []byte(content), 0o600))
-	repochangetest.ControlStream(t, root)
+	repochangetest.ControlStream(t, root, repochange.SettleQuiet)
 	repochangetest.Watch(t, root)
 	testutil.WaitFor(t, "watcher coverage complete", func() bool {
 		cov := repochange.Coverage(root)

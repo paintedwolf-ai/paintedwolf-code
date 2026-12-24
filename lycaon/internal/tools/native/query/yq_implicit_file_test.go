@@ -27,7 +27,7 @@ func TestYqImplicitFileDecisionStaysInsideAuthority(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: bind: %v", words, err)
 		}
-		got := queryPathTargets(bound, h.program.Paths)
+		got := queryPathTargets(bound, readOperands(t.Context(), bound, h.program.Paths))
 		if len(got) == 0 {
 			got = nil
 		}

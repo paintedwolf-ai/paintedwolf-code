@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -258,7 +259,7 @@ func runCoverageDelayedSingleStreamControl(t *testing.T) {
 
 	var worktreeObserved atomic.Int64
 	unregWT := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
-		if gitrepo.CanonicalDir(ev.ProjectDir) != root || ev.Source != repochange.SourceMutation {
+		if gitrepo.CanonicalDir(ev.ProjectDir) != root || !slices.Contains(ev.Sources(), repochange.SourceMutation) {
 			return
 		}
 		for _, ch := range ev.Changes {

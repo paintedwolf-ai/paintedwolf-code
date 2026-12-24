@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/symbolsearch"
 )
 
@@ -392,7 +393,7 @@ func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileSco
 			}
 			if res.Incomplete {
 				// Scanning again helps neither a running scan nor an unproven folder.
-				if onColdRoot != nil && !slices.Contains(res.IncompleteReasons, "warm_only_warming") && !slices.Contains(res.IncompleteReasons, "warm_only_unproven") {
+				if onColdRoot != nil && !slices.Contains(res.IncompleteReasons, declindex.ReasonWarming) && !slices.Contains(res.IncompleteReasons, declindex.ReasonUnproven) {
 					onColdRoot(catRoot)
 				}
 				return nil, false, nil

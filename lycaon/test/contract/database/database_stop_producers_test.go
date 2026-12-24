@@ -3,6 +3,7 @@
 package database
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -26,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -133,6 +135,7 @@ func TestDatabaseStopsFromRealProducers(t *testing.T) {
 
 // databaseWorld is what the host sees between two commands.
 type databaseWorld struct {
+	f   *databaseFixture
 	dir string
 	reg *databaseRegistry
 }
@@ -162,12 +165,23 @@ var databaseStopProducers = map[shell.ErrorKind]struct {
 	shell.AttachRefused:  {script: `sqlite3 "$db/root.db" "ATTACH './other.db' AS other"`},
 	shell.ReviewRequired: {script: `sqlite3 "$db/root.db" 'DELETE FROM kept'`},
 	// A review shows at most 8 KiB of names.
-	shell.ReviewDenied:   {script: strings.ReplaceAll(`sqlite3 "$db/root.db" 'CREATE TABLE NAME(i); INSERT INTO NAME VALUES(1); DROP TABLE NAME'`, "NAME", `"`+strings.Repeat("n", 9000)+`"`)},
-	shell.Admission:      {script: `sqlite3 "$db/root.db" 'DELETE FROM calls'`},
-	shell.Execution:      {script: `sqlite3 "$db/root.db" 'INSERT INTO kept VALUES(1)'`},
-	shell.BudgetExceeded: {script: `sqlite3 "$db/root.db" 'SELECT length(zeroblob(2000000000))'`},
+	shell.ReviewDenied: {script: strings.ReplaceAll(`sqlite3 "$db/root.db" 'CREATE TABLE NAME(i); INSERT INTO NAME VALUES(1); DROP TABLE NAME'`, "NAME", `"`+strings.Repeat("n", 9000)+`"`)},
+	shell.Admission:    {script: `sqlite3 "$db/root.db" 'DELETE FROM calls'`},
+	// The source has a call that resolves to no definition.
+	shell.IncompleteSelection: {script: `sqlite3 "$db/root.db" "INSERT INTO retarget_requests(snapshot_id,site_id,expected_callee_id,replacement_id) SELECT s.snapshot_id,u.site_id,d.id,d.id FROM unresolved_calls u CROSS JOIN snapshot s CROSS JOIN definitions d"`},
+	shell.Execution:           {script: `sqlite3 "$db/root.db" 'INSERT INTO kept VALUES(1)'`},
+	shell.BudgetExceeded:      {script: `sqlite3 "$db/root.db" 'SELECT length(zeroblob(2000000000))'`},
 	// The first statement's evidence is incomplete, so output that nothing
 	// reads any more is not a clean end.
+	// The first statement reads one file. The files change before the second
+	// reads the rest.
+	shell.SourceChanged: {script: `sqlite3 "$db/root.db" "SELECT count(*) FROM definitions WHERE path='source.go'; SELECT count(*) FROM definitions"`, before: func(_ *testing.T, w databaseWorld) {
+		profile := w.f.defaultProfile
+		w.f.Boundary.SetProfileSource(func(ctx context.Context, _ string) []sandbox.ToolProfile {
+			repochange.Notify(ctx, repochange.Event{ProjectDir: w.f.Dir, Kind: repochange.WorktreeChanged})
+			return []sandbox.ToolProfile{profile}
+		})
+	}},
 	shell.Interrupted: {script: `sqlite3 "$db/root.db" 'SELECT count(*) FROM calls; WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<100000) SELECT i FROM n' | head -n 1`},
 	shell.Busy: {script: `sqlite3 "$db/root.db" 'INSERT INTO kept VALUES(2)'`, before: func(t *testing.T, w databaseWorld) {
 		other, err := sql.Open("sqlite", "file:"+w.saved(t)+"?_txlock=immediate")
@@ -208,6 +222,7 @@ func TestEveryDatabaseStopReasonHasARealProducer(t *testing.T) {
 			f := newComposedProgramFixture(t)
 			testutil.FailErr(t, "source with an unresolved call", os.WriteFile(filepath.Join(f.Dir, "source.go"), []byte("package src\nfunc Caller(){ elsewhere.Callee() }\n"), 0600))
 			w := databaseWorld{
+				f:   f,
 				dir: filepath.Join(t.TempDir(), "private", "session"),
 				reg: &databaseRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: f.Session, Actor: "agent"}, Roots: []workspace.Root{{ID: "r1", Label: "root", Variable: "root", Authority: "one", Visible: true}}}},
 			}

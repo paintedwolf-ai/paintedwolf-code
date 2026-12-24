@@ -241,7 +241,13 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 			l.New = true
 			return func() {}, nil
 		}
-		if _, err = db.ExecContext(ctx, "INSERT INTO activations VALUES(?,0)", key); err != nil {
+		free, err := claimWrite(ctx, filepath.Join(b.frame.area.directory.dir, ledgerName))
+		if err != nil {
+			return nil, err
+		}
+		_, err = db.ExecContext(ctx, "INSERT INTO activations VALUES(?,0)", key)
+		free()
+		if err != nil {
 			return nil, Unreadable(err)
 		}
 	}
@@ -277,6 +283,11 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 			if err := b.frame.area.directory.observeImage(key, info); err != nil {
 				return err
 			}
+			free, err := claimWrite(ctx, filepath.Join(b.frame.area.directory.dir, ledgerName))
+			if err != nil {
+				return err
+			}
+			defer free()
 			db, err := privateDB(b.frame.area.directory.dir, "rw")
 			if err != nil {
 				return Unreadable(err)
