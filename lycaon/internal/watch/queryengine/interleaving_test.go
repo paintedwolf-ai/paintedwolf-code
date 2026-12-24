@@ -287,9 +287,12 @@ func (j *journey) register() {
 
 // settle runs the engine until it waits for an advance, and takes its fires.
 func (j *journey) settle() {
-	runUntilIdle(j.t, j.engine, j.clock)
-	for !j.kept && j.take() {
+	for {
 		runUntilIdle(j.t, j.engine, j.clock)
+		before := j.counter
+		if j.kept || !j.take() && j.counter == before {
+			return
+		}
 	}
 }
 

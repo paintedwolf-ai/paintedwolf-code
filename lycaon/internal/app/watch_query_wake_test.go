@@ -67,6 +67,7 @@ func TestCommittedScanWakesRootSubscriptions(t *testing.T) {
 		}
 		raw, err := app.ToolRegistry.Run(ctx, "command", args, tc)
 		testutil.FailErr(t, program, err)
+		t.Logf("%s: %s", program, raw)
 		var result struct {
 			Stdout string `json:"stdout"`
 		}

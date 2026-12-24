@@ -159,7 +159,6 @@ func (e *Engine) reconsider(sub *Subscription) bool {
 	if live {
 		sub.PendingEval = true
 		sub.HasExternalAdvance = true
-		sub.PendingVisReason = VisReadGrantChanged
 		sub.Full = false
 	}
 	e.mu.Unlock()
@@ -189,14 +188,11 @@ func (e *Engine) ReconsiderFires(ctx context.Context, reader RouteContext, handl
 	if e.reconsider(sub) || e.store == nil {
 		return nil
 	}
-	fires, err := e.store.FiresUnderOtherVisibility(ctx, sub.WatchID, reader.VisibilityFingerprint)
+	fires, err := e.staleFires(ctx, sub.WatchID, reader.VisibilityFingerprint)
 	if err != nil {
 		return err
 	}
 	for _, env := range fires {
-		if env.Reason == DeliveryTerminal || env.Reason == DeliveryBasisChanged || e.arbiter != nil && !e.arbiter.TakeBack(env.PresentationID) {
-			continue
-		}
 		if err := e.store.ReplaceFireWithNotice(ctx, basisChangedInPlace(env, reader)); err != nil {
 			return err
 		}

@@ -180,24 +180,29 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 	}
 	e.mu.Unlock()
 
-	// The live route is read for every evaluation, so a change of what the reader
-	// may see needs no signal of its own.
-	if e.liveRouteResolver != nil {
-		live, err := e.resolveLiveRoute(ctx, sub)
-		if errors.Is(err, ErrAuthorityRevoked) {
-			committed = e.handleAuthorityFailure(ctx, sub, err)
-			return
-		}
-		if err != nil {
-			e.postpone(sub)
-			return
-		}
-		if live.VisibilityFingerprint != sub.Route.VisibilityFingerprint && visReason == "" {
-			visReason = VisReadGrantChanged
-		}
-		if visReason != "" {
-			newRoute = &live
-		}
+	// The live route and the fires of another view are read for every evaluation,
+	// so a change of what the reader may see needs no signal of its own.
+	live, err := e.resolveLiveRoute(ctx, sub)
+	if errors.Is(err, ErrAuthorityRevoked) {
+		committed = e.handleAuthorityFailure(ctx, sub, err)
+		return
+	}
+	if err != nil {
+		e.postpone(sub)
+		return
+	}
+	if e.liveRouteResolver == nil && newRoute != nil {
+		live = *newRoute
+	}
+	stale, err := e.staleFires(ctx, sub.WatchID, live.VisibilityFingerprint)
+	if err != nil {
+		return
+	}
+	if visReason == "" && (len(stale) > 0 || live.VisibilityFingerprint != sub.Route.VisibilityFingerprint) {
+		visReason = VisReadGrantChanged
+	}
+	if visReason != "" {
+		newRoute = &live
 	}
 
 	// Marked before the count is read, so a fire that is read meanwhile finds the
@@ -273,6 +278,12 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 		cand.Analysis = analysis
 	}
 
+	// Taken back before the read, which then includes what is owed again.
+	takenBack, freed, err := e.takeBackFires(ctx, cand, stale)
+	if err != nil {
+		return
+	}
+
 	// Execute evaluation at one read basis against the candidate.
 	snap, err := e.evaluator.Evaluate(ctx, cand.Route, cand)
 	e.mu.Lock()
@@ -329,17 +340,6 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 		return
 	}
 
-	var takenBack []string
-	var freed int64
-	if isVisAdvance && e.store != nil {
-		stale, err := e.store.FiresUnderOtherVisibility(ctx, sub.WatchID, cand.Route.VisibilityFingerprint)
-		if err != nil {
-			return
-		}
-		if takenBack, freed, err = e.takeBackFires(ctx, cand, stale); err != nil {
-			return
-		}
-	}
 	unread -= freed
 	goesOn := held && unread < MaxUnreadBytes
 	if goesOn && (dueReached || snap.Position.AnyAdvanced(cand.Position)) {
@@ -531,14 +531,22 @@ func (e *Engine) applySatisfiedEval(sub *Subscription, snap EvalSnapshot, causal
 	return &env
 }
 
-// takeBackFires undoes on cand what its unshown fires had settled under another
-// visibility. It returns the fires to delete and the bytes of their rows. A fire
-// that a wait holds is being shown and stays.
+// staleFires returns the unshown fires of a watch that were captured under
+// another visibility. One that a wait holds is being shown and stays.
+func (e *Engine) staleFires(ctx context.Context, watchID, fingerprint string) ([]DeliveryEnvelope, error) {
+	if e.store == nil {
+		return nil, nil
+	}
+	fires, err := e.store.FiresUnderOtherVisibility(ctx, watchID, fingerprint)
+	return slices.DeleteFunc(fires, func(env DeliveryEnvelope) bool {
+		return env.Reason == DeliveryTerminal || env.Reason == DeliveryBasisChanged || e.arbiter != nil && !e.arbiter.TakeBack(env.PresentationID)
+	}), err
+}
+
+// takeBackFires undoes on cand what these fires had settled. It returns the
+// fires to delete and the bytes of their rows.
 func (e *Engine) takeBackFires(ctx context.Context, cand *Subscription, fires []DeliveryEnvelope) (takenBack []string, freed int64, err error) {
 	for _, env := range fires {
-		if env.Reason == DeliveryTerminal || env.Reason == DeliveryBasisChanged || e.arbiter != nil && !e.arbiter.TakeBack(env.PresentationID) {
-			continue
-		}
 		switch env.Reason {
 		case DeliverySatisfied:
 			cand.Armed = true
