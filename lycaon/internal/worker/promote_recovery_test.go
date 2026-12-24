@@ -25,7 +25,8 @@ func testPromoteCrashAfterCommit(t *testing.T) {
 		queue := queueServices.Queue
 		root := t.TempDir()
 		testdbseed.InsertSessionWithRoot(t, sqlDB, "parent", testdbseed.DefaultProjectID, root)
-		sendWorker(t, queue, api.WorkerTask{ID: id, ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: root, AgentType: "implementer", Prompt: "p", Brief: "b", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}})
+		_, err := queue.Enqueue(ctx, api.WorkerTask{ID: id, ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: root, AgentType: "implementer", Prompt: "p", Brief: "b", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}})
+		testutil.FailErr(t, "enqueue", err)
 		testutil.FailErr(t, "set merge status", queueServices.Promotions.SetMergeStatus(ctx, id, status))
 		svc := &MergeService{Queue: queue.reads, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: t.TempDir()}
 		task, ok := queue.reads.Get(id)
@@ -193,8 +194,9 @@ func TestRecoverOrphanedMergeAppliesEndsWithoutWaitingAfterRepair(t *testing.T) 
 	queue := queueServices.Queue
 	root := t.TempDir()
 	testdbseed.InsertSessionWithRoot(t, sqlDB, "parent", testdbseed.DefaultProjectID, root)
-	id := sendWorker(t, queue, api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: root, AgentType: "implementer", Prompt: "p", Brief: "b"})
-	_, err := sqlDB.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'applying', merge_claim_token = 'crashed',
+	id, err := queue.Enqueue(t.Context(), api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: root, AgentType: "implementer", Prompt: "p", Brief: "b"})
+	testutil.FailErr(t, "enqueue", err)
+	_, err = sqlDB.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'applying', merge_claim_token = 'crashed',
 		merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, id)
 	testutil.FailErr(t, "leave a crashed promotion", err)
 

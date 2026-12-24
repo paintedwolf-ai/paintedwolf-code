@@ -41,7 +41,7 @@ func TestRunStopServiceCancelProjectsWorkerCard(t *testing.T) {
 	queue := newTestQueueOnDatabase(database, 2)
 	testdbseed.InsertWorkflowRun(t, database, runID, sess.ID, testdbseed.DefaultProjectID)
 	queue.SetWorkflowDomains(&WorkflowDomains{Runs: allowAllWorkflowRuns{}, Tasks: allowAllWorkflowRuns{}})
-	sendWorker(t, queue, api.WorkerTask{
+	_, err = queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ID:              jobID,
@@ -51,6 +51,7 @@ func TestRunStopServiceCancelProjectsWorkerCard(t *testing.T) {
 		AgentType:       "implementer",
 		Status:          api.WorkerStatusPending,
 	})
+	testutil.FailErr(t, "enqueue", err)
 	requested, err := queue.RequestCancellation(ctx, jobID)
 	testutil.FailErr(t, "request cancellation", err)
 	if !requested {
@@ -123,7 +124,7 @@ func TestRunStopServiceCancelSettlesRemainingTasksPastPoisonTask(t *testing.T) {
 	testdbseed.InsertWorkflowRun(t, queue.store.db, runID, "parent", testdbseed.DefaultProjectID)
 	queue.SetWorkflowDomains(&WorkflowDomains{Runs: allowAllWorkflowRuns{}, Tasks: allowAllWorkflowRuns{}})
 	for _, jobID := range []string{poisonID, victimID} {
-		sendWorker(t, queue, api.WorkerTask{
+		_, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 			Prompt:          "fixture",
 			Brief:           "fixture",
 			ID:              jobID,
@@ -133,6 +134,7 @@ func TestRunStopServiceCancelSettlesRemainingTasksPastPoisonTask(t *testing.T) {
 			AgentType:       "implementer",
 			Status:          api.WorkerStatusPending,
 		})
+		testutil.FailErr(t, "enqueue", err)
 	}
 
 	sessions := &poisonRunStopSession{failJobID: poisonID}
@@ -161,7 +163,7 @@ func TestRunStopServiceHoldContinuesPastPoisonTask(t *testing.T) {
 	testdbseed.InsertWorkflowRun(t, queue.store.db, runID, "parent", testdbseed.DefaultProjectID)
 	queue.SetWorkflowDomains(&WorkflowDomains{Runs: allowAllWorkflowRuns{}, Tasks: allowAllWorkflowRuns{}})
 	for _, jobID := range []string{poisonID, victimID} {
-		sendWorker(t, queue, api.WorkerTask{
+		_, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 			Prompt:          "fixture",
 			Brief:           "fixture",
 			ID:              jobID,
@@ -171,6 +173,7 @@ func TestRunStopServiceHoldContinuesPastPoisonTask(t *testing.T) {
 			AgentType:       "implementer",
 			Status:          api.WorkerStatusPending,
 		})
+		testutil.FailErr(t, "enqueue", err)
 	}
 
 	sessions := &poisonRunStopSession{failJobID: poisonID}
@@ -204,7 +207,7 @@ func TestRunStopServiceHoldPatchesCanonicalWorkerRow(t *testing.T) {
 	queue := newTestQueueOnDatabase(database, 2)
 	testdbseed.InsertWorkflowRun(t, database, runID, sess.ID, testdbseed.DefaultProjectID)
 	queue.SetWorkflowDomains(&WorkflowDomains{Runs: allowAllWorkflowRuns{}, Tasks: allowAllWorkflowRuns{}})
-	sendWorker(t, queue, api.WorkerTask{
+	_, err = queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ID:              jobID,
@@ -214,6 +217,7 @@ func TestRunStopServiceHoldPatchesCanonicalWorkerRow(t *testing.T) {
 		AgentType:       "implementer",
 		Status:          api.WorkerStatusPending,
 	})
+	testutil.FailErr(t, "enqueue", err)
 	testutil.FailErr(t, "hold worker", queue.Hold(t.Context(), jobID))
 
 	canonicalID := uuid.NewString()
@@ -265,10 +269,15 @@ func TestRunStopServiceWithdrawsUnstartedRunWorkersAndKeepsStarted(t *testing.T)
 		Name: "planned-busy", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, Charter: api.WorkerTaskCharter{Goal: "running"}, WorkflowRunID: "run-stop-1", WorkflowWorkID: "leg-busy",
 	})
 	testutil.FailErr(t, "create started worker", err)
-	queue := NewSQLServices(sqlDB, 1).Queue
-	Seed.SendNext(t, sqlDB, queue, started.WorkerID, api.WorkerTask{ParentSessionID: "coord-1", AgentType: "implementer", Prompt: "p", Brief: "b"})
-	_, err = queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test"})
-	testutil.FailErr(t, "claim started job", err)
+	_, err = sqlDB.ExecContext(t.Context(), `
+		INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES ('job-busy-1', ?, 'coord-1', 'implementer', 'running', 'p', 'b', '2026-01-01T00:00:00Z')
+	`, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "insert started job", err)
+	_, err = records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "op-round"}, started.WorkerID, workerrecords.RoundSpec{
+		JobID: "job-busy-1", ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit round", err)
 
 	svc := &RunStopService{Records: records}
 	testutil.FailErr(t, "empty run id", svc.WithdrawPlannedWorkersByRunID(t.Context(), " "))

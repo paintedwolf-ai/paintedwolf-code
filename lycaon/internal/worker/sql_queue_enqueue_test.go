@@ -18,7 +18,7 @@ func TestSQLQueueEnqueueReturnsJobID(t *testing.T) {
 
 	testdbseed.InsertSession(t, sqlDB, "parent-1", testdbseed.DefaultProjectID)
 	q := NewSQLServices(sqlDB, 2).Queue
-	id := sendWorker(t, q, api.WorkerTask{
+	id, err := q.EnqueueWithProjectID(context.Background(), testdbseed.DefaultProjectID, api.WorkerTask{
 		ParentSessionID: "parent-1",
 		ProjectID:       testdbseed.DefaultProjectID,
 		AgentType:       "implementer",
@@ -26,6 +26,7 @@ func TestSQLQueueEnqueueReturnsJobID(t *testing.T) {
 		Brief:           "Do work",
 		ExecutionTarget: api.ExecutionTargetLocal,
 	})
+	testutil.FailErr(t, "q.EnqueueWithProjectID failed", err)
 	if id == "" {
 		t.Fatal("Enqueue returned empty job id")
 	}
@@ -57,10 +58,11 @@ func TestReadTaskSeparatesAbsentRowFromReadFailure(t *testing.T) {
 func TestReadTaskPreservesHydrationFailure(t *testing.T) {
 	project := testdbseed.DefaultProjectID
 	q := newTestQueue(t, 1, project, "parent")
-	id := sendWorker(t, q, api.WorkerTask{
+	id, err := q.EnqueueWithProjectID(t.Context(), project, api.WorkerTask{
 		ParentSessionID: "parent", AgentType: "code-reviewer", Prompt: "Review.", Brief: "Review.",
 		ExecutionTarget: api.ExecutionTargetLocal,
 	})
+	testutil.FailErr(t, "enqueue review job", err)
 	task, found, err := q.reads.ReadTask(t.Context(), id)
 	if err != nil || !found || task == nil || task.ID != id || task.EffectiveScope().IsWrite() {
 		t.Fatalf("persisted review task found=%t err=%v", found, err)
@@ -90,11 +92,12 @@ func TestSQLQueuePersistsOutcomeDeliveryAcknowledgement(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
 	queue := NewSQLServices(database, 1).Queue
-	id := sendWorker(t, queue, api.WorkerTask{
+	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
 		ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
 		AgentType: "implementer", Prompt: "do work", Brief: "Do work",
 		ExecutionTarget: api.ExecutionTargetLocal,
 	})
+	testutil.FailErr(t, "enqueue worker", err)
 	claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{
 		ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal,
 	})
@@ -123,18 +126,21 @@ func TestSQLQueueDecisionSuspendsWithoutTerminalResult(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
 	queue := NewSQLServices(database, 1).Queue
-	id := sendWorker(t, queue, api.WorkerTask{
+	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
 		ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
 		AgentType: "implementer", Prompt: "ask", Brief: "Ask",
 		ExecutionTarget: api.ExecutionTargetLocal,
 	})
+	testutil.FailErr(t, "enqueue worker", err)
 	claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{
 		ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal,
 	})
 	testutil.FailErr(t, "claim worker", err)
 
-	child := openWorkerChat(t, queue, id)
-	testutil.FailErr(t, "record decision", sessiondecisions.NewSQL(database).Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: child, WorkerID: id, Question: "Choose", Options: []string{"A", "B"}}))
+	testdbseed.InsertSession(t, database, "child-1", testdbseed.DefaultProjectID)
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET child_session_id = ? WHERE id = ?`, "child-1", id)
+	testutil.FailErr(t, "bind child", err)
+	testutil.FailErr(t, "record decision", sessiondecisions.NewSQL(database).Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child-1", WorkerID: id, Question: "Choose", Options: []string{"A", "B"}}))
 	won, err := queue.Complete(t.Context(), claimed, api.WorkerResult{Status: "needs_decision", Summary: "choose"})
 	testutil.FailErr(t, "suspend worker", err)
 	if !won {

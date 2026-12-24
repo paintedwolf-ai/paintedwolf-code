@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/pkg/api"
 	"pgregory.net/rapid"
 )
@@ -80,10 +79,13 @@ func (m *queueMachine) running() int {
 func (m *queueMachine) enqueue(rt *rapid.T) {
 	id := fmt.Sprintf("job-%03d", len(m.jobs))
 	m.nextAt = m.nextAt.Add(time.Second)
-	workerseed.Send(m.t, m.store, m.queue, api.WorkerTask{AgentType: "implementer",
+	got, err := m.queue.EnqueueWithProjectID(context.Background(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 		ID: id, ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
 		Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal, CreatedAt: m.nextAt,
 	})
+	if err != nil || got != id {
+		rt.Fatalf("enqueue %s = %q, %v", id, got, err)
+	}
 	m.jobs = append(m.jobs, &modelJob{id: id, status: api.WorkerStatusPending})
 }
 
