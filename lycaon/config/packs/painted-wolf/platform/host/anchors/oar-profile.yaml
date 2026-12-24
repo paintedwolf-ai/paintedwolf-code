@@ -699,7 +699,7 @@ host_facts:
    type: bool
    diagnostic: true
  - name: paintedwolf.database_lost_functions
-   type: string
+   type: list<string>
    diagnostic: true
  - name: paintedwolf.database_lost_parameters
    type: bool
