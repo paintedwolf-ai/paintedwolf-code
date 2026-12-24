@@ -50,7 +50,7 @@ func TestCoverageResyncCarriesWatchOpening(t *testing.T) {
 	t.Cleanup(registry.CloseAll)
 	stamped := make(chan Event, 1)
 	t.Cleanup(RegisterObserver(func(_ context.Context, event Event) {
-		if event.ProjectDir == root && event.OpenedEpoch != 0 {
+		if event.ProjectDir == root && event.Opening.Valid() {
 			stamped <- event
 		}
 	}))

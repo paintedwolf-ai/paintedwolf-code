@@ -6,6 +6,17 @@ import pathlib
 import sys
 import subprocess
 import unittest
+from typing import TypedDict
+
+
+class CandidateResult(TypedDict):
+    run: int
+    failures: int
+    discovery_errors: int
+    errors: int
+    skipped: int
+    expected_failures: int
+    unexpected_successes: int
 
 
 def same_node(left, right):
@@ -99,11 +110,10 @@ def execute(root, pattern, mutation=None, default_limit=8, baseline=None, new_on
         existing = baseline_test_ids(baseline, pattern)
         suite = unittest.TestSuite(test for test in tests_in(suite) if test.id() not in existing)
     result = unittest.TextTestRunner(stream=sys.stderr).run(suite)
-    return {'run': result.testsRun, 'failures': len(result.failures),
-            'discovery_errors': len(loader.errors),
-            'errors': len(result.errors), 'skipped': len(result.skipped),
-            'expected_failures': len(result.expectedFailures),
-            'unexpected_successes': len(result.unexpectedSuccesses)}
+    return CandidateResult(
+        run=result.testsRun, failures=len(result.failures), discovery_errors=len(loader.errors),
+        errors=len(result.errors), skipped=len(result.skipped), expected_failures=len(result.expectedFailures),
+        unexpected_successes=len(result.unexpectedSuccesses))
 
 
 if __name__ == '__main__':

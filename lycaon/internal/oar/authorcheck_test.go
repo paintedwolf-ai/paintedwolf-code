@@ -2,11 +2,14 @@ package oar
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/prompts"
 )
@@ -262,5 +265,118 @@ func TestCheckRuleFiles_ValueOutsideTheFactVocabularyIsConditionInvalid(t *testi
 	}
 	if len(got) != 1 || got[0].Code != RuleCheckConditionInvalid || !strings.Contains(got[0].Detail, "wirte") {
 		t.Fatalf("a condition that can never match passed the author check: %+v", got)
+	}
+}
+
+func TestCheckRuleFiles_EffectiveCatalogSharesValidationAndKeepsBareTrustStrict(t *testing.T) {
+	setupAuthorCheckRenderer(t)
+	stock, err := extpacks.ResolveStockCatalog(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("ResolveStockCatalog: %v", err)
+	}
+
+	opts := authorCheckOpts(t)
+	opts.EffectiveCatalog = stock
+
+	// 1. Resolved bundled stock catalog validates cleanly, including COMMAND_SETTLED_PROCESSES.
+	results, err := CheckRuleFiles(context.Background(), nil, opts)
+	if err != nil {
+		t.Fatalf("CheckRuleFiles(EffectiveCatalog): %v", err)
+	}
+	found := false
+	for _, res := range results {
+		if !res.OK() {
+			t.Errorf("stock rule %s (%s) failed: %s (%s)", res.RuleID, res.Path, res.Code, res.Detail)
+		}
+		if res.RuleID == "COMMAND_SETTLED_PROCESSES" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("CheckRuleFiles(EffectiveCatalog) did not include COMMAND_SETTLED_PROCESSES from bundled stock catalog")
+	}
+
+	// 2. Conformance fixture passed alongside EffectiveCatalog executes through the shared path.
+	fxDir := t.TempDir()
+	fxPath := filepath.Join(fxDir, "fail.json")
+	wrongFx := strings.Replace(authorCheckFiringFixture, `"decision": "block"`, `"decision": "allow"`, 1)
+	if err := os.WriteFile(fxPath, []byte(wrongFx), 0o600); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+	fxResults, err := CheckRuleFiles(context.Background(), []string{fxPath}, opts)
+	if err != nil {
+		t.Fatalf("CheckRuleFiles(EffectiveCatalog + fixture): %v", err)
+	}
+	sawFxMismatch := false
+	for _, res := range fxResults {
+		if res.Code == RuleCheckScenarioMismatch {
+			sawFxMismatch = true
+			break
+		}
+	}
+	if !sawFxMismatch {
+		t.Fatalf("CheckRuleFiles(EffectiveCatalog + failing fixture) did not report %s", RuleCheckScenarioMismatch)
+	}
+
+	// 3. Failing control: invalid declared scenario on a rule in EffectiveCatalog fails with RuleCheckScenarioMismatch.
+	badScenarioBody := []byte(authorCheckRule + `x-paintedwolf-scenarios:
+  - id: impossible_expectation
+    vars:
+      tool: edit
+      profile: implement
+      session_posture: spec
+    expect_contains:
+      - "words the copy never says"
+`)
+	units := make(map[string]extpacks.UnitEffective, len(stock.Units)+1)
+	maps.Copy(units, stock.Units)
+	loaded := make(map[string]extpacks.UnitEffective, len(stock.Loaded)+1)
+	maps.Copy(loaded, stock.Loaded)
+	unitID := extpacks.PolicyUnitID("AUTHOR_CHECK_RULE")
+	badUnit := extpacks.UnitEffective{
+		ID:           unitID,
+		Kind:         "policy",
+		Status:       extpacks.UnitStatusLoaded,
+		WinnerPackID: "acme/scenario-control",
+		Content:      badScenarioBody,
+		Contributions: []extpacks.UnitContribution{{
+			PackID:  "acme/scenario-control",
+			Path:    extpacks.OnDisk("/tmp/acme/policy/AUTHOR_CHECK_RULE.yaml"),
+			Content: badScenarioBody,
+		}},
+	}
+	units[unitID] = badUnit
+	loaded[unitID] = badUnit
+	badCatalog := &extpacks.EffectiveCatalog{
+		Units:  units,
+		Loaded: loaded,
+		Packs:  slices.Clone(stock.Packs),
+	}
+	badOpts := authorCheckOpts(t)
+	badOpts.EffectiveCatalog = badCatalog
+	badResults, err := CheckRuleFiles(context.Background(), nil, badOpts)
+	if err != nil {
+		t.Fatalf("CheckRuleFiles(bad scenario catalog): %v", err)
+	}
+	sawScenarioMismatch := false
+	for _, res := range badResults {
+		if res.RuleID == "AUTHOR_CHECK_RULE" && res.Code == RuleCheckScenarioMismatch {
+			sawScenarioMismatch = true
+			break
+		}
+	}
+	if !sawScenarioMismatch {
+		t.Fatalf("CheckRuleFiles(EffectiveCatalog) missed invalid declared scenario on AUTHOR_CHECK_RULE")
+	}
+
+	// 4. Bare on-disk CheckRuleFiles must still reject host family declarations.
+	onDiskWithFamily := authorCheckRule + "x-paintedwolf-families: [sandbox_post_invoke]\n"
+	policy := authorCheckPaths(t, onDiskWithFamily, nil)
+	got, err := CheckRuleFiles(context.Background(), []string{policy}, authorCheckOpts(t))
+	if err != nil {
+		t.Fatalf("CheckRuleFiles: %v", err)
+	}
+	if len(got) == 0 || got[0].OK() {
+		t.Fatalf("bare on-disk CheckRuleFiles accepted host family declaration: %+v", got)
 	}
 }

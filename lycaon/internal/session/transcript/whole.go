@@ -48,6 +48,10 @@ func (m *Service) wholePage(ctx context.Context, snapshot store.TranscriptSnapsh
 	if err != nil {
 		return page, err
 	}
+	summaries, err := snapshot.LatestWorkerSummaries(ctx, missingSummaryJobs(page.Messages))
+	if err != nil {
+		return page, err
+	}
 	receipts, err := snapshot.TurnLoadReceipts(ctx, openingMessageIDs(page.Messages))
 	if err != nil {
 		return page, err
@@ -57,7 +61,7 @@ func (m *Service) wholePage(ctx context.Context, snapshot store.TranscriptSnapsh
 		loads = append(loads, TurnLoadWire(receipt))
 	}
 	page.TurnLoads = turnLoadsByOpening(loads)
-	page.Messages = messageview.WholeTranscriptMessagesWithOrigins(m.Streams.StampMessages(id, page.Messages), origins)
+	page.Messages = messageview.WholeTranscriptMessagesWithContext(m.Streams.StampMessages(id, page.Messages), origins, summaries)
 	page.BeforeCursor, page.AfterCursor = "", ""
 	return page, nil
 }

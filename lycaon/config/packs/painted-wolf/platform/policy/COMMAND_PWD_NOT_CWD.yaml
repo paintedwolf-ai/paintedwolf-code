@@ -3,9 +3,8 @@ id: COMMAND_PWD_NOT_CWD
 kind: policy
 on: tool.rejected
 selector:
-  tools:
-    - command
-    - verify
+  x-paintedwolf-tools:
+    - {class: program_execution}
 requires_facts: [paintedwolf.cwd, paintedwolf.pwd, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_PWD_NOT_CWD"
 effect: block

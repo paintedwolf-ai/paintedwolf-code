@@ -37,10 +37,10 @@ type ProbeSummary struct {
 	Err                 string
 }
 
-func buildDigest(bundleID, rootPath string, summaries []ProbeSummary, ledger evidence.Ledger, coverage ProbeCoverage) string {
+func buildDigest(bundle Bundle, rootPath string, summaries []ProbeSummary, ledger evidence.Ledger, coverage ProbeCoverage) string {
 	var b strings.Builder
 	total := len(ledger.Handles)
-	fmt.Fprintf(&b, "survey bundle=%s path=%s total=%d", bundleID, rootPath, total)
+	fmt.Fprintf(&b, "survey bundle=%s path=%s total=%d", bundle.ID, rootPath, total)
 	b.WriteString("\n")
 	if coverage.Resolution != "" {
 		fmt.Fprintf(&b, "altitude: %s resolution=%s inventory=%s examined=%d groups=%d",
@@ -54,7 +54,7 @@ func buildDigest(bundleID, rootPath string, summaries []ProbeSummary, ledger evi
 		b.WriteString("\n")
 	}
 
-	if shape := orientationShape(bundleID, summaries, ledger); shape != "" {
+	if shape := orientationShape(bundle, summaries, ledger); shape != "" {
 		fmt.Fprintf(&b, "shape: %s\n", shape)
 	}
 
@@ -191,7 +191,7 @@ func coverageDrillHints(coverage ProbeCoverage, ledger evidence.Ledger) string {
 	return strings.Join(parts, " | ")
 }
 
-func orientationShape(bundleID string, summaries []ProbeSummary, ledger evidence.Ledger) string {
+func orientationShape(bundle Bundle, summaries []ProbeSummary, ledger evidence.Ledger) string {
 	rawTotal := 0
 	emittedTotal := 0
 	rolled := 0
@@ -215,7 +215,7 @@ func orientationShape(bundleID string, summaries []ProbeSummary, ledger evidence
 	if top := topPathCounts(ledger, digestTopPathsMax); top != "" {
 		parts = append(parts, "top_paths="+top)
 	}
-	if bundleID == "layout_overview" {
+	if bundle.DigestExtensions {
 		if exts := topExtensionCounts(ledger, digestTopExtsMax); exts != "" {
 			parts = append(parts, "ext="+exts)
 		}

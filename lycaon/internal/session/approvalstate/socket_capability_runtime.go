@@ -120,7 +120,9 @@ func (r *SocketCapabilityRuntime) RevokePermit(identity hitl.EffectPermitIdentit
 	if store == nil || !identity.Valid() {
 		return
 	}
-	store.RevokeOnceGrantByKey(hitl.SocketOncePermitKey(identity, strings.TrimSpace(actionDigest), normalizeSocketGrant(g)))
+	if key, err := hitl.SocketOncePermitKey(identity, strings.TrimSpace(actionDigest), normalizeSocketGrant(g)); err == nil {
+		store.RevokeOnceGrantByKey(key.String())
+	}
 }
 
 // ConsumePermit atomically consumes a scope=once socket grant for the invocation.
@@ -134,8 +136,12 @@ func (r *SocketCapabilityRuntime) ConsumePermit(identity hitl.EffectPermitIdenti
 	if !identity.Valid() || actionDigest == "" || g.ApprovedPath == "" || g.ResolvedPath == "" {
 		return false, errSocketPermitMismatch
 	}
+	permitKey, err := hitl.SocketOncePermitKey(identity, actionDigest, g)
+	if err != nil {
+		return false, errSocketPermitMismatch
+	}
 	wantKey := socketGrantPairKey(g)
-	_, ok, err := store.ConsumeOnceGrant(hitl.SocketOncePermitKey(identity, actionDigest, g), func(grant hitl.ApprovalGrant) error {
+	_, ok, err := store.ConsumeOnceGrant(permitKey.String(), func(grant hitl.ApprovalGrant) error {
 		for _, t := range grant.SocketTargets() {
 			if socketGrantPairKey(confine.SocketGrant{ApprovedPath: t.ApprovedPath, ResolvedPath: t.ResolvedPath, Binding: t.Binding}) == wantKey {
 				return nil
@@ -165,7 +171,7 @@ func (r *SocketCapabilityRuntime) AuthorizedGrants(rootSessionID string, identit
 			out = append(out, tg)
 			continue
 		}
-		if store.HasOnceGrant(hitl.SocketOncePermitKey(identity, strings.TrimSpace(actionDigest), req)) {
+		if permitKey, err := hitl.SocketOncePermitKey(identity, strings.TrimSpace(actionDigest), req); err == nil && store.HasOnceGrant(permitKey.String()) {
 			out = append(out, req)
 		}
 	}

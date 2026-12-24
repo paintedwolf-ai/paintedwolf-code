@@ -32,7 +32,7 @@ export function observeFilesBufferDemand(options: BufferDemandOptions) {
     const durable: string[] = [];
     for (const key of s.order) {
       const buf = s.byKey[key];
-      if (!buf || buf.preview || isWorkerFileBuffer(buf)) continue;
+      if (!buf || buf.preview || buf.source || isWorkerFileBuffer(buf)) continue;
       durable.push([
         buf.rootId,
         buf.rootLabel,
@@ -42,7 +42,7 @@ export function observeFilesBufferDemand(options: BufferDemandOptions) {
         buf.pinned ? "pinned" : "",
       ].join("\0"));
     }
-    return { id: projectId(), activeKey: active && !active.preview && !isWorkerFileBuffer(active) ? active.key : undefined, durable };
+    return { id: projectId(), activeKey: active && !active.preview && !active.source && !isWorkerFileBuffer(active) ? active.key : undefined, durable };
   }, ({ id, activeKey, durable }) => {
     if (activeKey) hotExitActiveKey = activeKey;
     const next = [hotExitActiveKey, ...durable].join("\x01");

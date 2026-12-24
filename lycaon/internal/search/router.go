@@ -50,6 +50,9 @@ const (
 	IssueSymbolPending IssueReason = "symbol_pending"
 	// IssueSymbolBudget: a terminal declaration resource bound stopped discovery.
 	IssueSymbolBudget IssueReason = "symbol_budget"
+	// IssueWatchUnproven: a resumed multi-page scan continued without complete
+	// ordered watch coverage, so earlier pages may have changed.
+	IssueWatchUnproven IssueReason = "watch_unproven"
 )
 
 // Issue records why a search generation is not exhaustive.
@@ -299,7 +302,7 @@ func searchCompletion(issues []Issue) (ResultStatus, bool, CountRelation) {
 				status = ResultStatusLimited
 			}
 		case IssueExecutorError, IssueFilesSkipped, IssueTimeBudget, IssueSymbolBudget, IssueSymbolPending,
-			IssueCatalogWarming, IssueCatalogIncomplete, IssueCatalogBounded, IssueCatalogFailed, IssueCatalogRefreshFailed, IssueCatalogRefreshing, IssueIndexWarming:
+			IssueCatalogWarming, IssueCatalogIncomplete, IssueCatalogBounded, IssueCatalogFailed, IssueCatalogRefreshFailed, IssueCatalogRefreshing, IssueIndexWarming, IssueWatchUnproven:
 			status = ResultStatusPartial
 		}
 	}

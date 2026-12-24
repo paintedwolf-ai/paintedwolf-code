@@ -51,7 +51,7 @@ func TestAdmittedParseRefusesExhaustedAggregateAndCancellation(t *testing.T) {
 	held, err := memory.Reserve(t.Context(), 32<<20-1024)
 	testutil.FailErr(t, "exhaust working memory", err)
 	var limit *toolcontract.ProgramMemoryLimitError
-	if p, err := commandsurface.ParseAdmitted(t.Context(), memory, []byte("printf "+strings.Repeat("word ", 64)), commandsurface.ParseOptions{}); p != nil || !errors.As(err, &limit) || limit.Account != "working" {
+	if p, err := commandsurface.ParseAdmitted(t.Context(), memory, []byte("printf "+strings.Repeat("word ", 64)), commandsurface.ParseOptions{}); p != nil || !errors.As(err, &limit) || limit.LimitID != "evaluation_memory_bytes" {
 		t.Fatalf("aggregate refusal=%v", err)
 	}
 	if memory.InUse().Working != 32<<20-1024 {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -105,7 +106,7 @@ func TestCompletionWaitRejectsUnownedOrUnboundedConditions(t *testing.T) {
 				args["until_complete"] = "true"
 			}
 			_, err := reg.Run(t.Context(), "wait", args, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s1", ProjectID: testdbseed.DefaultProjectID}})
-			if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+			if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ToolArgsInvalid {
 				t.Fatalf("invalid completion wait = %v", err)
 			}
 			if loop.Waits.IsSleeping("s1") {

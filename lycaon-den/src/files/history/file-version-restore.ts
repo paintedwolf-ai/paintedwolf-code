@@ -1,6 +1,12 @@
 import { filesBufferBase } from "../documents/files-buffer-state.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { SourceFileVersion, SourceTip } from "../../api/types.ts";
+import {
+  SOURCE_CAPTURE_STATE,
+  SOURCE_CONTENT_AVAILABILITY,
+  SOURCE_TIP_STATE,
+  SOURCE_VERSION_STATE,
+} from "../../api/vocab.generated.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import type { FileHistoryCommit } from "./file-history-model.ts";
 import {
@@ -19,14 +25,14 @@ import { sourceContentNotice } from "../source/source-content-availability.ts";
 
 function fileVersionIsRestorable(version: FileVersionView): boolean {
   switch (version.availability) {
-    case "available":
-    case "absent":
-    case "binary":
+    case SOURCE_CONTENT_AVAILABILITY.AVAILABLE:
+    case SOURCE_CONTENT_AVAILABILITY.ABSENT:
+    case SOURCE_CONTENT_AVAILABILITY.BINARY:
       return true;
-    case "directory":
-    case "unavailable":
-    case "not_captured":
-    case "unresolved":
+    case SOURCE_CONTENT_AVAILABILITY.DIRECTORY:
+    case SOURCE_CONTENT_AVAILABILITY.UNAVAILABLE:
+    case SOURCE_CONTENT_AVAILABILITY.NOT_CAPTURED:
+    case SOURCE_CONTENT_AVAILABILITY.UNRESOLVED:
       return false;
   }
 }
@@ -37,7 +43,7 @@ function currentTipForVersionRestore(
 ): SourceTip | null {
   const sha256 = buffer.baseSha256?.trim() ?? "";
   if (sha256) return { state: "content", sha256 };
-  if (buffer.deleted || history.current?.state === "absent") return { state: "absent" };
+  if (buffer.deleted || history.current?.state === SOURCE_TIP_STATE.ABSENT) return { state: "absent" };
   return null;
 }
 
@@ -67,12 +73,12 @@ export function versionRestoreDisabledReason(args: {
   if (!current || !args.buffer.fileId) {
     return "Reload the working file before restoring a version.";
   }
-  if (current.state === "absent" && args.version.availability === "absent") {
+  if (current.state === SOURCE_TIP_STATE.ABSENT && args.version.availability === SOURCE_CONTENT_AVAILABILITY.ABSENT) {
     return "This version already matches the working file.";
   }
   if (
-    current.state === "content" &&
-    args.version.availability !== "absent" &&
+    current.state === SOURCE_TIP_STATE.CONTENT &&
+    args.version.availability !== SOURCE_CONTENT_AVAILABILITY.ABSENT &&
     args.version.sha256 != null &&
     current.sha256 === args.version.sha256
   ) {
@@ -105,20 +111,20 @@ export function listedRestoreDisabledReason(args: {
     return null;
   }
   const version = args.row.version;
-  if (version.state !== "content" && version.state !== "absent") {
+  if (version.state !== SOURCE_VERSION_STATE.CONTENT && version.state !== SOURCE_VERSION_STATE.ABSENT) {
     return "Exact content for this version is unavailable.";
   }
   if (
-    version.state === "content" && version.capture_state !== "stored" &&
+    version.state === SOURCE_TIP_STATE.CONTENT && version.capture_state !== SOURCE_CAPTURE_STATE.STORED &&
     !version.git_change
   ) {
     return "Exact content for this version is unavailable.";
   }
-  if (current.state === "absent" && version.state === "absent") {
+  if (current.state === SOURCE_TIP_STATE.ABSENT && version.state === SOURCE_TIP_STATE.ABSENT) {
     return "This version already matches the working file.";
   }
   if (
-    current.state === "content" && version.state === "content" &&
+    current.state === SOURCE_TIP_STATE.CONTENT && version.state === SOURCE_TIP_STATE.CONTENT &&
     version.content_sha256 !== "" && current.sha256 === version.content_sha256
   ) {
     return "This version already matches the working file.";
@@ -157,10 +163,10 @@ export async function restoreRetainedVersion(args: {
   );
   if (!result.ok) return result;
   const response = result.response;
-  const restored: SourceTip = response.state === "content"
+  const restored: SourceTip = response.state === SOURCE_TIP_STATE.CONTENT
     ? { state: "content", sha256: response.sha256 }
     : { state: "absent" };
-  const undo: FileUndo = response.previous_version_id
+  const undo: FileUndo | undefined = response.previous_version_id
     ? {
         kind: "version",
         versionId: response.previous_version_id,
@@ -211,10 +217,10 @@ export async function restoreListedCommit(args: {
   );
   if (!result.ok) return result;
   const response = result.response;
-  const restored: SourceTip = response.state === "content"
+  const restored: SourceTip = response.state === SOURCE_TIP_STATE.CONTENT
     ? { state: "content", sha256: response.sha256 }
     : { state: "absent" };
-  const undo: FileUndo = response.previous_version_id
+  const undo: FileUndo | undefined = response.previous_version_id
     ? {
         kind: "version",
         versionId: response.previous_version_id,
@@ -235,17 +241,20 @@ function restoreUndoWithoutVersion(
   buffer: FileBuffer,
   base: SourceTip,
   restored: SourceTip,
-): FileUndo {
-  if (base.state === "absent") {
+): FileUndo | undefined {
+  if (base.state === SOURCE_TIP_STATE.ABSENT) {
     return { kind: "delete", rootId: buffer.rootId, path: buffer.path };
   }
-  if (restored.state === "absent") {
+  if (!buffer.encoding) {
+    return undefined;
+  }
+  if (restored.state === SOURCE_TIP_STATE.ABSENT) {
     return {
       kind: "create",
       rootId: buffer.rootId,
       path: buffer.path,
       content: filesBufferBase(buffer),
-      encoding: buffer.encoding ?? "utf-8",
+      encoding: buffer.encoding,
     };
   }
   return {
@@ -253,7 +262,7 @@ function restoreUndoWithoutVersion(
     rootId: buffer.rootId,
     path: buffer.path,
     content: filesBufferBase(buffer),
-    encoding: buffer.encoding ?? "utf-8",
+    encoding: buffer.encoding,
     baseSha256: restored.sha256 ?? "",
   };
 }

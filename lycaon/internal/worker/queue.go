@@ -128,13 +128,8 @@ func filterLiveOverlays(tasks []api.WorkerTask) []api.WorkerTask {
 		if strings.TrimSpace(task.WorkspaceRoot) == "" && task.Status == api.WorkerStatusComplete {
 			continue
 		}
-		switch task.MergeStatus {
-		case api.WorkerMergeStatusMerged,
-			api.WorkerMergeStatusOrphaned,
-			api.WorkerMergeStatusRejected,
-			api.WorkerMergeStatusAborted:
+		if task.MergeStatus != "" && !task.MergeStatus.IsInFlight() {
 			continue
-		case api.WorkerMergeStatusPending, api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:
 		}
 		out = append(out, task)
 	}

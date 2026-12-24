@@ -1,0 +1,9 @@
+name: CommandProgressReceiptState
+go_const_prefix: CommandProgressReceiptState
+description: State of the progress envelope invocation inside one command program.
+values:
+  - id: running
+  - id: unchanged
+  - id: committed
+  - id: rejected
+  - id: unknown

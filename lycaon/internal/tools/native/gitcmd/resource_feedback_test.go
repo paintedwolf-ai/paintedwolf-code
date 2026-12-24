@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -65,7 +66,7 @@ func TestGitEntryContentReportsOnlyMeasuredOverflow(t *testing.T) {
 				t.Fatalf("lost owner refusal: %v", err)
 			}
 			if tc.limit {
-				if reject == nil || reject.Code != "COMMAND_LIMIT_EXCEEDED" || reject.Data["observed"] != int64(64) || reject.Data["resource_unit"] != "bytes" || reject.Data["maximum"] != int64(32) {
+				if reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["observed"] != int64(64) || reject.Data["resource_unit"] != "bytes" || reject.Data["maximum"] != int64(32) {
 					t.Fatalf("unmeasured limit: %+v", reject)
 				}
 			} else if reject != nil {
@@ -94,7 +95,7 @@ func TestGitGrepLimitFeedbackCarriesMeasuredBytes(t *testing.T) {
 			h := base.withT(t)
 			result := h.exec(tc.args...)
 			reject := toolrejection.AsToolReject(result.err)
-			if reject == nil || reject.Code != "COMMAND_LIMIT_EXCEEDED" || reject.Data["resource_unit"] != "bytes" || reject.Data["observed"] != tc.observed || reject.Data["maximum"] != int64(128) || result.stdout != "" {
+			if reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["resource_unit"] != "bytes" || reject.Data["observed"] != tc.observed || reject.Data["maximum"] != int64(128) || result.stdout != "" {
 				t.Fatalf("limit=%+v result=%+v", reject, result)
 			}
 		})

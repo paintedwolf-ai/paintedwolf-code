@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type ReviewHistory struct {
@@ -24,10 +25,10 @@ type ReviewHistory struct {
 // The latest identity at a deleted path remains addressable until recreation.
 func (s *History) ReviewPathHistory(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string, absent bool) (ReviewHistory, error) {
 	head, err := s.queries.GetSourceBranchHeadByPath(ctx, db.GetSourceBranchHeadByPathParams{ProjectID: projectID, BranchID: branch.String(), RootID: rootID, Path: path})
-	fileID, state := head.FileID, head.State
+	fileID, state := head.FileID, api.SourceVersionState(head.State)
 	if errors.Is(err, sql.ErrNoRows) && absent {
 		deleted, deletedErr := s.queries.GetDeletedSourcePathHead(ctx, db.GetDeletedSourcePathHeadParams{ProjectID: projectID, BranchID: branch.String(), RootID: rootID, Path: path})
-		fileID, state, err = deleted.FileID, "absent", deletedErr
+		fileID, state, err = deleted.FileID, api.SourceVersionStateAbsent, deletedErr
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return ReviewHistory{}, nil
@@ -35,7 +36,7 @@ func (s *History) ReviewPathHistory(ctx context.Context, projectID string, branc
 	if err != nil {
 		return ReviewHistory{}, err
 	}
-	if state == "absent" && !absent {
+	if state == api.SourceVersionStateAbsent && !absent {
 		return ReviewHistory{}, nil
 	}
 	rows, err := s.queries.ListSourceEffectsForReviewFile(ctx, db.ListSourceEffectsForReviewFileParams{

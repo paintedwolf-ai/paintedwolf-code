@@ -16,7 +16,7 @@ func TestHTTPRecordsKeepPathAndRecipientThroughEveryHop(t *testing.T) {
 	raw := pythonadmission.HTTPRecord{Method: "invented-method", URL: first + "?unknown=opaque", FinalURL: second + "?unknown=opaque#part", Redirects: []pythonadmission.HTTPRedirectHop{
 		{FromURL: first + "?unknown=opaque", ToURL: second + "?unknown=opaque"},
 	}}
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build bundled matcher", err)
 	host, err := NewHostSecretScreener(matcher)
 	testutil.FailErr(t, "initialize record screener", err)

@@ -74,6 +74,15 @@ func loadPendingRestore(configDir string) (*pendingRestore, error) {
 		if sum != fe.SHA256 || size != fe.Size {
 			return nil, fmt.Errorf("staged file mismatch for %s", fe.RelPath)
 		}
+		if fe.Kind == fileKindSymlink {
+			raw, readErr := readSymlinkTargetBounded(src, fe.RelPath)
+			if readErr != nil {
+				return nil, readErr
+			}
+			if err := validateSymlinkTarget(configDir, marker.liveRelPath(fe.RelPath), raw); err != nil {
+				return nil, err
+			}
+		}
 		stagedFiles[fe.RelPath] = src
 	}
 

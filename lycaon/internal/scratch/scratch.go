@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
 // ErrInvalidSessionID marks a session id that cannot name one folder.
@@ -54,6 +55,37 @@ func (f *Folders) Ensure(sessionID string) (Directories, error) {
 		}
 	}
 	return dirs, nil
+}
+
+// DirectoriesFor returns the canonical scratch and output paths for sessionID
+// without creating directories on disk.
+func (f *Folders) DirectoriesFor(ctx context.Context, sessionID string) (Directories, error) {
+	if f == nil || f.stateRoot == "" || f.stateRoot == "." {
+		return Directories{}, errors.New("session folders have no engine state root")
+	}
+	name, err := f.SessionName(ctx, sessionID)
+	if err != nil {
+		return Directories{}, err
+	}
+	id, err := f.sessionID(name)
+	if err != nil {
+		return Directories{}, err
+	}
+	root := fspath.CanonicalPath(f.stateRoot)
+	return Directories{
+		Scratch: enginepaths.SessionScratchUnder(root, id),
+		Output:  enginepaths.SessionOutputUnder(root, id),
+	}, nil
+}
+
+// SessionAreasFor returns the canonical scratch and output areas for sessionID
+// without creating directories on disk.
+func (f *Folders) SessionAreasFor(ctx context.Context, sessionID string) (projectroot.SessionAreas, error) {
+	dirs, err := f.DirectoriesFor(ctx, sessionID)
+	if err != nil {
+		return projectroot.SessionAreas{}, err
+	}
+	return projectroot.SessionAreas{Scratch: dirs.Scratch, Output: dirs.Output}, nil
 }
 
 // Remove deletes the folders of the given sessions. A missing folder is not an error.

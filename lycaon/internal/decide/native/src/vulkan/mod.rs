@@ -86,7 +86,7 @@ fn guard<T>(what: &str, f: impl FnOnce() -> Result<T>) -> Result<T> {
                 .cloned()
                 .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
                 .unwrap_or_else(|| "the runtime panicked".into());
-            Err(Error::Device(format!("vulkan: {what}: {message}")))
+            Err(Error::DevicePanic { operation: what.to_string(), message })
         }
     }
 }
@@ -122,7 +122,11 @@ mod tests {
     fn a_runtime_panic_becomes_a_device_error() {
         let err = guard("probing", || -> Result<()> { panic!("device lost") }).unwrap_err();
         assert!(
-            matches!(err, Error::Device(ref m) if m.contains("probing") && m.contains("device lost")),
+            matches!(
+                err,
+                Error::DevicePanic { ref operation, ref message }
+                    if operation == "probing" && message == "device lost"
+            ),
             "{err}"
         );
         assert_eq!(guard("probing", || Ok(7)).unwrap(), 7);

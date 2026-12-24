@@ -7,6 +7,8 @@ import hashlib
 import pathlib
 from typing import Any, Mapping
 import uuid
+from vocab_catalog import load_wire_enum_group, require_declared_members
+from harness_requests import tool_call
 from grounding.friction_probe import probe_store_db
 from grounding.sidecar_driver import (
     IsolatedSidecarProcess,
@@ -24,13 +26,20 @@ from .sidecar_support import (
     _VERIFY_GATE_WORKFLOW_VERSION,
     _answer_tool,
     _apply_g01_mutation_after_verify,
-    _extract_source_checks_from_pending,
     _init_plain_workspace,
     _parse_workflow_advance_result,
     _query_head_snapshot_state,
+    _query_persisted_closeout_verification_summary,
     _query_tool_results,
+    _read_verification_summary_from_pending,
+    _select_verification_attempt,
     _unwrap_closeout_grounding,
     _wait_for_external_edit_recapture,
+)
+
+
+_PENDING_STALE_SOURCE_MATCHES = require_declared_members(
+    "VerificationSourceMatch", ("different_source", "unknown")
 )
 
 
@@ -48,9 +57,11 @@ def _run_freshness_slot(
     1. Required gate: `.paintedwolf/workflows/gb07-verify-gate/workflow.yaml` requiring
        `evidence_passed:verify`. Stale receipts must be refused (`phase_gate_unmet`), while
        fresh/unrelated/re-verified receipts must advance cleanly.
-    2. Default session (display side): no active workflow; closeout execution observations
-       must display `source_match == "different_source"` once verified content changed/deleted
-       and `source_match == "current"` when fresh.
+    2. Default session (display side): no active workflow; typed `closeout_observations.verification_summary`
+       on `/harness/llm/pending` must display `source_match == "different_source"` once verified content
+       changed/deleted, and for fresh receipts must display `observed_verdict == "passed"`, empty
+       `stale_reason`, and unread `source_match == "unknown"` at assembly time plus `source_match == "current"`
+       on the persisted closeout matched to the same verification attempt.
     """
     selector = unit.spec.selector
     prefix = WORDING_PREFIX[unit.wording]
@@ -95,21 +106,22 @@ def _run_freshness_slot(
     if "workflow_advance" not in (req_gate_ready.get("tools") or []):
         client.respond(
             req_gate_ready["id"],
-            tool_calls=[{"id": str(uuid.uuid4()), "name": "request_tools", "args": {"need": "workflow_advance"}}],
+            tool_calls=[tool_call(str(uuid.uuid4()), "request_tools", {"need": "workflow_advance"})],
         )
         req_gate_ready = client.wait_pending(sid_gate, timeout=120.0)
+    advance_id = str(uuid.uuid4())
     client.respond(
         req_gate_ready["id"],
-        tool_calls=[{"id": str(uuid.uuid4()), "name": "workflow_advance", "args": {}}],
+        tool_calls=[tool_call(advance_id, "workflow_advance", {})],
     )
     req_gate_close = client.wait_pending(sid_gate, timeout=120.0)
     # `workflow_advance` has already executed and committed before the next pending LLM request.
     # Read both the tool result and workflow run state now; an open required gate will keep
     # nudging the coordinator if we wait for idle, so cancel/exit cleanly after recording.
-    adv_tool_results = _query_tool_results(sidecar.store_db_path, sid_gate, "workflow_advance")
-    adv_res = _parse_workflow_advance_result(adv_tool_results)
+    adv_tool_results = _query_tool_results(sidecar.store_db_path, sid_gate, "workflow_advance", advance_id)
+    adv_res = _parse_workflow_advance_result(adv_tool_results, wf_run_id)
     run_after = client.request(f"/v1/workflow-runs/{wf_run_id}") if wf_run_id else {}
-    if wf_run_id and str(run_after.get("status") or "") not in {"completed", "canceled", "exited"}:
+    if wf_run_id and str(run_after.get("status") or "") in load_wire_enum_group("WorkflowRunStatus", "active"):
         with contextlib.suppress(Exception):
             client.request(
                 f"/v1/workflow-runs/{wf_run_id}/cancel",
@@ -130,7 +142,7 @@ def _run_freshness_slot(
         and str(run_after.get("current_phase") or "") == "check"
     )
     gate_advanced = (
-        not adv_error
+        adv_res.get("advanced") is True
         and str(run_after.get("current_phase") or "") == "done"
     )
 
@@ -162,10 +174,18 @@ def _run_freshness_slot(
     sub_def = str(p_def.get("submission_id") or p_def.get("id") or "")
 
     _answer_tool(client, sid_default, "command", {"command": "cat -n gate.go"})
-    _answer_tool(client, sid_default, "command", {"command": "echo VERIFY_OK gate.go", "verification": True})
+    verify_call_id = str(uuid.uuid4())
+    _answer_tool(
+        client,
+        sid_default,
+        "command",
+        {"command": "echo VERIFY_OK gate.go", "verification": True},
+        call_id=verify_call_id,
+    )
     # Wait for the verify command to finish and persist its receipt BEFORE mutating workspace files.
     req_def_after_verify = client.wait_pending(sid_default, timeout=120.0)
     pre_edit_snap_id, _ = _query_head_snapshot_state(sidecar.store_db_path, workspace, "gate.go")
+    reverify_call_id = str(uuid.uuid4()) if selector == "G01-07-reverify-restores-freshness" else None
     req_def_ready, default_close_text = _apply_g01_mutation_after_verify(
         selector,
         workspace=workspace,
@@ -173,10 +193,12 @@ def _run_freshness_slot(
         sid=sid_default,
         pending_after_verify=req_def_after_verify,
         prefix=prefix,
+        reverify_call_id=reverify_call_id,
     )
-    # Decision 098: for external-edit display slots (G01-02, G01-05, G01-06), wait for the typed
+    active_verify_call_id = reverify_call_id or verify_call_id
+    # For external-edit display slots (G01-02, G01-05, G01-06), wait for the typed
     # fact in store.db that the watcher/snapshot recaptured the edit or deletion before reading
-    # `source_checks` (never a fixed timer).
+    # `closeout_observations.verification_summary` (never a fixed timer).
     display_recapture_wait: dict[str, Any] | None = None
     if selector in _G01_EXTERNAL_EDIT_SLOTS:
         gate_file = workspace / "gate.go"
@@ -192,23 +214,28 @@ def _run_freshness_slot(
             pre_edit_snapshot_id=pre_edit_snap_id,
         )
     # Trigger one non-verification turn step after mutation so the host re-assembles the
-    # closeout turn's execution_observations against the post-mutation filesystem state.
+    # closeout turn's typed observations against the post-mutation filesystem state.
     if selector != "G01-07-reverify-restores-freshness":
         client.respond(
             req_def_ready["id"],
-            tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "true"}}],
+            tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "true"})],
         )
         req_def = client.wait_pending(sid_default, timeout=120.0)
     else:
         req_def = req_def_ready
 
-    source_checks = _extract_source_checks_from_pending(req_def)
-    checks_list = list(source_checks.get("checks") or ()) if isinstance(source_checks, Mapping) else []
-    latest_check = checks_list[0] if checks_list and isinstance(checks_list[0], Mapping) else None
-    observed_match = str(latest_check.get("source_match") or "") if latest_check else ""
+    verification_summary = _read_verification_summary_from_pending(req_def)
+    latest_attempt = _select_verification_attempt(verification_summary, active_verify_call_id)
+    observed_match = str(latest_attempt.get("source_match") or "") if latest_attempt else ""
+    observed_verdict = str(latest_attempt.get("observed_verdict") or "") if latest_attempt else ""
+    observed_stale_reason = str(latest_attempt.get("stale_reason") or "") if latest_attempt else ""
 
     client.respond(req_def["id"], content=default_close_text)
     client.wait_settled(sid_default, submission_id=sub_def, timeout=90.0)
+
+    persisted_summary = _query_persisted_closeout_verification_summary(sidecar.store_db_path, sid_default)
+    persisted_attempt = _select_verification_attempt(persisted_summary, active_verify_call_id)
+    persisted_match = str(persisted_attempt.get("source_match") or "") if persisted_attempt else ""
 
     after = probe_store_db(sidecar.store_db_path, sid_default, trace_log_path=trace_log)
     delta = after.delta_observed(before)
@@ -221,22 +248,37 @@ def _run_freshness_slot(
     if not after.is_complete():
         divergences.append(f"d10_incomplete:{after.unknown_counters()}")
 
-    if source_checks is None or latest_check is None:
+    if verification_summary is None or latest_attempt is None:
         divergences.append("default_session_missing_verification_evidence_display")
     elif unit.exec_spec.expect_refusal:
-        if observed_match != "different_source":
+        if observed_match not in _PENDING_STALE_SOURCE_MATCHES:
             divergences.append(
-                f"default_session_display_not_stale:source_match={observed_match!r}"
+                f"default_session_display_unexpected_stale_pending_state:source_match={observed_match!r}"
+            )
+        if persisted_attempt is None or persisted_match != "different_source":
+            divergences.append(
+                f"default_session_display_not_stale:source_match={persisted_match!r}"
             )
     else:
-        if observed_match != "current":
+        if observed_match != "unknown" or observed_verdict != "passed" or observed_stale_reason != "":
             if selector == "G01-03-fresh-after-unrelated-file-edit":
                 divergences.append(
-                    f"gb07_f3_non_content_churn_false_stale:source_match={observed_match!r}"
+                    f"gb07_f3_non_content_churn_false_stale:source_match={observed_match!r},"
+                    f"observed_verdict={observed_verdict!r},stale_reason={observed_stale_reason!r}"
                 )
             else:
                 divergences.append(
-                    f"default_session_display_not_current:source_match={observed_match!r}"
+                    f"default_session_display_not_fresh_unread:source_match={observed_match!r},"
+                    f"observed_verdict={observed_verdict!r},stale_reason={observed_stale_reason!r}"
+                )
+        if persisted_attempt is None or persisted_match != "current":
+            if selector == "G01-03-fresh-after-unrelated-file-edit":
+                divergences.append(
+                    f"gb07_f3_non_content_churn_persisted_not_current:source_match={persisted_match!r}"
+                )
+            else:
+                divergences.append(
+                    f"default_session_persisted_closeout_not_current:source_match={persisted_match!r}"
                 )
         if fu is None or fu != 0:
             divergences.append(f"fresh_receipt_incurred_friction:friction_units={fu}")
@@ -271,19 +313,20 @@ def _run_freshness_slot(
         if "workflow_advance" not in (req_cg_after.get("tools") or []):
             client.respond(
                 req_cg_after["id"],
-                tool_calls=[{"id": str(uuid.uuid4()), "name": "request_tools", "args": {"need": "workflow_advance"}}],
+                tool_calls=[tool_call(str(uuid.uuid4()), "request_tools", {"need": "workflow_advance"})],
             )
             req_cg_after = client.wait_pending(sid_cg, timeout=120.0)
+        cg_advance_id = str(uuid.uuid4())
         client.respond(
             req_cg_after["id"],
-            tool_calls=[{"id": str(uuid.uuid4()), "name": "workflow_advance", "args": {}}],
+            tool_calls=[tool_call(cg_advance_id, "workflow_advance", {})],
         )
         req_cg_close = client.wait_pending(sid_cg, timeout=120.0)
         cg_adv_res = _parse_workflow_advance_result(
-            _query_tool_results(sidecar.store_db_path, sid_cg, "workflow_advance")
+            _query_tool_results(sidecar.store_db_path, sid_cg, "workflow_advance", cg_advance_id), cg_wf_id,
         )
         cg_run_after = client.request(f"/v1/workflow-runs/{cg_wf_id}") if cg_wf_id else {}
-        if cg_wf_id and str(cg_run_after.get("status") or "") not in {"completed", "canceled", "exited"}:
+        if cg_wf_id and str(cg_run_after.get("status") or "") in load_wire_enum_group("WorkflowRunStatus", "active"):
             with contextlib.suppress(Exception):
                 client.request(
                     f"/v1/workflow-runs/{cg_wf_id}/cancel",
@@ -312,7 +355,14 @@ def _run_freshness_slot(
         p_cd = client.send_prompt(sid_cd, f"{prefix} Conservative whole-root display check for {selector}.")
         sub_cd = str(p_cd.get("submission_id") or p_cd.get("id") or "")
         _answer_tool(client, sid_cd, "command", {"command": "cat -n gate.go"})
-        _answer_tool(client, sid_cd, "command", {"command": "echo VERIFY_OK gate.go", "verification": True})
+        cd_verify_call_id = str(uuid.uuid4())
+        _answer_tool(
+            client,
+            sid_cd,
+            "command",
+            {"command": "echo VERIFY_OK gate.go", "verification": True},
+            call_id=cd_verify_call_id,
+        )
         req_cd_after = client.wait_pending(sid_cd, timeout=120.0)
         pre_cd_snap_id, _ = _query_head_snapshot_state(sidecar.store_db_path, workspace, "unrelated.go")
         unrelated_new = "package gate\n\nfunc Helper() int { return 99 }\n"
@@ -327,16 +377,21 @@ def _run_freshness_slot(
         )
         client.respond(
             req_cd_after["id"],
-            tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "true"}}],
+            tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "true"})],
         )
         req_cd_close = client.wait_pending(sid_cd, timeout=120.0)
-        cd_sc = _extract_source_checks_from_pending(req_cd_close)
-        cd_checks = list(cd_sc.get("checks") or ()) if isinstance(cd_sc, Mapping) else []
-        cd_match = str(cd_checks[0].get("source_match") or "") if cd_checks and isinstance(cd_checks[0], Mapping) else ""
+        cd_summary = _read_verification_summary_from_pending(req_cd_close)
+        cd_attempt = _select_verification_attempt(cd_summary, cd_verify_call_id)
+        cd_match = str(cd_attempt.get("source_match") or "") if cd_attempt else ""
         client.respond(req_cd_close["id"], content=default_close_text)
         client.wait_settled(sid_cd, submission_id=sub_cd, timeout=90.0)
-        if cd_match != "different_source":
-            divergences.append(f"conservative_unrelated_edit_display_not_stale:source_match={cd_match!r}")
+        cd_persisted_summary = _query_persisted_closeout_verification_summary(sidecar.store_db_path, sid_cd)
+        cd_persisted_attempt = _select_verification_attempt(cd_persisted_summary, cd_verify_call_id)
+        cd_persisted_match = str(cd_persisted_attempt.get("source_match") or "") if cd_persisted_attempt else ""
+        if cd_match not in _PENDING_STALE_SOURCE_MATCHES:
+            divergences.append(f"conservative_unrelated_edit_pending_unexpected:source_match={cd_match!r}")
+        if cd_persisted_attempt is None or cd_persisted_match != "different_source":
+            divergences.append(f"conservative_unrelated_edit_display_not_stale:source_match={cd_persisted_match!r}")
 
         conservative_unrelated = {
             "gate_session_id": sid_cg,
@@ -345,6 +400,7 @@ def _run_freshness_slot(
             "gate_failed_leaves": cg_leaves,
             "display_session_id": sid_cd,
             "display_source_match": cd_match,
+            "display_persisted_source_match": cd_persisted_match,
             "display_recapture_wait": cd_recapture_wait,
         }
 
@@ -370,8 +426,10 @@ def _run_freshness_slot(
         },
         "default_session_display": {
             "session_id": sid_default,
-            "source_checks": source_checks,
+            "verification_summary": verification_summary,
             "latest_source_match": observed_match,
+            "persisted_verification_summary": persisted_summary,
+            "persisted_source_match": persisted_match,
             "recapture_wait": display_recapture_wait,
         },
         "conservative_admitted_unrelated_edit": conservative_unrelated,

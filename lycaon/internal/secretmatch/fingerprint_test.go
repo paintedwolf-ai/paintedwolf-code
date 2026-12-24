@@ -53,7 +53,7 @@ func TestFingerprintKeyPersistsInPrivateCredentialStore(t *testing.T) {
 }
 
 func TestMatcherReturnsFingerprintWithoutRetainingSecret(t *testing.T) {
-	m, err := BuildMatcher(Bundled())
+	m, err := BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	fingerprinter, err := NewFingerprinter([]byte(strings.Repeat("k", fingerprintKeyBytes)))
 	testutil.FailErr(t, "construct fingerprinter", err)

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/descriptors"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/workscope"
 )
@@ -34,20 +35,27 @@ type watcherRegistry struct {
 	replacing map[string]*replacementFence
 	maxDirs   int
 	// budget is process-wide: one descriptor pool for every worktree watcher.
-	budget   *descriptors.WatchRegistrations
-	closed   bool
-	work     workscope.Group
-	debounce *debouncer
+	budget         *descriptors.WatchRegistrations
+	credConsumers  map[string]int
+	credRegGen     map[string]uint64
+	incarnationSeq uint64
+	closed         bool
+	work           workscope.Group
+	debounce       *debouncer
+	credDebounce   *debouncer
 }
 
 // newWatcherRegistry returns an empty registry.
 func newWatcherRegistry() *watcherRegistry {
 	return &watcherRegistry{
-		byDir:     map[string]*worktreeWatcher{},
-		replacing: map[string]*replacementFence{},
-		maxDirs:   descriptors.MaxWatchDirectories,
-		budget:    descriptors.NewWatchRegistrations(descriptors.MaxWatchDirectories),
-		debounce:  newDebouncer(DefaultDebounce),
+		byDir:         map[string]*worktreeWatcher{},
+		replacing:     map[string]*replacementFence{},
+		credConsumers: map[string]int{},
+		credRegGen:    map[string]uint64{},
+		maxDirs:       descriptors.MaxWatchDirectories,
+		budget:        descriptors.NewWatchRegistrations(descriptors.MaxWatchDirectories),
+		debounce:      newDebouncer(DefaultDebounce),
+		credDebounce:  newStreamDebouncer(DefaultDebounce, credentialBus),
 	}
 }
 
@@ -95,6 +103,8 @@ type WatchCoverage struct {
 	// Recursive means one root registration observes every descendant, so
 	// Watched counts registrations rather than covered directories.
 	Recursive bool
+	// Incarnation uniquely identifies one physical watcher binding in this process.
+	Incarnation uint64
 	// Opened is the generation of the watch's opening resync; every later
 	// change reaches observers as an event.
 	Opened Epoch
@@ -112,10 +122,19 @@ func NotifyCoverageResync(ctx context.Context, root string) {
 
 // NotifyCoverageResync is the instance form of the package-level NotifyCoverageResync.
 func (r *watcherRegistry) NotifyCoverageResync(ctx context.Context, root string) {
-	ev := Event{ProjectDir: root, Kind: WorktreeChanged, Source: SourceWatcher,
+	key := canonicalDir(root)
+	if r != nil && key != "" {
+		r.mu.Lock()
+		w := r.byDir[key]
+		r.mu.Unlock()
+		if w != nil {
+			w.waitOpeningReservation(ctx)
+		}
+	}
+	ev := Event{ProjectDir: root, Kind: WorktreeChanged, Source: SourceWatcher, ProducerCause: CauseCoverageResync,
 		Changes: []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}}
-	if c := r.Coverage(root); c.Watching && !c.Faulted && c.Truncated == 0 {
-		ev.OpenedEpoch = c.Opened.Value
+	if c := r.Coverage(root); c.Watching && !c.Faulted && c.Truncated == 0 && c.Incarnation != 0 && c.Opened.BootID != "" && c.Opened.Value != 0 {
+		ev.Opening = OpeningProvenance{Incarnation: c.Incarnation, Epoch: c.Opened}
 	}
 	Notify(ctx, ev)
 }
@@ -196,6 +215,7 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	}
 	if existing, ok := r.byDir[key]; ok {
 		r.mu.Unlock()
+		existing.waitOpeningReservation(ctx)
 		if !existing.needsRebind() {
 			return
 		}
@@ -226,16 +246,32 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	if err != nil {
 		r.mu.Unlock()
 		if !errors.Is(err, descriptors.ErrCapacity) && !errors.Is(err, syscall.ENOSPC) {
-			slog.WarnContext(ctx, "worktree watch could not start", "root", key, "err", err)
+			slog.WarnContext(ctx, "worktree watch could not start", "root_hash", observability.OpaqueRootHash(key), "error_class", watchErrorClass(err))
 		}
 		return
 	}
-	w.starting = true
+	w.startup.begin()
 	w.refs.work = &r.work
+	r.incarnationSeq++
+	w.incarnation = r.incarnationSeq
+	if r.credConsumers[key] > 0 {
+		w.cred.registered = true
+		w.cred.appliedGen = r.credRegGen[key]
+		if _, ok := w.watched[key]; ok {
+			if w.watchOwners == nil {
+				w.watchOwners = map[string]watchConsumers{}
+			}
+			w.watchOwners[key] = w.consumersOfLocked(key) | watchConsumerCredential
+		}
+	}
 	if r.debounce == nil {
 		r.debounce = newDebouncer(DefaultDebounce)
 	}
+	if r.credDebounce == nil {
+		r.credDebounce = newStreamDebouncer(DefaultDebounce, credentialBus)
+	}
 	w.debounce = r.debounce
+	w.cred.debounce = r.credDebounce
 	loopCtx, finish, err := r.work.Begin(context.WithoutCancel(ctx))
 	if err != nil {
 		w.close()
@@ -245,25 +281,38 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	w.loopContext = loopCtx
 	r.byDir[key] = w
 	r.mu.Unlock()
+	// Reserve the exact opening epoch before returning so concurrent callers
+	// never sample a later CurrentEpoch or take a cut before the opening cut.
+	initial, reserved := w.debounce.NotifyOpeningResync(loopCtx, key, w.incarnation)
+	w.mu.Lock()
+	if !w.closed && reserved.Value != 0 {
+		w.opened = reserved
+	} else if !w.closed {
+		w.faulted = true
+		w.lossEpoch++
+	}
+	openingReady := w.startup.finishOpening()
+	var earlyReady chan struct{}
+	if initial == nil {
+		earlyReady = w.startup.finish()
+	}
+	w.mu.Unlock()
+	if openingReady != nil {
+		close(openingReady)
+	}
+	if earlyReady != nil {
+		close(earlyReady)
+	}
 	coverage := w.coverage()
 	slog.InfoContext(ctx, "worktree watch bound",
-		"root", key, "recursive", coverage.Recursive, "complete", coverage.Complete)
-	// Reopening coverage must account for changes from the unwatched interval.
-	initial := w.debounce.NotifyWorktreeChanges(loopCtx, key, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
-	w.mu.Lock()
-	w.opened = CurrentEpoch(key)
-	w.mu.Unlock()
+		"root_hash", observability.OpaqueRootHash(key), "recursive", coverage.Recursive, "complete", coverage.Complete)
+	if initial == nil {
+		finish()
+		return
+	}
 	go func() {
 		defer finish()
-		select {
-		case <-initial:
-		case <-w.done:
-			return
-		}
-		w.mu.Lock()
-		w.starting = false
-		w.mu.Unlock()
-		w.loop(loopCtx)
+		w.loop(loopCtx, initial)
 	}()
 }
 
@@ -287,20 +336,23 @@ func (r *watcherRegistry) SeedExisting(ctx context.Context, root string, directo
 }
 
 func (r *watcherRegistry) seedWatcher(ctx context.Context, key string, w *worktreeWatcher, directories []WatchDirectory) {
-	policyUnwatched := 0
+	if len(directories) == 0 {
+		return
+	}
+	uniqueBoundaries := map[string]struct{}{}
 	filtered := make([]WatchDirectory, 0, len(directories))
 	for _, directory := range directories {
 		rel, err := filepath.Rel(key, directory.Path)
-		if err == nil && w.scope.BoundaryPath(filepath.ToSlash(rel), true) != "" {
-			if w.scope.BoundaryDir(filepath.ToSlash(rel)) != "" {
-				policyUnwatched++
+		if err == nil {
+			if boundary := firstBoundaryRoot(w.scope, filepath.ToSlash(rel)); boundary != "" {
+				uniqueBoundaries[boundary] = struct{}{}
+				continue
 			}
-			continue
 		}
 		filtered = append(filtered, directory)
 	}
 	w.mu.Lock()
-	w.policyUnwatched = policyUnwatched
+	w.policyUnwatched = len(uniqueBoundaries)
 	w.mu.Unlock()
 	eligible := watchOrder(key, filtered)
 	// An empty catalog cannot resolve an existing coverage shortfall.
@@ -332,7 +384,7 @@ func (r *watcherRegistry) seedWatcher(ctx context.Context, key string, w *worktr
 	w.setTruncated(missing)
 	coverage := w.coverage()
 	slog.InfoContext(ctx, "worktree watch seeded",
-		"root", key, "directories", len(eligible), "watched", coverage.Watched, "unwatched", coverage.Truncated)
+		"root_hash", observability.OpaqueRootHash(key), "directories", len(eligible), "watched", coverage.Watched, "unwatched", coverage.Truncated)
 }
 
 // seedCandidate is one registrable catalog directory and its sort depth.

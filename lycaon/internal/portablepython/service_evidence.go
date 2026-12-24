@@ -116,6 +116,9 @@ func (s *Service) finalizeResponse(
 	// Populate pythonevidence.ExecutionLedger and project EvidenceSummary.
 	submittedSource := req.Code
 	if submittedSource == "" {
+		submittedSource = req.SubmittedScript
+	}
+	if submittedSource == "" {
 		submittedSource = req.Script
 	}
 	if submittedSource == "" {
@@ -227,6 +230,20 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 	resp.UnresolvedPlaces = unresolvedPlaces(screenedStdout, screenedStderr, docs, scr)
 	redactedTotal := redStdout + redStderr
 
+	if !resp.OutsidePaths.Empty() {
+		screenedOutside := resp.OutsidePaths.Clone()
+		for i := range screenedOutside.Samples {
+			if screenedOutside.Samples[i].Withheld {
+				screenedOutside.Samples[i].Path = ""
+				continue
+			}
+			screenedPath, red := pythonevidence.ScreenText(scr, screenedOutside.Samples[i].Path)
+			screenedOutside.Samples[i].Path = screenedPath
+			redactedTotal += red
+		}
+		resp.OutsidePaths = screenedOutside
+	}
+
 	if resp.Stop != nil && resp.Stop.Reason != "" {
 		cp := *resp.Stop
 		screenedReason, redStop := pythonevidence.ScreenText(scr, cp.Reason)
@@ -289,7 +306,7 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 
 func unresolvedPlaces(stdout, stderr string, docs *pythondocuments.EvidenceLog, scr pythonevidence.SecretScreener) []pythonruntime.ReferencePlace {
 	var out []pythonruntime.ReferencePlace
-	for _, stream := range []struct{ kind, text string }{{"stdout", stdout}, {"stderr", stderr}} {
+	for _, stream := range []struct{ kind, text string }{{pythonruntime.ReferencePlaceStdout, stdout}, {pythonruntime.ReferencePlaceStderr, stderr}} {
 		if count := len(secretmatch.ReferenceTokenIndexes(stream.text)); count > 0 {
 			out = append(out, pythonruntime.ReferencePlace{Kind: stream.kind, Count: count})
 		}
@@ -298,7 +315,7 @@ func unresolvedPlaces(stdout, stderr string, docs *pythondocuments.EvidenceLog, 
 		for _, pub := range docs.Publications() {
 			if pub.ReferenceCount > 0 {
 				path, _ := pythonevidence.ScreenText(scr, pub.Target.RelPath)
-				out = append(out, pythonruntime.ReferencePlace{Kind: "file", Path: path, PathID: sha256.Sum256([]byte(pub.Target.RelPath)), Count: pub.ReferenceCount})
+				out = append(out, pythonruntime.ReferencePlace{Kind: pythonruntime.ReferencePlaceFile, Path: path, PathID: sha256.Sum256([]byte(pub.Target.RelPath)), Count: pub.ReferenceCount})
 			}
 		}
 	}

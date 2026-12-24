@@ -3,16 +3,14 @@ package compaction
 import (
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const overlayPromoteDietTombstone = "[overlay-promote diet — elided; use preview_overlay or promote_overlay(overlay_id)]"
 
-var overlayPromoteDietTools = map[string]struct{}{
-	"preview_overlay": {},
-	"promote_overlay": {},
-	"reject_overlay":  {},
-	"pack_board":      {},
+func isOverlayPromoteDietTool(name string) bool {
+	return toolcontract.IsClass(name, toolcontract.ClassOverlayPromote) || name == toolcontract.ToolPackBoard
 }
 
 // DietOverlayPromoteMessages retains the latest overlay assessments and pack board.
@@ -37,7 +35,7 @@ func DietOverlayPromoteMessages(messages []api.Message) []api.Message {
 			continue
 		}
 		name := strings.TrimSpace(strings.ToLower(call.Name))
-		if _, dietTool := overlayPromoteDietTools[name]; dietTool {
+		if isOverlayPromoteDietTool(name) {
 			if !keep[i] {
 				out[i].Content = overlayPromoteDietTombstone
 			}
@@ -60,10 +58,10 @@ func overlayPromoteKeepIndices(messages []api.Message, calls map[int]api.ToolCal
 			continue
 		}
 		name := strings.TrimSpace(strings.ToLower(call.Name))
-		switch name {
-		case "pack_board":
+		switch {
+		case name == toolcontract.ToolPackBoard:
 			lastPackBoard = i
-		case "preview_overlay", "promote_overlay", "reject_overlay":
+		case toolcontract.IsClass(name, toolcontract.ClassOverlayPromote):
 			overlayID := overlayPromoteToolOverlayID(call.Args)
 			if overlayID == "" {
 				continue

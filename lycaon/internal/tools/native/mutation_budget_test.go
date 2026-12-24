@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -35,7 +36,7 @@ func padTo(prefix, comment string, size int) string {
 func requireSizeReject(t *testing.T, err error, minSize int) {
 	t.Helper()
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "EDIT_FILE_TOO_LARGE" {
+	if reject == nil || reject.Code != policycode.EditFileTooLarge {
 		t.Fatalf("err = %v, want EDIT_FILE_TOO_LARGE", err)
 	}
 	if got, _ := reject.Data["max_file_bytes"].(int64); got != readcaps.MaxMutationBytes {
@@ -107,7 +108,7 @@ func TestOpenDocumentOverTheBudgetRejectsEdits(t *testing.T) {
 func TestGuardMutationContent(t *testing.T) {
 	testutil.FailErr(t, "text content", guardMutationContent("write", "a.py", "ok"))
 	var reject *toolrejection.ToolReject
-	if err := guardMutationContent("write", "a.bin", "a\x00b"); !errors.As(err, &reject) || reject.Code != "WRITE_BINARY_DENIED" {
+	if err := guardMutationContent("write", "a.bin", "a\x00b"); !errors.As(err, &reject) || reject.Code != policycode.WriteBinaryDenied {
 		t.Fatalf("binary content = %v, want WRITE_BINARY_DENIED", err)
 	}
 	requireSizeReject(t, guardMutationContent("write", "big.txt", strings.Repeat("x", readcaps.MaxMutationBytes+1)), readcaps.MaxMutationBytes+1)

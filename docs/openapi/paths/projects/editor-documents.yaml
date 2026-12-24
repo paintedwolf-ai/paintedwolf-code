@@ -3,6 +3,7 @@ paths:
     post:
       tags: [projects]
       operationId: openEditorDocument
+      x-rate-limit: editor
       x-person-action: none
       summary: Open or resume a workspace-pinned editor document
       description: Opens writable text as a collaborative document, preserving any unsaved draft. Read-only files return source_read_only and remain available through the source reader.
@@ -41,6 +42,7 @@ paths:
     put:
       tags: [projects]
       operationId: replaceEditorDocumentRetention
+      x-rate-limit: editor
       x-person-action: none
       summary: Replace this person's open tab references for a window
       parameters:
@@ -72,6 +74,7 @@ paths:
     post:
       tags: [projects]
       operationId: readEditorDocumentStatuses
+      x-rate-limit: editor
       x-person-action: none
       summary: Read bounded document metadata without loading text or joining replicas
       parameters:
@@ -107,6 +110,7 @@ paths:
     put:
       tags: [projects]
       operationId: replaceEditorDocument
+      x-rate-limit: editor
       x-person-action: none
       summary: Persist a draft using a compare-and-swap revision
       description: Replaces the host draft without writing the workspace file. The draft must be encodable within the 4 MiB source-file cap; invalid or oversize content is rejected without changing the stored revision.
@@ -267,6 +271,7 @@ paths:
     post:
       tags: [projects]
       operationId: syncEditorDocument
+      x-rate-limit: editor
       x-person-action: none
       summary: Synchronize a collaborative replica and join presence
       parameters:
@@ -298,6 +303,7 @@ paths:
     post:
       tags: [projects]
       operationId: submitEditorDocumentUpdate
+      x-rate-limit: editor
       x-person-action: none
       summary: Durably accept an idempotent collaborative update
       parameters:
@@ -329,6 +335,7 @@ paths:
     post:
       tags: [projects]
       operationId: leaveEditorDocument
+      x-rate-limit: exempt
       x-person-action: none
       summary: Leave document presence
       parameters:
@@ -357,6 +364,7 @@ paths:
     post:
       tags: [projects]
       operationId: publishEditorDocumentPresence
+      x-rate-limit: presence
       x-person-action: none
       summary: Publish ephemeral relative cursor positions
       parameters:
@@ -455,6 +463,7 @@ paths:
     post:
       tags: [projects]
       operationId: observeEditorDocument
+      x-rate-limit: editor
       x-person-action: none
       summary: Compare an editor document's saved base with the workspace file
       description: Reconciles through the same host transition as filesystem observation. Clean documents adopt current editable bytes; dirty documents retain their draft and saved base and update divergence. Unsupported current bytes leave the document diverged so the client can refresh its presentation.

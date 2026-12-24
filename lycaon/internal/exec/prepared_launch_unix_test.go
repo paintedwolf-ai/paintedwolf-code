@@ -286,9 +286,8 @@ func TestPreparedStrictBoundaryNeverFallsBackToHostExecution(t *testing.T) {
 	outside := filepath.Join(protected, "forbidden-effect")
 	// Standard temp/cache data roots are intentionally writable. A synthetic
 	// key-material floor makes refusal independent of the machine's temp layout.
-	previous := confine.KeyMaterialWritePaths()
-	confine.SetKeyMaterialPathsSource(func() []string { return []string{protected} })
-	t.Cleanup(func() { confine.SetKeyMaterialPathsSource(func() []string { return previous }) })
+	previous := confine.SetKeyMaterialSource(func() confine.KeyMaterial { return confine.KeyMaterial{Paths: []string{protected}} })
+	t.Cleanup(func() { confine.SetKeyMaterialSource(previous) })
 
 	boundary := &confine.Confinement{Roots: []string{root}, Network: confine.NetworkDeny}
 	plan := AgentLaunch(LaunchAgentCommand, "synthetic strict native boundary refusal", boundary).WithPathAuthority(confine.NativeLaunchPaths(root))

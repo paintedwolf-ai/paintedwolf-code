@@ -36,10 +36,9 @@ describe("draft-model", () => {
     }
   });
 
-  it("classifies committed draft rows that call tools as intermediate steps", () => {
+  it("classifies intermediate steps by their declared status", () => {
     for (const row of rows) {
-      const expected = row.kind === "draft" && row.draft_status === "committed" &&
-        row.tool_calls.length > 0;
+      const expected = row.draft_status === "step";
       expect(isCoordinatorIntermediateStep(row), JSON.stringify(row)).toBe(expected);
     }
   });

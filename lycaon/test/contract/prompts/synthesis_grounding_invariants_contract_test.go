@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/closeoutevidence"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -58,8 +59,8 @@ func TestSynthesisGroundingInvariants_closeoutCitationAuditUsesCloseoutEvidenceU
 	if v := audit(`Retention surveyed [internal/retention.go:1 "package retention"].`); v.Code != "" || v.Grounding == nil || !v.Grounding.Traced {
 		t.Fatalf("leg-observed citation verdict = %+v, want traced", v)
 	}
-	if v := audit(`A phantom path [phantom.go:1 "package phantom"].`); v.Code != guidance.SynthHandleNotInLegsCode {
-		t.Fatalf("unobserved citation code = %q, want %q", v.Code, guidance.SynthHandleNotInLegsCode)
+	if v := audit(`A phantom path [phantom.go:1 "package phantom"].`); v.Code != policycode.SynthHandleNotInLegs.String() {
+		t.Fatalf("unobserved citation code = %q, want %q", v.Code, policycode.SynthHandleNotInLegs)
 	}
 }
 

@@ -122,3 +122,45 @@ func TestRenderMarkdownAndBuildDigest(t *testing.T) {
 		t.Fatalf("unset snapshot = %+v", other)
 	}
 }
+
+func TestInitialProgressItemStateAndValidateMutationFromIndependentInputs(t *testing.T) {
+	predicateCases := []struct {
+		state string
+		want  bool
+	}{
+		{state: "pending", want: true},
+		{state: "optional", want: true},
+		{state: "done", want: false},
+		{state: "na", want: false},
+		{state: "", want: false},
+		{state: "unknown", want: false},
+	}
+	for _, tc := range predicateCases {
+		if got := progress.IsInitialProgressItemState(tc.state); got != tc.want {
+			t.Fatalf("IsInitialProgressItemState(%q) = %t, want %t", tc.state, got, tc.want)
+		}
+	}
+
+	mutationCases := []struct {
+		state      string
+		wantAccept bool
+	}{
+		{state: "", wantAccept: true},
+		{state: "pending", wantAccept: true},
+		{state: "optional", wantAccept: true},
+		{state: "done", wantAccept: false},
+		{state: "na", wantAccept: false},
+		{state: "unknown", wantAccept: false},
+	}
+	for _, tc := range mutationCases {
+		err := progress.ValidateMutation(progress.Mutation{
+			Add: []progress.AddRowSpec{{Label: "step", State: tc.state}},
+		})
+		if tc.wantAccept && err != nil {
+			t.Fatalf("ValidateMutation(add.state=%q) returned unexpected error: %v", tc.state, err)
+		}
+		if !tc.wantAccept && err == nil {
+			t.Fatalf("ValidateMutation(add.state=%q) unexpectedly accepted non-initial state", tc.state)
+		}
+	}
+}

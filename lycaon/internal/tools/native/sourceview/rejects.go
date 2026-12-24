@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/filekind"
@@ -18,7 +19,7 @@ import (
 // DirectoryReject reports an attempt to read or mutate a directory where a file is required.
 func DirectoryReject(displayPath string) error {
 	return &toolrejection.ToolReject{
-		Code: "READ_IS_DIRECTORY",
+		Code: policycode.ReadIsDirectory,
 		Data: map[string]any{"path": displayPath},
 	}
 }
@@ -29,7 +30,7 @@ func PathNotFound(tool, relPath, fullPath string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return &toolrejection.ToolReject{
-			Code: "READ_PATH_NOT_FOUND",
+			Code: policycode.ReadPathNotFound,
 			Data: map[string]any{"path": relPath, "tool": tool},
 		}
 	}
@@ -52,14 +53,14 @@ func PathNotFound(tool, relPath, fullPath string) error {
 	if len(suggestions) > 0 {
 		data["suggestions"] = suggestions
 	}
-	return &toolrejection.ToolReject{Code: "READ_PATH_NOT_FOUND", Data: data}
+	return &toolrejection.ToolReject{Code: policycode.ReadPathNotFound, Data: data}
 }
 
 func PatternInvalid(path string, err error) error {
-	return safecmd.Reject("STRUCTURAL_PATTERN_INVALID", map[string]any{"path": path, "reason": err.Error()})
+	return safecmd.Reject(policycode.StructuralPatternInvalid, map[string]any{"path": path, "reason": err.Error()})
 }
 func LanguageUnknown(path, lang string) error {
-	return safecmd.Reject("STRUCTURAL_LANG_UNKNOWN", map[string]any{"path": path, "detail": fmt.Sprintf("unknown grammar %q", lang), "structural_languages": filekind.SupportedLanguages()})
+	return safecmd.Reject(policycode.StructuralLangUnknown, map[string]any{"path": path, "detail": fmt.Sprintf("unknown grammar %q", lang), "structural_languages": filekind.SupportedLanguages()})
 }
 
 func ParseReject(path, phase string, err error) *toolrejection.ToolReject {
@@ -73,9 +74,9 @@ func ParseReject(path, phase string, err error) *toolrejection.ToolReject {
 	}
 	data := failure.Facts(phase)
 	data["path"] = path
-	code := "SOURCE_PARSE_FAILED"
+	code := policycode.SourceParseFailed
 	if failure.Incomplete() {
-		code = "SOURCE_PARSE_INCOMPLETE"
+		code = policycode.SourceParseIncomplete
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data}
 }

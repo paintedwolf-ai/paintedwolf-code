@@ -12,8 +12,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -491,7 +492,7 @@ func (r *programRun) statePrintedPages() {
 	}
 	out.WithLock(func(out *tools.ToolInvocationOut) {
 		for _, page := range pages {
-			out.Facts = out.Facts.WithFeedback(toolrejection.HTTPRequestWebPageCode, map[string]any{
+			out.Facts = out.Facts.WithFeedback(policycode.HttpRequestWebPage, map[string]any{
 				"host":         page.Host,
 				"bytes":        strconv.FormatInt(page.Bytes, 10),
 				"content_type": page.ContentType,

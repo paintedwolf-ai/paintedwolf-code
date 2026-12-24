@@ -24,7 +24,7 @@ func TestWorkerSummariesPreserveEveryUnfinishedStatus(t *testing.T) {
 			snapshot := api.BoardSnapshot{Workers: &api.BoardWorkersSlice{"tasks": tasks}}
 			summary := BuildBoardSummary(snapshot)
 			line := packboard.FormatWorkLine(tasks, time.Now())
-			terminal := status == api.WorkerStatusComplete || status == api.WorkerStatusFailed || status == api.WorkerStatusCanceled
+			terminal := status.IsTerminal()
 			if strings.Contains(summary, "All workers complete") != (status == api.WorkerStatusComplete) {
 				t.Fatalf("status %q misrepresented by summary %q", status, summary)
 			}
@@ -45,7 +45,7 @@ func TestWorkerSummariesPreserveEveryUnfinishedStatus(t *testing.T) {
 func TestWorkerSummariesPreserveGradedDelivery(t *testing.T) {
 	for _, grade := range []string{"complete", "partial", "blocked", "", "unknown"} {
 		t.Run(grade, func(t *testing.T) {
-			result := &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: grade}}
+			result := &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatus(grade)}}
 			if grade == "" {
 				result = nil
 			}
@@ -87,7 +87,7 @@ func TestWorkerOutcomeConservationAcrossStateProduct(t *testing.T) {
 		for _, grade := range grades {
 			for _, merge := range merges {
 				task := api.WorkerTask{ID: fmt.Sprintf("%s/%s/%s", status, grade, merge), Status: status, MergeStatus: merge,
-					Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: grade}}}
+					Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatus(grade)}}}
 				corpus = append(corpus, task)
 				want := ""
 				switch status {
@@ -144,5 +144,33 @@ func TestWorkerOutcomeConservationAcrossStateProduct(t *testing.T) {
 			}
 		}
 		slices.Reverse(corpus)
+	}
+}
+
+func TestBoardOverlayCountsSurviveProjection(t *testing.T) {
+	var tasks []api.WorkerTask
+	expected := make(map[api.WorkerMergeStatus]int)
+	for i, status := range api.AllWorkerMergeStatusValues() {
+		for range i + 1 {
+			tasks = append(tasks, api.WorkerTask{MergeStatus: status})
+		}
+		if status == api.WorkerMergeStatusApplying {
+			status = api.WorkerMergeStatusPending
+		}
+		expected[status] += i + 1
+	}
+	if got := packboard.CountOverlayMerges(tasks); !reflect.DeepEqual(got, expected) {
+		t.Fatalf("overlay counts %v, want %v", got, expected)
+	}
+	snapshot := api.BoardSnapshot{Workers: &api.BoardWorkersSlice{"tasks": tasks}}
+	summary := BuildBoardSummary(snapshot)
+	orientation := strings.Join(packboard.BuildOrientationLines(snapshot, packboard.OrientOpts{}), "\n")
+	for status, n := range expected {
+		if !strings.Contains(summary, fmt.Sprintf("%d overlay(s) %s", n, status)) || !strings.Contains(orientation, fmt.Sprintf("%d %s", n, status)) {
+			t.Errorf("lost %d %s across board outputs: %s / %s", n, status, summary, orientation)
+		}
+	}
+	if got := packboard.FormatBranchMergeLine([]api.WorkerTask{{}, {MergeStatus: "future"}}); got != "" {
+		t.Errorf("invented a known merge state for missing or unknown data: %s", got)
 	}
 }

@@ -33,7 +33,7 @@ func VertexProject(ctx context.Context) (string, error) {
 	return "", fmt.Errorf("vertex: Google Cloud project is not configured")
 }
 
-func VertexReadiness(ctx context.Context) (configuration, authentication string) {
+func VertexReadiness(ctx context.Context) (configuration ConfigurationState, authentication AuthenticationState) {
 	projectConfigured := false
 	for _, env := range []string{"GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT"} {
 		if strings.TrimSpace(os.Getenv(env)) != "" {
@@ -45,13 +45,13 @@ func VertexReadiness(ctx context.Context) (configuration, authentication string)
 	if !projectConfigured && err == nil && creds != nil && strings.TrimSpace(creds.ProjectID) != "" {
 		projectConfigured = true
 	}
-	configuration = "invalid"
+	configuration = ConfigurationInvalid
 	if projectConfigured && ValidRegionIdentifier(VertexRegion()) {
-		configuration = "valid"
+		configuration = ConfigurationValid
 	}
-	authentication = "missing"
+	authentication = AuthenticationMissing
 	if err == nil && creds != nil && creds.TokenSource != nil {
-		authentication = "unverified"
+		authentication = AuthenticationUnverified
 	}
 	return configuration, authentication
 }

@@ -1,3 +1,4 @@
+import { SOURCE_READER_ROW_KIND } from "../../../api/vocab.generated.ts";
 import { SECRET_SPAN_CLASSES } from "../secrets/secret-span-decorations.ts";
 import { Text } from "@codemirror/state";
 import { secretSpanMarks } from "../secrets/secret-span-model.ts";
@@ -17,7 +18,7 @@ export function readerSecretSpans(row: SourceReaderRow) {
 
 /** Independent ranges keep change backgrounds continuous across syntax boundaries. */
 export function readerMarks(row: SourceReaderRow, match?: { from: number; to: number }): ReaderMark[] {
-  const marks: ReaderMark[] = row.changed.map(span => ({ ...span, class: row.kind === "delete" ? "cm-deletedText" : "cm-changedText" }));
+  const marks: ReaderMark[] = row.changed.map(span => ({ ...span, class: row.kind === SOURCE_READER_ROW_KIND.DELETE ? "cm-deletedText" : "cm-changedText" }));
   if (match) marks.push({ ...match, class: "den-source-reader__find-active" });
   for (const span of readerSecretSpans(row)) marks.push({ from: span.from, to: span.to,
     class: SECRET_SPAN_CLASSES[span.state], title: span.ruleTitle || span.ruleId });

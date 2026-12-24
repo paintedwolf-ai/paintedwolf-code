@@ -9,7 +9,8 @@ import shutil
 import stat
 import subprocess
 
-EXTENSIONS = {"deb": ".deb", "rpm": ".rpm", "pacman": ".pkg.tar.zst"}
+from .native_package_records import DiagnosticPackage, PartialDiagnostics
+from .support_matrix import package_extensions
 
 
 def retain(source, output, controller):
@@ -22,9 +23,10 @@ def retain(source, output, controller):
         return subprocess.check_output(["git","--no-replace-objects","-C",str(source),"rev-parse",value],text=True).strip()
     commit,tree=git("HEAD"),git("HEAD^{tree}")
     bundle=source/"lycaon-den/src-tauri/target"
+    extensions = package_extensions()
     selected=sorted(path for path in bundle.glob("*/release/bundle/*/*")
-                    if path.parent.name in EXTENSIONS and path.name.startswith("painted-wolf-code")
-                    and path.name.endswith(EXTENSIONS[path.parent.name]) and path.is_file())
+                    if path.parent.name in extensions and path.name.startswith("painted-wolf-code")
+                    and path.name.endswith("." + extensions[path.parent.name]) and path.is_file())
     if len(selected)>16:
         raise ValueError("partial diagnostics require a bounded native package set")
     output.mkdir(parents=True,mode=0o700)
@@ -49,11 +51,13 @@ def retain(source, output, controller):
                 if identity(before)!=identity(after) or identity(after)!=identity(path.lstat()):
                     raise ValueError("partial package changed during retention")
             target.chmod(0o600)
-            rows.append({"file":target.name,"source_path":path.relative_to(source).as_posix(),
-                         "sha256":digest.hexdigest(),"bytes":before.st_size})
-        report={"format_version":1,"scope":"partial-build-diagnostics","source_commit":commit,"source_tree":tree,
-                "controller_commit":controller,"complete_candidate":False,"installed_qualified":False,
-                "publication_authority":False,"packages":rows}
+            rows.append(DiagnosticPackage(file=target.name, source_path=path.relative_to(source).as_posix(),
+                                          sha256=digest.hexdigest(), bytes=before.st_size))
+        report=PartialDiagnostics(
+            format_version=1, scope="partial-build-diagnostics", source_commit=commit, source_tree=tree,
+            controller_commit=controller, complete_candidate=False, installed_qualified=False,
+            publication_authority=False, packages=rows,
+        )
         (output/"diagnostics.json").write_text(json.dumps(report,sort_keys=True,indent=2)+"\n")
         return report
     except BaseException:

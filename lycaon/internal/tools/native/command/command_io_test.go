@@ -1,10 +1,10 @@
 package command
 
 import (
-	"github.com/lycaon/lycaon/internal/toolcontract"
-
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"maps"
 	"os"
@@ -99,7 +99,7 @@ func TestCommandIORedirectRejectsOutOfScope(t *testing.T) {
 		t.Fatal("expected write-scope rejection")
 	}
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "WRITE_SCOPE_DENIED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.WriteScopeDenied {
 		t.Fatalf("err = %v want WRITE_SCOPE_DENIED ToolReject", err)
 	}
 	if reject.Data["kind"] != "redirect" {
@@ -124,7 +124,7 @@ func TestCommandIORedirectRejectsOutOfScopeVerify(t *testing.T) {
 		t.Fatal("expected write-scope rejection")
 	}
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "WRITE_SCOPE_DENIED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.WriteScopeDenied {
 		t.Fatalf("err = %v want WRITE_SCOPE_DENIED ToolReject", err)
 	}
 	if reject.Data["kind"] != "redirect" || reject.Data["tool"] != "verify" {
@@ -146,7 +146,7 @@ func TestCommandIORedirectRejectsCoordinator(t *testing.T) {
 		t.Fatal("expected write-scope rejection")
 	}
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "WRITE_SCOPE_DENIED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.WriteScopeDenied {
 		t.Fatalf("err = %v want WRITE_SCOPE_DENIED ToolReject (coordinator redirect)", err)
 	}
 	if reject.Data["kind"] != "redirect" {
@@ -307,7 +307,7 @@ func TestBR09CommandRedirectAndEffectMapping(t *testing.T) {
 
 			err := redirectWriteScopeReject(t.Context(), nil, tctx, "out.txt", coordinatorProfileID, "command", scopeErr)
 			var tr *toolrejection.ToolReject
-			if !errors.As(err, &tr) || tr.Code != "COORDINATOR_ORCHESTRATE_WRITE_DENIED" {
+			if !errors.As(err, &tr) || tr.Code != policycode.CoordinatorOrchestrateWriteDenied {
 				t.Fatalf("redirectWriteScopeReject(%s) = %v, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", surf, err)
 			}
 			if tr.Data["workers_in_flight"] != 1 || tr.Data["results_pending"] != 1 || tr.Data["direct_work_returns"] != dwr {
@@ -315,11 +315,11 @@ func TestBR09CommandRedirectAndEffectMapping(t *testing.T) {
 			}
 
 			effRej := &toolrejection.ToolReject{
-				Code: "COMMAND_EFFECT_NOT_ALLOWED",
+				Code: policycode.CommandEffectNotAllowed,
 				Data: map[string]any{"command": "mkdir", "class": "mutation"},
 			}
 			mapped := mapOrchestrateCommandEffectReject(tctx, effRej)
-			if mapped == nil || mapped.Code != "COORDINATOR_ORCHESTRATE_WRITE_DENIED" {
+			if mapped == nil || mapped.Code != policycode.CoordinatorOrchestrateWriteDenied {
 				t.Fatalf("mapOrchestrateCommandEffectReject(%s) = %+v, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", surf, mapped)
 			}
 			if mapped.Data["workers_in_flight"] != 1 || mapped.Data["results_pending"] != 1 || mapped.Data["direct_work_returns"] != dwr || mapped.Data["turn_surface"] != surf {
@@ -332,7 +332,7 @@ func TestBR09CommandRedirectAndEffectMapping(t *testing.T) {
 		Identity: tools.InvocationIdentity{Agent: coordinatorProfileID},
 		Turn:     tools.InvocationTurn{TurnSurfaceID: "observe_investigate"},
 	}
-	if mapped := mapOrchestrateCommandEffectReject(obsCtx, &toolrejection.ToolReject{Code: "COMMAND_EFFECT_NOT_ALLOWED"}); mapped != nil {
+	if mapped := mapOrchestrateCommandEffectReject(obsCtx, &toolrejection.ToolReject{Code: policycode.CommandEffectNotAllowed}); mapped != nil {
 		t.Fatalf("observe_investigate should not map to COORDINATOR_ORCHESTRATE_WRITE_DENIED, got %+v", mapped)
 	}
 }

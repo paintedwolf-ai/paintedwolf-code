@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"context"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/pagecursor"
@@ -31,7 +32,11 @@ func (m *Service) GetTranscriptPage(ctx context.Context, id string, q api.Transc
 	if err != nil {
 		return page, err
 	}
-	page.Messages = messageview.TranscriptMessagesWithOrigins(stamped, origins)
+	summaries, err := m.missingWorkerSummaries(ctx, id, stamped)
+	if err != nil {
+		return page, err
+	}
+	page.Messages = messageview.TranscriptMessagesWithContext(stamped, origins, summaries)
 	page, err = messageview.BoundTranscriptPage(page, q.After != nil, func(ord int64) (string, error) {
 		return store.MessagePages.Encode(pagecursor.Scope(id), store.MessagePosition{Ord: ord})
 	})
@@ -77,6 +82,40 @@ func missingCallOwners(msgs []api.Message) []string {
 		missing = append(missing, assistantID)
 	}
 	return missing
+}
+
+// missingWorkerSummaries resolves the newest durable WorkerSummary and paired
+// SourceContext for any dispatch tool result on the page via the bounded typed
+// transcript store lookup so newer summaries on later pages always win over
+// older in-page summaries.
+func (m *Service) missingWorkerSummaries(ctx context.Context, sessionID string, msgs []api.Message) (map[string]messageview.WorkerSummaryProjection, error) {
+	if m == nil || m.transcriptStore == nil {
+		return nil, nil
+	}
+	jobIDs := missingSummaryJobs(msgs)
+	if len(jobIDs) == 0 {
+		return nil, nil
+	}
+	return m.transcriptStore.LatestWorkerSummaries(ctx, sessionID, jobIDs)
+}
+
+// missingSummaryJobs lists the workers whose dispatch results in msgs carry no
+// summary of their own.
+func missingSummaryJobs(msgs []api.Message) []string {
+	var jobIDs []string
+	seen := make(map[string]bool)
+	for _, msg := range msgs {
+		if msg.ToolResult == nil || msg.ToolResult.Dispatch == nil || msg.WorkerSummary != nil {
+			continue
+		}
+		jobID := strings.TrimSpace(msg.ToolResult.Dispatch.WorkerID)
+		if jobID == "" || seen[jobID] {
+			continue
+		}
+		seen[jobID] = true
+		jobIDs = append(jobIDs, jobID)
+	}
+	return jobIDs
 }
 
 // withPageTurnFacts keeps the clocks and receipts of the turns the bounded page

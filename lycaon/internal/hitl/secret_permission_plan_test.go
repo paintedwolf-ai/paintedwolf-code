@@ -25,7 +25,7 @@ func TestCompoundPermissionCarriesEveryApprovedPart(t *testing.T) {
 		Predicate:        hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySecret, Pattern: secretmatch.FingerprintDigest([]secretmatch.SecretFingerprint{"value"})},
 		SecretRecipients: []secretmatch.Recipient{recipient}, SecretFingerprints: []string{"value"}, Witness: hitl.SecretReleaseWitness([]secretmatch.Recipient{recipient})}
 	permission := &hitl.SecretPermission{ConnectPorts: []uint16{8080}, Fingerprints: []secretmatch.SecretFingerprint{"value"},
-		Screen: hitl.SecretScreen{Managed: true, SecretNames: []string{"Service password"}, Recipients: []secretmatch.Recipient{recipient}, DestinationID: recipient.ID, DestinationLabel: recipient.Label, DestinationKind: recipient.Kind, OriginKind: secretmatch.OriginField, SourcePath: "arguments"},
+		Screen: hitl.SecretScreen{Surface: string(recipient.Surface), Managed: true, SecretNames: []string{"Service password"}, Recipients: []secretmatch.Recipient{recipient}, DestinationID: recipient.ID, DestinationLabel: recipient.Label, DestinationKind: recipient.Kind, OriginKind: secretmatch.OriginField, SourcePath: "arguments"},
 		Offers: []hitl.ApprovalGrantOffer{{ID: grant.ID, Rung: hitl.ApprovalRungChat, Scope: grant.Scope, Grant: grant, Coverage: "Service password with the service"}}}
 	plan := facePolicyPlan(t, hitl.FaceContext{}, facePolicyOptions(false))
 	combined, err := hitl.ComposeSecretPermission(plan, action, permission, hitl.FaceContext{})

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/contributionkind"
 	"gopkg.in/yaml.v3"
 )
 
@@ -17,38 +18,34 @@ import (
 type Kind string
 
 const (
-	KindCommand        Kind = "commands"
-	KindMenu           Kind = "menus"
-	KindKeybinding     Kind = "keybindings"
-	KindEditorAction   Kind = "editor-actions"
-	KindConfiguration  Kind = "configuration"
-	KindMCPRequirement Kind = "mcp-requirements"
-	KindSearchSource   Kind = "search-sources"
-	KindOperation      Kind = "operations"
-	KindTheme          Kind = "themes"
+	KindCommand        Kind = contributionkind.Command
+	KindMenu           Kind = contributionkind.Menu
+	KindKeybinding     Kind = contributionkind.Keybinding
+	KindEditorAction   Kind = contributionkind.EditorAction
+	KindConfiguration  Kind = contributionkind.Configuration
+	KindMCPRequirement Kind = contributionkind.MCPRequirement
+	KindSearchSource   Kind = contributionkind.SearchSource
+	KindOperation      Kind = contributionkind.Operation
+	KindTheme          Kind = contributionkind.Theme
 )
 
 // Kinds returns every contribution kind in stable order.
 func Kinds() []Kind {
-	return []Kind{
-		KindCommand, KindMenu, KindKeybinding,
-		KindEditorAction, KindConfiguration, KindMCPRequirement,
-		KindSearchSource, KindOperation,
-		KindTheme,
+	raw := contributionkind.All()
+	out := make([]Kind, len(raw))
+	for i, k := range raw {
+		out[i] = Kind(k)
 	}
+	return out
 }
 
 // UnitRoot is the pack inventory root that carries this kind.
-func (k Kind) UnitRoot() string { return "contributions/" + string(k) }
+func (k Kind) UnitRoot() string { return contributionkind.UnitRoot(string(k)) }
 
 // KindForUnitRoot maps an inventory root back to its contribution kind.
 func KindForUnitRoot(root string) (Kind, bool) {
-	for _, k := range Kinds() {
-		if k.UnitRoot() == root {
-			return k, true
-		}
-	}
-	return "", false
+	k, ok := contributionkind.ForUnitRoot(root)
+	return Kind(k), ok
 }
 
 // ID is `<provider-pack-id>:<name>`.

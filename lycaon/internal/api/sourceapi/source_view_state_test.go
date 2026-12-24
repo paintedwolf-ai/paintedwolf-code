@@ -7,19 +7,21 @@ import (
 
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sourcetree"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestSourcePreparationFailureSeparatesStorageFromViewCapacity(t *testing.T) {
 	for _, tc := range []struct {
-		name          string
-		err           error
-		code, message string
+		name    string
+		err     error
+		code    wire.SourceViewFailureCode
+		message string
 	}{
-		{"disk", syscall.ENOSPC, "resource_limit", sourceStorageFullMessage},
-		{"wrapped preparation", &sourcetree.PreparationError{Err: syscall.EDQUOT}, "resource_limit", sourceStorageFullMessage},
-		{"views", pagedview.ErrBudget, "resource_limit", sourceViewCapacityMessage},
-		{"expired", pagedview.ErrExpired, "expired", "The retained source presentation expired. Reopen it to continue."},
-		{"other", errors.New("internal cause"), "preparation_failed", "Tree unavailable."},
+		{"disk", syscall.ENOSPC, wire.SourceViewFailureCodeResourceLimit, sourceStorageFullMessage},
+		{"wrapped preparation", &sourcetree.PreparationError{Err: syscall.EDQUOT}, wire.SourceViewFailureCodeResourceLimit, sourceStorageFullMessage},
+		{"views", pagedview.ErrBudget, wire.SourceViewFailureCodeResourceLimit, sourceViewCapacityMessage},
+		{"expired", pagedview.ErrExpired, wire.SourceViewFailureCodeExpired, "The retained source presentation expired. Reopen it to continue."},
+		{"other", errors.New("internal cause"), wire.SourceViewFailureCodePreparationFailed, "Tree unavailable."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			result := sourcePreparationFailure(tc.err, "Tree unavailable.")

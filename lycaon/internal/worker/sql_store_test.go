@@ -160,3 +160,21 @@ func TestSQLStoreListByWorkspacePathMatchesSandboxBucket(t *testing.T) {
 		t.Fatalf("project-b list = %d want 0", len(byOtherProject))
 	}
 }
+
+func TestInsertTaskRejectsUnknownStatus(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "store.db")
+	store := NewSQLStore(sqlDB)
+	testdbseed.InsertProject(t, sqlDB, testdbseed.DefaultProjectID)
+
+	bad := api.WorkerTask{
+		ProjectID:       testdbseed.DefaultProjectID,
+		AgentType:       "implementer",
+		Prompt:          "fixture",
+		Brief:           "fixture",
+		ExecutionTarget: api.ExecutionTargetLocal,
+		Status:          api.WorkerStatus("bogus"),
+	}
+	if err := store.InsertTask(t.Context(), bad); err == nil {
+		t.Fatal("InsertTask with unknown status = nil error, want fail-closed error")
+	}
+}

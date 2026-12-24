@@ -1,4 +1,5 @@
 import { registerFocusRegion, releaseFocusRegion } from "../../shortcuts/focus-region.ts";
+import { SOURCE_VIEW_STATE } from "../../api/vocab.generated.ts";
 import { createFilesTreeSource } from "./files-tree-source.ts";
 import { createFilesTreeScrolling, type FilesTreeScrollRestoration } from "./files-tree-scrolling.ts";
 import { createFilesTreeEditing } from "./files-tree-editing.ts";
@@ -403,7 +404,7 @@ export function FilesTree(props: FilesTreeProps) {
     const startingOffset = currentScrollTop(viewport);
     const logicalOffset = geometry.logicalOffset(startingOffset);
     const headDiffers = previous.state.projection_revision !== current.projection_revision || previous.state.intent_revision !== current.intent_revision;
-    if (!headDiffers || current.state !== "ready") return;
+    if (!headDiffers || current.state !== SOURCE_VIEW_STATE.READY) return;
     const host = navEl?.closest<HTMLElement>(".den-files-tree-scroll-frame");
     const motion = host ? scrollportMotionForHost(host) : undefined;
     if (previous.state.intent_revision === current.intent_revision && motion?.input.isDirectInputActive()) return;

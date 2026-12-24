@@ -8,7 +8,7 @@ import time
 import uuid
 
 from ..app import InstalledApp
-from ..conversation_gui import _wait_session_idle
+from ..profile_observer import wait_session_idle
 from ..desktop_ui import DesktopUI
 from .fixture import CredentialRemote, saved_credential
 from ..profile_observer import _database, fixture_call_ids, invocations
@@ -205,7 +205,7 @@ def operation(turn, provider, remote, decision, ref):
         details = {"operation": decision, "call": host_id, "requests": counts,
                    "program": row["program"], "result": command_facts(row), "reviews": list(reviews.values())}
         raise CaseFailed(str(error) + ": " + json.dumps(details, sort_keys=True)) from error
-    settled, _ = _wait_session_idle(turn.app, turn.observations["project_id"], turn.session_id, 30)
+    settled, _ = wait_session_idle(turn.app, turn.observations["project_id"], turn.session_id, 30)
     if not settled or turn.app.request("GET", "/health")["status"] != 200:
         raise CaseFailed("installed session did not recover after its Git command")
     return {"operation": decision, "tool_call_id": host_id, "message_id": results[0]["message_id"],

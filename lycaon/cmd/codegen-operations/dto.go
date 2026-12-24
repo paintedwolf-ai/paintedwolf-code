@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"gopkg.in/yaml.v3"
 
@@ -84,7 +83,7 @@ func loadGoDTOSchemas(raw []byte) (goDTOSchemas, error) {
 	return out, nil
 }
 
-func renderGoDTOs(raw []byte) ([]byte, error) {
+func renderGoDTOs(raw []byte, operations []operation) ([]byte, error) {
 	dtos, err := loadGoDTOSchemas(raw)
 	if err != nil {
 		return nil, err
@@ -94,6 +93,24 @@ func renderGoDTOs(raw []byte) ([]byte, error) {
 		if err := dtos.typeNames.renderGoDTO(&body, name, dtos.selected[name]); err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
+	}
+	for _, op := range operations {
+		if len(op.ImageMediaTypes) != 0 {
+			fmt.Fprintf(&body, "\n// %sImageMediaTypes lists the binary image formats returned by %s.\n", exported(op.ID), op.ID)
+			fmt.Fprintf(&body, "func %sImageMediaTypes() []string { return %#v }\n", exported(op.ID), op.ImageMediaTypes)
+		}
+	}
+	constants, err := wireschema.Constants(raw)
+	if err != nil {
+		return nil, err
+	}
+	renderGoConstants(&body, constants)
+	bounds, err := loadSchemaBounds(raw)
+	if err != nil {
+		return nil, err
+	}
+	if err := renderGoBounds(&body, bounds); err != nil {
+		return nil, err
 	}
 	dependencies, err := dtoImports(body.Bytes())
 	if err != nil {
@@ -170,7 +187,7 @@ func (n dtoTypeNames) goTypeName(schema string) string {
 
 func (n dtoTypeNames) renderGoDTO(out *bytes.Buffer, schemaName string, schema *yaml.Node) error {
 	name := n.goTypeName(schemaName)
-	if !validExportedName(name) {
+	if !wireschema.ExportedGoName(name) {
 		return fmt.Errorf("invalid Go type name %q", name)
 	}
 	if scalarValue(schema, "type") != "object" {
@@ -214,7 +231,7 @@ func (n dtoTypeNames) renderGoDTO(out *bytes.Buffer, schemaName string, schema *
 		if fieldName == "" {
 			fieldName = goFieldName(key)
 		}
-		if !validExportedName(fieldName) {
+		if !wireschema.ExportedGoName(fieldName) {
 			return fmt.Errorf("invalid Go field name %q", fieldName)
 		}
 		if goNames[fieldName] {
@@ -289,12 +306,6 @@ func writeGoDescription(out *bytes.Buffer, name, description string) {
 	}
 }
 
-func validExportedName(name string) bool {
-	expr, err := parser.ParseExpr(name)
-	ident, ok := expr.(*ast.Ident)
-	return err == nil && ok && ident.Name == name && len(name) > 0 && unicode.IsUpper([]rune(name)[0])
-}
-
 func goFieldName(key string) string {
 	initialisms := map[string]bool{}
 	for _, name := range strings.Fields("API CPU CSS DNS EOF GUID HTML HTTP HTTPS ID IP JSON LLM MCP RAM RPC SARIF SSE SQL SSH TCP TLS TS UI UID URI URL UTF UUID XML XSS YAML EOL SHA SHA256 JWT") {
@@ -340,7 +351,7 @@ func (n dtoTypeNames) goSchemaValueType(schema *yaml.Node, kind string) (string,
 		}
 		return n.goTypeName(strings.TrimPrefix(ref, prefix)), nil
 	}
-	for _, union := range []string{"oneOf", "anyOf", "allOf"} {
+	for _, union := range wireschema.Combinators() {
 		if mappingValue(schema, union) != nil {
 			return "", fmt.Errorf("%s needs an explicit Go representation", union)
 		}

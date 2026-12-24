@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func beginProgramAttempt(ctx context.Context, ft *CommandFailureTracker, tc tools.ToolContext, args map[string]any, cwd string) (*commandFailureAttempt, *programVerificationSource, error) {
@@ -26,7 +27,7 @@ func beginProgramAttempt(ctx context.Context, ft *CommandFailureTracker, tc tool
 
 // recordProgramAttempt records completed non-refused outcomes before call cleanup cancels ctx.
 func recordProgramAttempt(ft *CommandFailureTracker, attempt *commandFailureAttempt, ctx context.Context, outcome ProgramOutcome) {
-	if ctx.Err() != nil || outcome.State != "completed" || outcome.Refusal != nil {
+	if ctx.Err() != nil || outcome.State != api.CommandProgramStateCompleted || outcome.Refusal != nil {
 		return
 	}
 	ft.record(attempt, outcome.Status == 0)

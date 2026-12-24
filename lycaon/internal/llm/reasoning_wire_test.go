@@ -15,9 +15,9 @@ import (
 )
 
 func TestReasoningWireCatalogInheritanceAndOverride(t *testing.T) {
-	ship := map[string]ProviderEntry{"custom": {ID: "custom", ReasoningWire: providerprofile.ReasoningWireContent}}
+	ship := map[string]ProviderEntry{"openai-compatible": {ID: "openai-compatible", Kind: "openai-compatible", ReasoningWire: providerprofile.ReasoningWireContent}}
 	for _, style := range []providerprofile.ReasoningWireStyle{"", providerprofile.ReasoningWireNone, providerprofile.ReasoningWireContent, providerprofile.ReasoningWireDetails} {
-		entry, err := resolveLocalEntry(ProviderEntry{ID: "endpoint", Kind: "custom", ReasoningWire: style}, ship)
+		entry, err := resolveLocalEntry(ProviderEntry{ID: "endpoint", Kind: "openai-compatible", ReasoningWire: style}, ship)
 		testutil.FailErr(t, "resolve reasoning wire", err)
 		want := style
 		if want == "" {
@@ -59,7 +59,7 @@ func TestShippedReasoningWireDefaults(t *testing.T) {
 }
 
 func TestReasoningWireConfiguresCompatibleProviderKinds(t *testing.T) {
-	for _, kind := range []string{"custom", "openai-compatible", "lmstudio", "omlx", "openrouter", "cloudflare-workers-ai", "deepinfra", "scaleway", "cerebras"} {
+	for _, kind := range []string{"openai-compatible", "lmstudio", "omlx", "openrouter", "cloudflare-workers-ai", "deepinfra", "scaleway", "cerebras"} {
 		provider, err := newProviderForEntry(t.Context(), CatalogEntry{
 			ID: "instance", Kind: kind, BaseURL: "https://example.test/v1", ReasoningWire: providerprofile.ReasoningWireContent,
 		}, "fixture", providerretry.ProviderHTTPRetry{}, nil, nil, nil)
@@ -143,7 +143,7 @@ func TestReasoningContentStreamSurvivesNextRequest(t *testing.T) {
 	}, &sent)
 	defer srv.Close()
 	// Custom instances use the same catalog resolution as bundled kinds.
-	entry, err := resolveLocalEntry(ProviderEntry{ID: "custom", ReasoningWire: providerprofile.ReasoningWireContent}, nil)
+	entry, err := resolveLocalEntry(ProviderEntry{ID: "custom", Kind: "openai-compatible", ReasoningWire: providerprofile.ReasoningWireContent}, nil)
 	testutil.FailErr(t, "resolve custom provider", err)
 	entry.BaseURL, entry.Models = srv.URL, []modelinfo.Entry{{ID: "model"}}
 	provider, err := newProviderForEntry(t.Context(), entry, "key", (&Registry{}).providerRetryPolicy(entry), nil, nil, nil)

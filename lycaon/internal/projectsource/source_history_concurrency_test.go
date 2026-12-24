@@ -81,7 +81,12 @@ func TestMemoryRecoveryQuotaKeepsOtherProjectsActiveCapture(t *testing.T) {
 		runs = append(runs, removalRun{project: project, root: root, body: body, reached: reached, release: release, unblock: unblock, done: done})
 	}
 	for _, run := range runs {
-		testutil.AwaitClosed(t, "the project removal reaches its effect boundary", run.reached)
+		// A removal that settles without reaching its boundary fails rather than hangs.
+		select {
+		case <-run.reached:
+		case err := <-run.done:
+			t.Fatalf("project removal settled before its effect boundary: %v", err)
+		}
 	}
 	runs[0].unblock()
 	testutil.FailErr(t, "settle first project while another removes", <-runs[0].done)

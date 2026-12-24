@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -151,7 +152,7 @@ func requireRevisionConflict(t *testing.T, err error, role toolcontract.Executio
 	t.Helper()
 	var conflict *native.ExecutionRevisionConflict
 	reject := toolrejection.AsToolReject(err)
-	if !errors.As(err, &conflict) || reject == nil || reject.Code != "COMMAND_REVISION_CONFLICT" || conflict.Pinned.Role != role {
+	if !errors.As(err, &conflict) || reject == nil || reject.Code != policycode.CommandRevisionConflict || conflict.Pinned.Role != role {
 		t.Fatalf("want %s revision conflict, got %v", role, err)
 	}
 	return conflict
@@ -399,7 +400,7 @@ func TestCommandPublishesAgentDraftBeforeNextProgram(t *testing.T) {
 	testutil.FailErr(t, "lock directory", os.Chmod(dir, 0o555))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 	result, err := f.write.Apply(t.Context(), f.pinnedWrite("dir/a.txt", "accepted\n", destination), f.tctx)
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "COMMAND_PUBLICATION_PENDING" {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.CommandPublicationPending {
 		t.Fatalf("expected accepted unsaved stop: %v", err)
 	}
 	if !result.Accepted || result.Saved {

@@ -72,6 +72,7 @@ import {
   renderSecurityFindingsDetailPane,
   securityDetailSurface,
 } from "./SecurityFindingsRunsStage.tsx";
+import { CODE_SCAN_STATUS } from "../../api/vocab.generated.ts";
 
 type Props = {
   appStore: AppStore;
@@ -517,7 +518,7 @@ function FolderSecurityFindingsPane(props: Props & { rootId?: string; folderPick
   const runSeverityCounts = (): Record<string, number> | undefined => {
     if (isLedger()) return undefined;
     const scan = selectedScan();
-    if (scan?.status !== "complete" || !detail.results.value()) return undefined;
+    if (scan?.status !== CODE_SCAN_STATUS.COMPLETE || !detail.results.value()) return undefined;
     return scan.findings_by_level;
   };
 

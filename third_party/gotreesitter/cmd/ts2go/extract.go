@@ -196,6 +196,9 @@ func ExtractGrammar(source string) (*ExtractedGrammar, error) {
 	}
 
 	if err := extractSmallParseTable(source, g); err != nil {
+		if errors.Is(err, errValueOutOfRange) {
+			return nil, fmt.Errorf("small parse table: %w", err)
+		}
 		// Not fatal — only present when LARGE_STATE_COUNT < STATE_COUNT.
 	}
 
@@ -224,6 +227,9 @@ func ExtractGrammar(source string) (*ExtractedGrammar, error) {
 
 	if g.ExternalTokenCount > 0 {
 		if err := extractExternalSymbols(source, g); err != nil {
+			if errors.Is(err, errValueOutOfRange) {
+				return nil, fmt.Errorf("external symbols: %w", err)
+			}
 			// Not fatal: grammars without external scanners will omit this.
 		}
 		if err := extractExternalLexStates(source, g); err != nil {
@@ -233,13 +239,26 @@ func ExtractGrammar(source string) (*ExtractedGrammar, error) {
 
 	// ABI 15 optional arrays — non-fatal if absent.
 	if err := extractReservedWords(source, g); err != nil {
+		if errors.Is(err, errValueOutOfRange) {
+			return nil, fmt.Errorf("reserved words: %w", err)
+		}
 		// Not fatal: ABI < 15 grammars won't have reserved words.
 	}
 	if err := extractSupertypes(source, g); err != nil {
+		if errors.Is(err, errValueOutOfRange) {
+			return nil, fmt.Errorf("supertypes: %w", err)
+		}
 		// Not fatal: ABI < 15 grammars or grammars without supertypes.
 	}
 	if err := extractLanguageMetadata(source, g); err != nil {
+		if errors.Is(err, errValueOutOfRange) {
+			return nil, fmt.Errorf("language metadata: %w", err)
+		}
 		// Not fatal: ABI < 15 grammars won't have metadata.
+	}
+
+	if err := validateExtractedGrammar(g); err != nil {
+		return nil, err
 	}
 
 	return g, nil
@@ -682,7 +701,11 @@ func extractParseTable(source string, g *ExtractedGrammar) error {
 				continue
 			}
 			if symIdx < g.SymbolCount {
-				table[stateIdx][symIdx] = uint16(val)
+				entry, err := checkedUint16(fmt.Sprintf("parse_table[%d][%d]", stateIdx, symIdx), val)
+				if err != nil {
+					return err
+				}
+				table[stateIdx][symIdx] = entry
 			}
 		}
 	}
@@ -714,7 +737,11 @@ func extractSmallParseTable(source string, g *ExtractedGrammar) error {
 		return err
 	}
 
-	g.SmallParseTable = parseSmallParseTableValues(body, g.enumValues)
+	smallTable, err := parseSmallParseTableValues(body, g.enumValues)
+	if err != nil {
+		return err
+	}
+	g.SmallParseTable = smallTable
 
 	// Map from state to offset.
 	mapBody, err := findArrayBody(source, "ts_small_parse_table_map")
@@ -722,14 +749,18 @@ func extractSmallParseTable(source string, g *ExtractedGrammar) error {
 		return err
 	}
 
-	g.SmallParseTableMap = parseSmallParseTableMap(mapBody, g.LargeStateCount)
+	smallTableMap, err := parseSmallParseTableMap(mapBody, g.LargeStateCount)
+	if err != nil {
+		return err
+	}
+	g.SmallParseTableMap = smallTableMap
 	return nil
 }
 
 // parseSmallParseTableValues extracts all uint16 values from the small parse
 // table body, resolving ACTIONS(N), STATE(N) macros and symbolic enum names.
 // The result is a flat uint16 array matching the compiled C format.
-func parseSmallParseTableValues(body string, enums map[string]int) []uint16 {
+func parseSmallParseTableValues(body string, enums map[string]int) ([]uint16, error) {
 	// Match tokens: numbers, ACTIONS(N), STATE(N), or symbolic names.
 	// We need to extract them in order, skipping array indices like [0] =.
 	tokenRe := regexp.MustCompile(
@@ -757,7 +788,11 @@ func parseSmallParseTableValues(body string, enums map[string]int) []uint16 {
 			// ACTIONS(N) or STATE(N) — the macro is identity, so just use N.
 			n, err := strconv.Atoi(m[2])
 			if err == nil {
-				result = append(result, uint16(n))
+				u16, err := checkedUint16("small_parse_table", n)
+				if err != nil {
+					return nil, err
+				}
+				result = append(result, u16)
 			}
 			continue
 		}
@@ -769,7 +804,11 @@ func parseSmallParseTableValues(body string, enums map[string]int) []uint16 {
 			}
 			if enums != nil {
 				if v, ok := enums[name]; ok {
-					result = append(result, uint16(v))
+					u16, err := checkedUint16("small_parse_table."+name, v)
+					if err != nil {
+						return nil, err
+					}
+					result = append(result, u16)
 				}
 				// If not found in enums, skip (it's a C keyword or type name)
 			}
@@ -779,11 +818,15 @@ func parseSmallParseTableValues(body string, enums map[string]int) []uint16 {
 			// Plain number.
 			n, err := strconv.Atoi(m[4])
 			if err == nil {
-				result = append(result, uint16(n))
+				u16, err := checkedUint16("small_parse_table", n)
+				if err != nil {
+					return nil, err
+				}
+				result = append(result, u16)
 			}
 		}
 	}
-	return result
+	return result, nil
 }
 
 // extractFieldMapSlices parses ts_field_map_slices[].
@@ -1099,7 +1142,7 @@ func parseIdentifierLikeTokens(raw string) []string {
 // (state - LARGE_STATE_COUNT) to offsets in the small parse table.
 // The C format is: [SMALL_STATE(N)] = offset
 // where SMALL_STATE(N) = N - LARGE_STATE_COUNT.
-func parseSmallParseTableMap(body string, largeStateCount int) []uint32 {
+func parseSmallParseTableMap(body string, largeStateCount int) ([]uint32, error) {
 	// Match entries: [SMALL_STATE(N)] = M or [N] = M
 	entryRe := regexp.MustCompile(`\[(?:SMALL_STATE\()?(\d+)\)?\]\s*=\s*(\d+)`)
 	matches := entryRe.FindAllStringSubmatch(body, -1)
@@ -1127,7 +1170,11 @@ func parseSmallParseTableMap(body string, largeStateCount int) []uint32 {
 			// It's SMALL_STATE(N) which evaluates to N - LARGE_STATE_COUNT
 			idx = rawIdx - largeStateCount
 		}
-		entries = append(entries, mapEntry{idx: idx, val: uint32(val)})
+		u32, err := checkedUint32(fmt.Sprintf("small_parse_table_map[%d]", idx), val)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, mapEntry{idx: idx, val: u32})
 		if idx > maxIdx {
 			maxIdx = idx
 		}
@@ -1135,11 +1182,11 @@ func parseSmallParseTableMap(body string, largeStateCount int) []uint32 {
 
 	result := make([]uint32, maxIdx+1)
 	for _, e := range entries {
-		if e.idx < len(result) {
+		if e.idx >= 0 && e.idx < len(result) {
 			result[e.idx] = e.val
 		}
 	}
-	return result
+	return result, nil
 }
 
 // extractParseActions parses the ts_parse_actions[] array.
@@ -1486,7 +1533,11 @@ func extractAliasSequences(source string, g *ExtractedGrammar) error {
 			if !ok || aliasSym <= 0 {
 				continue
 			}
-			seqs[entry.production][childIdx] = uint16(aliasSym)
+			u16, err := checkedUint16(fmt.Sprintf("alias_sequences[%d][%d]", entry.production, childIdx), aliasSym)
+			if err != nil {
+				return err
+			}
+			seqs[entry.production][childIdx] = u16
 			anyAlias = true
 		}
 	}
@@ -1560,7 +1611,11 @@ func extractNonTerminalAliasMap(source string, g *ExtractedGrammar) error {
 			if aliasSym < 0 || aliasSym >= aliasSymbolCount {
 				return fmt.Errorf("alias symbol %d outside symbol+alias count %d", aliasSym, aliasSymbolCount)
 			}
-			aliases = append(aliases, uint16(aliasSym))
+			u16, err := checkedUint16(fmt.Sprintf("non_terminal_alias_map[%d][%d]", sym, j), aliasSym)
+			if err != nil {
+				return err
+			}
+			aliases = append(aliases, u16)
 		}
 		if len(aliases) > 0 {
 			rows[sym] = aliases
@@ -1898,7 +1953,11 @@ func extractReservedWords(source string, g *ExtractedGrammar) error {
 			if !ok {
 				continue
 			}
-			flat[offset+i] = uint16(sym)
+			u16, err := checkedUint16(fmt.Sprintf("reserved_words[%d][%d]", setIdx, i), sym)
+			if err != nil {
+				return err
+			}
+			flat[offset+i] = u16
 		}
 	}
 
@@ -1920,7 +1979,11 @@ func extractSupertypes(source string, g *ExtractedGrammar) error {
 		// Not present — skip.
 		return nil
 	}
-	g.SupertypeSymbols = parseIndexedSymbolArray(symBody, g.SupertypeCount, g.enumValues)
+	supertypeSymbols, err := parseIndexedSymbolArray("supertype_symbols", symBody, g.SupertypeCount, g.enumValues)
+	if err != nil {
+		return err
+	}
+	g.SupertypeSymbols = supertypeSymbols
 
 	// 2. ts_supertype_map_slices[] — indexed {.index, .length} pairs.
 	sliceBody, err := findArrayBody(source, "ts_supertype_map_slices")
@@ -1977,12 +2040,16 @@ func extractSupertypes(source string, g *ExtractedGrammar) error {
 	tokenRe := regexp.MustCompile(`\b([A-Za-z_]\w*|\d+)\b`)
 	toks := tokenRe.FindAllStringSubmatch(entryBody, -1)
 	var mapEntries []uint16
-	for _, t := range toks {
+	for i, t := range toks {
 		sym, ok := resolveIndexedName(t[1], g.enumValues)
 		if !ok {
 			continue
 		}
-		mapEntries = append(mapEntries, uint16(sym))
+		u16, err := checkedUint16(fmt.Sprintf("supertype_map_entries[%d]", i), sym)
+		if err != nil {
+			return err
+		}
+		mapEntries = append(mapEntries, u16)
 	}
 	g.SupertypeMapEntries = mapEntries
 
@@ -2670,10 +2737,12 @@ func unescapeCString(s string) string {
 			i++
 		case 'U':
 			if i+10 <= len(s) {
-				if v, err := strconv.ParseUint(s[i+2:i+10], 16, 32); err == nil && utf8.ValidRune(rune(v)) {
-					b.WriteRune(rune(v))
-					i += 10
-					continue
+				if v, err := strconv.ParseUint(s[i+2:i+10], 16, 32); err == nil {
+					if r, ok := checkedUnicodeScalar(v); ok {
+						b.WriteRune(r)
+						i += 10
+						continue
+					}
 				}
 			}
 			b.WriteByte('\\')
@@ -2684,7 +2753,7 @@ func unescapeCString(s string) string {
 				j++
 			}
 			if j > i+2 {
-				if v, err := strconv.ParseUint(s[i+2:j], 16, 32); err == nil {
+				if v, err := strconv.ParseUint(s[i+2:j], 16, 8); err == nil {
 					b.WriteByte(byte(v))
 					i = j
 					continue
@@ -2698,7 +2767,7 @@ func unescapeCString(s string) string {
 				for end < len(s) && end < i+4 && s[end] >= '0' && s[end] <= '7' {
 					end++
 				}
-				if v, err := strconv.ParseUint(s[i+1:end], 8, 32); err == nil {
+				if v, err := strconv.ParseUint(s[i+1:end], 8, 8); err == nil {
 					b.WriteByte(byte(v))
 					i = end
 					continue
@@ -2741,38 +2810,43 @@ func decodeUniversalCharEscape(s string, i int) (decodedUniversalChar, bool) {
 			return decodedUniversalChar{}, false
 		}
 		v, err := strconv.ParseUint(hex, 16, 32)
-		if err != nil || !utf8.ValidRune(rune(v)) {
+		if err != nil {
 			return decodedUniversalChar{}, false
 		}
-		return decodedUniversalChar{r: rune(v), next: i + 3 + end + 1}, true
+		r, ok := checkedUnicodeScalar(v)
+		if !ok {
+			return decodedUniversalChar{}, false
+		}
+		return decodedUniversalChar{r: r, next: i + 3 + end + 1}, true
 	}
 	if i+6 > len(s) {
 		return decodedUniversalChar{}, false
 	}
-	v, err := strconv.ParseUint(s[i+2:i+6], 16, 32)
+	v, err := strconv.ParseUint(s[i+2:i+6], 16, 16)
 	if err != nil {
 		return decodedUniversalChar{}, false
 	}
-	if !utf8.ValidRune(rune(v)) {
+	r, ok := checkedUnicodeScalar(v)
+	if !ok {
 		return decodedUniversalChar{}, false
 	}
-	return decodedUniversalChar{r: rune(v), next: i + 6}, true
+	return decodedUniversalChar{r: r, next: i + 6}, true
 }
 
 // parseUint16List parses a comma-separated list of uint16 values from
 // the body of a C array declaration.
-func parseUint16List(body string) []uint16 {
+func parseUint16List(body string) ([]uint16, error) {
 	re := regexp.MustCompile(`\d+`)
 	matches := re.FindAllString(body, -1)
 	result := make([]uint16, 0, len(matches))
-	for _, m := range matches {
-		n, err := strconv.Atoi(m)
+	for i, m := range matches {
+		n, err := strconv.ParseUint(m, 10, 16)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("%w: uint16_list[%d] value %q outside uint16", errValueOutOfRange, i, m)
 		}
 		result = append(result, uint16(n))
 	}
-	return result
+	return result, nil
 }
 
 // parseUint32List parses a comma-separated list of uint32 values from
@@ -2783,7 +2857,11 @@ func extractExternalSymbols(source string, g *ExtractedGrammar) error {
 	if err != nil {
 		return err
 	}
-	g.ExternalSymbols = parseIndexedSymbolArray(body, g.ExternalTokenCount, g.enumValues)
+	syms, err := parseIndexedSymbolArray("external_symbols", body, g.ExternalTokenCount, g.enumValues)
+	if err != nil {
+		return err
+	}
+	g.ExternalSymbols = syms
 	return nil
 }
 
@@ -2864,10 +2942,10 @@ func extractExternalLexStates(source string, g *ExtractedGrammar) error {
 // or sequential form:
 //
 //	sym_bar, sym_baz,
-func parseIndexedSymbolArray(body string, count int, enums map[string]int) []uint16 {
+func parseIndexedSymbolArray(field, body string, count int, enums map[string]int) ([]uint16, error) {
 	result := make([]uint16, count)
 	if count == 0 {
-		return result
+		return result, nil
 	}
 
 	// Indexed form.
@@ -2883,9 +2961,13 @@ func parseIndexedSymbolArray(body string, count int, enums map[string]int) []uin
 			if !ok || idx < 0 || idx >= count {
 				continue
 			}
-			result[idx] = uint16(sym)
+			u16, err := checkedUint16(fmt.Sprintf("%s[%d]", field, idx), sym)
+			if err != nil {
+				return nil, err
+			}
+			result[idx] = u16
 		}
-		return result
+		return result, nil
 	}
 
 	// Sequential form.
@@ -2900,10 +2982,14 @@ func parseIndexedSymbolArray(body string, count int, enums map[string]int) []uin
 		if !ok {
 			continue
 		}
-		result[out] = uint16(sym)
+		u16, err := checkedUint16(fmt.Sprintf("%s[%d]", field, out), sym)
+		if err != nil {
+			return nil, err
+		}
+		result[out] = u16
 		out++
 	}
-	return result
+	return result, nil
 }
 
 func resolveIndexedName(name string, enums map[string]int) (int, bool) {

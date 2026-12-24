@@ -214,7 +214,7 @@ func TestListProvidersCredentialNeverInJSON(t *testing.T) {
 func TestPutProviderCredentialRejectsEmptyKey(t *testing.T) {
 	_, base := contractfixture.NewProviderTestServer(t)
 
-	contractfixture.CreateProviderJSON(t, base, `{"id":"key-required","base_url":"https://api.example.invalid/v1","requires_api_key":true}`)
+	contractfixture.CreateProviderJSON(t, base, `{"id":"key-required","kind":"openai-compatible","base_url":"https://api.example.invalid/v1","requires_api_key":true}`)
 
 	credentialReq, err := http.NewRequestWithContext(
 		t.Context(),
@@ -312,7 +312,7 @@ func TestPutProviderCreateWithoutModelsStaysEmpty(t *testing.T) {
 	_, base := contractfixture.NewProviderTestServer(t)
 
 	// Omitted models stay empty until discovery.
-	meta := contractfixture.CreateProviderJSON(t, base, `{"id":"prov-a-2","base_url":"https://api.example.invalid/v1","kind":"prov-a","label":"Second"}`)
+	meta := contractfixture.CreateProviderJSON(t, base, `{"id":"prov-a-2","base_url":"https://api.example.invalid/v1","kind":"openai-compatible","label":"Second"}`)
 	if len(meta.Models) != 0 {
 		t.Fatalf("create without models must not seed ship catalog: %+v", meta.Models)
 	}
@@ -322,7 +322,7 @@ func TestPutProviderPartialUpdatePreservesModels(t *testing.T) {
 	srv, base := contractfixture.NewProviderTestServer(t)
 
 	// Seed full provider state.
-	contractfixture.CreateProviderJSON(t, base, `{"id":"partial-test","base_url":"https://proxy.example/v1","models":[{"id":"keep-me","input_per_1k_nano_usd":1000000}]}`)
+	contractfixture.CreateProviderJSON(t, base, `{"id":"partial-test","kind":"openai-compatible","base_url":"https://proxy.example/v1","models":[{"id":"keep-me","input_per_1k_nano_usd":1000000}]}`)
 
 	// Update only base_url while preserving stored models.
 	partial := `{"base_url":"https://proxy2.example/v1"}`
@@ -376,7 +376,7 @@ func TestPutProviderPartialUpdatePreservesModels(t *testing.T) {
 func TestPutProviderLabelOnlyUpdate(t *testing.T) {
 	srv, base := contractfixture.NewProviderTestServer(t)
 
-	contractfixture.CreateProviderJSON(t, base, `{"id":"label-test","base_url":"https://proxy.example/v1","label":"First","models":[{"id":"keep-me"}]}`)
+	contractfixture.CreateProviderJSON(t, base, `{"id":"label-test","kind":"openai-compatible","base_url":"https://proxy.example/v1","label":"First","models":[{"id":"keep-me"}]}`)
 
 	rename := `{"label":"Work"}`
 	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPatch, base+"/v1/providers/label-test", strings.NewReader(rename))
@@ -425,7 +425,7 @@ func TestPutProviderLabelOnlyUpdate(t *testing.T) {
 func TestPutProviderAndModelPolicy(t *testing.T) {
 	_, base := contractfixture.NewProviderTestServer(t)
 
-	contractfixture.CreateProviderJSON(t, base, `{"id":"my-proxy","base_url":"https://proxy.example/v1","models":[{"id":"custom-model","input_per_1k_nano_usd":1000000,"output_per_1k_nano_usd":2000000}]}`)
+	contractfixture.CreateProviderJSON(t, base, `{"id":"my-proxy","kind":"openai-compatible","base_url":"https://proxy.example/v1","models":[{"id":"custom-model","input_per_1k_nano_usd":1000000,"output_per_1k_nano_usd":2000000}]}`)
 
 	// Model policy uses only fixture ids.
 	policyBody := `{
@@ -652,7 +652,7 @@ func TestPostProviderTestWithMockBackend(t *testing.T) {
 	}))
 	t.Cleanup(mockBackend.Close)
 
-	contractfixture.CreateProviderJSON(t, base, `{"id":"test-openai","base_url":`+contractfixture.JsonString(mockBackend.URL)+`,"models":[{"id":"test-model"}]}`)
+	contractfixture.CreateProviderJSON(t, base, `{"id":"test-openai","kind":"openai","base_url":`+contractfixture.JsonString(mockBackend.URL)+`,"models":[{"id":"test-model"}]}`)
 
 	credReq, _ := http.NewRequestWithContext(t.Context(), http.MethodPut, base+"/v1/providers/test-openai/credential",
 		strings.NewReader(`{"api_key":"test-key"}`))

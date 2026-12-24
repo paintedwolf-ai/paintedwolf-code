@@ -3,6 +3,7 @@ package browser
 import (
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // browserBoundary resolves confinement and rejects missing enforced boundaries.
@@ -16,7 +17,7 @@ func browserBoundary(roots []string) (*confine.Confinement, bool, error) {
 		if caps, linux := confine.LinuxCapabilities(); linux {
 			data["linux_capabilities"] = caps
 		}
-		return nil, false, browserengine.Reject("BROWSER_UNAVAILABLE", data)
+		return nil, false, browserengine.Reject(policycode.BrowserUnavailable, data)
 	}
 	return conf, confined, nil
 }

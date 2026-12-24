@@ -33,6 +33,8 @@ pub struct ImportedVideoFacts {
 pub struct AttachmentImportError {
     pub code: String,
     pub message: String,
+    #[serde(skip)]
+    pub(crate) http_status: Option<u16>,
 }
 
 impl AttachmentImportError {
@@ -40,6 +42,29 @@ impl AttachmentImportError {
         Self {
             code: code.to_string(),
             message: message.into(),
+            http_status: None,
+        }
+    }
+
+    fn with_http_status(mut self, status: u16) -> Self {
+        self.http_status = Some(status);
+        self
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ImportSourceError {
+    InvalidPath(String),
+    NotRegularFile,
+    Io(String),
+}
+
+impl std::fmt::Display for ImportSourceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidPath(msg) => f.write_str(msg),
+            Self::NotRegularFile => f.write_str("attachment import source is not a regular file"),
+            Self::Io(msg) => f.write_str(msg),
         }
     }
 }
@@ -90,7 +115,7 @@ fn import_external_attachment_at(
     abs_path: &str,
 ) -> Result<ImportedAttachmentReceipt, AttachmentImportError> {
     let source = import_source(abs_path)
-        .map_err(|e| AttachmentImportError::new("attachment_not_found", e))?;
+        .map_err(|e| AttachmentImportError::new("attachment_not_found", e.to_string()))?;
     let filename = source_filename(abs_path)
         .map_err(|e| AttachmentImportError::new("attachment_not_found", e))?;
     let file = File::open(&source).map_err(|e| {
@@ -121,11 +146,14 @@ fn import_external_attachment_at(
 
 fn upload_response_error(status: u16, body: &str) -> AttachmentImportError {
     match serde_json::from_str::<SidecarErrorBody>(body) {
-        Ok(error) => AttachmentImportError::new(&error.code, error.message),
+        Ok(error) => {
+            AttachmentImportError::new(&error.code, error.message).with_http_status(status)
+        }
         Err(_) => AttachmentImportError::new(
             "attachment_unavailable",
             format!("attachment upload failed ({status})"),
-        ),
+        )
+        .with_http_status(status),
     }
 }
 
@@ -138,19 +166,21 @@ fn attachment_upload_url(sidecar: &SidecarInfo, project_id: &str, filename: &str
     )
 }
 
-fn import_source(abs_path: &str) -> Result<PathBuf, String> {
-    let path = absolute_path(abs_path)?;
-    let meta = fs::symlink_metadata(&path).map_err(|e| format!("inspect import source: {e}"))?;
+fn import_source(abs_path: &str) -> Result<PathBuf, ImportSourceError> {
+    let path = absolute_path(abs_path).map_err(ImportSourceError::InvalidPath)?;
+    let meta = fs::symlink_metadata(&path)
+        .map_err(|e| ImportSourceError::Io(format!("inspect import source: {e}")))?;
     let target = if meta.is_symlink() {
-        fs::canonicalize(&path).map_err(|e| format!("resolve import source: {e}"))?
+        fs::canonicalize(&path)
+            .map_err(|e| ImportSourceError::Io(format!("resolve import source: {e}")))?
     } else {
         path
     };
     if !fs::metadata(&target)
-        .map_err(|e| format!("inspect import source: {e}"))?
+        .map_err(|e| ImportSourceError::Io(format!("inspect import source: {e}")))?
         .is_file()
     {
-        return Err("attachment import source is not a regular file".to_string());
+        return Err(ImportSourceError::NotRegularFile);
     }
     Ok(target)
 }
@@ -225,7 +255,7 @@ mod tests {
         for status in [400, 500] {
             let error = upload_response_error(status, "not a host error envelope");
             assert_eq!(error.code, "attachment_unavailable");
-            assert!(error.message.contains(&status.to_string()));
+            assert_eq!(error.http_status, Some(status));
         }
     }
 
@@ -240,7 +270,7 @@ mod tests {
             file
         );
         let err = import_source(&dir.path().to_string_lossy()).expect_err("folder must refuse");
-        assert!(err.contains("regular file"), "unexpected error: {err}");
+        assert_eq!(err, ImportSourceError::NotRegularFile);
     }
 
     #[test]
