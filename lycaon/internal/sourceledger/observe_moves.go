@@ -122,14 +122,18 @@ func movedInput(in RecordInput, to MovedTo) RecordInput {
 
 func (s *Inventory) movedEntry(ctx context.Context, roots []RootSpec, entry leftEntry, places placesFunc) (*pathDrift, error) {
 	var drift *pathDrift
+	var unread error
 	err := places(ctx, entry, func(place PathRef) (bool, error) {
 		root, known := observedRoot(roots, place.RootID)
 		if !known {
 			return false, nil
 		}
 		identity, err := fspath.EntryIdentity(absolutePath(root, place.Path))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			unread = errors.Join(unread, err)
+		}
 		if err != nil || identity != entry.EntryIdentity {
-			return false, nil //nolint:nilerr // A place that cannot be read does not hold the entry.
+			return false, nil //nolint:nilerr // Another place may still hold the entry.
 		}
 		file, present, err := s.snapshots.Identify(ctx, cleanRootPath(root.Path), place.Path)
 		if err != nil || !present {
@@ -146,6 +150,9 @@ func (s *Inventory) movedEntry(ctx context.Context, roots []RootSpec, entry left
 			movedTo: &MovedTo{BranchID: root.BranchID, RootID: root.ID, Path: place.Path}}
 		return true, nil
 	})
+	if drift == nil {
+		err = errors.Join(err, unread)
+	}
 	return drift, err
 }
 

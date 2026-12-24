@@ -119,7 +119,10 @@ type replacePreviewPage struct {
 
 func previewReplaceGeneration(ctx context.Context, gen codeGeneration, req ReplacePreviewRequest, paths pathGlobFilter, excludes dependencyDirs, matcher replaceMatcher, prefilter codePrefilter, fileRoom, hunkRoom int) (replacePreviewPage, error) {
 	defer func() { _ = gen.reader.Close() }()
-	unsaved := req.Drafts.unsavedText(ctx, gen, paths, excludes, replaceReadMaxBytes, 0)
+	unsaved, err := req.Drafts.unsavedText(ctx, gen, paths, excludes, replaceReadMaxBytes, 0)
+	if err != nil {
+		return replacePreviewPage{}, err
+	}
 	result := replacePreviewPage{skipped: len(unsaved.omitted)}
 	add := func(candidates []codeScanJob) bool {
 		jobs := candidates[:0]
@@ -138,7 +141,7 @@ func previewReplaceGeneration(ctx context.Context, gen codeGeneration, req Repla
 		result.truncated = part.truncated || fileRoom <= 0 || hunkRoom <= 0
 		return !result.truncated
 	}
-	err := visitCodePages(ctx, gen, paths, excludes, func(_ []sourcecatalog.Entry, page []codeFile) bool {
+	err = visitCodePages(ctx, gen, paths, excludes, func(_ []sourcecatalog.Entry, page []codeFile) bool {
 		jobs := make([]codeScanJob, 0, len(page))
 		for _, file := range page {
 			if text, omitted := unsaved.at(file.rel); !omitted {

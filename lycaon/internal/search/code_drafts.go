@@ -2,6 +2,7 @@ package search
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -46,17 +47,17 @@ type unsavedText struct {
 	listed  map[string]bool
 }
 
-func (drafts CodeDraftProvider) unsavedText(ctx context.Context, gen codeGeneration, paths pathGlobFilter, excludes dependencyDirs, maxBytes, totalCap int64) *unsavedText {
+func (drafts CodeDraftProvider) unsavedText(ctx context.Context, gen codeGeneration, paths pathGlobFilter, excludes dependencyDirs, maxBytes, totalCap int64) (*unsavedText, error) {
 	out := &unsavedText{texts: map[string]string{}, omitted: map[string]bool{}, listed: map[string]bool{}}
 	if drafts == nil || gen.ephemeral {
-		return out
+		return out, nil
 	}
 	if totalCap <= 0 {
 		totalCap = codeDraftOverlayMaxTotalBytes
 	}
 	overlay, err := drafts(ctx, gen.root.ProjectID, gen.rootID, codeDraftOverlayMaxDocs, maxBytes, totalCap)
 	if err != nil {
-		return out
+		return nil, fmt.Errorf("read unsaved text: %w", err)
 	}
 	selected := func(rel string) bool {
 		return validExactDraftRelPath(rel) && !underDependencyDir(rel, excludes) && paths.allowsCode(rel)
@@ -79,7 +80,7 @@ func (drafts CodeDraftProvider) unsavedText(ctx context.Context, gen codeGenerat
 		totalBytes += size
 		out.texts[d.Path] = d.Content
 	}
-	return out
+	return out, nil
 }
 
 // at returns the unsaved text of a listed file, or nil when its saved text counts.

@@ -151,7 +151,10 @@ func (e *CodeExecutor) scanGeneration(ctx context.Context, gen codeGeneration, p
 	if !spec.wantLines || spec.lineCap <= 0 {
 		return nil
 	}
-	unsaved := e.drafts.unsavedText(ctx, gen, paths, spec.lineExcludes, spec.maxBytes, e.draftTotalByteCap)
+	unsaved, err := e.drafts.unsavedText(ctx, gen, paths, spec.lineExcludes, spec.maxBytes, e.draftTotalByteCap)
+	if err != nil {
+		return err
+	}
 	report.SkippedFiles += len(unsaved.omitted)
 	indexWarming := false
 	err = visitCodePages(ctx, gen, paths, spec.lineExcludes, func(entries []sourcecatalog.Entry, files []codeFile) bool {
