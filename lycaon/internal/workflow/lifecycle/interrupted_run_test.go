@@ -6,8 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/conditions/conditionstest"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -110,6 +112,40 @@ func TestReconcileOrphanedRunsInterruptsChildImplement(t *testing.T) {
 	childRun, _ := vars["child_run"].(map[string]any)
 	if childRun["status"] != string(api.WorkflowRunStatusInterrupted) {
 		t.Fatalf("child_run vars = %+v want interrupted", childRun)
+	}
+}
+
+// A chat without a turn since the start is no sign that its run is over: a
+// worker of the run may be at work, wait, or be resumed.
+func TestARunKeepsGoingWhileAWorkerOfItIsUnsettled(t *testing.T) {
+	for _, status := range api.AllWorkerStatusValues() {
+		t.Run(string(status), func(t *testing.T) {
+			sqlDB := testdbfixture.Open(t, "store.db")
+			mgr, _, blueprints, _ := testManagerOn(t, sqlDB)
+			setTestRegistry(t, mgr, blueprints, conditionstest.Dependencies())
+			ctx := t.Context()
+			run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{
+				WorkflowID: "plan", WorkflowVersion: "1.0.1", Request: "test request",
+			})
+			testutil.FailErr(t, "start plan", err)
+			testdbseed.InsertWorkerJob(t, sqlDB, "worker-1", "worker-chat")
+			_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET workflow_run_id = ?, status = ? WHERE id = 'worker-1'`, run.ID, status)
+			testutil.FailErr(t, "bind the worker to the run", err)
+			mgr.Recovery.Busy = func(context.Context, string) bool { return false }
+
+			mgr.Recovery.Before = time.Now().UTC()
+			testutil.FailErr(t, "reconcile", mgr.Recovery.ReconcileOrphanedRuns(ctx, run.SessionID))
+
+			got, err := mgr.Store.Runs.Get(ctx, run.ID)
+			testutil.FailErr(t, "get run", err)
+			want := api.WorkflowRunStatusInterrupted
+			if status.IsUnsettled() {
+				want = api.WorkflowRunStatusRunning
+			}
+			if got.Status != want {
+				t.Fatalf("run status = %q with a %s worker, want %q", got.Status, status, want)
+			}
+		})
 	}
 }
 
