@@ -86,6 +86,11 @@ func (tasks roundTasks) Get(id string) (*api.WorkerTask, bool) {
 	return task, ok
 }
 
+func (tasks roundTasks) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, ok := tasks.Get(id)
+	return task, ok, nil
+}
+
 // runEveryTransition drives the host's own writers through each transition the
 // question relations report.
 func runEveryTransition(t *testing.T, store *db.Store) {

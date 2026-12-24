@@ -185,14 +185,14 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 }
 
 type settlingOnSecondGetReader struct {
-	jobs   workerops.Jobs
+	workerops.Jobs
 	mu     sync.Mutex
 	calls  int
 	settle func()
 }
 
 func (r *settlingOnSecondGetReader) Get(jobID string) (*api.WorkerTask, bool) {
-	t, ok := r.jobs.Get(jobID)
+	t, ok := r.Jobs.Get(jobID)
 	r.mu.Lock()
 	r.calls++
 	fire := r.calls == 2
@@ -226,7 +226,7 @@ func TestInstructStartsRoundWhenSettlementCommitsBeforeAppend(t *testing.T) {
 
 	var completeErr error
 	svc.Reader.Jobs = &settlingOnSecondGetReader{
-		jobs: svc.Reader.Jobs,
+		Jobs: svc.Reader.Jobs,
 		settle: func() {
 			_, completeErr = q.Complete(t.Context(), claimed, api.WorkerResult{
 				Status:           string(api.WorkerSummaryStatusComplete),
