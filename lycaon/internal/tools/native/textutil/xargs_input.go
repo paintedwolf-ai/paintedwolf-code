@@ -90,7 +90,7 @@ func (in *xargsInput) next() (xargsItem, error) {
 				quote, present, in.blankEnd = b, true, false
 				continue
 			case !present && strings.IndexByte(" \t\v\f\r", b) >= 0:
-				in.blankEnd = b == ' ' || b == '\t'
+				in.blankEnd = in.blankEnd || b == ' ' || b == '\t'
 				continue
 			}
 		}
@@ -119,7 +119,7 @@ func (in *xargsInput) last(value string, quote byte) (xargsItem, error) {
 }
 
 // item settles an item at the byte that ends it. A blank that ends a line
-// continues it onto the next.
+// continues it as far as the next item, over lines that hold none.
 func (in *xargsInput) item(value string, present bool, end byte) xargsItem {
 	if present && in.marks(value) {
 		in.ended = true

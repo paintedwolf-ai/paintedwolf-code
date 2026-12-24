@@ -54,11 +54,8 @@ func (b *xargsBatcher) next() (commandprogram.Fields, error) {
 		item, err := b.nextItem()
 		if errors.Is(err, io.EOF) {
 			b.ended = true
-			if len(b.items) > 0 {
+			if len(b.items) > 0 || b.batches == 0 && !b.plan.replacing && !b.inv.flag("-r") {
 				return b.flush()
-			}
-			if b.batches == 0 && !b.plan.replacing && !b.inv.flag("-r") {
-				return b.accept(b.command)
 			}
 			return nil, io.EOF
 		}

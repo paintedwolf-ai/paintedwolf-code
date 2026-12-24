@@ -196,9 +196,9 @@ func gnuWords(first, second xargsOption) []string {
 	return out
 }
 
-// delimited gives an input the delimiter that the options declare first.
+// delimited gives an input the delimiter that wins, the one declared last.
 func delimited(options []xargsOption, input string) string {
-	for _, option := range options {
+	for _, option := range slices.Backward(options) {
 		switch {
 		case option.key == "-0":
 			return strings.ReplaceAll(input, "\n", "\x00")
