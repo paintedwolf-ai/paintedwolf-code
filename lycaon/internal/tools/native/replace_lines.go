@@ -6,7 +6,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 )
 
 // spliceLineRange replaces an inclusive 1-based line range. Retained lines keep
