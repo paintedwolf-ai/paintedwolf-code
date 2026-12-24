@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/app/workflows"
 	"github.com/lycaon/lycaon/internal/board"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -19,10 +20,12 @@ import (
 	"github.com/lycaon/lycaon/internal/session/readerfacts"
 	"github.com/lycaon/lycaon/internal/session/toolcontext"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workflow"
@@ -169,7 +172,10 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 		t.Fatalf("NewApprovalStoreAt: %v", err)
 	}
 	profSvc := profiles.New(nil, nil, nil)
-	profSvc.SetApprovals(approvals)
+	gate := settings.NewRuleApprovalGate(approvals, settingstest.EmptySources())
+	profSvc.SetRecordRules(func(ctx context.Context, scope hitl.ActionScope) (map[recordrelations.Kind]bool, map[recordrelations.Kind]bool, error) {
+		return recordaccess.KindRules(ctx, gate, scope)
+	})
 
 	sess := &api.Session{ID: "sess-coord", ProjectID: "proj-1", WorkspacePath: t.TempDir()}
 	roCmd, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)

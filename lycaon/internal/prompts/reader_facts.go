@@ -259,6 +259,7 @@ func buildReaderFacts(
 	offered, requestable []string,
 	commandOnFloor bool,
 	effects toolcontract.CommandEffects,
+	records recordrelations.Reach,
 ) (map[string]any, map[string][]string, map[string]map[string]any, *ReaderBindingSet, error) {
 	loadNativeToolFamilies()
 	profileID, surfaceID := turn.ProfileID, turn.SurfaceID
@@ -377,7 +378,7 @@ func publishTurnReaderScalars(
 	)
 	projectFileTools := offeredProjectFileTools(offeredSet)
 	orientTools := orderedEnabledTools([]string{"list_dir"}, offeredSet)
-	if offeredSet["command"] && readerRecordKinds(profile, host)[recordrelations.CoordinationKind] {
+	if offeredSet["command"] && records.CanRead(recordrelations.Workers) {
 		orientTools = append(orientTools, "command")
 	}
 

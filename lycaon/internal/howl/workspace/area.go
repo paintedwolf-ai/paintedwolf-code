@@ -59,7 +59,7 @@ type Registry interface {
 
 // RecordsName is the reserved entry that holds session records. It is not a
 // root: it has no backing storage and every frame includes it.
-const RecordsName = "records.db"
+const RecordsName = shell.RecordsName
 
 // PreviewPrefix is the reserved filename prefix for preview databases.
 const PreviewPrefix = "preview-"

@@ -1,0 +1,97 @@
+package app
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolreach"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+// The composed application answers which records a turn may read, for every
+// shipped profile that runs commands, from the profile and the rules in force.
+func TestRecordReachFollowsProfileAndRulesInTheComposedApplication(t *testing.T) {
+	testutil.SkipIfShort(t, "assembles the production tool and session graph")
+	t.Setenv("LYCAON_LLM_MOCK", "1")
+	t.Setenv("LYCAON_API_TOKEN", "test-record-reach")
+	app, err := Build(t.Context(), testBuildConfig(t, configlayout.FindModuleRoot()))
+	testutil.FailErr(t, "build application", err)
+	t.Cleanup(func() { _ = app.Close() })
+	dir := t.TempDir()
+	testdbseed.InsertProjectRoot(t, app.DB, testdbseed.DefaultProjectID, dir)
+	sess, err := app.Sessions.Manager.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, wire.SessionPostureBuild)
+	testutil.FailErr(t, "create session", err)
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "load shipped profiles", err)
+
+	// A repository's own rule narrows its sessions without a restart.
+	for _, denied := range []recordrelations.Kind{"", recordrelations.CoordinationKind, recordrelations.SessionKind} {
+		t.Run("denied "+string(denied), func(t *testing.T) {
+			rules := "rules: []\n"
+			if denied != "" {
+				rules = "rules:\n  - category: records\n    pattern: " + string(denied) + "\n    effect: deny\n"
+			}
+			testutil.FailErr(t, "create overlay", os.MkdirAll(filepath.Join(dir, ".paintedwolf"), 0o700))
+			testutil.FailErr(t, "write repository rules", os.WriteFile(filepath.Join(dir, ".paintedwolf", "approvals.yaml"), []byte(rules), 0o600))
+
+			host, err := app.Sessions.Manager.ReaderFacts.HostFacts(t.Context(), sess)
+			testutil.FailErr(t, "resolve reader facts", err)
+			if host.DeniedRecordKinds[denied] != (denied != "") {
+				t.Errorf("prompts withhold %v, want %q", host.DeniedRecordKinds, denied)
+			}
+			checked := 0
+			for _, profile := range profiles {
+				if !profile.ToolAllowed("command") {
+					continue
+				}
+				checked++
+				checkProfileRecordReach(t, app, sess, profile, denied)
+			}
+			if checked == 0 {
+				t.Fatal("no shipped profile runs commands")
+			}
+		})
+	}
+}
+
+func checkProfileRecordReach(t *testing.T, app *ServeApp, sess *wire.Session, profile sandbox.ToolProfile, denied recordrelations.Kind) {
+	t.Helper()
+	ctx := sandbox.WithSessionID(t.Context(), sess.ID)
+	table := app.Sessions.Manager.Coordinator.Guards.ProgramTable(ctx, profile.ID, "")
+	if table == nil {
+		t.Fatalf("%s: no program table", profile.ID)
+	}
+	turn := toolreach.Offered([]string{toolreach.ProgramTool}).WithProgramTable(table)
+
+	granted := profile.Records
+	if granted == nil {
+		granted = recordrelations.Kinds()
+	}
+	for _, kind := range []recordrelations.Kind{recordrelations.SessionKind, recordrelations.CoordinationKind} {
+		relation := map[recordrelations.Kind]recordrelations.Name{
+			recordrelations.SessionKind: recordrelations.Messages, recordrelations.CoordinationKind: recordrelations.Workers,
+		}[kind]
+		want := false
+		for _, held := range granted {
+			want = want || held == kind && kind != denied
+		}
+		statement := []string{"sqlite3", "-readonly", `"$db/records.db"`, "SELECT * FROM " + string(relation)}
+		if got := turn.RecordRelation(string(relation), "", nil); got != want {
+			t.Errorf("%s: a step may name %s = %v, want %v", profile.ID, relation, got, want)
+		}
+		if got := turn.ProgramInvocation(ctx, statement...); got != want {
+			t.Errorf("%s: a step may run %q = %v, want %v", profile.ID, statement, got, want)
+		}
+	}
+	// One withheld relation withholds the whole statement.
+	if denied != "" && turn.ProgramInvocation(ctx, "sqlite3", "-readonly", `"$db/records.db"`,
+		"SELECT m.message_id FROM messages m JOIN workers w ON w.worker_id = m.worker_id") {
+		t.Errorf("%s: a step joins a withheld relation", profile.ID)
+	}
+}

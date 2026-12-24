@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -41,6 +42,30 @@ func (p *ProfilePolicyEngine) ProfileRecordsReach(
 		return recordrelations.Reach{}, false
 	}
 	return source.ProfileRecordsReach(ctx, sessionID, profileID, topology)
+}
+
+// RecordsReach is the profile's records reach under the denied and asked kinds.
+func (p *ProfilePolicyEngine) RecordsReach(
+	ctx context.Context,
+	sessionID, profileID string,
+	denied, asked map[recordrelations.Kind]bool,
+	topology recordrelations.Topology,
+) (recordrelations.Reach, bool) {
+	if p == nil {
+		return recordrelations.Reach{}, false
+	}
+	source, ok := p.boundary.(interface {
+		RecordsReach(context.Context, string, string, map[recordrelations.Kind]bool, map[recordrelations.Kind]bool, recordrelations.Topology) (recordrelations.Reach, bool)
+	})
+	if !ok {
+		return recordrelations.Reach{}, false
+	}
+	return source.RecordsReach(ctx, sessionID, profileID, denied, asked, topology)
+}
+
+// TurnRecordsReach withholds host records: a profile alone names no approval rules.
+func (p *ProfilePolicyEngine) TurnRecordsReach(context.Context, string, hitl.ActionScope) (recordrelations.Reach, error) {
+	return recordrelations.Reach{}, recordrelations.ErrUnavailable
 }
 
 // FreezeCommandProfile captures the same complete effective profile for effect

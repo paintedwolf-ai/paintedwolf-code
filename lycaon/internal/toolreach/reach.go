@@ -65,6 +65,7 @@ type Request struct {
 	programs            Programs
 	programModes        ProgramModes
 	recordRelations     RecordRelations
+	databaseCommands    DatabaseCommands
 	redirectPublication bool
 	schemas             map[string]map[string]any
 	known               bool
@@ -79,6 +80,10 @@ type ProgramModes func(name, mode string) bool
 // RecordRelations reports whether the invocation's bound records authority
 // admits reading relation against rootID (empty for session-scoped records).
 type RecordRelations func(relation, rootID string) bool
+
+// DatabaseCommands reports whether sqlite3 words prepare against the reader's
+// schema and read only relations the reader may read.
+type DatabaseCommands func(ctx context.Context, words []string) bool
 
 // Freeze captures the tool names offered on a request and its availability plan.
 func Freeze(offered []string, plan toolsurface.Plan) Request {
@@ -100,12 +105,14 @@ func (r Request) WithProgramTable(table *ProgramTable) Request {
 		r.programs = nil
 		r.programModes = nil
 		r.recordRelations = nil
+		r.databaseCommands = nil
 		r.redirectPublication = false
 		return r
 	}
 	r.programs = table.Program
 	r.programModes = table.Mode
 	r.recordRelations = table.RecordRelations()
+	r.databaseCommands = table.databaseCommands
 	r.redirectPublication = table.RedirectPublication()
 	return r
 }

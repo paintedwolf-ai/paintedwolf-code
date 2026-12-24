@@ -35,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 )
 
 func TestDatabaseBrokerFailClosedRuleGateAndConcreteType(t *testing.T) {
@@ -120,6 +121,31 @@ func TestDatabaseBrokerFailClosedRuleGateAndConcreteType(t *testing.T) {
 	}
 	if askPrompts.Load() != 1 {
 		t.Fatalf("ask prompts = %d, want 1", askPrompts.Load())
+	}
+}
+
+// A repository's rule withholds its records from the read, not only from the text.
+func TestRepositoryRuleWithholdsRecords(t *testing.T) {
+	f, _, _, _ := recordsFixture(t, []string{"root"})
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "approval store", err)
+	defer store.Close()
+	dir := t.TempDir()
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "s1", ProjectID: "p", Agent: "fixture"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: dir, IsPrimary: true}}},
+		Host:     tools.InvocationHost{RecordsApprovalGate: settings.NewRuleApprovalGate(store, settingstest.EmptySources())},
+	}
+	open, err := recordaccess.Reach(t.Context(), tc, f.Boundary)
+	testutil.FailErr(t, "reach without a rule", err)
+	testutil.FailErr(t, "create overlay", os.MkdirAll(filepath.Join(dir, ".paintedwolf"), 0o700))
+	rule := "rules:\n  - category: records\n    pattern: session\n    effect: deny\n"
+	testutil.FailErr(t, "write rule", os.WriteFile(filepath.Join(dir, ".paintedwolf", "approvals.yaml"), []byte(rule), 0o600))
+	ruled, err := recordaccess.Reach(t.Context(), tc, f.Boundary)
+	testutil.FailErr(t, "reach under the rule", err)
+	if !open.CanRead(recordrelations.Messages) || ruled.CanRead(recordrelations.Messages) || !ruled.CanRead(recordrelations.Workers) {
+		t.Fatalf("messages before %v and under the rule %v; workers under it %v",
+			open.CanRead(recordrelations.Messages), ruled.CanRead(recordrelations.Messages), ruled.CanRead(recordrelations.Workers))
 	}
 }
 

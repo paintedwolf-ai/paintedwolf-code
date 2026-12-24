@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
@@ -65,6 +66,23 @@ func (p *ApprovalPolicyEngine) ProfileRecordsReach(
 		return recordrelations.Reach{}, false
 	}
 	return p.profile.ProfileRecordsReach(ctx, sessionID, profileID, topology)
+}
+
+// TurnRecordsReach is what a turn under profileID may read of the host records,
+// by the same rules and profile that decide the read itself.
+func (p *ApprovalPolicyEngine) TurnRecordsReach(ctx context.Context, profileID string, scope hitl.ActionScope) (recordrelations.Reach, error) {
+	if p == nil || p.profile == nil {
+		return recordrelations.Reach{}, recordaccess.ErrUnavailable
+	}
+	denied, asked, err := recordaccess.KindRules(ctx, p.gate, scope)
+	if err != nil {
+		return recordrelations.Reach{}, err
+	}
+	reach, ok := p.profile.RecordsReach(ctx, scope.SessionID, profileID, denied, asked, recordrelations.Topology{SessionID: scope.SessionID})
+	if !ok {
+		return recordrelations.Reach{}, recordaccess.ErrUnavailable
+	}
+	return reach, nil
 }
 
 // EvaluateForList returns tools allowed by the sandbox profile only (not approval ask/deny).

@@ -2,6 +2,7 @@ package recordrelations
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -36,6 +37,10 @@ func (e *NotAvailableError) Error() string {
 	}
 	return fmt.Sprintf("record relation %s is not available", e.Relation)
 }
+
+// ErrUnavailable reports that the profile or the approval rules that decide
+// record access cannot be read. Records are then withheld.
+var ErrUnavailable = errors.New("host records authority unavailable")
 
 // Topology carries the actor's session position, lineage, sandbox, root
 // visibility and review assignment. Reach derives solely from these facts and
@@ -274,6 +279,17 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 		}
 	}
 	return true, nil
+}
+
+// CanRead reports whether the actor may read relation name in the database that
+// serves it. A kind that asks first counts: the read itself brings the question.
+func (r Reach) CanRead(name Name) bool {
+	rel, ok := Lookup(string(name))
+	if !ok {
+		return false
+	}
+	allowed, _ := r.CanReadObject(string(name), rel.Database == RootDatabase)
+	return allowed
 }
 
 // Width is how far a read of session records goes.

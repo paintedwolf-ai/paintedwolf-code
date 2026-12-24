@@ -2,13 +2,18 @@ package toolexecution
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -152,25 +157,44 @@ func (e *Metadata) ProgramTable(ctx context.Context, filter platform.ToolFilter)
 	if err != nil {
 		return nil, err
 	}
-	table := toolreach.NewProgramTable(reachable, modes).WithRedirectPublication(redirectAllowed)
-	if authorizer := recordRelationAuthorizer(frozen, e.policy, filter); authorizer != nil {
-		table = table.WithRecordRelations(authorizer)
+	records, err := e.turnRecords(frozen, filter)
+	if err != nil {
+		return nil, err
 	}
-	return table, nil
+	return toolreach.NewProgramTable(reachable, modes).
+		WithRedirectPublication(redirectAllowed).
+		WithRecordRelations(records.relation).
+		WithDatabaseCommands(records.command), nil
 }
 
-func recordRelationAuthorizer(ctx context.Context, policy any, filter platform.ToolFilter) toolreach.RecordRelations {
-	checker, ok := policy.(interface {
-		RecordRelationReachable(ctx context.Context, profileID, relation, rootID string) (bool, error)
+// turnRecords freezes what one turn may read of the host records.
+type turnRecords struct{ reach recordrelations.Reach }
+
+func (e *Metadata) turnRecords(ctx context.Context, filter platform.ToolFilter) (turnRecords, error) {
+	policy, ok := e.policy.(interface {
+		TurnRecordsReach(context.Context, string, hitl.ActionScope) (recordrelations.Reach, error)
 	})
 	if !ok {
-		return nil
+		return turnRecords{}, fmt.Errorf("host records authority required")
 	}
-	profileID := filter.ProfileID
-	return func(relation, rootID string) bool {
-		allowed, err := checker.RecordRelationReachable(ctx, profileID, relation, rootID)
-		return err == nil && allowed
+	reach, err := policy.TurnRecordsReach(ctx, filter.ProfileID, hitl.ActionScope{
+		ProjectID: filter.ProjectID, ProjectDir: filter.ProjectDir, SessionID: sandbox.SessionIDFromContext(ctx),
+	})
+	if errors.Is(err, recordrelations.ErrUnavailable) {
+		return noTurnRecords, nil
 	}
+	return turnRecords{reach: reach}, err
+}
+
+// noTurnRecords withholds every kind, as a read does without its authority.
+var noTurnRecords = turnRecords{reach: recordrelations.Reach{DeniedKinds: recordrelations.AllKinds()}}
+
+func (r turnRecords) relation(name, _ string) bool {
+	return r.reach.CanRead(recordrelations.Name(name))
+}
+
+func (r turnRecords) command(ctx context.Context, words []string) bool {
+	return shell.CanRun(ctx, words, r.reach)
 }
 
 func (e *Metadata) catalogProgramAdmission(ctx context.Context, filter platform.ToolFilter) (map[string]bool, map[string]map[string]bool, bool, error) {

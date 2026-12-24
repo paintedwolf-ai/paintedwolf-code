@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -153,11 +154,11 @@ func (m *Service) ProjectApprovalPosture(ctx context.Context, sess *api.Session)
 	return m.effectiveApprovalPosture(ctx, sess, false)
 }
 
-// RecordKindRules resolves the effective deny/ask record-kind rules for sess
-// from the host's approval store.
-func (m *Service) RecordKindRules(ctx context.Context, sess *api.Session) (denied, asked map[recordrelations.Kind]bool) {
-	if m == nil || sess == nil || m.approvals == nil {
-		return nil, nil
+// DeniedRecordKinds returns the record kinds the approval rules withhold from
+// sess: every kind when the rules cannot be read, as the read itself does.
+func (m *Service) DeniedRecordKinds(ctx context.Context, sess *api.Session) map[recordrelations.Kind]bool {
+	if m == nil || sess == nil || m.recordRules == nil {
+		return recordrelations.AllKinds()
 	}
 	var projectDir string
 	if m.workspace != nil {
@@ -166,30 +167,10 @@ func (m *Service) RecordKindRules(ctx context.Context, sess *api.Session) (denie
 	if strings.TrimSpace(projectDir) == "" {
 		projectDir = sess.WorkspacePath
 	}
-	cfg := m.approvals.EffectiveConfig(settings.ProjectRef{ID: sess.ProjectID, Dir: projectDir})
-	if len(cfg.Rules) == 0 {
-		return nil, nil
+	denied, _, err := m.recordRules(ctx, hitl.ActionScope{ProjectID: sess.ProjectID, ProjectDir: projectDir, SessionID: sess.ID})
+	if err != nil {
+		return recordrelations.AllKinds()
 	}
-	for kind := range recordrelations.AllKinds() {
-		switch settings.EvaluateRecordsRules(cfg.Rules, kind) {
-		case settings.ApprovalEffectDeny:
-			if denied == nil {
-				denied = make(map[recordrelations.Kind]bool)
-			}
-			denied[kind] = true
-		case settings.ApprovalEffectAsk:
-			if asked == nil {
-				asked = make(map[recordrelations.Kind]bool)
-			}
-			asked[kind] = true
-		}
-	}
-	return denied, asked
-}
-
-// DeniedRecordKinds returns the record kinds denied by policy rules for sess.
-func (m *Service) DeniedRecordKinds(ctx context.Context, sess *api.Session) map[recordrelations.Kind]bool {
-	denied, _ := m.RecordKindRules(ctx, sess)
 	return denied
 }
 

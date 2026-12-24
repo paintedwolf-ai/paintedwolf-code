@@ -148,24 +148,16 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	if len(requestable) > 0 {
 		reachable = readerProfileHeldSet(profile, toolNameSet(slices.Concat(offered, requestable)), effects, host.CommandExternalHidden)
 	}
+	recordReach := sandbox.ProfileReach(profile, nil, host.DeniedRecordKinds, nil,
+		recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker})
 	mode := surfacecatalog.ExecutionMode(surfaceID)
-	facts, factTools, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects)
+	facts, factTools, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects, recordReach)
 	if err != nil {
 		return Reader{}, err
 	}
 	role := ReaderRoleWorker
 	if hostKind == promptunit.HostCoordinator {
 		role = ReaderRoleCoordinator
-	}
-
-	recordReach := recordrelations.Reach{
-		Kinds:            readerRecordKinds(profile, host),
-		CommandScope:     profile.CommandScope,
-		RootRelations:    slices.Clone(profile.RootRelations),
-		CommandExecution: held["command"],
-		Topology: recordrelations.Topology{
-			IsWorker: hostKind == promptunit.HostWorker,
-		},
 	}
 
 	retained := resolved
@@ -428,30 +420,13 @@ func (r Reader) Held() map[string]bool { return maps.Clone(r.held) }
 // requestable tools once loaded.
 func (r Reader) Reachable() map[string]bool { return maps.Clone(r.reachable) }
 
-// readerRecordKinds returns the record kinds the profile allows and the
-// session's rules do not deny.
-func readerRecordKinds(profile sandbox.ToolProfile, host HostFacts) map[recordrelations.Kind]bool {
-	kinds := maps.Clone(sandbox.ProfileRecordKinds(profile))
-	for kind, denied := range host.DeniedRecordKinds {
-		if denied {
-			delete(kinds, kind)
-		}
-	}
-	return kinds
-}
-
 // CanReadRecordRelation reports whether r can read the named typed record
 // relation via sqlite3 under its record-kind and command-scope reach.
 func (r Reader) CanReadRecordRelation(name recordrelations.Name) bool {
 	if !r.Valid() || !r.CanReachProgram("sqlite3") {
 		return false
 	}
-	rel, ok := recordrelations.Lookup(string(name))
-	if !ok {
-		return false
-	}
-	allowed, _ := r.recordReach.CanReadObject(string(name), rel.Database == recordrelations.RootDatabase)
-	return allowed
+	return r.recordReach.CanRead(name)
 }
 
 // CanReachProgram reports whether r can execute name as a command program.

@@ -117,4 +117,6 @@ type ToolFilter struct {
 	PythonSession     toolcontract.PythonSession
 	Rootless          bool
 	OmitStandingDraft bool
+	// ProjectID and ProjectDir select the approval rules a turn runs under.
+	ProjectID, ProjectDir string
 }
