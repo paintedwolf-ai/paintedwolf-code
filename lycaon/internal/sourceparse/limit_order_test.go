@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
@@ -199,9 +200,17 @@ func TestRelationsIndependentOfEarlierStatements(t *testing.T) {
 	const files, inside = 24, 12
 	tables := prefixTables(t)
 	scopes := []string{"", " WHERE path LIKE 'in/%'"}
-	partials := map[string]int{}
+	partials := map[string]*atomic.Int64{"files": {}, "facts": {}}
+	t.Cleanup(func() {
+		for name, seen := range partials {
+			if seen.Load() == 0 {
+				t.Errorf("%s: no limit produced a partial answer with rows", name)
+			}
+		}
+	})
 	for _, s := range grammar.Samples {
 		t.Run(s.Lang, func(t *testing.T) {
+			t.Parallel()
 			w := workspace{}
 			for i := range files {
 				dir := "out"
@@ -236,18 +245,13 @@ func TestRelationsIndependentOfEarlierStatements(t *testing.T) {
 						}
 						for _, limit := range tightLimits(full, files, inside) {
 							if sameAnswer(t, open, name, query, limit, others) {
-								partials[name]++
+								partials[name].Add(1)
 							}
 						}
 					}
 				}
 			}
 		})
-	}
-	for _, name := range []string{"files", "facts"} {
-		if partials[name] == 0 {
-			t.Errorf("%s: no limit produced a partial answer with rows", name)
-		}
 	}
 }
 
