@@ -26,14 +26,16 @@ type Source struct {
 
 // Bind attaches the relations this source reads.
 func Bind(readers *recordrelations.Readers, s Source) {
-	readers.ProcessDetails = recordrelations.CompleteReader(s.processDetails)
+	readers.ProcessDetails = s.processDetails
 	readers.Output = s.output
 	readers.Network = confinementReader(s, networkRows, func(task bgprocess.TaskConfinement) int { return task.NetworkOmitted })
 	readers.Confinement = confinementReader(s, confinementRow, func(bgprocess.TaskConfinement) int { return 0 })
 	readers.SandboxRefusals = confinementReader(s, refusalRows, unlistedRefusals)
 }
 
-func (s Source) processDetails(ctx context.Context, _ recordrelations.Request) ([]recordrelations.ProcessDetailsRow, error) {
+// processDetails reports an end that is not recorded yet as unsettled: if the
+// app stops before it is, the next start does not know it.
+func (s Source) processDetails(ctx context.Context, req recordrelations.Request) ([]recordrelations.ProcessDetailsRow, []recordrelations.Incomplete, error) {
 	var details []processruns.Details
 	live, now := s.Jobs.LiveRuns(s.SessionID)
 	err := s.Snapshot(ctx, func(tx *sql.Tx) (err error) {
@@ -41,6 +43,8 @@ func (s Source) processDetails(ctx context.Context, _ recordrelations.Request) (
 		return err
 	})
 	rows := make([]recordrelations.ProcessDetailsRow, len(details))
+	var gaps []recordrelations.Incomplete
+	wanted := pinned(req, "id")
 	for i, d := range details {
 		rows[i] = recordrelations.ProcessDetailsRow{
 			Id: d.ID, Incarnation: d.Incarnation, Mode: d.Mode, Command: d.Command,
@@ -54,8 +58,11 @@ func (s Source) processDetails(ctx context.Context, _ recordrelations.Request) (
 		if d.Quiet != nil {
 			rows[i].QuietMs = new(int64(*d.Quiet / time.Millisecond))
 		}
+		if d.Unrecorded && (len(wanted) == 0 || slices.Contains(wanted, d.ID)) {
+			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: d.ID, Count: 1})
+		}
 	}
-	return rows, err
+	return rows, gaps, err
 }
 
 func (s Source) output(ctx context.Context, req recordrelations.Request) ([]recordrelations.OutputRow, []recordrelations.Incomplete, error) {

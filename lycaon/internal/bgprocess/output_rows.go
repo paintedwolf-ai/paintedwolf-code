@@ -98,10 +98,10 @@ func (o OutputRows) ByNumber() OutputRows {
 // value stays back, with everything after it from its job, until the value is
 // complete or the job ends, because a delivered row cannot be screened again.
 func (r *Output) Rows(ctx context.Context, sessionID string, handles ...string) (OutputRows, error) {
-	jobs := r.jobs.outputJobs(sessionID, handles)
+	// The number comes first: a job that starts after it writes later ones.
 	last := r.jobs.sessionSequence(sessionID).current()
 	out := OutputRows{Epoch: r.epoch, Through: last}
-	for _, job := range jobs {
+	for _, job := range r.jobs.outputJobs(sessionID, handles) {
 		rows, err := r.jobRows(ctx, job.proc, last, &job.OutputTask)
 		if err != nil {
 			return OutputRows{}, fmt.Errorf("read output of %s: %w", job.ID, err)
@@ -129,7 +129,7 @@ func (r *processTable) outputJobs(sessionID string, handles []string) []outputJo
 		if proc.kind == processKindPTY || len(handles) > 0 && !slices.Contains(handles, handle) {
 			continue
 		}
-		jobs = append(jobs, outputJob{OutputTask: OutputTask{ID: handle, Ended: proc.ended}, proc: proc})
+		jobs = append(jobs, outputJob{OutputTask: OutputTask{ID: handle, Ended: proc.hasExit}, proc: proc})
 	}
 	slices.SortFunc(jobs, func(a, b outputJob) int { return cmp.Compare(a.ID, b.ID) })
 	return jobs

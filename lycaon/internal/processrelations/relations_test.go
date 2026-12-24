@@ -323,13 +323,16 @@ func readRetainedAndForgotten(t *testing.T, recorded bool) {
 	config := bgprocess.DefaultConfig()
 	config.MaxRecent = 1
 	f := newFixture(t, config)
-	if !recorded {
+	change := func(statement string) {
 		tx, err := f.database.BeginTx(t.Context(), nil)
 		testutil.FailErr(t, "begin", err)
-		_, err = tx.ExecContext(t.Context(), `CREATE TRIGGER refuse_ends BEFORE UPDATE OF outcome ON process_runs
-			WHEN NEW.outcome IS NOT NULL BEGIN SELECT RAISE(ABORT, 'refused'); END`)
-		testutil.FailErr(t, "refuse ends", err)
+		_, err = tx.ExecContext(t.Context(), statement)
+		testutil.FailErr(t, statement, err)
 		testutil.FailErr(t, "commit", tx.Commit())
+	}
+	if !recorded {
+		change(`CREATE TRIGGER refuse_ends BEFORE UPDATE OF outcome ON process_runs
+			WHEN NEW.outcome IS NOT NULL BEGIN SELECT RAISE(ABORT, 'refused'); END`)
 	}
 	forgotten := f.run(t, "one\n")
 	kept := f.run(t, "two\n")
@@ -387,9 +390,18 @@ func readRetainedAndForgotten(t *testing.T, recorded bool) {
 			t.Fatalf("%s from another session = %+v", name, got)
 		}
 	}
-	details, _, err := f.readers("session").ProcessDetails(t.Context(), recordrelations.Request{})
+	details, gaps, err := f.readers("session").ProcessDetails(t.Context(), recordrelations.Request{})
 	if err != nil || len(details) != 2 {
 		t.Fatalf("details = %+v, err = %v, want both runs", details, err)
+	}
+	var unrecorded []recordrelations.Incomplete
+	if !recorded {
+		for _, detail := range details {
+			unrecorded = append(unrecorded, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: detail.Id, Count: 1})
+		}
+	}
+	if !slices.Equal(gaps, unrecorded) {
+		t.Fatalf("gaps = %+v, want %+v", gaps, unrecorded)
 	}
 	for _, detail := range details {
 		if detail.EndedAt == nil || detail.ExitCode == nil || *detail.ExitCode != 0 {
@@ -399,6 +411,14 @@ func readRetainedAndForgotten(t *testing.T, recorded bool) {
 	others, _, err := f.readers("other").ProcessDetails(t.Context(), recordrelations.Request{})
 	if err != nil || len(others) != 0 {
 		t.Fatalf("another session's details = %+v, err = %v", others, err)
+	}
+	if !recorded {
+		// The next write of any run takes the owed ends with it.
+		change(`DROP TRIGGER refuse_ends`)
+		f.run(t)
+		if _, gaps, err := f.readers("session").ProcessDetails(t.Context(), recordrelations.Request{}); err != nil || len(gaps) != 0 {
+			t.Fatalf("once recorded: gaps = %+v, err = %v", gaps, err)
+		}
 	}
 }
 
