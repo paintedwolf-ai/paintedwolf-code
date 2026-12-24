@@ -52,11 +52,11 @@ func (p *pass1Stream) consume(ctx context.Context, f File, r acquired) error {
 	if r.err != nil {
 		switch {
 		case errors.Is(r.err, ErrSourceChanged):
-			return p.v.recordOmission(ctx, p.s, omission{f, "source_changed"})
+			return p.v.recordOmission(ctx, p.s, omission{file: f, reason: "source_changed"})
 		case errors.Is(r.err, ErrLimit):
-			return p.v.recordOmission(ctx, p.s, omission{f, "resource_limit"})
+			return p.v.recordOmission(ctx, p.s, omission{file: f, reason: "resource_limit"})
 		case errors.Is(r.err, errParse), errors.Is(r.err, ErrSyntax):
-			return p.v.recordOmission(ctx, p.s, omission{f, "parse_error"})
+			return p.v.recordOmission(ctx, p.s, omission{file: f, reason: "parse_error"})
 		default:
 			return r.err
 		}
@@ -64,13 +64,13 @@ func (p *pass1Stream) consume(ctx context.Context, f File, r acquired) error {
 	e := r.e
 	if e.module.exports.file.Digest != f.Digest || e.module.exports.file.Size != f.Size {
 		p.s.cache.unpin(e)
-		return p.v.recordOmission(ctx, p.s, omission{f, "source_changed"})
+		return p.v.recordOmission(ctx, p.s, omission{file: f, reason: "source_changed"})
 	}
 	err := p.v.copyFileExports(ctx, p.s, e.module, &p.v.releases, p.defs)
 	p.s.cache.unpin(e)
 	if err != nil {
 		if errors.Is(err, ErrLimit) {
-			return p.v.recordOmission(ctx, p.s, omission{f, "resource_limit"})
+			return p.v.recordOmission(ctx, p.s, omission{file: f, reason: "resource_limit"})
 		}
 		return err
 	}
@@ -116,7 +116,7 @@ func (p *pass1Stream) receive(ctx context.Context) error {
 		e := r.e
 		if e.module.exports.file.Digest != job.file.Digest || e.module.exports.file.Size != job.file.Size {
 			p.s.cache.unpin(e)
-			return p.v.recordOmission(ctx, p.s, omission{job.file, "source_changed"})
+			return p.v.recordOmission(ctx, p.s, omission{file: job.file, reason: "source_changed"})
 		}
 		err := p.v.copyFileExports(ctx, p.s, e.module, &p.v.releases, p.defs)
 		if errors.Is(err, ErrLimit) {
@@ -128,7 +128,7 @@ func (p *pass1Stream) receive(ctx context.Context) error {
 			p.s.cache.unpin(e)
 			if err != nil {
 				if errors.Is(err, ErrLimit) {
-					err = p.v.recordOmission(ctx, p.s, omission{job.file, "resource_limit"})
+					err = p.v.recordOmission(ctx, p.s, omission{file: job.file, reason: "resource_limit"})
 				}
 				if err != nil {
 					return err
@@ -139,7 +139,7 @@ func (p *pass1Stream) receive(ctx context.Context) error {
 		p.s.cache.unpin(e)
 		if err != nil {
 			if errors.Is(err, ErrLimit) {
-				return p.v.recordOmission(ctx, p.s, omission{job.file, "resource_limit"})
+				return p.v.recordOmission(ctx, p.s, omission{file: job.file, reason: "resource_limit"})
 			}
 			return err
 		}
@@ -169,13 +169,13 @@ func (p *pass1Stream) run(ctx context.Context) error {
 			return err
 		}
 		if _, ok := providers[f.Lang]; !ok {
-			if err := v.recordOmission(ctx, s, omission{f, "missing_grammar"}); err != nil {
+			if err := v.recordOmission(ctx, s, omission{file: f, reason: "missing_grammar"}); err != nil {
 				return err
 			}
 			continue
 		}
 		if f.Size > MaxFileBytes {
-			if err := v.recordOmission(ctx, s, omission{f, "oversized"}); err != nil {
+			if err := v.recordOmission(ctx, s, omission{file: f, reason: "oversized"}); err != nil {
 				return err
 			}
 			continue

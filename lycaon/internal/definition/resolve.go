@@ -13,6 +13,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/callform"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -94,7 +95,11 @@ func (v *projectView) refers(ctx context.Context, q Question) ([]Candidate, erro
 	out := make([]Candidate, 0, len(declared))
 	for _, d := range declared {
 		kind, known := projectsource.SymbolKindOf(d.Kind)
-		if !known {
+		switch {
+		case known:
+		case d.Kind == callform.Macro || d.Kind == callform.Event:
+			kind = projectsource.SourceSymbolKindFunction
+		default:
 			kind = projectsource.SourceSymbolKindType
 		}
 		text, err := v.text(d.Path)

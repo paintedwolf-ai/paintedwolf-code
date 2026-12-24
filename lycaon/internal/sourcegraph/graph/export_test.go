@@ -62,10 +62,13 @@ func measuredSummaryBytes(m *fileSummary) int64 {
 	for _, r := range m.exports.reexports {
 		n += int64(len(r.alias) + len(r.module) + len(r.name))
 	}
-	n += int64(cap(m.sites.unresolved)) * int64(unsafe.Sizeof(unresolvedSites{}))
+	n += int64(cap(m.sites.unresolved)) * int64(unsafe.Sizeof(unresolvedSite{}))
+	for _, u := range m.sites.unresolved {
+		n += int64(len(u.called.name))
+	}
 	n += int64(cap(m.sites.calls)) * int64(unsafe.Sizeof(invocation{}))
 	for _, c := range m.sites.calls {
-		n += int64(len(c.use) + len(c.deferred.lang) + len(c.deferred.module) + len(c.deferred.name) + len(c.deferred.dir) + len(c.deferred.pkg))
+		n += int64(len(c.called.name) + len(c.use) + len(c.deferred.lang) + len(c.deferred.module) + len(c.deferred.name) + len(c.deferred.dir) + len(c.deferred.pkg))
 		n += int64(cap(c.deferred.args.labels)) * int64(unsafe.Sizeof(""))
 		for _, s := range c.deferred.args.labels {
 			n += int64(len(s))
@@ -102,11 +105,19 @@ type SummaryDefRow struct {
 	Lang                                string
 }
 
+// SummarySite is a call site as a summary keeps it, bound or not. Its name is
+// empty when the callee is computed.
+type SummarySite struct {
+	Path, Name string
+	Line       int
+}
+
 // SummaryBindOut holds the bound rows and counts from summarizing and binding a
 // workspace through Cache.readSummary + summaryView without altering production
 // canProject/streamModules eligibility.
 type SummaryBindOut struct {
 	Calls         []SummaryCallRow
+	Sites         []SummarySite
 	Defs          []SummaryDefRow
 	Unresolved    map[string]int
 	DeferredCount int
@@ -172,24 +183,21 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 				Lang:          m.exports.file.Lang,
 			})
 		}
-		if m.exports.recovered {
-			cache.unpin(e)
-			continue
-		}
-		unres := 0
-		for _, left := range m.sites.unresolved {
-			unres += left.count
+		unres := len(m.sites.unresolved)
+		for _, site := range m.sites.unresolved {
+			out.Sites = append(out.Sites, SummarySite{m.exports.file.Path, site.called.name, site.called.line})
 		}
 		for _, site := range m.sites.calls {
+			out.Sites = append(out.Sites, SummarySite{m.exports.file.Path, site.called.name, site.called.line})
 			var target decl
 			var resolved bool
 			if site.target >= 0 {
 				target = v.declFrom(m.exports.file, m.exports.decls[site.target])
-				resolved = target.kind == "function"
+				resolved = true
 			} else if site.deferred.kind != deferNone {
 				out.DeferredCount++
-				opts, _ := bindDeferred(v, note, m.exports.module, site.deferred)
-				if len(opts) == 1 && opts[0].kind == "function" {
+				opts, basis := bindDeferred(v, note, m.exports.module, site.deferred)
+				if proven(opts, basis) {
 					target = opts[0]
 					resolved = true
 				}

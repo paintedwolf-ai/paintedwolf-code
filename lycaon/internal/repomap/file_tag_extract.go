@@ -95,7 +95,11 @@ func queryTags(query *gotreesitter.Query, tree *gotreesitter.Tree) []gotreesitte
 	type declaration struct{ node, name gotreesitter.Range }
 	type kept struct{ tag, pattern int }
 	declared := make(map[declaration]kept)
+	recovered := tree.RootNode().HasErrorOrMissing()
 	for _, match := range query.Execute(tree) {
+		if recovered && !recognized(match, tree.Language()) {
+			continue
+		}
 		var tag gotreesitter.Tag
 		for _, capture := range match.Captures {
 			switch {

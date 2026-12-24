@@ -182,4 +182,7 @@ func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File) error
 type omission struct {
 	file   File
 	reason string
+	// loss is what a file with a syntax error may hide. Of any other file
+	// nothing is known.
+	loss *loss
 }

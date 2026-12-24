@@ -78,10 +78,13 @@ func (s *Source) refers(ctx context.Context, r *reach, f File, at Place) ([]Decl
 	defer s.cache.unpin(e)
 	u := e.data
 	i, offset := u.locate(at)
-	if i <= 0 || u.malformed {
+	if i <= 0 || u.unread(i) {
 		return nil, nil
 	}
 	if provider.scope == structural {
+		if u.malformed {
+			return nil, nil
+		}
 		return s.linked(ctx, r, u, i)
 	}
 	if err := s.chargeTo(ctx, &r.releases, demand{"calls": true}.estimate(u)); err != nil {
@@ -122,6 +125,7 @@ func (u *unit) locate(at Place) (int, int) {
 const nameSeparators = ".:/\\"
 
 func lastSegment(name string) string {
+	name = strings.TrimRight(name, nameSeparators)
 	return name[strings.LastIndexAny(name, nameSeparators)+1:]
 }
 
@@ -133,35 +137,36 @@ func (d *document) refersTo(o origins, i, offset int) []decl {
 		return nil
 	}
 	end := n.End
-	if cut := strings.IndexAny(u.text[offset:n.End], nameSeparators); cut >= 0 {
+	if cut := strings.IndexAny(u.text[offset:n.End], nameSeparators); cut >= 0 && strings.TrimLeft(u.text[offset+cut:n.End], nameSeparators+" ") != "" {
 		end = offset + cut
 	}
 	if end == n.End {
 		if dec, ok := d.declaredAt(i); ok {
 			return []decl{dec}
 		}
-		if imp, ok := d.importedAt(i); ok {
+		if imp, ok := d.importedAt(i, offset); ok {
 			return d.importMeaning(o, imp, i)
 		}
 		if site := d.calledAt(i); site > 0 {
 			c := d.callReference(site)
-			if c.basis == relation.ReasonConstructorCall {
-				c.options, _ = d.lookup(site, c.target, &c.deferred)
+			if c.basis == relation.ReasonConstructorCall && !u.obscures(c.target) {
+				c.options, c.basis = d.lookup(site, c.target, &c.deferred)
 			}
-			return d.settle(o, c.options, c.deferred)
+			return d.declared(o, c)
 		}
 	}
 	return d.plainReference(o, i, end)
 }
 
-func (d *document) settle(o origins, options []decl, deferred deferredRef) []decl {
-	if deferred.kind != deferNone {
-		options, _ = bindDeferred(o, func(string, string) {}, d.module, deferred)
+// declared is what a reference binds to, across files where it leads there.
+func (d *document) declared(o origins, c callReference) []decl {
+	if c.deferred.kind != deferNone {
+		c.options, c.basis = bindDeferred(o, func(string, string) {}, d.module, c.deferred)
 	}
-	if len(options) > MaxCandidates {
+	if len(c.options) > MaxCandidates || namedOnly(c.basis) {
 		return nil
 	}
-	return options
+	return c.options
 }
 
 // declaredAt returns the declaration whose own name is the leaf i.
@@ -196,19 +201,36 @@ func (u *unit) namedLeaf(root int, name string, last bool) int {
 	return found
 }
 
-func (d *document) importedAt(i int) (imported, bool) {
+// importedAt returns the import whose name stands at an offset in the leaf i.
+func (d *document) importedAt(i, offset int) (imported, bool) {
+	name := lastSegment(d.unit.wordAt(i, offset))
 	for _, table := range []map[symbol]imported{d.imports, d.reexports} {
 		for key, imp := range table {
 			n := d.unit.nodes[imp.node]
 			if leaf := d.unit.nodes[i]; leaf.Start < n.Start || leaf.End > n.End {
 				continue
 			}
-			if imp.nameNode == i || lastSegment(d.unit.name(i)) == key.name {
+			if imp.nameNode == i || name == key.name {
 				return imp, true
 			}
 		}
 	}
 	return imported{}, false
+}
+
+// wordAt is the name of a leaf, or the one at an offset in a leaf that lists
+// several, as qw(a b) does.
+func (u *unit) wordAt(i, offset int) string {
+	n := u.nodes[i]
+	before, after := u.text[n.Start:offset], u.text[offset:n.End]
+	from, to := strings.LastIndexAny(before, " \t\r\n"), strings.IndexAny(after, " \t\r\n")
+	if from < 0 && to < 0 {
+		return u.name(i)
+	}
+	if to < 0 {
+		to = len(after)
+	}
+	return before[from+1:] + after[:to]
 }
 
 // importMeaning is the member an import names, or else the module.
@@ -218,9 +240,9 @@ func (d *document) importMeaning(o origins, imp imported, i int) []decl {
 	}
 	module := imp.module
 	if imp.name != "" || d.usesModulePaths() {
-		var deferred deferredRef
-		options, _ := d.lookupImport(imp, i, "", false, &deferred)
-		if found := d.settle(o, options, deferred); len(found) > 0 {
+		var c callReference
+		c.options, c.basis = d.lookupImport(imp, i, "", false, &c.deferred)
+		if found := d.declared(o, c); len(found) > 0 {
 			return found
 		}
 	}
@@ -231,7 +253,7 @@ func (d *document) importMeaning(o origins, imp imported, i int) []decl {
 	if d.provider.module.declared() {
 		find = o.packageOrigins
 	}
-	if matched, cert, _ := find(d.unit.file.Lang, module); cert == certain && len(matched) == 1 {
+	if matched, cert, _ := find(d.unit.file.Lang, module, ""); cert == certain && len(matched) == 1 {
 		return matched
 	}
 	return nil
@@ -253,9 +275,16 @@ func (d *document) calledAt(i int) int {
 }
 
 func (u *unit) calledName(site int) int {
-	_, root := u.receiver(site)
-	if root < 0 {
-		root = u.callee(site)
+	if _, member := u.receiver(site); member >= 0 {
+		return u.namedLeaf(member, u.name(member), true)
+	}
+	root := u.callee(site)
+	if root > 0 && u.file.Lang == "dart" && u.nodes[site].Kind == "new_expression" {
+		// The class follows the prefix of its import.
+		for next := u.next[root]; next != 0 && isName(u.nodes[next].Kind); next = u.next[root] {
+			root = next
+		}
+		return u.namedLeaf(root, u.name(root), true)
 	}
 	if root < 0 {
 		root = u.previous(site)
@@ -263,7 +292,25 @@ func (u *unit) calledName(site int) int {
 	if root < 0 {
 		return -1
 	}
-	return u.namedLeaf(root, u.target(site), true)
+	return u.namedLeaf(root, plainName(u.file.Lang, u.target(site)), true)
+}
+
+// plainName drops what a language writes around the name of a callee.
+func plainName(lang, target string) string {
+	switch lang {
+	case "c", "cpp":
+		if at := strings.LastIndex(target, "->"); at >= 0 {
+			target = target[at+len("->"):]
+		}
+		return strings.TrimPrefix(target, "template ")
+	case "julia":
+		return withoutArguments(target, '{', '}')
+	case "perl":
+		return strings.TrimPrefix(target, "&")
+	case "typescript", "vue":
+		return strings.TrimSuffix(target, "!")
+	}
+	return target
 }
 
 // plainReference binds a name used other than as a callee, together with the
@@ -288,6 +335,9 @@ func (d *document) plainReference(o origins, i, end int) []decl {
 		}
 	}
 	target := strings.ReplaceAll(u.text[start:end], "::", ".")
+	if u.obscures(target) {
+		return nil
+	}
 	qualified := strings.ContainsAny(target, nameSeparators)
 	if qualified {
 		head := slices.IndexFunc(u.nodes, func(n Node) bool { return n.Start == start && n.End < end })
@@ -298,9 +348,9 @@ func (d *document) plainReference(o origins, i, end int) []decl {
 			return nil
 		}
 	}
-	var deferred deferredRef
-	options, _ := d.lookup(i, target, &deferred)
-	found := d.settle(o, options, deferred)
+	c := callReference{target: target}
+	c.options, c.basis = d.lookup(i, target, &c.deferred)
+	found := d.declared(o, c)
 	if len(found) == 0 && !qualified {
 		if imp, ok := d.importInScope(i, target); ok {
 			return d.importMeaning(o, imp, i)

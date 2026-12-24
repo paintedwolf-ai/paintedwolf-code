@@ -73,13 +73,12 @@ var generalTagsQueries = map[string]string{
     (member_binding_expression name: (identifier) @name))) @reference.call
 `,
 	"cairo": `
-(function_definition . (identifier) @name) @definition.function
-(function_signature . (identifier) @name) @definition.function
+(function_item (function name: (identifier) @name)) @definition.function
 (struct_item name: (type_identifier) @name) @definition.type
 (enum_item name: (type_identifier) @name) @definition.type
-(trait_item name: (type_identifier) @name) @definition.type
-(impl_item . (type_identifier) @name) @definition.type
+(trait_item name: (type_identifier) @name) @definition.interface
 (mod_item name: (identifier) @name) @definition.module
+(type_item name: (type_identifier) @name) @definition.type
 (call_expression function: (identifier) @name) @reference.call
 (call_expression function: (scoped_identifier name: (identifier) @name)) @reference.call
 (call_expression function: (field_expression field: (field_identifier) @name)) @reference.call
@@ -143,6 +142,7 @@ var generalTagsQueries = map[string]string{
 (new_expression type: (type_identifier) @name) @reference.call
 (new_expression type: (qualified_identifier name: (type_identifier) @name)) @reference.call
 (new_expression type: (template_type name: (type_identifier) @name)) @reference.call
+(preproc_function_def name: (identifier) @name) @definition.macro
 `,
 	"dart": `
 (class_definition name: (identifier) @name) @definition.class
@@ -339,6 +339,8 @@ var generalTagsQueries = map[string]string{
   (expression
     (struct_expression
       (expression (member_expression (identifier) @name .))))) @reference.call
+(emit_statement name: (expression (identifier) @name)) @reference.call
+(emit_statement name: (expression (member_expression (identifier) @name .))) @reference.call
 `,
 	"typescript": `
 (function_declaration name: (identifier) @name) @definition.function
@@ -482,6 +484,8 @@ var generalTagsQueries = map[string]string{
 (call_expression . (identifier) @name) @reference.call
 (call_expression . (field_expression (_) . (identifier) @name .)) @reference.call
 (call_expression . (parametrized_type_expression . (identifier) @name)) @reference.call
+(macro_definition (signature (call_expression . (identifier) @name))) @definition.macro
+(macrocall_expression (macro_identifier (identifier) @name)) @reference.call
 `,
 	"r": `
 (binary_operator

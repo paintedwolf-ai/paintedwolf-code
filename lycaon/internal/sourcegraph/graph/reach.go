@@ -28,6 +28,11 @@ type reach struct {
 	modules map[string]map[string][]File
 	read    map[string]bool
 	err     error
+	// most bounds what is read, and tooMany is set when it did not suffice.
+	most      *UseLimit
+	tooMany   bool
+	readFiles int
+	readBytes int64
 }
 
 var _ origins = (*reach)(nil)
@@ -71,11 +76,10 @@ func (r *reach) need(files []File) {
 	var unread []File
 	for _, f := range files {
 		if !r.read[f.Path] {
-			r.read[f.Path] = true
 			unread = append(unread, f)
 		}
 	}
-	if r.err != nil || len(unread) == 0 {
+	if r.err != nil || r.tooMany || len(unread) == 0 {
 		return
 	}
 	pinned, err := unread, error(nil)
@@ -86,6 +90,17 @@ func (r *reach) need(files []File) {
 		}
 		pinned, err = r.pin(paths...)
 	}
+	if err == nil && !r.fits(pinned) {
+		r.tooMany = true
+		return
+	}
+	for _, f := range unread {
+		r.read[f.Path] = true
+	}
+	for _, f := range pinned {
+		r.readFiles++
+		r.readBytes += f.Size
+	}
 	if err == nil {
 		err = r.charge(r.ctx, &r.releases, summaryFileChargeBytes*int64(len(pinned)))
 	}
@@ -94,6 +109,21 @@ func (r *reach) need(files []File) {
 		err = stream.run(r.ctx)
 	}
 	r.err = err
+}
+
+// fits reports whether the limit still covers files.
+func (r *reach) fits(files []File) bool {
+	if r.most == nil {
+		return true
+	}
+	count, size := r.readFiles, r.readBytes
+	for _, f := range files {
+		if !r.read[f.Path] {
+			count++
+			size += f.Size
+		}
+	}
+	return count <= r.most.Files && size <= r.most.Bytes
 }
 
 func (r *reach) needModule(lang, module string) {
@@ -117,6 +147,10 @@ func (r *reach) needModule(lang, module string) {
 // needPackage reads every file that can declare pkg. A declaration spells at
 // least the last word of the name it gives.
 func (r *reach) needPackage(lang, pkg string) {
+	if file, ok := strings.CutPrefix(pkg, macroUseKeyword); ok {
+		r.need(SelectFiles(r.inventory, []string{file}))
+		return
+	}
 	var files []File
 	for _, f := range r.inventory {
 		if f.Lang == lang && (lang != "swift" || path.Base(path.Dir(f.Path)) == pkg) {
@@ -135,14 +169,14 @@ func lastWord(name string) string {
 	return name[strings.LastIndexFunc(name, func(c rune) bool { return !word(c) })+1:]
 }
 
-func (r *reach) moduleOrigins(lang, module string) ([]decl, certainty, string) {
+func (r *reach) moduleOrigins(lang, module, name string) ([]decl, certainty, string) {
 	r.needModule(lang, module)
-	return r.summaryView.moduleOrigins(lang, module)
+	return r.summaryView.moduleOrigins(lang, module, name)
 }
 
-func (r *reach) packageOrigins(lang, pkg string) ([]decl, certainty, string) {
+func (r *reach) packageOrigins(lang, pkg, name string) ([]decl, certainty, string) {
 	r.needPackage(lang, pkg)
-	return r.summaryView.packageOrigins(lang, pkg)
+	return r.summaryView.packageOrigins(lang, pkg, name)
 }
 
 func (r *reach) goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string) {

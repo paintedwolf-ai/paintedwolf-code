@@ -26,24 +26,24 @@ type combinedOrigins struct {
 
 var _ origins = (*combinedOrigins)(nil)
 
-func (c *combinedOrigins) moduleOrigins(lang, module string) ([]decl, certainty, string) {
+func (c *combinedOrigins) moduleOrigins(lang, module, name string) ([]decl, certainty, string) {
 	if module == "" {
 		return nil, certain, ""
 	}
-	if set, leftOut := c.local.leftOut.moduleLeftOut(lang, module); leftOut {
+	if set, leftOut := c.local.leftOut.moduleLeftOut(lang, module, name); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	if c.index == nil {
 		if !moduleConfinedToPrefix(lang, module, c.prefix) {
 			return nil, uncertainOutsideScope, module
 		}
-		return c.local.moduleOrigins(lang, module)
+		return c.local.moduleOrigins(lang, module, name)
 	}
 	k := moduleKey(lang, module)
 	var matched []decl
 	for _, candidate := range c.local.modules[k] {
-		if candidate.unit.malformed {
-			continue
+		if candidate.unit.malformed && candidate.unit.loss.rebinds() {
+			return nil, uncertainLeftOut, module
 		}
 		matched = append(matched, candidate.decls[0])
 		if len(matched) > MaxCandidates {
@@ -52,8 +52,11 @@ func (c *combinedOrigins) moduleOrigins(lang, module string) ([]decl, certainty,
 	}
 	if len(matched) <= MaxCandidates {
 		for _, ef := range c.index.modules[k] {
-			if relation.MatchesPrefix(ef.file.Path, c.prefix) || ef.recovered || !ef.hasRoot {
+			if relation.MatchesPrefix(ef.file.Path, c.prefix) || !ef.hasRoot {
 				continue
+			}
+			if ef.rebinds {
+				return nil, uncertainLeftOut, module
 			}
 			matched = append(matched, c.index.declFrom(ef.file, ef.rootDecl))
 			if len(matched) > MaxCandidates {
@@ -67,11 +70,11 @@ func (c *combinedOrigins) moduleOrigins(lang, module string) ([]decl, certainty,
 	return matched, certain, ""
 }
 
-func (c *combinedOrigins) packageOrigins(lang, pkg string) ([]decl, certainty, string) {
+func (c *combinedOrigins) packageOrigins(lang, pkg, name string) ([]decl, certainty, string) {
 	if pkg == "" {
 		return nil, certain, ""
 	}
-	if set, leftOut := c.local.leftOut.packageLeftOut(lang, pkg); leftOut {
+	if set, leftOut := c.local.leftOut.packageLeftOut(lang, pkg, name); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	if c.index == nil {
@@ -95,7 +98,7 @@ func (c *combinedOrigins) packageOrigins(lang, pkg string) ([]decl, certainty, s
 }
 
 func (c *combinedOrigins) goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string) {
-	if set, leftOut := c.local.leftOut.goDirLeftOut(dir); leftOut {
+	if set, leftOut := c.local.leftOut.goDirLeftOut(dir, name); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	if c.index == nil {
@@ -142,7 +145,7 @@ func (c *combinedOrigins) originReexport(origin decl, name string) (reexport, bo
 }
 
 func (c *combinedOrigins) pythonModuleKind(module string) (pythonModule, certainty, string) {
-	if set, leftOut := c.local.leftOut.pythonLeftOut(); leftOut {
+	if set, leftOut := c.local.leftOut.pythonLeftOut(lastSegment(module)); leftOut {
 		return pythonUnknown, uncertainLeftOut, set
 	}
 	if c.index == nil {

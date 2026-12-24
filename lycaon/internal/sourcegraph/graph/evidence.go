@@ -65,7 +65,7 @@ func (a *analysis) files(files []File, partial bool) {
 }
 
 func (a *analysis) omit(f File, reason string) {
-	a.omissions = append(a.omissions, omission{f, reason})
+	a.omissions = append(a.omissions, omission{file: f, reason: reason})
 	for _, r := range semantic {
 		a.gap(f, r, reason, "parse", nil, nil, nil)
 	}

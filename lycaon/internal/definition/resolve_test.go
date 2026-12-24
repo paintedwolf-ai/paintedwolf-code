@@ -93,6 +93,7 @@ func TestANameLeadsToWhatItRefersTo(t *testing.T) {
 		"shop/cart.py":     "from billing.price import total\n\nprint(\"\U0001f6d2\", total(), other())\n\ndef other(): return 2\n",
 		"shop/total.py":    "def total(): return 0\n",
 		"billing/price.py": "\n\ndef total(): return 1\n",
+		"bin/bill":         "#!/usr/bin/env python3\nfrom billing.price import total\ntotal()\n",
 	})
 	a := f.ask(t, "shop/cart.py", "print(\"\U0001f6d2\", |total(), other())", "total")
 	expect(t, a, "billing/price.py")
@@ -102,6 +103,7 @@ func TestANameLeadsToWhatItRefersTo(t *testing.T) {
 	}
 	expect(t, f.ask(t, "shop/cart.py", "print(\"\U0001f6d2\", total(), |other())", "other"), "shop/cart.py")
 	expect(t, f.ask(t, "shop/cart.py", "from billing.price import |total", "total"), "billing/price.py")
+	expect(t, f.ask(t, "bin/bill", "|total()", "total"), "billing/price.py")
 	if f.asked != 0 {
 		t.Fatalf("%d names that the source decides were searched by name", f.asked)
 	}

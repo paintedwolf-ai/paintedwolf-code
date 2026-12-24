@@ -92,6 +92,7 @@ Every call site without a unique proven callee is listed here instead of in call
 - `ambiguous_import` means the imported module is missing, has several origins or belongs to an incomplete index.
 - `ambiguous_module` means the import specifier resolves to no module or to several.
 - `origin_left_out` means the module, package or directory set is uncertain because the inventory is partial or files were left out.
+- `parse_recovery` means a syntax error in the caller's file may hide a declaration or import of the name.
 - `outside_scope` means the module, package or directory set could include files outside the path prefix, and no whole-inventory export index was available.
 - `conflicting_export` means a module on the reexport chain also declares the name directly.
 - `reexport_limit` means the reexport chain is longer than the candidate limit.
@@ -100,6 +101,8 @@ Every call site without a unique proven callee is listed here instead of in call
 - `static_member` means a member of a declared class or module that is not exactly one function.
 - `template_scope` means a template event handler, resolved against the component instance rather than the module.
 - `constructor_call` means the call constructs an object of the named type. A function with the name of the type is not its constructor.
+- `undeclared_macro` means a macro call whose macro is not proven to be in scope. call_candidates lists the project's macros of that name, never a function.
+- `undeclared_event` means an emitted event whose declaration is not proven to be in scope. call_candidates lists the project's events of that name, never a function.
 - `unknown_callable` means the only candidate is not a function.
 - `ambiguous_target` means several candidates remain, all listed in call_candidates.
 - `candidate_overflow` means more candidates exist than call_candidates retains.

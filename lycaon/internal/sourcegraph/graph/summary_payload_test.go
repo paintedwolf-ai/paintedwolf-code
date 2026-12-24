@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/filekind"
+	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/sourceparse/testdata/grammar"
@@ -555,6 +557,54 @@ func TestNonPythonSummaryCacheReuseForReexportAndOverload(t *testing.T) {
 			a, b := tc.wantIDChangeSteps[0], tc.wantIDChangeSteps[1]
 			if calleeIDs[a] == "" || calleeIDs[b] == "" || calleeIDs[a] == calleeIDs[b] {
 				t.Fatalf("expected bound CalleeID to change between step %d (%q) and step %d (%q)", a, calleeIDs[a], b, calleeIDs[b])
+			}
+		})
+	}
+}
+
+// The notes beside a file and a file's summary give one call the same name and
+// line. A chained call stands on the line of its own name, not where the chain
+// begins.
+func TestSummariesNameCallsAsTheNotesDo(t *testing.T) {
+	sources := map[string]memView{
+		"chained": {"a.js": "function g(a) {\n  return a\n    .first()\n    .second()\n}\n"},
+	}
+	for _, s := range grammar.Samples {
+		sources[s.Lang] = memView{s.Path: s.Text}
+		if text := grammar.Calls[s.Lang]; text != "" {
+			sources[s.Lang+"_calls"] = memView{s.Path: text}
+		}
+	}
+	// The relations of a page describe its markup, and PromQL's functions are
+	// built in.
+	delete(sources, "html")
+	delete(sources, "promql")
+	delete(sources, "promql_calls")
+	for name, files := range sources {
+		t.Run(name, func(t *testing.T) {
+			cache := graph.NewCacheWithBudget(nil)
+			defer func() { testutil.FailErr(t, "close cache", cache.Close()) }()
+			out, err := graph.SummarizeAndBindForTest(t.Context(), cache, files, sourceparse.New())
+			testutil.FailErr(t, "summarize", err)
+			got, want := map[graph.SummarySite]int{}, map[graph.SummarySite]int{}
+			for _, site := range out.Sites {
+				if site.Name != "" {
+					got[site]++
+				}
+			}
+			for path, text := range files {
+				for _, call := range fileoutline.AnalyzeText(t.Context(), path, []byte(text)).Calls {
+					name := call.Name
+					// These notes keep what qualifies the name.
+					if lang := filekind.LanguageForPath(path); lang == "clojure" || lang == "perl" {
+						name = strings.TrimSuffix(name, ".")
+						name = name[strings.LastIndexAny(name, "./:&")+1:]
+					}
+					want[graph.SummarySite{Path: path, Name: name, Line: call.Line}]++
+				}
+			}
+			if !maps.Equal(got, want) {
+				t.Errorf("summary %v\nnotes   %v", got, want)
 			}
 		})
 	}
