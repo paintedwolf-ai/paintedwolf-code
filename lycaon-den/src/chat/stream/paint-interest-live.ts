@@ -1,5 +1,6 @@
 import { createEffect, createMemo, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
+import { createReconnectBackoff, type ReconnectBackoff } from "../../api/reconnect-backoff.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { hasPromptInFlight } from "../session/session-activity.ts";
 import {
@@ -28,6 +29,14 @@ export function bindPaintInterestLiveStreams(opts: PaintInterestOpts): void {
     { equals: samePaintedLiveTargets },
   );
 
+  const waiting = new Set<ReconnectBackoff>();
+  createEffect(
+    () => opts.appStore.state.sidecarStatus === "connected",
+    (connected) => {
+      if (connected) for (const backoff of waiting) backoff.wake();
+    },
+  );
+
   createEffect(() => {
     const client = opts.client();
     if (!client) return;
@@ -37,12 +46,15 @@ export function bindPaintInterestLiveStreams(opts: PaintInterestOpts): void {
     if (!request) return;
     const ac = new AbortController();
     for (const target of request.targets) {
+      const backoff = createReconnectBackoff();
+      waiting.add(backoff);
       void followSessionLiveStream({
         client: request.client,
         appStore: opts.appStore,
         target,
         signal: ac.signal,
-      }).catch(() => undefined);
+        backoff,
+      }).finally(() => waiting.delete(backoff));
     }
     return () => ac.abort();
   }, false));

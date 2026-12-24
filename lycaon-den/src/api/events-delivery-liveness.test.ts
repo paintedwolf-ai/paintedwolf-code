@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { reconnectDelayMs, subscribeEvents } from "./events.ts";
+import { subscribeEvents } from "./events.ts";
+import { createReconnectBackoff } from "./reconnect-backoff.ts";
 
 vi.mock("../platform/connection/client-identity.ts", () => ({ clientIdentity: () => "delivery-client" }));
 let hidden = false;
@@ -95,7 +96,7 @@ it("replays a failed hidden delivery from the applied prefix without duplicating
     await sub.ready;
     await vi.waitFor(() => expect(errors).toHaveBeenCalledOnce(), { interval: 1 });
     expect(applied).toEqual(["one"]);
-    await vi.advanceTimersByTimeAsync(reconnectDelayMs(1));
+    await vi.advanceTimersByTimeAsync(createReconnectBackoff().fail());
     await vi.waitFor(() => expect(applied).toEqual(["one", "two"]), { interval: 1 });
     expect(cursors).toEqual(["", "one"]);
     expect(frame).toBeUndefined();

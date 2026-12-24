@@ -9,7 +9,6 @@ import {
   SSE_DISCONNECTED_AFTER_ATTEMPTS,
   TOPIC_STORE_INVALIDATION,
   isHeartbeatComment,
-  reconnectDelayMs,
   reconnectStatus,
   subscribeEvents,
 } from "./events.ts";
@@ -32,14 +31,6 @@ function eventEnvelope(value: Record<string, unknown>): string {
     ...value,
   });
 }
-
-describe("reconnectDelayMs", () => {
-  it("caps exponential backoff at 60s", () => {
-    expect(reconnectDelayMs(0)).toBe(1000);
-    expect(reconnectDelayMs(6)).toBe(60_000);
-    expect(reconnectDelayMs(10)).toBe(60_000);
-  });
-});
 
 describe("buildEventsUrl", () => {
   const connection = { baseUrl: "http://127.0.0.1:8787", apiToken: "tok" };
