@@ -91,12 +91,14 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 				Shown:       tc.Effects.Out.AddShownFire,
 			}
 		})
-		b.execution.Host.Commands.SetProgramMaxSleep(func(_ context.Context, _ string) time.Duration {
-			sec := b.settings.SessionLimits.CoordinatorMaxSleepSec
-			if sec <= 0 {
-				return 0
+		b.execution.Host.Commands.SetProgramMaxSleep(func(ctx context.Context, sessionID string) time.Duration {
+			limits := b.settings.SessionLimits
+			if b.sessions != nil && b.sessions.Manager != nil {
+				if sess, err := b.storage.Sessions.Sessions.Get(ctx, sessionID); err == nil {
+					limits = b.sessions.Manager.Limits.Effective(ctx, sess)
+				}
 			}
-			return time.Duration(sec) * time.Second
+			return limits.CoordinatorMaxSleep()
 		})
 	}
 

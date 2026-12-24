@@ -258,6 +258,13 @@ func parseQueryBuiltin(kind BuiltinKind, args []string, allowDefaultRecords bool
 		}
 	}
 
+	if out.Mode != sqlshape.ModeChange && (len(out.On) > 0 || len(out.Keys) > 0) {
+		return ParsedBuiltin{}, nil, fmt.Errorf("--on and --key are valid only with --change")
+	}
+	if out.Mode != sqlshape.ModeOccurrence && out.Since != "" {
+		return ParsedBuiltin{}, nil, fmt.Errorf("--since is valid only with --new")
+	}
+
 	switch len(positional) {
 	case 2:
 		out.Database = positional[0]

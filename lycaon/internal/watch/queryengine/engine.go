@@ -116,6 +116,7 @@ type Subscription struct {
 	ConsecutiveSQLFailures int
 	Contended              bool
 	ContentionRetryIdx     int
+	exceededLimit          string // the budget that ends the subscription
 	RetryAt                time.Time
 
 	// Pending evaluation & causal ancestry (SD21 §12).
@@ -259,6 +260,7 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 				Admitted: false,
 				Refusal: &sqlshape.Refusal{
 					Reason: sqlshape.RefusalBudget,
+					Limit:  ee.Limit,
 				},
 			}, nil
 		}
@@ -290,16 +292,7 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 		KeyStability:     analysis.KeyStability,
 	}
 	if analysis.Mode == sqlshape.ModeSatisfied {
-		holds := len(snap.Rows) > 0
-		if len(snap.Branches) > 0 {
-			holds = false
-			for _, br := range snap.Branches {
-				if br.Complete && len(br.Rows) > 0 {
-					holds = true
-					break
-				}
-			}
-		}
+		holds := snap.decides() && len(snap.Rows) > 0
 		res.HoldsNow = &holds
 		res.TransientCoalesce = true
 	} else if analysis.Mode == sqlshape.ModeChange {
@@ -345,6 +338,9 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 
 	return res, nil
 }
+
+// Now reads the clock that decides when subscriptions expire and come due.
+func (e *Engine) Now() time.Time { return e.clock.Now() }
 
 // Register admits, takes the atomic watermark + retention pin (plus observed
 // handshake), runs the initial reconciling evaluation, and commits armed or

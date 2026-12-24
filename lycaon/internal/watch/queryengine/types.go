@@ -162,7 +162,7 @@ const (
 // EvalError is returned by SourceEvaluator.Evaluate on budget or SQL failure.
 type EvalError struct {
 	Code    EvalErrorCode
-	Limit   string // which budget limit was exceeded (instructions, deadline, heap, temp, rows, lifetime)
+	Limit   string // the budget that ran out, such as "rows"
 	Message string
 }
 
@@ -192,18 +192,14 @@ func (r Row) size() int64 {
 	return int64(len(encoded))
 }
 
-// BranchResult holds one branch's rows and completeness for UNION/UNION ALL in satisfied mode.
-type BranchResult struct {
-	Complete bool
-	Rows     []Row
-}
-
 // EvalSnapshot is the result of evaluating a subscription at one read basis.
 type EvalSnapshot struct {
-	Columns               []string
-	Rows                  []Row
-	Branches              []BranchResult // non-empty for compound queries in satisfied mode
-	Complete              bool
+	Columns  []string
+	Rows     []Row
+	Complete bool
+	// CompleteBranches says that the snapshot is not complete, and that its rows
+	// are those of the statement's branches that are.
+	CompleteBranches      bool
 	IncompleteReason      string
 	Position              PositionVector
 	VisibilityFingerprint string
@@ -226,6 +222,9 @@ type EvalSnapshot struct {
 	// NextGeneratedDue is the next due instant for a generated relation (calendar).
 	NextGeneratedDue *time.Time
 }
+
+// decides reports whether the snapshot can settle the subscription's condition.
+func (s EvalSnapshot) decides() bool { return s.Complete || s.CompleteBranches }
 
 // OccurrenceWatermark captures an occurrence relation's state at registration.
 type OccurrenceWatermark struct {
@@ -349,11 +348,13 @@ type DeliveryEnvelope struct {
 	Reason           DeliveryReason   `json:"reason"`
 	VisibilityReason VisibilityReason `json:"visibility_reason,omitempty"`
 	TerminalReason   TerminalReason   `json:"terminal_reason,omitempty"`
-	PositionToken    string           `json:"position_token"`
-	Complete         bool             `json:"complete"`
-	TotalCount       int              `json:"total_count"`
-	DeliveredCount   int              `json:"delivered_count"`
-	CompactedCount   int              `json:"compacted_count,omitempty"`
+	// ExceededLimit names the budget that ended the subscription.
+	ExceededLimit  string `json:"exceeded_limit,omitempty"`
+	PositionToken  string `json:"position_token"`
+	Complete       bool   `json:"complete"`
+	TotalCount     int    `json:"total_count"`
+	DeliveredCount int    `json:"delivered_count"`
+	CompactedCount int    `json:"compacted_count,omitempty"`
 	// OmittedCount is how many rows did not fit into the fire.
 	OmittedCount int `json:"omitted_count,omitempty"`
 	// CollectingStopped says that the session's subscriptions collect nothing more

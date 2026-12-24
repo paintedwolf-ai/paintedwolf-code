@@ -45,7 +45,7 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) ([]D
 			}
 			var ee *EvalError
 			if errors.As(err, &ee) && ee.Code == EvalErrBudget {
-				return nil, &sqlshape.Refusal{Reason: sqlshape.RefusalBudget}, nil
+				return nil, &sqlshape.Refusal{Reason: sqlshape.RefusalBudget, Limit: ee.Limit}, nil
 			}
 			return nil, &sqlshape.Refusal{Reason: sqlshape.RefusalInvalidSQL}, nil
 		}
@@ -87,7 +87,7 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) ([]D
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !snap.Complete && len(snap.Branches) == 0 {
+	if !snap.decides() {
 		sub.State = StateWaitingForCompleteness
 		sub.Position = snap.Position.Clone()
 		sub.Complete = false
@@ -107,13 +107,12 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) ([]D
 		return nil, nil, nil
 
 	case sqlshape.ModeSatisfied:
-		rows, holds := satisfiedRows(snap)
-		if !holds {
+		if len(snap.Rows) == 0 {
 			sub.Armed = true
 			return nil, nil, nil
 		}
 		sub.Armed = false
-		env := e.buildEnvelope(sub, snap, DeliverySatisfied, rows, nil, nil, nil)
+		env := e.buildEnvelope(sub, snap, DeliverySatisfied, snap.Rows, nil, nil, nil)
 		if !sub.Repeat {
 			sub.end(TerminalCompleted)
 		}
@@ -297,19 +296,15 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 	if err != nil {
 		var ee *EvalError
 		if errors.As(err, &ee) && ee.Code == EvalErrBudget {
+			e.mu.Lock()
+			sub.exceededLimit = ee.Limit
+			e.mu.Unlock()
 			if e.terminateWithNotice(ctx, sub, TerminalBudget) {
 				committed = true
 			}
 			return
 		}
 		if e.handleSQLError(ctx, sub) {
-			committed = true
-		}
-		return
-	}
-
-	if len(snap.Rows) > MaxEvaluationRows {
-		if e.terminateWithNotice(ctx, sub, TerminalBudget) {
 			committed = true
 		}
 		return
@@ -328,7 +323,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 		return
 	}
 
-	if isVisAdvance && !snap.Complete && len(snap.Branches) == 0 {
+	if isVisAdvance && !snap.decides() {
 		// What the reader sees now is not known yet. The next advance asks again.
 		committed = true
 		e.mu.Lock()
@@ -427,7 +422,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 			}
 		}
 
-	case !snap.Complete && len(snap.Branches) == 0:
+	case !snap.decides():
 		cand.Position = snap.Position.Clone()
 		cand.Complete = false
 
@@ -512,8 +507,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 
 // applySatisfiedEval reports the condition when it starts to hold.
 func (e *Engine) applySatisfiedEval(sub *Subscription, snap EvalSnapshot, causalSet []string) *DeliveryEnvelope {
-	rows, holds := satisfiedRows(snap)
-	if !holds {
+	if len(snap.Rows) == 0 {
 		sub.Armed = sub.Armed || sub.Repeat
 		return nil
 	}
@@ -521,7 +515,7 @@ func (e *Engine) applySatisfiedEval(sub *Subscription, snap EvalSnapshot, causal
 		return nil
 	}
 	sub.Armed = false
-	env := e.buildEnvelope(sub, snap, DeliverySatisfied, rows, nil, nil, causalSet)
+	env := e.buildEnvelope(sub, snap, DeliverySatisfied, snap.Rows, nil, nil, causalSet)
 	if !sub.Repeat {
 		sub.end(TerminalCompleted)
 	} else if sub.Analysis.HasClockInput {
@@ -593,9 +587,11 @@ func (e *Engine) applyChangeEval(sub *Subscription, snap EvalSnapshot, key []byt
 	} else {
 		curr := BuildRowMultiset(key, snap.Rows)
 		desc = DiffMultiset(sub.Multiset, curr)
+		if want[sqlshape.TransitionAdded] || want[sqlshape.TransitionBecameNonEmpty] {
+			deliveredRows = addedRows(key, sub.Multiset, snap.Rows)
+		}
 		sub.Multiset = curr
 		sub.ResultDigest = ResultDigest(snap.Columns, curr)
-		deliveredRows = snap.Rows
 	}
 
 	fired := (want[sqlshape.TransitionAdded] && desc.Added > 0) ||
@@ -912,22 +908,6 @@ func (e *Engine) updateDueTime(sub *Subscription, snap EvalSnapshot) {
 		return
 	}
 	sub.DueAt = &dueAt
-}
-
-func satisfiedRows(snap EvalSnapshot) ([]Row, bool) {
-	if len(snap.Branches) > 0 {
-		var combined []Row
-		for _, br := range snap.Branches {
-			if br.Complete && len(br.Rows) > 0 {
-				combined = append(combined, br.Rows...)
-			}
-		}
-		return combined, len(combined) > 0
-	}
-	if !snap.Complete {
-		return nil, false
-	}
-	return snap.Rows, len(snap.Rows) > 0
 }
 
 func hasUnexaminedOccRows(rows []Row, examinedThrough int64) bool {

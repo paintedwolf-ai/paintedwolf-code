@@ -165,6 +165,7 @@ func (e *Engine) buildOwedTerminalNotice(sub *Subscription, reason TerminalReaso
 		Mode:                  mode,
 		Reason:                DeliveryTerminal,
 		TerminalReason:        reason,
+		ExceededLimit:         sub.exceededLimit,
 		PositionToken:         opaquePositionToken(sub.Position, sub.LastEvalID),
 		Complete:              sub.Complete,
 		VisibilityFingerprint: sub.Route.VisibilityFingerprint,

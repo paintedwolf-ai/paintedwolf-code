@@ -68,7 +68,7 @@ type WatchBuiltinPort interface {
 	Preview(ctx context.Context, parsed queryengine.ParsedBuiltin) (queryengine.PreviewResult, error)
 	WaitQuery(ctx context.Context, parsed queryengine.ParsedBuiltin, execWait *commandprogram.ExecutionWait, capDuration time.Duration) (WatchWaitResult, *sqlshape.Refusal, error)
 	WaitHandle(ctx context.Context, handle string, execWait *commandprogram.ExecutionWait, capDuration time.Duration) (WatchWaitResult, error)
-	Subscribe(ctx context.Context, parsed queryengine.ParsedBuiltin) (WatchSubscribeResult, *sqlshape.Refusal, error)
+	Subscribe(ctx context.Context, invocationID string, parsed queryengine.ParsedBuiltin) (WatchSubscribeResult, *sqlshape.Refusal, error)
 	SubscribeControl(ctx context.Context, parsed queryengine.ParsedBuiltin) (WatchControlResult, error)
 }
 
@@ -238,7 +238,12 @@ func awaitFire(
 	if res, ok, err := take(); ok || err != nil {
 		return res, err
 	}
-	capDone, unblock, err := blockForFire(ctx, execWait, capDuration, statement)
+	limited, release := ctx, func() bool { return false }
+	if capDuration > 0 {
+		limited, release = execWait.Expire(ctx, execWait.Now().Add(capDuration), statement)
+	}
+	defer release()
+	unblock, err := execWait.Block(ctx, commandprogram.WaitState{Statement: statement})
 	if err != nil {
 		return WatchWaitResult{}, err
 	}
@@ -250,43 +255,16 @@ func awaitFire(
 			if res, ok, err := take(); ok || err != nil {
 				return res, err
 			}
-		case <-capDone:
-			return WatchWaitResult{Status: 124, Capped: true}, nil
-		case <-ctx.Done():
+		case <-limited.Done():
+			if ctx.Err() == nil && release() {
+				return WatchWaitResult{Status: 124, Capped: true}, nil
+			}
 			return WatchWaitResult{}, ctx.Err()
 		}
 	}
 }
 
-// blockForFire states the wait on its program and starts its cap. A nil
-// channel is a wait without a cap.
-func blockForFire(ctx context.Context, execWait *commandprogram.ExecutionWait, capDuration time.Duration, statement string) (<-chan struct{}, func(), error) {
-	if execWait == nil {
-		if capDuration <= 0 {
-			return nil, func() {}, nil
-		}
-		capDone := make(chan struct{})
-		timer := time.AfterFunc(capDuration, func() { close(capDone) })
-		return capDone, func() { timer.Stop() }, nil
-	}
-	if capDuration <= 0 {
-		unblock, err := execWait.Block(ctx, commandprogram.WaitState{Statement: statement})
-		return nil, unblock, err
-	}
-	until := execWait.Now().Add(capDuration)
-	unblock, err := execWait.Block(ctx, commandprogram.WaitState{Until: until, Statement: statement})
-	if err != nil {
-		return nil, nil, err
-	}
-	capDone := make(chan struct{})
-	go func() {
-		_ = execWait.Until(ctx, until, statement)
-		close(capDone)
-	}()
-	return capDone, unblock, nil
-}
-
-func (p *EngineWatchPort) Subscribe(ctx context.Context, parsed queryengine.ParsedBuiltin) (WatchSubscribeResult, *sqlshape.Refusal, error) {
+func (p *EngineWatchPort) Subscribe(ctx context.Context, invocationID string, parsed queryengine.ParsedBuiltin) (WatchSubscribeResult, *sqlshape.Refusal, error) {
 	if p.Engine == nil {
 		return WatchSubscribeResult{}, nil, errors.New("watch engine unavailable")
 	}
@@ -304,10 +282,10 @@ func (p *EngineWatchPort) Subscribe(ctx context.Context, parsed queryengine.Pars
 	var expiresAt time.Time
 	if parsed.Expires != "" {
 		if d, ok := commandprogram.ParseDuration(parsed.Expires); ok && d > 0 {
-			expiresAt = time.Now().UTC().Add(d)
+			expiresAt = p.Engine.Now().Add(d)
 		} else if d, err := time.ParseDuration(parsed.Expires); err == nil && d > 0 {
-			expiresAt = time.Now().UTC().Add(d)
-		} else if t, err := time.Parse(time.RFC3339, parsed.Expires); err == nil && t.After(time.Now()) {
+			expiresAt = p.Engine.Now().Add(d)
+		} else if t, err := time.Parse(time.RFC3339, parsed.Expires); err == nil && t.After(p.Engine.Now()) {
 			expiresAt = t.UTC()
 		} else {
 			return WatchSubscribeResult{}, nil, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
@@ -321,6 +299,7 @@ func (p *EngineWatchPort) Subscribe(ctx context.Context, parsed queryengine.Pars
 	res, ref, err := p.register(ctx, queryengine.RegisterInput{
 		WatchID:      watchID,
 		Handle:       handle,
+		InvocationID: invocationID,
 		Route:        route,
 		Request:      analyzeReqFromParsed(parsed, p.Destination),
 		Repeat:       parsed.Repeat,
@@ -435,11 +414,34 @@ func watchRefusalRejection(code policycode.Code, cmd string, ref *sqlshape.Refus
 	if ref.CatalogReason != "" {
 		data["catalog_reason"] = ref.CatalogReason
 	}
+	if ref.Limit != "" {
+		data["limit"] = ref.Limit
+	}
 	return toolrejection.RejectInvalidArguments(code, data)
+}
+
+func waitCapped(streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+	_, _ = fmt.Fprintln(nonNilWriter(streams.Error), "wait: reached coordinator_max_sleep_ms cap")
+	return readResult(124), nil
 }
 
 func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context.Context) time.Duration) commandprogram.OperationDispatcher {
 	return jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		var capDuration time.Duration
+		if maxSleep != nil {
+			capDuration = maxSleep(ctx)
+		}
+		waitForJobs := func(ctx context.Context, handles []string, next bool) (toolcontract.ProducerResult, error) {
+			if capDuration <= 0 {
+				return runBashJobWait(ctx, jobs, request, handles, next)
+			}
+			limited, release := request.Wait.Expire(ctx, request.Wait.Now().Add(capDuration), strings.Join(request.Argv.Values(), " "))
+			result, err := runBashJobWait(limited, jobs, request, handles, next)
+			if expired := release(); expired && err != nil && ctx.Err() == nil {
+				return waitCapped(streams)
+			}
+			return result, err
+		}
 		args := request.Argv.Values()[1:]
 		hasRecords := port != nil && port.HasRecordsDB(ctx)
 		parsed, ref, parseErr := queryengine.ParseWaitArgs(args, hasRecords)
@@ -450,14 +452,9 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 			// Fall back to bash job wait ONLY for non-flag operands (e.g. a custom
 			// session job handle), never for unsupported -... or --... flags.
 			if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-				return runBashJobWait(ctx, jobs, request, args, false)
+				return waitForJobs(ctx, args, false)
 			}
 			return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "wait", "reason": parseErr.Error()})
-		}
-
-		var capDuration time.Duration
-		if maxSleep != nil {
-			capDuration = maxSleep(ctx)
 		}
 
 		switch parsed.Kind {
@@ -469,7 +466,7 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 					"reason":  "wait -p variable assignment is not supported in host command programs",
 				})
 			}
-			return runBashJobWait(ctx, jobs, request, parsed.JobIDs, parsed.WaitNext)
+			return waitForJobs(ctx, parsed.JobIDs, parsed.WaitNext)
 
 		case queryengine.BuiltinHandleWait:
 			if port == nil {
@@ -483,8 +480,7 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 				return ownerFailure(err), err
 			}
 			if res.Capped {
-				_, _ = fmt.Fprintf(nonNilWriter(streams.Error), "wait: reached coordinator_max_sleep_ms cap\n")
-				return readResult(124), nil
+				return waitCapped(streams)
 			}
 			if res.Envelope != nil && res.Envelope.Untrusted {
 				MarkUntrustedOutput(ctx)
@@ -526,8 +522,7 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 				return ownerFailure(err), err
 			}
 			if res.Capped {
-				_, _ = fmt.Fprintf(nonNilWriter(streams.Error), "wait: reached coordinator_max_sleep_ms cap\n")
-				return readResult(124), nil
+				return waitCapped(streams)
 			}
 			if res.Envelope != nil && res.Envelope.Untrusted {
 				MarkUntrustedOutput(ctx)
@@ -538,7 +533,7 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 			return readResult(res.Status), nil
 		}
 
-		return runBashJobWait(ctx, jobs, request, args, false)
+		return waitForJobs(ctx, args, false)
 	})
 }
 
@@ -660,7 +655,7 @@ func subscribeBuiltin(port WatchBuiltinPort) commandprogram.OperationDispatcher 
 			}
 			return readResult(0), nil
 		}
-		res, sRef, err := port.Subscribe(ctx, parsed)
+		res, sRef, err := port.Subscribe(ctx, request.Invocation.Identity.ExecutionID, parsed)
 		if sRef != nil {
 			return refusedQuery("subscribe", sRef)
 		}

@@ -333,6 +333,41 @@ func TestWatchNeverTreatsAFailedOrPartialReadAsComplete(t *testing.T) {
 	}
 }
 
+// Each branch of a UNION counts when it is complete, whatever the others are.
+func TestWatchReadsTheCompleteBranchesOfAUnion(t *testing.T) {
+	f := newWatchReadFixture(t, func(identity rowIdentity) *recordrelations.Readers {
+		readers := oneRowReaders(false, nil)(identity)
+		readers.ScanFindings = oneRowReaders(false, func() ([]recordrelations.Incomplete, error) { return oneGap(), nil })(identity).ScanFindings
+		return readers
+	}, recordrelations.Kinds()...)
+	const incomplete = "SELECT 'findings' AS which, count(*) AS n FROM scan_findings HAVING count(*) < ?"
+	for name, tc := range map[string]struct {
+		statement string
+		decided   []string
+	}{
+		"one is complete":           {incomplete + " UNION ALL SELECT 'runs', count(*) FROM scan_runs HAVING count(*) < ? ORDER BY which", []string{"runs"}},
+		"the complete one is empty": {incomplete + " UNION ALL SELECT 'runs', count(*) FROM scan_runs HAVING count(*) > ?", nil},
+		"none is complete":          {incomplete + " UNION " + incomplete, nil},
+		"all are needed":            {"SELECT 'runs', 1 FROM scan_runs WHERE 1 < ? EXCEPT SELECT 'findings', 1 FROM scan_findings WHERE 1 < ?", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := f.request(f.root, tc.statement)
+			req.Params = []sqlshape.ParamValue{sqlshape.IntParam(100), sqlshape.IntParam(50)}
+			snap, err := f.evaluator.Evaluate(t.Context(), f.route, f.subscription(t, req))
+			testutil.FailErr(t, "evaluate", err)
+			var decided []string
+			if snap.CompleteBranches {
+				for _, row := range snap.Rows {
+					decided = append(decided, row.Values[0].Text)
+				}
+			}
+			if snap.Complete || !slices.Equal(decided, tc.decided) {
+				t.Fatalf("complete = %t, complete branches give %v, want %v", snap.Complete, decided, tc.decided)
+			}
+		})
+	}
+}
+
 // A failed read of a root's own files is an error, not an empty result.
 func TestWatchReportsAFailedRootRead(t *testing.T) {
 	f := newWatchReadFixture(t, oneRowReaders(false, nil), recordrelations.Kinds()...)

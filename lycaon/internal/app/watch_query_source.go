@@ -220,7 +220,7 @@ func watchReadError(ctx context.Context, err error) error {
 		return fmt.Errorf("%w: %w", queryengine.ErrAuthorityOutage, err)
 	}
 	if kind == shell.BudgetExceeded {
-		return &queryengine.EvalError{Code: queryengine.EvalErrBudget, Message: err.Error()}
+		return &queryengine.EvalError{Code: queryengine.EvalErrBudget, Limit: shell.Limit(err), Message: err.Error()}
 	}
 	return &queryengine.EvalError{Code: queryengine.EvalErrSQLError, Message: err.Error()}
 }

@@ -449,3 +449,33 @@ func TestALimitOverFullSQLNeedsATotalOrder(t *testing.T) {
 		}
 	}
 }
+
+// A call that depends on the order of rows gives another answer when SQLite reads
+// them in another order, and a watch would tell of a change that did not happen.
+func TestFullSQLRefusesResultsThatDependOnTheRowOrder(t *testing.T) {
+	for call, refused := range map[string]bool{
+		"rank() OVER (ORDER BY severity)":                                            false,
+		"row_number() OVER (ORDER BY severity)":                                      true,
+		"row_number() OVER (PARTITION BY state ORDER BY severity, f.id DESC)":        false,
+		"lag(state) OVER w":                                                          true,
+		"count(*) OVER (ORDER BY severity)":                                          false,
+		"count(*) OVER (ORDER BY severity ROWS UNBOUNDED PRECEDING)":                 true,
+		"count(*) FILTER (WHERE state = 'open') OVER (ORDER BY id ROWS 2 PRECEDING)": false,
+		"(SELECT group_concat(state) FROM scan_findings)":                            true,
+		"(SELECT group_concat(state ORDER BY severity) FROM scan_findings)":          true,
+		"(SELECT group_concat(state, ',' ORDER BY severity, id) FROM scan_findings)": false,
+		"(SELECT sum(score) FROM scan_findings)":                                     true,
+		"(SELECT sum(1) FROM scan_findings)":                                         false,
+		"(SELECT sum(count(*)) OVER () FROM scan_findings)":                          false,
+		"(SELECT count(*) + max(line_no) FROM scan_findings)":                        false,
+	} {
+		_, ref := Analyze(
+			AnalyzeRequest{SQL: "WITH f AS (SELECT * FROM scan_findings) SELECT " + call + " FROM f WINDOW w AS (ORDER BY severity)", Mode: ModeSatisfied},
+			testCatalog(),
+			AuthorizerFacts{Compiled: true, Reads: []AuthorizerRead{{Schema: "main", Relation: "scan_findings", Column: "id"}}},
+		)
+		if (ref != nil) != refused || ref != nil && ref.Reason != RefusalOrderSensitive {
+			t.Errorf("%s gives %+v, want refused=%t", call, ref, refused)
+		}
+	}
+}
