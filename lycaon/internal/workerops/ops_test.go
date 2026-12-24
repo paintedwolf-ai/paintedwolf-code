@@ -471,6 +471,50 @@ func TestWaitingOnAPrerequisiteAndWithdrawal(t *testing.T) {
 	}
 }
 
+// unreadJob is a store in which one job cannot be read.
+type unreadJob struct {
+	jobs
+	id string
+}
+
+func (j unreadJob) Get(id string) (*api.WorkerTask, bool) {
+	if id == j.id {
+		return nil, false
+	}
+	return j.jobs.Get(id)
+}
+
+func (j unreadJob) ReadTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
+	if id == j.id {
+		return nil, false, errors.New("job unreadable")
+	}
+	return j.jobs.ReadTask(ctx, id)
+}
+
+// A worker has no state while its round's job or that job's producer cannot be
+// read, so nothing calls it waiting on a prerequisite that has been met.
+func TestAnUnreadJobGivesItsWorkerNoState(t *testing.T) {
+	f := newFixture(t)
+	f.job(t, "producer-job", api.WorkerStatusComplete, "complete")
+	f.job(t, "job-1", api.WorkerStatusPending, "")
+	f.jobs["producer-job"].Result.Status = "complete"
+	f.jobs["job-1"].AfterWorkers = []string{"producer-job"}
+	_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
+	testutil.FailErr(t, "admit", err)
+	w, err := f.records.Worker(t.Context(), f.coord, f.workerID)
+	testutil.FailErr(t, "worker", err)
+	for _, unread := range []string{"producer-job", "job-1"} {
+		reader := f.svc.Reader
+		reader.Jobs = unreadJob{jobs: f.jobs, id: unread}
+		if snap, err := reader.Read(t.Context(), f.coord, w); err == nil {
+			t.Fatalf("with %s unread the worker is %+v", unread, snap.View)
+		}
+	}
+	if v := f.state(t); v.State != workerstate.Working || v.Reason != workerstate.ReasonQueued {
+		t.Fatalf("with both jobs readable: %+v", v)
+	}
+}
+
 // Two concurrent instructions observing the same idle round start one round;
 // the second is rejected as stale rather than queuing onto an unobserved round.
 func TestConcurrentInstructionsStartOneRound(t *testing.T) {

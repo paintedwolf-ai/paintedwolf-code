@@ -28,6 +28,8 @@ var (
 	ErrWorkerBranchUnavailable = errors.New("worker branch is unavailable")
 	ErrWorkerBranchCleared     = errors.New("worker branch tree is cleared")
 	ErrWorkerBranchGone        = errors.New("worker branch tree is gone")
+	// ErrWorkerBranchUnread leaves it unknown whether the job or its branch tree exists.
+	ErrWorkerBranchUnread = errors.New("worker branch could not be read")
 )
 
 // BranchLeaseOptions controls side effects when leasing an existing branch.
@@ -121,7 +123,12 @@ func ensureWorkerBranch(ctx context.Context, task *api.WorkerTask, ws WorkerWork
 	if err != nil {
 		return nil, BranchEnsureReport{}, err
 	}
-	if workspace.BranchTreePresent(root) {
+	present, err := workspace.BranchTreePresent(root)
+	if err != nil {
+		release()
+		return nil, BranchEnsureReport{}, fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnread, task.ID, err)
+	}
+	if present {
 		workspace.TouchBranchUse(root)
 		return &BranchLease{Root: root, release: release}, BranchEnsureReport{Rebuilt: false}, nil
 	}
@@ -212,7 +219,12 @@ func LeaseExistingBranch(ctx context.Context, task *api.WorkerTask, opts BranchL
 	if err != nil {
 		return nil, err
 	}
-	if workspace.BranchTreePresent(root) {
+	present, err := workspace.BranchTreePresent(root)
+	if err != nil {
+		release()
+		return nil, fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnread, task.ID, err)
+	}
+	if present {
 		if opts.Touch {
 			workspace.TouchBranchUse(root)
 		}

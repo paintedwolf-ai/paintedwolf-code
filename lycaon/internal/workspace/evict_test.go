@@ -33,7 +33,7 @@ func TestEvictJobTreeKeepsRecordAndRebuildRestores(t *testing.T) {
 	branches := t.TempDir()
 	mgr := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	_, root := createBranch(t, mgr, "job-evict")
-	if !workspace.BranchTreePresent(root) {
+	if present, err := workspace.BranchTreePresent(root); err != nil || !present {
 		t.Fatal("fresh branch must read as present")
 	}
 
@@ -41,7 +41,7 @@ func TestEvictJobTreeKeepsRecordAndRebuildRestores(t *testing.T) {
 	if _, err := os.Stat(root); !os.IsNotExist(err) {
 		t.Fatalf("tree survived eviction: %v", err)
 	}
-	if workspace.BranchTreePresent(root) {
+	if present, err := workspace.BranchTreePresent(root); err != nil || present {
 		t.Fatal("evicted branch must not read as present")
 	}
 	roots, err := workspace.LoadBranchRoots(root)
@@ -65,7 +65,7 @@ func TestEvictJobTreeKeepsRecordAndRebuildRestores(t *testing.T) {
 	if !restored || len(layout.Roots) != 1 {
 		t.Fatalf("rebuild restored=%v layout=%+v", restored, layout)
 	}
-	if !workspace.BranchTreePresent(root) {
+	if present, err := workspace.BranchTreePresent(root); err != nil || !present {
 		t.Fatal("rebuilt branch must read as present")
 	}
 	if _, err := workspace.LoadBranchLayout(root); err != nil {

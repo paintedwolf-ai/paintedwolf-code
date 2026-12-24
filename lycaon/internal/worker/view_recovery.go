@@ -44,7 +44,16 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue WorkerQueue, branches
 	}
 	var errs []error
 	for _, report := range reports {
-		task, ok := queue.Get(report.WorkerID)
+		if report.Deletable() && !report.HadRuntime {
+			continue
+		}
+		task, ok, err := queue.ReadTask(ctx, report.WorkerID)
+		if err != nil {
+			if err := fenceUnresolvedTask(ctx, queue, report.WorkerID); err != nil {
+				errs = append(errs, fmt.Errorf("recover worker %s view: %w", report.WorkerID, err))
+			}
+			continue
+		}
 		if !ok || task == nil || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
 			continue
 		}
@@ -59,13 +68,13 @@ func settleRecoveredTask(ctx context.Context, queue WorkerQueue, branches Worker
 	if !report.Deletable() {
 		return fenceUnresolvedTask(ctx, queue, task.ID)
 	}
-	if !report.HadRuntime {
-		return nil
-	}
 	if report.Reason != recovery.ReasonRecovered {
 		return failRecoveredTask(ctx, queue, task, &ViewRecoveryError{WorkerID: task.ID, Reason: report.Reason, Cause: report.Err})
 	}
 	_, lease, _, err := branches.EnsureWorkerBranch(ctx, task.ID)
+	if errors.Is(err, ErrWorkerBranchUnread) {
+		return fenceUnresolvedTask(ctx, queue, task.ID)
+	}
 	if err != nil {
 		return failRecoveredTask(ctx, queue, task, &ViewRecoveryError{WorkerID: task.ID, Reason: recovery.ReasonCheckpointUnusable, Cause: err})
 	}
