@@ -1,6 +1,7 @@
 package egressproxy
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"net"
@@ -40,11 +41,16 @@ func (c activityConn) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// tunnelConn reads through the buffer that already holds what the client sent
-// together with its CONNECT request.
+// tunnelConn first reads what the client sent together with its CONNECT request.
 type tunnelConn struct {
 	net.Conn
 	reader io.Reader
+}
+
+// newTunnelConn takes only the bytes already in buffered. Reading on through it
+// would cancel the request, and the tunnel with it, when the client ends its input.
+func newTunnelConn(conn net.Conn, buffered *bufio.Reader) tunnelConn {
+	return tunnelConn{Conn: conn, reader: io.MultiReader(io.LimitReader(buffered, int64(buffered.Buffered())), conn)}
 }
 
 func (c tunnelConn) Read(p []byte) (int, error) { return c.reader.Read(p) }

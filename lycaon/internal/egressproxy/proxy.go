@@ -427,7 +427,7 @@ func (b *Broker) handleConnect(w http.ResponseWriter, r *http.Request, peer Peer
 		_ = upstream.Close()
 		return
 	}
-	client := tunnelConn{Conn: conn, reader: buffered.Reader}
+	client := newTunnelConn(conn, buffered.Reader)
 	defer func() { _ = client.Close() }()
 	defer func() { _ = upstream.Close() }()
 	_, _ = client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
