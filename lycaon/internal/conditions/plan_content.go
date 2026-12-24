@@ -115,7 +115,7 @@ func MarkdownH2Headings(text string) []string {
 func planCopyValues(blueprintPath string) map[string]any {
 	return map[string]any{
 		"required_stub_labels": strings.Join(PlanStubRequiredLabels(), ", "),
-		"blueprint_path":       blueprintPath,
+		"blueprint_path":       blueprintfile.BoundBlueprintRelPath(blueprintPath),
 	}
 }
 

@@ -529,7 +529,6 @@ var (
 	SpecPosturePhaseSkipped                     = Code{"SPEC_POSTURE_PHASE_SKIPPED", api.ToolResultUiVisibilityNormal}
 	SpecPostureProgress                         = Code{"SPEC_POSTURE_PROGRESS", api.ToolResultUiVisibilityBenign}
 	SpecPostureResearchRequired                 = Code{"SPEC_POSTURE_RESEARCH_REQUIRED", api.ToolResultUiVisibilityNormal}
-	SpecPostureReviewDepthRequired              = Code{"SPEC_POSTURE_REVIEW_DEPTH_REQUIRED", api.ToolResultUiVisibilityNormal}
 	SpecPostureStateForbidden                   = Code{"SPEC_POSTURE_STATE_FORBIDDEN", api.ToolResultUiVisibilityNormal}
 	SpecPostureStubRequired                     = Code{"SPEC_POSTURE_STUB_REQUIRED", api.ToolResultUiVisibilityNormal}
 	SpecPostureUnresolved                       = Code{"SPEC_POSTURE_UNRESOLVED", api.ToolResultUiVisibilityNormal}

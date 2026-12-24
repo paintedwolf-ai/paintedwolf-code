@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -478,7 +479,7 @@ func specPostureCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 			eval := rules.EvalContext{EvalContext: conditions.EvalContext{Ctx: ctx}}
 			if knobValue[int](knobs, set, "bound") == 1 {
-				eval.BlueprintPath = ".paintedwolf/blueprints/ship-it.md"
+				eval.BlueprintPath = settingsoverlay.DirName() + "/blueprints/ship-it.md"
 			}
 			out, err := phased[knobValue[int](knobs, set, "rule")].Deny(eval)
 			if err != nil {

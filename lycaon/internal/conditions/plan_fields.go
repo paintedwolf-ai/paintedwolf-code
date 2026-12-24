@@ -117,8 +117,8 @@ func PlanBlueprintFields() ([]PlanField, error) {
 	return append([]PlanField(nil), file.Fields...), err
 }
 
-// planBlueprintField returns the declared field for key.
-func planBlueprintField(key string) (PlanField, bool) {
+// PlanBlueprintField returns the declared field for key.
+func PlanBlueprintField(key string) (PlanField, bool) {
 	file, err := loadPlanFields()
 	if err != nil {
 		return PlanField{}, false
@@ -134,7 +134,7 @@ func planBlueprintField(key string) (PlanField, bool) {
 // PlanFieldDeclared returns the vocabulary member a blueprint's frontmatter names
 // for key. It reads the YAML fence only, so no wording in the body reaches a gate.
 func PlanFieldDeclared(text, key string) (PlanFieldValue, bool) {
-	field, ok := planBlueprintField(key)
+	field, ok := PlanBlueprintField(key)
 	if !ok {
 		return PlanFieldValue{}, false
 	}
