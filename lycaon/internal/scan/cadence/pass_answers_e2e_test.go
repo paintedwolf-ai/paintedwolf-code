@@ -50,6 +50,7 @@ func newPassFixture(t *testing.T, scanners map[string][]string) *passFixture {
 	f := &passFixture{svc: svc, store: store, paths: map[string]string{},
 		registry: &projectScanners{MockRegistry: defaultTestRegistry(), byPath: map[string][]string{}}}
 	svc.Registry = f.registry
+	svc.RootVisible = func(context.Context, string, string) bool { return true }
 	svc.RootIdentity = func(_ context.Context, _, path string) (scanbase.RequiredRoot, bool, error) {
 		for rootID, cp := range f.paths {
 			if cp == path {
