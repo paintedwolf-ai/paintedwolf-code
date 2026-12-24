@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -64,5 +65,44 @@ func TestExecuteAssignmentHistoryFailureStopsPrompt(t *testing.T) {
 	}, WorkerRunContext{ProjectDir: "/p"})
 	if !errors.Is(err, failure) || len(runner.promptCalls) != 0 {
 		t.Fatalf("history failure: err=%v prompts=%+v", err, runner.promptCalls)
+	}
+}
+
+// A job is claimed again when the host ended before it settled. Its accepted
+// report is the result: the model gets no further turn. Another job's report,
+// or one that was refused, delivers nothing for this job.
+func TestExecuteSettlesAReclaimedJobFromItsAcceptedReport(t *testing.T) {
+	statuses := map[string]string{
+		workercompletion.LegStatusComplete: string(api.WorkerSummaryStatusComplete),
+		workercompletion.LegStatusPartial:  string(api.WorkerSummaryStatusPartial),
+		workercompletion.LegStatusBlocked:  string(api.WorkerSummaryStatusPartial),
+	}
+	for leg, want := range statuses {
+		for _, reporter := range []string{"job-1", "earlier-job"} {
+			for _, outcome := range api.AllToolResultOutcomeValues() {
+				runner := &outcomeRunner{msgs: []api.Message{
+					{ID: "assignment", Role: api.MessageRoleUser, Kind: api.MessageKindWorkerAssignment, WorkerID: "job-1", Content: "inspect"},
+					{ID: "report", Role: api.MessageRoleTool, WorkerID: "job-1", ToolResult: &api.ToolResult{
+						Tool: "complete_leg", Outcome: outcome,
+						WorkerReport: &api.WorkerReportAcceptance{
+							WorkerID: reporter, Report: &api.WorkerCompletionReport{LegStatus: leg, Brief: "delivered before the restart"},
+							Grounding: &api.CitationGrounding{Traced: true},
+						},
+					}},
+				}}
+				result, err := newTestWorkerExecutor(t, runner).Execute(t.Context(), api.WorkerTask{
+					ID: "job-1", ParentSessionID: "parent-1", ChildSessionID: "child-1",
+					Prompt: "inspect", Brief: "fixture", AgentType: "path-explorer", Attempt: 2,
+				}, WorkerRunContext{ProjectDir: t.TempDir()})
+				testutil.FailErr(t, "execute reclaimed job", err)
+				delivered := reporter == "job-1" && outcome == api.ToolResultOutcomeCompleted
+				if got := len(runner.promptCalls) == 0; got != delivered {
+					t.Fatalf("%s report of %s, outcome %s: prompts=%+v", leg, reporter, outcome, runner.promptCalls)
+				}
+				if delivered && (result.Status != want || result.CompletionReport == nil || result.CompletionReport.Brief != "delivered before the restart") {
+					t.Fatalf("%s report settled as %+v", leg, result)
+				}
+			}
+		}
 	}
 }
