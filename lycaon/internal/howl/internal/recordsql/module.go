@@ -56,6 +56,7 @@ type Module struct {
 	budget                 graph.Budget
 	held                   []func()
 	readCols               map[string]map[string]bool
+	stated                 map[string]bool
 	untrusted              bool
 	statementReads         []ReadOrigin
 	statementCoverage      []CoverageRecord
@@ -263,7 +264,7 @@ func (m *Module) BeginStatement(ctx context.Context, statement int) {
 	m.statementNum = statement
 	m.releaseHeld()
 	m.reads = map[string][]recordrelations.ReadRow{}
-	m.readCols = nil
+	m.readCols, m.stated = nil, nil
 	m.untrusted = false
 	m.statementReads = nil
 	m.statementCoverage = nil
@@ -334,6 +335,10 @@ func (m *Module) SetReadColumns(cols map[string]map[string]bool) {
 	m.readCols = cols
 }
 
+// SetStated records the text values the current statement itself contains, as
+// literals or parameters.
+func (m *Module) SetStated(values map[string]bool) { m.stated = values }
+
 // Untrusted reports whether any cursor in the current statement fetched a row
 // whose untrusted flag was set while an untrusted column of that relation was
 // in the statement's read set.
@@ -346,7 +351,7 @@ func (m *Module) Failure() error { return m.failure }
 // End releases the statement's rows.
 func (m *Module) End() {
 	m.releaseHeld()
-	m.statement, m.reads, m.readCols = nil, nil, nil
+	m.statement, m.reads, m.readCols, m.stated = nil, nil, nil, nil
 }
 
 func (m *Module) Create(c vtab.Context, args []string) (vtab.Table, error) { return m.Connect(c, args) }
@@ -386,7 +391,6 @@ const costMissing = 1e12
 // arguments, whether a limit and an offset follow them, and the order.
 type readPlan struct {
 	Equal  []int   `json:"e,omitempty"`
-	Stated []int   `json:"s,omitempty"`
 	Limit  bool    `json:"l,omitempty"`
 	Offset bool    `json:"o,omitempty"`
 	Order  []order `json:"b,omitempty"`
@@ -417,9 +421,6 @@ func (t *table) BestIndex(info *vtab.IndexInfo) error {
 		}
 		arg++
 		plan.Equal = append(plan.Equal, c.Column)
-		if c.Constant {
-			plan.Stated = append(plan.Stated, c.Column)
-		}
 	}
 	t.planFirst(info, &plan, arg)
 	encoded, err := json.Marshal(plan)
@@ -619,12 +620,9 @@ func (t *table) request(encoded string, vals []vtab.Value) (recordrelations.Requ
 			return req, errors.New("invalid record filter")
 		}
 		req.Equal[cols[col].Name] = vals[i]
-	}
-	for _, col := range plan.Stated {
-		if col < 0 || col >= len(cols) {
-			return req, errors.New("invalid record filter")
+		if text, ok := vals[i].(string); ok && t.m.stated[text] {
+			req.Stated = append(req.Stated, cols[col].Name)
 		}
-		req.Stated = append(req.Stated, cols[col].Name)
 	}
 	req.Columns = t.m.readCols[t.rel.object.Name]
 	if !plan.Limit {
@@ -759,7 +757,6 @@ func readCacheKey(alias, object string, req recordrelations.Request) string {
 	} else {
 		writeLenStr("")
 	}
-	writeLenStr(strings.Join(req.Stated, ","))
 	keys := make([]string, 0, len(eq))
 	for k := range eq {
 		keys = append(keys, k)

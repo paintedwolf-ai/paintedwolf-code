@@ -399,14 +399,6 @@ func vtabConnectTrampoline(tls *libc.TLS, db uintptr, pAux uintptr, argc int32, 
 	return sqlite3.SQLITE_OK
 }
 
-// constraintConstant reports whether SQLite knows a constraint's right side.
-func constraintConstant(tls *libc.TLS, pInfo uintptr, i int32) bool {
-	size := int(unsafe.Sizeof(uintptr(0)))
-	value := tls.Alloc(size)
-	defer tls.Free(size)
-	return sqlite3.Xsqlite3_vtab_rhs_value(tls, pInfo, i, value) == sqlite3.SQLITE_OK
-}
-
 // vtabBestIndexTrampoline maps sqlite3_index_info to vtab.IndexInfo and
 // delegates to Table.BestIndex. It also mirrors constraint and ORDER BY
 // information into the Go structure.
@@ -472,13 +464,11 @@ func vtabBestIndexTrampoline(tls *libc.TLS, pVtab uintptr, pInfo uintptr) int32 
 					collation = libc.GoString(p)
 				}
 			}
-			constant := op == vtab.OpEQ && c.Fusable != 0 && constraintConstant(tls, pInfo, int32(i))
 			cs = append(cs, vtab.Constraint{
 				Collation: collation,
 				Column:    int(c.FiColumn),
 				Op:        op,
 				Usable:    c.Fusable != 0,
-				Constant:  constant,
 				ArgIndex:  -1, // 0-based; -1 means ignore
 				Omit:      false,
 			})
