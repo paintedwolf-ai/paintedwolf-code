@@ -1,9 +1,10 @@
 package repomap
 
 import (
+	"bytes"
 	"slices"
 	"strings"
-	"unicode/utf8"
+	"unicode"
 
 	"github.com/odvcencio/gotreesitter"
 )
@@ -67,19 +68,24 @@ func signatureBroken(definition, name *gotreesitter.Node, w *treeWalk) bool {
 		}
 	}
 	if last < 0 {
-		return len(header) > 0 && header[0].IsError() && isWordByte(w.src[header[0].StartByte()])
+		return len(header) > 0 && header[0].IsError() && holdsWord(header[0], w)
 	}
 	return slices.ContainsFunc(header[:last+1], func(node *gotreesitter.Node) bool {
-		return unreadable(node) || isParameters(node, w) && holdsUnreadable(node, w)
+		return unreadable(node) || isParameters(node, w) && listBroken(node, w)
 	})
 }
 
-func isWordByte(b byte) bool {
-	return b == '_' || b >= '0' && b <= '9' || b|0x20 >= 'a' && b|0x20 <= 'z' || b >= utf8.RuneSelf
+func holdsWord(node *gotreesitter.Node, w *treeWalk) bool {
+	return bytes.ContainsFunc(w.src[node.StartByte():node.EndByte()], isWordRune)
 }
 
+func isWordRune(r rune) bool {
+	return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+// isParameters excludes the columns of an SQL table, which are its content.
 func isParameters(node *gotreesitter.Node, w *treeWalk) bool {
-	return strings.Contains(node.Type(w.lang), "parameter")
+	kind := node.Type(w.lang)
+	return kind != "table_parameters" && strings.Contains(kind, "parameter")
 }
 
 // unreadable reports skipped text or a missing token. A missing named node is an
@@ -88,12 +94,30 @@ func unreadable(node *gotreesitter.Node) bool {
 	return node.IsError() || node.IsMissing() && !node.IsNamed()
 }
 
-func holdsUnreadable(node *gotreesitter.Node, w *treeWalk) bool {
+// listBroken reports a parameter list whose extent is in doubt. A skipped sign
+// inside one parameter leaves the list closed, such as the & of a C++ reference
+// in a header that is read as C.
+func listBroken(list *gotreesitter.Node, w *treeWalk) bool {
+	if !list.HasErrorOrMissing() {
+		return false
+	}
+	for child := range w.children(list) {
+		if unreadable(child) || parameterBroken(child, w) {
+			return true
+		}
+	}
+	return false
+}
+
+func parameterBroken(node *gotreesitter.Node, w *treeWalk) bool {
 	if !node.HasErrorOrMissing() {
 		return false
 	}
 	for child := range w.children(node) {
-		if unreadable(child) || holdsUnreadable(child, w) {
+		if child.IsError() && !holdsWord(child, w) {
+			continue
+		}
+		if unreadable(child) || parameterBroken(child, w) {
 			return true
 		}
 	}

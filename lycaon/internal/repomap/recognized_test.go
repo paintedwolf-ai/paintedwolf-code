@@ -50,6 +50,10 @@ func TestBrokenFileKeepsWhatWasRecognized(t *testing.T) {
 			"a.sql", "CREATE TABLE whole (\n  id INTEGER PRIMARY KEY AUTOINCREMENT\n);\n\nCREATE VIEW IF NOT EXISTS later AS SELECT 1;\n",
 			[]string{"whole"}, []string{"IF"},
 		},
+		"C++ references in a header read as C": {
+			"a.h", "static bool whole(const Ref &left, const Ref &right) {\n  return true;\n}\n",
+			[]string{"whole"}, nil,
+		},
 		"Rust signature without a body": {
 			"a.rs", "trait Whole {\n    fn broken(a: u8, ;\n    fn after();\n}\n",
 			[]string{"after"}, []string{"broken"},
