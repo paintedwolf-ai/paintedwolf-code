@@ -18,7 +18,7 @@ import (
 
 type cycleOutcomeRecorder struct {
 	discardOutcomeRecorder
-	tasks WorkerTasks
+	tasks workeroutcomes.CycleLedger
 	ready atomic.Int32
 }
 
