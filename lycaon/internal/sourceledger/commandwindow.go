@@ -421,6 +421,7 @@ func (s *Commands) closeCommandWindow(ctx context.Context, w *openCommandWindow)
 	}
 	background, finish, err := s.background.begin(ctx, w.projectID)
 	if err != nil {
+		// A closed ledger runs no pass, so the window ends incomplete.
 		refused, cancel := context.WithCancel(ctx)
 		cancel()
 		return s.settleCommandWindow(refused, w, ended)
