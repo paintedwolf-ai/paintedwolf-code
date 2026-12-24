@@ -2,8 +2,10 @@ import contextlib
 import errno
 import fcntl
 import io
+import itertools
 import os
 from pathlib import Path
+import resource
 import shutil
 import socket
 import stat
@@ -158,7 +160,7 @@ class TestRunPruneExecution(unittest.TestCase):
     def test_a_partial_removal_is_retried_by_the_next_prune(self):
         self.without_mounts()
         run = self.run_dir("go-test.lease.partial")
-        with mock.patch.object(self.lease.shutil, "rmtree", side_effect=OSError("busy")):
+        with mock.patch.object(self.lease.os, "rmdir", side_effect=OSError("busy")):
             self.assertIn(f"keeping {run}", self.prune())
         self.assertTrue((run / ".lease").exists())
         self.assertEqual(self.prune(), "")
@@ -369,9 +371,10 @@ class PruneExecution(unittest.TestCase):
     def test_folders_too_deep_to_spell_and_closed_to_their_owner_are_removed(self):
         run = self.root / "stale"
         run.mkdir()
+        self.addCleanup(self.remove_from_the_top, run)
         held = os.open(run, os.O_RDONLY)
-        name = "d" * 200
-        for _ in range(os.pathconf(run, "PC_PATH_MAX") // len(name) + 2):
+        name = "d" * 20
+        for _ in range(sys.getrecursionlimit() + 100):
             os.mkdir(name, dir_fd=held)
             below = os.open(name, os.O_RDONLY, dir_fd=held)
             os.close(held)
@@ -380,15 +383,51 @@ class PruneExecution(unittest.TestCase):
         os.mkdir("closed/content", dir_fd=held)
         os.chmod("closed", 0o600, dir_fd=held)
         os.close(held)
+        few, most = resource.getrlimit(resource.RLIMIT_NOFILE)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (held + 32, most))
+        self.addCleanup(resource.setrlimit, resource.RLIMIT_NOFILE, (few, most))
         self.assertEqual(self.prune(), "")
         self.assertFalse(run.exists())
 
-    def test_mount_inside_a_stale_run_is_never_changed_or_crossed(self):
-        mounted_run = self.run_dir("go-test.lease.mounted")
+    def remove_from_the_top(self, top: Path):
+        """Remove a chain of folders by moving each one up, however deep it is."""
+        for step in itertools.count():
+            if not top.exists():
+                return
+            top.chmod(0o700)
+            below = self.root / f"below-{step}"
+            for child in top.iterdir():
+                child.chmod(0o700)
+                child.rename(below)
+            top.rmdir()
+            top = below
+
+    def test_a_folder_that_cannot_be_opened_keeps_its_run(self):
+        run, other = self.run_dir("go-test.lease.shut"), self.run_dir("go-test.lease.other")
+        shut, real_open = run / "tmp" / "runtime" / "dead", os.open
+        held = os.lstat(shut)
+
+        def fake(path, flags, *mode, **arguments):
+            if path == shut.name and os.path.samestat(os.lstat(path, **arguments), held):
+                raise PermissionError(errno.EACCES, "Permission denied", path)
+            return real_open(path, flags, *mode, **arguments)
+
+        with mock.patch.object(self.helper.os, "open", fake):
+            report = self.prune()
+        self.assertIn(str(shut), report)
+        self.assertTrue((shut / "served").exists())
+        self.assertFalse(other.exists())
+
+    def test_mount_on_or_inside_a_stale_run_is_never_changed_or_crossed(self):
+        for place in (".", "tmp/runtime/dead"):
+            with self.subTest(place=place):
+                self.check_mount_stays(place)
+
+    def check_mount_stays(self, place: str):
+        mounted_run = self.run_dir(f"go-test.lease.mounted-{len(place)}")
         stale = self.run_dir("go-test.lease.stale")
-        mount = mounted_run / "tmp" / "runtime" / "dead"
+        mount = mounted_run / place
         mount.chmod(0o500)
-        self.addCleanup(mount.chmod, 0o700)
         lstat, held = os.lstat, os.lstat(mount)
 
         def fake(path, **arguments):
@@ -404,7 +443,7 @@ class PruneExecution(unittest.TestCase):
 
         self.assertIn(str(mount), report)
         self.assertEqual(stat.S_IMODE(lstat(mount).st_mode), 0o500)
-        self.assertTrue((mount / "served").exists())
+        self.assertTrue((mounted_run / "tmp" / "runtime" / "dead" / "served").exists())
         self.assertTrue((mounted_run / ".lease").exists())
         self.assertFalse(stale.exists())
 

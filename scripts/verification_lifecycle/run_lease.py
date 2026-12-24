@@ -8,7 +8,6 @@ import fcntl
 import os
 from pathlib import Path
 import re
-import shutil
 import stat
 import subprocess
 import sys
@@ -198,30 +197,79 @@ def acquire_lease(candidate: Path, lease, killed: frozenset) -> bool:
             time.sleep(0.05)
 
 
+def each_folder(top: Path, visit, leave) -> None:
+    """Visit top and every folder below it, and leave each one from the folder above it.
+
+    visit names the folders to go into. Only the current folder is open and reached by one
+    name at a time, so neither the path, the open files nor the call stack limits the depth.
+    """
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    held = os.open(top, flags)
+    above = []
+    try:
+        ahead = visit(held)
+        while ahead or above:
+            if ahead:
+                name = ahead.pop()
+                following = os.open(name, flags, dir_fd=held)
+                above.append((os.fstat(held), name, ahead))
+                os.close(held)
+                held = following
+                ahead = visit(held)
+                continue
+            expected, name, ahead = above.pop()
+            following = os.open("..", flags, dir_fd=held)
+            os.close(held)
+            held = following
+            if not os.path.samestat(os.fstat(held), expected):
+                raise OSError(errno.ESTALE, "folder moved while its test run was removed", name)
+            leave(held, name)
+    except OSError as failure:
+        inner = failure.filename if isinstance(failure.filename, str) else ""
+        failure.filename = os.path.join(top, *(name for _, name, _ in above), inner)
+        raise
+    finally:
+        os.close(held)
+
+
+def folders_in(held: int, device: int) -> list[str]:
+    with os.scandir(held) as entries:
+        names = [entry.name for entry in entries if entry.is_dir(follow_symlinks=False)]
+    for name in names:
+        # A mount that would not detach may have a dead server, or a live one whose
+        # exported tree removal would delete through.
+        if os.lstat(name, dir_fd=held).st_dev != device:
+            raise OSError(errno.EBUSY, "mounted filesystem in test run", name)
+    return names
+
+
 def remove_tree(candidate: Path) -> None:
     detach_mounts_within(candidate)
-    device = os.lstat(candidate).st_dev
-    # Test fixtures can leave read-only directories behind.
+    device = os.stat(candidate.parent).st_dev
+    if os.lstat(candidate).st_dev != device:
+        raise OSError(errno.EBUSY, "mounted filesystem on test run", str(candidate))
     os.chmod(candidate, os.stat(candidate).st_mode | stat.S_IRWXU)
-    # Each folder is reached from the one above it, as its whole path may be too long for the kernel.
-    for directory, children, _, held in os.fwalk(candidate):
-        for name in children:
-            status = os.lstat(name, dir_fd=held)
-            if not stat.S_ISDIR(status.st_mode):
-                continue
-            # A mount that would not detach may have a dead server, or a live one whose
-            # exported tree removal would delete through.
-            if status.st_dev != device:
-                raise OSError(errno.EBUSY, "mounted filesystem in test run", os.path.join(directory, name))
-            os.chmod(name, status.st_mode | stat.S_IRWXU, dir_fd=held)
-    # The lease goes last: a partial removal is retried under its lease.
-    for child in candidate.iterdir():
-        if child.name == ".lease":
-            continue
-        if child.is_dir() and not child.is_symlink():
-            shutil.rmtree(child)
-        else:
-            child.unlink()
+
+    def open_up(held: int) -> list[str]:
+        names = folders_in(held, device)
+        # Test fixtures can leave read-only directories behind.
+        for name in names:
+            os.chmod(name, os.lstat(name, dir_fd=held).st_mode | stat.S_IRWXU, dir_fd=held)
+        return names
+
+    top = os.lstat(candidate)
+
+    def empty(held: int) -> list[str]:
+        names = folders_in(held, device)
+        for name in set(os.listdir(held)).difference(names):
+            # The lease goes last: a partial removal is retried under its lease.
+            if name != ".lease" or not os.path.samestat(os.fstat(held), top):
+                os.unlink(name, dir_fd=held)
+        return names
+
+    # Nothing is removed before the whole run was found free of mounts.
+    each_folder(candidate, open_up, lambda held, name: None)
+    each_folder(candidate, empty, lambda held, name: os.rmdir(name, dir_fd=held))
     (candidate / ".lease").unlink(missing_ok=True)
     candidate.rmdir()
 
