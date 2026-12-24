@@ -9,16 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/questionledgers"
 )
 
-// Phase is how far an attempt has come. A started process is running only once
-// its start is committed, so starting never proves that nothing ran.
-type Phase string
-
-const (
-	PhaseStarting Phase = "starting"
-	PhaseRunning  Phase = "running"
-	PhaseEnded    Phase = "ended"
-)
-
 // SubState is how an attempt ended.
 type SubState string
 
@@ -56,11 +46,13 @@ const (
 	ReasonStageLaunch    Reason = "stage_launch"
 	ReasonRunFailed      Reason = "run_failed"
 	// Start failures.
-	ReasonHostStopping  Reason = "host_stopping"
-	ReasonTeardown      Reason = "workspace_teardown"
-	ReasonCapacity      Reason = "capacity"
-	ReasonStartCanceled Reason = "start_canceled"
-	ReasonLaunchFailed  Reason = "launch_failed"
+	ReasonHostStopping Reason = "host_stopping"
+	ReasonTeardown     Reason = "workspace_teardown"
+	ReasonCapacity     Reason = "capacity"
+	// ReasonAlreadyRunning refuses a start for a command that is still running.
+	ReasonAlreadyRunning Reason = "already_running"
+	ReasonStartCanceled  Reason = "start_canceled"
+	ReasonLaunchFailed   Reason = "launch_failed"
 )
 
 // Start describes one attempt before its handle leaves the host.
@@ -71,8 +63,6 @@ type Start struct {
 	// Command is screened by the recorder before it is stored.
 	Command   string
 	StartedAt time.Time
-	// Running records work that is already under way when its handle is made.
-	Running bool
 	// Backgrounded marks a run whose starting call can return before its end.
 	Backgrounded bool
 }
@@ -137,8 +127,6 @@ func Unavailable(reason Reason) End {
 // Recorder commits each record before it returns.
 type Recorder interface {
 	Start(ctx context.Context, start Start) (Run, error)
-	// Running records that the attempt's process started.
-	Running(ctx context.Context, run Run) error
 	// Background records that the starting call returned before the run's end.
 	Background(ctx context.Context, run Run) error
 	// End writes the attempt's first terminal record and reports whether this
@@ -155,6 +143,5 @@ type discard struct{}
 func (discard) Start(_ context.Context, start Start) (Run, error) {
 	return Run{Handle: start.Handle}, nil
 }
-func (discard) Running(context.Context, Run) error          { return nil }
 func (discard) Background(context.Context, Run) error       { return nil }
 func (discard) End(context.Context, Run, End) (bool, error) { return true, nil }

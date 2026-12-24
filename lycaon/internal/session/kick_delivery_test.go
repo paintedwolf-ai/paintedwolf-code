@@ -288,7 +288,7 @@ func endCommand(t *testing.T, mgr *session.Host, sessionID, handle, command, tai
 	t.Helper()
 	at := time.Now().UTC()
 	run, err := mgr.Processes.Runs.Start(t.Context(), processruns.Start{
-		Handle: handle, SessionID: sessionID, Mode: "background", Command: command, StartedAt: at, Running: true, Backgrounded: true,
+		Handle: handle, SessionID: sessionID, Mode: "background", Command: command, StartedAt: at, Backgrounded: true,
 	})
 	testutil.FailErr(t, "record start", err)
 	end := processruns.Stopped(processruns.Reason(reason))
@@ -324,7 +324,7 @@ func TestNextTurnShowsEveryEndedCommandInOneMessage(t *testing.T) {
 			endCommand(t, mgr, sess.ID, "bg-2", "tail -f app.log", "", bgprocess.TerminationAppQuit)
 			earlier := processruns.New(st.DB(), "earlier-boot", func(_ context.Context, start processruns.Start) string { return start.Command })
 			_, err = earlier.Start(ctx, processruns.Start{
-				Handle: "bg-3", SessionID: sess.ID, Mode: "background", Command: "python3 -m http.server", StartedAt: time.Now(), Running: true, Backgrounded: true,
+				Handle: "bg-3", SessionID: sess.ID, Mode: "background", Command: "python3 -m http.server", StartedAt: time.Now(), Backgrounded: true,
 			})
 			testutil.FailErr(t, "record lost command", err)
 			testutil.FailErr(t, "recover lost commands", mgr.Processes.Runs.RecoverLost(ctx))

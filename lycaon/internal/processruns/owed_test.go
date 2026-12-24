@@ -66,7 +66,7 @@ func TestAnEndIsOwedOnceToTheSessionThatDoesNotKnowIt(t *testing.T) {
 					first := processruns.New(database, handle+"-boot-1", plainCommand)
 					run, err := first.Start(t.Context(), processruns.Start{
 						Handle: handle, SessionID: session, Mode: "awaited", Command: "make", StartedAt: at,
-						Running: true, Backgrounded: background == "at the start",
+						Backgrounded: background == "at the start",
 					})
 					testutil.FailErr(t, "record start", err)
 					promote := func() { testutil.FailErr(t, "background", first.Background(t.Context(), run)) }
@@ -143,7 +143,7 @@ func TestAResumedCommandIsOwedForEveryEnd(t *testing.T) {
 			testdbseed.InsertSession(t, database, "chat", testdbseed.DefaultProjectID)
 			first := processruns.New(database, "boot-1", plainCommand)
 			run, err := first.Start(t.Context(), processruns.Start{
-				Handle: "run", SessionID: "chat", Mode: "background", Command: "make", StartedAt: at, Running: true, Backgrounded: true,
+				Handle: "run", SessionID: "chat", Mode: "background", Command: "make", StartedAt: at, Backgrounded: true,
 			})
 			testutil.FailErr(t, "record start", err)
 			end := processruns.Exited(false)
@@ -151,8 +151,8 @@ func TestAResumedCommandIsOwedForEveryEnd(t *testing.T) {
 			_, err = first.End(t.Context(), run, end)
 			testutil.FailErr(t, "record first end", err)
 			_, err = database.ExecContext(t.Context(), `
-				INSERT INTO process_runs (handle, attempt, session_id, incarnation, mode, backgrounded, command, started_at, phase)
-				SELECT handle, 2, session_id, 'boot-2', mode, backgrounded, command, started_at, 'running' FROM process_runs WHERE handle = 'run'`)
+				INSERT INTO process_runs (handle, attempt, session_id, incarnation, mode, backgrounded, command, started_at)
+				SELECT handle, 2, session_id, 'boot-2', mode, backgrounded, command, started_at FROM process_runs WHERE handle = 'run'`)
 			testutil.FailErr(t, "resume", err)
 			resumed := processruns.Run{Handle: "run", Attempt: 2}
 			boot := processruns.New(database, "boot-2", plainCommand)
@@ -181,7 +181,7 @@ func TestALostRunThatCannotBeEndedKeepsNoOtherOpen(t *testing.T) {
 	handles := []string{"run-1", "run-2", "run-3"}
 	for _, handle := range handles {
 		_, err := first.Start(t.Context(), processruns.Start{
-			Handle: handle, SessionID: "chat", Mode: "background", Command: "make", StartedAt: time.Now(), Running: true, Backgrounded: true,
+			Handle: handle, SessionID: "chat", Mode: "background", Command: "make", StartedAt: time.Now(), Backgrounded: true,
 		})
 		testutil.FailErr(t, "record start", err)
 	}

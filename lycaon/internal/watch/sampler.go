@@ -39,8 +39,9 @@ type ProbeKey struct {
 type probeOutcome struct {
 	Known     bool
 	Satisfied bool
-	Denied    bool
 	Status    int
+	// Barrier says why the session may not reach the endpoint, if it may not.
+	Barrier string
 }
 
 type probeSubscriber struct {
@@ -389,8 +390,14 @@ func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscri
 	} else if !allowed {
 		return true, s.MarkSourceLost(ctx, reg.WatchID)
 	}
-	if out.Denied {
-		return true, s.MarkSourceLost(ctx, reg.WatchID)
+	if out.Barrier != "" {
+		ev := endpointEvidence(cond)
+		ev["reason"] = out.Barrier
+		_, _, err := s.RecordMatch(ctx, reg.WatchID, MatchInput{
+			SourceKind: cond.Kind, OccurrenceID: fmt.Sprintf("%s:%d:%s", cond.Kind, sub.altIdx, out.Barrier),
+			Outcome: awaitstore.OutcomeDenied, Evidence: ev, SourceLost: true,
+		}, nil)
+		return true, err
 	}
 	// Unknown or inaccessible probe state neither proves readiness nor re-arms a level predicate.
 	if !out.Known {
@@ -413,16 +420,9 @@ func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscri
 	ep, _ := strconv.Atoi(reg.Cursors[epKey])
 	ep++
 	occID := fmt.Sprintf("%s:%d:ep%d", cond.Kind, sub.altIdx, ep)
-	ev := map[string]any{
-		"kind": cond.Kind,
-	}
+	ev := endpointEvidence(cond)
 	if cond.Kind == "http_ready" {
-		ev["url"] = cond.URL
-		ev["method"] = cond.Method
 		ev["status"] = out.Status
-	} else {
-		ev["host"] = cond.Host
-		ev["port"] = cond.Port
 	}
 	_, _, err = s.RecordMatch(ctx, reg.WatchID, MatchInput{
 		SourceKind:   cond.Kind,
@@ -434,6 +434,13 @@ func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscri
 		epKey:    strconv.Itoa(ep),
 	})
 	return true, err
+}
+
+func endpointEvidence(cond awaitstore.Condition) map[string]any {
+	if cond.Kind == "http_ready" {
+		return map[string]any{"kind": cond.Kind, "url": cond.URL, "method": cond.Method}
+	}
+	return map[string]any{"kind": cond.Kind, "host": cond.Host, "port": cond.Port}
 }
 
 func updateWatchCursor(s *Store, ctx context.Context, watchID, key, val string) error {
@@ -490,8 +497,10 @@ func sampledOutcome(result readiness.Result, accepted bool) probeOutcome {
 		return probeOutcome{Known: true, Satisfied: accepted, Status: result.Status}
 	case readiness.Silent:
 		return probeOutcome{Known: true}
-	case readiness.OutOfReach, readiness.HostDenied:
-		return probeOutcome{Denied: true}
+	case readiness.OutOfReach:
+		return probeOutcome{Barrier: "out_of_reach"}
+	case readiness.HostDenied:
+		return probeOutcome{Barrier: "host_denied"}
 	case readiness.Unknown:
 	}
 	return probeOutcome{}

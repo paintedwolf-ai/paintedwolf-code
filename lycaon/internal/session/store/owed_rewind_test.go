@@ -31,8 +31,8 @@ func TestRewindOwesWhatItCutButStillKnowsOf(t *testing.T) {
 			}
 			_, err = database.ExecContext(ctx, `UPDATE worker_jobs SET parent_session_id = ?, source_tool_call_id = 'call', status = 'complete', created_at = '2026-01-01T00:01:00.000000000Z' WHERE id = 'job'`, sess.ID)
 			testutil.FailErr(t, "place job", err)
-			_, err = database.ExecContext(ctx, `INSERT INTO process_runs (handle, attempt, session_id, incarnation, mode, backgrounded, command, started_at, phase)
-				VALUES ('job', 1, ?, 'boot', 'background', 1, 'make', '2026-01-01T00:01:00.000000000Z', 'running')`, sess.ID)
+			_, err = database.ExecContext(ctx, `INSERT INTO process_runs (handle, attempt, session_id, incarnation, mode, backgrounded, command, started_at)
+				VALUES ('job', 1, ?, 'boot', 'background', 1, 'make', '2026-01-01T00:01:00.000000000Z')`, sess.ID)
 			testutil.FailErr(t, "place command", err)
 			occurrence := owedresults.Occurrence{Kind: kind, SourceID: "job", Attempt: 1}
 			inTx := func(step string, run func(*sql.Tx) error) {

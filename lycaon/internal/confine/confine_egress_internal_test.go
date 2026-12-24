@@ -21,12 +21,13 @@ import (
 
 func newTestBroker() *egressBrokerT {
 	return &egressBrokerT{
-		waiters:    map[string][]chan bool{},
-		tokens:     map[string]EgressCommand{},
-		egress:     map[string][]EgressHost{},
-		loopback:   map[string]func(uint16) bool{},
-		lineages:   map[string]EgressCommand{},
-		lineageSeq: map[string]uint64{},
+		waiters:       map[string][]chan bool{},
+		tokens:        map[string]EgressCommand{},
+		egress:        map[string][]EgressHost{},
+		egressOmitted: map[string]int{},
+		loopback:      map[string]func(uint16) bool{},
+		lineages:      map[string]EgressCommand{},
+		lineageSeq:    map[string]uint64{},
 	}
 }
 
@@ -163,9 +164,13 @@ func TestActionLeaseBindsOnceAndDrainsOnClose(t *testing.T) {
 	egressBroker.observeEndpoint(c.LineageID, egressproxy.Endpoint{
 		Host: "registry.npmjs.org", Port: 443, Transport: egressproxy.TransportHTTPConnect,
 	}, true, nil)
+	for i := range maxEgressEndpointsPerCommand {
+		egressBroker.observeEndpoint(c.LineageID, egressproxy.Endpoint{Host: fmt.Sprintf("host-%d.example", i)}, true, nil)
+	}
+	running := lease.HostsOmitted()
 	got := lease.Close(t.Context())
-	if len(got) != 1 || got[0].Host != "registry.npmjs.org" {
-		t.Fatalf("close should return the recorded hosts, got %+v", got)
+	if len(got) != maxEgressEndpointsPerCommand || got[0].Host != "registry.npmjs.org" || running != 1 || lease.HostsOmitted() != 1 {
+		t.Fatalf("close should return the recorded hosts and the one it could not name, got %+v, %d then %d omitted", got, running, lease.HostsOmitted())
 	}
 	if EgressBound(c) {
 		t.Fatal("closed lease remained live")

@@ -45,7 +45,7 @@ func (c Completeness) Allows(r IncompleteReason) bool {
 	case DeliveryOnly:
 		return false
 	case RetainedBody:
-		return r == ReasonUnrecordedHistory
+		return r == ReasonSettling || r == ReasonUnrecordedHistory
 	case LedgerWindow:
 		return r == ReasonSettling || r == ReasonUnrecordedHistory || r == ReasonLedgerUnavailable
 	case GitHistory:
