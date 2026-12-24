@@ -3,6 +3,7 @@ package git
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
@@ -12,7 +13,7 @@ import (
 type CommitStatus struct {
 	Head  string
 	Files []CommitStatusFile
-	// Unnamed counts changes whose file name is not UTF-8.
+	// Unnamed counts the changes that Files cannot name; see NamedPath.
 	Unnamed int
 }
 
@@ -37,22 +38,16 @@ type commitStatusParser struct {
 	out          CommitStatus
 	seenHead     bool
 	renameSource bool
-	// pending is a rename waiting for its source.
-	pending CommitStatusFile
 }
 
 func (p *commitStatusParser) record(raw []byte) error {
 	if p.renameSource {
-		path, _, err := repoPathIfNamed(raw)
+		path, err := parseRepoPath(raw)
 		if err != nil {
 			return err
 		}
-		file := p.pending
-		if file.FromPath = path; path == "" {
-			file.Path = ""
-		}
+		p.out.Files[len(p.out.Files)-1].FromPath = path
 		p.renameSource = false
-		p.keep(file)
 		return nil
 	}
 	record := string(raw)
@@ -73,20 +68,9 @@ func (p *commitStatusParser) record(raw []byte) error {
 	if err != nil {
 		return err
 	}
-	if p.renameSource = rename; rename {
-		p.pending = file
-	} else {
-		p.keep(file)
-	}
-	return nil
-}
-
-func (p *commitStatusParser) keep(file CommitStatusFile) {
-	if file.Path == "" {
-		p.out.Unnamed++
-		return
-	}
 	p.out.Files = append(p.out.Files, file)
+	p.renameSource = rename
+	return nil
 }
 
 func (p *commitStatusParser) finish() (CommitStatus, error) {
@@ -96,14 +80,18 @@ func (p *commitStatusParser) finish() (CommitStatus, error) {
 	if !p.seenHead {
 		return CommitStatus{}, fmt.Errorf("git status did not report HEAD")
 	}
+	changed := len(p.out.Files)
+	p.out.Files = slices.DeleteFunc(p.out.Files, func(file CommitStatusFile) bool {
+		return !NamedPath(file.Path) || !NamedPath(file.FromPath)
+	})
+	p.out.Unnamed = changed - len(p.out.Files)
 	return p.out, nil
 }
 
-// parseCommitStatusFile leaves Path empty when the file name is not UTF-8.
 func parseCommitStatusFile(record string) (CommitStatusFile, bool, error) {
 	var file CommitStatusFile
 	if strings.HasPrefix(record, "? ") {
-		path, _, err := repoPathIfNamed([]byte(record[2:]))
+		path, err := parseRepoPath([]byte(record[2:]))
 		return CommitStatusFile{Path: path, Status: "??"}, false, err
 	}
 	n := 9
@@ -120,7 +108,7 @@ func parseCommitStatusFile(record string) (CommitStatusFile, bool, error) {
 	if len(fields) != n || len(fields[1]) != 2 {
 		return file, false, fmt.Errorf("malformed git status record")
 	}
-	path, _, err := repoPathIfNamed([]byte(fields[n-1]))
+	path, err := parseRepoPath([]byte(fields[n-1]))
 	if err != nil {
 		return file, false, err
 	}

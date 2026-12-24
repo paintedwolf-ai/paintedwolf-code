@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/gitstate"
@@ -47,6 +48,10 @@ func (s *Git) beginGitMutation(ctx context.Context, projectID string, roots []Ro
 	}
 	refs := make([]PathRef, 0, len(paths))
 	for _, path := range paths {
+		// History stores paths as text.
+		if !utf8.ValidString(path) {
+			continue
+		}
 		refs = append(refs, PathRef{RootID: root.ID, Path: path})
 	}
 	if _, err := s.inventory.observePaths(ctx, projectID, roots, refs, map[string]string{root.ID: prior}, nil); err != nil {

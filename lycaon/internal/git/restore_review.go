@@ -181,7 +181,16 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, wo
 			r.appendFile(RestoreFile{Path: filepath.ToSlash(rel), IndexOnly: true, Before: before, After: after})
 		}
 	}
-	return nil
+	_, local, err := readPorcelainStatus(ctx, top, false)
+	if err != nil {
+		return err
+	}
+	for i := range local {
+		if rel, err := filepath.Rel(prefix, filepath.FromSlash(local[i].path)); err == nil {
+			local[i].path = filepath.ToSlash(rel)
+		}
+	}
+	return refuseUnkeptText(r.files, local)
 }
 
 func (r *restoreReview) appendFile(file RestoreFile) {

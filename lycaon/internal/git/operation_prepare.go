@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -74,11 +75,55 @@ func prepareOperation(ctx context.Context, repo gitrepo.Repo, plan operationPlan
 		p.close()
 		return nil, err
 	}
+	if err = p.keepsUnnamedText(); err != nil {
+		p.close()
+		return nil, err
+	}
 	if err = p.validate(ctx, repo); err != nil {
 		p.close()
 		return nil, err
 	}
 	return p, nil
+}
+
+// keepsUnnamedText refuses an operation that ends with less text than it began:
+// history has no path for these files. A stash holds what it takes away.
+func (p *preparedOperation) keepsUnnamedText() error {
+	if p.request.Kind == "stash" {
+		return nil
+	}
+	local, err := p.localChanges()
+	if err != nil {
+		return err
+	}
+	return refuseUnkeptText(p.files, local)
+}
+
+func (p *preparedOperation) localChanges() ([]porcelainEntry, error) {
+	var parser porcelainParser
+	for record := range bytes.SplitSeq([]byte(p.status), []byte{0}) {
+		if len(record) == 0 {
+			continue
+		}
+		if err := parser.record(record); err != nil {
+			return nil, err
+		}
+	}
+	_, entries, err := parser.finish()
+	return entries, err
+}
+
+// refuseUnkeptText refuses to replace or remove local text of an unnamed file.
+func refuseUnkeptText(files []RestoreFile, local []porcelainEntry) error {
+	for _, file := range files {
+		if NamedPath(file.Path) || file.IndexOnly || !file.Before.Exists || file.After.Exists && file.Before.SHA256 == file.After.SHA256 {
+			continue
+		}
+		if slices.ContainsFunc(local, func(change porcelainEntry) bool { return change.path == file.Path }) {
+			return operationRefusal("uncommitted_text_would_be_lost", PathText(file.Path))
+		}
+	}
+	return nil
 }
 
 func (p *preparedOperation) checkState(ctx context.Context, repo gitrepo.Repo) error {

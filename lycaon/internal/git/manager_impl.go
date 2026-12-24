@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -56,28 +55,29 @@ func (m *gitDiffStatusManager) Status(ctx context.Context, projectDir string) (*
 	if err != nil {
 		return nil, err
 	}
-	read, err := readPorcelainStatus(ctx, dir, true)
+	branch, entries, err := readPorcelainStatus(ctx, dir, true)
 	if err != nil {
 		return nil, err
 	}
-	status := &GitStatus{Files: []GitStatusEntry{}, Unnamed: read.unnamed}
-	parseStatusBranchLine(read.branch, status)
+	status := &GitStatus{Files: []GitStatusEntry{}}
+	parseStatusBranchLine(branch, status)
 	if head, readErr := ReadHeadSHA(dir); readErr == nil {
 		if len(head) > 8 {
 			head = head[:8]
 		}
 		status.HeadShort = head
 	}
-	codes := slices.Clone(read.unnamed)
-	for _, entry := range read.entries {
-		status.Files = append(status.Files, GitStatusEntry{Path: entry.path, OldPath: entry.from, Status: entry.status})
-		codes = append(codes, entry.status)
-	}
-	for _, code := range codes {
-		if code[0] != ' ' && code[0] != '?' {
+	for _, entry := range entries {
+		change := GitStatusEntry{Path: entry.path, OldPath: entry.from, Status: entry.status}
+		if NamedPath(entry.path) && NamedPath(entry.from) {
+			status.Files = append(status.Files, change)
+		} else {
+			status.Unnamed = append(status.Unnamed, change)
+		}
+		if entry.status[0] != ' ' && entry.status[0] != '?' {
 			status.StagedCount++
 		}
-		if code[1] != ' ' && code[1] != '!' {
+		if entry.status[1] != ' ' && entry.status[1] != '!' {
 			status.UnstagedCount++
 		}
 	}
@@ -104,12 +104,12 @@ func (m *gitDiffStatusManager) StatusIgnored(ctx context.Context, projectDir str
 	if err := gitexec.RunRecords(ctx, dir, args, hermeticOpts(0), p.record); err != nil {
 		return nil, err
 	}
-	read, err := p.finish()
+	_, entries, err := p.finish()
 	if err != nil {
 		return nil, err
 	}
-	out := make([]GitStatusEntry, 0, len(read.entries))
-	for _, e := range read.entries {
+	out := make([]GitStatusEntry, 0, len(entries))
+	for _, e := range entries {
 		if strings.HasPrefix(e.status, "!") {
 			out = append(out, GitStatusEntry{Path: e.path, Status: e.status})
 		}
@@ -145,19 +145,19 @@ func parseStatusBranchLine(rest string, status *GitStatus) {
 	}
 }
 
-// ChangedPaths returns repo-relative paths with staged or unstaged changes, and
-// how many more changes have a file name that is not UTF-8.
-func (m *gitDiffStatusManager) ChangedPaths(ctx context.Context, projectDir string) (paths []string, unnamed int, err error) {
+// ChangedPaths returns repo-relative paths with staged or unstaged changes.
+func (m *gitDiffStatusManager) ChangedPaths(ctx context.Context, projectDir string) ([]string, error) {
 	dir, err := repositoryProjectDir(projectDir)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	read, err := readPorcelainStatus(ctx, dir, false)
+	_, entries, err := readPorcelainStatus(ctx, dir, false)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	seen := map[string]struct{}{}
-	for _, entry := range read.entries {
+	var paths []string
+	for _, entry := range entries {
 		// A rename changes its source too; a copy leaves the source in place.
 		for _, path := range []string{entry.path, renameSource(entry)} {
 			if _, ok := seen[path]; ok || path == "" {
@@ -167,7 +167,7 @@ func (m *gitDiffStatusManager) ChangedPaths(ctx context.Context, projectDir stri
 			paths = append(paths, path)
 		}
 	}
-	return paths, len(read.unnamed), nil
+	return paths, nil
 }
 
 // Diff returns git diff output for optional paths (worktree vs index, staged
@@ -764,7 +764,7 @@ func renameSource(entry porcelainEntry) string {
 	return ""
 }
 
-func readPorcelainStatus(ctx context.Context, dir string, branch bool) (porcelainStatus, error) {
+func readPorcelainStatus(ctx context.Context, dir string, branch bool) (string, []porcelainEntry, error) {
 	// A status read must not write the index.
 	args := []string{"--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"}
 	if branch {
@@ -772,7 +772,7 @@ func readPorcelainStatus(ctx context.Context, dir string, branch bool) (porcelai
 	}
 	var p porcelainParser
 	if err := gitexec.RunRecords(ctx, dir, args, hermeticOpts(0), p.record); err != nil {
-		return porcelainStatus{}, err
+		return "", nil, err
 	}
 	return p.finish()
 }

@@ -67,7 +67,7 @@ func TestGitManagerChangedPathsPorcelain(t *testing.T) {
 	// untracked.txt is brand new and unstaged → `?? untracked.txt`.
 	writeFile("untracked.txt", "x\n")
 
-	paths, _, err := mgr.ChangedPaths(ctx, dir)
+	paths, err := mgr.ChangedPaths(ctx, dir)
 	testutil.FailErr(t, "ChangedPaths", err)
 	status, err := mgr.Status(ctx, dir)
 	testutil.FailErr(t, "Status", err)
@@ -123,7 +123,7 @@ func TestGitManagerStatusExpandsUntrackedDirectories(t *testing.T) {
 	if _, collapsed := got["fixtures/"]; collapsed || len(status.Files) != 3 {
 		t.Fatalf("Status files = %+v, want three file entries and no collapsed directory", status.Files)
 	}
-	paths, _, err := mgr.ChangedPaths(ctx, dir)
+	paths, err := mgr.ChangedPaths(ctx, dir)
 	testutil.FailErr(t, "ChangedPaths", err)
 	if len(paths) != 3 {
 		t.Fatalf("ChangedPaths = %v, want three file paths", paths)

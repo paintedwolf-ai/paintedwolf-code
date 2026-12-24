@@ -29,7 +29,7 @@ func TestSelectedCommitKeepsStagedDeletionsAndRenames(t *testing.T) {
 	gittest.Run(t, dir, "rm", "-q", "--cached", "--", "cached.txt")
 	gittest.Run(t, dir, "mv", "--", "old.txt", "new.txt")
 	mgr := NewManager()
-	changed, _, err := mgr.ChangedPaths(t.Context(), dir)
+	changed, err := mgr.ChangedPaths(t.Context(), dir)
 	testutil.FailErr(t, "changed paths", err)
 	for _, want := range []string{"new.txt", "old.txt", "cached.txt"} {
 		if !slices.Contains(changed, want) {

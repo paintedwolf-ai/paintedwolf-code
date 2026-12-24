@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"time"
 
@@ -304,17 +303,13 @@ func readRepositoryStateAndStatus(ctx context.Context, dir string) (RepositorySt
 			return state, "", err
 		}
 	}
-	read, err := parser.finish()
+	_, entries, err := parser.finish()
 	if err != nil {
 		return state, "", err
 	}
-	codes := slices.Clone(read.unnamed)
-	for _, entry := range read.entries {
-		codes = append(codes, entry.status)
-	}
-	state.Dirty = len(codes) > 0
-	for _, code := range codes {
-		if code[0] == 'U' || code[1] == 'U' || code == "AA" || code == "DD" {
+	state.Dirty = len(entries) > 0
+	for _, entry := range entries {
+		if entry.status[0] == 'U' || entry.status[1] == 'U' || entry.status == "AA" || entry.status == "DD" {
 			state.Conflicts, err = gitPaths(ctx, dir, "diff", "--name-only", "--diff-filter=U", "-z", "--")
 			break
 		}
