@@ -40,17 +40,6 @@ func (c *SimpleCompactor) summaryBudget(ctx context.Context) SummaryBudget {
 // covers every outstanding row) and any verified-empty/excluded prefix scanned.
 func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo, prefix []ContextMessage, beforeCall func(context.Context) error) (compactionSummary, []messageview.ContinuationSource, prefixGapState, error) {
 	summary := priorSummary(info.PriorContinuation)
-	if c.summary == nil {
-		sources, _, sourceErr := prepareContinuationSources(prefix)
-		var gap prefixGapState
-		if info.PriorContinuation != nil {
-			gap.unreadGapOrd = info.PriorContinuation.UnsummarizedGapOrd
-		}
-		if sourceErr != nil {
-			return summary, sources, gap, sourceErr
-		}
-		return summary, sources, gap, fmt.Errorf("summarizer unavailable")
-	}
 	scan, err := prepareSynthesisPrefix(ctx, info, prefix, c.cfg)
 	if err != nil {
 		return summary, nil, scan.gap, err
@@ -67,6 +56,9 @@ func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo,
 	}
 	if len(rows) == 0 {
 		return summary, combinedSources(), scan.gap, nil
+	}
+	if c.summary == nil {
+		return summary, combinedSources(), scan.gap, fmt.Errorf("summarizer unavailable")
 	}
 	system, err := guidance.RenderCompactionSystemPrompt(ctx, guidance.CompactionSessionSummarySystemRef)
 	if err != nil {

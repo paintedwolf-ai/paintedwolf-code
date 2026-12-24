@@ -509,7 +509,9 @@ func (f stagingRecoveryFixture) testInterruptAfterStagingNewCanonicalRows(t *tes
 		runPassAndWait(t, h.svc, sessID)
 		_, cont, _ := effectiveViewContinuation(t, h.store, sessID)
 		if cont.SummaryThroughOrd < stagedOrd {
-			t.Fatalf("pass %d regressed below proven staged coverage %d: got %d", pass, stagedOrd, cont.SummaryThroughOrd)
+			t.Fatalf("pass %d regressed below proven staged coverage %d (staged gap=%d sources=%d): got summary=%d gap=%d through=%d sources=%d",
+				pass, stagedOrd, stagedCont.UnsummarizedGapOrd, len(stagedCont.Sources),
+				cont.SummaryThroughOrd, cont.UnsummarizedGapOrd, cont.ThroughOrd, len(cont.Sources))
 		}
 		if cont.Reason == messageview.ContinuationReasonSummarized {
 			break
