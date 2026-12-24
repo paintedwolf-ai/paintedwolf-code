@@ -5,6 +5,7 @@ package recordsql
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -337,11 +338,25 @@ type table struct {
 // no other plan, Filter reports the missing value instead of reading.
 const costMissing = 1e12
 
+// readPlan is what BestIndex hands to Filter: the columns of the leading
+// arguments, whether a limit and an offset follow them, and the order.
+type readPlan struct {
+	Equal  []int   `json:"e,omitempty"`
+	Limit  bool    `json:"l,omitempty"`
+	Offset bool    `json:"o,omitempty"`
+	Order  []order `json:"b,omitempty"`
+}
+
+type order struct {
+	Column int  `json:"c"`
+	Desc   bool `json:"d,omitempty"`
+}
+
 // BestIndex consumes every usable equality. Omit stays false, so SQLite
 // rechecks each constraint against the returned rows.
 func (t *table) BestIndex(info *vtab.IndexInfo) error {
 	pinned := map[int]bool{}
-	var used []string
+	var plan readPlan
 	arg := 0
 	for i, c := range info.Constraints {
 		if !c.Usable || c.Op != vtab.OpEQ || pinned[c.Column] || c.Column < 0 || c.Column >= len(t.rel.object.Columns) {
@@ -356,11 +371,16 @@ func (t *table) BestIndex(info *vtab.IndexInfo) error {
 			info.Constraints[i].Omit = true
 		}
 		arg++
-		used = append(used, strconv.Itoa(c.Column))
+		plan.Equal = append(plan.Equal, c.Column)
 	}
-	info.IdxStr = strings.Join(used, ",")
+	t.planFirst(info, &plan, arg)
+	encoded, err := json.Marshal(plan)
+	if err != nil {
+		return err
+	}
+	info.IdxStr = string(encoded)
 	info.EstimatedCost, info.EstimatedRows = 1000, 1000
-	if len(used) > 0 {
+	if len(plan.Equal) > 0 {
 		info.EstimatedCost, info.EstimatedRows = 10, 10
 	}
 	if t.missing(pinned) != "" {
@@ -368,6 +388,38 @@ func (t *table) BestIndex(info *vtab.IndexInfo) error {
 		info.EstimatedCost = costMissing
 	}
 	return nil
+}
+
+// planFirst takes the statement's limit when every other condition is one the
+// reader is given. With any other condition SQLite drops rows after the read,
+// and the first rows read are not the first rows of the answer.
+func (t *table) planFirst(info *vtab.IndexInfo, plan *readPlan, arg int) {
+	limit, offset := -1, -1
+	for i, c := range info.Constraints {
+		switch {
+		case c.Op == vtab.OpLIMIT && c.Usable:
+			limit = i
+		case c.Op == vtab.OpOFFSET && c.Usable:
+			offset = i
+		case c.ArgIndex < 0:
+			return
+		}
+	}
+	if limit < 0 {
+		return
+	}
+	for _, by := range info.OrderBy {
+		if by.Column < 0 || by.Column >= len(t.rel.object.Columns) {
+			return
+		}
+		plan.Order = append(plan.Order, order{Column: by.Column, Desc: by.Desc})
+	}
+	plan.Limit = true
+	info.Constraints[limit].ArgIndex = arg
+	if offset >= 0 {
+		plan.Offset = true
+		info.Constraints[offset].ArgIndex = arg + 1
+	}
 }
 
 func (t *table) missing(pinned map[int]bool) string {
@@ -410,16 +462,9 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	cols := t.rel.object.Columns
-	req := recordrelations.Request{Equal: map[string]any{}}
-	if idxStr != "" {
-		for i, field := range strings.Split(idxStr, ",") {
-			col, err := strconv.Atoi(field)
-			if err != nil || col < 0 || col >= len(cols) || i >= len(vals) {
-				return errors.New("invalid record filter")
-			}
-			req.Equal[cols[col].Name] = vals[i]
-		}
+	req, err := t.request(idxStr, vals)
+	if err != nil {
+		return err
 	}
 	// Table-valued arguments are text; optional (non-required) arguments also
 	// accept NULL (for example scan_comparison(new_scan_id, NULL) to select the
@@ -459,7 +504,7 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			return &recordrelations.FilterRequiredError{Relation: t.rel.catalog.Name, Column: column}
 		}
 	}
-	key := readCacheKey(t.alias, t.rel.object.Name, req.Equal)
+	key := readCacheKey(t.alias, t.rel.object.Name, req)
 	rows, ok := t.m.reads[key]
 	if !ok {
 		switch t.rel.catalog.Name {
@@ -499,6 +544,54 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 		c.args[i] = req.Equal[name]
 	}
 	return nil
+}
+
+// request decodes a plan and its arguments.
+func (t *table) request(encoded string, vals []vtab.Value) (recordrelations.Request, error) {
+	cols := t.rel.object.Columns
+	req := recordrelations.Request{Equal: map[string]any{}}
+	var plan readPlan
+	if err := json.Unmarshal([]byte(encoded), &plan); err != nil {
+		return req, fmt.Errorf("invalid record filter: %w", err)
+	}
+	args := len(plan.Equal)
+	for _, given := range []bool{plan.Limit, plan.Offset} {
+		if given {
+			args++
+		}
+	}
+	if args != len(vals) {
+		return req, errors.New("invalid record filter")
+	}
+	for i, col := range plan.Equal {
+		if col < 0 || col >= len(cols) {
+			return req, errors.New("invalid record filter")
+		}
+		req.Equal[cols[col].Name] = vals[i]
+	}
+	if !plan.Limit {
+		return req, nil
+	}
+	count, whole := vals[len(plan.Equal)].(int64)
+	var skip int64
+	if plan.Offset {
+		var ok bool
+		skip, ok = vals[len(plan.Equal)+1].(int64)
+		whole = whole && ok
+	}
+	skip = max(skip, 0)
+	// SQLite reads a negative limit as no limit.
+	if !whole || count < 0 || count > math.MaxInt64-skip {
+		return req, nil
+	}
+	req.First = &recordrelations.First{Count: count + skip}
+	for _, by := range plan.Order {
+		if by.Column < 0 || by.Column >= len(cols) {
+			return req, errors.New("invalid record order")
+		}
+		req.First.By = append(req.First.By, recordrelations.Order{Column: cols[by.Column].Name, Desc: by.Desc})
+	}
+	return req, nil
 }
 
 func (t *table) hasUntrustedRead() bool {
@@ -588,11 +681,12 @@ func (m *Module) coverageRows() [][]any {
 
 func (c *cursor) Close() error { c.rows, c.args = nil, nil; return nil }
 
-// readCacheKey encodes alias, relation name, and the full typed equality map
-// unambiguously so distinct filters (such as sha="a subject:b" vs sha="a" and
+// readCacheKey encodes alias, relation name, the limit and order, and the full
+// typed equality map unambiguously so distinct filters (such as sha="a subject:b" vs sha="a" and
 // subject="b", or int64(1) vs string("1")) never collide in the per-statement
 // read cache while equal constraint sets reuse one reader call.
-func readCacheKey(alias, object string, eq map[string]any) string {
+func readCacheKey(alias, object string, req recordrelations.Request) string {
+	eq := req.Equal
 	var b strings.Builder
 	writeLenStr := func(s string) {
 		b.WriteString(strconv.Itoa(len(s)))
@@ -602,6 +696,11 @@ func readCacheKey(alias, object string, eq map[string]any) string {
 	}
 	writeLenStr(alias)
 	writeLenStr(object)
+	if req.First != nil {
+		writeLenStr(fmt.Sprintf("%d %+v", req.First.Count, req.First.By))
+	} else {
+		writeLenStr("")
+	}
 	keys := make([]string, 0, len(eq))
 	for k := range eq {
 		keys = append(keys, k)
