@@ -111,7 +111,7 @@ func writableReader(t *testing.T, h *testHost) *Reader {
 func TestRefusedCopyEndsEveryTransaction(t *testing.T) {
 	for _, next := range []string{"COMMIT", "ROLLBACK", "SELECT n FROM saved", "INSERT INTO saved VALUES(9)"} {
 		t.Run(next, func(t *testing.T) {
-			broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", sd07TestReaders())
+			broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", copyTestReaders())
 			if _, _, err := runSQL(t, broker, nil, "seed", "root.db", "CREATE TABLE saved(n)"); err != nil {
 				t.Fatal(err)
 			}
