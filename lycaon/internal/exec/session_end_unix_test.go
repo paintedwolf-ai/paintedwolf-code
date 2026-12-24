@@ -8,9 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
+	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -106,6 +110,70 @@ func newStartingMember(t *testing.T) *startingMember {
 	return member
 }
 
+// endGraceWithLeader closes the time to exit as soon as the leader has exited,
+// or at once if it already had.
+func endGraceWithLeader(guard *unixGuard) {
+	var end func()
+	exited := false
+	awaitExit := guard.ops.awaitExit
+	guard.ops.awaitExit = func(pid int) bool {
+		observed := awaitExit(pid)
+		guard.mu.Lock()
+		defer guard.mu.Unlock()
+		if exited = true; end != nil {
+			go end()
+		}
+		return observed
+	}
+	// The guard holds its lock when it arms the end of the grace.
+	guard.ops.afterFunc = func(_ time.Duration, fn func()) func() bool {
+		if end = fn; exited {
+			go end()
+		}
+		return func() bool { return true }
+	}
+}
+
+// keepJobsOutOfTheGroupSignal lets the group signal reach the leader alone. Some
+// shells start a job in a process group of its own and some do not; the tests
+// need the guard to reach every job by itself.
+func keepJobsOutOfTheGroupSignal(guard *unixGuard) {
+	guard.ops.signalGroup = osprocess.Signal
+}
+
+// signalRecord keeps the signals sent to each process by its own identity.
+type signalRecord struct {
+	mu   sync.Mutex
+	sent map[int][]syscall.Signal
+}
+
+func recordSignals(ops *sessionOps) *signalRecord {
+	record := &signalRecord{sent: map[int][]syscall.Signal{}}
+	deliver := ops.signalProcess
+	ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
+		record.mu.Lock()
+		record.sent[inc.PID] = append(record.sent[inc.PID], sig)
+		record.mu.Unlock()
+		return deliver(inc, sig)
+	}
+	return record
+}
+
+func (r *signalRecord) to(pid int) []syscall.Signal {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.sent[pid])
+}
+
+// trackedGroup is what the engine told its companion about a session.
+func trackedGroup(leader osprocess.Incarnation, members ...osprocess.Incarnation) string {
+	lines := fmt.Sprintf("+g%d:%d\n", leader.PID, leader.Start)
+	for _, member := range members {
+		lines += fmt.Sprintf("+m%d:%d:%d\n", leader.PID, member.PID, member.Start)
+	}
+	return lines
+}
+
 func TestStoppedCommandLeavesNoProgramStartedWhileItIsSignalled(t *testing.T) {
 	start := func(t *testing.T, rest string) (*startingMember, *unixGuard, *exec.Cmd) {
 		member := newStartingMember(t)
@@ -119,6 +187,8 @@ func TestStoppedCommandLeavesNoProgramStartedWhileItIsSignalled(t *testing.T) {
 		member.ready()
 		guard.ops.sessionMembers = member.members(guard.ops.sessionMembers)
 		guard.ops.signalProcess = member.signal(guard.ops.signalProcess)
+		keepJobsOutOfTheGroupSignal(guard)
+		endGraceWithLeader(guard)
 		return member, guard, cmd
 	}
 	t.Run("while the leader runs", func(t *testing.T) {
@@ -140,17 +210,12 @@ func TestStoppedCommandLeavesNoProgramStartedWhileItIsSignalled(t *testing.T) {
 // The leader can exit before the guard records it, and its session lives on.
 func TestStoppedCommandEndsASessionWhoseLeaderExitedAtOnce(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "job.pid")
-	guard, err := newRunGuard(ProcessPriorityNormal)
+	raw, err := newRunGuard(ProcessPriorityNormal)
 	testutil.FailErr(t, "newRunGuard", err)
+	guard := raw.(*unixGuard)
 	cmd := exec.CommandContext(context.WithoutCancel(t.Context()), "sh", "-c",
 		fmt.Sprintf("sleep 30 & echo $! > %s", strconv.Quote(pidFile)))
-	killed := map[int]bool{}
-	ops := &guard.(*unixGuard).ops
-	deliver := ops.signalProcess
-	ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
-		killed[inc.PID] = killed[inc.PID] || sig == syscall.SIGKILL
-		return deliver(inc, sig)
-	}
+	signals := recordSignals(&guard.ops.sessionOps)
 	guard.configure(cmd)
 	testutil.FailErr(t, "start leader", cmd.Start())
 	job := waitForPIDFile(t, pidFile)
@@ -162,15 +227,23 @@ func TestStoppedCommandEndsASessionWhoseLeaderExitedAtOnce(t *testing.T) {
 	guard.terminate(cmd)
 	_ = guard.wait(cmd)
 	guard.release()
-	if osprocess.Alive(job) && !killed[job] {
+	if len(signals.to(job)) == 0 {
 		t.Fatalf("process %d of the stopped session was left running", job)
 	}
 	waitForProcessGone(t, job)
 }
 
 func TestReaperLeavesNoProgramStartedWhileItSignals(t *testing.T) {
-	for name, rest := range map[string]string{"the leader runs": "wait", "the leader ended": "exit 0"} {
-		t.Run(name, func(t *testing.T) {
+	for _, test := range []struct {
+		name, rest string
+		limit      time.Duration
+	}{
+		{"the leader runs", "wait", sessionEndLimit},
+		{"the leader ended", "exit 0", sessionEndLimit},
+		{"no time is left", "wait", 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			rest := test.rest
 			member := newStartingMember(t)
 			cmd := exec.CommandContext(context.WithoutCancel(t.Context()), "sh", "-c", member.sessionScript(rest))
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -190,9 +263,10 @@ func TestReaperLeavesNoProgramStartedWhileItSignals(t *testing.T) {
 				testutil.AwaitClosed(t, "the leader exits", ended)
 			}
 			ops := defaultReaperOps()
+			ops.endLimit = test.limit
 			ops.sessionMembers = member.members(ops.sessionMembers)
 			ops.signalProcess = member.signal(ops.signalProcess)
-			reapGroupEntry(&reaperEntry{kind: reaperGroup, leader: leader, members: []osprocess.Incarnation{memberInc}}, ops, nil)
+			reapWithOps(strings.NewReader(trackedGroup(leader, memberInc)), ops)
 			member.requireNothingLeft()
 			testutil.AwaitClosed(t, "the leader exits", ended)
 		})
