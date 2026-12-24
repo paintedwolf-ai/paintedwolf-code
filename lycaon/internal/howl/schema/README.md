@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 8591f19ccc32856fc0b7cd303efca58b1ccf842c8a4f23c040c1005ab34fb05d
+DDL SHA-256 bf3bed39fa8565ad2cb236f4aa52ba5dc5a9fd55fe8b990e8f44b9103dc0b935
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
