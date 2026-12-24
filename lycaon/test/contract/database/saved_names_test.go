@@ -103,12 +103,20 @@ func TestClearedDatabasesReopenEmpty(t *testing.T) {
 		t.Fatal("the saved table holds no bytes")
 	}
 	ctx, frame, entry := c.open(t)
-	testutil.FailErr(t, "use the database", frame.Guard(ctx, []string{entry.Key}, func() error {
+	in, err := frame.ReviewOperand(entry, databaseCacheBudget(t), true)
+	testutil.FailErr(t, "open database", err)
+	attempted := false
+	in.Args, in.Stdout, in.OperationID = append(in.Args, "UPDATE queue SET note=note"), &bytes.Buffer{}, uuid.NewString()
+	in.AdmitWrite = func(context.Context, shell.Write) error {
+		attempted = true
 		if err := c.folders.Remove(savedChatName); !errors.Is(err, workspace.ErrBusy) {
 			t.Errorf("clear during use: %v", err)
 		}
 		return nil
-	}))
+	}
+	if _, err := shell.Run(ctx, in); err != nil || !attempted {
+		t.Fatalf("use the database: attempted=%v %v", attempted, err)
+	}
 	if after := stored(); after != before {
 		t.Fatalf("a refused clear changed %d bytes to %d", before, after)
 	}
