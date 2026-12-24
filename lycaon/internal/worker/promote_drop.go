@@ -66,7 +66,8 @@ func expandResolutionDropFolders(resolutions []api.WorkerPromoteResolution, allo
 
 // closeDroppedDirectories adds implicit drops for directory entries that must neither
 // be created, removed, nor replaced:
-//   - a directory entry whose every changed descendant is dropped causes no creation or mode change;
+//   - a directory entry whose every changed descendant is dropped causes no creation or mode change,
+//     unless a resolution of its own asks for it;
 //   - a deleted directory entry, or a base directory replaced with a non-directory, with any
 //     dropped descendant cannot be removed/replaced without disturbing that dropped descendant. For a
 //     checkpoint its preview says which those are, see keptWithResolutions.
@@ -94,12 +95,16 @@ func closeDroppedDirectoriesWithKinds(
 	if len(dirKinds) == 0 {
 		return expandedResolutions
 	}
-	droppedSet := make(map[string]struct{}, len(expandedResolutions))
+	droppedSet, chosen := make(map[string]struct{}, len(expandedResolutions)), map[string]bool{}
 	for _, res := range expandedResolutions {
+		p := strings.TrimSpace(res.Path)
+		if p == "" {
+			continue
+		}
 		if api.WorkerPromoteResolutionAction(strings.TrimSpace(string(res.Action))) == api.WorkerPromoteResolutionActionDrop {
-			if p := strings.TrimSpace(res.Path); p != "" {
-				droppedSet[p] = struct{}{}
-			}
+			droppedSet[p] = struct{}{}
+		} else {
+			chosen[p] = true
 		}
 	}
 	rawDroppedAncestors := make(map[string]bool)
@@ -160,7 +165,7 @@ func closeDroppedDirectoriesWithKinds(
 		case promoteDirDeleted, promoteDirReplaced:
 			shouldDrop = droppedDesc[d] > 0 || rawDroppedAncestors[d]
 		case promoteDirPresent:
-			shouldDrop = totalDesc[d] > 0 && droppedDesc[d] == totalDesc[d]
+			shouldDrop = !chosen[d] && totalDesc[d] > 0 && droppedDesc[d] == totalDesc[d]
 		}
 		if shouldDrop {
 			droppedSet[d] = struct{}{}
