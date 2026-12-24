@@ -65,7 +65,7 @@ func leftoverDraft(p *Project) (string, error) {
 	if p.IsDraft || (p.Promotion != nil && p.Promotion.RecoveryCode == PromotionRecoveryNone) {
 		return "", nil
 	}
-	base, err := configdir.UserConfigDir()
+	base, err := configdir.Root()
 	if err != nil {
 		return "", fmt.Errorf("old draft workspace: %w", err)
 	}
