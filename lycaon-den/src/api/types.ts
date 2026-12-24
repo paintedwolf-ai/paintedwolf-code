@@ -6481,7 +6481,6 @@ export interface components {
             workers_next_cursor?: string;
             workers_has_more?: boolean;
             workers_omitted?: number;
-            promote_paths?: components["schemas"]["WorkerPromoteJobPathStatus"][];
             overlay_merge_plan?: components["schemas"]["OverlayMergePlan"];
             active_workflow_run?: components["schemas"]["WorkflowRun"];
             forensic_workers?: components["schemas"]["BoardForensicWorkers"];
@@ -11427,11 +11426,6 @@ export interface components {
             blocked_by?: string[];
             promote_order_note?: string;
             conflict_tier?: components["schemas"]["WorkerPromoteConflictTier"];
-        };
-        WorkerPromoteJobPathStatus: {
-            /** Format: uuid */
-            worker_id: string;
-            paths?: components["schemas"]["WorkerPromotePathStatus"][];
         };
         WorkerTask: {
             dependencies?: components["schemas"]["WorkerDependency"][];
@@ -17811,7 +17805,8 @@ export interface components {
             promote_after?: string[];
             /** @description Handles of results this one must land before. */
             blocked_by?: string[];
-            preview_stale?: boolean;
+            /** @description The host could not work out how this result merges. */
+            merge_unknown?: boolean;
         };
         OverlayMergePlan: {
             pending_count: number;
@@ -35836,7 +35831,6 @@ export type OverlayRebaseOutcome = components["schemas"]["OverlayRebaseOutcome"]
 export type WorkerMergeResult = components["schemas"]["WorkerMergeResult"];
 export type WorkerSourceEvidence = components["schemas"]["WorkerSourceEvidence"];
 export type WorkerPromotePathStatus = components["schemas"]["WorkerPromotePathStatus"];
-export type WorkerPromoteJobPathStatus = components["schemas"]["WorkerPromoteJobPathStatus"];
 export type WorkerTask = components["schemas"]["WorkerTask"];
 export type WorkerMessageSenderRole = components["schemas"]["WorkerMessageSenderRole"];
 export type WorkerHistoryRound = components["schemas"]["WorkerHistoryRound"];

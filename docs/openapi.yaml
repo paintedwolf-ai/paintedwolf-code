@@ -17853,10 +17853,6 @@ components:
         workers_omitted:
           type: integer
           minimum: 0
-        promote_paths:
-          type: array
-          items:
-            $ref: '#/components/schemas/WorkerPromoteJobPathStatus'
         overlay_merge_plan:
           x-go-pointer: true
           $ref: '#/components/schemas/OverlayMergePlan'
@@ -29797,20 +29793,6 @@ components:
           type: string
         conflict_tier:
           $ref: '#/components/schemas/WorkerPromoteConflictTier'
-    WorkerPromoteJobPathStatus:
-      x-go-generate: true
-      type: object
-      required:
-        - worker_id
-      additionalProperties: false
-      properties:
-        worker_id:
-          type: string
-          format: uuid
-        paths:
-          type: array
-          items:
-            $ref: '#/components/schemas/WorkerPromotePathStatus'
     WorkerTask:
       type: object
       required:
@@ -44562,7 +44544,8 @@ components:
           items:
             type: string
             format: uuid
-        preview_stale:
+        merge_unknown:
+          description: The host could not work out how this result merges.
           type: boolean
     OverlayMergePlan:
       x-go-generate: true
