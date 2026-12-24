@@ -1,6 +1,9 @@
 package linuxsandbox
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+)
 
 func TestCreationFloorsHoldProtectedLocationsByName(t *testing.T) {
 	t.Parallel()
@@ -44,6 +47,37 @@ func TestCreationFloorsHoldProtectedLocationsByName(t *testing.T) {
 	} {
 		if got := f.refuses(tc.kind, tc.path); got != tc.want {
 			t.Errorf("refuses(%d, %q) = %v, want %v", tc.kind, tc.path, got, tc.want)
+		}
+	}
+}
+
+// A rule holds the files its pattern names, those that do not exist yet
+// included, and leaves everything beside them writable.
+func TestCreationFloorsHoldRuledFiles(t *testing.T) {
+	t.Parallel()
+	f := newCreationFloors(Filesystem{
+		WriteRoots: []string{"/p"}, WriteFiles: []string{"/p/ask/open.txt", "/p/no/open.txt"},
+		RuledFiles: []RuledFiles{
+			{Below: "/p", Glob: "**/*.gen.ts", Except: []string{"/p/.git"}},
+			{Below: "/p", Glob: "no/**"},
+			{Below: "/p", Glob: "ask/*.txt", Reviewed: true},
+		},
+	})
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{"/p/a.gen.ts", true}, {"/p/src/a.gen.ts", true}, {"/p/src/a.ts", false}, {"/p/.git/a.gen.ts", false}, {"/q/a.gen.ts", false},
+		{"/p/no/new", true}, {"/p/no/open.txt", true}, {"/p/no", false},
+		{"/p/ask/a.txt", true}, {"/p/ask/open.txt", false}, {"/p/ask/a.md", false},
+	} {
+		for _, kind := range []creation{createEntry, renameSource, renameTarget} {
+			if got := f.refuses(kind, tc.path); got != tc.want {
+				t.Errorf("refuses(%d, %q) = %v, want %v", kind, tc.path, got, tc.want)
+			}
+		}
+		if tc.want && !f.mayRefuseCreate(filepath.Base(tc.path)) {
+			t.Errorf("%q takes the path that decides nothing", tc.path)
 		}
 	}
 }

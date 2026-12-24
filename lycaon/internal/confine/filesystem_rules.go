@@ -2,6 +2,7 @@ package confine
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -32,6 +33,11 @@ const (
 	// FloorAgentPolicy requires an invocation-specific approval naming the
 	// trust-surface file.
 	FloorAgentPolicy FloorLayer = "agent_policy"
+	// FloorRuleReviewed holds files an approval rule asks about. An approval
+	// naming the file opens it.
+	FloorRuleReviewed FloorLayer = "rule_reviewed"
+	// FloorRuleRefused holds what a rule refuses to have changed.
+	FloorRuleRefused FloorLayer = "rule_refused"
 	// FloorControlPlane protects the launcher, the host state tree, and raw devices.
 	FloorControlPlane FloorLayer = "control_plane"
 	// FloorReadConfigured holds per-action and operator read exclusions.
@@ -66,7 +72,7 @@ func (r FloorRecovery) Terminal() bool { return r.Capability == "" }
 // Recovery returns the route from this layer's deny to an ask.
 func (l FloorLayer) Recovery() FloorRecovery {
 	switch l {
-	case FloorOutsideWriteRoots, FloorBaseline, FloorProtected, FloorAgentPolicy:
+	case FloorOutsideWriteRoots, FloorBaseline, FloorProtected, FloorAgentPolicy, FloorRuleReviewed:
 		return FloorRecovery{Capability: "write_root", Grant: GrantExactPath}
 	case FloorReadConfigured, FloorReadKeyMaterial:
 		return FloorRecovery{Capability: "read_path", Grant: GrantExactPath}
@@ -87,6 +93,8 @@ type FloorVerdict struct {
 	Allowed bool
 	// Layer names the deny that decided a refused path.
 	Layer FloorLayer
+	// Rule is the rule behind a rule layer.
+	Rule string
 }
 
 type fsOperation int
@@ -108,7 +116,7 @@ func (op fsOperation) sbpl() string {
 	case opWriteData:
 		return "file-write-data"
 	case opUnlink:
-		return "file-write-unlink"
+		return fileWriteUnlinkOperation
 	default:
 		return "file-write*"
 	}
@@ -121,6 +129,9 @@ type fsMatch struct {
 	regex   string
 	except  []string
 	layer   FloorLayer
+	rule    string
+	glob    string
+	folder  bool
 }
 
 // fsRule is one SBPL filesystem block; later blocks override earlier ones.
@@ -180,14 +191,18 @@ func (r FilesystemRules) render(b *strings.Builder, deny, denyDir string) {
 			b.WriteString("(" + effect + " " + rule.op.sbpl() + modifier + ")\n")
 			continue
 		}
-		b.WriteString("(" + effect + " " + rule.op.sbpl() + "\n")
-		for _, m := range rule.matches {
-			m.render(b, "  ")
+		folders, files := partitionFolders(rule.matches)
+		if len(files) > 0 {
+			b.WriteString("(" + effect + " " + rule.op.sbpl() + "\n")
+			for _, m := range files {
+				m.render(b, "  ")
+			}
+			if modifier != "" {
+				b.WriteString("  " + strings.TrimSpace(modifier) + "\n")
+			}
+			b.WriteString(")\n")
 		}
-		if modifier != "" {
-			b.WriteString("  " + strings.TrimSpace(modifier) + "\n")
-		}
-		b.WriteString(")\n")
+		renderFolderEntries(b, folders, strings.TrimSpace(modifier))
 	}
 	if denyDir == "" {
 		return
@@ -277,13 +292,43 @@ func (r FilesystemRules) render(b *strings.Builder, deny, denyDir string) {
 	}
 }
 
+func partitionFolders(matches []fsMatch) (folders, files []fsMatch) {
+	for _, m := range matches {
+		if m.folder {
+			folders = append(folders, m)
+		} else {
+			files = append(files, m)
+		}
+	}
+	return folders, files
+}
+
+// renderFolderEntries holds the entries of folders that a pattern spells out:
+// one may not be moved away, nor a folder or a link put in its place. A file
+// with that name, and everything in the folder, stays writable. The system
+// does not tell a new folder from one moved there, so both are refused.
+func renderFolderEntries(b *strings.Builder, folders []fsMatch, modifier string) {
+	for _, m := range folders {
+		b.WriteString("(deny file-write-create file-write-unlink\n  (require-all\n")
+		b.WriteString("    (require-any (vnode-type DIRECTORY) (vnode-type SYMLINK))\n")
+		m.render(b, "    ")
+		b.WriteString("  )\n")
+		if modifier != "" {
+			b.WriteString("  " + modifier + "\n")
+		}
+		b.WriteString(")\n")
+	}
+}
+
 func (m fsMatch) render(b *strings.Builder, indent string) {
 	switch {
 	case m.literal != "":
 		b.WriteString(indent + "(literal " + sbplString(m.literal) + ")\n")
 	case m.regex != "" && m.subpath != "":
 		b.WriteString(indent + "(require-all\n" + indent + "  (subpath " + sbplString(m.subpath) + ")\n")
-		b.WriteString(indent + "  (regex " + sbplString(m.regex) + ")\n" + indent + ")\n")
+		b.WriteString(indent + "  (regex " + sbplString(m.regex) + ")\n")
+		m.renderExceptions(b, indent)
+		b.WriteString(indent + ")\n")
 	case m.regex != "":
 		b.WriteString(indent + "(regex " + sbplString(m.regex) + ")\n")
 	case len(m.except) == 0:
@@ -296,14 +341,26 @@ func (m fsMatch) render(b *strings.Builder, indent string) {
 			return
 		}
 		b.WriteString(indent + "(require-all\n" + indent + "  (subpath " + sbplString(m.subpath) + ")\n")
-		for _, path := range m.except {
-			if strings.TrimSpace(path) == "" {
-				continue
-			}
-			b.WriteString(indent + "  (require-not (subpath " + sbplString(path) + "))\n")
-		}
+		m.renderExceptions(b, indent)
 		b.WriteString(indent + ")\n")
 	}
+}
+
+func (m fsMatch) renderExceptions(b *strings.Builder, indent string) {
+	for _, path := range m.except {
+		if strings.TrimSpace(path) != "" {
+			b.WriteString(indent + "  (require-not (subpath " + sbplString(path) + "))\n")
+		}
+	}
+}
+
+func coveredByList(list []string, path string) bool {
+	for _, ancestor := range list {
+		if strings.TrimSpace(ancestor) != "" && PathAtOrUnder(path, ancestor) {
+			return true
+		}
+	}
+	return false
 }
 
 // Verdict answers whether the boundary permits access to path, reading the
@@ -324,7 +381,7 @@ func (r FilesystemRules) verdict(access FilesystemAccess, path, operation string
 		verdict = FloorVerdict{Layer: FloorOutsideWriteRoots}
 	}
 	for _, rule := range r.rules {
-		matchUnlink := operation == "file-write-unlink" && rule.op == opUnlink
+		matchUnlink := operation == fileWriteUnlinkOperation && rule.op == opUnlink
 		matchWriteData := access == AccessWrite && operation == "file-write-data" && rule.op == opWriteData
 		if rule.op != op && !matchUnlink && !matchWriteData {
 			continue
@@ -334,13 +391,13 @@ func (r FilesystemRules) verdict(access FilesystemAccess, path, operation string
 			continue
 		}
 		for _, m := range rule.matches {
-			if !r.matches(m, path) {
+			if !r.matches(m, path) || m.folder && !changesFolderEntry(path, operation) {
 				continue
 			}
 			if rule.allow {
 				verdict = FloorVerdict{Allowed: true}
 			} else {
-				verdict = FloorVerdict{Layer: m.layer}
+				verdict = FloorVerdict{Layer: m.layer, Rule: m.rule}
 			}
 			break
 		}
@@ -348,22 +405,26 @@ func (r FilesystemRules) verdict(access FilesystemAccess, path, operation string
 	return verdict
 }
 
+// changesFolderEntry reports whether operation creates or removes a folder or
+// link at path, as opposed to a file.
+func changesFolderEntry(path, operation string) bool {
+	if operation != fileWriteCreateOperation && operation != fileWriteUnlinkOperation {
+		return false
+	}
+	info, err := os.Lstat(path)
+	return err != nil || info.IsDir() || info.Mode()&os.ModeSymlink != 0
+}
+
 func (r FilesystemRules) matches(m fsMatch, path string) bool {
 	switch {
 	case m.literal != "":
 		return PathEqual(path, m.literal)
-	case m.regex != "":
-		return (m.subpath == "" || PathAtOrUnder(path, m.subpath)) && r.patterns[m.regex].MatchString(path)
-	default:
-		if !PathAtOrUnder(path, m.subpath) {
-			return false
-		}
-		for _, except := range m.except {
-			if PathAtOrUnder(path, except) {
-				return false
-			}
-		}
+	case m.regex != "" && !r.patterns[m.regex].MatchString(path):
+		return false
+	case m.regex != "" && m.subpath == "":
 		return true
+	default:
+		return PathAtOrUnder(path, m.subpath) && !coveredByList(m.except, path)
 	}
 }
 

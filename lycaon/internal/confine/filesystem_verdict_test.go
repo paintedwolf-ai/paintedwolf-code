@@ -43,7 +43,11 @@ func verdictFixture(t *testing.T, outside string) (confine.Confinement, []bounda
 		Workspaces:        confine.WorkspaceRoots{SessionScratch: scratch},
 		ReadDenyPaths:     []string{workerSource},
 		PolicyWriteGrants: []confine.ProtectedPathGrant{confine.NewProtectedPathGrant(granted)},
+		WriteRules:        confine.WriteRules{Refused: []string{"*.gen.ts"}, Reviewed: []string{"held/*/notes.md"}},
 	}
+	approved := filepath.Join(project, "held", "approved", "notes.md")
+	c.GrantedPaths.WriteFiles = []string{approved, filepath.Join(project, "approved.gen.ts")}
+	refusing, reviewing := confine.FloorVerdict{Layer: confine.FloorRuleRefused, Rule: "*.gen.ts"}, confine.FloorVerdict{Layer: confine.FloorRuleReviewed, Rule: "held/*/notes.md"}
 	overlaySink := filepath.Join(project, settingsoverlay.DirName(), settingsoverlay.BasenameApprovals)
 	allowed := confine.FloorVerdict{Allowed: true}
 	probes := []boundaryProbe{
@@ -63,6 +67,12 @@ func verdictFixture(t *testing.T, outside string) (confine.Confinement, []bounda
 		{"key material read", confine.AccessRead, filepath.Join(home, ".ssh", "known_hosts"), true, confine.FloorVerdict{Layer: confine.FloorReadKeyMaterial}},
 		{"control plane read", confine.AccessRead, filepath.Join(control, "settings.yaml"), true, confine.FloorVerdict{Layer: confine.FloorReadControlPlane}},
 		{"per-action read exclusion", confine.AccessRead, filepath.Join(workerSource, "main.go"), true, confine.FloorVerdict{Layer: confine.FloorReadConfigured}},
+		{"file a rule refuses", confine.AccessWrite, filepath.Join(project, "src", "api.gen.ts"), true, refusing},
+		{"new file a rule refuses", confine.AccessWrite, filepath.Join(project, "src", "new.gen.ts"), false, refusing},
+		{"approved file a rule refuses", confine.AccessWrite, filepath.Join(project, "approved.gen.ts"), false, refusing},
+		{"file a rule reviews", confine.AccessWrite, filepath.Join(project, "held", "one", "notes.md"), true, reviewing},
+		{"approved file a rule reviews", confine.AccessWrite, approved, false, allowed},
+		{"file beside a folder a rule spells out", confine.AccessWrite, filepath.Join(project, "held", "plain.md"), false, allowed},
 		{"outside read", confine.AccessRead, filepath.Join(outside, "readable.txt"), true, allowed},
 	}
 	return c, probes

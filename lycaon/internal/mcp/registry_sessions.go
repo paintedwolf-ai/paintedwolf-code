@@ -14,6 +14,10 @@ import (
 	"os"
 	"strings"
 	"syscall"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/workcount"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -27,6 +31,7 @@ type sessionRef struct {
 type pooledSession struct {
 	sess                  ProviderSession
 	connectionFingerprint string
+	writeRules            confine.WriteRules
 	// stop ends the session lifetime.
 	stop context.CancelFunc
 }
@@ -43,11 +48,20 @@ func (r *ConnectionPool) ensureSession(ctx context.Context, scope CallScope, ent
 		return nil, err
 	}
 
+	local, err := startsLocalProcess(entry)
+	if err != nil {
+		return nil, err
+	}
+	var rules confine.WriteRules
+	if local {
+		rules = r.launchWriteRules(ctx, scope)
+	}
+
 	r.mu.RLock()
 	pooled, ok := r.sessions[ref]
 	closed := r.closed
 	r.mu.RUnlock()
-	if ok && pooled.connectionFingerprint == wantFingerprint {
+	if ok && pooled.connectionFingerprint == wantFingerprint && pooled.writeRules.Admits(rules) {
 		return pooled.sess, nil
 	}
 	if ok {
@@ -66,6 +80,7 @@ func (r *ConnectionPool) ensureSession(ctx context.Context, scope CallScope, ent
 	sess, err := r.connector.Connect(ctx, entry, ConnectOpts{
 		ExtraEnv:          r.spawnEnv(entry),
 		Roots:             r.rootsFor(scope),
+		WriteRules:        rules,
 		Lifetime:          lifetime,
 		OnToolListChanged: r.Tools.toolListChangedNotifier(entry.ID),
 		OnHTTPStatus:      r.Credentials.httpStatusObserver(entry.ID),
@@ -89,10 +104,58 @@ func (r *ConnectionPool) ensureSession(ctx context.Context, scope CallScope, ent
 		stop()
 		return nil, errors.New("mcp registry is closed")
 	}
-	r.sessions[ref] = &pooledSession{sess: sess, stop: stop, connectionFingerprint: wantFingerprint}
+	r.sessions[ref] = &pooledSession{sess: sess, stop: stop, connectionFingerprint: wantFingerprint, writeRules: rules}
 	delete(r.Credentials.authRequired, entry.ID)
 	r.mu.Unlock()
+	if local {
+		scope.WriteRules = nil
+		go r.closeWhenOverruled(lifetime, ref, scope, rules) //nolint:contextcheck // The watch follows the server, not the call that started it.
+	}
 	return sess, nil
+}
+
+func startsLocalProcess(entry MCPProviderEntry) (bool, error) {
+	transport, err := entry.Transport()
+	return transport == TransportStdio, err
+}
+
+// launchWriteRules answers for a server the pool starts or reuses. Its writes
+// reach no question of their own, so a rule that asks refuses them.
+func (r *ConnectionPool) launchWriteRules(ctx context.Context, scope CallScope) confine.WriteRules {
+	r.mu.RLock()
+	project := r.projectWriteRules
+	r.mu.RUnlock()
+	var rules confine.WriteRules
+	if project != nil && !scope.isDevice() {
+		rules = project(ctx, scope.ProjectID, scope.ProjectDir, scope.Roots)
+	}
+	if scope.WriteRules != nil {
+		rules = rules.Merge(scope.WriteRules())
+	}
+	return rules.Unasked()
+}
+
+const writeRuleCheckInterval = 2 * time.Second
+
+// closeWhenOverruled ends a running server once the project's rules refuse
+// something it may still change. The next call starts it under them.
+func (r *ConnectionPool) closeWhenOverruled(ctx context.Context, ref sessionRef, scope CallScope, started confine.WriteRules) {
+	tick := workcount.StartPeriodic("mcp.ConnectionPool.closeWhenOverruled", writeRuleCheckInterval)
+	defer tick.Stop()
+	ticker := time.NewTicker(writeRuleCheckInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			tick.Wake()
+			if !started.Admits(r.launchWriteRules(ctx, scope)) {
+				r.closeSessionRef(ref)
+				return
+			}
+		}
+	}
 }
 
 func providerConnectionFingerprint(entry MCPProviderEntry) (string, error) {

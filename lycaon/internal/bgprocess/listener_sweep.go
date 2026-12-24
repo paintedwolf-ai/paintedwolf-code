@@ -61,6 +61,7 @@ type listenerSweeper struct {
 	jobs           *processTable
 	observer       ListenerObserver
 	publishProject ProjectBackgroundPublisher
+	stopOverruled  func()
 	sweepInterval  time.Duration
 	coalesceWindow time.Duration
 
@@ -300,6 +301,7 @@ func (s *listenerSweeper) loop(stopCh <-chan struct{}, doneCh chan struct{}) {
 			}
 		case <-periodicC:
 			periodic.Wake()
+			s.stopOverruled()
 			if runSweep() {
 				return
 			}

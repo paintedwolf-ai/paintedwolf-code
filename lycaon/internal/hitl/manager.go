@@ -88,8 +88,11 @@ type CurrentActionReview struct {
 
 // ActionKeyForCurrentReview returns the action identity for current-call review
 // matching; ExecutionBoundaryDigest is verified separately against confine.Request.
+// Files the call prepares later belong to the reviewed call; each reason they
+// raise is still matched on its own.
 func ActionKeyForCurrentReview(action ProposedAction) string {
 	action.Execution.ExecutionBoundaryDigest = ""
+	action.Mutations.FileChanges = nil
 	return GrantKey(action).String()
 }
 
@@ -168,6 +171,9 @@ func detectionIdentityEqual(a, b DetectionMatch) bool {
 type NativePathTarget struct {
 	Path  string
 	Write bool
+	// Folder is the destination the call named, when Path is a file the call
+	// creates directly inside it. Approval of the folder covers an ordinary file.
+	Folder string
 }
 
 // ActionScope binds an action to its project and session context.
@@ -197,6 +203,8 @@ func (s ActionScope) HasProjectIdentity() bool {
 
 // ActionExecution captures execution boundaries, process targets, and packages.
 type ActionExecution struct {
+	// WritesUnread marks a program the host starts without knowing what it writes.
+	WritesUnread                    bool `json:"writes_unread,omitempty"`
 	Contained                       Contained
 	ProcessAccess                   gate.ProcessAccess
 	ProcessTargets                  []ApprovalTarget

@@ -292,7 +292,7 @@ func (f creationFloors) create(dirfd int, call pathCall) pathResult {
 	if call.Op == callMkdir {
 		kind = createDirectory
 	}
-	if f.refuses(kind, p.path) {
+	if f.refuses(kind, p.path) || call.Op == callSymlink && f.leadsToRuled(p.path) {
 		return refusal(refusalCreate, p)
 	}
 	switch call.Op {
@@ -414,6 +414,10 @@ func (f creationFloors) rename(olddir, newdir int, call pathCall) pathResult {
 		return refusal(refusalUnlink, old)
 	case exchange && f.dirHoldsNamedFloor(target):
 		return refusal(refusalCreate, target)
+	case f.dirMovesRuledFile(old, target.path), exchange && f.dirMovesRuledFile(target, old.path):
+		return refusal(refusalUnlink, old)
+	case isSymlinkAt(old.fd, old.base) && f.leadsToRuled(target.path), exchange && isSymlinkAt(target.fd, target.base) && f.leadsToRuled(old.path):
+		return refusal(refusalCreate, target)
 	}
 	err = unix.Renameat2(old.fd, old.base, target.fd, target.base, uint(call.Flags))
 	return f.writeResult(err, refusalCreate, target, old)
@@ -422,9 +426,24 @@ func (f creationFloors) rename(olddir, newdir int, call pathCall) pathResult {
 // dirHoldsNamedFloor reports whether p names an existing directory containing
 // any entry whose basename matches a NamedFloor.
 func (f creationFloors) dirHoldsNamedFloor(p parent) bool {
-	if len(f.names) == 0 {
-		return false
-	}
+	return len(f.names) > 0 && dirHolds(p, func(path string) bool {
+		return f.isNamedFloorBase(filepath.Base(path)) && !f.exactGrant(path)
+	})
+}
+
+// dirMovesRuledFile reports whether p names a directory whose move to dest
+// takes a file out of a rule's reach or brings one into it.
+func (f creationFloors) dirMovesRuledFile(p parent, dest string) bool {
+	moved := f
+	moved.ruled = f.ruledDifferently(p.path, dest)
+	return len(moved.ruled) > 0 && dirHolds(p, func(path string) bool {
+		return moved.ruledFile(path) != moved.ruledFile(dest+strings.TrimPrefix(path, p.path))
+	})
+}
+
+// dirHolds reports whether p names an existing directory with an entry below
+// it that held accepts. A directory it cannot read in full counts as one.
+func dirHolds(p parent, held func(path string) bool) bool {
 	var st unix.Stat_t
 	if unix.Fstatat(p.fd, p.base, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
 		return false
@@ -463,7 +482,7 @@ func (f creationFloors) dirHoldsNamedFloor(p parent) bool {
 			}
 			name := entry.Name()
 			childPath := joinName(cur.path, name)
-			if f.isNamedFloorBase(name) && !f.exactGrant(childPath) {
+			if held(childPath) {
 				_ = dirFile.Close()
 				closeQueue()
 				return true
@@ -556,11 +575,14 @@ func (f creationFloors) metadata(dir int, call pathCall) pathResult {
 		defer func() { _ = unix.Close(handle) }()
 		fd = handle
 	}
-	if !readOnlyMount(fd, "") {
+	path, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
+	if err != nil {
 		return pathResult{}
 	}
-	path, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
-	if err != nil || !f.outsideWriteGrants(path) {
+	if f.ruledFile(path) {
+		return pathResult{Errno: int(unix.EACCES), Refusal: &Refusal{Operation: call.Content, Target: path}}
+	}
+	if !readOnlyMount(fd, "") || !f.outsideWriteGrants(path) {
 		return pathResult{}
 	}
 	return pathResult{Errno: int(unix.EROFS), Refusal: &Refusal{Operation: call.Content, Target: path}}

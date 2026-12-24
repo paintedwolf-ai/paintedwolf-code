@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -42,9 +43,9 @@ func (e *Boundary) preInvokePolicyContext(
 		CurrentActionReview:             tc.CurrentActionReview(args, confReq),
 		AuthorizedDirectIP:              tc.Direct.DirectIPAuthorized,
 		DirectIPRequested:               tc.Direct.DirectIPRequested,
-		DirectIPVisibility:              directIPVisibility(tc.Direct.DirectIPRequested),
 		DeclaredDestinations:            append([]string(nil), tc.Direct.DirectIPDeclared...),
 		PackageExecution:                tc.Files.PackageExecution,
+		WritesUnread:                    writesUnread(tool, tc),
 	}
 	if tc.Invocation.NativeOperation != nil {
 		policyEval.NativeOperation = tc.Invocation.NativeOperation
@@ -58,4 +59,17 @@ func (e *Boundary) preInvokePolicyContext(
 		}
 	}
 	return policyEval
+}
+
+// writesUnread reports a call that starts a program whose writes the host
+// cannot read before it runs: an external launch or a terminal. A program
+// entry is asked about at the launches it reaches.
+func writesUnread(tool string, tc tools.ToolContext) bool {
+	if tc.Execution.DeclaredReadOnly {
+		return false
+	}
+	if op := tc.Invocation.NativeOperation; op != nil {
+		return op.Command() == toolcontract.ExternalLaunchForm()
+	}
+	return tool == toolcontract.ToolTerminalOpen
 }

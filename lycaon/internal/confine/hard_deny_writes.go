@@ -23,6 +23,12 @@ type HardDenyWriteSpec struct {
 	Subpath string
 	// ExceptSubpaths excludes managed workspaces from a control-tree deny.
 	ExceptSubpaths []string
+	// Rule is the project or approval rule a rule layer enforces.
+	Rule string
+	// Glob is Regex as a pattern relative to Subpath. Folder marks a folder on
+	// the way to a named file: its entry is held, not what is in it.
+	Glob   string
+	Folder bool
 }
 
 // HardDenyWriteSpecs returns resolved protected paths for a confinement.
@@ -88,6 +94,7 @@ func HardDenyWriteSpecs(c Confinement) ([]HardDenyWriteSpec, error) {
 	}
 
 	out = append(out, agentPolicySpecs(c.Roots)...)
+	out = append(out, writeRuleSpecs(c)...)
 
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Layer != out[j].Layer {

@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -79,11 +80,14 @@ func TestCaptureDownloadsPersistOnlyIntoChosenDestination(t *testing.T) {
 		dest := t.TempDir()
 		existing := filepath.Join(dest, "attachment.txt")
 		testutil.FailErr(t, "seed existing", os.WriteFile(existing, []byte("keep"), 0o600))
-		var recorded []string
+		var reviewed []string
 		out, err := (&CapturePool{Pool: pool}).Capture(t.Context(), CaptureRequest{
 			ProjectDir: site, Path: "index.html", Actions: click, Width: 400, Height: 300,
 			Loopback:    NewLoopbackPolicy(false, nil),
-			DownloadDir: dest, RecordDownload: func(path string) { recorded = append(recorded, path) },
+			DownloadDir: dest, AdmitDownload: func(_ context.Context, file DownloadCandidate) error {
+				reviewed = append(reviewed, file.Path)
+				return nil
+			},
 		})
 		testutil.FailErr(t, "capture", err)
 		if len(out.Downloads) != 1 || out.Downloads[0].State != DownloadCompleted {
@@ -94,8 +98,8 @@ func TestCaptureDownloadsPersistOnlyIntoChosenDestination(t *testing.T) {
 		if filepath.Dir(d.Path) != dest || d.Bytes != int64(len(payload)) || d.SHA256 != hex.EncodeToString(sum[:]) {
 			t.Fatalf("download record = %+v", d)
 		}
-		if len(recorded) == 0 || recorded[len(recorded)-1] != d.Path {
-			t.Fatalf("recorded = %v, want the saved path %s last", recorded, d.Path)
+		if !slices.Equal(reviewed, []string{d.Path}) {
+			t.Fatalf("reviewed = %v, want only the saved path %s", reviewed, d.Path)
 		}
 		got, err := os.ReadFile(d.Path)
 		testutil.FailErr(t, "read download", err)

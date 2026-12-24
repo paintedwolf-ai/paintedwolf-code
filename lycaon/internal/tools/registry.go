@@ -446,11 +446,14 @@ type InvocationExecution struct {
 	// destination for an in-flight verify program so parked/backgrounded
 	// completion and restart recovery settle write-once against the original
 	// authorized occurrence.
-	PendingSaveAs       string
-	ProcessReview       ProcessReviewer
-	ProcessControl      bool
-	CredentialStore     bool
-	HostExecution       bool
+	PendingSaveAs   string
+	ProcessReview   ProcessReviewer
+	ProcessControl  bool
+	CredentialStore bool
+	HostExecution   bool
+	// DeclaredReadOnly marks a program standing in for a command whose catalog
+	// form declares no writes.
+	DeclaredReadOnly    bool
 	executionPermit     *executionPermit
 	currentActionReview *currentActionReview
 }
@@ -488,6 +491,10 @@ type InvocationEffects struct {
 	// EvaluateEffectRules evaluates project rules for a reached host effect
 	// (such as direct or embedded Portable Python workspace mutation).
 	EvaluateEffectRules func(context.Context, toolcontract.ReachedEffect) error
+	// ProjectWriteRules and ApprovalWriteRules answer, as of each launch, what a
+	// program the host only starts may not change. They record nothing.
+	ProjectWriteRules  func() confine.WriteRules
+	ApprovalWriteRules func() confine.WriteRules
 	// ReportProgress publishes host-measured work on this invocation's activity.
 	ReportProgress func(api.ToolProgress)
 	// ArgsTruncated marks arguments cut before parsing.

@@ -2426,7 +2426,7 @@
       "branch_instruction": "Continue without these paths; do not request read_path, write_root, or host_execution to bypass this refusal",
       "category": "control-plane",
       "emit": "guard:sandbox",
-      "summary": "The sandbox refused terminal paths. Reads {{ paintedwolf.refused_terminal_read_paths }}; writes {{ paintedwolf.refused_terminal_write_paths }}."
+      "summary": "The sandbox refused paths that no approval opens.{% if paintedwolf.refused_terminal_read_paths %} Reads: {{ paintedwolf.refused_terminal_read_paths }}.{% endif %}{% if paintedwolf.refused_terminal_write_paths %} Writes: {{ paintedwolf.refused_terminal_write_paths }}.{% endif %}{% if paintedwolf.rule_refused_write_paths %} Writes refused by a rule: {{ paintedwolf.rule_refused_write_paths }}.{% endif %}"
     },
     "SANDBOX_TRY_CAPABILITIES": {
       "category": "recoverable",

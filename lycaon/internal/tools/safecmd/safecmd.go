@@ -5,7 +5,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
@@ -64,11 +63,6 @@ const (
 // SurveyCatalogJoin bounds how long a survey tool waits for the source catalog
 // before answering from its last complete generation.
 const SurveyCatalogJoin = 2 * time.Second
-
-// Confine derives process confinement for an MCP server.
-func Confine(roots []string) (*confine.Confinement, bool) {
-	return confine.DefaultConfinement(confine.Request{Roots: roots})
-}
 
 // Reject constructs a structured tool rejection.
 func Reject(code policycode.Code, data map[string]any) error {

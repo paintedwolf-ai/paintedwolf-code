@@ -43,6 +43,11 @@ func (BypassApprovalGate) ListGrants(string) []hitl.ApprovalGrant { return nil }
 // PathGrants returns nothing under bypass.
 func (BypassApprovalGate) PathGrants(string, string) []pathgrant.Path { return nil }
 
+// LaunchWriteRules is empty under bypass, as Evaluate denies nothing there.
+func (BypassApprovalGate) LaunchWriteRules(context.Context, string, string) confine.WriteRules {
+	return confine.WriteRules{}
+}
+
 // PortGrants returns nothing under bypass.
 func (BypassApprovalGate) PortGrants(string, string) []hitl.LocalPort { return nil }
 

@@ -52,7 +52,7 @@ func LogApplied(tool, sessionID string, c *Confinement) {
 
 // logDroppedGrants records approved authority that failed validation.
 func logDroppedGrants(tool, sessionID string, c *Confinement) {
-	for _, drop := range append(append([]ProtectedPathDrop(nil), c.DroppedProtectedWriteGrants...), c.DroppedProtectedReadGrants...) {
+	for _, drop := range slices.Concat(c.Dropped.ProtectedWrites, c.Dropped.ProtectedReads) {
 		slog.Warn("sandbox protected path grant dropped",
 			"component", "sandbox",
 			"tool", tool,
@@ -61,7 +61,7 @@ func logDroppedGrants(tool, sessionID string, c *Confinement) {
 			"reason", string(drop.Reason),
 		)
 	}
-	for _, drop := range c.DroppedSocketGrants {
+	for _, drop := range c.Dropped.Sockets {
 		slog.Warn("sandbox socket grant dropped",
 			"component", "sandbox",
 			"tool", tool,

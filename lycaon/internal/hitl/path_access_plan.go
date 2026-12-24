@@ -29,6 +29,8 @@ type ApprovalPathSubject struct {
 	Folder    bool             `json:"folder,omitempty"`
 	Exact     bool             `json:"exact,omitempty"`
 	Create    []string         `json:"create,omitempty"`
+	// alone marks an exact path that is ordinary: an ask rule named it.
+	alone bool
 }
 
 // PathAccessPlanOption configures optional presentation and gate metadata on
@@ -141,13 +143,14 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 			Path:      s.Path,
 			Access:    s.Access,
 			Folder:    s.Folder,
-			Exact:     s.Exact,
+			Exact:     s.Exact || s.Alone,
 			Create:    append([]string(nil), s.Create...),
+			alone:     s.Alone && !s.Exact,
 		})
 		details := map[string]any{
 			"access": string(s.Access),
 			"folder": s.Folder,
-			"exact":  s.Exact,
+			"exact":  s.Exact || s.Alone,
 		}
 		if len(s.Create) > 0 {
 			details["create"] = append([]string(nil), s.Create...)
@@ -224,7 +227,7 @@ func cloneApprovalPathSubjects(in []ApprovalPathSubject) []ApprovalPathSubject {
 }
 
 func pathAccessTitle(subjects []ApprovalPathSubject) string {
-	hasRead, hasWrite, hasExact := false, false, false
+	hasRead, hasWrite, hasExact, hasAlone, allAlone := false, false, false, false, true
 	allFolders := len(subjects) > 0
 	for _, s := range subjects {
 		if s.Access == pathgrant.AccessWrite {
@@ -232,14 +235,23 @@ func pathAccessTitle(subjects []ApprovalPathSubject) string {
 		} else {
 			hasRead = true
 		}
-		if s.Exact {
-			hasExact = true
+		if s.alone {
+			hasAlone = true
+		} else {
+			allAlone = false
+			hasExact = hasExact || s.Exact
 		}
 		if !s.Folder {
 			allFolders = false
 		}
 	}
 	switch {
+	case hasAlone && allAlone && !hasRead:
+		return "Write in the project"
+	case hasAlone && !hasRead:
+		return "Write files"
+	case hasAlone:
+		return "Access files"
 	case hasWrite && !hasRead && hasExact && allFolders:
 		return "Write in a folder of key or credential files"
 	case hasWrite && !hasRead && hasExact:
@@ -266,7 +278,7 @@ func pathAccessGateFacts(decision *gate.Decision, subjects []ApprovalPathSubject
 	}
 	primary := api.GateOutsideRootsRead
 	for _, s := range subjects {
-		if s.Exact {
+		if s.Exact && !s.alone {
 			primary = api.GateSensitiveLocation
 			break
 		}

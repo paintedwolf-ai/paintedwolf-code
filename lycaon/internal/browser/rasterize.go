@@ -124,7 +124,6 @@ func (r *Rasterizer) Rasterize(ctx context.Context, req RasterizeRequest) (Raste
 
 	b, cleanup, err := LaunchHeadless(ctx, LaunchOptions{
 		CacheDir:  r.cacheDir,
-		Roots:     nonEmptyRoots(req.ProjectRoot),
 		DisableJS: true,
 	})
 	if err != nil {

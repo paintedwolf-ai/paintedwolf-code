@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/authzcontext/authztest"
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -257,6 +258,9 @@ func (*secretReleaseGateStub) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.App
 }
 func (*secretReleaseGateStub) ApplyGrant(hitl.ApprovalGrant) (bool, error) { return false, nil }
 func (*secretReleaseGateStub) GrantCovers(hitl.ProposedAction) bool        { return false }
+func (*secretReleaseGateStub) LaunchWriteRules(context.Context, string, string) confine.WriteRules {
+	return confine.WriteRules{}
+}
 func (*secretReleaseGateStub) HostResourceLeaseCovers(hitl.ProposedAction) bool {
 	return false
 }

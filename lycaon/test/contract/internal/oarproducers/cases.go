@@ -129,6 +129,7 @@ var confineFacts = []string{
 	"paintedwolf.own_socket_reference_available", "paintedwolf.refused_own_socket_paths",
 	"paintedwolf.refused_connect_ports", "paintedwolf.refused_listen_ports", "paintedwolf.refused_signals",
 	"paintedwolf.unsandboxed_refusals", "paintedwolf.refused_terminal_write_paths",
+	"paintedwolf.rule_refused_write_paths", "paintedwolf.refused_write_rules",
 	"paintedwolf.refused_write_paths", "paintedwolf.ordinary_write_paths", "paintedwolf.refused_terminal_read_paths",
 	"paintedwolf.refused_read_paths", "paintedwolf.refused_write_grants", "paintedwolf.ordinary_write_grants",
 	"paintedwolf.refused_read_grants", "paintedwolf.refused_multiple_read_grants",
@@ -160,10 +161,11 @@ var sandboxRefusalSets = [][]confine.SandboxRefusal{
 	{{Operation: "file-read-data", Target: "/etc/pw-ctrl", Process: "cat", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorReadControlPlane}},
 }
 
-// generatedRefusalSets add the control-plane write refusal, whose path is
-// terminal, to the matrix's refusal observations.
+// generatedRefusalSets add the write refusals whose path is terminal, by the
+// control plane and by a rule, to the matrix's refusal observations.
 var generatedRefusalSets = append(slices.Clone(sandboxRefusalSets),
 	[]confine.SandboxRefusal{{Operation: "file-write-data", Target: "/state/approvals.yaml", Process: "tee", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorControlPlane}},
+	[]confine.SandboxRefusal{{Operation: "file-write-create", Target: "/work/project/api.gen.ts", Process: "tee", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorRuleRefused, Rule: "*.gen.ts"}},
 )
 
 // credentialValues are assigned literals whose secretmint measurements
@@ -725,7 +727,8 @@ func refusalFacts(set []confine.SandboxRefusal) []string {
 		case confine.RecoverWriteRoot, confine.RecoverReadPath, confine.RecoverNone:
 			out = append(out, "paintedwolf.refused_write_paths", "paintedwolf.ordinary_write_paths", "paintedwolf.refused_write_grants",
 				"paintedwolf.ordinary_write_grants", "paintedwolf.refused_read_paths", "paintedwolf.refused_read_grants",
-				"paintedwolf.refused_multiple_read_grants", "paintedwolf.refused_terminal_read_paths", "paintedwolf.refused_terminal_write_paths")
+				"paintedwolf.refused_multiple_read_grants", "paintedwolf.refused_terminal_read_paths", "paintedwolf.refused_terminal_write_paths",
+				"paintedwolf.rule_refused_write_paths", "paintedwolf.refused_write_rules")
 		}
 	}
 	if len(out) > 0 {

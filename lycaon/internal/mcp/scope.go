@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -21,11 +22,15 @@ type CallScope struct {
 	ProjectDir string
 	// Roots advertise the MCP roots capability and confine local stdio processes.
 	Roots []string
+	// WriteRules answers for the invoking session; nil for a host request,
+	// which the project-level rules alone decide.
+	WriteRules func() confine.WriteRules
 }
 
 // ScopeFromToolContext builds the scope for the invoking tool session.
 func ScopeFromToolContext(tctx tools.ToolContext) CallScope {
 	scope := CallScope{ProjectID: strings.TrimSpace(tctx.Identity.ProjectID), AskMode: tctx.Source.AskMode}
+	scope.WriteRules = func() confine.WriteRules { return tools.LaunchWriteRules(tctx) }
 	for _, root := range tctx.Source.Roots {
 		p := strings.TrimSpace(root.Path)
 		if p == "" {

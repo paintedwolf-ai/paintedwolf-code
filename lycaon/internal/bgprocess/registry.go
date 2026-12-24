@@ -168,6 +168,7 @@ func NewRegistry(cfg Config, hooks Hooks) *Registry {
 	}
 	jobs.onLiveBudgetRelease = output.releaseLiveBudget
 	lifecycle := &ProcessLifecycle{jobs: jobs, sweeper: sweeper, output: output}
+	sweeper.stopOverruled = lifecycle.stopOverruled
 	terminal := &Terminal{jobs: jobs, sweeper: sweeper, ringBufferBytes: cfg.RingBufferBytes, Output: output, Lifecycle: lifecycle}
 	return &Registry{
 		jobs:            jobs,

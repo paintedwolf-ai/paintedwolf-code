@@ -152,4 +152,5 @@ const (
 	BackgroundProcessTerminationReasonAppQuit         BackgroundProcessTerminationReason = "app_quit"
 	BackgroundProcessTerminationReasonWorkerCompleted BackgroundProcessTerminationReason = "worker_completed"
 	BackgroundProcessTerminationReasonWorkerCancelled BackgroundProcessTerminationReason = "worker_canceled"
+	BackgroundProcessTerminationReasonRuleChanged     BackgroundProcessTerminationReason = "rule_changed"
 )

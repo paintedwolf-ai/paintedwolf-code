@@ -227,6 +227,7 @@ type ConnectionPool struct {
 	connector          SessionConnector
 	apiToken           string
 	deviceProbeRootsFn func() []string
+	projectWriteRules  ProjectWriteRules
 	lifeCtx            context.Context
 	lifeCancel         context.CancelFunc
 	closed             bool

@@ -108,6 +108,8 @@ type ActionConfineInputs struct {
 	ReadDenyPaths []string
 	// View is what the action's mounted worker view keeps out of its reach.
 	View confine.ViewBoundary
+	// WriteRules is what the project's rules keep the program from changing.
+	WriteRules confine.WriteRules
 	// ReadRoots are host-selected allow-backs below denied ancestors.
 	ReadRoots        []string
 	SocketGrants     []confine.SocketGrant
@@ -143,6 +145,7 @@ func ActionConfineRequest(in ActionConfineInputs) confine.Request {
 		ProtectedReadGrants:  reads,
 		ReadDenyPaths:        append([]string(nil), in.ReadDenyPaths...),
 		View:                 in.View,
+		WriteRules:           in.WriteRules,
 		ReadRoots:            append([]string(nil), in.ReadRoots...),
 		SocksProxyEnv:        in.SocksProxyEnv,
 	}

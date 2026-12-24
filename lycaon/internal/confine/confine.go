@@ -144,6 +144,13 @@ type GrantedPathSet struct {
 	ReadFiles  []string
 }
 
+// DroppedGrants are approved grants a launch leaves out because they no longer validate.
+type DroppedGrants struct {
+	Sockets         []SocketGrantDrop
+	ProtectedWrites []ProtectedPathDrop
+	ProtectedReads  []ProtectedPathDrop
+}
+
 // Confinement describes the box for one command.
 type Confinement struct {
 	actionBinding
@@ -166,25 +173,23 @@ type Confinement struct {
 	ReadDenyPaths []string
 	// View is what this command's mounted worker view keeps out of its reach.
 	View ViewBoundary
+	// WriteRules is what the project's rules keep this command from changing.
+	WriteRules WriteRules
 	// EgressOff records the observed deny cause.
 	EgressOff EgressOffCause
 	// SocketGrants are exact AF_UNIX connect literals validated at the choke point.
 	SocketGrants []SocketGrant
 	// HostServicePaths are host-served sockets admitted by exact path.
 	HostServicePaths []string
-	// DroppedSocketGrants records rejected socket grants.
-	DroppedSocketGrants []SocketGrantDrop
+	// Dropped records approved authority that failed validation.
+	Dropped DroppedGrants
 	// ProtectedWriteGrants are approved protected-path write transactions.
 	ProtectedWriteGrants []ProtectedPathGrant
 	PolicyWriteGrants    []ProtectedPathGrant
-	// DroppedProtectedWriteGrants records rejected write grants.
-	DroppedProtectedWriteGrants []ProtectedPathDrop
 	// ProtectedReadGrants are approved protected-path read transactions.
 	ProtectedReadGrants []ProtectedPathGrant
-	// DroppedProtectedReadGrants records rejected read grants.
-	DroppedProtectedReadGrants []ProtectedPathDrop
-	ControlPlanePermits        []*ControlPlanePermit
-	controlPlaneAccess         []ControlPlaneAccessBinding
+	ControlPlanePermits []*ControlPlanePermit
+	controlPlaneAccess  []ControlPlaneAccessBinding
 	// Network is the egress policy.
 	Network NetworkMode
 	// ProxyAddr is the action lease's HTTP endpoint.
@@ -253,7 +258,7 @@ func ConfinementFor(req Request, caller string) (*Confinement, bool) {
 		if len(req.ControlPlanePermits) != 0 {
 			return nil, false
 		}
-		return &Confinement{HostExecution: true, Network: NetworkDirectIP, Roots: append([]string(nil), req.Roots...)}, true
+		return &Confinement{HostExecution: true, Network: NetworkDirectIP, Roots: append([]string(nil), req.Roots...), WriteRules: req.WriteRules}, true
 	}
 	prepared, err := prepareRequest(req)
 	if err != nil {
@@ -275,23 +280,22 @@ func ConfinementFor(req Request, caller string) (*Confinement, bool) {
 			ReadRoots:  append([]string(nil), prepared.GrantedReadRoots...),
 			ReadFiles:  append([]string(nil), prepared.GrantedReadFiles...),
 		},
-		Workspaces:                  WorkspaceRoots{SessionScratch: prepared.SessionScratchRoot, SessionOutput: req.SessionOutputRoot, Action: req.ActionWorkspace},
-		ReadRoots:                   prepared.ReadRoots,
-		ReadDenyPaths:               prepared.ReadDenyPaths,
-		View:                        prepared.View,
-		SocketGrants:                prepared.SocketGrants,
-		HostServicePaths:            prepared.HostServicePaths,
-		DroppedSocketGrants:         prepared.Dropped,
-		ProtectedWriteGrants:        prepared.ProtectedWrites,
-		PolicyWriteGrants:           prepared.PolicyWrites,
-		DroppedProtectedWriteGrants: prepared.DroppedProtected,
-		ProtectedReadGrants:         prepared.ProtectedReads,
-		DroppedProtectedReadGrants:  prepared.DroppedProtectedReads,
-		ControlPlanePermits:         slices.Clone(req.ControlPlanePermits),
-		LocalListen:                 prepared.LocalListen,
-		LocalListenPorts:            prepared.LocalListenPorts,
-		LoopbackConnect:             prepared.LoopbackConnect,
-		LoopbackConnectPorts:        prepared.LoopbackConnectPorts,
+		Workspaces:           WorkspaceRoots{SessionScratch: prepared.SessionScratchRoot, SessionOutput: req.SessionOutputRoot, Action: req.ActionWorkspace},
+		ReadRoots:            prepared.ReadRoots,
+		ReadDenyPaths:        prepared.ReadDenyPaths,
+		View:                 prepared.View,
+		WriteRules:           req.WriteRules.clone(),
+		SocketGrants:         prepared.SocketGrants,
+		HostServicePaths:     prepared.HostServicePaths,
+		Dropped:              DroppedGrants{Sockets: prepared.Dropped, ProtectedWrites: prepared.DroppedProtected, ProtectedReads: prepared.DroppedProtectedReads},
+		ProtectedWriteGrants: prepared.ProtectedWrites,
+		PolicyWriteGrants:    prepared.PolicyWrites,
+		ProtectedReadGrants:  prepared.ProtectedReads,
+		ControlPlanePermits:  slices.Clone(req.ControlPlanePermits),
+		LocalListen:          prepared.LocalListen,
+		LocalListenPorts:     prepared.LocalListenPorts,
+		LoopbackConnect:      prepared.LoopbackConnect,
+		LoopbackConnectPorts: prepared.LoopbackConnectPorts,
 	}
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("LYCAON_SANDBOX_NETWORK"))) {
 	case "deny", "block", "none":
@@ -363,7 +367,7 @@ func validateProfileInputs(c Confinement) (Confinement, error) {
 		return c, err
 	}
 	c.SocketGrants = applied
-	c.DroppedSocketGrants = append(append([]SocketGrantDrop(nil), c.DroppedSocketGrants...), dropped...)
+	c.Dropped.Sockets = append(slices.Clone(c.Dropped.Sockets), dropped...)
 	return c, nil
 }
 
@@ -551,14 +555,17 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 	}
 	rules.add(denySpecRule(specs, FloorBaseline, FloorProtected))
 	rules.add(fsRule{op: opWrite, allow: true, matches: subpathMatches(resolveEach(c.GrantedWriteRoots), "")})
-	rules.add(fsRule{op: opWrite, allow: true, matches: literalMatches(grantedWriteFileSpellings(c.GrantedPaths.WriteFiles), "")})
 	rules.add(fsRule{op: opWrite, allow: true, matches: subpathMatches(workspaceAllowBacks(c), "")})
+	rules.add(denySpecRule(specs, FloorRuleReviewed))
+	rules.add(fsRule{op: opWrite, allow: true, matches: literalMatches(grantedWriteFileSpellings(c.GrantedPaths.WriteFiles), "")})
 	// The view floor precedes the protected floors, so reopening a worker's own roots never lifts them.
 	addViewStorageFloor(&rules, c.View)
 	rules.add(denySpecRule(specs, FloorProtected))
 	rules.add(protectedGrantRule(c.ProtectedWriteGrants))
 	rules.add(denySpecRule(specs, FloorAgentPolicy))
 	rules.add(protectedGrantRule(c.PolicyWriteGrants))
+	// A refusing rule holds under every grant.
+	rules.add(denySpecRule(specs, FloorRuleRefused))
 	rules.add(denySpecRule(specs, FloorControlPlane))
 	// Raw disk devices stay unwritable under every grant.
 	rules.add(fsRule{op: opWrite, matches: []fsMatch{
@@ -618,7 +625,8 @@ func denySpecRule(specs []HardDenyWriteSpec, layers ...FloorLayer) fsRule {
 		}
 		rule.matches = append(rule.matches, fsMatch{
 			literal: spec.Literal, regex: spec.Regex, subpath: spec.Subpath,
-			except: spec.ExceptSubpaths, layer: spec.Layer,
+			except: spec.ExceptSubpaths, layer: spec.Layer, rule: spec.Rule,
+			glob: spec.Glob, folder: spec.Folder,
 		})
 	}
 	return rule

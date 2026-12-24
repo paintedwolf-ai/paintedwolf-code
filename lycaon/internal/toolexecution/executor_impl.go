@@ -35,6 +35,12 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 	defer socketScope.Close()
 	args = capabilityrequest.CanonicalArguments(args)
 	tc.BeginInvocation()
+	if ruler := e.Approvals.approvalGate; ruler != nil {
+		ruleCtx, projectID, projectDir := context.WithoutCancel(ctx), tc.Identity.ProjectID, tc.ActiveRootPath()
+		tc.Effects.ApprovalWriteRules = func() confine.WriteRules {
+			return ruler.LaunchWriteRules(ruleCtx, projectID, projectDir)
+		}
+	}
 	defer func() {
 		tc.Effects.Secrets.Finish(ctx)
 		if tc.Effects.Out != nil {

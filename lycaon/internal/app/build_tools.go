@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/boot"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
@@ -385,6 +386,10 @@ func (b *serveBuilder) wireMCP() error {
 		b.execution.Host.Authority.SetMCPToolPinSource(b.server.MCP.Tools)
 	}
 	b.server.MCP.Catalog.SetProjectOverlayGate(b.settings.ProjectSurfaceGate(projectcontrib.SurfaceProjectMCP, b.storage.Projects).AppliesPath)
+	b.server.MCP.Connections.SetProjectWriteRules(func(ctx context.Context, projectID, projectDir string, roots []string) confine.WriteRules {
+		approval := b.execution.Host.Authority.LaunchWriteRules(ctx, projectID, projectDir)
+		return b.workflows.Rules.LaunchWriteRules(ctx, projectID, roots).Merge(approval)
+	})
 	if err := wireDestinationConfig(b); err != nil {
 		return err
 	}

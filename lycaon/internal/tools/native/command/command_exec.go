@@ -190,7 +190,7 @@ func runCommandForeground(
 	spawnFacts := confine.SpawnFacts{Report: CommandConfinementReport(
 		confine.BoundaryOf(confinement), commandNetworkPosture(tctx, toolName, cmdKey),
 		tools.LocalNetworkGrantOf(tctx), tctx.Files.PackageExecution,
-	), Action: bound.lease}
+	), Action: bound.lease, RulesHold: tools.RulesHold(tctx, confinement)}
 	if bound.lease != nil {
 		spawnFacts.Network = bound.lease.ObservedHosts
 	}
@@ -348,7 +348,7 @@ func BindAgentLaunch(ctx context.Context, tctx tools.ToolContext, subject, comma
 	}
 	boundary := confine.BoundaryOf(bound.confinement)
 	report := CommandConfinementReport(boundary, "", tools.LocalNetworkGrantOf(tctx), tctx.Files.PackageExecution)
-	stage := bgprocess.ProgramStage{Boundary: boundary, Report: report}
+	stage := bgprocess.ProgramStage{Boundary: boundary, Report: report, RulesHold: tools.RulesHold(tctx, bound.confinement)}
 	if bound.lease != nil {
 		stage.Lease = bound.lease
 		if subject == "git" {

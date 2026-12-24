@@ -127,8 +127,11 @@ func (tb11ApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) [
 func (tb11ApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
 	return nil
 }
-func (tb11ApprovalGate) ApplyGrant(hitl.ApprovalGrant) (bool, error)         { return false, nil }
-func (tb11ApprovalGate) GrantCovers(hitl.ProposedAction) bool                { return false }
+func (tb11ApprovalGate) ApplyGrant(hitl.ApprovalGrant) (bool, error) { return false, nil }
+func (tb11ApprovalGate) GrantCovers(hitl.ProposedAction) bool        { return false }
+func (tb11ApprovalGate) LaunchWriteRules(context.Context, string, string) confine.WriteRules {
+	return confine.WriteRules{}
+}
 func (tb11ApprovalGate) HostResourceLeaseCovers(hitl.ProposedAction) bool    { return false }
 func (tb11ApprovalGate) RevokeGrant(string) (bool, error)                    { return false, nil }
 func (tb11ApprovalGate) RevokeGrantInstalledBy(string, string) (bool, error) { return false, nil }

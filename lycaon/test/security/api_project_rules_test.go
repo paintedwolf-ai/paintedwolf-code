@@ -40,6 +40,7 @@ func TestProjectRuleBlocksToolInProductionWiring(t *testing.T) {
 		writeResult *wire.ToolResult
 		mkdirResult *wire.ToolResult
 		copyResult  *wire.ToolResult
+		downloads   *wire.ToolResult
 		projectDir  string
 	}
 	// effectiveWorkerRoot resolves the worker's current root from the queued job.
@@ -72,6 +73,7 @@ func TestProjectRuleBlocksToolInProductionWiring(t *testing.T) {
 			toolStep("", call("mkdir-attempt", "command", map[string]any{"command": "mkdir made_dir"})),
 			// The native form has no -L, so the installed cp runs in its place.
 			toolStep("", call("installed-attempt", "command", map[string]any{"command": "cp -L seed.txt copied.txt"})),
+			toolStep("", call("download-attempt", "capture_page", map[string]any{"project_dir": ".", "download_dir": "."})),
 			textStep("Turn finished."),
 		)
 		recording := llmtest.NewRecordingClient(mock)
@@ -155,6 +157,8 @@ func TestProjectRuleBlocksToolInProductionWiring(t *testing.T) {
 				out.mkdirResult = message.ToolResult
 			case "installed-attempt":
 				out.copyResult = message.ToolResult
+			case "download-attempt":
+				out.downloads = message.ToolResult
 			}
 		}
 		return out
@@ -221,6 +225,10 @@ rules:
 			!slices.Contains(copied.Codes, policycode.ApprovalRuleDenied.String()) {
 			t.Fatalf("installed copy under a write rule = %+v, want ApprovalRuleDenied", copied)
 		}
+		if saved := got.downloads; saved == nil || saved.Tool != "capture_page" || saved.Outcome != wire.ToolResultOutcomeRejected ||
+			!slices.Contains(saved.Codes, policycode.ApprovalRuleDenied.String()) {
+			t.Fatalf("download under a write rule = %+v, want ApprovalRuleDenied", saved)
+		}
 		for _, dir := range []string{effectiveWorkerRoot(t, got), got.projectDir} {
 			for _, name := range []string{"out.txt", "made_dir", "copied.txt"} {
 				if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
@@ -283,6 +291,8 @@ func TestProjectRuleBlocksPytestMutationModeInProductionWiring(t *testing.T) {
 			textStep("Control pytest write completed."),
 		)
 	recording := llmtest.NewRecordingClient(mock)
+	// Nobody is asked, so the project rule alone decides.
+	configtest.Overlay(t, map[config.Rel]string{config.SecurityApprovals: "never_ask: true\nrules: []\n"})
 	h := wiring.BuildForTest(t, wiring.WithLLMClient(recording))
 	cliImageDir := t.TempDir()
 	distRel := "packages/testcli.dist-info"

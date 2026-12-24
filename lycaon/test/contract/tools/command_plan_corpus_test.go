@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -120,8 +121,11 @@ func (*recordingGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []h
 func (*recordingGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
 	return nil
 }
-func (*recordingGate) ApplyGrant(hitl.ApprovalGrant) (bool, error)         { return false, nil }
-func (*recordingGate) GrantCovers(hitl.ProposedAction) bool                { return false }
+func (*recordingGate) ApplyGrant(hitl.ApprovalGrant) (bool, error) { return false, nil }
+func (*recordingGate) GrantCovers(hitl.ProposedAction) bool        { return false }
+func (*recordingGate) LaunchWriteRules(context.Context, string, string) confine.WriteRules {
+	return confine.WriteRules{}
+}
 func (*recordingGate) HostResourceLeaseCovers(hitl.ProposedAction) bool    { return false }
 func (*recordingGate) RevokeGrant(string) (bool, error)                    { return false, nil }
 func (*recordingGate) RevokeGrantInstalledBy(string, string) (bool, error) { return false, nil }

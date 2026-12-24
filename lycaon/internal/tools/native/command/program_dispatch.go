@@ -363,7 +363,10 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	if err != nil {
 		return refusedResult(policycode.ToolOwnerFailed), err
 	}
-	effects := withGapWrites(request, d.commandEffects(ctx, request.Argv.Values(), 0), d.childEffectSet(ctx, spec, spec.Effects[0].Mode, request))
+	native := d.commandEffects(ctx, request.Argv.Values(), 0)
+	tc := d.run.tc
+	tc.Execution.DeclaredReadOnly = declaredReadOnly(request, native)
+	effects := withGapWrites(request, native, d.childEffectSet(ctx, spec, spec.Effects[0].Mode, request))
 	bound, err := toolcontract.BindOperation(definition, request.Invocation, spec.Name, spec.Effects[0].Mode, effects)
 	if err != nil {
 		return refusedResult(policycode.CommandNativeFormUnsupported), err
@@ -413,7 +416,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 		},
 	}
 	marker := &invocation.ProgramAdmissionRecorder{Recorder: d.run.recorder, Inputs: d.run.capture}
-	launched, runErr := d.run.executor.InvokeNative(ctx, d.run.frame, d.run.surface, d.run.memory, d.run.progress, marker, effect, d.run.tc)
+	launched, runErr := d.run.executor.InvokeNative(ctx, d.run.frame, d.run.surface, d.run.memory, d.run.progress, marker, effect, tc)
 	if toolrejection.AsToolReject(runErr) != nil {
 		d.recordRejection(bound, runErr)
 	}

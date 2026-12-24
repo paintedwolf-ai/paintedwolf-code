@@ -443,6 +443,17 @@ func (pc *planCompiler) writeRule(rule fsRule) error {
 		if underCuratedDev(m) {
 			continue
 		}
+		if m.glob != "" {
+			// The supervisor performs every open that writes and every create,
+			// so one pattern holds the files that exist and those that do not. It
+			// reads a moved folder's contents, so the folder entry needs no pin.
+			if !m.folder && pc.grantOverlaps(m.subpath) {
+				pc.fs.RuledFiles = append(pc.fs.RuledFiles, linuxsandbox.RuledFiles{
+					Below: m.subpath, Glob: m.glob, Except: m.except, Reviewed: m.layer == FloorRuleReviewed,
+				})
+			}
+			continue
+		}
 		if name := loaderName(m); name != "" {
 			if !rule.allow && !pc.grantOverlaps(m.subpath) {
 				continue
@@ -781,15 +792,6 @@ func coversAny(ancestor string, paths []string) bool {
 
 func coveredBy(set map[string]bool, path string) bool {
 	for ancestor := range set {
-		if PathAtOrUnder(path, ancestor) {
-			return true
-		}
-	}
-	return false
-}
-
-func coveredByList(list []string, path string) bool {
-	for _, ancestor := range list {
 		if PathAtOrUnder(path, ancestor) {
 			return true
 		}

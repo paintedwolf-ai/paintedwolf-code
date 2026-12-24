@@ -22,8 +22,6 @@ import (
 type LaunchOptions struct {
 	// CacheDir holds managed binaries and ephemeral profiles.
 	CacheDir string
-	// Roots adds project write roots to the sandbox.
-	Roots []string
 	// DisableJS disables JavaScript in the launched browser.
 	DisableJS bool
 }
@@ -36,9 +34,10 @@ func (o LaunchOptions) resolvedCacheDir() string {
 	return browserengine.ManagedCacheDir()
 }
 
-// attachedWriteRoots includes the managed cache with project roots.
+// attachedWriteRoots is the managed cache. A browser never writes in a project:
+// the host reads its assets and saves its downloads.
 func (o LaunchOptions) attachedWriteRoots() []string {
-	return nonEmptyRoots(append(append([]string(nil), o.Roots...), o.resolvedCacheDir())...)
+	return nonEmptyRoots(o.resolvedCacheDir())
 }
 
 // LaunchHeadless starts the pinned browser with an isolated profile.

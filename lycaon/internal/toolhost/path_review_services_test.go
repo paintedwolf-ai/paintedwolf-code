@@ -62,7 +62,7 @@ func TestRedirectReviewsCarrySubjectScopeAndSingleUseAccess(t *testing.T) {
 	scope := confine.ControlPlaneAccessScope{Roots: tools.ConfineRootsForAction(tc), SessionScratch: tc.Host.SessionScratchDir, SessionOutput: tc.Host.SessionOutputDir}
 	wantWrite := command.SandboxWriteRootAsk{
 		SessionID: "session", ParentSessionID: "parent", ProjectID: "project", ToolCallID: "call", ProjectDir: root,
-		ToolName: "command", Command: "> " + target, ProposedWriteRoot: target, ReviewExecutionID: "redirect", Subject: &subject,
+		Roots: scope.Roots, ToolName: "command", Command: "> " + target, ProposedWriteRoot: target, ReviewExecutionID: "redirect", Subject: &subject,
 		SessionScratchRoot: tc.Host.SessionScratchDir, SessionOutputRoot: tc.Host.SessionOutputDir, ControlPlaneScope: scope,
 	}
 	if !reflect.DeepEqual(gate.write, wantWrite) || !slices.Equal(written.Files.ApprovedFileAccess, []pathgrant.Path{{Path: target, Access: pathgrant.AccessWrite}}) {

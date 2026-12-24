@@ -188,10 +188,10 @@ func bodyDecidesLoopback(body *ast.BlockStmt) bool {
 var confinementProducers = []invariants.Exemption{
 	{Key: "internal/tools/native/command/command_exec.go", Reason: "commandConfineRoots(tctx, extraWriteRoots): host-selected root, attached roots and the approved chat write-root overlay"},
 	{Key: "internal/tools/native/terminal/session_open.go", Reason: "tools.ConfineRootsForAction(tctx): host provenance only"},
-	{Key: "internal/tools/safecmd/safecmd.go", Reason: "Confine(roots) wrapper; callers supply session roots"},
 	{Key: "internal/mcp/connector.go", Reason: "stdioConfinement(roots): server spawn roots from the session, never from tool arguments"},
 	{Key: "internal/scan/bundled_confinement.go", Reason: "bundled OpenGrep: project read-only plus the exact host output root, network denied, mandatory application"},
 	{Key: "internal/confine/confine.go", Reason: "DefaultConfinement and the profile builders themselves"},
+	{Key: "internal/confine/write_rules.go", Reason: "FileRule: asks the rule layers which rule names a path; it starts nothing"},
 	{Key: "internal/documentcore/process.go", Reason: "native document core: only its own scratch root, network denied, mandatory application"},
 	{Key: "internal/visualscreen/ocr_tesseract.go", Reason: "bundled OCR engine: only its own per-image scratch root, network denied, mandatory application"},
 	{Key: "internal/layeredfs/adapter/viewconfine/viewconfine.go", Reason: "workerBox(view roots): a worker's shape, to prove denial; host-derived roots only, network denied"},
@@ -237,7 +237,6 @@ var confinement = []invariants.Invariant{{
 		confinementTargets := []invariants.Identity{
 			{Pkg: "github.com/lycaon/lycaon/internal/confine", Name: "DefaultConfinement"},
 			{Pkg: "github.com/lycaon/lycaon/internal/mcp", Name: "stdioConfinement"},
-			{Pkg: "github.com/lycaon/lycaon/internal/tools/safecmd", Name: "Confine"},
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			produces := false
@@ -256,6 +255,43 @@ var confinement = []invariants.Invariant{{
 				r.Report("%s builds a confinement outside the reviewed producers", f.Rel)
 			}
 		}
+	},
+}, {
+	// A program started with an attached folder in reach is told the project's
+	// write rules, or its site records why it reaches none.
+	Name: "launch-boundaries-carry-the-write-rules",
+	Anchors: []invariants.Anchor{
+		invariants.Decl("internal/confine", "Request.WriteRules"),
+		invariants.Decl("internal/confine", "Confinement.WriteRules"),
+		invariants.Decl("internal/hitl", "ActionConfineInputs.WriteRules"),
+	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/browser/session_boundary.go", Reason: "the managed cache and the profile; the host saves downloads itself"},
+		{Key: "internal/documentcore/process.go", Reason: "its own scratch folder only"},
+		{Key: "internal/visualscreen/ocr_tesseract.go", Reason: "its own scratch folder only"},
+		{Key: "internal/layeredfs/adapter/viewconfine/viewconfine.go", Reason: "a probe of what a worker is denied; it runs no project code"},
+		{Key: "internal/testsetup/confine/refusals.go", Reason: "a readiness probe in a temporary folder"},
+		{Key: "internal/session/sandbox_write_root_broker.go", Reason: "facts for a review card; starts nothing"},
+		{Key: "internal/session/sandbox_read_path_broker.go", Reason: "facts for a review card; starts nothing"},
+		{Key: "internal/session/sandbox_local_network_broker.go", Reason: "facts for a review card; starts nothing"},
+	},
+	Check: func(r *invariants.Run) {
+		sites := 0
+		for _, f := range r.GoFiles(invariants.Production, "internal") {
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+				lit, ok := n.(*ast.CompositeLit)
+				if !ok || !hasKey(lit, "Roots") || !namesType(r, f, lit.Type, "internal/confine", "Request") &&
+					!namesType(r, f, lit.Type, "internal/confine", "Confinement") && !namesType(r, f, lit.Type, "internal/hitl", "ActionConfineInputs") {
+					return true
+				}
+				sites++
+				if !hasKey(lit, "WriteRules") && !r.Exempt(f.Rel) {
+					r.ReportAt(lit.Pos(), "starts a program over attached folders without their write rules")
+				}
+				return true
+			})
+		}
+		r.Expect(sites, "launch boundaries over folders")
 	},
 }, {
 	// The toolchain catalog is the one definition of toolchain cache, opt-out

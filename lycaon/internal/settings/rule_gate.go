@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -64,7 +65,8 @@ func (g *RuleApprovalGate) Evaluate(ctx context.Context, action hitl.ProposedAct
 	verdict, decision := gate.Evaluate(facts, cfg.Posture)
 	res := &hitl.ApprovalResult{DetectionCitation: citation}
 	matches := approvalRuleMatches(matchedRules, commandTextForAction(action))
-	if verdict != gate.Ask || hitl.CurrentActionReviewCovers(action, decision, citation, matches) {
+	reviewed := hitl.CurrentActionReviewCovers(action, decision, citation, matches) && !pathRuleAsksAboutChange(layers, action)
+	if verdict != gate.Ask || reviewed {
 		return res, nil
 	}
 	res.Decision = decision
@@ -101,6 +103,18 @@ func approvalRuleMatches(rules []ApprovalRule, command string) []hitl.ApprovalRu
 		out = append(out, match)
 	}
 	return out
+}
+
+// pathRuleAsksAboutChange reports a path ask rule matching a prepared file
+// change. Approval of the call that prepared it did not name this file.
+func pathRuleAsksAboutChange(layers ApprovalRuleLayers, action hitl.ProposedAction) bool {
+	if len(action.Mutations.FileChanges) == 0 {
+		return false
+	}
+	asks := func(rule ApprovalRule) bool {
+		return rule.Category == ApprovalCategoryPath && rule.Effect == ApprovalEffectAsk && ruleMatches(rule, action)
+	}
+	return slices.ContainsFunc(layers.Device, asks) || slices.ContainsFunc(layers.Project, asks)
 }
 
 // hostResourceAskPending reports an uncovered host-resource ask.
@@ -342,6 +356,9 @@ func matchHostResourceRules(rules []ApprovalRule, ids, families []string) (Appro
 func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 	switch r.Category {
 	case ApprovalCategoryTool:
+		if r.Pattern == ToolClassWrite && r.Effect == ApprovalEffectAsk && action.Execution.WritesUnread {
+			return true
+		}
 		entry := action.Invocation.EntryTool
 		return matchToolPattern(r.Pattern, action.Invocation.Tool) || entry != "" && matchToolPattern(r.Pattern, entry)
 	case ApprovalCategoryMCP:
@@ -354,7 +371,7 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 		return false
 	case ApprovalCategoryPath:
 		for _, f := range action.Invocation.Files {
-			if matchGlob(r.Pattern, f) || matchGlob(r.Pattern, filepath.Base(f)) {
+			if pathglob.NamesFile(r.Pattern, f) {
 				return true
 			}
 		}

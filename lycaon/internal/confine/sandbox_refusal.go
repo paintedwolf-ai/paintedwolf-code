@@ -23,6 +23,8 @@ type SandboxRefusal struct {
 	Grant string `json:"grant,omitempty"`
 	// Layer is the filesystem layer that refused a path.
 	Layer FloorLayer `json:"-"`
+	// Rule is the project or approval rule that refused the path.
+	Rule string `json:"rule,omitempty"`
 	// ControlPlaneSubject identifies an exact protected file that may be reviewed.
 	ControlPlaneSubject ControlPlaneSubject `json:"-"`
 	// CreatesDirectory records observed directory creation intent.
@@ -40,10 +42,13 @@ type SandboxRefusal struct {
 // ReviewsDirectoryCreation reports when a known mkdir can receive ordinary exact-folder review.
 func (r SandboxRefusal) ReviewsDirectoryCreation() bool {
 	return r.CreatesDirectory && r.Recovery == RecoverWriteRoot &&
-		(r.Layer == FloorOutsideWriteRoots || r.Layer == FloorBaseline)
+		(r.Layer == FloorOutsideWriteRoots || r.Layer == FloorBaseline || r.Layer == FloorRuleReviewed)
 }
 
-const fileWriteCreateOperation = "file-write-create"
+const (
+	fileWriteCreateOperation = "file-write-create"
+	fileWriteUnlinkOperation = "file-write-unlink"
+)
 
 // RefusalRecovery identifies the capability that permits a refused operation.
 type RefusalRecovery string
@@ -167,6 +172,7 @@ func (s SandboxRefusals) Paths(access FilesystemAccess) []BoundaryPath {
 			Access:     access,
 			Layer:      r.Layer,
 			Grant:      r.Grant,
+			Rule:       r.Rule,
 			Folder:     r.CreatesDirectory,
 			Operations: []string{r.Operation},
 		})
@@ -245,6 +251,8 @@ type BoundaryPath struct {
 	Path   string
 	Access FilesystemAccess
 	Layer  FloorLayer
+	// Rule is the project or approval rule behind the layer, when one is.
+	Rule string
 	// Grant is the path the layer's recovery asks for; empty when terminal.
 	Grant      string
 	Folder     bool
@@ -304,7 +312,7 @@ func routeFilesystemRefusal(rules FilesystemRules, r SandboxRefusal, access File
 		// The rendered rules admit the path, so no grant would change the answer.
 		return r
 	}
-	r.Layer = verdict.Layer
+	r.Layer, r.Rule = verdict.Layer, verdict.Rule
 	recovery := verdict.Layer.Recovery()
 	if recovery.Terminal() {
 		return routeControlPlaneFileRefusal(r, access)

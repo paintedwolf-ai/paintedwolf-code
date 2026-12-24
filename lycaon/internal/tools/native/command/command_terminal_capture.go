@@ -97,7 +97,8 @@ func runCommandTerminalCapture(
 	facts := confine.SpawnFacts{
 		Report: confine.ReportOf(confine.BoundaryOf(bound.confinement)).
 			WithLocalNetwork(tools.LocalNetworkGrantOf(tctx)),
-		Action: bound.lease,
+		Action:    bound.lease,
+		RulesHold: tools.RulesHold(tctx, bound.confinement),
 	}
 	if tctx.Files.PackageExecution != nil {
 		facts.Report = facts.Report.WithRemotePackageExecution(tctx.Files.PackageExecution.AllowedHosts, tctx.Files.PackageExecution.ApprovedReadPaths)

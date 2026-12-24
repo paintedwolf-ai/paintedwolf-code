@@ -646,8 +646,9 @@ components:
       type: string
       description: >-
         Why a background process ended: natural exit, timeout, explicit stop
-        by the agent or user, or host teardown of the owning chat, project,
-        detached root, app process, or worker runtime.
+        by the agent or user, host teardown of the owning chat, project,
+        detached root, app process, or worker runtime, or a changed rule that
+        refuses what the process could change.
       enum:
       - exited
       - timed_out
@@ -659,6 +660,7 @@ components:
       - app_quit
       - worker_completed
       - worker_canceled
+      - rule_changed
     BackgroundProcessActivity:
       x-go-generate: true
       type: object

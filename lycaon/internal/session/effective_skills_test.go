@@ -376,7 +376,7 @@ func TestWriteRootAndReadPathBrokerResults(t *testing.T) {
 	}
 
 	broker.ApprovalsDisabled = nil
-	broker.Rule = func(context.Context, string, string, string) (settings.ApprovalRule, bool) {
+	broker.Rule = func(context.Context, string, string, string, []string) (settings.ApprovalRule, bool) {
 		return settings.ApprovalRule{Effect: settings.ApprovalEffectDeny}, true
 	}
 	resDeny, err := broker.Authorize(ctx, command.SandboxWriteRootAsk{

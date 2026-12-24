@@ -224,6 +224,8 @@ func registerCoreTools(reg *ConditionRegistry) error {
 	})
 }
 
+// toolIsWrite reads the call's effect: the one its bound operation declares, or
+// the one its contract declares for these arguments.
 func toolIsWrite(ec EvalContext) bool {
 	if ec.NativeOperation != nil {
 		if effects := ec.NativeOperation.Effects(); effects != 0 {
@@ -231,7 +233,7 @@ func toolIsWrite(ec EvalContext) bool {
 			return effects.Allows(mutation)
 		}
 		facts := ec.NativeOperation.Definition().ReadOnlyFacts()
-		return facts.Contract.Supports(toolcontract.CapabilityFileChange) || toolcontract.MutatesContent(facts.Identity)
+		return facts.Contract.WritesFiles(ec.ToolArgs) || toolcontract.MutatesContent(facts.Identity)
 	}
 	if ec.ReachedEffect != nil {
 		mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
@@ -241,7 +243,7 @@ func toolIsWrite(ec EvalContext) bool {
 		return true
 	}
 	contract, ok := toolcontract.Lookup(ec.ToolName)
-	return ok && contract.Supports(toolcontract.CapabilityFileChange)
+	return ok && contract.WritesFiles(ec.ToolArgs)
 }
 
 func registerCoreSpawnGuards(reg *ConditionRegistry, deps CoreDeps) error {

@@ -310,6 +310,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			GrantedWriteRoots:  append([]string(nil), confReq.GrantedWriteRoots...),
 		},
 		Execution: hitl.ActionExecution{
+			WritesUnread:                    eval.WritesUnread,
 			Contained:                       hitl.ContainedForRequest(confReq),
 			ExecutionBoundaryDigest:         executionBoundaryDigestForPolicy(confReq),
 			AuthorizedExecutionCapabilities: append([]string(nil), eval.AuthorizedExecutionCapabilities...),
@@ -323,7 +324,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 		Egress: hitl.ActionEgress{
 			AuthorizedDirectIP:   eval.AuthorizedDirectIP,
 			DirectIPRequested:    eval.DirectIPRequested,
-			Visibility:           eval.DirectIPVisibility,
+			Visibility:           directIPVisibility(eval.DirectIPRequested),
 			DeclaredDestinations: append([]string(nil), eval.DeclaredDestinations...),
 		},
 	}
@@ -375,15 +376,17 @@ func staticPageFiles(args map[string]any) []string {
 	return files
 }
 
-// capturePathTargets reads the mounted page and writes only into download_dir,
-// so a capture without a download destination stays a read.
+// capturePathTargets reads the mounted page and writes only into the destination
+// the contract declares, so a capture without one stays a read. Each saved file
+// is reviewed again at its own path before it appears.
 func capturePathTargets(args map[string]any) []hitl.NativePathTarget {
 	targets := []hitl.NativePathTarget{}
 	for _, file := range staticPageFiles(args) {
 		targets = append(targets, hitl.NativePathTarget{Path: file})
 	}
-	if dir, _ := args["download_dir"].(string); strings.TrimSpace(dir) != "" {
-		targets = append(targets, hitl.NativePathTarget{Path: strings.TrimSpace(dir), Write: true})
+	contract, _ := toolcontract.Lookup("capture_page")
+	if dir, writes := contract.FileDestination(args); writes {
+		targets = append(targets, hitl.NativePathTarget{Path: dir, Write: true})
 	}
 	return targets
 }
