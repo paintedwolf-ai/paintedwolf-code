@@ -11,13 +11,13 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 )
 
-// SessionScaffoldSQLStore implements SessionScaffoldStore against SQLite.
+// SessionScaffoldSQLStore implements runstate.ScaffoldRepository against SQLite.
 type SessionScaffoldSQLStore struct {
 	db      db.Handle
 	queries *db.Queries
 }
 
-// workflowpersistence.NewSessionScaffoldSQLStore creates a session workflow scaffold store.
+// NewSessionScaffoldSQLStore creates a session workflow scaffold store.
 func NewSessionScaffoldSQLStore(database db.Handle) *SessionScaffoldSQLStore {
 	return &SessionScaffoldSQLStore{db: database, queries: db.New(database)}
 }

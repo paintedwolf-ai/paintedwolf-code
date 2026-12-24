@@ -8,10 +8,6 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 )
 
-// ValidateUserFacingStart allows catalog-tier bundled workflows or composed/persisted overlays.
-
-// SessionScaffoldStore persists per-session workflow proposal state.
-
 // NoteWorkflowStartProposal records the catalog workflow the coordinator recommended.
 func (m *Scaffold) NoteWorkflowStartProposal(ctx context.Context, sessionID, workflowID, version string) error {
 	if m == nil || m.Store == nil {
@@ -70,6 +66,7 @@ func (m *Scaffold) ClearStartState(ctx context.Context, sessionID string) {
 	_ = m.Store.ChangeVars(ctx, sessionID, runstate.ClearWorkflowStartState)
 }
 
+// Scaffold holds a chat's proposed workflow and its waiting plan path.
 type Scaffold struct{ Store runstate.ScaffoldRepository }
 
 func (m *Scaffold) RebindPendingLaunchPath(ctx context.Context, sessionID, from, to string) {
