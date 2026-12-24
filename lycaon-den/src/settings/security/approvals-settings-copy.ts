@@ -42,7 +42,7 @@ const DETECTION_PACK_REJECT_REASON = {
   project_fields_forbidden:
     "A project may only turn a pack on, so a row may set id and nothing else. Turning a pack off is a device decision.",
   project_unreadable:
-    "The file could not be read, so we cannot tell which packs this project turns on. Every action here asks until it is fixed.",
+    "The file could not be read, so every detection pack runs in this project until it is fixed.",
   duplicate_id: "This id appears more than once.",
   invalid_entry: "This row is not a valid pack entry.",
 } as const satisfies Record<DetectionPackRejectCode, string>;

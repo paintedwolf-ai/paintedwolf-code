@@ -55,7 +55,7 @@ func (g *ProjectSurfaceGate) PrimaryDir(ctx context.Context, projectID string) (
 	}
 	p, err := g.Projects.Get(ctx, strings.TrimSpace(projectID))
 	if err != nil {
-		return "", fmt.Errorf("read the project's folders: %w", err)
+		return "", fmt.Errorf("read the project: %w", err)
 	}
 	return project.PrimaryRootPath(p), nil
 }

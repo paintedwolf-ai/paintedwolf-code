@@ -402,14 +402,14 @@ func TestExactLeaseSilencesDetection(t *testing.T) {
 	tmp := t.TempDir()
 	store, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "global.yaml"))
 	testutil.FailErr(t, "approval store", err)
-	approvals := settings.NewRuleApprovalGate(store, settings.Sources{Detections: func(string) (settings.DetectionSource, error) {
+	approvals := settings.NewRuleApprovalGate(store, settings.Sources{Detections: func() settings.DetectionSource {
 		return stubDetSource{
 			ok: true,
 			match: hitl.DetectionMatch{
 				PackID: "p", RuleID: "r", RuleTitle: "t", Level: "critical",
 				External: true, Unrecoverable: true, Tagged: true,
 			},
-		}, nil
+		}
 	}})
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{

@@ -21,7 +21,7 @@ const (
 	FactKeyDestinationState = "destination.state"
 	FactKeySessionState     = "session.state"
 	FactKeyEffectClass      = "effect.class"
-	FactKeyDetectionUnread  = "detection.unread"
+	FactKeyDetectionFault   = "detection.project_fault"
 )
 
 var leadFactKeys = []string{

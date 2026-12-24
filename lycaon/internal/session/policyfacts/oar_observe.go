@@ -312,7 +312,7 @@ type MintedCredentialSource interface {
 }
 
 // SetMintedCredentialSource binds the live catalog reader during startup.
-func (m *Service) SetMintedCredentialSource(source func(projectID string) MintedCredentialSource) {
+func (m *Service) SetMintedCredentialSource(source func() MintedCredentialSource) {
 	if m != nil {
 		m.mintedCredentials = source
 	}
@@ -330,7 +330,7 @@ func (m *Service) ObserveMintedCredential(ctx context.Context, sess *api.Session
 	if m == nil || m.mintedCredentials == nil || m.rememberSecrets == nil || sess == nil || output == "" {
 		return
 	}
-	source := m.mintedCredentials(sess.ProjectID)
+	source := m.mintedCredentials()
 	if source == nil {
 		return
 	}

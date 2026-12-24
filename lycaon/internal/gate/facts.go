@@ -95,6 +95,8 @@ type Match struct {
 	External      bool
 	Local         bool
 	Unrecoverable bool
+	// ProjectFault says why the pack runs here although nobody turned it on.
+	ProjectFault string
 }
 
 // SecretSource records the observed provenance of matched bytes.
@@ -286,9 +288,7 @@ type Facts struct {
 	// FileLeased records granted-path coverage for every filesystem boundary crossing.
 	FileLeased bool
 
-	Detection *Match
-	// DetectionUnread says why the detection producer did not report.
-	DetectionUnread string
+	Detection       *Match
 	Payload         *SecretHit
 	Destination     *Endpoint
 	File            *FileTarget

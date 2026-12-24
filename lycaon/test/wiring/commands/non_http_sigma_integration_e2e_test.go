@@ -11,7 +11,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/detectionpack"
-	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -61,51 +60,33 @@ func TestNonHTTPContractHTTPSocksStillReachPreDialMatch(t *testing.T) {
 }
 
 // A pack that is off on the device and on in one project raises its card in that
-// project and in no other.
+// project and in no other. While the project's file cannot be read, the pack runs
+// and the card names the file.
 func TestProjectDetectionPackRaisesItsCard(t *testing.T) {
 	host := newProgramHost(t)
-	for _, enabled := range []bool{true, false} {
+	for body, enabled := range map[string]bool{
+		"packs:\n  - id: wiring-fixture\n    enabled: true\n": true, "packs: [oh no\n": true, "": false,
+	} {
 		s := host.program(t, "curl -s --max-time 5 http://"+sigmaWiringEgressHost+"/", "")
-		if enabled {
+		if body != "" {
 			overlay := detectionpack.ProjectPacksPath(s.dir)
-			testutil.FailErr(t, "turn the pack on in the project", os.WriteFile(overlay, []byte("packs:\n  - id: wiring-fixture\n    enabled: true\n"), 0o600))
+			testutil.FailErr(t, "turn the pack on in the project", os.WriteFile(overlay, []byte(body), 0o600))
 		}
 		testutil.FailErr(t, "turn the pack off on the device", detectionpack.WriteDisabledIDs(filepath.Dir(s.h.DatabasePath()), []string{"wiring-fixture"}))
 		sigmaWiringInstallDetections(t, s)
-		cited := false
+		cited, namesFile := false, false
 		for _, card := range runCommandWithApprovals(t, s, "decline") {
 			detection := card.ToolApproval.Plan.Presentation.Detection
 			cited = cited || detection != nil && detection.RuleID == sigmaWiringEgressRuleID
+			namesFile = namesFile || slices.ContainsFunc(card.ToolApproval.Plan.Presentation.Cited, func(fact wire.PresentedFact) bool {
+				return strings.Contains(fact.Value, detectionpack.ProjectPacksRelPath())
+			})
 		}
 		if cited != enabled {
-			t.Errorf("card cites the pack = %v where the project turned it on = %v", cited, enabled)
+			t.Errorf("%q: the card cites the pack = %v, want %v", body, cited, enabled)
 		}
-	}
-}
-
-// While a project's pack file cannot be read, a command asks at every posture,
-// and the card names the file.
-func TestUnreadableProjectDetectionPacksAsk(t *testing.T) {
-	host := newProgramHost(t)
-	for _, posture := range gate.AllPostures() {
-		host.usePosture(t, posture)
-		s := host.program(t, "printf ran > out.txt", "")
-		overlay := detectionpack.ProjectPacksPath(s.dir)
-		testutil.FailErr(t, "create the settings folder", os.MkdirAll(filepath.Dir(overlay), 0o700))
-		testutil.FailErr(t, "break the project's pack file", os.WriteFile(overlay, []byte("packs: [oh no\n"), 0o600))
-		cards := runCommandWithApprovals(t, s, "decline")
-		if len(cards) != 1 {
-			t.Errorf("%s: %d approvals, want 1", posture, len(cards))
-			continue
-		}
-		shown := cards[0].ToolApproval.Plan.Presentation
-		if shown.Gate != wire.GateIncompleteFacts || !slices.ContainsFunc(shown.Cited, func(fact wire.PresentedFact) bool {
-			return strings.Contains(fact.Value, detectionpack.ProjectPacksRelPath())
-		}) {
-			t.Errorf("%s: the card does not cite the file: %+v", posture, shown)
-		}
-		if _, err := os.Stat(filepath.Join(s.dir, "out.txt")); err == nil {
-			t.Errorf("%s: the declined command ran", posture)
+		if broken := strings.Contains(body, "oh no"); namesFile != broken {
+			t.Errorf("%q: the card names the file = %v, want %v", body, namesFile, broken)
 		}
 	}
 }

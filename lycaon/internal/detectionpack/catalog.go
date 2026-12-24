@@ -64,6 +64,8 @@ type Catalog struct {
 	// Rejected describes what the person wrote in this project's overlay and the
 	// merge refused, for Settings to render.
 	Rejected []RejectedRow
+	// Fault is set when the project's own choice of packs is unknown.
+	Fault *ProjectFault
 }
 
 // Input is everything one catalog load merges.

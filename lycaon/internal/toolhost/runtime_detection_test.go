@@ -29,11 +29,11 @@ func TestRuntimeDetectionReloadPreservesSealedGate(t *testing.T) {
 		Catalog: extpackstest.StockCatalog(t), Approvals: store})
 	testutil.FailErr(t, "build tool runtime", err)
 	var published atomic.Pointer[runtimeDetectionFixture]
-	r.Authority.SetDetectionSource(func(string) (settings.DetectionSource, error) {
+	r.Authority.SetDetectionSource(func() settings.DetectionSource {
 		if source := published.Load(); source != nil {
-			return source, nil
+			return source
 		}
-		return nil, nil
+		return nil
 	})
 	r.Authority.SealApprovalGate()
 	sealed := r.Authority.gateBuilder.Seal()

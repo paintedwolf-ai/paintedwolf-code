@@ -28,6 +28,9 @@ func ExplainGate(base ApprovalExplanation, decision *gate.Decision) ApprovalExpl
 		base.IfWrong = "Effects on the far side of this channel are not recorded and cannot be shown to you afterwards."
 	case api.GateAuthorityMisuse:
 		base.What = withDetail(base.What, CitedValue(decision, "detection.rule"))
+		if fault := CitedValue(decision, gate.FactKeyDetectionFault); fault != "" {
+			base.What = withDetail(base.What, "every detection pack runs in this project because we "+fault)
+		}
 		base.IfWrong = authorityMisuseIfWrong(
 			gate.EffectLocation(CitedValue(decision, "effect.location")),
 			gate.EffectRecovery(CitedValue(decision, "effect.recovery")),
@@ -81,11 +84,6 @@ func ExplainGate(base ApprovalExplanation, decision *gate.Decision) ApprovalExpl
 		base.What = withDetail(base.What, "this chat has not been granted this capability")
 		base.IfWrong = "Commands in this chat can use the granted local-network axis until the chat is deleted."
 	case api.GateIncompleteFacts:
-		if cause := CitedValue(decision, gate.FactKeyDetectionUnread); cause != "" {
-			base.What = withDetail(base.What, "the detection rules could not all be checked: "+cause)
-			base.IfWrong = "A rule that would have asked about this action was not checked."
-			break
-		}
 		base.What = withDetail(base.What, "a safety check could not run for this action")
 		base.IfWrong = "This is a fault in the app, not a judgement about the action. It asks rather than assuming the check would have passed."
 	}

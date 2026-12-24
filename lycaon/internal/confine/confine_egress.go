@@ -144,6 +144,7 @@ type EgressDetectionCitation struct {
 	RuleID        string
 	RuleTitle     string
 	Level         string
+	ProjectFault  string
 	CorrelationID string
 }
 

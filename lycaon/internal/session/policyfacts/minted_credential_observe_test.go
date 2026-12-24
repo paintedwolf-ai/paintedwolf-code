@@ -28,10 +28,7 @@ func TestMintedCredentialObservationTracksReloads(t *testing.T) {
 	manager := New(nil)
 	manager.SetSources(nil, nil, mintWorkspace{}, nil, nil)
 	var published atomic.Pointer[countingMintSource]
-	manager.SetMintedCredentialSource(func(projectID string) MintedCredentialSource {
-		if projectID != "project" {
-			t.Errorf("rules were read for project %q", projectID)
-		}
+	manager.SetMintedCredentialSource(func() MintedCredentialSource {
 		if source := published.Load(); source != nil {
 			return source
 		}

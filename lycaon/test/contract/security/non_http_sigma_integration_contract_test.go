@@ -219,7 +219,7 @@ func sigmaGateWithDetection(
 	store, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "global.yaml"))
 	testutil.FailErr(t, "NewApprovalStoreAt", err)
 	_ = store.PutGlobal(settings.ApprovalConfig{Posture: posture})
-	return settings.NewRuleApprovalGate(store, settings.Sources{Detections: func(string) (settings.DetectionSource, error) { return src, nil }})
+	return settings.NewRuleApprovalGate(store, settings.Sources{Detections: func() settings.DetectionSource { return src }})
 }
 
 // A detection's correlation id groups related alerts; it never takes part in

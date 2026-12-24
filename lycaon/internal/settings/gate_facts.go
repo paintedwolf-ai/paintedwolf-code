@@ -15,10 +15,6 @@ type DetectionSource interface {
 	MatchAction(action hitl.ProposedAction, posture gate.Posture) (hitl.DetectionMatch, bool)
 }
 
-// DetectionReader returns the rules that hold in one project. An error says why
-// detection did not fully report; a source beside it still matches.
-type DetectionReader func(projectID string) (DetectionSource, error)
-
 // MCPToolPinSource reports tool-definition drift.
 type MCPToolPinSource interface {
 	ToolDefinitionChanged(toolName string) bool
@@ -27,7 +23,7 @@ type MCPToolPinSource interface {
 // Sources are the approval gate's fact producers.
 type Sources struct {
 	// Detections supplies additive approval matches.
-	Detections DetectionReader
+	Detections func() DetectionSource
 	// Pins reports MCP tool-definition drift.
 	Pins MCPToolPinSource
 	// Locations supplies sensitive-path matches.
@@ -74,15 +70,10 @@ func (g *RuleApprovalGate) factsForAction(
 	// Preserve the distinction between absent and empty detection results.
 	var detections DetectionSource
 	if read := g.sources.Detections; read != nil {
-		var err error
-		if detections, err = read(action.Scope.ProjectID); err != nil {
-			facts.DetectionUnread = err.Error()
-		}
+		detections = read()
 	}
 	if detections != nil {
-		if facts.DetectionUnread == "" {
-			facts.Ran |= gate.ProducerDetection
-		}
+		facts.Ran |= gate.ProducerDetection
 		if m, ok := detections.MatchAction(action, cfg.Posture); ok {
 			facts.Detection = detectionFact(m)
 			citation = &m
@@ -220,6 +211,7 @@ func detectionFact(m hitl.DetectionMatch) *gate.Match {
 		External:      m.External || !m.Tagged,
 		Local:         m.Local,
 		Unrecoverable: m.Unrecoverable || !m.Tagged,
+		ProjectFault:  m.ProjectFault,
 	}
 }
 

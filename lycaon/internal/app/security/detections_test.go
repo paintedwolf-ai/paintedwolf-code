@@ -25,8 +25,7 @@ func TestDetectionPublicationRetainsCompleteGenerations(t *testing.T) {
 	t.Parallel()
 	var runtime Detections
 	withdrawn := func() bool {
-		gateSource, err := runtime.GateSource("")
-		return gateSource == nil && err != nil && runtime.MintedCredentialSource("") == nil && runtime.EgressSource("") == nil
+		return runtime.GateSource() == nil && runtime.MintedCredentialSource() == nil && runtime.EgressSource("") == nil
 	}
 	if !withdrawn() {
 		t.Fatal("unpublished catalog reported a source")
@@ -48,7 +47,7 @@ func TestDetectionPublicationRetainsCompleteGenerations(t *testing.T) {
 		workers.Go(func() {
 			for range 100 {
 				if current := runtime.current.Load(); current != nil {
-					if sources, _ := current.forProject("project"); sources.gate == nil || sources.egress == nil {
+					if sources := current.forProject("project"); sources.gate == nil || sources.egress == nil {
 						t.Error("published an incomplete generation")
 					}
 				}
@@ -60,7 +59,7 @@ func TestDetectionPublicationRetainsCompleteGenerations(t *testing.T) {
 	if !withdrawn() {
 		t.Fatal("withdrawn catalog reported a source")
 	}
-	if retained, _ := original.forProject(""); original.catalog != catalog || retained.gate == nil {
+	if original.catalog != catalog || original.forProject("").gate == nil {
 		t.Fatal("publication changed a retained generation")
 	}
 }
@@ -103,12 +102,10 @@ func TestProjectPacksRunWhereTheProjectTurnsThemOn(t *testing.T) {
 		action := fixture.Action()
 		action.Scope.ProjectID = projectID
 		if detectionpack.EffectFromTags(rule.Tags).MintsCredential {
-			hit, _ := detections.MintedCredentialSource(projectID).MintedCredentialRule(action)
+			hit, _ := detections.MintedCredentialSource().MintedCredentialRule(action)
 			return hit.PackID
 		}
-		source, err := detections.GateSource(projectID)
-		testutil.FailErr(t, "read the packs of "+projectID, err)
-		hit, _ := source.MatchAction(action, gate.PostureStrict)
+		hit, _ := detections.GateSource().MatchAction(action, gate.PostureStrict)
 		return hit.PackID
 	}
 	for _, pack := range shipped {
@@ -131,49 +128,50 @@ func TestProjectPacksRunWhereTheProjectTurnsThemOn(t *testing.T) {
 	}
 }
 
-// A project file that cannot be read leaves detection unreported for that
-// project alone, and silences none of the device's rules in any consumer.
-func TestUnreadableProjectPacksAreUnreportedAndKeepTheDeviceRules(t *testing.T) {
+// While a project's choice of packs is unknown, every pack of the device runs
+// there and its matches name the fault. Nothing changes elsewhere.
+func TestUnknownProjectChoiceRunsEveryDevicePack(t *testing.T) {
 	t.Parallel()
 	shipped, _ := extpacks.LoadEffectiveDetectionPacks(extpackstest.StockCatalog(t))
-	catalog, err := detectionpack.LoadCatalog(detectionpack.Input{ConfigDir: t.TempDir(), Contributed: shipped})
+	device := t.TempDir()
+	var off []string
+	for i, pack := range shipped {
+		if i%2 == 0 {
+			off = append(off, pack.ID)
+		}
+	}
+	testutil.FailErr(t, "turn half of the packs off on the device", detectionpack.WriteDisabledIDs(device, off))
+	catalog, err := detectionpack.LoadCatalog(detectionpack.Input{ConfigDir: device, Contributed: shipped})
 	testutil.FailErr(t, "load packs", err)
-	device := detectionpack.NewMatcher(catalog)
 
-	broken := map[string]string{"not yaml": "packs: [oh no\n", "wrong shape": "packs: aws-cli\n", "a folder": ""}
-	dirs := map[string]string{"": "", "sound": t.TempDir()}
-	for name, body := range broken {
+	dirs := map[string]string{"": ""}
+	for name, body := range map[string]string{
+		"sound": "packs: []\n", "empty": "", "one bad entry": "packs:\n  - {id: no-such-pack, enabled: true}\n",
+		"not yaml": "packs: [oh no\n", "wrong shape": "packs: aws-cli\n", "unknown key": "pack:\n  - {id: aws-cli, enabled: true}\n",
+		"entry without a pack": "packs:\n  - {enabled: true}\n",
+	} {
 		dirs[name] = t.TempDir()
 		overlay := detectionpack.ProjectPacksPath(dirs[name])
-		if body == "" {
-			testutil.FailErr(t, "put a folder in its place", os.MkdirAll(overlay, 0o700))
-			continue
-		}
 		testutil.FailErr(t, "create overlay", os.MkdirAll(filepath.Dir(overlay), 0o700))
 		testutil.FailErr(t, "write overlay", os.WriteFile(overlay, []byte(body), 0o600))
 	}
-	projects := func(projectID string) (string, error) {
+	dirs["a folder in its place"] = t.TempDir()
+	testutil.FailErr(t, "put a folder in its place", os.MkdirAll(detectionpack.ProjectPacksPath(dirs["a folder in its place"]), 0o700))
+
+	detections := &Detections{projects: func(projectID string) (string, error) {
 		if dir, ok := dirs[projectID]; ok {
 			return dir, nil
 		}
 		return "", errors.New("the project record is unavailable")
-	}
-	detections := &Detections{projects: projects}
+	}}
 	detections.Publish(catalog)
-
-	for project, unread := range map[string]bool{"": false, "sound": false, "not yaml": true, "wrong shape": true, "a folder": true, "no record": true} {
-		source, err := detections.GateSource(project)
-		if (err != nil) != unread {
-			t.Errorf("project %q: detection unreported = %v, want %v", project, err, unread)
-		}
-		if err != nil && dirs[project] != "" && strings.Contains(err.Error(), dirs[project]) {
-			t.Errorf("project %q: the reason carries an absolute path: %v", project, err)
-		}
-		if source == nil || detections.MintedCredentialSource(project) == nil || detections.EgressSource(project) == nil {
-			t.Errorf("project %q lost the device's rules", project)
-			continue
-		}
+	for project, unknown := range map[string]bool{
+		"": false, "sound": false, "empty": false, "one bad entry": false, "not yaml": true, "wrong shape": true,
+		"unknown key": true, "entry without a pack": true, "a folder in its place": true, "no record": true,
+	} {
+		judged := 0
 		for _, pack := range shipped {
+			offOnDevice := slices.Contains(off, pack.ID)
 			for _, rule := range pack.Rules {
 				if rule.Source != detectionpack.SourceEgressObserved {
 					continue
@@ -182,13 +180,25 @@ func TestUnreadableProjectPacksAreUnreportedAndKeepTheDeviceRules(t *testing.T) 
 				testutil.FailErr(t, "read fixtures", err)
 				corpus, err := detectionpack.ParseFixtures(data)
 				testutil.FailErr(t, "parse fixtures", err)
-				row, _ := corpus.RowFor(rule.Slug)
-				want, _ := detectionpack.NewEgressSource(device).Match(row.Positive[0].Connection(), "", "")
-				got, _ := detections.EgressSource(project).Match(row.Positive[0].Connection(), "", "")
-				if got.RuleID != want.RuleID {
-					t.Errorf("project %q: %s/%s answered by %q, want %q", project, pack.ID, rule.Slug, got.RuleID, want.RuleID)
+				row, ok := corpus.RowFor(rule.Slug)
+				if !ok {
+					continue
+				}
+				judged++
+				hit, matched := detections.EgressSource(project).Match(row.Positive[0].Connection(), "", "")
+				if (!offOnDevice || unknown) && !matched {
+					t.Errorf("project %q: %s/%s did not run", project, pack.ID, rule.Slug)
+				}
+				if matched && (hit.ProjectFault != "") != (unknown && slices.Contains(off, hit.PackID)) {
+					t.Errorf("project %q: a match of %s gives the fault %q", project, hit.PackID, hit.ProjectFault)
+				}
+				if dirs[project] != "" && strings.Contains(hit.ProjectFault, dirs[project]) {
+					t.Errorf("project %q: the fault carries an absolute path: %q", project, hit.ProjectFault)
 				}
 			}
+		}
+		if judged == 0 {
+			t.Fatal("no shipped rule was judged")
 		}
 	}
 }

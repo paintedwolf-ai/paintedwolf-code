@@ -30,7 +30,7 @@ type Service struct {
 	Pipeline                   *oar.GuardPipeline
 	MCP                        MCPRuntimeView
 	doomLoop                   loopguard.DoomLoopGuard
-	mintedCredentials          func(projectID string) MintedCredentialSource
+	mintedCredentials          func() MintedCredentialSource
 	rememberSecrets            secretmatch.RememberFunc
 	secretFP                   *secretmatch.Fingerprinter
 	harvestHas                 HarvestedFingerprint

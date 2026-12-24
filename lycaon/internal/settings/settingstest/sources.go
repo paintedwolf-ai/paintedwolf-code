@@ -6,5 +6,5 @@ import (
 )
 
 func EmptySources() settings.Sources {
-	return settings.Sources{Detections: func(string) (settings.DetectionSource, error) { return gatefixture.EmptyDetections{}, nil }}
+	return settings.Sources{Detections: func() settings.DetectionSource { return gatefixture.EmptyDetections{} }}
 }
