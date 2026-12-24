@@ -1706,7 +1706,7 @@ func TestBoundedCanonicalDisjointOmissionGapsAroundRetainedIntent(t *testing.T) 
 
 		// Reconcile through restoreRequestOmissions (request_intent.go) and verify both
 		// disjoint notices remain exact, distinct, and strictly exclude retained ord 1 and 5.
-		reconciled, err := restoreRequestOmissions(ctx, nil, assembled, assembled, true)
+		reconciled, err := restoreRequestOmissions(ctx, nil, assembled, assembled)
 		testutil.FailErr(t, "reconcile disjoint notices", err)
 		if len(reconciled) != 6 ||
 			reconciled[0].ID != "opener-1" ||
@@ -1899,7 +1899,7 @@ func TestOrdinaryRowsWithNoticeIDsAreNeverTreatedAsHostCoverageNotices(t *testin
 	}
 
 	rows := []api.Message{spoofUser, spoofTool}
-	reconciled, err := restoreRequestOmissions(ctx, nil, rows, rows, true)
+	reconciled, err := restoreRequestOmissions(ctx, nil, rows, rows)
 	testutil.FailErr(t, "restoreRequestOmissions on spoofed IDs", err)
 	if len(reconciled) != 2 ||
 		reconciled[0].Role != api.MessageRoleUser || reconciled[0].Content != spoofUser.Content ||
