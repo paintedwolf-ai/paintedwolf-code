@@ -16,7 +16,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -63,14 +62,7 @@ func runRm(inv *invocation) error {
 		if err != nil {
 			return 0, err
 		}
-		record, err := evidence.BeginFileTransfer(inv.ctx, evidence.FileTransfer{From: bound.Resolved.Abs})
-		if err != nil {
-			return 0, err
-		}
 		result, err := inv.owners.Operations.Delete.Delete(inv.ctx, native.DeleteInput{Memory: inv.owners.Revisions.Memory, Paths: []string{bound.Resolved.Abs}, FilesOnly: !recursive && !directories, Recursive: recursive, Force: force}, inv.tc)
-		if len(result.Deleted) > 0 {
-			record(true)
-		}
 		// The owner reports the operand as given and the entries beneath it
 		// scope-relative; both map back onto the bound path.
 		scope := filepath.ToSlash(bound.Resolved.ScopeRel) + "/"
@@ -137,14 +129,7 @@ func runMv(inv *invocation) error {
 		if err != nil {
 			return 0, err
 		}
-		record, err := evidence.BeginFileTransfer(inv.ctx, evidence.FileTransfer{From: source.Resolved.Abs, To: to})
-		if err != nil {
-			return 0, err
-		}
 		result, err := inv.owners.Operations.Move.Move(inv.ctx, native.MoveInput{Memory: inv.owners.Revisions.Memory, Pairs: []native.FilePair{{From: source.Resolved.Abs, To: to}}, NoClobber: noClobber, Directories: true}, inv.tc)
-		if len(result.Moved)+len(result.DestinationCopied) > 0 {
-			record(len(result.Moved) > 0)
-		}
 		if len(result.Moved) > 0 {
 			inv.verbose("renamed %s -> %s", quote(operand), quote(inv.destinationDisplay(dest, to)))
 		}
@@ -185,14 +170,7 @@ func runCp(inv *invocation) error {
 		if err != nil {
 			return 0, err
 		}
-		record, err := evidence.BeginFileTransfer(inv.ctx, evidence.FileTransfer{From: source.Resolved.Abs, To: to})
-		if err != nil {
-			return 0, err
-		}
 		result, err := operation.CopyPair(inv.ctx, native.FilePair{From: source.Resolved.Abs, To: to}, inv.tc)
-		if result.Effects > 0 {
-			record(false)
-		}
 		shown := inv.destinationDisplay(dest, to)
 		for _, copied := range result.Copied {
 			inv.verbose("%s -> %s", quote(displayed(copied.From, source.Resolved.Abs, operand)), quote(displayed(copied.To, to, shown)))

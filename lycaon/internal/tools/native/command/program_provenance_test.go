@@ -31,18 +31,12 @@ func (f *fakeProvenanceStore) seed(sessionID, path string, urls ...string) {
 	f.custody[sessionID+"\x00"+path] = append([]string(nil), urls...)
 }
 
-func (f *fakeProvenanceStore) ExternalCustodyURLsForPaths(_ context.Context, sessionID, _ string, paths []string) ([]string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var urls []string
-	for _, p := range paths {
-		for _, u := range f.custody[sessionID+"\x00"+p] {
-			if !slices.Contains(urls, u) {
-				urls = append(urls, u)
-			}
-		}
-	}
-	return urls, nil
+func (f *fakeProvenanceStore) ExternalCustody(_ context.Context, sessionID, _ string) (evidence.CustodyLookup, error) {
+	return func(path string) []string {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return slices.Clone(f.custody[sessionID+"\x00"+path])
+	}, nil
 }
 
 func TestOpTrackerContextAndNilSafety(t *testing.T) {
