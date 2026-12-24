@@ -36,9 +36,11 @@ func TestReusedSessionPromptFollowsRecordRules(t *testing.T) {
 		}
 		contractcheck.FailErr(t, "write repository rules", os.WriteFile(filepath.Join(dir, ".paintedwolf", "approvals.yaml"), []byte(rules), 0o600))
 	}
-	start := func() string {
-		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{ProviderID: "mock", Model: "mock"}, dir)
-		contractcheck.FailErr(t, "create session", err)
+	first, err := h.CreateHarnessSession(t, api.CreateSessionRequest{ProviderID: "mock", Model: "mock"}, dir)
+	contractcheck.FailErr(t, "create session", err)
+	another := func() string {
+		sess, err := h.Store.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: first.ProjectID, ProviderID: "mock", Model: "mock"}, first.ProjectID)
+		contractcheck.FailErr(t, "create another session", err)
 		return sess.ID
 	}
 	standing := func(sessionID string) string {
@@ -55,7 +57,7 @@ func TestReusedSessionPromptFollowsRecordRules(t *testing.T) {
 	}
 
 	deny()
-	reused := start()
+	reused := first.ID
 	open := standing(reused)
 	if !strings.Contains(open, "records.db") {
 		t.Fatal("a coordinator who may read every record is not shown their database")
@@ -70,7 +72,7 @@ func TestReusedSessionPromptFollowsRecordRules(t *testing.T) {
 		if after == open {
 			t.Errorf("with %v denied, the chat keeps the prompt it had before", denied)
 		}
-		if fresh := standing(start()); after != fresh {
+		if fresh := standing(another()); after != fresh {
 			t.Errorf("with %v denied, a reused chat and a new one are told different things:\n%s", denied, firstDifference(after, fresh))
 		}
 		if len(denied) == len(recordrelations.Kinds()) && strings.Contains(after, "records.db") {
