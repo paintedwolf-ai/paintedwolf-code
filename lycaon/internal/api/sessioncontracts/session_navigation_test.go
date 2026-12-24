@@ -146,6 +146,45 @@ func placedBranch(t *testing.T, stateRoot, jobID string) (branch string, disconn
 	return branch, func() { testutil.FailErr(t, "disconnect the volume", os.RemoveAll(folder)) }
 }
 
+// A workspace on a volume that is not connected has no answer yet, so a link
+// into it keeps the one it has.
+func TestMessageNavigationKeepsLinksIntoAnAbsentVolume(t *testing.T) {
+	database := testdbfixture.Open(t, "placed.db")
+	primary := t.TempDir()
+	queue := worker.NewSQLServices(database, 1).Queue
+	srv := contractfixture.NewTestServer(t, func(d *hostapi.Dependencies) {
+		d.Core.Database = database
+		d.Core.Store = store.NewSQL(database)
+		d.Core.Projects = project.NewSQLRegistry(database)
+		d.Workflow.Workers = queue
+	})
+	proj := contractfixture.CreateProjectForTest(t, srv, primary)
+	sess := contractfixture.CreateSessionForProject(t, srv, proj.ID)
+	jobID, err := queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
+		AgentType: "implementer",
+		Prompt:    "a", Brief: "a", ProjectID: proj.ID, ParentSessionID: sess.ID,
+		WorkspacePath: primary,
+		Scope:         &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue placed worker", err)
+	branch, disconnect := placedBranch(t, db.DataDir(database), jobID)
+	testutil.FailErr(t, "placed branch meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), workspace.JobMeta{
+		Roots:            []workspace.JobMetaRoot{{ID: proj.Roots[0].ID, Label: proj.Roots[0].Label, Path: primary, IsPrimary: true}},
+		SnapshotComplete: true,
+	}))
+	workertest.BindBranch(t, database, jobID, branch)
+	disconnect()
+	p, err := srv.Sources.Workspace.ProjectRegistry.Get(t.Context(), proj.ID)
+	testutil.FailErr(t, "get project", err)
+	refs := []wire.NavigationReference{
+		{ID: "ref-away", Syntax: "link", Mention: "primary.go", ProjectID: proj.ID, RootID: proj.Roots[0].ID, Path: "primary.go", Explicit: true, Status: wire.NavigationPending},
+	}
+	out, err := srv.Admin.SessionAdmin.Navigation.ResolveNavigationJob(t.Context(), people.Person{ID: sess.OwnerPersonID}, sess.ID, p, jobID, refs)
+	if !errors.Is(err, workspace.ErrBranchVolumeUnavailable) || !reflect.DeepEqual(out, refs) {
+		t.Fatalf("link into an absent volume = %+v, %v", out, err)
+	}
+}
+
 func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) {
 	database := testdbfixture.Open(t, "worker_workspace_nav.db")
 	primary := t.TempDir()
@@ -294,29 +333,6 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 	testutil.FailErr(t, "resolve worker link", err)
 	if len(goneOut) != 1 || goneOut[0].Status != wire.NavigationUnavailable || goneOut[0].UnavailableReason != wire.NavigationUnavailableReasonWorkspaceGone {
 		t.Fatalf("gone worker navigation = %+v, want unavailable/workspace_gone", goneOut)
-	}
-
-	// A workspace on a volume that is not connected has no answer yet, so the link keeps the one it has.
-	awayJobID, err := queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
-		AgentType: "implementer",
-		Prompt:    "a", Brief: "a", ProjectID: proj.ID, ParentSessionID: sess.ID,
-		WorkspacePath: primary,
-		Scope:         &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
-	})
-	testutil.FailErr(t, "enqueue placed worker", err)
-	awayBranch, disconnect := placedBranch(t, db.DataDir(database), awayJobID)
-	testutil.FailErr(t, "placed branch meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(awayBranch), workspace.JobMeta{
-		Roots:            []workspace.JobMetaRoot{{ID: rootID, Label: proj.Roots[0].Label, Path: primary, IsPrimary: true}},
-		SnapshotComplete: true,
-	}))
-	workertest.BindBranch(t, database, awayJobID, awayBranch)
-	disconnect()
-	awayRefs := []wire.NavigationReference{
-		{ID: "ref-away", Syntax: "link", Mention: "primary.go", ProjectID: proj.ID, RootID: rootID, Path: "primary.go", Explicit: true, Status: wire.NavigationPending},
-	}
-	awayOut, err := srv.Admin.SessionAdmin.Navigation.ResolveNavigationJob(t.Context(), owner, sess.ID, p, awayJobID, awayRefs)
-	if !errors.Is(err, workspace.ErrBranchVolumeUnavailable) || !reflect.DeepEqual(awayOut, awayRefs) {
-		t.Fatalf("link into an absent volume = %+v, %v", awayOut, err)
 	}
 
 	// 4. Shared-scope worker resolves against the project trunk with no worker_id or workspace_key.
