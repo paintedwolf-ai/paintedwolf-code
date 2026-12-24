@@ -106,7 +106,7 @@ func runOriginCommand(t *testing.T, f *programtest.Fixture, source string, fails
 }
 
 // originFiles lists the files by the path that origins are recorded under. What
-// Git and the app keep beside them is left out.
+// Git, the app and Apple's developer tools keep beside them is left out.
 func originFiles(t *testing.T, f *programtest.Fixture) []string {
 	t.Helper()
 	var files []string
@@ -117,7 +117,7 @@ func originFiles(t *testing.T, f *programtest.Fixture) []string {
 				return err
 			case entry.IsDir() && (path.Base(name) == ".git" || path.Base(name) == ".paintedwolf"):
 				return fs.SkipDir
-			case path.Base(name) != ".git" && !entry.IsDir():
+			case path.Base(name) != ".git" && path.Base(name) != "xcrun_db" && !entry.IsDir():
 				files = append(files, path.Join(prefix, name))
 			}
 			return nil
