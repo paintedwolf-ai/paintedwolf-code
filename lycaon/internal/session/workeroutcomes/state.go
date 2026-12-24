@@ -641,7 +641,7 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 			}); ok {
 				if rev, digest := src.Revision(ctx, src.SourceEvidenceRoot(ctx, sess)); rev != "" && digest != "" {
 					sourceArtifact = &progress.VerificationArtifact{
-						Kind:     "source_tree",
+						Kind:     progress.VerificationArtifactSourceTree,
 						Identity: digest,
 						Version:  rev,
 					}

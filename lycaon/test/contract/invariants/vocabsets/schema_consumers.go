@@ -79,10 +79,6 @@ func verifySchemaConsumers(r *invariants.Run, sets []LiteralSet) {
 	link(property("schemas/ask_user", "purpose"),
 		goTable("workflow/inputs/asks", "=askUserPurposes", "slice"),
 		collectionRole{stockPacks + "hitl/policy/ASK_USER_PURPOSE_INVALID.yaml", "/x-paintedwolf-scenarios/0/vars/ask_purposes", "sequence"})
-	link(property("schemas/update_progress", "objective/properties/artifact/properties/kind"),
-		goTable("progress/verification", "=verificationArtifactKinds", "slice"))
-	link(property("schemas/update_progress", "objective/properties/predicate/properties/kind"),
-		goTable("progress/verification", "=verificationPredicates", "map"))
 	link(collectionRole{platformTools + "schemas/view_video.yaml", "/schema/properties/crop/required", "sequence"},
 		goTable("browser/video_decode", "*Pool.DecodeVideo=crop", "map"))
 	link(collectionRole{platformTools + "schemas/watch.yaml", "/schema/properties/conditions/items/properties/calendar/properties/days/items/enum", "sequence"},

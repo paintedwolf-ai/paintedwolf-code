@@ -68,7 +68,7 @@ func ProgressHandler(store progress.Store, scopeKey ProgressScopeKey, reconcilia
 		var sourceArtifact *progress.VerificationArtifact
 		if rev, digest := sourceledger.VerificationState(ctx, tctx.Source.Observations, tools.HostWriteRoot(tctx)); rev != "" && digest != "" {
 			sourceArtifact = &progress.VerificationArtifact{
-				Kind:     "source_tree",
+				Kind:     progress.VerificationArtifactSourceTree,
 				Identity: digest,
 				Version:  rev,
 			}
