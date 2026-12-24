@@ -5,7 +5,7 @@ import (
 )
 
 func collectTogether(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (*CandidateNode, error) {
-	collectedNode := newNode(CandidateNode{Kind: SequenceNode, Tag: "!!seq"})
+	collectedNode := &CandidateNode{Kind: SequenceNode, Tag: "!!seq"}
 	for el := context.MatchingNodes.Front(); el != nil; el = el.Next() {
 		candidate := el.Value.(*CandidateNode)
 		collectExpResults, err := d.GetMatchingNodes(context.SingleReadonlyChildContext(candidate), expressionNode)
@@ -26,7 +26,7 @@ func collectOperator(d *dataTreeNavigator, context Context, expressionNode *Expr
 
 	if context.MatchingNodes.Len() == 0 {
 		log.Debugf("nothing to collect")
-		node := newNode(CandidateNode{Kind: SequenceNode, Tag: "!!seq", Value: "[]"})
+		node := &CandidateNode{Kind: SequenceNode, Tag: "!!seq", Value: "[]"}
 		return context.SingleChildContext(node), nil
 	}
 

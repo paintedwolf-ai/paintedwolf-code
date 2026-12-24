@@ -1,138 +1,305 @@
---- a/pkg/yqlib/candidate_node.go
-+++ b/pkg/yqlib/candidate_node.go
-@@ -44,7 +44,7 @@
- )
- 
- func createStringScalarNode(stringValue string) *CandidateNode {
--	var node = &CandidateNode{Kind: ScalarNode}
-+	var node = newNode(CandidateNode{Kind: ScalarNode})
- 	node.Value = stringValue
- 	if stringValue == "<<" {
- 		node.Tag = "!!merge"
-@@ -55,7 +55,7 @@
+--- a/pkg/yqlib/all_at_once_evaluator.go
++++ b/pkg/yqlib/all_at_once_evaluator.go
+@@ -24,6 +24,12 @@
+ 	return &allAtOnceEvaluator{treeNavigator: NewDataTreeNavigator()}
  }
  
- func createScalarNode(value interface{}, stringValue string) *CandidateNode {
--	var node = &CandidateNode{Kind: ScalarNode}
-+	var node = newNode(CandidateNode{Kind: ScalarNode})
- 	node.Value = stringValue
- 
- 	switch value.(type) {
-@@ -123,9 +123,9 @@
++// NewAllAtOnceEvaluator returns an evaluator that works in the account.
++func (m *Memory) NewAllAtOnceEvaluator() Evaluator {
++	InitExpressionParser()
++	return &allAtOnceEvaluator{treeNavigator: &dataTreeNavigator{memory: m}}
++}
++
+ func (e *allAtOnceEvaluator) EvaluateNodes(expression string, nodes ...*CandidateNode) (*list.List, error) {
+ 	inputCandidates := list.New()
+ 	for _, node := range nodes {
+--- a/pkg/yqlib/candidate_node.go
++++ b/pkg/yqlib/candidate_node.go
+@@ -120,6 +120,8 @@
+ 	// EncodeHint controls how a mapping node is serialised by format-specific encoders
+ 	// (e.g. TOML, HCL) that support both inline and block/section representations.
+ 	EncodeHint EncodeHint
++
++	memory *Memory
  }
  
  func (n *CandidateNode) CreateChild() *CandidateNode {
--	return &CandidateNode{
-+	return newNode(CandidateNode{
- 		Parent: n,
--	}
-+	})
+@@ -272,11 +274,11 @@
  }
  
- func (n *CandidateNode) SetDocument(idx uint) {
-@@ -352,11 +352,12 @@
+ func (n *CandidateNode) AddKeyValueChild(rawKey *CandidateNode, rawValue *CandidateNode) (*CandidateNode, *CandidateNode) {
+-	key := rawKey.Copy()
++	key := rawKey.copyInto(n.memory)
+ 	key.SetParent(n)
+ 	key.IsMapKey = true
+ 
+-	value := rawValue.Copy()
++	value := rawValue.copyInto(n.memory)
+ 	value.SetParent(n)
+ 	value.IsMapKey = false // force this, incase we are creating a value from a key
+ 	value.Key = key
+@@ -286,7 +288,7 @@
  }
  
- func (n *CandidateNode) CreateReplacement(kind Kind, tag string, value string) *CandidateNode {
--	node := &CandidateNode{
-+	reserveText(len(value))
-+	node := newNode(CandidateNode{
- 		Kind:  kind,
- 		Tag:   tag,
- 		Value: value,
--	}
-+	})
- 	return n.CopyAsReplacement(node)
+ func (n *CandidateNode) AddChild(rawChild *CandidateNode) {
+-	value := rawChild.Copy()
++	value := rawChild.copyInto(n.memory)
+ 	value.SetParent(n)
+ 	value.IsMapKey = false
+ 
+@@ -361,7 +363,7 @@
  }
  
-@@ -399,7 +400,7 @@
- 		copyKey = n.Key.Copy()
+ func (n *CandidateNode) CopyAsReplacement(replacement *CandidateNode) *CandidateNode {
+-	newCopy := replacement.Copy()
++	newCopy := replacement.copyInto(n.memory)
+ 	newCopy.Parent = n.Parent
+ 
+ 	if n.IsMapKey {
+@@ -384,19 +386,28 @@
+ }
+ 
+ func (n *CandidateNode) Copy() *CandidateNode {
+-	return n.doCopy(true)
++	return n.copyInto(n.memory)
+ }
+ 
+ func (n *CandidateNode) CopyWithoutContent() *CandidateNode {
+-	return n.doCopy(false)
++	return n.doCopy(n.memory, false)
++}
++
++// copyInto copies n for an owner with the given account; an owner that has
++// none yet leaves the copy in the account of n.
++func (n *CandidateNode) copyInto(memory *Memory) *CandidateNode {
++	if memory == nil {
++		memory = n.memory
++	}
++	return n.doCopy(memory, true)
+ }
+ 
+-func (n *CandidateNode) doCopy(cloneContent bool) *CandidateNode {
++func (n *CandidateNode) doCopy(memory *Memory, cloneContent bool) *CandidateNode {
+ 	var content []*CandidateNode
+ 
+ 	var copyKey *CandidateNode
+ 	if n.Key != nil {
+-		copyKey = n.Key.Copy()
++		copyKey = n.Key.copyInto(memory)
  	}
  
--	clone := &CandidateNode{
-+	clone := newNode(CandidateNode{
- 		Kind:  n.Kind,
- 		Style: n.Style,
- 
-@@ -432,7 +433,7 @@
- 		IsMapKey:         n.IsMapKey,
+ 	clone := &CandidateNode{
+@@ -433,6 +444,7 @@
  
  		EncodeHint: n.EncodeHint,
--	}
-+	})
+ 	}
++	memory.adopt(clone)
  
  	if cloneContent {
  		clone.AddChildren(n.Content)
---- a/pkg/yqlib/lib.go
-+++ b/pkg/yqlib/lib.go
-@@ -102,10 +102,10 @@
+--- a/pkg/yqlib/data_tree_navigator.go
++++ b/pkg/yqlib/data_tree_navigator.go
+@@ -15,6 +15,7 @@
+ }
  
- func parseSnippet(value string) (*CandidateNode, error) {
- 	if value == "" {
--		return &CandidateNode{
-+		return newNode(CandidateNode{
- 			Kind: ScalarNode,
- 			Tag:  "!!null",
--		}, nil
-+		}), nil
+ type dataTreeNavigator struct {
++	memory *Memory
+ }
+ 
+ func NewDataTreeNavigator() DataTreeNavigator {
+@@ -61,7 +62,10 @@
  	}
- 	decoder := NewYamlDecoder(ConfiguredYamlPreferences)
- 	err := decoder.Init(strings.NewReader(value))
+ 	handler := expressionNode.Operation.OperationType.Handler
+ 	if handler != nil {
+-		return handler(d, context, expressionNode)
++		d.memory.adoptAll(context)
++		result, err := handler(d, context, expressionNode)
++		d.memory.adoptAll(result)
++		return result, err
+ 	}
+ 	return Context{}, fmt.Errorf("unknown operator %v", expressionNode.Operation.OperationType.Type)
+ 
+--- a/pkg/yqlib/lexer_participle.go
++++ b/pkg/yqlib/lexer_participle.go
+@@ -427,16 +427,16 @@
+ 		noEmpty := hasOptionParameter(value, "ne")
+ 		noUnset := hasOptionParameter(value, "nu")
+ 		failFast := hasOptionParameter(value, "ff")
+-		envsubstOpType.Type = "ENVSUBST"
++		name := envsubstOpType.Type
+ 		prefs := envOpPreferences{NoUnset: noUnset, NoEmpty: noEmpty, FailFast: failFast}
+ 		if noEmpty {
+-			envsubstOpType.Type = envsubstOpType.Type + "_NO_EMPTY"
++			name += "_NO_EMPTY"
+ 		}
+ 		if noUnset {
+-			envsubstOpType.Type = envsubstOpType.Type + "_NO_UNSET"
++			name += "_NO_UNSET"
+ 		}
+ 
+-		op := &Operation{OperationType: envsubstOpType, Value: envsubstOpType.Type, StringValue: value, Preferences: prefs}
++		op := &Operation{OperationType: envsubstOpType, Value: name, StringValue: value, Preferences: prefs}
+ 		return &token{TokenType: operationToken, Operation: op}, nil
+ 	}
+ }
 --- /dev/null
 +++ b/pkg/yqlib/memory.go
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,98 @@
 +package yqlib
 +
 +import (
 +	"regexp"
 +	"strings"
++	"unsafe"
 +)
 +
-+// Reserve, when set, is told what an expression is about to hold: a new node,
-+// or bytes of text, with a nil node. It ends the evaluation by panicking; its
-+// caller recovers. It is unset while a caller reads input it accounts for
-+// itself.
-+var Reserve func(node *CandidateNode, bytes int)
++const nodeBytes = int(unsafe.Sizeof(CandidateNode{}))
 +
-+func newNode(n CandidateNode) *CandidateNode {
-+	node := &n
-+	if Reserve != nil {
-+		Reserve(node, 0)
++// Memory accounts for what one evaluation holds. Reserve is told of a new
++// node, or of bytes with a nil node, before the evaluation holds them; it
++// refuses by panicking, and the caller of the evaluation recovers. A nil
++// Memory accounts for nothing.
++//
++// Every node an evaluation works on names its account, and copies and children
++// inherit it, so evaluations that run at once share nothing.
++type Memory struct {
++	Reserve func(node *CandidateNode, bytes int)
++}
++
++func (m *Memory) reserve(bytes int) {
++	if m != nil {
++		m.Reserve(nil, bytes)
++	}
++}
++
++// Own puts a decoded document in the account without reserving it.
++func (m *Memory) Own(document *CandidateNode) {
++	document.memory = m
++	for _, child := range document.Content {
++		m.Own(child)
++	}
++}
++
++// adopt reserves a tree that was built outside the account.
++func (m *Memory) adopt(node *CandidateNode) *CandidateNode {
++	if m == nil || node == nil || node.memory != nil {
++		return node
++	}
++	node.memory = m
++	m.Reserve(node, 0)
++	for _, child := range node.Content {
++		m.adopt(child)
 +	}
 +	return node
 +}
 +
-+func reserveText(bytes int) {
-+	if Reserve != nil {
-+		Reserve(nil, bytes)
++func (m *Memory) adoptAll(context Context) {
++	if m == nil || context.MatchingNodes == nil {
++		return
++	}
++	for el := context.MatchingNodes.Front(); el != nil; el = el.Next() {
++		m.adopt(el.Value.(*CandidateNode))
 +	}
 +}
 +
-+// reserveSubstitution allows for the text that replaces every match, in which
-+// each reference is at most the match itself.
-+func reserveSubstitution(original string, regex *regexp.Regexp, replacement string) {
-+	if Reserve == nil {
++// reserveMatches allows for what each match of a pattern adds.
++func (m *Memory) reserveMatches(text string, regex *regexp.Regexp, added func(match string) int) {
++	if m == nil {
 +		return
 +	}
-+	references := strings.Count(replacement, "$")
-+	reserveText(len(original))
-+	regex.ReplaceAllStringFunc(original, func(match string) string {
-+		reserveText(len(replacement) + references*len(match))
++	regex.ReplaceAllStringFunc(text, func(match string) string {
++		m.reserve(added(match))
 +		return ""
 +	})
 +}
 +
-+// reserveDecoded allows for the nodes that text can be decoded to, which its
-+// delimiters bound.
-+func reserveDecoded(text string) {
-+	if Reserve == nil {
++// reserveEncoded allows for the text of a node: each line is indented once for
++// every level above it.
++func (m *Memory) reserveEncoded(node *CandidateNode, indent, depth int) {
++	if m == nil {
 +		return
 +	}
-+	reserveText(len(text))
++	m.reserve(2*len(node.Value) + (depth+1)*(max(indent, 0)+1))
++	for _, child := range node.Content {
++		m.reserveEncoded(child, indent, depth+1)
++	}
++}
++
++// reserveDecoded allows for the nodes that text can be decoded to, which its
++// delimiters bound.
++func (m *Memory) reserveDecoded(text string, format *Format) {
++	if m == nil {
++		return
++	}
++	delimiters := ",:\n[{<-="
++	if format != YamlFormat && format != JSONFormat {
++		delimiters += ".\t"
++	}
++	nodes := 1
 +	for i := range len(text) {
-+		if strings.IndexByte(",:\n[{<-=", text[i]) >= 0 {
-+			Reserve(&CandidateNode{}, 0)
++		if strings.IndexByte(delimiters, text[i]) >= 0 {
++			nodes++
 +		}
++	}
++	m.reserve(len(text) + nodes*nodeBytes)
++}
+--- /dev/null
++++ b/pkg/yqlib/memory_test.go
+@@ -0,0 +1,56 @@
++package yqlib
++
++import (
++	"container/list"
++	"strings"
++	"testing"
++)
++
++// What an operator yields is in the account of its evaluation, down to the
++// last child: the next operator multiplies only what is accounted for.
++func TestEveryResultIsInTheAccountOfItsEvaluation(t *testing.T) {
++	const input = `{a: [1, 2, 3], b: {c: x, d: "a,b"}, e: [{k: 1, v: x}, {k: 2, v: y}], n: null}`
++	for _, expression := range []string{
++		`.`, `..`, `.a[]`, `.a[5]`, `.z.y`, `.a[7] = 1`, `.b.q = {"r": [1]}`, `del(.a[0])`,
++		`[1, "x", null, true]`, `{"k": .a[]}`, `[.a[] | . * 2]`, `.a + .a`, `.b * {"c": {"z": 1}}`, `.a - [1]`, `"x" * 3`, `"a,b" / ","`,
++		`.b | keys`, `.a | keys`, `.b | to_entries`, `.a | to_entries`, `.b | with_entries(.value += "z")`, `.b | to_entries | from_entries`,
++		`.a | map(. + 1)`, `.b | map_values("n")`, `.a | reverse`, `.a | sort`, `.e | sort_by(.k)`, `.e | group_by(.k)`, `.e | unique_by(.v)`,
++		`.a | unique`, `[[1, [2]], 3] | flatten`, `[[1], [2, 3], []] | pivot`, `[{"a": 1}, {"b": 2}] | pivot`, `.b | pick(["c"])`, `.b | omit(["c"])`,
++		`.b.d | split(",")`, `.a | join("-")`, `.b.d | sub("a", "z")`, `.b.d | match("(a),(b)")`, `.b.d | [match("."; "g")]`, `.b.d | capture("(?P<l>a)")`, `.b.d | test("a")`,
++		`"\(.b.c) \(.a)"`, `.b | to_yaml`, `.b | to_json(2)`, `"{x: [1, 2]}" | from_yaml`, `"x: 1" | from_yaml | .x`, `.a[0] | parent`, `.a[0] | parents`, `.a[0] | path`, `.b.c | key`,
++		`.a as $x | $x`, `.a[] as $i ireduce (0; . + $i)`, `.a | length`, `.a | has(1)`, `.a | any`, `.a | contains([1])`, `.a[0] == 1`, `.a[0] < 2`, `.n // "d"`, `.a | first`, `.a | shuffle`,
++		`select(.a)`, `.. | select(tag == "!!str")`, `.b | tag`, `.b | kind`, `.b style = "flow"`, `now`, `explode(.)`, `with(.b; .c = 1)`, `eval(".a")`, `empty`,
++	} {
++		t.Run(expression, func(t *testing.T) {
++			decoder := NewYamlDecoder(ConfiguredYamlPreferences)
++			if err := decoder.Init(strings.NewReader(input)); err != nil {
++				t.Fatal("open the document:", err)
++			}
++			document, err := decoder.Decode()
++			if err != nil {
++				t.Fatal("read the document:", err)
++			}
++			memory := &Memory{Reserve: func(*CandidateNode, int) {}}
++			memory.Own(document)
++			matches := list.New()
++			matches.PushBack(document)
++			results, err := memory.NewAllAtOnceEvaluator().EvaluateCandidateNodes(expression, matches)
++			if err != nil {
++				t.Fatal("evaluate:", err)
++			}
++			for el := results.Front(); el != nil; el = el.Next() {
++				requireAccount(t, el.Value.(*CandidateNode), memory)
++			}
++		})
++	}
++}
++
++func requireAccount(t *testing.T, node *CandidateNode, memory *Memory) {
++	t.Helper()
++	if node.memory != memory {
++		t.Errorf("%s %q at %s is outside the account", node.Tag, node.Value, node.GetNicePath())
++	}
++	for _, child := range node.Content {
++		requireAccount(t, child, memory)
 +	}
 +}
 --- a/pkg/yqlib/operator_add.go
@@ -141,213 +308,81 @@
  		if rhsTag == "!!null" {
  			target.Value = lhs.Value
  		} else {
-+			reserveText(len(lhs.Value) + len(rhs.Value))
++			target.memory.reserve(len(lhs.Value) + len(rhs.Value))
  			target.Value = lhs.Value + rhs.Value
  		}
  
  	} else if rhsTag == "!!str" {
  		target.Tag = rhs.Tag
-+		reserveText(len(lhs.Value) + len(rhs.Value))
++		target.memory.reserve(len(lhs.Value) + len(rhs.Value))
  		target.Value = lhs.Value + rhs.Value
  	} else if lhsTag == "!!int" && rhsTag == "!!int" {
  		format, lhsNum, err := parseInt64(lhs.Value)
 --- a/pkg/yqlib/operator_anchors_aliases.go
 +++ b/pkg/yqlib/operator_anchors_aliases.go
-@@ -162,7 +162,7 @@
- 				sequence = sequence.Alias
- 			}
- 			if sequence.Kind != SequenceNode {
--				sequence = &CandidateNode{Content: []*CandidateNode{sequence}}
-+				sequence = newNode(CandidateNode{Content: []*CandidateNode{sequence}})
- 			}
- 			for index := 0; index < len(sequence.Content); index = index + 1 {
- 				// for merge anchors, we only set them if the key is not already in node or the newContent
---- a/pkg/yqlib/operator_booleans.go
-+++ b/pkg/yqlib/operator_booleans.go
-@@ -28,7 +28,7 @@
- 	owner := lhs
- 
- 	if lhs == nil && rhs == nil {
--		owner = &CandidateNode{}
-+		owner = newNode(CandidateNode{})
- 	} else if lhs == nil {
- 		owner = rhs
- 	}
-@@ -50,7 +50,7 @@
- 		if lhsBool = isTruthyNode(lhs); lhsBool != targetBool {
- 			return nil, err
- 		}
--		owner := &CandidateNode{}
-+		owner := newNode(CandidateNode{})
- 		if lhs != nil {
- 			owner = lhs
- 		}
---- a/pkg/yqlib/operator_collect.go
-+++ b/pkg/yqlib/operator_collect.go
-@@ -5,7 +5,7 @@
+@@ -3,9 +3,10 @@
+ import (
+ 	"container/list"
+ 	"fmt"
++	"sync"
  )
  
- func collectTogether(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (*CandidateNode, error) {
--	collectedNode := &CandidateNode{Kind: SequenceNode, Tag: "!!seq"}
-+	collectedNode := newNode(CandidateNode{Kind: SequenceNode, Tag: "!!seq"})
- 	for el := context.MatchingNodes.Front(); el != nil; el = el.Next() {
- 		candidate := el.Value.(*CandidateNode)
- 		collectExpResults, err := d.GetMatchingNodes(context.SingleReadonlyChildContext(candidate), expressionNode)
-@@ -26,7 +26,7 @@
+-var showMergeAnchorToSpecWarning = true
++var mergeAnchorToSpecWarning sync.Once
  
- 	if context.MatchingNodes.Len() == 0 {
- 		log.Debugf("nothing to collect")
--		node := &CandidateNode{Kind: SequenceNode, Tag: "!!seq", Value: "[]"}
-+		node := newNode(CandidateNode{Kind: SequenceNode, Tag: "!!seq", Value: "[]"})
- 		return context.SingleChildContext(node), nil
- 	}
+ func assignAliasOperator(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
  
---- a/pkg/yqlib/operator_collect_object.go
-+++ b/pkg/yqlib/operator_collect_object.go
-@@ -22,7 +22,7 @@
- 	context := originalContext.WritableClone()
- 
- 	if context.MatchingNodes.Len() == 0 {
--		candidate := &CandidateNode{Kind: MappingNode, Tag: "!!map", Value: "{}"}
-+		candidate := newNode(CandidateNode{Kind: MappingNode, Tag: "!!map", Value: "{}"})
- 		log.Debugf("collectObjectOperation - starting with empty map")
- 		return context.SingleChildContext(candidate), nil
- 	}
---- a/pkg/yqlib/operator_compare.go
-+++ b/pkg/yqlib/operator_compare.go
-@@ -21,7 +21,7 @@
- 	return func(_ *dataTreeNavigator, context Context, lhs *CandidateNode, rhs *CandidateNode) (*CandidateNode, error) {
- 		log.Debugf("compare cross function")
- 		if lhs == nil && rhs == nil {
--			owner := &CandidateNode{}
-+			owner := newNode(CandidateNode{})
- 			return createBooleanCandidate(owner, prefs.OrEqual), nil
- 		} else if lhs == nil {
- 			log.Debugf("lhs nil, but rhs is not")
---- a/pkg/yqlib/operator_create_map.go
-+++ b/pkg/yqlib/operator_create_map.go
-@@ -54,7 +54,7 @@
- 
- 	mapPairs, err := crossFunction(d, context.ChildContext(matches), expressionNode,
- 		func(_ *dataTreeNavigator, _ Context, lhs *CandidateNode, rhs *CandidateNode) (*CandidateNode, error) {
--			node := &CandidateNode{Kind: MappingNode, Tag: "!!map"}
-+			node := newNode(CandidateNode{Kind: MappingNode, Tag: "!!map"})
- 
- 			log.Debugf("**********adding key %v and value %v", NodeToString(lhs), NodeToString(rhs))
- 
---- a/pkg/yqlib/operator_datetime.go
-+++ b/pkg/yqlib/operator_datetime.go
-@@ -39,11 +39,11 @@
- 
- func nowOp(_ *dataTreeNavigator, context Context, _ *ExpressionNode) (Context, error) {
- 
--	node := &CandidateNode{
-+	node := newNode(CandidateNode{
- 		Tag:   "!!timestamp",
- 		Kind:  ScalarNode,
- 		Value: Now().Format(time.RFC3339),
--	}
-+	})
- 
- 	return context.SingleChildContext(node), nil
- 
-@@ -81,11 +81,11 @@
- 		node, errorReading := parseSnippet(formattedTimeStr)
- 		if errorReading != nil {
- 			log.Debugf("could not parse %v - lets just leave it as a string: %v", formattedTimeStr, errorReading)
--			node = &CandidateNode{
-+			node = newNode(CandidateNode{
- 				Kind:  ScalarNode,
- 				Tag:   "!!str",
- 				Value: formattedTimeStr,
+@@ -278,10 +279,9 @@
+ 			if ConfiguredYamlPreferences.FixMergeAnchorToSpec {
+ 				return fixedReconstructAliasedMap(node)
+ 			}
+-			if showMergeAnchorToSpecWarning {
++			mergeAnchorToSpecWarning.Do(func() {
+ 				log.Warning("--yaml-fix-merge-anchor-to-spec is false; causing merge anchors to override the existing values which isn't to the yaml spec. This flag will default to true in late 2025.")
+-				showMergeAnchorToSpecWarning = false
 -			}
 +			})
+ 			// this is a slow op, which is why we want to check before running it.
+ 			return reconstructAliasedMap(node, context)
  		}
- 		node.Parent = candidate.Parent
- 		node.Key = candidate.Key
+--- a/pkg/yqlib/operator_divide.go
++++ b/pkg/yqlib/operator_divide.go
+@@ -41,7 +41,7 @@
+ 	}
+ 
+ 	if lhsTag == "!!str" && rhsTag == "!!str" {
+-		tKind, tTag, res := split(lhs.Value, rhs.Value)
++		tKind, tTag, res := split(target.memory, lhs.Value, rhs.Value)
+ 		target.Kind = tKind
+ 		target.Tag = tTag
+ 		target.AddChildren(res)
 --- a/pkg/yqlib/operator_encoder_decoder.go
 +++ b/pkg/yqlib/operator_encoder_decoder.go
-@@ -114,6 +114,7 @@
+@@ -62,6 +62,7 @@
+ 
+ 	for el := context.MatchingNodes.Front(); el != nil; el = el.Next() {
+ 		candidate := el.Value.(*CandidateNode)
++		candidate.memory.reserveEncoded(candidate, preferences.indent, 0)
+ 		stringValue, err := encodeToString(candidate, preferences)
+ 
+ 		if err != nil {
+@@ -97,7 +98,7 @@
+ }
+ 
+ /* takes a string and decodes it back into an object */
+-func decodeOperator(_ *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
++func decodeOperator(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
+ 
+ 	preferences := expressionNode.Operation.Preferences.(decoderPreferences)
+ 
+@@ -114,6 +115,7 @@
  
  		log.Debugf("got: [%v]", candidate.Value)
  
-+		reserveDecoded(candidate.Value)
++		d.memory.reserveDecoded(candidate.Value, preferences.format)
  		err := decoder.Init(strings.NewReader(candidate.Value))
  		if err != nil {
  			return Context{}, err
---- a/pkg/yqlib/operator_entries.go
-+++ b/pkg/yqlib/operator_entries.go
-@@ -6,9 +6,9 @@
- )
- 
- func entrySeqFor(key *CandidateNode, value *CandidateNode) *CandidateNode {
--	var keyKey = &CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: "key"}
--	var valueKey = &CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: "value"}
--	candidate := &CandidateNode{Kind: MappingNode, Tag: "!!map"}
-+	var keyKey = newNode(CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: "key"})
-+	var valueKey = newNode(CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: "value"})
-+	candidate := newNode(CandidateNode{Kind: MappingNode, Tag: "!!map"})
- 	candidate.AddKeyValueChild(keyKey, key)
- 	candidate.AddKeyValueChild(valueKey, value)
- 	return candidate
-@@ -32,7 +32,7 @@
- 
- 	var contents = candidateNode.Content
- 	for index := 0; index < len(contents); index = index + 1 {
--		key := &CandidateNode{Kind: ScalarNode, Tag: "!!int", Value: fmt.Sprintf("%v", index)}
-+		key := newNode(CandidateNode{Kind: ScalarNode, Tag: "!!int", Value: fmt.Sprintf("%v", index)})
- 		value := contents[index]
- 
- 		sequence.AddChild(entrySeqFor(key, value))
---- a/pkg/yqlib/operator_env.go
-+++ b/pkg/yqlib/operator_env.go
-@@ -29,11 +29,11 @@
- 
- 	var node *CandidateNode
- 	if preferences.StringValue {
--		node = &CandidateNode{
-+		node = newNode(CandidateNode{
- 			Kind:  ScalarNode,
- 			Tag:   "!!str",
- 			Value: rawValue,
--		}
-+		})
- 	} else if rawValue == "" {
- 		return Context{}, fmt.Errorf("value for env variable '%v' not provided in env()", envName)
- 	} else {
---- a/pkg/yqlib/operator_equals.go
-+++ b/pkg/yqlib/operator_equals.go
-@@ -11,7 +11,7 @@
- 		log.Debugf("isEquals cross function")
- 		if lhs == nil && rhs == nil {
- 			log.Debugf("both are nil")
--			owner := &CandidateNode{}
-+			owner := newNode(CandidateNode{})
- 			return createBooleanCandidate(owner, !flip), nil
- 		} else if lhs == nil {
- 			log.Debugf("lhs nil, but rhs is not")
---- a/pkg/yqlib/operator_group_by.go
-+++ b/pkg/yqlib/operator_group_by.go
-@@ -55,7 +55,7 @@
- 
- 		resultNode := candidate.CreateReplacement(SequenceNode, "!!seq", "")
- 		for groupEl := newMatches.Front(); groupEl != nil; groupEl = groupEl.Next() {
--			groupResultNode := &CandidateNode{Kind: SequenceNode, Tag: "!!seq"}
-+			groupResultNode := newNode(CandidateNode{Kind: SequenceNode, Tag: "!!seq"})
- 			groupList := groupEl.Value.(*list.List)
- 			for groupItem := groupList.Front(); groupItem != nil; groupItem = groupItem.Next() {
- 				groupResultNode.AddChild(groupItem.Value.(*CandidateNode))
---- a/pkg/yqlib/operator_has.go
-+++ b/pkg/yqlib/operator_has.go
-@@ -17,7 +17,7 @@
- 	}
- 
- 	wantedKey := "null"
--	wanted := &CandidateNode{Tag: "!!null"}
-+	wanted := newNode(CandidateNode{Tag: "!!null"})
- 	if rhs.MatchingNodes.Len() != 0 {
- 		wanted = rhs.MatchingNodes.Front().Value.(*CandidateNode)
- 		wantedKey = wanted.Value
 --- a/pkg/yqlib/operator_keys.go
 +++ b/pkg/yqlib/operator_keys.go
 @@ -66,7 +66,7 @@
@@ -355,7 +390,7 @@
  	}
  
 -	seq := &CandidateNode{Kind: SequenceNode, Tag: "!!seq"}
-+	seq := newNode(CandidateNode{Kind: SequenceNode, Tag: "!!seq"})
++	seq := &CandidateNode{Kind: SequenceNode, Tag: "!!seq", memory: node.memory}
  	seq.AddChildren(contents)
  	return seq
  }
@@ -364,139 +399,155 @@
  	}
  
 -	seq := &CandidateNode{Kind: SequenceNode, Tag: "!!seq"}
-+	seq := newNode(CandidateNode{Kind: SequenceNode, Tag: "!!seq"})
++	seq := &CandidateNode{Kind: SequenceNode, Tag: "!!seq", memory: node.memory}
  	seq.AddChildren(contents)
  	return seq
  }
---- a/pkg/yqlib/operator_load.go
-+++ b/pkg/yqlib/operator_load.go
-@@ -27,7 +27,7 @@
- 		return nil, err
- 	}
- 
--	return &CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: string(filebytes)}, nil
-+	return newNode(CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: string(filebytes)}), nil
- }
- 
- func loadWithDecoder(filename string, decoder Decoder) (*CandidateNode, error) {
-@@ -48,13 +48,13 @@
- 
- 	if documents.Len() == 0 {
- 		// return null candidate
--		return &CandidateNode{Kind: ScalarNode, Tag: "!!null"}, nil
-+		return newNode(CandidateNode{Kind: ScalarNode, Tag: "!!null"}), nil
- 	} else if documents.Len() == 1 {
- 		candidate := documents.Front().Value.(*CandidateNode)
- 		return candidate, nil
- 
- 	}
--	sequenceNode := &CandidateNode{Kind: SequenceNode}
-+	sequenceNode := newNode(CandidateNode{Kind: SequenceNode})
- 	for doc := documents.Front(); doc != nil; doc = doc.Next() {
- 		sequenceNode.AddChild(doc.Value.(*CandidateNode))
- 	}
 --- a/pkg/yqlib/operator_multiply.go
 +++ b/pkg/yqlib/operator_multiply.go
 @@ -164,6 +164,7 @@
  	if count > 0 && len(stringNode.Value) > maxResultLen/count {
  		return nil, fmt.Errorf("result of repeating string (%v bytes) by %v would exceed %v bytes", len(stringNode.Value), count, maxResultLen)
  	}
-+	reserveText(len(stringNode.Value) * count)
++	target.memory.reserve(len(stringNode.Value) * count)
  	target.Value = strings.Repeat(stringNode.Value, count)
  
  	return target, nil
---- a/pkg/yqlib/operator_omit.go
-+++ b/pkg/yqlib/operator_omit.go
-@@ -43,7 +43,7 @@
- 	if err != nil {
- 		return Context{}, err
- 	}
--	indicesToOmit := &CandidateNode{}
-+	indicesToOmit := newNode(CandidateNode{})
- 	if contextIndicesToOmit.MatchingNodes.Len() > 0 {
- 		indicesToOmit = contextIndicesToOmit.MatchingNodes.Front().Value.(*CandidateNode)
- 	}
---- a/pkg/yqlib/operator_parent.go
-+++ b/pkg/yqlib/operator_parent.go
-@@ -13,7 +13,7 @@
- 
- 	for el := context.MatchingNodes.Front(); el != nil; el = el.Next() {
- 		candidate := el.Value.(*CandidateNode)
--		parentsList := &CandidateNode{Kind: SequenceNode, Tag: "!!seq"}
-+		parentsList := newNode(CandidateNode{Kind: SequenceNode, Tag: "!!seq"})
- 		parent := candidate.Parent
- 		for parent != nil {
- 			parentsList.AddChild(parent)
---- a/pkg/yqlib/operator_path.go
-+++ b/pkg/yqlib/operator_path.go
-@@ -8,9 +8,9 @@
- func createPathNodeFor(pathElement interface{}) *CandidateNode {
- 	switch pathElement := pathElement.(type) {
- 	case string:
--		return &CandidateNode{Kind: ScalarNode, Value: pathElement, Tag: "!!str"}
-+		return newNode(CandidateNode{Kind: ScalarNode, Value: pathElement, Tag: "!!str"})
- 	default:
--		return &CandidateNode{Kind: ScalarNode, Value: fmt.Sprintf("%v", pathElement), Tag: "!!int"}
-+		return newNode(CandidateNode{Kind: ScalarNode, Value: fmt.Sprintf("%v", pathElement), Tag: "!!int"})
+--- a/pkg/yqlib/operator_pivot.go
++++ b/pkg/yqlib/operator_pivot.go
+@@ -21,7 +21,9 @@
  	}
  }
  
---- a/pkg/yqlib/operator_pick.go
-+++ b/pkg/yqlib/operator_pick.go
-@@ -53,7 +53,7 @@
- 	if err != nil {
- 		return Context{}, err
+-var nullNodeFactory = func() *CandidateNode { return createScalarNode(nil, "") }
++func (n *CandidateNode) newNull() *CandidateNode {
++	return n.memory.adopt(createScalarNode(nil, ""))
++}
+ 
+ func pad[E any](array []E, length int, factory func() E) []E {
+ 	sz := len(array)
+@@ -49,14 +51,14 @@
+ 			if e == nil {
+ 				e = make([]*CandidateNode, 0, sz)
+ 			}
+-			m[j] = append(pad(e, i, nullNodeFactory), row.Content[j])
++			m[j] = append(pad(e, i, seq.newNull), row.Content[j])
+ 		}
  	}
--	indicesToPick := &CandidateNode{}
-+	indicesToPick := newNode(CandidateNode{})
- 	if contextIndicesToPick.MatchingNodes.Len() > 0 {
- 		indicesToPick = contextIndicesToPick.MatchingNodes.Front().Value.(*CandidateNode)
+ 	result := CandidateNode{Kind: SequenceNode}
+ 
+ 	for i := 0; i < len(m); i++ {
+ 		e := CandidateNode{Kind: SequenceNode}
+-		e.AddChildren(pad(m[i], sz, nullNodeFactory))
++		e.AddChildren(pad(m[i], sz, seq.newNull))
+ 		result.AddChild(&e)
  	}
---- a/pkg/yqlib/operator_pivot.go
-+++ b/pkg/yqlib/operator_pivot.go
-@@ -65,7 +65,7 @@
- func pivotMaps(seq *CandidateNode) *CandidateNode {
- 	sz := len(seq.Content)
- 	if sz == 0 {
--		return &CandidateNode{Kind: MappingNode}
-+		return newNode(CandidateNode{Kind: MappingNode})
+ 	return &result
+@@ -80,14 +82,14 @@
+ 				keys = append(keys, k)
+ 				e = make([]*CandidateNode, 0, sz)
+ 			}
+-			m[k] = append(pad(e, i, nullNodeFactory), v)
++			m[k] = append(pad(e, i, seq.newNull), v)
+ 		}
  	}
- 	m := make(map[string][]*CandidateNode)
- 	keys := make([]string, 0)
+ 	result := CandidateNode{Kind: MappingNode}
+ 	for _, k := range keys {
+ 		pivotRow := CandidateNode{Kind: SequenceNode}
+ 		pivotRow.AddChildren(
+-			pad(m[k], sz, nullNodeFactory))
++			pad(m[k], sz, seq.newNull))
+ 		result.AddKeyValueChild(createScalarNode(k, k), &pivotRow)
+ 	}
+ 	return &result
 --- a/pkg/yqlib/operator_strings.go
 +++ b/pkg/yqlib/operator_strings.go
-@@ -81,6 +81,7 @@
+@@ -40,6 +40,7 @@
+ 	}
+ 	node := result.MatchingNodes.Front().Value.(*CandidateNode)
+ 	if node.Kind != ScalarNode {
++		d.memory.reserveEncoded(node, ConfiguredYamlPreferences.Indent, 0)
+ 		return encodeToYamlString(node)
+ 	}
+ 	return node.Value, nil
+@@ -81,6 +82,7 @@
  					inExpression = false
  					expSb = strings.Builder{} // reset this
  
-+					reserveText(2 * len(value))
++					d.memory.reserve(2 * len(value))
  					sb.WriteString(value)
  					continue
  				}
-@@ -234,6 +235,7 @@
+@@ -233,7 +235,13 @@
+ 	return regEx, replacementText, nil
  }
  
- func substitute(original string, regex *regexp.Regexp, replacement string) (Kind, string, string) {
-+	reserveSubstitution(original, regex, replacement)
+-func substitute(original string, regex *regexp.Regexp, replacement string) (Kind, string, string) {
++func substitute(memory *Memory, original string, regex *regexp.Regexp, replacement string) (Kind, string, string) {
++	// a reference in the replacement is at most the match itself
++	references := strings.Count(replacement, "$")
++	memory.reserve(len(original))
++	memory.reserveMatches(original, regex, func(match string) int {
++		return len(replacement) + references*len(match)
++	})
  	replacedString := regex.ReplaceAllString(original, replacement)
  	return ScalarNode, "!!str", replacedString
  }
-@@ -333,10 +335,10 @@
+@@ -263,7 +271,7 @@
+ 			return Context{}, fmt.Errorf("cannot substitute with %v, can only substitute strings. Hint: Most often you'll want to use '|=' over '=' for this operation", node.Tag)
+ 		}
+ 
+-		result := node.CreateReplacement(substitute(node.Value, regEx, replacementText))
++		result := node.CreateReplacement(substitute(node.memory, node.Value, regEx, replacementText))
+ 		results.PushBack(result)
  	}
  
- 	for i, matches := range allMatches {
--		capturesListNode := &CandidateNode{Kind: SequenceNode}
-+		capturesListNode := newNode(CandidateNode{Kind: SequenceNode})
- 		match, submatches := matches[0], matches[1:]
- 		for j, submatch := range submatches {
--			captureNode := &CandidateNode{Kind: MappingNode}
-+			captureNode := newNode(CandidateNode{Kind: MappingNode})
- 			captureNode.AddChildren(addMatch(captureNode.Content, submatch, allIndices[i][2+j*2], subNames[j+1]))
- 			capturesListNode.AddChild(captureNode)
- 		}
-@@ -517,14 +519,17 @@
+@@ -306,11 +314,12 @@
+ 	Global bool
+ }
  
- func join(content []*CandidateNode, joinStr string) (Kind, string, string) {
+-func getMatches(matchPrefs matchPreferences, regEx *regexp.Regexp, value string) ([][]string, [][]int) {
++func getMatches(memory *Memory, matchPrefs matchPreferences, regEx *regexp.Regexp, value string) ([][]string, [][]int) {
+ 	var allMatches [][]string
+ 	var allIndices [][]int
+ 
+ 	if matchPrefs.Global {
++		memory.reserveMatches(value, regEx, func(string) int { return 64 * (regEx.NumSubexp() + 1) })
+ 		allMatches = regEx.FindAllStringSubmatch(value, -1)
+ 		allIndices = regEx.FindAllStringSubmatchIndex(value, -1)
+ 	} else {
+@@ -324,7 +333,7 @@
+ 
+ func match(matchPrefs matchPreferences, regEx *regexp.Regexp, candidate *CandidateNode, value string, results *list.List) {
+ 	subNames := regEx.SubexpNames()
+-	allMatches, allIndices := getMatches(matchPrefs, regEx, value)
++	allMatches, allIndices := getMatches(candidate.memory, matchPrefs, regEx, value)
+ 
+ 	// if all matches just has an empty array in it,
+ 	// then nothing matched
+@@ -352,7 +361,7 @@
+ 
+ func capture(matchPrefs matchPreferences, regEx *regexp.Regexp, candidate *CandidateNode, value string, results *list.List) {
+ 	subNames := regEx.SubexpNames()
+-	allMatches, allIndices := getMatches(matchPrefs, regEx, value)
++	allMatches, allIndices := getMatches(candidate.memory, matchPrefs, regEx, value)
+ 
+ 	// if all matches just has an empty array in it,
+ 	// then nothing matched
+@@ -508,22 +517,25 @@
+ 		if node.Kind != SequenceNode {
+ 			return Context{}, fmt.Errorf("cannot join with %v, can only join arrays of scalars", node.Tag)
+ 		}
+-		result := node.CreateReplacement(join(node.Content, joinStr))
++		result := node.CreateReplacement(join(node.memory, node.Content, joinStr))
+ 		results.PushBack(result)
+ 	}
+ 
+ 	return context.ChildContext(results), nil
+ }
+ 
+-func join(content []*CandidateNode, joinStr string) (Kind, string, string) {
++func join(memory *Memory, content []*CandidateNode, joinStr string) (Kind, string, string) {
  	var stringsToJoin []string
 +	size := 0
  	for _, node := range content {
@@ -507,17 +558,65 @@
  		stringsToJoin = append(stringsToJoin, str)
 +		size += len(str) + len(joinStr)
  	}
++	memory.reserve(size)
  
-+	reserveText(size)
  	return ScalarNode, "!!str", strings.Join(stringsToJoin, joinStr)
  }
+@@ -551,7 +563,7 @@
+ 		if node.guessTagFromCustomType() != "!!str" {
+ 			return Context{}, fmt.Errorf("cannot split %v, can only split strings", node.Tag)
+ 		}
+-		kind, tag, content := split(node.Value, splitStr)
++		kind, tag, content := split(node.memory, node.Value, splitStr)
+ 		result := node.CreateReplacement(kind, tag, "")
+ 		result.AddChildren(content)
+ 		results.PushBack(result)
+@@ -560,16 +572,17 @@
+ 	return context.ChildContext(results), nil
+ }
  
-@@ -569,7 +574,7 @@
+-func split(value string, spltStr string) (Kind, string, []*CandidateNode) {
++func split(memory *Memory, value string, spltStr string) (Kind, string, []*CandidateNode) {
+ 	var contents []*CandidateNode
+ 
+ 	if value != "" {
+ 		log.Debugf("going to spltStr[%v]", spltStr)
++		memory.reserve((strings.Count(value, spltStr) + 1) * 16)
+ 		var newStrings = strings.Split(value, spltStr)
  		contents = make([]*CandidateNode, len(newStrings))
  
  		for index, str := range newStrings {
 -			contents[index] = &CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: str}
-+			contents[index] = newNode(CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: str})
++			contents[index] = memory.adopt(&CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: str})
  		}
  	}
  
+--- a/pkg/yqlib/operator_traverse_path.go
++++ b/pkg/yqlib/operator_traverse_path.go
+@@ -326,10 +326,9 @@
+ 		if key.Tag == "!!merge" && !prefs.DontFollowAlias && wantedKey != key.Value {
+ 			if !ConfiguredYamlPreferences.FixMergeAnchorToSpec {
+ 				log.Debug("Merge anchor")
+-				if showMergeAnchorToSpecWarning {
++				mergeAnchorToSpecWarning.Do(func() {
+ 					log.Warning("--yaml-fix-merge-anchor-to-spec is false; causing merge anchors to override the existing values which isn't to the yaml spec. This flag will default to true in late 2025. See https://mikefarah.gitbook.io/yq/operators/traverse-read for more details.")
+-					showMergeAnchorToSpecWarning = false
+-				}
++				})
+ 				err := traverseMergeAnchor(newMatches, value, wantedKey, prefs, splat)
+ 				if err != nil {
+ 					return err
+--- a/pkg/yqlib/stream_evaluator.go
++++ b/pkg/yqlib/stream_evaluator.go
+@@ -25,6 +25,11 @@
+ 	return &streamEvaluator{treeNavigator: NewDataTreeNavigator()}
+ }
+ 
++// NewStreamEvaluator returns an evaluator that works in the account.
++func (m *Memory) NewStreamEvaluator() StreamEvaluator {
++	return &streamEvaluator{treeNavigator: &dataTreeNavigator{memory: m}}
++}
++
+ func (s *streamEvaluator) EvaluateNew(expression string, printer Printer) error {
+ 	node, err := ExpressionParser.ParseExpression(expression)
+ 	if err != nil {

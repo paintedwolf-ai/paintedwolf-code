@@ -21,7 +21,9 @@ func getUniqueElementTag(seq *CandidateNode) (string, error) {
 	}
 }
 
-var nullNodeFactory = func() *CandidateNode { return createScalarNode(nil, "") }
+func (n *CandidateNode) newNull() *CandidateNode {
+	return n.memory.adopt(createScalarNode(nil, ""))
+}
 
 func pad[E any](array []E, length int, factory func() E) []E {
 	sz := len(array)
@@ -49,14 +51,14 @@ func pivotSequences(seq *CandidateNode) *CandidateNode {
 			if e == nil {
 				e = make([]*CandidateNode, 0, sz)
 			}
-			m[j] = append(pad(e, i, nullNodeFactory), row.Content[j])
+			m[j] = append(pad(e, i, seq.newNull), row.Content[j])
 		}
 	}
 	result := CandidateNode{Kind: SequenceNode}
 
 	for i := 0; i < len(m); i++ {
 		e := CandidateNode{Kind: SequenceNode}
-		e.AddChildren(pad(m[i], sz, nullNodeFactory))
+		e.AddChildren(pad(m[i], sz, seq.newNull))
 		result.AddChild(&e)
 	}
 	return &result
@@ -65,7 +67,7 @@ func pivotSequences(seq *CandidateNode) *CandidateNode {
 func pivotMaps(seq *CandidateNode) *CandidateNode {
 	sz := len(seq.Content)
 	if sz == 0 {
-		return newNode(CandidateNode{Kind: MappingNode})
+		return &CandidateNode{Kind: MappingNode}
 	}
 	m := make(map[string][]*CandidateNode)
 	keys := make([]string, 0)
@@ -80,14 +82,14 @@ func pivotMaps(seq *CandidateNode) *CandidateNode {
 				keys = append(keys, k)
 				e = make([]*CandidateNode, 0, sz)
 			}
-			m[k] = append(pad(e, i, nullNodeFactory), v)
+			m[k] = append(pad(e, i, seq.newNull), v)
 		}
 	}
 	result := CandidateNode{Kind: MappingNode}
 	for _, k := range keys {
 		pivotRow := CandidateNode{Kind: SequenceNode}
 		pivotRow.AddChildren(
-			pad(m[k], sz, nullNodeFactory))
+			pad(m[k], sz, seq.newNull))
 		result.AddKeyValueChild(createScalarNode(k, k), &pivotRow)
 	}
 	return &result

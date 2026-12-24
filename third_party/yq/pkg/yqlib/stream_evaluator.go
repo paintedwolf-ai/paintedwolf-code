@@ -25,6 +25,11 @@ func NewStreamEvaluator() StreamEvaluator {
 	return &streamEvaluator{treeNavigator: NewDataTreeNavigator()}
 }
 
+// NewStreamEvaluator returns an evaluator that works in the account.
+func (m *Memory) NewStreamEvaluator() StreamEvaluator {
+	return &streamEvaluator{treeNavigator: &dataTreeNavigator{memory: m}}
+}
+
 func (s *streamEvaluator) EvaluateNew(expression string, printer Printer) error {
 	node, err := ExpressionParser.ParseExpression(expression)
 	if err != nil {

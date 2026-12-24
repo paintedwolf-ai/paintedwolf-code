@@ -397,17 +397,25 @@ upstream tests, the operator documentation and the repository's build files.
 
 An expression can ask for more than its input holds: `.a[500000000]` adds a
 node for every missing element, even to read it, and copying operators multiply
-what they are given. [yq.patch](yq.patch) adds one variable, `Reserve`, that a
-host sets to learn of every node and text before an expression holds it. All
-operators create nodes through `newNode`; repetition, concatenation, joining,
-substitution, interpolation and decoding state the size of their text. The host
-refuses by unwinding the evaluation, and finds dropped nodes by looking again
-at which ones are still in use.
+what they are given. [yq.patch](yq.patch) adds `Memory`, the account of one
+evaluation: a host creates evaluators from it and learns of every node and text
+before an expression holds it. Nodes carry their account, copies and children
+inherit it, and the navigator puts whatever an operator yields into it, so
+operators need no change unless one step of them multiplies nodes or builds
+text. The host refuses by unwinding the evaluation, and finds dropped nodes by
+looking again at which ones are still in use.
+
+The patch also removes the two package variables that evaluations wrote: an
+operator's name that parsing `envsubst` changed, and the flag of a warning that
+is given once. Evaluations share only what `SetupYqlib` in
+`lycaon/internal/tools/native/jq` writes before the first one, so they can run
+at the same time.
 
 To update this copy, verify the release against the module checksum, extract
 the same subset into a clean directory and apply `yq.patch` with `patch -p1`;
-regenerate the patch against that subset whenever owned files change. An
-operator that creates a node with a composite literal must use `newNode`.
+regenerate the patch against that subset whenever owned files change. Look
+for package variables that are written after initialization, and for new
+operators that multiply nodes or build text within one step.
 Review the pin, the `lycaon/go.mod` replacement and this record together, then
 run `./task test:digest -- ./internal/tools/native/query/`.
 

@@ -6,9 +6,9 @@ import (
 )
 
 func entrySeqFor(key *CandidateNode, value *CandidateNode) *CandidateNode {
-	var keyKey = newNode(CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: "key"})
-	var valueKey = newNode(CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: "value"})
-	candidate := newNode(CandidateNode{Kind: MappingNode, Tag: "!!map"})
+	var keyKey = &CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: "key"}
+	var valueKey = &CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: "value"}
+	candidate := &CandidateNode{Kind: MappingNode, Tag: "!!map"}
 	candidate.AddKeyValueChild(keyKey, key)
 	candidate.AddKeyValueChild(valueKey, value)
 	return candidate
@@ -32,7 +32,7 @@ func toEntriesfromSeq(candidateNode *CandidateNode) *CandidateNode {
 
 	var contents = candidateNode.Content
 	for index := 0; index < len(contents); index = index + 1 {
-		key := newNode(CandidateNode{Kind: ScalarNode, Tag: "!!int", Value: fmt.Sprintf("%v", index)})
+		key := &CandidateNode{Kind: ScalarNode, Tag: "!!int", Value: fmt.Sprintf("%v", index)}
 		value := contents[index]
 
 		sequence.AddChild(entrySeqFor(key, value))

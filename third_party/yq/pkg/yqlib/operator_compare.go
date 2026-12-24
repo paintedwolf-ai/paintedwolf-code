@@ -21,7 +21,7 @@ func compare(prefs compareTypePref) func(d *dataTreeNavigator, context Context, 
 	return func(_ *dataTreeNavigator, context Context, lhs *CandidateNode, rhs *CandidateNode) (*CandidateNode, error) {
 		log.Debugf("compare cross function")
 		if lhs == nil && rhs == nil {
-			owner := newNode(CandidateNode{})
+			owner := &CandidateNode{}
 			return createBooleanCandidate(owner, prefs.OrEqual), nil
 		} else if lhs == nil {
 			log.Debugf("lhs nil, but rhs is not")

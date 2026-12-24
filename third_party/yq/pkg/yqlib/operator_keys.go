@@ -66,7 +66,7 @@ func getMapKeys(node *CandidateNode) *CandidateNode {
 		contents = append(contents, node.Content[index])
 	}
 
-	seq := newNode(CandidateNode{Kind: SequenceNode, Tag: "!!seq"})
+	seq := &CandidateNode{Kind: SequenceNode, Tag: "!!seq", memory: node.memory}
 	seq.AddChildren(contents)
 	return seq
 }
@@ -78,7 +78,7 @@ func getIndices(node *CandidateNode) *CandidateNode {
 		contents[index] = createScalarNode(index, fmt.Sprintf("%v", index))
 	}
 
-	seq := newNode(CandidateNode{Kind: SequenceNode, Tag: "!!seq"})
+	seq := &CandidateNode{Kind: SequenceNode, Tag: "!!seq", memory: node.memory}
 	seq.AddChildren(contents)
 	return seq
 }

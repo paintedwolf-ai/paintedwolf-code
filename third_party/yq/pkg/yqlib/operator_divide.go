@@ -41,7 +41,7 @@ func divideScalars(target *CandidateNode, lhs *CandidateNode, rhs *CandidateNode
 	}
 
 	if lhsTag == "!!str" && rhsTag == "!!str" {
-		tKind, tTag, res := split(lhs.Value, rhs.Value)
+		tKind, tTag, res := split(target.memory, lhs.Value, rhs.Value)
 		target.Kind = tKind
 		target.Tag = tTag
 		target.AddChildren(res)

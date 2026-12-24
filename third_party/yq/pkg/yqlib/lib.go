@@ -102,10 +102,10 @@ func recurseNodeObjectEqual(lhs *CandidateNode, rhs *CandidateNode) bool {
 
 func parseSnippet(value string) (*CandidateNode, error) {
 	if value == "" {
-		return newNode(CandidateNode{
+		return &CandidateNode{
 			Kind: ScalarNode,
 			Tag:  "!!null",
-		}), nil
+		}, nil
 	}
 	decoder := NewYamlDecoder(ConfiguredYamlPreferences)
 	err := decoder.Init(strings.NewReader(value))

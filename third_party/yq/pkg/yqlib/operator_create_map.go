@@ -54,7 +54,7 @@ func sequenceFor(d *dataTreeNavigator, context Context, matchingNode *CandidateN
 
 	mapPairs, err := crossFunction(d, context.ChildContext(matches), expressionNode,
 		func(_ *dataTreeNavigator, _ Context, lhs *CandidateNode, rhs *CandidateNode) (*CandidateNode, error) {
-			node := newNode(CandidateNode{Kind: MappingNode, Tag: "!!map"})
+			node := &CandidateNode{Kind: MappingNode, Tag: "!!map"}
 
 			log.Debugf("**********adding key %v and value %v", NodeToString(lhs), NodeToString(rhs))
 

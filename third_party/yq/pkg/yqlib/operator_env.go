@@ -29,11 +29,11 @@ func envOperator(_ *dataTreeNavigator, context Context, expressionNode *Expressi
 
 	var node *CandidateNode
 	if preferences.StringValue {
-		node = newNode(CandidateNode{
+		node = &CandidateNode{
 			Kind:  ScalarNode,
 			Tag:   "!!str",
 			Value: rawValue,
-		})
+		}
 	} else if rawValue == "" {
 		return Context{}, fmt.Errorf("value for env variable '%v' not provided in env()", envName)
 	} else {

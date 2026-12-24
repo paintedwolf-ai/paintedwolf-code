@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -32,10 +31,7 @@ func TestQueriesAreRefusedByTheCommandsMemory(t *testing.T) {
 		{"yq", "-n", `[1, 2] | ([.[], .[]] | [.[], .[]] | [.[], .[]] | [.[], .[]] | [.[], .[]] | [.[], .[]] | [.[], .[]] | [.[], .[]] | [.[], .[]] | [.[], .[]] | [.[], .[]] | [.[], .[]] | [.[], .[]] | [.[], .[]] | [.[], .[]] | [.[], .[]])`},
 	} {
 		t.Run(args[0]+" "+args[len(args)-1], func(t *testing.T) {
-			h := newHarness(t, nil)
-			memory, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: working, State: working})
-			testutil.FailErr(t, "account for the command", err)
-			h.owners.Revisions.Memory = memory
+			h := newMeteredHarness(t, working)
 			var before, after runtime.MemStats
 			runtime.ReadMemStats(&before)
 			result := h.exec("", args...)
@@ -47,7 +43,7 @@ func TestQueriesAreRefusedByTheCommandsMemory(t *testing.T) {
 			if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 32*working {
 				t.Errorf("allocated %d bytes with room for %d", allocated, working)
 			}
-			if held := memory.InUse(); held != (toolcontract.ProgramMemoryUsage{}) {
+			if held := h.owners.Revisions.Memory.InUse(); held != (toolcontract.ProgramMemoryUsage{}) {
 				t.Errorf("still holds %+v", held)
 			}
 		})
@@ -57,10 +53,7 @@ func TestQueriesAreRefusedByTheCommandsMemory(t *testing.T) {
 // Copies that an expression has dropped do not count: far more passes through
 // the account than fits in it.
 func TestDroppedNodesFreeTheCommandsMemory(t *testing.T) {
-	h := newHarness(t, nil)
-	memory, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 32 << 20, State: 32 << 20})
-	testutil.FailErr(t, "account for the command", err)
-	h.owners.Revisions.Memory = memory
+	h := newMeteredHarness(t, 32<<20)
 	expression := `("1," * 5000 | split(","))`
 	for range 60 {
 		expression += ` | map(. + "0")`
@@ -84,10 +77,7 @@ func TestStructuredInputIsBoundedByItsValues(t *testing.T) {
 			{"jq", "--yaml-input", "length"},
 		} {
 			t.Run(name+" "+strings.Join(args, " "), func(t *testing.T) {
-				h := newHarness(t, nil)
-				memory, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20})
-				testutil.FailErr(t, "account for the command", err)
-				h.owners.Revisions.Memory = memory
+				h := newMeteredHarness(t, 64<<20)
 				var before, after runtime.MemStats
 				runtime.ReadMemStats(&before)
 				result := h.exec(input, args...)

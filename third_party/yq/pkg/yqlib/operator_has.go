@@ -17,7 +17,7 @@ func hasOperator(d *dataTreeNavigator, context Context, expressionNode *Expressi
 	}
 
 	wantedKey := "null"
-	wanted := newNode(CandidateNode{Tag: "!!null"})
+	wanted := &CandidateNode{Tag: "!!null"}
 	if rhs.MatchingNodes.Len() != 0 {
 		wanted = rhs.MatchingNodes.Front().Value.(*CandidateNode)
 		wantedKey = wanted.Value

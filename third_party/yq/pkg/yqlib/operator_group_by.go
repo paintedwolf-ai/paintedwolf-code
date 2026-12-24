@@ -55,7 +55,7 @@ func groupBy(d *dataTreeNavigator, context Context, expressionNode *ExpressionNo
 
 		resultNode := candidate.CreateReplacement(SequenceNode, "!!seq", "")
 		for groupEl := newMatches.Front(); groupEl != nil; groupEl = groupEl.Next() {
-			groupResultNode := newNode(CandidateNode{Kind: SequenceNode, Tag: "!!seq"})
+			groupResultNode := &CandidateNode{Kind: SequenceNode, Tag: "!!seq"}
 			groupList := groupEl.Value.(*list.List)
 			for groupItem := groupList.Front(); groupItem != nil; groupItem = groupItem.Next() {
 				groupResultNode.AddChild(groupItem.Value.(*CandidateNode))

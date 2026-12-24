@@ -24,6 +24,12 @@ func NewAllAtOnceEvaluator() Evaluator {
 	return &allAtOnceEvaluator{treeNavigator: NewDataTreeNavigator()}
 }
 
+// NewAllAtOnceEvaluator returns an evaluator that works in the account.
+func (m *Memory) NewAllAtOnceEvaluator() Evaluator {
+	InitExpressionParser()
+	return &allAtOnceEvaluator{treeNavigator: &dataTreeNavigator{memory: m}}
+}
+
 func (e *allAtOnceEvaluator) EvaluateNodes(expression string, nodes ...*CandidateNode) (*list.List, error) {
 	inputCandidates := list.New()
 	for _, node := range nodes {

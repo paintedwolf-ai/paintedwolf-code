@@ -62,6 +62,7 @@ func encodeOperator(_ *dataTreeNavigator, context Context, expressionNode *Expre
 
 	for el := context.MatchingNodes.Front(); el != nil; el = el.Next() {
 		candidate := el.Value.(*CandidateNode)
+		candidate.memory.reserveEncoded(candidate, preferences.indent, 0)
 		stringValue, err := encodeToString(candidate, preferences)
 
 		if err != nil {
@@ -97,7 +98,7 @@ type decoderPreferences struct {
 }
 
 /* takes a string and decodes it back into an object */
-func decodeOperator(_ *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
+func decodeOperator(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
 
 	preferences := expressionNode.Operation.Preferences.(decoderPreferences)
 
@@ -114,7 +115,7 @@ func decodeOperator(_ *dataTreeNavigator, context Context, expressionNode *Expre
 
 		log.Debugf("got: [%v]", candidate.Value)
 
-		reserveDecoded(candidate.Value)
+		d.memory.reserveDecoded(candidate.Value, preferences.format)
 		err := decoder.Init(strings.NewReader(candidate.Value))
 		if err != nil {
 			return Context{}, err

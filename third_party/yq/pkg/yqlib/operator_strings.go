@@ -40,6 +40,7 @@ func evaluate(d *dataTreeNavigator, context Context, expStr string) (string, err
 	}
 	node := result.MatchingNodes.Front().Value.(*CandidateNode)
 	if node.Kind != ScalarNode {
+		d.memory.reserveEncoded(node, ConfiguredYamlPreferences.Indent, 0)
 		return encodeToYamlString(node)
 	}
 	return node.Value, nil
@@ -81,7 +82,7 @@ func interpolate(d *dataTreeNavigator, context Context, str string) (string, err
 					inExpression = false
 					expSb = strings.Builder{} // reset this
 
-					reserveText(2 * len(value))
+					d.memory.reserve(2 * len(value))
 					sb.WriteString(value)
 					continue
 				}
@@ -234,8 +235,13 @@ func getSubstituteParameters(d *dataTreeNavigator, block *ExpressionNode, contex
 	return regEx, replacementText, nil
 }
 
-func substitute(original string, regex *regexp.Regexp, replacement string) (Kind, string, string) {
-	reserveSubstitution(original, regex, replacement)
+func substitute(memory *Memory, original string, regex *regexp.Regexp, replacement string) (Kind, string, string) {
+	// a reference in the replacement is at most the match itself
+	references := strings.Count(replacement, "$")
+	memory.reserve(len(original))
+	memory.reserveMatches(original, regex, func(match string) int {
+		return len(replacement) + references*len(match)
+	})
 	replacedString := regex.ReplaceAllString(original, replacement)
 	return ScalarNode, "!!str", replacedString
 }
@@ -265,7 +271,7 @@ func substituteStringOperator(d *dataTreeNavigator, context Context, expressionN
 			return Context{}, fmt.Errorf("cannot substitute with %v, can only substitute strings. Hint: Most often you'll want to use '|=' over '=' for this operation", node.Tag)
 		}
 
-		result := node.CreateReplacement(substitute(node.Value, regEx, replacementText))
+		result := node.CreateReplacement(substitute(node.memory, node.Value, regEx, replacementText))
 		results.PushBack(result)
 	}
 
@@ -308,11 +314,12 @@ type matchPreferences struct {
 	Global bool
 }
 
-func getMatches(matchPrefs matchPreferences, regEx *regexp.Regexp, value string) ([][]string, [][]int) {
+func getMatches(memory *Memory, matchPrefs matchPreferences, regEx *regexp.Regexp, value string) ([][]string, [][]int) {
 	var allMatches [][]string
 	var allIndices [][]int
 
 	if matchPrefs.Global {
+		memory.reserveMatches(value, regEx, func(string) int { return 64 * (regEx.NumSubexp() + 1) })
 		allMatches = regEx.FindAllStringSubmatch(value, -1)
 		allIndices = regEx.FindAllStringSubmatchIndex(value, -1)
 	} else {
@@ -326,7 +333,7 @@ func getMatches(matchPrefs matchPreferences, regEx *regexp.Regexp, value string)
 
 func match(matchPrefs matchPreferences, regEx *regexp.Regexp, candidate *CandidateNode, value string, results *list.List) {
 	subNames := regEx.SubexpNames()
-	allMatches, allIndices := getMatches(matchPrefs, regEx, value)
+	allMatches, allIndices := getMatches(candidate.memory, matchPrefs, regEx, value)
 
 	// if all matches just has an empty array in it,
 	// then nothing matched
@@ -335,10 +342,10 @@ func match(matchPrefs matchPreferences, regEx *regexp.Regexp, candidate *Candida
 	}
 
 	for i, matches := range allMatches {
-		capturesListNode := newNode(CandidateNode{Kind: SequenceNode})
+		capturesListNode := &CandidateNode{Kind: SequenceNode}
 		match, submatches := matches[0], matches[1:]
 		for j, submatch := range submatches {
-			captureNode := newNode(CandidateNode{Kind: MappingNode})
+			captureNode := &CandidateNode{Kind: MappingNode}
 			captureNode.AddChildren(addMatch(captureNode.Content, submatch, allIndices[i][2+j*2], subNames[j+1]))
 			capturesListNode.AddChild(captureNode)
 		}
@@ -354,7 +361,7 @@ func match(matchPrefs matchPreferences, regEx *regexp.Regexp, candidate *Candida
 
 func capture(matchPrefs matchPreferences, regEx *regexp.Regexp, candidate *CandidateNode, value string, results *list.List) {
 	subNames := regEx.SubexpNames()
-	allMatches, allIndices := getMatches(matchPrefs, regEx, value)
+	allMatches, allIndices := getMatches(candidate.memory, matchPrefs, regEx, value)
 
 	// if all matches just has an empty array in it,
 	// then nothing matched
@@ -510,14 +517,14 @@ func joinStringOperator(d *dataTreeNavigator, context Context, expressionNode *E
 		if node.Kind != SequenceNode {
 			return Context{}, fmt.Errorf("cannot join with %v, can only join arrays of scalars", node.Tag)
 		}
-		result := node.CreateReplacement(join(node.Content, joinStr))
+		result := node.CreateReplacement(join(node.memory, node.Content, joinStr))
 		results.PushBack(result)
 	}
 
 	return context.ChildContext(results), nil
 }
 
-func join(content []*CandidateNode, joinStr string) (Kind, string, string) {
+func join(memory *Memory, content []*CandidateNode, joinStr string) (Kind, string, string) {
 	var stringsToJoin []string
 	size := 0
 	for _, node := range content {
@@ -528,8 +535,8 @@ func join(content []*CandidateNode, joinStr string) (Kind, string, string) {
 		stringsToJoin = append(stringsToJoin, str)
 		size += len(str) + len(joinStr)
 	}
+	memory.reserve(size)
 
-	reserveText(size)
 	return ScalarNode, "!!str", strings.Join(stringsToJoin, joinStr)
 }
 
@@ -556,7 +563,7 @@ func splitStringOperator(d *dataTreeNavigator, context Context, expressionNode *
 		if node.guessTagFromCustomType() != "!!str" {
 			return Context{}, fmt.Errorf("cannot split %v, can only split strings", node.Tag)
 		}
-		kind, tag, content := split(node.Value, splitStr)
+		kind, tag, content := split(node.memory, node.Value, splitStr)
 		result := node.CreateReplacement(kind, tag, "")
 		result.AddChildren(content)
 		results.PushBack(result)
@@ -565,16 +572,17 @@ func splitStringOperator(d *dataTreeNavigator, context Context, expressionNode *
 	return context.ChildContext(results), nil
 }
 
-func split(value string, spltStr string) (Kind, string, []*CandidateNode) {
+func split(memory *Memory, value string, spltStr string) (Kind, string, []*CandidateNode) {
 	var contents []*CandidateNode
 
 	if value != "" {
 		log.Debugf("going to spltStr[%v]", spltStr)
+		memory.reserve((strings.Count(value, spltStr) + 1) * 16)
 		var newStrings = strings.Split(value, spltStr)
 		contents = make([]*CandidateNode, len(newStrings))
 
 		for index, str := range newStrings {
-			contents[index] = newNode(CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: str})
+			contents[index] = memory.adopt(&CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: str})
 		}
 	}
 

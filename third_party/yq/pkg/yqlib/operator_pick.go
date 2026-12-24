@@ -53,7 +53,7 @@ func pickOperator(d *dataTreeNavigator, context Context, expressionNode *Express
 	if err != nil {
 		return Context{}, err
 	}
-	indicesToPick := newNode(CandidateNode{})
+	indicesToPick := &CandidateNode{}
 	if contextIndicesToPick.MatchingNodes.Len() > 0 {
 		indicesToPick = contextIndicesToPick.MatchingNodes.Front().Value.(*CandidateNode)
 	}

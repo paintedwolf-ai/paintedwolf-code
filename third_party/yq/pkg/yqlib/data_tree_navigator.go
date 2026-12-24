@@ -15,6 +15,7 @@ type DataTreeNavigator interface {
 }
 
 type dataTreeNavigator struct {
+	memory *Memory
 }
 
 func NewDataTreeNavigator() DataTreeNavigator {
@@ -61,7 +62,10 @@ func (d *dataTreeNavigator) GetMatchingNodes(context Context, expressionNode *Ex
 	}
 	handler := expressionNode.Operation.OperationType.Handler
 	if handler != nil {
-		return handler(d, context, expressionNode)
+		d.memory.adoptAll(context)
+		result, err := handler(d, context, expressionNode)
+		d.memory.adoptAll(result)
+		return result, err
 	}
 	return Context{}, fmt.Errorf("unknown operator %v", expressionNode.Operation.OperationType.Type)
 

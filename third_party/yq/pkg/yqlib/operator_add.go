@@ -107,13 +107,13 @@ func addScalars(context Context, target *CandidateNode, lhs *CandidateNode, rhs 
 		if rhsTag == "!!null" {
 			target.Value = lhs.Value
 		} else {
-			reserveText(len(lhs.Value) + len(rhs.Value))
+			target.memory.reserve(len(lhs.Value) + len(rhs.Value))
 			target.Value = lhs.Value + rhs.Value
 		}
 
 	} else if rhsTag == "!!str" {
 		target.Tag = rhs.Tag
-		reserveText(len(lhs.Value) + len(rhs.Value))
+		target.memory.reserve(len(lhs.Value) + len(rhs.Value))
 		target.Value = lhs.Value + rhs.Value
 	} else if lhsTag == "!!int" && rhsTag == "!!int" {
 		format, lhsNum, err := parseInt64(lhs.Value)

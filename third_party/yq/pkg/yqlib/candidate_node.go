@@ -44,7 +44,7 @@ const (
 )
 
 func createStringScalarNode(stringValue string) *CandidateNode {
-	var node = newNode(CandidateNode{Kind: ScalarNode})
+	var node = &CandidateNode{Kind: ScalarNode}
 	node.Value = stringValue
 	if stringValue == "<<" {
 		node.Tag = "!!merge"
@@ -55,7 +55,7 @@ func createStringScalarNode(stringValue string) *CandidateNode {
 }
 
 func createScalarNode(value interface{}, stringValue string) *CandidateNode {
-	var node = newNode(CandidateNode{Kind: ScalarNode})
+	var node = &CandidateNode{Kind: ScalarNode}
 	node.Value = stringValue
 
 	switch value.(type) {
@@ -120,12 +120,14 @@ type CandidateNode struct {
 	// EncodeHint controls how a mapping node is serialised by format-specific encoders
 	// (e.g. TOML, HCL) that support both inline and block/section representations.
 	EncodeHint EncodeHint
+
+	memory *Memory
 }
 
 func (n *CandidateNode) CreateChild() *CandidateNode {
-	return newNode(CandidateNode{
+	return &CandidateNode{
 		Parent: n,
-	})
+	}
 }
 
 func (n *CandidateNode) SetDocument(idx uint) {
@@ -272,11 +274,11 @@ func (n *CandidateNode) CanVisitValues() bool {
 }
 
 func (n *CandidateNode) AddKeyValueChild(rawKey *CandidateNode, rawValue *CandidateNode) (*CandidateNode, *CandidateNode) {
-	key := rawKey.Copy()
+	key := rawKey.copyInto(n.memory)
 	key.SetParent(n)
 	key.IsMapKey = true
 
-	value := rawValue.Copy()
+	value := rawValue.copyInto(n.memory)
 	value.SetParent(n)
 	value.IsMapKey = false // force this, incase we are creating a value from a key
 	value.Key = key
@@ -286,7 +288,7 @@ func (n *CandidateNode) AddKeyValueChild(rawKey *CandidateNode, rawValue *Candid
 }
 
 func (n *CandidateNode) AddChild(rawChild *CandidateNode) {
-	value := rawChild.Copy()
+	value := rawChild.copyInto(n.memory)
 	value.SetParent(n)
 	value.IsMapKey = false
 
@@ -352,17 +354,16 @@ func (n *CandidateNode) guessTagFromCustomType() string {
 }
 
 func (n *CandidateNode) CreateReplacement(kind Kind, tag string, value string) *CandidateNode {
-	reserveText(len(value))
-	node := newNode(CandidateNode{
+	node := &CandidateNode{
 		Kind:  kind,
 		Tag:   tag,
 		Value: value,
-	})
+	}
 	return n.CopyAsReplacement(node)
 }
 
 func (n *CandidateNode) CopyAsReplacement(replacement *CandidateNode) *CandidateNode {
-	newCopy := replacement.Copy()
+	newCopy := replacement.copyInto(n.memory)
 	newCopy.Parent = n.Parent
 
 	if n.IsMapKey {
@@ -385,22 +386,31 @@ func (n *CandidateNode) CreateReplacementWithComments(kind Kind, tag string, sty
 }
 
 func (n *CandidateNode) Copy() *CandidateNode {
-	return n.doCopy(true)
+	return n.copyInto(n.memory)
 }
 
 func (n *CandidateNode) CopyWithoutContent() *CandidateNode {
-	return n.doCopy(false)
+	return n.doCopy(n.memory, false)
 }
 
-func (n *CandidateNode) doCopy(cloneContent bool) *CandidateNode {
+// copyInto copies n for an owner with the given account; an owner that has
+// none yet leaves the copy in the account of n.
+func (n *CandidateNode) copyInto(memory *Memory) *CandidateNode {
+	if memory == nil {
+		memory = n.memory
+	}
+	return n.doCopy(memory, true)
+}
+
+func (n *CandidateNode) doCopy(memory *Memory, cloneContent bool) *CandidateNode {
 	var content []*CandidateNode
 
 	var copyKey *CandidateNode
 	if n.Key != nil {
-		copyKey = n.Key.Copy()
+		copyKey = n.Key.copyInto(memory)
 	}
 
-	clone := newNode(CandidateNode{
+	clone := &CandidateNode{
 		Kind:  n.Kind,
 		Style: n.Style,
 
@@ -433,7 +443,8 @@ func (n *CandidateNode) doCopy(cloneContent bool) *CandidateNode {
 		IsMapKey:         n.IsMapKey,
 
 		EncodeHint: n.EncodeHint,
-	})
+	}
+	memory.adopt(clone)
 
 	if cloneContent {
 		clone.AddChildren(n.Content)

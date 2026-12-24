@@ -30,16 +30,10 @@ type yqMemory struct {
 // yqRefused unwinds an evaluation whose next node was refused.
 type yqRefused struct{}
 
-// run evaluates with the account in force, while no one else uses the library.
-func (m *yqMemory) run(evaluate func() error) error {
-	return nativejq.WithYqlib(func() error { return m.metered(evaluate) })
-}
-
-func (m *yqMemory) metered(evaluate func() error) (err error) {
+// run evaluates within the account.
+func (m *yqMemory) run(evaluate func(*yqlib.Memory) error) (err error) {
 	m.nextMark = yqCollectStep
-	yqlib.Reserve = m.reserve
 	defer func() {
-		yqlib.Reserve = nil
 		m.working.Close()
 		if cause := recover(); cause != nil {
 			if _, ok := cause.(yqRefused); !ok {
@@ -50,7 +44,7 @@ func (m *yqMemory) metered(evaluate func() error) (err error) {
 			err = m.refused
 		}
 	}()
-	return evaluate()
+	return evaluate(&yqlib.Memory{Reserve: m.reserve})
 }
 
 func (m *yqMemory) reserve(node *yqlib.CandidateNode, text int) {
@@ -103,24 +97,27 @@ func (m *yqMemory) recount(adding int64) {
 	m.nextMark = m.used + max(m.used, yqCollectStep)
 }
 
-// yqDocuments reads the input outside the account: its size is the input's,
-// not the expression's, and bound holds it.
+// yqDocuments reads the input, whose size is not the expression's: bound holds
+// it, and what the expression makes of it is accounted for.
 type yqDocuments struct {
 	yqlib.Decoder
-	run *yqRun
+	run    *yqRun
+	memory *yqlib.Memory
 }
 
 func (d yqDocuments) Init(reader io.Reader) error {
-	defer unmetered()()
 	return d.Decoder.Init(d.run.bounded(reader))
 }
 
 func (d yqDocuments) Decode() (*yqlib.CandidateNode, error) {
-	defer unmetered()()
 	if !d.run.all && d.run.bound != nil {
 		d.run.bound.Next()
 	}
-	return d.Decoder.Decode()
+	document, err := d.Decoder.Decode()
+	if document != nil {
+		d.memory.Own(document)
+	}
+	return document, err
 }
 
 // bounded limits the values of one document, or of all of them when the
@@ -132,11 +129,4 @@ func (r *yqRun) bounded(reader io.Reader) io.Reader {
 	}
 	r.bound.Continue(reader)
 	return r.bound
-}
-
-// unmetered lifts the account until the returned function restores it.
-func unmetered() func() {
-	reserve := yqlib.Reserve
-	yqlib.Reserve = nil
-	return func() { yqlib.Reserve = reserve }
 }

@@ -43,7 +43,7 @@ func omitOperator(d *dataTreeNavigator, context Context, expressionNode *Express
 	if err != nil {
 		return Context{}, err
 	}
-	indicesToOmit := newNode(CandidateNode{})
+	indicesToOmit := &CandidateNode{}
 	if contextIndicesToOmit.MatchingNodes.Len() > 0 {
 		indicesToOmit = contextIndicesToOmit.MatchingNodes.Front().Value.(*CandidateNode)
 	}

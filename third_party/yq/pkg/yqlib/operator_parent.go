@@ -13,7 +13,7 @@ func getParentsOperator(_ *dataTreeNavigator, context Context, _ *ExpressionNode
 
 	for el := context.MatchingNodes.Front(); el != nil; el = el.Next() {
 		candidate := el.Value.(*CandidateNode)
-		parentsList := newNode(CandidateNode{Kind: SequenceNode, Tag: "!!seq"})
+		parentsList := &CandidateNode{Kind: SequenceNode, Tag: "!!seq"}
 		parent := candidate.Parent
 		for parent != nil {
 			parentsList.AddChild(parent)

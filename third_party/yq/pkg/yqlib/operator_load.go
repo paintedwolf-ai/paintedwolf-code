@@ -27,7 +27,7 @@ func loadString(filename string) (*CandidateNode, error) {
 		return nil, err
 	}
 
-	return newNode(CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: string(filebytes)}), nil
+	return &CandidateNode{Kind: ScalarNode, Tag: "!!str", Value: string(filebytes)}, nil
 }
 
 func loadWithDecoder(filename string, decoder Decoder) (*CandidateNode, error) {
@@ -48,13 +48,13 @@ func loadWithDecoder(filename string, decoder Decoder) (*CandidateNode, error) {
 
 	if documents.Len() == 0 {
 		// return null candidate
-		return newNode(CandidateNode{Kind: ScalarNode, Tag: "!!null"}), nil
+		return &CandidateNode{Kind: ScalarNode, Tag: "!!null"}, nil
 	} else if documents.Len() == 1 {
 		candidate := documents.Front().Value.(*CandidateNode)
 		return candidate, nil
 
 	}
-	sequenceNode := newNode(CandidateNode{Kind: SequenceNode})
+	sequenceNode := &CandidateNode{Kind: SequenceNode}
 	for doc := documents.Front(); doc != nil; doc = doc.Next() {
 		sequenceNode.AddChild(doc.Value.(*CandidateNode))
 	}

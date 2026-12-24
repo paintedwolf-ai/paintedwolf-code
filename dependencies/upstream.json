@@ -135,7 +135,6 @@
     "go:golang.org/x/time": "v0.16.0",
     "go:golang.org/x/tools": "v0.53.0",
     "go:google.golang.org/protobuf": "v1.36.12",
-    "go:gopkg.in/op/go-logging.v1": "v1.0.0-20160211212156-b2cb9fa56473",
     "go:gopkg.in/yaml.v3": "v3.0.1",
     "go:modernc.org/sqlite": "v1.64.0",
     "go:mvdan.cc/sh/v3": "v3.15.0",

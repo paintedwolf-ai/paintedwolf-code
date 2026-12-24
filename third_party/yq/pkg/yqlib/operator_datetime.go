@@ -39,11 +39,11 @@ var Now = time.Now
 
 func nowOp(_ *dataTreeNavigator, context Context, _ *ExpressionNode) (Context, error) {
 
-	node := newNode(CandidateNode{
+	node := &CandidateNode{
 		Tag:   "!!timestamp",
 		Kind:  ScalarNode,
 		Value: Now().Format(time.RFC3339),
-	})
+	}
 
 	return context.SingleChildContext(node), nil
 
@@ -81,11 +81,11 @@ func formatDateTime(d *dataTreeNavigator, context Context, expressionNode *Expre
 		node, errorReading := parseSnippet(formattedTimeStr)
 		if errorReading != nil {
 			log.Debugf("could not parse %v - lets just leave it as a string: %v", formattedTimeStr, errorReading)
-			node = newNode(CandidateNode{
+			node = &CandidateNode{
 				Kind:  ScalarNode,
 				Tag:   "!!str",
 				Value: formattedTimeStr,
-			})
+			}
 		}
 		node.Parent = candidate.Parent
 		node.Key = candidate.Key

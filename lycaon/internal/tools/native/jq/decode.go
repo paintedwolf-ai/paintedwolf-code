@@ -9,10 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/mikefarah/yq/v4/pkg/yqlib"
-	"gopkg.in/op/go-logging.v1"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
@@ -20,10 +18,7 @@ import (
 
 const maxDocumentDepth = 32
 
-var (
-	errDocumentDepthExceeded = errors.New("document depth exceeded")
-	silenceYqlibLogging      sync.Once
-)
+var errDocumentDepthExceeded = errors.New("document depth exceeded")
 
 type documentFormat struct {
 	priority   int
@@ -76,18 +71,7 @@ func DetectFormat(path, explicit string) (string, error) {
 
 // DecodeYAMLStream returns all documents in source order.
 func DecodeYAMLStream(data []byte) ([]any, error) {
-	silenceYqlibLogging.Do(func() {
-		logging.SetLevel(logging.ERROR, "yq-lib")
-	})
-	var inputs []any
-	err := WithYqlib(func() (err error) {
-		inputs, err = decodeYAMLStream(data)
-		return err
-	})
-	return inputs, err
-}
-
-func decodeYAMLStream(data []byte) ([]any, error) {
+	SetupYqlib()
 	docs, err := yqlib.ReadDocuments(NewDocumentBound(bytes.NewReader(data), "yaml"), yqlib.NewYamlDecoder(yqlib.ConfiguredYamlPreferences))
 	if err != nil {
 		return nil, err

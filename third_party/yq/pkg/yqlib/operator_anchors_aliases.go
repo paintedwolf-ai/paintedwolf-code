@@ -3,9 +3,10 @@ package yqlib
 import (
 	"container/list"
 	"fmt"
+	"sync"
 )
 
-var showMergeAnchorToSpecWarning = true
+var mergeAnchorToSpecWarning sync.Once
 
 func assignAliasOperator(d *dataTreeNavigator, context Context, expressionNode *ExpressionNode) (Context, error) {
 
@@ -162,7 +163,7 @@ func fixedReconstructAliasedMap(node *CandidateNode) error {
 				sequence = sequence.Alias
 			}
 			if sequence.Kind != SequenceNode {
-				sequence = newNode(CandidateNode{Content: []*CandidateNode{sequence}})
+				sequence = &CandidateNode{Content: []*CandidateNode{sequence}}
 			}
 			for index := 0; index < len(sequence.Content); index = index + 1 {
 				// for merge anchors, we only set them if the key is not already in node or the newContent
@@ -278,10 +279,9 @@ func explodeNode(node *CandidateNode, context Context) error {
 			if ConfiguredYamlPreferences.FixMergeAnchorToSpec {
 				return fixedReconstructAliasedMap(node)
 			}
-			if showMergeAnchorToSpecWarning {
+			mergeAnchorToSpecWarning.Do(func() {
 				log.Warning("--yaml-fix-merge-anchor-to-spec is false; causing merge anchors to override the existing values which isn't to the yaml spec. This flag will default to true in late 2025.")
-				showMergeAnchorToSpecWarning = false
-			}
+			})
 			// this is a slow op, which is why we want to check before running it.
 			return reconstructAliasedMap(node, context)
 		}

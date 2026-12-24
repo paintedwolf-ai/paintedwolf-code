@@ -11,7 +11,7 @@ func isEquals(flip bool) func(d *dataTreeNavigator, context Context, lhs *Candid
 		log.Debugf("isEquals cross function")
 		if lhs == nil && rhs == nil {
 			log.Debugf("both are nil")
-			owner := newNode(CandidateNode{})
+			owner := &CandidateNode{}
 			return createBooleanCandidate(owner, !flip), nil
 		} else if lhs == nil {
 			log.Debugf("lhs nil, but rhs is not")

@@ -164,7 +164,7 @@ func repeatString(lhs *CandidateNode, rhs *CandidateNode) (*CandidateNode, error
 	if count > 0 && len(stringNode.Value) > maxResultLen/count {
 		return nil, fmt.Errorf("result of repeating string (%v bytes) by %v would exceed %v bytes", len(stringNode.Value), count, maxResultLen)
 	}
-	reserveText(len(stringNode.Value) * count)
+	target.memory.reserve(len(stringNode.Value) * count)
 	target.Value = strings.Repeat(stringNode.Value, count)
 
 	return target, nil

@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -19,15 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/mikefarah/yq/v4/pkg/yqlib"
 )
-
-// Environment, file and system operators would reach the host process; they
-// stay disabled.
-var yqSetup sync.Once
-
-func setupYq() {
-	yqlib.InitExpressionParser()
-	yqlib.ConfiguredSecurityPreferences = yqlib.SecurityPreferences{DisableEnvOps: true, DisableFileOps: true}
-}
 
 // yqRun is one mikefarah yq v4 invocation: `yq [eval|eval-all] [flags]
 // [EXPRESSION] [FILE ...]`.
@@ -51,7 +41,7 @@ func runYq(inv *invocation) error {
 	if inv.pythonYq() {
 		return runPythonYq(inv)
 	}
-	yqSetup.Do(setupYq)
+	nativejq.SetupYqlib()
 	run, err := newYqRun(inv)
 	if err != nil {
 		return err
@@ -62,7 +52,7 @@ func runYq(inv *invocation) error {
 	if inv.flag("-i") {
 		return run.inPlace()
 	}
-	printer, err := run.printer(nativejq.YieldingWriter{Writer: inv.out})
+	printer, err := run.printer(inv.out)
 	if err != nil {
 		return run.fail(err)
 	}
@@ -246,7 +236,7 @@ func (r *yqRun) printer(out io.Writer) (yqlib.Printer, error) {
 	return printer, nil
 }
 
-func (r *yqRun) decoder() (yqlib.Decoder, error) {
+func (r *yqRun) decoder(memory *yqlib.Memory) (yqlib.Decoder, error) {
 	format, err := yqlib.FormatFromString(r.input)
 	if err != nil {
 		return nil, err
@@ -254,7 +244,7 @@ func (r *yqRun) decoder() (yqlib.Decoder, error) {
 	if format == yqlib.YamlFormat {
 		prefs := yqlib.ConfiguredYamlPreferences.Copy()
 		prefs.EvaluateTogether = r.all
-		return yqDocuments{yqlib.NewYamlDecoder(prefs), r}, nil
+		return yqDocuments{yqlib.NewYamlDecoder(prefs), r, memory}, nil
 	}
 	if format.DecoderFactory == nil {
 		return nil, fmt.Errorf("no support for %s input format", r.input)
@@ -263,23 +253,23 @@ func (r *yqRun) decoder() (yqlib.Decoder, error) {
 	if decoder == nil {
 		return nil, fmt.Errorf("no support for %s input format", r.input)
 	}
-	return yqDocuments{decoder, r}, nil
+	return yqDocuments{decoder, r, memory}, nil
 }
 
 // evaluate runs the expression within the memory of the command.
 func (r *yqRun) evaluate(printer yqlib.Printer) error {
 	memory := &yqMemory{working: &queryWorking{inv: r.inv}}
-	return memory.run(func() error { return r.evaluateInputs(printer) })
+	return memory.run(func(library *yqlib.Memory) error { return r.evaluateInputs(library, printer) })
 }
 
 // evaluateInputs runs the expression per document (eval) or once over every
 // document (eval-all); with no documents it runs once over null.
-func (r *yqRun) evaluateInputs(printer yqlib.Printer) error {
-	evaluator := yqlib.NewStreamEvaluator()
+func (r *yqRun) evaluateInputs(memory *yqlib.Memory, printer yqlib.Printer) error {
+	evaluator := memory.NewStreamEvaluator()
 	if r.inv.flag("-n") {
 		return evaluator.EvaluateNew(r.expression, printer)
 	}
-	decoder, err := r.decoder()
+	decoder, err := r.decoder(memory)
 	if err != nil {
 		return err
 	}
@@ -315,7 +305,7 @@ func (r *yqRun) evaluateInputs(printer yqlib.Printer) error {
 	if documents.Len() == 0 {
 		return evaluator.EvaluateNew(r.expression, printer)
 	}
-	matches, err := yqlib.NewAllAtOnceEvaluator().EvaluateCandidateNodes(r.expression, documents)
+	matches, err := memory.NewAllAtOnceEvaluator().EvaluateCandidateNodes(r.expression, documents)
 	if err != nil {
 		return err
 	}

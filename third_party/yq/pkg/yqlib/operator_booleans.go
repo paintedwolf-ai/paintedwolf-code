@@ -28,7 +28,7 @@ func getOwner(lhs *CandidateNode, rhs *CandidateNode) *CandidateNode {
 	owner := lhs
 
 	if lhs == nil && rhs == nil {
-		owner = newNode(CandidateNode{})
+		owner = &CandidateNode{}
 	} else if lhs == nil {
 		owner = rhs
 	}
@@ -50,7 +50,7 @@ func returnLHSWhen(targetBool bool) func(lhs *CandidateNode) (*CandidateNode, er
 		if lhsBool = isTruthyNode(lhs); lhsBool != targetBool {
 			return nil, err
 		}
-		owner := newNode(CandidateNode{})
+		owner := &CandidateNode{}
 		if lhs != nil {
 			owner = lhs
 		}

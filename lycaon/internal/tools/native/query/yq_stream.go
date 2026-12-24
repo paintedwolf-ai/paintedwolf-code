@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
-	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
 
@@ -15,7 +14,7 @@ import (
 // its expression may combine them; ordinary eval needs only the current one.
 func (r *yqRun) reader(file commandprogram.Field) (io.Reader, string, error) {
 	if file.Value == "-" {
-		return nativejq.YieldingReader{Reader: &yqInput{ctx: r.inv.ctx, source: r.inv.input, maximum: safecmd.JQCaps().InputBytes}}, "-", nil
+		return &yqInput{ctx: r.inv.ctx, source: r.inv.input, maximum: safecmd.JQCaps().InputBytes}, "-", nil
 	}
 	captured, err := r.capture(file)
 	if err != nil {

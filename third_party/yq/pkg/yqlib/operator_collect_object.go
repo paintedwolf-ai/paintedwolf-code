@@ -22,7 +22,7 @@ func collectObjectOperator(d *dataTreeNavigator, originalContext Context, _ *Exp
 	context := originalContext.WritableClone()
 
 	if context.MatchingNodes.Len() == 0 {
-		candidate := newNode(CandidateNode{Kind: MappingNode, Tag: "!!map", Value: "{}"})
+		candidate := &CandidateNode{Kind: MappingNode, Tag: "!!map", Value: "{}"}
 		log.Debugf("collectObjectOperation - starting with empty map")
 		return context.SingleChildContext(candidate), nil
 	}

@@ -8,9 +8,9 @@ import (
 func createPathNodeFor(pathElement interface{}) *CandidateNode {
 	switch pathElement := pathElement.(type) {
 	case string:
-		return newNode(CandidateNode{Kind: ScalarNode, Value: pathElement, Tag: "!!str"})
+		return &CandidateNode{Kind: ScalarNode, Value: pathElement, Tag: "!!str"}
 	default:
-		return newNode(CandidateNode{Kind: ScalarNode, Value: fmt.Sprintf("%v", pathElement), Tag: "!!int"})
+		return &CandidateNode{Kind: ScalarNode, Value: fmt.Sprintf("%v", pathElement), Tag: "!!int"}
 	}
 }
 
