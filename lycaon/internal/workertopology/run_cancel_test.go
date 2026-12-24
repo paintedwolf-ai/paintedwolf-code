@@ -251,6 +251,22 @@ func TestDispatchBetweenTheStepsOfACancelLeavesNothing(t *testing.T) {
 	})
 }
 
+// The insert asks for itself: not every job gets a round that would be refused.
+func TestEndedRunTakesNoJob(t *testing.T) {
+	eachEnd(t, func(t *testing.T, end func(*canceledRun)) {
+		f := newCanceledRun(t, 1)
+		f.gate.after = func() { end(f) }
+		id, err := f.sql.Enqueue(t.Context(), api.WorkerTask{
+			ParentSessionID: f.run.SessionID, ProjectID: testdbseed.DefaultProjectID, WorkflowRunID: f.run.ID,
+			AgentType: "path-explorer", Prompt: "Explore", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkspacePath: t.TempDir(),
+		})
+		if !isEnded(err) {
+			t.Errorf("job %q for an ended run = %v, want it refused as ended", id, err)
+		}
+		f.requireNothingLeft()
+	})
+}
+
 // A run can end while the units of its batch are being created or planned again.
 func TestEndedRunTakesNoWorkers(t *testing.T) {
 	eachEnd(t, func(t *testing.T, end func(*canceledRun)) {
