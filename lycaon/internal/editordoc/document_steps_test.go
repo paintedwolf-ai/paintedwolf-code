@@ -163,6 +163,10 @@ func (f *stepFixture) save(t *testing.T) func(context.Context) error {
 	}
 }
 
+// errEditNotOnDisk marks an agent's edit that the document holds and the file
+// does not. The agent is told so, and sending the edit again saves it.
+var errEditNotOnDisk = errors.New("the edit is not on disk")
+
 func (f *stepFixture) edit(t *testing.T) func(context.Context) error {
 	t.Helper()
 	d := f.document(t)
@@ -172,7 +176,10 @@ func (f *stepFixture) edit(t *testing.T) func(context.Context) error {
 		if err != nil {
 			return err
 		}
-		return result.PublicationError
+		if !result.Saved {
+			return errors.Join(errEditNotOnDisk, result.PublicationError)
+		}
+		return nil
 	}
 }
 
@@ -407,7 +414,7 @@ func TestNoOperationTouchesTheFileOfADocumentThatIsMoving(t *testing.T) {
 			f.write(t, "a.txt", stranger)
 			before := f.document(t)
 			err := request(t.Context())
-			if err != nil && !errors.Is(err, projectsource.ErrSourceBusy) {
+			if err != nil && !errors.Is(err, projectsource.ErrSourceBusy) && !errors.Is(err, errEditNotOnDisk) {
 				t.Errorf("the operation failed for another reason than the rename: %v", err)
 			}
 			d := f.document(t)
