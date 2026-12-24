@@ -22,7 +22,7 @@ func planMove(from, to string) blueprint.Move {
 	return blueprint.Move{ProjectID: testdbseed.DefaultProjectID, From: from, To: to}
 }
 
-func relocationStore(database db.Handle) *runstate.Repository {
+func relocationStore(database db.ReadHandle) *runstate.Repository {
 	repositories, sessions := persistence.New(database), store.NewSQL(database)
 	repositories.Transactions.SetSessionPersistence(sessions.Sessions, sessions.Transcript)
 	return repositories

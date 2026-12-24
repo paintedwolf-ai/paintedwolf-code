@@ -21,20 +21,20 @@ func TestScaffoldWritersKeepEachOthersChanges(t *testing.T) {
 		launch    = "plans/launch.md"
 		moved     = "plans/moved.md"
 	)
-	scaffoldOn := func(database db.Handle) *Scaffold {
+	scaffoldOn := func(database db.ReadHandle) *Scaffold {
 		return &Scaffold{Store: workflowpersistence.NewSessionScaffoldSQLStore(database)}
 	}
-	propose := func(database db.Handle) error {
+	propose := func(database db.ReadHandle) error {
 		return scaffoldOn(database).NoteWorkflowStartProposal(t.Context(), sessionID, "plan", "1.0.1")
 	}
 	pathWriters := map[string]struct {
-		write func(db.Handle) error
+		write func(db.ReadHandle) error
 		want  string
 	}{
-		"set": {want: launch, write: func(database db.Handle) error {
+		"set": {want: launch, write: func(database db.ReadHandle) error {
 			return scaffoldOn(database).SetPendingBlueprintLaunchPath(t.Context(), sessionID, launch)
 		}},
-		"move": {want: moved, write: func(database db.Handle) error {
+		"move": {want: moved, write: func(database db.ReadHandle) error {
 			repositories, sessions := workflowpersistence.New(database), store.NewSQL(database)
 			repositories.Transactions.SetSessionPersistence(sessions.Sessions, sessions.Transcript)
 			_, err := repositories.Blueprints.CommitMove(t.Context(), blueprint.Move{ProjectID: testdbseed.DefaultProjectID, From: seeded, To: moved})
@@ -42,7 +42,7 @@ func TestScaffoldWritersKeepEachOthersChanges(t *testing.T) {
 		}},
 	}
 	for name, path := range pathWriters {
-		orders := map[string][2]func(db.Handle) error{
+		orders := map[string][2]func(db.ReadHandle) error{
 			"proposal before " + name: {propose, path.write},
 			name + " before proposal": {path.write, propose},
 		}
