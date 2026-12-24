@@ -1,6 +1,8 @@
 package toolvocab_test
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -776,6 +778,70 @@ func TestSkillAdmissionFollowsReadableTables(t *testing.T) {
 	} {
 		if got := toolvocab.SkillToolsOfferedForReader(skill(tc.tables), tc.reader); got != tc.want {
 			t.Errorf("%s: offered = %t, want %t", tc.name, got, tc.want)
+		}
+	}
+}
+
+// What a project's skill declares it needs decides whether a reader is offered
+// it. The tools its text names do not: that check is for stock skills.
+func TestProjectSkillAdmissionFollowsDeclaredNeeds(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	declared := map[string]string{
+		"about-tables":    "  paintedwolf.any_of_relations: messages\n",
+		"about-tools":     "  paintedwolf.any_of_tools: capture_page, verify\n",
+		"about-resources": "  host_resources: docker\n",
+		"about-nothing":   "  author: someone\n",
+	}
+	for name, metadata := range declared {
+		folder := filepath.Join(dir, skills.ProjectSkillDirs()[0], name)
+		testutil.FailErr(t, "create "+name, os.MkdirAll(folder, 0o700))
+		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(folder, "SKILL.md"),
+			[]byte("---\nname: "+name+"\ndescription: A procedure of this project.\nmetadata:\n"+metadata+"---\n\nThen call `measure_page`.\n"), 0o600))
+	}
+	found, notes := skills.DiscoverProject([]string{dir})
+	if len(found) != len(declared) || len(notes) > 0 {
+		t.Fatalf("discovered %d of %d skills: %v", len(found), len(declared), notes)
+	}
+	reader := func(tool string, properties map[string]any, denied ...recordrelations.Kind) prompts.Reader {
+		rules := map[recordrelations.Kind]bool{}
+		for _, kind := range denied {
+			rules[kind] = true
+		}
+		r, err := prompts.NewReader(prompts.HostFacts{
+			Profiles:          []sandbox.ToolProfile{{ID: "worker", Tools: map[string]bool{tool: true}, CommandEffects: toolcontract.AllCommandEffects()}},
+			RootCount:         1,
+			DeniedRecordKinds: rules,
+		}, prompts.TurnProjection{
+			ProfileID: "worker", Declared: true, Offered: []string{tool},
+			ProjectedSchemas: map[string]map[string]any{tool: {"type": "object", "properties": properties}},
+		})
+		testutil.FailErr(t, "reader", err)
+		return r
+	}
+	command := map[string]any{"command": map[string]any{"type": "string"}}
+	resources := map[string]any{"capability_request": map[string]any{
+		"type": "object", "properties": map[string]any{"host_resources": map[string]any{"type": "array"}},
+	}}
+	for _, tc := range []struct {
+		name    string
+		reader  prompts.Reader
+		offered []string
+	}{
+		{"queries messages", reader("command", command), []string{"about-nothing", "about-tables"}},
+		{"messages denied", reader("command", command, recordrelations.SessionKind), []string{"about-nothing"}},
+		{"holds a named tool", reader("verify", nil), []string{"about-nothing", "about-tools"}},
+		{"can ask for resources", reader("verify", resources), []string{"about-nothing", "about-resources", "about-tools"}},
+	} {
+		var got []string
+		for _, skill := range found {
+			if toolvocab.SkillToolsOfferedForReader(skill, tc.reader) {
+				got = append(got, skill.Name)
+			}
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, tc.offered) {
+			t.Errorf("%s: offered %v, want %v", tc.name, got, tc.offered)
 		}
 	}
 }

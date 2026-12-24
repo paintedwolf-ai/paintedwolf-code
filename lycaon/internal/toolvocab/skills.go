@@ -457,9 +457,8 @@ var fallbackStockCatalog = sync.OnceValue(func() *Catalog {
 	return c
 })
 
-// SkillToolsOfferedForReader reports whether reader's offered tools and
-// projected schemas cover sk's rendered body, host_resources, any_of_tools
-// and any_of_relations.
+// SkillToolsOfferedForReader reports whether reader has what sk declares it
+// needs and, for a stock skill, every tool that its rendered body names.
 func SkillToolsOfferedForReader(sk skills.Skill, reader prompts.Reader) bool {
 	return skillToolsOfferedForReaderWith(sk, reader, nil)
 }
@@ -467,6 +466,10 @@ func SkillToolsOfferedForReader(sk skills.Skill, reader prompts.Reader) bool {
 // A non-nil localCache keeps one validation pass's renders out of the
 // process-wide cache.
 func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, localCache map[string]skillRenderMemo) bool {
+	in := SkillAdmissionOf(sk)
+	if !meetsDeclaredNeeds(in, reader) {
+		return false
+	}
 	if sk.UserProvided {
 		return true
 	}
@@ -474,10 +477,6 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 		return false
 	}
 	fp := reader.Fingerprint()
-	in := SkillAdmissionOf(sk)
-	if len(in.AnyOfRelations) > 0 && !slices.ContainsFunc(in.AnyOfRelations, reader.CanQueryTable) {
-		return false
-	}
 	var memoKey string
 	if fp != "" {
 		memoKey = fp + "\x00" + in.Key()
@@ -508,16 +507,6 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 	if c == nil {
 		return true
 	}
-	// A host_resources skill needs a tool accepting the field; decide that
-	// before rendering, so an unoffered skill never renders for this reader.
-	if in.HostResources {
-		if hostResTools, _ := vars["runner_host_resources_tools"].([]string); len(hostResTools) == 0 {
-			if memoKey != "" {
-				skillOfferedForReaderCache.Store(memoKey, false)
-			}
-			return false
-		}
-	}
 	offered := reader.Held()
 	rendered, renderErr := renderSkillTextProjected(localCache, in.Body, vars)
 	if renderErr != nil {
@@ -528,6 +517,23 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 		skillOfferedForReaderCache.Store(memoKey, res)
 	}
 	return res
+}
+
+// meetsDeclaredNeeds checks what a skill's metadata declares: a tool that can
+// ask for host resources, one of its tools, and one of its tables.
+func meetsDeclaredNeeds(in SkillAdmission, reader prompts.Reader) bool {
+	if in.HostResources {
+		if tools, _ := reader.Facts()[prompts.ReaderFactRunnerHostResourcesTools.Name].([]string); len(tools) == 0 {
+			return false
+		}
+	}
+	if len(in.AnyOfTools) > 0 {
+		held := reader.Held()
+		if !slices.ContainsFunc(in.AnyOfTools, func(tool string) bool { return held[tool] }) {
+			return false
+		}
+	}
+	return len(in.AnyOfRelations) == 0 || slices.ContainsFunc(in.AnyOfRelations, reader.CanQueryTable)
 }
 
 func evalSkillRenderedReach(
@@ -592,13 +598,5 @@ func evalSkillRenderedReach(
 			}
 		}
 	}
-	if len(anyOf) == 0 {
-		return true
-	}
-	for _, tool := range anyOf {
-		if offered[tool] {
-			return true
-		}
-	}
-	return false
+	return true
 }
