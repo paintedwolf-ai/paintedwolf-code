@@ -3376,10 +3376,10 @@
       "summary": "id was missing or empty."
     },
     "TERMINAL_LINE_UNKNOWN": {
-      "branch_instruction": "Type whole commands at a shell prompt; use these keys inside other programs",
+      "branch_instruction": "Type whole commands at a shell prompt; use these keys in programs that react to single keys",
       "category": "recoverable",
       "emit": "guard:terminal_session",
-      "summary": "{Enter} would run a line that a key such as {Tab} or {Up} may have changed. Nothing was typed."
+      "summary": "A shell may read this input, now or after the running program ends, and {Enter} would run a line that a key such as {Tab} or {Up} may have changed. Nothing was typed."
     },
     "TERMINAL_NOT_FOUND": {
       "branch_instruction": "Keep command handles and terminal ids on their corresponding tools",
