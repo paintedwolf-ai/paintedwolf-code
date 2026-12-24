@@ -383,7 +383,7 @@ func (s *scanner) followCallers(w write, fn *function, param int, tx handle, lif
 			outer = tx
 		}
 		if txParam >= 0 && txParam < len(caller.call.Args) {
-			outer = s.handleOf(caller.in, caller.call.Args[txParam], map[place]bool{})
+			outer = s.handleOf(caller.in, caller.call.Args[txParam], map[types.Object]bool{})
 		}
 		s.follow(w, caller.in, caller.call.Args[param], outer, map[place]bool{}, lifted)
 	}
