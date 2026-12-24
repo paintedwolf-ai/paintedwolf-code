@@ -440,6 +440,50 @@ assert sorted(os.listdir(".")) == sorted(before + ["plain.db"])
 	}
 }
 
+// A row factory that raises costs its own row and nothing else, wherever the
+// row stands in a page the host sent. CPython's own cursor is the reference.
+func TestWorkspaceGuestKeepsRowsWhenAFactoryRaises(t *testing.T) {
+	resp := runWorkspaceGuest(t, t.TempDir(), `
+import sqlite3
+QUERY = "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x < 70) SELECT x FROM n"
+class Refused(Exception):
+    pass
+def trace(db, bad, fetch, error):
+    def factory(cursor, row):
+        if row[0] == bad:
+            raise error(bad)
+        return row[0]
+    cursor = db.execute(QUERY)
+    cursor.row_factory = factory
+    seen = []
+    while True:
+        try:
+            got = fetch(cursor)
+        except error as e:
+            seen.append((type(e).__name__, e.args))
+            seen.append(cursor.fetchone())
+            continue
+        seen.append(got)
+        if not got:
+            return seen
+def step(cursor):
+    for row in cursor:
+        return row
+fetches = {"one": lambda c: c.fetchone(), "many": lambda c: c.fetchmany(40), "all": lambda c: c.fetchall(), "iteration": step}
+with sqlite3.connect(":memory:") as plain, sqlite3.connect("$db/src.db") as managed:
+    for name, fetch in fetches.items():
+        # The host sends pages of 32 and 8 for 40 rows, and of 32, 32 and 6 for all.
+        for bad in (1, 2, 32, 33, 40, 41, 65, 69, 70):
+            want = trace(plain, bad, fetch, Refused)
+            assert trace(managed, bad, fetch, Refused) == want, (name, bad)
+    want = trace(plain, 2, fetches["one"], StopIteration)
+    assert trace(managed, 2, fetches["one"], StopIteration) == want
+`)
+	if !resp.CleanCompletion || resp.ExitCode != 0 {
+		t.Fatalf("exit=%d stop=%+v stderr=%q usage=%+v", resp.ExitCode, resp.Stop, resp.Stderr, resp.Workspace)
+	}
+}
+
 // storedWriter is another program's write access to private-a.
 type storedWriter struct {
 	*guestAuthority
