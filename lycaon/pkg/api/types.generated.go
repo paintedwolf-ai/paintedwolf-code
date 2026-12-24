@@ -2858,8 +2858,16 @@ type ContentReviewRule struct {
 	Tool   string `json:"tool,omitempty"`
 	Path   string `json:"path"`
 	Reason string `json:"reason,omitempty"`
-	// Optional pause on this rule. While this instant is in the future, edits matching the rule apply without content review; afterwards the rule asks again. Set by the edit-review card's time-boxed skip.
+	// Optional pause on this rule. While this instant is in the future, edits matching the rule apply without content review; afterwards the rule asks again.
 	DisabledUntilAt *time.Time `json:"disabled_until_at,omitempty"`
+}
+
+// ContentReviewSkip
+type ContentReviewSkip struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
+	// Absent when the file is left out without an end.
+	EndsAt *time.Time `json:"ends_at,omitempty"`
 }
 
 // ContinuationNotice
@@ -5860,6 +5868,15 @@ type IndexWarmingMeta struct {
 	SkipReason string               `json:"skip_reason,omitempty"`
 }
 
+// InheritedContentReviewRule
+type InheritedContentReviewRule struct {
+	Rule ContentReviewRule `json:"rule"`
+	// The settings layer that holds the rule.
+	Origin string `json:"origin"`
+	// Host path of the file that holds a global rule.
+	File string `json:"file,omitempty"`
+}
+
 // InvocationEvidence
 type InvocationEvidence struct {
 	Kind     string `json:"kind"`
@@ -8335,9 +8352,14 @@ type RevertEditorDocumentChangeRequest struct {
 
 // ReviewSettingsResponse
 type ReviewSettingsResponse struct {
-	Scope       SettingsScope       `json:"scope"`
+	Scope SettingsScope `json:"scope"`
+	// The rules this scope holds itself, which an update replaces.
 	ReviewPaths []ContentReviewRule `json:"review_paths"`
-	MergedFrom  []string            `json:"merged_from"`
+	// Rules of the layers below, which also apply.
+	InheritedReviewPaths []InheritedContentReviewRule `json:"inherited_review_paths"`
+	// Files a person left out of review from an edit's card. Empty on global scope.
+	Skips      []ContentReviewSkip `json:"skips"`
+	MergedFrom []string            `json:"merged_from"`
 	// Present on project scope when the project's review.yaml could not be applied. Every edit asks for review until it is fixed, and the project's review settings cannot be saved until then.
 	Rejected []ProjectSettingsRejectedRow `json:"rejected,omitempty"`
 }
@@ -8348,6 +8370,12 @@ func (v ReviewSettingsResponse) MarshalJSON() ([]byte, error) {
 	value := wire(v)
 	if value.ReviewPaths == nil {
 		value.ReviewPaths = []ContentReviewRule{}
+	}
+	if value.InheritedReviewPaths == nil {
+		value.InheritedReviewPaths = []InheritedContentReviewRule{}
+	}
+	if value.Skips == nil {
+		value.Skips = []ContentReviewSkip{}
 	}
 	if value.MergedFrom == nil {
 		value.MergedFrom = []string{}

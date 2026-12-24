@@ -1,13 +1,14 @@
 import { createSettingsDraft } from "../../../settings/settings-draft.ts";
 import { For, Show, createEffect, createMemo, untrack } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
-import type { ContentReviewRule } from "../../../api/types.ts";
+import type { ContentReviewRule, InheritedContentReviewRule } from "../../../api/types.ts";
 import type { AppStore } from "../../../store/app-state-model.ts";
 import type { SettingsStore } from "../../../store/settings-store.ts";
 import { createSettingsAutoSave } from "../../../settings/settings-auto-save.ts";
 import { SETTINGS_EDITOR_COPY } from "../../../settings/editor/settings-editor-copy.ts";
 import { resolveEditorSettingsScope } from "../../../settings/settings-scope.ts";
 import type { createProjectsStore } from "../../../store/projects-store.ts";
+import { revealTypedPathInFileManager } from "../../../platform/files/reveal-in-file-manager.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { DenInput } from "../../primitives/DenInput.tsx";
 import { SettingsEditorTitle, EditReviewIcon } from "../SettingsEditorTitle.tsx";
@@ -15,6 +16,11 @@ import { chromeProps } from "../../../styling/ui-chrome.ts";
 import { ProjectSettingsRejected } from "../ProjectSettingsRejected.tsx";
 import { SettingsGovernedGroup } from "../SettingsGovernedGroup.tsx";
 import { PROJECT_SETTINGS_REJECTED_COPY } from "../../../settings/project-settings-rejected-copy.ts";
+
+const EDIT_REVIEW_ORIGIN_COPY: Record<InheritedContentReviewRule["origin"], string> = {
+  bundled: "Built in",
+  global: "All projects",
+};
 
 type ProjectsStore = ReturnType<typeof createProjectsStore>;
 
@@ -82,6 +88,21 @@ export function EditReviewSettingsPanel(props: Props) {
     );
   };
 
+  const removeSkip = async (id: string) => {
+    const { projectId } = resolveEditorSettingsScope(
+      props.alwaysProjectScope,
+      props.projectDir,
+      props.projects.state.projects,
+    );
+    if (!projectId) return;
+    props.settingsStore.actions.setError(undefined);
+    try {
+      props.settingsStore.actions.setReview(await props.client.deleteReviewSkip(id, projectId));
+    } catch (err) {
+      props.settingsStore.actions.setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const removeRule = (index: number) => {
     setRules((prev) => prev.filter((_, i) => i !== index));
   };
@@ -113,6 +134,23 @@ export function EditReviewSettingsPanel(props: Props) {
               <span />
             </div>
           </li>
+          <For each={props.settingsStore.state.review?.inherited_review_paths}>
+            {(inherited) => (
+              <li data-testid="edit-review-inherited">
+                <div class="den-settings-rules-row">
+                  <DenInput kind="rules" aria-label="Tool" placeholder="any" disabled value={inherited.rule.tool ?? ""} />
+                  <DenInput kind="rules" aria-label="Path glob" disabled value={inherited.rule.path} />
+                  <Show when={inherited.file} fallback={<span>{EDIT_REVIEW_ORIGIN_COPY[inherited.origin]}</span>}>
+                    {(file) => (
+                      <DenButton variant="secondary" onClick={() => void revealTypedPathInFileManager(file())}>
+                        {EDIT_REVIEW_ORIGIN_COPY[inherited.origin]}
+                      </DenButton>
+                    )}
+                  </Show>
+                </div>
+              </li>
+            )}
+          </For>
           <For each={indices()}>
             {(index) => (
               <li>
@@ -155,6 +193,27 @@ export function EditReviewSettingsPanel(props: Props) {
         </div>
       </section>
       </SettingsGovernedGroup>
+
+      <Show when={props.settingsStore.state.review?.skips.length}>
+        <section class="den-settings-section" data-testid="edit-review-skips">
+          <h3 class="den-settings-subhead" {...chromeProps()}>Skipped files</h3>
+          <ul class="den-settings-rules den-settings-rules-pairs">
+            <For each={props.settingsStore.state.review?.skips}>
+              {(skip) => (
+                <li>
+                  <div class="den-settings-rules-row">
+                    <DenInput kind="rules" aria-label="Skipped file" disabled value={skip.path} />
+                    <span />
+                    <DenButton variant="danger" onClick={() => void removeSkip(skip.id)}>
+                      Remove
+                    </DenButton>
+                  </div>
+                </li>
+              )}
+            </For>
+          </ul>
+        </section>
+      </Show>
 
       <Show when={props.settingsStore.state.review?.merged_from}>
         {(mergedFrom) => (

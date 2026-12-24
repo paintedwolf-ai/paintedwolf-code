@@ -54,7 +54,7 @@ func (s *Handler) reviewSkips(r *http.Request, scope llm.SettingsScope, ref sett
 	out := make([]wire.ContentReviewSkip, 0, len(skips))
 	for _, skip := range skips {
 		out = append(out, wire.ContentReviewSkip{
-			ID: skip.ID, Path: projectroot.DisplayPath(roots, "", skip.RootID, skip.Path), EndsAt: skip.EndsAt,
+			ID: skip.ID, Path: projectroot.DisplayPath(roots, "", skip.RootID, skip.Path),
 		})
 	}
 	return out, nil

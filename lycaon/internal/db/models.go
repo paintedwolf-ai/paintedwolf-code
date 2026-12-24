@@ -407,6 +407,14 @@ type ContentBlobReclaimQueue struct {
 	Sha256    string `json:"sha256"`
 }
 
+type ContentReviewSkips struct {
+	ID        string         `json:"id"`
+	ProjectID string         `json:"project_id"`
+	RootID    sql.NullString `json:"root_id"`
+	Path      string         `json:"path"`
+	EndsAt    sql.NullString `json:"ends_at"`
+}
+
 type CoordinatorCompletionCues struct {
 	SessionID          string `json:"session_id"`
 	IntentID           string `json:"intent_id"`

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -152,6 +153,52 @@ func TestInstructionContentReviewAuthorizesOnlyComposedBytes(t *testing.T) {
 	testutil.FailErr(t, "read approved instructions", err)
 	if string(current) != manager.final {
 		t.Fatalf("wrote unapproved content: %q", current)
+	}
+}
+
+type fixedSkips []hitl.ContentReviewSkip
+
+func (f fixedSkips) List(context.Context, string, time.Time) ([]hitl.ContentReviewSkip, error) {
+	return f, nil
+}
+
+// Leaving a file out of review answers no other question: its write asks for
+// exactly what it asks for when no review rule names it.
+func TestSkippedReviewLeavesOtherApprovalsAsTheyWere(t *testing.T) {
+	stageApprovals(t, settings.ApprovalEffectAsk)
+	for _, path := range []string{"AGENTS.md", "notes.txt", ".paintedwolf/review.yaml", ".git/config"} {
+		t.Run(path, func(t *testing.T) {
+			requested := func(rules []settings.ContentReviewRule) []api.CheckpointKind {
+				root := t.TempDir()
+				review, err := settings.NewReviewStoreAt(filepath.Join(t.TempDir(), "review.yaml"))
+				testutil.FailErr(t, "create review policy", err)
+				testutil.FailErr(t, "store review rules", review.PutGlobal(settings.ReviewConfig{ReviewPaths: rules}))
+				store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
+				testutil.FailErr(t, "create approvals", err)
+				approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+				boundary := sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t))
+				manager := &contentReviewHITL{final: "change\n"}
+				writer := &native.WriteTool{Boundary: boundary, ContentApply: &toolhost.ContentApplyService{Mgr: manager, Review: review,
+					Skips: fixedSkips{{ContentReviewTarget: hitl.ContentReviewTarget{RootID: "root", Path: path}}}}}
+				registry := tools.NewDefaultRegistry()
+				testutil.FailErr(t, "register writer", registry.Register("write", writer.Run))
+				executor := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvalGate), registry, "implement")
+				executor.Approvals.SetCheckpointManager(t.Context(), manager, approvalGate)
+				// The outcome of the write follows from the answers; only the questions are compared.
+				_, _ = executor.Invoke(t.Context(), "write", map[string]any{"path": path, "content": "change\n"}, tools.ToolContext{
+					Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"},
+					Identity: tools.InvocationIdentity{SessionID: "chat", ToolCallID: "write", Agent: "implement"},
+				})
+				kinds := []api.CheckpointKind{}
+				for _, request := range manager.requests {
+					kinds = append(kinds, request.Kind)
+				}
+				return kinds
+			}
+			if with, without := requested([]settings.ContentReviewRule{{Path: "**"}}), requested(nil); !slices.Equal(with, without) {
+				t.Fatalf("asked for %v with the skip, %v without a review rule", with, without)
+			}
+		})
 	}
 }
 

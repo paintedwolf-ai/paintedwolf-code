@@ -81,6 +81,7 @@ export interface SettingsClient {
   updateLimitsSettings(limits: SettingsLimitsPatch, projectId?: string): Promise<SettingsLimitsResponse>;
   getReviewSettings(projectId?: string): Promise<ReviewSettingsResponse>;
   updateReviewSettings(req: UpdateReviewSettingsRequest, projectId?: string): Promise<ReviewSettingsResponse>;
+  deleteReviewSkip(skipId: string, projectId: string): Promise<ReviewSettingsResponse>;
   getVerifySettings(projectId?: string): Promise<VerifySettingsResponse>;
   updateVerifySettings(req: UpdateVerifySettingsRequest, projectId?: string): Promise<VerifySettingsResponse>;
   dismissVerifySettings(req: DismissVerifySettingsRequest, projectId?: string): Promise<VerifySettingsResponse>;
@@ -194,6 +195,8 @@ export function createSettingsClient(j: JsonRequester): SettingsClient {
           body: JSON.stringify(req),
         },
       ),
+    deleteReviewSkip: (skipId, projectId) =>
+      j(`/v1/settings/review/skips/${encodeURIComponent(skipId)}${formatQuery({ project_id: projectId })}`, { method: "DELETE" }),
     getVerifySettings: (projectId) =>
       j(
         `/v1/settings/verify${formatQuery({

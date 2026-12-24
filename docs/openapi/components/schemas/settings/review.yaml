@@ -53,11 +53,6 @@ components:
           format: uuid
         path:
           type: string
-        ends_at:
-          x-go-pointer: true
-          type: string
-          format: date-time
-          description: Absent when the file is left out without an end.
     ReviewSettingsResponse:
       x-go-generate: true
       type: object
