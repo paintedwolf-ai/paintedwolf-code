@@ -135,6 +135,9 @@ func TestNoProtectedFileChangesBeforeItsRuleAsks(t *testing.T) {
 		"python read":    {call: python("print(open(%q).read())"), single: true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			if action.single {
+				requirePythonHTTPRuntime(t, &secretSinkRun{h: p.h})
+			}
 			testutil.FailErr(t, "seed notes", os.WriteFile(filepath.Join(home, "notes.txt"), []byte("beta\n"), 0o644))
 			state := func(path string) string {
 				info, err := os.Lstat(path)
