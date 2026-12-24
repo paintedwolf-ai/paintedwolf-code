@@ -51,8 +51,17 @@ func createInPlace(from, parent *openedParent, buffer []byte, finish func(in, ou
 	}
 	// Identities are compared only now: a FAT file changes its inode number with its first byte.
 	var created, current unix.Stat_t
-	ours := unix.Fstat(out, &created) == nil && unix.Fstatat(parent.fd, parent.name, &current, unix.AT_SYMLINK_NOFOLLOW) == nil &&
-		created.Dev == current.Dev && created.Ino == current.Ino
+	createdErr, currentErr := unix.Fstat(out, &created), unix.Fstatat(parent.fd, parent.name, &current, unix.AT_SYMLINK_NOFOLLOW)
+	removed := errors.Is(currentErr, unix.ENOENT)
+	if createdErr != nil || currentErr != nil && !removed {
+		// Without both answers the name may well hold this file.
+		err = errors.Join(err, createdErr, currentErr)
+		if written == 0 {
+			return PublicationNotCommitted, err
+		}
+		return PublicationIncomplete, err
+	}
+	ours := !removed && created.Dev == current.Dev && created.Ino == current.Ino
 	switch {
 	case !ours && err == nil:
 		return PublicationNotCommitted, unix.EEXIST

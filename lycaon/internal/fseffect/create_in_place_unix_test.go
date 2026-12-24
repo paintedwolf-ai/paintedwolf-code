@@ -8,10 +8,35 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+// A name that cannot be inspected may still hold the new file, so it does not
+// count as taken: the caller would save the file a second time.
+func TestCreateInPlaceDoesNotTakeAFailedLookForAnotherFile(t *testing.T) {
+	for content, state := range map[string]PublicationState{"": PublicationNotCommitted, "document": PublicationIncomplete} {
+		t.Run("holds "+content, func(t *testing.T) {
+			root := t.TempDir()
+			testutil.FailErr(t, "stage file", os.WriteFile(filepath.Join(root, "staged"), []byte(content), 0o600))
+			parent, err := openParent(Location{Root: root, Rel: "saved"}, false, 0)
+			testutil.FailErr(t, "open folder", err)
+			defer parent.close()
+			got, err := createInPlace(&openedParent{fd: parent.fd, name: "staged"}, parent, nil, func(_, _ int, _ string) error {
+				parent.name = strings.Repeat("x", 300) // The look then fails: the name is too long.
+				return nil
+			})
+			if got != state || err == nil || errors.Is(err, os.ErrExist) {
+				t.Fatalf("result = %v, %v, want %v", got, err, state)
+			}
+			if body, err := os.ReadFile(filepath.Join(root, "saved")); err != nil || string(body) != content {
+				t.Fatalf("saved = %q, %v", body, err)
+			}
+		})
+	}
+}
 
 func TestCreateInPlaceKeepsWhatAnotherProgramSaves(t *testing.T) {
 	failed := errors.New("sync failed")
