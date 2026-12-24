@@ -99,6 +99,7 @@ var (
 	KeyCanPageSnapshot                          = NewFactKey[bool]("paintedwolf.can_page_snapshot", oarcore.TypeBool)
 	KeyCanPreviewOverlay                        = NewFactKey[bool]("paintedwolf.can_preview_overlay", oarcore.TypeBool)
 	KeyCanRead                                  = NewFactKey[bool]("paintedwolf.can_read", oarcore.TypeBool)
+	KeyCanRecall                                = NewFactKey[bool]("paintedwolf.can_recall", oarcore.TypeBool)
 	KeyCanRenderView                            = NewFactKey[bool]("paintedwolf.can_render_view", oarcore.TypeBool)
 	KeyCanRequestTools                          = NewFactKey[bool]("paintedwolf.can_request_tools", oarcore.TypeBool)
 	KeyCanSecretGenerate                        = NewFactKey[bool]("paintedwolf.can_secret_generate", oarcore.TypeBool)
@@ -916,6 +917,7 @@ var generatedCanCallFactKeys = map[string]FactKey[bool]{
 	"can_page_snapshot":    KeyCanPageSnapshot,
 	"can_preview_overlay":  KeyCanPreviewOverlay,
 	"can_read":             KeyCanRead,
+	"can_recall":           KeyCanRecall,
 	"can_render_view":      KeyCanRenderView,
 	"can_request_tools":    KeyCanRequestTools,
 	"can_secret_generate":  KeyCanSecretGenerate,
