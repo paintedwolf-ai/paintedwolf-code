@@ -9,7 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
-	"github.com/lycaon/lycaon/internal/layeredfs/viewconfine"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/viewconfine"
 )
 
 type branchClaimRecord struct {
