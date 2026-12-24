@@ -3,7 +3,6 @@ package loopwake
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -60,18 +59,19 @@ type SleepRecord struct {
 // TurnSettlementFacts carries typed ownership, eligibility, and
 // outstanding-work facts from turn settlement into OnTurnComplete.
 type TurnSettlementFacts struct {
-	Origin                      TurnOrigin
-	TurnID                      string
-	RunID                       string
-	IntentID                    string
-	CloseoutID                  string
-	OrdinarySettled             *bool
-	ReportedBlocker             bool
-	SideReply                   bool
-	ForcedCloseout              bool
-	HasLiveDependency           bool
-	OpenRequiredProgress        bool
-	ProgressReadUnknown         bool
+	Origin               TurnOrigin
+	TurnID               string
+	RunID                string
+	IntentID             string
+	CloseoutID           string
+	OrdinarySettled      *bool
+	ReportedBlocker      bool
+	SideReply            bool
+	ForcedCloseout       bool
+	HasLiveDependency    bool
+	OpenRequiredProgress bool
+	// ProgressUnread is why progress could not be read.
+	ProgressUnread              error
 	CloseoutBlocked             bool
 	ExplicitStop                bool
 	ObservedWorkerGeneration    int64
@@ -425,7 +425,7 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, facts Turn
 		!facts.SideReply &&
 		!facts.HasLiveDependency &&
 		!facts.OpenRequiredProgress &&
-		!facts.ProgressReadUnknown &&
+		facts.ProgressUnread == nil &&
 		(facts.OrdinarySettled == nil || *facts.OrdinarySettled)
 	hasPendingLoopWakes := l.Nudges != nil && l.Nudges.HasPendingLoopWakes(sessionID)
 	ordinaryEligible := otherwiseEligible && !hasPendingLoopWakes
@@ -434,7 +434,7 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, facts Turn
 		return UserTurnSettleOnQuiescence
 	}
 	if facts.ReportedBlocker && facts.HasProgressVersion && workerEligible && facts.HasObservedWorkerGeneration && hasGen &&
-		!facts.HasLiveDependency && !facts.ProgressReadUnknown && !hasPendingLoopWakes {
+		!facts.HasLiveDependency && facts.ProgressUnread == nil && !hasPendingLoopWakes {
 		return UserTurnReportDelivered
 	}
 	if facts.Origin == TurnOriginHost && ordinaryEligible {
@@ -484,21 +484,21 @@ func (l *Waits) resolveIneligibleTurnComplete(
 	}
 	// An unread state is neither idle nor busy: the settlement is held until the
 	// store answers, and reported if only a repair can make it readable.
-	if readErr != nil || !elig.Known || facts.ProgressReadUnknown {
-		if NeedsRepair(readErr) || elig.Unknown != nil && NeedsRepair(elig.Unknown) {
+	if readErr != nil || !elig.Known || facts.ProgressUnread != nil {
+		cause := errors.Join(readErr, facts.ProgressUnread)
+		if elig.Unknown != nil {
+			cause = errors.Join(cause, elig.Unknown)
+		}
+		if cause == nil {
+			cause = errors.New("settlement state read unknown")
+		}
+		if NeedsRepair(cause) {
 			return UserTurnReadFailed
 		}
 		if l.Nudges != nil && l.Nudges.HasPendingLoopWakes(sessionID) {
 			return UserTurnSettleOnQuiescence
 		}
 		if l.Nudges != nil && (l.Nudges.Turns.loopDeps().RunPrompt != nil || l.Nudges.loopDeps().OnStateNeedsRepair != nil) {
-			cause := readErr
-			if cause == nil && elig.Unknown != nil {
-				cause = elig.Unknown
-			}
-			if cause == nil {
-				cause = fmt.Errorf("settlement state read unknown")
-			}
 			if facts.ReportedBlocker {
 				return l.Nudges.RetrySettlementCheck(sessionID, cause)
 			}

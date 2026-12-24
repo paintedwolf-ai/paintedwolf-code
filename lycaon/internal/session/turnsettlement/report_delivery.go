@@ -3,6 +3,7 @@ package turnsettlement
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -35,8 +36,11 @@ func (m *Service) BindReportDelivery(sessions store.SessionRepository, checks Re
 					return false, nil
 				}
 				current := checks.CheckReportEligibility(ctx, sess, history, report.SurfaceID, admitted.TurnTools)
-				if current == nil || current.Status == promptresult.EligibilityStatusUnknown {
+				if current == nil {
 					return false, errors.New("report eligibility unavailable")
+				}
+				if current.Status == promptresult.EligibilityStatusUnknown {
+					return false, fmt.Errorf("report eligibility unavailable: %w", current.Unread)
 				}
 				if m.workflows != nil {
 					if err := m.workflows.Policy.AssertSessionCompletion(ctx, sess.ID); err != nil {

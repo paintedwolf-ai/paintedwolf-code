@@ -165,7 +165,7 @@ func TestIneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
 			},
 		},
 		{name: "open required progress", recheck: true, facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-prog", OpenRequiredProgress: true}, reading: workeroutcomes.ParentReading{Known: true}},
-		{name: "unknown progress read", recheck: true, facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-prog-err", ProgressReadUnknown: true}, reading: workeroutcomes.ParentReading{Known: true}},
+		{name: "unknown progress read", recheck: true, facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-prog-err", ProgressUnread: errors.New("progress unavailable")}, reading: workeroutcomes.ParentReading{Known: true}},
 		{name: "unknown worker read", recheck: true, facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-worker-err"}, readErr: errors.New("sqlite busy")},
 		{name: "live dependency", facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-dep", HasLiveDependency: true}, reading: workeroutcomes.ParentReading{Known: true}},
 		{name: "explicit ordinary settled false", facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-not-settled", OrdinarySettled: &boolFalse}, reading: workeroutcomes.ParentReading{Known: true}},

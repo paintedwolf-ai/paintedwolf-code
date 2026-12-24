@@ -3,6 +3,7 @@ package turnsettlement
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"sync/atomic"
@@ -236,43 +237,53 @@ func TestBlockedDeliveryOwnership(t *testing.T) {
 	}
 }
 
-func TestBlockedDeliveryReadRecovery(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		fail    func(*deliveryFixture)
-		recover bool
-	}{
-		{"unknown eligibility", func(f *deliveryFixture) { f.candidate.Status = promptresult.EligibilityStatusUnknown }, false},
-		{"unreadable workflow gate", func(f *deliveryFixture) { f.gateFailure(errors.New("gate unavailable")) }, false},
-		{"eligibility recovered", func(f *deliveryFixture) {
-			f.atCheck = func(f *deliveryFixture) {
-				f.candidate.Status = f.admitted.Status
-				if f.rechecks.Load() == 1 {
-					f.candidate.Status = promptresult.EligibilityStatusUnknown
-				}
-			}
-		}, true},
+// A report whose reads fail stays with its turn until they can be answered. One
+// that only a repair can answer ends the turn, which says so.
+func TestABlockedReportWaitsForItsReads(t *testing.T) {
+	eligibility := func(f *deliveryFixture, err error) {
+		f.candidate.Status, f.candidate.Unread = f.admitted.Status, err
+		if err != nil {
+			f.candidate.Status = promptresult.EligibilityStatusUnknown
+		}
+	}
+	for name, read := range map[string]func(*deliveryFixture, error){
+		"eligibility": eligibility, "workflow gate": (*deliveryFixture).gateFailure,
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(name+" is not answered", func(t *testing.T) {
 			f := newDeliveryFixture(t)
-			tc.fail(f)
+			read(f, errors.New("the store does not answer"))
 			f.finish(false)
 			loop := f.rt.CoordinatorLoop()
-			testutil.WaitFor(t, "protected report read failure", func() bool {
-				sess, err := f.store.Sessions.Get(t.Context(), f.sess.ID)
-				return f.successors.Load() > 0 || (err == nil && sess.Status == api.SessionStatusIdle && !loop.Turns.Active(f.sess.ID))
-			})
+			for range 3 {
+				loop.Subscriptions.AskAgain(t.Context())
+				loop.Turns.WaitForAsyncTurns(t.Context())
+			}
+			if !f.svc.Pending(f.sess.ID) || f.successors.Load() != 0 || len(collectIdleEvents(t, f.eventCh)) != 0 {
+				t.Fatal("an unread report ended its turn")
+			}
+			read(f, nil)
+			loop.Subscriptions.AskAgain(t.Context())
 			loop.Turns.WaitForAsyncTurns(t.Context())
-			idle := collectIdleEvents(t, f.eventCh)
-			want := api.SessionIdleDispositionTurnError
-			if tc.recover {
-				want = api.SessionIdleDispositionCompleted
-			}
-			if f.rechecks.Load() <= 1 || f.successors.Load() != 0 || len(idle) != 1 || idle[0].IdleDisposition != want ||
-				(!tc.recover && idle[0].LastMessage == "") || f.svc.Pending(f.sess.ID) || loop.Nudges.HasPendingLoopWakes(f.sess.ID) {
-				t.Fatalf("checks=%d prompts=%d idle=%+v", f.rechecks.Load(), f.successors.Load(), idle)
-			}
+			f.assertEnded(api.SessionIdleDispositionCompleted)
 		})
+		t.Run(name+" is damaged", func(t *testing.T) {
+			f := newDeliveryFixture(t)
+			read(f, fmt.Errorf("read the report's state: %w", db.ErrDamaged))
+			f.finish(false)
+			f.assertEnded(api.SessionIdleDispositionTurnError)
+		})
+	}
+}
+
+func (f *deliveryFixture) assertEnded(want api.SessionIdleDisposition) {
+	f.t.Helper()
+	loop := f.rt.CoordinatorLoop()
+	idle := collectIdleEvents(f.t, f.eventCh)
+	if len(idle) != 1 || idle[0].IdleDisposition != want || (want == api.SessionIdleDispositionTurnError && idle[0].LastMessage == "") {
+		f.t.Fatalf("the turn ended with %+v, want one %s", idle, want)
+	}
+	if f.successors.Load() != 0 || f.svc.Pending(f.sess.ID) || loop.Nudges.HasPendingLoopWakes(f.sess.ID) {
+		f.t.Fatal("the ended turn still holds the session")
 	}
 }
 
