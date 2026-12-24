@@ -38,6 +38,9 @@ type creationFloors struct {
 	names []NamedFloor
 	// grants are approved writes beneath a protected location, folded.
 	grants []string
+	// unreadable are the read-floor locations decided when something is opened,
+	// folded.
+	unreadable []string
 }
 
 func newCreationFloors(fs Filesystem) creationFloors {
@@ -61,6 +64,9 @@ func newCreationFloors(fs Filesystem) creationFloors {
 	}
 	for _, g := range slices.Concat(fs.Restored, fs.WriteFiles, fs.WriteRoots) {
 		f.grants = append(f.grants, foldPath(g))
+	}
+	for _, p := range fs.readsDecidedAtOpen() {
+		f.unreadable = append(f.unreadable, foldPath(p))
 	}
 	return f
 }
@@ -170,4 +176,23 @@ func foldName(name string) string {
 		return r
 	}, norm.NFD.String(name))
 	return norm.NFD.String(cases.Fold().String(kept))
+}
+
+// readsDecidedAtOpen lists the hidden locations a write root's read grant
+// covers. A mask holds the object that was there at launch, but the floor holds
+// the name, whatever another program puts there while this one runs.
+func (fs Filesystem) readsDecidedAtOpen() []string {
+	var out []string
+	for _, hidden := range fs.Hidden {
+		if slices.ContainsFunc(fs.WriteRoots, func(root string) bool { return atOrUnderFold(hidden, root) }) {
+			out = append(out, hidden)
+		}
+	}
+	return out
+}
+
+// refusesRead reports whether the floors hold the content at path.
+func (f creationFloors) refusesRead(path string) bool {
+	path = filepath.Clean(strings.TrimSuffix(path, " (deleted)"))
+	return slices.ContainsFunc(f.unreadable, func(p string) bool { return atOrUnderFold(path, p) && !f.granted(path, p) })
 }
