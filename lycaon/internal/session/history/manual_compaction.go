@@ -52,7 +52,14 @@ func (m *Service) forceCompact(ctx context.Context, sessionID string) (compactio
 	cfg := m.compactionConfig(ctx, sess)
 	base := api.DropDerivedMidTurnNotes(api.FilterPromptHistory(promptassembly.MarkContextPins(sess, m.ApplyView(ctx, sess, originals), min(8192, max(256, cfg.HardCeilingTokens/5)))))
 	ctxMsgs := compaction.ContextMessagesFromAPI(base)
+	priorView, priorPending, priorOK, err := m.currentCompactionView(ctx, sess)
+	if err != nil {
+		return compaction.CompactionReport{}, err
+	}
 	info := m.sessionInfo(ctx, sess, originals)
+	if priorOK {
+		info.PriorContinuation = effectivePriorContinuation(priorView, priorPending)
+	}
 	compactor := m.Compactor
 	var synth *compaction.SimpleCompactor
 	if sc, ok := compactor.(*compaction.SimpleCompactor); ok {

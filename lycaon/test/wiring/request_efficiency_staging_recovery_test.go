@@ -17,6 +17,45 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
+func seedReplayLongHistory(t *testing.T, h *Harness, ownerCtx context.Context, sessionID, prefix string, pairs int, pinCommand25 bool) {
+	t.Helper()
+	var longHistory []wire.Message
+	exitZero := 0
+	for i := 1; i <= pairs; i++ {
+		callID := fmt.Sprintf("%s-call-%d", prefix, i)
+		handles := []string{
+			fmt.Sprintf("command#module-subsystem-boundary-verification-%d", 10+i),
+			fmt.Sprintf("read#module-subsystem-boundary-verification-%d", 10+i),
+		}
+		if pinCommand25 && i == 26 {
+			handles[0] = "command#25"
+		}
+		cmdText := fmt.Sprintf("cat pkg/subsystem_%02d/boundary_contract_%02d.go && stat pkg/subsystem_%02d/manifest_verification_%02d.go && wc -l pkg/subsystem_%02d/projection_dispatch_%02d.go", i, i, i, i, i, i)
+		longHistory = append(longHistory,
+			wire.Message{
+				ID:        fmt.Sprintf("%s-asst-%d", prefix, i),
+				Role:      wire.MessageRoleAssistant,
+				Content:   fmt.Sprintf("Step %d inspection notes: %s", i, strings.Repeat("verified module boundary ", 160)),
+				ToolCalls: []wire.ToolCall{{ID: callID, Name: "command", Args: map[string]any{"command": cmdText}}},
+			},
+			wire.Message{
+				ID:              fmt.Sprintf("%s-tool-%d", prefix, i),
+				Role:            wire.MessageRoleTool,
+				EvidenceHandles: handles,
+				ToolResult: &wire.ToolResult{
+					ToolCallID:     callID,
+					Tool:           "command",
+					Outcome:        wire.ToolResultOutcomeCompleted,
+					Content:        fmt.Sprintf("File %d body: %s", i, strings.Repeat("package detail ", 240)),
+					Invocation:     &wire.InvocationReceipt{ID: fmt.Sprintf("%s-rcpt-%d", prefix, i), ToolCallID: callID, Tool: "command", Invoked: true, Status: "completed", SourceVerdict: "passed"},
+					CommandProgram: &wire.CommandProgramReceipt{ID: fmt.Sprintf("%s-prog-%d", prefix, i), ParentReceiptID: fmt.Sprintf("%s-rcpt-%d", prefix, i), State: "completed", StatusCode: &exitZero},
+				},
+			},
+		)
+	}
+	testutil.FailErr(t, "append long history", h.Store.Transcript.AppendMessages(ownerCtx, sessionID, longHistory...))
+}
+
 func testRequestEfficiencyStagedRecovery(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
@@ -45,37 +84,7 @@ func testRequestEfficiencyStagedRecovery(t *testing.T) {
 	testutil.FailErr(t, "create staged recovery session", err)
 	ownerCtx := h.OwnerCtx(t, ctx)
 
-	var longHistory []wire.Message
-	exitZero := 0
-	for i := 1; i <= 64; i++ {
-		callID := fmt.Sprintf("stage-call-%d", i)
-		handles := []string{
-			fmt.Sprintf("command#stage-evidence-%d", i),
-			fmt.Sprintf("read#stage-evidence-%d", i),
-		}
-		longHistory = append(longHistory,
-			wire.Message{
-				ID:        fmt.Sprintf("stage-asst-%d", i),
-				Role:      wire.MessageRoleAssistant,
-				Content:   fmt.Sprintf("Stage step %d notes: %s", i, strings.Repeat("verified boundary invariant ", 160)),
-				ToolCalls: []wire.ToolCall{{ID: callID, Name: "command", Args: map[string]any{"command": fmt.Sprintf("cat pkg/stage_%02d.go", i)}}},
-			},
-			wire.Message{
-				ID:              fmt.Sprintf("stage-tool-%d", i),
-				Role:            wire.MessageRoleTool,
-				EvidenceHandles: handles,
-				ToolResult: &wire.ToolResult{
-					ToolCallID:     callID,
-					Tool:           "command",
-					Outcome:        wire.ToolResultOutcomeCompleted,
-					Content:        fmt.Sprintf("Stage file %d body: %s", i, strings.Repeat("package detail ", 240)),
-					Invocation:     &wire.InvocationReceipt{ID: fmt.Sprintf("stage-rcpt-%d", i), ToolCallID: callID, Tool: "command", Invoked: true, Status: "completed", SourceVerdict: "passed"},
-					CommandProgram: &wire.CommandProgramReceipt{ID: fmt.Sprintf("stage-prog-%d", i), ParentReceiptID: fmt.Sprintf("stage-rcpt-%d", i), State: "completed", StatusCode: &exitZero},
-				},
-			},
-		)
-	}
-	testutil.FailErr(t, "append staged recovery history", h.Store.Transcript.AppendMessages(ownerCtx, sess.ID, longHistory...))
+	seedReplayLongHistory(t, h, ownerCtx, sess.ID, "stage", 64, false)
 
 	// Initial ForceCompact + first synthesis pass (cold open -> promotes gen 2).
 	compactReport := forceCompactSettled(t, ctx, h, sess.ID)

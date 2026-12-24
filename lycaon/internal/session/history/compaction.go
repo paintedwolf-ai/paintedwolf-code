@@ -71,7 +71,14 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 	if len(originals) == 0 {
 		return false, false, func() { m.continueSynthesis(ctx, sc, sess) }
 	}
+	priorView, priorPending, priorOK, err := m.currentCompactionView(ctx, sess)
+	if err != nil {
+		return false, false, nil
+	}
 	info := m.sessionInfo(ctx, sess, originals)
+	if priorOK {
+		info.PriorContinuation = effectivePriorContinuation(priorView, priorPending)
+	}
 	sc = sc.WithConfig(m.compactionConfig(ctx, sess))
 	base := api.DropDerivedMidTurnNotes(api.FilterPromptHistory(promptassembly.MarkContextPins(sess, originals, min(8192, max(256, sc.Config().HardCeilingTokens/5)))))
 	ctxMsgs := compaction.ContextMessagesFromAPI(base)
@@ -152,28 +159,54 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 // continueSynthesis gives an unfinished continuation one more bounded
 // enrichment when the pass did not replace the continuation.
 func (m *Service) continueSynthesis(ctx context.Context, sc *compaction.SimpleCompactor, sess *api.Session) {
-	view, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID)
-	if err != nil || !ok || view.Continuation == nil || view.Generation != sess.CompactionGeneration ||
+	view, pending, ok, err := m.currentCompactionView(ctx, sess)
+	if err != nil || !ok || view.Continuation == nil ||
 		view.Continuation.Reason != messageview.ContinuationReasonReferencesOnly {
 		return
 	}
-	current, err := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq)
-	if err != nil || !current {
-		return
-	}
 	// A rendered prefix can delay adoption beyond the next synthesis pass.
-	pending, staged, err := m.matchingPendingEnrichment(ctx, sess.ID, view)
-	if err != nil {
-		return
-	}
 	snapshot := *view
-	if staged {
+	if pending != nil {
 		snapshot.Continuation = pending.Continuation
 		if snapshot.Continuation.Reason != messageview.ContinuationReasonReferencesOnly {
 			return
 		}
 	}
-	m.continuationEnricher().schedule(ctx, sc.WithConfig(m.compactionConfig(ctx, sess)), m.sessionInfo(ctx, sess, view.Messages), nil, snapshot)
+	info := m.sessionInfo(ctx, sess, view.Messages)
+	info.PriorContinuation = snapshot.Continuation
+	m.continuationEnricher().schedule(ctx, sc.WithConfig(m.compactionConfig(ctx, sess)), info, nil, snapshot)
+}
+
+// currentCompactionView returns the active view when its generation matches
+// sess and its covered source range is current, along with any matching valid
+// staged enrichment that strictly advances its continuation.
+func (m *Service) currentCompactionView(ctx context.Context, sess *api.Session) (*store.CompactionView, *store.PendingCompactionEnrichment, bool, error) {
+	view, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID)
+	if err != nil || !ok || view == nil || view.Generation != sess.CompactionGeneration {
+		return nil, nil, false, err
+	}
+	current, err := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq)
+	if err != nil || !current {
+		return nil, nil, false, err
+	}
+	pending, staged, err := m.matchingPendingEnrichment(ctx, sess.ID, view)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if !staged {
+		pending = nil
+	}
+	return view, pending, true, nil
+}
+
+func effectivePriorContinuation(view *store.CompactionView, pending *store.PendingCompactionEnrichment) *messageview.Continuation {
+	if pending != nil && pending.Continuation != nil {
+		return pending.Continuation
+	}
+	if view != nil {
+		return view.Continuation
+	}
+	return nil
 }
 
 func (m *Service) matchingPendingEnrichment(ctx context.Context, sessionID string, view *store.CompactionView) (*store.PendingCompactionEnrichment, bool, error) {
@@ -189,10 +222,20 @@ func (m *Service) matchingPendingEnrichment(ctx context.Context, sessionID strin
 		pending.CoveredThroughID != view.CoveredThroughID ||
 		pending.SourceSeq != view.SourceSeq ||
 		pending.Continuation.ThroughOrd != view.Continuation.ThroughOrd ||
-		!continuationAdvanced(view.Continuation, pending.Continuation) {
+		!continuationAdvanced(view.Continuation, pending.Continuation) ||
+		!hasCompactionSummaryMessage(pending.Messages) {
 		return nil, false, nil
 	}
 	return pending, true, nil
+}
+
+func hasCompactionSummaryMessage(msgs []api.Message) bool {
+	for i := range msgs {
+		if messageview.IsCompactionSummary(msgs[i].ContentParts) {
+			return true
+		}
+	}
+	return false
 }
 
 func replaceCompactionSummaryMessage(dst, src []api.Message) bool {
@@ -360,17 +403,15 @@ func (m *Service) writeCompactionView(ctx context.Context, sess *api.Session, or
 	}
 
 	if view.Continuation == nil {
-		if prior, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID); err == nil && ok {
+		prior, pending, ok, err := m.currentCompactionView(ctx, sess)
+		if err != nil {
+			return err
+		}
+		if ok {
 			view.Continuation = prior.Continuation
-			if prior.Generation == sess.CompactionGeneration {
-				if current, currErr := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, prior.CoveredThroughOrd, prior.CoveredThroughID, prior.SourceSeq); currErr == nil && current {
-					if pending, staged, pErr := m.matchingPendingEnrichment(ctx, sess.ID, prior); pErr == nil && staged {
-						view.Continuation = pending.Continuation
-						if replaceCompactionSummaryMessage(view.Messages, pending.Messages) {
-							view.TokensAfter = compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(view.Messages))
-						}
-					}
-				}
+			if pending != nil && replaceCompactionSummaryMessage(view.Messages, pending.Messages) {
+				view.Continuation = pending.Continuation
+				view.TokensAfter = compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(view.Messages))
 			}
 		}
 	}
@@ -462,16 +503,8 @@ func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals 
 		info.SessionAreas = areasFor(sess.ID)
 		info.AreasForSession = areasFor
 	}
-	if prior, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID); err == nil && ok {
-		current, err := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, prior.CoveredThroughOrd, prior.CoveredThroughID, prior.SourceSeq)
-		if err == nil && current {
-			info.PriorContinuation = prior.Continuation
-			if prior.Generation == sess.CompactionGeneration {
-				if pending, staged, pErr := m.matchingPendingEnrichment(ctx, sess.ID, prior); pErr == nil && staged {
-					info.PriorContinuation = pending.Continuation
-				}
-			}
-		}
+	if prior, pending, ok, err := m.currentCompactionView(ctx, sess); err == nil && ok {
+		info.PriorContinuation = effectivePriorContinuation(prior, pending)
 	}
 	if boundary := api.UserIntentBoundary(originals); boundary > 0 {
 		request := originals[boundary-1] //nolint:gosec // UserIntentBoundary returns an index within originals.

@@ -408,42 +408,7 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 
 	// Phase 2: Seed long history with tool receipts/handles so continuation exceeds 1,800-token chunk threshold,
 	// run full compaction + local synthesis enrichment, then exercise generic chunk passes.
-	var longHistory []wire.Message
-	exitZero := 0
-	for i := 1; i <= 64; i++ {
-		callID := fmt.Sprintf("seed-call-%d", i)
-		handles := []string{
-			fmt.Sprintf("command#module-subsystem-boundary-verification-%d", 10+i),
-			fmt.Sprintf("read#module-subsystem-boundary-verification-%d", 10+i),
-		}
-		// The bounded continuation offers recent compacted sources for recall.
-		if i == 26 {
-			handles[0] = "command#25"
-		}
-		cmdText := fmt.Sprintf("cat pkg/subsystem_%02d/boundary_contract_%02d.go && stat pkg/subsystem_%02d/manifest_verification_%02d.go && wc -l pkg/subsystem_%02d/projection_dispatch_%02d.go", i, i, i, i, i, i)
-		longHistory = append(longHistory,
-			wire.Message{
-				ID:        fmt.Sprintf("seed-asst-%d", i),
-				Role:      wire.MessageRoleAssistant,
-				Content:   fmt.Sprintf("Step %d inspection notes: %s", i, strings.Repeat("verified module boundary ", 160)),
-				ToolCalls: []wire.ToolCall{{ID: callID, Name: "command", Args: map[string]any{"command": cmdText}}},
-			},
-			wire.Message{
-				ID:              fmt.Sprintf("seed-tool-%d", i),
-				Role:            wire.MessageRoleTool,
-				EvidenceHandles: handles,
-				ToolResult: &wire.ToolResult{
-					ToolCallID:     callID,
-					Tool:           "command",
-					Outcome:        wire.ToolResultOutcomeCompleted,
-					Content:        fmt.Sprintf("File %d body: %s", i, strings.Repeat("package detail ", 240)),
-					Invocation:     &wire.InvocationReceipt{ID: fmt.Sprintf("seed-rcpt-%d", i), ToolCallID: callID, Tool: "command", Invoked: true, Status: "completed", SourceVerdict: "passed"},
-					CommandProgram: &wire.CommandProgramReceipt{ID: fmt.Sprintf("seed-prog-%d", i), ParentReceiptID: fmt.Sprintf("seed-rcpt-%d", i), State: "completed", StatusCode: &exitZero},
-				},
-			},
-		)
-	}
-	testutil.FailErr(t, "append long history", h.Store.Transcript.AppendMessages(ownerCtx, sess.ID, longHistory...))
+	seedReplayLongHistory(t, h, ownerCtx, sess.ID, "seed", 64, true)
 
 	synthBeforeCompaction := synth.synthCalls.Load()
 	compactReport := forceCompactSettled(t, ctx, h, sess.ID)
