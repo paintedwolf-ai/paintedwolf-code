@@ -76,7 +76,7 @@ type Matcher struct {
 	// screenCache remembers catalog-pass spans by content digest, least recently
 	// used first out within a byte budget.
 	screenCache *screenCache
-	catalogScan func(context.Context, string) []Match
+	catalogScan func(string) []Match
 	// Zero window sizes use the defaults.
 	windowBytes  int
 	overlapBytes int
@@ -202,11 +202,14 @@ func (m *Matcher) ScreenContext(ctx context.Context, s string) []Match {
 // screenRaw returns unmerged catalog and exact-match findings. Both lenses read
 // the input with reference tokens masked.
 func (m *Matcher) screenRaw(ctx context.Context, s string) []Match {
-	if m == nil || ctx == nil {
+	if m == nil {
 		return nil
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	mask := maskReferenceTokens(s)
-	hits := m.catalogMatches(ctx, mask.text)
+	hits := m.catalogMatches(mask.text)
 	hits = append(hits, m.harvestMatches(ctx, mask.text)...)
 	hits = append(hits, m.numberedMatches(ctx, mask.text)...)
 	hits = mask.outside(hits)
@@ -215,16 +218,13 @@ func (m *Matcher) screenRaw(ctx context.Context, s string) []Match {
 }
 
 // runCatalog scans every detector window.
-func (m *Matcher) runCatalog(ctx context.Context, s string) []Match {
+func (m *Matcher) runCatalog(s string) []Match {
 	if len(s) <= m.screenWindowBytes() {
-		return m.screenWindow(ctx, s, 0)
+		return m.screenWindow(s, 0)
 	}
 	var hits []Match
 	for _, w := range screenWindows(s, m.screenWindowBytes(), m.screenOverlap()) {
-		if ctx.Err() != nil {
-			break
-		}
-		hits = append(hits, m.screenWindow(ctx, s[w.start:w.end], w.runeOffset)...)
+		hits = append(hits, m.screenWindow(s[w.start:w.end], w.runeOffset)...)
 	}
 	return hits
 }
@@ -249,9 +249,9 @@ func DedupeAndSort(hits []Match) []Match {
 }
 
 // screenWindow shifts detector findings into whole-input coordinates.
-func (m *Matcher) screenWindow(ctx context.Context, window string, runeOffset int) []Match {
+func (m *Matcher) screenWindow(window string, runeOffset int) []Match {
 	//nolint:staticcheck // The detector does not expose a replacement fragment.
-	findings := m.detector.DetectContext(ctx, detect.Fragment{Raw: window})
+	findings := m.detector.DetectContext(context.Background(), detect.Fragment{Raw: window})
 	if len(findings) == 0 {
 		return nil
 	}

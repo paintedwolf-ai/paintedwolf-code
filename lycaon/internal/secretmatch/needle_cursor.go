@@ -7,9 +7,9 @@ import (
 )
 
 type needleCursor struct {
-	byteAt, occurrences int
-	runeByteAt, runeAt  int
-	ctx                 context.Context
+	byteAt             int
+	runeByteAt, runeAt int
+	ctx                context.Context
 }
 
 // needleMatchesVisit is the exact-match policy shared by complete-field and
@@ -21,7 +21,7 @@ func (m *Matcher) needleMatchesVisit(s string, n needle, v HarvestedValue, state
 		return nil
 	}
 	shape := ""
-	for state.byteAt < len(s) && (v.NonDisclosable || state.occurrences < maxHarvestOccurrences) {
+	for state.byteAt < len(s) {
 		if state.ctx != nil {
 			if err := state.ctx.Err(); err != nil {
 				return err
@@ -41,7 +41,6 @@ func (m *Matcher) needleMatchesVisit(s string, n needle, v HarvestedValue, state
 		if !v.NonDisclosable && wordBounded(s, at, state.byteAt) {
 			continue
 		}
-		state.occurrences++
 		start := state.runeAt + utf8.RuneCountInString(s[state.runeByteAt:at])
 		end := start + utf8.RuneCountInString(n.text)
 		state.runeAt = end

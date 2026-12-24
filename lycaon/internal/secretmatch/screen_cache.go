@@ -2,7 +2,6 @@ package secretmatch
 
 import (
 	"container/list"
-	"context"
 	"crypto/sha256"
 	"sync"
 	"unsafe"
@@ -150,28 +149,27 @@ func screenCacheKeyFor(s string) screenCacheKey {
 }
 
 // catalogMatches returns cached or fresh catalog spans.
-func (m *Matcher) catalogMatches(ctx context.Context, s string) []Match {
+func (m *Matcher) catalogMatches(s string) []Match {
 	if m == nil || (m.detector == nil && m.catalogScan == nil) {
 		return nil
 	}
 	if s == "" {
-		return m.scanCatalog(ctx, s)
+		return m.scanCatalog(s)
 	}
 	key := screenCacheKeyFor(s)
 	if hits, ok := m.screenCache.get(key); ok {
 		return hits
 	}
-	hits := m.scanCatalog(ctx, s)
-	// Canceled passes contain partial evidence.
-	if ctx.Err() == nil {
-		m.screenCache.put(key, hits)
-	}
+	hits := m.scanCatalog(s)
+	m.screenCache.put(key, hits)
 	return hits
 }
 
-func (m *Matcher) scanCatalog(ctx context.Context, s string) []Match {
+// scanCatalog takes no context: a scan that a caller could stop would answer
+// with the matches found so far.
+func (m *Matcher) scanCatalog(s string) []Match {
 	if m.catalogScan != nil {
-		return m.catalogScan(ctx, s)
+		return m.catalogScan(s)
 	}
-	return m.runCatalog(ctx, s)
+	return m.runCatalog(s)
 }

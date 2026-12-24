@@ -7,6 +7,8 @@ import (
 	"github.com/lycaon/lycaon/internal/credentialstore"
 )
 
+var errUnreadableValue = fmt.Errorf("%w: its stored form is unreadable", ErrValueMissing)
+
 // Custody says who supplied a protected value's bytes, and so what a release
 // of them requires. It is recorded inside the encrypted vault entry when the
 // bytes enter and never derived from metadata, because a process that can
@@ -108,26 +110,32 @@ func (v vaultValues) put(versionID string, entry protectedValue) error {
 	return v.store.Set(versionID, string(encoded))
 }
 
-// get returns a well-formed entry. An entry of an unknown shape is refused
-// without modification, so its value reports unavailable.
+// get returns a well-formed entry.
 func (v vaultValues) get(versionID string) (protectedValue, bool) {
+	entry, held, err := v.read(versionID)
+	return entry, held && err == nil
+}
+
+// read tells bytes that are gone from bytes of an unknown shape, which are
+// refused without modification.
+func (v vaultValues) read(versionID string) (protectedValue, bool, error) {
 	raw, ok := v.store.Get(versionID)
 	if !ok {
-		return protectedValue{}, false
+		return protectedValue{}, false, nil
 	}
 	var entry protectedValue
 	if err := json.Unmarshal([]byte(raw.Value()), &entry); err != nil {
-		return protectedValue{}, false
+		return protectedValue{}, true, errUnreadableValue
 	}
 	switch {
 	case entry.Format != protectedValueFormat, entry.Value == "":
-		return protectedValue{}, false
+		return protectedValue{}, true, errUnreadableValue
 	case entry.Custody != CustodyPerson && entry.Custody != CustodyFile && entry.Custody != CustodyChat && entry.Custody != CustodyHost:
-		return protectedValue{}, false
+		return protectedValue{}, true, errUnreadableValue
 	case (entry.Custody == CustodyChat) != (entry.Chat != ""):
-		return protectedValue{}, false
+		return protectedValue{}, true, errUnreadableValue
 	}
-	return entry, true
+	return entry, true, nil
 }
 
 func (v vaultValues) delete(versionID string) error { return v.store.Delete(versionID) }

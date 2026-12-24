@@ -34,7 +34,7 @@ func (m *Matcher) numberedMatches(ctx context.Context, s string) []Match {
 	}
 	plain.WriteString(s[at:])
 	text := plain.String()
-	hits := append(m.catalogMatches(ctx, text), m.harvestMatches(ctx, text)...)
+	hits := append(m.catalogMatches(text), m.harvestMatches(ctx, text)...)
 	if len(hits) == 0 {
 		return nil
 	}

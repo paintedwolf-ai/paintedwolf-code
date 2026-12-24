@@ -71,8 +71,17 @@ func rewriteMatches(s string, hits []Match, references bool) (string, []Replacem
 	merged := mergeIntervals(runes, hits)
 	if references {
 		carved := make([]redactionInterval, 0, len(merged))
+		from := 0
 		for _, iv := range merged {
-			carved = append(carved, carveReferences(iv, hits)...)
+			for hits[from].Start < iv.start {
+				from++
+			}
+			to := from
+			for to < len(hits) && hits[to].Start < iv.end {
+				to++
+			}
+			carved = append(carved, carveReferences(iv, hits[from:to])...)
+			from = to
 		}
 		merged = carved
 	}

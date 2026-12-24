@@ -89,10 +89,9 @@ type StreamResult struct {
 }
 
 type streamNeedle struct {
-	needle      needle
-	value       HarvestedValue
-	cursor      int64
-	occurrences int
+	needle needle
+	value  HarvestedValue
+	cursor int64
 }
 type streamMatch struct {
 	hit        Match

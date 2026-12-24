@@ -2,12 +2,11 @@ package secretcap
 
 import (
 	"context"
-	"encoding/json"
+	"log/slog"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/httpcookies"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
@@ -58,32 +57,50 @@ func standingOf(row db.ManagedSecrets, version db.ManagedSecretVersions, spends 
 	}
 }
 
-// versionEvidence screens one stored version. Jar entries are protected one by
-// one and are never spent by reference.
-func versionEvidence(owner secretIdentity, value string, standing valueStanding) []secretmatch.Remembered {
+// storedEvidence screens the bytes held for one version. A version without
+// bytes has nothing to protect. One whose bytes cannot be read is an error until
+// its capability is retired: that ends it, and nothing reads the bytes again.
+func (s *repository) storedEvidence(owner secretIdentity, versionID string, standing valueStanding) ([]secretmatch.Remembered, error) {
+	entry, held, err := s.values.read(versionID)
+	if err != nil || !held {
+		if standing == standingRetired {
+			return nil, nil
+		}
+		return nil, err
+	}
+	values, err := versionEvidence(owner, entry.Value, standing)
+	if err != nil && standing == standingRetired {
+		return nil, nil
+	}
+	return values, err
+}
+
+// versionEvidence screens one version. Jar entries are protected one by one and
+// are never spent by reference.
+func versionEvidence(owner secretIdentity, value string, standing valueStanding) ([]secretmatch.Remembered, error) {
 	switch owner.origin {
 	case OriginCookieJar:
-		cookies, err := httpcookies.Decode([]byte(value))
+		cookies, err := decodeCookieJar(value)
 		if err != nil {
-			return nil
+			return nil, err
 		}
 		values := make([]secretmatch.Remembered, 0, len(cookies))
 		for _, cookie := range cookies {
 			values = append(values, managedScreeningValue("cookie", owner.id, cookie.Value, min(standing, standingLive)))
 		}
-		return values
+		return values, nil
 	case OriginTokenJar:
-		var tokens map[string]Token
-		if err := json.Unmarshal([]byte(value), &tokens); err != nil {
-			return nil
+		tokens, err := decodeTokenJar(value)
+		if err != nil {
+			return nil, err
 		}
 		values := make([]secretmatch.Remembered, 0, len(tokens))
 		for _, token := range tokens {
 			values = append(values, managedScreeningValue("token", owner.id, token.Value, min(standing, standingLive)))
 		}
-		return values
+		return values, nil
 	default:
-		return []secretmatch.Remembered{managedScreeningValue(owner.name, owner.id, value, standing)}
+		return []secretmatch.Remembered{managedScreeningValue(owner.name, owner.id, value, standing)}, nil
 	}
 }
 
@@ -100,15 +117,21 @@ func managedScreeningValue(name, id, value string, standing valueStanding) secre
 	}
 }
 
-// protectDurableVersion publishes a new current version.
-func (s *repository) protectDurableVersion(versionID string, owner secretIdentity, value string) {
-	version := durableVersion{owner: owner, values: versionEvidence(owner, value, standingLive)}
+// protectDurableVersion publishes a new current version, and refuses one that
+// screening could not read back.
+func (s *repository) protectDurableVersion(versionID string, owner secretIdentity, value string) error {
+	values, err := versionEvidence(owner, value, standingLive)
+	if err != nil {
+		return err
+	}
+	version := durableVersion{owner: owner, values: values}
 	s.durable.mu.Lock()
 	defer s.durable.mu.Unlock()
 	if s.durable.versions == nil {
 		s.durable.versions = make(map[string]durableVersion)
 	}
 	s.durable.versions[versionID] = version
+	return nil
 }
 
 func (s *repository) forgetDurableVersion(versionID string) {
@@ -166,7 +189,9 @@ func (s *Service) DurableScreeningValues(projectID string) []secretmatch.Remembe
 }
 
 // restoreDurableEvidence rebuilds the memory projection before the host accepts
-// traffic. Retired values remain evidence even after their chat is gone.
+// traffic. Retired values remain evidence even after their chat is gone. One
+// unreadable value does not keep the host from starting; ScreeningValues refuses
+// the model requests of its project.
 func (s *repository) restoreDurableEvidence(ctx context.Context) error {
 	projects, err := s.queries.ListProjects(ctx)
 	if err != nil {
@@ -191,12 +216,13 @@ func (s *repository) restoreDurableEvidence(ctx context.Context) error {
 			if !exists {
 				continue
 			}
-			if entry, ok := s.values.get(version.ID); ok {
-				owner := identityOf(row)
-				versions[version.ID] = durableVersion{
-					owner: owner, values: versionEvidence(owner, entry.Value, standingOf(row, version, false)),
-				}
+			owner := identityOf(row)
+			values, err := s.storedEvidence(owner, version.ID, standingOf(row, version, false))
+			if err != nil {
+				slog.WarnContext(ctx, "managed secret cannot be screened for", "secret_id", row.ID, "error", err)
+				continue
 			}
+			versions[version.ID] = durableVersion{owner: owner, values: values}
 		}
 	}
 	s.durable.mu.Lock()

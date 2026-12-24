@@ -53,22 +53,17 @@ func dedupeOverlaps(hits []Match) []Match {
 	ordered := orderedMatches(hits)
 	kept := make([]Match, 0, len(ordered))
 	for _, h := range ordered {
-		merged := false
-		for i := range kept {
-			if !overlaps(kept[i], h) {
-				continue
-			}
-			protected := h.NonDisclosable || kept[i].NonDisclosable
-			if prefer(h, kept[i]) {
-				kept[i] = h
-			}
-			kept[i].NonDisclosable = protected
-			merged = true
-			break
-		}
-		if !merged {
+		// In span order, a match apart from the last one kept is apart from all.
+		last := len(kept) - 1
+		if last < 0 || !overlaps(kept[last], h) {
 			kept = append(kept, h)
+			continue
 		}
+		protected := h.NonDisclosable || kept[last].NonDisclosable
+		if prefer(h, kept[last]) {
+			kept[last] = h
+		}
+		kept[last].NonDisclosable = protected
 	}
 	return kept
 }

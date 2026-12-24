@@ -78,18 +78,14 @@ func (m *Matcher) streamHarvest(ctx context.Context, text string, base, until in
 			return err
 		}
 		n := &needles[i]
-		if !n.value.NonDisclosable && n.occurrences >= maxHarvestOccurrences {
-			n.cursor = until
-			continue
-		}
 		begin := max(n.cursor, base)
 		if begin >= until {
 			continue
 		}
 		// A candidate beginning before until has complete right boundary context.
-		// needleMatchesVisit is shared with whole-input screening; its cursor and
-		// occurrence count live across windows in this adapter.
-		state := needleCursor{byteAt: int(begin - base), occurrences: n.occurrences, ctx: ctx}
+		// needleMatchesVisit is shared with whole-input screening; its cursor
+		// lives across windows in this adapter.
+		state := needleCursor{byteAt: int(begin - base), ctx: ctx}
 		transient := int64(len(n.needle.plain))*96 + 1024
 		if err := hits.memory.take(transient); err != nil {
 			return err
@@ -102,7 +98,6 @@ func (m *Matcher) streamHarvest(ctx context.Context, text string, base, until in
 			return err
 		}
 		n.cursor = base + int64(state.byteAt)
-		n.occurrences = state.occurrences
 		if !eof && n.cursor < until {
 			n.cursor = until
 		}
