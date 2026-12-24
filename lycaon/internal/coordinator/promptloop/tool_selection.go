@@ -6,13 +6,14 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
-// commandOfferOption binds command schema projection to the surface's declared
-// command_effects and progress visibility.
+// commandOfferOption binds command schema projection to what the surface and a
+// project without a folder leave of command, and to progress visibility.
 type commandOfferOption struct {
 	Effects  []toolcontract.CommandEffectClass `json:"effects,omitempty"`
 	Progress bool                              `json:"progress"`
@@ -68,6 +69,7 @@ func trimCoordinatorToolMetasForPlan(
 	selection offerSelection,
 	plan toolsurface.Plan,
 	surfaceID string,
+	rootless bool,
 	all []tools.ToolMeta,
 	unprojected func(string) (tools.ToolMeta, bool),
 	taskAllowlist []string,
@@ -84,7 +86,7 @@ func trimCoordinatorToolMetasForPlan(
 				input = raw
 			}
 		}
-		outMeta, schema, option := projectCoordinatorOffer(plan, surfaceID, meta, taskAllowlist, verdictSchema)
+		outMeta, schema, option := projectCoordinatorOffer(plan, surfaceID, rootless, meta, taskAllowlist, verdictSchema)
 		selection.offer(input, outMeta, schema, option, unprojected)
 		out = append(out, outMeta)
 	}
@@ -92,7 +94,7 @@ func trimCoordinatorToolMetasForPlan(
 }
 
 // Immediate and deferred offers share the same schema authority.
-func projectCoordinatorOffer(plan toolsurface.Plan, surfaceID string, meta tools.ToolMeta, taskAllowlist []string, verdictSchema map[string]any) (tools.ToolMeta, modelcall.ToolAuthority, any) {
+func projectCoordinatorOffer(plan toolsurface.Plan, surfaceID string, rootless bool, meta tools.ToolMeta, taskAllowlist []string, verdictSchema map[string]any) (tools.ToolMeta, modelcall.ToolAuthority, any) {
 	var schema modelcall.ToolAuthority
 	var option any
 	if meta.Name == toolcontract.ToolSubmitVerdict {
@@ -109,14 +111,15 @@ func projectCoordinatorOffer(plan toolsurface.Plan, surfaceID string, meta tools
 	case toolcontract.ToolCommand:
 		outMeta = projectCoordinatorCommandProgress(outMeta, plan)
 		if strings.TrimSpace(surfaceID) != "" {
-			effects, err := surfacecatalog.CommandEffects(surfaceID)
+			authority, err := surfacecatalog.RestrictCommandAuthority(
+				sandbox.CommandAuthority{Effects: toolcontract.AllCommandEffects()}, surfaceID, rootless)
 			if err != nil {
 				// Do not silently fall back to progress authority on a failed declared-surface lookup.
 				return outMeta, "", nil
 			}
 			schema = modelcall.ToolCommandEffects
 			option = commandOfferOption{
-				Effects:  effects.Classes(),
+				Effects:  authority.Effects.Classes(),
 				Progress: plan.Immediate(toolcontract.OwnerProgress),
 			}
 		} else {

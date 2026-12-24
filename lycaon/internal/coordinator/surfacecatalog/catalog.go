@@ -282,15 +282,6 @@ func (c Catalog) CommandEffects(surfaceID string) (toolcontract.CommandEffects, 
 	return toolcontract.NewCommandEffects(surf.CommandEffects...)
 }
 
-// CommandEffects resolves the command effects declared for surfaceID in the stock catalog.
-func CommandEffects(surfaceID string) (toolcontract.CommandEffects, error) {
-	cat, err := Load()
-	if err != nil {
-		return 0, err
-	}
-	return cat.CommandEffects(surfaceID)
-}
-
 // RestrictCommandAuthority narrows a profile's command authority by the surface,
 // when surfaceID is set, and by the rootless row when no folder is attached.
 func RestrictCommandAuthority(authority sandbox.CommandAuthority, surfaceID string, rootless bool) (sandbox.CommandAuthority, error) {
