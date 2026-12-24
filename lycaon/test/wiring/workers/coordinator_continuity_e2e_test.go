@@ -355,9 +355,10 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 				return modelcall.Completion{Content: "Done."}
 			}
 			wName := strings.TrimSpace(task.WorkerName)
-			// Hold only the final designated runnable worker (w6) until the parent's first
-			// all_workers_idle lease is armed, cancellation-aware so teardown never hangs.
-			if task.Round == 1 && wName == "w6" {
+			// A result that settles while the parent is still starting workers refuses its
+			// next start, so every runnable worker holds until the parent's first
+			// all_workers_idle lease is armed. Cancellation ends the hold at teardown.
+			if task.Round == 1 && wName != "w7" {
 				select {
 				case <-firstLeaseArmed:
 				case <-ctx.Done():
@@ -424,7 +425,7 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 	testutil.FailErr(t, "initial prompt", err)
 
 	// Wait until parent's first all_workers_idle lease is armed and w7 is parked,
-	// BEFORE releasing the last runnable round-1 publication (w6).
+	// BEFORE releasing the runnable round-1 workers.
 	var firstLease await.Lease
 	testutil.WaitFor(t, "first parent all_workers_idle lease armed while w7 parked", func() bool {
 		lease, ok, leaseErr := awaitStore.ForSession(ctx, sess.ID)
@@ -464,7 +465,7 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 		}
 		return done == 6 && w7Task != nil
 	})
-	// First lease must STILL be armed after the last runnable publication (w6) while w7 is parked.
+	// First lease must STILL be armed after the last runnable publication while w7 is parked.
 	stillArmed, hasFirstLease, err := awaitStore.ForSession(ctx, sess.ID)
 	testutil.FailErr(t, "recheck first parent wait lease", err)
 	if !hasFirstLease || stillArmed.ID != firstLease.ID {
