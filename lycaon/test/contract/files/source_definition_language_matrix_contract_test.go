@@ -36,6 +36,7 @@ func TestSourceDefinitionSupportedLanguageMatrix(t *testing.T) {
 		t.Fatalf("definition fixtures = %d, supported languages = %d", len(fixtures), len(filekind.SupportedLanguages()))
 	}
 
+	extractor := projectsource.DefaultDeclarationExtractor()
 	for _, fixture := range fixtures {
 		t.Run(fixture.language, func(t *testing.T) {
 			spans, _, ok, err := repomap.DefinitionSpans(t.Context(), fixture.language, "", []byte(fixture.source))
@@ -43,14 +44,14 @@ func TestSourceDefinitionSupportedLanguageMatrix(t *testing.T) {
 			if !ok || len(spans) == 0 {
 				t.Fatalf("shared definition spans are empty for supported language %q", fixture.language)
 			}
-			symbols, err := projectsource.SourceSymbolsForContent(t.Context(),
+			extraction := extractor.ExtractDeclarations(t.Context(),
 				definitionFixtureFilename(t, fixture.language),
 				[]byte(fixture.source),
 			)
-			contractcheck.FailErr(t, "project supported-language symbols", err)
-			got := make(map[string]struct{}, len(symbols))
-			for _, symbol := range symbols {
-				got[definitionLocationKey(symbol.Name, symbol.Line)] = struct{}{}
+			contractcheck.FailErr(t, "extract supported-language declarations", extraction.Err)
+			got := make(map[string]struct{}, len(extraction.Declarations))
+			for _, declaration := range extraction.Declarations {
+				got[definitionLocationKey(declaration.Name, declaration.Line)] = struct{}{}
 			}
 			for _, span := range spans {
 				key := definitionLocationKey(span.Name, span.StartRow+1)
