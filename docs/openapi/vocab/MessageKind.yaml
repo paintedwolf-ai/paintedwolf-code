@@ -105,6 +105,10 @@ values:
     comment: "tags the answer to a worker's request_decision; workflow_feedback carries the question, the answer and who gave it."
     model_history: included
     den_presentation: workflow_feedback
+  - id: person_decision
+    comment: "tags what a person answered or decided about a call whose result is already recorded; the tool row keeps its words."
+    model_history: included
+    den_presentation: hidden
   - id: closeout_blocked
     comment: "tags the host's notice that closeout waits on open requirements. HostSignalID carries the closeout code; content is that code's catalog message."
     groups: [structured_host_remedy]

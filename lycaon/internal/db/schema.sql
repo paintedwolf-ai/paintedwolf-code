@@ -2943,7 +2943,7 @@ CREATE TABLE IF NOT EXISTS approval_operations (
     authority_body TEXT NOT NULL DEFAULT '' CHECK ((authority_format = '') = (authority_body = '') AND (authority_body = '' OR json_valid(authority_body)))
 ) STRICT;
 
--- Resolved checkpoint metadata awaiting its tool row.
+-- Resolved checkpoint metadata awaiting its tool row, or a later message when the row came first.
 CREATE TABLE IF NOT EXISTS checkpoint_decision_stamps (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     tool_call_id TEXT NOT NULL,

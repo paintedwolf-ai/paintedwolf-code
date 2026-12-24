@@ -1917,6 +1917,8 @@ type CheckpointDecisionMeta struct {
 	GrantScope ApprovalGrantScope `json:"grant_scope,omitempty"`
 	// Reviewed host title of the selected lease.
 	GrantTitle string `json:"grant_title,omitempty"`
+	// The decision came after the call's result was recorded. The model reads it in a later person_decision message, not in this result.
+	AfterResult bool `json:"after_result,omitempty"`
 }
 
 // CheckpointEvent

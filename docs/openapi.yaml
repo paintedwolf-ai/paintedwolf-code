@@ -23263,6 +23263,7 @@ components:
         - user_continuation
         - worker_assignment
         - worker_decision_answer
+        - person_decision
         - closeout_blocked
     MessageRole:
       type: string
@@ -34682,6 +34683,10 @@ components:
         grant_title:
           type: string
           description: Reviewed host title of the selected lease.
+        after_result:
+          type: boolean
+          description: |
+            The decision came after the call's result was recorded. The model reads it in a later person_decision message, not in this result.
     SkillActivation:
       x-go-generate: true
       type: object

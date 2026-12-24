@@ -293,10 +293,25 @@ func (l *turnInbox) takeTurnInput(ctx context.Context, id string, st *promptLoop
 	if err != nil {
 		return false, err
 	}
+	if err := l.takeDecisions(ctx, id, st); err != nil {
+		return sent, err
+	}
 	if err := l.takePolicyFeedback(ctx, id, st); err != nil {
 		return sent, err
 	}
 	return sent, l.takePhaseGuidance(ctx, id, st)
+}
+
+func (l *turnInbox) takeDecisions(ctx context.Context, sessionID string, state *promptLoopTurnState) error {
+	if l.Deps.TakeDecisions == nil {
+		return nil
+	}
+	messages, err := l.Deps.TakeDecisions(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	state.history = append(state.history, messages...)
+	return nil
 }
 
 func (l *turnInbox) takeUserSend(

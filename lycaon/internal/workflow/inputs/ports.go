@@ -13,7 +13,9 @@ type Sessions interface {
 }
 
 type Transcript interface {
+	GetMessage(ctx context.Context, sessionID, messageID string) (api.Message, error)
 	GetMessages(ctx context.Context, id string) ([]api.Message, error)
+	ToolResultMessageID(ctx context.Context, sessionID, toolCallID string) (string, error)
 	UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
 }
 type Ambient interface {

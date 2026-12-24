@@ -9,15 +9,25 @@ import (
 // markCarried records that a request carries history. What a request has
 // carried stays as it was sent.
 func (st *promptLoopTurnState) markCarried(history []api.Message) {
-	if st != nil && len(history) > 0 {
-		st.carriedThrough = history[len(history)-1].ID
+	if st == nil {
+		return
+	}
+	for i := len(history) - 1; i >= 0; i-- {
+		if id := history[i].ID; id != "" {
+			st.carriedThrough = id
+			return
+		}
 	}
 }
 
-// uncarriedStart returns the index of the first row no request has carried.
+// uncarriedStart returns the index of the first row no request has carried. A
+// history that lost the last carried row counts as carried whole.
 func (st *promptLoopTurnState) uncarriedStart(history []api.Message) int {
-	if st == nil || st.carriedThrough == "" {
+	if st == nil {
 		return len(history)
+	}
+	if st.carriedThrough == "" {
+		return 0
 	}
 	for i := len(history) - 1; i >= 0; i-- {
 		if history[i].ID == st.carriedThrough {
