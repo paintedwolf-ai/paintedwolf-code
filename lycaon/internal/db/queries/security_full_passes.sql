@@ -15,6 +15,11 @@ WHERE canonical_path = sqlc.arg(canonical_path)
 ORDER BY requested_at DESC, rowid DESC
 LIMIT sqlc.arg(max_passes);
 
+-- name: ListFullPassIDsWithoutRoots :many
+SELECT id FROM security_full_passes
+WHERE canonical_path = sqlc.arg(canonical_path) AND required_roots_json = '[]'
+ORDER BY id;
+
 -- name: ListFullPassesForWorkflowRun :many
 SELECT pass.id, pass.canonical_path, pass.scanners_json, pass.trigger, pass.requested_at, pass.started_at, pass.required_roots_json, pass.start_order
 FROM security_full_passes AS pass

@@ -174,12 +174,13 @@ func (a Policy) MayRead(db, name string) (bool, *recordrelations.NotAvailableErr
 
 // findSaved returns the saved and TEMP objects that carry the name of a
 // relation only the records database declares. SQLite looks a name up in TEMP,
-// then in main, then in the attached databases.
+// then in main, then in the attached databases. A table or view is the row that
+// names itself; an index or trigger names the table it belongs to.
 func (a Policy) findSaved(ctx context.Context, c *sql.Conn) (found map[string]string, err error) {
 	if !slices.Contains(slices.Collect(maps.Values(a.Sourceless)), true) {
 		return nil, nil
 	}
-	rows, err := c.QueryContext(ctx, "SELECT 'temp',name FROM temp.sqlite_schema WHERE type IN ('table','view') UNION ALL SELECT 'main',name FROM main.sqlite_schema WHERE type IN ('table','view')")
+	rows, err := c.QueryContext(ctx, "SELECT 'temp',name FROM temp.sqlite_schema WHERE name=tbl_name UNION ALL SELECT 'main',name FROM main.sqlite_schema WHERE name=tbl_name")
 	if err != nil {
 		return nil, err
 	}

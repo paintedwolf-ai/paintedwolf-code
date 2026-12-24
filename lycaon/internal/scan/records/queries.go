@@ -258,7 +258,7 @@ func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, cache *sta
 }
 
 func running(s api.CodeScan) bool {
-	return s.Status == api.CodeScanStatusPending || s.Status == api.CodeScanStatusRunning
+	return s.Status.IsActive()
 }
 
 func detailPruned(s api.CodeScan) bool { return s.DetailPrunedAt != "" }
