@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"errors"
-	"fmt"
 	workflowfacts "github.com/lycaon/lycaon/internal/session/workflowfacts"
 
 	"context"

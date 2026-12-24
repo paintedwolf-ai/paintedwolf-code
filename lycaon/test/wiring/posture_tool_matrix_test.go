@@ -48,10 +48,10 @@ func TestFrozenPostureToolMatrix(t *testing.T) {
 				_, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{WorkflowID: "plan", WorkflowVersion: "1.0.1"})
 				testutil.FailErr(t, "start plan run", err)
 			}
-			var listed []string
-			listed, err := h.Sessions.Manager.Coordinator.Guards.Policy().ListForPrompt(ctx, sess, "coordinator")
+			metas, err := h.Sessions.Manager.Coordinator.Guards.Policy().ListForPrompt(ctx, sess, "coordinator")
 			testutil.FailErr(t, "list tools", err)
-			for _, meta := range listed {
+			listed := make([]string, 0, len(metas))
+			for _, meta := range metas {
 				listed = append(listed, meta.Name)
 			}
 			for _, tool := range row.include {

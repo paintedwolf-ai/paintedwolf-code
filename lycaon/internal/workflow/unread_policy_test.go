@@ -160,7 +160,7 @@ func TestPlanReadinessNeedsReadFacts(t *testing.T) {
 
 	sessions := &unreadableSessions{SessionLookup: mgr.Policy.Sessions}
 	runs := &policyRuns{RunsRepository: mgr.Store.Runs}
-	ready := RegistryWorkflowReadyChecker{Registry: conditions.NewConditionRegistry(), Sessions: sessions, Runs: runs}
+	ready := RegistryWorkflowReadyChecker{Registry: conditions.NewRegistry(), Sessions: sessions, Runs: runs}
 	unread := errors.New("store cannot be read")
 	for read, slot := range map[string]*error{"session": &sessions.err, "run": &runs.runErr, "variables": &runs.varsErr} {
 		*slot = unread

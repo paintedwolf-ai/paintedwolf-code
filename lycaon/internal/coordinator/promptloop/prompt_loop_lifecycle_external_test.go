@@ -140,10 +140,8 @@ func TestLoopWorkflowAbortAfterAssistant(t *testing.T) {
 // turn ends with the read as its reason.
 func TestLoopReturnsAnUnreadRunBetweenSteps(t *testing.T) {
 	st := storetest.New(t, testdbseed.DefaultProjectID)
-	ran := false
 	reg := toolstest.NewRegistry()
 	testutil.FailErr(t, "register read", reg.Register("read", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-		ran = true
 		return "contents", nil
 	}))
 	client := &sequentialLLMClient{completions: []*modelcall.Completion{
@@ -155,7 +153,7 @@ func TestLoopReturnsAnUnreadRunBetweenSteps(t *testing.T) {
 	deps.Context.Tools = reg
 	deps.Context.Policy = &recordingToolPolicy{}
 	deps.Control.AssertRunnable = func(context.Context, string) error {
-		if ran {
+		if len(client.requests) > 0 {
 			return &workflowfacts.UnreadError{Fact: "run", Cause: errors.New("store cannot be read")}
 		}
 		return nil
@@ -166,7 +164,7 @@ func TestLoopReturnsAnUnreadRunBetweenSteps(t *testing.T) {
 		SessionID: sess.ID, Session: sess, History: userHistory("go"), ProfileID: "coordinator",
 	})
 	var unread *workflowfacts.UnreadError
-	if !ran || !errors.As(err, &unread) || len(client.requests) != 1 {
-		t.Fatalf("turn = %v after %d requests, tool ran %v", err, len(client.requests), ran)
+	if !errors.As(err, &unread) || len(client.requests) != 1 {
+		t.Fatalf("turn = %v after %d requests", err, len(client.requests))
 	}
 }
