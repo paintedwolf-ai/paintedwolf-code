@@ -3,7 +3,7 @@ id: PLAN_MOVE_UNFINISHED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.plan_expected_path, paintedwolf.plan_path, paintedwolf.plan_path_occupied, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.plan_expected_path, paintedwolf.plan_path, paintedwolf.plan_path_occupied, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.worker_leg]
 when: paintedwolf.rejection_code == "PLAN_MOVE_UNFINISHED"
 effect: block
 x-paintedwolf-category: blocked
@@ -12,7 +12,7 @@ message: a plan of this project is between two paths
 what: '{% if paintedwolf.plan_path_occupied %}A plan of this project is at `{{ paintedwolf.plan_path }}`, but the project expects it at `{{ paintedwolf.plan_expected_path }}`, where another file is now.{% else %}A plan of this project could not move from `{{ paintedwolf.plan_expected_path }}` to `{{ paintedwolf.plan_path }}`: {{ paintedwolf.rejection_reason }}.{% endif %} This call did not run.'
 cause: The host tried to finish the move for this call and could not.
 why: Until the move ends, a command could read or change the wrong file as the plan.
-fix: '{% if paintedwolf.plan_path_occupied %}Tell the user both paths and this step: move the file at `{{ paintedwolf.plan_expected_path }}` to another folder, in a file manager or a terminal.{% else %}Tell the user both paths and the reported problem, which has to be resolved outside this chat.{% endif %} After that, the next tool call finishes the move and runs.'
+fix: '{% if paintedwolf.plan_path_occupied %}Tell the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} both paths and this step: move the file at `{{ paintedwolf.plan_expected_path }}` to another folder, in a file manager or a terminal.{% else %}Tell the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} both paths and the reported problem, which has to be resolved outside this chat.{% endif %} After that, the next tool call finishes the move and runs.'
 instead: No tool call in this project runs until then. Do not repeat the call in this turn.
 x-paintedwolf-scenarios:
   - id: default
@@ -28,4 +28,12 @@ x-paintedwolf-scenarios:
       plan_path: .paintedwolf/blueprints/workspace-layout.md
       plan_expected_path: .paintedwolf/blueprints/2026-01-05-plan.md
       plan_path_occupied: true
-      reason: workers are read-only
+      reason: another file is there
+  - id: worker_leg
+    vars:
+      tool: read
+      plan_path: .paintedwolf/blueprints/workspace-layout.md
+      plan_expected_path: .paintedwolf/blueprints/2026-01-05-plan.md
+      plan_path_occupied: true
+      reason: another file is there
+      worker_leg: true
