@@ -205,6 +205,9 @@ func commitFileRename(c *Core, srcPath, dstPath QualifiedPath, srcNode *privateN
 			c.mu.Unlock()
 			return err
 		}
+		if replacedNode != nil && len(replacedNode.paths) > 0 {
+			rehomeGitHostNodeLocked(c, replacedNode, dstHost)
+		}
 		srcNode.flags.gitHostPath = dstHost
 		if srcNode.kind == EntryRegular {
 			srcNode.flags.backingPath = dstHost

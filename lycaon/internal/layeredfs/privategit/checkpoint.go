@@ -5,8 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -81,16 +84,21 @@ func captureCheckpointGitState(
 		}
 	}
 
+	opened, err := openViewRepo(m, view, repo.privateGitDir)
+	if err != nil {
+		return nil, err
+	}
+	defer opened.close()
 	headSym, headOID, detached, err := resolveHeadState(repo.privateGitDir)
 	if err != nil {
 		return nil, err
 	}
 
-	tipOIDs, currentRefs, err := collectCapturedRefAndIndexOIDs(ctx, repo.privateGitDir)
+	tipOIDs, currentRefs, err := opened.tips(ctx, m.store)
 	if err != nil {
 		return nil, err
 	}
-	stashes, err := collectStashEntries(ctx, repo.worktreeDir, repo.privateGitDir)
+	stashes, err := opened.stashEntries(currentRefs)
 	if err != nil {
 		return nil, err
 	}
@@ -110,8 +118,7 @@ func captureCheckpointGitState(
 		return nil, cfgErr
 	}
 
-	privObjDir := filepath.Join(repo.privateGitDir, "objects")
-	impMetrics, reachableOIDs, err := m.store.ImportRepositoryObjects(ctx, []string{privObjDir}, tipOIDs)
+	impMetrics, reachableOIDs, err := opened.retain(ctx, m.store, tipOIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -293,39 +300,28 @@ func resolveRefInRoot(root *os.Root, refName string, depth int) (string, error) 
 	return "", nil
 }
 
-func collectStashEntries(ctx context.Context, _ string, gitDir string) ([]StashEntry, error) {
-	oid := resolveRefInGitDir(gitDir, "refs/stash")
+// stashEntries lists the stash's reflog, newest first.
+func (r *openedRepo) stashEntries(refs map[string]string) ([]StashEntry, error) {
+	oid := refs["refs/stash"]
 	if oid == "" {
 		return nil, nil
 	}
-	out, code, err := gitexec.Run(ctx, filepath.Dir(gitDir), []string{"--git-dir=" + gitDir, "log", "-g", "--format=%H|%gd|%gs", "refs/stash"}, gitexec.Opts{
-		Profile: gitexec.ProfileHermetic,
-	})
-	if err != nil || code != 0 {
-		return nil, fmt.Errorf("privategit: collectStashEntries (code %d): %w: %s", code, err, strings.TrimSpace(string(out)))
+	raw, _, err := readBoundedRegularFromRoot(r.root, filepath.FromSlash("logs/refs/stash"), maxGitMetadataBytes)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
 	}
 	var stashes []StashEntry
-	for _, line := range bytes.Split(out, []byte{'\n'}) {
-		s := strings.TrimSpace(string(line))
-		if s == "" {
+	lines := strings.Split(string(raw), "\n")
+	for _, line := range slices.Backward(lines) {
+		change, message, _ := strings.Cut(line, "\t")
+		fields := strings.Fields(change)
+		if len(fields) < 2 || len(fields[1]) != 40 || !isHexString(fields[1]) {
 			continue
 		}
-		parts := strings.SplitN(s, "|", 3)
-		if len(parts) >= 1 && len(parts[0]) == 40 && isHexString(parts[0]) {
-			ref := fmt.Sprintf("stash@{%d}", len(stashes))
-			if len(parts) >= 2 && strings.TrimSpace(parts[1]) != "" {
-				ref = strings.TrimSpace(parts[1])
-			}
-			msg := "stash"
-			if len(parts) == 3 && strings.TrimSpace(parts[2]) != "" {
-				msg = strings.TrimSpace(parts[2])
-			}
-			stashes = append(stashes, StashEntry{
-				Ref:     ref,
-				OID:     strings.ToLower(parts[0]),
-				Message: msg,
-			})
+		if message = strings.TrimSpace(message); message == "" {
+			message = "stash"
 		}
+		stashes = append(stashes, StashEntry{Ref: fmt.Sprintf("stash@{%d}", len(stashes)), OID: strings.ToLower(fields[1]), Message: message})
 	}
 	if len(stashes) == 0 {
 		return []StashEntry{{Ref: "stash@{0}", OID: oid, Message: "stash"}}, nil
@@ -369,24 +365,29 @@ func (m *Manager) ExportCheckpointObjects(ctx context.Context, viewID string, st
 	if revisions.Len() == 0 {
 		return nil
 	}
-	for _, oid := range exportBoundary(ctx, view, repo.privateGitDir, state.InitialRefs) {
+	// Capturing the checkpoint retained every object it names.
+	check, err := newCheckRepo(m.store.ObjectsDir(), dst)
+	if err != nil {
+		return err
+	}
+	defer check.close()
+	for _, oid := range exportBoundary(ctx, view, check, state.InitialRefs) {
 		fmt.Fprintf(&revisions, "^%s\n", oid)
 	}
 	if err := os.MkdirAll(filepath.Join(dst, "pack"), 0o700); err != nil {
 		return err
 	}
-	args := []string{"--git-dir=" + repo.privateGitDir, "pack-objects", "--revs", "--quiet", filepath.Join(dst, "pack", "pack")}
-	output, code, err := gitexec.Run(ctx, repo.privateGitDir, args, gitexec.Opts{Profile: gitexec.ProfileHermetic, Input: []byte(revisions.String())})
-	if err != nil || code != 0 {
-		return errors.Join(err, fmt.Errorf("privategit: export checkpoint objects (exit %d): %s", code, strings.TrimSpace(string(output))))
+	args := []string{"pack-objects", "--revs", "--quiet", filepath.Join(dst, "pack", "pack")}
+	if err := check.run(ctx, args, gitexec.Opts{Input: []byte(revisions.String())}, io.Discard); err != nil {
+		return fmt.Errorf("privategit: export checkpoint objects: %w", err)
 	}
 	return nil
 }
 
-// exportBoundary is what the destination already holds: its current ref tips that the private
-// repository also has. History the destination has since deleted travels with the checkpoint. A
+// exportBoundary is what the destination already holds: its current ref tips that the retained
+// objects include. History the destination has since deleted travels with the checkpoint. A
 // destination that cannot be read leaves the tips the view started from.
-func exportBoundary(ctx context.Context, view *managedView, privateGitDir string, initial map[string]string) []string {
+func exportBoundary(ctx context.Context, view *managedView, check *checkRepo, initial map[string]string) []string {
 	fallback := make([]string, 0, len(initial))
 	for _, oid := range initial {
 		fallback = append(fallback, oid)
@@ -407,9 +408,7 @@ func exportBoundary(ctx context.Context, view *managedView, privateGitDir string
 		return nil
 	}
 	var present bytes.Buffer
-	_, code, err = gitexec.RunTo(ctx, privateGitDir, []string{"--git-dir=" + privateGitDir, "cat-file", "--batch-check=%(objectname)"},
-		gitexec.Opts{Profile: gitexec.ProfileHermetic, Input: query.Bytes()}, &present)
-	if err != nil || code != 0 {
+	if err := check.run(ctx, []string{"cat-file", "--batch-check=%(objectname)"}, gitexec.Opts{Input: query.Bytes()}, &present); err != nil {
 		return fallback
 	}
 	var boundary []string

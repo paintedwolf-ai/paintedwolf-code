@@ -302,7 +302,14 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 	if err != nil {
 		return settle(0, err, p.command.spec.Name)
 	}
-	defer func() { _ = finish() }()
+	if _, mutates := mutateForms[p.command.spec.Name]; mutates {
+		defer func() {
+			if keepErr := finish(); keepErr != nil && err == nil {
+				result.Status, result.Terminal, result.PublicationEligible = 1, toolcontract.ProducerFailed, false
+				err = fmt.Errorf("keep the worker's Git objects: %w", keepErr)
+			}
+		}()
+	}
 	if p.owners.Launch == nil {
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, gitexec.ErrLaunchAuthorityRequired
 	}

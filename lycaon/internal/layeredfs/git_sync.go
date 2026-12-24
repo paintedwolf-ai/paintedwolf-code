@@ -70,6 +70,28 @@ func refreshMutableGitNodeLocked(c *Core, qpath QualifiedPath, node *privateNode
 	return true
 }
 
+// rehomeGitHostNodeLocked follows a Git metadata file to one of its remaining names once gone is
+// removed. Git publishes an object by linking its temporary file and unlinking the temporary name.
+func rehomeGitHostNodeLocked(c *Core, node *privateNode, gone string) {
+	if node.flags.gitHostPath == "" || node.flags.gitHostPath != gone {
+		return
+	}
+	for qpath := range node.paths {
+		hostPath, isRepoRoot, isMutable, err := resolveMutableGitTarget(c, qpath)
+		if err != nil || !isMutable || isRepoRoot {
+			continue
+		}
+		node.flags.gitHostPath = hostPath
+		if node.kind == EntryRegular {
+			delete(c.state.dirtyBackingFiles, node.flags.backingPath)
+			node.flags.backingPath = hostPath
+			markDirtyBackingFileLocked(c, hostPath)
+		}
+		c.state.noteNode(node.id)
+		return
+	}
+}
+
 func matchRepoGitMetadataRel(rel, repoRel string) (subRel string, isRepoRoot, ok bool) {
 	rel = cleanRelPath(rel)
 	repoRel = cleanRelPath(repoRel)

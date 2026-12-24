@@ -223,6 +223,8 @@ func unlinkPathAdmitted(c *Core, qpath QualifiedPath, removeDir bool) error {
 						orphanBacking = removedNode.flags.backingName
 						reclaimNodeLocked(c, removedNode)
 					}
+				} else {
+					rehomeGitHostNodeLocked(c, removedNode, gitHostPath)
 				}
 			}
 		}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"sync"
 
@@ -183,12 +182,31 @@ func PrepareManagerViewOperation(
 	return PrepareViewGitOperation(ctx, rootOrBranchDir, workerID)
 }
 
+// WorkerViewFolder names the folder a worker's Git runs in, once PrepareManagerViewOperation has
+// prepared it for the command. Outside a managed view it is rootOrBranchDir itself.
+func WorkerViewFolder(mgr *Manager, rootOrBranchDir, workerID string) (dir string, managed bool, err error) {
+	view, ok, err := lookupManagerView(mgr, rootOrBranchDir, workerID)
+	if err == nil && !ok {
+		_, view, ok, err = lookupActiveView(rootOrBranchDir, workerID)
+	}
+	if err != nil {
+		return "", true, err
+	}
+	if !ok {
+		return rootOrBranchDir, false, nil
+	}
+	return view.worktreeDir, true, nil
+}
+
 func prepareManagedViewOperation(
 	ctx context.Context,
 	mgr *Manager,
 	view *managedView,
 ) (string, func() error, bool, error) {
 	noop := func() error { return nil }
+	if _, launched := gitexec.AgentLaunchFrom(ctx); launched {
+		return "", noop, true, errCheckUnderAgentLaunch
+	}
 	if !view.materialized {
 		if err := verifyActiveMountedView(mgr, view, "", ""); err != nil {
 			return "", noop, true, err
@@ -203,21 +221,15 @@ func prepareManagedViewOperation(
 	if err := syncViewGitOverlay(view); err != nil {
 		return "", noop, true, err
 	}
-	if !view.materialized && view.kernelMounted {
-		if privGitDir, gErr := readyPrivateGitDir(mgr, view.viewID, "."); gErr == nil && privGitDir != "" { //nolint:contextcheck // The repository check runs once per process and is not this call's work.
-			_, _, _ = gitexec.Run(ctx, filepath.Dir(privGitDir), []string{"-C", view.worktreeDir, "--git-dir=" + privGitDir, "--work-tree=" + view.worktreeDir, "update-index", "-q", "--refresh"}, gitexec.Opts{
-				Profile: gitexec.ProfileHermetic,
-			})
-		}
-	}
 	if err := syncCoreOverlayToWorktree(view); err != nil {
 		return "", noop, true, err
 	}
 	before := captureWorktreeMutationBaseline(view, view.worktreeDir)
+	// A canceled command has already written its objects, so they are kept all the same.
 	finish := func() error {
 		overlayErr := syncViewGitOverlay(view)
 		syncErr := syncWorktreeMutationsToCore(view, ".", before)
-		retainErr := retainNewPrivateObjects(ctx, mgr, view, ".")
+		retainErr := retainNewPrivateObjects(context.WithoutCancel(ctx), mgr, view, ".")
 		return errors.Join(overlayErr, syncErr, retainErr)
 	}
 	return view.worktreeDir, finish, true, nil

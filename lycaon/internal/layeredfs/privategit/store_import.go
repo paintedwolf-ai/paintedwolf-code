@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
-	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
 // ImportRepositoryObjects imports loose and packed objects from srcObjectDirs into the
@@ -488,16 +487,18 @@ func importStorePacksFromRoot(ctx context.Context, s *RetainedObjectStore, srcRo
 	return added, packNames, addedPackBases, nil
 }
 
-func listPackIndexOIDsFromBytes(ctx context.Context, workDir string, rawIdx []byte) (map[string]struct{}, error) {
-	out, code, err := gitexec.Run(ctx, workDir, []string{"show-index"}, gitexec.Opts{
-		Profile: gitexec.ProfileHermetic,
-		Input:   rawIdx,
-	})
-	if err != nil || code != 0 {
-		return nil, fmt.Errorf("git show-index exit %d: %w (%s)", code, err, strings.TrimSpace(string(out)))
+func listPackIndexOIDsFromBytes(ctx context.Context, rootDir string, rawIdx []byte) (map[string]struct{}, error) {
+	check, err := newCheckRepo(filepath.Join(rootDir, "objects"))
+	if err != nil {
+		return nil, err
+	}
+	defer check.close()
+	var out bytes.Buffer
+	if err := check.run(ctx, []string{"show-index"}, gitexec.Opts{Input: rawIdx}, &out); err != nil {
+		return nil, err
 	}
 	res := make(map[string]struct{})
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, line := range strings.Split(out.String(), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) >= 2 && len(fields[1]) == 40 && isHexString(fields[1]) {
 			res[strings.ToLower(fields[1])] = struct{}{}
@@ -524,27 +525,11 @@ func verifyStoreConnectivity(ctx context.Context, objectsDir string, tipOIDs []s
 	if len(uniqueTips) == 0 {
 		return nil, nil
 	}
-	tmpRepo, err := os.MkdirTemp(filepath.Dir(objectsDir), "verify-repo-*")
+	check, err := newCheckRepo(objectsDir)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = os.RemoveAll(tmpRepo) }()
-
-	for _, sub := range gitrepo.BorrowingMetadataDirs() {
-		if err := os.MkdirAll(filepath.Join(tmpRepo, sub), 0o755); err != nil {
-			return nil, err
-		}
-	}
-	if err := os.WriteFile(filepath.Join(tmpRepo, "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(filepath.Join(tmpRepo, "config"), []byte("[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = true\n"), 0o600); err != nil {
-		return nil, err
-	}
-	altFile := filepath.Join(tmpRepo, "objects", "info", "alternates")
-	if err := os.WriteFile(altFile, []byte(objectsDir+"\n"), 0o600); err != nil {
-		return nil, err
-	}
+	defer check.close()
 
 	var stdinBuf bytes.Buffer
 	for _, rev := range uniqueTips {
@@ -558,14 +543,10 @@ func verifyStoreConnectivity(ctx context.Context, objectsDir string, tipOIDs []s
 	for _, t := range uniqueTips {
 		revSink.seen[t] = struct{}{}
 	}
-	out, code, err := gitexec.RunTo(ctx, tmpRepo, []string{"rev-list", "--objects", "--stdin"}, gitexec.Opts{
-		Profile: gitexec.ProfileHermetic,
-		Input:   stdinBuf.Bytes(),
-	}, revSink)
-	revSink.flush()
-	if err != nil || code != 0 {
-		return nil, fmt.Errorf("rev-list connectivity failed (exit %d): %w: %s", code, err, strings.TrimSpace(string(out)))
+	if err := check.run(ctx, []string{"rev-list", "--objects", "--stdin"}, gitexec.Opts{Input: stdinBuf.Bytes()}, revSink); err != nil {
+		return nil, fmt.Errorf("check connectivity: %w", err)
 	}
+	revSink.flush()
 	return revSink.oids, nil
 }
 

@@ -221,16 +221,23 @@ func ensureViewRepoInitialized(
 	return nil
 }
 
-func retainAdoptedMaterializedRepo(ctx context.Context, m *Manager, viewID, repoRel, finalGitDir string) (string, map[string]string, error) {
-	tipOIDs, initialRefs, err := collectCapturedRefAndIndexOIDs(ctx, finalGitDir)
+// retainAdoptedMaterializedRepo keeps what an adopted repository names. borrowed are the stores its
+// seed borrows from, as the host prepared them; an installed repository borrows from this store only.
+func retainAdoptedMaterializedRepo(ctx context.Context, m *Manager, view *managedView, repoRel, finalGitDir string, borrowed ...string) (string, map[string]string, error) {
+	opened, err := openViewRepo(m, view, finalGitDir)
 	if err != nil {
 		return "", nil, err
 	}
-	_, reachable, err := m.store.ImportRepositoryObjects(ctx, objectDirsForPrivateGitDir(finalGitDir, m.store.ObjectsDir()), tipOIDs)
+	defer opened.close()
+	tipOIDs, initialRefs, err := opened.tips(ctx, m.store)
 	if err != nil {
 		return "", nil, err
 	}
-	leaseID, err := m.store.RetainForView(viewID+":"+repoRel, reachable)
+	_, reachable, err := opened.retain(ctx, m.store, tipOIDs, borrowed...)
+	if err != nil {
+		return "", nil, err
+	}
+	leaseID, err := m.store.RetainForView(view.viewID+":"+repoRel, reachable)
 	if err != nil {
 		return "", nil, err
 	}
@@ -267,6 +274,10 @@ func (m *Manager) AdoptMaterializedView(ctx context.Context, b MaterializedViewB
 			target = filepath.Join(absWorktree, filepath.FromSlash(repoRel))
 		}
 		finalGitDir := filepath.Join(target, ".git")
+		borrowed, err := seedAlternates(seeded.PrivateGitDir)
+		if err != nil {
+			return fmt.Errorf("privategit: read seeded repository %q: %w", repoRel, err)
+		}
 		if err := os.Rename(seeded.PrivateGitDir, finalGitDir); err != nil {
 			return fmt.Errorf("privategit: install seeded repository %q: %w", repoRel, err)
 		}
@@ -276,7 +287,7 @@ func (m *Manager) AdoptMaterializedView(ctx context.Context, b MaterializedViewB
 				return fmt.Errorf("privategit: refresh seeded index (exit %d): %w: %s", code, rErr, strings.TrimSpace(string(out)))
 			}
 		}
-		leaseID, initialRefs, err := retainAdoptedMaterializedRepo(ctx, m, b.ViewID, repoRel, finalGitDir)
+		leaseID, initialRefs, err := retainAdoptedMaterializedRepo(ctx, m, view, repoRel, finalGitDir, borrowed...)
 		if err != nil {
 			return err
 		}
@@ -308,7 +319,7 @@ func (m *Manager) AdoptMaterializedView(ctx context.Context, b MaterializedViewB
 			target = filepath.Join(absWorktree, filepath.FromSlash(repoRel))
 		}
 		finalGitDir := filepath.Join(target, ".git")
-		leaseID, _, err := retainAdoptedMaterializedRepo(ctx, m, b.ViewID, repoRel, finalGitDir)
+		leaseID, _, err := retainAdoptedMaterializedRepo(ctx, m, view, repoRel, finalGitDir)
 		if err != nil {
 			return err
 		}

@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -191,7 +190,7 @@ func refreshMaterializedRepoAlternates(ctx context.Context, services *layeredSer
 	adapterRetainedObjects := adapter.RetainedGitObjectsDir(branchRuntimeDir(branchRoot))
 
 	for _, at := range gitView.Repos {
-		target, gitDir, altPath, err := resolveConfinedRepoGitDir(branchRoot, gitView.WorktreeDir, gitView.WorktreeRel, at.RepoRel)
+		_, gitDir, altPath, err := resolveConfinedRepoGitDir(branchRoot, gitView.WorktreeDir, gitView.WorktreeRel, at.RepoRel)
 		if err != nil {
 			return err
 		}
@@ -203,22 +202,11 @@ func refreshMaterializedRepoAlternates(ctx context.Context, services *layeredSer
 			return fmt.Errorf("%w: read materialized repository alternates %s: %w", recovery.ErrIncompleteCheckpoint, altPath, err)
 		}
 		objectsDir := filepath.Join(gitDir, "objects")
+		// The repository's own alternates name no source: a worker could have written them.
 		srcDirs := []string{
 			store.ObjectsDir(),
 			adapterRetainedObjects,
 			objectsDir,
-		}
-		for _, line := range strings.Split(string(rawAlt), "\n") {
-			dir := strings.TrimSpace(line)
-			if dir == "" {
-				continue
-			}
-			if !filepath.IsAbs(dir) {
-				dir = filepath.Clean(filepath.Join(objectsDir, dir))
-			}
-			if dir != store.ObjectsDir() {
-				srcDirs = append(srcDirs, dir)
-			}
 		}
 		if gitView.TrunkDir != "" {
 			trunk := gitView.TrunkDir
@@ -261,13 +249,6 @@ func refreshMaterializedRepoAlternates(ctx context.Context, services *layeredSer
 				DirMode:  0o700,
 			}); err != nil {
 				return fmt.Errorf("%w: update alternates %s: %w", recovery.ErrIncompleteCheckpoint, altPath, err)
-			}
-		}
-		for _, tip := range tips {
-			out, code, rErr := gitexec.Run(ctx, target, []string{"rev-list", "--objects", "-n", "1", tip}, gitexec.Opts{Profile: gitexec.ProfileHermetic})
-			if rErr != nil || code != 0 {
-				return fmt.Errorf("%w: incomplete git object graph for %s in view %s (exit %d): %w: %s",
-					recovery.ErrIncompleteCheckpoint, tip, gitView.ViewID, code, rErr, strings.TrimSpace(string(out)))
 			}
 		}
 	}

@@ -156,8 +156,11 @@ func verifyWorkerWriteLegGitTools(t *testing.T, adapter string) {
 	mutations := GitMutations{Git: gitMgr, Boundary: boundary, PrivateGit: mgr}
 	runOp := func(req git.OperationRequest) {
 		t.Helper()
+		_, finish, _, prepErr := privategit.PrepareManagerViewOperation(t.Context(), mgr, wtDir, workerID)
+		testutil.FailErr(t, "prepare the worker's view", prepErr)
 		_, opErr := mutations.Operate(t.Context(), tc, req)
 		testutil.FailErr(t, "git "+req.Kind, opErr)
+		testutil.FailErr(t, "keep the worker's objects", finish())
 	}
 
 	runOp(git.OperationRequest{Kind: "checkout", Branch: "worker-feature", Create: true})
