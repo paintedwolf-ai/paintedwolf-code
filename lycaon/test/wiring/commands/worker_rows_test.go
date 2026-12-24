@@ -1,0 +1,155 @@
+package commands
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+// insertsWorkers is a program that starts the named workers in one commit.
+func insertsWorkers(agent, scope string, names ...string) string {
+	var sql strings.Builder
+	sql.WriteString("BEGIN; ")
+	for _, name := range names {
+		fmt.Fprintf(&sql, `INSERT INTO workers(name, agent_type, brief, scope) VALUES ('%s', '%s', '{\"goal\":\"Read the notes\",\"done_when\":[\"The notes are read\"]}', '%s'); `, name, agent, strings.ReplaceAll(scope, `"`, `\"`))
+	}
+	return `sqlite3 "$db/records.db" "` + sql.String() + `COMMIT"`
+}
+
+const readScope = `{"mode":"read"}`
+
+// startedWorkers names the session's workers in the order they were started.
+func (s *commandProgramSession) startedWorkers(t *testing.T) []string {
+	t.Helper()
+	return s.column(t, `SELECT name FROM workers WHERE session_id = ? ORDER BY rowid`)
+}
+
+func (s *commandProgramSession) column(t *testing.T, query string) []string {
+	t.Helper()
+	rows, err := s.h.DB.QueryContext(t.Context(), query, s.session)
+	testutil.FailErr(t, query, err)
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var cell string
+		testutil.FailErr(t, "scan", rows.Scan(&cell))
+		out = append(out, cell)
+	}
+	testutil.FailErr(t, "rows", rows.Err())
+	return out
+}
+
+func (s *commandProgramSession) toolApprovals(t *testing.T) int {
+	t.Helper()
+	pending, err := s.h.Sessions.Checkpoints.ListPending(t.Context(), s.session, nil)
+	testutil.FailErr(t, "list pending approvals", err)
+	return len(pending)
+}
+
+const askForTask = "  - category: tool\n    pattern: task\n    effect: ask\n"
+
+// The rules for the task tool judge the rows that start workers. One commit is
+// one approval, which starts all of its workers or none, and names itself in
+// the record of the commit.
+func TestRowsThatStartWorkersAskAsOneTaskApproval(t *testing.T) {
+	p := newProgramHost(t)
+	for _, approve := range []bool{true, false} {
+		t.Run(fmt.Sprintf("approved=%t", approve), func(t *testing.T) {
+			s := p.program(t, insertsWorkers("code-explorer", readScope, "one", "two"), askForTask)
+			checkpoint, done := s.promptUntilApproval(t)
+			if got := s.startedWorkers(t); len(got) != 0 {
+				t.Errorf("started %v before the approval", got)
+			}
+			if n := s.toolApprovals(t); n != 1 {
+				t.Errorf("one commit asks %d times", n)
+			}
+			_, err := s.h.Sessions.Checkpoints.ResolveCheckpoint(s.h.OwnerCtx(t, t.Context()), s.session, checkpoint.ID, wire.CheckpointKindToolApproval, &hitl.DecisionResult{Approved: approve}, nil)
+			testutil.FailErr(t, "resolve", err)
+			testutil.FailErr(t, "prompt", <-done)
+
+			var workers, approvals []string
+			if approve {
+				workers, approvals = []string{"one", "two"}, []string{checkpoint.ID}
+			}
+			if got := s.startedWorkers(t); !slices.Equal(got, workers) {
+				t.Errorf("started %v, want %v", got, workers)
+			}
+			if got := s.column(t, `SELECT approval_id FROM record_commits WHERE session_id = ?`); !slices.Equal(got, approvals) {
+				t.Errorf("commits name approvals %v, want %v", got, approvals)
+			}
+		})
+	}
+}
+
+// Without a question the rows follow the same rules: an allowed start records
+// no approval, a denied one starts nothing, and starts earlier in the same
+// commit count toward the limit of running workers.
+func TestRowsThatStartWorkersFollowTheTaskRules(t *testing.T) {
+	p := newProgramHost(t)
+	many := make([]string, 40)
+	for i := range many {
+		many[i] = fmt.Sprintf("worker-%d", i)
+	}
+	const allow = "  - category: tool\n    pattern: task\n    effect: allow\n"
+	for _, c := range []struct {
+		name, program, rules string
+		request              wire.CreateSessionRequest
+		want                 []string
+		code                 string
+	}{
+		{name: "allowed", program: insertsWorkers("code-explorer", readScope, "one", "two"), rules: allow, want: []string{"one", "two"}},
+		{name: "denied", program: insertsWorkers("code-explorer", readScope, "one"), rules: "  - category: tool\n    pattern: task\n    effect: deny\n", code: policycode.ApprovalRuleDenied.String()},
+		{name: "past the limit", program: insertsWorkers("code-explorer", readScope, many...), rules: allow, code: policycode.CoordinatorWorkerInFlight.String()},
+		{name: "reader in Ask", program: insertsWorkers("code-explorer", readScope, "one"), rules: allow, request: wire.CreateSessionRequest{Mode: new(wire.SessionModeAsk)}, want: []string{"one"}},
+		{name: "writer in Ask", program: insertsWorkers("implementer", `{"mode":"write","paths":["notes.txt"]}`, "one"), rules: allow, request: wire.CreateSessionRequest{Mode: new(wire.SessionModeAsk)}, code: policycode.SessionAskModeActive.String()},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := p.programWithArgs(t, map[string]any{"command": c.program}, c.request, c.rules)
+			testutil.FailErr(t, "prompt", s.prompt(t.Context()))
+			if got := s.startedWorkers(t); !slices.Equal(got, c.want) {
+				t.Errorf("started %v, want %v: %s", got, c.want, s.toolText(t))
+			}
+			if got := s.toolText(t); !strings.Contains(got, c.code) {
+				t.Errorf("result does not carry %s: %s", c.code, got)
+			}
+			if got := s.column(t, `SELECT approval_id FROM record_commits WHERE session_id = ? AND approval_id != ''`); len(got) != 0 {
+				t.Errorf("commits name approvals %v that nobody gave", got)
+			}
+		})
+	}
+}
+
+// Stopping the session while the approval waits starts nothing.
+func TestStopDuringTheApprovalStartsNoWorker(t *testing.T) {
+	p := newProgramHost(t)
+	s := p.program(t, insertsWorkers("code-explorer", readScope, "one"), askForTask)
+	_, done := s.promptUntilApproval(t)
+	testutil.FailErr(t, "stop", s.h.Sessions.Manager.Stops.Abort(s.h.OwnerCtx(t, t.Context()), s.session, "stop"))
+	<-done
+	if got := s.startedWorkers(t); len(got) != 0 {
+		t.Errorf("started %v after the stop", got)
+	}
+	if n := s.toolApprovals(t); n != 0 {
+		t.Errorf("%d approvals wait after the stop", n)
+	}
+}
+
+// toolText is what the program's call returned to the model.
+func (s *commandProgramSession) toolText(t *testing.T) string {
+	t.Helper()
+	msgs, err := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
+	testutil.FailErr(t, "read transcript", err)
+	for _, msg := range msgs {
+		if msg.ToolResult != nil && msg.ToolResult.ToolCallID == "program-1" {
+			return msg.ToolResult.Content
+		}
+	}
+	t.Fatal("the program has no result")
+	return ""
+}
