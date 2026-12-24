@@ -131,29 +131,21 @@ func (r *programRun) projectDir() string {
 	return ""
 }
 
-func (r *programRun) normalizeProvenancePath(root, path string) string {
+// normalizeProvenancePath is the one name that a file's origin is recorded and
+// looked up under, in a worker's copy of the project as in the project.
+func (r *programRun) normalizeProvenancePath(path string) string {
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return ""
 	}
-	display := path
-	if root != "" {
-		for _, attached := range r.tc.Source.Roots {
-			if attached.ID == root {
-				display = filepath.Join(attached.Path, filepath.FromSlash(path))
-				break
-			}
-		}
-	}
 	// Readers name the session's own folders by area, wherever these are.
 	for _, areas := range r.sessionAreas() {
-		if address, ok := areas.DisplayAbs(display, "@"); ok {
+		if address, ok := areas.DisplayAbs(path, "@"); ok {
 			return address
 		}
 	}
-	roots := r.tc.Source.Roots
-	if abs, ref, err := projectroot.ResolveAbs(roots, r.tc.Source.ActiveRootID, display); err == nil && !ref.External {
-		return projectroot.Qualify(roots, r.tc.Source.ActiveRootID, ref, abs)
+	if root, rel, ok := r.tc.SourceLocation(path); ok && !root.External {
+		return projectroot.DisplayPath(r.tc.Source.Roots, r.tc.Source.ActiveRootID, root.ID, rel)
 	}
 	return filepath.ToSlash(filepath.Clean(path))
 }
@@ -168,11 +160,11 @@ func (r *programRun) sessionAreas() [2]projectroot.SessionAreas {
 	return r.provenance.areas
 }
 
-func (r *programRun) observeProvenanceFileRead(ctx context.Context, root, path string) {
+func (r *programRun) observeProvenanceFileRead(ctx context.Context, path string) {
 	if r == nil {
 		return
 	}
-	norm := r.normalizeProvenancePath(root, path)
+	norm := r.normalizeProvenancePath(path)
 	if norm == "" {
 		return
 	}
@@ -223,7 +215,7 @@ func (r *programRun) observeSources(ctx context.Context, tracker *opProvenanceTr
 	changes := r.fileChangeObserver(ctx, tracker)
 	ctx = withOpTracker(ctx, tracker)
 	ctx = evidence.WithExchangeProvenanceObserver(ctx, tracker.addExchange)
-	ctx = evidence.WithContentReadObserver(ctx, func(path string) { tracker.addReadPath(r.normalizeProvenancePath("", path)) })
+	ctx = evidence.WithContentReadObserver(ctx, func(path string) { tracker.addReadPath(r.normalizeProvenancePath(path)) })
 	return evidence.WithFileChangeObserver(ctx, changes)
 }
 
@@ -262,19 +254,19 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 		}
 		if !ex.External || len(ex.ObservedURLs) == 0 {
 			for _, f := range ex.WrittenFiles {
-				r.provenance.origins.replace(r.normalizeProvenancePath("", f), nil, false)
+				r.provenance.origins.replace(r.normalizeProvenancePath(f), nil, false)
 			}
 			continue
 		}
 		opExternalURLs = appendUniqueProvenanceStrings(opExternalURLs, ex.ObservedURLs...)
 		for _, f := range ex.WrittenFiles {
-			r.provenance.origins.replace(r.normalizeProvenancePath("", f), ex.ObservedURLs, false)
+			r.provenance.origins.replace(r.normalizeProvenancePath(f), ex.ObservedURLs, false)
 		}
 		for _, f := range ex.JoinedFiles {
-			r.provenance.origins.add(r.normalizeProvenancePath("", f), ex.ObservedURLs, false)
+			r.provenance.origins.add(r.normalizeProvenancePath(f), ex.ObservedURLs, false)
 		}
 		for _, dir := range ex.WrittenTrees {
-			r.provenance.origins.add(r.normalizeProvenancePath("", dir), ex.ObservedURLs, true)
+			r.provenance.origins.add(r.normalizeProvenancePath(dir), ex.ObservedURLs, true)
 		}
 		if ex.WroteStdout {
 			r.routeExternalStream(outClass, ex.ObservedURLs)

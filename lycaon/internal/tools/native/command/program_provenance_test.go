@@ -111,10 +111,10 @@ func TestProgramRunProjectDirAndPathNormalization(t *testing.T) {
 	}
 
 	bare := &programRun{}
-	if got := bare.normalizeProvenancePath("", "  "); got != "" {
+	if got := bare.normalizeProvenancePath("  "); got != "" {
 		t.Fatalf("blank path normalized = %q, want empty", got)
 	}
-	if got := bare.normalizeProvenancePath("", "sub/file.txt"); got != "sub/file.txt" {
+	if got := bare.normalizeProvenancePath("sub/file.txt"); got != "sub/file.txt" {
 		t.Fatalf("bare run normalization = %q, want sub/file.txt", got)
 	}
 
@@ -122,11 +122,8 @@ func TestProgramRunProjectDirAndPathNormalization(t *testing.T) {
 		Roots:        []projectroot.RootRef{{ID: "root-b", Path: dirB}},
 		ActiveRootID: "root-b",
 	}}}
-	if got := rooted.normalizeProvenancePath("root-b", "sub/file.txt"); got != "sub/file.txt" {
+	if got := rooted.normalizeProvenancePath(filepath.Join(dirB, "sub", "file.txt")); got != "sub/file.txt" {
 		t.Fatalf("root-qualified normalization = %q, want sub/file.txt", got)
-	}
-	if got := rooted.normalizeProvenancePath("root-unknown", filepath.Join(dirB, "sub", "file.txt")); got != "sub/file.txt" {
-		t.Fatalf("unknown-root normalization = %q, want sub/file.txt", got)
 	}
 	twoRoots := &programRun{tc: tools.ToolContext{Source: tools.InvocationSource{
 		Roots: []projectroot.RootRef{
@@ -135,34 +132,40 @@ func TestProgramRunProjectDirAndPathNormalization(t *testing.T) {
 		},
 		ActiveRootID: "root-a",
 	}}}
-	if got := twoRoots.normalizeProvenancePath("root-b", "pkg/file.txt"); got != "@vendor/pkg/file.txt" {
+	if got := twoRoots.normalizeProvenancePath(filepath.Join(dirB, "pkg", "file.txt")); got != "@vendor/pkg/file.txt" {
 		t.Fatalf("other-folder normalization = %q, want @vendor/pkg/file.txt", got)
 	}
-	if got := twoRoots.normalizeProvenancePath("root-a", "pkg/file.txt"); got != "pkg/file.txt" {
+	if got := twoRoots.normalizeProvenancePath(filepath.Join(dirA, "pkg", "file.txt")); got != "pkg/file.txt" {
 		t.Fatalf("session-folder normalization = %q, want pkg/file.txt", got)
 	}
-	if got := rooted.normalizeProvenancePath("", "outside.txt"); got != "outside.txt" {
+	branch := t.TempDir()
+	worker := &programRun{tc: rooted.tc}
+	worker.tc.Source.WorkerBranchRoot = branch
+	if got := worker.normalizeProvenancePath(filepath.Join(branch, "sub", "file.txt")); got != "sub/file.txt" {
+		t.Fatalf("worker copy normalization = %q, want sub/file.txt", got)
+	}
+	if got := rooted.normalizeProvenancePath("outside.txt"); got != "outside.txt" {
 		t.Fatalf("relative path normalization = %q, want outside.txt", got)
 	}
-	if got := rooted.normalizeProvenancePath("", filepath.Join(dirA, "outside.txt")); got != filepath.ToSlash(filepath.Clean(filepath.Join(dirA, "outside.txt"))) {
+	if got := rooted.normalizeProvenancePath(filepath.Join(dirA, "outside.txt")); got != filepath.ToSlash(filepath.Clean(filepath.Join(dirA, "outside.txt"))) {
 		t.Fatalf("absolute path outside projectDir normalized = %q, want the cleaned fallback path", got)
 	}
 }
 
 func TestObserveProvenanceFileReadTrackers(t *testing.T) {
 	var nilRun *programRun
-	nilRun.observeProvenanceFileRead(context.Background(), "", "a.txt")
+	nilRun.observeProvenanceFileRead(context.Background(), "a.txt")
 
 	run := &programRun{}
 	ctxTracker := &opProvenanceTracker{}
 	ctx := withOpTracker(context.Background(), ctxTracker)
-	run.observeProvenanceFileRead(ctx, "", "a.txt")
+	run.observeProvenanceFileRead(ctx, "a.txt")
 	if !slices.Equal(ctxTracker.readPaths, []string{"a.txt"}) {
 		t.Fatalf("ctx tracker readPaths = %v, want [a.txt]", ctxTracker.readPaths)
 	}
 
 	active := run.beginOpTracker()
-	run.observeProvenanceFileRead(ctx, "", "b.txt")
+	run.observeProvenanceFileRead(ctx, "b.txt")
 	if !slices.Equal(active.readPaths, []string{"b.txt"}) {
 		t.Fatalf("active tracker readPaths = %v, want [b.txt]", active.readPaths)
 	}
