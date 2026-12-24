@@ -13,12 +13,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"golang.org/x/sys/unix"
 )
 
 // The host works outside the sandbox, so whatever a program puts in the way of
-// a refused folder, the host creates that one name in the folder the action
-// began with, or nothing at all.
-func TestHostMakesOnlyTheRefusedFolderWhereTheActionBegan(t *testing.T) {
+// a refused folder, the host creates only the missing names, in the folder the
+// action began with, or nothing at all.
+func TestHostMakesOnlyMissingFoldersWhereTheActionBegan(t *testing.T) {
 	names := map[string]bool{}
 	for _, location := range protectedpath.AgentPolicyLocations() {
 		if location.Name == "" {
@@ -32,7 +33,15 @@ func TestHostMakesOnlyTheRefusedFolderWhereTheActionBegan(t *testing.T) {
 		"link to a new one": func(name, elsewhere string) error { return os.Symlink(filepath.Join(elsewhere, "new"), name) },
 		"file":              func(name, _ string) error { return os.WriteFile(name, []byte("kept"), 0o600) },
 		"folder":            func(name, _ string) error { return os.MkdirAll(filepath.Join(name, "kept"), 0o700) },
-		"nothing above":     func(name, _ string) error { return os.Rename(filepath.Dir(name), filepath.Dir(name)+"-away") },
+		"link beside": func(name, elsewhere string) error {
+			for beside := range names {
+				if beside != filepath.Base(name) {
+					return os.Symlink(elsewhere, filepath.Join(filepath.Dir(name), beside))
+				}
+			}
+			return nil
+		},
+		"nothing above": func(name, _ string) error { return os.Rename(filepath.Dir(name), filepath.Dir(name)+"-away") },
 		"other folder above": func(name, _ string) error {
 			return errors.Join(os.Rename(filepath.Dir(name), filepath.Dir(name)+"-away"), os.Mkdir(filepath.Dir(name), 0o700))
 		},
@@ -75,15 +84,20 @@ func TestHostMakesOnlyTheRefusedFolderWhereTheActionBegan(t *testing.T) {
 					before := entriesBelow(t, base)
 					feed.record(report(full))
 					want := maps.Clone(before)
-					made := state == "nothing" && kind == "new folder"
+					made := (state == "nothing" || state == "link beside") && kind == "new folder"
 					if made {
-						want[filepath.Join("project", name)] = fs.ModeDir
+						for beside := range names {
+							if _, there := before[filepath.Join("project", beside)]; !there && filepath.Dir(beside) == filepath.Dir(name) {
+								want[filepath.Join("project", beside)] = fs.ModeDir
+							}
+						}
 					}
 					if after := entriesBelow(t, base); !maps.Equal(after, want) {
 						t.Fatalf("entries after the refusal: %v, want %v", slices.Sorted(maps.Keys(after)), slices.Sorted(maps.Keys(want)))
 					}
-					if got := feed.snapshot().Refusals[0].ProjectFolder == ProjectFolderMade; got != made {
-						t.Fatalf("the refusal reports a created folder: %v, want %v", got, made)
+					answer := feed.snapshot().Refusals[0].ProjectFolder
+					if got := answer != nil && len(answer.Made) > 0; got != made {
+						t.Fatalf("the refusal reports created folders: %+v, want %v", answer, made)
 					}
 				})
 			}
@@ -103,4 +117,42 @@ func entriesBelow(t *testing.T, root string) map[string]fs.FileMode {
 		return err
 	}))
 	return out
+}
+
+// Only a repository that has a commit and was never checked out is an
+// unfinished clone, and nothing a program puts there holds the host up.
+func TestUnfinishedCloneIsReadFromTheRepository(t *testing.T) {
+	const commit = "0123456789012345678901234567890123456789\n"
+	file := func(body string) func(string) error {
+		return func(path string) error {
+			return errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte(body), 0o600))
+		}
+	}
+	pipe := func(path string) error {
+		return errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), unix.Mkfifo(path, 0o600))
+	}
+	for name, tc := range map[string]struct {
+		entries map[string]func(string) error
+		want    bool
+	}{
+		"no repository":    {nil, false},
+		"clone":            {map[string]func(string) error{"HEAD": file("ref: refs/heads/main\n"), "refs/heads/main": file(commit)}, true},
+		"clone of a tag":   {map[string]func(string) error{"HEAD": file(commit)}, true},
+		"new repository":   {map[string]func(string) error{"HEAD": file("ref: refs/heads/main\n")}, false},
+		"checked out":      {map[string]func(string) error{"HEAD": file(commit), "index": file("DIRC")}, false},
+		"ref outside":      {map[string]func(string) error{"HEAD": file("ref: ../../outside\n")}, false},
+		"pipe for HEAD":    {map[string]func(string) error{"HEAD": pipe}, false},
+		"pipe for the ref": {map[string]func(string) error{"HEAD": file("ref: refs/heads/main\n"), "refs/heads/main": pipe}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			testutil.FailErr(t, "file beside the project", os.WriteFile(filepath.Join(filepath.Dir(root), "outside"), []byte(commit), 0o600))
+			for entry, put := range tc.entries {
+				testutil.FailErr(t, entry, put(filepath.Join(root, ".git", entry)))
+			}
+			if got := neverCheckedOut(root); got != tc.want {
+				t.Fatalf("unfinished clone = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }

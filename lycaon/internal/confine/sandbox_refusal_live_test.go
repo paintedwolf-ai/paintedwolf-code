@@ -563,8 +563,8 @@ func TestStartupRefusalsSurviveStageComposition(t *testing.T) {
 }
 
 // Ordinary programs bring folders such as .agents along with a project. Where
-// the sandbox cannot tell theirs from a prepared one, running the command again succeeds, once per refused name at most.
-func TestAProjectBringsItsOrdinaryFoldersAgainAfterARefusal(t *testing.T) {
+// the sandbox cannot tell theirs from a prepared one, running the command again succeeds.
+func TestAProjectBringsItsOrdinaryFoldersInAtMostTwoRuns(t *testing.T) {
 	self := requireLiveBoundary(t)
 	confinefixture.RequireRefusalReports(t)
 	source := fspath.CanonicalPath(t.TempDir())
@@ -587,11 +587,8 @@ func TestAProjectBringsItsOrdinaryFoldersAgainAfterARefusal(t *testing.T) {
 					"/bin/sh", append([]string{"-c", script, "sh"}, names...)...)
 			}
 			refusals, out, err := run()
-			for range names {
-				if err == nil {
-					break
-				}
-				if !slices.ContainsFunc(refusals.Refusals, func(r confine.SandboxRefusal) bool { return r.ProjectFolder == confine.ProjectFolderMade }) {
+			if err != nil {
+				if !slices.ContainsFunc(refusals.Refusals, func(r confine.SandboxRefusal) bool { return r.ProjectFolder != nil && len(r.ProjectFolder.Made) > 0 }) {
 					t.Fatalf("refused without a next step: %s\n%+v", out, refusals)
 				}
 				refusals, out, err = run()

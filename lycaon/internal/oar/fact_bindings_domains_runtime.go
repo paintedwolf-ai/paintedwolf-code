@@ -39,6 +39,8 @@ func refusalsDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) []string { return strList(gc.Refusals.RefusedProjectFolders) }),
 		bindScalar(KeyMadeProjectFolders, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) []string { return strList(gc.Refusals.MadeProjectFolders) }),
+		bindScalar(KeyUnfinishedClones, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Refusals.UnfinishedClones) }),
 		bindScalar(KeyRefusedSocketPaths, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) []string { return strList(gc.Refusals.RefusedSocketPaths) }),
 		bindScalar(KeyOwnSocketReferenceAvailable, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,

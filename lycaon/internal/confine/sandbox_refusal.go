@@ -29,7 +29,7 @@ type SandboxRefusal struct {
 	CreatesDirectory bool `json:"-"`
 	// ProjectFolder is set when only the name was refused, as project
 	// configuration is read through it.
-	ProjectFolder ProjectFolderRefusal `json:"-"`
+	ProjectFolder *ProjectFolderRefusal `json:"-"`
 	// OwnSocketReferenceAvailable reports that a refused raw-path connect targeted
 	// a socket in the launch's OwnSockets that can be reached by reference without review.
 	OwnSocketReferenceAvailable bool `json:"own_socket_reference_available,omitempty"`

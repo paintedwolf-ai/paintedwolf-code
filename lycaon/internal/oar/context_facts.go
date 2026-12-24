@@ -192,8 +192,10 @@ type RefusalsFacts struct {
 	// RefusedProjectFolders are names project configuration is read through
 	// that nothing prepared elsewhere may take.
 	RefusedProjectFolders []string
-	// MadeProjectFolders are those the host then created, empty.
+	// MadeProjectFolders are folders at such names the host then created, empty.
 	MadeProjectFolders []string
+	// UnfinishedClones are folders whose first checkout such a refusal ended.
+	UnfinishedClones   []string
 	RefusedSocketPaths []string
 	// RefusedOwnSocketPaths are chat-owned sockets refused by raw path that are
 	// reachable by reference without review.

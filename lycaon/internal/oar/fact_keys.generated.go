@@ -782,6 +782,7 @@ var (
 	KeyUnaccountedHandles                       = NewFactKey[[]string]("paintedwolf.unaccounted_handles", oarcore.TypeListString)
 	KeyUnaccountedOmitted                       = NewFactKey[int64]("paintedwolf.unaccounted_omitted", oarcore.TypeInt)
 	KeyUncompressedReaderCall                   = NewFactKey[string]("paintedwolf.uncompressed_reader_call", oarcore.TypeString)
+	KeyUnfinishedClones                         = NewFactKey[[]string]("paintedwolf.unfinished_clones", oarcore.TypeListString)
 	KeyUnhealthyCount                           = NewFactKey[int64]("paintedwolf.unhealthy_count", oarcore.TypeInt)
 	KeyUnhealthyInScopeCount                    = NewFactKey[int64]("paintedwolf.unhealthy_in_scope_count", oarcore.TypeInt)
 	KeyUnknownCitedResults                      = NewFactKey[[]string]("paintedwolf.unknown_cited_results", oarcore.TypeListString)
