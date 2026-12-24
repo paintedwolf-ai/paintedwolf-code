@@ -41,7 +41,7 @@ OpenAPI is the source of truth for wire types and operations. Den wire types, or
 4. Update handwritten `lycaon/pkg/api/` behavior only when a custom union or JSON implementation changes. Ordinary object schemas use `x-go-generate: true`; Go representation annotations are documented in [`../docs/dev-tasks.md`](../docs/dev-tasks.md#generated-surface-write-paths).
 5. Register each `/v1` handler with its generated operation through `Server.registerV1Operation`. This keeps authorization, rate limits, and person-action recording on one route seam. Non-read operations declare `x-person-action: record` or `none` beside `operationId`; reads omit it.
 
-Do those steps in the **same** change. The `spec-sync` invariants in [`test/contract/invariants/specsync`](test/contract/invariants/specsync), including `routes-match-the-server-both-ways` in [`specsync/routes.go`](test/contract/invariants/specsync/routes.go), and `codegen:den-types:check` enforce generated parity. `internal/api/operations_contract_test.go` checks that each generated operation is registered exactly once.
+Do those steps in the **same** change. `codegen:den-types:check` and the `spec-sync` invariants in [`test/contract/invariants/specsync`](test/contract/invariants/specsync) enforce generated parity. `internal/api/operations_contract_test.go` walks the built router and checks that it serves each generated operation exactly once and nothing else.
 
 Never edit `docs/openapi.yaml`, `lycaon-den/src/api/types.ts`, `lycaon-den/src/api/operations.generated.ts`, `lycaon-den/src/api/schema-bounds.generated.ts`, `lycaon/pkg/api/types.generated.go`, `lycaon/pkg/api/types_index.generated_test.go`, or `lycaon/internal/api/operations.generated.go` directly — all are generated.
 

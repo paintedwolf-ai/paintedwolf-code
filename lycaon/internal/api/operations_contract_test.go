@@ -1,9 +1,11 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -15,27 +17,61 @@ import (
 
 func TestGeneratedOperationsAreRegisteredExactlyOnce(t *testing.T) {
 	server := NewServer(requiredTestDeps(t, Dependencies{}), nil, TestAPIToken)
+	for _, mismatch := range servedOperationMismatches(t, server.router, allGeneratedOperations) {
+		t.Error(mismatch)
+	}
+}
+
+// A route counts only when the built router serves it: one registered by a
+// function that nobody calls is missing.
+func TestServedOperationMismatches(t *testing.T) {
+	read := generatedOperation{ID: "readTasks", Method: http.MethodGet, Path: "/tasks"}
+	save := generatedOperation{ID: "saveTask", Method: http.MethodPost, Path: "/tasks"}
+	handler := func(http.ResponseWriter, *http.Request) {}
+	register := func(r chi.Router) { registerRootOperation(r, save, handler) }
+	for name, tc := range map[string]struct {
+		setup func(chi.Router)
+		want  []string
+	}{
+		"every operation":    {func(r chi.Router) { registerRootOperation(r, read, handler); register(r) }, nil},
+		"helper not called":  {func(r chi.Router) { registerRootOperation(r, read, handler) }, []string{"saveTask registered 0 times"}},
+		"undocumented route": {func(r chi.Router) { registerRootOperation(r, read, handler); register(r); r.Get("/extra", handler) }, []string{"route missing from OpenAPI: GET /extra"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			router := chi.NewRouter()
+			tc.setup(router)
+			if got := servedOperationMismatches(t, router, []generatedOperation{read, save}); !slices.Equal(got, tc.want) {
+				t.Fatalf("mismatches = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func servedOperationMismatches(t *testing.T, router chi.Router, operations []generatedOperation) []string {
+	t.Helper()
 	type routeKey struct{ Method, Path string }
-	actual := make(map[routeKey]int, len(allGeneratedOperations))
-	err := chi.Walk(server.router, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+	actual := make(map[routeKey]int, len(operations))
+	err := chi.Walk(router, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		actual[routeKey{Method: method, Path: route}]++
 		return nil
 	})
 	if err != nil {
 		testutil.FailErr(t, "walk routes", err)
 	}
-	for _, operation := range allGeneratedOperations {
+	var mismatches []string
+	for _, operation := range operations {
 		key := routeKey{Method: operation.Method, Path: operation.Path}
 		if actual[key] != 1 {
-			t.Errorf("%s registered %d times", operation.ID, actual[key])
+			mismatches = append(mismatches, fmt.Sprintf("%s registered %d times", operation.ID, actual[key]))
 		}
 		delete(actual, key)
 	}
 	for operation, count := range actual {
 		if count != 0 {
-			t.Errorf("route missing from OpenAPI: %s %s", operation.Method, operation.Path)
+			mismatches = append(mismatches, fmt.Sprintf("route missing from OpenAPI: %s %s", operation.Method, operation.Path))
 		}
 	}
+	return mismatches
 }
 
 func TestCredentialCapturePolicyCoversOpenAPI(t *testing.T) {

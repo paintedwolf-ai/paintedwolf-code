@@ -2,7 +2,6 @@ package wirespec
 
 import (
 	"fmt"
-	"go/token"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -94,17 +93,14 @@ func (s *Spec) Security() (*SecurityDoc, error) {
 }
 
 type routeOperation struct {
-	OperationID  string               `yaml:"operationId"`
-	LycaonStatus string               `yaml:"x-paintedwolf-status"`
-	Responses    map[string]yaml.Node `yaml:"responses"`
+	OperationID string               `yaml:"operationId"`
+	Responses   map[string]yaml.Node `yaml:"responses"`
 }
 
 type Route struct {
-	Registration         token.Pos
 	Method               string
 	Path                 string
 	OperationID          string
-	Stub                 bool
 	DocumentedStatuses   []string
 	DocumentedErrorCodes map[string][]string
 }
@@ -150,7 +146,6 @@ func (s *Spec) Routes() ([]Route, error) {
 				Method:               strings.ToUpper(method),
 				Path:                 path,
 				OperationID:          op.OperationID,
-				Stub:                 op.LycaonStatus == "stub",
 				DocumentedStatuses:   statuses,
 				DocumentedErrorCodes: errorCodes,
 			})

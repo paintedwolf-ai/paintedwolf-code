@@ -13,24 +13,11 @@ func TestRouteInputs(t *testing.T) {
 	const client = "lycaon-den/src/api/client.ts"
 	const routes = "openapi: 3.1.0\npaths:\n  /v1/tasks:\n    get: "
 	const operation = routes + "{operationId: readTasks}\n"
-	const source = "lycaon/internal/api/routes.go"
-	const server = "package api\ntype Server struct{}\nfunc (s *Server) setupRoutes() { s.GET(\"/v1/tasks\") }\n"
 	const security = "security: [{bearerAuth: []}]\ncomponents:\n  securitySchemes:\n    bearerAuth: {type: http, scheme: "
 	const searches = "paths:\n" +
 		"  /chat: {get: {operationId: searchChatContent, parameters: &q [{in: query, name: q}]}}\n" +
 		"  /added: {get: {operationId: searchAdded, parameters: "
 	checkInputs(t, specsync.Family, []inputPair{
-		{
-			name: "routes-match-the-server-both-ways",
-			files: map[string]string{
-				"lycaon/internal/api/operations.generated.go": "package api\n",
-				spec: operation + "components: {schemas: {Task: {type: object}}}\n",
-			},
-			input:   source,
-			valid:   server,
-			invalid: strings.Replace(server, " }", "; s.GET(\"/extra\") }", 1),
-			sites:   []invariants.Finding{{File: "internal/api/routes.go", Line: 3, Key: "GET /extra"}},
-		},
 		{
 			name: "routes-have-operation-ids", input: spec,
 			valid: operation, invalid: routes + "{}\n",
@@ -51,6 +38,12 @@ func TestRouteInputs(t *testing.T) {
 			valid:   "export interface LycaonClient {\n  readTasks(): void;\n}\n",
 			invalid: "export interface LycaonClient {\n  readTask(): void;\n}\n",
 			sites:   []invariants.Finding{{File: client, Line: 2, Key: "readTask"}},
+		},
+		{
+			name: "client-methods-are-operations", input: client, files: map[string]string{spec: operation},
+			valid:   "export interface LycaonClient { readTasks(): void; }\nexport interface LycaonClient { readTasks(): void; }\n",
+			invalid: "export interface LycaonClient { readTask(): void; }\nexport interface LycaonClient { readTasks(): void; }\n",
+			sites:   []invariants.Finding{{File: client, Line: 1, Key: "readTask"}},
 		},
 		{
 			name: "query-parameters-follow-conventions", input: spec,

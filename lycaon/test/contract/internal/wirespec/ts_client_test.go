@@ -39,6 +39,23 @@ export interface Second extends Shared { second(): void; }`,
 	}
 }
 
+func TestClientMethodsMergeDeclarations(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "client.ts")
+	const body = `interface First { first(): void; }
+interface Second { second(): void; }
+export interface LycaonClient extends First { own(): void; }
+export interface LycaonClient extends Second { added: () => void; }
+`
+	testutil.FailErr(t, "write client fixture", os.WriteFile(path, []byte(body), 0o600))
+	methods, err := ParseTSClientMethods(os.ReadFile, path)
+	testutil.FailErr(t, "parse merged client", err)
+	file := filepath.ToSlash(path)
+	want := map[string]ClientMethod{"first": {file, 1}, "second": {file, 2}, "own": {file, 3}, "added": {file, 4}}
+	if !reflect.DeepEqual(methods, want) {
+		t.Fatalf("client methods = %v, want %v", methods, want)
+	}
+}
+
 func TestClientMethodsRejectMissingOrCyclicBases(t *testing.T) {
 	for name, body := range map[string]string{
 		"missing": `export interface LycaonClient extends Missing {}`,

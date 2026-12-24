@@ -27,8 +27,8 @@ type clientImport struct{ path, name string }
 // ReadFile reads one source file of the client contract.
 type ReadFile func(path string) ([]byte, error)
 
-// ParseTSClientMethods returns the methods of LycaonClient declared in path,
-// following local base interfaces.
+// ParseTSClientMethods returns the members of LycaonClient declared in path,
+// following local base interfaces. A property may hold a function, so it counts.
 func ParseTSClientMethods(read ReadFile, path string) (map[string]ClientMethod, error) {
 	return parseTSInterfaceMethods(read, path, "LycaonClient", make(map[string]bool))
 }
@@ -89,11 +89,15 @@ func readClientInterfaces(read ReadFile, path string) (map[string]clientInterfac
 		switch node.Type(language) {
 		case "interface_declaration":
 			name := clientNodeText(node.ChildByFieldName("name", language), body)
-			declaration := clientInterface{methods: map[string]ClientMethod{}}
+			// TypeScript merges every declaration of one name.
+			declaration, declared := interfaces[name]
+			if !declared {
+				declaration.methods = map[string]ClientMethod{}
+			}
 			if members := node.ChildByFieldName("body", language); members != nil {
 				for i := 0; i < members.NamedChildCount(); i++ {
 					member := members.NamedChild(i)
-					if member.Type(language) == "method_signature" {
+					if kind := member.Type(language); kind == "method_signature" || kind == "property_signature" {
 						declaration.methods[clientNodeText(member.ChildByFieldName("name", language), body)] = ClientMethod{filepath.ToSlash(path), int(member.StartPoint().Row) + 1}
 					}
 				}
