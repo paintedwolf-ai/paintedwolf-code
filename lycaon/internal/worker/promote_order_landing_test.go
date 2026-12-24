@@ -183,14 +183,15 @@ func TestPromotionOrderHoldsWhenTheResultsLand(t *testing.T) {
 		fail := func(why string) { t.Errorf("%s: %+v, but %s", title, order, why) }
 		switch order.Order {
 		case api.WorkerPromoteOrderCleanAfter:
-			on, ok := held, true
+			on := held
 			for _, id := range order.PromoteAfter {
+				var ok bool
 				if on, ok = lands(names[id], on); !ok {
 					fail(id + " does not land in that order")
 					return
 				}
 			}
-			if _, ok = s.land(t, task.ID, task, on); !ok || clean {
+			if _, ok := s.land(t, task.ID, task, on); !ok || clean {
 				fail("it does not go from conflict to clean")
 			}
 		case api.WorkerPromoteOrderCleanIfFirst:

@@ -121,8 +121,11 @@ func (s *MergeService) preparePromoteOverlayPlans(
 		return promotePlans{}, nil, out, s.rejectConflict(ctx, work.overlayID, merge.assessment, out.SpillPath)
 	case overlayplan.NeedsValidSyntax:
 		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteSyntaxUnhealthy, merge.syntax.rejectData(work.overlayID))
+	case "":
+		return merge.plans, merge.applied, api.WorkerMergeResult{}, nil
+	default:
+		return promotePlans{}, nil, api.WorkerMergeResult{}, fmt.Errorf("landing of job %s needs %q first", work.overlayID, merge.needs)
 	}
-	return merge.plans, merge.applied, api.WorkerMergeResult{}, nil
 }
 
 // landingMerge is what a landing with some resolutions would write.
@@ -141,7 +144,8 @@ type landingMerge struct {
 // landing applies what it returns, and whether a result can land is asked here too.
 func (s *MergeService) mergeToLand(ctx context.Context, work promoteWork, given []api.WorkerPromoteResolution) (landingMerge, error) {
 	stale := session.RevalidateTaskCheckpointPreview(ctx, work.task, work.roots, work.review, work.chat.checkpointOf(work.task))
-	if stale != nil && !errors.Is(stale, checkpoint.ErrStalePreviewTargetChanged) && !errors.Is(stale, checkpoint.ErrStalePreviewCheckpointChanged) {
+	moved := errors.Is(stale, checkpoint.ErrStalePreviewTargetChanged) || errors.Is(stale, checkpoint.ErrStalePreviewCheckpointChanged)
+	if stale != nil && !moved {
 		return landingMerge{}, stale
 	}
 	allowed, err := allowedPromotePathSet(work.task, work.roots, work.paths)
@@ -150,7 +154,7 @@ func (s *MergeService) mergeToLand(ctx context.Context, work promoteWork, given 
 	}
 	resolutions := closeDroppedDirectories(work, given, expandResolutionDropFolders(given, allowed), allowed)
 	assessment, err := s.assessPromoteOverlay(ctx, work, resolutions)
-	if stale != nil {
+	if moved {
 		return landingMerge{assessment: assessment, needs: overlayplan.NeedsPreview, stale: stale}, nil
 	}
 	if err != nil {

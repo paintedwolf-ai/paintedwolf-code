@@ -23,6 +23,7 @@ const composedText = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n"
 // A composition holds what promoting the same results in the same order leaves
 // on disk: the same files, bytes, modes, links and removals, and the same conflicts.
 func TestCompositionEqualsPromotingInTheSameOrder(t *testing.T) {
+	t.Parallel()
 	origin := t.TempDir()
 	seedComposedProject(t, origin)
 	store, err := NewStore(t.TempDir())

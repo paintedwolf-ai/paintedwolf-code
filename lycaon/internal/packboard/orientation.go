@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-
 // PackBoardSentinel marks compact pack-board inject/tool output blocks.
 const PackBoardSentinel = "<!-- pack-board:v1 -->"
 

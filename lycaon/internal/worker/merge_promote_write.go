@@ -359,6 +359,8 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 		// The text is shown only if it is what the preview merged.
 		same := !prim.unread && prim.exists && contentSHA256(prim.content) == conf.TargetObservation.SHA256
 		project = conflictSide{prim.version(), same, !same}
+	case layeredfs.EntryDirectory, layeredfs.EntrySymlink, layeredfs.EntryFIFO, layeredfs.EntrySocket:
+		// None of these has text to show.
 	}
 	// A deleted path, a folder and a link have no content digest.
 	switch {
