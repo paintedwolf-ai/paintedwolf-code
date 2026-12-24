@@ -260,6 +260,8 @@ type VerificationRecord struct {
 type VerificationAttempt struct {
 	Observation VerificationObservation `json:"observation"`
 	Decision    VerificationDecision    `json:"decision"`
+	// verificationID is the attempt's task, and empty until it is recorded.
+	verificationID string
 }
 
 func decodeObjective(v any) (*ObjectiveSpec, error) {
@@ -364,7 +366,7 @@ func declareObjective(session, turn, item string, spec ObjectiveSpec) (Verificat
 }
 
 func declareCheck(id uint64, objective VerificationObjective) *VerificationRecord {
-	return &VerificationRecord{CheckID: id, DeclaredAt: time.Now().UTC(), Objective: objective, Decision: VerificationDecision{Status: api.VerificationDecisionUnverified, Reason: "awaiting_receipt"}}
+	return &VerificationRecord{CheckID: id, DeclaredAt: time.Now().UTC(), Objective: objective, Decision: undecidedCheck}
 }
 
 // skipCheck settles an open check of an item that will not be pursued.
@@ -373,7 +375,7 @@ func (r *Row) skipCheck() {
 		return
 	}
 	next := *r.Verification
-	next.Decision = VerificationDecision{Status: api.VerificationDecisionSkipped, Reason: "item_skipped"}
+	next.Decision = skippedCheck
 	r.Verification = &next
 }
 

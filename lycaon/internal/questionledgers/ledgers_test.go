@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -225,121 +227,42 @@ func TestEventLogAuthoritativeAudienceGaplessSeqAndImmutableRetryAfterPrune(t *t
 	}
 }
 
-func TestEpochResetLowerOpaqueIDReusedSeqAndScopedRetention(t *testing.T) {
-	ctx := context.Background()
+// Pruning keeps the newest settled events and every event that something still
+// refers to.
+func TestPruningKeepsAuditedAndPinnedEvents(t *testing.T) {
+	ctx := t.Context()
 	store := openLedgerTestDB(t)
 	seedSession(t, store, "coord-1", "")
-	seedSession(t, store, "worker-1", "coord-1")
-	seedWorkerJob(t, store, "job-1", "coord-1", "worker-1")
-
+	seedWorkerJob(t, store, "job-1", "coord-1", "")
 	tx, err := store.BeginTx(ctx, nil)
-	if err != nil {
-		testutil.FailErr(t, "begin tx", err)
-	}
-	oldEpoch, err := questionledgers.ResetEpochTx(ctx, tx, "zzzz-epoch-old")
-	if err != nil {
-		testutil.FailErr(t, "set old epoch", err)
-	}
-	// Write a row an audit refers to and 5 settled rows in old epoch.
-	oldAudited, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-		Kind:            "notice",
-		TaskID:          "job-1",
-		SourceRecordID:  "audited-old-1",
-		AuditReferenced: true,
-	})
-	if err != nil {
-		testutil.FailErr(t, "append old audited", err)
-	}
-	for i := 0; i < 5; i++ {
-		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-			Kind:           "notice",
-			TaskID:         "job-1",
-			Round:          1,
-			SourceRecordID: fmt.Sprintf("old-settled-%d", i),
-		}); err != nil {
-			testutil.FailErr(t, "append old settled", err)
-		}
-	}
-
-	// Reset to a lexicographically LOWER opaque epoch ID.
-	newEpoch, err := questionledgers.ResetEpochTx(ctx, tx, "0000-epoch-new")
-	if err != nil {
-		testutil.FailErr(t, "reset to lower epoch", err)
-	}
-	if newEpoch == oldEpoch || !(newEpoch < oldEpoch) {
-		t.Fatalf("epoch control failed: old=%q new=%q", oldEpoch, newEpoch)
-	}
-	// Control: reusing a previously active epoch (A -> B -> A) must be refused
-	// so prior cursors and dedup keys are never revived.
-	if _, err := questionledgers.ResetEpochTx(ctx, tx, oldEpoch); !errors.Is(err, questionledgers.ErrEpochAlreadyUsed) {
-		t.Fatalf("reusing old epoch %q err = %v, want ErrEpochAlreadyUsed", oldEpoch, err)
-	}
-
-	// New epoch reuses seq 1, 2, 3.
-	for i := 1; i <= 3; i++ {
+	testutil.FailErr(t, "begin tx", err)
+	defer func() { _ = tx.Rollback() }()
+	notice := func(id string, audited bool) int64 {
 		ev, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-			Kind:           "notice",
-			TaskID:         "job-1",
-			Round:          1,
-			SourceRecordID: fmt.Sprintf("new-settled-%d", i),
+			Kind: "notice", TaskID: "job-1", SourceRecordID: id, AuditReferenced: audited,
 		})
-		if err != nil {
-			testutil.FailErr(t, "append new settled", err)
-		}
-		if ev.SessionSeqs["coord-1"] != int64(i) {
-			t.Fatalf("new epoch seq = %d, want %d", ev.SessionSeqs["coord-1"], i)
-		}
+		testutil.FailErr(t, "append "+id, err)
+		return ev.GlobalSeq
 	}
-
-	// Prune with limit=3: all 3 current-epoch settled rows must survive (prior
-	// epoch rows must NOT count against current epoch's limit), and prior
-	// audited row must also survive.
-	pruned, err := questionledgers.PruneSettledEventsTx(ctx, tx, "coord-1", questionledgers.RetentionOptions{Limit: 3})
-	if err != nil {
-		testutil.FailErr(t, "prune new epoch", err)
-	}
-	if pruned != 0 {
-		t.Fatalf("pruned = %d, want 0 (current epoch has 3 settled rows <= limit 3)", pruned)
-	}
-
-	var curCount, oldAuditedCount int
-	_ = tx.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM event_log_audience a
-		JOIN event_log e ON e.global_seq = a.global_seq
-		WHERE a.session_id = 'coord-1' AND e.epoch = ?`, newEpoch).Scan(&curCount)
-	_ = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log WHERE global_seq = ?`, oldAudited.GlobalSeq).Scan(&oldAuditedCount)
-	if curCount != 3 || oldAuditedCount != 1 {
-		_ = tx.Rollback()
-		t.Fatalf("post-prune counts: current_epoch=%d (want 3), old_audited=%d (want 1)", curCount, oldAuditedCount)
-	}
-	// An event an open obligation pins survives pruning.
-	pinnedEv, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-		Kind: "notice", TaskID: "job-1", Round: 1, SourceRecordID: "pinned-res-1",
+	audited, pinned := notice("audited", true), notice("pinned", false)
+	notice("old", false)
+	newest := notice("new", false)
+	pruned, err := questionledgers.PruneSettledEventsTx(ctx, tx, "coord-1", questionledgers.RetentionOptions{
+		Limit: 1, PinnedGlobalSeqs: map[int64]bool{pinned: true},
 	})
-	if err != nil {
-		_ = tx.Rollback()
-		testutil.FailErr(t, "append pinned event", err)
+	testutil.FailErr(t, "prune", err)
+	rows, err := tx.QueryContext(ctx, `SELECT global_seq FROM event_log ORDER BY global_seq`)
+	testutil.FailErr(t, "read events", err)
+	defer func() { _ = rows.Close() }()
+	var left []int64
+	for rows.Next() {
+		var seq int64
+		testutil.FailErr(t, "scan event", rows.Scan(&seq))
+		left = append(left, seq)
 	}
-	for i := 0; i < 4; i++ {
-		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-			Kind: "notice", TaskID: "job-1", Round: 1, SourceRecordID: fmt.Sprintf("after-pin-%d", i),
-		}); err != nil {
-			_ = tx.Rollback()
-			testutil.FailErr(t, "append after-pin", err)
-		}
-	}
-	if _, err := questionledgers.PruneSettledEventsTx(ctx, tx, "coord-1", questionledgers.RetentionOptions{Limit: 1, PinnedGlobalSeqs: map[int64]bool{pinnedEv.GlobalSeq: true}}); err != nil {
-		_ = tx.Rollback()
-		testutil.FailErr(t, "prune with a pin", err)
-	}
-	var pinnedStill int
-	_ = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log WHERE global_seq = ?`, pinnedEv.GlobalSeq).Scan(&pinnedStill)
-	if pinnedStill != 1 {
-		_ = tx.Rollback()
-		t.Fatalf("pinned event global_seq=%d was dropped by pruning", pinnedEv.GlobalSeq)
-	}
-	if err := tx.Commit(); err != nil {
-		testutil.FailErr(t, "commit", err)
+	testutil.FailErr(t, "read events", rows.Err())
+	if want := []int64{audited, pinned, newest}; pruned != 1 || !slices.Equal(left, want) {
+		t.Fatalf("pruned %d and left %v, want 1 and %v", pruned, left, want)
 	}
 }
 
@@ -500,4 +423,71 @@ func TestTaskSettlesAfterItsStartingEventsArePruned(t *testing.T) {
 	_, err = questionledgers.CleanupOrphanedEventsTx(ctx, tx)
 	testutil.FailErr(t, "drop unread events", err)
 	testutil.FailErr(t, "settle task", questionledgers.RecordTaskSettledTx(ctx, tx, "worker", "job-1"))
+}
+
+// A key of a kept event belongs to its session and holds one content for good,
+// whatever epoch the ledger is in.
+func TestAKeptEventHoldsOneContent(t *testing.T) {
+	ctx := t.Context()
+	store := openLedgerTestDB(t)
+	seedSession(t, store, "coord-1", "")
+	seedSession(t, store, "coord-2", "")
+	tx, err := store.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin tx", err)
+	defer func() { _ = tx.Rollback() }()
+	first := questionledgers.EventInput{
+		Kind: "objective_decided", SessionID: "coord-1", SourceRecordID: "1/1", TaskID: "run-1", RequirementID: "check-1",
+		RequirementState: string(questionledgers.ReqMet), Reason: "verified", PayloadJSON: `{"check":1}`,
+	}
+	recorded, err := questionledgers.AppendEventTx(ctx, tx, first)
+	testutil.FailErr(t, "record event", err)
+	other := first
+	other.SessionID = "coord-2"
+	_, err = questionledgers.AppendEventTx(ctx, tx, other)
+	testutil.FailErr(t, "record the same key in another session", err)
+	_, err = tx.ExecContext(ctx, `UPDATE event_log_state SET epoch = 'another'`)
+	testutil.FailErr(t, "start another epoch", err)
+
+	again, err := questionledgers.AppendEventTx(ctx, tx, first)
+	testutil.FailErr(t, "repeat event", err)
+	if again.GlobalSeq != recorded.GlobalSeq {
+		t.Errorf("repeat recorded event %d, want %d", again.GlobalSeq, recorded.GlobalSeq)
+	}
+	for name, change := range map[string]func(*questionledgers.EventInput){
+		"task":        func(in *questionledgers.EventInput) { in.TaskID = "run-2" },
+		"requirement": func(in *questionledgers.EventInput) { in.RequirementID = "check-2" },
+		"round":       func(in *questionledgers.EventInput) { in.Round = 2 },
+		"state":       func(in *questionledgers.EventInput) { in.RequirementState = string(questionledgers.ReqBlocked) },
+		"reason":      func(in *questionledgers.EventInput) { in.Reason = "failed" },
+		"payload":     func(in *questionledgers.EventInput) { in.PayloadJSON = `{"check":2}` },
+	} {
+		changed := first
+		change(&changed)
+		if _, err := questionledgers.AppendEventTx(ctx, tx, changed); !errors.Is(err, questionledgers.ErrEventConflict) {
+			t.Errorf("repeat with another %s: err = %v, want a conflict", name, err)
+		}
+	}
+	explained := &explainedQuery{tx: tx}
+	events, err := questionledgers.SessionEvents(ctx, explained, "coord-1")
+	testutil.FailErr(t, "read session events", err)
+	if len(events) != 1 || events[0].PayloadJSON != first.PayloadJSON {
+		t.Errorf("events = %+v, want the first one", events)
+	}
+	if !strings.Contains(explained.plan, "idx_event_log_session") {
+		t.Errorf("session events are read by %q, not by their session", explained.plan)
+	}
+}
+
+// explainedQuery runs a query and keeps how SQLite finds its rows.
+type explainedQuery struct {
+	tx   *sql.Tx
+	plan string
+}
+
+func (q *explainedQuery) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	var id, parent, unused int
+	if err := q.tx.QueryRowContext(ctx, "EXPLAIN QUERY PLAN "+query, args...).Scan(&id, &parent, &unused, &q.plan); err != nil {
+		return nil, err
+	}
+	return q.tx.QueryContext(ctx, query, args...)
 }

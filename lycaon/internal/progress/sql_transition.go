@@ -44,9 +44,8 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 		stoppedWithWorkLeft []string
 	)
 	err := s.exclusively(ctx, key, func(tx *sql.Tx) ([]api.Message, error) {
-		q := db.New(tx)
 		var txErr error
-		before, txErr = querySnapshot(ctx, q, key)
+		before, txErr = querySnapshot(ctx, tx, key)
 		after = before
 		if txErr != nil {
 			return nil, txErr
@@ -82,7 +81,7 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 		if txErr := applyVerificationEdits(key, mutation, opts, &edited); txErr != nil {
 			return nil, txErr
 		}
-		after, txErr = writePlan(ctx, q, key, before, edited.plan, opts.RunID)
+		after, txErr = writePlan(ctx, tx, key, before, edited.plan, opts.RunID)
 		if txErr != nil {
 			return nil, txErr
 		}
@@ -147,9 +146,8 @@ func (s *SQLStore) BindRun(ctx context.Context, sessionID, runID string, resetOn
 		refreshed     bool
 	)
 	err := s.exclusively(ctx, key, func(tx *sql.Tx) ([]api.Message, error) {
-		q := db.New(tx)
 		var txErr error
-		before, txErr = querySnapshot(ctx, q, key)
+		before, txErr = querySnapshot(ctx, tx, key)
 		after = before
 		if txErr != nil {
 			return nil, txErr
@@ -159,7 +157,7 @@ func (s *SQLStore) BindRun(ctx context.Context, sessionID, runID string, resetOn
 		if refreshed {
 			next.rows = nil
 		}
-		after, txErr = writePlan(ctx, q, key, before, next, targetRun)
+		after, txErr = writePlan(ctx, tx, key, before, next, targetRun)
 		if txErr != nil {
 			return nil, txErr
 		}
@@ -190,9 +188,8 @@ func (s *SQLStore) SeedIfMissing(ctx context.Context, sessionID, runID string, s
 	}
 	var before, after Snapshot
 	err := s.exclusively(ctx, key, func(tx *sql.Tx) ([]api.Message, error) {
-		q := db.New(tx)
 		var txErr error
-		before, txErr = querySnapshot(ctx, q, key)
+		before, txErr = querySnapshot(ctx, tx, key)
 		after = before
 		if txErr != nil {
 			return nil, txErr
@@ -215,7 +212,7 @@ func (s *SQLStore) SeedIfMissing(ctx context.Context, sessionID, runID string, s
 				next.rows = append(next.rows, Row{ID: next.takeItemID(), State: state, Label: label})
 			}
 		}
-		after, txErr = writePlan(ctx, q, key, before, next, targetRun)
+		after, txErr = writePlan(ctx, tx, key, before, next, targetRun)
 		if txErr != nil {
 			return nil, txErr
 		}
@@ -241,9 +238,9 @@ func (s *SQLStore) Clear(ctx context.Context, sessionID string) error {
 		return err
 	}
 	var before, after Snapshot
-	err = db.InTx(ctx, s.database, nil, nil, func(q *db.Queries, _ *sql.Tx) error {
+	err = db.InTx(ctx, s.database, nil, nil, func(q *db.Queries, tx *sql.Tx) error {
 		var txErr error
-		before, txErr = querySnapshot(ctx, q, key)
+		before, txErr = querySnapshot(ctx, tx, key)
 		after = before
 		if txErr != nil {
 			return txErr
@@ -254,16 +251,13 @@ func (s *SQLStore) Clear(ctx context.Context, sessionID string) error {
 		if err := q.DeleteSessionProgressItems(ctx, key); err != nil {
 			return err
 		}
-		if err := q.DeleteSessionProgressChecksWithoutItem(ctx, key); err != nil {
-			return err
-		}
 		if err := q.BumpSessionProgressOnClear(ctx, db.BumpSessionProgressOnClearParams{
 			UpdatedAt: timelayout.Format(nextSnapshotTime(before.version)),
 			SessionID: key,
 		}); err != nil {
 			return err
 		}
-		after, txErr = querySnapshot(ctx, q, key)
+		after, txErr = querySnapshot(ctx, tx, key)
 		return txErr
 	})
 	release()

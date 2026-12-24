@@ -25,20 +25,6 @@ func (q *Queries) BumpSessionProgressOnClear(ctx context.Context, arg BumpSessio
 	return err
 }
 
-const deleteSessionProgressChecksWithoutItem = `-- name: DeleteSessionProgressChecksWithoutItem :exec
-DELETE FROM session_progress_checks
-WHERE session_progress_checks.session_id = ?
-  AND item_id NOT IN (
-    SELECT i.item_id FROM session_progress_items i
-    WHERE i.session_id = session_progress_checks.session_id
-  )
-`
-
-func (q *Queries) DeleteSessionProgressChecksWithoutItem(ctx context.Context, sessionID string) error {
-	_, err := q.db.ExecContext(ctx, deleteSessionProgressChecksWithoutItem, sessionID)
-	return err
-}
-
 const deleteSessionProgressItems = `-- name: DeleteSessionProgressItems :exec
 DELETE FROM session_progress_items
 WHERE session_id = ?
@@ -64,7 +50,7 @@ type GetSessionProgressHeaderRow struct {
 	NextCheckSeq    int64  `json:"next_check_seq"`
 }
 
-// Coordinator progress header, ordered items and their checks, keyed by root session.
+// Coordinator progress header, ordered items, keyed by root session.
 func (q *Queries) GetSessionProgressHeader(ctx context.Context, sessionID string) (GetSessionProgressHeaderRow, error) {
 	row := q.db.QueryRowContext(ctx, getSessionProgressHeader, sessionID)
 	var i GetSessionProgressHeaderRow
@@ -76,30 +62,6 @@ func (q *Queries) GetSessionProgressHeader(ctx context.Context, sessionID string
 		&i.NextCheckSeq,
 	)
 	return i, err
-}
-
-const insertSessionProgressCheck = `-- name: InsertSessionProgressCheck :exec
-INSERT INTO session_progress_checks (session_id, check_id, item_id, applied_seq, record_json)
-VALUES (?, ?, ?, ?, ?)
-`
-
-type InsertSessionProgressCheckParams struct {
-	SessionID  string `json:"session_id"`
-	CheckID    int64  `json:"check_id"`
-	ItemID     string `json:"item_id"`
-	AppliedSeq int64  `json:"applied_seq"`
-	RecordJson string `json:"record_json"`
-}
-
-func (q *Queries) InsertSessionProgressCheck(ctx context.Context, arg InsertSessionProgressCheckParams) error {
-	_, err := q.db.ExecContext(ctx, insertSessionProgressCheck,
-		arg.SessionID,
-		arg.CheckID,
-		arg.ItemID,
-		arg.AppliedSeq,
-		arg.RecordJson,
-	)
-	return err
 }
 
 const insertSessionProgressItem = `-- name: InsertSessionProgressItem :exec
@@ -124,48 +86,6 @@ func (q *Queries) InsertSessionProgressItem(ctx context.Context, arg InsertSessi
 		arg.Label,
 	)
 	return err
-}
-
-const listSessionProgressChecks = `-- name: ListSessionProgressChecks :many
-SELECT check_id, item_id, applied_seq, record_json
-FROM session_progress_checks
-WHERE session_id = ?
-ORDER BY check_id
-`
-
-type ListSessionProgressChecksRow struct {
-	CheckID    int64  `json:"check_id"`
-	ItemID     string `json:"item_id"`
-	AppliedSeq int64  `json:"applied_seq"`
-	RecordJson string `json:"record_json"`
-}
-
-func (q *Queries) ListSessionProgressChecks(ctx context.Context, sessionID string) ([]ListSessionProgressChecksRow, error) {
-	rows, err := q.db.QueryContext(ctx, listSessionProgressChecks, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListSessionProgressChecksRow
-	for rows.Next() {
-		var i ListSessionProgressChecksRow
-		if err := rows.Scan(
-			&i.CheckID,
-			&i.ItemID,
-			&i.AppliedSeq,
-			&i.RecordJson,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const listSessionProgressItems = `-- name: ListSessionProgressItems :many
@@ -246,22 +166,6 @@ func (q *Queries) MintSessionProgressItem(ctx context.Context, arg MintSessionPr
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
-}
-
-const updateSessionProgressCheck = `-- name: UpdateSessionProgressCheck :exec
-UPDATE session_progress_checks SET record_json = ?
-WHERE session_id = ? AND check_id = ?
-`
-
-type UpdateSessionProgressCheckParams struct {
-	RecordJson string `json:"record_json"`
-	SessionID  string `json:"session_id"`
-	CheckID    int64  `json:"check_id"`
-}
-
-func (q *Queries) UpdateSessionProgressCheck(ctx context.Context, arg UpdateSessionProgressCheckParams) error {
-	_, err := q.db.ExecContext(ctx, updateSessionProgressCheck, arg.RecordJson, arg.SessionID, arg.CheckID)
-	return err
 }
 
 const upsertSessionProgressHeader = `-- name: UpsertSessionProgressHeader :exec

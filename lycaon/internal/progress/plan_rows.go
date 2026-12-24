@@ -107,15 +107,15 @@ func (s *SQLStore) mint(ctx context.Context, next func(*db.Queries, string) (int
 
 // CheckWritesTx refuses writes that WriteTx would refuse now.
 func (s *SQLStore) CheckWritesTx(ctx context.Context, tx *sql.Tx, sessionID string, writes Writes) error {
-	key, q := normalizeKey(sessionID), db.New(tx)
-	before, err := querySnapshot(ctx, q, key)
+	key := normalizeKey(sessionID)
+	before, err := querySnapshot(ctx, tx, key)
 	if err != nil {
 		return err
 	}
 	if _, _, err := applyWrites(key, before, writes); err != nil {
 		return err
 	}
-	_, err = planRun(ctx, q, key, before.RunID)
+	_, err = planRun(ctx, db.New(tx), key, before.RunID)
 	return noWorkflow(err)
 }
 
@@ -123,8 +123,8 @@ func (s *SQLStore) CheckWritesTx(ctx context.Context, tx *sql.Tx, sessionID stri
 // transcript message as Apply. The caller has the session's Hold and calls
 // Announce once the transaction has committed.
 func (s *SQLStore) WriteTx(ctx context.Context, tx *sql.Tx, sessionID string, writes Writes) ([]WriteOutcome, error) {
-	key, q := normalizeKey(sessionID), db.New(tx)
-	before, err := querySnapshot(ctx, q, key)
+	key := normalizeKey(sessionID)
+	before, err := querySnapshot(ctx, tx, key)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +132,7 @@ func (s *SQLStore) WriteTx(ctx context.Context, tx *sql.Tx, sessionID string, wr
 	if err != nil {
 		return nil, err
 	}
-	after, err := writePlan(ctx, q, key, before, next, "")
+	after, err := writePlan(ctx, tx, key, before, next, "")
 	if err != nil {
 		return nil, noWorkflow(err)
 	}

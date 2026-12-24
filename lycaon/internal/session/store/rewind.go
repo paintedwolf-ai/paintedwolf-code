@@ -188,9 +188,6 @@ func commitRewindSQL(ctx context.Context, s *sqlCore, id, sessionID, anchorMessa
 	if err := queries.DeleteSessionProgressItems(ctx, rootID); err != nil {
 		return 0, err
 	}
-	if err := queries.DeleteSessionProgressChecksWithoutItem(ctx, rootID); err != nil {
-		return 0, err
-	}
 	if err := queries.BumpSessionProgressOnClear(ctx, db.BumpSessionProgressOnClearParams{
 		UpdatedAt: nowStamp, SessionID: rootID,
 	}); err != nil {

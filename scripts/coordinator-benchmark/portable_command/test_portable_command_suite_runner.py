@@ -29,7 +29,7 @@ class ProbeFakeApp(FakeApp):
         with closing(sqlite3.connect(ledger_path(self.directory))) as db, db:
             db.execute('CREATE TABLE session_progress (session_id TEXT PRIMARY KEY, document_version INTEGER)')
             db.execute('CREATE TABLE session_progress_items (session_id TEXT, item_id TEXT, ord INTEGER, state TEXT, label TEXT)')
-            db.execute('CREATE TABLE session_progress_checks (session_id TEXT, item_id TEXT, check_id INTEGER, record_json TEXT)')
+            db.execute('CREATE TABLE event_log (global_seq INTEGER PRIMARY KEY, session_id TEXT, kind TEXT, payload_json TEXT)')
             db.execute("ALTER TABLE invocation_programs ADD COLUMN progress_state TEXT DEFAULT 'unchanged'")
             db.execute("ALTER TABLE invocation_programs ADD COLUMN progress_ref TEXT DEFAULT ''")
             if defect == 'bad-header':

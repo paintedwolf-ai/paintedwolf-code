@@ -19,7 +19,6 @@ type TranscriptTransactions interface {
 // SQLStore persists session_progress and session_progress_items in SQLite.
 type SQLStore struct {
 	database   db.Handle
-	queries    *db.Queries
 	transcript TranscriptTransactions
 	writers    keylock.Group
 }
@@ -49,5 +48,5 @@ func NewSQLStore(database db.Handle, transcript ...TranscriptTransactions) *SQLS
 	} else if database != nil {
 		tx = directTranscriptTransactions{database: database}
 	}
-	return &SQLStore{database: database, queries: db.New(database), transcript: tx}
+	return &SQLStore{database: database, transcript: tx}
 }

@@ -32,7 +32,6 @@ func cascadeOwnedBy(owner string) tableLifetime {
 var tableLifetimes = map[string]tableLifetime{
 	"projects":              {Class: lifetimeForever, Reason: "top-level project records"},
 	"people":                {Class: lifetimeForever, Reason: "identity and person records"},
-	"event_log_epochs":      {Class: lifetimeForever, Reason: "minted epoch identities are never reused"},
 	"event_log_seen":        {Class: lifetimeForever, Reason: "producer idempotency outlives pruned events"},
 	"event_log_state":       {Class: lifetimeForever, Reason: "the active event epoch"},
 	"schema_migrations":     {Class: lifetimeForever, Reason: "schema revision history"},
@@ -44,7 +43,7 @@ var tableLifetimes = map[string]tableLifetime{
 	"recovery_storage":      {Class: lifetimeForever, Reason: "recovery storage format and conversion markers"},
 	"person_actions":        {Class: lifetimeForever, Reason: "record of API operations people invoked"},
 
-	"event_log":                    {Class: lifetimeReceiptWithRetention, Reason: "question events, pruned past the settled bound"},
+	"event_log":                    {Class: lifetimeReceiptWithRetention, Reason: "question events, pruned past the settled bound; checks leave with their session"},
 	"approval_operations":          {Class: lifetimeReceiptWithRetention, Reason: "human approval decision receipts"},
 	"command_invocations":          {Class: lifetimeReceiptWithRetention, Reason: "execution plane command journals"},
 	"project_removals":             {Class: lifetimeReceiptWithRetention, Reason: "project deletion receipts"},
@@ -194,7 +193,6 @@ var tableLifetimes = map[string]tableLifetime{
 	"session_model_limits":            cascadeOwnedBy("sessions"),
 	"command_completions":             cascadeOwnedBy("sessions"),
 	"session_progress":                cascadeOwnedBy("sessions"),
-	"session_progress_checks":         cascadeOwnedBy("session_progress"),
 	"session_progress_items":          cascadeOwnedBy("session_progress"),
 	"session_scan_bindings":           cascadeOwnedBy("sessions"),
 	"session_source_turns":            cascadeOwnedBy("sessions"),

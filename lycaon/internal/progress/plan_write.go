@@ -2,11 +2,12 @@ package progress
 
 import (
 	"context"
-	"encoding/json"
+	"database/sql"
 	"errors"
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -45,9 +46,9 @@ func (s *SQLStore) Hold(ctx context.Context, sessionID string) (release func(), 
 	return s.writers.Acquire(ctx, normalizeKey(sessionID))
 }
 
-// writePlan makes next the session's plan. Checks are kept until their item is
-// removed, so the ones that a later check replaced stay readable.
-func writePlan(ctx context.Context, q *db.Queries, key string, before Snapshot, next plan, requestedRunID string) (Snapshot, error) {
+// writePlan makes next the session's plan.
+func writePlan(ctx context.Context, tx *sql.Tx, key string, before Snapshot, next plan, requestedRunID string) (Snapshot, error) {
+	q := db.New(tx)
 	runID := strings.TrimSpace(requestedRunID)
 	if runID == "" {
 		runID = before.RunID
@@ -81,37 +82,17 @@ func writePlan(ctx context.Context, q *db.Queries, key string, before Snapshot, 
 		}); err != nil {
 			return Snapshot{}, err
 		}
-		if err := writeCheck(ctx, q, key, r.ID, was[r.ID], r.Verification, next.nextCheck); err != nil {
+	}
+	// A replaced check comes before the one that replaced it.
+	for _, r := range slices.Concat(next.replaced, next.rows) {
+		if r.Verification == nil || reflect.DeepEqual(was[r.ID], r.Verification) {
+			continue
+		}
+		if err := WriteCheckTx(ctx, tx, r.Verification, next.nextCheck); err != nil {
 			return Snapshot{}, err
 		}
 	}
-	for _, r := range next.replaced {
-		if err := writeCheck(ctx, q, key, r.ID, nil, r.Verification, next.nextCheck); err != nil {
-			return Snapshot{}, err
-		}
-	}
-	if err := q.DeleteSessionProgressChecksWithoutItem(ctx, key); err != nil {
-		return Snapshot{}, err
-	}
-	return querySnapshot(ctx, q, key)
-}
-
-func writeCheck(ctx context.Context, q *db.Queries, key, item string, was, now *VerificationRecord, nextCheck uint64) error {
-	if now == nil || reflect.DeepEqual(was, now) {
-		return nil
-	}
-	raw, err := json.Marshal(now)
-	if err != nil {
-		return err
-	}
-	if was != nil && was.CheckID == now.CheckID {
-		return q.UpdateSessionProgressCheck(ctx, db.UpdateSessionProgressCheckParams{
-			RecordJson: string(raw), SessionID: key, CheckID: storedSeq(now.CheckID),
-		})
-	}
-	return q.InsertSessionProgressCheck(ctx, db.InsertSessionProgressCheckParams{
-		SessionID: key, CheckID: storedSeq(now.CheckID), ItemID: item, AppliedSeq: storedSeq(nextCheck), RecordJson: string(raw),
-	})
+	return querySnapshot(ctx, tx, key)
 }
 
 // planRun returns the run that a change of the plan belongs to.

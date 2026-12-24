@@ -223,9 +223,6 @@ func TestReadEventsAndTaskWatermarksScopedToActiveEpoch(t *testing.T) {
 	if err != nil {
 		testutil.FailErr(t, "begin write tx", err)
 	}
-	if _, err := questionledgers.ResetEpochTx(ctx, wtx, "zzzz-old-epoch"); err != nil {
-		testutil.FailErr(t, "set old epoch", err)
-	}
 	if _, err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
 		Kind:           "worker_finished",
 		TaskID:         "job-1",
@@ -235,10 +232,9 @@ func TestReadEventsAndTaskWatermarksScopedToActiveEpoch(t *testing.T) {
 	}); err != nil {
 		testutil.FailErr(t, "append old event", err)
 	}
-	newEpoch, err := questionledgers.ResetEpochTx(ctx, wtx, "0000-new-epoch")
-	if err != nil {
-		testutil.FailErr(t, "reset new epoch", err)
-	}
+	const newEpoch = "0000-new-epoch"
+	_, err = wtx.ExecContext(ctx, `UPDATE event_log_state SET epoch = ?`, newEpoch)
+	testutil.FailErr(t, "start another epoch", err)
 	if _, err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
 		Kind:           "notice",
 		TaskID:         "job-1",

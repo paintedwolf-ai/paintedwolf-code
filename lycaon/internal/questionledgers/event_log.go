@@ -16,18 +16,16 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
-// ErrEpochAlreadyUsed is returned when ResetEpochTx is asked to reuse an epoch
-// that was previously active (e.g., A -> B -> A).
-var ErrEpochAlreadyUsed = errors.New("questionledgers: epoch was already used")
+// ErrEventConflict reports an event whose key a session already used for other
+// content.
+var ErrEventConflict = errors.New("questionledgers: event key already holds other content")
 
 // visibilityEpochNamespace is the fixed UUIDv5 namespace for deriving distinct
 // opaque visible_epoch IDs per (ledger_epoch, session_id, basis_key).
 var visibilityEpochNamespace = uuid.MustParse("6f4b3e5a-9c2d-4e7b-8a1f-3d5c7e9b2a4f")
 
 // DeriveVisibilityEpoch returns the distinct opaque visible_epoch UUID for one
-// (ledgerEpoch, sessionID, basisKey) tuple. Because ledgerEpoch is itself
-// non-reusable across resets, each visibility basis within each ledger epoch
-// receives a unique opaque epoch ID compared only for equality.
+// (ledgerEpoch, sessionID, basisKey) tuple, compared only for equality.
 func DeriveVisibilityEpoch(ledgerEpoch, sessionID, basisKey string) string {
 	name := strings.TrimSpace(ledgerEpoch) + "\x00" + strings.TrimSpace(sessionID) + "\x00" + strings.TrimSpace(basisKey)
 	return uuid.NewSHA1(visibilityEpochNamespace, []byte(name)).String()
@@ -48,7 +46,7 @@ type EventInput struct {
 	PayloadJSON      string
 	AuditReferenced  bool
 	// SessionID is required only for AudienceOwnedSession kinds; ignored for
-	// topology-derived kinds.
+	// topology-derived kinds. A kind kept with its session belongs to it.
 	SessionID string
 	CreatedAt time.Time
 }
@@ -91,11 +89,6 @@ func CurrentEpochTx(ctx context.Context, tx *sql.Tx) (string, error) {
 	epoch := uuid.NewString()
 	now := timelayout.Format(time.Now().UTC())
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO event_log_epochs (epoch, created_at) VALUES (?, ?) ON CONFLICT(epoch) DO NOTHING`,
-		epoch, now); err != nil {
-		return "", fmt.Errorf("record initial event_log epoch: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO event_log_state (singleton, epoch, updated_at) VALUES (1, ?, ?)
 		 ON CONFLICT(singleton) DO NOTHING`,
 		epoch, now); err != nil {
@@ -105,53 +98,6 @@ func CurrentEpochTx(ctx context.Context, tx *sql.Tx) (string, error) {
 		return "", fmt.Errorf("reload event_log epoch: %w", err)
 	}
 	return epoch, nil
-}
-
-// ResetEpochTx mints a new opaque ledger epoch for event_log. Epochs are
-// permanent and non-reusable: passing an explicit nextEpoch that was ever
-// active returns ErrEpochAlreadyUsed so prior cursors and dedup keys are never
-// revived.
-func ResetEpochTx(ctx context.Context, tx *sql.Tx, nextEpoch string) (string, error) {
-	if tx == nil {
-		return "", errors.New("questionledgers: transaction required")
-	}
-	if _, err := CurrentEpochTx(ctx, tx); err != nil {
-		return "", err
-	}
-	nextEpoch = strings.TrimSpace(nextEpoch)
-	now := timelayout.Format(time.Now().UTC())
-	if nextEpoch != "" {
-		var used int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log_epochs WHERE epoch = ?`, nextEpoch).Scan(&used); err != nil {
-			return "", fmt.Errorf("check event_log_epochs: %w", err)
-		}
-		if used > 0 {
-			return "", fmt.Errorf("%w: %q", ErrEpochAlreadyUsed, nextEpoch)
-		}
-	} else {
-		for {
-			candidate := uuid.NewString()
-			var used int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log_epochs WHERE epoch = ?`, candidate).Scan(&used); err != nil {
-				return "", fmt.Errorf("check generated epoch: %w", err)
-			}
-			if used == 0 {
-				nextEpoch = candidate
-				break
-			}
-		}
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO event_log_epochs (epoch, created_at) VALUES (?, ?)`,
-		nextEpoch, now); err != nil {
-		return "", fmt.Errorf("record event_log epoch: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE event_log_state SET epoch = ?, updated_at = ? WHERE singleton = 1`,
-		nextEpoch, now); err != nil {
-		return "", fmt.Errorf("reset event_log epoch: %w", err)
-	}
-	return nextEpoch, nil
 }
 
 // EnsureVisibilityBasisTx materializes the distinct opaque visible_epoch and
@@ -183,12 +129,6 @@ func EnsureVisibilityBasisTx(ctx context.Context, tx *sql.Tx, sessionID, ledgerE
 	}
 
 	visEpoch := DeriveVisibilityEpoch(ledgerEpoch, sessionID, basisKey)
-	now := timelayout.Format(time.Now().UTC())
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO event_log_epochs (epoch, created_at) VALUES (?, ?) ON CONFLICT(epoch) DO NOTHING`,
-		visEpoch, now); err != nil {
-		return "", fmt.Errorf("record visibility epoch: %w", err)
-	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO event_log_visibility_epochs (session_id, ledger_epoch, basis_key, visible_epoch, next_seq)
 		VALUES (?, ?, ?, ?, 1)`,
@@ -288,7 +228,9 @@ func LookupVisibilityBasisTx(ctx context.Context, tx *sql.Tx, sessionID, ledgerE
 // basis includes the event's catalog permission kind.
 //
 // A repeated idempotency key (even after pruning) is immutable: it never
-// re-inserts the event and never allocates a new session view.
+// re-inserts the event and never allocates a new session view. For a kind kept
+// with its session the key is (session_id, kind, source_record_id), and a
+// repeat that carries other content returns ErrEventConflict.
 func AppendEventTx(ctx context.Context, tx *sql.Tx, in EventInput) (AppendedEvent, error) {
 	if tx == nil {
 		return AppendedEvent{}, errors.New("questionledgers: transaction required")
@@ -304,13 +246,11 @@ func AppendEventTx(ctx context.Context, tx *sql.Tx, in EventInput) (AppendedEven
 
 	fullBasis, _ := CanonicalBasis(nil)
 
-	var seenGlobalSeq int64
-	err = tx.QueryRowContext(ctx, `
-		SELECT global_seq FROM event_log_seen
-		WHERE epoch = ? AND kind = ? AND task_id_key = ? AND round = ? AND source_record_id = ?`,
-		epoch, in.Kind, in.TaskID, in.Round, in.SourceRecordID,
-	).Scan(&seenGlobalSeq)
-	if err == nil {
+	seenGlobalSeq, seen, err := recordedEventTx(ctx, tx, spec, epoch, in)
+	if err != nil {
+		return AppendedEvent{}, err
+	}
+	if seen {
 		seqs, err := existingFullBasisSeqsTx(ctx, tx, epoch, fullBasis, seenGlobalSeq)
 		if err != nil {
 			return AppendedEvent{}, err
@@ -322,9 +262,6 @@ func AppendEventTx(ctx context.Context, tx *sql.Tx, in EventInput) (AppendedEven
 			SessionSeqs: seqs,
 		}, nil
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return AppendedEvent{}, fmt.Errorf("lookup event_log_seen: %w", err)
-	}
 
 	visibleSessions, err := resolveEventAudienceTx(ctx, tx, spec, in)
 	if err != nil {
@@ -334,26 +271,26 @@ func AppendEventTx(ctx context.Context, tx *sql.Tx, in EventInput) (AppendedEven
 		return AppendedEvent{}, fmt.Errorf("questionledgers: no authoritative audience for %s (task=%q session=%q)", in.Kind, in.TaskID, in.SessionID)
 	}
 
-	payload := strings.TrimSpace(in.PayloadJSON)
-	if payload == "" {
-		payload = "{}"
-	}
 	ts := in.CreatedAt.UTC()
 	if ts.IsZero() {
 		ts = time.Now().UTC()
 	}
 	createdAt := timelayout.Format(ts)
 
+	owner := ""
+	if spec.KeptWithSession {
+		owner = in.SessionID
+	}
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO event_log (
-			epoch, kind, task_id, requirement_id, round, source_record_id,
+			epoch, session_id, kind, task_id, requirement_id, round, source_record_id,
 			task_outcome, requirement_state, reason, payload_json,
-			is_verification, audit_referenced, created_at
-		) VALUES (?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?)`,
-		epoch, in.Kind, in.TaskID, in.RequirementID,
+			audit_referenced, created_at
+		) VALUES (?, NULLIF(?, ''), ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?)`,
+		epoch, owner, in.Kind, in.TaskID, in.RequirementID,
 		in.Round, in.SourceRecordID,
 		in.TaskOutcome, in.RequirementState, in.Reason,
-		payload, boolInt(spec.IsVerification), boolInt(in.AuditReferenced), createdAt,
+		in.PayloadJSON, boolInt(in.AuditReferenced), createdAt,
 	)
 	if err != nil {
 		return AppendedEvent{}, fmt.Errorf("insert event_log: %w", err)
@@ -363,12 +300,15 @@ func AppendEventTx(ctx context.Context, tx *sql.Tx, in EventInput) (AppendedEven
 		return AppendedEvent{}, fmt.Errorf("event_log last insert id: %w", err)
 	}
 
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO event_log_seen (epoch, kind, task_id_key, round, source_record_id, global_seq)
-		VALUES (?, ?, ?, ?, ?, ?)`,
-		epoch, in.Kind, in.TaskID, in.Round, in.SourceRecordID, globalSeq,
-	); err != nil {
-		return AppendedEvent{}, fmt.Errorf("insert event_log_seen: %w", err)
+	// An event kept with its session is never pruned, so it is its own record.
+	if !spec.KeptWithSession {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO event_log_seen (epoch, kind, task_id_key, round, source_record_id, global_seq)
+			VALUES (?, ?, ?, ?, ?, ?)`,
+			epoch, in.Kind, in.TaskID, in.Round, in.SourceRecordID, globalSeq,
+		); err != nil {
+			return AppendedEvent{}, fmt.Errorf("insert event_log_seen: %w", err)
+		}
 	}
 
 	allBases := CatalogPermissionBases()
@@ -415,6 +355,79 @@ func AppendEventTx(ctx context.Context, tx *sql.Tx, in EventInput) (AppendedEven
 		Inserted:    true,
 		SessionSeqs: sessionSeqs,
 	}, nil
+}
+
+// recordedEventTx finds the event already recorded under in's key.
+func recordedEventTx(ctx context.Context, tx *sql.Tx, spec EventKindSpec, epoch string, in EventInput) (int64, bool, error) {
+	var globalSeq int64
+	same := true
+	var err error
+	if spec.KeptWithSession {
+		err = tx.QueryRowContext(ctx, `
+			SELECT global_seq,
+			       COALESCE(task_id, '') = ? AND COALESCE(requirement_id, '') = ? AND round = ?
+			       AND COALESCE(task_outcome, '') = ? AND COALESCE(requirement_state, '') = ?
+			       AND COALESCE(reason, '') = ? AND payload_json = ?
+			FROM event_log
+			WHERE session_id = ? AND kind = ? AND source_record_id = ?`,
+			in.TaskID, in.RequirementID, in.Round, in.TaskOutcome, in.RequirementState, in.Reason, in.PayloadJSON,
+			in.SessionID, in.Kind, in.SourceRecordID,
+		).Scan(&globalSeq, &same)
+	} else {
+		err = tx.QueryRowContext(ctx, `
+			SELECT global_seq FROM event_log_seen
+			WHERE epoch = ? AND kind = ? AND task_id_key = ? AND round = ? AND source_record_id = ?`,
+			epoch, in.Kind, in.TaskID, in.Round, in.SourceRecordID,
+		).Scan(&globalSeq)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("lookup recorded event: %w", err)
+	}
+	if !same {
+		return 0, false, fmt.Errorf("%w: %s %s", ErrEventConflict, in.Kind, in.SourceRecordID)
+	}
+	return globalSeq, true, nil
+}
+
+// SessionEvent is one event kept with its session.
+type SessionEvent struct {
+	Kind        string
+	TaskID      string
+	PayloadJSON string
+	CreatedAt   time.Time
+}
+
+// SessionEvents reads the events kept with sessionID in the order they were
+// recorded. It returns every one of them, whatever a reader may see or a
+// ledger epoch holds.
+func SessionEvents(ctx context.Context, q interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}, sessionID string) ([]SessionEvent, error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT kind, COALESCE(task_id, ''), payload_json, created_at
+		FROM event_log
+		WHERE session_id = ?
+		ORDER BY global_seq`, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("read session events: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []SessionEvent
+	for rows.Next() {
+		var ev SessionEvent
+		var at string
+		if err := rows.Scan(&ev.Kind, &ev.TaskID, &ev.PayloadJSON, &at); err != nil {
+			return nil, fmt.Errorf("read session event: %w", err)
+		}
+		if ev.CreatedAt, err = time.Parse(time.RFC3339Nano, at); err != nil {
+			return nil, fmt.Errorf("read session event time: %w", err)
+		}
+		out = append(out, ev)
+	}
+	return out, rows.Err()
 }
 
 // AttachScanAudienceTx binds a newly authorized session to an already-recorded
@@ -586,6 +599,9 @@ func validateEventInput(in *EventInput) (EventKindSpec, error) {
 	in.RequirementState = strings.TrimSpace(in.RequirementState)
 	in.Reason = strings.TrimSpace(in.Reason)
 	in.SessionID = strings.TrimSpace(in.SessionID)
+	if in.PayloadJSON = strings.TrimSpace(in.PayloadJSON); in.PayloadJSON == "" {
+		in.PayloadJSON = "{}"
+	}
 
 	if in.SourceRecordID == "" {
 		return EventKindSpec{}, fmt.Errorf("questionledgers: %s requires non-empty source_record_id", in.Kind)
@@ -593,7 +609,7 @@ func validateEventInput(in *EventInput) (EventKindSpec, error) {
 	if in.Round < 0 {
 		return EventKindSpec{}, fmt.Errorf("questionledgers: invalid negative round %d", in.Round)
 	}
-	if spec.HasTaskID && in.TaskID == "" {
+	if spec.HasTaskID && !spec.TaskIDOptional && in.TaskID == "" {
 		return EventKindSpec{}, fmt.Errorf("questionledgers: %s requires task_id", in.Kind)
 	}
 	if !spec.HasTaskID && in.TaskID != "" {

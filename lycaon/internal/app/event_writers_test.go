@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"maps"
 	"reflect"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scan"
@@ -199,6 +201,23 @@ func runEveryTransition(t *testing.T, store *db.Store) {
 		t.Fatal("scan did not complete")
 	}
 	replaceScan(t, scans)
+
+	// A plan's check is declared and passes.
+	objective := progress.VerificationObjective{
+		SessionID: "coord-1", TurnID: "turn-1", ItemID: "p1",
+		Artifact:  progress.VerificationArtifact{Kind: progress.VerificationArtifactSourceTree, Identity: "root", Version: "v1"},
+		Predicate: progress.VerificationPredicate{Kind: progress.VerificationPredicateExitStatus, Selector: "unit", Expected: "0"},
+	}
+	observation := progress.VerificationObservation{
+		ReceiptID: "receipt-1", Objective: objective, Method: progress.VerificationMethodChildExit, Selector: "unit", Observed: "0", Executed: true,
+	}
+	decision := objective.Evaluate(objective.Artifact, observation)
+	testutil.FailErr(t, "record a passed check", db.InTx(ctx, store, nil, nil, func(_ *db.Queries, tx *sql.Tx) error {
+		return progress.WriteCheckTx(ctx, tx, &progress.VerificationRecord{
+			CheckID: 1, Objective: objective, Decision: decision,
+			History: []progress.VerificationAttempt{{Observation: observation, Decision: decision}},
+		}, 2)
+	}))
 }
 
 // replaceScan asks for a scan and replaces it before it runs.
@@ -246,7 +265,6 @@ func TestEveryOfferedEventKindIsWrittenByItsTransition(t *testing.T) {
 var alwaysNull = map[string]string{
 	"tasks.parent_id":              "worker and scan tasks have no parent task",
 	"tasks.current_attempt":        "only a task that can restart as a new attempt has one",
-	"events.reason":                "no offered kind carries a reason",
 	"requirements.parent_id":       "no offered kind groups other requirements",
 	"requirements.target":          "no offered kind asks for a separate object",
 	"requirements.same_generation": "only a check of an objective compares generations",
