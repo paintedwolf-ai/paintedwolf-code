@@ -104,3 +104,23 @@ func TestWatchedScansReachTheProjectsOfTheirFolder(t *testing.T) {
 		}
 	}
 }
+
+// A file's change leaves the branches alone, so it wakes git_status and not
+// git_refs. A moved branch and an event that lost its detail wake both.
+func TestWatchedRefsChangeOnlyWithTheRepository(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		data string
+		refs bool
+	}{
+		{"file", `{"project_id":"p","changes":[{"root_id":"r","path":"a"}]}`, false},
+		{"commit", `{"project_id":"p","git_changed":true}`, true},
+		{"resync", `{"project_id":"p","resync":true}`, true},
+		{"unreadable", `{`, true},
+	} {
+		stores := observedStoresForEvent(wire.EventEnvelope{Topic: wire.EventTopicSourceChanged, Data: []byte(tc.data)})
+		if !slices.Contains(stores, repositoryStore) || slices.Contains(stores, repositoryRefsStore) != tc.refs {
+			t.Errorf("%s advances %v", tc.name, stores)
+		}
+	}
+}

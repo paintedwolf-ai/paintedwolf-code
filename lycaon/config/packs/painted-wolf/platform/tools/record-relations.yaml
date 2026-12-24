@@ -65,7 +65,7 @@ relations:
       kind: state
       revision_scope: project
       revision_inputs:
-        - { store: repository, contract: observed }
+        - { store: repository_refs, contract: observed }
       keys:
         - { columns: [name], stability: stable, disclosure: retained }
   git_status:

@@ -129,7 +129,7 @@ func (p *watchQueryPump) Run(ctx context.Context) error {
 			if !ok {
 				return errWatchEventsClosed
 			}
-			if stores := observedStoresForEvent(event.Topic); len(stores) > 0 && (event.Topic != wire.EventTopicEditorDocument || p.changesDraft(event)) {
+			if stores := observedStoresForEvent(event); len(stores) > 0 && (event.Topic != wire.EventTopicEditorDocument || p.changesDraft(event)) {
 				p.observe(stores, p.scopes(ctx, event))
 			}
 		case <-p.wake:

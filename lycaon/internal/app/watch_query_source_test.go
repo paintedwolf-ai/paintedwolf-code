@@ -427,7 +427,7 @@ func TestWatchRevisionInputsNameHostTables(t *testing.T) {
 				}
 			case recordrelations.WatchContractObserved:
 				// Named files are followed one by one, without events.
-				if input.Store != namedFilesStore && !slices.ContainsFunc(wire.AllEventTopicValues(), func(topic wire.EventTopic) bool { return slices.Contains(observedStoresForEvent(topic), input.Store) }) {
+				if input.Store != namedFilesStore && !slices.ContainsFunc(wire.AllEventTopicValues(), func(topic wire.EventTopic) bool { return slices.Contains(observedStoresForEvent(wire.EventEnvelope{Topic: topic}), input.Store) }) {
 					t.Errorf("%s: no event advances %s", relation.Name, input.Store)
 				}
 			}
