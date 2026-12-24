@@ -148,13 +148,13 @@ func (inv *invocation) failure(err error) (toolcontract.ProducerResult, error) {
 }
 
 func (inv *invocation) refused(err error, code int) (toolcontract.ProducerResult, error) {
-	stop := policycode.CommandOperandInvalid
+	stop, subject := policycode.CommandOperandInvalid, inv.opts.url
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		stop = reject.Code
 	}
 	var pathErr *projectpaths.PathError
 	if errors.As(err, &pathErr) {
-		stop = pathErr.Code
+		stop, subject = pathErr.Code, pathErr.Operand
 		if toolrejection.AsToolReject(err) == nil {
 			reason := pathErr.Error()
 			if pathErr.Cause != nil {
@@ -174,7 +174,7 @@ func (inv *invocation) refused(err error, code int) (toolcontract.ProducerResult
 	if errors.Is(err, context.Canceled) {
 		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: certainty, Evidence: ev}, err
 	}
-	_, _ = fmt.Fprintf(inv.stderr, "curl: %s [%s]\n", inv.opts.url, stop)
+	_, _ = fmt.Fprintf(inv.stderr, "curl: %s [%s]\n", subject, stop)
 	return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerRefused, StopCode: stop, EffectCertainty: certainty, Evidence: ev}, err
 }
 

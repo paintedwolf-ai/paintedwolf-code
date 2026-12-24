@@ -120,11 +120,14 @@ func TestCurlAnsweredRequestSurvivesItsOutput(t *testing.T) {
 		args   []string
 		accept int
 		err    error
+		status int
+		says   string
 	}{
-		{"reader closed", nil, 0, commandprogram.ErrConsumerClosed},
-		{"byte limit", nil, 0, &commandprogram.StreamLimitError{Limit: "stream_bytes", Maximum: 1, Observed: 8}},
-		{"write-out", []string{"-w", "%{http_code}"}, 1, errors.New("output is gone")},
-		{"output file", []string{"-o", "taken"}, 0, nil},
+		{"reader closed", nil, 0, commandprogram.ErrConsumerClosed, 23, "curl: (23)"},
+		{"byte limit", nil, 0, &commandprogram.StreamLimitError{Limit: "stream_bytes", Maximum: 1, Observed: 8}, 23, "curl: (23)"},
+		{"write-out", []string{"-w", "%{http_code}"}, 1, errors.New("output is gone"), 23, "curl: (23)"},
+		// The host refuses the path, and names it.
+		{"output file", []string{"-o", "taken"}, 0, nil, 2, "curl: taken ["},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			answered.Store(0)
@@ -139,7 +142,7 @@ func TestCurlAnsweredRequestSurvivesItsOutput(t *testing.T) {
 			if tc.err != nil && err != tc.err { //nolint:errorlint // The pipeline recognizes only the pipe's own error.
 				t.Fatalf("the writer's error became %v", err)
 			}
-			if result.Status != 23 || !contains(stderr.String(), "curl: (23)") {
+			if result.Status != tc.status || !contains(stderr.String(), tc.says) {
 				t.Fatalf("status %d, stderr %q", result.Status, stderr.String())
 			}
 		})
