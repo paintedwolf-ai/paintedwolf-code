@@ -20,9 +20,7 @@ type GitCommitOpts struct {
 	Message string
 	// Paths limits the commit to these files; empty means every change.
 	Paths []string
-	// StagedOnly takes content from the index instead of the work tree.
-	StagedOnly bool
-	Amend      bool
+	Amend bool
 	// Sign explicitly requests a cryptographic commit signature using the
 	// user's configured signing identity. Defaults to false (unsigned).
 	Sign bool
@@ -67,7 +65,7 @@ func (m *gitCommitManager) Commit(ctx context.Context, projectDir string, opts G
 	if len(paths) > 0 {
 		return commitSelected(ctx, dir, opts)
 	}
-	if !opts.Amend && !opts.StagedOnly {
+	if !opts.Amend {
 		if _, code, err := gitexec.Run(ctx, dir, []string{"add", "-A"}, hermeticOpts(0)); err != nil {
 			return "", err
 		} else if code != 0 {
@@ -124,13 +122,6 @@ func commitSelected(ctx context.Context, dir string, opts GitCommitOpts) (string
 			return "", err
 		}
 	}
-	if opts.StagedOnly {
-		// The live index already holds what this commits.
-		if err := selectStaged(ctx, dir, private, paths); err != nil {
-			return "", err
-		}
-		return createCommit(ctx, dir, private, opts)
-	}
 	live, err := readOperationIndex(ctx, dir, hermeticOpts(0), paths...)
 	if err != nil {
 		return "", err
@@ -165,28 +156,6 @@ func checkPartialCommit(dir string) error {
 		} else if !os.IsNotExist(err) {
 			return err
 		}
-	}
-	return nil
-}
-
-// selectStaged gives paths in the private index their live index content. The
-// tree Git writes from the live index leaves out files only marked for adding,
-// and an unresolved conflict has none.
-func selectStaged(ctx context.Context, dir string, private gitexec.Opts, paths []string) error {
-	tree, code, err := gitexec.Run(ctx, dir, []string{"write-tree"}, hermeticOpts(0))
-	if err != nil {
-		return err
-	}
-	if code != 0 {
-		return fmt.Errorf("read staged changes: %s", strings.TrimSpace(string(tree)))
-	}
-	args := append([]string{"--literal-pathspecs", "restore", "--staged", "--source=" + strings.TrimSpace(string(tree)), "--"}, paths...)
-	out, code, err := gitexec.Run(ctx, dir, args, private)
-	if err != nil {
-		return err
-	}
-	if code != 0 {
-		return fmt.Errorf("select staged changes: %s", strings.TrimSpace(string(out)))
 	}
 	return nil
 }
@@ -236,7 +205,7 @@ func commitArgs(opts GitCommitOpts) []string {
 	}
 	if opts.Amend {
 		args = append(args, "--amend")
-		if !opts.StagedOnly && len(opts.Paths) == 0 {
+		if len(opts.Paths) == 0 {
 			args = append(args, "--only")
 		}
 	}

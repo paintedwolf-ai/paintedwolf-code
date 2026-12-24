@@ -2,7 +2,6 @@ package git
 
 import (
 	"errors"
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -72,9 +71,10 @@ func committedFiles(t *testing.T, dir, tree string) map[string]string {
 	return files
 }
 
-// A commit takes each chosen file from the one place its options name, leaves
-// every other file as HEAD has it, and leaves other staged work staged.
-func TestCommitTakesEachChosenFileFromTheNamedPlace(t *testing.T) {
+// A commit takes each chosen file from the disk, except a staged
+// removal, leaves every other file as HEAD has it, and leaves other staged work
+// staged.
+func TestCommitTakesExactlyTheChosenFiles(t *testing.T) {
 	t.Parallel()
 	all := make([]string, 0, len(commitContents))
 	selections := map[string][]string{"no paths": nil}
@@ -86,12 +86,9 @@ func TestCommitTakesEachChosenFileFromTheNamedPlace(t *testing.T) {
 		return path == "untracked.txt" || path == "marked-for-adding.txt"
 	})
 	for name, paths := range selections {
-		for _, opts := range []GitCommitOpts{{}, {Amend: true}, {StagedOnly: true}, {StagedOnly: true, Amend: true}} {
+		for _, opts := range []GitCommitOpts{{}, {Amend: true}} {
 			opts.Message, opts.Paths = "chosen", paths
 			label := name
-			if opts.StagedOnly {
-				label += ", staged only"
-			}
 			if opts.Amend {
 				label += ", amend"
 			}
@@ -109,15 +106,11 @@ func checkCommitContent(t *testing.T, opts GitCommitOpts) {
 	index := gittest.Run(t, dir, "ls-files", "--stage")
 	head := committedFiles(t, dir, "HEAD")
 	want := map[string]string{}
-	unknown := false
 	for _, file := range commitContents {
 		chosen := slices.Contains(opts.Paths, file.path)
 		content := file.head
 		switch {
 		case !chosen && len(opts.Paths) > 0:
-		case opts.StagedOnly:
-			content = file.staged
-			unknown = unknown || chosen && file.head == absent && file.staged == absent
 		case chosen && file.head != absent && file.staged == absent:
 			content = absent
 		case chosen || !opts.Amend:
@@ -129,7 +122,7 @@ func checkCommitContent(t *testing.T, opts GitCommitOpts) {
 	}
 	before := gittest.Run(t, dir, "rev-parse", "HEAD")
 	_, err := NewManager().Commit(t.Context(), dir, opts)
-	if unknown || !opts.Amend && maps.Equal(want, head) {
+	if !opts.Amend && maps.Equal(want, head) {
 		if err == nil || gittest.Run(t, dir, "rev-parse", "HEAD") != before {
 			t.Fatalf("a commit without a change to take: %v", err)
 		}
@@ -141,12 +134,6 @@ func checkCommitContent(t *testing.T, opts GitCommitOpts) {
 	testutil.FailErr(t, "commit", err)
 	if got := committedFiles(t, dir, "HEAD"); !maps.Equal(got, want) {
 		t.Fatalf("committed %q, want %q", got, want)
-	}
-	if opts.StagedOnly {
-		if got := gittest.Run(t, dir, "ls-files", "--stage"); got != index {
-			t.Fatalf("committing staged work changed the index:\n%s\nwant\n%s", got, index)
-		}
-		return
 	}
 	for _, file := range commitContents {
 		if slices.Contains(opts.Paths, file.path) {
@@ -166,30 +153,28 @@ func checkCommitContent(t *testing.T, opts GitCommitOpts) {
 func TestChosenFilesDoNotConcludeAnotherChange(t *testing.T) {
 	t.Parallel()
 	for _, command := range []string{"merge", "cherry-pick"} {
-		for _, opts := range []GitCommitOpts{{}, {StagedOnly: true}} {
-			t.Run(fmt.Sprintf("%s, staged only %t", command, opts.StagedOnly), func(t *testing.T) {
-				t.Parallel()
-				dir := conflictFixture(t, command)
-				testutil.FailErr(t, "resolve", os.WriteFile(filepath.Join(dir, "shared.txt"), []byte("both\n"), 0o644))
-				gittest.Run(t, dir, "add", "--", "shared.txt")
-				before := gittest.Run(t, dir, "rev-parse", "HEAD") + gittest.Run(t, dir, "ls-files", "--stage")
-				opts.Message, opts.Paths = "chosen", []string{"shared.txt"}
-				_, err := NewManager().Commit(t.Context(), dir, opts)
-				var refused *OperationError
-				if !errors.As(err, &refused) {
-					t.Fatalf("commit one file of an open %s = %v, want a refusal", command, err)
-				}
-				if after := gittest.Run(t, dir, "rev-parse", "HEAD") + gittest.Run(t, dir, "ls-files", "--stage"); after != before {
-					t.Fatalf("the refused commit changed the repository:\n%s\nwant\n%s", after, before)
-				}
-				opts.Paths = nil
-				_, err = NewManager().Commit(t.Context(), dir, opts)
-				testutil.FailErr(t, "conclude with every file", err)
-				if got := committedFiles(t, dir, "HEAD"); got["theirs.txt"] != "theirs\n" || got["shared.txt"] != "both\n" {
-					t.Fatalf("concluded with %q", got)
-				}
-			})
-		}
+		t.Run(command, func(t *testing.T) {
+			t.Parallel()
+			dir := conflictFixture(t, command)
+			testutil.FailErr(t, "resolve", os.WriteFile(filepath.Join(dir, "shared.txt"), []byte("both\n"), 0o644))
+			gittest.Run(t, dir, "add", "--", "shared.txt")
+			before := gittest.Run(t, dir, "rev-parse", "HEAD") + gittest.Run(t, dir, "ls-files", "--stage")
+			opts := GitCommitOpts{Message: "chosen", Paths: []string{"shared.txt"}}
+			_, err := NewManager().Commit(t.Context(), dir, opts)
+			var refused *OperationError
+			if !errors.As(err, &refused) {
+				t.Fatalf("commit one file of an open %s = %v, want a refusal", command, err)
+			}
+			if after := gittest.Run(t, dir, "rev-parse", "HEAD") + gittest.Run(t, dir, "ls-files", "--stage"); after != before {
+				t.Fatalf("the refused commit changed the repository:\n%s\nwant\n%s", after, before)
+			}
+			opts.Paths = nil
+			_, err = NewManager().Commit(t.Context(), dir, opts)
+			testutil.FailErr(t, "conclude with every file", err)
+			if got := committedFiles(t, dir, "HEAD"); got["theirs.txt"] != "theirs\n" || got["shared.txt"] != "both\n" {
+				t.Fatalf("concluded with %q", got)
+			}
+		})
 	}
 }
 

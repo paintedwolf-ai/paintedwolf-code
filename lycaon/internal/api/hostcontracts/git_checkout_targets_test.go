@@ -228,7 +228,6 @@ func verifyCheckoutCursorMutationsAndRemoval(
 
 	staleCommitW := contractfixture.PostWorktreeJSON(t, srv, fmt.Sprintf("/v1/projects/%s/git/repos/%s/commit?worktree_id=%s", projectID, repoID, idA), map[string]any{
 		"message":       "feat: stale head",
-		"staged_only":   true,
 		"expected_head": "0000000000000000000000000000000000000000",
 	})
 	if staleCommitW.Code != http.StatusConflict {
@@ -236,18 +235,17 @@ func verifyCheckoutCursorMutationsAndRemoval(
 	}
 
 	commitAW := contractfixture.PostWorktreeJSON(t, srv, fmt.Sprintf("/v1/projects/%s/git/repos/%s/commit?worktree_id=%s", projectID, repoID, idA), map[string]any{
-		"message":       "feat: commit staged A",
-		"staged_only":   true,
+		"message":       "feat: commit A",
 		"expected_head": expectedHeadA,
 	})
 	if commitAW.Code != http.StatusOK {
-		t.Fatalf("commit staged_only A = %d body=%s", commitAW.Code, commitAW.Body.String())
+		t.Fatalf("commit A = %d body=%s", commitAW.Code, commitAW.Body.String())
 	}
 	headCommittedA := strings.TrimSpace(gittest.Run(t, siblingA, "show", "HEAD:shared.txt"))
 	workingA, err := os.ReadFile(filepath.Join(siblingA, "shared.txt"))
 	testutil.FailErr(t, "read working A", err)
-	if headCommittedA != "staged-A" || string(workingA) != "unstaged-A\n" {
-		t.Fatalf("staged_only commit should commit staged-A and preserve unstaged-A: committed=%q working=%q", headCommittedA, string(workingA))
+	if headCommittedA != "unstaged-A" || string(workingA) != "unstaged-A\n" {
+		t.Fatalf("a commit should take the selected checkout's file as it is on disk: committed=%q working=%q", headCommittedA, string(workingA))
 	}
 
 	discardBW := contractfixture.PostWorktreeJSON(t, srv, fmt.Sprintf("/v1/projects/%s/git/repos/%s/discard?worktree_id=%s", projectID, repoID, idB), nil)
