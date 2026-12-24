@@ -59,8 +59,8 @@ func (result pathResult) withCreationKind(operation string) pathResult {
 	return result
 }
 
-// createPlainName performs a call on a name that no floor can refuse where it
-// is (mayRefuse) directly on the caller's directory, with this copy of its
+// createPlainName performs a call on a name the floors allow where it is
+// directly on the caller's directory, with this copy of its
 // path. An open that would follow a final symlink is attempted without
 // following; a symlink there takes the full decision, since its target is the
 // name that would be created or written.
@@ -70,10 +70,10 @@ func (f creationFloors) createPlainName(dirfd int, call pathCall) (pathResult, i
 		return pathResult{}, -1, false
 	}
 	where, err := folderPath(dirfd)
-	if err != nil || f.mayRefuse(where, base) {
+	p := parent{fd: dirfd, base: base, path: joinName(where, base)}
+	if err != nil || f.refusesCall(call.Op, p.path) {
 		return pathResult{}, -1, false
 	}
-	p := parent{fd: dirfd, base: base, path: joinName(where, base)}
 	switch call.Op {
 	case callOpen:
 		if call.Flags&openWriteFlags == 0 {
@@ -150,20 +150,44 @@ func resolveParent(dirfd int, path string, resolve uint64) (parent, error) {
 // nearest ancestor it can spell with "..." beneath. A protected location is
 // shorter, so one that holds the directory holds that ancestor too.
 func folderPath(fd int) (string, error) {
-	where, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
+	where, err := objectPath(fd)
 	if !errors.Is(err, unix.ENAMETOOLONG) {
 		return where, err
 	}
-	above, err := unix.Openat(fd, "..", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return "", err
+	for at := fd; ; {
+		above, err := unix.Openat(at, "..", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if at != fd {
+			_ = unix.Close(at)
+		}
+		if err != nil {
+			return "", err
+		}
+		where, err = objectPath(above)
+		if !errors.Is(err, unix.ENAMETOOLONG) {
+			_ = unix.Close(above)
+			return joinName(where, "..."), err
+		}
+		at = above
 	}
-	defer func() { _ = unix.Close(above) }()
-	where, err = folderPath(above)
-	if err != nil || strings.HasSuffix(where, "/...") {
+}
+
+// objectPath names what a descriptor holds, where the kernel can spell it.
+func objectPath(fd int) (string, error) {
+	return os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
+}
+
+// entryPath names what fd holds after dir and path led to it.
+func entryPath(fd, dir int, path string) (string, error) {
+	where, err := objectPath(fd)
+	if !errors.Is(err, unix.ENAMETOOLONG) {
 		return where, err
 	}
-	return joinName(where, "..."), nil
+	p, err := resolveParent(dir, path, 0)
+	if errors.Is(err, errPlainName) {
+		return folderPath(fd)
+	}
+	p.close()
+	return p.path, err
 }
 
 func joinName(dir, base string) string {
@@ -303,14 +327,7 @@ func (f creationFloors) create(dirfd int, call pathCall) pathResult {
 		return errnoResult(err)
 	}
 	defer p.close()
-	kind := createEntry
-	switch call.Op {
-	case callMkdir:
-		kind = createDirectory
-	case callSymlink:
-		kind = placeEntry
-	}
-	if f.refuses(kind, p.path) {
+	if f.refusesCall(call.Op, p.path) {
 		return refusal(refusalCreate, p)
 	}
 	switch call.Op {
@@ -339,7 +356,7 @@ func plainCreate(dirfd int, call pathCall) error {
 func (f creationFloors) link(olddir, newdir int, call pathCall) pathResult {
 	linkDir, linkName, linkFlags := olddir, call.Path, int(call.Flags)
 	if call.Path == "" && call.Flags&unix.AT_EMPTY_PATH != 0 {
-		where, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(olddir))
+		where, err := entryPath(olddir, olddir, "")
 		if err != nil {
 			return errnoResult(err)
 		}
@@ -578,7 +595,7 @@ func (f creationFloors) metadata(dir int, call pathCall) pathResult {
 	if !readOnlyMount(fd, "") {
 		return pathResult{}
 	}
-	path, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
+	path, err := entryPath(fd, dir, call.Path)
 	if err != nil || !f.outsideWriteGrants(path) {
 		return pathResult{}
 	}

@@ -4,6 +4,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
+
+	"github.com/lycaon/lycaon/internal/fsname"
 )
 
 // NamedFloor protects every entry named Name below the directory Below, at any
@@ -16,62 +23,46 @@ type NamedFloor struct {
 // creationFloors decides the name-creating calls the supervisor performs. A
 // mount protects only an entry that exists at launch, and Landlock cannot
 // refuse one name below a granted directory, so a protected location that does
-// not exist yet is held here by name. Names and paths fold case, as the
-// loaders do, so a case-insensitive directory cannot alias one.
+// not exist yet is held here by name. Paths are compared as a directory that
+// folds names would look them up, whether or not the one at hand does.
 type creationFloors struct {
 	writeRoots []string
 	writeFiles []string
-	// protected are write- and read-floor locations, existing or not.
-	protected               []string
-	pinned                  []string
-	folders                 []string
-	exactControlPlaneWrites []string
+	// protected are write- and read-floor locations, existing or not, by
+	// their folded path.
+	protected map[string]bool
+	// above are the folded names whose entry leads to a protected location.
+	above  map[string]bool
+	pinned []string
 	// names are basenames protected at any depth below a directory.
 	names []NamedFloor
-	// grants are approved writes beneath a protected location.
+	// grants are approved writes beneath a protected location, folded.
 	grants []string
-	// sensitive holds, folded, every component name of a protected location
-	// and every protected basename.
-	sensitive map[string]bool
 }
 
 func newCreationFloors(fs Filesystem) creationFloors {
 	f := creationFloors{
 		writeRoots: append(append([]string(nil), fs.WriteRoots...), fs.Restored...),
-		writeFiles: fs.WriteFiles,
-		names:      fs.ReadOnlyNames, sensitive: map[string]bool{},
-		pinned: fs.PinnedAncestors, folders: fs.HeldFolders,
+		writeFiles: fs.WriteFiles, pinned: fs.PinnedAncestors,
+		protected: map[string]bool{}, above: map[string]bool{},
 	}
-	f.protected = append(append(append(f.protected, fs.ReadOnly...), fs.Hidden...), fs.HeldNames...)
-	f.grants = append(append(append(f.grants, fs.Restored...), fs.WriteFiles...), fs.WriteRoots...)
-	for _, p := range f.protected {
-		for _, component := range strings.Split(filepath.Clean(p), "/") {
-			if component != "" {
-				f.sensitive[strings.ToLower(component)] = true
-			}
+	for _, p := range slices.Concat(fs.ReadOnly, fs.Hidden, fs.HeldNames) {
+		p = foldPath(p)
+		f.protected[p] = true
+		for ; p != "/"; p = filepath.Dir(p) {
+			f.above[p] = true
 		}
 	}
-	for _, path := range slices.Concat(f.pinned, f.folders, f.exactControlPlaneWrites) {
-		f.sensitive[strings.ToLower(filepath.Base(path))] = true
+	for _, p := range fs.HeldFolders {
+		f.above[foldPath(p)] = true
 	}
-	for _, n := range f.names {
-		f.sensitive[strings.ToLower(n.Name)] = true
+	for _, n := range fs.ReadOnlyNames {
+		f.names = append(f.names, NamedFloor{Below: foldPath(n.Below), Name: foldName(n.Name)})
+	}
+	for _, g := range slices.Concat(fs.Restored, fs.WriteFiles, fs.WriteRoots) {
+		f.grants = append(f.grants, foldPath(g))
 	}
 	return f
-}
-
-// mayRefuse reports whether a change to the entry base of the directory dir
-// could be refused: the entry would be a protected location or carry a
-// protected name, both of which end in a sensitive name, or dir is at or below
-// a protected location. A mount covers such a dir only if it existed at launch;
-// one that another process has created since is held here. Any other entry is
-// changed as the caller asked.
-func (f creationFloors) mayRefuse(dir, base string) bool {
-	if f.sensitive[strings.ToLower(base)] {
-		return true
-	}
-	dir = strings.TrimSuffix(dir, " (deleted)")
-	return slices.ContainsFunc(f.protected, func(p string) bool { return atOrUnderFold(dir, p) })
 }
 
 // creation is one name a call would create, link, or move.
@@ -95,7 +86,7 @@ const (
 func (f creationFloors) pinnedAncestorForMove(path string, destination bool) string {
 	path = filepath.Clean(strings.TrimSuffix(path, " (deleted)"))
 	for _, pin := range f.pinned {
-		if strings.EqualFold(path, pin) {
+		if foldPath(path) == foldPath(pin) {
 			return pin
 		}
 	}
@@ -111,82 +102,87 @@ func (f creationFloors) pinnedAncestorForMove(path string, destination bool) str
 
 // refuses reports whether the floors hold path against the creation.
 func (f creationFloors) refuses(kind creation, path string) bool {
-	path = filepath.Clean(strings.TrimSuffix(path, " (deleted)"))
-	if kind == renameSource || kind == placeEntry {
-		for _, exact := range f.exactControlPlaneWrites {
-			if strings.EqualFold(path, exact) {
-				return true
-			}
+	path = foldPath(strings.TrimSuffix(path, " (deleted)"))
+	for p := path; ; p = filepath.Dir(p) {
+		if f.protected[p] && !f.granted(path, p) && (kind != createDirectory || !f.leadsToGrant(path, p)) {
+			return true
 		}
-	}
-	for _, p := range f.protected {
-		if !atOrUnderFold(path, p) {
-			continue
+		if p == "/" {
+			break
 		}
-		if f.granted(path, p) || (kind == createDirectory && f.leadsToGrant(path, p)) {
-			continue
-		}
-		return true
 	}
 	for _, n := range f.names {
-		if path != n.Below && atOrUnderFold(path, n.Below) && strings.EqualFold(filepath.Base(path), n.Name) && !f.exactGrant(path) {
+		if filepath.Base(path) == n.Name && path != n.Below && atOrUnder(path, n.Below) && !slices.Contains(f.grants, path) {
 			return true
 		}
 	}
-	if kind != placeEntry {
-		return false
+	// Above a protected location the entry would place whatever it holds or
+	// leads to there, unreviewed.
+	return kind == placeEntry && f.above[path]
+}
+
+// refusesCall reports whether the floors hold path against a call that makes
+// or removes one name.
+func (f creationFloors) refusesCall(op, path string) bool {
+	switch op {
+	case callUnlink:
+		return f.pinnedAncestorForMove(path, false) != "" || f.refuses(renameSource, path)
+	case callMkdir:
+		return f.refuses(createDirectory, path)
+	case callSymlink:
+		return f.refuses(placeEntry, path)
+	default:
+		return f.refuses(createEntry, path)
 	}
-	// At an ancestor of a protected location the entry would place whatever it
-	// holds or leads to there, unreviewed.
-	for _, folder := range f.folders {
-		if strings.EqualFold(path, folder) {
-			return true
-		}
-	}
-	for _, p := range f.protected {
-		if atOrUnderFold(p, path) {
-			return true
-		}
-	}
-	return false
 }
 
 // granted reports an approved write at or above path inside protected p.
 func (f creationFloors) granted(path, p string) bool {
-	for _, g := range f.grants {
-		if atOrUnderFold(g, p) && atOrUnderFold(path, g) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(f.grants, func(g string) bool { return atOrUnder(g, p) && atOrUnder(path, g) })
 }
 
 // leadsToGrant reports a directory on the way to a grant inside protected p.
 // Everything else created in it stays held.
 func (f creationFloors) leadsToGrant(path, p string) bool {
-	for _, g := range f.grants {
-		if atOrUnderFold(g, p) && atOrUnderFold(g, path) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(f.grants, func(g string) bool { return atOrUnder(g, p) && atOrUnder(g, path) })
 }
 
+// exactGrant reports a grant of this very path.
 func (f creationFloors) exactGrant(path string) bool {
-	for _, g := range f.grants {
-		if strings.EqualFold(filepath.Clean(g), path) {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(f.grants, foldPath(path))
 }
 
-// atOrUnderFold reports whether path is root or below it, comparing each
-// component without case.
-func atOrUnderFold(path, root string) bool {
-	path, root = filepath.Clean(path), filepath.Clean(root)
-	if len(path) < len(root) || !strings.EqualFold(path[:len(root)], root) {
-		return false
+// atOrUnder reports whether a folded path is root or below it.
+func atOrUnder(path, root string) bool {
+	return path == root || root == "/" || strings.HasPrefix(path, root+"/")
+}
+
+// atOrUnderFold is atOrUnder for paths as they are spelled.
+func atOrUnderFold(path, root string) bool { return atOrUnder(foldPath(path), foldPath(root)) }
+
+// foldPath folds every component of an absolute path.
+func foldPath(path string) string {
+	parts := strings.Split(filepath.Clean(path), "/")
+	for i, part := range parts {
+		if folded := foldName(part); folded != "" {
+			parts[i] = folded
+		}
 	}
-	return len(path) == len(root) || root == "/" || path[len(root)] == '/'
+	return strings.Join(parts, "/")
+}
+
+// foldName spells a name the way a filesystem that folds names would look it
+// up: without case, respellings, or characters the comparison ignores.
+func foldName(name string) string {
+	name = fsname.CanonicalBasename(name)
+	if strings.IndexFunc(name, func(r rune) bool { return r >= utf8.RuneSelf }) < 0 {
+		return strings.ToLower(name)
+	}
+	kept := strings.Map(func(r rune) rune {
+		if unicode.In(r, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) {
+			return -1
+		}
+		return r
+	}, norm.NFD.String(name))
+	return norm.NFD.String(cases.Fold().String(kept))
 }
