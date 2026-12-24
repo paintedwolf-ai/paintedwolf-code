@@ -479,9 +479,9 @@ func TestUnreadDatabaseAssignmentIsNotAnAbsentDatabase(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	e.srv.ServeHTTP(w, newAuthedRequest(http.MethodGet, "/v1/sessions/"+e.sessionID+"/investigations?"+url.Values{"root_id": {root}}.Encode(), nil))
-	var failure wire.ErrorResponse
-	testutil.FailErr(t, "decode failure", json.Unmarshal(w.Body.Bytes(), &failure))
-	if w.Code != http.StatusServiceUnavailable || failure.Code != wire.ApiErrorCodeDatabaseUnreadable {
+	var listed wire.InvestigationOptions
+	testutil.FailErr(t, "decode list", json.Unmarshal(w.Body.Bytes(), &listed))
+	if w.Code != http.StatusOK || len(listed.Offers) != 0 || len(listed.Coverage.Gaps) != 1 || listed.Coverage.Gaps[0].Reason != wire.DatabaseGapUnavailable {
 		t.Fatalf("unread investigations listed: %d %s", w.Code, w.Body.String())
 	}
 }

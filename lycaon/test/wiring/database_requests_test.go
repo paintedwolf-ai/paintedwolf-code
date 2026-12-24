@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/llm"
@@ -24,6 +26,11 @@ import (
 // databases that remain. A reader without Python is told of the command alone.
 func TestRequestsNameTheDatabasesOfHeldFolders(t *testing.T) {
 	oracle := newReachOracle(t)
+	surfaces, err := config.Read(config.CoordinatorSurface)
+	testutil.FailErr(t, "read tool surfaces", err)
+	configtest.Overlay(t, map[config.Rel]string{
+		config.CoordinatorSurface: strings.NewReplacer(" python,", "", "    - python\n", "").Replace(string(surfaces)),
+	})
 	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: reachResponses()}))
 	h := BuildForTest(t, WithLLMClient(rec), WithDecider(decide.Absent{}), withGlobalApprovalPosture(gate.PostureBalanced))
 	ctx := t.Context()
