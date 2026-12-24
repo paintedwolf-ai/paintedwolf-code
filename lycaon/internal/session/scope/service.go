@@ -233,7 +233,7 @@ func (m *Service) Applies(ctx context.Context, surface string, sess *api.Session
 	if err != nil || !found {
 		return false, err
 	}
-	return m.trust.Applies(surface, *p), nil
+	return m.trust.Applies(surface, *p)
 }
 
 func (m *Service) SettingsPath(ctx context.Context, sess *api.Session) (string, error) {

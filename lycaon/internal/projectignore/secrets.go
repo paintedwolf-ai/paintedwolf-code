@@ -128,7 +128,9 @@ func ReadSecrets(root string) ([]SecretEntry, []Defect, error) {
 }
 
 type SecretService struct {
-	Trusted   func(context.Context, string) bool
+	// Trusted reports whether the project's declarations apply; an error means
+	// that is unknown.
+	Trusted   func(context.Context, string) (bool, error)
 	Changed   func(context.Context, string)
 	Reviews   SecretReviews
 	Roots     func(context.Context, string) ([]Root, error)
@@ -141,6 +143,10 @@ func (s *SecretService) List(ctx context.Context, projectID string) (SecretCatal
 		return out, ErrUnavailable
 	}
 	roots, err := s.Roots(ctx, projectID)
+	if err != nil {
+		return out, err
+	}
+	trusted, err := s.trusted(ctx, projectID)
 	if err != nil {
 		return out, err
 	}
@@ -157,7 +163,7 @@ func (s *SecretService) List(ctx context.Context, projectID string) (SecretCatal
 		}
 		for _, e := range entries {
 			status := api.SecretIgnoreStatusActive
-			if s.Trusted != nil && !s.Trusted(ctx, projectID) {
+			if !trusted {
 				status = api.SecretIgnoreStatusUntrusted
 			}
 			if e.Expired(time.Now().UTC()) {
@@ -170,6 +176,13 @@ func (s *SecretService) List(ctx context.Context, projectID string) (SecretCatal
 		}
 	}
 	return out, nil
+}
+
+func (s *SecretService) trusted(ctx context.Context, projectID string) (bool, error) {
+	if s.Trusted == nil {
+		return true, nil
+	}
+	return s.Trusted(ctx, projectID)
 }
 
 // ActiveValues re-reads declarations and authority; cached detections remain raw.

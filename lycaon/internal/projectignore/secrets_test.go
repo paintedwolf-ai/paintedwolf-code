@@ -218,7 +218,7 @@ func TestSecretIgnoreAddPreservesFindingsAndRetries(t *testing.T) {
 		t.Fatalf("protected declaration = %v", err)
 	}
 	s.Protected = nil
-	s.Trusted = func(context.Context, string) bool { return false }
+	s.Trusted = func(context.Context, string) (bool, error) { return false, nil }
 	if len(s.ActiveValues(t.Context(), "project")) != 0 {
 		t.Fatal("untrusted declaration applied")
 	}
@@ -314,7 +314,7 @@ func TestSecretIgnoreRemoveWithdrawsExactlyOneDeclaration(t *testing.T) {
 	before, err := Read(root.Path)
 	testutil.FailErr(t, "read document", err)
 	// Withdrawal narrows what the project ignores, so trust does not gate it.
-	s.Trusted = func(context.Context, string) bool { return false }
+	s.Trusted = func(context.Context, string) (bool, error) { return false, nil }
 	testutil.FailErr(t, "withdraw labelled declaration", s.Remove(t.Context(), "project", root.ID, catalog.Rules[0].Key()))
 	testutil.FailErr(t, "withdraw unlabelled declaration", s.Remove(t.Context(), "project", root.ID, catalog.Rules[1].Key()))
 	after, err := Read(root.Path)

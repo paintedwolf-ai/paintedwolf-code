@@ -22,7 +22,9 @@ func (s *SecretService) Add(ctx context.Context, projectID, rootID string, entry
 	if s == nil || s.Roots == nil {
 		return ErrUnavailable
 	}
-	if s.Trusted != nil && !s.Trusted(ctx, projectID) {
+	if trusted, err := s.trusted(ctx, projectID); err != nil {
+		return err
+	} else if !trusted {
 		return ErrUntrusted
 	}
 	if err := entry.Validate(); err != nil {
@@ -40,7 +42,9 @@ func (s *SecretService) Add(ctx context.Context, projectID, rootID string, entry
 			continue
 		}
 		err = Edit(root.Path, "secrets", func(list *yaml.Node) error {
-			if s.Trusted != nil && !s.Trusted(ctx, projectID) {
+			if trusted, err := s.trusted(ctx, projectID); err != nil {
+				return err
+			} else if !trusted {
 				return ErrUntrusted
 			}
 			if s.Protected != nil && s.Protected(ctx, projectID, entry.Value) {
