@@ -12,7 +12,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/hostprocess"
-	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -125,7 +124,7 @@ func psBuiltin(jobs *SessionJobs, spec toolcontract.CommandSpecification) comman
 			return readResult(1), nil
 		}
 		var out strings.Builder
-		writePsCustomFormat(&out, parsed, visible, statuses, ownedByPID, jobs)
+		writePsCustomFormat(ctx, &out, parsed, visible, statuses, ownedByPID, jobs)
 		if _, err := fmt.Fprint(nonNilWriter(streams.Output), out.String()); err != nil {
 			return readFailure(err), err
 		}
@@ -135,14 +134,9 @@ func psBuiltin(jobs *SessionJobs, spec toolcontract.CommandSpecification) comman
 
 // sessionProcesses is the host's process view narrowed to this session's own:
 // its jobs and every process descending from a launch it made. Other
-// processes, and their arguments, are the person's; process_list inspects
-// them after review.
+// processes, and their arguments, are the person's.
 func sessionProcesses(ctx context.Context, jobs *SessionJobs, statuses []jobStatus) ([]hostprocess.VisibleProcess, error) {
-	visible, err := hostprocess.VisibleProcesses(ctx)
-	if err != nil {
-		return nil, err
-	}
-	members, err := lineage.SessionMembers(jobs.SessionID)
+	visible, err := hostprocess.VisibleProcesses(ctx, jobs.SessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -154,9 +148,8 @@ func sessionProcesses(ctx context.Context, jobs *SessionJobs, statuses []jobStat
 	}
 	own := visible[:0]
 	for _, proc := range visible {
-		_, member := members[proc.PID]
 		instance, job := jobInstance[proc.PID]
-		if member || (job && instance == proc.Instance) {
+		if proc.Owned || (job && instance == proc.Instance) {
 			own = append(own, proc)
 		}
 	}

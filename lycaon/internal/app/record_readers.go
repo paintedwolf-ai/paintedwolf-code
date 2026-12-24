@@ -10,14 +10,22 @@ import (
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/app/workflows"
+	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/capabilitygrants"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/hostos"
+	"github.com/lycaon/lycaon/internal/hostprocess"
+	"github.com/lycaon/lycaon/internal/hostrelations"
+	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/recordaccess"
@@ -37,12 +45,15 @@ type recordReaders struct {
 	security  *security.Runtime
 	workflows *workflows.Runtime
 	costs     cost.CostTracker
+	jobs      *bgprocess.Registry
+	stored    *store.Repositories
 }
 
 func (b *serveBuilder) recordReaders() recordReaders {
 	return recordReaders{
 		host: b.execution.Host, git: b.git.mgr, sessions: b.sessions, workers: b.workerRuntime,
 		boards: b.boards, security: b.security, workflows: b.workflows, costs: b.providers.Costs,
+		jobs: b.interactions.Processes, stored: b.storage.Sessions,
 	}
 }
 
@@ -54,6 +65,7 @@ func (b *serveBuilder) wireRecordReaders() {
 	readers := b.recordReaders()
 	b.sessions.Manager.ToolContext.AddRecordReaderBinder(readers.bindCoordination)
 	b.sessions.Manager.ToolContext.AddRecordReaderBinder(readers.bindTranscript)
+	b.sessions.Manager.ToolContext.AddRecordReaderBinder(readers.bindHost)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindSource)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindGit)
 }
@@ -64,6 +76,41 @@ func (r recordReaders) bindTranscript(_ context.Context, tctx tools.ToolContext,
 		return
 	}
 	r.boards.Recall.BindRelations(readers, recall.RelationCaller{ProjectID: tctx.Identity.ProjectID, Topology: recordaccess.Topology(tctx)})
+}
+
+// bindHost attaches the host as this invocation's approval lets it be seen.
+func (r recordReaders) bindHost(_ context.Context, tctx tools.ToolContext, readers *recordrelations.Readers) {
+	if r.jobs == nil {
+		return
+	}
+	hostrelations.Bind(readers, &hostrelations.Source{
+		SessionID: tctx.Identity.SessionID, External: tctx.ObservesHostProcesses(),
+		Capture: hostprocess.CaptureHost, Runs: r.jobs.RunsByLineage, Host: hostos.Host{},
+		Roots: func(ctx context.Context) ([]confine.SandboxRoot, bool) {
+			return r.host.Executor.Boundary.SandboxRoots(ctx, tctx)
+		},
+		Grants: func(ctx context.Context) ([]capabilitygrants.Standing, error) {
+			_, reach, err := r.hostResources(ctx, tctx)
+			if err != nil {
+				return nil, err
+			}
+			return r.host.Executor.Process.CapabilityStandings(ctx, tctx, reach.Offered)
+		},
+		Resources: func(ctx context.Context) (hostresources.Snapshot, error) {
+			snapshot, _, err := r.hostResources(ctx, tctx)
+			return snapshot, err
+		},
+	})
+}
+
+// hostResources reads the snapshot and reach the session's own prompt states.
+func (r recordReaders) hostResources(ctx context.Context, tctx tools.ToolContext) (hostresources.Snapshot, hostresources.Reach, error) {
+	sess, err := r.stored.Sessions.Get(ctx, tctx.Identity.SessionID)
+	if err != nil {
+		return hostresources.Snapshot{}, hostresources.Reach{}, err
+	}
+	snapshot, reach := r.sessions.Manager.Profiles.HostResources(ctx, sess, tctx.ProfileID())
+	return snapshot, reach, nil
 }
 
 // bindGit attaches one visible root's Git history and status, read from

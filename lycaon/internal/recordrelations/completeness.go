@@ -16,6 +16,7 @@ const (
 	ReasonShallowHistory         IncompleteReason = "shallow_history"
 	ReasonLedgerUnavailable      IncompleteReason = "ledger_unavailable"
 	ReasonInventoryRevisionMoved IncompleteReason = "inventory_revision_moved"
+	ReasonUnobserved             IncompleteReason = "unobserved"
 	ReasonBudget                 IncompleteReason = "budget"
 )
 
@@ -25,6 +26,7 @@ var incompleteReasons = []IncompleteReason{
 	ReasonShallowHistory,
 	ReasonLedgerUnavailable,
 	ReasonInventoryRevisionMoved,
+	ReasonUnobserved,
 	ReasonBudget,
 }
 
@@ -52,6 +54,8 @@ func (c Completeness) Allows(r IncompleteReason) bool {
 		return r == ReasonShallowHistory || r == ReasonLedgerUnavailable
 	case InventoryRevision:
 		return r == ReasonInventoryRevisionMoved
+	case HostSnapshot:
+		return r == ReasonUnobserved
 	default:
 		return false
 	}

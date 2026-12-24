@@ -79,7 +79,8 @@ func Lookup(name string) (Relation, bool) {
 type Request struct {
 	Equal map[string]any
 	// Columns are the columns the statement reads, or nil when they are not
-	// known. A reader may skip the work behind a column that is not read.
+	// known. A reader may skip the work behind a column that is not read, and
+	// reports a missing fact only where it was asked for.
 	Columns map[string]bool
 }
 

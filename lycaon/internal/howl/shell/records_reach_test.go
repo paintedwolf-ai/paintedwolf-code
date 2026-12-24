@@ -407,7 +407,7 @@ func TestRecordsReachNoExistenceLeak(t *testing.T) {
 	}
 
 	kEmpty, dEmpty, mEmpty := probe(nil)
-	kFull, dFull, mFull := probe([]recordrelations.ProcessesRow{{Pid: 42, Ppid: 1, Name: "secret-proc", State: "running", Owned: 1, StartedAt: strPtr("2026-12-20T00:00:00Z")}})
+	kFull, dFull, mFull := probe([]recordrelations.ProcessesRow{{Pid: 42, Ppid: 1, Name: "secret-proc", State: strPtr("running"), Owned: 1, StartedAt: strPtr("2026-12-20T00:00:00Z")}})
 	if kEmpty != shell.RecordsNotAvailable || kEmpty != kFull {
 		t.Fatalf("existence leaked via ErrorKind: empty=%q full=%q", kEmpty, kFull)
 	}
@@ -670,7 +670,7 @@ func TestRecordsAskOneCardMixedKindsZeroReadsBeforeApproval(t *testing.T) {
 		},
 		Processes: func(context.Context, recordrelations.Request) ([]recordrelations.ProcessesRow, []recordrelations.Incomplete, error) {
 			processReads++
-			return []recordrelations.ProcessesRow{{Pid: 42, Name: "sleep", State: "running"}}, nil, nil
+			return []recordrelations.ProcessesRow{{Pid: 42, Name: "sleep", State: strPtr("running")}}, nil, nil
 		},
 	}
 	// 1. Mixed-kind query denied: exactly ONE card covering [review, sandbox] and ZERO backing reads.

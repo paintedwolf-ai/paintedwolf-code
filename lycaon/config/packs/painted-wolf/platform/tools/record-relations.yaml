@@ -12,7 +12,8 @@
 # evidence      kind from guidance/evidence-kinds.yaml with identity and content columns, or kind none
 # untrusted     columns that may carry text the host did not write
 # persistable   rows may be copied into a root database
-# completeness  delivery_only | retained_body | ledger_window | git_history | inventory_revision
+# completeness  delivery_only | retained_body | ledger_window | git_history | inventory_revision |
+#               host_snapshot
 # requires      columns a read must pin by equality, each with the relation and
 #               column a host-built example takes a value from (newest by order)
 # disambiguates columns a reader asks for only when the required values name more
@@ -639,7 +640,7 @@ relations:
     evidence: { kind: none }
     untrusted: []
     persistable: false
-    completeness: delivery_only
+    completeness: host_snapshot
     reader: none
   grants:
     database: records
@@ -657,7 +658,7 @@ relations:
     evidence: { kind: none }
     untrusted: [name]
     persistable: false
-    completeness: delivery_only
+    completeness: host_snapshot
     reader: none
   listening_ports:
     database: records
@@ -666,7 +667,7 @@ relations:
     evidence: { kind: none }
     untrusted: []
     persistable: false
-    completeness: delivery_only
+    completeness: host_snapshot
     reader: none
   system_info:
     database: records
@@ -675,7 +676,7 @@ relations:
     evidence: { kind: none }
     untrusted: []
     persistable: false
-    completeness: delivery_only
+    completeness: host_snapshot
     reader: none
   command_results:
     database: records

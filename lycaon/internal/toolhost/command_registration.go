@@ -576,10 +576,6 @@ func registerCommandToolsWithPython(
 	commandStopTool **command.CommandStopTool,
 	pythonRunner **portablePythonRunner,
 ) error {
-	service, err := hostprocess.New()
-	if err != nil {
-		return err
-	}
 	ft := command.NewCommandFailureTracker()
 	hostUtilities, err := hostenv.NewOwners(hostos.Host{}, time.Now, boundary)
 
@@ -595,7 +591,7 @@ func registerCommandToolsWithPython(
 		Boundary:       boundary,
 		Supervisor:     &command.ProgramSupervisor{},
 		Evaluate:       commandprogram.Evaluate,
-		Ports:          service,
+		Ports:          hostprocess.New(),
 		FailureTracker: ft,
 		PortablePython: pyHandler,
 		Builtins: func(tc tools.ToolContext, nested commandprogram.NestedCommand, bound command.NativeBindings) map[string]commandprogram.OperationDispatcher {
