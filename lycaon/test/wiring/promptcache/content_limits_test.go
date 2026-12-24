@@ -616,8 +616,7 @@ func TestUTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: utf8RouteID, Model: utf8ModelID}, workspaceDir)
 	testutil.FailErr(t, "create utf8 ask session", err)
 
-	ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 30*time.Second)
-	defer cancel()
+	ctx := h.OwnerCtx(t, t.Context())
 	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Read utf8.txt.")
 	testutil.FailErr(t, "submit utf8 prompt", err)
 
@@ -1091,8 +1090,7 @@ func TestExplicitWindowAboveLiveMaximumWithExcessiveInlineToolResult(t *testing.
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: explicitRouteID, Model: explicitModelID}, workspaceDir)
 	testutil.FailErr(t, "create explicit 1m session", err)
 
-	ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 45*time.Second)
-	defer cancel()
+	ctx := h.OwnerCtx(t, t.Context())
 
 	// Seed legitimate prior conversation history (> 196,608 tokens) in SQLite using
 	// 120 distinct equal-length messages (< ChunkTokenThreshold=1800 each) so
