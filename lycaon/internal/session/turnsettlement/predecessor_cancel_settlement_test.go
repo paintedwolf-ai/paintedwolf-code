@@ -2,6 +2,7 @@ package turnsettlement
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -9,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/promptresult"
-	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -21,7 +21,7 @@ func hasRetryRequested(svc *Service, sessionID string) bool {
 }
 
 type contendedHandoffState struct {
-	lock         *promptstate.Lock
+	unlock       func()
 	err1         error
 	keepChecking bool
 }
@@ -38,34 +38,33 @@ func prepareContendedDeferredHandoff(
 	t.Helper()
 	lock := h.promptMutex.Acquire(h.sess.ID)
 	lock.Lock()
+	var unlockOnce sync.Once
+	unlock := func() { unlockOnce.Do(lock.Unlock) }
+	t.Cleanup(unlock)
 
-	finishExec := h.rt.CoordinatorLoop().Admission.BeginPromptExecution(predCtx, h.sess.ID)
+	rawFinishExec := h.rt.CoordinatorLoop().Admission.BeginPromptExecution(predCtx, h.sess.ID)
+	var finishOnce sync.Once
+	finishExec := func() { finishOnce.Do(rawFinishExec) }
+	t.Cleanup(finishExec)
+
 	h.svc.Begin(h.sess.ID)
 	_ = h.rt.CoordinatorLoop().Nudges.Nudge(predCtx, h.sess.ID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
 	if !h.rt.CoordinatorLoop().Nudges.HasPendingLoopWakes(h.sess.ID) {
-		finishExec()
-		lock.Unlock()
 		t.Fatal("expected pending loop wake while predecessor turn active")
 	}
 
 	testutil.FailErr(t, "finish deferred busy turn", h.svc.Finish(predCtx, h.sess.ID, false, true, ""))
 	if !h.svc.Pending(h.sess.ID) {
-		finishExec()
-		lock.Unlock()
 		t.Fatal("expected deferred quiescence entry after Finish")
 	}
 
 	err1, keepChecking := h.svc.settlePendingLocked(context.WithoutCancel(predCtx), h.sess.ID)
 	testutil.FailErr(t, "locked pass 1 observing pending wake", err1)
 	if !keepChecking || !h.svc.Pending(h.sess.ID) {
-		finishExec()
-		lock.Unlock()
 		t.Fatalf("expected locked pass 1 to restore entry with keepChecking=true, got keepChecking=%t pending=%t",
 			keepChecking, h.svc.Pending(h.sess.ID))
 	}
 	if hasRetryRequested(h.svc, h.sess.ID) {
-		finishExec()
-		lock.Unlock()
 		t.Fatal("expected retry obligation to be unset before contending quiescence")
 	}
 
@@ -84,41 +83,34 @@ func prepareContendedDeferredHandoff(
 	select {
 	case <-quiesceContended:
 	case <-t.Context().Done():
-		lock.Unlock()
 		t.Fatal("real OnLoopQuiescent callback did not contend while prompt lock was held")
 	}
 	h.rt.CoordinatorLoop().Turns.WaitForAsyncTurns(t.Context())
 	*h.onQuiesce = nil
 
 	if h.rt.CoordinatorLoop().Nudges.HasPendingLoopWakes(h.sess.ID) {
-		lock.Unlock()
 		t.Fatal("expected stale wake to be drained before handoff")
 	}
 	if h.rt.CoordinatorLoop().Turns.Busy() {
-		lock.Unlock()
 		t.Fatal("expected async turn registry to be drained after stale wake")
 	}
 	if !h.svc.Pending(h.sess.ID) {
-		lock.Unlock()
 		t.Fatal("expected deferred entry to remain pending after contended quiescence")
 	}
 	if !hasRetryRequested(h.svc, h.sess.ID) {
-		lock.Unlock()
 		t.Fatal("expected retry obligation to be recorded before introducing successor")
 	}
 	stillBusy, err := h.store.Sessions.Get(t.Context(), h.sess.ID)
 	testutil.FailErr(t, "read session before lock release", err)
 	if stillBusy.Status != api.SessionStatusBusy {
-		lock.Unlock()
 		t.Fatalf("session status before lock release = %s, want busy", stillBusy.Status)
 	}
 	if got := collectIdleEvents(t, h.eventCh); len(got) != 0 {
-		lock.Unlock()
 		t.Fatalf("unexpected premature idle events before handoff: %+v", got)
 	}
 
 	return contendedHandoffState{
-		lock:         lock,
+		unlock:       unlock,
 		err1:         err1,
 		keepChecking: keepChecking,
 	}
@@ -194,8 +186,17 @@ func TestQuiescenceSettlement_PredecessorCancelAcrossSuccessorBegin(t *testing.T
 			predCtx, predCancel := context.WithCancel(t.Context())
 			defer predCancel()
 
+			var releaseOnce sync.Once
+			releaseSuccessorTurn := func() {
+				releaseOnce.Do(func() { close(releaseSuccessor) })
+			}
+			defer func() {
+				releaseSuccessorTurn()
+				h.rt.CoordinatorLoop().Turns.WaitForAsyncTurns(context.Background())
+			}()
+
 			state := prepareContendedDeferredHandoff(t, h, predCtx)
-			state.lock.Unlock()
+			state.unlock()
 
 			if tc.cancelBeforeSuccessor {
 				predCancel()
@@ -215,11 +216,9 @@ func TestQuiescenceSettlement_PredecessorCancelAcrossSuccessorBegin(t *testing.T
 			}
 
 			if h.svc.Pending(h.sess.ID) {
-				close(releaseSuccessor)
 				t.Fatal("expected successor Begin to clear predecessor deferred entry")
 			}
 			if hasRetryRequested(h.svc, h.sess.ID) {
-				close(releaseSuccessor)
 				t.Fatal("expected successor Begin to clear predecessor retry obligation")
 			}
 
@@ -240,38 +239,31 @@ func TestQuiescenceSettlement_PredecessorCancelAcrossSuccessorBegin(t *testing.T
 			// Verify successor ownership, no early idle, no extra prompt, no consumed
 			// successor work, and no host shutdown implication while successor is held.
 			if got := collectIdleEvents(t, h.eventCh); len(got) != 0 {
-				close(releaseSuccessor)
 				t.Fatalf("unexpected early idle events while successor active: %+v", got)
 			}
 			whileActive, err := h.store.Sessions.Get(t.Context(), h.sess.ID)
 			testutil.FailErr(t, "read session while successor active", err)
 			if whileActive.Status != api.SessionStatusBusy {
-				close(releaseSuccessor)
 				t.Fatalf("session status while successor active = %s, want busy", whileActive.Status)
 			}
 			if promptCalls.Load() != 1 {
-				close(releaseSuccessor)
 				t.Fatalf("RunPrompt calls while successor active = %d, want 1", promptCalls.Load())
 			}
 			if successorWorkCompleted.Load() {
-				close(releaseSuccessor)
 				t.Fatal("successor work completed before release barrier")
 			}
 			if !h.rt.CoordinatorLoop().Admission.PromptExecutionActive(h.sess.ID) {
-				close(releaseSuccessor)
 				t.Fatal("expected successor prompt execution ownership to remain active")
 			}
 			if !h.rt.CoordinatorLoop().Turns.Active(h.sess.ID) || !h.rt.CoordinatorLoop().Turns.Busy() {
-				close(releaseSuccessor)
 				t.Fatal("expected successor async turn to remain active in registry")
 			}
 			if got := h.svc.Disposition(true); got != api.SessionIdleDispositionTurnError {
-				close(releaseSuccessor)
 				t.Fatalf("Disposition(true) after caller cancel = %q, want turn_error (not shutdown)", got)
 			}
 
 			// Let the successor finish normally, then drain and join.
-			close(releaseSuccessor)
+			releaseSuccessorTurn()
 			select {
 			case <-successorExited:
 			case <-t.Context().Done():
@@ -331,7 +323,7 @@ func TestQuiescenceSettlement_CancelledPredecessorWithdrawnWakeSettlesOnce(t *te
 	defer predCancel()
 
 	state := prepareContendedDeferredHandoff(t, h, predCtx)
-	state.lock.Unlock()
+	state.unlock()
 	predCancel()
 
 	// Mirror Drain's context.WithoutCancel boundary into settlePendingAfterUnlock
@@ -438,7 +430,7 @@ func TestQuiescenceSettlement_CancelledPredecessorLiveObligationStaysBusy(t *tes
 	defer predCancel()
 
 	state := prepareContendedDeferredHandoff(t, h, predCtx)
-	state.lock.Unlock()
+	state.unlock()
 	predCancel()
 
 	testutil.FailErr(t, "post-unlock handoff with live obligation",
@@ -482,22 +474,22 @@ func TestQuiescenceSettlement_HostShutdownReportsInterrupted(t *testing.T) {
 		},
 	)
 
-	finishExec := h.rt.CoordinatorLoop().Admission.BeginPromptExecution(ctx, h.sess.ID)
+	rawFinishExec := h.rt.CoordinatorLoop().Admission.BeginPromptExecution(ctx, h.sess.ID)
+	var finishOnce sync.Once
+	finishExec := func() { finishOnce.Do(rawFinishExec) }
+	defer finishExec()
 	h.svc.Begin(h.sess.ID)
 	h.svc.BeginShutdown()
 
 	if got := h.svc.Disposition(true); got != api.SessionIdleDispositionInterrupted {
-		finishExec()
 		t.Fatalf("Disposition(true) during shutdown = %q, want interrupted", got)
 	}
 	if got := h.svc.Disposition(false); got != api.SessionIdleDispositionCompleted {
-		finishExec()
 		t.Fatalf("Disposition(false) during shutdown = %q, want completed", got)
 	}
 
 	testutil.FailErr(t, "Finish failed turn during shutdown", h.svc.Finish(ctx, h.sess.ID, true, true, ""))
 	if !h.svc.Pending(h.sess.ID) {
-		finishExec()
 		t.Fatal("expected deferred interrupted settlement after failed Finish")
 	}
 	finishExec()
