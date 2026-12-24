@@ -51,6 +51,7 @@ func (p sourceMutationPlan) ledgerInput(operationID string) sourceledger.RecordI
 		in.BeforeSize, in.AfterSize = p.BeforeSize, p.AfterSize
 	case api.SourceChangeOpDelete:
 		in.Before, in.BeforeSHA256, in.BeforeSize = p.Before, p.BaseSHA256, p.BeforeSize
+		in.MovedTo = p.MovedTo
 	}
 	return in
 }

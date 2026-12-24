@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -230,9 +231,12 @@ func (s *MergeService) promotedSourceFacts(
 		if s.SourceLedger != nil {
 			if resolver := s.SourceHistory; resolver != nil {
 				// The record points at merged bytes while retaining worker attribution.
-				record.FileID, record.DerivedFromVersionID, _ = resolver.JobVersionForPath(
+				record.FileID, record.DerivedFromVersionID, err = resolver.JobVersionForPath(
 					ctx, projectID, task.ID, target.rootID, target.relPath,
 				)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return promotionSourceFacts{}, fmt.Errorf("read the identity of promoted source %s: %w", target.relPath, err)
+				}
 			}
 			facts.records = append(facts.records, record)
 		}

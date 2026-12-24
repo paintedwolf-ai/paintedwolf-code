@@ -100,7 +100,6 @@ type SourceHistoryMutationRequest struct {
 	ExpectedEntryID string
 	SessionID       string
 	Turn            int
-	Prepare         func(context.Context, SourceRenamePlan) error
 }
 
 type SourceHistoryMutationResult struct {
@@ -196,9 +195,10 @@ func (s *SourceMutationService) applyHistory(ctx context.Context, operationID st
 		if plan.Kind == "restore" && sourceMutationPathExists(plan.AbsPath) {
 			return nil, ErrSourceMutationDiverged
 		}
-		if plan.Kind == "rename" && req.Prepare != nil {
-			if prepareErr := req.Prepare(ctx, SourceRenamePlan{OperationID: operationID, RootID: plan.RootID, From: plan.FromPath, To: plan.ToPath}); prepareErr != nil {
-				return nil, prepareErr
+		plan.BranchID = p.BranchForRoot(plan.RootID)
+		if plan.Kind == sourcePlanRename {
+			if err := s.Journal.requireNoUnsavedText(ctx, p.SourceID(), plan.BranchID, plan.RootID, plan.ToPath); err != nil {
+				return nil, err
 			}
 		}
 		plan.SessionID, plan.Turn = strings.TrimSpace(req.SessionID), req.Turn
@@ -434,6 +434,7 @@ func historyPlan(plan sourceMutationPlan) sourceMutationPlan {
 	plan.CrossVolume = false
 	plan.HoldAbs, plan.DestinationIdentity = "", ""
 	plan.HoldStarted = false
+	plan.MovedTo = nil
 	plan.MoveCleanupStarted = false
 	if plan.Kind == "rename" {
 		plan.TreeSHA = ""

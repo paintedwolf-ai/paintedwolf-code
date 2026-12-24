@@ -17,6 +17,7 @@ type Ledger interface {
 	sourceledger.FileTracker
 	Prepare(context.Context, []sourceledger.RecordInput) (sourceledger.PreparedRecording, error)
 	PrepareHeldEdit(context.Context, sourceledger.HeldEdit) (sourceledger.PreparedHeldEdit, error)
+	OnDocumentsMoved(func(context.Context, []string))
 }
 
 type serviceCore struct {
@@ -152,6 +153,7 @@ func New(store *Store, ledger Ledger, history *sourceledger.History, roots RootS
 	s.LifecycleService.s = s
 	s.filesystemSynchronizer.s = s
 	s.externalReconciler.s = s
+	ledger.OnDocumentsMoved(s.documentsMoved)
 	return s
 }
 

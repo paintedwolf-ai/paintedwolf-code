@@ -2933,11 +2933,6 @@
           "file_applied",
           "diverged"
         ],
-        "holds_retarget": [
-          "prepared",
-          "file_applied",
-          "committed"
-        ],
         "in_flight": [
           "prepared",
           "file_applied"
