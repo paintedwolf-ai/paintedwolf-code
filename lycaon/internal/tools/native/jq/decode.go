@@ -15,28 +15,29 @@ import (
 	"gopkg.in/op/go-logging.v1"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/tools/native/docedit"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
 
-const maxDocumentDepth = 32
+var silenceYqlibLogging sync.Once
 
-var (
-	errDocumentDepthExceeded = errors.New("document depth exceeded")
-	silenceYqlibLogging      sync.Once
-)
+// silenceYqlib keeps the library's own log off the host's output.
+func silenceYqlib() {
+	silenceYqlibLogging.Do(func() { logging.SetLevel(logging.ERROR, "yq-lib") })
+}
 
 type documentFormat struct {
 	priority   int
 	extensions []string
-	parse      func(string) (editDocument, error)
+	open       func(string) (*docedit.Document, error)
 }
 
 // Auto detection tries concrete decoders in priority order.
 var documentFormats = map[string]documentFormat{
 	"auto": {},
-	"json": {1, []string{".json"}, parseJSONEdit},
-	"yaml": {2, []string{".yaml", ".yml"}, func(text string) (editDocument, error) { return parseYAMLEdit(text) }},
-	"toml": {3, []string{".toml"}, parseTOMLEdit},
+	"json": {1, []string{".json"}, docedit.OpenJSON},
+	"yaml": {2, []string{".yaml", ".yml"}, openYAML},
+	"toml": {3, []string{".toml"}, docedit.OpenTOML},
 }
 
 func formatsByPriority() []string {
@@ -76,9 +77,7 @@ func DetectFormat(path, explicit string) (string, error) {
 
 // DecodeYAMLStream returns all documents in source order.
 func DecodeYAMLStream(data []byte) ([]any, error) {
-	silenceYqlibLogging.Do(func() {
-		logging.SetLevel(logging.ERROR, "yq-lib")
-	})
+	silenceYqlib()
 	docs, err := yqlib.ReadDocuments(bytes.NewReader(data), yqlib.NewYamlDecoder(yqlib.ConfiguredYamlPreferences))
 	if err != nil {
 		return nil, err
@@ -92,8 +91,8 @@ func DecodeYAMLStream(data []byte) ([]any, error) {
 		if !ok || node == nil {
 			continue
 		}
-		if candidateDepth(node) > maxDocumentDepth {
-			return nil, errDocumentDepthExceeded
+		if candidateDepth(node) > docedit.MaxDepth {
+			return nil, docedit.ErrDepth
 		}
 		v, err := candidateToAny(node)
 		if err != nil {

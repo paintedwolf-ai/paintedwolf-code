@@ -8,8 +8,8 @@ when: paintedwolf.operation in ["jq", "command"] && paintedwolf.rejection_code =
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:jq_edit
-message: jq_edit program produced several documents from one
-what: The jq program produced {{ paintedwolf.count }} documents from the single document {{ paintedwolf.path }}; nothing was written.
+message: the program produced several documents from one
+what: The program produced {{ paintedwolf.count }} documents from the single document {{ paintedwolf.path }}; nothing was written.
 cause: The program emits several values, for example by iterating with `.[]` or using `,` at the top level.
 why: A single document written back as a stream would change what the file is.
 fix: Update the document inside one expression, for example `.items |= map(...)` instead of `.items[] | ...`.

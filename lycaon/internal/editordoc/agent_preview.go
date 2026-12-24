@@ -3,7 +3,6 @@ package editordoc
 import (
 	"context"
 
-	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/textfile"
 )
 
@@ -39,20 +38,19 @@ func (a *AgentService) PreviewAgentEdits(ctx context.Context, inputs []AgentEdit
 		if err != nil {
 			return nil, err
 		}
-		limits := textfile.LimitsForRaw(projectsource.SourceWriteMaxBytes)
-		beforeContent, err := s.serializeDocumentContent(ctx, d, d.Draft, nil)
+		beforeText, err := s.documentFileText(ctx, d, d.Draft, nil)
 		if err != nil {
 			return nil, err
 		}
-		before, err := textfile.EncodeBounded(beforeContent, d.Encoding, limits)
+		before, err := beforeText.bytes()
 		if err != nil {
 			return nil, err
 		}
-		afterContent, err := s.serializeDocumentContent(ctx, d, plan.content, nil)
+		afterText, err := s.agentFileText(ctx, d, plan.content, in, nil)
 		if err != nil {
 			return nil, err
 		}
-		after, err := textfile.EncodeBounded(afterContent, d.Encoding, limits)
+		after, err := afterText.bytes()
 		if err != nil {
 			return nil, err
 		}

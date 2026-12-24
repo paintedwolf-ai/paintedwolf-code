@@ -171,7 +171,7 @@ func TestPythonYqSpellingsRunJqOverYAML(t *testing.T) {
 	}
 	r := h.exec("", "yq", "-i", "-y", ".name = \"web\"", "cfg.yaml")
 	r.expect(t, "python yq -i -y", "", 0)
-	if got, want := h.disk("cfg.yaml"), "server:\n  port: 8080\n  hosts:\n    - a\n    - b\nname: web\n"; got != want || r.result.EffectCertainty != toolcontract.EffectCompleted {
+	if got, want := h.disk("cfg.yaml"), "# settings\nserver:\n  port: 8080 # the port\n  hosts: [a, b]\nname: web\n"; got != want || r.result.EffectCertainty != toolcontract.EffectCompleted {
 		t.Fatalf("disk %q want %q result %+v", got, want, r.result)
 	}
 	h2 := newHarness(t, yqFiles)

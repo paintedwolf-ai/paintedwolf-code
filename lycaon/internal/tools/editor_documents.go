@@ -120,11 +120,15 @@ type EditorDocumentEdit struct {
 	ExpectedRevision int64
 	ReviewedRevision int64
 	Content          string
-	OperationID      string
-	SessionID        string
-	Turn             int
-	ToolCallID       string
-	ToolName         string
+	// Encoding makes Content the finished text of the file: it lands in this
+	// encoding with its own line endings, and the document takes over both.
+	// Empty keeps the document's.
+	Encoding    string
+	OperationID string
+	SessionID   string
+	Turn        int
+	ToolCallID  string
+	ToolName    string
 	// Pin admits a program edit only at its captured state: no read basis,
 	// anchoring or retry. ExpectedRevision equals Pin.Revision.
 	Pin *EditorDocumentPin

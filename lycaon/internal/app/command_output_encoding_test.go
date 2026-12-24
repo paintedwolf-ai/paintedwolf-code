@@ -1,0 +1,118 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
+)
+
+type finishedFile struct {
+	name, text, encoding string
+	before, after        []byte
+}
+
+// finishedFiles changes text, encoding and line endings in every combination.
+func finishedFiles(t *testing.T) []finishedFile {
+	t.Helper()
+	const text = "name: old\nnote: Grüße 😀\nlast: 1\n"
+	changes := map[string]string{
+		"same":  text,
+		"lf":    strings.Replace(text, "old", "new", 1),
+		"crlf":  strings.ReplaceAll(text, "\n", "\r\n"),
+		"mixed": strings.Replace(text, "old\n", "new\r\n", 1),
+	}
+	var files []finishedFile
+	for _, from := range testutil.SelfIdentifyingTextEncodings() {
+		for _, to := range testutil.SelfIdentifyingTextEncodings() {
+			for change, content := range changes {
+				if from == to && change == "same" {
+					continue
+				}
+				files = append(files, finishedFile{name: fmt.Sprintf("%s-%s-%s.txt", from, to, change), text: content, encoding: to,
+					before: testutil.EncodeTextFixture(t, text, from), after: testutil.EncodeTextFixture(t, content, to)})
+			}
+		}
+	}
+	return files
+}
+
+func (f *revisionFixture) exactWrite(t *testing.T, name string, raw []byte) error {
+	t.Helper()
+	destination, err := f.revisions.CaptureDestination(t.Context(), f.tctx, name)
+	testutil.FailErr(t, "capture "+name, err)
+	_, err = f.write.Apply(t.Context(), native.WriteInput{Path: name, Exact: true, Bytes: raw, Admission: native.WriteExecutionPinned, Destination: destination}, f.tctx)
+	return err
+}
+
+// What a command writes are the finished bytes of the file. An open document
+// takes over their text, encoding and line endings; a file without one gets
+// the same bytes, and either change is reviewed once by its real hashes.
+func TestCommandOutputLandsTheSameInOpenAndClosedFiles(t *testing.T) {
+	files := finishedFiles(t)
+	seed := map[string]string{}
+	for _, file := range files {
+		seed[file.name] = string(file.before)
+	}
+	for _, state := range []string{"open", "unsaved", "closed"} {
+		t.Run(state, func(t *testing.T) {
+			f := newRevisionFixture(t, seed)
+			if state == "closed" {
+				f.tctx.Source.EditorDocuments = nil
+			}
+			for _, file := range files {
+				if state == "unsaved" {
+					f.personTypes(t, t.Context(), file.name, "a person's text\n")
+				}
+				var reviewed []tools.FileChange
+				f.tctx.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+					reviewed = append(reviewed, changes...)
+					return nil
+				}
+				testutil.FailErr(t, "write "+file.name, f.exactWrite(t, file.name, file.after))
+				if got := f.disk(t, file.name); got != string(file.after) {
+					t.Errorf("%s holds %q, want %q", file.name, got, file.after)
+				}
+				if len(reviewed) != 1 || reviewed[0].Preview.AfterSHA256 != textfile.SHA256(file.after) ||
+					(state != "unsaved" && reviewed[0].Preview.BeforeSHA256 != textfile.SHA256(file.before)) {
+					t.Errorf("%s was reviewed as %+v", file.name, reviewed)
+				}
+				if state == "closed" {
+					continue
+				}
+				doc, ok, err := f.adapter.OpenDocument(t.Context(), f.project.ID, f.project.SourceBranch, f.rootID, file.name)
+				testutil.FailErr(t, "document "+file.name, err)
+				if !ok || doc.Dirty || doc.Diverged || doc.Encoding != file.encoding || doc.Text != strings.ReplaceAll(file.text, "\r\n", "\n") {
+					t.Errorf("%s is open as %+v", file.name, doc)
+				}
+			}
+		})
+	}
+}
+
+// A document keeps the encoding its file has until the file has another.
+func TestCommandOutputKeepsTheEncodingWhenTheSaveFails(t *testing.T) {
+	const text = "name: old\n"
+	before := testutil.EncodeTextFixture(t, text, textfile.UTF16LEBOM)
+	f := newRevisionFixture(t, map[string]string{"dir/a.txt": string(before)})
+	dir := filepath.Join(f.root, "dir")
+	testutil.FailErr(t, "hold the save", os.Chmod(dir, 0o555))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	var unpublished *native.UnpublishedWrite
+	if err := f.exactWrite(t, "dir/a.txt", []byte(text)); !errors.As(err, &unpublished) {
+		t.Fatalf("held write: %v", err)
+	}
+	doc, _, err := f.adapter.OpenDocument(t.Context(), f.project.ID, f.project.SourceBranch, f.rootID, "dir/a.txt")
+	testutil.FailErr(t, "document", err)
+	if doc.Encoding != textfile.UTF16LEBOM || f.disk(t, "dir/a.txt") != string(before) {
+		t.Fatalf("document=%+v", doc)
+	}
+}

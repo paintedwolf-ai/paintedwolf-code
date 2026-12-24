@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -56,7 +57,7 @@ func (t *WriteTool) applyPinned(ctx context.Context, input WriteInput, tctx tool
 		before = &text
 	}
 	return t.writeText(ctx, tctx, resolved, st, before, input, func(final string) (landing, error) {
-		landed, err := landPinnedText(ctx, tctx, resolved, st, input, final, func() error { return revisions.Verify(ctx, tctx, input.Sources...) })
+		landed, err := landPinnedText(ctx, tctx, resolved, st, input, final, "", func() error { return revisions.Verify(ctx, tctx, input.Sources...) })
 		if conflictsWithPin(err) {
 			return landing{}, &ExecutionRevisionConflict{Path: resolved.DisplayPath, Pinned: input.Destination, Cause: err}
 		}
@@ -84,8 +85,10 @@ func conflictsWithPin(err error) bool {
 
 // landPinnedText lands through the same document owner or write door as a
 // conversational write. admitSources runs after review, immediately before
-// acceptance, so inputs cannot silently refresh while approval waits.
-func landPinnedText(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, st sourceview.Text, input WriteInput, newContent string, admitSources func() error) (landing, error) {
+// acceptance, so inputs cannot silently refresh while approval waits. An
+// encoding makes newContent the finished file, which an open document takes
+// over; empty keeps the representation the destination has.
+func landPinnedText(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, st sourceview.Text, input WriteInput, newContent, encoding string, admitSources func() error) (landing, error) {
 	if err := guardMutationContent("write", resolved.DisplayPath, newContent); err != nil {
 		return landing{}, err
 	}
@@ -110,7 +113,7 @@ func landPinnedText(ctx context.Context, tctx tools.ToolContext, resolved projec
 		return landing{}, &toolrejection.ToolReject{Code: policycode.EditorDocumentChanging, Data: map[string]any{"path": resolved.DisplayPath}}
 	}
 	pin := input.Destination
-	edit := tools.EditorDocumentEdit{DocumentID: st.Editor.ID, ExpectedRevision: pin.DocumentRevision, Content: newContent,
+	edit := tools.EditorDocumentEdit{DocumentID: st.Editor.ID, ExpectedRevision: pin.DocumentRevision, Content: newContent, Encoding: encoding,
 		OperationID: uuid.NewString(), SessionID: tctx.Identity.SessionID, Turn: tctx.Identity.UserTurn, ToolCallID: tctx.Identity.ToolCallID, ToolName: "write",
 		Pin: &tools.EditorDocumentPin{Revision: pin.DocumentRevision, BaseSHA256: pin.DiskSHA256, Absent: pin.DiskSHA256 == ""}}
 	previews, err := documents.PreviewAgentEdits(ctx, tctx.Identity.ProjectID, []tools.EditorDocumentEdit{edit})
@@ -155,10 +158,11 @@ func landPinnedText(ctx context.Context, tctx tools.ToolContext, resolved projec
 }
 
 // applyPinnedBytes publishes exact program output at the captured destination.
-// An open document still owns its path and receives the bytes as text; other
-// destinations land byte for byte through the reviewed, recoverable stream
-// door. Text output keeps the write gates (content review, syntax health);
-// binary output is reviewed by size and hash, never by its raw bytes.
+// An open document still owns its path and takes over the text and encoding of
+// the bytes; other destinations receive them through the reviewed, recoverable
+// stream door. Either way the file holds the bytes as given. Text output keeps
+// the write gates (content review, syntax health); binary output is reviewed
+// by size and hash, never by its raw bytes.
 func (t *WriteTool) applyPinnedBytes(ctx context.Context, input WriteInput, tctx tools.ToolContext, resolved projectpaths.Resolved) (WriteResult, error) {
 	if !capturedPin(input.Destination, toolcontract.DestinationRevision) || !sameLocation(resolved, input.Destination) {
 		return WriteResult{}, unsupportedWriteAdmission()
@@ -206,18 +210,28 @@ func (t *WriteTool) applyPinnedBytes(ctx context.Context, input WriteInput, tctx
 	admitSources := func() error { return revisions.Verify(ctx, tctx, input.Sources...) }
 	exists := current.Mode != toolcontract.AbsentRevision
 	if st.Editor != nil {
-		if !utf8.Valid(input.Bytes) {
+		finished := input.Bytes
+		if input.Append && exists {
+			finished = append(raw, finished...)
+		}
+		content, detected, err := textfile.Decode(finished, textfile.LimitsForRaw(readcaps.MaxMutationBytes))
+		if errors.Is(err, textfile.ErrRawTooLarge) || errors.Is(err, textfile.ErrTextTooLarge) {
+			return WriteResult{}, sourceview.MutationSizeReject("write", resolved.DisplayPath, int64(len(finished)))
+		}
+		if err != nil {
 			return WriteResult{}, &toolrejection.ToolReject{Code: policycode.WriteBinaryDenied, Data: map[string]any{
-				"path": resolved.DisplayPath, "bytes": len(input.Bytes), "reason": "binary output into an open text document", "max_file_bytes": readcaps.MaxMutationBytes,
+				"path": resolved.DisplayPath, "bytes": len(finished), "reason": err.Error() + " in an open text document", "max_file_bytes": readcaps.MaxMutationBytes,
 			}}
 		}
-		content := string(input.Bytes)
-		if input.Append && exists {
-			content = st.Content + content
-		}
-		before := st.Content
-		return t.writeText(ctx, tctx, resolved, st, &before, WriteInput{Path: input.Path, Content: content, Destination: input.Destination}, func(final string) (landing, error) {
-			landed, err := landPinnedText(ctx, tctx, resolved, st, input, final, admitSources)
+		// The review compares text with text; the program's line endings return
+		// to what it leaves.
+		before, text := st.Content, strings.ReplaceAll(content, "\r\n", "\n")
+		return t.writeText(ctx, tctx, resolved, st, &before, WriteInput{Path: input.Path, Content: text, Destination: input.Destination}, func(final string) (landing, error) {
+			finished, _, err := textfile.WithLineEndingsOf(content, final)
+			if err != nil {
+				return landing{}, err
+			}
+			landed, err := landPinnedText(ctx, tctx, resolved, st, input, finished, detected.Encoding, admitSources)
 			if conflictsWithPin(err) {
 				return landing{}, &ExecutionRevisionConflict{Path: resolved.DisplayPath, Pinned: input.Destination, Cause: err}
 			}

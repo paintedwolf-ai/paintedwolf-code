@@ -111,7 +111,7 @@ func TestSourceMutatingLandingDoorsRecordAuthenticWritesThroughDelivery(t *testi
 					DocumentRevision: ed.Revision,
 					DiskSHA256:       beforeSHA,
 				}
-				landed, err := landPinnedText(t.Context(), tctx, resolved, st, WriteInput{Destination: pin}, afterText, func() error { return nil })
+				landed, err := landPinnedText(t.Context(), tctx, resolved, st, WriteInput{Destination: pin}, afterText, "", func() error { return nil })
 				testutil.FailErr(t, "pinned editor door landPinnedText", err)
 				if !landed.saved {
 					t.Fatalf("expected saved pinned editor landing, got %+v", landed)

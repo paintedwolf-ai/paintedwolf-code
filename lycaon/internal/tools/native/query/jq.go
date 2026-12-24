@@ -64,7 +64,11 @@ type usageFailure struct{ message string }
 func (e *usageFailure) Error() string { return e.message }
 
 func runJqLanguage(inv *invocation, dialect jqDialect) error {
-	err := runJqProgram(inv, dialect)
+	return inv.reportUsage(runJqProgram(inv, dialect))
+}
+
+// reportUsage prints a command-line error and ends the run with its status.
+func (inv *invocation) reportUsage(err error) error {
 	var usage *usageFailure
 	if errors.As(err, &usage) {
 		_, _ = fmt.Fprintf(inv.stderr, "jq: %s\nUse jq --help for help with command-line options,\nor see the jq manpage, or online docs  at https://jqlang.org\n", usage.message)
