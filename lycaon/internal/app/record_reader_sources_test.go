@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/board"
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -26,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/recordaccess"
@@ -50,6 +52,22 @@ func (s stubCheckpointLoader) LoadManifest(checkpointID string) (checkpoint.Mani
 		return checkpoint.Manifest{}, checkpoint.ErrCheckpointNotFound
 	}
 	return m, nil
+}
+
+// admitRunningRound gives a worker a round for a job that runs; a job that ended takes no round.
+func admitRunningRound(t *testing.T, records *workerrecords.Store, coord workerrecords.Actor, workerID, jobID string) {
+	t.Helper()
+	_, err := records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "admit-" + jobID}, workerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
+	testutil.FailErr(t, "admit round for "+jobID, err)
+}
+
+// endRunningRound completes a job and settles its round. An empty checkpointID leaves none recorded.
+func endRunningRound(t *testing.T, sqlDB *db.Store, jobID, checkpointID, endedAt string) {
+	t.Helper()
+	_, err := sqlDB.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, jobID)
+	testutil.FailErr(t, "complete "+jobID, err)
+	_, err = sqlDB.ExecContext(t.Context(), `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = COALESCE(NULLIF(?, ''), checkpoint_id) WHERE job_id = ?`, endedAt, checkpointID, jobID)
+	testutil.FailErr(t, "settle the round of "+jobID, err)
 }
 
 // TestAppOverlaySourceDurableRootsAndChangeKinds exercises appOverlaySource
@@ -95,7 +113,7 @@ func TestAppOverlaySourceDurableRootsAndChangeKinds(t *testing.T) {
 	} {
 		if _, err := sqlDB.ExecContext(ctx, `INSERT INTO worker_jobs (
 			id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, overlay_id, created_at
-		) VALUES (?, ?, 'sess-coord', ?, 'implementer', 'complete', 'p', 'b', ?, ?)`,
+		) VALUES (?, ?, 'sess-coord', ?, 'implementer', 'running', 'p', 'b', ?, ?)`,
 			job.id, testdbseed.DefaultProjectID, job.child, job.overlayID, now); err != nil {
 			t.Fatalf("insert job %s: %v", job.id, err)
 		}
@@ -106,29 +124,14 @@ func TestAppOverlaySourceDurableRootsAndChangeKinds(t *testing.T) {
 			}
 		}
 	}
-	if _, err := recStore.AdmitRound(ctx, coord, workerrecords.Op{ID: "op-r1"}, w1.WorkerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"}); err != nil {
-		t.Fatalf("AdmitRound 1: %v", err)
-	}
-	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = 'ckpt-1' WHERE job_id = 'job-1'`, now); err != nil {
-		t.Fatalf("set checkpoint_id 1: %v", err)
-	}
-	if _, err := recStore.AdmitRound(ctx, coord, workerrecords.Op{ID: "op-r1m"}, w1.WorkerID, workerrecords.RoundSpec{JobID: "job-1-missing", ExecutionTarget: "local"}); err != nil {
-		t.Fatalf("AdmitRound 1m: %v", err)
-	}
-	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = ? WHERE job_id = 'job-1-missing'`, now); err != nil {
-		t.Fatalf("set settled_at 1m: %v", err)
-	}
-	if _, err := recStore.AdmitRound(ctx, coord, workerrecords.Op{ID: "op-r2"}, w2.WorkerID, workerrecords.RoundSpec{JobID: "job-2", ExecutionTarget: "local"}); err != nil {
-		t.Fatalf("AdmitRound 2: %v", err)
-	}
-	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = 'ckpt-missing' WHERE job_id = 'job-2'`, now); err != nil {
-		t.Fatalf("set checkpoint_id 2: %v", err)
-	}
-	if _, err := recStore.AdmitRound(ctx, coord, workerrecords.Op{ID: "op-r2m"}, w2.WorkerID, workerrecords.RoundSpec{JobID: "job-2-missing", ExecutionTarget: "local"}); err != nil {
-		t.Fatalf("AdmitRound 2m: %v", err)
-	}
-	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = ? WHERE job_id = 'job-2-missing'`, now); err != nil {
-		t.Fatalf("set settled_at 2m: %v", err)
+	for _, round := range []struct{ workerID, jobID, checkpointID string }{
+		{w1.WorkerID, "job-1", "ckpt-1"},
+		{w1.WorkerID, "job-1-missing", ""},
+		{w2.WorkerID, "job-2", "ckpt-missing"},
+		{w2.WorkerID, "job-2-missing", ""},
+	} {
+		admitRunningRound(t, recStore, coord, round.workerID, round.jobID)
+		endRunningRound(t, sqlDB, round.jobID, round.checkpointID, now)
 	}
 
 	services := worker.NewSQLServices(sqlDB, 2)
@@ -541,30 +544,20 @@ func TestBoundCommandReaderWorkerMissingIDAndMultiRoot(t *testing.T) {
 		if _, err := sqlDB.ExecContext(ctx, `INSERT INTO worker_jobs (
 			id, project_id, parent_session_id, child_session_id, workspace_root_id,
 			agent_type, status, prompt, brief, files_json, result_json, created_at
-		) VALUES (?, ?, 'sess-coord', ?, ?, 'implementer', 'complete', 'p', 'b', ?, ?, ?)`,
+		) VALUES (?, ?, 'sess-coord', ?, ?, 'implementer', 'running', 'p', 'b', ?, ?, ?)`,
 			job.id, testdbseed.DefaultProjectID, job.child, job.rootID, string(job.files), string(resultJSON), now); err != nil {
 			t.Fatalf("insert job %s: %v", job.id, err)
 		}
 	}
-	if _, err := recStore.AdmitRound(ctx, coord, workerrecords.Op{ID: "op-r1"}, w1.WorkerID, workerrecords.RoundSpec{
-		JobID: "job-1", ExecutionTarget: "local",
-	}); err != nil {
-		t.Fatalf("AdmitRound w1: %v", err)
-	}
-	if _, err := recStore.AppendMessage(ctx, coord, workerrecords.Op{ID: "op-m1"}, w1.WorkerID, workerrecords.MessageSpec{
-		Body: "round one for w1",
-	}); err != nil {
-		t.Fatalf("AppendMessage w1: %v", err)
-	}
-	if _, err := recStore.AdmitRound(ctx, coord, workerrecords.Op{ID: "op-r2"}, w2.WorkerID, workerrecords.RoundSpec{
-		JobID: "job-2", ExecutionTarget: "local",
-	}); err != nil {
-		t.Fatalf("AdmitRound w2: %v", err)
-	}
-	if _, err := recStore.AppendMessage(ctx, coord, workerrecords.Op{ID: "op-m2"}, w2.WorkerID, workerrecords.MessageSpec{
-		Body: "round one for w2",
-	}); err != nil {
-		t.Fatalf("AppendMessage w2: %v", err)
+	for _, round := range []struct{ workerID, jobID, message string }{
+		{w1.WorkerID, "job-1", "round one for w1"},
+		{w2.WorkerID, "job-2", "round one for w2"},
+	} {
+		admitRunningRound(t, recStore, coord, round.workerID, round.jobID)
+		if _, err := recStore.AppendMessage(ctx, coord, workerrecords.Op{ID: "message-" + round.jobID}, round.workerID, workerrecords.MessageSpec{Body: round.message}); err != nil {
+			t.Fatalf("AppendMessage for %s: %v", round.jobID, err)
+		}
+		endRunningRound(t, sqlDB, round.jobID, "", now)
 	}
 
 	findingsStore := findings.NewSQLStore(sqlDB)
