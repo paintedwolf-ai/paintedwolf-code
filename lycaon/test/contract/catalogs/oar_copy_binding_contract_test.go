@@ -17,19 +17,6 @@ import (
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
-// recallTool is the native tool grounding repairs point at to recover a
-// recorded observation.
-const recallTool = "recall"
-
-func stepsCall(steps []oar.NextStep, tool string) bool {
-	for _, step := range steps {
-		if step.Tool == tool || stepsCall(step.Or, tool) {
-			return true
-		}
-	}
-	return false
-}
-
 // A diagnostic can identify missing evidence but only the frozen request can
 // make a read of the session records available to its reader.
 func TestStockRecordRepairsFollowFrozenRequest(t *testing.T) {
