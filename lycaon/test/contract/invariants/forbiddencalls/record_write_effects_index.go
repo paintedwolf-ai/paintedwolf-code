@@ -1,0 +1,260 @@
+package forbiddencalls
+
+import (
+	"go/ast"
+	"go/types"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/test/contract/invariants"
+)
+
+func unwrapExpr(expr ast.Expr) ast.Expr {
+	for {
+		switch e := expr.(type) {
+		case *ast.ParenExpr:
+			expr = e.X
+		case *ast.IndexExpr:
+			expr = e.X
+		case *ast.IndexListExpr:
+			expr = e.X
+		default:
+			return expr
+		}
+	}
+}
+
+type funcDeclInfo struct {
+	pkg  *invariants.TypedPackage
+	decl *ast.FuncDecl
+	body *ast.BlockStmt
+}
+
+func indexFuncDecls(prog *invariants.Program) map[*types.Func]funcDeclInfo {
+	out := map[*types.Func]funcDeclInfo{}
+	for _, path := range prog.Order {
+		pkg := prog.Packages[path]
+		for _, f := range pkg.Syntax() {
+			for _, d := range f.Decls {
+				fd, ok := d.(*ast.FuncDecl)
+				if !ok || fd.Name == nil {
+					continue
+				}
+				if obj, ok := pkg.Info.Defs[fd.Name].(*types.Func); ok && obj != nil {
+					out[obj] = funcDeclInfo{pkg: pkg, decl: fd, body: fd.Body}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// indexFieldFuncTargets collects all concrete function values assigned to
+// function-typed struct fields across the program (both composite literals and
+// field assignments).
+func indexFieldFuncTargets(prog *invariants.Program) map[*types.Var][]callableTarget {
+	out := map[*types.Var][]callableTarget{}
+	recordTarget := func(pkg *invariants.TypedPackage, fieldVar *types.Var, rhs ast.Expr) {
+		if fieldVar == nil {
+			return
+		}
+		if _, isSig := fieldVar.Type().Underlying().(*types.Signature); !isSig {
+			return
+		}
+		switch e := unwrapExpr(rhs).(type) {
+		case *ast.Ident:
+			if e.Name == "nil" {
+				return
+			}
+			if fn, ok := pkg.Info.Uses[e].(*types.Func); ok {
+				out[fieldVar] = append(out[fieldVar], callableTarget{fn: fn})
+				return
+			}
+		case *ast.SelectorExpr:
+			if sel, ok := pkg.Info.Selections[e]; ok {
+				if fn, ok := sel.Obj().(*types.Func); ok {
+					out[fieldVar] = append(out[fieldVar], callableTarget{fn: fn})
+					return
+				}
+			}
+			if fn, ok := pkg.Info.Uses[e.Sel].(*types.Func); ok {
+				out[fieldVar] = append(out[fieldVar], callableTarget{fn: fn})
+				return
+			}
+		case *ast.FuncLit:
+			out[fieldVar] = append(out[fieldVar], callableTarget{lit: e, litPkg: pkg})
+			return
+		}
+		out[fieldVar] = append(out[fieldVar], callableTarget{unproved: true})
+	}
+
+	for _, path := range prog.Order {
+		pkg := prog.Packages[path]
+		for _, f := range pkg.Syntax() {
+			ast.Inspect(f, func(n ast.Node) bool {
+				switch node := n.(type) {
+				case *ast.CompositeLit:
+					for _, elt := range node.Elts {
+						kv, ok := elt.(*ast.KeyValueExpr)
+						if !ok {
+							continue
+						}
+						keyID, ok := kv.Key.(*ast.Ident)
+						if !ok {
+							continue
+						}
+						if fv, ok := pkg.Info.Uses[keyID].(*types.Var); ok && fv.IsField() {
+							recordTarget(pkg, fv, kv.Value)
+						}
+					}
+				case *ast.AssignStmt:
+					for i := 0; i < len(node.Lhs) && i < len(node.Rhs); i++ {
+						selExpr, ok := node.Lhs[i].(*ast.SelectorExpr)
+						if !ok {
+							continue
+						}
+						if sel, ok := pkg.Info.Selections[selExpr]; ok {
+							if fv, ok := sel.Obj().(*types.Var); ok && fv.IsField() {
+								recordTarget(pkg, fv, node.Rhs[i])
+							}
+						}
+					}
+				}
+				return true
+			})
+		}
+	}
+	return out
+}
+
+func indexNamedTypes(prog *invariants.Program) []*types.Named {
+	var out []*types.Named
+	for _, path := range prog.Order {
+		pkg := prog.Packages[path]
+		if pkg == nil || pkg.Types == nil {
+			continue
+		}
+		scope := pkg.Types.Scope()
+		for _, name := range scope.Names() {
+			tn, ok := scope.Lookup(name).(*types.TypeName)
+			if !ok {
+				continue
+			}
+			if named, ok := tn.Type().(*types.Named); ok {
+				if _, isIface := named.Underlying().(*types.Interface); !isIface {
+					out = append(out, named)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func concreteImplementations(namedTypes []*types.Named, iface *types.Interface, methodName string) []*types.Func {
+	if iface == nil || iface.NumMethods() == 0 {
+		return nil
+	}
+	var out []*types.Func
+	for _, named := range namedTypes {
+		var target types.Type
+		if types.Implements(named, iface) {
+			target = named
+		} else if ptr := types.NewPointer(named); types.Implements(ptr, iface) {
+			target = ptr
+		} else {
+			continue
+		}
+		obj, _, _ := types.LookupFieldOrMethod(target, true, named.Obj().Pkg(), methodName)
+		if fn, ok := obj.(*types.Func); ok && fn != nil {
+			out = append(out, fn)
+		}
+	}
+	return out
+}
+
+// resolveQualifiedFunc resolves "pkg/path.Func" or "pkg/path.(*Type).Method" or
+// "pkg/path.Type.Method" against prog.
+func resolveQualifiedFunc(prog *invariants.Program, qualified string) (*types.Func, bool) {
+	slash := strings.LastIndex(qualified, "/")
+	dot := strings.Index(qualified[slash+1:], ".")
+	if dot < 0 {
+		return nil, false
+	}
+	dot += slash + 1
+	pkgPath := qualified[:dot]
+	sym := qualified[dot+1:]
+	tp, ok := prog.Packages[pkgPath]
+	if !ok || tp == nil || tp.Types == nil {
+		return nil, false
+	}
+	scope := tp.Types.Scope()
+	if !strings.Contains(sym, ".") {
+		fn, ok := scope.Lookup(sym).(*types.Func)
+		return fn, ok && fn != nil
+	}
+	recvRaw, methodName, ok := strings.Cut(sym, ".")
+	if !ok {
+		return nil, false
+	}
+	recvName := strings.TrimPrefix(strings.TrimSuffix(strings.TrimPrefix(recvRaw, "("), ")"), "*")
+	tn, ok := scope.Lookup(recvName).(*types.TypeName)
+	if !ok || tn == nil {
+		return nil, false
+	}
+	named, ok := tn.Type().(*types.Named)
+	if !ok {
+		return nil, false
+	}
+	for i := range named.NumMethods() {
+		m := named.Method(i)
+		if m.Name() == methodName {
+			return m, true
+		}
+	}
+	return nil, false
+}
+
+func isPureExternalOp(fn *types.Func) bool {
+	if fn == nil || fn.Pkg() == nil {
+		return false
+	}
+	return pureExternalOps[funcOpKey(fn)]
+}
+
+func funcOpKey(fn *types.Func) effectOpKey {
+	key := effectOpKey{
+		pkg:  fn.Pkg().Path(),
+		name: fn.Name(),
+	}
+	if sig, ok := fn.Type().(*types.Signature); ok && sig.Recv() != nil {
+		recvType := sig.Recv().Type()
+		if ptr, ok := recvType.(*types.Pointer); ok {
+			recvType = ptr.Elem()
+		}
+		if named, ok := recvType.(*types.Named); ok && named.Obj() != nil {
+			key.recv = named.Obj().Name()
+		}
+	}
+	return key
+}
+
+func lookupEffectSink(sinks map[effectOpKey]recordrelations.EffectClass, fn *types.Func) (recordrelations.EffectClass, bool) {
+	if fn == nil || fn.Pkg() == nil {
+		return "", false
+	}
+	cls, ok := sinks[funcOpKey(fn)]
+	return cls, ok
+}
+
+func formatFunc(fn *types.Func) string {
+	if fn == nil {
+		return "<nil>"
+	}
+	if fn.Pkg() == nil {
+		return fn.Name()
+	}
+	if sig, ok := fn.Type().(*types.Signature); ok && sig.Recv() != nil {
+		return fn.Pkg().Path() + ".(" + types.TypeString(sig.Recv().Type(), func(p *types.Package) string { return "" }) + ")." + fn.Name()
+	}
+	return fn.Pkg().Path() + "." + fn.Name()
+}

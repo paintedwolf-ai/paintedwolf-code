@@ -8,4 +8,4 @@ invariants:
   trigger_class: assembly_inject
   fires_in:
   - coordinator assembly while a message is unread or a reply is waiting
-  - worker assembly while the conversation may lack an instruction of the running round
+  - worker assembly while the conversation may lack an instruction of the running round or a note is unread

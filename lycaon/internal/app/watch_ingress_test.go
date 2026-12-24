@@ -172,10 +172,13 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 		VALUES (?, ?, ?, ?, 'implementer', 'running', 'work', 'work', '2026-05-01T10:00:00Z')`,
 		job, probe.owner.ProjectID, probe.owner.SessionID, child)
 	testutil.FailErr(t, "seed running worker", err)
+	testdbseed.InsertWorkerRound(t, built.DB, job)
 	receipt := probe.register(t, awaitstore.Condition{Kind: "worker_decision_needed"}, watch.Authority{})
-	testutil.FailErr(t, "publish worker decision", built.Sessions.Decisions.Put(ctx, api.WorkerDecisionRequest{
+	if _, putErr := built.Sessions.Decisions.Put(ctx, api.WorkerDecisionRequest{
 		ChildSessionID: child, WorkerID: job, Question: "Choose an option", Options: []string{"continue", "stop"},
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "publish worker decision", putErr)
+	}
 	probe.expectMatch(t, receipt, "worker_decision_needed")
 
 	// While a worker decision remains unresolved, all_workers_idle intentionally
@@ -213,7 +216,12 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 	}
 
 	notice := probe.register(t, awaitstore.Condition{Kind: "next_worker_done", Handles: []string{job}}, watch.Authority{})
-	built.Sessions.Manager.Coordinator.Workers.RoundNotice(ctx, probe.owner.SessionID, kick.WorkerRoundNoticeFacts{JobID: job})
+	testutil.FailErr(t, "raise round notice", built.Sessions.Manager.Coordinator.Workers.RoundNotice(ctx, probe.owner.SessionID, kick.WorkerRoundNoticeFacts{JobID: job}))
+	var recorded int
+	testutil.FailErr(t, "read recorded notices", built.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log WHERE kind = 'notice' AND task_id = ?`, job).Scan(&recorded))
+	if recorded != 1 {
+		t.Errorf("host recorded %d notices, want 1", recorded)
+	}
 	probe.expectMatch(t, notice, "next_worker_done")
 
 	idle := probe.register(t, awaitstore.Condition{Kind: "all_workers_idle"}, watch.Authority{})

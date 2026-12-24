@@ -846,7 +846,8 @@ func TestLandingRecordsCarriedResultsWithoutCopyingReview(t *testing.T) {
 	if subject.ResultID != "result-job-2" || subject.CheckpointID != "checkpoint-2" {
 		t.Fatalf("review subject = %+v, want result-job-2 / checkpoint-2", subject)
 	}
-	testutil.FailErr(t, "review started", f.ops.ReviewStarted(t.Context(), f.coord, workerrecords.Op{ID: "rev-start-2"}, subject))
+	_, err = f.records.AccountResult(t.Context(), f.coord, workerrecords.Op{ID: "rev-start-2"}, subject.ResultID)
+	testutil.FailErr(t, "account for the reviewed result", err)
 
 	// Create a reviewer worker with its own child session bound to result-job-2 so review evidence exists in worker_rounds.
 	_, err = f.db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)

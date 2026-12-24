@@ -20,6 +20,8 @@ type MessageDeliveryRecorder interface {
 	// LeftOut counts the instructions of a worker's running round, beside those
 	// its frame shows, that a request built from history may lack.
 	LeftOut(ctx context.Context, sess *api.Session, history []api.Message) (round int64, count int, err error)
+	// UnreadNotes counts the coordinator's notes that a worker has not read.
+	UnreadNotes(ctx context.Context, sess *api.Session) (int64, error)
 	CommitMessages(ctx context.Context, sessionID, responseID string, reads MessageReads) error
 	// RoundFrame reads a worker session's running round; ok is false for a
 	// coordinator or a worker with no running round.
@@ -53,9 +55,8 @@ func DeliveredInstructions(messages []api.Message) []DeliveredInstruction {
 // PendingMessageRead identifies one message whose complete body was placed in
 // the current request and will be recorded as read if the provider answers.
 type PendingMessageRead struct {
-	WorkerID  string
-	Seq       int64
-	Recipient inject.WorkerMessageRecipient
+	WorkerID string
+	Seq      int64
 	// Outcome is how the request settles the message; zero means it was shown.
 	Outcome MessageOutcome
 }
@@ -72,13 +73,13 @@ const (
 	MessageScreened
 )
 
-// QueriedMessages are the coordinator messages that command results in this
+// QueriedMessages are the messages that command results in this
 // request carry whole or screened. Results the request cut or replaced carry
 // none, because their stdout no longer matches its receipt.
 func QueriedMessages(messages []api.Message) []PendingMessageRead {
 	var out []PendingMessageRead
 	for _, reads := range transcript.DeliveredMessageReads(messages) {
-		item := PendingMessageRead{WorkerID: reads.WorkerID, Seq: reads.Seq, Recipient: inject.RecipientCoordinator}
+		item := PendingMessageRead{WorkerID: reads.WorkerID, Seq: reads.Seq}
 		switch reads.State {
 		case toolcontract.MessageReadComplete:
 			item.Outcome = MessageQueried
@@ -99,8 +100,9 @@ type WorkerRoundDelivery struct {
 	Pending []PendingMessageRead
 }
 
-// workerMessagesInject tells a coordinator what its workers sent and a worker
-// how many instructions its conversation may lack. It carries no message.
+// workerMessagesInject tells a coordinator what its workers sent, and a worker
+// how many instructions its conversation may lack and how many notes it has not
+// read. It carries no message.
 func (e *turnContextAssembler) workerMessagesInject(ctx context.Context, sess *api.Session, coordinator bool, frame inject.CoordinatorTurnFrame, history []api.Message, turn *TurnAssemblyScratch) (api.Message, bool, error) {
 	recorder := e.deps.Deliveries.Messages
 	if recorder == nil || sess == nil {
@@ -108,12 +110,16 @@ func (e *turnContextAssembler) workerMessagesInject(ctx context.Context, sess *a
 	}
 	var render func(prompts.Reader) (string, error)
 	if sess.IsWorkerChild() {
-		round, leftOut, err := recorder.LeftOut(ctx, sess, history)
-		if err != nil || leftOut == 0 {
+		var status inject.WorkerMessageStatus
+		var err error
+		if status.Round, status.LeftOut, err = recorder.LeftOut(ctx, sess, history); err != nil {
+			return api.Message{}, false, err
+		}
+		if status.UnreadNotes, err = recorder.UnreadNotes(ctx, sess); err != nil || status.Empty() {
 			return api.Message{}, false, err
 		}
 		render = func(reader prompts.Reader) (string, error) {
-			return inject.RenderLeftOutInstructions(ctx, e.deps.Injects, reader, sess.ID, round, leftOut)
+			return inject.RenderWorkerMessageStatus(ctx, e.deps.Injects, reader, sess.ID, status)
 		}
 	} else {
 		status, err := recorder.CoordinatorStatus(ctx, sess)

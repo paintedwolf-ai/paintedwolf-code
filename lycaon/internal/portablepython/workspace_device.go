@@ -58,7 +58,7 @@ func (s *Service) attachWorkspace(ctx context.Context, req ToolRequest, inv *pyt
 // a mount that does not close cleanly fails the run.
 func (s *Service) runWithWorkspace(ctx context.Context, inv pythonruntime.Invocation, device *workspaceDevice) (_ *pythonruntime.ExecutionResult, err error) {
 	if device != nil {
-		defer func() { err = errors.Join(err, device.close()) }()
+		defer func() { err = errors.Join(err, device.close(ctx)) }()
 	}
 	return s.runtime.Execute(ctx, inv)
 }
@@ -101,7 +101,7 @@ func (d *workspaceDevice) Stat(name string) (sys.Stat_t, w.Errno) {
 	return sys.Stat_t{}, w.ENOENT
 }
 func (d *workspaceDevice) Lstat(name string) (sys.Stat_t, w.Errno) { return d.Stat(name) }
-func (d *workspaceDevice) close() error {
+func (d *workspaceDevice) close(ctx context.Context) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
@@ -113,8 +113,10 @@ func (d *workspaceDevice) close() error {
 		d.active.clear()
 	}
 	s := d.session
-	if s.closeReader() != nil || s.failed || s.usage.Requests != 0 && !s.valid() {
-		return errWorkspace
+	closeErr := s.closeReader()
+	_, settleErr := s.records.End(ctx)
+	if closeErr != nil || settleErr != nil || s.failed || s.usage.Requests != 0 && !s.valid() {
+		return errors.Join(errWorkspace, settleErr)
 	}
 	return nil
 }
@@ -127,7 +129,7 @@ type workspaceSettlement struct {
 }
 
 func (a workspaceSettlement) Settle(ctx context.Context, clean bool) (*pythonruntime.SettlementReport, error) {
-	err := a.device.close()
+	err := a.device.close(ctx)
 	report, settleErr := a.WorkspaceAdapter.Settle(ctx, clean && err == nil)
 	return report, errors.Join(err, settleErr)
 }

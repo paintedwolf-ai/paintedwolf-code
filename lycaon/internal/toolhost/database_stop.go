@@ -15,7 +15,7 @@ import (
 // A stop that leaves the saved state unverified raises its own code, so it
 // stays visible to the person.
 func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolrejection.ToolReject {
-	data := map[string]any{"command": "sqlite3", "database_kind": string(reason), "database_commits": int64(len(result.Commits)), "database_partial": result.Partial()}
+	data := map[string]any{"command": "sqlite3", "database_kind": string(reason), "database_commits": int64(result.Confirmed()), "database_partial": result.Partial()}
 	var statement *shell.StatementError
 	if errors.As(err, &statement) && statement.Index > 0 {
 		data["database_statement"] = int64(statement.Index)
@@ -59,8 +59,13 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		data["database_denied"] = true
 	case shell.Admission:
 		data["database_admission"] = true
+		if name, ok := shell.RecordsReservedName(err); ok {
+			data["records_reserved_name"] = name
+		}
 	case shell.Execution:
 		data["database_execution"] = true
+	case shell.RecordsHeld:
+		data["database_held"] = true
 	case shell.Interrupted:
 		data["database_interrupted"] = true
 	case shell.RecordsReadOnly:
@@ -109,6 +114,28 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 				data[k] = v
 			}
 		}
+	case shell.DatabaseHostOwned:
+		if hostOwned, ok := shell.DatabaseHostOwnedRefusal(err); ok {
+			data["database_relation"] = hostOwned.Table
+			data["database_column"] = hostOwned.Column
+		}
+		code = policycode.CommandDatabaseHostOwned
+	case shell.PlanInvalid:
+		if invalid, ok := shell.PlanInvalidRefusal(err); ok {
+			if invalid.Table != "" {
+				data["database_relation"] = invalid.Table
+			}
+			if invalid.Reason != "" {
+				data["plan_reason"] = invalid.Reason
+			}
+			if invalid.RowID != "" {
+				data["plan_row_id"] = invalid.RowID
+			}
+			if invalid.Trigger != "" {
+				data["database_trigger"] = invalid.Trigger
+			}
+		}
+		code = policycode.CommandPlanInvalid
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
 }

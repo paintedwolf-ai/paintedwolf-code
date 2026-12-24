@@ -348,17 +348,12 @@ func (s *Service) PreparePlannedTask(
 	return w, after, true, nil
 }
 
-// SupersedeSettledWorkflowWorker closes the settled open worker bound to
-// (runID, phase, workID) so the workflow can start a fresh attempt.
-func (s *Service) SupersedeSettledWorkflowWorker(
-	ctx context.Context,
-	actor workerrecords.Actor,
-	op workerrecords.Op,
-	runID, phase, workID string,
-) error {
+// SettledWorkflowWorker returns the open worker bound to that workflow work
+// whose rounds have all settled, or "". A new worker for the work replaces it.
+func (s *Service) SettledWorkflowWorker(ctx context.Context, actor workerrecords.Actor, runID, phase, workID string) (string, error) {
 	workers, err := s.records.Workers(ctx, actor)
 	if err != nil {
-		return err
+		return "", err
 	}
 	for _, w := range workers {
 		if w.ClosedAt != "" || w.WorkflowRunID != runID || w.WorkflowPhase != phase || w.WorkflowWorkID != workID {
@@ -366,16 +361,13 @@ func (s *Service) SupersedeSettledWorkflowWorker(
 		}
 		rounds, err := s.records.Rounds(ctx, actor, w.ID)
 		if err != nil {
-			return err
+			return "", err
 		}
-		if len(rounds) == 0 || rounds[len(rounds)-1].SettledAt == "" {
-			continue
-		}
-		if _, err := s.records.Close(ctx, actor, op, w.ID, workerrecords.CloseSuperseded); err != nil {
-			return err
+		if len(rounds) > 0 && rounds[len(rounds)-1].SettledAt != "" {
+			return w.ID, nil
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // findPlannedWorker resolves workID to the session's unstarted planned

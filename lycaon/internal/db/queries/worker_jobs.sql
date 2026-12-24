@@ -207,6 +207,15 @@ WHERE id = sqlc.arg(id) AND status NOT IN (
     -- codegen:WorkerStatus.terminal:end
 );
 
+-- name: FenceIdleWorkerJob :execrows
+-- A stopped job that no executor holds has no turn left to close out.
+UPDATE worker_jobs SET cancel_requested_at = COALESCE(cancel_requested_at, sqlc.arg(requested_at))
+WHERE id = sqlc.arg(id) AND status IN (
+    -- codegen:WorkerStatus.unleased:start
+    'pending', 'waiting', 'held'
+    -- codegen:WorkerStatus.unleased:end
+);
+
 -- name: ListInterruptedWorkerCancellationIDs :many
 SELECT id FROM worker_jobs
 WHERE cancel_requested_at IS NOT NULL
@@ -877,3 +886,12 @@ WHERE w.id = sqlc.arg(job_id) AND m.role = 'tool'
   AND json_extract(m.tool_result_json, '$.outcome') = 'completed'
   AND json_extract(m.tool_result_json, '$.worker_report.worker_id') = w.id
 ORDER BY m.ord DESC LIMIT 1;
+
+-- name: GetWorkerCompletionSubject :one
+SELECT CAST(COALESCE(j.parent_session_id, '') AS TEXT) AS parent_session_id,
+       CAST(COALESCE(j.child_session_id, '') AS TEXT) AS child_session_id,
+       CAST(COALESCE(j.leg_id, '') AS TEXT) AS leg_id,
+       CAST(COALESCE(j.delegation_id, '') AS TEXT) AS delegation_id,
+       CAST(COALESCE((SELECT r.ordinal FROM worker_rounds r WHERE r.job_id = j.id), 0) AS INTEGER) AS round
+FROM worker_jobs j
+WHERE j.id = ?;

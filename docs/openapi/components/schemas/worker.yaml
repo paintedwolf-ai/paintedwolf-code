@@ -783,6 +783,12 @@ components:
       - waiting
       - answered
       - ended
+    WorkerMessageKind:
+      type: string
+      description: An instruction directs its worker. A note only informs.
+      enum:
+      - instruction
+      - note
     WorkerRoundStartedBy:
       type: string
       enum:
@@ -872,6 +878,7 @@ components:
       required:
       - seq
       - sender_role
+      - kind
       - body
       - read
       - read_state
@@ -883,6 +890,8 @@ components:
           minimum: 1
         sender_role:
           $ref: worker.yaml#/components/schemas/WorkerMessageSenderRole
+        kind:
+          $ref: worker.yaml#/components/schemas/WorkerMessageKind
         round_ordinal:
           type: integer
           minimum: 1

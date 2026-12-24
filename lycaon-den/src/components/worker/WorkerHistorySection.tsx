@@ -292,6 +292,9 @@ export function WorkerHistorySection(props: {
                     >
                       <div class="den-worker-history-meta">
                         <span class="den-worker-history-sender">{workerHistorySenderLabel(msg.sender_role)}</span>
+                        <Show when={msg.kind === "note" && msg.sender_role === "coordinator"}>
+                          <span class="den-worker-fact-badge" data-testid="worker-message-note">Note</span>
+                        </Show>
                         <Show when={(msg.round_ordinal ?? 0) > 0}>
                           <span class="den-worker-fact-badge">Round {msg.round_ordinal}</span>
                         </Show>

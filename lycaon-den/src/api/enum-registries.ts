@@ -15,6 +15,7 @@ import type {
   PackageIdentityStatus,
   WorkerMessageBlockReason,
   WorkerMessageReadState,
+  WorkerMessageKind,
   WorkerMessageSenderRole,
   WorkerReplyState,
   WorkerResultDisposition,
@@ -106,6 +107,11 @@ export function allWorkerReplyStates(): readonly WorkerReplyState[] {
   return wireEnumValues<WorkerReplyState>("WorkerReplyState");
 }
 
+/** Every WorkerMessageKind on the wire. */
+export function allWorkerMessageKinds(): readonly WorkerMessageKind[] {
+  return wireEnumValues<WorkerMessageKind>("WorkerMessageKind");
+}
+
 /** Every WorkerMessageSenderRole on the wire. */
 export function allWorkerMessageSenderRoles(): readonly WorkerMessageSenderRole[] {
   return wireEnumValues<WorkerMessageSenderRole>("WorkerMessageSenderRole");
@@ -163,6 +169,7 @@ export const WIRE_ENUM_REGISTRY_NAMES = [
   "WorkerMessageReadState",
   "WorkerMessageBlockReason",
   "WorkerReplyState",
+  "WorkerMessageKind",
   "WorkerMessageSenderRole",
   "WorkerSummaryStatus",
   "WorkflowRunStatus",

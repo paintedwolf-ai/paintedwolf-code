@@ -265,7 +265,7 @@ func (s *FullPassStore) BindFullPassRequester(ctx context.Context, passID string
 			return err
 		}
 		for _, scan := range scans {
-			changed, err := bindScanContextsTx(ctx, qtx, scan.ID, "", workflowRunID, sessionID, now)
+			changed, err := bindScanContextsTx(ctx, qtx, tx, scan.ID, "", workflowRunID, sessionID, now)
 			if err != nil {
 				return err
 			}
@@ -292,14 +292,14 @@ func (s *FullPassStore) BindFullPassScan(ctx context.Context, passID, scanID str
 		now := time.Now().UTC()
 		changed := false
 		for _, sessionID := range sessions {
-			bound, err := bindScanContextsTx(ctx, qtx, scanID, "", "", sessionID, now)
+			bound, err := bindScanContextsTx(ctx, qtx, tx, scanID, "", "", sessionID, now)
 			if err != nil {
 				return err
 			}
 			changed = changed || bound
 		}
 		for _, workflowRunID := range workflowRuns {
-			bound, err := bindScanContextsTx(ctx, qtx, scanID, "", workflowRunID, "", now)
+			bound, err := bindScanContextsTx(ctx, qtx, tx, scanID, "", workflowRunID, "", now)
 			if err != nil {
 				return err
 			}

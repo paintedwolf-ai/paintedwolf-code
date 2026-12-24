@@ -1,6 +1,7 @@
 package workerrecords_test
 
 import (
+	"database/sql"
 	"errors"
 	"slices"
 	"strconv"
@@ -256,17 +257,30 @@ func TestOpenLaneRootsListCurrentLanesOfOpenWorkers(t *testing.T) {
 	}
 }
 
-// A worker whose start failed before any round is discarded with its create
-// receipt, freeing its name; a worker that ran a round cannot be discarded.
-func TestDiscardRemovesOnlyARoundlessWorker(t *testing.T) {
+// Operations of a store bound to a transaction take effect with it or not at all.
+func TestBoundOperationsFollowTheirTransaction(t *testing.T) {
 	f := newFixture(t)
-	created := f.createWorker(t, "create-scout", workerrecords.WorkerSpec{Name: "scout"})
-	testutil.FailErr(t, "discard", f.store.Discard(t.Context(), f.coord, op("create-scout"), created.WorkerID))
-	again := f.createWorker(t, "create-scout", workerrecords.WorkerSpec{Name: "scout"})
-	if again.WorkerID == created.WorkerID {
-		t.Fatal("the create receipt survived the discard")
+	create := func(tx *sql.Tx) {
+		t.Helper()
+		bound := f.store.Within(tx)
+		w, err := bound.CreateWorker(t.Context(), f.coord, op("create"), workerrecords.WorkerSpec{Name: "scout", AgentType: "repo-researcher", ScopeMode: workerrecords.ScopeRead})
+		testutil.FailErr(t, "create in the transaction", err)
+		_, err = bound.SetResultsAhead(t.Context(), f.coord, op("ahead"), w.WorkerID, 3)
+		testutil.FailErr(t, "set in the transaction", err)
 	}
-	ran, _ := f.workerWithRound(t, "fixer", "child-1", "job-1")
-	err := f.store.Discard(t.Context(), f.coord, op("create-fixer"), ran.WorkerID)
-	wantErr(t, "discard a worker that ran", err, workerrecords.ErrRoundUnsettled)
+	for _, commit := range []bool{false, true} {
+		tx, err := f.db.BeginTx(t.Context(), nil)
+		testutil.FailErr(t, "begin", err)
+		create(tx)
+		if commit {
+			testutil.FailErr(t, "commit", tx.Commit())
+		} else {
+			testutil.FailErr(t, "roll back", tx.Rollback())
+		}
+		workers, err := f.store.Workers(t.Context(), f.coord)
+		testutil.FailErr(t, "list workers", err)
+		if commit != (len(workers) == 1 && workers[0].ResultsAhead == 3) || !commit && len(workers) != 0 {
+			t.Fatalf("commit=%v left workers %+v", commit, workers)
+		}
+	}
 }

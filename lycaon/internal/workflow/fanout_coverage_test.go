@@ -97,14 +97,15 @@ func TestRegistryWorkflowReadyCheckerAndPlannedWorkFanoutBinding(t *testing.T) {
 		return sessionID == "sess-1" && workID == "planned-leg", nil
 	}
 	task := api.WorkerTask{ParentSessionID: "sess-1", AgentType: "implementer"}
-	testutil.FailErr(t, "bind known planned leg without active run", mgr.Fanout.BindWorkflowTask(t.Context(), tctx, "planned-leg", &task))
+	_, err := mgr.Fanout.BindWorkflowTask(t.Context(), tctx, "planned-leg", &task)
+	testutil.FailErr(t, "bind known planned leg without active run", err)
 	if task.WorkflowWorkID != "planned-leg" {
 		t.Fatalf("WorkflowWorkID = %q", task.WorkflowWorkID)
 	}
-	if err := mgr.Fanout.BindWorkflowTask(t.Context(), tctx, "unknown-leg", &task); toolrejection.AsToolReject(err) == nil {
+	if _, err := mgr.Fanout.BindWorkflowTask(t.Context(), tctx, "unknown-leg", &task); toolrejection.AsToolReject(err) == nil {
 		t.Fatalf("unknown leg without active run accepted: %v", err)
 	}
-	if err := mgr.Fanout.BindWorkflowTask(t.Context(), tctx, "err-leg", &task); err == nil {
+	if _, err := mgr.Fanout.BindWorkflowTask(t.Context(), tctx, "err-leg", &task); err == nil {
 		t.Fatal("lookup error swallowed")
 	}
 

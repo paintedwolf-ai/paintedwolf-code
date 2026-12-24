@@ -20,8 +20,8 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
-	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -83,7 +83,7 @@ func newWorkerToolsFixture(t *testing.T) *workerToolsFixture {
 
 // deliver runs one round on jobID to a complete report.
 
-func testComposePrompt(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask) (string, error) {
+func testComposePrompt(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
 	if task != nil && task.Prompt != "" {
 		return task.Prompt, nil
 	}
@@ -189,7 +189,7 @@ func TestInstructWorkerWithNewBriefPassesUpdatedCharter(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register", RegisterWorkerTools(reg, WorkerToolDeps{
 		Ops: f.ops, Queue: f.queue, Tasks: f.queue.reads, Plan: plantest.New(t, plantest.Deps(f.records)),
-		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask) (string, error) {
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
 			gotCharter = brief
 			gotInstructions = task.Prompt
 			return brief.Goal + "\n\n" + task.Prompt, nil
@@ -238,7 +238,9 @@ func TestWorkerToolRejections(t *testing.T) {
 	_, err = f.run(t, InstructWorkerTool, "call-5", map[string]any{"worker": "surveyor", "instructions": "keep going"})
 	testutil.FailErr(t, "start round", err)
 	job := latestJob(t, f.db)
-	testutil.FailErr(t, "put decision", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: job, Question: "which?"}))
+	if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: job, Question: "which?"}); putErr != nil {
+		testutil.FailErr(t, "put decision", putErr)
+	}
 	_, err = f.run(t, InstructWorkerTool, "call-6", map[string]any{"worker": "surveyor", "instructions": "also this"})
 	wantReject(t, err, "INSTRUCT_WORKER_ASKING")
 	// The card's next step answers the question it names.
@@ -519,7 +521,9 @@ func TestAnswerDecisionByWorkerName(t *testing.T) {
 	_, err = f.run(t, InstructWorkerTool, "call-1", map[string]any{"worker": "surveyor", "instructions": "check the encoder"})
 	testutil.FailErr(t, "instruct", err)
 	job := latestJob(t, f.db)
-	testutil.FailErr(t, "ask", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: job, Question: "Which encoding does the caller expect?"}))
+	if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: job, Question: "Which encoding does the caller expect?"}); putErr != nil {
+		testutil.FailErr(t, "ask", putErr)
+	}
 	out, err := f.run(t, "answer_decision", "call-2", map[string]any{"worker": "surveyor", "answer": "UTF-8 without a byte-order mark"})
 	testutil.FailErr(t, "answer", err)
 	if !strings.Contains(out, `"worker":"surveyor"`) || len(resolver.appended) != 1 || !strings.Contains(resolver.appended[0].Content, "UTF-8 without a byte-order mark") {
@@ -808,7 +812,7 @@ func TestInstructWorkerComposesAssignmentPrompt(t *testing.T) {
 		Queue: f.queue,
 		Tasks: f.queue.reads,
 		Plan:  plantest.New(t, plantest.Deps(f.records)),
-		ComposePrompt: func(_ context.Context, _ tools.ToolContext, agent string, charter api.WorkerTaskCharter, task *api.WorkerTask) (string, error) {
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, agent string, charter api.WorkerTaskCharter, task *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
 			if failNext {
 				return "", errors.New("prompt renderer unavailable")
 			}
@@ -900,9 +904,8 @@ func TestWorkerCancelStatesGracefulAndFinalCardFacts(t *testing.T) {
 	t.Run("graceful cancel states cancellation_requested", func(t *testing.T) {
 		f := newWorkerToolsFixture(t)
 		startRunningRound(t, f, "job-graceful")
-		graceful := workerresults.NewGracefulCancel()
 		testutil.FailErr(t, "register cancel", RegisterWorkerCancelTool(f.reg, CancelToolDeps{
-			Cancel:  &CancelService{Queue: f.queue, Tasks: f.queue.reads, Graceful: graceful},
+			Cancel:  &CancelService{Queue: f.queue, Tasks: f.queue.reads},
 			Workers: f.ops,
 		}))
 		effects := &tools.ToolInvocationOut{}
@@ -921,6 +924,8 @@ func TestWorkerCancelStatesGracefulAndFinalCardFacts(t *testing.T) {
 	t.Run("immediate cancel states canceled", func(t *testing.T) {
 		f := newWorkerToolsFixture(t)
 		startRunningRound(t, f, "job-immediate")
+		_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'pending' WHERE id = 'job-immediate'`)
+		testutil.FailErr(t, "return the round to the queue", err)
 		testutil.FailErr(t, "register cancel", RegisterWorkerCancelTool(f.reg, CancelToolDeps{
 			Cancel:  &CancelService{Queue: f.queue, Tasks: f.queue.reads},
 			Workers: f.ops,
@@ -931,7 +936,7 @@ func TestWorkerCancelStatesGracefulAndFinalCardFacts(t *testing.T) {
 			Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: []projectroot.RootRef{{ID: "root-id", Path: f.root, IsPrimary: true}}},
 			Effects:  tools.InvocationEffects{Out: effects},
 		}
-		_, err := f.reg.Run(t.Context(), "worker_cancel", map[string]any{"worker": "surveyor", "reason": "done"}, tctx)
+		_, err = f.reg.Run(t.Context(), "worker_cancel", map[string]any{"worker": "surveyor", "reason": "done"}, tctx)
 		testutil.FailErr(t, "immediate worker_cancel", err)
 		if len(effects.CardFacts) != 1 || effects.CardFacts[0].Kind != api.ActionFactResult || effects.CardFacts[0].Outcome != "canceled" {
 			t.Fatalf("immediate cancel card facts = %+v, want result{outcome:canceled}", effects.CardFacts)

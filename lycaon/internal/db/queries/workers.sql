@@ -11,7 +11,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws
 FROM workers WHERE id = ?;
 
 -- name: ResolveHistoryWorkerID :one
@@ -31,7 +31,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws
 FROM workers WHERE session_id = ? AND name = ?;
 
 -- name: ListSessionWorkers :many
@@ -39,7 +39,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws
 FROM workers WHERE session_id = ? ORDER BY created_at, id;
 
 -- name: ListWorkflowRunWorkers :many
@@ -47,7 +47,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws
 FROM workers WHERE workflow_run_id = ? ORDER BY created_at, id;
 
 -- name: ListSessionBlueprintWorkers :many
@@ -55,7 +55,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws
 FROM workers WHERE session_id = ? AND blueprint_path = ? ORDER BY created_at, id;
 
 -- name: UpdatePlannedWorker :execrows
@@ -128,18 +128,18 @@ WHERE job_id = sqlc.arg(job_id) AND settled_at IS NULL;
 -- name: InsertWorkerMessage :exec
 INSERT INTO worker_messages (
     id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-    body, artifact_ref, needs_reply, operation_id, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    body, artifact_ref, needs_reply, operation_id, created_at, kind
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetWorkerMessageBySeq :one
 SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-       body, artifact_ref, needs_reply, operation_id, created_at
+       body, artifact_ref, needs_reply, operation_id, created_at, kind
 FROM worker_messages
 WHERE worker_id = sqlc.arg(worker_id) AND seq = sqlc.arg(seq);
 
 -- name: ListOutstandingWorkerMessages :many
 SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
-       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at
+       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at, m.kind
 FROM worker_messages m
 LEFT JOIN worker_round_openings o
   ON o.worker_id = m.worker_id AND o.round = sqlc.narg(round_ordinal) AND o.seq = m.seq
@@ -149,6 +149,7 @@ LEFT JOIN worker_message_blocks b
   ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
 WHERE m.worker_id = sqlc.arg(worker_id)
   AND m.recipient_role = sqlc.arg(recipient_role)
+  AND (CAST(sqlc.arg(instructions_only) AS INTEGER) = 0 OR m.kind = 'instruction')
   AND m.seq > sqlc.arg(after_seq)
   AND (CAST(sqlc.arg(exclude_openings) AS INTEGER) = 0 OR o.seq IS NULL)
   AND r.seq IS NULL
@@ -183,7 +184,7 @@ VALUES (sqlc.arg(worker_id), sqlc.arg(round), sqlc.arg(seq));
 
 -- name: ListWorkerRoundOpeningMessages :many
 SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
-       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at
+       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at, m.kind
 FROM worker_round_openings o
 JOIN worker_messages m ON m.worker_id = o.worker_id AND m.seq = o.seq
 WHERE o.worker_id = sqlc.arg(worker_id) AND o.round = sqlc.arg(round)
@@ -200,17 +201,10 @@ WHERE id = sqlc.arg(id) AND parent_session_id = sqlc.arg(parent_session_id);
 
 -- name: ListWorkerMessagesBefore :many
 SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-       body, artifact_ref, needs_reply, operation_id, created_at
+       body, artifact_ref, needs_reply, operation_id, created_at, kind
 FROM worker_messages
 WHERE worker_id = sqlc.arg(worker_id) AND seq < sqlc.arg(before_seq)
 ORDER BY seq DESC LIMIT sqlc.arg(page_limit);
-
--- name: DeleteRoundlessWorker :execrows
-DELETE FROM workers WHERE id = ?
-  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = workers.id);
-
--- name: DeleteWorkerOperation :exec
-DELETE FROM worker_operations WHERE operation_id = ?;
 
 -- name: GetWorkerResultDisposition :one
 SELECT result_id, worker_id, accounted_operation_id, accounted_at, change_state,
@@ -314,7 +308,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws
 FROM workers WHERE child_session_id = ?;
 
 -- name: ListWorkerAncestorPendingJobs :many
@@ -572,7 +566,7 @@ ORDER BY MIN(m.created_at), w.id;
 -- The instructions a running round's conversation holds beside its opening set:
 -- those the round received while it ran, and any not shown yet.
 SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
-       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at,
+       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at, m.kind,
        CAST(r.seq IS NOT NULL OR b.seq IS NOT NULL AS INTEGER) AS was_shown
 FROM worker_messages m
 LEFT JOIN worker_round_openings o
@@ -583,9 +577,23 @@ LEFT JOIN worker_message_blocks b
   ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
 WHERE m.worker_id = sqlc.arg(worker_id)
   AND m.recipient_role = 'worker'
+  AND m.kind = 'instruction'
   AND o.seq IS NULL
   AND ((r.seq IS NULL AND b.seq IS NULL) OR m.round_ordinal = sqlc.arg(round_ordinal))
 ORDER BY m.seq;
+
+-- name: CountUnreadWorkerNotes :one
+-- The notes a worker's session has yet to read.
+SELECT COUNT(*)
+FROM workers w
+JOIN worker_messages m ON m.worker_id = w.id AND m.recipient_role = 'worker' AND m.kind = 'note'
+LEFT JOIN worker_message_reads r
+  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = w.child_session_id
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = w.child_session_id
+WHERE w.child_session_id = sqlc.arg(child_session_id)
+  AND r.seq IS NULL
+  AND b.seq IS NULL;
 
 -- name: GetWorkerRoundWireByJob :one
 SELECT w.id AS worker_record_id, w.name AS worker_name, r.ordinal,
@@ -725,14 +733,27 @@ UPDATE workers
 SET stop_requested_at = COALESCE(stop_requested_at, sqlc.arg(requested_at)),
     stop_requested_seq = next_message_seq - 1,
     stopped_by_coordinator = 1,
+    stop_reason = sqlc.arg(reason),
+    stop_withdraws = sqlc.arg(withdraws),
     updated_at = sqlc.arg(requested_at)
 WHERE id = sqlc.arg(id) AND closed_at IS NULL;
+
+-- name: GetRequestedWorkerStop :one
+-- A coordinator's stop applies to the round that was running, until it settles.
+SELECT w.stop_reason FROM workers w
+WHERE w.child_session_id = ? AND w.stopped_by_coordinator = 1 AND w.closed_at IS NULL
+  AND EXISTS (SELECT 1 FROM worker_rounds r WHERE r.worker_id = w.id AND r.settled_at IS NULL);
+
+-- name: GetWorkerStopReasonByJob :one
+SELECT w.stop_reason FROM worker_rounds r JOIN workers w ON w.id = r.worker_id WHERE r.job_id = ?;
 
 -- name: ClearWorkerStopRequested :execrows
 UPDATE workers
 SET stop_requested_at = NULL,
     stop_requested_seq = NULL,
     stopped_by_coordinator = 0,
+    stop_reason = '',
+    stop_withdraws = 0,
     updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id) AND stop_requested_at IS NOT NULL;
 

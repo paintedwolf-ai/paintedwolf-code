@@ -13344,6 +13344,8 @@ type WorkerCoverageGap struct {
 
 // WorkerDecisionRequest
 type WorkerDecisionRequest struct {
+	// Host-assigned durable identifier for this worker decision request
+	DecisionID     string             `json:"decision_id,omitempty"`
 	WorkerID       string             `json:"worker_id"`
 	ChildSessionID string             `json:"child_session_id"`
 	Question       string             `json:"question"`
@@ -13467,6 +13469,7 @@ type WorkerFindingDisposition struct {
 type WorkerHistoryMessage struct {
 	Seq          int                     `json:"seq"`
 	SenderRole   WorkerMessageSenderRole `json:"sender_role"`
+	Kind         WorkerMessageKind       `json:"kind"`
 	RoundOrdinal int                     `json:"round_ordinal,omitempty"`
 	// Latest later round whose opening set carried this instruction.
 	OpenedRound int    `json:"opened_round,omitempty"`

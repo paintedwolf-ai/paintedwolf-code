@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -51,7 +52,7 @@ type WorkerCoordinatorNeed struct {
 	HasOpenChanges    bool
 	OpenChangeJobIDs  []string
 	// Standing is the latest result's standing; empty while a round runs or is queued.
-	Standing ResultStanding
+	Standing workerstate.ResultStanding
 	// NeedsCoordinator is a needs_coordinator standing on an open worker that
 	// the coordinator has not dealt with.
 	NeedsCoordinator bool
@@ -152,7 +153,7 @@ func DeriveWorkerOutcomes(rounds []WorkerRoundFact) []WorkerCoordinatorNeed {
 		hasUnsettled := g.hasUnsettled || settledStanding.CarriesOn()
 		dealtWith := r.Accounted || strings.TrimSpace(r.ChangeState) != ""
 
-		var standing ResultStanding
+		var standing workerstate.ResultStanding
 		if !hasUnsettled && isWatchSettledRound(r) {
 			standing = settledStanding
 		}
@@ -171,8 +172,8 @@ func DeriveWorkerOutcomes(rounds []WorkerRoundFact) []WorkerCoordinatorNeed {
 			HasOpenChanges:      len(g.openChangeJobs) > 0,
 			OpenChangeJobIDs:    g.openChangeJobs,
 			Standing:            standing,
-			NeedsCoordinator:    standing == StandingNeedsCoordinator && !g.closed && !dealtWith,
-			StoppedWithWorkLeft: standing != "" && standing != StandingComplete && !g.closed,
+			NeedsCoordinator:    standing == workerstate.StandingNeedsCoordinator && !g.closed && !dealtWith,
+			StoppedWithWorkLeft: standing != "" && standing != workerstate.StandingComplete && !g.closed,
 		})
 	}
 	return out

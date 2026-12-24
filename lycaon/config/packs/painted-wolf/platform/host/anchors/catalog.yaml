@@ -664,7 +664,8 @@ anchors:
       What a session is told about worker messages without showing any: for a
       coordinator, how many it has not read and which workers wait for its
       reply; for a worker, how many instructions of its running round its
-      conversation may no longer contain.
+      conversation may no longer contain and how many notes from its coordinator
+      it has not read.
     trigger_class: assembly_inject
     surface: agent
     planes: [inform]
@@ -678,6 +679,7 @@ anchors:
         waiting_others: { type: int }
         round: { type: int }
         left_out: { type: int }
+        unread_notes: { type: int }
 
   - id: inject.worker_instruction
     title: Worker instruction inject

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workcount"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Messages answers what each side of a worker has been shown: the messages
@@ -90,14 +91,11 @@ func (m *Messages) ListOutstanding(ctx context.Context, actor Actor, workerID st
 	if err != nil {
 		return OutstandingPage{}, err
 	}
-	recipient := sd.recipient()
-	framedName := ""
+	want := outstandingQuery{workerID: w.ID, recipient: sd.recipient(), readerSessionID: actor.SessionID}
 	if sd == sideCoordinator {
-		framedName = w.Name
+		want.framedName = w.Name
 	}
-	var round sql.NullInt64
-	excludeOpenings := false
-	if recipient == RoleWorker && opts.ExcludeRoundOpenings {
+	if sd == sideWorker && opts.ExcludeRoundOpenings {
 		r, err := m.q.GetUnsettledWorkerRound(ctx, w.ID)
 		if db.IsNoRows(err) {
 			return OutstandingPage{}, nil
@@ -105,10 +103,9 @@ func (m *Messages) ListOutstanding(ctx context.Context, actor Actor, workerID st
 		if err != nil {
 			return OutstandingPage{}, err
 		}
-		round = sql.NullInt64{Int64: r.Ordinal, Valid: true}
-		excludeOpenings = true
+		want.beyondOpeningsOf = r.Ordinal
 	}
-	return listOutstandingWithQueries(ctx, m.q, w.ID, recipient, framedName, actor.SessionID, 0, round, excludeOpenings, opts.Limit, opts.MaxBytes)
+	return listOutstandingWithQueries(ctx, m.q, want, opts.Limit, opts.MaxBytes)
 }
 
 // ListOutstandingWorkerInstructionsTx lists a worker's outstanding coordinator
@@ -130,37 +127,51 @@ func (m *Messages) ListOutstandingWorkerInstructionsAfterTx(ctx context.Context,
 	if err != nil {
 		return OutstandingPage{}, err
 	}
-	return listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, "", w.ChildSessionID.String, afterSeq, sql.NullInt64{}, false, limit, maxBytes)
+	return listOutstandingWithQueries(ctx, q, instructionsOf(w, afterSeq), limit, maxBytes)
 }
 
-func listOutstandingWithQueries(
-	ctx context.Context,
-	q *db.Queries,
-	workerID string,
-	recipient Role,
-	framedName string,
-	readerSessionID string,
-	afterSeq int64,
-	round sql.NullInt64,
-	excludeOpenings bool,
-	limit, maxBytes int,
-) (OutstandingPage, error) {
+// outstandingQuery selects one recipient's outstanding messages on a worker.
+type outstandingQuery struct {
+	workerID        string
+	recipient       Role
+	readerSessionID string
+	// framedName is the worker name that each message is shown with, if any.
+	framedName string
+	afterSeq   int64
+	// instructionsOnly leaves out notes.
+	instructionsOnly bool
+	// beyondOpeningsOf leaves out what that round opened with; zero leaves out
+	// nothing.
+	beyondOpeningsOf int64
+}
+
+// instructionsOf selects what still directs w, which a note never does.
+func instructionsOf(w db.Workers, afterSeq int64) outstandingQuery {
+	return outstandingQuery{
+		workerID: w.ID, recipient: RoleWorker, readerSessionID: w.ChildSessionID.String, afterSeq: afterSeq, instructionsOnly: true,
+	}
+}
+
+func listOutstandingWithQueries(ctx context.Context, q *db.Queries, want outstandingQuery, limit, maxBytes int) (OutstandingPage, error) {
 	if maxBytes <= 0 {
 		maxBytes = MaxHistoryPageBytes
 	}
 	countCap := min(max(limit, 1), MaxPageMessages)
-	excludeFlag := int64(0)
-	if excludeOpenings {
-		excludeFlag = 1
+	flag := func(set bool) int64 {
+		if set {
+			return 1
+		}
+		return 0
 	}
 	rows, err := q.ListOutstandingWorkerMessages(ctx, db.ListOutstandingWorkerMessagesParams{
-		WorkerID:        workerID,
-		RecipientRole:   string(recipient),
-		AfterSeq:        afterSeq,
-		RoundOrdinal:    round,
-		ExcludeOpenings: excludeFlag,
-		ReaderSessionID: readerSessionID,
-		PageLimit:       int64(countCap + 1),
+		WorkerID:         want.workerID,
+		RecipientRole:    string(want.recipient),
+		InstructionsOnly: flag(want.instructionsOnly),
+		AfterSeq:         want.afterSeq,
+		RoundOrdinal:     nullInt(want.beyondOpeningsOf),
+		ExcludeOpenings:  flag(want.beyondOpeningsOf != 0),
+		ReaderSessionID:  want.readerSessionID,
+		PageLimit:        int64(countCap + 1),
 	})
 	if err != nil {
 		return OutstandingPage{}, err
@@ -173,7 +184,7 @@ func listOutstandingWithQueries(
 	for _, row := range rows {
 		candidates = append(candidates, messageFromRow(row))
 	}
-	if err := attachReplyMetadata(ctx, q, workerID, candidates); err != nil {
+	if err := attachReplyMetadata(ctx, q, want.workerID, candidates); err != nil {
 		return OutstandingPage{}, err
 	}
 	var page OutstandingPage
@@ -183,7 +194,7 @@ func listOutstandingWithQueries(
 			page.More = true
 			break
 		}
-		msgBytes := FramedMessageBytes(msg, framedName)
+		msgBytes := FramedMessageBytes(msg, want.framedName)
 		if len(page.Messages) > 0 {
 			msgBytes++ // "\n" separator between lines
 		}
@@ -315,8 +326,9 @@ func (o *outcomeWriter) block(ctx context.Context, item MessageRef) error {
 	return err
 }
 
-// NotRead keeps the messages addressed to the actor's side that hold no read of
-// the actor's session. A blocked message stays, because a later read supersedes
+// NotRead keeps the messages that the actor reads by query and has yet to read:
+// those addressed to its side, without a worker's instructions, which reach it
+// in its rounds. A blocked message stays, because a later read supersedes
 // its block; messages of workers the actor cannot see are dropped.
 func (m *Messages) NotRead(ctx context.Context, actor Actor, refs []MessageRef) ([]MessageRef, error) {
 	if err := actor.check(); err != nil {
@@ -341,7 +353,14 @@ func (m *Messages) NotRead(ctx context.Context, actor Actor, refs []MessageRef) 
 			sides[item.WorkerID] = sd
 		}
 		state, known := states[item.WorkerID][item.Seq]
-		if known && state.Recipient == sides[item.WorkerID].recipient() && state.Read != ReadStateRead {
+		if !known || state.Recipient != sides[item.WorkerID].recipient() || state.Read == ReadStateRead {
+			continue
+		}
+		stored, err := m.q.GetWorkerMessageBySeq(ctx, db.GetWorkerMessageBySeqParams{WorkerID: item.WorkerID, Seq: item.Seq})
+		if err != nil {
+			return nil, err
+		}
+		if stored.Kind == string(api.WorkerMessageKindNote) {
 			out = append(out, item)
 		}
 	}
@@ -513,7 +532,7 @@ func (m *Messages) InstructionsToPlace(ctx context.Context, actor Actor) (round 
 		messages = append(messages, messageFromRow(db.WorkerMessages{
 			ID: r.ID, WorkerID: r.WorkerID, Seq: r.Seq, SenderRole: r.SenderRole, SenderID: r.SenderID,
 			RecipientRole: r.RecipientRole, RoundOrdinal: r.RoundOrdinal, Body: r.Body, ArtifactRef: r.ArtifactRef,
-			NeedsReply: r.NeedsReply, OperationID: r.OperationID, CreatedAt: r.CreatedAt,
+			NeedsReply: r.NeedsReply, OperationID: r.OperationID, CreatedAt: r.CreatedAt, Kind: r.Kind,
 		}))
 	}
 	if err := attachReplyMetadata(ctx, m.q, w.ID, messages); err != nil {
@@ -523,6 +542,14 @@ func (m *Messages) InstructionsToPlace(ctx context.Context, actor Actor) (round 
 		out = append(out, PlacedInstruction{Message: message, Shown: rows[i].WasShown != 0})
 	}
 	return current.Ordinal, out, nil
+}
+
+// UnreadNotes counts the notes the actor's worker session has yet to read.
+func (m *Messages) UnreadNotes(ctx context.Context, actor Actor) (int64, error) {
+	if err := actor.check(); err != nil {
+		return 0, err
+	}
+	return m.q.CountUnreadWorkerNotes(ctx, db.NullString(actor.SessionID))
 }
 
 // UnreadCoordinatorCount counts messages sent to the coordinator that have not

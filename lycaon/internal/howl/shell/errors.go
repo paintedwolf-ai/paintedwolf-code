@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/graphsql"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"modernc.org/sqlite"
@@ -47,7 +48,12 @@ const (
 	RecordsFilterRequired ErrorKind = "records_filter_required"
 	RecordsNotAvailable   ErrorKind = "records_not_available"
 	RecordsCopyRefused    ErrorKind = "records_copy_refused"
-	RecordsCoded          ErrorKind = "records_coded"
+	DatabaseHostOwned     ErrorKind = "database_host_owned"
+	PlanInvalid           ErrorKind = "plan_invalid"
+	// RecordsHeld is a record write that gave up waiting for an earlier commit
+	// on the same records. Nothing was applied.
+	RecordsHeld  ErrorKind = "records_held"
+	RecordsCoded ErrorKind = "records_coded"
 )
 
 // ErrUnknownName reports an operand that names no database in the caller's
@@ -59,6 +65,16 @@ func RecordsWrite(err error) (string, bool) {
 	var denied *admit.Refusal
 	if errors.As(err, &denied) && denied.Records {
 		return denied.Target, true
+	}
+	return "", false
+}
+
+// RecordsReservedName returns the record relation whose name a refused new
+// table, view or index asked for.
+func RecordsReservedName(err error) (string, bool) {
+	var denied *admit.Refusal
+	if errors.As(err, &denied) && denied.ReservedName != "" {
+		return denied.ReservedName, true
 	}
 	return "", false
 }
@@ -90,6 +106,34 @@ func RecordsCopy(err error) (*CopyRefusedError, bool) {
 	var refused *CopyRefusedError
 	ok := errors.As(err, &refused)
 	return refused, ok
+}
+
+// DatabaseHostOwnedRefusal returns the table and host-owned column named by a
+// COMMAND_DATABASE_HOST_OWNED refusal.
+func DatabaseHostOwnedRefusal(err error) (*recordrelations.HostOwnedError, bool) {
+	var hostOwned *recordrelations.HostOwnedError
+	if errors.As(err, &hostOwned) {
+		return hostOwned, true
+	}
+	var refusal *admit.Refusal
+	if errors.As(err, &refusal) && refusal.HostOwned != nil {
+		return refusal.HostOwned, true
+	}
+	return nil, false
+}
+
+// PlanInvalidRefusal returns the structured reason, table, optional row ID,
+// and optional trigger name from a COMMAND_PLAN_INVALID refusal.
+func PlanInvalidRefusal(err error) (*recordrelations.RequestInvalidError, bool) {
+	var invalid *recordrelations.RequestInvalidError
+	if errors.As(err, &invalid) {
+		return invalid, true
+	}
+	var refusal *admit.Refusal
+	if errors.As(err, &refusal) && refusal.RequestInvalid != nil {
+		return refusal.RequestInvalid, true
+	}
+	return nil, false
 }
 
 // RecordsCodedReject returns a domain-typed coded error raised by a record
@@ -129,6 +173,10 @@ func Kind(err error) ErrorKind {
 	if err == nil {
 		return ""
 	}
+	// A refusal or a cancellation beside it must not hide an unknown outcome.
+	if errors.Is(err, recordcommits.ErrUncertain) {
+		return Uncertain
+	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrClosedPipe) {
 		return Interrupted
 	}
@@ -149,6 +197,12 @@ func Kind(err error) ErrorKind {
 	}
 	if _, ok := RecordsCopy(err); ok {
 		return RecordsCopyRefused
+	}
+	if _, ok := DatabaseHostOwnedRefusal(err); ok {
+		return DatabaseHostOwned
+	}
+	if _, ok := PlanInvalidRefusal(err); ok {
+		return PlanInvalid
 	}
 	if _, ok := RecordsCodedReject(err); ok {
 		return RecordsCoded
@@ -194,6 +248,12 @@ func prepareError(tokens []string, err error) error {
 	if errors.As(err, &denied) {
 		if denied.NotAvailable != nil {
 			return classify(RecordsNotAvailable, err)
+		}
+		if denied.HostOwned != nil {
+			return classify(DatabaseHostOwned, err)
+		}
+		if denied.RequestInvalid != nil {
+			return classify(PlanInvalid, err)
 		}
 		if denied.Records {
 			return classify(RecordsReadOnly, err)
@@ -275,7 +335,7 @@ func Discovery(err error) (string, bool) {
 // replay or extend an earlier committed write in the same batch (for example,
 // a prose-only refusal or a read-only example query).
 func (k ErrorKind) RecoverySafeAfterCommit() bool {
-	return k == RecordsReadOnly || k == RecordsFilterRequired || k == RecordsNotAvailable || k == RecordsCopyRefused || k == RecordsCoded
+	return k == RecordsReadOnly || k == RecordsFilterRequired || k == RecordsNotAvailable || k == RecordsCopyRefused || k == RecordsCoded || k == DatabaseHostOwned || k == PlanInvalid
 }
 
 // RecoveryTarget extracts the public relation name, if any, that recovery
@@ -292,7 +352,7 @@ func RecoveryTarget(reason ErrorKind, err error) (string, bool) {
 		return string(denied.Relation), true
 	}
 	switch reason {
-	case ReadOnly, AttachRefused, UnknownName, RecordsReadOnly, RecordsNotAvailable, RecordsCopyRefused, RecordsCoded:
+	case ReadOnly, AttachRefused, UnknownName, RecordsReadOnly, RecordsNotAvailable, RecordsCopyRefused, RecordsCoded, DatabaseHostOwned, PlanInvalid:
 		return "", true
 	default:
 		return "", false

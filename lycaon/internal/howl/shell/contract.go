@@ -7,6 +7,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
@@ -38,6 +39,9 @@ type Invocation struct {
 	// CopyState optionally shares host-invocation copy-refusal and untrusted
 	// state across multiple connections or readers in one invocation.
 	CopyState *CopyState
+	// Records makes record relations writable for the tool call. Nil leaves
+	// every record relation read-only.
+	Records *RecordRequests
 	// DeadlineAfter optionally supplies statement deadline timers in place of
 	// the wall clock. Production callers leave it nil.
 	DeadlineAfter func(time.Duration) (<-chan time.Time, func())
@@ -100,7 +104,10 @@ type Result struct {
 	LimitedFiles    int64
 	LimitedUnscoped bool
 	Commits         []Commit
-	Evidence        []Source
+	// Records holds what became of each commit's record requests. A part that
+	// waits for the end of the call has no outcome here.
+	Records  []recordcommits.Record
+	Evidence []Source
 	// Statements records each completed statement's typed status and
 	// resource-limit attribution before stderr formatting.
 	Statements []StatementResult
@@ -138,6 +145,18 @@ func (r Result) PrefixNarrows() bool {
 // Partial describes delivery completeness independently of exit status. A
 // later failure can follow partial evidence, committed data or clipped rows.
 func (r Result) Partial() bool { return r.IncompleteEvidence || r.OutputTruncated }
+
+// Confirmed counts the commits that must not be replayed: saved root commits,
+// and record commits that changed a row or wait for the end of the call.
+func (r Result) Confirmed() int {
+	n := len(r.Commits)
+	for _, rec := range r.Records {
+		if rec.RootID == "" && (rec.Changed() || rec.State == recordcommits.Committed) {
+			n++
+		}
+	}
+	return n
+}
 
 type Commit struct {
 	// Affected records direct user DML changes only. DDL and host work do not count.

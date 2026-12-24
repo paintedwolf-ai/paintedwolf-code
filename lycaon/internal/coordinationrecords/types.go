@@ -211,6 +211,7 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 	if deps.Workers != nil {
 		target.Workers = recordrelations.CompleteReader(deps.readWorkers)
 		target.WorkerRounds = recordrelations.CompleteReader(deps.readWorkerRounds)
+		target.Notes = recordrelations.CompleteReader(deps.readNotes)
 		target.WorkerReports = recordrelations.CompleteReader(deps.readWorkerReports)
 		target.WorkerPaths = recordrelations.CompleteReader(deps.readWorkerPaths)
 		target.PathReservations = recordrelations.CompleteReader(deps.readPathReservations)

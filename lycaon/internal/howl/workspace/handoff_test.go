@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -68,18 +69,35 @@ func TestWorkerHandoff(t *testing.T) {
 			t.Fatalf("%q %+v %v %q", id, r, err, data.String())
 		}
 	}
-	run(parent, "seed", "BEGIN; CREATE TABLE tasks(k INTEGER PRIMARY KEY,v);INSERT INTO tasks VALUES(5,'pending');CREATE UNIQUE INDEX task_state ON tasks(v);COMMIT", "")
+	run(parent, "seed", "BEGIN; CREATE TABLE todos(k INTEGER PRIMARY KEY,v);INSERT INTO todos VALUES(5,'pending');CREATE UNIQUE INDEX task_state ON todos(v);COMMIT", "")
 	guard := func(ctx context.Context, fn func() error) error { return fn() }
-	fork := workspace.Assignment{ID: "task-A", Project: "project", SourceSession: "manager", DestinationSession: "reviewer", From: parentKey, To: childKey, Table: "tasks", Input: 1, Guard: guard}
+	// A record commit takes the lease first and the admission second, so the
+	// other order here could leave both waiting for a stop.
+	admitted := 0
+	admit := func(key string) func(context.Context) (func(), error) {
+		return func(ctx context.Context) (func(), error) {
+			if _, err := d.HoldRoot(ctx, key); !errors.Is(err, recordcommits.ErrRootBusy) {
+				t.Errorf("admitted before the writer lease: %v", err)
+			}
+			admitted++
+			return func() { admitted-- }, nil
+		}
+	}
+	t.Cleanup(func() {
+		if admitted != 0 {
+			t.Errorf("%d admissions left", admitted)
+		}
+	})
+	fork := workspace.Assignment{ID: "task-A", Project: "project", SourceSession: "manager", DestinationSession: "reviewer", From: parentKey, To: childKey, Table: "todos", Input: 1, Guard: guard, Admit: admit(childKey)}
 	child.OperationID = "branch"
 	if r, err := workspace.Handoff(t.Context(), parent, child, fork); err != nil || len(r.Commits) != 1 {
 		t.Fatalf("fork %+v %v", r, err)
 	}
-	run(child, "notes", "BEGIN;UPDATE tasks SET v='done';CREATE TABLE notes AS SELECT k,v FROM tasks;COMMIT", "")
-	run(parent, "unchanged", "SELECT k,v FROM tasks", "5|pending\n")
+	run(child, "notes", "BEGIN;UPDATE todos SET v='done';CREATE TABLE notes AS SELECT k,v FROM todos;COMMIT", "")
+	run(parent, "unchanged", "SELECT k,v FROM todos", "5|pending\n")
 	run(outsider, "unseen", "SELECT count(*) FROM catalog.investigations", "0\n")
 	parent.OperationID = "adopt"
-	adopt := workspace.Assignment{ID: "task-A", Project: "project", SourceSession: "reviewer", DestinationSession: "manager", From: childKey, To: parentKey, Table: "notes", Input: 2, Output: 1, Guard: guard}
+	adopt := workspace.Assignment{ID: "task-A", Project: "project", SourceSession: "reviewer", DestinationSession: "manager", From: childKey, To: parentKey, Table: "notes", Input: 2, Output: 1, Guard: guard, Admit: admit(parentKey)}
 	deny := func(src shell.Invocation, a workspace.Assignment) {
 		t.Helper()
 		if r, err := workspace.Handoff(t.Context(), src, parent, a); err == nil || len(r.Commits) != 0 {
@@ -91,12 +109,15 @@ func TestWorkerHandoff(t *testing.T) {
 	bad.Input--
 	deny(child, bad)
 	bad = adopt
-	bad.Table = "tasks"
+	bad.Table = "todos"
 	deny(child, bad)
 	bad = adopt
 	bad.Guard = func(context.Context, func() error) error { return workspace.ErrStale }
 	deny(child, bad)
-	run(parent, "advance", "UPDATE tasks SET v='history'", "")
+	bad = adopt
+	bad.Admit = func(context.Context) (func(), error) { return nil, workspace.ErrUnavailable }
+	deny(child, bad)
+	run(parent, "advance", "UPDATE todos SET v='history'", "")
 	deny(child, adopt)
 	adopt.Output++
 	r, err := workspace.Handoff(t.Context(), child, parent, adopt)
@@ -108,11 +129,11 @@ func TestWorkerHandoff(t *testing.T) {
 	}
 	parent.OperationID = "adopt_conflict"
 	adopt.As = "forked tasks"
-	adopt.Table = "tasks"
+	adopt.Table = "todos"
 	adopt.Output = 3
 	if r, err := workspace.Handoff(t.Context(), child, parent, adopt); err != nil || len(r.Commits) != 1 {
 		t.Fatalf("adopt conflict %+v %v", r, err)
 	}
 	run(parent, "forked", `SELECT k,v FROM "forked tasks"`, "5|done\n")
-	run(parent, "observed", "SELECT tasks.v,notes.v FROM tasks JOIN notes USING(k)", "history|done\n")
+	run(parent, "observed", "SELECT todos.v,notes.v FROM todos JOIN notes USING(k)", "history|done\n")
 }

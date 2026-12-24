@@ -84,6 +84,33 @@ func (s *session) beginWrite(ctx context.Context, p *admit.Plan, deps proof) (bo
 	return auto, nil
 }
 
+// savepoint returns the position of the innermost savepoint of that name, or -1.
+func (tx *transaction) savepoint(name string) int {
+	for i := len(tx.marks) - 1; i >= 0; i-- {
+		if tx.marks[i].name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+func (tx *transaction) push(name string, output int) {
+	saved := proof{}
+	saved.merge(tx.deps)
+	tx.marks = append(tx.marks, mark{affected: tx.affected, name: name, dirty: tx.dirty, deps: saved, output: output, requests: len(tx.requests)})
+}
+
+// rollbackTo restores what the transaction held at a savepoint, which stays
+// open, and returns how much output was pending there.
+func (tx *transaction) rollbackTo(index int) int {
+	m := tx.marks[index]
+	tx.affected, tx.dirty = m.affected, m.dirty
+	tx.deps = proof{}
+	tx.deps.merge(m.deps)
+	tx.requests, tx.marks = tx.requests[:m.requests], tx.marks[:index+1]
+	return m.output
+}
+
 func (tx *transaction) mark(deps proof) {
 	if tx.deps == nil {
 		tx.deps = proof{}
@@ -92,19 +119,47 @@ func (tx *transaction) mark(deps proof) {
 	tx.dirty = true
 }
 
-// rollbackUncommitted drops work not yet committed and frees the writer.
+// rollbackUncommitted drops work not yet committed. When SQLite cannot end the
+// transaction, the session takes no further statement and holds the writer
+// until it closes.
 func (s *session) rollbackUncommitted(ctx context.Context) error {
-	if s == nil || s.store.c == nil {
+	if s == nil {
 		return nil
 	}
-	var err error
-	if !s.store.autocommit() {
-		_, err = s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+	if s.records != nil {
+		s.records.DiscardStaged()
 	}
 	s.discard(0)
-	s.store.releaseWriter()
+	if s.inStep {
+		s.pendingRollback = true
+		s.store.tx.requests = nil
+		return nil
+	}
 	s.store.tx = transaction{}
+	err := s.store.endTransaction(ctx)
+	if err == nil {
+		s.store.releaseWriter()
+	}
 	return err
+}
+
+// endTransaction rolls back a transaction that is still open.
+func (s *workspaceStore) endTransaction(ctx context.Context) error {
+	if s.c != nil && !s.autocommit() {
+		if _, err := s.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK"); err != nil && !s.autocommit() {
+			s.unsettled = err
+			return err
+		}
+	}
+	return nil
+}
+
+// usable refuses work on a connection whose last transaction has no known end.
+func (s *workspaceStore) usable() error {
+	if s.unsettled == nil {
+		return nil
+	}
+	return classify(Uncertain, s.unsettled)
 }
 
 // rollbackAfter rolls back because of cause and keeps a failed rollback with it.
@@ -153,22 +208,18 @@ func (s *session) stageHostRequest(ctx context.Context, req HostRequest) error {
 	return nil
 }
 
-func (s *session) finish(ctx context.Context, sql string) error {
+func (s *session) finish(ctx context.Context, sql string) (err error) {
 	if ref, refused := s.copyState.Refused(); refused {
 		return s.rollbackAfter(ctx, classify(RecordsCopyRefused, ref))
 	}
+	proposal, err := s.store.in.Records.approved(ctx, s.store.in.OperationID, s.records.StagedRequests())
+	if err != nil {
+		return s.rollbackAfter(ctx, err)
+	}
 	reqs := cloneHostRequests(s.store.tx.requests)
 	if len(reqs) > 0 {
-		if s.store.in.ApplyRequests == nil {
-			return fail(Admission, "host request owner unavailable")
-		}
-		if s.store.in.OperationID == "" {
-			return fail(Admission, "persistent host request requires operation identity")
-		}
-		if s.store.in.ValidateRequests != nil {
-			if err := s.store.in.ValidateRequests(ctx, cloneHostRequests(reqs)); err != nil {
-				return err
-			}
+		if err := s.store.checkHostRequests(ctx, reqs); err != nil {
+			return err
 		}
 		if err := s.store.acquireWriter(ctx); err != nil {
 			return err
@@ -186,9 +237,12 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		if _, err := s.store.c.ExecContext(ctx, sql); err != nil {
 			return err
 		}
+		if s.records != nil {
+			s.records.DiscardStaged()
+		}
 		s.store.tx = transaction{}
 		s.store.releaseWriter()
-		return nil
+		return s.keepRecord(s.store.commitRequests(ctx, proposal))
 	}
 	if err := s.store.validateSchema(ctx, "main"); err != nil {
 		return err
@@ -199,30 +253,16 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		return err
 	}
 	commit := Commit{AffectedKnown: true, Affected: s.store.tx.affected, inputs: inputs, Ordinal: len(s.result.Commits) + 1, OperationID: s.store.in.OperationID, Generation: current + 1, Partial: s.store.tx.deps.incomplete()}
-	r, err := s.store.c.ExecContext(ctx, "UPDATE howl_owner SET generation=generation+1 WHERE generation=?", current)
-	if err != nil {
+	if err := s.store.recordCommit(ctx, commit, reqs); err != nil {
 		return err
-	}
-	n, err := r.RowsAffected()
-	if err != nil || n != 1 {
-		return fail(Stale, "stale generation")
-	}
-	if _, err := s.store.c.ExecContext(ctx, "INSERT INTO howl_commits VALUES(?,?,?,?,?,?)", commit.OperationID, commit.Ordinal, commit.Generation, commit.Partial, s.store.in.Binding, commit.inputs); err != nil {
-		return err
-	}
-	if _, err := s.store.c.ExecContext(ctx, "INSERT INTO main.howl_affected VALUES(?,?)", commit.Generation, commit.Affected); err != nil {
-		return err
-	}
-	if len(reqs) > 0 {
-		outboxID, outboxPayload, err := encodeHostRequestOutbox(s.store.leases["main"].RootID, commit.OperationID, commit.Ordinal, reqs)
-		if err != nil {
-			return err
-		}
-		if _, err := s.store.c.ExecContext(ctx, "INSERT INTO main.howl_outbox VALUES(?,?)", outboxID, string(outboxPayload)); err != nil {
-			return err
-		}
 	}
 	ids := s.store.tx.deps.roots(s.store.leases["main"].RootID)
+	pending, err := s.store.prepareRequests(ctx, commit.Generation, proposal)
+	if err != nil {
+		return s.rollbackAfter(ctx, err)
+	}
+	defer pending.Release()
+	committed := false
 	err = s.store.publish(ctx, ids, func() error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -231,21 +271,28 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		// commit with a late cancellation from the caller.
 		_, err := s.store.c.ExecContext(context.WithoutCancel(ctx), sql)
 		if err == nil {
+			committed = true
 			s.store.generations["main"] = commit.Generation
 			s.result.Commits = append(s.result.Commits, commit)
 			s.result.IncompleteEvidence = s.result.IncompleteEvidence || commit.Partial
 			s.store.tx = transaction{}
+			s.records.DiscardStaged()
 		}
 		return err
 	})
+	requestErr := s.keepRecord(s.store.finishRequests(ctx, pending, committed, commit.Generation))
 	if err != nil {
-		return fmt.Errorf("workspace publication: %w", err)
+		failed := errors.Join(requestErr, fmt.Errorf("workspace publication: %w", err))
+		if pending != nil {
+			return s.rollbackAfter(ctx, failed)
+		}
+		return failed
 	}
 	s.store.releaseWriter()
 	if commit.Partial {
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: partial=true committed_generation=%d\n", commit.Generation)
 	}
-	return errors.Join(s.flush(ctx), s.store.deliverIntents(ctx))
+	return errors.Join(requestErr, s.flush(ctx), s.store.deliverIntents(ctx))
 }
 func (s *session) control(ctx context.Context, p *admit.Plan) error {
 	tx := &s.store.tx
@@ -260,13 +307,7 @@ func (s *session) control(ctx context.Context, p *admit.Plan) error {
 	outer := s.store.autocommit()
 	index := -1
 	if p.Control == "SAVEPOINT RELEASE" || p.Control == "SAVEPOINT ROLLBACK" {
-		for i := len(tx.marks) - 1; i >= 0; i-- {
-			if tx.marks[i].name == p.Savepoint {
-				index = i
-				break
-			}
-		}
-		if index < 0 {
+		if index = tx.savepoint(p.Savepoint); index < 0 {
 			return errors.New("unknown savepoint")
 		}
 		if tx.outer && index == 0 && p.Control == "SAVEPOINT RELEASE" {
@@ -278,25 +319,26 @@ func (s *session) control(ctx context.Context, p *admit.Plan) error {
 	}
 	switch p.Control {
 	case "SAVEPOINT BEGIN":
-		if outer {
-			tx.outer = true
+		tx.outer = tx.outer || outer
+		tx.push(p.Savepoint, len(s.pending))
+		if s.records != nil {
+			s.records.PushSavepoint(p.Savepoint)
 		}
-		saved := proof{}
-		saved.merge(tx.deps)
-		tx.marks = append(tx.marks, mark{affected: tx.affected, name: p.Savepoint, dirty: tx.dirty, deps: saved, output: len(s.pending), requests: len(tx.requests)})
 	case "SAVEPOINT ROLLBACK":
-		m := tx.marks[index]
-		tx.affected = m.affected
-		s.discard(m.output)
-		tx.dirty = m.dirty
-		tx.deps = proof{}
-		tx.deps.merge(m.deps)
-		tx.requests = tx.requests[:m.requests]
-		tx.marks = tx.marks[:index+1]
+		s.discard(tx.rollbackTo(index))
+		if s.records != nil {
+			s.records.RollbackSavepoint(p.Savepoint)
+		}
 	case "SAVEPOINT RELEASE":
 		tx.marks = tx.marks[:index]
+		if s.records != nil {
+			s.records.ReleaseSavepoint(p.Savepoint)
+		}
 	case "ROLLBACK":
 		s.discard(0)
+		if s.records != nil {
+			s.records.DiscardStaged()
+		}
 		s.store.releaseWriter()
 		*tx = transaction{}
 	case "BEGIN":
@@ -326,6 +368,49 @@ func (s *session) checkDelivery(ctx context.Context) error {
 		s.result.IncompleteEvidence = s.result.IncompleteEvidence || c.Partial
 	}
 	return &AlreadyCommittedError{s.store.in.OperationID}
+}
+
+// checkHostRequests refuses a commit whose host requests nobody can apply.
+func (s *workspaceStore) checkHostRequests(ctx context.Context, reqs []HostRequest) error {
+	if s.in.ApplyRequests == nil {
+		return fail(Admission, "host request owner unavailable")
+	}
+	if s.in.OperationID == "" {
+		return fail(Admission, "persistent host request requires operation identity")
+	}
+	if s.in.ValidateRequests == nil {
+		return nil
+	}
+	return s.in.ValidateRequests(ctx, cloneHostRequests(reqs))
+}
+
+// recordCommit writes a commit's receipt and its host requests with it.
+// priorCommits reads the receipt back.
+func (s *workspaceStore) recordCommit(ctx context.Context, commit Commit, reqs []HostRequest) error {
+	r, err := s.c.ExecContext(ctx, "UPDATE howl_owner SET generation=generation+1 WHERE generation=?", commit.Generation-1)
+	if err != nil {
+		return err
+	}
+	n, err := r.RowsAffected()
+	if err != nil || n != 1 {
+		return fail(Stale, "stale generation")
+	}
+	if _, err := s.c.ExecContext(ctx, "INSERT INTO howl_commits VALUES(?,?,?,?,?,?)", commit.OperationID, commit.Ordinal, commit.Generation, commit.Partial, s.in.Binding, commit.inputs); err != nil {
+		return err
+	}
+	if _, err := s.c.ExecContext(ctx, "INSERT INTO main.howl_affected VALUES(?,?)", commit.Generation, commit.Affected); err != nil {
+		return err
+	}
+	if len(reqs) > 0 {
+		outboxID, outboxPayload, err := encodeHostRequestOutbox(s.leases["main"].RootID, commit.OperationID, commit.Ordinal, reqs)
+		if err != nil {
+			return err
+		}
+		if _, err := s.c.ExecContext(ctx, "INSERT INTO main.howl_outbox VALUES(?,?)", outboxID, string(outboxPayload)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // priorCommits returns what this operation already committed, once the caller

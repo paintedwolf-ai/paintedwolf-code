@@ -36,7 +36,7 @@ type SQLQueue struct {
 	onRunningCancel   func(context.Context, string) error
 	activeExecution   func(string) bool
 	workflowRuns      *WorkflowDomains
-	sessionAdmission  func(context.Context, string, func() error) error
+	sessionAdmission  func(context.Context, string) (func(), error)
 	failureCatalog    ExecuteFailureRenderer
 	criteriaEvaluator CriteriaEvaluator
 	onRoundSettled    func(context.Context, string)
@@ -57,7 +57,7 @@ func (q *SQLQueue) SetCancellationReports(deps ChangeReportDeps) {
 }
 
 // SetSessionAdmission wires session admission.
-func (q *SQLQueue) SetSessionAdmission(admit func(ctx context.Context, sessionID string, fn func() error) error) {
+func (q *SQLQueue) SetSessionAdmission(admit func(ctx context.Context, sessionID string) (leave func(), err error)) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.sessionAdmission = admit
@@ -65,14 +65,24 @@ func (q *SQLQueue) SetSessionAdmission(admit func(ctx context.Context, sessionID
 
 // WithTaskAdmission guards worker admission against session stop.
 func (q *SQLQueue) WithTaskAdmission(ctx context.Context, task api.WorkerTask, fn func() error) error {
+	leave, err := q.AdmitSession(ctx, task.ParentSessionID)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	return fn()
+}
+
+// AdmitSession holds back a stop of the session until leave is called.
+func (q *SQLQueue) AdmitSession(ctx context.Context, sessionID string) (leave func(), err error) {
 	q.mu.Lock()
 	admit := q.sessionAdmission
 	q.mu.Unlock()
-	sessionID := strings.TrimSpace(task.ParentSessionID)
+	sessionID = strings.TrimSpace(sessionID)
 	if admit == nil || sessionID == "" {
-		return fn()
+		return func() {}, nil
 	}
-	return admit(ctx, sessionID, fn)
+	return admit(ctx, sessionID)
 }
 
 // SetFailureRenderer wires user-notice rendering for failed worker execute copy.
@@ -131,7 +141,7 @@ func NewSQLServices(database db.Handle, maxRunning int) SQLServices {
 		maxRunning: maxRunning, defaultTarget: api.ExecutionTargetLocal, Branches: branches,
 	}
 
-	investigations := &investigationAssignments{store: store, admit: q.WithTaskAdmission}
+	investigations := &investigationAssignments{store: store, admit: q.AdmitSession}
 	return SQLServices{Queue: q, Tasks: reads, Investigations: investigations, Promotions: &PromotionStore{store: store, changes: changes, runnable: runnable}}
 }
 

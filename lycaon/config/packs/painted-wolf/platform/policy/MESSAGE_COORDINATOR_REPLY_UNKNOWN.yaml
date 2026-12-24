@@ -4,20 +4,25 @@ kind: schema
 on: tool.rejected
 selector:
   tools:
+    - command
     - message_coordinator
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "MESSAGE_COORDINATOR_REPLY_UNKNOWN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:message_coordinator
-message: reply_to names no message in your history with the coordinator.
-what: reply_to names no message in your history with the coordinator.
-cause: The number does not match a message you received.
-why: A reply links to an earlier message so the coordinator can follow the thread.
-fix: Use the number shown beside the coordinator message, or omit reply_to.
-instead: Branch on Code MESSAGE_COORDINATOR_REPLY_UNKNOWN; use the number shown beside the coordinator message, or omit reply_to
+message: '`reply_to` names a message you did not receive.'
+what: '`reply_to` names a message you did not receive.'
+cause: A reply names messages that the other side sent you about this worker.
+why: The answer closes the question it names.
+fix: 'Use the number of a message you received, or omit `reply_to`.'
+instead: 'On MESSAGE_COORDINATOR_REPLY_UNKNOWN, use the number of a message you received, or omit `reply_to`'
 x-paintedwolf-scenarios:
   - id: default
     vars:
       profile: explore
       tool: message_coordinator
+  - id: command_coordinator
+    vars:
+      session_role: coordinator
+      tool: command

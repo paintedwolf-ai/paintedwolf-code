@@ -301,6 +301,7 @@ import type {
   WorkerInstructOutcome,
   WorkerMergeStatus,
   WorkerMessageBlockReason,
+  WorkerMessageKind,
   WorkerMessageReadState,
   WorkerMessageSenderRole,
   WorkerPromoteConflictTier,
@@ -3127,6 +3128,11 @@ export const WORKER_MERGE_STATUS = {
 export const WORKER_MESSAGE_BLOCK_REASON = {
   SCREENED: "screened",
 } as const satisfies Record<string, WorkerMessageBlockReason>;
+
+export const WORKER_MESSAGE_KIND = {
+  INSTRUCTION: "instruction",
+  NOTE: "note",
+} as const satisfies Record<string, WorkerMessageKind>;
 
 export const WORKER_MESSAGE_READ_STATE = {
   READ: "read",

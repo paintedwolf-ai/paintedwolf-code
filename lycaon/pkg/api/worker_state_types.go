@@ -78,6 +78,15 @@ const (
 	WorkerReplyStateEnded    WorkerReplyState = "ended"
 )
 
+// WorkerMessageKind tells an instruction, which directs its worker, from a note,
+// which only informs.
+type WorkerMessageKind string
+
+const (
+	WorkerMessageKindInstruction WorkerMessageKind = "instruction"
+	WorkerMessageKindNote        WorkerMessageKind = "note"
+)
+
 // WorkerRoundStartedBy names what caused a worker round to start.
 type WorkerRoundStartedBy string
 

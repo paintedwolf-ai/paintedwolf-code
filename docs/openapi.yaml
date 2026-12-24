@@ -25759,6 +25759,11 @@ components:
         - options
         - blocker_class
       properties:
+        decision_id:
+          x-go-name: DecisionID
+          type: string
+          format: uuid
+          description: Host-assigned durable identifier for this worker decision request
         worker_id:
           type: string
           format: uuid
@@ -30063,6 +30068,7 @@ components:
       required:
         - seq
         - sender_role
+        - kind
         - body
         - read
         - read_state
@@ -30074,6 +30080,8 @@ components:
           minimum: 1
         sender_role:
           $ref: '#/components/schemas/WorkerMessageSenderRole'
+        kind:
+          $ref: '#/components/schemas/WorkerMessageKind'
         round_ordinal:
           type: integer
           minimum: 1
@@ -44522,6 +44530,12 @@ components:
         - dispatch
         - instruction
         - continuation
+    WorkerMessageKind:
+      type: string
+      description: An instruction directs its worker. A note only informs.
+      enum:
+        - instruction
+        - note
     WorkerReplyState:
       type: string
       description: Lifecycle state of a message's reply request.

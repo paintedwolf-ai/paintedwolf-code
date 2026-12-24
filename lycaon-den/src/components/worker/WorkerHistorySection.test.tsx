@@ -56,6 +56,7 @@ describe("WorkerHistorySection", () => {
           {
             seq: 2,
             sender_role: "coordinator",
+            kind: "instruction",
             round_ordinal: 2,
             body: "Re-verify token expiry edge cases.",
             read: true,
@@ -66,6 +67,7 @@ describe("WorkerHistorySection", () => {
           {
             seq: 3,
             sender_role: "worker",
+            kind: "note",
             round_ordinal: 2,
             body: "Should clock skew allow 30 seconds?",
             needs_reply: true,
@@ -97,6 +99,7 @@ describe("WorkerHistorySection", () => {
           {
             seq: 1,
             sender_role: "coordinator",
+            kind: "instruction",
             round_ordinal: 1,
             body: "Screened note before start.",
             read: false,
@@ -186,6 +189,7 @@ describe("WorkerHistorySection", () => {
           {
             seq: 2,
             sender_role: "coordinator",
+            kind: "instruction",
             round_ordinal: 2,
             body: "Check retry jitter.",
             read: false,
@@ -204,6 +208,7 @@ describe("WorkerHistorySection", () => {
           {
             seq: 1,
             sender_role: "worker",
+            kind: "note",
             round_ordinal: 1,
             body: "Earlier question.",
             needs_reply: true,
@@ -226,6 +231,7 @@ describe("WorkerHistorySection", () => {
           {
             seq: 2,
             sender_role: "coordinator",
+            kind: "instruction",
             round_ordinal: 2,
             body: "Check retry jitter.",
             read: true,
@@ -429,6 +435,7 @@ describe("WorkerHistorySection", () => {
           {
             seq: 1,
             sender_role: "worker",
+            kind: "note",
             round_ordinal: 1,
             body: "Question without wire reply_state.",
             needs_reply: true,
@@ -440,6 +447,7 @@ describe("WorkerHistorySection", () => {
           {
             seq: 2,
             sender_role: "worker",
+            kind: "note",
             round_ordinal: 1,
             body: "Question left unanswered on close.",
             needs_reply: true,
@@ -510,6 +518,7 @@ describe("WorkerHistorySection", () => {
         messages.push({
           seq,
           sender_role: "coordinator" as const,
+          kind: "instruction" as const,
           round_ordinal: 1,
           body: `${st.name} msg ${seq}`,
           read: isRead,

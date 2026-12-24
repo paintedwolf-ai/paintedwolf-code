@@ -17,7 +17,7 @@ func TestCatalogMigration(t *testing.T) {
 		t.Run(tc.label, func(t *testing.T) {
 			ctx := t.Context()
 			h := fixtureHost(t)
-			invoke(t, h, "seed", 0, "", mainPath, "BEGIN;CREATE TABLE tasks(id INTEGER PRIMARY KEY,note);INSERT INTO tasks VALUES(31,'keep');CREATE UNIQUE INDEX note ON tasks(note);COMMIT")
+			invoke(t, h, "seed", 0, "", mainPath, "BEGIN;CREATE TABLE todos(id INTEGER PRIMARY KEY,note);INSERT INTO todos VALUES(31,'keep');CREATE UNIQUE INDEX note ON todos(note);COMMIT")
 			in := Invocation{Broker: h, Budget: h}
 			s, err := openWorkspace(ctx, in, mainPath, false)
 			testutil.FailErr(t, "open workspace", err)
@@ -48,7 +48,7 @@ func TestCatalogMigration(t *testing.T) {
 				}
 				return
 			}
-			const lookup = "SELECT id,note FROM tasks INDEXED BY note"
+			const lookup = "SELECT id,note FROM todos INDEXED BY note"
 			invoke(t, h, "readonly", 0, "31|keep\n", "-readonly", mainPath, lookup)
 			unchanged()
 			// Install and fully validate the new catalog but refuse publication.
@@ -62,15 +62,15 @@ func TestCatalogMigration(t *testing.T) {
 			}
 			unchanged()
 			invoke(t, h, "after", 0, "31|keep\n", mainPath, lookup)
-			r := invoke(t, h, "update", 0, "", mainPath, "BEGIN;UPDATE tasks SET note='changed';SAVEPOINT undo;UPDATE tasks SET note='ignored';ROLLBACK TO undo;COMMIT")
+			r := invoke(t, h, "update", 0, "", mainPath, "BEGIN;UPDATE todos SET note='changed';SAVEPOINT undo;UPDATE todos SET note='ignored';ROLLBACK TO undo;COMMIT")
 			if len(r.Commits) != 1 || r.Commits[0].Generation != 2 || r.Commits[0].Affected != 1 || !r.Commits[0].AffectedKnown {
 				t.Fatal(r.Commits)
 			}
-			again := invoke(t, h, "update", 1, "", mainPath, "UPDATE tasks SET note='changed'")
+			again := invoke(t, h, "update", 1, "", mainPath, "UPDATE todos SET note='changed'")
 			if len(again.Commits) != 1 || again.Commits[0] != r.Commits[0] {
 				t.Fatal(again.Commits)
 			}
-			old := invoke(t, h, "seed", 1, "", mainPath, "CREATE TABLE tasks(i)")
+			old := invoke(t, h, "seed", 1, "", mainPath, "CREATE TABLE todos(i)")
 			if len(old.Commits) != 1 || old.Commits[0].Generation != 1 || old.Commits[0].AffectedKnown {
 				t.Fatal(old.Commits)
 			}

@@ -1,7 +1,7 @@
 // Package workermessaging decides what model requests carry of the messages
 // between a coordinator and its workers. A worker's instructions are stored in
-// its conversation where they were first shown; a coordinator is told what is
-// waiting and reads it by query. A message counts as read only once a request
+// its conversation where they were first shown. Of notes, either side is told
+// how many are waiting and reads them by query. A message counts as read only once a request
 // that carried it whole was answered.
 package workermessaging
 
@@ -49,6 +49,16 @@ func actorFor(sess *api.Session) workerrecords.Actor {
 		role = workerrecords.RoleWorker
 	}
 	return workerrecords.Actor{SessionID: sess.ID, Role: role, PrincipalID: sess.ID}
+}
+
+// reader is the session as a party to its workers' messages.
+func (d *Delivery) reader(ctx context.Context, sessionID string) (workerrecords.Actor, error) {
+	actor := workerActor(sessionID)
+	_, err := d.Records.Self(ctx, actor)
+	if errors.Is(err, workerrecords.ErrWorkerNotFound) {
+		actor.Role, err = workerrecords.RoleCoordinator, nil
+	}
+	return actor, err
 }
 
 // CoordinatorStatus reads what a coordinator is told about its workers' messages.
@@ -146,6 +156,14 @@ func instructionLine(m workerrecords.Message) inject.WorkerMessageLine {
 	return inject.WorkerMessageLine{Seq: m.Seq, ReplyToSeq: m.ReplyTarget(), Body: m.Body, ArtifactRef: m.ArtifactRef}
 }
 
+// UnreadNotes counts the coordinator's notes that a worker has yet to read.
+func (d *Delivery) UnreadNotes(ctx context.Context, sess *api.Session) (int64, error) {
+	if d == nil || d.Records == nil || sess == nil || !sess.IsWorkerChild() {
+		return 0, nil
+	}
+	return d.Records.Messages.UnreadNotes(ctx, actorFor(sess))
+}
+
 // LeftOut counts the running round's instructions that history is not sure to
 // keep: those it lacks and those fitting the request may still remove. Counting
 // before the request is fitted, it never misses one that fitting then drops.
@@ -173,9 +191,9 @@ func (d *Delivery) CommitMessages(ctx context.Context, sessionID, responseID str
 	if d == nil || d.Records == nil || len(reads.Pending)+len(reads.Placed) == 0 {
 		return nil
 	}
-	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
-	if len(reads.Placed) > 0 || reads.Pending[0].Recipient == inject.RecipientWorker {
-		actor = workerActor(sessionID)
+	actor, err := d.reader(ctx, sessionID)
+	if err != nil {
+		return err
 	}
 	var outcomes workerrecords.MessageOutcomes
 	if err := d.placedOutcomes(ctx, actor, reads.Placed, &outcomes); err != nil {
@@ -193,7 +211,6 @@ func (d *Delivery) CommitMessages(ctx context.Context, sessionID, responseID str
 		}
 	}
 	// A command result stays in later requests, so most repeat settled messages.
-	var err error
 	if outcomes.Queried, err = d.Records.Messages.NotRead(ctx, actor, outcomes.Queried); err != nil {
 		return err
 	}
@@ -233,8 +250,8 @@ func (d *Delivery) placedOutcomes(ctx context.Context, actor workerrecords.Actor
 	return nil
 }
 
-// Unread keeps the messages that a coordinator session receives and has yet to
-// read. A worker reads its instructions from its round, never by query.
+// Unread keeps the notes that a session receives and has yet to read. A worker
+// reads its instructions from its round, never by query.
 func (d *Delivery) Unread(ctx context.Context, sessionID string, messages []api.CommandMessageRead) ([]api.CommandMessageRead, error) {
 	if d == nil || d.Records == nil || len(messages) == 0 {
 		return nil, nil
@@ -243,7 +260,10 @@ func (d *Delivery) Unread(ctx context.Context, sessionID string, messages []api.
 	for _, message := range messages {
 		refs = append(refs, workerrecords.MessageRef{WorkerID: message.WorkerID, Seq: message.Seq})
 	}
-	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
+	actor, err := d.reader(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
 	unread, err := d.Records.Messages.NotRead(ctx, actor, refs)
 	if err != nil {
 		return nil, err
@@ -296,9 +316,8 @@ func (d *Delivery) RoundFrame(ctx context.Context, sess *api.Session) (assembly.
 	for _, m := range frame.Instructions {
 		out.Frame.Instructions = append(out.Frame.Instructions, instructionLine(m))
 		out.Pending = append(out.Pending, assembly.PendingMessageRead{
-			WorkerID:  frame.WorkerID,
-			Seq:       m.Seq,
-			Recipient: inject.RecipientWorker,
+			WorkerID: frame.WorkerID,
+			Seq:      m.Seq,
 		})
 	}
 	return out, true, nil
