@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
@@ -103,6 +104,9 @@ func createCommit(ctx context.Context, dir string, run gitexec.Opts, opts GitCom
 // unrelated staged work stays staged and out of the commit. After the commit
 // only the selected paths of the live index are updated to the committed entries.
 func commitSelected(ctx context.Context, dir string, opts GitCommitOpts) (string, error) {
+	if err := checkPartialCommit(dir); err != nil {
+		return "", err
+	}
 	paths := opts.Paths
 	scratch, err := gitexec.MakeScratch(ctx, "git-commit-index-*")
 	if err != nil {
@@ -143,6 +147,26 @@ func commitSelected(ctx context.Context, dir string, opts GitCommitOpts) (string
 		return hash, fmt.Errorf("update index after commit %s: %w", hash, err)
 	}
 	return hash, nil
+}
+
+// checkPartialCommit refuses, as Git does, to conclude a merge or a picked
+// commit with only some of its files: the history would claim the rest as well.
+func checkPartialCommit(dir string) error {
+	repo, ok := gitrepo.Discover(dir)
+	if !ok {
+		return ErrNotRepository
+	}
+	for name, refusal := range map[string]error{
+		"MERGE_HEAD":       operationRefusal("merge_in_progress"),
+		"CHERRY_PICK_HEAD": operationRefusal("operation_in_progress", "cherry-pick"),
+	} {
+		if _, err := os.Lstat(filepath.Join(repo.GitDir, name)); err == nil {
+			return refusal
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
 }
 
 // selectStaged gives paths in the private index their live index content. The

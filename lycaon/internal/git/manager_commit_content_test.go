@@ -1,6 +1,8 @@
 package git
 
 import (
+	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -8,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
@@ -156,4 +159,62 @@ func checkCommitContent(t *testing.T, opts GitCommitOpts) {
 			}
 		}
 	}
+}
+
+// Chosen files cannot conclude a merge or a picked commit: its other files
+// would be missing from a commit that claims them.
+func TestChosenFilesDoNotConcludeAnotherChange(t *testing.T) {
+	t.Parallel()
+	for _, command := range []string{"merge", "cherry-pick"} {
+		for _, opts := range []GitCommitOpts{{}, {StagedOnly: true}} {
+			t.Run(fmt.Sprintf("%s, staged only %t", command, opts.StagedOnly), func(t *testing.T) {
+				t.Parallel()
+				dir := conflictFixture(t, command)
+				testutil.FailErr(t, "resolve", os.WriteFile(filepath.Join(dir, "shared.txt"), []byte("both\n"), 0o644))
+				gittest.Run(t, dir, "add", "--", "shared.txt")
+				before := gittest.Run(t, dir, "rev-parse", "HEAD") + gittest.Run(t, dir, "ls-files", "--stage")
+				opts.Message, opts.Paths = "chosen", []string{"shared.txt"}
+				_, err := NewManager().Commit(t.Context(), dir, opts)
+				var refused *OperationError
+				if !errors.As(err, &refused) {
+					t.Fatalf("commit one file of an open %s = %v, want a refusal", command, err)
+				}
+				if after := gittest.Run(t, dir, "rev-parse", "HEAD") + gittest.Run(t, dir, "ls-files", "--stage"); after != before {
+					t.Fatalf("the refused commit changed the repository:\n%s\nwant\n%s", after, before)
+				}
+				opts.Paths = nil
+				_, err = NewManager().Commit(t.Context(), dir, opts)
+				testutil.FailErr(t, "conclude with every file", err)
+				if got := committedFiles(t, dir, "HEAD"); got["theirs.txt"] != "theirs\n" || got["shared.txt"] != "both\n" {
+					t.Fatalf("concluded with %q", got)
+				}
+			})
+		}
+	}
+}
+
+// conflictFixture stops command on a conflict in shared.txt; theirs.txt came
+// along without one.
+func conflictFixture(t *testing.T, command string) string {
+	t.Helper()
+	dir := CloneFixtureRepo(t, "commit-conflict", func(dir string) {
+		gittest.Init(t, dir)
+		commit := func(message string, files map[string]string) {
+			for path, content := range files {
+				testutil.FailErr(t, "write "+path, os.WriteFile(filepath.Join(dir, path), []byte(content), 0o644))
+			}
+			gittest.CommitAll(t, dir, message)
+		}
+		commit("base", map[string]string{"shared.txt": "base\n"})
+		gittest.Run(t, dir, "branch", "-M", "main")
+		gittest.Run(t, dir, "checkout", "-b", "theirs")
+		commit("theirs", map[string]string{"shared.txt": "theirs\n", "theirs.txt": "theirs\n"})
+		gittest.Run(t, dir, "checkout", "main")
+		commit("ours", map[string]string{"shared.txt": "ours\n"})
+	})
+	out, code, err := gitexec.Run(t.Context(), dir, []string{command, "theirs"}, hermeticOpts(0))
+	if err != nil || code == 0 {
+		t.Fatalf("%s did not conflict: %v: %s", command, err, out)
+	}
+	return dir
 }
