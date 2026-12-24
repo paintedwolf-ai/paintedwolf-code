@@ -412,7 +412,7 @@ func (f *askComposedFixture) gitOperation() command.NativeOperation {
 					defer func() { _ = finish() }()
 				}
 			}
-			plan, release, launchErr := command.BindAgentLaunch(ctx, tc, "git", cmdLine, nil)
+			plan, release, launchErr := command.BindAgentLaunch(ctx, tc, "git", cmdLine, tc.ActiveRootPath(), nil)
 			if launchErr != nil {
 				return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, launchErr
 			}

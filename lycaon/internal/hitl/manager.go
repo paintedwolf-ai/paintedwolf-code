@@ -53,6 +53,7 @@ type ActionInvocation struct {
 	NativeInputs  *NativeActionInputs `json:"-"`
 	BoundStages   []toolcontract.ExecutionStage
 	Tool          string
+	WorkingDir    string // the folder the invocation's command starts in
 	EntryTool     string // the program entry that reached Tool; tool rules match either
 	Args          map[string]any
 	Files         []string

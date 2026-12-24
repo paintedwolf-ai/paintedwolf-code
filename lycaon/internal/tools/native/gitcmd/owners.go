@@ -113,7 +113,7 @@ func writeRoot(path string) string {
 
 // AgentLaunch admits one agent Git command's confined launch; release closes
 // its action lease.
-type AgentLaunch func(ctx context.Context, tc tools.ToolContext, subject, commandLine string, services []confine.HostService) (plan exec.LaunchPlan, release func(context.Context, tools.AgentLaunchOutcome), err error)
+type AgentLaunch func(ctx context.Context, tc tools.ToolContext, subject, commandLine, dir string, services []confine.HostService) (plan exec.LaunchPlan, release func(context.Context, tools.AgentLaunchOutcome), err error)
 
 func (p Prepared) commandLine() string {
 	return strings.Join(append([]string{"git"}, p.command.args...), " ")

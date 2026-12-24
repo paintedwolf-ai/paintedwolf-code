@@ -69,7 +69,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 		return externalLaunchFailure(err, refusedResult(policycode.CommandOperandInvalid)), err
 	}
 	commandLine := (lycexec.Stage{Name: argv[0], Args: argv[1:]}).CommandLine()
-	bound, err := bindCommandForegroundConfine(ctx, tctx, nil, nil, commandLine, "command", true)
+	bound, err := bindCommandForegroundConfine(ctx, tctx, nil, nil, commandLine, cwd, "command", true)
 	if err != nil {
 		if ctx.Err() != nil {
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, errors.Join(ctx.Err(), err)
@@ -86,7 +86,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	settleJob := attachProgramStage(ctx, stage)
 	// A launch that never starts its process still detaches the stage.
 	defer settleJob(confine.SandboxRefusals{}, nil)
-	launch := agentCommandLaunch(tctx, "command", bound.confinement, bound.lease, commandLine).WithTrustedEnvironment(l.BaseEnvironment)
+	launch := agentCommandLaunch(tctx, "command", bound.confinement, bound.lease, commandLine, cwd).WithTrustedEnvironment(l.BaseEnvironment)
 	opts, err := lycexec.AgentLaunchOptions(launch, cwd, request.Environment, tctx.Host.HostResourcePathExtra)
 	if err != nil {
 		return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": toolcontract.ExternalLaunchForm(), "reason": err.Error(), "expected": "an environment without host-reserved keys"})
@@ -221,7 +221,7 @@ func (l ExternalStages) Installed(name string, environment []string) bool {
 // programEnvironment uses the external launch environment for shell expansion.
 func programEnvironment(tc tools.ToolContext) ([]string, error) {
 	confinement, _ := confine.ConfinementFor(hitl.ActionConfineRequest(tools.ActionConfineInputsForContext(tc, nil)), "command_review")
-	launch := agentCommandLaunch(tc, "command", confinement, nil, "")
+	launch := agentCommandLaunch(tc, "command", confinement, nil, "", "")
 	opts, err := lycexec.AgentLaunchOptions(launch, "", nil, tc.Host.HostResourcePathExtra)
 	if err != nil {
 		return nil, err

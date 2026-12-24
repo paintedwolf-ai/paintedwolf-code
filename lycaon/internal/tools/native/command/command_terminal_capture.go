@@ -76,7 +76,7 @@ func runCommandTerminalCapture(
 	if err := runner.ValidateStages(ctx, stages); err != nil {
 		return RunOutcome{}, err
 	}
-	bound, err := bindCommandForegroundConfine(ctx, tctx, extraWriteRoots, nil, commandLine, toolName, true)
+	bound, err := bindCommandForegroundConfine(ctx, tctx, extraWriteRoots, nil, commandLine, cwd, toolName, true)
 	if err != nil {
 		return RunOutcome{}, err
 	}
@@ -89,7 +89,7 @@ func runCommandTerminalCapture(
 		tools.EmitDirectIPLifecycle(tctx, tools.DirectIPLifecycleStarted)
 	}
 	request := hostcmd.Request{
-		Launch:     agentCommandLaunch(tctx, toolName, bound.confinement, bound.lease, commandLine),
+		Launch:     agentCommandLaunch(tctx, toolName, bound.confinement, bound.lease, commandLine, cwd),
 		ProjectDir: cwd, ProfileID: tctx.ProfileID(), Stages: stages, IOParams: ioParams,
 		PathExtra:  append([]string(nil), tctx.Host.HostResourcePathExtra...),
 		ServiceEnv: append([]string(nil), tctx.Host.HostResourceEnv...),

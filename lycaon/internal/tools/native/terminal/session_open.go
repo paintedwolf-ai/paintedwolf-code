@@ -96,21 +96,7 @@ func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 			return "", err
 		}
 		confine.LogApplied(OpenToolName, tctx.Identity.SessionID, confinement)
-		egress := confine.EgressCommand{
-			OwnedLoopbackPorts: append([]uint16(nil), tctx.Local.OwnedLoopbackPorts...),
-			SessionID:          tctx.Identity.SessionID,
-			RootSessionID:      tctx.ChatSessionID(),
-			ProjectID:          tctx.Identity.ProjectID,
-			ProjectDir:         tctx.ActiveRootPath(),
-			ToolCallID:         tctx.Identity.ToolCallID,
-			ActionID:           tctx.EffectActionID(),
-			ToolName:           OpenToolName,
-			CommandLine:        in.Command,
-		}
-		if tctx.Files.PackageExecution != nil {
-			egress.DeclaredHosts = append([]string(nil), tctx.Files.PackageExecution.AllowedHosts...)
-			egress.ReducedPackageExecution = true
-		}
+		egress := tools.CommandEgressIdentity(tctx, OpenToolName, in.Command, cwd)
 		// A terminal session outlives its call, so the lease keeps its
 		// descendants attributable until it closes.
 		egressLease, err := confine.BindAction(confinement, egress)

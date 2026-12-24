@@ -10,7 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-func agentCommandLaunch(tctx tools.ToolContext, subject string, confinement *confine.Confinement, lease *confine.ActionLease, commandLine string) lycexec.LaunchPlan {
+func agentCommandLaunch(tctx tools.ToolContext, subject string, confinement *confine.Confinement, lease *confine.ActionLease, commandLine, dir string) lycexec.LaunchPlan {
 	launch := lycexec.AgentLaunch(lycexec.LaunchAgentCommand, subject, confinement)
 	launch.ActionLease = lease
 	if confinement == nil && strings.TrimSpace(tctx.Host.SessionScratchDir) != "" {
@@ -20,7 +20,7 @@ func agentCommandLaunch(tctx tools.ToolContext, subject string, confinement *con
 		}
 		launch = launch.WithExtraEnv(lycexec.ScratchEnv(scratch)...)
 	}
-	launch.CurrentAuthority = tools.AgentLaunchAuthority(tctx, confinement, lease, commandEgressIdentity(tctx, subject, commandLine))
+	launch.CurrentAuthority = tools.AgentLaunchAuthority(tctx, confinement, lease, commandEgressIdentity(tctx, subject, commandLine, dir))
 	launch.RecordStart = tctx.Source.RecordViewProcess
 	if confinement != nil && confinement.CredentialStore {
 		launch = launch.WithExtraEnv(credentialStoreSessionEnv()...)

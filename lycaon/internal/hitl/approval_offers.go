@@ -103,29 +103,31 @@ const NetworkEgressTool = "network"
 
 // CommandNetworkOffer leases one command's mediated network for the chat. It
 // is the chat slot on the second tunnel card a held command raises: the
-// subject widens from one host to every host that exact command reaches, and
-// every host is still observed and recorded. Never minted where a detection,
+// subject widens from one host to every host that exact command reaches from
+// the folder it started in, and every host is still observed and recorded. A
+// request that no command in a folder makes has no such subject. Never minted where a detection,
 // credential exposure, or the high-risk band is on the card.
 func CommandNetworkOffer(action ProposedAction) (ApprovalGrantOffer, bool) {
 	command := strings.TrimSpace(action.Presentation.Command)
-	if action.Invocation.Tool != NetworkEgressTool || command == "" || action.Scope.ChatSession() == "" {
+	dir := strings.TrimSpace(action.Invocation.WorkingDir)
+	if action.Invocation.Tool != NetworkEgressTool || command == "" || dir == "" || action.Scope.ChatSession() == "" {
 		return ApprovalGrantOffer{}, false
 	}
 	witness := BoundaryWitness(action.Execution.Contained)
 	grant := ApprovalGrant{
 		Scope:         ApprovalGrantScopeChat,
-		Predicate:     ApprovalGrantPredicate{Category: ApprovalGrantCategoryEgressCommand, Pattern: command},
+		Predicate:     ApprovalGrantPredicate{Category: ApprovalGrantCategoryEgressCommand, Pattern: command, WorkingDir: dir},
 		ChatSessionID: action.Scope.ChatSession(),
 		ProjectID:     action.Scope.ProjectID,
 		ProjectDir:    action.Scope.ProjectDir,
 		Title:         TitleAllowCommandNetworkForThisChat,
-		Coverage:      CoverageCommandNetwork(command),
+		Coverage:      CoverageCommandNetwork(command, dir),
 		GrantedAt:     time.Now().UTC(),
 		ExpiresWhen:   ExpiresWhenChatDeleted,
 		ReaskWhen:     ReaskWhenDifferentCommand,
 		Witness:       witness,
 	}
-	grant.ID = ApprovalGrantID(grant.Scope, ApprovalGrantCategoryEgressCommand, command, grant.ChatSessionID, grant.ProjectID, witness, nil)
+	grant.ID = ApprovalGrantID(grant.Scope, ApprovalGrantCategoryEgressCommand, command+"\x00"+dir, grant.ChatSessionID, grant.ProjectID, witness, nil)
 	return ApprovalGrantOffer{
 		ID: grant.ID, Rung: ApprovalRungChat, Scope: grant.Scope, Title: grant.Title, Coverage: grant.Coverage,
 		ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen, Subject: gate.ReusePredicate, Grant: grant,

@@ -214,7 +214,11 @@ func (e *Boundary) expandPlanOperands(
 // commandDir resolves the directory a plan runs in. A cwd that does not
 // resolve has nothing to expand against: the handler refuses it.
 func commandDir(plan commandsurface.Plan, tc tools.ToolContext) (string, bool) {
-	cwd := plan.IO.Cwd
+	return startFolder(plan.IO.Cwd, tc)
+}
+
+// startFolder resolves the folder a command's cwd names.
+func startFolder(cwd string, tc tools.ToolContext) (string, bool) {
 	if cwd == "" {
 		cwd = "."
 	}

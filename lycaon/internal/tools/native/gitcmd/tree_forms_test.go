@@ -123,9 +123,12 @@ func draftHarness(t *testing.T) (*harness, *nativefixture.DiskDrafts, *launchEve
 	}}
 	h.tc.Identity.ProjectID = "p1"
 	h.tc.Source.EditorDocuments = drafts
-	h.owners.Launch = func(ctx context.Context, tc tools.ToolContext, subject, line string, services []confine.HostService) (lycexec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
+	h.owners.Launch = func(ctx context.Context, tc tools.ToolContext, subject, line, dir string, services []confine.HostService) (lycexec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
 		events.note("launch")
-		return UnconfinedLaunch(ctx, tc, subject, line, services)
+		if !filepath.IsAbs(dir) {
+			t.Errorf("%s launched without its folder: %q", line, dir)
+		}
+		return UnconfinedLaunch(ctx, tc, subject, line, dir, services)
 	}
 	return h, drafts, events
 }
@@ -230,8 +233,8 @@ func TestGitRechecksLaunchAuthorityBeforeSavingDrafts(t *testing.T) {
 	drafts.Type("notes.txt", "typed by the person\n")
 	bind := h.owners.Launch
 	denied := errors.New("authority changed after binding")
-	h.owners.Launch = func(ctx context.Context, tc tools.ToolContext, subject, line string, services []confine.HostService) (lycexec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
-		plan, release, err := bind(ctx, tc, subject, line, services)
+	h.owners.Launch = func(ctx context.Context, tc tools.ToolContext, subject, line, dir string, services []confine.HostService) (lycexec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
+		plan, release, err := bind(ctx, tc, subject, line, dir, services)
 		plan.CurrentAuthority = func(context.Context) error { return denied }
 		return plan, release, err
 	}

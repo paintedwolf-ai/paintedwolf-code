@@ -83,13 +83,13 @@ func CanonicalCommandKey(tctx tools.ToolContext, args map[string]any) string {
 }
 
 // commandEgressIdentity supplies the shared subject for posture, leases, and attribution.
-func commandEgressIdentity(tctx tools.ToolContext, toolName, commandLine string) confine.EgressCommand {
-	return tools.CommandEgressIdentity(tctx, toolName, commandLine)
+func commandEgressIdentity(tctx tools.ToolContext, toolName, commandLine, dir string) confine.EgressCommand {
+	return tools.CommandEgressIdentity(tctx, toolName, commandLine, dir)
 }
 
 // commandNetworkPosture is the ask-line in force for this dispatch.
-func commandNetworkPosture(tctx tools.ToolContext, toolName, commandLine string) string {
-	return confine.PostureString(confine.EffectivePosture(commandEgressIdentity(tctx, toolName, commandLine)))
+func commandNetworkPosture(tctx tools.ToolContext, toolName, commandLine, dir string) string {
+	return confine.PostureString(confine.EffectivePosture(commandEgressIdentity(tctx, toolName, commandLine, dir)))
 }
 
 // WaitBudget resolves the inline wait budget from wait_ms (clamped to MaxCommandWait),
@@ -168,7 +168,7 @@ func runCommandForeground(
 	if err := runner.ValidateStages(ctx, stages); err != nil {
 		return RunOutcome{}, err
 	}
-	bound, err := bindCommandForegroundConfine(ctx, tctx, extraWriteRoots, nil, cmdKey, toolName, confineJob)
+	bound, err := bindCommandForegroundConfine(ctx, tctx, extraWriteRoots, nil, cmdKey, cwd, toolName, confineJob)
 	if err != nil {
 		return RunOutcome{}, err
 	}
@@ -179,7 +179,7 @@ func runCommandForeground(
 		return RunOutcome{}, fmt.Errorf("background registry not configured")
 	}
 	req := hostcmd.Request{
-		Launch:     agentCommandLaunch(tctx, toolName, confinement, bound.lease, cmdKey),
+		Launch:     agentCommandLaunch(tctx, toolName, confinement, bound.lease, cmdKey, cwd),
 		ProjectDir: cwd,
 		ProfileID:  profile,
 		Stages:     stages,
@@ -188,7 +188,7 @@ func runCommandForeground(
 		ServiceEnv: append([]string(nil), tctx.Host.HostResourceEnv...),
 	}
 	spawnFacts := confine.SpawnFacts{Report: CommandConfinementReport(
-		confine.BoundaryOf(confinement), commandNetworkPosture(tctx, toolName, cmdKey),
+		confine.BoundaryOf(confinement), commandNetworkPosture(tctx, toolName, cmdKey, cwd),
 		tools.LocalNetworkGrantOf(tctx), tctx.Files.PackageExecution,
 	), Action: bound.lease}
 	if bound.lease != nil {
@@ -259,7 +259,7 @@ func runCommandForeground(
 		Drafts:   drafts,
 	}
 	if confinement != nil {
-		out.NetworkPosture = commandNetworkPosture(tctx, toolName, cmdKey)
+		out.NetworkPosture = commandNetworkPosture(tctx, toolName, cmdKey, cwd)
 	}
 	if finished {
 		out.Network = networkLife.complete(ctx)
@@ -336,8 +336,8 @@ func (b commandForegroundConfine) close(ctx context.Context) []confine.EgressHos
 // such as the bundled Git. services are sockets the host serves to that
 // program itself, so they need no user capability. release closes its action
 // lease.
-func BindAgentLaunch(ctx context.Context, tctx tools.ToolContext, subject, commandLine string, services []confine.HostService) (exec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
-	bound, err := bindCommandForegroundConfine(ctx, tctx, nil, services, commandLine, subject, true)
+func BindAgentLaunch(ctx context.Context, tctx tools.ToolContext, subject, commandLine, dir string, services []confine.HostService) (exec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
+	bound, err := bindCommandForegroundConfine(ctx, tctx, nil, services, commandLine, dir, subject, true)
 	if err != nil {
 		return exec.LaunchPlan{}, nil, err
 	}
@@ -363,7 +363,7 @@ func BindAgentLaunch(ctx context.Context, tctx tools.ToolContext, subject, comma
 			observeAgentLaunch(ctx, tctx, bound, boundary, settleJob, commandLine, outcome)
 		})
 	}
-	return agentCommandLaunch(tctx, subject, bound.confinement, bound.lease, commandLine), release, nil
+	return agentCommandLaunch(tctx, subject, bound.confinement, bound.lease, commandLine, dir), release, nil
 }
 
 // observeAgentLaunch settles a native owner's confined launch into the
@@ -441,6 +441,7 @@ func bindCommandForegroundConfine(
 	extraWriteRoots []string,
 	services []confine.HostService,
 	cmdKey string,
+	dir string,
 	toolName string,
 	confineJob bool,
 ) (commandForegroundConfine, error) {
@@ -467,7 +468,7 @@ func bindCommandForegroundConfine(
 		bound.confinement.Network == confine.NetworkDirectIP
 	// One lease keeps both descendant accountability and egress attribution
 	// alive while the process runs.
-	lease, err := confine.BindAction(bound.confinement, commandEgressIdentity(tctx, toolName, cmdKey))
+	lease, err := confine.BindAction(bound.confinement, commandEgressIdentity(tctx, toolName, cmdKey, dir))
 	if err != nil {
 		return commandForegroundConfine{}, err
 	}

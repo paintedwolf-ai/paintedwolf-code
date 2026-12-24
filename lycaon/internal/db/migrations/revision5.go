@@ -27,9 +27,24 @@ var workerPresentationsSQL []byte
 func Revision5() Step {
 	return composeStep(Step{ID: "source-manifests-and-command-records", Revision: 5}, SourceManifestLayout(), VaultUnlockAway(), EffectPermitIdentity(), ProgramReceipts(), SourceLinkKind(), SessionProgressRows(), TurnLoadVisibility(), EvidenceRootID(), ToolResultFileEdits(), Briefings(), LiveModelOutputs(), WorkerRecords(), VersionReclaimProbe(), ProgramPublications(), WorkflowManifestStorage(), OutsideNamespace(), ChatLocations(), CommandWindowCoverage(), SessionMode(), SourceRequestFirstAnswer(), Watches(), WorktreeInventory(), WorktreeChatUsage(), HomeStarts(), CommandCompletions(), CompletionCues(), ScratchNames(),
 		RecoveryFormat(), ProgressVerification(), SecretVariables(), PythonReceipts(), FolderVariables(), SessionDeleteReclamations(),
-		WatchMatchReceipt(), CheckpointFamilyScopes(), PathGrantRecord(), LocalPortGrant(), CapabilityGrantStore(), AuthorityKinds(), WorkerRoundBrief(), SessionEntrySlots(), NoteCarrier(),
+		WatchMatchReceipt(), CheckpointFamilyScopes(), PathGrantRecord(), LocalPortGrant(), CapabilityGrantStore(), CommandNetworkLeases(), AuthorityKinds(), WorkerRoundBrief(), SessionEntrySlots(), NoteCarrier(),
 		DeclaredVocabularyLists(), DraftStepVisibility(), WorkerChangeSummary(), ScanFindingLedgerView(), JournalDiscriminators(),
 		VerificationBindings(), MidTurnNoteRepairs(), WorkerParentGenerations(), PendingCompactionEnrichment(), sqlPart(workerPresentationsSQL, recoveryStorageWriteBytes))
+}
+
+//go:embed command_network_leases.sql
+var commandNetworkLeasesSQL []byte
+
+// CommandNetworkLeases removes command-network leases that name no folder.
+func CommandNetworkLeases() Part {
+	part := sqlPart(commandNetworkLeasesSQL, 0)
+	part.Writes = func(ctx context.Context, store DBTX, _ uint64) (uint64, error) {
+		var bytes uint64
+		err := store.QueryRowContext(ctx, `SELECT COALESCE(SUM(pgsize), 0)
+FROM dbstat WHERE name IN ('chat_grants', 'idx_chat_grants_id')`).Scan(&bytes)
+		return bytes, err
+	}
+	return part
 }
 
 func composeStep(step Step, parts ...Part) Step {
