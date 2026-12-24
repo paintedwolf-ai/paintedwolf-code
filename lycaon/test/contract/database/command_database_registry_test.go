@@ -396,6 +396,15 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 			t.Fatalf("cross-root facts: %+v", joined)
 		}
 		t.Logf("hook trace nested cwd primary=%s peer=%s rows=%q", primary.RootID(), other.RootID(), joined.Stdout)
+		// The peer spells one definition like the callee here. The call still
+		// leads only to the definition it resolved to.
+		namesake := filepath.Join(peer, "namesake.go")
+		testutil.FailErr(t, "peer namesake", os.WriteFile(namesake, []byte("package peer\nfunc Callee() {}\n"), 0600))
+		leads := callComposedProgram(t, f, `sqlite3 "$db/root.db" "ATTACH DATABASE '$db/peer.db' AS peer; SELECT (SELECT count(*) FROM calls c JOIN peer.definitions d ON d.name=c.callee), (SELECT count(*) FROM calls c JOIN main.definitions d ON d.id=c.callee_id), (SELECT count(*) FROM calls c JOIN peer.definitions d ON d.id=c.callee_id)"`)
+		if leads.Status != 0 || leads.Stdout != "1|1|0\n" {
+			t.Fatalf("calls across equal spellings: %+v", leads)
+		}
+		testutil.FailErr(t, "remove namesake", os.Remove(namesake))
 		raw, err = f.Call(t, ctx, "sqlite3 "+claim.Operand+" 'select sum(i) from saved'")
 		testutil.FailErr(t, "query saved data", err)
 		var read command.ProgramOutcome
