@@ -39,20 +39,11 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 	if stop.SecretRequestPosition != "" {
 		data["secret_request_position"] = stop.SecretRequestPosition
 	}
-	completedEffects := 0
-	if receipts := resp.AdmissionEvidence; receipts != nil {
-		for _, request := range receipts.HTTPRecords() {
-			if request.Status != 0 && request.Error == "" && !request.PartialFailure {
-				completedEffects++
-			}
-		}
-	}
 	if record := stoppedPythonAdmission(resp); record.OperationID != "" {
 		data["stopped_operation"] = record.Operation
 		data["python_http_request"] = record.Family == pythonruntime.EffectHTTP
 	}
 	if settlement := resp.Settlement; settlement != nil {
-		completedEffects += len(settlement.Published)
 		if stop.Code == policycode.CommandRevisionConflict && len(settlement.Conflicts) > 0 {
 			conflict := settlement.Conflicts[0]
 			data["stopped_operation"] = "workspace publication"
@@ -62,7 +53,7 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 			data["revision_change_observed"] = true
 		}
 	}
-	data["prior_completed_effects"] = completedEffects
+	data["prior_completed_effects"], _ = pythonEffects(resp)
 	code := stop.Code
 	if stop.Code == policycode.CommandEffectNotAllowed &&
 		tc.ProfileID() == toolcontract.CoordinatorProfileID &&
@@ -75,6 +66,32 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 		data["direct_work_returns"] = tc.Turn.DirectWorkReturns
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data}
+}
+
+// pythonEffects counts what a run changed outside itself: published files,
+// requests that were answered, and its shared temporary folder. An effect is
+// uncertain when its operation failed after it may have taken hold.
+func pythonEffects(resp *portablepython.ToolResponse) (completed, uncertain int) {
+	if receipts := resp.AdmissionEvidence; receipts != nil {
+		for _, request := range receipts.HTTPRecords() {
+			switch {
+			case request.PartialFailure:
+				uncertain++
+			case request.Status != 0 && request.Error == "":
+				completed++
+			}
+		}
+	}
+	if settlement := resp.Settlement; settlement != nil {
+		completed += len(settlement.Published)
+		if settlement.PartialFailure != nil && len(settlement.Conflicts) == 0 {
+			uncertain++
+		}
+	}
+	if resp.SharedTempChanged {
+		completed++
+	}
+	return completed, uncertain
 }
 
 func stoppedPythonAdmission(resp *portablepython.ToolResponse) pythonadmission.AdmissionRecord {

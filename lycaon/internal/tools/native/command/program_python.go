@@ -50,6 +50,19 @@ type PythonExecutionResponse struct {
 	StopMsg                  string
 	RedirectSecretReferences []string
 	SecretRequestPosition    string
+	CompletedEffects         int
+	UncertainEffects         int
+}
+
+// certainty reports what the run is known to have changed, also when it stopped.
+func (r PythonExecutionResponse) certainty() toolcontract.EffectCertainty {
+	switch {
+	case r.UncertainEffects > 0:
+		return toolcontract.EffectUnknown
+	case r.CompletedEffects > 0:
+		return toolcontract.EffectCompleted
+	}
+	return toolcontract.EffectNone
 }
 
 // PythonRunner executes managed pytest and markdown-it forms in the curated WASI image.
@@ -205,13 +218,15 @@ func runManagedPython(
 		if resp.SecretRequestPosition != "" {
 			facts["secret_request_position"] = resp.SecretRequestPosition
 		}
-		return refusedResult(resp.StopCode), toolrejection.RejectInvalidArguments(resp.StopCode, facts)
+		refused := refusedResult(resp.StopCode)
+		refused.EffectCertainty = resp.certainty()
+		return refused, toolrejection.RejectInvalidArguments(resp.StopCode, facts)
 	}
 	return toolcontract.ProducerResult{
 		Status:              resp.ExitCode,
 		Terminal:            toolcontract.ProducerCompleted,
 		Complete:            true,
 		PublicationEligible: resp.ExitCode == 0,
-		EffectCertainty:     toolcontract.EffectNone,
+		EffectCertainty:     resp.certainty(),
 	}, nil
 }

@@ -1,12 +1,14 @@
 package pythonruntime
 
 import (
+	"errors"
 	"io"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -26,6 +28,7 @@ type ConfinedTempFS struct {
 	root       *os.Root
 	readOnly   bool
 	checkFresh func() error
+	changed    atomic.Bool
 }
 
 // NewConfinedTempFS opens dir as an OS-confined root for temporary storage.
@@ -56,6 +59,17 @@ func (f *ConfinedTempFS) Close() error {
 		return nil
 	}
 	return f.root.Close()
+}
+
+// Changed reports whether the program created, changed or removed anything here.
+func (f *ConfinedTempFS) Changed() bool { return f != nil && f.changed.Load() }
+
+// change records a mutation that reached the folder.
+func (f *ConfinedTempFS) change(err error) experimentalsys.Errno {
+	if err == nil {
+		f.changed.Store(true)
+	}
+	return osErrToSysErrno(err)
 }
 
 func (f *ConfinedTempFS) checkReady() experimentalsys.Errno {
@@ -117,11 +131,19 @@ func (f *ConfinedTempFS) OpenFile(p string, flag experimentalsys.Oflag, perm fs.
 	if perm == 0 {
 		perm = 0o600
 	}
+	creates := false
+	if flag&experimentalsys.O_CREAT != 0 {
+		_, lerr := f.root.Lstat(filepath.FromSlash(rel))
+		creates = errors.Is(lerr, os.ErrNotExist)
+	}
 	// Never pass O_TRUNC to OpenFile before checking link count and directory
 	// freshness so an existing hard link to a tracked file cannot be clobbered.
 	of, err := f.root.OpenFile(filepath.FromSlash(rel), osFlag, perm)
 	if err != nil {
 		return nil, osErrToSysErrno(err)
+	}
+	if creates {
+		f.changed.Store(true)
 	}
 	if isWrite {
 		info, serr := of.Stat()
@@ -138,9 +160,9 @@ func (f *ConfinedTempFS) OpenFile(p string, flag experimentalsys.Oflag, perm fs.
 			return nil, errno
 		}
 		if wantTrunc {
-			if terr := of.Truncate(0); terr != nil {
+			if errno := f.change(of.Truncate(0)); errno != 0 {
 				_ = of.Close()
-				return nil, osErrToSysErrno(terr)
+				return nil, errno
 			}
 		}
 	}
@@ -191,7 +213,7 @@ func (f *ConfinedTempFS) Mkdir(p string, perm fs.FileMode) experimentalsys.Errno
 	if perm == 0 {
 		perm = 0o700
 	}
-	return osErrToSysErrno(f.root.Mkdir(filepath.FromSlash(rel), perm))
+	return f.change(f.root.Mkdir(filepath.FromSlash(rel), perm))
 }
 
 func (f *ConfinedTempFS) Rmdir(p string) experimentalsys.Errno {
@@ -205,7 +227,7 @@ func (f *ConfinedTempFS) Rmdir(p string) experimentalsys.Errno {
 	if errno != 0 {
 		return errno
 	}
-	return osErrToSysErrno(f.root.Remove(filepath.FromSlash(rel)))
+	return f.change(f.root.Remove(filepath.FromSlash(rel)))
 }
 
 func (f *ConfinedTempFS) Unlink(p string) experimentalsys.Errno {
@@ -227,7 +249,7 @@ func (f *ConfinedTempFS) Rename(from, to string) experimentalsys.Errno {
 	if e2 != 0 {
 		return e2
 	}
-	return osErrToSysErrno(f.root.Rename(filepath.FromSlash(src), filepath.FromSlash(dst)))
+	return f.change(f.root.Rename(filepath.FromSlash(src), filepath.FromSlash(dst)))
 }
 
 func (f *ConfinedTempFS) Readlink(p string) (string, experimentalsys.Errno) {
@@ -256,7 +278,7 @@ func (f *ConfinedTempFS) Symlink(oldName, linkName string) experimentalsys.Errno
 	if errno != 0 {
 		return errno
 	}
-	return osErrToSysErrno(f.root.Symlink(oldName, filepath.FromSlash(rel)))
+	return f.change(f.root.Symlink(oldName, filepath.FromSlash(rel)))
 }
 
 func (f *ConfinedTempFS) Utimens(p string, atim, mtim int64) experimentalsys.Errno {
@@ -295,10 +317,7 @@ func (f *ConfinedTempFS) UtimensWithFollow(p string, atim, mtim int64, follow bo
 	if errno := f.checkReady(); errno != 0 {
 		return errno
 	}
-	if err := f.root.Chtimes(relOS, aTime, mTime); err != nil {
-		return osErrToSysErrno(err)
-	}
-	return 0
+	return f.change(f.root.Chtimes(relOS, aTime, mTime))
 }
 
 func resolveConfinedTimes(info fs.FileInfo, atim, mtim int64) (time.Time, time.Time) {
@@ -389,11 +408,18 @@ func (hf *confinedTempFile) Pread(buf []byte, off int64) (int, experimentalsys.E
 	return n, osErrToSysErrno(err)
 }
 
+func (hf *confinedTempFile) wrote(n int) {
+	if n > 0 {
+		hf.fs.changed.Store(true)
+	}
+}
+
 func (hf *confinedTempFile) Write(buf []byte) (int, experimentalsys.Errno) {
 	if errno := hf.checkWriteAllowed(); errno != 0 {
 		return 0, errno
 	}
 	n, err := hf.f.Write(buf)
+	hf.wrote(n)
 	return n, osErrToSysErrno(err)
 }
 
@@ -402,6 +428,7 @@ func (hf *confinedTempFile) Pwrite(buf []byte, off int64) (int, experimentalsys.
 		return 0, errno
 	}
 	n, err := hf.f.WriteAt(buf, off)
+	hf.wrote(n)
 	return n, osErrToSysErrno(err)
 }
 
@@ -418,7 +445,7 @@ func (hf *confinedTempFile) Truncate(size int64) experimentalsys.Errno {
 	if errno := hf.checkWriteAllowed(); errno != 0 {
 		return errno
 	}
-	return osErrToSysErrno(hf.f.Truncate(size))
+	return hf.fs.change(hf.f.Truncate(size))
 }
 
 func (hf *confinedTempFile) Sync() experimentalsys.Errno {
@@ -450,10 +477,7 @@ func (hf *confinedTempFile) Utimens(atim, mtim int64) experimentalsys.Errno {
 		return experimentalsys.EACCES
 	}
 	aTime, mTime := resolveConfinedTimes(openedInfo, atim, mtim)
-	if err := hf.fs.root.Chtimes(relOS, aTime, mTime); err != nil {
-		return osErrToSysErrno(err)
-	}
-	return 0
+	return hf.fs.change(hf.fs.root.Chtimes(relOS, aTime, mTime))
 }
 
 func (hf *confinedTempFile) Readdir(n int) ([]experimentalsys.Dirent, experimentalsys.Errno) {
