@@ -39,7 +39,9 @@ func TestAnalysisHasNoAmbientSourceAccess(t *testing.T) {
 					return err
 				}
 				switch name {
-				case "cmp", "container/list", "context", "crypto/sha256", "encoding/hex", "encoding/json", "errors", "fmt", "go/token", "io/fs", "maps", "path", "slices", "strconv", "strings", "sync", "sync/atomic", "unicode", "unicode/utf8", "github.com/lycaon/lycaon/internal/sourcegraph/relation":
+				case "cmp", "container/list", "context", "crypto/sha256", "encoding/hex", "encoding/json", "errors", "fmt", "go/token", "io/fs", "maps", "path", "slices", "strconv", "strings", "sync", "sync/atomic", "unicode", "unicode/utf8", "github.com/lycaon/lycaon/internal/sourcegraph/relation",
+					// Declares the analysis limits; it reads no source by itself.
+					"github.com/lycaon/lycaon/internal/tsparse":
 				default:
 					t.Errorf("%s imports unaudited dependency %q", path, name)
 				}
