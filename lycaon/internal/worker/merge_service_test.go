@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -490,6 +492,73 @@ func TestPreviewForSessionReportsConflicts(t *testing.T) {
 	testutil.FailErr(t, "PreviewForSession", err)
 	if len(out.Conflicts) != 1 || out.Conflicts[0].Path != "d.go" {
 		t.Fatalf("conflicts=%v", out.Conflicts)
+	}
+}
+
+// What was found about a whole result stays when only some of its paths are
+// looked at again, by a preview or by a promotion that resolves the others.
+func TestALookAtSomePathsKeepsTheWholePreview(t *testing.T) {
+	dir := t.TempDir()
+	branch := filepath.Join(dir, settingsoverlay.DirName(), "overlays", "job")
+	testutil.FailErr(t, "create branch", os.MkdirAll(branch, 0o755))
+	write := func(root, name, body string) {
+		t.Helper()
+		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(root, name), []byte(body), 0o644))
+	}
+	paths := []string{"clean.go", "one.go", "two.go"}
+	base := map[string]testbaseline.File{}
+	for _, name := range paths {
+		base[name] = testbaseline.File{Content: "original\n"}
+		write(branch, name, "worker\n")
+		write(dir, name, "project\n")
+	}
+	write(dir, "clean.go", "original\n")
+	task := &api.WorkerTask{
+		ID: "job", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir, WorkspaceRoot: branch,
+		MergeStatus: api.WorkerMergeStatusPending, Status: api.WorkerStatusComplete, AgentType: "implementer",
+		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: paths},
+		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", base),
+	}
+	testbaseline.RecordBranch(t, "root", dir, branch)
+	found := promotionstate.New()
+	svc := &worker.MergeService{
+		Queue: &mergeQueueStub{task: task}, Branches: &mergeQueueStub{task: task}, Store: &mergeStoreStub{},
+		Reconcile: found, Reject: mergeRejectFmt(t),
+	}
+	type preview struct {
+		clean, conflicts []string
+		board            []api.WorkerPromoteJobPathStatus
+	}
+	held := func() preview {
+		t.Helper()
+		_, _, _, clean, conflicts, ok := found.OverlayPreviewSnapshot("parent", "job")
+		if !ok {
+			t.Fatal("no preview is held")
+		}
+		return preview{clean, conflicts, found.PromotePathBoardLines("parent")}
+	}
+	_, err := svc.PreviewForSession(t.Context(), "parent", "job", "", nil)
+	testutil.FailErr(t, "preview", err)
+	whole := held()
+	if len(whole.clean) != 1 || len(whole.conflicts) != 2 || len(whole.board) != 1 || len(whole.board[0].Paths) != len(paths) {
+		t.Fatalf("the whole preview holds %+v", whole)
+	}
+	for _, name := range paths {
+		_, err := svc.PreviewForSession(t.Context(), "parent", "job", "", []string{name})
+		testutil.FailErr(t, "preview "+name, err)
+		if now := held(); !reflect.DeepEqual(now, whole) {
+			t.Fatalf("a preview of %s leaves %+v, want %+v", name, now, whole)
+		}
+	}
+	for _, name := range whole.conflicts {
+		if _, err := svc.PromoteOverlay(t.Context(), "parent", "job", api.PromoteOverlayInput{
+			Resolutions: []api.WorkerPromoteResolution{{Path: name, Action: api.WorkerPromoteResolutionActionKeepTheirs}},
+		}); err == nil {
+			t.Fatalf("resolving only %s landed the result", name)
+		}
+		if now := held(); !reflect.DeepEqual(now, whole) {
+			t.Fatalf("a promotion that resolves %s leaves %+v, want %+v", name, now, whole)
+		}
 	}
 }
 

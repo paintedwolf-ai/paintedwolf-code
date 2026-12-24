@@ -204,7 +204,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 		s.attachSourceEvidence(ctx, task, &out, entries)
 	}
 	s.reviews.replace(jobID, assessment.checkpointPreview)
-	s.recordPromoteOutput(sessionID, jobID, &out)
+	s.recordPromoteOutput(sessionID, jobID, &out, len(paths) == 0)
 	return out, nil
 }
 
@@ -366,7 +366,7 @@ func (s *MergeService) taskRootRefs(ctx context.Context, task *api.WorkerTask) [
 type MergeReconcileRegistrar interface {
 	SetMergeReconcilePaths(sessionID string, paths []string)
 	ClearMergeReconcilePaths(sessionID string)
-	RecordPromotePathStatus(sessionID, jobID string, statuses []api.WorkerPromotePathStatus)
+	RecordPromotePathStatus(sessionID, jobID string, statuses []api.WorkerPromotePathStatus, whole bool)
 	RecordOverlayPreviewSummary(sessionID, jobID string, out *api.WorkerMergeResult)
 	ClearPromotePathStatus(sessionID, jobID string)
 }

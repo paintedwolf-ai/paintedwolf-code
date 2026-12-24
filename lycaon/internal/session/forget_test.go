@@ -82,7 +82,7 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	if !m.Runner.History.Calibration(t.Context(), calibrationSession).Calibrated() {
 		t.Fatal("missing calibration before disposal")
 	}
-	m.Promotion.RecordPromotePathStatus(sid, "job", []api.WorkerPromotePathStatus{{Path: "a.go"}})
+	m.Promotion.RecordPromotePathStatus(sid, "job", []api.WorkerPromotePathStatus{{Path: "a.go"}}, true)
 	writeRootRuntime := approvalstate.NewSandboxPathGrantRuntime()
 	m.Resources.Authority.Writes = writeRootRuntime
 	writeRootRuntime.Begin(sid, "/opt/cache", "call-1")

@@ -125,7 +125,7 @@ func (s *MergeService) preparePromoteOverlayPlans(
 		if work.review == nil {
 			s.reviews.replace(work.overlayID, assessment.checkpointPreview)
 		}
-		s.recordPromoteOutput(work.sessionID, work.overlayID, &out)
+		s.recordPromoteOutput(work.sessionID, work.overlayID, &out, len(callerResolutions) == 0)
 		return promotePlans{}, nil, out, s.rejectConflict(ctx, work.overlayID, assessment, out.SpillPath)
 	}
 	return s.buildValidatedPromotePlans(ctx, work, assessment, resolutions, resolutionByPath)
@@ -253,7 +253,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	}
 	closeCommittedPromoteTransaction(ctx, tx, work.overlayID)
 	out.OverlayPromotion = facts.overlayPromotion()
-	s.recordPromoteOutput(work.sessionID, work.overlayID, &out)
+	s.recordPromoteOutput(work.sessionID, work.overlayID, &out, true)
 	return out, nil
 }
 
@@ -352,7 +352,7 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 		return out, failPromoteTransaction(ctx, zeroTx, revertPending, err)
 	}
 	closeCommittedPromoteTransaction(ctx, zeroTx, work.overlayID)
-	s.recordPromoteOutput(work.sessionID, work.overlayID, &out)
+	s.recordPromoteOutput(work.sessionID, work.overlayID, &out, true)
 	return out, nil
 }
 

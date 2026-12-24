@@ -37,7 +37,9 @@ func (s *MergeService) registerReconcilePaths(sessionID string, assessment Promo
 	}
 }
 
-func (s *MergeService) recordPromoteOutput(sessionID, jobID string, out *api.WorkerMergeResult) {
+// recordPromoteOutput keeps what a preview or promotion found. whole reports that
+// it covered every path of the result; one of some paths updates only their status.
+func (s *MergeService) recordPromoteOutput(sessionID, jobID string, out *api.WorkerMergeResult, whole bool) {
 	if s == nil || out == nil {
 		return
 	}
@@ -48,9 +50,11 @@ func (s *MergeService) recordPromoteOutput(sessionID, jobID string, out *api.Wor
 		return
 	}
 	if rows := promotionstate.NormalizePromotePathStatusRows(out.PathStatus); len(rows) > 0 {
-		s.Reconcile.RecordPromotePathStatus(sessionID, jobID, rows)
+		s.Reconcile.RecordPromotePathStatus(sessionID, jobID, rows, whole)
 	}
-	s.Reconcile.RecordOverlayPreviewSummary(sessionID, jobID, out)
+	if whole {
+		s.Reconcile.RecordOverlayPreviewSummary(sessionID, jobID, out)
+	}
 	if out.Status == api.WorkerMergeStatusMerged || out.Status == api.WorkerMergeStatusAborted {
 		s.Reconcile.ClearPromotePathStatus(sessionID, jobID)
 	}

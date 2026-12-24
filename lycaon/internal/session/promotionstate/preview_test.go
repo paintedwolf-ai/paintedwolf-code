@@ -12,7 +12,7 @@ func TestPreviewRetainsConflictsAndClearsCompletedJobs(t *testing.T) {
 	if len(rows) != 2 || rows[0].Path != "a.go" {
 		t.Fatalf("normalized rows = %+v", rows)
 	}
-	s.RecordPromotePathStatus("session", "job", rows)
+	s.RecordPromotePathStatus("session", "job", rows, true)
 	s.RecordOverlayPreviewSummary("session", "job", &api.WorkerMergeResult{CleanPaths: []string{"b.go"}, PathStatus: rows, ConflictDigest: []api.WorkerPromoteConflictDigest{{Path: "a.go"}}})
 	_, _, _, clean, conflicts, ok := s.OverlayPreviewSnapshot("session", "job")
 	if !ok || !reflect.DeepEqual(clean, []string{"b.go"}) || !reflect.DeepEqual(conflicts, []string{"a.go"}) {
