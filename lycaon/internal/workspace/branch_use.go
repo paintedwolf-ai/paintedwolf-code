@@ -3,7 +3,6 @@ package workspace
 import (
 	"context"
 	"errors"
-	"fmt"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"os"
 	"path/filepath"
