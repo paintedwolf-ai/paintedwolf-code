@@ -68,6 +68,34 @@ func TestListingsStateHowManyFilesWereRemoved(t *testing.T) {
 	}
 }
 
+// A guest that lists the folder leaves the same fact as a host listing.
+func TestPythonListingsStateRemovedFiles(t *testing.T) {
+	svc := bundledPythonService(t)
+	const size, results, fits = 1 << 10, 5, 2
+	f := newComposedProgramFixture(t)
+	dataDir := t.TempDir()
+	views := outputviews.New(f.Database, dataDir, fits*size, nil)
+	runner := &portablePythonRunner{boundary: f.Boundary}
+	runner.SetService(svc)
+	out := &tools.ToolInvocationOut{}
+	f.Context = func(_ string, tc *tools.ToolContext) {
+		tc.Host.SessionOutputViews = views
+		tc.Effects.Out = out
+	}
+	for i := range results {
+		publishTestView(t, f, views, dataDir, fmt.Sprintf("python-%d", i), strings.Repeat(string(rune('a'+i)), size))
+	}
+	raw, err := f.Invoke(t, t.Context(), "python", map[string]any{
+		"code": `import os; print(len(os.listdir(os.environ["output"] + "/results")))`,
+	}, runner.Run)
+	testutil.FailErr(t, "list from Python", err)
+	removed, err := views.CountReleased(t.Context(), f.Session, out.Facts.OutputFolders)
+	testutil.FailErr(t, "count", err)
+	if removed != results-fits {
+		t.Fatalf("%d removed files under %q, want %d; guest said %s", removed, out.Facts.OutputFolders, results-fits, raw)
+	}
+}
+
 func outputBodies(t *testing.T, dir string) []string {
 	t.Helper()
 	var bodies []string

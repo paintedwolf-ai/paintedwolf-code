@@ -46,6 +46,7 @@ func TestResolveOutputViewRepairFailureNeverLeaksHostPath(t *testing.T) {
 		name       string
 		repairErr  error
 		wantReason string
+		wantFacts  map[string]any
 	}{
 		{
 			name:       "wrapped_os_path_error",
@@ -66,6 +67,18 @@ func TestResolveOutputViewRepairFailureNeverLeaksHostPath(t *testing.T) {
 			name:       "opaque_error_with_private_path",
 			repairErr:  fmt.Errorf("rename %s: permission denied", privateHostPath),
 			wantReason: "repair_failed",
+		},
+		{
+			name:       "released_with_private_path",
+			repairErr:  &outputviews.GoneOutputError{ToolName: "fetch_url", Released: true, Err: fmt.Errorf("%w: %s", outputviews.ErrOutputViewUnavailable, privateHostPath)},
+			wantReason: "released",
+			wantFacts:  map[string]any{"output_tool": "fetch_url", "output_released": true, "output_live": false},
+		},
+		{
+			name:       "lost_job_output_with_private_path",
+			repairErr:  &outputviews.GoneOutputError{ToolName: "command", Live: true, Err: fmt.Errorf("%w: %s", outputviews.ErrOutputViewUnavailable, privateHostPath)},
+			wantReason: "unavailable",
+			wantFacts:  map[string]any{"output_tool": "command", "output_released": false, "output_live": true},
 		},
 	}
 
@@ -95,6 +108,11 @@ func TestResolveOutputViewRepairFailureNeverLeaksHostPath(t *testing.T) {
 			}
 			if gotReason, _ := rej.Data["reason"].(string); gotReason != tc.wantReason {
 				t.Fatalf("reject reason = %q, want %q", gotReason, tc.wantReason)
+			}
+			for fact, want := range tc.wantFacts {
+				if rej.Data[fact] != want {
+					t.Fatalf("reject %s = %v, want %v", fact, rej.Data[fact], want)
+				}
 			}
 			rawJSON, _ := json.Marshal(rej)
 			for _, surface := range []string{err.Error(), string(rawJSON)} {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -93,6 +94,37 @@ func TestDoomLoopWarnBannerFiresOnOARPath(t *testing.T) {
 		out, _ := mgr.ToolPolicy.AfterTool(context.Background(), sess, "grep", args, `{"matches":[]}`, count, guidance.ToolResultFacts{})
 		if !strings.Contains(out, "DOOM_LOOP_REPEAT_WARN") {
 			t.Fatalf("identical completion #%d carried no warn banner: %q", count, out)
+		}
+	}
+}
+
+// A call that looked through several output folders gets one count for all of
+// them; without a folder, or with nothing removed, it gets none.
+func TestRemovedOutputIsStatedOncePerCall(t *testing.T) {
+	mgr := newPostToolGuidanceManager(t)
+	sess := &api.Session{ID: "sess-1"}
+	folders := guidance.ToolResultFacts{}.WithOutputFolder("results").WithOutputFolder("jobs").WithOutputFolder("results")
+	for _, tc := range []struct {
+		facts   guidance.ToolResultFacts
+		removed int
+		counts  int
+		stated  bool
+	}{
+		{folders, 4, 1, true},
+		{folders, 0, 1, false},
+		{guidance.ToolResultFacts{}, 4, 0, false},
+	} {
+		counts := 0
+		mgr.ToolPolicy.SetReleasedOutput(func(_ context.Context, sessionID string, listed []string) (int, error) {
+			counts++
+			if sessionID != sess.ID || !slices.Equal(listed, []string{"results", "jobs"}) {
+				t.Fatalf("counted %v of %s", listed, sessionID)
+			}
+			return tc.removed, nil
+		})
+		_, facts := mgr.ToolPolicy.AfterTool(t.Context(), sess, "command", map[string]any{"command": "ls"}, "listed", 1, tc.facts)
+		if counts != tc.counts || facts.HasCode(policycode.OutputFilesRemoved) != tc.stated {
+			t.Fatalf("%d removed under %v: counted %d times, stated %v", tc.removed, tc.facts.OutputFolders, counts, !tc.stated)
 		}
 	}
 }
