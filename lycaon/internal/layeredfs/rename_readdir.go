@@ -71,6 +71,11 @@ func renamePath(c *Core, oldPath, newPath QualifiedPath) error {
 		if err != nil {
 			return err
 		}
+		if across, err := acrossGitStorage(c, srcPath, dstPath); err != nil {
+			return err
+		} else if across {
+			return syscall.EXDEV
+		}
 		var dstRes resolvedLayerEntry
 		dstErr := error(os.ErrNotExist)
 		if !caseOnly {
@@ -156,7 +161,6 @@ func commitFileRename(c *Core, srcPath, dstPath QualifiedPath, srcNode *privateN
 
 	var replacedNodeID NodeID
 	var replacedNode *privateNode
-	var orphanBacking string
 	if existingID, ok := c.state.pathIndex[dstPath]; ok {
 		if existingID == srcNode.id {
 			c.mu.Unlock()
@@ -174,7 +178,7 @@ func commitFileRename(c *Core, srcPath, dstPath QualifiedPath, srcNode *privateN
 			if len(existingNode.paths) == 0 {
 				existingNode.flags.unlinked = true
 				if !hasOpenHandlesForNodeLocked(c, existingNode.id) {
-					orphanBacking = existingNode.flags.backingName
+					c.state.orphanBacking(existingNode)
 					reclaimNodeLocked(c, existingNode)
 				}
 			}
@@ -204,6 +208,9 @@ func commitFileRename(c *Core, srcPath, dstPath QualifiedPath, srcNode *privateN
 		if err := os.Rename(srcHost, dstHost); err != nil {
 			c.mu.Unlock()
 			return err
+		}
+		if replacedNode != nil && len(replacedNode.paths) > 0 {
+			rehomeGitHostNodeLocked(c, replacedNode, dstHost)
 		}
 		srcNode.flags.gitHostPath = dstHost
 		if srcNode.kind == EntryRegular {
@@ -237,16 +244,7 @@ func commitFileRename(c *Core, srcPath, dstPath QualifiedPath, srcNode *privateN
 		opKind = JournalOpReplaceDir
 	}
 	recordJournalLocked(c, opKind, dstPath, &srcPath, srcNode, 0)
-	var workDirFD = -1
-	if orphanBacking != "" && c.backing.workDirFile != nil {
-		workDirFD = int(c.backing.workDirFile.Fd())
-	}
 	c.mu.Unlock()
-	if orphanBacking != "" && workDirFD >= 0 && replacedNode != nil {
-		replacedNode.flags.ioMu.Lock()
-		_ = unlinkBackingFile(workDirFD, orphanBacking)
-		replacedNode.flags.ioMu.Unlock()
-	}
 	return nil
 }
 

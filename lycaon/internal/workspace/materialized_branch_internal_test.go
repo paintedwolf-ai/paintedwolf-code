@@ -564,15 +564,12 @@ func TestMaterializedBranchRecoveryFailsClosedOnMissingGitObjectsOrSymlinkEscape
 		t.Fatalf("failed recovery wiped LastPublishedCheckpointID: got %q, want cp-prior-valid", afterMeta.LastPublishedCheckpointID)
 	}
 
-	// Also verify symlink confinement in resolveConfinedRepoGitDir fails closed with ErrIncompleteCheckpoint.
-	outside := t.TempDir()
-	altPath := filepath.Join(root, ".git", "objects", "info", "alternates")
-	_ = os.Remove(altPath)
-	testutil.FailErr(t, "symlink alternates", os.Symlink(filepath.Join(outside, "alternates"), altPath))
-	if _, _, _, err := resolveConfinedRepoGitDir(root, root, ".", "."); !errors.Is(err, recovery.ErrIncompleteCheckpoint) {
-		t.Fatalf("resolveConfinedRepoGitDir on symlink alternates err = %v, want ErrIncompleteCheckpoint", err)
-	}
-	if _, _, _, err := resolveConfinedRepoGitDir(root, root, "../escape", "."); !errors.Is(err, recovery.ErrIncompleteCheckpoint) {
-		t.Fatalf("resolveConfinedRepoGitDir on escaping worktree_rel err = %v, want ErrIncompleteCheckpoint", err)
+	for _, rel := range []string{"../escape", "linked"} {
+		if rel == "linked" {
+			testutil.FailErr(t, "link worktree", os.Symlink(t.TempDir(), filepath.Join(root, rel)))
+		}
+		if _, err := confinedWorktree(root, root, rel); !errors.Is(err, recovery.ErrIncompleteCheckpoint) {
+			t.Fatalf("worktree %s: %v, want ErrIncompleteCheckpoint", rel, err)
+		}
 	}
 }

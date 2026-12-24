@@ -183,12 +183,60 @@ func PrepareManagerViewOperation(
 	return PrepareViewGitOperation(ctx, rootOrBranchDir, workerID)
 }
 
+// WorkerViewFolder names the folder a worker's Git runs in, once PrepareManagerViewOperation has
+// prepared it for the command. Outside a managed view it is rootOrBranchDir itself.
+func WorkerViewFolder(mgr *Manager, rootOrBranchDir, workerID string) (dir string, managed bool, err error) {
+	view, ok, err := lookupManagerView(mgr, rootOrBranchDir, workerID)
+	if err == nil && !ok {
+		_, view, ok, err = lookupActiveView(rootOrBranchDir, workerID)
+	}
+	if err != nil {
+		return "", true, err
+	}
+	if !ok {
+		return rootOrBranchDir, false, nil
+	}
+	return view.worktreeDir, true, nil
+}
+
+// KeepError is a command whose Git ran, while the host could not take over what it wrote.
+type KeepError struct {
+	// Head is the commit the worker's repository is at, empty when it has none that can be read.
+	Head string
+	Err  error
+}
+
+func (e *KeepError) Error() string { return "keep the worker's Git objects: " + e.Err.Error() }
+func (e *KeepError) Unwrap() error { return e.Err }
+
+func currentHead(mgr *Manager, view *managedView) string {
+	view.mu.Lock()
+	repo := view.repos["."]
+	view.mu.Unlock()
+	if repo == nil || repo.privateGitDir == "" {
+		return ""
+	}
+	opened, err := openViewRepo(mgr, view, repo.privateGitDir)
+	if err != nil {
+		return ""
+	}
+	defer opened.close()
+	head, err := opened.head()
+	if err != nil {
+		return ""
+	}
+	return head.oid
+}
+
 func prepareManagedViewOperation(
 	ctx context.Context,
 	mgr *Manager,
 	view *managedView,
 ) (string, func() error, bool, error) {
 	noop := func() error { return nil }
+	if _, launched := gitexec.AgentLaunchFrom(ctx); launched {
+		return "", noop, true, errCheckUnderAgentLaunch
+	}
 	if !view.materialized {
 		if err := verifyActiveMountedView(mgr, view, "", ""); err != nil {
 			return "", noop, true, err
@@ -210,8 +258,12 @@ func prepareManagedViewOperation(
 			})
 		}
 	}
+	// A canceled command has already written its objects, so they are kept all the same.
 	finish := func() error {
-		return errors.Join(syncViewGitOverlay(view), retainNewPrivateObjects(ctx, mgr, view, "."))
+		if err := errors.Join(syncViewGitOverlay(view), retainNewPrivateObjects(context.WithoutCancel(ctx), mgr, view, ".")); err != nil {
+			return &KeepError{Head: currentHead(mgr, view), Err: err}
+		}
+		return nil
 	}
 	return view.worktreeDir, finish, true, nil
 }

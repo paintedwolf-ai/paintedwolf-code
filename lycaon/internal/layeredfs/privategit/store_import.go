@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
-	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
 // ImportRepositoryObjects imports loose and packed objects from srcObjectDirs into the
@@ -203,7 +202,8 @@ type looseImportCandidate struct {
 }
 
 func importStoreLooseFromRoot(ctx context.Context, s *RetainedObjectStore, srcRoot *os.Root, m *InitMetrics, looseAddedSizes map[string]int64) ([]string, error) {
-	fanouts, err := collectLooseImportFanouts(srcRoot)
+	budget := &entryBudget{of: EntriesLooseObjects, limit: maxLooseObjectEntries}
+	fanouts, err := collectLooseImportFanouts(srcRoot, budget)
 	if err != nil || len(fanouts) == 0 {
 		return nil, err
 	}
@@ -218,7 +218,7 @@ func importStoreLooseFromRoot(ctx context.Context, s *RetainedObjectStore, srcRo
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			list, sErr := scanLooseShardCandidates(srcRoot, shard, s.objectsDir)
+			list, sErr := scanLooseShardCandidates(srcRoot, shard, s.objectsDir, budget)
 			if sErr != nil {
 				errMu.Lock()
 				if readErr == nil {
@@ -257,13 +257,8 @@ func importStoreLooseFromRoot(ctx context.Context, s *RetainedObjectStore, srcRo
 	return copyLooseImportCandidates(ctx, srcRoot, toCopy, m, looseAddedSizes)
 }
 
-func collectLooseImportFanouts(srcRoot *os.Root) ([]string, error) {
-	rootDir, err := srcRoot.Open(".")
-	if err != nil {
-		return nil, err
-	}
-	entries, err := rootDir.ReadDir(-1)
-	_ = rootDir.Close()
+func collectLooseImportFanouts(srcRoot *os.Root, budget *entryBudget) ([]string, error) {
+	entries, err := budget.list(srcRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -283,29 +278,14 @@ func collectLooseImportFanouts(srcRoot *os.Root) ([]string, error) {
 	return fanouts, nil
 }
 
-func scanLooseShardCandidates(srcRoot *os.Root, shard, objectsDir string) ([]looseImportCandidate, error) {
+func scanLooseShardCandidates(srcRoot *os.Root, shard, objectsDir string, budget *entryBudget) ([]looseImportCandidate, error) {
 	subDst := filepath.Join(objectsDir, strings.ToLower(shard))
-	sInfo, sErr := srcRoot.Lstat(shard)
-	if sErr != nil {
-		return nil, rootAccessError(srcRoot, shard, false, sErr, ErrUnauthorizedGitTarget)
+	folder, err := openFolderIn(srcRoot, shard)
+	if err != nil {
+		return nil, rootAccessError(srcRoot, shard, true, err, ErrUnauthorizedGitTarget)
 	}
-	if sInfo.Mode()&fs.ModeSymlink != 0 || !sInfo.IsDir() {
-		return nil, ErrUnauthorizedGitTarget
-	}
-	subDir, rErr := srcRoot.Open(shard)
-	if rErr != nil {
-		return nil, rootAccessError(srcRoot, shard, true, rErr, ErrUnauthorizedGitTarget)
-	}
-	openedInfo, stErr := subDir.Stat()
-	if stErr != nil || !openedInfo.IsDir() || !os.SameFile(sInfo, openedInfo) {
-		_ = subDir.Close()
-		if stErr != nil {
-			return nil, stErr
-		}
-		return nil, ErrUnauthorizedGitTarget
-	}
-	files, rErr := subDir.ReadDir(-1)
-	_ = subDir.Close()
+	files, rErr := budget.list(folder)
+	_ = folder.Close()
 	if rErr != nil {
 		return nil, rErr
 	}
@@ -379,30 +359,15 @@ func copyLooseImportCandidates(ctx context.Context, srcRoot *os.Root, toCopy []l
 }
 
 func importStorePacksFromRoot(ctx context.Context, s *RetainedObjectStore, srcRoot *os.Root, m *InitMetrics) ([]string, []string, []string, error) {
-	packInfo, err := srcRoot.Lstat("pack")
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil, nil, nil
-		}
-		return nil, nil, nil, rootAccessError(srcRoot, "pack", false, err, ErrUnauthorizedGitTarget)
+	packs, err := openFolderIn(srcRoot, "pack")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil, nil
 	}
-	if packInfo.Mode()&fs.ModeSymlink != 0 || !packInfo.IsDir() {
-		return nil, nil, nil, ErrUnauthorizedGitTarget
-	}
-	packDirFile, err := srcRoot.Open("pack")
 	if err != nil {
 		return nil, nil, nil, rootAccessError(srcRoot, "pack", true, err, ErrUnauthorizedGitTarget)
 	}
-	openedPackInfo, stErr := packDirFile.Stat()
-	if stErr != nil || !openedPackInfo.IsDir() || !os.SameFile(packInfo, openedPackInfo) {
-		_ = packDirFile.Close()
-		if stErr != nil {
-			return nil, nil, nil, stErr
-		}
-		return nil, nil, nil, ErrUnauthorizedGitTarget
-	}
-	entries, err := packDirFile.ReadDir(-1)
-	_ = packDirFile.Close()
+	entries, err := (&entryBudget{of: EntriesPackFiles, limit: maxPackEntries}).list(packs)
+	_ = packs.Close()
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -488,16 +453,18 @@ func importStorePacksFromRoot(ctx context.Context, s *RetainedObjectStore, srcRo
 	return added, packNames, addedPackBases, nil
 }
 
-func listPackIndexOIDsFromBytes(ctx context.Context, workDir string, rawIdx []byte) (map[string]struct{}, error) {
-	out, code, err := gitexec.Run(ctx, workDir, []string{"show-index"}, gitexec.Opts{
-		Profile: gitexec.ProfileHermetic,
-		Input:   rawIdx,
-	})
-	if err != nil || code != 0 {
-		return nil, fmt.Errorf("git show-index exit %d: %w (%s)", code, err, strings.TrimSpace(string(out)))
+func listPackIndexOIDsFromBytes(ctx context.Context, rootDir string, rawIdx []byte) (map[string]struct{}, error) {
+	check, err := newCheckRepo(filepath.Join(rootDir, "objects"))
+	if err != nil {
+		return nil, err
+	}
+	defer check.close()
+	var out bytes.Buffer
+	if err := check.run(ctx, []string{"show-index"}, gitexec.Opts{Input: rawIdx}, &out); err != nil {
+		return nil, err
 	}
 	res := make(map[string]struct{})
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, line := range strings.Split(out.String(), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) >= 2 && len(fields[1]) == 40 && isHexString(fields[1]) {
 			res[strings.ToLower(fields[1])] = struct{}{}
@@ -524,27 +491,11 @@ func verifyStoreConnectivity(ctx context.Context, objectsDir string, tipOIDs []s
 	if len(uniqueTips) == 0 {
 		return nil, nil
 	}
-	tmpRepo, err := os.MkdirTemp(filepath.Dir(objectsDir), "verify-repo-*")
+	check, err := newCheckRepo(objectsDir)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = os.RemoveAll(tmpRepo) }()
-
-	for _, sub := range gitrepo.BorrowingMetadataDirs() {
-		if err := os.MkdirAll(filepath.Join(tmpRepo, sub), 0o755); err != nil {
-			return nil, err
-		}
-	}
-	if err := os.WriteFile(filepath.Join(tmpRepo, "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(filepath.Join(tmpRepo, "config"), []byte("[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = true\n"), 0o600); err != nil {
-		return nil, err
-	}
-	altFile := filepath.Join(tmpRepo, "objects", "info", "alternates")
-	if err := os.WriteFile(altFile, []byte(objectsDir+"\n"), 0o600); err != nil {
-		return nil, err
-	}
+	defer check.close()
 
 	var stdinBuf bytes.Buffer
 	for _, rev := range uniqueTips {
@@ -558,14 +509,10 @@ func verifyStoreConnectivity(ctx context.Context, objectsDir string, tipOIDs []s
 	for _, t := range uniqueTips {
 		revSink.seen[t] = struct{}{}
 	}
-	out, code, err := gitexec.RunTo(ctx, tmpRepo, []string{"rev-list", "--objects", "--stdin"}, gitexec.Opts{
-		Profile: gitexec.ProfileHermetic,
-		Input:   stdinBuf.Bytes(),
-	}, revSink)
-	revSink.flush()
-	if err != nil || code != 0 {
-		return nil, fmt.Errorf("rev-list connectivity failed (exit %d): %w: %s", code, err, strings.TrimSpace(string(out)))
+	if err := check.run(ctx, []string{"rev-list", "--objects", "--stdin"}, gitexec.Opts{Input: stdinBuf.Bytes()}, revSink); err != nil {
+		return nil, fmt.Errorf("check connectivity: %w", err)
 	}
+	revSink.flush()
 	return revSink.oids, nil
 }
 

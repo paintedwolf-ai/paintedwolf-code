@@ -63,7 +63,7 @@ func TestTrunkBranchDeleteAndPruneDoesNotBreakWorkerCheckpointOrImport(t *testin
 	// Capture checkpoint before releasing view.
 	cp, err := mgr.CaptureCheckpointGitState(t.Context(), "view-prune", "cp-prune-1")
 	testutil.FailErr(t, "CaptureCheckpointGitState", err)
-	if len(cp.Artifact.IndexBytes) == 0 || cp.HeadOID == "" {
+	if cp.HeadOID == "" {
 		t.Fatalf("expected non-empty checkpoint index and HeadOID, got %+v", cp)
 	}
 

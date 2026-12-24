@@ -34,6 +34,17 @@ func resolveMutableGitTarget(c *Core, qpath QualifiedPath) (hostPath string, isR
 	return mgp.ResolveMutableGitTarget(qpath.Rel)
 }
 
+// acrossGitStorage reports whether exactly one of two paths lies in a private repository. The two
+// sides keep their bytes in different places, so like two devices they share no file.
+func acrossGitStorage(c *Core, a, b QualifiedPath) (bool, error) {
+	_, _, aGit, err := resolveMutableGitTarget(c, a)
+	if err != nil {
+		return false, err
+	}
+	_, _, bGit, err := resolveMutableGitTarget(c, b)
+	return aGit != bGit, err
+}
+
 // refreshMutableGitNodeLocked refreshes or retires a privateNode backed directly by privateGitDir
 // so mutations made directly in privateGitDir (e.g. by GitExecutor) are immediately coherent through Core.
 func refreshMutableGitNodeLocked(c *Core, qpath QualifiedPath, node *privateNode) bool {
@@ -68,6 +79,28 @@ func refreshMutableGitNodeLocked(c *Core, qpath QualifiedPath, node *privateNode
 		}
 	}
 	return true
+}
+
+// rehomeGitHostNodeLocked keeps a file with several names reachable once the host name gone, through
+// which the node reached it, is removed or names another file.
+func rehomeGitHostNodeLocked(c *Core, node *privateNode, gone string) {
+	if node.flags.gitHostPath == "" || node.flags.gitHostPath != gone {
+		return
+	}
+	for qpath := range node.paths {
+		hostPath, isRepoRoot, isMutable, err := resolveMutableGitTarget(c, qpath)
+		if err != nil || !isMutable || isRepoRoot {
+			continue
+		}
+		node.flags.gitHostPath = hostPath
+		if node.kind == EntryRegular {
+			delete(c.state.dirtyBackingFiles, node.flags.backingPath)
+			node.flags.backingPath = hostPath
+			markDirtyBackingFileLocked(c, hostPath)
+		}
+		c.state.noteNode(node.id)
+		return
+	}
 }
 
 func matchRepoGitMetadataRel(rel, repoRel string) (subRel string, isRepoRoot, ok bool) {
@@ -188,7 +221,8 @@ func (c *Core) SyncGitOverlayTo(rootID, repoRel, privGitDir string) error {
 				return err
 			}
 		default:
-			if node.flags.backingPath != "" {
+			// A file already kept in the repository is there under each of its names.
+			if node.flags.backingPath != "" && node.flags.gitHostPath == "" {
 				if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 					return err
 				}

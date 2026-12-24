@@ -70,7 +70,7 @@ func initializePrivateRepo(
 		return nil, err
 	}
 
-	tipOIDs, initRefs, err := collectCapturedRefAndIndexOIDs(ctx, stageGitDir)
+	tipOIDs, initRefs, err := capturedTips(ctx, mgr.store, stageBase, stageGitDir)
 	if err != nil {
 		cleanupStage()
 		return nil, fmt.Errorf("%w: %w", layeredfs.ErrGitPending, err)
@@ -109,7 +109,7 @@ func initializePrivateRepo(
 	kernelMounted := !view.materialized && view.kernelMounted
 	finalGitDir := filepath.Join(targetWorktreeDir, ".git")
 	if kernelMounted {
-		finalGitDir = filepath.Join(mgr.cfg.BackingDir, "views", view.viewID, "private-git", sanitizeRepoKey(repoRel), ".git")
+		finalGitDir = privateGitDirUnder(mgr.cfg.BackingDir, view.viewID, repoRel)
 	}
 	destParentDir := filepath.Dir(finalGitDir)
 	finalName := filepath.Base(finalGitDir)
@@ -154,7 +154,15 @@ func initializePrivateRepo(
 		}
 	}
 
-	initHeadOID := initialHeadOID(ctx, finalGitDir, targetWorktreeDir, kernelMounted)
+	opened, err := openViewRepo(mgr, view, finalGitDir)
+	if err != nil {
+		return abortFinal(fmt.Errorf("%w: %w", layeredfs.ErrGitPending, err))
+	}
+	head, err := opened.head()
+	opened.close()
+	if err != nil {
+		return abortFinal(fmt.Errorf("%w: %w", layeredfs.ErrGitPending, err))
+	}
 
 	importMetrics.Attempts = attempts
 	importMetrics.Duration = time.Since(start)
@@ -164,7 +172,7 @@ func initializePrivateRepo(
 		worktreeDir:    targetWorktreeDir,
 		privateGitDir:  finalGitDir,
 		leaseID:        leaseID,
-		initialHeadOID: initHeadOID,
+		initialHeadOID: head.oid,
 		initialRefs:    initRefs,
 		submoduleRels:  layout.submoduleRels,
 		metrics:        importMetrics,
@@ -213,15 +221,19 @@ func retainNewPrivateObjects(ctx context.Context, mgr *Manager, view *managedVie
 	if repo == nil || repo.privateGitDir == "" {
 		return nil
 	}
-	tipOIDs, _, err := collectCapturedRefAndIndexOIDs(ctx, repo.privateGitDir)
+	opened, err := openViewRepo(mgr, view, repo.privateGitDir)
+	if err != nil {
+		return err
+	}
+	defer opened.close()
+	tipOIDs, _, err := opened.tips(ctx, mgr.store)
 	if err != nil {
 		return err
 	}
 	if len(tipOIDs) == 0 {
 		return nil
 	}
-	objDirs := []string{filepath.Join(repo.privateGitDir, "objects"), mgr.store.ObjectsDir()}
-	_, reachable, err := mgr.store.ImportRepositoryObjects(ctx, objDirs, tipOIDs)
+	_, reachable, err := opened.retain(ctx, mgr.store, tipOIDs)
 	if err != nil {
 		return err
 	}
@@ -270,21 +282,4 @@ func captureSourceMetadata(mgr *Manager, layout sourceRepoLayout, stageGitDir st
 		}
 	}
 	return maxRetries, fmt.Errorf("%w: source git metadata changed during capture", layeredfs.ErrGitPending)
-}
-
-// initialHeadOID is the commit the private repository starts at, read from its HEAD file or, for a
-// symbolic HEAD, from Git.
-func initialHeadOID(ctx context.Context, gitDir, worktreeDir string, kernelMounted bool) string {
-	if _, oid, _, _ := resolveHeadState(gitDir); oid != "" {
-		return oid
-	}
-	revDir, revArgs := worktreeDir, []string{"rev-parse", "--verify", "HEAD"}
-	if kernelMounted {
-		revDir, revArgs = filepath.Dir(gitDir), []string{"--git-dir=" + gitDir, "rev-parse", "--verify", "HEAD"}
-	}
-	out, code, err := gitexec.Run(ctx, revDir, revArgs, gitexec.Opts{Profile: gitexec.ProfileHermetic})
-	if err != nil || code != 0 {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
 }

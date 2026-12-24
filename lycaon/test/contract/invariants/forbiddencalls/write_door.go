@@ -125,14 +125,14 @@ var doorExemptions = []invariants.Exemption{
 
 	// A worker's private repository is its own: nothing reads it as durable state until initialization
 	// reports it ready, and a retained object's destination is its digest.
-	{Key: "internal/layeredfs/privategit/executor_sync.go", Reason: "restores a file into the view's private worktree stage, which Core holds authoritatively"},
 	{Key: "internal/layeredfs/privategit/init_repo.go", Reason: "promotes a fully captured private Git staging directory whole"},
 	{Key: "internal/layeredfs/privategit/materialized_seed.go", Reason: "installs a seed's fully built private Git directory whole, before the view is published"},
 	{Key: "internal/layeredfs/privategit/lower_provider.go", Reason: "opens a private Git metadata file for the view's own serving handle"},
 	{Key: "internal/layeredfs/privategit/store.go", Reason: "first-open marker of a new object store; no prior content exists"},
 	{Key: "internal/layeredfs/privategit/store_gc.go", Reason: "stream-then-name: a retained object's destination is its digest"},
-	{Key: "internal/layeredfs/privategit/store_import.go", Reason: "stream-then-name: a retained object's destination is its digest"},
-	{Key: "internal/layeredfs/checkpoint/git_publish.go", Reason: "fills a scratch bare repository, then names a verified pack by its digest"},
+	{Key: "internal/layeredfs/privategit/check_repo.go", Reason: "fills a check repository removed after use, then moves the verified packs Git named by their digest"},
+	{Key: "internal/layeredfs/checkpoint/git_publish.go", Reason: "names a verified pack by its digest"},
+	{Key: "internal/gitrepo/metadata.go", Reason: "fills a scratch bare repository its caller removes after use"},
 	{Key: "internal/layeredfs/adapter/nfsdarwin/nfsdarwin.go", Reason: "capability probe confined to a private temporary view"},
 
 	// A view's engine performs its worker's own file operations: each is the worker's syscall, which a

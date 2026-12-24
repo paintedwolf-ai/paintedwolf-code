@@ -62,10 +62,8 @@ type Manager struct {
 	viewsByWorker   map[string]*managedView
 	viewsByWorktree map[string]*managedView
 	mountBindings   map[string]MountedViewBinding
-	checkpoints     map[string]*CheckpointGitState
 }
 
-// NewManager creates a private Git Manager backed by an engine-retained object store.
 func retainedStoreDir(backing string) string { return filepath.Join(backing, "retained-store") }
 
 // RetainedObjectsDir is where a manager's repositories borrow objects from, which a worker's own
@@ -74,6 +72,19 @@ func RetainedObjectsDir(backing string) string {
 	return filepath.Join(retainedStoreDir(backing), "objects")
 }
 
+func viewDirUnder(backing, viewID string) string { return filepath.Join(backing, "views", viewID) }
+
+// privateRepositoriesDir holds the repositories of one mounted view. The view's worker reaches them
+// only through its mount.
+func privateRepositoriesDir(backing, viewID string) string {
+	return filepath.Join(viewDirUnder(backing, viewID), "private-git")
+}
+
+func privateGitDirUnder(backing, viewID, repoRel string) string {
+	return filepath.Join(privateRepositoriesDir(backing, viewID), sanitizeRepoKey(repoRel), ".git")
+}
+
+// NewManager creates a private Git Manager backed by an engine-retained object store.
 func NewManager(cfg ManagerConfig) (*Manager, error) {
 	if cfg.BackingDir == "" {
 		return nil, fmt.Errorf("privategit: BackingDir is required")
@@ -102,7 +113,6 @@ func NewManager(cfg ManagerConfig) (*Manager, error) {
 		viewsByWorker:   make(map[string]*managedView),
 		viewsByWorktree: make(map[string]*managedView),
 		mountBindings:   make(map[string]MountedViewBinding),
-		checkpoints:     make(map[string]*CheckpointGitState),
 	}, nil
 }
 

@@ -302,7 +302,13 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 	if err != nil {
 		return settle(0, err, p.command.spec.Name)
 	}
-	defer func() { _ = finish() }()
+	if _, mutates := mutateForms[p.command.spec.Name]; mutates {
+		defer func() {
+			if keepErr := finish(); keepErr != nil {
+				result, err = p.settleNotKept(result, err, keepErr)
+			}
+		}()
+	}
 	if p.owners.Launch == nil {
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, gitexec.ErrLaunchAuthorityRequired
 	}
@@ -342,6 +348,26 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 		runErr = ctx.Err()
 	}
 	return settle(status, runErr, p.command.spec.Name)
+}
+
+// settleNotKept reports that the host could not keep what the command's Git wrote, beside whatever the
+// command itself reported.
+func (p Prepared) settleNotKept(result toolcontract.ProducerResult, err, keepErr error) (toolcontract.ProducerResult, error) {
+	facts := map[string]any{"command": p.command.spec.Name, "git_command_succeeded": err == nil && result.Status == 0}
+	if kept := (*privategit.KeepError)(nil); errors.As(keepErr, &kept) {
+		facts["git_head"] = kept.Head
+	}
+	if tooMany := (*privategit.TooManyEntriesError)(nil); errors.As(keepErr, &tooMany) {
+		facts["git_too_many_"+string(tooMany.Kind)], facts["limit"] = true, tooMany.Limit
+	}
+	if result.Status == 0 {
+		result.Status = 1
+	}
+	result.PublicationEligible = false
+	if err == nil {
+		result.Terminal, result.StopCode = toolcontract.ProducerFailed, policycode.GitObjectsNotKept
+	}
+	return result, errors.Join(err, keepErr, &toolrejection.ToolReject{Code: policycode.GitObjectsNotKept, Data: facts})
 }
 
 // enterWorkerView prepares a write-leg worker's private view before any form runs, so a read sees the
