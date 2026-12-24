@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -33,7 +34,9 @@ func TestScaffoldWritersKeepEachOthersChanges(t *testing.T) {
 			return scaffoldOn(database).SetPendingBlueprintLaunchPath(t.Context(), sessionID, launch)
 		}},
 		"move": {want: moved, write: func(database db.Handle) error {
-			_, err := workflowpersistence.New(database).Blueprints.RelocateBlueprintPath(t.Context(), testdbseed.DefaultProjectID, seeded, moved)
+			repositories, sessions := workflowpersistence.New(database), store.NewSQL(database)
+			repositories.Transactions.SetSessionPersistence(sessions.Sessions, sessions.Transcript)
+			_, err := repositories.Blueprints.RelocateBlueprintPath(t.Context(), testdbseed.DefaultProjectID, seeded, moved, func() error { return nil })
 			return err
 		}},
 	}

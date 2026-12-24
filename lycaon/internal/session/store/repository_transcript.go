@@ -56,6 +56,7 @@ type TranscriptRepository interface {
 	PromoteMessageIfCurrent(ctx context.Context, sessionID, messageID string, change MessageChange, guard PromotionVersionGuard) (api.Message, bool, error)
 	ReadMessageWindow(ctx context.Context, id string, window messageview.MessageWindow) ([]api.Message, error)
 	ReadSourceTurn(ctx context.Context, id string, number int) (messageview.SourceTurn, error)
+	RelocateBlueprintCardsTx(ctx context.Context, tx *sql.Tx, sessionID, from, to string) ([]api.Message, error)
 	RescreenMessage(ctx context.Context, sessionID, messageID string, change MessageChange) (api.Message, bool, error)
 	StampMessageScreenGeneration(ctx context.Context, sessionID, messageID string, generation uint64) error
 	ToolResultMessageID(ctx context.Context, sessionID, toolCallID string) (string, error)

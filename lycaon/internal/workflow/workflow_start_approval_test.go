@@ -39,7 +39,7 @@ func testWorkflowManager(t *testing.T) (*RunManager, string, string) {
 	runStore := workflowpersistence.New(sqlDB)
 	mgr := NewManager(runStore, sessStore, manifestRegistry, nil)
 	mgr.Blueprints.Scaffold.Store = workflowpersistence.NewSessionScaffoldSQLStore(sqlDB)
-	blueprintMgr.AfterRetarget = mgr.Blueprints.RebindBlueprintPath
+	blueprintMgr.MoveRecords = mgr.Blueprints.RebindBlueprintPath
 	mgr.Blueprints.Creator = blueprint.WorkflowBlueprintCreator{Manager: blueprintMgr}
 	mgr.Blueprints.Getter = blueprintMgr
 	mgr.Presentation.BlueprintGetter = blueprintMgr

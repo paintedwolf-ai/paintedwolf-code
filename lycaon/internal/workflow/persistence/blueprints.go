@@ -2,15 +2,17 @@ package persistence
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -96,21 +98,49 @@ func (s *Blueprints) BlueprintApprovalMatches(ctx context.Context, projectID, pa
 	return count == 1, err
 }
 
-// RelocateBlueprintPath moves every run bound to from and every chat whose next
-// start waits for it, in one transaction, and returns the chats it touched.
-func (s *Blueprints) RelocateBlueprintPath(ctx context.Context, projectID, from, to string) ([]string, error) {
+// RelocateBlueprintPath moves everything that names the plan at from: its runs
+// and their approval, the chats whose next start waits for it, its workers and
+// its cards. All of it is one transaction, and move, which moves the file, is
+// its last step.
+func (s *Blueprints) RelocateBlueprintPath(ctx context.Context, projectID, from, to string, move func() error) (runstate.BlueprintRelocation, error) {
 	projectID = strings.TrimSpace(projectID)
 	from = strings.TrimSpace(from)
 	to = strings.TrimSpace(to)
 	if projectID == "" || from == "" || to == "" || from == to {
-		return nil, nil
+		return runstate.BlueprintRelocation{}, nil
 	}
 	tx, err := s.transactions.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return runstate.BlueprintRelocation{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	moved, err := s.relocateRecordsTx(ctx, tx, projectID, from, to)
+	if err != nil {
+		return runstate.BlueprintRelocation{}, err
+	}
+	if err := move(); err != nil {
+		return runstate.BlueprintRelocation{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return runstate.BlueprintRelocation{}, err
+	}
+	s.transactions.outbox.Notify()
+	return moved, nil
+}
+
+func (s *Blueprints) relocateRecordsTx(ctx context.Context, tx *sql.Tx, projectID, from, to string) (runstate.BlueprintRelocation, error) {
+	moved := runstate.BlueprintRelocation{Cards: make(map[string][]api.Message)}
 	queries := s.transactions.queries.WithTx(tx)
+	if err := queries.RelocateBlueprintApproval(ctx, db.RelocateBlueprintApprovalParams{
+		ToPath: to, ProjectID: projectID, FromPath: from,
+	}); err != nil {
+		return moved, err
+	}
+	if err := queries.RelocateWorkerBlueprintPaths(ctx, db.RelocateWorkerBlueprintPathsParams{
+		ToPath: to, ProjectID: projectID, FromPath: from,
+	}); err != nil {
+		return moved, err
+	}
 	rows, err := queries.RelocateWorkflowRunBlueprintPaths(ctx, db.RelocateWorkflowRunBlueprintPathsParams{
 		ToPath:    db.NullString(to),
 		UpdatedAt: timelayout.Format(time.Now().UTC()),
@@ -118,47 +148,66 @@ func (s *Blueprints) RelocateBlueprintPath(ctx context.Context, projectID, from,
 		FromPath:  db.NullString(from),
 	})
 	if err != nil {
-		return nil, err
+		return moved, err
 	}
-	seen := make(map[string]struct{}, len(rows))
-	out := make([]string, 0, len(rows))
 	for _, row := range rows {
-		run, err := runFromRow(row)
+		run, err := s.relocateRunTx(ctx, queries, row, from, to)
 		if err != nil {
-			return nil, err
+			return moved, err
 		}
 		if err := s.transactions.enqueueRunTx(ctx, tx, run, api.WorkflowEventKindRunUpdated, ""); err != nil {
-			return nil, err
+			return moved, err
 		}
-		sessionID := strings.TrimSpace(run.SessionID)
-		if sessionID == "" {
-			continue
-		}
-		if _, ok := seen[sessionID]; ok {
-			continue
-		}
-		seen[sessionID] = struct{}{}
-		out = append(out, sessionID)
+		moved.SessionIDs = append(moved.SessionIDs, run.SessionID)
 	}
 	waiting, err := queries.ListSessionsWaitingForBlueprint(ctx, db.ListSessionsWaitingForBlueprintParams{
 		ProjectID: projectID, Field: runstate.PendingBlueprintLaunchField, Path: from,
 	})
 	if err != nil {
-		return nil, err
+		return moved, err
 	}
 	for _, sessionID := range waiting {
 		if err := changeScaffoldVars(ctx, queries, sessionID, func(vars map[string]any) map[string]any {
 			return runstate.SetPendingBlueprintLaunchPath(vars, to)
 		}); err != nil {
-			return nil, err
-		}
-		if _, ok := seen[sessionID]; !ok {
-			out = append(out, sessionID)
+			return moved, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	moved.SessionIDs = append(moved.SessionIDs, waiting...)
+	slices.Sort(moved.SessionIDs)
+	moved.SessionIDs = slices.Compact(moved.SessionIDs)
+	if len(moved.SessionIDs) > 0 && s.transactions.transcript == nil {
+		return moved, fmt.Errorf("workflow transcript transaction participant unavailable")
+	}
+	for _, sessionID := range moved.SessionIDs {
+		cards, err := s.transactions.transcript.RelocateBlueprintCardsTx(ctx, tx, sessionID, from, to)
+		if err != nil {
+			return moved, err
+		}
+		if len(cards) > 0 {
+			moved.Cards[sessionID] = cards
+		}
+	}
+	return moved, nil
+}
+
+// relocateRunTx keeps the approval binding of a moved run on its plan.
+func (s *Blueprints) relocateRunTx(ctx context.Context, queries *db.Queries, row db.WorkflowRuns, from, to string) (*api.WorkflowRun, error) {
+	vars, err := scaffoldVarsFromJSON(row.VarsJson)
+	if err != nil {
 		return nil, err
 	}
-	s.transactions.outbox.Notify()
-	return out, nil
+	if bound, _ := runstate.DotPathString(vars, "human_approval.blueprint_path"); bound == from {
+		raw, err := json.Marshal(runstate.SetHumanApprovalBlueprintPath(vars, to))
+		if err != nil {
+			return nil, err
+		}
+		row.VarsJson = string(raw)
+		if err := queries.SetWorkflowRunVarsProjection(ctx, db.SetWorkflowRunVarsProjectionParams{
+			VarsJson: row.VarsJson, ID: row.ID,
+		}); err != nil {
+			return nil, err
+		}
+	}
+	return runFromRow(row)
 }

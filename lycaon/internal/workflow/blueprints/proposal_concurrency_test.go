@@ -1,4 +1,4 @@
-package blueprints
+package blueprints_test
 
 import (
 	"testing"
@@ -7,7 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/workflow/publication"
+	"github.com/lycaon/lycaon/internal/workflow/persistence"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -29,9 +29,14 @@ func TestMovedPlanKeepsTheProposalTextStoredMeanwhile(t *testing.T) {
 		})
 		testutil.FailErr(t, "store second text", err)
 	}))
-	service := &Service{TranscriptStore: contended.Transcript,
-		Transcript: &publication.Messages{SessionStore: contended.Sessions, TranscriptStore: contended.Transcript}}
-	testutil.FailErr(t, "move plan", service.retargetBlueprintTranscriptPath(ctx, sess.ID, "plans/old.md", "plans/new.md"))
+	runs := persistence.New(contended.DB())
+	runs.Transactions.SetSessionPersistence(contended.Sessions, contended.Transcript)
+	testutil.FailErr(t, "bind run", persistence.New(database).State.CreateState(ctx, &api.WorkflowRun{
+		SessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID, WorkflowID: "plan", WorkflowVersion: "1.0.1",
+		Status: api.WorkflowRunStatusRunning, CurrentPhase: "research", BlueprintPath: "plans/old.md",
+	}, "", nil))
+	_, err = runs.Blueprints.RelocateBlueprintPath(ctx, testdbseed.DefaultProjectID, "plans/old.md", "plans/new.md", func() error { return nil })
+	testutil.FailErr(t, "move plan", err)
 
 	proposal, err := repos.Transcript.GetMessage(ctx, sess.ID, "proposal")
 	testutil.FailErr(t, "read proposal", err)

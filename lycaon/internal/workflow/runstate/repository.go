@@ -57,8 +57,15 @@ type CommandsRepository interface {
 	CommitCommand(ctx context.Context, run *api.WorkflowRun, mutation CommandMutation) error
 }
 
+// BlueprintRelocation is what a moved plan changed: the chats that name it and
+// their cards, keyed by chat.
+type BlueprintRelocation struct {
+	SessionIDs []string
+	Cards      map[string][]api.Message
+}
+
 type BlueprintsRepository interface {
-	RelocateBlueprintPath(ctx context.Context, projectID, from, to string) (sessionIDs []string, err error)
+	RelocateBlueprintPath(ctx context.Context, projectID, from, to string, move func() error) (BlueprintRelocation, error)
 	CommitBlueprintApproval(ctx context.Context, run *api.WorkflowRun, projectDir string, vars map[string]any, digest, channel string) error
 	BlueprintApprovalMatches(ctx context.Context, projectID, path, runID string, revision int64, digest string) (bool, error)
 }
@@ -96,6 +103,7 @@ type Sessions interface {
 
 type Transcript interface {
 	AppendMessagesTx(ctx context.Context, tx *sql.Tx, id string, msgs ...api.Message) error
+	RelocateBlueprintCardsTx(ctx context.Context, tx *sql.Tx, sessionID, from, to string) ([]api.Message, error)
 }
 
 type RunnableNotifier interface{ NotifyRunnable() }

@@ -20,8 +20,8 @@ type Manager struct {
 	ActiveRun func(ctx context.Context, projectID, path string) (string, bool, error)
 	// BeforeRetarget captures rewind pre-images before a provisional file moves.
 	BeforeRetarget BeforeRetarget
-	// AfterRetarget rewrites host bindings after a provisional file moves.
-	AfterRetarget AfterRetarget
+	// MoveRecords moves the records that name a provisional file with the file.
+	MoveRecords MoveRecords
 }
 
 // NewManager creates a blueprint manager.

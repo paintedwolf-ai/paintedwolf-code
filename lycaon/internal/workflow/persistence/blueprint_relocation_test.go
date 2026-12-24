@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -15,9 +17,17 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+func fileMoved() error { return nil }
+
+func relocationStore(database db.Handle) *runstate.Repository {
+	repositories, sessions := persistence.New(database), store.NewSQL(database)
+	repositories.Transactions.SetSessionPersistence(sessions.Sessions, sessions.Transcript)
+	return repositories
+}
+
 func TestBlueprintRelocationAnnouncesEveryCommittedRevision(t *testing.T) {
 	db := testdbfixture.Open(t, "relocation.db")
-	store := persistence.New(db)
+	store := relocationStore(db)
 	ctx := t.Context()
 	for _, id := range []string{"session-a", "session-b"} {
 		testdbseed.InsertSessionWithRoot(t, db, id, testdbseed.DefaultProjectID, t.TempDir())
@@ -40,9 +50,9 @@ func TestBlueprintRelocationAnnouncesEveryCommittedRevision(t *testing.T) {
 		testutil.FailErr(t, "seed review acceptance epoch", err)
 	}
 	store.Transactions.SetEventOutbox(eventoutbox.New(db, nil))
-	sessions, err := store.Blueprints.RelocateBlueprintPath(ctx, testdbseed.DefaultProjectID, "blueprints/old.md", "blueprints/new.md")
+	relocation, err := store.Blueprints.RelocateBlueprintPath(ctx, testdbseed.DefaultProjectID, "blueprints/old.md", "blueprints/new.md", fileMoved)
 	testutil.FailErr(t, "relocate blueprint", err)
-	slices.Sort(sessions)
+	sessions := relocation.SessionIDs
 	if !slices.Equal(sessions, []string{"session-a", "session-b"}) {
 		t.Fatalf("unique affected sessions = %v", sessions)
 	}
@@ -82,10 +92,10 @@ func TestBlueprintRelocationAnnouncesEveryCommittedRevision(t *testing.T) {
 		}
 	}
 	for _, from := range []string{"blueprints/old.md", "blueprints/new.md"} {
-		sessions, err := store.Blueprints.RelocateBlueprintPath(ctx, testdbseed.DefaultProjectID, from, "blueprints/new.md")
+		relocation, err := store.Blueprints.RelocateBlueprintPath(ctx, testdbseed.DefaultProjectID, from, "blueprints/new.md", fileMoved)
 		testutil.FailErr(t, "no-op relocation", err)
-		if len(sessions) != 0 {
-			t.Fatalf("no-op affected sessions: %v", sessions)
+		if len(relocation.SessionIDs) != 0 {
+			t.Fatalf("no-op affected sessions: %v", relocation.SessionIDs)
 		}
 	}
 	var count int
@@ -98,13 +108,13 @@ func TestBlueprintRelocationAnnouncesEveryCommittedRevision(t *testing.T) {
 func TestBlueprintRelocationRollsBackWhenEventCannotCommit(t *testing.T) {
 	db := testdbfixture.Open(t, "relocation-rollback.db")
 	testdbseed.InsertSessionWithRoot(t, db, "session", testdbseed.DefaultProjectID, t.TempDir())
-	store := persistence.New(db)
+	store := relocationStore(db)
 	run := &api.WorkflowRun{SessionID: "session", ProjectID: testdbseed.DefaultProjectID, WorkflowID: "plan", WorkflowVersion: "1.0.0", Status: api.WorkflowRunStatusRunning, CurrentPhase: "research", BlueprintPath: "blueprints/old.md"}
 	testutil.FailErr(t, "create run", store.State.CreateState(t.Context(), run, "", nil))
 	store.Transactions.SetEventOutbox(eventoutbox.New(db, nil))
 	_, err := db.ExecContext(t.Context(), "CREATE TRIGGER reject_relocation_event BEFORE INSERT ON event_outbox BEGIN SELECT RAISE(ABORT, 'fixture event failure'); END")
 	testutil.FailErr(t, "install event failure", err)
-	if _, err := store.Blueprints.RelocateBlueprintPath(t.Context(), run.ProjectID, run.BlueprintPath, "blueprints/new.md"); err == nil {
+	if _, err := store.Blueprints.RelocateBlueprintPath(t.Context(), run.ProjectID, run.BlueprintPath, "blueprints/new.md", fileMoved); err == nil {
 		t.Fatal("relocation committed without its event")
 	}
 	current, err := store.Runs.Get(t.Context(), run.ID)
@@ -123,7 +133,7 @@ func TestBlueprintRelocationMovesRunAndWaitingLaunchTogether(t *testing.T) {
 	const from, to = "blueprints/old.md", "blueprints/new.md"
 	db := testdbfixture.Open(t, "relocation-waiting.db")
 	testdbseed.InsertSessionWithRoot(t, db, "session", testdbseed.DefaultProjectID, t.TempDir())
-	store, scaffold := persistence.New(db), persistence.NewSessionScaffoldSQLStore(db)
+	store, scaffold := relocationStore(db), persistence.NewSessionScaffoldSQLStore(db)
 	run := &api.WorkflowRun{SessionID: "session", ProjectID: testdbseed.DefaultProjectID, WorkflowID: "plan", WorkflowVersion: "1.0.0", Status: api.WorkflowRunStatusRunning, CurrentPhase: "research", BlueprintPath: from}
 	testutil.FailErr(t, "create run", store.State.CreateState(t.Context(), run, "", nil))
 	testutil.FailErr(t, "store waiting path", scaffold.ChangeVars(t.Context(), "session", func(vars map[string]any) map[string]any {
@@ -141,14 +151,14 @@ func TestBlueprintRelocationMovesRunAndWaitingLaunchTogether(t *testing.T) {
 	}
 	for _, reading := range []bool{true, false} {
 		restore := testdbfixture.RejectScaffoldChange(t, db, reading)
-		_, err := store.Blueprints.RelocateBlueprintPath(t.Context(), run.ProjectID, from, to)
+		_, err := store.Blueprints.RelocateBlueprintPath(t.Context(), run.ProjectID, from, to, fileMoved)
 		restore()
 		if err == nil {
 			t.Fatalf("relocation hid a failure (reading = %t)", reading)
 		}
 		requirePaths(from)
 	}
-	_, err := store.Blueprints.RelocateBlueprintPath(t.Context(), run.ProjectID, from, to)
+	_, err := store.Blueprints.RelocateBlueprintPath(t.Context(), run.ProjectID, from, to, fileMoved)
 	testutil.FailErr(t, "relocate", err)
 	requirePaths(to)
 }
@@ -157,7 +167,7 @@ func TestBlueprintRelocationFindsWaitingChatsByProjectAndPath(t *testing.T) {
 	const from, to, other = "blueprints/old.md", "blueprints/new.md", "blueprints/other.md"
 	db := testdbfixture.Open(t, "relocation-chats.db")
 	testdbseed.InsertProjectRoot(t, db, "elsewhere", t.TempDir())
-	store, scaffold := persistence.New(db), persistence.NewSessionScaffoldSQLStore(db)
+	store, scaffold := relocationStore(db), persistence.NewSessionScaffoldSQLStore(db)
 	want := map[string]string{}
 	for _, chat := range []struct{ id, project, waiting, want string }{
 		{"waiting", testdbseed.DefaultProjectID, from, to},
@@ -174,10 +184,10 @@ func TestBlueprintRelocationFindsWaitingChatsByProjectAndPath(t *testing.T) {
 	testdbseed.InsertSession(t, db, "nothing-waiting", testdbseed.DefaultProjectID)
 	want["nothing-waiting"] = ""
 
-	moved, err := store.Blueprints.RelocateBlueprintPath(t.Context(), testdbseed.DefaultProjectID, from, to)
+	moved, err := store.Blueprints.RelocateBlueprintPath(t.Context(), testdbseed.DefaultProjectID, from, to, fileMoved)
 	testutil.FailErr(t, "relocate", err)
-	if !slices.Equal(moved, []string{"waiting", "waiting-too"}) {
-		t.Fatalf("moved chats = %v", moved)
+	if !slices.Equal(moved.SessionIDs, []string{"waiting", "waiting-too"}) {
+		t.Fatalf("moved chats = %v", moved.SessionIDs)
 	}
 	for id, path := range want {
 		vars, err := scaffold.GetVars(t.Context(), id)

@@ -34,7 +34,7 @@ func TestBlueprintRebindPublishesOnePatchForCommittedRow(t *testing.T) {
 		t.Fatal("duplicate card committed")
 	}
 	for range 2 {
-		testutil.FailErr(t, "rebind blueprint", mgr.Blueprints.RebindBlueprintPath(ctx, projectID, from, to))
+		testutil.FailErr(t, "rebind blueprint", mgr.Blueprints.RebindBlueprintPath(ctx, projectID, from, to, func() error { return nil }))
 	}
 	pub.FlushMessagePatches(ctx, sessionID)
 	hub.FlushDebounced()

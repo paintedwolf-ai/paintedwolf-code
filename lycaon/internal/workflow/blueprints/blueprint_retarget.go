@@ -2,12 +2,12 @@ package blueprints
 
 import (
 	"context"
+	"log/slog"
 	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/blueprintfile"
-	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,7 +21,11 @@ func (m *Service) maybeRetargetBoundBlueprint(ctx context.Context, run *api.Work
 		return nil
 	}
 	bp, err := m.Getter.Get(ctx, run.ProjectID, from)
-	if err != nil || bp == nil {
+	if err != nil {
+		slog.WarnContext(ctx, "read a plan to name it by its title", "run_id", run.ID, "path", from, "error", err)
+		return nil
+	}
+	if bp == nil {
 		return nil
 	}
 	title, ok := blueprintfile.DeclaredTitle(bp.Content)
@@ -30,6 +34,7 @@ func (m *Service) maybeRetargetBoundBlueprint(ctx context.Context, run *api.Work
 	}
 	to, err := m.Creator.RetargetToTitle(ctx, run.ProjectID, from, title)
 	if err != nil {
+		slog.WarnContext(ctx, "name a plan by its title", "run_id", run.ID, "path", from, "error", err)
 		return nil
 	}
 	to = filepath.ToSlash(strings.TrimSpace(to))
@@ -44,55 +49,27 @@ func (m *Service) maybeRetargetBoundBlueprint(ctx context.Context, run *api.Work
 	return next
 }
 
-// RebindBlueprintPath rewrites every host binding that still names from.
-func (m *Service) RebindBlueprintPath(ctx context.Context, projectID, from, to string) error {
-	if m == nil || m.Runs == nil {
-		return nil
-	}
+// RebindBlueprintPath moves every record that names from together with the
+// file, which move moves.
+func (m *Service) RebindBlueprintPath(ctx context.Context, projectID, from, to string, move func() error) error {
+	projectID = strings.TrimSpace(projectID)
 	from = filepath.ToSlash(strings.TrimSpace(from))
 	to = filepath.ToSlash(strings.TrimSpace(to))
-	projectID = strings.TrimSpace(projectID)
-	if projectID == "" || from == "" || to == "" || from == to {
-		return nil
-	}
-	sessions, err := m.Bindings.RelocateBlueprintPath(ctx, projectID, from, to)
+	moved, err := m.Bindings.RelocateBlueprintPath(ctx, projectID, from, to, move)
 	if err != nil {
 		return err
 	}
-	for _, sessionID := range sessions {
-		_ = m.retargetBlueprintTranscriptPath(ctx, sessionID, from, to)
-	}
-	if run, err := m.Runs.ActiveByProjectForBlueprint(ctx, projectID, to); err == nil && run != nil {
-		stamped, _ := m.Vars.Stamp(ctx, run.ID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
-			return runstate.SetHumanApprovalBlueprintPath(vars, to), true, nil
-		})
-		if stamped != nil {
-			run = stamped
+	// The move is stored; what follows only announces it.
+	for sessionID, cards := range moved.Cards {
+		for _, card := range cards {
+			m.Transcript.PublishPatch(ctx, sessionID, card)
 		}
+	}
+	run, err := m.Runs.ActiveByProjectForBlueprint(ctx, projectID, to)
+	if err != nil {
+		slog.WarnContext(ctx, "read the run of a moved plan", "project_id", projectID, "path", to, "error", err)
+	} else if run != nil {
 		m.Publication.Publish(ctx, nil, run)
 	}
 	return nil
-}
-
-func (m *Service) retargetBlueprintTranscriptPath(ctx context.Context, sessionID, from, to string) error {
-	if m == nil || m.TranscriptStore == nil {
-		return nil
-	}
-	msgs, err := m.TranscriptStore.GetMessages(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	existing, ok := findBlueprintTranscriptMessage(msgs, from)
-	if !ok || existing.Blueprint == nil {
-		return nil
-	}
-	return m.changeProposal(ctx, sessionID, existing.ID, func(msg *api.Message) (bool, error) {
-		if msg.Blueprint == nil || strings.TrimSpace(msg.Blueprint.BlueprintPath) != strings.TrimSpace(from) {
-			return false, nil
-		}
-		meta := *msg.Blueprint
-		meta.BlueprintPath = to
-		msg.Blueprint = &meta
-		return true, nil
-	})
 }

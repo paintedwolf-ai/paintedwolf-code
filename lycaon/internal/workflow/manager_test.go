@@ -48,7 +48,7 @@ func testManager(t *testing.T) (*RunManager, *store.Repositories, *blueprint.Man
 	blueprintMgr.Approvals = blueprint.NewApprovalStore(sqlDB, authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(sqlDB)}})
 	mgr := NewManager(testRunStore(t, sqlDB), sessStore, manifestRegistry, nil)
 	mgr.Blueprints.Scaffold.Store = workflowpersistence.NewSessionScaffoldSQLStore(sqlDB)
-	blueprintMgr.AfterRetarget = mgr.Blueprints.RebindBlueprintPath
+	blueprintMgr.MoveRecords = mgr.Blueprints.RebindBlueprintPath
 	mgr.Blueprints.Creator = blueprint.WorkflowBlueprintCreator{Manager: blueprintMgr}
 	mgr.Blueprints.Getter = blueprintMgr
 	mgr.Presentation.BlueprintGetter = blueprintMgr

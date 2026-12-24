@@ -235,6 +235,12 @@ FROM messages
 WHERE session_id = ?
 ORDER BY ord;
 
+-- name: ListSessionMessagesForBlueprint :many
+SELECT id FROM messages
+WHERE session_id = sqlc.arg(session_id)
+  AND json_extract(NULLIF(blueprint_json, ''), '$.blueprint_path') = CAST(sqlc.arg(path) AS TEXT)
+ORDER BY ord;
+
 -- name: ListWorkerJobMessages :many
 SELECT id, role, content, origin, authority, trust_tier, author_person_id, content_parts_json, host_secret_redaction_json, kind, host_signal_id, worker_job_id, workflow_run_id, workflow_boundary_json,
        progress_complete_json, progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json, artifact_ids_json,

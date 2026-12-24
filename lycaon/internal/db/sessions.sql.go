@@ -2410,6 +2410,41 @@ func (q *Queries) ListSessionMessagesBeforeOrd(ctx context.Context, arg ListSess
 	return items, nil
 }
 
+const listSessionMessagesForBlueprint = `-- name: ListSessionMessagesForBlueprint :many
+SELECT id FROM messages
+WHERE session_id = ?1
+  AND json_extract(NULLIF(blueprint_json, ''), '$.blueprint_path') = CAST(?2 AS TEXT)
+ORDER BY ord
+`
+
+type ListSessionMessagesForBlueprintParams struct {
+	SessionID string `json:"session_id"`
+	Path      string `json:"path"`
+}
+
+func (q *Queries) ListSessionMessagesForBlueprint(ctx context.Context, arg ListSessionMessagesForBlueprintParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionMessagesForBlueprint, arg.SessionID, arg.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSessionMessagesTail = `-- name: ListSessionMessagesTail :many
 SELECT id, role, content, origin, authority, trust_tier, author_person_id, content_parts_json, host_secret_redaction_json, kind, host_signal_id, worker_job_id, workflow_run_id, workflow_boundary_json,
        progress_complete_json, progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json, artifact_ids_json,

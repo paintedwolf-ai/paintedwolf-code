@@ -135,7 +135,7 @@ func Build(ctx context.Context, deps Dependencies, registerRecovery func(bootrec
 			deps.SessionManager.Chats.Captures.RecordBlueprintBinding(c, run.SessionID, from)
 		}
 	}
-	blueprintMgr.AfterRetarget = workflowMgr.Blueprints.RebindBlueprintPath
+	blueprintMgr.MoveRecords = workflowMgr.Blueprints.RebindBlueprintPath
 	blueprintMgr.ActiveRun = func(c context.Context, projectID, path string) (string, bool, error) {
 		run, bErr := workflowStore.Runs.ActiveByProjectForBlueprint(c, strings.TrimSpace(projectID), strings.TrimSpace(path))
 		if bErr != nil || run == nil {
