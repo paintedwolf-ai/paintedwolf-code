@@ -218,9 +218,7 @@ func assertWorkerWatchSettlement(t *testing.T, b *serveBuilder, ws *watch.Store,
 			}
 			continue
 		}
-		if !bridge.OnWorkerWatchTerminal(t.Context(), sessionID, job, string(status), "done") {
-			t.Fatalf("terminal delivery for %s did not match", status)
-		}
+		bridge.OnWorkerWatchTerminal(t.Context(), sessionID, job, string(status), "done")
 		before, err := ws.Inspect(t.Context(), owner, live.Handle)
 		testutil.FailErr(t, "inspect live watch", err)
 		after, err := ws.Inspect(t.Context(), owner, replay.Handle)

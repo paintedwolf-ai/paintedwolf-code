@@ -443,7 +443,7 @@ func (r *settledRounds) deliver(t *testing.T, mgr *session.Host, sessionID, jobI
 		WorkerDigest:  digest,
 		WorkerAttempt: settledAttempt,
 	})
-	testutil.FailErr(t, "DeliverPending", mgr.Coordinator.Guidance.DeliverPending(t.Context(), sessionID))
+	testutil.FailErr(t, "DeliverPending", mgr.Coordinator.Guidance.DeliverPending(t.Context(), sessionID, nil))
 }
 
 func appendResolvedWake(t *testing.T, h fittedSessionHarness) {
