@@ -644,6 +644,7 @@ var (
 	WatchQueryEvaluationFailed                  = Code{"WATCH_QUERY_EVALUATION_FAILED", api.ToolResultUiVisibilityBenign}
 	WatchQueryUnwatchable                       = Code{"WATCH_QUERY_UNWATCHABLE", api.ToolResultUiVisibilityBenign}
 	WatchRepeatUnsupported                      = Code{"WATCH_REPEAT_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
+	WatchSubscriptionsFull                      = Code{"WATCH_SUBSCRIPTIONS_FULL", api.ToolResultUiVisibilityBenign}
 	WatchTerminal                               = Code{"WATCH_TERMINAL", api.ToolResultUiVisibilityBenign}
 	WatchWakeNotAllowed                         = Code{"WATCH_WAKE_NOT_ALLOWED", api.ToolResultUiVisibilityBenign}
 	WeakCredentialLiteral                       = Code{"WEAK_CREDENTIAL_LITERAL", api.ToolResultUiVisibilityBenign}

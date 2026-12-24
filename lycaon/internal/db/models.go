@@ -2677,6 +2677,7 @@ type WatchQuerySubscriptions struct {
 	ExpiresAt              string `json:"expires_at"`
 	Standing               int64  `json:"standing"`
 	State                  string `json:"state"`
+	Paused                 int64  `json:"paused"`
 	TerminalReason         string `json:"terminal_reason"`
 	PositionJson           string `json:"position_json"`
 	Complete               int64  `json:"complete"`
