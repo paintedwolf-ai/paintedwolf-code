@@ -41,7 +41,7 @@ func TestCommandSubjectSurvivesProcessExit(t *testing.T) {
 	}
 	tool := &CommandOutputTool{Registry: registry}
 	captured := &tools.ToolInvocationOut{}
-	_, err := tool.Run(t.Context(), map[string]any{"handle": handle, "cursor": float64(0)}, tools.ToolContext{
+	_, err = tool.Run(t.Context(), map[string]any{"handle": handle, "cursor": float64(0)}, tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "session"},
 		Effects:  tools.InvocationEffects{Out: captured},
 	})
