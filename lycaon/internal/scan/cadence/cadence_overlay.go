@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	scanbase "github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
