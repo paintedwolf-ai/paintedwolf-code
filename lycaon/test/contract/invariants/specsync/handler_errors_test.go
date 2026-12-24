@@ -541,6 +541,7 @@ func (s Responder) InternalError(w http.ResponseWriter, err error) {
 
 import (
 	"net/http"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/domain"
@@ -559,6 +560,7 @@ var (
 	operationClassifierOnly        = operation{id: "classifierOnly"}
 	operationRestricted = operation{id:"restricted"}
  operationShared = operation{id:"shared"}
+	operationOnce = operation{id: "once"}
  operationExplicitBoundary      = operation{id: "explicitBoundary"}
 )
 
@@ -574,6 +576,7 @@ func (s *Server) registerRoutes() {
 	s.registerV1Operation(operationExplicitBoundary, s.handleExplicitBoundary)
  s.registerV1Operation(operationRestricted,s.handleRestricted)
  s.registerV1Operation(operationShared,s.handleShared)
+	s.registerV1Operation(operationOnce, s.handleOnce)
 }
 
 func (s *Server) handleFallbackProducer(w http.ResponseWriter, _ *http.Request) {
@@ -618,6 +621,16 @@ func(s *Server) handleRestricted(w http.ResponseWriter,_ *http.Request){
 }
 func(s *Server) handleShared(w http.ResponseWriter,_ *http.Request){
  if err:=domain.RunShared();err!=nil{s.responses.InternalError(w,err)}
+}
+
+var pool = sync.OnceValues(openPool)
+
+func openPool() (int, error) { return 0, domain.RunConfined() }
+
+func (s *Server) handleOnce(w http.ResponseWriter, _ *http.Request) {
+	if _, err := pool(); err != nil {
+		s.responses.InternalError(w, err)
+	}
 }
 
 func (s *Server) handleExplicitBoundary(w http.ResponseWriter, _ *http.Request) {
@@ -680,6 +693,7 @@ func (s *Server) handleExplicitBoundary(w http.ResponseWriter, _ *http.Request) 
 	contractcheck.FailSetEqual(t, "classifierOnly codes", []string{"internal_error"}, got["operationClassifierOnly"])
 	contractcheck.FailSetEqual(t, "restricted constructor", []string{"internal_error", "confinement_unavailable"}, got["operationRestricted"])
 	contractcheck.FailSetEqual(t, "shared constructor", []string{"internal_error"}, got["operationShared"])
+	contractcheck.FailSetEqual(t, "function held in a package variable", []string{"internal_error", "confinement_unavailable"}, got["operationOnce"])
 	contractcheck.FailSetEqual(t, "explicitBoundary codes", []string{"internal_error", "confinement_unavailable"}, got["operationExplicitBoundary"])
 
 	// Removing confinement_unavailable from an existing 503 operation's x-error-codes must fail.
