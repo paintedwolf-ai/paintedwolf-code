@@ -113,16 +113,11 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 		}
 		return externalLaunchFailure(err, refusedResult(policycode.CommandExecDenied)), err
 	}
-	launchArgv, cleanupProcSubst, err := materializeExternalArgv(tctx.Host.SessionScratchDir, fields)
+	launchArgv, cleanupArgv, refused, err := l.launchArgv(ctx, tctx, fields)
 	if err != nil {
-		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
+		return refused, err
 	}
-	defer cleanupProcSubst()
-	launchArgv, cleanupVersions, err := sourcerelations.StageExternalVersionArgs(ctx, l.Boundary, tctx, launchArgv)
-	if err != nil {
-		return externalLaunchFailure(err, refusedResult(policycode.CommandRecordsNotAvailable)), err
-	}
-	defer cleanupVersions()
+	defer cleanupArgv()
 	if _, err := tools.SaveLaunchDrafts(ctx, tctx); err != nil {
 		if ctx.Err() != nil {
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, errors.Join(ctx.Err(), err)
@@ -252,6 +247,21 @@ func externalFields(argv commandprogram.Fields) commandprogram.Fields {
 		return argv[2:]
 	}
 	return argv
+}
+
+// launchArgv gives every argument the path the process opens: a FIFO for a
+// process substitution, a staged copy for a retained version.
+func (l ExternalStages) launchArgv(ctx context.Context, tctx tools.ToolContext, fields commandprogram.Fields) ([]string, func(), toolcontract.ProducerResult, error) {
+	argv, closeFIFOs, err := materializeExternalArgv(tctx.Host.SessionScratchDir, fields)
+	if err != nil {
+		return nil, nil, toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
+	}
+	argv, removeVersions, err := sourcerelations.StageExternalVersionArgs(ctx, l.Boundary, tctx, argv)
+	if err != nil {
+		closeFIFOs()
+		return nil, nil, externalLaunchFailure(err, refusedResult(policycode.CommandRecordsNotAvailable)), err
+	}
+	return argv, func() { removeVersions(); closeFIFOs() }, toolcontract.ProducerResult{}, nil
 }
 
 // materializeExternalArgv creates one FIFO per distinct ProcessSubstitution
