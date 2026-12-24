@@ -9,6 +9,7 @@ var declaredReaderFactScalarNames = []string{
 	"can_any_git_read",
 	"can_ask_user_secret",
 	"can_command_external_selector",
+	"can_command_project",
 	"can_command_verify",
 	"can_git_bisect",
 	"can_git_commit",
@@ -31,7 +32,6 @@ var declaredReaderFactScalarNames = []string{
 	"command_external_hidden",
 	"command_external_shown",
 	"command_on_floor",
-	"command_records_only",
 	"coordination_records",
 	"execution_mode",
 	"has_any_git_root",
@@ -113,6 +113,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"can_any_git_read":                   {Name: "can_any_git_read", Type: "bool", States: "At least one workspace root has Git, is not a worker branch, and offers Git inspection forms through command."},
 	"can_ask_user_secret":                {Name: "can_ask_user_secret", Type: "bool", States: "Ask-user is offered and its projected schema accepts response_type secret and the secret object."},
 	"can_command_external_selector":      {Name: "can_command_external_selector", Type: "bool", States: "Command is offered with external execution and the explicit external selector is visible."},
+	"can_command_project":                {Name: "can_command_project", Type: "bool", States: "Command is offered and reaches the attached project, not only host records and skill files."},
 	"can_command_verify":                 {Name: "can_command_verify", Type: "bool", States: "Command is offered and admits external execution for verification checks."},
 	"can_git_bisect":                     {Name: "can_git_bisect", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git bisect/worktree and external check execution through command."},
 	"can_git_commit":                     {Name: "can_git_commit", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git inspection, staging, and commit forms through command."},
@@ -135,7 +136,6 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"command_external_hidden":            {Name: "command_external_hidden", Type: "bool", States: "The explicit external selector on command is hidden for this session."},
 	"command_external_shown":             {Name: "command_external_shown", Type: "bool", States: "The explicit external selector on command is visible for this session."},
 	"command_on_floor":                   {Name: "command_on_floor", Type: "bool", States: "Command is immediately offered on the floor without request_tools."},
-	"command_records_only":               {Name: "command_records_only", Type: "bool", States: "Command runs only the forms open to a reader without project access on this turn."},
 	"coordination_records":               {Name: "coordination_records", Type: "string", States: "Quoted sqlite3 operand of the session records when this reader can query worker and board relations there; empty otherwise."},
 	"execution_mode":                     {Name: "execution_mode", Type: "string", States: "Active coordinator execution mode family."},
 	"has_any_git_root":                   {Name: "has_any_git_root", Type: "bool", States: "At least one attached workspace root is a Git repository."},
@@ -246,6 +246,7 @@ var (
 	ReaderFactCanAnyGitRead                  = ReaderScalarKey[bool]{Name: "can_any_git_read", Type: "bool"}
 	ReaderFactCanAskUserSecret               = ReaderScalarKey[bool]{Name: "can_ask_user_secret", Type: "bool"}
 	ReaderFactCanCommandExternalSelector     = ReaderScalarKey[bool]{Name: "can_command_external_selector", Type: "bool"}
+	ReaderFactCanCommandProject              = ReaderScalarKey[bool]{Name: "can_command_project", Type: "bool"}
 	ReaderFactCanCommandVerify               = ReaderScalarKey[bool]{Name: "can_command_verify", Type: "bool"}
 	ReaderFactCanGitBisect                   = ReaderScalarKey[bool]{Name: "can_git_bisect", Type: "bool"}
 	ReaderFactCanGitCommit                   = ReaderScalarKey[bool]{Name: "can_git_commit", Type: "bool"}
@@ -268,7 +269,6 @@ var (
 	ReaderFactCommandExternalHidden          = ReaderScalarKey[bool]{Name: "command_external_hidden", Type: "bool"}
 	ReaderFactCommandExternalShown           = ReaderScalarKey[bool]{Name: "command_external_shown", Type: "bool"}
 	ReaderFactCommandOnFloor                 = ReaderScalarKey[bool]{Name: "command_on_floor", Type: "bool"}
-	ReaderFactCommandRecordsOnly             = ReaderScalarKey[bool]{Name: "command_records_only", Type: "bool"}
 	ReaderFactCoordinationRecords            = ReaderScalarKey[string]{Name: "coordination_records", Type: "string"}
 	ReaderFactExecutionMode                  = ReaderScalarKey[string]{Name: "execution_mode", Type: "string"}
 	ReaderFactHasAnyGitRoot                  = ReaderScalarKey[bool]{Name: "has_any_git_root", Type: "bool"}
