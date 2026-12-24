@@ -43,6 +43,9 @@ func projectConflictForOutput(c PromoteConflict, detail string) api.WorkerMergeC
 		BaseDelta:        BranchDelta(c.Base, c.Branch),
 		ConflictTier:     ClassifyConflictTier(c),
 	}
+	if c.baseUnknown {
+		out.BaseDelta = ""
+	}
 	if normalizePromoteDetail(detail) == PromoteDetailFull {
 		out.Base = truncateMergeText(c.Base)
 		out.Primary = truncateMergeText(c.Primary)

@@ -29,7 +29,17 @@ type PromoteConflict struct {
 	Hunks         []api.WorkerMergeHunk
 	OverlapJobIDs []string `json:"overlap_job_ids,omitempty"`
 	Summary       []string `json:"summary,omitempty"`
+	// comparable means Primary and Branch are the text of files that were read,
+	// and Base is that of the file they started from, or there was none. Only
+	// such a conflict may be merged as text: an empty string also stands for a
+	// deleted file, a link and a version that could not be read.
+	comparable bool
+	// baseUnknown means Base is empty because no base is known.
+	baseUnknown bool
 }
+
+// promoteReasonUnreadable marks a path whose versions could not all be read.
+const promoteReasonUnreadable = "unreadable merge inputs"
 
 // PromoteMergeResult is a clean 3-way merge product for one path.
 type PromoteMergeResult struct {
@@ -42,6 +52,8 @@ type promotePrimarySnapshot struct {
 	content []byte
 	exists  bool
 	mode    os.FileMode
+	// unread means the file could not be read, so the other fields say nothing.
+	unread bool
 }
 
 // PromoteAssessment classifies every path as clean or conflicting.

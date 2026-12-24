@@ -292,8 +292,8 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 	out := PromoteAssessment{checkpointID: manifest.CheckpointID, checkpointPreview: cpPreview, primary: make(map[string]promotePrimarySnapshot, len(mergePaths))}
 	for _, rel := range mergePaths {
 		if identity, fErr := promote.locateIdentity(task, rel); fErr == nil {
-			b, ex, mode, _ := readOptionalPromoteFile(identity.Primary)
-			out.primary[rel] = promotePrimarySnapshot{content: b, exists: ex, mode: mode}
+			b, ex, mode, readErr := readOptionalPromoteFile(identity.Primary)
+			out.primary[rel] = promotePrimarySnapshot{content: b, exists: ex, mode: mode, unread: readErr != nil}
 		}
 	}
 	seen := make(map[string]bool, len(mergePaths))
@@ -330,7 +330,9 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 			}
 		}
 		seen[rel] = true
-		pc := convertCheckpointConflict(store, out.primary[rel], conf, rel)
+		primary, located := out.primary[rel]
+		primary.unread = primary.unread || !located
+		pc := convertCheckpointConflict(store, primary, conf, rel)
 		if svc != nil {
 			pc.OverlapJobIDs = svc.overlapJobsForPath(ctx, sessionID, rel, task.ID)
 			out.OverlapJobIDs = idset.UnionSorted(out.OverlapJobIDs, pc.OverlapJobIDs)
@@ -349,22 +351,40 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 }
 
 func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnapshot, conf checkpoint.PromotionConflict, rel string) PromoteConflict {
-	var baseStr, branchStr string
-	if conf.Base.Kind == layeredfs.EntryRegular && conf.Base.SHA256 != "" {
-		if b, err := store.ReadBlob(conf.Base.SHA256); err == nil {
-			baseStr = string(b)
-		}
-	}
-	if conf.WorkerFinal.SHA256 != "" {
-		if b, err := store.ReadBlob(conf.WorkerFinal.SHA256); err == nil {
-			branchStr = string(b)
-		}
-	}
-	return PromoteConflict{
+	out := PromoteConflict{
 		Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved,
-		Base: baseStr, Primary: string(prim.content), Branch: branchStr,
 		Summary: []string{fmt.Sprintf("%s: %s", conf.Kind, conf.Message)},
 	}
+	var unread []string
+	if conf.TargetObservation.Kind == layeredfs.EntryRegular {
+		if prim.unread {
+			unread = append(unread, "project")
+		}
+		out.Primary = string(prim.content)
+	}
+	// A deleted path, a folder and a link have no content digest.
+	if conf.WorkerFinal.SHA256 != "" {
+		b, err := store.ReadBlob(conf.WorkerFinal.SHA256)
+		if err != nil {
+			unread = append(unread, "worker")
+		}
+		out.Branch = string(b)
+	}
+	if len(unread) > 0 {
+		out.Reason, out.Primary, out.Branch, out.baseUnknown = promoteReasonUnreadable, "", "", true
+		out.Summary = append(out.Summary, "could not read: "+strings.Join(unread, ", "))
+		return out
+	}
+	switch conf.Base.Kind {
+	case layeredfs.EntryAbsent:
+	case layeredfs.EntryRegular:
+		b, err := store.ReadBlob(conf.Base.SHA256)
+		out.Base, out.baseUnknown = string(b), err != nil
+	default:
+		out.baseUnknown = true
+	}
+	out.comparable = !out.baseUnknown && conf.TargetObservation.Kind == layeredfs.EntryRegular && conf.WorkerFinal.SHA256 != ""
+	return out
 }
 
 // taskCheckpointPreview previews what promoting a task's checkpoint would do. A stacked checkpoint
