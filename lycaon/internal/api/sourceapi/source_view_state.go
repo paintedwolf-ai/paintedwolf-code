@@ -8,6 +8,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -193,11 +194,14 @@ func (s *Views) publishSourceViewInvalidated(view *sourceView) {
 
 const sourceStorageFullMessage = "There is not enough disk space to prepare the source view. Free disk space or clear unused caches in Settings, then retry."
 const sourceViewCapacityMessage = "Source presentation capacity is busy. Close an unused view and try again."
+const sourceConfinementUnavailableMessage = "This presentation requires process confinement, which is not available on this host right now."
 
 func sourcePreparationFailure(err error, message string) *wire.SourceViewFailure {
 	code := wire.SourceViewFailureCodePreparationFailed
 	var failure *comparisonFailure
 	switch {
+	case errors.Is(err, confine.ErrNotConfined):
+		code, message = wire.SourceViewFailureCodeConfinementUnavailable, sourceConfinementUnavailableMessage
 	case pagedview.StorageFull(err):
 		code, message = wire.SourceViewFailureCodeResourceLimit, sourceStorageFullMessage
 	case errors.Is(err, pagedview.ErrBudget):
