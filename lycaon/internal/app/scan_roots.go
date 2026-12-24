@@ -207,10 +207,13 @@ func (r scanRoots) sessionScope(ctx context.Context, identity tools.InvocationId
 	}
 	if r.sessions != nil {
 		sess, err := r.sessions.Get(ctx, scope.SessionID)
-		if err != nil && !errors.Is(err, store.ErrSessionNotFound) {
+		if errors.Is(err, store.ErrSessionNotFound) {
+			return scope, nil
+		}
+		if err != nil {
 			return scope, err
 		}
-		if err != nil || sess.ProjectID != scope.ProjectID {
+		if sess.ProjectID != scope.ProjectID {
 			return scope, nil
 		}
 	}

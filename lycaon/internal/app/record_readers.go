@@ -182,6 +182,9 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 		if r.workflows.Drafts != nil {
 			deps.WorkflowDrafts = r.workflows.Drafts
 		}
+		if r.workflows.Composer != nil {
+			deps.WorkflowTemplates = r.workflows.Composer.Templates
+		}
 		if r.workflows.Store != nil && r.workflows.Store.Runs != nil {
 			deps.WorkflowRuns = appWorkflowRunSource{
 				store:    r.workflows.Store.Runs,

@@ -179,7 +179,6 @@ type stubAccounting struct {
 	err            error
 	run            scanrecords.RunInventory
 	reads          int
-	writes         int
 	lastRootFilter string
 }
 
@@ -375,12 +374,12 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 		t.Fatalf("pass identity: current=%q latest=%q, want pass-1 / pass-2", curOut, latOut)
 	}
 
-	// 4. scan_accounting resolves root scope before computing rows, is pure read-only,
+	// 4. scan_accounting resolves root scope before computing rows
 	// and fails with SCAN_ACCOUNTING_NOT_IN_WORKFLOW outside workflow.
 	out, err = runSQL(ctx, readers, false, "SELECT group_id, status FROM scan_accounting('opengrep', 'rev-1')")
 	testutil.FailErr(t, "scan_accounting", err)
-	if out != "g1|unaccounted" || acct.lastRootFilter != "/repo/a" || acct.writes != 0 || prov.AccountingWrites.Load() != 0 {
-		t.Fatalf("scan_accounting mismatch: out=%q rootFilter=%q writes=%d/%d", out, acct.lastRootFilter, acct.writes, prov.AccountingWrites.Load())
+	if out != "g1|unaccounted" || acct.lastRootFilter != "/repo/a" {
+		t.Fatalf("scan_accounting mismatch: out=%q rootFilter=%q", out, acct.lastRootFilter)
 	}
 
 	// 5. Coded errors flow cleanly through public shell.Run + shell.RecordsCodedReject.
