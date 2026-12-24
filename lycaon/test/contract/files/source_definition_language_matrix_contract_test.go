@@ -65,6 +65,14 @@ func TestSourceDefinitionSupportedLanguageMatrix(t *testing.T) {
 			for _, symbol := range declared.Symbols {
 				got[definitionLocationKey(symbol.Name, symbol.Line)] = struct{}{}
 			}
+			// Under a name that says nothing, only a first line can make it code.
+			stated := grammars.DetectLanguageByShebang(strings.SplitN(fixture.source, "\n", 2)[0]) != nil
+			contractcheck.FailErr(t, "write unnamed", os.WriteFile(filepath.Join(string(project), "notes"), []byte(fixture.source), 0o600))
+			live := projectsource.ReadSourceDeclarations(t.Context(), project, project.SourceRoots()[0].ID, "notes")
+			indexed := projectsource.DefaultDeclarationExtractor().ExtractDeclarations(t.Context(), "notes", []byte(fixture.source))
+			if !stated && (len(live.Symbols) > 0 || live.Problem != "" || indexed.Supported) {
+				t.Errorf("a file that does not say its language is read as code: %+v and %+v", live.Symbols, indexed)
+			}
 			for _, span := range spans {
 				key := definitionLocationKey(span.Name, span.StartRow+1)
 				if _, exists := got[key]; !exists {
