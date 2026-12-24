@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -49,7 +50,8 @@ const (
 type stagedNotes struct {
 	lock   *FileLock // Held until the engine ends.
 	file   *os.File
-	exempt []string
+	exempt []string // The engine's own state,
+	noted  []string // except the project folders in it.
 
 	mu      sync.Mutex
 	flushed sync.Cond
@@ -72,20 +74,28 @@ func currentNotes() *stagedNotes {
 	return keptNotes.notes
 }
 
-func newStagedNotes(lock *FileLock, file *os.File, stateFolder string) *stagedNotes {
-	notes := &stagedNotes{lock: lock, file: file, exempt: []string{filepath.Clean(stateFolder), fspath.CanonicalPath(stateFolder)}}
+func newStagedNotes(lock *FileLock, file *os.File, stateFolder string, projectFolders []string) *stagedNotes {
+	notes := &stagedNotes{lock: lock, file: file, exempt: spellings(stateFolder), noted: spellings(projectFolders...)}
 	notes.flushed.L = &notes.mu
 	return notes
 }
 
-// covers leaves out the engine's own state, which holds no project files.
-func (n *stagedNotes) covers(folder string) bool {
-	for _, exempt := range n.exempt {
-		if folder == exempt || strings.HasPrefix(folder, exempt+string(os.PathSeparator)) {
-			return false
-		}
+func spellings(paths ...string) []string {
+	var out []string
+	for _, path := range paths {
+		out = append(out, filepath.Clean(path), fspath.CanonicalPath(path))
 	}
-	return true
+	return out
+}
+
+func (n *stagedNotes) covers(folder string) bool {
+	return !beneath(folder, n.exempt) || beneath(folder, n.noted)
+}
+
+func beneath(folder string, roots []string) bool {
+	return slices.ContainsFunc(roots, func(root string) bool {
+		return folder == root || strings.HasPrefix(folder, root+string(os.PathSeparator))
+	})
 }
 
 func (n *stagedNotes) begin(note stagedNote) (uint64, error) {

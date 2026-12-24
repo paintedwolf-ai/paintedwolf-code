@@ -30,10 +30,16 @@ const (
 	VerifyDetectFileName      = "verify-detect.json"
 	ScratchDirName            = "scratch"
 	SessionOutputDirName      = "session-output"
+	StagedNotesDirName        = "staged"
 	// ProgramTempDirName is the folder inside session scratch that programs
 	// receive as TMPDIR.
 	ProgramTempDirName = ".tmp"
 )
+
+// StagedNotesUnder returns the notes of hidden files that running writes hold in projects.
+func StagedNotesUnder(stateRoot string) string {
+	return filepath.Join(strings.TrimSpace(stateRoot), StagedNotesDirName)
+}
 
 // SSHRootUnder returns host-managed SSH reference data.
 func SSHRootUnder(stateRoot string) string {

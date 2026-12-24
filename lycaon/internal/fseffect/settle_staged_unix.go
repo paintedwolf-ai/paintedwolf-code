@@ -3,6 +3,7 @@
 package fseffect
 
 import (
+	"crypto/rand"
 	"errors"
 	"os"
 	"path/filepath"
@@ -14,35 +15,46 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// KeepStagedNotes makes this engine note every hidden entry outside stateFolder
-// before it creates it. dir holds one file for each running engine.
-func KeepStagedNotes(dir, stateFolder string) error {
+// KeepStagedNotes makes this engine note every hidden entry before it creates
+// it, except in its own state. projectFolders are the parts of stateFolder that
+// hold project files. dir holds one file for each running engine. The returned
+// function ends the notes.
+func KeepStagedNotes(dir, stateFolder string, projectFolders ...string) (func() error, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+		return nil, err
 	}
-	file, err := os.CreateTemp(dir, "*"+stagedNotesSuffix)
+	lock, err := CreateExclusiveFileLock(filepath.Join(dir, rand.Text()+stagedNotesSuffix))
 	if err != nil {
-		return err
-	}
-	path := file.Name()
-	if err := file.Close(); err != nil {
-		return err
-	}
-	lock, err := TryLockFile(path)
-	if err != nil {
-		return err
+		return nil, err
 	}
 	folder, err := os.Open(dir)
 	if err == nil {
 		err = errors.Join(fssync.FD(int(folder.Fd())), folder.Close())
 	}
 	if err != nil {
-		return errors.Join(err, lock.Unlock())
+		return nil, errors.Join(err, lock.Unlock())
 	}
+	notes := newStagedNotes(lock, lock.file, stateFolder, projectFolders)
 	keptNotes.Lock()
-	keptNotes.notes = newStagedNotes(lock, lock.file, stateFolder)
+	keptNotes.notes = notes
 	keptNotes.Unlock()
-	return nil
+	return notes.close, nil
+}
+
+// close leaves the file for the next start if a hidden entry is still there.
+func (n *stagedNotes) close() error {
+	keptNotes.Lock()
+	if keptNotes.notes == n {
+		keptNotes.notes = nil
+	}
+	keptNotes.Unlock()
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	var err error
+	if n.open == 0 {
+		err = os.Remove(n.file.Name())
+	}
+	return errors.Join(err, n.lock.Unlock())
 }
 
 // SettleStaged ends what engines that are gone left under hidden names. What

@@ -69,7 +69,8 @@ func stopWrite(t *testing.T, folder, write string, at stage, save bool) {
 func TestSettleStagedAfterAStop(t *testing.T) {
 	if folder := os.Getenv(stoppedFolderEnv); folder != "" {
 		state := filepath.Join(folder, "state")
-		testutil.FailErr(t, "keep notes", KeepStagedNotes(filepath.Join(state, "staged"), state))
+		_, err := KeepStagedNotes(filepath.Join(state, "staged"), state)
+		testutil.FailErr(t, "keep notes", err)
 		stoppedWrites[os.Getenv(stoppedWriteEnv)](t, filepath.Join(folder, "project", "document.txt"))
 	}
 	for _, tc := range []struct {
@@ -152,17 +153,12 @@ func TestSettleStagedLeavesARunningEngineAlone(t *testing.T) {
 	folder := t.TempDir()
 	notes, project := filepath.Join(folder, "state", "staged"), filepath.Join(folder, "project")
 	testutil.FailErr(t, "create project", os.Mkdir(project, 0o700))
-	testutil.FailErr(t, "keep notes", KeepStagedNotes(notes, filepath.Join(folder, "state")))
-	mine := currentNotes()
-	t.Cleanup(func() {
-		keptNotes.Lock()
-		keptNotes.notes = nil
-		keptNotes.Unlock()
-		testutil.FailErr(t, "unlock notes", mine.lock.Unlock())
-	})
+	end, err := KeepStagedNotes(notes, filepath.Join(folder, "state"))
+	testutil.FailErr(t, "keep notes", err)
+	t.Cleanup(func() { testutil.FailErr(t, "end notes", end()) })
 	target := filepath.Join(project, "document.txt")
 	stop := errors.New("stop")
-	_, err := replaceDocument(t, target, func(now stage) error {
+	_, err = replaceDocument(t, target, func(now stage) error {
 		if now != stageWritten {
 			return nil
 		}

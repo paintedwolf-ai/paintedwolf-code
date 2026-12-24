@@ -95,6 +95,7 @@ var configRootRegistry = []ConfigRootEntry{
 	{Name: credentialstore.DevelopmentIdentityBasename, IsDir: false, Class: ClassArchiveExcluded, IsSecret: true, Reason: "plain identity file used only in development"},
 	{Name: "api.token", IsDir: false, Class: ClassArchiveExcluded, IsSecret: true, Reason: "retired legacy bearer token file migrated to the daemon-token namespace in credential-vault.age"},
 	{Name: hostidentity.FileName, IsDir: false, Class: ClassArchiveExcluded, IsSecret: true, Reason: "retired legacy Ed25519 host identity file migrated to the host-identity namespace in credential-vault.age"},
+	{Name: enginepaths.StagedNotesDirName, IsDir: true, Class: ClassArchiveExcluded, Reason: "hidden files that writes hold in projects on this device"},
 	{Name: "daemon.json", IsDir: false, Class: ClassArchiveExcluded, Reason: "local host process supervisor metadata"},
 	{Name: "mcp.yaml", IsDir: false, Class: ClassArchiveExcluded, IsSecret: true, Reason: "user MCP provider overlay (static credentials stored in credential-vault.age; excluded to prevent unmigrated or user-authored secret leakage)"},
 	{Name: extpacks.DeviceDesiredName, IsDir: false, Class: ClassArchiveExcluded, IncludeInDiagnostics: true, Reason: "device-specific installed extension pack list"},
