@@ -261,63 +261,77 @@ func BranchHasPrivateGitDivergence(ctx context.Context, branchRoot string) (bool
 type SettledCheckpoint func(checkpointID string) bool
 
 // PublishBranchCheckpoint publishes a branch's changes since the last checkpoint it published.
-func PublishBranchCheckpoint(ctx context.Context, branchRoot string) (handled bool, err error) {
+func PublishBranchCheckpoint(ctx context.Context, branchRoot string) (checkpointID string, err error) {
 	return PublishRoundCheckpoint(ctx, branchRoot, nil)
 }
 
 // PublishRoundCheckpoint publishes a branch's changes since the last checkpoint a result holds, under
 // the adapter's barrier. It runs when a worker's round ends, the boundary every view shares; only a
-// mounted view has any other. handled is false for a branch of an earlier format, whose changes its
-// baseline captures instead.
-func PublishRoundCheckpoint(ctx context.Context, branchRoot string, settled SettledCheckpoint) (handled bool, err error) {
+// mounted view has any other. The checkpoint is empty only for a branch of an earlier format, whose
+// changes its baseline captures instead.
+func PublishRoundCheckpoint(ctx context.Context, branchRoot string, settled SettledCheckpoint) (checkpointID string, err error) {
 	rec, ok := liveClaim(branchRoot)
 	if ok && rec.layered == nil && rec.reopen != nil {
 		layered, err := rec.reopen(ctx)
 		if err != nil {
-			return true, fmt.Errorf("reopen materialized view: %w", err)
+			return "", fmt.Errorf("reopen materialized view: %w", err)
 		}
 		rec.layered = layered
 		ok = true
 	}
-	if unsettledCheckpoint(branchRoot, settled) {
+	unsettled, err := UnsettledCheckpoint(branchRoot, settled)
+	if err != nil {
+		return "", err
+	}
+	if unsettled != "" {
 		// An earlier attempt published this round. Without a view, or without changes since, that
 		// checkpoint already holds everything the round did.
 		changed, _, live, err := HasBranchChangesSinceCheckpoint(ctx, branchRoot, nil)
-		if err != nil || !live || !changed {
-			return true, err
+		if err != nil {
+			return "", err
+		}
+		if !live || !changed {
+			return unsettled, nil
 		}
 	}
 	if ok && rec.layered != nil {
-		return true, publishLayeredCheckpoint(ctx, branchRoot, rec.layered, settled)
+		return publishLayeredCheckpoint(ctx, branchRoot, rec.layered, settled)
 	}
-	if materializedBranchLostItsView(branchRoot) {
+	uses, err := BranchUsesCheckpoints(branchRoot)
+	if err != nil {
+		return "", fmt.Errorf("read the record of worker branch %s: %w", branchRoot, err)
+	}
+	if uses {
 		// An empty baseline would seal the whole tree as this worker's change.
-		return true, fmt.Errorf("worker branch %s has no view to capture through", branchRoot)
+		return "", fmt.Errorf("worker branch %s has no view to capture through", branchRoot)
 	}
-	return false, nil
+	return "", nil
 }
 
 // publishLayeredCheckpoint journals the publication around the transaction: a crash between the two
 // leaves a begun phase that recovery treats as interrupted, and only a committed transition names
 // the checkpoint a worker can rebuild from. The branch metadata then points promotion at it.
-func publishLayeredCheckpoint(ctx context.Context, branchRoot string, view *branchLayeredView, settled SettledCheckpoint) error {
+func publishLayeredCheckpoint(ctx context.Context, branchRoot string, view *branchLayeredView, settled SettledCheckpoint) (string, error) {
 	checkpointID := fmt.Sprintf("%s-%s", view.viewID, uuid.NewString()[:8])
 	coordinator := view.services.recovery
 	if err := coordinator.RecordTransition(view.workerID, view.viewID, recovery.PhasePublication, recovery.StateBegin, checkpointID, publishOperation, nil, false); err != nil {
-		return err
+		return "", err
 	}
 	result, err := publishWithPrivateGit(ctx, branchRoot, view, checkpointID, settled)
 	if err != nil {
 		_, stateErr := view.services.coordinator.RecordCheckpointFailure(view.viewID, checkpointID, adapter.ReasonBarrierFailed, err.Error())
-		return errors.Join(err, stateErr, coordinator.RecordTransition(view.workerID, view.viewID, recovery.PhasePublication, recovery.StateFailed, checkpointID, publishOperation, nil, false))
+		return "", errors.Join(err, stateErr, coordinator.RecordTransition(view.workerID, view.viewID, recovery.PhasePublication, recovery.StateFailed, checkpointID, publishOperation, nil, false))
 	}
 	if err := coordinator.RecordTransition(view.workerID, view.viewID, recovery.PhasePublication, recovery.StateCommitted, checkpointID, publishOperation, nil, false); err != nil {
-		return err
+		return "", err
 	}
 	if _, err := view.services.coordinator.RecordCheckpointPublished(view.viewID, result.Manifest.CheckpointID); err != nil {
-		return err
+		return "", err
 	}
-	return recordBranchCheckpoint(branchRoot, coordinator.CheckpointStore(), result.Manifest.CheckpointID)
+	if err := recordBranchCheckpoint(branchRoot, coordinator.CheckpointStore(), result.Manifest.CheckpointID); err != nil {
+		return "", err
+	}
+	return result.Manifest.CheckpointID, nil
 }
 
 func recordBranchCheckpoint(branchRoot string, store *checkpoint.Store, checkpointID string) error {
@@ -372,8 +386,8 @@ func HasBranchChangesSinceCheckpoint(ctx context.Context, branchRoot string, set
 		rec.layered = layered
 	}
 	if !ok || rec.layered == nil || rec.layered.publisher == nil {
-		unsettled := unsettledCheckpoint(clean, settled)
-		return unsettled, false, unsettled, nil
+		unsettled, err := UnsettledCheckpoint(clean, settled)
+		return unsettled != "", false, unsettled != "" || err != nil, err
 	}
 	store := rec.layered.services.recovery.CheckpointStore()
 	prevCP, err := retainedLaneParentCheckpoint(clean, store, settled)
@@ -391,13 +405,22 @@ func HasBranchChangesSinceCheckpoint(ctx context.Context, branchRoot string, set
 	return changed, prevCP != "", true, nil
 }
 
-// unsettledCheckpoint reports whether the last checkpoint a branch published belongs to no result.
-func unsettledCheckpoint(branchRoot string, settled SettledCheckpoint) bool {
+// UnsettledCheckpoint names the last checkpoint a branch published when it belongs to no result.
+func UnsettledCheckpoint(branchRoot string, settled SettledCheckpoint) (string, error) {
 	if settled == nil {
-		return false
+		return "", nil
 	}
-	_, checkpointID, ok := BranchCheckpoint(branchRoot)
-	return ok && !settled(checkpointID)
+	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the record of worker branch %s: %w", branchRoot, err)
+	}
+	if id := meta.LastPublishedCheckpointID; id != "" && !settled(id) {
+		return id, nil
+	}
+	return "", nil
 }
 
 // retainedLaneParentCheckpoint returns the last checkpoint published on

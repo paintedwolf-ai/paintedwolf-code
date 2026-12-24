@@ -73,7 +73,7 @@ func (b *BranchService) settledCheckpoints(ctx context.Context, jobID string) (w
 type keptChanges struct {
 	// checkpointID holds the round's changes under its result.
 	checkpointID string
-	// stay says that the round has changes no checkpoint could hold, for its report. Whether its workspace
+	// stay says that the round has changes no checkpoint is known to hold, for its report. Whether its workspace
 	// may go is decided when it is removed.
 	stay bool
 }
@@ -95,10 +95,11 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) (
 	}
 	if !present {
 		// The view is gone. Only an earlier attempt can have published this round.
-		if _, checkpointID, ok := workspace.BranchCheckpoint(task.WorkspaceRoot); ok && !settled(checkpointID) {
-			return keptChanges{checkpointID: checkpointID}, nil
+		checkpointID, err := workspace.UnsettledCheckpoint(task.WorkspaceRoot, settled)
+		if err != nil {
+			workerWorkspaceLog.Warn("ended round's checkpoint could not be read", "job_id", task.ID, "error", err)
 		}
-		return keptChanges{}, nil
+		return keptChanges{checkpointID: checkpointID, stay: err != nil}, nil
 	}
 	if ws := b.workspaces(); ws != nil && !ws.HoldSpaceReserve() {
 		// Even asking what changed copies files into the view, and ending the round needs that room.
@@ -115,17 +116,14 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) (
 }
 
 // publishRound publishes what a round changed and returns the checkpoint that holds it. It is empty
-// for a branch with no view to publish from.
+// for a branch of an earlier format.
 func (b *BranchService) publishRound(ctx context.Context, task *api.WorkerTask, settled workspace.SettledCheckpoint) (string, error) {
-	published, err := workspace.PublishRoundCheckpoint(ctx, task.WorkspaceRoot, settled)
-	if err != nil || !published {
+	checkpointID, err := workspace.PublishRoundCheckpoint(ctx, task.WorkspaceRoot, settled)
+	if err != nil || checkpointID == "" {
 		return "", err
 	}
-	_, checkpointID, _ := workspace.BranchCheckpoint(task.WorkspaceRoot)
-	if checkpointID != "" {
-		if err := session.MarkWorkspaceAtCheckpoint(task, checkpointID); err != nil {
-			workerWorkspaceLog.Warn("failed to mark workspace at published checkpoint", "job_id", task.ID, "checkpoint_id", checkpointID, "error", err)
-		}
+	if err := session.MarkWorkspaceAtCheckpoint(task, checkpointID); err != nil {
+		workerWorkspaceLog.Warn("failed to mark workspace at published checkpoint", "job_id", task.ID, "checkpoint_id", checkpointID, "error", err)
 	}
 	return checkpointID, nil
 }

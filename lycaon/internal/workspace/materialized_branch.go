@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -25,22 +26,15 @@ import (
 // BranchUsesCheckpoints reports that a branch's result is captured by checkpoint, so its claim records
 // no baseline: a mounted view from its journal, a materialized one from its stat manifest. A branch
 // selected by this rule says so in its metadata; one from an earlier format keeps its baseline.
-func BranchUsesCheckpoints(branchRoot string) bool {
+func BranchUsesCheckpoints(branchRoot string) (bool, error) {
 	if adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(branchRoot)) {
-		return true
+		return true, nil
 	}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
-	return err == nil && (meta.PreparationKind == adapter.PreparationMounted || meta.SelectionReason != "")
-}
-
-// materializedBranchLostItsView reports a materialized branch with no manifest to capture through,
-// as a restored backup leaves one: its metadata comes back without its base.
-func materializedBranchLostItsView(branchRoot string) bool {
-	if adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(branchRoot)) {
-		return true
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
 	}
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
-	return err == nil && meta.PreparationKind == adapter.PreparationMaterialized && meta.SelectionReason != ""
+	return err == nil && (meta.PreparationKind == adapter.PreparationMounted || meta.SelectionReason != ""), err
 }
 
 func branchTargetDirs(branchRoot string, grants []adapter.RootGrant) (map[string]string, error) {
