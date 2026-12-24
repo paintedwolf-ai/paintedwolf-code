@@ -1,7 +1,6 @@
 package rules
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 
@@ -10,28 +9,32 @@ import (
 )
 
 // MatchWhen evaluates a rule map through the condition registry. Every leaf must
-// hold: a when map is a conjunction.
+// hold: a when map is a conjunction. It returns an error when a leaf could not
+// be read and no other leaf settles the rule.
 func MatchWhen(reg *conditions.ConditionRegistry, when map[string]any, eval EvalContext) (bool, error) {
 	if len(when) == 0 {
 		return false, nil
 	}
-	if reg == nil {
-		return false, fmt.Errorf("nil condition registry")
+	if err := ValidateWhen(reg, when); err != nil {
+		return false, err
 	}
 	leaves, err := CanonicalWhenLeaves(when)
 	if err != nil {
 		return false, err
 	}
-	env, firstErr := registryEnv(reg, eval)
-	matched := true
-	// No short-circuit: a later leaf naming an unregistered condition is still an
-	// authoring error once an earlier one has answered false.
+	var node boolexpr.Node
 	for _, leaf := range leaves {
-		if env(leaf.Name) == leaf.Negated {
-			matched = false
+		var next boolexpr.Node = boolexpr.Ident{Name: leaf.Name}
+		if leaf.Negated {
+			next = boolexpr.Not{Expr: next}
 		}
+		if node != nil {
+			next = boolexpr.And{Left: node, Right: next}
+		}
+		node = next
 	}
-	if err := firstErr(); err != nil {
+	matched, err := reg.EvaluateExpression(node, eval.EvalContext)
+	if err != nil {
 		return false, fmt.Errorf("when %q: %w", renderLeaves(leaves), err)
 	}
 	return matched, nil
@@ -66,7 +69,8 @@ func renderLeaves(leaves []WhenLeaf) string {
 }
 
 // MatchWhenExpr evaluates a boolean when expression string via the registry.
-// Every expression is parsed; a lone condition name is a one-node tree.
+// Every expression is parsed; a lone condition name is a one-node tree. It
+// returns an error when a condition that could not be read decides the answer.
 func MatchWhenExpr(reg *conditions.ConditionRegistry, expr string, eval EvalContext) (bool, error) {
 	expr = strings.TrimSpace(expr)
 	if expr == "" {
@@ -79,9 +83,8 @@ func MatchWhenExpr(reg *conditions.ConditionRegistry, expr string, eval EvalCont
 	if err != nil {
 		return false, fmt.Errorf("parse when %q: %w", expr, err)
 	}
-	env, firstErr := registryEnv(reg, eval)
-	matched := boolexpr.Eval(node, env)
-	if err := firstErr(); err != nil {
+	matched, err := reg.EvaluateExpression(node, eval.EvalContext)
+	if err != nil {
 		return false, fmt.Errorf("when %q: %w", expr, err)
 	}
 	return matched, nil
@@ -100,30 +103,4 @@ func ValidateWhenExpr(reg *conditions.ConditionRegistry, expr string) error {
 	}
 	_, err := reg.ParseExpression(expr)
 	return err
-}
-
-// registryEnv adapts the condition registry to boolexpr's name→bool environment.
-// An unregistered name is kept for the caller to raise: the rule can never match.
-// A condition that ran and failed only reads false, so one unreadable fact does
-// not reject the tool call.
-func registryEnv(
-	reg *conditions.ConditionRegistry, eval EvalContext,
-) (env func(string) bool, firstErr func() error) {
-	var stored error
-	return func(name string) bool {
-			ok, err := reg.Evaluate(name, eval.EvalContext)
-			if err != nil && stored == nil && isAuthoringError(err) {
-				stored = err
-			}
-			return err == nil && ok
-		}, func() error {
-			return stored
-		}
-}
-
-// isAuthoringError reports whether a registry error means the rule text is wrong
-// rather than the fact being unavailable.
-func isAuthoringError(err error) bool {
-	return errors.Is(err, conditions.ErrUnknownCondition) ||
-		errors.Is(err, conditions.ErrForbiddenCondition)
 }

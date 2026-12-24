@@ -2,6 +2,8 @@ package presentation_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -12,21 +14,21 @@ import (
 // are read from the run, so a second recipe that declares a blueprint gets the
 // same treatment as the first.
 func TestComputeRunUIChromeFollowsApprovalPhaseAndBlueprint(t *testing.T) {
-	mgr, sessionID, _ := testWorkflowManager(t)
+	mgr, sessionID, projectDir := testWorkflowManager(t)
 	ctx := context.Background()
 	run, err := mgr.Starts.StartHuman(ctx, sessionID, api.StartWorkflowRunRequest{
 		WorkflowID: "options", WorkflowVersion: "1.0.1",
 	})
 	testutil.FailErr(t, "StartHuman options", err)
-	// Awaiting requires the run to sit on a human_approval phase (select), not
-	// just the vars — chrome off that phase is a dead Approve button.
+	// Only a phase that asks for approval offers it, whatever the variables say.
 	run.CurrentPhase = "select"
 	testutil.FailErr(t, "Store.Update to select", mgr.Store.State.Update(ctx, run))
-	if err := mgr.Store.State.UpdateVars(ctx, run, "/tmp/p", map[string]any{
-		"human_approval": map[string]any{"active": true, "ready": true, "blueprint_path": run.BlueprintPath},
-	}); err != nil {
-		testutil.FailErr(t, "UpdateVars", err)
-	}
+	testutil.FailErr(t, "UpdateVars", mgr.Store.State.UpdateVars(ctx, run, "/tmp/p", map[string]any{
+		"human_approval": map[string]any{"active": true, "blueprint_path": run.BlueprintPath},
+	}))
+	blueprint := filepath.Join(projectDir, run.BlueprintPath)
+	testutil.FailErr(t, "create blueprint folder", os.MkdirAll(filepath.Dir(blueprint), 0o755))
+	testutil.FailErr(t, "write blueprint", os.WriteFile(blueprint, []byte("---\ncriterion: size\nwinner: package\n---\nThe package is smaller.\n"), 0o600))
 	ui, err := mgr.Presentation.ComputeRunUI(ctx, run)
 	testutil.FailErr(t, "ComputeRunUI", err)
 	if ui == nil || !ui.HumanApprovalAwaiting {

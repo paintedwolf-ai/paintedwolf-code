@@ -3,7 +3,6 @@ package workflow
 import (
 	"context"
 	"fmt"
-	workflowgates "github.com/lycaon/lycaon/internal/workflow/gates"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"log/slog"
 	"strings"
@@ -16,7 +15,6 @@ import (
 )
 
 type Obligations struct {
-	Gates    workflowgates.GateEvaluator
 	Runs     runstate.RunsRepository
 	Vars     *runstate.Variables
 	Resolver *catalog.Resolver

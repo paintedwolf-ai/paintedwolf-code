@@ -55,7 +55,7 @@ func (b *serveBuilder) wireRecordReaders() {
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindSource)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindGit)
 	if b.storage.Database != nil {
-		b.sessions.Manager.ToolContext.SetRecordReadersForReach(newQuestionReadersBinder(b.storage.Database))
+		b.sessions.Manager.ToolContext.SetRecordReadersForReach(newQuestionReadersBinder(b.storage.Database, b.workflowFacts()))
 	}
 }
 
@@ -186,12 +186,6 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 		deps.WorkflowResolver = &resolver
 		if r.workflows.Drafts != nil {
 			deps.WorkflowDrafts = r.workflows.Drafts
-		}
-		if r.workflows.Store != nil && r.workflows.Store.Runs != nil {
-			deps.WorkflowRuns = appWorkflowRunSource{
-				store:    r.workflows.Store.Runs,
-				resolver: &resolver,
-			}
 		}
 		if r.workflows.Manager != nil && r.workflows.Manager.Assignments != nil {
 			deps.Reviews = appReviewSource{

@@ -11,7 +11,7 @@ import (
 )
 
 func (m *Service) ActivateInitial(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, projectDir string, wake bool) (*api.WorkflowRun, error) {
-	if err := m.checkAskPhase(ctx, run, manifest, run.CurrentPhase); err != nil {
+	if err := m.checkAskPhase(ctx, run, manifest, run.CurrentPhase, inAskRound(ctx)); err != nil {
 		if runstate.IsAmbientRun(run) && errors.Is(err, runstate.ErrAskWorkflowRequiresAgent) {
 			return run, nil
 		}

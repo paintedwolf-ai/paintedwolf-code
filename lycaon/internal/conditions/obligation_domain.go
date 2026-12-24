@@ -43,7 +43,6 @@ func RegisterObligationDomain(reg *ConditionRegistry, resolvers map[string]Oblig
 }
 
 // ObligationSettled reports whether a kind's status releases its gate leaf.
-// The gate evaluator and the host-hold fact share this definition.
 func ObligationSettled(status api.WorkflowRunObligation, vars map[string]any, kind string) bool {
 	switch status.Status {
 	case api.ObligationStatusOff, api.ObligationStatusComplete, api.ObligationStatusFailed:
@@ -58,14 +57,6 @@ func ObligationSettled(status api.WorkflowRunObligation, vars map[string]any, ki
 
 // ObligationFailedInVars reads the enqueue-failure stamp under obligations.<kind>.
 func ObligationFailedInVars(vars map[string]any, kind string) bool {
-	obligations, ok := vars["obligations"].(map[string]any)
-	if !ok {
-		return false
-	}
-	summary, ok := obligations[kind].(map[string]any)
-	if !ok {
-		return false
-	}
-	status, _ := summary["status"].(string)
-	return status == api.ObligationStatusFailed
+	summary := nestedMap(nestedMap(vars, "obligations"), kind)
+	return stringVar(summary, "status") == api.ObligationStatusFailed
 }

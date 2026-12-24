@@ -147,6 +147,29 @@ func MapScanStatus(status api.CodeScanStatus) (TaskMapping, error) {
 	}
 }
 
+// MapWorkflowRunStatus is the one mapping from a workflow run to its task row.
+// An unknown status is refused.
+func MapWorkflowRunStatus(status api.WorkflowRunStatus) (TaskMapping, error) {
+	mapped := TaskMapping{State: TaskDone, SubState: string(status)}
+	switch status {
+	case api.WorkflowRunStatusRunning:
+		mapped.State = TaskRunning
+	case api.WorkflowRunStatusPaused, api.WorkflowRunStatusPausedOnChild:
+		mapped.State = TaskWaiting
+	case api.WorkflowRunStatusComplete:
+		mapped.Outcome = OutcomeSucceeded
+	case api.WorkflowRunStatusFailed:
+		mapped.Outcome = OutcomeFailed
+	case api.WorkflowRunStatusCanceled:
+		mapped.Outcome = OutcomeCanceled
+	case api.WorkflowRunStatusInterrupted:
+		mapped.Outcome = OutcomeLost
+	default:
+		return TaskMapping{}, fmt.Errorf("questionledgers: unknown workflow run status %q", status)
+	}
+	return mapped, nil
+}
+
 // MapPromotionState maps worker_jobs.merge_status and the result disposition's
 // change_state to the promotion requirement's (state, reason).
 func MapPromotionState(mergeStatus, changeState string) (RequirementState, string, bool) {
@@ -180,6 +203,7 @@ const (
 	AudienceWorkerJob         EventAudience = "worker_job"         // parent_session_id + child_session_id of worker_jobs(task_id)
 	AudienceWorkerCoordinator EventAudience = "worker_coordinator" // parent_session_id only of worker_jobs(task_id)
 	AudienceScanSession       EventAudience = "scan_session"       // session_id(s) in session_scan_bindings(task_id)
+	AudienceWorkflowRun       EventAudience = "workflow_run"       // session_id of workflow_runs(task_id)
 	AudienceOwnedSession      EventAudience = "owned_session"      // explicit SessionID verified against sessions(id)
 )
 
@@ -264,6 +288,24 @@ var eventCatalog = map[string]EventKindSpec{
 		Audience:       AudienceScanSession,
 		HasTaskID:      true,
 		HasTaskOutcome: true,
+	},
+	"gate_accepted": {
+		Kind:                "gate_accepted",
+		PermissionKind:      "session",
+		Audience:            AudienceWorkflowRun,
+		HasTaskID:           true,
+		HasRequirementID:    true,
+		HasRequirementState: true,
+		HasReason:           true,
+	},
+	"gate_withdrawn": {
+		Kind:                "gate_withdrawn",
+		PermissionKind:      "session",
+		Audience:            AudienceWorkflowRun,
+		HasTaskID:           true,
+		HasRequirementID:    true,
+		HasRequirementState: true,
+		HasReason:           true,
 	},
 }
 

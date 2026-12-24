@@ -29,10 +29,8 @@ func (f fixedVerifySessionStore) Get(_ context.Context, id string) (*api.Session
 	return nil, nil
 }
 
-// TestGateStateWatcherLag is the regression test for GB07-F3 / Decision 099:
-// an authoritative verification gate must fail closed when watcher delivery
-// lags past quiet wait, refuse a stale receipt once settled after an external
-// edit, and pass once settled when content is unchanged.
+// A verification gate stays closed while watcher delivery lags, refuses a
+// stale receipt after an external edit, and passes on unchanged content.
 func TestGateStateWatcherLag(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
@@ -76,7 +74,7 @@ func TestGateStateWatcherLag(t *testing.T) {
 
 	history := []api.Message{{Role: api.MessageRoleUser, Content: "Verify gate.go", CreatedAt: when.Add(-time.Second)}}
 
-	if passed, repair, unverified := m.GateState(ctx, sess, history); !passed || repair || unverified {
+	if passed, repair, unverified, _ := m.GateState(ctx, sess, history); !passed || repair || unverified {
 		t.Fatalf("baseline GateState = (passed=%v repair=%v unverified=%v), want (true, false, false)", passed, repair, unverified)
 	}
 	if wfPassed, err := m.WorkflowSourceVerifyPassed(ctx, sess.ID); err != nil || !wfPassed {
@@ -90,13 +88,13 @@ func TestGateStateWatcherLag(t *testing.T) {
 	repochange.NotifyWorktreeDebounced(ctx, root, []string{"gate.go"}, repochange.SourceWatcher)
 	repochangetest.AwaitDeliveryHeld(t, entered, release)
 
-	// 3. While watcher delivery is held back, authoritative gate MUST fail closed (unverified, never passed).
-	lagPassed, lagRepair, lagUnverified := m.GateState(ctx, sess, history)
+	// 3. While watcher delivery is held back, the source is not known, so the gate says so and never passes.
+	lagPassed, lagRepair, lagUnverified, _ := m.GateState(ctx, sess, history)
 	if lagPassed || lagRepair || !lagUnverified {
 		t.Fatalf("GateState during watcher lag = (passed=%v repair=%v unverified=%v), want (false, false, true)", lagPassed, lagRepair, lagUnverified)
 	}
-	if wfPassed, err := m.WorkflowSourceVerifyPassed(ctx, sess.ID); err != nil || wfPassed {
-		t.Fatalf("WorkflowSourceVerifyPassed during watcher lag = (%v, %v), want (false, nil)", wfPassed, err)
+	if wfPassed, err := m.WorkflowSourceVerifyPassed(ctx, sess.ID); err == nil || wfPassed {
+		t.Fatalf("WorkflowSourceVerifyPassed during watcher lag = (%v, %v), want false and an error", wfPassed, err)
 	}
 	// Display sharing the fixed path must report SourceUnknown (never SourceCurrent) while unsettled.
 	if sum := m.VerificationSummary(ctx, sess, history); sum == nil || len(sum.Attempts) != 1 || sum.Attempts[0].SourceMatch != api.VerificationSourceMatchUnknown {
@@ -105,7 +103,7 @@ func TestGateStateWatcherLag(t *testing.T) {
 
 	// 4. Release the held-back watcher event: gate settles on the new digest and refuses stale receipt (repair).
 	release()
-	afterPassed, afterRepair, afterUnverified := m.GateState(ctx, sess, history)
+	afterPassed, afterRepair, afterUnverified, _ := m.GateState(ctx, sess, history)
 	if afterPassed || !afterRepair || afterUnverified {
 		t.Fatalf("GateState after watcher flush = (passed=%v repair=%v unverified=%v), want (false, true, false)", afterPassed, afterRepair, afterUnverified)
 	}
@@ -121,7 +119,7 @@ func TestGateStateWatcherLag(t *testing.T) {
 	now := time.Now().Add(2 * time.Second)
 	testutil.FailErr(t, "mtime touch gate.go", os.Chtimes(gatePath, now, now))
 
-	if passed, repair, unverified := m.GateState(ctx, sess, history); !passed || repair || unverified {
+	if passed, repair, unverified, _ := m.GateState(ctx, sess, history); !passed || repair || unverified {
 		t.Fatalf("GateState after restore + mtime churn = (passed=%v repair=%v unverified=%v), want (true, false, false)", passed, repair, unverified)
 	}
 	if wfPassed, err := m.WorkflowSourceVerifyPassed(ctx, sess.ID); err != nil || !wfPassed {
@@ -129,11 +127,8 @@ func TestGateStateWatcherLag(t *testing.T) {
 	}
 }
 
-// TestGateStateNoSentinelFallbackVerifiesContentDirectly verifies Decision 110:
-// when no sentinel barrier is available (SettleUnproven, e.g. cross-volume root),
-// authoritative gate evaluation falls back to VerifyContent directly: passing a
-// current receipt and refusing a stale receipt even while watcher delivery is
-// held back.
+// Without a sentinel barrier, as on a root of another volume, a gate compares
+// the content itself, so held-back watcher events cannot hide an edit.
 func TestGateStateNoSentinelFallbackVerifiesContentDirectly(t *testing.T) {
 	ctx := t.Context()
 	repochangetest.DisableSentinel(t)
@@ -185,7 +180,7 @@ func TestGateStateNoSentinelFallbackVerifiesContentDirectly(t *testing.T) {
 	t.Cleanup(restoreDebounce)
 
 	// (b) Current receipt passes directly via VerifyContent without waiting on the held-back watcher.
-	if passed, repair, unverified := m.GateState(ctx, sess, history); !passed || repair || unverified {
+	if passed, repair, unverified, _ := m.GateState(ctx, sess, history); !passed || repair || unverified {
 		t.Fatalf("GateState current receipt under no-sentinel fallback = (passed=%v repair=%v unverified=%v), want (true, false, false)", passed, repair, unverified)
 	}
 	if wfPassed, err := m.WorkflowSourceVerifyPassed(ctx, sess.ID); err != nil || !wfPassed {
@@ -194,7 +189,7 @@ func TestGateStateNoSentinelFallbackVerifiesContentDirectly(t *testing.T) {
 
 	// (a) External edit while watcher is held back is refused via VerifyContent (repair=true, never passed).
 	testutil.FailErr(t, "external edit gate.go", os.WriteFile(gatePath, []byte("package gate\n\nfunc Verify() bool { return false }\n"), 0o600))
-	if passed, repair, unverified := m.GateState(ctx, sess, history); passed || !repair || unverified {
+	if passed, repair, unverified, _ := m.GateState(ctx, sess, history); passed || !repair || unverified {
 		t.Fatalf("GateState stale receipt under no-sentinel fallback = (passed=%v repair=%v unverified=%v), want (false, true, false)", passed, repair, unverified)
 	}
 	if wfPassed, err := m.WorkflowSourceVerifyPassed(ctx, sess.ID); err != nil || wfPassed {
@@ -203,7 +198,7 @@ func TestGateStateNoSentinelFallbackVerifiesContentDirectly(t *testing.T) {
 
 	// Restoring original bytes passes again even while watcher remains held back.
 	testutil.FailErr(t, "restore initial gate.go", os.WriteFile(gatePath, initialBytes, 0o600))
-	if passed, repair, unverified := m.GateState(ctx, sess, history); !passed || repair || unverified {
+	if passed, repair, unverified, _ := m.GateState(ctx, sess, history); !passed || repair || unverified {
 		t.Fatalf("GateState after restore under no-sentinel fallback = (passed=%v repair=%v unverified=%v), want (true, false, false)", passed, repair, unverified)
 	}
 }
@@ -261,14 +256,14 @@ func TestGateStateSecondaryStreamFallbackVerifiesContentDirectly(t *testing.T) {
 	t.Cleanup(restoreDebounce)
 
 	// Unchanged file passes cleanly.
-	if passed, repair, unverified := m.GateState(ctx, sess, history); !passed || repair || unverified {
+	if passed, repair, unverified, _ := m.GateState(ctx, sess, history); !passed || repair || unverified {
 		t.Fatalf("GateState current receipt with external gitdir = (passed=%v repair=%v unverified=%v), want (true, false, false)", passed, repair, unverified)
 	}
 
 	// External edit while watcher is held back MUST NOT pass (repair on darwin
 	// VerifyContent fallback, unverified on linux held debounce).
 	testutil.FailErr(t, "external edit gate.go", os.WriteFile(gatePath, []byte("package gate\n\nfunc Verify() bool { return false }\n"), 0o600))
-	if passed, _, _ := m.GateState(ctx, sess, history); passed {
+	if passed, _, _, _ := m.GateState(ctx, sess, history); passed {
 		t.Fatal("GateState falsely passed stale receipt with external secondary stream")
 	}
 	if wfPassed, err := m.WorkflowSourceVerifyPassed(ctx, sess.ID); err != nil || wfPassed {

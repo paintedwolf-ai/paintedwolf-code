@@ -299,7 +299,7 @@ func (h *ReportTestHarness) GetReport(t *testing.T, runID string) *httptest.Resp
 func (h *ReportTestHarness) MarkReportDelivered(t *testing.T, run *wire.WorkflowRun) {
 	t.Helper()
 	_, err := h.WfMgr.Vars.Stamp(t.Context(), run.ID, func(_ context.Context, _ *wire.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
-		return runstate.SetGateSatisfied(vars, "topology_report_delivered", true), true, nil
+		return runstate.AcceptGate(vars, "topology_report_delivered", questionledgers.GateDeliveryReport, ""), true, nil
 	})
 	testutil.FailErr(t, "stamp report delivery", err)
 }

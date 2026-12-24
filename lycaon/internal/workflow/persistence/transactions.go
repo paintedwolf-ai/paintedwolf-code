@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -165,12 +166,24 @@ func (s *Transactions) revisionConflict(ctx context.Context, runID string, expec
 	return fmt.Errorf("%w: run %s expected revision %d, actual %d", runstate.ErrRevisionConflict, runID, expected, row.Revision)
 }
 
+// enqueueRunTx publishes a change of run and records where the run started or
+// ended in its session's events. Every write of a run passes through here.
 func (s *Transactions) enqueueRunTx(ctx context.Context, tx *sql.Tx, run *api.WorkflowRun, event api.WorkflowEventKind, previousPhase string) error {
 	if run == nil {
 		return nil
 	}
 	if run.Revision <= 0 {
 		return fmt.Errorf("workflow event revision must be positive")
+	}
+	if event == api.WorkflowEventKindRunStarted {
+		if err := questionledgers.RecordTaskStartedTx(ctx, tx, questionledgers.TaskKindWorkflowRun, run.ID); err != nil {
+			return err
+		}
+	}
+	if run.Status.IsTerminal() {
+		if err := questionledgers.RecordTaskSettledTx(ctx, tx, questionledgers.TaskKindWorkflowRun, run.ID); err != nil {
+			return err
+		}
 	}
 	ev := api.WorkflowEvent{
 		Event:         event,

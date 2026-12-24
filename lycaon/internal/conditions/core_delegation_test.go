@@ -66,9 +66,7 @@ func TestCoreToolPredicates(t *testing.T) {
 }
 
 func TestCoreSpawnGuards(t *testing.T) {
-	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{
-		DoomLoopExceeded: func(context.Context, string) (bool, error) { return true, nil },
-	})
+	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
 	testutil.FailErr(t, "build conditions registry", err)
 	ec := conditions.EvalContext{
 		Ctx:           context.Background(),
@@ -81,26 +79,6 @@ func TestCoreSpawnGuards(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("disallowed_agent = %v err=%v", ok, err)
 	}
-	ok, err = reg.Evaluate("doom_loop_exceeded", ec)
-	if err != nil || !ok {
-		t.Fatalf("doom_loop_exceeded = %v err=%v", ok, err)
-	}
-}
-
-func TestCoreGroundingPredicate(t *testing.T) {
-	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{
-		GroundingBlocked: func(context.Context, string) (bool, error) {
-			return true, nil
-		},
-	})
-	testutil.FailErr(t, "build conditions registry", err)
-	ec := conditions.EvalContext{Ctx: context.Background(), SessionID: "sess-1"}
-
-	ok, err := reg.Evaluate("grounding_blocked", ec)
-	if err != nil || !ok {
-		t.Fatalf("grounding_blocked = %v err=%v", ok, err)
-	}
-
 }
 
 func TestCoreHostGuards(t *testing.T) {

@@ -125,7 +125,7 @@ func (m *Journal) Replay(ctx context.Context, runID, kind string, payload any) (
 			return replayed, ok, replayErr
 		}
 	}
-	expected, _ := ctx.Value(expectedRevisionContextKey{}).(int64)
+	expected := ExpectedRevision(ctx)
 	if expected <= 0 {
 		return nil, false, nil
 	}
@@ -186,21 +186,31 @@ func (m *Journal) Commit(ctx context.Context, run *api.WorkflowRun, kind string,
 }
 
 func (m *Journal) CommitMessages(ctx context.Context, run *api.WorkflowRun, kind string, payload any, vars map[string]any, messages []api.Message, posture api.SessionPosture, workers WorkerMutation, teardown *TeardownIntent) error {
+	return m.commit(ctx, run, kind, payload, CommandMutation{Vars: vars, Messages: messages, Posture: posture, Workers: workers, Teardown: teardown})
+}
+
+// CommitPhaseEntry commits run entering its current phase, which may be the
+// phase it was already in.
+func (m *Journal) CommitPhaseEntry(ctx context.Context, run *api.WorkflowRun, kind string, payload any, vars map[string]any, messages []api.Message, posture api.SessionPosture) error {
+	return m.commit(ctx, run, kind, payload, CommandMutation{Vars: vars, Messages: messages, Posture: posture, EntersPhase: true})
+}
+
+// commit fills in the parts of mutation that every command shares.
+func (m *Journal) commit(ctx context.Context, run *api.WorkflowRun, kind string, payload any, mutation CommandMutation) error {
 	digest, err := CommandDigest(kind, payload)
 	if err != nil {
 		return err
 	}
-	if run.Status.IsTerminal() && vars == nil {
-		vars, err = m.Vars.GetScaffoldVars(ctx, run.ID)
+	if run.Status.IsTerminal() && mutation.Vars == nil {
+		mutation.Vars, err = m.Vars.GetScaffoldVars(ctx, run.ID)
 		if err != nil {
 			return err
 		}
 	}
-	return m.Commands.CommitCommand(ctx, run, CommandMutation{
-		OperationID: CommandOperationID(ctx, run), Kind: kind, InputDigest: digest,
-		ProjectDir: m.Directories.ProjectDirForRun(ctx, run), Vars: vars,
-		Messages: messages, Posture: MutationPosture(run, vars, posture), Workers: workers, Teardown: teardown,
-	})
+	mutation.OperationID, mutation.Kind, mutation.InputDigest = CommandOperationID(ctx, run), kind, digest
+	mutation.ProjectDir = m.Directories.ProjectDirForRun(ctx, run)
+	mutation.Posture = MutationPosture(run, mutation.Vars, mutation.Posture)
+	return m.Commands.CommitCommand(ctx, run, mutation)
 }
 
 func (m *Journal) CommitRejected(
@@ -242,8 +252,19 @@ func WithoutExpectedRevision(ctx context.Context) context.Context {
 	return context.WithValue(ctx, expectedRevisionContextKey{}, int64(0))
 }
 
-func VerifyExpectedRevision(ctx context.Context, run *api.WorkflowRun) error {
+// ExpectedRevision is the run revision the command acted on, zero when unbound.
+func ExpectedRevision(ctx context.Context) int64 {
 	expected, _ := ctx.Value(expectedRevisionContextKey{}).(int64)
+	return expected
+}
+
+func VerifyExpectedRevision(ctx context.Context, run *api.WorkflowRun) error {
+	return VerifyRevision(run, ExpectedRevision(ctx))
+}
+
+// VerifyRevision reports a conflict unless run is at expected; a non-positive
+// expectation accepts any revision.
+func VerifyRevision(run *api.WorkflowRun, expected int64) error {
 	if expected <= 0 || run == nil || run.Revision == expected {
 		return nil
 	}

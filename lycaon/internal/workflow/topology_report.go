@@ -83,7 +83,7 @@ func (m *Reports) MaybeDeliverTopologyReport(ctx context.Context, sessionID, mes
 			return nil, false, nil
 		}
 		settled = reportAccepted
-		return runstate.SatisfyGateInVars(vars, "topology_report_delivered"), true, nil
+		return runstate.AcceptGate(vars, "topology_report_delivered", questionledgers.GateDeliveryReport, message.ID), true, nil
 	}); err != nil {
 		return err
 	}

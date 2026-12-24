@@ -123,18 +123,6 @@ func (e *OverlayDataUnavailableError) Unwrap() error {
 	return e.Cause
 }
 
-// WorkflowPhaseRecord is one phase of a workflow run's resolved manifest.
-type WorkflowPhaseRecord struct {
-	RunID                 string
-	PhaseID               string
-	Ordinal               int64
-	IsCurrent             bool
-	Terminal              bool
-	NextPhase             string
-	HumanApproval         bool
-	AdvancesAutomatically bool
-}
-
 // ReviewSource supplies review runs, assignments, and subjects for a session.
 type ReviewSource interface {
 	Runs(ctx context.Context, sessionID string) ([]ReviewRunRecord, error)
@@ -154,12 +142,6 @@ type WorkerRosterSource interface {
 // CostSource supplies the session's cost summary.
 type CostSource interface {
 	Summary(ctx context.Context, scope api.CostScope, sessionID, projectID string) (api.CostSummary, error)
-}
-
-// WorkflowRunSource supplies active workflow runs and their resolved phases.
-type WorkflowRunSource interface {
-	Runs(ctx context.Context, sessionID string) ([]api.WorkflowRun, error)
-	Phases(ctx context.Context, runID string) ([]WorkflowPhaseRecord, error)
 }
 
 // SecretListSource lists managed secret metadata for a project/chat.
@@ -194,7 +176,6 @@ type Deps struct {
 	WorkflowResolver  *workflowcatalog.Resolver
 	WorkflowDrafts    workflowdrafts.Store
 	WorkflowTemplates workflowcomposition.TemplateCatalog
-	WorkflowRuns      WorkflowRunSource
 	Secrets           SecretListSource
 	GitWorktree       func(ctx context.Context) (*api.BoardGitWorktree, error)
 }
@@ -229,10 +210,6 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 	}
 	if deps.WorkflowResolver != nil || deps.WorkflowDrafts != nil || deps.WorkflowTemplates != nil {
 		target.Workflows = recordrelations.CompleteReader(deps.readWorkflows)
-	}
-	if deps.WorkflowRuns != nil {
-		target.WorkflowRunDetails = recordrelations.CompleteReader(deps.readWorkflowRunDetails)
-		target.WorkflowPhases = recordrelations.CompleteReader(deps.readWorkflowPhases)
 	}
 	if deps.Secrets != nil {
 		target.Secrets = recordrelations.CompleteReader(deps.readSecrets)

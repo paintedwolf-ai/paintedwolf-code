@@ -24,15 +24,29 @@ func CloneVars(vars map[string]any) map[string]any {
 	return out
 }
 
-func SetGateSatisfied(vars map[string]any, gate string, satisfied bool) map[string]any {
-	vars = CloneVars(vars)
-	gates, _ := vars["gates"].(map[string]any)
-	if gates == nil {
-		gates = map[string]any{}
-		vars["gates"] = gates
+// DeepCloneVars copies vars and every map and list inside, so writes to the
+// copy never reach the original.
+func DeepCloneVars(vars map[string]any) map[string]any {
+	out := make(map[string]any, len(vars))
+	for key, value := range vars {
+		out[key] = deepCloneVar(value)
 	}
-	gates[gate] = satisfied
-	return vars
+	return out
+}
+
+func deepCloneVar(value any) any {
+	switch value := value.(type) {
+	case map[string]any:
+		return DeepCloneVars(value)
+	case []any:
+		out := make([]any, len(value))
+		for i, item := range value {
+			out[i] = deepCloneVar(item)
+		}
+		return out
+	default:
+		return value
+	}
 }
 
 func SaveBaselinePosture(vars map[string]any, posture api.SessionPosture) map[string]any {

@@ -98,7 +98,7 @@ func readTaskAndFinishes(t *testing.T, database *db.Store, id string) (recordrel
 		Topology: recordrelations.Topology{SessionID: "coord"},
 		Kinds:    map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true},
 	}}
-	tasks, err := questionrelations.ReadTasks(t.Context(), reader, recordrelations.Request{Equal: map[string]any{"id": id}})
+	tasks, err := questionrelations.ReadTasks(t.Context(), reader, recordrelations.Request{Equal: map[string]any{"id": id, "kind": "worker"}})
 	testutil.FailErr(t, "read task", err)
 	if len(tasks) != 1 {
 		t.Fatalf("tasks = %+v, want one", tasks)

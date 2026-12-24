@@ -294,10 +294,10 @@ type stubWorkflowManifest struct {
 	ok       bool
 }
 
-func (s stubWorkflowManifest) AssertSessionRunnable(context.Context, string) error { return nil }
-func (s stubWorkflowManifest) CurrentPhase(context.Context, string) string         { return "" }
-func (s stubWorkflowManifest) ActiveReviewVerdictPending(context.Context, string) bool {
-	return false
+func (s stubWorkflowManifest) AssertSessionRunnable(context.Context, string) error  { return nil }
+func (s stubWorkflowManifest) CurrentPhase(context.Context, string) (string, error) { return "", nil }
+func (s stubWorkflowManifest) ActiveReviewVerdictPending(context.Context, string) (bool, error) {
+	return false, nil
 }
 
 func (s stubWorkflowManifest) ActiveCloseoutGateState(context.Context, string) (workflowfacts.WorkflowCloseoutGateState, error) {
@@ -307,8 +307,11 @@ func (s stubWorkflowManifest) ActiveCloseoutGateState(context.Context, string) (
 func (s stubWorkflowManifest) ActivePhaseHasReviewLoop(context.Context, string) bool {
 	return false
 }
-func (s stubWorkflowManifest) ActivePhaseGuardState(context.Context, string) workflowfacts.WorkflowPhaseGuardState {
-	return workflowfacts.WorkflowPhaseGuardState{}
+func (s stubWorkflowManifest) ReportPhase(context.Context, string) (workflowfacts.ReportPhase, error) {
+	return workflowfacts.ReportPhase{}, nil
+}
+func (s stubWorkflowManifest) PendingObligations(context.Context, string) (workflowfacts.PendingObligations, error) {
+	return workflowfacts.PendingObligations{}, nil
 }
 func (s stubWorkflowManifest) AllowedAgents(context.Context, string) []string { return nil }
 func (s stubWorkflowManifest) ResolvedRequest(context.Context, string) (workflowfacts.ResolvedWorkflowRequest, error) {
@@ -328,8 +331,8 @@ func (s stubWorkflowManifest) ScaffoldVarsForSession(context.Context, string) (m
 func (s stubWorkflowManifest) ActivePlan(context.Context, string) (string, string, bool) {
 	return "", "", false
 }
-func (s stubWorkflowManifest) ActivePhaseRequiresEvidence(context.Context, string, string) bool {
-	return false
+func (s stubWorkflowManifest) ActivePhaseRequiresEvidence(context.Context, string, string) (bool, error) {
+	return false, nil
 }
 func (s stubWorkflowManifest) ActiveBySession(context.Context, string) (*api.WorkflowRun, error) {
 	return nil, nil

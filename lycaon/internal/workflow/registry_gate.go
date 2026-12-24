@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/boolexpr"
@@ -34,21 +35,49 @@ func (e RegistryGateEvaluator) PhaseGateMet(ctx context.Context, manifest workfl
 	if !ok {
 		return true, workflowgates.GateCheckResult{}, nil
 	}
-	// Review evidence may be prepared before its command commits. Only the
-	// committed host gate can authorize leaving a review phase.
-	if def.ReviewLoop != nil {
-		gate := "evidence_passed:" + def.ReviewLoop.EvidenceKey
-		gates, _ := vars["gates"].(map[string]any)
-		committed, _ := gates[gate].(bool)
-		if !committed {
-			return false, workflowgates.GateCheckResult{Reason: vocabulary.CompleteWhenGatesSatisfied, FailedGate: gate, FailedLeaves: []string{gate}}, nil
+	if gate := uncommittedReviewGate(def, vars); gate != "" {
+		return false, workflowgates.GateCheckResult{Reason: vocabulary.CompleteWhenGatesSatisfied, FailedGate: gate, FailedLeaves: []string{gate}, Leaves: []workflowgates.GateLeaf{{Name: gate}}}, nil
+	}
+	return e.evaluatePrimaryGate(ctx, def, run, vars)
+}
+
+// uncommittedReviewGate is the review phase's evidence gate until the host has
+// recorded it. Review evidence may be prepared before its command commits, and
+// only the committed gate can authorize leaving the phase.
+func uncommittedReviewGate(def workflowdef.PhaseDef, vars map[string]any) string {
+	if def.ReviewLoop == nil {
+		return ""
+	}
+	if gate := "evidence_passed:" + def.ReviewLoop.EvidenceKey; !workflowgates.SatisfiedInVars(vars, gate) {
+		return gate
+	}
+	return ""
+}
+
+// GateLeaves evaluates each named gate of def on its own, in order.
+func (e RegistryGateEvaluator) GateLeaves(ctx context.Context, def workflowdef.PhaseDef, run *api.WorkflowRun, vars map[string]any, names []string) []workflowgates.GateLeaf {
+	if e.Registry == nil {
+		return unmetLeaves(names)
+	}
+	ec, err := e.buildEvalContext(ctx, def, run, vars)
+	if err != nil {
+		leaves := unmetLeaves(names)
+		for i := range leaves {
+			leaves[i].Err = err
 		}
+		return leaves
 	}
-	okPrimary, result, err := e.evaluatePrimaryGate(ctx, def, run, vars)
-	if err != nil || !okPrimary {
-		return okPrimary, result, err
+	ec.Phase = def.ID
+	uncommitted := uncommittedReviewGate(def, vars)
+	leaves := evaluateLeaves(e.Registry, ec, names)
+	for i := range leaves {
+		if leaves[i].Name == uncommitted {
+			leaves[i].Met, leaves[i].Err = false, nil
+		}
+		applicable, err := e.Registry.Applicable(leaves[i].Name, ec)
+		leaves[i].Dormant = err == nil && !applicable
 	}
-	return true, workflowgates.GateCheckResult{}, nil
+	return leaves
 }
 
 func (e RegistryGateEvaluator) evaluatePrimaryGate(ctx context.Context, def workflowdef.PhaseDef, run *api.WorkflowRun, vars map[string]any) (bool, workflowgates.GateCheckResult, error) {
@@ -70,12 +99,16 @@ func (e RegistryGateEvaluator) evaluatePrimaryGate(ctx context.Context, def work
 func (e RegistryGateEvaluator) evaluateGateList(ctx context.Context, def workflowdef.PhaseDef, run *api.WorkflowRun, vars map[string]any, gates []string, reason string) (bool, workflowgates.GateCheckResult, error) {
 	reg := e.Registry
 	if reg == nil {
-		return false, workflowgates.GateCheckResult{Reason: reason, FailedGate: reason, FailedLeaves: gates}, nil
+		return false, workflowgates.GateCheckResult{Reason: reason, FailedGate: reason, FailedLeaves: gates, Leaves: unmetLeaves(gates)}, nil
 	}
-	ec := e.buildEvalContext(ctx, def, run, vars)
-	failed, err := collectFailedLeaves(reg, ec, gates)
+	ec, err := e.buildEvalContext(ctx, def, run, vars)
 	if err != nil {
 		return false, workflowgates.GateCheckResult{}, err
+	}
+	leaves := evaluateLeaves(reg, ec, gates)
+	failed, err := failedLeaves(leaves)
+	if err != nil {
+		return false, workflowgates.GateCheckResult{Leaves: leaves}, err
 	}
 	if len(failed) > 0 {
 		workflowGateLog.Debug("phase gates not satisfied",
@@ -89,74 +122,119 @@ func (e RegistryGateEvaluator) evaluateGateList(ctx context.Context, def workflo
 			Reason:       reason,
 			FailedGate:   failed[0],
 			FailedLeaves: failed,
+			Leaves:       leaves,
 		}, nil
 	}
-	return true, workflowgates.GateCheckResult{}, nil
+	return true, workflowgates.GateCheckResult{Leaves: leaves}, nil
 }
 
 func (e RegistryGateEvaluator) ExpressionMet(ctx context.Context, expr string, def workflowdef.PhaseDef, run *api.WorkflowRun, vars map[string]any) (bool, workflowgates.GateCheckResult, error) {
 	reg := e.Registry
 	if reg == nil {
-		return false, workflowgates.GateCheckResult{Reason: expr, FailedGate: expr, FailedLeaves: []string{expr}}, nil
+		return false, workflowgates.GateCheckResult{Reason: expr, FailedGate: expr, FailedLeaves: []string{expr}, Leaves: unmetLeaves([]string{expr})}, nil
 	}
-	ec := e.buildEvalContext(ctx, def, run, vars)
+	ec, err := e.buildEvalContext(ctx, def, run, vars)
+	if err != nil {
+		return false, workflowgates.GateCheckResult{}, err
+	}
 
 	// A bare gate leaf parses to a one-node tree, so there is no second path.
 	node, err := reg.ParseExpression(expr)
 	if err != nil {
-		return false, workflowgates.GateCheckResult{Reason: "invalid complete_when: " + expr, FailedGate: expr, FailedLeaves: []string{expr}}, nil //nolint:nilerr // parse failure becomes a structured gate-deny reason rather than a fatal error
+		return false, workflowgates.GateCheckResult{Reason: "invalid complete_when: " + expr, FailedGate: expr, FailedLeaves: []string{expr}, Leaves: unmetLeaves([]string{expr})}, nil //nolint:nilerr // parse failure becomes a structured gate-deny reason rather than a fatal error
 	}
 	matched, err := reg.EvaluateExpression(node, ec)
 	if err != nil {
-		return false, workflowgates.GateCheckResult{}, err
+		return false, workflowgates.GateCheckResult{Leaves: []workflowgates.GateLeaf{{Name: expr, Err: err}}}, err
 	}
 	if matched {
-		return true, workflowgates.GateCheckResult{}, nil
+		return true, workflowgates.GateCheckResult{Leaves: metExpressionLeaves(reg, ec, node, expr)}, nil
 	}
-	failed, err := collectFailedLeavesFromExpr(reg, ec, node)
+	leaves := evaluateLeaves(reg, ec, boolexpr.CollectIdents(node))
+	failed, err := failedLeaves(leaves)
 	if err != nil {
-		return false, workflowgates.GateCheckResult{}, err
+		return false, workflowgates.GateCheckResult{Leaves: leaves}, err
 	}
 	if len(failed) == 0 {
 		failed = []string{expr}
+		leaves = append(leaves, workflowgates.GateLeaf{Name: expr})
 	}
 	return false, workflowgates.GateCheckResult{
 		Reason:       expr,
 		FailedGate:   failed[0],
 		FailedLeaves: failed,
+		Leaves:       leaves,
 	}, nil
 }
 
-func (e RegistryGateEvaluator) buildEvalContext(ctx context.Context, def workflowdef.PhaseDef, run *api.WorkflowRun, vars map[string]any) conditions.EvalContext {
+// metExpressionLeaves lists the leaves that hold in a met expression. A leaf
+// the expression did not need is left out: it is not a requirement.
+func metExpressionLeaves(reg *conditions.ConditionRegistry, ec conditions.EvalContext, node boolexpr.Node, expr string) []workflowgates.GateLeaf {
+	if ident, ok := node.(boolexpr.Ident); ok {
+		return []workflowgates.GateLeaf{{Name: ident.Name, Met: true}}
+	}
+	var held []workflowgates.GateLeaf
+	for _, leaf := range evaluateLeaves(reg, ec, boolexpr.CollectIdents(node)) {
+		if leaf.Met {
+			held = append(held, leaf)
+		}
+	}
+	if len(held) == 0 {
+		return []workflowgates.GateLeaf{{Name: expr, Met: true}}
+	}
+	return held
+}
+
+func (e RegistryGateEvaluator) buildEvalContext(ctx context.Context, def workflowdef.PhaseDef, run *api.WorkflowRun, vars map[string]any) (conditions.EvalContext, error) {
 	var sess *api.Session
 	if e.Sessions != nil && run != nil && run.SessionID != "" {
-		sess, _ = e.Sessions.Get(ctx, run.SessionID)
+		var err error
+		if sess, err = e.Sessions.Get(ctx, run.SessionID); err != nil {
+			return conditions.EvalContext{}, fmt.Errorf("read session for workflow gates: %w", err)
+		}
 	}
 	ec := conditions.EvalContextFromRun(ctx, sess, run, vars)
 	ec.PhaseDeclaresHumanApproval = def.HumanApproval != nil
 	ec.BindTopologyStage = def.BindTopologyStage
 	ec.BindParallelGroup = append([]string(nil), def.BindParallelGroup...)
-	return ec
+	return ec, nil
 }
 
-func collectFailedLeaves(reg *conditions.ConditionRegistry, ec conditions.EvalContext, leaves []string) ([]string, error) {
-	var failed []string
-	for _, leaf := range leaves {
-		leaf = strings.TrimSpace(leaf)
-		if leaf == "" {
+func unmetLeaves(names []string) []workflowgates.GateLeaf {
+	out := make([]workflowgates.GateLeaf, 0, len(names))
+	for _, name := range names {
+		out = append(out, workflowgates.GateLeaf{Name: name})
+	}
+	return out
+}
+
+func evaluateLeaves(reg *conditions.ConditionRegistry, ec conditions.EvalContext, names []string) []workflowgates.GateLeaf {
+	var out []workflowgates.GateLeaf
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" {
 			continue
 		}
-		ok, err := reg.Evaluate(leaf, ec)
-		if err != nil && !conditions.IsUnknownCondition(err) {
-			return nil, err
+		met, err := reg.Evaluate(name, ec)
+		if conditions.IsUnknownCondition(err) {
+			// An unregistered gate fails closed.
+			met, err = false, nil
 		}
-		if !ok {
-			failed = append(failed, leaf)
+		out = append(out, workflowgates.GateLeaf{Name: name, Met: met && err == nil, Err: err})
+	}
+	return out
+}
+
+// failedLeaves names the unmet leaves, or returns the first leaf's error.
+func failedLeaves(leaves []workflowgates.GateLeaf) ([]string, error) {
+	var failed []string
+	for _, leaf := range leaves {
+		if leaf.Err != nil {
+			return nil, leaf.Err
+		}
+		if !leaf.Met {
+			failed = append(failed, leaf.Name)
 		}
 	}
 	return failed, nil
-}
-
-func collectFailedLeavesFromExpr(reg *conditions.ConditionRegistry, ec conditions.EvalContext, node boolexpr.Node) ([]string, error) {
-	return collectFailedLeaves(reg, ec, boolexpr.CollectIdents(node))
 }

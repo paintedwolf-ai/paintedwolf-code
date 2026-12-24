@@ -1,0 +1,32 @@
+# TransitionReason: why one check of a workflow transition is not met.
+name: TransitionReason
+go_package: lycaon/internal/workflow/phases
+go_const_prefix: Reason
+description: Why one check of a workflow transition is not met.
+values:
+  - id: not_runnable
+    comment: The run's status does not allow the transition.
+  - id: ask_phase_restricted
+    comment: The session is in Ask mode and the phase being entered needs an agent.
+  - id: manifest_unavailable
+    comment: The workflow version the run started with is not installed.
+  - id: scaffold_unavailable
+    comment: The run's saved variables are missing.
+  - id: pending_input
+    comment: A question or request to the person is unanswered.
+  - id: gate_unmet
+    comment: A gate of the current phase does not hold.
+  - id: child_gate_unmet
+    comment: A gate the phase requires only in a child run does not hold.
+  - id: target_entry_unmet
+    comment: The condition to enter the target phase, or to take the choice, does not hold.
+  - id: obligation_held
+    comment: Work the host started for the phase has not settled.
+  - id: human_approval_pending
+    comment: A person has not approved the phase, or the choice is theirs to make.
+  - id: child_run_open
+    comment: A child run is still open.
+  - id: target_not_found
+    comment: The phase has no such transition.
+  - id: evaluation_failed
+    comment: The source of the check could not be read.

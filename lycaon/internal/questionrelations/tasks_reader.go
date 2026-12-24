@@ -53,6 +53,13 @@ func ReadTasks(ctx context.Context, rc ReaderContext, req recordrelations.Reques
 		}
 		out = append(out, rows...)
 	}
+	if kindFilter == "" || kindFilter == questionledgers.TaskKindWorkflowRun {
+		rows, err := readWorkflowRunTasks(ctx, rc, idFilter, activeEpoch, basisKey)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rows...)
+	}
 	return out, nil
 }
 

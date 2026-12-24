@@ -631,6 +631,8 @@ func resolveEventAudienceTx(ctx context.Context, tx *sql.Tx, spec EventKindSpec,
 		return resolveWorkerJobAudienceTx(ctx, tx, in.TaskID, spec.Audience == AudienceWorkerJob)
 	case AudienceScanSession:
 		return resolveScanAudienceTx(ctx, tx, in.TaskID)
+	case AudienceWorkflowRun:
+		return resolveWorkflowRunAudienceTx(ctx, tx, in.TaskID)
 	case AudienceOwnedSession:
 		if in.SessionID == "" {
 			return nil, fmt.Errorf("questionledgers: %s requires session_id", in.Kind)
@@ -667,6 +669,14 @@ func resolveWorkerJobAudienceTx(ctx context.Context, tx *sql.Tx, jobID string, i
 		}
 	}
 	return out, nil
+}
+
+func resolveWorkflowRunAudienceTx(ctx context.Context, tx *sql.Tx, runID string) ([]string, error) {
+	var sessionID string
+	if err := tx.QueryRowContext(ctx, `SELECT session_id FROM workflow_runs WHERE id = ?`, runID).Scan(&sessionID); err != nil {
+		return nil, fmt.Errorf("resolve session of workflow run %s: %w", runID, err)
+	}
+	return []string{sessionID}, nil
 }
 
 func resolveScanAudienceTx(ctx context.Context, tx *sql.Tx, scanID string) ([]string, error) {
