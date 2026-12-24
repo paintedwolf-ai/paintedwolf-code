@@ -126,7 +126,7 @@ export function DebugSettingsPanel(props: Props) {
                 );
               }
               return (
-                <SettingsSectionSurface panel="budgets" client={c} store={store} projects={[]}>
+                <SettingsSectionSurface panel="budgets" client={c} store={store}>
                 <BudgetsEditor
                   client={c}
                   settingsStore={store}
