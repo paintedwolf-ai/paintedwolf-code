@@ -179,7 +179,7 @@ func wireRealEditorDocs(t *testing.T, h *harness) (*editordoc.Service, *sourcele
 	t.Helper()
 	ledger := sourceledger.New(h.db, t.TempDir(), sourceledger.Timing{})
 	store := editordoctest.NewStore(h.db)
-	svc := editordoc.New(store, ledger, ledger.History, fixedProjectRoots{p: h.project})
+	svc := editordoc.New(store, ledger, ledger.History, fixedProjectRoots{p: h.project}, documentcore.New)
 	t.Cleanup(func() { _ = svc.Close(context.Background()) })
 	h.tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
 	h.tc.Source.EditorDocuments = testEditorAdapter{service: svc}
