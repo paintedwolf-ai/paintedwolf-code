@@ -77,7 +77,7 @@ level: high
 
 `Tool`, `Image`, `CommandLine`, `Argv`, `ApiAction`, `ProjectDir`, `SessionId`, `ActionId`
 
-Argument content — populated for **every** tool, including MCP tools and native tools that carry no argv:
+Argument content — populated for **every** tool, including MCP tools and native tools without argv:
 
 `ToolArg`, `TargetFile`, `WrittenFile`
 
@@ -87,9 +87,9 @@ Containment and capability context:
 
 `Contained`, `EgressMode`, `FSJailed`, `RootsDigest`, `LoopbackAccess`, `DirectIp`, `Visibility`, `DeclaredDestination`, `SocketCount`, `SocketCapability`, `SocketApprovedPath`, `SocketResolvedPath`, `SocketScope`, `SocketGrantState`, `EffectiveAuthority`
 
-Host-derived destination class (always populated; default `unproven`):
+Host-derived destination class (default `unproven`):
 
-`EffectReach` — `local` | `remote` | `unproven`. Bundled `tool_exec` rules include `filter_local: { EffectReach: local }` and `not filter_local` so LocalStack, loopback registries and other proven-local targets stay quiet. Do not omit that filter on new `tool_exec` rules. Destructive work is `local` when the host can place every target inside the attached project; otherwise it stays `unproven` and asks.
+`EffectReach` — `local` | `remote` | `unproven`. Bundled `tool_exec` rules include `filter_local: { EffectReach: local }` and `not filter_local` so LocalStack, loopback registries and other proven-local targets stay quiet. Keep that filter on new `tool_exec` rules. Destructive work is `local` when every target is proven inside the attached project; otherwise it stays `unproven` and asks.
 
 Consequence enums — closed vocabularies, and **currently unpopulated by the host**, so a rule keying on them loads but never fires; do not use them yet:
 
