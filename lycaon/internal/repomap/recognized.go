@@ -52,9 +52,9 @@ func brokenBetween(name, definition *gotreesitter.Node) bool {
 // can only be a macro. Skipped punctuation takes nothing away.
 func signatureBroken(definition, name *gotreesitter.Node, w *treeWalk) bool {
 	end := definition.EndByte()
-	start, _, hasBody := findBodySpan(w, definition)
+	start, hasBody := bodyStart(w, definition)
 	if hasBody {
-		end = uint32(start) //nolint:gosec // the start of a node is a uint32
+		end = start
 	}
 	var header []*gotreesitter.Node
 	last := -1
@@ -144,4 +144,86 @@ func parameterBroken(node *gotreesitter.Node, w *treeWalk) bool {
 		}
 	}
 	return false
+}
+
+// bodyStart finds where the only body of a definition starts.
+func bodyStart(w *treeWalk, node *gotreesitter.Node) (uint32, bool) {
+	lang := w.lang
+	// 1. The standard tree-sitter field name.
+	if body := node.ChildByFieldName("body", lang); body != nil {
+		return body.StartByte(), true
+	}
+
+	// 2. Language-specific grammar shapes.
+	named := slices.Collect(w.named(node))
+	switch w.name {
+	case "r":
+		// binary_operator lhs: identifier, rhs: function_definition
+		if rhs := node.ChildByFieldName("rhs", lang); rhs != nil {
+			if body := rhs.ChildByFieldName("body", lang); body != nil {
+				return body.StartByte(), true
+			}
+		}
+	case "ocaml":
+		// value_definition -> let_binding -> body
+		for _, c := range named {
+			if c.Type(lang) == "let_binding" {
+				if body := c.ChildByFieldName("body", lang); body != nil {
+					return body.StartByte(), true
+				}
+			}
+		}
+	case "elixir":
+		// (call target: (identifier "def") (arguments ...) (do_block ...))
+		for _, c := range named {
+			if c.Type(lang) == "do_block" {
+				return c.StartByte(), true
+			}
+		}
+	case "clojure", "commonlisp":
+		// (defn name [args] body...) and (defun (defun_header ...) body...)
+		header := map[string]string{"clojure": "vec_lit", "commonlisp": "defun_header"}[w.name]
+		at := slices.IndexFunc(named, func(c *gotreesitter.Node) bool { return c.Type(lang) == header })
+		if at >= 0 && at+1 < len(named) {
+			return named[at+1].StartByte(), true
+		}
+	case "scheme":
+		// (define (name args...) body...)
+		if len(named) >= 3 && named[1].Type(lang) == "list" {
+			return named[2].StartByte(), true
+		}
+	case "jsonnet":
+		// (bind (id) (params) <body_expr>) and (field (fieldname) (params) <body_expr>)
+		params := false
+		for _, child := range named {
+			// Comments and what recovery skipped are extra.
+			if params && !child.IsExtra() {
+				return child.StartByte(), true
+			}
+			params = params || child.Type(lang) == "params"
+		}
+	case "julia":
+		// Short-form assignment definitions bind the body as the final child.
+		if node.Type(lang) == "assignment" && len(named) >= 2 {
+			return named[len(named)-1].StartByte(), true
+		}
+	}
+
+	// 3. Unambiguous single body child by well-known node kind.
+	var matched *gotreesitter.Node
+	for _, c := range named {
+		switch c.Type(lang) {
+		case "block", "compound_statement", "statement_block", "function_body", "method_body",
+			"body", "body_statement", "script_block", "closure", "do_block", "arrow_expression_clause":
+			if matched != nil {
+				// More than one candidate: the body is unknown.
+				return 0, false
+			}
+			matched = c
+		}
+	}
+	if matched != nil {
+		return matched.StartByte(), true
+	}
+	return 0, false
 }

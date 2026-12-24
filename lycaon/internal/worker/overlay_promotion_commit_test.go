@@ -159,7 +159,7 @@ func overlayNewSQLFixture(t *testing.T, initialFiles map[string][]byte) *overlay
 		workspacebaseline.New(sqlDB, sourceblob.New(filepath.Join(dataDir, "source-content")), filepath.Join(dataDir, "worker-baselines")),
 	)
 	merge := &MergeService{
-		Queue:    svcs.Queue,
+		Queue:    svcs.Queue.reads,
 		Branches: svcs.Queue.Branches,
 		Store:    svcs.Promotions,
 		Reject:   overlayRejectFormatter(t),
@@ -187,7 +187,7 @@ func (f *overlaySQLFixture) reopen(t *testing.T) {
 		workspacebaseline.New(f.sqlDB, sourceblob.New(filepath.Join(f.dataDir, "source-content")), filepath.Join(f.dataDir, "worker-baselines")),
 	)
 	f.merge = &MergeService{
-		Queue:    f.svcs.Queue,
+		Queue:    f.svcs.Queue.reads,
 		Branches: f.svcs.Queue.Branches,
 		Store:    f.svcs.Promotions,
 		Reject:   overlayRejectFormatter(t),
@@ -259,7 +259,7 @@ func (f *overlaySQLFixture) seedPendingWorker(
 	if !won {
 		t.Fatalf("Complete(%s) did not commit", jobID)
 	}
-	task, ok := f.svcs.Queue.Get(jobID)
+	task, ok := f.svcs.Queue.reads.Get(jobID)
 	if !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("job %s after complete = %+v, want pending", jobID, task)
 	}
@@ -344,7 +344,7 @@ func TestAtomicPromotionCommitAndLeaseBoundary(t *testing.T) {
 		t.Fatalf("primary tree hash after rolled-back commit = %s, want %s", gotHash, beforeHash)
 	}
 	// Lease must be released and job returned to pending.
-	task, ok := f.svcs.Queue.Get("overlay-atomic")
+	task, ok := f.svcs.Queue.reads.Get("overlay-atomic")
 	if !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("task after rolled-back commit = %+v, want pending", task)
 	}
@@ -627,7 +627,7 @@ func TestPromotionLeaseExpiryReclaimPreventsDuplicateLanding(t *testing.T) {
 
 	// Simulate an interrupted promotion that wrote partial primary bytes via a real promoteTransaction
 	// and then stalled until its lease expired.
-	task, ok := f.svcs.Queue.Get("overlay-lease-job")
+	task, ok := f.svcs.Queue.reads.Get("overlay-lease-job")
 	if !ok {
 		t.Fatal("missing overlay-lease-job")
 	}
@@ -709,7 +709,7 @@ type overlayOutcomeTracker struct {
 }
 
 func (o *overlayOutcomeTracker) TaskByID(id string) (workeroutcomes.SummaryInput, bool) {
-	task, ok := o.queue.Get(id)
+	task, ok := o.queue.reads.Get(id)
 	if !ok || task == nil {
 		return workeroutcomes.SummaryInput{}, false
 	}
@@ -1086,7 +1086,7 @@ func assertOverlayReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 	exec := &overlayBarrierExecutor{}
 	tracker := &overlayOutcomeTracker{queue: f.svcs.Queue}
 	bridge := &SessionOutcomeBridge{Workers: tracker, Loop: tracker, Results: tracker, State: tracker, Closure: tracker}
-	poller := NewLocalWorkerPoller(f.svcs.Queue, exec, DefaultWorkersConfig(), bridge)
+	poller := NewLocalWorkerPoller(f.svcs.Queue, f.svcs.Queue.reads, exec, DefaultWorkersConfig(), bridge)
 	testutil.FailErr(t, "maintain after restart", poller.maintain(ctx))
 
 	if exec.calls != 0 {
@@ -1132,7 +1132,7 @@ func TestRestartBoundaryAroundResultHandleCommit(t *testing.T) {
 	if n := overlayCountWorkerResults(t, f.sqlDB, id); n != 0 {
 		t.Fatalf("rolled-back result-handle commit left %d rows", n)
 	}
-	task, ok := f.svcs.Queue.Get(id)
+	task, ok := f.svcs.Queue.reads.Get(id)
 	if !ok || task.Status != api.WorkerStatusRunning {
 		t.Fatalf("job status after rolled-back handle commit = %+v, want running", task)
 	}
@@ -1191,7 +1191,7 @@ func TestRestartBoundaryAroundParentProjection(t *testing.T) {
 	// Side 1: crash during parent projection (ProjectResult fails before RecordTerminalProof / ack).
 	tracker1 := &overlayOutcomeTracker{queue: f.svcs.Queue, projectErr: errors.New("crash during parent projection")}
 	bridge1 := &SessionOutcomeBridge{Workers: tracker1, Loop: tracker1, Results: tracker1, State: tracker1, Closure: tracker1}
-	poller1 := NewLocalWorkerPoller(f.svcs.Queue, &overlayBarrierExecutor{}, DefaultWorkersConfig(), bridge1)
+	poller1 := NewLocalWorkerPoller(f.svcs.Queue, f.svcs.Tasks, &overlayBarrierExecutor{}, DefaultWorkersConfig(), bridge1)
 	if err := poller1.deliverPendingOutcomes(ctx); err == nil {
 		t.Fatal("expected projection failure")
 	}
@@ -1204,7 +1204,7 @@ func TestRestartBoundaryAroundParentProjection(t *testing.T) {
 	if overlayCountWorkerResults(t, f.sqlDB, id) != 1 || overlaySingleResultID(t, f.sqlDB, id) != handleID {
 		t.Fatal("result handle lost or altered across projection crash")
 	}
-	pending, err := f.svcs.Queue.ListPendingOutcomes(ctx)
+	pending, err := f.svcs.Queue.reads.ListPendingOutcomes(ctx)
 	testutil.FailErr(t, "ListPendingOutcomes after crash 1", err)
 	if len(pending) != 1 || pending[0].ID != id {
 		t.Fatalf("pending outcomes = %+v, want [%s]", pending, id)
@@ -1215,7 +1215,7 @@ func TestRestartBoundaryAroundParentProjection(t *testing.T) {
 	failAckQ.failAck.Store(true)
 	tracker2 := &overlayOutcomeTracker{queue: f.svcs.Queue}
 	bridge2 := &SessionOutcomeBridge{Workers: tracker2, Loop: tracker2, Results: tracker2, State: tracker2, Closure: tracker2}
-	poller2 := NewLocalWorkerPoller(failAckQ, &overlayBarrierExecutor{}, DefaultWorkersConfig(), bridge2)
+	poller2 := NewLocalWorkerPoller(failAckQ, failAckQ.reads, &overlayBarrierExecutor{}, DefaultWorkersConfig(), bridge2)
 	if err := poller2.deliverPendingOutcomes(ctx); err == nil {
 		t.Fatal("expected ack failure")
 	}
@@ -1227,12 +1227,12 @@ func TestRestartBoundaryAroundParentProjection(t *testing.T) {
 	f.reopen(t)
 	tracker3 := &overlayOutcomeTracker{queue: f.svcs.Queue}
 	bridge3 := &SessionOutcomeBridge{Workers: tracker3, Loop: tracker3, Results: tracker3, State: tracker3, Closure: tracker3}
-	poller3 := NewLocalWorkerPoller(f.svcs.Queue, &overlayBarrierExecutor{}, DefaultWorkersConfig(), bridge3)
+	poller3 := NewLocalWorkerPoller(f.svcs.Queue, f.svcs.Tasks, &overlayBarrierExecutor{}, DefaultWorkersConfig(), bridge3)
 	testutil.FailErr(t, "deliverPendingOutcomes after restart 2", poller3.deliverPendingOutcomes(ctx))
 	if tracker3.projections != 1 || tracker3.proofs != 1 || tracker3.delivered != 1 {
 		t.Fatalf("post-restart counts: projections=%d proofs=%d delivered=%d", tracker3.projections, tracker3.proofs, tracker3.delivered)
 	}
-	pending, err = f.svcs.Queue.ListPendingOutcomes(ctx)
+	pending, err = f.svcs.Queue.reads.ListPendingOutcomes(ctx)
 	testutil.FailErr(t, "ListPendingOutcomes after ack", err)
 	if len(pending) != 0 {
 		t.Fatalf("pending outcomes remaining after delivery: %+v", pending)
@@ -1266,7 +1266,7 @@ func TestRestartBoundaryAroundPromotionCommit(t *testing.T) {
 		if !ok || token == "" {
 			t.Fatal("expected merge apply claim")
 		}
-		task, ok := f.svcs.Queue.Get("overlay-prom-before")
+		task, ok := f.svcs.Queue.reads.Get("overlay-prom-before")
 		if !ok {
 			t.Fatal("missing job")
 		}
@@ -1292,7 +1292,7 @@ func TestRestartBoundaryAroundPromotionCommit(t *testing.T) {
 		if got := overlayHashTree(t, f.primary); got != beforeHash {
 			t.Fatalf("primary tree after pre-commit crash recovery = %s, want %s", got, beforeHash)
 		}
-		recoveredTask, ok := f.svcs.Queue.Get("overlay-prom-before")
+		recoveredTask, ok := f.svcs.Queue.reads.Get("overlay-prom-before")
 		if !ok || recoveredTask.MergeStatus != api.WorkerMergeStatusPending {
 			t.Fatalf("task status after recovery = %+v, want pending", recoveredTask)
 		}
@@ -1326,7 +1326,7 @@ func TestRestartBoundaryAroundPromotionCommit(t *testing.T) {
 		if !ok {
 			t.Fatal("expected merge apply claim")
 		}
-		task, ok := f.svcs.Queue.Get("overlay-prom-after")
+		task, ok := f.svcs.Queue.reads.Get("overlay-prom-after")
 		if !ok {
 			t.Fatal("missing job")
 		}

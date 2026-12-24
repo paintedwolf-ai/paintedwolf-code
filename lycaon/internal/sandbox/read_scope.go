@@ -22,19 +22,17 @@ type CompiledReadScope struct {
 	Key    string
 }
 
-// CompileReadFilter builds one root-scoped inventory predicate.
-// ReadGlobsForProfile returns resolved read globs for profileID (empty when unrestricted).
-func (b *Boundary) ReadGlobsForProfile(ctx context.Context, profileID string) []string {
+// ReadScopeRestricted reports whether a reader must enforce per-path
+// restrictions, including a declaration with no usable token expansions.
+func (b *Boundary) ReadScopeRestricted(ctx context.Context, profileID string) bool {
 	if b == nil {
-		return nil
+		return false
 	}
 	prof, ok := b.lookupProfile(ctx, profileID)
-	if !ok || len(prof.ReadGlobs) == 0 {
-		return nil
-	}
-	return SubstituteScopeGlobs(prof.ReadGlobs, ScopeTokensFromContext(ctx))
+	return !ok || resolveScope(ctx, prof.ReadGlobs).configured
 }
 
+// CompileReadFilter builds one root-scoped inventory predicate.
 func (b *Boundary) CompileReadFilter(ctx context.Context, projectDir, profileID string) (ReadFilter, error) {
 	scope, err := b.CompileReadScope(ctx, projectDir, profileID)
 	return scope.Filter, err
@@ -57,7 +55,7 @@ func (b *Boundary) CompileReadScope(ctx context.Context, projectDir, profileID s
 	if !ok {
 		return CompiledReadScope{}, fmt.Errorf("unknown tool profile %q", profileID)
 	}
-	globs := SubstituteScopeGlobs(prof.ReadGlobs, ScopeTokensFromContext(ctx))
+	scope := resolveScope(ctx, prof.ReadGlobs)
 	filter := func(relSlash string, isDir bool) bool {
 		if strings.ContainsRune(relSlash, 0) {
 			return false
@@ -68,21 +66,21 @@ func (b *Boundary) CompileReadScope(ctx context.Context, projectDir, profileID s
 		if !inventoryPathWithinRoot(root, relSlash) {
 			return false
 		}
-		if len(globs) == 0 || matchAnyGlob(globs, relSlash) {
+		if scope.allows(relSlash) {
 			return true
 		}
-		return isDir && directoryMayContainReadMatch(globs, relSlash)
+		return isDir && directoryMayContainReadMatch(scope.patterns, relSlash)
 	}
-	return CompiledReadScope{Filter: filter, Key: readScopeKey(profileID, globs, b.cfg)}, nil
+	return CompiledReadScope{Filter: filter, Key: scope.readKey(profileID, b.cfg)}, nil
 }
 
-func readScopeKey(profileID string, globs []string, cfg Config) string {
-	parts := append([]string(nil), globs...)
+func (s resolvedScope) readKey(profileID string, cfg Config) string {
+	parts := append([]string(nil), s.patterns...)
 	sort.Strings(parts)
 	raw := strings.Join([]string{
 		strings.TrimSpace(profileID),
 		strings.Join(parts, "\x00"),
-		fmt.Sprintf("%t:%t", cfg.ProjectRootRequired, cfg.RejectSymlinkEscape),
+		fmt.Sprintf("%t:%t:%t", cfg.ProjectRootRequired, cfg.RejectSymlinkEscape, s.configured),
 	}, "\x01")
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:])

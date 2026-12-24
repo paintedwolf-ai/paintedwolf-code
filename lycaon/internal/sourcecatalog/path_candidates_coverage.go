@@ -36,24 +36,24 @@ type LiveFrontierScope struct {
 	Detail string
 }
 
-// ScopeCoverageProof records the host-side proofs validated for a candidate
-// query against a pinned generation and root identity.
+// ScopeCoverageProof records the host-side proofs validated for a scope against
+// a pinned generation and root identity.
 type ScopeCoverageProof struct {
-	ProjectID         string
-	RootID            string
-	RootPath          string
-	Subtree           string
-	Instance          uint64
-	Revision          uint64
-	Complete          bool
-	Refreshing        bool
-	Retired           bool
-	InvalidationEpoch uint64
-	RepoEpoch         repochange.Epoch
-	WatcherComplete   bool
-	WatcherFaulted    bool
-	AncestorsValid    bool
-	FrontierCount     int
+	ProjectID       string
+	RootID          string
+	RootPath        string
+	Subtree         string
+	Instance        uint64
+	Revision        uint64
+	Complete        bool
+	Refreshing      bool
+	Retired         bool
+	RepoEpoch       repochange.Epoch
+	SettledEpoch    repochange.Epoch
+	WatcherComplete bool
+	WatcherFaulted  bool
+	AncestorsValid  bool
+	FrontierCount   int
 }
 
 // Clean reports whether the catalog proves complete, fresh, authoritative
@@ -101,7 +101,6 @@ type storeCoverageSnapshot struct {
 	fullDirty    bool
 	dirtyPaths   []string
 	settledEpoch repochange.Epoch
-	invNext      uint64
 	invPaths     map[string]uint64
 	invParents   map[string]uint64
 }
@@ -119,7 +118,6 @@ func snapshotStoreCoverageState(s *indexStore) storeCoverageSnapshot {
 		refreshing:   s.refreshingLocked(),
 		fullDirty:    s.full,
 		settledEpoch: s.epoch,
-		invNext:      s.invalidation.next,
 	}
 	if len(s.dirty) > 0 {
 		snap.dirtyPaths = make([]string, 0, len(s.dirty))
@@ -136,122 +134,103 @@ func snapshotStoreCoverageState(s *indexStore) storeCoverageSnapshot {
 	return snap
 }
 
-func (r *IndexReader) evaluateScopeCoverage(
-	ctx context.Context,
-	subtree string,
-) (ScopeCoverageProof, []LiveFrontierScope, int64, error) {
+func (r *IndexReader) evaluateScopeCoverage(ctx context.Context, subtree string) (ScopeCoverageProof, []LiveFrontierScope, int64, error) {
 	snap := snapshotStoreCoverageState(r.store)
-	curEpoch := repochange.CurrentEpoch(snap.root.Path)
-
 	proof := ScopeCoverageProof{
-		ProjectID:         snap.projectID,
-		RootID:            snap.root.ID,
-		RootPath:          snap.root.Path,
-		Subtree:           subtree,
-		Instance:          r.Status.Instance,
-		Revision:          r.Status.Revision,
-		Complete:          r.Status.Complete,
-		Refreshing:        r.Status.Refreshing || snap.refreshing,
-		Retired:           snap.retired,
-		InvalidationEpoch: snap.invNext,
-		RepoEpoch:         curEpoch,
-		AncestorsValid:    true,
-	}
-
-	var raw []LiveFrontierScope
-	addInvalid := func(dir string, reason FrontierReason, detail string) {
-		raw = append(raw, LiveFrontierScope{Path: normalizeDir(dir), Reason: reason, Detail: detail})
+		ProjectID:      snap.projectID,
+		RootID:         snap.root.ID,
+		RootPath:       snap.root.Path,
+		Subtree:        subtree,
+		Instance:       r.Status.Instance,
+		Revision:       r.Status.Revision,
+		Complete:       r.Status.Complete,
+		Refreshing:     r.Status.Refreshing || snap.refreshing,
+		Retired:        snap.retired,
+		RepoEpoch:      repochange.CurrentEpoch(snap.root.Path),
+		SettledEpoch:   snap.settledEpoch,
+		AncestorsValid: true,
 	}
 
 	if snap.retired {
 		proof.AncestorsValid = false
-		addInvalid(subtree, FrontierDetached, "root store retired or detached")
-		merged := mergeDisjointFrontiers(raw, subtree)
+		merged := mergeDisjointFrontiers([]LiveFrontierScope{{Path: subtree, Reason: FrontierDetached, Detail: "root store retired or detached"}}, subtree)
 		proof.FrontierCount = len(merged)
 		return proof, merged, 0, nil
 	}
 
-	r.collectRootLevelFrontiers(snap, &proof, subtree, &raw, addInvalid)
-	r.validateAncestorObservations(ctx, snap, &proof, subtree, &raw, addInvalid)
+	raw := r.collectRootLevelFrontiers(snap, &proof, subtree)
+	raw = append(raw, r.validateAncestorObservations(ctx, snap, &proof, subtree)...)
 
 	var examined int64
-	staleInv, invExamined, err := r.collectStaleInvalidations(ctx, subtree, snap.invPaths, snap.invParents)
+	stale, n, err := r.collectStaleInvalidations(ctx, subtree, snap.invPaths, snap.invParents)
+	examined += n
 	if err != nil {
 		return ScopeCoverageProof{}, nil, examined, err
 	}
-	examined += invExamined
-	for _, s := range staleInv {
-		addInvalid(s.Path, s.Reason, s.Detail)
-	}
+	raw = append(raw, stale...)
 
-	sqlScopes, sqlExamined, err := r.collectSQLFrontierScopes(ctx, subtree)
+	recorded, n, err := r.collectSQLFrontierScopes(ctx, subtree)
+	examined += n
 	if err != nil {
 		return ScopeCoverageProof{}, nil, examined, err
 	}
-	examined += sqlExamined
-	raw = append(raw, sqlScopes...)
+	raw = append(raw, recorded...)
 
 	merged := mergeDisjointFrontiers(raw, subtree)
 	proof.FrontierCount = len(merged)
 	return proof, merged, examined, nil
 }
 
-func (r *IndexReader) collectRootLevelFrontiers(
-	snap storeCoverageSnapshot,
-	proof *ScopeCoverageProof,
-	subtree string,
-	raw *[]LiveFrontierScope,
-	addInvalid func(dir string, reason FrontierReason, detail string),
-) {
+func (r *IndexReader) collectRootLevelFrontiers(snap storeCoverageSnapshot, proof *ScopeCoverageProof, subtree string) []LiveFrontierScope {
+	var out []LiveFrontierScope
+	add := func(dir string, reason FrontierReason, detail string) {
+		out = append(out, LiveFrontierScope{Path: dir, Reason: reason, Detail: detail})
+	}
 	if r.Status.State != StateReady || !r.Status.Complete || r.Status.Error != "" {
-		addInvalid(subtree, FrontierIncompleteGeneration, r.Status.Error)
+		add(subtree, FrontierIncompleteGeneration, r.Status.Error)
 	}
 	if snap.curInstance != r.Status.Instance || snap.curStatus.Revision != r.Status.Revision {
-		addInvalid(subtree, FrontierInvalidated, "pinned generation superseded")
+		add(subtree, FrontierInvalidated, "pinned generation superseded")
 	}
 	watchCov := repochange.Coverage(snap.root.watchRoot())
 	proof.WatcherComplete = watchCov.Complete && !watchCov.Faulted
 	proof.WatcherFaulted = watchCov.Faulted
 	if snap.settledEpoch != (repochange.Epoch{}) && snap.settledEpoch != proof.RepoEpoch {
-		addInvalid(subtree, FrontierInvalidated, "repository epoch advanced")
+		add(subtree, FrontierInvalidated, "repository epoch advanced")
 	}
 	if snap.refreshing {
 		if snap.fullDirty || len(snap.dirtyPaths) == 0 {
-			addInvalid(subtree, FrontierInvalidated, "catalog refresh pending")
+			add(subtree, FrontierInvalidated, "catalog refresh pending")
 		} else {
 			for _, p := range snap.dirtyPaths {
-				addInvalid(p, FrontierInvalidated, "path pending refresh")
-				addInvalid(normalizeDir(path.Dir(p)), FrontierInvalidated, "parent pending refresh")
+				add(p, FrontierInvalidated, "path pending refresh")
+				add(path.Dir(p), FrontierInvalidated, "parent pending refresh")
 			}
 		}
 	}
-	if !proof.WatcherComplete || proof.WatcherFaulted {
-		*raw = append(*raw, LiveFrontierScope{Path: subtree, Reason: FrontierWatcherGap, Detail: "watcher coverage incomplete or faulted"})
+	if !proof.WatcherComplete {
+		add(subtree, FrontierWatcherGap, "watcher coverage incomplete or faulted")
 	}
 	if snap.root.OnDemand || snap.policy.rootOnDemand() {
-		*raw = append(*raw, LiveFrontierScope{Path: subtree, Reason: FrontierUnindexedBoundary, Detail: "on-demand root"})
+		add(subtree, FrontierUnindexedBoundary, "on-demand root")
 	}
+	return out
 }
 
-func (r *IndexReader) validateAncestorObservations(
-	ctx context.Context,
-	snap storeCoverageSnapshot,
-	proof *ScopeCoverageProof,
-	subtree string,
-	raw *[]LiveFrontierScope,
-	addInvalid func(dir string, reason FrontierReason, detail string),
-) {
+func (r *IndexReader) validateAncestorObservations(ctx context.Context, snap storeCoverageSnapshot, proof *ScopeCoverageProof, subtree string) []LiveFrontierScope {
+	var out []LiveFrontierScope
 	for _, anc := range indexAncestors(subtree) {
 		obs, err := r.store.readObservation(ctx, anc)
 		mark := r.store.observationMark(anc)
 		if err != nil || !obs.currentAt(mark) {
 			proof.AncestorsValid = false
-			addInvalid(anc, FrontierInvalidated, "ancestor observation missing or stale")
+			out = append(out, LiveFrontierScope{Path: anc, Reason: FrontierInvalidated, Detail: "ancestor observation missing or stale"})
 		} else if proof.WatcherComplete && !snap.root.dirWatched(anc) {
 			proof.WatcherComplete = false
-			*raw = append(*raw, LiveFrontierScope{Path: anc, Reason: FrontierWatcherGap, Detail: "ancestor directory not watched"})
+			out = append(out, LiveFrontierScope{Path: anc, Reason: FrontierWatcherGap, Detail: "ancestor directory not watched"})
 		}
 	}
+	return out
 }
 
 func (r *IndexReader) collectStaleInvalidations(
@@ -449,16 +428,15 @@ func mergeDisjointFrontiers(scopes []LiveFrontierScope, subtree string) []LiveFr
 	})
 	merged := clamped[:0]
 	for _, s := range clamped {
-		if len(merged) > 0 && frontierSubsumes(merged[len(merged)-1], s) {
-			continue
+		if len(merged) > 0 {
+			outer := merged[len(merged)-1].Path
+			if s.Path == outer || isDescendantPath(s.Path, outer) {
+				continue
+			}
 		}
 		merged = append(merged, s)
 	}
 	return merged
-}
-
-func frontierSubsumes(outer, inner LiveFrontierScope) bool {
-	return outer.Path == inner.Path || isDescendantPath(inner.Path, outer.Path)
 }
 
 // CompareTraversalOrder compares two root-relative paths by component-wise

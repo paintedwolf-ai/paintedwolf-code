@@ -48,29 +48,6 @@ func (w *treeWalk) named(node *gotreesitter.Node) iter.Seq[*gotreesitter.Node] {
 	}
 }
 
-// firstNamed returns up to limit named children.
-func (w *treeWalk) firstNamed(node *gotreesitter.Node, limit int) []*gotreesitter.Node {
-	var out []*gotreesitter.Node
-	for child := range w.named(node) {
-		if out = append(out, child); len(out) == limit {
-			break
-		}
-	}
-	return out
-}
-
-// before yields the named siblings in front of a node, nearest first.
-func (w *treeWalk) before(node *gotreesitter.Node) iter.Seq[*gotreesitter.Node] {
-	return func(yield func(*gotreesitter.Node) bool) {
-		for sibling := node.PrevSibling(); sibling != nil && !w.ended(); sibling = sibling.PrevSibling() {
-			w.visits++
-			if sibling.IsNamed() && !yield(sibling) {
-				return
-			}
-		}
-	}
-}
-
 // after yields the siblings behind a node.
 func (w *treeWalk) after(node *gotreesitter.Node) iter.Seq[*gotreesitter.Node] {
 	return func(yield func(*gotreesitter.Node) bool) {
@@ -80,31 +57,4 @@ func (w *treeWalk) after(node *gotreesitter.Node) iter.Seq[*gotreesitter.Node] {
 			}
 		}
 	}
-}
-
-func (w *treeWalk) nextNamed(node *gotreesitter.Node) *gotreesitter.Node {
-	for sibling := range w.after(node) {
-		if sibling.IsNamed() {
-			return sibling
-		}
-	}
-	return nil
-}
-
-type nodeSpan struct{ start, end uint32 }
-
-// bySpan finds the innermost named node of each span, in one walk.
-func (w *treeWalk) bySpan(root *gotreesitter.Node) map[nodeSpan]*gotreesitter.Node {
-	out := map[nodeSpan]*gotreesitter.Node{}
-	var add func(*gotreesitter.Node)
-	add = func(node *gotreesitter.Node) {
-		if node.IsNamed() {
-			out[nodeSpan{node.StartByte(), node.EndByte()}] = node
-		}
-		for child := range w.children(node) {
-			add(child)
-		}
-	}
-	add(root)
-	return out
 }

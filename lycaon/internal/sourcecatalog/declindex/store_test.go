@@ -483,7 +483,7 @@ func TestFinalizeResultReportsUncoveredOnConcurrentRemoval(t *testing.T) {
 	}
 	foundUncovered := false
 	for _, reason := range res.IncompleteReasons {
-		if reason == "uncovered_file" {
+		if reason == ReasonUncoveredFile {
 			foundUncovered = true
 			break
 		}
@@ -816,11 +816,11 @@ func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *t
 	if !os.SameFile(openedStale, diffSizeFInfo) {
 		t.Fatalf("expected same-inode overwrite to preserve os.SameFile identity")
 	}
-	if reason, valErr := validateRecheckedMetadata(openedStale, int64(len(origContent)), openedStale, diffSizeFInfo, mgr.stampOf); reason != "concurrent_modification" || valErr == nil {
+	if reason, valErr := validateRecheckedMetadata(openedStale, int64(len(origContent)), openedStale, diffSizeFInfo, mgr.stampOf); reason != ReasonConcurrentModification || valErr == nil {
 		t.Fatalf("differing reopened size = (%q, %v), want (concurrent_modification, non-nil)", reason, valErr)
 	}
 	verified, pubErrs, pubReasons := recheckChunk(t.Context(), stored, []fileUpdate{staleUpdate, validUpdate}, mgr.admission(Query{}), 1)
-	if len(verified) != 1 || verified[0].path != validRel || len(pubErrs) != 1 || pubErrs[0].Path != staleRel || len(pubReasons) != 1 || pubReasons[0] != "concurrent_modification" {
+	if len(verified) != 1 || verified[0].path != validRel || len(pubErrs) != 1 || pubErrs[0].Path != staleRel || len(pubReasons) != 1 || pubReasons[0] != ReasonConcurrentModification {
 		t.Fatalf("same-inode size edit recheck: verified=%+v errs=%+v reasons=%+v", verified, pubErrs, pubReasons)
 	}
 
@@ -845,11 +845,11 @@ func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *t
 	if diffStampFInfo.Size() != openedStale.Size() {
 		t.Fatalf("expected same size (%d == %d) for stamp-only check", diffStampFInfo.Size(), openedStale.Size())
 	}
-	if reason, valErr := validateRecheckedMetadata(openedStale, int64(len(origContent)), openedStale, diffStampFInfo, mgr.stampOf); reason != "concurrent_modification" || valErr == nil {
+	if reason, valErr := validateRecheckedMetadata(openedStale, int64(len(origContent)), openedStale, diffStampFInfo, mgr.stampOf); reason != ReasonConcurrentModification || valErr == nil {
 		t.Fatalf("differing reopened stamp = (%q, %v), want (concurrent_modification, non-nil)", reason, valErr)
 	}
 	verified2, pubErrs2, pubReasons2 := recheckChunk(t.Context(), stored, []fileUpdate{staleUpdate, validUpdate}, mgr.admission(Query{}), 1)
-	if len(verified2) != 1 || verified2[0].path != validRel || len(pubErrs2) != 1 || pubErrs2[0].Path != staleRel || len(pubReasons2) != 1 || pubReasons2[0] != "concurrent_modification" {
+	if len(verified2) != 1 || verified2[0].path != validRel || len(pubErrs2) != 1 || pubErrs2[0].Path != staleRel || len(pubReasons2) != 1 || pubReasons2[0] != ReasonConcurrentModification {
 		t.Fatalf("same-inode stamp edit recheck: verified=%+v errs=%+v reasons=%+v", verified2, pubErrs2, pubReasons2)
 	}
 

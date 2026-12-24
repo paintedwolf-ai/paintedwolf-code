@@ -145,7 +145,7 @@ func TestMultiLanguageCompleteDeclarationInventory(t *testing.T) {
 		ProjectID: "proj-a07",
 		Root:      root,
 		Name:      "SharedDecl",
-		Extractor: NewDeclarationExtractor("later-version"),
+		Extractor: fileOutlineDeclarationExtractor{version: "later-version"},
 	})
 	testutil.FailErr(t, "parser version upgrade", err)
 	if upgraded.Incomplete || upgraded.ParserVersion != "later-version" || upgraded.FilesReused != 0 || upgraded.FilesScanned < scaleFiles+5 {

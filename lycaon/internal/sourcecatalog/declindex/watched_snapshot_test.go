@@ -120,6 +120,12 @@ func TestDeclWatchProofTransitionsLossReattachIncompleteAndFault(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			before, err := mgr.Enumerate(ctx, "k-watch", makeQuery())
+			testutil.FailErr(t, "pre-transition enumerate", err)
+			if before.TreeWalks != 0 {
+				t.Fatalf("pre-transition walks = %d, want 0", before.TreeWalks)
+			}
+
 			// Apply the watch-state transition.
 			setProof(tc.nextProof)
 
@@ -204,6 +210,36 @@ func TestWatchedRowsExpireDuringCollection(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// An edit reported between the last proof and the recorded coverage must not
+// leave a warm answer behind, even though the watch proof itself still holds.
+func TestInvalidationBeforeCoverageIsRecordedPreventsWarmAnswers(t *testing.T) {
+	ctx := t.Context()
+	root, dir := t.TempDir(), t.TempDir()
+	testutil.FailErr(t, "create source", os.WriteFile(filepath.Join(root, "a.go"), []byte("package a\n"), 0o600))
+	mgr := NewManager(Host{DirPath: func() (string, error) { return dir, nil }})
+	t.Cleanup(func() { testutil.FailErr(t, "drain manager", mgr.Drain(context.Background())) })
+	proofs := 0
+	q := Query{ProjectID: "p", RootID: "r", RootPath: root, Prefix: "Watch", Extractor: stubWatchExtractor{}, WatchState: func(context.Context) WatchProof {
+		// A scan proves the watch before it starts and again after publishing.
+		if proofs++; proofs == 2 {
+			mgr.Invalidate(func(string) bool { return true })
+		}
+		return WatchProof{Valid: true, BootID: "boot", Epoch: 1, Opened: 1, PolicyIdentity: "policy"}
+	}}
+	first, err := mgr.Enumerate(ctx, "key", q)
+	testutil.FailErr(t, "enumerate during invalidation", err)
+	if first.Incomplete || len(first.Rows) != 1 || proofs != 2 {
+		t.Fatalf("first answer %+v after %d proofs", first, proofs)
+	}
+	for _, want := range []int{1, 0} {
+		next, err := mgr.Enumerate(ctx, "key", q)
+		testutil.FailErr(t, "enumerate after invalidation", err)
+		if next.TreeWalks != want || next.FilesScanned != want || len(next.Rows) != 1 {
+			t.Fatalf("walks=%d scanned=%d rows=%d, want %d walks and scans and 1 row", next.TreeWalks, next.FilesScanned, len(next.Rows), want)
+		}
 	}
 }
 
@@ -359,7 +395,7 @@ func TestDeclarationsAreVerifiedAgainInARecreatedDatabase(t *testing.T) {
 	store, err := mgr.StoreFor(Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: root})
 	testutil.FailErr(t, "store", err)
 	store.drainAndCloseDB()
-	db, err := connectDB(ctx, store.File(), false)
+	db, err := openDB(ctx, store.File())
 	testutil.FailErr(t, "open existing database", err)
 	_, err = db.ExecContext(ctx, "UPDATE decl_incarnation SET token=randomblob(16)")
 	testutil.FailErr(t, "recreate database", err)

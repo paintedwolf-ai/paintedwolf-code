@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/descriptors"
@@ -39,60 +40,56 @@ func newTestCatalogWithWatch(t *testing.T, rootID string) (*Catalog, Root, func(
 	return c, Root{ID: rootID, Path: rootPath}, startWatch
 }
 
-func TestScopeCoverageProofSurfacesWatcherGapInvalidationAndDetach(t *testing.T) {
-	// 1. Unwatched root -> FrontierWatcherGap.
-	cUnwatched, unwatchedRoot := indexFixture(t)
-	writeIndexFile(t, unwatchedRoot.Path, "a.go", "package a\n")
-	unwatchedReader := waitIndex(t, cUnwatched, unwatchedRoot)
-	defer func() { _ = unwatchedReader.Close() }()
-	proof, frontier, err := unwatchedReader.ValidateScopeCoverage(t.Context(), ".")
-	testutil.FailErr(t, "validate unwatched", err)
-	if proof.WatcherComplete || proof.Clean() {
-		t.Fatalf("unwatched root claimed clean proof: %+v", proof)
-	}
-	if len(frontier) == 0 || frontier[0].Reason != FrontierWatcherGap {
-		t.Fatalf("unwatched root frontier=%+v want FrontierWatcherGap", frontier)
+func hasFrontier(frontier []LiveFrontierScope, path string, reason FrontierReason) bool {
+	return slices.ContainsFunc(frontier, func(f LiveFrontierScope) bool { return f.Path == path && f.Reason == reason })
+}
+
+func TestScopeCoverageIsCleanOnlyWhileWatchedCurrentAndAttached(t *testing.T) {
+	validate := func(stage string, r *IndexReader, subtree string) (ScopeCoverageProof, []LiveFrontierScope) {
+		t.Helper()
+		proof, frontier, err := r.ValidateScopeCoverage(t.Context(), subtree)
+		testutil.FailErr(t, stage, err)
+		return proof, frontier
 	}
 
-	// 2. Watched + settled root -> Clean proof, empty frontier, then stale negative + detach.
+	unwatched, unwatchedRoot := indexFixture(t)
+	writeIndexFile(t, unwatchedRoot.Path, "a.go", "package a\n")
+	proof, frontier := validate("validate unwatched", waitIndex(t, unwatched, unwatchedRoot), ".")
+	if proof.WatcherComplete || proof.Clean() || !hasFrontier(frontier, ".", FrontierWatcherGap) {
+		t.Fatalf("unwatched root: proof=%+v frontier=%+v", proof, frontier)
+	}
+
 	c, root, startWatch := newTestCatalogWithWatch(t, "proof-root")
-	rootPath := root.Path
-	writeIndexFile(t, rootPath, "src/a.go", "package src\n")
+	writeIndexFile(t, root.Path, "src/a.go", "package src\n")
 	startWatch()
 	reader := waitIndex(t, c, root)
-
-	proof, frontier, err = reader.ValidateScopeCoverage(t.Context(), ".")
-	testutil.FailErr(t, "validate clean", err)
-	if !proof.Clean() || len(frontier) != 0 {
-		t.Fatalf("settled watched root not clean: proof=%+v frontier=%+v", proof, frontier)
+	if proof, frontier = validate("validate settled", reader, "."); !proof.Clean() || len(frontier) != 0 {
+		t.Fatalf("settled watched root: proof=%+v frontier=%+v", proof, frontier)
 	}
 
-	// Stale negative: mutate and invalidate "src" while keeping old pinned reader.
-	writeIndexFile(t, rootPath, "src/b.go", "package src\n")
-	c.InvalidateRoot(rootPath, "src")
-	proofAfterInv, frontierAfterInv, err := reader.ValidateScopeCoverage(t.Context(), ".")
-	testutil.FailErr(t, "validate after invalidation", err)
-	if proofAfterInv.Clean() || len(frontierAfterInv) == 0 {
-		t.Fatalf("expected invalidation frontier on pinned reader: proof=%+v frontier=%+v", proofAfterInv, frontierAfterInv)
+	writeIndexFile(t, root.Path, "src/b.go", "package src\n")
+	c.InvalidateRoot(root.Path, "src")
+	if proof, frontier = validate("validate after invalidation", reader, "."); proof.Clean() || len(frontier) == 0 {
+		t.Fatalf("invalidated root: proof=%+v frontier=%+v", proof, frontier)
 	}
 
-	// Root detach -> FrontierDetached on pinned reader.
-	testutil.FailErr(t, "release root", c.Trees.ReleaseTreeRoot(t.Context(), rootPath))
-	proofDetached, frontierDetached, err := reader.ValidateScopeCoverage(t.Context(), ".")
-	testutil.FailErr(t, "validate after detach", err)
-	if !proofDetached.Retired || proofDetached.Clean() {
-		t.Fatalf("expected retired proof after detach: %+v", proofDetached)
-	}
-	hasDetached := false
-	for _, f := range frontierDetached {
-		if f.Reason == FrontierDetached {
-			hasDetached = true
+	// Root ignores directory permissions.
+	if os.Geteuid() != 0 {
+		locked := filepath.Join(root.Path, "locked")
+		writeIndexFile(t, root.Path, "locked/inner.txt", "secret")
+		testutil.FailErr(t, "lock directory", os.Chmod(locked, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+		c.InvalidateRoot(root.Path, ".", "locked")
+		reader = waitIndex(t, c, root)
+		if proof, frontier = validate("validate locked", reader, "locked"); proof.Clean() || !hasFrontier(frontier, "locked", FrontierFault) {
+			t.Fatalf("unreadable directory: proof=%+v frontier=%+v", proof, frontier)
 		}
 	}
-	if !hasDetached {
-		t.Fatalf("expected FrontierDetached in %+v", frontierDetached)
+
+	testutil.FailErr(t, "release root", c.Trees.ReleaseTreeRoot(t.Context(), root.Path))
+	if proof, frontier = validate("validate after detach", reader, "."); !proof.Retired || proof.Clean() || !hasFrontier(frontier, ".", FrontierDetached) {
+		t.Fatalf("detached root: proof=%+v frontier=%+v", proof, frontier)
 	}
-	testutil.FailErr(t, "close pinned reader", reader.Close())
 }
 
 // A tree with more folders than the watch may register leaves the root watched

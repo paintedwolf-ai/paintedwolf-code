@@ -58,21 +58,16 @@ func runFind(inv *invocation) error {
 	if inv.owners.Now != nil {
 		r.now = inv.owners.Now()
 	}
-	items := inv.argv.Items
-	// Global options precede the starting points.
-	for len(items) > 0 && items[0].Option != nil && r.leadingOption(items[0].Option.Key) {
-		items = items[1:]
+	operands := splitFind(inv.argv)
+	for _, apply := range operands.leading {
+		apply(r)
 	}
-	var starts []string
-	for len(items) > 0 && items[0].Operand != nil && !expressionWord(items[0].Operand.Value) {
-		starts = append(starts, items[0].Operand.Value)
-		items = items[1:]
-	}
+	starts := operands.starts.Values()
 	if len(starts) == 0 {
 		starts = []string{"."}
 	}
-	if len(items) > 0 {
-		p := &findParser{run: r, items: items}
+	if len(operands.expression) > 0 {
+		p := &findParser{run: r, items: operands.expression}
 		r.parser = p
 		expr, err := p.parseOr()
 		if errors.Is(err, errFindAbort) {
@@ -117,23 +112,38 @@ func runFind(inv *invocation) error {
 	return nil
 }
 
-// leadingOption applies one global option written before the starting
-// points and reports whether it was one.
-func (r *findRun) leadingOption(key string) bool {
-	switch key {
-	case "-E", "-s", "-P":
-	case "-x":
-		r.sameDevice = true
-	case "-H":
-		r.followArgs, r.followAll = true, false
-	case "-L":
-		r.followAll, r.followArgs = true, false
-	case "-d":
-		r.depthFirst = true
-	default:
-		return false
+// findLeadingOptions are the global options written before the starting points.
+var findLeadingOptions = map[string]func(*findRun){
+	"-E": func(*findRun) {},
+	"-s": func(*findRun) {},
+	"-P": func(*findRun) {},
+	"-x": func(r *findRun) { r.sameDevice = true },
+	"-H": func(r *findRun) { r.followArgs, r.followAll = true, false },
+	"-L": func(r *findRun) { r.followAll, r.followArgs = true, false },
+	"-d": func(r *findRun) { r.depthFirst = true },
+}
+
+// findOperands is find's argv in its written order: leading options, starting
+// points, then the expression.
+type findOperands struct {
+	leading    []func(*findRun)
+	starts     commandprogram.Fields
+	expression []commandprogram.BoundItem
+}
+
+func splitFind(argv commandprogram.BoundArgv) findOperands {
+	out := findOperands{expression: argv.Items}
+	for len(out.expression) > 0 && out.expression[0].Option != nil {
+		apply, ok := findLeadingOptions[out.expression[0].Option.Key]
+		if !ok {
+			return out
+		}
+		out.leading, out.expression = append(out.leading, apply), out.expression[1:]
 	}
-	return true
+	for len(out.expression) > 0 && out.expression[0].Operand != nil && !expressionWord(out.expression[0].Operand.Value) {
+		out.starts, out.expression = append(out.starts, *out.expression[0].Operand), out.expression[1:]
+	}
+	return out
 }
 
 // expressionWord reports an operator word that ends the starting points.

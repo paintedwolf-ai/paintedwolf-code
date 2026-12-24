@@ -191,7 +191,7 @@ func analysisResultBytes(key string, result Result) int64 {
 		size += int64(32 + len(symbol.Kind) + len(symbol.Name))
 	}
 	for _, definition := range result.Definitions {
-		size += int64(88 + len(definition.Kind) + len(definition.Name))
+		size += int64(64 + len(definition.Kind) + len(definition.Name))
 	}
 	for _, diagnostic := range result.Errors {
 		size += int64(32 + len(diagnostic.Snippet) + len(diagnostic.Kind))

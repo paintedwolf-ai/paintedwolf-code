@@ -28,6 +28,28 @@ const (
 	DeclarationStateOversized DeclarationState = "oversized"
 )
 
+// IncompleteReason names why a result may leave out declarations.
+type IncompleteReason string
+
+const (
+	// ReasonWarming, ReasonUncovered and ReasonUnproven answer a warm-only
+	// query: a scan is running, some files have none, or nothing shows whether
+	// the stored declarations still match the folder.
+	ReasonWarming   IncompleteReason = "warm_only_warming"
+	ReasonUncovered IncompleteReason = "warm_only_uncovered"
+	ReasonUnproven  IncompleteReason = "warm_only_unproven"
+
+	ReasonDiscoveryError         IncompleteReason = "discovery_error"
+	ReasonPermissionDenied       IncompleteReason = "permission_denied"
+	ReasonAuthorityRevoked       IncompleteReason = "authority_revoked"
+	ReasonNotRegular             IncompleteReason = "symlink_or_nonregular"
+	ReasonConcurrentModification IncompleteReason = "concurrent_modification"
+	ReasonFileOversized          IncompleteReason = "file_oversized"
+	ReasonUncoveredFile          IncompleteReason = "uncovered_file"
+	ReasonParseOrReadError       IncompleteReason = "parse_or_read_error"
+	ReasonSyntaxError            IncompleteReason = "syntax_error"
+)
+
 // ExtractedDeclaration is one verified declaration returned by a DeclarationExtractor.
 type ExtractedDeclaration struct {
 	Name    string
@@ -106,7 +128,7 @@ type DeclarationResult struct {
 	// files again, whether or not they changed.
 	Retry             bool
 	Incomplete        bool
-	IncompleteReasons []string
+	IncompleteReasons []IncompleteReason
 	Limited           bool
 	FilesScanned      int
 	FilesReused       int
@@ -327,7 +349,7 @@ func CatalogMetaPrefix(size int64, modTime time.Time) string {
 	return fmt.Sprintf("%d:%d:", size, modTime.UnixNano())
 }
 
-func appendUniqueReason(reasons []string, reason string) []string {
+func appendUniqueReason(reasons []IncompleteReason, reason IncompleteReason) []IncompleteReason {
 	if reason == "" || slices.Contains(reasons, reason) {
 		return reasons
 	}

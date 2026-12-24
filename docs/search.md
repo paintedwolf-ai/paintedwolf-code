@@ -4,7 +4,7 @@ Search is one system with two depths: Crossbar for fast navigation and actions, 
 
 **Machine sources:** [`lycaon/internal/search`](../lycaon/internal/search) (parser, legs, issue codes, budgets, replace states) · [`lycaon/internal/symbolsearch`](../lycaon/internal/symbolsearch) (the symbol leg) · [`lycaon/internal/contribution`](../lycaon/internal/contribution) · [`lycaon-den/src/search`](../lycaon-den/src/search) · OpenAPI search paths and schemas
 
-**See also:** [Source navigation](source-navigation.md) · [Grounding](grounding.md) · [In-view find](den.md#in-view-find) · [Keyboard shortcuts](keyboard-shortcuts.md)
+**See also:** [Source navigation](source-navigation.md) · [Chat databases](chat-databases.md) · [Grounding](grounding.md) · [In-view find](den.md#in-view-find) · [Keyboard shortcuts](keyboard-shortcuts.md)
 
 ```mermaid
 flowchart LR
@@ -64,7 +64,13 @@ Every project root has one declaration index, which a search uses once it covers
 
 A file that cannot be used takes away its own declarations only. A file whose language has no declarations is outside the index, whatever its size. A source file that is too large or cannot be read is named beside the answer. A file with a syntax error keeps the declarations that were recognized and is marked as partial: one counts when its own name and parameters are whole. The outline and the index read that one answer. The file is named beside a symbol search too, since a name in its damaged part would otherwise look absent. Such a file is analyzed again when it changes, not on every question. A failure that may pass, such as a file that could not be opened, is tried again by the next scan, and the other files are not read for it.
 
-Until the index covers a root, and for a query that asks for hidden or dependency files, content search nominates files and outline analysis confirms declarations, the same discovery Go to definition uses. Names rank by how they match, ignoring case: exact, then prefix, then word starts, then abbreviations, then substrings. The live leg's clock is split between discovery and outlining, and unfinished work is kept as small disposable progress bound to the catalog generation and content epoch, so a retry advances without trusting old bytes. Warming can recover on its own; a terminal resource bound says so.
+Until the index covers a root, and for a query that asks for hidden or dependency files, content search nominates files and outline analysis confirms declarations, the same discovery Go to definition uses. Questions about calls and references belong to [chat databases](chat-databases.md#project-tables). Names rank by how they match, ignoring case: exact, then prefix, then word starts, then abbreviations, then substrings. The live leg's clock is split between discovery and outlining, and unfinished work is kept as small disposable progress bound to the catalog generation and content epoch, so a retry advances without trusting old bytes. Warming can recover on its own; a terminal resource bound says so.
+
+## Search utilities in programs
+
+`rg`, `find`, `fzf` and `readtags` in a [command program](tools.md) run in-process over the root-bound source catalog and need no host binary on `PATH`. `rg --files -0 | fzf --read0 -f 'fragment'` keeps filenames that hold a newline; add `--print0` when the matches go on to `xargs -0`. `readtags --project-tags -p -ne - Name` queries the project's generated declarations; `-t` reads a tags file, or stdin with `-t -`.
+
+`fzf` options that act on the host (listening, clipboard, popup, preview, callbacks, history writes) go through host-owned ports and refuse without a grant. `--listen` on TCP works on macOS, Linux and Windows under the ordinary listen authorization. On a Unix socket it needs Linux's held directory descriptors, and refuses elsewhere with `FZF_LISTEN_REFUSED/unix_socket_unsupported_platform`.
 
 ## Federation and the store projection
 

@@ -33,12 +33,7 @@ type fileOutlineDeclarationExtractor struct {
 // DefaultDeclarationExtractor returns the production DeclarationExtractor backed
 // by fileoutline.AnalyzeText and projectsource's symbol kind projection.
 func DefaultDeclarationExtractor() declindex.DeclarationExtractor {
-	return NewDeclarationExtractor(declarationVersion())
-}
-
-// NewDeclarationExtractor returns a DeclarationExtractor stamped with version.
-func NewDeclarationExtractor(version string) declindex.DeclarationExtractor {
-	return fileOutlineDeclarationExtractor{version: version}
+	return fileOutlineDeclarationExtractor{version: declarationVersion()}
 }
 
 func (e fileOutlineDeclarationExtractor) ParserVersion() string {

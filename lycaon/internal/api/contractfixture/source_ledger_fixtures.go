@@ -75,8 +75,7 @@ func WithSessionStore(store *sessionstore.Repositories) TestDeps {
 	}
 }
 
-// withWorkers serves worker jobs from queue.
-
-func WithWorkers(queue worker.WorkerQueue) TestDeps {
-	return func(d *hostapi.Dependencies) { d.Workflow.Workers = queue }
+// WithWorkers serves worker jobs from queue and their reads from tasks.
+func WithWorkers(queue worker.WorkerQueue, tasks worker.WorkerTasks) TestDeps {
+	return func(d *hostapi.Dependencies) { d.Workflow.Workers, d.Workflow.Tasks = queue, tasks }
 }

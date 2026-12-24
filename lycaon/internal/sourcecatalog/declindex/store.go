@@ -433,27 +433,10 @@ type Store struct {
 	warmDone        chan struct{}
 	warmCancel      context.CancelFunc
 	coverage        *coverageSnapshot
-
-	// test-only hooks.
-	beforePublish       func(paths []string)
-	beforeRecordWatched func()
 }
 
 // File returns the SQLite file path for this store.
 func (s *Store) File() string { return s.file }
-
-// SetBeforePublish installs a test hook invoked right before pre-publish recheck & commit.
-func (s *Store) SetBeforePublish(fn func(paths []string)) {
-	s.beforePublish = fn
-}
-
-// SetBeforeRecordWatched installs a test hook invoked right before
-// recordCoverage acquires s.mu.
-func (s *Store) SetBeforeRecordWatched(fn func()) {
-	s.mu.Lock()
-	s.beforeRecordWatched = fn
-	s.mu.Unlock()
-}
 
 // IsRetired reports whether the store has been retired.
 func (s *Store) IsRetired() bool {
@@ -541,14 +524,6 @@ type coverageSnapshot struct {
 }
 
 func (s *Store) recordCoverage(ws coverageSnapshot) {
-	if !ws.proof.catalog {
-		s.mu.Lock()
-		hook := s.beforeRecordWatched
-		s.mu.Unlock()
-		if hook != nil {
-			hook()
-		}
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.retired || s.invalidationSeq != ws.verifiedSeq {
@@ -821,7 +796,7 @@ func (s *Store) hasCoverage(parser string) bool {
 // bindDatabaseFile runs during an exclusive switch with no live DB leases.
 // Idle handle eviction preserves the same owner's proof. Replacing the file
 // discards it, even when parser and revision numbers coincide.
-func (s *Store) bindDatabaseFile(ctx context.Context, db *sql.DB) bool {
+func (s *Store) bindDatabaseFile(ctx context.Context, db *sql.DB) {
 	info, err := os.Stat(s.file)
 	var incarnation string
 	if err == nil {
@@ -831,10 +806,9 @@ func (s *Store) bindDatabaseFile(ctx context.Context, db *sql.DB) bool {
 	s.dbIdentity = info
 	s.dbIncarnation = incarnation
 	if same {
-		return true
+		return
 	}
 	s.mu.Lock()
 	s.coverage = nil
 	s.mu.Unlock()
-	return false
 }
