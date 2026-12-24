@@ -36,15 +36,6 @@ var ErrUnfilled = errors.New("sourcecatalog: stored facts are incomplete")
 // of them. What read learned holds only when ReadFacts returns no error. With
 // more than maxUnread files to read first it returns ErrUnfilled; zero reads all.
 func (m *Manager) ReadFacts(ctx context.Context, key string, req Query, maxUnread int, read func(FactSnapshot) error) (DeclarationResult, error) {
-	if m != nil && maxUnread > 0 {
-		store, err := m.StoreFor(key, req.ProjectID, req.RootID, req.RootPath)
-		if err != nil {
-			return DeclarationResult{}, err
-		}
-		if store.isWarming() {
-			return DeclarationResult{}, ErrUnfilled
-		}
-	}
 	req.readFacts, req.maxUnread = read, maxUnread
 	return m.Enumerate(ctx, key, req)
 }

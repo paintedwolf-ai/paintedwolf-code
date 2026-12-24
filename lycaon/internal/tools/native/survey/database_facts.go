@@ -97,12 +97,13 @@ func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, read 
 	return err
 }
 
-// factQuery selects the files that a question over everything lists.
+// factQuery selects the files that a question over everything can list. Only
+// their text tells the rest from those that state no language.
 func (v *DatabaseView) factQuery() sourcecatalog.DeclarationQuery {
 	return sourcecatalog.DeclarationQuery{
 		ProjectID: v.Tools.Identity.ProjectID, Root: sourcecatalog.Root{ID: v.Root.ID, Path: v.Root.Path},
 		Scope:          sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
-		Admits:         func(name string) bool { return v.admits(scanSelection{}, name, false) },
+		Admits:         func(name string) bool { return v.admits(scanSelection{}, name, false) && !filekind.NamesOther(name) },
 		AdmitsDir:      func(name string) bool { return v.admits(scanSelection{}, name, true) },
 		AdmitsCacheKey: v.Scope.Key + "\x00" + v.ignored.Identity(),
 	}
