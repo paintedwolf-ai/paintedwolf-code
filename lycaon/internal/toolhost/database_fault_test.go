@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -40,7 +41,7 @@ func TestDatabaseRoutesReportAFailedOpen(t *testing.T) {
 	routes := map[string]func() answer{"python": func() answer {
 		out, err := n.invokePython(t, map[string]any{"code": "import sqlite3\ntry:\n    with sqlite3.connect(\"$db/django.db\") as c:\n        print(c.execute(\"SELECT count(*) FROM kept\").fetchone()[0])\nexcept sqlite3.DatabaseError as e:\n    print(e)\n"})
 		testutil.FailErr(t, "python", err)
-		return answer{out.Stdout, out.Stdout == unreadable+": database_unreadable\n"}
+		return answer{out.Stdout, out.Stdout == unreadable+": "+string(shell.Unreadable)+"\n"}
 	}}
 	for route, script := range map[string]string{
 		"query":      `sqlite3 "$db/django.db" "SELECT count(*) FROM kept"`,
@@ -58,7 +59,7 @@ func TestDatabaseRoutesReportAFailedOpen(t *testing.T) {
 			if out.Refusal == nil {
 				return answer{text: out.Stdout}
 			}
-			return answer{out.Refusal.Code, out.Refusal.Code == unreadable && out.Refusal.Details["database_unreadable"] == true && out.CompletedEffects == 0}
+			return answer{out.Refusal.Code, out.Refusal.Code == unreadable && out.Refusal.Details["database_reason"] == string(shell.Unreadable) && out.CompletedEffects == 0}
 		}
 	}
 	healthy := map[string]answer{}
