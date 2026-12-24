@@ -190,19 +190,21 @@ func materializedChangedWorkingFiles(ctx context.Context, branchRoot string) ([]
 	if err != nil {
 		return nil, err
 	}
-	reader, dir := adapter.NewEagerCopyAdapter(), filepath.Join(metaDir, "compare")
+	dir, err := os.MkdirTemp(metaDir, "compare-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	reader := adapter.NewEagerCopyAdapter()
 	view, err := reader.Reopen(ctx, adapter.ReopenRequest{
-		ViewID: filepath.Base(branchRoot) + "-compare", RuntimeDir: dir, BackingDir: filepath.Join(dir, "backing"),
+		ViewID: filepath.Base(branchRoot) + "-" + filepath.Base(dir), RuntimeDir: dir, BackingDir: filepath.Join(dir, "backing"),
 		StatManifestPath: enginepaths.StatManifestForBranchRoot(branchRoot), ParentLayers: parentLayers,
 		WorkspaceDirs: targets, PristineDir: enginepaths.PristineTreeForBranchRoot(branchRoot),
 	})
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		reader.Forget(view.ViewID)
-		_ = os.RemoveAll(dir)
-	}()
+	defer reader.Forget(view.ViewID)
 	changed, _, err := reader.ChangedPaths(ctx, view.ViewID)
 	if err != nil {
 		return nil, err

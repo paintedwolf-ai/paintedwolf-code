@@ -11,8 +11,9 @@ import (
 
 // EvictJobTree removes a branch tree while keeping its .meta sibling, so the
 // tree can be rebuilt from the job's baseline and overlay records. It refuses
-// while any reader holds the branch or the tree holds work its checkpoint does not. The meta is marked incomplete before the
-// first byte is removed, so an interrupted eviction reads as an evicted tree.
+// while any reader holds the branch or the tree holds work its checkpoint does
+// not. The meta is marked incomplete before the first byte is removed, so an
+// interrupted eviction reads as an evicted tree.
 func EvictJobTree(ctx context.Context, branchRoot string) error {
 	branchRoot, err := cleanBranchRoot(branchRoot)
 	if err != nil {
