@@ -91,10 +91,15 @@ func (r *programRun) recordFileChange(change evidence.FileChange, stored evidenc
 			origins.replace(path, urls, change.Folder)
 		}
 	case evidence.FileJoined:
-		origins.add(path, r.originsOfContent(change.From, stored), change.Folder)
+		urls := r.originsOfContent(change.From, stored)
+		for _, from := range change.From {
+			for _, inside := range origins.within(r.normalizeProvenancePath("", from), stored) {
+				urls = appendUniqueProvenanceStrings(urls, inside.URLs...)
+			}
+		}
+		origins.add(path, urls, change.Folder)
 	case evidence.FileMoved:
-		info, err := os.Lstat(change.Path)
-		origins.move(r.normalizeProvenancePath("", change.From[0]), path, err == nil && info.IsDir(), stored)
+		origins.move(r.normalizeProvenancePath("", change.From[0]), path, change.Folder, stored)
 	case evidence.FileRemoved:
 		if gone(change.Path) {
 			origins.replace(path, nil, change.Folder)

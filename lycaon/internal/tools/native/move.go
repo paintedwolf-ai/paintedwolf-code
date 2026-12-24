@@ -147,7 +147,11 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 		}
 		var displacedBytes int64
 		var reviewDisplacedPolicy func() ([]sourceeffect.ReviewedFile, error)
-		if srcInfo, srcErr := os.Lstat(srcResolved.Abs); srcErr == nil && srcInfo.IsDir() {
+		srcInfo, err := os.Lstat(srcResolved.Abs)
+		if err != nil {
+			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
+		}
+		if srcInfo.IsDir() {
 			if dstInfo, dstErr := os.Lstat(dstResolved.Abs); dstErr == nil && dstInfo.IsDir() {
 				summary, inspectErr := inspectDeleteTree(ctx, t.Boundary, tctx, dstResolved, prof, in.Memory, nil, false)
 				if inspectErr != nil {
@@ -174,17 +178,17 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 		if err != nil {
 			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 		}
+		moved := evidence.FileChange{Kind: evidence.FileMoved, Path: dstResolved.Abs, From: []string{srcResolved.Abs}, Folder: srcInfo.IsDir()}
 		err = renameAgentEntry(ctx, tctx, resolvedMutationTarget(srcResolved), resolvedMutationTarget(dstResolved), displacedBytes, in.Memory, reviewDisplacedPolicy)
 		if err != nil {
 			// What stood at the destination may be gone although nothing took its place.
-			landed := evidence.FileChange{Kind: evidence.FileRemoved, Path: dstResolved.Abs, Folder: true}
-			if movedAway(srcResolved.Abs, dstResolved.Abs) {
-				landed = evidence.FileChange{Kind: evidence.FileMoved, Path: dstResolved.Abs, From: srcResolved.Abs}
+			if !movedAway(srcResolved.Abs, dstResolved.Abs) {
+				moved = evidence.FileChange{Kind: evidence.FileRemoved, Path: dstResolved.Abs, Folder: true}
 			}
-			recordOrigins(landed)
+			recordOrigins(moved)
 			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 		}
-		recordOrigins(evidence.FileChange{Kind: evidence.FileMoved, Path: dstResolved.Abs, From: []string{srcResolved.Abs}})
+		recordOrigins(moved)
 		result.Moved = append(result.Moved, FilePair{From: fromSlash, To: toSlash})
 		afterSuccessfulMutationLocations(ctx, tctx, resolvedMutationLocation(srcResolved), resolvedMutationLocation(dstResolved))
 	}

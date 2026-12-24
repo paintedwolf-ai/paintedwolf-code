@@ -136,6 +136,7 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 			return result, err
 		}
 	}
+	var reviewed []RestoreFile
 	if opts.Review != nil {
 		prepared, err := prepareRestoreReview(ctx, dir, source, staged, worktree, opts.Paths)
 		if err != nil {
@@ -153,7 +154,7 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 		if err := prepared.validate(ctx, dir); err != nil {
 			return result, err
 		}
-		source, result.Paths = prepared.source, prepared.placed()
+		source, reviewed = prepared.source, prepared.files
 	} else {
 		release, err := gitlease.Repository(ctx, dir)
 		if err != nil {
@@ -176,6 +177,7 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 	result.Attempted = true
 	out, code, err := gitexec.Run(ctx, dir, args, hermeticOpts(0))
 	notifyRepoChange(context.WithoutCancel(ctx), dir, repochange.WorktreeChanged)
+	result.Changed, _ = observeFiles(dir, reviewed) // A file without the reviewed content says so itself.
 	if err != nil {
 		return result, err
 	}

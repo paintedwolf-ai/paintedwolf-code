@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitargv"
 	"github.com/lycaon/lycaon/internal/gitexec"
@@ -149,7 +150,14 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo
 	failed = err != nil || result.Status != 0
 	// The merge or rebase places fetched content in the files it changed, and
 	// its summary names them.
-	reportNetworkRead(ctx, admitted, networkRead{wroteStdout: out.written > 0, files: placedPaths(repo.Root, res)})
+	var files []string
+	for _, file := range res.Changed {
+		path := filepath.Join(repo.Root, filepath.FromSlash(file.Path))
+		if _, err := os.Lstat(path); err == nil {
+			files = append(files, path)
+		}
+	}
+	reportNetworkRead(ctx, admitted, networkRead{wroteStdout: out.written > 0, files: files})
 	return result, err
 }
 
@@ -217,7 +225,11 @@ func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *metere
 		exitCode = code
 	}
 	failed = err != nil || code != 0 || out.err != nil
-	reportNetworkRead(ctx, admitted, networkRead{wroteStdout: out.written > 0, wroteStderr: len(diagnostics) > 0, trees: []string{boundDest.Resolved.Abs}})
+	read := networkRead{wroteStdout: out.written > 0, wroteStderr: len(diagnostics) > 0}
+	if !errors.Is(err, git.ErrCloneDestinationExists) {
+		read.trees = []string{boundDest.Resolved.Abs}
+	}
+	reportNetworkRead(ctx, admitted, read)
 	if out.err != nil {
 		return settleMutationError(out.err, toolcontract.EffectUnknown)
 	}
@@ -245,6 +257,10 @@ func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *metere
 type admittedRemotes struct {
 	urls          []string
 	reads, writes []string
+	// stores are the object stores of local repositories the command reads, and
+	// recordOrigins records what it fills from them.
+	stores        []string
+	recordOrigins func(...evidence.FileChange)
 }
 
 // authorizeRepoNetwork admits every URL the command will contact, as Git
@@ -490,6 +506,12 @@ func admitLocalRepository(ctx context.Context, p Prepared, local string, push bo
 	own, shared, ok := gitrepo.RepositoryDirs(bound.Resolved.Abs)
 	if !ok {
 		return nil
+	}
+	if !push {
+		if admitted.recordOrigins, err = evidence.BeginFileChanges(ctx); err != nil {
+			return err
+		}
+		admitted.stores = append(admitted.stores, slices.Concat(own, shared)...)
 	}
 	for _, group := range []struct {
 		dirs  []string

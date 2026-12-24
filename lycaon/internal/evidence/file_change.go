@@ -12,7 +12,8 @@ type FileChange struct {
 	Path string
 	// From are the files and folders that gave Path its content.
 	From []string
-	// Folder makes the change hold for everything in Path that has none of its own.
+	// Folder says that Path is a folder, and that the change holds for everything
+	// in it that has none of its own.
 	Folder bool
 }
 
@@ -20,7 +21,7 @@ type FileChangeKind int
 
 const (
 	FileWritten FileChangeKind = iota // Path holds the content of From alone
-	FileJoined                        // Path holds the content of From beside its own
+	FileJoined                        // Path holds, or may hold, the content of From beside its own
 	FileMoved                         // From is at Path now, with everything in it
 	FileRemoved                       // Path was removed, perhaps only in part
 )
