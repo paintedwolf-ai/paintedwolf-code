@@ -267,6 +267,20 @@ else:
         self.assertIn("witness", payload["reason"])
         receipt_path.write_text(original_text)
 
+        # Malformed nested record shapes (e.g. truthy non-dict witness_seals) return 2 without traceback.
+        finished_path = batch_dir / "finished.json"
+        orig_finished = finished_path.read_text()
+        malformed_finished = json.loads(orig_finished)
+        malformed_finished["witness_seals"] = ["not", "a", "mapping"]
+        finished_path.write_text(json.dumps(malformed_finished))
+        try:
+            code, payload, err = self.run_compare(ref, "test:digest", "--", "./good")
+            self.assertEqual(code, 2, payload)
+            self.assertEqual(payload["verdict"], "unverified")
+            self.assertNotIn("Traceback", err)
+        finally:
+            finished_path.write_text(orig_finished)
+
         # Imported seal copied into a new batch directory (without local ref / matching directory) -> unverified.
         imported_id = "a" * 32
         imported_dir = self.artifacts / "verification" / imported_id
@@ -334,6 +348,46 @@ else:
         code, payload, _ = self.run_compare(surviving_ref, "test:digest", "--", "./good")
         self.assertEqual(code, 2, payload)
         self.assertIn("comparison base", payload["reason"])
+
+        # Probe timeout returns 2 (unverified) without escaping or waiting.
+        with (patch.object(provenance.subprocess, "run", side_effect=subprocess.TimeoutExpired(["go"], 30)),
+              patch.object(verification_plan, "CATALOG", self.scripts / "verification-plan.json"),
+              patch.object(verification_plan, "GO_MODULE", self.repo / "lycaon")):
+            buf = []
+            with patch("builtins.print", side_effect=buf.append):
+                rc = comparison.run_status(None, self.repo, ["--compare", ref, "test:digest", "--", "./good"],
+                                           binary=str(self.repo / "task"))
+            self.assertEqual(rc, 2)
+            timeout_payload = json.loads(buf[-1])
+            self.assertEqual(timeout_payload["verdict"], "unverified")
+            self.assertIn("timed out", timeout_payload["reason"])
+
+        # Sentinel in tool stderr never leaks into ordinary receipts or comparison output, and normal pass survives.
+        sentinel = "SENTINEL_STDERR_LEAK_98765"
+        orig_go = (self.tools / "go").read_text()
+        (self.tools / "go").write_text(
+            f"#!/usr/bin/env python3\nimport json, sys\n"
+            f"if sys.argv[1] == 'env' and '-json' in sys.argv:\n"
+            f" print({sentinel!r}, file=sys.stderr); sys.exit(1)\n"
+            f"if sys.argv[1] == 'env': print('/tmp/verification-fixture-gocache')\n"
+            f"else:\n"
+            f" for arg in sys.argv[2:]:\n"
+            f"  if arg.startswith('./'): print(json.dumps({{'ImportPath':'fixture/'+arg[2:]}}))\n"
+        )
+        (self.tools / "go").chmod(0o755)
+        try:
+            sentinel_receipt, sentinel_ref, _, _ = self.complete_receipt("test:digest", "--", "./good")
+            self.assertEqual(sentinel_receipt["status"], "passed")
+            raw_receipt = (
+                self.artifacts / "verification" / sentinel_receipt["batch_id"] / f"{sentinel_receipt['request']}.json"
+            ).read_text()
+            self.assertNotIn(sentinel, raw_receipt)
+            code, payload, err = self.run_compare(sentinel_ref, "test:digest", "--", "./good")
+            self.assertEqual(code, 2, payload)
+            self.assertNotIn(sentinel, json.dumps(payload) + err)
+        finally:
+            (self.tools / "go").write_text(orig_go)
+            (self.tools / "go").chmod(0o755)
 
         # Capture race (source never settles during capture) returns 2 (unverified).
         racy_snapshot = self.scripts / "test-source-snapshot.sh"

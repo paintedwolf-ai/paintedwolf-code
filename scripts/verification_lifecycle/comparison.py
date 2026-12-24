@@ -152,14 +152,19 @@ def load_verified_receipt(root, reference):
         fail("prior receipt has unverified stages")
 
     expected_digest = receipt_digest(receipt)
-    if (seal.get("witnessed") is not True or not sealed_receipt(batch_dir, receipt)
-            or (finished.get("witness_seals") or {}).get(ticket) != expected_digest
+    witness_seals = finished.get("witness_seals")
+    if (not isinstance(witness_seals, dict)
+            or seal.get("witnessed") is not True or not sealed_receipt(batch_dir, receipt)
+            or witness_seals.get(ticket) != expected_digest
             or seal.get("digest") != expected_digest):
         fail("prior receipt seal does not match the supervisor completion witness")
 
-    batch_meta = plan.get("batch") or {}
-    if (batch_meta.get("batch_id") != batch_id or batch_meta.get("directory") != str(batch_resolved)
-            or batch_meta.get("source") != str(root_path) or ticket not in (batch_meta.get("members") or [])):
+    batch_meta = plan.get("batch")
+    plan_requests = plan.get("requests")
+    if (not isinstance(batch_meta, dict) or not isinstance(plan_requests, list)
+            or not isinstance(batch_meta.get("members"), list)
+            or batch_meta.get("batch_id") != batch_id or batch_meta.get("directory") != str(batch_resolved)
+            or batch_meta.get("source") != str(root_path) or ticket not in batch_meta["members"]):
         fail("prior batch plan does not belong to this checkout and ticket")
 
     if (not isinstance(prior_commit, str) or not COMMIT_RE.fullmatch(prior_commit)
@@ -167,20 +172,25 @@ def load_verified_receipt(root, reference):
         fail("prior receipt is missing a valid captured source commit or tree")
     if (summary.get("source_commit") != prior_commit or summary.get("source_tree") != prior_tree
             or finished.get("source_commit") != prior_commit
-            or summary.get("requests") != len(plan.get("requests") or [])):
+            or summary.get("requests") != len(plan_requests)):
         fail("prior batch summary disagrees with the receipt")
 
-    ref_check = git_output(root_path, "rev-parse", "--verify", "--quiet", f"refs/verification/batches/{batch_id}")
+    try:
+        ref_check = git_output(root_path, "rev-parse", "--verify", "--quiet", f"refs/verification/batches/{batch_id}")
+        tree_check = git_output(root_path, "rev-parse", "--verify", "--quiet", f"{prior_commit}^{{tree}}")
+    except ValueError as error:
+        fail(str(error))
     if ref_check.returncode != 0 or ref_check.stdout.strip() != prior_commit:
         fail("prior batch ref is missing or does not match this repository (possible imported seal)")
-    tree_check = git_output(root_path, "rev-parse", "--verify", "--quiet", f"{prior_commit}^{{tree}}")
     if tree_check.returncode != 0 or tree_check.stdout.strip() != prior_tree:
         fail("prior captured commit tree does not match the receipt")
 
     member = next((m for m in resolved_plan if isinstance(m, dict) and m.get("ticket") == ticket), None)
-    stages = (member or {}).get("plan", {}).get("stages") if isinstance(member, dict) else None
+    member_plan = member.get("plan") if isinstance(member, dict) else None
+    stages = member_plan.get("stages") if isinstance(member_plan, dict) else None
     evidence = receipt.get("evidence")
-    if not isinstance(stages, list) or not stages or not isinstance(evidence, list) or len(evidence) != len(stages):
+    if (not isinstance(stages, list) or not stages or not all(isinstance(s, dict) for s in stages)
+            or not isinstance(evidence, list) or len(evidence) != len(stages)):
         fail("prior receipt does not cover all requested stages")
     for stage, item in zip(stages, evidence):
         results = item.get("results") if isinstance(item, dict) else None
@@ -208,13 +218,16 @@ def load_verified_receipt(root, reference):
             or (os.name != "nt" and prov.get("uid") != os.getuid())):
         fail("prior receipt provenance does not match this host, account, and checkout")
     prior_env = prov.get("environment")
-    if not isinstance(prior_env, dict) or not isinstance(prior_env.get("digest"), str):
+    if (not isinstance(prior_env, dict) or not isinstance(prior_env.get("digest"), str)
+            or not isinstance(prior_env.get("keys"), list)
+            or not isinstance(prior_env.get("unsupported_keys"), list)
+            or not all(isinstance(k, str) for k in prior_env["unsupported_keys"])):
         fail("prior receipt is missing environment provenance")
-    if prior_env.get("unsupported_keys"):
+    if prior_env["unsupported_keys"]:
         fail("prior receipt used unsupported environment inputs: " + ", ".join(prior_env["unsupported_keys"]))
     if prov.get("comparison_base_error"):
         fail("prior receipt had invalid comparison base: " + str(prov["comparison_base_error"]))
-    if prov.get("actual_tools") is None or prov.get("staged_worktree_inputs") is None:
+    if not isinstance(prov.get("actual_tools"), dict) or not isinstance(prov.get("staged_worktree_inputs"), dict):
         fail("prior receipt is missing tool or staged worktree input identities")
     prov_stages = prov.get("stages")
     if not isinstance(prov_stages, list) or len(prov_stages) != len(evidence):
@@ -236,23 +249,30 @@ def capture_current_source(root, environment):
     root_path = Path(root).resolve()
     with tempfile.TemporaryDirectory(prefix="pw-compare-capture-") as temp_dir:
         capture_env = {**environment, "TMPDIR": temp_dir}
-        result = subprocess.run(
-            ["bash", "scripts/repo-snapshot-lock.sh", "read", "--",
-             "bash", "scripts/test-source-snapshot.sh", "capture"],
-            cwd=root_path,
-            env=capture_env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
+        try:
+            result = subprocess.run(
+                ["bash", "scripts/repo-snapshot-lock.sh", "read", "--",
+                 "bash", "scripts/test-source-snapshot.sh", "capture"],
+                cwd=root_path,
+                env=capture_env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=300,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise ComparisonUnverified("source capture timed out") from error
+        except OSError as error:
+            raise ComparisonUnverified("source capture could not start") from error
     if result.returncode != 0:
-        detail = (result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}").splitlines()[-1]
-        raise ComparisonUnverified(f"source capture failed: {detail}")
+        raise ComparisonUnverified("source capture failed")
     commit = result.stdout.strip()
     if not COMMIT_RE.fullmatch(commit):
         raise ComparisonUnverified("source capture did not produce a valid commit identity")
-    tree = git_output(root_path, "rev-parse", "--verify", "--quiet", f"{commit}^{{tree}}")
+    try:
+        tree = git_output(root_path, "rev-parse", "--verify", "--quiet", f"{commit}^{{tree}}")
+    except ValueError as error:
+        raise ComparisonUnverified(str(error)) from error
     if tree.returncode != 0 or not COMMIT_RE.fullmatch(tree.stdout.strip()):
         raise ComparisonUnverified("cannot resolve captured source tree")
     return commit, tree.stdout.strip()
@@ -411,6 +431,19 @@ def run_status(queue, root, cli_args, *, binary=None):
             "current_tree": error.current_tree,
             "current_commit": error.current_commit,
             "reason": error.reason,
+            "historical": True,
+        }
+        print(json.dumps(payload, indent=2))
+        return 2
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        payload = {
+            "verdict": "unverified",
+            "exit_code": 2,
+            "prior_tree": None,
+            "prior_commit": None,
+            "current_tree": None,
+            "current_commit": None,
+            "reason": "comparison input unavailable",
             "historical": True,
         }
         print(json.dumps(payload, indent=2))

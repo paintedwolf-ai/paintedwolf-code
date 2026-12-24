@@ -29,6 +29,10 @@ from verification_resources import capacity, profile, worker_budget
 HASH_CHUNK_BYTES = 65536
 
 
+class SafeProvenanceError(ValueError):
+    """Error carrying a bounded, static diagnostic message safe for receipts and comparison output."""
+
+
 def canonical_digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
@@ -61,20 +65,25 @@ def source_summary_line(receipt):
 
 
 def git_output(root, *args):
-    return subprocess.run(
-        ["git", "--no-optional-locks", "-C", str(root), *args],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+    try:
+        return subprocess.run(
+            ["git", "--no-optional-locks", "-C", str(root), *args],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise SafeProvenanceError("git metadata probe timed out") from error
+    except OSError as error:
+        raise SafeProvenanceError("git metadata probe failed to start") from error
 
 
 def resolve_revision_and_base(root, environment, *, strict=False):
     head = git_output(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
     if head.returncode != 0 or not head.stdout.strip():
         if strict:
-            raise ValueError("cannot resolve HEAD commit")
+            raise SafeProvenanceError("cannot resolve HEAD commit")
         return {"head_commit": None, "comparison_base": None, "comparison_base_ref": None,
                 "comparison_base_error": "cannot resolve HEAD commit"}
     head_commit = head.stdout.strip()
@@ -82,11 +91,11 @@ def resolve_revision_and_base(root, environment, *, strict=False):
     if explicit:
         resolved = git_output(root, "rev-parse", "--verify", "--quiet", explicit + "^{commit}")
         if resolved.returncode != 0 or not resolved.stdout.strip():
-            message = f"PW_CHANGE_BASE={explicit!r} is not a valid commit"
+            message = "PW_CHANGE_BASE is not a valid commit"
             if strict:
-                raise ValueError(message)
+                raise SafeProvenanceError(message)
             return {"head_commit": head_commit, "comparison_base": None,
-                    "comparison_base_ref": f"PW_CHANGE_BASE={explicit}", "comparison_base_error": message}
+                    "comparison_base_ref": "PW_CHANGE_BASE", "comparison_base_error": message}
         return {"head_commit": head_commit, "comparison_base": resolved.stdout.strip(),
                 "comparison_base_ref": f"PW_CHANGE_BASE={explicit}"}
     for ref in ("origin/main", "main"):
@@ -167,27 +176,31 @@ def _resolve_go_tool(root, launcher, environment):
     launcher_path, launcher_sha = _resolved_file_sha256(launcher)
     compiler = environment.get("GOTOOLCHAIN") or analysis_tools.toolchain(root)
     env = {**environment, "GOTOOLCHAIN": compiler, "GOPROXY": "off", "GOSUMDB": "off"}
-    probe = subprocess.run(
-        [launcher_path, "env", "-json", "GOROOT", "GOVERSION", "GOTOOLCHAIN"],
-        cwd=Path(root) / "lycaon",
-        env=env,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
+    try:
+        probe = subprocess.run(
+            [launcher_path, "env", "-json", "GOROOT", "GOVERSION", "GOTOOLCHAIN"],
+            cwd=Path(root) / "lycaon",
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise SafeProvenanceError("effective Go toolchain probe timed out") from error
+    except OSError as error:
+        raise SafeProvenanceError("effective Go toolchain probe failed to start") from error
     if probe.returncode != 0:
-        detail = (probe.stderr.strip() or probe.stdout.strip() or f"exit {probe.returncode}").splitlines()[-1]
-        raise ValueError(f"cannot resolve effective Go toolchain offline ({compiler}): {detail}")
+        raise SafeProvenanceError("effective Go toolchain is unavailable offline")
     try:
         info = json.loads(probe.stdout)
     except ValueError as error:
-        raise ValueError("go env -json returned invalid JSON") from error
+        raise SafeProvenanceError("go env -json returned invalid JSON") from error
     goroot = info.get("GOROOT") if isinstance(info, dict) else None
     goversion = info.get("GOVERSION") if isinstance(info, dict) else None
     gotoolchain = info.get("GOTOOLCHAIN") if isinstance(info, dict) else None
     if not (isinstance(goroot, str) and goroot and isinstance(goversion, str) and goversion):
-        raise ValueError("go env -json did not report GOROOT and GOVERSION")
+        raise SafeProvenanceError("go env -json did not report GOROOT and GOVERSION")
     goroot_resolved = Path(goroot).resolve(strict=True)
     selected_bin = goroot_resolved / "bin" / ("go.exe" if os.name == "nt" else "go")
     selected_path, selected_sha = _resolved_file_sha256(selected_bin)
@@ -354,8 +367,10 @@ def capture_submission_provenance(root, binary, arguments, plan, environment, da
             root, binary, plan, request_selection(arguments), environment, data=data, strict=False,
             include_staged=False,
         )
-    except Exception as error:
+    except SafeProvenanceError as error:
         return {"version": 1, "unavailable": str(error)}
+    except Exception:
+        return {"version": 1, "unavailable": "comparison metadata unavailable"}
 
 
 def receipt_metadata(request, data, source_commit, source_tree, selections, snapshot_root):
@@ -391,8 +406,10 @@ def receipt_metadata(request, data, source_commit, source_tree, selections, snap
         if len(updated_stages) == len(stages_by_key):
             prov["stages"] = updated_stages
         meta["provenance"] = prov
-    except Exception as error:
+    except SafeProvenanceError as error:
         meta["provenance"] = {"version": 1, "unavailable": str(error)}
+    except Exception:
+        meta["provenance"] = {"version": 1, "unavailable": "comparison metadata unavailable"}
     return meta
 
 
