@@ -2,11 +2,14 @@ package toolexecution
 
 import (
 	"context"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/capabilitygrants"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -100,6 +103,37 @@ func (e *ProcessAuthority) executionCapabilityAction(ctx context.Context, tool s
 	action.Execution.ExecutionBoundaryDigest = tools.ExecutionBoundaryDigest(request)
 	action.Presentation.Command = commandsurface.PrimaryCommandLine(args, nil)
 	return action
+}
+
+// CapabilityStandings reports where the session stands on every
+// capability_request field, by the policy that would answer a request.
+// offered are the fields this agent's process tools accept.
+func (e *ProcessAuthority) CapabilityStandings(ctx context.Context, tc tools.ToolContext, offered []string) ([]capabilitygrants.Standing, error) {
+	e.Boundary.applySessionListenGrant(ctx, &tc)
+	e.Boundary.applySessionLoopbackGrant(ctx, &tc)
+	call := capabilitygrants.Call{
+		Request:       e.Boundary.actionConfineRequest(ctx, tc),
+		HostResources: len(tc.Host.HostResources) > 0, HostProcesses: tc.ObservesHostProcesses(),
+		Offered: offered,
+	}
+	if gate := e.Approvals.approvalGate; gate != nil {
+		call.Live = capabilitygrants.LiveScopes(gate.ListGrants(tc.ChatSessionID()), tc.Identity.ProjectID, time.Now())
+	}
+	return call.Standings(func(capability toolcontract.Capability) (*hitl.ApprovalResult, error) {
+		return e.executionVerdict(ctx, tc, capability)
+	})
+}
+
+// executionVerdict is policy's answer to a command that requests one
+// execution capability, or nil for a field whose answer needs a target.
+func (e *ProcessAuthority) executionVerdict(ctx context.Context, tc tools.ToolContext, capability toolcontract.Capability) (*hitl.ApprovalResult, error) {
+	tc.Execution.ProcessControl = capability == toolcontract.CapabilityProcessControl
+	tc.Execution.CredentialStore = capability == toolcontract.CapabilityCredentialStore
+	tc.Execution.HostExecution = capability == toolcontract.CapabilityHostExecution
+	if !tc.Execution.ProcessControl && !tc.Execution.CredentialStore && !tc.Execution.HostExecution {
+		return nil, nil
+	}
+	return e.Approvals.evaluatePreSpawn(ctx, e.executionCapabilityAction(ctx, "command", map[string]any{}, tc))
 }
 
 func (e *ProcessAuthority) awaitExecutionCapability(ctx context.Context, action hitl.ProposedAction, tc tools.ToolContext, result *hitl.ApprovalResult) error {
