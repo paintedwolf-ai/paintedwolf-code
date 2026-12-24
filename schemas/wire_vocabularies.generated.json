@@ -480,6 +480,7 @@
         ],
         "document_command_unsettled": [
           "internal_error",
+          "source_unavailable",
           "rate_limited",
           "host_fault",
           "unauthorized"

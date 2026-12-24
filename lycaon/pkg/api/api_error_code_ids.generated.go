@@ -569,7 +569,7 @@ const (
 	// ApiErrorCodeSourceTrashFailed delete could not complete the operating system
 	// trash move; recovery content is retained
 	ApiErrorCodeSourceTrashFailed ApiErrorCode = "source_trash_failed"
-	// ApiErrorCodeSourceUnavailable a source root cannot be read right now
+	// ApiErrorCodeSourceUnavailable a source root or file cannot be read right now
 	ApiErrorCodeSourceUnavailable ApiErrorCode = "source_unavailable"
 	// ApiErrorCodeWorkerWorkspaceNotFound unknown worker workspace key, or outside
 	// the session family or project
@@ -1474,7 +1474,7 @@ func ApiErrorCodeAttachmentRefusalValues() []ApiErrorCode {
 // replay confirms its outcome.
 func (v ApiErrorCode) IsDocumentCommandUnsettled() bool {
 	switch v {
-	case ApiErrorCodeInternalError, ApiErrorCodeRateLimited, ApiErrorCodeHostFault, ApiErrorCodeUnauthorized:
+	case ApiErrorCodeInternalError, ApiErrorCodeSourceUnavailable, ApiErrorCodeRateLimited, ApiErrorCodeHostFault, ApiErrorCodeUnauthorized:
 		return true
 	}
 	return false
@@ -1482,7 +1482,7 @@ func (v ApiErrorCode) IsDocumentCommandUnsettled() bool {
 
 // ApiErrorCodeDocumentCommandUnsettledValues returns the document_command_unsettled group in vocab order.
 func ApiErrorCodeDocumentCommandUnsettledValues() []ApiErrorCode {
-	return []ApiErrorCode{ApiErrorCodeInternalError, ApiErrorCodeRateLimited, ApiErrorCodeHostFault, ApiErrorCodeUnauthorized}
+	return []ApiErrorCode{ApiErrorCodeInternalError, ApiErrorCodeSourceUnavailable, ApiErrorCodeRateLimited, ApiErrorCodeHostFault, ApiErrorCodeUnauthorized}
 }
 
 // IsDocumentTooLarge reports whether the value is in the document_too_large

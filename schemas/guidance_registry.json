@@ -876,6 +876,12 @@
       "emit": "guard:editor_document",
       "summary": "The shared document `{{ paintedwolf.path }}` changed in an area this edit depends on; this edit was not applied."
     },
+    "EDITOR_DOCUMENT_FILE_UNREAD": {
+      "branch_instruction": "Branch on Code; work on another file, and say that this one cannot be read",
+      "category": "recoverable",
+      "emit": "guard:editor_document",
+      "summary": "The file `{{ paintedwolf.path }}` cannot be read, so this call did not change it."
+    },
     "EDITOR_DOCUMENT_READ_REQUIRED": {
       "branch_instruction": "Read this file now; retry the mutation in your next response.",
       "category": "recoverable",

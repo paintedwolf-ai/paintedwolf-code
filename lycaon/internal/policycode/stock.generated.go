@@ -178,6 +178,7 @@ var stock = map[string]Code{
 	"DRAFT_VERSION_SUPERSEDED":                         {"DRAFT_VERSION_SUPERSEDED", api.ToolResultUiVisibilityBenign},
 	"EDITORCONFIG_MISMATCH":                            {"EDITORCONFIG_MISMATCH", api.ToolResultUiVisibilityBenign},
 	"EDITOR_DOCUMENT_CHANGING":                         {"EDITOR_DOCUMENT_CHANGING", api.ToolResultUiVisibilityBenign},
+	"EDITOR_DOCUMENT_FILE_UNREAD":                      {"EDITOR_DOCUMENT_FILE_UNREAD", api.ToolResultUiVisibilityBenign},
 	"EDITOR_DOCUMENT_READ_REQUIRED":                    {"EDITOR_DOCUMENT_READ_REQUIRED", api.ToolResultUiVisibilityBenign},
 	"EDIT_ARGS_CONFLICT":                               {"EDIT_ARGS_CONFLICT", api.ToolResultUiVisibilityBenign},
 	"EDIT_FILE_TOO_LARGE":                              {"EDIT_FILE_TOO_LARGE", api.ToolResultUiVisibilityBenign},

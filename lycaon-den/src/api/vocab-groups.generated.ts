@@ -243,7 +243,7 @@ export const API_ERROR_CODE_GROUPS = {
   source_not_empty: ["file_changed"],
   source_inventory_pending: [],
   source_trash_failed: [],
-  source_unavailable: [],
+  source_unavailable: ["document_command_unsettled"],
   worker_workspace_not_found: [],
   worker_workspace_replaced: [],
   worker_workspace_cleared: [],
