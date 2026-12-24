@@ -116,12 +116,7 @@ func (r *SQLRegistry) SetPromotionInterrupted(projectID string, interrupted bool
 }
 
 func (r *SQLRegistry) showInterruption(promotion *Promotion) {
-	if promotion.RecoveryCode != PromotionRecoveryNone {
-		return
-	}
-	if _, interrupted := r.interrupted.Load(promotion.ProjectID); interrupted {
-		promotion.RecoveryCode = PromotionRecoveryStoreFailed
-	}
+	_, promotion.Interrupted = r.interrupted.Load(promotion.ProjectID)
 }
 
 func (r *SQLRegistry) GetPromotion(ctx context.Context, projectID string) (*Promotion, error) {
