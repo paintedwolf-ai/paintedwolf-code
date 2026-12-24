@@ -88,13 +88,13 @@ func TestGateStateWatcherLag(t *testing.T) {
 	repochange.NotifyWorktreeDebounced(ctx, root, []string{"gate.go"}, repochange.SourceWatcher)
 	repochangetest.AwaitDeliveryHeld(t, entered, release)
 
-	// 3. While watcher delivery is held back, authoritative gate MUST fail closed (unverified, never passed).
+	// 3. While watcher delivery is held back, the source is not known, so the gate says so and never passes.
 	lagPassed, lagRepair, lagUnverified, _ := m.GateState(ctx, sess, history)
 	if lagPassed || lagRepair || !lagUnverified {
 		t.Fatalf("GateState during watcher lag = (passed=%v repair=%v unverified=%v), want (false, false, true)", lagPassed, lagRepair, lagUnverified)
 	}
-	if wfPassed, err := m.WorkflowSourceVerifyPassed(ctx, sess.ID); err != nil || wfPassed {
-		t.Fatalf("WorkflowSourceVerifyPassed during watcher lag = (%v, %v), want (false, nil)", wfPassed, err)
+	if wfPassed, err := m.WorkflowSourceVerifyPassed(ctx, sess.ID); err == nil || wfPassed {
+		t.Fatalf("WorkflowSourceVerifyPassed during watcher lag = (%v, %v), want false and an error", wfPassed, err)
 	}
 	// Display sharing the fixed path must report SourceUnknown (never SourceCurrent) while unsettled.
 	if sum := m.VerificationSummary(ctx, sess, history); sum == nil || len(sum.Attempts) != 1 || sum.Attempts[0].SourceMatch != api.VerificationSourceMatchUnknown {
