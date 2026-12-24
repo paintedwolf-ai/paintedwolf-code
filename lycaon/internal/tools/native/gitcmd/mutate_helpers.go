@@ -19,7 +19,7 @@ import (
 )
 
 func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out *meteredOutput, stderr io.Writer, quiet bool, err error) (toolcontract.ProducerResult, error) {
-	reportObjectFlow(ctx, p, res)
+	reportPlacedFiles(ctx, res)
 	if err != nil {
 		return settleGitError(err, stderr, attemptCertainty(res))
 	}

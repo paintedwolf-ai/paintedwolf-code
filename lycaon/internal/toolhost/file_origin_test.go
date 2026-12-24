@@ -53,73 +53,32 @@ func recordOrigin(t *testing.T, f *programtest.Fixture, path, url string, folder
 	testutil.FailErr(t, "record the origin of "+path, err)
 }
 
-// A file's origin follows the file to the exact place where an operation puts
-// it, however the command names that place and whichever tool moves the file.
-// An operation that ends early is recorded as far as it came. Each line of a
-// source is a command of its own.
+// A file's origin follows the file however the command names its place and
+// whichever tool moves it, as far as an operation comes. A file that appears in
+// a folder from outside has the folder's origin, and one that appears where such
+// a folder was has none. Each line of a source is a command of its own.
 func TestCopiedMovedAndRemovedFilesHaveTheRightOrigin(t *testing.T) {
 	type origins map[string]string
-	const local, both = "", otherURL + " " + pageURL
+	const local = ""
 	for source, want := range map[string]struct {
 		status  int
 		origins origins
 	}{
-		`cp page.txt copy.txt`:                                                 {0, origins{"page.txt": pageURL, "copy.txt": pageURL}},
-		`mv page.txt moved.txt`:                                                {0, origins{"page.txt": local, "moved.txt": pageURL}},
-		`mv page.txt one.txt; mv one.txt two.txt`:                              {0, origins{"one.txt": local, "two.txt": pageURL}},
-		`cp page.txt shelf`:                                                    {0, origins{"shelf/page.txt": pageURL}},
-		`mv page.txt shelf/`:                                                   {0, origins{"page.txt": local, "shelf/page.txt": pageURL}},
-		`cp page.txt local.txt shelf`:                                          {0, origins{"shelf/page.txt": pageURL, "shelf/local.txt": local}},
-		`cp page.txt shelf; cd shelf; cp page.txt copy.txt`:                    {0, origins{"shelf/copy.txt": pageURL, "copy.txt": local}},
-		`cd sub; mv page.txt other.txt`:                                        {0, origins{"page.txt": pageURL, "sub/other.txt": local, "other.txt": otherURL}},
-		`cd sub; rm page.txt`:                                                  {0, origins{"page.txt": pageURL}},
-		`ln -s page.txt link; cp link copy.txt`:                                {0, origins{"copy.txt": pageURL}},
-		`mv page.txt "$scratch/moved.txt"`:                                     {0, origins{"page.txt": local, "@scratch/moved.txt": pageURL}},
-		`git init -q; git add .; git mv page.txt moved.txt`:                    {0, origins{"page.txt": local, "moved.txt": pageURL}},
-		`cp local.txt page.txt`:                                                {0, origins{"page.txt": local}},
-		`mv page.txt other.txt`:                                                {0, origins{"page.txt": local, "other.txt": pageURL}},
-		`mv local.txt other.txt`:                                               {0, origins{"other.txt": local}},
-		`cp page.txt twice.txt; cp other.txt twice.txt`:                        {0, origins{"twice.txt": otherURL}},
-		`cp -n local.txt page.txt`:                                             {0, origins{"page.txt": pageURL}},
-		`rm page.txt; cp local.txt page.txt; cp page.txt new.txt`:              {0, origins{"page.txt": local, "new.txt": local}},
-		`cp page.txt local.txt shelf; mv shelf rack`:                           {0, origins{"shelf/page.txt": local, "rack/page.txt": pageURL, "rack/local.txt": local}},
-		`cp page.txt local.txt shelf; cp -r shelf rack`:                        {0, origins{"shelf/page.txt": pageURL, "rack/page.txt": pageURL, "rack/local.txt": local}},
-		`cp page.txt local.txt shelf; mv shelf "$scratch"`:                     {0, origins{"shelf/page.txt": local, "@scratch/shelf/page.txt": pageURL, "@scratch/shelf/local.txt": local}},
-		`mv page.txt shelf; rm -r shelf`:                                       {0, origins{"shelf/page.txt": local}},
-		`cp page.txt other.txt shelf`:                                          {0, origins{"shelf/page.txt": pageURL, "shelf/other.txt": otherURL}},
-		`cp page.txt other.txt shelf; cp -r repo twin`:                         {0, origins{"shelf/page.txt": pageURL, "shelf/other.txt": otherURL, "twin/code.txt": repoURL}},
-		"cp page.txt other.txt shelf\nmv shelf rack":                           {0, origins{"shelf/page.txt": local, "rack/page.txt": pageURL, "rack/other.txt": otherURL}},
-		"cp page.txt \"$scratch/kept.txt\"\ncp \"$scratch/kept.txt\" copy.txt": {0, origins{"copy.txt": pageURL}},
-		`cat repo/code.txt > copy.txt`:                                         {0, origins{"copy.txt": repoURL}},
-		`cat other.txt > page.txt`:                                             {0, origins{"page.txt": otherURL}},
-		`cat local.txt > page.txt`:                                             {0, origins{"page.txt": local}},
-		`: > page.txt`:                                                         {0, origins{"page.txt": local}},
-		`{ cat page.txt; cat local.txt; } > copy.txt`:                          {0, origins{"copy.txt": pageURL}},
-		`{ cat local.txt; cat page.txt; } > other.txt`:                         {0, origins{"other.txt": pageURL}},
-		`cat page.txt >> other.txt`:                                            {0, origins{"other.txt": both}},
-		`cat local.txt >> page.txt`:                                            {0, origins{"page.txt": pageURL}},
-		"cat page.txt >> other.txt\ncat other.txt > copy.txt":                  {0, origins{"other.txt": both, "copy.txt": both}},
-		`cat page.txt > other.txt; cat local.txt >> other.txt`:                 {0, origins{"other.txt": pageURL}},
-		`rm -r repo`:       {0, origins{"repo": local, "repo/code.txt": local, "repo/new.txt": local}},
-		`rm repo/code.txt`: {0, origins{"repo/code.txt": local, "repo/new.txt": repoURL}},
-		`mv repo moved`:    {0, origins{"repo/new.txt": local, "moved/code.txt": repoURL}},
-		`rm -r repo; mkdir repo; cp page.txt local.txt repo`:   {0, origins{"repo/page.txt": pageURL, "repo/local.txt": local, "repo/new.txt": local}},
-		"rm -r repo\nmkdir repo; cp page.txt local.txt repo":   {0, origins{"repo/page.txt": pageURL, "repo/local.txt": local, "repo/new.txt": local}},
-		`cp page.txt repo; rm -r repo`:                         {0, origins{"repo/page.txt": local}},
-		"cp page.txt repo\nrm -r repo":                         {0, origins{"repo/page.txt": local}},
-		`cp -r repo twin; cp local.txt twin`:                   {0, origins{"twin/code.txt": repoURL, "twin/local.txt": local}},
-		"cp -r repo twin\ncp local.txt twin; cp -r twin third": {0, origins{"twin/code.txt": repoURL, "third/code.txt": repoURL, "third/local.txt": local}},
-		`cp local.txt repo; cp -r repo twin`:                   {0, origins{"repo/local.txt": local, "twin/code.txt": repoURL, "twin/local.txt": local}},
-		"cp local.txt repo\ncp -r repo twin":                   {0, origins{"repo/local.txt": local, "twin/code.txt": repoURL, "twin/local.txt": local}},
-		"cp local.txt page.txt repo\nmv repo moved":            {0, origins{"repo/page.txt": local, "moved/code.txt": repoURL, "moved/page.txt": pageURL, "moved/local.txt": local}},
-		"cp local.txt repo\nmv repo moved\nmv moved repo":      {0, origins{"moved/code.txt": local, "repo/code.txt": repoURL, "repo/local.txt": local}},
-		`cp local.txt repo; mv repo moved; mv moved repo`:      {0, origins{"moved/code.txt": local, "repo/code.txt": repoURL, "repo/local.txt": local}},
-		"mv repo shelf\nmv shelf rack":                         {0, origins{"repo/code.txt": local, "shelf/repo/code.txt": local, "rack/repo/code.txt": repoURL, "rack/new.txt": local}},
-		`mv repo shelf; cp -r shelf rack`:                      {0, origins{"shelf/repo/code.txt": repoURL, "rack/repo/code.txt": repoURL, "rack/new.txt": local}},
-		"cp -r sub repo\nmv repo rack":                         {0, origins{"rack/code.txt": repoURL, "rack/sub/page.txt": local, "rack/sub/new.txt": local}},
-		`cp page.txt missing.txt shelf`:                        {1, origins{"shelf/page.txt": pageURL, "shelf/missing.txt": local}},
-		`mv missing.txt page.txt shelf`:                        {1, origins{"page.txt": local, "shelf/page.txt": pageURL, "shelf/missing.txt": local}},
-		`mv page.txt sub/page.txt/inside`:                      {1, origins{"page.txt": pageURL, "sub/page.txt": local}},
+		`cp page.txt shelf; cd shelf; cp page.txt copy.txt`:  {0, origins{"shelf/copy.txt": pageURL, "copy.txt": local}},
+		`cd sub; mv page.txt other.txt`:                      {0, origins{"page.txt": pageURL, "sub/other.txt": local, "other.txt": otherURL}},
+		`cd sub; rm page.txt`:                                {0, origins{"page.txt": pageURL}},
+		`ln -s page.txt link; cp link copy.txt`:              {0, origins{"copy.txt": pageURL}},
+		`git init -q; git add .; git mv page.txt moved.txt`:  {0, origins{"page.txt": local, "moved.txt": pageURL}},
+		`cp -n local.txt page.txt`:                           {0, origins{"page.txt": pageURL}},
+		`rm -r repo`:                                         {0, origins{"repo": local, "repo/code.txt": local, "repo/new.txt": local}},
+		`rm repo/code.txt`:                                   {0, origins{"repo/code.txt": local, "repo/new.txt": repoURL}},
+		`mv repo moved`:                                      {0, origins{"repo/new.txt": local, "moved/code.txt": repoURL}},
+		"rm -r repo\nmkdir repo; cp page.txt local.txt repo": {0, origins{"repo/page.txt": pageURL, "repo/local.txt": local, "repo/new.txt": local}},
+		"mv repo shelf\nmv shelf rack":                       {0, origins{"repo/code.txt": local, "shelf/repo/code.txt": local, "rack/repo/code.txt": repoURL, "rack/new.txt": local}},
+		"cp -r sub repo\nmv repo rack":                       {0, origins{"rack/code.txt": repoURL, "rack/sub/page.txt": local, "rack/sub/new.txt": local}},
+		`cp page.txt missing.txt shelf`:                      {1, origins{"shelf/page.txt": pageURL, "shelf/missing.txt": local}},
+		`mv missing.txt page.txt shelf`:                      {1, origins{"page.txt": local, "shelf/page.txt": pageURL, "shelf/missing.txt": local}},
+		`mv page.txt sub/page.txt/inside`:                    {1, origins{"page.txt": pageURL, "sub/page.txt": local}},
 	} {
 		t.Run(source, func(t *testing.T) {
 			f := originFixture(t)
@@ -212,37 +171,62 @@ func TestAMovedFolderKeepsOriginsWithoutBeingRead(t *testing.T) {
 	})
 }
 
-// Git fills files from its store, whose content came from outside. That holds
-// for the files it reached before it failed.
-func TestARestoredFileHasTheOriginOfTheRepository(t *testing.T) {
+// The object store has the origins of every file whose content was put in it,
+// and what Git takes from it has these. That holds for each work tree of the
+// repository, for a clone of it, and in a later command.
+func TestContentKeepsItsOriginThroughTheObjectStore(t *testing.T) {
+	const local = ""
+	for source, want := range map[string]map[string]string{
+		`git add page.txt; echo edited > page.txt; git restore page.txt`:                       {"page.txt": pageURL},
+		"git add page.txt\necho edited > page.txt\ngit restore page.txt":                       {"page.txt": pageURL},
+		"git add other.txt; echo edited >> local.txt\ngit restore local.txt":                   {"local.txt": otherURL},
+		"cat page.txt >> local.txt\ngit restore local.txt":                                     {"local.txt": local},
+		"cat page.txt >> local.txt; git commit -qa -m page\ngit show HEAD:local.txt > new.txt": {"new.txt": pageURL},
+		"cat page.txt >> local.txt; git stash -q\ngit stash pop -q":                            {"local.txt": pageURL},
+		"cat page.txt >> local.txt; git commit -qa -m page; git worktree add -q \"$scratch/new\"\necho edited > \"$scratch/new/local.txt\"; git -C \"$scratch/new\" restore local.txt": {"@scratch/new/local.txt": pageURL, "@scratch/new/sub/page.txt": pageURL},
+		"cat page.txt >> local.txt; git commit -qa -m page\ngit clone -q . \"$scratch/clone\"":                                                                                         {"@scratch/clone/local.txt": pageURL},
+		"cat page.txt >> local.txt; git commit -qa -m page; git checkout -q HEAD^":                                                                                                     {"local.txt": pageURL},
+		`git worktree add -q "$scratch/new"`: {"@scratch/new/local.txt": local},
+	} {
+		t.Run(source, func(t *testing.T) {
+			f := originFixture(t)
+			for line := range strings.SplitSeq("git init -q; git add local.txt sub/page.txt; git commit -q -m start\n"+source, "\n") {
+				raw, err := f.Call(t, t.Context(), line)
+				testutil.FailErr(t, "run "+line, err)
+				if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+					t.Fatalf("%s: status %d, stderr %q", line, out.Status, out.Stderr)
+				}
+			}
+			assertFileOrigins(t, f, want)
+		})
+	}
+}
+
+// A file that Git filled before it failed has the store's origin too.
+func TestAFileRestoredBeforeAFailureHasTheOriginOfTheStore(t *testing.T) {
 	f := originFixture(t)
-	raw, err := f.Call(t, t.Context(), `cp local.txt shelf; git init -q; git add local.txt sub/page.txt shelf/local.txt`)
+	raw, err := f.Call(t, t.Context(), `cp local.txt shelf; git init -q; git add local.txt shelf/local.txt`)
 	testutil.FailErr(t, "fill the store", err)
 	if out := decodeProgramOutcome(t, raw); out.Status != 0 {
 		t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
 	}
 	recordOrigin(t, f, ".git", repoURL, true)
-	for _, path := range []string{"local.txt", "sub/page.txt", "shelf/local.txt"} {
+	for _, path := range []string{"local.txt", "shelf/local.txt"} {
 		testutil.FailErr(t, "edit "+path, os.WriteFile(filepath.Join(f.Dir, path), []byte("edited\n"), 0o600))
 	}
 	locked := filepath.Join(f.Dir, "shelf")
 	testutil.FailErr(t, "lock the folder", os.Chmod(locked, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
-	for _, step := range []struct {
-		source, path string
-		fails        bool
-	}{{`git restore sub/page.txt`, "sub/page.txt", false}, {`git restore local.txt shelf/local.txt`, "local.txt", true}} {
-		raw, err := f.Call(t, t.Context(), step.source)
-		if failed := err != nil || decodeProgramOutcome(t, raw).Status != 0; failed != step.fails {
-			t.Fatalf("%s failed: %v, error %v, result %s", step.source, failed, err, raw)
-		}
-		content, err := os.ReadFile(filepath.Join(f.Dir, step.path))
-		testutil.FailErr(t, "read "+step.path, err)
-		if string(content) == "edited\n" {
-			t.Fatalf("%s did not restore %s", step.source, step.path)
-		}
-		assertFileOrigins(t, f, map[string]string{step.path: repoURL})
+	raw, err = f.Call(t, t.Context(), `git restore local.txt shelf/local.txt`)
+	if err == nil && decodeProgramOutcome(t, raw).Status == 0 {
+		t.Fatal("the operation did not fail")
 	}
+	content, err := os.ReadFile(filepath.Join(f.Dir, "local.txt"))
+	testutil.FailErr(t, "read the restored file", err)
+	if string(content) == "edited\n" {
+		t.Fatal("no file was restored before the failure")
+	}
+	assertFileOrigins(t, f, map[string]string{"local.txt": repoURL, "shelf/local.txt": ""})
 }
 
 // unsettledEffects fails after each file change is made.

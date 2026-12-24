@@ -95,7 +95,7 @@ func (o *fileOrigins) add(file string, urls []string, folder bool) {
 	entry, known := o.entries[file]
 	if !known {
 		above, changed := o.entries.folderAbove(file)
-		entry = originEntry{folder: folder, joined: !changed || above.joined}
+		entry = originEntry{urls: above.urls, folder: folder, joined: !changed || above.joined}
 	}
 	entry.urls = appendUniqueProvenanceStrings(slices.Clone(entry.urls), urls...)
 	o.setLocked(file, entry)
@@ -170,6 +170,19 @@ func (o *fileOrigins) changes(readStored func() (evidence.RecordedOrigins, error
 			continue
 		}
 		origins = append(origins, evidence.FileOrigin{Path: file, Folder: entry.folder, URLs: append([]string{}, urls...)})
+		if !entry.folder || !entry.joined {
+			continue
+		}
+		// The new record of the folder would hide what was stored about its files.
+		for _, inside := range stored.Within(file) {
+			name := file + "/" + inside.Path
+			if _, own := entries[name]; own {
+				continue
+			}
+			if nearest, _ := entries.nearest(name); nearest.joined {
+				origins = append(origins, evidence.FileOrigin{Path: name, Folder: inside.Folder, URLs: append([]string{}, entries.of(name, stored)...)})
+			}
+		}
 	}
 	return origins, nil
 }

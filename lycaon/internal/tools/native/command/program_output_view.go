@@ -25,7 +25,7 @@ type trackedStagedOutput struct {
 	commandprogram.StagedOutput
 	run     *programRun
 	path    string
-	appends bool
+	appends bool // to a file that is there
 	mu      sync.Mutex
 	urls    []string
 }
@@ -71,19 +71,21 @@ func (p *trackedOutputPublication) Open(ctx context.Context, destination command
 	if err != nil || staged == nil {
 		return staged, err
 	}
-	rawPath := destination.Target.Value
+	rawPath, appends := destination.Target.Value, strings.HasSuffix(destination.Redirect.Operator, ">>")
 	if p.paths != nil && rawPath != "" {
 		if bound, bindErr := p.paths.Bind(ctx, rawPath, true); bindErr == nil && bound.Null {
 			rawPath = "" // Nothing is kept there.
 		} else if bindErr == nil && bound.Resolved.DisplayPath != "" {
 			rawPath = bound.Resolved.DisplayPath
+			// The staged file takes this place when it is committed.
+			appends = appends && !gone(bound.Resolved.Abs)
 		}
 	}
 	return &trackedStagedOutput{
 		StagedOutput: staged,
 		run:          p.run,
 		path:         p.run.normalizeProvenancePath("", rawPath),
-		appends:      strings.HasSuffix(destination.Redirect.Operator, ">>"),
+		appends:      appends,
 	}, nil
 }
 

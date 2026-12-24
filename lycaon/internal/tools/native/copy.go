@@ -160,10 +160,10 @@ func (op *CopyOperation) CopyPair(ctx context.Context, pair FilePair, tctx tools
 	}
 	defer func() {
 		for _, folder := range result.folders {
-			recordOrigins(evidence.FileChange{Kind: evidence.FileCopied, Path: folder.To, From: folder.From, Folder: true})
+			recordOrigins(evidence.FileChange{Kind: evidence.FileWritten, Path: folder.To, From: []string{folder.From}, Folder: true})
 		}
 		for _, copied := range result.Copied {
-			recordOrigins(evidence.FileChange{Kind: evidence.FileCopied, Path: filepath.FromSlash(copied.To), From: filepath.FromSlash(copied.From)})
+			recordOrigins(evidence.FileChange{Kind: evidence.FileWritten, Path: filepath.FromSlash(copied.To), From: []string{filepath.FromSlash(copied.From)}})
 		}
 	}()
 	defer func() {

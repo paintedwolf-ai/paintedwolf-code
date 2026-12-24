@@ -86,17 +86,20 @@ func (r *programRun) recordFileChange(change evidence.FileChange, stored evidenc
 	origins := &r.provenance.origins
 	path := r.normalizeProvenancePath("", change.Path)
 	switch change.Kind {
-	case evidence.FileCopied:
-		urls := origins.of(r.normalizeProvenancePath("", change.From), stored)
-		if content, err := filepath.EvalSymlinks(change.From); err == nil && content != change.From {
-			urls = appendUniqueProvenanceStrings(urls, origins.of(r.normalizeProvenancePath("", content), stored)...)
-		}
-		if !slices.Equal(origins.of(path, stored), urls) {
+	case evidence.FileWritten:
+		if urls := r.originsOfContent(change.From, stored); !slices.Equal(origins.of(path, stored), urls) {
 			origins.replace(path, urls, change.Folder)
 		}
+	case evidence.FileJoined:
+		urls := r.originsOfContent(change.From, stored)
+		for _, from := range change.From {
+			for _, inside := range origins.within(r.normalizeProvenancePath("", from), stored) {
+				urls = appendUniqueProvenanceStrings(urls, inside.URLs...)
+			}
+		}
+		origins.add(path, urls, change.Folder)
 	case evidence.FileMoved:
-		info, err := os.Lstat(change.Path)
-		origins.move(r.normalizeProvenancePath("", change.From), path, err == nil && info.IsDir(), stored)
+		origins.move(r.normalizeProvenancePath("", change.From[0]), path, change.Folder, stored)
 	case evidence.FileRemoved:
 		if gone(change.Path) {
 			origins.replace(path, nil, change.Folder)
@@ -108,6 +111,17 @@ func (r *programRun) recordFileChange(change evidence.FileChange, stored evidenc
 			}
 		}
 	}
+}
+
+func (r *programRun) originsOfContent(paths []string, stored evidence.RecordedOrigins) []string {
+	var urls []string
+	for _, path := range paths {
+		urls = appendUniqueProvenanceStrings(urls, r.provenance.origins.of(r.normalizeProvenancePath("", path), stored)...)
+		if content, err := filepath.EvalSymlinks(path); err == nil && content != path {
+			urls = appendUniqueProvenanceStrings(urls, r.provenance.origins.of(r.normalizeProvenancePath("", content), stored)...)
+		}
+	}
+	return urls
 }
 
 func gone(path string) bool {

@@ -149,7 +149,7 @@ func (m GitMutations) Commit(ctx context.Context, tc tools.ToolContext, request 
 		return hash, staging, err
 	}
 	if err := finish(); err != nil {
-		return "", git.CommitStaging{}, err
+		return "", staging, err
 	}
 	return hash, staging, nil
 }
