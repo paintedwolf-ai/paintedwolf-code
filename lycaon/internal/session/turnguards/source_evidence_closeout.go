@@ -2,6 +2,7 @@ package turnguards
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
@@ -41,11 +42,12 @@ func (m *Service) SourceEvidence(
 		return nil, false
 	}
 	passed, _, exhausted, err := m.Verification.GateState(ctx, sess, history)
+	if err != nil {
+		// A new check can still settle this, so the refusal asks for one.
+		slog.ErrorContext(ctx, "Read verification evidence", "session_id", sess.ID, "error", err)
+	}
 	if passed || exhausted || blocked {
 		return nil, false
-	}
-	if err != nil {
-		return refuseUnread(err)
 	}
 	return m.ToolPolicy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {
 		gc.Progress.VerifyRequired = true
