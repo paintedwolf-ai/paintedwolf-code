@@ -17,7 +17,8 @@ import (
 func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolrejection.ToolReject {
 	var shape *shell.UnsupportedShapeError
 	if errors.As(err, &shape) {
-		data := map[string]any{"command": "sqlite3", "database_shape_reason": string(shape.Reason)}
+		data := map[string]any{"command": "sqlite3"}
+		noteDatabaseShape(data, shape.Reason)
 		if shape.Object != "" {
 			data["database_objects"] = []string{shape.Object}
 		}
@@ -53,6 +54,16 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	}
 	code := classifyDatabaseKind(data, reason)
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
+}
+
+// noteDatabaseShape records which kind of table change cannot be saved.
+func noteDatabaseShape(data map[string]any, reason shell.UnsupportedShapeReason) {
+	switch reason {
+	case shell.ShapeNullableKey:
+		data["database_shape_nullable_key"] = true
+	case shell.ShapeWithoutRowIDSchemaChange:
+		data["database_shape_without_rowid"] = true
+	}
 }
 
 // classifyDatabaseKind records the one typed cause for a stop and selects its

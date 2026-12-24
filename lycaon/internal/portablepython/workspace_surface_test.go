@@ -280,6 +280,40 @@ def run_surface(connect_fn):
     obs["ac_false_to_true"] = db4.in_transaction
     db4.close()
 
+    # 9. Savepoints: nested, rolled back, released, and opening a transaction.
+    sdb = connect_fn(isolation_level=None)
+    names = lambda: [r[0] for r in sdb.execute("SELECT name FROM items WHERE name LIKE 'sp_%' ORDER BY id")]
+    sdb.execute("SAVEPOINT outer_sp")
+    obs["sp_open"] = sdb.in_transaction
+    sdb.execute("INSERT INTO items(name, qty) VALUES ('sp_a', 1)")
+    sdb.execute("SAVEPOINT inner_sp")
+    sdb.execute("INSERT INTO items(name, qty) VALUES ('sp_b', 2)")
+    sdb.execute("UPDATE items SET qty = 9 WHERE name = 'sp_a'")
+    sdb.execute("ROLLBACK TO inner_sp")
+    obs["sp_inner_undone"] = (sdb.in_transaction, names(), sdb.execute("SELECT qty FROM items WHERE name='sp_a'").fetchone())
+    sdb.execute("INSERT INTO items(name, qty) VALUES ('sp_c', 3)")
+    sdb.execute("RELEASE inner_sp")
+    obs["sp_inner_released"] = (sdb.in_transaction, names())
+    sdb.execute("RELEASE outer_sp")
+    obs["sp_outer_released"] = (sdb.in_transaction, names())
+    sdb.execute("BEGIN")
+    sdb.execute("INSERT INTO items(name, qty) VALUES ('sp_d', 4)")
+    sdb.execute("SAVEPOINT late_sp")
+    sdb.execute("INSERT INTO items(name, qty) VALUES ('sp_e', 5)")
+    sdb.execute("ROLLBACK TO late_sp")
+    sdb.execute("COMMIT")
+    obs["sp_commit_keeps_outer"] = (sdb.in_transaction, names())
+    sdb.execute("SAVEPOINT lost_sp")
+    sdb.execute("INSERT INTO items(name, qty) VALUES ('sp_f', 6)")
+    sdb.execute("ROLLBACK")
+    obs["sp_full_rollback"] = (sdb.in_transaction, names())
+    try:
+        sdb.execute("ROLLBACK TO absent_sp")
+        raise AssertionError("rolled back to a savepoint that does not exist")
+    except sqlite3.OperationalError as exc:
+        obs["sp_absent"] = (type(exc).__name__, sdb.in_transaction)
+    sdb.close()
+
     final = connect_fn()
     obs["final_rows"] = final.execute("SELECT name, qty FROM items ORDER BY id").fetchall()
     final.close()
@@ -454,6 +488,40 @@ def run_implicit_and_mode_switch(connect_fn):
     isodb.rollback()
     obs["iso_live_after_rb"] = isodb.in_transaction
     isodb.close()
+
+    # 9. Savepoints: nested, rolled back, released, and opening a transaction.
+    sdb = connect_fn(isolation_level=None)
+    names = lambda: [r[0] for r in sdb.execute("SELECT name FROM items WHERE name LIKE 'sp_%' ORDER BY id")]
+    sdb.execute("SAVEPOINT outer_sp")
+    obs["sp_open"] = sdb.in_transaction
+    sdb.execute("INSERT INTO items(name, qty) VALUES ('sp_a', 1)")
+    sdb.execute("SAVEPOINT inner_sp")
+    sdb.execute("INSERT INTO items(name, qty) VALUES ('sp_b', 2)")
+    sdb.execute("UPDATE items SET qty = 9 WHERE name = 'sp_a'")
+    sdb.execute("ROLLBACK TO inner_sp")
+    obs["sp_inner_undone"] = (sdb.in_transaction, names(), sdb.execute("SELECT qty FROM items WHERE name='sp_a'").fetchone())
+    sdb.execute("INSERT INTO items(name, qty) VALUES ('sp_c', 3)")
+    sdb.execute("RELEASE inner_sp")
+    obs["sp_inner_released"] = (sdb.in_transaction, names())
+    sdb.execute("RELEASE outer_sp")
+    obs["sp_outer_released"] = (sdb.in_transaction, names())
+    sdb.execute("BEGIN")
+    sdb.execute("INSERT INTO items(name, qty) VALUES ('sp_d', 4)")
+    sdb.execute("SAVEPOINT late_sp")
+    sdb.execute("INSERT INTO items(name, qty) VALUES ('sp_e', 5)")
+    sdb.execute("ROLLBACK TO late_sp")
+    sdb.execute("COMMIT")
+    obs["sp_commit_keeps_outer"] = (sdb.in_transaction, names())
+    sdb.execute("SAVEPOINT lost_sp")
+    sdb.execute("INSERT INTO items(name, qty) VALUES ('sp_f', 6)")
+    sdb.execute("ROLLBACK")
+    obs["sp_full_rollback"] = (sdb.in_transaction, names())
+    try:
+        sdb.execute("ROLLBACK TO absent_sp")
+        raise AssertionError("rolled back to a savepoint that does not exist")
+    except sqlite3.OperationalError as exc:
+        obs["sp_absent"] = (type(exc).__name__, sdb.in_transaction)
+    sdb.close()
 
     final = connect_fn()
     obs["final_rows"] = final.execute("SELECT name, qty FROM items ORDER BY id").fetchall()

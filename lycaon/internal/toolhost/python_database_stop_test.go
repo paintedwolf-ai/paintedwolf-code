@@ -256,7 +256,7 @@ func TestDatabaseStopHandlesConflictAndUnsupportedShape(t *testing.T) {
 		Reason: shell.ShapeNullableKey,
 		Object: "events",
 	}, shell.Result{})
-	if shape.Code != policycode.CommandDatabaseShapeUnsupported || shape.Data["database_shape_reason"] != string(shell.ShapeNullableKey) || !slices.Equal(shape.Data["database_objects"].([]string), []string{"events"}) {
+	if shape.Code != policycode.CommandDatabaseShapeUnsupported || shape.Data["database_shape_nullable_key"] != true || !slices.Equal(shape.Data["database_objects"].([]string), []string{"events"}) {
 		t.Fatalf("unexpected shape stop: %+v", shape)
 	}
 	conflict := DatabaseStop(shell.Stale, &shell.ConflictError{
@@ -619,7 +619,7 @@ db2.close()
 			t.Fatalf("unexpected shape rule/code: codes=%v rule=%v", refusal.Facts.Codes, d[oar.PolicyRuleDetailKey])
 		}
 		assertRuleBranchTaken(t, obs, policycode.CommandDatabaseShapeUnsupported.String(), "when", 1, 0)
-		if d["database_commits"] != int64(0) || d["database_published_files"] != int64(0) || d["program_completed_effects"] != int64(0) || d["program_uncertain_effects"] != int64(0) || d["program_effects_final"] != true || d["database_shape_reason"] != string(shell.ShapeNullableKey) {
+		if d["database_commits"] != int64(0) || d["database_published_files"] != int64(0) || d["program_completed_effects"] != int64(0) || d["program_uncertain_effects"] != int64(0) || d["program_effects_final"] != true || d["database_shape_nullable_key"] != true {
 			t.Fatalf("unexpected delivered shape facts: %+v", d)
 		}
 		if _, hasNext := d[api.ToolFeedbackNextCalls]; hasNext {

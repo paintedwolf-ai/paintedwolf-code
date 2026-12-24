@@ -478,83 +478,110 @@ with open("/workspace/m.txt", "w") as f:
 	}
 
 	// 2. Genuine commit-time conflict on second root AFTER whole-call preflight
-	// succeeded preserves first root with restore offered and classifies second separately.
-	t.Run("commit_time_conflict_on_second_root", func(t *testing.T) {
-		private, frame, b, budget, order, rootsMap, writableMap, keys, committedPaths := setupMultiRootStaged(t, false)
-		firstName, secondName := order[0], order[1]
-		beforeGen0 := queryInt64(t, committedPaths[firstName], "SELECT generation FROM howl_owner WHERE id=1")
-		receipts := settlementtest.Open(t, t.TempDir())
-		memStore := pythondocuments.NewMemoryDocumentStore()
-		svc := newRealPortablePythonService(t)
+	// succeeded preserves first root with restore offered and classifies second separately,
+	// also when a file the program wrote changed in the same moment.
+	for _, fileChanged := range []bool{false, true} {
+		t.Run(fmt.Sprintf("commit_time_conflict_on_second_root/file_changed=%t", fileChanged), func(t *testing.T) {
+			private, frame, b, budget, order, rootsMap, writableMap, keys, committedPaths := setupMultiRootStaged(t, false)
+			firstName, secondName := order[0], order[1]
+			beforeGen0 := queryInt64(t, committedPaths[firstName], "SELECT generation FROM howl_owner WHERE id=1")
+			receipts := settlementtest.Open(t, t.TempDir())
+			memStore := pythondocuments.NewMemoryDocumentStore()
+			target := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "m.txt"}
+			_, err := memStore.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
+				Target: target, BaseRevision: pythondocuments.DocumentRevision{RootID: "default", Absent: true}, Bytes: []byte("v1"), Mode: 0o600, Create: true,
+			})
+			testutil.FailErr(t, "seed file", err)
+			wantFile := "v1"
+			svc := newRealPortablePythonService(t)
 
-		resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
-			ExecutionID: "multi-commit-conflict",
-			RawArgs: map[string]any{"code": `
+			resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
+				ExecutionID: "multi-commit-conflict",
+				RawArgs: map[string]any{"code": `
 import os, sqlite3
 for name in ("` + firstName + `", "` + secondName + `"):
     db = sqlite3.connect(os.environ['db'] + '/' + name)
     db.execute("DELETE FROM t WHERE id=1")
     db.commit()
     db.close()
+with open("/workspace/m.txt") as f:
+    assert f.read() == "v1"
 with open("/workspace/m.txt", "w") as f:
     f.write("must-not-publish")
 `},
-			CallID:     "multi-commit-conflict",
-			Actor:      "coordinator",
-			View:       "primary",
-			Surface:    "agent",
-			Store:      memStore,
-			RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
-			Settlement: portablepython.SettlementOptions{Store: receipts},
-			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
-				return portablepython.Databases{
-					Namespace: frame.Namespace(),
-					Order:     order,
-					Roots:     rootsMap,
-					Writable:  writableMap,
-					Broker:    b,
-					Budget:    budget,
-					Validate: func(ctx context.Context, _ ...string) error {
-						return frame.Guard(ctx, keys, func() error { return nil })
-					},
-					SettlementStore: receipts,
-					AdmitWrite:      func(context.Context, string, shell.Write) error { return nil },
-					StepHook: func(ctx context.Context, step string) error {
-						if step == "after_db_save:"+firstName {
-							// Concurrent external write bumps second root AFTER preflight and AFTER first root commits.
-							r, rErr := shell.Run(ctx, shell.Invocation{
-								Args:        []string{rootsMap[secondName], "INSERT INTO t VALUES(99,'concurrent')"},
-								Broker:      b,
-								Budget:      budget,
-								OperationID: "concurrent-second-root",
-								AdmitWrite:  func(context.Context, shell.Write) error { return nil },
-							})
-							if rErr != nil || r.Status != 0 {
-								return fmt.Errorf("concurrent write failed: %+v %w", r, rErr)
+				CallID:     "multi-commit-conflict",
+				Actor:      "coordinator",
+				View:       "primary",
+				Surface:    "agent",
+				Store:      memStore,
+				RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
+				Settlement: portablepython.SettlementOptions{Store: receipts},
+				Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
+					return portablepython.Databases{
+						Namespace: frame.Namespace(),
+						Order:     order,
+						Roots:     rootsMap,
+						Writable:  writableMap,
+						Broker:    b,
+						Budget:    budget,
+						Validate: func(ctx context.Context, _ ...string) error {
+							return frame.Guard(ctx, keys, func() error { return nil })
+						},
+						SettlementStore: receipts,
+						AdmitWrite:      func(context.Context, string, shell.Write) error { return nil },
+						StepHook: func(ctx context.Context, step string) error {
+							if step == "after_db_save:"+firstName {
+								// Concurrent external write bumps second root AFTER preflight and AFTER first root commits.
+								r, rErr := shell.Run(ctx, shell.Invocation{
+									Args:        []string{rootsMap[secondName], "INSERT INTO t VALUES(99,'concurrent')"},
+									Broker:      b,
+									Budget:      budget,
+									OperationID: "concurrent-second-root",
+									AdmitWrite:  func(context.Context, shell.Write) error { return nil },
+								})
+								if rErr != nil || r.Status != 0 {
+									return fmt.Errorf("concurrent write failed: %+v %w", r, rErr)
+								}
+								if !fileChanged {
+									return nil
+								}
+								snap, errno := memStore.StatDocument(ctx, target)
+								if errno != 0 {
+									return fmt.Errorf("stat file: %v", errno)
+								}
+								wantFile = "external-v2"
+								_, wErr := memStore.PublishWrite(ctx, pythondocuments.PublishWriteRequest{Target: target, BaseRevision: snap.Revision, Bytes: []byte(wantFile), Mode: 0o600})
+								return wErr
 							}
-						}
-						return nil
-					},
-				}, nil
-			}},
+							return nil
+						},
+					}, nil
+				}},
+			})
+			testutil.FailErr(t, "execute", err)
+			if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePartialSettlement || !resp.Databases.RestoreAvailable {
+				t.Fatalf("expected partial_settlement with restore, got %+v", resp.Databases)
+			}
+			if len(resp.Databases.RootOutcomes) != 2 || resp.Databases.RootOutcomes[0].Outcome != portablepython.DatabasePublished || !resp.Databases.RootOutcomes[0].RestoreAvailable || resp.Databases.RootOutcomes[1].Outcome != portablepython.DatabaseRefused {
+				t.Fatalf("unexpected per-root outcomes: %+v", resp.Databases.RootOutcomes)
+			}
+			if got := queryInt64(t, committedPaths[firstName], "SELECT generation FROM howl_owner WHERE id=1"); got != beforeGen0+1 {
+				t.Fatalf("first root did not commit: gen=%d want %d", got, beforeGen0+1)
+			}
+			if got := queryInt64(t, committedPaths[secondName], "SELECT count(*) FROM t WHERE id IN (1, 99)"); got != 2 {
+				t.Fatalf("second root lost a row it should keep: %d of 2", got)
+			}
+			if snap, errno := memStore.ReadDocument(t.Context(), target); errno != 0 || string(snap.Bytes) != wantFile {
+				t.Fatalf("file written after the second root failed: errno=%v bytes=%q want %q", errno, snap.Bytes, wantFile)
+			}
+			if resp.Settlement != nil && len(resp.Settlement.Published) != 0 {
+				t.Fatalf("report names files that were not written: %+v", resp.Settlement.Published)
+			}
+			if left, err := os.ReadDir(filepath.Join(private, "staged")); err != nil || len(left) != 0 {
+				t.Fatalf("staged images left behind: %v %v", left, err)
+			}
 		})
-		testutil.FailErr(t, "execute", err)
-		if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePartialSettlement || !resp.Databases.RestoreAvailable {
-			t.Fatalf("expected partial_settlement with restore, got %+v", resp.Databases)
-		}
-		if len(resp.Databases.RootOutcomes) != 2 || resp.Databases.RootOutcomes[0].Outcome != portablepython.DatabasePublished || !resp.Databases.RootOutcomes[0].RestoreAvailable || resp.Databases.RootOutcomes[1].Outcome != portablepython.DatabaseRefused {
-			t.Fatalf("unexpected per-root outcomes: %+v", resp.Databases.RootOutcomes)
-		}
-		if got := queryInt64(t, committedPaths[firstName], "SELECT generation FROM howl_owner WHERE id=1"); got != beforeGen0+1 {
-			t.Fatalf("first root did not commit: gen=%d want %d", got, beforeGen0+1)
-		}
-		if _, errno := memStore.StatDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "m.txt"}); errno != pythonruntime.ErrnoENOENT {
-			t.Fatalf("file published despite second root commit failure: errno=%v", errno)
-		}
-		if left, err := os.ReadDir(filepath.Join(private, "staged")); err != nil || len(left) != 0 {
-			t.Fatalf("staged images left behind: %v %v", left, err)
-		}
-	})
+	}
 }
 
 // TestUncleanSettlementDiscardsStagedAndReportsIt verifies that an unhandled

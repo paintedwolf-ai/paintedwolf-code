@@ -77,8 +77,9 @@ func (f fileSettlement) publish(ctx context.Context, changes []pythondocuments.S
 	return f.finish(ctx, dec, newSettlementSteps(changes))
 }
 
-// finish makes the saved changes one by one and saves the end. dec stays
-// pending when that end could not be saved.
+// finish makes the saved changes one by one and saves the end. Until there is
+// an end, the steps alone tell what was made. dec stays pending when the end
+// could not be saved.
 func (f fileSettlement) finish(ctx context.Context, dec *SettlementDecision, steps []settlementStep) (*SettlementDecision, *pythonruntime.SettlementReport, error) {
 	if f.overlay != nil {
 		defer f.overlay.ClearOverlay()
@@ -92,8 +93,8 @@ func (f fileSettlement) finish(ctx context.Context, dec *SettlementDecision, ste
 	if err == nil {
 		end.Decision = DatabasePublished
 		end.CommittedSteps = appendUniqueStep(slices.Clone(end.CommittedSteps), "overlay_publish")
-	} else {
-		end.endFileChanges(err)
+	} else if !end.endFileChanges(err) {
+		return &end, report, err
 	}
 	if saveErr := f.settlements.Save(ctx, end); saveErr != nil {
 		return dec, report, &settlementPersistenceError{op: "save the end of the file changes", err: saveErr, during: err}
@@ -144,12 +145,7 @@ func (f fileSettlement) makeChange(ctx context.Context, execID string, position 
 	change.OperationID = pythondocuments.OperationIdentity(execID, change.Operation, change.Target, change.Source)
 	change, landing := expected.Begin(ctx, change)
 	ledger := &stepLedger{store: f.settlements, executionID: execID, position: position, step: step, landing: landing}
-	recorded, keepsParts := f.documents.(interface {
-		SetOperationLedger(pythondocuments.OperationLedger)
-	})
-	if keepsParts {
-		recorded.SetOperationLedger(ledger)
-	}
+	f.documents.SetOperationLedger(ledger)
 	made, committed, err := pythondocuments.PublishStagedMutation(context.WithoutCancel(ctx), f.documents, f.overlay, change)
 	report.Published = append(report.Published, made.Published...)
 	report.Conflicts = append(report.Conflicts, made.Conflicts...)
@@ -168,9 +164,6 @@ func (f fileSettlement) makeChange(ctx context.Context, execID string, position 
 	}
 	if err := f.step(ctx, "overlay_mutation_before_save:"+name); err != nil {
 		return err
-	}
-	if !keepsParts {
-		next.expect(landing.Folders(ctx))
 	}
 	next.expect(landing.Target(committed))
 	next.finished = true
