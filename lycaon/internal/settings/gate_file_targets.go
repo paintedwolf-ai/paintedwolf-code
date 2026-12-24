@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -151,7 +152,11 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 			target.ProtectedSubject = m.Protected
 		}
 		// Credential files ask on write inside roots too; overlays cannot remove the class.
-		if mode == gate.ModeWrite && protectedpath.IsCredentialFile(path) {
+		stored := storedPath(action, paths, i)
+		if mode == gate.ModeWrite && (protectedpath.AsksWhenWritten(path) || protectedpath.AsksWhenWritten(stored)) {
+			target.ProtectedSubject = true
+		}
+		if protectedpath.IsPublicKeyFile(stored) && storesPrivateKey(stored) {
 			target.ProtectedSubject = true
 		}
 		// Protected writes and key material remain reviewable inside roots.
@@ -165,6 +170,32 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 		}
 	}
 	return targets
+}
+
+// storedPath follows links to the file an action reaches through paths[i].
+func storedPath(action hitl.ProposedAction, paths []string, i int) string {
+	path := strings.TrimSpace(paths[i])
+	if resolved := action.Invocation.ResolvedFiles; len(resolved) == len(paths) && strings.TrimSpace(resolved[i]) != "" {
+		path = strings.TrimSpace(resolved[i])
+	}
+	if !filepath.IsAbs(path) && !strings.HasPrefix(path, "~") {
+		path = filepath.Join(action.Scope.ProjectDir, path)
+	}
+	return pathgrant.Canonical(path)
+}
+
+// storesPrivateKey reports a private key saved in the file, whatever its name says.
+func storesPrivateKey(path string) bool {
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = file.Close() }()
+	head, err := io.ReadAll(io.LimitReader(file, 64<<10))
+	return err == nil && protectedpath.HoldsPrivateKey(string(head))
 }
 
 func pathWithinFileAuthority(action hitl.ProposedAction, roots []string, path string, write bool) bool {

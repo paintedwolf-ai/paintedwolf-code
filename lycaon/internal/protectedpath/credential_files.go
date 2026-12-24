@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/pkg/pathglob"
@@ -24,20 +23,25 @@ const (
 
 // credentialFileCatalog is the bundled credential-file catalog.
 type credentialFileCatalog struct {
-	Version      int      `yaml:"version"`
-	PrivateKeys  []string `yaml:"private_keys"`
-	Credentials  []string `yaml:"credentials"`
-	ToolSettings []string `yaml:"tool_settings"`
-	Folders      []string `yaml:"folders"`
-	Public       []string `yaml:"public"`
-	PublicFields []string `yaml:"public_fields"`
+	Version                int      `yaml:"version"`
+	PrivateKeys            []string `yaml:"private_keys"`
+	KeyStores              []string `yaml:"key_stores"`
+	Credentials            []string `yaml:"credentials"`
+	ToolSettings           []string `yaml:"tool_settings"`
+	Examples               []string `yaml:"examples"`
+	PublicKeys             []string `yaml:"public_keys"`
+	SourceEndings          []string `yaml:"source_endings"`
+	CertificateAuthorities []string `yaml:"certificate_authorities"`
+	PublicFields           []string `yaml:"public_fields"`
 }
 
 var (
-	credentialCatalog           = mustLoadCredentialFileCatalog(config.ReadEmbedded)
-	staticRuleSetCompilations   atomic.Int64
-	compiledCredentialFiles     = compileStaticCredentialRules(credentialCatalog.fileGlobs())
-	compiledPublicCredentialSet = compileStaticCredentialRules(anywhere(credentialCatalog.Public))
+	credentialCatalog  = mustLoadCredentialFileCatalog(config.ReadEmbedded)
+	credentialRules    = pathglob.Compile(anywhere(credentialCatalog.credentials()))
+	notCredentialRules = pathglob.Compile(anywhere(credentialCatalog.exemptions()))
+	keyStoreRules      = pathglob.Compile(anywhere(credentialCatalog.KeyStores))
+	publicKeyRules     = pathglob.Compile(anywhere(credentialCatalog.PublicKeys))
+	authorityRules     = pathglob.Compile(anywhere(credentialCatalog.CertificateAuthorities))
 )
 
 // mustLoadCredentialFileCatalog reads the embedded catalog. It cannot be
@@ -62,77 +66,104 @@ func parseCredentialFileCatalog(raw []byte) (credentialFileCatalog, error) {
 	if catalog.Version != 1 {
 		return credentialFileCatalog{}, fmt.Errorf("version %d is not supported", catalog.Version)
 	}
-	if len(catalog.PrivateKeys) == 0 || len(catalog.Credentials) == 0 {
-		return credentialFileCatalog{}, fmt.Errorf("private_keys and credentials need names")
-	}
-	for _, name := range slices.Concat(catalog.PrivateKeys, catalog.Credentials, catalog.ToolSettings) {
-		if strings.Contains(name, "/") {
-			return credentialFileCatalog{}, fmt.Errorf("name %q is a path", name)
+	for block, entries := range map[string][]string{
+		"private_keys": catalog.PrivateKeys, "key_stores": catalog.KeyStores, "credentials": catalog.Credentials,
+		"tool_settings": catalog.ToolSettings, "examples": catalog.Examples, "public_keys": catalog.PublicKeys,
+		"source_endings": catalog.SourceEndings, "certificate_authorities": catalog.CertificateAuthorities,
+		"public_fields": catalog.PublicFields,
+	} {
+		if len(entries) == 0 {
+			return credentialFileCatalog{}, fmt.Errorf("%s needs entries", block)
 		}
-	}
-	for _, glob := range append(catalog.fileGlobs(), anywhere(catalog.Public)...) {
-		if _, err := path.Match(glob, ""); err != nil || glob == "" || glob == "**/" || strings.TrimSpace(glob) != glob || strings.ToLower(glob) != glob {
-			return credentialFileCatalog{}, fmt.Errorf("glob %q must be a lowercase pattern without padding", glob)
+		for _, entry := range entries {
+			if _, err := path.Match(entry, ""); err != nil || entry == "" || strings.TrimSpace(entry) != entry || strings.ToLower(entry) != entry {
+				return credentialFileCatalog{}, fmt.Errorf("%s: %q must be a lowercase pattern without padding", block, entry)
+			}
 		}
 	}
 	return catalog, nil
 }
 
-func (c credentialFileCatalog) fileGlobs() []string {
-	return append(anywhere(slices.Concat(c.PrivateKeys, c.Credentials, c.ToolSettings)), c.Folders...)
+func (c credentialFileCatalog) credentials() []string {
+	return slices.Concat(c.PrivateKeys, c.KeyStores, c.Credentials, c.ToolSettings)
 }
 
-// anywhere matches names in every folder.
-func anywhere(names []string) []string {
-	globs := make([]string, len(names))
-	for i, name := range names {
-		globs[i] = "**/" + name
+func (c credentialFileCatalog) exemptions() []string {
+	globs := slices.Concat(c.Examples, c.PublicKeys, c.CertificateAuthorities)
+	for _, ending := range c.SourceEndings {
+		globs = append(globs, "id_*"+ending)
 	}
 	return globs
 }
 
-// CredentialNames returns the basename globs of one group.
+// anywhere matches entries in every folder.
+func anywhere(entries []string) []string {
+	globs := make([]string, len(entries))
+	for i, entry := range entries {
+		globs[i] = "**/" + entry
+	}
+	return globs
+}
+
+// CredentialNames returns the globs of one group.
 func CredentialNames(group CredentialGroup) ([]string, error) {
 	switch group {
 	case PrivateKeys:
-		return slices.Clone(credentialCatalog.PrivateKeys), nil
+		return slices.Concat(credentialCatalog.PrivateKeys, credentialCatalog.KeyStores), nil
 	case Credentials:
 		return slices.Clone(credentialCatalog.Credentials), nil
 	}
 	return nil, fmt.Errorf("credential file group %q is not one of %s, %s", group, PrivateKeys, Credentials)
 }
 
-// MatchesCredentialName reports whether a file's basename matches one glob from
-// CredentialNames and the file is not public.
+// MatchesCredentialName reports whether a credential file matches one glob from
+// CredentialNames.
 func MatchesCredentialName(glob, file string) bool {
 	rel, ok := normalizeCredentialRel(file)
-	if !ok {
-		return false
-	}
-	folded := strings.ToLower(rel)
-	return pathglob.Match(glob, path.Base(folded)) && !compiledPublicCredentialSet.MatchCandidate(pathglob.PrepareCandidate(folded))
+	return ok && pathglob.Match("**/"+glob, strings.ToLower(rel)) && IsCredentialFile(file)
 }
-
-// PublicCredentialFields returns the JSON keys whose values are no credential.
-func PublicCredentialFields() []string { return slices.Clone(credentialCatalog.PublicFields) }
 
 // IsPublicCredentialField reports a JSON key whose value is no credential.
 func IsPublicCredentialField(key string) bool {
 	return slices.Contains(credentialCatalog.PublicFields, key)
 }
 
-func compileStaticCredentialRules(patterns []string) pathglob.RuleSet {
-	staticRuleSetCompilations.Add(1)
-	return pathglob.Compile(patterns)
-}
-
 // IsCredentialFile reports whether a path holds credentials, in any letter case.
 func IsCredentialFile(path string) bool {
 	cand, ok := prepareCredentialCandidate(path)
-	if !ok {
-		return false
-	}
-	return compiledCredentialFiles.MatchCandidate(cand) && !compiledPublicCredentialSet.MatchCandidate(cand)
+	return ok && credentialRules.MatchCandidate(cand) && !notCredentialRules.MatchCandidate(cand)
+}
+
+// AsksWhenWritten reports whether changing a path needs a person: it holds
+// credentials, or decides which certificate authorities a program trusts.
+func AsksWhenWritten(path string) bool {
+	cand, ok := prepareCredentialCandidate(path)
+	return ok && (authorityRules.MatchCandidate(cand) ||
+		credentialRules.MatchCandidate(cand) && !notCredentialRules.MatchCandidate(cand))
+}
+
+// IsKeyStore reports a binary store whose values the host cannot read.
+func IsKeyStore(path string) bool {
+	cand, ok := prepareCredentialCandidate(path)
+	return ok && keyStoreRules.MatchCandidate(cand)
+}
+
+// IsPublicKeyFile reports a name used for the public half of a key pair. Its
+// content decides whether that is true: see HoldsPrivateKey.
+func IsPublicKeyFile(path string) bool {
+	cand, ok := prepareCredentialCandidate(path)
+	return ok && publicKeyRules.MatchCandidate(cand)
+}
+
+// MayHoldReadableCredentials reports whether a path's content has to be read to
+// register its values.
+func MayHoldReadableCredentials(path string) bool {
+	return IsPublicKeyFile(path) || IsCredentialFile(path) && !IsKeyStore(path)
+}
+
+// HoldsPrivateKey reports whether text contains a PEM private key.
+func HoldsPrivateKey(text string) bool {
+	return strings.Contains(text, "PRIVATE KEY-----")
 }
 
 func prepareCredentialCandidate(path string) (pathglob.Candidate, bool) {

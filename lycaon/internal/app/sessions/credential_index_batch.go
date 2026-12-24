@@ -192,7 +192,7 @@ func isProvenIrrelevantContent(root *credentialRoot, ev repochange.Event) bool {
 		if norm == "" || norm == "." {
 			return false
 		}
-		if protectedpath.IsCredentialFile(norm) || root.hasKnownMatchLocked(norm) {
+		if protectedpath.MayHoldReadableCredentials(norm) || root.hasKnownMatchLocked(norm) {
 			return false
 		}
 	}
@@ -425,7 +425,7 @@ func appendEventScopesLocked(root *credentialRoot, ev repochange.Event, scopes *
 				return false
 			}
 			if ch.Kind == repochange.WorktreeChangeContent &&
-				!protectedpath.IsCredentialFile(norm) &&
+				!protectedpath.MayHoldReadableCredentials(norm) &&
 				!root.hasKnownMatchLocked(norm) {
 				continue
 			}

@@ -78,7 +78,8 @@ func (tc ToolContext) ObserveCredentialDelivery(ctx context.Context, absPath, di
 	if root, path, ok := tc.SourceLocation(absPath); ok {
 		read.RootID, read.Path, classified = root.ID, path, path
 	}
-	if !protectedpath.IsCredentialFile(classified) {
+	if !protectedpath.IsCredentialFile(classified) &&
+		(!protectedpath.IsPublicKeyFile(classified) || !protectedpath.HoldsPrivateKey(content)) {
 		return nil
 	}
 	return tc.Effects.CredentialFiles.Delivered(ctx, read)
@@ -92,15 +93,21 @@ func (tc ToolContext) RecordModelAuthoredCredentials(ctx context.Context, absPat
 		return
 	}
 	root, path, ok := tc.SourceLocation(absPath)
-	if !ok || !protectedpath.IsCredentialFile(path) {
+	if !ok || !protectedpath.MayHoldReadableCredentials(path) {
 		return
 	}
 	emitted := argumentStrings(tc.Effects.CanonicalArgs)
 	if len(emitted) == 0 {
 		return
 	}
+	pairs, err := secretharvest.ParseContainer(path, content)
+	if err != nil {
+		slog.WarnContext(ctx, "credential authorship not recorded",
+			"component", "secret_harvest", "tool_call_id", tc.Identity.ToolCallID, "error", err)
+		return
+	}
 	var values []string
-	for _, pair := range secretharvest.ParseContainer(path, content) {
+	for _, pair := range pairs {
 		for _, text := range emitted {
 			if strings.Contains(text, pair.Value) {
 				values = append(values, pair.Value)
@@ -111,7 +118,7 @@ func (tc ToolContext) RecordModelAuthoredCredentials(ctx context.Context, absPat
 	if len(values) == 0 {
 		return
 	}
-	err := tc.Effects.CredentialFiles.Authored(context.WithoutCancel(ctx), AuthoredCredentialValues{
+	err = tc.Effects.CredentialFiles.Authored(context.WithoutCancel(ctx), AuthoredCredentialValues{
 		ProjectID: tc.Identity.ProjectID, RootSessionID: tc.ChatSessionID(),
 		SessionID: tc.Identity.SessionID, ToolCallID: tc.Identity.ToolCallID,
 		RootID: root.ID, Path: path, Values: values,

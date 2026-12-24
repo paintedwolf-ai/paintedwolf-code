@@ -2,32 +2,52 @@ package protectedpath
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestCredentialFileCatalogRefusesMalformedCatalogs(t *testing.T) {
-	const valid = "version: 1\nprivate_keys: [\"id_rsa*\"]\ncredentials: [\".env\"]\n"
-	for name, raw := range map[string]string{
-		"version":        "version: 2\nprivate_keys: [\"id_rsa*\"]\ncredentials: [\".env\"]\n",
-		"no credentials": "version: 1\nprivate_keys: [\"id_rsa*\"]\n",
-		"no keys":        "version: 1\ncredentials: [\".env\"]\n",
-		"padded name":    valid + "tool_settings: [\" .npmrc\"]\n",
-		"empty name":     valid + "public: [\"\"]\n",
-		"empty folder":   valid + "folders: [\"\"]\n",
-		"name as path":   valid + "public: [\"docs/*.example\"]\n",
-		"capital letter": valid + "tool_settings: [\".NPMRC\"]\n",
-		"bad pattern":    valid + "folders: [\"**/[\"]\n",
-		"unknown key":    valid + "exempt: [\"x\"]\n",
-		"not yaml":       "version: [\n",
-	} {
-		if _, err := parseCredentialFileCatalog([]byte(raw)); err == nil {
-			t.Errorf("%s: catalog accepted", name)
+// The catalog is a protection, so a block that is missing or cannot match as
+// written stops the load instead of protecting less.
+func TestCredentialFileCatalogRefusesEveryDamagedBlock(t *testing.T) {
+	raw, err := config.ReadEmbedded(config.CredentialFiles)
+	testutil.FailErr(t, "read catalog", err)
+	damaged := func(change func(map[string]any)) error {
+		var doc map[string]any
+		testutil.FailErr(t, "decode catalog", yaml.Unmarshal(raw, &doc))
+		change(doc)
+		encoded, err := yaml.Marshal(doc)
+		testutil.FailErr(t, "encode catalog", err)
+		_, err = parseCredentialFileCatalog(encoded)
+		return err
+	}
+	if err := damaged(func(map[string]any) {}); err != nil {
+		t.Fatalf("shipped catalog refused: %v", err)
+	}
+	var shipped map[string]any
+	testutil.FailErr(t, "decode catalog", yaml.Unmarshal(raw, &shipped))
+	for block := range shipped {
+		if err := damaged(func(doc map[string]any) { delete(doc, block) }); err == nil {
+			t.Errorf("catalog without %s accepted", block)
+		}
+		if err := damaged(func(doc map[string]any) { doc[block+"x"] = doc[block]; delete(doc, block) }); err == nil {
+			t.Errorf("catalog with %s misspelt accepted", block)
+		}
+		if block == "version" {
+			continue
+		}
+		for _, entry := range []string{"", " .env", ".ENV", "["} {
+			if err := damaged(func(doc map[string]any) { doc[block] = append(doc[block].([]any), entry) }); err == nil {
+				t.Errorf("%s: entry %q accepted", block, entry)
+			}
 		}
 	}
-	if _, err := parseCredentialFileCatalog([]byte(valid)); err != nil {
-		t.Fatalf("well-formed catalog refused: %v", err)
+	if _, err := parseCredentialFileCatalog([]byte(strings.Replace(string(raw), "version: 1", "version: 2", 1))); err == nil {
+		t.Error("unknown version accepted")
 	}
 }
 

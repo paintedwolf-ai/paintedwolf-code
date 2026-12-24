@@ -81,12 +81,14 @@ func inheritSecretExposureRecord() evidence.Record {
 	}
 }
 
-// MarkSecretExposureOnRead records a successful credential-path read.
+// MarkSecretExposureOnRead records content delivered from a credential file, or
+// a private key delivered under the name of a public one.
 func (ev *sqlEvidence) MarkSecretExposureOnRead(ctx context.Context, sessionID, relPath string) error {
-	rec, ok := secretExposureReadRecord(relPath)
-	if !ok {
+	rel := filepath.ToSlash(strings.TrimSpace(relPath))
+	if rel == "" || !protectedpath.IsCredentialFile(rel) && !protectedpath.IsPublicKeyFile(rel) {
 		return nil
 	}
+	rec := secretExposureRecord(rel)
 	return upsertEvidenceRecordSQL(ctx, ev.core, sessionID, rec)
 }
 
@@ -95,6 +97,10 @@ func secretExposureReadRecord(relPath string) (evidence.Record, bool) {
 	if rel == "" || !protectedpath.IsCredentialFile(rel) {
 		return evidence.Record{}, false
 	}
+	return secretExposureRecord(rel), true
+}
+
+func secretExposureRecord(rel string) evidence.Record {
 	sum := sha256.Sum256([]byte(rel))
 	return evidence.Record{
 		Handle:     evidence.SecretExposureHandlePrefix + hex.EncodeToString(sum[:8]),
@@ -102,7 +108,7 @@ func secretExposureReadRecord(relPath string) (evidence.Record, bool) {
 		Fidelity:   evidence.FidelityStructured,
 		Path:       rel,
 		SourceTool: "read",
-	}, true
+	}
 }
 
 func evidencePathArg(args map[string]any) string {

@@ -2,6 +2,7 @@
 package secretharvest
 
 import (
+	"log/slog"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -119,7 +120,10 @@ func (r *Runtime) Harvest(read ContainerRead) []Value {
 	if r == nil || strings.TrimSpace(read.RootSessionID) == "" {
 		return nil
 	}
-	pairs := ParseContainer(read.Container, read.Content)
+	pairs, err := ParseContainer(read.Container, read.Content)
+	if err != nil {
+		slog.Warn("credential file not registered", "component", "secret_harvest", "error", err)
+	}
 	if len(pairs) == 0 {
 		return nil
 	}

@@ -45,7 +45,7 @@ type Location struct {
 	Mode  Mode     `yaml:"mode"`
 	Paths []string `yaml:"paths"`
 	Names []string `yaml:"names"`
-	// CredentialFiles takes Names from one group of the credential-file catalog.
+	// CredentialFiles takes Names, which may include a folder, from one group of the credential-file catalog.
 	CredentialFiles protectedpath.CredentialGroup `yaml:"credential_files"`
 	// Protected entries ask even inside attached roots.
 	Protected bool `yaml:"protected"`

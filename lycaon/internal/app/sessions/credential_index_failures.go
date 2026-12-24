@@ -150,7 +150,8 @@ func (i *credentialIndex) revalidateRootBlocked(root *credentialRoot) bool {
 }
 
 // safeCoverageIssueForRoot projects a root's settled failure into a typed,
-// sanitized CoverageIssue that never leaks raw OS errors or candidate paths.
+// sanitized CoverageIssue that never leaks raw OS errors. An oversized file is
+// named, because only the person can reduce it.
 func safeCoverageIssueForRoot(root *credentialRoot) error {
 	if root == nil || root.err == nil {
 		return nil
@@ -166,7 +167,7 @@ func safeCoverageIssueForRoot(root *credentialRoot) error {
 	var oversized *credentialOversizeBlocked
 	if errors.As(root.err, &oversized) {
 		return &projectroot.CoverageIssue{
-			Message: fmt.Sprintf("A credential file in project root %q exceeds the size limit for credential screening. Model requests and tools that require screening are paused. Reduce or remove the oversized file to continue.", root.label),
+			Message: fmt.Sprintf("The credential file %q in project root %q exceeds the size limit for credential screening. Model requests and tools that require screening are paused. Reduce or remove the file to continue.", oversized.rel, root.label),
 			Reason:  projectroot.CoverageReasonOversizedFile,
 			Cause:   projectroot.ErrCoverageOversized,
 		}

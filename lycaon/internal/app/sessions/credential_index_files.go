@@ -238,7 +238,7 @@ func (s credentialScanner) scanWithCache(ctx context.Context, root *credentialRo
 					return err
 				}
 			}
-		} else if protectedpath.IsCredentialFile(target.rel) {
+		} else if protectedpath.MayHoldReadableCredentials(target.rel) {
 			canonRel, canonLeaf, canonErr := s.resolveCanonicalTargetedPath(ctx, root, rootHandle, target.rel, spellingCache, stats)
 			if canonErr != nil {
 				return canonErr
@@ -596,7 +596,7 @@ func (s credentialScanner) processAnchoredEntry(
 		if layeredfs.IsGitMetadataPath(name) {
 			return childDirEntry{}, nil
 		}
-	} else if !mode.IsRegular() || !protectedpath.IsCredentialFile(entryRel) {
+	} else if !mode.IsRegular() || !protectedpath.MayHoldReadableCredentials(entryRel) {
 		return childDirEntry{}, nil
 	}
 	if err := dir.ensureRoot(); err != nil {

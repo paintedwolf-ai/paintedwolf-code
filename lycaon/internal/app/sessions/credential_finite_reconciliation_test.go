@@ -508,8 +508,8 @@ func TestCredentialOversizeIdentityReplacementAndSafeErrors(t *testing.T) {
 		if !errors.As(err, &issue) || issue.Reason != projectroot.CoverageReasonOversizedFile {
 			t.Fatalf("oversize waiter error = %v, want CoverageIssue(oversized_file)", err)
 		}
-		if strings.Contains(err.Error(), "nested-secret-dir") || strings.Contains(err.Error(), ".env") {
-			t.Fatalf("oversize error leaked candidate path: %q", err.Error())
+		if !strings.Contains(err.Error(), "nested-secret-dir/.env") || strings.Contains(err.Error(), rootDir) {
+			t.Fatalf("oversize error must name the file inside the project only: %q", err.Error())
 		}
 	}
 	if got := scans.Load(); got != 1 {
@@ -530,8 +530,8 @@ func TestCredentialOversizeIdentityReplacementAndSafeErrors(t *testing.T) {
 	if reject == nil || reject.Code != policycode.OutboundSecretScreenFailed || reject.Retryable {
 		t.Fatalf("tool reject = %+v (err=%v), want non-retryable OutboundSecretScreenFailedCode", reject, toolErr)
 	}
-	if reason, _ := reject.Data["reason"].(string); strings.Contains(reason, "nested-secret-dir") || strings.Contains(reason, ".env") {
-		t.Fatalf("tool rejection leaked candidate path: %q", reason)
+	if reason, _ := reject.Data["reason"].(string); strings.Contains(reason, rootDir) {
+		t.Fatalf("tool rejection leaked the project's location: %q", reason)
 	}
 	if got := scans.Load(); got != 1 {
 		t.Fatalf("unchanged tool caller triggered %d scans, want 1", got)
