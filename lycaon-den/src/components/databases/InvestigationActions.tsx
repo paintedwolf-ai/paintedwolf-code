@@ -5,7 +5,7 @@ import type { InvestigationOffer, InvestigationTransfer } from "../../api/types.
 import { DenButton } from "../primitives/DenButton.tsx";
 import { DenInput } from "../primitives/DenInput.tsx";
 import { DenSelect } from "../primitives/DenSelect.tsx";
-import type { PendingRequests } from "./pending-requests.ts";
+import type { PendingRequest, PendingRequests } from "./pending-requests.ts";
 
 // Never reinstate selection details or a write action from a detached
 // component. Only the request whose outcome is unknown is kept.
@@ -27,7 +27,7 @@ export function InvestigationActions(props: Props) {
   const [selected, setSelected] = createSignal<InvestigationOffer>();
   const [name, setName] = createSignal("");
   const [status, setStatus] = createSignal("");
-  const [retry, setRetry] = createSignal<InvestigationTransfer>();
+  const [retry, setRetry] = createSignal<PendingRequest<InvestigationTransfer>>();
   const [busy, setBusy] = createSignal(false);
   const identity = () => JSON.stringify([props.projectId, props.sessionId, props.rootId]);
   let sequence = 0;
@@ -47,7 +47,7 @@ export function InvestigationActions(props: Props) {
     () => ({ pending: props.pending, client: props.client, key: identity(), generation: props.generation }),
     ({ pending, client, key }) => {
       reset();
-      setRetry(pending.for(client).get(key));
+      setRetry(pending.resume(client, key));
     },
   );
   onCleanup(() => { sequence++; });
@@ -71,42 +71,40 @@ export function InvestigationActions(props: Props) {
   }
 
   async function reconcile() {
-    const request = retry();
-    if (!request || busy()) return;
-    await send(request, true);
+    const operation = retry();
+    if (!operation || busy()) return;
+    await send(operation, true);
   }
 
   function forget() {
-    props.pending.for(props.client).delete(identity());
+    retry()?.end();
     reset();
   }
 
   async function copy(item: InvestigationOffer) {
     if (busy() || !name().trim() || item !== selected()) return;
-    const request: InvestigationTransfer = {
-        action: "copy",
-        owner: item.owner,
-        adopt: item.adopt,
-        root_id: props.rootId,
-        operation_id: crypto.randomUUID(),
-        digest: item.digest,
-        destination: name(),
-    };
-    await send(request, false);
+    await send(props.pending.start(props.client, identity(), {
+      action: "copy",
+      owner: item.owner,
+      adopt: item.adopt,
+      root_id: props.rootId,
+      operation_id: crypto.randomUUID(),
+      digest: item.digest,
+      destination: name(),
+    }), false);
   }
 
-  async function send(request: InvestigationTransfer, checkOnly: boolean) {
+  async function send(operation: PendingRequest<InvestigationTransfer>, checkOnly: boolean) {
     const token = ++sequence;
     const owner = identity();
     const client = props.client;
-    const pending = props.pending.for(client);
     setBusy(true);
-    pending.set(owner, request);
-    setRetry(request);
+    setRetry(operation);
     try {
-      const receipt = await client.transferSessionInvestigation(props.sessionId, { ...request, action: checkOnly ? "check" : "copy" });
+      const receipt = await client.transferSessionInvestigation(props.sessionId, { ...operation.value, action: checkOnly ? "check" : "copy" });
       if (token !== sequence || owner !== identity() || props.client !== client) return;
-      forget();
+      operation.end();
+      reset();
       setStatus(`Copied at generation ${receipt.generation}.`);
     } catch {
       if (token === sequence) {
