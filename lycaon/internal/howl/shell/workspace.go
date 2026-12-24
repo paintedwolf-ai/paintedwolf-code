@@ -286,7 +286,7 @@ func (s *workspaceStore) create(ctx context.Context, objects []schema.Object) (e
 			}
 		}()
 	}
-	if err := s.transition(ctx, "BEGIN IMMEDIATE"); err != nil {
+	if err := sqlconn.Change(ctx, s.c, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
 	var n int
@@ -300,7 +300,7 @@ func (s *workspaceStore) create(ctx context.Context, objects []schema.Object) (e
 		return err
 	}
 	root := s.leases["main"].RootID
-	return s.publish(ctx, []string{root}, func() error { return s.transition(ctx, "COMMIT") })
+	return s.publish(ctx, []string{root}, func() error { return sqlconn.Change(ctx, s.c, "COMMIT") })
 }
 
 // createLayout is shared between the durable owner and transient read-only

@@ -53,7 +53,7 @@ func Export(ctx context.Context, in Invocation, table string, output io.Writer, 
 		return t, errors.New("missing export authority")
 	}
 	_, err := runTransfer(ctx, in, func(ctx context.Context, s *session) error {
-		if err := s.store.transition(ctx, "BEGIN"); err != nil {
+		if err := sqlconn.Change(ctx, s.store.c, "BEGIN"); err != nil {
 			return err
 		}
 		if err := s.store.pin(ctx); err != nil {
@@ -68,7 +68,7 @@ func Export(ctx context.Context, in Invocation, table string, output io.Writer, 
 		if err != nil {
 			return err
 		}
-		if err := s.store.transition(ctx, "COMMIT"); err != nil {
+		if err := sqlconn.Change(ctx, s.store.c, "COMMIT"); err != nil {
 			return err
 		}
 		t = Transfer{Sources: deps.ordered(), RootID: s.store.leases["main"].RootID, Table: table, Generation: s.store.generations["main"]}

@@ -179,18 +179,20 @@ func (d *Directory) transfer(ctx context.Context, db *sql.DB, load bool) (result
 	if err != nil {
 		return err
 	}
-	if _, err := conn.ExecContext(ctx, "ATTACH DATABASE ? AS durable", uri); err != nil {
+	if err := sqlconn.Change(ctx, conn, "ATTACH DATABASE ? AS durable", uri); err != nil {
 		return err
 	}
 	defer func() {
-		if _, err := conn.ExecContext(context.WithoutCancel(ctx), "DETACH DATABASE durable"); err != nil {
+		if err := sqlconn.Change(context.WithoutCancel(ctx), conn, "DETACH DATABASE durable"); err != nil {
 			d.closed = true
 			_ = conn.Close()
 			_ = db.Close()
 			result = ErrUnavailable
 		}
 	}()
-	tx, err := conn.BeginTx(ctx, nil)
+	// database/sql takes back the transaction of an ended context at a time of
+	// its own, but the file can only be detached once that has happened.
+	tx, err := conn.BeginTx(context.WithoutCancel(ctx), nil)
 	if err != nil {
 		return err
 	}
