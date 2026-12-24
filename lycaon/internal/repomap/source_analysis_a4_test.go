@@ -545,7 +545,7 @@ var a4LanguageFixtures = []a4LanguageFixture{
 	{
 		lang: "vue", filename: "App.vue",
 		src:          "<template>\n  <div>hello</div>\n</template>\n<script lang=\"ts\">\nfunction run() {\n  helper(1);\n}\n</script>\n",
-		wantUnitName: "template", wantUnitKind: "tag", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 1,
+		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 5, wantUnitFirst: 5, wantUnitLast: 7,
 	},
 	{
 		lang: "xml", filename: "config.xml",

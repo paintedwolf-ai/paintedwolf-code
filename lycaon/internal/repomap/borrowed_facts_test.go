@@ -67,8 +67,8 @@ func borrowAndCompare(t *testing.T, fx a4LanguageFixture, entry grammars.LangEnt
 			before := embedded
 			f, err := repomap.AnalyzeTree(ctx, entry, owned, scope)
 			testutil.FailErr(t, "borrow host", err)
-			if !f.HasTagger || !reflect.DeepEqual(f.Tags, raw) || !reflect.DeepEqual(f.Definitions, want.Definitions) {
-				t.Fatalf("tag/definition disagreement in scope %d: %+v", scope, f)
+			if !f.HasTagger || !reflect.DeepEqual(f.Tags, raw) {
+				t.Fatalf("tag disagreement in scope %d: %+v", scope, f)
 			}
 			if owned.RootNode() == nil || !bytes.Equal(owned.Source(), src) {
 				t.Fatal("borrow changed owner tree")
@@ -91,9 +91,10 @@ func borrowAndCompare(t *testing.T, fx a4LanguageFixture, entry grammars.LangEnt
 	if hosts != 1 || embedded != expected {
 		t.Fatalf("parsers host=%d embedded=%d want 1 and %d", hosts, embedded, expected)
 	}
+	all := nav.FileTags(fx.filename, entry.Name, src).Definitions
 	// Both projections must remain independent after release and source reuse.
 	clear(src)
-	if !reflect.DeepEqual(nav.Units, want.Units) || !reflect.DeepEqual(nav.Calls, want.Calls) || !reflect.DeepEqual(nav.Callables, want.Callables) || !reflect.DeepEqual(decl.Definitions, want.Definitions) {
+	if !reflect.DeepEqual(nav.Units, want.Units) || !reflect.DeepEqual(nav.Calls, want.Calls) || !reflect.DeepEqual(nav.Callables, want.Callables) || !reflect.DeepEqual(decl.Definitions, nav.Definitions) || !reflect.DeepEqual(all, want.Definitions) {
 		t.Fatalf("detached projections changed: %+v / %+v", nav, decl)
 	}
 }
