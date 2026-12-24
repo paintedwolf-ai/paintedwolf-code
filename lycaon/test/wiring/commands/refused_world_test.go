@@ -29,6 +29,8 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -39,6 +41,8 @@ type worldState struct {
 	git              string
 	rows             string
 	grants           string
+	// content digests the bytes of each project file, without its metadata.
+	content map[string]string
 }
 
 // worldProbe names what one session can change.
@@ -57,6 +61,7 @@ func (p worldProbe) read(t *testing.T) worldState {
 		git:     gitDigest(t, p.project) + gitDigest(t, p.outside),
 		rows:    p.rowDigest(t),
 		grants:  p.grantDigest(t),
+		content: projectContent(t, p.project),
 	}
 }
 
@@ -139,6 +144,39 @@ func treeEntries(t *testing.T, root string) map[string]string {
 	})
 	testutil.FailErr(t, "digest tree "+root, err)
 	return entries
+}
+
+// projectContent leaves out the host's recovery copies, which hold bytes a
+// file had before.
+func projectContent(t *testing.T, root string) map[string]string {
+	t.Helper()
+	content := map[string]string{}
+	for rel := range treeEntries(t, root) {
+		if settingsoverlay.IsRecoveryRelPath(rel) {
+			continue
+		}
+		path := filepath.Join(root, rel)
+		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		body, err := os.ReadFile(path)
+		testutil.FailErr(t, "read "+rel, err)
+		content[rel] = fmt.Sprintf("%x", sha256.Sum256(body))
+	}
+	return content
+}
+
+// newContent names the files that hold other bytes afterwards. A removed file
+// holds none.
+func (w worldState) newContent(after worldState) []string {
+	var changed []string
+	for rel, digest := range after.content {
+		if w.content[rel] != digest {
+			changed = append(changed, rel)
+		}
+	}
+	sort.Strings(changed)
+	return changed
 }
 
 // gitDigest records HEAD, every ref, the stash, the staged entries and
@@ -241,6 +279,9 @@ type refusalMode struct {
 	rules func(refusalWitness) string
 	// readOnly binds the session to a read-only tool profile before the witness.
 	readOnly bool
+	// workflowReview puts the content review of the released workflow in force
+	// before the witness.
+	workflowReview bool
 	// decide answers each approval card the witness raises.
 	decide func(t *testing.T, s *commandProgramSession, card wire.CheckpointEvent)
 	// card is the checkpoint status the refusal leaves; empty when no card is raised.
@@ -249,8 +290,11 @@ type refusalMode struct {
 
 func declineCard(t *testing.T, s *commandProgramSession, card wire.CheckpointEvent) {
 	t.Helper()
-	_, err := s.h.Sessions.Checkpoints.ResolveCheckpoint(s.h.OwnerCtx(t, t.Context()), s.session, card.ID,
-		wire.CheckpointKindToolApproval, &hitl.DecisionResult{Approved: false}, nil)
+	decision, content := &hitl.DecisionResult{Approved: false}, (*hitl.ContentApplyResolve)(nil)
+	if card.ContentApply != nil {
+		decision, content = nil, &hitl.ContentApplyResolve{Decision: wire.ContentApplyReject}
+	}
+	_, err := s.h.Sessions.Checkpoints.ResolveCheckpoint(s.h.OwnerCtx(t, t.Context()), s.session, card.ID, card.Kind, decision, content)
 	testutil.FailErr(t, "decline approval", err)
 }
 
@@ -385,6 +429,10 @@ var unwitnessedMutators = map[string]string{
 	"chown":        "the host refuses every ownership target an unprivileged test user could choose (CHOWN_TARGET_DENIED)",
 }
 
+// programWitnesses start a program that writes files itself, so its bytes exist
+// only once written. Approval rules and confinement govern starting it.
+var programWitnesses = map[string]bool{"external exec": true, "verify": true, "terminal_open": true}
+
 // catalogMutatingNames are the tools and operations the native catalog says
 // change the tree, less the host-produced ones no caller can name.
 func catalogMutatingNames(t *testing.T) []string {
@@ -478,6 +526,9 @@ func runWitness(t *testing.T, host *programHost, w refusalWitness, mode refusalM
 	if mode.readOnly {
 		testutil.FailErr(t, "bind read-only profile", s.h.Sessions.Manager.Chats.SetAgentType(t.Context(), s.session, "path-explorer"))
 	}
+	if mode.workflowReview {
+		s.applyReleasedWorkflowReview(t)
+	}
 	configDir, err := configdir.UserConfigDir()
 	testutil.FailErr(t, "config dir", err)
 	probe := worldProbe{db: s.h.DB, session: s.session, project: project.project, outside: project.outside,
@@ -486,6 +537,24 @@ func runWitness(t *testing.T, host *programHost, w refusalWitness, mode refusalM
 	config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: "witness-1", Name: w.tool, Args: w.args}}
 	promptDeciding(t, s, mode.decide)
 	return before, probe.read(t), s
+}
+
+// applyReleasedWorkflowReview holds the session to the content review
+// implement 1.0.0 declares, stored as a start of that workflow stores it.
+func (s *commandProgramSession) applyReleasedWorkflowReview(t *testing.T) {
+	t.Helper()
+	manifests, _, err := workflowdef.LoadPackManifestsForCatalog(nil)
+	testutil.FailErr(t, "load released workflows", err)
+	review := manifests[workflowdef.ManifestKey("implement", "1.0.0")].Controls.ContentReview
+	if review == nil {
+		t.Fatal("implement 1.0.0 declares no content review")
+	}
+	run, err := s.h.Workflows.Manager.Store.Runs.ActiveBySession(t.Context(), s.session)
+	testutil.FailErr(t, "active run", err)
+	vars, err := s.h.Workflows.Manager.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
+	testutil.FailErr(t, "run variables", err)
+	vars = runstate.ApplyPhaseContentReviewVars(vars, workflowdef.PhaseDef{ContentReview: review})
+	testutil.FailErr(t, "store the review", s.h.Workflows.Manager.Store.State.UpdateVars(t.Context(), run, s.dir, vars))
 }
 
 // promptDeciding runs one turn and answers every approval card it raises.
@@ -511,12 +580,58 @@ func promptDeciding(t *testing.T, s *commandProgramSession, decide func(*testing
 			var card wire.CheckpointEvent
 			testutil.FailErr(t, "decode checkpoint event", json.Unmarshal(raw, &card))
 			if card.SessionID != s.session || card.Status != wire.CheckpointStatusPending ||
-				card.Kind != wire.CheckpointKindToolApproval || answered[card.ID] {
+				card.ToolApproval == nil && card.ContentApply == nil || answered[card.ID] {
 				continue
 			}
 			answered[card.ID] = true
 			decide(t, s, card)
 		}
+	}
+}
+
+// Under the content review of implement 1.0.0, whose tool list names only the
+// editors of its time, every way the host itself gives a file other bytes asks
+// the person, and none lands without a yes. The witnesses cover every mutator the catalog
+// declares, or TestRefusedOperationsLeaveTheWorldUnchanged fails.
+func TestReleasedWorkflowReviewsEveryContentChange(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("fetched\n")) }))
+	t.Cleanup(server.Close)
+	template := newRefusalTemplate(t)
+	host := newProgramHost(t)
+	witnesses := append(mutatingWitnesses(t, server.URL),
+		refusalWitness{covers: "python", tool: "python", args: map[string]any{"code": "open('notes.txt', 'a').write('changed\\n')"}})
+	for _, w := range witnesses {
+		if programWitnesses[w.covers] {
+			continue
+		}
+		t.Run(w.covers, func(t *testing.T) {
+			if w.covers == "python" {
+				stagedConsoleService(t, host)
+			}
+			noRules := func(refusalWitness) string { return "" }
+			before, after, s := runWitness(t, host, w, refusalMode{rules: noRules, decide: approveCard}, template)
+			changes := before.newContent(after)
+			if len(before.diff(after)) == 0 {
+				t.Fatalf("%s changed nothing when allowed: %s", w.covers, describeWitness(t, s, w))
+			}
+			reviews := 0
+			before, after, s = runWitness(t, host, w, refusalMode{rules: noRules, workflowReview: true,
+				decide: func(t *testing.T, s *commandProgramSession, card wire.CheckpointEvent) {
+					t.Helper()
+					if card.ContentApply == nil && len(card.ToolApproval.Plan.Presentation.FileChanges) == 0 {
+						approveCard(t, s, card)
+						return
+					}
+					reviews++
+					declineCard(t, s, card)
+				}}, template)
+			if landed := before.newContent(after); len(landed) > 0 {
+				t.Errorf("%s changed %v after %d reviews and no yes: %s", w.covers, landed, reviews, describeWitness(t, s, w))
+			}
+			if len(changes) > 0 && reviews == 0 {
+				t.Errorf("%s changes %v and asked nobody: %s", w.covers, changes, describeWitness(t, s, w))
+			}
+		})
 	}
 }
 
