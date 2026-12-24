@@ -189,7 +189,7 @@ func (d *document) identify(i int, tag Declaration) bool {
 	if d.analysis.request["nodes"] && isName(v.Kind) {
 		d.names[i] = d.unit.name(i)
 	}
-	if d.unit.unread(i) || tag.Name == "" && d.unit.headerUnread(i) {
+	if tag.Name == "" && !d.unit.recognizedScope(i) {
 		return false
 	}
 	// Taggers may span transparent wrappers such as a QL module member,

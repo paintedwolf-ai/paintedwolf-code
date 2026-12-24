@@ -1,10 +1,12 @@
 package graph
 
 import (
+	"iter"
 	"slices"
 	"strings"
 	"unicode"
 
+	"github.com/lycaon/lycaon/internal/recognition"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -64,10 +66,8 @@ func (l *loss) bytes() int64 {
 	return n
 }
 
-const errorKind = "ERROR"
-
-// markLost records the nodes and the text that the parser could not read.
-func (u *unit) markLost(unread [][2]int) {
+// readLoss collects the text that the parser could not read.
+func (u *unit) readLoss(unread [][2]int) {
 	if !u.malformed {
 		return
 	}
@@ -75,61 +75,105 @@ func (u *unit) markLost(unread [][2]int) {
 	for _, span := range unread {
 		u.loss.read(u.text[span[0]:span[1]])
 	}
-	u.lost = make([]bool, len(u.nodes))
 	for i, n := range u.nodes {
-		inside := n.Parent >= 0 && u.lost[n.Parent]
-		u.lost[i] = inside || n.Kind == errorKind
-		if u.lost[i] && !inside {
+		if n.Fault == recognition.Error {
 			u.loss.read(u.raw(i))
 		}
 	}
 }
 
-// unread reports a node inside an error.
-func (u *unit) unread(i int) bool { return u.malformed && u.lost[i] }
+// faults gives recognition the shape of a unit. A token that the parser added
+// is no node of the unit; its number is the complement of its index.
+type faults struct{ u *unit }
 
-// headerUnread reports a declaration with an error before its body, whose name
-// and parameters are therefore unknown.
-func (u *unit) headerUnread(i int) bool {
-	if !u.malformed {
-		return false
-	}
-	end := u.nodes[i].End
-	if body := u.functionBody(i); body > 0 {
-		end = u.nodes[body].Start
-	}
-	for j := i + 1; j < len(u.nodes) && u.nodes[j].Start < end; j++ {
-		if u.nodes[j].Kind == errorKind {
-			return true
-		}
-	}
-	return false
-}
-
-// callUnread reports a call that an error holds or separates from its name. An
-// error in its receiver or arguments leaves it a call.
-func (u *unit) callUnread(i int) bool {
-	return u.malformed && (u.lost[i] || u.holdsError(i) || u.holdsError(u.callee(i)))
-}
-
-// holdsError reports an error directly in a node.
-func (u *unit) holdsError(i int) bool {
+func (f faults) Parent(i int) (int, bool) {
 	if i < 0 {
-		return false
+		return f.u.added[^i].Parent, true
 	}
-	for j := u.first[i]; j != 0; j = u.next[j] {
-		if u.nodes[j].Kind == errorKind {
-			return true
+	p := f.u.nodes[i].Parent
+	return p, p >= 0
+}
+
+func (f faults) Children(i int) iter.Seq[int] {
+	return func(yield func(int) bool) {
+		if i < 0 {
+			return
+		}
+		for j := f.u.first[i]; j != 0; j = f.u.next[j] {
+			if !yield(j) {
+				return
+			}
+		}
+		for k, token := range f.u.added {
+			if token.Parent == i && !yield(^k) {
+				return
+			}
 		}
 	}
-	return u.nodes[i].Kind == errorKind
+}
+
+func (f faults) Fault(i int) recognition.Fault {
+	if i < 0 {
+		return recognition.Missing
+	}
+	return f.u.nodes[i].Fault
+}
+
+func (f faults) Span(i int) (start, end int) {
+	if i < 0 {
+		return f.u.added[^i].At, f.u.added[^i].At
+	}
+	return f.u.nodes[i].Start, f.u.nodes[i].End
+}
+
+// unread reports a node inside an error.
+func (u *unit) unread(i int) bool { return u.faulty && recognition.Inside(faults{u}, i) }
+
+// recognizedScope decides for a function that no tag names, as the notes do
+// for one with a tag.
+func (u *unit) recognizedScope(i int) bool {
+	if !u.faulty {
+		return true
+	}
+	var body *int
+	if b := u.functionBody(i); b > 0 {
+		body = &b
+	}
+	return recognition.Definition(faults{u}, i, i, body)
+}
+
+func (u *unit) recognizedCall(i int) bool {
+	return !u.faulty || recognition.Call(faults{u}, i, u.calledNode(i))
+}
+
+// calledNode is the last word of a callee, or the call itself when the callee
+// is computed.
+func (u *unit) calledNode(i int) int {
+	j := u.callee(i)
+	if j <= 0 || u.computed(j) {
+		return i
+	}
+	for {
+		last := 0
+		for c := u.first[j]; c != 0; c = u.next[c] {
+			if u.nodes[c].End == u.nodes[j].End {
+				last = c
+			}
+		}
+		if last == 0 {
+			return j
+		}
+		j = last
+	}
 }
 
 // argumentsUnread reports a call whose arguments cannot be counted.
 func (u *unit) argumentsUnread(i int) bool {
 	for j := u.first[i]; j != 0; j = u.next[j] {
-		if u.holdsError(j) {
-			return true
+		for child := range (faults{u}).Children(j) {
+			if (faults{u}).Fault(child) != recognition.Whole {
+				return true
+			}
 		}
 	}
 	return false

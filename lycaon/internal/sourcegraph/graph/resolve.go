@@ -68,7 +68,7 @@ func (a *analysis) resolve(ctx context.Context, s *Source) error {
 }
 
 func (d *document) callSite(i int) bool {
-	if !d.provider.call(d.unit.nodes[i].Kind) || d.unit.callUnread(i) {
+	if !d.provider.call(d.unit.nodes[i].Kind) || !d.unit.recognizedCall(i) {
 		return false
 	}
 	if _, def := d.definitions[i]; def {

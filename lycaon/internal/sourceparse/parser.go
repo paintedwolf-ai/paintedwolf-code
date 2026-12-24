@@ -132,7 +132,7 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 		pt := n.StartPoint()
 		idx := len(out.Nodes)
 		out.Nodes = append(out.Nodes, graph.Node{Kind: n.Type(lang), Field: field, Parent: parent,
-			Start: int(n.StartByte()), End: int(n.EndByte()), Line: int(pt.Row) + 1, Column: int(pt.Column) + 1})
+			Start: int(n.StartByte()), End: int(n.EndByte()), Line: int(pt.Row) + 1, Column: int(pt.Column) + 1, Fault: repomap.FaultOf(n)})
 		return cursor{n: n, idx: idx}
 	}
 	stack := []cursor{add(root, "", -1)}
@@ -148,7 +148,13 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 		i := top.next
 		top.next++
 		child := top.n.Child(i)
-		if child == nil || !child.IsNamed() && !child.IsError() {
+		if child == nil {
+			continue
+		}
+		if !child.IsNamed() && !child.IsError() {
+			if child.IsMissing() {
+				out.Added = append(out.Added, graph.AddedToken{Parent: top.idx, At: int(child.StartByte())})
+			}
 			continue
 		}
 		if comments && child.Type(lang) == "comment" {
