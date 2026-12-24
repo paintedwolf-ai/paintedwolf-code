@@ -4,7 +4,6 @@ import type { LycaonClient } from "../../api/client.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import type { SettingsStore } from "../../store/settings-store.ts";
 import type { CostStore } from "../../store/cost-store.ts";
-import type { createProjectsStore } from "../../store/projects-store.ts";
 import {
   useSettingsBackend,
 } from "../../settings/settings-backend.ts";
@@ -35,7 +34,6 @@ import {
 } from "../../settings/settings-reveal.ts";
 import { type SettingsSection } from "../../../shared/shell-vocabulary.generated.ts";
 
-type ProjectsStore = ReturnType<typeof createProjectsStore>;
 
 type Props = {
   section: SettingsSection;
@@ -46,8 +44,6 @@ type Props = {
   appStore: AppStore;
   settingsStore: SettingsStore;
   costStore?: CostStore;
-  projects: ProjectsStore;
-  projectDir?: string;
   /** Active project display name for the Customize CTA. */
   projectName?: string;
   onOpenScanners?: () => void;
@@ -127,7 +123,6 @@ export function SettingsView(props: Props) {
                   panel={section === "providers" || section === "approvals" ? section : section === "cost" ? "pricing" : undefined}
                   client={client()}
                   store={props.settingsStore}
-                  projects={props.projects.state.projects}
                 >
                   <Show when={section === "general"}>
                     <GeneralSettingsPanel initialTab={props.generalInitialTab} version={lastSeenHostVersion()} client={client()} />
