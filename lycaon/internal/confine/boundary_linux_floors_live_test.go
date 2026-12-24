@@ -661,11 +661,9 @@ func TestLinuxNamedFilesHoldEveryChange(t *testing.T) {
 	}
 }
 
-// Late live-trunk AGENTS.md creations and renames remain readable inside the
-// installed sandbox while every write, openat2 write, truncate, unlink, rename, relative-dirfd mutation, symlink
-// alias, hardlink alias, /proc/self/fd descriptor escalation, and writable
-// shared mmap is refused at enforcement time, and routine project writes run
-// at full speed.
+// An AGENTS.md that appears in the project while a command runs can be read by
+// it but not changed, by any spelling, handle, link or shared mapping, and
+// ordinary writes in the project are not slowed down.
 func TestLinuxLateTrunkPolicyFilesAreProtectedInsideInstalledSandbox(t *testing.T) {
 	root := t.TempDir()
 	for _, dir := range []string{"mounted", "sub", "renamed", "stage", "build"} {
