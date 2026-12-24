@@ -166,7 +166,7 @@ func (s *session) executeAttach(ctx context.Context, req attachRequest) (err err
 	}
 	s.records.BindReach(alias, l.Reach)
 	if _, err := s.store.c.ExecContext(ctx, "ATTACH DATABASE ? AS \""+alias+"\"", uri); err != nil {
-		return fail(Admission, "cannot open authorized peer")
+		return err
 	}
 	attached = true
 	if l.New {
