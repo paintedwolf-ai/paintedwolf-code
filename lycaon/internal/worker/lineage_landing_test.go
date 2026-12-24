@@ -271,7 +271,7 @@ func (h *lineageHistory) land(t *testing.T, id string) {
 func (h *lineageHistory) interrupt(t *testing.T, id string) {
 	hook := &stackedPromotionHook{crash: true}
 	h.merge.Scans = hook
-	crashDuring(t, func() { _, _ = h.merge.PromoteOverlay(t.Context(), "coord", id, api.PromoteOverlayInput{}) })
+	testutil.CrashDuring(t, func() { _, _ = h.merge.PromoteOverlay(t.Context(), "coord", id, api.PromoteOverlayInput{}) })
 	h.merge.Scans = nil
 	var related []string
 	for _, other := range h.pending() {

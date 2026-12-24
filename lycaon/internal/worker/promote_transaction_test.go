@@ -128,12 +128,12 @@ func TestPromoteTransactionRecoversUnstartedAndPartialRetentionPreparation(t *te
 	// Crash with one of two originals retained, before any primary mutation.
 	tx2, err := beginPromoteTransactionWith(dataDir, task.ID, plans, checkpoint.TransactionConfig{Reached: func(step checkpoint.TransactionStep, _ string) error {
 		if step == checkpoint.StepOriginalRetained {
-			panic(errPromoteCrash)
+			panic(testutil.ErrCrash)
 		}
 		return nil
 	}})
 	testutil.FailErr(t, "begin tx2", err)
-	crashDuring(t, func() { _ = tx2.apply(t.Context(), promote, task) })
+	testutil.CrashDuring(t, func() { _ = tx2.apply(t.Context(), promote, task) })
 	found, err = recoverPromoteTransaction(t.Context(), dataDir, task.ID, promote, task)
 	testutil.FailErr(t, "recover partially retained tx2", err)
 	if !found {
@@ -285,7 +285,7 @@ func TestMergeServiceCheckpointExactBaseConflictSurface(t *testing.T) {
 	testutil.FailErr(t, "SetWorkerWorkspace", err)
 	testutil.FailErr(t, "SetMergeStatus", qServices.Promotions.SetMergeStatus(ctx, jobID, api.WorkerMergeStatusPending))
 
-	svc := &MergeService{Queue: q.reads, Branches: q.Branches, Store: qServices.Promotions, DataDir: t.TempDir()}
+	svc := &MergeService{Queue: qServices.Tasks, Branches: q.Branches, Store: qServices.Promotions, DataDir: t.TempDir()}
 	previewOut, err := svc.PreviewForSession(ctx, "parent-cp-conf", jobID, "full", nil)
 	testutil.FailErr(t, "PreviewForSession", err)
 	if len(previewOut.Conflicts) != 2 {

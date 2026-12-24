@@ -650,12 +650,11 @@ func testI21KeepTheirsMissingCheckpointPath(t *testing.T) {
 	r1Done := f.completeRound(t, r1)
 
 	testutil.FailErr(t, "live unsealed", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "live_only.txt"), []byte("secret-live\n"), 0o644))
-	promote := PromoteRootsForTask(r1Done, f.roots)
-	_, _, err := preparePromoteResolution(promote, r1Done, f.roots, "", api.WorkerPromoteResolution{
-		Path: "live_only.txt", Action: api.WorkerPromoteResolutionActionKeepTheirs,
-	}, nil)
+	_, err := f.merge.PromoteOverlay(t.Context(), "coord", r1Done.ID, api.PromoteOverlayInput{
+		Resolutions: []api.WorkerPromoteResolution{{Path: "live_only.txt", Action: api.WorkerPromoteResolutionActionKeepTheirs}},
+	})
 	if err == nil {
-		t.Fatal("expected preparePromoteResolution to fail for path missing from checkpoint instead of reading live workspace")
+		t.Fatal("a landing took a file that the checkpoint does not hold")
 	}
 }
 

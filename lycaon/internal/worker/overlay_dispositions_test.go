@@ -118,14 +118,14 @@ func (h overlayStaticScanHook) PrepareOverlayPromotion(_ context.Context, task a
 func (overlayStaticScanHook) PublishObligation(context.Context, obligation.Plan) error { return nil }
 
 type overlayPendingSessionLister struct {
-	queue *SQLQueue
+	tasks *TaskReads
 	ids   []string
 }
 
 func (l overlayPendingSessionLister) ListPendingOverlayPromote(_ context.Context, sessionID string) ([]api.WorkerTask, error) {
 	var out []api.WorkerTask
 	for _, id := range l.ids {
-		task, ok := l.queue.reads.Get(id)
+		task, ok := l.tasks.Get(id)
 		if !ok || task == nil {
 			continue
 		}
@@ -176,7 +176,7 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 		[]string{"rename_old.go", "delete.go"},
 	)
 
-	task, ok := f.svcs.Queue.reads.Get("overlay-proof")
+	task, ok := f.svcs.Tasks.Get("overlay-proof")
 	if !ok {
 		t.Fatal("missing overlay-proof")
 	}
@@ -228,7 +228,7 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 	})
 	testutil.FailErr(t, "enqueue readonly", err)
-	roTask, ok := f.svcs.Queue.reads.Get("overlay-readonly")
+	roTask, ok := f.svcs.Tasks.Get("overlay-readonly")
 	if !ok {
 		t.Fatal("missing readonly task")
 	}
@@ -253,7 +253,7 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 		t.Fatal("AssessWorkspaceFiles accepted unreadable baseline")
 	}
 	// Work remains pending and primary tree is untouched.
-	stillPending, ok := f.svcs.Queue.reads.Get("overlay-proof")
+	stillPending, ok := f.svcs.Tasks.Get("overlay-proof")
 	if !ok || stillPending.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("task status after blocked baseline = %+v, want pending", stillPending)
 	}
@@ -360,7 +360,7 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 	records := workerrecords.New(f.sqlDB)
 	decisions := sessiondecisions.NewSQL(f.sqlDB)
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: f.svcs.Queue.reads, Decisions: decisions},
+		Reader:     workerops.Reader{Records: records, Jobs: f.svcs.Tasks, Decisions: decisions},
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
 		Release:    f.svcs.Queue.ReleaseAdmitted,
@@ -369,7 +369,10 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 	f.merge.Names = records
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "RegisterWorkerTools", RegisterWorkerTools(reg, WorkerToolDeps{
-		Ops: ops, Queue: f.svcs.Queue, Tasks: f.svcs.Queue.reads, Plan: plantest.New(t, plantest.Deps(records)), ComposePrompt: testComposePrompt,
+		Ops: ops, Queue: f.svcs.Queue, Tasks: f.svcs.Tasks, Plan: plantest.New(t, plantest.Deps(records)), 
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask) (string, error) {
+			return brief.Goal, nil
+		},
 	}))
 	testutil.FailErr(t, "RegisterOverlayTools", RegisterOverlayTools(reg, OverlayToolDeps{
 		Merge: f.merge, Results: ops,
@@ -409,7 +412,7 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 		AgentType: agentType, Prompt: "work " + jobID, WorkerJobID: jobID,
 	})
 	testutil.FailErr(t, "CreateChild "+workerName, err)
-	testutil.FailErr(t, "SetChildSessionID "+jobID, h.svcs.Queue.store.SetChildSessionID(ctx, jobID, child.ID))
+	testutil.FailErr(t, "SetChildSessionID "+jobID, NewSQLStore(h.sqlDB).SetChildSessionID(ctx, jobID, child.ID))
 
 	w, err := h.records.CreateWorker(ctx, h.coord, workerrecords.Op{ID: "create-" + workerName}, workerrecords.WorkerSpec{
 		Name: workerName, AgentType: agentType, ScopeMode: scopeMode, ChildSessionID: child.ID,
@@ -431,7 +434,7 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 		overlayCopyDirFiles(t, h.primary, branch)
 		baseline := testbaseline.Durable(t, "root", h.sqlDB, jobID, h.primary)
 		testbaseline.RecordBranch(t, "root", h.primary, branch)
-		bound, err := h.svcs.Queue.store.SetWorkerWorkspace(ctx, jobID, branch, baseline)
+		bound, err := NewSQLStore(h.sqlDB).SetWorkerWorkspace(ctx, jobID, branch, baseline)
 		testutil.FailErr(t, "SetWorkerWorkspace "+jobID, err)
 		if !bound {
 			t.Fatalf("SetWorkerWorkspace(%s) returned false", jobID)
@@ -445,7 +448,7 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 		testutil.FailErr(t, "publish result", h.checkpoints.PublishComposedManifest(ctx, checkpoint.Manifest{
 			CheckpointID: "chk-" + jobID, WorkerID: jobID, TaskID: jobID, ProjectID: testdbseed.DefaultProjectID,
 		}, nil))
-		comp, err := h.svcs.Queue.store.CompleteJob(
+		comp, err := NewSQLStore(h.sqlDB).CompleteJob(
 			ctx, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID},
 			claimed.ClaimToken, api.WorkerMergeStatusPending, false, "", "chk-"+jobID, "",
 		)
@@ -609,7 +612,7 @@ func TestVerificationReceiptsInvalidateOnSourceChange(t *testing.T) {
 		map[string][]byte{"calc.go": []byte("package calc\nfunc Add(a, b int) int { return a + b + 0 }\n")},
 		nil,
 	)
-	task, ok := f.svcs.Queue.reads.Get("overlay-verify")
+	task, ok := f.svcs.Tasks.Get("overlay-verify")
 	if !ok {
 		t.Fatal("missing overlay-verify")
 	}
@@ -620,7 +623,7 @@ func TestVerificationReceiptsInvalidateOnSourceChange(t *testing.T) {
 		AgentType: "implementer", Prompt: "verify", WorkerJobID: task.ID,
 	})
 	testutil.FailErr(t, "CreateChild verify", err)
-	testutil.FailErr(t, "bind child session", f.svcs.Queue.store.SetChildSessionID(ctx, task.ID, childSess.ID))
+	testutil.FailErr(t, "bind child session", NewSQLStore(f.sqlDB).SetChildSessionID(ctx, task.ID, childSess.ID))
 
 	// Compute the exact revision & root digest of the worker branch at verification time.
 	origRev, origDigest := invocation.SourceRevisionForRoot(branch)
@@ -717,10 +720,10 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 		f.seedPendingWorker(t, "overlay-plan-2", []string{"two.go"}, map[string][]byte{
 			"two.go": []byte("package p\nconst Two = 20\n"),
 		}, nil)
-		f.merge.Sessions = overlayPendingSessionLister{queue: f.svcs.Queue, ids: []string{"overlay-plan-1", "overlay-plan-2"}}
+		f.merge.Sessions = overlayPendingSessionLister{tasks: f.svcs.Tasks, ids: []string{"overlay-plan-1", "overlay-plan-2"}}
 
-		t1, _ := f.svcs.Queue.reads.Get("overlay-plan-1")
-		t2, _ := f.svcs.Queue.reads.Get("overlay-plan-2")
+		t1, _ := f.svcs.Tasks.Get("overlay-plan-1")
+		t2, _ := f.svcs.Tasks.Get("overlay-plan-2")
 
 		handleToJob := map[string]string{"r-plan-1": "overlay-plan-1", "r-plan-2": "overlay-plan-2"}
 		results := map[string]overlayplan.Result{
@@ -764,14 +767,14 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 			"shared.go":  []byte("package p\nconst Shared = \"from-2\"\n"),
 			"b_extra.go": []byte("package p\nconst BExtra = 2\n"),
 		}, nil)
-		f.merge.Sessions = overlayPendingSessionLister{queue: f.svcs.Queue, ids: []string{"overlay-ov-1", "overlay-ov-2"}}
+		f.merge.Sessions = overlayPendingSessionLister{tasks: f.svcs.Tasks, ids: []string{"overlay-ov-1", "overlay-ov-2"}}
 		f.merge.Names = overlayJobNamesMap{
 			"overlay-ov-1": {Worker: "w-ov-1", Handle: "r-ov-1"},
 			"overlay-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2"},
 		}
 
-		t1, _ := f.svcs.Queue.reads.Get("overlay-ov-1")
-		t2, _ := f.svcs.Queue.reads.Get("overlay-ov-2")
+		t1, _ := f.svcs.Tasks.Get("overlay-ov-1")
+		t2, _ := f.svcs.Tasks.Get("overlay-ov-2")
 		p1, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-ov-1", "summary", nil)
 		testutil.FailErr(t, "preview ov-1", err)
 		if p1.PromoteOrder != api.WorkerPromoteOrderCleanIfFirst || len(p1.BlockedBy) != 1 || p1.BlockedBy[0] != "r-ov-2" {

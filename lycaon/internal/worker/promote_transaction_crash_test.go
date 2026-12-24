@@ -16,19 +16,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-var errPromoteCrash = errors.New("simulated crash")
-
-// crashDuring stops fn where its seam panicked, so nothing after that point runs, as in a process death.
-func crashDuring(t *testing.T, fn func()) {
-	t.Helper()
-	defer func() {
-		if r := recover(); !isPanicError(r, errPromoteCrash) {
-			t.Fatalf("expected a simulated crash, got %v", r)
-		}
-	}()
-	fn()
-}
-
 // promoteCrashFixture exercises every plan shape: edit with an out-of-root alias
 // and a held descriptor, delete, and create.
 type promoteCrashFixture struct {
@@ -108,7 +95,7 @@ func (f *promoteCrashFixture) run(t *testing.T, crashAt int, observe func(checkp
 			observe(step, path)
 		}
 		if n == crashAt {
-			panic(errPromoteCrash)
+			panic(testutil.ErrCrash)
 		}
 		n++
 		return nil
@@ -125,7 +112,7 @@ func (f *promoteCrashFixture) run(t *testing.T, crashAt int, observe func(checkp
 		apply()
 		return applyErr
 	}
-	crashDuring(t, apply)
+	testutil.CrashDuring(t, apply)
 	return nil
 }
 

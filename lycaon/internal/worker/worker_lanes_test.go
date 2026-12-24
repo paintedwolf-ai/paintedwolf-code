@@ -853,7 +853,7 @@ func TestI10EarlierResultOperationsNeverWriteRunningWorkspace(t *testing.T) {
 		// 4. Recovery from an interrupted landing of Round 1.
 		hook := &stackedPromotionHook{crash: true}
 		f.merge.Scans = hook
-		crashDuring(t, func() { _, _ = f.merge.PromoteOverlay(t.Context(), "coord", r1Done.ID, api.PromoteOverlayInput{}) })
+		testutil.CrashDuring(t, func() { _, _ = f.merge.PromoteOverlay(t.Context(), "coord", r1Done.ID, api.PromoteOverlayInput{}) })
 		hook.crash = false
 		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, r1Done.ID)
 		testutil.FailErr(t, "expire lease", err)

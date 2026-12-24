@@ -179,7 +179,7 @@ type stackedPromotionHook struct{ crash bool }
 
 func (h *stackedPromotionHook) PrepareOverlayPromotion(context.Context, api.WorkerTask, []string, []string) (obligation.Plan, error) {
 	if h.crash {
-		panic(errPromoteCrash)
+		panic(testutil.ErrCrash)
 	}
 	return obligation.Plan{}, nil
 }
@@ -256,7 +256,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 
 	// A crash after every effect leaves a record that startup rolls back; nothing waits on a retry.
 	hook.crash = true
-	crashDuring(t, func() { _, _ = svc.PromoteOverlay(t.Context(), "", child.ID, api.PromoteOverlayInput{}) })
+	testutil.CrashDuring(t, func() { _, _ = svc.PromoteOverlay(t.Context(), "", child.ID, api.PromoteOverlayInput{}) })
 	assertFileHolds(t, filepath.Join(fixture.source, "child.go"), "package child\n")
 	hook.crash = false
 	_, err = fixture.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, child.ID)

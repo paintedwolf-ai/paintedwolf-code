@@ -75,14 +75,14 @@ func TestPromoteTransactionWithoutHardLinkSupport(t *testing.T) {
 		t.Helper()
 		effects.Reached = func(step checkpoint.TransactionStep, _ string) error {
 			if step == checkpoint.StepTargetMutated {
-				panic(errPromoteCrash)
+				panic(testutil.ErrCrash)
 			}
 			return nil
 		}
 		promote := PromoteRootsForTask(task, nil)
 		tx, err := beginPromoteTransactionWith(dataDir, task.ID, plans, effects)
 		testutil.FailErr(t, "begin", err)
-		crashDuring(t, func() { _ = tx.apply(t.Context(), promote, task) })
+		testutil.CrashDuring(t, func() { _ = tx.apply(t.Context(), promote, task) })
 		if entries, err := os.ReadDir(filepath.Join(promoteTransactionDir(dataDir, task.ID), "retained")); err == nil && len(entries) != 0 {
 			t.Fatalf("retained an inode without link support: %v", entries)
 		}

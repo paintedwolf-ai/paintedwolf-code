@@ -55,26 +55,25 @@ func TestBeginMergeApplyClaimsPendingOnce(t *testing.T) {
 	if ok {
 		t.Fatal("expected second claim to fail while applying")
 	}
-	task, found := q.reads.Get(id)
+	task, found := qServices.Tasks.Get(id)
 	if !found || task.MergeStatus != api.WorkerMergeStatusApplying {
 		t.Fatalf("status = %q found=%v", task.MergeStatus, found)
 	}
 }
 
 func TestMergeApplyLeaseLossCancelsActiveWriter(t *testing.T) {
-	store := obligationTestStore(t)
-	oldToken := insertApplyingWorker(t, store, "job-lease-loss", t.TempDir())
-	testutil.FailErr(t, "release setup claim", store.ReleaseMergeApply(t.Context(), "job-lease-loss", oldToken))
+	fixture := newPublishedCheckpointWorker(t)
+	store, jobID := fixture.promotions, fixture.jobID
 
 	previousInterval := mergeApplyHeartbeatInterval
 	mergeApplyHeartbeatInterval = 5 * time.Millisecond
 	t.Cleanup(func() { mergeApplyHeartbeatInterval = previousInterval })
 	service := &MergeService{Store: store}
-	claim, claimCtx, err := service.beginMergeClaim(t.Context(), "job-lease-loss")
+	claim, claimCtx, err := service.beginMergeClaim(t.Context(), jobID)
 	testutil.FailErr(t, "begin merge claim", err)
 	t.Cleanup(claim.stop)
-	_, err = store.db.ExecContext(t.Context(), `
-		UPDATE worker_jobs SET merge_claim_token = 'replacement-claim' WHERE id = 'job-lease-loss'`)
+	_, err = fixture.db.ExecContext(t.Context(), `
+		UPDATE worker_jobs SET merge_claim_token = 'replacement-claim' WHERE id = ?`, jobID)
 	testutil.FailErr(t, "replace merge claim", err)
 
 	select {
@@ -85,7 +84,7 @@ func TestMergeApplyLeaseLossCancelsActiveWriter(t *testing.T) {
 	case <-t.Context().Done():
 		t.Fatal("active writer was not canceled after losing its merge lease")
 	}
-	if err := store.ReleaseMergeApply(t.Context(), "job-lease-loss", claim.token); !errors.Is(err, ErrMergeApplyLeaseLost) {
+	if err := store.ReleaseMergeApply(t.Context(), jobID, claim.token); !errors.Is(err, ErrMergeApplyLeaseLost) {
 		t.Fatalf("stale claim release = %v", err)
 	}
 }
@@ -93,21 +92,14 @@ func TestMergeApplyLeaseLossCancelsActiveWriter(t *testing.T) {
 // A promotion that panics stops renewing its lease, as a crashed one would, so
 // the lease expires and recovery can reclaim the branch.
 func TestPanickedPromotionStopsRenewingItsLease(t *testing.T) {
-	store := obligationTestStore(t)
-	oldToken := insertApplyingWorker(t, store, "job-panic", t.TempDir())
-	testutil.FailErr(t, "release setup claim", store.ReleaseMergeApply(t.Context(), "job-panic", oldToken))
-	service := &MergeService{Store: store}
-	claim, _, err := service.beginMergeClaim(t.Context(), "job-panic")
+	fixture := newPublishedCheckpointWorker(t)
+	service := &MergeService{Store: fixture.promotions}
+	claim, _, err := service.beginMergeClaim(t.Context(), fixture.jobID)
 	testutil.FailErr(t, "begin merge claim", err)
-	func() {
-		defer func() {
-			if recovered := recover(); !isPanicError(recovered, errPromoteCrash) {
-				t.Fatalf("panic = %v, want the promotion's own", recovered)
-			}
-		}()
+	testutil.CrashDuring(t, func() {
 		defer claim.stopOnPanic()
-		panic(errPromoteCrash)
-	}()
+		panic(testutil.ErrCrash)
+	})
 	testutil.AwaitClosed(t, "lease heartbeat ends", claim.heartbeatDone)
 }
 
@@ -135,7 +127,7 @@ func TestMergeServicePreviewAndPromoteFromPublishedCheckpoint(t *testing.T) {
 			trunkUpdated := "package app\n\nfunc A() int { return 10 }\n\nfunc B() int { return 2 }\n"
 			testutil.FailErr(t, "write trunk update", os.WriteFile(filepath.Join(primary, "app.go"), []byte(trunkUpdated), 0o644))
 
-			svc := &MergeService{Queue: q.reads, Branches: q.Branches, Store: fixture.promotions, DataDir: t.TempDir()}
+			svc := &MergeService{Queue: fixture.tasks, Branches: q.Branches, Store: fixture.promotions, DataDir: t.TempDir()}
 			previewOut, err := svc.PreviewForSession(ctx, "parent-cp", jobID, "summary", nil)
 			testutil.FailErr(t, "PreviewForSession", err)
 			if len(previewOut.CleanPaths) != 3 {
@@ -189,7 +181,7 @@ func TestMergeServicePreviewAndPromoteFromPublishedCheckpoint(t *testing.T) {
 				if _, exists, err := cpStore.LoadPromotionRecord("tx-chk-promote-1"); err != nil || exists {
 					t.Fatalf("superseded preview created journal: exists=%t err=%v", exists, err)
 				}
-				if task, ok := q.reads.Get(jobID); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+				if task, ok := fixture.tasks.Get(jobID); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 					t.Fatalf("superseded preview lost pending state: %+v", task)
 				}
 				if _, err := svc.PreviewForSession(ctx, "parent-cp", jobID, "summary", nil); err != nil {
@@ -232,7 +224,7 @@ func TestMergeServicePreviewAndPromoteFromPublishedCheckpoint(t *testing.T) {
 // the primary, its refs and the worker's state as they were.
 func requireFailedCompletionRollsBack(t *testing.T, svc *MergeService, fixture publishedCheckpointWorker, checkpointID, trunkStale string) {
 	t.Helper()
-	ctx, sqlDB, q, cpStore, primary, jobID := t.Context(), fixture.db, fixture.queue, fixture.store, fixture.primary, fixture.jobID
+	ctx, sqlDB, cpStore, primary, jobID := t.Context(), fixture.db, fixture.store, fixture.primary, fixture.jobID
 	manifest := checkpoint.Manifest{CheckpointID: checkpointID}
 	_, err := sqlDB.ExecContext(ctx, `CREATE TRIGGER reject_checkpoint_completion
 			BEFORE UPDATE OF merge_status ON worker_jobs WHEN NEW.merge_status = 'merged'
@@ -259,7 +251,7 @@ func requireFailedCompletionRollsBack(t *testing.T, svc *MergeService, fixture p
 			t.Fatalf("failed commit left checkpoint effect %s: %v", rel, err)
 		}
 	}
-	if task, ok := q.reads.Get(jobID); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+	if task, ok := fixture.tasks.Get(jobID); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("failed completion status=%+v", task)
 	}
 	if review := svc.reviews.get(jobID); review == nil || review.CheckpointID != checkpointID {
@@ -317,6 +309,7 @@ type publishedCheckpointWorker struct {
 	promotions                                *PromotionStore
 	db                                        *db.Store
 	queue                                     *SQLQueue
+	tasks                                     *TaskReads
 	primary, jobID, workerContent, featureOID string
 	overlay                                   string
 	store                                     *checkpoint.Store
@@ -412,7 +405,7 @@ func newPublishedCheckpointWorker(t *testing.T) publishedCheckpointWorker {
 	// Tear down the active worker view directory completely after checkpoint publication.
 	testutil.FailErr(t, "RemoveAll overlay view", os.RemoveAll(overlay))
 
-	return publishedCheckpointWorker{overlay: overlay, db: sqlDB, queue: q, promotions: qServices.Promotions, primary: primary, jobID: jobID, workerContent: workerContent, featureOID: featureOID, store: cpStore, core: core, path: lp, publisher: pub, manifest: manifest}
+	return publishedCheckpointWorker{overlay: overlay, db: sqlDB, queue: q, tasks: qServices.Tasks, promotions: qServices.Promotions, primary: primary, jobID: jobID, workerContent: workerContent, featureOID: featureOID, store: cpStore, core: core, path: lp, publisher: pub, manifest: manifest}
 }
 
 func TestPromotionMutationsRequirePersistence(t *testing.T) {
