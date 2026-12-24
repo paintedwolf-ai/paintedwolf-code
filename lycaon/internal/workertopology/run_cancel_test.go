@@ -258,7 +258,7 @@ func TestEndedRunTakesNoJob(t *testing.T) {
 		f.gate.after = func() { end(f) }
 		id, err := f.sql.Enqueue(t.Context(), api.WorkerTask{
 			ParentSessionID: f.run.SessionID, ProjectID: testdbseed.DefaultProjectID, WorkflowRunID: f.run.ID,
-			AgentType: "path-explorer", Prompt: "Explore", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkspacePath: t.TempDir(),
+			AgentType: "path-explorer", Prompt: "Explore", Brief: "Explore", Files: []string{"**/*"}, Scope: &api.TaskScope{Mode: api.TaskScopeModeRead, Paths: []string{"**/*"}}, WorkspacePath: t.TempDir(),
 		})
 		if !isEnded(err) {
 			t.Errorf("job %q for an ended run = %v, want it refused as ended", id, err)
