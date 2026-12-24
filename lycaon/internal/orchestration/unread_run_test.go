@@ -15,13 +15,15 @@ import (
 
 var errUnreadable = errors.New("store cannot be read")
 
-// flappingStore fails every other time the one read it names is made.
+// flappingStore cannot make the one read it names twice, then twice can. A run
+// also asks whether it was ended after a failed read, so a shorter pattern could
+// give every good answer to that question.
 type flappingStore struct {
 	*MemoryTopologyWorkers
 	mu         sync.Mutex
 	failing    string
 	failed     int
-	answerNext bool
+	reads      int
 	dispatched map[string]int
 }
 
@@ -31,8 +33,9 @@ func (s *flappingStore) read(name string) error {
 	if s.failing != name {
 		return nil
 	}
-	s.answerNext = !s.answerNext
-	if s.answerNext {
+	unreadable := s.reads%4 < 2
+	s.reads++
+	if unreadable {
 		s.failed++
 		return errUnreadable
 	}
