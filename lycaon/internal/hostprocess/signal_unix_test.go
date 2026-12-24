@@ -36,9 +36,10 @@ func TestServiceRefusesUnsupportedSignalForCurrentInstance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("inspect current instance: %v", err)
 	}
-	service := &Service{launches: func(string) (map[int]lineage.ID, error) {
+	service := New()
+	service.launches = func(string) (map[int]lineage.ID, error) {
 		return map[int]lineage.ID{process.PID: "launch"}, nil
-	}}
+	}
 	if err := service.Signal(t.Context(), "task", process, "SIGTERM"); err == nil || errors.Is(err, ErrStale) || errors.Is(err, ErrNotOwned) {
 		t.Fatalf("unsupported signal was not refused after identity verification: %v", err)
 	}
