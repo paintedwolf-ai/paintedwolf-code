@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/workeridentity"
 	"net/http"
 	"net/http/httptest"
@@ -110,6 +111,10 @@ func TestMessageNavigationUsesWorkerTree(t *testing.T) {
 type navCountingBranches struct {
 	inner worker.WorkerBranches
 	calls atomic.Int32
+}
+
+func (c *navCountingBranches) Lineage(ctx context.Context, projectID, sessionID string) (*resultlineage.Lineage, error) {
+	return c.inner.Lineage(ctx, projectID, sessionID)
 }
 
 func (c *navCountingBranches) EnsureWorkerBranch(ctx context.Context, jobID string) (*wire.WorkerTask, *worker.BranchLease, worker.BranchEnsureReport, error) {
