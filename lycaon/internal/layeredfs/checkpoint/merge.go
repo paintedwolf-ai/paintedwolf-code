@@ -63,6 +63,8 @@ func defaultResolutions() []ResolutionChoice {
 
 // ThreeWayMergeLines performs a deterministic line-based 3-way merge of base, target, and worker.
 // It returns (mergedBytes, true) when changes do not overlap, or (nil, false) on conflict.
+// Where equal lines leave the place of a change open, and the other side changes
+// something in or next to one of its places, that is a conflict too.
 func ThreeWayMergeLines(base, target, worker []byte) ([]byte, bool) {
 	if bytes.Equal(base, target) {
 		return append([]byte(nil), worker...), true
@@ -76,6 +78,7 @@ func ThreeWayMergeLines(base, target, worker []byte) ([]byte, bool) {
 
 	tEdits := diffLines(bLines, tLines)
 	wEdits := diffLines(bLines, wLines)
+	settleSharedEdits(tEdits, wEdits)
 	return combineLineEdits(bLines, tEdits, wEdits)
 }
 
@@ -91,7 +94,7 @@ func combineLineEdits(base []string, tEdits, wEdits []lineEdit) ([]byte, bool) {
 			nextW = &wEdits[wi]
 		}
 		if nextT != nil && nextW != nil && editsOverlap(*nextT, *nextW) {
-			if nextT.startIdx == nextW.startIdx && nextT.endIdx == nextW.endIdx && slices.Equal(nextT.repl, nextW.repl) {
+			if nextT.sameAs(*nextW) {
 				out = append(out, base[bPos:nextT.startIdx]...)
 				out = append(out, nextT.repl...)
 				bPos = nextT.endIdx
@@ -117,7 +120,31 @@ func combineLineEdits(base []string, tEdits, wEdits []lineEdit) ([]byte, bool) {
 	return []byte(strings.Join(out, "")), true
 }
 
+// settleSharedEdits takes the place of an edit that both sides make as certain:
+// it lands once, and either place gives the same text.
+func settleSharedEdits(target, worker []lineEdit) {
+	for ti, wi := 0, 0; ti < len(target) && wi < len(worker); {
+		switch {
+		case target[ti].sameAs(worker[wi]):
+			target[ti].earliest, worker[wi].earliest = target[ti].startIdx, worker[wi].startIdx
+			ti++
+			wi++
+		case target[ti].startIdx < worker[wi].startIdx || target[ti].startIdx == worker[wi].startIdx && target[ti].endIdx < worker[wi].endIdx:
+			ti++
+		default:
+			wi++
+		}
+	}
+}
+
+func (e lineEdit) sameAs(other lineEdit) bool {
+	return e.startIdx == other.startIdx && e.endIdx == other.endIdx && slices.Equal(e.repl, other.repl)
+}
+
 func editsOverlap(a, b lineEdit) bool {
+	if a.earliest < a.startIdx || b.earliest < b.startIdx {
+		return a.earliest <= b.endIdx && b.earliest <= a.endIdx
+	}
 	if a.startIdx == b.startIdx && a.endIdx == b.endIdx {
 		return true
 	}

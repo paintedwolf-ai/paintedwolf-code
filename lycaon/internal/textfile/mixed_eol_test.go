@@ -3,6 +3,7 @@ package textfile
 import (
 	"errors"
 	"fmt"
+	"math/rand"
 	"strings"
 	"testing"
 )
@@ -204,5 +205,66 @@ func TestSerializePreservingMixedEOLRepeatedInteriorAlternatingTerminators(t *te
 			}
 		}
 		t.Fatalf("line count mismatch: got %d, want %d", len(gotLines), len(wantLines))
+	}
+}
+
+func TestSerializePreservingMixedEOLKeepsTheEndingOfEveryLineHeldOnce(t *testing.T) {
+	random := rand.New(rand.NewSource(1))
+	ending := func() string { return []string{"\n", "\r\n"}[random.Intn(2)] }
+	const repeated = 3
+	block := func() []string { return randomLines(random, random.Intn(21), repeated) }
+	for range 2000 {
+		before, draft := "first\r\nsecond\n", "first\nsecond\n"
+		var endings []string
+		for part := range 12 {
+			old := block()
+			edited := old
+			if random.Intn(3) == 0 {
+				edited = block()
+			}
+			for _, line := range old {
+				before += line + ending()
+			}
+			for _, line := range edited {
+				draft += line + "\n"
+			}
+			// More lines than the repeated ones, or pairing those across the lines
+			// held once could be as good.
+			for line := range repeated + 1 {
+				held := fmt.Sprintf("held once %d %d", part, line)
+				endings = append(endings, held+ending())
+				before += endings[len(endings)-1]
+				draft += held + "\n"
+			}
+		}
+		got, _, err := SerializePreservingMixedEOL(before, draft, "lf")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range endings {
+			if !strings.Contains(got, "\n"+line) {
+				t.Fatalf("%q lost its ending: before %q draft %q", line, before, draft)
+			}
+		}
+	}
+}
+
+// The line between two rewritten blocks also stands at the unchanged end, so it
+// is held once only by the part that was rewritten.
+func TestSerializePreservingMixedEOLDividesARewrittenPartAtItsOwnLines(t *testing.T) {
+	block := func(name, eol string) string {
+		var lines strings.Builder
+		for i := range 300 {
+			fmt.Fprintf(&lines, "%s %d%s", name, i, eol)
+		}
+		return lines.String()
+	}
+	file := func(first, second, eol string) string {
+		return "head" + eol + block(first, "\n") + "between" + eol + strings.Repeat("kept"+eol, 5) + block(second, "\n") + "between" + eol
+	}
+	want := file("new", "later", "\r\n")
+	got, mixed, err := SerializePreservingMixedEOL(file("old", "former", "\r\n"), file("new", "later", "\n"), "lf")
+	if err != nil || !mixed || got != want {
+		t.Fatalf("mixed %v, error %v, endings kept %v", mixed, err, got == want)
 	}
 }

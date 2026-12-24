@@ -174,6 +174,7 @@ var ErrMixedEOLAlignmentUnresolved = errors.New("mixed-eol interior alignment ex
 // SerializePreservingMixedEOL serializes LF-normalized draft text while keeping
 // the exact original per-line terminators ("\r\n" vs "\n") of untouched lines
 // from beforeRawText. Modified or newly inserted lines take fallbackEOL.
+// Among equal lines, another one than the author left alone can count as untouched.
 // If an interior gap exceeds both bounded alignment caps while surviving
 // original lines remain, it fails closed with ErrMixedEOLAlignmentUnresolved.
 func SerializePreservingMixedEOL(beforeRawText, draft, fallbackEOL string) (string, bool, error) {

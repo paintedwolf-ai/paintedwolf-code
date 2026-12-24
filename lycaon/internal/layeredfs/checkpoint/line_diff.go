@@ -7,11 +7,14 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 )
 
-// lineEdit replaces the base lines from startIdx to endIdx.
+// lineEdit replaces the base lines from startIdx to endIdx. Next to equal lines
+// an insertion or a removal gives the same text from an earlier start too, and
+// earliest is the first of them.
 type lineEdit struct {
 	startIdx int
 	endIdx   int
 	repl     []string
+	earliest int
 }
 
 // diffLines lists the edits that turn base into mod, in order and with an
@@ -21,10 +24,13 @@ type lineEdit struct {
 // or removal in the same place.
 func diffLines(base, mod []string) []lineEdit {
 	var edits []lineEdit
-	basePos, modPos := 0, 0
+	basePos, modPos, previousEnd := 0, 0, 0
 	editUpTo := func(baseEnd, modEnd int) {
 		if basePos < baseEnd || modPos < modEnd {
-			edits = append(edits, lineEdit{startIdx: basePos, endIdx: baseEnd, repl: mod[modPos:modEnd]})
+			edit := lineEdit{startIdx: basePos, endIdx: baseEnd, repl: mod[modPos:modEnd]}
+			edit.earliest = earliestStart(base, previousEnd, edit)
+			edits = append(edits, edit)
+			previousEnd = baseEnd
 		}
 		basePos, modPos = baseEnd+1, modEnd+1
 	}
@@ -41,6 +47,25 @@ func diffLines(base, mod []string) []lineEdit {
 	}
 	editUpTo(len(base), len(mod))
 	return edits
+}
+
+// earliestStart moves an insertion or a removal back while the line before it
+// equals its last line, but not into the edit before it.
+func earliestStart(base []string, previousEnd int, edit lineEdit) int {
+	moved := edit.repl
+	if len(moved) == 0 {
+		moved = base[edit.startIdx:edit.endIdx]
+	} else if edit.startIdx < edit.endIdx {
+		return edit.startIdx
+	}
+	start := edit.startIdx
+	for ; start > previousEnd; start-- {
+		last := len(moved) - 1 - (edit.startIdx - start)
+		if last >= 0 && base[start-1] != moved[last] || last < 0 && base[start-1] != base[start-1+len(moved)] {
+			break
+		}
+	}
+	return start
 }
 
 func splitLinesKeepTerm(s string) []string {

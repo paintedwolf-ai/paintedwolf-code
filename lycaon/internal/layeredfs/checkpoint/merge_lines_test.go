@@ -12,8 +12,14 @@ import (
 // mergeCase is a base with two edited versions, and what holds every edit once.
 type mergeCase struct{ base, target, worker, both []string }
 
+// repeatedLines is the number of different lines that a generated file repeats.
+const repeatedLines = 3
+
 // generateMerge edits parts of a file that untouched lines separate. Every edit
-// belongs to one side, or with sharedEdits also to both.
+// belongs to one side, or with sharedEdits also to both. The answer is certain for
+// every seed: a separator has more lines than there are repeated ones, so pairing
+// repeated lines across it never pairs more, and an edit that both sides make has
+// no repeated lines.
 func generateMerge(random *rand.Rand, parts, longest int, sharedEdits bool) mergeCase {
 	var c mergeCase
 	next := 0
@@ -23,13 +29,12 @@ func generateMerge(random *rand.Rand, parts, longest int, sharedEdits bool) merg
 			next++
 			out[i] = fmt.Sprintf("line %d\n", next)
 			if repeated && random.Intn(2) == 0 {
-				out[i] = fmt.Sprintf("repeated %d\n", random.Intn(3))
+				out[i] = fmt.Sprintf("repeated %d\n", random.Intn(repeatedLines))
 			}
 		}
 		return out
 	}
 	for part := range parts {
-		// Where both sides make one edit, repeated lines leave its place open.
 		old, edited := lines(!sharedEdits), lines(!sharedEdits)
 		target, worker, both := old, old, old
 		sides := 3
@@ -44,11 +49,14 @@ func generateMerge(random *rand.Rand, parts, longest int, sharedEdits bool) merg
 		case 3:
 			target, worker, both = edited, edited, edited
 		}
-		separator := fmt.Sprintf("untouched %d\n", part)
-		c.base = append(append(c.base, old...), separator)
-		c.target = append(append(c.target, target...), separator)
-		c.worker = append(append(c.worker, worker...), separator)
-		c.both = append(append(c.both, both...), separator)
+		var separator []string
+		for line := range repeatedLines + 1 {
+			separator = append(separator, fmt.Sprintf("untouched %d %d\n", part, line))
+		}
+		c.base = slices.Concat(c.base, old, separator)
+		c.target = slices.Concat(c.target, target, separator)
+		c.worker = slices.Concat(c.worker, worker, separator)
+		c.both = slices.Concat(c.both, both, separator)
 	}
 	return c
 }
@@ -91,6 +99,56 @@ func TestMergeHoldsAChangeOfRepeatedLinesOnceWhenBothSidesMakeIt(t *testing.T) {
 	}
 }
 
+// Lines that repeat with a period leave open where some of them went or came. An
+// edit of the other side that is clear of all those places merges, and one in or
+// next to them is a conflict.
+func TestMergeLeavesAnEditWithoutACertainPlaceToThePerson(t *testing.T) {
+	random := rand.New(rand.NewSource(4))
+	for range 20000 {
+		period := 1 + random.Intn(3)
+		length := period + 1 + random.Intn(8)
+		repeating := func(count int) []string {
+			lines := make([]string, count)
+			for i := range lines {
+				lines[i] = fmt.Sprintf("repeated %d\n", i%period)
+			}
+			return lines
+		}
+		file := func(count int) []string {
+			return slices.Concat([]string{"a\n", "b\n", "c\n"}, repeating(count), []string{"x\n", "y\n", "z\n"})
+		}
+		base, target := file(length), file(length-period)
+		if random.Intn(2) == 0 {
+			base, target = target, base
+		}
+		first, end := 3, len(base)-3
+		at := random.Intn(len(base))
+		worker := slices.Clone(base)
+		worker[at] = "worker\n"
+		if random.Intn(2) == 0 {
+			worker = slices.Delete(worker, at, at+1)
+		}
+		if slices.Equal(worker, target) {
+			continue
+		}
+		clear := at < first-1 || at > end
+		want := ""
+		if clear {
+			// The worker's edit is as far from the same end of the target.
+			edited := slices.Clone(target)
+			from := at
+			if at > end {
+				from += len(target) - len(base)
+			}
+			want = strings.Join(slices.Replace(edited, from, from+1, worker[at:at+1+len(worker)-len(base)]...), "")
+		}
+		merged, clean := mergeLines(base, target, worker)
+		if clean != clear || merged != want {
+			t.Fatalf("base %q target %q worker %q: %q %v, want %q %v", base, target, worker, merged, clean, want, clear)
+		}
+	}
+}
+
 func TestMergeDoesNotDependOnWhichSideIsWhich(t *testing.T) {
 	random := rand.New(rand.NewSource(2))
 	lines := func(length int) []string {
@@ -125,7 +183,7 @@ func TestMergeLeavesOverlappingEditsToThePerson(t *testing.T) {
 			return lines
 		}
 		place := func(lines, inserted []string) []string {
-			at := slices.Index(lines, "untouched 2\n")
+			at := slices.Index(lines, "untouched 2 0\n")
 			return slices.Replace(slices.Clone(lines), at, at+1, inserted...)
 		}
 		if merged, clean := mergeLines(place(c.base, side("base")), place(c.target, side("target")), place(c.worker, side("worker"))); clean {
