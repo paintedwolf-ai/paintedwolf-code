@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/internal/workflow/workflowtest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -144,6 +145,23 @@ func (f *canceledRun) cancel() {
 	}
 }
 
+func (f *canceledRun) stopSession() {
+	f.t.Helper()
+	testutil.FailErr(f.t, "stop the session", f.mgr.Controls.StopSession(f.t.Context(), f.run.SessionID, "stopped by a person"))
+	run, err := f.mgr.Store.Runs.Get(f.t.Context(), f.run.ID)
+	testutil.FailErr(f.t, "read the run", err)
+	if run.Status != api.WorkflowRunStatusCanceled {
+		f.t.Fatalf("run of a stopped session = %q, want canceled", run.Status)
+	}
+}
+
+// eachEnd runs body once for each way a person ends a run.
+func eachEnd(t *testing.T, body func(t *testing.T, end func(*canceledRun))) {
+	t.Helper()
+	t.Run("run canceled", func(t *testing.T) { body(t, (*canceledRun).cancel) })
+	t.Run("session stopped", func(t *testing.T) { body(t, (*canceledRun).stopSession) })
+}
+
 // requireNothingLeft checks that no job of the run can still run or be claimed,
 // and that none of its workers waits for a round that will never come.
 func (f *canceledRun) requireNothingLeft() {
@@ -175,96 +193,135 @@ func (f *canceledRun) requireNothingLeft() {
 	}
 }
 
-// Wherever a dispatch is when a person cancels its run, nothing of the run is left.
-func TestCancelOfARunBesideADispatchLeavesNothing(t *testing.T) {
+// Wherever a dispatch is when a person ends its run, nothing of the run is left.
+func TestEndOfARunBesideADispatchLeavesNothing(t *testing.T) {
 	for _, moment := range []struct {
 		name   string
-		arrest func(f *canceledRun)
+		arrest func(f *canceledRun, end func())
 	}{
-		{"the run still took work", func(f *canceledRun) { f.gate.after = f.cancel }},
-		{"enqueued", func(f *canceledRun) {
-			f.queue.set(func(q *interceptQueue) { q.onAfterEnqueue = func(api.WorkerTask) { f.cancel() } })
+		{"the run still took work", func(f *canceledRun, end func()) { f.gate.after = end }},
+		{"enqueued", func(f *canceledRun, end func()) {
+			f.queue.set(func(q *interceptQueue) { q.onAfterEnqueue = func(api.WorkerTask) { end() } })
 		}},
-		{"admitting its round", func(f *canceledRun) {
+		{"admitting its round", func(f *canceledRun, end func()) {
 			f.queue.set(func(q *interceptQueue) {
-				q.onAfterEnqueue = func(api.WorkerTask) { f.handle.beforeNextTx(f.cancel) }
+				q.onAfterEnqueue = func(api.WorkerTask) { f.handle.beforeNextTx(end) }
 			})
 		}},
-		{"releasing its job", func(f *canceledRun) {
-			f.queue.set(func(q *interceptQueue) { q.onBeforeRel = func() error { f.cancel(); return nil } })
+		{"releasing its job", func(f *canceledRun, end func()) {
+			f.queue.set(func(q *interceptQueue) { q.onBeforeRel = func() error { end(); return nil } })
 		}},
-		{"released", func(f *canceledRun) {}},
+		{"released", func(*canceledRun, func()) {}},
 	} {
 		t.Run(moment.name, func(t *testing.T) {
-			f := newCanceledRun(t, 2)
-			moment.arrest(f)
-			_, err := f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID)
-			if moment.name == "released" {
-				testutil.FailErr(t, "dispatch", err)
-				f.cancel()
-			} else if err == nil && moment.name != "releasing its job" {
-				t.Error("the dispatch for a canceled run reports success")
-			}
-			f.requireNothingLeft()
-			if _, err := f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[1].ID); err == nil {
-				t.Error("a canceled run still dispatches")
-			}
-			f.requireNothingLeft()
+			eachEnd(t, func(t *testing.T, end func(*canceledRun)) {
+				f := newCanceledRun(t, 2)
+				moment.arrest(f, func() { end(f) })
+				_, err := f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID)
+				if moment.name == "released" {
+					testutil.FailErr(t, "dispatch", err)
+					end(f)
+				} else if err == nil && moment.name != "releasing its job" {
+					t.Error("the dispatch for a canceled run reports success")
+				}
+				f.requireNothingLeft()
+				if _, err := f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[1].ID); err == nil {
+					t.Error("a canceled run still dispatches")
+				}
+				f.requireNothingLeft()
+			})
 		})
 	}
 }
 
-// The dispatch asked before the cancel, and writes while the cancel cleans up.
+// The dispatch asked before the end, and writes while the end cleans up.
 func TestDispatchBetweenTheStepsOfACancelLeavesNothing(t *testing.T) {
-	f := newCanceledRun(t, 1)
-	asked, cleaning, dispatched := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	f.gate.after = func() { close(asked); <-cleaning }
-	f.stop.between = func() { close(cleaning); <-dispatched }
-	go func() {
-		defer close(dispatched)
-		_, _ = f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID)
-	}()
-	<-asked
-	f.cancel()
-	f.requireNothingLeft()
+	eachEnd(t, func(t *testing.T, end func(*canceledRun)) {
+		f := newCanceledRun(t, 1)
+		asked, cleaning, dispatched := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		f.gate.after = func() { close(asked); <-cleaning }
+		f.stop.between = func() { close(cleaning); <-dispatched }
+		go func() {
+			defer close(dispatched)
+			_, _ = f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID)
+		}()
+		<-asked
+		end(f)
+		f.requireNothingLeft()
+	})
 }
 
-// A run can be canceled while the units of its batch are being created.
-func TestCanceledRunTakesNoNewWorkers(t *testing.T) {
-	f := newCanceledRun(t, 1)
-	f.cancel()
-	if _, _, err := f.createBatch(2); err == nil {
-		t.Error("a canceled run took new workers")
-	}
-	f.requireNothingLeft()
+// A run can end while the units of its batch are being created or planned again.
+func TestEndedRunTakesNoWorkers(t *testing.T) {
+	eachEnd(t, func(t *testing.T, end func(*canceledRun)) {
+		f := newCanceledRun(t, 1)
+		actor := workerrecords.Actor{SessionID: f.run.SessionID, Role: workerrecords.RoleCoordinator, PrincipalID: f.run.SessionID}
+		spec := workerrecords.WorkerSpec{AgentType: "path-explorer", ScopeMode: workerrecords.ScopeRead, Charter: api.WorkerTaskCharter{Goal: "Explore"}}
+		planned, err := f.records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "plan"}, spec)
+		testutil.FailErr(t, "plan a worker", err)
+		end(f)
+		if _, _, err := f.createBatch(2); !isEnded(err) {
+			t.Errorf("new workers for a canceled run = %v, want it refused as ended", err)
+		}
+		spec.WorkflowRunID = f.run.ID
+		if _, err := f.records.UpdatePlanned(t.Context(), actor, workerrecords.Op{ID: "move"}, planned.WorkerID, spec, nil); !isEnded(err) {
+			t.Errorf("moving a worker to a canceled run = %v, want it refused as ended", err)
+		}
+		f.requireNothingLeft()
+	})
 }
 
-// A cancel whose cleanup failed is finished by whoever comes next: the person
-// again, a restarted host, or the end of another run.
+func isEnded(err error) bool {
+	ended, ok := runstate.IsNotRunnable(err)
+	return ok && ended.Status.IsTerminal()
+}
+
+// An end whose cleanup failed is finished by whoever comes next: the person
+// again, or a restarted host. What never started ends with the run itself.
 func TestFailedCleanupOfACanceledRunIsFinished(t *testing.T) {
-	for _, next := range []struct {
-		name string
-		do   func(f *canceledRun)
-	}{
-		{"canceled again", (*canceledRun).cancel},
-		{"restarted", func(f *canceledRun) {
-			testutil.FailErr(f.t, "recover", f.mgr.Controls.Cleanup.Recover(f.t.Context()))
-		}},
-	} {
-		t.Run(next.name, func(t *testing.T) {
-			f := newCanceledRun(t, 2)
-			_, err := f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID)
-			testutil.FailErr(t, "dispatch", err)
-			f.stop.broken = errors.New("store unavailable")
-			f.cancel()
-			if claimed, err := f.sql.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "fixture", ExecutionTarget: api.ExecutionTargetLocal}); err == nil {
-				t.Errorf("job %s was claimed before the cleanup was finished", claimed.ID)
-			}
-			f.stop.broken = nil
-			next.do(f)
-			f.requireNothingLeft()
-		})
+	eachEnd(t, func(t *testing.T, end func(*canceledRun)) {
+		for _, next := range []struct {
+			name string
+			do   func(f *canceledRun)
+		}{
+			{"by the person", end},
+			{"by a restarted host", func(f *canceledRun) {
+				testutil.FailErr(f.t, "recover", f.mgr.Controls.Cleanup.Recover(f.t.Context()))
+			}},
+		} {
+			t.Run(next.name, func(t *testing.T) {
+				f := newCanceledRun(t, 2)
+				_, err := f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID)
+				testutil.FailErr(t, "dispatch", err)
+				f.stop.broken = errors.New("store unavailable")
+				end(f)
+				if claimed, err := f.sql.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "fixture", ExecutionTarget: api.ExecutionTargetLocal}); err == nil {
+					t.Errorf("job %s was claimed before the cleanup was finished", claimed.ID)
+				}
+				if unit, err := f.rt.GetUnit(t.Context(), f.batch.ID, f.units[1].ID); err != nil || unit.Status != api.LegStatusCanceled {
+					t.Errorf("planned unit before the cleanup = %+v, %v; want it canceled with the run", unit, err)
+				}
+				f.stop.broken = nil
+				next.do(f)
+				f.requireNothingLeft()
+			})
+		}
+	})
+}
+
+// A paused run has not ended: it still takes workers.
+func TestPausedRunStillTakesWorkers(t *testing.T) {
+	f := newCanceledRun(t, 1)
+	paused, err := f.mgr.Controls.Pause(t.Context(), f.run.ID, "paused by a person")
+	testutil.FailErr(t, "pause", err)
+	if paused.Status != api.WorkflowRunStatusPaused {
+		t.Fatalf("run = %q, want paused", paused.Status)
 	}
+	actor := workerrecords.Actor{SessionID: f.run.SessionID, Role: workerrecords.RoleCoordinator, PrincipalID: f.run.SessionID}
+	_, err = f.records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "late"}, workerrecords.WorkerSpec{
+		AgentType: "path-explorer", ScopeMode: workerrecords.ScopeRead, WorkflowRunID: f.run.ID, Charter: api.WorkerTaskCharter{Goal: "Explore"},
+	})
+	testutil.FailErr(t, "a worker for a paused run", err)
 }
 
 // What a unit reached before its run was canceled stays what it reached.
@@ -313,18 +370,20 @@ func TestCancelOfARunEndsAWorkerThatWaitsForADecision(t *testing.T) {
 
 // A pack whose run was canceled half way must not store the half it has as the result.
 func TestCanceledRunTakesNoStageResult(t *testing.T) {
-	f := newCanceledRun(t, 1)
-	f.cancel()
-	before, err := f.mgr.Store.Runs.GetScaffoldVars(t.Context(), f.run.ID)
-	testutil.FailErr(t, "read the run", err)
-	if err := f.mgr.Phases.MarkTopologyStageComplete(t.Context(), f.run.ID, orchestration.TopologyBindStagePack, "half a result", ""); err == nil {
-		t.Error("a canceled run took a stage result")
-	}
-	after, err := f.mgr.Store.Runs.GetScaffoldVars(t.Context(), f.run.ID)
-	testutil.FailErr(t, "read the run", err)
-	if !reflect.DeepEqual(before, after) {
-		t.Errorf("the canceled run changed from %v to %v", before, after)
-	}
+	eachEnd(t, func(t *testing.T, end func(*canceledRun)) {
+		f := newCanceledRun(t, 1)
+		end(f)
+		before, err := f.mgr.Store.Runs.GetScaffoldVars(t.Context(), f.run.ID)
+		testutil.FailErr(t, "read the run", err)
+		if err := f.mgr.Phases.MarkTopologyStageComplete(t.Context(), f.run.ID, orchestration.TopologyBindStagePack, "half a result", ""); !isEnded(err) {
+			t.Errorf("a stage result for a canceled run = %v, want it refused as ended", err)
+		}
+		after, err := f.mgr.Store.Runs.GetScaffoldVars(t.Context(), f.run.ID)
+		testutil.FailErr(t, "read the run", err)
+		if !reflect.DeepEqual(before, after) {
+			t.Errorf("the canceled run changed from %v to %v", before, after)
+		}
+	})
 }
 
 // A cancel is one write: when a part of it fails, the run and its jobs go on.
