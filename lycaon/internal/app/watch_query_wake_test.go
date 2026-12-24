@@ -20,14 +20,15 @@ import (
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// watchApp is the built application with one project root and one session that
-// runs command programs.
+// watchApp is the built application with one project and one session that runs
+// command programs. dir is the project's first root.
 type watchApp struct {
 	*ServeApp
 	dir     string
@@ -36,7 +37,11 @@ type watchApp struct {
 	calls   int
 }
 
-func newWatchApp(t *testing.T) *watchApp {
+func newWatchApp(t *testing.T) *watchApp { return newWatchAppWithRoots(t, "watched") }
+
+// newWatchAppWithRoots gives the project one root for each label. A root's
+// database is named after its label.
+func newWatchAppWithRoots(t *testing.T, labels ...string) *watchApp {
 	t.Helper()
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	t.Setenv("LYCAON_API_TOKEN", "test-token")
@@ -46,17 +51,21 @@ func newWatchApp(t *testing.T) *watchApp {
 	t.Cleanup(func() { _ = app.Close() })
 	runWatchQueries(t, app)
 
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	testutil.FailErr(t, "root", err)
-	testutil.FailErr(t, "seed root", os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n"), 0o644))
-	proj, err := project.NewSQLRegistry(app.DB).Create(ctx, project.CreateParams{Name: "watched", Roots: []project.AttachRootParams{{Path: dir, Label: "watched"}}})
+	roots := make([]project.AttachRootParams, len(labels))
+	for i, label := range labels {
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		testutil.FailErr(t, "root", err)
+		testutil.FailErr(t, "seed root", os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n"), 0o644))
+		roots[i] = project.AttachRootParams{Path: dir, Label: label}
+	}
+	proj, err := project.NewSQLRegistry(app.DB).Create(ctx, project.CreateParams{Name: "watched", Roots: roots})
 	testutil.FailErr(t, "project", err)
 	sess, err := sessionstore.NewSQL(app.DB).Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: proj.ID, Posture: wire.SessionPostureBuild}, proj.ID)
 	testutil.FailErr(t, "session", err)
 	tc, err := app.Sessions.Manager.ToolContext.Build(ctx, sess, "coordinator", inject.Machine{})
 	testutil.FailErr(t, "tool context", err)
 	tc.Turn.TurnSurfaceID = "implement_investigate"
-	return &watchApp{ServeApp: app, dir: dir, session: sess, context: tc}
+	return &watchApp{ServeApp: app, dir: roots[0].Path, session: sess, context: tc}
 }
 
 // run executes one command program and returns its standard output.
@@ -178,6 +187,47 @@ func TestSubscriptionsGiveWayToCommits(t *testing.T) {
 	for _, handle := range handles {
 		if delivery := a.wait(t, handle); delivery.Reason != queryengine.DeliverySatisfied {
 			t.Errorf("delivery = %+v", delivery)
+		}
+	}
+}
+
+// A change that another program makes reaches a subscription although nobody
+// has the project open.
+func TestOutsideChangesWakeSubscriptionsOfUnattendedProjects(t *testing.T) {
+	a := newWatchApp(t)
+	gittest.InitCommit(t, a.dir, "first")
+	handle := a.subscribe(t, `"$db/watched.db" "SELECT path FROM git_status WHERE path='made-outside.txt'"`)
+	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(a.dir, "made-outside.txt"), []byte("new\n"), 0o644))
+	delivery := a.wait(t, handle)
+	if delivery.Reason != queryengine.DeliverySatisfied || len(delivery.Rows) != 1 || delivery.Rows[0].Values[0].Text != "made-outside.txt" {
+		t.Fatalf("delivery = %+v", delivery)
+	}
+}
+
+// Commits that change two root databases together are seen whole: a
+// subscription that joins them never finds one changed without the other.
+func TestSubscriptionsReadAttachedDatabasesTogether(t *testing.T) {
+	a := newWatchAppWithRoots(t, "first", "second")
+	for _, name := range []string{"first", "second"} {
+		a.run(t, `sqlite3 "$db/`+name+`.db" "CREATE TABLE step(n INTEGER); INSERT INTO step VALUES(0)"`)
+	}
+	const steps = 30
+	join := `--attach second="$db/second.db" "$db/first.db" "SELECT a.n, b.n FROM step a, second.step b WHERE `
+	torn := a.subscribe(t, join+`a.n<>b.n OR a.n=`+fmt.Sprint(steps)+`"`)
+	last := a.subscribe(t, join+`b.n=`+fmt.Sprint(steps)+`"`)
+	var program strings.Builder
+	program.WriteString("ATTACH '$db/second.db' AS second;")
+	for range steps {
+		program.WriteString("BEGIN; UPDATE step SET n=n+1; UPDATE second.step SET n=n+1; COMMIT;")
+	}
+	a.run(t, `sqlite3 "$db/first.db" "`+program.String()+`"`)
+	for _, handle := range []string{torn, last} {
+		delivery := a.wait(t, handle)
+		if delivery.Reason != queryengine.DeliverySatisfied || len(delivery.Rows) != 1 {
+			t.Fatalf("delivery = %+v", delivery)
+		}
+		if values := delivery.Rows[0].Values; values[0].Int64 != steps || values[1].Int64 != steps {
+			t.Errorf("one commit was seen in parts: %+v", values)
 		}
 	}
 }

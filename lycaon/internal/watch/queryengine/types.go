@@ -28,8 +28,11 @@ var retryDelays = [...]time.Duration{250 * time.Millisecond, 500 * time.Millisec
 // StoreKey uniquely identifies one entry in a subscription's position vector.
 type StoreKey struct {
 	Database string `json:"database,omitempty"`
-	Store    string `json:"store"`
-	Table    string `json:"table,omitempty"`
+	// Root is the project root whose part of an observed store is read; empty
+	// stands for the whole project.
+	Root  string `json:"root,omitempty"`
+	Store string `json:"store"`
+	Table string `json:"table,omitempty"`
 }
 
 // PositionVector holds the revision of every store/table in a read set.
@@ -373,6 +376,7 @@ type AdvanceEvent struct {
 	NewRoute         *RouteContext
 	CatalogVersion   int64
 	CausalWatchIDs   []string
-	// SessionID limits an advance to one session; empty reaches all.
-	SessionID string
+	// ProjectID and SessionID limit an advance to one project or session;
+	// empty reaches all.
+	ProjectID, SessionID string
 }

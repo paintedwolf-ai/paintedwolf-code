@@ -91,7 +91,8 @@ func New(cfg Config) *Tracker {
 	}
 }
 
-// ClaimWorkspace marks a project open in a workspace view.
+// ClaimWorkspace keeps a project active while a workspace view shows it or a
+// subscription follows its files.
 func (t *Tracker) ClaimWorkspace(projectID string) func() {
 	return t.claim(projectID, func(p *projectState) {
 		p.workspaceClaims++

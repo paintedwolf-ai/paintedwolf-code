@@ -155,7 +155,7 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 		return nil, rc.best
 	}
 
-	analysis.RevisionInputs = collectRevisionInputs(req, readOrder, readSchemas, specs, analysis.FixedKinds)
+	analysis.RevisionInputs = collectRevisionInputs(req, readOrder, readSchemas, specs, analysis.FixedKinds, auth.Roots)
 	return analysis, nil
 }
 
@@ -358,12 +358,15 @@ func checkDeliveryEffects(dest string, readOrder []string, readRelNames map[stri
 	}
 }
 
-func collectRevisionInputs(req AnalyzeRequest, readOrder []string, readSchemas map[string]string, specs map[string]RelationSpec, fixedKinds map[string][]string) []RevisionInput {
+func collectRevisionInputs(req AnalyzeRequest, readOrder []string, readSchemas map[string]string, specs map[string]RelationSpec, fixedKinds map[string][]string, roots map[string]string) []RevisionInput {
 	seen := map[RevisionInput]bool{}
 	var out []RevisionInput
 	add := func(dbID string, inp RevisionInput) {
 		if inp.Database == "" {
 			inp.Database = dbID
+		}
+		if inp.Contract == ContractObserved {
+			inp.Root = roots[inp.Database]
 		}
 		if !seen[inp] {
 			seen[inp] = true

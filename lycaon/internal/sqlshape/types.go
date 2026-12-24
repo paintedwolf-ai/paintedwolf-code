@@ -221,7 +221,10 @@ func (r *Refusal) Error() string {
 
 // RevisionInput declares one store or table backing a watchable relation.
 type RevisionInput struct {
-	Database string         `json:"database,omitempty"`
+	Database string `json:"database,omitempty"`
+	// Root is the project root of Database, for an observed input that is read
+	// through a root database.
+	Root     string         `json:"root,omitempty"`
 	Store    string         `json:"store"`
 	Table    string         `json:"table,omitempty"`
 	Contract SourceContract `json:"contract"`
@@ -330,6 +333,9 @@ type AuthorizerFacts struct {
 	Redefined []string
 	// Saved are the recipient's own tables and views among Reads.
 	Saved []SavedObject
+	// Roots maps each root database, as the statement names it, to its project
+	// root.
+	Roots map[string]string
 }
 
 // UserDataStore is the store of a root database's saved tables and views. One

@@ -13,6 +13,7 @@ import (
 
 type persistedPositionEntry struct {
 	Database string `json:"database,omitempty"`
+	Root     string `json:"root,omitempty"`
 	Store    string `json:"store"`
 	Table    string `json:"table,omitempty"`
 	Revision int64  `json:"revision"`
@@ -65,7 +66,7 @@ func serializeSubFields(sub *Subscription) (serializedSubFields, error) {
 
 	posList := make([]persistedPositionEntry, 0, len(sub.Position.Entries))
 	for k, rev := range sub.Position.Entries {
-		posList = append(posList, persistedPositionEntry{Database: k.Database, Store: k.Store, Table: k.Table, Revision: rev})
+		posList = append(posList, persistedPositionEntry{Database: k.Database, Root: k.Root, Store: k.Store, Table: k.Table, Revision: rev})
 	}
 	b, err = json.Marshal(posList)
 	if err != nil {
@@ -275,7 +276,7 @@ func scanSubscriptionInternal(rows *sql.Rows, withEnvelope bool) (*Subscription,
 		return nil, "", fmt.Errorf("malformed position_json for %s: %w", sub.WatchID, err)
 	}
 	for _, pe := range posList {
-		sub.Position.Entries[StoreKey{Database: pe.Database, Store: pe.Store, Table: pe.Table}] = pe.Revision
+		sub.Position.Entries[StoreKey{Database: pe.Database, Root: pe.Root, Store: pe.Store, Table: pe.Table}] = pe.Revision
 	}
 	var msMap map[string]int
 	if err := json.Unmarshal([]byte(msRaw), &msMap); err != nil {

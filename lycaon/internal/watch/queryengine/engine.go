@@ -312,7 +312,7 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 
 	stores := make([]StoreKey, 0, len(analysis.RevisionInputs))
 	for _, inp := range analysis.RevisionInputs {
-		stores = append(stores, StoreKey{Database: inp.Database, Store: inp.Store, Table: inp.Table})
+		stores = append(stores, StoreKey{Database: inp.Database, Root: inp.Root, Store: inp.Store, Table: inp.Table})
 	}
 	res := PreviewResult{
 		Admitted:         true,
@@ -695,12 +695,13 @@ func subscriptionMatchesAdvance(sub *Subscription, ev AdvanceEvent) bool {
 		}
 		return true
 	}
-	if ev.SessionID != "" && ev.SessionID != sub.Route.SessionID {
+	if ev.SessionID != "" && ev.SessionID != sub.Route.SessionID || ev.ProjectID != "" && ev.ProjectID != sub.Route.ProjectID {
 		return false
 	}
 	if ev.Kind == AdvanceObserved {
 		return slices.ContainsFunc(sub.Analysis.RevisionInputs, func(input sqlshape.RevisionInput) bool {
-			return input.Contract == sqlshape.ContractObserved && input.Store == ev.Store.Store
+			return input.Contract == sqlshape.ContractObserved && input.Store == ev.Store.Store &&
+				(input.Root == "" || ev.Store.Root == "" || input.Root == ev.Store.Root)
 		})
 	}
 	for k := range sub.Position.Entries {
@@ -709,7 +710,7 @@ func subscriptionMatchesAdvance(sub *Subscription, ev AdvanceEvent) bool {
 		}
 	}
 	for _, inp := range sub.Analysis.RevisionInputs {
-		if storeKeyMatchesAdvance(StoreKey{Database: inp.Database, Store: inp.Store, Table: inp.Table}, ev.Store) {
+		if storeKeyMatchesAdvance(StoreKey{Database: inp.Database, Root: inp.Root, Store: inp.Store, Table: inp.Table}, ev.Store) {
 			return true
 		}
 	}
@@ -1129,10 +1130,10 @@ func opaquePositionToken(pos PositionVector, evalID int64) string {
 		keys = append(keys, k)
 	}
 	slices.SortFunc(keys, func(a, b StoreKey) int {
-		return cmp.Or(strings.Compare(a.Database, b.Database), strings.Compare(a.Store, b.Store), strings.Compare(a.Table, b.Table))
+		return cmp.Or(strings.Compare(a.Database, b.Database), strings.Compare(a.Root, b.Root), strings.Compare(a.Store, b.Store), strings.Compare(a.Table, b.Table))
 	})
 	for _, k := range keys {
-		fmt.Fprintf(h, "%q.%q.%q=%d;", k.Database, k.Store, k.Table, pos.Entries[k])
+		fmt.Fprintf(h, "%q.%q.%q.%q=%d;", k.Database, k.Root, k.Store, k.Table, pos.Entries[k])
 	}
 	return "pos_" + hex.EncodeToString(h.Sum(nil))[:16]
 }
