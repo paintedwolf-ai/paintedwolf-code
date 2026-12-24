@@ -20,9 +20,9 @@ func TestContentApplyPartialReturnsOneHostComposedResult(t *testing.T) {
 	ctx := h.OwnerCtx(t, context.Background())
 	projectDir := t.TempDir()
 	review := mustReviewStore(t, h.ConfigRoot)
-	testutil.FailErr(t, "enable review policy", review.PutProject(projectDir, settings.ReviewConfig{
+	testutil.FailErr(t, "enable review policy", review.UpdateProject(projectDir, testutil.SetTo(settings.ReviewConfig{
 		ReviewPaths: []settings.ContentReviewRule{{Path: "**"}},
-	}))
+	})))
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, projectDir)
 	testutil.FailErr(t, "create test session", err)
 	gate := &toolhost.ContentApplyService{Mgr: h.Sessions.Checkpoints, Review: review}

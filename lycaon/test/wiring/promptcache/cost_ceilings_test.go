@@ -805,10 +805,10 @@ func TestReferenceAccountingSQLiteLedgerAndSummaryParity(t *testing.T) {
 		testutil.FailErr(t, "register correlating anthropic loopback provider",
 			llmSvc.Registry.Register(regProv))
 		testutil.FailErr(t, "bind global model policy to loopback route",
-			llmSvc.Policy.PutGlobal(llm.ModelPolicy{
+			llmSvc.Policy.Update(llm.SettingsScopeGlobal, "", testutil.SetTo(llm.ModelPolicy{
 				Coordinator: llm.ModelRef{ProviderID: routeID, Model: modelID},
 				Lite:        llm.ModelRef{ProviderID: routeID, Model: modelID},
-			}))
+			})))
 
 		// Verify production pricing resolves the exact (routeID, modelID) differentiated
 		// rates and RateSnapshot BEFORE sending any prompt.
@@ -1750,10 +1750,10 @@ func runRealGroupedFailureRetryRefreshParity(t *testing.T) {
 		preserveThinking: true,
 	}
 	testutil.FailErr(t, "register grouped anthropic provider", llmSvc.Registry.Register(regProv))
-	testutil.FailErr(t, "bind global model policy to grouped route", llmSvc.Policy.PutGlobal(llm.ModelPolicy{
+	testutil.FailErr(t, "bind global model policy to grouped route", llmSvc.Policy.Update(llm.SettingsScopeGlobal, "", testutil.SetTo(llm.ModelPolicy{
 		Coordinator: llm.ModelRef{ProviderID: routeID, Model: modelID},
 		Lite:        llm.ModelRef{ProviderID: routeID, Model: modelID},
-	}))
+	})))
 
 	workspaceDir := t.TempDir()
 

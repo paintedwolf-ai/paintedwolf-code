@@ -74,9 +74,9 @@ func buildQualificationRuntime(t *testing.T, cfgDir string) (execution.Runtime, 
 
 	approvalStore, err := settings.NewApprovalStoreAt(filepath.Join(cfgDir, "approvals.yaml"))
 	testutil.FailErr(t, "create persisted approval store", err)
-	testutil.FailErr(t, "configure strict posture", approvalStore.PutGlobal(settings.ApprovalConfig{
+	testutil.FailErr(t, "configure strict posture", approvalStore.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{
 		Posture: gate.PostureStrict,
-	}))
+	})))
 
 	catalog := extpackstest.StockCatalog(t)
 	rt, err := execution.Build(&settings.Service{Approvals: approvalStore}, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t))

@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/grantedpath"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -311,13 +312,13 @@ func TestWEATB07_A02_GrantScopesBoundariesAndManualClockExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewApprovalStoreAt: %v", err)
 	}
-	if err := store.PutGlobal(settings.ApprovalConfig{
+	if err := store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{
 		Posture: gate.PostureBalanced,
 		Rules: []settings.ApprovalRule{
 			{Category: settings.ApprovalCategoryCommand, Pattern: "deploy *", Effect: settings.ApprovalEffectAsk},
 			{Category: settings.ApprovalCategoryHost, Pattern: "api.example.invalid", Effect: settings.ApprovalEffectAsk},
 		},
-	}); err != nil {
+	})); err != nil {
 		t.Fatalf("PutGlobal: %v", err)
 	}
 
@@ -576,13 +577,13 @@ func TestWEATB07_A03_PosturesPolicyAndDetectionRules(t *testing.T) {
 		t.Fatalf("NewApprovalStoreAt: %v", err)
 	}
 	neverAsk := true
-	if err := store.PutGlobal(settings.ApprovalConfig{
+	if err := store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{
 		Posture:  gate.PostureBalanced,
 		NeverAsk: &neverAsk,
 		Rules: []settings.ApprovalRule{
 			{Category: settings.ApprovalCategoryCommand, Pattern: "rm -rf *", Effect: settings.ApprovalEffectDeny},
 		},
-	}); err != nil {
+	})); err != nil {
 		t.Fatalf("PutGlobal: %v", err)
 	}
 

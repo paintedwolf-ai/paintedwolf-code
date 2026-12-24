@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -25,7 +26,7 @@ func TestVerifyStoreProjectOverlay(t *testing.T) {
 		t.Fatalf("undeclared = %q want empty", got)
 	}
 
-	if err := s.PutProject(dir, VerifyConfig{Test: "  ./task check  "}); err != nil {
+	if err := s.UpdateProject(dir, testutil.SetTo(VerifyConfig{Test: "  ./task check  "})); err != nil {
 		t.Fatalf("PutProject: %v", err)
 	}
 	if got := s.VerifyTestCommand(dir); got != "./task check" {

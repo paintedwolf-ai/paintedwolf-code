@@ -143,10 +143,10 @@ func newRealBriefingStack(t *testing.T, lite, coord *routeProvider) (http.Handle
 
 	policyStore, err := llm.NewPolicyStoreAt(filepath.Join(t.TempDir(), "models.yaml"))
 	testutil.FailErr(t, "policy store", err)
-	testutil.FailErr(t, "set policy", policyStore.PutProject(rootDir, llm.ModelPolicy{
+	testutil.FailErr(t, "set policy", policyStore.Update(llm.SettingsScopeProject, rootDir, testutil.SetTo(llm.ModelPolicy{
 		Lite:        llm.ModelRef{ProviderID: lite.ID(), Model: lite.ID()},
 		Coordinator: llm.ModelRef{ProviderID: coord.ID(), Model: coord.ID()},
-	}))
+	})))
 
 	plane := llm.NewUtilityPlane()
 	service := &llm.Service{Registry: reg, Policy: policyStore, Utility: plane}

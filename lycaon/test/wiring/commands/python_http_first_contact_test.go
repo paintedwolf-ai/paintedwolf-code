@@ -80,7 +80,7 @@ func firstContactProxy(t *testing.T, expectOverride bool) *atomic.Int32 {
 func TestPythonStrictFirstContactNamesTheInvokingTool(t *testing.T) {
 	run, _ := newSecretSinkRun(t)
 	requirePythonHTTPRuntime(t, run)
-	testutil.FailErr(t, "set strict egress posture", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
+	testutil.FailErr(t, "set strict egress posture", run.h.Server.Admin.Settings.Service.Approvals.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: gate.PostureStrict})))
 	requests := firstContactProxy(t, false)
 	const code = "import requests,sys\ntry:\n requests.get(sys.argv[1])\nexcept Exception:\n print('except-ran',flush=True)\nfinally:\n print('finally-ran',flush=True)"
 	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code, "args": []any{"http://" + firstContactFixtureAddress + "/first"}}}}
@@ -99,7 +99,7 @@ func TestPythonStrictFirstContactNamesTheInvokingTool(t *testing.T) {
 func TestPythonStrictFirstContactOncePerCall(t *testing.T) {
 	run, _ := newSecretSinkRun(t)
 	requirePythonHTTPRuntime(t, run)
-	testutil.FailErr(t, "set strict posture", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
+	testutil.FailErr(t, "set strict posture", run.h.Server.Admin.Settings.Service.Approvals.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: gate.PostureStrict})))
 	hits := firstContactProxy(t, false)
 	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
 	call := func(host string, want int32, answers ...string) {
@@ -119,7 +119,7 @@ func TestPythonStrictFirstContactOncePerCall(t *testing.T) {
 	call("second.python.invalid", 9, once)
 	// A host rule continues to require a decision for every new action.
 	rule := settings.ApprovalRule{Category: settings.ApprovalCategoryHost, Pattern: "first.python.invalid", Effect: settings.ApprovalEffectAsk}
-	testutil.FailErr(t, "require review on each action", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict, Rules: []settings.ApprovalRule{rule}}))
+	testutil.FailErr(t, "require review on each action", run.h.Server.Admin.Settings.Service.Approvals.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: gate.PostureStrict, Rules: []settings.ApprovalRule{rule}})))
 	call("first.python.invalid", 12, once)
 	call("first.python.invalid", 15, once)
 	// Native curl reaches a new host under the same posture and proxy fixture.
@@ -139,7 +139,7 @@ func TestPythonStrictFirstContactOncePerCall(t *testing.T) {
 func TestPythonAndCurlHostOverrideOnDeclinedFirstContact(t *testing.T) {
 	run, _ := newSecretSinkRun(t)
 	requirePythonHTTPRuntime(t, run)
-	testutil.FailErr(t, "set strict posture", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
+	testutil.FailErr(t, "set strict posture", run.h.Server.Admin.Settings.Service.Approvals.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: gate.PostureStrict})))
 	hits := firstContactProxy(t, true)
 	const endpoint = "http://first.python.invalid"
 	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
@@ -155,7 +155,7 @@ func TestPythonAndCurlHostOverrideOnDeclinedFirstContact(t *testing.T) {
 	// A rejected route persists for this chat. Use a fresh chat to observe a
 	// first-contact card from curl itself rather than the previous Python denial.
 	native, _ := newSecretSinkRun(t)
-	testutil.FailErr(t, "set strict native posture", native.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
+	testutil.FailErr(t, "set strict native posture", native.h.Server.Admin.Settings.Service.Approvals.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: gate.PostureStrict})))
 	native.script.Steps = []wiring.CitableStep{steps[1]}
 	nativeSession := &commandProgramSession{h: native.h, session: native.session, dir: native.dir}
 	nativeCards := promptReviewingCards(t, nativeSession, "decline native first contact", func(_ int, _ wire.CheckpointEvent) string { return "decline" })
@@ -182,7 +182,7 @@ func TestPythonAndCurlHostOverrideOnDeclinedFirstContact(t *testing.T) {
 	// Both requests must deliver the override checked by the receiver.
 	approved, _ := newSecretSinkRun(t)
 	requirePythonHTTPRuntime(t, approved)
-	testutil.FailErr(t, "set strict posture for approved route", approved.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
+	testutil.FailErr(t, "set strict posture for approved route", approved.h.Server.Admin.Settings.Service.Approvals.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: gate.PostureStrict})))
 	approved.script.Steps = steps
 	allowed := &commandProgramSession{h: approved.h, session: approved.session, dir: approved.dir}
 	granted := promptReviewingCards(t, allowed, "approve the same requests", func(_ int, _ wire.CheckpointEvent) string { return "approve_current_action" })

@@ -41,9 +41,9 @@ func TestReviewStorePutGlobalUsesConfiguredPath(t *testing.T) {
 		globalPath:   path,
 		projectCache: make(map[string]ReviewConfig),
 	}
-	testutil.FailErr(t, "put global review settings", store.PutGlobal(ReviewConfig{
+	testutil.FailErr(t, "put global review settings", store.UpdateGlobal(testutil.SetTo(ReviewConfig{
 		ReviewPaths: []ContentReviewRule{{Path: "docs/**"}},
-	}))
+	})))
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("configured review path was not written: %v", err)
 	}

@@ -382,7 +382,7 @@ func TestSettingsRefuseAndFlagDisabledOverrideForFiveFiveModels(t *testing.T) {
 		{ProviderID: "p", Model: "claude-opus-5-5", Mode: "fixed", Enabled: &off},
 		{ProviderID: "p", Model: "claude-sonnet-5-5", Mode: "fixed", Enabled: &off},
 	}
-	testutil.FailErr(t, "persist legacy overrides", store.PutGlobal(ModelPolicy{ThinkingOverrides: saved}))
+	testutil.FailErr(t, "persist legacy overrides", store.Update(SettingsScopeGlobal, "", testutil.SetTo(ModelPolicy{ThinkingOverrides: saved})))
 
 	listed := reg.List(t.Context())
 	if len(listed) != 1 {

@@ -16,7 +16,7 @@ import (
 func TestGrantCoversRequiresAnActualLease(t *testing.T) {
 	store, err := NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "NewApprovalStoreAt", err)
-	testutil.FailErr(t, "PutGlobal strict", store.PutGlobal(ApprovalConfig{Posture: gate.PostureStrict}))
+	testutil.FailErr(t, "PutGlobal strict", store.UpdateGlobal(testutil.SetTo(ApprovalConfig{Posture: gate.PostureStrict})))
 	approvalGate := NewRuleApprovalGate(store, emptySources())
 
 	action := hitl.ProposedAction{
@@ -64,7 +64,7 @@ func TestGrantCoversRequiresAnActualLease(t *testing.T) {
 func TestDeviceWriteRootLeaseCoversOtherProject(t *testing.T) {
 	store, err := NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "NewApprovalStoreAt", err)
-	testutil.FailErr(t, "PutGlobal balanced", store.PutGlobal(ApprovalConfig{Posture: gate.PostureBalanced}))
+	testutil.FailErr(t, "PutGlobal balanced", store.UpdateGlobal(testutil.SetTo(ApprovalConfig{Posture: gate.PostureBalanced})))
 	approvalGate := NewRuleApprovalGate(store, emptySources())
 
 	first := hitl.ProposedAction{
@@ -144,7 +144,7 @@ func TestDeviceWriteRootLeaseCoversOtherProject(t *testing.T) {
 func TestPackageCoordinateLeaseCoversFlagAndEnvVariants(t *testing.T) {
 	store, err := NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "NewApprovalStoreAt", err)
-	testutil.FailErr(t, "PutGlobal balanced", store.PutGlobal(ApprovalConfig{Posture: gate.PostureBalanced}))
+	testutil.FailErr(t, "PutGlobal balanced", store.UpdateGlobal(testutil.SetTo(ApprovalConfig{Posture: gate.PostureBalanced})))
 	approvalGate := NewRuleApprovalGate(store, emptySources())
 
 	pkgExecBase := &packageexec.Execution{

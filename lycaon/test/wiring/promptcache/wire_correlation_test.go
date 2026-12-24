@@ -347,13 +347,13 @@ func (c *screenedLoopbackClient) RegisterEager(t *testing.T, h *wiring.Harness, 
 	t.Cleanup(c.CloseIdleConnections)
 
 	if policyStore := h.Sessions.Manager.Coordinator.Model.LLMService.Policy; policyStore != nil {
-		testutil.FailErr(t, "bind global model policy to loopback route", policyStore.PutGlobal(llm.ModelPolicy{
+		testutil.FailErr(t, "bind global model policy to loopback route", policyStore.Update(llm.SettingsScopeGlobal, "", testutil.SetTo(llm.ModelPolicy{
 			Coordinator: llm.ModelRef{ProviderID: provID, Model: modelID},
 			AgentPool: llm.AgentPool{
 				Selection: llm.PoolSelectionFirst,
 				Models:    []llm.ModelRef{{ProviderID: provID, Model: modelID}},
 			},
-		}))
+		})))
 	}
 
 	compCfg := compaction.DefaultCompactionConfig()

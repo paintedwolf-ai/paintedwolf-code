@@ -1,3 +1,4 @@
+import { settingsChangedMeanwhile } from "../../../settings/settings-changed.ts";
 import { createSettingsDraft } from "../../../settings/settings-draft.ts";
 import { For, Show, createEffect, createMemo, untrack } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
@@ -43,6 +44,13 @@ export function EditReviewSettingsPanel(props: Props) {
   const setRules = draftState.set;
   const rejected = () => props.settingsStore.state.review?.rejected ?? [];
 
+  const showStored = async (projectId?: string) => {
+    const review = await props.client.getReviewSettings(projectId).catch(() => undefined);
+    if (!review) return;
+    draftState.replace(cloneRules(review.review_paths), review.review_paths_version);
+    props.settingsStore.actions.setReview(review);
+  };
+
   const autoSave = createSettingsAutoSave({
     isReady: () => props.settingsStore.state.review != null && rejected().length === 0,
     isDirty: () => {
@@ -58,9 +66,14 @@ export function EditReviewSettingsPanel(props: Props) {
       );
       props.settingsStore.actions.setError(undefined);
       try {
-        const updated = await props.client.updateReviewSettings({ review_paths: rules() }, projectId);
+        const updated = await props.client.updateReviewSettings(
+          { review_paths: rules(), review_paths_version: draftState.version() },
+          projectId,
+        );
+        draftState.stored(updated.review_paths_version);
         props.settingsStore.actions.setReview(updated);
       } catch (err) {
+        if (settingsChangedMeanwhile(err)) await showStored(projectId);
         props.settingsStore.actions.setError(
           err instanceof Error ? err.message : String(err),
         );
@@ -69,7 +82,7 @@ export function EditReviewSettingsPanel(props: Props) {
   });
 
   createEffect(() => props.settingsStore.state.review, (review) => {
-    if (review) draftState.receive(cloneRules(review.review_paths), autoSave.runSynced);
+    if (review) draftState.receive(cloneRules(review.review_paths), autoSave.runSynced, review.review_paths_version);
   });
   createEffect(
     () => [rules(), props.settingsStore.state.review] as const,

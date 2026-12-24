@@ -192,7 +192,7 @@ func testNativeOwnerPolicyAfterRecorder(t *testing.T, phases []string) {
 	testutil.FailErr(t, "create live policy store", err)
 	// Quiet discretionary policy must still enforce an explicit user deny.
 	neverAsk := true
-	testutil.FailErr(t, "configure quiet policy", store.PutGlobal(settings.ApprovalConfig{NeverAsk: &neverAsk}))
+	testutil.FailErr(t, "configure quiet policy", store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{NeverAsk: &neverAsk})))
 	classes, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: "fixture", CommandEffects: classes}})
 	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
@@ -207,8 +207,8 @@ func testNativeOwnerPolicyAfterRecorder(t *testing.T, phases []string) {
 	progresstest.SeedRows(t, progressStore, parent.SessionID, progress.RowSpec{Label: "Inspect"})
 	for _, phase := range phases {
 		t.Run(phase, func(t *testing.T) {
-			testutil.FailErr(t, "clear only fixture policy", store.PutProject(root, settings.ApprovalConfig{}))
-			testutil.FailErr(t, "reset quiet policy", store.PutGlobal(settings.ApprovalConfig{NeverAsk: &neverAsk}))
+			testutil.FailErr(t, "clear only fixture policy", store.UpdateProject(root, testutil.SetTo(settings.ApprovalConfig{})))
+			testutil.FailErr(t, "reset quiet policy", store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{NeverAsk: &neverAsk})))
 			child := parent
 			child.Identity.ExecutionID, child.Identity.ParentExecutionID = phase, parent.Identity.ExecutionID
 			bound, err := toolcontract.BindOperation(definition, child, "cat", definition.Facts().Commands[0].Effects[0].Mode, nil)
@@ -234,7 +234,7 @@ func testNativeOwnerPolicyAfterRecorder(t *testing.T, phases []string) {
 					frame.Close()
 				}
 				if phase == "deny-during-review" {
-					testutil.FailErr(t, "install deny during approval", store.PutProject(root, settings.ApprovalConfig{Rules: []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "read", Effect: settings.ApprovalEffectDeny}}}))
+					testutil.FailErr(t, "install deny during approval", store.UpdateProject(root, testutil.SetTo(settings.ApprovalConfig{Rules: []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "read", Effect: settings.ApprovalEffectDeny}}})))
 				}
 			}
 			executor.Approvals.SetCheckpointManager(t.Context(), manager, gate)
@@ -265,11 +265,11 @@ func testNativeOwnerPolicyAfterRecorder(t *testing.T, phases []string) {
 			observer := nativeStartFunc(func(context.Context, toolcontract.BoundOperation, string, toolcontract.ReviewedOperationInputs) error {
 				recorded++
 				if phase == "late-deny" {
-					return store.PutProject(root, settings.ApprovalConfig{Rules: []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "read", Effect: settings.ApprovalEffectDeny}}})
+					return store.UpdateProject(root, testutil.SetTo(settings.ApprovalConfig{Rules: []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "read", Effect: settings.ApprovalEffectDeny}}}))
 				}
 				if needsReview {
 					askEnabled := false
-					return store.PutProject(root, settings.ApprovalConfig{NeverAsk: &askEnabled, Rules: []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "read", Effect: settings.ApprovalEffectAsk}}})
+					return store.UpdateProject(root, testutil.SetTo(settings.ApprovalConfig{NeverAsk: &askEnabled, Rules: []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "read", Effect: settings.ApprovalEffectAsk}}}))
 				}
 				return nil
 			})
@@ -352,7 +352,7 @@ func TestNativePreparationRechecksAuthorityAfterApproval(t *testing.T) {
 			boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{profile} })
 			store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 			testutil.FailErr(t, "create policy store", err)
-			testutil.FailErr(t, "require read review", store.PutProject(tc.ActiveRootPath(), settings.ApprovalConfig{Rules: []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "read", Effect: settings.ApprovalEffectAsk}}}))
+			testutil.FailErr(t, "require read review", store.UpdateProject(tc.ActiveRootPath(), testutil.SetTo(settings.ApprovalConfig{Rules: []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "read", Effect: settings.ApprovalEffectAsk}}})))
 			gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 			executor := NewExecutor(NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate), tools.NewDefaultRegistry(), "fixture")
 			definition := nativeDefinition(t, "read")

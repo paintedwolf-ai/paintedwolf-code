@@ -27,17 +27,17 @@ func TestProjectSaveWritesOnlyItsOwnLayer(t *testing.T) {
 	deps := apitestdeps.Deps{}
 	apitestdeps.Fill(t, &deps)
 	off, on := false, true
-	testutil.FailErr(t, "store device review", deps.Settings.Review.PutGlobal(settings.ReviewConfig{
+	testutil.FailErr(t, "store device review", deps.Settings.Review.UpdateGlobal(testutil.SetTo(settings.ReviewConfig{
 		ReviewPaths: []settings.ContentReviewRule{{Path: "device/**"}},
-	}))
-	testutil.FailErr(t, "store device approvals", deps.Settings.Approvals.PutGlobal(settings.ApprovalConfig{
+	})))
+	testutil.FailErr(t, "store device approvals", deps.Settings.Approvals.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{
 		Posture: gate.PostureStrict, AIRationale: &off, NeverAsk: &on,
 		Rules: []settings.ApprovalRule{{Category: settings.ApprovalCategoryCommand, Pattern: "device *", Effect: settings.ApprovalEffectAsk}},
-	}))
+	})))
 	device := settings.DefaultSessionLimits()
 	device.MaxIterations++
 	device.SpendWarningRatio = 0.3
-	testutil.FailErr(t, "store device limits", deps.Settings.Limits.PutGlobal(device))
+	testutil.FailErr(t, "store device limits", deps.Settings.Limits.UpdateGlobal(testutil.SetTo(device)))
 
 	h := &Handler{
 		Deps:      Deps{Events: deps.Events, Projects: deps.Projects, Sessions: deps.Sessions, Service: deps.Settings, ReviewSkips: deps.ReviewSkips},

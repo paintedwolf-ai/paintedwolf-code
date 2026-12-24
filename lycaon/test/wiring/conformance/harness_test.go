@@ -70,10 +70,10 @@ func newConformanceRunner(t *testing.T, posture gate.Posture, neverAsk bool) *co
 	model := &caseModel{clients: make(map[string]*llm.MockProvider)}
 
 	h := wiring.BuildForTest(t, wiring.WithLLMClient(model))
-	testutil.FailErr(t, "set approval posture", h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{
+	testutil.FailErr(t, "set approval posture", h.Server.Admin.Settings.Service.Approvals.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{
 		Posture:  posture,
 		NeverAsk: &neverAsk,
-	}))
+	})))
 	m, err := h.Workflows.Manager.Resolver.ForSession(t.Context(), "", "", "implement", "1.0.0")
 	testutil.FailErr(t, "resolve implement manifest", err)
 	m.Controls.ContentReview = nil

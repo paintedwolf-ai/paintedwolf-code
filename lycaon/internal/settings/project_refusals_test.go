@@ -56,7 +56,7 @@ func TestProjectLimitsReportAnUnreadableFileAndKeepTheDevicesLimits(t *testing.T
 				t.Fatalf("limits = %+v, want the device's %+v", got, device)
 			}
 			requireRefused(t, store, projectDir, settingsoverlay.BasenameLimits, path, body, func() error {
-				return store.PutProject(projectDir, SessionLimits{MaxIterations: 9})
+				return store.UpdateProject(projectDir, testutil.SetTo(SessionLimits{MaxIterations: 9}))
 			})
 		})
 	}
@@ -105,7 +105,7 @@ func TestProjectLimitsFileAppliesOnlyItsSpendGuardrail(t *testing.T) {
 		t.Fatalf("rejected rows = %+v", rows)
 	}
 	requireRefused(t, store, projectDir, settingsoverlay.BasenameLimits, path, body, func() error {
-		return store.PutProject(projectDir, SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: 1})
+		return store.UpdateProject(projectDir, testutil.SetTo(SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: 1}))
 	})
 }
 
@@ -120,7 +120,7 @@ func TestProjectVerifyReportsAnUnreadableFileAndDeclaresNoCommand(t *testing.T) 
 		t.Fatalf("test command = %q from a refused file", got)
 	}
 	requireRefused(t, store, projectDir, settingsoverlay.BasenameVerify, path, body, func() error {
-		return store.PutProject(projectDir, VerifyConfig{Test: "make test"})
+		return store.UpdateProject(projectDir, testutil.SetTo(VerifyConfig{Test: "make test"}))
 	})
 	if dto := VerifyToDTO("project", projectDir, VerifyConfig{}, VerifyDetectCandidate{Command: "go test ./..."}, true, store.ProjectRejected(projectDir)); dto.SuggestionState != "" || dto.DetectedCommand != "" || len(dto.Rejected) != 1 {
 		t.Fatalf("a suggestion was offered over a file that must be fixed first: %+v", dto)
@@ -138,7 +138,7 @@ func TestProjectReviewFailsClosedWhileItsFileIsUnreadable(t *testing.T) {
 		t.Fatalf("an edit did not ask for review while review.yaml was unreadable: %+v", cfg.ReviewPaths)
 	}
 	requireRefused(t, store, projectDir, settingsoverlay.BasenameReview, path, body, func() error {
-		return store.PutProject(projectDir, ReviewConfig{})
+		return store.UpdateProject(projectDir, testutil.SetTo(ReviewConfig{}))
 	})
 	if got := ReviewToDTO("project", store.Layers(llm.SettingsScopeProject, projectDir), nil, store.ProjectRejected(projectDir), nil); len(got.Rejected) != 1 || got.Rejected[0].Code != wire.ProjectSettingsRejectProjectUnreadable {
 		t.Fatalf("review response rejected = %+v", got.Rejected)

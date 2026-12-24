@@ -46,7 +46,7 @@ func TestPythonNativeHTTPPortReview(t *testing.T) {
 			t.Run(frontend+"/"+grant, func(t *testing.T) {
 				run, _ := newSecretSinkRun(t)
 				if grant == "none" {
-					testutil.FailErr(t, "set strict posture for first contact", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
+					testutil.FailErr(t, "set strict posture for first contact", run.h.Server.Admin.Settings.Service.Approvals.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: gate.PostureStrict})))
 				}
 				svc := requirePythonHTTPRuntime(t, run)
 				var mu sync.Mutex

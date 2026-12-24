@@ -136,7 +136,7 @@ func TestContentApplyRejectStructuredError(t *testing.T) {
 	review := mustReviewStore(t, h.ConfigRoot)
 	ctx := h.OwnerCtx(t, context.Background())
 	projectDir := t.TempDir()
-	if err := review.PutProject(projectDir, settings.ReviewConfig{ReviewPaths: []settings.ContentReviewRule{{Path: "**"}}}); err != nil {
+	if err := review.UpdateProject(projectDir, testutil.SetTo(settings.ReviewConfig{ReviewPaths: []settings.ContentReviewRule{{Path: "**"}}})); err != nil {
 		testutil.FailErr(t, "enable review policy on project", err)
 	}
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, projectDir)

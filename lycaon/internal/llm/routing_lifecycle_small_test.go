@@ -257,7 +257,7 @@ func TestRouterPolicyRefreshAndCanceledSelection(t *testing.T) {
 	}
 	policy := fakeModelPolicy
 	policy.AgentPool.Models = []ModelRef{{ProviderID: "new-provider", Model: "new-model"}}
-	testutil.FailErr(t, "replace global pool", router.policy.PutGlobal(policy))
+	testutil.FailErr(t, "replace global pool", router.policy.Update(SettingsScopeGlobal, "", testutil.SetTo(policy)))
 	got, err = router.WithScope(SettingsScopeGlobal, "").Select(t.Context())
 	testutil.FailErr(t, "select refreshed policy", err)
 	if got.Model != "new-model" || got.ProviderID != "new-provider" {

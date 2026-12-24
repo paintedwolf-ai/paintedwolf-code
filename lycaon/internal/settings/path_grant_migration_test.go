@@ -450,7 +450,7 @@ func TestV103RC1ApprovalsYAMLFixtureRoundTrip(t *testing.T) {
 		Grants:  loaded,
 		Posture: store.Posture(),
 	}
-	testutil.FailErr(t, "PutGlobal in new shape", store.PutGlobal(cfg))
+	testutil.FailErr(t, "PutGlobal in new shape", store.UpdateGlobal(testutil.SetTo(cfg)))
 
 	savedBytes, err := os.ReadFile(yamlPath)
 	testutil.FailErr(t, "read saved approvals.yaml", err)

@@ -240,7 +240,7 @@ func newUA06Harness(t *testing.T, rules []settings.ApprovalRule) *ua06Harness {
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "create approval store", err)
 	if len(rules) > 0 {
-		testutil.FailErr(t, "save rules", store.PutProject(root, settings.ApprovalConfig{Rules: rules}))
+		testutil.FailErr(t, "save rules", store.UpdateProject(root, testutil.SetTo(settings.ApprovalConfig{Rules: rules})))
 	}
 	approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 	ua06Tools := map[string]bool{

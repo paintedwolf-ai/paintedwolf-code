@@ -167,7 +167,7 @@ func TestSkippedReviewCoversOnlyTheFileOnTheCard(t *testing.T) {
 // A skip belongs to the file an edit lands in, not to the text of its path.
 func TestSkippedReviewFollowsTheFileNotTheSpelling(t *testing.T) {
 	s := newReviewSkipHarness(t)
-	testutil.FailErr(t, "review everything", s.gate.Review.PutGlobal(settings.ReviewConfig{ReviewPaths: []settings.ContentReviewRule{{Path: "**"}}}))
+	testutil.FailErr(t, "review everything", s.gate.Review.UpdateGlobal(testutil.SetTo(settings.ReviewConfig{ReviewPaths: []settings.ContentReviewRule{{Path: "**"}}})))
 	s.skip(t, "src/a.go", wire.ContentReviewSkipAlways)
 	file := filepath.Join(s.dir, "src", "a.go")
 	original, err := os.Stat(file)
@@ -227,7 +227,7 @@ func (p phaseReview) PhaseContentReview(context.Context, string) (*toolhost.Phas
 // Only a skip that was read lifts a review, and only one the settings ask for.
 func TestReviewStaysWhenItsPolicyCannotBeRead(t *testing.T) {
 	s := newReviewSkipHarness(t)
-	testutil.FailErr(t, "review everything", s.gate.Review.PutGlobal(settings.ReviewConfig{ReviewPaths: []settings.ContentReviewRule{{Path: "**"}}}))
+	testutil.FailErr(t, "review everything", s.gate.Review.UpdateGlobal(testutil.SetTo(settings.ReviewConfig{ReviewPaths: []settings.ContentReviewRule{{Path: "**"}}})))
 	s.skip(t, "src/a.go", wire.ContentReviewSkipAlways)
 	for name, tc := range map[string]struct {
 		skips toolhost.ContentReviewSkipSource

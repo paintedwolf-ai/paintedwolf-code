@@ -73,7 +73,7 @@ func TestSecurityCloseoutMainOffBypassesObligation(t *testing.T) {
 	store, _ := commitRequiredLanding(t, sqlDB, projectDir, "dep-off")
 	settingsStore, err := settings.NewSecurityScannersStoreAt(filepath.Join(t.TempDir(), "security.yaml"))
 	testutil.FailErr(t, "NewSecurityScannersStoreAt", err)
-	testutil.FailErr(t, "PutGlobal", settingsStore.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: boolPtr(false)}))
+	testutil.FailErr(t, "PutGlobal", settingsStore.UpdateGlobal(testutil.SetTo(settings.SecurityScannersUserOverlay{Enabled: boolPtr(false)})))
 
 	checker := &scan.SecurityCloseoutChecker{Store: store, Settings: settingsStore}
 	if err := checker.CheckSession(t.Context(), "session-1", projectDir); err != nil {

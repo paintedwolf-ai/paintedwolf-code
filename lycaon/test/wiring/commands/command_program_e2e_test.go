@@ -61,7 +61,7 @@ func newProgramHost(t *testing.T, posture ...gate.Posture) *programHost {
 func (p *programHost) usePosture(t *testing.T, posture gate.Posture) {
 	t.Helper()
 	p.posture = posture
-	testutil.FailErr(t, "set approval posture", p.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: posture}))
+	testutil.FailErr(t, "set approval posture", p.h.Server.Admin.Settings.Service.Approvals.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: posture})))
 }
 
 // program starts a session with a progress checklist, so project writes pass

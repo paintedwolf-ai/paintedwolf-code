@@ -300,7 +300,7 @@ func TestPolicyRulesRejectUnknownEffects(t *testing.T) {
 	store, err := settings.NewApprovalStoreAt(global)
 	testutil.FailErr(t, "NewApprovalStoreAt", err)
 	unknown := settings.ApprovalRule{Category: settings.ApprovalCategoryTool, Pattern: "read", Effect: settings.ApprovalEffect("permit")}
-	if err := store.PutGlobal(settings.ApprovalConfig{Rules: []settings.ApprovalRule{unknown}}); err == nil {
+	if err := store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Rules: []settings.ApprovalRule{unknown}})); err == nil {
 		t.Fatal("expected unknown policy effect rejection")
 	}
 }

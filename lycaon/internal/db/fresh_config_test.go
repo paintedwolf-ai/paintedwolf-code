@@ -36,14 +36,14 @@ func TestRemoveStorePreservesProviderConfiguration(t *testing.T) {
 
 	policy, err := llm.NewPolicyStore()
 	testutil.FailErr(t, "open model policy", err)
-	testutil.FailErr(t, "save model policy", policy.PutGlobal(llm.ModelPolicy{
+	testutil.FailErr(t, "save model policy", policy.Update(llm.SettingsScopeGlobal, "", testutil.SetTo(llm.ModelPolicy{
 		Coordinator: llm.ModelRef{ProviderID: "launch-provider", Model: "launch-model"},
 		Lite:        llm.ModelRef{ProviderID: "lite-provider", Model: "lite-model"},
 		AgentPool: llm.AgentPool{
 			Selection: llm.PoolSelectionFirst,
 			Models:    []llm.ModelRef{{ProviderID: "launch-provider", Model: "launch-model"}},
 		},
-	}))
+	})))
 
 	providersPath := filepath.Join(configDir, "providers.local.yaml")
 	policyPath := filepath.Join(configDir, "model-policy.yaml")

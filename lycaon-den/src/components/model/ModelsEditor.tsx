@@ -10,6 +10,7 @@ import {
   modelPoliciesEqual,
   policyHasModelAssignments,
 } from "../../settings/providers/models-editor-model.ts";
+import { settingsChangedMeanwhile } from "../../settings/settings-changed.ts";
 import { ShowLatest } from "../primitives/ShowLatest.tsx";
 import { SettingsEditorTitle, ProvidersIcon } from "../settings/SettingsEditorTitle.tsx";
 import { ProjectSettingsOverrideControl } from "../settings/ProjectSettingsOverrideControl.tsx";
@@ -40,6 +41,12 @@ const CLEAR_PROJECT_ASSIGNMENTS: ModelPolicyPatch = {
   lite: null,
   agent_pool: { selection: "round_robin", models: [] },
 };
+
+/** The draft holds the assignments; the version they were read at is kept beside them. */
+const draftOf = (policy: ModelPolicy): ModelPolicy => ({ ...cloneModelPolicy(policy), lists_version: "" });
+
+const assignmentsDiffer = (a: ModelPolicy, b: ModelPolicy): boolean =>
+  !modelPoliciesEqual({ ...draftOf(a), thinking_overrides: [] }, { ...draftOf(b), thinking_overrides: [] });
 
 function modelPolicySummary(policy: ModelPolicy | undefined): string {
   if (!policy) return "model policy";
@@ -86,13 +93,20 @@ export function ModelsEditor(props: Props) {
     return () => { active = false; };
   });
 
+  const showStored = async (projectId?: string) => {
+    const policy = await props.client.getModelPolicySettings(projectId).catch(() => undefined);
+    if (!policy || projectScope().projectId !== projectId) return;
+    draftState.replace(draftOf(policy), policy.lists_version);
+    props.settingsStore.actions.setModelPolicy(policy);
+  };
+
   const autoSave = createSettingsAutoSave({
     isReady: () => draft() != null && projectOverrideEnabled(),
     isDirty: () => {
       const policy = draft();
       const stored = props.settingsStore.state.modelPolicy;
       if (!policy || !stored) return false;
-      return !modelPoliciesEqual({ ...policy, thinking_overrides: [] }, { ...stored, thinking_overrides: [] });
+      return assignmentsDiffer(policy, stored);
     },
     save: async () => {
       const policy = draft();
@@ -101,9 +115,14 @@ export function ModelsEditor(props: Props) {
       try {
         const { projectId } = projectScope();
         const patch = assignmentPatch(policy, props.settingsStore.state.modelPolicy);
-        const updated = await props.client.updateModelPolicySettings(patch, projectId);
+        const updated = await props.client.updateModelPolicySettings(
+          { ...patch, lists_version: draftState.version() },
+          projectId,
+        );
+        draftState.stored(updated.lists_version);
         props.settingsStore.actions.setModelPolicy(updated);
       } catch (err) {
+        if (settingsChangedMeanwhile(err)) await showStored(projectId);
         props.settingsStore.actions.setError(
           err instanceof Error ? err.message : String(err),
         );
@@ -112,7 +131,7 @@ export function ModelsEditor(props: Props) {
   });
 
   createEffect(() => props.settingsStore.state.modelPolicy, (policy) => {
-    if (policy) draftState.receive(cloneModelPolicy(policy), autoSave.runSynced);
+    if (policy) draftState.receive(draftOf(policy), autoSave.runSynced, policy.lists_version);
   });
   createEffect(
     () => [draft(), props.settingsStore.state.modelPolicy] as const,
@@ -130,14 +149,18 @@ export function ModelsEditor(props: Props) {
     props.settingsStore.actions.setError(undefined);
     try {
       const updated = hasStoredAssignments()
-        ? await props.client.updateModelPolicySettings(CLEAR_PROJECT_ASSIGNMENTS, projectId)
+        ? await props.client.updateModelPolicySettings({
+            ...CLEAR_PROJECT_ASSIGNMENTS,
+            lists_version: props.settingsStore.state.modelPolicy?.lists_version,
+          }, projectId)
         : props.settingsStore.state.modelPolicy;
       if (updated && projectScope().projectId === projectId) {
         setEditingProject(undefined);
-        setDraft(cloneModelPolicy(updated));
+        draftState.replace(draftOf(updated), updated.lists_version);
         props.settingsStore.actions.setModelPolicy(updated);
       }
     } catch (err) {
+      if (settingsChangedMeanwhile(err)) await showStored(projectId);
       props.settingsStore.actions.setError(
         err instanceof Error ? err.message : String(err),
       );
@@ -206,12 +229,19 @@ export function ModelsEditor(props: Props) {
           try {
             const assignments = draft();
             const stored = props.settingsStore.state.modelPolicy;
-            const changed = assignments && stored && !modelPoliciesEqual({ ...assignments, thinking_overrides: [] }, { ...stored, thinking_overrides: [] });
+            const changed = assignments && stored && assignmentsDiffer(assignments, stored);
             const updated = await props.client.updateModelPolicySettings({
               ...(changed ? assignmentPatch(assignments, stored) : {}),
               thinking_overrides,
+              lists_version: changed ? draftState.version() : stored?.lists_version,
             }, projectId);
-            if (projectScope().projectId === projectId) props.settingsStore.actions.setModelPolicy(updated);
+            if (projectScope().projectId === projectId) {
+              if (changed) draftState.stored(updated.lists_version);
+              props.settingsStore.actions.setModelPolicy(updated);
+            }
+          } catch (err) {
+            if (settingsChangedMeanwhile(err)) await showStored(projectId);
+            throw err;
           } finally { setBusyOverride(false); }
         }}
       />}</ShowLatest></Show>

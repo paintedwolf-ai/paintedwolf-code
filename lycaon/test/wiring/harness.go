@@ -186,7 +186,7 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 		sa.Workflows.Manager.Resolver.Overlay = workflowdef.NewRegistry(o.replaceManifests)
 	}
 	if o.globalApprovalPosture != "" {
-		testutil.FailErr(t, "set approval posture", sa.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: o.globalApprovalPosture}))
+		testutil.FailErr(t, "set approval posture", sa.Server.Admin.Settings.Service.Approvals.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: o.globalApprovalPosture})))
 	}
 
 	trackHost(t.Name(), sa)

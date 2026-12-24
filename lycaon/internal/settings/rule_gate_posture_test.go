@@ -251,13 +251,13 @@ func TestLightHonorsExplicitAskAndDenyRules(t *testing.T) {
 	stageBundledApprovalsPosture(t, gate.PostureLight)
 	store, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "global.yaml"))
 	testutil.FailErr(t, "settings.NewApprovalStoreAt failed", err)
-	err = store.PutGlobal(settings.ApprovalConfig{
+	err = store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{
 		Posture: gate.PostureLight,
 		Rules: []settings.ApprovalRule{
 			{Category: settings.ApprovalCategoryTool, Pattern: "write", Effect: settings.ApprovalEffectAsk},
 			{Category: settings.ApprovalCategoryTool, Pattern: "edit", Effect: settings.ApprovalEffectDeny},
 		},
-	})
+	}))
 	testutil.FailErr(t, "store.PutGlobal failed", err)
 	approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 	project := filepath.Join(tmp, "project")

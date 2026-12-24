@@ -663,9 +663,9 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	h.Start(t)
 
 	llmSvc := h.Sessions.Manager.Coordinator.Model.LLMService
-	testutil.FailErr(t, "configure anthropic coordinator model", llmSvc.Policy.PutGlobal(llm.ModelPolicy{
+	testutil.FailErr(t, "configure anthropic coordinator model", llmSvc.Policy.Update(llm.SettingsScopeGlobal, "", testutil.SetTo(llm.ModelPolicy{
 		Coordinator: llm.ModelRef{ProviderID: "anthropic", Model: "claude-opus-5-5"},
-	}))
+	})))
 
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{
 		ProviderID: "anthropic",
@@ -1609,7 +1609,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	// --- Phase 7: claude-opus-5-5 with saved thinking-off override stops with ThinkingOverrideError ---
 	off := false
 	reopenLLMSvc := reopenFmt2.Sessions.Manager.Coordinator.Model.LLMService
-	testutil.FailErr(t, "save thinking-off override for claude-opus-5-5", reopenLLMSvc.Policy.PutGlobal(llm.ModelPolicy{
+	testutil.FailErr(t, "save thinking-off override for claude-opus-5-5", reopenLLMSvc.Policy.Update(llm.SettingsScopeGlobal, "", testutil.SetTo(llm.ModelPolicy{
 		Coordinator: llm.ModelRef{ProviderID: "anthropic", Model: "claude-opus-5-5"},
 		ThinkingOverrides: []modelcall.ThinkingOverride{{
 			ProviderID: "anthropic",
@@ -1617,7 +1617,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 			Mode:       "fixed",
 			Enabled:    &off,
 		}},
-	}))
+	})))
 	providerCallsBeforeOverride := anthropicSrv.RequestCount()
 	_, overrideErr := reopenFmt2.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "This turn must stop before calling Anthropic.")
 	var thinkingErr *llm.ThinkingOverrideError

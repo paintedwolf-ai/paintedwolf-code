@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/webresearch"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -33,7 +34,7 @@ func TestSecretFilesDeclare0600(t *testing.T) {
 	settingsPath := filepath.Join(cfg, "approvals.yaml")
 	approvals, err := settings.NewApprovalStoreAt(settingsPath)
 	contractcheck.FailErr(t, "open approval settings", err)
-	contractcheck.FailErr(t, "write approval settings", approvals.PutGlobal(settings.ApprovalConfig{}))
+	contractcheck.FailErr(t, "write approval settings", approvals.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{})))
 
 	entries, err := os.ReadDir(cfg)
 	contractcheck.FailErr(t, "list config dir", err)

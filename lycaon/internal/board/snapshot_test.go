@@ -301,7 +301,7 @@ func testSecurityScannersStore(t *testing.T, enabled bool) *settings.SecuritySca
 	testutil.FailErr(t, "NewSecurityScannersStoreAt failed", err)
 	if !enabled {
 		disabled := false
-		if err := store.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: &disabled}); err != nil {
+		if err := store.UpdateGlobal(testutil.SetTo(settings.SecurityScannersUserOverlay{Enabled: &disabled})); err != nil {
 			testutil.FailErr(t, "PutGlobal failed", err)
 		}
 	}

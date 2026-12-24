@@ -20,9 +20,9 @@ func TestSummaryUsesInvocationPolicyWithoutChangingSharedBinding(t *testing.T) {
 	testutil.FailErr(t, "register provider", registry.Register(provider))
 	policy := newPolicyFixture(t, ModelPolicy{Lite: ModelRef{ProviderID: "selected", Model: "global"}})
 	primary, active, other := t.TempDir(), t.TempDir(), t.TempDir()
-	testutil.FailErr(t, "set primary", policy.PutProject(primary, ModelPolicy{Lite: ModelRef{ProviderID: "selected", Model: "primary"}}))
-	testutil.FailErr(t, "set active", policy.PutProject(active, ModelPolicy{Lite: ModelRef{ProviderID: "selected", Model: "active"}}))
-	testutil.FailErr(t, "set other", policy.PutProject(other, ModelPolicy{Lite: ModelRef{ProviderID: "selected", Model: "other"}}))
+	testutil.FailErr(t, "set primary", policy.Update(SettingsScopeProject, primary, testutil.SetTo(ModelPolicy{Lite: ModelRef{ProviderID: "selected", Model: "primary"}})))
+	testutil.FailErr(t, "set active", policy.Update(SettingsScopeProject, active, testutil.SetTo(ModelPolicy{Lite: ModelRef{ProviderID: "selected", Model: "active"}})))
+	testutil.FailErr(t, "set other", policy.Update(SettingsScopeProject, other, testutil.SetTo(ModelPolicy{Lite: ModelRef{ProviderID: "selected", Model: "other"}})))
 	shared := &RegistrySummarizer{Registry: registry, Policy: policy, Purpose: "compaction"}
 	for _, tc := range []struct {
 		name  string
@@ -63,7 +63,7 @@ func TestCompactionRoutingAndRevisionFollowProjectPolicy(t *testing.T) {
 	testutil.FailErr(t, "register provider", registry.Register(provider))
 	policy := newPolicyFixture(t, ModelPolicy{Lite: ModelRef{ProviderID: "missing-global", Model: "unavailable"}})
 	root := t.TempDir()
-	testutil.FailErr(t, "set project", policy.PutProject(root, ModelPolicy{Lite: ModelRef{ProviderID: "selected", Model: "first"}}))
+	testutil.FailErr(t, "set project", policy.Update(SettingsScopeProject, root, testutil.SetTo(ModelPolicy{Lite: ModelRef{ProviderID: "selected", Model: "first"}})))
 	summarizer := &RegistrySummarizer{Registry: registry, Policy: policy, Purpose: "compaction"}
 	cfg := testCompactionConfig()
 	cfg.ChunkTokenThreshold, cfg.KeepRecentMessages = 1000000, 1
@@ -81,7 +81,7 @@ func TestCompactionRoutingAndRevisionFollowProjectPolicy(t *testing.T) {
 	if !report.SessionCompacted || provider.last.Model != "first" {
 		t.Fatalf("model = %q, report = %+v", provider.last.Model, report)
 	}
-	testutil.FailErr(t, "change project", policy.PutProject(root, ModelPolicy{Lite: ModelRef{ProviderID: "selected", Model: "second"}}))
+	testutil.FailErr(t, "change project", policy.Update(SettingsScopeProject, root, testutil.SetTo(ModelPolicy{Lite: ModelRef{ProviderID: "selected", Model: "second"}})))
 	second, err := compaction.AttemptRevision(t.Context(), engine, info)
 	testutil.FailErr(t, "second revision", err)
 	if first == second {

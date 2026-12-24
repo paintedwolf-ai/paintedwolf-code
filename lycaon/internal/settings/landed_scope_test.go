@@ -23,7 +23,7 @@ func TestScanScopeAdmissionSurvivesSettingsReload(t *testing.T) {
 		if valid := settings.ValidateLandedChangeScope(raw) == ""; valid != accepted {
 			t.Fatalf("validator accepts %q: %t, want %t", raw, valid, accepted)
 		}
-		testutil.FailErr(t, "write overlay", store.PutGlobal(settings.SecurityScannersUserOverlay{LandedChangeScope: &raw}))
+		testutil.FailErr(t, "write overlay", store.UpdateGlobal(testutil.SetTo(settings.SecurityScannersUserOverlay{LandedChangeScope: &raw})))
 		reopened, err := settings.NewSecurityScannersStoreAt(path)
 		testutil.FailErr(t, "reload overlay", err)
 		for _, current := range []*settings.SecurityScannersStore{store, reopened} {

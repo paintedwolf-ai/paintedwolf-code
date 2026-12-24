@@ -51,7 +51,7 @@ func TestBlueprintFlow11CriteriaReconcileAndBoardPlanFilter(t *testing.T) {
 	scripts := wiring.NewQueuedWorkerScripts()
 	h = wiring.BuildForTest(t, wiring.WithLLMClient(scripts.Mock(&h)), wiring.WithoutCoordinatorLoop())
 	scannersOff := false
-	testutil.FailErr(t, "disable auto-scanners", h.Boards.Snapshot.SecurityScanners.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: &scannersOff}))
+	testutil.FailErr(t, "disable auto-scanners", h.Boards.Snapshot.SecurityScanners.UpdateGlobal(testutil.SetTo(settings.SecurityScannersUserOverlay{Enabled: &scannersOff})))
 	ctx := h.OwnerCtx(t, t.Context())
 	dir := h.ProjectDir(t, "blueprint-flow11")
 	wiring.WriteTestProjectApprovalsAllowWrite(t, dir)
@@ -315,7 +315,7 @@ func runGatedWorkflowSubtest(t *testing.T) {
 	scripts := wiring.NewQueuedWorkerScripts()
 	h = wiring.BuildForTest(t, wiring.WithLLMClient(scripts.Mock(&h)), wiring.WithoutCoordinatorLoop())
 	scannersOff := false
-	testutil.FailErr(t, "disable auto-scanners", h.Boards.Snapshot.SecurityScanners.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: &scannersOff}))
+	testutil.FailErr(t, "disable auto-scanners", h.Boards.Snapshot.SecurityScanners.UpdateGlobal(testutil.SetTo(settings.SecurityScannersUserOverlay{Enabled: &scannersOff})))
 	ctx := h.OwnerCtx(t, t.Context())
 	dir := h.ProjectDir(t, "review-gated")
 	wiring.WriteTestProjectApprovalsAllowWrite(t, dir)

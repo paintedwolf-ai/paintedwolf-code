@@ -19,11 +19,11 @@ func TestApprovalPolicyEvaluateForListDelegatesAskTools(t *testing.T) {
 	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t))
 	approvalStore := isolatedApprovalStore(t)
 	// Standard auto-approves contained delete; assert delegation by explicitly asking on it.
-	testutil.FailErr(t, "PutGlobal", approvalStore.PutGlobal(settings.ApprovalConfig{
+	testutil.FailErr(t, "PutGlobal", approvalStore.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{
 		Rules: []settings.ApprovalRule{
 			{Category: settings.ApprovalCategoryTool, Pattern: "delete", Effect: settings.ApprovalEffectAsk},
 		},
-	}))
+	})))
 	gate := settings.NewRuleApprovalGate(approvalStore, settingstest.EmptySources())
 	wrapped := toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate)
 

@@ -38,12 +38,12 @@ func TestProjectOverlayCannotRelaxSameRule(t *testing.T) {
 	store, err := settings.NewApprovalStoreAt(global)
 	testutil.FailErr(t, "NewApprovalStoreAt", err)
 
-	testutil.FailErr(t, "PutGlobal", store.PutGlobal(settings.ApprovalConfig{
+	testutil.FailErr(t, "PutGlobal", store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{
 		Rules: []settings.ApprovalRule{
 			{Category: settings.ApprovalCategoryCommand, Pattern: "rm -rf *", Effect: settings.ApprovalEffectDeny},
 			{Category: settings.ApprovalCategoryTool, Pattern: "write", Effect: settings.ApprovalEffectAsk},
 		},
-	}))
+	})))
 
 	writeProjectApprovals(t, projectDir, `rules:
   - category: command
@@ -76,11 +76,11 @@ func TestProjectOverlayUnknownEffectIsDropped(t *testing.T) {
 	store, err := settings.NewApprovalStoreAt(global)
 	testutil.FailErr(t, "NewApprovalStoreAt", err)
 
-	testutil.FailErr(t, "PutGlobal", store.PutGlobal(settings.ApprovalConfig{
+	testutil.FailErr(t, "PutGlobal", store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{
 		Rules: []settings.ApprovalRule{
 			{Category: settings.ApprovalCategoryCommand, Pattern: "git push *", Effect: settings.ApprovalEffectDeny},
 		},
-	}))
+	})))
 
 	writeProjectApprovals(t, projectDir, `rules:
   - category: command

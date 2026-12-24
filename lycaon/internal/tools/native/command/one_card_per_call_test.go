@@ -143,7 +143,7 @@ func newPipelineApprovalFixtureWith(t *testing.T, rules []settings.ApprovalRule,
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "create approval store", err)
 	if len(rules) > 0 {
-		testutil.FailErr(t, "save approval rules", store.PutGlobal(settings.ApprovalConfig{Posture: store.Posture(), Rules: rules}))
+		testutil.FailErr(t, "save approval rules", store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: store.Posture(), Rules: rules})))
 	}
 	approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 

@@ -130,7 +130,7 @@ func TestInstructionContentReviewAuthorizesOnlyComposedBytes(t *testing.T) {
 	manager := &contentReviewHITL{final: "human-selected change\n"}
 	review, err := settings.NewReviewStoreAt(filepath.Join(t.TempDir(), "review.yaml"))
 	testutil.FailErr(t, "create review policy", err)
-	testutil.FailErr(t, "require content review", review.PutGlobal(settings.ReviewConfig{ReviewPaths: []settings.ContentReviewRule{{Path: "AGENTS.md"}}}))
+	testutil.FailErr(t, "require content review", review.UpdateGlobal(testutil.SetTo(settings.ReviewConfig{ReviewPaths: []settings.ContentReviewRule{{Path: "AGENTS.md"}}})))
 	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t))
 	writer := &native.WriteTool{Boundary: boundary, ContentApply: &toolhost.ContentApplyService{Mgr: manager, Review: review}}
 	registry := tools.NewDefaultRegistry()
@@ -172,7 +172,7 @@ func TestSkippedReviewLeavesOtherApprovalsAsTheyWere(t *testing.T) {
 				root := t.TempDir()
 				review, err := settings.NewReviewStoreAt(filepath.Join(t.TempDir(), "review.yaml"))
 				testutil.FailErr(t, "create review policy", err)
-				testutil.FailErr(t, "store review rules", review.PutGlobal(settings.ReviewConfig{ReviewPaths: rules}))
+				testutil.FailErr(t, "store review rules", review.UpdateGlobal(testutil.SetTo(settings.ReviewConfig{ReviewPaths: rules})))
 				store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
 				testutil.FailErr(t, "create approvals", err)
 				approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())

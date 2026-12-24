@@ -122,7 +122,7 @@ func TestSocketStoreUnavailableRealizationPreservesIntentWithoutAuthority(t *tes
 	grant, owner := capture("unavailable")
 	owner.Close()
 	grant.Binding = socketref.Binding{Enforcement: socketref.NoRealization}
-	testutil.FailErr(t, "preserve unavailable intent", store.PutGlobal(ApprovalConfig{Grants: []ApprovalGrant{grant}}))
+	testutil.FailErr(t, "preserve unavailable intent", store.UpdateGlobal(testutil.SetTo(ApprovalConfig{Grants: []ApprovalGrant{grant}})))
 	restored, err := NewApprovalStoreAt(store.globalPath)
 	testutil.FailErr(t, "restore unavailable realization", err)
 	defer restored.Close()

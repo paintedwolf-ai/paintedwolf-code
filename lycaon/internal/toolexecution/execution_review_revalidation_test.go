@@ -56,7 +56,7 @@ func TestExecutionReviewHonorsReviewedReasonAndLaterDeny(t *testing.T) {
 			store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
 			testutil.FailErr(t, "create policy store", err)
 			config := settings.ApprovalConfig{Rules: []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "command", Effect: settings.ApprovalEffectAsk}}}
-			testutil.FailErr(t, "install independent ask", store.PutProject(root, config))
+			testutil.FailErr(t, "install independent ask", store.UpdateProject(root, testutil.SetTo(config)))
 			sources := settingstest.EmptySources()
 			if scenario.missingProducer {
 				sources.Detections = nil
@@ -112,11 +112,11 @@ func TestExecutionReviewHonorsReviewedReasonAndLaterDeny(t *testing.T) {
 			}
 			if scenario.deny {
 				config.Rules[0].Effect = settings.ApprovalEffectDeny
-				testutil.FailErr(t, "install deny during human wait", store.PutProject(root, config))
+				testutil.FailErr(t, "install deny during human wait", store.UpdateProject(root, testutil.SetTo(config)))
 			}
 			if scenario.newAsk {
 				config.Rules = append(config.Rules, settings.ApprovalRule{Category: settings.ApprovalCategoryCommand, Pattern: "printf *", Effect: settings.ApprovalEffectAsk})
-				testutil.FailErr(t, "add independent command review during wait", store.PutProject(root, config))
+				testutil.FailErr(t, "add independent command review during wait", store.UpdateProject(root, testutil.SetTo(config)))
 			}
 			if scenario.cancel {
 				cancel()

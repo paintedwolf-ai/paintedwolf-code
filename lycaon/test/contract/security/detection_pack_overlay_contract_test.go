@@ -47,7 +47,7 @@ func gateWithDetection(
 	store, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "global.yaml"))
 	testutil.FailErr(t, "NewApprovalStoreAt", err)
 	if posture != "" {
-		_ = store.PutGlobal(settings.ApprovalConfig{Posture: posture, Rules: rules})
+		_ = store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: posture, Rules: rules}))
 	}
 	g := settings.NewRuleApprovalGate(store, settings.Sources{Detections: func() settings.DetectionSource { return src }})
 	return g

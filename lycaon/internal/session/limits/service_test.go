@@ -164,9 +164,9 @@ agent_pool:
 		t.Fatalf("gpt-4o live = %d want 96000", first.ModelContextWindow)
 	}
 
-	testutil.FailErr(t, "PutGlobal kimi", store.PutGlobal(llm.ModelPolicy{
+	testutil.FailErr(t, "PutGlobal kimi", store.Update(llm.SettingsScopeGlobal, "", testutil.SetTo(llm.ModelPolicy{
 		Coordinator: llm.ModelRef{ProviderID: "fw", Model: "accounts/fireworks/models/kimi-k2p7-code"},
-	}))
+	})))
 	second, _ := mgr.ResolveRoots(nil)
 	if second.ModelContextWindow != 196608 {
 		t.Fatalf("kimi live = %d want 196608 (policy change without restart)", second.ModelContextWindow)
@@ -196,12 +196,12 @@ agent_pool:
 `})
 	store, err := llm.NewPolicyStoreAt(global)
 	testutil.FailErr(t, "NewPolicyStoreAt", err)
-	testutil.FailErr(t, "PutGlobal", store.PutGlobal(llm.ModelPolicy{
+	testutil.FailErr(t, "PutGlobal", store.Update(llm.SettingsScopeGlobal, "", testutil.SetTo(llm.ModelPolicy{
 		Coordinator: llm.ModelRef{ProviderID: "openai", Model: "gpt-4o"},
-	}))
-	testutil.FailErr(t, "PutProject", store.PutProject(projectDir, llm.ModelPolicy{
+	})))
+	testutil.FailErr(t, "PutProject", store.Update(llm.SettingsScopeProject, projectDir, testutil.SetTo(llm.ModelPolicy{
 		Coordinator: llm.ModelRef{ProviderID: "fw", Model: "accounts/fireworks/models/kimi-k2p7-code"},
-	}))
+	})))
 
 	mgr := New(settings.DefaultSessionLimits(), nil)
 	mgr.SetModelSources(store, nil)

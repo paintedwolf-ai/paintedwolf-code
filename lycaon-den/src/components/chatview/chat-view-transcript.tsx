@@ -86,18 +86,9 @@ export function ChatViewTranscript(options: TranscriptOptions) {
       const client = getLycaonClient();
       if (!target || !client) return;
       try {
-        const current = await client.getApprovalsSettings();
-        const rules = [
-          ...current.rules.filter(
-            (r) => !(r.category === APPROVAL_CATEGORY.HOST && r.pattern === target),
-          ),
-          {
-            category: "host" as const,
-            pattern: target,
-            effect: "deny" as const,
-          },
-        ];
-        await client.updateApprovalsSettings({ rules });
+        await client.updateApprovalsSettings({
+          rules: [{ category: APPROVAL_CATEGORY.HOST, pattern: target, effect: "deny" }],
+        });
         setBlockedHosts((prev) => new Set(prev).add(target));
       } catch (err) {
         chatNotices().reportError(err);

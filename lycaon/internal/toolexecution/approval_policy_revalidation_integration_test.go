@@ -26,7 +26,7 @@ func TestBoundaryAuthorityRevalidatesLiveDenyWithoutBlockingRecovery(t *testing.
 			store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 			testutil.FailErr(t, "create policy store", err)
 			neverAsk := true
-			testutil.FailErr(t, "configure user-owned quiet policy", store.PutGlobal(settings.ApprovalConfig{NeverAsk: &neverAsk}))
+			testutil.FailErr(t, "configure user-owned quiet policy", store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{NeverAsk: &neverAsk})))
 			config := settings.ApprovalConfig{}
 			boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{
 				ID: "implement", Tools: map[string]bool{"command": true},
@@ -59,10 +59,10 @@ func TestBoundaryAuthorityRevalidatesLiveDenyWithoutBlockingRecovery(t *testing.
 			config.Rules = []settings.ApprovalRule{{
 				Category: settings.ApprovalCategoryTool, Pattern: "command", Effect: settings.ApprovalEffectDeny,
 			}}
-			testutil.FailErr(t, "install live deny", store.PutProject(root, config))
+			testutil.FailErr(t, "install live deny", store.UpdateProject(root, testutil.SetTo(config)))
 			assertDisposition(true)
 			config.Rules = nil
-			testutil.FailErr(t, "remove only the fixture deny", store.PutProject(root, config))
+			testutil.FailErr(t, "remove only the fixture deny", store.UpdateProject(root, testutil.SetTo(config)))
 			assertDisposition(false)
 		})
 	}

@@ -47,9 +47,9 @@ func TestCommitDraftHostPolicyAndAttribution(t *testing.T) {
 		provider := &draftProvider{}
 		svc.Registry.SetOutboundSecretScreen(llm.NewModelSecretScreen(nil, nil))
 		testutil.FailErr(t, "register", svc.Registry.Register(provider))
-		testutil.FailErr(t, "lite route", svc.Policy.PutGlobal(llm.ModelPolicy{
+		testutil.FailErr(t, "lite route", svc.Policy.Update(llm.SettingsScopeGlobal, "", testutil.SetTo(llm.ModelPolicy{
 			Lite: llm.ModelRef{ProviderID: provider.ID(), Model: "lite"},
-		}))
+		})))
 		handler := &Handler{LLMService: svc, Sessions: &session.Host{
 			Coordinator: &coordinatorcontrol.Service{Model: &promptsource.Model{}},
 		}}

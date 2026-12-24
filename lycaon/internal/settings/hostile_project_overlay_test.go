@@ -33,7 +33,7 @@ func TestProjectOverlayCannotLowerPosture(t *testing.T) {
 	store, err := settings.NewApprovalStoreAt(global)
 	testutil.FailErr(t, "settings.NewApprovalStoreAt failed", err)
 
-	if err := store.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}); err != nil {
+	if err := store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: gate.PostureStrict})); err != nil {
 		testutil.FailErr(t, "store.PutGlobal strict failed", err)
 	}
 	writeProjectOverlay(t, projectDir, "approval_posture: light\n")
@@ -49,7 +49,7 @@ func TestProjectOverlayMayRaisePosture(t *testing.T) {
 	store, err := settings.NewApprovalStoreAt(global)
 	testutil.FailErr(t, "settings.NewApprovalStoreAt failed", err)
 
-	if err := store.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureBalanced}); err != nil {
+	if err := store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: gate.PostureBalanced})); err != nil {
 		testutil.FailErr(t, "store.PutGlobal balanced failed", err)
 	}
 	writeProjectOverlay(t, projectDir, "approval_posture: strict\n")
@@ -96,12 +96,12 @@ func TestPutProjectRejectsInvalidEffects(t *testing.T) {
 	store, err := settings.NewApprovalStoreAt(global)
 	testutil.FailErr(t, "settings.NewApprovalStoreAt failed", err)
 
-	err = store.PutProject(projectDir, settings.ApprovalConfig{
+	err = store.UpdateProject(projectDir, testutil.SetTo(settings.ApprovalConfig{
 		Rules: []settings.ApprovalRule{
 			{Category: settings.ApprovalCategoryTool, Pattern: "*", Effect: settings.ApprovalEffect("permit")},
 			{Category: settings.ApprovalCategoryTool, Pattern: "delete", Effect: settings.ApprovalEffectAsk},
 		},
-	})
+	}))
 	if err == nil {
 		t.Fatal("PutProject accepted an invalid policy effect")
 	}
@@ -121,7 +121,7 @@ func TestProjectPostureTypoAppliesStrictAndIsReported(t *testing.T) {
 	global, _, projectDir := testSettingsPaths(t)
 	store, err := settings.NewApprovalStoreAt(global)
 	testutil.FailErr(t, "settings.NewApprovalStoreAt failed", err)
-	testutil.FailErr(t, "store.PutGlobal light", store.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureLight}))
+	testutil.FailErr(t, "store.PutGlobal light", store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: gate.PostureLight})))
 	writeProjectOverlay(t, projectDir, `approval_posture: Ballanced
 rules:
   - category: command
@@ -154,7 +154,7 @@ func TestUnreadableProjectApprovalsFailClosed(t *testing.T) {
 			store, err := settings.NewApprovalStoreAt(global)
 			testutil.FailErr(t, "settings.NewApprovalStoreAt failed", err)
 			on := true
-			testutil.FailErr(t, "store.PutGlobal", store.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureLight, NeverAsk: &on}))
+			testutil.FailErr(t, "store.PutGlobal", store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: gate.PostureLight, NeverAsk: &on})))
 			writeProjectOverlay(t, projectDir, body)
 
 			cfg := store.Get(llm.SettingsScopeProject, settings.ProjectRef{Dir: projectDir})
@@ -231,7 +231,7 @@ func TestProjectWritesRefuseToReplaceUnappliedContent(t *testing.T) {
 	writeProjectOverlay(t, projectDir, body)
 	path := filepath.Join(projectDir, settingsoverlay.DirName(), "approvals.yaml")
 
-	err = store.PutProject(projectDir, settings.ApprovalConfig{Posture: gate.PostureStrict})
+	err = store.UpdateProject(projectDir, testutil.SetTo(settings.ApprovalConfig{Posture: gate.PostureStrict}))
 	if !errors.Is(err, settings.ErrProjectApprovalsNeedRepair) {
 		t.Fatalf("PutProject over an unapplied posture = %v, want ErrProjectApprovalsNeedRepair", err)
 	}
@@ -251,8 +251,8 @@ func TestProjectApprovalsFollowEditsAfterAHostWrite(t *testing.T) {
 	global, _, projectDir := testSettingsPaths(t)
 	store, err := settings.NewApprovalStoreAt(global)
 	testutil.FailErr(t, "settings.NewApprovalStoreAt failed", err)
-	testutil.FailErr(t, "store.PutGlobal balanced", store.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureBalanced}))
-	testutil.FailErr(t, "store.PutProject strict", store.PutProject(projectDir, settings.ApprovalConfig{Posture: gate.PostureStrict}))
+	testutil.FailErr(t, "store.PutGlobal balanced", store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: gate.PostureBalanced})))
+	testutil.FailErr(t, "store.PutProject strict", store.UpdateProject(projectDir, testutil.SetTo(settings.ApprovalConfig{Posture: gate.PostureStrict})))
 
 	writeProjectOverlay(t, projectDir, "rules: []\n")
 	if got := store.Get(llm.SettingsScopeProject, settings.ProjectRef{Dir: projectDir}).Posture; got != gate.PostureBalanced {

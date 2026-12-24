@@ -30,7 +30,7 @@ func TestPythonOnceReviewsRepeatedManagedLoopback(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			run, sess := newSecretSinkRun(t)
 			requirePythonHTTPRuntime(t, run)
-			testutil.FailErr(t, "ask about local services", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
+			testutil.FailErr(t, "ask about local services", run.h.Server.Admin.Settings.Service.Approvals.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: gate.PostureStrict})))
 			ref := run.generatedReference(t, sess, secretcap.ScopeProject)
 			var ordinary, protected, bad atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

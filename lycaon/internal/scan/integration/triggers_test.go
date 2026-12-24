@@ -118,7 +118,7 @@ func TestPrepareOverlayPromotionHonorsMainSwitch(t *testing.T) {
 	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644))
 	secStore, err := settings.NewSecurityScannersStoreAt(filepath.Join(t.TempDir(), "security.yaml"))
 	testutil.FailErr(t, "NewSecurityScannersStoreAt", err)
-	testutil.FailErr(t, "PutGlobal", secStore.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: boolPtr(false)}))
+	testutil.FailErr(t, "PutGlobal", secStore.UpdateGlobal(testutil.SetTo(settings.SecurityScannersUserOverlay{Enabled: boolPtr(false)})))
 
 	plan, err := (&scan.TriggerService{
 		Registry: sastRegistry("sast-one"), Gates: scancfg.DefaultGatesConfig(), Settings: secStore,
