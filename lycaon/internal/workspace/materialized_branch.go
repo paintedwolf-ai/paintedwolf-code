@@ -334,33 +334,9 @@ func adoptGitView(ctx context.Context, services *layeredServices, gitView materi
 	return services.privateGit.BindViewBranch(gitView.ViewID, gitView.BranchDir)
 }
 
-// OfferMaterializedBranch makes a materialized branch whose tree outlived its view, as a stop or a
-// restart leaves it, ready to be reopened. Nothing is read until a worker's completion or a capture
-// asks, because that re-derives the worker's changes with the capture any other view uses.
-func (m *Manager) OfferMaterializedBranch(branchRoot string) error {
-	clean := filepath.Clean(branchRoot)
-	if !adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(clean)) {
-		return nil
-	}
-	branchClaimsMu.Lock()
-	defer branchClaimsMu.Unlock()
-	if _, known := branchClaimStates[clean]; known {
-		return nil
-	}
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean))
-	if err != nil {
-		return err
-	}
-	branchClaimStates[clean] = branchClaimRecord{
-		state: snapshotFromJobMeta(clean, meta),
-		reopen: func(ctx context.Context) (*branchLayeredView, error) {
-			return m.reopenMaterializedBranch(ctx, clean, filepath.Base(clean))
-		},
-	}
-	return nil
-}
-
-// offerMaterializedBranchesForRecovery offers every materialized branch an earlier process left.
+// offerMaterializedBranchesForRecovery makes each materialized branch an earlier process left ready to
+// be reopened. Nothing is read until a worker's completion or a capture asks, because that re-derives
+// the worker's changes with the same stat-and-hash capture any other capture uses.
 func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) error {
 	trees, err := ListJobTrees(ctx, m.branchRoot)
 	if err != nil {
@@ -370,11 +346,25 @@ func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) erro
 		if !tree.Present || !adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(tree.Root)) {
 			continue
 		}
-		if err := m.OfferMaterializedBranch(tree.Root); err != nil {
-			slog.WarnContext(ctx, "materialized branch metadata unreadable", "job_id", tree.JobID, "err", err)
-			continue
+		clean := filepath.Clean(tree.Root)
+		branchClaimsMu.Lock()
+		if _, known := branchClaimStates[clean]; !known {
+			meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean))
+			if err != nil {
+				branchClaimsMu.Unlock()
+				slog.WarnContext(ctx, "materialized branch metadata unreadable", "job_id", tree.JobID, "err", err)
+				continue
+			}
+			root, jobID := clean, tree.JobID
+			branchClaimStates[clean] = branchClaimRecord{
+				state: snapshotFromJobMeta(clean, meta),
+				reopen: func(c context.Context) (*branchLayeredView, error) {
+					return m.reopenMaterializedBranch(c, root, jobID)
+				},
+			}
 		}
-		if err := m.republishLostCheckpoint(ctx, filepath.Clean(tree.Root)); err != nil {
+		branchClaimsMu.Unlock()
+		if err := m.republishLostCheckpoint(ctx, clean); err != nil {
 			slog.WarnContext(ctx, "republish materialized checkpoint", "job_id", tree.JobID, "err", err)
 			return err
 		}

@@ -84,11 +84,6 @@ type CheckpointBranchRebuilder interface {
 	RebuildRecoveredBranch(ctx context.Context, root, branch string) (bool, error)
 }
 
-// MaterializedBranchOfferer makes a kept tree without a live view ready to be captured again.
-type MaterializedBranchOfferer interface {
-	OfferMaterializedBranch(branchRoot string) error
-}
-
 // EvictBranch applies the workspace recovery rules before reclaiming a sealed tree.
 func (b *BranchService) EvictBranch(ctx context.Context, branchRoot string) error {
 	b.mu.Lock()

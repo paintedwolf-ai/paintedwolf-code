@@ -429,55 +429,6 @@ func TestALaneThatCannotBeRebuiltIsReplaced(t *testing.T) {
 	}
 }
 
-// A worker's next round runs in the workspace its last one kept and delivers what both changed,
-// however the last one ended.
-func TestTheRoundAfterAnEndedOneDeliversFromTheSameWorkspace(t *testing.T) {
-	endings := map[string]func(*laneWorker, *api.WorkerTask) error{
-		"finished": func(w *laneWorker, round *api.WorkerTask) error {
-			_, err := w.engine.Queue.Complete(w.t.Context(), round, api.WorkerResult{Status: "complete", Summary: "done"})
-			return err
-		},
-		"failed": func(w *laneWorker, round *api.WorkerTask) error {
-			_, err := w.engine.Queue.Fail(w.t.Context(), round, errors.New("provider failed"))
-			return err
-		},
-		"stopped": func(w *laneWorker, round *api.WorkerTask) error {
-			return w.engine.Queue.Cancel(w.t.Context(), round.ID, nil)
-		},
-	}
-	for ending, end := range endings {
-		t.Run(ending, func(t *testing.T) {
-			w := newLaneWorker(t)
-			w.bindWorkspace(materializedSelector())
-			w.useRecords(w.records)
-			last := w.startRound("job-1")
-			writeTreeFile(t, last.WorkspaceRoot, "app.txt", "first round\n")
-			testutil.FailErr(t, "end the round", end(w, last))
-
-			next := w.startRound("job-2")
-			if next.WorkspaceRoot != last.WorkspaceRoot {
-				t.Fatalf("the next round runs in %s, want %s", next.WorkspaceRoot, last.WorkspaceRoot)
-			}
-			writeTreeFile(t, next.WorkspaceRoot, "keep.txt", "second round\n")
-			testutil.FailErr(t, "finish the next round", endings["finished"](w, next))
-
-			store, id, ok := workspace.BranchCheckpoint(next.WorkspaceRoot)
-			if !ok {
-				t.Fatal("the next round delivered no checkpoint")
-			}
-			checkpoints, err := checkpoint.NewStore(store)
-			testutil.FailErr(t, "open checkpoints", err)
-			manifest, err := checkpoints.LoadManifest(id)
-			testutil.FailErr(t, "read the delivery", err)
-			for _, path := range []string{"app.txt", "keep.txt"} {
-				if !slices.ContainsFunc(manifest.Entries, func(e checkpoint.ManifestEntry) bool { return e.Path.Rel == path }) {
-					t.Errorf("the delivery lacks %s: %+v", path, manifest.Entries)
-				}
-			}
-		})
-	}
-}
-
 // land records that a round's result is in the project.
 func (w *laneWorker) land(jobID string) {
 	w.t.Helper()

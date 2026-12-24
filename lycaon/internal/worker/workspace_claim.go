@@ -102,8 +102,8 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	return task, nil
 }
 
-// restoreClaimedTree readies a workspace that an earlier claim recorded: it rebuilds a tree that a
-// restart or retention lost, and offers the view of a kept tree that the last round's stop closed.
+// restoreClaimedTree rebuilds a workspace whose tree was lost since an earlier claim recorded it,
+// as a restart or retention loses it.
 func (b *BranchService) restoreClaimedTree(ctx context.Context, task *api.WorkerTask) error {
 	b.mu.Lock()
 	ws := b.workerWorkspace
@@ -112,12 +112,7 @@ func (b *BranchService) restoreClaimedTree(ctx context.Context, task *api.Worker
 	if err != nil {
 		return branchClaimError(err)
 	}
-	defer lease.Release()
-	if views, ok := ws.(MaterializedBranchOfferer); ok {
-		if err := views.OfferMaterializedBranch(lease.Root); err != nil {
-			return branchClaimError(err)
-		}
-	}
+	lease.Release()
 	return nil
 }
 
