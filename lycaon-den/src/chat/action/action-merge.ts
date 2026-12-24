@@ -32,8 +32,17 @@ function ordered(facts: readonly ActionFact[]): ActionFact[] {
 export function combineSourceObservations(observations: readonly ActionFact[]): ActionFact | undefined {
   const coverage = observations.flatMap((fact) => fact.source_coverage ?? []);
   const windows = [...new Set(observations.flatMap((fact) => fact.source_windows ?? []))];
-  if (!coverage.length && !windows.length) return undefined;
-  return { kind: "source_observation", source_coverage: coverage, source_windows: windows };
+  const unkept = combineUnkeptContent(observations.map((fact) => fact.earlier_content_not_kept));
+  if (!coverage.length && !windows.length && !unkept) return undefined;
+  return { kind: "source_observation", source_coverage: coverage, source_windows: windows, earlier_content_not_kept: unkept };
+}
+
+type UnkeptContent = ActionFact["earlier_content_not_kept"];
+
+export function combineUnkeptContent(entries: readonly UnkeptContent[]): UnkeptContent {
+  const paths = [...new Set(entries.flatMap((entry) => entry?.paths ?? []))];
+  const omitted = entries.reduce((sum, entry) => sum + (entry?.omitted ?? 0), 0);
+  return paths.length || omitted ? { paths, omitted } : undefined;
 }
 
 export function withSourceObservation(action: CardAction, fact: ActionFact | undefined): CardAction {
@@ -43,7 +52,7 @@ export function withSourceObservation(action: CardAction, fact: ActionFact | und
   return {
     ...action,
     facts: ordered(facts),
-    row: fact?.source_coverage?.length || fact?.caption ? [...row.slice(0, 1), "source_observation"] : row,
+    row: fact?.source_coverage?.length || fact?.earlier_content_not_kept || fact?.caption ? [...row.slice(0, 1), "source_observation"] : row,
   };
 }
 

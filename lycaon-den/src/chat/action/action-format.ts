@@ -124,7 +124,9 @@ function stoppedBy(fact: ActionFact): string {
 export function formatFact(fact: ActionFact): string {
   switch (fact.kind) {
     case ACTION_FACT_KIND.RESULT: return outcome(fact);
-    case ACTION_FACT_KIND.SOURCE_OBSERVATION: return fact.source_coverage?.length ? "File observation incomplete" : fact.caption ?? "File observation incomplete";
+    case ACTION_FACT_KIND.SOURCE_OBSERVATION:
+      if (fact.earlier_content_not_kept) return "Some changes can’t be undone";
+      return fact.source_coverage?.length ? "File observation incomplete" : fact.caption ?? "File observation incomplete";
     case ACTION_FACT_KIND.CHANGED: return changed(fact);
     case ACTION_FACT_KIND.FOUND: return found(fact);
     case ACTION_FACT_KIND.TOOK: return formatDuration(fact.duration_ms ?? 0);

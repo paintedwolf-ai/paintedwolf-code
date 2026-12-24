@@ -928,6 +928,18 @@ FROM requested
 JOIN source_command_window_coverage c ON c.window_id = requested.id
 ORDER BY c.window_id, c.root_id, c.path;
 
+-- Files a window changed whose earlier content history does not hold, so the
+-- change cannot be undone. A move that keeps its content loses nothing.
+-- name: ListSourceCommandWindowUnkeptContent :many
+SELECT DISTINCT b.root_id, b.path
+FROM source_operations o
+JOIN source_effects e ON e.operation_id = o.id
+JOIN source_versions b ON b.id = e.before_version_id
+JOIN source_versions a ON a.id = e.after_version_id
+WHERE o.command_window_id = sqlc.arg(window_id)
+  AND b.capture_state = 'metadata_only' AND b.content_sha256 != a.content_sha256
+ORDER BY b.root_id, b.path;
+
 -- Windows with a folder left uncompared, in a walk page's ordinal span, for
 -- one chat or turn when session_id is set.
 -- name: ListSourceCommandWindowsWithGaps :many

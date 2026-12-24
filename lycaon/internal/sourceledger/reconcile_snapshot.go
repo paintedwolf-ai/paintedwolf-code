@@ -105,7 +105,10 @@ func (s *Inventory) reconcileSnapshot(
 		out.recorded += recorded
 		return out, err
 	}
-	start, _ := window.startSnapshot(ctx, s.snapshots)
+	start, _, err := window.startSnapshot(ctx, s.snapshots)
+	if err != nil {
+		return out, err
+	}
 	window.mu.Lock()
 	window.admissionMode = string(snapshot.AdmissionMode)
 	window.attachedBoundaries = mergeBoundaries(start.Unobserved(), snapshot.Unobserved(), unread)
@@ -349,14 +352,14 @@ func (s *Inventory) windowAdmissions(
 	rootIDs map[string]string,
 	transitionByRoot map[string]string,
 ) ([]RecordInput, error) {
-	start, ok := window.startSnapshot(ctx, s.snapshots)
-	if !ok {
-		return nil, nil
+	start, ok, err := window.startSnapshot(ctx, s.snapshots)
+	if err != nil || !ok {
+		return nil, err
 	}
 	comparison := sourcesnapshot.Compare(start, snapshot)
 	var inputs []RecordInput
 	now := time.Now().UTC()
-	err := s.snapshots.Diff(ctx, start.ID, snapshot.ID, func(change sourcesnapshot.Change) error {
+	err = s.snapshots.Diff(ctx, start.ID, snapshot.ID, func(change sourcesnapshot.Change) error {
 		if !comparison.Observed(change) {
 			return nil
 		}

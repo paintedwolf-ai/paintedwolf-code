@@ -7,7 +7,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
-	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -37,24 +36,30 @@ func (s *History) HandleGetProjectSourceCommandObservation(w http.ResponseWriter
 		s.responses.Fail(w, wire.ApiErrorCodeSourceHistoryNotFound, "Command observation not found.")
 		return
 	}
-	httpio.WriteJSON(w, http.StatusOK, wire.CommandObservationStatus{
-		Settling: window.State == wire.SourceCommandWindowRunning,
-		Coverage: commandObservationGaps(p, window),
-	})
-}
-
-func commandObservationGaps(p *project.Project, window sourceledger.CommandWindow) []wire.CommandFolderCoverage {
+	unkept, err := s.SourceLedger.Commands.UnkeptContent(r.Context(), window.ID)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	folders := make(map[string]string, len(p.Roots))
 	for _, root := range p.Roots {
 		folders[root.ID] = root.Path
 	}
+	httpio.WriteJSON(w, http.StatusOK, wire.CommandObservationStatus{
+		Settling:              window.State == wire.SourceCommandWindowRunning,
+		Coverage:              commandObservationGaps(folders, p.Outside.ID, window),
+		EarlierContentNotKept: unkept.ActivityFact(folders, p.Outside.ID),
+	})
+}
+
+func commandObservationGaps(folders map[string]string, outsideID string, window sourceledger.CommandWindow) []wire.CommandFolderCoverage {
 	out := []wire.CommandFolderCoverage{}
 	for _, coverage := range window.Coverage {
 		if coverage.State == wire.SourceWindowCoverageComplete {
 			continue
 		}
 		folder := folders[coverage.RootID]
-		if coverage.RootID == p.Outside.ID {
+		if coverage.RootID == outsideID {
 			folder = projectroot.OutsideAbs(coverage.Path)
 		}
 		if folder == "" {

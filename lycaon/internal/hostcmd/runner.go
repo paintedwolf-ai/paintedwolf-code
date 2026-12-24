@@ -105,6 +105,8 @@ type SourceWindow struct {
 	ID       string                      `json:"id,omitempty"`
 	Settled  bool                        `json:"settled"`
 	Coverage []api.CommandFolderCoverage `json:"coverage,omitempty"`
+	// EarlierContentNotKept names changed files the host cannot restore.
+	EarlierContentNotKept *api.EarlierContentNotKept `json:"earlier_content_not_kept,omitempty"`
 }
 
 // MarshalJSON states settlement only for a window that exists.

@@ -115,6 +115,9 @@ type openCommandWindow struct {
 	missedLaunch bool
 	// coverage is the attached roots' coverage once settlement decides it.
 	coverage []FolderCoverage
+	// unkept is what settlement found of UnkeptContent, unless it could not be read.
+	unkept       UnkeptContent
+	unkeptUnread bool
 
 	// The fields below are guarded by Commands.windowsMu.
 
@@ -141,22 +144,19 @@ func entryKey(rootID, path string) string {
 }
 
 // startSnapshot returns the generation the window opened on. A start the
-// store no longer holds excludes untracked files from admission.
-func (w *openCommandWindow) startSnapshot(ctx context.Context, snapshots *sourcesnapshot.Store) (sourcesnapshot.Snapshot, bool) {
+// store no longer holds excludes untracked files from admission, and coverage
+// says so; one that could not be read is an error, and the next pass reads again.
+func (w *openCommandWindow) startSnapshot(ctx context.Context, snapshots *sourcesnapshot.Store) (sourcesnapshot.Snapshot, bool, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if !w.startChecked {
-		w.startChecked = true
-		w.startMissing = false
 		start, err := snapshots.Get(ctx, w.startSnapshotID)
-		w.start = start
-		if err != nil {
-			w.startMissing = true
-			slog.WarnContext(ctx, "command window start snapshot unavailable; untracked files stay out of history",
-				"window_id", w.id, "snapshot_id", w.startSnapshotID, "err", err)
+		if err != nil && !errors.Is(err, sourcesnapshot.ErrSnapshotNotFound) {
+			return sourcesnapshot.Snapshot{}, false, err
 		}
+		w.start, w.startMissing, w.startChecked = start, err != nil, true
 	}
-	return w.start, !w.startMissing
+	return w.start, !w.startMissing, nil
 }
 
 // moveStart re-bases the window, so later admissions begin at snapshotID.
@@ -367,11 +367,17 @@ func (o *OpenCommandWindow) PrepareReceipt() bool {
 	w := o.window
 	w.receiptMu.Lock()
 	defer w.receiptMu.Unlock()
-	if w.receiptPruned || o.IsSettled() {
+	if w.receiptPruned || (o.IsSettled() && w.unkeptKnown()) {
 		return true
 	}
 	w.receiptRequested = true
 	return false
+}
+
+func (w *openCommandWindow) unkeptKnown() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return !w.unkeptUnread
 }
 
 // SessionWindow is one of a session's windows that has not settled.
@@ -509,8 +515,14 @@ func (s *Commands) settleCommandWindow(ctx context.Context, w *openCommandWindow
 	w.active = false
 	s.windowsMu.Unlock()
 	attached := w.attachedCoverage(passErr)
+	unkept, unkeptErr := s.UnkeptContent(ctx, w.id)
+	if unkeptErr != nil {
+		// The receipt keeps the window's ID, so a later reader asks again.
+		slog.WarnContext(ctx, "command window unkept content", "window_id", w.id, "err", unkeptErr)
+	}
 	w.mu.Lock()
 	w.coverage = attached
+	w.unkept, w.unkeptUnread = unkept, unkeptErr != nil
 	admission := w.admissionMode
 	w.mu.Unlock()
 	var finishErr error
