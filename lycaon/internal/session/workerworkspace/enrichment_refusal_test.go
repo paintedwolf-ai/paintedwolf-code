@@ -24,9 +24,13 @@ type enrichmentJobs struct {
 	claimErr  error
 	claimTask *api.WorkerTask
 	claims    int
+	readErr   error
 }
 
 func (q *enrichmentJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	if q.readErr != nil {
+		return nil, false, q.readErr
+	}
 	task, found := q.Get(id)
 	return task, found, nil
 }
@@ -133,6 +137,10 @@ func TestWorkerWriteReservesNormalizedTouchAndRefusesReadScopedMutation(t *testi
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.TaskScopeReadMutationDenied || len(calls.paths) != 1 || len(service.Touches.Paths("job")) != 1 {
 		t.Fatalf("read worker changed touch/reservation err=%v calls=%+v", err, calls)
+	}
+	jobs.readErr = errors.New("job unreadable")
+	if err := service.BeforeWorkerWrite(t.Context(), ctx, "other.txt"); !errors.Is(err, jobs.readErr) || len(calls.paths) != 1 || len(service.Touches.Paths("job")) != 1 {
+		t.Fatalf("a worker of unknown scope wrote: err=%v calls=%+v", err, calls)
 	}
 }
 
