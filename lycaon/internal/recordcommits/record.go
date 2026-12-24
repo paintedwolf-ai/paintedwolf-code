@@ -58,6 +58,9 @@ type RowResult struct {
 	Outcome string `json:"outcome,omitempty"`
 	Round   int64  `json:"round,omitempty"`
 	JobID   string `json:"job_id,omitempty"`
+	// Facts are what else the service states about the outcome, as the relation's
+	// result text reads them.
+	Facts json.RawMessage `json:"facts,omitempty"`
 }
 
 // Outcome is the recorded decision about one part of a commit.

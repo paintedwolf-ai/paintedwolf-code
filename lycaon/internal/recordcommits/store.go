@@ -43,10 +43,20 @@ const HoldWait = 5 * time.Second
 // A service with an effect outside the main database records the intent through
 // tx, keyed on the commit, and delivers it afterwards.
 type Service interface {
-	// Validate checks requests in statement order without changing a row.
-	Validate(ctx context.Context, tx *sql.Tx, c Commit, requests []recordrelations.WriteRequest) error
+	// Validate checks requests in statement order without changing a row. owed is
+	// what the session's earlier commits have yet to apply through this service.
+	Validate(ctx context.Context, tx *sql.Tx, c Commit, owed Owed, requests []recordrelations.WriteRequest) error
 	// Apply changes the rows and returns one result for each request, in order.
 	Apply(ctx context.Context, tx *sql.Tx, c Commit, requests []recordrelations.WriteRequest) ([]RowResult, error)
+}
+
+// Owed is what earlier commits of a session still ask of one service.
+type Owed struct {
+	// Requests are in commit order.
+	Requests []recordrelations.WriteRequest
+	// Unreadable means that an earlier commit is owed whose requests cannot be
+	// read, so Requests may be missing some.
+	Unreadable bool
 }
 
 // Preparer completes requests before they are approved. It belongs to the
