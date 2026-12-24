@@ -1661,10 +1661,10 @@
       "summary": "This leg is not a worker, so it has no message history with the coordinator."
     },
     "MESSAGE_COORDINATOR_REPLY_UNKNOWN": {
-      "branch_instruction": "Branch on Code MESSAGE_COORDINATOR_REPLY_UNKNOWN; use the number shown beside the coordinator message, or omit reply_to",
+      "branch_instruction": "On MESSAGE_COORDINATOR_REPLY_UNKNOWN, use the number of a message you received, or omit `reply_to`",
       "category": "recoverable",
       "emit": "guard:message_coordinator",
-      "summary": "reply_to names no message in your history with the coordinator."
+      "summary": "`reply_to` names a message you did not receive."
     },
     "METADATA_TARGET_HARD_LINKED": {
       "branch_instruction": "Branch on Code; replace the link with a copy before changing metadata",

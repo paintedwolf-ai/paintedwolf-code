@@ -11582,6 +11582,7 @@ export interface components {
         WorkerHistoryMessage: {
             seq: number;
             sender_role: components["schemas"]["WorkerMessageSenderRole"];
+            kind: components["schemas"]["WorkerMessageKind"];
             round_ordinal?: number;
             /** @description Latest later round whose opening set carried this instruction. */
             opened_round?: number;
@@ -17795,6 +17796,11 @@ export interface components {
         };
         /** @enum {string} */
         WorkerRoundStartedBy: "dispatch" | "instruction" | "continuation";
+        /**
+         * @description An instruction directs its worker. A note only informs.
+         * @enum {string}
+         */
+        WorkerMessageKind: "instruction" | "note";
         /**
          * @description Lifecycle state of a message's reply request.
          * @enum {string}
@@ -36422,6 +36428,7 @@ export type WorkflowRunUi = components["schemas"]["WorkflowRunUi"];
 export type WorkflowRunPage = components["schemas"]["WorkflowRunPage"];
 export type WorkerListResponse = components["schemas"]["WorkerListResponse"];
 export type WorkerRoundStartedBy = components["schemas"]["WorkerRoundStartedBy"];
+export type WorkerMessageKind = components["schemas"]["WorkerMessageKind"];
 export type WorkerReplyState = components["schemas"]["WorkerReplyState"];
 export type WorkerMessageReadState = components["schemas"]["WorkerMessageReadState"];
 export type WorkerMessageBlockReason = components["schemas"]["WorkerMessageBlockReason"];

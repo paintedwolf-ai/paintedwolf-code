@@ -2910,6 +2910,7 @@ type WorkerMessages struct {
 	NeedsReply    int64         `json:"needs_reply"`
 	OperationID   string        `json:"operation_id"`
 	CreatedAt     string        `json:"created_at"`
+	Kind          string        `json:"kind"`
 }
 
 type WorkerOperations struct {

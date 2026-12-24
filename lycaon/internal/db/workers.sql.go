@@ -271,6 +271,27 @@ func (q *Queries) CountUnreadCoordinatorWorkerMessages(ctx context.Context, arg 
 	return count, err
 }
 
+const countUnreadWorkerNotes = `-- name: CountUnreadWorkerNotes :one
+SELECT COUNT(*)
+FROM workers w
+JOIN worker_messages m ON m.worker_id = w.id AND m.recipient_role = 'worker' AND m.kind = 'note'
+LEFT JOIN worker_message_reads r
+  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = w.child_session_id
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = w.child_session_id
+WHERE w.child_session_id = ?1
+  AND r.seq IS NULL
+  AND b.seq IS NULL
+`
+
+// The notes a worker's session has yet to read.
+func (q *Queries) CountUnreadWorkerNotes(ctx context.Context, childSessionID sql.NullString) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countUnreadWorkerNotes, childSessionID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countWaitingCoordinatorReplyRequests = `-- name: CountWaitingCoordinatorReplyRequests :one
 SELECT COUNT(*)
 FROM worker_reply_requests r
@@ -811,7 +832,7 @@ func (q *Queries) GetWorkerJobNames(ctx context.Context, jobID string) (GetWorke
 
 const getWorkerMessageBySeq = `-- name: GetWorkerMessageBySeq :one
 SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-       body, artifact_ref, needs_reply, operation_id, created_at
+       body, artifact_ref, needs_reply, operation_id, created_at, kind
 FROM worker_messages
 WHERE worker_id = ?1 AND seq = ?2
 `
@@ -837,6 +858,7 @@ func (q *Queries) GetWorkerMessageBySeq(ctx context.Context, arg GetWorkerMessag
 		&i.NeedsReply,
 		&i.OperationID,
 		&i.CreatedAt,
+		&i.Kind,
 	)
 	return i, err
 }
@@ -1218,8 +1240,8 @@ func (q *Queries) InsertWorkerDependency(ctx context.Context, arg InsertWorkerDe
 const insertWorkerMessage = `-- name: InsertWorkerMessage :exec
 INSERT INTO worker_messages (
     id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-    body, artifact_ref, needs_reply, operation_id, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    body, artifact_ref, needs_reply, operation_id, created_at, kind
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertWorkerMessageParams struct {
@@ -1235,6 +1257,7 @@ type InsertWorkerMessageParams struct {
 	NeedsReply    int64         `json:"needs_reply"`
 	OperationID   string        `json:"operation_id"`
 	CreatedAt     string        `json:"created_at"`
+	Kind          string        `json:"kind"`
 }
 
 func (q *Queries) InsertWorkerMessage(ctx context.Context, arg InsertWorkerMessageParams) error {
@@ -1251,6 +1274,7 @@ func (q *Queries) InsertWorkerMessage(ctx context.Context, arg InsertWorkerMessa
 		arg.NeedsReply,
 		arg.OperationID,
 		arg.CreatedAt,
+		arg.Kind,
 	)
 	return err
 }
@@ -1510,7 +1534,7 @@ func (q *Queries) ListOpenWorkerLaneRefs(ctx context.Context) ([]string, error) 
 
 const listOutstandingWorkerMessages = `-- name: ListOutstandingWorkerMessages :many
 SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
-       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at
+       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at, m.kind
 FROM worker_messages m
 LEFT JOIN worker_round_openings o
   ON o.worker_id = m.worker_id AND o.round = ?1 AND o.seq = m.seq
@@ -1520,21 +1544,23 @@ LEFT JOIN worker_message_blocks b
   ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?2
 WHERE m.worker_id = ?3
   AND m.recipient_role = ?4
-  AND m.seq > ?5
-  AND (CAST(?6 AS INTEGER) = 0 OR o.seq IS NULL)
+  AND (CAST(?5 AS INTEGER) = 0 OR m.kind = 'instruction')
+  AND m.seq > ?6
+  AND (CAST(?7 AS INTEGER) = 0 OR o.seq IS NULL)
   AND r.seq IS NULL
   AND b.seq IS NULL
-ORDER BY m.seq LIMIT ?7
+ORDER BY m.seq LIMIT ?8
 `
 
 type ListOutstandingWorkerMessagesParams struct {
-	RoundOrdinal    sql.NullInt64 `json:"round_ordinal"`
-	ReaderSessionID string        `json:"reader_session_id"`
-	WorkerID        string        `json:"worker_id"`
-	RecipientRole   string        `json:"recipient_role"`
-	AfterSeq        int64         `json:"after_seq"`
-	ExcludeOpenings int64         `json:"exclude_openings"`
-	PageLimit       int64         `json:"page_limit"`
+	RoundOrdinal     sql.NullInt64 `json:"round_ordinal"`
+	ReaderSessionID  string        `json:"reader_session_id"`
+	WorkerID         string        `json:"worker_id"`
+	RecipientRole    string        `json:"recipient_role"`
+	InstructionsOnly int64         `json:"instructions_only"`
+	AfterSeq         int64         `json:"after_seq"`
+	ExcludeOpenings  int64         `json:"exclude_openings"`
+	PageLimit        int64         `json:"page_limit"`
 }
 
 func (q *Queries) ListOutstandingWorkerMessages(ctx context.Context, arg ListOutstandingWorkerMessagesParams) ([]WorkerMessages, error) {
@@ -1543,6 +1569,7 @@ func (q *Queries) ListOutstandingWorkerMessages(ctx context.Context, arg ListOut
 		arg.ReaderSessionID,
 		arg.WorkerID,
 		arg.RecipientRole,
+		arg.InstructionsOnly,
 		arg.AfterSeq,
 		arg.ExcludeOpenings,
 		arg.PageLimit,
@@ -1567,6 +1594,7 @@ func (q *Queries) ListOutstandingWorkerMessages(ctx context.Context, arg ListOut
 			&i.NeedsReply,
 			&i.OperationID,
 			&i.CreatedAt,
+			&i.Kind,
 		); err != nil {
 			return nil, err
 		}
@@ -1909,7 +1937,7 @@ func (q *Queries) ListWorkerDependencies(ctx context.Context, workerID string) (
 
 const listWorkerInstructionsToPlace = `-- name: ListWorkerInstructionsToPlace :many
 SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
-       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at,
+       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at, m.kind,
        CAST(r.seq IS NOT NULL OR b.seq IS NOT NULL AS INTEGER) AS was_shown
 FROM worker_messages m
 LEFT JOIN worker_round_openings o
@@ -1920,6 +1948,7 @@ LEFT JOIN worker_message_blocks b
   ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?2
 WHERE m.worker_id = ?3
   AND m.recipient_role = 'worker'
+  AND m.kind = 'instruction'
   AND o.seq IS NULL
   AND ((r.seq IS NULL AND b.seq IS NULL) OR m.round_ordinal = ?1)
 ORDER BY m.seq
@@ -1944,6 +1973,7 @@ type ListWorkerInstructionsToPlaceRow struct {
 	NeedsReply    int64         `json:"needs_reply"`
 	OperationID   string        `json:"operation_id"`
 	CreatedAt     string        `json:"created_at"`
+	Kind          string        `json:"kind"`
 	WasShown      int64         `json:"was_shown"`
 }
 
@@ -1971,6 +2001,7 @@ func (q *Queries) ListWorkerInstructionsToPlace(ctx context.Context, arg ListWor
 			&i.NeedsReply,
 			&i.OperationID,
 			&i.CreatedAt,
+			&i.Kind,
 			&i.WasShown,
 		); err != nil {
 			return nil, err
@@ -2193,7 +2224,7 @@ func (q *Queries) ListWorkerMessageRepliesRange(ctx context.Context, arg ListWor
 
 const listWorkerMessagesBefore = `-- name: ListWorkerMessagesBefore :many
 SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-       body, artifact_ref, needs_reply, operation_id, created_at
+       body, artifact_ref, needs_reply, operation_id, created_at, kind
 FROM worker_messages
 WHERE worker_id = ?1 AND seq < ?2
 ORDER BY seq DESC LIMIT ?3
@@ -2227,6 +2258,7 @@ func (q *Queries) ListWorkerMessagesBefore(ctx context.Context, arg ListWorkerMe
 			&i.NeedsReply,
 			&i.OperationID,
 			&i.CreatedAt,
+			&i.Kind,
 		); err != nil {
 			return nil, err
 		}
@@ -2393,7 +2425,7 @@ func (q *Queries) ListWorkerResultDispositions(ctx context.Context, workerID str
 
 const listWorkerRoundOpeningMessages = `-- name: ListWorkerRoundOpeningMessages :many
 SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
-       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at
+       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at, m.kind
 FROM worker_round_openings o
 JOIN worker_messages m ON m.worker_id = o.worker_id AND m.seq = o.seq
 WHERE o.worker_id = ?1 AND o.round = ?2
@@ -2427,6 +2459,7 @@ func (q *Queries) ListWorkerRoundOpeningMessages(ctx context.Context, arg ListWo
 			&i.NeedsReply,
 			&i.OperationID,
 			&i.CreatedAt,
+			&i.Kind,
 		); err != nil {
 			return nil, err
 		}
@@ -2792,7 +2825,12 @@ type RecordWorkerStopRequestedParams struct {
 // A coordinator stop always advances stop_requested_seq to the current message
 // sequence so an instruction sent before this stop does not restart the worker.
 func (q *Queries) RecordWorkerStopRequested(ctx context.Context, arg RecordWorkerStopRequestedParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, recordWorkerStopRequested, arg.RequestedAt, arg.Reason, arg.Withdraws, arg.ID)
+	result, err := q.db.ExecContext(ctx, recordWorkerStopRequested,
+		arg.RequestedAt,
+		arg.Reason,
+		arg.Withdraws,
+		arg.ID,
+	)
 	if err != nil {
 		return 0, err
 	}

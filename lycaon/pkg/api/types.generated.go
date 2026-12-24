@@ -13469,6 +13469,7 @@ type WorkerFindingDisposition struct {
 type WorkerHistoryMessage struct {
 	Seq          int                     `json:"seq"`
 	SenderRole   WorkerMessageSenderRole `json:"sender_role"`
+	Kind         WorkerMessageKind       `json:"kind"`
 	RoundOrdinal int                     `json:"round_ordinal,omitempty"`
 	// Latest later round whose opening set carried this instruction.
 	OpenedRound int    `json:"opened_round,omitempty"`

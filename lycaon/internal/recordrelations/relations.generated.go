@@ -27,6 +27,7 @@ const (
 	ListeningPorts        Name = "listening_ports"
 	MessageParts          Name = "message_parts"
 	Messages              Name = "messages"
+	Notes                 Name = "notes"
 	ObservationLines      Name = "observation_lines"
 	Observations          Name = "observations"
 	OverlayPaths          Name = "overlay_paths"
@@ -90,6 +91,7 @@ var compiled = []Relation{
 	{Name: ListeningPorts, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"port", "protocol", "address", "pid", "owned", "job_id"}, Arguments: nil, Write: nil},
 	{Name: MessageParts, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "recall", Identity: []string{"message_id", "part_ord"}, Content: []string{"body"}}, Untrusted: []string{"body"}, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"message_id", "part_ord", "kind", "tool", "handle_id", "arguments", "body"}, Arguments: nil, Write: nil},
 	{Name: Messages, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "recall", Identity: []string{"message_id"}, Content: []string{"body"}}, Untrusted: []string{"body"}, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"message_id", "ord", "role", "kind", "worker_id", "created_at", "source_seq", "body"}, Arguments: nil, Write: nil},
+	{Name: Notes, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"text"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"note_id", "worker_id", "seq", "round", "text", "needs_reply", "reply_to", "created_at"}, Arguments: nil, Write: &WriteSpec{Columns: map[string]WriteColumnSpec{"created_at": {Authority: "host", Shape: ""}, "needs_reply": {Authority: "agent", Shape: "integer"}, "note_id": {Authority: "host", Shape: ""}, "reply_to": {Authority: "agent", Shape: "json"}, "round": {Authority: "host", Shape: ""}, "seq": {Authority: "host", Shape: ""}, "text": {Authority: "agent", Shape: ""}, "worker_id": {Authority: "agent", Shape: ""}}, OwnRows: false, Operations: []WriteOperation{{ID: "notes.insert", Owner: []WriteOwnerRule{{Role: "coordinator_workers", RequiredColumns: []string{"worker_id"}, HostColumns: nil, ForbiddenColumns: []string{"needs_reply"}}}, Forms: []WriteFormSpec{{Kind: "insert", Columns: nil}, {Kind: "insert_select", Columns: nil}}, Discriminator: nil, Settles: "commit", Service: "github.com/lycaon/lycaon/internal/workerrecords.(*Store).AppendMessage", Effect: "host_state", Ask: "allowed", StableKey: []string{"note_id"}, IDColumn: "note_id", Defaults: map[string]any{"created_at": string(""), "needs_reply": int64(0), "seq": int64(0)}, PermanentRows: true, ImmutableRows: true, ReadBackStagedOnly: false, OpensNewRound: false, ReleasedTools: nil}}}},
 	{Name: ObservationLines, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "recall", Identity: []string{"session_id", "handle_id", "line_no"}, Content: []string{"text"}}, Untrusted: []string{"text"}, Persistable: false, Completeness: "retained_body", Requires: []Require{{Column: "handle_id", From: Source{Relation: "observations", Column: "handle_id", Order: "created_at"}}}, Columns: []string{"handle_id", "session_id", "line_no", "text"}, Arguments: nil, Write: nil},
 	{Name: Observations, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"snippet"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"handle_id", "session_id", "message_id", "worker_id", "agent_type", "leg_id", "run_id", "tool", "operation", "kind", "root_id", "path", "line", "end_line", "url", "status", "exit_code", "rejection_code", "untrusted", "trust", "verified", "resolution", "is_current", "line_count", "complete", "snippet", "created_at"}, Arguments: []string{"scope"}, Write: nil},
 	{Name: OverlayPaths, Database: "records", Kind: "coordination", Owner: "worker_merge", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"worker_id", "path"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"overlay_id", "worker_id", "root_id", "path", "change_kind", "complete"}, Arguments: nil, Write: nil},
@@ -124,7 +126,7 @@ var compiled = []Relation{
 	{Name: WorkerDetails, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"worker", "brief", "shelve_reason"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"id", "worker_id", "worker", "round", "brief", "review_of", "root_id", "workflow_run_id", "workflow_phase", "workflow_work_id", "spawn_reason", "execution_target", "disposition", "shelve_reason", "turns", "tool_calls", "started_at", "completed_at"}, Arguments: nil, Write: nil},
 	{Name: WorkerPaths, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"path"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"task_id", "root_id", "path", "kind"}, Arguments: nil, Write: nil},
 	{Name: WorkerReports, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"brief", "suggested_next_task", "objectives_met", "remaining_risk", "findings", "coverage_gaps", "error"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"task_id", "leg_status", "declared_leg_status", "report_evaluated", "hint_code", "brief", "suggested_next_task", "objectives_met", "remaining_risk", "findings", "finding_dispositions", "coverage_gaps", "coverage_review", "cited_urls", "cited_results", "evidence_obligations", "verification", "grounding", "policy_feedback", "workspace_dirty", "mutation_tools", "survey_tools", "receipt_count", "failure", "error"}, Arguments: nil, Write: nil},
-	{Name: WorkerRounds, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, ReadColumns: ReadColumns{Identity: []string{"worker_id", "round", "seq"}, Content: []string{"text"}}, Untrusted: []string{"text"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"worker_id", "round", "seq", "agent_type", "scope_mode", "from_actor", "text", "settled", "changed", "overlay_id", "needs_reply", "reply_to", "reply_state", "unread", "read_at", "read_state", "opened_round", "started_by", "next_round", "next_refused", "result_handle", "created_at"}, Arguments: nil, Write: nil},
+	{Name: WorkerRounds, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, ReadColumns: ReadColumns{Identity: []string{"worker_id", "round", "seq"}, Content: []string{"text"}}, Untrusted: []string{"text"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"worker_id", "round", "seq", "agent_type", "scope_mode", "from_actor", "kind", "text", "settled", "changed", "overlay_id", "needs_reply", "reply_to", "reply_state", "unread", "read_at", "read_state", "opened_round", "started_by", "next_round", "next_refused", "result_handle", "created_at"}, Arguments: nil, Write: nil},
 	{Name: Workers, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"about", "parked_reason"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"worker_id", "name", "agent_type", "role", "state", "reason", "workspace_state", "about", "parked_reason", "parked_until", "latest_task_id", "child_session_id", "blueprint_path", "unread_messages", "replies_waiting", "results_ahead", "attention_rank", "started_at", "updated_at", "ended_at"}, Arguments: nil, Write: nil},
 	{Name: WorkflowPhases, Database: "records", Kind: "session", Owner: "workflows", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"run_id", "phase_id", "ordinal", "is_current", "terminal", "next_phase", "human_approval", "advances_automatically"}, Arguments: nil, Write: nil},
 	{Name: WorkflowRunDetails, Database: "records", Kind: "session", Owner: "workflows", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"pause_reason", "failure_message"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"id", "workflow_id", "workflow_version", "current_phase", "parent_run_id", "revision", "pause_reason", "attach_policy", "blueprint_path", "start_message_id", "end_message_id", "failure_code", "failure_phase", "failure_stage", "failure_retryable", "failure_message"}, Arguments: nil, Write: nil},
@@ -459,6 +461,25 @@ func (r MessagesRow) values() []any {
 	return []any{r.MessageId, r.Ord, r.Role, text(r.Kind), text(r.WorkerId), r.CreatedAt, r.SourceSeq, r.Body}
 }
 func (r MessagesRow) isUntrusted() bool { return r.RowUntrusted }
+
+// NotesRow is one row of notes.
+type NotesRow struct {
+	NoteId     string
+	WorkerId   string
+	Seq        int64
+	Round      *int64
+	Text       string
+	NeedsReply int64
+	ReplyTo    *string
+	CreatedAt  string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
+}
+
+func (r NotesRow) values() []any {
+	return []any{r.NoteId, r.WorkerId, r.Seq, integer(r.Round), r.Text, r.NeedsReply, text(r.ReplyTo), r.CreatedAt}
+}
+func (r NotesRow) isUntrusted() bool { return r.RowUntrusted }
 
 // ObservationLinesRow is one row of observation_lines.
 type ObservationLinesRow struct {
@@ -1163,6 +1184,7 @@ type WorkerRoundsRow struct {
 	AgentType    *string
 	ScopeMode    *string
 	FromActor    string
+	Kind         string
 	Text         *string
 	Settled      int64
 	Changed      int64
@@ -1184,7 +1206,7 @@ type WorkerRoundsRow struct {
 }
 
 func (r WorkerRoundsRow) values() []any {
-	return []any{r.WorkerId, r.Round, r.Seq, text(r.AgentType), text(r.ScopeMode), r.FromActor, text(r.Text), r.Settled, r.Changed, text(r.OverlayId), r.NeedsReply, text(r.ReplyTo), text(r.ReplyState), r.Unread, text(r.ReadAt), r.ReadState, integer(r.OpenedRound), text(r.StartedBy), integer(r.NextRound), text(r.NextRefused), text(r.ResultHandle), r.CreatedAt}
+	return []any{r.WorkerId, r.Round, r.Seq, text(r.AgentType), text(r.ScopeMode), r.FromActor, r.Kind, text(r.Text), r.Settled, r.Changed, text(r.OverlayId), r.NeedsReply, text(r.ReplyTo), text(r.ReplyState), r.Unread, text(r.ReadAt), r.ReadState, integer(r.OpenedRound), text(r.StartedBy), integer(r.NextRound), text(r.NextRefused), text(r.ResultHandle), r.CreatedAt}
 }
 func (r WorkerRoundsRow) isUntrusted() bool { return r.RowUntrusted }
 
@@ -1315,6 +1337,7 @@ type Readers struct {
 	ListeningPorts        func(context.Context, Request) ([]ListeningPortsRow, []Incomplete, error)
 	MessageParts          func(context.Context, Request) ([]MessagePartsRow, []Incomplete, error)
 	Messages              func(context.Context, Request) ([]MessagesRow, []Incomplete, error)
+	Notes                 func(context.Context, Request) ([]NotesRow, []Incomplete, error)
 	ObservationLines      func(context.Context, Request) ([]ObservationLinesRow, []Incomplete, error)
 	Observations          func(context.Context, Request) ([]ObservationsRow, []Incomplete, error)
 	OverlayPaths          func(context.Context, Request) ([]OverlayPathsRow, []Incomplete, error)
@@ -1400,6 +1423,8 @@ func (r *Readers) reader(name Name) reader {
 		return adapt(MessageParts, r.MessageParts)
 	case Messages:
 		return adapt(Messages, r.Messages)
+	case Notes:
+		return adapt(Notes, r.Notes)
 	case ObservationLines:
 		return adapt(ObservationLines, r.ObservationLines)
 	case Observations:
