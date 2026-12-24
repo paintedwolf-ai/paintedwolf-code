@@ -115,7 +115,10 @@ func (rec *Record) touchPath(roots CitationRoots, token, tier string) {
 	if fidelityRank(tier) == 0 {
 		return
 	}
-	id := ResolvePathIdentity(roots, token)
+	rec.touchIdentity(ResolvePathIdentity(roots, token), tier)
+}
+
+func (rec *Record) touchIdentity(id PathIdentity, tier string) {
 	if id.ScopeRel == "" {
 		return
 	}

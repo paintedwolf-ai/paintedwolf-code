@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -12,22 +13,54 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Command custody written into a folder other than the session folder keeps
-// that folder's identity, so every spelling of the path finds the custody.
-func TestProgramCustodyKeepsRootIdentityOutsideSessionFolder(t *testing.T) {
+// custodyRootsFixture is a session in the folder app of a project that also has
+// the folder vendor.
+func custodyRootsFixture(t *testing.T) (sessions *Repositories, sess *api.Session, session, other, otherID string) {
+	t.Helper()
 	base := t.TempDir()
-	session := filepath.Join(base, "app")
-	other := filepath.Join(base, "vendor")
+	session = filepath.Join(base, "app")
+	other = filepath.Join(base, "vendor")
 	for _, dir := range []string{session, other} {
 		testutil.FailErr(t, "mkdir root", os.MkdirAll(dir, 0o755))
 	}
 	database := testdbfixture.OpenPath(t, filepath.Join(base, "custody-roots.db"))
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, session)
-	otherID := testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "vendor", other)
-	sessions := NewSQL(database)
+	otherID = testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "vendor", other)
+	sessions = NewSQL(database)
 	sessions.SetDataDir(base)
 	sess, err := sessions.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
+	return sessions, sess, session, other, otherID
+}
+
+// The origins of one command stay apart by folder, and one outside every
+// folder of the project is found again too.
+func TestEveryOriginOfACommandIsFoundAgain(t *testing.T) {
+	sessions, sess, session, other, _ := custodyRootsFixture(t)
+	elsewhere := filepath.Join(filepath.Dir(other), "elsewhere", "payload.tar")
+	paths := []string{"payload.tar", "@vendor/payload.tar", elsewhere}
+	const url = "https://downloads.example/payload.tar"
+	for _, urls := range [][]string{{url}, {}} {
+		var origins []evidence.FileOrigin
+		for _, path := range paths {
+			origins = append(origins, evidence.FileOrigin{Path: path, URLs: urls})
+		}
+		_, err := sessions.Evidence.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: session}, evidence.ProgramHTTPProvenance{ProgramID: "program:custody", Origins: origins})
+		testutil.FailErr(t, "record the origins", err)
+		for _, path := range paths {
+			got, err := externalCustody(t.Context(), sessions, sess.ID, session, path)
+			testutil.FailErr(t, "look up "+path, err)
+			if !slices.Equal(got, urls) {
+				t.Errorf("origin of %s = %q, want %q", path, got, urls)
+			}
+		}
+	}
+}
+
+// Command custody written into a folder other than the session folder keeps
+// that folder's identity, so every spelling of the path finds the custody.
+func TestProgramCustodyKeepsRootIdentityOutsideSessionFolder(t *testing.T) {
+	sessions, sess, session, other, otherID := custodyRootsFixture(t)
 
 	const url = "https://downloads.example/payload.tar"
 	handle, err := sessions.Evidence.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: session}, evidence.ProgramHTTPProvenance{

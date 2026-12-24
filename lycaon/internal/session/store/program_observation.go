@@ -49,9 +49,6 @@ func (ev *sqlEvidence) CommitProgramObservation(ctx context.Context, sessionID, 
 // CommitProgramHTTPProvenance persists what a command program received from
 // the network and the origins it gave files and folders.
 func (ev *sqlEvidence) CommitProgramHTTPProvenance(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) (string, error) {
-	if len(evidence.BuildProgramProvenanceRecords(evidence.CitationRoots{ProjectDir: target.ProjectDir}, prov)) == 0 {
-		return "", nil
-	}
 	intent := programPublicationIntent{Target: target, Provenance: prov}
 	unlock := intent.lock(ev.core)
 	defer unlock()
