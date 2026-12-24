@@ -39,7 +39,7 @@ func TestAdviceForAMissingPackageFollowsTheImage(t *testing.T) {
 			bare.StdlibCapabilities = nil
 			text := advice(bare, requested)
 			for _, module := range shipped.StdlibCapabilities {
-				if strings.Contains(text, " "+module+" — ") || strings.Contains(text, "stdlib `"+module+"`") {
+				if strings.Contains(text, " "+module+" — ") || strings.Contains(text, "`"+module+"`") {
 					t.Errorf("%s is withheld and advised for %s: %s", module, requested, text)
 				}
 			}
