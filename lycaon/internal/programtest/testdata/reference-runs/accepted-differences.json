@@ -7,6 +7,18 @@
       },
       "oracle-readtags-help-expression": {
         "own_help": "filter"
+      },
+      "oracle-fzf-help": {
+        "own_help": "command"
+      },
+      "oracle-fzf-help-short": {
+        "own_help": "command"
+      },
+      "oracle-readtags-option-short-h": {
+        "own_help": "command"
+      },
+      "oracle-readtags-option-short-H": {
+        "own_help": "filter"
       }
     }
   },
