@@ -3,6 +3,7 @@ package command_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -155,6 +156,31 @@ func TestManagedPytestPortAndHeaderRefusals(t *testing.T) {
 				t.Fatalf("refusal header = %v, present = %t", header, hasHeader)
 			}
 		})
+	}
+}
+
+// A managed run counts as the effect it had, whether it ended or was stopped.
+func TestManagedPythonEffectsReachTheOutcome(t *testing.T) {
+	for _, stop := range []policycode.Code{{}, policycode.HttpRequestFailed} {
+		for _, tc := range []struct{ completed, uncertain, wantCompleted, wantUncertain int }{
+			{},
+			{completed: 3, wantCompleted: 1},
+			{uncertain: 1, wantUncertain: 1},
+			{completed: 3, uncertain: 1, wantUncertain: 1},
+		} {
+			t.Run(fmt.Sprintf("stopped=%t/completed=%d/uncertain=%d", !stop.IsZero(), tc.completed, tc.uncertain), func(t *testing.T) {
+				fx := newPythonCommandFixture(t, &recordingPythonRunner{fn: func(context.Context, command.PythonExecutionRequest) (command.PythonExecutionResponse, error) {
+					return command.PythonExecutionResponse{StopCode: stop, CompletedEffects: tc.completed, UncertainEffects: tc.uncertain}, nil
+				}})
+				raw, err := fx.Call(t, t.Context(), "pytest -q")
+				testutil.FailErr(t, "run managed pytest", err)
+				var out command.ProgramOutcome
+				testutil.FailErr(t, "decode outcome", json.Unmarshal([]byte(raw), &out))
+				if out.CompletedEffects != tc.wantCompleted || out.UncertainEffects != tc.wantUncertain {
+					t.Fatalf("completed %d uncertain %d, want %d and %d", out.CompletedEffects, out.UncertainEffects, tc.wantCompleted, tc.wantUncertain)
+				}
+			})
+		}
 	}
 }
 
