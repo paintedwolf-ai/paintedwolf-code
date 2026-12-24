@@ -28,7 +28,7 @@ type transcriptRow struct {
 	handles, own, parts, calls, result        string
 }
 
-func (r transcriptRow) untrusted() bool { return r.trust != api.ContentTrustTierTrusted }
+func (r transcriptRow) untrusted() bool { return r.trust.Effective() != api.ContentTrustTierTrusted }
 
 // ownHandles lists the handles of a message whose record is a result of its own,
 // not a source that the call delivered.
@@ -46,7 +46,7 @@ func (r relationReader) transcript(ctx context.Context, req recordrelations.Requ
 	}
 	rows, err := r.db.QueryContext(ctx, `SELECT id, ord, role, kind,
 			COALESCE((SELECT worker_id FROM worker_rounds WHERE job_id = messages.worker_job_id),''), ts, seq, `+historyText+`,
-			trust_tier, COALESCE(compacted_chunk_json,'') NOT IN ('','null'),
+			trust_tier, COALESCE(json_type(NULLIF(compacted_chunk_json,'')) = 'object', FALSE),
 			COALESCE(NULLIF(evidence_handles_json,''),'[]'), `+ownHandles+`, COALESCE(NULLIF(content_parts_json,''),'[]'),
 			`+historyCalls+`, COALESCE(json_remove(NULLIF(tool_result_json,''),'$.content','$.invocation'),'{}')
 		FROM messages WHERE `+strings.Join(where, " AND ")+` ORDER BY ord`, args...)
@@ -145,7 +145,7 @@ func (m transcriptRow) split() ([]recordrelations.MessagePartsRow, error) {
 	}
 	for i := range contents {
 		parts = append(parts, recordrelations.MessagePartsRow{
-			Kind: partContent, Body: &contents[i].Content, RowUntrusted: contents[i].TrustTier != api.ContentTrustTierTrusted,
+			Kind: partContent, Body: &contents[i].Content, RowUntrusted: contents[i].TrustTier.Effective() != api.ContentTrustTierTrusted,
 		})
 	}
 	for _, call := range calls {
