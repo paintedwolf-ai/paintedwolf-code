@@ -266,6 +266,9 @@ components:
           $ref: worker.yaml#/components/schemas/ChangedPathSummary
         workspace_dirty:
           type: boolean
+        changes_in_recovery_folder:
+          type: boolean
+          description: A worker that was stopped or failed changed files that no checkpoint could hold, so they are in the recovery folder and not in its result.
         mutation_tools:
           type: array
           items:
