@@ -223,8 +223,7 @@ func (c savePublisher) finishMutation(ctx context.Context, p *project.Project, d
 	}
 	d = current
 	if m.Status == MutationPrepared {
-		result, err := s.publishMutation(ctx, p, d, m)
-		if err != nil {
+		if err := s.publishMutation(ctx, p, d, m); err != nil {
 			status := MutationFailed
 			if errors.Is(err, projectsource.ErrSourceWriteConflict) {
 				status = MutationConflict
@@ -234,7 +233,6 @@ func (c savePublisher) finishMutation(ctx context.Context, p *project.Project, d
 			}
 			return nil, err
 		}
-		m.AfterSHA256, m.BeforeBytes, m.AfterBytes = result.SHA256, result.Before, result.After
 		m.Status, m.UpdatedAt = MutationFileApplied, time.Now().UTC()
 		if err := s.store.UpdateMutation(ctx, m); err != nil {
 			return nil, err
@@ -252,35 +250,81 @@ func (c savePublisher) finishMutation(ctx context.Context, p *project.Project, d
 }
 
 // publishMutation lands the journaled bytes: an exclusive create when the
-// document expected no file, a guarded replacement otherwise.
-func (c savePublisher) publishMutation(ctx context.Context, p *project.Project, d *Document, m *Mutation) (*projectsource.SourceWriteResult, error) {
+// document expected no file, a guarded replacement otherwise. A save that
+// stopped after its write finds the bytes there and does not write again, so
+// the journaled text before the change stays what the file held.
+func (c savePublisher) publishMutation(ctx context.Context, p *project.Project, d *Document, m *Mutation) error {
 	if c.s.beforePublish != nil {
 		c.s.beforePublish(ctx, d, m)
 	}
-	if d.Path != m.Path || d.RootID != m.RootID {
-		return nil, projectsource.ErrSourceWriteConflict
+	applied, err := c.s.publicationApplied(ctx, d, m)
+	if err != nil || applied {
+		return err
 	}
 	liveP := p
 	if c.s.roots != nil {
 		resolved, err := c.s.projectBranch(ctx, d.ProjectID, d.BranchID)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		liveP = resolved
 	}
 	if err := checkWorkspace(liveP, d); err != nil {
-		return nil, err
+		return err
 	}
 	identity, err := c.s.publicationParent(ctx, rootPath(liveP, m.RootID), d)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	req := projectsource.SourceWriteRequest{Path: m.Path, RootID: m.RootID, Content: m.Content, Encoding: m.Encoding, BaseSHA256: m.ExpectedSHA256, OutsideParentIdentity: identity}
 	liveP = documentProject(liveP, m.RootID)
 	if m.Creates() {
-		return projectsource.ApplySourceWriteCreate(liveP, req)
+		_, err = projectsource.ApplySourceWriteCreate(liveP, req)
+	} else {
+		_, err = projectsource.ApplySourceWriteCAS(ctx, liveP, req)
 	}
-	return projectsource.ApplySourceWriteCAS(ctx, liveP, req)
+	if err != nil {
+		// The write can fail after its bytes are in place.
+		if applied, readErr := c.s.publicationApplied(ctx, d, m); readErr == nil && applied {
+			return nil
+		}
+	}
+	return err
+}
+
+// publicationApplied asks the disk whether the journaled bytes are at the
+// document's path. A file that is neither those bytes nor the ones the save
+// expects is a conflict.
+func (c savePublisher) publicationApplied(ctx context.Context, d *Document, m *Mutation) (bool, error) {
+	if d.Path != m.Path || d.RootID != m.RootID {
+		return false, projectsource.ErrSourceWriteConflict
+	}
+	root, err := c.s.liveRootPath(ctx, m.ProjectID, m.BranchID, m.RootID)
+	if err != nil {
+		return false, err
+	}
+	identity, err := c.s.publicationParent(ctx, root, d)
+	if err != nil {
+		return false, err
+	}
+	raw, err := readPublicationPreimage(root, m.Path, identity)
+	current := ""
+	switch {
+	case err == nil:
+		current = textfile.SHA256(raw)
+	case errors.Is(err, fs.ErrNotExist) && m.Creates():
+	case errors.Is(err, fs.ErrNotExist):
+		return false, projectsource.ErrSourceNotFound
+	default:
+		return false, err
+	}
+	switch current {
+	case m.AfterSHA256:
+		return true, nil
+	case m.ExpectedSHA256:
+		return false, nil
+	}
+	return false, projectsource.ErrSourceWriteConflict
 }
 
 // Creates reports a publication that expects no file at its path.
@@ -300,7 +344,8 @@ func (c saveCommitter) commit(ctx context.Context, p *project.Project, d *Docume
 	next.SizeBytes = int64(len(m.AfterBytes))
 	savedMixed := textfile.HasMixedEOL(m.Content)
 	next.BaseEOL, next.BaseMixedEOL = m.EOL, savedMixed
-	next.Diverged = !s.mutationMatchesDisk(ctx, m)
+	applied, diskErr := s.publicationApplied(ctx, d, m)
+	next.Diverged = diskErr != nil || !applied
 	next.Absent = false
 	if d.Revision == m.DraftRevision {
 		next.MixedEOL = savedMixed

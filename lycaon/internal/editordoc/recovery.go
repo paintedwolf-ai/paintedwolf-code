@@ -4,12 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/projectsource"
-	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 // Recover completes pending save intents.
@@ -62,38 +58,8 @@ func (c saveCommitter) recoverMutation(ctx context.Context, p *project.Project, 
 		return err
 	}
 	if mutation.Status == MutationPrepared {
-		// Recovery follows the root's current path.
-		root, rootErr := s.liveRootPath(ctx, mutation.ProjectID, mutation.BranchID, mutation.RootID)
-		if rootErr != nil {
-			return s.abandonRecovery(ctx, document, mutation, rootErr)
-		}
-		if document.Path != mutation.Path || document.RootID != mutation.RootID {
-			return s.abandonRecovery(ctx, document, mutation, projectsource.ErrSourceWriteConflict)
-		}
-		identity, parentErr := s.publicationParent(ctx, root, document)
-		if parentErr != nil {
-			return s.abandonRecovery(ctx, document, mutation, parentErr)
-		}
-		raw, readErr := readPublicationPreimage(root, mutation.Path, identity)
-		// A publication that expected no file resumes while the path is still free.
-		current := ""
-		switch {
-		case readErr == nil:
-			current = textfile.SHA256(raw)
-		case errors.Is(readErr, fs.ErrNotExist) && mutation.Creates():
-		default:
-			return s.abandonRecovery(ctx, document, mutation, readErr)
-		}
-		switch current {
-		case mutation.AfterSHA256:
-			mutation.Status = MutationFileApplied
-			mutation.UpdatedAt = time.Now().UTC()
-			if err := s.store.UpdateMutation(ctx, mutation); err != nil {
-				return err
-			}
-		case mutation.ExpectedSHA256:
-		default:
-			return s.abandonRecovery(ctx, document, mutation, projectsource.ErrSourceWriteConflict)
+		if _, err := s.publicationApplied(ctx, document, mutation); err != nil {
+			return s.abandonRecovery(ctx, document, mutation, err)
 		}
 	}
 	_, err = s.finishMutation(ctx, p, document, mutation)
@@ -113,21 +79,4 @@ func (c saveCommitter) recoverMutation(ctx context.Context, p *project.Project, 
 // An unavailable or changed target ends the intent, not the durable draft.
 func (c saveCommitter) abandonRecovery(ctx context.Context, d *Document, m *Mutation, cause error) error {
 	return c.s.settlePublicationFailure(ctx, d, m, MutationConflict, cause)
-}
-
-func (c saveCommitter) mutationMatchesDisk(ctx context.Context, m *Mutation) bool {
-	root, err := c.s.liveRootPath(ctx, m.ProjectID, m.BranchID, m.RootID)
-	if err != nil {
-		return false
-	}
-	document, err := c.s.store.Get(ctx, m.DocumentID)
-	if err != nil || document.Path != m.Path || document.RootID != m.RootID {
-		return false
-	}
-	identity, err := c.s.publicationParent(ctx, root, document)
-	if err != nil {
-		return false
-	}
-	raw, err := readPublicationPreimage(root, m.Path, identity)
-	return err == nil && textfile.SHA256(raw) == m.AfterSHA256
 }
