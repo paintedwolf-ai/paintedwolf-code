@@ -356,9 +356,9 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 		t.Fatalf("private commit reached the source repository early: %v", statErr)
 	}
 
-	handled, err := workspace.PublishBranchCheckpoint(t.Context(), binding.Root)
+	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), binding.Root)
 	testutil.FailErr(t, "publish", err)
-	if !handled {
+	if publishedID == "" {
 		t.Fatal("mounted branch was not published")
 	}
 	task := &api.WorkerTask{ID: binding.ID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: roots[0].Path, WorkspaceRoot: binding.Root}

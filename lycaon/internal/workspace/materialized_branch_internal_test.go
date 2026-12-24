@@ -101,14 +101,11 @@ func TestCompletionCheckpointTakesBaseBytesFromThePristineTree(t *testing.T) {
 		t.Fatalf("divergence handled=%v paths=%v", handled, paths)
 	}
 
-	handled, err = PublishBranchCheckpoint(t.Context(), binding.Root)
+	published, err := PublishBranchCheckpoint(t.Context(), binding.Root)
 	testutil.FailErr(t, "publish", err)
-	if !handled {
-		t.Fatal("a materialized branch must publish its own checkpoint")
-	}
-	storeDir, checkpointID, ok := BranchCheckpoint(binding.Root)
-	if !ok {
-		t.Fatal("the branch names no checkpoint")
+	storeDir, checkpointID, _ := BranchCheckpoint(binding.Root)
+	if published == "" || published != checkpointID {
+		t.Fatalf("published %q, the branch names %q", published, checkpointID)
 	}
 	store, err := checkpoint.NewStore(storeDir)
 	testutil.FailErr(t, "open store", err)
@@ -255,9 +252,9 @@ func TestRestartReDerivesChangesAndRepositoryState(t *testing.T) {
 	_, err = next.RecoverWorkerViews(t.Context())
 	testutil.FailErr(t, "startup recovery", err)
 
-	handled, err := PublishBranchCheckpoint(t.Context(), root)
+	published, err := PublishBranchCheckpoint(t.Context(), root)
 	testutil.FailErr(t, "publish after restart", err)
-	if !handled {
+	if published == "" {
 		t.Fatal("recovery did not offer the branch")
 	}
 	storeDir, checkpointID, ok := BranchCheckpoint(root)
@@ -327,9 +324,9 @@ func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
 	if err := mgr.EvictWorkerBranch(t.Context(), root); !errors.Is(err, ErrBranchRetained) {
 		t.Fatalf("eviction of an edit the checkpoint lacks: %v", err)
 	}
-	handled, err := PublishBranchCheckpoint(t.Context(), root)
+	published, err := PublishBranchCheckpoint(t.Context(), root)
 	testutil.FailErr(t, "publish rebuilt", err)
-	if !handled {
+	if published == "" {
 		t.Fatal("the rebuilt view does not publish")
 	}
 	testutil.FailErr(t, "destroy", mgr.DestroyWorkerWorkspace(t.Context(), &Binding{ID: "job-evict", Root: root}))
@@ -374,9 +371,9 @@ func TestOneMaterializedViewServesEveryRoot(t *testing.T) {
 	dir, err := projectroot.BranchDirForID("s")
 	testutil.FailErr(t, "branch dir", err)
 	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(binding.Root, dir, "main.go"), []byte("package edited\n"), 0o644))
-	handled, err := PublishBranchCheckpoint(t.Context(), binding.Root)
+	published, err := PublishBranchCheckpoint(t.Context(), binding.Root)
 	testutil.FailErr(t, "publish", err)
-	if !handled {
+	if published == "" {
 		t.Fatal("not handled")
 	}
 	storeDir, checkpointID, _ := BranchCheckpoint(binding.Root)
@@ -396,11 +393,11 @@ func TestABranchWithoutAManifestKeepsItsBaselinePath(t *testing.T) {
 	testutil.FailErr(t, "meta", WriteJobMeta(enginepaths.MetaDirForBranchRoot(root), JobMeta{
 		Roots: []JobMetaRoot{{ID: "primary", Label: "primary", Path: "/project", IsPrimary: true}}, SnapshotComplete: true,
 	}))
-	handled, err := PublishBranchCheckpoint(t.Context(), root)
-	if err != nil || handled {
-		t.Fatalf("handled=%v err=%v", handled, err)
+	published, err := PublishBranchCheckpoint(t.Context(), root)
+	if err != nil || published != "" {
+		t.Fatalf("published=%q err=%v", published, err)
 	}
-	if BranchUsesCheckpoints(root) {
+	if uses, err := BranchUsesCheckpoints(root); err != nil || uses {
 		t.Fatal("a retained materialized branch keeps its baseline")
 	}
 	if _, handled, err := OverlayWorkspaceDivergencePaths(t.Context(), root); handled || err != nil {

@@ -534,9 +534,9 @@ func TestUnfinishedMaterializedWorkerGitAndEditsSurviveRelocatedArchiveWithTrunk
 	if !ok {
 		t.Fatal("restored unfinished worker missing")
 	}
-	handled, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
+	publishedID, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
 	testutil.FailErr(t, "publish checkpoint after relocated restore", err)
-	if !handled {
+	if publishedID == "" {
 		t.Fatal("expected materialized branch to publish checkpoint")
 	}
 	store, manifest, published, err := session.OpenTaskCheckpointStore(task, "")
