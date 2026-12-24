@@ -413,3 +413,37 @@ func TestAnalyzeChangeKeysSnapshotScopedAndImmutable(t *testing.T) {
 		t.Fatalf("immutable joined to mutable should be admitted, got %+v", ref)
 	}
 }
+
+// A saved object keeps its own meaning when it shares a catalog relation's
+// name, and a catalog relation is recognized through any alias.
+func TestSavedObjectsAndCatalogRelationsShareNames(t *testing.T) {
+	catalog := &feedbackCatalog{}
+	req := AnalyzeRequest{SQL: "SELECT id FROM messages", Mode: ModeSatisfied, Database: "$db/app.db", Destination: "session_wake"}
+	facts := AuthorizerFacts{Compiled: true, Schemas: []string{"main"}, Reads: []AuthorizerRead{{Schema: "main", Relation: "messages", Column: "id"}}}
+	facts.Saved = []SavedObject{{Schema: "main", Name: "messages", Database: "app.db"}}
+	analysis, refusal := Analyze(req, catalog, facts)
+	if refusal != nil {
+		t.Fatalf("own table refused: %v", refusal)
+	}
+	want := RevisionInput{Database: "app.db", Store: UserDataStore, Contract: ContractTransactional}
+	if len(analysis.RevisionInputs) != 1 || analysis.RevisionInputs[0] != want {
+		t.Fatalf("revision inputs = %+v", analysis.RevisionInputs)
+	}
+
+	req.SQL, req.Attached = "SELECT id FROM r.messages", map[string]string{"r": "$db/records.db"}
+	facts.Schemas, facts.Reads, facts.Saved = []string{"r"}, []AuthorizerRead{{Schema: "r", Relation: "messages", Column: "id"}}, nil
+	if _, refusal = Analyze(req, catalog, facts); refusal == nil || refusal.Reason != RefusalFeedsOwnDelivery {
+		t.Fatalf("attached relation that a delivery writes: refusal = %v", refusal)
+	}
+}
+
+// feedbackCatalog holds one relation, which a wake writes.
+type feedbackCatalog struct{ CatalogView }
+
+func (*feedbackCatalog) LookupRelation(_, name string) (RelationSpec, bool) {
+	return RelationSpec{Name: name, Watchable: true, Kind: RelationState, RevisionInputs: []RevisionInput{{Database: "host", Store: "main", Table: name, Contract: ContractTransactional}}}, name == "messages"
+}
+
+func (*feedbackCatalog) DeliveryEffects(string) []DeliveryEffect {
+	return []DeliveryEffect{{Relation: "messages"}}
+}

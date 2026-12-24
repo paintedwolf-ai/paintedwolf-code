@@ -87,7 +87,7 @@ func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shel
 		if err != nil {
 			return err
 		}
-		done, err := b.activate(ctx, candidate)
+		done, err := b.activate(ctx, candidate, e)
 		if err != nil {
 			unpin()
 			return err
@@ -157,10 +157,12 @@ func (b *broker) openRecords(ctx context.Context, e Entry) (*shell.Lease, error)
 // before recording success. A ready lease never grants creation authority.
 var initializing sync.Map
 
-func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
-	key := l.RootID
+func (b *broker) activate(ctx context.Context, l *shell.Lease, e Entry) (func(), error) {
+	key := e.Key
 	if !l.ReadOnly {
-		l.Acquire = func(ctx context.Context) (func(), error) { return b.frame.area.directory.acquire(ctx, key) }
+		l.Acquire = func(ctx context.Context) (func(), error) {
+			return b.frame.area.directory.write(ctx, e, b.frame.area.scope.Principal)
+		}
 		l.Publish = func(ctx context.Context, n int64, commit func() error) error {
 			return b.frame.area.directory.publish(ctx, key, n, commit)
 		}

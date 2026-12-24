@@ -195,6 +195,10 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 			}
 			return
 		}
+		if reason, ended := definitionsLost(auth); ended {
+			committed = e.terminateWithNotice(ctx, sub, reason)
+			return
+		}
 		analysis, refusal := sqlshape.Analyze(readmitReq, e.catalog, auth)
 		if refusal != nil {
 			term := TerminalAuthorityLost
@@ -221,11 +225,11 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 	}
 	if err != nil {
 		var ee *EvalError
-		if errors.As(err, &ee) && ee.Code == EvalErrBudget {
-			if e.terminateWithNotice(ctx, sub, TerminalBudget) {
-				committed = true
+		if errors.As(err, &ee) {
+			if reason, final := ee.terminal(); final {
+				committed = e.terminateWithNotice(ctx, sub, reason)
+				return
 			}
-			return
 		}
 		if e.handleSQLError(ctx, sub) {
 			committed = true
@@ -664,6 +668,31 @@ func (e *Engine) terminateWithNotice(ctx context.Context, sub *Subscription, rea
 	}
 	e.deliverOrRetry(ctx, sub, notice)
 	return true
+}
+
+// terminal reports whether another try cannot answer the statement, and why.
+func (e *EvalError) terminal() (TerminalReason, bool) {
+	switch e.Code {
+	case EvalErrBudget:
+		return TerminalBudget, true
+	case EvalErrRelationRemoved:
+		return TerminalRelationRemoved, true
+	case EvalErrDefinitionChanged:
+		return TerminalDefinitionChanged, true
+	}
+	return "", false
+}
+
+// definitionsLost reports whether a saved object of an admitted statement is
+// gone or was redefined. The statement would then ask something else.
+func definitionsLost(facts sqlshape.AuthorizerFacts) (TerminalReason, bool) {
+	switch {
+	case len(facts.Removed) > 0:
+		return TerminalRelationRemoved, true
+	case len(facts.Redefined) > 0:
+		return TerminalDefinitionChanged, true
+	}
+	return "", false
 }
 
 func isAuthorityFailure(err error) bool {

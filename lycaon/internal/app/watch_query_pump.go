@@ -3,10 +3,15 @@ package app
 import (
 	"context"
 	"errors"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -29,6 +34,37 @@ type watchQueryPump struct {
 	hub       events.ReplayHub
 	wake      chan struct{}
 	sequence  int64
+	projects  func(context.Context) ([]project.Project, error)
+	follow    func(ctx context.Context, projectID string) (release func())
+	followed  map[string]func()
+	drafts    map[string]draftState
+
+	mu      sync.Mutex
+	commits []workspace.Commit
+}
+
+// Committed notes a commit to a managed database. It never waits, because the
+// writer is still running.
+func (p *watchQueryPump) Committed(commit workspace.Commit) {
+	p.mu.Lock()
+	if !slices.Contains(p.commits, commit) {
+		p.commits = append(p.commits, commit)
+	}
+	p.mu.Unlock()
+	p.signal()
+}
+
+func (p *watchQueryPump) signalCommits() {
+	p.mu.Lock()
+	commits := p.commits
+	p.commits = nil
+	p.mu.Unlock()
+	for _, commit := range commits {
+		p.engine.SignalAdvance(queryengine.AdvanceEvent{
+			Kind: queryengine.AdvanceData, SessionID: commit.Session,
+			Store: queryengine.StoreKey{Database: commit.Database, Store: sqlshape.UserDataStore},
+		})
+	}
 }
 
 func (p *watchQueryPump) signal() {
@@ -41,6 +77,8 @@ func (p *watchQueryPump) signal() {
 // Run steps the engine until ctx ends. A lost event subscription ends the run;
 // the next one counts every observed store as changed, since events were missed.
 func (p *watchQueryPump) Run(ctx context.Context) error {
+	p.followed, p.drafts = map[string]func(){}, map[string]draftState{}
+	defer p.releaseProjects()
 	var observed <-chan wire.EventEnvelope
 	if p.hub != nil {
 		ch, unsubscribe, err := p.hub.Subscribe(ctx, events.Subscription{
@@ -51,7 +89,7 @@ func (p *watchQueryPump) Run(ctx context.Context) error {
 		}
 		defer unsubscribe()
 		observed = ch
-		p.observe(observedStores())
+		p.observe(observedStores(), []observedStore{{}})
 	}
 	if err := p.drainAndStep(ctx); err != nil {
 		return err
@@ -59,6 +97,7 @@ func (p *watchQueryPump) Run(ctx context.Context) error {
 	timer := time.NewTimer(watchQueryLongestWait)
 	defer timer.Stop()
 	for {
+		p.followProjects(ctx)
 		var due <-chan time.Time
 		if at, ok := p.engine.NextStep(); ok {
 			timer.Reset(min(time.Until(at), watchQueryLongestWait))
@@ -71,7 +110,9 @@ func (p *watchQueryPump) Run(ctx context.Context) error {
 			if !ok {
 				return errWatchEventsClosed
 			}
-			p.observe(observedStoresForEvent(event.Topic))
+			if stores := observedStoresForEvent(event.Topic); len(stores) > 0 && (event.Topic != wire.EventTopicEditorDocument || p.changesDraft(event)) {
+				p.observe(stores, p.scopes(ctx, event))
+			}
 		case <-p.wake:
 			if err := p.drainAndStep(ctx); err != nil {
 				return err
@@ -82,10 +123,13 @@ func (p *watchQueryPump) Run(ctx context.Context) error {
 	}
 }
 
-func (p *watchQueryPump) observe(stores []string) {
+func (p *watchQueryPump) observe(stores []string, scopes []observedStore) {
 	p.sequence++
 	for _, store := range stores {
-		p.evaluator.ObservedStoreAdvanced(store, "", p.sequence)
+		for _, part := range scopes {
+			part.store = store
+			p.evaluator.ObservedStoreAdvanced(part, p.sequence)
+		}
 	}
 }
 
@@ -95,6 +139,7 @@ func (p *watchQueryPump) step(ctx context.Context) {
 }
 
 func (p *watchQueryPump) drainAndStep(ctx context.Context) error {
+	p.signalCommits()
 	for {
 		rows, err := p.store.DrainWakeWork(ctx, watchQueryWakeBatch)
 		if err != nil {

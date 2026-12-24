@@ -100,7 +100,7 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 	}
 
 	// Resolve catalog specs for every read relation (preserving schema identity).
-	specs, hasClockRel, hasGeneratedRel := resolveCatalogSpecs(req, readOrder, readSchemas, readRelNames, catalog, &rc)
+	specs, hasClockRel, hasGeneratedRel := resolveCatalogSpecs(req, readOrder, readSchemas, readRelNames, auth.Saved, catalog, &rc)
 
 	// Strict-grammar parse for keyed, occurrence, or clock/temporal statements.
 	ast, strictErr := ParseStrict(tokens)
@@ -148,14 +148,14 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 
 	// Static direct feedback check against destination delivery_effects.
 	if catalog != nil && req.Destination != "" {
-		checkDeliveryEffects(req.Destination, readOrder, analysis.FixedKinds, catalog, &rc)
+		checkDeliveryEffects(req.Destination, readOrder, readRelNames, auth.Saved, analysis.FixedKinds, catalog, &rc)
 	}
 
 	if rc.best != nil {
 		return nil, rc.best
 	}
 
-	analysis.RevisionInputs = collectRevisionInputs(req, readOrder, readSchemas, specs, analysis.FixedKinds)
+	analysis.RevisionInputs = collectRevisionInputs(req, readOrder, readSchemas, specs, analysis.FixedKinds, auth.Roots)
 	return analysis, nil
 }
 
@@ -244,6 +244,7 @@ func resolveCatalogSpecs(
 	readOrder []string,
 	readSchemas map[string]string,
 	readRelNames map[string]string,
+	saved []SavedObject,
 	catalog CatalogView,
 	rc *refusalCollector,
 ) (map[string]RelationSpec, bool, bool) {
@@ -251,20 +252,23 @@ func resolveCatalogSpecs(
 	allImmutable := len(readOrder) > 0
 	hasClockRel := false
 	hasGeneratedRel := false
+	// A saved object takes precedence over a catalog relation of the same name,
+	// which lives in another database.
+	for _, object := range saved {
+		specs[qualifiedReadKey(object.Schema, object.Name)] = object.spec()
+	}
 
 	for _, key := range readOrder {
 		rel := readRelNames[key]
 		if rel == "" {
 			rel = key
 		}
-		if catalog == nil {
-			rc.add(Refusal{Reason: RefusalRelationNotWatchable, Relation: key, CatalogReason: NonWatchableUndeclared})
-			allImmutable = false
-			continue
+		spec, ok := specs[key]
+		if !ok && catalog != nil {
+			spec, ok = catalog.LookupRelation(readSchemas[key], rel)
 		}
-		spec, ok := catalog.LookupRelation(readSchemas[key], rel)
 		if !ok {
-			if req.ReAdmission {
+			if req.ReAdmission && catalog != nil {
 				rc.add(Refusal{Reason: RefusalRelationRemoved, Relation: key})
 			} else {
 				rc.add(Refusal{Reason: RefusalRelationNotWatchable, Relation: key, CatalogReason: NonWatchableUndeclared})
@@ -327,14 +331,17 @@ func tokensHaveClockKeyword(tokens []Token) bool {
 	return false
 }
 
-func checkDeliveryEffects(dest string, readOrder []string, fixedKinds map[string][]string, catalog CatalogView, rc *refusalCollector) {
+func checkDeliveryEffects(dest string, readOrder []string, readRelNames map[string]string, saved []SavedObject, fixedKinds map[string][]string, catalog CatalogView, rc *refusalCollector) {
 	effects := catalog.DeliveryEffects(dest)
 	if len(effects) == 0 {
 		return
 	}
 	for _, rel := range readOrder {
+		if slices.ContainsFunc(saved, func(o SavedObject) bool { return qualifiedReadKey(o.Schema, o.Name) == rel }) {
+			continue
+		}
 		for _, eff := range effects {
-			if !strings.EqualFold(eff.Relation, rel) {
+			if !strings.EqualFold(eff.Relation, readRelNames[rel]) {
 				continue
 			}
 			if eff.Kind == "" {
@@ -351,12 +358,15 @@ func checkDeliveryEffects(dest string, readOrder []string, fixedKinds map[string
 	}
 }
 
-func collectRevisionInputs(req AnalyzeRequest, readOrder []string, readSchemas map[string]string, specs map[string]RelationSpec, fixedKinds map[string][]string) []RevisionInput {
+func collectRevisionInputs(req AnalyzeRequest, readOrder []string, readSchemas map[string]string, specs map[string]RelationSpec, fixedKinds map[string][]string, roots map[string]string) []RevisionInput {
 	seen := map[RevisionInput]bool{}
 	var out []RevisionInput
 	add := func(dbID string, inp RevisionInput) {
 		if inp.Database == "" {
 			inp.Database = dbID
+		}
+		if inp.Contract == ContractObserved {
+			inp.Root = roots[inp.Database]
 		}
 		if !seen[inp] {
 			seen[inp] = true

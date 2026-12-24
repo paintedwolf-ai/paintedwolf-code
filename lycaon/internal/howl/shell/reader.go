@@ -153,19 +153,21 @@ type PlanFacts struct {
 	Functions []string
 	// Unserved are the record relations read that no owner serves here.
 	Unserved []string
-	Writes   bool
-	DDL      bool
+	// Saved are the user's own tables and views read, also through a view.
+	Saved  []SavedObject
+	Writes bool
+	DDL    bool
 }
 
 // Facts returns the authorizer read/write/DDL facts collected during Prepare.
-func (p *Prepared) Facts() PlanFacts {
+func (p *Prepared) Facts() (PlanFacts, error) {
 	if p == nil || p.plan == nil {
-		return PlanFacts{}
+		return PlanFacts{}, nil
 	}
 	p.owner.mu.Lock()
 	defer p.owner.mu.Unlock()
-	if p.owner.s == nil {
-		return PlanFacts{}
+	if p.owner.s == nil || p.owner.active != nil {
+		return PlanFacts{}, fail(Admission, "reader unavailable")
 	}
 	out := PlanFacts{Functions: p.plan.Functions()}
 	out.Writes = len(p.plan.Writes) > 0
@@ -179,6 +181,19 @@ func (p *Prepared) Facts() PlanFacts {
 		rel := strings.ToLower(strings.TrimSpace(obj.Name))
 		if sc == "temp" {
 			out.TempObjects = append(out.TempObjects, rel)
+			continue
+		}
+		saved, found, err := p.owner.s.store.savedRead(p.owner.ctx, obj)
+		if err != nil {
+			return PlanFacts{}, &diagnostic{err}
+		}
+		if found {
+			sc = saved.Schema
+			if !slices.ContainsFunc(out.Saved, func(o SavedObject) bool { return o.Schema == saved.Schema && o.Name == saved.Name }) {
+				out.Saved = append(out.Saved, saved)
+			}
+		} else if obj.DB == "" && p.owner.s.store.policy.Object("", obj.Name).Kind == 0 {
+			// SQLite names no schema for a common table expression.
 			continue
 		}
 		if !seenSchema[sc] {
@@ -203,7 +218,8 @@ func (p *Prepared) Facts() PlanFacts {
 	slices.Sort(out.Schemas)
 	slices.Sort(out.TempObjects)
 	slices.Sort(out.Unserved)
-	return out
+	slices.SortFunc(out.Saved, func(a, b SavedObject) int { return strings.Compare(a.Schema+"."+a.Name, b.Schema+"."+b.Name) })
+	return out, nil
 }
 
 // IncompleteEvidence reports whether any executed statement on this Reader

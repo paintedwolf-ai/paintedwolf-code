@@ -98,14 +98,36 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 	if b.events != nil {
 		pump.hub = b.events.Hub
 	}
+	b.sessions.Manager.Workspace.OnDatabaseCommit(pump.Committed)
 	b.storage.SetWatchWakeHintHandler(func([]db.WakeHintEntry) { pump.signal() })
-	evaluator.OnObserved(func(store, sessionID string) {
-		engine.SignalAdvance(queryengine.AdvanceEvent{Kind: queryengine.AdvanceObserved, Store: queryengine.StoreKey{Store: store}, SessionID: sessionID})
+	evaluator.OnObserved(func(part observedStore) {
+		engine.SignalAdvance(queryengine.AdvanceEvent{
+			Kind: queryengine.AdvanceObserved, Store: queryengine.StoreKey{Root: part.root, Store: part.store},
+			ProjectID: part.project, SessionID: part.session,
+		})
 	})
+	if b.storage.Projects != nil {
+		pump.projects = b.storage.Projects.List
+	}
+	pump.follow = b.followProjectFiles
 	b.watchQueries = pump
 
 	return engine, nil
 }
+
+// followProjectFiles keeps a project's files watched until release.
+func (b *serveBuilder) followProjectFiles(ctx context.Context, projectID string) (release func()) {
+	release = b.server.ProjectLiveness.ClaimWorkspace(projectID)
+	if b.server.Server != nil {
+		b.server.Server.Sources.Watch.ScheduleSourceWatch(ctx, projectID)
+	}
+	return release
+}
+
+const (
+	sourceCatalogStore = "source_catalog"
+	repositoryStore    = "repository"
+)
 
 // observedStoresForEvent lists the observed stores an event advances.
 func observedStoresForEvent(topic wire.EventTopic) []string {
@@ -135,10 +157,10 @@ func eventTopicAdvancesObservedStore(topic wire.EventTopic, store string) bool {
 		return topic == wire.EventTopicProcess || topic == wire.EventTopicProjectBackground
 	case "endpoint_prober":
 		return topic == wire.EventTopicProcess || topic == wire.EventTopicProjectBackground || topic == wire.EventTopicPreview
-	case "source_catalog":
+	case sourceCatalogStore:
 		return topic == wire.EventTopicSourceChanged || topic == wire.EventTopicSourceOperation || topic == wire.EventTopicSourceIndex
-	case "repository":
-		return topic == wire.EventTopicSourceChanged || topic == wire.EventTopicSourceOperation
+	case repositoryStore:
+		return topic == wire.EventTopicSourceChanged || topic == wire.EventTopicSourceOperation || topic == wire.EventTopicEditorDocument
 	default:
 		return false
 	}

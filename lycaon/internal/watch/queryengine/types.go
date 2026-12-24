@@ -28,8 +28,11 @@ var retryDelays = [...]time.Duration{250 * time.Millisecond, 500 * time.Millisec
 // StoreKey uniquely identifies one entry in a subscription's position vector.
 type StoreKey struct {
 	Database string `json:"database,omitempty"`
-	Store    string `json:"store"`
-	Table    string `json:"table,omitempty"`
+	// Root is the project root whose part of an observed store is read; empty
+	// stands for the whole project.
+	Root  string `json:"root,omitempty"`
+	Store string `json:"store"`
+	Table string `json:"table,omitempty"`
 }
 
 // PositionVector holds the revision of every store/table in a read set.
@@ -133,8 +136,10 @@ const (
 	TerminalUnsettledInputs  TerminalReason = "unsettled_inputs"
 	TerminalFeedsOwnDelivery TerminalReason = "feeds_own_delivery"
 	TerminalRelationRemoved  TerminalReason = "relation_removed"
-	TerminalBudget           TerminalReason = "budget"
-	TerminalSQLError         TerminalReason = "sql_error"
+	// A saved view the statement reads was given another definition.
+	TerminalDefinitionChanged TerminalReason = "definition_changed"
+	TerminalBudget            TerminalReason = "budget"
+	TerminalSQLError          TerminalReason = "sql_error"
 )
 
 // DeliveryReason is the typed reason on a DeliveryEnvelope.
@@ -157,6 +162,9 @@ type EvalErrorCode string
 const (
 	EvalErrBudget   EvalErrorCode = "budget"
 	EvalErrSQLError EvalErrorCode = "sql_error"
+	// The statement's saved tables or views are not the ones it was admitted with.
+	EvalErrRelationRemoved   EvalErrorCode = "relation_removed"
+	EvalErrDefinitionChanged EvalErrorCode = "definition_changed"
 )
 
 // EvalError is returned by SourceEvaluator.Evaluate on budget or SQL failure.
@@ -201,7 +209,6 @@ type EvalSnapshot struct {
 	IncompleteReason      string
 	Position              PositionVector
 	VisibilityFingerprint string
-	ViewDigests           map[string]string
 	AttachmentIDs         map[string]string
 	WallClock             time.Time
 	MonoClock             time.Duration
@@ -369,6 +376,7 @@ type AdvanceEvent struct {
 	NewRoute         *RouteContext
 	CatalogVersion   int64
 	CausalWatchIDs   []string
-	// SessionID limits an observed advance to one session; empty reaches all.
-	SessionID string
+	// ProjectID and SessionID limit an advance to one project or session;
+	// empty reaches all.
+	ProjectID, SessionID string
 }

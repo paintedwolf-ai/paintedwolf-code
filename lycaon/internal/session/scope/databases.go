@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -207,13 +208,18 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 }
 
 type databaseViews struct {
-	workers  DatabaseWorkers
-	boundary *sandbox.Boundary
-	mu       sync.Mutex
-	views    map[string]databaseView
-	closed   bool
-	blocked  sync.Map
+	workers   DatabaseWorkers
+	boundary  *sandbox.Boundary
+	mu        sync.Mutex
+	views     map[string]databaseView
+	closed    bool
+	blocked   sync.Map
+	committed atomic.Pointer[func(workspace.Commit)]
 }
+
+// OnDatabaseCommit sets the function told of each commit to a managed
+// database. It must not wait for a database.
+func (m *Service) OnDatabaseCommit(fn func(workspace.Commit)) { m.databaseViews.committed.Store(&fn) }
 
 type databaseView struct {
 	owner     string
@@ -294,6 +300,11 @@ func (v *databaseViews) get(owner, name, dir string, folders *scratch.Folders) *
 		delete(v.views, name)
 	}
 	d := workspace.NewDirectory(dir, func() error { return folders.CreateDatabase(name) })
+	d.OnCommit(func(commit workspace.Commit) {
+		if fn := v.committed.Load(); fn != nil {
+			(*fn)(commit)
+		}
+	})
 	v.views[name] = databaseView{owner: owner, directory: d}
 	return d
 }

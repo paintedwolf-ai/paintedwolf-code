@@ -80,6 +80,7 @@ CREATE TABLE watch_query_subscriptions (
     retention_counts_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(retention_counts_json)),
     presentation_reserved_id TEXT NOT NULL DEFAULT '',
     presentation_committed_id TEXT NOT NULL DEFAULT '',
+    saved_objects_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(saved_objects_json)),
     updated_at TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE watch_query_retrievals (

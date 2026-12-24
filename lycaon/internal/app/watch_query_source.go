@@ -101,18 +101,26 @@ func (s *watchSource) scope(ctx context.Context) context.Context {
 // lease resolves an operand to its shell path and the identity of the exact
 // database behind it. A replaced root or a new frame has another identity.
 func (s *watchSource) lease(ctx context.Context, operand string) (path, identity string, err error) {
-	frame := s.tools.Host.Databases
-	entry, err := frame.Lookup(strings.TrimPrefix(strings.TrimSpace(operand), databaseOperandPrefix))
-	if errors.Is(err, shell.ErrUnknownName) {
+	entry, identity, err := s.entry(ctx, operand)
+	if err != nil {
 		return "", "", err
+	}
+	return filepath.Join(projectpaths.DatabaseDir(s.tools), entry.Name), identity, nil
+}
+
+func (s *watchSource) entry(ctx context.Context, operand string) (entry workspace.Entry, identity string, err error) {
+	frame := s.tools.Host.Databases
+	entry, err = frame.Lookup(strings.TrimPrefix(strings.TrimSpace(operand), databaseOperandPrefix))
+	if errors.Is(err, shell.ErrUnknownName) {
+		return entry, "", err
 	}
 	if err == nil {
 		err = frame.Guard(s.scope(ctx), []string{entry.Key}, func() error { return nil })
 	}
 	if err != nil {
-		return "", "", fmt.Errorf("%w: database %q: %w", queryengine.ErrAuthorityOutage, operand, err)
+		return entry, "", fmt.Errorf("%w: database %q: %w", queryengine.ErrAuthorityOutage, operand, err)
 	}
-	return filepath.Join(projectpaths.DatabaseDir(s.tools), entry.Name), fmt.Sprintf("%s/%s@%d", frame.Namespace(), entry.Key, frame.Epoch()), nil
+	return entry, fmt.Sprintf("%s/%s@%d", frame.Namespace(), entry.Key, frame.Epoch()), nil
 }
 
 // watchReader is one open statement connection over a recipient's databases.
@@ -120,44 +128,111 @@ type watchReader struct {
 	*shell.Reader
 	// attachments maps each operand to the identity it was opened under.
 	attachments map[string]string
+	// names maps each schema of the connection to its database's entry name.
+	names map[string]string
+	// roots maps each operand of a root database to its project root.
+	roots map[string]string
+	// ctx ends with workspace.ErrBusy when a writer needs one of the databases.
+	ctx     context.Context
+	release []func()
 }
 
-// read opens the main database and its attachments on one connection.
-func (s *watchSource) read(ctx context.Context, database string, attached map[string]string) (*watchReader, error) {
-	path, identity, err := s.lease(ctx, database)
-	if err != nil {
-		return nil, err
+// Close ends the connection and then lets writers have its databases.
+func (r *watchReader) Close() error {
+	var err error
+	if r.Reader != nil {
+		err = r.Reader.Close()
 	}
-	reader, err := shell.OpenReader(s.scope(ctx), shell.Invocation{Args: []string{path}, Broker: s.broker, Budget: s.budget, OperationID: "watch"})
-	if err != nil {
-		return nil, err
+	for _, release := range r.release {
+		release()
 	}
-	out := &watchReader{Reader: reader, attachments: map[string]string{database: identity}}
+	return err
+}
+
+// failure sorts a read's error. A read that gave way to a writer says nothing
+// about the statement, whatever it returned, and runs again after the commit.
+func (r *watchReader) failure(ctx context.Context, err error) error {
+	if r != nil && errors.Is(context.Cause(r.ctx), workspace.ErrBusy) {
+		return fmt.Errorf("%w: a writer has the database: %w", queryengine.ErrAuthorityOutage, workspace.ErrBusy)
+	}
+	if err == nil {
+		return nil
+	}
+	return watchReadError(ctx, err)
+}
+
+// generation is the commit count of an open root database, by entry name.
+func (r *watchReader) generation(database string) (int64, bool) {
+	if r == nil {
+		return 0, false
+	}
+	for alias, name := range r.names {
+		if name == database {
+			return r.Generation(alias)
+		}
+	}
+	return 0, false
+}
+
+// read opens the main database and its attachments on one connection. It gives
+// way to a writer of any of them, so a watch never makes a commit fail.
+func (s *watchSource) read(ctx context.Context, database string, attached map[string]string) (_ *watchReader, err error) {
+	out := &watchReader{attachments: map[string]string{}, names: map[string]string{}, roots: map[string]string{}, ctx: ctx}
+	defer func() {
+		if err != nil {
+			err = out.failure(ctx, err)
+			_ = out.Close()
+		}
+	}()
 	aliases := make([]string, 0, len(attached))
 	for alias := range attached {
 		aliases = append(aliases, alias)
 	}
 	slices.Sort(aliases)
-	for _, alias := range aliases {
-		if err := s.attach(ctx, out, alias, attached[alias]); err != nil {
-			_ = reader.Close()
+	path, err := s.observe(ctx, out, "main", database)
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, len(aliases))
+	for i, alias := range aliases {
+		if paths[i], err = s.observe(ctx, out, alias, attached[alias]); err != nil {
+			return nil, err
+		}
+	}
+	out.Reader, err = shell.OpenReader(s.scope(out.ctx), shell.Invocation{Args: []string{path}, Broker: s.broker, Budget: s.budget, OperationID: "watch"})
+	if err != nil {
+		return nil, err
+	}
+	for i, alias := range aliases {
+		cursor, err := out.Execute("ATTACH DATABASE ? AS "+quoteSQLIdent(alias), shell.Parameters{Positional: []any{paths[i]}})
+		if err != nil {
+			return nil, err
+		}
+		if err := cursor.Close(); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
 }
 
-func (s *watchSource) attach(ctx context.Context, reader *watchReader, alias, operand string) error {
-	path, identity, err := s.lease(ctx, operand)
+// observe holds one database still for the reader and returns its shell path.
+func (s *watchSource) observe(ctx context.Context, reader *watchReader, alias, operand string) (string, error) {
+	entry, identity, err := s.entry(ctx, operand)
 	if err != nil {
-		return err
+		return "", err
 	}
-	cursor, err := reader.Execute("ATTACH DATABASE ? AS "+quoteSQLIdent(alias), shell.Parameters{Positional: []any{path}})
+	held, release, err := s.tools.Host.Databases.Observe(reader.ctx, entry)
 	if err != nil {
-		return err
+		return "", err
 	}
+	reader.ctx = held
+	reader.release = append(reader.release, release)
 	reader.attachments[operand] = identity
-	return cursor.Close()
+	reader.names[strings.ToLower(alias)] = entry.Name
+	if root := entry.RootID(); root != "" {
+		reader.roots[operand] = root
+	}
+	return filepath.Join(projectpaths.DatabaseDir(s.tools), entry.Name), nil
 }
 
 func quoteSQLIdent(name string) string {
@@ -204,7 +279,8 @@ func watchAuthorityError(owner string, err error) error {
 }
 
 // watchReadError sorts a managed read's failure. A stale or interrupted read
-// says nothing about the statement, so it is retried under fresh leases.
+// says nothing about the statement, so it is retried under fresh leases. A
+// database that needs recovery is usable again after its next writer.
 func watchReadError(ctx context.Context, err error) error {
 	if evalErr := (*queryengine.EvalError)(nil); errors.As(err, &evalErr) || errors.Is(err, queryengine.ErrAuthorityOutage) || errors.Is(err, queryengine.ErrAuthorityRevoked) {
 		return err
@@ -213,7 +289,7 @@ func watchReadError(ctx context.Context, err error) error {
 		return fmt.Errorf("%w: %w", queryengine.ErrAuthorityRevoked, err)
 	}
 	kind := shell.Kind(err)
-	if ctx.Err() != nil || kind == shell.Stale || errors.Is(err, workspace.ErrStale) || errors.Is(err, workspace.ErrUnavailable) || errors.Is(err, workspace.ErrBusy) {
+	if ctx.Err() != nil || kind == shell.Stale || kind == shell.Recovery || errors.Is(err, workspace.ErrStale) || errors.Is(err, workspace.ErrUnavailable) || errors.Is(err, workspace.ErrBusy) {
 		return fmt.Errorf("%w: %w", queryengine.ErrAuthorityOutage, err)
 	}
 	if kind == shell.BudgetExceeded {

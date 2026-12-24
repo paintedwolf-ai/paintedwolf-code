@@ -116,7 +116,7 @@ func (e *Engine) ReadRetrievalHandle(ctx context.Context, handle string, caller 
 		}
 		return nil, ErrEvidenceExpired
 	}
-	if !auth.Compiled || len(auth.Withheld) > 0 || len(auth.Removed) > 0 {
+	if _, ended := definitionsLost(auth); ended || !auth.Compiled || len(auth.Withheld) > 0 {
 		return nil, ErrEvidenceExpired
 	}
 	if _, ref := sqlshape.Analyze(subReq, e.catalog, auth); ref != nil {
@@ -286,7 +286,7 @@ func (e *Engine) authorizeAndPrepareDelivery(ctx context.Context, sub *Subscript
 			}
 			return env, false, ErrAuthorityRevoked
 		}
-		if !auth.Compiled || len(auth.Withheld) > 0 || len(auth.Removed) > 0 {
+		if _, ended := definitionsLost(auth); ended || !auth.Compiled || len(auth.Withheld) > 0 {
 			return env, false, ErrAuthorityRevoked
 		}
 		if _, ref := sqlshape.Analyze(sub.Request, e.catalog, auth); ref != nil {

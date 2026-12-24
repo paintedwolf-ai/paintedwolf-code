@@ -387,11 +387,11 @@ func TestWatchBasisCoversRevisionsAndDatabases(t *testing.T) {
 				testutil.FailErr(t, "advance "+input.Table, err)
 			} else {
 				advances++
-				f.evaluator.ObservedStoreAdvanced(input.Store, "another session", advances)
+				f.evaluator.ObservedStoreAdvanced(observedStore{store: input.Store, session: "another session"}, advances)
 				if ok, err := f.evaluator.ValidateBasis(ctx, f.route, snap); err != nil || !ok {
 					t.Errorf("%s: basis after another session's %s advanced = %v, %v", relation.Name, input.Store, ok, err)
 				}
-				f.evaluator.ObservedStoreAdvanced(input.Store, []string{"", f.route.SessionID}[advances%2], advances)
+				f.evaluator.ObservedStoreAdvanced(observedStore{store: input.Store, session: []string{"", f.route.SessionID}[advances%2]}, advances)
 			}
 			if ok, err := f.evaluator.ValidateBasis(ctx, f.route, snap); err != nil || ok {
 				t.Errorf("%s: basis after %s%s advanced = %v, %v", relation.Name, input.Store, input.Table, ok, err)

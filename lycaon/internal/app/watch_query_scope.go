@@ -1,0 +1,209 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/project"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+// observedStore names an in-memory store, or the part of it that belongs to a
+// project, one of its roots, or a session. An empty field covers every one.
+type observedStore struct{ store, project, root, session string }
+
+// reaches reports whether an advance of s can change what reader sees.
+func (s observedStore) reaches(reader observedStore) bool {
+	return s.store == reader.store &&
+		(s.project == "" || s.project == reader.project) &&
+		(s.root == "" || reader.root == "" || s.root == reader.root) &&
+		(s.session == "" || s.session == reader.session)
+}
+
+// changedRoots says where an event took place. No roots stands for all roots
+// of the project, and no project for a place the event does not tell.
+type changedRoots struct {
+	project string
+	roots   []string
+}
+
+// placeOfEvent reads where a change took place. A Git change and a resync name
+// no complete set of paths, so they concern the whole project.
+func placeOfEvent(event wire.EventEnvelope) changedRoots {
+	switch event.Topic {
+	case wire.EventTopicSourceChanged:
+		var change wire.SourceChangesEvent
+		if json.Unmarshal(event.Data, &change) != nil {
+			return changedRoots{}
+		}
+		place := changedRoots{project: change.ProjectID}
+		if change.Resync || change.GitChanged {
+			return place
+		}
+		for _, entry := range change.Changes {
+			if entry.RootID == "" {
+				return changedRoots{project: change.ProjectID}
+			}
+			place.add(entry.RootID)
+			place.add(entry.FromRootID)
+		}
+		return place
+	case wire.EventTopicSourceIndex:
+		var coverage wire.SourceIndexCoverageEvent
+		if json.Unmarshal(event.Data, &coverage) != nil {
+			return changedRoots{}
+		}
+		place := changedRoots{project: coverage.ProjectID}
+		place.add(coverage.RootID)
+		return place
+	case wire.EventTopicSourceOperation:
+		var operation wire.SourceOperationEvent
+		if json.Unmarshal(event.Data, &operation) != nil {
+			return changedRoots{}
+		}
+		return changedRoots{project: operation.ProjectID}
+	case wire.EventTopicEditorDocument:
+		var document wire.EditorDocumentEvent
+		if json.Unmarshal(event.Data, &document) != nil {
+			return changedRoots{}
+		}
+		place := changedRoots{project: document.ProjectID}
+		place.add(document.RootID)
+		return place
+	default:
+		return changedRoots{}
+	}
+}
+
+func (c *changedRoots) add(root string) {
+	if root != "" && !slices.Contains(c.roots, root) {
+		c.roots = append(c.roots, root)
+	}
+}
+
+// scopesOfChange lists every project root that a change can show in: the
+// changed ones, and those that share a directory or a repository with them.
+// The host reports its own write to one project only, so the others depend on
+// this. An unknown place reaches every reader.
+func scopesOfChange(place changedRoots, projects []project.Project) []observedStore {
+	everything := []observedStore{{}}
+	if place.project == "" {
+		return everything
+	}
+	i := slices.IndexFunc(projects, func(p project.Project) bool { return p.ID == place.project })
+	if i < 0 {
+		return everything
+	}
+	var changed []string
+	found := 0
+	for _, root := range projects[i].Roots {
+		if len(place.roots) == 0 || slices.Contains(place.roots, root.ID) {
+			changed = append(changed, rootLocations(root.Path)...)
+			found++
+		}
+	}
+	if found < len(place.roots) {
+		return everything
+	}
+	var scopes []observedStore
+	if len(place.roots) == 0 {
+		scopes = append(scopes, observedStore{project: place.project})
+	}
+	for _, p := range projects {
+		if len(place.roots) == 0 && p.ID == place.project {
+			continue
+		}
+		for _, root := range p.Roots {
+			if locationsMeet(changed, rootLocations(root.Path)) {
+				scopes = append(scopes, observedStore{project: p.ID, root: root.ID})
+			}
+		}
+	}
+	return scopes
+}
+
+// rootLocations lists the directories whose content a root's relations read:
+// the root itself and the repository it lies in.
+func rootLocations(path string) []string {
+	locations := []string{gitrepo.CanonicalDir(path)}
+	if repo, ok := gitrepo.Discover(path); ok {
+		locations = append(locations, repo.Root, repo.GitDir, repo.CommonDir)
+	}
+	return slices.DeleteFunc(locations, func(location string) bool { return location == "" })
+}
+
+func locationsMeet(a, b []string) bool {
+	return slices.ContainsFunc(a, func(x string) bool {
+		return slices.ContainsFunc(b, func(y string) bool { return holdsPath(x, y) || holdsPath(y, x) })
+	})
+}
+
+func holdsPath(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// scopes resolves an event's place. Failing to read the projects leaves the
+// place unknown.
+func (p *watchQueryPump) scopes(ctx context.Context, event wire.EventEnvelope) []observedStore {
+	place := placeOfEvent(event)
+	if place.project == "" || p.projects == nil {
+		return []observedStore{{}}
+	}
+	projects, err := p.projects(ctx)
+	if err != nil {
+		return []observedStore{{}}
+	}
+	return scopesOfChange(place, projects)
+}
+
+// draftState is what git_status shows of one editor document.
+type draftState struct {
+	root, path string
+	unsaved    bool
+}
+
+// changesDraft reports whether an editor event can change which paths have an
+// unsaved draft. Typing in a draft changes nothing a relation shows.
+func (p *watchQueryPump) changesDraft(event wire.EventEnvelope) bool {
+	var document wire.EditorDocumentEvent
+	if json.Unmarshal(event.Data, &document) != nil || document.ID == "" {
+		return true
+	}
+	state := draftState{root: document.RootID, path: document.Path, unsaved: document.Dirty}
+	previous, known := p.drafts[document.ID]
+	p.drafts[document.ID] = state
+	return !known || previous != state
+}
+
+// followProjects keeps the files of every project watched whose files or
+// repository a live subscription reads. An idle project is otherwise parked,
+// and its changes would reach nobody.
+func (p *watchQueryPump) followProjects(ctx context.Context) {
+	if p.follow == nil {
+		return
+	}
+	wanted := p.engine.ObservedProjects(sourceCatalogStore, repositoryStore)
+	for _, id := range wanted {
+		if p.followed[id] == nil {
+			p.followed[id] = p.follow(ctx, id)
+		}
+	}
+	for id, release := range p.followed {
+		if !slices.Contains(wanted, id) {
+			release()
+			delete(p.followed, id)
+		}
+	}
+}
+
+func (p *watchQueryPump) releaseProjects() {
+	for id, release := range p.followed {
+		release()
+		delete(p.followed, id)
+	}
+}
