@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -134,19 +135,20 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 		if tc.ConsumeContentApproval(changes) {
 			return nil
 		}
-		reviewPath := ""
-		if !result.Required() {
-			path, asks := e.contentReviewPath(ctx, changes, tc)
-			if !asks {
-				return nil
-			}
-			reviewPath = path
+		path, reviewed := e.contentReviewPath(ctx, changes, tc)
+		if !reviewed && !result.Required() {
+			return nil
 		}
 		if e.Approvals.checkpointMgr == nil {
 			return fmt.Errorf("file change approval checkpoints not configured")
 		}
-		if reviewPath != "" {
-			return e.Approvals.awaitContentReview(ctx, action, args, tc, reviewPath)
+		if !result.Required() {
+			return e.Approvals.awaitContentReview(ctx, action, args, tc, path)
+		}
+		if reviewed {
+			both := *result
+			both.Decision = gate.WithContentReview(result.Decision, path)
+			result = &both
 		}
 		_, err = e.Approvals.awaitActionApproval(ctx, action, args, tc, result)
 		return err

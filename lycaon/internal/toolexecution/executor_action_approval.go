@@ -133,11 +133,9 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 // awaitContentReview asks about a change a review rule covers and no approval
 // rule asks about.
 func (e *Approvals) awaitContentReview(ctx context.Context, action hitl.ProposedAction, args map[string]any, tc tools.ToolContext, path string) error {
-	decision := gate.AskUnderRule(gate.UserRule{Category: string(gate.ModeWrite), Pattern: path})
-	review := e.actionReview(action, args, tc, &hitl.ApprovalResult{Decision: decision})
+	review := e.actionReview(action, args, tc, &hitl.ApprovalResult{Decision: gate.WithContentReview(nil, path)})
 	review.Title = "Review edit: " + path
 	review.Explanation = &hitl.ApprovalExplanation{What: "Change " + path + ".", AllowLine: "this change"}
-	review.GrantOffers, review.SkipGrantOfferAutofill = nil, true
 	final, err := e.answerActionReview(ctx, review, tc)
 	if err != nil {
 		return err

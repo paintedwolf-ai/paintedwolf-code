@@ -4,11 +4,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -23,7 +25,7 @@ func TestReviewRuleAsksAboutEveryContentChange(t *testing.T) {
 		{"append to a large file", large, "", "printf 'x\\n' >> a.txt", large + "x\n"},
 		{"replace a large file", large, "", "printf 'x\\n' > a.txt", "x\n"},
 		{"append to a file that is not UTF-8", latin, "", "printf 'x\\n' >> a.txt", latin + "x\n"},
-		{"write bytes that are not UTF-8", "old\n", "", "printf 'caf\\351\\n' > a.txt", latin},
+		{"write bytes that are not UTF-8", latin, "", "printf 'th\\351\\n' > a.txt", "th\xe9\n"},
 		{"copy a large file", "old\n", large, "cp b.src a.txt", large},
 		{"move a file", "old\n", "new\n", "mv b.src a.txt", "new\n"},
 		{"write text", "old\n", "", "printf 'new\\n' > a.txt", "new\n"},
@@ -59,11 +61,54 @@ func TestReviewRuleAsksAboutEveryContentChange(t *testing.T) {
 					want = form.want
 				}
 				if got := run.read(t); got != want {
-					t.Errorf("the file holds %d bytes, want %d", len(got), len(want))
+					t.Errorf("the file holds %d bytes, want %d; the command said %s", len(got), len(want), run.lastToolResult(t))
 				}
 			})
 		}
 	}
+}
+
+// A review rule asks about each change. Silencing the approval rules' questions
+// about the same file does not answer it.
+func TestReviewRuleAsksWhenApprovalQuestionsAreSilenced(t *testing.T) {
+	large := strings.Repeat("0123456789abcde\n", 5<<16)
+	for _, approvals := range []string{"", "rules:\n  - category: write\n    pattern: a.txt\n    effect: ask\n"} {
+		run := newReviewPathRun(t, "a.txt", "", "a.txt", large, "printf 'x\\n' >> a.txt")
+		if approvals != "" {
+			overlay := filepath.Join(filepath.Dir(run.path), settingsoverlay.DirName(), "approvals.yaml")
+			testutil.FailErr(t, "write approval rule", os.WriteFile(overlay, []byte(approvals), 0o600))
+		}
+		quiets, ok := run.h.Sessions.ApprovalGate.(interface {
+			PutAskQuiet(quiet hitl.AskQuiet, ttlSeconds int) (hitl.AskQuiet, bool)
+		})
+		if !ok {
+			t.Fatalf("approval gate %T keeps no quiets", run.h.Sessions.ApprovalGate)
+		}
+		const key = "user_rule:write:a.txt"
+		if _, created := quiets.PutAskQuiet(hitl.AskQuiet{ID: hitl.QuietRecordID(run.session, key, 0), ChatSessionID: run.session, Key: key}, 0); !created {
+			t.Fatal("the quiet was not stored")
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+		if questions := run.promptAnswering(t, ctx, false, func() {}); questions != 1 {
+			t.Errorf("approval rules %q: asked %d questions, want 1", approvals, questions)
+		}
+		cancel()
+		if run.read(t) != large {
+			t.Errorf("approval rules %q: the change landed without an answer", approvals)
+		}
+	}
+}
+
+func (r *reviewScopeRun) lastToolResult(t *testing.T) string {
+	t.Helper()
+	messages, err := r.h.Store.Transcript.GetMessages(t.Context(), r.session)
+	testutil.FailErr(t, "read transcript", err)
+	for _, message := range slices.Backward(messages) {
+		if message.Role == wire.MessageRoleTool {
+			return message.Content
+		}
+	}
+	return ""
 }
 
 // promptAnswering runs one turn, gives every question the same answer and
@@ -93,6 +138,18 @@ func (r *reviewScopeRun) promptAnswering(t *testing.T, ctx context.Context, appr
 			}
 			answered[card.ID] = true
 			beforeAnswer()
+			if card.ToolApproval != nil {
+				for _, option := range card.ToolApproval.Plan.Options {
+					if option.ID != "approve_current_action" {
+						t.Errorf("the review offers %q, an answer for more than this change", option.ID)
+					}
+				}
+				if approve {
+					_, err := r.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOption(r.h.OwnerCtx(t, ctx), r.session, card.ID, "approve_current_action")
+					testutil.FailErr(t, "allow this change", err)
+					continue
+				}
+			}
 			decision := &hitl.DecisionResult{Approved: approve}
 			var content *hitl.ContentApplyResolve
 			if approve && card.ToolApproval != nil {

@@ -1,11 +1,9 @@
 package evidence_test
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestReadEvidenceSurvey_expressedScopeNonSurvey(t *testing.T) {

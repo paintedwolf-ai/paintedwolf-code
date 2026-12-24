@@ -122,11 +122,15 @@ func newReproducedSourceFixture(t *testing.T, completions []*modelcall.Completio
 	client := &scriptedTurnClient{completions: completions}
 
 	registry := toolstest.NewRegistry()
-	testutil.FailErr(t, "register command tool", registry.Register("command", func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register command tool", registry.Register("command", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		cmd, _ := args["command"].(string)
 		rel := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(cmd), "cat "))
 		raw, err := os.ReadFile(filepath.Join(rootDir, filepath.FromSlash(rel)))
 		if err != nil {
+			return "", err
+		}
+		// Stands in for the source delivery a real command records.
+		if _, _, err := sessionStore.Evidence.CommitEvidenceToolResult(ctx, tctx.Identity.SessionID, rootDir, "mcp_fixture_read", nil, rel+"\n"); err != nil {
 			return "", err
 		}
 		payload, err := json.Marshal(map[string]any{"ok": true, "command": cmd, "tail": string(raw)})
