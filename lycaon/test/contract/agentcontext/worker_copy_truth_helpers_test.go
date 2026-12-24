@@ -200,8 +200,8 @@ type admissionJobMap map[string]*api.WorkerTask
 
 func (m admissionJobMap) Get(id string) (*api.WorkerTask, bool) { v, ok := m[id]; return v, ok }
 func (m admissionJobMap) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
-	v, ok := m[id]
-	return v, ok, nil
+	task, ok := m.Get(id)
+	return task, ok, nil
 }
 
 type admissionDecisionMap map[string]api.WorkerDecisionRequest

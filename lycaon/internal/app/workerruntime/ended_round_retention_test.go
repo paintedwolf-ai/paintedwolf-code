@@ -48,7 +48,7 @@ func newLaneWorker(t *testing.T) *laneWorker {
 	return &laneWorker{engineFixture: f, records: records, coord: coord, workerID: w.WorkerID}
 }
 
-func (w *laneWorker) startRound(jobID, instruction string) *api.WorkerTask {
+func (w *laneWorker) startRound(jobID string) *api.WorkerTask {
 	w.t.Helper()
 	ctx := w.t.Context()
 	_, err := w.engine.Queue.Enqueue(ctx, api.WorkerTask{
@@ -58,7 +58,7 @@ func (w *laneWorker) startRound(jobID, instruction string) *api.WorkerTask {
 	})
 	testutil.FailErr(w.t, "enqueue "+jobID, err)
 	_, err = w.records.AdmitRound(ctx, w.coord, workerrecords.Op{ID: "admit-" + jobID}, w.workerID, workerrecords.RoundSpec{
-		JobID: jobID, ExecutionTarget: "local", Instruction: instruction,
+		JobID: jobID, ExecutionTarget: "local",
 	})
 	testutil.FailErr(w.t, "admit "+jobID, err)
 	claimed, err := w.engine.Queue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
@@ -104,10 +104,10 @@ func (w *laneWorker) loseRecords() (restore func()) {
 // then leaves it in place.
 func TestAnUnreadableRecordDoesNotDeleteAWorkersWorkspace(t *testing.T) {
 	w := newLaneWorker(t)
-	first := w.startRound("job-1", "")
+	first := w.startRound("job-1")
 	mutate(t, w.liveView(first.WorkspaceRoot), "first\n")
 	w.stop("job-1")
-	w.startRound("job-2", "go on")
+	w.startRound("job-2")
 
 	restore := w.loseRecords()
 	if err := w.engine.Queue.Cancel(t.Context(), "job-2", nil); err == nil {
@@ -116,7 +116,7 @@ func TestAnUnreadableRecordDoesNotDeleteAWorkersWorkspace(t *testing.T) {
 	restore()
 
 	w.stop("job-2")
-	if got := w.content(w.startRound("job-3", "go on")); got != "first\n" {
+	if got := w.content(w.startRound("job-3")); got != "first\n" {
 		t.Fatalf("third round starts with %q", got)
 	}
 }

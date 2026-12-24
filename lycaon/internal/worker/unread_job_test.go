@@ -136,9 +136,9 @@ func TestAFailedReadDoesNotChangeHowARoundEnds(t *testing.T) {
 		stopped, panics bool
 		want            api.WorkerStatus
 	}{
-		"finished":            {want: api.WorkerStatusComplete},
-		"stopped":             {stopped: true, want: api.WorkerStatusCanceled},
-		"panicked":            {panics: true, want: api.WorkerStatusFailed},
+		"finished":             {want: api.WorkerStatusComplete},
+		"stopped":              {stopped: true, want: api.WorkerStatusCanceled},
+		"panicked":             {panics: true, want: api.WorkerStatusFailed},
 		"stopped and panicked": {stopped: true, panics: true, want: api.WorkerStatusCanceled},
 	} {
 		t.Run(name, func(t *testing.T) {
