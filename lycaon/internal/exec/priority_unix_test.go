@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -32,9 +33,9 @@ func TestPriorityBelowNormalSetsNice(t *testing.T) {
 		t.Fatalf("onStarted: %v", err)
 	}
 	// onStarted sets the priority with one system call; it holds when that call returns.
-	inherited, err := processNice(os.Getpid())
+	inherited, err := osprocess.Nice(os.Getpid())
 	testutil.FailErr(t, "read the test's nice value", err)
-	nice, err := processNice(cmd.Process.Pid)
+	nice, err := osprocess.Nice(cmd.Process.Pid)
 	testutil.FailErr(t, "read the child's nice value", err)
 	if want := max(inherited, DefaultBelowNormalNice); nice != want {
 		t.Fatalf("nice = %d want %d (inherited %d)", nice, want, inherited)

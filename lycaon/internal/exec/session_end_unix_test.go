@@ -220,7 +220,7 @@ func TestStoppedCommandEndsASessionWhoseLeaderExitedAtOnce(t *testing.T) {
 	testutil.FailErr(t, "start leader", cmd.Start())
 	job := waitForPIDFile(t, pidFile)
 	t.Cleanup(func() { _ = syscall.Kill(job, syscall.SIGKILL) })
-	if !awaitLeaderExit(cmd.Process.Pid) {
+	if !osprocess.AwaitExit(cmd.Process.Pid) {
 		t.Fatal("leader exit not observed")
 	}
 	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd))

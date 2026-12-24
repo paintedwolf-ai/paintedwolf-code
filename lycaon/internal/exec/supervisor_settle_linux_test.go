@@ -185,7 +185,7 @@ func TestAwaitEngineLossFollowsTheLifetimePipe(t *testing.T) {
 }
 
 func TestStartSupervisorTargetAppliesTheRequestedPriority(t *testing.T) {
-	inherited, err := processNice(os.Getpid())
+	inherited, err := osprocess.Nice(os.Getpid())
 	testutil.FailErr(t, "read inherited priority", err)
 	for priority, want := range map[ProcessPriority]int{
 		ProcessPriorityNormal:      inherited,
@@ -199,7 +199,7 @@ func TestStartSupervisorTargetAppliesTheRequestedPriority(t *testing.T) {
 			started <- startSupervisorTarget(cmd, priority)
 		}()
 		testutil.FailErr(t, "start supervised target", <-started)
-		nice, err := processNice(cmd.Process.Pid)
+		nice, err := osprocess.Nice(cmd.Process.Pid)
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 		testutil.FailErr(t, "read target priority", err)

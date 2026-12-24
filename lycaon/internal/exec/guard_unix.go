@@ -46,8 +46,8 @@ func defaultGuardOps() guardOps {
 		signalSupervisor: func(inc osprocess.Incarnation, hard bool) bool {
 			return signalSupervisor(inc.PID, inc.Start, hard)
 		},
-		awaitExit: awaitLeaderExit,
-		exited:    leaderExited,
+		awaitExit: osprocess.AwaitExit,
+		exited:    osprocess.Exited,
 		afterFunc: func(d time.Duration, fn func()) func() bool {
 			timer := time.AfterFunc(d, fn)
 			return timer.Stop
@@ -155,17 +155,7 @@ func (g *unixGuard) onStarted(cmd *exec.Cmd) error {
 	if !g.belowNormal {
 		return nil
 	}
-	// Below normal never raises priority: a child that inherited a higher nice
-	// keeps it, and lowering a nice value needs privilege.
-	nice, err := processNice(cmd.Process.Pid)
-	if err == nil && nice < DefaultBelowNormalNice {
-		err = syscall.Setpriority(syscall.PRIO_PROCESS, cmd.Process.Pid, DefaultBelowNormalNice)
-	}
-	if errors.Is(err, syscall.ESRCH) {
-		// Fast children may exit before priority assignment.
-		return nil
-	}
-	return err
+	return osprocess.RaiseNice(cmd.Process.Pid, DefaultBelowNormalNice)
 }
 
 // recordSessionLocked stores the session leader's incarnation. A leader that has

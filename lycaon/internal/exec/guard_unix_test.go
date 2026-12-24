@@ -413,7 +413,7 @@ func startGuardedPTY(t *testing.T, child closeChild) (*ptySession, *unixGuard, o
 		_ = main.Close()
 	})
 	if child.exited {
-		if !awaitLeaderExit(cmd.Process.Pid) {
+		if !osprocess.AwaitExit(cmd.Process.Pid) {
 			t.Fatal("child exit not observed")
 		}
 		return session, guard, leader

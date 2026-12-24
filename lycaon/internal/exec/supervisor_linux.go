@@ -358,15 +358,8 @@ func startSupervisorTarget(cmd *exec.Cmd, priority ProcessPriority) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if priority == ProcessPriorityBelowNormal {
-		tid := unix.Gettid()
-		nice, err := processNice(tid)
-		if err != nil {
+		if err := osprocess.RaiseNice(unix.Gettid(), DefaultBelowNormalNice); err != nil {
 			return err
-		}
-		if nice < DefaultBelowNormalNice {
-			if err := syscall.Setpriority(syscall.PRIO_PROCESS, tid, DefaultBelowNormalNice); err != nil {
-				return err
-			}
 		}
 	}
 	return cmd.Start()

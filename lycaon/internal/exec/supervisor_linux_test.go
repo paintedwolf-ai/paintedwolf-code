@@ -102,7 +102,7 @@ func TestSupervisorCompanionRequestsOwnedTreeCleanup(t *testing.T) {
 func TestGuardedPipelinePriorityReachesPrimary(t *testing.T) {
 	python, err := exec.LookPath("python3")
 	testutil.FailErr(t, "locate priority fixture", err)
-	inherited, err := processNice(os.Getpid())
+	inherited, err := osprocess.Nice(os.Getpid())
 	testutil.FailErr(t, "read inherited priority", err)
 	result, err := RunPipeline(t.Context(), []Stage{{Name: python, Args: []string{"-c", "import os; print(os.getpid(), os.getpriority(os.PRIO_PROCESS, 0))"}}}, ExecOpts{
 		Launch: HostLaunch("priority inheritance regression"), ProcessPriority: ProcessPriorityBelowNormal,
