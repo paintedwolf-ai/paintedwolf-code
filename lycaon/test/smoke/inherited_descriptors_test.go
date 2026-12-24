@@ -38,14 +38,18 @@ os.rename(sys.argv[1] + '.tmp', sys.argv[1])
 // The engine's parent leaves a file open at low and high numbers. The engine
 // keeps it; the login shell it asks for PATH, the programs that run beside it
 // and an agent's command never hold it, with the sandbox on and off. The marker
-// of an outer engine reaches the login shell, which has no lineage of its own; the
-// command carries the marker of its own launch instead.
+// of an outer engine reaches the programs without a lineage of their own: the
+// login shell and an unsandboxed command. A sandboxed command carries the marker
+// of its own launch instead.
 func TestProgramsNeverHoldWhatTheEnginesParentLeftOpen(t *testing.T) {
 	testutil.SkipIfShort(t, "starts the real engine")
 	python, err := exec.LookPath("python3")
 	testutil.FailErr(t, "find python3", err)
-	for name, sandbox := range map[string]string{"sandboxed": "on", "unsandboxed": "off"} {
-		t.Run(name, func(t *testing.T) {
+	outerMarker := strconv.Itoa(lineage.ChildFD)
+	for _, mode := range []struct{ name, sandbox, commandMarker string }{
+		{"sandboxed", "on", ""}, {"unsandboxed", "off", outerMarker},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
 			project, home := t.TempDir(), t.TempDir()
 			stray, err := os.Create(filepath.Join(home, "stray"))
 			testutil.FailErr(t, "open the parent's file", err)
@@ -67,7 +71,7 @@ func TestProgramsNeverHoldWhatTheEnginesParentLeftOpen(t *testing.T) {
 			}
 
 			engine := startEngine(t, project, "external -- "+report("python3", commandReport), func(proc *exec.Cmd) {
-				proc.Env = append(proc.Env, "HOME="+home, "LYCAON_SANDBOX="+sandbox)
+				proc.Env = append(proc.Env, "HOME="+home, "LYCAON_SANDBOX="+mode.sandbox)
 				proc.ExtraFiles = make([]*os.File, 498)
 				for _, fd := range []int{3, 10, 50, 500} {
 					proc.ExtraFiles[fd-3] = stray
@@ -79,8 +83,8 @@ func TestProgramsNeverHoldWhatTheEnginesParentLeftOpen(t *testing.T) {
 			runApprovedCommand(t, engine.baseURL, engine.apiToken, engine.sessionID, commandReport)
 
 			for _, program := range []struct{ name, report, marker string }{
-				{"login shell", shellReport, strconv.Itoa(lineage.ChildFD)},
-				{"command", commandReport, ""},
+				{"login shell", shellReport, outerMarker},
+				{"command", commandReport, mode.commandMarker},
 			} {
 				report, err := os.ReadFile(program.report)
 				testutil.FailErr(t, "read the "+program.name+"'s report", err)
