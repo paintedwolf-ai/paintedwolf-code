@@ -191,9 +191,9 @@ var reviewProducers = map[relation.ReviewReason]struct {
 		before: func(t *testing.T, w reviewWorld) {
 			w.run(t, "CREATE TABLE kept(i)")
 			request := renaming("Callee", "Next")(t, w)
-			w.execLedger(t, "ALTER TABLE reviews RENAME TO away")
+			w.execLedger(t, "CREATE TRIGGER refuse BEFORE INSERT ON reviews BEGIN SELECT RAISE(ABORT,'refused'); END")
 			w.run(t, request)
-			w.execLedger(t, "ALTER TABLE away RENAME TO reviews")
+			w.execLedger(t, "DROP TRIGGER refuse")
 			w.write(t, "source.go", reviewedSource+"func Added(){}\n")
 		},
 	},

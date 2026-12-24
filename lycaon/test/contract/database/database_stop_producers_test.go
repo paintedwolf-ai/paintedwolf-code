@@ -171,8 +171,6 @@ var databaseStopProducers = map[shell.ErrorKind]struct {
 	shell.IncompleteSelection: {script: `sqlite3 "$db/root.db" "INSERT INTO retarget_requests(snapshot_id,site_id,expected_callee_id,replacement_id) SELECT s.snapshot_id,u.site_id,d.id,d.id FROM unresolved_calls u CROSS JOIN snapshot s CROSS JOIN definitions d"`},
 	shell.Execution:           {script: `sqlite3 "$db/root.db" 'INSERT INTO kept VALUES(1)'`},
 	shell.BudgetExceeded:      {script: `sqlite3 "$db/root.db" 'SELECT length(zeroblob(2000000000))'`},
-	// The first statement's evidence is incomplete, so output that nothing
-	// reads any more is not a clean end.
 	// The first statement reads one file. The files change before the second
 	// reads the rest.
 	shell.SourceChanged: {script: `sqlite3 "$db/root.db" "SELECT count(*) FROM definitions WHERE path='source.go'; SELECT count(*) FROM definitions"`, before: func(_ *testing.T, w databaseWorld) {
@@ -182,6 +180,8 @@ var databaseStopProducers = map[shell.ErrorKind]struct {
 			return []sandbox.ToolProfile{profile}
 		})
 	}},
+	// The first statement's evidence is incomplete, so output that nothing
+	// reads any more is not a clean end.
 	shell.Interrupted: {script: `sqlite3 "$db/root.db" 'SELECT count(*) FROM calls; WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<100000) SELECT i FROM n' | head -n 1`},
 	shell.Busy: {script: `sqlite3 "$db/root.db" 'INSERT INTO kept VALUES(2)'`, before: func(t *testing.T, w databaseWorld) {
 		other, err := sql.Open("sqlite", "file:"+w.saved(t)+"?_txlock=immediate")
