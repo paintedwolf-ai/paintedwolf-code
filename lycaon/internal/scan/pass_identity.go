@@ -141,6 +141,16 @@ func (s *FullPassStore) NextStartOrder(ctx context.Context) (int64, error) {
 	return s.tx.queries.NextFullPassStartOrder(ctx)
 }
 
+// FrozenRootAt returns the root a pass froze for canonicalPath. The pass keeps
+// the folder of each root, so a later change of the project cannot change the answer.
+func FrozenRootAt(frozen []RequiredRoot, canonicalPath string) (RequiredRoot, bool) {
+	i := slices.IndexFunc(frozen, func(r RequiredRoot) bool { return r.CanonicalPath != "" && r.CanonicalPath == canonicalPath })
+	if i < 0 {
+		return RequiredRoot{}, false
+	}
+	return frozen[i], true
+}
+
 // RequiredRootsEqual reports whether a and b describe the exact same set of
 // frozen required roots, incarnations, and project bindings (independent of
 // slice order or dispatch-bound snapshot IDs).
@@ -222,22 +232,28 @@ func (s *FullPassStore) RequiredRootsForPass(ctx context.Context, passID string)
 	if s == nil || s.tx.db == nil || strings.TrimSpace(passID) == "" {
 		return nil, false, nil
 	}
-	raw, err := s.tx.queries.GetFullPassRequiredRoots(ctx, strings.TrimSpace(passID))
+	roots, err := frozenRoots(ctx, s.tx.queries, strings.TrimSpace(passID))
+	return roots, len(roots) > 0, err
+}
+
+// frozenRoots reads the roots a pass was recorded with, none for an unknown pass.
+func frozenRoots(ctx context.Context, queries *db.Queries, passID string) ([]RequiredRoot, error) {
+	raw, err := queries.GetFullPassRequiredRoots(ctx, passID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	var parsed []RequiredRoot
 	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-		return nil, false, fmt.Errorf("%w: pass %s: %v", ErrCorruptPassRoots, passID, err)
+		return nil, fmt.Errorf("%w: pass %s: %v", ErrCorruptPassRoots, passID, err)
 	}
 	validated, err := ValidateRequiredRoots(parsed)
 	if err != nil {
-		return nil, false, fmt.Errorf("pass %s: %w", passID, err)
+		return nil, fmt.Errorf("pass %s: %w", passID, err)
 	}
-	return validated, len(validated) > 0, nil
+	return validated, nil
 }
 
 // RecordPassRootProof persists one root's proof completion state for passID.

@@ -74,10 +74,10 @@ func answerProvider(run []api.CodeScan, passes ...answerPass) *scanrecords.Provi
 	coord := &stubCoordinator{scans: map[string]api.CodeScan{}, compareResp: map[string]*scanbase.Comparison{}}
 	store := &stubPassStore{passScans: map[string][]api.CodeScan{}}
 	for i, p := range passes {
-		store.passes = append(store.passes, scanrecords.PassRecord{
+		store.passes = append(store.passes, scanbase.PassRecord{
 			PassID: p.id, ProjectID: "proj-a", StartedAt: "2026-12-22T00:00:00Z", StartOrder: int64(len(passes) - i),
 			Scanners: p.wanted, HasFrozenRoots: true, State: p.state,
-			RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1", ProjectID: "proj-a", CanonicalPath: answerRoot}},
+			RequiredRoots: []scanbase.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1", ProjectID: "proj-a", CanonicalPath: answerRoot}},
 		})
 		store.passScans[p.id] = p.scans
 		for _, s := range p.scans {
@@ -92,7 +92,7 @@ func answerReaders(prov *scanrecords.Provider, readable scanrecords.Readable) *r
 	prov.BindRoot(readers, scanrecords.RootScope{
 		Readable: readable, ProjectID: "proj-a", RootID: "root-a", RootIncarnation: "inc-1", CanonicalPath: answerRoot, Audience: "coord",
 	}, "sess-1")
-	prov.BindSession(readers, scanrecords.SessionSummaryScope{ProjectID: "proj-a", SessionID: "sess-1", Authorized: true})
+	prov.BindSession(readers, sessionScope(scanrecords.SessionSummaryScope{ProjectID: "proj-a", SessionID: "sess-1", Authorized: true}))
 	return readers
 }
 
