@@ -22,6 +22,8 @@ var (
 	workerAssignmentStateSQL []byte
 	//go:embed worker_start_sources.sql
 	workerStartSourcesSQL []byte
+	//go:embed worker_deliveries.sql
+	workerDeliveriesSQL []byte
 )
 
 // WorkerRoundBrief records each worker round's brief. Existing rounds keep an
@@ -54,6 +56,14 @@ func WorkerAssignmentState() Part { return sqlPart(workerAssignmentStateSQL, 0) 
 func WorkerStartSources() Part {
 	part := sqlPart(workerStartSourcesSQL, 0)
 	// The rebuilt index holds a few short keys of each job.
+	part.Writes = func(_ context.Context, _ DBTX, storeBytes uint64) (uint64, error) { return storeBytes, nil }
+	return part
+}
+
+// WorkerDeliveries gives the accepted report of a worker job a row of its own.
+func WorkerDeliveries() Part {
+	part := sqlPart(workerDeliveriesSQL, 0)
+	// The copied reports are part of the store already.
 	part.Writes = func(_ context.Context, _ DBTX, storeBytes uint64) (uint64, error) { return storeBytes, nil }
 	return part
 }
