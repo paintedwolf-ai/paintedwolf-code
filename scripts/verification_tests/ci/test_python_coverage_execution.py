@@ -174,27 +174,53 @@ class PythonChangedCoverageTests(unittest.TestCase):
         source = self.scripts / "coordinator-benchmark/wea/tb03_tb04_sidecar_runner.py"
         source.parent.mkdir(parents=True)
         source.write_text("print('fixture')\n")
-        scope = change_report.resolve(self.root)
-        with patch.dict(os.environ, {"PW_WEA_COVERAGE_STATE": "relative"}):
-            with self.assertRaisesRegex(RuntimeError, "absolute PW_WEA_COVERAGE_STATE"):
-                coverage_changes.prepare_native_wea(scope)
+        with self.assertRaisesRegex(RuntimeError, "absolute PW_WEA_COVERAGE_STATE"):
+            coverage_changes.prepare_native_wea(["workers"], "relative")
         state = Path(self.temp.name) / "engine-state"
         with patch.dict(os.environ, {"PW_WEA_COVERAGE_STATE": str(state)}):
             with self.assertRaisesRegex(RuntimeError, "clean source checkout"):
-                coverage_changes.prepare_native_wea(scope)
+                coverage_changes.main(["python", "--prepare-native-wea"])
             git(self.root, "add", str(source))
             git(self.root, "commit", "-qm", "worker runner")
-            marker = self.scripts / "e2e-sidecar-build.sh"
-            marker.write_text('mkdir -p "$LYCAON_E2E_STATE_DIR/runtime"\n'
-                              'printf "%s" "$1" > "$LYCAON_E2E_STATE_DIR/call"\n'
-                              'printf "fixture" > "$LYCAON_E2E_STATE_DIR/runtime/pw-document-core"\n')
-            git(self.root, "add", str(marker))
-            git(self.root, "commit", "-qm", "test-only engine builder")
+            self.commit_engine_builder()
             self.assertEqual(coverage_changes.main(["python", "--prepare-native-wea"]), 0)
         self.assertEqual((state / "call").read_text(), "--engine-only")
         receipt = json.loads((state / "runtime/coverage-inputs.json").read_text())
         self.assertEqual(receipt, {"source": git(self.root, "rev-parse", "HEAD"),
                                   "document_core_sha256": "f16d05ec6b29248d2c61adb1e9263f78e4f7bace1b955014a2d17872cfe4064d"})
+
+    def commit_engine_builder(self):
+        builder = self.scripts / "e2e-sidecar-build.sh"
+        builder.write_text('mkdir -p "$LYCAON_E2E_STATE_DIR/runtime"\n'
+                           'printf "%s" "$1" > "$LYCAON_E2E_STATE_DIR/call"\n'
+                           'printf "fixture" > "$LYCAON_E2E_STATE_DIR/runtime/pw-document-core"\n')
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-qm", "test-only engine builder")
+
+    def test_measurement_prepares_the_engine_nobody_supplied(self):
+        source = self.root / "scripts/coordinator-benchmark/wea/tb07_approvals.py"
+        source.parent.mkdir(parents=True)
+        source.write_text("pass\n")
+        self.write_test("import json", "state = Path(os.environ['PW_WEA_COVERAGE_STATE'])",
+                        "receipt = json.loads((state / 'runtime/coverage-inputs.json').read_text())",
+                        "head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()",
+                        "self.assertEqual(receipt['source'], head)",
+                        "import runpy", "runpy.run_path('scripts/coordinator-benchmark/wea/tb07_approvals.py')")
+        self.commit_engine_builder()
+        with patch.dict(os.environ):
+            os.environ.pop("PW_WEA_COVERAGE_STATE", None)
+            findings, failed = self.run_gate()
+        self.assertFalse(failed, [f.text for f in findings])
+
+    def test_measurement_keeps_the_engine_it_was_given(self):
+        source = self.root / "scripts/coordinator-benchmark/wea/tb07_approvals.py"
+        source.parent.mkdir(parents=True)
+        source.write_text("pass\n")
+        self.write_test("self.assertEqual(os.environ['PW_WEA_COVERAGE_STATE'], '/prepared')",
+                        "import runpy", "runpy.run_path('scripts/coordinator-benchmark/wea/tb07_approvals.py')")
+        with patch.dict(os.environ, {"PW_WEA_COVERAGE_STATE": "/prepared"}):
+            findings, failed = self.run_gate()
+        self.assertFalse(failed, [f.text for f in findings])
 
     def test_native_wea_selection_reaches_the_measured_suite(self):
         prefix = "scripts/coordinator-benchmark/wea/"
@@ -205,7 +231,8 @@ class PythonChangedCoverageTests(unittest.TestCase):
             source.parent.mkdir(parents=True, exist_ok=True)
             source.write_text("pass\n")
         self.write_test("self.assertEqual(os.environ.get('PW_WEA_COVERAGE_SELECTION'), 'approvals,workers')")
-        findings, failed = self.run_gate()
+        with patch.dict(os.environ, {"PW_WEA_COVERAGE_STATE": "/prepared"}):
+            findings, failed = self.run_gate()
         self.assertTrue(failed)  # The fixture deliberately does not import the selected modules.
         self.assertTrue(any("tb07_approvals.py: 0 of 1 changed statements covered" in f.text for f in findings))
 
