@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/sensitivepath"
 	confinefixture "github.com/lycaon/lycaon/internal/testsetup/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -27,6 +28,8 @@ func TestApprovingAGeneratedProtectedFileLetsTheGeneratorFinish(t *testing.T) {
 	confinefixture.RequireRefusalReports(t)
 	self, err := os.Executable()
 	testutil.FailErr(t, "os.Executable", err)
+	locations, err := sensitivepath.Load(sensitivepath.Bundled())
+	testutil.FailErr(t, "load protected names", err)
 	const generator = `set -e; mkdir -p "$1"; printf 'KEY=\n' >"$1/.env"; cat "$1/.env" >"$1/config"; echo generated`
 
 	for _, startsAnew := range []bool{false, true} {
@@ -43,7 +46,7 @@ func TestApprovingAGeneratedProtectedFileLetsTheGeneratorFinish(t *testing.T) {
 				t.Helper()
 				c, ok := confine.DefaultConfinement(hitl.ActionConfineRequest(hitl.ActionConfineInputs{
 					Roots:         []string{project},
-					ReadDenyNames: confine.ReadDenyNames{Below: []string{project}, Names: []string{".env"}},
+					ReadDenyNames: confine.ReadDenyNames{Below: []string{project}, Names: locations.ProtectedNames(sensitivepath.ModeRead)},
 					PathGrants:    f.checkpoints.authority.PathGrants(ask.SessionID, ask.ProjectID),
 				}))
 				if !ok {
@@ -65,10 +68,10 @@ func TestApprovingAGeneratedProtectedFileLetsTheGeneratorFinish(t *testing.T) {
 				t.Fatal("the run read a protected file nobody approved")
 			}
 			broker := &WriteRootCheckpointBroker{
-				Checkpoints: f.checkpoints, Runtime: f.checkpoints.write, ReadRuntime: f.checkpoints.read, Authority: f.checkpoints.authority,
+				Checkpoints: f.checkpoints, Runtime: f.checkpoints.write, ReadRuntime: f.checkpoints.read, Authority: f.checkpoints.authority, Locations: locations,
 			}
 			broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
-				SandboxWriteRootAsk: ask, ActionID: "generate-action", ReadDenyPaths: []string{secret},
+				SandboxWriteRootAsk: ask, ActionID: "generate-action",
 				Observation: confine.Observation{
 					Applied: true, TerminationReason: "exited", FailedStages: []string{ask.Command}, Refusals: refusals,
 				},
