@@ -2331,8 +2331,10 @@ export interface paths {
          * Rename or move a project file or folder within one root
          * @description Moves one file or folder to a new root-relative path under the same
          *     attached root. Missing parent folders on the destination are created.
-         *     An occupied destination returns 409 source_already_exists. A path that
-         *     exists only under a different root returns 400 source_cross_root.
+         *     An occupied destination returns 409 source_already_exists. A destination
+         *     without a file whose document holds unsaved text returns 409
+         *     source_has_unsaved_text. A path that exists only under a different root
+         *     returns 400 source_cross_root.
          *     Engine and VCS metadata paths and the root itself are refused.
          */
         post: operations["renameProjectSource"];
@@ -6942,6 +6944,8 @@ export interface components {
             from_root_id?: string;
             /** @description Path before a rename, relative to from_root_id when present and root_id otherwise. */
             from_path?: string;
+            /** @description Paths of open documents a rename left behind, relative like from_path, because unsaved text holds their new path. Every other document at or below from_path went with it. */
+            staying_documents?: string[];
             op: components["schemas"]["SourceChangeOp"];
             origin: components["schemas"]["SourceChangeOrigin"];
             /** @description Entry kind after an upsert; omitted when unknown or deleted. */
@@ -26145,7 +26149,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description History moved or the filesystem no longer matches the recorded operation */
+            /** @description History moved, the filesystem no longer matches the recorded operation, or the path to restore holds unsaved text */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -26210,7 +26214,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description History moved or the filesystem no longer matches the recorded operation */
+            /** @description History moved, the filesystem no longer matches the recorded operation, or the path to restore holds unsaved text */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -26301,7 +26305,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Destination path already exists */
+            /** @description Destination path already exists or holds unsaved text */
             409: {
                 headers: {
                     [name: string]: unknown;

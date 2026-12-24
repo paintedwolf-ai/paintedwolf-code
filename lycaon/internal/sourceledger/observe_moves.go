@@ -214,7 +214,7 @@ func observedMoves(drifts []pathDrift) []sourcefeed.Change {
 		}
 		changes = append(changes, sourcefeed.Change{
 			BranchID: sourcebranch.ID(drift.head.BranchID),
-			RootID: drift.movedTo.RootID, Path: drift.movedTo.Path, FromRootID: drift.head.RootID, FromPath: drift.head.Path,
+			RootID:   drift.movedTo.RootID, Path: drift.movedTo.Path, FromRootID: drift.head.RootID, FromPath: drift.head.Path,
 			Op: api.SourceChangeOpRename, Origin: api.SourceChangeOriginExternal, IsDir: &isDir, AfterSHA256: drift.observed.sha,
 		})
 	}

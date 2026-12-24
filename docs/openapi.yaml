@@ -6162,7 +6162,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: History moved or the filesystem no longer matches the recorded operation
+          description: History moved, the filesystem no longer matches the recorded operation, or the path to restore holds unsaved text
           content:
             application/json:
               schema:
@@ -6222,7 +6222,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: History moved or the filesystem no longer matches the recorded operation
+          description: History moved, the filesystem no longer matches the recorded operation, or the path to restore holds unsaved text
           content:
             application/json:
               schema:
@@ -6253,8 +6253,10 @@ paths:
       description: |
         Moves one file or folder to a new root-relative path under the same
         attached root. Missing parent folders on the destination are created.
-        An occupied destination returns 409 source_already_exists. A path that
-        exists only under a different root returns 400 source_cross_root.
+        An occupied destination returns 409 source_already_exists. A destination
+        without a file whose document holds unsaved text returns 409
+        source_has_unsaved_text. A path that exists only under a different root
+        returns 400 source_cross_root.
         Engine and VCS metadata paths and the root itself are refused.
       parameters:
         - $ref: '#/components/parameters/ProjectId'
@@ -6300,7 +6302,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Destination path already exists
+          description: Destination path already exists or holds unsaved text
           content:
             application/json:
               schema:
@@ -18939,6 +18941,11 @@ components:
         from_path:
           type: string
           description: Path before a rename, relative to from_root_id when present and root_id otherwise.
+        staying_documents:
+          type: array
+          items:
+            type: string
+          description: Paths of open documents a rename left behind, relative like from_path, because unsaved text holds their new path. Every other document at or below from_path went with it.
         op:
           $ref: '#/components/schemas/SourceChangeOp'
         origin:

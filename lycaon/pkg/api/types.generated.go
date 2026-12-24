@@ -9886,9 +9886,11 @@ type SourceChange struct {
 	// Source root for a rename across roots.
 	FromRootID string `json:"from_root_id,omitempty"`
 	// Path before a rename, relative to from_root_id when present and root_id otherwise.
-	FromPath string             `json:"from_path,omitempty"`
-	Op       SourceChangeOp     `json:"op"`
-	Origin   SourceChangeOrigin `json:"origin"`
+	FromPath string `json:"from_path,omitempty"`
+	// Paths of open documents a rename left behind, relative like from_path, because unsaved text holds their new path. Every other document at or below from_path went with it.
+	StayingDocuments []string           `json:"staying_documents,omitempty"`
+	Op               SourceChangeOp     `json:"op"`
+	Origin           SourceChangeOrigin `json:"origin"`
 	// Entry kind after an upsert; omitted when unknown or deleted.
 	IsDir *bool `json:"is_dir,omitempty"`
 	// Producing session attribution; never event-delivery scope.

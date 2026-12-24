@@ -53,7 +53,7 @@ type Change struct {
 	HasAfterMode bool        `json:"-"`
 	// staying are the paths of open documents that did not go with a rename.
 	staying []string
-	TS           time.Time   `json:",omitempty"`
+	TS      time.Time `json:",omitempty"`
 }
 
 // Sink delivers source events durably.
@@ -307,20 +307,20 @@ func (c Change) event() api.SourceChange {
 		}
 	}
 	return api.SourceChange{
-		RootID:      strings.TrimSpace(c.RootID),
-		Path:        filepath.ToSlash(strings.TrimSpace(c.Path)),
-		FromRootID:  strings.TrimSpace(c.FromRootID),
-		FromPath:    filepath.ToSlash(strings.TrimSpace(c.FromPath)),
+		RootID:           strings.TrimSpace(c.RootID),
+		Path:             filepath.ToSlash(strings.TrimSpace(c.Path)),
+		FromRootID:       strings.TrimSpace(c.FromRootID),
+		FromPath:         filepath.ToSlash(strings.TrimSpace(c.FromPath)),
 		StayingDocuments: c.staying,
-		Op:          c.Op,
-		Origin:      c.Origin,
-		IsDir:       isDir,
-		SessionID:   strings.TrimSpace(c.SessionID),
-		WorkerID:    strings.TrimSpace(c.JobID),
-		Turn:        c.Turn,
-		ToolCallID:  strings.TrimSpace(c.ToolCallID),
-		AfterSHA256: strings.TrimSpace(c.AfterSHA256),
-		ChangedAt:   ts,
+		Op:               c.Op,
+		Origin:           c.Origin,
+		IsDir:            isDir,
+		SessionID:        strings.TrimSpace(c.SessionID),
+		WorkerID:         strings.TrimSpace(c.JobID),
+		Turn:             c.Turn,
+		ToolCallID:       strings.TrimSpace(c.ToolCallID),
+		AfterSHA256:      strings.TrimSpace(c.AfterSHA256),
+		ChangedAt:        ts,
 	}
 }
 
