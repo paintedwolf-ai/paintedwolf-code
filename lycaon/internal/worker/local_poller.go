@@ -48,6 +48,9 @@ type LocalWorkerPoller struct {
 	Quiet *QuietRounds
 	// Blocked raises notices for waiting jobs whose prerequisite cannot be met.
 	Blocked *BlockedPrerequisites
+	// Parked hears of a job once it is parked, so an instruction stored
+	// before that wakes it.
+	Parked func(ctx context.Context, jobID string) error
 	// terminalRetryMin is the first wait before a terminal write retries.
 	terminalRetryMin time.Duration
 	sem              chan struct{}
@@ -439,6 +442,12 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 				p.settleCancellation(settleCtx, task, nil)
 			} else {
 				workerPollerLog.Warn("worker wait park failed", "job_id", task.ID, "error", parkErr)
+			}
+			return
+		}
+		if p.Parked != nil {
+			if err := p.Parked(parentCtx, task.ID); err != nil {
+				workerPollerLog.Warn("parked worker instruction check failed", "job_id", task.ID, "error", err)
 			}
 		}
 		return
