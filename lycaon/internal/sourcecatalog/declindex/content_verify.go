@@ -30,11 +30,10 @@ func boundedWorkers(background bool) int {
 
 // persistedRows verifies stored rows against live files.
 type persistedRows struct {
-	osRoot   *os.Root
-	opener   *rootFileOpener
-	stampOf  func(os.FileInfo) FileStamp
-	floorOf  func(*os.File) ChangeFloor
-	maxBytes int64
+	osRoot  *os.Root
+	opener  *rootFileOpener
+	stampOf func(os.FileInfo) FileStamp
+	floorOf func(*os.File) ChangeFloor
 	// keepFailures also accepts a stored failure to read or analyze a file that
 	// has not changed. A lookup that scans tries such a file again instead.
 	keepFailures bool
@@ -57,10 +56,6 @@ func (p persistedRows) check(f DiscoveredFile, rec fileRecord) verdict {
 	if rec.contentSHA256 == "" {
 		unchanged := f.RevisionKey == rec.revisionKey || f.CatalogMetaOnly && strings.HasPrefix(rec.revisionKey, f.RevisionKey)
 		return verdict{reuse: p.keepFailures && rec.state == DeclarationStateError && unchanged}
-	}
-	// This lookup reads files that an earlier one found too large.
-	if rec.state == DeclarationStateOversized && f.Size <= p.maxBytes {
-		return verdict{}
 	}
 	if f.CatalogMetaOnly {
 		if !strings.HasPrefix(rec.revisionKey, f.RevisionKey) {
@@ -100,7 +95,7 @@ func (p persistedRows) checkDigest(fsPath string, lstatInfo os.FileInfo, rec fil
 	if FormatRevisionKey(openedInfo, p.stampOf(openedInfo)) != rec.revisionKey {
 		return verdict{}
 	}
-	data, err := readFileBounded(file, openedInfo.Size(), p.maxBytes)
+	data, err := readFileBounded(file, openedInfo.Size(), MaxFileBytes)
 	if err != nil || contentSHA256Hex(data) != rec.contentSHA256 {
 		return verdict{}
 	}

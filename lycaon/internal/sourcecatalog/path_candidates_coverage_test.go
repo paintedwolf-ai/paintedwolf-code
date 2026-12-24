@@ -3,6 +3,7 @@ package sourcecatalog
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -123,5 +124,33 @@ func TestScopeCoverageEndsWithAnIncompleteWatch(t *testing.T) {
 	testutil.FailErr(t, "validate under an incomplete watch", err)
 	if proof.Clean() || len(frontier) != 1 || frontier[0].Reason != FrontierWatcherGap {
 		t.Fatalf("proof=%+v frontier=%+v, want one watcher gap", proof, frontier)
+	}
+}
+
+// A tree inside a watched root is covered by that root's watch at its own
+// place: a folder of the same name elsewhere in the root says nothing about it.
+func TestNestedScopeCoverageFollowsItsOwnFolders(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		link bool // the tree is reached through a link that leads out of the watch
+	}{{"folder", false}, {"link", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, root, startWatch := newTestCatalogWithWatch(t, "outer")
+			place := filepath.Join(root.Path, "inner")
+			if tc.link {
+				elsewhere := t.TempDir()
+				testutil.FailErr(t, "link the tree", os.Symlink(elsewhere, place))
+				writeIndexFile(t, root.Path, "pkg/other.go", "package pkg\n")
+			}
+			writeIndexFile(t, place, "pkg/sub/a.go", "package sub\n")
+			startWatch()
+			reader := waitIndex(t, c, Root{ID: "inner", Path: place, Within: root.Path})
+			defer func() { testutil.FailErr(t, "close reader", reader.Close()) }()
+			proof, frontier, err := reader.ValidateScopeCoverage(t.Context(), "pkg/sub")
+			testutil.FailErr(t, "validate", err)
+			if proof.Clean() == tc.link {
+				t.Errorf("clean = %t with %+v, want %t", proof.Clean(), frontier, !tc.link)
+			}
+		})
 	}
 }

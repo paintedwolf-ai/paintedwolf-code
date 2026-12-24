@@ -118,7 +118,6 @@ type declHarness struct {
 	pinnedChanged   *atomic.Int64
 	settles         *atomic.Bool // whether every later change would show
 	onStamp         *atomic.Pointer[context.CancelFunc]
-	maxFileBytes    int64
 	ext             *stubDeclExtractor
 	mgr             *declindex.Manager
 	catIdx          *staticCatalogMetaIndex
@@ -228,12 +227,11 @@ func (h *declHarness) opensDuring(t *testing.T) int64 {
 func (h *declHarness) enumerate(ctx context.Context) (declindex.DeclarationResult, error) {
 	agentScope := FileScope{Audience: AgentAudience, IncludeHidden: false}
 	q := declindex.Query{
-		ProjectID:    "p1",
-		RootID:       h.rootID,
-		MaxFileBytes: h.maxFileBytes,
-		RootPath:     h.rootDir,
-		Scope:        toDeclScope(agentScope),
-		Extractor:    h.ext,
+		ProjectID: "p1",
+		RootID:    h.rootID,
+		RootPath:  h.rootDir,
+		Scope:     toDeclScope(agentScope),
+		Extractor: h.ext,
 	}
 	if h.catalogMetaOnly {
 		h.catIdx.revision.Add(1)
@@ -566,15 +564,6 @@ func checkSettling(t *testing.T, catalogMetaOnly bool) {
 	}
 	unusable("BROKEN\n", 0, 0)
 	unusable("TIMEOUT\n", 1, 1)
-
-	// A settled oversized file is read again when the byte limit allows it.
-	writeDeclFile(t, h.rootDir, "extra01.go", "DECL function Big\n"+strings.Repeat("// padding\n", 20))
-	h.maxFileBytes = 64
-	if res := h.query(t); !slices.Contains(res.IncompleteReasons, "file_oversized") {
-		t.Fatalf("small limit = %+v, want an oversized file", res)
-	}
-	h.maxFileBytes = 0
-	h.assertMatchesOracle(t, "after the limit rose", h.query(t))
 }
 
 // Some file systems keep every time of two files that change places, so only

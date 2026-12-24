@@ -44,8 +44,7 @@ func (e *recordingExtractor) ExtractDeclarations(_ context.Context, rel string, 
 // the revision advances exactly when an answer did change, whether the
 // earlier answer was declarations, a parse error or a size refusal.
 func TestReconcileWorkAndRevisionFollowRealChange(t *testing.T) {
-	const limit = 64
-	big := strings.Repeat("x", limit+1)
+	big := strings.Repeat("x", int(MaxFileBytes)+1)
 	contents := map[string]string{"ok.go": "Alpha", "broken.go": "broken one", "retry.go": "retry", "big.go": big}
 	for _, step := range []struct {
 		name    string
@@ -81,7 +80,7 @@ func TestReconcileWorkAndRevisionFollowRealChange(t *testing.T) {
 				mgr, ext := NewManager(host), &recordingExtractor{}
 				enumerate := func() DeclarationResult {
 					ext.read = nil
-					res, err := mgr.Enumerate(t.Context(), "k", Query{ProjectID: "p", RootID: "r", RootPath: root, Extractor: ext, MaxFileBytes: limit})
+					res, err := mgr.Enumerate(t.Context(), "k", Query{ProjectID: "p", RootID: "r", RootPath: root, Extractor: ext})
 					testutil.FailErr(t, "enumerate", err)
 					slices.Sort(ext.read)
 					return res
@@ -111,7 +110,7 @@ func TestReconcileWorkAndRevisionFollowRealChange(t *testing.T) {
 					t.Errorf("revision %d after %d, want a change: %v", got.Revision, first.Revision, step.changed)
 				}
 				fresh := NewManager(Host{DirPath: func() (string, error) { return t.TempDir(), nil }})
-				want, err := fresh.Enumerate(t.Context(), "k", Query{ProjectID: "p", RootID: "r", RootPath: root, Extractor: ext, MaxFileBytes: limit})
+				want, err := fresh.Enumerate(t.Context(), "k", Query{ProjectID: "p", RootID: "r", RootPath: root, Extractor: ext})
 				testutil.FailErr(t, "enumerate from nothing", err)
 				names := func(res DeclarationResult) (out []string) {
 					for _, row := range res.Rows {

@@ -206,7 +206,6 @@ type Query struct {
 	Boundary       BoundaryFunc
 	OpenCleanIndex func(ctx context.Context) (CleanIndex, bool)
 	WatchState     func(ctx context.Context) WatchProof
-	MaxFileBytes   int64
 	WarmOnly       bool
 	Limit          int
 	BackgroundWarm bool

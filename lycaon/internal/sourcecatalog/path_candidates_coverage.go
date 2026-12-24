@@ -247,7 +247,7 @@ func (r *IndexReader) validateAncestorObservations(
 		if err != nil || !obs.currentAt(mark) {
 			proof.AncestorsValid = false
 			addInvalid(anc, FrontierInvalidated, "ancestor observation missing or stale")
-		} else if proof.WatcherComplete && !repochange.DirWatched(snap.root.watchRoot(), anc) {
+		} else if proof.WatcherComplete && !snap.root.dirWatched(anc) {
 			proof.WatcherComplete = false
 			*raw = append(*raw, LiveFrontierScope{Path: anc, Reason: FrontierWatcherGap, Detail: "ancestor directory not watched"})
 		}

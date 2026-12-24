@@ -759,7 +759,7 @@ func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *t
 	opener := newRootFileOpener(osRoot)
 	defer func() { _ = opener.Close() }()
 
-	stored := persistedRows{osRoot: osRoot, opener: opener, stampOf: mgr.stampOf, floorOf: mgr.changeFloor, maxBytes: maxDeclarationFileBytes}
+	stored := persistedRows{osRoot: osRoot, opener: opener, stampOf: mgr.stampOf, floorOf: mgr.changeFloor}
 	staleUpdate := fileUpdate{
 		path:        staleRel,
 		revisionKey: "v1-stale",
