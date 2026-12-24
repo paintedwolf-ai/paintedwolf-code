@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -16,8 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
-	"github.com/lycaon/lycaon/internal/tsparse"
-	ts "github.com/odvcencio/gotreesitter"
+	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
 )
 
 type memorySource struct {
@@ -134,8 +132,8 @@ func TestDraftDependencyRebindsAfterMissAndEviction(t *testing.T) {
 				// Each new invocation sees a new inventory. Only immutable syntax is shared.
 				view := *blank
 				view.IdentityValue.SnapshotID = fmt.Sprint(i)
-				var parses atomic.Int32
-				ctx := tsparse.WithParseObserver(t.Context(), func(*ts.Language, []byte) { parses.Add(1) })
+				var parses tsparsetest.Counter
+				ctx := parses.Count(t.Context())
 				src := graph.NewSourceWithBudget(cache, &view, p, nil)
 				got, err := src.Load(ctx, []string{"calls"})
 				src.Close()
