@@ -56,9 +56,7 @@ Files under `session-databases` are `durable-db`: nothing rebuilds a saved [inve
 
 Their name history is `durable-db` in the main store: `store_meta` rows under `workspace-bindings/v1/`, where `v1` is the format. A new format takes a new prefix and converts old rows in a schema step. Unreadable history makes that chat's databases unavailable and is never dropped, because a name could then reach another folder.
 
-### Chat databases and exported tables
-
-The databases a chat works in are `durable-db`, each in its own file. A database is recognised by the tables that hold its data: the host's private records and the edit request tables. The relations and views the host also declares there hold no data. They never decide whether a database opens; the next writable open brings them up to date.
+A database is recognised by the tables that hold its data: the host's private records and the edit request tables. The relations and views the host also declares there hold no data. They never decide whether a database opens; the next writable open brings them up to date.
 
 - **A layout change after a release ships its upgrade step in the same change.** A writable open runs it in one transaction. An unknown layout is refused without mutation.
 - **A new host relation name needs a check for released databases too,** because a user's table may already have that name.
