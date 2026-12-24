@@ -1,6 +1,7 @@
 package recordrelations
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -373,6 +374,31 @@ func TestAnInsertSaysWhenItsHostKeyIsKnown(t *testing.T) {
 		spec := &WriteSpec{OwnRows: true, Columns: map[string]WriteColumnSpec{"id": {Authority: ColumnHost}, "text": {Authority: ColumnAgent}}, Operations: []WriteOperation{op}}
 		if err := spec.validate(); (err == nil) != tc.valid {
 			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+}
+
+// A discriminator takes its column's closed values, and can name no other.
+func TestADiscriminatorNamesValuesOfItsColumn(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ own, want []string }{
+		{nil, []string{"requested", "withdrawn"}},
+		{[]string{"withdrawn"}, []string{"withdrawn"}},
+		{[]string{"other"}, nil},
+	} {
+		spec := &WriteSpec{
+			Columns: map[string]WriteColumnSpec{"stop": {Authority: ColumnAgent, Values: []string{"requested", "withdrawn"}}},
+			Operations: []WriteOperation{{
+				ID: "rows.stop", Owner: []WriteOwnerRule{{Role: OwnerSelfSession}}, Forms: []WriteFormSpec{{Kind: WriteFormUpdate, Columns: []string{"stop"}}},
+				Discriminator: &WriteDiscriminator{Column: "stop", Values: tc.own},
+				Settles:       SettleCommit, Service: "github.com/lycaon/lycaon/internal/findings.(*RowService).Apply", Effect: EffectHostState,
+				Ask: AskAllowed, StableKey: []string{"id"}, PermanentRows: true,
+			}},
+		}
+		spec.resolve()
+		err := spec.validate()
+		if (err == nil) != (tc.want != nil) || err == nil && !slices.Equal(spec.Operations[0].Discriminator.Values, tc.want) {
+			t.Errorf("own values %v: %v, %v", tc.own, spec.Operations[0].Discriminator.Values, err)
 		}
 	}
 }

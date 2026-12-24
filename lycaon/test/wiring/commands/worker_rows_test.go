@@ -164,3 +164,42 @@ func (s *commandProgramSession) toolText(t *testing.T) string {
 	t.Fatal("the program has no result")
 	return ""
 }
+
+// A command that has read records may still stop a worker or change how far it
+// runs ahead: neither value can carry what was read.
+func TestACommandReadsRecordsAndThenStopsAWorker(t *testing.T) {
+	const (
+		reads  = `SELECT id FROM tasks; SELECT role FROM messages; SELECT name, outcome FROM workers; `
+		bounds = `UPDATE workers SET results_ahead = 3 WHERE name = 'helper'`
+		stops  = `UPDATE workers SET stop = 'requested' WHERE name = 'helper'`
+	)
+	stopped := func(t *testing.T, s *commandProgramSession, result string) {
+		t.Helper()
+		if got := s.column(t, `SELECT results_ahead || ' ' || (stop_requested_at IS NOT NULL) FROM workers WHERE session_id = ?`); !slices.Equal(got, []string{"3 1"}) {
+			t.Errorf("the worker is %v: %s", got, result)
+		}
+	}
+	t.Run("shell", func(t *testing.T) {
+		p := newProgramHost(t)
+		s := p.startsWorkers(t, recordsProgram(reads+bounds+"; "+stops), wire.CreateSessionRequest{}, "")
+		s.helper(t, false)
+		testutil.FailErr(t, "prompt", s.prompt(t.Context()))
+		stopped(t, s, s.toolText(t))
+	})
+	t.Run("python", func(t *testing.T) {
+		run, _ := newSecretSinkRun(t)
+		requirePythonHTTPRuntime(t, run)
+		s := &commandProgramSession{h: run.h, session: run.session}
+		s.helper(t, false)
+		results := runRecordSteps(t, run, recordScript(fmt.Sprintf(`import os, sqlite3
+con = sqlite3.connect(os.environ["db"] + "/records.db")
+for sql in %q.split(";")[:3]:
+    con.execute(sql).fetchall()
+for sql in (%q, %q):
+    con.execute("BEGIN")
+    con.execute(sql)
+    con.execute("COMMIT")
+`, reads, bounds, stops)))
+		stopped(t, s, results[0].Content)
+	})
+}

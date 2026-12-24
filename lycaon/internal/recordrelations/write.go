@@ -246,10 +246,11 @@ var validAskRules = []AskRule{AskNone, AskReadScope, AskAllowed}
 
 // WriteDiscriminator selects between operations on the same relation and form
 // by a closed set of typed string values on an agent column (for example
-// secret vs ordinary user questions).
+// secret vs ordinary user questions). Without values of its own it stands for
+// every value of its column.
 type WriteDiscriminator struct {
 	Column string   `yaml:"column"`
-	Values []string `yaml:"values"`
+	Values []string `yaml:"values,omitempty"`
 }
 
 // WriteOperation is one typed operation variant in a relation's write block.
@@ -523,6 +524,18 @@ func (c WriteColumnSpec) opens(col string) bool {
 	return c.References != nil && rowIdentityColumns[col] || col == "state" && len(c.Values) > 0
 }
 
+// resolve gives a discriminator without values those of its column.
+func (w *WriteSpec) resolve() {
+	if w == nil {
+		return
+	}
+	for _, op := range w.Operations {
+		if d := op.Discriminator; d != nil && len(d.Values) == 0 {
+			d.Values = slices.Clone(w.Columns[d.Column].Values)
+		}
+	}
+}
+
 func (w *WriteSpec) validate() error {
 	if w == nil {
 		return nil
@@ -616,6 +629,9 @@ func validateWriteOperation(op *WriteOperation, cols map[string]WriteColumnSpec)
 				return fmt.Errorf("write operation %q discriminator %q repeats value %q", op.ID, col, v)
 			}
 			seenVal[v] = true
+			if len(spec.Values) > 0 && !slices.Contains(spec.Values, v) {
+				return fmt.Errorf("write operation %q discriminator %q names %q, which the column does not take", op.ID, col, v)
+			}
 		}
 	}
 	if !slices.Contains(validSettlePoints, op.Settles) {

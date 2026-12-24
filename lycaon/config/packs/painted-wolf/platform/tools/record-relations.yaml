@@ -305,7 +305,7 @@ relations:
         review_of: agent
         shared_context: agent
         workflow_work_id: agent
-        stop: agent
+        stop: { authority: agent, values: [requested] }
         stop_reason: agent
         outcome: host
         round: host
@@ -333,7 +333,7 @@ relations:
           owner:
             - role: coordinator_workers
           forms: ["update(stop,stop_reason)"]
-          discriminator: { column: stop, values: [requested] }
+          discriminator: { column: stop }
           settles: commit
           service: github.com/lycaon/lycaon/internal/worker.(*WorkerRows).Apply
           effect: host_state
