@@ -17,7 +17,7 @@ import (
 
 func stoppedByAgent(unshownRefusals int) processruns.End {
 	end := processruns.Stopped(processruns.ReasonStoppedByAgent)
-	end.Refusals, end.UnshownRefusals = unshownRefusals, unshownRefusals
+	end.Refusals, end.UnshownRefusals = &unshownRefusals, unshownRefusals
 	return end
 }
 

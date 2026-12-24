@@ -122,7 +122,7 @@ func (r *Output) recordSettled(ctx context.Context, proc *Process) {
 	confinement, refusalsShown := proc.confinementLocked(), proc.refusalsShown
 	r.jobs.mu.Unlock()
 	refusals := confinement.SettledRefusals(ctx)
-	end.Refusals = len(refusals.Refusals) + refusals.Omitted
+	end.Refusals = refusals.Counted()
 	end.UnshownRefusals = max(0, len(refusals.Refusals)-refusalsShown)
 	if failure != "" {
 		end.Failure = r.ScreenCommand(ctx, processCaptureScope(proc), failure)

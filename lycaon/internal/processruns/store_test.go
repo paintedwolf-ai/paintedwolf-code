@@ -43,7 +43,7 @@ func TestFirstTerminalRecordWinsInEveryReportOrder(t *testing.T) {
 	zero := 0
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	exited, stopped := processruns.Exited(true), processruns.Stopped(processruns.ReasonStoppedByAgent)
-	exited.ExitCode, exited.At, exited.Refusals = &zero, at, 2
+	exited.ExitCode, exited.At, exited.Refusals = &zero, at, new(2)
 	stopped.At = at.Add(time.Second)
 
 	events := []struct {
@@ -86,8 +86,9 @@ func TestFirstTerminalRecordWinsInEveryReportOrder(t *testing.T) {
 			}
 			// What nobody saw is unknown: a run is open, seen to end, or lost.
 			observed := got.subState != "" && got.subState != string(processruns.SubStateLost)
-			if (got.endedAt != "") != observed || got.refusals.Valid != observed {
-				t.Fatalf("%s: %+v, want its end and refusals known: %t", label, got, observed)
+			counted := got.subState == string(processruns.SubStateExited)
+			if (got.endedAt != "") != observed || got.refusals.Valid != counted {
+				t.Fatalf("%s: %+v, want its end known: %t, its refusals: %t", label, got, observed, counted)
 			}
 		}
 		if len(order) == 3 {

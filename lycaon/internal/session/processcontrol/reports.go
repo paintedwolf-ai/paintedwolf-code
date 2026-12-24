@@ -84,10 +84,13 @@ func endedRunLine(handle string, run processruns.EndedAttempt) string {
 	if run.Signal != "" {
 		line += " signal=" + run.Signal
 	}
-	if run.Refusals > 0 {
-		line += fmt.Sprintf(" sandbox_refusals=%d", run.Refusals)
+	if run.Refusals != nil && *run.Refusals > 0 {
+		line += fmt.Sprintf(" sandbox_refusals=%d", *run.Refusals)
 	}
 	if run.SubState != processruns.SubStateLost {
+		if run.Refusals == nil {
+			line += " sandbox_refusals=unknown"
+		}
 		line += " finished_at=" + run.At.UTC().Format(time.RFC3339Nano)
 	}
 	return line
