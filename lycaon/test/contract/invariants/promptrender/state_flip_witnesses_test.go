@@ -480,7 +480,7 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 				before:      []projectroot.RootRef{primary},
 				after:       manyRoots,
 				activeID:    manyRoots[0].ID,
-				wantSubstrs: []string{"3 more folders omitted"},
+				wantSubstrs: []string{"More folders omitted: 3"},
 			},
 		}
 		for _, tc := range transitions {

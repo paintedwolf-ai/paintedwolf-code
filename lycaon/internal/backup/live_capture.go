@@ -2,6 +2,7 @@ package backup
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/editoroutbox"
@@ -28,5 +29,8 @@ func captureOpenDirectories(ctx context.Context, source, destination string, usa
 	if err != nil {
 		return err
 	}
-	return workspace.CopySaved(ctx, filepath.Join(source, enginepaths.SessionDatabaseDirName), filepath.Join(destination, enginepaths.SessionDatabaseDirName), copied)
+	if err := workspace.CopySaved(ctx, filepath.Join(source, enginepaths.SessionDatabaseDirName), filepath.Join(destination, enginepaths.SessionDatabaseDirName), copied); err != nil {
+		return fmt.Errorf("%w: %w", ErrCaptureIncomplete, err)
+	}
+	return nil
 }

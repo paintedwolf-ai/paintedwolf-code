@@ -94,10 +94,10 @@ func (f *Frame) seal(ctx context.Context, keys []string, image []byte, key *[32]
 			return err
 		}
 		if len(secret) != len(key) {
-			return damaged("invalid archive seal")
+			return corrupt("invalid archive seal")
 		}
 		if json.Unmarshal(descriptor, transfer) != nil {
-			return damaged("invalid archive seal")
+			return corrupt("invalid archive seal")
 		}
 		copy(key[:], secret)
 		return nil
@@ -128,7 +128,7 @@ func committedArchive(ctx context.Context, in shell.Invocation, digest string) (
 		return ArchiveReview{}, false, ErrConflict
 	}
 	if err == nil && len(commits) != 0 {
-		err = damaged("invalid transfer receipt")
+		err = corrupt("invalid transfer receipt")
 	}
 	return ArchiveReview{}, false, err
 }

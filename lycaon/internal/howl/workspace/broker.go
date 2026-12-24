@@ -202,7 +202,7 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 		mode = "ro"
 		if !b.frame.area.directory.persisted() {
 			if _, err := os.Lstat(path); err == nil {
-				return nil, damaged("database without a ledger")
+				return nil, corrupt("database without a ledger")
 			} else if !errors.Is(err, os.ErrNotExist) {
 				return nil, Unreadable(err)
 			}
@@ -230,11 +230,11 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 		return nil, Unreadable(statErr)
 	}
 	if !missing && (!info.Mode().IsRegular() || info.Size() == 0 && (ready || l.ReadOnly)) {
-		return nil, damaged("empty database")
+		return nil, corrupt("empty database")
 	}
 	if err != nil {
 		if !missing {
-			return nil, damaged("database without an activation record")
+			return nil, corrupt("database without an activation record")
 		}
 		if l.ReadOnly {
 			l.Memory = true
@@ -259,7 +259,7 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 	}
 	if ready {
 		if missing {
-			return nil, damaged("missing database")
+			return nil, corrupt("missing database")
 		}
 		return func() {}, nil
 	}
@@ -278,7 +278,7 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 				return Unreadable(err)
 			}
 			if !info.Mode().IsRegular() || info.Size() == 0 {
-				return damaged("empty database")
+				return corrupt("empty database")
 			}
 			if err := b.frame.area.directory.observeImage(key, info); err != nil {
 				return err
@@ -300,7 +300,7 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 			if n, err := result.RowsAffected(); err != nil {
 				return Unreadable(err)
 			} else if n != 1 {
-				return damaged("missing activation record")
+				return corrupt("missing activation record")
 			}
 			return nil
 		})
