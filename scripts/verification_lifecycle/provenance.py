@@ -25,24 +25,25 @@ from verification_plan import (
 )
 from verification_resources import capacity, profile, worker_budget
 
-SECRET_ENV_RE = re.compile(r"(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY|CREDENTIAL|AUTH)", re.I)
-EXTERNAL_INPUT_VARS = (
-    "PW_TEST_REPLAY_MANIFEST",
-    "PW_SOURCE_SNAPSHOT_COMMIT",
-    "PW_GO_TIMINGS",
-    "LYCAON_BROWSER_BIN",
-    "LYCAON_ENGINE_ROOT",
-    "BIALY_GENERATION_BUNDLE",
-    "BIALY_GENERATION_AUTHORITY",
-    "BIALY_HEADS_DIR",
-    "LYCAON_GIT_REFERENCE",
-    "DOCKER_HOST",
-    "DOCKER_CONTEXT",
-    "DOCKER_CONFIG",
-    "PW_LAUNCH_DESKTOP_ARTIFACT",
-    "PERF_BENCH_BASELINE",
-)
-ACTUAL_TOOL_NAMES = ("git", "go", "bun", "node", "cargo", "rustc")
+# Positively identified nonsecret, repo-local variables from the catalog's declared environment.
+# Any declared variable outside this set is never stored or hashed and marks comparison unverified.
+SAFE_COMPARISON_ENV_NAMES = frozenset({
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TZ", "LANG",
+    "COMMAND_MODE", "__CF_USER_TEXT_ENCODING", "CC", "CXX", "SDKROOT",
+    "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET", "CI", "BENCHMARK",
+    "RUSTFLAGS", "RUSTDOCFLAGS", "NODE_OPTIONS",
+    "GOTOOLCHAIN", "GOPATH", "GOCACHE", "GOMODCACHE", "GOTMPDIR", "GOENV",
+    "GOFLAGS", "GOOS", "GOARCH", "GOMAXPROCS", "GO_TEST_P", "GO_TEST_PARALLEL",
+    "CGO_ENABLED", "CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_FFLAGS", "CGO_LDFLAGS",
+    "CARGO_HOME", "CARGO_TARGET_DIR", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "RUST_BACKTRACE", "RUST_LOG",
+    "BUN_INSTALL",
+    "PW_TEST_WORKERS", "PW_TEST_CAPACITY", "PW_TEST_HOST", "PW_GO_SHARD", "PW_CHANGE_BASE",
+    "PW_ARTIFACT_ROOT", "PW_TEST_ARTIFACT_ROOT", "PW_LOCK_ROOT", "PW_BIN_DIR", "PW_BUILD_DIR",
+    "PW_COMPILER_CACHE_DIR", "PW_HOST_TMPDIR", "PW_TEST_SNAPSHOT_ROOT", "PW_TEST_HOST_PYTHON",
+    "PW_VITEST_MAX_WORKERS", "PW_FUZZ_WORKERS",
+    "PW_TEST_SNAPSHOT_CAPTURE_ATTEMPTS", "PW_TEST_SNAPSHOT_LOCK_TIMEOUT",
+})
+SAFE_COMPARISON_ENV_PREFIXES = ("LC_", "XDG_", "FIXTURE_")
 HASH_CHUNK_BYTES = 65536
 
 
@@ -123,29 +124,26 @@ def platform_identity():
     }
 
 
-def unsupported_external_inputs(environment):
-    reasons = []
-    for key in sorted(environment):
-        value = environment[key]
-        if not value:
-            continue
-        if key.startswith("UPDATE_") and value != "0":
-            reasons.append(f"fixture refresh variable {key} is set")
-        elif key in EXTERNAL_INPUT_VARS:
-            reasons.append(f"external input variable {key} is set")
-    return reasons
+def _is_safe_env_key(key):
+    return key in SAFE_COMPARISON_ENV_NAMES or key.startswith(SAFE_COMPARISON_ENV_PREFIXES)
 
 
-def nonsecret_environment(environment, declaration=None):
+def safe_environment_summary(environment, declaration=None):
+    """Digest positively identified safe nonsecret variables; never store raw values or hash unsupported keys."""
     declared = execution_environment(environment, declaration)
-    entries = {}
+    safe = {}
+    unsupported = []
     for key in sorted(declared):
         value = declared[key]
-        if SECRET_ENV_RE.search(key):
-            entries[key] = {"redacted_sha256": hashlib.sha256(value.encode("utf-8")).hexdigest()}
-        else:
-            entries[key] = value
-    return entries
+        if _is_safe_env_key(key):
+            safe[key] = value
+        elif value:
+            unsupported.append(key)
+    return {
+        "keys": sorted(safe),
+        "digest": canonical_digest(safe),
+        "unsupported_keys": unsupported,
+    }
 
 
 def file_sha256(path):
@@ -169,38 +167,49 @@ def _resolved_file_sha256(path):
     return str(target), file_sha256(target)
 
 
-def pinned_tools(root):
+def required_tool_names(stages, needed_inputs):
+    """Derive required host tool names from resolved stages and catalog worktree input owners."""
+    tools = ["git"]
+    if any(stage.get("kind") == "go" for stage in stages):
+        tools.append("go")
+    if "node_modules" in needed_inputs:
+        tools.extend(["bun", "node"])
+    if "shell_resources" in needed_inputs or any(
+            stage.get("name") in {"den:test:rust", "decide:test"} for stage in stages):
+        tools.extend(["cargo", "rustc"])
+    return tools
+
+
+def pinned_tools(root, tool_names):
     root = Path(root)
     pins = {}
-    gomod = root / "lycaon" / "go.mod"
-    if gomod.is_file():
-        match = re.search(r"^go\s+(\S+)", gomod.read_text(encoding="utf-8", errors="replace"), re.M)
-        if match:
-            pins["go"] = match.group(1)
-    for key, rel in (("bun", ".bun-version"), ("node", ".node-version")):
-        path = root / rel
-        if path.is_file():
-            pins[key] = path.read_text(encoding="utf-8", errors="replace").strip()
-    rust = root / "rust-toolchain.toml"
-    if rust.is_file():
-        match = re.search(r'channel\s*=\s*"([^"]+)"', rust.read_text(encoding="utf-8", errors="replace"))
+    if "go" in tool_names:
+        gomod = root / "lycaon" / "go.mod"
+        if gomod.is_file():
+            match = re.search(r"^go\s+(\S+)", gomod.read_text(encoding="utf-8", errors="replace"), re.M)
+            if match:
+                pins["go"] = match.group(1)
+    if "bun" in tool_names and (root / ".bun-version").is_file():
+        pins["bun"] = (root / ".bun-version").read_text(encoding="utf-8", errors="replace").strip()
+    if "node" in tool_names and (root / ".node-version").is_file():
+        pins["node"] = (root / ".node-version").read_text(encoding="utf-8", errors="replace").strip()
+    if "rustc" in tool_names and (root / "rust-toolchain.toml").is_file():
+        match = re.search(r'channel\s*=\s*"([^"]+)"',
+                          (root / "rust-toolchain.toml").read_text(encoding="utf-8", errors="replace"))
         if match:
             pins["rust"] = match.group(1)
-    gitpin = root / "lycaon" / "config" / "gitengine" / "pin.yaml"
-    if gitpin.is_file():
-        pins["gitengine_pin_sha256"] = file_sha256(gitpin)
     return pins
 
 
-def actual_tools(binary, environment):
-    tools = {}
-    py_path, py_sha = _resolved_file_sha256(sys.executable)
-    tools["python"] = {"path": py_path, "version": sys.version, "sha256": py_sha}
+def actual_tools(binary, environment, tool_names):
+    tools = {
+        "python": {"path": str(Path(sys.executable).resolve(strict=True)), "version": sys.version},
+    }
     if binary:
         task_path, task_sha = _resolved_file_sha256(binary)
         tools["task"] = {"path": task_path, "sha256": task_sha}
     search_path = environment.get("PATH", "")
-    for name in ACTUAL_TOOL_NAMES:
+    for name in tool_names:
         found = shutil.which(name, path=search_path)
         if not found:
             tools[name] = None
@@ -247,8 +256,6 @@ def _directory_digest(directory):
 
 def _node_modules_identity(root, spec, scope):
     modules = Path(root) / "lycaon-den" / "node_modules"
-    if not modules.exists() and not modules.is_symlink():
-        return None
     resolved_modules = modules.resolve(strict=True)
     if not resolved_modules.is_dir():
         raise ValueError("lycaon-den/node_modules is not a directory")
@@ -270,56 +277,38 @@ def _node_modules_identity(root, spec, scope):
             raise ValueError(f"missing staged frontend package {pkg}")
         _, sha = _resolved_file_sha256(pkg_json)
         records[f"pkg:{pkg}"] = sha
-    for meta in (".modules.yaml", ".package-lock.json", ".bun"):
-        meta_path = resolved_modules / meta
-        if meta_path.is_file() and not meta_path.is_symlink():
-            records[f"meta:{meta}"] = file_sha256(meta_path)
-    top_pkgs = []
-    for child in sorted(resolved_modules.iterdir()):
-        if child.name.startswith("."):
-            continue
-        if child.name.startswith("@") and child.is_dir():
-            for scoped in sorted(child.iterdir()):
-                pkg_json = scoped / "package.json"
-                if pkg_json.is_file():
-                    top_pkgs.append([f"{child.name}/{scoped.name}", _resolved_file_sha256(pkg_json)[1]])
-        else:
-            pkg_json = child / "package.json"
-            if pkg_json.is_file():
-                top_pkgs.append([child.name, _resolved_file_sha256(pkg_json)[1]])
-    records["top_packages"] = canonical_digest(top_pkgs)
     return canonical_digest(records)
 
 
 def staged_worktree_identities(root, names, cli=(), data=None):
+    """Hash only the staged worktree inputs declared required by the catalog for this scope."""
     root = Path(root)
     data = data if data is not None else catalog()
     needed, scope = required_worktree_inputs(names, cli, data=data)
     identities = {"required": sorted(needed)}
-    for key, rel in (
-        ("gitengine", "lycaon-den/src-tauri/engine-root/gitengine"),
-        ("ocr", "lycaon-den/src-tauri/engine-root/ocr"),
-        ("binaries", "lycaon-den/src-tauri/binaries"),
-    ):
-        target = root / rel
-        if target.exists() or target.is_symlink():
-            identities[key] = _directory_digest(target)
+    worktree_inputs = data.get("worktree_inputs", {})
+    for input_name in sorted(needed):
+        if input_name == "gitengine":
+            target = root / "lycaon-den" / "src-tauri" / "engine-root" / "gitengine"
+            identities["gitengine"] = _directory_digest(target)
+        elif input_name == "shell_resources":
+            shell_hash = None
+            for candidate in (
+                root / "lycaon-den" / "src-tauri" / "THIRD-PARTY-NOTICES.md",
+                root / "THIRD-PARTY-NOTICES.md",
+            ):
+                if candidate.is_symlink():
+                    raise ValueError(f"shell resource cannot be a symlink: {candidate}")
+                if candidate.is_file() and candidate.stat().st_size > 0:
+                    shell_hash = file_sha256(candidate)
+                    break
+            if shell_hash is None:
+                raise ValueError("missing required shell_resources")
+            identities["shell_resources"] = shell_hash
+        elif input_name == "node_modules":
+            identities["node_modules"] = _node_modules_identity(root, worktree_inputs["node_modules"], scope)
         else:
-            identities[key] = None
-    shell_candidates = (
-        root / "lycaon-den" / "src-tauri" / "THIRD-PARTY-NOTICES.md",
-        root / "THIRD-PARTY-NOTICES.md",
-    )
-    shell_hash = None
-    for candidate in shell_candidates:
-        if candidate.is_symlink():
-            raise ValueError(f"shell resource cannot be a symlink: {candidate}")
-        if candidate.is_file() and candidate.stat().st_size > 0:
-            shell_hash = file_sha256(candidate)
-            break
-    identities["shell_resources"] = shell_hash
-    nm_spec = data.get("worktree_inputs", {}).get("node_modules", {})
-    identities["node_modules"] = _node_modules_identity(root, nm_spec, scope)
+            raise ValueError(f"unsupported worktree input declaration: {input_name}")
     return identities
 
 
@@ -351,40 +340,75 @@ def stage_identities(stages, data, environment, resolved_packages=None):
 
 
 def capture_submission_provenance(root, binary, arguments, plan, environment, data=None):
-    data = data if data is not None else catalog()
-    root_path = Path(root).resolve()
-    cli = request_selection(arguments)
-    revision = resolve_revision_and_base(root_path, environment, strict=False)
+    """Capture host-side comparison provenance without ever failing ordinary verification."""
     try:
-        tools = actual_tools(binary, environment)
-    except (OSError, ValueError):
-        tools = None
+        data = data if data is not None else catalog()
+        root_path = Path(root).resolve()
+        cli = request_selection(arguments)
+        needed, _ = required_worktree_inputs(plan["names"], cli, data=data)
+        tool_names = required_tool_names(plan["stages"], needed)
+        revision = resolve_revision_and_base(root_path, environment, strict=False)
+        prov = {
+            "version": 1,
+            "host": socket.gethostname(),
+            "source_root": str(root_path),
+            "artifact_root": str(artifact_root(root_path).resolve()),
+            "names": list(plan["names"]),
+            "selection": cli,
+            "keep_going": bool(plan.get("keep_going", False)),
+            "workers": worker_budget(environment),
+            "capacity": capacity(),
+            "platform": platform_identity(),
+            "tool_names": tool_names,
+            "actual_tools": actual_tools(binary, environment, tool_names),
+            "environment": safe_environment_summary(environment, data["environment"]),
+            "stages": stage_identities(plan["stages"], data, environment),
+            **revision,
+        }
+        if os.name != "nt":
+            prov["uid"] = os.getuid()
+        return prov
+    except Exception as error:
+        return {"version": 1, "unavailable": str(error)}
+
+
+def receipt_metadata(request, data, source_commit, source_tree, selections, snapshot_root):
+    """Build revision-bound fields sealed into a batch receipt; never fails ordinary execution."""
+    arguments = list(request.get("arguments") or [])
+    selection = request_selection(arguments)
+    meta = {"arguments": arguments, "selection": selection}
+    base = request.get("provenance")
+    if not isinstance(base, dict):
+        return meta
+    if base.get("unavailable"):
+        meta["provenance"] = dict(base)
+        return meta
     try:
-        staged = staged_worktree_identities(root_path, plan["names"], cli, data=data)
-    except (OSError, ValueError):
-        staged = None
-    prov = {
-        "version": 1,
-        "host": socket.gethostname(),
-        "source_root": str(root_path),
-        "artifact_root": str(artifact_root(root_path).resolve()),
-        "names": list(plan["names"]),
-        "selection": cli,
-        "keep_going": bool(plan.get("keep_going", False)),
-        "workers": worker_budget(environment),
-        "capacity": capacity(),
-        "platform": platform_identity(),
-        "pinned_tools": pinned_tools(root_path),
-        "actual_tools": tools,
-        "environment": nonsecret_environment(environment, data["environment"]),
-        "staged_worktree_inputs": staged,
-        "stages": stage_identities(plan["stages"], data, environment),
-        "unsupported_external_inputs": unsupported_external_inputs(environment),
-        **revision,
-    }
-    if os.name != "nt":
-        prov["uid"] = os.getuid()
-    return prov
+        prov = dict(base)
+        prov["source_commit"] = source_commit
+        prov["source_tree"] = source_tree
+        needed, _ = required_worktree_inputs(request["plan"]["names"], selection, data=data)
+        tool_names = required_tool_names(request["plan"]["stages"], needed)
+        prov["tool_names"] = tool_names
+        prov["pinned_tools"] = pinned_tools(snapshot_root, tool_names)
+        prov["staged_worktree_inputs"] = staged_worktree_identities(
+            snapshot_root, request["plan"]["names"], selection, data=data
+        )
+        # Preserve stage race/flag metadata from submission and attach resolved Go packages.
+        stages_by_key = {json.dumps(s, sort_keys=True): s for s in request["plan"]["stages"]}
+        updated_stages = []
+        for stage, recorded in zip(request["plan"]["stages"], prov.get("stages") or []):
+            item = dict(recorded)
+            key = json.dumps(stage, sort_keys=True)
+            if stage.get("kind") == "go" and key in selections:
+                item["resolved_packages"] = list(selections[key])
+            updated_stages.append(item)
+        if len(updated_stages) == len(stages_by_key):
+            prov["stages"] = updated_stages
+        meta["provenance"] = prov
+    except Exception as error:
+        meta["provenance"] = {"version": 1, "unavailable": str(error)}
+    return meta
 
 
 def build_receipt(request, batch_id, source_commit, source_tree, status, code, started_at, evidence,
@@ -407,64 +431,3 @@ def build_receipt(request, batch_id, source_commit, source_tree, status, code, s
     if reason:
         value["reason"] = reason
     return value
-
-
-def receipt_metadata(request, data, source_commit, source_tree, selections, snapshot_root):
-    """Build revision-bound fields sealed into a batch receipt."""
-    arguments = list(request.get("arguments") or [])
-    selection = request_selection(arguments)
-    meta = {"arguments": arguments, "selection": selection}
-    base = request.get("provenance")
-    if isinstance(base, dict):
-        prov = dict(base)
-        prov["source_commit"] = source_commit
-        prov["source_tree"] = source_tree
-        prov["pinned_tools"] = pinned_tools(snapshot_root)
-        env = prov.get("environment") if isinstance(prov.get("environment"), dict) else {}
-        stage_env = {k: v for k, v in env.items() if isinstance(v, str)}
-        prov["stages"] = stage_identities(request["plan"]["stages"], data, stage_env, resolved_packages=selections)
-        try:
-            prov["staged_worktree_inputs"] = staged_worktree_identities(
-                snapshot_root, request["plan"]["names"], selection, data=data
-            )
-        except (OSError, ValueError):
-            prov["staged_worktree_inputs"] = None
-        meta["provenance"] = prov
-    return meta
-
-
-RECEIPT_PATH_RE = re.compile(r"receipt\s+([^\s\)\];]+)")
-
-
-def job_evidence_metadata(root, arguments, log_path):
-    """Extract target, selection, and tested source identity for a completed background job."""
-    args = list(arguments or [])
-    sep = args.index("--") if "--" in args else len(args)
-    names = [a for a in args[:sep] if not a.startswith("-") and "=" not in a] or ["check-fast"]
-    selection = args[sep + 1:] if sep < len(args) else []
-    meta = {"names": names, "selection": selection, "source_commit": None, "source_tree": None,
-            "receipt": None, "historical": True}
-    try:
-        text = Path(log_path).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return meta
-    verification_dir = (artifact_root(root) / "verification").resolve()
-    for match in reversed(list(RECEIPT_PATH_RE.finditer(text))):
-        candidate = Path(match.group(1))
-        try:
-            if candidate.is_symlink():
-                continue
-            resolved = candidate.resolve(strict=True)
-            if not resolved.is_relative_to(verification_dir):
-                continue
-            data = json.loads(resolved.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if isinstance(data, dict) and isinstance(data.get("batch_id"), str) and isinstance(data.get("request"), str):
-            meta["names"] = data.get("names") or names
-            meta["selection"] = data.get("selection") if isinstance(data.get("selection"), list) else selection
-            meta["source_commit"] = data.get("source_commit")
-            meta["source_tree"] = data.get("source_tree")
-            meta["receipt"] = f"{data['batch_id']}/{data['request']}"
-            break
-    return meta

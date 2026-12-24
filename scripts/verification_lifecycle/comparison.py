@@ -15,15 +15,15 @@ from verification_lifecycle.completion import digest as receipt_digest, sealed_r
 from verification_lifecycle.provenance import (
     actual_tools,
     git_output,
-    nonsecret_environment,
     pinned_tools,
     platform_identity,
+    required_tool_names,
     resolve_revision_and_base,
+    safe_environment_summary,
     stage_identities,
     staged_worktree_identities,
-    unsupported_external_inputs,
 )
-from verification_lifecycle.worktree_inputs import verify_worktree_inputs
+from verification_lifecycle.worktree_inputs import required_worktree_inputs, verify_worktree_inputs
 from verification_plan import catalog, execution_environment, request as plan_request, validate_selection
 from verification_resources import capacity, worker_budget
 
@@ -206,13 +206,18 @@ def load_verified_receipt(root, reference):
     prov = receipt.get("provenance")
     if not isinstance(prov, dict) or prov.get("version") != 1:
         fail("prior receipt is missing sealed comparison provenance")
+    if prov.get("unavailable"):
+        fail("prior receipt comparison metadata was unavailable: " + str(prov["unavailable"]))
     if (prov.get("host") != socket.gethostname()
             or prov.get("source_root") != str(root_path)
             or prov.get("artifact_root") != str(art_root.resolve())
             or (os.name != "nt" and prov.get("uid") != os.getuid())):
         fail("prior receipt provenance does not match this host, account, and checkout")
-    if prov.get("unsupported_external_inputs"):
-        fail("prior receipt used unsupported external inputs: " + "; ".join(prov["unsupported_external_inputs"]))
+    prior_env = prov.get("environment")
+    if not isinstance(prior_env, dict) or not isinstance(prior_env.get("digest"), str):
+        fail("prior receipt is missing environment provenance")
+    if prior_env.get("unsupported_keys"):
+        fail("prior receipt used unsupported environment inputs: " + ", ".join(prior_env["unsupported_keys"]))
     if prov.get("comparison_base_error"):
         fail("prior receipt had invalid comparison base: " + str(prov["comparison_base_error"]))
     if prov.get("actual_tools") is None or prov.get("staged_worktree_inputs") is None:
@@ -283,18 +288,18 @@ def compare_receipt(root, cli_args, environment=None, binary=None):
             current_commit=current_commit,
         )
 
-    external = unsupported_external_inputs(environment)
-    if external:
-        unverified("unsupported external inputs: " + "; ".join(external))
+    data = catalog()
+    current_env_input = {**environment, "PW_TEST_WORKERS": str(worker_budget(environment))}
+    current_env_summary = safe_environment_summary(current_env_input, data["environment"])
+    if current_env_summary["unsupported_keys"]:
+        unverified("unsupported environment inputs: " + ", ".join(current_env_summary["unsupported_keys"]))
 
     try:
         validate_selection(targets, selection)
     except ValueError as error:
         unverified(f"invalid target or selection: {error}")
 
-    data = catalog()
-    effective_env = execution_environment({**environment, "PW_TEST_WORKERS": str(worker_budget(environment))},
-                                          data["environment"])
+    effective_env = execution_environment(current_env_input, data["environment"])
     try:
         plan = plan_request(raw_arguments, effective_env)
     except ValueError as error:
@@ -311,6 +316,8 @@ def compare_receipt(root, cli_args, environment=None, binary=None):
     try:
         verify_worktree_inputs(root_path, targets, selection, data=data)
         revision = resolve_revision_and_base(root_path, environment, strict=True)
+        needed, _ = required_worktree_inputs(plan["names"], selection, data=data)
+        tool_names = required_tool_names(plan["stages"], needed)
         current_prov = {
             "names": list(plan["names"]),
             "selection": list(selection),
@@ -318,11 +325,10 @@ def compare_receipt(root, cli_args, environment=None, binary=None):
             "workers": worker_budget(environment),
             "capacity": capacity(),
             "platform": platform_identity(),
-            "pinned_tools": pinned_tools(root_path),
-            "actual_tools": actual_tools(_resolve_task_binary(root_path, binary, environment), environment),
-            "environment": nonsecret_environment(
-                {**environment, "PW_TEST_WORKERS": str(worker_budget(environment))}, data["environment"]
-            ),
+            "tool_names": tool_names,
+            "pinned_tools": pinned_tools(root_path, tool_names),
+            "actual_tools": actual_tools(_resolve_task_binary(root_path, binary, environment), environment, tool_names),
+            "environment": current_env_summary,
             "staged_worktree_inputs": staged_worktree_identities(root_path, plan["names"], selection, data=data),
             "stages": stage_identities(plan["stages"], data, effective_env),
             **revision,

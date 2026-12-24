@@ -170,10 +170,12 @@ class ComparisonExecutionTests(support.BatchFixture):
         self.assertEqual(code, 1, payload)
         self.assertIn("platform", payload["differences"])
 
-        # 10. Staged worktree input change invalidates reuse.
+        # 10. Staged worktree input change invalidates reuse when declared required by the catalog.
+        self.catalog["worktree_inputs"] = {"gitengine": {"targets": {"build": []}}}
+        self.save_catalog()
         support.stage_fixture_gitengine(self.repo, git_version="9.9.9")
         (self.repo / ".gitignore").write_text(".task/\n.bin/\nlycaon-den/src-tauri/engine-root/gitengine/\n")
-        self.git("add", ".gitignore", "lycaon/config/gitengine/pin.yaml")
+        self.git("add", ".gitignore", "scripts/verification-plan.json", "lycaon/config/gitengine/pin.yaml")
         self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                  "commit", "-qm", "Stage gitengine fixture")
         staged_receipt, staged_ref, _, _ = self.complete_receipt("build")
@@ -245,15 +247,34 @@ class ComparisonExecutionTests(support.BatchFixture):
         self.assertIn("symlink", payload["reason"])
 
     def test_unsupported_external_inputs_and_capture_race_return_unverified(self):
+        self.catalog["environment"]["prefixes"].extend(["UPDATE_", "LYCAON_", "GITHUB_"])
+        self.save_catalog()
+        self.git("add", "scripts/verification-plan.json")
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "Declare additional catalog env prefixes")
         receipt, ref, _, _ = self.complete_receipt("build")
+        # Sealed receipt never stores raw environment values.
+        receipt_text = (self.artifacts / "verification" / receipt["batch_id"] / f"{receipt['request']}.json").read_text()
+        self.assertNotIn(self.env["PATH"], receipt_text)
 
-        # Unsupported external inputs return 2 (unverified).
+        # Unsupported or secret declared environment inputs return 2 (unverified) without hashing secrets.
         for env_key, env_val in (("UPDATE_REPORT_GOLDEN", "1"), ("PW_TEST_REPLAY_MANIFEST", "/tmp/replay.json"),
-                                 ("LYCAON_BROWSER_BIN", "/usr/bin/chromium")):
+                                 ("LYCAON_BROWSER_BIN", "/usr/bin/chromium"), ("GITHUB_TOKEN", "super-secret-value")):
             with self.subTest(env_key=env_key):
                 code, payload, _ = self.run_compare(ref, "build", env={**self.env, env_key: env_val})
                 self.assertEqual(code, 2, payload)
-                self.assertIn("unsupported external inputs", payload["reason"])
+                self.assertIn("unsupported environment inputs", payload["reason"])
+                self.assertIn(env_key, payload["reason"])
+                self.assertNotIn(env_val, json.dumps(payload))
+
+        # Ordinary verification survives unavailable comparison metadata and comparison returns unverified.
+        surviving, surviving_ref, _, _ = self.complete_receipt(
+            "build", env={**self.env, "PW_CHANGE_BASE": "not-a-valid-commit-oid"}
+        )
+        self.assertEqual(surviving["status"], "passed")
+        code, payload, _ = self.run_compare(surviving_ref, "build")
+        self.assertEqual(code, 2, payload)
+        self.assertIn("comparison base", payload["reason"])
 
         # Capture race (source never settles during capture) returns 2 (unverified).
         racy_snapshot = self.scripts / "test-source-snapshot.sh"
