@@ -188,7 +188,8 @@ class TierReachTests(unittest.TestCase):
     def test_named_digest_selection_is_visible_to_tier_coverage(self):
         with tempfile.TemporaryDirectory() as tmp:
             catalog = Path(tmp) / "plan.json"
-            selection = {"tests": ["TestFirst", "TestSecond"]}
+            selection = {"packages": ["./internal/portablepython", "./internal/toolhost"],
+                         "tests": ["TestFirst", "TestSecond"]}
             configuration = json.loads(planning.CATALOG.read_text())
             configuration["go"]["test:wiring"]["named_selectors"] = {"pair": selection}
 
@@ -197,21 +198,29 @@ class TierReachTests(unittest.TestCase):
 
             write()
             with patch.object(planning, "CATALOG", catalog):
-                flags = planning.go_selection(["--named-tests", "test:wiring/pair"], "test:digest")["flags"]
-                self.assertEqual(flags, ["-run=^(TestFirst|TestSecond)$"])
-                runs = tier_runs.go_runs(["test:digest"], ["./internal/portablepython", "--named-tests", "test:wiring/pair"],
+                selected = planning.go_selection(["--named-tests", "test:wiring/pair"], "test:digest")
+                self.assertEqual(selected["flags"], ["-run=^(TestFirst|TestSecond)$"])
+                self.assertEqual(selected["packages"], selection["packages"])
+                with self.assertRaises(ValueError):
+                    planning.go_selection(["./internal/pythonhttp", "--named-tests", "test:wiring/pair"], "test:digest")
+                runs = tier_runs.go_runs(["test:digest"], ["--named-tests", "test:wiring/pair"],
                                          "staged", "linux", "amd64", {}, MODULE, {})
                 self.assertEqual(len(runs), 1)
-                self.assertTrue(runs[0].selects_package("internal/portablepython"))
+                for package in ("internal/portablepython", "internal/toolhost"):
+                    self.assertTrue(runs[0].selects_package(package))
                 self.assertTrue(runs[0].selects_name("TestSecond"))
                 self.assertFalse(runs[0].selects_name("TestSecondExtra"))
                 with self.assertRaises(ValueError):
-                    planning.named_test_pattern("test:wiring/unknown")
-                for invalid in (["TestFirst", "TestFirst"], ["Test.*"], [], "TestFirst"):
-                    selection["tests"] = invalid
+                    planning.named_tests("test:wiring/unknown")
+                valid = dict(selection)
+                for field, invalid in (*(("tests", value) for value in
+                                         (["TestFirst", "TestFirst"], ["Test.*"], [], "TestFirst")),
+                                       *(("packages", value) for value in
+                                         (["./a", "./a"], ["./a/..."], ["a"], [], None))):
+                    selection.update(valid, **{field: invalid})
                     write()
-                    with self.assertRaises(ValueError):
-                        planning.named_test_pattern("test:wiring/pair")
+                    with self.subTest(field=field, invalid=invalid), self.assertRaises(ValueError):
+                        planning.named_tests("test:wiring/pair")
 
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -256,6 +265,16 @@ class TierReachTests(unittest.TestCase):
         self.assertEqual(found(run("other test", name="^TestSubtests$"), named=()),
                          {"TestAlwaysSkips", "TestSubtestSkipsOnly", *found(run("plain"))} - never,
                          "a test no run selects is one finding, not one for each subtest")
+
+    def test_a_named_list_declares_exactly_the_packages_of_its_tests(self):
+        def found(packages, tests):
+            selection = {"packages": packages, "tests": tests}
+            return tier_reach.misplaced_names(self.index, {"recipe": {"named_selectors": {"list": selection}}, "other": {}})
+
+        self.assertEqual(found(["./pkg", "./sub"], ["TestPlain", "TestSubtests"]), [])
+        self.assertEqual(found(["./pkg"], ["TestPlain", "TestSubtests"]),
+                         ["recipe/list: no package of the list defines TestSubtests"])
+        self.assertEqual(found(["./pkg", "./sub"], ["TestPlain"]), ["recipe/list: ./sub defines none of its tests"])
 
     def test_platform_switch_and_raced_tags_are_judged_per_run(self):
         self.assertIn("TestLinuxOnlyBySwitch", self.verdicts([run("mac", goos="darwin")]))

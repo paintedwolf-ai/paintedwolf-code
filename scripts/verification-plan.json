@@ -121,6 +121,9 @@
       "report_all_failures": true,
       "named_selectors": {
         "release-candidate-corpus": {
+          "packages": [
+            "./test/contract/release"
+          ],
           "tests": [
             "TestReleaseCandidateCorpusIdentity"
           ]
@@ -162,6 +165,14 @@
       "named_selectors": {
         "portable-python-managed-secrets": {
           "minimum_outcomes": 274,
+          "packages": [
+            "./internal/app/execution",
+            "./internal/portablepython",
+            "./internal/pythonhttp",
+            "./internal/toolhost",
+            "./test/contract/database",
+            "./test/wiring/commands"
+          ],
           "tests": [
             "TestCommandCurlCodedEmptyAndStreamLimit",
             "TestCommandCurlManagedDeliveryAcross307And308",
@@ -2196,7 +2207,6 @@
       "run": [
         "test:digest",
         "--",
-        "./test/contract/release",
         "--named-tests",
         "test:digest/release-candidate-corpus"
       ],
