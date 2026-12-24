@@ -83,12 +83,26 @@ const (
 
 // MintItem gives out the session's next item number, for good.
 func (s *SQLStore) MintItem(ctx context.Context, sessionID string) (int64, error) {
-	return s.queries.MintSessionProgressItem(ctx, db.MintSessionProgressItemParams{SessionID: normalizeKey(sessionID), UpdatedAt: timelayout.Format(time.Now())})
+	return s.mint(ctx, func(q *db.Queries, now string) (int64, error) {
+		return q.MintSessionProgressItem(ctx, db.MintSessionProgressItemParams{SessionID: normalizeKey(sessionID), UpdatedAt: now})
+	})
 }
 
 // MintCheck gives out the session's next check number, for good.
 func (s *SQLStore) MintCheck(ctx context.Context, sessionID string) (int64, error) {
-	return s.queries.MintSessionProgressCheck(ctx, db.MintSessionProgressCheckParams{SessionID: normalizeKey(sessionID), UpdatedAt: timelayout.Format(time.Now())})
+	return s.mint(ctx, func(q *db.Queries, now string) (int64, error) {
+		return q.MintSessionProgressCheck(ctx, db.MintSessionProgressCheckParams{SessionID: normalizeKey(sessionID), UpdatedAt: now})
+	})
+}
+
+// mint needs a transaction, because a query outside one runs on a read-only
+// connection even when it writes.
+func (s *SQLStore) mint(ctx context.Context, next func(*db.Queries, string) (int64, error)) (number int64, err error) {
+	err = db.InTx(ctx, s.database, nil, nil, func(q *db.Queries, _ *sql.Tx) error {
+		number, err = next(q, timelayout.Format(time.Now()))
+		return err
+	})
+	return number, err
 }
 
 // CheckWritesTx refuses writes that WriteTx would refuse now.
