@@ -82,6 +82,10 @@ func (r *tableReads) set(on bool) {
 // them through its route's authority.
 var identityTables = []string{"sessions", "projects", "project_roots"}
 
+// openingMessages is read only for the message that opened a turn. That message
+// is there before the turn, whose own table is declared.
+const openingMessages = "messages"
+
 // A watch wakes for the tables its relation declares, so a relation's reader
 // may read no other host table: a change there would leave the watch showing
 // rows that an ordinary query no longer returns.
@@ -144,7 +148,7 @@ func TestWatchedRelationsDeclareTheTablesTheyRead(t *testing.T) {
 			t.Errorf("%s: no rows; its reader did not reach everything it reads", relation.Name)
 		}
 		for _, table := range slices.Sorted(maps.Keys(reads.tables)) {
-			if declared[table] || slices.Contains(identityTables, table) || !hostTable(t, app, table) {
+			if declared[table] || slices.Contains(identityTables, table) || table == openingMessages || !hostTable(t, app, table) {
 				continue
 			}
 			t.Errorf("%s reads %s and does not declare it as a revision input", relation.Name, table)
@@ -208,7 +212,9 @@ func seedWatchedRows(t *testing.T, app *ServeApp, sess *wire.Session, root strin
 	}, nil, ""))
 	claimed, err := scans.Runs.ClaimNext(t.Context())
 	testutil.FailErr(t, "claim scan", err)
-	_, err = scans.Runs.MarkComplete(t.Context(), claimed, &scanoutput.Result{FindingsCount: 1, Findings: []wire.SecurityFinding{{
+	_, err = scans.Runs.MarkComplete(t.Context(), claimed, &scanoutput.Result{FindingsCount: 1, Warnings: []wire.ScanWarning{{
+		Kind: wire.ScanWarningFilePartialParse, File: "a.go", Message: "Unreadable part",
+	}}, Findings: []wire.SecurityFinding{{
 		RuleID: "rule-1", Level: wire.FindingLevelHigh, Message: "Unchecked input",
 		Fingerprints: wire.SecurityFindingFingerprints{Primary: "finding-1"},
 	}}})

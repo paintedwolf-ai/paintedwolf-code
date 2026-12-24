@@ -308,6 +308,18 @@ relations:
         - { store: main, table: workers, contract: transactional }
         - { store: main, table: worker_rounds, contract: transactional }
         - { store: main, table: worker_jobs, contract: transactional }
+        - { store: main, table: worker_results, contract: transactional }
+        - { store: main, table: worker_result_dispositions, contract: transactional }
+        - { store: main, table: worker_round_openings, contract: transactional }
+        - { store: main, table: worker_messages, contract: transactional }
+        - { store: main, table: worker_message_reads, contract: transactional }
+        - { store: main, table: worker_message_blocks, contract: transactional }
+        - { store: main, table: worker_reply_requests, contract: transactional }
+        - { store: main, table: worker_prerequisites, contract: transactional }
+        - { store: main, table: worker_decisions, contract: transactional }
+        - { store: main, table: worker_workspace_preparations, contract: transactional }
+        - { store: main, table: wait_leases, contract: transactional }
+        - { store: main, table: checkpoints, contract: transactional }
       keys:
         - { columns: [worker_id], stability: stable, disclosure: retained }
   worker_rounds:
@@ -408,6 +420,14 @@ relations:
       revision_scope: project
       revision_inputs:
         - { store: main, table: workflow_runs, contract: transactional }
+        - { store: main, table: workflow_run_manifests, contract: transactional }
+        - { store: main, table: workflow_scan_bindings, contract: transactional }
+        - { store: main, table: session_workflows, contract: transactional }
+        - { store: main, table: session_source_turns, contract: transactional }
+        - { store: main, table: project_promotions, contract: transactional }
+        - { store: main, table: worker_jobs, contract: transactional }
+        - { store: main, table: code_scans, contract: transactional }
+        - { store: source_catalog, contract: observed }
       keys:
         - { columns: [run_id], stability: stable, disclosure: retained }
   review_assignments:
@@ -600,6 +620,9 @@ relations:
         - { store: main, table: assessment_scan_bindings, contract: transactional }
         - { store: main, table: history_pruned_bodies, contract: transactional }
         - { store: main, table: scan_finding_entries, contract: transactional }
+        - { store: main, table: scan_finding_events, contract: transactional }
+        - { store: main, table: workflow_runs, contract: transactional }
+        - { store: main, table: workflow_scan_bindings, contract: transactional }
       keys:
         - { columns: [group_id], stability: stable, disclosure: retained }
   scan_coverage:
@@ -823,6 +846,8 @@ relations:
       revision_scope: session
       revision_inputs:
         - { store: process_registry, contract: observed }
+        - { store: main, table: scan_finding_entries, contract: transactional }
+        - { store: main, table: scan_finding_events, contract: transactional }
       keys:
         - { columns: [rerun_key], stability: stable, disclosure: retained }
   endpoint_readiness:
