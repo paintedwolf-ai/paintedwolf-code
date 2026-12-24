@@ -82,6 +82,7 @@ func holdsWord(node *gotreesitter.Node, w *treeWalk) bool {
 func isWordRune(r rune) bool {
 	return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)
 }
+
 // isParameters excludes the columns of an SQL table, which are its content.
 func isParameters(node *gotreesitter.Node, w *treeWalk) bool {
 	kind := node.Type(w.lang)
