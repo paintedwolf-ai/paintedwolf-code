@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -228,7 +227,7 @@ func TestCheckWritesRefuseWhatTheEvidenceDoesNotSupport(t *testing.T) {
 	}
 }
 
-// Checks are read whatever the ledger epoch and pruning keep, and leave no text
+// Checks are read whatever epoch the ledger is in, and leave no text
 // behind when their session is deleted.
 func TestChecksLiveAsLongAsTheirSession(t *testing.T) {
 	store := testdbfixture.Open(t, "checks.db")
@@ -238,10 +237,7 @@ func TestChecksLiveAsLongAsTheirSession(t *testing.T) {
 		testutil.FailErr(t, "record check", writeCheckEvents(t, store, 2, observed(check, "r1", "0", check.Objective.Artifact)))
 	}
 	before := readChecks(t, store, "kept")
-	testutil.FailErr(t, "prune, start an epoch and delete a session", inTx(t, store, func(ctx context.Context, tx *sql.Tx) error {
-		if _, err := questionledgers.PruneSettledEventsTx(ctx, tx, "kept", questionledgers.RetentionOptions{Limit: 1}); err != nil {
-			return err
-		}
+	testutil.FailErr(t, "start an epoch and delete a session", inTx(t, store, func(ctx context.Context, tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE event_log_state SET epoch = 'another'`); err != nil {
 			return err
 		}

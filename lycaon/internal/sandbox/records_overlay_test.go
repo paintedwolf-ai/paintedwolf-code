@@ -162,9 +162,9 @@ func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
 		}
 		return toolcontract.Retired(name)
 	}
-	beforePreview, err := TranslateReleasedSelectors([]string{"handoff_*"}, nil, catalog, toolcontract.Retired)
+	beforePreview, _, err := TranslateReleasedSelectors([]string{"handoff_*"}, nil, catalog, toolcontract.Retired)
 	testutil.FailErr(t, "TranslateReleasedSelectors before preview retirement", err)
-	afterPreview, err := TranslateReleasedSelectors([]string{"handoff_*"}, nil, catalog, withPreviewRetired)
+	afterPreview, _, err := TranslateReleasedSelectors([]string{"handoff_*"}, nil, catalog, withPreviewRetired)
 	testutil.FailErr(t, "TranslateReleasedSelectors after preview retirement", err)
 	if !slices.Equal(beforePreview, afterPreview) {
 		t.Fatalf("retiring preview tool changed handoff_* expansion: before=%v after=%v", beforePreview, afterPreview)
@@ -207,14 +207,14 @@ func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
 			},
 		},
 	}}
-	gotMulti, err := TranslateReleasedSelectors([]string{"ask_user"}, nil, multiOpCat, toolcontract.Retired)
+	gotMulti, _, err := TranslateReleasedSelectors([]string{"ask_user"}, nil, multiOpCat, toolcontract.Retired)
 	testutil.FailErr(t, "TranslateReleasedSelectors multi-op", err)
 	if !slices.Equal(gotMulti, []string{"user_questions.ask", "user_questions.ask_secret"}) {
 		t.Fatalf("multi-op ask_user = %v, want [user_questions.ask user_questions.ask_secret]", gotMulti)
 	}
 
 	// Public successor "command" alone on an unmapped retired tool must fail closed.
-	_, err = TranslateReleasedSelectors(
+	_, _, err = TranslateReleasedSelectors(
 		[]string{"legacy_unmapped_tool"},
 		append(toolcontract.ReleasedV102ToolInventory(), "legacy_unmapped_tool"),
 		catalog,
@@ -231,12 +231,48 @@ func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
 	}
 
 	// Unknown selector and unknown operation ID must fail closed.
-	_, err = TranslateReleasedSelectors([]string{"nonexistent_glob_*"}, nil, catalog, toolcontract.Retired)
+	_, err = NarrowProfileRecords(base, RecordsOverlay{DenyTools: []string{"nonexistent_glob_*"}})
 	if !errors.As(err, &transErr) || transErr.Reason != OverlayErrUnknownSelector {
 		t.Fatalf("unknown glob err = %v, want *OverlayTranslationError(%s)", err, OverlayErrUnknownSelector)
 	}
 	if _, err := NarrowProfileRecords(base, RecordsOverlay{DenyRecordWriteOperations: []string{"speculative.unshipped_op"}}); err == nil {
 		t.Fatal("NarrowProfileRecords accepted speculative unshipped operation ID")
+	}
+}
+
+// Every command a profile's programs can run can be denied by its name, and a
+// denied command takes no record write away.
+func TestAProfileCanDenyEachCommand(t *testing.T) {
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	testutil.FailErr(t, "command catalog", err)
+	released := toolcontract.ReleasedV102ToolInventory()
+	for _, command := range catalog.Commands {
+		if slices.Contains(released, command.Name) {
+			continue
+		}
+		operations, unknown, err := TranslateReleasedSelectors([]string{command.Name}, nil, nil, nil)
+		if err != nil || len(operations) != 0 || len(unknown) != 0 {
+			t.Errorf("deny %s = %v, unknown %v, %v", command.Name, operations, unknown, err)
+		}
+	}
+}
+
+// v1.0.2 loaded a profile whatever names it denied, so an installed one still
+// loads, and its other denials hold.
+func TestAnInstalledProfileLoadsWithAnUnknownDenial(t *testing.T) {
+	profiles, err := LoadToolProfilesWithCatalog(packCatalog(t, map[string]string{
+		"tools/profiles/custom.yaml": "id: custom\nrecord_writes: [coordination]\ntools:\n  command: true\ndeny_tools: [no_such_tool, no_such_*, pytest, task]\n",
+	}))
+	testutil.FailErr(t, "load profiles", err)
+	if len(profiles) != 1 {
+		t.Fatalf("profiles = %+v, want the installed one", profiles)
+	}
+	custom := profiles[0]
+	if !custom.ToolDenied("no_such_tool") || !custom.ToolDenied("pytest") {
+		t.Errorf("denials = %v", custom.DenyTools)
+	}
+	if !slices.Contains(custom.DenyRecordWriteOperations, "workers.insert") {
+		t.Errorf("denied operations = %v, want those of task", custom.DenyRecordWriteOperations)
 	}
 }
 

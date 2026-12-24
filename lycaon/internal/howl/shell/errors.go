@@ -351,7 +351,7 @@ func RecoveryTarget(reason ErrorKind, err error) (string, bool) {
 
 // Use SQLite lexer tokens only to narrow a failed lookup, never to infer
 // authority. Compound statements, expressions and quoted names stay ambiguous.
-func (s *session) lookupFailure(tokens []string, err error) error {
+func (s *session) lookupFailure(ctx context.Context, tokens []string, err error) error {
 	if len(tokens) == 5 && tokens[4] == ";" {
 		tokens = tokens[:4]
 	}
@@ -362,7 +362,7 @@ func (s *session) lookupFailure(tokens []string, err error) error {
 	if (col != "*" && !lookupName(col)) || !lookupName(name) {
 		return err
 	}
-	holder, holderErr := s.store.policy.Holder(s.store.c, name)
+	holder, holderErr := s.store.policy.Holder(ctx, s.store.c, name)
 	if holderErr != nil || holder == "" {
 		return &lookupFailure{cause: err}
 	}

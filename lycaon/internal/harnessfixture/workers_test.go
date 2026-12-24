@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -128,6 +129,7 @@ func (h *scriptedHarness) dispatch(childID string, scope api.TaskScope, files []
 	if claimed.ID != id {
 		h.t.Fatal("claimed a different job")
 	}
+	testdbseed.InsertWorkerRound(h.t, h.database, id)
 	return claimed
 }
 

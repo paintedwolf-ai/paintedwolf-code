@@ -186,6 +186,17 @@ func (m *Module) RollbackStatementWrite() {
 	m.staging.stmtSnap = nil
 }
 
+// StatementInserts returns the rowids of the rows the running statement staged.
+func (m *Module) StatementInserts() []string {
+	var out []string
+	for _, r := range m.staging.mutations[len(m.staging.stmtSnap.mutations):] {
+		if r.Op == recordrelations.RequestInsert {
+			out = append(out, strconv.FormatInt(r.rowID, 10))
+		}
+	}
+	return out
+}
+
 // CommitStatementWrite clears the statement-level snapshot after a DML
 // statement succeeds.
 func (m *Module) CommitStatementWrite() {

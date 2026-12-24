@@ -44,6 +44,19 @@ type lineageHistory struct {
 	steps   []string
 }
 
+func newLineageHistory(t *testing.T, seed uint64) *lineageHistory {
+	t.Helper()
+	f := newRetainedLaneFixture(t, map[string][]byte{"seed.txt": []byte("seed")}, false)
+	coordinator, err := f.manager.CheckpointCoordinator()
+	testutil.FailErr(t, "checkpoint coordinator", err)
+	f.lanes.Checkpoints = coordinator
+	return &lineageHistory{
+		retainedLaneFixture: f, rng: rand.New(rand.NewPCG(seed, 1)),
+		jobs: map[string]*modelJob{}, workers: map[string]string{}, base: map[string]string{},
+		latest: map[string]string{}, running: map[string]*api.WorkerTask{}, project: map[string]string{"seed.txt": "seed"},
+	}
+}
+
 func (h *lineageHistory) note(format string, args ...any) {
 	h.steps = append(h.steps, fmt.Sprintf(format, args...))
 }
@@ -111,8 +124,8 @@ func pick[T any](rng *rand.Rand, from []T) (T, bool) {
 	return from[rng.IntN(len(from))], true
 }
 
-// hire adds a worker, on a finished result half the time.
-func (h *lineageHistory) hire(t *testing.T) {
+// hire adds a worker whose first round starts on base, or on the project.
+func (h *lineageHistory) hire(t *testing.T, base string) string {
 	name := fmt.Sprintf("w%d", len(h.workers))
 	child := "child-" + name
 	now := timelayout.Format(time.Now().UTC())
@@ -123,11 +136,9 @@ func (h *lineageHistory) hire(t *testing.T) {
 		Name: name, AgentType: "implementer", ScopeMode: "write", ChildSessionID: child,
 	})
 	h.must(t, "create worker", err)
-	h.workers[name] = w.WorkerID
-	if base, ok := pick(h.rng, h.finished(func(*modelJob) bool { return true })); ok && h.rng.IntN(2) == 0 {
-		h.base[name] = base
-	}
-	h.note("hire %s on %q", name, h.base[name])
+	h.workers[name], h.base[name] = w.WorkerID, base
+	h.note("hire %s on %q", name, base)
+	return name
 }
 
 func (h *lineageHistory) start(t *testing.T, name string) {
@@ -402,7 +413,11 @@ func (h *lineageHistory) step(t *testing.T) {
 	open := h.finished(func(j *modelJob) bool { return j.status == api.WorkerMergeStatusPending && !j.shelved })
 	switch roll := h.rng.IntN(20); {
 	case roll < 2 && len(h.workers) < 4 || len(h.workers) == 0:
-		h.hire(t)
+		base := ""
+		if h.rng.IntN(2) == 0 {
+			base, _ = pick(h.rng, h.finished(func(*modelJob) bool { return true }))
+		}
+		h.hire(t, base)
 	case roll < 7:
 		act(idle, h.start)
 	case roll < 12:
@@ -425,21 +440,29 @@ func (h *lineageHistory) step(t *testing.T) {
 func TestAResultLandsWithExactlyWhatItWasBuiltOn(t *testing.T) {
 	for seed := range uint64(16) {
 		t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
-			f := newRetainedLaneFixture(t, map[string][]byte{"seed.txt": []byte("seed")}, false)
-			coordinator, err := f.manager.CheckpointCoordinator()
-			testutil.FailErr(t, "checkpoint coordinator", err)
-			f.lanes.Checkpoints = coordinator
-			h := &lineageHistory{
-				retainedLaneFixture: f, rng: rand.New(rand.NewPCG(seed, 1)),
-				jobs: map[string]*modelJob{}, workers: map[string]string{}, base: map[string]string{},
-				latest: map[string]string{}, running: map[string]*api.WorkerTask{}, project: map[string]string{"seed.txt": "seed"},
-			}
+			h := newLineageHistory(t, seed)
 			for range 40 {
 				h.step(t)
 				h.check(t)
 			}
 		})
 	}
+}
+
+// A result that lands inside another one also moves the project for whatever was
+// built on it alone. Random histories seldom reach that shape.
+func TestALandingComparesWhatWasBuiltOnTheResultsItCarries(t *testing.T) {
+	h := newLineageHistory(t, 0)
+	round := func(worker string) string {
+		h.start(t, worker)
+		h.finish(t, worker)
+		return h.latest[worker]
+	}
+	first := h.hire(t, "")
+	shared := round(first)
+	round(h.hire(t, shared))
+	h.land(t, round(first))
+	h.check(t)
 }
 
 // A worker cannot start on a round that has no result yet.
