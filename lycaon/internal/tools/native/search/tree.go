@@ -48,7 +48,7 @@ const (
 
 func runTree(inv *invocation) error {
 	r := &treeRun{inv: inv, walker: newWalker(inv), full: inv.flag("-f"), json: inv.flag("-J"), level: -1,
-		selection: treeSelection{all: inv.flag("-a"), dirsOnly: inv.flag("-d"), gitignore: inv.flag("--gitignore"), ignores: ignoreScopes{}}}
+		selection: treeSelection{all: inv.flag("-a"), dirsOnly: inv.flag("-d"), gitignore: inv.flag("--gitignore"), ignores: newIgnoreScopes(inv.ctx)}}
 	defer r.walker.close()
 	if value, ok := inv.value("-L"); ok {
 		level, err := strconv.Atoi(value)

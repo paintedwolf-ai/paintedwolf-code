@@ -16,7 +16,7 @@ import (
 func Files() map[string]string {
 	return map[string]string{
 		"docs/a.txt": "alpha\nneedle\n", "docs/b.txt": "beta\n", "docs/sub/c.txt": "gamma\n", "docs/sub/d.txt": "delta\n",
-		"other/a.txt": "alpha\n", "other/b.txt": "beta\n", "empty/": "",
+		"other/a.txt": "alpha\n", "other/b.txt": "beta\n", "empty/": "", ".gitignore": "*.log\n",
 	}
 }
 
@@ -43,6 +43,9 @@ func changes() []change {
 		{"delete a file", nil, []string{"docs/a.txt"}, func(root string) error { return os.Remove(at(root, "docs/a.txt")) }},
 		{"rename a folder", nil, []string{"docs/sub", "docs/moved"}, func(root string) error { return os.Rename(at(root, "docs/sub"), at(root, "docs/moved")) }},
 		{"rename the top folder", nil, []string{"docs", "moved"}, func(root string) error { return os.Rename(at(root, "docs"), at(root, "moved")) }},
+		{"write an ignore file", []string{".gitignore"}, nil, write(".gitignore", "other/\n")},
+		{"create an ignore file below", nil, []string{"docs/.gitignore"}, write("docs/.gitignore", "b.txt\nsub/\n")},
+		{"create an ignore file of the other name", nil, []string{".ignore"}, write(".ignore", "docs/\n")},
 		{"write behind a link", []string{"other/a.txt"}, nil, write("other/a.txt", "needle behind\n")},
 		{"point a link elsewhere", nil, []string{"link.txt"}, func(root string) error {
 			if err := os.Remove(at(root, "link.txt")); err != nil {
@@ -64,6 +67,8 @@ func Check(t *testing.T, start func(t *testing.T) (root string, run func(context
 	altered := 0
 	for _, change := range changes() {
 		root, run := start(t)
+		root, err := filepath.EvalSymlinks(root)
+		testutil.FailErr(t, "resolve the root", err)
 		testutil.FailErr(t, "link into another folder", os.Symlink("other/a.txt", filepath.Join(root, Link)))
 		var reads pathreads.Set
 		before := run(pathreads.WithObserver(t.Context(), reads.Add))

@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/pathreads"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -37,6 +38,7 @@ type Scope struct {
 	collapsed    []gitignore.Pattern
 	boundaries   []string
 	identity     string
+	reads        pathreads.Observer
 	omitted      map[string]struct{}
 	rootBoundary string
 	// controlPlane is set when the root meets the engine's own state.
@@ -59,6 +61,8 @@ type Options struct {
 	Declared Declared
 	// Omit names root-relative folders the scope never enters.
 	Omit []string
+	// Reads sees each ignore file the scope looks for.
+	Reads pathreads.Observer `json:"-"`
 }
 
 func New(root string, opts Options) *Scope {
@@ -71,6 +75,7 @@ func New(root string, opts Options) *Scope {
 		root:     root,
 		plane:    opts.Plane,
 		identity: hex.EncodeToString(digest[:]),
+		reads:    opts.Reads,
 		own:      scopedstore.New[[]gitignore.Pattern](scopeIgnoreDirectoryLimit),
 		dirs:     make(map[string]dirDecision),
 	}
@@ -260,7 +265,7 @@ func (s *Scope) ownLocked(relDir string) []gitignore.Pattern {
 	if patterns, ok := s.own.Load(relDir); ok {
 		return patterns
 	}
-	patterns := directoryPatterns(s.root, relDir)
+	patterns := directoryPatterns(s.root, relDir, s.reads)
 	s.own.Store(relDir, patterns)
 	return patterns
 }

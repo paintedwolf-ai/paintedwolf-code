@@ -1,14 +1,15 @@
-package projectpaths
+package fspath
 
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestProspectiveLinkTargetResolvesLinkBeforeParentComponents(t *testing.T) {
+func TestFollowLinksResolvesALinkBeforeParentComponents(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
 	var err error
@@ -21,9 +22,13 @@ func TestProspectiveLinkTargetResolvesLinkBeforeParentComponents(t *testing.T) {
 	if err := os.Symlink(inside, filepath.Join(root, "alias")); err != nil {
 		testutil.FailErr(t, "os.Symlink failed", err)
 	}
-	got, err := prospectiveLinkTarget(root + string(filepath.Separator) + "alias/../missing")
-	testutil.FailErr(t, "prospectiveLinkTarget failed", err)
+	var visited []string
+	got, err := FollowLinks(root+string(filepath.Separator)+"alias/../missing", func(link string) { visited = append(visited, link) })
+	testutil.FailErr(t, "FollowLinks failed", err)
 	if want := filepath.Join(outside, "missing"); got != want {
 		t.Fatalf("resolved %q, want %q", got, want)
+	}
+	if !slices.ContainsFunc(visited, func(link string) bool { return filepath.Base(link) == "alias" }) {
+		t.Fatalf("visited %q, want the link on the way", visited)
 	}
 }

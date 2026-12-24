@@ -23,11 +23,13 @@ func TestARecordOfReadsKnowsEveryChangeThatAltersTheResult(t *testing.T) {
 		{"grep", "-rl", "needle", "."},
 		{"rg", "needle"},
 		{"rg", "-l", "needle", "docs"},
+		{"rg", "-c", "alpha"},
 		{"find", "docs"},
 		{"find", "docs", "-type", "f", "-size", "+1c"},
 		{"find", "docs", "-perm", "-u+x"},
 		{"find", ".", "-name", "*.txt"},
 		{"tree", "docs"},
+		{"tree", "--gitignore"},
 	} {
 		for _, indexed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, indexed %t", strings.Join(argv, " "), indexed), func(t *testing.T) {

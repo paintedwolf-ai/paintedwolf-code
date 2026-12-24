@@ -3,7 +3,6 @@
 package pathreads
 
 import (
-	"context"
 	"path/filepath"
 	"sync"
 )
@@ -19,20 +18,6 @@ const (
 	// Unknown is a read whose path could not be told.
 	Unknown
 )
-
-type observerKey struct{}
-
-// WithObserver lets observe see each path before a program reads it. Several
-// goroutines may call it at once.
-func WithObserver(ctx context.Context, observe func(Kind, string)) context.Context {
-	return context.WithValue(ctx, observerKey{}, observe)
-}
-
-// Observer returns the observer of ctx, or nil.
-func Observer(ctx context.Context) func(Kind, string) {
-	observe, _ := ctx.Value(observerKey{}).(func(Kind, string))
-	return observe
-}
 
 // Set is the paths one run read, by their physical address.
 type Set struct {

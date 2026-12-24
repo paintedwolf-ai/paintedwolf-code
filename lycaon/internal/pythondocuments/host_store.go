@@ -16,6 +16,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/pathreads"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -119,6 +120,7 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 	}
 	rel := cleanRelPath(target.RelPath)
 	abs := filepath.Join(root.Dir, filepath.FromSlash(rel))
+	pathreads.From(ctx).Entry(abs)
 	linfo, lstatErr := os.Lstat(abs)
 	dir := lstatErr == nil && linfo.IsDir()
 	if root.AdmitPath != nil && root.AdmitPath(ctx, rel, false, dir) != nil {
@@ -289,6 +291,7 @@ func (s *HostDocumentStore) StatDocument(ctx context.Context, target pythonrunti
 		if root.AdmitPath != nil && root.AdmitPath(ctx, rel, false, true) != nil {
 			return DocumentSnapshot{Target: target}, pythonruntime.ErrnoEACCES
 		}
+		pathreads.From(ctx).Entry(root.Dir)
 		info, err := os.Stat(root.Dir)
 		if err != nil {
 			return DocumentSnapshot{Target: target}, mapOSErrno(err)
@@ -320,6 +323,7 @@ func (s *HostDocumentStore) ListDir(ctx context.Context, target pythonruntime.Ca
 	if root.AdmitPath != nil && root.AdmitPath(ctx, rel, false, true) != nil {
 		return nil, pythonruntime.ErrnoEACCES
 	}
+	pathreads.From(ctx).Listing(filepath.Join(root.Dir, filepath.FromSlash(rel)))
 	readRoot, err := fseffect.OpenReadRoot(root.Dir)
 	if err != nil {
 		return nil, mapOSErrno(err)

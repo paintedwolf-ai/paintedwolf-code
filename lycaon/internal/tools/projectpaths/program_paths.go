@@ -53,8 +53,7 @@ type BoundPath struct {
 	protectLink   func(func(os.FileInfo) bool) error
 	// attached refuses once the bound root is removed or moved.
 	attached func() error
-	// observe sees what a program is about to read; nil without an observer.
-	observe func(pathreads.Kind, string)
+	reads    pathreads.Observer
 }
 
 // Validate rejects a root replaced since binding. Descriptor-relative effect
@@ -263,7 +262,7 @@ func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, obs
 	}
 	if err != nil {
 		// The refusal is part of the result, and another file there can lift it.
-		observeRead(pathreads.Observer(ctx), modelPath)
+		pathreads.From(ctx).Entry(modelPath)
 		if inCommand {
 			err = markCommandAddressReject(err)
 		}
@@ -302,7 +301,7 @@ func (p *ProgramPaths) bindResolved(ctx context.Context, resolved Resolved, addr
 	}
 	bound := BoundPath{Resolved: resolved, rootIdentity: identity, rootInfo: rootInfo, exactRelative: relative}
 	if !write {
-		observeRead(pathreads.Observer(ctx), resolved.Abs)
+		pathreads.From(ctx).Entry(resolved.Abs)
 	}
 	return p.bindAuthority(ctx, bound, write), nil
 }
@@ -310,7 +309,7 @@ func (p *ProgramPaths) bindResolved(ctx context.Context, resolved Resolved, addr
 func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write bool) BoundPath {
 	resolved := bound.Resolved
 	canonicalRoot := fspath.CanonicalPath(resolved.Root.Path)
-	bound.observe = pathreads.Observer(ctx)
+	bound.reads = pathreads.From(ctx)
 	bound.protectLink = storageProtection(ctx, p.context, p.boundary, resolved)
 	bound.attached = func() error {
 		return markCommandAddressReject(currentRootReject(p.context, resolved.Root, resolved.Abs))
