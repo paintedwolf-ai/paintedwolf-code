@@ -523,14 +523,31 @@ func (m *State) CountsForSession(ctx context.Context, sess *api.Session) surface
 		return surface.ImplementSessionState{}
 	}
 	state := m.readWorkerSessionState(ctx, sess, false).State
-	if m.workflows != nil {
-		if vars, err := m.workflows.ScaffoldVarsForSession(ctx, sess.ID); err == nil {
-			b := batch.Read(vars)
-			state.BatchPhase = b.Phase
-			state.BatchSeq = b.Seq
-		}
+	m.readWorkflowState(ctx, sess, &state)
+	return state
+}
+
+// WorkflowForSession returns only what the workflow run holds: the batch and
+// the pending input. It reads neither workers nor the chat.
+func (m *State) WorkflowForSession(ctx context.Context, sess *api.Session) surface.ImplementSessionState {
+	var state surface.ImplementSessionState
+	if m != nil && sess != nil {
+		m.readWorkflowState(ctx, sess, &state)
 	}
 	return state
+}
+
+func (m *State) readWorkflowState(ctx context.Context, sess *api.Session, state *surface.ImplementSessionState) {
+	if m.workflows == nil {
+		return
+	}
+	vars, err := m.workflows.ScaffoldVarsForSession(ctx, sess.ID)
+	if err != nil {
+		return
+	}
+	b := batch.Read(vars)
+	state.BatchPhase, state.BatchSeq = b.Phase, b.Seq
+	state.PendingUserInput = scaffoldvars.HasPendingUserInput(vars)
 }
 
 // ForSession returns coordinator turn axes from the shared parent worker reading.
@@ -553,14 +570,7 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 	workerReading := m.readWorkerSessionState(ctx, sess, true)
 	state := workerReading.State
 	reading, readErr := workerReading.Parent, workerReading.ParentErr
-	if m.workflows != nil {
-		if vars, err := m.workflows.ScaffoldVarsForSession(ctx, sess.ID); err == nil {
-			b := batch.Read(vars)
-			state.BatchPhase = b.Phase
-			state.BatchSeq = b.Seq
-			state.PendingUserInput = scaffoldvars.HasPendingUserInput(vars)
-		}
-	}
+	m.readWorkflowState(ctx, sess, &state)
 	var progressSnapshot progress.Snapshot
 	var progressErr error
 	if m.progress != nil {
@@ -600,6 +610,7 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 				verifyRequired, verifyPassed, verifyRepair, verifyUnverified = m.verification.WorkflowGateState(ctx, sess, msgs)
 			}
 			state.WrapupGatesLoaded = true
+			state.Transcript = msgs
 			state.VerifyUnverified = verifyUnverified
 			if m.verification != nil && m.workspace != nil {
 				state.VerifyCommand = strings.TrimSpace(m.verification.SourceVerifyCommand(ctx, m.workspace.SettingsPath(ctx, sess)))

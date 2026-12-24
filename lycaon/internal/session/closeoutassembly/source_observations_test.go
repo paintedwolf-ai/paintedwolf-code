@@ -55,7 +55,7 @@ func TestAssemblyKeepsHistoricalChecksIndependentOfSourceCapture(t *testing.T) {
 	}
 	v.SetRevisionSource(countRead)
 	assemble := func() (string, *modelcall.CloseoutObservations) {
-		return s.SynthesisEvidenceForAssembly(ctx, sess, "", surface.ImplementSessionState{})
+		return s.SynthesisEvidenceForAssembly(ctx, sess, "", surface.ImplementSessionState{WrapupGatesLoaded: true})
 	}
 	if got, obs := assemble(); got != "" || obs != nil || reads.Load() != 0 {
 		t.Fatalf("empty history emitted evidence=%v obs=%v or read source %d times", got != "", obs != nil, reads.Load())
@@ -121,7 +121,7 @@ func assembleWhileSurveyHeld(t *testing.T, s *Service, sess *api.Session) (strin
 	t.Helper()
 	guard, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	got, obs := s.SynthesisEvidenceForAssembly(guard, sess, "", surface.ImplementSessionState{})
+	got, obs := s.SynthesisEvidenceForAssembly(guard, sess, "", surface.ImplementSessionState{WrapupGatesLoaded: true})
 	testutil.FailErr(t, "assembly watchdog", guard.Err())
 	return got, obs
 }
@@ -207,7 +207,7 @@ func TestCloseoutObservationsTransitionFromPendingUnknownToPersistedSourceMatch(
 
 	assertTransition := func(label, checkRef string, wantPersisted api.VerificationSourceMatch) {
 		t.Helper()
-		_, pendingObs := s.SynthesisEvidenceForAssembly(ctx, sess, "", surface.ImplementSessionState{})
+		_, pendingObs := s.SynthesisEvidenceForAssembly(ctx, sess, "", surface.ImplementSessionState{WrapupGatesLoaded: true})
 		if pendingObs == nil {
 			t.Fatalf("%s: pending CloseoutObservations is nil", label)
 		}

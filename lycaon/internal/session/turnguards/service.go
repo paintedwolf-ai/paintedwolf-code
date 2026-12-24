@@ -36,7 +36,7 @@ type Progress interface {
 	Snapshot(context.Context, string) (progress.Snapshot, error)
 }
 type State interface {
-	ForSession(context.Context, *api.Session) surface.ImplementSessionState
+	WorkflowForSession(context.Context, *api.Session) surface.ImplementSessionState
 	ForSessionWithReading(context.Context, *api.Session) workeroutcomes.SessionReading
 }
 type Decisions interface {
