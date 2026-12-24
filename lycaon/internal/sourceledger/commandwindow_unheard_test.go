@@ -110,12 +110,16 @@ func TestAReportNamesNoFolderItCannotRead(t *testing.T) {
 	next.Commands.SetLateObservation(func(_ context.Context, late LateObservation) { got = append(got, late) })
 	testutil.FailErr(t, "recover windows", next.Commands.RecoverInterruptedWindows(ctx))
 	testutil.FailErr(t, "report", next.Commands.ReportUnheard(ctx, func(id string) string { return id },
-		func(context.Context, string) ([]projectroot.RootRef, error) { return nil, errors.New("store unavailable") }))
+		func(context.Context, string) ([]projectroot.RootRef, error) {
+			return nil, errors.New("store unavailable")
+		}))
 	if len(got) != 1 || !got[0].UnkeptUnread || len(got[0].Uncompared) != 0 || len(got[0].Unkept.Paths) != 0 {
 		t.Fatalf("reported %+v", got)
 	}
 }
 
 func attachedRoots(root string) func(context.Context, string) ([]projectroot.RootRef, error) {
-	return func(context.Context, string) ([]projectroot.RootRef, error) { return rootRefsOf(onDiskRoots(root)), nil }
+	return func(context.Context, string) ([]projectroot.RootRef, error) {
+		return rootRefsOf(onDiskRoots(root)), nil
+	}
 }
