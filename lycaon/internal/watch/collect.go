@@ -140,7 +140,7 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, destination
 				continue
 			}
 			m.Handle = reg.Handle
-			m.SharedPresentation = tellsOfFinish(m.SourceKind)
+			m.SharedPresentation = tellsOfFinish(m)
 			if !allowed || m.Restricted {
 				m = redactRecordedMatch(m, reg.WatchID, revokeReason)
 			}

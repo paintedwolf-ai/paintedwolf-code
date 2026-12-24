@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -1010,7 +1011,6 @@ type ww06RefWatch struct {
 	SlotReleased bool
 	PendingOccs  []string
 	SeenOccs     map[string]bool
-	DeliveredOcc map[string]bool
 }
 
 type ww06RefLease struct {
@@ -1022,6 +1022,7 @@ type ww06RefLease struct {
 type ww06RefSession struct {
 	Stopped        bool
 	NextSeq        int
+	Told           map[string]bool // finishes a delivery already showed, by any watch
 	Watches        []*ww06RefWatch
 	Lease          ww06RefLease
 	WakeAdmissions []time.Time
@@ -1037,9 +1038,34 @@ func newWW06RefModel(start time.Time) *ww06RefModel {
 	return &ww06RefModel{
 		Now: start.UTC(),
 		Sessions: map[string]*ww06RefSession{
-			"session-1": {NextSeq: 1},
-			"session-2": {NextSeq: 1},
+			"session-1": {NextSeq: 1, Told: map[string]bool{}},
+			"session-2": {NextSeq: 1, Told: map[string]bool{}},
 		},
+	}
+}
+
+// deliver settles what w holds and returns how many finishes were news.
+func (sess *ww06RefSession) deliver(w *ww06RefWatch) int {
+	news := 0
+	for _, occ := range w.PendingOccs {
+		if !sess.Told[occ] {
+			sess.Told[occ] = true
+			news++
+		}
+	}
+	w.PendingOccs = nil
+	if w.State == StateTerminal {
+		w.SlotReleased = true
+	}
+	return news
+}
+
+// retireTold drops what w holds that the session was already told.
+func (sess *ww06RefSession) retireTold(w *ww06RefWatch) {
+	before := len(w.PendingOccs)
+	w.PendingOccs = slices.DeleteFunc(w.PendingOccs, func(occ string) bool { return sess.Told[occ] })
+	if before > 0 && len(w.PendingOccs) == 0 && w.State == StateTerminal {
+		w.SlotReleased = true
 	}
 }
 
@@ -1091,16 +1117,15 @@ func (m *ww06RefModel) tryAmbientWake(sess *ww06RefSession) int {
 	}
 	claimed := 0
 	for _, w := range sess.Watches {
-		if len(w.PendingOccs) == 0 {
-			continue
+		if w.Delivery == DeliveryWake && len(w.PendingOccs) > 0 {
+			claimed += sess.deliver(w)
 		}
-		for _, occ := range w.PendingOccs {
-			w.DeliveredOcc[occ] = true
-			claimed++
-		}
-		w.PendingOccs = nil
-		if w.State == StateTerminal {
-			w.SlotReleased = true
+	}
+	if claimed > 0 {
+		for _, w := range sess.Watches {
+			if len(w.PendingOccs) > 0 {
+				sess.deliver(w)
+			}
 		}
 	}
 	if claimed > 0 {
@@ -1123,14 +1148,7 @@ func (m *ww06RefModel) settleSelectedLeaseIfReady(sess *ww06RefSession) bool {
 	}
 	claimed := 0
 	for _, w := range regs {
-		for _, occ := range w.PendingOccs {
-			w.DeliveredOcc[occ] = true
-			claimed++
-		}
-		w.PendingOccs = nil
-		if w.State == StateTerminal {
-			w.SlotReleased = true
-		}
+		claimed += sess.deliver(w)
 	}
 	if claimed > 0 {
 		sess.Lease = ww06RefLease{}
@@ -1307,17 +1325,7 @@ func runWW06History(t *testing.T, seed int64, ops []ww06Op, injectFault func(ste
 				}
 			}
 			wantParked := false
-			if len(w.PendingOccs) > 0 {
-				for _, occ := range w.PendingOccs {
-					w.DeliveredOcc[occ] = true
-				}
-				w.PendingOccs = nil
-				if w.State == StateTerminal {
-					w.SlotReleased = true
-				}
-			} else if w.State == StateTerminal {
-				// Immediate terminal selection.
-			} else if op.AllowPark {
+			if news := sess.deliver(w); news == 0 && w.State != StateTerminal && op.AllowPark {
 				wantParked = true
 				sess.Lease = ww06RefLease{
 					Active:          true,
@@ -1432,15 +1440,14 @@ func (r ww06ReplayStep) register(ctx context.Context, store *Store, owner Owner,
 			return &ww06Divergence{Seed: r.seed, Step: r.step, Reason: fmt.Sprintf("handle=%q want=%q", rcpt.Handle, wantHandle), Choices: r.ops, SourceFacts: map[string]any{"session": sid}}
 		}
 		sess.Watches = append(sess.Watches, &ww06RefWatch{
-			Handle:       rcpt.Handle,
-			WatchID:      rcpt.WatchID,
-			SessionID:    sid,
-			Delivery:     DeliveryMode(op.Delivery),
-			Repeat:       op.Repeat,
-			ExpiresAt:    model.Now.Add(time.Duration(op.LifetimeSec) * time.Second),
-			State:        StateLive,
-			SeenOccs:     map[string]bool{},
-			DeliveredOcc: map[string]bool{},
+			Handle:    rcpt.Handle,
+			WatchID:   rcpt.WatchID,
+			SessionID: sid,
+			Delivery:  DeliveryMode(op.Delivery),
+			Repeat:    op.Repeat,
+			ExpiresAt: model.Now.Add(time.Duration(op.LifetimeSec) * time.Second),
+			State:     StateLive,
+			SeenOccs:  map[string]bool{},
 		})
 	}
 	return nil
@@ -1464,11 +1471,13 @@ func (r ww06ReplayStep) publish(ctx context.Context, store *Store, model *ww06Re
 	}
 	if wantInsert {
 		w.SeenOccs[op.OccurrenceID] = true
-		w.PendingOccs = append(w.PendingOccs, op.OccurrenceID)
 		if !w.Repeat {
 			w.State = StateTerminal
 			w.Outcome = OutcomeCompleted
 		}
+		told := sess.Told[op.OccurrenceID]
+		w.PendingOccs = append(w.PendingOccs, op.OccurrenceID)
+		sess.retireTold(w)
 		settledLease := false
 		if sess.Lease.Active {
 			for _, h := range sess.Lease.SelectedHandles {
@@ -1478,7 +1487,7 @@ func (r ww06ReplayStep) publish(ctx context.Context, store *Store, model *ww06Re
 				}
 			}
 		}
-		if !settledLease && w.Delivery == DeliveryWake {
+		if !told && !settledLease && w.Delivery == DeliveryWake {
 			model.tryAmbientWake(sess)
 		}
 	}
@@ -1493,10 +1502,8 @@ func (r ww06ReplayStep) collect(ctx context.Context, store *Store, owner Owner, 
 	}
 	wantHasPending := false
 	for _, w := range sess.Watches {
-		if len(w.PendingOccs) > 0 {
-			wantHasPending = true
-			break
-		}
+		sess.retireTold(w)
+		wantHasPending = wantHasPending || len(w.PendingOccs) > 0
 	}
 	if ok != wantHasPending {
 		return &ww06Divergence{Seed: r.seed, Step: r.step, Reason: fmt.Sprintf("ReserveCollectBatch ok=%v want=%v", ok, wantHasPending), Choices: r.ops, SourceFacts: map[string]any{"session": sid}}
@@ -1507,13 +1514,7 @@ func (r ww06ReplayStep) collect(ctx context.Context, store *Store, owner Owner, 
 				return &ww06Divergence{Seed: r.seed, Step: r.step, Reason: fmt.Sprintf("CommitCollectBatch error: %v", err), Choices: r.ops, SourceFacts: map[string]any{"delivery": batch.DeliveryID}}
 			}
 			for _, w := range sess.Watches {
-				for _, occ := range w.PendingOccs {
-					w.DeliveredOcc[occ] = true
-				}
-				w.PendingOccs = nil
-				if w.State == StateTerminal {
-					w.SlotReleased = true
-				}
+				sess.deliver(w)
 			}
 		} else {
 			if err := ReleaseCollectBatch(ctx, store, sid, batch.DeliveryID); err != nil {

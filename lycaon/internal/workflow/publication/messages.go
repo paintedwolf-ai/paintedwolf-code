@@ -91,13 +91,6 @@ func (m *Messages) StampMessages(ctx context.Context, sessionID string, msgs []a
 	if m == nil || (m.SessionStore == nil || m.TranscriptStore == nil) {
 		return fmt.Errorf("session store not configured")
 	}
-	if err := m.stampWorkflowRunID(ctx, sessionID, msgs); err != nil {
-		return err
-	}
-	return m.TranscriptStore.AppendMessages(ctx, sessionID, msgs...)
-}
-
-func (m *Messages) stampWorkflowRunID(ctx context.Context, sessionID string, msgs []api.Message) error {
 	active, err := m.Runs.ActiveBySession(ctx, sessionID)
 	if err != nil {
 		return err

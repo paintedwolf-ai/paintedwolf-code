@@ -38,7 +38,8 @@ type StackedPromotionPlan struct {
 }
 
 // ResolveStackedPromotionPlan resolves the complete parent checkpoint chain (with deletions, whiteouts,
-// and replacements), leaves out the ancestors the target already holds, and computes a deterministic PromotionPreview relative to trunk bases.
+// and replacements), leaves out the ancestors the target already holds, and computes a deterministic
+// PromotionPreview relative to trunk bases.
 func (c *Coordinator) ResolveStackedPromotionPlan(ctx context.Context, req StackedPromotionRequest) (*StackedPromotionPlan, error) {
 	return resolveStackedPromotionPlan(ctx, c, req)
 }

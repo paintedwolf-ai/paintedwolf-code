@@ -12,7 +12,6 @@ const (
 	Costs                 Name = "costs"
 	Coverage              Name = "coverage"
 	DecisionDetails       Name = "decision_details"
-	Diagnostics           Name = "diagnostics"
 	Elapsed               Name = "elapsed"
 	EndpointReadiness     Name = "endpoint_readiness"
 	Events                Name = "events"
@@ -75,7 +74,6 @@ var compiled = []Relation{
 	{Name: Costs, Database: "records", Kind: "session", Owner: "board", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"part", "estimated_nano_usd", "prompt_tokens", "completion_tokens", "cache_read_tokens", "cache_write_tokens", "cache_savings_nano_usd", "cache_unpriced_tokens", "task_count", "estimate_coverage", "unpriced_tokens", "unknown_calls", "unknown_charged_calls", "host_measured_tokens"}, Arguments: nil},
 	{Name: Coverage, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"relation", "reason", "subject", "count"}, Arguments: nil},
 	{Name: DecisionDetails, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"question", "options"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"id", "question", "options", "blocker_class", "artifact_ids", "retry_of"}, Arguments: nil},
-	{Name: Diagnostics, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"reason", "stage", "relation", "lang", "path", "line", "col", "entity_id", "detail"}, Arguments: nil},
 	{Name: Elapsed, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"ms"}, Arguments: nil},
 	{Name: EndpointReadiness, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "loopback_probe", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"target"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"target", "protocol", "method", "probe_generation", "ready", "status", "observed_at"}, Arguments: nil, Watch: &Watch{Kind: "state", RevisionInputs: []WatchRevisionInput{{Store: "endpoint_prober", Table: "", Contract: "observed", ClockColumn: "", ClockKind: "", StoredInstant: "", Generated: false}}, RevisionScope: "session", Keys: []WatchKey{{Columns: []string{"target", "protocol"}, Stability: "stable", Disclosure: "retained"}}}},
 	{Name: Events, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "ledger_window", Requires: nil, Columns: []string{"seq", "epoch", "kind", "task_id", "requirement_id", "task_outcome", "requirement_state", "reason"}, Arguments: nil},
@@ -226,24 +224,6 @@ func (r DecisionDetailsRow) values() []any {
 	return []any{r.Id, r.Question, text(r.Options), text(r.BlockerClass), text(r.ArtifactIds), text(r.RetryOf)}
 }
 func (r DecisionDetailsRow) isUntrusted() bool { return r.RowUntrusted }
-
-// DiagnosticsRow is one row of diagnostics.
-type DiagnosticsRow struct {
-	Reason   string
-	Stage    string
-	Relation string
-	Lang     *string
-	Path     *string
-	Line     *int64
-	Col      *int64
-	EntityId *string
-	Detail   *string
-}
-
-func (r DiagnosticsRow) values() []any {
-	return []any{r.Reason, r.Stage, r.Relation, text(r.Lang), text(r.Path), integer(r.Line), integer(r.Col), text(r.EntityId), text(r.Detail)}
-}
-func (r DiagnosticsRow) isUntrusted() bool { return false }
 
 // ElapsedRow is one row of elapsed.
 type ElapsedRow struct {
@@ -1291,7 +1271,6 @@ type Readers struct {
 	Costs                 func(context.Context, Request) ([]CostsRow, []Incomplete, error)
 	Coverage              func(context.Context, Request) ([]CoverageRow, []Incomplete, error)
 	DecisionDetails       func(context.Context, Request) ([]DecisionDetailsRow, []Incomplete, error)
-	Diagnostics           func(context.Context, Request) ([]DiagnosticsRow, []Incomplete, error)
 	Elapsed               func(context.Context, Request) ([]ElapsedRow, []Incomplete, error)
 	EndpointReadiness     func(context.Context, Request) ([]EndpointReadinessRow, []Incomplete, error)
 	Events                func(context.Context, Request) ([]EventsRow, []Incomplete, error)
@@ -1361,8 +1340,6 @@ func (r *Readers) reader(name Name) reader {
 		return adapt(Coverage, r.Coverage)
 	case DecisionDetails:
 		return adapt(DecisionDetails, r.DecisionDetails)
-	case Diagnostics:
-		return adapt(Diagnostics, r.Diagnostics)
 	case Elapsed:
 		return adapt(Elapsed, r.Elapsed)
 	case EndpointReadiness:

@@ -217,10 +217,18 @@ func (h *lineageHistory) finish(t *testing.T, name string) {
 }
 
 // land previews and lands a result, and expects exactly the unlanded jobs it is
-// built on to land with it.
+// built on to land with it, and every other open result that holds one of them
+// to be compared with the project it moved.
 func (h *lineageHistory) land(t *testing.T, id string) {
 	chain := h.unlanded(id)
 	h.note("land %s with %v", id, chain[1:])
+	var affected []string
+	for _, other := range h.pending() {
+		held := h.unlanded(other)
+		if !slices.Contains(chain, other) && slices.ContainsFunc(chain, func(landing string) bool { return slices.Contains(held, landing) }) {
+			affected = append(affected, other)
+		}
+	}
 	if _, err := h.merge.PreviewForSession(t.Context(), "coord", id, "", nil); err != nil {
 		h.fail(t, "preview %s: %v", id, err)
 	}
@@ -230,6 +238,15 @@ func (h *lineageHistory) land(t *testing.T, id string) {
 	}
 	if got, want := slices.Sorted(slices.Values(out.CarriedJobIDs)), slices.Sorted(slices.Values(chain[1:])); !slices.Equal(got, want) {
 		h.fail(t, "%s landed with %v, want %v", id, got, want)
+	}
+	var compared []string
+	for _, rebased := range out.Rebased {
+		compared = append(compared, rebased.OverlayID)
+	}
+	slices.Sort(compared)
+	slices.Sort(affected)
+	if !slices.Equal(compared, affected) {
+		h.fail(t, "landing %s compared %v with the project, want %v", id, compared, affected)
 	}
 	for _, landed := range slices.Backward(chain) {
 		job := h.jobs[landed]
@@ -308,6 +325,11 @@ func (h *lineageHistory) reject(t *testing.T, id string) {
 	}
 	for _, other := range orphaned {
 		h.jobs[other].status = api.WorkerMergeStatusOrphaned
+	}
+	for _, refused := range slices.Concat([]string{id}, later, orphaned) {
+		if _, err := h.merge.PromoteOverlay(t.Context(), "coord", refused, api.PromoteOverlayInput{}); err == nil {
+			h.fail(t, "%s landed after it was refused", refused)
+		}
 	}
 	slices.Sort(later)
 	slices.Sort(orphaned)

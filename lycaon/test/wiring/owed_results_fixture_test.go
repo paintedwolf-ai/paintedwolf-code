@@ -179,11 +179,19 @@ func startOwedWork(t *testing.T, h *Harness, m *owedModel) string {
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, project)
 	testutil.FailErr(t, "create session", err)
 	AttachDefaultAmbient(t, h, t.Context(), sess.ID)
+	ctx := h.OwnerCtx(t, context.WithoutCancel(t.Context()))
+	refused := make(chan error, 1)
 	go func() {
 		// The turn's end is read from the store.
-		_, _ = h.Sessions.Manager.Submissions.Prompt(h.OwnerCtx(t, context.WithoutCancel(t.Context())), sess.ID, "Read main.go.")
+		if _, err := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Read main.go."); err != nil {
+			refused <- err
+		}
 	}()
-	testutil.Receive(t, "the work reaches its gate", m.work.reached)
+	select {
+	case <-m.work.reached:
+	case err := <-refused:
+		testutil.FailErr(t, "prompt before the work reaches its gate", err)
+	}
 	switch m.state {
 	case owedIdle:
 		WaitForSessionIdleGate(t, h, t.Context(), sess.ID)

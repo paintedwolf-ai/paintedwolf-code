@@ -91,7 +91,7 @@ func verifyScanWake(t *testing.T, terminal api.CodeScanStatus) {
 					if !settled || sessionID != "sleeping-sess" {
 						return nil, nil
 					}
-					return []loopwake.OwedResult{{Wake: anchor.ScanFinished, Subject: "scan-1", EndsWait: true}}, nil
+					return []loopwake.OwedResult{{Wake: anchor.ScanFinished, Subject: "scan-1", EndsWait: true, StartsTurn: true}}, nil
 				},
 			}
 		},

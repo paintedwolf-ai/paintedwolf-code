@@ -2,6 +2,7 @@ package security
 
 import (
 	"context"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/curationctx"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretspan"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -33,14 +35,14 @@ type Runtime struct {
 	database               *db.Store
 	sessions               store.SessionRepository
 	projects               *project.SQLRegistry
-	trust                  *settings.TrustSurfacesStore
+	trust                  atomic.Pointer[settings.TrustSurfacesStore]
 	remember               func(secretmatch.RememberFunc)
-	sweep                  func(context.Context, string, uint64)
+	transcript             atomic.Pointer[transcript.Service]
 	Matcher                *secretmatch.Matcher
 	Ignores                *projectignore.SecretService
 	Harvest                *secretharvest.Runtime
 	CredentialFiles        tools.CredentialFiles
-	Capabilities           *secretcap.Service
+	capabilities           atomic.Pointer[secretcap.Service]
 	Fingerprinter          *secretmatch.Fingerprinter
 	releaseCaptureRedactor func()
 	releaseMessageRedactor func()
@@ -51,12 +53,15 @@ func New(ctx context.Context, database *db.Store, sessions *store.Repositories, 
 	if sessions != nil {
 		queries = sessions.Sessions
 	}
-	return &Runtime{ctx: ctx, database: database, sessions: queries, projects: projects, trust: trust, Detections: &Detections{}}
+	b := &Runtime{ctx: ctx, database: database, sessions: queries, projects: projects, Detections: &Detections{}}
+	b.BindTrust(trust)
+	return b
 }
 func (b *Runtime) BindRemember(set func(secretmatch.RememberFunc)) {
 	b.remember = set
 	if set != nil && b.Harvest != nil {
-		set(func(root string, values []secretmatch.Remembered) { b.Harvest.Remember(root, values...) })
+		harvest := b.Harvest
+		set(func(root string, values []secretmatch.Remembered) { harvest.Remember(root, values...) })
 	}
 }
 func secretScreenProject(ctx context.Context) string {
@@ -66,7 +71,7 @@ func secretScreenProject(ctx context.Context) string {
 	return curationctx.SessionFrom(ctx).ProjectID
 }
 
-func (b *Runtime) BindTrust(trust *settings.TrustSurfacesStore) { b.trust = trust }
+func (b *Runtime) BindTrust(trust *settings.TrustSurfacesStore) { b.trust.Store(trust) }
 
 // ReleaseRedactors detaches this runtime’s process screening callbacks.
 func (b *Runtime) ReleaseRedactors() {

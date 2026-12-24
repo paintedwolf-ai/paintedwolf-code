@@ -62,7 +62,7 @@ func (m *Service) DatabasesWithheld(ctx context.Context, sess *api.Session, prof
 	if m == nil || !databasesOffered(sess) {
 		return true
 	}
-	if assignment, ok := m.databaseAssignment(ctx, sess); ok && assignment.status == api.WorkerStatusComplete {
+	if assignment, ok := m.databaseAssignment(ctx, sess, ""); ok && assignment.status == api.WorkerStatusComplete {
 		return true
 	}
 	if m.databaseViews.boundary == nil {
@@ -97,7 +97,11 @@ func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile 
 	}
 	actor := sess.ID
 	profile = databaseProfile(profile)
-	assignment, ok := m.databaseAssignment(ctx, sess)
+	settled := ""
+	if task != nil && task.Status == api.WorkerStatusComplete {
+		settled = task.ID
+	}
+	assignment, ok := m.databaseAssignment(ctx, sess, settled)
 	if !ok {
 		return nil
 	}
@@ -160,7 +164,7 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 		if err != nil || current == nil || current.ProjectID != p.ID {
 			return nil, workspace.ErrUnavailable
 		}
-		active, found := m.databaseAssignment(ctx, current)
+		active, found := m.databaseAssignment(ctx, current, assignment.settledJob())
 		if !found || active != assignment || current.ParentSessionID != parent {
 			return nil, workspace.ErrStale
 		}

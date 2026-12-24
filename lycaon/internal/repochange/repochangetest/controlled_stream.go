@@ -13,17 +13,24 @@ import (
 )
 
 var controlledMu sync.Mutex
-var controlledRoots = make(map[string]int)
+
+type streamControl struct {
+	users   int
+	barrier repochange.SettleStatus
+}
+
+var controlledRoots = make(map[string]streamControl)
 
 func controlledWatcher(root string) repochange.PlatformWatcher {
 	key := repochange.PhysicalKey(root)
 	controlledMu.Lock()
-	active := controlledRoots[key] > 0
+	control, active := controlledRoots[key]
 	controlledMu.Unlock()
 	if !active {
 		return nil
 	}
 	return &controlledStream{
+		barrier: control.barrier,
 		watched: map[string]struct{}{},
 		events:  make(chan fsnotify.Event),
 		resync:  make(chan struct{}),
@@ -32,6 +39,7 @@ func controlledWatcher(root string) repochange.PlatformWatcher {
 }
 
 type controlledStream struct {
+	barrier repochange.SettleStatus
 	mu      sync.Mutex
 	closed  bool
 	watched map[string]struct{}
@@ -96,12 +104,12 @@ func (s *controlledStream) Close() error {
 	return nil
 }
 
-// No platform events can be in flight.
+// Coverage and proof of delivery are independent.
 func (s *controlledStream) Flush(context.Context) repochange.SettleStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return repochange.SettleUnsettled
 	}
-	return repochange.SettleQuiet
+	return s.barrier
 }
