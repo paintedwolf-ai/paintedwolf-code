@@ -84,7 +84,7 @@ The reference is stable while values are versioned: replacing a value keeps the 
 
 Credential files (`.env`, keys, cloud and registry configuration) are indexed per root, and their values become exact screening evidence for the project. A value the model wrote into one from its own arguments, recorded at the write, is not harvested back, because a card would ask the person to approve the model's own output.
 
-A command that reads a credential file, directly or through a link, marks the chat as exposed before any of its bytes are printed, and later sends ask. A search marks the files it was given and those it found a match in. Git output marks each credential file whose lines it shows, from any revision.
+A command that reads a credential file, directly or through a link, marks the chat as exposed before any of its bytes are printed. From then on sends ask at Strict. At Balanced, public package registries and links a page showed are no longer exempt from the question a new destination raises once the chat has read outside content. Light asks nothing more. A search marks the files it was given and those it found a match in. Git output marks each credential file whose lines it shows, from any revision.
 
 - **Opening a workspace.** A repeated opening notification costs no extra walk when the same watcher has continuously covered the root since the recorded opening. Missing provenance, a new boot or lost events require reconciliation before admission.
 - **Changes.** Unrelated content edits can advance the event counter without a directory walk. The index groups overlapping structural changes into one walk per affected subtree. Changes arriving after that batch remain pending.
