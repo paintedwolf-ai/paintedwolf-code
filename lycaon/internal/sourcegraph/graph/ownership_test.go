@@ -39,7 +39,7 @@ func TestAnalysisHasNoAmbientSourceAccess(t *testing.T) {
 					return err
 				}
 				switch name {
-				case "cmp", "container/list", "context", "crypto/sha256", "encoding/hex", "encoding/json", "errors", "fmt", "go/token", "io/fs", "maps", "path", "slices", "strconv", "strings", "sync", "sync/atomic", "unicode", "unicode/utf8", "github.com/lycaon/lycaon/internal/sourcegraph/relation":
+				case "bytes", "cmp", "container/list", "context", "crypto/sha256", "embed", "encoding/hex", "encoding/json", "errors", "fmt", "go/build/constraint", "go/token", "io", "io/fs", "iter", "maps", "path", "slices", "strconv", "strings", "sync", "sync/atomic", "unicode", "unicode/utf8", "github.com/BurntSushi/toml", "github.com/lycaon/lycaon/internal/callform", "github.com/lycaon/lycaon/internal/ecosystem", "github.com/lycaon/lycaon/internal/filekind", "github.com/lycaon/lycaon/internal/sourcegraph/relation", "github.com/lycaon/lycaon/internal/tsparse", "github.com/tidwall/jsonc", "golang.org/x/mod/modfile", "golang.org/x/mod/module", "gopkg.in/yaml.v3":
 				default:
 					t.Errorf("%s imports unaudited dependency %q", path, name)
 				}

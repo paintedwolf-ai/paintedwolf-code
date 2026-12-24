@@ -8,10 +8,25 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/odvcencio/gotreesitter"
 )
 
+// Parses counts tree-sitter parse invocations by operation label and grammar.
+// Its cardinality is bounded by the closed production operation-label set
+// times the registered grammars.
+var Parses = workcount.For("tree_sitter_parses")
+
+// ParseKey is the Parses key for parses of lang under operation.
+func ParseKey(operation string, lang *gotreesitter.Language) string {
+	return operation + "." + lang.Name
+}
+
 type parseObserverKey struct{}
+
+// MaxSourceBytes is the largest file that is parsed for analysis. Every reader
+// of declarations, calls or structure treats a larger one as too large.
+const MaxSourceBytes = 4 << 20
 
 // ParseObserver observes each tree-sitter parse invocation on a context.
 type ParseObserver func(lang *gotreesitter.Language, src []byte)
@@ -88,6 +103,7 @@ func ParseWithin(ctx context.Context, lang *gotreesitter.Language, src []byte, t
 	p.SetCancellationFlag(&canceled)
 	stop := context.AfterFunc(ctx, func() { atomic.StoreUint32(&canceled, 1) })
 	defer stop()
+	Parses.Inc(ParseKey(workcount.OperationOf(ctx), lang))
 	if observe, ok := ctx.Value(parseObserverKey{}).(ParseObserver); ok && observe != nil {
 		observe(lang, src)
 	}

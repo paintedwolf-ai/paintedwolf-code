@@ -42,6 +42,8 @@ type Result struct {
 	Errors       []SyntaxDiagnostic   `json:"errors,omitempty"`
 	ParseFailure *tsparse.Failure     `json:"parse_failure,omitempty"`
 	Diagnostics  *repomap.Diagnostics `json:"diagnostics,omitempty"`
+	// EmbeddedGaps are the script and style regions this outline does not cover.
+	EmbeddedGaps []repomap.EmbeddedGap `json:"embedded_gaps,omitempty"`
 	// Definitions, Calls, Units, and Callables retain internal source facts for
 	// navigation consumers and never appear on published wire or briefing payloads.
 	Definitions []repomap.DefinitionSpan `json:"-"`
@@ -191,6 +193,7 @@ func fillFromTags(ctx context.Context, res *Result, text string, src []byte, out
 	res.Calls = append([]repomap.CallReference(nil), outcome.Calls...)
 	res.Units = append([]repomap.StructuralUnit(nil), outcome.Units...)
 	res.Callables = append([]repomap.CallableFact(nil), outcome.Callables...)
+	res.EmbeddedGaps = append([]repomap.EmbeddedGap(nil), outcome.Gaps...)
 	if outcome.Language == "markdown" {
 		res.Source = "markdown"
 		for _, definition := range outcome.Definitions {

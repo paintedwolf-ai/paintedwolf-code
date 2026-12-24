@@ -3,60 +3,55 @@ package graph
 import (
 	"context"
 	"errors"
-	"slices"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-// A lease pins each unit once. Later statements derive only newly requested
-// rows from those units. Older exported slices are never reused as builders.
+// analyze keeps one analysis, built for exactly the relations, files and room
+// asked for. It is never extended: a statement gets the rows it would get alone.
 func (s *Source) analyze(ctx context.Context, want demand, prefix string, navigation *callIndex) error {
-	if navigation == nil && s.live != nil && !s.live.answers(want, prefix) {
-		// A differently scoped analysis spends the budget differently, so
-		// reusing it would make one statement's rows depend on earlier ones.
-		switch {
-		case s.trimmable():
-			s.live = nil
-			s.rollback(s.liveMark)
-		case s.live.prefix != prefix:
-			// Later state holds charges past the mark; keep them until Close.
-			s.live = nil
-		}
+	var ext *summaryView
+	if s.prefixBind != nil {
+		ext = s.prefixBind.index
 	}
-	missing := demand{}
-	for _, rel := range semantic {
-		if want[rel] && (navigation != nil || s.live == nil || !s.live.request[rel]) {
-			missing[rel] = true
-		}
-	}
-	if len(missing) == 0 {
+	if navigation == nil && s.live != nil && s.live.answers(want, prefix, ext, relation.Room(ctx)) {
 		return nil
 	}
-	mark := len(s.releases)
-	prior := s.live
+	s.dropLive()
 	defer func() {
-		if s.live == prior {
-			s.rollback(mark)
+		if s.live == nil {
+			rollbackSlice(&s.liveReleases, 0)
 		}
 	}()
-	a := newAnalysis(make(rows), missing)
+	request := demand{}
+	for _, rel := range semantic {
+		if want[rel] {
+			request[rel] = true
+		}
+	}
+	a := newAnalysis(make(rows), request)
 	a.prefix = prefix
+	a.extIndex = ext
+	a.room = relation.Room(ctx)
 	a.files(s.inventory, s.partial)
-	for rel := range missing {
+	switch {
+	case ext != nil:
+		a.layout = ext.layout
+	case s.named != nil:
+		a.layout = *s.named
+	default:
+		var err error
+		if a.layout, err = s.layoutFrom(ctx, s.listed, want.bindings() || want["packages"], &s.liveReleases); err != nil {
+			return err
+		}
+	}
+	a.unreadManifests()
+	for rel := range request {
 		a.rows[rel] = nil
 	}
-	if prior == nil {
+	a.emitPackages()
+	if request.syntax() {
 		if err := s.cold(ctx, a); err != nil {
-			return err
-		}
-	} else {
-		if err := s.extend(ctx, a, prior); err != nil {
-			return err
-		}
-	}
-	if missing[packageRelation] {
-		a.requirements = s.requirements
-		if err := a.packageEvidence(ctx); err != nil {
 			return err
 		}
 	}
@@ -66,7 +61,7 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string, naviga
 		}
 		a.navigation = navigation
 	}
-	if err := a.resolve(ctx); err != nil {
+	if err := a.resolve(ctx, s); err != nil {
 		return err
 	}
 	if navigation != nil {
@@ -79,21 +74,16 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string, naviga
 			return err
 		}
 	}
-	if prior != nil {
-		a.include(prior)
-	}
+	s.callRowsBuilt += uint64(len(a.rows["calls"]))
 	a.finish()
-	if prior == nil {
-		s.liveMark = mark
-	}
 	s.live = a
 	return nil
 }
 
 // answers reports whether this analysis was built for exactly want's
-// relations over the same files.
-func (a *analysis) answers(want demand, prefix string) bool {
-	if a.prefix != prefix {
+// relations over the same files, export-index state and room.
+func (a *analysis) answers(want demand, prefix string, ext *summaryView, room int64) bool {
+	if a.prefix != prefix || a.extIndex != ext || a.room != room {
 		return false
 	}
 	for _, rel := range semantic {
@@ -112,8 +102,6 @@ func (s *Source) cold(ctx context.Context, a *analysis) error {
 	for _, f := range s.inventory {
 		if relation.MatchesPrefix(f.Path, a.prefix) {
 			scoped = append(scoped, f)
-		} else {
-			a.exclude(f)
 		}
 	}
 	return s.coldFiles(ctx, a, scoped)
@@ -162,6 +150,9 @@ func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File) error
 		case errors.Is(err, errParse), errors.Is(err, ErrSyntax):
 			inputs[ord].reason = "parse_error"
 			continue
+		case errors.Is(err, ErrSourceChanged):
+			inputs[ord].reason = "source_changed"
+			continue
 		case errors.Is(err, ErrLimit):
 			inputs[ord].reason = "resource_limit"
 			continue
@@ -181,12 +172,12 @@ func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File) error
 		var summary *declarationSummary
 		cost := a.request.estimate(u)
 		if len(a.request) == 1 && a.request["definitions"] {
-			summary = reader.declarations(e, f, a.pythonPackages.moduleNames(f)[0])
+			summary = reader.declarations(e, f, a.layout.moduleNames(f)[0])
 			if summary != nil {
 				cost = 4096 + int64(len(summary.items))*512
 			}
 		}
-		if err := s.charge(ctx, cost); err != nil {
+		if err := s.chargeTo(ctx, &s.liveReleases, cost); err != nil {
 			s.cache.unpin(e)
 			if errors.Is(err, ErrLimit) {
 				a.omit(f, "resource_limit")
@@ -194,7 +185,7 @@ func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File) error
 			}
 			return err
 		}
-		s.releases = append(s.releases, func() { s.cache.unpin(e) })
+		s.liveReleases = append(s.liveReleases, func() { s.cache.unpin(e) })
 		if summary != nil {
 			a.projectDeclarations(root, u, summary)
 			continue
@@ -207,48 +198,10 @@ func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File) error
 	return nil
 }
 
-func (s *Source) extend(ctx context.Context, a, prior *analysis) error {
-	for _, gap := range prior.omissions {
-		if gap.file.Path != "" {
-			a.omit(gap.file, gap.reason)
-		}
-	}
-	for _, d := range prior.docs {
-		// Old rows stay charged. Scratch used for the new projection is admitted
-		// before rebuilding transient bindings from the pinned syntax.
-		if err := s.charge(ctx, a.request.estimate(d.unit)); err != nil {
-			return err
-		}
-		if err := a.index(ctx, fingerprint(s.id.RootID, s.id.Visibility, s.id.SnapshotID, s.version), d.unit); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (a *analysis) include(prior *analysis) {
-	if !a.request.bindings() && prior.request.bindings() {
-		for i, d := range prior.docs {
-			a.docs[i].returns = d.returns
-		}
-	}
-	for rel := range prior.request {
-		a.rows[rel] = prior.rows[rel]
-		a.request[rel] = true
-	}
-	for k, v := range prior.counts {
-		if k.relation != "files" && slices.Contains(semantic, k.relation) {
-			a.counts[k] = v
-		}
-	}
-	for _, row := range prior.rows["diagnostics"] {
-		if row[2] != "files" {
-			a.rows["diagnostics"] = append(a.rows["diagnostics"], row)
-		}
-	}
-}
-
 type omission struct {
 	file   File
 	reason string
+	// loss is what a file with a syntax error may hide. Of any other file
+	// nothing is known.
+	loss *loss
 }

@@ -3,6 +3,7 @@ package repomap
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,18 +17,23 @@ import (
 func TestBorrowNavigationUsesExactScriptAttributes(t *testing.T) {
 	const code = "function greet() {\n  dispatch()\n}\n"
 	for _, host := range []string{"html", "vue"} {
-		for _, tc := range []struct{ label, attributes, language string }{
-			{"default", "setup", "javascript"},
-			{"spaced", `setup lang = "ts"`, "typescript"},
-			{"unquoted", "lang=ts setup", "typescript"},
-			{"tsx", `lang='tsx'`, "tsx"},
-			{"data", `data-lang="ts"`, "javascript"},
-			{"value", `title='lang="ts"'`, "javascript"},
-			{"module", "type=module", "javascript"},
-			{"unknown", `lang='coffee'`, ""},
-			{"data-only", `type="application/ld+json"`, ""},
-			{"conflicting", `type="text/javascript" lang="ts"`, ""},
-			{"repeated", `lang="ts" lang="js"`, ""},
+		for _, tc := range []struct {
+			label, attributes, language string
+			gap                         string // declared language of a skipped region
+		}{
+			{"default", "setup", "javascript", ""},
+			{"spaced", `setup lang = "ts"`, "typescript", ""},
+			{"unquoted", "lang=ts setup", "typescript", ""},
+			{"tsx", `lang='tsx'`, "tsx", ""},
+			{"data", `data-lang="ts"`, "javascript", ""},
+			{"value", `title='lang="ts"'`, "javascript", ""},
+			{"module", "type=module", "javascript", ""},
+			{"unknown", `lang='coffee'`, "", "coffee"},
+			{"data-only", `type="application/ld+json"`, "", ""},
+			{"import map", `type=importmap`, "", ""},
+			{"unknown type", `type="text/x-other"`, "", "text/x-other"},
+			{"conflicting", `type="text/javascript" lang="ts"`, "", "ts"},
+			{"repeated", `lang="ts" lang="js"`, "", "js"},
 		} {
 			t.Run(host+"/"+tc.label, func(t *testing.T) {
 				prefix := "<script " + tc.attributes + ">"
@@ -36,6 +42,7 @@ func TestBorrowNavigationUsesExactScriptAttributes(t *testing.T) {
 				ctx := WithAnalysisScope(tsparse.WithParseObserver(t.Context(), func(*gotreesitter.Language, []byte) { parses.Add(1) }), "v1")
 				entry := *grammars.DetectLanguageByName(host)
 				regions, visits := 0, 0
+				var gaps []EmbeddedGap
 				err := BorrowNavigation(ctx, entry, src, func(start, end int, language string, tree *gotreesitter.Tree, f TreeFacts) error {
 					regions++
 					if language != tc.language || start != len(prefix) || end != len(prefix)+len(code) || !bytes.Equal(tree.Source(), src[start:end]) || len(f.Definitions) == 0 || f.Definitions[0].Name != "greet" {
@@ -44,6 +51,10 @@ func TestBorrowNavigationUsesExactScriptAttributes(t *testing.T) {
 					return nil
 				}, func(_ *gotreesitter.Tree, f TreeFacts) error {
 					visits++
+					gaps = f.Gaps
+					if tc.language == "" {
+						return nil
+					}
 					for _, call := range f.Calls {
 						if call.Name == "dispatch" && call.Line == 2 && call.StartByte == strings.Index(string(src), "dispatch") {
 							return nil
@@ -51,14 +62,21 @@ func TestBorrowNavigationUsesExactScriptAttributes(t *testing.T) {
 					}
 					return errors.New("missing mapped dispatch")
 				})
+				testutil.FailErr(t, "host and child", err)
+				var want []EmbeddedGap
+				if tc.gap != "" {
+					want = []EmbeddedGap{{Element: EmbedScript, Language: tc.gap, Reason: EmbedUnsupported, FirstLine: 1, LastLine: 4}}
+				}
+				if !slices.Equal(gaps, want) {
+					t.Fatalf("gaps = %+v, want %+v", gaps, want)
+				}
 				if tc.language == "" {
-					if err == nil || regions != 0 || visits != 0 || parses.Load() != 1 {
-						t.Fatalf("unsupported language yielded a capture: %v %d %d %d", err, regions, visits, parses.Load())
+					if regions != 0 || visits != 1 || parses.Load() != 1 {
+						t.Fatalf("skipped region: %d children %d hosts %d parses", regions, visits, parses.Load())
 					}
 					requireDrained(t, ctx, 1)
 					return
 				}
-				testutil.FailErr(t, "host and child", err)
 				if parses.Load() != 2 || regions != 1 || visits != 1 {
 					t.Fatalf("wanted one host and one child: %d parses %d children %d hosts", parses.Load(), regions, visits)
 				}
@@ -69,7 +87,7 @@ func TestBorrowNavigationUsesExactScriptAttributes(t *testing.T) {
 }
 
 func TestScriptSetupRequiresExactAttribute(t *testing.T) {
-	var a ScriptAttributes
+	var a EmbedAttributes
 	a.Add("data-setup")
 	a.Add(`title="setup"`)
 	if a.Setup() {
@@ -80,7 +98,7 @@ func TestScriptSetupRequiresExactAttribute(t *testing.T) {
 		t.Fatal("lost setup flag")
 	}
 	a.Add(`:lang="value"`)
-	if a.Language() != "" {
+	if a.ScriptLanguage() != "" {
 		t.Fatal("resolved dynamic script")
 	}
 }
@@ -131,5 +149,47 @@ func TestCachedNavigationChecksReleasedChildren(t *testing.T) {
 			testutil.FailErr(t, "revisit host after child refusal", err)
 			requireDrained(t, ctx, 5)
 		})
+	}
+}
+
+// Each unreadable region is one gap, and never costs the facts of its host,
+// its siblings or the well-formed part of the region itself.
+func TestEmbeddedGapsKeepSiblingFacts(t *testing.T) {
+	const good = "<script>function kept() { dispatch() }</script>\n"
+	for _, host := range []string{"html", "vue"} {
+		entry := *grammars.DetectLanguageByName(host)
+		facts := func(src string) TreeFacts {
+			var got TreeFacts
+			testutil.FailErr(t, "borrow "+host, BorrowNavigation(t.Context(), entry, []byte(src), nil, func(_ *gotreesitter.Tree, f TreeFacts) error {
+				got = f
+				return nil
+			}))
+			return got
+		}
+		alone := facts(good)
+		for _, tc := range []struct {
+			region string
+			gaps   []EmbeddedGap
+		}{
+			{`<script type="application/ld+json">{"a": 1}</script>`, nil},
+			{`<style>.a { color: red }</style>`, nil},
+			{`<style lang="scss">$a: 1; .b { color: $a }</style>`, []EmbeddedGap{{EmbedStyle, "scss", EmbedUnsupported, 2, 2}}},
+			{`<style>.a { color: } }}</style>`, []EmbeddedGap{{EmbedStyle, "css", EmbedMalformed, 2, 2}}},
+			{`<script lang="coffee">f = -> 1</script>`, []EmbeddedGap{{EmbedScript, "coffee", EmbedUnsupported, 2, 2}}},
+			{`<script>function (</script>`, []EmbeddedGap{{EmbedScript, "javascript", EmbedMalformed, 2, 2}}},
+		} {
+			got := facts(good + tc.region + "\n")
+			if !slices.Equal(got.Gaps, tc.gaps) {
+				t.Errorf("%s %s: gaps = %+v, want %+v", host, tc.region, got.Gaps, tc.gaps)
+			}
+			for _, call := range alone.Calls {
+				if !slices.Contains(got.Calls, call) {
+					t.Errorf("%s %s: lost sibling call %+v", host, tc.region, call)
+				}
+			}
+			if len(alone.Calls) == 0 || len(got.Callables) < len(alone.Callables) {
+				t.Errorf("%s %s: lost sibling callables", host, tc.region)
+			}
+		}
 	}
 }

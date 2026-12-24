@@ -340,3 +340,6 @@ func (s *inotifyStream) sendLost(loss watchLoss) bool {
 		return false
 	}
 }
+
+// One inotify queue carries every root and the settle marker in order.
+const settleMarkerOrdered = true

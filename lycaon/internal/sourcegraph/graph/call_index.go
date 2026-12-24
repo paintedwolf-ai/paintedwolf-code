@@ -3,6 +3,8 @@ package graph
 import (
 	"context"
 	"slices"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 // CallTarget uses the full declaration range from repomap.DefinitionSpan,
@@ -32,12 +34,12 @@ type CallResult struct {
 
 // Only explicit preparation attaches a navigation projection. Reserve space
 // before growing any site slice, including ambiguous candidate fan-out.
-func (d *document) observe(i int, b binding, candidate bool) {
+func (d *document) observe(i int, targetID string, candidate bool) {
 	x := d.analysis.navigation
 	if x == nil || x.err != nil {
 		return
 	}
-	r := x.byID[b.id()]
+	r := x.byID[targetID]
 	if r == nil {
 		return
 	}
@@ -58,7 +60,7 @@ func (d *document) observe(i int, b binding, candidate bool) {
 		x.capacity = callPage
 	}
 	x.capacity--
-	site := CallSite{d.ids[i], d.ids[d.owner[i]], b.id(), f.Path, f.Digest, f.Lang, n.Start, n.End, n.Line, n.Column}
+	site := CallSite{d.ids[i], d.ids[d.owner[i]], targetID, f.Path, f.Digest, f.Lang, n.Start, n.End, n.Line, n.Column}
 	if candidate {
 		r.Candidates = append(r.Candidates, site)
 	} else {
@@ -123,9 +125,8 @@ func (x *callIndex) declarations(ctx context.Context, s *Source, a *analysis) er
 			return err
 		}
 		f := d.unit.file
-		if d.unit.malformed || d.unit.recoveredPublic {
+		if d.unit.malformed {
 			x.partial = true
-			continue
 		}
 		for i, b := range d.definitions {
 			if i == 0 || b.kind != "function" {
@@ -231,7 +232,7 @@ func (x *callIndex) lookup(scope Identity, target CallTarget, limit int) CallRes
 		r.Reason = "ambiguous_calls"
 	case x.partial:
 		r.Reason = "partial_analysis"
-	case status != "supported":
+	case status != relation.SupportSupported:
 		r.Reason = "partial_language"
 	default:
 		r.Complete = true

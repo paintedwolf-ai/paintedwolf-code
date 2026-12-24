@@ -2,16 +2,17 @@
 package sourceparse
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/callform"
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	ts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
@@ -33,8 +34,8 @@ func grammarFor(f graph.File, src []byte) (*grammars.LangEntry, error) {
 	if len(src) > graph.MaxFileBytes {
 		return nil, graph.ErrLimit
 	}
-	entry := filekind.GrammarForPath(f.Path)
-	if entry == nil || entry.Name != f.Lang || filekind.LanguageForPath(f.Path) != f.Lang {
+	entry := filekind.SupportedGrammar(f.Lang)
+	if entry == nil {
 		return nil, errors.New("unavailable grammar")
 	}
 	return entry, nil
@@ -46,11 +47,15 @@ func (p *Parser) Parse(ctx context.Context, f graph.File, src []byte) (graph.Syn
 		return graph.Syntax{}, err
 	}
 	ctx = p.Scope(ctx)
-	r, err := p.project(ctx, *entry, src, 0)
-	if err == nil && f.Lang == "vue" {
-		return p.regions(ctx, src, r, nil)
+	if f.Lang != "vue" {
+		return p.project(ctx, *entry, src, 0, nil)
 	}
-	return r, err
+	var listed []repomap.EmbeddedRegion
+	r, err := p.project(ctx, *entry, src, 0, func(tree *ts.Tree) { listed = repomap.EmbeddedRegions(f.Lang, tree) })
+	if err != nil {
+		return graph.Syntax{}, err
+	}
+	return p.regions(ctx, src, r, listed)
 }
 
 // Scope coalesces overlapping parses for readers sharing an authorized scope.
@@ -72,9 +77,12 @@ func (p *Parser) FreshScope(ctx context.Context) context.Context {
 	return repomap.WithAnalysisScope(ctx, p.Version())
 }
 
-func (p *Parser) project(ctx context.Context, entry grammars.LangEntry, src []byte, base int) (graph.Syntax, error) {
+func (p *Parser) project(ctx context.Context, entry grammars.LangEntry, src []byte, base int, inspect func(*ts.Tree)) (graph.Syntax, error) {
 	var out graph.Syntax
 	err := repomap.BorrowFacts(ctx, entry, src, repomap.DefinitionFacts, func(tree *ts.Tree, facts repomap.TreeFacts) error {
+		if inspect != nil {
+			inspect(tree)
+		}
 		return projectTree(ctx, &out, entry.Name, tree, facts, base)
 	})
 	if err != nil {
@@ -89,10 +97,17 @@ func projectTree(ctx context.Context, out *graph.Syntax, name string, tree *ts.T
 		return graph.ErrSyntax
 	}
 	lang, src := tree.Language(), tree.Source()
-	out.Malformed = root.HasErrorOrMissing()
-	if name == "cairo" && out.Malformed && publicModifier(root, src, lang) {
-		out.Malformed = false
-		out.RecoveredPublic = true
+	health := syntaxhealth.AnalyzeWithTree(ctx, name, "", src, tsparse.Analysis, tree)
+	out.Malformed = health.Status != syntaxhealth.StatusClean
+	switch {
+	case health.DiagnosticsTruncated || out.Malformed && len(health.Diagnostics) == 0:
+		out.Unread = [][2]int{{0, len(src)}}
+	default:
+		for _, d := range health.Diagnostics {
+			if start, end := max(d.StartByte, 0), min(d.EndByte, len(src)); start < end {
+				out.Unread = append(out.Unread, [2]int{start, end})
+			}
+		}
 	}
 	base += len(facts.Definitions)
 	if err := graph.AdmitSyntax(ctx, base+1); err != nil {
@@ -100,9 +115,6 @@ func projectTree(ctx context.Context, out *graph.Syntax, name string, tree *ts.T
 	}
 	if err := walk(ctx, out, root, lang, name == "go" || name == "python", base); err != nil {
 		return err
-	}
-	if name == "yaml" && yamlLostScalar(out.Nodes, src) {
-		out.Malformed = true
 	}
 	out.Declarations = make([]graph.Declaration, 0, len(facts.Definitions))
 	for _, d := range facts.Definitions {
@@ -117,11 +129,19 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 		n         *ts.Node
 		next, idx int
 	}
+	faulty := root.HasErrorOrMissing()
 	add := func(n *ts.Node, field string, parent int) cursor {
 		pt := n.StartPoint()
 		idx := len(out.Nodes)
 		out.Nodes = append(out.Nodes, graph.Node{Kind: n.Type(lang), Field: field, Parent: parent,
 			Start: int(n.StartByte()), End: int(n.EndByte()), Line: int(pt.Row) + 1, Column: int(pt.Column) + 1})
+		if faulty {
+			var above callform.Damage
+			if parent >= 0 {
+				above = out.Nodes[parent].Damage
+			}
+			out.Nodes[idx].Damage = repomap.DamageOf(n, above, lang)
+		}
 		return cursor{n: n, idx: idx}
 	}
 	stack := []cursor{add(root, "", -1)}
@@ -137,7 +157,7 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 		i := top.next
 		top.next++
 		child := top.n.Child(i)
-		if child == nil || !child.IsNamed() {
+		if child == nil || !child.IsNamed() && !child.IsError() {
 			continue
 		}
 		if comments && child.Type(lang) == "comment" {
@@ -153,7 +173,8 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 			at := child.StartPoint()
 			out.Comments = append(out.Comments, graph.CommentSpan{Start: int(child.StartByte()), End: int(child.EndByte()), Line: int(at.Row) + 1, Column: int(at.Column) + 1})
 		}
-		if child.IsExtra() {
+		// Text the parser skipped is an extra too, and has to stay known.
+		if child.IsExtra() && !child.IsError() {
 			continue
 		}
 		if len(out.Nodes) >= graph.MaxNodes || len(stack) >= 1024 {
@@ -171,47 +192,4 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 		stack = append(stack, add(child, top.n.FieldNameForChild(i, lang), top.idx))
 	}
 	return nil
-}
-
-// The pinned Cairo grammar reports a leading pub token as a separate ERROR.
-// Accept only that precise tree shape, preserving incomplete evidence and
-// never recovering a malformed function, inline module or restricted export.
-func publicModifier(root *ts.Node, src []byte, lang *ts.Language) bool {
-	if root.ChildCount() != 2 {
-		return false
-	}
-	modifier, file := root.Child(0), root.Child(1)
-	if modifier == nil || file == nil || !modifier.IsError() || !modifier.IsExtra() || modifier.ChildCount() != 1 || file.Type(lang) != "cairo_1_file" || file.HasErrorOrMissing() || file.ChildCount() == 0 {
-		return false
-	}
-	child := modifier.Child(0)
-	function := file.Child(0)
-	if child == nil || function == nil || child.Type(lang) != "identifier" || function.Type(lang) != "function_definition" {
-		return false
-	}
-	if modifier.StartByte() > modifier.EndByte() || modifier.EndByte() > function.StartByte() || int(function.StartByte()) > len(src) {
-		return false
-	}
-	return bytes.Equal(src[modifier.StartByte():modifier.EndByte()], []byte("pub")) && len(bytes.TrimSpace(src[:modifier.StartByte()])) == 0 && len(bytes.TrimSpace(src[modifier.EndByte():function.StartByte()])) == 0
-}
-
-// The grammar normalizes recovered documents into apparently clean plain
-// scalars. A single terminal must account for the scalar's entire payload.
-func yamlLostScalar(nodes []graph.Node, src []byte) bool {
-	for i, n := range nodes {
-		if n.Kind != "plain_scalar" || i+1 >= len(nodes) || nodes[i+1].Parent != i {
-			continue
-		}
-		terminal := nodes[i+1]
-		if i+2 < len(nodes) && nodes[i+2].Parent == i {
-			continue
-		}
-		if n.Start < 0 || n.Start > terminal.Start || terminal.Start > terminal.End || terminal.End > n.End || n.End > len(src) {
-			return true
-		}
-		if len(bytes.TrimSpace(src[n.Start:terminal.Start])) != 0 || len(bytes.TrimSpace(src[terminal.End:n.End])) != 0 {
-			return true
-		}
-	}
-	return false
 }

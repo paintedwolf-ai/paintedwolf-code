@@ -314,7 +314,7 @@ func Unresolved(s relation.Snapshot, scope Scope) int64 {
 			continue
 		}
 		for _, d := range rows {
-			if d[0] == "unbounded_dispatch" {
+			if path != "" && d[1] == "resolution" && d[7] == nil {
 				n++
 				continue
 			}

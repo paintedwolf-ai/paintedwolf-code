@@ -34,7 +34,7 @@ func callLedger(t *testing.T, kind string) *testHost {
 		if kind == "unresolved_target" {
 			bounded = 0
 		}
-		h.facts["unresolved_calls"] = [][]any{{"site", "owner", "f", "a.py", int64(4), int64(1), kind, bounded}}
+		h.facts["unresolved_calls"] = [][]any{{"site", "owner", "f", "a.py", int64(4), int64(1), kind, bounded, nil, nil, nil}}
 		h.facts["call_candidates"] = [][]any{{"site", "b", "lexical"}, {"site", "c", "lexical"}}
 	default:
 		t.Fatalf("unknown fixture %s", kind)

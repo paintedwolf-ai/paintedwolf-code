@@ -8,15 +8,23 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/callform"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 type document struct {
-	receivers   map[string]bool
-	pyWrites    map[symbol]bool
-	py          pythonModule
-	directProof bool
-	reexports   map[symbol]imported
+	receivers     map[string]bool
+	pyWrites      map[symbol]bool
+	py            pythonModule
+	directProof   bool
+	directImports bool
+	// goImports holds the paths of the imports that are written without a name.
+	goImports []string
+	// goImportNodes holds the node of each of them.
+	goImportNodes []int
+	reexports     map[symbol]imported
+	// stars holds the modules this one exports with export *.
+	stars       []string
 	packageName string
 	aliases     map[string]string
 	unit        *unit
@@ -33,6 +41,7 @@ type document struct {
 
 	names       map[int]string
 	definitions map[int]binding
+	decls       map[int]decl
 	symbols     map[symbol][]binding
 	imports     map[symbol]imported
 	masks       map[symbol][]int
@@ -62,6 +71,8 @@ func dotted(f File, p string) string {
 	switch f.Lang {
 	case "python":
 		name = strings.TrimSuffix(name, "/__init__")
+	case "rust", "cairo":
+		name = strings.TrimSuffix(name, "/mod")
 	case "go":
 		name = path.Dir(p)
 		if name == "." {
@@ -71,66 +82,32 @@ func dotted(f File, p string) string {
 	return strings.ReplaceAll(name, "/", ".")
 }
 
-// pythonPackages holds the inventory directories that contain __init__.py.
-type pythonPackages map[string]bool
-
-func packagesOf(files []File) pythonPackages {
-	pk := pythonPackages{}
-	for _, f := range files {
-		if f.Lang == "python" && path.Base(f.Path) == "__init__.py" {
-			pk[path.Dir(f.Path)] = true
-		}
-	}
-	return pk
-}
-
-// moduleNames lists the names a file is importable under, the name it is
-// imported under first. A Python module beneath a regular package is named
-// from the parent of its highest enclosing package, its import root;
-// directories without __init__.py below that package are namespace
-// portions. The path from the attached root stays importable.
-func (pk pythonPackages) moduleNames(f File) []string {
-	whole := moduleName(f)
-	if f.Lang != "python" {
-		return []string{whole}
-	}
-	top := ""
-	for dir := path.Dir(f.Path); dir != "."; dir = path.Dir(dir) {
-		if pk[dir] {
-			top = dir
-		}
-	}
-	root := path.Dir(top)
-	if top == "" || root == "." {
-		return []string{whole}
-	}
-	return []string{dotted(f, strings.TrimPrefix(f.Path, root+"/")), whole}
-}
-
 func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	n := len(u.nodes)
 	d := &document{py: u.pythonModule(), unit: u, analysis: a, provider: providers[u.file.Lang], ids: make([]string, n), owner: make([]int, n),
-		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, symbols: map[symbol][]binding{}, imports: map[symbol]imported{}, masks: map[symbol][]int{}, parameters: map[int][]int{}, returns: map[int][]int{}}
+		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, decls: map[int]decl{}, symbols: map[symbol][]binding{}, imports: map[symbol]imported{}, masks: map[symbol][]int{}, parameters: map[int][]int{}, returns: map[int][]int{}}
 	a.docs = append(a.docs, d)
-	names := a.pythonPackages.moduleNames(u.file)
+	a.docByPath[u.file.Path] = d
+	names := a.layout.moduleNames(u.file)
 	d.module = names[0]
-	for _, name := range names {
-		key := moduleKey(u.file.Lang, name)
-		a.modules[key] = append(a.modules[key], d)
+	if d.provider.module != goDirectory {
+		for _, name := range a.layout.moduleKeys(u.file) {
+			key := moduleKey(u.file.Lang, name)
+			a.modules[key] = append(a.modules[key], d)
+		}
 	}
-	for _, rel := range semantic {
+	for _, rel := range syntactic {
 		if !a.request[rel] {
 			continue
 		}
 		a.counts[scope{u.file.Path, rel}] = tally{count: int64(n)}
 	}
 
-	if u.recoveredPublic {
-		a.omit(u.file, "visibility_recovery")
-	}
 	if u.malformed {
 		a.omit(u.file, "parse_recovery")
+		a.omissions[len(a.omissions)-1].loss = u.loss
 	}
+	a.unread(u.file, u.gaps)
 	prefix := filePrefix(root, u.file)
 	tags := make(map[[2]int]Declaration)
 	for _, tag := range d.unit.decls {
@@ -150,7 +127,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 		}
 		if i != 0 {
 			d.owner[i] = d.owner[v.Parent]
-			if def, ok := d.definitions[v.Parent]; ok && has("function class", def.kind) {
+			if def, ok := d.definitions[v.Parent]; ok && has("function class macro", def.kind) {
 				d.owner[i] = v.Parent
 			}
 		}
@@ -163,7 +140,9 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 		if d.unit.file.Lang == "dart" && dartBodies[i] != 0 {
 			d.owner[i] = dartBodies[i]
 		}
-		d.identify(i, tags[[2]int{v.Start, v.End}])
+		if d.identify(i, tags[[2]int{v.Start, v.End}]) && i != 0 {
+			delete(tags, [2]int{v.Start, v.End})
+		}
 		if i != 0 && d.unit.file.Lang == "json" && a.request["nodes"] {
 			d.names[i] = pointers.pointer(d, i)
 		}
@@ -177,9 +156,9 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 			d.edge(v.Parent, i, relation.EdgeContains, "proven")
 		}
 	}
-	if len(u.text) > 0 && !u.malformed {
-		d.directProof = d.directScope()
-		a.recordScope(d.unit.file, d.unit.nodes[0], d.ids[0], d.directProof)
+	if len(u.text) > 0 && !u.malformed && len(u.gaps) == 0 {
+		d.directProof, d.directImports = d.directScope()
+		a.recordScope(d.unit.file, d.unit.nodes[0], d.ids[0], d.directProof, d.directImports)
 	}
 	return nil
 }
@@ -206,7 +185,7 @@ func (d *document) gap(i int, rel, reason string) {
 	d.analysis.gap(d.unit.file, rel, reason, "resolution", int64(n.Line), int64(n.Column), d.ids[i])
 }
 
-func (d *document) identify(i int, tag Declaration) {
+func (d *document) identify(i int, tag Declaration) bool {
 	v := d.unit.nodes[i]
 	if i == 0 {
 		owner := d.module
@@ -214,26 +193,33 @@ func (d *document) identify(i int, tag Declaration) {
 			owner = d.unit.file.Path
 		}
 		d.define(0, "module", owner, owner)
-		return
+		return false
 	}
 	if d.analysis.request["nodes"] && isName(v.Kind) {
 		d.names[i] = d.unit.name(i)
 	}
-	if d.unit.malformed {
-		return
+	if d.unit.unread(i) {
+		return false
 	}
-	// Taggers may span transparent wrappers such as a QL module member
-	// or Ruby body_statement. Let the concrete declaration own that range.
+	// A function whose header is broken still holds what is inside it. Its name
+	// is not known.
+	unnamed := tag.Name == "" && v.Damage&callform.Header != 0
+	// Taggers may span transparent wrappers such as a QL module member,
+	// Ruby body_statement, Common Lisp list_lit around defun, or Jsonnet
+	// member around field. Let the concrete declaration own that range.
 	if tag.Name != "" && !d.provider.function(v.Kind) && !d.provider.container(v.Kind) {
 		for c := d.unit.first[i]; c > 0 && d.unit.nodes[c].Start == v.Start && d.unit.nodes[c].End == v.End; c = d.unit.first[c] {
-			if d.provider.function(d.unit.nodes[c].Kind) || d.provider.container(d.unit.nodes[c].Kind) {
-				return
+			if d.provider.function(d.unit.nodes[c].Kind) || d.provider.container(d.unit.nodes[c].Kind) || (d.unit.next[c] == 0 && d.unit.first[c] > 0) {
+				return false
 			}
 		}
 	}
 	tag, keep := d.formDefinition(i, tag)
 	if !keep {
-		return
+		return false
+	}
+	if unnamed {
+		tag.Name = ""
 	}
 	kind, name := tag.Kind, strings.TrimSpace(tag.Name)
 	switch {
@@ -241,7 +227,7 @@ func (d *document) identify(i int, tag Declaration) {
 		if k, text := d.documentName(i); k != "" {
 			kind, name = k, text
 		} else if kind == "" {
-			return
+			return false
 		}
 	case d.provider.function(v.Kind):
 		kind = "function"
@@ -250,9 +236,9 @@ func (d *document) identify(i int, tag Declaration) {
 	case kind == "method":
 		kind = "function"
 	case kind == "":
-		return
+		return false
 	}
-	if name == "" {
+	if name == "" && !unnamed {
 		j := d.unit.field(i, "name", "declarator", "operator")
 		if j < 0 {
 			j = d.unit.firstName(i)
@@ -266,7 +252,7 @@ func (d *document) identify(i int, tag Declaration) {
 		name = "<anonymous@" + strconv.Itoa(v.Start) + ">"
 	}
 	if name == "" {
-		return
+		return false
 	}
 	// The synthetic initializer's display identity is not a namespace.
 	prefix := d.module
@@ -277,16 +263,30 @@ func (d *document) identify(i int, tag Declaration) {
 		prefix += "."
 	}
 	d.define(i, kind, name, prefix+name)
+	return true
 }
 func (d *document) define(i int, kind, name, qualified string) {
 	b := binding{d, i, kind, name, qualified}
 	d.definitions[i] = b
+	v := d.unit.nodes[i]
+	d.decls[i] = decl{
+		id:        d.ids[i],
+		file:      d.unit.file.Path,
+		index:     i,
+		node:      v,
+		kind:      kind,
+		name:      name,
+		qualified: qualified,
+		exported:  d.unit.staticExported(i, name),
+		static:    d.unit.isStatic(i),
+		direct:    childFunction(v, kind),
+		params:    d.unit.paramShape(i, kind),
+	}
 	d.names[i] = name
 	k := symbol{d.owner[i], name}
 	if i != 0 {
 		d.symbols[k] = append(d.symbols[k], b)
 	}
-	v := d.unit.nodes[i]
 	d.analysis.definition(d.ids[i], name, qualified, kind, d.unit.file, v)
 }
 func (u *unit) firstName(i int) int {

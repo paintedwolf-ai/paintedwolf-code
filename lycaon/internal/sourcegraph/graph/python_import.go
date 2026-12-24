@@ -3,6 +3,8 @@ package graph
 import (
 	"path"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 // Python's from-import reads an attribute first. Only a package with an
@@ -45,25 +47,17 @@ func (u *unit) pythonModule() pythonModule {
 	return pythonInert
 }
 
-type pythonExternal struct {
-	target          externalName
-	child, relative bool
-}
-
 // A canonical dotted name never authorizes a filesystem lookup. Both
 // paths use the current admitted inventory, rejecting namespace packages,
 // missing ancestors and file/package collisions.
-func (p pythonExternal) eligible(caller string, find func(string) pythonModule) bool {
-	if !p.child {
-		return true
-	}
-	if find(p.target.module) == pythonUnknown {
+func childEligible(caller, targetModule string, relative bool, find func(string) pythonModule) bool {
+	if find(targetModule) == pythonUnknown {
 		return false
 	}
-	if p.relative && !packageChain(caller, false, find) {
+	if relative && !packageChain(caller, false, find) {
 		return false
 	}
-	return packageChain(p.target.module, true, find)
+	return packageChain(targetModule, true, find)
 }
 
 func packageChain(module string, requireInert bool, find func(string) pythonModule) bool {
@@ -82,22 +76,6 @@ func packageChain(module string, requireInert bool, find func(string) pythonModu
 	return false
 }
 
-func (a *analysis) pythonModule(module string) pythonModule {
-	k := moduleKey("python", module)
-	candidates := a.modules[k]
-	if len(candidates) != 1 || a.incomplete || a.missingModules[k] || a.writes[module] {
-		return pythonUnknown
-	}
-	return candidates[0].py
-}
-
-func (v *moduleView) pythonModule(module string) pythonModule {
-	if m := v.modules[module]; m != nil && !v.writes[module] {
-		return m.py
-	}
-	return pythonUnknown
-}
-
 // Look up the exported declaration separately from the proof that the
 // imported receiver denotes a child module. Both projections require a
 // direct, unconditional function definition at the module root.
@@ -105,41 +83,35 @@ func childFunction(n Node, kind string) bool {
 	return n.Parent == 0 && n.Kind == "function_definition" && kind == "function"
 }
 
-func (d *document) lookupChild(imp imported, i int, suffix string, deferred *pythonExternal) ([]binding, string) {
+func (d *document) lookupChild(imp imported, i int, suffix string, c *callReference) ([]decl, relation.UnresolvedCallReason) {
 	child, valid := d.fromChild(imp, i, suffix)
 	if !valid {
-		return nil, "dynamic_receiver"
+		return nil, relation.ReasonDynamicReceiver
 	}
-	if deferred != nil {
-		*deferred = child
-		return nil, "import_binding"
-	}
-	if !child.eligible(d.module, d.analysis.pythonModule) {
-		return nil, "unproven_submodule"
-	}
-	origin := d.analysis.modules[moduleKey("python", child.target.module)][0]
-	opts := origin.symbols[symbol{0, suffix}]
-	if len(opts) != 1 || !opts[0].exported() || !childFunction(origin.unit.nodes[opts[0].index], opts[0].kind) {
-		return nil, "unproven_submodule"
-	}
-	return opts, "import_binding"
+	c.deferred = child
+	return nil, relation.ReasonImportBinding
 }
 
-func (d *document) fromChild(imp imported, i int, suffix string) (pythonExternal, bool) {
+func (d *document) fromChild(imp imported, i int, suffix string) (deferredRef, bool) {
 	u := d.unit
 	if u.file.Lang != "python" || d.py == pythonUnknown || imp.invalid || imp.node >= i || strings.Contains(imp.name, ".") || strings.Contains(suffix, ".") || suffix == "" {
-		return pythonExternal{}, false
+		return deferredRef{}, false
 	}
 	stmt := u.nodes[imp.node].Parent
 	if stmt <= 0 || u.nodes[stmt].Kind != "import_from_statement" || u.nodes[stmt].Parent != 0 {
-		return pythonExternal{}, false
+		return deferredRef{}, false
 	}
 	rel := strings.HasPrefix(u.name(u.field(stmt, "module_name")), ".")
 	if rel && path.Dir(u.file.Path) == "." {
-		return pythonExternal{}, false
+		return deferredRef{}, false
 	}
-	target := externalName{imp.module + "." + imp.name, suffix}
-	return pythonExternal{target: target, child: true, relative: rel}, true
+	return deferredRef{
+		kind:     deferPythonChild,
+		lang:     "python",
+		module:   imp.module + "." + imp.name,
+		name:     suffix,
+		relative: rel,
+	}, true
 }
 
 // Cover Python targets beyond plain assignments and parameters. A receiver

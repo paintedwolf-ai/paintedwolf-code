@@ -1,8 +1,8 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 3e8783576a0cfa28a49d5b138d53487aa87d11656e876458f02bca0ee862c8f4
+DDL SHA-256 afbdced6387629f3f67298a6b9dd4292d1de739d7bec322af08de2b83d247a59
 
-Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
+Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
 Graph relations are read-only virtual tables. Their logical indexes describe planner lookups. SQLite reports virtual declarations in sqlite_master and omits physical graph indexes. Use .schema for the logical declarations.
 
@@ -51,23 +51,26 @@ CREATE TABLE refs(id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, target_id TE
 ## imports
 
 ```sql
-CREATE TABLE imports(id TEXT NOT NULL PRIMARY KEY, path TEXT NOT NULL, line INTEGER NOT NULL, module TEXT NOT NULL, alias TEXT, target_path TEXT, resolution TEXT NOT NULL);
+CREATE TABLE imports(id TEXT NOT NULL PRIMARY KEY, path TEXT NOT NULL, line INTEGER NOT NULL, module TEXT NOT NULL, name TEXT NOT NULL, local_name TEXT, target_path TEXT, package_id TEXT, resolution TEXT NOT NULL);
 ```
 
-## package_evidence
+module is the imported module and name the imported member, empty when the module itself is imported. For Go, JavaScript and TypeScript, module is the text of the import. For other languages its parts are joined by dots, and in Rust and Cairo a path into another package begins with the name of that package. local_name is the name the import has in its file. It is NULL when the import binds none, and for a Go import without an alias whose package is not in this project. package_id is the requires row of packages that decides the import.
+
+## packages
 
 ```sql
-CREATE TABLE package_evidence(ecosystem TEXT NOT NULL, package_name TEXT NOT NULL, version TEXT NOT NULL, member TEXT NOT NULL, role TEXT NOT NULL, path TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL, start_byte INTEGER NOT NULL, end_byte INTEGER NOT NULL, manifest_path TEXT NOT NULL, manifest_line INTEGER NOT NULL, source_digest TEXT NOT NULL, manifest_digest TEXT NOT NULL, PRIMARY KEY(path,start_byte,role));
+CREATE TABLE packages(id TEXT NOT NULL PRIMARY KEY, path TEXT NOT NULL, line INTEGER NOT NULL, role TEXT NOT NULL CHECK(role IN ('declares', 'requires')), ecosystem TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL, local_path TEXT);
 ```
 
-Package rows describe declarations in one authorized snapshot. A static named ES module import with an exact scoped npm dependency and a direct named function export at the declared entry point supply independent source and manifest witnesses. Match only across authorized roots with a unique package identity. An absent row, an ambiguous package or incomplete coverage cannot disprove a dependency. A Go require row pairs a static module-root import and a direct exact go.mod requirement. It has an empty member and supplies no local exporter version. Omitted or inaccessible manifests provide no proof. This does not inspect installed artifacts or establish runtime dispatch.
+One row for each package that a manifest declares or requires, with the version as the manifest writes it. local_path is set when the package is taken from a directory. capabilities says for which languages manifests are read.
+
+## exports
 
 ```sql
-SELECT i.path, i.line, e.path, e.line, i.package_name, i.version, i.member
-FROM main.package_evidence i JOIN peer.package_evidence e
-  USING (ecosystem, package_name, version, member)
-WHERE i.role='import' AND e.role='export';
+CREATE TABLE exports(package_id TEXT NOT NULL, module TEXT NOT NULL, package_name TEXT, name TEXT NOT NULL, definition_id TEXT, path TEXT NOT NULL, line INTEGER NOT NULL);
 ```
+
+One row for each name that other projects can import, under the module path they write. package_id is the declaring row of packages. definition_id is NULL when the name does not stand for one declaration of this project. path and line then give the statement that exports it. package_name is the name in the package clause of a Go package, which an import without an alias goes by. An npm package without an exports field has only its main module here.
 
 ## calls
 
@@ -78,33 +81,39 @@ CREATE TABLE calls(caller TEXT NOT NULL, callee TEXT NOT NULL, path TEXT NOT NUL
 ## unresolved_calls
 
 ```sql
-CREATE TABLE unresolved_calls(site_id TEXT NOT NULL PRIMARY KEY, caller_id TEXT, spelling TEXT, path TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL, reason TEXT NOT NULL, bounded INTEGER NOT NULL CHECK(bounded IN (0,1)));
+CREATE TABLE unresolved_calls(site_id TEXT NOT NULL PRIMARY KEY, caller_id TEXT, spelling TEXT, path TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL, reason TEXT NOT NULL, bounded INTEGER NOT NULL CHECK(bounded IN (0,1)), import_id TEXT, qualifier TEXT, member TEXT);
 ```
+
+A call through an import has its import_id, and in member the name it reaches in the imported module. A Go import without an alias takes its name from the package it imports. When that package is not in this project, import_id is NULL and qualifier has the name written in the call. It belongs to the import with a NULL local_name, in the same file, whose exports have that package_name in the project that declares them.
 
 Every call site without a unique proven callee is listed here instead of in calls, with exactly one reason. When an incomplete read of calls leaves sites out, its diagnostic ends with `unresolved_calls=N`, the number of such sites in the statement's path and caller scope.
 
-| reason | meaning |
-|---|---|
-| `dynamic_receiver` | A member call whose receiver is a run-time value: a variable, the current instance, an element, a call result or a name bound to a parameter or local value. It is never looked up by member name. |
-| `dynamic_dispatch` | The callee is a computed expression, not a name or member path. |
-| `shadowed_binding` | The callee name is rebound in its scope before the call. |
-| `unresolved_target` | No declaration or import binds the callee or receiver name in scope. |
-| `lexical_binding` | A local declaration binds the name, but no candidate accepts the call's arguments. |
-| `conflicting_binding` | The name is both imported and declared in the same scope. |
-| `wildcard_import` | A wildcard import in scope could supply the name. |
-| `import_binding` | The name is imported, but the indexed origin has no unique exported callable of that name. |
-| `ambiguous_import` | The imported module is missing, has several origins or belongs to an incomplete index. |
-| `ambiguous_module` | The import specifier resolves to no module or to several. |
-| `conflicting_export` | A reexported name is also declared directly by a module on the chain. |
-| `reexport_limit` | The reexport chain is longer than the candidate limit. |
-| `unproven_submodule` | The member of an imported package names a submodule that is not proven imported, or that has no unique exported function of that name. |
-| `incomplete_package` | A package-level name was read while the package or module index was incomplete. |
-| `static_member` | A member of a declared class or module that is not exactly one function. |
-| `template_scope` | A template event handler, resolved against the component instance rather than the module. |
-| `unknown_callable` | The only candidate is not a function. |
-| `ambiguous_target` | Several candidates remain, all listed in call_candidates. |
-| `candidate_overflow` | More candidates exist than call_candidates retains. |
-| `candidate_budget` | The file's candidate budget was exhausted before every candidate was retained. |
+- `dynamic_receiver` means a member call whose receiver is a run-time value: a variable, the current instance, an element, a call result or a name bound to a parameter or local value. It is never looked up by member name.
+- `dynamic_dispatch` means the callee is a computed expression, not a name or member path.
+- `shadowed_binding` means the callee name is rebound in its scope before the call.
+- `unresolved_target` means no declaration or import binds the callee or receiver name in scope.
+- `lexical_binding` means a local declaration binds the name, but no candidate accepts the call's arguments.
+- `conflicting_binding` means the name is both imported and declared in the same scope.
+- `wildcard_import` means a wildcard import in scope could supply the name.
+- `import_binding` means the name is imported, but the indexed origin has no unique exported callable of that name.
+- `ambiguous_import` means the imported module is missing, has several origins or belongs to an incomplete index.
+- `ambiguous_module` means the import specifier resolves to no module or to several.
+- `origin_left_out` means the module, package or directory set is uncertain because the inventory is partial or files were left out.
+- `parse_recovery` means a syntax error in the caller's file may hide a declaration or import of the name.
+- `outside_scope` means the module, package or directory set could include files outside the path prefix, and no whole-inventory export index was available.
+- `conflicting_export` means a module on the reexport chain also declares the name directly.
+- `reexport_limit` means the reexport chain is longer than the candidate limit.
+- `unproven_submodule` means the member of an imported package names a submodule that is not proven imported, or that has no unique exported function of that name.
+- `incomplete_package` means a package-level name was read while the package or module index was incomplete.
+- `static_member` means a member of a declared class or module that is not exactly one function.
+- `template_scope` means a template event handler, resolved against the component instance rather than the module.
+- `constructor_call` means the call constructs an object of the named type. A function with the name of the type is not its constructor.
+- `undeclared_macro` means a macro call whose macro is not proven to be in scope. call_candidates lists the project's macros of that name, never a function.
+- `undeclared_event` means an emitted event whose declaration is not proven to be in scope. call_candidates lists the project's events of that name, never a function.
+- `unknown_callable` means the only candidate is not a function.
+- `ambiguous_target` means several candidates remain, all listed in call_candidates.
+- `candidate_overflow` means more candidates exist than call_candidates retains.
+- `candidate_budget` means the file's candidate budget was exhausted before every candidate was retained.
 
 ## call_candidates
 
@@ -190,6 +199,18 @@ CREATE INDEX by_target ON refs(target_id);
 
 ```sql
 CREATE INDEX by_consumer ON edges(target_id,kind);
+```
+
+## packages_by_name
+
+```sql
+CREATE INDEX packages_by_name ON packages(name,role);
+```
+
+## exports_by_name
+
+```sql
+CREATE INDEX exports_by_name ON exports(module,name);
 ```
 
 ## nodes_by_path

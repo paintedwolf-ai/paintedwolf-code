@@ -63,11 +63,9 @@ type ScopeCoverageProof struct {
 	Retired           bool
 	InvalidationEpoch uint64
 	RepoEpoch         repochange.Epoch
-	SettledEpoch      repochange.Epoch
 	WatcherComplete   bool
 	WatcherFaulted    bool
 	AncestorsValid    bool
-	ProvenExclusion   bool
 	FrontierCount     int
 }
 
@@ -92,12 +90,12 @@ func (r *IndexReader) ValidateScopeCoverage(ctx context.Context, subtree string)
 	if r == nil {
 		return ScopeCoverageProof{}, nil, errors.New("nil catalog index reader")
 	}
-	proof, frontier, _, examined, err := r.evaluateScopeCoverage(ctx, normalizeDir(subtree), true, false, false)
+	proof, frontier, _, examined, err := r.evaluateScopeCoverage(ctx, normalizeDir(subtree), false, false)
 	if err != nil {
 		return ScopeCoverageProof{}, nil, err
 	}
 	if examined > 0 {
-		r.RowsRead += int(examined)
+		r.rowsRead.Add(examined)
 		if r.store != nil {
 			r.store.work.rowsRead.Add(examined)
 			r.store.work.queryRowsExamined.Add(examined)
@@ -156,7 +154,6 @@ func snapshotStoreCoverageState(s *indexStore) storeCoverageSnapshot {
 func (r *IndexReader) evaluateScopeCoverage(
 	ctx context.Context,
 	subtree string,
-	provenExclusion bool,
 	followSymlinks bool,
 	unrepresentable bool,
 ) (ScopeCoverageProof, []LiveFrontierScope, map[string]struct{}, int64, error) {
@@ -175,9 +172,7 @@ func (r *IndexReader) evaluateScopeCoverage(
 		Retired:           snap.retired,
 		InvalidationEpoch: snap.invNext,
 		RepoEpoch:         curEpoch,
-		SettledEpoch:      snap.settledEpoch,
 		AncestorsValid:    true,
-		ProvenExclusion:   provenExclusion,
 	}
 
 	var raw []LiveFrontierScope
@@ -278,7 +273,7 @@ func (r *IndexReader) validateAncestorObservations(
 	for _, anc := range indexAncestors(subtree) {
 		obs, err := r.store.readObservation(ctx, anc)
 		mark := r.store.observationMark(anc)
-		if err != nil || !obs.Complete || obs.Failure != "" || obs.Invalidation < mark {
+		if err != nil || !obs.currentAt(mark) {
 			proof.AncestorsValid = false
 			addInvalid(anc, FrontierInvalidated, "ancestor observation missing or stale")
 		} else if proof.WatcherComplete && !repochange.DirWatched(snap.root.watchRoot(), anc) {
@@ -301,7 +296,7 @@ func (r *IndexReader) collectStaleInvalidations(
 		if err != nil && !errors.Is(err, pagedview.ErrMissing) && !errors.Is(err, pagedview.ErrExpired) {
 			return err
 		}
-		if err != nil || !obs.Complete || obs.Failure != "" || obs.Invalidation < mark {
+		if err != nil || !obs.currentAt(mark) {
 			out = append(out, LiveFrontierScope{
 				Path:   dir,
 				Reason: FrontierInvalidated,
@@ -544,7 +539,7 @@ func (it *PathCandidateIterator) parentObservationValid(ctx context.Context, par
 	}
 	obs, err := it.reader.store.readObservation(ctx, parent)
 	mark := it.reader.store.observationMark(parent)
-	valid := err == nil && obs.Complete && obs.Failure == "" && obs.Invalidation >= mark
+	valid := err == nil && obs.currentAt(mark)
 	it.validParents[parent] = valid
 	return valid
 }
@@ -676,7 +671,7 @@ func (it *PathCandidateIterator) collectDirsToValidate(page []PathCandidate) []s
 func (it *PathCandidateIterator) validateOneDirectory(ctx context.Context, osRoot *os.Root, dir string) (FrontierReason, string) {
 	obs, obsErr := it.reader.store.readObservation(ctx, dir)
 	mark := it.reader.store.observationMark(dir)
-	if obsErr != nil || !obs.Complete || obs.Failure != "" || obs.Invalidation < mark {
+	if obsErr != nil || !obs.currentAt(mark) {
 		return FrontierInvalidated, "directory observation missing or stale: " + dir
 	}
 	rel := filepath.FromSlash(dir)

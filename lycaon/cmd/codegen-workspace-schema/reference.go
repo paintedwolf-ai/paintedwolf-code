@@ -1,0 +1,53 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/howl/schema"
+)
+
+// reference describes the logical relations, including the catalog namespace.
+func reference(reasons vocabulary) (string, error) {
+	objects, err := schema.Objects()
+	if err != nil {
+		return "", err
+	}
+	records, err := schema.Records()
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Workspace SQLite schema v%d\n\nDDL SHA-256 %s\n\n", schema.Version, schema.Digest())
+	b.WriteString("Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.\n\n")
+	b.WriteString("Graph relations are read-only virtual tables. Their logical indexes describe planner lookups. SQLite reports virtual declarations in sqlite_master and omits physical graph indexes. Use .schema for the logical declarations.\n\n")
+	b.WriteString("A graph read requires access to every referenced root. Coverage applies to projected columns and to columns used only by filters or ordering. An unknown call result use affects calls.returned and calls.result_use. Check coverage and diagnostics before interpreting an empty result.\n\n")
+	b.WriteString("Catalog rows describe authorized investigations and edit previews. Request tables accept reviewed intent inputs. Neither table family grants permission to change project files.\n\n")
+	b.WriteString("Record relations are read-only virtual tables over host records, one per entry in the relation catalog. The git relations live in each root database. The relations headed records. live in the main schema of the records database. A HIDDEN column is a table-valued argument.\n")
+	for _, o := range append(objects, records...) {
+		fmt.Fprintf(&b, "\n## %s\n\n```sql\n%s;\n```\n", o.Qualified(), o.SQL)
+		if o.Qualified() == "packages" {
+			b.WriteString("\nOne row for each package that a manifest declares or requires, with the version as the manifest writes it. local_path is set when the package is taken from a directory. capabilities says for which languages manifests are read.\n")
+		}
+		if o.Qualified() == "exports" {
+			b.WriteString("\nOne row for each name that other projects can import, under the module path they write. package_id is the declaring row of packages. definition_id is NULL when the name does not stand for one declaration of this project. path and line then give the statement that exports it. package_name is the name in the package clause of a Go package, which an import without an alias goes by. An npm package without an exports field has only its main module here.\n")
+		}
+		if o.Qualified() == "imports" {
+			b.WriteString("\nmodule is the imported module and name the imported member, empty when the module itself is imported. For Go, JavaScript and TypeScript, module is the text of the import. For other languages its parts are joined by dots, and in Rust and Cairo a path into another package begins with the name of that package. local_name is the name the import has in its file. It is NULL when the import binds none, and for a Go import without an alias whose package is not in this project. package_id is the requires row of packages that decides the import.\n")
+		}
+		if o.Qualified() == "unresolved_calls" {
+			b.WriteString("\nA call through an import has its import_id, and in member the name it reaches in the imported module. A Go import without an alias takes its name from the package it imports. When that package is not in this project, import_id is NULL and qualifier has the name written in the call. It belongs to the import with a NULL local_name, in the same file, whose exports have that package_name in the project that declares them.\n")
+			b.WriteString("\nEvery call site without a unique proven callee is listed here instead of in calls, with exactly one reason. When an incomplete read of calls leaves sites out, its diagnostic ends with `unresolved_calls=N`, the number of such sites in the statement's path and caller scope.\n\n")
+			for _, r := range reasons.Values {
+				fmt.Fprintf(&b, "- `%s` %s\n", r.ID, strings.TrimSpace(r.Comment))
+			}
+		}
+		if o.Qualified() == "diagnostics" {
+			b.WriteString("\nWhen an incomplete read leaves files out at the resource limit, its diagnostic ends with `resource_limit_files=N`, the number of such files in the statement's scope. A statement filtered by `path LIKE 'dir/%'` analyzes only the files under dir.\n")
+		}
+		if o.Qualified() == "changes" {
+			b.WriteString("\nA modified declaration can carry a `documentation_only` diagnostic. This marks a substitution of ordinary prose in existing Go or Python line comments, with every intervening byte and delimiter unchanged. The location identifies the first changed comment. The comparison remains `modified` and the prose substitution supplies no changed value seed. This observation makes no runtime equivalence claim. Directives, strings, cgo preambles, malformed syntax and unsupported changes receive no such classification. A missing diagnostic says nothing about behavior.\n\n```sql\nSELECT x.path, x.name, d.line, d.col\nFROM changes x JOIN diagnostics d ON x.change_id=d.entity_id\nWHERE d.stage='comparison' AND d.relation='changes'\n  AND d.reason='documentation_only';\n```\n")
+		}
+	}
+	return b.String(), nil
+}

@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"cmp"
 	"path"
 	"strings"
 
@@ -8,14 +9,14 @@ import (
 )
 
 type imported struct {
-	node         int
-	invalid      bool
-	module, name string
-	origins      []binding
+	node, nameNode int
+	invalid        bool
+	module, name   string
+	origins        []decl
 }
 
 func (d *document) loadImport(i int) {
-	if d.languageImport(i) {
+	if loadLanguageImport(d, i) {
 		return
 	}
 	switch d.unit.nodes[i].Kind {
@@ -33,7 +34,7 @@ func (d *document) loadImport(i int) {
 			d.bind(j, d.relative(d.unit.name(module)), name, alias)
 		}
 	case "export_statement":
-		if has("javascript typescript", d.unit.file.Lang) {
+		if has(webLanguages, d.unit.file.Lang) {
 			d.webImport(i)
 		}
 	case "import_statement":
@@ -42,32 +43,25 @@ func (d *document) loadImport(i int) {
 				name, alias := d.importName(j)
 				d.bind(j, name, "", alias)
 			}
-		} else if has("javascript typescript", d.unit.file.Lang) {
+		} else if has(webLanguages, d.unit.file.Lang) {
 			d.webImport(i)
 		}
-	case "import_spec":
-		m := d.unit.name(d.unit.field(i, "path"))
-		alias := d.unit.name(d.unit.field(i, "name"))
-		if alias == "" {
-			alias = path.Base(m)
+	case "call_expression", "variable_declarator":
+		if has(webLanguages, d.unit.file.Lang) {
+			d.webLoad(i)
 		}
-		d.bind(i, strings.ReplaceAll(m, "/", "."), "", alias)
+	case "assignment_expression":
+		if has(webLanguages, d.unit.file.Lang) {
+			d.commonExports(i)
+		}
+	case "import_spec":
+		d.goImport(i)
 	case "use_declaration":
-		j := d.unit.field(i, "argument")
-		if j < 0 {
-			d.gap(i, "imports", "unsupported_import")
+		if !has(crateLanguages, d.unit.file.Lang) {
 			return
 		}
-		name, alias := d.importName(j)
-		if d.unit.nodes[j].Kind == "scoped_identifier" {
-			name = d.unit.name(j)
-			alias = name
-		}
-		if k := strings.LastIndex(name, "::"); k >= 0 {
-			if alias == name {
-				alias = name[k+2:]
-			}
-			d.bind(i, strings.ReplaceAll(name[:k], "::", "."), name[k+2:], alias)
+		if j := d.unit.field(i, "argument"); j >= 0 {
+			d.useTree(i, j, "")
 		} else {
 			d.gap(i, "imports", "unsupported_import")
 		}
@@ -92,51 +86,8 @@ func (d *document) loadImport(i int) {
 		if len(parts) > 3 && parts[len(parts)-2] == "as" {
 			alias = parts[len(parts)-1]
 		}
-		d.bind(i, name[:k], name[k+1:], alias)
+		bindNamed(d, i, lastNamedLeaf(d.unit, i, name[k+1:]), name[:k], name[k+1:], alias)
 	}
-}
-
-func (d *document) webImport(i int) {
-	source := d.unit.field(i, "source")
-	if source < 0 {
-		return
-	}
-	name := d.unit.name(source)
-	if strings.HasPrefix(name, ".") {
-		name = path.Clean(path.Join(path.Dir(d.unit.file.Path), name))
-		if ext := path.Ext(name); has(".js .ts .tsx .jsx", ext) {
-			name = strings.TrimSuffix(name, ext)
-		}
-	}
-	name = strings.ReplaceAll(name, "/", ".")
-	typeOnly := strings.HasPrefix(strings.TrimSpace(d.unit.raw(i)), "export type ") || strings.HasPrefix(strings.TrimSpace(d.unit.raw(i)), "import type ")
-	for j := i + 1; j < len(d.unit.nodes) && d.unit.nodes[j].Start < d.unit.nodes[i].End; j++ {
-		var symbol, alias string
-		switch d.unit.nodes[j].Kind {
-		case "import_specifier", "export_specifier":
-			symbol, alias = d.importName(j)
-		case "namespace_import":
-			// The module itself is bound; a member call resolves through
-			// the module's own exports.
-			alias = d.namespaceAlias(j)
-		default:
-			continue
-		}
-		if typeOnly || strings.HasPrefix(d.unit.raw(j), "type ") {
-			d.mask(j, alias)
-			continue
-		}
-		d.bind(j, name, symbol, alias)
-	}
-}
-
-func (d *document) namespaceAlias(j int) string {
-	for k := d.unit.first[j]; k != 0; k = d.unit.next[k] {
-		if d.unit.nodes[k].Kind == "identifier" {
-			return d.unit.name(k)
-		}
-	}
-	return ""
 }
 
 func (d *document) importName(j int) (string, string) {
@@ -173,38 +124,49 @@ func (d *document) relative(m string) string {
 }
 
 func (d *document) bind(i int, module, name, alias string) {
-	matched := d.importOrigins(module)
-	invalid := module == "" || alias == "" || alias == "*" || len(matched) > MaxCandidates
+	bindNamed(d, i, -1, module, name, alias)
+}
+
+func bindNamed(d *document, i, nameNode int, module, name, alias string) {
+	matched := d.importRow(i, module, name, alias)
+	invalid := module == "" || alias == "" || alias == "*"
 	if invalid {
 		matched = nil
 	}
-	key := symbol{d.owner[i], alias}
-	table := d.imports
-	if d.unit.nodes[i].Kind == "export_specifier" {
-		if d.reexports == nil {
-			d.reexports = map[symbol]imported{}
-		}
-		table = d.reexports
+	imp := imported{i, nameNode, invalid, module, name, matched}
+	if has("export_specifier namespace_export", d.unit.nodes[i].Kind) {
+		d.forward(i, alias, imp)
+		return
 	}
-	if _, ok := table[key]; ok {
-		invalid = true
-		matched = nil
+	if d.unit.file.Lang == "rust" && d.unit.reexports(i) {
+		d.forward(i, alias, imp)
+	}
+	key := symbol{d.owner[i], alias}
+	if _, ok := d.imports[key]; ok {
+		imp.invalid, imp.origins = true, nil
 		d.gap(i, "imports", "duplicate_binding")
 	}
-	table[key] = imported{i, invalid, module, name, matched}
+	d.imports[key] = imp
+}
+
+// importRow reports an import of a module, or of the member name in it, and
+// returns the module's origins.
+func (d *document) importRow(i int, module, name, alias string) []decl {
+	matched, cert, to := d.importOrigins(module)
 	var target any
 	resolution := "unresolved"
-	if len(matched) == 1 {
+	if cert == certain && len(matched) == 1 {
 		resolution = "resolved"
-		target = matched[0].doc.unit.file.Path
-		d.analysis.emit("edges", d.ids[i], matched[0].id(), relation.EdgeImports, "proven", d.ids[i])
-	} else if len(matched) > 1 {
+		target = matched[0].file
+		d.analysis.emit("edges", d.ids[i], matched[0].id, relation.EdgeImports, "proven", d.ids[i])
+	} else if cert == uncertainAmbiguous || len(matched) > 1 {
 		resolution = "ambiguous"
 		d.gap(i, "imports", "ambiguous_import")
 	} else {
 		d.gap(i, "imports", "unresolved_import")
 	}
-	d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(d.unit.nodes[i].Line), module, nullable(alias), target, resolution)
+	d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(d.unit.nodes[i].Line), cmp.Or(to.module, module), name, nullable(alias), target, nullable(to.requirement), resolution)
+	return matched
 }
 
 func (d *document) mask(i int, name string) {
@@ -215,34 +177,18 @@ func (d *document) mask(i int, name string) {
 	d.masks[key] = append(d.masks[key], i)
 }
 
-// Follow only explicit one-to-one value reexports. Never choose an origin
-// through a cycle, an unresolved module, an omitted file that could define
-// the same module, or a competing local declaration.
-func (a *analysis) webOrigin(imp imported, name string) ([]binding, string) {
-	for range MaxCandidates {
-		if len(imp.origins) != 1 || a.missingModules[namespace{"javascript", imp.module}] || a.missingModules[namespace{"typescript", imp.module}] {
-			return nil, "ambiguous_module"
-		}
-		origin := imp.origins[0]
-		key := symbol{origin.index, name}
-		direct := origin.doc.symbols[key]
-		forwarding, ok := origin.doc.reexports[key]
-		if !ok {
-			var visible []binding
-			for _, b := range direct {
-				if b.exported() {
-					visible = append(visible, b)
-					if len(visible) > MaxCandidates {
-						break
-					}
-				}
-			}
-			return visible, "import_binding"
-		}
-		if len(direct) > 0 {
-			return nil, "conflicting_export"
-		}
-		imp, name = forwarding, forwarding.name
+func lastNamedLeaf(u *unit, root int, want string) int {
+	if want == "" {
+		return -1
 	}
-	return nil, "reexport_limit"
+	if u.first[root] == 0 && u.raw(root) == want {
+		return root
+	}
+	found := -1
+	for j := root + 1; j < len(u.nodes) && u.nodes[j].Start < u.nodes[root].End; j++ {
+		if u.first[j] == 0 && u.raw(j) == want {
+			found = j
+		}
+	}
+	return found
 }

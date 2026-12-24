@@ -6,7 +6,9 @@ import (
 	"slices"
 )
 
-var semantic = []string{"nodes", "definitions", "refs", "imports", packageRelation, "calls", "unresolved_calls", "call_candidates", "parameters", "arguments", "returns", "edges"}
+// syntactic relations have rows from the syntax of source files.
+var syntactic = []string{"nodes", "definitions", "refs", "imports", "calls", "unresolved_calls", "call_candidates", "parameters", "arguments", "returns", "edges", "exports"}
+var semantic = append(slices.Clone(syntactic), "packages")
 var historical = []string{"comparison", "changes", "base_calls", "definition_pairs", "changed_values"}
 
 type scope struct{ path, relation string }
@@ -17,27 +19,34 @@ type tally struct {
 
 type analysis struct {
 	// prefix limits analysis to files a path LIKE prefix||'%' can match.
-	prefix         string
-	navigation     *callIndex
-	writes         pythonMutations
-	requirements   GoRequirements
-	goFunctions    map[goFunction][]binding
-	missingModules map[namespace]bool
-	incomplete     bool
-	packages       map[namespace][]binding
-	omissions      []omission
-	request        demand
-	rows           rows
-	counts         map[scope]tally
-	docs           []*document
-	modules        map[namespace][]*document
-	pythonPackages pythonPackages
+	prefix   string
+	extIndex *summaryView
+	// room is what its statement had to leave free.
+	room        int64
+	navigation  *callIndex
+	writes      pythonMutations
+	origins     origins
+	leftOut     leftOutIndex
+	goFunctions map[goFunction][]decl
+	goFiles     map[string][]goFile
+	incomplete  bool
+	packages    map[namespace][]decl
+	omissions   []omission
+	request     demand
+	rows        rows
+	counts      map[scope]tally
+	docs        []*document
+	docByPath   map[string]*document
+	modules     map[namespace][]*document
+	layout      sourceLayout
 }
 
 func newAnalysis(r rows, request demand) *analysis {
 	r["coverage"] = nil
 	r["diagnostics"] = nil
-	return &analysis{request: request, rows: r, counts: map[scope]tally{}, modules: map[namespace][]*document{}}
+	a := &analysis{request: request, rows: r, counts: map[scope]tally{}, docByPath: map[string]*document{}, modules: map[namespace][]*document{}}
+	a.origins = a
+	return a
 }
 
 func (a *analysis) files(files []File, partial bool) {
@@ -45,7 +54,6 @@ func (a *analysis) files(files []File, partial bool) {
 		a.rows["files"] = nil
 	}
 	a.counts[scope{"", "files"}] = tally{count: int64(len(files)), partial: partial}
-	a.pythonPackages = packagesOf(files)
 	if a.request["files"] {
 		for _, f := range files {
 			a.rows.add("files", f.Path, f.Lang, f.Digest)
@@ -58,24 +66,23 @@ func (a *analysis) files(files []File, partial bool) {
 	}
 }
 
-// exclude leaves a file out of a scoped analysis. It publishes no rows, but
-// no call may resolve as if the file could not define the module it names.
-func (a *analysis) exclude(f File) {
-	if a.missingModules == nil {
-		a.missingModules = map[namespace]bool{}
+func (a *analysis) omit(f File, reason string) {
+	a.omissions = append(a.omissions, omission{file: f, reason: reason})
+	relations := syntactic
+	if f.Path == "" {
+		relations = semantic
 	}
-	for _, name := range a.pythonPackages.moduleNames(f) {
-		a.missingModules[namespace{f.Lang, name}] = true
+	for _, r := range relations {
+		a.gap(f, r, reason, "parse", nil, nil, nil)
 	}
 }
 
-func (a *analysis) omit(f File, reason string) {
-	if f.Path != "" {
-		a.exclude(f)
-	}
-	a.omissions = append(a.omissions, omission{f, reason})
-	for _, r := range semantic {
-		a.gap(f, r, reason, "parse", nil, nil, nil)
+// unread records the embedded regions of a file that have no facts.
+func (a *analysis) unread(f File, gaps []SyntaxGap) {
+	for _, g := range gaps {
+		for _, rel := range syntactic {
+			a.gap(f, rel, g.Reason, "parse", int64(g.Line), int64(g.Column), nil)
+		}
 	}
 }
 

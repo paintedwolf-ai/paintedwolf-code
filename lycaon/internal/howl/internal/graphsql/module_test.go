@@ -99,7 +99,7 @@ func TestConstraintParity(t *testing.T) {
 	}}}}
 	m, c := setup(t, f)
 	m.Begin(t.Context())
-	if _, err := m.Load("main", []string{"files"}, evidence.Scope{}); err != nil {
+	if _, err := m.Load(t.Context(), "main", []string{"files"}, evidence.Scope{}); err != nil {
 		t.Fatalf("load files: %v", err)
 	}
 	if _, err := c.ExecContext(t.Context(), "CREATE TABLE ordinary AS SELECT rowid AS id,* FROM files"); err != nil {
@@ -151,7 +151,7 @@ func TestScopeAndGeneration(t *testing.T) {
 	f := &fixture{Snapshot: relation.Snapshot{ID: "1", Tables: map[string][][]any{"files": {}, "nodes": {}}}}
 	m, c := setup(t, f)
 	m.Begin(t.Context())
-	if _, err := m.Load("main", []string{"files"}, evidence.Scope{}); err != nil {
+	if _, err := m.Load(t.Context(), "main", []string{"files"}, evidence.Scope{}); err != nil {
 		t.Fatalf("load files: %v", err)
 	}
 	var n int
@@ -161,11 +161,11 @@ func TestScopeAndGeneration(t *testing.T) {
 	m.End()
 	m.Begin(t.Context())
 	f.ID = "2"
-	if _, err := m.Load("main", []string{"nodes"}, evidence.Scope{}); err == nil {
+	if _, err := m.Load(t.Context(), "main", []string{"nodes"}, evidence.Scope{}); err == nil {
 		t.Fatal("mixed generations")
 	}
 	f.ID = "1"
-	if _, err := m.Load("main", []string{"calls"}, evidence.Scope{}); err == nil {
+	if _, err := m.Load(t.Context(), "main", []string{"calls"}, evidence.Scope{}); err == nil {
 		t.Fatal("missing relation")
 	}
 }
@@ -179,7 +179,7 @@ func TestWarmLookup(t *testing.T) {
 	m, c := setup(t, f)
 	for turn := 0; turn < 2; turn++ {
 		m.Begin(t.Context())
-		if _, err := m.Load("main", []string{"files"}, evidence.Scope{}); err != nil {
+		if _, err := m.Load(t.Context(), "main", []string{"files"}, evidence.Scope{}); err != nil {
 			t.Fatalf("load: %v", err)
 		}
 		var count int

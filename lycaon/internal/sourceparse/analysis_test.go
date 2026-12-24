@@ -17,7 +17,7 @@ type workspace map[string]string
 func (w workspace) Identity() graph.Identity {
 	return graph.Identity{RootID: "fixture", Label: "sample", SnapshotID: "view", Visibility: "owner"}
 }
-func (w workspace) Files(context.Context) ([]graph.File, error) {
+func (w workspace) Files(_ context.Context, _ graph.Reads) ([]graph.File, error) {
 	var files []graph.File
 	for path, text := range w {
 		files = append(files, graph.File{Path: path, Lang: filekind.LanguageForPath(path), Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(text))), Size: int64(len(text))})
@@ -25,7 +25,17 @@ func (w workspace) Files(context.Context) ([]graph.File, error) {
 	return files, nil
 }
 func (w workspace) Read(_ context.Context, f graph.File) ([]byte, error) {
+	if f.Size > graph.MaxFileBytes {
+		return nil, graph.ErrOversized
+	}
 	return []byte(w[f.Path]), nil
+}
+func (w workspace) Header(_ context.Context, f graph.File) ([]byte, error) {
+	text := w[f.Path]
+	if len(text) > graph.MaxHeaderBytes {
+		text = text[:graph.MaxHeaderBytes]
+	}
+	return []byte(text), nil
 }
 func (w workspace) Validate(context.Context) error { return nil }
 
@@ -88,7 +98,7 @@ func TestCairoUseAndRecoveryCoverage(t *testing.T) {
 	if private := files.inspect(t, c, p); len(private.Tables["calls"]) != 0 {
 		t.Errorf("private function crossed module: %v", private.Tables["calls"])
 	}
-	files["a.cairo"] = "mod a { pub fn f() -> felt252 { 1 } } use a::f; fn g() -> felt252 { f() }"
+	files["a.cairo"] = "mod a { pub fn f( -> felt252 { 1 } } use a::f; fn g() -> felt252 { f() }"
 	r = files.inspect(t, c, p)
 	if len(r.Tables["calls"]) != 0 {
 		t.Errorf("malformed scope lent a target: %v", r.Tables["calls"])

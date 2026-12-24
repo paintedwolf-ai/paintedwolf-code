@@ -6,13 +6,14 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fileoutline"
+	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 )
 
 // DeclarationParserVersion identifies the current fileoutline + projectsource
 // declaration projection schema. Bumping this invalidates and rebuilds persisted
 // declaration rows cleanly.
-const DeclarationParserVersion = "fileoutline-v1"
+const DeclarationParserVersion = "fileoutline-v3"
 
 type fileOutlineDeclarationExtractor struct {
 	version string
@@ -36,12 +37,6 @@ func (e fileOutlineDeclarationExtractor) ParserVersion() string {
 	return e.version
 }
 
-// ConcurrentSafe reports that fileOutlineDeclarationExtractor holds no mutable
-// state and is safe for concurrent ExtractDeclarations calls across goroutines.
-func (e fileOutlineDeclarationExtractor) ConcurrentSafe() bool {
-	return true
-}
-
 func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	if err := ctx.Err(); err != nil {
 		return declindex.DeclarationExtraction{Err: err}
@@ -60,23 +55,6 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 			Supported: true,
 			Partial:   true,
 			Err:       err,
-		}
-	}
-	// Parse errors with partial declarations must never certify completeness.
-	if analysis.Parses != nil && !*analysis.Parses {
-		msg := "syntax error"
-		if len(analysis.Errors) > 0 {
-			diag := analysis.Errors[0]
-			if diag.Kind != "" {
-				msg = fmt.Sprintf("%s at line %d", diag.Kind, diag.Row+1)
-			} else {
-				msg = fmt.Sprintf("syntax error at line %d", diag.Row+1)
-			}
-		}
-		return declindex.DeclarationExtraction{
-			Supported: true,
-			Partial:   true,
-			Err:       fmt.Errorf("parse error in %s: %s", relPath, msg),
 		}
 	}
 	symbols, err := sourceSymbolsFromAnalysis(analysis)
@@ -105,8 +83,29 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 		})
 		ordinal++
 	}
-	return declindex.DeclarationExtraction{
-		Supported:    true,
-		Declarations: decls,
+	out := declindex.DeclarationExtraction{Supported: true, Declarations: decls}
+	if analysis.Parses != nil && !*analysis.Parses {
+		// These are the recognized declarations; there can be more.
+		out.Partial, out.SyntaxError = true, true
+		out.Err = fmt.Errorf("parse error in %s: %s", relPath, firstSyntaxError(analysis.Errors))
 	}
+	// A script outside the outline can declare what this file seems to lack.
+	for _, gap := range analysis.EmbeddedGaps {
+		if gap.Element == repomap.EmbedScript && out.Err == nil {
+			out.Partial, out.SyntaxError = true, true
+			out.Err = fmt.Errorf("script not read in %s line %d: %s", relPath, gap.FirstLine, gap.Reason)
+		}
+	}
+	return out
+}
+
+func firstSyntaxError(found []fileoutline.SyntaxDiagnostic) string {
+	if len(found) == 0 {
+		return "syntax error"
+	}
+	kind := found[0].Kind
+	if kind == "" {
+		kind = "syntax error"
+	}
+	return fmt.Sprintf("%s at line %d", kind, found[0].Row+1)
 }

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/ecosystem"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/owenrumney/go-sarif/v2/sarif"
@@ -249,8 +250,8 @@ func sarifResultProperties(finding api.SecurityFinding) sarif.Properties {
 			if version := strings.TrimSpace(adv.Package.Version); version != "" {
 				packageBlock["version"] = version
 			}
-			if ecosystem := scanfindings.NormalizePackageEcosystem(adv.Package.Ecosystem); ecosystem != "" {
-				packageBlock["ecosystem"] = ecosystem
+			if system := ecosystem.Normalize(adv.Package.Ecosystem); system != "" {
+				packageBlock["ecosystem"] = system
 			}
 			if len(packageBlock) > 0 {
 				block["package"] = packageBlock

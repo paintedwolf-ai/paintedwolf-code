@@ -1,6 +1,7 @@
 package graphsql
 
 import (
+	"context"
 	"errors"
 	"modernc.org/sqlite/vtab"
 )
@@ -39,7 +40,8 @@ func (t *table) Open() (vtab.Cursor, error) {
 	if s == nil || t.m.statement == nil {
 		return nil, errors.New("graph read was not prepared")
 	}
-	return &cursor{t: t, s: s}, nil
+	s.lease.retain()
+	return &cursor{t: t, s: s, lease: s.lease, ctx: t.m.statement}, nil
 }
 func (t *table) Disconnect() error { return nil }
 func (t *table) Destroy() error    { return errors.New("protected graph table") }
@@ -47,13 +49,15 @@ func (t *table) Destroy() error    { return errors.New("protected graph table") 
 type cursor struct {
 	t       *table
 	s       *scan
+	lease   *imageLease
+	ctx     context.Context
 	subset  []int
 	indexed bool
 	offset  int
 }
 
 func (c *cursor) Filter(n int, _ string, args []vtab.Value) error {
-	ctx := c.t.m.statement
+	ctx := c.ctx
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -101,7 +105,7 @@ func (c *cursor) Next() error {
 // Count the first candidate as soon as it is exposed to SQLite. A query
 // ending at LIMIT 1 or EXISTS need never call Next.
 func (c *cursor) position() error {
-	if err := c.t.m.statement.Err(); err != nil {
+	if err := c.ctx.Err(); err != nil {
 		return err
 	}
 	if !c.Eof() {
@@ -116,7 +120,7 @@ func (c *cursor) Eof() bool {
 	return c.offset >= len(c.s.rows)
 }
 func (c *cursor) index() (int, error) {
-	if err := c.t.m.statement.Err(); err != nil {
+	if err := c.ctx.Err(); err != nil {
 		return 0, err
 	}
 	if c.Eof() {
@@ -142,4 +146,11 @@ func (c *cursor) Rowid() (int64, error) {
 	i, err := c.index()
 	return int64(i + 1), err
 }
-func (c *cursor) Close() error { c.s = nil; c.subset = nil; return nil }
+func (c *cursor) Close() error {
+	c.lease.drop()
+	c.lease = nil
+	c.ctx = nil
+	c.s = nil
+	c.subset = nil
+	return nil
+}

@@ -234,6 +234,7 @@ var tagsQueries = map[string]string{
 (enum_statement (type_identifier) @name) @definition.type
 (command (command_name) @name) @reference.call
 (invokation_expression (member_name (simple_name) @name)) @reference.call
+(command (command_name_expr (command_name) @name)) @reference.call
 `,
 	"tcl": `
 (procedure (simple_word) @name) @definition.function
@@ -263,6 +264,10 @@ var tagsQueries = map[string]string{
 (function_call_expression function: (name) @name) @reference.call
 (member_call_expression name: (name) @name) @reference.call
 (scoped_call_expression name: (name) @name) @reference.call
+(function_call_expression function: (qualified_name (name) @name .)) @reference.call
+(nullsafe_member_call_expression name: (name) @name) @reference.call
+(object_creation_expression (name) @name) @reference.call
+(object_creation_expression (qualified_name (name) @name .)) @reference.call
 `,
 	"twig": `
 (macro_statement (method) @name) @definition.function
@@ -289,6 +294,10 @@ var tagsQueries = map[string]string{
 (class_definition (class_binding (class_name) @name)) @definition.class
 (method_definition (method_name) @name) @definition.method
 (application_expression function: (value_path (value_name) @name)) @reference.call
+(application_expression
+  function: (new_expression (class_path (class_name) @name .))) @reference.call
+(application_expression
+  function: (method_invocation (method_name) @name)) @reference.call
 `,
 	"elm": `
 (value_declaration (function_declaration_left (lower_case_identifier) @name)) @definition.function
@@ -319,15 +328,13 @@ var tagsQueries = map[string]string{
   (#match? @_def "^(def|defn|defn-|defmacro|defmulti|defprotocol|defrecord|deftype|ns)$")) @definition.function
 (list_lit
   .
-  (sym_lit) @name
-  (#not-match? @name "^(def|defn|defn-|defmacro|defmulti|defprotocol|defrecord|deftype|ns|fn|let|if|do|when|loop|quote|var)$")) @reference.call
+  (sym_lit name: (sym_name) @name)) @reference.call
 `,
 	"commonlisp": `
 (defun (defun_header (sym_lit) @name)) @definition.function
 (list_lit
   .
-  (sym_lit) @name
-  (#not-match? @name "^(defun|defmacro|defvar|defparameter|defconstant|let|let\\*|if|cond|progn|lambda|quote|setq)$")) @reference.call
+  (sym_lit) @name) @reference.call
 `,
 	"elisp": `
 (function_definition (symbol) @name) @definition.function
@@ -657,8 +664,7 @@ var tagsQueries = map[string]string{
   (#match? @_def "^(define|define-syntax)$")) @definition.variable
 (list
   .
-  (symbol) @name
-  (#not-match? @name "^(define|define-syntax|lambda|let|let\\*|letrec|if|cond|begin|quote|set!)$")) @reference.call
+  (symbol) @name) @reference.call
 `,
 	"requirements": `
 (requirement (package) @name) @definition.field

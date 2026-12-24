@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pagedview"
 )
 
@@ -68,7 +69,21 @@ func (m *Manager) stampOf(info os.FileInfo) FileStamp {
 	if m != nil && m.host.StampOf != nil {
 		return m.host.StampOf(info)
 	}
-	return FileStamp{Modified: info.ModTime().UnixNano(), Changed: info.ModTime().UnixNano()}
+	return defaultFileStamp(info)
+}
+
+func (m *Manager) changeFloor(file *os.File) ChangeFloor {
+	if m != nil && m.host.ChangeFloor != nil {
+		return m.host.ChangeFloor(file)
+	}
+	return fspath.FileChangeFloor(file)
+}
+
+func (m *Manager) yieldBackground(ctx context.Context) error {
+	if m.host.YieldBackground != nil {
+		return m.host.YieldBackground(ctx)
+	}
+	return ctx.Err()
 }
 
 func (m *Manager) pathAllowed(rel string, scope Scope) bool {
@@ -174,8 +189,9 @@ func (m *Manager) evictIdleDBs(keep *Store) {
 	}
 }
 
-// Invalidate marks affected stores dirty using a caller-supplied root matcher.
-func (m *Manager) Invalidate(match func(storeRootPath string) ([]string, bool)) {
+// Invalidate ends the coverage of every store whose root affected accepts. The
+// next lookup finds the changed files from their own metadata and bytes.
+func (m *Manager) Invalidate(affected func(storeRootPath string) bool) {
 	if m == nil {
 		return
 	}
@@ -187,11 +203,9 @@ func (m *Manager) Invalidate(match func(storeRootPath string) ([]string, bool)) 
 	m.mu.Unlock()
 
 	for _, s := range stores {
-		changed, relevant := match(s.rootPath)
-		if !relevant {
-			continue
+		if affected(s.rootPath) {
+			s.invalidate()
 		}
-		s.markDirty(changed)
 	}
 }
 
@@ -374,14 +388,13 @@ type Store struct {
 	// finishing last can never overwrite rows published by a newer scan.
 	genSeq atomic.Uint64
 
-	mu              sync.Mutex
-	retired         bool
-	retiring        bool
-	retireUnlink    bool
-	retireDone      chan struct{}
+	mu           sync.Mutex
+	retired      bool
+	retiring     bool
+	retireUnlink bool
+	retireDone   chan struct{}
+	// invalidationSeq counts from zero in each Store, so it is never stored.
 	invalidationSeq uint64
-	dirtyAllSeq     uint64
-	dirtyPathSeq    map[string]uint64
 	warming         bool
 	warmDone        chan struct{}
 	warmCancel      context.CancelFunc
@@ -451,75 +464,17 @@ func (s *Store) syncGenFloor(floor uint64) {
 	}
 }
 
-func (s *Store) markDirty(paths []string) {
+func (s *Store) invalidate() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.invalidationSeq++
 	s.coverage = nil
-	seq := s.invalidationSeq
-	if len(paths) == 0 {
-		s.dirtyAllSeq = seq
-		return
-	}
-	if s.dirtyPathSeq == nil {
-		s.dirtyPathSeq = make(map[string]uint64, len(paths))
-	}
-	for _, p := range paths {
-		if rel := normalizeRelPath(p); rel != "" {
-			s.dirtyPathSeq[rel] = seq
-		} else {
-			// Root-level invalidation (e.g. ".") dirties the whole root.
-			s.dirtyAllSeq = seq
-		}
-	}
 }
 
-type dirtySnapshot struct {
-	seq     uint64
-	allSeq  uint64
-	pathSeq map[string]uint64
-}
-
-func (d dirtySnapshot) requiredSeq(rel string) uint64 {
-	req := d.allSeq
-	if ps := d.pathSeq[rel]; ps > req {
-		req = ps
-	}
-	return req
-}
-
-// snapshotDirty reads the current invalidation state WITHOUT consuming it.
-// Consumption happens only after a successful commit for the verified paths/scope.
-func (s *Store) snapshotDirty() dirtySnapshot {
+func (s *Store) invalidations() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var copyMap map[string]uint64
-	if len(s.dirtyPathSeq) > 0 {
-		copyMap = make(map[string]uint64, len(s.dirtyPathSeq))
-		for k, v := range s.dirtyPathSeq {
-			copyMap[k] = v
-		}
-	}
-	return dirtySnapshot{
-		seq:     s.invalidationSeq,
-		allSeq:  s.dirtyAllSeq,
-		pathSeq: copyMap,
-	}
-}
-
-// markPathsCleaned prunes dirtyPathSeq entries ONLY for paths that were
-// successfully published at or after their recorded invalidation sequence.
-func (s *Store) markPathsCleaned(paths []string, verifiedSeq uint64) {
-	if len(paths) == 0 {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, p := range paths {
-		if cur, ok := s.dirtyPathSeq[p]; ok && cur <= verifiedSeq {
-			delete(s.dirtyPathSeq, p)
-		}
-	}
+	return s.invalidationSeq
 }
 
 // A catalog instance or watch generation is meaningful only to the owner
@@ -545,25 +500,14 @@ func currentProof(ctx context.Context, req Query, idx CleanIndex) coverageProof 
 func (p coverageProof) valid() bool { return p.catalog || p.watch.Valid }
 
 type coverageSnapshot struct {
-	proof          coverageProof
-	parserVersion  string
-	revision       uint64
+	proof         coverageProof
+	parserVersion string
+	revision      uint64
+	// verifiedSeq is the invalidationSeq from before the files were checked.
 	verifiedSeq    uint64
 	verifiedScope  int
 	completeRoot   bool
 	admitsCacheKey string
-}
-
-func (s *Store) hasDirtyAfterLocked(verifiedSeq uint64) bool {
-	if s.invalidationSeq > verifiedSeq || s.dirtyAllSeq > verifiedSeq {
-		return true
-	}
-	for _, seq := range s.dirtyPathSeq {
-		if seq > verifiedSeq {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Store) recordCoverage(ws coverageSnapshot) {
@@ -577,7 +521,7 @@ func (s *Store) recordCoverage(ws coverageSnapshot) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.retired || s.hasDirtyAfterLocked(ws.verifiedSeq) {
+	if s.retired || s.invalidationSeq != ws.verifiedSeq {
 		return
 	}
 	// Independent scopes do not prove their union.
@@ -590,7 +534,7 @@ func (s *Store) matchesCoverage(proof coverageProof, meta metaRecord, req Query)
 	ws := s.coverage
 	if s.retired || ws == nil || !proof.valid() || ws.proof != proof ||
 		ws.parserVersion != meta.parserVersion || ws.revision != meta.revision ||
-		req.Scope.Mask()&^ws.verifiedScope != 0 || s.hasDirtyAfterLocked(ws.verifiedSeq) {
+		req.Scope.Mask()&^ws.verifiedScope != 0 {
 		return 0, false
 	}
 	if !ws.completeRoot && (ws.admitsCacheKey == "" || ws.admitsCacheKey != req.AdmitsCacheKey) {

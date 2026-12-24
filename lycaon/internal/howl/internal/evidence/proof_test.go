@@ -111,7 +111,7 @@ func TestUnresolvedCountsSitesInScope(t *testing.T) {
 			// A gap on a resolved site and a gap on another relation omit no site.
 			diagnostic("unknown_result_use", "a.py", "resolved"),
 			{"dynamic_receiver", "resolution", "refs", "python", "a.py", nil, nil, "s1", nil},
-			diagnostic("unbounded_dispatch", "c.py", nil), diagnostic("unbounded_dispatch", "c.py", nil),
+			diagnostic("dynamic_receiver", "c.py", nil), diagnostic("import_binding", "c.py", nil),
 		},
 	}}
 	for _, tc := range []struct {

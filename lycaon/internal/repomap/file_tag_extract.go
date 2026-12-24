@@ -16,6 +16,7 @@ type FileTagOutcome struct {
 	Calls       []CallReference
 	Units       []StructuralUnit
 	Callables   []CallableFact
+	Gaps        []EmbeddedGap
 	Language    string
 	Failure     *tsparse.Failure
 	Skip        SkipStats
@@ -142,8 +143,12 @@ func tagTreeWithQuery(q *gotreesitter.Query, tree *gotreesitter.Tree) []gotreesi
 		return nil
 	}
 	source := tree.Source()
+	recovered := tree.RootNode().HasErrorOrMissing()
 	tags := make([]gotreesitter.Tag, 0, len(matches))
 	for _, m := range matches {
+		if recovered && !recognized(m, tree.Language()) {
+			continue
+		}
 		tag := extractTagFromMatch(m, source)
 		if tag.Kind != "" {
 			tags = append(tags, tag)
@@ -168,7 +173,19 @@ func extractTagFromMatch(m gotreesitter.QueryMatch, source []byte) gotreesitter.
 		tag.Name = string(source[tag.Range.StartByte:tag.Range.EndByte])
 		tag.NameRange = tag.Range
 	}
+	trimName(&tag)
 	return tag
+}
+
+// trimName drops the blank a grammar may include before a name.
+func trimName(tag *gotreesitter.Tag) {
+	if tag.Name = strings.TrimLeft(tag.Name, " \t"); tag.Name == "" {
+		return
+	}
+	if at := tag.NameRange.EndByte - uint32(len(tag.Name)); at > tag.NameRange.StartByte { //nolint:gosec // a name is shorter than its file
+		tag.NameRange.StartPoint.Column += at - tag.NameRange.StartByte
+		tag.NameRange.StartByte = at
+	}
 }
 
 func tagSourceWithGrammarTree(ctx context.Context, rel string, src []byte, entry grammars.LangEntry, scope FactScope, retainTree bool) (FileTagOutcome, *gotreesitter.Tree) {
@@ -195,6 +212,7 @@ func (f TreeFacts) FileTags(rel, language string, src []byte) FileTagOutcome {
 		Calls:       f.Calls,
 		Units:       f.Units,
 		Callables:   f.Callables,
+		Gaps:        f.Gaps,
 		Language:    language,
 	}
 	if len(out.Tags) == 0 {

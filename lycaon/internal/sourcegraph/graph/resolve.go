@@ -1,29 +1,35 @@
 package graph
 
 import (
+	"cmp"
 	"context"
 	"path"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/callform"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-func (a *analysis) resolve(ctx context.Context) error {
+func (a *analysis) resolve(ctx context.Context, s *Source) error {
 	if !a.request.bindings() {
 		return nil
 	}
 	a.namespaces()
+	if err := a.prepareOrigins(ctx, s); err != nil {
+		return err
+	}
 	var structures *structuralIndex
 	if a.request["refs"] || a.request["edges"] || a.request["imports"] {
 		structures = indexStructures(a.docs)
 	}
 	for _, d := range a.docs {
-		if d.unit.malformed {
-			continue
-		}
 		for i := range d.unit.nodes {
 			if err := ctx.Err(); err != nil {
 				return err
+			}
+			if d.unit.unread(i) {
+				continue
 			}
 			if d.unit.file.Lang == "circom" && d.unit.nodes[i].Kind == "signal_declaration_statement" {
 				d.signal(i)
@@ -33,38 +39,40 @@ func (a *analysis) resolve(ctx context.Context) error {
 			d.slots(i)
 		}
 		a.writes.include(d.modifiedModules())
+		d.finalizeExports()
 	}
 	for _, d := range a.docs {
-		if d.unit.malformed {
-			continue
-		}
 		pass := flowPass{doc: d}
-		if a.request["edges"] && d.unit.file.Lang == "python" {
+		if a.request["edges"] && d.unit.file.Lang == "python" && !d.unit.malformed {
 			pass.versionLimits()
 		}
-		if a.request["refs"] || a.request["edges"] || d.unit.file.Lang == "proto" && a.request["imports"] {
+		if !d.unit.malformed && (a.request["refs"] || a.request["edges"] || d.unit.file.Lang == "proto" && a.request["imports"]) {
 			structures.resolve(d)
 		}
 		for i, n := range d.unit.nodes {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if d.unit.file.Lang == "circom" && n.Kind == "member_expression" && (a.request["refs"] || a.request["edges"]) {
+			if d.unit.file.Lang == "circom" && n.Kind == "member_expression" && !d.unit.malformed && (a.request["refs"] || a.request["edges"]) {
 				d.wire(i)
 			}
 			if a.request.calls() && d.callSite(i) {
 				d.invoke(i)
 			}
-			if a.request["edges"] {
+			if a.request["edges"] && !d.unit.malformed {
 				pass.flow(i)
 			}
 		}
 	}
+	a.emitExports()
 	return nil
 }
 
 func (d *document) callSite(i int) bool {
-	if !d.provider.call(d.unit.nodes[i].Kind) {
+	if !d.provider.call(d.unit.nodes[i].Kind) || !d.unit.recognizedCall(i) {
+		return false
+	}
+	if _, def := d.definitions[i]; def {
 		return false
 	}
 	return d.unit.formSite(i)
@@ -75,11 +83,67 @@ func (u *unit) target(i int) string {
 	}
 
 	j := u.callee(i)
-	target := u.name(j)
+	target := strings.TrimPrefix(u.name(j), "new ")
+	if u.nodes[i].Kind == "macrocall_expression" {
+		target = strings.TrimPrefix(target, "@")
+		if _, module := u.macroCallee(i); module > 0 {
+			target = u.name(module) + "." + target
+		}
+	}
 	if obj := u.field(i, "object", "receiver"); obj >= 0 && obj != j {
 		target = u.name(obj) + "." + target
 	}
+	switch u.file.Lang {
+	case "apex", "c_sharp", "cairo", "cpp", "java", "rust":
+		target = withoutArguments(target, '<', '>')
+	case "scala":
+		target = withoutArguments(target, '[', ']')
+	case "solidity":
+		target = withoutArguments(target, '{', '}')
+	}
 	return strings.ReplaceAll(target, "::", ".")
+}
+
+// constructs reports a call that creates an object of a type. JavaScript is
+// left out: its classes and functions share one namespace, so the name of the
+// type binds as any other callee does.
+func (u *unit) constructs(i int) bool {
+	if has(webLanguages, u.file.Lang) {
+		return false
+	}
+	const kinds = "object_creation_expression new_expression instance_expression"
+	if has(kinds, u.nodes[i].Kind) {
+		return true
+	}
+	if u.file.Lang == "groovy" {
+		p := u.nodes[i].Parent
+		return p > 0 && u.nodes[p].Kind == "unary_op" && strings.HasPrefix(u.raw(p), "new ")
+	}
+	j := u.callee(i)
+	for j > 0 && u.nodes[j].Kind == "expression" {
+		j = u.first[j]
+	}
+	return j > 0 && has(kinds, u.nodes[j].Kind)
+}
+
+// withoutArguments drops the bracketed arguments written after a callee's
+// name, as the type arguments of parse::<u64>.
+func withoutArguments(target string, open, closing byte) string {
+	if !strings.HasSuffix(target, string(closing)) {
+		return target
+	}
+	depth := 0
+	for i := len(target) - 1; i >= 0; i-- {
+		switch target[i] {
+		case closing:
+			depth++
+		case open:
+			if depth--; depth == 0 {
+				return strings.TrimSpace(strings.TrimSuffix(target[:i], "::"))
+			}
+		}
+	}
+	return target
 }
 
 // callee is the node naming what a call invokes, or -1. A Dart argument
@@ -88,28 +152,38 @@ func (u *unit) callee(i int) int {
 	if u.file.Lang == "dart" && u.nodes[i].Kind == "selector" {
 		return -1
 	}
-	j := u.field(i, "function", "name", "command", "callee", "method", "target", "command_name")
+	if u.nodes[i].Kind == "macrocall_expression" {
+		j, _ := u.macroCallee(i)
+		return j
+	}
+	j := u.field(i, "function", "name", "command", "callee", "method", "target", "command_name", "constructor", "type", "macro")
 	if j < 0 && u.first[i] > 0 {
 		j = u.first[i]
 	}
 	return j
 }
 
-func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]binding, string) {
+// lookup binds target within its own file. A target other files decide is left
+// in c.deferred for bindDeferred.
+func (d *document) lookup(i int, target string, c *callReference) ([]decl, relation.UnresolvedCallReason) {
 	if d.unit.file.Lang == "vue" {
 		for p := d.unit.nodes[i].Parent; p > 0; p = d.unit.nodes[p].Parent {
 			if d.unit.nodes[p].Field == "scoped_event" {
-				return nil, "template_scope"
+				return nil, relation.ReasonTemplateScope
 			}
 		}
 	}
 	if target == "" || d.unit.invokesReceiver(i) || d.unit.computed(d.unit.callee(i)) {
-		return nil, "dynamic_dispatch"
+		return nil, relation.ReasonDynamicDispatch
 	}
 	target, valid := d.formLookup(i, target)
 	if !valid {
-		return nil, "dynamic_receiver"
+		return nil, relation.ReasonDynamicReceiver
 	}
+	if d.unit.file.Lang == "commonlisp" && d.unit.lispLocalFunction(i, target) {
+		return nil, relation.ReasonShadowedBinding
+	}
+	runs := d.runs(i)
 	head, suffix, qualified := strings.Cut(target, ".")
 	if d.unit.file.Lang == "move" && qualified {
 		module, method, ok := strings.Cut(suffix, ".")
@@ -125,144 +199,299 @@ func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]bin
 				continue
 			}
 			if _, wildcard := d.imports[symbol{owner, "*"}]; wildcard {
-				return nil, "wildcard_import"
+				return nil, relation.ReasonWildcardImport
 			}
+		}
+		web := has(webLanguages, d.unit.file.Lang)
+		if web && d.definitions[owner].kind == "class" {
+			continue
 		}
 		k := symbol{owner, head}
-		if d.pyWrites[k] || d.shadowed(k, i) {
-			return nil, "shadowed_binding"
+		if d.pyWrites[k] || runs == callform.Function && d.shadowed(k, i) {
+			return nil, relation.ReasonShadowedBinding
 		}
 		local := d.symbols[k]
+		if web {
+			local = slices.DeleteFunc(slices.Clone(local), func(b binding) bool { return !d.unit.webVisible(b.index, i) })
+		}
+		if !qualified {
+			local = d.visible(i, runs, local)
+		}
 		if owner == 0 && d.unit.file.Lang == "go" && !qualified && d.packageName != "" {
-			if d.analysis.incomplete || d.analysis.missingModules[namespace{"go", d.module}] {
-				return nil, "incomplete_package"
+			if imp, ok := d.imports[k]; ok {
+				if len(local) > 0 {
+					return nil, relation.ReasonConflictingBinding
+				}
+				return d.lookupImport(imp, i, "", false, c)
 			}
-			local = d.analysis.goFunctions[goFunction{path.Dir(d.unit.file.Path), d.packageName, head}]
+			c.deferred = deferredRef{
+				kind: deferGoPackage,
+				lang: "go",
+				dir:  path.Dir(d.unit.file.Path),
+				pkg:  d.packageName,
+				name: head,
+			}
+			return nil, relation.ReasonLexicalBinding
 		}
 		imp, ok := d.imports[k]
 		if ok && len(local) > 0 {
-			return nil, "conflicting_binding"
+			return nil, relation.ReasonConflictingBinding
 		}
 		if ok {
-			name := imp.name
-			if qualified {
-				if name != "" {
-					return d.lookupChild(imp, i, suffix, deferred)
-				}
-				name = suffix
-			}
-			if deferred != nil && !imp.invalid && d.unit.file.Lang == "python" {
-				*deferred = pythonExternal{target: externalName{imp.module, name}}
-				return nil, "import_binding"
-			}
-			if d.unit.file.Lang == "python" && (d.analysis.incomplete || len(imp.origins) > 1 || d.analysis.missingModules[namespace{d.unit.file.Lang, imp.module}]) {
-				return nil, "ambiguous_import"
-			}
-			if has("javascript typescript", d.unit.file.Lang) {
-				return d.analysis.webOrigin(imp, name)
-			}
-			var found []binding
-			for _, origin := range imp.origins {
-				for _, b := range origin.doc.symbols[symbol{origin.index, name}] {
-					if !b.exported() || origin.index != 0 && !d.static(b) {
-						continue
-					}
-					found = append(found, b)
-					if len(found) > MaxCandidates {
-						return found, "candidate_overflow"
-					}
-				}
-			}
-			return found, "import_binding"
+			return d.lookupImport(imp, i, suffix, qualified, c)
 		}
 		if len(local) > 0 {
 			if qualified {
+				if d.unit.declaresFile(local[0].index) {
+					return d.lookupWritten(i, target, c)
+				}
 				if len(local) != 1 || local[0].kind != "class" {
-					return nil, "dynamic_receiver"
+					return nil, relation.ReasonDynamicReceiver
 				}
-				matches := d.symbols[symbol{local[0].index, suffix}]
-				if len(matches) == 1 && !d.static(matches[0]) {
-					return nil, "dynamic_receiver"
+				matches := d.visible(i, runs, d.symbols[symbol{local[0].index, suffix}])
+				if len(matches) == 1 && !d.decls[matches[0].index].static {
+					return nil, relation.ReasonDynamicReceiver
 				}
-				return matches, "static_member"
+				return declsFor(d, matches), relation.ReasonStaticMember
 			}
-			return local, "lexical_binding"
+			return declsFor(d, local), relation.ReasonLexicalBinding
 		}
 		if owner == 0 {
 			break
 		}
 	}
-	return nil, "unresolved_target"
+	if d.unit.file.Lang == "go" && qualified && len(d.goImports) > 0 {
+		c.deferred = deferredRef{kind: deferGoImport, lang: "go", pkg: head, name: suffix}
+		return nil, relation.ReasonImportBinding
+	}
+	if qualified && d.usesModulePaths() {
+		return d.lookupWritten(i, target, c)
+	}
+	if runs != callform.Function {
+		c.deferred = deferredRef{kind: deferNamed, runs: runs, lang: d.unit.file.Lang, module: d.module, name: target}
+		if qualified {
+			// Textual scope holds only names written without a path.
+			c.deferred.module, c.deferred.name = "", target[strings.LastIndexByte(target, '.')+1:]
+		}
+	}
+	return nil, undeclared(runs)
+}
+
+func (d *document) caller() caller {
+	return caller{path: d.unit.file.Path, module: d.module, goImports: d.goImports}
+}
+
+func declsFor(d *document, list []binding) []decl {
+	out := make([]decl, 0, len(list))
+	for _, b := range list {
+		out = append(out, d.decls[b.index])
+	}
+	return out
+}
+
+func (d *document) lookupImport(imp imported, i int, suffix string, qualified bool, c *callReference) ([]decl, relation.UnresolvedCallReason) {
+	if has(webLanguages, d.unit.file.Lang) && !qualified && imp.name == "" {
+		// Only the value of module.exports can be called by the module's name.
+		imp.name = webDefault
+	}
+	c.through, c.member = imp.node, cmp.Or(imp.name, firstSegment(suffix))
+	if imp.invalid {
+		if has(webLanguages, d.unit.file.Lang) {
+			return nil, relation.ReasonAmbiguousModule
+		}
+		return nil, relation.ReasonImportBinding
+	}
+	name := imp.name
+	if qualified {
+		if name != "" && !d.usesModulePaths() {
+			return d.lookupChild(imp, i, suffix, c)
+		}
+		name = suffix
+	}
+	if d.usesModulePaths() {
+		return d.lookupPath(imp, d.runs(i), name, qualified, c)
+	}
+	if d.unit.file.Lang == "go" {
+		if qualified {
+			c.deferred = deferredRef{kind: deferGoImport, lang: "go", module: imp.module, name: name}
+		}
+		return nil, relation.ReasonImportBinding
+	}
+	c.deferred = deferredRef{kind: deferImport, runs: d.runs(i), lang: d.importLang(), module: imp.module, name: name}
+	return nil, relation.ReasonImportBinding
+}
+
+// usesModulePaths reports a language whose import names one path that can be
+// a module, a member of its parent module, or both.
+func (d *document) usesModulePaths() bool { return has(crateLanguages, d.unit.file.Lang) }
+
+// lookupPath takes the meaning of an imported path from its use: alias::name
+// needs the path to be a module, and alias() needs it to be a member.
+func (d *document) lookupPath(imp imported, runs, name string, qualified bool, c *callReference) ([]decl, relation.UnresolvedCallReason) {
+	full := imp.module
+	if imp.name != "" {
+		full += "." + imp.name
+	}
+	ref := deferredRef{kind: deferModulePath, runs: runs, lang: d.unit.file.Lang, module: full, name: name}
+	if !qualified {
+		cut := strings.LastIndexByte(full, '.')
+		if cut < 0 {
+			return nil, relation.ReasonImportBinding
+		}
+		ref.module, ref.name = full[:cut], full[cut+1:]
+	}
+	matched := d.localModule(ref.module)
+	if matched == nil {
+		c.deferred = ref
+		return nil, relation.ReasonImportBinding
+	}
+	return importedMember(d.analysis.origins, d.analysis.noteLeftOut, ref.lang, ref.runs, matched, certain, "", ref.name)
+}
+
+// callReference is what a call site names, as its own file reads it. When
+// deferred is set, bindDeferred supplies the options instead.
+type callReference struct {
+	target   string
+	args     []int
+	options  []decl
+	basis    relation.UnresolvedCallReason
+	deferred deferredRef
+	// through is the import that the target begins with, or -1, and member the
+	// export it reaches there.
+	through int
+	member  string
+}
+
+func firstSegment(name string) string {
+	name, _, _ = strings.Cut(name, ".")
+	return name
+}
+
+func (d *document) callReference(i int) callReference { return d.settle(i, d.readReference(i)) }
+
+// readReference is a call site as the readable part of its file has it.
+func (d *document) readReference(i int) callReference {
+	c := callReference{target: d.unit.target(i), args: d.unit.args(i), through: -1}
+	if d.unit.constructs(i) {
+		c.basis = relation.ReasonConstructorCall
+		return c
+	}
+	recv, member := d.unit.receiver(i)
+	if recv >= 0 && member >= 0 && has(memberSyntax[d.unit.file.Lang].invocations, d.unit.nodes[i].Kind) {
+		c.target = d.unit.name(recv) + "." + d.unit.name(member)
+	}
+	if recv >= 0 && d.dynamicReceiver(i, recv) {
+		c.basis = relation.ReasonDynamicReceiver
+		return c
+	}
+	c.options, c.basis = d.lookup(i, c.target, &c)
+	if c.deferred.kind != deferNone {
+		c.deferred.args = d.unit.argShape(c.args)
+	} else {
+		c.options = d.narrow(c.options, c.args)
+	}
+	return c
 }
 
 func (d *document) invoke(i int) {
 	n := d.unit.nodes[i]
-	target := d.unit.target(i)
 	owner := d.definitions[d.owner[i]]
-	args := d.unit.args(i)
-	recv, member := d.unit.receiver(i)
-	if recv >= 0 && member >= 0 && has(memberSyntax[d.unit.file.Lang].invocations, n.Kind) {
-		target = d.unit.name(recv) + "." + d.unit.name(member)
+	site := d.callReference(i)
+	target, candidates, basis := site.target, site.options, site.basis
+	if site.deferred.kind != deferNone {
+		candidates, basis = bindDeferred(d.analysis.origins, d.analysis.noteLeftOut, d.caller(), site.deferred)
 	}
-	if recv >= 0 && d.dynamicReceiver(i, recv) {
-		d.unresolved(i, target, nil, "dynamic_receiver")
+	if !proven(candidates, basis) {
+		d.unresolved(i, site, candidates, basis)
 		return
 	}
-	candidates, basis := d.lookup(i, target, nil)
-	candidates = d.narrow(candidates, args)
-	if len(candidates) != 1 || candidates[0].kind != "function" {
-		d.unresolved(i, target, candidates, basis)
-		return
-	}
-	b := candidates[0]
+	dec := candidates[0]
 	returned, use := d.result(i)
 	if returned == nil {
 		d.gap(i, "calls", "unknown_result_use")
 	}
 	if d.unit.file.Lang == "circom" && (d.analysis.request["refs"] || d.analysis.request["edges"]) {
-		d.component(i, b)
+		if b, ok := d.analysis.bindingOf(dec); ok {
+			d.component(i, b)
+		}
 	}
 	r := d.analysis
-	d.observe(i, b, false)
-	r.emit("calls", owner.qualified, b.qualified, d.unit.file.Path, int64(n.Line), returned, d.ids[i], owner.id(), b.id(), int64(n.Column), use, d.unit.file.Lang)
-	r.emit("refs", d.ids[i], target, b.id(), owner.id(), d.unit.file.Path, int64(n.Line), int64(n.Column), "resolved")
-	r.emit("edges", owner.id(), b.id(), relation.EdgeInvokes, "proven", d.ids[i])
-	r.emit("edges", d.ids[i], b.id(), relation.EdgeResolves, "proven", d.ids[i])
+	d.observe(i, dec.id, false)
+	r.emit("calls", owner.qualified, dec.qualified, d.unit.file.Path, int64(n.Line), returned, d.ids[i], owner.id(), dec.id, int64(n.Column), use, d.unit.file.Lang)
+	r.emit("refs", d.ids[i], target, dec.id, owner.id(), d.unit.file.Path, int64(n.Line), int64(n.Column), "resolved")
+	r.emit("edges", owner.id(), dec.id, relation.EdgeInvokes, "proven", d.ids[i])
+	r.emit("edges", d.ids[i], dec.id, relation.EdgeResolves, "proven", d.ids[i])
 	if d.analysis.request["edges"] || d.analysis.request["arguments"] {
-		d.connect(i, b, args)
+		if b, ok := d.analysis.bindingOf(dec); ok {
+			d.connect(i, b, site.args)
+		}
 	}
 }
 
-func (d *document) unresolved(i int, name string, options []binding, basis string) {
+// classifyUnresolved maps an unresolved call site's candidate option count and
+// basis to its canonical resolution reason. Both full-document resolution and
+// file-summary projection share this single owner.
+func classifyUnresolved(optionCount int, basis relation.UnresolvedCallReason) relation.UnresolvedCallReason {
+	switch {
+	case optionCount > MaxCandidates:
+		return relation.ReasonCandidateOverflow
+	case namedOnly(basis):
+		return basis
+	case optionCount > 1:
+		return relation.ReasonAmbiguousTarget
+	case optionCount == 1:
+		return relation.ReasonUnknownCallable
+	default:
+		return basis
+	}
+}
+
+// reached is the import that a call goes through, or -1, and the export of it
+// that the call asks for. When the import takes its name from a package that is
+// not here, the call's qualifier is all there is to tell which import it means.
+func (d *document) reached(site callReference) (through int, qualifier, member string) {
+	if site.deferred.kind != deferGoImport || site.deferred.module != "" {
+		return site.through, "", site.member
+	}
+	member = firstSegment(site.deferred.name)
+	if i := d.goImportNamed(site.deferred.pkg); i >= 0 {
+		return i, "", member
+	}
+	if d.goPackageDeclares(site.deferred.pkg) {
+		return -1, "", ""
+	}
+	return -1, site.deferred.pkg, member
+}
+
+func (d *document) unresolved(i int, site callReference, options []decl, basis relation.UnresolvedCallReason) {
 	r := d.analysis
 	n := d.unit.nodes[i]
-	reason := basis
 	limit := min(len(options), MaxCandidates, d.candidateRemaining)
 	d.candidateRemaining -= limit
-	bounded := len(options) > 1 && limit == len(options) && basis == "lexical_binding" && d.unit.file.Lang == "ql" && len(r.omissions) == 0
+	bounded := len(options) > 1 && limit == len(options) && basis == relation.ReasonLexicalBinding && d.unit.file.Lang == "ql" && len(r.omissions) == 0
+	reason := classifyUnresolved(len(options), basis)
 	if len(options) > limit && limit < MaxCandidates {
-		reason = "candidate_budget"
-		d.gap(i, "call_candidates", reason)
-	} else if len(options) > MaxCandidates {
-		reason = "candidate_overflow"
-		d.gap(i, "call_candidates", reason)
-	} else if len(options) > 1 {
-		reason = "ambiguous_target"
-	} else if len(options) == 1 {
-		reason = "unknown_callable"
+		reason = relation.ReasonCandidateBudget
+		d.gap(i, "call_candidates", string(reason))
+	} else if reason == relation.ReasonCandidateOverflow {
+		d.gap(i, "call_candidates", string(reason))
 	}
-	r.emit("unresolved_calls", d.ids[i], d.ids[d.owner[i]], nullable(name), d.unit.file.Path, int64(n.Line), int64(n.Column), reason, bit(bounded))
-	r.emit("refs", d.ids[i], name, nil, d.ids[d.owner[i]], d.unit.file.Path, int64(n.Line), int64(n.Column), reason)
-	for _, b := range options[:limit] {
-		d.observe(i, b, true)
-		r.emit("call_candidates", d.ids[i], b.id(), basis)
+	through, qualifier, member := d.reached(site)
+	r.emit("unresolved_calls", d.ids[i], d.ids[d.owner[i]], nullable(site.target), d.unit.file.Path, int64(n.Line), int64(n.Column), string(reason), bit(bounded), d.id(through), nullable(qualifier), nullable(member))
+	r.emit("refs", d.ids[i], site.target, nil, d.ids[d.owner[i]], d.unit.file.Path, int64(n.Line), int64(n.Column), string(reason))
+	for _, dec := range options[:limit] {
+		d.observe(i, dec.id, true)
+		r.emit("call_candidates", d.ids[i], dec.id, string(basis))
 	}
 	for _, rel := range []string{"calls", "refs", "edges", "arguments"} {
-		d.gap(i, rel, reason)
+		d.gap(i, rel, string(reason))
 	}
 }
 
 func (d *document) result(i int) (any, string) {
+	if d.runs(i) == callform.Event {
+		return int64(0), "discarded"
+	}
 	owner := d.owner[i]
 	for child := i; ; {
 		parent := d.unit.nodes[child].Parent
@@ -333,6 +562,12 @@ func (d *document) shadowed(k symbol, site int) bool {
 	masks := d.masks[k]
 	if len(masks) == 0 {
 		return false
+	}
+	if d.unit.file.Lang == "go" {
+		return d.unit.goShadowed(masks, site)
+	}
+	if has(webLanguages, d.unit.file.Lang) {
+		return d.unit.webShadowed(masks, site)
 	}
 	if d.unit.file.Lang != "lua" {
 		return masks[0] <= site || d.unit.file.Lang == "python"

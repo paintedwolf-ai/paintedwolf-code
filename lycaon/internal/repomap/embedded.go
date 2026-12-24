@@ -3,72 +3,228 @@ package repomap
 import (
 	"bytes"
 	"context"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
-// HasEmbeddedSource reports whether a raw embedded region requires a
-// child parse. Consumers matching callbacks to host spans must use the
-// same admission rule, including for non-ASCII whitespace.
-func HasEmbeddedSource(src []byte) bool { return len(bytes.TrimSpace(src)) != 0 }
+// MaxEmbeddedRegions bounds the child parses of one host file.
+const MaxEmbeddedRegions = 256
 
-func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language, elem *gotreesitter.Node, src []byte, elemKind string, remaining *int, region RegionVisitor) embeddedAnalysis {
-	var rawNode *gotreesitter.Node
-	embLangName := "javascript"
-	if elemKind == "style_element" {
-		embLangName = "css"
+// EmbeddedRegion is a stretch of another language inside an HTML or Vue file.
+type EmbeddedRegion struct {
+	Element EmbedElement
+	// Language is the registered grammar. It is empty when the element
+	// declares an unsupported, dynamic or conflicting one.
+	Language string
+	// Declared is the language or type written on the element.
+	Declared   string
+	Start, End int
+	// Row and Column locate Start, zero-based.
+	Row, Column int
+	LastRow     int
+	// Setup marks a Vue script whose bindings a template can use.
+	Setup bool
+	// Scoped marks a handler that reads its names from a template scope or
+	// the component instance, not from a script's own bindings.
+	Scoped bool
+}
+
+func tooManyRegions(host string, size int) *tsparse.Failure {
+	return &tsparse.Failure{Reason: string(gotreesitter.ParseStopIterationLimit), Language: host, SourceBytes: size, Detail: "embedded analysis limit", ResourceLimit: MaxEmbeddedRegions, ResourceUnit: "embedded regions"}
+}
+
+// EmbeddedRegions lists the scripts, styles and Vue event handlers of a host
+// file in source order. Blank regions and scripts that hold data are left
+// out. Readers choose from this list, so they agree on where code is. It
+// stops after one region more than a reader may parse.
+func EmbeddedRegions(host string, tree *gotreesitter.Tree) []EmbeddedRegion {
+	if host != "html" && host != "vue" || tree == nil || tree.RootNode() == nil {
+		return nil
 	}
-	for i := 0; i < int(elem.NamedChildCount()); i++ {
-		child := elem.NamedChild(i)
-		ct := child.Type(hostLang)
-		if ct == "start_tag" && elemKind == "script_element" {
-			var attrs ScriptAttributes
-			for k := 0; k < int(child.NamedChildCount()); k++ {
+	w := regionWalk{vue: host == "vue", lang: tree.Language(), src: tree.Source()}
+	w.visit(tree.RootNode(), false)
+	setup, handler := false, "javascript"
+	for _, r := range w.out {
+		if r.Element == EmbedScript {
+			setup = setup || r.Setup
+			if r.Language != "" && handler == "javascript" {
+				handler = r.Language
+			}
+		}
+	}
+	for i := range w.out {
+		if r := &w.out[i]; r.Element == EmbedHandler {
+			r.Language = handler
+			r.Scoped = r.Scoped || !setup
+		}
+	}
+	return w.out
+}
+
+type regionWalk struct {
+	vue  bool
+	lang *gotreesitter.Language
+	src  []byte
+	out  []EmbeddedRegion
+	// parsed counts the regions a reader would parse.
+	parsed int
+}
+
+func (w *regionWalk) visit(node *gotreesitter.Node, scoped bool) {
+	if node == nil || !node.IsNamed() || node.IsError() || node.IsMissing() || w.parsed > MaxEmbeddedRegions {
+		return
+	}
+	switch kind := node.Type(w.lang); kind {
+	case "script_element", "style_element":
+		w.element(node, kind == "script_element")
+		return
+	case "directive_attribute":
+		if text := node.Text(w.src); w.vue && (strings.HasPrefix(text, "@") || strings.HasPrefix(text, "v-on:")) {
+			w.add(EmbeddedRegion{Element: EmbedHandler, Language: "javascript", Scoped: scoped}, w.attributeValue(node))
+		}
+		return
+	default:
+	}
+	scoped = scoped || w.opensScope(node)
+	for i := range node.NamedChildCount() {
+		w.visit(node.NamedChild(i), scoped)
+	}
+}
+
+// opensScope reports an element whose tag binds names for its subtree.
+func (w *regionWalk) opensScope(element *gotreesitter.Node) bool {
+	for i := range element.NamedChildCount() {
+		tag := element.NamedChild(i)
+		if kind := tag.Type(w.lang); kind != "start_tag" && kind != "self_closing_tag" {
+			continue
+		}
+		for k := range tag.NamedChildCount() {
+			attr := tag.NamedChild(k)
+			if attr.Type(w.lang) != "directive_attribute" {
+				continue
+			}
+			text := attr.Text(w.src)
+			if strings.HasPrefix(text, "v-slot") || strings.HasPrefix(text, "v-for") || strings.HasPrefix(text, "#") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (w *regionWalk) attributeValue(node *gotreesitter.Node) *gotreesitter.Node {
+	for i := range node.NamedChildCount() {
+		child := node.NamedChild(i)
+		switch child.Type(w.lang) {
+		case "attribute_value":
+			return child
+		case "quoted_attribute_value":
+			return w.attributeValue(child)
+		default:
+		}
+	}
+	return nil
+}
+
+func (w *regionWalk) element(node *gotreesitter.Node, script bool) {
+	var raw *gotreesitter.Node
+	var attrs EmbedAttributes
+	for i := range node.NamedChildCount() {
+		child := node.NamedChild(i)
+		switch child.Type(w.lang) {
+		case "start_tag":
+			for k := range child.NamedChildCount() {
 				attr := child.NamedChild(k)
-				switch attr.Type(hostLang) {
-				case "attribute", "directive_attribute":
-					attrs.Add(attr.Text(src))
+				if kind := attr.Type(w.lang); kind == "attribute" || kind == "directive_attribute" {
+					attrs.Add(attr.Text(w.src))
 				}
 			}
-			embLangName = attrs.Language()
+		case "raw_text":
+			raw = child
+		default:
 		}
-		if ct == "raw_text" {
-			rawNode = child
+	}
+	region := EmbeddedRegion{Element: EmbedStyle, Language: attrs.StyleLanguage(), Declared: attrs.Declared()}
+	if script {
+		if attrs.Data() {
+			return
 		}
+		region.Element, region.Language, region.Setup = EmbedScript, attrs.ScriptLanguage(), w.vue && attrs.Setup()
 	}
-	if rawNode == nil {
-		return embeddedAnalysis{}
+	w.add(region, raw)
+}
+
+func (w *regionWalk) add(r EmbeddedRegion, code *gotreesitter.Node) {
+	if code == nil {
+		return
 	}
-	baseStartByte := int(rawNode.StartByte())
-	baseEndByte := int(rawNode.EndByte())
-	if baseEndByte <= baseStartByte || baseEndByte > len(src) {
-		return embeddedAnalysis{}
+	r.Start, r.End = int(code.StartByte()), int(code.EndByte())
+	if r.End > len(w.src) || len(bytes.TrimSpace(w.src[r.Start:r.End])) == 0 {
+		return
 	}
-	embSrc := src[baseStartByte:baseEndByte]
-	if !HasEmbeddedSource(embSrc) {
-		return embeddedAnalysis{}
+	at := code.StartPoint()
+	r.Row, r.Column, r.LastRow = int(at.Row), int(at.Column), int(code.EndPoint().Row)
+	if r.Language != "" {
+		w.parsed++
 	}
-	if embLangName == "" {
-		return unavailableRegion(hostLang.Name, len(embSrc))
+	w.out = append(w.out, r)
+}
+
+func analyzeEmbedded(ctx context.Context, host string, tree *gotreesitter.Tree, src []byte, visit RegionVisitor) embeddedAnalysis {
+	var out embeddedAnalysis
+	parsed := 0
+	for _, r := range EmbeddedRegions(host, tree) {
+		if ctx.Err() != nil {
+			return out
+		}
+		if r.Language != "" {
+			if parsed == MaxEmbeddedRegions {
+				return embeddedAnalysis{failure: tooManyRegions(host, len(src))}
+			}
+			parsed++
+		}
+		region := analyzeRegion(ctx, r, src, visit)
+		if region.failure != nil {
+			return region
+		}
+		out.units = append(out.units, region.units...)
+		out.calls = append(out.calls, region.calls...)
+		out.callables = append(out.callables, region.callables...)
+		out.gaps = append(out.gaps, region.gaps...)
 	}
-	entry := grammars.DetectLanguageByName(embLangName)
-	if *remaining == 0 {
-		return embeddedAnalysis{failure: &tsparse.Failure{Reason: string(gotreesitter.ParseStopIterationLimit), Language: hostLang.Name, SourceBytes: len(src), Detail: "embedded analysis limit", ResourceLimit: maxEmbeddedElements, ResourceUnit: "embedded regions"}}
+	return out
+}
+
+func analyzeRegion(ctx context.Context, host EmbeddedRegion, src []byte, region RegionVisitor) embeddedAnalysis {
+	gap := EmbeddedGap{
+		Element:   host.Element,
+		Language:  host.Declared,
+		Reason:    EmbedUnsupported,
+		FirstLine: host.Row + 1,
+		LastLine:  host.LastRow + 1,
 	}
-	*remaining--
+	if host.Language == "" {
+		return embeddedAnalysis{gaps: []EmbeddedGap{gap}}
+	}
+	gap.Language = host.Language
+	entry := grammars.DetectLanguageByName(host.Language)
 	if entry == nil || entry.Language() == nil {
-		return unavailableRegion(embLangName, len(embSrc))
+		return embeddedAnalysis{gaps: []EmbeddedGap{gap}}
 	}
-	baseRow := int(rawNode.StartPoint().Row)
-	baseCol := int(rawNode.StartPoint().Column)
+	baseStartByte, baseRow, baseCol := host.Start, host.Row, host.Column
+	embSrc := src[host.Start:host.End]
 
 	var child TreeFacts
+	malformed := false
 	err := borrowRegion(ctx, *entry, embSrc, func(tree *gotreesitter.Tree, f TreeFacts) error {
 		child = f
-		if region != nil && f.HasTagger {
-			return region(baseStartByte, baseEndByte, entry.Name, tree, f.clone())
+		root := tree.RootNode()
+		malformed = root == nil || root.HasErrorOrMissing()
+		if region != nil && f.HasTagger && !malformed {
+			return region(host.Start, host.End, entry.Name, tree, f.clone())
 		}
 		return nil
 	})
@@ -76,10 +232,14 @@ func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language
 		return embeddedAnalysis{failure: parseFailure(err, entry.Name, len(embSrc))}
 	}
 	if !child.HasTagger {
-		return unavailableRegion(embLangName, len(embSrc))
+		return embeddedAnalysis{gaps: []EmbeddedGap{gap}}
 	}
 
 	var out embeddedAnalysis
+	if malformed {
+		gap.Reason = EmbedMalformed
+		out.gaps = append(out.gaps, gap)
+	}
 	for _, u := range child.Units {
 		mapped := u
 		mapped.FirstLine += baseRow
@@ -118,10 +278,6 @@ func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language
 		out.callables = append(out.callables, mapped)
 	}
 	return out
-}
-
-func unavailableRegion(lang string, size int) embeddedAnalysis {
-	return embeddedAnalysis{failure: &tsparse.Failure{Reason: "tagger_configuration", Language: lang, SourceBytes: size, Detail: "embedded language analysis unavailable"}}
 }
 
 // A sealed cohort holds its host slot and a stable source copy. Embedded

@@ -40,6 +40,8 @@ func TestIndexMatrix(t *testing.T) {
 				var v any = value
 				if c.Type == "INTEGER" {
 					v = int64(i % 2)
+				} else if name == "packages" && c.Name == "role" {
+					v = "requires"
 				}
 				args = append(args, v)
 				rows[i] = append(rows[i], v)
@@ -56,7 +58,7 @@ func TestIndexMatrix(t *testing.T) {
 			t.Run(name+"_"+k, func(t *testing.T) {
 				m.Begin(ctx)
 				defer m.End()
-				if _, err := m.Load("main", []string{name}, evidence.Scope{}); err != nil {
+				if _, err := m.Load(ctx, "main", []string{name}, evidence.Scope{}); err != nil {
 					testutil.FailErr(t, "load", err)
 				}
 				read := func(c *sql.Conn, q string, arg any) []int64 {

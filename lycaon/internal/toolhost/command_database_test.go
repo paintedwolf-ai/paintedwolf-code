@@ -60,7 +60,7 @@ type databaseCohortView struct {
 }
 
 func (v databaseCohortView) Identity() graph.Identity { return v.id }
-func (v databaseCohortView) Files(context.Context) ([]graph.File, error) {
+func (v databaseCohortView) Files(_ context.Context, _ graph.Reads) ([]graph.File, error) {
 	return []graph.File{{Path: "sample.go", Lang: "go", Size: int64(len(v.src)), Digest: fmt.Sprintf("%x", sha256.Sum256(v.src))}}, nil
 }
 func (v databaseCohortView) Read(context.Context, graph.File) ([]byte, error) { return v.src, nil }

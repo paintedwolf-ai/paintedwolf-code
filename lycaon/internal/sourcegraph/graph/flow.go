@@ -32,8 +32,11 @@ func (u *unit) args(i int) []int {
 }
 
 func (d *document) slots(i int) {
-	if d.unit.file.Lang == "python" {
+	switch d.unit.file.Lang {
+	case "python":
 		d.pythonWrite(i)
+	case "go":
+		d.goLocals(i)
 	}
 	n := d.unit.nodes[i]
 	owner := d.owner[i]
@@ -47,7 +50,7 @@ func (d *document) slots(i int) {
 						name = d.unit.name(d.unit.paramName(p))
 					}
 				}
-				if name != "" {
+				if name != "" && d.unit.file.Lang != "go" {
 					d.mask(p, name)
 				}
 				d.analysis.emit("parameters", d.ids[p], d.ids[i], int64(position), nullable(name))
@@ -88,7 +91,7 @@ func (d *document) slots(i int) {
 			}
 		}
 	}
-	if assignment(n.Kind) {
+	if d.unit.file.Lang != "go" && assignment(n.Kind) && !d.unit.webRequires(i) {
 		j := d.unit.field(i, "left", "name", "pattern")
 		if j < 0 {
 			return

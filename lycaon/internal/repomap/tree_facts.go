@@ -18,8 +18,37 @@ const (
 	NavigationFacts
 )
 
+// EmbedGapReason is why part of an embedded region has no facts.
+type EmbedGapReason string
+
+const (
+	EmbedUnsupported EmbedGapReason = "unsupported_embedded_language"
+	EmbedMalformed   EmbedGapReason = "malformed_embedded_source"
+)
+
+// EmbedElement is what holds embedded source.
+type EmbedElement string
+
+const (
+	EmbedScript  EmbedElement = "script"
+	EmbedStyle   EmbedElement = "style"
+	EmbedHandler EmbedElement = "event_handler"
+)
+
+// EmbeddedGap is an embedded region whose facts are absent or partial.
+// The facts of its host and siblings are complete without it.
+type EmbeddedGap struct {
+	Element   EmbedElement   `json:"element"`
+	Language  string         `json:"language,omitempty"` // as declared when unsupported
+	Reason    EmbedGapReason `json:"reason"`
+	FirstLine int            `json:"first_line"`
+	LastLine  int            `json:"last_line"`
+}
+
 // TreeFacts owns its output. A grammar with no registered query has
 // HasTagger=false, distinct from a successful query with zero matches.
+// For a file with a parse error it holds the declarations that were recognized;
+// syntaxhealth says whether there can be more.
 type TreeFacts struct {
 	HasTagger   bool
 	Tags        []gotreesitter.Tag
@@ -27,6 +56,7 @@ type TreeFacts struct {
 	Calls       []CallReference
 	Units       []StructuralUnit
 	Callables   []CallableFact
+	Gaps        []EmbeddedGap
 }
 
 // AnalyzeTree borrows a live, exclusively held tree for the duration of the
@@ -102,6 +132,7 @@ func (facts TreeFacts) navigation(ctx context.Context, name string, tree *gotree
 			facts.Callables = extractCallableFacts(name, lang, tree, src, facts.Definitions)
 			facts.Calls = append(facts.Calls, embedded.calls...)
 			facts.Callables = append(facts.Callables, embedded.callables...)
+			facts.Gaps = embedded.gaps
 		}
 	}
 	return facts, tsparse.CancellationFailure(ctx, name, len(src))

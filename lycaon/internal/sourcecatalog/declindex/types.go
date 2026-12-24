@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // DeclarationState records whether a file's persisted declarations are complete.
@@ -35,26 +37,32 @@ type DeclarationExtraction struct {
 	Declarations []ExtractedDeclaration
 	// Supported is false when the file format has no declaration provider.
 	Supported bool
-	// Partial indicates a parse error occurred even if partial declarations
-	// were produced; partial parses must NOT certify completeness.
+	// Partial reports that Declarations can lack some of the file's, so the
+	// file is not complete.
 	Partial bool
-	Err     error
+	// SyntaxError reports that the bytes themselves do not parse, so unchanged
+	// bytes fail again. Other failures, such as a parse timeout, are retried.
+	SyntaxError bool
+	Err         error
+}
+
+// failure says why the extraction has no usable declarations, if it does not.
+func (e DeclarationExtraction) failure() string {
+	switch {
+	case e.Err != nil:
+		return e.Err.Error()
+	case e.Partial:
+		return "partial or failed parse"
+	}
+	return ""
 }
 
 // DeclarationExtractor extracts verified source declarations from file bytes.
 // Implementations must exclude synthetic headings and never include source text.
+// ExtractDeclarations is called from several goroutines at once.
 type DeclarationExtractor interface {
 	ParserVersion() string
 	ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction
-}
-
-// ConcurrentDeclarationExtractor is an optional interface implemented by
-// DeclarationExtractor implementations that are safe for concurrent
-// ExtractDeclarations calls across goroutines. Extractors that do not
-// implement it (or return false) are invoked sequentially.
-type ConcurrentDeclarationExtractor interface {
-	DeclarationExtractor
-	ConcurrentSafe() bool
 }
 
 // DeclarationDraftOverlay maps root-relative slash paths to live unsaved
@@ -119,11 +127,20 @@ func (s Scope) Mask() int {
 type FileStamp struct {
 	Modified int64
 	Changed  int64
+	Device   uint64
+	Inode    uint64
 }
 
-// BoundaryFunc identifies a lazy indexing boundary for a root-relative path.
-// Returning an empty string means the path is not bounded out.
-type BoundaryFunc func(rel string, isDir bool) string
+// ChangeFloor decides whether an unchanged revision key proves unchanged
+// bytes. It is taken before the observation and the read.
+type ChangeFloor interface {
+	Settles(seen fspath.FileObservation) bool
+}
+
+// BoundaryFunc names the lazy indexing boundary that holds a root-relative
+// directory, or returns an empty string when none does. A file is bounded by
+// the directories above it.
+type BoundaryFunc func(dir string) string
 
 // WatchProof is a process-local freshness token for a root whose filesystem
 // watcher has complete, non-faulted coverage. Keep both generations:
@@ -155,6 +172,12 @@ type Host struct {
 	StampOf         func(os.FileInfo) FileStamp
 	PathAllowed     func(rel string, scope Scope) bool
 	MaxOpenStores   int
+	// YieldBackground gives up the scan's admission and waits to be admitted
+	// again, so that more urgent work goes first.
+	YieldBackground func(ctx context.Context) error
+	// ChangeFloor asks what is promised about later changes to the open file.
+	// Nil asks the platform.
+	ChangeFloor func(*os.File) ChangeFloor
 }
 
 // Query selects declarations from a root's declaration inventory.
@@ -188,7 +211,6 @@ type Query struct {
 type metaRecord struct {
 	parserVersion string
 	revision      uint64
-	updatedAt     int64
 	totalFiles    int
 }
 
@@ -196,22 +218,27 @@ type metaRecord struct {
 type fileRecord struct {
 	path          string
 	revisionKey   string
+	contentSHA256 string
+	// settled means the bytes were read while any later change had to move
+	// ctime, so a matching revisionKey is enough. On macOS that excludes changes
+	// another program holds unflushed in a memory map.
+	settled       bool
 	parserVersion string
 	state         DeclarationState
 	errorMsg      string
-	verifiedSeq   uint64
 	writeGen      uint64
 }
 
 // fileUpdate describes one scanned file ready for pre-publish recheck and commit.
 type fileUpdate struct {
-	path        string
-	revisionKey string
-	state       DeclarationState
-	errorMsg    string
-	verifiedSeq uint64
-	writeGen    uint64
-	rows        []DeclarationRow
+	path          string
+	revisionKey   string
+	contentSHA256 string
+	settled       bool
+	state         DeclarationState
+	errorMsg      string
+	writeGen      uint64
+	rows          []DeclarationRow
 	// openedInfo and readBytes are held for pre-publish identity/revision recheck.
 	openedInfo os.FileInfo
 	readBytes  int64
@@ -221,8 +248,11 @@ type fileUpdate struct {
 type DiscoveredFile struct {
 	Path        string
 	RevisionKey string
+	// ContentSHA256 optionally carries a proven content digest for the file
+	// when discovery already verified bytes (empty for stat/catalog discovery).
+	ContentSHA256 string
 	// CatalogMetaOnly is true when discovered from an index (size:mtime prefix)
-	// rather than live os.Lstat (size:mtime:ctime:mode).
+	// rather than live os.Lstat (size:mtime:ctime:mode:dev:ino).
 	CatalogMetaOnly bool
 	Size            int64
 }
@@ -272,9 +302,9 @@ func sortRows(rows []DeclarationRow) {
 	slices.SortFunc(rows, CompareDeclarationOrder)
 }
 
-// FormatRevisionKey formats a canonical revision key (size:mtime:ctime:mode).
+// FormatRevisionKey formats a canonical revision key (size:mtime:ctime:mode:dev:ino).
 func FormatRevisionKey(info os.FileInfo, stamp FileStamp) string {
-	return fmt.Sprintf("%d:%d:%d:%x", info.Size(), stamp.Modified, stamp.Changed, uint32(info.Mode()))
+	return fmt.Sprintf("%d:%d:%d:%x:%x:%x", info.Size(), stamp.Modified, stamp.Changed, uint32(info.Mode()), stamp.Device, stamp.Inode)
 }
 
 // CatalogMetaPrefix formats the (size:mtime:) prefix used by index-discovered files.

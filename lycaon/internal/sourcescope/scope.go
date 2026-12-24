@@ -23,6 +23,8 @@ const (
 	ReasonIgnored  = "ignored"
 	// ReasonOmitted marks a folder the caller observes elsewhere or never records.
 	ReasonOmitted = "omitted"
+
+	reasonUnavailable = "project policy unavailable"
 )
 
 // Scope applies one plane's admission policy and is safe for concurrent use.
@@ -134,7 +136,7 @@ func (s *Scope) SurveyOptions(base sandbox.SurveyOptions) sandbox.SurveyOptions 
 // PruneDir assumes all ancestor directories were admitted.
 func (s *Scope) PruneDir(rel, _ string) (string, bool) {
 	if s.unavailable != nil {
-		return "project policy unavailable", true
+		return reasonUnavailable, true
 	}
 	rel = cleanRel(rel)
 	if rel == "." {
@@ -175,17 +177,34 @@ func (s *Scope) matchesOrIgnored(rel string, patterns []gitignore.Pattern) bool 
 
 // AdmitFile assumes the parent directory was admitted.
 func (s *Scope) AdmitFile(rel, _ string) bool {
+	_, prune := s.pruneFile(rel)
+	return !prune
+}
+
+func (s *Scope) pruneFile(rel string) (string, bool) {
 	if s.unavailable != nil {
-		return false
+		return reasonUnavailable, true
 	}
 	rel = cleanRel(rel)
 	if rel == "." {
-		return false
+		return ReasonFloor, true
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, prune := s.decideLocked(rel, false)
-	return !prune
+	return s.decideLocked(rel, false)
+}
+
+// Exclusion names the rule that leaves an entry out, or "" when none does. It
+// assumes the parent directory was admitted.
+func (s *Scope) Exclusion(rel string, isDir bool) string {
+	prune := s.pruneFile
+	if isDir {
+		prune = func(rel string) (string, bool) { return s.PruneDir(rel, "") }
+	}
+	if reason, out := prune(rel); out {
+		return reason
+	}
+	return ""
 }
 
 // AdmitPath checks the entry and every ancestor for paths received outside a directory walk.

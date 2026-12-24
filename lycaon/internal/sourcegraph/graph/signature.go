@@ -15,7 +15,7 @@ func (u *unit) params(i int) []int {
 			}
 		}
 		return result
-	case "swift", "ql", "solidity", "cairo":
+	case "swift", "ql", "solidity":
 		var result []int
 		for c := u.first[i]; c > 0; c = u.next[c] {
 			if has("parameter varDecl", u.nodes[c].Kind) {
@@ -23,6 +23,15 @@ func (u *unit) params(i int) []int {
 			}
 		}
 		return result
+	case "cairo":
+		if u.nodes[i].Kind == "function_item" {
+			for c := u.first[i]; c > 0; c = u.next[c] {
+				if u.nodes[c].Kind == "function" {
+					i = c
+					break
+				}
+			}
+		}
 	case "c", "cpp":
 		if j := u.field(i, "declarator"); j > 0 {
 			i = j
@@ -89,43 +98,35 @@ func (u *unit) paramName(p int) int {
 	return -1
 }
 
-func (d *document) narrow(options []binding, args []int) []binding {
-	if len(options) == 0 || len(options) > MaxCandidates {
+func (u *unit) paramShape(i int, kind string) paramShape {
+	if kind != "function" {
+		return paramShape{}
+	}
+	params := u.params(i)
+	shape := paramShape{count: len(params)}
+	switch u.file.Lang {
+	case "swift":
+		if len(params) > 0 {
+			shape.labels = make([]string, len(params))
+			for pos, p := range params {
+				name := u.name(u.field(p, "external_name", "name"))
+				if name == "_" {
+					name = ""
+				}
+				shape.labels[pos] = strings.Clone(name)
+			}
+		}
+	case "cpp":
+		shape.literal, shape.exact = u.cppLiteralParams(i)
+	}
+	return shape
+}
+
+func (d *document) narrow(options []decl, args []int) []decl {
+	if len(options) == 0 {
 		return options
 	}
-	switch d.unit.file.Lang {
-	case "cpp":
-		if len(options) > 1 {
-			return d.literalOverload(options, args)
-		}
-	case "ql", "swift":
-		var found []binding
-		for _, b := range options {
-			params := b.doc.parameters[b.index]
-			if len(args) != len(params) {
-				continue
-			}
-			ok := true
-			if d.unit.file.Lang == "swift" {
-				for pos, p := range params {
-					name := b.doc.unit.name(b.doc.unit.field(p, "external_name", "name"))
-					actual := d.unit.name(d.unit.field(args[pos], "name"))
-					if name == "_" {
-						name = ""
-					}
-					if actual != name {
-						ok = false
-						break
-					}
-				}
-			}
-			if ok {
-				found = append(found, b)
-			}
-		}
-		return found
-	}
-	return options
+	return narrowDecls(d.unit.file.Lang, options, d.unit.argShape(args))
 }
 
 // A Dart invocation is a suffix in a sequence of assignable selectors.

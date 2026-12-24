@@ -1,6 +1,7 @@
 package filekind
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -83,7 +84,25 @@ func EmbedsScripts(language string) bool {
 // LanguageForPath resolves a path to a supported grammar name, or "" when the
 // file maps to no supported language.
 func LanguageForPath(path string) string {
-	entry := GrammarForPath(path)
+	return supportedName(GrammarForPath(path))
+}
+
+// Language is Detect's answer as a supported grammar name, or "" when the file
+// is in no supported language.
+func Language(ctx context.Context, req DetectReq) string {
+	return supportedName(Detect(ctx, req).Grammar)
+}
+
+// SupportedGrammar returns the grammar of a supported language, or nil.
+func SupportedGrammar(language string) *grammars.LangEntry {
+	entry := grammars.DetectLanguageByName(language)
+	if language == "" || supportedName(entry) != language {
+		return nil
+	}
+	return entry
+}
+
+func supportedName(entry *grammars.LangEntry) string {
 	if entry == nil {
 		return ""
 	}
