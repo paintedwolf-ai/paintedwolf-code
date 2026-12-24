@@ -137,11 +137,10 @@ func (p Posture) ReleasesChatSecretLocally(hit *SecretHit) bool {
 }
 
 // QuietsPublicRegistry reports whether the destination is a public package
-// registry this posture treats as baseline for a recognized launch.
-// Credential-class content in the chat withdraws the baseline, because the
-// tunnel's payload is not screened.
+// registry this posture treats as baseline. Credential-class content in the chat
+// withdraws the baseline, because the tunnel's payload is not screened.
 func (p Posture) QuietsPublicRegistry(f Facts) bool {
-	if f.Destination == nil || f.Destination.PublicRegistry == "" || f.Destination.UnexplainedDownload || !p.rule().quietsPublicRegistries {
+	if f.Destination == nil || f.Destination.PublicRegistry == "" || !p.rule().quietsPublicRegistries {
 		return false
 	}
 	return f.Ran.Has(ProducerExposure) && !f.SecretExposed

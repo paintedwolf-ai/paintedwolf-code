@@ -44,8 +44,6 @@ func destinationFact(cmd confine.EgressCommand, ep egressproxy.Endpoint, configu
 		Opaque:         tunnelled,
 		Retrieval:      confine.RetrievalDial(cmd, ep.Host),
 		DisplayedLink:  confine.DisplayedLinkDial(cmd, ep.Host),
-
-		UnexplainedDownload: registry != "" && cmd.UnexplainedDownload(ep.Host),
 	}
 }
 
@@ -74,10 +72,6 @@ func endpointAskSubject(cmd confine.EgressCommand, ep egressproxy.Endpoint) egre
 		s.Explanation.Who = hitl.WhoAgentCommand + " over mediated TCP"
 		s.Explanation.IfWrong = "The tunnel's contents are not visible to the app — it could carry anything to this destination."
 		s.Explanation.AllowLine = fmt.Sprintf("%s connections to %s on port %d", verb, host, ep.Port)
-	}
-	if cmd.UnexplainedDownload(host) {
-		s.Explanation.What = "Download packages from " + host
-		s.Explanation.IfWrong = "The packages can run code with this command's access, including secret files in the project. Allowing the connection does not close those files."
 	}
 	return s
 }

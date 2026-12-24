@@ -349,9 +349,6 @@ type InvocationFiles struct {
 	ReadRoots []string
 	// PackageExecution carries the host-resolved package action.
 	PackageExecution *packageexec.Execution
-	// UnexplainedRegistryHosts are the public package registries this launch may
-	// not reach without a question.
-	UnexplainedRegistryHosts []string
 }
 
 // InvocationHost carries host realization and scratch paths.

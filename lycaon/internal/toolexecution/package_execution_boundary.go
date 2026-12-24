@@ -53,10 +53,9 @@ func (e *Boundary) preflightPackageExecution(
 		return nil
 	}
 	var packageExecution *packageexec.Execution
-	var stages []exec.Stage
 	var err error
 	if tc.Invocation.NativeOperation != nil {
-		stages = make([]exec.Stage, 0, len(tc.Invocation.NativeStages))
+		stages := make([]exec.Stage, 0, len(tc.Invocation.NativeStages))
 		for _, stage := range tc.Invocation.NativeStages {
 			if len(stage.Argv) == 0 {
 				return fmt.Errorf("native package preflight requires bound argv")
@@ -65,20 +64,12 @@ func (e *Boundary) preflightPackageExecution(
 		}
 		packageExecution, err = e.packageExecution.PreflightStages(ctx, stages, tc.ActiveRootPath())
 	} else {
-		// A command that does not parse has no stages and so explains nothing.
-		if plan, parseErr := commandsurface.ParsePlan(args); parseErr == nil {
-			stages = plan.Stages
-		}
 		packageExecution, err = e.packageExecution.Preflight(ctx, args, tc.ActiveRootPath())
 	}
 	if err != nil {
 		return fmt.Errorf("package execution preflight: %w", err)
 	}
 	tc.Files.PackageExecution = packageExecution
-	tc.Files.UnexplainedRegistryHosts = nil
-	if packageExecution == nil {
-		tc.Files.UnexplainedRegistryHosts = e.packageExecution.UnexplainedRegistryHosts(stages)
-	}
 	return nil
 }
 

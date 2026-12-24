@@ -957,28 +957,6 @@ func TestPublicRegistryIsBaselineAtBalancedAndBelow(t *testing.T) {
 	}
 }
 
-// An unexplained download asks at every posture, whatever the chat has reached,
-// until a person has allowed or configured the registry.
-func TestUnexplainedDownloadAsksUntilAllowed(t *testing.T) {
-	for _, p := range []Posture{PostureLight, PostureBalanced, PostureStrict} {
-		for _, firstUse := range []bool{false, true} {
-			for _, allowed := range []string{"", "leased", "configured"} {
-				f := baseFacts(StagePreDial)
-				f.Leased = allowed == "leased"
-				f.Destination = &Endpoint{
-					Host: "index.crates.io", Port: 443, Transport: "connect", Opaque: true,
-					PublicRegistry: "crates.io", UnexplainedDownload: true,
-					FirstUseThisSession: firstUse, Configured: allowed == "configured",
-				}
-				verdict, decision := Evaluate(f, p)
-				if fired := decisionNames(decision, api.GateRemotePackageExecution); fired != (allowed == "") || (allowed == "" && verdict != Ask) {
-					t.Errorf("%s, first use %v, allowed %q: verdict %s, gates %v", p, firstUse, allowed, verdict, decision.Gates())
-				}
-			}
-		}
-	}
-}
-
 // Local-effect detections can require approval when egress is denied.
 func TestAuthorityMisuseLocalEffect(t *testing.T) {
 	t.Parallel()

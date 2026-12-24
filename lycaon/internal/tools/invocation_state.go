@@ -1,10 +1,6 @@
 package tools
 
-import (
-	"slices"
-
-	"github.com/lycaon/lycaon/internal/confine"
-)
+import "github.com/lycaon/lycaon/internal/confine"
 
 // BeginInvocation clears inherited reviews and opens one-call capability state.
 func (tc *ToolContext) BeginInvocation() {
@@ -71,8 +67,6 @@ func CommandEgressIdentity(tctx ToolContext, toolName, commandLine string) confi
 		ActionID:           tctx.EffectActionID(),
 		ToolName:           toolName,
 		CommandLine:        commandLine,
-
-		UnexplainedRegistryHosts: slices.Clone(tctx.Files.UnexplainedRegistryHosts),
 	}
 	if tctx.Files.PackageExecution != nil {
 		identity.DeclaredHosts = append([]string(nil), tctx.Files.PackageExecution.AllowedHosts...)

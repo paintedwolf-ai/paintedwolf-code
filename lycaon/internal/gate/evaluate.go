@@ -166,8 +166,8 @@ func definitions() []definition {
 		},
 		{
 			gate:      api.GateRemotePackageExecution,
-			stages:    []Stage{StagePreSpawn, StagePreDial},
-			when:      func(f Facts) bool { return f.PackageExecution != nil || unexplainedDownload(f) },
+			stages:    []Stage{StagePreSpawn},
+			when:      func(f Facts) bool { return f.PackageExecution != nil },
 			requires:  ProducerPackageExecution | ProducerLease,
 			predicate: remotePackageExecution,
 		},
@@ -309,24 +309,7 @@ func packageExecutionFacts(execution *PackageExecution) (bool, []Fact, string) {
 	return true, cited, execution.Manager + ":" + execution.Operation
 }
 
-func unexplainedDownload(f Facts) bool {
-	return f.Destination != nil && f.Destination.UnexplainedDownload
-}
-
-// remotePackageExecution asks about package code whose identity is not known:
-// before the start of a recognized package action, or when any other launch
-// reaches a registry. An earlier contact with the registry does not answer for
-// the second, because recognized work makes that contact without a question.
 func remotePackageExecution(f Facts) (bool, []Fact, string) {
-	if unexplainedDownload(f) {
-		if f.Leased || f.RequestConsented || f.Destination.Configured {
-			return false, nil, ""
-		}
-		return true, []Fact{
-			fact("destination.host", endpointLabel(*f.Destination), "egress_broker"),
-			fact("destination.registry", "public package registry: "+f.Destination.PublicRegistry, "package_registries"),
-		}, f.Destination.Host
-	}
 	if f.PackageExecution == nil || f.LeasedExact || f.LeasedPackage {
 		return false, nil, ""
 	}

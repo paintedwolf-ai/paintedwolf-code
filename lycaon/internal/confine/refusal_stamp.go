@@ -89,9 +89,6 @@ func StampRefusal(tool, sessionID string, b Boundary, context RefusalContext) St
 		out.Observation.add(SignalBoundaryRefused)
 		out.Observation.Destination = deniedDestination(host)
 		out.Observation.Port = int(host.Port)
-		if host.UnexplainedDownload {
-			out.Observation.DenialSubject = DenialSubjectUnexplainedDownload
-		}
 		logRefusal(tool, sessionID, out.Observation)
 		break
 	}

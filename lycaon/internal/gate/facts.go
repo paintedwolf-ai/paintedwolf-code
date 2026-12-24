@@ -148,9 +148,6 @@ type Endpoint struct {
 	// PublicRegistry names the catalogued public package registry serving the
 	// host; empty for any other destination.
 	PublicRegistry string
-	// UnexplainedDownload is a program reaching a package registry without having
-	// been recognized as a package action or as the project's dependency work.
-	UnexplainedDownload bool
 	// Opaque is true when the transport is a tunnel whose payload the broker
 	// cannot read.
 	Opaque bool

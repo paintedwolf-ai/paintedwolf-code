@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -16,8 +17,6 @@ type catalogFile struct {
 	Version  int       `yaml:"version"`
 	Managers []manager `yaml:"managers"`
 	Wrappers []wrapper `yaml:"wrappers"`
-	// DependencyWork lists launches that restore or build what a project names.
-	DependencyWork []dependencyWork `yaml:"dependency_work"`
 }
 
 type wrapper struct {
@@ -25,6 +24,8 @@ type wrapper struct {
 	Mode         string   `yaml:"mode"`
 	CommandFlags []string `yaml:"command_flags"`
 	ValueFlags   []string `yaml:"value_flags"`
+	// Operands is how many words of its own the wrapper takes before the command.
+	Operands int `yaml:"operands"`
 }
 
 type manager struct {
@@ -35,8 +36,12 @@ type manager struct {
 	// Registry names the manager's entry in the public registry catalog.
 	Registry string `yaml:"registry"`
 	// DownloadHosts are general-purpose sites only a package action may reach.
-	DownloadHosts []string      `yaml:"download_hosts"`
-	Commands      []commandRule `yaml:"commands"`
+	DownloadHosts []string `yaml:"download_hosts"`
+	// LeadingValueFlags and LeadingSwitches are options the tool takes before its
+	// verb. An unknown one leaves the command unrecognized.
+	LeadingValueFlags []string      `yaml:"leading_value_flags"`
+	LeadingSwitches   []string      `yaml:"leading_switches"`
+	Commands          []commandRule `yaml:"commands"`
 	// registryHosts is resolved from Registry at load.
 	registryHosts []string
 }
@@ -55,8 +60,6 @@ type commandRule struct {
 type catalog struct {
 	byExecutable map[string][]compiledRule
 	wrappers     map[string]wrapper
-	work         map[string][]dependencyWork
-	registries   *pkgregistry.Catalog
 }
 
 type compiledRule struct {
@@ -80,10 +83,7 @@ func loadCatalog() (*catalog, error) {
 	if parsed.Version != 1 || len(parsed.Managers) == 0 {
 		return nil, fmt.Errorf("package execution catalog: unsupported or empty version")
 	}
-	out := &catalog{byExecutable: map[string][]compiledRule{}, wrappers: map[string]wrapper{}, registries: registries}
-	if out.work, err = compileDependencyWork(parsed.DependencyWork, registries); err != nil {
-		return nil, err
-	}
+	out := &catalog{byExecutable: map[string][]compiledRule{}, wrappers: map[string]wrapper{}}
 	seenManager := map[string]struct{}{}
 	for i := range parsed.Managers {
 		m := parsed.Managers[i]
@@ -120,7 +120,7 @@ func loadCatalog() (*catalog, error) {
 			r.PackageFlags = trimmedStrings(r.PackageFlags)
 			r.RegistryFlags = trimmedStrings(r.RegistryFlags)
 			r.VersionFlags = trimmedStrings(r.VersionFlags)
-			r.ValueFlags = trimmedStrings(r.ValueFlags)
+			r.ValueFlags = append(trimmedStrings(r.ValueFlags), m.LeadingValueFlags...)
 			if r.Executable == "" || r.Operation == "" || !validPackageMode(r.PackageMode) {
 				return nil, fmt.Errorf("package execution catalog: %s command %d is incomplete", m.ID, j)
 			}
@@ -145,7 +145,7 @@ func loadCatalog() (*catalog, error) {
 
 func validWrapperMode(mode string) bool {
 	switch mode {
-	case "command_after_options", "command_after_options_and_assignments", "module_command", "shell_command":
+	case "command_after_options", "command_after_options_and_assignments", "module_command", "shell_command", "posix_shell_command":
 		return true
 	default:
 		return false
@@ -180,9 +180,8 @@ func (c *catalog) classifyStages(stages []exec.Stage, depth int) []classified {
 	for _, stage := range stages {
 		executable := filepath.Base(strings.TrimSpace(stage.Name))
 		matched := false
-		args := c.afterLeadingOptions(executable, stage.Args)
 		for _, candidate := range c.byExecutable[executable] {
-			if found, ok := classifyRule(candidate, args); ok {
+			if found, ok := classifyRule(candidate, candidate.manager.verbFirst(stage.Args)); ok {
 				matches = append(matches, found)
 				matched = true
 				break
@@ -196,6 +195,23 @@ func (c *catalog) classifyStages(stages []exec.Stage, depth int) []classified {
 		}
 	}
 	return matches
+}
+
+// verbFirst drops the options a tool takes before its verb.
+func (m manager) verbFirst(args []string) []string {
+	rest := args
+	for len(rest) > 0 && strings.HasPrefix(rest[0], "-") {
+		key, _, inline := strings.Cut(rest[0], "=")
+		switch {
+		case slices.Contains(m.LeadingSwitches, rest[0]), inline && slices.Contains(m.LeadingValueFlags, key):
+			rest = rest[1:]
+		case len(rest) > 1 && slices.Contains(m.LeadingValueFlags, key):
+			rest = rest[2:]
+		default:
+			return args
+		}
+	}
+	return rest
 }
 
 func executionFromMatches(matches []classified) (*Execution, bool) {
@@ -246,10 +262,13 @@ func unwrapStage(w wrapper, args []string) ([]exec.Stage, bool) {
 			}
 		}
 		return nil, false
-	case "shell_command":
+	case "shell_command", "posix_shell_command":
 		flags := stringSet(w.CommandFlags)
 		for i, arg := range args {
-			if _, ok := flags[arg]; ok && i+1 < len(args) {
+			_, ok := flags[arg]
+			// A POSIX shell takes its switches joined, as in "-xc".
+			ok = ok || w.Mode == "posix_shell_command" && len(arg) > 1 && arg[0] == '-' && arg[1] != '-' && strings.Contains(arg, "c")
+			if ok && i+1 < len(args) {
 				stages, err := exec.StagesFromCommandLine(args[i+1])
 				return stages, err == nil
 			}
@@ -257,10 +276,11 @@ func unwrapStage(w wrapper, args []string) ([]exec.Stage, bool) {
 		return nil, false
 	case "command_after_options", "command_after_options_and_assignments":
 		valueFlags := stringSet(w.ValueFlags)
+		operands := w.Operands
 		for i := 0; i < len(args); i++ {
 			arg := args[i]
 			if arg == "--" {
-				i++
+				i += 1 + operands
 				if i < len(args) {
 					return []exec.Stage{{Name: args[i], Args: append([]string(nil), args[i+1:]...)}}, true
 				}
@@ -277,6 +297,10 @@ func unwrapStage(w wrapper, args []string) ([]exec.Stage, bool) {
 				continue
 			}
 			if w.Mode == "command_after_options_and_assignments" && strings.Contains(arg, "=") {
+				continue
+			}
+			if operands > 0 {
+				operands--
 				continue
 			}
 			return []exec.Stage{{Name: arg, Args: append([]string(nil), args[i+1:]...)}}, true
