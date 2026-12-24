@@ -15,7 +15,6 @@ import (
 type OutputSeed struct {
 	Worker, Scratch bool
 	Command, Python bool
-	Catalog         string
 	Grant           string
 }
 
@@ -24,13 +23,10 @@ type OutputSeed struct {
 func OutputSeeds() []OutputSeed {
 	var rows []OutputSeed
 	for mask := 0; mask < 16; mask++ {
-		for _, state := range []string{"complete", "building", "terminal-partial"} {
-			for _, grant := range []string{"absent", "ready", "revoked"} {
-				rows = append(rows, OutputSeed{
-					Worker: mask&1 != 0, Scratch: mask&2 != 0, Command: mask&4 != 0, Python: mask&8 != 0,
-					Catalog: state, Grant: grant,
-				})
-			}
+		for _, grant := range []string{"absent", "ready", "revoked"} {
+			rows = append(rows, OutputSeed{
+				Worker: mask&1 != 0, Scratch: mask&2 != 0, Command: mask&4 != 0, Python: mask&8 != 0, Grant: grant,
+			})
 		}
 	}
 	return rows

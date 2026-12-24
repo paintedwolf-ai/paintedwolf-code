@@ -264,19 +264,22 @@ def test_read_repaired_output_view():
 	testutil.FailErr(t, "write workspace file", os.WriteFile(filepath.Join(f.Dir, "ok.txt"), []byte("workspace-ok"), 0o600))
 	injectedErr := errors.New("python-output-repair-failure")
 	directCalls := 0
+	var stopped *toolrejection.ToolReject
 	f.Context = func(_ string, tc *tools.ToolContext) {
 		tc.Host.SessionOutputViews = failingOutputViewRepairer{err: injectedErr, calls: &directCalls}
+		tc.Effects.ReportTerminalStop = func(stop *toolrejection.ToolReject) { stopped = stop }
 	}
 	rawWorkspace, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": `print(open("ok.txt").read())`}, runner.Run)
 	testutil.FailErr(t, "run a guest that leaves the output folder alone", err)
 	var workspaceOut portablepython.ToolResponse
 	testutil.FailErr(t, "decode workspace guest result", json.Unmarshal([]byte(rawWorkspace), &workspaceOut))
-	if strings.TrimSpace(workspaceOut.Stdout) != "workspace-ok" {
-		t.Fatalf("workspace guest stdout=%q stderr=%q", workspaceOut.Stdout, workspaceOut.Stderr)
+	if strings.TrimSpace(workspaceOut.Stdout) != "workspace-ok" || stopped != nil {
+		t.Fatalf("workspace guest stdout=%q stderr=%q stop=%+v", workspaceOut.Stdout, workspaceOut.Stderr, stopped)
 	}
 	_, err = f.Invoke(t, t.Context(), "python", map[string]any{"code": `print(open(` + pythonViewPath(t, view) + `).read())`}, runner.Run)
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SessionOutputUnavailable {
-		t.Fatalf("guest read of the unavailable output folder = %v, want %s", err, policycode.SessionOutputUnavailable)
+	testutil.FailErr(t, "run a guest that reads the output folder", err)
+	if stopped == nil || stopped.Code != policycode.SessionOutputUnavailable {
+		t.Fatalf("guest read of the unavailable output folder stopped with %+v, want %s", stopped, policycode.SessionOutputUnavailable)
 	}
 	if directCalls != 2 {
 		t.Fatalf("two Python calls invoked EnsureSessionViews %d times, want 2", directCalls)

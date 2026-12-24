@@ -1,4 +1,4 @@
-package command_test
+package toolhost
 
 import (
 	"context"
@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -50,7 +49,7 @@ func TestCommandOutputRecordsCredentialFileDelivery(t *testing.T) {
 		"another file":       {"cat notes.txt", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := programtest.New(t, programtest.Options{})
+			f := newOutputDeliveryFixture(t)
 			testutil.FailErr(t, "write credential file", os.WriteFile(filepath.Join(f.Dir, ".env"), []byte(line+"\nREGION=north\n"), 0o600))
 			testutil.FailErr(t, "write notes", os.WriteFile(filepath.Join(f.Dir, "notes.txt"), []byte("plain\n"), 0o600))
 			recorder := &credentialDeliveries{}

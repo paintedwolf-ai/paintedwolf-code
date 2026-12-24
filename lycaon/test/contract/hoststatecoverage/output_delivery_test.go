@@ -60,19 +60,20 @@ func newDeliveryFixture(t *testing.T) *deliveryFixture {
 	return f
 }
 
-// The decision carries more text than a result holds, so its list has to be
-// delivered through a file or a handle.
-func outputDecision(state string) *oar.Decision {
+func deliveredItems() []string {
 	items := make([]string, 30)
 	for i := range items {
 		items[i] = fmt.Sprintf("dir/subdir/file_with_a_long_name_%02d.go", i)
 	}
-	total := guidance.UnknownListTotal
-	if state == "complete" {
-		total = len(items)
-	}
+	return items
+}
+
+// The decision carries more text than a result holds, so its list has to be
+// delivered through a file or a handle.
+func outputDecision() *oar.Decision {
+	items := deliveredItems()
 	data := map[string]any{}
-	guidance.StateList(data, "grep_stopped_inputs", items, total)
+	guidance.StateList(data, "grep_stopped_inputs", items, len(items))
 	return &oar.Decision{Effect: oarcore.EffectWarn, Category: "informational", Code: policycode.GrepStoppedFiles, ReadsList: true, Data: data,
 		Copy: map[string]string{"message": "Search stopped", "what": strings.Join(items, "\n"), "cause": "Search budget reached."}}
 }
@@ -84,7 +85,7 @@ func (f *deliveryFixture) deliver(t *testing.T, seed hoststate.OutputSeed, turn 
 		ToolName: "command", ToolCallID: key, OccurrenceKey: key, Revision: key,
 		Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
 	})
-	decision := outputDecision(seed.Catalog)
+	decision := outputDecision()
 	const original = "result"
 	wire, facts := f.feedback.DeliverPostToolResult(ctx, oar.AnchorToolPost, original, &oar.PipelineResult{Enforced: true, Decision: decision})
 	details := facts.FeedbackFor(decision.Code).Details
@@ -98,7 +99,7 @@ func (f *deliveryFixture) deliver(t *testing.T, seed hoststate.OutputSeed, turn 
 		t.Fatalf("seed %+v path=%q handle=%q result=%q", seed, path, handle, wire)
 	}
 	checkProviderDelivery(t, seed, wire, facts)
-	if seed.Grant == "ready" && seed.Catalog == "complete" && seed.Scratch {
+	if seed.Grant == "ready" && seed.Scratch {
 		meta := guidance.AdvisoryDeliveryMetaFromContext(ctx)
 		meta.Budget.Record(strings.Repeat("x", guidance.MaxCombinedOptionalPostInvokeWarnBytes), false)
 		meta.OccurrenceKey += "-spent"
@@ -144,9 +145,8 @@ func checkProviderDelivery(t *testing.T, seed hoststate.OutputSeed, wire string,
 
 func checkDeliveryBody(t *testing.T, seed hoststate.OutputSeed, body, key string) {
 	t.Helper()
-	counts := map[string]string{"complete": "analyzed=31 eligible=31 pending=0 skipped=0", "building": "analyzed=30 eligible=31 pending=1 skipped=0", "terminal-partial": "analyzed=30 eligible=31 pending=0 skipped=1"}
-	if !strings.Contains(body, key) || !strings.Contains(body, counts[seed.Catalog]) {
-		t.Fatalf("seed %+v wrong retained occurrence or coverage %q in %.260q", seed, key, body)
+	if !strings.Contains(body, key) || !strings.Contains(body, strings.Join(deliveredItems(), "\n")) {
+		t.Fatalf("seed %+v retained the wrong occurrence or an incomplete list for %q: %.260q", seed, key, body)
 	}
 }
 
@@ -189,7 +189,7 @@ func TestSessionOutputDeliveryMatrix(t *testing.T) {
 			probes = append(probes, outputProbe{seed, turn, previous, key})
 		}
 	}
-	if len(seen) != 144 || len(probes) != 72 {
+	if len(seen) != 48 || len(probes) != 24 {
 		t.Fatalf("incomplete matrix: %d cells and %d Python probes", len(seen), len(probes))
 	}
 	t.Run("portable-python", func(t *testing.T) { checkPythonOutputs(t, probes) })

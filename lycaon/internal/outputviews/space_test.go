@@ -317,7 +317,7 @@ func TestStoredTextsAreExactlyTheNamedOnes(t *testing.T) {
 			mgr := outputviews.New(f.sqlDB, f.dataDir, limit, f.sessions)
 			random := rand.New(rand.NewPCG(seed, 0))
 			sessions := []string{f.sessionID}
-			generation := 0
+			compacted := map[string]int{}
 			for step := range 60 {
 				f.ageStoredTexts(t)
 				which := random.IntN(len(sessions))
@@ -357,9 +357,9 @@ func TestStoredTextsAreExactlyTheNamedOnes(t *testing.T) {
 					f.nameInMessage(t, session, rel)
 				case pick < 11:
 					action = "compact"
-					generation++
+					compacted[session]++
 					testutil.FailErr(t, "compact", f.sessions.Compaction.PutCompactionView(t.Context(), session, store.CompactionView{
-						Generation: generation, Messages: []api.Message{{Role: api.MessageRoleTool, Content: rel, ToolResult: &api.ToolResult{Content: rel}}},
+						Generation: compacted[session], Messages: []api.Message{{Role: api.MessageRoleTool, Content: rel, ToolResult: &api.ToolResult{Content: rel}}},
 					}))
 				default:
 					action = "delete and start anew"
