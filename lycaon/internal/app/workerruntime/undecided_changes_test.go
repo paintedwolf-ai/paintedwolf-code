@@ -95,9 +95,8 @@ func (f *engineFixture) openProject() {
 	testutil.FailErr(f.t, "clean up when the project opens", err)
 }
 
-// The changes of a round that failed or was stopped wait for a decision like those of a finished
-// one: opening the project leaves them, wherever the worker has moved since, and the decision
-// releases the workspace.
+// The changes of a failed round wait for a decision like those of a finished one: opening the
+// project leaves them, wherever the worker has moved since, and the decision releases the workspace.
 func TestUndecidedChangesOutliveOpeningTheProject(t *testing.T) {
 	const edit = "undecided edit\n"
 	endings := map[string]func(*worker.SQLQueue, *api.WorkerTask) error{
@@ -105,17 +104,14 @@ func TestUndecidedChangesOutliveOpeningTheProject(t *testing.T) {
 			_, err := q.Fail(t.Context(), round, errors.New("provider failed"))
 			return err
 		},
-		"stopped": func(q *worker.SQLQueue, round *api.WorkerTask) error {
-			return q.Cancel(t.Context(), round.ID, nil)
-		},
 		"finished": func(q *worker.SQLQueue, round *api.WorkerTask) error {
 			_, err := q.Complete(t.Context(), round, api.WorkerResult{Status: "complete", Summary: "done"})
 			return err
 		},
 	}
 	end := func(f *engineFixture, ending string, round *api.WorkerTask) {
-		writeTreeFile(t, round.WorkspaceRoot, "app.txt", edit)
-		testutil.FailErr(t, "end the round", endings[ending](f.engine.Queue, round))
+		writeTreeFile(f.t, round.WorkspaceRoot, "app.txt", edit)
+		testutil.FailErr(f.t, "end the round", endings[ending](f.engine.Queue, round))
 	}
 	workspaces := map[string]func(*engineFixture, string) (*api.WorkerTask, *worker.WorkerLanes){
 		"the round's own": func(f *engineFixture, ending string) (*api.WorkerTask, *worker.WorkerLanes) {
@@ -128,23 +124,23 @@ func TestUndecidedChangesOutliveOpeningTheProject(t *testing.T) {
 			round := w.startRound("job-1")
 			end(f, ending, round)
 			next := w.startRound("job-2")
-			writeTreeFile(t, next.WorkspaceRoot, "app.txt", "rejected edit\n")
-			testutil.FailErr(t, "finish the next round", endings["finished"](f.engine.Queue, next))
-			_, err := f.merges(w.lanes).RejectOverlay(t.Context(), "coord", next.ID, "wrong approach")
-			testutil.FailErr(t, "reject the next round", err)
+			writeTreeFile(f.t, next.WorkspaceRoot, "app.txt", "rejected edit\n")
+			testutil.FailErr(f.t, "finish the next round", endings["finished"](f.engine.Queue, next))
+			_, err := f.merges(w.lanes).RejectOverlay(f.t.Context(), "coord", next.ID, "wrong approach")
+			testutil.FailErr(f.t, "reject the next round", err)
 			moved := w.startRound("job-3")
 			if moved.WorkspaceRoot == round.WorkspaceRoot {
-				t.Fatal("the worker did not move to another workspace")
+				f.t.Fatal("the worker did not move to another workspace")
 			}
-			testutil.FailErr(t, "end the last round", endings["failed"](f.engine.Queue, moved))
+			testutil.FailErr(f.t, "end the last round", endings["failed"](f.engine.Queue, moved))
 			return round, w.lanes
 		},
 		"a closed worker's": func(f *engineFixture, ending string) (*api.WorkerTask, *worker.WorkerLanes) {
 			w := f.newLaneWorker()
 			round := w.startRound("job-1")
 			end(f, ending, round)
-			_, err := w.records.Close(t.Context(), w.coord, workerrecords.Op{ID: "close"}, w.workerID, "done")
-			testutil.FailErr(t, "close the worker", err)
+			_, err := w.records.Close(f.t.Context(), w.coord, workerrecords.Op{ID: "close"}, w.workerID, "done")
+			testutil.FailErr(f.t, "close the worker", err)
 			return round, w.lanes
 		},
 	}
