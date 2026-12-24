@@ -57,40 +57,10 @@ func contractFixtureMatchesRule(
 	fixture detectionpack.FixtureCase,
 	semantics *detectionpack.ActionSemanticsCatalog,
 ) bool {
-	tool := fixture.Tool
-	if tool == "" {
-		tool = "command"
-	}
-	args := fixture.Args
-	if len(args) == 0 {
-		args = map[string]any{"command": fixture.Command}
-	}
 	source := detectionpack.NewGateSource(detectionpack.NewMatcher(&detectionpack.Catalog{Packs: []detectionpack.Pack{{
 		ID: pack.ID, Enabled: true, Rules: []detectionpack.Rule{rule},
 	}}}), semantics)
-	action := hitl.ProposedAction{
-		Invocation: hitl.ActionInvocation{
-			Tool:     tool,
-			Args:     args,
-			Files:    fixture.TargetFiles,
-			ActionID: "contract-fixture",
-		},
-		Resources: hitl.ActionResources{
-			ApprovalCategory: fixture.ApprovalCategory,
-			ApprovalSubject:  fixture.ApprovalSubject,
-		},
-		Scope: hitl.ActionScope{
-			ProjectDir: "/tmp/proj",
-			SessionID:  "s",
-		},
-		Execution: hitl.ActionExecution{
-			Contained: hitl.Contained{
-				FSJailed: true,
-				Egress:   "proxy",
-				Roots:    []string{"/tmp/proj"},
-			},
-		},
-	}
+	action := fixture.Action()
 	if detectionpack.EffectFromTags(rule.Tags).MintsCredential {
 		hit, ok := source.MintedCredentialRule(action)
 		return ok && hit.RuleID == rule.ID

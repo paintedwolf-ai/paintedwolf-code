@@ -1,7 +1,9 @@
 package detectionpack
 
 import (
+	"cmp"
 	"log/slog"
+	"slices"
 	"sync"
 )
 
@@ -59,6 +61,11 @@ func (m *Matcher) Match(ev Event) (Match, bool) {
 	return m.match(SourceToolExec, func(r Rule) bool { return r.Matches(ev) })
 }
 
+// MatchAll returns every matching rule, most severe first.
+func (m *Matcher) MatchAll(ev Event) []Match {
+	return m.matches(SourceToolExec, func(r Rule) bool { return r.Matches(ev) })
+}
+
 // Mediated egress has no project directory and uses device rules.
 func (m *Matcher) MatchEgress(ev EgressEvent) (Match, bool) {
 	return m.match(SourceEgressObserved, func(r Rule) bool { return r.MatchesEgress(ev) })
@@ -102,13 +109,19 @@ func (m *Matcher) safeMatch(e matcherEntry, eval func(Rule) bool) (matched bool)
 	return eval(e.rule)
 }
 
-func (m *Matcher) match(src LogSource, eval func(Rule) bool) (hit Match, ok bool) {
-	if m == nil {
+func (m *Matcher) match(src LogSource, eval func(Rule) bool) (Match, bool) {
+	hits := m.matches(src, eval)
+	if len(hits) == 0 {
 		return Match{}, false
 	}
-	bestRank := -1
-	var best matcherEntry
-	found := false
+	return hits[0], true
+}
+
+func (m *Matcher) matches(src LogSource, eval func(Rule) bool) []Match {
+	if m == nil {
+		return nil
+	}
+	var matched []matcherEntry
 	for _, e := range m.entries {
 		if e.rule.Source != src {
 			continue
@@ -116,32 +129,32 @@ func (m *Matcher) match(src LogSource, eval func(Rule) bool) (hit Match, ok bool
 		if _, skip := m.skipped.Load(e.rule.ID); skip {
 			continue
 		}
-		if !m.safeMatch(e, eval) {
-			continue
-		}
-		rank := levelRank(e.rule.Level)
-		if !found || rank > bestRank || (rank == bestRank && betterTie(e, best)) {
-			bestRank = rank
-			best = e
-			found = true
+		if m.safeMatch(e, eval) {
+			matched = append(matched, e)
 		}
 	}
-	if !found {
-		return Match{}, false
+	slices.SortStableFunc(matched, bySeverity)
+	hits := make([]Match, 0, len(matched))
+	for _, e := range matched {
+		hits = append(hits, e.match())
 	}
-	effect := EffectFromTags(best.rule.Tags)
+	return hits
+}
+
+func (e matcherEntry) match() Match {
+	effect := EffectFromTags(e.rule.Tags)
 	return Match{
-		PackID:        best.packID,
-		RuleID:        best.rule.ID,
-		RuleTitle:     best.rule.Title,
-		Level:         best.rule.Level,
+		PackID:        e.packID,
+		RuleID:        e.rule.ID,
+		RuleTitle:     e.rule.Title,
+		Level:         e.rule.Level,
 		External:      effect.External,
 		Local:         effect.Local,
 		Unrecoverable: effect.Unrecoverable,
 
 		MintsCredential: effect.MintsCredential,
 		Tagged:          effect.Tagged,
-	}, true
+	}
 }
 
 func levelRank(l Level) int {
@@ -158,9 +171,10 @@ func levelRank(l Level) int {
 }
 
 // Equal-severity matches prefer lower pack IDs, then earlier file order.
-func betterTie(a, b matcherEntry) bool {
-	if a.packID != b.packID {
-		return a.packID < b.packID
-	}
-	return a.order < b.order
+func bySeverity(a, b matcherEntry) int {
+	return cmp.Or(
+		cmp.Compare(levelRank(b.rule.Level), levelRank(a.rule.Level)),
+		cmp.Compare(a.packID, b.packID),
+		cmp.Compare(a.order, b.order),
+	)
 }

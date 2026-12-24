@@ -6,7 +6,6 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/gate"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"gopkg.in/yaml.v3"
 )
@@ -17,14 +16,18 @@ type approvalNoiseCorpus struct {
 }
 
 type approvalNoiseCorpusCase struct {
-	ID               string         `yaml:"id"`
-	Posture          gate.Posture   `yaml:"posture"`
-	Tool             string         `yaml:"tool"`
-	Args             map[string]any `yaml:"args"`
-	TargetFiles      []string       `yaml:"target_files"`
-	ApprovalCategory string         `yaml:"approval_category"`
-	ApprovalSubject  string         `yaml:"approval_subject"`
-	Want             string         `yaml:"want"`
+	ID      string       `yaml:"id"`
+	Posture gate.Posture `yaml:"posture"`
+	Want    string       `yaml:"want"`
+	Fixture FixtureCase  `yaml:"-"`
+}
+
+func (c *approvalNoiseCorpusCase) UnmarshalYAML(value *yaml.Node) error {
+	type own approvalNoiseCorpusCase
+	if err := value.Decode((*own)(c)); err != nil {
+		return err
+	}
+	return c.Fixture.UnmarshalYAML(value)
 }
 
 func TestApprovalNoiseCorpusThroughProductionAdapter(t *testing.T) {
@@ -44,35 +47,16 @@ func TestApprovalNoiseCorpusThroughProductionAdapter(t *testing.T) {
 	seen := map[string]struct{}{}
 	for _, tc := range corpus.Cases {
 		t.Run(tc.ID, func(t *testing.T) {
-			if strings.TrimSpace(tc.ID) == "" || strings.TrimSpace(tc.Tool) == "" || strings.TrimSpace(tc.Want) == "" {
+			if strings.TrimSpace(tc.ID) == "" || strings.TrimSpace(tc.Fixture.Tool) == "" || strings.TrimSpace(tc.Want) == "" {
 				t.Fatalf("incomplete case: %+v", tc)
 			}
 			if _, duplicate := seen[tc.ID]; duplicate {
 				t.Fatalf("duplicate id %q", tc.ID)
 			}
 			seen[tc.ID] = struct{}{}
-			hit, matched := source.MatchAction(hitl.ProposedAction{
-				Invocation: hitl.ActionInvocation{
-					Tool:     tc.Tool,
-					Args:     tc.Args,
-					Files:    tc.TargetFiles,
-					ActionID: tc.ID,
-				},
-				Resources: hitl.ActionResources{
-					ApprovalCategory: tc.ApprovalCategory,
-					ApprovalSubject:  tc.ApprovalSubject,
-				},
-				Scope: hitl.ActionScope{
-					ProjectDir: "/project",
-					SessionID:  "noise-corpus",
-				},
-				Execution: hitl.ActionExecution{
-					Contained: hitl.Contained{
-						FSJailed: true, Egress: hitl.ContainedEgressProxy,
-						Roots: []string{"/project"}, WriteRoots: []string{"/project"},
-					},
-				},
-			}, tc.Posture)
+			action := tc.Fixture.Action()
+			action.Execution.Contained.WriteRoots = action.Execution.Contained.Roots
+			hit, matched := source.MatchAction(action, tc.Posture)
 			if tc.Want == "silent" {
 				if matched {
 					t.Fatalf("unexpected %s/%s (%s)", hit.PackID, hit.RuleTitle, hit.Level)

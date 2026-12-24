@@ -10,9 +10,9 @@ import (
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 )
 
-// DetectionSource supplies posture-filtered detection matches.
+// DetectionSource supplies the posture-filtered matches of an action, most severe first.
 type DetectionSource interface {
-	MatchAction(action hitl.ProposedAction, posture gate.Posture) (hitl.DetectionMatch, bool)
+	ActionMatches(action hitl.ProposedAction, posture gate.Posture) []hitl.DetectionMatch
 }
 
 // MCPToolPinSource reports tool-definition drift.
@@ -50,8 +50,8 @@ func (inertPins) ToolDefinitionChanged(string) bool { return false }
 // factsForAction assembles pre-spawn facts and their citations.
 func (g *RuleApprovalGate) factsForAction(
 	action hitl.ProposedAction, cfg ApprovalConfig, layers ApprovalRuleLayers,
-) (gate.Facts, *hitl.DetectionMatch, []ApprovalRule) {
-	var citation *hitl.DetectionMatch
+) (gate.Facts, []hitl.DetectionMatch, []ApprovalRule) {
+	var citations []hitl.DetectionMatch
 	facts := gate.Facts{
 		Stage: gate.StagePreSpawn,
 		Ran: gate.ProducerContainment | gate.ProducerLease | gate.ProducerRule |
@@ -75,9 +75,12 @@ func (g *RuleApprovalGate) factsForAction(
 	}
 	if detections != nil {
 		facts.Ran |= gate.ProducerDetection
-		if m, ok := detections.MatchAction(action, cfg.Posture); ok {
-			facts.Detection = detectionFact(m)
-			citation = &m
+		for _, match := range detections.ActionMatches(action, cfg.Posture) {
+			detection := detectionFact(match)
+			facts.Detections = append(facts.Detections, detection)
+			if detection.InForce(facts.Containment) {
+				citations = append(citations, match)
+			}
 		}
 	}
 	if action.Execution.PackageExecution != nil {
@@ -108,7 +111,7 @@ func (g *RuleApprovalGate) factsForAction(
 			facts.Consent = &gate.Consent{Tool: tool, DefinitionChanged: true}
 		}
 	}
-	return facts, citation, matchedRules
+	return facts, citations, matchedRules
 }
 
 func packageExecutionFact(action hitl.ProposedAction) *gate.PackageExecution {
@@ -202,8 +205,8 @@ func containmentFor(action hitl.ProposedAction) gate.Containment {
 	return c
 }
 
-func detectionFact(m hitl.DetectionMatch) *gate.Match {
-	return &gate.Match{
+func detectionFact(m hitl.DetectionMatch) gate.Match {
+	return gate.Match{
 		PackID:    m.PackID,
 		RuleID:    m.RuleID,
 		RuleTitle: m.RuleTitle,

@@ -123,7 +123,7 @@ func landPinnedText(ctx context.Context, tctx tools.ToolContext, resolved projec
 			return landing{}, err
 		}
 	}
-	if err := tctx.ReviewFileChanges(ctx, editorFileChange(tctx, resolved, preview, newContent)); err != nil {
+	if err := tctx.ReviewFileChanges(ctx, EditorFileChange(tctx, resolved, preview, newContent)); err != nil {
 		return landing{}, err
 	}
 	if tctx.Effects.CheckMutationProgress != nil && resolved.Root.ID != "" {

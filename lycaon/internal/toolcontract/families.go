@@ -46,6 +46,13 @@ func IsCatalog(name string) bool {
 	return ok
 }
 
+// WritesDeclaredPaths reports whether a tool writes the paths its own arguments
+// name. Any other tool names them to read.
+func WritesDeclaredPaths(name string) bool {
+	_, ok := compiledMutatesPath[strings.TrimSpace(name)]
+	return ok
+}
+
 // MutatesContent reports tools whose arguments carry model-authored file content.
 func MutatesContent(name string) bool {
 	_, ok := compiledMutatesContent[strings.TrimSpace(strings.ToLower(name))]

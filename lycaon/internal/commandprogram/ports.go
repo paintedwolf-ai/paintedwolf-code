@@ -215,6 +215,9 @@ type OperationRequest struct {
 	Argv        Fields
 	Environment []string
 	EffectMode  string
+	// Pipeline is what a pipe connects the command to. A command that starts
+	// another hands its own position on.
+	Pipeline toolcontract.PipelinePosition
 	// Gap is set when a native name's form has no native owner and the
 	// launch would run the installed program; dispatch decides whether it may.
 	Gap *toolcontract.NativeGap

@@ -115,10 +115,10 @@ func (tb11ApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.Ap
 			Primary: api.GateAuthorityMisuse,
 			Cited:   []gate.Fact{{Gate: api.GateAuthorityMisuse, Key: "detection.rule", Value: "tb11 authority check", Source: "detection_pack"}},
 		},
-		DetectionCitation: &hitl.DetectionMatch{
+		Detections: []hitl.DetectionMatch{{
 			PackID: "tb11-pack", RuleID: "tb11-rule", RuleTitle: "tb11 authority check", Level: "critical",
 			External: true, Unrecoverable: true, Tagged: true,
-		},
+		}},
 	}, nil
 }
 func (tb11ApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {

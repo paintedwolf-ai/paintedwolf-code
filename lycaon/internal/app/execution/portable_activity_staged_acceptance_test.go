@@ -458,6 +458,10 @@ func (b *bumpingConflictEditor) OpenDocument(ctx context.Context, projectID stri
 	return b.inner.OpenDocument(ctx, projectID, branch, rootID, relPath)
 }
 
+func (b *bumpingConflictEditor) PreviewAgentEdits(ctx context.Context, projectID string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
+	return b.inner.PreviewAgentEdits(ctx, projectID, edits)
+}
+
 func (b *bumpingConflictEditor) ApplyAgentEdit(ctx context.Context, projectID string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
 	b.inner.mu.Lock()
 	if d, ok := b.inner.docs[b.key]; ok {

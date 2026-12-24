@@ -1,17 +1,23 @@
 package detectionpack
 
 import (
+	"fmt"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func TestBoundDetectionConsumesExactArgvAndChildIdentity(t *testing.T) {
+	upload := []string{"aws-vault", "exec", "fixture", "--", "aws", "s3", "cp", "-", "s3://fixture/output"}
 	stages := []toolcontract.ExecutionStage{
-		{ExecutionID: "read-child", OperationID: "read", Argv: []string{"cat", "a name with spaces", "'literal-quotes'"}, CommandLine: "cat 'a name with spaces' \"'literal-quotes'\"", PipelineCommandLine: "cat input | aws s3 cp - s3://fixture/output"},
-		{ExecutionID: "external-child", OperationID: "external", Argv: []string{"aws-vault", "exec", "fixture", "--", "aws", "s3", "cp", "-", "s3://fixture/output"}, CommandLine: "aws-vault exec fixture -- aws s3 cp - s3://fixture/output", PipelineCommandLine: "cat input | aws s3 cp - s3://fixture/output"},
+		{ExecutionID: "read-child", OperationID: "read", Argv: []string{"cat", "a name with spaces", "'literal-quotes'"}, Pipeline: toolcontract.PipelinePosition{After: "aws s3 cp - s3://fixture/output"}},
+		{ExecutionID: "external-child", OperationID: "external", Argv: upload, Pipeline: toolcontract.PipelinePosition{Before: "cat $INPUT"}},
 	}
 	event := NewEvent(ActionObservation{Tool: "command", SessionID: "session", ActionID: "outer-model-call", CommandLine: "misleading display; never tokenize as argv", BoundStages: stages, DeclaredDestinations: []string{"declared.example"}, Boundary: hitl.Contained{FSJailed: true, Egress: hitl.ContainedEgressProxy}})
 	if len(event.executionGroups) != 2 {
@@ -21,7 +27,7 @@ func TestBoundDetectionConsumesExactArgvAndChildIdentity(t *testing.T) {
 	if !reflect.DeepEqual(first.Argv, stages[0].Argv) || !reflect.DeepEqual(first.Image, []string{"cat"}) || first.ActionID != "read-child" {
 		t.Fatalf("native bound identity/argv changed: %+v", first)
 	}
-	if !reflect.DeepEqual(second.Image, []string{"aws"}) || !reflect.DeepEqual(second.ApiAction, []string{"s3:cp"}) || second.ActionID != "external-child" || second.PipelineCommandLine != stages[1].PipelineCommandLine {
+	if !reflect.DeepEqual(second.Image, []string{"aws"}) || !reflect.DeepEqual(second.ApiAction, []string{"s3:cp"}) || second.ActionID != "external-child" || second.PipelineCommandLine != " cat $INPUT | "+strings.Join(upload, " ")+" " {
 		t.Fatalf("wrapper/pipeline identity lost: %+v", second)
 	}
 	stages[0].Argv[1] = "changed after boundary"
@@ -41,12 +47,90 @@ func TestBoundDetectionConsumesExactArgvAndChildIdentity(t *testing.T) {
 	}
 }
 
-func TestBoundActionUsesSharedDetectionProjectionWithoutInventedReach(t *testing.T) {
+func TestBoundActionTakesNothingFromTheOuterText(t *testing.T) {
 	source := NewGateSource(nil)
-	action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "command", ActionID: "outer", Args: map[string]any{"command": "rm misleading"}, BoundStages: []toolcontract.ExecutionStage{{ExecutionID: "child", Argv: []string{"cat", "input"}, CommandLine: "cat input", PipelineCommandLine: "cat input"}}}, Scope: hitl.ActionScope{SessionID: "session"}}
+	action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "command", ActionID: "outer", Args: map[string]any{"command": "rm misleading"}, BoundStages: []toolcontract.ExecutionStage{{ExecutionID: "child", Argv: []string{"cat", "input"}}}}, Scope: hitl.ActionScope{SessionID: "session"}}
 	observation := source.observationFor(action)
 	event := NewEvent(observation)
-	if event.ActionID != "child" || !reflect.DeepEqual(event.Image, []string{"cat"}) || event.EffectReach != "unproven" {
+	if event.ActionID != "child" || !reflect.DeepEqual(event.Image, []string{"cat"}) || event.CommandLine != " cat input " || event.EffectReach != EffectReachUnproven {
 		t.Fatalf("bound action used legacy text or invented local proof: %+v", event)
+	}
+}
+
+// Every command a shipped rule declares it catches is caught in each place that
+// command can stand: alone, inside a shell's script, and between two pipes.
+func TestShippedRulesSeeACommandWhereverItRuns(t *testing.T) {
+	catalog, err := LoadCatalog(shippedInput(t))
+	testutil.FailErr(t, "load detection catalog", err)
+	checked := 0
+	for _, pack := range catalog.Packs {
+		corpus := loadFixtures(t, pack.ID)
+		for _, rule := range pack.Rules {
+			row, ok := corpus.RowFor(rule.Slug)
+			if !ok || rule.Source != SourceToolExec || EffectFromTags(rule.Tags).MintsCredential {
+				continue
+			}
+			for _, fixture := range row.Positive {
+				action := fixture.Action()
+				if len(action.Invocation.BoundStages) != 1 {
+					continue
+				}
+				stage := action.Invocation.BoundStages[0]
+				script := stage
+				script.Argv, script.Assignments = []string{"bash", "-c", hitl.StagePipelineLine(stage)}, ""
+				piped := stage
+				piped.Pipeline = toolcontract.PipelinePosition{Before: "printf fixture", After: "sort"}
+				source := NewGateSource(NewMatcher(&Catalog{Packs: []Pack{{ID: pack.ID, Enabled: true, Rules: []Rule{rule}}}}))
+				for place, placed := range map[string]toolcontract.ExecutionStage{"alone": stage, "script": script, "pipeline": piped} {
+					action.Invocation.BoundStages = []toolcontract.ExecutionStage{placed}
+					if _, ok := source.MatchAction(action, gate.PostureStrict); !ok {
+						t.Errorf("%s/%s does not see %q %s", pack.ID, rule.Slug, fixture.Command, place)
+					}
+				}
+				checked++
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no shipped rule declares a command")
+	}
+}
+
+// A stage is judged from the directory it runs in, not from the project.
+func TestReachFollowsTheDirectoryOfTheStage(t *testing.T) {
+	project, elsewhere := t.TempDir(), t.TempDir()
+	reach := func(argv []string, directory string) string {
+		t.Helper()
+		return NewEvent(NewGateSource(nil).observationFor(hitl.ProposedAction{
+			Invocation: hitl.ActionInvocation{Tool: "command", BoundStages: []toolcontract.ExecutionStage{{ExecutionID: "child", Argv: argv, Directory: directory}}},
+			Scope:      hitl.ActionScope{ProjectDir: project},
+			Execution:  hitl.ActionExecution{Contained: hitl.Contained{FSJailed: true, WriteRoots: []string{project}}},
+		})).EffectReach
+	}
+	remove := []string{"rm", "-rf", "build"}
+	for directory, want := range map[string]string{
+		project: EffectReachLocal, filepath.Join(project, "web"): EffectReachLocal,
+		elsewhere: EffectReachUnproven, "": EffectReachUnproven,
+	} {
+		if got := reach(remove, directory); got != want {
+			t.Errorf("removal in %q reaches %q, want %q", directory, got, want)
+		}
+	}
+	if got := reach([]string{"rm", "-rf", filepath.Join(elsewhere, "build")}, project); got != EffectReachUnproven {
+		t.Errorf("removal outside the project reaches %q", got)
+	}
+}
+
+// Every file an action writes reaches the rules, however many there are, and a
+// file it only reads or stages does not.
+func TestWrittenFilesHoldEveryChangedFile(t *testing.T) {
+	var targets []hitl.NativePathTarget
+	for i := range 500 {
+		targets = append(targets, hitl.NativePathTarget{Path: fmt.Sprintf("/project/%03d", i), Write: true})
+	}
+	targets = append(targets, hitl.NativePathTarget{Path: "/project/read"}, hitl.NativePathTarget{Path: "/project/staged", Write: true, IndexOnly: true})
+	event := NewEvent(NewGateSource(nil).observationFor(hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "command", NativePathTargets: targets}}))
+	if len(event.WrittenFile) != 500 {
+		t.Fatalf("%d of 500 written files reached the rules", len(event.WrittenFile))
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"unsafe"
 
 	"github.com/lycaon/lycaon/internal/detectionpack"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -68,7 +69,7 @@ func nativeStageMemory(stages []toolcontract.ExecutionStage) (int64, error) {
 		if !add(header * copies) {
 			return 0, fmt.Errorf("native stage memory bound overflow")
 		}
-		for _, value := range []string{stage.ExecutionID, stage.OperationID, stage.CommandLine, stage.PipelineCommandLine} {
+		for _, value := range []string{stage.ExecutionID, stage.OperationID, stage.Directory, hitl.StageCommandLine(stage), hitl.StagePipelineLine(stage)} {
 			if int64(len(value)) > math.MaxInt64/copies || !add(int64(len(value))*copies) {
 				return 0, fmt.Errorf("native stage string bound overflow")
 			}

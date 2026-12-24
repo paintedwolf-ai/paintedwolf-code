@@ -79,17 +79,17 @@ func fixtures() []fixture {
 	unobservedSilent.Leased = true
 
 	authorityFires := baseFacts(StagePreSpawn)
-	authorityFires.Detection = &Match{
+	authorityFires.Detections = []Match{{
 		PackID: "publish-release", RuleID: "npm-publish", RuleTitle: "Publish a package",
 		Level: "high", External: true, Unrecoverable: true,
-	}
+	}}
 	// A recoverable external effect still fires. Only a rule that declares no
 	// place its effect lands stays silent.
 	authoritySilent := baseFacts(StagePreSpawn)
-	authoritySilent.Detection = &Match{
+	authoritySilent.Detections = []Match{{
 		PackID: "publish-release", RuleID: "npm-publish", RuleTitle: "Publish a package",
 		Level: "high", External: false, Local: false, Unrecoverable: true,
-	}
+	}}
 
 	sensitiveFires := baseFacts(StagePreSpawn)
 	sensitiveFires.File = &FileTarget{
@@ -680,7 +680,7 @@ func TestNarrowestShapeWins(t *testing.T) {
 func TestDetectionLeaseSilencesOnlyTheExactAction(t *testing.T) {
 	facts := baseFacts(StagePreSpawn)
 	facts.Containment = Containment{SpawnsProcess: true, FSJailed: true, Egress: EgressProxy}
-	facts.Detection = &Match{PackID: "p", RuleID: "r", External: true, Unrecoverable: true}
+	facts.Detections = []Match{{PackID: "p", RuleID: "r", External: true, Unrecoverable: true}}
 	facts.Leased = true
 	if verdict, decision := Evaluate(facts, PostureBalanced); verdict != Ask || decision.Primary != api.GateAuthorityMisuse {
 		t.Fatalf("family lease silenced detection: %s/%v", verdict, decision)
@@ -731,7 +731,7 @@ func TestFilesystemGatesReadOnlyGrantedPathCoverage(t *testing.T) {
 // Untagged detections require approval.
 func TestUntaggedDetectionIsTreatedAsGateShaped(t *testing.T) {
 	facts := baseFacts(StagePreSpawn)
-	facts.Detection = &Match{PackID: "p", RuleID: "r", External: true, Unrecoverable: true}
+	facts.Detections = []Match{{PackID: "p", RuleID: "r", External: true, Unrecoverable: true}}
 	if verdict, _ := Evaluate(facts, PostureBalanced); verdict != Ask {
 		t.Fatalf("verdict = %s, want ask", verdict)
 	}
@@ -741,7 +741,7 @@ func TestUntaggedDetectionIsTreatedAsGateShaped(t *testing.T) {
 func TestContainedDetectionDoesNotAsk(t *testing.T) {
 	facts := baseFacts(StagePreSpawn)
 	facts.Containment = Containment{SpawnsProcess: true, FSJailed: true, Egress: EgressDeny}
-	facts.Detection = &Match{PackID: "p", RuleID: "r", External: true, Unrecoverable: true}
+	facts.Detections = []Match{{PackID: "p", RuleID: "r", External: true, Unrecoverable: true}}
 	if verdict, decision := Evaluate(facts, PostureBalanced); verdict != Silent {
 		t.Fatalf("verdict = %s (%v), want silent", verdict, decision)
 	}
@@ -990,7 +990,7 @@ func TestAuthorityMisuseLocalEffect(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ok, facts, _ := authorityMisuse(Facts{
-				Detection:   tc.detection,
+				Detections:  []Match{*tc.detection},
 				Containment: Containment{Egress: tc.egress},
 			})
 			if ok != tc.wantAsk {

@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -152,14 +153,14 @@ func TestPathMutatingToolsComeFromTheCatalog(t *testing.T) {
 		t.Fatal("mutates_path axis is empty")
 	}
 	for _, tool := range catalog {
-		if !settings.IsPathMutatingTool(tool) {
+		if !toolcontract.WritesDeclaredPaths(tool) {
 			t.Errorf("catalog names %q on mutates_path but the approval gate calls it read-only", tool)
 		}
 	}
 
 	// Read-only tools keep the opposite classification.
 	for _, tool := range []string{"read", "grep", "find", "stat", "wc", "list_dir", "diff"} {
-		if settings.IsPathMutatingTool(tool) {
+		if toolcontract.WritesDeclaredPaths(tool) {
 			t.Errorf("%q reads only but the approval gate calls it a write crossing", tool)
 		}
 	}
@@ -179,7 +180,7 @@ func TestRepositoryMetadataPolicyCoversMutatingTools(t *testing.T) {
 func TestMetadataMutationsAreWriteCrossings(t *testing.T) {
 	t.Parallel()
 	for _, tool := range []string{"chmod", "chown"} {
-		if !settings.IsPathMutatingTool(tool) {
+		if !toolcontract.WritesDeclaredPaths(tool) {
 			t.Errorf("%s changes a file on disk and must classify as a write crossing", tool)
 		}
 	}

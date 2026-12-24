@@ -21,6 +21,7 @@ import (
 
 // dispatchCall is what the fake owner observed for one dispatch.
 type dispatchCall struct {
+	pipeline    toolcontract.PipelinePosition
 	operation   string
 	argv        []string
 	environment []string
@@ -115,7 +116,7 @@ func (d *fakeDispatch) Invoke(ctx context.Context, request OperationRequest, str
 	argv := request.Argv.Values()
 	// Like the host dispatcher, an in-process owner's time is not its own.
 	request.Process.Times.Unmeasured()
-	call := dispatchCall{operation: request.OperationID, argv: argv, environment: request.Environment, cwd: d.cwd, execution: request.Invocation.Identity, sourceUnit: request.Invocation.SourceUnitID, process: request.Process}
+	call := dispatchCall{operation: request.OperationID, argv: argv, environment: request.Environment, cwd: d.cwd, execution: request.Invocation.Identity, sourceUnit: request.Invocation.SourceUnitID, process: request.Process, pipeline: request.Pipeline}
 	if d.log.started != nil {
 		d.log.started <- argv[0]
 	}
@@ -261,7 +262,7 @@ func (d *fakeDispatch) Launch(ctx context.Context, request OperationRequest, str
 		return toolcontract.ProducerResult{}, err
 	}
 	argv := request.Argv.Values()
-	call := dispatchCall{operation: request.OperationID, argv: argv, environment: request.Environment, cwd: d.cwd, external: true, execution: request.Invocation.Identity, sourceUnit: request.Invocation.SourceUnitID, process: request.Process}
+	call := dispatchCall{operation: request.OperationID, argv: argv, environment: request.Environment, cwd: d.cwd, external: true, execution: request.Invocation.Identity, sourceUnit: request.Invocation.SourceUnitID, process: request.Process, pipeline: request.Pipeline}
 	defer func() { d.log.add(call) }()
 	program := argv
 	if argv[0] == "external" {

@@ -27,21 +27,44 @@ func (c *programCompiler) statement(s *syntax.Stmt) Statement {
 	}
 	return out
 }
+
+// pipelineText returns a pipe operand's source. A further pipe keeps no text of
+// its own: its operands carry theirs.
+func (c *programCompiler) pipelineText(s *syntax.Stmt) string {
+	if inner, ok := s.Cmd.(*syntax.BinaryCmd); ok && inner.Op == syntax.Pipe && len(s.Redirs) == 0 && !s.Negated {
+		return ""
+	}
+	return c.text(s, s)
+}
+
+// text returns the source from the start of first to the end of last.
+func (c *programCompiler) text(first, last syntax.Node) string {
+	start, end := int(first.Pos().Offset()), int(last.End().Offset())
+	if start < 0 || end > len(c.source) || start >= end {
+		return ""
+	}
+	return string(c.source[start:end])
+}
+
 func (c *programCompiler) command(cmd syntax.Command) CommandNode {
 	loc := c.location(cmd)
 	switch v := cmd.(type) {
 	case *syntax.CallExpr:
 		if span, ok := c.trapSpans[v]; ok {
 			out := TrapCommand{SyntaxLocation: loc}
-			if file := c.traps[v]; file != nil {
-				prev := c.spanOverride
-				c.spanOverride = &span
-				out.Statements = c.statements(file.Stmts)
-				c.spanOverride = prev
+			if trap := c.traps[v]; trap.file != nil {
+				prev, source := c.spanOverride, c.source
+				c.spanOverride, c.source = &span, trap.source
+				out.Statements = c.statements(trap.file.Stmts)
+				c.spanOverride, c.source = prev, source
 			}
 			return out
 		}
-		return SimpleCommand{SyntaxLocation: loc, Assignments: c.assignments(v.Assigns), Words: c.words(v.Args)}
+		out := SimpleCommand{SyntaxLocation: loc, Assignments: c.assignments(v.Assigns), Words: c.words(v.Args)}
+		if len(v.Assigns) > 0 {
+			out.AssignmentText = c.text(v.Assigns[0], v.Assigns[len(v.Assigns)-1])
+		}
+		return out
 	case *syntax.DeclClause:
 		result := EnvironmentDeclaration{SyntaxLocation: loc}
 		for _, a := range v.Args {
@@ -61,7 +84,11 @@ func (c *programCompiler) command(cmd syntax.Command) CommandNode {
 	case *syntax.Subshell:
 		return StatementGroup{SyntaxLocation: loc, Isolated: true, Statements: c.statements(v.Stmts)}
 	case *syntax.BinaryCmd:
-		return BinaryCommand{SyntaxLocation: loc, Operator: v.Op.String(), Left: c.statement(v.X), Right: c.statement(v.Y)}
+		out := BinaryCommand{SyntaxLocation: loc, Operator: v.Op.String(), Left: c.statement(v.X), Right: c.statement(v.Y)}
+		if v.Op == syntax.Pipe {
+			out.Left.PipelineText, out.Right.PipelineText = c.pipelineText(v.X), c.pipelineText(v.Y)
+		}
+		return out
 	case *syntax.IfClause:
 		return c.conditional(v, loc)
 	case *syntax.WhileClause:

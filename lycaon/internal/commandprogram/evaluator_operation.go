@@ -50,7 +50,7 @@ func (o *evaluatorOperation) invokeHost(ctx context.Context) (signal, error) {
 	if err != nil {
 		return signal{}, err
 	}
-	request := OperationRequest{Invocation: child.inv, Statement: s, OperationID: name, Argv: fields, StreamPreparation: f.io}
+	request := OperationRequest{Invocation: child.inv, Statement: s, OperationID: name, Argv: fields, StreamPreparation: f.io, Pipeline: f.pipelinePosition}
 	var sig signal
 	result, err := f.state.dispatch.InvokeEvaluator(ctx, request, f.io.streams, func(ctx context.Context, streams Streams) (toolcontract.ProducerResult, error) {
 		g := *f

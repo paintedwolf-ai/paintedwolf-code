@@ -47,8 +47,8 @@ type ApprovalResult struct {
 	MatchedRules []ApprovalRuleMatch
 	// HostResourceApproval records an independent host-resource ask.
 	HostResourceApproval bool
-	// DetectionCitation preserves structured rule identity for the ledger.
-	DetectionCitation *DetectionMatch
+	// Detections are the matched rules in force, most severe first.
+	Detections []DetectionMatch
 	// GrantDelta explains why exact-action authority did not cover this action.
 	GrantDelta string
 	// FileAccess freezes exact canonical paths before review. It becomes

@@ -77,19 +77,19 @@ level: high
 
 `Tool`, `Image`, `CommandLine`, `Argv`, `ApiAction`, `ProjectDir`, `SessionId`, `ActionId`
 
-Argument content — populated for **every** tool, including MCP tools and native tools that carry no argv:
+Argument content — populated for **every** tool, including MCP tools and native tools without argv:
 
-`ToolArg`, `TargetFile`
+`ToolArg`, `TargetFile`, `WrittenFile`
 
-`ToolArg` holds one `name=value` entry per short scalar argument, nested keys dotted (`nested.url=https://…`), so a rule reads `ToolArg|contains: 'query=169.254.169.254'`. Values over 256 bytes are dropped, not truncated — file bodies never reach a rule. `TargetFile` holds the paths the action names. Both are capped at 32 entries. For command-family tools these sit alongside `CommandLine`, which remains the real argv.
+`ToolArg` holds one `name=value` entry per short scalar argument, nested keys dotted (`nested.url=https://…`), so a rule reads `ToolArg|contains: 'query=169.254.169.254'`. Values over 256 bytes are dropped, not truncated — file bodies never reach a rule. Capped at 32 entries. `TargetFile` holds the paths the action names; `WrittenFile` those it writes, replaces, removes or changes the mode of, by any tool or program. Command-family tools also carry `CommandLine`, the real argv.
 
 Containment and capability context:
 
 `Contained`, `EgressMode`, `FSJailed`, `RootsDigest`, `LoopbackAccess`, `DirectIp`, `Visibility`, `DeclaredDestination`, `SocketCount`, `SocketCapability`, `SocketApprovedPath`, `SocketResolvedPath`, `SocketScope`, `SocketGrantState`, `EffectiveAuthority`
 
-Host-derived destination class (always populated; default `unproven`):
+Host-derived destination class (default `unproven`):
 
-`EffectReach` — `local` | `remote` | `unproven`. Bundled `tool_exec` rules include `filter_local: { EffectReach: local }` and `not filter_local` so LocalStack, loopback registries, and similar proven-local destinations stay quiet. Do not omit that filter on new `tool_exec` rules. Local destructive work still asks because the host leaves those actions `unproven`.
+`EffectReach` — `local` | `remote` | `unproven`. Bundled `tool_exec` rules include `filter_local: { EffectReach: local }` and `not filter_local` so LocalStack, loopback registries and other proven-local targets stay quiet. Keep that filter on new `tool_exec` rules. Destructive work is `local` when every target is proven inside the attached project; otherwise it stays `unproven` and asks.
 
 Consequence enums — closed vocabularies, and **currently unpopulated by the host**, so a rule keying on them loads but never fires; do not use them yet:
 
@@ -99,7 +99,7 @@ Consequence enums — closed vocabularies, and **currently unpopulated by the ho
 
 `DestinationHostname`, `DestinationPort`, `DestinationIp`, `Transport`, `Image`, `Initiated`, `SessionId`, `ActionId`, `Origin`, `DecisionStage`
 
-`CommandLine`, `Argv`, and `DeclaredDestination` hold free-form text the model wrote. Match them freely — that is what a Sigma rule is for, and a command line authored by the thing being watched is the canonical SIEM log source. A rule a determined model could word its way around is still worth shipping: escalation is additive and a miss falls through to the floor. What stays out of a rule is conversation and transcript text, which are not events at all.
+`CommandLine`, `Argv`, and `DeclaredDestination` hold free-form text the model wrote. Match them freely — that is what a Sigma rule is for. A rule a determined model could word its way around is still worth shipping: escalation is additive and a miss falls through to the floor. What stays out of a rule is conversation and transcript text, which are not events at all.
 
 Do not invent fields. Do not embed cloud-action allow/deny lists in prose or Go — severity comes from rule `level` and posture, not hand-maintained action catalogs in this skill.
 

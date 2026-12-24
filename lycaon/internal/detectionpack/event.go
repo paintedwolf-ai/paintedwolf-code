@@ -73,22 +73,43 @@ type Event struct {
 	FSJailed              string
 	RootsDigest           string
 	LoopbackAccess        string // "true" when direct localhost authority applies
-	SocketCount           string
-	SocketCapability      string
-	SocketApprovedPath    []string
-	SocketResolvedPath    []string
-	SocketScope           []string
-	SocketGrantState      []string
-	EffectiveAuthority    []string
 	DirectIP              string
 	Visibility            string
 	DeclaredDestination   []string
 	ToolArg               []string // "name=value" per short scalar argument
 	TargetFile            []string // paths the action names
+	WrittenFile           []string // the named paths it writes, replaces, removes or changes the mode of
 	// EffectReach is host-derived: local | remote | unproven. Empty observation
 	// projects as unproven so an unset producer fails toward asking.
 	EffectReach     string
 	executionGroups []Event
+	SocketFacts
+}
+
+// SocketFacts are the sockets an action may reach. The lists are parallel: one
+// index is one socket.
+type SocketFacts struct {
+	SocketCount        string
+	SocketCapability   string
+	SocketApprovedPath []string
+	SocketResolvedPath []string
+	SocketScope        []string
+	SocketGrantState   []string
+	EffectiveAuthority []string
+}
+
+func projectSockets(sockets []SocketObservation) SocketFacts {
+	var facts SocketFacts
+	for _, socket := range canonicalSockets(sockets, 8) {
+		facts.SocketApprovedPath = append(facts.SocketApprovedPath, socket.ApprovedPath)
+		facts.SocketResolvedPath = append(facts.SocketResolvedPath, socket.ResolvedPath)
+		facts.SocketScope = append(facts.SocketScope, socket.Scope)
+		facts.SocketGrantState = append(facts.SocketGrantState, socket.GrantState)
+		facts.EffectiveAuthority = append(facts.EffectiveAuthority, socket.EffectiveAuthority)
+	}
+	facts.SocketCount = intString(len(facts.SocketApprovedPath))
+	facts.SocketCapability = socketCapability(facts.SocketScope)
+	return facts
 }
 
 // Bounds for the tool-argument projection that gives argv-less tools something to
@@ -96,7 +117,6 @@ type Event struct {
 const (
 	maxToolArgs     = 32
 	maxToolArgBytes = 256
-	maxTargetFiles  = 32
 	maxToolArgDepth = 3
 )
 
@@ -113,8 +133,10 @@ type ActionObservation struct {
 	Visibility                                         string
 	DeclaredDestinations                               []string
 	ToolArgs                                           []string
-	TargetFiles                                        []string
-	EffectReach                                        string
+	// TargetFiles and WrittenFiles are never cut short: a rule that did not see
+	// one of the paths would let that change through in silence.
+	TargetFiles, WrittenFiles []string
+	EffectReach               string
 	// ProcessEffectReach is indexed like the process events, so one stage's
 	// local proof never covers a neighboring process.
 	ProcessEffectReach []string
@@ -304,43 +326,59 @@ func awsCommandPositionals(args []string) []string {
 }
 
 func newCommandEvent(
-	tool, rawCommand, projectDir string, contained bool, egressMode, sessionID string, plan [][]string,
+	tool, rawCommand, projectDir string, contained bool, egressMode, sessionID string, processes []commandProcess,
 ) Event {
 	ev := newCommandEventFields(tool, rawCommand, projectDir, contained, egressMode, sessionID)
 	ev.PipelineCommandLine = ev.CommandLine
-	groups := commandEventGroups(tool, rawCommand, projectDir, contained, egressMode, sessionID, plan)
-	if len(groups) > 1 {
+	groups := make([]Event, 0, len(processes))
+	for _, process := range processes {
+		group := newCommandEventFields(tool, process.commandLine, projectDir, contained, egressMode, sessionID)
+		group.PipelineCommandLine = process.pipelineLine
+		if process.argv != nil {
+			group.applyBoundArgv(process.argv)
+		}
+		groups = append(groups, group)
+	}
+	switch {
+	case len(groups) == 1 && processes[0].argv != nil:
+		return groups[0]
+	case len(groups) > 1:
 		ev.executionGroups = groups
 	}
 	return ev
 }
 
-// commandEventGroups builds one event per process from the resolved plan, or
-// from the tokenized text when no argv exists (pty keystrokes).
-func commandEventGroups(
-	tool, rawCommand, projectDir string, contained bool, egressMode, sessionID string, plan [][]string,
-) []Event {
-	groups := make([]Event, 0, 4)
-	stageEvent := func(stageLine, pipelineLine string) Event {
-		ev := newCommandEventFields(tool, stageLine, projectDir, contained, egressMode, sessionID)
-		ev.PipelineCommandLine = pipelineLine
-		return ev
+// applyBoundArgv takes program identity from decoded argv instead of text.
+func (ev *Event) applyBoundArgv(argv []string) {
+	ev.Argv, ev.Image, ev.ApiAction = append([]string(nil), argv...), nil, nil
+	resolved := resolveBoundStage(argv)
+	if resolved.image != "" {
+		ev.Image = []string{resolved.image}
 	}
-	for _, process := range commandProcesses(rawCommand, plan) {
-		groups = append(groups, stageEvent(process.commandLine, process.pipelineLine))
+	if action := ApiActionFromArgv(resolved.image, resolved.argv); action != "" {
+		ev.ApiAction = []string{action}
 	}
-	return groups
 }
 
+// commandProcess is one process the rules judge.
 type commandProcess struct {
+	argv         []string // decoded words; nil when only text exists
 	commandLine  string
 	pipelineLine string
+	directory    string // empty when the text moves it
+	actionID     string
 }
 
-// commandProcesses is the one process projection for matching and effect
+// observedProcesses is the one process projection for matching and effect
 // reach, so reach index i describes event i.
-func commandProcesses(rawCommand string, plan [][]string) []commandProcess {
-	return expandInlineShellScripts(hostCommandProcesses(rawCommand, plan), 0)
+func observedProcesses(stages []toolcontract.ExecutionStage, rawCommand string, plan [][]string, directory string) []commandProcess {
+	if len(stages) > 0 {
+		return boundProcesses(stages)
+	}
+	if len(plan) > 0 {
+		return expandInlineShellScripts(plannedProcesses(plan, directory), 0)
+	}
+	return expandInlineShellScripts(textProcesses(rawCommand, directory), 0)
 }
 
 // maxInlineShellDepth bounds recursive inline scripts.
@@ -356,12 +394,13 @@ func expandInlineShellScripts(processes []commandProcess, depth int) []commandPr
 	out := make([]commandProcess, 0, len(processes))
 	for _, process := range processes {
 		out = append(out, process)
-		script, ok := inlineShellScript(process.commandLine)
-		if !ok {
+		stages := resolveStages(process.commandLine)
+		if len(stages) != 1 {
 			continue
 		}
-		inner := expandInlineShellScripts(hostCommandProcesses(script, nil), depth+1)
-		out = append(out, inner...)
+		if script, ok := inlineShellScript(stages[0]); ok {
+			out = append(out, expandInlineShellScripts(textProcesses(script, process.directory), depth+1)...)
+		}
 	}
 	return out
 }
@@ -372,15 +411,11 @@ var shellInterpreters = map[string]struct{}{
 }
 
 // inlineShellScript returns the script selected by a short `-c` option.
-func inlineShellScript(commandLine string) (string, bool) {
-	stages := resolveStages(commandLine)
-	if len(stages) != 1 {
+func inlineShellScript(stage resolvedStage) (string, bool) {
+	if _, ok := shellInterpreters[stage.image]; !ok {
 		return "", false
 	}
-	if _, ok := shellInterpreters[stages[0].image]; !ok {
-		return "", false
-	}
-	argv := stages[0].argv
+	argv := stage.argv
 	for i := 1; i < len(argv); i++ {
 		token := argv[i]
 		switch {
@@ -408,26 +443,38 @@ func shellInlineFlag(token string) bool {
 	return strings.ContainsRune(token[1:], 'c')
 }
 
-// hostCommandProcesses projects the top-level process plan.
-func hostCommandProcesses(rawCommand string, plan [][]string) []commandProcess {
+// plannedProcesses projects the executor's resolved lines, one per process.
+func plannedProcesses(plan [][]string, directory string) []commandProcess {
 	var out []commandProcess
-	if len(plan) > 0 {
-		for _, group := range plan {
-			pipelineLine := NormalizeCommandLine(strings.Join(group, " | "))
-			for _, stage := range group {
-				out = append(out, commandProcess{commandLine: stage, pipelineLine: pipelineLine})
-			}
+	for _, group := range plan {
+		pipelineLine := NormalizeCommandLine(strings.Join(group, " | "))
+		for _, stage := range group {
+			out = append(out, commandProcess{commandLine: stage, pipelineLine: pipelineLine, directory: directory})
 		}
-		return out
 	}
-	for _, line := range commandsurface.SplitCommandLines(rawCommand) {
+	return out
+}
+
+// textProcesses splits command text that nothing has resolved yet. A command
+// that changes the directory leaves the place of every process unknown.
+func textProcesses(text, directory string) []commandProcess {
+	var out []commandProcess
+	moves := false
+	for _, line := range commandsurface.SplitCommandLines(text) {
 		for _, pipeline := range commandsurface.SplitExecutionGroups(line) {
 			pipelineLine := NormalizeCommandLine(strings.Join(pipeline, " "))
 			for _, stage := range commandsurface.SplitPipelineStages(pipeline) {
 				out = append(out, commandProcess{
-					commandLine: strings.Join(stage, " "), pipelineLine: pipelineLine,
+					commandLine: strings.Join(stage, " "), pipelineLine: pipelineLine, directory: directory,
 				})
+				_, navigates := navigationImages[resolveOneStage(stage).image]
+				moves = moves || navigates
 			}
+		}
+	}
+	if moves {
+		for i := range out {
+			out[i].directory = ""
 		}
 	}
 	return out
@@ -465,52 +512,46 @@ func newCommandEventFields(tool, rawCommand, projectDir string, contained bool, 
 // NewEvent builds the complete capability-aware execution event from one
 // canonical host observation.
 func NewEvent(in ActionObservation) Event {
-	directIP := in.Boundary.DirectIP
-	var ev Event
-	if len(in.BoundStages) > 0 {
-		groups := boundCommandEvents(in)
-		ev = groups[0]
-		if len(groups) > 1 {
-			ev.executionGroups = groups
+	processes := observedProcesses(in.BoundStages, in.CommandLine, in.Plan, in.ProjectDir)
+	ev := newCommandEvent(
+		in.Tool,
+		in.CommandLine,
+		in.ProjectDir,
+		in.Boundary.FSJailed && !in.Boundary.DirectIP && len(in.Sockets) == 0,
+		in.Boundary.Egress,
+		in.SessionID,
+		processes,
+	)
+	if in.CommandLine == "" && len(in.BoundStages) == 0 {
+		if imgs := canonicalBounded(in.Image, 32); len(imgs) > 0 {
+			ev.Image = imgs
 		}
-	} else {
-		ev = newCommandEvent(
-			in.Tool,
-			in.CommandLine,
-			in.ProjectDir,
-			in.Boundary.FSJailed && !directIP && len(in.Sockets) == 0,
-			in.Boundary.Egress,
-			in.SessionID,
-			in.Plan,
-		)
-		if in.CommandLine == "" {
-			if imgs := canonicalBounded(in.Image, 32); len(imgs) > 0 {
-				ev.Image = imgs
-			}
-			if argv := canonicalBounded(in.Argv, 256); len(argv) > 0 {
-				ev.Argv = argv
-			}
+		if argv := canonicalBounded(in.Argv, 256); len(argv) > 0 {
+			ev.Argv = argv
 		}
 	}
-	if len(in.BoundStages) == 1 {
-		in.ActionID = in.BoundStages[0].ExecutionID
-	}
-	applyObservationFields(&ev, in)
+	applyObservationFields(&ev, in.forProcess(processes, 0, len(processes) == 1))
 	for i := range ev.executionGroups {
-		child := in
-		if i < len(in.BoundStages) {
-			child.ActionID = in.BoundStages[i].ExecutionID
-		}
-		applyObservationFields(&ev.executionGroups[i], child)
-		if len(in.ProcessEffectReach) > 0 {
-			reach := ""
-			if i < len(in.ProcessEffectReach) {
-				reach = in.ProcessEffectReach[i]
-			}
-			ev.executionGroups[i].EffectReach = ProjectEffectReach(reach)
-		}
+		applyObservationFields(&ev.executionGroups[i], in.forProcess(processes, i, true))
 	}
 	return ev
+}
+
+// forProcess narrows the observation to the process an event describes.
+func (in ActionObservation) forProcess(processes []commandProcess, index int, narrow bool) ActionObservation {
+	if !narrow {
+		return in
+	}
+	if id := processes[index].actionID; id != "" {
+		in.ActionID = id
+	}
+	if len(in.ProcessEffectReach) > 0 {
+		in.EffectReach = ""
+		if index < len(in.ProcessEffectReach) {
+			in.EffectReach = in.ProcessEffectReach[index]
+		}
+	}
+	return in
 }
 
 func applyObservationFields(ev *Event, in ActionObservation) {
@@ -531,20 +572,13 @@ func applyObservationFields(ev *Event, in ActionObservation) {
 	ev.FSJailed = boolString(in.Boundary.FSJailed)
 	ev.RootsDigest = rootsDigest(in.Boundary.Roots)
 	ev.LoopbackAccess = boolString(in.Boundary.LoopbackAccess)
-	for _, socket := range canonicalSockets(in.Sockets, 8) {
-		ev.SocketApprovedPath = append(ev.SocketApprovedPath, socket.ApprovedPath)
-		ev.SocketResolvedPath = append(ev.SocketResolvedPath, socket.ResolvedPath)
-		ev.SocketScope = append(ev.SocketScope, socket.Scope)
-		ev.SocketGrantState = append(ev.SocketGrantState, socket.GrantState)
-		ev.EffectiveAuthority = append(ev.EffectiveAuthority, socket.EffectiveAuthority)
-	}
-	ev.SocketCount = intString(len(ev.SocketApprovedPath))
-	ev.SocketCapability = socketCapability(ev.SocketScope)
+	ev.SocketFacts = projectSockets(in.Sockets)
 	ev.DirectIP = boolString(in.Boundary.DirectIP)
 	ev.Visibility = strings.TrimSpace(in.Visibility)
 	ev.DeclaredDestination = canonicalBounded(in.DeclaredDestinations, 32)
 	ev.ToolArg = canonicalBounded(in.ToolArgs, maxToolArgs)
-	ev.TargetFile = canonicalBounded(homeRelativePaths(in.TargetFiles), maxTargetFiles)
+	ev.TargetFile = canonicalBounded(homeRelativePaths(in.TargetFiles), len(in.TargetFiles))
+	ev.WrittenFile = canonicalBounded(homeRelativePaths(in.WrittenFiles), len(in.WrittenFiles))
 	ev.EffectReach = ProjectEffectReach(in.EffectReach)
 }
 
@@ -736,6 +770,7 @@ var toolExecFieldValues = map[string]func(Event) any{
 	"DeclaredDestination":   func(ev Event) any { return ev.DeclaredDestination },
 	"ToolArg":               func(ev Event) any { return ev.ToolArg },
 	"TargetFile":            func(ev Event) any { return ev.TargetFile },
+	"WrittenFile":           func(ev Event) any { return ev.WrittenFile },
 	"EffectReach":           func(ev Event) any { return ev.EffectReach },
 }
 

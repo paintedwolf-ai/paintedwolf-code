@@ -2,6 +2,7 @@ package gate
 
 import (
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -648,21 +649,39 @@ func unobservedChannel(f Facts) (bool, []Fact, string) {
 
 // authorityMisuse reviews declared external or local effects. External effects require network reachability.
 // Severity controls posture eligibility; untagged rules count as external.
+// Every match in force is cited; the most severe one names the reason.
 func authorityMisuse(f Facts) (bool, []Fact, string) {
-	if f.Detection == nil || f.LeasedExact {
+	if f.LeasedExact {
 		return false, nil, ""
 	}
-	reaches := f.Detection.External && f.Containment.Egress != EgressDeny
-	if !reaches && !f.Detection.Local {
-		return false, nil, ""
+	var cited []Fact
+	var subject string
+	for _, match := range f.Detections {
+		if !match.InForce(f.Containment) {
+			continue
+		}
+		if subject == "" {
+			subject = match.PackID + "/" + match.RuleID
+		}
+		reaches := match.reachesExternal(f.Containment)
+		cited = append(cited,
+			fact("detection.rule", firstNonEmpty(match.RuleTitle, match.RuleID), "detection_pack"),
+			fact("detection.pack", match.PackID, "detection_pack"),
+			fact(FactKeyEffectClass, detectionEffectClass(match, reaches), "detection_pack"),
+			fact("effect.location", string(EffectLocationOf(reaches)), "detection_pack"),
+			fact("effect.recovery", string(EffectRecoveryOf(match.Unrecoverable)), "detection_pack"),
+		)
 	}
-	return true, []Fact{
-		fact("detection.rule", firstNonEmpty(f.Detection.RuleTitle, f.Detection.RuleID), "detection_pack"),
-		fact("detection.pack", f.Detection.PackID, "detection_pack"),
-		fact(FactKeyEffectClass, detectionEffectClass(*f.Detection, reaches), "detection_pack"),
-		fact("effect.location", string(EffectLocationOf(reaches)), "detection_pack"),
-		fact("effect.recovery", string(EffectRecoveryOf(f.Detection.Unrecoverable)), "detection_pack"),
-	}, f.Detection.PackID + "/" + f.Detection.RuleID
+	return len(cited) > 0, cited, subject
+}
+
+// InForce reports whether the declared effect is possible inside the containment.
+func (m Match) InForce(c Containment) bool {
+	return m.Local || m.reachesExternal(c)
+}
+
+func (m Match) reachesExternal(c Containment) bool {
+	return m.External && c.Egress != EgressDeny
 }
 
 // detectionEffectClass reports the boundary a match can reach.
@@ -686,9 +705,17 @@ func sensitiveLocation(f Facts) (bool, []Fact, string) {
 	if !f.File.ProtectedSubject && !(f.File.OutsideRoots && f.File.Sensitive) {
 		return false, nil, ""
 	}
-	return true, append(fileFacts(*f.File),
-		fact("location.catalog", firstNonEmpty(f.File.CatalogTitle, f.File.CatalogID, "protected path"), "sensitive_locations"),
-	), f.File.CatalogID
+	facts := fileFacts(*f.File)
+	for _, target := range append([]FileTarget{*f.File}, f.File.Others...) {
+		if !target.ProtectedSubject && !target.Sensitive {
+			continue
+		}
+		catalog := fact("location.catalog", firstNonEmpty(target.CatalogTitle, target.CatalogID, "protected path"), "sensitive_locations")
+		if !slices.Contains(facts, catalog) {
+			facts = append(facts, catalog)
+		}
+	}
+	return true, facts, f.File.CatalogID
 }
 
 func outsideRootsWrite(f Facts) (bool, []Fact, string) {
@@ -711,7 +738,17 @@ func outsideRootsRead(f Facts) (bool, []Fact, string) {
 	return true, fileFacts(*f.File), string(f.File.Mode) + ":" + filepath.Dir(f.File.Path)
 }
 
+// fileFacts names every crossing the action makes, each path followed by what
+// happens to it.
 func fileFacts(t FileTarget) []Fact {
+	facts := oneFileFacts(t)
+	for _, other := range t.Others {
+		facts = append(facts, oneFileFacts(other)...)
+	}
+	return facts
+}
+
+func oneFileFacts(t FileTarget) []Fact {
 	path := t.Path
 	if t.ResolvedPath != "" {
 		path = t.ResolvedPath
@@ -724,9 +761,6 @@ func fileFacts(t FileTarget) []Fact {
 	// Only a missing target is notable; an existing one cites no existence fact.
 	if t.Exists != nil && !*t.Exists {
 		facts = append(facts, fact(FactKeyFileExists, "this path doesn't exist", "boundary"))
-	}
-	if t.OtherTargetCount > 0 {
-		facts = append(facts, fact("file.other_count", strconv.Itoa(t.OtherTargetCount), "tool_args"))
 	}
 	return facts
 }

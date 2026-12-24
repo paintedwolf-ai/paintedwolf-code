@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -538,6 +539,9 @@ func argEnv(args map[string]any, key string) string {
 	if args == nil {
 		return ""
 	}
+	if value, ok := stageEnv(args, key); ok {
+		return value
+	}
 	env, _ := args["env"].(map[string]any)
 	if env == nil {
 		// JSON often decodes object values as map[string]string via other paths;
@@ -551,6 +555,17 @@ func argEnv(args map[string]any, key string) string {
 		return strings.TrimSpace(v)
 	}
 	return ""
+}
+
+// stageEnv reads the environment an installed program is started with, held as
+// parallel names and values.
+func stageEnv(args map[string]any, key string) (string, bool) {
+	names, _ := args["environment_names"].([]string)
+	values, _ := args["environment_values"].([]string)
+	if at := slices.Index(names, key); at >= 0 && at < len(values) {
+		return strings.TrimSpace(values[at]), true
+	}
+	return "", false
 }
 
 func containerPushRef(cmd string) string {

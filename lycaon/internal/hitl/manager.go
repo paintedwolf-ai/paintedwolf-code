@@ -78,9 +78,29 @@ type CurrentActionReview struct {
 	ActionKey      string
 	Cited          []gate.Fact
 	ReasonSegments []string
-	Detection      *DetectionMatch
+	Detections     []DetectionMatch
 	MatchedRules   []ApprovalRuleMatch
 	AgentPolicy    []AgentPolicyTarget
+	// Files are the files the card named and what it said happens to them.
+	Files []NativePathTarget
+}
+
+// ReviewedFiles returns the files an action names, each once and at its physical
+// path. ResolvedFiles lists those paths in the same order, policy writes last.
+func ReviewedFiles(action ProposedAction) []NativePathTarget {
+	var files []NativePathTarget
+	resolved := action.Invocation.ResolvedFiles
+	for i, target := range action.FileTargets() {
+		if i < len(resolved) && resolved[i] != "" {
+			target.Path = resolved[i]
+		} else if canonical := pathgrant.Canonical(target.Path); canonical != "" {
+			target.Path = canonical
+		}
+		if !slices.Contains(files, target) {
+			files = append(files, target)
+		}
+	}
+	return files
 }
 
 // ActionKeyForCurrentReview returns the action identity for current-call review
@@ -91,11 +111,11 @@ func ActionKeyForCurrentReview(action ProposedAction) string {
 }
 
 // CurrentActionReviewCovers reports whether the current invocation's human
-// review already covers the evaluated decision, detection, and rule matches.
+// review already covers the evaluated decision, every detection, and the rule matches.
 func CurrentActionReviewCovers(
 	action ProposedAction,
 	decision *gate.Decision,
-	citation *DetectionMatch,
+	detections []DetectionMatch,
 	matchedRules []ApprovalRuleMatch,
 ) bool {
 	review := action.Invocation.CurrentActionReview
@@ -124,7 +144,7 @@ func CurrentActionReviewCovers(
 		return false
 	}
 	for _, segment := range segments {
-		if !slices.Contains(review.ReasonSegments, segment) {
+		if !comparedInFull(segment) && !slices.Contains(review.ReasonSegments, segment) {
 			return false
 		}
 	}
@@ -138,8 +158,13 @@ func CurrentActionReviewCovers(
 			}
 		}
 	}
-	if citation != nil || slices.Contains(gates, api.GateAuthorityMisuse) {
-		if review.Detection == nil || citation == nil || !detectionIdentityEqual(*review.Detection, *citation) {
+	if len(detections) == 0 && slices.Contains(gates, api.GateAuthorityMisuse) {
+		return false
+	}
+	for _, detection := range detections {
+		if !slices.ContainsFunc(review.Detections, func(reviewed DetectionMatch) bool {
+			return detectionIdentityEqual(reviewed, detection)
+		}) {
 			return false
 		}
 	}
@@ -148,7 +173,19 @@ func CurrentActionReviewCovers(
 			return false
 		}
 	}
+	for _, file := range ReviewedFiles(action) {
+		if !slices.ContainsFunc(review.Files, file.within) {
+			return false
+		}
+	}
 	return true
+}
+
+// comparedInFull reports a reason that names only the first of its subjects. Its
+// facts and its detections or files are each compared with the review.
+func comparedInFull(segment string) bool {
+	reason, ok := gate.ParseReasonSegment(segment)
+	return ok && (reason.Gate == api.GateAuthorityMisuse || gate.IsFilesystem(reason.Gate))
 }
 
 func detectionIdentityEqual(a, b DetectionMatch) bool {
@@ -162,9 +199,36 @@ func detectionIdentityEqual(a, b DetectionMatch) bool {
 		a.Tagged == b.Tagged
 }
 
+// NativePathTarget is one file operand and what the action does to it.
 type NativePathTarget struct {
-	Path  string
+	Path string
+	// Write marks a file the action writes, replaces, removes or changes the
+	// mode of.
 	Write bool
+	// IndexOnly marks a write that reaches the file's Git index entry and
+	// leaves the file itself alone.
+	IndexOnly bool
+}
+
+// within reports whether what a review said happens to a file includes t. A
+// change to the file includes one to its Git index entry alone.
+func (t NativePathTarget) within(reviewed NativePathTarget) bool {
+	return t.Path == reviewed.Path && t.Write == reviewed.Write && (t.IndexOnly || !reviewed.IndexOnly)
+}
+
+// FileTargets pairs every file the action names with whether it writes it. The
+// bound operands and the prepared changes decide; for a tool that has neither,
+// its contract says whether it writes the paths its arguments name.
+func (a ProposedAction) FileTargets() []NativePathTarget {
+	if a.Invocation.NativePathTargets != nil {
+		return a.Invocation.NativePathTargets
+	}
+	write := len(a.Mutations.FileChanges) > 0 || toolcontract.WritesDeclaredPaths(a.Invocation.Tool)
+	targets := make([]NativePathTarget, 0, len(a.Invocation.Files))
+	for _, path := range a.Invocation.Files {
+		targets = append(targets, NativePathTarget{Path: path, Write: write})
+	}
+	return targets
 }
 
 // ActionScope binds an action to its project and session context.

@@ -39,7 +39,8 @@
       "TargetScope",
       "Tool",
       "ToolArg",
-      "Visibility"
+      "Visibility",
+      "WrittenFile"
     ],
     "egress_observed": [
       "ActionId",

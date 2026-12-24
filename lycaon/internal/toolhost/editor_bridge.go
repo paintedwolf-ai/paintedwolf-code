@@ -3,15 +3,20 @@ package toolhost
 import (
 	"context"
 	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // editorDocumentsBridge adapts Painted Wolf's live tools.EditorDocuments
@@ -104,7 +109,7 @@ func (b *editorDocumentsBridge) PublishDraft(
 			Absent:     baseRev.Absent,
 		},
 	}
-	res, err := b.docs.ApplyAgentEdit(ctx, b.projectID, edit)
+	res, err := b.applyReviewed(ctx, rootID, relPath, edit)
 	if err != nil {
 		var fileChanged *tools.EditorFileChanged
 		if errors.Is(err, tools.ErrEditorDocumentMoved) || errors.Is(err, tools.ErrEditorExecutionConflict) || errors.As(err, &fileChanged) {
@@ -145,4 +150,29 @@ func (b *editorDocumentsBridge) PublishDraft(
 		DiskSHA256:       pythondocuments.SHA256Hex(data),
 		UnsavedDraft:     !res.Saved,
 	}, true, nil
+}
+
+// applyReviewed puts an edit through the review every other write to an open
+// document passes, then applies exactly the revision that was reviewed.
+func (b *editorDocumentsBridge) applyReviewed(ctx context.Context, rootID, relPath string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
+	at := slices.IndexFunc(b.tc.Source.Roots, func(root projectroot.RootRef) bool { return root.ID == rootID })
+	if at < 0 {
+		return tools.EditorDocumentApplied{}, fmt.Errorf("open document root %s is not attached", rootID)
+	}
+	root := b.tc.Source.Roots[at]
+	resolved := projectpaths.Resolved{Abs: filepath.Join(root.Path, filepath.FromSlash(relPath)), DisplayPath: relPath, ScopeRel: relPath, Root: root}
+	previews, err := b.docs.PreviewAgentEdits(ctx, b.projectID, []tools.EditorDocumentEdit{edit})
+	if err != nil {
+		return tools.EditorDocumentApplied{}, err
+	}
+	if check := b.tc.Effects.CheckMutationProgress; check != nil {
+		if err := check(ctx, root.ID, resolved.Abs); err != nil {
+			return tools.EditorDocumentApplied{}, err
+		}
+	}
+	if err := b.tc.ReviewFileChanges(ctx, native.EditorFileChange(b.tc, resolved, previews[0], edit.Content)); err != nil {
+		return tools.EditorDocumentApplied{}, err
+	}
+	edit.ReviewedRevision = previews[0].Before.Revision
+	return b.docs.ApplyAgentEdit(ctx, b.projectID, edit)
 }
