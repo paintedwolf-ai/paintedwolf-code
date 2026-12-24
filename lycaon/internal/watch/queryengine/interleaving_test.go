@@ -2,7 +2,7 @@ package queryengine
 
 import (
 	"context"
-	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -30,6 +30,13 @@ type journey struct {
 	writes          func(step int) bool
 	onlyRegistering bool
 	stopAt          int
+	// onStep runs before each named step.
+	onStep func(name string)
+
+	// visibility is what the reader may see now.
+	visibility string
+	incomplete bool
+	refuses    bool
 
 	step    int
 	names   []string
@@ -47,13 +54,17 @@ type journey struct {
 	atStart, atReturn int
 	told              []int
 	fires             int
+	reasons           []DeliveryReason
 }
 
 // at is one step that a write or a stop can precede.
 func (j *journey) at(name string) {
 	j.step++
 	j.names = append(j.names, name)
-	if j.writes(j.step) && (j.registering || !j.onlyRegistering) {
+	if j.onStep != nil {
+		j.onStep(name)
+	}
+	if j.writes != nil && j.writes(j.step) && (j.registering || !j.onlyRegistering) {
 		j.write()
 	}
 	if j.step == j.stopAt {
@@ -108,6 +119,9 @@ func (j *journey) boot() {
 		Store:     steppedStore{NewSQLStoreWithRetained(j.database, retained), j},
 		Arbiter:   steppedArbiter{j},
 		Evaluator: steppedEvaluator{j},
+		LiveRouteResolver: func(context.Context, *Subscription) (RouteContext, error) {
+			return j.route(), nil
+		},
 	})
 	_, err := j.engine.RestoreFromStore(j.t.Context())
 	testutil.FailErr(j.t, "restore", err)
@@ -133,7 +147,7 @@ func (e steppedEvaluator) OpenWatermark(context.Context, RouteContext, sqlshape.
 	return e, nil
 }
 
-func (e steppedEvaluator) Read(context.Context, *sql.Tx) (PositionVector, OccurrenceWatermark, error) {
+func (e steppedEvaluator) Read(context.Context) (PositionVector, OccurrenceWatermark, error) {
 	return e.j.position(), OccurrenceWatermark{Epoch: "epoch", LatestSeq: int64(e.j.rows), OldestRetainedSeq: 1}, nil
 }
 
@@ -141,7 +155,7 @@ func (steppedEvaluator) Close() error { return nil }
 
 func (e steppedEvaluator) Evaluate(context.Context, RouteContext, *Subscription) (EvalSnapshot, error) {
 	e.j.at("read the revision")
-	snap := EvalSnapshot{Columns: []string{"id"}, Complete: true, Position: e.j.position(), WallClock: e.j.clock.Now()}
+	snap := EvalSnapshot{Columns: []string{"id"}, Complete: !e.j.incomplete, Position: e.j.position(), WallClock: e.j.clock.Now()}
 	e.j.at("read the rows")
 	for id := 1; id <= e.j.rows; id++ {
 		row := Row{Values: []sqlshape.ParamValue{sqlshape.IntParam(int64(id))}, Persistable: true}
@@ -170,17 +184,29 @@ type steppedStore struct {
 	j *journey
 }
 
-func (s steppedStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscription, pending []DeliveryEnvelope) error {
+func (s steppedStore) RegisterAtomic(ctx context.Context, sub *Subscription, owed []DeliveryEnvelope) error {
+	s.j.at("save the registration")
+	err := s.SQLStore.RegisterAtomic(ctx, sub, owed)
+	s.j.at("publish the registration")
+	return err
+}
+
+func (s steppedStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscription, pending []DeliveryEnvelope, takenBack []string) error {
 	s.j.at("save the evaluation")
-	err := s.SQLStore.CommitEvaluationAtomic(ctx, sub, pending)
+	err := s.SQLStore.CommitEvaluationAtomic(ctx, sub, pending, takenBack)
 	s.j.at("publish the evaluation")
 	return err
 }
 
 type steppedArbiter struct{ j *journey }
 
+func (a steppedArbiter) TakeBack(id string) bool { return a.j.arbiter.TakeBack(id) }
+
 func (a steppedArbiter) Present(ctx context.Context, id string, env DeliveryEnvelope) error {
 	a.j.at("offer the fire")
+	if a.j.refuses {
+		return errors.New("reader unavailable")
+	}
 	err := a.j.arbiter.Present(ctx, id, env)
 	a.j.at("settle the fire")
 	return err
@@ -189,7 +215,7 @@ func (a steppedArbiter) Present(ctx context.Context, id string, env DeliveryEnve
 const journeyWatch = "journey"
 
 func (j *journey) route() RouteContext {
-	return RouteContext{ProjectID: "p", SessionID: "s", OwnerID: "o", VisibilityFingerprint: "v"}
+	return RouteContext{ProjectID: "p", SessionID: "s", OwnerID: "o", VisibilityFingerprint: "v" + j.visibility}
 }
 
 // register starts the subscription, again when its source did not settle.
@@ -226,6 +252,11 @@ func (j *journey) settle() {
 	for {
 		j.at("take a fire")
 		fire, ok, err := j.arbiter.Reserve(j.t.Context(), "w_journey", j.route())
+		if errors.Is(err, ErrVisibilityChanged) {
+			testutil.FailErr(j.t, "reconsider", j.engine.ReconsiderFires(j.t.Context(), j.route(), "w_journey"))
+			runUntilIdle(j.t, j.engine, j.clock)
+			continue
+		}
 		testutil.FailErr(j.t, "reserve", err)
 		if !ok {
 			return
@@ -236,6 +267,7 @@ func (j *journey) settle() {
 		testutil.FailErr(j.t, "close the fire", db.CloseShownFiresTx(j.t.Context(), tx, "s", "message", []string{fire.ID}, j.clock.Now()))
 		testutil.FailErr(j.t, "commit message", tx.Commit())
 		j.fires++
+		j.reasons = append(j.reasons, fire.Envelope.Reason)
 		for _, row := range fire.Envelope.Rows {
 			j.told = append(j.told, int(row.Values[0].Int64))
 		}

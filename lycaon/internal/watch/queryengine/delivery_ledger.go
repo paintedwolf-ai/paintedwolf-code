@@ -96,6 +96,18 @@ WHERE presentation_id = ?5 AND offered_at IS NULL`,
 	return nil
 }
 
+// TakeBack forgets the rows held in memory for a fire that is withdrawn. It
+// returns false while a wait holds the fire.
+func (a *SQLDeliveryArbiter) TakeBack(reservationID string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.reserved[reservationID] {
+		return false
+	}
+	delete(a.unstored, reservationID)
+	return true
+}
+
 // ForgetSession drops the rows held in memory for a deleted session.
 func (a *SQLDeliveryArbiter) ForgetSession(sessionID string) {
 	a.mu.Lock()
@@ -137,8 +149,8 @@ func (a *SQLDeliveryArbiter) wake(handle string) {
 }
 
 // Reserve holds the oldest fire of handle that caller may see and no message
-// has shown. It returns false when none waits, and ErrAuthorityUnavailable when
-// the only ones waiting were captured under another visibility; they stay.
+// has shown. It returns false when none waits, and ErrVisibilityChanged when the
+// only ones waiting were captured under another visibility; they stay.
 func (a *SQLDeliveryArbiter) Reserve(ctx context.Context, handle string, caller RouteContext) (Fire, bool, error) {
 	if a == nil || a.db == nil {
 		return Fire{}, false, errors.New("delivery arbiter database is nil")
@@ -152,7 +164,7 @@ func (a *SQLDeliveryArbiter) Reserve(ctx context.Context, handle string, caller 
 	}
 	if !found {
 		if withheld {
-			return Fire{}, false, ErrAuthorityUnavailable
+			return Fire{}, false, ErrVisibilityChanged
 		}
 		return Fire{}, false, nil
 	}

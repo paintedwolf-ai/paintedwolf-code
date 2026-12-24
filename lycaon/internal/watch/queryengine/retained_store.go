@@ -55,7 +55,7 @@ func NewSQLRetainedBodyStoreStrict(database db.Handle, clk watch.Clock, screen f
 	return &SQLRetainedBodyStore{db: database, clock: clk, screenErr: screen}
 }
 
-func (s *SQLRetainedBodyStore) StoreRetainedRows(ctx context.Context, watchID, refID string, rows []Row, expiresAt time.Time) (string, error) {
+func (s *SQLRetainedBodyStore) StoreRetainedRows(ctx context.Context, tx Execer, watchID, refID string, rows []Row, expiresAt time.Time) (string, error) {
 	if s == nil || s.db == nil {
 		return "", ErrRetainedStoreRequired
 	}
@@ -89,12 +89,12 @@ func (s *SQLRetainedBodyStore) StoreRetainedRows(ctx context.Context, watchID, r
 	}
 	// The stored fraction varies in length, so the text comparison keeps the
 	// last second.
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM watch_query_retained_bodies WHERE expires_at < ?1`, now.Add(-time.Second).Format(time.RFC3339)); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM watch_query_retained_bodies WHERE expires_at < ?1`, now.Add(-time.Second).Format(time.RFC3339)); err != nil {
 		return "", err
 	}
 	n := s.seq.Add(1)
 	handle := fmt.Sprintf("retbody_%s_%s_%d_%d", watchID, refID, now.UnixNano(), n)
-	res, err := s.db.ExecContext(ctx, `
+	res, err := tx.ExecContext(ctx, `
 INSERT INTO watch_query_retained_bodies (handle, watch_id, body_json, expires_at, created_at)
 SELECT ?1, watch_id, ?3, ?4, ?5 FROM watch_query_subscriptions WHERE watch_id = ?2`,
 		handle, watchID, string(b), expiresAt.UTC().Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))

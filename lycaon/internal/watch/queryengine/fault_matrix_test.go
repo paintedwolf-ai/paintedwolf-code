@@ -22,18 +22,18 @@ type faultyStore struct {
 	failCancel     error
 }
 
-func (f *faultyStore) RegisterAtomic(ctx context.Context, sub *Subscription, applyWM func(tx *sql.Tx) error) error {
-	return f.inner.RegisterAtomic(ctx, sub, applyWM)
+func (f *faultyStore) RegisterAtomic(ctx context.Context, sub *Subscription, owed []DeliveryEnvelope) error {
+	return f.inner.RegisterAtomic(ctx, sub, owed)
 }
 
-func (f *faultyStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscription, pending []DeliveryEnvelope) error {
+func (f *faultyStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscription, pending []DeliveryEnvelope, takenBack []string) error {
 	f.mu.Lock()
 	err := f.failCommitEval
 	f.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	return f.inner.CommitEvaluationAtomic(ctx, sub, pending)
+	return f.inner.CommitEvaluationAtomic(ctx, sub, pending, takenBack)
 }
 
 func (f *faultyStore) CommitPresentation(ctx context.Context, presentationID string) error {
@@ -70,16 +70,24 @@ func (f *faultyStore) EndSessionsTx(ctx context.Context, tx *sql.Tx, sessionIDs 
 	return f.inner.EndSessionsTx(ctx, tx, sessionIDs, reason, notice)
 }
 
-func (f *faultyStore) UpdateControlAtomic(ctx context.Context, watchID string, state SubscriptionState, deliveryMode string) error {
-	return f.inner.UpdateControlAtomic(ctx, watchID, state, deliveryMode)
+func (f *faultyStore) SetPaused(ctx context.Context, watchID string, paused bool) error {
+	return f.inner.SetPaused(ctx, watchID, paused)
+}
+
+func (f *faultyStore) SetDeliveryMode(ctx context.Context, watchID, deliveryMode string) error {
+	return f.inner.SetDeliveryMode(ctx, watchID, deliveryMode)
+}
+
+func (f *faultyStore) FiresUnderOtherVisibility(ctx context.Context, watchID, fingerprint string) ([]DeliveryEnvelope, error) {
+	return f.inner.FiresUnderOtherVisibility(ctx, watchID, fingerprint)
+}
+
+func (f *faultyStore) ReplaceFireWithNotice(ctx context.Context, notice DeliveryEnvelope) error {
+	return f.inner.ReplaceFireWithNotice(ctx, notice)
 }
 
 func (f *faultyStore) Retained() RetainedBodyStore {
 	return f.inner.Retained()
-}
-
-func (f *faultyStore) DeleteSubscription(ctx context.Context, watchID string) error {
-	return f.inner.DeleteSubscription(ctx, watchID)
 }
 
 func (f *faultyStore) LoadSubscriptions(ctx context.Context) ([]*Subscription, error) {
@@ -92,107 +100,6 @@ func (f *faultyStore) LoadPendingDeliveries(ctx context.Context) ([]DeliveryEnve
 
 func (f *faultyStore) DrainWakeWork(ctx context.Context, limit int) ([]db.WakeWorkRow, error) {
 	return f.inner.DrainWakeWork(ctx, limit)
-}
-
-// Proves Decision 278 Gap 1: RegisterAtomic routes host watermark reads and
-// retention pins through the ACTUAL *sql.Tx with SetMaxOpenConns(1) (no nested
-// connection deadlock) and blocks competing retention from interleaving.
-func TestRegisterAtomicSharesSingleTxWithRetentionAndSingleConn(t *testing.T) {
-	database := openQueryEngineTestDB(t)
-
-	_, err := database.ExecContext(t.Context(), `
-CREATE TABLE observed_rows (seq INTEGER PRIMARY KEY, epoch TEXT NOT NULL, kind TEXT NOT NULL);
-INSERT OR REPLACE INTO watch_table_revisions (table_name, revision, updated_at) VALUES ('observed_rows', 7, '2026-12-20T09:00:00Z');
-INSERT INTO observed_rows (seq, epoch, kind) VALUES (10, 'ep1', 'decision_opened'), (11, 'ep1', 'decision_opened');`)
-	if err != nil {
-		t.Fatalf("seed tables: %v", err)
-	}
-
-	store := NewSQLStore(database)
-	clk := &manualClock{now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}
-	route := RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "o1", Role: "coordinator", VisibilityFingerprint: "v1"}
-
-	txUsed := false
-	retentionStarted := make(chan struct{})
-	retentionDone := make(chan int64, 1)
-
-	eval := &mockEvaluator{
-		validateOK: true,
-		authFn: func(_ RouteContext, _ sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts {
-			return sqlshape.AuthorizerFacts{Compiled: true, Reads: []sqlshape.AuthorizerRead{
-				{Schema: "main", Relation: "events", Column: "seq"},
-				{Schema: "main", Relation: "events", Column: "epoch"},
-				{Schema: "main", Relation: "events", Column: "kind"},
-			}}
-		},
-		wmFn: func(ctx context.Context, tx *sql.Tx, _ RouteContext, _ *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error) {
-			if tx == nil {
-				return PositionVector{}, OccurrenceWatermark{}, errors.New("expected non-nil *sql.Tx in ReadWatermark")
-			}
-			txUsed = true
-			// Launch competing retention sweep that tries to delete unpinned observed_rows rows
-			// (only deletes rows with seq <= min examined_through of live subscriptions).
-			go func() {
-				close(retentionStarted)
-				res, dErr := database.ExecContext(ctx, `
-DELETE FROM observed_rows
-WHERE NOT EXISTS (
-    SELECT 1 FROM watch_query_subscriptions WHERE state != 'terminal' AND examined_through < observed_rows.seq
-)`)
-				if dErr != nil {
-					retentionDone <- -1
-					return
-				}
-				n, _ := res.RowsAffected()
-				retentionDone <- n
-			}()
-			<-retentionStarted
-
-			revs, rErr := db.ReadTableRevisions(ctx, tx, []string{"observed_rows"})
-			if rErr != nil {
-				return PositionVector{}, OccurrenceWatermark{}, rErr
-			}
-			var minSeq, maxSeq int64
-			if err := tx.QueryRowContext(ctx, `SELECT min(seq), max(seq) FROM observed_rows`).Scan(&minSeq, &maxSeq); err != nil {
-				return PositionVector{}, OccurrenceWatermark{}, err
-			}
-			pos := NewPositionVector()
-			pos.Entries[StoreKey{Store: "main", Table: "observed_rows"}] = revs["observed_rows"]
-			return pos, OccurrenceWatermark{Epoch: "ep1", OldestRetainedSeq: minSeq, LatestSeq: maxSeq}, nil
-		},
-		evalFn: func(_ RouteContext, _ *Subscription) (EvalSnapshot, error) {
-			pos := NewPositionVector()
-			pos.Entries[StoreKey{Store: "main", Table: "observed_rows"}] = 7
-			return EvalSnapshot{
-				Columns: []string{"seq", "epoch", "kind"}, Complete: true, Position: pos,
-				OccurrenceEpoch: "ep1", OldestRetainedSeq: 10, LatestOccurrenceSeq: 11, WallClock: clk.Now(),
-			}, nil
-		},
-	}
-
-	eng := NewEngine(Config{
-		BootID: "b1", Clock: clk, Catalog: baseCatalog(), Evaluator: eval,
-		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: store,
-		OnDelivery: func(_ DeliveryEnvelope) error { return nil },
-	})
-	_, ref, err := eng.Register(t.Context(), RegisterInput{
-		WatchID: "w-tx", Handle: "watch#tx", Repeat: true, Route: route,
-		Request: sqlshape.AnalyzeRequest{
-			SQL:   "SELECT seq, epoch, kind FROM events WHERE kind = 'decision_opened'",
-			Mode:  sqlshape.ModeOccurrence,
-			Since: sqlshape.SinceRetained,
-		},
-	})
-	if err != nil || ref != nil {
-		t.Fatalf("Register with single conn failed: ref=%+v err=%v", ref, err)
-	}
-	if !txUsed {
-		t.Fatal("ReadWatermark did not receive the real *sql.Tx")
-	}
-	deleted := <-retentionDone
-	if deleted != 0 {
-		t.Fatalf("competing retention evicted %d rows between watermark read and pin commit, want 0", deleted)
-	}
 }
 
 // Proves Decision 278 Gap 2: isolated candidate staging preserves live state on
@@ -335,7 +242,7 @@ type toggleKeyProvider struct {
 	err error
 }
 
-func (k *toggleKeyProvider) HostWatchKey() ([]byte, error) {
+func (k *toggleKeyProvider) HostWatchKey(context.Context) ([]byte, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.err != nil {

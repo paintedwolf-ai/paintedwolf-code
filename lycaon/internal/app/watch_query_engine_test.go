@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -83,7 +84,7 @@ func TestWatchRouteFollowsLiveAuthority(t *testing.T) {
 		}
 		return b.security.Matcher.RedactString(c, s), nil
 	})
-	if _, err := strictStore.StoreRetainedRows(ctx, "w-1", "r-1", []queryengine.Row{{
+	if _, err := strictStore.StoreRetainedRows(ctx, store, "w-1", "r-1", []queryengine.Row{{
 		Values:      []sqlshape.ParamValue{sqlshape.TextParam("ghp_1234567890abcdefghijklmnopqrstuvwxyz1234")},
 		Persistable: true,
 	}}, time.Now().UTC().Add(time.Hour)); !errors.Is(err, queryengine.ErrScreeningUnavailable) {
@@ -98,7 +99,7 @@ func TestWatchRouteFollowsLiveAuthority(t *testing.T) {
 	}, nil))
 	b.security.Matcher = matcher
 	secret := "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
-	rh, err := strictStore.StoreRetainedRows(ctx, "w-1", "r-2", []queryengine.Row{{
+	rh, err := strictStore.StoreRetainedRows(ctx, store, "w-1", "r-2", []queryengine.Row{{
 		Values:      []sqlshape.ParamValue{sqlshape.TextParam("token=" + secret)},
 		Persistable: true,
 	}}, time.Now().UTC().Add(time.Hour))
@@ -160,5 +161,19 @@ func TestWatchRouteFollowsLiveAuthority(t *testing.T) {
 	cancelNow()
 	if _, err := b.resolveLiveWatchRouteForBase(canceledCtx, baseRoute); !errors.Is(err, queryengine.ErrAuthorityOutage) {
 		t.Fatalf("expected ErrAuthorityOutage on canceled DB lookup, got %v", err)
+	}
+}
+
+// The hashes a watch keeps are compared after a restart, so their key stays.
+func TestTheWatchKeyOutlivesTheHost(t *testing.T) {
+	directory := t.TempDir()
+	first, err := (&watchKeys{directory: directory}).HostWatchKey(t.Context())
+	testutil.FailErr(t, "first host", err)
+	second, err := (&watchKeys{directory: directory}).HostWatchKey(t.Context())
+	testutil.FailErr(t, "second host", err)
+	other, err := (&watchKeys{directory: t.TempDir()}).HostWatchKey(t.Context())
+	testutil.FailErr(t, "another profile", err)
+	if !slices.Equal(first, second) || slices.Equal(first, other) {
+		t.Fatal("the key does not belong to the profile")
 	}
 }

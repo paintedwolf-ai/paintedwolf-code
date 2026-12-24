@@ -30,7 +30,7 @@ func newMemoryRetainedStore(clock func() time.Time) *memoryRetainedStore {
 	return &memoryRetainedStore{clock: clock, entries: map[string]retainedEntry{}}
 }
 
-func (m *memoryRetainedStore) StoreRetainedRows(_ context.Context, watchID, refID string, rows []Row, expiresAt time.Time) (string, error) {
+func (m *memoryRetainedStore) StoreRetainedRows(_ context.Context, _ Execer, watchID, refID string, rows []Row, expiresAt time.Time) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.seq++
@@ -87,6 +87,8 @@ type idempotentArbiter struct {
 func newIdempotentArbiter() *idempotentArbiter {
 	return &idempotentArbiter{seen: map[string]bool{}}
 }
+
+func (a *idempotentArbiter) TakeBack(string) bool { return true }
 
 func (a *idempotentArbiter) Present(_ context.Context, reservationID string, env DeliveryEnvelope) error {
 	a.mu.Lock()

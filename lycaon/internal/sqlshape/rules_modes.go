@@ -467,6 +467,10 @@ func checkChangeMode(req AnalyzeRequest, ast *QueryAST, specs map[string]Relatio
 
 		aliases := branchAliases(br)
 		for _, kc := range keyCols {
+			if !projectsColumn(br, kc) {
+				// Rows are compared by the key they show.
+				rc.add(Refusal{Reason: RefusalTransitionKey, Column: kc})
+			}
 			for _, rel := range aliases {
 				if spec, ok := specs[rel]; ok && slices.Contains(spec.SnapshotScoped, kc) {
 					rc.add(Refusal{Reason: RefusalSnapshotScopedID, Relation: rel, Column: kc})
@@ -924,6 +928,17 @@ func projectedNames(br *SelectBranch) []string {
 		}
 	}
 	return names
+}
+
+// projectsColumn reports whether the result shows column under its own name.
+func projectsColumn(br *SelectBranch, column string) bool {
+	return slices.ContainsFunc(br.Columns, func(item SelectItem) bool {
+		if item.Star || item.TableStar != "" {
+			return true
+		}
+		col, ok := item.Expr.(ColumnRef)
+		return ok && strings.EqualFold(col.Column, column) && (item.Alias == "" || strings.EqualFold(item.Alias, column))
+	})
 }
 
 func allColsInSet(cols []string, set map[string]bool) bool {

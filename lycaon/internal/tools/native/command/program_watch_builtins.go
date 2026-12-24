@@ -110,6 +110,16 @@ func (p *EngineWatchPort) Preview(ctx context.Context, parsed queryengine.Parsed
 	return p.Engine.Preview(ctx, route, req)
 }
 
+func (p *EngineWatchPort) register(ctx context.Context, in queryengine.RegisterInput) (queryengine.RegisterResult, *sqlshape.Refusal, error) {
+	res, refusal, err := p.Engine.Register(ctx, in)
+	if errors.Is(err, queryengine.ErrTooManySubscriptions) {
+		err = toolrejection.RejectInvalidArguments(policycode.WatchSubscriptionsFull, map[string]any{
+			"watch_reclaimable_handles": p.Engine.LiveHandles(in.Route.SessionID),
+		})
+	}
+	return res, refusal, err
+}
+
 func (p *EngineWatchPort) WaitQuery(ctx context.Context, parsed queryengine.ParsedBuiltin, execWait *commandprogram.ExecutionWait, capDuration time.Duration) (WatchWaitResult, *sqlshape.Refusal, error) {
 	if p.Engine == nil || p.Arbiter == nil {
 		return WatchWaitResult{}, nil, errors.New("watch engine or delivery arbiter unavailable")
@@ -129,7 +139,7 @@ func (p *EngineWatchPort) WaitQuery(ctx context.Context, parsed queryengine.Pars
 	offers, unreg := p.Arbiter.RegisterWaiter(handle)
 	defer unreg()
 
-	_, ref, err := p.Engine.Register(ctx, queryengine.RegisterInput{
+	_, ref, err := p.register(ctx, queryengine.RegisterInput{
 		WatchID: watchID,
 		Handle:  handle,
 		Route:   route,
@@ -142,10 +152,9 @@ func (p *EngineWatchPort) WaitQuery(ctx context.Context, parsed queryengine.Pars
 	res, err := awaitFire(ctx, offers, func() (WatchWaitResult, bool, error) {
 		return p.reserve(ctx, handle)
 	}, execWait, capDuration, fmt.Sprintf("wait %q %q", parsed.Database, parsed.SQL))
-	if res.Envelope == nil {
-		// The wait owns this watch; nobody else can receive it.
-		_ = p.Engine.Cancel(context.WithoutCancel(ctx), watchID)
-	}
+	// Nobody else can receive from this watch. It has ended already when its
+	// condition was met, and a notice such as a changed basis leaves it live.
+	_ = p.Engine.Cancel(context.WithoutCancel(ctx), watchID)
 	return res, nil, err
 }
 
@@ -187,6 +196,16 @@ func (p *EngineWatchPort) reserve(ctx context.Context, handle string) (WatchWait
 		return WatchWaitResult{}, false, err
 	}
 	fire, ok, err := p.Arbiter.Reserve(ctx, handle, route)
+	if errors.Is(err, queryengine.ErrVisibilityChanged) {
+		if err := p.Engine.ReconsiderFires(ctx, route, handle); err != nil {
+			return WatchWaitResult{}, false, err
+		}
+		fire, ok, err = p.Arbiter.Reserve(ctx, handle, route)
+		if errors.Is(err, queryengine.ErrVisibilityChanged) {
+			// The evaluation that replaces them offers its own.
+			return WatchWaitResult{}, false, nil
+		}
+	}
 	if errors.Is(err, queryengine.ErrAuthorityUnavailable) {
 		return WatchWaitResult{}, false, waitHandleRejection(handle, "subscription authority changed")
 	}
@@ -297,7 +316,7 @@ func (p *EngineWatchPort) Subscribe(ctx context.Context, parsed queryengine.Pars
 		}
 	}
 
-	res, ref, err := p.Engine.Register(ctx, queryengine.RegisterInput{
+	res, ref, err := p.register(ctx, queryengine.RegisterInput{
 		WatchID:      watchID,
 		Handle:       handle,
 		Route:        route,
@@ -343,7 +362,7 @@ func (p *EngineWatchPort) SubscribeControl(ctx context.Context, parsed queryengi
 				"reason":  "cannot pause subscription handle",
 			})
 		}
-		return WatchControlResult{Handle: parsed.Handle, Op: "pause", State: string(queryengine.StatePaused)}, nil
+		return WatchControlResult{Handle: parsed.Handle, Op: "pause", State: "paused"}, nil
 	case "resume":
 		if err := p.Engine.ResumeForRoute(ctx, route, parsed.Handle); err != nil {
 			return WatchControlResult{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{

@@ -2,7 +2,6 @@ package queryengine
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -37,6 +36,8 @@ func (f *fireFixture) Present(ctx context.Context, id string, env DeliveryEnvelo
 	}
 	return f.arbiter.Present(ctx, id, env)
 }
+
+func (f *fireFixture) TakeBack(id string) bool { return f.arbiter.TakeBack(id) }
 
 func newFireFixture(t *testing.T) *fireFixture {
 	t.Helper()
@@ -74,7 +75,7 @@ func (f *fireFixture) start(t *testing.T) {
 			authFn: func(RouteContext, sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts {
 				return sqlshape.AuthorizerFacts{Compiled: true, Reads: []sqlshape.AuthorizerRead{{Schema: "main", Relation: "scan_findings", Column: "id"}}}
 			},
-			wmFn: func(context.Context, *sql.Tx, RouteContext, *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error) {
+			wmFn: func(context.Context, RouteContext, *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error) {
 				return position(), OccurrenceWatermark{}, nil
 			},
 			evalFn: func(RouteContext, *Subscription) (EvalSnapshot, error) {
@@ -186,7 +187,7 @@ func TestAFireOutlivesARefusedReader(t *testing.T) {
 	f.fire(t, "f1", true)
 	narrow := f.route
 	narrow.VisibilityFingerprint = "narrow"
-	if _, ok, err := f.arbiter.Reserve(t.Context(), "w_watch", narrow); ok || !errors.Is(err, ErrAuthorityUnavailable) {
+	if _, ok, err := f.arbiter.Reserve(t.Context(), "w_watch", narrow); ok || !errors.Is(err, ErrVisibilityChanged) {
 		t.Fatalf("a narrower reader gets %v, %v", ok, err)
 	}
 	if _, id := f.reserve(t, "wide"); id != "f1" {

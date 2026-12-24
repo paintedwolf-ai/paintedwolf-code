@@ -3,7 +3,6 @@ package command
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -45,7 +44,7 @@ type stubWatchMark struct{}
 
 func (stubWatchMark) Close() error { return nil }
 
-func (stubWatchMark) Read(_ context.Context, _ *sql.Tx) (queryengine.PositionVector, queryengine.OccurrenceWatermark, error) {
+func (stubWatchMark) Read(_ context.Context) (queryengine.PositionVector, queryengine.OccurrenceWatermark, error) {
 	return queryengine.PositionVector{Entries: map[queryengine.StoreKey]int64{{Store: "main", Table: "scan_findings"}: 1}}, queryengine.OccurrenceWatermark{}, nil
 }
 
@@ -63,7 +62,7 @@ func (s *stubWatchEval) CheckKnownKeys(_ context.Context, _ queryengine.RouteCon
 
 type stubWatchKey struct{}
 
-func (stubWatchKey) HostWatchKey() ([]byte, error) {
+func (stubWatchKey) HostWatchKey(context.Context) ([]byte, error) {
 	return []byte("0123456789abcdef0123456789abcdef"), nil
 }
 
@@ -206,7 +205,7 @@ func TestWaitAndSubscribeBuiltinsEndToEnd(t *testing.T) {
 	// Real control operations: pause, resume, deliver collect, and foreign-session refusal.
 	out.Reset()
 	res, err = sb.Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields("subscribe", "--pause", handle)}, commandprogram.Streams{Output: &out})
-	if err != nil || res.Status != 0 || sub.State != queryengine.StatePaused {
+	if err != nil || res.Status != 0 || !sub.Paused {
 		t.Fatalf("subscribe --pause failed: status=%d err=%v state=%s", res.Status, err, sub.State)
 	}
 	out.Reset()

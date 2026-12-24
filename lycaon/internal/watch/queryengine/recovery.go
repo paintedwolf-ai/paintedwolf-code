@@ -73,10 +73,8 @@ func (e *Engine) restoreSubscription(ctx context.Context, sub *Subscription) err
 	if !sub.ExpiresAt.IsZero() {
 		e.deadlines.Upsert(watch.KindWatchExpiry, sub.WatchID, sub.ExpiresAt)
 	}
-	if sub.State != StatePaused {
-		sub.PendingEval = true
-		sub.HasExternalAdvance = true
-	}
+	sub.PendingEval = true
+	sub.HasExternalAdvance = true
 	e.mu.Unlock()
 
 	err := e.admit(ctx, sub)
@@ -124,10 +122,6 @@ func (e *Engine) admit(ctx context.Context, sub *Subscription) error {
 	defer e.mu.Unlock()
 	sub.Analysis = analysis
 	sub.StatementHash = StatementHashWithDB(sub.Request.Database, analysis.NormalizedSQL, analysis.Mode, sub.Request.Params, sub.Request.Attached)
-	if sub.State != StatePaused && route.VisibilityFingerprint != "" && route.VisibilityFingerprint != sub.Route.VisibilityFingerprint {
-		sub.PendingVisReason = VisReadGrantChanged
-		sub.PendingNewRoute = &route
-	}
 	return nil
 }
 

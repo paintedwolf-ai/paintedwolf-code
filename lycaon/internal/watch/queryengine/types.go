@@ -15,6 +15,8 @@ const (
 	OccurrencePageSize    = 1_000
 	MaxConcurrentAgentPer = 2
 	MaxConsecutiveSQLFail = 3
+	// MaxLiveSubscriptions is how many live subscriptions one session may hold.
+	MaxLiveSubscriptions = 8
 	// RetainedRowsLifetime is how long the rows of a fire are kept.
 	RetainedRowsLifetime = 7 * 24 * time.Hour
 )
@@ -99,7 +101,6 @@ const (
 	StateReconciling            SubscriptionState = "reconciling"
 	StateWaitingForCompleteness SubscriptionState = "waiting_for_completeness"
 	StateArmed                  SubscriptionState = "armed"
-	StatePaused                 SubscriptionState = "paused"
 	StateTerminal               SubscriptionState = "terminal"
 )
 
@@ -234,8 +235,7 @@ type RouteContext struct {
 // scan relations, SD24 root relations, etc.).
 type SourceEvaluator interface {
 	Authorize(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error)
-	// OpenWatermark opens the sources a registration watermark reads. It runs
-	// before the registration transaction, which holds the host's only writer.
+	// OpenWatermark opens the sources a registration watermark reads.
 	OpenWatermark(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest, analysis *sqlshape.Analysis) (WatermarkSource, error)
 	Evaluate(ctx context.Context, route RouteContext, sub *Subscription) (EvalSnapshot, error)
 	ValidateBasis(ctx context.Context, route RouteContext, snap EvalSnapshot) (bool, error)
@@ -244,18 +244,16 @@ type SourceEvaluator interface {
 	CheckKnownKeys(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest, analysis *sqlshape.Analysis) (map[string]bool, error)
 }
 
-// WatermarkSource reads one registration watermark. Read runs inside the
-// registration transaction tx, or with a nil tx when the engine has no store,
-// so host revisions and the retention pin come from one transaction.
+// WatermarkSource reads one registration watermark.
 type WatermarkSource interface {
-	Read(ctx context.Context, tx *sql.Tx) (PositionVector, OccurrenceWatermark, error)
+	Read(ctx context.Context) (PositionVector, OccurrenceWatermark, error)
 	Close() error
 }
 
 // HostKeyProvider supplies the host watch root key from the credential store.
 // It is never persisted beside row hashes.
 type HostKeyProvider interface {
-	HostWatchKey() ([]byte, error)
+	HostWatchKey(ctx context.Context) ([]byte, error)
 }
 
 // ChangeDescription reports exact multiset or keyed transition counts.
@@ -292,10 +290,26 @@ type OccurrenceKeyRef struct {
 	Seq   int64  `json:"seq"`
 }
 
+// OccurrenceSpan is an inclusive range of occurrences of one epoch.
+type OccurrenceSpan struct {
+	Epoch string `json:"epoch,omitempty"`
+	First int64  `json:"first"`
+	Last  int64  `json:"last"`
+}
+
+func (s OccurrenceSpan) holds(r Row) bool {
+	return r.OccurrenceEpoch == s.Epoch && r.OccurrenceSeq >= s.First && r.OccurrenceSeq <= s.Last
+}
+
+// Execer is the transaction that stores rows with the fire they belong to.
+type Execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
 // RetainedBodyStore persists screened persistable row payloads through the
 // host retained-result store with explicit lifetime (SD21 §13).
 type RetainedBodyStore interface {
-	StoreRetainedRows(ctx context.Context, watchID, refID string, rows []Row, expiresAt time.Time) (handle string, err error)
+	StoreRetainedRows(ctx context.Context, tx Execer, watchID, refID string, rows []Row, expiresAt time.Time) (handle string, err error)
 	LoadRetainedRows(ctx context.Context, handle string) ([]Row, error)
 	DeleteRetainedRows(ctx context.Context, handle string) error
 }
@@ -305,37 +319,42 @@ type RetainedBodyStore interface {
 // duplicate recipient-visible effect (SD22 §5).
 type PresentationArbiter interface {
 	Present(ctx context.Context, reservationID string, env DeliveryEnvelope) error
+	// TakeBack forgets an offer that is withdrawn. It returns false while a wait
+	// holds the fire.
+	TakeBack(reservationID string) bool
 }
 
 // DeliveryEnvelope is the structured output of a subscription fire or notice (SD21 §13).
 type DeliveryEnvelope struct {
-	Handle                string             `json:"handle"`
-	WatchID               string             `json:"watch_id"`
-	StatementHash         string             `json:"statement_hash"`
-	Mode                  sqlshape.Mode      `json:"mode"`
-	Reason                DeliveryReason     `json:"reason"`
-	VisibilityReason      VisibilityReason   `json:"visibility_reason,omitempty"`
-	TerminalReason        TerminalReason     `json:"terminal_reason,omitempty"`
-	PositionToken         string             `json:"position_token"`
-	Complete              bool               `json:"complete"`
-	TotalCount            int                `json:"total_count"`
-	DeliveredCount        int                `json:"delivered_count"`
-	CompactedCount        int                `json:"compacted_count,omitempty"`
-	EvidenceExpired       bool               `json:"evidence_expired,omitempty"`
-	Change                *ChangeDescription `json:"change,omitempty"`
-	Overflow              *OverflowNotice    `json:"overflow,omitempty"`
-	Missed                *MissedInstants    `json:"missed,omitempty"`
-	Rows                  []Row              `json:"rows,omitempty"`
-	OccurrenceKeys        []OccurrenceKeyRef `json:"occurrence_keys,omitempty"`
-	Untrusted             bool               `json:"untrusted,omitempty"`
-	RetainedBodyHandle    string             `json:"retained_body_handle,omitempty"`
-	VisibilityFingerprint string             `json:"visibility_fingerprint,omitempty"`
-	RecipientSessionID    string             `json:"recipient_session_id,omitempty"`
-	RecipientOwnerID      string             `json:"recipient_owner_id,omitempty"`
-	CapturedBootID        string             `json:"captured_boot_id,omitempty"`
-	PresentationID        string             `json:"presentation_id,omitempty"`
-	CausalWatchIDs        []string           `json:"causal_watch_ids,omitempty"`
-	DeliveredAt           time.Time          `json:"delivered_at"`
+	Handle           string             `json:"handle"`
+	WatchID          string             `json:"watch_id"`
+	StatementHash    string             `json:"statement_hash"`
+	Mode             sqlshape.Mode      `json:"mode"`
+	Reason           DeliveryReason     `json:"reason"`
+	VisibilityReason VisibilityReason   `json:"visibility_reason,omitempty"`
+	TerminalReason   TerminalReason     `json:"terminal_reason,omitempty"`
+	PositionToken    string             `json:"position_token"`
+	Complete         bool               `json:"complete"`
+	TotalCount       int                `json:"total_count"`
+	DeliveredCount   int                `json:"delivered_count"`
+	CompactedCount   int                `json:"compacted_count,omitempty"`
+	EvidenceExpired  bool               `json:"evidence_expired,omitempty"`
+	Change           *ChangeDescription `json:"change,omitempty"`
+	Overflow         *OverflowNotice    `json:"overflow,omitempty"`
+	Missed           *MissedInstants    `json:"missed,omitempty"`
+	Rows             []Row              `json:"rows,omitempty"`
+	OccurrenceKeys   []OccurrenceKeyRef `json:"occurrence_keys,omitempty"`
+	// Span names the occurrences a fire was made from.
+	Span                  *OccurrenceSpan `json:"span,omitempty"`
+	Untrusted             bool            `json:"untrusted,omitempty"`
+	RetainedBodyHandle    string          `json:"retained_body_handle,omitempty"`
+	VisibilityFingerprint string          `json:"visibility_fingerprint,omitempty"`
+	RecipientSessionID    string          `json:"recipient_session_id,omitempty"`
+	RecipientOwnerID      string          `json:"recipient_owner_id,omitempty"`
+	CapturedBootID        string          `json:"captured_boot_id,omitempty"`
+	PresentationID        string          `json:"presentation_id,omitempty"`
+	CausalWatchIDs        []string        `json:"causal_watch_ids,omitempty"`
+	DeliveredAt           time.Time       `json:"delivered_at"`
 }
 
 // AdvanceEvent signals a source, visibility, or catalog change to the engine.

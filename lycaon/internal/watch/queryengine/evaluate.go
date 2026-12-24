@@ -11,11 +11,11 @@ import (
 	"github.com/lycaon/lycaon/internal/watch"
 )
 
-func (e *Engine) watchKeyFor(watchID string) ([]byte, error) {
+func (e *Engine) watchKeyFor(ctx context.Context, watchID string) ([]byte, error) {
 	if e.keyProvider == nil {
 		return nil, errors.New("host key provider is nil")
 	}
-	rootKey, err := e.keyProvider.HostWatchKey()
+	rootKey, err := e.keyProvider.HostWatchKey(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -66,6 +66,13 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*De
 		return nil, nil, nil
 	}
 
+	var key []byte
+	if sub.Analysis.Mode == sqlshape.ModeChange {
+		var err error
+		if key, err = e.watchKeyFor(ctx, sub.WatchID); err != nil {
+			return nil, nil, err
+		}
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if !snap.Complete && len(snap.Branches) == 0 {
@@ -84,9 +91,7 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*De
 
 	switch sub.Analysis.Mode {
 	case sqlshape.ModeChange:
-		if err := e.commitChangeBaseline(sub, snap); err != nil {
-			return nil, nil, err
-		}
+		sub.takeBaseline(key, snap)
 		return nil, nil, nil
 
 	case sqlshape.ModeSatisfied:
@@ -103,7 +108,7 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*De
 		return &env, nil, nil
 
 	case sqlshape.ModeOccurrence:
-		return e.applyOccurrenceEval(sub, snap), nil, nil
+		return e.applyOccurrenceEval(sub, snap, nil), nil, nil
 	}
 	return nil, nil, nil
 }
@@ -111,7 +116,7 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*De
 func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 	e.mu.Lock()
 	sub, ok := e.subsByID[watchID]
-	if !ok || sub.Registering || sub.State == StateTerminal || sub.State == StatePaused {
+	if !ok || sub.Registering || sub.State == StateTerminal || sub.Paused {
 		e.mu.Unlock()
 		return
 	}
@@ -162,6 +167,26 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 		return
 	}
 	e.mu.Unlock()
+
+	// The live route is read for every evaluation, so a change of what the reader
+	// may see needs no signal of its own.
+	if e.liveRouteResolver != nil {
+		live, err := e.resolveLiveRoute(ctx, sub)
+		if errors.Is(err, ErrAuthorityRevoked) {
+			committed = e.handleAuthorityFailure(ctx, sub, err)
+			return
+		}
+		if err != nil {
+			e.postpone(sub)
+			return
+		}
+		if live.VisibilityFingerprint != sub.Route.VisibilityFingerprint && visReason == "" {
+			visReason = VisReadGrantChanged
+		}
+		if visReason != "" {
+			newRoute = &live
+		}
+	}
 
 	// Stage an isolated candidate copy so live sub is NEVER mutated before
 	// durable persistence succeeds (Decision 278).
@@ -255,6 +280,34 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 		return
 	}
 
+	if isVisAdvance && !snap.Complete && len(snap.Branches) == 0 {
+		// What the reader sees now is not known yet. The next advance asks again.
+		committed = true
+		e.mu.Lock()
+		if sub.State != StateTerminal {
+			restorePendingFactsLocked(sub, visReason, newRoute, catVer, dueReached, hasExternal, causalSet)
+			sub.PendingEval = false
+		}
+		e.mu.Unlock()
+		return
+	}
+
+	var again []OccurrenceSpan
+	var takenBack []string
+	if isVisAdvance && e.store != nil {
+		stale, err := e.store.FiresUnderOtherVisibility(ctx, sub.WatchID, cand.Route.VisibilityFingerprint)
+		if err != nil {
+			return
+		}
+		again, takenBack = e.takeBackFires(cand, stale)
+	}
+	var key []byte
+	if cand.Analysis.Mode == sqlshape.ModeChange {
+		if key, err = e.watchKeyFor(ctx, sub.WatchID); err != nil {
+			return
+		}
+	}
+
 	// Commit rule checks on isolated candidate (live sub untouched).
 	e.mu.Lock()
 	if sub.State == StateTerminal {
@@ -303,26 +356,29 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 	case isVisAdvance:
 		cand.Position = snap.Position.Clone()
 		cand.Complete = snap.Complete
-		if cand.Analysis.Mode == sqlshape.ModeChange && snap.Complete {
-			if bErr := e.commitChangeBaseline(cand, snap); bErr != nil {
-				e.mu.Unlock()
-				return
+		cand.State = StateArmed
+		notice := e.buildEnvelope(cand, snap, DeliveryBasisChanged, nil, nil, nil, causalSet)
+		notice.VisibilityReason = visReason
+		switch cand.Analysis.Mode {
+		case sqlshape.ModeChange:
+			cand.takeBaseline(key, snap)
+			envelopes = append(envelopes, notice)
+		case sqlshape.ModeSatisfied:
+			env := e.applySatisfiedEval(cand, snap, causalSet)
+			if env == nil {
+				env = &notice
+			}
+			envelopes = append(envelopes, *env)
+		case sqlshape.ModeOccurrence:
+			envelopes = append(envelopes, notice)
+			if env := e.applyOccurrenceEval(cand, snap, again); env != nil {
+				env.CausalWatchIDs = appendSelfCausal(causalSet, cand.WatchID)
+				envelopes = append(envelopes, *env)
+			}
+			if snap.HasMorePages && cand.State != StateTerminal {
+				cand.PendingEval = true
 			}
 		}
-		if cand.Analysis.Mode == sqlshape.ModeSatisfied && cand.Armed {
-			if rows, holds := satisfiedRows(snap); holds {
-				cand.Armed = false
-				env := e.buildEnvelope(cand, snap, DeliverySatisfied, rows, nil, nil, causalSet)
-				envelopes = append(envelopes, env)
-				if !cand.Repeat {
-					cand.end(TerminalCompleted)
-				}
-				break
-			}
-		}
-		env := e.buildEnvelope(cand, snap, DeliveryBasisChanged, nil, nil, nil, causalSet)
-		env.VisibilityReason = visReason
-		envelopes = append(envelopes, env)
 
 	case !snap.Complete && len(snap.Branches) == 0:
 		cand.Position = snap.Position.Clone()
@@ -334,38 +390,18 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 		if cand.State == StateWaitingForCompleteness || cand.State == StateReconciling {
 			cand.State = StateArmed
 			if cand.Analysis.Mode == sqlshape.ModeChange {
-				if bErr := e.commitChangeBaseline(cand, snap); bErr != nil {
-					e.mu.Unlock()
-					return
-				}
+				cand.takeBaseline(key, snap)
 				break
 			}
 		}
 		switch cand.Analysis.Mode {
 		case sqlshape.ModeSatisfied:
-			rows, holds := satisfiedRows(snap)
-			if holds && cand.Armed {
-				cand.Armed = false
-				env := e.buildEnvelope(cand, snap, DeliverySatisfied, rows, nil, nil, causalSet)
-				envelopes = append(envelopes, env)
-				if !cand.Repeat {
-					cand.end(TerminalCompleted)
-				} else if cand.Analysis.HasClockInput {
-					cand.AnchorTime = snap.WallClock
-					cand.PendingEval = true
-				}
-			} else if !holds && !cand.Armed && cand.Repeat {
-				cand.Armed = true
+			if env := e.applySatisfiedEval(cand, snap, causalSet); env != nil {
+				envelopes = append(envelopes, *env)
 			}
 
 		case sqlshape.ModeChange:
-			env, cErr := e.evalChangeCommitLocked(cand, snap, causalSet)
-			if cErr != nil {
-				// Defer restores full pending facts; baseline & position stay untouched.
-				e.mu.Unlock()
-				return
-			}
-			if env != nil {
+			if env := e.applyChangeEval(cand, snap, key, causalSet); env != nil {
 				envelopes = append(envelopes, *env)
 				if !cand.Repeat {
 					cand.end(TerminalCompleted)
@@ -373,7 +409,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 			}
 
 		case sqlshape.ModeOccurrence:
-			if env := e.applyOccurrenceEval(cand, snap); env != nil {
+			if env := e.applyOccurrenceEval(cand, snap, nil); env != nil {
 				env.CausalWatchIDs = appendSelfCausal(causalSet, cand.WatchID)
 				envelopes = append(envelopes, *env)
 			}
@@ -386,7 +422,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 
 	// Persist the isolated candidate and its pending fires BEFORE publishing!
 	if e.store != nil {
-		if err := e.store.CommitEvaluationAtomic(ctx, cand, envelopes); err != nil {
+		if err := e.store.CommitEvaluationAtomic(ctx, cand, envelopes, takenBack); err != nil {
 			if errors.Is(err, ErrSubscriptionGone) {
 				committed = true
 				e.forget(sub)
@@ -424,28 +460,57 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 	e.deliverOrRetry(ctx, sub, envelopes...)
 }
 
-func (e *Engine) commitChangeBaseline(sub *Subscription, snap EvalSnapshot) error {
-	key, err := e.watchKeyFor(sub.WatchID)
-	if err != nil {
-		return err
+// applySatisfiedEval reports the condition when it starts to hold.
+func (e *Engine) applySatisfiedEval(sub *Subscription, snap EvalSnapshot, causalSet []string) *DeliveryEnvelope {
+	rows, holds := satisfiedRows(snap)
+	if !holds {
+		sub.Armed = sub.Armed || sub.Repeat
+		return nil
 	}
-	if len(sub.Analysis.KeyColumns) > 0 {
-		indices := resolveKeyIndices(snap.Columns, sub.Analysis.KeyColumns)
-		km, _ := BuildKeyedMap(key, snap.Rows, indices, sub.Analysis.KeyDisclosure)
-		sub.Keyed = km
-	} else {
-		ms := BuildRowMultiset(key, snap.Rows)
-		sub.Multiset = ms
-		sub.ResultDigest = ResultDigest(snap.Columns, ms)
+	if !sub.Armed {
+		return nil
 	}
-	return nil
+	sub.Armed = false
+	env := e.buildEnvelope(sub, snap, DeliverySatisfied, rows, nil, nil, causalSet)
+	if !sub.Repeat {
+		sub.end(TerminalCompleted)
+	} else if sub.Analysis.HasClockInput {
+		sub.AnchorTime = snap.WallClock
+		sub.PendingEval = true
+	}
+	return &env
 }
 
-func (e *Engine) evalChangeCommitLocked(sub *Subscription, snap EvalSnapshot, causalSet []string) (*DeliveryEnvelope, error) {
-	key, err := e.watchKeyFor(sub.WatchID)
-	if err != nil {
-		return nil, err
+// takeBackFires undoes on cand what its unshown fires had settled under another
+// visibility. It returns the occurrences to report again and the fires to delete.
+// A fire that a wait holds is being shown and stays.
+func (e *Engine) takeBackFires(cand *Subscription, fires []DeliveryEnvelope) (again []OccurrenceSpan, takenBack []string) {
+	for _, env := range fires {
+		if env.Reason == DeliveryTerminal || env.Reason == DeliveryBasisChanged || e.arbiter != nil && !e.arbiter.TakeBack(env.PresentationID) {
+			continue
+		}
+		takenBack = append(takenBack, env.PresentationID)
+		switch {
+		case env.Reason == DeliverySatisfied:
+			cand.Armed = true
+		case env.Span != nil:
+			again = append(again, *env.Span)
+		}
 	}
+	return again, takenBack
+}
+
+func (s *Subscription) takeBaseline(key []byte, snap EvalSnapshot) {
+	if len(s.Analysis.KeyColumns) > 0 {
+		indices := resolveKeyIndices(snap.Columns, s.Analysis.KeyColumns)
+		s.Keyed, _ = BuildKeyedMap(key, snap.Rows, indices, s.Analysis.KeyDisclosure)
+		return
+	}
+	s.Multiset = BuildRowMultiset(key, snap.Rows)
+	s.ResultDigest = ResultDigest(snap.Columns, s.Multiset)
+}
+
+func (e *Engine) applyChangeEval(sub *Subscription, snap EvalSnapshot, key []byte, causalSet []string) *DeliveryEnvelope {
 	want := map[sqlshape.Transition]bool{}
 	for _, t := range sub.Analysis.Transitions {
 		want[t] = true
@@ -474,13 +539,15 @@ func (e *Engine) evalChangeCommitLocked(sub *Subscription, snap EvalSnapshot, ca
 		(want[sqlshape.TransitionBecameNonEmpty] && desc.BecameNonEmpty)
 
 	if !fired {
-		return nil, nil
+		return nil
 	}
 	env := e.buildEnvelope(sub, snap, DeliveryChanged, deliveredRows, &desc, nil, causalSet)
-	return &env, nil
+	return &env
 }
 
-func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot) *DeliveryEnvelope {
+// applyOccurrenceEval reports the occurrences after the ones examined already,
+// and those that the taken-back fires in again had reported.
+func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, again []OccurrenceSpan) *DeliveryEnvelope {
 	if snap.OccurrenceEpoch != "" && sub.OccurrenceEpoch != "" && snap.OccurrenceEpoch != sub.OccurrenceEpoch {
 		sub.OccurrenceEpoch = snap.OccurrenceEpoch
 		sub.ExaminedThrough = 0
@@ -516,7 +583,7 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot) *Deli
 	var newRows []Row
 	maxExamined := sub.ExaminedThrough
 	for _, r := range snap.Rows {
-		if r.OccurrenceSeq > sub.ExaminedThrough {
+		if r.OccurrenceSeq > sub.ExaminedThrough || slices.ContainsFunc(again, func(s OccurrenceSpan) bool { return s.holds(r) }) {
 			newRows = append(newRows, r)
 		}
 		if r.OccurrenceSeq > maxExamined {
@@ -583,6 +650,7 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot) *Deli
 
 	env := e.buildEnvelope(sub, snap, DeliveryOccurrences, toDeliver, nil, nil, nil)
 	env.Missed = missed
+	env.Span = &OccurrenceSpan{Epoch: sub.OccurrenceEpoch, First: toDeliver[0].OccurrenceSeq, Last: toDeliver[len(toDeliver)-1].OccurrenceSeq}
 	if !sub.Repeat && !snap.HasMorePages {
 		sub.end(TerminalCompleted)
 	}

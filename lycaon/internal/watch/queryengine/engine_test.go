@@ -2,7 +2,6 @@ package queryengine
 
 import (
 	"context"
-	"database/sql"
 	"sync"
 	"testing"
 	"time"
@@ -43,7 +42,7 @@ func (c *manualClock) AdvanceWallOnly(d time.Duration) {
 
 type staticKeyProvider struct{ key []byte }
 
-func (k staticKeyProvider) HostWatchKey() ([]byte, error) { return k.key, nil }
+func (k staticKeyProvider) HostWatchKey(context.Context) ([]byte, error) { return k.key, nil }
 
 type mockCatalog struct {
 	rels map[string]sqlshape.RelationSpec
@@ -67,7 +66,7 @@ func (m *mockCatalog) HasCalendarDueInstant(_ []sqlshape.CalendarPredicate, _ in
 type mockEvaluator struct {
 	mu         sync.Mutex
 	authFn     func(route RouteContext, req sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts
-	wmFn       func(ctx context.Context, tx *sql.Tx, route RouteContext, analysis *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error)
+	wmFn       func(ctx context.Context, route RouteContext, analysis *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error)
 	evalFn     func(route RouteContext, sub *Subscription) (EvalSnapshot, error)
 	validateOK bool
 	wm         PositionVector
@@ -91,10 +90,10 @@ func (m *mockEvaluator) OpenWatermark(_ context.Context, route RouteContext, _ s
 
 func (mockWatermark) Close() error { return nil }
 
-func (w mockWatermark) Read(ctx context.Context, tx *sql.Tx) (PositionVector, OccurrenceWatermark, error) {
+func (w mockWatermark) Read(ctx context.Context) (PositionVector, OccurrenceWatermark, error) {
 	m := w.eval
 	if m.wmFn != nil {
-		return m.wmFn(ctx, tx, w.route, w.analysis)
+		return m.wmFn(ctx, w.route, w.analysis)
 	}
 	if m.wm.Entries == nil {
 		return NewPositionVector(), m.occWM, nil

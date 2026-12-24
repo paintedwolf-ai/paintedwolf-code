@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -13,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -55,7 +55,6 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 		open:        b.openWatchSource,
 		liveResolve: b.resolveLiveWatchRoute,
 	})
-	keyProvider := newAppWatchKeyProvider(b.identity.Token)
 
 	pump := &watchQueryPump{store: store, evaluator: evaluator, arbiter: arbiter, wake: make(chan struct{}, 1)}
 	engine := queryengine.NewEngine(queryengine.Config{
@@ -63,7 +62,7 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 		Clock:             watch.RealClock{},
 		Catalog:           catalog,
 		Evaluator:         evaluator,
-		KeyProvider:       keyProvider,
+		KeyProvider:       &watchKeys{directory: b.storage.Directory},
 		Store:             store,
 		Arbiter:           arbiter,
 		LiveRouteResolver: b.resolveLiveWatchRoute,
@@ -229,8 +228,6 @@ func (b *serveBuilder) resolveLiveWatchRouteForBase(ctx context.Context, base qu
 		sess.OwnerPersonID,
 		out.OwnerID,
 		out.Role,
-		string(sess.Posture),
-		string(sess.Mode),
 		out.WorkspaceID,
 		sess.WorkspacePath,
 		screenGen,
@@ -289,12 +286,12 @@ func formatReachFingerprintParts(profileID string, reach recordrelations.Reach) 
 }
 
 func computeLiveVisibilityFingerprint(
-	projectID, sessionID, principalID, ownerID, role, posture, mode, workspaceID, workspacePath, screenGen string,
+	projectID, sessionID, principalID, ownerID, role, workspaceID, workspacePath, screenGen string,
 	rootParts, grantParts []string,
 ) string {
 	h := sha256.New()
 	for _, part := range []string{
-		projectID, sessionID, principalID, ownerID, role, posture, mode, workspaceID, workspacePath, screenGen,
+		projectID, sessionID, principalID, ownerID, role, workspaceID, workspacePath, screenGen,
 	} {
 		h.Write([]byte(part))
 		h.Write([]byte{0})
@@ -321,46 +318,34 @@ func routeFromToolContext(tc tools.ToolContext) queryengine.RouteContext {
 		rootParts = append(rootParts, r.ID+"="+r.Path)
 	}
 	slices.Sort(rootParts)
-	mode := "rw"
-	if tc.Source.ReadOnly {
-		mode = "ro"
-	} else if tc.Source.AskMode {
-		mode = "ask"
-	}
 	return queryengine.RouteContext{
 		ProjectID:             tc.Identity.ProjectID,
 		SessionID:             tc.Identity.SessionID,
 		OwnerID:               ownerID,
 		Role:                  tc.ProfileID(),
-		VisibilityFingerprint: computeLiveVisibilityFingerprint(tc.Identity.ProjectID, tc.Identity.SessionID, "", ownerID, tc.ProfileID(), "", mode, tc.Source.ActiveRootID, tc.ActiveRootPath(), "", rootParts, nil),
+		VisibilityFingerprint: computeLiveVisibilityFingerprint(tc.Identity.ProjectID, tc.Identity.SessionID, "", ownerID, tc.ProfileID(), tc.Source.ActiveRootID, tc.ActiveRootPath(), "", rootParts, nil),
 		WorkspaceID:           tc.Source.ActiveRootID,
 	}
 }
 
-type appWatchKeyProvider struct {
+// watchKeys holds the root key of the hashes that change watches keep. The key
+// outlives the host, as the hashes do.
+type watchKeys struct {
+	directory string
+
 	mu  sync.Mutex
 	key []byte
 }
 
-func newAppWatchKeyProvider(token string) *appWatchKeyProvider {
-	var key []byte
-	if token != "" {
-		sum := sha256.Sum256([]byte("paintedwolf-watch-root-v1:" + token))
-		key = sum[:]
-	} else {
-		key = make([]byte, 32)
-		_, _ = rand.Read(key)
+func (k *watchKeys) HostWatchKey(ctx context.Context) ([]byte, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.key == nil {
+		key, err := credentialstore.DeviceKey(ctx, k.directory, credentialstore.NamespaceWatchKeys)
+		if err != nil {
+			return nil, fmt.Errorf("read the watch key: %w", err)
+		}
+		k.key = key
 	}
-	return &appWatchKeyProvider{key: key}
-}
-
-func (p *appWatchKeyProvider) HostWatchKey() ([]byte, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if len(p.key) == 0 {
-		return nil, errors.New("watch root key unavailable")
-	}
-	out := make([]byte, len(p.key))
-	copy(out, p.key)
-	return out, nil
+	return slices.Clone(k.key), nil
 }
