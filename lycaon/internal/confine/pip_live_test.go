@@ -55,6 +55,18 @@ func TestPipWorksWhileProtectedNamesAreClosed(t *testing.T) {
 			t.Logf("pip install %s: %s", strings.Join(args, " "), out)
 		}
 	}
+	// pip renames the old copy before deleting it, which can leave its folder
+	// behind. An ordinary command, without the package boundary, removes it.
+	leftovers, err := filepath.Glob(filepath.Join(environment, "lib", "python*", "site-packages", "~*"))
+	testutil.FailErr(t, "find leftover folders", err)
+	t.Logf("folders left by the upgrade: %q", leftovers)
+	ordinary := c
+	ordinary.ReadDenyNames = confine.ReadDenyNames{}
+	for _, leftover := range leftovers {
+		if code, out := confinedRun(t, helper, ordinary, "/bin/rm", "-r", "--", leftover); code != 0 {
+			t.Errorf("an ordinary command cannot remove %s: exit %d: %s", leftover, code, out)
+		}
+	}
 	if _, out := confinedRun(t, helper, c, "/bin/sh", "-c", `cat "$1"; exit 0`, "sh", secret); strings.Contains(out, "fixture") {
 		t.Errorf("the project's secret file is open: %s", out)
 	}
