@@ -384,11 +384,13 @@ func (e *PromotionEngine) cleanup(ctx context.Context, promotion *Promotion) (*P
 	if err := removeReservation(promotion.ReservationPath); err != nil {
 		return nil, err
 	}
+	p.Promotion = nil
+	if p.LeftoverDraft, err = leftoverDraft(p); err != nil {
+		return nil, err
+	}
 	if err := e.registry.DeletePromotion(ctx, promotion.ProjectID); err != nil {
 		return nil, wrapPromotionStoreError("delete promotion", err)
 	}
-	p.Promotion = nil
-	p.LeftoverDraft = leftoverDraft(p)
 	return p, nil
 }
 

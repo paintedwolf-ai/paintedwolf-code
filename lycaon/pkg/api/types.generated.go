@@ -7224,7 +7224,7 @@ type Project struct {
 	IsDraft bool `json:"is_draft"`
 	// Durable save-to-folder progress, or null when no transition is active.
 	Promotion *ProjectPromotion `json:"promotion"`
-	// The project's old draft folder while it holds files that saving to a folder left there. Absent otherwise.
+	// The project's old draft folder after saving to a folder. Absent once it is known to be gone or empty.
 	LeftoverDraftPath string `json:"leftover_draft_path,omitempty"`
 	// Product-render VisualArtifact id for the home-page project card (capture or render).
 	CoverArtifactID *string `json:"cover_artifact_id,omitempty"`

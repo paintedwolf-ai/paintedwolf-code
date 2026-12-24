@@ -114,7 +114,7 @@ components:
           description: Durable save-to-folder progress, or null when no transition is active.
         leftover_draft_path:
           type: string
-          description: The project's old draft folder while it holds files that saving to a folder left there. Absent otherwise.
+          description: The project's old draft folder after saving to a folder. Absent once it is known to be gone or empty.
         last_activity_at:
           type: [string, "null"]
           format: date-time

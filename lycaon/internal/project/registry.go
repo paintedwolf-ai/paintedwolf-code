@@ -122,7 +122,7 @@ type Project struct {
 	Starred      bool
 	IsDraft      bool
 	Promotion    *Promotion
-	// LeftoverDraft is the old draft path while it still holds files.
+	// LeftoverDraft is the old draft path unless it is known to be gone or empty.
 	LeftoverDraft      string
 	CoverArtifactID    string
 	CoverRootSessionID string
