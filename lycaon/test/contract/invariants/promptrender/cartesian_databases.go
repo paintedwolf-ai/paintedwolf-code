@@ -67,7 +67,8 @@ func databaseCellCount() int { return len(databaseTopologies) }
 func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEngine, label, revision string, mode api.SessionMode, auth hoststate.TurnAuthority, cache *hoststate.RenderCache, sum *CartesianSummary) error {
 	read := auth.Reach.Status("command") == toolreach.Callable && auth.Reach.AcceptsField("command", "command") && auth.Reach.ProgramMode("sqlite3", "query")
 	save := read && mode != api.SessionModeAsk && auth.Reach.ProgramMode("sqlite3", "session")
-	pk := databaseProjection{revision, auth.Reader.ProfileID(), mode, auth.Reader.Held()["command"], read, save, auth.PythonRuntime && auth.Reach.Status("python") == toolreach.Callable && auth.Reach.AcceptsField("python", "code")}
+	project, _ := auth.Reader.Facts()["can_command_project"].(bool)
+	pk := databaseProjection{revision, auth.Reader.ProfileID(), mode, project, read, save, auth.PythonRuntime && auth.Reach.Status("python") == toolreach.Callable && auth.Reach.AcceptsField("python", "code")}
 	if sum.databaseProjections == nil {
 		sum.databaseProjections = map[databaseProjection]bool{}
 	}
@@ -127,7 +128,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 		if err := databaseCellError(projected, roots, read, save); err != nil {
 			return fmt.Errorf("database projection %s topology %d: %w", label, axis, err)
 		}
-		vars := map[string]any{"root_count": len(rows), "can_command_project": auth.Reader.Facts()["can_command_project"]}
+		vars := map[string]any{"root_count": len(rows), "can_command_project": project}
 		prompts.SetWorkspaceRootRows(vars, projected, omitted)
 		key := renderCacheKeyForVars("database-workspace", revision, nil, vars)
 		rendered, reused, err := cache.RenderOrReuse(key, func() (string, error) { return engine.Render(ctx, "partials/workspace-roots.md", vars) })
