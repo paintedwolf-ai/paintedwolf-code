@@ -17535,7 +17535,7 @@ export interface components {
          * @enum {string}
          */
         WorkerRosterWorkspaceState: "shared" | "retained" | "preparing" | "refreshed" | "reset" | "recovering";
-        /** @description Changes that may be missing from a worker's workspace because its round was interrupted. */
+        /** @description Changes that may be missing from a worker's workspace after an interruption. */
         WorkerMissingWork: {
             /** @description Changed paths that were not saved when the round was interrupted. */
             paths?: string[];

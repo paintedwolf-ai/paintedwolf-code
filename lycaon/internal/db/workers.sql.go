@@ -457,6 +457,33 @@ func (q *Queries) GetLatestWorkerWorkspacePreparation(ctx context.Context, worke
 	return i, err
 }
 
+const getRoundOfLostLane = `-- name: GetRoundOfLostLane :one
+SELECT prior.job_id, lost.preparation_ref
+FROM worker_rounds r
+JOIN worker_rounds prior ON prior.worker_id = r.worker_id AND prior.ordinal = r.ordinal - 1
+JOIN worker_workspace_preparations lane ON lane.worker_id = r.worker_id
+  AND lane.created_at >= r.created_at AND (r.settled_at IS NULL OR lane.created_at <= r.settled_at)
+JOIN worker_workspace_preparations lost ON lost.worker_id = lane.worker_id AND lost.generation = lane.generation - 1
+WHERE r.job_id = ?
+  AND (lane.source_result_id IS NULL OR lane.source_result_id IS lost.source_result_id)
+ORDER BY lane.generation LIMIT 1
+`
+
+type GetRoundOfLostLaneRow struct {
+	JobID          string `json:"job_id"`
+	PreparationRef string `json:"preparation_ref"`
+}
+
+// The round before the job's, whose lane was lost, when the job's round began in the lane that
+// replaced it. A lane that follows a landing or a rejection names that result; one that replaces a
+// lost lane names no result, or the one the lost lane already followed.
+func (q *Queries) GetRoundOfLostLane(ctx context.Context, jobID string) (GetRoundOfLostLaneRow, error) {
+	row := q.db.QueryRowContext(ctx, getRoundOfLostLane, jobID)
+	var i GetRoundOfLostLaneRow
+	err := row.Scan(&i.JobID, &i.PreparationRef)
+	return i, err
+}
+
 const getUnsettledWorkerRound = `-- name: GetUnsettledWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
        execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief

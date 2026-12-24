@@ -13356,7 +13356,7 @@ func (v WorkerListResponse) MarshalJSON() ([]byte, error) {
 	return literaljson.Marshal(value)
 }
 
-// WorkerMissingWork Changes that may be missing from a worker's workspace because its round was interrupted.
+// WorkerMissingWork Changes that may be missing from a worker's workspace after an interruption.
 type WorkerMissingWork struct {
 	// Changed paths that were not saved when the round was interrupted.
 	Paths        []string `json:"paths,omitempty"`

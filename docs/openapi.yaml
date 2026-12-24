@@ -43886,7 +43886,7 @@ components:
     WorkerMissingWork:
       x-go-generate: true
       type: object
-      description: Changes that may be missing from a worker's workspace because its round was interrupted.
+      description: Changes that may be missing from a worker's workspace after an interruption.
       additionalProperties: false
       properties:
         paths:

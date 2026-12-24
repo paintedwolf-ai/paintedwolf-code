@@ -139,6 +139,26 @@ func TestAnInterruptedRoundSaysWhatMayBeMissing(t *testing.T) {
 	}
 }
 
+// A round whose workspace could not be rebuilt ends. The next one, in a new workspace, is told what
+// was in the lost one, and the round after it is not.
+func TestTheRoundAfterALostWorkspaceIsToldWhatItHeld(t *testing.T) {
+	w := newLaneWorker(t)
+	w.loseLane(w.startRound("job-1"))
+	w.bindWorkspace(materializedSelector())
+	w.useRecords(w.records)
+	next := w.startRound("job-2")
+	told := w.missingWork()
+	if told == nil || !slices.Contains(told.Paths, "app.txt") || len(told.Folders) != 1 || !quarantineHolds(t, told.Folders[0], "only-copy\n") {
+		t.Fatalf("after the lost workspace: %+v", told)
+	}
+	writeTreeFile(t, next.WorkspaceRoot, "app.txt", "second try\n")
+	w.settleWithoutResult("job-2", "complete")
+	w.startRound("job-3")
+	if told := w.missingWork(); told != nil {
+		t.Fatalf("in the round after it: %+v", told)
+	}
+}
+
 // missingWork is what the running round's worker and its coordinator are told, which is the same.
 func (w *laneWorker) missingWork() *api.WorkerMissingWork {
 	w.t.Helper()
