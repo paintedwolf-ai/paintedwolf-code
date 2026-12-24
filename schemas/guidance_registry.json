@@ -3062,7 +3062,7 @@
       "branch_instruction": "Complete Phase 4 review depth before critics",
       "category": "recoverable",
       "emit": "rule:spec",
-      "summary": "The blueprint must say how deep the review goes before critic Tasks"
+      "summary": "Review depth required before critic Tasks"
     },
     "SPEC_POSTURE_STATE_FORBIDDEN": {
       "branch_instruction": "Keep plan progress in the blueprint workflow; state tracking tools are build-only",
