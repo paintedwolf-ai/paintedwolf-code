@@ -3,7 +3,7 @@ id: COMMAND_START_NOT_RECORDED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.worker_leg]
 when: paintedwolf.rejection_code == "COMMAND_START_NOT_RECORDED"
 effect: block
 x-paintedwolf-category: recoverable
@@ -12,9 +12,14 @@ message: The files could not be recorded before the command
 what: The command did not start, because the host could not record how the files looked before it.
 cause: The host's own storage failed for this command. The command itself is not at fault.
 why: Without that record, nobody could undo what the command changes.
-fix: The turn ends here. When the work continues, run the command once more. If it is refused again, stop and tell the user that file history cannot be saved. They can free disk space or restart Painted Wolf Code.
+fix: The turn ends here. When the work continues, run the command once more. If it is refused again, stop and tell the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} that file history cannot be saved. They can free disk space or restart Painted Wolf Code.
 instead: Commands that cannot change files still run. Other ways to run this command are refused for the same reason, so do not look for a way around it.
 x-paintedwolf-scenarios:
   - id: default
     vars:
       tool: command
+  - id: worker_leg
+    vars:
+      tool: command
+      profile: implement
+      worker_leg: true
