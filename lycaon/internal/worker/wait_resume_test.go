@@ -181,6 +181,8 @@ func (parkingExecutor) Execute(context.Context, api.WorkerTask, WorkerRunContext
 	return api.WorkerResult{Status: string(api.WorkerStatusWaiting), Response: "parked"}, nil
 }
 
+func (parkingExecutor) AbortWorkerRuntime(context.Context, api.WorkerTask) error { return nil }
+
 // The poller reports a parked job only once its parked state is stored, so
 // what it finds unread was not found by the instruction's sender.
 func TestPollerReportsAJobOnceItIsParked(t *testing.T) {

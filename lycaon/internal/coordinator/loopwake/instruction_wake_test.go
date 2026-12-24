@@ -122,10 +122,10 @@ func TestUnreadInstructionEndsAParkedWorkersWait(t *testing.T) {
 					}
 					return
 				}
-				<-call.interrupted
 				if winner.Kind != "program_done" || winner.Outcome != awaitstore.OutcomeInterrupted || winner.Report != partial {
 					t.Fatalf("the resume lost the program's result: %+v", winner)
 				}
+				<-call.interrupted
 				call.parked.Settle(t.Context(), "late result", nil)
 				if status, late := f.lease(t, leaseID); status != "resolved" || late.Report != partial {
 					t.Fatalf("the program's late end rewrote its interruption: %s %+v", status, late)
