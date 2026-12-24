@@ -179,11 +179,10 @@ func (w *indexWalk) publishFinal(ctx context.Context, epoch repochange.Epoch) er
 // attaches. When that cannot be told, the first reader reads them instead.
 func (w *indexWalk) warmAttached(ctx context.Context) {
 	attached, err := repochange.RootAttached(ctx, w.store.root.watchRoot())
-	if err != nil {
+	if err != nil && ctx.Err() == nil {
 		slog.WarnContext(ctx, "Declarations not read ahead: attachment unknown", "root", w.store.root.ID, "error", err)
-		return
 	}
-	if attached {
+	if err == nil && attached {
 		w.store.stores.WarmDeclarations(ctx, w.store.projectID, w.store.root, FileScope{Audience: HumanAudience, IncludeHidden: true}, nil)
 	}
 }
