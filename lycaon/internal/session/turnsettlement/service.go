@@ -21,7 +21,7 @@ type Sessions interface {
 	SetSessionStatus(context.Context, string, api.SessionStatus) error
 }
 type Gate interface {
-	InProgress(context.Context, string) bool
+	InProgress(context.Context, string) (bool, error)
 }
 type WorkflowDomains struct {
 	Phases  WorkflowPhases

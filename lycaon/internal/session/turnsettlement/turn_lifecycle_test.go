@@ -23,7 +23,7 @@ import (
 
 type stubGate struct{ inProgress bool }
 
-func (g stubGate) InProgress(context.Context, string) bool { return g.inProgress }
+func (g stubGate) InProgress(context.Context, string) (bool, error) { return g.inProgress, nil }
 
 type stubWorkflowPhases struct{}
 
@@ -95,6 +95,44 @@ func TestFinishAndSettlePendingPreservesCloseoutBlockedWithoutFailingTurn(t *tes
 	testutil.FailErr(t, "read settled session", err)
 	if updated.Status != api.SessionStatusIdle {
 		t.Fatalf("session status = %s, want idle", updated.Status)
+	}
+}
+
+type unreadGate struct{ err error }
+
+func (g *unreadGate) InProgress(context.Context, string) (bool, error) { return false, g.err }
+
+// A finished turn whose chat may be stopping is neither dropped as stopped nor
+// settled: it stays pending until the store can say.
+func TestAFinishedTurnWaitsWhileItsStopIsNotKnown(t *testing.T) {
+	ctx := t.Context()
+	sessionStore := storetest.New(t, "proj-1")
+	sess, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{}, "proj-1")
+	testutil.FailErr(t, "create session", err)
+	testutil.FailErr(t, "mark session busy", sessionStore.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
+	gate := &unreadGate{err: errors.New("store cannot be read")}
+	status := execution.NewStatus(sessionStore.Sessions, sessionStore.Transcript)
+	status.SetPublisher(&events.Publisher{Hub: events.NewMemoryHub()})
+	svc := New(sessionStore.Sessions, gate, &promptstate.MutexRegistry{}, status, nil, &batchcontrol.Service{})
+	svc.SetRuntime(coordinator.NewRuntime(coordinator.RuntimeDeps{}))
+
+	svc.Begin(sess.ID)
+	testutil.FailErr(t, "finish turn", svc.Finish(ctx, sess.ID, false, false, ""))
+	if err := svc.SettlePending(ctx, sess.ID); !errors.Is(err, gate.err) || !svc.Pending(sess.ID) {
+		t.Fatalf("settle while the stop is not known: %v, pending %v", err, svc.Pending(sess.ID))
+	}
+	held, err := sessionStore.Sessions.Get(ctx, sess.ID)
+	testutil.FailErr(t, "read held session", err)
+	if held.Status != api.SessionStatusBusy {
+		t.Fatalf("session is %s before the store could be read", held.Status)
+	}
+
+	gate.err = nil
+	testutil.FailErr(t, "settle once the store works", svc.SettlePending(ctx, sess.ID))
+	settled, err := sessionStore.Sessions.Get(ctx, sess.ID)
+	testutil.FailErr(t, "read settled session", err)
+	if settled.Status == api.SessionStatusBusy || svc.Pending(sess.ID) {
+		t.Fatalf("session is %s, pending %v", settled.Status, svc.Pending(sess.ID))
 	}
 }
 
