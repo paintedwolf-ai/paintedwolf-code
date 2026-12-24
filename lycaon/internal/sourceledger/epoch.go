@@ -143,63 +143,6 @@ func ensureProjectEpochQuery(ctx context.Context, q *db.Queries, cache *TxBatchC
 	return ensureProjectEpochDB(ctx, q, projectID)
 }
 
-// ResetSourceHistory resets a project's source-history ordinal to 0, clears
-// prior-epoch effects, and mints a new opaque epoch unequal to the previous one.
-func (s *Store) ResetSourceHistory(ctx context.Context, projectID string) (string, error) {
-	return s.resetSourceHistory(ctx, projectID, "")
-}
-
-func (s *Store) resetSourceHistory(ctx context.Context, projectID, requestedEpoch string) (string, error) {
-	if s == nil || s.sqlDB == nil {
-		return "", fmt.Errorf("ledger not configured")
-	}
-	s.recordMu.Lock()
-	defer s.recordMu.Unlock()
-	tx, err := s.sqlDB.BeginTx(ctx, nil)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = tx.Rollback() }()
-	var oldEpoch string
-	if err := tx.QueryRowContext(ctx, `SELECT source_history_epoch FROM projects WHERE id = ?`, projectID).Scan(&oldEpoch); err != nil {
-		return "", fmt.Errorf("read current source_history_epoch: %w", err)
-	}
-	newEpoch := strings.TrimSpace(requestedEpoch)
-	if newEpoch == "" || newEpoch == oldEpoch {
-		for {
-			newEpoch = uuid.NewString()
-			if newEpoch != oldEpoch {
-				break
-			}
-		}
-	}
-	// Clear project source-history tables in foreign-key order so resetting
-	// source_history_ordinal to 0 starts a clean new epoch without colliding
-	// with prior-epoch source_versions.seq or source_effects.ordinal values.
-	for _, stmt := range []string{
-		`DELETE FROM source_line_attr WHERE project_id = ?`,
-		`DELETE FROM source_agent_presentations WHERE project_id = ?`,
-		`DELETE FROM source_head_entries WHERE project_id = ?`,
-		`DELETE FROM source_effects WHERE project_id = ?`,
-		`DELETE FROM source_versions WHERE project_id = ?`,
-		`DELETE FROM source_files WHERE project_id = ?`,
-		`DELETE FROM source_directories WHERE project_id = ?`,
-		`DELETE FROM source_checkpoints WHERE project_id = ?`,
-		`DELETE FROM source_operations WHERE project_id = ?`,
-	} {
-		if _, err := tx.ExecContext(ctx, stmt, projectID); err != nil {
-			return "", fmt.Errorf("clear source history on reset (%s): %w", stmt, err)
-		}
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE projects SET source_history_epoch = ?, source_history_ordinal = 0 WHERE id = ?`, newEpoch, projectID); err != nil {
-		return "", fmt.Errorf("reset project source history epoch: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return "", err
-	}
-	return newEpoch, nil
-}
-
 // QueryRootEffects reads the project's (epoch, ordinal) revision and ordered
 // source_effects for one root and branch within a single read transaction snapshot.
 // When q.HeldEpoch is non-empty and unequal to the current epoch, it returns
