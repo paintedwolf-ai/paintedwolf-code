@@ -97,6 +97,8 @@ type Promoter struct {
 	seq     atomic.Uint64
 	applyMu sync.Mutex
 	targets *promotionTargets
+	// view is what previews read: the targets, or the targets with planned changes over them.
+	view targetView
 }
 
 // NewPromoter creates a Promoter bound to a Store and target roots.
@@ -108,13 +110,12 @@ func NewPromoter(cfg PromoterConfig) (*Promoter, error) {
 		return nil, fmt.Errorf("checkpoint: PrimaryRoot %q names no target root", cfg.PrimaryRoot)
 	}
 	cfg.TargetRoots = maps.Clone(cfg.TargetRoots)
-	return &Promoter{cfg: cfg, targets: &promotionTargets{store: cfg.Store, roots: cfg.TargetRoots, ops: &SourceOps{}}}, nil
+	targets := &promotionTargets{store: cfg.Store, roots: cfg.TargetRoots, ops: &SourceOps{}}
+	return &Promoter{cfg: cfg, targets: targets, view: targets}, nil
 }
 
 // Preview computes a deterministic three-way promotion preview solely from the immutable checkpoint.
 func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPreview, error) {
-	pr.targets.holdRoots()
-	defer pr.targets.releaseRoots()
 	m, err := pr.cfg.Store.LoadManifest(req.CheckpointID)
 	if err != nil {
 		return nil, err
@@ -122,7 +123,12 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 	if err := validatePreviewOwnership(m, req); err != nil {
 		return nil, err
 	}
+	return pr.previewManifest(m, req.Resolutions)
+}
 
+func (pr *Promoter) previewManifest(m Manifest, resolutions map[layeredfs.QualifiedPath]ConflictResolution) (*PromotionPreview, error) {
+	pr.targets.holdRoots()
+	defer pr.targets.releaseRoots()
 	targetObs := make(map[string]TargetObservation, len(m.Entries))
 	observedByTarget := make(map[string]TargetObservation, len(m.SourceObservations)+len(m.Entries))
 	observeCached := func(qpath layeredfs.QualifiedPath) (TargetObservation, error) {
@@ -131,7 +137,7 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 			cur.Path = qpath
 			return cur, nil
 		}
-		cur, err := pr.targets.observeTarget(qpath)
+		cur, err := pr.view.observeTarget(qpath)
 		if err != nil {
 			return TargetObservation{}, err
 		}
@@ -168,7 +174,7 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 				return nil, err
 			}
 			if observed == nil {
-				if resolution, ok := req.Resolutions[entry.Path]; ok && resolution.Choice == ResolutionKeepTarget {
+				if resolution, ok := resolutions[entry.Path]; ok && resolution.Choice == ResolutionKeepTarget {
 					continue
 				}
 				conflict := newConflict(entry, cur, ConflictDirectoryReplaced, "directory contains target entries without matching deleted checkpoint bases")
@@ -184,7 +190,7 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 			return nil, err
 		}
 		requiresVerify = requiresVerify || mergedThreeWay
-		if res, ok := req.Resolutions[entry.Path]; ok {
+		if res, ok := resolutions[entry.Path]; ok {
 			resolved, rErr := applyConflictResolution(entry, cur, res)
 			if rErr != nil {
 				return nil, rErr
