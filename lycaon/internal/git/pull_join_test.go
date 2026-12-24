@@ -2,6 +2,8 @@ package git
 
 import (
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,49 +37,89 @@ func divergedClone(t *testing.T) string {
 	return mine
 }
 
+// checkoutState is everything a person could lose: the branch and commit, the
+// index, and every file on disk, ignored ones included.
 func checkoutState(t *testing.T, dir string) string {
 	t.Helper()
-	return gittest.Run(t, dir, "rev-parse", "HEAD") + gittest.Run(t, dir, "ls-files", "--stage") + gittest.Run(t, dir, "status", "--porcelain")
+	state := gittest.Run(t, dir, "rev-parse", "--abbrev-ref", "HEAD") + gittest.Run(t, dir, "rev-parse", "HEAD") +
+		gittest.Run(t, dir, "ls-files", "--stage") + gittest.Run(t, dir, "status", "--porcelain", "--ignored")
+	testutil.FailErr(t, "read the files", filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			if entry != nil && entry.Name() == ".git" {
+				return fs.SkipDir
+			}
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		state += fmt.Sprintf("%s %s %q\n", path, info.Mode(), raw)
+		return err
+	}))
+	return state
 }
 
-// A person's pull that cannot finish leaves the checkout as it was and says
-// what stopped it.
-func TestAPullThatCannotFinishIsTakenBack(t *testing.T) {
+// uncommittedWork is what a person can have in a checkout besides commits.
+var uncommittedWork = map[string]func(t *testing.T, dir string){
+	"nothing":            func(*testing.T, string) {},
+	"an edit elsewhere":  func(t *testing.T, dir string) { putFile(t, dir, "mine.txt", "edited\n") },
+	"an edit in the way": func(t *testing.T, dir string) { putFile(t, dir, "shared.txt", "edited\n") },
+	"a staged edit": func(t *testing.T, dir string) {
+		putFile(t, dir, "mine.txt", "staged\n")
+		gittest.Run(t, dir, "add", "mine.txt")
+		putFile(t, dir, "mine.txt", "edited after\n")
+	},
+	"a deleted file": func(t *testing.T, dir string) {
+		testutil.FailErr(t, "remove", os.Remove(filepath.Join(dir, "base.txt")))
+	},
+	"a new file":            func(t *testing.T, dir string) { putFile(t, dir, "new.txt", "new\n") },
+	"a new file in the way": func(t *testing.T, dir string) { putFile(t, dir, "theirs.txt", "my own\n") },
+	"an ignored file in the way": func(t *testing.T, dir string) {
+		putFile(t, dir, ".git/info/exclude", "theirs.txt\n")
+		putFile(t, dir, "theirs.txt", "my own\n")
+	},
+	"an open merge": func(t *testing.T, dir string) {
+		gittest.Run(t, dir, "checkout", "-b", "side", "HEAD~1")
+		putFile(t, dir, "side.txt", "side\n")
+		gittest.CommitAll(t, dir, "side")
+		gittest.Run(t, dir, "checkout", "main")
+		gittest.Run(t, dir, "merge", "--no-commit", "--no-ff", "side")
+	},
+}
+
+func putFile(t *testing.T, dir, name, content string) {
+	t.Helper()
+	testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644))
+}
+
+// A person's pull that conflicts leaves the branch, the index and every file
+// as they were, whatever was uncommitted, and says what stopped it.
+func TestAPullThatConflictsLosesNoUncommittedWork(t *testing.T) {
 	t.Parallel()
 	for _, join := range []PullJoin{PullByMerge, PullByRebase} {
-		for name, c := range map[string]struct {
-			prepare  func(t *testing.T, dir string)
-			conflict bool
-			// open is the change the person had begun; it stays open.
-			open string
-		}{
-			"conflict": {prepare: func(*testing.T, string) {}, conflict: true},
-			"unfinished edit": {prepare: func(t *testing.T, dir string) {
-				testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(dir, "shared.txt"), []byte("edited\n"), 0o644))
-			}},
-			"open merge": {open: "merge", prepare: func(t *testing.T, dir string) {
-				gittest.Run(t, dir, "checkout", "-b", "side", "HEAD~1")
-				testutil.FailErr(t, "write", os.WriteFile(filepath.Join(dir, "side.txt"), []byte("side\n"), 0o644))
-				gittest.CommitAll(t, dir, "side")
-				gittest.Run(t, dir, "checkout", "main")
-				gittest.Run(t, dir, "merge", "--no-commit", "--no-ff", "side")
-			}},
-		} {
-			t.Run(string(join)+" "+name, func(t *testing.T) {
+		for name, begin := range uncommittedWork {
+			t.Run(string(join)+" with "+name, func(t *testing.T) {
 				t.Parallel()
 				dir := divergedClone(t)
-				c.prepare(t, dir)
+				begin(t, dir)
+				repo, err := discoverRepo(dir)
+				testutil.FailErr(t, "discover", err)
+				open, err := operationInProgress(repo)
+				testutil.FailErr(t, "read the open change", err)
 				before := checkoutState(t, dir)
-				err := NewManager().PullRef(t.Context(), dir, PullRequest{Join: join})
+
+				err = NewManager().PullRef(t.Context(), dir, PullRequest{Join: join})
 				var conflict *MergeConflictError
 				var failed *PullFailed
 				switch {
 				case errors.As(err, &conflict):
-					if !c.conflict || !slices.Equal(conflict.Paths, []string{"shared.txt"}) {
+					if !slices.Equal(conflict.Paths, []string{"shared.txt"}) {
 						t.Fatalf("conflict in %v", conflict.Paths)
 					}
 				case errors.As(err, &failed):
-					if c.conflict || failed.Reason == "" || strings.Contains(failed.Reason, "hint:") {
+					if name == "nothing" || name == "a new file" || failed.Reason == "" || strings.Contains(failed.Reason, "hint:") {
 						t.Fatalf("reason %q", failed.Reason)
 					}
 				default:
@@ -86,12 +128,29 @@ func TestAPullThatCannotFinishIsTakenBack(t *testing.T) {
 				if after := checkoutState(t, dir); after != before {
 					t.Fatalf("the checkout changed:\n%s\nwant\n%s", after, before)
 				}
-				repo, _ := discoverRepo(dir)
-				if open, err := operationInProgress(repo); err != nil || open != c.open {
-					t.Fatalf("left %q open (%v), want %q", open, err, c.open)
+				if still, err := operationInProgress(repo); err != nil || still != open {
+					t.Fatalf("left %q open (%v), want %q", still, err, open)
 				}
 			})
 		}
+	}
+}
+
+// A file this side stopped tracking and keeps on disk does not stop a merge
+// that leaves it alone.
+func TestAMergingPullKeepsAFileThatIsNoLongerTracked(t *testing.T) {
+	t.Parallel()
+	dir := divergedClone(t)
+	gittest.Run(t, dir, "reset", "--soft", "HEAD~1")
+	gittest.Run(t, dir, "checkout", "HEAD", "--", "shared.txt")
+	gittest.Run(t, dir, "rm", "--cached", "base.txt")
+	putFile(t, dir, ".git/info/exclude", "base.txt\n")
+	gittest.Run(t, dir, "commit", "-m", "keep base.txt to myself")
+	putFile(t, dir, "base.txt", "my own\n")
+	testutil.FailErr(t, "pull", NewManager().PullRef(t.Context(), dir, PullRequest{Join: PullByMerge}))
+	kept, err := os.ReadFile(filepath.Join(dir, "base.txt"))
+	if err != nil || string(kept) != "my own\n" {
+		t.Fatalf("base.txt = %q, %v", kept, err)
 	}
 }
 
