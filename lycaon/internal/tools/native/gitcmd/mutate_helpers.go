@@ -36,7 +36,11 @@ func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out
 	case git.OperationFailed:
 		writeLine(stderr, diag)
 		code := max(res.ExitCode, 1)
-		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
+		certainty := toolcontract.EffectNone
+		if len(res.Changed) > 0 {
+			certainty = toolcontract.EffectUnknown
+		}
+		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: certainty}, nil
 	case git.OperationNoOp:
 		if !quiet && diag != "" {
 			writeLine(diagnostics, diag)

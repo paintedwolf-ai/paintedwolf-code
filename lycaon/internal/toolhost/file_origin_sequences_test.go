@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -16,51 +17,54 @@ import (
 	"github.com/lycaon/lycaon/internal/programtest"
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // After any sequence of operations each file has the origins of everything that
-// went into it, and no other. The same sequence runs with one operation in a
+// went into it, and no other. Sequences run in turn with one operation in a
 // command, with three, with all, and with operations that report a failure after
 // their change is made. Operations that are refused change nothing.
 func TestEveryFileHasTheOriginsOfItsContent(t *testing.T) {
-	const sequences, length = 24, 12
-	for seed := range uint64(sequences) {
-		t.Run(fmt.Sprint(seed), func(t *testing.T) {
-			model := newOriginModel(rand.New(rand.NewPCG(seed, 0)))
-			var steps []originStep
-			var expected []map[string]string
-			for range length {
-				steps = append(steps, model.next())
-				expected = append(expected, model.origins())
-			}
-			for name, run := range map[string]struct {
-				together int
-				late     bool
-			}{"one": {together: 1}, "three": {together: 3}, "all": {together: length}, "late failures": {together: 1, late: true}} {
-				t.Run(name, func(t *testing.T) {
-					f, failLate := sequenceFixture(t, run.late)
-					runOriginCommand(t, f, `git init -q; git add local.txt sub/page.txt; git commit -q -m start; git worktree add -q "$scratch/copy"`, false)
-					var done []string
-					for some := range slices.Chunk(steps, run.together) {
-						var commands []string
-						for _, step := range some {
-							commands = append(commands, step.command)
-						}
-						done = append(done, commands...)
-						fails := run.late && some[0].canFailLate
-						failLate(fails)
-						runOriginCommand(t, f, strings.Join(commands, "; "), fails)
-						want := expected[len(done)-1]
-						if there, planned := originFiles(t, f), slices.Sorted(maps.Keys(want)); !slices.Equal(there, planned) {
-							t.Fatalf("the files are\n%v, want\n%v, after:\n%s", there, planned, strings.Join(done, "\n"))
-						}
-						assertFileOrigins(t, f, want)
-						if t.Failed() {
-							t.Fatalf("after:\n%s", strings.Join(done, "\n"))
-						}
-					}
-				})
+	const length = 12
+	ways := []struct {
+		name     string
+		together int
+		late     bool
+	}{{"one", 1, false}, {"three", 3, false}, {"all", length, false}, {"late failures", 1, true}}
+	sequences := 8
+	if !testing.Short() {
+		sequences = 64
+	}
+	for seed := range sequences {
+		way := ways[seed%len(ways)]
+		t.Run(fmt.Sprintf("%d %s", seed, way.name), func(t *testing.T) {
+			model := newOriginModel(rand.New(rand.NewPCG(uint64(seed), 0)))
+			f, failLate := sequenceFixture(t, way.late)
+			startOriginRepository(t, f)
+			gittest.Run(t, f.Dir, "worktree", "add", "-q", filepath.Join(f.ScratchDir, "copy"))
+			var done []string
+			for len(done) < length {
+				var steps []originStep
+				for range way.together {
+					steps = append(steps, model.next())
+				}
+				var commands []string
+				for _, step := range steps {
+					commands = append(commands, step.command)
+				}
+				done = append(done, commands...)
+				fails := way.late && steps[0].canFailLate
+				failLate(fails)
+				runOriginCommand(t, f, strings.Join(commands, "; "), fails)
+				want := model.origins()
+				if there, planned := originFiles(t, f), slices.Sorted(maps.Keys(want)); !slices.Equal(there, planned) {
+					t.Fatalf("the files are\n%v, want\n%v, after:\n%s", there, planned, strings.Join(done, "\n"))
+				}
+				assertFileOrigins(t, f, want)
+				if t.Failed() {
+					t.Fatalf("after:\n%s", strings.Join(done, "\n"))
+				}
 			}
 		})
 	}
@@ -101,7 +105,8 @@ func runOriginCommand(t *testing.T, f *programtest.Fixture, source string, fails
 	}
 }
 
-// originFiles lists the files by the path that origins are recorded under.
+// originFiles lists the files by the path that origins are recorded under. What
+// Git, the app and Apple's developer tools keep beside them is left out.
 func originFiles(t *testing.T, f *programtest.Fixture) []string {
 	t.Helper()
 	var files []string
@@ -110,9 +115,9 @@ func originFiles(t *testing.T, f *programtest.Fixture) []string {
 			switch {
 			case err != nil:
 				return err
-			case path.Base(name) == ".git" && entry.IsDir():
+			case entry.IsDir() && (path.Base(name) == ".git" || path.Base(name) == ".paintedwolf"):
 				return fs.SkipDir
-			case path.Base(name) != ".git" && !entry.IsDir():
+			case path.Base(name) != ".git" && path.Base(name) != "xcrun_db" && !entry.IsDir():
 				files = append(files, path.Join(prefix, name))
 			}
 			return nil

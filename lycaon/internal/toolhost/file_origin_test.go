@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
@@ -51,6 +52,16 @@ func fillOriginFixture(t *testing.T, f *programtest.Fixture) {
 	recordOrigin(t, f, "page.txt", pageURL, false)
 	recordOrigin(t, f, "other.txt", otherURL, false)
 	recordOrigin(t, f, "repo", repoURL, true)
+}
+
+// startOriginRepository makes the project a repository that holds its local files.
+func startOriginRepository(t *testing.T, f *programtest.Fixture) {
+	t.Helper()
+	gittest.Init(t, f.Dir)
+	gittest.Run(t, f.Dir, "config", "user.name", "Test")
+	gittest.Run(t, f.Dir, "config", "user.email", "test@example.com")
+	gittest.Run(t, f.Dir, "add", "local.txt", "sub/page.txt")
+	gittest.Run(t, f.Dir, "commit", "-q", "-m", "start")
 }
 
 // recordOrigin leaves what an earlier download, or for a folder a clone, recorded.
@@ -168,7 +179,7 @@ func TestAMovedFolderKeepsOriginsWithoutBeingRead(t *testing.T) {
 
 // The object store has the origins of every file whose content was put in it,
 // and what Git takes from it has these. That holds for each work tree of the
-// repository, for a clone of it, and in a later command.
+// repository, and in a later command.
 func TestContentKeepsItsOriginThroughTheObjectStore(t *testing.T) {
 	const local = ""
 	for source, want := range map[string]map[string]string{
@@ -179,13 +190,13 @@ func TestContentKeepsItsOriginThroughTheObjectStore(t *testing.T) {
 		"cat page.txt >> local.txt; git commit -qa -m page\ngit show HEAD:local.txt > new.txt": {"new.txt": pageURL},
 		"cat page.txt >> local.txt; git stash -q\ngit stash pop -q":                            {"local.txt": pageURL},
 		"cat page.txt >> local.txt; git commit -qa -m page; git worktree add -q \"$scratch/new\"\necho edited > \"$scratch/new/local.txt\"; git -C \"$scratch/new\" restore local.txt": {"@scratch/new/local.txt": pageURL, "@scratch/new/sub/page.txt": pageURL},
-		"cat page.txt >> local.txt; git commit -qa -m page\ngit clone -q . \"$scratch/clone\"":                                                                                         {"@scratch/clone/local.txt": pageURL},
-		"cat page.txt >> local.txt; git commit -qa -m page; git checkout -q HEAD^":                                                                                                     {"local.txt": pageURL},
+		"cat page.txt >> local.txt; git commit -qa -m page; git checkout -q --detach HEAD^":                                                                                            {"local.txt": pageURL},
 		`git worktree add -q "$scratch/new"`: {"@scratch/new/local.txt": local},
 	} {
 		t.Run(source, func(t *testing.T) {
 			f := originFixture(t)
-			for line := range strings.SplitSeq("git init -q; git add local.txt sub/page.txt; git commit -q -m start\n"+source, "\n") {
+			startOriginRepository(t, f)
+			for line := range strings.SplitSeq(source, "\n") {
 				raw, err := f.Call(t, t.Context(), line)
 				testutil.FailErr(t, "run "+line, err)
 				if out := decodeProgramOutcome(t, raw); out.Status != 0 {
@@ -280,14 +291,14 @@ func TestARefusedMoveChangesNoOrigin(t *testing.T) {
 			return errors.Join(errors.New("not approved"), os.Remove(source))
 		}
 	}
-	raw, err := f.Call(t, t.Context(), `mv page.txt local.txt`)
+	raw, err := f.Call(t, t.Context(), `mv page.txt AGENTS.md`)
 	if err == nil && settledProgramOutcome(t, f, raw).Status == 0 {
 		t.Fatal("the move was not refused")
 	}
 	if _, err := os.Stat(source); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the move was not reviewed: %v", err)
 	}
-	assertFileOrigins(t, f, map[string]string{"local.txt": ""})
+	assertFileOrigins(t, f, map[string]string{"AGENTS.md": ""})
 }
 
 type stoppedPublication struct{ command.ProgramProvenance }

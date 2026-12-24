@@ -171,6 +171,8 @@ Git runs in a hermetic boundary: repository configuration cannot gain execution,
 
 Fetched pages, tool output, MCP results, project prose and model output are data. A chat has read network content when text from beyond this machine reaches its transcript, or when it reads workspace content carrying external custody.
 
+**A file keeps its origin wherever a command puts it.** The operation that writes, joins, moves or removes a file reports it (`evidence.FileChange`), and the command's record holds the origins of each path. "No outside origin" is written down like any other origin, and an origin that cannot be known counts as outside. Content stored in a Git repository joins the origins of that repository, so what Git puts back carries them.
+
 ### Rule of two
 
 The host avoids combining private data, untrusted content and external communication in one unbounded path; where a workflow needs all three, confinement, screening and approval reduce the combined authority. Untrusted content is framed as data, markup renders sanitized, and remote images never load in the app.
