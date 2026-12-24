@@ -410,7 +410,7 @@ func TestReaperKeepsDirectoriesWhileAProcessIsUnaccountedFor(t *testing.T) {
 				ops := table.ops()
 				reapWithOps(strings.NewReader(fmt.Sprintf("+g%d\n+d%s\n", fakeSession, scratch)), reaperOps{
 					processTable: ops.processTable, stopPoll: ops.stopPoll,
-					markedProcesses: func(string) []osprocess.Incarnation { return nil },
+					markedProcesses: func(string) ([]osprocess.Incarnation, error) { return nil, nil },
 				})
 				if leader.state != osprocess.StateExited {
 					t.Error("the leader survived")
@@ -423,6 +423,24 @@ func TestReaperKeepsDirectoriesWhileAProcessIsUnaccountedFor(t *testing.T) {
 					t.Errorf("directory stat = %v with every process accounted for = %t", err, accounted)
 				}
 			})
+		}
+	}
+}
+
+// The rule is the same for a mark whose processes cannot be listed.
+func TestReaperKeepsAMarkWhoseProcessesCannotBeListed(t *testing.T) {
+	for _, listErr := range []error{nil, syscall.EAGAIN} {
+		mark := filepath.Join(t.TempDir(), "mark")
+		testutil.FailErr(t, "create mark", os.Mkdir(mark, 0o700))
+		for _, name := range []string{"own", "foreign"} {
+			testutil.FailErr(t, "write marker", os.WriteFile(filepath.Join(mark, name), nil, 0o400))
+		}
+		reapWithOps(strings.NewReader("+b"+mark+"\n"), reaperOps{
+			processTable:    (&fakeProcessTable{}).ops().processTable,
+			markedProcesses: func(string) ([]osprocess.Incarnation, error) { return nil, listErr },
+		})
+		if _, err := os.Stat(mark); errors.Is(err, os.ErrNotExist) != (listErr == nil) {
+			t.Errorf("mark stat = %v after listing its processes returned %v", err, listErr)
 		}
 	}
 }
