@@ -2,8 +2,7 @@ import { createSettingsDraft } from "../../settings/settings-draft.ts";
 import { Show, createEffect, createSignal, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ModelPolicy, ModelPolicyPatch } from "../../api/types.ts";
-import type { AppStore } from "../../store/app-state-model.ts";
-import type { SettingsStore } from "../../store/settings-store.ts";
+import type { ProjectSettingsStore } from "../../store/settings-store.ts";
 import {
   assignmentPatch,
   cloneModelPolicy,
@@ -18,19 +17,12 @@ import { PROJECT_SETTINGS_OVERLAY_COPY } from "../../settings/security/project-s
 import { MODELS_SETTINGS_COPY } from "../../settings/providers/models-settings-copy.ts";
 import { AI_PROVIDERS_SECTION_LABEL } from "../../settings/settings-nav-model.ts";
 import { createSettingsAutoSave } from "../../settings/settings-auto-save.ts";
-import { resolveProjectSettingsScope } from "../../settings/settings-scope.ts";
-import type { createProjectsStore } from "../../store/projects-store.ts";
 import { ModelPolicyPanel } from "./ModelPolicyPanel.tsx";
 import { ThinkingOverridesPanel } from "./ThinkingOverridesPanel.tsx";
 
-type ProjectsStore = ReturnType<typeof createProjectsStore>;
-
 type Props = {
   client: LycaonClient;
-  appStore: AppStore;
-  settingsStore: SettingsStore;
-  projects: ProjectsStore;
-  projectDir?: string;
+  settingsStore: ProjectSettingsStore;
   counterpartLabel?: string;
   onOpenCounterpart?: () => void;
 };
@@ -67,9 +59,7 @@ export function ModelsEditor(props: Props) {
   };
   const [editingProject, setEditingProject] = createSignal<string>();
   const projectOverrideEnabled = () =>
-    hasStoredAssignments() || (editingProject() !== undefined && editingProject() === projectScope().projectId);
-  const projectScope = () =>
-    resolveProjectSettingsScope(props.projectDir, props.projects.state.projects);
+    hasStoredAssignments() || (editingProject() !== undefined && editingProject() === props.settingsStore.projectId);
 
   createEffect(() => [props.client, props.settingsStore.state.modelPolicy] as const, ([client]) => {
     let active = true;
@@ -97,14 +87,14 @@ export function ModelsEditor(props: Props) {
     save: async () => {
       const policy = draft();
       if (!policy) return;
-      props.settingsStore.actions.setError(undefined);
+      const store = props.settingsStore;
+      store.actions.setError(undefined);
       try {
-        const { projectId } = projectScope();
-        const patch = assignmentPatch(policy, props.settingsStore.state.modelPolicy);
-        const updated = await props.client.updateModelPolicySettings(patch, projectId);
-        props.settingsStore.actions.setModelPolicy(updated);
+        const patch = assignmentPatch(policy, store.state.modelPolicy);
+        const updated = await props.client.updateModelPolicySettings(patch, store.projectId);
+        store.actions.setModelPolicy(updated);
       } catch (err) {
-        props.settingsStore.actions.setError(
+        store.actions.setError(
           err instanceof Error ? err.message : String(err),
         );
       }
@@ -120,25 +110,27 @@ export function ModelsEditor(props: Props) {
   );
 
   const applyProjectOverride = async (enabled: boolean) => {
-    const { projectId } = projectScope();
+    const store = props.settingsStore;
     if (enabled) {
-      setEditingProject(projectId);
+      setEditingProject(store.projectId);
       return;
     }
     autoSave.cancel();
     setBusyOverride(true);
-    props.settingsStore.actions.setError(undefined);
+    store.actions.setError(undefined);
     try {
       const updated = hasStoredAssignments()
-        ? await props.client.updateModelPolicySettings(CLEAR_PROJECT_ASSIGNMENTS, projectId)
-        : props.settingsStore.state.modelPolicy;
-      if (updated && projectScope().projectId === projectId) {
-        setEditingProject(undefined);
-        setDraft(cloneModelPolicy(updated));
-        props.settingsStore.actions.setModelPolicy(updated);
+        ? await props.client.updateModelPolicySettings(CLEAR_PROJECT_ASSIGNMENTS, store.projectId)
+        : store.state.modelPolicy;
+      if (updated) {
+        store.actions.setModelPolicy(updated);
+        if (props.settingsStore === store) {
+          setEditingProject(undefined);
+          setDraft(cloneModelPolicy(updated));
+        }
       }
     } catch (err) {
-      props.settingsStore.actions.setError(
+      store.actions.setError(
         err instanceof Error ? err.message : String(err),
       );
     } finally {
@@ -194,24 +186,24 @@ export function ModelsEditor(props: Props) {
       <Show when={inheritedPolicy()}><ShowLatest when={props.settingsStore.state.modelPolicy}>{(policySnap) => <ThinkingOverridesPanel
         policy={policySnap()}
         inherited={inheritedPolicy()}
-        scopeKey={props.projectDir}
+        scopeKey={props.settingsStore.projectId}
         providers={providers()}
         project
         saving={autoSave.saving() || busyOverride()}
         onChange={async (thinking_overrides) => {
-          const { projectId } = projectScope();
-          props.settingsStore.actions.setError(undefined);
+          const store = props.settingsStore;
+          store.actions.setError(undefined);
           autoSave.cancel();
           setBusyOverride(true);
           try {
             const assignments = draft();
-            const stored = props.settingsStore.state.modelPolicy;
+            const stored = store.state.modelPolicy;
             const changed = assignments && stored && !modelPoliciesEqual({ ...assignments, thinking_overrides: [] }, { ...stored, thinking_overrides: [] });
             const updated = await props.client.updateModelPolicySettings({
               ...(changed ? assignmentPatch(assignments, stored) : {}),
               thinking_overrides,
-            }, projectId);
-            if (projectScope().projectId === projectId) props.settingsStore.actions.setModelPolicy(updated);
+            }, store.projectId);
+            store.actions.setModelPolicy(updated);
           } finally { setBusyOverride(false); }
         }}
       />}</ShowLatest></Show>

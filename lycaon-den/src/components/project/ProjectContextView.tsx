@@ -1,7 +1,7 @@
 import { createMemo, untrack, For, Show } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
-import { createSettingsStore, type SettingsStore } from "../../store/settings-store.ts";
+import { createProjectSettingsStore, type SettingsStore } from "../../store/settings-store.ts";
 import type { createProjectsStore } from "../../store/projects-store.ts";
 import {
   isSettingsStorePanel,
@@ -42,7 +42,6 @@ type Props = {
   onSectionChange: (section: ProjectContextSection) => void;
   projectId: string;
   sessionId?: string;
-  projectDir?: string;
   appStore: AppStore;
   settingsStore: SettingsStore;
   projects: ProjectsStore;
@@ -73,17 +72,8 @@ function counterpartFor(
 export function ProjectContextView(props: Props) {
 
   const settingsStore = createMemo(() => {
-    props.projectId;
-    const device = props.settingsStore;
-    return untrack(() => createSettingsStore(undefined, device));
-  });
-
-  const editorProps = () => ({
-    alwaysProjectScope: true as const,
-    appStore: props.appStore,
-    settingsStore: settingsStore(),
-    projects: props.projects,
-    projectDir: props.projectDir,
+    const { projectId, settingsStore: device } = props;
+    return untrack(() => createProjectSettingsStore(projectId, device));
   });
 
   const header = (
@@ -145,7 +135,7 @@ export function ProjectContextView(props: Props) {
                   : undefined;
                 return (
                   <SettingsSectionSurface panel={isProjectContextSection(section) && isSettingsStorePanel(section) ? section : undefined}
-                    client={c} store={settingsStore()} projects={props.projects.state.projects} projectDir={props.projectDir} projectScope>
+                    client={c} store={settingsStore()}>
                   <div
                     role="tabpanel"
                     class="den-settings-section"
@@ -174,10 +164,7 @@ export function ProjectContextView(props: Props) {
                     <Show when={section === "providers"}>
                       <ModelsEditor
                         client={c}
-                        appStore={props.appStore}
                         settingsStore={settingsStore()}
-                        projects={props.projects}
-                        projectDir={props.projectDir}
                         counterpartLabel={jump?.label}
                         onOpenCounterpart={jump?.onOpen}
                       />
@@ -212,14 +199,13 @@ export function ProjectContextView(props: Props) {
                       />
                     </Show>
                     <Show when={section === "edit-review"}>
-                      <EditReviewSettingsPanel client={c} {...editorProps()} />
+                      <EditReviewSettingsPanel client={c} settingsStore={settingsStore()} />
                     </Show>
                     <Show when={section === "tests"}>
                       <VerifyEditor
                         client={c}
                         appStore={props.appStore}
                         projectId={props.projectId}
-                        projectDir={props.projectDir}
                       />
                     </Show>
                   </div>

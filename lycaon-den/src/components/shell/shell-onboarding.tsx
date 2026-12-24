@@ -6,7 +6,6 @@ import { OnboardingGate } from "../onboarding/OnboardingGate.tsx";
 import { ChromeDragSurface } from "./ChromeDragSurface.tsx";
 import { ProjectLoadingStage } from "./ProjectLoadingStage.tsx";
 import { type AppStore } from "../../store/app-state-model.ts";
-import { type ProjectsStore } from "../../store/projects-store.ts";
 import { type SettingsStore } from "../../store/settings-store.ts";
 import { dismissBootFallback } from "../../platform/connection/boot-fallback.ts";
 import { providerConfigGap } from "../../notices/no-provider-card.ts";
@@ -15,7 +14,7 @@ import { firstRunSetupCompletedPref, localModelPromptHandled, onboardingPrefsRea
 import { loadSettingsPanel } from "../../settings/settings-actions.ts";
 import { needsOnboardingConfig, shouldShowOnboardingHardGate } from "../onboarding/onboarding-gate-model.ts";
 
-export function createShellOnboarding(appStore: AppStore, projects: ProjectsStore, settingsStore: SettingsStore) {
+export function createShellOnboarding(appStore: AppStore, settingsStore: SettingsStore) {
   const [modelsChecked, setModelsChecked] = createSignal(false);
   // Onboarding depends on provider policy.
   const observeProviders = () => createEffect(
@@ -26,7 +25,6 @@ export function createShellOnboarding(appStore: AppStore, projects: ProjectsStor
       void untrack(() => loadSettingsPanel(
         settingsStore,
         client,
-        projects.state.projects,
         "providers",
       )).finally(() => {
         if (active) setModelsChecked(true);

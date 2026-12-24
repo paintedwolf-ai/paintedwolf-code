@@ -2,8 +2,6 @@ import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 import { createSettingsStore } from "../../../store/settings-store.ts";
 import { assertNamedControl } from "../../../test/controls.ts";
-import { createAppStore } from "../../../store/app-state.ts";
-import { mockProjectsStore } from "../../../test/projects-fixture.ts";
 import { EditReviewSettingsPanel } from "./EditReviewSettingsPanel.tsx";
 
 describe("edit review drafts", () => {
@@ -12,7 +10,7 @@ describe("edit review drafts", () => {
     const review = { scope: "global" as const, review_paths: [{ path: "src/**", tool: "" }], merged_from: [] };
     store.actions.setReview(review);
     const view = render(() => <EditReviewSettingsPanel client={{ updateReviewSettings: vi.fn() } as never}
-      settingsStore={store} appStore={createAppStore()} projects={mockProjectsStore()} />);
+      settingsStore={store} />);
     const input = assertNamedControl(screen.getByTestId("edit-review-path-0"), "textbox") as HTMLInputElement;
     input.focus();
     fireEvent.input(input, { target: { value: "src/components/**" } });
@@ -33,7 +31,7 @@ describe("edit review drafts", () => {
       rejected: [{ code: "project_unreadable", detail: ".paintedwolf/review.yaml: unknown field reson" }],
     });
     const view = render(() => <EditReviewSettingsPanel client={{ updateReviewSettings: update } as never}
-      settingsStore={store} appStore={createAppStore()} projects={mockProjectsStore()} />);
+      settingsStore={store} />);
     const alert = screen.getByTestId("edit-review-rejected");
     expect(alert.getAttribute("role")).toBe("alert");
     expect(alert.textContent).toContain(".paintedwolf/review.yaml: unknown field reson");

@@ -149,7 +149,7 @@ export function Shell(props: ShellProps) {
     openWorkers, closeDrawer, openNotificationSession, revealInTranscript} = sessionDrawer;
   const { modelsChecked, showOnboardingGate, suppressShellForFirstRun,
     providerGap, showNoProviderBanner, observeProviders, observeBootFallback } =
-    createShellOnboarding(props.appStore, props.projects, props.settingsStore);
+    createShellOnboarding(props.appStore, props.settingsStore);
 
   installShellNavigationSinks({
     ...scope, openStageWithPlacement: (stage, arrival, open) => openStageWithPlacement(stage, arrival, open),
@@ -401,12 +401,6 @@ export function Shell(props: ShellProps) {
     else open();
   });
 
-  const settingsProjectDir = () =>
-    projectDirForChat() ||
-    activeProject()?.roots.find((r) => r.is_primary)?.path ||
-    activeProject()?.roots[0]?.path ||
-    undefined;
-
   const { backFor, sourceBack, titlebarBack, stageBack, stageTabs } = createShellWorkspaceContext({
     ...scope, routedReturn, showConversation, splitFitClaim, closeDrawer, presentedChat,
     projectPresentation, conversationShown, splitColumns, stageColumnStageId, stageHandoff,
@@ -584,7 +578,7 @@ export function Shell(props: ShellProps) {
               showConversation={showConversation} homeLaunch={homeLaunch} focusComposer={() => setPendingRegionFocus("composer")}
               startOpenFolder={startOpenFolder} openCloneDialog={openCloneDialog}
               deleteProject={deleteProject} setFoldersPanelProjectId={setFoldersPanelProjectId}
-              settingsProjectDir={settingsProjectDir} setSecurityScannersFeature={setSecurityScannersFeature}
+              setSecurityScannersFeature={setSecurityScannersFeature}
               selectContextSection={selectContextSection} openProjectTrustSettings={openProjectTrustSettings}
               openExtensionsSettings={openExtensionsSettings} openStageWithPlacement={openStageWithPlacement}
               openSearch={openSearch} revealInTranscript={revealInTranscript}
