@@ -63,6 +63,18 @@ func TestCountMatchesSkipsUnsupportedExtension(t *testing.T) {
 	}
 }
 
+func TestCountMatchesSaysWhenAFileWasNotRead(t *testing.T) {
+	dir := t.TempDir()
+	writeWalkFile(t, dir, "ok.go", "package main\n\nfunc main() { fmt.Println(1) }\n")
+	testutil.FailErr(t, "write undecodable source", os.WriteFile(filepath.Join(dir, "bad.go"), []byte("package bad\x00\xff\xfe\x81"), 0o644))
+
+	count, truncated, err := CountMatches(t.Context(), treeRequest(dir))
+	testutil.FailErr(t, "CountMatches", err)
+	if count != 1 || !truncated {
+		t.Fatalf("count = %d truncated = %v, want the match in ok.go and an open count", count, truncated)
+	}
+}
+
 func TestCountMatchesFilesCap(t *testing.T) {
 	dir := t.TempDir()
 	for i := 0; i < 5; i++ {

@@ -21,7 +21,8 @@ type TreeRequest struct {
 }
 
 // CountMatches counts matches in the supported source files under a root.
-// Truncated reports that a limit ended the count. A parser failure is an error,
+// Truncated reports that there may be more: a limit ended the count or a file
+// could not be read. A parser failure is an error,
 // not a count of zero.
 func CountMatches(ctx context.Context, req TreeRequest) (count int, truncated bool, err error) {
 	defer func() {
@@ -34,17 +35,27 @@ func CountMatches(ctx context.Context, req TreeRequest) (count int, truncated bo
 			return 0, false, &ErrLanguageUnknown{Name: req.LangName}
 		}
 	}
+	unread := false
 	capped, err := repomap.WalkSourceFiles(ctx, repomap.SourceWalkOptions{
 		Root:         req.Root,
 		MaxFiles:     req.MaxFiles,
 		MaxFileBytes: repomap.DefaultWalkMaxFileBytes,
 		PathIncluded: req.PathIncluded,
 	}, func(relSlash, absPath string) error {
-		matches, err := countFile(ctx, req, relSlash, absPath)
+		if _, ok := SupportedLanguage(req.LangName, relSlash); !ok {
+			return nil
+		}
+		source, ok := readSource(absPath)
+		if !ok {
+			unread = true
+			return nil
+		}
+		err := search(ctx, request{
+			langName: req.LangName, filename: relSlash, source: source, pattern: req.Pattern,
+		}, func(*gotreesitter.Node, *matchEnv) { count++ })
 		if err != nil {
 			return err
 		}
-		count += matches
 		if count >= req.MaxMatches {
 			return repomap.ErrWalkStop
 		}
@@ -53,25 +64,17 @@ func CountMatches(ctx context.Context, req TreeRequest) (count int, truncated bo
 	if err != nil {
 		return 0, false, err
 	}
-	return min(count, req.MaxMatches), count >= req.MaxMatches || capped, nil
+	return min(count, req.MaxMatches), count >= req.MaxMatches || capped || unread, nil
 }
 
-// countFile skips files it cannot read or decode.
-func countFile(ctx context.Context, req TreeRequest, relSlash, absPath string) (int, error) {
-	if _, ok := SupportedLanguage(req.LangName, relSlash); !ok {
-		return 0, nil
-	}
-	content, err := os.ReadFile(absPath)
+func readSource(path string) ([]byte, bool) {
+	content, err := os.ReadFile(path)
 	if err != nil {
-		return 0, nil
+		return nil, false
 	}
 	doc, _, err := textfile.Open(content, textfile.LimitsForRaw(repomap.DefaultWalkMaxFileBytes))
 	if err != nil {
-		return 0, nil
+		return nil, false
 	}
-	count := 0
-	err = search(ctx, request{
-		langName: req.LangName, filename: relSlash, source: []byte(doc.Text()), pattern: req.Pattern,
-	}, func(*gotreesitter.Node, *matchEnv) { count++ })
-	return count, err
+	return []byte(doc.Text()), true
 }
