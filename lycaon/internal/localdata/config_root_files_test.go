@@ -237,7 +237,7 @@ func configRootFileLiterals(t *testing.T, moduleRoot string) map[string][]string
 			if !ok || fn.Body == nil {
 				continue
 			}
-			for _, name := range joinedFilenames(fn.Body, file.Name.Name, resolvesConfigRoot(fn.Body), constants) {
+			for _, name := range joinedFilenames(fn.Body, file.Name.Name, resolvesConfigRoot(fn.Body), rootNames(path), constants) {
 				site := path + ":" + fn.Name.Name
 				if !slices.Contains(found[name], site) {
 					found[name] = append(found[name], site)
@@ -339,8 +339,17 @@ func calls(call *ast.CallExpr, pkg, name string) bool {
 	return ok && ident.Name == pkg
 }
 
-// namesConfigRoot recognizes the names under which the config root is passed on.
-func namesConfigRoot(expr ast.Expr) bool {
+// rootNames are the names under which the file's package passes the config root
+// on. The composition root calls it Directory.
+func rootNames(path string) []string {
+	names := []string{"configdir", "stateroot", "datadir"}
+	if strings.HasPrefix(path, "internal/app/") {
+		names = append(names, "directory")
+	}
+	return names
+}
+
+func namesConfigRoot(expr ast.Expr, names []string) bool {
 	if call, ok := expr.(*ast.CallExpr); ok && calls(call, "strings", "TrimSpace") {
 		expr = call.Args[0]
 	}
@@ -351,13 +360,13 @@ func namesConfigRoot(expr ast.Expr) bool {
 	case *ast.SelectorExpr:
 		name = root.Sel.Name
 	}
-	return slices.Contains([]string{"configdir", "stateroot", "datadir"}, strings.ToLower(name))
+	return slices.Contains(names, strings.ToLower(name))
 }
 
 // joinedFilenames returns the names body places directly under the config root:
 // the second argument of filepath.Join on a value named as the root, and in a
 // function that resolves the root itself, of every two-argument Join.
-func joinedFilenames(body *ast.BlockStmt, pkg string, anchored bool, constants map[string]string) []string {
+func joinedFilenames(body *ast.BlockStmt, pkg string, anchored bool, roots []string, constants map[string]string) []string {
 	var out []string
 	ast.Inspect(body, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
@@ -365,7 +374,7 @@ func joinedFilenames(body *ast.BlockStmt, pkg string, anchored bool, constants m
 			return true
 		}
 		name, literal := literalText(call.Args[1])
-		if namesConfigRoot(call.Args[0]) {
+		if namesConfigRoot(call.Args[0], roots) {
 			switch arg := call.Args[1].(type) {
 			case *ast.Ident:
 				name = constants[pkg+"."+arg.Name]

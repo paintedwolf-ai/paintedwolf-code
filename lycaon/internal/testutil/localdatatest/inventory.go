@@ -40,6 +40,7 @@ func Entries() []Entry {
 		{Name: "consequence-band.yaml", Preserve: true, Backup: true},
 		{Name: "host-resources.yaml", Preserve: true, Backup: true},
 		{Name: "source-scope.yaml", Preserve: true, Backup: true},
+		{Name: "ask-triggers", IsDir: true, Preserve: true, Backup: true},
 		{Name: "detection-packs", IsDir: true, Preserve: true, Backup: true},
 		{Name: "scanners", IsDir: true, Preserve: true, Backup: true},
 		{Name: "decide-models", IsDir: true, Preserve: true},

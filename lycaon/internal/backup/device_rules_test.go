@@ -22,6 +22,7 @@ func TestBackupReturnsTheRulesOfTheDevice(t *testing.T) {
 	dbPath := filepath.Join(root, "store.db")
 	sqlDB := testdbfixture.OpenPath(t, dbPath)
 	files := []string{
+		filepath.Join(root, "ask-triggers", "mine.yaml"),
 		filepath.Join(detectionpack.DevicePacksDir(root), "my-pack", detectionpack.PackManifestFile),
 		filepath.Join(detectionpack.DevicePacksDir(root), "my-pack", detectionpack.PackRulesDir, "rule.yml"),
 		detectionpack.DeviceStatePath(root),

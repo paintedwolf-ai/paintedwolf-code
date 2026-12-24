@@ -85,6 +85,7 @@ var configRootRegistry = []ConfigRootEntry{
 	{Name: "source-scope.yaml", IsDir: false, Class: ClassDurableFile, IncludeInBackup: true, Reason: "device rules for which source files scans cover"},
 
 	// Durable directories
+	{Name: "ask-triggers", IsDir: true, Class: ClassDurableDir, IncludeInBackup: true, Reason: "device additions to the sensitive locations the app asks about"},
 	{Name: "detection-packs", IsDir: true, Class: ClassDurableDir, IncludeInBackup: true, Reason: "imported detection packs; the folder they came from may be gone"},
 	{Name: "scanners", IsDir: true, Class: ClassDurableDir, IncludeInBackup: true, Reason: "hand-written output mappers of external scanners"},
 	{Name: appStateDirName, IsDir: true, Class: ClassDurableDir, IncludeInBackup: true, Reason: "application preferences and persisted client states"},
