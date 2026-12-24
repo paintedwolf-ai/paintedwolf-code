@@ -184,7 +184,7 @@ func TestRenderSkillPreloadUsesLiveCoordinatorSurfaceAndPackConfig(t *testing.T)
 		skill: &skills.Skill{
 			Name:   "orchestrate",
 			PackID: "example/pack",
-			Body:   "cmd:{% if command_records_only %}records{% elif profile_has_command %}yes{% else %}no{% endif %} cfg:{{ configuration.mode }}",
+			Body:   "cmd:{% if can_command_project %}yes{% elif profile_has_command %}records{% else %}no{% endif %} cfg:{{ configuration.mode }}",
 		},
 		skillScore: 3.6,
 	}

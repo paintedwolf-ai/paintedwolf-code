@@ -176,7 +176,7 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 			t.Fatalf("no-folder snapshot teaches the command schema and no runner: %v", templates)
 		}
 		for fact, want := range map[string]bool{
-			"profile_has_command": true, "command_records_only": true,
+			"profile_has_command": true, "can_command_project": false,
 			"profile_command_mutation": false, "profile_command_external_exec": false,
 		} {
 			if facts[fact] != want {

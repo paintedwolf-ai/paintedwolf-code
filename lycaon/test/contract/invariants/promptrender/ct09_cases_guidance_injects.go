@@ -483,6 +483,20 @@ func specPostureCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 	}}, nil
 }
 
+// secretReplacementCases render the notice for each kind of replacement a
+// request copy can hold; llm.HostSecretRedactionNotice writes none for neither.
+func secretReplacementCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, error) {
+	knobs := []casegen.Knob{indexKnob("written", []string{"redactions", "references"}, []string{"both", "references", "redactions"})}
+	return []guidanceCase{{
+		unit: "guidance/utility/secret-replacements", recipient: unscopedRecipient, knobs: knobs,
+		render: func(ctx context.Context, _ *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
+			written := knobValue[int](knobs, set, "written")
+			text := guidance.SecretReplacementNotice(ctx, written != 1, written != 2)
+			return guidanceRender{text: text, recipientless: true}, nil
+		},
+	}}, nil
+}
+
 // boardOrientationCases render inject.RenderBoardOrientationInject for a
 // two-folder project whose second folder's brief fits the budget, beside one
 // the board marked truncated.

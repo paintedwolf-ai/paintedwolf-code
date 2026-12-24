@@ -140,7 +140,7 @@ func spawnAgentView(
 		EnabledTools: enabled,
 		DeniedTools:  denied,
 		CanEdit:      ToolProfileMutationCapable(prof),
-		CanCommand:   prof.Tools["command"],
+		CanCommand:   prof.Tools["command"] && prof.CommandScope != recordrelations.CommandScopeRecords,
 		ReadsProject: len(surveyTools(prof.Tools, prof.CommandScope)) > 0,
 		CheckIns:     CheckIns(enabled),
 	}, nil

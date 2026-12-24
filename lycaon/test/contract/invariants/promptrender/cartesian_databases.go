@@ -94,7 +94,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 		for i := range rows {
 			rows[i] = map[string]any{"variable": fmt.Sprintf("src_%d", i), "is_active": i == 0}
 		}
-		vars := map[string]any{"root_count": n, "profile_has_command": pk.command}
+		vars := map[string]any{"root_count": n, "can_command_project": pk.command}
 		prompts.SetWorkspaceRootRows(vars, rows, 0)
 		text, err := engine.Render(ctx, "partials/multi-root-addressing.md", vars)
 		if err != nil {
@@ -127,7 +127,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 		if err := databaseCellError(projected, roots, read, save); err != nil {
 			return fmt.Errorf("database projection %s topology %d: %w", label, axis, err)
 		}
-		vars := map[string]any{"root_count": len(rows), "profile_has_command": auth.Reader.Held()["command"]}
+		vars := map[string]any{"root_count": len(rows), "can_command_project": auth.Reader.Facts()["can_command_project"]}
 		prompts.SetWorkspaceRootRows(vars, projected, omitted)
 		key := renderCacheKeyForVars("database-workspace", revision, nil, vars)
 		rendered, reused, err := cache.RenderOrReuse(key, func() (string, error) { return engine.Render(ctx, "partials/workspace-roots.md", vars) })

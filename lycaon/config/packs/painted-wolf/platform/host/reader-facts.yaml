@@ -11,6 +11,9 @@ facts:
   - name: can_command_external_selector
     type: bool
     states: Command is offered with external execution and the explicit external selector is visible.
+  - name: can_command_project
+    type: bool
+    states: Command is offered and reaches the attached project, not only host records and skill files.
   - name: can_command_verify
     type: bool
     states: Command is offered and admits external execution for verification checks.
@@ -74,9 +77,6 @@ facts:
   - name: command_on_floor
     type: bool
     states: Command is immediately offered on the floor without request_tools.
-  - name: command_records_only
-    type: bool
-    states: Command runs only the forms open to a reader without project access on this turn.
   - name: coordination_records
     type: string
     states: Quoted sqlite3 operand of the session records when this reader can query worker and board relations there; empty otherwise.
