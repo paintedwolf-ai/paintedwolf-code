@@ -95,31 +95,44 @@ func compareWithPromotion(t *testing.T, store *Store, project string, order []co
 			t.Fatalf("%s: at %s the promotion conflicts on %s and the composition on %s", name, result.name, w, g)
 		}
 	}
-	changes, err := composition.Changes()
-	testutil.FailErr(t, "changes of "+name, err)
-	composed := maps.Clone(before)
-	for _, change := range changes {
-		held := composed[change.Path.Rel]
-		delete(composed, change.Path.Rel)
-		if change.Kind != layeredfs.EntryAbsent {
-			detail := change.LinkTarget
-			if change.Kind == layeredfs.EntryRegular {
-				body, err := composition.Content(change)
-				testutil.FailErr(t, "content of "+change.Path.Rel, err)
-				detail = string(body)
-			}
-			composed[change.Path.Rel] = composedEntry(change.Mode, detail)
-		}
-		if composed[change.Path.Rel] == held {
-			t.Errorf("%s: %s is listed as changed and is not", name, change.Path.Rel)
-		}
-	}
+	composed := map[string]string{}
+	testutil.FailErr(t, "read "+name, readComposition(composition.tree, ".", composed))
 	if want := composedSnapshot(t, landed); !maps.Equal(composed, want) {
 		t.Fatalf("%s:\ncomposed %q\nlanded   %q", name, composed, want)
 	}
 	if !maps.Equal(before, composedSnapshot(t, project)) {
 		t.Fatalf("%s: composing changed the project", name)
 	}
+}
+
+// readComposition reads below a directory as the next preview would.
+func readComposition(view targetView, directory string, into map[string]string) error {
+	names, err := view.childNames(layeredfs.QualifiedPath{RootID: "primary", Rel: directory})
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		rel := filepath.Join(directory, name)
+		held, err := view.observeTarget(layeredfs.QualifiedPath{RootID: "primary", Rel: rel})
+		if err != nil {
+			return err
+		}
+		detail := held.LinkTarget
+		if held.Kind == layeredfs.EntryRegular {
+			body, err := view.readObservedTarget(held)
+			if err != nil {
+				return err
+			}
+			detail = string(body)
+		}
+		into[rel] = composedEntry(held.Mode, detail)
+		if held.Kind == layeredfs.EntryDirectory {
+			if err := readComposition(view, rel, into); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // A preview of some paths says of them what a preview of the whole result says.

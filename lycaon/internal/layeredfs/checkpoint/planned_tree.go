@@ -59,9 +59,8 @@ type plannedNode struct {
 	path  layeredfs.QualifiedPath
 	state TargetObservation
 	// body holds merged content. A result's own content is read through from.
-	body   []byte
-	from   Contents
-	xattrs map[string][]byte
+	body []byte
+	from Contents
 	// emptied means nothing the roots hold below this directory shows through it.
 	emptied bool
 }
@@ -408,7 +407,7 @@ func (t *plannedTree) apply(change PlannedChange, from Contents) error {
 		}
 		return t.remove(at)
 	}
-	node := plannedNode{xattrs: change.Xattrs}
+	node := plannedNode{}
 	switch change.Action {
 	case ActionMkdir:
 		kind, _, err := t.stat(at)
@@ -443,7 +442,7 @@ func (t *plannedTree) apply(change PlannedChange, from Contents) error {
 		if err != nil {
 			return err
 		}
-		node.state, node.body, node.from, node.xattrs = source.state, source.body, source.from, source.xattrs
+		node.state, node.body, node.from = source.state, source.body, source.from
 	default:
 		return fmt.Errorf("checkpoint: unsupported action %q", change.Action)
 	}
