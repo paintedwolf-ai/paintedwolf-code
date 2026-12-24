@@ -21,7 +21,9 @@ import (
 // The host says that a check's subject is as it was only where it read that
 // subject now, and it reads it once for a statement.
 func TestCheckContentIsWhatIsThereNow(t *testing.T) {
-	dir := t.TempDir()
+	// Project roots are stored resolved.
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve the project root", err)
 	write := func(name, content string) {
 		t.Helper()
 		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
