@@ -210,7 +210,7 @@
       "category": "informational",
       "emit": "banner",
       "severity": "info",
-      "summary": "Saving the download to {{ paintedwolf.path }} stopped partway: {{ paintedwolf.reason }}"
+      "summary": "Saving the download to {{ paintedwolf.path }} stopped partway: {{ paintedwolf.detail }}"
     },
     "CAPTURE_DOWNLOAD_REFUSED": {
       "branch_instruction": "Continue without the refused file, or ask the user where it belongs.",
