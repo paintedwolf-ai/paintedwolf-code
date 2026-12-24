@@ -92,8 +92,7 @@ func TestWriteRootsAreNotFixedInSource(t *testing.T) {
 			"lycaon/internal/client/client.go": "package client\n",
 			"lycaon/internal/confine/guard.go": confineRootsFixture,
 		}}
-		tc.line = 1 + strings.Count(tc.source[:strings.Index(tc.source, "$")], "\n")
-		tc.run(t, name)
+		tc.atMark().run(t, name)
 	}
 }
 

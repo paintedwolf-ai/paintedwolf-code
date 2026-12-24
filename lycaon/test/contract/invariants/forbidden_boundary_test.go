@@ -1,7 +1,6 @@
 package invariants_test
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
@@ -32,8 +31,7 @@ func Parsed(token string) Posture { return ParsePosture(token) }
 func Use(Posture) {}
 `,
 		}}
-		tc.line = 1 + strings.Count(tc.source[:strings.Index(tc.source, "$")], "\n")
-		tc.run(t, name)
+		tc.atMark().run(t, name)
 	}
 }
 
@@ -61,8 +59,7 @@ func TestApprovalPlaneHasNoSystemDeny(t *testing.T) {
 		if name == "by position" {
 			tc.support["lycaon/internal/hitl/result.go"] = "package hitl\ntype ApprovalResult struct{ Denied bool; Decision *int }\n"
 		}
-		tc.line = 1 + strings.Count(tc.source[:strings.Index(tc.source, "$")], "\n")
-		tc.run(t, name)
+		tc.atMark().run(t, name)
 	}
 }
 
