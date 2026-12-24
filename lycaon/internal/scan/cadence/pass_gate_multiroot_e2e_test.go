@@ -67,16 +67,16 @@ func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
 		}
 		// sess-a can read both proj-1 roots; sess-b is withheld on root-p1-app;
 		// sess-p2 can only read proj-2's root-p2-shared.
-		s.RootVisible = func(_ context.Context, sessionID, rootID string) bool {
+		s.RootVisible = func(_ context.Context, sessionID, rootID string) (bool, error) {
 			switch sessionID {
 			case "sess-a":
-				return rootID == "root-p1-shared" || rootID == "root-p1-app"
+				return rootID == "root-p1-shared" || rootID == "root-p1-app", nil
 			case "sess-b":
-				return rootID == "root-p1-shared"
+				return rootID == "root-p1-shared", nil
 			case "sess-p2":
-				return rootID == "root-p2-shared"
+				return rootID == "root-p2-shared", nil
 			default:
-				return false
+				return false, nil
 			}
 		}
 	}

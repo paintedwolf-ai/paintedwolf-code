@@ -12,6 +12,7 @@ import (
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -241,14 +242,12 @@ func TestFullPassGoesOnWithoutAMemberDeselectedWhileWaiting(t *testing.T) {
 	}
 }
 
-// The other root of a pass may start while the pass's own root is still busy.
-// The own root joins when it is free, and only its scan completes its assessment.
 // A pass freezes the roots it must cover, so it is not recorded while the
 // projects cannot be read.
 func TestFullPassIsNotRecordedWithoutItsRoots(t *testing.T) {
 	cadence, store, dir, _ := attachedCadence(t)
 	unread := errors.New("projects unread")
-	cadence.RootVisible = func(context.Context, string, string) bool { return true }
+	cadence.RootVisible = func(context.Context, string, string) (bool, error) { return true, nil }
 	cadence.RootIdentity = func(context.Context, string, string) (scanbase.RequiredRoot, bool, error) {
 		return scanbase.RequiredRoot{}, false, unread
 	}
@@ -263,6 +262,49 @@ func TestFullPassIsNotRecordedWithoutItsRoots(t *testing.T) {
 	}
 }
 
+// A session's proof waits until what the session may see can be read. A stored
+// "withheld" would keep the session's gate closed for good.
+func TestProofWaitsUntilVisibilityCanBeRead(t *testing.T) {
+	cadence, store, dir, canonical := attachedCadence(t)
+	cadence.RootIdentity = func(context.Context, string, string) (scanbase.RequiredRoot, bool, error) {
+		return scanbase.RequiredRoot{RootID: "root-own", Incarnation: "v1", CanonicalPath: canonical}, true, nil
+	}
+	unread := true
+	cadence.RootVisible = func(context.Context, string, string) (bool, error) {
+		if unread {
+			return false, errors.New("session unread")
+		}
+		return true, nil
+	}
+	testdbseed.InsertSession(t, store.DB(), "sess-a", testdbseed.DefaultProjectID)
+	pass, err := cadence.RequestFull(t.Context(), dir, []string{"lycaon-sast"}, api.ScanTriggerManual,
+		scanbase.FullScanContext{ProjectID: testdbseed.DefaultProjectID, SessionID: "sess-a"})
+	testutil.FailErr(t, "request full", err)
+	proofs := func() (out []scanbase.PassRootProof) {
+		t.Helper()
+		all, err := store.FullPasses.ListPassRootProofs(t.Context(), pass.ID)
+		testutil.FailErr(t, "list proofs", err)
+		for _, proof := range all {
+			if proof.Audience == scanbase.SessionProofAudience("sess-a") {
+				out = append(out, proof)
+			}
+		}
+		return out
+	}
+
+	completeCadenceScans(t, cadence, store)
+	if got := proofs(); len(got) != 0 {
+		t.Fatalf("proofs while the session is unread = %+v, want none", got)
+	}
+	unread = false
+	cadence.Tick(t.Context())
+	if got := proofs(); len(got) != 1 || !got[0].Complete || got[0].Withheld {
+		t.Fatalf("proofs once the session is read = %+v, want one complete", got)
+	}
+}
+
+// The other root of a pass may start while the pass's own root is still busy.
+// The own root joins when it is free, and only its scan completes its assessment.
 func TestFullPassOwnRootJoinsAfterAnotherRootStarted(t *testing.T) {
 	cadence, store, dir, canonical := attachedCadence(t)
 	other := t.TempDir()
@@ -274,7 +316,7 @@ func TestFullPassOwnRootJoinsAfterAnotherRootStarted(t *testing.T) {
 		canonical:      {RootID: "root-own", Incarnation: "v1"},
 		otherCanonical: {RootID: "root-other", Incarnation: "v1"},
 	}
-	cadence.RootVisible = func(context.Context, string, string) bool { return true }
+	cadence.RootVisible = func(context.Context, string, string) (bool, error) { return true, nil }
 	cadence.RootIdentity = func(_ context.Context, _, path string) (scanbase.RequiredRoot, bool, error) {
 		root, ok := roots[path]
 		return root, ok, nil

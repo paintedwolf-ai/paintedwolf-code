@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -105,21 +106,12 @@ func (o *WorkflowObligation) OnPhaseEnter(ctx context.Context, run *api.Workflow
 		bind.SessionID = strings.TrimSpace(run.SessionID)
 		bind.ProjectID = strings.TrimSpace(run.ProjectID)
 	}
-	if bind.ProjectID != "" && o.ProjectRoots != nil {
-		if rootPaths, rErr := o.ProjectRoots(ctx, bind.ProjectID); rErr == nil {
-			primaryCP, _ := CanonicalPath(projectDir)
-			for _, rp := range rootPaths {
-				if strings.TrimSpace(rp) == "" {
-					continue
-				}
-				cp, cpErr := CanonicalPath(rp)
-				if cpErr != nil {
-					cp = rp
-				}
-				if cp != primaryCP {
-					bind.AdditionalRootPaths = append(bind.AdditionalRootPaths, rp)
-				}
-			}
+	if bind.ProjectID != "" {
+		if o.ProjectRoots == nil {
+			return fmt.Errorf("project roots unavailable")
+		}
+		if bind.AdditionalRootPaths, err = o.ProjectRoots(ctx, bind.ProjectID); err != nil {
+			return fmt.Errorf("read project roots: %w", err)
 		}
 	}
 	scanners := ListSelectedScanners(ctx, o.Triggers.Registry, projectDir, parsed.Categories...)
@@ -317,11 +309,16 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 		out.Status = api.ObligationStatusFailed
 		out.Error = errMsg
 	default:
-		if err := o.verifyPassGateOnCompletion(ctx, workflowRunID, passes); err != nil {
+		var unproven *GateProofError
+		switch err := o.verifyPassGateOnCompletion(ctx, workflowRunID, passes); {
+		case err == nil:
+			out.Status = api.ObligationStatusComplete
+		case errors.As(err, &unproven), errors.Is(err, ErrCorruptPassRoots):
 			out.Status = api.ObligationStatusFailed
 			out.Error = err.Error()
-		} else {
-			out.Status = api.ObligationStatusComplete
+		default:
+			// What could not be read has not failed.
+			return out, err
 		}
 	}
 	out.Detail = detail
@@ -347,7 +344,11 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 	}
 	audience := ""
 	if o.Runs != nil {
-		if run, rErr := o.Runs(ctx, workflowRunID); rErr == nil && run != nil {
+		run, err := o.Runs(ctx, workflowRunID)
+		if err != nil {
+			return fmt.Errorf("read workflow run: %w", err)
+		}
+		if run != nil {
 			audience = SessionProofAudience(run.SessionID)
 		}
 	}
@@ -368,17 +369,20 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 		// A failed write can leave this recipient's proof missing or behind a
 		// settled pass; reconcile once and read again.
 		if o.ReconcileProofs != nil && countCompleteProofs(storedProofs, audience) < len(passRec.RequiredRoots) {
-			if rErr := o.ReconcileProofs(ctx, passID); rErr == nil {
-				if refreshed, lErr := o.Passes.ListPassRootProofs(ctx, passID); lErr == nil {
-					storedProofs = refreshed
-				}
-				if refreshedRecs, lErr := o.Passes.ListAllPasses(ctx); lErr == nil {
-					for _, r := range refreshedRecs {
-						if r.PassID == passID {
-							passRec = r
-							break
-						}
-					}
+			if err := o.ReconcileProofs(ctx, passID); err != nil {
+				return fmt.Errorf("record pass proofs: %w", err)
+			}
+			if storedProofs, err = o.Passes.ListPassRootProofs(ctx, passID); err != nil {
+				return err
+			}
+			refreshed, err := o.Passes.ListAllPasses(ctx)
+			if err != nil {
+				return err
+			}
+			for _, r := range refreshed {
+				if r.PassID == passID {
+					passRec = r
+					break
 				}
 			}
 		}

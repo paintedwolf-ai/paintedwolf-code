@@ -3,6 +3,7 @@ package cadence
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -211,9 +212,17 @@ func (c *Service) proofRecipients(ctx context.Context, passID, rootID, fallbackS
 	}
 	out := []proofRecipient{{audience: scanbase.PassCompletionAudience, visible: true}}
 	for _, sid := range sessions {
-		if audience := scanbase.SessionProofAudience(sid); audience != "" {
-			out = append(out, proofRecipient{audience: audience, visible: c.RootVisible != nil && c.RootVisible(ctx, sid, rootID)})
+		audience := scanbase.SessionProofAudience(sid)
+		if audience == "" {
+			continue
 		}
+		visible := false
+		if c.RootVisible != nil {
+			if visible, err = c.RootVisible(ctx, sid, rootID); err != nil {
+				return nil, fmt.Errorf("read what session %s may see: %w", sid, err)
+			}
+		}
+		out = append(out, proofRecipient{audience: audience, visible: visible})
 	}
 	return out, nil
 }

@@ -79,8 +79,10 @@ func (b *serveBuilder) wireScan() error {
 			scanProvider.BindRoot(readers, scope, tctx.Identity.SessionID)
 		}
 	})
-	b.sessions.Manager.ToolContext.AddRecordReaderBinder(func(ctx context.Context, tctx tools.ToolContext, readers *recordrelations.Readers) {
-		scanProvider.BindSession(readers, roots.sessionScope(ctx, tctx.Identity))
+	b.sessions.Manager.ToolContext.AddRecordReaderBinder(func(_ context.Context, tctx tools.ToolContext, readers *recordrelations.Readers) {
+		scanProvider.BindSession(readers, func(ctx context.Context) (scanrecords.SessionSummaryScope, error) {
+			return roots.sessionScope(ctx, tctx.Identity)
+		})
 	})
 	if err := b.scanning.RegisterTools(b.execution.Host.Registry, b.execution.Rejections, b.settings.Service, b.workflows.Manager.Inventory); err != nil {
 		return err
