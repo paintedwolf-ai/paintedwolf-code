@@ -4,9 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -15,24 +13,36 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// suspendOnDecision sends a worker that stops with a question, and returns its
+// job and its chat.
+func suspendOnDecision(t *testing.T, queue *SQLQueue, task api.WorkerTask) (jobID, childID string) {
+	t.Helper()
+	jobID = sendWorker(t, queue, task)
+	claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim worker", err)
+	childID = openWorkerChat(t, queue, jobID)
+	testutil.FailErr(t, "put decision", sessiondecisions.NewSQL(queue.store.db).Put(t.Context(), api.WorkerDecisionRequest{
+		ChildSessionID: childID, WorkerID: jobID, Question: "Choose one", Options: []string{"A", "B"},
+	}))
+	won, err := queue.Complete(t.Context(), claimed, api.WorkerResult{Status: "needs_decision", Summary: "needs a choice"})
+	testutil.FailErr(t, "suspend worker", err)
+	if !won {
+		t.Fatal("suspension lost its claim")
+	}
+	testutil.FailErr(t, "ack decision checkpoint", queue.MarkOutcomeDelivered(t.Context(), jobID))
+	return jobID, childID
+}
 
 func TestSQLDecisionResolverRollsBackEveryWrite(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, database, "child-1", testdbseed.DefaultProjectID)
-	_, err := database.ExecContext(t.Context(), `
-		INSERT INTO worker_jobs(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-		VALUES (?, ?, ?, ?, 'implementer', 'held', 'fixture', 'fixture', ?)`,
-		"job-1", testdbseed.DefaultProjectID, "parent-1", "child-1", time.Now().UTC().Format(time.RFC3339Nano))
-	testutil.FailErr(t, "insert worker job", err)
+	queue := NewSQLServices(database, 1).Queue
+	_, child := suspendOnDecision(t, queue, api.WorkerTask{ParentSessionID: "parent-1", AgentType: "implementer", Prompt: "fixture", Brief: "fixture"})
 	decisions := sessiondecisions.NewSQL(database)
-	testutil.FailErr(t, "put decision", decisions.Put(t.Context(), api.WorkerDecisionRequest{
-		ChildSessionID: "child-1", WorkerID: "job-1", Question: "Choose one", Options: []string{"A", "B"},
-	}))
-	_, err = database.ExecContext(t.Context(), `
+	_, err := database.ExecContext(t.Context(), `
 		CREATE TRIGGER reject_decision_message BEFORE INSERT ON messages
 		BEGIN SELECT RAISE(ABORT, 'reject decision message'); END`)
 	testutil.FailErr(t, "create rejecting trigger", err)
@@ -40,10 +50,9 @@ func TestSQLDecisionResolverRollsBackEveryWrite(t *testing.T) {
 	messages := sessionstore.NewSQL(database)
 	outbox := eventoutbox.New(database, nil)
 	messages.SetEventOutbox(outbox, &events.Publisher{})
-	queue := NewSQLServices(database, 1).Queue
 	queue.SetEventOutbox(outbox)
 	resolver := NewSQLDecisionResolver(messages, queue)
-	decision, ok, err := decisions.Get(t.Context(), "child-1")
+	decision, ok, err := decisions.Get(t.Context(), child)
 	testutil.FailErr(t, "get decision", err)
 	if !ok {
 		t.Fatal("decision missing before resolution")
@@ -59,7 +68,7 @@ func TestSQLDecisionResolverRollsBackEveryWrite(t *testing.T) {
 	if jobs != 1 {
 		t.Fatalf("worker jobs = %d want 1", jobs)
 	}
-	if _, ok, getErr := decisions.Get(t.Context(), "child-1"); getErr != nil || !ok {
+	if _, ok, getErr := decisions.Get(t.Context(), child); getErr != nil || !ok {
 		t.Fatalf("decision after rollback: ok=%v err=%v", ok, getErr)
 	}
 }
@@ -67,36 +76,25 @@ func TestSQLDecisionResolverRollsBackEveryWrite(t *testing.T) {
 func TestSQLDecisionResolverRequeuesSameWorkerWithBranchContinuity(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, database, "child-1", testdbseed.DefaultProjectID)
 
 	queue := NewSQLServices(database, 1).Queue
-	store := queue.store
-	testutil.FailErr(t, "insert worker", store.InsertTask(t.Context(), api.WorkerTask{
-		ID: "job-1", ProjectID: testdbseed.DefaultProjectID,
-		ParentSessionID: "parent-1", ChildSessionID: "child-1",
-		AgentType: "implementer", Status: api.WorkerStatusHeld,
-		ExecutionTarget: api.ExecutionTargetLocal, Prompt: "fixture", Brief: "fixture",
-		OverlayID: "job-1",
-	}))
+	_, child := suspendOnDecision(t, queue, api.WorkerTask{
+		ID: "job-1", ParentSessionID: "parent-1", AgentType: "implementer",
+		Prompt: "fixture", Brief: "fixture", OverlayID: "job-1",
+	})
 	workspaceRoot := filepath.Join(testbaseline.DataDir(t, database), "worker-branches", "job-1")
 	baseline := testbaseline.Durable(t, "root", database, "job-1", t.TempDir())
-	bound, err := store.SetWorkerWorkspace(t.Context(), "job-1", workspaceRoot, baseline)
+	bound, err := queue.store.SetWorkerWorkspace(t.Context(), "job-1", workspaceRoot, baseline)
 	testutil.FailErr(t, "bind worker workspace", err)
 	if !bound {
 		t.Fatal("workspace bind lost unexpectedly")
 	}
 	_, err = database.ExecContext(t.Context(), `
-		UPDATE worker_jobs SET tool_loops_used = 5, tool_calls_used = 17,
-		result_json = '{"summary":"needs a choice"}', completed_at = ? WHERE id = 'job-1'`,
-		time.Now().UTC().Format(time.RFC3339Nano))
+		UPDATE worker_jobs SET tool_loops_used = 5, tool_calls_used = 17 WHERE id = 'job-1'`)
 	testutil.FailErr(t, "seed durable worker progress", err)
 
 	decisions := sessiondecisions.NewSQL(database)
-	decision := api.WorkerDecisionRequest{
-		ChildSessionID: "child-1", WorkerID: "job-1", Question: "Choose one", Options: []string{"A", "B"},
-	}
-	testutil.FailErr(t, "put decision", decisions.Put(t.Context(), decision))
-	decision, ok, err := decisions.Get(t.Context(), "child-1")
+	decision, ok, err := decisions.Get(t.Context(), child)
 	testutil.FailErr(t, "reload normalized decision", err)
 	if !ok {
 		t.Fatal("normalized decision missing")
@@ -105,11 +103,6 @@ func TestSQLDecisionResolverRequeuesSameWorkerWithBranchContinuity(t *testing.T)
 	outbox := eventoutbox.New(database, nil)
 	messages.SetEventOutbox(outbox, &events.Publisher{})
 	queue.SetEventOutbox(outbox)
-	testutil.FailErr(t, "ack decision checkpoint", db.New(database).MarkWorkerOutcomeDelivered(
-		t.Context(), db.MarkWorkerOutcomeDeliveredParams{
-			WorkerJobID: "job-1", DeliveredAt: timelayout.Format(time.Now().UTC()),
-		},
-	))
 
 	err = NewSQLDecisionResolver(messages, queue).Resolve(t.Context(), decision, api.Message{
 		Role: api.MessageRoleUser, Content: "Decision: A",
@@ -119,7 +112,7 @@ func TestSQLDecisionResolverRequeuesSameWorkerWithBranchContinuity(t *testing.T)
 	if !ok || task == nil {
 		t.Fatal("resumed worker missing")
 	}
-	if task.Status != api.WorkerStatusPending || task.ChildSessionID != "child-1" || task.OverlayID != "job-1" {
+	if task.Status != api.WorkerStatusPending || task.ChildSessionID != child || task.OverlayID != "job-1" {
 		t.Fatalf("resumed worker identity = %+v", task)
 	}
 	if task.WorkspaceRoot != workspaceRoot || task.WorkspaceBaselinePath != baseline {
@@ -136,7 +129,7 @@ func TestSQLDecisionResolverRequeuesSameWorkerWithBranchContinuity(t *testing.T)
 	if jobs != 1 {
 		t.Fatalf("worker jobs = %d want 1", jobs)
 	}
-	if _, ok, getErr := decisions.Get(t.Context(), "child-1"); getErr != nil || ok {
+	if _, ok, getErr := decisions.Get(t.Context(), child); getErr != nil || ok {
 		t.Fatalf("decision after resolution: ok=%v err=%v", ok, getErr)
 	}
 	var delivered int

@@ -104,12 +104,11 @@ func (m *mockGracefulCancelSession) pending(childSessionID string) (mockGraceful
 }
 
 // setupRunningWorker creates a running task with a child session.
-func setupRunningWorker(t *testing.T, queue *SQLQueue, childSessionID string) string {
+func setupRunningWorker(t *testing.T, queue *SQLQueue) (jobID, childSessionID string) {
 	t.Helper()
 	ctx := context.Background()
 	testdbseed.InsertSession(t, queue.store.db, "parent-1", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, queue.store.db, childSessionID, testdbseed.DefaultProjectID)
-	jobID, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+	jobID = sendWorker(t, queue, api.WorkerTask{
 		ParentSessionID: "parent-1",
 		ProjectID:       testdbseed.DefaultProjectID,
 		AgentType:       "implementer",
@@ -118,14 +117,12 @@ func setupRunningWorker(t *testing.T, queue *SQLQueue, childSessionID string) st
 		WorkspacePath:   t.TempDir(),
 		ExecutionTarget: api.ExecutionTargetLocal,
 	})
-	testutil.FailErr(t, "Enqueue", err)
 	claimed, err := queue.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "ClaimNext", err)
 	if claimed.Status != api.WorkerStatusRunning {
 		t.Fatalf("claimed status = %q want running", claimed.Status)
 	}
-	testutil.FailErr(t, "SetChildSessionID", queue.SetChildSessionID(ctx, jobID, childSessionID))
-	return jobID
+	return jobID, openWorkerChat(t, queue, jobID)
 }
 
 func TestCancelRunningGracefulOutlivesRequest(t *testing.T) {
@@ -134,8 +131,7 @@ func TestCancelRunningGracefulOutlivesRequest(t *testing.T) {
 	mock := newMockGracefulCancelSession()
 	svc := &CancelService{Queue: queue, Tasks: queue.reads, Events: mock, Cancellations: mock, Graceful: mock}
 
-	const child = "child-outlives"
-	jobID := setupRunningWorker(t, queue, child)
+	jobID, child := setupRunningWorker(t, queue)
 
 	reqCtx, reqCancel := context.WithCancel(context.Background())
 	out, err := svc.CancelForSession(reqCtx, "parent-1", jobID, "coordinator stop")
@@ -185,8 +181,7 @@ func TestPersonStopRunsNoCloseout(t *testing.T) {
 	queue := newTestQueue(t, 2, testdbseed.DefaultProjectID)
 	mock := newMockGracefulCancelSession()
 	svc := &CancelService{Queue: queue, Tasks: queue.reads, Events: mock, Cancellations: mock, Graceful: mock}
-	const child = "child-person"
-	jobID := setupRunningWorker(t, queue, child)
+	jobID, child := setupRunningWorker(t, queue)
 	_, err := svc.CancelJob(t.Context(), jobID, "person stopped")
 	testutil.FailErr(t, "CancelJob", err)
 	if _, ok := mock.pending(child); ok {
@@ -199,8 +194,7 @@ func TestCancelRunningGracefulNonBlockingUnderSlowCloseout(t *testing.T) {
 	mock := newMockGracefulCancelSession()
 	svc := &CancelService{Queue: queue, Tasks: queue.reads, Events: mock, Cancellations: mock, Graceful: mock}
 
-	const child = "child-slow"
-	jobID := setupRunningWorker(t, queue, child)
+	jobID, child := setupRunningWorker(t, queue)
 
 	out, err := svc.CancelForSession(t.Context(), "parent-1", jobID, "slow-closeout")
 	testutil.FailErr(t, "CancelForSession", err)
@@ -237,17 +231,18 @@ func TestCancelPendingAndHeldWorkersFinalizeSynchronously(t *testing.T) {
 	}
 
 	for _, status := range []api.WorkerStatus{api.WorkerStatusPending, api.WorkerStatusHeld} {
-		jobID, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+		jobID := sendWorker(t, queue, api.WorkerTask{
 			ParentSessionID: parent.ID,
 			ProjectID:       testdbseed.DefaultProjectID,
 			WorkspacePath:   dir,
 			AgentType:       "implementer",
 			Prompt:          "work",
 			Brief:           "fixture",
-			Status:          status,
 			ExecutionTarget: api.ExecutionTargetLocal,
 		})
-		testutil.FailErr(t, "Enqueue", err)
+		if status == api.WorkerStatusHeld {
+			testutil.FailErr(t, "hold worker", queue.Hold(ctx, jobID))
+		}
 
 		before := hub.terminalCount()
 		out, err := svc.CancelJob(ctx, jobID, "test")

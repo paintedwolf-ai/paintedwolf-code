@@ -9,7 +9,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbseed"
-	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -34,8 +33,7 @@ func TestGetLatestByChildSessionIDReturnsNewestRun(t *testing.T) {
 		task.Prompt = "fixture"
 		task.Brief = "fixture"
 		task.ExecutionTarget = api.ExecutionTargetLocal
-		_, err := q.EnqueueWithProjectID(t.Context(), task.ProjectID, task)
-		testutil.FailErr(t, "enqueue worker run", err)
+		sendWorker(t, q, task)
 	}
 
 	got, ok := q.reads.GetLatestByChildSessionID(t.Context(), "child-1")
@@ -49,7 +47,7 @@ func TestConcurrentWorkerCap(t *testing.T) {
 	ctx := context.Background()
 
 	for i := 0; i < 10; i++ {
-		_, _ = q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
+		sendWorker(t, q, api.WorkerTask{AgentType: "implementer",
 			Prompt:          "fixture",
 			Brief:           "fixture",
 			ParentSessionID: "s",
@@ -86,7 +84,7 @@ func TestRunnerTargetNotClaimedLocally(t *testing.T) {
 	q := newTestQueue(t, 10, testdbseed.DefaultProjectID, "s")
 	ctx := context.Background()
 
-	_, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
+	sendWorker(t, q, api.WorkerTask{AgentType: "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: "s",
@@ -94,7 +92,6 @@ func TestRunnerTargetNotClaimedLocally(t *testing.T) {
 		ExecutionTarget: api.ExecutionTargetRunner,
 		RunnerID:        "runner-a",
 	})
-	testutil.FailErr(t, "q.EnqueueWithProjectID failed", err)
 
 	if _, err := localClaim(ctx, q); !errors.Is(err, ErrNoPendingJobs) {
 		t.Fatalf("err = %v", err)

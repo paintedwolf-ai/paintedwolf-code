@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -63,13 +62,10 @@ func (e *roundsBarrierExecutor) AbortWorkerRuntime(ctx context.Context, task api
 	return nil
 }
 
-func roundsOpenQueue(t *testing.T, maxRunning int, extraSessions ...string) (*db.Store, *SQLQueue) {
+func roundsOpenQueue(t *testing.T, maxRunning int) (*db.Store, *SQLQueue) {
 	t.Helper()
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "rounds-parent", testdbseed.DefaultProjectID)
-	for _, sess := range extraSessions {
-		testdbseed.InsertSession(t, database, sess, testdbseed.DefaultProjectID)
-	}
 	return database, NewSQLServices(database, maxRunning).Queue
 }
 
@@ -93,9 +89,7 @@ func roundsEnqueueTask(t *testing.T, q *SQLQueue, task api.WorkerTask) string {
 	if task.ExecutionTarget == "" {
 		task.ExecutionTarget = api.ExecutionTargetLocal
 	}
-	id, err := q.EnqueueWithProjectID(t.Context(), task.ProjectID, task)
-	testutil.FailErr(t, "enqueue task", err)
-	return id
+	return sendWorker(t, q, task)
 }
 
 func roundsClaimNext(t *testing.T, q *SQLQueue) *api.WorkerTask {
@@ -202,7 +196,7 @@ func TestCancelBeforeClaim(t *testing.T) {
 
 // Slot 2: Cancel mid-round (barrier while running).
 func TestCancelMidRound(t *testing.T) {
-	database, q := roundsOpenQueue(t, 1, "rounds-child-mid")
+	database, q := roundsOpenQueue(t, 1)
 	srcDir := t.TempDir()
 	testutil.FailErr(t, "seed source file", os.WriteFile(filepath.Join(srcDir, "work.txt"), []byte("base\n"), 0o644))
 	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "rounds-root-mid", srcDir)
@@ -237,7 +231,7 @@ func TestCancelMidRound(t *testing.T) {
 		WorkspaceRootID: "rounds-root-mid",
 		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"work.txt"}},
 	})
-	testutil.FailErr(t, "bind child session", q.SetChildSessionID(t.Context(), jobID, "rounds-child-mid"))
+	openWorkerChat(t, q, jobID)
 
 	exec := &roundsBarrierExecutor{
 		executeFn: func(ctx context.Context, task api.WorkerTask, _ WorkerRunContext) (api.WorkerResult, error) {
@@ -327,14 +321,14 @@ func TestCancelMidRound(t *testing.T) {
 
 // Slot 3: Cancel during decision hold.
 func TestCancelDuringDecisionHold(t *testing.T) {
-	database, q := roundsOpenQueue(t, 1, "rounds-child-decision")
+	database, q := roundsOpenQueue(t, 1)
 	jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
 	claimed := roundsClaimNext(t, q)
-	testutil.FailErr(t, "bind child", q.SetChildSessionID(t.Context(), jobID, "rounds-child-decision"))
+	child := openWorkerChat(t, q, jobID)
 
 	decisions := sessiondecisions.NewSQL(database)
 	testutil.FailErr(t, "put decision", decisions.Put(t.Context(), api.WorkerDecisionRequest{
-		ChildSessionID: "rounds-child-decision",
+		ChildSessionID: child,
 		WorkerID:       jobID,
 		Question:       "Choose architecture option",
 		Options:        []string{"A", "B"},
@@ -353,7 +347,7 @@ func TestCancelDuringDecisionHold(t *testing.T) {
 	if !ok || held.Status != api.WorkerStatusHeld {
 		t.Fatalf("held job = %+v, want status held", held)
 	}
-	decisionBefore, pendingBefore, err := decisions.Get(t.Context(), "rounds-child-decision")
+	decisionBefore, pendingBefore, err := decisions.Get(t.Context(), child)
 	testutil.FailErr(t, "read pending decision", err)
 	if !pendingBefore {
 		t.Fatal("expected pending decision before cancel")
@@ -371,7 +365,7 @@ func TestCancelDuringDecisionHold(t *testing.T) {
 		t.Fatalf("job after cancel = %+v, want canceled", got)
 	}
 
-	_, pendingAfter, err := decisions.Get(t.Context(), "rounds-child-decision")
+	_, pendingAfter, err := decisions.Get(t.Context(), child)
 	testutil.FailErr(t, "read decision after cancel", err)
 	if pendingAfter {
 		t.Fatal("pending decision survived cancellation")
@@ -392,7 +386,7 @@ func TestCancelDuringDecisionHold(t *testing.T) {
 
 // Slot 4: Cancel during parked wait.
 func TestCancelDuringParkedWait(t *testing.T) {
-	database, q := roundsOpenQueue(t, 1, "rounds-child-wait")
+	database, q := roundsOpenQueue(t, 1)
 	var interrupted atomic.Int32
 	q.SetRunningCancel(func(context.Context, string) error {
 		interrupted.Add(1)
@@ -400,12 +394,12 @@ func TestCancelDuringParkedWait(t *testing.T) {
 	})
 
 	jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
-	testutil.FailErr(t, "bind child", q.SetChildSessionID(t.Context(), jobID, "rounds-child-wait"))
+	child := openWorkerChat(t, q, jobID)
 	claimed := roundsClaimNext(t, q)
 
 	waits := &awaitstore.Store{DB: database}
 	lease, err := waits.Arm(t.Context(), awaitstore.Lease{
-		SessionID:     "rounds-child-wait",
+		SessionID:     child,
 		RootSessionID: "rounds-parent",
 		ProjectID:     testdbseed.DefaultProjectID,
 		WorkerJobID:   jobID,
@@ -992,7 +986,7 @@ func TestStaleAttemptCannotCancelReplacement(t *testing.T) {
 
 // Slot 11: Retry reuses same job, child session, and workspace (attempt increments).
 func TestRetryReusesJobChildSessionAndWorkspace(t *testing.T) {
-	database, q := roundsOpenQueue(t, 1, "rounds-child-retry")
+	database, q := roundsOpenQueue(t, 1)
 	jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
 
 	attempt1 := roundsClaimNext(t, q)
@@ -1000,7 +994,7 @@ func TestRetryReusesJobChildSessionAndWorkspace(t *testing.T) {
 		t.Fatalf("attempt1 = %d, want 1", attempt1.Attempt)
 	}
 
-	testutil.FailErr(t, "bind child session", q.SetChildSessionID(t.Context(), jobID, "rounds-child-retry"))
+	child := openWorkerChat(t, q, jobID)
 	branchRoot := filepath.Join(testbaseline.DataDir(t, database), "worker-branches", jobID)
 	testutil.FailErr(t, "mkdir branch root", os.MkdirAll(branchRoot, 0o755))
 	markerPath := filepath.Join(branchRoot, "progress.txt")
@@ -1034,8 +1028,8 @@ func TestRetryReusesJobChildSessionAndWorkspace(t *testing.T) {
 	if attempt2.ClaimToken == attempt1.ClaimToken {
 		t.Fatal("attempt2 reused attempt1 ClaimToken")
 	}
-	if attempt2.ChildSessionID != "rounds-child-retry" {
-		t.Fatalf("attempt2.ChildSessionID = %q, want rounds-child-retry", attempt2.ChildSessionID)
+	if attempt2.ChildSessionID != child {
+		t.Fatalf("attempt2.ChildSessionID = %q, want %q", attempt2.ChildSessionID, child)
 	}
 	if attempt2.WorkspaceRoot != beforeRetry.WorkspaceRoot || attempt2.WorkspaceRoot != branchRoot {
 		t.Fatalf("attempt2.WorkspaceRoot = %q, want %q", attempt2.WorkspaceRoot, branchRoot)
@@ -1128,24 +1122,16 @@ func TestTypedRefusalsAndRestartMidCancellation(t *testing.T) {
 		testutil.FailErr(t, "create worker", err)
 
 		// Deliver one settled round so the worker is idle (not running).
-		testutil.FailErr(t, "insert settled job", services.Queue.store.InsertTask(t.Context(), api.WorkerTask{
-			ID: "rounds-settled-job", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord", ChildSessionID: "rounds-idle-child",
-			AgentType: "repo-researcher", Status: api.WorkerStatusRunning, ExecutionTarget: api.ExecutionTargetLocal,
-			Prompt: "survey", Brief: "survey",
-		}))
-		_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "rounds-admit"}, w.WorkerID, workerrecords.RoundSpec{
-			JobID: "rounds-settled-job", ExecutionTarget: "local",
+		Seed.SendNext(t, database, services.Queue, w.WorkerID, api.WorkerTask{
+			ParentSessionID: "rounds-coord", ChildSessionID: "rounds-idle-child", AgentType: "repo-researcher", Prompt: "survey", Brief: "survey",
 		})
-		testutil.FailErr(t, "admit round", err)
-		report, _ := json.Marshal(api.WorkerResult{Status: "complete", CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}})
-		_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`, string(report), now, "rounds-settled-job")
-		testutil.FailErr(t, "complete job", err)
-		_, err = database.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "res-rounds-settled", "rounds-settled-job", now)
-		testutil.FailErr(t, "insert result", err)
-		_, err = db.New(database).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
-			SettledAt: db.NullString(now), CheckpointID: "", JobID: "rounds-settled-job",
+		won, err := services.Queue.Complete(t.Context(), roundsClaimNext(t, services.Queue), api.WorkerResult{
+			Status: "complete", CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
 		})
-		testutil.FailErr(t, "settle round", err)
+		testutil.FailErr(t, "complete round", err)
+		if !won {
+			t.Fatal("completion lost its claim")
+		}
 
 		ops := &workerops.Service{
 			Reader:     workerops.Reader{Records: records, Jobs: services.Queue.reads, Decisions: decisions},

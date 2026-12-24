@@ -42,11 +42,10 @@ func TestPollerClaimsCommittedEnqueueWithoutWaitingForMaintenance(t *testing.T) 
 	done := make(chan error, 1)
 	go func() { done <- poller.Run(ctx) }()
 
-	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
+	id := sendWorker(t, queue, api.WorkerTask{AgentType: "implementer",
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 	})
-	testutil.FailErr(t, "enqueue signaled worker", err)
 	testutil.WaitFor(t, "the task completes", func() bool {
 		task, ok := queue.reads.Get(id)
 		return ok && task.Status == api.WorkerStatusComplete
@@ -68,11 +67,10 @@ func TestPollerDrainsPendingWorkWhenCapacityReturns(t *testing.T) {
 	executor := &serialProbeExecutor{starts: make(chan string, 2), release: make(chan struct{}, 2)}
 	poller := NewLocalWorkerPoller(queue, queue.reads, executor, cfg, discardOutcomeRecorder{})
 	for i := 0; i < 2; i++ {
-		_, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
+		sendWorker(t, queue, api.WorkerTask{AgentType: "implementer",
 			Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
 			ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 		})
-		testutil.FailErr(t, "enqueue capacity worker", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -206,14 +204,13 @@ func TestPollerRecoversExecutorPanic(t *testing.T) {
 	poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, cfg, discardOutcomeRecorder{})
 
 	ctx := context.Background()
-	id, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
+	id := sendWorker(t, queue, api.WorkerTask{AgentType: "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: "parent",
 		ProjectID:       testdbseed.DefaultProjectID,
 		ExecutionTarget: api.ExecutionTargetLocal,
 	})
-	testutil.FailErr(t, "EnqueueWithProjectID", err)
 
 	pollCtx, stopPolling := context.WithCancel(ctx)
 	polled := make(chan struct{})
@@ -234,14 +231,13 @@ func TestPollerRecoversExecutorPanic(t *testing.T) {
 func TestPollerRetriesTerminalCommit(t *testing.T) {
 	base := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
 	queue := &flakyCompleteQueue{SQLQueue: base}
-	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
+	id := sendWorker(t, queue, api.WorkerTask{AgentType: "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: "parent",
 		ProjectID:       testdbseed.DefaultProjectID,
 		ExecutionTarget: api.ExecutionTargetLocal,
 	})
-	testutil.FailErr(t, "enqueue worker", err)
 	task, err := queue.ClaimNext(t.Context(), ClaimRequest{
 		ProjectID:       testdbseed.DefaultProjectID,
 		ExecutionTarget: api.ExecutionTargetLocal,
@@ -267,11 +263,10 @@ func TestPollerRetriesTerminalCommit(t *testing.T) {
 
 func TestPollerReplaysUnacknowledgedTerminalOutcome(t *testing.T) {
 	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
-	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
+	id := sendWorker(t, queue, api.WorkerTask{AgentType: "implementer",
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 	})
-	testutil.FailErr(t, "enqueue worker", err)
 	task, err := queue.ClaimNext(t.Context(), ClaimRequest{
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 	})
@@ -301,11 +296,10 @@ func TestPollerReplaysUnacknowledgedTerminalOutcome(t *testing.T) {
 func TestPollerDeliversTerminalOutcomeOutsideTheCanceledExecution(t *testing.T) {
 	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent-outcome-order")
 	parent := "parent-outcome-order"
-	_, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
+	sendWorker(t, queue, api.WorkerTask{AgentType: "implementer",
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: parent,
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 	})
-	testutil.FailErr(t, "enqueue worker", err)
 	task, err := queue.ClaimNext(t.Context(), ClaimRequest{
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 	})
@@ -337,11 +331,10 @@ func TestPollerDeliversOutcomesBehindAFailingOne(t *testing.T) {
 	queue := newTestQueue(t, 3, testdbseed.DefaultProjectID, "parent")
 	ids := make([]string, 0, 3)
 	for i := 0; i < 3; i++ {
-		id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
+		id := sendWorker(t, queue, api.WorkerTask{AgentType: "implementer",
 			Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
 			ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 		})
-		testutil.FailErr(t, "enqueue worker", err)
 		task, err := queue.ClaimNext(t.Context(), ClaimRequest{
 			ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 		})
@@ -373,11 +366,10 @@ func TestPollerDeliversOutcomesBehindAFailingOne(t *testing.T) {
 
 func TestPollerKeepsRunningUntilDeferredOutcomeSucceeds(t *testing.T) {
 	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
-	_, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
+	sendWorker(t, queue, api.WorkerTask{AgentType: "implementer",
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 	})
-	testutil.FailErr(t, "enqueue worker", err)
 	task, err := queue.ClaimNext(t.Context(), ClaimRequest{
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 	})
@@ -444,11 +436,10 @@ func (q *failingCompleteQueue) Complete(context.Context, *api.WorkerTask, api.Wo
 func TestPollerTransitionsToRetryWhenCompletionCommitFailsWithAttemptsRemaining(t *testing.T) {
 	base := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
 	queue := &failingCompleteQueue{SQLQueue: base, err: errors.New("transient completion failure")}
-	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
+	id := sendWorker(t, queue, api.WorkerTask{AgentType: "implementer",
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 	})
-	testutil.FailErr(t, "enqueue worker", err)
 
 	cfg := DefaultWorkersConfig()
 	poller := NewLocalWorkerPoller(queue, queue.reads, completeExecutor{}, cfg, discardOutcomeRecorder{})
@@ -472,12 +463,11 @@ func TestPollerTransitionsToRetryWhenCompletionCommitFailsWithAttemptsRemaining(
 func TestPollerTransitionsToFailureWhenCompletionCommitFailsExhausted(t *testing.T) {
 	base := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
 	queue := &failingCompleteQueue{SQLQueue: base, err: errors.New("terminal completion failure")}
-	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
+	id := sendWorker(t, queue, api.WorkerTask{AgentType: "implementer",
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 		Attempt: 3,
 	})
-	testutil.FailErr(t, "enqueue worker", err)
 
 	cfg := DefaultWorkersConfig()
 	poller := NewLocalWorkerPoller(queue, queue.reads, completeExecutor{}, cfg, discardOutcomeRecorder{})

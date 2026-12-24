@@ -24,19 +24,19 @@ import (
 func TestExpiredWorkerClaimRetriesAvailableAttempt(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
+	testdbseed.InsertSession(t, sqlDB, "parent", testdbseed.DefaultProjectID)
 	queue := NewSQLServices(sqlDB, 1).Queue
 	queue.SetEventOutbox(eventoutbox.New(sqlDB, nil))
-	testutil.FailErr(t, "insert", queue.store.InsertTask(t.Context(), api.WorkerTask{
+	sendWorker(t, queue, api.WorkerTask{
 		ID: "job-1", ProjectID: testdbseed.DefaultProjectID, AgentType: "implement",
-		Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal, Status: api.WorkerStatusPending,
-	}))
+		Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal, ParentSessionID: "parent",
+	})
 	claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "poller"})
 	testutil.FailErr(t, "claim", err)
 	if claimed.ClaimToken == "" || claimed.Attempt != 1 {
 		t.Fatalf("claim = %+v", claimed)
 	}
-	testdbseed.InsertSession(t, sqlDB, "child-1", testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "bind child session", queue.SetChildSessionID(t.Context(), claimed.ID, "child-1"))
+	child := openWorkerChat(t, queue, claimed.ID)
 	branchRoot := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches", "worker-branch")
 	bound, err := queue.store.SetWorkerWorkspace(t.Context(), claimed.ID, branchRoot, testbaseline.Durable(t, "root", sqlDB, claimed.ID, t.TempDir()))
 	testutil.FailErr(t, "bind worker workspace", err)
@@ -57,7 +57,7 @@ func TestExpiredWorkerClaimRetriesAvailableAttempt(t *testing.T) {
 	}
 	retried, ok := queue.reads.Get(claimed.ID)
 	if !ok || retried.Status != api.WorkerStatusPending || retried.ClaimToken != "" ||
-		retried.ChildSessionID != "child-1" || retried.WorkspaceRoot != branchRoot {
+		retried.ChildSessionID != child || retried.WorkspaceRoot != branchRoot {
 		t.Fatalf("retried = %+v", retried)
 	}
 	var events int
@@ -70,12 +70,13 @@ func TestExpiredWorkerClaimRetriesAvailableAttempt(t *testing.T) {
 func TestExpiredWorkerClaimFailsAfterAttemptBudget(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
+	testdbseed.InsertSession(t, sqlDB, "parent", testdbseed.DefaultProjectID)
 	queue := NewSQLServices(sqlDB, 1).Queue
 	queue.SetEventOutbox(eventoutbox.New(sqlDB, nil))
-	testutil.FailErr(t, "insert", queue.store.InsertTask(t.Context(), api.WorkerTask{
+	sendWorker(t, queue, api.WorkerTask{
 		ID: "job-exhausted", ProjectID: testdbseed.DefaultProjectID, AgentType: "implement",
-		Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal, Status: api.WorkerStatusPending,
-	}))
+		Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal, ParentSessionID: "parent",
+	})
 	for attempt := 1; attempt <= maxWorkerExecutionAttempts; attempt++ {
 		claimed, claimErr := queue.ClaimNext(t.Context(), ClaimRequest{
 			ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "poller",
@@ -108,12 +109,13 @@ func TestExpiredWorkerClaimFailsAfterAttemptBudget(t *testing.T) {
 func TestLivePollerRescuesItsClaimBeforeExpirySweep(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
+	testdbseed.InsertSession(t, sqlDB, "parent", testdbseed.DefaultProjectID)
 	queue := NewSQLServices(sqlDB, 1).Queue
 	queue.SetEventOutbox(eventoutbox.New(sqlDB, nil))
-	testutil.FailErr(t, "insert", queue.store.InsertTask(t.Context(), api.WorkerTask{
+	sendWorker(t, queue, api.WorkerTask{
 		ID: "job-resume", ProjectID: testdbseed.DefaultProjectID, AgentType: "implement",
-		Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal, Status: api.WorkerStatusPending,
-	}))
+		Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal, ParentSessionID: "parent",
+	})
 	claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "poller"})
 	testutil.FailErr(t, "claim", err)
 	_, err = sqlDB.ExecContext(t.Context(), `UPDATE worker_jobs SET lease_expires_at = ? WHERE id = ?`, timelayout.Format(time.Now().Add(-time.Minute)), claimed.ID)
@@ -131,12 +133,12 @@ func TestLivePollerRescuesItsClaimBeforeExpirySweep(t *testing.T) {
 }
 
 func TestExpiredClaimRetryWakesClaimer(t *testing.T) {
-	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID)
-	jobID, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
-		ProjectID: testdbseed.DefaultProjectID, Prompt: "fixture", Brief: "fixture",
+	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
+	jobID := sendWorker(t, queue, api.WorkerTask{
+		ParentSessionID: "parent",
+		ProjectID:       testdbseed.DefaultProjectID, Prompt: "fixture", Brief: "fixture",
 		AgentType: "implement", ExecutionTarget: api.ExecutionTargetLocal,
 	})
-	testutil.FailErr(t, "enqueue", err)
 	select {
 	case <-queue.RunnableWake():
 	default:
@@ -175,9 +177,7 @@ func TestProviderOutageDelaysWorkerClaimsAcrossRestart(t *testing.T) {
 	}
 	q := open()
 	enqueue := func() string {
-		id, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer", Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal})
-		testutil.FailErr(t, "enqueue", err)
-		return id
+		return sendWorker(t, q, api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer", Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal})
 	}
 	claim := func() *api.WorkerTask {
 		task, err := q.ClaimNext(ctx, ClaimRequest{ClaimedBy: "local", ExecutionTarget: api.ExecutionTargetLocal})

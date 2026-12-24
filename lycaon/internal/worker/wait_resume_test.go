@@ -22,21 +22,19 @@ func TestSQLQueueParksAndResumesWorkerWait(t *testing.T) {
 			}
 			database := testdbfixture.Open(t, "store.db")
 			testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
-			testdbseed.InsertSession(t, database, "child-1", testdbseed.DefaultProjectID)
 			queue := NewSQLServices(database, 1).Queue
-			jobID, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+			jobID := sendWorker(t, queue, api.WorkerTask{
 				ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
 				AgentType: "implementer", Prompt: "wait for service", Brief: "Wait for service",
 				ExecutionTarget: api.ExecutionTargetLocal,
 			})
-			testutil.FailErr(t, "enqueue waiting worker", err)
-			testutil.FailErr(t, "bind waiting child session", queue.SetChildSessionID(t.Context(), jobID, "child-1"))
+			child := openWorkerChat(t, queue, jobID)
 			claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 			testutil.FailErr(t, "claim waiting worker", err)
 
 			waits := &awaitstore.Store{DB: database}
 			lease, err := waits.Arm(t.Context(), awaitstore.Lease{
-				SessionID: "child-1", RootSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
+				SessionID: child, RootSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
 				WorkerJobID: jobID, ToolCallID: "wait-call", ProfileID: "implement",
 				Deadline:   deadline,
 				Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{"command-1"}}},
@@ -88,19 +86,17 @@ func TestSQLQueueParksAndResumesWorkerWait(t *testing.T) {
 func TestSQLQueueExpiresWorkerWaitDeadlineAtomically(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, database, "child-1", testdbseed.DefaultProjectID)
 	queue := NewSQLServices(database, 1).Queue
-	jobID, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+	jobID := sendWorker(t, queue, api.WorkerTask{
 		ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
 		AgentType: "implementer", Prompt: "wait", Brief: "Wait", ExecutionTarget: api.ExecutionTargetLocal,
 	})
-	testutil.FailErr(t, "enqueue timeout worker", err)
-	testutil.FailErr(t, "bind timeout child", queue.SetChildSessionID(t.Context(), jobID, "child-1"))
+	child := openWorkerChat(t, queue, jobID)
 	claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim timeout worker", err)
 	waits := &awaitstore.Store{DB: database}
 	_, err = waits.Arm(t.Context(), awaitstore.Lease{
-		SessionID: "child-1", RootSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
+		SessionID: child, RootSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
 		WorkerJobID: jobID, ToolCallID: "wait-call", ProfileID: "implement",
 		Deadline: time.Now().UTC().Add(-time.Second),
 	})
@@ -125,21 +121,19 @@ func TestSQLQueueExpiresWorkerWaitDeadlineAtomically(t *testing.T) {
 func TestSQLQueueCanceledWaitCannotResume(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, database, "child-1", testdbseed.DefaultProjectID)
 	queue := NewSQLServices(database, 1).Queue
-	jobID, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+	jobID := sendWorker(t, queue, api.WorkerTask{
 		ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
 		AgentType: "implementer", Prompt: "wait for service", Brief: "Wait for service",
 		ExecutionTarget: api.ExecutionTargetLocal,
 	})
-	testutil.FailErr(t, "enqueue waiting worker", err)
-	testutil.FailErr(t, "bind waiting child session", queue.SetChildSessionID(t.Context(), jobID, "child-1"))
+	child := openWorkerChat(t, queue, jobID)
 	claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim waiting worker", err)
 
 	waits := &awaitstore.Store{DB: database}
 	lease, err := waits.Arm(t.Context(), awaitstore.Lease{
-		SessionID: "child-1", RootSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
+		SessionID: child, RootSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
 		WorkerJobID: jobID, ToolCallID: "wait-call", ProfileID: "implement",
 		Deadline:   time.Now().UTC().Add(time.Minute),
 		Conditions: []awaitstore.Condition{{Kind: "port_ready", Host: "localhost", Port: 8080}},
