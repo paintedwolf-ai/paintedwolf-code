@@ -1,31 +1,73 @@
 package worker
 
 import (
+	"context"
+	"fmt"
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func buildReadyResolutions(assessment PromoteAssessment) []api.WorkerReadyResolution {
+// readyChoice is what a path leaves to decide. The pack words it for the reader.
+type readyChoice string
+
+const (
+	readyChoiceClean        readyChoice = "clean"
+	readyChoiceOpaque       readyChoice = "opaque"
+	readyChoiceSharedTarget readyChoice = "shared_target"
+	readyChoiceReconciled   readyChoice = "reconciled"
+	readyChoiceOverlapping  readyChoice = "overlapping"
+)
+
+func buildReadyResolutions(ctx context.Context, assessment PromoteAssessment) ([]api.WorkerReadyResolution, error) {
+	advisories := map[readyChoice]string{}
 	var out []api.WorkerReadyResolution
+	add := func(ready api.WorkerReadyResolution, choice readyChoice) error {
+		advisory, rendered := advisories[choice]
+		if !rendered {
+			text, err := guidance.RenderGuidance(ctx, "enrich/overlay-ready-advisory", map[string]any{"choice": string(choice)})
+			if err != nil {
+				return fmt.Errorf("render advisory for %s path: %w", choice, err)
+			}
+			advisory = strings.TrimSpace(text)
+			advisories[choice] = advisory
+		}
+		ready.Advisory = advisory
+		out = append(out, ready)
+		return nil
+	}
 	for _, rel := range assessment.CleanPaths {
-		out = append(out, api.WorkerReadyResolution{
+		if err := add(api.WorkerReadyResolution{
 			Path:      rel,
 			Status:    api.WorkerPromotePathOutcomeClean,
 			PathClass: "text",
 			Action:    api.WorkerPromoteResolutionActionKeepBoth,
-			Advisory:  "Compatible path — lands when the whole promotion can commit.",
-		})
+		}, readyChoiceClean); err != nil {
+			return nil, err
+		}
 	}
 	for _, c := range assessment.Conflicts {
-		out = append(out, readyResolutionForConflict(c))
+		if err := add(readyResolutionForConflict(c)); err != nil {
+			return nil, err
+		}
 	}
-	return out
+	return out, nil
 }
 
-func readyResolutionForConflict(c PromoteConflict) api.WorkerReadyResolution {
+// automaticResolutions settles the conflicts that need no choice.
+func automaticResolutions(conflicts []PromoteConflict) []api.WorkerPromoteResolution {
+	ready := make([]api.WorkerReadyResolution, 0, len(conflicts))
+	for _, c := range conflicts {
+		resolution, _ := readyResolutionForConflict(c)
+		ready = append(ready, resolution)
+	}
+	return readyResolutionsToPromote(ready, true)
+}
+
+func readyResolutionForConflict(c PromoteConflict) (api.WorkerReadyResolution, readyChoice) {
 	tier := ClassifyConflictTier(c)
 	if tier == api.WorkerPromoteConflictTierArtifact {
 		return api.WorkerReadyResolution{
@@ -35,8 +77,16 @@ func readyResolutionForConflict(c PromoteConflict) api.WorkerReadyResolution {
 			ConflictTier: tier,
 			Action:       api.WorkerPromoteResolutionActionDrop,
 			NeedsReview:  true,
-			Advisory:     "Binary/opaque path — keep_ours or drop skips the worker's bytes.",
-		}
+		}, readyChoiceOpaque
+	}
+	if c.Reason == api.WorkerPromoteReasonSharedTarget {
+		return api.WorkerReadyResolution{
+			Path:         c.Path,
+			Status:       api.WorkerPromotePathOutcomeConflict,
+			PathClass:    "text",
+			ConflictTier: tier,
+			NeedsReview:  true,
+		}, readyChoiceSharedTarget
 	}
 	proposed, reconciled := "", false
 	if c.comparable {
@@ -53,14 +103,11 @@ func readyResolutionForConflict(c PromoteConflict) api.WorkerReadyResolution {
 		ready.Action = api.WorkerPromoteResolutionActionKeepBoth
 		ready.ProposedContent = proposed
 		ready.ProposedReconciled = true
-		ready.NeedsReview = false
-		ready.Advisory = "Both sides merge cleanly — keep_both lands the union (auto-applied by default)."
-	} else {
-		// Unreconciled content requires an explicit choice.
-		ready.NeedsReview = true
-		ready.Advisory = "Overlapping edits — supply merged content or hunks with keep_both, or choose keep_theirs, keep_ours, or drop."
+		return ready, readyChoiceReconciled
 	}
-	return ready
+	// Unreconciled content requires an explicit choice.
+	ready.NeedsReview = true
+	return ready, readyChoiceOverlapping
 }
 
 func readyResolutionsToPromote(auto []api.WorkerReadyResolution, autoOnly bool) []api.WorkerPromoteResolution {
@@ -189,6 +236,9 @@ func countOverlappingEditHunks(hunks []api.WorkerMergeHunk) int {
 }
 
 func digestSummaryForConflict(c PromoteConflict, tier api.WorkerPromoteConflictTier) []string {
+	if c.Reason == api.WorkerPromoteReasonSharedTarget {
+		return c.Summary
+	}
 	if tier == api.WorkerPromoteConflictTierLineShift {
 		if lines := deltaLinesAsSummary(BranchDelta(c.Primary, c.Branch), tooloutput.MaxInlineConflictSummaryLines); len(lines) > 0 {
 			return lines

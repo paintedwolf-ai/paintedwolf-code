@@ -1,0 +1,130 @@
+package worker
+
+import (
+	"context"
+	"fmt"
+	"slices"
+
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// refuseSharedTargets moves paths out of the clean ones when the project has one place for them and
+// their results differ.
+func (assessment *PromoteAssessment) refuseSharedTargets(promote PromoteRoots, task *api.WorkerTask) error {
+	plans, err := prepareMergeMutations(*assessment)
+	if err != nil {
+		return err
+	}
+	// A path that already holds the worker's result still states what its file must contain.
+	planned := make(map[string]bool, len(plans))
+	for _, plan := range plans {
+		planned[plan.path] = true
+	}
+	for _, path := range assessment.CleanPaths {
+		if held := assessment.primary[path]; !planned[path] && held.exists {
+			plans = append(plans, promoteMutation{path: path, original: held.content, originalExists: true, originalMode: held.mode, target: held.content, targetExists: true})
+		}
+	}
+	conflicts, err := sharedTargetConflicts(promote, task, plans)
+	if err != nil || len(conflicts) == 0 {
+		return err
+	}
+	assessment.refuse(conflicts)
+	return nil
+}
+
+// refuse takes conflicting paths out of the clean ones.
+func (assessment *PromoteAssessment) refuse(conflicts []PromoteConflict) {
+	refused := func(path string) bool {
+		return slices.ContainsFunc(conflicts, func(conflict PromoteConflict) bool { return conflict.Path == path })
+	}
+	assessment.CleanPaths = slices.DeleteFunc(assessment.CleanPaths, refused)
+	assessment.DeletedPaths = slices.DeleteFunc(assessment.DeletedPaths, refused)
+	assessment.MergeResults = slices.DeleteFunc(assessment.MergeResults, func(result PromoteMergeResult) bool { return refused(result.Path) })
+	assessment.Conflicts = append(assessment.Conflicts, conflicts...)
+}
+
+func sharedConflictPaths(conflicts []PromoteConflict) []string {
+	var paths []string
+	for _, conflict := range conflicts {
+		if conflict.Reason == api.WorkerPromoteReasonSharedTarget {
+			paths = append(paths, conflict.Path)
+		}
+	}
+	return paths
+}
+
+// conflictsAfterResolutions reports what still stops the landing once the choices are made, from the
+// plan the landing follows.
+func (s *MergeService) conflictsAfterResolutions(ctx context.Context, work promoteWork, plans promotePlans) ([]PromoteConflict, error) {
+	promote := PromoteRootsForTask(work.task, work.roots)
+	if work.checkpointID == "" {
+		return sharedTargetConflicts(promote, work.task, plans.all)
+	}
+	if len(plans.choices) == 0 {
+		return nil, nil
+	}
+	store, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(work.task, work.roots, work.checkpointID)
+	if err != nil || !ok {
+		return nil, err
+	}
+	preview, err := taskCheckpointPreview(ctx, s, work.task, work.roots, manifest, promoter, plans.choices)
+	if err != nil {
+		return nil, err
+	}
+	var conflicts []PromoteConflict
+	for _, conflict := range preview.Conflicts {
+		path := session.QualifyCheckpointPath(conflict.Path, work.roots)
+		conflicts = append(conflicts, convertCheckpointConflict(store, readPromotePrimary(promote, work.task, path), conflict, path))
+	}
+	return conflicts, nil
+}
+
+// readPromotePrimary reads the project's side of a path.
+func readPromotePrimary(promote PromoteRoots, task *api.WorkerTask, path string) promotePrimarySnapshot {
+	identity, err := promote.locateIdentity(task, path)
+	if err != nil {
+		return promotePrimarySnapshot{unread: true}
+	}
+	content, exists, mode, err := readOptionalPromoteFile(identity.Primary)
+	return promotePrimarySnapshot{content: content, exists: exists, mode: mode, unread: err != nil}
+}
+
+// sharedTargetConflicts asks the promotion transaction which of these changes it would refuse.
+func sharedTargetConflicts(promote PromoteRoots, task *api.WorkerTask, plans []promoteMutation) ([]PromoteConflict, error) {
+	roots, changes, err := promoteChanges(promote, task, plans)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[layeredfs.QualifiedPath]string, len(changes))
+	planned := make(map[string]promoteMutation, len(plans))
+	for i, plan := range plans {
+		names[changes[i].Path], planned[plan.path] = plan.path, plan
+	}
+	shared, err := checkpoint.FindSharedTargets(roots, changes)
+	if err != nil {
+		return nil, fmt.Errorf("find paths that share a file: %w", err)
+	}
+	var conflicts []PromoteConflict
+	seen := map[string]bool{}
+	for _, target := range shared {
+		first, second := names[target.First], names[target.Second]
+		atFirst, atSecond := target.Messages(first, second)
+		for _, side := range [][2]string{{first, atFirst}, {second, atSecond}} {
+			if seen[side[0]] {
+				continue
+			}
+			seen[side[0]] = true
+			plan := planned[side[0]]
+			conflict := PromoteConflict{Path: side[0], Reason: api.WorkerPromoteReasonSharedTarget, baseUnknown: true, Summary: []string{side[1]}}
+			if max(len(plan.original), len(plan.target)) <= promoteConflictMaxFileBytes {
+				conflict.Primary, conflict.Branch = string(plan.original), string(plan.target)
+			}
+			conflicts = append(conflicts, conflict)
+		}
+	}
+	return conflicts, nil
+}

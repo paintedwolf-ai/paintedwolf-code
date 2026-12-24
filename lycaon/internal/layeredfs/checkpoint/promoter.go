@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,6 +25,9 @@ type TargetObservation struct {
 	LinkTarget      string                  `json:"link_target,omitempty"`
 	DirectorySHA256 string                  `json:"directory_sha256,omitempty"`
 	DirEmpty        bool                    `json:"dir_empty,omitempty"`
+
+	// target is the place Path named when it was observed.
+	target layeredfs.QualifiedPath
 }
 
 // PlannedActionKind identifies the promotion operation to execute on the target tree.
@@ -124,27 +128,15 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 	}
 
 	targetObs := make(map[string]TargetObservation, len(m.Entries))
-	observedByTarget := make(map[string]TargetObservation, len(m.SourceObservations)+len(m.Entries))
-	observeCached := func(qpath layeredfs.QualifiedPath) (TargetObservation, error) {
-		cacheKey := pr.cfg.TargetRoots[qpath.RootID] + "\x00" + qpath.Rel
-		if cur, ok := observedByTarget[cacheKey]; ok {
-			cur.Path = qpath
-			return cur, nil
-		}
-		cur, err := pr.targets.observeTarget(qpath)
-		if err != nil {
-			return TargetObservation{}, err
-		}
-		observedByTarget[cacheKey] = cur
-		return cur, nil
-	}
+	plan := newTargetPlan(pr.targets, map[string]string{})
+	project := &projectObserver{targets: pr.targets, now: plan.beforeChanges(), seen: map[layeredfs.QualifiedPath]TargetObservation{}}
 	var warnings []string
 	var planned []PlannedChange
 	var conflicts []PromotionConflict
 	requiresVerify := false
 
 	for _, obs := range m.SourceObservations {
-		cur, err := observeCached(obs.Path)
+		cur, err := project.observe(obs.Path)
 		if err != nil {
 			return nil, err
 		}
@@ -155,22 +147,55 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 	}
 
 	groupPrimary := make(map[string]layeredfs.QualifiedPath)
-	for _, entry := range m.Entries {
-		cur, err := observeCached(entry.Path)
-		if err != nil {
-			return nil, err
+	evaluated := make(map[layeredfs.QualifiedPath]evaluatedEntry, len(m.Entries))
+	origins, renamed := plan.respelledEntries(m.Entries)
+	land := func(changes ...PlannedChange) error {
+		for _, change := range changes {
+			if err := plan.place(change); err != nil {
+				return err
+			}
+			if change.Action != ActionNoop {
+				planned = append(planned, change)
+			}
 		}
-		targetObs[pathKey(entry.Path)] = cur
+		return nil
+	}
+	for _, entry := range m.Entries {
+		if renamed[entry.Path] {
+			continue
+		}
+		origin, respelled := origins[entry.Path]
+		if !respelled {
+			origin = entry
+		}
+		cur := TargetObservation{Path: entry.Path, Kind: layeredfs.EntryAbsent}
+		if fresh, err := plan.replacesLinkAbove(origin.Path); err != nil {
+			return nil, err
+		} else if !fresh {
+			if cur, err = project.observe(origin.Path); err != nil {
+				return nil, err
+			}
+			cur.Path = entry.Path
+			targetObs[pathKey(entry.Path)] = cur
+		}
+		evaluated[entry.Path], evaluated[origin.Path] = evaluatedEntry{entry, cur}, evaluatedEntry{origin, cur}
+		resolution, resolved, split := entryChoice(req.Resolutions, origin, entry)
+		if split {
+			conflicts = append(conflicts, sharedTargetConflicts([]SharedTarget{{First: origin.Path, Second: entry.Path}}, evaluated)...)
+			continue
+		}
+		if resolved && resolution.Choice == ResolutionKeepTarget {
+			requiresVerify = true
+			continue
+		}
 
-		if cur.Kind == layeredfs.EntryDirectory && (entry.Deleted || entry.Kind == layeredfs.EntryAbsent || entry.DirectoryReplaced) {
-			observed, err := pr.observeRemovedDirectory(m, entry.Path)
+		removes := respelled || entry.Deleted || entry.Kind == layeredfs.EntryAbsent || entry.DirectoryReplaced
+		if cur.Kind == layeredfs.EntryDirectory && removes {
+			observed, err := pr.observeRemovedDirectory(plan, m, origin.Path)
 			if err != nil {
 				return nil, err
 			}
 			if observed == nil {
-				if resolution, ok := req.Resolutions[entry.Path]; ok && resolution.Choice == ResolutionKeepTarget {
-					continue
-				}
 				conflict := newConflict(entry, cur, ConflictDirectoryReplaced, "directory contains target entries without matching deleted checkpoint bases")
 				conflict.SupportedResolutions = []ResolutionChoice{ResolutionKeepTarget}
 				conflicts = append(conflicts, *conflict)
@@ -179,29 +204,48 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 			maps.Copy(targetObs, observed)
 		}
 
-		change, conflict, mergedThreeWay, err := pr.evaluateEntry(entry, cur, groupPrimary)
+		change, conflict, mergedThreeWay, err := pr.evaluateLanding(entry, origin, cur, groupPrimary)
 		if err != nil {
 			return nil, err
 		}
 		requiresVerify = requiresVerify || mergedThreeWay
-		if res, ok := req.Resolutions[entry.Path]; ok {
-			resolved, rErr := applyConflictResolution(entry, cur, res)
-			if rErr != nil {
-				return nil, rErr
-			}
-			if resolved.Action != ActionNoop {
-				planned = append(planned, resolved)
-			}
+		switch {
+		case resolved:
 			requiresVerify = true
-			continue
-		}
-		if conflict != nil {
+			if change, err = resolvedChange(entry, cur, resolution); err != nil {
+				return nil, err
+			}
+		case conflict != nil:
 			conflicts = append(conflicts, *conflict)
 			continue
 		}
-		if change.Action != ActionNoop {
-			planned = append(planned, change)
+		if respelled {
+			if err := land(PlannedChange{Path: origin.Path, Action: ActionDelete}, change); err != nil {
+				return nil, err
+			}
+			continue
 		}
+		if change.Action == ActionNoop {
+			if err := plan.place(keptChange(entry)); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if err := land(change); err != nil {
+			return nil, err
+		}
+	}
+	for path, resolution := range req.Resolutions {
+		if _, known := evaluated[path]; !known && resolution.Choice == ResolutionManualBytes {
+			return nil, fmt.Errorf("%w: content for %s, which the checkpoint does not change", ErrInvalidManifest, pathKey(path))
+		}
+	}
+	if shared := plan.sharedTargets(); len(shared) > 0 {
+		refused := sharedTargetConflicts(shared, evaluated)
+		conflicts = append(conflicts, refused...)
+		planned = slices.DeleteFunc(planned, func(change PlannedChange) bool {
+			return slices.ContainsFunc(refused, func(conflict PromotionConflict) bool { return conflict.Path == change.Path })
+		})
 	}
 
 	return &PromotionPreview{
@@ -220,6 +264,29 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 	}, nil
 }
 
+// projectObserver reads the project as it is now, each place once.
+type projectObserver struct {
+	targets *promotionTargets
+	now     *targetPlan
+	seen    map[layeredfs.QualifiedPath]TargetObservation
+}
+
+func (project *projectObserver) observe(path layeredfs.QualifiedPath) (TargetObservation, error) {
+	target, err := project.now.locate(path)
+	if err != nil {
+		return TargetObservation{}, err
+	}
+	observed, known := project.seen[target]
+	if !known {
+		if observed, err = project.targets.observeTarget(target); err != nil {
+			return TargetObservation{}, err
+		}
+		project.seen[target] = observed
+	}
+	observed.Path = path
+	return observed, nil
+}
+
 func validatePreviewOwnership(m Manifest, req PreviewRequest) error {
 	if req.ExpectedWorkerID != "" && m.WorkerID != req.ExpectedWorkerID {
 		return fmt.Errorf("%w: worker got %q want %q", ErrOwnershipMismatch, m.WorkerID, req.ExpectedWorkerID)
@@ -236,33 +303,34 @@ func validatePreviewOwnership(m Manifest, req PreviewRequest) error {
 	return nil
 }
 
-func applyConflictResolution(entry ManifestEntry, cur TargetObservation, res ConflictResolution) (PlannedChange, error) {
+// resolvedChange states what a choice other than keeping the target lands for an entry.
+func resolvedChange(entry ManifestEntry, cur TargetObservation, res ConflictResolution) (PlannedChange, error) {
 	switch res.Choice {
-	case ResolutionKeepTarget:
-		return PlannedChange{Path: entry.Path, Action: ActionNoop}, nil
 	case ResolutionApplyWorker:
 		if entry.Deleted || entry.Kind == layeredfs.EntryAbsent {
 			return PlannedChange{Path: entry.Path, Action: ActionDelete}, nil
 		}
-		return PlannedChange{
-			Path:         entry.Path,
-			Action:       ActionWriteRegular,
-			Mode:         entry.Final.Mode,
-			MergedSHA256: entry.Final.SHA256,
-			Xattrs:       cloneXattrs(entry.Final.Xattrs),
-		}, nil
+		change := keptChange(entry)
+		if entry.DirectoryReplaced || (entry.Kind == layeredfs.EntryDirectory && cur.Kind != layeredfs.EntryDirectory && cur.Kind != layeredfs.EntryAbsent) {
+			change = replacingTree(change)
+		}
+		return change, nil
 	case ResolutionManualBytes:
+		mode := pickMode(0, cur.Mode)
+		if entry.Kind == layeredfs.EntryRegular && !entry.Deleted {
+			mode = pickMode(entry.Final.Mode, mode)
+		}
 		return PlannedChange{
 			Path:         entry.Path,
 			Action:       ActionWriteRegular,
-			Mode:         pickMode(entry.Final.Mode, cur.Mode),
-			MergedBytes:  append([]byte(nil), res.ManualBytes...),
+			Mode:         mode,
+			MergedBytes:  append([]byte{}, res.ManualBytes...),
 			MergedSHA256: sha256Hex(res.ManualBytes),
 			Xattrs:       cloneXattrs(entry.Final.Xattrs),
 		}, nil
-	default:
-		return PlannedChange{}, fmt.Errorf("checkpoint: unsupported resolution choice %q", res.Choice)
+	case ResolutionKeepTarget:
 	}
+	return PlannedChange{}, fmt.Errorf("checkpoint: unsupported resolution choice %q", res.Choice)
 }
 
 func pickMode(a, b fs.FileMode) fs.FileMode {
