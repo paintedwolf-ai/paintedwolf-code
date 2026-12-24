@@ -13,9 +13,28 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+// watchedCatalog returns a catalog whose watch of root can prove its inventory.
+func watchedCatalog(t *testing.T, root string) *sourcecatalog.Catalog {
+	t.Helper()
+	cfgDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	t.Setenv("HOME", cfgDir)
+	cat := sourcecatalog.New()
+	t.Cleanup(func() { _ = cat.Drain(context.Background()) })
+	repochangetest.ControlStream(t, root, repochange.SettleQuiet)
+	repochangetest.Watch(t, root)
+	testutil.WaitFor(t, "watcher coverage complete", func() bool {
+		cov := repochange.Coverage(root)
+		return cov.Watching && cov.Complete && !cov.Faulted
+	})
+	return cat
+}
 
 func TestSymbolSearchUsesIndexedDeclarationsAndPreservesCapsAndRanking(t *testing.T) {
 	// Build >60 files with >250 matching declarations to verify that:
@@ -38,12 +57,7 @@ func TestSymbolSearchUsesIndexedDeclarationsAndPreservesCapsAndRanking(t *testin
 	}
 	p := symbolSearchFixture(t, files)
 
-	cfgDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfgDir)
-	t.Setenv("HOME", cfgDir)
-	cat := sourcecatalog.New()
-	t.Cleanup(func() { _ = cat.Drain(context.Background()) })
-
+	cat := watchedCatalog(t, p.Roots[0].Path)
 	ctx := context.Background()
 	ext := projectsource.DefaultDeclarationExtractor()
 	catRoot := sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}
@@ -98,9 +112,9 @@ func TestSymbolSearchUsesIndexedDeclarationsAndPreservesCapsAndRanking(t *testin
 	if liveCalls != 0 {
 		t.Fatalf("live discovery called %d times, want 0 when inventory is warm", liveCalls)
 	}
-	if len(got.Symbols) != MaxLimit || !got.Limited || got.Incomplete {
+	if len(got.Symbols) != MaxLimit || !got.Limited || got.Incomplete() {
 		t.Fatalf("symbols=%d limited=%v incomplete=%v, want %d limited=true incomplete=false",
-			len(got.Symbols), got.Limited, got.Incomplete, MaxLimit)
+			len(got.Symbols), got.Limited, got.Incomplete(), MaxLimit)
 	}
 	// Verify OutlineFileCap (48) bounded signature file reads.
 	sigFiles := map[string]bool{}
@@ -140,11 +154,7 @@ func TestSymbolSearchIndexedRankingMatchesLiveAndFallsBackWhenCold(t *testing.T)
 	}
 
 	// 2) Warm indexed lookup: ranking, highlights, and signatures must match live discovery identically.
-	cfgDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfgDir)
-	t.Setenv("HOME", cfgDir)
-	cat := sourcecatalog.New()
-	t.Cleanup(func() { _ = cat.Drain(context.Background()) })
+	cat := watchedCatalog(t, p.Roots[0].Path)
 	ext := projectsource.DefaultDeclarationExtractor()
 	catRoot := sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}
 	_, err = cat.Trees.EnumerateDeclarations(ctx, sourcecatalog.DeclarationQuery{
@@ -214,9 +224,9 @@ func TestSymbolSearchIndexedCancellationWallTruncationAndStaleFallback(t *testin
 		IndexedDeclarations: liveLookup,
 	}, testDeclarationSearch)
 	testutil.FailErr(t, "truncation run", err)
-	if !truncRes.Limited || len(truncRes.Symbols) != 1 || truncRes.Incomplete {
+	if !truncRes.Limited || len(truncRes.Symbols) != 1 || truncRes.Incomplete() {
 		t.Fatalf("truncation = limited=%v len=%d incomplete=%v, want limited=true len=1 incomplete=false",
-			truncRes.Limited, len(truncRes.Symbols), truncRes.Incomplete)
+			truncRes.Limited, len(truncRes.Symbols), truncRes.Incomplete())
 	}
 
 	// 2. Cancellation after lookup during hydration must propagate context.Canceled (never Incomplete=false).
@@ -233,18 +243,29 @@ func TestSymbolSearchIndexedCancellationWallTruncationAndStaleFallback(t *testin
 		t.Fatalf("post-lookup cancel err = %v, want context.Canceled", cancelErr)
 	}
 
-	// 3. Actual wall exhaustion during lookup must return Incomplete=true.
-	wallRes, err := Run(context.Background(), p, Request{
-		Query: "Foo",
-		Wall:  10 * time.Millisecond,
+	// 3. A lookup that spends the wall leaves an incomplete answer, and the next
+	// request continues with live discovery instead of the same lookup.
+	lookups := 0
+	cutOff := Request{
+		Query:    "Foo",
+		Wall:     10 * time.Millisecond,
+		Progress: &Progress{},
 		IndexedDeclarations: func(lCtx context.Context, _ []projectsource.DeclarationSearchRoot, _ string, _, _ bool) ([]IndexedDeclaration, bool, error) {
+			lookups++
 			<-lCtx.Done()
 			return nil, false, lCtx.Err()
 		},
-	}, testDeclarationSearch)
+	}
+	wallRes, err := Run(context.Background(), p, cutOff, testDeclarationSearch)
 	testutil.FailErr(t, "wall exhaustion run", err)
-	if !wallRes.Incomplete || len(wallRes.Symbols) != 0 {
-		t.Fatalf("wall exhaustion = incomplete=%v len=%d, want incomplete=true len=0", wallRes.Incomplete, len(wallRes.Symbols))
+	if !wallRes.Incomplete() || len(wallRes.Symbols) != 0 {
+		t.Fatalf("wall exhaustion = incomplete=%v len=%d, want incomplete=true len=0", wallRes.Incomplete(), len(wallRes.Symbols))
+	}
+	cutOff.Wall, cutOff.AbbreviationWall = testSymbolWall, testSymbolWall
+	resumed, err := Run(context.Background(), p, cutOff, testDeclarationSearch)
+	testutil.FailErr(t, "resume after a cut off lookup", err)
+	if lookups != 1 || resumed.Incomplete() || len(resumed.Symbols) != 3 {
+		t.Fatalf("resumed = %+v after %d lookups, want 3 symbols from live discovery", resumed, lookups)
 	}
 
 	// 4. Same-line rename Foo -> FooBar before watcher delivery: whole-identifier
@@ -303,9 +324,9 @@ func TestSymbolSearchIndexedCancellationWallTruncationAndStaleFallback(t *testin
 			},
 		}, testDeclarationSearch)
 		testutil.FailErr(t, "outline wall exhaustion before stale second hit", err)
-		if verifyCalls != 1 || !exhaustRes.Incomplete || len(exhaustRes.Symbols) != 1 || exhaustRes.Symbols[0].Name != "WallHitOne" {
+		if verifyCalls != 1 || !exhaustRes.Incomplete() || len(exhaustRes.Symbols) != 1 || exhaustRes.Symbols[0].Name != "WallHitOne" {
 			t.Fatalf("outline wall exhaustion = incomplete=%v syms=%+v, want incomplete=true with only WallHitOne",
-				exhaustRes.Incomplete, exhaustRes.Symbols)
+				exhaustRes.Incomplete(), exhaustRes.Symbols)
 		}
 
 	})

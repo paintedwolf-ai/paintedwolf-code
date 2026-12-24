@@ -6,28 +6,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync/atomic"
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
-	"github.com/lycaon/lycaon/internal/tsparse"
 	ts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
-type Parser struct {
-	parses atomic.Uint64
-}
+type Parser struct{}
 
 func New() *Parser { return &Parser{} }
 
 func (p *Parser) Version() string {
 	return fmt.Sprintf("analysis/comments/%d", config.SourceGeneration())
 }
-
-func (p *Parser) ParseCount() uint64 { return p.parses.Load() }
 
 func grammarFor(f graph.File, src []byte) (*grammars.LangEntry, error) {
 	if len(src) > graph.MaxFileBytes {
@@ -48,7 +42,7 @@ func (p *Parser) Parse(ctx context.Context, f graph.File, src []byte) (graph.Syn
 	ctx = p.Scope(ctx)
 	r, err := p.project(ctx, *entry, src, 0)
 	if err == nil && f.Lang == "vue" {
-		return p.regions(ctx, src, r, nil)
+		return p.regions(ctx, src, r)
 	}
 	return r, err
 }
@@ -61,20 +55,14 @@ func (p *Parser) Scope(ctx context.Context) context.Context {
 	return p.FreshScope(ctx)
 }
 
-type observerKey struct{ parser *Parser }
-
 // FreshScope starts an independent acquisition for a new authorized generation.
 func (p *Parser) FreshScope(ctx context.Context) context.Context {
-	if ctx.Value(observerKey{p}) == nil {
-		ctx = tsparse.WithParseObserver(ctx, func(*ts.Language, []byte) { p.parses.Add(1) })
-		ctx = context.WithValue(ctx, observerKey{p}, true)
-	}
 	return repomap.WithAnalysisScope(ctx, p.Version())
 }
 
 func (p *Parser) project(ctx context.Context, entry grammars.LangEntry, src []byte, base int) (graph.Syntax, error) {
 	var out graph.Syntax
-	err := repomap.BorrowFacts(ctx, entry, src, repomap.DefinitionFacts, func(tree *ts.Tree, facts repomap.TreeFacts) error {
+	err := repomap.BorrowFacts(ctx, entry, src, func(tree *ts.Tree, facts repomap.TreeFacts) error {
 		return projectTree(ctx, &out, entry.Name, tree, facts, base)
 	})
 	if err != nil {

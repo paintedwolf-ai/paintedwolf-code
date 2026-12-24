@@ -61,7 +61,6 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 	}
 	s.opts = opts
 	s.bindings = map[string]any{}
-	s.deadlineAfter = in.DeadlineAfter
 	if len(opts.Statements) == 0 {
 		if in.Stdin != nil {
 			err = s.script(ctx, in.Stdin)
@@ -157,7 +156,7 @@ func (s *session) meter(ctx context.Context, fn func(context.Context) error) err
 		start := time.Now()
 		defer func() { s.spent += time.Since(start) }()
 	}
-	return sqlconn.MeterWithClock(ctx, s.store.c, limit, s.deadlineAfter, fn)
+	return sqlconn.Meter(ctx, s.store.c, limit, fn)
 }
 
 // evaluate runs one admitted statement and records what it wrote.

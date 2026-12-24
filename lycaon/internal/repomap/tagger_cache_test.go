@@ -5,7 +5,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
@@ -83,7 +85,7 @@ func TestCachedQueryMatchesGotreesitterTaggerParity(t *testing.T) {
 		t.Run(fixture.language, func(t *testing.T) {
 			entry := *grammars.DetectLanguageByName(fixture.language)
 			src := []byte(fixture.source)
-			parsed := cache.tagWithOptions(t.Context(), entry, src, DefinitionFacts, true)
+			parsed := cache.tagWithOptions(t.Context(), entry, src, true)
 			if parsed.failure != nil || parsed.noTagger || parsed.tree == nil {
 				t.Fatalf("cached tag %s: %+v", fixture.language, parsed)
 			}
@@ -114,19 +116,17 @@ func TestTagsFromBytesWithGrammarConcurrentAndRetainsTree(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				var parses int
-				ctx := tsparse.WithParseObserver(t.Context(), func(_ *gotreesitter.Language, _ []byte) {
-					parses++
-				})
+				parsesOp := uuid.NewString()
+				ctx := workcount.Operation(t.Context(), parsesOp)
 				entry := grammars.DetectLanguageByName(fixture.language)
-				outcome, tree := TagsFromBytesWithGrammar(ctx, fixture.file, []byte(fixture.source), entry, NavigationFacts)
+				outcome, tree := TagsFromBytesWithGrammar(ctx, fixture.file, []byte(fixture.source), entry)
 				if tree == nil {
 					t.Errorf("expected retained tree for %s", fixture.language)
 					return
 				}
 				defer tree.Release()
-				if parses != 1 {
-					t.Errorf("%s parses = %d, want 1", fixture.language, parses)
+				if tsparsetest.Total(parsesOp) != 1 || tsparsetest.Parses(parsesOp, entry.Language()) != 1 {
+					t.Errorf("%s parses = %d, want 1 of its grammar", fixture.language, tsparsetest.Total(parsesOp))
 				}
 				if outcome.Failure != nil || outcome.Language != fixture.language || len(outcome.Tags) == 0 {
 					t.Errorf("concurrent %s TagsFromBytesWithGrammar: %+v", fixture.language, outcome)

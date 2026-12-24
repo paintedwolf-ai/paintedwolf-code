@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
@@ -25,9 +24,6 @@ type Invocation struct {
 	Binding    string
 	Previews   Previews
 	AdmitWrite func(context.Context, Write) error
-	// DeadlineAfter optionally supplies statement deadline timers in place of
-	// the wall clock. Production callers leave it nil.
-	DeadlineAfter func(time.Duration) (<-chan time.Time, func())
 }
 
 // Broker resolves operands by identity and supplies private, non-agent paths.

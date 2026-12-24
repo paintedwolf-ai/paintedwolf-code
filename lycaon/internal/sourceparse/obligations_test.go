@@ -51,7 +51,7 @@ func TestEditedSemanticTargets(t *testing.T) {
 					}
 				}
 				w[tc.Path] = text
-				cold := c.p.ParseCount()
+				cold := c.parses.Load()
 				links := "SELECT site_id,callee_id FROM calls"
 				switch lang {
 				case "promql":
@@ -83,7 +83,7 @@ func TestEditedSemanticTargets(t *testing.T) {
 						t.Fatalf("conflicting binding %q", got)
 					}
 				}
-				before := c.p.ParseCount()
+				before := c.parses.Load()
 				if before <= cold {
 					t.Fatalf("source revision did not require a new parse")
 				}
@@ -91,8 +91,8 @@ func TestEditedSemanticTargets(t *testing.T) {
 				if got := c.query(t, empty, 0); got != "0\n" {
 					t.Fatalf("invalid spans %q", got)
 				}
-				if c.p.ParseCount() != before {
-					t.Fatalf("reparsed warm source %d -> %d", before, c.p.ParseCount())
+				if c.parses.Load() != before {
+					t.Fatalf("reparsed warm source %d -> %d", before, c.parses.Load())
 				}
 			}
 		})

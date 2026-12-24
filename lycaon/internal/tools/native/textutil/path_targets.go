@@ -44,10 +44,8 @@ func (o *Owners) pathTargets(argv commandprogram.BoundArgv, plan *preparedSed) [
 			add(operands[1], true)
 		}
 	case "awk":
-		if _, ok := argv.Last("-f"); !ok && len(operands) > 0 {
-			operands = operands[1:]
-		}
-		for _, operand := range operands {
+		_, inputs := awkOperands(argv)
+		for _, operand := range inputs {
 			add(operand, false)
 		}
 	case "sed":

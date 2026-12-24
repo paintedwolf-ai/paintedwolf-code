@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/symbolsearch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -50,6 +52,25 @@ func TestSearchProgressSurvivesHTTPAndBelongsToHandler(t *testing.T) {
 	restarted := requestSearchHTTP(t, independent, body)
 	if len(restarted.Hits) >= len(files) || !hasSearchIssue(restarted, "symbol_pending") {
 		t.Fatalf("new handler inherited completed query state: hits=%d issues=%+v", len(restarted.Hits), restarted.Issues)
+	}
+
+	// Once the shared declaration inventory is warm, a query within its scope
+	// is complete in one request on a handler that holds no progress.
+	_, err := sourcecatalog.Process().Trees.EnumerateDeclarations(t.Context(), sourcecatalog.DeclarationQuery{
+		ProjectID: p.ID,
+		Root:      sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path},
+		Scope:     sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
+		Extractor: projectsource.DefaultDeclarationExtractor(),
+	})
+	testutil.FailErr(t, "warm shared declaration inventory", err)
+	warmFresh := New(&httpio.Responder{}, Dependencies{Database: f.database, Projects: f.projects})
+	warmServer := httptest.NewServer(f.mount(warmFresh))
+	defer warmServer.Close()
+	narrow := jsonBody(t, map[string]any{"query": "kind:symbol Target", "origin_project_id": p.ID, "budget": "complete", "limit": 500})
+	warmResp := requestSearchHTTP(t, warmServer, narrow)
+	if len(warmResp.Hits) != len(files) || !warmResp.Exhaustive || hasSearchIssue(warmResp, "symbol_pending") {
+		t.Fatalf("warm fresh handler = hits=%d want=%d exhaustive=%v issues=%+v",
+			len(warmResp.Hits), len(files), warmResp.Exhaustive, warmResp.Issues)
 	}
 }
 

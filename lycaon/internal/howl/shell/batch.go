@@ -16,7 +16,7 @@ type batch struct {
 	text                                   strings.Builder
 	quote                                  byte
 	lineComment, blockComment, hasSQL, bol bool
-	read, lexed                            int
+	read                                   int
 }
 
 func (s *session) script(ctx context.Context, r io.Reader) error {
@@ -134,7 +134,6 @@ func (b *batch) run(ctx context.Context, s *session) error {
 }
 func (b *batch) flush(ctx context.Context, s *session, terminated bool) error {
 	text := b.text.String()
-	b.lexed += len(text)
 	toks, complete, err := sqlconn.Lex(s.store.c, text)
 	if err != nil {
 		return err
