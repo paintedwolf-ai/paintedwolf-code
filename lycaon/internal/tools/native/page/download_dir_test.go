@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/browser"
@@ -159,6 +160,11 @@ func TestCaptureSaysWhatIsUncertainAboutASavedDownload(t *testing.T) {
 		if uncertain {
 			hints[got.Hint] = true
 		}
+	}
+	partial := browser.DownloadRecord{State: browser.DownloadPending, Path: "/saved/report.txt", Publication: fseffect.PublicationIncomplete, Failure: errors.New("no space left")}
+	got := capturedDownloads(t.Context(), []browser.DownloadRecord{partial})[0]
+	if got.State != partial.State || got.Path != partial.Path || !strings.Contains(got.Hint, partial.Failure.Error()) {
+		t.Errorf("incomplete file reported as %+v", got)
 	}
 	if len(hints) != 2 {
 		t.Errorf("the hints do not tell the causes apart: %v", hints)

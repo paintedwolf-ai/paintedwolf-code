@@ -18,13 +18,13 @@ func TestCreateOnlyOnVolumesWithoutExclusiveRenames(t *testing.T) {
 			volume := filepath.Join(t.TempDir(), "volume")
 			testutil.FailErr(t, "create mount point", os.Mkdir(volume, 0o700))
 			testutil.MountDiskImage(t, volume, filesystem)
-			save := func(name, content string, at func(string)) (Result, error) {
+			save := func(name, content string, at func(string) error) (Result, error) {
 				target := filepath.Join(volume, name)
 				return replace(ReplaceRequest{
 					Location: PathLocation(target), Source: strings.NewReader(content), Mode: 0o644, CreateOnly: true,
 				}, func(now stage) error {
 					if now == stageCopied && at != nil {
-						at(target)
+						return at(target)
 					}
 					return nil
 				})
@@ -44,15 +44,23 @@ func TestCreateOnlyOnVolumesWithoutExclusiveRenames(t *testing.T) {
 				t.Fatalf("taken name = %v, %v", result.Publication, err)
 			}
 			holds("document.txt", "first")
-			result, err = save("contested.txt", "ours", func(target string) {
+			result, err = save("contested.txt", "ours", func(target string) error {
 				other := filepath.Join(volume, "other")
 				testutil.FailErr(t, "write the other file", os.WriteFile(other, []byte("theirs"), 0o600))
-				testutil.FailErr(t, "save the other file", os.Rename(other, target))
+				return os.Rename(other, target)
 			})
 			if !errors.Is(err, os.ErrExist) || result.Publication.Committed() {
 				t.Fatalf("contested name = %v, %v", result.Publication, err)
 			}
 			holds("contested.txt", "theirs")
+			result, err = save("shared.txt", "mine", func(target string) error {
+				testutil.FailErr(t, "write into the new file", os.WriteFile(target, []byte("your"), 0o600))
+				return errors.New("sync failed")
+			})
+			if err == nil || result.Publication != PublicationIncomplete {
+				t.Fatalf("shared file = %v, %v", result.Publication, err)
+			}
+			holds("shared.txt", "your")
 			assertNoStagedSiblings(t, volume)
 		})
 	}

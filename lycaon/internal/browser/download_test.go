@@ -340,15 +340,16 @@ func TestDownloadNeverReplacesAFileSavedAtTheLastMoment(t *testing.T) {
 	}
 }
 
-// Once the file has its name it is saved, whatever fails afterwards.
+// Whatever stands at the destination is reported with its path, whatever failed.
 func TestDownloadReportsAFileThatIsInPlace(t *testing.T) {
 	for _, reached := range []fseffect.PublicationState{
 		fseffect.PublicationNotCommitted, fseffect.PublicationReplaced, fseffect.PublicationDurable, fseffect.PublicationVerified,
+		fseffect.PublicationIncomplete,
 	} {
 		shortDownloadWaits(t)
 		dir := t.TempDir()
 		publishDownloadsWith(t, func(req fseffect.ReplaceRequest) (fseffect.Result, error) {
-			if !reached.Committed() {
+			if reached == fseffect.PublicationNotCommitted {
 				return fseffect.Result{}, errors.New("not published")
 			}
 			result, err := fseffect.Replace(req)
@@ -367,10 +368,13 @@ func TestDownloadReportsAFileThatIsInPlace(t *testing.T) {
 			sum := sha256.Sum256([]byte("bytes"))
 			want.State, want.Path, want.Bytes, want.SHA256 = DownloadCompleted, filepath.Join(dir, "a.txt"), 5, hex.EncodeToString(sum[:])
 		}
-		if len(got) != 1 {
+		if reached == fseffect.PublicationIncomplete {
+			want.State, want.Path = DownloadPending, filepath.Join(dir, "a.txt")
+		}
+		if len(got) != 1 || (got[0].Failure != nil) != (reached == fseffect.PublicationIncomplete) {
 			t.Fatalf("downloads = %+v", got)
 		}
-		if saved := entries(t, dir); (len(saved) != 0) != reached.Committed() {
+		if saved := entries(t, dir); (len(saved) != 0) != (reached != fseffect.PublicationNotCommitted) {
 			t.Fatalf("destination holds %v", saved)
 		}
 		if got[0].State != want.State || got[0].Path != want.Path || got[0].Bytes != want.Bytes || got[0].SHA256 != want.SHA256 {

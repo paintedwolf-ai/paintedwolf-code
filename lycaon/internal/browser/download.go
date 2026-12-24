@@ -42,7 +42,8 @@ var (
 var publishFile = fseffect.Replace
 
 // DownloadRecord describes one attachment the page asked the browser to save.
-// A file exists only when State is completed, at Path inside the chosen destination.
+// Path is inside the chosen destination. The whole file is there when State is
+// completed, and part of it when State is incomplete and Path is set.
 type DownloadRecord struct {
 	URL               string `json:"url,omitempty"`
 	SuggestedFilename string `json:"suggested_filename,omitempty"`
@@ -56,6 +57,8 @@ type DownloadRecord struct {
 	// Publication is how far saving a completed attachment got. Its file is in
 	// place even when a later step failed.
 	Publication fseffect.PublicationState `json:"-"`
+	// Failure is why an incomplete file was left at Path.
+	Failure error `json:"-"`
 }
 
 // DownloadCandidate is one completed attachment at the path it is about to take.
@@ -281,6 +284,9 @@ func (t *takenDownloads) publish(ctx context.Context) []DownloadRecord {
 				case published.Committed():
 					record.Path, record.Bytes, record.SHA256 = files[n].Path, files[n].Bytes, files[n].SHA256
 					record.Publication = published
+				case published == fseffect.PublicationIncomplete:
+					record.State, record.Path = DownloadPending, files[n].Path
+					record.Publication, record.Failure = published, err
 				case errors.Is(err, os.ErrExist):
 					again = append(again, i)
 				default:

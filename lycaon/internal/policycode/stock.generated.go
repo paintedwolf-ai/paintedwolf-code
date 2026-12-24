@@ -54,6 +54,7 @@ var stock = map[string]Code{
 	"CAPTURE_ACTION_FAILED":                            {"CAPTURE_ACTION_FAILED", api.ToolResultUiVisibilityBenign},
 	"CAPTURE_ACTION_FIELDS_UNUSED":                     {"CAPTURE_ACTION_FIELDS_UNUSED", api.ToolResultUiVisibilityBenign},
 	"CAPTURE_DOWNLOAD_DIR_DENIED":                      {"CAPTURE_DOWNLOAD_DIR_DENIED", api.ToolResultUiVisibilityBenign},
+	"CAPTURE_DOWNLOAD_INCOMPLETE":                      {"CAPTURE_DOWNLOAD_INCOMPLETE", api.ToolResultUiVisibilityBenign},
 	"CAPTURE_DOWNLOAD_REFUSED":                         {"CAPTURE_DOWNLOAD_REFUSED", api.ToolResultUiVisibilityBenign},
 	"CAPTURE_DOWNLOAD_UNCONFIRMED":                     {"CAPTURE_DOWNLOAD_UNCONFIRMED", api.ToolResultUiVisibilityBenign},
 	"CAPTURE_MODE_INVALID":                             {"CAPTURE_MODE_INVALID", api.ToolResultUiVisibilityBenign},
