@@ -92,6 +92,7 @@ Every call site without a unique proven callee is listed here instead of in call
 - `ambiguous_import` means the imported module is missing, has several origins or belongs to an incomplete index.
 - `ambiguous_module` means the import specifier resolves to no module or to several.
 - `origin_left_out` means the module, package or directory set is uncertain because the inventory is partial or files were left out.
+- `parse_recovery` means a syntax error in the caller's file may hide a declaration or import of the name.
 - `outside_scope` means the module, package or directory set could include files outside the path prefix, and no whole-inventory export index was available.
 - `conflicting_export` means a module on the reexport chain also declares the name directly.
 - `reexport_limit` means the reexport chain is longer than the candidate limit.

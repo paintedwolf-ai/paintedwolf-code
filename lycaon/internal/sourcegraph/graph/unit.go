@@ -15,7 +15,10 @@ type unit struct {
 	first, next []int
 	decls       []Declaration
 	malformed   bool
-	gaps        []SyntaxGap
+	// lost marks the nodes inside an error, and loss is their text.
+	lost []bool
+	loss *loss
+	gaps []SyntaxGap
 	// scratch is the parse reservation that admitted this unit.
 	scratch int64
 }
@@ -57,6 +60,7 @@ func compact(f File, src []byte, syn Syntax) (*unit, error) {
 		u.next[i] = u.first[v.Parent]
 		u.first[v.Parent] = i
 	}
+	u.markLost()
 	u.generated = f.Generated || u.hasGeneratorDirective()
 	return u, nil
 }
@@ -73,7 +77,7 @@ func (s Syntax) RetainedBytes() int64 {
 
 func (u *unit) bytes() int64 {
 	s := Syntax{Comments: u.comments, Nodes: u.nodes, Declarations: u.decls}
-	return s.RetainedBytes() + int64(len(u.file.Path)+len(u.text)+len(u.first)*16)
+	return s.RetainedBytes() + int64(len(u.file.Path)+len(u.text)+len(u.first)*16+len(u.lost)) + u.loss.bytes()
 }
 
 func (u *unit) raw(i int) string {

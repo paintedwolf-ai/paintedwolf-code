@@ -384,10 +384,7 @@ func (v *summaryView) projectPass2(ctx context.Context, s *Source, requested dem
 			continue
 		}
 		if ef.recovered {
-			s.cache.unpin(e)
-			a.counts[scope{ef.file.Path, "calls"}] = tally{count: int64(ef.nodes)}
 			a.gap(ef.file, "calls", "parse_recovery", "parse", nil, nil, nil)
-			continue
 		}
 		err = v.projectFile(ctx, a, requested, callee, chargeDst, &s.callRowsBuilt, defs, m)
 		s.cache.unpin(e)
@@ -422,7 +419,7 @@ func (v *summaryView) projectFile(ctx context.Context, a *analysis, requested de
 	a.counts[scope{m.exports.file.Path, "calls"}] = tally{count: int64(m.sites.nodes)}
 	a.unread(m.exports.file, m.exports.gaps)
 	prefix := filePrefix(v.root, m.exports.file)
-	if m.exports.hasText {
+	if m.exports.hasText && !m.exports.recovered {
 		a.recordScopeFor(m.exports.file, "calls", m.exports.root, nodeID(prefix, 0, m.exports.root), m.exports.directProof)
 	}
 	var unresolvedByReason map[relation.UnresolvedCallReason]int

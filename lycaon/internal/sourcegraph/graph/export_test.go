@@ -172,10 +172,6 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 				Lang:          m.exports.file.Lang,
 			})
 		}
-		if m.exports.recovered {
-			cache.unpin(e)
-			continue
-		}
 		unres := 0
 		for _, left := range m.sites.unresolved {
 			unres += left.count

@@ -22,12 +22,12 @@ func (a *analysis) resolve(ctx context.Context, s *Source) error {
 		structures = indexStructures(a.docs)
 	}
 	for _, d := range a.docs {
-		if d.unit.malformed {
-			continue
-		}
 		for i := range d.unit.nodes {
 			if err := ctx.Err(); err != nil {
 				return err
+			}
+			if d.unit.unread(i) {
+				continue
 			}
 			if d.unit.file.Lang == "circom" && d.unit.nodes[i].Kind == "signal_declaration_statement" {
 				d.signal(i)
@@ -42,27 +42,24 @@ func (a *analysis) resolve(ctx context.Context, s *Source) error {
 		}
 	}
 	for _, d := range a.docs {
-		if d.unit.malformed {
-			continue
-		}
 		pass := flowPass{doc: d}
-		if a.request["edges"] && d.unit.file.Lang == "python" {
+		if a.request["edges"] && d.unit.file.Lang == "python" && !d.unit.malformed {
 			pass.versionLimits()
 		}
-		if a.request["refs"] || a.request["edges"] || d.unit.file.Lang == "proto" && a.request["imports"] {
+		if !d.unit.malformed && (a.request["refs"] || a.request["edges"] || d.unit.file.Lang == "proto" && a.request["imports"]) {
 			structures.resolve(d)
 		}
 		for i, n := range d.unit.nodes {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if d.unit.file.Lang == "circom" && n.Kind == "member_expression" && (a.request["refs"] || a.request["edges"]) {
+			if d.unit.file.Lang == "circom" && n.Kind == "member_expression" && !d.unit.malformed && (a.request["refs"] || a.request["edges"]) {
 				d.wire(i)
 			}
 			if a.request.calls() && d.callSite(i) {
 				d.invoke(i)
 			}
-			if a.request["edges"] {
+			if a.request["edges"] && !d.unit.malformed {
 				pass.flow(i)
 			}
 		}
@@ -71,7 +68,7 @@ func (a *analysis) resolve(ctx context.Context, s *Source) error {
 }
 
 func (d *document) callSite(i int) bool {
-	if !d.provider.call(d.unit.nodes[i].Kind) {
+	if !d.provider.call(d.unit.nodes[i].Kind) || d.unit.unread(i) {
 		return false
 	}
 	if _, def := d.definitions[i]; def {
@@ -325,7 +322,10 @@ type callReference struct {
 	deferred deferredRef
 }
 
-func (d *document) callReference(i int) callReference {
+func (d *document) callReference(i int) callReference { return d.settle(d.readReference(i)) }
+
+// readReference is a call site as the readable part of its file has it.
+func (d *document) readReference(i int) callReference {
 	c := callReference{target: d.unit.target(i), args: d.unit.args(i)}
 	if d.unit.constructs(i) {
 		c.basis = relation.ReasonConstructorCall

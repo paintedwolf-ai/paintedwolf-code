@@ -45,6 +45,10 @@ values:
     comment: >-
       means the module, package or directory set is uncertain because the
       inventory is partial or files were left out.
+  - id: parse_recovery
+    comment: >-
+      means a syntax error in the caller's file may hide a declaration or import
+      of the name.
   - id: outside_scope
     comment: >-
       means the module, package or directory set could include files outside the

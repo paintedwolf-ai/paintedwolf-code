@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	ts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
@@ -96,7 +97,7 @@ func projectTree(ctx context.Context, out *graph.Syntax, name string, tree *ts.T
 		return graph.ErrSyntax
 	}
 	lang, src := tree.Language(), tree.Source()
-	out.Malformed = root.HasErrorOrMissing()
+	out.Malformed = syntaxhealth.AnalyzeWithTree(ctx, name, "", src, tsparse.Analysis, tree).Status != syntaxhealth.StatusClean
 	base += len(facts.Definitions)
 	if err := graph.AdmitSyntax(ctx, base+1); err != nil {
 		return err
@@ -140,7 +141,7 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 		i := top.next
 		top.next++
 		child := top.n.Child(i)
-		if child == nil || !child.IsNamed() {
+		if child == nil || !child.IsNamed() && !child.IsError() {
 			continue
 		}
 		if comments && child.Type(lang) == "comment" {
@@ -156,7 +157,8 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 			at := child.StartPoint()
 			out.Comments = append(out.Comments, graph.CommentSpan{Start: int(child.StartByte()), End: int(child.EndByte()), Line: int(at.Row) + 1, Column: int(at.Column) + 1})
 		}
-		if child.IsExtra() {
+		// Text the parser skipped is an extra too, and has to stay known.
+		if child.IsExtra() && !child.IsError() {
 			continue
 		}
 		if len(out.Nodes) >= graph.MaxNodes || len(stack) >= 1024 {

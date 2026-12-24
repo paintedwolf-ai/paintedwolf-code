@@ -61,6 +61,7 @@ type fileExports struct {
 	module      string
 	modules     []string
 	recovered   bool
+	loss        *loss
 	gaps        []SyntaxGap
 	hasText     bool
 	directProof bool
@@ -110,7 +111,7 @@ type fileSummary struct {
 
 func (m *fileSummary) bytes() int64 {
 	n := int64(768 + len(m.context) + len(m.exports.file.Path) + len(m.exports.file.Lang) + len(m.exports.file.Digest) + len(m.exports.module) + len(m.exports.root.Kind) + len(m.exports.root.Field))
-	n += int64(cap(m.exports.modules)*16 + cap(m.exports.modified)*16 + cap(m.exports.packages)*24 + cap(m.exports.goFunctions)*56 + cap(m.exports.decls)*208 + cap(m.exports.reexports)*72 + cap(m.sites.calls)*288 + cap(m.sites.unresolved)*24 + cap(m.exports.gaps)*32)
+	n += int64(cap(m.exports.modules)*16+cap(m.exports.modified)*16+cap(m.exports.packages)*24+cap(m.exports.goFunctions)*56+cap(m.exports.decls)*208+cap(m.exports.reexports)*72+cap(m.sites.calls)*288+cap(m.sites.unresolved)*24+cap(m.exports.gaps)*32) + m.exports.loss.bytes()
 	for _, mod := range m.exports.modules {
 		n += int64(len(mod))
 	}
@@ -183,6 +184,7 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 			module:      strings.Clone(d.module),
 			modules:     clonedNames,
 			recovered:   d.unit.malformed,
+			loss:        d.unit.loss,
 			gaps:        slices.Clone(d.unit.gaps),
 			hasText:     len(d.unit.text) > 0,
 			directProof: d.directProof,
@@ -192,11 +194,12 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 	}
 	slots := make(map[int]int, len(d.definitions))
 	for i := range d.unit.nodes {
-		if !d.unit.malformed {
-			d.formImport(i)
-			d.loadImport(i)
-			d.slots(i)
+		if d.unit.unread(i) {
+			continue
 		}
+		d.formImport(i)
+		d.loadImport(i)
+		d.slots(i)
 	}
 	m.exports.py = d.py
 	m.exports.modified = d.modifiedModules()
@@ -218,9 +221,6 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 				params:    dec.params,
 			})
 		}
-	}
-	if d.unit.malformed {
-		return m, nil
 	}
 	pkg, pkgs, goFns := extractDocNamespaces(d)
 	if d.unit.file.Lang == "go" && pkg != "" {

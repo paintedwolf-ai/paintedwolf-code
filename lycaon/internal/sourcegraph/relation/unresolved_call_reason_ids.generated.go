@@ -40,6 +40,9 @@ const (
 	// ReasonOriginLeftOut means the module, package or directory set is uncertain
 	// because the inventory is partial or files were left out.
 	ReasonOriginLeftOut UnresolvedCallReason = "origin_left_out"
+	// ReasonParseRecovery means a syntax error in the caller's file may hide a
+	// declaration or import of the name.
+	ReasonParseRecovery UnresolvedCallReason = "parse_recovery"
 	// ReasonOutsideScope means the module, package or directory set could include
 	// files outside the path prefix, and no whole-inventory export index was
 	// available.
@@ -99,6 +102,7 @@ var allUnresolvedCallReasonValues = []UnresolvedCallReason{
 	ReasonAmbiguousImport,
 	ReasonAmbiguousModule,
 	ReasonOriginLeftOut,
+	ReasonParseRecovery,
 	ReasonOutsideScope,
 	ReasonConflictingExport,
 	ReasonReexportLimit,

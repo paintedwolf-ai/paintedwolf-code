@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -81,14 +82,20 @@ func TestMacrosAndEventsRunTheirOwnKind(t *testing.T) {
 	}
 }
 
-func callTargets(t *testing.T, w workspace) (out []string) {
+func loadTables(t *testing.T, w workspace, tables ...string) relation.Snapshot {
 	t.Helper()
 	cache := graph.NewCacheWithBudget(nil)
 	defer func() { testutil.FailErr(t, "close cache", cache.Close()) }()
 	source := graph.NewSourceWithBudget(cache, w, New(), nil)
 	defer func() { testutil.FailErr(t, "close source", source.Close()) }()
-	snap, err := source.Load(t.Context(), []string{"calls", "unresolved_calls", "call_candidates", "definitions"})
-	testutil.FailErr(t, "load calls", err)
+	snap, err := source.Load(t.Context(), tables)
+	testutil.FailErr(t, "load tables", err)
+	return snap
+}
+
+func callTargets(t *testing.T, w workspace) (out []string) {
+	t.Helper()
+	snap := loadTables(t, w, "calls", "unresolved_calls", "call_candidates", "definitions")
 	declared := map[string]string{}
 	cols := schemaCols(t, "definitions")
 	for _, row := range snap.Tables["definitions"] {
@@ -137,12 +144,7 @@ type definitionName struct{ name, text string }
 
 func definitionNames(t *testing.T, s callSource) (out []definitionName) {
 	t.Helper()
-	cache := graph.NewCacheWithBudget(nil)
-	defer func() { testutil.FailErr(t, "close cache", cache.Close()) }()
-	source := graph.NewSourceWithBudget(cache, workspace{s.path: s.text}, New(), nil)
-	defer func() { testutil.FailErr(t, "close source", source.Close()) }()
-	snap, err := source.Load(t.Context(), []string{"definitions", "nodes"})
-	testutil.FailErr(t, "load definitions", err)
+	snap := loadTables(t, workspace{s.path: s.text}, "definitions", "nodes")
 	text := map[string]string{}
 	cols := schemaCols(t, "nodes")
 	for _, row := range snap.Tables["nodes"] {

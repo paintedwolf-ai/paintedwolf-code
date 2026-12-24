@@ -82,7 +82,7 @@ func bindByName(o origins, ref deferredRef) ([]decl, relation.UnresolvedCallReas
 			return []decl{*found}, relation.ReasonLexicalBinding
 		}
 	}
-	found, cert, _ := o.packageOrigins(ref.lang, ref.runs+" "+ref.name)
+	found, cert, _ := o.packageOrigins(ref.lang, ref.runs+" "+ref.name, ref.name)
 	switch cert {
 	case uncertainLeftOut:
 		return nil, relation.ReasonOriginLeftOut
@@ -111,7 +111,7 @@ func rustMacroInScope(o origins, module, name string) *decl {
 
 // rustModItem is the one mod item that loads a module's file.
 func rustModItem(o origins, module string) *decl {
-	items, cert, _ := o.packageOrigins("rust", moduleKeyword+module)
+	items, cert, _ := o.packageOrigins("rust", moduleKeyword+module, lastSegment(module))
 	if cert != certain {
 		return nil
 	}
@@ -121,7 +121,7 @@ func rustModItem(o origins, module string) *decl {
 		// no mod item loads a crate root.
 		own := moduleName(File{Path: item.file, Lang: "rust"})
 		if !strings.HasPrefix(module, own+".") {
-			if loads, _, _ := o.packageOrigins("rust", moduleKeyword+own); len(loads) > 0 && !isCrateEntry(File{Path: item.file, Lang: "rust"}) {
+			if loads, _, _ := o.packageOrigins("rust", moduleKeyword+own, lastSegment(own)); len(loads) > 0 && !isCrateEntry(File{Path: item.file, Lang: "rust"}) {
 				continue
 			}
 		}
@@ -146,7 +146,7 @@ func rustMacroBefore(o origins, file, name string, before, depth int) *decl {
 			last, at = &dec, dec.index
 		}
 	}
-	uses, _, _ := o.packageOrigins("rust", macroUseKeyword+file)
+	uses, _, _ := o.packageOrigins("rust", macroUseKeyword+file, name)
 	for _, use := range uses {
 		if use.index >= before || use.index < at {
 			continue
@@ -167,7 +167,7 @@ func rustMacroOf(o origins, use decl, name string, depth int) *decl {
 		}
 	}
 	for _, module := range rustModuleFiles(use.file, use.name) {
-		files, cert, _ := o.moduleOrigins("rust", module)
+		files, cert, _ := o.moduleOrigins("rust", module, name)
 		if item := rustModItem(o, module); cert != certain || len(files) != 1 || item == nil || item.file != use.file || item.index != use.index {
 			continue
 		}

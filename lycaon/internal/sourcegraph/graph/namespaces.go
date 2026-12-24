@@ -24,7 +24,7 @@ type goFuncSlot struct {
 
 // extractDocNamespaces extracts the declared package/namespace name, all
 // package/static-container exports, and Go top-level function slots for one
-// non-malformed document. Shared by full analysis and file summarization.
+// document. Shared by full analysis and file summarization.
 func extractDocNamespaces(d *document) (string, []packageExport, []goFuncSlot) {
 	pkg := ""
 	for i := d.unit.first[0]; i != 0; i = d.unit.next[i] {
@@ -115,9 +115,6 @@ func (a *analysis) namespaces() {
 	a.goFunctions = map[goFunction][]decl{}
 	a.packages = map[namespace][]decl{}
 	for _, d := range a.docs {
-		if d.unit.malformed {
-			continue
-		}
 		pkg, pkgs, goFns := extractDocNamespaces(d)
 		if d.unit.file.Lang == "go" && pkg != "" {
 			d.packageName = pkg
@@ -144,7 +141,7 @@ func (d *document) importOrigins(module string) ([]decl, certainty) {
 	if d.provider.module.declared() {
 		lookup = d.analysis.origins.packageOrigins
 	}
-	matched, cert, _ := lookup(d.unit.file.Lang, module)
+	matched, cert, _ := lookup(d.unit.file.Lang, module, "")
 	return matched, cert
 }
 

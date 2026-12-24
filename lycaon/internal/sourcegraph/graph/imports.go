@@ -246,7 +246,7 @@ func resolveWebOrigin(o origins, noteLeftOut func(lang, set string), lang string
 		if forwarding.invalid {
 			return nil, relation.ReasonAmbiguousModule
 		}
-		matched, cert, leftOutSet = o.moduleOrigins(lang, forwarding.module)
+		matched, cert, leftOutSet = o.moduleOrigins(lang, forwarding.module, forwarding.name)
 		name = forwarding.name
 	}
 	return nil, relation.ReasonReexportLimit
