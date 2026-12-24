@@ -37,11 +37,8 @@ func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out
 		writeLine(stderr, diag)
 		code := max(res.ExitCode, 1)
 		certainty := toolcontract.EffectNone
-		switch {
-		case res.StashApplied:
+		if res.StashApplied {
 			certainty = toolcontract.EffectCompleted
-		case len(res.Changed) > 0:
-			certainty = toolcontract.EffectUnknown
 		}
 		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: certainty}, nil
 	case git.OperationNoOp:

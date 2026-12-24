@@ -180,9 +180,8 @@ func (p *operationPlan) stash(ctx context.Context, dir string) error {
 			return operationRefusal("invalid_stash")
 		}
 		if r.Action != "drop" {
-			p.args = []string{"stash", "apply"}
 			// Status reflects the live index, including unrelated staging.
-			p.args = append(p.args, "--quiet")
+			p.args = []string{"stash", "apply", "--quiet"}
 			if r.ReinstateIndex {
 				p.args = append(p.args, "--index")
 			}
@@ -192,9 +191,6 @@ func (p *operationPlan) stash(ctx context.Context, dir string) error {
 			if p.stashEntry, err = stashSelector(ctx, dir, oid, r.Ref); err != nil {
 				return err
 			}
-		}
-		if r.Action == "drop" {
-			p.args = []string{"stash", "drop", p.stashEntry}
 		}
 	default:
 		return operationRefusal("invalid_stash_action")
@@ -209,6 +205,8 @@ func (p *operationPlan) run(ctx context.Context, dir string) ([]byte, int, error
 			return p.runStash(ctx, dir)
 		case "pop":
 			return p.popStash(ctx, dir)
+		case "drop":
+			return p.dropStash(ctx, dir)
 		}
 	}
 	if len(p.stage) > 0 {
@@ -254,6 +252,10 @@ func stashSelector(ctx context.Context, dir, oid, requested string) (string, err
 	if err != nil {
 		return "", err
 	}
+	return selectStash(entries, oid, requested)
+}
+
+func selectStash(entries []StashEntry, oid, requested string) (string, error) {
 	for _, entry := range entries {
 		if entry.OID == oid && entry.Ref == requested {
 			return entry.Ref, nil

@@ -501,3 +501,28 @@ func TestStashPopKeepsAnEntryItCannotIdentify(t *testing.T) {
 		t.Fatalf("entries after pop = %+v, want %+v", after, before)
 	}
 }
+
+// The other command stashes after the entry was looked up, so Git finds the
+// other entry at that place.
+func TestDroppingAStashPutsBackTheEntryOfAnotherCommand(t *testing.T) {
+	t.Parallel()
+	dir := operationFixture(t)
+	operationWrite(t, dir, "shared.txt", "to drop\n")
+	gittest.Run(t, dir, "stash", "push", "--", "shared.txt")
+	plan, err := planOperation(t.Context(), dir, OperationRequest{Kind: "stash", Action: "drop", Ref: "stash@{0}"})
+	testutil.FailErr(t, "plan drop", err)
+	seen, err := readStashes(t.Context(), dir)
+	testutil.FailErr(t, "look up the entry", err)
+	operationWrite(t, dir, "unrelated.txt", "someone else's work\n")
+	gittest.Run(t, dir, "stash", "push", "-m", "someone else's", "--", "unrelated.txt")
+	before, err := readStashes(t.Context(), dir)
+	testutil.FailErr(t, "list before the drop", err)
+	if out, _, err := plan.dropSelectedStash(t.Context(), dir, seen, plan.stashEntry); err == nil {
+		t.Fatalf("drop of another entry succeeded: %s", out)
+	}
+	after, err := readStashes(t.Context(), dir)
+	testutil.FailErr(t, "list after the drop", err)
+	if !slices.Equal(after, before) {
+		t.Fatalf("entries after the drop = %+v, want %+v", after, before)
+	}
+}
