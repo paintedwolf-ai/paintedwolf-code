@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitlease"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/gitstate"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -26,6 +27,35 @@ const (
 	PullSeveralBranches    = "pull_several_branches"
 	pullFetchHeadMalformed = "pull_fetch_head_malformed"
 )
+
+// PullRefusal is a pull whose fetch marked no single branch to take.
+type PullRefusal struct {
+	Reason string
+	Upstream
+	// NamedRemote is the remote a command named without a branch.
+	NamedRemote string
+}
+
+func (e *PullRefusal) Error() string         { return "Git pull took nothing: " + e.Reason }
+func (e *PullRefusal) Code() policycode.Code { return policycode.GitPullNothingTaken }
+
+// Data are the facts the refusal's copy is written from.
+func (e *PullRefusal) Data() map[string]any {
+	data := map[string]any{
+		"reason": e.Reason, "git_pull_branch": e.Branch, "git_pull_remote": e.Remote, "git_pull_named_remote": e.NamedRemote,
+	}
+	switch {
+	case e.Reason == PullUpstreamMissing:
+		data["git_pull_upstream"] = strings.Join(e.Branches, ", ")
+	case e.Reason == PullSeveralBranches && e.NamedRemote == "":
+		var commands []string
+		for _, branch := range e.Branches {
+			commands = append(commands, "git pull "+e.Remote+" "+branch)
+		}
+		data["git_pull_commands"] = commands
+	}
+	return data
+}
 
 // PullSource is the one commit a pull's fetch marked for merging.
 type PullSource struct {
@@ -115,56 +145,81 @@ func markedForMerge(ctx context.Context, dir string, operands []string) (PullSou
 	}
 	switch len(marked) {
 	case 0:
-		reason, err := nothingMarkedReason(ctx, dir, operands)
-		if err != nil {
-			return PullSource{}, err
-		}
-		return PullSource{}, operationRefusal(reason)
+		return PullSource{}, pullRefusal(ctx, dir, operands, false)
 	case 1:
 		source := marked[0]
 		source.Commit, err = resolveCommit(ctx, dir, source.Commit)
 		return source, err
 	}
-	return PullSource{}, operationRefusal(PullSeveralBranches)
+	return PullSource{}, pullRefusal(ctx, dir, operands, true)
 }
 
-func nothingMarkedReason(ctx context.Context, dir string, operands []string) (string, error) {
-	branch, remote, merge, err := currentUpstream(ctx, dir)
+// pullRefusal says why the marked branches are not the one a pull may take.
+func pullRefusal(ctx context.Context, dir string, operands []string, several bool) error {
+	up, err := currentUpstream(ctx, dir)
+	if err != nil {
+		return err
+	}
+	refusal := &PullRefusal{Upstream: up}
 	switch {
-	case err != nil:
-		return "", err
-	case len(operands) > 1, len(operands) == 1 && (merge == "" || operands[0] != remote):
-		return PullRemoteWithoutRef, nil
-	case branch == "":
-		return PullDetachedHead, nil
-	case merge == "":
-		return PullWithoutUpstream, nil
+	case several:
+		refusal.Reason = PullSeveralBranches
+		if len(operands) > 0 {
+			refusal.NamedRemote = operands[0]
+		}
+	case len(operands) > 1, len(operands) == 1 && (len(up.Branches) == 0 || operands[0] != up.Remote):
+		refusal.Reason, refusal.NamedRemote = PullRemoteWithoutRef, operands[0]
+	case up.Branch == "":
+		refusal.Reason = PullDetachedHead
+	case len(up.Branches) == 0:
+		refusal.Reason = PullWithoutUpstream
+	default:
+		refusal.Reason = PullUpstreamMissing
 	}
-	return PullUpstreamMissing, nil
+	return refusal
 }
 
-// currentUpstream reads the current branch and the upstream configured for it;
-// a detached HEAD has neither.
-func currentUpstream(ctx context.Context, dir string) (branch, remote, merge string, err error) {
-	branch, err = ReadBranch(dir)
+// Upstream is the current branch and what its configuration pulls from. A
+// detached HEAD has neither.
+type Upstream struct {
+	Branch, Remote string
+	// Branches are the remote's branch names, without refs/heads/.
+	Branches []string
+}
+
+func currentUpstream(ctx context.Context, dir string) (Upstream, error) {
+	branch, err := ReadBranch(dir)
 	if err != nil || branch == "" {
-		return "", "", "", err
+		return Upstream{}, err
 	}
-	values := [2]string{}
-	for i, key := range []string{"remote", "merge"} {
-		out, code, err := gitexec.Run(ctx, dir, []string{"config", "--get", "branch." + branch + "." + key}, hermeticOpts(0))
-		if err != nil {
-			return "", "", "", err
-		}
-		// Exit 1 means the key is not set.
-		if code > 1 {
-			return "", "", "", fmt.Errorf("read the upstream of %s: %s", branch, bytes.TrimSpace(out))
-		}
-		if code == 0 {
-			values[i] = strings.TrimSpace(string(out))
-		}
+	up := Upstream{Branch: branch}
+	remotes, err := configValues(ctx, dir, "branch."+branch+".remote")
+	if err != nil {
+		return Upstream{}, err
 	}
-	return branch, values[0], values[1], nil
+	if len(remotes) > 0 {
+		up.Remote = remotes[len(remotes)-1]
+	}
+	merges, err := configValues(ctx, dir, "branch."+branch+".merge")
+	for _, ref := range merges {
+		up.Branches = append(up.Branches, strings.TrimPrefix(ref, "refs/heads/"))
+	}
+	return up, err
+}
+
+func configValues(ctx context.Context, dir, key string) ([]string, error) {
+	out, code, err := gitexec.Run(ctx, dir, []string{"config", "-z", "--get-all", key}, hermeticOpts(0))
+	if err != nil {
+		return nil, err
+	}
+	// Exit 1 means the key is not set.
+	if code == 1 {
+		return nil, nil
+	}
+	if code != 0 {
+		return nil, fmt.Errorf("read %s: %s", key, bytes.TrimSpace(out))
+	}
+	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"), nil
 }
 
 // Pull fast-forwards the current branch from its upstream.

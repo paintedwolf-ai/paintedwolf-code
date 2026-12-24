@@ -49,10 +49,11 @@ func bringLargeFiles(ctx context.Context, dir, remote, tree string, paths []stri
 		return err
 	}
 	if remote == "" {
-		if _, remote, _, err = currentUpstream(ctx, dir); err != nil {
+		up, err := currentUpstream(ctx, dir)
+		if err != nil {
 			return err
 		}
-		remote = cmp.Or(remote, "origin")
+		remote = cmp.Or(up.Remote, "origin")
 	}
 	urls, err := gitexec.ResolveRemoteURLs(ctx, dir, gitexec.RemoteIntent{Remote: remote})
 	if errors.Is(err, gitexec.ErrRemoteUnresolved) {
