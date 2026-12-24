@@ -126,8 +126,8 @@ func (s *intentTestSource) Preview(_ context.Context, in relation.Intent) (relat
 		return relation.Preview{Reason: "stale_source", MovedSources: moved}, nil
 	}
 	var hunks []relation.Hunk
-	if in.Rename != nil {
-		d, ok := s.defs[in.Rename.DefinitionID]
+	for _, rn := range in.Rename {
+		d, ok := s.defs[rn.DefinitionID]
 		if !ok {
 			return relation.Preview{Reason: "no_target_matched"}, nil
 		}
@@ -140,33 +140,32 @@ func (s *intentTestSource) Preview(_ context.Context, in relation.Intent) (relat
 			return relation.Preview{Reason: "stale_source:" + d.path}, nil
 		}
 		hunks = append(hunks, relation.Hunk{
-			Path: d.path, EvidenceID: d.id, Original: d.name, Replacement: in.Rename.NewName, Digest: dig, Start: d.start, End: d.end,
+			Path: d.path, EvidenceID: d.id, Original: d.name, Replacement: rn.NewName, Digest: dig, Start: d.start, End: d.end,
 		})
 		for _, c := range s.calls {
 			if c.calleeID == d.id && c.path == d.path && c.end <= len(raw) && string(raw[c.start:c.end]) == d.name {
 				hunks = append(hunks, relation.Hunk{
-					Path: c.path, EvidenceID: c.siteID, Original: d.name, Replacement: in.Rename.NewName, Digest: dig, Start: c.start, End: c.end,
+					Path: c.path, EvidenceID: c.siteID, Original: d.name, Replacement: rn.NewName, Digest: dig, Start: c.start, End: c.end,
 				})
 			}
 		}
-	} else if len(in.Retarget) > 0 {
-		for _, rt := range in.Retarget {
-			c, ok := s.calls[rt.SiteID]
-			rep, ok2 := s.defs[rt.ReplacementID]
-			if !ok || !ok2 || c.calleeID != rt.ExpectedCalleeID {
-				return relation.Preview{Reason: "no_target_matched"}, nil
-			}
-			raw, err := os.ReadFile(filepath.Join(s.rootDir, c.path))
-			if err != nil {
-				return relation.Preview{Reason: "missing_file"}, nil
-			}
-			if c.end > len(raw) || string(raw[c.start:c.end]) != c.callee {
-				return relation.Preview{Reason: "stale_source:" + c.path}, nil
-			}
-			hunks = append(hunks, relation.Hunk{
-				Path: c.path, EvidenceID: c.siteID, Original: c.callee, Replacement: rep.name, Digest: s.digest(c.path), Start: c.start, End: c.end,
-			})
+	}
+	for _, rt := range in.Retarget {
+		c, ok := s.calls[rt.SiteID]
+		rep, ok2 := s.defs[rt.ReplacementID]
+		if !ok || !ok2 || c.calleeID != rt.ExpectedCalleeID {
+			return relation.Preview{Reason: "no_target_matched"}, nil
 		}
+		raw, err := os.ReadFile(filepath.Join(s.rootDir, c.path))
+		if err != nil {
+			return relation.Preview{Reason: "missing_file"}, nil
+		}
+		if c.end > len(raw) || string(raw[c.start:c.end]) != c.callee {
+			return relation.Preview{Reason: "stale_source:" + c.path}, nil
+		}
+		hunks = append(hunks, relation.Hunk{
+			Path: c.path, EvidenceID: c.siteID, Original: c.callee, Replacement: rep.name, Digest: s.digest(c.path), Start: c.start, End: c.end,
+		})
 	}
 	slices.SortFunc(hunks, func(a, b relation.Hunk) int {
 		if a.Path != b.Path {
@@ -480,7 +479,7 @@ func TestStagedIntentsCommitBoundaryAndRollback(t *testing.T) {
 }
 
 func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
-	// 1. Multi-row INSERT produces two distinct PlanIDs and applies both.
+	// 1. A multi-row INSERT is one plan with two targets, applied once.
 	h := newStagedIntentHarness(t, nil)
 	st, r := h.openStaged(t, "multi-row")
 	mustRun(t, r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,d.name || '2' FROM definitions d CROSS JOIN snapshot s ORDER BY d.id")
@@ -488,8 +487,8 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	testutil.FailErr(t, "close stage", st.Close())
 	plans, err := h.reviews.List(t.Context())
 	testutil.FailErr(t, "list multi-row plans", err)
-	if len(plans) != 2 || plans[0].Intent.PlanID == plans[1].Intent.PlanID || h.applies != 2 {
-		t.Fatalf("multi-row identity failed: plans=%d applies=%d", len(plans), h.applies)
+	if len(plans) != 1 || plans[0].State != "applied" || !slices.Equal(plans[0].Intent.Targets(), []string{"def-alpha", "def-beta"}) || h.applies != 1 {
+		t.Fatalf("one statement became %+v with %d applications", plans, h.applies)
 	}
 
 	// 2. Durable restart before plan creation (pending intent persisted, no apply yet).
@@ -499,7 +498,7 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 		Origin: relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
 		RootID: h1.entry.Key, OperationID: "crash-before-plan", SnapshotID: h1.src.snapID,
 		SourceDigests: map[string]string{"main.go": h1.src.digest("main.go")},
-		Rename:        &relation.Rename{DefinitionID: "def-alpha", NewName: "AfterCrash"},
+		Rename:        []relation.Rename{{DefinitionID: "def-alpha", NewName: "AfterCrash"}},
 	}
 	id, _, err := in.Outbox()
 	testutil.FailErr(t, "outbox", err)
@@ -739,7 +738,7 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 	direct := relation.Intent{
 		Origin: relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
 		RootID: hNoPub.entry.Key, OperationID: "direct-no-pub", SnapshotID: hNoPub.src.snapID,
-		Rename: &relation.Rename{DefinitionID: "def-alpha", NewName: "NoPub"},
+		Rename: []relation.Rename{{DefinitionID: "def-alpha", NewName: "NoPub"}},
 	}
 	directID, _, err := direct.Outbox()
 	testutil.FailErr(t, "direct outbox", err)

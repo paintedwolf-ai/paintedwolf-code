@@ -91,12 +91,12 @@ func TestReviewedIntentDisposition(t *testing.T) {
 	calls := 0
 	proposal := func(ctx context.Context, in relation.Intent) (relation.Preview, []string, error) {
 		calls++
-		return relation.Preview{Digest: "proof", Hunks: []relation.Hunk{{Path: "a.go", Start: 0, End: 1, Original: "X", Replacement: in.Rename.NewName, Digest: "source"}}}, []string{base}, nil
+		return relation.Preview{Digest: "proof", Hunks: []relation.Hunk{{Path: "a.go", Start: 0, End: 1, Original: "X", Replacement: in.Rename[0].NewName, Digest: "source"}}}, []string{base}, nil
 	}
 	reviews, err := f.Reviews(key, reviewBudget{}, proposal)
 	testutil.FailErr(t, "reviews", err)
 	newIntent := func(name string) relation.Intent {
-		in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", SnapshotID: "exec", PreviewOnly: true, Rename: &relation.Rename{DefinitionID: "x", NewName: name}}
+		in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", SnapshotID: "exec", PreviewOnly: true, Rename: []relation.Rename{{DefinitionID: "x", NewName: name}}}
 		id, _, err := in.Outbox()
 		testutil.FailErr(t, "encode", err)
 		in.PlanID = id
@@ -268,13 +268,13 @@ func TestRecordsAfterRename(t *testing.T) {
 					f, err := d.Capture(ctx, r, r.Scope)
 					testutil.FailErr(t, "capture", err)
 					reviews, err := f.Reviews(key, reviewBudget{}, func(_ context.Context, in relation.Intent) (relation.Preview, []string, error) {
-						return relation.Preview{Digest: "proof", Hunks: []relation.Hunk{{Path: "a.go", End: 1, Original: "X", Replacement: in.Rename.NewName, Digest: "source"}}}, []string{"v1"}, nil
+						return relation.Preview{Digest: "proof", Hunks: []relation.Hunk{{Path: "a.go", End: 1, Original: "X", Replacement: in.Rename[0].NewName, Digest: "source"}}}, []string{"v1"}, nil
 					})
 					testutil.FailErr(t, "reviews", err)
 					return reviews.WithObserve(func(context.Context, string) (bool, bool) { return c.committed, c.committed })
 				}
 				defer func() { _ = d.Close() }()
-				in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", SnapshotID: "exec", PreviewOnly: true, Rename: &relation.Rename{DefinitionID: "x", NewName: "Y"}}
+				in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", SnapshotID: "exec", PreviewOnly: true, Rename: []relation.Rename{{DefinitionID: "x", NewName: "Y"}}}
 				plan, _, err := in.Outbox()
 				testutil.FailErr(t, "encode", err)
 				in.PlanID = plan
@@ -338,7 +338,7 @@ func TestRenamedRootsReturnReviewSpace(t *testing.T) {
 		f, err := d.Capture(ctx, r, r.Scope)
 		testutil.FailErr(t, "capture", err)
 		reviews, err := f.Reviews(key, reviewBudget{}, func(_ context.Context, in relation.Intent) (relation.Preview, []string, error) {
-			return relation.Preview{Digest: "proof", Hunks: []relation.Hunk{{Path: "a.go", End: 1, Original: "X", Replacement: in.Rename.NewName, Digest: "source"}}}, []string{"v1"}, nil
+			return relation.Preview{Digest: "proof", Hunks: []relation.Hunk{{Path: "a.go", End: 1, Original: "X", Replacement: in.Rename[0].NewName, Digest: "source"}}}, []string{"v1"}, nil
 		})
 		testutil.FailErr(t, "reviews", err)
 		return reviews
@@ -346,7 +346,7 @@ func TestRenamedRootsReturnReviewSpace(t *testing.T) {
 	statement := 0
 	request := func() relation.Intent {
 		statement++
-		in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", SnapshotID: "exec", PreviewOnly: true, Rename: &relation.Rename{DefinitionID: fmt.Sprint(statement), NewName: "Y"}}
+		in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", SnapshotID: "exec", PreviewOnly: true, Rename: []relation.Rename{{DefinitionID: fmt.Sprint(statement), NewName: "Y"}}}
 		plan, _, err := in.Outbox()
 		testutil.FailErr(t, "encode", err)
 		in.PlanID = plan

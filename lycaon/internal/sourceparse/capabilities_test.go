@@ -80,7 +80,7 @@ func TestExecutableEditObligations(t *testing.T) {
 				req.Retarget = []relation.Retarget{{SiteID: facts.Tables["calls"][0][5].(string), ExpectedCalleeID: defs["old"], ReplacementID: defs["other"]}}
 				want = []int{strings.LastIndex(tc.Source, "old")}
 			} else {
-				req.Rename = &relation.Rename{DefinitionID: defs["old"], NewName: "fresh"}
+				req.Rename = []relation.Rename{{DefinitionID: defs["old"], NewName: "fresh"}}
 				want = []int{strings.Index(tc.Source, "old")}
 				if lang != "json" {
 					want = append(want, strings.LastIndex(tc.Source, "old"))
@@ -107,7 +107,7 @@ func TestExecutableEditObligations(t *testing.T) {
 			if op == "retarget" {
 				req.Retarget[0].ExpectedCalleeID = defs["other"]
 			} else {
-				req.Rename.NewName = "other"
+				req.Rename[0].NewName = "other"
 			}
 			rejected, err := src.Preview(t.Context(), req)
 			testutil.FailErr(t, "preview conflict", err)
@@ -140,7 +140,7 @@ func TestRenameRefusesUnownedReferences(t *testing.T) {
 					target = d[0].(string)
 				}
 			}
-			plan, err := s.Preview(t.Context(), relation.Intent{RootID: "fixture", SnapshotID: "view", PlanID: "id", OperationID: "op", SourceDigests: w.digests(t), Rename: &relation.Rename{DefinitionID: target, NewName: tc.next}})
+			plan, err := s.Preview(t.Context(), relation.Intent{RootID: "fixture", SnapshotID: "view", PlanID: "id", OperationID: "op", SourceDigests: w.digests(t), Rename: []relation.Rename{{DefinitionID: target, NewName: tc.next}}})
 			testutil.FailErr(t, "preview invalid rename", err)
 			if target == "" || plan.Reason == "" || len(plan.Hunks) > 0 {
 				t.Errorf("unsafe rename: %+v %+v", tc, plan)
@@ -183,7 +183,7 @@ class Pricing {
 					break
 				}
 			}
-			req := relation.Intent{RootID: "fixture", SnapshotID: "view", OperationID: "rename", PlanID: "review", SourceDigests: w.digests(t), Rename: &relation.Rename{DefinitionID: target, NewName: "itemTotal"}}
+			req := relation.Intent{RootID: "fixture", SnapshotID: "view", OperationID: "rename", PlanID: "review", SourceDigests: w.digests(t), Rename: []relation.Rename{{DefinitionID: target, NewName: "itemTotal"}}}
 			plan, err := src.Preview(t.Context(), req)
 			testutil.FailErr(t, "private selection", err)
 			if tc.safe {

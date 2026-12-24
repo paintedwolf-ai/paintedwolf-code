@@ -338,7 +338,7 @@ func TestRequestIdentityIsWhatWasAsked(t *testing.T) {
 			testutil.FailErr(t, "plans", err)
 			var names []string
 			for _, plan := range plans {
-				names = append(names, plan.Intent.Rename.NewName)
+				names = append(names, plan.Intent.Rename[0].NewName)
 			}
 			slices.Sort(names)
 			if !slices.Equal(names, []string{"first", "second"}) {

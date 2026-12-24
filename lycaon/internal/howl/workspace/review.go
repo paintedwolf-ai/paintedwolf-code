@@ -25,6 +25,7 @@ type Review struct {
 	Bases                 []string
 	Digest, State, Reason string
 	MovedSources          []string `json:",omitempty"`
+	RefusedTargets        []string `json:",omitempty"`
 	ClaimedBy             string   `json:",omitempty"`
 	JournalIDs            []string
 }
@@ -131,7 +132,7 @@ func target(in relation.Intent) (string, error) {
 	switch {
 	case in.Apply != nil:
 		kind, names = "apply", []string{in.Apply.PlanID + ":" + in.PlanID}
-	case in.Rename != nil:
+	case len(in.Rename) > 0:
 		kind = "rename"
 	}
 	for i, name := range names {
@@ -142,14 +143,14 @@ func target(in relation.Intent) (string, error) {
 }
 
 func (r *Reviews) proposal(ctx context.Context, in relation.Intent) (Review, error) {
-	if r.propose == nil || in.RootID != r.entry.Key || !in.ValidID() || in.SnapshotID == "" || in.OperationID == "" || (in.Rename == nil) == (len(in.Retarget) == 0) {
+	if r.propose == nil || in.RootID != r.entry.Key || !in.ValidID() || in.SnapshotID == "" || in.OperationID == "" || (len(in.Rename) == 0) == (len(in.Retarget) == 0) {
 		return Review{}, ErrUnavailable
 	}
 	p, bases, err := r.propose(ctx, in)
 	if err != nil {
 		return Review{}, err
 	}
-	result := Review{Intent: in, State: "refused", Reason: p.Reason, MovedSources: slices.Clone(p.MovedSources)}
+	result := Review{Intent: in, State: "refused", Reason: p.Reason, MovedSources: slices.Clone(p.MovedSources), RefusedTargets: slices.Clone(p.RefusedTargets)}
 	if p.Reason != "" {
 		if len(result.MovedSources) > 0 {
 			result.Reason = "stale_source:" + strings.Join(result.MovedSources, ",")

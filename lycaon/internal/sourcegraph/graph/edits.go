@@ -28,6 +28,20 @@ func (q *selection) edit(d *document, index int, original, next, evidence string
 	return true
 }
 
+// renameAll returns the targets that cannot be renamed. Each is judged against
+// the source as it is, so two targets of one request may not take one name.
+func (q *selection) renameAll(a *analysis, requests []relation.Rename) []string {
+	var unsafe []string
+	taken := map[string]bool{}
+	for _, request := range requests {
+		if taken[request.NewName] || !q.rename(a, request) {
+			unsafe = append(unsafe, request.DefinitionID)
+		}
+		taken[request.NewName] = true
+	}
+	return unsafe
+}
+
 func (q *selection) rename(a *analysis, req relation.Rename) bool {
 	b, ok := q.defs[req.DefinitionID]
 	if !ok || !identifier(req.NewName) || !identifier(b.name) || req.NewName == b.name {

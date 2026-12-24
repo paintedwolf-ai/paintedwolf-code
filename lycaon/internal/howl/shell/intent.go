@@ -238,7 +238,8 @@ func collectEditIntents(ctx context.Context, c *sql.Conn, lease *Lease, table st
 
 func collectRenameIntents(ctx context.Context, rows *sql.Rows, lease *Lease, base relation.Intent, n int) ([]relation.Intent, error) {
 	seen := map[string]bool{}
-	var intents []relation.Intent
+	var renames []relation.Rename
+	var previewFlag, hasPreview bool
 	for rows.Next() {
 		var values [5]any
 		args := make([]any, n)
@@ -261,26 +262,29 @@ func collectRenameIntents(ctx context.Context, rows *sql.Rows, lease *Lease, bas
 		if seen[defID] || len(seen) >= 256 {
 			return nil, fail(Admission, "duplicate or excessive rename selection")
 		}
+		if hasPreview && previewFlag != preview {
+			return nil, fail(Admission, "mixed preview flags")
+		}
+		previewFlag, hasPreview = preview, true
 		seen[defID] = true
-		item := base
-		item.PreviewOnly = preview
-		item.Rename = &relation.Rename{DefinitionID: defID, NewName: newName}
-		intents = append(intents, item)
+		renames = append(renames, relation.Rename{DefinitionID: defID, NewName: newName})
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
 	}
-	if len(intents) == 0 {
+	if len(renames) == 0 {
 		return nil, fail(Admission, "no_target_matched")
 	}
-	for i := range intents {
-		digests, err := lookupSourceDigests(ctx, lease, base.SnapshotID, "rename_requests", []string{intents[i].Rename.DefinitionID})
-		if err != nil {
-			return nil, err
-		}
-		intents[i].SourceDigests = digests
+	// Renames of one statement often meet in one file, so they are one plan.
+	item := base
+	item.PreviewOnly = previewFlag
+	item.Rename = renames
+	digests, err := lookupSourceDigests(ctx, lease, base.SnapshotID, "rename_requests", item.Targets())
+	if err != nil {
+		return nil, err
 	}
-	return intents, nil
+	item.SourceDigests = digests
+	return []relation.Intent{item}, nil
 }
 
 func collectRetargetIntents(ctx context.Context, rows *sql.Rows, lease *Lease, base relation.Intent, n int) ([]relation.Intent, error) {

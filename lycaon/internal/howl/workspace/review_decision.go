@@ -65,18 +65,27 @@ func (r *Reviews) Catalog(ctx context.Context, key string) (map[string][][]any, 
 	result := map[string][][]any{"edit_plans": nil, "edit_hunks": nil}
 	for _, p := range items {
 		op := "rename"
-		if p.Intent.Rename == nil {
+		if len(p.Intent.Rename) == 0 {
 			op = "retarget"
 		}
 		// The receipt that made the request and one target identify each row.
 		for _, target := range p.Intent.Targets() {
-			result["edit_plans"] = append(result["edit_plans"], []any{p.Intent.PlanID, p.Intent.OperationID, target, p.Intent.SnapshotID, op, p.State, int64(len(p.Bases)), p.Digest, p.Reason})
+			result["edit_plans"] = append(result["edit_plans"], []any{p.Intent.PlanID, p.Intent.OperationID, target, p.Intent.SnapshotID, op, p.State, int64(len(p.Bases)), p.Digest, p.targetReason(target)})
 		}
 		for i, h := range p.Preview.Hunks {
 			result["edit_hunks"] = append(result["edit_hunks"], []any{p.Intent.PlanID, int64(i + 1), h.Path, int64(h.Start), int64(h.End), h.EvidenceID, fmt.Sprintf("%q -> %q", h.Original, h.Replacement)})
 		}
 	}
 	return result, nil
+}
+
+// targetReason says why target was not changed. One plan holds every target of
+// a statement, so a target without a fault of its own is refused with another.
+func (p Review) targetReason(target string) string {
+	if len(p.RefusedTargets) == 0 || slices.Contains(p.RefusedTargets, target) {
+		return p.Reason
+	}
+	return "other_target_refused"
 }
 
 // Publish is called only by an authenticated reviewer after revalidation.
@@ -162,6 +171,7 @@ func (r *Reviews) decideLocked(ctx context.Context, item Review, digest, from st
 	if err != nil || fresh.Digest != digest || fresh.State != "ready" {
 		item.State = "failed"
 		item.MovedSources = slices.Clone(fresh.MovedSources)
+		item.RefusedTargets = slices.Clone(fresh.RefusedTargets)
 		if len(item.MovedSources) > 0 {
 			item.Reason = "stale_source:" + strings.Join(item.MovedSources, ",")
 		} else {

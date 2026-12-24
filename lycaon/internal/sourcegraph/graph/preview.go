@@ -71,7 +71,9 @@ func selectNodes(a *analysis) *selection {
 
 func (b binding) location() location { return location{b.doc.unit.file.Path, b.index} }
 
-func refusal(reason string) (relation.Preview, error) { return relation.Preview{Reason: reason}, nil }
+func refusal(reason string, targets ...string) (relation.Preview, error) {
+	return relation.Preview{Reason: reason, RefusedTargets: targets}, nil
+}
 
 // Preview reads a pinned source and verifies a private overlay. No step opens
 // an editor or publishes a file. The review owner must obtain its own bases.
@@ -84,7 +86,7 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 	}
 	// The reading that a request was written against is over. Its sources say
 	// whether it still means the same.
-	if in.RootID != s.id.RootID || len(in.SourceDigests) == 0 || in.PlanID == "" || in.OperationID == "" || (in.Rename != nil) == (len(in.Retarget) > 0) || len(in.Retarget) > 4096 {
+	if in.RootID != s.id.RootID || len(in.SourceDigests) == 0 || in.PlanID == "" || in.OperationID == "" || (len(in.Rename) > 0) == (len(in.Retarget) > 0) || len(in.Rename)+len(in.Retarget) > 4096 {
 		return refusal("invalid_selection")
 	}
 	if err := s.list(ctx); err != nil {
@@ -112,27 +114,39 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 		return relation.Preview{}, err
 	}
 	q := selectNodes(before.live)
-	var scoped location
+	// Where the project cannot be followed as a whole, each target must be
+	// provably private to its own class.
+	scoped := map[location]string{}
 	if !before.live.editable() {
-		if in.Rename == nil {
+		if len(in.Rename) == 0 {
 			return refusal("incomplete_source")
 		}
-		target := q.defs[in.Rename.DefinitionID]
-		if !q.privateTarget(before.live, target) {
-			return refusal("incomplete_source")
-		}
-		scoped = target.location()
-	}
-	if in.Rename != nil {
-		if !q.rename(before.live, *in.Rename) {
-			return refusal("unsafe_rename")
-		}
-	} else {
-		for _, request := range in.Retarget {
-			if !q.retarget(request) {
-				return refusal("unsafe_retarget")
+		var open []string
+		for _, request := range in.Rename {
+			target := q.defs[request.DefinitionID]
+			if !q.privateTarget(before.live, target) {
+				open = append(open, request.DefinitionID)
+				continue
 			}
+			scoped[target.location()] = request.NewName
 		}
+		if len(open) > 0 {
+			return refusal("incomplete_source", open...)
+		}
+	}
+	// One target that cannot be changed refuses all of them, and every such
+	// target is named.
+	if unsafe := q.renameAll(before.live, in.Rename); len(unsafe) > 0 {
+		return refusal("unsafe_rename", unsafe...)
+	}
+	var unsafe []string
+	for _, request := range in.Retarget {
+		if !q.retarget(request) {
+			unsafe = append(unsafe, request.SiteID)
+		}
+	}
+	if len(unsafe) > 0 {
+		return refusal("unsafe_retarget", unsafe...)
 	}
 	if len(q.hunks) == 0 || len(q.hunks) > 4096 {
 		return refusal("invalid_edits")
@@ -156,13 +170,13 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 	if !q.preserved(checked) {
 		return refusal("binding_changed")
 	}
-	if scoped.path != "" {
-		d := checked.docs[scoped.path]
-		target := d.definitions[scoped.index]
-		if target.name != in.Rename.NewName || !checked.privateTarget(after.live, target) {
+	for at, name := range scoped {
+		target := checked.docs[at.path].definitions[at.index]
+		if target.name != name || !checked.privateTarget(after.live, target) {
 			return refusal("incomplete_recheck")
 		}
-	} else if !after.live.editable() {
+	}
+	if len(scoped) == 0 && !after.live.editable() {
 		return refusal("incomplete_recheck")
 	}
 	digest := sha256.New()

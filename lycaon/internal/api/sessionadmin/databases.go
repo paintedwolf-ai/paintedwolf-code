@@ -33,7 +33,7 @@ func databaseBudget() (projectpaths.DatabaseBudget, error) {
 
 func databasePlan(item workspace.Review) wire.DatabasePlan {
 	op := "rename"
-	if item.Intent.Rename == nil {
+	if len(item.Intent.Rename) == 0 {
 		op = "retarget"
 	}
 	return wire.DatabasePlan{ProposalID: item.Intent.PlanID, Digest: item.Digest, Operation: op, State: item.State, Reason: item.Reason, Files: len(item.Bases)}

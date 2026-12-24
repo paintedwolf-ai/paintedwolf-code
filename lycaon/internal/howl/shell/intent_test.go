@@ -36,7 +36,7 @@ func (q *queue) Catalog(ctx context.Context, rootID string) (map[string][][]any,
 			continue
 		}
 		op := "retarget"
-		if p.Rename != nil {
+		if len(p.Rename) > 0 {
 			op = "rename"
 		}
 		for _, target := range p.Targets() {
@@ -107,7 +107,7 @@ func TestIntentPublication(t *testing.T) {
 		t.Fatalf("non-idempotent handoff %+v", q)
 	}
 	for _, plan := range q.plans {
-		if plan.Origin != original || !plan.ValidID() || plan.Rename == nil || plan.Rename.NewName != "better" || len(plan.Retarget) != 0 {
+		if plan.Origin != original || !plan.ValidID() || len(plan.Rename) != 1 || plan.Rename[0].NewName != "better" || len(plan.Retarget) != 0 {
 			t.Fatal("lost intent")
 		}
 	}
