@@ -1,0 +1,150 @@
+package resultrelations_test
+
+import (
+	"encoding/json"
+	"maps"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/resultrelations"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session/promotionstate"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// Whatever happens between two looks at a result, and however little of it a
+// look covers, the board, the landing order, the relations and what the
+// coordinator may edit give one answer: the one that holds now.
+func TestEveryReaderSeesHowResultsMergeNow(t *testing.T) {
+	h := newHost(t)
+	finish := func(name string, files ...string) *hired {
+		t.Helper()
+		w := h.hire(t, name)
+		h.start(t, w, nil)
+		for _, file := range files {
+			write(t, h.edit(t, w, "root-a", file), "package changed // "+name+"\n")
+		}
+		h.finish(t, w)
+		return w
+	}
+	inProject := func(file, body string) { write(t, filepath.Join(h.roots["root-a"], file), body) }
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, []sandbox.ToolProfile{{
+		ID: "coordinator", WriteGlobs: []string{"plans/**"}, MergeReconcileWrites: true,
+	}})
+	boundary.SetMergeReconcileAllowlister(h.merge)
+	ctx := sandbox.WithSessionID(t.Context(), coordinator)
+
+	one := finish("one", "main.go", "old/moved.go", "one.go")
+	apart := finish("apart", "apart.go")
+	open := map[*hired]bool{one: true, apart: true}
+	// agree checks every reader after a step, against what one conflicts on and
+	// which results no longer merge once it landed.
+	agree := func(step string, conflicts []string, before ...*hired) {
+		t.Helper()
+		judged := map[string]map[string]string{}
+		for _, row := range rows(t, h.readers(coordinator).OverlayConflicts) {
+			if judged[row.OverlayId] == nil {
+				judged[row.OverlayId] = map[string]string{}
+			}
+			judged[row.OverlayId][row.Path] = row.Status
+		}
+		var handles, editable []string
+		for w := range open {
+			handles = append(handles, h.handle(t, w))
+		}
+		if slices.Sort(handles); !slices.Equal(slices.Sorted(maps.Keys(judged)), handles) {
+			t.Fatalf("%s: relations judge %v, want %v", step, judged, handles)
+		}
+		if open[one] {
+			for file, status := range judged[h.handle(t, one)] {
+				if (status == resultrelations.StatusConflict) != slices.Contains(conflicts, file) || status == resultrelations.StatusUnknown {
+					t.Fatalf("%s: %s is %s, want conflicts %v", step, file, status, conflicts)
+				}
+			}
+		}
+
+		tasks, err := h.services.Tasks.ListBySession(t.Context(), "", coordinator)
+		testutil.FailErr(t, "list tasks", err)
+		board := h.promotion.MergePlan(promotionstate.AllFiles)(t.Context(), coordinator, tasks)
+		injected := h.promotion.MergePlan(promotionstate.SharedFiles)(t.Context(), coordinator, tasks)
+		if board == nil || injected == nil || !slices.Equal(board.PromoteSequence, injected.PromoteSequence) {
+			t.Fatalf("%s: the board plans %+v and the model reads %+v", step, board, injected)
+		}
+		order := h.order(t)
+		for _, entry := range board.Entries {
+			shown := map[string]string{}
+			for _, file := range entry.CleanPaths {
+				shown[file] = resultrelations.StatusClean
+			}
+			for _, file := range entry.ConflictPaths {
+				shown[file], editable = resultrelations.StatusConflict, append(editable, file)
+			}
+			row := order[entry.OverlayID]
+			if !reflect.DeepEqual(shown, judged[entry.OverlayID]) || entry.MergeUnknown {
+				t.Fatalf("%s: the board shows %v and the relations %v", step, shown, judged[entry.OverlayID])
+			}
+			if row.Position == nil || board.PromoteSequence[*row.Position-1] != entry.OverlayID {
+				t.Fatalf("%s: %+v does not follow the board's sequence %v", step, row, board.PromoteSequence)
+			}
+		}
+		if len(board.Entries) != len(open) {
+			t.Fatalf("%s: the board lists %+v", step, board.Entries)
+		}
+		if open[one] {
+			at := order[h.handle(t, one)]
+			var rivals []string
+			testutil.FailErr(t, "read rivals", json.Unmarshal([]byte(text(at.Before)), &rivals))
+			for _, w := range before {
+				rivals = slices.DeleteFunc(rivals, func(id string) bool { return id == h.handle(t, w) })
+			}
+			if len(rivals) != 0 || (text(at.Before) != "[]") != (len(before) > 0) {
+				t.Fatalf("%s: one lands before %s, want %d results", step, text(at.Before), len(before))
+			}
+		}
+		for _, file := range []string{"main.go", "old/moved.go", "one.go", "apart.go", "gone.go"} {
+			if may := boundary.AssertWriteScope(ctx, h.roots["root-a"], file, "coordinator") == nil; may != slices.Contains(editable, file) {
+				t.Fatalf("%s: editing %s is allowed = %v while %v conflict", step, file, may, editable)
+			}
+		}
+	}
+	look := func(files ...string) {
+		t.Helper()
+		_, err := h.merge.PreviewForSession(t.Context(), coordinator, one.task.ID, "", files)
+		testutil.FailErr(t, "preview", err)
+	}
+
+	agree("nobody looked", nil)
+	inProject("main.go", "package project\n")
+	inProject("old/moved.go", "package project\n")
+	both := []string{"main.go", "old/moved.go"}
+	agree("the project moved on", both)
+	look()
+	agree("the whole result was looked at", both)
+	look("main.go")
+	agree("one file was looked at", both)
+	inProject("main.go", "package changed // one\n")
+	agree("a conflict was fixed", both[1:])
+	look("main.go")
+	agree("the fixed file was looked at", both[1:])
+
+	rival := finish("rival", "one.go")
+	open[rival] = true
+	agree("a rival arrived", both[1:], rival)
+	look("one.go")
+	agree("the shared file was looked at", both[1:], rival)
+	if _, err := h.merge.PromoteOverlay(t.Context(), coordinator, one.task.ID, api.PromoteOverlayInput{Resolutions: takeWorkers([]string{"one.go"})}); err == nil {
+		t.Fatal("a result landed over its conflict")
+	}
+	agree("a landing was refused", both[1:], rival)
+	_, err := h.merge.RejectOverlay(t.Context(), coordinator, rival.task.ID, "no")
+	testutil.FailErr(t, "reject", err)
+	delete(open, rival)
+	agree("the rival was rejected", both[1:])
+	_, err = h.merge.PromoteOverlay(t.Context(), coordinator, one.task.ID, api.PromoteOverlayInput{Resolutions: takeWorkers(both[1:])})
+	testutil.FailErr(t, "land", err)
+	delete(open, one)
+	agree("the result landed", nil)
+}

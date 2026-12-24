@@ -52,6 +52,7 @@ type host struct {
 	records   *workerrecords.Store
 	decisions workerops.Decisions
 	merge     *worker.MergeService
+	promotion *promotionstate.Service
 	source    resultrelations.Sources
 	roots     map[string]string
 	// worker is the worker each job belongs to.
@@ -98,6 +99,7 @@ func newHost(t *testing.T) *host {
 	branches.SetWorkerLanes(lanes)
 	h.decisions = sessiondecisions.NewSQL(h.db)
 	promotion := promotionstate.New()
+	h.promotion = promotion
 	h.merge = &worker.MergeService{
 		Queue: h.services.Tasks, Branches: branches, Store: h.services.Promotions, DataDir: data,
 		Workspace: manager, Projects: store, Lanes: lanes, Names: h.records, Sessions: h.services.Tasks,
