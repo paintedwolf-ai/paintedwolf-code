@@ -83,6 +83,9 @@ func (s *SQLStore) Append(ctx context.Context, sessionID, agent, summary, ref, b
 
 // announceTx enqueues one finding's update in the transaction that inserts it.
 func (s *SQLStore) announceTx(ctx context.Context, tx *sql.Tx, projectID, rootSession string, seq int64) error {
+	if seq < 1 {
+		return fmt.Errorf("invalid finding sequence %d", seq)
+	}
 	key := events.PublishKey{
 		Project:        strings.TrimSpace(projectID),
 		Session:        rootSession,
