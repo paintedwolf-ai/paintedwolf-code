@@ -18,7 +18,8 @@ func TestEachPythonProgramOfACommandRuns(t *testing.T) {
 	for _, tc := range []struct{ name, command string }{
 		{"list", "pytest -q test_a.py && pytest -q test_b.py && pytest -q test_c.py"},
 		{"loop", "for f in test_a.py test_b.py test_c.py; do pytest -q $f; done"},
-		{"pipeline", "pytest -q test_a.py | pytest -q test_b.py | pytest -q test_c.py"},
+		// A program that ends without reading its input would break the pipe of the one before.
+		{"pipeline", "pytest -q test_a.py > a.log | pytest -q test_b.py > b.log | pytest -q test_c.py"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := p.program(t, tc.command, "")
