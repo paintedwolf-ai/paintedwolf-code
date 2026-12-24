@@ -97,11 +97,12 @@ func (s *MergeService) resolveComposedResult(ctx context.Context, chat ChatResul
 	if s == nil || task == nil {
 		return composedPromoteResult{}, nil
 	}
-	_, manifest, promoter, hasCP, err := session.NewTaskCheckpointPromoter(task, roots, checkpointID)
+	result, err := chat.openCheckpoint(task, roots, checkpointID)
 	if err != nil {
 		return composedPromoteResult{}, err
 	}
-	if !hasCP {
+	manifest, promoter := result.manifest, result.promoter
+	if !result.stored {
 		paths, pErr := session.InspectOverlayChanges(ctx, task, roots, checkpointID)
 		if pErr != nil {
 			return composedPromoteResult{}, pErr

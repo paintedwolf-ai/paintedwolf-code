@@ -286,7 +286,7 @@ type resultFiles interface {
 // openResultFiles opens a job's result: its checkpoint, composed with the
 // unlanded results it builds on, or its workspace against the stored baseline.
 func (s *MergeService) openResultFiles(ctx context.Context, chat ChatResults, task *api.WorkerTask, checkpointID string) (resultFiles, func(), error) {
-	keep := chat.open != nil && checkpointID == ""
+	keep := chat.open != nil && (checkpointID == "" || chat.open.judging)
 	if keep {
 		if files, ok := chat.open.stored[task.ID]; ok {
 			return files, func() {}, nil
@@ -296,11 +296,12 @@ func (s *MergeService) openResultFiles(ctx context.Context, chat ChatResults, ta
 	if s != nil {
 		roots = s.taskRootRefs(ctx, task)
 	}
-	store, manifest, promoter, stored, err := session.NewTaskCheckpointPromoter(task, roots, checkpointID)
+	result, err := chat.openCheckpoint(task, roots, checkpointID)
 	if err != nil {
 		return nil, nil, err
 	}
-	if !stored {
+	store, manifest, promoter := result.store, result.manifest, result.promoter
+	if !result.stored {
 		return openWorkspaceFiles(ctx, PromoteRootsForTask(task, roots), task)
 	}
 	if len(manifest.ParentCheckpoints) > 0 {

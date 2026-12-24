@@ -9,8 +9,10 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -110,11 +112,11 @@ func conflictPaths(assessment PromoteAssessment) []string {
 // assessOpen merges the files of an open result that among keeps with the
 // project as it is now. Without one, it merges nothing.
 func (s *MergeService) assessOpen(ctx context.Context, chat ChatResults, task *api.WorkerTask, among func(files []string) ([]string, error)) (PromoteAssessment, error) {
-	checkpointID, err := promotionCheckpointID(task, nil)
+	result, err := chat.openCheckpoint(task, s.taskRootRefs(ctx, task), "")
 	if err != nil {
 		return PromoteAssessment{}, err
 	}
-	if checkpointID == "" {
+	if !result.stored {
 		lease, err := LeaseExistingBranch(ctx, task, BranchLeaseOptions{})
 		if err != nil {
 			return PromoteAssessment{}, err
@@ -128,7 +130,7 @@ func (s *MergeService) assessOpen(ctx context.Context, chat ChatResults, task *a
 	if files, err = among(files); err != nil || len(files) == 0 {
 		return PromoteAssessment{}, err
 	}
-	return s.assessMerge(ctx, chat, task, files, checkpointID)
+	return s.assessMerge(ctx, chat, task, files, result.manifest.CheckpointID)
 }
 
 // awaitingPromotion keeps the finished write results that wait to land. Shelved
@@ -143,13 +145,43 @@ func awaitingPromotion(tasks []api.WorkerTask, shelved func(jobID string) bool) 
 // openResults is the chat's results that have yet to land, with the files each
 // changes, read once however often they are compared.
 type openResults struct {
-	// judging previews only the files asked about, for an answer that is not kept.
+	// judging is for an answer that is not kept: it previews only the files asked
+	// about and opens each result once.
 	judging bool
+	opened  map[string]openedCheckpoint
 	read    bool
 	tasks   []api.WorkerTask
 	files   map[string][]string
 	// stored holds the results read from their checkpoints.
 	stored map[string]resultFiles
+}
+
+// openedCheckpoint is the checkpoint a job's result is stored in, if it is.
+type openedCheckpoint struct {
+	store    *checkpoint.Store
+	manifest checkpoint.Manifest
+	promoter *checkpoint.Promoter
+	stored   bool
+}
+
+// openCheckpoint verifies everything the checkpoint holds.
+func (c ChatResults) openCheckpoint(task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) (openedCheckpoint, error) {
+	judging := c.open != nil && c.open.judging
+	if judging {
+		if held, ok := c.open.opened[task.ID]; ok && (checkpointID == "" || checkpointID == held.manifest.CheckpointID) {
+			return held, nil
+		}
+	}
+	var opened openedCheckpoint
+	var err error
+	opened.store, opened.manifest, opened.promoter, opened.stored, err = session.NewTaskCheckpointPromoter(task, roots, checkpointID)
+	if err == nil && judging {
+		if c.open.opened == nil {
+			c.open.opened = map[string]openedCheckpoint{}
+		}
+		c.open.opened[task.ID] = opened
+	}
+	return opened, err
 }
 
 func (s *MergeService) openTasks(ctx context.Context, chat ChatResults) ([]api.WorkerTask, error) {

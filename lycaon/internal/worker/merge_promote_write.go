@@ -254,10 +254,11 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, chat ChatResul
 	if svc != nil {
 		roots = svc.taskRootRefs(ctx, task)
 	}
-	store, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(task, roots, checkpointID)
-	if err != nil || !ok {
-		return PromoteAssessment{}, ok, err
+	result, err := chat.openCheckpoint(task, roots, checkpointID)
+	if err != nil || !result.stored {
+		return PromoteAssessment{}, result.stored, err
 	}
+	store, manifest, promoter := result.store, result.manifest, result.promoter
 	wanted := make(map[string]struct{}, len(mergePaths))
 	for _, p := range mergePaths {
 		wanted[filepath.ToSlash(filepath.Clean(strings.TrimSpace(p)))] = struct{}{}
