@@ -276,7 +276,10 @@ type WriteOperation struct {
 	Ask           AskRule             `yaml:"ask,omitempty"`
 	StableKey     []string            `yaml:"stable_key,omitempty"`
 	IDColumn      string              `yaml:"id_column,omitempty"`
-	Defaults      map[string]any      `yaml:"defaults,omitempty"`
+	// KeyAtCommit marks an insert whose row may turn out to be an existing one, so
+	// its host key is known, and RETURNING gives it, only once it has applied.
+	KeyAtCommit bool           `yaml:"key_at_commit,omitempty"`
+	Defaults    map[string]any `yaml:"defaults,omitempty"`
 	// PermanentRows and ImmutableRows say why the operation has no delete and
 	// no update form.
 	PermanentRows      bool `yaml:"permanent_rows,omitempty"`
@@ -287,6 +290,12 @@ type WriteOperation struct {
 	// write permission this catalog operation supersedes. Overlay translation
 	// joins released selectors directly to these validated operation IDs.
 	ReleasedTools []string `yaml:"released_tools,omitempty"`
+}
+
+func (op WriteOperation) inserts() bool {
+	return slices.ContainsFunc(op.Forms, func(f WriteFormSpec) bool {
+		return f.Kind == WriteFormInsert || f.Kind == WriteFormInsertSelect
+	})
 }
 
 // WriteSpec declares how a relation may be written. It names no profile, role
@@ -635,6 +644,11 @@ func validateWriteOperation(op *WriteOperation, cols map[string]WriteColumnSpec)
 		if !ok || spec.Authority != ColumnHost {
 			return fmt.Errorf("write operation %q id_column %q must be a declared host column", op.ID, op.IDColumn)
 		}
+	}
+	if known := op.IDColumn != "" || !op.inserts() || !slices.ContainsFunc(op.StableKey, func(col string) bool {
+		return cols[col].Authority == ColumnHost
+	}); known == op.KeyAtCommit {
+		return fmt.Errorf("write operation %q needs exactly one of id_column and key_at_commit for a key the host gives", op.ID)
 	}
 	for _, col := range op.StableKey {
 		if _, ok := cols[col]; !ok {

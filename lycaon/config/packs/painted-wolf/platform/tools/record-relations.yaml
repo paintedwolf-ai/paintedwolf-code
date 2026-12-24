@@ -433,6 +433,7 @@ relations:
           effect: host_state
           ask: allowed
           stable_key: [finding_id]
+          key_at_commit: true
           permanent_rows: true
           immutable_rows: true
           defaults: { ref: "" }

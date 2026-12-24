@@ -349,3 +349,30 @@ func TestAuthorizeWriteCoordinationDenyAndSessionVsWorkerOwnership(t *testing.T)
 		t.Fatalf("coordinator session target = %+v, want OwnerCoordinatorSession", decSessionTarget)
 	}
 }
+
+// An insert whose key the host gives says when that key is known.
+func TestAnInsertSaysWhenItsHostKeyIsKnown(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		edit  func(*WriteOperation)
+		valid bool
+	}{
+		{"before the commit", func(op *WriteOperation) { op.IDColumn = "id" }, true},
+		{"at the commit", func(op *WriteOperation) { op.KeyAtCommit = true }, true},
+		{"unsaid", func(*WriteOperation) {}, false},
+		{"both", func(op *WriteOperation) { op.IDColumn, op.KeyAtCommit = "id", true }, false},
+		{"a key of the agent", func(op *WriteOperation) { op.StableKey, op.KeyAtCommit = []string{"text"}, true }, false},
+	} {
+		op := WriteOperation{
+			ID: "notes.insert", Owner: []WriteOwnerRule{{Role: OwnerSelfSession}}, Forms: []WriteFormSpec{{Kind: WriteFormInsert}},
+			Settles: SettleCommit, Service: "github.com/lycaon/lycaon/internal/findings.(*RowService).Apply", Effect: EffectHostState,
+			Ask: AskAllowed, StableKey: []string{"id"}, PermanentRows: true, ImmutableRows: true,
+		}
+		tc.edit(&op)
+		spec := &WriteSpec{OwnRows: true, Columns: map[string]WriteColumnSpec{"id": {Authority: ColumnHost}, "text": {Authority: ColumnAgent}}, Operations: []WriteOperation{op}}
+		if err := spec.validate(); (err == nil) != tc.valid {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+}
