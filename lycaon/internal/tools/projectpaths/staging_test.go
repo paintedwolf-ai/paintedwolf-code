@@ -2,13 +2,14 @@ package projectpaths_test
 
 import (
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -59,7 +60,7 @@ func TestStagingRetainsRepositoryAndWorkerBoundaries(t *testing.T) {
 	tc.Identity.WorkerJobID = "unclaimed-worker"
 	_, err := projectpaths.ResolveGitStage(t.Context(), nil, tc, "AGENTS.md")
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "WORKER_WRITE_WITHOUT_BRANCH" {
+	if !errors.As(err, &reject) || reject.Code != policycode.WorkerWriteWithoutBranch {
 		t.Fatalf("worker staged on primary tree: %v", err)
 	}
 }

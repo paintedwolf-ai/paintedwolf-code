@@ -11,6 +11,7 @@ import pathlib
 import re
 from typing import Any, Sequence
 import uuid
+from harness_requests import tool_call
 from grounding.checker import ProductRecord, compare_records
 from grounding.friction_probe import probe_store_db
 from grounding.sidecar_driver import (
@@ -167,7 +168,7 @@ def _inspect_artifact(art: SidecarRunArtifact, *, initial_turns: int) -> dict[st
         "minted_handles": [r.handle for r in norm_records],
         "delivered_handles": [r.handle for r in art.delivery_log.records],
         "minting_parity_defects": [
-            {"kind": d.kind, "handle": d.handle, "detail": d.detail} for d in mint_defects
+            d.minting_record() for d in mint_defects
         ],
     }
 
@@ -237,13 +238,18 @@ class _RunnerContext:
 def _cmd_turn(command: str) -> ScriptedTurn:
     return ScriptedTurn(
         tool_calls=(
-            {
-                "id": f"call-{uuid.uuid4().hex[:12]}",
-                "name": "command",
-                "args": {"command": command},
-            },
+            tool_call(f"call-{uuid.uuid4().hex[:12]}", "command", {"command": command}),
         )
     )
+
+
+def _divergence(*, selector: str, family_id: str, kind: str, detail: str,
+                finding_ref: str | None = None) -> dict[str, Any]:
+    row = {"selector": selector, "family_id": family_id, "kind": kind}
+    if finding_ref is not None:
+        row["finding_ref"] = finding_ref
+    row["detail"] = detail
+    return row
 
 
 def _make_report(

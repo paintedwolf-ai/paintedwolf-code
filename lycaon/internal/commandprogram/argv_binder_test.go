@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -88,7 +89,7 @@ func TestCatalogBinderBindsEveryCatalogOptionFragment(t *testing.T) {
 		checked++
 		if fixture.Diagnostic != "" {
 			var argvErr *ArgvError
-			if !errors.As(err, &argvErr) || argvErr.Code != fixture.Diagnostic || argvErr.Command != command.Name {
+			if !errors.As(err, &argvErr) || argvErr.Code.String() != fixture.Diagnostic || argvErr.Command != command.Name {
 				t.Errorf("%s: %v, want %s", fixture.ID, err, fixture.Diagnostic)
 			}
 			continue
@@ -135,7 +136,7 @@ func TestCatalogBinderOptionGrammar(t *testing.T) {
 		{name: "cluster with attached value", command: "head", argv: []string{"head", "-qc9"}, want: []string{"-q[]", "-c[9]"}},
 		{name: "double dash ends options", command: "head", argv: []string{"head", "--", "-5", "-"}, want: []string{"=-5", "=-"}},
 		{name: "dash and empty are operands", command: "cat", argv: []string{"cat", "-", ""}, want: []string{"=-", "="}},
-		{name: "numeric shorthand needs digits", command: "head", argv: []string{"head", "-5x"}, code: argvOptionUnsupported},
+		{name: "numeric shorthand needs digits", command: "head", argv: []string{"head", "-5x"}, code: policycode.CommandOptionUnsupported.String()},
 		{name: "plus start value", command: "tail", argv: []string{"tail", "-n", "+5"}, want: []string{"-n[+5]"}},
 		{name: "options after operands permute", command: "grep", argv: []string{"grep", "needle", "-n", "file"}, want: []string{"=needle", "-n[]", "=file"}},
 		{name: "value consumes dash word", command: "grep", argv: []string{"grep", "-e", "-x", "--", "-file"}, want: []string{"-e[-x]", "=-file"}},
@@ -152,9 +153,9 @@ func TestCatalogBinderOptionGrammar(t *testing.T) {
 		{name: "optional attached long value", command: "git status", argv: []string{"git", "status", "--porcelain=v1"}, want: []string{"--porcelain[v1]"}},
 		{name: "optional value never takes next word", command: "git status", argv: []string{"git", "status", "--porcelain", "v1"}, want: []string{"--porcelain[]", "=v1"}},
 		{name: "global options before subcommand", command: "git status", argv: []string{"git", "-C", "dir", "-c", "color.ui=false", "status", "-s", "--", "a"}, want: []string{"global:-C[dir]", "global:-c[color.ui=false]", "-s[]", "=a"}},
-		{name: "global form refused after subcommand", command: "git status", argv: []string{"git", "status", "-C", "dir"}, code: argvOptionUnsupported},
-		{name: "subcommand required", command: "git status", argv: []string{"git", "-C", "dir"}, code: argvOperandInvalid},
-		{name: "wrong subcommand", command: "git status", argv: []string{"git", "log"}, code: argvOperandInvalid},
+		{name: "global form refused after subcommand", command: "git status", argv: []string{"git", "status", "-C", "dir"}, code: policycode.CommandOptionUnsupported.String()},
+		{name: "subcommand required", command: "git status", argv: []string{"git", "-C", "dir"}, code: policycode.CommandOperandInvalid.String()},
+		{name: "wrong subcommand", command: "git status", argv: []string{"git", "log"}, code: policycode.CommandOperandInvalid.String()},
 		{name: "same spelling in two scopes", command: "git switch", argv: []string{"git", "-c", "k=v", "switch", "-c", "topic"}, want: []string{"global:-c[k=v]", "-c[topic]"}},
 		{name: "subcommand numeric shorthand", command: "git log", argv: []string{"git", "log", "-3", "--oneline"}, want: []string{"-n[3]", "--oneline[]"}},
 		{name: "generic git stops at subcommand", command: "git", argv: []string{"git", "-C", "dir", "frobnicate", "-x", "--y"}, want: []string{"-C[dir]", "=frobnicate", "=-x", "=--y"}},
@@ -164,22 +165,22 @@ func TestCatalogBinderOptionGrammar(t *testing.T) {
 		{name: "operand ends xargs options", command: "xargs", argv: []string{"xargs", "-0", "-n", "1", "grep", "-r", "x"}, want: []string{"-0[]", "-n[1]", "=grep", "=-r", "=x"}},
 		{name: "operand ends env options", command: "env", argv: []string{"env", "-i", "-u", "HOME", "A=1", "cmd", "-i"}, want: []string{"-i[]", "-u[HOME]", "=A=1", "=cmd", "=-i"}},
 		{name: "two-word option value", command: "jq", argv: []string{"jq", "--arg", "name", "value", "-r", ".x"}, want: []string{"--arg[name,value]", "-r[]", "=.x"}},
-		{name: "two-word option missing word", command: "jq", argv: []string{"jq", "--arg", "name"}, code: argvOperandInvalid},
-		{name: "two-word option refuses equals", command: "jq", argv: []string{"jq", "--arg=name", "value"}, code: argvOperandInvalid},
-		{name: "boolean long refuses value", command: "jq", argv: []string{"jq", "--slurp=1"}, code: argvOperandInvalid},
-		{name: "unknown long option", command: "jq", argv: []string{"jq", "--slur"}, code: argvOptionUnsupported},
-		{name: "unknown short in cluster", command: "ls", argv: []string{"ls", "-lZ"}, code: argvOptionUnsupported},
+		{name: "two-word option missing word", command: "jq", argv: []string{"jq", "--arg", "name"}, code: policycode.CommandOperandInvalid.String()},
+		{name: "two-word option refuses equals", command: "jq", argv: []string{"jq", "--arg=name", "value"}, code: policycode.CommandOperandInvalid.String()},
+		{name: "boolean long refuses value", command: "jq", argv: []string{"jq", "--slurp=1"}, code: policycode.CommandOperandInvalid.String()},
+		{name: "unknown long option", command: "jq", argv: []string{"jq", "--slur"}, code: policycode.CommandOptionUnsupported.String()},
+		{name: "unknown short in cluster", command: "ls", argv: []string{"ls", "-lZ"}, code: policycode.CommandOptionUnsupported.String()},
 		{name: "find primaries and operators", command: "find", argv: []string{"find", ".", "-name", "*.go", "-o", "!", "-type", "d", "-print0"}, want: []string{"=.", "-name[*.go]", "-o[]", "=!", "-type[d]", "-print0[]"}},
 		{name: "find exec single", command: "find", argv: []string{"find", ".", "-exec", "rm", "{}", ";", "-print"}, want: []string{"=.", "-exec[rm,{}];", "-print[]"}},
 		{name: "find exec batch", command: "find", argv: []string{"find", "-exec", "echo", "+", "{}", "+"}, want: []string{"-exec[echo,+,{}]+"}},
-		{name: "find exec needs terminator", command: "find", argv: []string{"find", "-exec", "rm", "{}"}, code: argvOperandInvalid},
-		{name: "find exec needs command", command: "find", argv: []string{"find", "-exec", ";"}, code: argvOperandInvalid},
-		{name: "find primaries do not cluster", command: "find", argv: []string{"find", "-ao"}, code: argvOptionUnsupported},
-		{name: "find primaries take separate values", command: "find", argv: []string{"find", "-typef"}, code: argvOptionUnsupported},
+		{name: "find exec needs terminator", command: "find", argv: []string{"find", "-exec", "rm", "{}"}, code: policycode.CommandOperandInvalid.String()},
+		{name: "find exec needs command", command: "find", argv: []string{"find", "-exec", ";"}, code: policycode.CommandOperandInvalid.String()},
+		{name: "find primaries do not cluster", command: "find", argv: []string{"find", "-ao"}, code: policycode.CommandOptionUnsupported.String()},
+		{name: "find primaries take separate values", command: "find", argv: []string{"find", "-typef"}, code: policycode.CommandOptionUnsupported.String()},
 		{name: "listener option attached", command: "lsof", argv: []string{"lsof", "-iTCP:8080", "-sTCP:LISTEN"}, want: []string{"-i[TCP:8080]", "-s[TCP:LISTEN]"}},
 		{name: "list through next option", command: "zip", argv: []string{"zip", "-r", "out.zip", ".", "-x", "*.o", "node_modules/*", "-q"}, want: []string{"-r[]", "=out.zip", "=.", "-x[*.o,node_modules/*]", "-q[]"}},
 		{name: "list through the end", command: "unzip", argv: []string{"unzip", "a.zip", "-x", "docs/*"}, want: []string{"=a.zip", "-x[docs/*]"}},
-		{name: "list needs a value", command: "unzip", argv: []string{"unzip", "a.zip", "-x", "-o"}, code: argvOperandInvalid},
+		{name: "list needs a value", command: "unzip", argv: []string{"unzip", "a.zip", "-x", "-o"}, code: policycode.CommandOperandInvalid.String()},
 		{name: "date adjustments attach", command: "date", argv: []string{"date", "-v-1d", "-v", "+1m", "-Iseconds", "+%F"}, want: []string{"-v[-1d]", "-v[+1m]", "-I[seconds]", "=+%F"}},
 		{name: "find newer date", command: "find", argv: []string{"find", ".", "-newermt", "2026-10-01"}, want: []string{"=.", "-newermt[2026-10-01]"}},
 		{name: "dual dialect spellings", command: "base64", argv: []string{"base64", "-D", "-b", "76"}, want: []string{"-d[]", "-b[76]"}},
@@ -188,7 +189,7 @@ func TestCatalogBinderOptionGrammar(t *testing.T) {
 			bound, err := CatalogBinder{}.Bind(catalogCommand(t, c.command), argvFields(c.argv...))
 			if c.code != "" {
 				var argvErr *ArgvError
-				if !errors.As(err, &argvErr) || argvErr.Code != c.code {
+				if !errors.As(err, &argvErr) || argvErr.Code.String() != c.code {
 					t.Fatalf("err=%v bound=%v, want %s", err, boundShape(bound), c.code)
 				}
 				return

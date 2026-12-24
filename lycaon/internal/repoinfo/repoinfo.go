@@ -367,22 +367,16 @@ func (p *fileProvider) notifySettled(projectDir string) {
 	}
 }
 
-// catalogRoot resolves a path to the identity its file index is keyed by.
-func (p *fileProvider) catalogRoot(ctx context.Context, projectDir string) sourcecatalog.Root {
+// catalogIdentity resolves a path to the project and root identity its file
+// index is keyed by in a single lookup, so project and root never tear across
+// concurrent promotion or removal.
+func (p *fileProvider) catalogIdentity(ctx context.Context, projectDir string) (string, sourcecatalog.Root) {
 	identity, ok, err := p.resolveCatalogRoot(ctx, projectDir)
 	if err != nil || !ok {
 		// Unregistered workspaces use their absolute path as identity.
-		identity = CatalogRoot{ProjectID: projectDir, RootID: projectDir}
+		return projectDir, sourcecatalog.Root{ID: projectDir, Path: projectDir}
 	}
-	return sourcecatalog.Root{ID: identity.RootID, Path: projectDir}
-}
-
-func (p *fileProvider) catalogProject(ctx context.Context, projectDir string) string {
-	identity, ok, err := p.resolveCatalogRoot(ctx, projectDir)
-	if err != nil || !ok {
-		return projectDir
-	}
-	return identity.ProjectID
+	return identity.ProjectID, sourcecatalog.Root{ID: identity.RootID, Path: projectDir}
 }
 
 // A nil brief without an error means discovery has not published a generation.
@@ -390,8 +384,8 @@ func (p *fileProvider) analyze(ctx context.Context, projectDir string) (*Brief, 
 	if p.analyzeFn != nil {
 		return p.analyzeFn(ctx, projectDir)
 	}
-	reader, status, err := p.catalog.OpenIndex(ctx, p.catalogProject(ctx, projectDir),
-		p.catalogRoot(ctx, projectDir), briefIndexJoin)
+	projectID, root := p.catalogIdentity(ctx, projectDir)
+	reader, status, err := p.catalog.OpenIndex(ctx, projectID, root, briefIndexJoin)
 	if err != nil {
 		return nil, err
 	}
@@ -429,7 +423,8 @@ func (p *fileProvider) indexGeneration(ctx context.Context, projectDir string) (
 	if p.catalog == nil {
 		return indexGeneration{}, nil
 	}
-	status, err := p.catalog.IndexStatus(ctx, p.catalogProject(ctx, projectDir), p.catalogRoot(ctx, projectDir))
+	projectID, root := p.catalogIdentity(ctx, projectDir)
+	status, err := p.catalog.IndexStatus(ctx, projectID, root)
 	if err != nil {
 		return indexGeneration{}, err
 	}
@@ -448,7 +443,8 @@ func (p *fileProvider) KnownEmpty(ctx context.Context, projectDir string) (bool,
 	if p.catalog == nil {
 		return false, nil
 	}
-	files, err := p.catalog.RootFileCount(ctx, p.catalogProject(ctx, key), p.catalogRoot(ctx, key), sourcecatalog.FileScope{Audience: sourcecatalog.AgentAudience, IncludeHidden: true}, 0)
+	projectID, root := p.catalogIdentity(ctx, key)
+	files, err := p.catalog.RootFileCount(ctx, projectID, root, sourcecatalog.FileScope{Audience: sourcecatalog.AgentAudience, IncludeHidden: true}, 0)
 	if err != nil {
 		return false, err
 	}

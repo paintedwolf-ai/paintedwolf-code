@@ -1,3 +1,4 @@
+import { rootOpenScope } from "../../files/source/files-checkout-scope.ts";
 import {
   For,
   Show,
@@ -37,6 +38,7 @@ import { createAdaptivePoller } from "../../store/adaptive-poller.ts";
 import { createBoundedDebouncedAsyncScheduler } from "../../store/coalesced-async.ts";
 import { useResidentLive } from "../../ui/resident-activity.ts";
 import { sourceIndexNotes } from "../../search/search-status.ts";
+import { SOURCE_INDEX_STATE } from "../../api/vocab.generated.ts";
 
 type Props = {
   projectId: string;
@@ -138,8 +140,10 @@ function indexedResource(resource: SourceIndexResource): Resource {
       return { label: "AGENTS.md", description: "Agent instructions", path: resource.path };
     case "contributing":
       return { label: "CONTRIBUTING", description: "Contribution guide", path: resource.path };
-    default:
+    case "readme":
       return { label: "README", description: "Project overview", path: resource.path };
+    default:
+      return { label: resource.path, description: "Indexed file", path: resource.path };
   }
 }
 
@@ -193,7 +197,7 @@ async function loadRootSummary(
     return {
       count: indexedRoot?.file_count ?? null,
       resources: (indexedRoot?.resources ?? []).map(indexedResource),
-      warming: !!coverage && !coverage.error && coverage.state !== "failed" && (!coverage.discovery_complete || coverage.refreshing),
+      warming: !!coverage && !coverage.error && coverage.state !== SOURCE_INDEX_STATE.FAILED && (!coverage.discovery_complete || coverage.refreshing),
       note: coverage ? sourceIndexNotes([coverage]) : "The file index is unavailable. Try again.",
     };
   });
@@ -463,7 +467,7 @@ export function ProjectRootSummary(props: Props) {
           <DenButton variant="ghost" compact onClick={copyPath}>
             {copied() ? "Copied" : "Copy path"}
           </DenButton>
-          <OpenInButton compact target={{ absolutePath: root().path, projectRoots: props.roots.map((r) => r.path), entryKind: "folder" }} />
+          <OpenInButton compact target={{ absolutePath: root().path, ...rootOpenScope(props.projectId, props.roots, root()), entryKind: "folder" }} />
         </div>
       </header>
 

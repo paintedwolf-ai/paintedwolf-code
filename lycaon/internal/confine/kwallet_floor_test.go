@@ -22,8 +22,8 @@ func TestDefaultConfinementProtectsBundledKWalletStore(t *testing.T) {
 	t.Setenv("LYCAON_SANDBOX_DENY_READ", "")
 	paths, err := detectionpack.BundledKeyMaterialPaths()
 	testutil.FailErr(t, "load bundled key-material floor", err)
-	confine.SetKeyMaterialPathsSource(func() []string { return paths })
-	t.Cleanup(func() { confine.SetKeyMaterialPathsSource(func() []string { return keyMaterialTestFloor }) })
+	confine.SetKeyMaterialSource(func() confine.KeyMaterial { return confine.KeyMaterial{Paths: paths, OSStores: osCredentialStores} })
+	t.Cleanup(func() { confine.SetKeyMaterialSource(testKeyMaterial) })
 
 	store := filepath.Join(home, ".local", "share", "kwalletd")
 	sibling := filepath.Join(home, ".local", "share", "kwalletd-backup", "kdewallet.kwl")

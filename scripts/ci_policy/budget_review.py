@@ -1,17 +1,28 @@
 """Architectural review evidence and bounded warning acceptance."""
 import re
+from typing import TypedDict
 
 KINDS = frozenset({'runtime_service', 'construction', 'data_record', 'projection',
                    'algorithm', 'test_suite', 'module'})
 STATES = frozenset({'refactor', 'retained', 'ceiling_exceeded', 'boundary_changed', 'shape_changed'})
 # Retained reviews whose evidence no longer holds; each needs a renewed decision.
 RENEWED = frozenset({'ceiling_exceeded', 'boundary_changed', 'shape_changed'})
-FIELDS = frozenset({'kind', 'workstream', 'disposition', 'reason', 'reviewed_commit',
-                    'ceiling', 'boundaries', 'state', 'reviewed_shape'})
+
+
+class Review(TypedDict):
+    kind: str
+    workstream: str
+    disposition: str
+    reason: str
+    reviewed_commit: str
+    ceiling: int
+    boundaries: dict[str, str]
+    state: str
+    reviewed_shape: str
 
 
 def validate_review(review, row, relative, has_shape):
-    if not isinstance(review, dict) or set(review) != FIELDS:
+    if not isinstance(review, dict) or set(review) != Review.__required_keys__:
         raise ValueError('invalid architectural review shape')
     if (not isinstance(review['kind'], str) or review['kind'] not in KINDS
             or not isinstance(review['disposition'], str) or review['disposition'] not in {'refactor', 'retain'}):

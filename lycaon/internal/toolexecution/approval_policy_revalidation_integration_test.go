@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
@@ -47,7 +48,7 @@ func TestBoundaryAuthorityRevalidatesLiveDenyWithoutBlockingRecovery(t *testing.
 					t.Fatalf("live deny disposition lost: want blocked=%t, got %+v", blocked, decision)
 				}
 				if blocked {
-					if decision.Allowed || decision.RejectCode != "APPROVAL_RULE_DENIED" {
+					if decision.Allowed || decision.RejectCode != policycode.ApprovalRuleDenied {
 						t.Fatalf("deny did not retain its enforcement identity: %+v", decision)
 					}
 				} else if !decision.Allowed || decision.RequiresApproval {

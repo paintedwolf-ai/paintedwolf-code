@@ -1,14 +1,13 @@
 """Source snapshots: slots, caches, collection locks, leases and fixture write-back."""
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import unittest
 
+from verification_tests.snapshot_fixture import populate
+
 SCRIPTS = Path(__file__).resolve().parents[2]
-SNAPSHOT_SCRIPTS = ["test-source-snapshot.sh", "checkout-cache-dir.sh", "sha256.sh", "test-run-isolation.sh",
-                    "test-run-lease.py", "digest-run-lock.sh", "artifact-paths.sh", "artifact_paths.py"]
 
 
 def git(repo, *args):
@@ -23,11 +22,7 @@ class SourceSnapshotTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.work = Path(temporary.name).resolve()
         self.repo = self.work / "repo"
-        (self.repo / "scripts" / "verification_lifecycle").mkdir(parents=True)
-        for name in SNAPSHOT_SCRIPTS:
-            shutil.copy2(SCRIPTS / name, self.repo / "scripts" / name)
-        shutil.copy2(SCRIPTS / "verification_lifecycle" / "run_lease.py",
-                     self.repo / "scripts" / "verification_lifecycle" / "run_lease.py")
+        populate(SCRIPTS, self.repo / "scripts")
         (self.repo / "value.go").write_text("package cachefixture\n")
         git(self.repo, "init", "-q")
         self.commit_all("fixture")
@@ -109,11 +104,13 @@ exit "$2"
                 self.assertEqual(result.returncode, status, result.stderr)
                 cache = Path((self.work / "cache-path").read_text())
                 self.assertTrue((cache / "golangci-cache-test" / "diagnostic").is_file())
-                self.assertFalse(Path((self.work / "build-path").read_text()).exists())
+                run_dir = Path((self.work / "build-path").read_text()).parent
+                self.assertFalse(run_dir.exists(), result.stderr)
                 self.assertFalse((self.work / "build" / "lycaon-dev").exists())
                 self.assertTrue((parent_cache / "keep").is_file())
                 self.assertTrue((compiled / "object").is_file())
                 snapshots.append((self.work / "snapshot-path").read_text())
+                self.assertFalse(Path(snapshots[-1]).exists(), result.stderr)
         self.assertTrue((self.work / "cache-reused").exists())
         self.assertEqual(snapshots[0], snapshots[1])
         diagnostics = subprocess.run(["bash", str(self.repo / "scripts" / "test-source-snapshot.sh"), "diagnostics-cache"],

@@ -5,15 +5,15 @@ on: tool.post_invoke
 # command_output cannot carry a capability request; the retry is a fresh
 # command or verify call.
 selector:
-  tools:
-    - command
-    - verify
+  x-paintedwolf-tools:
+    - {class: program_execution}
 requires_facts: [paintedwolf.confine_applied, paintedwolf.destination, paintedwolf.failed_stages, paintedwolf.missing_capability_host_execution, paintedwolf.next_steps, paintedwolf.process_running, paintedwolf.refused_terminal_read_paths, paintedwolf.refused_terminal_write_paths, paintedwolf.unsandboxed_refusals]
 when: >-
   paintedwolf.confine_applied && size(paintedwolf.unsandboxed_refusals) > 0 && (size(paintedwolf.failed_stages) > 0 || paintedwolf.process_running)
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-families: [isolation]
 message: the sandbox refused an operation no sandbox capability admits
 what: In `{{ tool }}`, the sandbox refused {{ paintedwolf.unsandboxed_refusals }}{% if paintedwolf.process_running %}, and the job is still running{% endif %}.
 cause: '{% if paintedwolf.missing_capability_host_execution %}This invocation did not request host execution.{% endif %}{% if paintedwolf.refused_terminal_read_paths %} Reads of {{ paintedwolf.refused_terminal_read_paths }} were also refused; these host control-plane paths stay closed and no capability request opens them.{% endif %}{% if paintedwolf.refused_terminal_write_paths %} Writes to {{ paintedwolf.refused_terminal_write_paths }} were also refused; these host control-plane paths stay closed and no capability request opens them.{% endif %}{% if paintedwolf.destination %} The egress broker also refused a connection to `{{ paintedwolf.destination }}`.{% endif %}'

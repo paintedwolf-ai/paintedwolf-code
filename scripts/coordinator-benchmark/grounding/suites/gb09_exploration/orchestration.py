@@ -13,6 +13,7 @@ from urllib.parse import urljoin
 from urllib.request import ProxyHandler, Request, build_opener
 from uuid import uuid4
 
+from harness_requests import failed_tool_outcome
 from grounding.friction_probe import probe_store_db, probe_worker_report_refusals
 from grounding.sidecar_driver import IsolatedSidecarProcess, SidecarSessionClient, extract_product_observations
 
@@ -112,7 +113,7 @@ def _tool_refusals(db_path: Path, session_id: str) -> list[dict]:
     receipts = []
     for message_id, raw in rows:
         result = json.loads(raw)
-        if result.get("outcome") in {"rejected", "error"}:
+        if failed_tool_outcome(result.get("outcome")):
             receipts.append({"message_id": message_id, **{name: result[name] for name in fields if name in result}})
     return receipts
 

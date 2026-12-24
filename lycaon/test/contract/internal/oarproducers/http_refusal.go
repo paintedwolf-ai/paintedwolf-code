@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -20,7 +21,7 @@ func NativeHTTPAvailable(auth hoststate.TurnAuthority) bool {
 // RejectObservation sends the event through the same block-plane entry as its owner.
 // Native curl binds http_request beneath command. Python reports its own guest facts.
 func RejectObservation(ctx context.Context, bp *toolfeedback.BlockPlane, tool, profile, sessionID string, args map[string]any, reject *toolrejection.ToolReject) error {
-	if reject.Code != "HTTP_REQUEST_FAILED" || tool != "command" {
+	if reject.Code != policycode.HttpRequestFailed || tool != "command" {
 		return bp.RejectObservation(ctx, tool, profile, args, reject)
 	}
 	contract, ok := toolcontract.Lookup("http_request")

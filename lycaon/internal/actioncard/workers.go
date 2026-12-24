@@ -148,7 +148,7 @@ func workerCancelResult(in ResultInput) Parts {
 	if stated, ok := factOf(result.CardFacts, api.ActionFactResult); ok && stated.Outcome != "" {
 		parts.Facts = append(parts.Facts, stated)
 	} else {
-		parts.Facts = append(parts.Facts, resultFact("canceled"))
+		parts.Facts = append(parts.Facts, resultFact(api.ActionResultOutcomeCanceled))
 	}
 	return parts
 }
@@ -159,7 +159,7 @@ func answerDecisionResult(in ResultInput) Parts {
 	if resultStatus(result) == statusError {
 		return parts
 	}
-	parts.Facts = append(parts.Facts, resultFact("answered"))
+	parts.Facts = append(parts.Facts, resultFact(api.ActionResultOutcomeAnswered))
 	return parts
 }
 

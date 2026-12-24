@@ -28,9 +28,9 @@ func (r *ToolUsageRecorder) RecordCheckoutActivity(ctx context.Context, tc tools
 	if r == nil || r.Inventory == nil {
 		return ""
 	}
-	rel := UsageRelationUsed
+	rel := tools.CheckoutUsageUsed
 	if relation == tools.CheckoutUsageCreated {
-		rel = UsageRelationCreated
+		rel = tools.CheckoutUsageCreated
 	}
 	if activityID == "" {
 		activityID = strings.TrimSpace(tc.Identity.ToolCallID)

@@ -3,7 +3,7 @@ id: WRITE_BINARY_DENIED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.binary_denied, paintedwolf.bytes, paintedwolf.max_file_bytes, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.bytes, paintedwolf.max_file_bytes, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "WRITE_BINARY_DENIED"
 effect: block
 x-paintedwolf-category: recoverable

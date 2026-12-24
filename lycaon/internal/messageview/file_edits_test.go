@@ -86,3 +86,30 @@ func TestTranscriptPromotionFilesOmittedJoinsFileEditsOmittedOnce(t *testing.T) 
 		t.Fatalf("stored message mutated: %+v", msg.ToolResult)
 	}
 }
+
+func TestTranscriptFileEditsPreserveCheckoutLocation(t *testing.T) {
+	checkout := &api.FileEditCheckout{WorktreeID: "wt-1", RootID: "root-a", Path: "pkg/service.go"}
+	msg := api.Message{ID: "edit-msg", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
+		ToolCallID: "write-checkout",
+		FileEdits: []api.FileEditSnapshot{{
+			Path:     "pkg/service.go",
+			Checkout: checkout,
+			After:    "package service\n",
+		}},
+	}}
+	view := TranscriptMessage(msg)
+	if len(view.ToolResult.FileEditPreviews) != 1 {
+		t.Fatalf("FileEditPreviews len = %d, want 1", len(view.ToolResult.FileEditPreviews))
+	}
+	got := view.ToolResult.FileEditPreviews[0].Checkout
+	if got == nil || *got != *checkout {
+		t.Fatalf("projected Checkout = %#v, want %#v", got, checkout)
+	}
+	raw, err := json.Marshal(view)
+	testutil.FailErr(t, "marshal checkout preview", err)
+	var restored api.Message
+	testutil.FailErr(t, "unmarshal checkout preview", json.Unmarshal(raw, &restored))
+	if len(restored.ToolResult.FileEditPreviews) != 1 || restored.ToolResult.FileEditPreviews[0].Checkout == nil || *restored.ToolResult.FileEditPreviews[0].Checkout != *checkout {
+		t.Fatalf("round-tripped Checkout = %#v, want %#v", restored.ToolResult.FileEditPreviews, checkout)
+	}
+}

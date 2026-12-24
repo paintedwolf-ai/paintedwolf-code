@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/presence"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type historyState struct {
@@ -68,7 +69,7 @@ func runManagedHistory(t *testing.T, random *rand.Rand) {
 			_, operationErr = service.RevokeProject(ctx, project, state.ref, owner)
 			state.revoked = true
 		case 4:
-			if !unlocks.Open(presence.NewUnlock(chat, presence.Verified{PersonID: owner, ChallengeID: fmt.Sprintf("test-%d", step), WindowLabel: "fixture", Authenticator: presence.AuthenticatorLinux, VerifiedAt: time.Now()})) {
+			if !unlocks.Open(presence.NewUnlock(chat, presence.Verified{PersonID: owner, ChallengeID: fmt.Sprintf("test-%d", step), WindowLabel: "fixture", Authenticator: string(api.PresenceAuthenticatorLinux), VerifiedAt: time.Now()})) {
 				t.Fatal("fixture unlock refused")
 			}
 			state.unlocked = true

@@ -47,9 +47,9 @@ func TestRecoverAgentEffectNeverReplaysFileMutation(t *testing.T) {
 			testutil.FailErr(t, "recover interrupted effect", restarted.Recover(t.Context()))
 			row, found, err := restarted.Journal.load(t.Context(), journal.ID())
 			testutil.FailErr(t, "read recovered journal", err)
-			want := sourceMutationDiverged
+			want := SourceMutationDiverged
 			if body == "after" {
-				want = sourceMutationCommitted
+				want = SourceMutationCommitted
 			}
 			if !found || row.Status != want {
 				t.Fatalf("journal status = %s, want %s", row.Status, want)
@@ -84,7 +84,7 @@ func TestAgentEffectRecordingFailureRecoversOriginalBytesAfterLaterEdit(t *testi
 	}
 	row, _, err := service.Journal.load(t.Context(), journal.ID())
 	testutil.FailErr(t, "read pending journal", err)
-	if row.Status != sourceMutationFileApplied {
+	if row.Status != SourceMutationFileApplied {
 		t.Fatalf("status = %s, want file_applied", row.Status)
 	}
 	testutil.FailErr(t, "make later user edit", os.WriteFile(path, []byte("later"), 0o600))
@@ -94,7 +94,7 @@ func TestAgentEffectRecordingFailureRecoversOriginalBytesAfterLaterEdit(t *testi
 	testutil.FailErr(t, "recover recording", restarted.Recover(t.Context()))
 	row, _, err = restarted.Journal.load(t.Context(), journal.ID())
 	testutil.FailErr(t, "read settled journal", err)
-	if row.Status != sourceMutationCommitted {
+	if row.Status != SourceMutationCommitted {
 		t.Fatalf("status = %s, want committed", row.Status)
 	}
 	if row.Plan.AgentEffect.Record.Before != nil || row.Plan.AgentEffect.Record.After != nil {
@@ -128,7 +128,7 @@ func TestSourceEffectReadmissionRefusesFilesystemReplay(t *testing.T) {
 		}
 		return pending.Finish(t.Context(), os.WriteFile(path, original.Record.After, 0o600))
 	}
-	for _, status := range []sourceMutationStatus{sourceMutationPrepared, sourceMutationFileApplied, sourceMutationDiverged, sourceMutationCommitted} {
+	for _, status := range []SourceMutationStatus{SourceMutationPrepared, SourceMutationFileApplied, SourceMutationDiverged, SourceMutationCommitted} {
 		row.Status = status
 		testutil.FailErr(t, "persist admission status", service.Journal.update(t.Context(), row))
 		if err := apply(); !errors.Is(err, ErrSourceMutationConflict) {

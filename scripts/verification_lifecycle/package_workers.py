@@ -51,11 +51,14 @@ def package_workers(workers, packages, durations):
     return min(slots, available), 1, {p: n for p, n in widths.items() if n > 1}
 
 
+GO_CONCURRENCY_ENV_VARS = ("GO_TEST_P", "GO_TEST_PARALLEL", "GOMAXPROCS")
+
+
 def allocate(environment, workers, packages, durations, race, flags=()):
     """Leave explicit limits and race-specific package caps in force."""
     env = dict(environment)
     env.pop("PW_TEST_PACKAGE_WORKERS", None)
-    explicit = {"GOMAXPROCS", "GO_TEST_P", "GO_TEST_PARALLEL"}.intersection(env)
+    explicit = set(GO_CONCURRENCY_ENV_VARS).intersection(env)
     if not race and not go_flags(env, flags).fixed_width and not explicit:
         slots, width, overrides = package_workers(workers, packages, durations)
         if overrides:

@@ -22,6 +22,7 @@ type Envelope struct {
 	Subject                 string
 	CompletedAt             *time.Time
 	WorkerDigest            string
+	WorkerAttempt           int
 	EvidenceDigest          string
 	CommandCompletionDigest string
 	CommandExitObservation  kick.DeliveryObservation
@@ -54,6 +55,9 @@ func (e Envelope) KickOptions() []kick.KickOption {
 	}
 	if e.CompletedAt != nil && !e.CompletedAt.IsZero() {
 		opts = append(opts, kick.WithLegCompletedAt(*e.CompletedAt))
+	}
+	if e.WorkerAttempt > 0 {
+		opts = append(opts, kick.WithWorkerAttempt(e.WorkerAttempt))
 	}
 	if d := strings.TrimSpace(e.WorkerDigest); d != "" {
 		opts = append(opts, kick.WithWorkerDigest(d))
@@ -121,20 +125,7 @@ func (e *Envelope) WithWorkerDecision(req api.WorkerDecisionRequest, worker stri
 	if e == nil || strings.TrimSpace(req.Question) == "" {
 		return
 	}
-	e.WorkerDecisionRequest = map[string]any{
-		"worker":           strings.TrimSpace(worker),
-		"job_id":           strings.TrimSpace(req.WorkerID),
-		"child_session_id": strings.TrimSpace(req.ChildSessionID),
-		"question":         strings.TrimSpace(req.Question),
-		"options":          append([]string(nil), req.Options...),
-		"blocker_class":    string(req.BlockerClass),
-	}
-	if id := strings.TrimSpace(req.ArtifactID); id != "" {
-		e.WorkerDecisionRequest["artifact_id"] = id
-	}
-	if len(req.ArtifactIDs) > 0 {
-		e.WorkerDecisionRequest["artifact_ids"] = append([]string(nil), req.ArtifactIDs...)
-	}
+	e.WorkerDecisionRequest = kick.WorkerDecisionFacts(req, worker)
 }
 
 func workerDecisionFromMap(m map[string]any) api.WorkerDecisionRequest {

@@ -4,6 +4,7 @@ description: >-
   which persist until page_close. Up to max_pages stay open per session; re-opening a held
   target reloads it with the given viewport and routes. Prefer capture_page for a single check.
   Bindings match capture_page (project_dir or url).
+path_arguments: [path]
 schema:
   type: object
   properties:
@@ -54,7 +55,10 @@ schema:
           content_type: {type: string, description: "Response Content-Type; default from body_path's extension, else application/json."}
           headers: {type: object, additionalProperties: {type: string}, description: "Extra response headers."}
           delay_ms: {type: integer, minimum: 0, maximum: 30000, description: "Wait before answering; given alone, it slows a request that still reaches the network."}
-          fail: {type: string, enum: [failed, aborted, timed_out, connection_refused, connection_reset, name_not_resolved, internet_disconnected, blocked], description: "Fail the request with this network error instead of answering it."}
+          fail:
+            type: string
+            enum: [failed, aborted, timed_out, connection_refused, connection_reset, name_not_resolved, internet_disconnected, blocked]  # codegen:BrowserRouteFailure
+            description: "Fail the request with this network error instead of answering it."
           times: {type: integer, minimum: 1, description: "Answer only the first N matching requests, then let later ones through."}
         required: [url]
         additionalProperties: false

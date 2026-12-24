@@ -62,7 +62,7 @@ func recordAuthorizedCheckpoint(ctx context.Context, action hitl.ProposedAction,
 	}
 	w.requiresAuthority = true
 	w.tool = strings.TrimSpace(action.Invocation.Tool)
-	w.actionDigest = strings.TrimSpace(hitl.GrantKey(action))
+	w.actionDigest = strings.TrimSpace(hitl.GrantKey(action).String())
 	w.approvalPlanID = strings.TrimSpace(final.CheckpointID)
 	if final.Result != nil && len(final.Result.GrantIDs) > 0 {
 		w.grantID = strings.TrimSpace(final.Result.GrantIDs[0])

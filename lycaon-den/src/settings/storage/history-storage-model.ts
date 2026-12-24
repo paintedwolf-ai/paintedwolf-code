@@ -1,4 +1,5 @@
-import type { HistoryRetentionPolicy, HistoryRetentionRule, HistoryStorageLane } from "../../api/types.ts";
+import type { HistoryRetentionPolicy, HistoryRetentionRule, HistoryStorageLane, HistoryStorageLaneId } from "../../api/types.ts";
+import { HISTORY_STORAGE_LANE_ID } from "../../api/vocab.generated.ts";
 
 export const HISTORY_CLASSES = [
   { id: "recordings", label: "Recordings", loss: "Replay of removed recordings" },
@@ -42,7 +43,7 @@ export function retentionLosses(policy: HistoryRetentionPolicy): string {
     .map(({ loss }) => loss).join("; ");
 }
 
-const STORAGE_LANES: Readonly<Record<string, string>> = {
+const STORAGE_LANES = {
   "store.db": "History database", "store.db-wal": "Recent database writes",
   "store.db-shm": "Database coordination", "store.db-journal": "Database rollback journal",
   checkpoint_content: "Checkpoint content", source_content: "File revision content",
@@ -50,18 +51,19 @@ const STORAGE_LANES: Readonly<Record<string, string>> = {
   artifacts: "Saved artifacts", artifact_cleanup: "Artifact cleanup pending", "upgrade-recovery": "Upgrade recovery snapshots",
   "document-outbox": "Preserved editor work", debug_logs: "Diagnostic logs", "worker-branches": "Worker branches",
   "worker-baselines": "Worker baselines", attachments: "Attachments", drafts: "Draft workspaces",
+  restore_recovery: "Backup restore recovery",
   web_index: "Web search index", source_observations: "Source observations", source_catalog: "Source catalog",
   fetch_cache: "Downloaded page cache", osv_cache: "Vulnerability cache", modelfeed: "Model catalog cache",
   pricing_cache: "Pricing cache", browser_cache: "Browser cache", extension_cache: "Extension cache", scan_scratch: "Temporary scan files",
   "session-checkpoints": "Chat checkpoint storage", session_scratch: "Session scratch files",
-};
+} as const satisfies Record<HistoryStorageLaneId, string>;
 
-export function historyLaneLabel(id: string): string {
-  return STORAGE_LANES[id] ?? "Other retained data";
+export function historyLaneLabel(id: HistoryStorageLaneId): string {
+  return Object.hasOwn(STORAGE_LANES, id) ? STORAGE_LANES[id] : "Unrecognized retained data";
 }
 
 export function historyLaneUsage(lane: HistoryStorageLane): string {
-  if (lane.id === "upgrade-recovery") {
+  if (lane.id === HISTORY_STORAGE_LANE_ID.UPGRADE_RECOVERY) {
     return `${historyBytes(lane.logical_bytes)} retained snapshot content · may share disk space with live files and other snapshots`;
   }
   const logical = lane.logical_bytes > 0 ? ` · ${historyBytes(lane.logical_bytes)} uncompressed` : "";

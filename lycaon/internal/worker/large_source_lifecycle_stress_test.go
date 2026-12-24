@@ -194,8 +194,7 @@ func newLargeSourceWorkerFixture(t *testing.T, source string) *layeredWorkerFixt
 
 func claimLargeSourceWorker(t *testing.T, f *layeredWorkerFixture, name string) *api.WorkerTask {
 	t.Helper()
-	id, err := f.queue.Enqueue(t.Context(), api.WorkerTask{
-		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.source, WorkspaceRootID: "root-id",
+	id, err := f.queue.Enqueue(t.Context(), api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.source, WorkspaceRootID: "root-id",
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{name}},
 		AgentType: "implementer", Prompt: "Create the scoped file", Brief: "Create the scoped file",
 	})

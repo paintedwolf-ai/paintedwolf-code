@@ -3,9 +3,8 @@ id: BACKGROUND_HANDLE_NOT_FOUND
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - command_output
-    - command_stop
+  x-paintedwolf-tools:
+    - {family: command_job, argument: handle}
 requires_facts: [paintedwolf.handle, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "BACKGROUND_HANDLE_NOT_FOUND"
 effect: block

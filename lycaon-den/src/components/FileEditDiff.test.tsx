@@ -12,6 +12,7 @@ import {
   registerOpenSourceSink,
   resetOpenSourceForTests,
 } from "../platform/navigation/open-source.ts";
+import { diffViewerRequest, resetDiffViewerForTests } from "../platform/navigation/in-app-diff.ts";
 import { resetFindControllerForTests } from "../find/find-controller.ts";
 import { transcriptDisclosureKey } from "../chat/transcript/presentation/transcript-disclosure-key.ts";
 import {
@@ -56,6 +57,7 @@ vi.mock("../platform/connection/app-connection.ts", async original => ({
 afterEach(() => {
   cleanup();
   restoreOpenSourceLocation();
+  resetDiffViewerForTests();
   resetFindControllerForTests();
   resetOpenSourceForTests();
   resetFindRevealHostsForTests();
@@ -124,6 +126,46 @@ describe("FileEditDiff", () => {
       fileId: "file-1", intent: "permanent",
     });
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("binds recorded outside navigationTarget even when snapshot carries outside root_id and preserves metadata in full screen", () => {
+    const roots = [{ id: "attached", path: "/repo" }];
+    registerOpenSourceProjectLookup(() => ({ roots, outsideRootId: "outside" }));
+    const open = vi.fn();
+    registerOpenSourceSink(open);
+    const snapshot = fileEditPreviewFixture({ root_id: "outside", path: "tmp/notes.txt", before: V1, after: V2 });
+    const fold = foldFileEdits([{
+      key: "t1",
+      tool: "write",
+      snapshot,
+      navigationTarget: {
+        project_id: "p1",
+        root_id: "outside",
+        path: "tmp/notes.txt",
+        file_id: "file-1",
+        entry_kind: "file" as const,
+      },
+    }])[0]!;
+    render(() => <FileEditDiff projectId="p1" sessionId="s1" rootRefs={roots} fold={fold} />);
+
+    flush(() => assertNamedControl(screen.getByTestId("file-edit-diff-toggle"), "button").click());
+    flush(() => assertNamedControl(screen.getByTestId("source-path-link"), "button").click());
+    expect(open).toHaveBeenCalledWith({
+      projectId: "p1",
+      rootId: "outside",
+      path: "tmp/notes.txt",
+      absolutePath: "/tmp/notes.txt",
+      fileId: "file-1",
+      intent: "permanent",
+    });
+
+    flush(() => assertNamedControl(screen.getByRole("button", { name: "Full screen" }), "button").click());
+    expect(diffViewerRequest()).toMatchObject({
+      projectId: "p1",
+      path: "tmp/notes.txt",
+      rootId: "outside",
+      fileId: "file-1",
+    });
   });
 
   it("shows the range's stat and the write count for a path written more than once", async () => {

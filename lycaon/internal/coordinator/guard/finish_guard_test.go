@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testutil/guardtest"
 
@@ -39,7 +40,7 @@ func TestObserveHostFinishEchoesTaskEnvelope(t *testing.T) {
 		fmt,
 		guard.BatchTurnGuard{})
 
-	if !block || !strings.Contains(reject, guard.CoordinatorTaskEnvelopeEchoCode) {
+	if !block || !strings.Contains(reject, policycode.CoordinatorTaskEnvelopeEcho.String()) {
 		t.Fatalf("reject=%q block=%v", reject, block)
 	}
 }
@@ -65,7 +66,7 @@ func TestTaskEnvelopeEchoFollowsTheParse(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			reject, _ := guardtest.FormatHostNoToolTurnReject(t, sess, hostLoopHistory(nil), tc.content, nil,
 				spawn.SurfaceImplementSynthesis, true, surface.ImplementSessionState{}, rejectFmt, guard.BatchTurnGuard{})
-			if got := strings.Contains(reject, guard.CoordinatorTaskEnvelopeEchoCode); got != tc.echoes {
+			if got := strings.Contains(reject, policycode.CoordinatorTaskEnvelopeEcho.String()); got != tc.echoes {
 				t.Fatalf("echo = %v want %v, reject = %q", got, tc.echoes, reject)
 			}
 		})
@@ -88,7 +89,7 @@ func TestObserveHostTurnRequiresWaitBlocksProseOnly(t *testing.T) {
 		fmt,
 		guard.BatchTurnGuard{})
 
-	if !block || !strings.Contains(reject, guard.CoordinatorHostTurnRequiresWaitCode) {
+	if !block || !strings.Contains(reject, policycode.CoordinatorHostTurnRequiresWait.String()) {
 		t.Fatalf("reject=%q block=%v", reject, block)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/citationmd"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/verification"
 )
 
@@ -33,7 +34,7 @@ func TestReadCloseoutReportNamesUnreadMembers(t *testing.T) {
 		t.Fatalf("unread fields = %q (total %d), want %q", sample, total, want)
 	}
 	issue, ok := ReportFenceUnreadable(read.Unread)
-	if !ok || issue.Code != ReportFenceUnreadableCode || issue.Count != len(want) {
+	if !ok || issue.Code != policycode.ReportFenceUnreadable || issue.Count != len(want) {
 		t.Fatalf("refusal = %+v", issue)
 	}
 }

@@ -40,7 +40,7 @@ func TestRetainedEndpointDiagnosticUsesTraceBudget(t *testing.T) {
 	if err != nil {
 		testutil.FailErr(t, "prepare invocation boundary", err)
 	}
-	child.settle(t.Context(), toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, cause)
+	child.settle(t.Context(), toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, cause)
 	if e.traceBytes != recordBytes+traceDiagnosticBytes || len(e.children) != 1 || !NativeConsumerClosure(pipe, e.children[0].Diagnostic, "producer", "consumer").recognized || e.live != 0 {
 		t.Fatalf("retained trace bytes=%d records=%+v live=%d", e.traceBytes, e.children, e.live)
 	}
@@ -68,7 +68,7 @@ func TestIsolatePrefixAssignmentFailureReleasesClone(t *testing.T) {
 	f := &frame{state: &frameState{vars: vars, latch: &OutcomeLatch{}, dispatch: &fakeDispatch{log: log}}, prefix: map[string]string{"A": "v"}}
 	child, release, err := f.isolate(t.Context(), nil)
 	var limit *toolcontract.ProgramMemoryLimitError
-	if !errors.As(err, &limit) || limit.Account != "state" || limit.Maximum != variableBytes || limit.Observed != variableBytes+2 || child != nil || release != nil {
+	if !errors.As(err, &limit) || limit.LimitID != "program_state_bytes" || limit.Maximum != variableBytes || limit.Observed != variableBytes+2 || child != nil || release != nil {
 		t.Fatalf("child=%v release=%v error=%v", child, release != nil, err)
 	}
 	if log.forks != 0 || memory.InUse() != (toolcontract.ProgramMemoryUsage{}) {

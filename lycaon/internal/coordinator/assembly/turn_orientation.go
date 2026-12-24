@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -122,7 +123,7 @@ func (e *turnContextAssembler) prependTransitionInject(
 	}
 	profile, implState := e.surface.coordinatorProfile(ctx, sess, frame, history, turn)
 	previous := e.surface.loadExecutionModeState(sess.ID).LastFamily
-	current := surface.ExecutionModeFamily(profile.SurfaceID)
+	current := surfacecatalog.ExecutionMode(profile.SurfaceID)
 	transition := surface.ComputeModeTransition(previous, current, turn.ModeTransitionCauses)
 	if !inject.ShouldRenderTransitionInject(transition) {
 		return "", false

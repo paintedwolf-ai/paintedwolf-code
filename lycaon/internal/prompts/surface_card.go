@@ -1,11 +1,15 @@
 package prompts
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
+)
 
 // Sticky members enable inline capabilities; deferred members require activation.
 var (
-	surfaceCardEditTools     = []string{"restore_version"}
-	surfaceCardDispatchTools = []string{"task", "instruct_worker"}
+	surfaceCardEditTools     = []string{toolcontract.ToolRestoreVersion}
+	surfaceCardDispatchTools = toolcontract.ClassMembers(toolcontract.ClassStartsWorkerRound)
 )
 
 const surfaceCardMaxEnumerated = 8
@@ -41,11 +45,11 @@ func CoordinatorSurfaceCardVars(card SurfaceCard, sticky, deferred []string, com
 		PublishesText: card.PublishesText,
 	}
 	stickySet := toolNameSet(sticky)
-	out.MayEdit = anyPresent(surfaceCardEditTools, stickySet) || (stickySet["command"] && commandMutates)
-	out.MayRun = stickySet["verify"] || (stickySet["command"] && commandMutates)
+	out.MayEdit = anyPresent(surfaceCardEditTools, stickySet) || (stickySet[toolcontract.ToolCommand] && commandMutates)
+	out.MayRun = stickySet["verify"] || (stickySet[toolcontract.ToolCommand] && commandMutates)
 	out.MayDispatch = anyPresent(surfaceCardDispatchTools, stickySet)
 	deferredSet := toolNameSet(deferred)
-	out.EditDeferred = anyPresent(surfaceCardEditTools, deferredSet) || (deferredSet["command"] && commandMutates)
+	out.EditDeferred = anyPresent(surfaceCardEditTools, deferredSet) || (deferredSet[toolcontract.ToolCommand] && commandMutates)
 
 	if !out.MayEdit && !out.MayRun && !out.MayDispatch && out.Rule == "" {
 		if names := presentNames(sticky, stickySet); len(names) > 0 && len(names) <= surfaceCardMaxEnumerated {
@@ -70,7 +74,7 @@ func presentNames(sticky []string, set map[string]bool) []string {
 	out := make([]string, 0, len(sticky))
 	for _, name := range sticky {
 		name = strings.TrimSpace(name)
-		if name == "" || name == "recall" || !set[name] {
+		if name == "" || name == toolcontract.ToolRecall || !set[name] {
 			continue
 		}
 		out = append(out, name)

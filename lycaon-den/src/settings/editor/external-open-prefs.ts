@@ -12,42 +12,15 @@ import { persistAppStateInBackground } from "../../store/app-state-background-wr
 export const DEFAULT_BROWSER: BrowserPreset = "system-default";
 export const DEFAULT_EXTERNAL_EDITOR: ExternalEditorPreset = "cursor";
 
-const EDITOR_PRESETS = new Set<string>([
-  "cursor",
-  "vscode",
-  "vscode-insiders",
-  "vscodium",
-  "windsurf",
-  "sublime",
-  "bbedit",
-  "textmate",
-  "coteditor",
-  "nova",
-  "zed",
-  "xcode",
-  "intellij-idea",
-  "webstorm",
-  "pycharm",
-  "goland",
-  "rubymine",
-  "phpstorm",
-  "clion",
-  "android-studio",
-  "rider",
-  "macvim",
-  "neovide",
-  "kate",
-  "gnome-text-editor",
-  "neovim-qt",
-  "custom",
-]);
-const BROWSER_PRESETS = new Set<string>([
-  "system-default",
-  "chrome",
-  "firefox",
-  "safari",
-  "custom",
-]);
+const BROWSER_PRESET_MAP = {
+  "system-default": true,
+  chrome: true,
+  firefox: true,
+  safari: true,
+  custom: true,
+} as const satisfies Record<BrowserPreset, true>;
+
+const BROWSER_PRESETS = new Set<string>(Object.keys(BROWSER_PRESET_MAP));
 
 /** Labels saved presets even when detection cannot resolve them. */
 export const EDITOR_LABELS: Record<ExternalEditorPreset, string> = {
@@ -83,7 +56,7 @@ export const EDITOR_LABELS: Record<ExternalEditorPreset, string> = {
 export function isExternalEditorPreset(
   value: string,
 ): value is ExternalEditorPreset {
-  return EDITOR_PRESETS.has(value);
+  return Object.hasOwn(EDITOR_LABELS, value);
 }
 
 export function isBrowserPreset(value: string): value is BrowserPreset {

@@ -154,12 +154,17 @@ def successful(ordinary: dict, approved: dict, remote: dict, namespace: int) -> 
         return False
 
 
+def remote_observations(remote: dict) -> dict:
+    """Bind a fresh phase history to the selected builder and derivation."""
+    return {'endpoint': remote['uri'], 'server': remote['server'], 'derivation': remote['derivation'], 'phases': []}
+
+
 def scenario(binding: dict) -> tuple[str, dict, dict]:
     from ..nix_workflows import client, witness
     client(binding)
     fixture, remote = select(binding)
     namespace = Path('/proc/self/ns/pid').stat().st_ino
-    observations = {'endpoint': remote['uri'], 'server': remote['server'], 'derivation': remote['derivation'], 'phases': []}
+    observations = remote_observations(remote)
     with tempfile.TemporaryDirectory(prefix='paintedwolf-nix-remote-') as directory:
         project = Path(directory)
         script = project / 'nix-remote.py'

@@ -14,7 +14,7 @@ func loadCompactor(svc *llm.Service, tracker cost.CostTracker) (compaction.Conte
 		return nil, err
 	}
 	var summarizer compaction.Summarizer
-	if svc != nil && svc.Registry != nil && svc.Policy != nil && llm.ProviderUtilityCallsEnabled() {
+	if svc != nil && svc.Registry != nil && svc.Policy != nil && svc.UtilityCallsEnabled() {
 		summarizer = svc.BindSummarizer(&llm.RegistrySummarizer{
 			Cost:    tracker,
 			Purpose: "compaction",

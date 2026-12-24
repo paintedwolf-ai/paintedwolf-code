@@ -1,0 +1,20 @@
+spec_version: "1.0"
+id: SCAN_QUERY_ACCOUNTING_INACTIVE
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "SCAN_QUERY_ACCOUNTING_INACTIVE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:workflow
+message: scan_query accounting needs an active workflow run.
+what: The accounting view of scan_query has no active workflow run to account for.
+cause: This session has no active workflow run.
+why: The accounting view reports how an active run's review accounts for each group of its scan findings, so it has nothing to report outside a run.
+fix: Read these scans' findings with scan_summary, or with scan_query without the accounting view.
+instead: Do not start or replace a workflow merely to make the accounting view available.
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      tool: scan_query

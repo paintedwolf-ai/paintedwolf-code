@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -93,7 +94,7 @@ func TestAStepWithAFieldItsTypeDoesNotReadIsRefusedBeforeAnyStepRuns(t *testing.
 		{Type: "click", ActionLocator: ActionLocator{Selector: "#b"}, By: &ActionOffset{X: 10, Y: 10}},
 	}, nil)
 	var rej *browserengine.RejectError
-	if !errors.As(err, &rej) || rej.Code != "CAPTURE_ACTION_FIELDS_UNUSED" || rej.Data["index"] != "1" || rej.Data["unused_fields"] != "by" {
+	if !errors.As(err, &rej) || rej.Code != policycode.CaptureActionFieldsUnused || rej.Data["index"] != "1" || rej.Data["unused_fields"] != "by" {
 		t.Fatalf("click with by = %v", err)
 	}
 	if clicked := pageValue[any](t, held, `() => window.clicked === true`); clicked != false {

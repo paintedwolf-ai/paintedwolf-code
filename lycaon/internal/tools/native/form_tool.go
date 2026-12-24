@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -22,7 +23,7 @@ type FormTool struct {
 func (t *FormTool) Run(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 	argv := t.Argv(args)
 	if len(argv) == 0 {
-		return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"tool": tc.Invocation.ToolName})
+		return "", toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"tool": tc.Invocation.ToolName})
 	}
 	if tc.Effects.RequestedArgs == nil {
 		tc.Effects.RequestedArgs = command.CanonicalToolArgs(tc, args)

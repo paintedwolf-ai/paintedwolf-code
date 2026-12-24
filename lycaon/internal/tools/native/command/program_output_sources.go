@@ -50,7 +50,7 @@ func resolveOutputMappings(ctx context.Context, recorder *invocation.SQLRecorder
 			break
 		}
 		if prevProg, prevStream, ok := parseOutputSource(m.Source.SourceID, outputDir); ok && recorder != nil {
-			prevRef := "output:program:" + prevProg + ":" + prevStream
+			prevRef := invocation.ProgramOutputReference(prevProg, prevStream)
 			previous, err := recorder.ReadProgramOutputMappings(ctx, run.tc.Identity.SessionID, prevProg, prevRef, run.memory)
 			if err == nil && len(previous.Mappings) > 0 && m.Source.EndByte == previous.Blob.Size && previous.Blob.MatchesContentDigest(m.Source.SHA256) {
 				proj, projErr := commandprogram.ProjectStreamMappings(ctx, run.memory, previous.Mappings, m.SourceStartByte, m.SourceEndByte-m.SourceStartByte, commandprogram.MappingExactSlice)

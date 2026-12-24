@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -91,7 +92,7 @@ func buildRichTestLedger(t *testing.T) *ExecutionLedger {
 			RelPath:   "/usr/bin/rm",
 		},
 		Decision: pythonruntime.DecisionStop,
-		StopCode: pythonruntime.StopEffectNotAllowed,
+		StopCode: policycode.CommandEffectNotAllowed,
 		Reason:   "outside effect policy",
 	}, "exec-den-1", nil)
 
@@ -118,7 +119,7 @@ func buildRichTestLedger(t *testing.T) *ExecutionLedger {
 
 	ledger.RecordScreenedModelOutput("processed 5 files with token=ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3")
 	ledger.RecordCompletion(false, 1, &pythonruntime.TerminalStop{
-		Code:        pythonruntime.StopRevisionConflict,
+		Code:        policycode.CommandRevisionConflict,
 		OperationID: "op-pub-conflict",
 	})
 	return ledger
@@ -166,7 +167,7 @@ func TestDenProjectionDiffsConflictsRefusalsAndUncertainExternals(t *testing.T) 
 		proj.Conflicts[0].ExpectedRevision != "rev-stale-1" || proj.Conflicts[0].ActualRevision != "rev-current-2" {
 		t.Fatalf("unexpected conflict projection: %+v", proj.Conflicts)
 	}
-	if len(proj.RefusedChildren) != 1 || proj.RefusedChildren[0].StopCode != pythonruntime.StopEffectNotAllowed {
+	if len(proj.RefusedChildren) != 1 || proj.RefusedChildren[0].StopCode != policycode.CommandEffectNotAllowed {
 		t.Fatalf("expected 1 refused child, got %+v", proj.RefusedChildren)
 	}
 	if len(proj.UncertainExternals) != 1 || !proj.UncertainExternals[0].Uncertain {

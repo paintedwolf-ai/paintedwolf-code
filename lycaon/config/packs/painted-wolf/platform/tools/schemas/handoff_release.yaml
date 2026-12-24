@@ -1,4 +1,5 @@
 description: Release one or more path reservations held by the caller agent.
+path_arguments: [paths]
 schema:
   type: object
   properties:

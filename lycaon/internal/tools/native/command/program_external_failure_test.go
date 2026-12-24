@@ -6,16 +6,26 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func TestExternalLaunchFailurePreservesTypedRefusal(t *testing.T) {
-	fallback := toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}
-	rejection := errors.Join(errors.New("launch admission"), &toolrejection.ToolReject{Code: "ROOT_NOT_ATTACHED"})
-	got := externalLaunchFailure(rejection, fallback)
-	if got.Status != 2 || got.Terminal != toolcontract.ProducerRefused || got.StopCode != "ROOT_NOT_ATTACHED" || got.EffectCertainty != toolcontract.NoEffect {
-		t.Fatalf("typed launch refusal = %+v", got)
+	fallback := toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
+	var absent *confine.SocketResolveError
+	for _, tc := range []struct {
+		err  error
+		code policycode.Code
+	}{
+		{&toolrejection.ToolReject{Code: policycode.RootNotAttached}, policycode.RootNotAttached},
+		{&confine.SocketResolveError{Code: confine.SocketResolveChanged}, policycode.SandboxSocketPathChanged},
+		{absent, policycode.SandboxSocketPathRefused},
+	} {
+		got := externalLaunchFailure(errors.Join(errors.New("launch admission"), tc.err), fallback)
+		if got.Status != 2 || got.Terminal != toolcontract.ProducerRefused || got.StopCode != tc.code || got.EffectCertainty != toolcontract.EffectNone || got.PublicationEligible {
+			t.Fatalf("typed launch refusal = %+v, want %s without effect or publication", got, tc.code)
+		}
 	}
 	if ordinary := externalLaunchFailure(errors.New("executable unavailable"), fallback); ordinary != fallback {
 		t.Fatalf("ordinary launch failure = %+v, want %+v", ordinary, fallback)

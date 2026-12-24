@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -68,7 +69,7 @@ func TestCommandSedDeliveryAuthorizesOnlySeenEditorLines(t *testing.T) {
 	}
 	f.tctx.Source.EditorReadBases = tools.NewAgentReadBases(bases)
 	_, err = (&native.WriteTool{Boundary: f.revisions.Boundary}).Run(t.Context(), map[string]any{"path": "a.txt", "content": "replacement\n"}, f.tctx)
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "EDITOR_DOCUMENT_READ_REQUIRED" {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.EditorDocumentReadRequired {
 		t.Fatalf("partial delivery authorized whole-document replacement: %v", err)
 	}
 	if f.disk(t, "a.txt") != content.String() {
@@ -93,7 +94,7 @@ func TestCommandDeliveryBareCarriageReturnDoesNotAuthorizeHiddenText(t *testing.
 	tools.RememberCommandSourceDelivery(t.Context(), f.tctx, memory, mapping, []byte("safe"))
 	f.noReadBases(t)
 	_, err = (&native.WriteTool{Boundary: f.revisions.Boundary}).Run(t.Context(), map[string]any{"path": "a.txt", "content": "safe\rchanged\n"}, f.tctx)
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "EDITOR_DOCUMENT_READ_REQUIRED" {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.EditorDocumentReadRequired {
 		t.Fatalf("hidden text edit=%v", err)
 	}
 	if f.disk(t, "a.txt") != "safe\rhidden\n" {

@@ -53,7 +53,7 @@ func (s *History) HandleListProjectSourceVersions(w http.ResponseWriter, r *http
 	current := wire.SourceTip{State: wire.SourceTipStateAbsent}
 	head, _, err := s.Workspace.workspaceSourceHead(r.Context(), p, req.fileID)
 	headKnown := err == nil
-	if headKnown && (head.State == string(wire.SourceTipStateContent) || head.State == string(wire.SourceTipStateAbsent)) {
+	if headKnown && (head.State == wire.SourceVersionStateContent || head.State == wire.SourceVersionStateAbsent) {
 		current = wire.SourceTip{State: wire.SourceTipState(head.State), Sha256: head.SHA256}
 	} else if err != nil && !errors.Is(err, sourceledger.ErrHistoryNotFound) {
 		s.responses.InternalError(w, r, err)
@@ -224,7 +224,7 @@ func (s *Comparisons) gitSourcedVersion(
 	versionID string,
 ) (sourceledger.RestorableVersion, bool) {
 	src, err := s.SourceLedger.History.ReadVersionGitSource(ctx, p.ID, versionID)
-	if err != nil || src.State != "content" || src.SHA256 == "" {
+	if err != nil || src.State != wire.SourceVersionStateContent || src.SHA256 == "" {
 		return sourceledger.RestorableVersion{}, false
 	}
 	mgr := s.Git.Manager()
@@ -301,7 +301,7 @@ func MapSourceVersion(
 		Contributors: mapSourceContributors(version.Contributors),
 		ID:           version.ID, FileID: version.FileID,
 		WorkspaceKind: version.BranchID.Kind(), RootID: version.RootID, Path: version.Path,
-		State: version.State, ContentSha256: version.ContentSHA256,
+		State: wire.SourceVersionState(version.State), ContentSha256: version.ContentSHA256,
 		SizeBytes: version.ByteSize, CaptureState: version.CaptureState,
 		CaptureReason: version.CaptureReason, CaptureQuality: version.CaptureQuality,
 		Landing: version.Landing,

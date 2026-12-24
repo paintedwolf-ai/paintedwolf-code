@@ -4,8 +4,11 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import runpy
+import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -60,6 +63,33 @@ def load_builder():
     return runpy.run_path(str(BUILDER))
 
 
+def standalone_builder(root):
+    pack = BUILDER.with_name("build-lgpl-compliance-pack.py")
+    lock = root / "kit-lock.json"
+    lock.write_text("{}")
+    with patch.object(sys, "argv", [str(pack), "--lock", str(lock), "--cache-dir", str(root / "cache"),
+                                     "--out-dir", str(root / "kit")]):
+        runpy.run_path(str(pack), run_name="__main__")
+    return root / "kit/build-scripts"
+
+
+def isolated_kit_env():
+    repo_root = BUILDER.resolve().parents[2]
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    third_party = []
+    for entry in os.environ.get("PYTHONPATH", "").split(os.pathsep):
+        if not entry:
+            continue
+        resolved = Path(entry).resolve()
+        if resolved == repo_root or repo_root in resolved.parents or (resolved / "ci_policy").exists():
+            continue
+        third_party.append(entry)
+    if third_party:
+        env["PYTHONPATH"] = os.pathsep.join(third_party)
+    env["SOURCE_DATE_EPOCH"] = "1"
+    return env
+
+
 def archive_imports():
     def uleb(n):
         data = bytearray()
@@ -78,7 +108,10 @@ def archive_imports():
         ("wasi_snapshot_preview1", "fd_write", 0, b"\0"),
         ("wasi_snapshot_preview1", "path_open", 0, b"\0"),
         ("wasi_snapshot_preview1", "sock_accept", 0, b"\0"),
-        ("external", "tab", 1, b"\x70\x01\x01\x02"),
+        ("wasi_snapshot_preview1", "proc_raise", 0, b"\0"),
+        ("wasi_snapshot_preview1", "unknown", 0, b"\0"),
+        ("external", "fd_write", 0, b"\0"),
+        ("wasi_snapshot_preview1", "fd_write", 1, b"\x70\x01\x01\x02"),
         ("external", "memory", 2, b"\x01\x01\x02"),
         ("external", "global", 3, b"\x7f\0"),
     ]:
@@ -163,20 +196,92 @@ class BuildImageTests(unittest.TestCase):
                 str(BUILDER), "--lock", str(lock_path), "--cache-dir", str(cache),
                 "--out-dir", str(out), "--metered-wasm-sha256", "a" * 64,
             ]
+            standalone_cache = root / "standalone-cache"
+            standalone_out = root / "standalone-out"
+            standalone_command = [
+                "--lock", str(lock_path), "--cache-dir", str(standalone_cache),
+                "--out-dir", str(standalone_out), "--metered-wasm-sha256", "a" * 64,
+            ]
             with (patch.object(sys, "argv", command), patch.dict("os.environ", {"SOURCE_DATE_EPOCH": "1"}),
                   contextlib.redirect_stdout(io.StringIO())):
                 runpy.run_path(str(BUILDER), run_name="__main__")
                 initial_tar = (out / "portable-python-image.tar.gz").read_bytes()
-                runpy.run_path(str(BUILDER), run_name="__main__")
+                kit = standalone_builder(root)
+                # Relocate into a checkout-shaped parent containing matching dependencies
+                # to prove a packaged kit never borrows parent imports or policy files.
+                checkout_like = root / "checkout-like"
+                parent_scripts = checkout_like / "scripts"
+                parent_scripts.mkdir(parents=True)
+                shutil.copytree(kit / "ci_policy", parent_scripts / "ci_policy")
+                shutil.copytree(kit / "license_policy", parent_scripts / "license_policy")
+                parent_policy = checkout_like / "lycaon/internal/pythonruntime"
+                parent_policy.mkdir(parents=True)
+                shutil.copy2(kit / "wasi-imports.json", parent_policy / "wasi-imports.json")
+                relocated = parent_scripts / "relocated-standalone-builder"
+                shutil.copytree(kit, relocated)
+                no_pythonpath_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+                resolved_origins = subprocess.check_output(
+                    [
+                        sys.executable,
+                        "-B",
+                        "-c",
+                        "import runpy, sys; runpy.run_path(sys.argv[1]); "
+                        "print(sys.modules['ci_policy.download'].__file__); "
+                        "print(sys.modules['license_policy'].__file__)",
+                        str(relocated / BUILDER.name),
+                    ],
+                    cwd=checkout_like,
+                    env=no_pythonpath_env,
+                    text=True,
+                ).strip().splitlines()
+                self.assertEqual(Path(resolved_origins[0]).resolve(), (relocated / "ci_policy/download.py").resolve())
+                self.assertEqual(Path(resolved_origins[1]).resolve(), (relocated / "license_policy/__init__.py").resolve())
+                subprocess.run(
+                    [sys.executable, "-B", str(relocated / BUILDER.name), *standalone_command],
+                    cwd=checkout_like,
+                    env=isolated_kit_env(),
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                )
+                # Incomplete packaged kits must fail closed instead of borrowing parent copies,
+                # both with PYTHONPATH cleared and with parent_scripts explicitly on PYTHONPATH.
+                parent_pythonpath_env = {**no_pythonpath_env, "PYTHONPATH": str(parent_scripts)}
+                for missing in ("license_policy", "ci_policy", "wasi-imports.json"):
+                    incomplete = parent_scripts / f"incomplete-{missing.replace('.', '-')}"
+                    shutil.copytree(kit, incomplete)
+                    target = incomplete / missing
+                    if target.is_dir():
+                        shutil.rmtree(target)
+                    else:
+                        target.unlink()
+                    for env_name, env in (
+                        ("no_pythonpath", no_pythonpath_env),
+                        ("parent_pythonpath", parent_pythonpath_env),
+                    ):
+                        with self.subTest(missing_packaged_dependency=missing, env=env_name):
+                            result = subprocess.run(
+                                [sys.executable, "-B", str(incomplete / BUILDER.name), "--help"],
+                                cwd=checkout_like,
+                                env=env,
+                                capture_output=True,
+                                text=True,
+                            )
+                            self.assertNotEqual(
+                                result.returncode,
+                                0,
+                                f"incomplete kit missing {missing} ({env_name}) unexpectedly succeeded",
+                            )
             self.assertEqual(int.from_bytes(initial_tar[4:8], "little"), 0)
             self.assertFalse(initial_tar[3] & 0x08)
-            self.assertEqual(initial_tar, (out / "portable-python-image.tar.gz").read_bytes())
+            self.assertEqual(initial_tar, (standalone_out / "portable-python-image.tar.gz").read_bytes())
             image = out / "image"
             manifest = json.loads((image / "image-manifest.json").read_text())
             self.assertEqual(manifest["built_at"], "1970-01-01T00:00:01Z")
             self.assertEqual(manifest["interpreter"]["metered_wasm_sha256"], "a" * 64)
             self.assertEqual([entry["disposition"] for entry in manifest["wasm_imports"]],
-                             ["allowed", "mediated", "mediated", "denied", "denied", "denied"])
+                             ["allowed", "mediated", "mediated"] + ["denied"] * 6)
+            self.assertEqual([entry["authority"] for entry in manifest["wasm_imports"]],
+                             ["runtime", "workspace_adapter"] + ["none"] * 7)
             self.assertEqual([entry["kind"] for entry in manifest["wasm_imports"][-3:]], ["table", "memory", "global"])
             self.assertEqual({d["name"] for d in manifest["distributions"]}, {"icalendar", "reportlab", "numpy", "pandas", "rpds-py"})
             self.assertTrue((image / "packages/numpy/__config__.py").is_file())
@@ -198,6 +303,45 @@ class BuildImageTests(unittest.TestCase):
             self.assertIn("dateutil.tz", (image / "packages/icalendar/__init__.py").read_text())
             self.assertIn("sha256=", (image / "packages/icalendar-1.0.dist-info/RECORD").read_text())
             self.assertIn(sha(out / "portable-python-image.tar.gz"), (out / "SHA256SUMS").read_text())
+
+    def test_standalone_builder_rejects_broken_import_policy(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            kit = standalone_builder(root)
+            load_wasi_imports = load_builder()["load_wasi_imports"]
+            policy = kit / "wasi-imports.json"
+            rows = json.loads(policy.read_text())
+            no_pythonpath_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+            policy.unlink()
+            with self.assertRaises(FileNotFoundError):
+                load_wasi_imports(policy)
+            missing_run = subprocess.run(
+                [sys.executable, "-B", str(kit / BUILDER.name), "--help"],
+                cwd=root,
+                env=no_pythonpath_env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(missing_run.returncode, 0)
+            self.assertIn("FileNotFoundError", missing_run.stderr)
+            for i, group in enumerate(rows):
+                for replacement in ([], [group, group], [group[:1]], [[None]],
+                                    [group + [group[1]]], [group + [rows[i - 1][1]]],
+                                    [group + ["bad name"]], [["unknown", *group[1:]]]):
+                    with self.subTest(group=group[0], replacement=replacement):
+                        policy.write_text(json.dumps(rows[:i] + replacement + rows[i + 1:]))
+                        with self.assertRaises(ValueError):
+                            load_wasi_imports(policy)
+            policy.write_text(json.dumps(rows[1:]))
+            invalid_run = subprocess.run(
+                [sys.executable, "-B", str(kit / BUILDER.name), "--help"],
+                cwd=root,
+                env=no_pythonpath_env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(invalid_run.returncode, 0)
+            self.assertIn("ValueError", invalid_run.stderr)
 
     def test_builder_rejects_unverified_or_unsuitable_inputs(self):
         with tempfile.TemporaryDirectory() as td:

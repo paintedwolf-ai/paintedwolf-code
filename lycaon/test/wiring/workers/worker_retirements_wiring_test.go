@@ -224,6 +224,7 @@ func verifyOverlayHandlesAndWithdraw(
 		api.ToolCall{ID: "d2", Name: "complete_leg", Args: map[string]any{"leg_status": "complete", "brief": "Round 2 experiment.", "objectives_met": []any{"Tried V=999"}}},
 	)
 	call.Identity.ToolCallID = uuid.NewString()
+	call.Turn.TurnWorkerRoster = wiring.ObserveTurnWorkerRoster(t, ctx, h, sess.ID)
 	_, err = h.ToolRegistry.Run(ctx, "instruct_worker", map[string]any{"worker": "mod-fixer", "instructions": "Try V=999."}, call)
 	testutil.FailErr(t, "instruct_worker R2", err)
 	testutil.FailErr(t, "drain R2", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))

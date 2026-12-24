@@ -769,8 +769,8 @@ func TestLinuxCredentialStoreAdmitsDBusAndKeyringsReadOnly(t *testing.T) {
 
 	paths, err := detectionpack.BundledKeyMaterialPaths()
 	testutil.FailErr(t, "load bundled key-material floor", err)
-	confine.SetKeyMaterialPathsSource(func() []string { return paths })
-	t.Cleanup(func() { confine.SetKeyMaterialPathsSource(func() []string { return keyMaterialTestFloor }) })
+	confine.SetKeyMaterialSource(func() confine.KeyMaterial { return confine.KeyMaterial{Paths: paths, OSStores: osCredentialStores} })
+	t.Cleanup(func() { confine.SetKeyMaterialSource(testKeyMaterial) })
 
 	keyringsDir := filepath.Join(home, ".local", "share", "keyrings")
 	kwalletDir := filepath.Join(home, ".local", "share", "kwalletd")

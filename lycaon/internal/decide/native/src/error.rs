@@ -1,5 +1,19 @@
 //! Error type shared by the whole crate.
 
+/// Structured reason a device candidate failed measurement or loading.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MeasureFailureKind {
+    CrashDuringLoad,
+    LoadFailed,
+    ProbeSpawnFailed,
+    ProbeTimeout,
+    ProbeWaitFailed,
+    ProbeExited,
+    ProbeInvalidReport,
+    DeviceUnavailable,
+}
+
 /// Everything that can go wrong while loading a checkpoint or answering questions.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -27,6 +41,14 @@ pub enum Error {
     #[error("{0}")]
     Checkpoint(String),
 
+    /// The checkpoint path does not name a directory.
+    #[error("{path}: not a directory. Point at a checkpoint folder.")]
+    CheckpointNotDirectory { path: String },
+
+    /// The encoder config names an architecture this crate does not implement.
+    #[error("{path}: unsupported encoder architecture {model_type:?}; this crate implements the ModernBERT backbone only")]
+    UnsupportedArchitecture { path: String, model_type: String },
+
     /// A question definition the engine cannot render into a sequence.
     #[error("question {id:?}: {message}")]
     Question { id: String, message: String },
@@ -34,6 +56,15 @@ pub enum Error {
     /// A device name that does not parse, or an accelerator that cannot be opened.
     #[error("device: {0}")]
     Device(String),
+
+    /// An accelerator was requested whose compile-time feature is disabled in this build.
+    #[error("device: {device} was asked for, but this build has the `{feature}` feature off")]
+    DeviceFeatureUnavailable { device: String, feature: &'static str },
+
+    /// The GPU runtime panicked during an operation.
+    #[error("device: vulkan: {operation}: {message}")]
+    DevicePanic { operation: String, message: String },
+
     #[error("mlx: {0}")]
     Mlx(String),
 
@@ -43,8 +74,11 @@ pub enum Error {
     NoGpu,
 
     /// Under `auto`, every candidate was slower than the requirement or failed to load.
-    #[error("no device meets the speed requirement: {0}")]
-    NoCapableDevice(String),
+    #[error("no device meets the speed requirement: {summary}")]
+    NoCapableDevice {
+        summary: String,
+        failures: Vec<MeasureFailureKind>,
+    },
 
     /// A prediction was asked for with an empty question set.
     #[error("no questions to answer")]
@@ -53,6 +87,18 @@ pub enum Error {
     /// A head file that cannot serve this checkpoint.
     #[error("head: {0}")]
     Head(String),
+
+    /// A requested head was not loaded into the engine.
+    #[error("head: head {name:?} is not loaded; loaded: {loaded:?}")]
+    HeadNotLoaded { name: String, loaded: Vec<String> },
+
+    /// A head file was trained on a different encoder backbone than the checkpoint.
+    #[error("head: {path}: trained on {head_backbone}, but this checkpoint's encoder is {checkpoint_backbone}")]
+    HeadBackboneMismatch {
+        path: String,
+        head_backbone: String,
+        checkpoint_backbone: String,
+    },
 
     /// A request the protocol cannot answer.
     #[error("protocol: {0}")]
@@ -107,9 +153,8 @@ mod tests {
         std::fs::write(&broken, "{ not json").unwrap();
         let err = read_json::<serde_json::Value>(&broken).unwrap_err();
         assert!(
-            matches!(err, Error::Json { ref path, .. } if path.ends_with("broken.json")),
+            matches!(err, Error::Json { ref path, ref source } if path.ends_with("broken.json") && source.is_syntax()),
             "{err}"
         );
-        assert!(err.to_string().contains("invalid JSON"), "{err}");
     }
 }

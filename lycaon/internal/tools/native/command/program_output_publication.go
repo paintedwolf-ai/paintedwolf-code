@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -71,13 +72,13 @@ func (d *ProgramDispatcher) prepareOutput(ctx context.Context, destination comma
 	settle := func(ctx context.Context, apply func(context.Context, tools.ToolContext) (commandprogram.OutputPublished, error), cause error) {
 		defer child.release()
 		if apply == nil {
-			result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}
+			result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
 			if cause != nil {
 				result = ownerFailure(cause)
 			} else {
 				result.Evidence = toolcontract.OperationEvidence{Owner: operation.Facts().Contract.Owner, Kind: toolcontract.OutputWithheld}
 			}
-			finalErr = d.settleWith(ctx, child, toolcontract.ProgramChildSettlement{Result: result, HostStopCode: result.StopCode, Conflict: revisionConflict(cause)})
+			finalErr = d.settleWith(ctx, child, toolcontract.ProgramChildSettlement{Result: result, HostStopCode: result.StopCode.String(), Conflict: revisionConflict(cause)})
 			return
 		}
 		effect := toolexecution.NativeEffect{Operation: bound, Argv: &review, Inspection: d.run.capture,
@@ -88,7 +89,7 @@ func (d *ProgramDispatcher) prepareOutput(ctx context.Context, destination comma
 					return toolexecution.PreparedNativeEffect{}, err
 				}
 				if reviewed.ArgumentsDigest() != child.review.ArgumentsDigest() {
-					return toolexecution.PreparedNativeEffect{}, &toolrejection.ToolReject{Code: toolrejection.ToolOwnerFailedCode, FailureClass: "owner_error", OwnerRef: definition.Operation.Facts().Contract.Owner, Data: map[string]any{"tool": definition.Operation.Facts().Identity, "path": path, "reviewed_inputs_changed": true}}
+					return toolexecution.PreparedNativeEffect{}, &toolrejection.ToolReject{Code: policycode.ToolOwnerFailed, FailureClass: "owner_error", OwnerRef: definition.Operation.Facts().Contract.Owner, Data: map[string]any{"tool": definition.Operation.Facts().Identity, "path": path, "reviewed_inputs_changed": true}}
 				}
 				resolved, release, err := toolcontract.NewReviewedOperationInputs(ctx, d.run.memory, values)
 				if err != nil {
@@ -96,7 +97,7 @@ func (d *ProgramDispatcher) prepareOutput(ctx context.Context, destination comma
 				}
 				defer release()
 				if resolved.ArgumentsDigest() != child.review.ArgumentsDigest() {
-					return toolexecution.PreparedNativeEffect{}, &toolrejection.ToolReject{Code: toolrejection.ToolOwnerFailedCode, FailureClass: "owner_error", OwnerRef: definition.Operation.Facts().Contract.Owner, Data: map[string]any{"tool": definition.Operation.Facts().Identity, "path": path, "reviewed_inputs_changed": true}}
+					return toolexecution.PreparedNativeEffect{}, &toolrejection.ToolReject{Code: policycode.ToolOwnerFailed, FailureClass: "owner_error", OwnerRef: definition.Operation.Facts().Contract.Owner, Data: map[string]any{"tool": definition.Operation.Facts().Identity, "path": path, "reviewed_inputs_changed": true}}
 				}
 				return toolexecution.PreparedNativeEffect{Operation: bound, CheckAdmission: checkProgress, InvokeOwner: func(ctx context.Context, tc tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					var err error

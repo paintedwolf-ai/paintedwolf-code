@@ -36,7 +36,6 @@ func TestVerificationEvidenceCoversPublishedLaunchDrafts(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(f.Dir, path), []byte(text), 0o644); err != nil {
 					return err
 				}
-				repochange.Advance(f.Dir)
 				repochange.Notify(t.Context(), repochange.Event{
 					ProjectDir: f.Dir, Kind: repochange.WorktreeChanged, Paths: []string{path}, Source: repochange.SourceMutation,
 				})

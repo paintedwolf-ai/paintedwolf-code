@@ -62,6 +62,12 @@ func (l *streamLifetimes) acquire() func(context.Context) error {
 		if err := retired.work.Wait(ctx); err != nil {
 			return err
 		}
-		return retired.debounce.retire(ctx)
+		if err := retired.debounce.retire(ctx); err != nil {
+			return err
+		}
+		if retired.credDebounce != nil {
+			return retired.credDebounce.retire(ctx)
+		}
+		return nil
 	}
 }

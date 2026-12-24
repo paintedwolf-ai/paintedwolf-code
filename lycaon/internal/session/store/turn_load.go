@@ -28,8 +28,8 @@ const (
 type TurnLoadReceipt struct {
 	ID        int64
 	SessionID string
-	// OpeningMessageID is the user message that opened the turn the decision
-	// belongs to; empty when the turn has no stored opening message.
+	// OpeningMessageID is the transcript message that opened the turn the
+	// receipt belongs to.
 	OpeningMessageID string
 	// ToolCallID is the model call that asked: the request_tools or
 	// skills_read call, or the loadable tool call that triggered a skill
@@ -140,6 +140,15 @@ func (t *sqlTurns) LatestTurnLoadReceipt(ctx context.Context, sessionID string) 
 		return TurnLoadReceipt{}, false, err
 	}
 	return turnLoadReceipts(rows)[0], true, nil
+}
+
+// HasTurnDecision reports whether the session recorded a turn decision.
+func (t *sqlTurns) HasTurnDecision(ctx context.Context, sessionID string) (bool, error) {
+	found, err := t.core.queries.SessionHasTurnLoadTrigger(ctx, db.SessionHasTurnLoadTriggerParams{
+		SessionID: strings.TrimSpace(sessionID),
+		Trigger:   TurnLoadTriggerTurn,
+	})
+	return found == 1, err
 }
 
 func trimmedIDs(ids []string) []string {

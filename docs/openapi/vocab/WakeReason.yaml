@@ -28,5 +28,6 @@ values:
   - id: prompt_interrupted
   - id: user_stopped
   - id: rewound
+  - id: duplicate
   - id: turn_settled
   - id: defect

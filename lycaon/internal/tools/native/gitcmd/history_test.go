@@ -96,7 +96,7 @@ func TestHistoryQueriesMatchBundledGit(t *testing.T) {
 			if r.stdout != stdout || r.stderr != stderr || r.result.Status != status {
 				t.Fatalf("stdout %q\nwant   %q\nstderr %q want %q\nstatus %d want %d", r.stdout, stdout, r.stderr, stderr, r.result.Status, status)
 			}
-			if r.result.EffectCertainty != toolcontract.NoEffect || !r.result.Complete {
+			if r.result.EffectCertainty != toolcontract.EffectNone || !r.result.Complete {
 				t.Fatalf("result %+v", r.result)
 			}
 		})

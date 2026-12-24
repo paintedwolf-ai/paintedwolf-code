@@ -359,9 +359,6 @@ WITH input AS (
     JOIN session_source_turns t ON t.opening_message_id = m.id
     WHERE s.project_id = sqlc.arg(project_id)
       AND m.session_id IN (SELECT session_id FROM requested)
-      AND m.role = 'user' AND m.visibility <> 'internal'
-      AND m.kind <> 'workflow_boundary' AND m.kind <> 'user_continuation'
-      AND m.workflow_boundary_json IS NULL
 )
 SELECT n.session_id, n.turn, n.message_id, n.prompt, n.ts
 FROM numbered n JOIN requested r ON r.session_id = n.session_id AND r.turn = n.turn

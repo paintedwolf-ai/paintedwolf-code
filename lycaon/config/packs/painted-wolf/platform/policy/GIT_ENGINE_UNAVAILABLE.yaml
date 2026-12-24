@@ -3,8 +3,8 @@ id: GIT_ENGINE_UNAVAILABLE
 kind: invariant
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.operation, paintedwolf.rejection_code]
-when: paintedwolf.operation in ["git_status", "git_diff", "git_log", "git_show", "git_blame", "git_ref", "git_branches", "git_restore", "git_compare", "git_checkout", "git_merge", "git_stash", "git_stash_list", "git_commit"] && paintedwolf.rejection_code == "GIT_ENGINE_UNAVAILABLE"
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "GIT_ENGINE_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:git

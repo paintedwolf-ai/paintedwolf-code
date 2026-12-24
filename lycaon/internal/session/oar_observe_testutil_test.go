@@ -77,7 +77,7 @@ func evaluateHasCode(t *testing.T, gc *oar.GuardContext, code string, anchors ..
 		if res.Decision == nil {
 			continue
 		}
-		if res.Decision.Code == code {
+		if res.Decision.Code.String() == code {
 			return true
 		}
 	}

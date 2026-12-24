@@ -130,7 +130,7 @@ fn open_mlx() -> Result<Selected> {
 
 #[cfg(not(feature = "mlx"))]
 fn open_mlx() -> Result<Selected> {
-    Err(Error::Device("mlx was asked for, but this build has the `mlx` feature off".into()))
+    Err(Error::DeviceFeatureUnavailable { device: "mlx".into(), feature: "mlx" })
 }
 
 #[cfg(feature = "vulkan")]
@@ -147,9 +147,7 @@ fn open_vulkan(n: usize) -> Result<Selected> {
 
 #[cfg(not(feature = "vulkan"))]
 fn open_vulkan(n: usize) -> Result<Selected> {
-    Err(Error::Device(format!(
-        "vulkan:{n} was asked for, but this build has the `vulkan` feature off"
-    )))
+    Err(Error::DeviceFeatureUnavailable { device: format!("vulkan:{n}"), feature: "vulkan" })
 }
 
 /// A short name for a resolved device, for logs and the handshake.
@@ -215,7 +213,10 @@ mod tests {
     #[test]
     fn an_explicit_gpu_without_its_feature_is_an_error_not_a_cpu_run() {
         let err = DeviceChoice::Vulkan(0).select().err().unwrap();
-        assert!(matches!(err, Error::Device(ref m) if m.contains("`vulkan` feature")), "{err}");
+        assert!(
+            matches!(err, Error::DeviceFeatureUnavailable { feature: "vulkan", .. }),
+            "{err}"
+        );
     }
 }
 

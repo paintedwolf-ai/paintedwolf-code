@@ -15,7 +15,9 @@
       },
       "effects": [
         {
-          "requires": ["pure"],
+          "requires": [
+            "pure"
+          ],
           "mode": "always"
         }
       ],
@@ -90,7 +92,9 @@
       },
       "effects": [
         {
-          "requires": ["child-dispatch"],
+          "requires": [
+            "child-dispatch"
+          ],
           "mode": "always"
         }
       ],
@@ -201,7 +205,9 @@
       },
       "effects": [
         {
-          "requires": ["pure"],
+          "requires": [
+            "pure"
+          ],
           "mode": "always"
         }
       ],
@@ -275,7 +281,9 @@
       },
       "effects": [
         {
-          "requires": ["pure"],
+          "requires": [
+            "pure"
+          ],
           "mode": "always"
         }
       ],
@@ -349,7 +357,9 @@
       },
       "effects": [
         {
-          "requires": ["pure"],
+          "requires": [
+            "pure"
+          ],
           "mode": "always"
         }
       ],
@@ -424,7 +434,9 @@
       },
       "effects": [
         {
-          "requires": ["pure"],
+          "requires": [
+            "pure"
+          ],
           "mode": "always"
         }
       ],
@@ -499,7 +511,9 @@
       },
       "effects": [
         {
-          "requires": ["pure"],
+          "requires": [
+            "pure"
+          ],
           "mode": "always"
         }
       ],
@@ -675,7 +689,9 @@
       },
       "effects": [
         {
-          "requires": ["pure"],
+          "requires": [
+            "pure"
+          ],
           "mode": "always"
         }
       ],
@@ -742,6 +758,15 @@
         "ulimit-option-t-cputime",
         "ulimit-option-u-processes",
         "ulimit-option-v-virtualmemory"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting environment",
+          "label": "Check environment",
+          "phase": "inspect",
+          "standalone": true
+        }
       ]
     }
   ]

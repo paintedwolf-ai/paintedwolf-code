@@ -105,13 +105,13 @@ func (p *credentialGuardProvider) Search(ctx context.Context, s Settings, query 
 	if rej, ok := p.rejections.match(p.slot, key); ok {
 		return providerOutcome{
 			providerID: p.inner.ID(),
-			reason:     string(ErrorCredentialRejected),
+			reason:     OutcomeReason(ErrorCredentialRejected),
 			detail:     "credential rejected " + rej.code,
 			errorCode:  rej.code,
 		}
 	}
 	out := p.inner.Search(ctx, s, query, maxResults)
-	if out.reason == string(ErrorCredentialRejected) && key != "" {
+	if out.reason == OutcomeReason(ErrorCredentialRejected) && key != "" {
 		p.rejections.record(p.slot, key, out.errorCode)
 	}
 	return out

@@ -13,7 +13,6 @@ LOCK_SH="${ROOT}/scripts/digest-run-lock.sh"
 source "${LOCK_SH}"
 # shellcheck source=test-run-isolation.sh
 source "${ROOT}/scripts/test-run-isolation.sh"
-TEST_RUN_ROOT="/tmp/paintedwolf-snapshot-caches-${UID}"
 
 usage() {
   echo "usage: $0 run -- command [args...]" >&2
@@ -259,11 +258,9 @@ run_commit() {
     export PW_COMPILER_CACHE_DIR="${PW_COMPILER_CACHE_DIR}/slots/$(basename "$SNAPSHOT_DIR")"
     export CARGO_TARGET_DIR="${PW_COMPILER_CACHE_DIR}/den"
   fi
-  cd "$SNAPSHOT_DIR"
-  set +e
-  "$@"
-  local rc=$?
-  set -e
+  # Keep the supervisor outside the worktree it removes before lease collection.
+  local rc=0
+  (cd "$SNAPSHOT_DIR" && "$@") || rc=$?
   if [[ "$rc" -ne 0 ]]; then
     preserve_fuzz_failures
   fi

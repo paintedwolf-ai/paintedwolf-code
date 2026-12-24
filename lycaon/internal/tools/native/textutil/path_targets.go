@@ -28,7 +28,7 @@ func (o *Owners) pathTargets(argv commandprogram.BoundArgv, plan *preparedSed) [
 			continue
 		}
 		for _, value := range item.Option.Values {
-			add(value.Value, (argv.Command == "sort" || argv.Command == "iconv") && item.Option.Key == "-o")
+			add(value.Value, o.specs[argv.Command].WritingOption(item.Option.Key))
 		}
 	}
 	operands := argv.Operands().Values()

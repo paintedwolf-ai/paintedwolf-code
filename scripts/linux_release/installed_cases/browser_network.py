@@ -12,11 +12,12 @@ import urllib.parse
 import uuid
 
 from .app import InstalledApp
-from .approval import token
+from .approval import approved_checkpoint, token
 from .browser import HTML, opened
 from .provider import ProviderFixture
 from .records import CaseUnavailable
 from .workflow import ToolTurn, accepted, wait_settled
+from scripts.harness.checkpoint_requests import approve_option
 
 
 class LocalServer:
@@ -126,11 +127,11 @@ def approve(turn, arguments: dict) -> dict:
                 calls.extend(entries)
             checkpoint, option = approval_selection(rows[0], turn.session_id, calls, arguments)
             result = accepted(turn.app, 'POST', f'/v1/sessions/{turn.session_id}/checkpoints/{checkpoint}',
-                              {'kind': 'tool_approval', 'action': 'approve', 'option_id': option}, {200})
+                              approve_option(option), {200})
             if (result.get('id') != checkpoint or result.get('session_id') != turn.session_id
                     or result.get('kind') != 'tool_approval' or result.get('status') != 'approved'):
                 raise ValueError('local server approval did not resolve its exact one-shot checkpoint')
-            return {'checkpoint_id': checkpoint, 'option_id': option, 'status': 'approved'}
+            return approved_checkpoint(checkpoint, option)
         time.sleep(0.1)
     raise CaseUnavailable('installed local server operation produced no reviewable approval')
 

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """`go test -exec` program for shared verification stages.
 
-Reports each package's outcome the moment its test binary exits, holds it to its memory budget, and fails
-it for processes it leaves behind. Outside a shared stage it only runs the binary.
+Gives each test binary what is left of the run's time limit as its Go timeout. In a shared stage it also
+reports each package's outcome the moment its test binary exits, holds it to its memory budget, and fails
+it for processes it leaves behind.
 """
 
 import json
@@ -11,16 +12,20 @@ from pathlib import Path
 import re
 import select
 import signal
+import socket
 import sys
 import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from verification_lifecycle import custody, go_scratch  # noqa: E402
+from verification_lifecycle import backstop, custody, go_scratch  # noqa: E402
 from ci_policy.resources import Monitor, budget, runtime_environment  # noqa: E402
 
 CONTROL_ENV = (go_scratch.POLICY, "PW_TEST_STAGE_EVENTS", "PW_TEST_RACE", "PW_TEST_SCRATCH_ROOT", "PW_TEST_MODULE_ROOT",
-               "PW_TEST_STAGE_ID", "PW_TEST_BATCH_DIRECTORY", "PW_TEST_PACKAGE_WORKERS", "PW_TEST_PACKAGE_STARTS")
+               "PW_TEST_STAGE_ID", "PW_TEST_BATCH_DIRECTORY", "PW_TEST_PACKAGE_WORKERS", "PW_TEST_PACKAGE_STARTS",
+               "PW_TEST_STAGE_CONTINUATION", "PW_TEST_STAGE_CONTINUE_STATE",
+               "PW_TEST_NESTED_STAGE_EVENTS", "PW_TEST_NESTED_STAGE_RAW", "PW_TEST_NESTED_PACKAGE_STARTS",
+               "PW_TEST_NESTED_PACKAGES")
 # Every process a package starts inherits this entry unless it clears its environment.
 OWNER_ENV = "PW_TEST_PACKAGE_OWNER"
 # A test the watchdog found waiting is as much the failure as one that reported it.
@@ -35,7 +40,17 @@ def write_all(data):
         view = view[os.write(1, view):]
 
 
-def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit=None, *, cpu=None):
+def bounded(arguments, environ, now):
+    """The binary's arguments with its Go timeout set to what is left of the run, and when to ask it
+    for its pending waits so they print before Go's timeout stacks; None when the watchdog alone bounds it."""
+    timeout = backstop.binary_timeout(environ, now)
+    if timeout is None:
+        return arguments, None
+    kept = [argument for argument in arguments if argument.partition("=")[0] != "-test.timeout"]
+    return [f"-test.timeout={timeout:.3f}s", *kept], now + timeout - backstop.REPORT_SECONDS
+
+
+def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit=None, report_at=None, *, cpu=None):
     """Run the binary with combined output streamed through.
 
     Returns (wait status, output, forked, resource violation, leaked processes, memory observation).
@@ -43,14 +58,14 @@ def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit
     cannot delay the outcome.
     """
     output_read, output_write = os.pipe()
-    ready_read, ready_write = os.pipe()
+    launch, child_launch = socket.socketpair()
     pid = os.fork()
     if pid == 0:
         try:
             os.close(output_read)
-            os.close(ready_write)
+            launch.close()
             # Fork events are watched from before the binary's first instruction.
-            os.read(ready_read, 1)
+            child_launch.recv(1)
             os.dup2(output_write, 1)
             os.dup2(output_write, 2)
             # An inherited file identifies descendants even after they leave the group.
@@ -59,7 +74,7 @@ def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit
         finally:
             os._exit(127)
     os.close(output_write)
-    os.close(ready_read)
+    child_launch.close()
     watch = None
     if observe_forks:
         watch = select.kqueue()
@@ -67,7 +82,7 @@ def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit
                                      flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
                                      fflags=select.KQ_NOTE_FORK)], 0, 0)
     running = True
-    monitor = Monitor(pid, resource_limit) if resource_limit and Path("/proc").is_dir() else None
+    monitor = None
 
     def forward(number, _frame):
         if running:
@@ -75,8 +90,7 @@ def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit
 
     for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGQUIT, signal.SIGHUP, signal.SIGUSR1):
         signal.signal(signum, forward)
-    os.write(ready_write, b"x")
-    os.close(ready_write)
+    launch.sendall(b"x")
     captured, forked, status, open_output = bytearray(), False, None, True
 
     def drain_forks():
@@ -97,18 +111,28 @@ def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit
 
     while status is None:
         sources = [output_read] if open_output else []
+        if launch.fileno() >= 0:
+            sources.append(launch)
         if watch is not None:
             sources.append(watch.fileno())
         try:
             readable, _, _ = select.select(sources, [], [], 0.2)
         except InterruptedError:
             readable = []
+        if launch in readable:
+            # The non-inheritable child endpoint closes when exec replaces the wrapper image.
+            launch.close()
+            if resource_limit and Path("/proc").is_dir():
+                monitor = Monitor(pid, resource_limit)
         if watch is not None and watch.fileno() in readable:
             drain_forks()
         if open_output and output_read in readable:
             read_output()
             if not open_output and monitor:
                 monitor.observe()
+        if report_at is not None and time.monotonic() >= report_at:
+            os.kill(pid, signal.SIGUSR1)
+            report_at = None
         if monitor and monitor.sample():
             # The PID was forked above and has not been reaped, so it cannot have been reused.
             os.kill(pid, signal.SIGKILL)
@@ -125,6 +149,7 @@ def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit
     while open_output and select.select([output_read], [], [], 0)[0]:
         read_output()
     os.close(output_read)
+    launch.close()
     memory = monitor.finalize() if monitor else None
     return status, bytes(captured), observed, monitor.violation if monitor else None, leaked, memory
 
@@ -207,6 +232,11 @@ def main():
     binary, *arguments = sys.argv[1:]
     environment = dict(os.environ)
     child_environment = {key: value for key, value in environment.items() if key not in CONTROL_ENV}
+    started = time.monotonic()
+    arguments, report_at = bounded(arguments, environment, started)
+    if report_at is not None:
+        # testutil.WaitDeadline gives up this long before the Go timeout, when the report is asked for.
+        child_environment[backstop.REPORT_ENV] = str(backstop.REPORT_SECONDS)
     events = environment.get("PW_TEST_STAGE_EVENTS")
     if not events:
         os.execve(binary, [binary, *arguments], child_environment)
@@ -218,7 +248,6 @@ def main():
     child_environment.update(GOMAXPROCS=str(workers), GO_TEST_PARALLEL=str(workers))
     child_environment = bounded_environment(child_environment, workers)
     race = environment.get("PW_TEST_RACE") == "1"
-    started = time.monotonic()
     heap_limit = budget(package)
     limit = budget(package, race)
     entry = f"{OWNER_ENV}={os.getpid()}-{os.urandom(8).hex()}"
@@ -239,7 +268,7 @@ def main():
             emit(starts, {"package": package, "workers": workers})
         status, output, forked, resource_limit, leaked, memory = execute(
             binary, arguments, {**runtime_environment(binary_env, heap_limit), OWNER_ENV: entry.partition("=")[2]},
-            owner, fork_observable(), settle, limit, cpu=cpu)
+            owner, fork_observable(), settle, limit, report_at, cpu=cpu)
         filesystems = go_scratch.scratch_filesystems(binary_env["TMPDIR"]) if "TMPDIR" in binary_env else None
     elapsed = time.monotonic() - started
     code = os.waitstatus_to_exitcode(status)

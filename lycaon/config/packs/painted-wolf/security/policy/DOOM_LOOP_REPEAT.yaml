@@ -10,6 +10,7 @@ on_fire:
   - increment_counter
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:doom_loop
+x-paintedwolf-families: [repeated_call, peer_shared]
 message: 'Identical {{ tool }} call blocked{% if paintedwolf.code %} — the previous attempts all rejected with Code: {{ paintedwolf.code }}, so unchanged retries remain blocked{% else %} after {{ paintedwolf.count }} repeats{% endif %}.'
 what: 'Identical {{ tool }} call blocked{% if paintedwolf.code %} — the previous attempts all rejected with Code: {{ paintedwolf.code }}, so unchanged retries remain blocked{% else %} after {{ paintedwolf.count }} repeats{% endif %}.'
 cause: The same tool+args invocation keeps repeating without a changed outcome

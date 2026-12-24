@@ -1,11 +1,11 @@
 package review
 
 import (
-	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
-	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"testing"
 
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
+	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 )
 
 func TestReviewInventoryUsesInheritedLinksAndSetAsides(t *testing.T) {
@@ -26,7 +26,7 @@ func TestReviewInventoryUsesInheritedLinksAndSetAsides(t *testing.T) {
 			{ID: "group:locationless", Scanner: "secrets"},
 		}},
 	}
-	if issue := checkInventoryAccounted(validDocument(), facts); issue.Code != "" {
+	if issue := checkInventoryAccounted(validDocument(), facts); !issue.Code.IsZero() {
 		t.Fatalf("inherited accounting was lost: %+v", issue)
 	}
 	facts.SetAsides = workflowpresentation.RunSetAsides(phases[:1])

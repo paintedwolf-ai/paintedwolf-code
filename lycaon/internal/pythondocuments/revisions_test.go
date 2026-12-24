@@ -209,20 +209,20 @@ func TestTwoRootsIdenticalRelpathsAndSymlinkAliasPinning(t *testing.T) {
 	adapter := NewOverlayAdapter(OverlayConfig{
 		Store: store,
 		Roots: []RootSpec{
-			{ID: "root-a", Label: "alpha", Default: true},
-			{ID: "root-b", Label: "beta"},
+			{ID: "root-a", Label: "alpha", GuestPath: "/alpha", Default: true},
+			{ID: "root-b", Label: "beta", GuestPath: "/beta"},
 		},
 	})
 
 	// Read via symlink alias in root-a -> pins canonical target root-a/config.toml.
-	if link, errno := adapter.Readlink(ctx, "@alpha/alias.toml"); errno != pythonruntime.ErrnoSuccess || link != "config.toml" {
+	if link, errno := adapter.Readlink(ctx, "/alpha/alias.toml"); errno != pythonruntime.ErrnoSuccess || link != "config.toml" {
 		t.Fatalf("Readlink = (%q, %s), want (\"config.toml\", SUCCESS)", link, errno)
 	}
-	lst, errno := adapter.Lstat(ctx, "@alpha/alias.toml")
+	lst, errno := adapter.Lstat(ctx, "/alpha/alias.toml")
 	if errno != pythonruntime.ErrnoSuccess || !lst.IsSymlink {
 		t.Fatalf("Lstat symlink = (%+v, %s)", lst, errno)
 	}
-	fAlias, errno := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "@alpha/alias.toml", Flags: pythonruntime.OpenRead})
+	fAlias, errno := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "/alpha/alias.toml", Flags: pythonruntime.OpenRead})
 	if errno != pythonruntime.ErrnoSuccess {
 		t.Fatalf("Open symlink alias: %s", errno)
 	}
@@ -232,12 +232,12 @@ func TestTwoRootsIdenticalRelpathsAndSymlinkAliasPinning(t *testing.T) {
 	_ = fAlias.Close()
 
 	// Read root-b/config.toml -> pins root-b/config.toml independently.
-	fB, errno := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "@beta/config.toml", Flags: pythonruntime.OpenRead})
+	fB, errno := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "/beta/config.toml", Flags: pythonruntime.OpenRead})
 	if errno != pythonruntime.ErrnoSuccess {
-		t.Fatalf("Open @beta/config.toml: %s", errno)
+		t.Fatalf("Open /beta/config.toml: %s", errno)
 	}
 	if got := string(readAllGuest(t, fB)); got != "root=b" {
-		t.Fatalf("@beta read = %q, want %q", got, "root=b")
+		t.Fatalf("/beta read = %q, want %q", got, "root=b")
 	}
 	_ = fB.Close()
 
@@ -246,32 +246,32 @@ func TestTwoRootsIdenticalRelpathsAndSymlinkAliasPinning(t *testing.T) {
 
 	// Write to root-b/config.toml MUST succeed (distinct canonical target).
 	wB, errno := adapter.Open(ctx, pythonruntime.OpenRequest{
-		Path:  "@beta/config.toml",
+		Path:  "/beta/config.toml",
 		Flags: pythonruntime.OpenWrite | pythonruntime.OpenTruncate,
 	})
 	if errno != pythonruntime.ErrnoSuccess {
-		t.Fatalf("Open write @beta: %s", errno)
+		t.Fatalf("Open write /beta: %s", errno)
 	}
 	_, _ = wB.Write([]byte("root=b-updated"))
 	_ = wB.Close()
 	_, err := adapter.Settle(ctx, true)
-	testutil.FailErr(t, "Settle @beta", err)
+	testutil.FailErr(t, "Settle /beta", err)
 	if saved, _ := store.SavedBytes("root-b", "", "config.toml"); string(saved) != "root=b-updated" {
-		t.Fatalf("@beta/config.toml = %q, want %q", string(saved), "root=b-updated")
+		t.Fatalf("/beta/config.toml = %q, want %q", string(saved), "root=b-updated")
 	}
 
 	// Write to root-a/config.toml directly MUST conflict against the pin installed via alias.toml!
 	wA, errno := adapter.Open(ctx, pythonruntime.OpenRequest{
-		Path:  "@alpha/config.toml",
+		Path:  "/alpha/config.toml",
 		Flags: pythonruntime.OpenWrite | pythonruntime.OpenTruncate,
 	})
 	if errno != pythonruntime.ErrnoSuccess {
-		t.Fatalf("Open write @alpha: %s", errno)
+		t.Fatalf("Open write /alpha: %s", errno)
 	}
 	_, _ = wA.Write([]byte("root=a-stale"))
 	_ = wA.Close()
 	if _, err := adapter.Settle(ctx, true); !errors.Is(err, ErrRevisionConflict) {
-		t.Fatalf("expected conflict on @alpha/config.toml via symlink pin, got %v", err)
+		t.Fatalf("expected conflict on /alpha/config.toml via symlink pin, got %v", err)
 	}
 }
 

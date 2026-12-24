@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_EXECUTION_AUTHORIZATION_CHANGED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:execution_capability
+x-paintedwolf-families: [isolation]
 message: An execution authorization was no longer valid at spawn.
 what: An execution authorization was no longer valid at spawn.
 cause: The current-call permit was missing, already consumed, or did not match the approved action and confinement boundary.

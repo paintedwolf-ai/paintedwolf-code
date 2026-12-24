@@ -17,6 +17,8 @@ import shutil
 import subprocess
 import tempfile
 
+from ...native_package_records import PackageIdentity, package_manifest
+from ...rpm_build import prepare_tree
 from ...native_repositories import assemble as assemble_native
 from ...openpgp import ephemeral, keyring, run as gpg_run, selection
 from ...pacman_publication import configuration as pacman_configuration, publish as publish_pacman
@@ -26,14 +28,15 @@ from ...repository_installation import apt as install_apt, dnf as install_dnf, r
 from ...repository_remote import install as install_pacman
 from ...repository_setup import build as build_setup
 from ...repository_setup_admission import admit_setup
-from ...repository_setup_rehearsal import rehearse_upgrade as rehearse_setup_upgrade
+from ...repository_setup_rehearsal import rehearse_upgrade as rehearse_setup_upgrade, setup_authority, verify_setup
 from ...repository_transaction import configuration as native_configuration, publish as publish_native
 from ...repository_validation import admit as admit_native
-from ...signing import digest, verify
+from ...signing import digest
 from ..development.nix_source_owner import observation as nix_source_build
 from .native import command, current_package, owner_commands
 from .. import update_source_panel
 from ..products import require_owned_guest
+from ...support_matrix import native_dispatch
 from ..records import CaseFailed, CaseUnavailable, retain
 
 PACKAGE = "paintedwolf-repository-fixture"
@@ -55,12 +58,6 @@ UPDATE_CASES = frozenset({
 CASES = frozenset({("distribution", case) for case in DISTRIBUTION_CASES}
                   | {("updates", case) for case in UPDATE_CASES})
 
-REQUIRED_TOOLS = {
-    "deb": ("gpg", "gpgv", "gpgconf", "dpkg-deb", "dpkg-query", "apt-ftparchive", "apt-get", "openssl", "sudo"),
-    "rpm": ("gpg", "gpgv", "gpgconf", "rpm", "rpmkeys", "rpmsign", "rpmbuild", "createrepo_c", "dnf", "openssl", "sudo"),
-    "pacman": ("gpg", "gpgv", "gpgconf", "makepkg", "pacman", "repo-add", "sudo"),
-}
-
 # Specific stderr/diagnostic tokens distinguishing intended package-manager refusals
 # from unrelated setup, missing-binary, or environment errors.
 SIGNATURE_REFUSAL_TOKENS = (
@@ -81,9 +78,14 @@ UNAVAILABLE_REFUSAL_TOKENS = (
 
 
 def _require_tools(family: str) -> None:
-    if family not in REQUIRED_TOOLS:
+    required_tools = native_dispatch(
+        deb=("gpg", "gpgv", "gpgconf", "dpkg-deb", "dpkg-query", "apt-ftparchive", "apt-get", "openssl", "sudo"),
+        rpm=("gpg", "gpgv", "gpgconf", "rpm", "rpmkeys", "rpmsign", "rpmbuild", "createrepo_c", "dnf", "openssl", "sudo"),
+        pacman=("gpg", "gpgv", "gpgconf", "makepkg", "pacman", "repo-add", "sudo"),
+    )
+    if family not in required_tools:
         raise CaseUnavailable(f"unsupported native package family: {family}")
-    missing = [tool for tool in REQUIRED_TOOLS[family] if shutil.which(tool) is None]
+    missing = [tool for tool in required_tools[family] if shutil.which(tool) is None]
     if missing:
         raise CaseUnavailable("missing required repository tools: " + ", ".join(missing))
 
@@ -149,8 +151,7 @@ def _build_fixture(family: str, work: Path, version: str) -> tuple[Path, str, st
     if family == "rpm":
         machine = platform.machine()
         top = work / "rpmbuild"
-        for name in ("BUILD", "RPMS", "SOURCES", "SPECS", "SRPMS", "BUILDROOT"):
-            (top / name).mkdir(parents=True)
+        prepare_tree(top)
         spec = top / "SPECS/fixture.spec"
         spec.write_text(
             f"Name: {PACKAGE}\nVersion: {version}\nRelease: 1\nSummary: Disposable repository fixture\n"
@@ -184,8 +185,8 @@ def _build_fixture(family: str, work: Path, version: str) -> tuple[Path, str, st
 def _assemble(family: str, source: Path, arch: str, version: str, native_version: str,
               destination: Path, catalog: Path, channel: str = "preview") -> dict:
     private = catalog.parent / "rehearsal-secret.asc"
-    row = {"file": source.name, "sha256": digest(source), "architecture": arch, "native_version": native_version}
-    manifest = {"format_version": 1, "source_commit": "f" * 40, "version": version, "packages": [row]}
+    row = PackageIdentity(file=source.name, sha256=digest(source), architecture=arch, native_version=native_version)
+    manifest = package_manifest("f" * 40, version, [row])
     if family == "pacman":
         manifest["architecture"] = arch
         return assemble_pacman(manifest, source.parent, destination, channel, catalog, private, True, PACKAGE)
@@ -477,14 +478,9 @@ def _case_source_and_channel_identity(binding: dict, family: str, work: Path) ->
     if family in {"deb", "rpm"}:
         config_text = native_configuration(rec1, ORIGIN_PLACEHOLDER, entry["fingerprint"])
         setup_dir = work / "setup-identity"
+        authority = setup_authority(rec1, entry, ORIGIN_PLACEHOLDER)
         setup_rec = build_setup(rec1, dst1, catalog, setup_dir, ORIGIN_PLACEHOLDER, private, True)
-        verify("detached", setup_dir / "SHA256SUMS", setup_dir / "SHA256SUMS.asc", catalog, True)
-        authority = {name: setup_rec[name] for name in ("family", "source_commit", "version", "channel",
-                     "repository_generation", "inventory_sha256", "signing_generation", "key_fingerprint")}
-        authority["base_url"] = ORIGIN_PLACEHOLDER
-        artifact = setup_dir / setup_rec["package"]["file"]
-        admit_setup(artifact, setup_dir / "SHA256SUMS", setup_dir / "SHA256SUMS.asc", catalog,
-                    **authority, rehearsal=True)
+        artifact = verify_setup(setup_dir, catalog, authority, setup_rec)
         wrong_origin_reason = _require_value_error(
             lambda: admit_setup(artifact, setup_dir / "SHA256SUMS", setup_dir / "SHA256SUMS.asc", catalog,
                                 **{**authority, "base_url": "https://wrong.invalid"}, rehearsal=True),

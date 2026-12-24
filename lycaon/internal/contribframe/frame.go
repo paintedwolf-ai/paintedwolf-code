@@ -140,7 +140,7 @@ func (f *Frame) subgraphIdentity(id contribution.ID, command *contribution.Comma
 		}
 	}
 	switch resolved.Action.Kind {
-	case contribution.ActionEditorAction:
+	case api.ContributionActionEditorAction:
 		if ref, err := contribution.ParseID(resolved.Action.Ref); err == nil {
 			if unit, ok := set.Unit(ref); ok {
 				field("editor_action", unit.Body)
@@ -150,11 +150,11 @@ func (f *Frame) subgraphIdentity(id contribution.ID, command *contribution.Comma
 				field("prompt", f.PromptBody(action.Execution.PromptRef))
 			}
 		}
-	case contribution.ActionWorkflowStart:
+	case api.ContributionActionWorkflowStart:
 		workflowUnit := "workflows/" + strings.TrimSpace(resolved.Action.Workflow)
 		str("workflow", workflowUnit)
 		field("workflow_unit", f.PromptBody(workflowUnit))
-	case contribution.ActionMCPTool:
+	case api.ContributionActionMCPTool:
 		str("tool", resolved.Action.Tool)
 		if ref, err := contribution.ParseID(resolved.Action.Requirement); err == nil {
 			if unit, ok := set.Unit(ref); ok {
@@ -162,8 +162,8 @@ func (f *Frame) subgraphIdentity(id contribution.ID, command *contribution.Comma
 			}
 			str("requirement_ready", fmt.Sprintf("%t", f.requirements[ref].Ready))
 		}
-	case contribution.ActionComposerPrefill, contribution.ActionNavigate, contribution.ActionExternalLink,
-		contribution.ActionNativeUI, contribution.ActionOperation:
+	case api.ContributionActionComposerPrefill, api.ContributionActionNavigate, api.ContributionActionExternalLink,
+		api.ContributionActionNativeUI, api.ContributionActionOperation:
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

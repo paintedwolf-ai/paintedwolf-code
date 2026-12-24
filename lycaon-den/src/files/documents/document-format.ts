@@ -1,6 +1,7 @@
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { EditorDocument } from "../../api/types.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import { deliverDocumentCommand, documentCommand, type PendingDocumentCommand } from "./document-command.ts";
 import { outboxDocument, type OutboxDocument, type DocumentOutbox, type OutboxRecord } from "./document-outbox.ts";
 
@@ -71,7 +72,7 @@ export class DocumentFormatQueue {
           receive(await deliverDocumentCommand(client, command, this.outbox));
           break;
         } catch (error) {
-          if (!(error instanceof LycaonApiError) || error.code !== "editor_revision_conflict") throw error;
+          if (!(error instanceof LycaonApiError) || error.code !== API_ERROR_CODE.EDITOR_REVISION_CONFLICT) throw error;
           await this.outbox.remove(command);
           delete record.command;
           await this.outbox.put(record);

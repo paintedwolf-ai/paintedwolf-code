@@ -85,7 +85,13 @@ func checkPythonVerificationScope(r *invariants.Run) {
 		r.Fatalf("image verifier result must be a private package type")
 	}
 	proof := named.Obj()
-	for _, syntax := range pkg.Syntax() {
+	proofID, _, okProof := invariants.IdentityOf(proof)
+	verifyID, _, okVerify := invariants.IdentityOf(verify)
+	if !okProof || !okVerify {
+		r.Fatalf("image verifier or result type has no package identity")
+	}
+	for i, syntax := range pkg.Syntax() {
+		f := pkg.Files[i]
 		for _, decl := range syntax.Decls {
 			fn, isFunc := decl.(*ast.FuncDecl)
 			region := ast.Node(decl)
@@ -103,13 +109,9 @@ func checkPythonVerificationScope(r *invariants.Run) {
 					region = fn.Type.Results
 				}
 			}
-			ast.Inspect(region, func(n ast.Node) bool {
-				id, ok := n.(*ast.Ident)
-				if ok && (pkg.Info.Uses[id] == proof || pkg.Info.Uses[id] == verify) {
-					r.ReportAt(id.Pos(), "keep the verified image local to runtime construction")
-				}
-				return true
-			})
+			r.RefsTo(f, region, func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, "keep the verified image local to runtime construction")
+			}, proofID, verifyID)
 		}
 	}
 }

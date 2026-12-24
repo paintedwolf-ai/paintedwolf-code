@@ -1,0 +1,7 @@
+name: FileBriefingSectionKind
+description: File briefing sections in presentation order.
+go_const_prefix: FileBriefingSectionKind
+values:
+  - id: purpose
+  - id: structure
+  - id: key_behavior
