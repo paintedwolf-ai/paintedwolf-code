@@ -260,13 +260,7 @@ func (c *OAuthClient) bindCallback(ctx context.Context, providerID, projectID, s
 	if c.redirectOverride != "" {
 		return nil, c.redirectOverride, nil
 	}
-	listener, err := startCallbackListener(context.WithoutCancel(ctx), func(res callbackResult) error {
-		// State is checked here as well as in Complete: any local process can reach
-		// this loopback handler, and a redirect without the issued state must not
-		// redeem a code.
-		if res.State == "" || res.State != state {
-			return fmt.Errorf("oauth state mismatch")
-		}
+	listener, err := startCallbackListener(context.WithoutCancel(ctx), state, func(res callbackResult) error {
 		err := c.Complete(context.WithoutCancel(ctx), providerID, projectID, OAuthCompleteRequest{
 			Code:  res.Code,
 			State: res.State,

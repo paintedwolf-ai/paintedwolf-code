@@ -32,12 +32,14 @@ type callbackResult struct {
 	Err error
 }
 
-// startCallbackListener binds a loopback listener and serves exactly one redirect.
+// startCallbackListener binds a loopback listener that serves the one redirect
+// carrying state. Any local process or page can reach the listener, so every other
+// request is refused and the wait goes on.
 //
 // handle runs on the listener's goroutine with the parsed result; whatever it returns
-// decides what the browser is shown. The listener stops after the first redirect it can
-// parse, or when timeout elapses, whichever comes first.
-func startCallbackListener(ctx context.Context, handle func(callbackResult) error) (*callbackListener, error) {
+// decides what the browser is shown. The listener stops after that redirect or when
+// the authorization expires, whichever comes first.
+func startCallbackListener(ctx context.Context, state string, handle func(callbackResult) error) (*callbackListener, error) {
 	// Explicitly IPv4 loopback: some authorization servers reject "localhost" and
 	// registering both families would advertise a redirect we might not answer on.
 	ln, err := descriptors.Process().ListenOrdinary(ctx, "tcp", "127.0.0.1:0")
@@ -52,8 +54,8 @@ func startCallbackListener(ctx context.Context, handle func(callbackResult) erro
 	mux := http.NewServeMux()
 	mux.HandleFunc(oauthCallbackPath, func(w http.ResponseWriter, req *http.Request) {
 		res := parseCallbackRequest(req)
-		if res.Code == "" && res.Err == nil {
-			http.Error(w, "missing authorization code", http.StatusBadRequest)
+		if res.State != state || res.Code == "" && res.Err == nil {
+			http.Error(w, "not an answer to this sign-in", http.StatusBadRequest)
 			return
 		}
 		err := res.Err

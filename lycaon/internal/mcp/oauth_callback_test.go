@@ -26,7 +26,7 @@ func waitForCallback(t *testing.T, got <-chan callbackResult) callbackResult {
 // redirect.
 func TestCallbackListenerReceivesCode(t *testing.T) {
 	got := make(chan callbackResult, 1)
-	l, err := startCallbackListener(t.Context(), func(res callbackResult) error {
+	l, err := startCallbackListener(t.Context(), "st-1", func(res callbackResult) error {
 		got <- res
 		return nil
 	})
@@ -56,7 +56,7 @@ func TestCallbackListenerReceivesCode(t *testing.T) {
 // response_mode=form_post delivers the code in a POST body rather than the query.
 func TestCallbackListenerAcceptsFormPost(t *testing.T) {
 	got := make(chan callbackResult, 1)
-	l, err := startCallbackListener(t.Context(), func(res callbackResult) error {
+	l, err := startCallbackListener(t.Context(), "st-2", func(res callbackResult) error {
 		got <- res
 		return nil
 	})
@@ -77,7 +77,7 @@ func TestCallbackListenerAcceptsFormPost(t *testing.T) {
 // A user who declines at the consent screen is redirected with an error, not a code.
 func TestCallbackListenerSurfacesAuthorizationError(t *testing.T) {
 	got := make(chan callbackResult, 1)
-	l, err := startCallbackListener(t.Context(), func(res callbackResult) error {
+	l, err := startCallbackListener(t.Context(), "st-3", func(res callbackResult) error {
 		got <- res
 		return nil
 	})
@@ -103,7 +103,7 @@ func TestCallbackListenerSurfacesAuthorizationError(t *testing.T) {
 // The listener is one-shot. A second redirect carrying a replayed code must not find
 // anything listening.
 func TestCallbackListenerStopsAfterFirstRedirect(t *testing.T) {
-	l, err := startCallbackListener(t.Context(), func(callbackResult) error { return nil })
+	l, err := startCallbackListener(t.Context(), "st", func(callbackResult) error { return nil })
 	testutil.FailErr(t, "startCallbackListener failed", err)
 	t.Cleanup(func() { l.finish(t.Context()) })
 	redirect := l.RedirectURI()
@@ -122,32 +122,64 @@ func TestCallbackListenerStopsAfterFirstRedirect(t *testing.T) {
 	})
 }
 
-// The loopback handler validates state before redeeming a code.
-func TestCallbackListenerRejectsStateMismatch(t *testing.T) {
-	store, err := OpenOAuthTokenStore(credentialstore.Slot{Path: t.TempDir() + "/oauth.yaml", Namespace: credentialstore.NamespaceMCPOAuth, Context: oauthRecordContext})
-	testutil.FailErr(t, "open OAuth credentials", err)
-	client := NewOAuthClient(store, "", nil)
-
-	var completed error
-	completedCalled := false
-	listener, redirect, err := client.bindCallback(t.Context(), "srv", "", "expected-state", func(err error) {
-		completed = err
-		completedCalled = true
+// Anything on this computer can reach the listener. Only the answer to this
+// sign-in ends the wait.
+func TestCallbackListenerWaitsForTheAnswerToItsOwnSignIn(t *testing.T) {
+	const state = "issued"
+	answers := map[string]url.Values{
+		"code":  {"code": {"abc"}},
+		"error": {"error": {"access_denied"}},
+		"both":  {"code": {"abc"}, "error": {"access_denied"}},
+		"empty": {},
+	}
+	send := func(t *testing.T, method, redirect string, values url.Values) int {
+		t.Helper()
+		target, body := redirect+"?"+values.Encode(), ""
+		if method == http.MethodPost {
+			target, body = redirect, values.Encode()
+		}
+		req, err := http.NewRequestWithContext(t.Context(), method, target, strings.NewReader(body))
+		testutil.FailErr(t, "build callback", err)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		resp, err := http.DefaultClient.Do(req)
+		testutil.FailErr(t, "the listener stopped before its answer came", err)
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	got := make(chan callbackResult, 1)
+	l, err := startCallbackListener(t.Context(), state, func(res callbackResult) error {
+		got <- res
+		return nil
 	})
-	testutil.FailErr(t, "client.bindCallback failed", err)
-	t.Cleanup(func() { listener.finish(t.Context()) })
+	testutil.FailErr(t, "startCallbackListener failed", err)
+	t.Cleanup(func() { l.finish(t.Context()) })
 
-	resp, err := http.Get(redirect + "?code=abc&state=attacker-state")
-	testutil.FailErr(t, "http.Get failed", err)
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("state mismatch status = %d want 400", resp.StatusCode)
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		for name, answer := range answers {
+			for _, foreign := range []string{"", "other", state} {
+				if foreign == state && len(answer) > 0 {
+					continue
+				}
+				values := url.Values{"state": {foreign}}
+				for key, value := range answer {
+					values[key] = value
+				}
+				if status := send(t, method, l.RedirectURI(), values); status != http.StatusBadRequest {
+					t.Errorf("%s %s with state %q = %d, want 400", method, name, foreign, status)
+				}
+				select {
+				case <-l.done:
+					t.Fatalf("%s %s with state %q ended the wait", method, name, foreign)
+				default:
+				}
+			}
+		}
 	}
-	if completedCalled {
-		t.Fatalf("a mismatched state reached the exchange: %v", completed)
+	if status := send(t, http.MethodGet, l.RedirectURI(), url.Values{"code": {"real"}, "state": {state}}); status != http.StatusOK {
+		t.Fatalf("the answer to this sign-in = %d, want 200", status)
 	}
-	if store.SignedIn("srv") {
-		t.Fatal("tokens stored for a mismatched state")
+	if res := waitForCallback(t, got); res.Code != "real" {
+		t.Fatalf("redeemed %+v, want the answer to this sign-in", res)
 	}
 }
 
