@@ -19,6 +19,9 @@ import (
 type salvagedEntry struct {
 	src, rel string
 	info     fs.FileInfo
+	// hostLog marks the view's operation log. Releasing the view still writes it, so it is kept but does
+	// not make a record differ.
+	hostLog bool
 }
 
 // listTree lists every entry of a tree, placed under prefix. It fails on any entry it cannot read,
@@ -60,6 +63,9 @@ func recordHolds(rec InterruptedWorkingRecord, work salvagedWork) (bool, error) 
 		}
 	}
 	for _, entry := range work.entries {
+		if entry.hostLog {
+			continue
+		}
 		same, err := sameEntry(entry, filepath.Join(rec.QuarantineDir, entry.rel))
 		if err != nil || !same {
 			return false, err

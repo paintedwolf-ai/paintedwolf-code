@@ -219,6 +219,10 @@ func salvageBackingDir(backingDir string, knownPaths []layeredfs.QualifiedPath, 
 		} else if err != nil {
 			return salvagedWork{}, err
 		}
+		logDir := filepath.Join("backing", "journal")
+		for i := range entries {
+			entries[i].hostLog = entries[i].rel == logDir || strings.HasPrefix(entries[i].rel, logDir+string(filepath.Separator))
+		}
 		work.entries = entries
 	}
 	if len(out) == 0 && slices.ContainsFunc(work.entries, func(e salvagedEntry) bool { return e.info.Mode().IsRegular() && e.info.Size() > 0 }) {
